@@ -5,7 +5,7 @@
 
 const
   MAPVOTE_COMMANDS = ' v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps ' +
-    'searchmap zs_mapvote zs_maps ';
+    'searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ';
   { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
@@ -718,6 +718,20 @@ var
   Target, Why, Others: AnsiString;
   Words: TStringArray;
 begin
+  { the admins' /randomizemaplist (/shufflemaplist): the maps list in a random order now, the map vote on or off }
+  if (Cmd = 'randomizemaplist') or (Cmd = 'shufflemaplist') then
+  begin
+    if not Admin then
+      Out(E, Slot, 'This command is for admins.', CLR_BAD)
+    else if E.MapListShuffle(Why) then
+    begin
+      Out(E, Slot, '[Maps] The maps list is shuffled: ' + Why + '.', CLR_GOOD);
+      Out(E, Slot, '[Maps] It is in mapslist_random.txt; mapslist.txt stays as it was, the list of the next start.', CLR_HINT);
+    end
+    else
+      Out(E, Slot, '[Maps] The maps list was not shuffled: ' + Why + '.', CLR_BAD);
+    Exit;
+  end;
   if (Cmd = 'zs_mapvote') or (Cmd = 'zs_maps') then
   begin
     if not Admin then

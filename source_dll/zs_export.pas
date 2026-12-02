@@ -20,19 +20,23 @@ interface
 
 uses
   SysUtils, Math, zs_types, zs_util, zs_config, zs_db, zs_rank, zs_rating, zs_weapons, zs_rules,
-  zs_identity, zs_store, zs_service, zs_engine;
+  zs_identity, zs_store, zs_service, zs_engine, zs_commands;
 
 { periodic and requested exports, deferred server record webhooks; called by the engine timers }
 procedure ExportTick(E: TZSEngine; NowMs: Int64);
 procedure WebhookMatch(E: TZSEngine);
 procedure WebhookSeason(E: TZSEngine; ArchiveIndex: LongInt);
 { the detailed statistics of one account, the same object players.json holds }
-function PlayerJson(E: TZSEngine; Index: LongInt): AnsiString;
+function PlayerJson(E: TZSEngine; Index: LongInt; Rank: LongInt = -1): AnsiString;
+{ 5.8, for the website (FullJson): the whole record of a map (zs_maps.data) and of the server (zs_server.data) }
+function MapJson(E: TZSEngine; Index: LongInt): AnsiString;
+function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiString; overload;
+function ServerJson(E: TZSEngine): AnsiString; overload;
 
 implementation
 
 uses
-  zs_commands;
+  zs_climbrec, zs_climb, zs_fields, zs_climb_histogram;
 
 const
   RECORD_SETTLE_MS = 5 * 60 * 1000;   { a new online peak is reported after it held for 5 minutes }
@@ -287,14 +291,12 @@ begin
 end;
 
 { the same totals as !topweapons and !server }
-procedure WeaponsArray(E: TZSEngine; var W: TJson);
+procedure WriteWeaponsArray(E: TZSEngine; var W: TJson; const T: array of TWeaponTotals);
 var
   S: LongInt;
-  T: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
   G: ^TWeaponGlobal;
   First: Boolean;
 begin
-  CollectWeaponTotals(E, T);
   Put(W, '[');
   First := True;
   for S := 0 to WSLOT_COUNT - 1 do
@@ -305,7 +307,8 @@ begin
     if not First then
       Put(W, ',');
     First := False;
-    Put(W, LineEnding + '    {' + KS('name', SlotName(S)) + ', ' + KI('kills', T[S].Kills) + ', ' + KI('deaths', T[S].Deaths) + ', ' +
+    Put(W, LineEnding + '    {' + KS('name', SlotName(S)) + ', ' + KS('key', LowerCase(SlotShortName(S))) + ', ' +
+      KI('kills', T[S].Kills) + ', ' + KI('deaths', T[S].Deaths) + ', ' +
       KI('shots', T[S].Shots) + ', ' + KI('hits', T[S].Hits) + ', ' + KI('headshots', T[S].Headshots) + ', ' +
       KF('accuracy_pct', Min(100.0, SafeDivD(T[S].Hits * 100.0, T[S].Shots)), 1) + ', ' +
       KF('headshot_pct', Min(100.0, SafeDivD(T[S].Headshots * 100.0, T[S].Hits)), 1) + ', ' +
@@ -323,6 +326,207 @@ begin
       KI('vest_kills', G^.VestKills) + '}');
   end;
   Put(W, LineEnding + '  ]');
+end;
+
+procedure WeaponsArray(E: TZSEngine; var W: TJson);
+var
+  T: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
+begin
+  CollectWeaponTotals(E, T);
+  WriteWeaponsArray(E, W, T);
+end;
+
+{ ---------------- climb.json ([Climb], zs_engine_climb.inc) ---------------- }
+
+function ClimbMs(Ticks: LongInt): Int64;
+begin
+  Result := (Int64(Ticks) * 1000 + TICKS_PER_SECOND div 2) div TICKS_PER_SECOND;
+end;
+
+function ClimbTypeText(T: LongInt): AnsiString;
+begin
+  case T of
+    CLIMB_TYPE_NADE: Result := 'nade';
+    CLIMB_TYPE_COOP: Result := 'coop';
+  else
+    Result := 'normal';
+  end;
+end;
+
+function SplitsList(const Splits: TClimbSplits): AnsiString;
+var
+  k: LongInt;
+begin
+  Result := '';
+  for k := 0 to High(Splits) do
+  begin
+    if k > 0 then
+      Result := Result + ',';
+    Result := Result + IntToStr(Splits[k]);
+  end;
+end;
+
+procedure ClimbRunJson(E: TZSEngine; var W: TJson; const R: TClimbRunRec);
+var
+  k: LongInt;
+begin
+  Put(W, '{' + KI('run', R.RunId) + ', ' + KS('map', R.MapName) + ', ' + KS('mode', LowerCase(ClimbModeTitle(R.Mode))) +
+    ', ' + KI('id', R.AccountId) + ', ' + KS('name', R.PlayerName) + ', ' + KI('ticks', R.Ticks) + ', ' +
+    KI('ms', ClimbMs(R.Ticks)) + ', ' + KS('time', FormatClimbTicks(R.Ticks)) + ', ' + KT('date', R.Date) + ', ' +
+    KS('status', ClimbStatusTitle(R.Status)) + ', ' + KS('flags', ClimbFlagsText(R.Flags)) + ', ' + KI('loads', R.Loads) +
+    ', ' + KI('saves', R.Saves) + ', ' + KF('max_step_px', R.MaxStep / 10, 1) + ', ' + KB('replay', R.Replay) + ', ' +
+    KS('decided_by', R.DecidedBy) + ', ' + KT('decided', R.DecidedDate) + ', ' + KS('reason', R.Reason) + ', ' +
+    KS('demo', R.Demo) + ', ' + KI('demo_at', R.DemoAt) + ', ' + KS('splits', SplitsList(R.Splits)) + ', ' +
+    KS('route_id', R.RouteId) + ', ' + KS('route_zones', R.RouteZones) + ', "squad": [');
+  for k := 0 to High(R.Squad) do
+  begin
+    if k > 0 then
+      Put(W, ', ');
+    Put(W, '{' + KI('id', R.Squad[k].AccountId) + ', ' + KS('name', R.Squad[k].Name) + ', ' +
+      KF('share', R.Squad[k].Share / 10, 1) + ', ' + KI('carried_px', R.Squad[k].Carried) + ', ' +
+      KI('height_px', R.Squad[k].Height) + ', ' + KI('held_ticks', R.Squad[k].Holds) + ', ' +
+      KI('passes', R.Squad[k].Passes) + ', ' + KB('capped', R.Squad[k].Capped) + '}');
+  end;
+  Put(W, ']}');
+end;
+
+{ the maps played as climb maps with their best times, the runs that wait for a check and the last
+  runs that set a personal best; no login data, as in stats.json }
+function ClimbJson(E: TZSEngine): AnsiString;
+var
+  W: TJson;
+  M, Mode, k, n, Top, Sug, Triers, Idx: LongInt;
+  Board, Ids, Places: TIntArray;
+  T: PClimbTime;
+  CR: PClimbRunRec;
+  First: Boolean;
+  Per: Double;
+  A: TClimbAccount;
+  Rows: array of LongInt;
+  Pts: array of Double;
+begin
+  W.Buf := '';
+  W.Len := 0;
+  Top := Max(1, E.Cfg.ClimbJsonTop);
+  Put(W, '{' + KI('format', 1) + ', ' + KT('generated', Now) + ', ' +
+    KI('tick_rate', TICKS_PER_SECOND) + ', "players": [');
+  { the players by the points of their PURE times (the best JsonTop x 10) }
+  Rows := nil;
+  Pts := nil;
+  SetLength(Rows, E.DB.ProfileCount);
+  SetLength(Pts, E.DB.ProfileCount);
+  n := 0;
+  for Idx := 0 to E.DB.ProfileCount - 1 do
+    if E.DB.Valid(Idx) then
+    begin
+      A := E.ClimbAccountOf(E.DB.Profiles[Idx]^.ID);
+      if (A.Pure <= 0) and (A.Save <= 0) and (A.Coop <= 0) then
+        Continue;
+      k := n;
+      while (k > 0) and (Pts[k - 1] < A.Pure) do
+      begin
+        Pts[k] := Pts[k - 1];
+        Rows[k] := Rows[k - 1];
+        Dec(k);
+      end;
+      Pts[k] := A.Pure;
+      Rows[k] := Idx;
+      Inc(n);
+    end;
+  for k := 0 to Min(n, Top * 10) - 1 do
+  begin
+    A := E.ClimbAccountOf(E.DB.Profiles[Rows[k]]^.ID);
+    if k > 0 then
+      Put(W, ',');
+    Put(W, '{' + KI('rank', k + 1) + ', ' + KI('id', E.DB.Profiles[Rows[k]]^.ID) + ', ' +
+      KS('name', E.DB.Profiles[Rows[k]]^.ActiveName) + ', ' + KF('points', A.Pure, 1) + ', ' + KF('save_points', A.Save, 1) +
+      ', ' + KF('coop_points', A.Coop, 1) +
+      ', ' + KI('maps', A.Maps) + ', ' + KI('records', A.Records) + ', ' + KI('top3', A.Top3) + ', ' +
+      KI('runs', E.DB.Profiles[Rows[k]]^.ClimbAttempts) + ', ' + KI('finishes', E.DB.Profiles[Rows[k]]^.ClimbFinishes) + ', ' +
+      KI('seconds', E.DB.Profiles[Rows[k]]^.ClimbSeconds) + '}');
+  end;
+  Put(W, '], "maps": [');
+  First := True;
+  for M := 0 to E.DB.MapCount - 1 do
+  begin
+    if (E.DB.Maps[M].ClimbAttempts = 0) and (Length(E.DB.Maps[M].ClimbFinishHistory) = 0) and
+       (Length(E.DB.Climb.OfMap(E.DB.Maps[M].MapName)) = 0) then
+      Continue;
+    if not First then
+      Put(W, ',');
+    First := False;
+    Put(W, '{' + KS('name', E.DB.Maps[M].MapName) + ', ' + KS('type', ClimbTypeText(E.DB.Maps[M].ClimbType)) + ', ' +
+      KI('tier', E.DB.Maps[M].ClimbTier) + ', ' + KI('runs', E.DB.Maps[M].ClimbAttempts) + ', ' +
+      KI('finished', E.DB.Maps[M].ClimbFinishes) + ', ' + KI('resets', E.DB.Maps[M].ClimbResets) + ', ' +
+      KI('seconds', E.DB.Maps[M].ClimbSeconds) + ', ' + KI('min_ticks', E.DB.Maps[M].ClimbMinTicks) + ', ' +
+      KI('first_id', E.DB.Maps[M].ClimbFirstId) + ', ');
+    Sug := E.ClimbSuggestTier(M, Per, Triers);
+    Put(W, KI('tier_used', E.ClimbTierOf(M)) + ', ' + KI('tier_suggested', Sug) + ', ' + KF('runs_per_finish', Per, 2) +
+      ', ' + KI('players_tried', Triers) + ', ' + KS('checkpoints', E.DB.Maps[M].ClimbZones) + ', ');
+    if E.DB.Maps[M].ClimbFirstId > 0 then
+      Put(W, KS('first_name', E.ClimbAccountName(E.DB.Maps[M].ClimbFirstId)) + ', ')
+    else
+      Put(W, '"first_name": null, ');
+    Put(W, KT('first_date', E.DB.Maps[M].ClimbFirstTime) + ', "finish_histogram": ' +
+      FinishHistoryJSON(E.DB.Maps[M].ClimbFinishHistory, E.Cfg.MySQLServerID) + ', "times": {');
+    for Mode := CLIMB_PURE to CLIMB_COOP do
+    begin
+      if Mode > CLIMB_PURE then
+        Put(W, ', ');
+      Put(W, JsonStr(LowerCase(ClimbModeTitle(Mode))) + ': [');
+      Board := E.DB.Climb.Board(E.DB.Maps[M].MapName, Mode);
+      { a coop squad is one place }
+      if Mode = CLIMB_COOP then
+        Places := E.CoopPlaces(Board)
+      else
+      begin
+        SetLength(Places, Length(Board) + 1);
+        for k := 0 to High(Board) do
+          Places[k] := k + 1;
+      end;
+      for k := 0 to Min(Length(Board), Top) - 1 do
+      begin
+        T := E.DB.Climb[Board[k]];
+        if k > 0 then
+          Put(W, ',');
+        Put(W, '{' + KI('rank', Places[k]) + ', ' + KI('id', T^.AccountId) + ', ' + KS('name', E.ClimbAccountName(T^.AccountId)) +
+          ', ' + KI('ticks', T^.BestTicks) + ', ' + KI('ms', ClimbMs(T^.BestTicks)) + ', ' + KS('time', FormatClimbTicks(T^.BestTicks)) +
+          ', ' + KT('date', T^.BestDate) + ', ' + KI('finishes', T^.Finishes) + ', ' + KI('runs', T^.Attempts) + ', ' +
+          KS('status', ClimbStatusTitle(T^.Status)) + ', ' + KI('run', T^.BestRun) + ', ' + KF('points', T^.Points, 1) + '}');
+      end;
+      Put(W, ']');
+    end;
+    Put(W, '}}');
+  end;
+  Put(W, '], "pending": [');
+  Ids := E.DB.Climb.PendingRuns;
+  n := 0;
+  for k := 0 to High(Ids) do
+  begin
+    CR := E.DB.Climb.Run(Ids[k]);
+    if CR = nil then
+      Continue;
+    if n > 0 then
+      Put(W, ',');
+    ClimbRunJson(E, W, CR^);
+    Inc(n);
+  end;
+  Put(W, '], "recent": [');
+  n := 0;
+  for k := E.DB.Climb.RunPlaces - 1 downto 0 do
+  begin
+    CR := E.DB.Climb.RunItems[k];
+    if (CR = nil) or (CR^.Status = CLIMB_REJECTED) then
+      Continue;
+    if n > 0 then
+      Put(W, ',');
+    ClimbRunJson(E, W, CR^);
+    Inc(n);
+    if n >= 50 then
+      Break;
+  end;
+  Put(W, ']}');
+  Result := Text(W);
 end;
 
 function StatsJson(E: TZSEngine): AnsiString;
@@ -416,7 +620,197 @@ end;
 
 { ---------------- players.json ---------------- }
 
-procedure PlayerFull(E: TZSEngine; var W: TJson; Idx: LongInt);
+{ the rest of an account's record (5.8), for the website (zs_players.data) and players.json: every
+  counter the library keeps that the keys of PlayerFull leave out, grouped - the login data (SteamID,
+  HWID, IP, password, e-mail, codes, trusted computers) never }
+procedure PlayerMore(E: TZSEngine; var W: TJson; const P: TPlayerProfile);
+const
+  RF_KEYS: array[0..RF_COUNT - 1] of AnsiString = ('ffa', 'team', 'ctf');
+  PERIOD_KEYS: array[0..2] of AnsiString = ('day', 'week', 'month');
+  NAMES_MAX = 30;
+var
+  k, n, j: LongInt;
+  Cur: array[0..2] of LongInt;
+  Order: array of LongInt;
+  T: TDateTime;
+
+  { hurts of a weapon: by this player to enemies, friends, himself; by friends to him }
+  function Hurts(const Key: AnsiString; Shots, Enemy, Friendly, Self_, ByFriendly: LongInt): AnsiString;
+  begin
+    Result := JsonStr(Key) + ': {' + KI('shots', Shots) + ', ' + KI('hurts', Enemy) + ', ' + KI('hurts_friendly', Friendly) + ', ' +
+      KI('hurts_self', Self_) + ', ' + KI('hurts_by_friendly', ByFriendly) + '}';
+  end;
+
+  function Zones(const Key: AnsiString; All, Head, Body, Legs: LongInt): AnsiString;
+  begin
+    Result := JsonStr(Key) + ': {' + KI('hits', All) + ', ' + KI('head', Head) + ', ' + KI('body', Body) + ', ' + KI('legs', Legs) + '}';
+  end;
+
+begin
+  { fighting }
+  Put(W, ', ' + KI('deaths_by_friendly', P.DeathsByFriendly) + ', ' + KI('posthumous_kills', P.PosthumousKills) + ', ' +
+    KI('revenge_kills', P.RevengeKills) + ', ' + KI('avenger_kills', P.AvengerKills) + ', ' + KI('savior_kills', P.SaviorKills) + ', ' +
+    KI('prone_kills', P.ProneKills) + ', ' + KI('camp_kills', P.CampKills) + ', ' + KI('bink_recovery_kills', P.BinkRecoveryKills) + ', ' +
+    KI('spawn_kills', P.SpawnKills) + ', ' + KI('spawn_deaths', P.SpawnDeaths) + ', ' + KI('air_kills', P.AirKills) + ', ' +
+    KI('height_kills', P.HeightKills) + ', ' + KI('vest_kills', P.VestKills) + ', ' + KI('explosion_multi_kills', P.ExplosionMultiKills) + ', ' +
+    KI('knife_kills_life_best', P.KnifeKillsLifeBest) + ', ' + KI('barrett_long_kills', P.BarrettLongKills) + ', ' +
+    KI('long_kills_100', P.LongKills100) + ', ' + KI('shutdown_kills', P.ShutDownKills) + ', ' + KI('finisher_kills', P.FinisherKills) + ', ' +
+    KI('first_damage', P.FirstDamageCount) + ', ' + KF('damage_friendly', P.DamageFriendly, 0) + ', ' +
+    KF('damage_friendly_received', P.DamageFriendlyReceived, 0) + ', ' + KF('longest_barrett_m', P.LongestBarrettDistance, 1) + ', ' +
+    KF('best_ttk_sec', P.BestTTKTicks / TICKS_PER_SECOND, 2) + ', ' + KI('jet_sec', P.JetFlyTimeSeconds) + ', ' +
+    KI('dead_sec', P.TimeDeath) + ', ' + KI('comeback_wins', P.ComebackWins) + ', ' + KI('leave_losses', P.LeaveLosses));
+  { the streaks: the levels of a spree, and how many streaks reached every length (1..50, the last: 50
+    or more) }
+  Put(W, ', ' + KI('spree_kills', P.SpreeKills) + ', ' + KI('rampage_kills', P.RampageKills) + ', ' +
+    KI('dominating_kills', P.DominatingSpreeKills) + ', ' + KI('unstoppable_kills', P.UnstoppableKills) + ', ' +
+    KI('godlike_kills', P.GodlikeKills) + ', "streaks": [');
+  for k := 1 to SPREE_MAX_KILLS do
+  begin
+    if k > 1 then
+      Put(W, ',');
+    Put(W, IntToStr(SpreeLivesAt(P, k)));
+  end;
+  Put(W, ']');
+  { the kills in a row of the Pointmatch announcer }
+  with P.PointmatchMode.Multi do
+    Put(W, ', "multi": {' + KI('double', DOUBLE_KILL) + ', ' + KI('triple', TRIPLE_KILL) + ', ' + KI('multi', MULTI_KILL) + ', ' +
+      KI('multi_x2', MULTI_KILL_X2) + ', ' + KI('serial', SERIAL_KILL) + ', ' + KI('insane', INSANE_KILLS) + ', ' +
+      KI('gimme_more', GIMME_MORE) + ', ' + KI('masta_killa', MASTA_KILLA) + ', ' + KI('stop_it', STOP_IT) + ', ' + KI('mercy', MERCY) + ', ' +
+      KI('cheater', CHEATER) + '}, ' + KI('pointmatch_extra_points', P.PointmatchMode.ExtraPoints));
+  { feats }
+  Put(W, ', ' + KI('last_stands', P.LastStand) + ', ' + KI('clutches_won', P.ClutchesWon) + ', ' + KI('dominations', P.DominatingCount) +
+    ', ' + KI('revenge_feats', P.RevengeFeats) + ', ' + KI('advance_rounds_won', P.AdvanceRoundsWon) + ', ' +
+    KI('advance_rounds_played', P.AdvanceRoundsPlayed));
+  { the flags }
+  Put(W, ', ' + KI('flags_dropped', P.FlagsDrop) + ', ' + KI('flags_thrown', P.FlagsThrown) + ', ' + KI('flagger_kills', P.FlaggerKills) + ', ' +
+    KI('flagger_kill_assists', P.FlaggerKillsAssist) + ', ' + KI('savior_flagger_kills', P.SaviorFlaggerKills) + ', ' +
+    KI('flagger_teamkills', P.FlaggerTeamkills) + ', ' + KI('kills_with_flag', P.KillsWhenHaveFlag) + ', ' +
+    KI('teamkills_with_flag', P.TeamkillsWhenHaveFlag) + ', ' + KI('carrier_escort_kills', P.CarrierEscortKills) + ', ' +
+    KI('flag_juggles', P.FlagJuggles) + ', ' + KI('contested_holds', P.ContestedHolds) + ', ' + KI('caps_under_10s', P.CapsUnder10s) + ', ' +
+    KI('alpha_caps', P.AlphaScore) + ', ' + KI('bravo_caps', P.BravoScore) + ', ' + KI('alpha_team_caps', P.AlphaTeamScore) + ', ' +
+    KI('bravo_team_caps', P.BravoTeamScore));
+  { the teams: matches and rounds }
+  Put(W, ', "teams": {"alpha": {' + KI('wins', P.AlphaWins) + ', ' + KI('loses', P.AlphaLoses) + ', ' + KI('rounds_won', P.RoundsAlphaWins) +
+    ', ' + KI('rounds_lost', P.RoundsAlphaLoses) + '}, "bravo": {' + KI('wins', P.BravoWins) + ', ' + KI('loses', P.BravoLoses) + ', ' +
+    KI('rounds_won', P.RoundsBravoWins) + ', ' + KI('rounds_lost', P.RoundsBravoLoses) + '}, "charlie": {' + KI('wins', P.CharlieWins) + ', ' +
+    KI('loses', P.CharlieLoses) + ', ' + KI('rounds_won', P.RoundsCharlieWins) + ', ' + KI('rounds_lost', P.RoundsCharlieLoses) +
+    '}, "delta": {' + KI('wins', P.DeltaWins) + ', ' + KI('loses', P.DeltaLoses) + ', ' + KI('rounds_won', P.RoundsDeltaWins) + ', ' +
+    KI('rounds_lost', P.RoundsDeltaLoses) + '}}');
+  { the hits on friends, by friends, on himself, and the ones of no known part of the body }
+  Put(W, ', ' + KI('hits_unknown', P.ShotsHitsUnknown) + ', ' + Zones('hits_friendly', P.ShotsHitsFriendly, P.ShotsHitsFriendlyHead,
+    P.ShotsHitsFriendlyBody, P.ShotsHitsFriendlyLeg) + ', ' + Zones('hits_by_friendly', P.ShotsHitsByFriendly, P.ShotsHitsByFriendlyHead,
+    P.ShotsHitsByFriendlyBody, P.ShotsHitsByFriendlyLeg) + ', ' + Zones('hits_self', P.ShotsHitsSelf, P.ShotsHitsSelfHead,
+    P.ShotsHitsSelfBody, P.ShotsHitsSelfLeg));
+  { the special weapons }
+  Put(W, ', "knives": {' + KI('throws', P.KnivesThrows) + ', ' + KI('throw_hits', P.KnivesThrowsHitsEnemy) + ', ' +
+    KI('throw_hits_self', P.KnivesThrowsHitsSelf) + ', ' + KI('throw_hits_friends', P.KnivesThrowsHitsFriends) + ', ' +
+    KI('throw_hits_by_friends', P.KnivesThrowsHitsByFriends) + ', ' + KI('stabs', P.KnivesStabsEnemy) + ', ' +
+    KI('stabs_friendly', P.KnivesStabsFriendly) + ', ' + KI('stabs_by_friendly', P.KnivesStabsByFriendly) + '}, "chainsaw": {' +
+    KI('time_sec', P.ChainsawTimeUsedSeconds) + ', ' + KI('hurts', P.ChainsawHurtsEnemy) + ', ' + KI('hurts_friendly', P.ChainsawHurtsFriendly) +
+    ', ' + KI('hurts_by_friendly', P.ChainsawHurtsByFriendly) + '}, ' + Hurts('flamer', P.FlamethrowerShots, P.FlamethrowerHitsEnemy,
+    P.FlamethrowerHitsFriendly, P.FlamethrowerHitsSelf, P.FlamethrowerHitsByFriendly) + ', "fists": {' + KI('hurts', P.HandsHurtsEnemy) + ', ' +
+    KI('hurts_friendly', P.HandsHurtsFriendly) + ', ' + KI('hurts_by_friendly', P.HandsHurtsByFriendly) + '}, ' +
+    Hurts('grenades', P.NadesThrows, P.NadeHurtsEnemy, P.NadeHurtsFriendly, P.NadeHurtsSelf, P.NadeHurtsByFriendly) + ', ' +
+    Hurts('clusters', P.ClusterNadesThrows, P.ClusterNadesHurtsEnemy, P.ClusterNadesHurtsFriendly, P.ClusterNadesHurtsSelf,
+    P.ClusterNadesHurtsByFriendly) + ', ' + Hurts('m79', P.M79Shots, P.M79HurtsEnemy, P.M79HurtsFriendly, P.M79HurtsSelf,
+    P.M79HurtsByFriendly) + ', ' + Hurts('law', P.M72LAWShots, P.M72LAWHurtsEnemy, P.M72LAWHurtsFriendly, P.M72LAWHurtsSelf,
+    P.M72LAWHurtsByFriendly) + ', ' + Hurts('bow', P.BowFlamedArrowsShots, P.BowFlamedArrowsHurtsEnemy, P.BowFlamedArrowsHurtsFriendly,
+    P.BowFlamedArrowsHurtsSelf, P.BowFlamedArrowsHurtsByFriendly) + ', "m2": {' + KI('hits', P.M2MGHitsEnemy) + ', ' +
+    KI('hits_friendly', P.M2MGHitsFriendly) + ', ' + KI('hits_by_friendly', P.M2MGHitsByFriendly) + '}');
+  { the records of Rambo and Hold the Flag }
+  with P.RamboMode do
+    Put(W, ', "rambo": {' + KI('rambo_kills', KillRamboCount) + ', ' + KI('bow_kills', KillsByBow) + ', ' + KI('bow_pickups', GetsBow) + ', ' +
+      KI('bow_drops', DropBow) + ', ' + KI('kills_no_rambo', KillsWhenNoRambo) + ', ' + KI('deaths_no_rambo', DeathsWhenNoRambo) + ', ' +
+      KI('time_with_bow', TimeWithBow) + ', ' + KI('time_without_bow', TimeWithoutBow) + '}');
+  with P.HTFMode do
+    Put(W, ', "htf": {' + KI('points', PointsScored) + ', ' + KI('team_points', TeamPointsScored) + ', ' + KI('alpha_points', AlphaPointsScored) +
+      ', ' + KI('bravo_points', BravoPointsScored) + ', ' + KI('alpha_team_points', AlphaTeamPointsScored) + ', ' +
+      KI('bravo_team_points', BravoTeamPointsScored) + ', ' + KI('time_with_flag', TimeWhenHaveFlag) + ', ' +
+      KI('time_team_flag', TimeWhenTeamHaveFlag) + ', ' + KI('time_no_flag', TimeWhenNotHaveFlag) + ', ' +
+      KI('time_team_no_flag', TimeWhenTeamNotHaveFlag) + '}');
+  { the rating systems by the families of modes }
+  Put(W, ', "ratings": {');
+  for k := 0 to RF_COUNT - 1 do
+  begin
+    if k > 0 then
+      Put(W, ', ');
+    Put(W, JsonStr(RF_KEYS[k]) + ': {' + KF('glicko', P.Glicko[k].R, 0) + ', ' + KF('glicko_rd', P.Glicko[k].RD, 0) + ', ' +
+      KI('glicko_games', P.Glicko[k].Games) + ', ' + KF('openskill', P.OpenSkill[k].Mu, 2) + ', ' + KF('openskill_sigma', P.OpenSkill[k].Sigma, 2) +
+      ', ' + KI('openskill_games', P.OpenSkill[k].Games) + ', ' + KF('mmr', P.Mmr[k].R, 0) + ', ' + KI('mmr_games', P.Mmr[k].Games) + '}');
+  end;
+  Put(W, '}');
+  { the season so far }
+  Put(W, ', ' + KI('season_kills', P.SeasonKills) + ', ' + KI('season_deaths', P.SeasonDeaths) + ', ' + KI('season_caps', P.SeasonCaps) +
+    ', ' + KI('season_wins', P.SeasonWins) + ', ' + KI('season_time_sec', P.SeasonTime));
+  { this day, week and month (current = the period is the one of now) }
+  T := Now;
+  Cur[0] := DayKey(T);
+  Cur[1] := WeekKey(T);
+  Cur[2] := MonthKey(T);
+  Put(W, ', "periods": {');
+  for k := 0 to 2 do
+  begin
+    if k > 0 then
+      Put(W, ', ');
+    Put(W, JsonStr(PERIOD_KEYS[k]) + ': {' + KB('current', (P.Period[k].Key <> 0) and (P.Period[k].Key = Cur[k])) + ', ' +
+      KI('kills', P.Period[k].Kills) + ', ' + KI('deaths', P.Period[k].Deaths) + ', ' + KI('points', P.Period[k].PointsDelta) + ', ' +
+      KI('caps', P.Period[k].Caps) + ', ' + KI('wins', P.Period[k].Wins) + ', ' + KI('headshots', P.Period[k].Headshots) + ', ' +
+      KI('time_sec', P.Period[k].TimePlayed) + '}');
+  end;
+  Put(W, '}');
+  { [Climb] the runs of the account }
+  Put(W, ', ' + KI('climb_runs', P.ClimbAttempts) + ', ' + KI('climb_finishes', P.ClimbFinishes) + ', ' + KI('climb_resets', P.ClimbResets) +
+    ', ' + KI('climb_sec', P.ClimbSeconds));
+  { the players this one killed most and the ones who killed him most (account numbers) }
+  Put(W, ', "top_victims": [');
+  n := 0;
+  for k := 0 to High(P.TopVictims) do
+    if (P.TopVictims[k].TargetPlayerID > 0) and (P.TopVictims[k].KillCount > 0) then
+    begin
+      if n > 0 then
+        Put(W, ', ');
+      Inc(n);
+      Put(W, '{' + KI('id', P.TopVictims[k].TargetPlayerID) + ', ' + KI('kills', P.TopVictims[k].KillCount) + '}');
+    end;
+  Put(W, '], "top_nemeses": [');
+  n := 0;
+  for k := 0 to High(P.TopNemeses) do
+    if (P.TopNemeses[k].TargetPlayerID > 0) and (P.TopNemeses[k].KillCount > 0) then
+    begin
+      if n > 0 then
+        Put(W, ', ');
+      Inc(n);
+      Put(W, '{' + KI('id', P.TopNemeses[k].TargetPlayerID) + ', ' + KI('kills', P.TopNemeses[k].KillCount) + '}');
+    end;
+  Put(W, ']');
+  { the names played under, the most played first (at most NAMES_MAX) }
+  SetLength(Order, Length(P.OtherNames));
+  for k := 0 to High(Order) do
+    Order[k] := k;
+  for k := 1 to High(Order) do
+  begin
+    n := Order[k];
+    j := k - 1;
+    while (j >= 0) and (P.OtherNames[Order[j]].TimePlayed < P.OtherNames[n].TimePlayed) do
+    begin
+      Order[j + 1] := Order[j];
+      Dec(j);
+    end;
+    Order[j + 1] := n;
+  end;
+  Put(W, ', "names": [');
+  for k := 0 to Min(High(Order), NAMES_MAX - 1) do
+  begin
+    if k > 0 then
+      Put(W, ', ');
+    with P.OtherNames[Order[k]] do
+      Put(W, '{' + KS('name', OtherDataToString(P.OtherNames[Order[k]])) + ', ' + KI('time_sec', TimePlayed) + ', ' + KI('joins', LoginCount) + ', ' +
+        KT('first', FirstUsedDate) + ', ' + KT('last', LastUsedDate) + '}');
+  end;
+  Put(W, ']');
+end;
+
+procedure PlayerFull(E: TZSEngine; var W: TJson; Idx, Rank: LongInt);
 var
   P: PPlayerProfile;
   k, n: LongInt;
@@ -424,7 +818,7 @@ var
   MS: ^TModeStats;
 begin
   P := E.DB.Profiles[Idx];
-  Put(W, '{' + KI('id', P^.ID) + ', ' + KS('name', P^.ActiveName) + ', ' + KI('rank', E.PlayerRank(Idx)) + ', ' +
+  Put(W, '{' + KI('id', P^.ID) + ', ' + KS('name', P^.ActiveName) + ', ' + KI('rank', Rank) + ', ' +
     KS('tier', E.TierName(Idx)) + ', ' + KI('points', P^.Points) + ', ' + KF('rating', Perf(E, P^), 1) + ', ' +
     KF('skill_ffa', Skill(E, P^, RF_FFA), 1) + ', ' + KF('skill_team', Skill(E, P^, RF_TEAM), 1) + ', ' + KF('skill_ctf', Skill(E, P^, RF_CTF), 1) + ', ' +
     KI('kills', P^.Kills) + ', ' + KI('deaths', P^.Deaths) + ', ' + KI('assists', P^.Assist) + ', ' + KI('selfkills', P^.Selfkills) + ', ' +
@@ -503,7 +897,7 @@ begin
   for k := 0 to WSLOT_COUNT - 1 do
   begin
     WS := @P^.Weapons[k];
-    if WS^.Kills + WS^.Deaths + WS^.Shots + WS^.Hits = 0 then
+    if not WeaponStatsPresent(WS^) then
       Continue;
     if n > 0 then
       Put(W, ', ');
@@ -516,22 +910,27 @@ begin
       KF('avg_reload_sec', SafeDivD(WS^.ReloadTicks, WS^.ReloadTimed) / TICKS_PER_SECOND, 2) + ', ' +
       KF('longest_hit_m', WS^.LongestHit, 1) + ', ' + KF('avg_hit_dist_m', SafeDivD(WS^.HitDistSum, WS^.HitDistCount), 1) +
       ', ' + KF('avg_hit_flight_sec', SafeDivD(WS^.HitAirTicks, WS^.HitAirCount) / TICKS_PER_SECOND, 2) + ', ' +
-      KF('avg_kill_flight_sec', SafeDivD(WS^.KillAirTicks, WS^.KillAirCount) / TICKS_PER_SECOND, 2) + '}');
+      KF('avg_kill_flight_sec', SafeDivD(WS^.KillAirTicks, WS^.KillAirCount) / TICKS_PER_SECOND, 2) + ', ' +
+      KI('hits_body', WS^.HitsBody) + ', ' + KI('hits_legs', WS^.HitsLegs) + ', ' + KI('headshot_kills', WS^.HSKills) + ', ' +
+      KF('damage_received', WS^.DamageReceived, 0) + ', ' + KF('longest_kill_m', WS^.LongestKill, 1) + ', ' +
+      KB('accuracy_applicable', CountsForAccuracy(SlotWeapon(k))) + '}');
   end;
   Put(W, '}, "modes": {');
   n := 0;
   for k := 0 to High(P^.ModeStats) do
   begin
     MS := @P^.ModeStats[k];
-    if MS^.Kills + MS^.Deaths + MS^.Wins + MS^.Loses = 0 then
+    if not ModeStatsPresent(MS^) then
       Continue;
     if n > 0 then
       Put(W, ', ');
     Inc(n);
     Put(W, JsonStr(LowerCase(ModeName(k))) + ': {' + KI('kills', MS^.Kills) + ', ' + KI('deaths', MS^.Deaths) + ', ' + KI('wins', MS^.Wins) + ', ' +
-      KI('loses', MS^.Loses) + ', ' + KI('caps', MS^.Caps) + ', ' + KI('time_sec', MS^.TimePlayed) + '}');
+      KI('loses', MS^.Loses) + ', ' + KI('draws', MS^.Draws) + ', ' + KI('caps', MS^.Caps) + ', ' + KI('time_sec', MS^.TimePlayed) + '}');
   end;
-  Put(W, '}}');
+  Put(W, '}');
+  PlayerMore(E, W, P^);
+  Put(W, '}');
 end;
 
 { players.json is built a part every timer run (StateLock is held only for that part) and handed to
@@ -587,7 +986,7 @@ begin
       Put(W, ',');
     Inc(FullCount);
     Put(W, LineEnding + '    ');
-    PlayerFull(E, W, Idx);
+    PlayerFull(E, W, Idx, E.PlayerRank(Idx));
   end;
   Job := NewJob(sjWritePart, 0, FullTag);
   if FullNext >= Length(FullIds) then
@@ -609,7 +1008,7 @@ begin
   end;
 end;
 
-function PlayerJson(E: TZSEngine; Index: LongInt): AnsiString;
+function PlayerJson(E: TZSEngine; Index: LongInt; Rank: LongInt): AnsiString;
 var
   W: TJson;
 begin
@@ -619,7 +1018,216 @@ begin
   NameCodepage := E.Cfg.SourceCodepage;
   W.Buf := '';
   W.Len := 0;
-  PlayerFull(E, W, Index);
+  if Rank < 0 then
+    Rank := E.PlayerRank(Index);
+  PlayerFull(E, W, Index, Rank);
+  Result := Text(W);
+end;
+
+{ ---------------- the whole record of a map and of the server (5.8, FullJson) ---------------- }
+
+{ the key of a weapon slot as players.json has it }
+function SlotKey(Slot: LongInt): AnsiString;
+begin
+  Result := LowerCase(SlotShortName(Slot));
+end;
+
+function MapJson(E: TZSEngine; Index: LongInt): AnsiString;
+var
+  W: TJson;
+  M: PMapProfile;
+  k, n, X, Y: LongInt;
+begin
+  Result := '';
+  if (Index < 0) or (Index >= E.DB.MapCount) then
+    Exit;
+  M := @E.DB.Maps[Index];
+  NameCodepage := E.Cfg.SourceCodepage;
+  W.Buf := '';
+  W.Len := 0;
+  MapObject(W, M^);
+  Result := Text(W);
+  { MapObject ends the object: the rest goes before its brace }
+  SetLength(Result, Length(Result) - 1);
+  W.Buf := '';
+  W.Len := 0;
+  Put(W, ', ' + KI('charlie_wins', M^.CharlieWins) + ', ' + KI('delta_wins', M^.DeltaWins) + ', "round_wins": {' +
+    KI('alpha', M^.AlphaRoundWins) + ', ' + KI('bravo', M^.BravoRoundWins) + ', ' + KI('charlie', M^.CharlieRoundWins) + ', ' +
+    KI('delta', M^.DeltaRoundWins) + '}, "flags": {' + KI('grabs', M^.FlagsGrabs) + ', ' + KI('returns', M^.FlagsReturns) + ', ' +
+    KI('drops', M^.FlagsDrop) + ', ' + KI('thrown', M^.FlagsThrown) + ', ' + KI('caps', M^.FlagsScore) + '}, ' +
+    KI('joins', M^.JoinGameCount) + ', ' + KI('leaves', M^.LeaveGameCount) + ', ' + KI('kicks', M^.KickedCount) + ', ' +
+    KI('joins_spectator', M^.JoinToSpectator) + ', ' + KS('fastest_cap_by', M^.FastestCapHolder) + ', ' +
+    KI('comebacks', M^.ComebackMatches) + ', ' + KI('close_matches', M^.CloseMatches) + ', ' + KI('aborted', M^.MatchesAborted) + ', ' +
+    KI('loads', M^.LoadCount) + ', ' + KF('avg_cap_sec', SafeDivD(M^.CapTimeSum, M^.CapTimeCount), 1) + ', ' +
+    KF('avg_score', SafeDivD(M^.ScoreSum - M^.ScoreBase, M^.ScoreCount), 1) + ', ' + KF('heal_regen_hp', M^.HealRegen, 0) + ', ' +
+    KT('first_played', M^.FirstPlayedTime) + ', ' + KT('last_loaded', M^.LastLoadedTime));
+  { how the survival rounds ended, the kills of each team }
+  Put(W, ', "rounds_end": {"elimination": [' + IntToStr(M^.RoundsElimination[1]) + ', ' + IntToStr(M^.RoundsElimination[2]) + ', ' +
+    IntToStr(M^.RoundsElimination[3]) + ', ' + IntToStr(M^.RoundsElimination[4]) + '], ' + KI('last_standing', M^.RoundsLastStanding) +
+    ', ' + KI('capture', M^.RoundsCapture) + ', ' + KI('no_survivor', M^.RoundsNoSurvivor) + ', ' + KI('map_change', M^.RoundsMapChange) +
+    '}, "kills_by_team": [' + IntToStr(M^.KillsByTeam[1]) + ', ' + IntToStr(M^.KillsByTeam[2]) + ', ' + IntToStr(M^.KillsByTeam[3]) +
+    ', ' + IntToStr(M^.KillsByTeam[4]) + ']');
+  { the weapons on the map: kills, picks (all, Alpha, Bravo) }
+  Put(W, ', "weapons": [');
+  n := 0;
+  for k := 0 to WSLOT_COUNT - 1 do
+    if (M^.WeaponKills[k] > 0) or (M^.WeaponPicks[k] > 0) then
+    begin
+      if n > 0 then
+        Put(W, ', ');
+      Inc(n);
+      Put(W, '{' + KS('key', SlotKey(k)) + ', ' + KS('name', SlotName(k)) + ', ' + KI('kills', M^.WeaponKills[k]) + ', ' +
+        KI('picks', M^.WeaponPicks[k]) + ', ' + KI('picks_alpha', M^.WeaponPicksTeam[1, k]) + ', ' +
+        KI('picks_bravo', M^.WeaponPicksTeam[2, k]) + '}');
+    end;
+  { the weapon matchups: [killer, victim, kills] }
+  Put(W, '], "matchups": [');
+  n := 0;
+  for k := 0 to High(M^.Matchups) do
+    if (M^.Matchups[k].Kills > 0) and (M^.Matchups[k].Killer >= 0) and (M^.Matchups[k].Killer < WSLOT_COUNT) and
+       (M^.Matchups[k].Victim >= 0) and (M^.Matchups[k].Victim < WSLOT_COUNT) then
+    begin
+      if n > 0 then
+        Put(W, ', ');
+      Inc(n);
+      Put(W, '[' + JsonStr(SlotKey(M^.Matchups[k].Killer)) + ', ' + JsonStr(SlotKey(M^.Matchups[k].Victim)) + ', ' +
+        IntToStr(M^.Matchups[k].Kills) + ']');
+    end;
+  { the heat: cells of 64 x 64 pixels of the map, [x, y, kills, deaths] (x, y: the cell, its left top corner
+    at x * 64, y * 64), the box of the map and the bases of the flags }
+  Put(W, '], "heat": {"cell_px": 64, "cells": [');
+  for k := 0 to High(M^.Heat) do
+  begin
+    if k > 0 then
+      Put(W, ',');
+    X := (M^.Heat[k].Cell mod 4096) - 2048;
+    Y := (M^.Heat[k].Cell div 4096) - 2048;
+    Put(W, '[' + IntToStr(X) + ',' + IntToStr(Y) + ',' + IntToStr(M^.Heat[k].Kills) + ',' + IntToStr(M^.Heat[k].Deaths) + ']');
+  end;
+  Put(W, ']}, "bounds": [' + FloatStr(M^.MinX, 0) + ', ' + FloatStr(M^.MinY, 0) + ', ' + FloatStr(M^.MaxX, 0) + ', ' +
+    FloatStr(M^.MaxY, 0) + '], "flag_bases": {"alpha": [' + FloatStr(M^.AlphaFlagX, 0) + ', ' + FloatStr(M^.AlphaFlagY, 0) +
+    '], "bravo": [' + FloatStr(M^.BravoFlagX, 0) + ', ' + FloatStr(M^.BravoFlagY, 0) + ']}}');
+  Result := Result + Text(W);
+end;
+
+function SeasonClimbJSON(const Items: TClimbSeasonEntries; Limit: LongInt): AnsiString;
+var W: TJson; J: LongInt;
+begin
+  W.Buf:=''; W.Len:=0; Put(W,'[');
+  for J:=0 to Min(High(Items),Limit-1) do begin
+    if J>0 then Put(W,',');
+    Put(W,'{'+KI('id',Items[J].Id)+','+KS('name',Items[J].Name)+','+KF('points',Items[J].Points,3)+','+KI('results',Items[J].Results)+'}');
+  end;
+  Put(W,']'); Result:=Text(W);
+end;
+
+function ServerJson(E: TZSEngine): AnsiString;
+var
+  T: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
+begin
+  CollectWeaponTotals(E, T);
+  Result := ServerJson(E, T);
+end;
+
+function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiString;
+const
+  DAILY_MAX = 180;
+var
+  W: TJson;
+  S: ^TServerRecords;
+  k, j, n, First: LongInt;
+  SE: ^TSeasonEntry;
+begin
+  NameCodepage := E.Cfg.SourceCodepage;
+  S := @E.DB.Server;
+  W.Buf := '';
+  W.Len := 0;
+  Put(W, '{' + KI('peak_online', S^.PeakOnlineCount) + ', ' + KT('peak_online_date', S^.PeakOnlineDate) + ', ' +
+    KI('peak_online_sec', S^.PeakOnlineDurationSec) + ', ' + KI('total_matches', S^.TotalMatches) + ', ' +
+    KI('score_fixes', S^.ScoreFixes) + ', ' + KI('voided_captures', S^.VoidedCaptures) + ', "season": {' + KI('id', S^.SeasonId) + ', ' +
+    KT('start', S^.SeasonStart) + ', ' + KT('end', S^.SeasonEnd) + '}');
+  if E.Cfg.ClimbEnabled then Put(W,', "climb_season": '+SeasonClimbJSON(E.ClimbSeasonBoard,E.Cfg.SeasonArchiveTop));
+  { the players on the server by the hour of the day, and by the day of the week (0 = Sunday) and the
+    hour: player-seconds }
+  Put(W, ', "hourly": [');
+  for k := 0 to 23 do
+  begin
+    if k > 0 then
+      Put(W, ',');
+    Put(W, IntToStr(S^.HourlyActivity[k]));
+  end;
+  Put(W, '], "weekday_hour": [');
+  for k := 0 to 6 do
+  begin
+    if k > 0 then
+      Put(W, ',');
+    Put(W, '[');
+    for j := 0 to 23 do
+    begin
+      if j > 0 then
+        Put(W, ',');
+      Put(W, IntToStr(S^.WeekdayHour[k, j]));
+    end;
+    Put(W, ']');
+  end;
+  { the weapons of the server (as stats.json), the weapon matchups [killer, victim, kills] }
+  Put(W, '], "weapons": ');
+  WriteWeaponsArray(E, W, Totals);
+  Put(W, ', "matchups": [');
+  n := 0;
+  for k := 0 to WSLOT_COUNT - 1 do
+    for j := 0 to WSLOT_COUNT - 1 do
+      if S^.Matchups[k, j] > 0 then
+      begin
+        if n > 0 then
+          Put(W, ',');
+        Inc(n);
+        Put(W, '[' + JsonStr(SlotKey(k)) + ',' + JsonStr(SlotKey(j)) + ',' + IntToStr(S^.Matchups[k, j]) + ']');
+      end;
+  { the days, the newest last (at most DAILY_MAX) }
+  Put(W, '], "daily": [');
+  First := Max(0, Length(S^.Daily) - DAILY_MAX);
+  for k := First to High(S^.Daily) do
+  begin
+    if k > First then
+      Put(W, ', ');
+    with S^.Daily[k] do
+      Put(W, '{' + KT('day', Day) + ', ' + KI('uniques', Uniques) + ', ' + KI('new_players', NewPlayers) + ', ' +
+        KI('sessions', Sessions) + ', ' + KI('play_sec', PlaySeconds) + ', ' + KI('peak_online', PeakOnline) + ', ' +
+        KI('kills', Kills) + '}');
+  end;
+  { the seasons that ended, the newest first, with their best players }
+  Put(W, '], "seasons": [');
+  n := 0;
+  for k := High(E.DB.Seasons) downto 0 do
+  begin
+    if n > 0 then
+      Put(W, ', ');
+    Inc(n);
+    Put(W, '{' + KI('id', E.DB.Seasons[k].Id) + ', ' + KT('start', E.DB.Seasons[k].StartDate) + ', ' +
+      KT('end', E.DB.Seasons[k].EndDate) + ', "top": [');
+    for j := 0 to High(E.DB.Seasons[k].Entries) do
+    begin
+      if j > 0 then
+        Put(W, ', ');
+      SE := @E.DB.Seasons[k].Entries[j];
+      Put(W, '{' + KI('place', SE^.Place) + ', ' + KI('id', SE^.ProfileId) + ', ' + KS('name', SE^.Name) + ', ' +
+        KI('season_points', SE^.SeasonPoints) + ', ' + KI('points', SE^.Points) + ', ' + KI('kills', SE^.Kills) + ', ' +
+        KI('deaths', SE^.Deaths) + ', ' + KI('caps', SE^.Caps) + ', ' + KI('wins', SE^.Wins) + ', ' + KI('time_sec', SE^.TimePlayed) + '}');
+    end;
+    Put(W, '], "climb": '+SeasonClimbJSON(E.DB.Seasons[k].Climb,Length(E.DB.Seasons[k].Climb))+'}');
+  end;
+  { how well the team balance foretold the winner of two-team matches: the matches, the mean squared
+    error (Brier), and by the chance it gave Alpha in tenths: the matches and Alpha's wins }
+  Put(W, '], "balance_prediction": {' + KI('matches', S^.BalPredCount) + ', ' +
+    KF('brier', SafeDivD(S^.BalBrierSum, S^.BalPredCount), 3) + ', "bins": [');
+  for k := 0 to 9 do
+  begin
+    if k > 0 then
+      Put(W, ',');
+    Put(W, '[' + IntToStr(S^.BalBinCount[k]) + ',' + IntToStr(S^.BalBinWins[k]) + ']');
+  end;
+  Put(W, ']}}');
   Result := Text(W);
 end;
 
@@ -792,6 +1400,8 @@ begin
     LastExportMs := NowMs;
     if E.Cfg.JSONExportEnabled then
       WriteText(E, E.Cfg.JSONExportPath, StatsJson(E), Tag);
+    if E.Cfg.ClimbEnabled and E.Cfg.ClimbJsonExport then
+      WriteText(E, E.Cfg.ClimbJsonPath, ClimbJson(E), Tag);
     { players.json: a new one, unless one is still being built - that one carries the asker's mark;
       the mark behind the files says the asker has heard everything }
     if E.Cfg.FullExportEnabled and (E.IO <> nil) and (Trim(E.Cfg.FullExportPath) <> '') then

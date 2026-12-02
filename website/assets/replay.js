@@ -1,0 +1,2940 @@
+// ZitroStats website: the replay viewer.
+// With the game's files (config.php asset_dirs) the map is the map file itself drawn as the game draws
+// it - its texture and vertex colours, the background, the smooth edges (WebGL) - and every runner is the
+// game's soldier: its body parts (gostek-gfx) on the skeleton the game's animations (anims/*.poa) move,
+// chosen from the keys of every tick as the game chooses them (Control.pas, Sprites.pas, GostekGraphics).
+// Without them the walls the server sent to the database are drawn flat. Several runs play side by side.
+'use strict';
+(function () {
+  var TF_GROUND = 1, TF_CROUCH = 2, TF_PRONE = 4, TF_RIGHT = 8, TF_FLAG = 16, TF_SPAWN = 32;
+  // the keys of a tick (Net.pas EncodeKeys: B1 left ... B12 flag throw)
+  var K_LEFT = 1, K_RIGHT = 2, K_UP = 4, K_CROUCH = 8, K_FIRE = 16, K_JET = 32, K_NADE = 64, K_CHANGE = 128,
+    K_RELOAD = 512, K_PRONE = 1024;
+
+  // ---------------- the kinds of polygons ----------------
+
+  // the colours of Soldat Map Studio for the polygons that do something (ice is aqua, deadly red ...)
+  var TYPE_COLOR = {
+    1: '#fbbf24', 2: '#38bdf8', 3: '#a855f7', 4: '#67e8f9', 5: '#ef4444', 6: '#dc2626', 7: '#f97316', 8: '#22c55e',
+    9: '#ff4500', 10: '#fca5a5', 11: '#f87171', 12: '#93c5fd', 13: '#60a5fa', 14: '#fde047', 15: '#eab308', 16: '#86efac',
+    17: '#4ade80', 18: '#ec4899', 19: '#f59e0b', 20: '#fb7185', 21: '#e879f9', 22: '#c084fc', 23: '#f472b6'
+  };
+  // the flat look without the map file
+  function polyStyle(t) {
+    if (t === 4) return 'ice';
+    if (t === 5 || t === 6 || t === 9 || t === 19) return 'deadly';
+    if (t === 18) return 'bouncy';
+    if (t === 11) return 'alpha';
+    if (t === 13) return 'bravo';
+    if (t === 15) return 'charlie';
+    if (t === 17) return 'delta';
+    if (t === 1 || t === 3 || t === 10 || t === 12 || t === 14 || t === 16 || t === 24 || t === 25) return 'pass';
+    return 'solid';
+  }
+  var FILL = {
+    solid: '#5b6b8c', pass: 'rgba(120,135,170,0.13)', ice: '#67e8f9', deadly: '#ef4444', bouncy: '#ec4899',
+    alpha: 'rgba(230,70,70,0.55)', bravo: 'rgba(70,120,230,0.55)', charlie: 'rgba(230,200,60,0.55)', delta: 'rgba(80,200,90,0.55)'
+  };
+  var ORDER = ['pass', 'solid', 'ice', 'bouncy', 'alpha', 'bravo', 'charlie', 'delta', 'deadly'];
+
+  function hexRgb(h) {
+    var n = parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function fmt(ticks) {
+    var ms = Math.max(0, Math.round(ticks * 1000 / 60));
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    return m + ':' + String(s % 60).padStart(2, '0') + '.' + String(ms % 1000).padStart(3, '0');
+  }
+
+  function parseCps(text) {
+    var out = [];
+    (text || '').split(';').forEach(function (p) {
+      var n = p.split(',').map(Number);
+      if (n.length === 3 && n.every(isFinite)) out.push({ x: n[0], y: n[1], r: Math.max(8, n[2]) });
+    });
+    return out;
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // ---------------- the map file (.pms; the layout of Soldat Map Studio's pmsParser) ----------------
+
+  function parsePms(buf) {
+    var dv = new DataView(buf), p = 0, n = buf.byteLength;
+    var dec = null;
+    try { dec = new TextDecoder('windows-1250'); } catch (e) { dec = null; }
+    function need(k) { if (p + k > n) throw new Error('short map file'); }
+    function i32() { need(4); var v = dv.getInt32(p, true); p += 4; return v; }
+    function u8() { need(1); return dv.getUint8(p++); }
+    function u16() { need(2); var v = dv.getUint16(p, true); p += 2; return v; }
+    function f32() { need(4); var v = dv.getFloat32(p, true); p += 4; return isFinite(v) ? v : 0; }
+    function str(max) {
+      need(max + 1);
+      var len = Math.min(dv.getUint8(p), max), bytes = new Uint8Array(buf, p + 1, len), end = 0;
+      while (end < len && bytes[end] !== 0) end++;
+      p += max + 1;
+      var b = bytes.subarray(0, end);
+      return dec ? dec.decode(b) : String.fromCharCode.apply(null, b);
+    }
+    function color() { var b = u8(), g = u8(), r = u8(), a = u8(); return [r, g, b, a]; }
+    var m = {};
+    m.version = i32();
+    m.name = str(38);
+    m.texture = str(24);
+    m.bgTop = color();
+    m.bgBottom = color();
+    // the fuel of the jets (PolyMap.pas: StartJet := 119 * StartJet div 100)
+    m.startJet = Math.floor(119 * i32() / 100);
+    u8(); u8(); u8(); u8(); i32();
+    var count = i32();
+    if (count < 0 || count > 100000) throw new Error('bad polygon count');
+    m.polys = new Array(count);
+    for (var i = 0; i < count; i++) {
+      var v = [];
+      for (var k = 0; k < 3; k++) {
+        var x = f32(), y = f32();
+        f32(); f32();
+        var c = color(), uu = f32(), vv = f32();
+        v.push({ x: x, y: y, c: c, u: uu, v: vv });
+      }
+      // the normals of the sides (the physics: which way a side pushes out; the third one's length: bounce)
+      var nn = [];
+      for (k = 0; k < 3; k++) {
+        var nx = f32(), ny = f32();
+        f32();
+        nn.push([nx, ny]);
+      }
+      m.polys[i] = { v: v, n: nn, t: u8() };
+    }
+    m.secDiv = i32();
+    m.secNum = i32();
+    if (m.secNum < 0 || m.secNum > 200) throw new Error('bad sectors');
+    var side = 2 * m.secNum + 1;
+    m.sectors = new Array(side * side);
+    for (i = 0; i < side * side; i++) {
+      var cnt = u16(), arr = new Uint16Array(cnt);
+      for (k = 0; k < cnt; k++) arr[k] = u16();
+      m.sectors[i] = arr;
+    }
+    // the sceneries: where each picture stands (44 bytes), then the list of the pictures (55 bytes)
+    var props = i32();
+    if (props < 0 || props > 50000) throw new Error('bad scenery count');
+    m.props = [];
+    for (i = 0; i < props; i++) {
+      need(44);
+      var o = p;
+      m.props.push({
+        on: dv.getUint8(o) !== 0, style: dv.getUint16(o + 2, true), w: dv.getInt32(o + 4, true), h: dv.getInt32(o + 8, true),
+        x: dv.getFloat32(o + 12, true), y: dv.getFloat32(o + 16, true), r: dv.getFloat32(o + 20, true),
+        sx: dv.getFloat32(o + 24, true), sy: dv.getFloat32(o + 28, true), a: dv.getUint8(o + 32),
+        c: [dv.getUint8(o + 38), dv.getUint8(o + 37), dv.getUint8(o + 36)], level: dv.getUint8(o + 40)
+      });
+      p += 44;
+    }
+    var scen = i32();
+    if (scen < 0 || scen > 50000) throw new Error('bad scenery list');
+    m.scenery = [];
+    for (i = 0; i < scen; i++) {
+      m.scenery.push(str(50));
+      p += 4;
+    }
+    m.colliders = [];
+    m.spawns = [];
+    try {
+      var cols = i32();
+      for (i = 0; i < cols; i++) {
+        var on = u8(); p += 3;
+        var cx = f32(), cy = f32(), cr = f32();
+        if (on) m.colliders.push([cx, cy, cr]);
+      }
+      var sps = i32();
+      for (i = 0; i < sps; i++) {
+        var act = u8(); p += 3;
+        var sx = i32(), sy = i32(), st = i32();
+        if (act && Math.abs(sx) < 2000000 && Math.abs(sy) < 2000000) m.spawns.push([sx, sy, st]);
+      }
+    } catch (e) { /* an old map without them */ }
+    return m;
+  }
+
+  // ---------------- the game's files ----------------
+
+  var imageCache = {};
+
+  function loadImage(url) {
+    return new Promise(function (ok, bad) {
+      var img = new Image();
+      img.onload = function () { ok(img); };
+      img.onerror = function () { bad(new Error('image ' + url)); };
+      img.src = url;
+    });
+  }
+
+  // a picture of the game as a canvas; colorKey: pure green is see-through, as the game makes it
+  function loadAsset(base, kind, name, colorKey) {
+    var key = base + '|' + kind + '|' + name + '|' + (colorKey ? 1 : 0);
+    if (imageCache[key]) return imageCache[key];
+    var url = base + '&kind=' + kind + '&name=' + encodeURIComponent(name);
+    imageCache[key] = loadImage(url).catch(function () { return loadImage(url + '&png=1'); }).then(function (img) {
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      var x = c.getContext('2d');
+      x.drawImage(img, 0, 0);
+      if (colorKey) {
+        var d = x.getImageData(0, 0, c.width, c.height), px = d.data;
+        for (var i = 0; i < px.length; i += 4) {
+          if (px[i] === 0 && px[i + 1] === 255 && px[i + 2] === 0) px[i] = px[i + 1] = px[i + 2] = px[i + 3] = 0;
+        }
+        x.putImageData(d, 0, 0);
+      }
+      return c;
+    }).catch(function () { return null; });
+    return imageCache[key];
+  }
+
+  function fetchBuffer(url) {
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  }
+
+  // ---------------- the smooth edges (PolyMap.pas, as Soldat Map Studio draws them) ----------------
+
+  var EDGE_SKIP = { 1: 1, 2: 1, 3: 1, 11: 1, 24: 1, 25: 1 };
+
+  function pointInPoly(px, py, a, b, c) {
+    var apX = px - a.x, apY = py - a.y;
+    var pAb = (b.x - a.x) * apY - (b.y - a.y) * apX > 0;
+    var pAc = (c.x - a.x) * apY - (c.y - a.y) * apX > 0;
+    if (pAc === pAb) return false;
+    if (((c.x - b.x) * (py - b.y) - (c.y - b.y) * (px - b.x) > 0) !== pAb) return false;
+    return true;
+  }
+
+  function pascalRound(v) {
+    var f = Math.floor(v), d = v - f;
+    if (d > 0.5) return f + 1;
+    if (d < 0.5) return f;
+    return f % 2 === 0 ? f : f + 1;
+  }
+
+  function edgeCoverageTest(m) {
+    var n = m.secNum, div = m.secDiv, side = 2 * n + 1, polys = m.polys;
+    if (div > 0 && m.sectors.length === side * side) {
+      return function (mx, my, self) {
+        var kx = pascalRound(mx / div), ky = pascalRound(my / div);
+        if (!(kx > -n && kx < n && ky > -n && ky < n)) return false;
+        var list = m.sectors[(kx + n) * side + (ky + n)];
+        for (var j = 0; j < list.length; j++) {
+          var w = list[j] - 1;
+          if (w === self || w < 0 || w >= polys.length) continue;
+          var pw = polys[w];
+          if (EDGE_SKIP[pw.t]) continue;
+          if (pointInPoly(mx, my, pw.v[0], pw.v[1], pw.v[2])) return true;
+        }
+        return false;
+      };
+    }
+    return function (mx, my, self) {
+      for (var w = 0; w < polys.length; w++) {
+        if (w === self || EDGE_SKIP[polys[w].t]) continue;
+        var v = polys[w].v;
+        if (pointInPoly(mx, my, v[0], v[1], v[2])) return true;
+      }
+      return false;
+    };
+  }
+
+  // GfxMat3Transform corners of a w x h picture (Soldat Map Studio computeTransformCorners)
+  function corners(tx, ty, w, h, sx, sy, cx, cy, r) {
+    var c = Math.cos(r), s = Math.sin(r);
+    var m0 = c * sx, m3 = -s * sy, m6 = tx + cy * s - c * cx + cx;
+    var m1 = s * sx, m4 = c * sy, m7 = ty - cx * s - c * cy + cy;
+    return [m6, m7, m0 * w + m6, m1 * w + m7, m0 * w + m3 * h + m6, m1 * w + m4 * h + m7, m3 * h + m6, m4 * h + m7];
+  }
+
+  // ---------------- the map in WebGL ----------------
+
+  var VS = 'attribute vec2 aPos; attribute vec2 aUV; attribute vec4 aColor; uniform vec4 uCam;' +
+    'varying vec2 vUV; varying vec4 vColor;' +
+    'void main() { gl_Position = vec4((aPos.x - uCam.x) * uCam.z, -(aPos.y - uCam.y) * uCam.w, 0.0, 1.0); vUV = aUV; vColor = aColor; }';
+  // texture x vertex colour (premultiplied), the game's mipmap bias of -0.5
+  var FS = 'precision mediump float; varying vec2 vUV; varying vec4 vColor; uniform sampler2D uTex;' +
+    'void main() { vec4 t = texture2D(uTex, vUV, -0.5); float a = vColor.a; gl_FragColor = t * vec4(vColor.rgb * a, a); }';
+
+  function MapGL(canvas) {
+    var opts = { alpha: false, antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: false };
+    var gl = canvas.getContext('webgl2', opts);
+    this.v2 = !!gl;
+    if (!gl) gl = canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts);
+    if (!gl) throw new Error('no webgl');
+    this.gl = gl;
+    var prog = gl.createProgram();
+    [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]].forEach(function (s) {
+      var sh = gl.createShader(s[0]);
+      gl.shaderSource(sh, s[1]);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(prog, sh);
+    });
+    gl.bindAttribLocation(prog, 0, 'aPos');
+    gl.bindAttribLocation(prog, 1, 'aUV');
+    gl.bindAttribLocation(prog, 2, 'aColor');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    this.prog = prog;
+    this.uCam = gl.getUniformLocation(prog, 'uCam');
+    this.uTex = gl.getUniformLocation(prog, 'uTex');
+    this.buf = gl.createBuffer();
+    this.white = this.texture(null, false);
+    this.mainTex = this.white;
+    this.edgeTex = null;
+    this.ranges = {};
+  }
+
+  function isPot(n) { return (n & (n - 1)) === 0; }
+
+  // repeat: the polygon texture (wraps, mipmaps); mip: a picture drawn smaller than it is (the soldier)
+  MapGL.prototype.texture = function (src, repeat, mip) {
+    var gl = this.gl, t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    // the pictures premultiplied, as the shader and the blending (ONE, ONE_MINUS_SRC_ALPHA) take them
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (!src) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
+    // WebGL 1 repeats and mipmaps only power-of-two pictures: such a copy, scaled (the UVs are 0..1)
+    mip = repeat || mip;
+    if (!this.v2 && mip && !(isPot(src.width) && isPot(src.height))) {
+      var c = document.createElement('canvas');
+      c.width = Math.pow(2, Math.ceil(Math.log2(src.width)));
+      c.height = Math.pow(2, Math.ceil(Math.log2(src.height)));
+      c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+      src = c;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    return t;
+  };
+
+  // the vertices of the map: x, y, u, v, r, g, b, a (8 floats), drawn in ranges in the game's order
+  // scen: the textures of the sceneries by their number in the map's list (null: none yet)
+  MapGL.prototype.build = function (m, edgeSize, scen) {
+    var out = [], ranges = {};
+    function vert(x, y, u, v, r, g, b, a) { out.push(x, y, u, v, r / 255, g / 255, b / 255, a / 255); }
+    function quad(c, uv, col) {
+      var idx = [0, 1, 2, 2, 3, 0];
+      for (var k = 0; k < 6; k++) {
+        var i = idx[k];
+        vert(c[2 * i], c[2 * i + 1], uv[2 * i], uv[2 * i + 1], col[i][0], col[i][1], col[i][2], col[i][3]);
+      }
+    }
+    function begin(name) { ranges[name] = { first: out.length / 8, count: 0 }; }
+    function end(name) { ranges[name].count = out.length / 8 - ranges[name].first; }
+
+    // 1. the background: its top colour above, a gradient across the map, its bottom colour below
+    var d = 25 * Math.max(m.secDiv || 1, 10), H = 500000, top = m.bgTop, btm = m.bgBottom;
+    begin('bg');
+    quad([-H, -H, H, -H, H, -d, -H, -d], [0, 0, 1, 0, 1, 1, 0, 1], [top, top, top, top].map(function (c) { return [c[0], c[1], c[2], 255]; }));
+    quad([-H, -d, H, -d, H, d, -H, d], [0, 0, 1, 0, 1, 1, 0, 1],
+      [top, top, btm, btm].map(function (c) { return [c[0], c[1], c[2], 255]; }));
+    quad([-H, d, H, d, H, H, -H, H], [0, 0, 1, 0, 1, 1, 0, 1], [btm, btm, btm, btm].map(function (c) { return [c[0], c[1], c[2], 255]; }));
+    end('bg');
+
+    // 2. the smooth edges: every side of a polygon no other polygon covers
+    var back = [], front = [];
+    if (edgeSize) {
+      var covered = edgeCoverageTest(m);
+      m.polys.forEach(function (poly, i) {
+        var isBack = poly.t === 24 || poly.t === 25, j = 2;
+        for (var k = 0; k < 3; k++) {
+          var a = poly.v[k], b = poly.v[j];
+          j = k;
+          if (Math.min(a.c[3], b.c[3]) <= 128) continue;
+          if (covered(a.x + (b.x - a.x) * 0.5, a.y + (b.y - a.y) * 0.5, i)) continue;
+          (isBack ? back : front).push([a, b]);
+        }
+      });
+    }
+    function edges(list) {
+      list.forEach(function (e) {
+        var a = e[0], b = e[1], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+        if (len < 0.001) return;
+        var c = corners(a.x, a.y, edgeSize.w, edgeSize.h, len / 90, 1, 0, 0.5, Math.atan2(dy, dx));
+        var ca = [a.c[0], a.c[1], a.c[2], Math.trunc(a.c[3] * 0.75)], cb = [b.c[0], b.c[1], b.c[2], Math.trunc(b.c[3] * 0.75)];
+        quad(c, [0, 0, 1, 0, 1, 1, 0, 1], [ca, cb, cb, ca]);
+      });
+    }
+    function polys(backSide) {
+      m.polys.forEach(function (poly) {
+        if ((poly.t === 24 || poly.t === 25) !== backSide) return;
+        poly.v.forEach(function (v) { vert(v.x, v.y, v.u, v.v, v.c[0], v.c[1], v.c[2], v.c[3]); });
+      });
+    }
+    begin('edgeBack'); edges(back); end('edgeBack');
+    begin('polyBack'); polys(true); end('polyBack');
+    begin('edgeFront'); edges(front); end('edgeFront');
+    begin('polyFront'); polys(false); end('polyFront');
+
+    // the kinds of polygons in their colours, over the map
+    begin('types');
+    m.polys.forEach(function (poly) {
+      var col = TYPE_COLOR[poly.t];
+      if (!col) return;
+      var rgb = hexRgb(col);
+      poly.v.forEach(function (v) { vert(v.x, v.y, 0, 0, rgb[0], rgb[1], rgb[2], 150); });
+    });
+    end('types');
+    // the sides of every polygon (lines)
+    begin('lines');
+    m.polys.forEach(function (poly) {
+      if (poly.t === 24 || poly.t === 25) return;
+      var col = TYPE_COLOR[poly.t] ? hexRgb(TYPE_COLOR[poly.t]) : [235, 240, 250];
+      for (var k = 0; k < 3; k++) {
+        var a = poly.v[k], b = poly.v[(k + 1) % 3];
+        vert(a.x, a.y, 0, 0, col[0], col[1], col[2], 200);
+        vert(b.x, b.y, 0, 0, col[0], col[1], col[2], 200);
+      }
+    });
+    end('lines');
+
+    // the sceneries by their level (0 behind the soldiers, 1 before them, 2 before the polygons), in the
+    // order of the map file, each picture on its quad (Soldat Map Studio computePropCorners)
+    var calls = [[], [], []];
+    if (scen) {
+      for (var level = 0; level <= 2; level++) {
+        m.props.forEach(function (p) {
+          if (!p.on || p.level !== level || p.style < 1 || p.style > m.scenery.length || !p.w || !p.h) return;
+          if (!(Math.abs(p.x) < 200000 && Math.abs(p.y) < 200000)) return;
+          var info = scen[p.style - 1];
+          if (!info) return;
+          var first = out.length / 8, col = [p.c[0], p.c[1], p.c[2], p.a];
+          var c = corners(p.x, p.y, p.w, p.h, isFinite(p.sx) ? p.sx : 1, isFinite(p.sy) ? p.sy : 1, 0, 1, -(isFinite(p.r) ? p.r : 0));
+          quad(c, [info.u0, info.v0, info.u1, info.v0, info.u1, info.v1, info.u0, info.v1], [col, col, col, col]);
+          var list = calls[level], last = list[list.length - 1];
+          if (last && last.tex === info.tex && last.first + last.count === first) last.count += 6;
+          else list.push({ tex: info.tex, first: first, count: 6 });
+        });
+      }
+    }
+
+    var gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    this.ranges = ranges;
+    this.props = calls;
+  };
+
+  // a scenery picture as the game packs it: a see-through border of 8 pixels around it (its edges fade as
+  // in the game's atlas), mipmaps; the part of the texture the picture covers
+  MapGL.prototype.sceneryTexture = function (src) {
+    var pad = 8, c = document.createElement('canvas');
+    c.width = src.width + 2 * pad;
+    c.height = src.height + 2 * pad;
+    c.getContext('2d').drawImage(src, pad, pad);
+    return {
+      tex: this.texture(c, false, true),
+      u0: pad / c.width, v0: pad / c.height, u1: (pad + src.width) / c.width, v1: (pad + src.height) / c.height
+    };
+  };
+
+  MapGL.prototype.attribs = function (buf) {
+    var gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+  };
+
+  // pictures on quads, each its own texture: {tex, c: the 4 corners (8 numbers), col: [r, g, b] 0..1, a: 0..1}
+  MapGL.prototype.sprites = function (list) {
+    if (!list.length) return;
+    var gl = this.gl, data = new Float32Array(list.length * 48), uv = [0, 0, 1, 0, 1, 1, 0, 1], idx = [0, 1, 2, 2, 3, 0];
+    list.forEach(function (s, n) {
+      for (var k = 0; k < 6; k++) {
+        var i = idx[k], o = n * 48 + k * 8;
+        data[o] = s.c[2 * i]; data[o + 1] = s.c[2 * i + 1];
+        data[o + 2] = uv[2 * i]; data[o + 3] = uv[2 * i + 1];
+        data[o + 4] = s.col[0]; data[o + 5] = s.col[1]; data[o + 6] = s.col[2]; data[o + 7] = s.a === undefined ? 1 : s.a;
+      }
+    });
+    if (!this.dyn) this.dyn = gl.createBuffer();
+    this.attribs(this.dyn);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    list.forEach(function (s, n) {
+      gl.bindTexture(gl.TEXTURE_2D, s.tex);
+      gl.drawArrays(gl.TRIANGLES, n * 6, 6);
+    });
+    this.attribs(this.buf);
+  };
+
+  // the map in the game's order (GameRendering.pas RenderFrame): the background, the back polygons, the
+  // sceneries of level 0, between (the soldiers and their sparks), level 1, the polygons, level 2
+  MapGL.prototype.draw = function (W, H, dpr, cam, opt, between) {
+    var gl = this.gl, r = this.ranges;
+    gl.viewport(0, 0, Math.round(W * dpr), Math.round(H * dpr));
+    gl.clearColor(0.043, 0.055, 0.078, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!r.bg) return;
+    gl.useProgram(this.prog);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enableVertexAttribArray(0);
+    gl.enableVertexAttribArray(1);
+    gl.enableVertexAttribArray(2);
+    this.attribs(this.buf);
+    gl.uniform4f(this.uCam, cam.x, cam.y, cam.z * 2 / W, cam.z * 2 / H);
+    gl.uniform1i(this.uTex, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    var self = this;
+    function run(name, tex, mode) {
+      var x = r[name];
+      if (!x || !x.count) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.drawArrays(mode === undefined ? gl.TRIANGLES : mode, x.first, x.count);
+    }
+    function props(level) {
+      if (!opt.scenery || !self.props) return;
+      self.props[level].forEach(function (c) {
+        gl.bindTexture(gl.TEXTURE_2D, c.tex);
+        gl.drawArrays(gl.TRIANGLES, c.first, c.count);
+      });
+    }
+    run('bg', this.white);
+    if (this.edgeTex) run('edgeBack', this.edgeTex);
+    run('polyBack', this.mainTex);
+    props(0);
+    if (between) between(this);
+    props(1);
+    if (this.edgeTex) run('edgeFront', this.edgeTex);
+    run('polyFront', this.mainTex);
+    props(2);
+    if (opt.types) run('types', self.white);
+    if (opt.edges) run('lines', self.white, gl.LINES);
+  };
+
+  // ---------------- the soldier (gostek) ----------------
+
+  // the animations the legs and the body take (Anims.pas): file, ticks a frame, loops
+  var ANIMS = {
+    stand: ['stoi', 3, true], run: ['biega', 1, true], runback: ['biegatyl', 1, true], jump: ['skok', 1, false],
+    jumpside: ['skokwbok', 1, false], fall: ['spada', 1, false], crouch: ['kuca', 1, false], crouchrun: ['kucaidzie', 2, true],
+    crouchrunback: ['kucaidzietyl', 2, true], roll: ['skokdolobrot', 1, false], rollback: ['skokdolobrottyl', 1, false],
+    prone: ['lezy', 1, false], pronemove: ['lezyidzie', 2, true], getup: ['wstaje', 1, false], aim: ['celuje', 2, false],
+    // the moves of the weapons (Sprites.pas Fire, Control.pas): the recoil of each weapon, the throw of a grenade,
+    // the change of the weapon, the reload, a punch; played from the demo's events (shots, weapons, ammo)
+    recoil: ['odrzut', 1, false], smallrecoil: ['odrzut2', 1, false], aimrecoil: ['celujeodrzut', 1, false],
+    shotgun: ['shotgun', 1, false], barret: ['barret', 9, false], throw: ['rzuca', 1, false], change: ['change', 1, false],
+    reload: ['laduje', 2, false], reloadbow: ['strzala', 1, false], punch: ['bije', 1, false]
+  };
+  // the moves of the body the weapons' moves do not cut (a roll, lying down, getting up)
+  var BODY_KEEP = { roll: 1, rollback: 1, prone: 1, pronemove: 1, getup: 1 };
+
+  // anims/*.poa: frames of 20 points; x = -3 x / 1.1, y = -3 z (Anims.pas LoadFromFile)
+  function parsePoa(text) {
+    var lines = text.split(/\r?\n/), frames = [[]], i = 0;
+    while (i < lines.length) {
+      var l = lines[i].trim();
+      if (l === 'ENDFILE') break;
+      if (l === 'NEXTFRAME') { frames.push([]); i++; continue; }
+      if (l === '') { i++; continue; }
+      var idx = parseInt(l, 10), x = parseFloat(lines[i + 1]), z = parseFloat(lines[i + 3]);
+      if (idx >= 1 && idx <= 20) frames[frames.length - 1][idx] = [-3 * x / 1.1, -3 * z];
+      i += 4;
+    }
+    frames.forEach(function (f) { for (var k = 1; k <= 20; k++) if (!f[k]) f[k] = [0, 0]; });
+    return frames;
+  }
+
+  // the body parts drawn (GostekGraphics.inc, in its order): picture, points p1 p2, centre, flip, flex, colour
+  var PARTS = [
+    { img: 'udo', p1: 6, p2: 3, cx: 0.2, cy: 0.5, flip: 1, flex: 5, col: 'pants' },
+    { img: 'stopa', jet: 'lecistopa', p1: 2, p2: 18, cx: 0.35, cy: 0.35, flip: 1, flex: 0, col: 'none' },
+    { img: 'noga', p1: 3, p2: 2, cx: 0.15, cy: 0.55, flip: 1, flex: 0, col: 'pants' },
+    { img: 'ramie', p1: 11, p2: 14, cx: 0, cy: 0.5, flip: 1, flex: 0, col: 'main' },
+    { img: 'reka', p1: 14, p2: 15, cx: 0, cy: 0.5, flip: 0, flex: 5, col: 'main' },
+    { img: 'dlon', p1: 15, p2: 19, cx: 0, cy: 0.4, flip: 1, flex: 0, col: 'skin' },
+    { img: 'udo', p1: 5, p2: 4, cx: 0.2, cy: 0.65, flip: 1, flex: 5, col: 'pants' },
+    { img: 'stopa', jet: 'lecistopa', p1: 1, p2: 17, cx: 0.35, cy: 0.35, flip: 1, flex: 0, col: 'none' },
+    { img: 'noga', p1: 4, p2: 1, cx: 0.15, cy: 0.55, flip: 1, flex: 0, col: 'pants' },
+    { img: 'klata', p1: 10, p2: 11, cx: 0.1, cy: 0.3, flip: 1, flex: 0, col: 'main' },
+    { img: 'biodro', p1: 5, p2: 6, cx: 0.25, cy: 0.6, flip: 1, flex: 0, col: 'main' },
+    { img: 'morda', p1: 9, p2: 12, cx: 0, cy: 0.5, flip: 1, flex: 0, col: 'skin' },
+    { img: 'helm', p1: 9, p2: 12, cx: 0, cy: 0.5, flip: 1, flex: 0, col: 'main' },
+    { img: 'ramie', p1: 10, p2: 13, cx: 0, cy: 0.6, flip: 1, flex: 0, col: 'main' },
+    { img: 'reka', p1: 13, p2: 16, cx: 0, cy: 0.6, flip: 0, flex: 5, col: 'main' },
+    { img: 'dlon', p1: 16, p2: 20, cx: 0, cy: 0.5, flip: 1, flex: 0, col: 'skin' }
+  ];
+  // the place in PARTS the weapon in the hands goes before (the right arm: the game draws it over the gun)
+  var PART_RIGHT_ARM = 13;
+
+  // the weapons on the soldier (GostekGraphics.inc), by the game's number of a weapon (the demos' numbers):
+  // the picture of weapons-gfx, the mirrored one, the clip and the flash of a shot with their centres; in the
+  // hands from point 16 toward 15 (the knife toward 20), the other weapon on the back from point 5 toward 10
+  // (s: its centre; none for the pistols, the knife and the bows - the game draws them nowhere)
+  var WEAPONS = {
+    0: { img: 'colt1911', img2: 'colt1911-2', clip: 'colt1911-clip', clip2: 'colt1911-clip2', fire: 'colt1911-fire', c: [0.2, 0.55], f: [-0.24, 0.85] },
+    1: { img: 'deserteagle', img2: 'deserteagle-2', clip: 'deserteagle-clip', clip2: 'deserteagle-clip2', fire: 'eagles-fire', c: [0.1, 0.8], f: [-0.5, 1] },
+    2: { img: 'mp5', img2: 'mp5-2', clip: 'mp5-clip', clip2: 'mp5-clip2', fire: 'mp5-fire', c: [0.15, 0.6], f: [-0.65, 0.85], s: [0.3, 0.3] },
+    3: { img: 'ak74', img2: 'ak74-2', clip: 'ak74-clip', clip2: 'ak74-clip2', fire: 'ak74-fire', c: [0.15, 0.5], f: [-0.37, 0.8], s: [0.3, 0.25] },
+    4: { img: 'steyraug', img2: 'steyraug-2', clip: 'steyraug-clip', clip2: 'steyraug-clip2', fire: 'steyraug-fire', c: [0.2, 0.6], f: [-0.24, 0.75], s: [0.3, 0.5] },
+    5: { img: 'spas12', img2: 'spas12-2', fire: 'spas12-fire', c: [0.1, 0.6], f: [-0.2, 0.9], s: [0.3, 0.3] },
+    6: { img: 'ruger77', img2: 'ruger77-2', fire: 'ruger77-fire', c: [0.1, 0.7], f: [-0.35, 0.85], s: [0.3, 0.3] },
+    7: { img: 'm79', img2: 'm79-2', clip: 'm79-clip', clip2: 'm79-clip2', fire: 'm79-fire', c: [0.1, 0.7], f: [-0.4, 0.8], s: [0.3, 0.35] },
+    8: { img: 'barretm82', img2: 'barretm82-2', clip: 'barretm82-clip', clip2: 'barretm82-clip2', fire: 'barret-fire', c: [0.15, 0.7], f: [-0.15, 0.8], s: [0.3, 0.35] },
+    9: { img: 'm249', img2: 'm249-2', clip: 'm249-clip', clip2: 'm249-clip2', fire: 'm249-fire', c: [0.15, 0.6], f: [-0.2, 0.9], s: [0.3, 0.35] },
+    10: { img: 'minigun', img2: 'minigun-2', fire: 'minigun-fire', c: [0.05, 0.5], f: [-0.2, 0.45], s: [0.2, 0.5] },
+    11: { img: 'knife', img2: 'knife2', p2: 20, c: [-0.1, 0.6] },
+    12: { img: 'chainsaw', img2: 'chainsaw2', fire: 'chainsaw-fire', c: [0.1, 0.5], f: [0, 0], s: [0.25, 0.5] },
+    13: { img: 'law', img2: 'law-2', fire: 'law-fire', c: [0.1, 0.6], f: [-0.1, 0.55], s: [0.3, 0.45] },
+    14: { img: 'flamer', img2: 'flamer-2', fire: 'flamer-fire', c: [0.2, 0.7], f: [0, 0], s: [0.3, 0.3] },
+    15: { img: 'bow', img2: 'bow-2', fire: 'bow-fire', c: [-0.4, 0.55], f: [0, 0] },
+    16: { img: 'bow', img2: 'bow-2', fire: 'bow-fire', c: [-0.4, 0.55], f: [0, 0] }
+  };
+
+  // the shots as the game has them (Bullets.pas, Weapons.pas): the style of a weapon's bullet, how many ticks it
+  // lives (Timeout: 7 s, a grenade 3 s, a flame 32 ticks, the M2 1 s), whether it bounces off the walls (a
+  // grenade, a flame) or explodes (a grenade at its time, the M79's shell, the LAW's rocket, a flaming arrow, a
+  // cluster at the wall); the punches (255), the knife's slash (11) and the saw (12) are bullets of a tick, not drawn
+  var BULLET_GRAV = 0.06 * 2.25, BULLET_DAMP = 0.99, GRENADE_SURFACE = 0.88, BULLET_TRAIL = 13, BULLET_ALPHA = 110;
+  var BULLET_IMG = { 0: 'colt-bullet', 1: 'eagles-bullet', 2: 'mp5-bullet', 3: 'ak74-bullet', 4: 'steyraug-bullet', 6: 'ruger77-bullet',
+    8: 'barretm82-bullet', 9: 'm249-bullet', 10: 'minigun-bullet' };
+  function shotStyle(w) {
+    if (w === 255 || w === 11 || w === 12) return null;
+    if (w === 50) return { k: 'frag', t: 180, bounce: true, boom: true };
+    if (w === 51) return { k: 'clusternade', t: 180, bounce: true, boom: true };
+    if (w === 52) return { k: 'cluster', t: 420, boom: true };
+    if (w === 53) return { k: 'knife', t: 420 };
+    if (w === 7) return { k: 'm79', t: 420, boom: true };
+    if (w === 13) return { k: 'law', t: 420, boom: true };
+    if (w === 14) return { k: 'flame', t: 32, bounce: true, rise: 0.15 };
+    if (w === 15) return { k: 'arrow', t: 420 };
+    if (w === 16) return { k: 'flamearrow', t: 420, boom: true };
+    if (w === 5) return { k: 'shotgun', t: 420 };
+    if (w === 30) return { k: 'm2', t: 60, boom: true };
+    return { k: 'plain', t: 420, img: BULLET_IMG[w] || 'colt-bullet' };
+  }
+  // the pictures a style draws with (weapons-gfx as 'w:', sparks-gfx as 's:')
+  var SHOT_IMGS = { frag: ['frag-grenade', 'bullet'], clusternade: ['cluster-grenade'], cluster: ['cluster'], knife: ['knife'],
+    m79: ['m79-bullet', 'bullet'], law: ['missile', 'bullet'], flame: [], arrow: ['arrow', 'bullet'], flamearrow: ['arrow'],
+    shotgun: ['spas12-bullet', 'bullet'], m2: ['bullet'], plain: ['bullet'] };
+
+  // the recoil of a weapon's shot (Sprites.pas Fire): standing, crouching it is the aim's recoil
+  function recoilOf(w, crouch) {
+    if (w === 5) return 'shotgun';
+    if (w === 8) return 'barret';
+    if (crouch && w !== 7 && w !== 10) return 'aimrecoil';
+    if (w === 6) return 'recoil';
+    if (w === 0 || w === 1 || w === 2 || w === 3 || w === 4 || w === 7 || w === 9 || w === 10) return 'smallrecoil';
+    return null;
+  }
+
+  // the high-resolution body parts of 1.7.1 are drawn at 1 / 4.5 (mod.ini [SCALE] DefaultScale)
+  var GOSTEK_SCALE = 1 / 4.5;
+  var LEG_POINTS = [1, 2, 3, 4, 5, 6, 17, 18];
+  var BODY_POINTS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20];
+
+  function Gostek(base) {
+    this.base = base;
+    this.anims = {};
+    this.imgs = {};
+    this.tinted = {};
+    this.ready = false;
+  }
+
+  Gostek.prototype.load = function () {
+    var self = this, jobs = [];
+    Object.keys(ANIMS).forEach(function (k) {
+      jobs.push(fetch(self.base + '&kind=anim&name=' + ANIMS[k][0] + '.poa').then(function (r) {
+        if (!r.ok) throw new Error('anim ' + k);
+        return r.text();
+      }).then(function (t) {
+        var frames = parsePoa(t);
+        if (frames.length) self.anims[k] = { frames: frames, speed: ANIMS[k][1], loop: ANIMS[k][2] };
+      }).catch(function () { /* an animation the game folder does not have */ }));
+    });
+    var names = {};
+    PARTS.forEach(function (p) { names[p.img] = 1; names[p.img + '2'] = 1; if (p.jet) { names[p.jet] = 1; names[p.jet + '2'] = 1; } });
+    Object.keys(names).forEach(function (n) {
+      jobs.push(loadAsset(self.base, 'gostek', n + '.png', true).then(function (c) { if (c) self.imgs[n] = c; }));
+    });
+    // the jets' smoke and flame (sparks-gfx)
+    ['smoke', 'jetfire'].forEach(function (n) {
+      jobs.push(loadAsset(self.base, 'spark', n + '.png', true).then(function (c) { if (c) self.imgs['spark:' + n] = c; }));
+    });
+    return Promise.all(jobs).then(function () {
+      self.ready = ['stand', 'run', 'runback', 'jump', 'jumpside', 'fall', 'crouch', 'crouchrun', 'crouchrunback', 'roll',
+        'rollback', 'prone', 'pronemove', 'getup'].every(function (k) { return !!self.anims[k]; }) &&
+        !!self.imgs.klata && !!self.imgs.morda;
+      return self.ready;
+    }).catch(function () { self.ready = false; return false; });
+  };
+
+  // a picture multiplied by a colour, as the game's vertex colour does (kept)
+  Gostek.prototype.tint = function (name, color) {
+    var key = name + color;
+    if (this.tinted[key]) return this.tinted[key];
+    var src = this.imgs[name];
+    if (!src || color === '#ffffff') return (this.tinted[key] = src);
+    var c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    var x = c.getContext('2d');
+    x.drawImage(src, 0, 0);
+    x.globalCompositeOperation = 'multiply';
+    x.fillStyle = color;
+    x.fillRect(0, 0, c.width, c.height);
+    x.globalCompositeOperation = 'destination-in';
+    x.drawImage(src, 0, 0);
+    return (this.tinted[key] = c);
+  };
+
+  // the animations of every tick of a run, chosen from its keys as the game chooses them: Control.pas
+  // ControlSprite (the jets with the back flip, lying down and getting up, the rolls, the jumps, the run,
+  // the end of a roll, the body), then TSprite.Update (the side the soldier looks to, the pose, a step of
+  // the frames, the fuel of the jets). startJet: the fuel of the map (Infinity when unknown).
+  Gostek.prototype.timeline = function (frames, startJet, carry) {
+    var A = this.anims, out = new Array(frames.length);
+    var legs, body, position = 0, dir = 0, oldDir = 1, fuel = startJet, wasLeft = false, wasUp = false, off = 0;
+    function anim(id, f) { return { id: id, f: f || 1, c: 0 }; }
+    function nf(id) { return A[id] ? A[id].frames.length : 1; }
+    function is(a, ids) { return ids.indexOf(a.id) >= 0; }
+    // LegsApplyAnimation: nothing while lying, a new animation only when it is another one
+    function legsApply(id, f) {
+      if (!A[id] || legs.id === 'prone' || legs.id === 'pronemove') return;
+      if (legs.id !== id) legs = anim(id, f);
+    }
+    function legsSet(id, f) { if (A[id]) legs = anim(id, f); }
+    function bodyApply(id, f) { if (A[id] && body.id !== id) body = anim(id, f); }
+    // TAnimation.DoAnimation
+    function step(a) {
+      var an = A[a.id];
+      if (!an) return;
+      if (++a.c >= an.speed) {
+        a.c = 0;
+        if (++a.f > an.frames.length) a.f = an.loop ? 1 : an.frames.length;
+      }
+    }
+    // the end of a roll on the ground or of a roll in the air, with the crouch key
+    function crouchAfterRoll(L, R) {
+      if (L || R) legsApply(body.id === 'roll' ? 'crouchrun' : 'crouchrunback', 1); else legsApply('crouch', 15);
+    }
+    legs = anim('stand');
+    body = anim('stand');
+    if (carry && carry.legs) {
+      ({legs,body,position,dir,oldDir,fuel,wasLeft,wasUp,off} = carry);
+    }
+    for (var i = 0; i < frames.length; i++) {
+      var fr = frames[i], k = fr[3], st = fr[6], G = !!(st & TF_GROUND);
+      var L = !!(k & K_LEFT), R = !!(k & K_RIGHT), U = !!(k & K_UP), D = !!(k & K_CROUCH), J = !!(k & K_JET), P = !!(k & K_PRONE);
+      var aimDir = (fr[4] || fr[5]) ? (fr[4] >= fr[1] ? 1 : -1) : (st & TF_RIGHT ? 1 : -1);
+      if ((i === 0 && !(carry && carry.legs)) || (st & TF_SPAWN)) {
+        legs = anim('stand');
+        body = anim('stand');
+        position = 0;
+        wasLeft = wasUp = false;
+        oldDir = aimDir;
+        fuel = startJet;
+        dir = aimDir;
+        off = 0;
+      }
+      // both sides at once: in a jump the old side is kept, else the new one is taken
+      var both = L && R;
+      if (both) {
+        if (wasUp) { if (wasLeft) R = false; else L = false; } else { if (wasLeft) L = false; else R = false; }
+      }
+      // the jets: a back flip after a jump to the side against the look, else the flight while there is fuel
+      var jet = false;
+      if (J && ((legs.id === 'jumpside' && ((dir === -1 && R) || (dir === 1 && L) || both)) || (legs.id === 'rollback' && U))) {
+        bodyApply('rollback', 1);
+        legsApply('rollback', 1);
+      } else if (J && fuel > 0) {
+        if (legs.id !== 'getup' && body.id !== 'roll' && body.id !== 'rollback') legsApply('fall', 1);
+        jet = true;
+        fuel--;
+      }
+      // the server says the soldier lies (or stands) and this did not see it: as if the key was pressed
+      off = (!!(st & TF_PRONE)) !== (position === 2) ? off + 1 : 0;
+      if (off >= 3) { P = true; off = 0; }
+      // lying down
+      if (P && !is(legs, ['getup', 'prone', 'pronemove'])) {
+        legsApply('prone', 1);
+        bodyApply('prone', 1);
+        oldDir = dir;
+        P = false;
+      }
+      // getting up
+      if (position === 2 && (P || dir !== oldDir) && ((legs.id === 'prone' && legs.f > 23) || legs.id === 'pronemove')) {
+        if (legs.id !== 'getup') legsSet('getup', 9);
+        bodyApply('getup', 9);
+      }
+      var unprone = false;
+      if (legs.id === 'getup' && legs.f > 20 && G && U && (L || R)) {
+        legsApply('jumpside', legs.f - 20);
+        unprone = true;
+      } else if (legs.id === 'getup' && legs.f > 20 && G && U) {
+        legsApply('jump', legs.f - 15);
+        unprone = true;
+      } else if (legs.id === 'getup' && legs.f > 23) {
+        if (L || R) legsApply((dir === 1) !== L ? 'run' : 'runback', 1);
+        else if (!G && U) legsApply('run', 1);
+        else legsApply('stand', 1);
+        unprone = true;
+      }
+      if (unprone) {
+        position = 0;
+        bodyApply('stand', 1);
+      }
+      // the moves of the keys (none while the body rolls)
+      if (body.id === 'roll' || body.id === 'rollback') {
+        // the roll goes on
+      } else if ((R || L) && D) {
+        if (G) {
+          if (is(legs, ['run', 'runback', 'fall', 'pronemove']) || (legs.id === 'prone' && legs.f >= 24)) {
+            if (legs.id === 'pronemove' || (legs.id === 'prone' && legs.f === nf('prone'))) position = 0;
+            var fwd = (dir === 1) === R;
+            bodyApply(fwd ? 'roll' : 'rollback', 1);
+            legsSet(fwd ? 'roll' : 'rollback', 1);
+          } else {
+            legsApply((dir === 1) === R ? 'crouchrun' : 'crouchrunback', 1);
+          }
+        }
+      } else if (is(legs, ['prone', 'pronemove', 'getup'])) {
+        if (G && ((legs.id === 'prone' && legs.f > 25) || legs.id === 'pronemove')) {
+          if (L || R) {
+            bodyApply('pronemove', 1);
+            if (legs.id !== 'pronemove') legsSet('pronemove', 1);
+          } else {
+            legsSet('prone', 26);
+          }
+        }
+      } else if ((R || L) && U) {
+        if (G) {
+          if (is(legs, ['run', 'runback', 'stand', 'crouch', 'crouchrun', 'crouchrunback'])) legsApply('jumpside', 1);
+          if (legs.f === nf(legs.id)) legsApply('run', 1);
+        } else if (legs.id === 'roll' || legs.id === 'rollback') {
+          legsApply((dir === 1) === R ? 'run' : 'runback', 1);
+        }
+        if (legs.id === 'jump' && legs.f < 10) legsApply('jumpside', 1);
+      } else if (U) {
+        if (G) {
+          if (legs.id !== 'jump') legsApply('jump', 1);
+          if (legs.f === nf(legs.id)) legsApply('stand', 1);
+        }
+        if (legs.id === 'jump' && legs.f === nf('jump')) legsApply('fall', 1);
+      } else if (D) {
+        if (G && !is(legs, ['crouchrun', 'crouchrunback', 'crouch'])) legsApply('crouch', 1);
+      } else if (R || L) {
+        legsApply((dir === 1) === R ? 'run' : 'runback', 1);
+      } else if (G) {
+        legsApply('stand', 1);
+      } else {
+        legsApply('fall', 1);
+      }
+      // the legs and the body roll together, on the same frame
+      if (legs.id === 'roll' && body.id !== 'roll') bodyApply('roll', 1);
+      if (body.id === 'roll' && legs.id !== 'roll') legsApply('roll', 1);
+      if (legs.id === 'rollback' && body.id !== 'rollback') bodyApply('rollback', 1);
+      if (body.id === 'rollback' && legs.id !== 'rollback') legsApply('rollback', 1);
+      if ((body.id === 'roll' || body.id === 'rollback') && legs.f !== body.f) {
+        if (legs.f > body.f) body.f = legs.f; else legs.f = body.f;
+      }
+      // the end of a roll: a roll on the ground, a back flip in the air, a roll that ended in the air
+      if ((body.id === 'roll' || body.id === 'rollback') && body.f === nf(body.id)) {
+        if (G) {
+          if (D) crouchAfterRoll(L, R);
+        } else if (body.id === 'rollback' && U) {
+          if (L || R) legsApply((dir === 1) !== L ? 'run' : 'runback', 1); else legsApply('fall', 1);
+        } else if (D) {
+          crouchAfterRoll(L, R);
+        }
+        bodyApply('stand', 1);
+      }
+      // the body: standing, aiming when crouched, lying
+      if (!is(body, ['roll', 'rollback', 'prone', 'getup', 'pronemove']) || (body.f === nf(body.id) && body.id !== 'prone')) {
+        if (position !== 2) {
+          if (position === 0) bodyApply('stand', 1);
+          if (position === 1) bodyApply(A.aim ? 'aim' : 'stand', 1);
+        } else {
+          bodyApply('prone', 26);
+        }
+      }
+      // the stance from the legs
+      position = is(legs, ['crouch', 'crouchrun', 'crouchrunback']) ? 1 : 0;
+      if (legs.id === 'prone' || legs.id === 'pronemove') position = 2;
+      // TSprite.Update: the side from the aim, the pose of this tick, then the frames move on
+      dir = aimDir;
+      out[i] = { lid: legs.id, lf: legs.f, bid: body.id, bf: body.f, dir: dir, pos: position, jet: jet };
+      step(legs);
+      step(body);
+      // the fuel comes back when the jets are off: every tick on the ground, every second one in the air
+      if (!J && fuel < startJet && (G || fr[0] % 2 === 0)) fuel++;
+      if (L !== R) wasLeft = L;
+      wasUp = U;
+    }
+    if (carry) Object.assign(carry,{legs,body,position,dir,oldDir,fuel,wasLeft,wasUp,off});
+    return out;
+  };
+
+  // the 20 points of the skeleton at frame i of a run (TSprite.Update), interpolated toward frame i + 1
+  Gostek.prototype.pose = function (frames, tl, i) {
+    var fr = frames[i], s = tl[i], A = this.anims;
+    var la = A[s.lid].frames, ba = A[s.bid].frames;
+    var lf = la[Math.min(s.lf, la.length) - 1], bf = ba[Math.min(s.bf, ba.length) - 1];
+    var x = fr[1], y = fr[2], dir = s.dir, p = [];
+    var bodyY = s.pos === 1 ? 9 : 8;
+    if (s.pos === 2) {
+      if (s.bid === 'prone') bodyY = s.bf > 9 ? -2 : 14 - s.bf;
+      else bodyY = 9;
+      if (s.bid === 'pronemove') bodyY = 0;
+    }
+    if (s.bid === 'getup') bodyY = s.bf > 18 ? 8 : 4;
+    LEG_POINTS.forEach(function (k) { p[k] = [x + dir * lf[k][0], y + lf[k][1]]; });
+    BODY_POINTS.forEach(function (k) { p[k] = [x + dir * bf[k][0], p[6][1] + bodyY + bf[k][1]]; });
+    // the head and the arms toward the aim (the arms not in a roll)
+    var ax = fr[4], ay = fr[5];
+    if (!ax && !ay) { ax = x + dir * 100; ay = y - 10; }
+    function toward(k, len) {
+      var dx = p[k][0] - ax, dy = p[k][1] - ay, l = Math.hypot(dx, dy) || 1;
+      return [dx / l * len, dy / l * len];
+    }
+    var rn = toward(12, 0.1);
+    p[12] = [p[9][0] - dir * rn[1], p[9][1] + dir * rn[0]];
+    if (s.bid !== 'roll' && s.bid !== 'rollback') {
+      var a1 = toward(15, s.bid === 'throw' ? -5 : -7);
+      p[15] = [p[16][0] + a1[0], p[16][1] + a1[1]];
+      var a2 = toward(19, s.bid === 'throw' ? -6 : -8);
+      p[19] = [p[16][0] + a2[0], p[16][1] - 4 + a2[1]];
+    }
+    return p;
+  };
+
+  // the parts on the skeleton (RenderGostek: from p1 toward p2, the centre, the mirror for the left):
+  // for each its picture, its colour and the matrix that puts it (a, b, c, d, e, f of a 2D transform)
+  // wp: the weapons the soldier has at this moment ({w: in the hands, w2: on the back, ammo, fired: a shot
+  // a moment ago}), drawn in the game's order: the one on the back first, the one in the hands before the
+  // right arm, its clip while there is ammo, the flash of a shot
+  Gostek.prototype.parts = function (p, dir, jets, wp, inHand) {
+    var self = this, out = [];
+    var back = wp && WEAPONS[wp.w2], hands = wp && WEAPONS[wp.w];
+    if (back && back.s) this.place(out, p, dir, 'w:' + back.img, 'w:' + back.img2, 5, 10, back.s[0], back.s[1], 1, 0, 'none');
+    PARTS.forEach(function (part, k) {
+      // the grenades on the belt (GostekGraphics: Frag_Grenade1..5 on the hip), then the weapon in the hands
+      if (k === PART_RIGHT_ARM && wp && wp.nades > 0) {
+        for (var g = 0; g < Math.min(5, wp.nades - (inHand ? 1 : 0)); g++) self.place(out, p, dir, 'w:frag-grenade', 'w:frag-grenade', 5, 6, 0.5, 0.1, 0, 0, 'none');
+      }
+      if (k === PART_RIGHT_ARM && hands) {
+        var p2 = hands.p2 || 15;
+        self.place(out, p, dir, 'w:' + hands.img, 'w:' + hands.img2, 16, p2, hands.c[0], hands.c[1], 1, 0, 'none');
+        if (hands.clip && wp.ammo > 0) self.place(out, p, dir, 'w:' + hands.clip, 'w:' + hands.clip2, 16, 15, hands.c[0], hands.c[1], 1, 0, 'none');
+        if (hands.fire && wp.fired) self.place(out, p, dir, 'w:' + hands.fire, 'w:' + hands.fire, 16, 15, hands.f[0], hands.f[1], 0, 0, 'none');
+      }
+      var name = jets && part.jet ? part.jet : part.img;
+      self.place(out, p, dir, name, name + '2', part.p1, part.p2, part.cx, part.cy, part.flip, part.flex, part.col);
+      if (k === PART_RIGHT_ARM && inHand) {
+        var grenade = inHand === 51 ? 'w:cluster-grenade' : 'w:frag-grenade';
+        self.place(out,p,dir,grenade,grenade,15,16,.5,.5,0,0,'none');
+      }
+    });
+    return out;
+  };
+
+  // one part (RenderGostek: from p1 toward p2, its centre, mirrored for the left - by its own mirrored
+  // picture when it has one, else flipped)
+  Gostek.prototype.place = function (out, p, dir, name, name2, p1, p2, cx, cy0, flip, flex, col) {
+    var cy = cy0, sx = 1, sy = 1;
+    if (dir !== 1) {
+      if (flip) { cy = 1 - cy0; name = name2; } else sy = -1;
+    }
+    var img = this.imgs[name];
+    if (!img) return;
+    var x1 = p[p1][0], y1 = p[p1][1], x2 = p[p2][0], y2 = p[p2][1];
+    var r = Math.atan2(y2 - y1, x2 - x1);
+    var w = img.width * GOSTEK_SCALE, h = img.height * GOSTEK_SCALE;
+    var cxp = cx * w, cyp = cy * h;
+    if (flex > 0) sx = Math.min(1.5, Math.hypot(x2 - x1, y2 - y1) / flex);
+    var c = Math.cos(r), s = Math.sin(r);
+    var m0 = c * sx, m3 = -s * sy, m1 = s * sx, m4 = c * sy;
+    var m6 = x1 - cyp * m3 - cxp * m0, m7 = (y1 + 1) - cyp * m4 - cxp * m1;
+    out.push({ name: name, col: col, m: [m0, m1, m3, m4, m6, m7], w: w, h: h });
+  };
+
+  // the pictures of the shots a demo has (weapons-gfx, as 'w:<name>') and of the explosions and the flames
+  // (sparks-gfx/explosion and /flames, as 's:explode<n>' and 's:flame<n>'), once
+  Gostek.prototype.loadShots = function (styles) {
+    var self = this, jobs = [], names = { 'frag-grenade': 1 };
+    function one(key, kind, file) {
+      if (self.imgs[key] !== undefined) return;
+      self.imgs[key] = null;
+      jobs.push(loadAsset(self.base, kind, file, true).then(function (c) { self.imgs[key] = c; }));
+    }
+    Object.keys(styles).forEach(function (k) {
+      if (k.indexOf('img:') === 0) names[k.slice(4)] = 1;
+      else (SHOT_IMGS[k] || []).forEach(function (n) { names[n] = 1; });
+    });
+    Object.keys(names).forEach(function (n) { one('w:' + n, 'weapon', n + '.png'); });
+    for (var i = 1; i <= 16; i++) {
+      if (styles.boom) one('s:explode' + i, 'spark', 'explosion|explode' + i + '.png');
+      if (styles.flame) one('s:flame' + i, 'spark', 'flames|explode' + i + '.png');
+    }
+    return Promise.all(jobs);
+  };
+
+  // the pictures of the weapons a demo has (weapons-gfx, as 'w:<name>'), once
+  Gostek.prototype.loadWeapons = function (nums) {
+    var self = this, jobs = [];
+    nums.forEach(function (n) {
+      var W = WEAPONS[n];
+      if (!W) return;
+      [W.img, W.img2, W.clip, W.clip2, W.fire].forEach(function (f) {
+        if (!f || self.imgs['w:' + f] !== undefined) return;
+        self.imgs['w:' + f] = null;
+        jobs.push(loadAsset(self.base, 'weapon', f + '.png', true).then(function (c) { self.imgs['w:' + f] = c; }));
+      });
+    });
+    return Promise.all(jobs);
+  };
+
+  // with the 2D canvas (no WebGL)
+  Gostek.prototype.draw = function (ctx, parts, colors) {
+    var self = this;
+    parts.forEach(function (q) {
+      var img = self.tint(q.name, q.hex || colors[q.col] || '#ffffff');
+      if (!img) return;
+      ctx.save();
+      ctx.globalAlpha = q.a === undefined ? 1 : q.a;
+      ctx.transform(q.m[0], q.m[1], q.m[2], q.m[3], q.m[4], q.m[5]);
+      ctx.drawImage(img, 0, 0, q.w, q.h);
+      ctx.restore();
+    });
+  };
+
+  // as quads of WebGL, the colour multiplied in as the game's vertex colour
+  Gostek.prototype.quads = function (mapgl, parts, colors, out) {
+    var self = this;
+    if (!this.tex || this.tex.gl !== mapgl) this.tex = { gl: mapgl };
+    parts.forEach(function (q) {
+      var t = self.tex[q.name];
+      if (!t) t = self.tex[q.name] = mapgl.texture(self.imgs[q.name], false, true);
+      var m = q.m, w = q.w, h = q.h, rgb = hexRgb(q.hex || colors[q.col] || '#ffffff');
+      out.push({
+        tex: t, col: [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255], a: q.a,
+        c: [m[4], m[5], m[0] * w + m[4], m[1] * w + m[5], m[0] * w + m[2] * h + m[4], m[1] * w + m[3] * h + m[5], m[2] * h + m[4], m[3] * h + m[5]]
+      });
+    });
+  };
+
+  // ---------------- the jets' smoke and flame ----------------
+
+  // Control.pas: while the jets burn, from each foot a puff of smoke one tick in 8 (with the soldier's
+  // speed) and a flame one tick in 7 (away from the leg); Sparks.pas: they fall with GRAV / 1.4 and slow by
+  // 0.998 a tick, the smoke lives 75 ticks (alpha life + 10), the flame 40 (alpha 5 life, turned by life degrees)
+  var SPARK_GRAV = 0.06 / 1.4, SPARK_DAMP = 0.998, JET_COLOR = '#ffe14d';
+
+  // the same "random" number for the same tick every time (the replay can be wound back and forth)
+  function chance(t, n) {
+    var h = Math.imul(t + 1, 374761393) ^ Math.imul(n + 7, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  Gostek.prototype.sparks = function (frames, tl) {
+    var out = [];
+    if (!this.imgs['spark:smoke'] && !this.imgs['spark:jetfire']) return out;
+    for (var i = 0; i < frames.length; i++) {
+      if (!tl[i].jet) continue;
+      // the skeleton is the one of the tick before (ControlSprite runs before the pose)
+      var p = this.pose(frames, tl, i > 0 ? i - 1 : i), cur = frames[i], nx = frames[i + 1];
+      var vx = 0, vy = 0, t = cur[0];
+      if (nx && nx[0] - t === 1 && !(nx[6] & TF_SPAWN)) { vx = nx[1] - cur[1]; vy = nx[2] - cur[2]; }
+      [[1, 5, 4], [2, 6, 3]].forEach(function (f, n) {
+        var x = p[f[0]][0] - 1, y = p[f[0]][1] + 3;
+        if (chance(t, n * 2) < 1 / 8) out.push({ t: t, smoke: true, x: x, y: y, vx: vx, vy: vy, life: 75 });
+        if (chance(t, n * 2 + 1) < 1 / 7) {
+          var bx = p[f[1]][0] - p[f[2]][0], by = p[f[1]][1] - p[f[2]][1], l = Math.hypot(bx, by) || 1;
+          out.push({ t: t, smoke: false, x: x, y: y, vx: -0.5 * bx / l, vy: -0.5 * by / l, life: 40 });
+        }
+      });
+    }
+    return out;
+  };
+
+  // the sparks alive at tick t, as pictures for draw() or quads()
+  Gostek.prototype.sparkParts = function (list, t, out) {
+    var lo = 0, hi = list.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (list[mid].t < t - 75) lo = mid + 1; else hi = mid;
+    }
+    for (var i = lo; i < list.length && list[i].t <= t; i++) {
+      var s = list[i], age = t - s.t, life = s.life - age;
+      if (life <= 0) continue;
+      var img = this.imgs[s.smoke ? 'spark:smoke' : 'spark:jetfire'];
+      if (!img) continue;
+      var x = s.x, y = s.y, vx = s.vx, vy = s.vy, n = Math.floor(age);
+      for (var k = 0; k < n; k++) {
+        vy += SPARK_GRAV;
+        x += vx;
+        y += vy;
+        vx *= SPARK_DAMP;
+        vy *= SPARK_DAMP;
+      }
+      x += vx * (age - n);
+      y += (vy + SPARK_GRAV) * (age - n);
+      var w = img.width * GOSTEK_SCALE, h = img.height * GOSTEK_SCALE;
+      if (s.smoke) {
+        out.push({ name: 'spark:smoke', hex: '#ffffff', a: Math.min(1, (life + 10) / 255), m: [1, 0, 0, 1, x, y], w: w, h: h });
+      } else {
+        var r = life * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
+        out.push({ name: 'spark:jetfire', hex: JET_COLOR, a: Math.min(1, life * 5 / 255), m: [c, sn, -sn, c, x, y], w: w, h: h });
+      }
+    }
+    return out;
+  };
+
+  // ---------------- the viewer ----------------
+
+  function Viewer(box) {
+    this.box = box;
+    this.normalZoom = 2.2;
+    this.glCanvas = box.querySelector('canvas.rp-gl');
+    this.canvas = box.querySelector('canvas.rp-ov');
+    this.ctx = this.canvas.getContext('2d');
+    this.msg = box.querySelector('.rp-msg');
+    this.L = JSON.parse(box.getAttribute('data-labels') || '{}');
+    this.meta = JSON.parse(box.getAttribute('data-tracks') || '[]');
+    this.cps = parseCps(box.getAttribute('data-cps'));
+    this.geoUrl = box.getAttribute('data-geo') || '';
+    this.pmsUrl = box.getAttribute('data-pms') || '';
+    this.assets = box.getAttribute('data-assets') || '';
+    // a demo (.sdm) instead of the replays: its address, or a file the page hands over (data-demo-pick)
+    this.demoUrl = box.getAttribute('data-demo') || '';
+    // the demos of runs side by side: [{url, label, color}] (each one runner)
+    this.demoList = JSON.parse(box.getAttribute('data-demos') || '[]');
+    this.demoPick = box.hasAttribute('data-demo-pick');
+    this.demoPlayer = +(box.getAttribute('data-player') || 0);
+    this.libs = [box.getAttribute('data-sdm-js'), box.getAttribute('data-physics-js')].filter(Boolean);
+    if (this.demoUrl || this.demoPick || this.demoList.length) this.meta = [];
+    this.tracks = [];
+    this.layers = null;
+    this.gl = null;
+    this.gostek = null;
+    this.bounds = null;
+    this.spawns = [];
+    this.opt = { types: false, edges: false, scenery: true };
+    this.t = 0;
+    this.len = 0;
+    this.playing = false;
+    this.speed = 1;
+    this.follow = this.meta.length > 0;
+    this.raw = false;
+    this.cam = { x: 0, y: 0, z: 1 };
+    this.last = 0;
+    this.frameRequest = 0;
+    this.canvas.tabIndex = 0;
+    this.load();
+  }
+
+  Viewer.prototype.say = function (text) {
+    this.msg.textContent = text || '';
+    this.msg.style.display = text ? '' : 'none';
+  };
+
+  Viewer.prototype.load = function () {
+    var self = this;
+    if (this.box.dataset.liveJs) {
+      this.live = true;
+      this.gostek = new Gostek(this.assets);
+      Promise.all([import(new URL(this.box.dataset.liveJs,document.baseURI).href),this.gostek.load(),Promise.all(this.libs.map(loadScript))])
+        .then(function (loaded) { loaded[0].startLive(self); }).catch(function () { self.say(self.L.failed); });
+      return;
+    }
+    if (this.demoUrl || this.demoPick || this.demoList.length) return this.loadDemoMode();
+    var jobs = [this.loadMap()];
+    this.meta.forEach(function (m) { jobs.push(self.fetchTrack(m)); });
+    if (this.assets && this.meta.length) {
+      this.gostek = new Gostek(this.assets);
+      jobs.push(this.gostek.load());
+    }
+    Promise.all(jobs).then(function (res) {
+      var mapOk = res[0];
+      self.tracks = res.slice(1, 1 + self.meta.length).filter(Boolean);
+      if (self.meta.length && !self.tracks.length) { self.say(self.L.failed); return; }
+      if (!mapOk && !self.tracks.length) { self.say(self.L.nomap); return; }
+      self.tracks.forEach(function (tr) { self.prepare(tr); });
+      self.say(mapOk ? '' : self.L.nomap);
+      if (!mapOk) setTimeout(function () { self.say(''); }, 4000);
+      self.len = self.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
+      self.ui();
+      self.resize();
+      self.fit();
+      if (self.follow && self.tracks.length) self.centerOn(self.tracks[0], 0);
+      self.loop();
+    }).catch(function () { self.say(self.L.failed); });
+  };
+
+  // ---------------- a demo ----------------
+
+  var scriptJobs = new Map();
+  function loadScript(src) {
+    if (scriptJobs.has(src)) return scriptJobs.get(src);
+    var job = new Promise(function (ok, bad) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { ok(); };
+      s.onerror = function () { bad(new Error(src)); };
+      document.head.appendChild(s);
+    });
+    scriptJobs.set(src, job);
+    return job;
+  }
+
+  var PALETTE = ['#38bdf8', '#f59e0b', '#a3e635', '#f472b6', '#c084fc', '#fb7185', '#2dd4bf', '#facc15'];
+
+  // the demo of the page's address, or the file the page hands over (event zs-demo, detail: ArrayBuffer)
+  Viewer.prototype.loadDemoMode = function () {
+    var self = this;
+    var libs = Promise.all(this.libs.map(loadScript));
+    var bytes;
+    if (this.demoList.length) {
+      bytes = Promise.all(this.demoList.map(function (d) { return fetchBuffer(d.url).catch(function () { return null; }); }));
+    } else if (this.demoUrl) {
+      bytes = fetchBuffer(this.demoUrl);
+    } else {
+      bytes = new Promise(function (ok) { self.box.addEventListener('zs-demo', function (e) { ok(e.detail); }, { once: true }); });
+      this.say(this.L.pick || '');
+    }
+    this.gostek = this.assets ? new Gostek(this.assets) : null;
+    var gJob = this.gostek ? this.gostek.load() : Promise.resolve(false);
+    Promise.all([libs, bytes]).then(function (r) {
+      self.say(self.L.loading);
+      if (!self.demoList.length) return window.ZsDemo.parseAsync(r[1]);
+      // the runs' demos: each read, the first one leads (its map, its clock)
+      return Promise.all(r[1].map(function (b) { return b ? window.ZsDemo.parseAsync(b).catch(function () { return null; }) : null; }))
+        .then(function (list) {
+          self.demos = [];
+          list.forEach(function (d, i) { if (d) self.demos.push({ demo: d, sum: window.ZsDemo.summary(d), meta: self.demoList[i] }); });
+          if (!self.demos.length) throw new Error('no demo');
+          return self.demos[0].demo;
+        });
+    }).then(function (demo) {
+      self.demo = demo;
+      self.demoSum = window.ZsDemo.summary(demo);
+      if (!self.pmsUrl && self.assets && self.demoSum.map) {
+        self.pmsUrl = self.assets + '&kind=pms&name=' + encodeURIComponent(self.demoSum.map);
+      }
+      return Promise.all([self.loadMap(), gJob]);
+    }).then(function (r) {
+      var mapOk = r[0];
+      self.texts = window.ZsDemo.texts(self.demo);
+      // the shots in the air and the pictures of the weapons the players have (they show once loaded)
+      if (self.gostek && self.gostek.ready) {
+        var nums = {};
+        (self.demos ? self.demos.map(function (d) { return d.demo; }) : [self.demo]).forEach(function (dm) {
+          var W = demoWeapons(dm);
+          Object.keys(W).forEach(function (n) { W[n].forEach(function (e) { nums[e.w] = 1; nums[e.w2] = 1; }); });
+        });
+        self.gostek.loadWeapons(Object.keys(nums).map(Number)).then(function () { self.invalidate(); });
+      }
+      self.choosePlayers(self.demoPlayer);
+      if (!self.tracks.length) { self.say(self.L.failed); return; }
+      self.say(mapOk ? '' : self.L.nomap);
+      self.ui();
+      self.resize();
+      self.fit();
+      var focus = self.tracks[self.fi || 0];
+      self.t = focus.frames[0][0];
+      if (self.follow) self.centerOn(focus, self.t);
+      self.loop();
+      self.box.dispatchEvent(new CustomEvent('zs-demo-ready', { detail: self }));
+    }).catch(function (e) {
+      self.say(self.L.failed);
+      if (window.console) console.error(e);
+    });
+  };
+
+  // the players shown: one (its number) or all who moved; each simulated with the game's physics
+  Viewer.prototype.choosePlayers = function (num) {
+    var self = this, sum = this.demoSum;
+    if (this.demos) {
+      this.tracks = [];
+      this.demos.forEach(function (d, i) {
+        var p = d.sum.players.filter(function (x) { return x.moves > 0; })[0];
+        var tr = p && self.demoTrack(p, d.meta.color || PALETTE[i % PALETTE.length], d.demo, d.meta.label);
+        if (tr) self.tracks.push(tr);
+      });
+      this.len = this.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
+      this.follow = this.tracks.length > 0;
+      return;
+    }
+    var list = sum.players.filter(function (p) { return p.moves > 0; });
+    var was = this.tracks[this.fi || 0] && this.tracks[this.fi || 0].meta.num;
+    var world=this.demo._world || (this.demo._world=this.demoWorld(this.demo,0));
+    if (!world.soldiers) world.soldiers = list.map(function (p, i) {
+      var color = PALETTE[i % PALETTE.length];
+      // Soldat can force the team shirt. The replay dummy's trousers retain its track colour.
+      if (window.ZsDemo.isReplayBot(p))
+        color = p.pants === 0xff00ffff ? '#00ffff' : '#ff00ff';
+      return self.demoTrack(p, color);
+    }).filter(Boolean);
+    this.tracks=world.soldiers.filter(function (tr) { return !num || tr.meta.num===num; });
+    this.len = this.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
+    this.follow = this.tracks.length > 0;
+    // the camera stays on the player it followed when the others come or go
+    this.fi = Math.max(0, this.tracks.findIndex(function (tr) { return tr.meta.num === (was || sum.firstCamera); }));
+  };
+
+  // the weapons and the shots of a demo, read once
+  function demoWeapons(demo) {
+    if (!demo._wpn) demo._wpn = window.ZsDemo.weapons ? window.ZsDemo.weapons(demo) : {};
+    return demo._wpn;
+  }
+  function demoShots(demo) {
+    if (!demo._shots) demo._shots = window.ZsDemo.bullets ? window.ZsDemo.bullets(demo) : [];
+    return demo._shots;
+  }
+
+  Viewer.prototype.demoWorld = function (demo, offset) {
+    var self = this;
+    var shots = demoShots(demo).map(function (b) {
+      return Object.assign({}, b, {tick: b.tick - offset});
+    });
+    this.loadShotSprites(shots);
+    if (!demo._fieldTracks) demo._fieldTracks = window.ZsDemo.fieldTracks(demo);
+    var teams = {};
+    window.ZsDemo.summary(demo).players.forEach(function (player) { teams[player.num] = player.team; });
+    return {offset: offset, kits: window.ZsDemo.kitTracks(demo), field: demo._fieldTracks, shots: shots, teams: teams};
+  };
+
+  Viewer.prototype.loadShotSprites = function (shots) {
+    var self=this;
+    if (shots.length && this.gostek) {
+      var styles = {};
+      shots.forEach(function (b) {
+        var st = shotStyle(b.w);
+        if (!st) return;
+        styles[st.k] = 1;
+        if (st.img) styles['img:' + st.img] = 1;
+        if (st.boom) styles.boom = 1;
+      });
+      this.gostek.loadShots(styles).then(function () { self.invalidate(); });
+    }
+  };
+
+  // a player of the demo as a track of the viewer: its place, keys, aim and state at every tick it lived
+  Viewer.prototype.demoTrack = function (p, color, demo, label) {
+    demo = demo || this.demo;
+    var omitted = window.ZsDemo.ghostPredictions(demo, p);
+    var feed = window.ZsDemo.feed(demo, p.num, omitted);
+    if (!feed.length) return null;
+    var states;
+    var physics = this.pms && this.gostek && this.gostek.ready && window.ZsPhysics;
+    if (physics) {
+      states = window.ZsPhysics.simulate(this.pms, this.gostek.anims, feed, demo.ticks, { team: p.team });
+    } else {
+      // no map or no soldier: the places of the messages, held between them
+      states = [];
+      var k = 0, cur = null;
+      for (var t = 0; t <= demo.ticks; t++) {
+        while (k < feed.length && feed[k].tick <= t) { cur = feed[k].kind === 'death' ? null : feed[k]; k++; }
+        states.push(cur ? { x: cur.x, y: cur.y, keys: cur.keys, ax: cur.aim[0], ay: cur.aim[1], dir: cur.aim[0] >= cur.x ? 1 : -1, pos: 0, ground: false, dead: false } : { dead: true });
+      }
+    }
+    var frames = [], tl = [], path = new Path2D(), wasDead = true, px = 0, py = 0;
+    for (var i = 0; i < states.length; i++) {
+      var s = states[i];
+      if (!s || s.dead) { wasDead = true; continue; }
+      // a jump no soldier makes in a tick is a new life too: a respawn the demo has no death for (the climb
+      // sends a capper back to the start, a reset), else the line of the way would cross the map to it
+      var spawn = wasDead || Math.hypot(s.x - px, s.y - py) > 80;
+      var st = (s.ground ? TF_GROUND : 0) | (s.pos === 1 ? TF_CROUCH : 0) | (s.pos === 2 ? TF_PRONE : 0) |
+        (s.dir === 1 ? TF_RIGHT : 0) | (spawn ? TF_SPAWN : 0);
+      frames.push([i, s.x, s.y, s.keys, s.ax, s.ay, st]);
+      tl.push({ lid: s.lid || 'stand', lf: s.lf || 1, bid: s.bid || 'stand', bf: s.bf || 1, dir: s.dir, pos: s.pos, jet: !!s.jet });
+      if (spawn) path.moveTo(s.x, s.y); else path.lineTo(s.x, s.y);
+      wasDead = false;
+      px = s.x;
+      py = s.y;
+    }
+    if (frames.length < 2) return null;
+    var tr = { meta: { label: label || (p.name || ('#' + p.num)).trim(), color: color, num: p.num }, frames: frames, len: frames[frames.length - 1][0], path: path, splits: [], omittedMoves: omitted };
+    tr.meta.name = p.name || tr.meta.label;
+    tr.meta.team = p.team;
+    tr.world = demo._world || (demo._world = this.demoWorld(demo, 0));
+    if (Number.isFinite(p.shirt) && !window.ZsDemo.isReplayBot(p)) {
+      var rgb = function (c) { return '#' + (c & 0xffffff).toString(16).padStart(6, '0'); };
+      tr.meta.color = rgb(p.shirt);
+      tr.appearance = { main: tr.meta.color, pants: Number.isFinite(p.pants) ? rgb(p.pants) : '#3b4252',
+        skin: Number.isFinite(p.skin) ? rgb(p.skin) : '#e6b478', none: '#ffffff' };
+    }
+    // the weapons it holds and the ticks of its shots (the flash of a shot)
+    var wpn = demoWeapons(demo)[p.num];
+    if (wpn && wpn.length) tr.wpn = wpn;
+    var mine = demoShots(demo).filter(function (b) { return b.num === p.num; });
+    // the flash of the weapon in the hands: not for a punch, a thrown grenade or knife
+    var shots = mine.filter(function (b) { return b.w !== 255 && (b.w < 50 || b.w > 53); }).map(function (b) { return b.tick; });
+    if (shots.length) tr.shots = shots;
+    if (physics) {
+      tr.tl = tl;
+      this.weaponMoves(tr, mine, wpn || []);
+      this.grenadeMoves(tr, mine);
+      tr.sparks = this.gostek.sparks(frames, tr.tl);
+    } else if (this.gostek && this.gostek.ready) {
+      this.prepare(tr);
+    }
+    return tr;
+  };
+
+  // the demo of one player of this demo, from where it shows up to where it goes (the game plays it)
+  Viewer.prototype.cutDemo = function (num) {
+    var tr = this.tracks.filter(function (t) { return t.meta.num === num; })[0];
+    var from = tr ? Math.max(0, tr.frames[0][0] - 30) : 0, to = tr ? tr.len + 30 : this.demo.ticks;
+    // packed as the server packs (the game plays no long unpacked record)
+    return window.ZsDemo.writeAsync(window.ZsDemo.cut(this.demo, num, from, to, tr && tr.omittedMoves));
+  };
+
+  // the map file drawn with WebGL, else the walls of the database flat; true when there is a map
+  Viewer.prototype.loadMap = function () {
+    var self = this;
+    var geo = function () {
+      if (!self.geoUrl) return Promise.resolve(false);
+      return fetch(self.geoUrl).then(function (r) { return r.ok ? r.json() : null; }).then(function (g) {
+        if (!g) return false;
+        self.buildFlat(g);
+        return true;
+      }).catch(function () { return false; });
+    };
+    if (!this.pmsUrl) return geo();
+    return fetchBuffer(this.pmsUrl).then(function (buf) {
+      var m = parsePms(buf);
+      self.pms = m;
+      self.gl = new MapGL(self.glCanvas);
+      self.spawns = m.spawns;
+      self.boundsOf(m.polys.filter(function (p) { return p.t !== 24 && p.t !== 25; }));
+      var texJob = loadAsset(self.assets, 'texture', m.texture, false).then(function (c) {
+        return c || loadAsset(self.assets, 'texture', 'default.bmp', false);
+      });
+      var edgeJob = loadAsset(self.assets, 'edge', m.texture, true).then(function (c) {
+        return c || loadAsset(self.assets, 'edge', 'default.bmp', true);
+      });
+      return Promise.all([texJob, edgeJob]).then(function (r) {
+        if (r[0]) self.gl.mainTex = self.gl.texture(r[0], true);
+        if (r[1]) self.gl.edgeTex = self.gl.texture(r[1], false);
+        var edgeSize = r[1] ? { w: r[1].width, h: r[1].height } : null;
+        self.gl.build(m, edgeSize, null);
+        self.glCanvas.style.display = '';
+        self.loadScenery(m, edgeSize);
+        return true;
+      });
+    }).catch(function () {
+      self.gl = null;
+      self.glCanvas.style.display = 'none';
+      if (self.pms && self.pms.polys.length) {
+        var m = self.pms;
+        self.buildFlat({ polygons: m.polys.map(function (p) {
+          var v = p.v;
+          return [v[0].x, v[0].y, v[1].x, v[1].y, v[2].x, v[2].y, p.t];
+        }), spawns: m.spawns, colliders: m.colliders });
+        return true;
+      }
+      return geo();
+    });
+  };
+
+  // the sceneries the map uses (scenery-gfx, pure green see-through), then the map built again with them
+  Viewer.prototype.loadScenery = function (m, edgeSize) {
+    var self = this, used = {};
+    m.props.forEach(function (p) { if (p.on && p.level <= 2 && p.style >= 1 && p.style <= m.scenery.length) used[p.style - 1] = 1; });
+    var list = Object.keys(used).map(Number);
+    if (!list.length || !this.assets) return;
+    var scen = [];
+    Promise.all(list.map(function (n) {
+      return loadAsset(self.assets, 'scenery', m.scenery[n], true).then(function (c) {
+        if (c && c.width && c.height) scen[n] = self.gl.sceneryTexture(c);
+      });
+    })).then(function () {
+      self.gl.build(m, edgeSize, scen);
+      self.sceneryCount = list.length;
+      self.invalidate();
+    });
+  };
+
+  // the soldier's animations of every tick of a run (with the fuel of the map's jets) and the jets' sparks
+  Viewer.prototype.prepare = function (tr) {
+    if (!this.gostek || !this.gostek.ready) return;
+    tr.tl = this.gostek.timeline(tr.frames, this.pms ? this.pms.startJet : Infinity);
+    this.grenadeMoves(tr, tr.world ? tr.world.shots.filter(function (b) {
+      return b.num === (tr.meta.num || tr.world.runner);
+    }) : []);
+    tr.sparks = this.gostek.sparks(tr.frames, tr.tl);
+    if (tr.world && tr.world.booms) {
+      for (var b of tr.world.shots) if (b.flight) { b.flight.checked=0; b.flight.body=null; }
+      tr.world.booms=null;
+      this.shotsReady=false;
+    }
+  };
+
+  Viewer.prototype.boundsOf = function (polys) {
+    var b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    polys.forEach(function (p) {
+      p.v.forEach(function (v) {
+        if (Math.abs(v.x) > 1e6 || Math.abs(v.y) > 1e6) return;
+        b.x0 = Math.min(b.x0, v.x); b.x1 = Math.max(b.x1, v.x); b.y0 = Math.min(b.y0, v.y); b.y1 = Math.max(b.y1, v.y);
+      });
+    });
+    if (isFinite(b.x0)) this.bounds = b;
+  };
+
+  Viewer.prototype.buildFlat = function (geo) {
+    var layers = {}, b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    ORDER.forEach(function (k) { layers[k] = new Path2D(); });
+    (geo.polygons || []).forEach(function (p) {
+      var s = polyStyle(p[6]), path = layers[s];
+      path.moveTo(p[0], p[1]); path.lineTo(p[2], p[3]); path.lineTo(p[4], p[5]); path.closePath();
+      if (s !== 'pass') {
+        for (var i = 0; i < 6; i += 2) {
+          b.x0 = Math.min(b.x0, p[i]); b.x1 = Math.max(b.x1, p[i]);
+          b.y0 = Math.min(b.y0, p[i + 1]); b.y1 = Math.max(b.y1, p[i + 1]);
+        }
+      }
+    });
+    (geo.colliders || []).forEach(function (c) {
+      layers.solid.moveTo(c[0] + c[2], c[1]);
+      layers.solid.arc(c[0], c[1], c[2], 0, Math.PI * 2);
+    });
+    this.layers = layers;
+    this.flatColliders = geo.colliders || [];
+    this.spawns = geo.spawns || [];
+    if (!this.pms && this.spawns.length) {
+      this.chuteMap = {spawns:this.spawns, polys:(geo.polygons || []).map(function (p) {
+        return {t:p[6],v:[{x:p[0],y:p[1]},{x:p[2],y:p[3]},{x:p[4],y:p[5]}]};
+      })};
+    }
+    this.glCanvas.style.display = 'none';
+    if (isFinite(b.x0)) this.bounds = b;
+  };
+
+  Viewer.prototype.fetchTrack = function (m) {
+    var self = this;
+    var url = m.url + (this.raw ? '&raw=1' : '');
+    return fetch(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !d.frames || d.frames.length < 2) return null;
+      var f = d.frames, path = new Path2D();
+      for (var i = 0; i < f.length; i++) {
+        var jump = i === 0 || (f[i][6] & TF_SPAWN) || f[i][0] - f[i - 1][0] > 3;
+        if (jump) path.moveTo(f[i][1], f[i][2]); else path.lineTo(f[i][1], f[i][2]);
+      }
+      var tr = { meta: m, frames: f, len: f[f.length - 1][0], path: path, splits: d.splits || [] };
+      if (m.worldDemo) {
+        if (!m.worldJob) m.worldJob = Promise.all([Promise.all(self.libs.map(loadScript)), fetchBuffer(m.worldDemo)])
+          .then(function (parts) { return window.ZsDemo.parseAsync(parts[1]); })
+          .then(function (demo) {
+            var offset = window.ZsDemo.runOffset(demo, d);
+            if (offset === null) return null;
+            var world = self.demoWorld(demo, offset);
+            world.runner = window.ZsDemo.summary(demo).firstCamera;
+            return world;
+          }).catch(function () { return null; });
+        m.worldJob.then(function (world) {
+          tr.world = world;
+          if (world && tr.tl) self.prepare(tr);
+          self.invalidate();
+        });
+      }
+      return tr;
+    }).catch(function () { return null; });
+  };
+
+  Viewer.prototype.ui = function () {
+    var self = this, L = this.L;
+    var bar = el('div', 'rp-bar');
+    function button(text, title, on, fn) {
+      var b = el('button', on ? 'on' : '', text);
+      b.type = 'button';
+      if (title) { b.title = title; b.setAttribute('aria-label', title); }
+      b.addEventListener('click', fn);
+      return b;
+    }
+    function iconButton(icon, title, fn) {
+      var b = button('', title, false, fn);
+      b.classList.add('rp-icon-button');
+      b.appendChild(el('i', 'fa-solid fa-' + icon)).setAttribute('aria-hidden', 'true');
+      return b;
+    }
+    if (this.tracks.length) {
+      this.legend();
+      // the keys of the runner as a keyboard at the bottom left: the arrows (jump, crouch, the sides),
+      // the jets and the fire, the grenade, lying down, reloading, changing and throwing the weapon
+      var keys = el('div', 'rp-keys'), arrows = el('div', 'kp-arrows'), acts = el('div', 'kp-acts');
+      this.keyTimeEl = el('span', 'kp-time');
+      this.keyTimeEl.setAttribute('role', 'timer');
+      keys.appendChild(this.keyTimeEl);
+      this.keyEls = {};
+      [['↑', K_UP, 'up'], ['←', K_LEFT, 'left'], ['↓', K_CROUCH, 'down'], ['→', K_RIGHT, 'right']].forEach(function (k) {
+        var s = el('span', 'k ' + k[2], k[0]);
+        self.keyEls[k[1]] = s;
+        arrows.appendChild(s);
+      });
+      [['JET', K_JET], ['NADE', K_NADE], ['RLD', K_RELOAD], ['FIRE', K_FIRE], ['PRONE', K_PRONE], ['CHG', K_CHANGE]].forEach(function (k) {
+        var s = el('span', 'k', k[0]);
+        self.keyEls[k[1]] = s;
+        acts.appendChild(s);
+      });
+      keys.appendChild(arrows);
+      keys.appendChild(acts);
+      this.keysEl = keys;
+      this.box.appendChild(keys);
+      this.btnPlay = button(L.play, '', false, function () { self.toggle(); });
+      this.slider = el('input');
+      this.slider.type = 'range';
+      this.slider.setAttribute('aria-label', L.timeline);
+      this.slider.min = 0;
+      this.slider.max = this.len;
+      this.slider.step = 1;
+      this.slider.value = 0;
+      this.slider.addEventListener('input', function () { self.t = +self.slider.value; });
+      this.timeEl = el('span', 'rp-time');
+      var speed = el('select');
+      [0.25, 0.5, 1, 2, 4].forEach(function (v) {
+        var o = el('option', '', v + 'x');
+        o.value = v;
+        if (v === 1) o.selected = true;
+        speed.appendChild(o);
+      });
+      speed.title = L.speed;
+      speed.setAttribute('aria-label', L.speed);
+      speed.addEventListener('change', function () { self.speed = +speed.value; });
+      [this.btnPlay, this.slider, this.timeEl, speed].forEach(function (e) { bar.appendChild(e); });
+      var page = new URLSearchParams(location.search).get('p');
+      if (page === 'run' || (page === 'demo' && this.demoUrl)) {
+        var resetLabel, manual = el('input'), feedback = el('span', 'sr-only');
+        manual.readOnly = true;
+        manual.hidden = true;
+        manual.setAttribute('aria-label', L.manualCopy);
+        feedback.setAttribute('role', 'status');
+        this.moment = button(L.moment, '', false, async function () {
+          var address = new URL(location.href);
+          address.hash = 'tick=' + Math.max(0, Math.min(self.len, Math.round(self.t)));
+          clearTimeout(resetLabel);
+          manual.hidden = true;
+          feedback.textContent = '';
+          try {
+            await navigator.clipboard.writeText(address.href);
+          } catch (err) {
+            manual.value = address.href;
+            manual.hidden = false;
+            manual.focus();
+            manual.select();
+            var copied = false;
+            try { copied = document.execCommand('copy'); } catch (ignored) {}
+            if (!copied) {
+              self.moment.textContent = L.moment;
+              feedback.textContent = L.manualCopy;
+              return;
+            }
+            manual.hidden = true;
+            self.moment.focus();
+          }
+          feedback.textContent = self.moment.textContent = L.copied;
+          resetLabel = setTimeout(function () { self.moment.textContent = L.moment; }, 2200);
+        });
+        bar.appendChild(this.moment);
+        bar.appendChild(manual);
+        bar.appendChild(feedback);
+      }
+    }
+    bar.appendChild(iconButton('minus', L.zoomOut, function () { self.zoomAt(1 / 1.3, self.W / 2, self.H / 2); }));
+    bar.appendChild(button('100%', L.zoomReset, false, function () {
+      self.zoomAt(self.normalZoom / self.cam.z, self.W / 2, self.H / 2);
+    }));
+    bar.appendChild(iconButton('plus', L.zoomIn, function () { self.zoomAt(1.3, self.W / 2, self.H / 2); }));
+    if (this.tracks.length) {
+      this.btnFollow = button(L.follow, '', this.follow, function () { self.setFollow(!self.follow); });
+      bar.appendChild(this.btnFollow);
+    }
+    var fitButton = button(L.fit, '', false, function () { self.setFollow(false); self.fit(); });
+    fitButton.classList.add('rp-fit');
+    bar.appendChild(fitButton);
+    if (this.gl) {
+      var bt = button(L.types, '', false, function () { self.opt.types = !self.opt.types; bt.className = self.opt.types ? 'on' : ''; });
+      var be = button(L.edges, '', false, function () { self.opt.edges = !self.opt.edges; be.className = self.opt.edges ? 'on' : ''; });
+      bar.appendChild(bt);
+      bar.appendChild(be);
+      if (this.pms && this.pms.props.length) {
+        var bs = button(L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; bs.className = self.opt.scenery ? 'on' : ''; });
+        bar.appendChild(bs);
+      }
+    }
+    if (this.demo) this.demoControls(bar, button);
+    // every player's way through the whole demo at once: where the players go, the brighter the more often
+    if (this.demo && this.tracks.length > 1) {
+      var bp = button(L.paths || 'Paths', L.paths_hint || '', false, function () {
+        self.allPaths = !self.allPaths;
+        bp.className = self.allPaths ? 'on' : '';
+      });
+      bar.appendChild(bp);
+    }
+    if (this.tracks.length && !this.demo) {
+      var btnRaw = button(L.raw, 'smoothed / raw', false, function () {
+        self.raw = !self.raw;
+        btnRaw.className = self.raw ? 'on' : '';
+        Promise.all(self.tracks.map(function (tr) { return self.fetchTrack(tr.meta); })).then(function (list) {
+          if (!list.every(Boolean)) return;
+          list.forEach(function (tr) { self.prepare(tr); });
+          self.tracks = list;
+          self.invalidate();
+        });
+      });
+      bar.appendChild(btnRaw);
+    }
+    var fullTarget = this.live ? this.box.closest('.motion-view') : this.box;
+    this.fullTarget = fullTarget;
+    if (fullTarget && fullTarget.requestFullscreen) {
+      var full = iconButton('expand', L.full, async function () {
+        try {
+          if (document.fullscreenElement === fullTarget) await document.exitFullscreen();
+          else await fullTarget.requestFullscreen();
+        } catch { full.focus(); }
+      });
+      bar.appendChild(full);
+    }
+    this.bar = bar;
+    this.box.appendChild(bar);
+    if (this.tracks.length && !this.live) {
+      this.stage = el('div','rp-stage');
+      this.dock = el('div','rp-dock');
+      this.box.classList.add('rp-layout');
+      this.box.prepend(this.stage);
+      this.stage.append(this.glCanvas,this.canvas,this.msg);
+      this.box.appendChild(this.dock);
+      var review = this.box.querySelector('.rp-review');
+      [bar,this.legendEl,this.keysEl,review].filter(Boolean).forEach(function (item) { self.dock.appendChild(item); });
+      var toggle = button('',L.hideControls,false,function () {
+        var visible = !self.box.classList.toggle('rp-clean');
+        toggle.setAttribute('aria-expanded',String(visible));
+        toggle.setAttribute('aria-label',visible ? L.hideControls : L.showControls);
+        toggle.title = toggle.getAttribute('aria-label');
+        toggle.lastChild.textContent = visible ? L.hideControls : L.showControls;
+        self.resize(); if (self.fitted) self.fit();
+        self.invalidate();
+      });
+      toggle.className = 'rp-dock-toggle';
+      toggle.setAttribute('aria-expanded','true');
+      toggle.appendChild(el('i', 'fa-solid fa-sliders')).setAttribute('aria-hidden','true');
+      toggle.appendChild(el('span','',L.hideControls));
+      this.stage.appendChild(toggle);
+    }
+  };
+
+  // the names and colours of the runs (again after another player was chosen)
+  // with more than one, a click on a name has the camera follow that one
+  Viewer.prototype.legend = function () {
+    var self = this;
+    if (this.legendEl) this.legendEl.remove();
+    var legend = el('div', 'rp-legend' + (this.tracks.length > 1 ? ' pick' : ''));
+    this.tracks.forEach(function (tr, i) {
+      var row = el(this.tracks.length > 1 ? 'button' : 'div', i === (self.fi || 0) && self.tracks.length > 1 ? 'on' : ''), dot = el('i');
+      dot.style.background = tr.meta.color;
+      row.appendChild(dot);
+      row.appendChild(document.createTextNode(tr.meta.label));
+      if (self.tracks.length > 1) {
+        row.type = 'button';
+        row.title = self.L.follow_this || '';
+        row.addEventListener('click', function () {
+          self.fi = i;
+          self.setFollow(true);
+          self.legend();
+        });
+      }
+      legend.appendChild(row);
+    }, this);
+    (this.dock || this.box).appendChild(legend);
+    this.legendEl = legend;
+  };
+
+  // a demo: which player, and its demo to take away (cut out of this one)
+  Viewer.prototype.demoControls = function (bar, button) {
+    var self = this, L = this.L, sum = this.demoSum;
+    var movers = sum.players.filter(function (p) { return p.moves > 0; });
+    var pick = null;
+    if (movers.length > 1) {
+      pick = el('select');
+      pick.title = L.player || '';
+      var all = el('option', '', L.all || '*');
+      all.value = 0;
+      pick.appendChild(all);
+      movers.forEach(function (p) {
+        var o = el('option', '', (p.name || '#' + p.num).trim());
+        o.value = p.num;
+        if (p.num === self.demoPlayer) o.selected = true;
+        pick.appendChild(o);
+      });
+      pick.addEventListener('change', function () {
+        self.demoPlayer = +pick.value;
+        self.choosePlayers(self.demoPlayer);
+        self.legend();
+        if (self.slider) self.slider.max = self.len;
+        self.setFollow(true);
+      });
+      bar.appendChild(pick);
+    }
+    if (window.Blob && window.URL && !this.demos) {
+      bar.appendChild(button('⤓ .sdm', L.download || '', false, function () {
+        var followed = self.tracks[self.fi || 0];
+        var num = self.demoPlayer || (followed && followed.meta.num);
+        if (!num) return;
+        var tr = self.tracks.filter(function (t) { return t.meta.num === num; })[0];
+        var name = (sum.map || 'demo') + '_' + String((tr && tr.meta.label) || num).replace(/[^A-Za-z0-9_.-]+/g, '_') + '.sdm';
+        self.cutDemo(num).then(function (bytes) {
+          var a = el('a');
+          a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        });
+      }));
+    }
+  };
+
+  // the big and world texts of the demo at this moment (the climb's clock), where the game shows them
+  Viewer.prototype.drawTexts = function (ctx) {
+    if (!this.texts || !this.texts.length) return;
+    var t = this.t, shown = {};
+    for (var i = 0; i < this.texts.length; i++) {
+      var s = this.texts[i];
+      if (s.tick > t) break;
+      if (t - s.tick <= Math.max(60, s.delay)) shown[s.type + ':' + s.layer] = s;
+    }
+    if (this.box.classList.contains('rp-clean') && this.docked()) return;
+    var W = this.W, H = this.H - this.overlayHeight() + 40;
+    // a text where the keyboard is goes above it
+    var kb = !this.docked() && this.keysEl && this.keysEl.offsetWidth ? { x0: this.keysEl.offsetLeft - 6, y0: this.keysEl.offsetTop - 4,
+      x1: this.keysEl.offsetLeft + this.keysEl.offsetWidth + 6, y1: this.keysEl.offsetTop + this.keysEl.offsetHeight + 4 } : null;
+    Object.keys(shown).forEach(function (k) {
+      var s = shown[k], c = s.color >>> 0;
+      ctx.fillStyle = 'rgb(' + ((c >> 16) & 255) + ',' + ((c >> 8) & 255) + ',' + (c & 255) + ')';
+      ctx.font = '600 13px system-ui, sans-serif';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 3;
+      var x = Math.max(8, s.x / 640 * W), y = Math.min(H - 52, Math.max(40, s.y / 480 * H));
+      if (kb && x < kb.x1 && x + ctx.measureText(s.text).width > kb.x0 && y > kb.y0 && y - 14 < kb.y1) y = kb.y0 - 6;
+      ctx.fillText(s.text, x, y);
+      ctx.shadowBlur = 0;
+    });
+  };
+
+  Viewer.prototype.setFollow = function (on) {
+    this.follow = on && this.tracks.length > 0;
+    if (this.follow) this.fitted = false;
+    if (this.btnFollow) this.btnFollow.className = on ? 'on' : '';
+  };
+
+  Viewer.prototype.toggle = function () {
+    if (this.live) return;
+    if (!this.tracks.length) return;
+    if (!this.playing && this.t >= this.len) this.t = 0;
+    this.playing = !this.playing;
+    this.btnPlay.textContent = this.playing ? this.L.pause : this.L.play;
+    this.last = performance.now();
+  };
+
+  // the frame index at tick t of a run, and how far toward the next one
+  Viewer.prototype.index = function (tr, t) {
+    var f = tr.frames, lo = 0, hi = f.length - 1;
+    if (t <= f[0][0]) return [0, 0];
+    if (t >= f[hi][0]) return [hi, 0];
+    while (hi - lo > 1) {
+      var mid = (lo + hi) >> 1;
+      if (f[mid][0] <= t) lo = mid; else hi = mid;
+    }
+    var a = f[lo], b = f[hi];
+    if (b[0] - a[0] > 3 || (b[6] & TF_SPAWN)) return [lo, 0];
+    return [lo, (t - a[0]) / (b[0] - a[0])];
+  };
+
+  Viewer.prototype.at = function (tr, t) {
+    var ix = this.index(tr, t), f = tr.frames, a = f[ix[0]], k = ix[1];
+    if (!k) return a;
+    var b = f[ix[0] + 1];
+    return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3], a[4], a[5], a[6]];
+  };
+
+  Viewer.prototype.docked = function () { return this.dock && window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-height: 560px)').matches; };
+  Viewer.prototype.overlayHeight = function () { return this.bar && !this.docked() ? this.bar.offsetHeight : 0; };
+  Viewer.prototype.resize = function () {
+    var r = (this.stage || this.box).getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    if (this.W === r.width && this.H === r.height && this.dpr === dpr) return;
+    this.W = Math.max(50, r.width);
+    this.H = Math.max(50, r.height);
+    this.dpr = dpr;
+    [this.canvas, this.glCanvas].forEach(function (c) {
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+    });
+  };
+
+  Viewer.prototype.fit = function () {
+    var b = this.bounds;
+    if (!b && this.tracks.length) {
+      b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      this.tracks.forEach(function (tr) {
+        tr.frames.forEach(function (f) {
+          b.x0 = Math.min(b.x0, f[1]); b.x1 = Math.max(b.x1, f[1]); b.y0 = Math.min(b.y0, f[2]); b.y1 = Math.max(b.y1, f[2]);
+        });
+      });
+    }
+    if (!b) return;
+    var w = Math.max(200, b.x1 - b.x0), h = Math.max(200, b.y1 - b.y0);
+    this.cam.x = (b.x0 + b.x1) / 2;
+    var barHeight = this.overlayHeight();
+    this.cam.z = Math.min(this.W / (w * 1.06), Math.max(1, this.H - barHeight) / (h * 1.06));
+    this.cam.y = (b.y0 + b.y1) / 2 + barHeight / (2 * this.cam.z);
+    this.fitted = true;
+  };
+
+  Viewer.prototype.centerOn = function (tr, t) {
+    this.fitted = false;
+    var p = this.at(tr, t);
+    this.cam.x = p[1];
+    this.cam.y = p[2] - 10;
+    if (this.cam.z < 1.6 && !this.manualZoom) this.cam.z = this.normalZoom;
+  };
+
+  Viewer.prototype.zoomAt = function (k, mx, my) {
+    this.manualZoom = true;
+    this.fitted = false;
+    var wx = (mx - this.W / 2) / this.cam.z + this.cam.x, wy = (my - this.H / 2) / this.cam.z + this.cam.y;
+    var z = Math.min(16, Math.max(0.02, this.cam.z * k));
+    this.cam.z = z;
+    if (!this.follow) {
+      this.cam.x = wx - (mx - this.W / 2) / z;
+      this.cam.y = wy - (my - this.H / 2) / z;
+    }
+  };
+
+  Viewer.prototype.invalidate = function () {
+    if (!this.renderFrame || this.frameRequest || !this.box.isConnected) return;
+    this.frameRequest = requestAnimationFrame(this.renderFrame);
+  };
+
+  Viewer.prototype.loop = function () {
+    var self = this;
+    if (!this.box.isConnected) return;
+    this.bind();
+    this.renderFrame = function (now) {
+      self.frameRequest = 0;
+      if (!self.box.isConnected) return;
+      if (self.live && self.tracks.length) {
+        self.t = Math.min(self.len,self.t+Math.max(0,Math.min(100,now-self.last))*.06);
+      } else if (self.playing) {
+        var dt = Math.min(100, now - self.last);
+        self.t = Math.min(self.len, self.t + dt * 0.06 * self.speed);
+        if (self.t >= self.len) {
+          self.playing = false;
+          self.btnPlay.textContent = self.L.play;
+        }
+      }
+      self.last = now;
+      self.draw();
+      if (self.playing || self.cameraMoving || (self.live && self.t < self.len && self.tracks.length)) self.invalidate();
+    };
+    this.invalidate();
+  };
+
+  Viewer.prototype.draw = function () {
+    var ctx = this.ctx, z = this.cam.z, d = this.dpr, self = this;
+    // the run the camera follows (a click on a name in the corner chooses it)
+    var ft = this.tracks[this.fi || 0] || this.tracks[0];
+    this.cameraMoving = false;
+    if (this.follow && this.tracks.length) {
+      var p0 = this.at(ft, this.t);
+      // the camera glides after the runner (his chest, not his feet)
+      this.cam.x += (p0[1] - this.cam.x) * 0.25;
+      this.cam.y += (p0[2] - 10 - this.cam.y) * 0.25;
+      this.cameraMoving = Math.abs(p0[1] - this.cam.x) + Math.abs(p0[2] - 10 - this.cam.y) > 0.02;
+    }
+    var soldiers = this.tracks.map(function (tr) { return self.soldier(tr); });
+    if (this.gl) {
+      // the soldiers behind the front polygons, as the game draws them (the first runner on top)
+      this.gl.draw(this.W, this.H, d, this.cam, this.opt, function (g) {
+        var list = [];
+        for (var n = self.tracks.length - 1; n >= 0; n--) {
+          if (soldiers[n]) self.gostek.quads(g, soldiers[n].parts, self.colors(self.tracks[n]), list);
+        }
+        // the sparks after the soldiers, as the game draws them
+        self.tracks.forEach(function (tr) {
+          if (tr.sparks && tr.sparks.length) self.gostek.quads(g, self.gostek.sparkParts(tr.sparks, self.t, []), {}, list);
+        });
+        g.sprites(list);
+      });
+    }
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.clearRect(0, 0, this.W, this.H);
+    if (!this.gl) {
+      ctx.fillStyle = '#0b0e14';
+      ctx.fillRect(0, 0, this.W, this.H);
+    }
+    ctx.setTransform(z * d, 0, 0, z * d, (this.W / 2 - this.cam.x * z) * d, (this.H / 2 - this.cam.y * z) * d);
+    if (!this.gl && this.layers) {
+      ORDER.forEach(function (k) {
+        ctx.fillStyle = FILL[k];
+        ctx.fill(self.layers[k]);
+      });
+    }
+    var recorded = ft && ft.world;
+    if (recorded !== this.activeWorld) {
+      this.activeWorld = recorded;
+      this.shots = recorded && recorded.shots;
+      this.booms = recorded && recorded.booms;
+      this.shotsReady = !!this.booms;
+    }
+    this.drawnFlags = 0;
+    if (recorded) {
+      this.drawFieldObjects(ctx, recorded);
+      this.drawKits(ctx, recorded);
+    }
+    this.hasFlagSnapshot = !!this.drawnFlags;
+    this.drawSpawns(ctx, z);
+    if (this.allPaths) {
+      // the ways added up in light: one way faint, a way taken often bright
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 2.2 / z;
+      ctx.strokeStyle = 'rgba(255, 120, 40, 0.13)';
+      this.tracks.forEach(function (tr) { ctx.stroke(tr.path); });
+      ctx.restore();
+    }
+    this.cps.forEach(function (c, i) {
+      ctx.strokeStyle = 'rgba(255,183,3,0.9)';
+      ctx.lineWidth = 2 / z;
+      ctx.setLineDash([6 / z, 4 / z]);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,183,3,0.95)';
+      ctx.font = (14 / z) + 'px system-ui, sans-serif';
+      ctx.fillText(String(i + 1), c.x - 4 / z, c.y + 5 / z);
+    });
+    this.tracks.forEach(function (tr) {
+      if (self.live) return;
+      ctx.strokeStyle = tr.meta.color;
+      // the whole way: of every run side by side; of a demo's players only the one followed (fifteen
+      // players' ways over a whole match hide the map) - all of them with the button of the ways
+      if (!self.allPaths && (!self.demo || self.tracks.length === 1 || tr === ft)) {
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.5 / z;
+        ctx.stroke(tr.path);
+      }
+      ctx.globalAlpha = 1;
+      // the last second of the way: only the life it is in (no line from where it died or capped to where it
+      // came back), nothing while it is dead
+      ctx.beginPath();
+      var life = self.lives(tr), from = Math.max(0, self.t - 60), pen = false, was = -1;
+      for (var s = from; s <= self.t + 1e-6; s += 2) {
+        if (!self.alive(tr, s)) { pen = false; continue; }
+        var ix = self.index(tr, s), q = self.at(tr, s), l = life[ix[0]];
+        if (!pen || l !== was) ctx.moveTo(q[1], q[2]); else ctx.lineTo(q[1], q[2]);
+        pen = true;
+        was = l;
+      }
+      ctx.lineWidth = 3 / z;
+      ctx.stroke();
+    });
+    for (var i = this.tracks.length - 1; i >= 0; i--) {
+      if (!this.live) this.drawChute(ctx, this.tracks[i]);
+      this.drawRunner(ctx, this.tracks[i], z, soldiers[i]);
+    }
+    this.drawShots(ctx, z);
+    if (!this.gl && this.gostek && this.gostek.ready) {
+      this.tracks.forEach(function (tr) {
+        if (tr.sparks && tr.sparks.length) self.gostek.draw(ctx, self.gostek.sparkParts(tr.sparks, self.t, []), {});
+      });
+    }
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    if (this.tracks.length) {
+      // the keys are those of the player followed; the clock of a demo is the whole demo's
+      var p = this.at(ft, this.t), elapsed = fmt(this.t);
+      if (this.slider && document.activeElement !== this.slider) this.slider.value = Math.round(this.t);
+      var timeline = elapsed + ' / ' + fmt(this.len);
+      if (this.timeEl && this.timeEl.textContent !== timeline) {
+        this.keyTimeEl.textContent = elapsed;
+        this.timeEl.textContent = timeline;
+      }
+      if (this.keyEls) {
+        for (var k in this.keyEls) this.keyEls[k].classList.toggle('on', !!(p[3] & +k));
+        // the keyboard stays just above the bar (the bar grows when its buttons wrap)
+        var bar = this.box.querySelector('.rp-bar'), bottom = (bar ? bar.offsetHeight : 40) + 8 + 'px';
+        if (this.keysEl && this.keysEl.style.bottom !== bottom) this.keysEl.style.bottom = bottom;
+      }
+      if (this.demo) this.drawTexts(ctx);
+    }
+  };
+
+  // the colours of a runner's soldier: the shirt and the helmet in the colour of the run
+  Viewer.prototype.colors = function (tr) {
+    return tr.appearance || { main: tr.meta.color, pants: '#3b4252', skin: '#e6b478', none: '#ffffff' };
+  };
+
+  // the soldier of a runner at this moment: its skeleton (between two ticks), its side, its parts
+  Viewer.prototype.soldier = function (tr) {
+    if (!this.gostek || !this.gostek.ready || !tr.tl || !this.alive(tr, this.t)) return null;
+    var ix = this.index(tr, this.t), i = ix[0], k = ix[1], f = tr.frames;
+    var a = this.gostek.pose(f, tr.tl, i), pose = a;
+    // between two ticks the skeleton glides, unless the soldier turns round (it would fold up)
+    if (k > 0) {
+      if (tr.tl[i + 1].dir === tr.tl[i].dir) {
+        var b = this.gostek.pose(f, tr.tl, i + 1);
+        pose = [];
+        for (var n = 1; n <= 20; n++) pose[n] = [a[n][0] + (b[n][0] - a[n][0]) * k, a[n][1] + (b[n][1] - a[n][1]) * k];
+      } else {
+        // Keep the facing until the next tick while the whole pose moves with its root.
+        var dx = (f[i + 1][1] - f[i][1]) * k, dy = (f[i + 1][2] - f[i][2]) * k;
+        pose = a.map(function (p) { return [p[0] + dx, p[1] + dy]; });
+      }
+    }
+    var dir = tr.tl[i].dir;
+    // the burning jets show the feet with their flames (GostekGraphics: Jetpack and JetsCount > 0)
+    return { pose: pose, dir: dir, st: f[i][6], parts: this.gostek.parts(pose, dir, !!tr.tl[i].jet, this.weaponAt(tr, this.t), tr.tl[i].inHand) };
+  };
+
+  // the lives of a run: a new one at every spawn and after every gap of more than 3 ticks (dead), by frame
+  Viewer.prototype.lives = function (tr) {
+    if (tr.life) return tr.life;
+    var f = tr.frames, out = new Array(f.length), n = 0;
+    for (var i = 0; i < f.length; i++) {
+      if (i > 0 && ((f[i][6] & TF_SPAWN) || f[i][0] - f[i - 1][0] > 3)) n++;
+      out[i] = n;
+    }
+    return (tr.life = out);
+  };
+
+  // the soldier of a run is there at tick t: from its first frame on, not while dead (a gap of the frames),
+  // in a demo not after its last frame (it left); a run stays where it ended
+  Viewer.prototype.alive = function (tr, t) {
+    var f = tr.frames, i = this.index(tr, t)[0];
+    if (t < f[0][0]) return false;
+    if (i + 1 < f.length) return !(f[i + 1][0] - f[i][0] > 3 && t > f[i][0] + 3);
+    return !this.demo || t <= f[i][0] + 3;
+  };
+
+  // the weapons of a demo's player at tick t ({w, w2, ammo, fired}), null without them
+  Viewer.prototype.weaponAt = function (tr, t) {
+    var list = tr.wpn;
+    if (!list || !list.length) return null;
+    var lo = 0, hi = list.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (list[mid].tick <= t) lo = mid; else hi = mid - 1;
+    }
+    var e = list[lo], fired = false, s = tr.shots;
+    if (s) {
+      // a shot of the last 3 ticks shows the flash of the weapon (Soldier.Fired)
+      var a = 0, b = s.length;
+      while (a < b) {
+        var m = (a + b) >> 1;
+        if (s[m] <= t - 3) a = m + 1; else b = m;
+      }
+      fired = a < s.length && s[a] <= t;
+    }
+    return { w: e.w, w2: e.w2, ammo: e.ammo, fired: fired };
+  };
+
+  // the moves of the weapons on the body (Sprites.pas, Control.pas), from the demo's events: the recoil of
+  // every shot (by the weapon, crouching the aim's), a punch, the throw of a grenade (it leaves the hand at the
+  // end of the swing), the change of the weapon (the two weapons swap places), the reload (the clip ran out);
+  // a move of the body that is not the weapons' (a roll, lying down, getting up) stays
+  Viewer.prototype.weaponMoves = function (tr, shots, wpn) {
+    var A = this.gostek.anims, f = tr.frames, tl = tr.tl, acts = [];
+    if (!tl) return;
+    var at = {};
+    for (var i = 0; i < f.length; i++) at[f[i][0]] = i;
+    shots.forEach(function (b) {
+      var i = at[b.tick];
+      if (i === undefined) return;
+      if (b.w === 255 || b.w === 11) acts.push([b.tick, 'punch']);
+      else if (b.w === 50 || b.w === 51 || b.w === 52) return;
+      else {
+        var r = recoilOf(b.w, tl[i].pos === 1);
+        if (r) acts.push([b.tick, r]);
+      }
+    });
+    for (var k = 1; k < wpn.length; k++) {
+      var a = wpn[k - 1], e = wpn[k];
+      if (e.w !== a.w && e.w === a.w2) acts.push([e.tick, 'change']);
+      else if (e.w === a.w && e.ammo === 0 && a.ammo > 0) acts.push([e.tick, e.w === 15 || e.w === 16 ? 'reloadbow' : 'reload']);
+    }
+    acts.sort(function (x, y) { return x[0] - y[0]; });
+    acts.forEach(function (act) {
+      var an = A[act[1]];
+      if (!an) return;
+      var len = an.frames.length * an.speed;
+      for (var d = 0; d < len; d++) {
+        var j = at[act[0] + d];
+        if (j === undefined) break;
+        if (BODY_KEEP[tl[j].bid] || tl[j].pos === 2) continue;
+        tl[j] = { lid: tl[j].lid, lf: tl[j].lf, bid: act[1], bf: 1 + Math.floor(d / an.speed), dir: tl[j].dir, pos: tl[j].pos, jet: tl[j].jet };
+      }
+    });
+  };
+
+  // ThrowGrenade starts on a held key. Releasing before frame 15 cancels the
+  // throw, frames 15..35 release on key-up and frame 36 releases automatically.
+  Viewer.prototype.grenadeMoves = function (tr, shots) {
+    if (!this.gostek.anims.throw) return;
+    var f = tr.frames, presses = [], held = false, press, self = this;
+    for (var i = 0; i < f.length; i++) {
+      var t = f[i][0], down = !!(f[i][3] & K_NADE);
+      if (!i || (f[i][6] & TF_SPAWN) || t - f[i-1][0] > 3) held = false;
+      if (down && !held) {
+        press = {start:t, end:t, life:i};
+        presses.push(press);
+      }
+      if (down) press.end = Math.min(t,press.start+35);
+      held = down;
+    }
+    var byTick = new Map(presses.map(function (p) { return [p.start,p]; }));
+    shots.forEach(function (b) {
+      if ((b.w !== 50 && b.w !== 51) || b.tick < f[0][0] || b.tick > tr.len) return;
+      var i = self.index(tr,b.tick)[0], life = self.lives(tr)[i], p;
+      // Prefer the recorded input. Small packet delays can move either edge.
+      for (var s = b.tick-10; s >= b.tick-41; s--) {
+        var found = byTick.get(s);
+        if (found && !found.confirmed && Math.abs(found.end+1-b.tick)<=8 && self.lives(tr)[found.life]===life) { p=found; break; }
+      }
+      if (!p) {
+        // Sparse demos may omit the press entirely. Estimate its frame from the
+        // recorded launch velocity with stock weapon physics; never alter the shot.
+        var prev=f[Math.max(0,i-1)], cur=f[i], dt=Math.max(1,cur[0]-prev[0]);
+        var speed=Math.hypot(b.vx-(cur[1]-prev[1])/dt,b.vy-(cur[2]-prev[2])/dt);
+        var nearest=15, error=Infinity;
+        for (var frame=15;frame<=36;frame++) {
+          var diff=Math.abs(speed-frame/5*(frame<24 ? .65 : 1));
+          if (diff<error) {error=diff;nearest=frame;}
+        }
+        p={start:b.tick-nearest+1,life:i};
+        presses.push(p);
+      }
+      p.start = Math.max(b.tick-35, Math.min(b.tick-14,p.start));
+      p.end = b.tick; p.confirmed = true; p.weapon=b.w;
+    });
+    var lives=self.lives(tr);
+    presses.forEach(function (p) {
+      var i=self.index(tr,p.start)[0];
+      for (; i<f.length && f[i][0]<=p.end; i++) {
+        var age=f[i][0]-p.start, pose=tr.tl[i];
+        if (age<0 || lives[i]!==lives[p.life] || BODY_KEEP[pose.bid]) continue;
+        pose.bid='throw'; pose.bf=Math.min(age+1,self.gostek.anims.throw.frames.length);
+        pose.inHand=p.confirmed && f[i][0]<p.end ? p.weapon : 0;
+      }
+    });
+  };
+
+  // a soldier of another player at a tick where a bullet passes from (x0, y0) to (x1, y1): its body as a circle
+  // of 11 pixels round its chest
+  Viewer.prototype.hitSoldier = function (owner, tick, x0, y0, x1, y1) {
+    var soldiers=this.activeWorld && this.activeWorld.soldiers || this.tracks;
+    for (var k = 0; k < soldiers.length; k++) {
+      var tr = soldiers[k];
+      if (tr.world !== this.activeWorld || (tr.meta.num || (tr.world && tr.world.runner)) === owner ||
+          tick < tr.frames[0][0] || tick > tr.len || !this.alive(tr, tick)) continue;
+      var q = this.at(tr, tick), cx = q[1], cy = q[2] - 10;
+      if (Math.max(x0, x1) < cx - 12 || Math.min(x0, x1) > cx + 12 || Math.max(y0, y1) < cy - 24 || Math.min(y0, y1) > cy + 24) continue;
+      var dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy, u = l2 ? ((cx - x0) * dx + (cy - y0) * dy) / l2 : 0;
+      u = Math.max(0, Math.min(1, u));
+      var ex = x0 + u * dx - cx, ey = y0 + u * dy - cy;
+      if (ex * ex + ey * ey < 11 * 11) return true;
+    }
+    return false;
+  };
+
+  // where every shot of the demo flies, tick by tick, as the game moves its bullets (BulletParts: Euler, the
+  // gravity 0.135, the speed times 0.99 a tick; a flame rises): a wall or a soldier stops a bullet, a grenade
+  // and a flame bounce off the walls (the speed across the wall turned, all of it times 0.88), a grenade explodes
+  // at its time, the M79's shell, the LAW's rocket and a flaming arrow where they hit
+  function circleEntry(x, y, dx, dy, cx, cy, radius) {
+    var ox=x-cx, oy=y-cy;
+    if (!(radius>0) || Math.abs(ox)>radius+Math.abs(dx) || Math.abs(oy)>radius+Math.abs(dy)) return Infinity;
+    var outside=ox*ox+oy*oy-radius*radius;
+    if (outside<=0) return 0;
+    var length2=dx*dx+dy*dy, dot=ox*dx+oy*dy, disc=dot*dot-length2*outside;
+    if (dot>=0 || disc<0 || !length2) return Infinity;
+    var hit=(-dot-Math.sqrt(disc))/length2;
+    return hit<=1 ? hit : Infinity;
+  }
+
+  function firstCollider(colliders, x, y, dx, dy) {
+    var first=Infinity;
+    for (var c of colliders) first=Math.min(first,circleEntry(x,y,dx,dy,c[0],c[1],c[2]/1.7));
+    return first;
+  }
+
+  // TBullet.Update checks the map twice for a frag, before BulletParts.Euler.
+  function bounceFrag(world, p, offsetY, team) {
+    var steps=Math.max(1,Math.trunc(Math.max(Math.abs(p.vx),Math.abs(p.vy))/2.5));
+    for (var i=0;i<steps;i++) {
+      var x=p.x+p.vx*i/steps, y=p.y+offsetY+p.vy*i/steps;
+      var poly=world.solidPolyAt(x,y,team);
+      if (poly<0) continue;
+      var edge=world.closestPerp(poly,p.x,p.y);
+      p.x=x; p.y=y;
+      p.vx=(p.vx-edge.x*edge.d)*GRENADE_SURFACE;
+      p.vy=(p.vy-edge.y*edge.d)*GRENADE_SURFACE;
+      return;
+    }
+  }
+
+  function fragFlight(b, world, colliders, team) {
+    var p={x:b.x,y:b.y,vx:b.vx,vy:b.vy}, path=[p.x,p.y], segments=[];
+    for (var age=1;age<=b.s.t;age++) {
+      if (world) {
+        bounceFrag(world,p,-2,team);
+        bounceFrag(world,p,0,team);
+      }
+      segments.push(p.x,p.y,p.vx,p.vy);
+      var entry=age>3 ? firstCollider(colliders,p.x,p.y,p.vx,p.vy) : Infinity;
+      if (entry<=1 || age===b.s.t) {
+        path.push(p.x,p.y);
+        return {world:world,path:path,segments:segments,checked:0,colliderEntry:entry,
+          impact:{tick:b.tick+age,x:p.x,y:p.y,cause:entry<=1?'collider':'timeout'}};
+      }
+      p.vy+=BULLET_GRAV;
+      p.x+=p.vx; p.y+=p.vy;
+      p.vx*=BULLET_DAMP; p.vy*=BULLET_DAMP;
+      path.push(p.x,p.y);
+    }
+  }
+
+  var FRAG_BODY_PARTS=[12,11,10,6,5,4,3];
+  Viewer.prototype.fragBodyEntry = function (b, tick, x, y, dx, dy) {
+    var first=Infinity;
+    for (var tr of this.activeWorld.soldiers || this.tracks) {
+      if (tr.world!==this.activeWorld || !tr.frames.length || tr.meta.team===5 ||
+          tick<tr.frames[0][0] || tick>tr.len) continue;
+      var slot=tr.meta.num || tr.world.runner;
+      if (slot===b.num && tick-b.tick<=51) continue;
+      var f=this.at(tr,tick);
+      if (Math.abs(x-f[1])>40+Math.abs(dx) || Math.abs(y-f[2])>40+Math.abs(dy) || !this.alive(tr,tick)) continue;
+      var index=this.index(tr,tick)[0];
+      if (this.gostek && this.gostek.ready && tr.tl && tr.tl[index]) {
+        var pose=this.gostek.pose(tr.frames,tr.tl,index);
+        var tx=f[1]-tr.frames[index][1]-2, ty=f[2]-tr.frames[index][2];
+        for (var part of FRAG_BODY_PARTS) {
+          var joint=pose[part];
+          first=Math.min(first,circleEntry(x,y,dx,dy,joint[0]+tx,joint[1]+ty,8));
+        }
+      } else {
+        first=Math.min(first,circleEntry(x,y,dx,dy,f[1]-2,f[2]-9,8));
+      }
+    }
+    return first;
+  };
+
+  Viewer.prototype.prepareFrag = function (b, world, colliders, edge) {
+    if (!b.flight || b.flight.world!==world || b.geometry!==this.pms) {
+      var teams=this.activeWorld && this.activeWorld.teams;
+      b.flight=fragFlight(b,world,colliders,(teams && teams[b.num]) || 0);
+      b.geometry=this.pms;
+    }
+    var flight=b.flight, age, s=flight.segments;
+    var through=Math.min(flight.impact.tick,edge)-b.tick;
+    for (age=flight.checked+1;!flight.body && age<=through;age++) {
+      var i=4*(age-1), x=s[i], y=s[i+1], dx=s[i+2], dy=s[i+3];
+      var entry=this.fragBodyEntry(b,b.tick+age,x,y,dx,dy);
+      if (entry<=1 && (b.tick+age<flight.impact.tick || entry<flight.colliderEntry)) {
+        flight.body={tick:b.tick+age,x:x,y:y,cause:'player'};
+      }
+    }
+    flight.checked=Math.max(flight.checked,through);
+    b.path=flight.path;
+    b.naturalBoom=flight.body || flight.impact;
+  };
+
+  // Only a detonation triggers nearby active frag/M79/LAW projectiles. Resolve events
+  // in time order so a projectile triggered early cannot explode again at its old fuse time.
+  function chainExplosions(shots) {
+    var targets=shots.filter(function (b) { return b.w===50 || b.w===7 || b.w===13; });
+    var events=targets.concat(shots.filter(function (b) { return b.w===16; }))
+      .filter(function (b) { return b.boom; }).sort(function (a,b) { return a.end-b.end; });
+    var first=0, exploded=new Set();
+    for (var source of events) {
+      if (exploded.has(source)) continue;
+      var tick=source.end, queue=[source];
+      exploded.add(source);
+      while (first<targets.length && targets[first].tick<tick-420) first++;
+      while (queue.length) {
+        var origin=queue.pop().boom;
+        for (var i=first;i<targets.length && targets[i].tick<=tick;i++) {
+          var b=targets[i];
+          if (exploded.has(b) || b.end<tick || !b.path) continue;
+          // Bullet updates, including cascades, precede integration of the pool.
+          var k=Math.max(0,Math.min(2*(tick-b.tick-1),b.path.length-2)), x=b.path[k], y=b.path[k+1];
+          if ((x-origin.x)**2+(y-origin.y)**2>=2500) continue;
+          b.end=tick; b.boom={tick:tick,x:x,y:y,cause:'chain'};
+          exploded.add(b); queue.push(b);
+        }
+      }
+    }
+  }
+
+  Viewer.prototype.prepareShots = function () {
+    this.shotsReady = true;
+    var world = null, self = this;
+    try {
+      if (this.pms && window.ZsPhysics) {
+        if (this.shotMap !== this.pms) {
+          this.shotMap=this.pms; this.shotPhysics=new window.ZsPhysics.World(this.pms);
+        }
+        world=this.shotPhysics;
+      }
+    } catch (e) {
+      world = null;
+    }
+    var colliders = (this.pms && this.pms.colliders) || this.flatColliders || [];
+    var edge=self.live ? Math.max(0,...self.tracks.map(function (tr) { return tr.len; })) : Infinity;
+    this.shots.forEach(function (b) {
+      var st = shotStyle(b.w);
+      b.s = st;
+      if (!st) return;
+      if (st.k==='frag') {
+        self.prepareFrag(b,world,colliders,edge);
+        b.boom=b.naturalBoom; b.end=b.boom.tick;
+        return;
+      }
+      if (self.live && b.path && b.geometry===self.pms) {
+        b.end=b.naturalEnd; b.boom=b.naturalBoom;
+        return;
+      }
+      b.geometry=self.pms;
+      var x = b.x, y = b.y, vx = b.vx, vy = b.vy, life = st.t, path = [x, y], n, end = null;
+      for (n = 1; n <= life; n++) {
+        vy += BULLET_GRAV - (st.rise || 0);
+        var nx = x + vx, ny = y + vy;
+        vx *= BULLET_DAMP;
+        vy *= BULLET_DAMP;
+        var w = world ? world.solidPolyAt(nx, ny) : -1;
+        if (colliders.length) {
+          var hit = firstCollider(colliders,x,y,nx-x,ny-y);
+          if (hit <= 1) {
+            var hx = x+(nx-x)*hit, hy = y+(ny-y)*hit;
+            if (w < 0 || !world.pointInPoly(hx,hy,w)) {
+              end = [hx,hy];
+              path.push(hx,hy);
+              break;
+            }
+          }
+        }
+        if (w >= 0) {
+          if (st.bounce) {
+            var cp = world.closestPerp(w, nx, ny), dot = vx * cp.x + vy * cp.y;
+            vx = (vx - 1.6 * dot * cp.x) * GRENADE_SURFACE;
+            vy = (vy - 1.6 * dot * cp.y) * GRENADE_SURFACE;
+            if (st.k === 'flame') life = Math.min(life, n + 16);
+            path.push(x, y);
+            continue;
+          }
+          end = [nx, ny];
+          break;
+        }
+        if (!st.bounce && self.hitSoldier(b.num, b.tick + n, x, y, nx, ny)) {
+          end = [nx, ny];
+          break;
+        }
+        x = nx;
+        y = ny;
+        path.push(x, y);
+      }
+      b.path = path;
+      b.end = b.tick + Math.min(n, life);
+      if (st.boom) b.boom = { tick: b.end, x: end ? end[0] : x, y: end ? end[1] : y };
+      b.naturalEnd=b.end; b.naturalBoom=b.boom;
+    });
+    chainExplosions(this.shots);
+    this.booms = this.shots.filter(function (b) { return b.boom; }).map(function (b) { return b.boom; })
+      .sort(function (a, c) { return a.tick - c.tick; });
+    if (this.activeWorld) this.activeWorld.booms = this.booms;
+  };
+
+  // a picture of the game at x, y (its top left) as GfxDrawSprite draws it: scaled, turned by r round (rx, ry)
+  // of the picture, a colour multiplied in, see-through by a
+  Viewer.prototype.sprite = function (ctx, key, x, y, sx, sy, rx, ry, r, a, tint) {
+    var g = this.gostek, img = g && (tint ? g.tint(key, tint) : g.imgs[key]);
+    if (!img && (key === 'w:frag-grenade' || key === 'w:cluster-grenade' || key === 'w:cluster'))
+      img = this.worldImage('weapons-gfx/' + key.slice(2));
+    if (!img) return;
+    var w = img.width * GOSTEK_SCALE, h = img.height * GOSTEK_SCALE;
+    ctx.save();
+    ctx.globalAlpha = a === undefined ? 1 : a;
+    ctx.translate(x + rx * sx, y + ry * sy);
+    if (r) ctx.rotate(r);
+    ctx.drawImage(img, -rx * sx, -ry * sy, w * sx, h * sy);
+    ctx.restore();
+  };
+
+  // the shots in the air and the explosions at this moment, as Bullets.pas TBullet.Render and Sparks.pas draw them
+  Viewer.prototype.drawShots = function (ctx, z) {
+    var list = this.shots;
+    if (!list || !list.length) return;
+    if (!this.shotsReady) this.prepareShots();
+    var t = this.t, self = this, lo = 0, hi = list.length;
+    while (lo < hi) {
+      var m = (lo + hi) >> 1;
+      if (list[m].tick < t - 430) lo = m + 1; else hi = m;
+    }
+    for (var i = lo; i < list.length && list[i].tick <= t; i++) {
+      var b = list[i];
+      if (!b.s || t >= b.end || !b.path) continue;
+      var dt = t - b.tick, k = Math.min(Math.floor(dt), b.path.length / 2 - 1), fr = dt - k;
+      var k2 = Math.min(k + 1, b.path.length / 2 - 1);
+      var px = b.path[2 * k] + (b.path[2 * k2] - b.path[2 * k]) * fr, py = b.path[2 * k + 1] + (b.path[2 * k2 + 1] - b.path[2 * k + 1]) * fr;
+      var vx = b.path[2 * k2] - b.path[2 * k], vy = b.path[2 * k2 + 1] - b.path[2 * k + 1];
+      if (k2 === k && k > 0) {
+        vx = b.path[2 * k] - b.path[2 * k - 2];
+        vy = b.path[2 * k + 1] - b.path[2 * k - 1];
+      }
+      var speed = Math.hypot(vx, vy), back = Math.atan2(-vy, -vx), kind = b.s.k;
+      if (kind === 'plain' || kind === 'm2') {
+        if (dt < 2) continue;
+        // the bullet: its picture from just ahead of it back along its way, as long as its speed (BULLETTRAIL)
+        var sx = speed / BULLET_TRAIL, al = Math.max(50, Math.min(230, sx * sx / 4.63 * 255)) / 255;
+        this.sprite(ctx, 'w:' + (b.s.img || 'bullet'), px + vx, py + vy, sx, 1, 0, 0, back, al);
+        if (dt >= 7) this.sprite(ctx, 'w:' + (b.s.img || 'bullet'), px, py, speed / 3.5, 1, 0, 0, back, BULLET_ALPHA / 2 / 255);
+      } else if (kind === 'shotgun') {
+        if (dt < 2) continue;
+        this.sprite(ctx, 'w:spas12-bullet', px + vx, py + vy, 1, 1, 0, 0, back, 150 / 255);
+        if (dt >= 3) this.sprite(ctx, 'w:bullet', px, py, speed / 9, 1, 0, 0, back, BULLET_ALPHA / 5 / 255);
+      } else if (kind === 'frag') {
+        if (dt >= 3) {
+          var ox = vy > 0 ? -1 : 1, oy = vx > 0 ? 1 : -1;
+          this.sprite(ctx, 'w:bullet', px + ox, py - 3 + oy, speed / 3, 1, 0, 0, back, 0.75 * BULLET_ALPHA / 255, '#64ff64');
+        }
+        this.sprite(ctx, 'w:frag-grenade', px - 1, py - 4, 1, 1, 0, 0, 0, 1);
+      } else if (kind === 'clusternade') {
+        this.sprite(ctx, 'w:cluster-grenade', px, py - 3, 1, 1, 2, 2, (dt * 5 * Math.PI / 180) * (vx < 0 ? -1 : 1), 1);
+      } else if (kind === 'cluster') {
+        this.sprite(ctx, 'w:cluster', px, py - 2, 1, 1, 0, 0, 0, 1);
+      } else if (kind === 'm79') {
+        if (dt < 2) continue;
+        this.sprite(ctx, 'w:m79-bullet', px, py + 1, 1, 1, 1.5, 1.5, dt * 6 * Math.PI / 180, 252 / 255);
+        if (dt >= 4) {
+          var mx = vy > 0 ? -1 : 1, my = vx > 0 ? 1 : -1;
+          this.sprite(ctx, 'w:bullet', px + mx, py + my, speed / 4, 1.3, 0, 0, back, BULLET_ALPHA / 255, '#ffff55');
+        }
+      } else if (kind === 'law') {
+        if (dt < 2) continue;
+        this.sprite(ctx, 'w:missile', px + vx, py + vy, 1, 1, 0, 0, back, 1);
+        this.sprite(ctx, 'w:bullet', px, py, speed / 3, 1.5, 0, 0, back, BULLET_ALPHA / 255, '#ffb040');
+      } else if (kind === 'arrow' || kind === 'flamearrow') {
+        if (dt < 2) continue;
+        this.sprite(ctx, 'w:arrow', px + vx, py + vy, 1, 1, 0, 0, back, 1);
+        if (kind === 'arrow') this.sprite(ctx, 'w:bullet', px, py, speed / 3, 1, 0, 0, back, BULLET_ALPHA / 7 / 255);
+      } else if (kind === 'knife') {
+        this.sprite(ctx, 'w:knife', px, py, 1, 1, 2, 1, dt * 0.35 * (vx < 0 ? -1 : 1), 1);
+      } else if (kind === 'flame') {
+        // the flame burns down through the pictures of sparks-gfx/flames, from the 16th
+        var left = b.end - t, fi = 16 - Math.floor(Math.max(0, Math.min(31, 32 - dt)) / 2);
+        if (left > 0) this.sprite(ctx, 's:flame' + Math.max(1, Math.min(16, fi)), px - 8, py - 17, 1, 1, 0, 0, 0, 1);
+      }
+    }
+    // the explosions (Sparks.pas style 17): 16 pictures over 48 ticks, the one before under it in grey
+    (this.booms || []).forEach(function (bm) {
+      var age = t - bm.tick;
+      if (age < 0 || age >= 48) return;
+      // the game puts its picture at x - 25, y - 50; its high-resolution pictures are 71 wide: centred on the blast
+      var l = 48 - age, n = 16 - Math.round(l / 4), ex = bm.x - 35.5;
+      if (n - 1 >= 1) self.sprite(ctx, 's:explode' + (n - 1), ex, bm.y - 50, 1, 1, 0, 0, 0, 100 / 255, '#aaaaaa');
+      self.sprite(ctx, 's:explode' + Math.max(1, n), ex, bm.y - 50, 1, 1, 0, 0, 0, Math.min(1, (255 - 80 + l) / 255));
+    });
+  };
+
+  Viewer.prototype.drawRunner = function (ctx, tr, z, sol) {
+    var p = this.at(tr, this.t);
+    // nothing of a soldier while it is dead or not there yet
+    if (!this.alive(tr, this.t)) return;
+    if (sol) {
+      var pose = sol.pose, st = sol.st;
+      if (!this.gl) this.gostek.draw(ctx, sol.parts, this.colors(tr));
+      var style = tr.meta.team === 2 ? 1 : 2;
+      if ((st & TF_FLAG) && !(this.drawnFlags & (1<<style)) && !this.hasFlagSnapshot) {
+        var anchor = pose[8];
+        this.drawFieldFlag(ctx,style,flagShape(anchor[0],anchor[1],style));
+      }
+    } else {
+      this.drawSimple(ctx, tr, p, z);
+    }
+    if (this.tracks.length > 1 || this.live) {
+      var x = p[1], top = p[2] - ((p[6] & TF_PRONE) ? 12 : (p[6] & TF_CROUCH) ? 20 : 27);
+      if (sol && sol.parts.length) {
+        // Match the transformed sprite rectangles used by both rendering backends.
+        var left = Infinity, right = -Infinity, high = Infinity;
+        sol.parts.forEach(function (part) {
+          if (part.col === 'none') return;
+          var m = part.m, w = part.w, h = part.h;
+          left = Math.min(left, m[4] + Math.min(0,m[0]*w) + Math.min(0,m[2]*h));
+          right = Math.max(right, m[4] + Math.max(0,m[0]*w) + Math.max(0,m[2]*h));
+          high = Math.min(high, m[5] + Math.min(0,m[1]*w) + Math.min(0,m[3]*h));
+        });
+        if (Number.isFinite(high)) { x = (left + right) / 2; top = high; }
+      }
+      var label = tr.meta.name || tr.meta.label.replace(/\s+\d+:\d{2}[.,]\d{3}$/, '');
+      ctx.save();
+      ctx.font = '600 ' + (12 / z) + 'px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#10151c'; ctx.lineWidth = 3 / z;
+      ctx.strokeText(label, x, top - 3 / z);
+      ctx.fillStyle = this.colors(tr).main;
+      ctx.fillText(label, x, top - 3 / z);
+      ctx.restore();
+    }
+  };
+
+  Viewer.prototype.drawSimple = function (ctx, tr, p, z) {
+    var x = p[1], y = p[2], st = p[6];
+    var low = st & TF_PRONE ? 0.35 : (st & TF_CROUCH ? 0.7 : 1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = tr.meta.color;
+    ctx.strokeStyle = '#0b0e14';
+    ctx.lineWidth = 1.2 / z;
+    ctx.beginPath();
+    ctx.ellipse(0, -10 * low, 4.5, 10 * low, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc((st & TF_RIGHT ? 1.5 : -1.5), -23 * low, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  Viewer.prototype.drawSpawns = function (ctx, z) {
+    var drawn = this.drawnFlags, viewer = this;
+    if (!this.hasFlagSnapshot) for (var tr of this.tracks) {
+      if (this.alive(tr,this.t) && (this.at(tr,this.t)[6]&TF_FLAG)) drawn |= 1<<(tr.meta.team===2?1:2);
+    }
+    (this.spawns || []).forEach(function (sp) {
+      var x = sp[0], y = sp[1], k = sp[2];
+      if (k === 5 || k === 6 || k === 14) {
+        var style=k===14 ? 3 : k-4;
+        if (!(drawn & (1<<style))) viewer.drawFieldFlag(ctx,style,flagShape(x,y,style));
+      } else if (k >= 1 && k <= 4) {
+        ctx.fillStyle = ['', '#e64646', '#4678e6', '#e6c83c', '#50c85a'][k];
+        ctx.globalAlpha = 0.7;
+        ctx.beginPath();
+        ctx.arc(x, y, 4 / Math.min(z, 1), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    });
+  };
+
+  // Use the active server's artwork, including its original color-keyed bitmaps.
+  Viewer.prototype.worldImage = function (path) {
+    if (!this.worldPictures) this.worldPictures = new Map();
+    if (!this.worldPictures.has(path)) {
+      var self = this;
+      this.worldPictures.set(path, null);
+      var parts = path.split('/');
+      var kind = {'objects':'item', 'weapons-gfx':'weapon', 'gostek-gfx':'gostek'}[parts[0]];
+      var file = parts[1] + '.png';
+      var picture = this.assets ? loadAsset(this.assets, kind, file, true)
+        : loadImage(new URL('replay-sprites/' + path + '.png', entryUrl).href);
+      picture.then(function (img) {
+        self.worldPictures.set(path, img);
+        self.invalidate();
+      }).catch(function () {});
+    }
+    return this.worldPictures.get(path);
+  };
+
+  // TThing.PolygonsRender and GfxDrawQuad share the TL–BR diagonal. The two
+  // triangles can overlap on a folded flag, so the diagonal and draw order matter.
+  function texturedThing(ctx, img, p, flag) {
+    var x=p[2], y=p[3], lx=flag?(p[0]+x)/2:p[0], ly=flag?(p[1]+y)/2:p[1];
+    function triangle(ux,uy,vx,vy,lower) {
+      if (Math.abs(ux*vy-uy*vx)<0.00001) return;
+      ctx.save();
+      ctx.transform(ux,uy,vx,vy,x,y);
+      ctx.beginPath(); ctx.moveTo(0,0);
+      if (lower) { ctx.lineTo(0,1); ctx.lineTo(1,1); }
+      else { ctx.lineTo(1,1); ctx.lineTo(1,0); }
+      ctx.closePath(); ctx.clip(); ctx.drawImage(img,0,0,1,1); ctx.restore();
+    }
+    triangle(p[6]-lx,p[7]-ly,lx-x,ly-y,true);
+    triangle(p[4]-x,p[5]-y,p[6]-p[4],p[7]-p[5],false);
+  }
+
+  // objects/flag.po at Soldat's scale of 4. Pos1 is the base of the pole.
+  function flagShape(x,y,style) {
+    var side=style===1 ? 12 : -10;
+    return [x,y,x,y-24,x+side,y-24,x+side,y-12];
+  }
+
+  Viewer.prototype.drawFieldFlag = function (ctx,style,p) {
+    var pole=this.worldImage('objects/flag-handle'), len=Math.hypot(p[2]-p[0],p[3]-p[1]);
+    ctx.save(); ctx.translate(p[0],p[1]); ctx.rotate(Math.atan2(p[3]-p[1],p[2]-p[0]));
+    if (pole) ctx.drawImage(pole,0,-1,len,pole.height*GOSTEK_SCALE);
+    else { ctx.fillStyle='#bcb7a7'; ctx.fillRect(0,-0.7,len,1.4); }
+    ctx.restore();
+    var cloth=this.worldImage('objects/flag-'+['','alpha','bravo','neutral'][style]);
+    if (!cloth) return;
+    texturedThing(ctx,cloth,p,true);
+  };
+
+  // A Thing snapshot records the cloth shape; while carried, Soldat pins
+  // particle 1 to the carrier's joint 8 on every tick, also between snapshots.
+  Viewer.prototype.heldFlagPoints = function (object, world) {
+    var p=object.points;
+    if (!object.holder || !this.gostek || !this.gostek.ready) return p;
+    var tr=(world.soldiers || this.tracks).find(function (t) {
+      return t.world===world && (t.meta.num || world.runner)===object.holder;
+    });
+    if (!tr || !tr.tl || this.t>tr.len || !this.alive(tr,this.t)) return p;
+    var ix=this.index(tr,this.t), joint=(i)=>this.gostek.pose(tr.frames,tr.tl,i)[8];
+    if (!tr.tl[ix[0]]) return p;
+    var a=joint(ix[0]), b=ix[1] && tr.tl[ix[0]+1] ? joint(ix[0]+1) : a;
+    var dx=a[0]+(b[0]-a[0])*ix[1]-p[0], dy=a[1]+(b[1]-a[1])*ix[1]-p[1];
+    return p.map(function (v,i) { return v+(i%2?dy:dx); });
+  };
+
+  Viewer.prototype.drawFieldObjects = function (ctx,world) {
+    var tick=this.t+world.offset;
+    for (var track of world.field || []) {
+      var object=window.ZsDemo.kitAt(track,tick);
+      if (!object) continue;
+      var p=object.points;
+      if (object.style<=3) {
+        this.drawnFlags |= 1<<object.style;
+        this.drawFieldFlag(ctx,object.style,this.heldFlagPoints(object,world));
+      } else if (object.style===23) {
+        this.drawCanopy(ctx,p,'#dddccf');
+      } else if (object.style===27) {
+        var base=this.worldImage('objects/m2-stat'), barrel=this.worldImage(p[6]>=p[0]?'objects/m2-2':'objects/m2');
+        if (base) {
+          ctx.save(); ctx.translate(p[4],p[5]-20); ctx.rotate(Math.atan2(p[3]-p[5],p[2]-p[4]));
+          ctx.drawImage(base,0,0,base.width*GOSTEK_SCALE,base.height*GOSTEK_SCALE); ctx.restore();
+        }
+        if (barrel) {
+          ctx.save(); ctx.translate(p[0],p[1]-13); ctx.rotate(Math.atan2(p[7]-p[1],p[6]-p[0]));
+          ctx.drawImage(barrel,-5,-4,barrel.width*GOSTEK_SCALE,barrel.height*GOSTEK_SCALE); ctx.restore();
+        }
+      }
+    }
+  };
+
+  Viewer.prototype.drawKits = function (ctx, world) {
+    var tick = this.t + world.offset, z = this.cam.z;
+    if (this.pms && this.pms.sectors && window.ZsPhysics && this.kitGeometry!==this.pms) {
+      this.kitGeometry=this.pms; this.kitPhysics=new window.ZsPhysics.World(this.pms);
+    }
+    for (var i = 0; i < world.kits.length; i++) {
+      var kit = window.ZsDemo.kitAt(world.kits[i], tick, this.kitGeometry===this.pms ? this.kitPhysics : null);
+      if (!kit || (kit.style!==16 && kit.style!==17)) continue;
+      var p = kit.points;
+      if (Math.abs(p[0] - this.cam.x) > this.W / (2*z) + 40 ||
+          Math.abs(p[1] - this.cam.y) > this.H / (2*z) + 40) continue;
+      var img = this.worldImage('objects/' + (kit.style === 16 ? 'medikit' : 'grenadekit'));
+      if (!img) continue;
+      texturedThing(ctx,img,p,false);
+    }
+  };
+
+  // The client creates the chute at respawn when its 500-unit player ray is clear.
+  // ServerThingSnapshot explicitly omits parachutes.
+  function openBelow(map, x, y, team) {
+    return !map.polys.some(function (poly) {
+      var t = poly.t, v = poly.v;
+      if (t === 1 || t === 3 || t === 21 || t >= 23 ||
+          (t >= 10 && t <= 17 && t !== 9 + team * 2)) return false;
+      if (pointInPoly(x,y,v[0],v[1],v[2])) return true;
+      for (var i = 0; i < 3; i++) {
+        var a = v[i], b = v[(i+1)%3];
+        if (x < Math.min(a.x,b.x) || x > Math.max(a.x,b.x)) continue;
+        if (a.x === b.x) {
+          if (Math.max(a.y,b.y) >= y && Math.min(a.y,b.y) <= y+500) return true;
+        } else {
+          var h = a.y + (b.y-a.y) * (x-a.x)/(b.x-a.x);
+          if (h >= y && h <= y+500) return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  // Client objects/para.po, scaled by 5 as in Anims.pas. Particle 4 is the harness.
+  var chuteShape = [0,-25, -25,-25, 25,-25, 0,0];
+  var chuteLinks = [[2,3],[3,1],[1,0],[2,0],[2,1],[0,3]].map(function (link) {
+    var a=link[0]*2, b=link[1]*2;
+    return [a,b,Math.hypot(chuteShape[a]-chuteShape[b],chuteShape[a+1]-chuteShape[b+1])];
+  });
+
+  function chuteStep(p, old, force, attached, world) {
+    for (var j=0; j<8; j+=2) {
+      var x=p[j], y=p[j+1];
+      if (world && (!attached || j===2)) {
+        var w=world.solidPolyAt(x,y);
+        if (w>=0 && world.polys[w].t!==1) {
+          var normal=world.closestPerp(w,x,y);
+          x=old[j]-normal.x*normal.d; y=old[j+1]-normal.y*normal.d;
+        }
+      }
+      p[j]=x+(x-old[j])*0.993;
+      p[j+1]=y+(y-old[j+1])*0.993+0.069+(j===0 ? force : 0);
+      old[j]=x; old[j+1]=y;
+    }
+    for (var i=0; i<chuteLinks.length-(attached ? 0 : 1); i++) {
+      var link=chuteLinks[i], a=link[0], b=link[1], dx=p[b]-p[a], dy=p[b+1]-p[a+1];
+      var len=Math.hypot(dx,dy);
+      if (!len) continue;
+      var diff=0.5*(len-link[2])/len;
+      p[a]+=dx*diff; p[a+1]+=dy*diff; p[b]-=dx*diff; p[b+1]-=dy*diff;
+    }
+  }
+
+  function chuteSpans(viewer, tr, map) {
+    var spans=[], frames=tr.frames, team=tr.meta.team || 0, world=null;
+    if (map.sectors && window.ZsPhysics) {
+      if (viewer.chuteGeometry!==map) {
+        viewer.chuteGeometry=map;
+        viewer.chutePhysics=new window.ZsPhysics.World(map);
+      }
+      world=viewer.chutePhysics;
+    }
+    for (var i=0; i<frames.length; i++) {
+      var f=frames[i];
+      if (i && !(f[6]&TF_SPAWN) && f[0]-frames[i-1][0]<=3) continue;
+      var spawn=map.spawns.find(function (s) {
+        return s[2]>=0 && s[2]<=4 && (!team || !s[2] || s[2]===team) && Math.hypot(s[0]-f[1],s[1]-f[2])<48;
+      });
+      if (!spawn || !openBelow(map,f[1],f[2],team || spawn[2])) continue;
+      var p=chuteShape.map(function (v,j) { return v+(j%2 ? f[2]+70 : f[1]); });
+      var old=p.slice(), state=[], attached=true, force=0, lastY=f[2], end=f[0]+3600, k=i;
+      for (var tick=f[0]; tick<end; tick++) {
+        while (k+1<frames.length && frames[k+1][0]<=tick) k++;
+        var fr=frames[k];
+        if (k!==i && fr[0]===tick && ((fr[6]&TF_SPAWN) || fr[0]-frames[k-1][0]>3)) break;
+        if (attached && ((fr[6]&TF_FLAG) || tick-fr[0]>3 ||
+            (tick-f[0]>=30 && ((fr[6]&TF_GROUND) || (fr[3]&K_JET))))) {
+          attached=false; end=Math.min(end,tick+180);
+        }
+        chuteStep(p,old,force,attached,world);
+        force=0;
+        if (attached) {
+          var pos=viewer.at(tr,tick), anchor=tr.tl && tr.tl[k] && viewer.gostek.ready
+            ? viewer.gostek.pose(frames,tr.tl,k)[12] : [fr[1],fr[2]-13];
+          p[6]=anchor[0]+pos[1]-fr[1]; p[7]=anchor[1]+pos[2]-fr[2];
+          force=lastY-pos[2]; lastY=pos[2];
+          if (p[4]<p[6]) {
+            for (var axis=0;axis<2;axis++) {
+              var tmp=p[6+axis];
+              old[6+axis]=p[6+axis]=p[4+axis]; old[4+axis]=p[4+axis]=tmp;
+            }
+          }
+        }
+        for (var j=0;j<8;j++) state.push(p[j]);
+      }
+      spans.push({start:f[0],end:f[0]+state.length/8,points:new Float32Array(state)});
+    }
+    return spans;
+  }
+
+  Viewer.prototype.drawChute = function (ctx, tr) {
+    var map=this.pms || this.chuteMap;
+    if (!map) return;
+    if (!tr.chute || tr.chute.geometry!==map || tr.chute.timeline!==tr.tl) {
+      tr.chute={geometry:map,timeline:tr.tl,spans:chuteSpans(this,tr,map)};
+    }
+    var spans=tr.chute.spans, lo=0, hi=spans.length;
+    while (lo<hi) {
+      var mid=(lo+hi)>>1;
+      if (spans[mid].start<=this.t) lo=mid+1; else hi=mid;
+    }
+    var s=spans[lo-1];
+    if (!s || this.t>=s.end) return;
+    var tick=Math.floor(this.t), a=(tick-s.start)*8, b=Math.min(a+8,s.points.length-8), p=[];
+    for (var j=0; j<8; j++) p[j]=s.points[a+j]+(this.t-tick)*(s.points[b+j]-s.points[a+j]);
+    this.drawCanopy(ctx,p,this.colors(tr).main);
+  };
+
+  Viewer.prototype.drawCanopy = function(ctx,p,color) {
+    var scale=Math.hypot(p[2]-p[4],p[3]-p[5])/45.83;
+    var rope=this.worldImage('gostek-gfx/para-rope'), self=this;
+    function imageAlong(img, from, to, size, offset, angle) {
+      if (!img) return;
+      ctx.save(); ctx.translate(p[from],p[from+1]);
+      ctx.rotate(Math.atan2(p[to+1]-p[from+1],p[to]-p[from])+angle);
+      ctx.drawImage(img,0,offset,img.width*size,img.height*size); ctx.restore();
+    }
+    [2,4,0].forEach(function (to) { imageAlong(rope,6,to,GOSTEK_SCALE,-0.55,to===4 ? -Math.PI/36 : 0); });
+    if (scale>2) return;
+    function canopy(key, from, to) {
+      var img=self.worldImage('gostek-gfx/'+key);
+      if (img && self.gostek) {
+        self.gostek.imgs[key]=img;
+        img=self.gostek.tint(key,color);
+      }
+      imageAlong(img,from,to,GOSTEK_SCALE*scale,0,0);
+    }
+    canopy('para2',4,0); canopy('para',0,2);
+  };
+
+  function start() {
+    document.querySelectorAll('.replay').forEach(function (b) {
+      if (!b.zsViewer) b.zsViewer = new Viewer(b);
+    });
+    // a demo file of the visitor into its viewer (read in the browser, sent nowhere); another file, a new viewer
+    document.querySelectorAll('input[data-demo-file]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var f = inp.files && inp.files[0], box = document.querySelector(inp.getAttribute('data-demo-file'));
+        if (!f || !box) return;
+        if (box.zsViewer && (box.zsViewer.demo || box.zsViewer.demoUrl)) {
+          if (box.zsViewer.unbind) box.zsViewer.unbind();
+          var nb = box.cloneNode(false);
+          nb.removeAttribute('data-demo');
+          nb.setAttribute('data-demo-pick', '');
+          nb.innerHTML = '<canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg"></div>';
+          box.parentNode.replaceChild(nb, box);
+          box = nb;
+          box.zsViewer = new Viewer(box);
+        }
+        f.arrayBuffer().then(function (b) { box.dispatchEvent(new CustomEvent('zs-demo', { detail: b })); });
+        inp.value = '';
+      });
+    });
+  }
+  // Keep the classic replay.js entry usable by older page templates.
+  var entryUrl = document.currentScript.src;
+  function loadControls() {
+    var box = document.querySelector('.replay');
+    if (!box) return;
+    var url = box.dataset.controlsJs || new URL('replay-controls.js', entryUrl).href;
+    import(new URL(url, document.baseURI).href).then(function (controls) {
+      Viewer.prototype.bind = controls.bindReplayControls;
+      start();
+    }).catch(function () {
+      document.querySelectorAll('.replay').forEach(function (el) {
+        var msg = el.querySelector('.rp-msg');
+        if (msg) msg.textContent = JSON.parse(el.dataset.labels || '{}').failed || 'The replay could not be loaded.';
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadControls); else loadControls();
+})();

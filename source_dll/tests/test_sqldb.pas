@@ -19,7 +19,7 @@ program test_sqldb;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, md5, zs_types, zs_util, zs_fields, zs_db, zs_matrix, zs_identity, zs_engine, zs_sqldb, mysqlwire;
+  SysUtils, Classes, md5, zs_types, zs_util, zs_fields, zs_db, zs_matrix, zs_identity, zs_engine, zs_sqldb, mysqlwire, zs_fileio, zs_store;
 
 var
   Failures: Integer = 0;
@@ -192,8 +192,8 @@ end;
 
 procedure DropTables;
 const
-  TABLES: array[0..6] of AnsiString = ('zs_db_accounts', 'zs_db_maps', 'zs_db_server', 'zs_db_seasons', 'zs_db_meta',
-    'zs_db_jobs', 'zs_db_player_maps');
+  TABLES: array[0..7] of AnsiString = ('zs_db_accounts', 'zs_db_maps', 'zs_db_server', 'zs_db_seasons', 'zs_db_meta',
+    'zs_db_jobs', 'zs_db_player_maps', 'zs_db_recovery');
 var
   C: TMyConnection;
   k: LongInt;
@@ -273,6 +273,9 @@ begin
     L.Add('Password = ' + ParamStr(5));
     L.Add('ServerID = ' + IntToStr(ServerId));
     L.Add('SyncSeconds = 1');
+    { the website's tables are tested by test_climb_shared: the copy is one thread for the process (one
+      engine on a game server), and these engines run side by side in one process }
+    L.Add('WebsiteTables = 0');
     L.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
   finally
     L.Free;
@@ -503,6 +506,106 @@ function PMRow(AccountId: LongInt; const Map, Column: AnsiString): AnsiString;
 begin
   Result := Scalar('SELECT ' + Column + ' FROM zs_db_player_maps WHERE account_id = ' + IntToStr(AccountId) +
     ' AND map_name = ' + MyStr(Map));
+end;
+
+procedure OfflineCheckpointTwice(const Base: AnsiString; Legacy: Boolean);
+var
+  Root, Restart, FromDir, FileName, Data, Steam: AnsiString;
+  C: TZSEngine;
+  Files: TStringList;
+  i, First, Second, ServerId: LongInt;
+  Deadline: Int64;
+  {$IFDEF WINDOWS}
+  Held: TFileStream;
+  Ev: TZSEvent;
+  Answer: TZSAction;
+  Good, AfterLock: AnsiString;
+  Reported: Boolean;
+  {$ENDIF}
+begin
+  ServerId := 10 + Ord(Legacy);
+  Root := StorePath(Base, 'outage-' + IntToStr(ServerId));
+  Restart := Root + '-restart';
+  Steam := 'S800' + IntToStr(ServerId);
+  C := MakeEngine(Root, ServerId);
+  Check('checkpoint server joined', WaitReady(C));
+  MapAfter(C, 'ctf_Ash');
+  Join(C, 1, 'Runner', Steam, 'H' + Steam, '127.0.0.1', TEAM_ALPHA);
+  Join(C, 2, 'Opponent', Steam + '2', 'H' + Steam + '2', '127.0.0.2', TEAM_BRAVO);
+  Kill(C, 1, 2);
+  Deadline := MonoMs + 15000;
+  while (Scalar('SELECT kills FROM zs_db_accounts WHERE steam=' + MyStr(Steam)) <> '1') and
+        (MonoMs < Deadline) do Sleep(50);
+  C.Free;
+  C := MakeEngine(Root, ServerId, 'mysql', False, '1');
+  Check('checkpoint server starts offline', WaitReady(C));
+  MapAfter(C, 'ctf_Ash');
+  Join(C, 1, 'Runner', Steam, 'H' + Steam, '127.0.0.1', TEAM_ALPHA);
+  Join(C, 2, 'Opponent', Steam + '2', 'H' + Steam + '2', '127.0.0.2', TEAM_BRAVO);
+  Kill(C, 1, 2);
+  Kill(C, 1, 2);
+  Deadline := MonoMs + 10000;
+  while (KillsOf(C, Steam) <> 3) and (MonoMs < Deadline) do Sleep(20);
+  {$IFDEF WINDOWS}
+  FileName := StorePath(StorePath(Root, 'data'), 'zitrostats.shared');
+  EnterCriticalSection(C.StateLock);
+  try
+    Check('offline changes have a durable checkpoint', SqlSaveCheckpoint(C) and ReadWholeFile(FileName, Good));
+  finally
+    LeaveCriticalSection(C.StateLock);
+  end;
+  Held := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+  try
+    Ev := NewEvent(zeCommand);
+    Ev.S1 := '/zs_save';
+    Ev.I[0] := SRC_CONSOLE;
+    Ev.I[1] := 1;
+    Push(C, Ev);
+    Deadline := MonoMs + 5000;
+    Reported := False;
+    repeat
+      while C.PopAction(Answer) do
+        if Pos('Some changes could not be saved', Answer.Text) > 0 then Reported := True;
+      if not Reported then Sleep(25);
+    until Reported or (MonoMs >= Deadline);
+    Check('manual save reports a failed replacement and preserves the previous checkpoint',
+      Reported and ReadWholeFile(FileName, AfterLock) and (Good = AfterLock));
+  finally
+    Held.Free;
+  end;
+  {$ENDIF}
+  C.Free;
+  FromDir := StorePath(Root, 'data');
+  if Legacy then
+  begin
+    FileName := StorePath(FromDir, 'zitrostats.shared');
+    if not ReadWholeFile(FileName, Data) or (Length(Data) < 36) then raise Exception.Create('missing checkpoint');
+    SetLength(Data, Length(Data) - 36);  { the pre-receipt format ends before the length and the 32-byte ID }
+    if not WriteFileAtomic(FileName, Data) then raise Exception.Create('legacy checkpoint write');
+  end;
+  Files := ListFiles(FromDir, '*');
+  try
+    for i := 0 to Files.Count - 1 do
+    begin
+      FileName := ExtractFileName(Files[i]);
+      if FileName = 'zitrostats.lock' then Continue;
+      if not ReadWholeFile(StorePath(FromDir, FileName), Data) or
+         not WriteFileAtomic(StorePath(StorePath(Restart, 'data'), FileName), Data) then
+        raise Exception.Create('checkpoint copy failed: ' + FileName);
+    end;
+  finally
+    Files.Free;
+  end;
+  C := MakeEngine(Root, ServerId, 'mysql', False);
+  Check('first recovery completed', WaitReady(C));
+  First := KillsOf(C, Steam);
+  C.Free;
+  C := MakeEngine(Restart, ServerId, 'mysql', False);
+  Check('restart after the SQL commit completed', WaitReady(C));
+  Second := KillsOf(C, Steam);
+  C.Free;
+  Check('offline increments applied once after a repeated checkpoint (legacy=' + BoolToStr(Legacy, True) + ')',
+    (First = 3) and (Second = 3));
 end;
 
 var
@@ -995,6 +1098,8 @@ begin
   B.Free;
   C.Free;
   D.Free;
+  OfflineCheckpointTwice(Base, False);
+  OfflineCheckpointTwice(Base, True);
   DropTables;
   DeleteTree(Base);
   WriteLn;

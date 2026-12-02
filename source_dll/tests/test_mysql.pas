@@ -13,7 +13,7 @@ program test_mysql;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, base64, md5, zs_types, zs_util, zs_db, zs_fields, zs_weapons, zs_engine, zs_shared, zs_matrix,
+  SysUtils, Classes, base64, md5, zs_types, zs_util, zs_db, zs_fields, zs_weapons, zs_engine, zs_shared, zs_matrix, zs_live,
   mysqlwire;
 
 var
@@ -21,6 +21,7 @@ var
   Engine: TZSEngine;
   Pushed: LongInt;
   CurTick: LongInt;
+  WebAuthTest: AnsiString;
 
 procedure Check(const Name: string; Ok: Boolean);
 begin
@@ -156,6 +157,9 @@ begin
     { a player without Steam counts at once }
     L.Add('[Identity]');
     L.Add('SteamAuthWaitSeconds = 0');
+    L.Add('[Accounts]');
+    L.Add('PasswordIterations = 10000');
+    L.Add('AllowPasswordRemoval = 1');
     L.Add('[MySQL]');
     L.Add('Enabled = 1');
     L.Add('Host = ' + ParamStr(1));
@@ -175,6 +179,54 @@ begin
   finally
     L.Free;
   end;
+end;
+
+{ An optional PHP CLI exercises the public login against this same mirror. }
+procedure TestPlayerCredentials(C: TMyConnection; AccountId: LongInt);
+var
+  Ev: TZSEvent;
+  Start: Int64;
+  Filter, Salt, Hash: AnsiString;
+  procedure Command(const Text: AnsiString);
+  begin
+    Ev := NewEvent(zeCommand);
+    Ev.Slot := 3;
+    Ev.S1 := Text;
+    Ev.I[0] := SRC_COMMAND;
+    Push(Ev);
+  end;
+  procedure WebCheck(const Phase: AnsiString);
+  begin
+    if ParamStr(6) <> '' then
+      Check('PHP player login, ' + Phase, ExecuteProcess(ParamStr(6),
+        [WebAuthTest, Phase, ParamStr(1), ParamStr(2), ParamStr(3), ParamStr(4), IntToStr(AccountId)]) = 0);
+  end;
+begin
+  Filter := ' FROM zs_player_credentials WHERE server_id=7777 AND profile_id=' + MyInt(AccountId);
+  Command('/register GameTest!987 GameTest!987');
+  Start := MonoMs;
+  repeat
+    Sleep(100);
+    Salt := Scalar(C, 'SELECT COALESCE(MAX(salt),'''')' + Filter);
+  until (Salt <> '') or (MonoMs - Start > 20000);
+  if Salt = '' then
+  begin
+    Check('registered game account reaches the login mirror', False);
+    Exit;
+  end;
+  Hash := BytesToHex(Pbkdf2Sha256('GameTest!987', HexToBytes(Salt), 10000, 32));
+  Check('registered game account reaches the login mirror with separate digest',
+    Scalar(C, 'SELECT verifier' + Filter) = BytesToHex(DigestToStr(Sha256Str(Hash))));
+  WebCheck('registered');
+  Sleep(2100);
+  Command('/removemypass GameTest!987');
+  Start := MonoMs;
+  repeat
+    Sleep(100);
+    Hash := Scalar(C, 'SELECT COUNT(*)' + Filter);
+  until (Hash = '0') or (MonoMs - Start > 20000);
+  Check('native password removal revokes the web credential', Hash = '0');
+  WebCheck('removed');
 end;
 
 { an entry of a ranking whose account (with the other servers' numbers) has this name }
@@ -267,6 +319,8 @@ var
   Order, Entries: TRankEntryArray;
   MapOk, SrvOk, SumOk, RankOk: Boolean;
   HanaKills: LongInt;
+  SawFailure, StartedBuild, SawPartial: Boolean;
+  ExpectedRows: LongInt = 0;
   BobIdx, ZbIdx, BobPlace, ZbPoints, ZbLocal: LongInt;
   BobLast, ZbLast: Double;
   OldIn, BobIn, ZbIn, AllIn: Boolean;
@@ -278,10 +332,17 @@ var
 begin
   if ParamCount < 4 then
   begin
-    WriteLn('Usage: test_mysql <host> <port> <database> <user> [password]');
+    WriteLn('Usage: test_mysql <host> <port> <disposable database> <user> [password] [PHP executable]');
     Halt(2);
   end;
+  WebAuthTest := ExpandFileName('..' + PathDelim + 'tests' + PathDelim + 'website' + PathDelim + 'native_player_auth.php');
   Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'mysql_tmp');
+  if ParamStr(6) <> '' then
+  begin
+    if (Pos('zs_test_playerauth_', ParamStr(3)) <> 1) or (ParamStr(1) <> '127.0.0.1') then
+      Halt(2);
+    Root := Root + '_player_auth';
+  end;
   DeleteTree(Root);
   ForceDirectories(Root + PathDelim + 'script');
   SetCurrentDir(Root);
@@ -295,7 +356,7 @@ begin
     C.Exec('DROP TABLE IF EXISTS zs_server');
     C.Exec('DROP TABLE IF EXISTS zs_player_map_stats');
     C.Exec('CREATE TABLE zs_players (server_id INT NOT NULL, profile_id INT NOT NULL, name VARCHAR(64) NOT NULL, ' +
-      'points INT NOT NULL, updated_at DATETIME NOT NULL, PRIMARY KEY (server_id, profile_id))');
+      'points INT NOT NULL, updated_at DATETIME NOT NULL, PRIMARY KEY (server_id, profile_id)) ENGINE=InnoDB');
     C.Exec('INSERT INTO zs_players VALUES (7777, 999, ''Gone'', 1000, ''2020-01-01 00:00:00'')');
     C.Exec('INSERT INTO zs_players VALUES (8888, 1, ''Another server'', 1000, ''2020-01-01 00:00:00'')');
   finally
@@ -347,6 +408,38 @@ begin
     Check('another server''s rows stay', Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id = 8888') = '1');
     Check('the map and the server rows', (Scalar(C, 'SELECT name FROM zs_maps WHERE server_id = 7777') = 'ctf_Ash') and
       (Scalar(C, 'SELECT accounts FROM zs_server WHERE server_id = 7777') = '2'));
+
+    Got := Scalar(C, 'SELECT data FROM zs_server_live WHERE server_id=7777');
+    Check('the public snapshot contains the current map and both connected names in UTF-8',
+      (Pos('"map":"ctf_Ash"', Got) > 0) and (Pos('"name":"Bob"', Got) > 0) and
+      (Pos('Zbyszek '#$C5#$82#$C3#$B3#$C5#$BC, Got) > 0));
+    Check('the live roster omits connection and authentication identifiers', (Pos('HW1', Got) = 0) and
+      (Pos('S2001', Got) = 0) and (Pos('1.1.1.1', Got) = 0));
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.Live[31].Active := True;
+      Engine.Live[31].Human := False;
+      Engine.Live[31].Name := 'PrivateGhostQA';
+      Engine.Live[32].Active := True;
+      Engine.Live[32].Human := True;
+      Engine.Live[32].PendingKick := True;
+      Engine.Live[32].Name := 'PendingRemovalQA';
+      Got := Engine.PublicLiveJson;
+      Engine.Live[32].PendingKick := False;
+      Engine.Live[32].Team := TEAM_SPEC;
+      Engine.Live[32].Name := 'AudienceQA';
+      Row := Engine.PublicLiveJson;
+    finally
+      Engine.Live[31] := Default(TLiveSlot);
+      Engine.Live[32] := Default(TLiveSlot);
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    Check('bots and pending kicks are excluded while human spectators are labelled',
+      (Pos('PrivateGhostQA', Got) = 0) and (Pos('PendingRemovalQA', Got) = 0) and
+      (Pos('"name":"AudienceQA","status":"spectating"', Row) > 0));
+    Check('sample expiry uses the database clock and the configured publish interval',
+      Scalar(C, 'SELECT ttl_seconds = 15 AND TIMESTAMPDIFF(SECOND,sampled_at,UTC_TIMESTAMP()) BETWEEN 0 AND 15 ' +
+      'FROM zs_server_live WHERE server_id=7777') = '1');
 
     { [Matrix]: the records of both players on ctf_Ash, as memory has them }
     ZbNo := AccountNamed(Name);
@@ -404,6 +497,9 @@ begin
       kills there, a Steam player who never played here, the map ctf_Ash with 7 kills, and its
       server record with the sum of its accounts. Every Shared switch is on here. }
     Steam := Scalar(C, 'SELECT steam_id FROM zs_players WHERE server_id = 7777 AND kills = 2');
+    Check('the website receives the same Steam identity without publishing the hardware key',
+      (Steam <> '') and (Scalar(C, 'SELECT site_steam FROM zs_players WHERE server_id=7777 AND kills=2') = Steam) and
+      (Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id=7777 AND site_steam LIKE ''H:%''') = '0'));
     Check('the SteamID and the whole record reach the table', (Steam <> '') and
       (Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id = 7777 AND shared_data IS NOT NULL') = '2') and
       (Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id = 7777 AND shared_at IS NOT NULL') = '2'));
@@ -540,6 +636,7 @@ begin
     WriteLn('       Hana (no Steam, computer HW3): ', HanaKills, ' kills in the shared view');
     Check('SharedProfiles: an account without Steam adds the account of the same computer, not of the same name',
       HanaKills = 5);
+    TestPlayerCredentials(C, AccountNamed('Hana'));
 
     { SharedRankings leaves out, as this server's ranking does (InactivityMode = decay), who has
       played on no server for DecayHideAfterDays: an account of this server, and a player of the
@@ -711,6 +808,140 @@ begin
     Check('every pass of the copy writes a later time than the passes before it, also after a restart',
       Scalar(C, 'SELECT (SELECT MIN(updated_at) FROM zs_player_map_stats WHERE server_id = 7777) > ' +
         '(SELECT MAX(updated_at) FROM zs_player_map_stats WHERE server_id = 7778)') = '1');
+    { An account that has been offline since yesterday can lose its place in today's game. }
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Idx := Engine.DB.CreateProfile('OfflineLeader', '', '', '', 80000);
+      Engine.DB.Profiles[Idx]^.LastPlayedTime := Now - 1;
+      Engine.DB.RefreshRanks(Idx);
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    WriteSettings(Root, 7779);
+    Push(NewEvent(zeReloadConfig));
+    T0 := MonoMs;
+    repeat
+      Sleep(200);
+      Got := Scalar(C, 'SELECT rank_pos FROM zs_players WHERE server_id=7779 AND name=''OfflineLeader''');
+    until (Got = '1') or (MonoMs - T0 > 20000);
+    Check('the offline leader starts at rank one', Got = '1');
+    C.Exec('CREATE TRIGGER qa_interrupt_mirror BEFORE UPDATE ON zs_server FOR EACH ROW ' +
+      'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT=''qa interrupted mirror''');
+    try
+      EnterCriticalSection(Engine.StateLock);
+      try
+        Engine.DB.Profiles[BobIdx]^.Points := 90000;
+        Engine.DB.RefreshRanks(BobIdx);
+      finally
+        LeaveCriticalSection(Engine.StateLock);
+      end;
+      T0 := MonoMs;
+      SawFailure := False;
+      repeat
+        Sleep(200);
+        while Engine.PopAction(Act) do
+          if Pos('qa interrupted mirror', Act.Text) > 0 then
+            SawFailure := True;
+      until SawFailure or (MonoMs - T0 > 20000);
+      Check('a refused mirror transaction is reported', SawFailure);
+      Check('a rejected pass publishes no partial player changes',
+        Scalar(C, 'SELECT points FROM zs_players WHERE server_id=7779 AND name=''Bob''') <> '90000');
+    finally
+      C.Exec('DROP TRIGGER qa_interrupt_mirror');
+    end;
+    T0 := MonoMs;
+    repeat
+      Sleep(200);
+      Got := Scalar(C, 'SELECT CONCAT(rank_pos,''/'',JSON_EXTRACT(data,''$.rank'')) FROM zs_players ' +
+        'WHERE server_id=7779 AND name=''OfflineLeader''');
+    until (Got = '2/2') or (MonoMs - T0 > 25000);
+    Check('the retry publishes the displaced offline rank in both SQL and public JSON', Got = '2/2');
+
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.DB.Profiles[BobIdx]^.Points := 1000;
+      Engine.DB.RefreshRanks(BobIdx);
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    T0 := MonoMs;
+    repeat
+      Sleep(200);
+      Got := Scalar(C, 'SELECT CONCAT(rank_pos,''/'',JSON_EXTRACT(data,''$.rank'')) FROM zs_players ' +
+        'WHERE server_id=7779 AND name=''OfflineLeader''');
+    until (Got = '1/1') or (MonoMs - T0 > 15000);
+    Check('an ordinary incremental pass promotes the offline player again', (Got = '1/1') and
+      (Scalar(C, 'SELECT points FROM zs_players WHERE server_id=7779 AND name=''Bob''') = '1000'));
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.DB.Profiles[Idx]^.Assist := 77;
+      Engine.DB.Profiles[Idx]^.Email := 'private-mirror-test@example.invalid';
+      Engine.DB.BeginIdentityChange(Idx);
+      Engine.DB.Profiles[Idx]^.ActiveSteam := 'S98760';
+      Engine.DB.EndIdentityChange(Idx);
+      Engine.DB.Touch(Idx);
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    T0 := MonoMs;
+    repeat
+      Sleep(200);
+      Got := Scalar(C, 'SELECT assists FROM zs_players WHERE server_id=7779 AND name=''OfflineLeader''');
+    until (Got = '77') or (MonoMs - T0 > 15000);
+    Check('an offline edit reaches SQL without a change of rank or last-played time', Got = '77');
+
+    Got := DecodeStringBase64(Scalar(C, 'SELECT shared_data FROM zs_players WHERE server_id=7779 AND name=''OfflineLeader'''));
+    Check('the stored shared record contains updated stats and omits the private email',
+      DecodeProfile(Got, Tmp) and (Tmp.Assist = 77) and (Tmp.Email = '') and
+      (Pos('private-mirror-test@example.invalid', Got) = 0));
+
+    { A real full copy spans several engine turns. Remove an account after a slice and observe
+      that only the complete replacement generation becomes visible to SQL readers. }
+    EnterCriticalSection(Engine.StateLock);
+    try
+      for k := 1 to 512 do
+        Engine.DB.CreateProfile('Load' + IntToStr(k), '', '', '', 1000);
+      Engine.PerfMirrorSlices := 0;
+      Engine.PerfMirrorMaxMicros := 0;
+      WriteSettings(Root, 7780);
+      Push(NewEvent(zeReloadConfig));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    T0 := MonoMs;
+    repeat
+      Sleep(5);
+      EnterCriticalSection(Engine.StateLock);
+      try
+        StartedBuild := (Engine.Cfg.MySQLServerID = 7780) and (Engine.PerfMirrorSlices > 0);
+        if StartedBuild then
+        begin
+          Engine.DB.DeleteProfile(Idx);
+          ExpectedRows := Engine.DB.LiveProfiles;
+        end;
+      finally
+        LeaveCriticalSection(Engine.StateLock);
+      end;
+    until StartedBuild or (MonoMs - T0 > 15000);
+    Check('engine state can change between full snapshot slices', StartedBuild);
+    SawPartial := False;
+    T0 := MonoMs;
+    repeat
+      Sleep(40);
+      Rows := StrToIntDef(Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id=7780'), 0);
+      if (Rows <> 0) and (Rows <> ExpectedRows) then SawPartial := True;
+    until ((ExpectedRows > 0) and (Rows = ExpectedRows)) or (MonoMs - T0 > 60000);
+    Check('the full copy contains all surviving accounts and readers see no partial set',
+      (Rows = ExpectedRows) and not SawPartial and
+      (Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id=7780 AND name=''OfflineLeader''') = '0'));
+    EnterCriticalSection(Engine.StateLock);
+    try
+      WriteLn('       full mirror, ', Rows, ' accounts: ', Engine.PerfMirrorSlices, ' engine slices, max ',
+        Engine.PerfMirrorMaxMicros, ' us including final serialization/submission');
+      Check('a large mirror yields the engine between slices', Engine.PerfMirrorSlices > 2);
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
   finally
     C.Free;
   end;

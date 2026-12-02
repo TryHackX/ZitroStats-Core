@@ -37,8 +37,10 @@ begin
     Old.Slot := S;
     EvLeave(Old);
   end;
+  FEngineSession[S] := LongInt(E.Serial);
   LiveResetSlot(Live, S);
   ClearExtra(Extra[S]);
+  ClimbForget(S);
   { a new player in the slot has not voted for the map vote that runs }
   MV.Voted[S] := False;
   Live[S].Active := True;
@@ -83,20 +85,22 @@ end;
 
 procedure TZSEngine.EvLeave(var E: TZSEvent);
 var
-  S, Idx, M: LongInt;
+  S, Idx, M, SaveIndex: LongInt;
 begin
   S := E.Slot;
   if not SlotValid(S) then
     Exit;
   BalOnLeave(S);
   ReloadForget(S);
+  ClimbForget(S);
   { whoever takes the slot next did not ask for these answers }
   if BackupAsker = S then
     BackupAsker := -1;
   if ExportAsker = S then
     ExportAsker := -1;
-  if SaveAsker = S then
-    SaveAsker := -1;
+  for SaveIndex := 0 to High(SaveRequests) do
+    if SaveRequests[SaveIndex].Asker = S then
+      SaveRequests[SaveIndex].Asker := -1;
   if MV.ScanAsker = S then
     MV.ScanAsker := -1;
   { the vote of a player who left no longer counts }
@@ -143,6 +147,13 @@ begin
   S := E.Slot;
   if not SlotValid(S) or (Live[S].Team = E.I[0]) then
     Exit;
+  if ClimbOn then
+  begin
+    ClimbReleaseCarrier(S);
+    FClimb[S].Running := False;
+    FClimb[S].LastTicks := 0;
+    ClimbClearSaves(S);
+  end;
   LiveSetTeam(Live[S], E.I[0], GameTick);
   ReloadForget(S);
   BalOnTeam(S, E.I[0]);
@@ -240,6 +251,7 @@ begin
     Exit;
   LiveSpawn(Live, S, GameTick, E.F[0], E.F[1]);
   ReloadForget(S);
+  ClimbOnSpawn(S);
   Live[S].Weapon := E.I[0];
   RoundJoin(S);
   Extra[S].Picked[0] := 0;
@@ -387,7 +399,9 @@ end;
 procedure TZSEngine.EvBridge(var E: TZSEvent);
 var
   Old: LongInt;
+  WasMem: Boolean;
 begin
+  WasMem := FBrMem;
   FBrHook := E.I[0] and 1 <> 0;
   FBrMem := E.I[0] and 2 <> 0;
   { the server's console hears when the hooks or the reading change (the map's walls change with
@@ -396,6 +410,12 @@ begin
   FBrState := E.I[0] and 7;
   if (FBrState <> Old) and (E.S1 <> '') then
     WriteServer('[ZitroStats] bridges: ' + E.S1);
+  { [Climb]: R, the start of a run, the saves and the times on the HUD come from the server's memory }
+  if ClimbOn and WasMem and not FBrMem then
+  begin
+    Broadcast('Climb: the server''s memory cannot be read any more - runs are not timed until the server restarts.', CLR_BAD);
+    NotifyAdmins('[ZitroStats] climb: memory reading is off (/zs_perf tells why): R, run starts and saves do not work.', CLR_BAD);
+  end;
 end;
 
 { the walls of the map that starts, for the engine's rays: maps/<map>.pms of the server's maps
@@ -415,7 +435,13 @@ begin
   BridgeGeoReady := Ord(FGeoResult > 0);
   if FGeoResult <= 0 then
     WriteServer(Format('[ZitroStats] map %s: the map file was not read (%d), the script casts the rays of Cover',
-      [MapName, FGeoResult]));
+      [MapName, FGeoResult]))
+  else if ClimbOn then
+  begin
+    ClimbGeoExport(MapName);
+    { the ghost's guard from the flags' spawn points until main.pas reports the bases }
+    ClimbGhostGuards;
+  end;
 end;
 
 { the line between two points for a bullet of Team (0 = none): 1 blocked, 0 clear, -1 no map }

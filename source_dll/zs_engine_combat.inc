@@ -1468,12 +1468,16 @@ begin
         DB.TouchMap(M);
       end;
     end;
+    if ClimbOn then
+      ClimbGhostGuards;
     Exit;
   end;
   S := E.Slot;
   if not SlotValid(S) then
     Exit;
   Kind := E.I[0];
+  { [Climb]: a capture ends a timed run }
+  ClimbOnFlag(S, Kind, E.I[1], E.Tick, E.F[0], E.F[1]);
   BalOnFlag(S, Kind);
   Team := Live[S].Team;
   M := Match.MapIndex;

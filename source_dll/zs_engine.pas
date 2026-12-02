@@ -18,9 +18,10 @@ unit zs_engine;
 interface
 
 uses
-  zs_fight,
+  zs_fight, zs_primary,
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_fileio, zs_store, zs_legacy,
-  zs_db, zs_rank, zs_rating, zs_weapons, zs_live, zs_rules, zs_service, zs_identity, zs_balance, zs_maps, zs_geo;
+  zs_db, zs_rank, zs_rating, zs_weapons, zs_live, zs_rules, zs_service, zs_identity, zs_balance, zs_maps, zs_geo,
+  zs_climbrec, zs_climb, zs_climb_replay, zs_climb_live, zs_climb_show, zs_replay_reader, zs_climb_histogram;
 
 const
   MF_SURVIVAL = 1;
@@ -99,6 +100,10 @@ const
   OP_MERGE = 8;
   OP_UNREGISTER = 9;
   OP_SETPASS = 10;
+  { /zs_fixpoints apply (zs_fixpoints): no /yes, only the backup before it }
+  OP_FIXPOINTS = 11;
+  { [Climb] SAVE: the most saves a player keeps ([Climb] SaveSlots) }
+  CLIMB_SAVE_MAX = 50;
 
 type
   TZSEngine = class;
@@ -353,6 +358,52 @@ type
     Dirty: Boolean;
   end;
 
+  { [Climb] (zs_engine_climb.inc): the run of a slot }
+  TClimbRun = record
+    Running: Boolean;
+    StartTick: LongInt;         { the tick of the first move; a /pause moves it on (ShiftTicks) }
+    MapSerial: LongInt;
+    Mode: LongInt;              { the mode of the run that goes on: CLIMB_PURE, CLIMB_SAVE }
+    Chosen: LongInt;            { the mode the player climbs in (!mode) }
+    Paused: Boolean;            { the game was paused during the run }
+    HudShown: LongInt;          { the seconds (or tenths) of the run last on the HUD }
+    RawStart: LongInt;          { the tick of the first move as the server counts it (the tape) }
+    SavesMade: LongInt;         { SAVE: the saves made in the run }
+    { SAVE: the places saved in this run, the newest last, and how often the player went back }
+    SaveX, SaveY: array[0..CLIMB_SAVE_MAX - 1] of Single;
+    SaveCount: LongInt;
+    Loads: LongInt;
+    { the checkpoints: the next one the run has to pass, and the ticks to each passed one }
+    NextCp: LongInt;
+    CheckpointRoute: LongWord;
+    { the time of the last finish, shown until the next run starts (0 after a reset) }
+    LastTicks: LongInt;
+    Splits: array[0..CLIMB_CP_MAX - 1] of LongInt;
+    { the player heard how a run goes ([Climb] SpawnHint): once a visit }
+    Hinted: Boolean;
+  end;
+
+  { [Climb] coop maps: one carrier of the flag, from his grab to his drop, throw or capture }
+  TCoopLink = record
+    Slot, AccountId, GrabTick, EndTick: LongInt;
+    Name: AnsiString;
+    GX, GY, EX, EY: Single;
+    Ended, Thrown, Passed, Capped: Boolean;
+  end;
+
+  TCoopChain = record
+    Active, Held, Thrown: Boolean;
+    StartTick, LastTick, DropTick, DropSlot, Count, MapSerial, Ended, LastTicks: LongInt;
+    Route: LongWord;
+    Links: array of TCoopLink;
+  end;
+
+  { [Climb]: what the times of an account are worth (worked out from the boards, kept in memory) }
+  TClimbAccount = record
+    Pure, Save, Coop: Double;   { points of the PURE and the SAVE times, and the parts of coop runs }
+    Maps, Records, Top3: LongInt;   { PURE: maps finished, records held, places 1-3 }
+  end;
+
   { the players on the teams when a map ended, looked at again a while into the next map }
   TStayCheck = record
     MapIndex: LongInt;          { -1 = nothing to check }
@@ -373,6 +424,7 @@ type
     FActions: TZSActionArray;
     FActionCount: LongInt;
     FActionRead: LongInt;
+    FInputSession, FEngineSession: array[1..MAX_PLAYERS] of LongInt;
     FSlotText: array[0..MAX_PLAYERS] of LongInt;   { console lines and big texts waiting for each player }
     FEventSpare: TZSEventArray;
     { what PopAction may still hand out in this tick; BeginActions opens the tick }
@@ -445,6 +497,103 @@ type
       changed them (NoteSessionPoints, KeepSessionPoints) }
     FPointsId: array[1..MAX_PLAYERS] of LongInt;
     FPointsBefore: array[1..MAX_PLAYERS] of LongInt;
+    { [Climb] (zs_engine_climb.inc): the runs, the map change a finish asked for (0 = none), whether
+      main.pas has the settings, and the board of the map that runs while nothing changes }
+    FClimb: array[1..MAX_PLAYERS] of TClimbRun;
+    FWebFrames: array[1..MAX_PLAYERS] of AnsiString;
+    FPrimary: TPrimaryStore;
+    FPrimaryError: AnsiString;
+    FWebWeapons, FWebShots: array[1..MAX_PLAYERS] of AnsiString;
+    FWebColors: array[1..MAX_PLAYERS] of AnsiString;
+    FWebFrameAt: array[1..MAX_PLAYERS] of Int64;
+    FWebObjects: array[0..9] of AnsiString;
+    { [MySQL] WebLiveChat: the last public chat lines as JSON objects, oldest first, and the number of
+      the next one (the website shows a line once by its number) }
+    FWebChat: array of AnsiString;
+    FWebChatSeq: Int64;
+    FClimbAdvanceTick, FClimbMapTick: LongInt;
+    FClimbSent: Boolean;
+    FClimbBoards: array[0..CLIMB_MODES - 1] of TIntArray;
+    FClimbBoardVers: array[0..CLIMB_MODES - 1] of LongWord;
+    FClimbBoardMaps: array[0..CLIMB_MODES - 1] of AnsiString;
+    { when GameTick last moved on (MonoMs): the HUD counts the ticks since then (ClimbEstTick) }
+    FTickMs: Int64;
+    { [Climb] ReplayPath, resolved }
+    FClimbReplayDir: AnsiString;
+    { [Climb] RunDemoPath, resolved }
+    FClimbRunDemoDir: AnsiString;
+    { [Climb]: the points of every account by its number, worked out once after the load }
+    FClimbAcc: array of TClimbAccount;
+    FSeasonCacheId: LongInt;
+    FSeasonRevision: QWord;
+    FSeasonBoard: TClimbSeasonEntries;
+    FSeasonBest: TIntArray;
+    FClimbScored: Boolean;
+    { the checkpoints of the map that runs }
+    FClimbZoneN: LongInt;
+    FCheckpointRoute: LongWord;
+    FCheckpointZones: AnsiString;
+    FClimbZoneX, FClimbZoneY, FClimbZoneR: array[0..CLIMB_CP_MAX - 1] of LongInt;
+    { !race, !trail (RACE_WR, RACE_PB, 0 = off), the dots of a trail shown and when they were sent }
+    FRaceKind, FTrailKind: array[1..MAX_PLAYERS] of LongInt;
+    { the paths from the replays: the record of the map that runs (its frames for the ghost, the run
+      they are of), the best of every slot }
+    FRaceWr, FTrailCachePath, FTrailCacheDots: TRacePath;
+    FTrailCacheSpacing: LongInt;
+    FWrFrames: TTapeFrameArray;
+    FWrRun: LongInt;
+    FReplayReader: TReplayReader;
+    FReadBusy, FReadWanted: Boolean;
+    FReadEpoch, FReadWr: LongInt;
+    FReadPb: array[1..MAX_PLAYERS] of LongInt;
+    FReadViewer: record
+      Slot, Run, Mode, Kind, Serial: LongInt;
+    end;
+    { the flag the ghost could take, lying where a climber dropped it (until the tick it goes back) }
+    FLooseOn: array[TEAM_ALPHA..TEAM_BRAVO] of Boolean;
+    FLooseX, FLooseY: array[TEAM_ALPHA..TEAM_BRAVO] of Single;
+    FLooseUntil: array[TEAM_ALPHA..TEAM_BRAVO] of LongInt;
+    { the HUD lines published to the game thread (what was sent, by slot), the last refresh of all }
+    FClimbHudKey: array[1..MAX_PLAYERS] of AnsiString;
+    FClimbHudMs: Int64;
+    FRacePb: array[1..MAX_PLAYERS] of TRacePath;
+    { the ghost: wanted (/climb_ghost, [Climb] Ghost), shown, and the run it runs }
+    FGhostOn, FGhostShown: Boolean;
+    FGhostRun: LongInt;
+    { the replay bot (!replay, !ghost): the player it runs for (0 = none), the run, how (REPLAY_*), when it
+      goes by itself (GameTick), whether the bot is in the game; the frames of the last run read (a cache) }
+    FRpSlot, FRpRun, FRpMode, FRpKind, FRpIdleLeft, FRpJoinLeft, FRpRequest, FRpBotSlot: LongInt;
+    FRpLastStart: LongInt;
+    FRpLastX, FRpLastY: Single;
+    FRpShown, FRpPaused: Boolean;
+    FRpCacheRun: LongInt;
+    FRpCache: TTapeFrameArray;
+    { [Climb] for the website: the maps whose times changed since the MySQL copy last looked, the
+      geometry of the map that runs (sent once), the maps whose geometry file was written }
+    FClimbDirty: TStringList;
+    FClimbGeoName, FClimbGeoHash, FClimbGeoJson: AnsiString;
+    FClimbGeoTaken: Boolean;
+    FMassFlagWarned: Boolean;     { [Climb]: the console heard about server.ini AntiMassFlag }
+    FClimbGeoFiles: TStringList;
+    { the runs deleted since the MySQL copy last looked (their rows go at once) }
+    FClimbGoneRuns: TIntArray;
+    { [Climb] coop maps: the chain of the flag since its first grab (the team's time starts with the
+      run of the first carrier), whether the flag is carried now, the last drop or throw, the last
+      coop run of this server (!coop) }
+    FCoop: array[TEAM_ALPHA..TEAM_DELTA] of TCoopChain;
+    FCoopLastRun: LongInt;
+    { LinkServerDemos: the demo of the map that runs (found once it is needed), the tick and the time
+      the map started, the last look into the demos folder and the last clean-up }
+    FDemoFile: AnsiString;
+    FDemoMapTick: LongInt;
+    FDemoMapTime: TDateTime;
+    FDemoLookMs, FDemoCleanMs: Int64;
+    { DeleteDemosWithoutRuns (5.8): the demos of the server seen from their start, with the captures made
+      in each (<DataPath>climb/demo_caps.txt, a line "<demo><TAB><captures>"): only a demo seen whole
+      without a capture is deleted, a demo never seen stays; the captures of the map that runs (made
+      before its demo was found count as well) }
+    FDemoCaps: TStringList;
+    FDemoMapCaps: LongInt;
     procedure Run;
     function RunQueued: LongInt;
     procedure LoadData;
@@ -535,6 +684,7 @@ type
     procedure EvPlayerScore(var E: TZSEvent);
     procedure BeginMatch(const MapName: AnsiString; GameStyle, ScoreLimit, TimeLimit, Flags: LongInt);
     procedure EndMatch(Completed: Boolean);
+    procedure PersistResult;
     procedure RoundEnd(WinTeam: LongInt);
     procedure RoundReset;
     procedure RoundEndFfa(WinSlot: LongInt);
@@ -558,7 +708,7 @@ type
     procedure BalInit;
     function BalParamsFor(TeamCount: LongInt): TBalParams;
     function BalSkill(const P: TPlayerProfile; Family: LongInt; out Games: LongInt): Double;
-    procedure BalRefreshReference;
+    procedure BalEnsureReference;
     function BalExcludedAccount(S: LongInt): Boolean;
     function BalInPending(S: LongInt): Boolean;
     function BalCost(S: LongInt): Double;
@@ -618,6 +768,86 @@ type
     procedure RefreshHud(Slot: LongInt; Force: Boolean);
     procedure WelcomePlayer(Slot: LongInt);
 
+    { climb: zs_engine_climb.inc }
+    procedure ClimbForget(S: LongInt);
+    procedure ClimbFixLayers;
+    procedure ClimbReplayOnMap;
+    procedure ClimbReplayBot(On: Boolean; const Name: AnsiString; Force: Boolean = False);
+    function ClimbReplayFrames(RunId: LongInt): TTapeFrameArray;
+    procedure ClimbReplaySecond;
+    { a big text in the middle of the screen of one climber ([Climb] Notes): Second = the line below }
+    procedure ClimbNote(S: LongInt; const Text: AnsiString; Color: LongInt; Second: Boolean = False);
+    procedure ClimbMapStart;
+    procedure ClimbCountFinish(M, Mode, Ticks: LongInt; Route: LongWord);
+    function ClimbRouteGeometry: Int64;
+    function ClimbSplitRoute(Route: LongWord): AnsiString;
+    procedure ClimbSpawnAt(S: LongInt);
+    procedure ClimbClearSaves(S: LongInt);
+    procedure ClimbRespawnNow(S: LongInt);
+    procedure ClimbStoreSave(S: LongInt; X, Y: Single);
+    procedure ClimbOnSpawn(S: LongInt);
+    function ClimbEstTick: LongInt;
+    procedure ClimbRetireRun(RunId: LongInt);
+    function ClimbValue(Tier, Rank, Finishers, Ticks, WrTicks, Mode: LongInt): Double;
+    function ClimbAccPtr(AccountId: LongInt): Pointer;
+    function CoopShare(RunId, AccountId: LongInt): LongInt;
+    procedure ClimbLoadZones;
+    procedure ClimbOnZone(S, Zone, Tick: LongInt);
+    procedure ClimbResend;
+    procedure ClimbHousekeeping;
+    procedure ClimbRebuildRunTimes(CR: PClimbRunRec);
+    procedure ClimbRecoverSuperseded;
+    function ClimbReturnToReview(RunId: LongInt; const By: AnsiString; out Msg: AnsiString): Boolean;
+    procedure ClimbReadReset;
+    procedure ClimbReadPump;
+    procedure ClimbReadApply(const Data: TReplayData);
+    function ClimbReadable(RunNo: LongInt): Boolean;
+    procedure ClimbWrLoad(RunNo: LongInt);
+    procedure ClimbRaceRetry(S, Kind: LongInt);
+    procedure ClimbReplayEnd;
+    function ClimbKitMap: Boolean;
+    function ClimbBotMapAllowed: Boolean;
+    procedure ClimbGhostGuards;
+    procedure ClimbGhostFlag(Kind, FlagTeam, Tick: LongInt; X, Y: Single);
+    procedure ClimbHudPublish(S: LongInt; Show: Boolean; const Ev: AnsiString);
+    procedure ClimbHudAll;
+    function ClimbRaceRun(S, Kind: LongInt): LongInt;
+    function ClimbRacePathFor(S, Kind: LongInt): TRacePath;
+    procedure ClimbRaceApply(S: LongInt; Quiet: Boolean);
+    procedure ClimbTrailSend(S: LongInt);
+    procedure ClimbRaceOnTape(const CR: TClimbRunRec; const F: TTapeFrameArray);
+    procedure ClimbRaceRefresh;
+    procedure ClimbGhostApply(Force: Boolean);
+    procedure ClimbGeoExport(const MapName: AnsiString);
+    function ClimbCoopSide(S: LongInt): LongInt;
+    procedure ClimbReleaseCarrier(S: LongInt);
+    procedure ClimbCoopReset(var Chain: TCoopChain);
+    procedure ClimbCoopFlag(S, Kind, FlagTeam, Tick: LongInt; X, Y: Single);
+    procedure ClimbCoopFinish(var Chain: TCoopChain; S, Tick: LongInt; X, Y: Single);
+    function ClimbDemoNow: AnsiString;
+    procedure ClimbDemoClean;
+    procedure DemoCapsLoad;
+    procedure DemoCapsSave;
+    { the demo of the map that runs in the list of the demos seen, with the captures made in it; Capture:
+      one more capture now }
+    procedure DemoCapsNote(Capture: Boolean);
+    { LinkServerDemos: the runs whose demo is not cut yet go to the thread that cuts them }
+    procedure ClimbQueueDemoCuts;
+    procedure ClimbOnTape(var E: TZSEvent);
+    procedure ClimbSyncRunCounter;
+    function ClimbAddRun(var Rec: TClimbRunRec): LongInt;
+    function ClimbMode(S: LongInt): LongInt;
+    function ClimbMapTeam: LongInt;
+    function ClimbBotTeam: LongInt;
+    function ClimbStartOk(Team: LongInt; X, Y: Single): Boolean;
+    procedure EvClimb(var E: TZSEvent);
+    procedure ClimbScheduleAdvance(S: LongInt);
+    procedure ClimbAdvanceNow;
+    procedure ClimbFinish(S, Ticks, FinishTick: LongInt);
+    procedure ClimbOnFlag(S, Kind, FlagTeam, Tick: LongInt; X, Y: Single);
+    procedure ClimbSecond(Paused: Boolean);
+    procedure ClimbTimers(NowMs: Int64);
+
     { map vote: zs_engine_mapvote.inc }
     function MvEligible(S: LongInt): Boolean;
     procedure MvCount(out Yes, Voters: LongInt);
@@ -667,8 +897,11 @@ type
       0 = the server console }
     BackupAsker: LongInt;
     ExportAsker: LongInt;
-    SaveAsker: LongInt;
-    SaveFailed: Boolean;            { a journal write failed since /zs_save was asked }
+    SaveRequests: array of record
+      Asker: LongInt;
+      Failed: Boolean;
+    end;
+
     HeavyWindowMs: Int64;           { server-wide limit of lists that go through every account }
     HeavyInWindow: LongInt;
     { engine thread timing, shown by /zs_perf }
@@ -679,6 +912,7 @@ type
     PerfTimerRuns: Int64;
     PerfTimerMicros: Int64;
     PerfTimerMaxMicros: Int64;
+    PerfMirrorSlices, PerfMirrorMaxMicros: Int64;
     PerfBatchMax: LongInt;
     Bal: TBalState;                 { team balance state (zs_engine_balance.inc) }
     SqlState: TObject;              { [MySQL] Engine = mysql: the exchange with the shared database (zs_sqldb) }
@@ -695,6 +929,7 @@ type
     function IsReadOnly: Boolean;
     { admin token for main.pas: ClaimToken returns it once, 0 afterwards }
     function ClaimToken: LongInt;
+    function ClimbReloadEvent(S: LongInt; out E: TZSEvent): Boolean;
     procedure NoteScriptReloaded;
     function TokenValid(Value: LongInt): Boolean;
     property Processed: LongInt read FProcessed;
@@ -740,6 +975,10 @@ type
     function EffectiveMaxHealth: LongInt;
     function SlotValid(Slot: LongInt): Boolean;
     function PlayerRank(Index: LongInt): LongInt;
+    function PublicLiveJson: AnsiString;
+    { a line of the public chat of a player (main.pas sends the ones that are no command) }
+    procedure WebChatLine(Slot: LongInt; const Text: AnsiString);
+    function PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
     function TierName(Index: LongInt): AnsiString;
     function PlainTierName(Index: LongInt): AnsiString;
     function LeagueName(Index: LongInt): AnsiString;
@@ -791,6 +1030,79 @@ type
     { game thread: the team a joining player should enter, -1 = stay }
     function TeamJoinAdvice(Slot, Team, OldTeam, Tick: LongInt): LongInt;
 
+    { climb, for the commands (zs_cmd_climb.inc) }
+    function ClimbOn: Boolean;
+    procedure ClimbReset(S: LongInt);
+    procedure ClimbSetMode(S, Mode: LongInt);
+    procedure ClimbSave(S: LongInt);
+    procedure ClimbLoad(S: LongInt);
+    procedure ClimbPrev(S: LongInt);
+    function ClimbModeOf(S: LongInt): LongInt;
+    { the points of an account, its maps, records and top 3 places }
+    function ClimbSeasonBoard: TClimbSeasonEntries;
+    function ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;
+    function ClimbAccountOf(AccountId: LongInt): TClimbAccount;
+    function ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
+    { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
+    function ClimbTierOf(M: LongInt): LongInt;
+    { 1-6 from the runs it takes to finish the map (0 = fewer than 5 players tried it) }
+    function ClimbSuggestTier(M: LongInt; out RunsPerFinish: Double; out Triers: LongInt): LongInt;
+    procedure ClimbRescoreMap(const MapName: AnsiString);
+    procedure ClimbRescoreAll;
+    { the checkpoints of the map that runs (/climb_cp) }
+    function ClimbZoneCount: LongInt;
+    function ClimbZoneText(k: LongInt): AnsiString;
+    function ClimbZoneEdit(Slot: LongInt; const What: AnsiString; Arg: LongInt; out Msg: AnsiString): Boolean;
+    { !race, !trail: RACE_WR, RACE_PB or 0; /climb_ghost }
+    procedure ClimbRaceSet(S, Kind: LongInt);
+    procedure ClimbTrailSet(S, Kind: LongInt);
+    function ClimbRaceKind(S: LongInt): LongInt;
+    function ClimbTrailKind(S: LongInt): LongInt;
+    procedure ClimbGhostSet(On: Boolean);
+    function ClimbGhostWanted: Boolean;
+    { /climb_hud preview: a sample of every HUD text of a climber on the screen of player S }
+    procedure ClimbHudPreview(S: LongInt);
+    { !replay, !ghost: the replay bot for player S - run RunId over and over (REPLAY_LOOP) or along his
+      runs (REPLAY_RACE); False with Msg why not. ClimbReplayStop: the bot goes (its player, or anybody
+      with Force) }
+    function ClimbReplayStart(S, RunId, Mode: LongInt; out Msg: AnsiString; RaceKind: LongInt = 0;
+      ReadComplete: Boolean = False): Boolean;
+    procedure ClimbReplayStop(S: LongInt; Force: Boolean);
+    procedure ClimbReplayPause(S: LongInt);
+    procedure ClimbReplayControl(S: LongInt; const Cmd: AnsiString);
+    function ClimbReplayOwner: LongInt;
+    function ClimbReplayRun: LongInt;
+    { [Climb] for the MySQL copy (engine thread): the maps whose times changed since the last call -
+      every climb map with All; a decision of the website (zs_climb_decisions) and the answer for its
+      row; the geometry of the map that runs, once a map (Again: once more) }
+    function ClimbTakeDirty(All: Boolean): TStringArray;
+    function ClimbTakeGoneRuns: TIntArray;
+    { [Climb] coop: the last coop run of this server (0 = none), the chain of the flag now as lines }
+    function ClimbCoopLastRun: LongInt;
+    { the HUD line of a slot as last published to the game thread (running|start|frozen|head|tail) }
+    function ClimbHudText(S: LongInt): AnsiString;
+    { a coop map runs; the places of a coop board (a squad is one place, the last entry the count) }
+    function ClimbCoopMap: Boolean;
+    function CoopPlaces(const Board: TIntArray): TIntArray;
+    function ClimbCoopChain(S: LongInt): TStringArray;
+    function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
+    function ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
+    { what main.pas needs for a climb server (ACT_CLIMB_MAP) }
+    procedure SendClimbConfig;
+    function ClimbGeoTake(Again: Boolean; out Name, Hash, Json: AnsiString): Boolean;
+    { the geometry of a loaded map as JSON (polygons, colliders, spawn points) }
+    function ClimbGeoJson: AnsiString;
+    { the file of a run's replay }
+    function ClimbReplayFile(RunId: LongInt): AnsiString;
+    { the file of a run's demo (cut out of the server's) }
+    function ClimbRunDemoFile(RunId: LongInt): AnsiString;
+    { an admin (or the website) decides a run that waits: Msg says what happened }
+    function ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString): Boolean;
+    function ClimbDeleteRun(RunId: LongInt; const By: AnsiString; out Msg: AnsiString): Boolean;
+    function ClimbAccountName(AccountId: LongInt): AnsiString;
+    { the board of the map that runs in a mode (zs_climb Board), kept while nothing changes }
+    function ClimbCurrentBoard(Mode: LongInt): TIntArray;
+
     { the map vote, for the commands (zs_cmd_mapvote.inc) }
     function MapVoteRequest(Slot: LongInt; const Target: AnsiString): LongInt;
     procedure MapVoteYes(Slot: LongInt);
@@ -800,6 +1112,9 @@ type
     function MapVoteNextMap: AnsiString;
     function MapVoteLastMap: AnsiString;
     function MapVoteRandomMap(out Why: AnsiString): AnsiString;
+    { [MapVote] ShuffleMapList and /randomizemaplist: the maps list in a random order (mapslist_random.txt,
+      loaded by main.pas); Info says how it went }
+    function MapListShuffle(out Info: AnsiString): Boolean;
     function MapVoteCurrentMap: AnsiString;
     function MapVoteFolder: AnsiString;
     function MapVoteStartHint: AnsiString;
@@ -814,7 +1129,7 @@ function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSActio
 implementation
 
 uses
-  zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge;
+  base64, zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints;
 
 function NewEvent(Kind: TZSEventKind): TZSEvent;
 begin
@@ -835,6 +1150,7 @@ end;
 function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSAction;
 begin
   Result.Kind := Kind;
+  Result.SlotSession := 0;
   Result.Slot := Slot;
   Result.Color := Color;
   Result.P1 := 0;
@@ -888,7 +1204,6 @@ begin
   ScriptDir := IncludeTrailingPathDelimiter(AScriptDir);
   BackupAsker := -1;
   ExportAsker := -1;
-  SaveAsker := -1;
   MV.ScanAsker := -1;
   InitCriticalSection(FEventLock);
   InitCriticalSection(FActionLock);
@@ -904,6 +1219,12 @@ begin
   DB := TStatsDB.Create;
   Identity := TIdentityManager.Create(DB, @Cfg, Self);
   FGeo := TGeoMap.Create;
+  FClimbDirty := TStringList.Create;
+  FClimbDirty.Sorted := True;
+  FClimbDirty.Duplicates := dupIgnore;
+  FClimbGeoFiles := TStringList.Create;
+  FClimbGeoFiles.Sorted := True;
+  FClimbGeoFiles.Duplicates := dupIgnore;
   FGeoResult := GEO_NO_FILE;
   FBrState := -1;
   for i := 1 to MAX_PLAYERS do
@@ -922,8 +1243,12 @@ destructor TZSEngine.Destroy;
 begin
   Shutdown;
   { stops the thread that reads the maps folder }
+  FreeAndNil(FReplayReader);
   FreeAndNil(MapCat);
   FreeAndNil(FGeo);
+  FreeAndNil(FClimbDirty);
+  FreeAndNil(FClimbGeoFiles);
+  FreeAndNil(FDemoCaps);
   Identity.Free;
   DB.Free;
   Suspects.Free;
@@ -991,6 +1316,7 @@ procedure TZSEngine.NoteScriptReloaded;
 begin
   FTokenClaimed := False;
   FIntegritySent := False;
+  FClimbSent := False;
   FScriptKept := True;
 end;
 
@@ -1036,6 +1362,96 @@ begin
   { [Bridges]: ZS_Frame reads these on the game thread and puts the hook in or takes it out }
   BridgeWantHook := Ord(Cfg.BridgeHook);
   BridgeWantMemory := Ord(Cfg.BridgeMemory);
+  BridgeWantTimer := Ord(Cfg.BridgeTimer);
+  { [Climb]: one team plays, nobody to play against - the team balance has nothing to do, and the
+    score guard must not take back a capture without opponents (main.pas would not even report it);
+    the game thread reads the climb switch and the team }
+  if Cfg.ClimbEnabled then
+  begin
+    Cfg.BalanceEnabled := False;
+    Cfg.IntegrityMinOpponents := 0;
+    Cfg.IntegrityVoidDoubleCaptures := False;
+    { a death on a climb server is a fall: no fight to look back at, no summary after every death }
+    Cfg.LastFightEnabled := False;
+  end;
+  ClimbTeamNo := ClimbMapTeam;
+  ClimbSaveGround := Cfg.ClimbSaveGround;
+  ClimbSaveSpeedMilli := Round(Cfg.ClimbSaveSpeed * 1000);
+  ClimbHoldTicks := Cfg.ClimbHoldTicks;
+  FGhostOn := Cfg.ClimbGhost;
+  { ReviewSource = web without the climb tables of the MySQL copy: nobody could decide a run }
+  if Cfg.ClimbEnabled and (Cfg.ClimbReviewSource = 1) and not (Cfg.MySQLEnabled and Cfg.ClimbMySQL) then
+  begin
+    WriteServer('[ZitroStats] [Climb] ReviewSource = web needs the tables of the website ([MySQL] Engine = mirror, or mysql with WebsiteTables = 1) and [Climb] MySQLTables: the game decides as well (both)');
+    Cfg.ClimbReviewSource := 2;
+  end;
+  { what the game thread shows (zs_climb_show) }
+  ClimbRaceTicks := Cfg.ClimbRaceTicks;
+  ClimbHudDigits := Cfg.ClimbHudDigits;
+  case Cfg.ClimbHudDigits of
+    0: ClimbHudTicks := TICKS_PER_SECOND;
+    1: ClimbHudTicks := TICKS_PER_SECOND div 10;
+  else
+    ClimbHudTicks := Cfg.ClimbHudTicks;
+  end;
+  ClimbHudKeepTicks := Max(1, Cfg.HudRefreshSeconds) * TICKS_PER_SECOND;
+  ClimbHudLayer := Cfg.HudLayer;
+  ClimbHudX := Cfg.HudX;
+  ClimbHudY := Cfg.HudY;
+  ClimbHudColor := Cfg.HudColor;
+  ClimbHudScale := Cfg.HudScale;
+  { the layers of the BigTexts of a climb server, each of its own: the HUD line ([HUD] Layer) and the
+    messages of [Sprees] after it (Layer + 2, + 3), the confirmation of an admin operation (+ 1), the
+    running time (TimerLayer) and the notes in the middle (NoteLayer, NoteLayer + 1). A layer taken
+    twice draws one text over the other: the timer and the notes move to free ones }
+  ClimbFixLayers;
+  ClimbHudSplit := Ord(Cfg.ClimbHudSplit);
+  ClimbTimerLayer := Cfg.ClimbTimerLayer;
+  ClimbTimerX := Cfg.ClimbTimerX;
+  ClimbTimerY := Cfg.ClimbTimerY;
+  ClimbTimerScale := Cfg.ClimbTimerScale;
+  ClimbTimerColor := Cfg.ClimbTimerColor;
+  ClimbRaceScale := Cfg.ClimbRaceScale;
+  ClimbRaceColorWR := Cfg.ClimbRaceColorWR;
+  ClimbRaceColorPB := Cfg.ClimbRaceColorPB;
+  ClimbTrailColorWR := Cfg.ClimbTrailColorWR;
+  ClimbTrailColorPB := Cfg.ClimbTrailColorPB;
+  { the line of a replay (!replay) right above the HUD line, on the layer after the notes }
+  ClimbReplayLayer := Cfg.ClimbNoteLayer + 2;
+  ClimbReplayY := Max(0, Cfg.HudY - 30);
+  ClimbReplayScale := Cfg.HudScale * 1.5;
+  ClimbReplayColor := $00FFFF;
+  { the marker and the dots above it: every layer within the byte of the client (WorldTextLayer 200
+    with 60 dots would reach 260) }
+  Cfg.ClimbWtLayer := ClimbTextLayer(Cfg.ClimbWtLayer, Cfg.ClimbTrailPoints);
+  ClimbWtLayer := Cfg.ClimbWtLayer;
+  ClimbTrailPool := Cfg.ClimbTrailPoints;
+  ClimbTrailHoldTicks := Cfg.ClimbTrailSeconds * TICKS_PER_SECOND;
+  ClimbGhostSnap := Cfg.ClimbGhostSnap;
+  ClimbGuardRadius := Cfg.ClimbGhostGuard;
+  ClimbNetDelta := SoldatIniInt('T1_Delta', 4, 1, 120);
+  ClimbWebFrames := Ord(Cfg.ClimbEnabled and Cfg.ClimbWebMotion and Cfg.ClimbMySQL and Cfg.MySQLEnabled);
+  if Cfg.ClimbEnabled and Cfg.ClimbRecordReplays then
+    ClimbTapeMax := Cfg.ClimbReplayMinutes * 60 * TICKS_PER_SECOND
+  else if ClimbWebFrames <> 0 then ClimbTapeMax := 60
+  else
+    ClimbTapeMax := 0;
+  Dir := IncludeTrailingPathDelimiter(ResolvePath(Cfg.ClimbReplayPath));
+  if Dir <> FClimbReplayDir then
+  begin
+    FClimbReplayDir := Dir;
+    ClimbReadReset;
+  end;
+  FClimbRunDemoDir := IncludeTrailingPathDelimiter(ResolvePath(Cfg.ClimbRunDemoPath));
+  if Cfg.ClimbSaveKey = 'throw' then
+    ClimbSaveKey := MK_THROW
+  else if Cfg.ClimbSaveKey = 'changeweapon' then
+    ClimbSaveKey := MK_CHANGE
+  else if Cfg.ClimbSaveKey = 'flagthrow' then
+    ClimbSaveKey := MK_FLAGTHROW
+  else
+    ClimbSaveKey := 0;
+  ClimbWant := Ord(Cfg.ClimbEnabled);
   { MapGeometry switched off: no map; switched on in the middle of a map: the map of now }
   if not Cfg.BridgeGeometry then
   begin
@@ -1046,7 +1462,9 @@ begin
   end
   else if (FGeo <> nil) and not FGeo.Loaded and (Match.MapName <> '') then
     GeoLoad(Match.MapName);
-  { [Matrix] MaxRivals: a smaller limit shortens a rival list when it takes a new rival }
+  { Reloaded settings can change the skill scale and bot percentile. }
+  Bal.RefDone := False;
+  { Rival lists adopt a lower limit on the next fight. }
   DB.PM.MaxRivals := Cfg.MatrixMaxRivals;
 end;
 
@@ -1168,7 +1586,11 @@ begin
   { a load the shutdown stopped goes straight to the end: its events are of no use }
   while not FLoadAborted do
   begin
-    RTLEventWaitFor(FEventWake, 50);
+    { Release StateLock between SQL slices. Events wake either wait immediately. }
+    if MirrorPreparing(Self) then
+      RTLEventWaitFor(FEventWake, 5)
+    else
+      RTLEventWaitFor(FEventWake, 50);
     RunQueued;
 
     EnterCriticalSection(StateLock);
@@ -1182,6 +1604,21 @@ begin
         begin
           FIntegritySent := True;
           SendIntegrityConfig;
+        end;
+        if FReady and not FClimbSent then
+        begin
+          FClimbSent := True;
+          SendClimbConfig;
+          { a reload of the script: the ghost and the saves of the players again }
+          ClimbResend;
+        end;
+        ClimbHousekeeping;
+        { the points of the climb times, once the data is in }
+        if FReady and not FClimbScored then
+        begin
+          FClimbScored := True;
+          if Cfg.ClimbEnabled and not FReadOnly then ClimbRecoverSuperseded;
+          ClimbRescoreAll;
         end;
         Timers;
       except
@@ -1253,11 +1690,13 @@ begin
   finally
     LeaveCriticalSection(StateLock);
   end;
+  DemoCutterStop;
   MirrorShutdown(Self);
   ErrorSummary;
   if IO <> nil then
     IO.StopAndWait;
   FreeAndNil(Writer);
+  FreeAndNil(FPrimary);
   FreeAndNil(IO);
   if Service <> nil then
     Service.StopAndWait;
@@ -1288,7 +1727,10 @@ var
   L: TStringList;
   k: LongInt;
   Migrated: Boolean;
+  Retry: Integer;
+  LastError: AnsiString;
 begin
+  LastError:='';
   if StopLoading then
     Exit;
   EnsureDir(DataDir);
@@ -1302,6 +1744,45 @@ begin
     WriteServer('[ZitroStats] ERROR: ' + IO.LockError + ' - statistics are NOT saved');
   end;
 
+  if Cfg.MySQLEngine = MYSQL_PRIMARY then begin
+    if FReadOnly then begin FLoadAborted:=True; Exit; end;
+    repeat
+      FPrimary:=TPrimaryStore.Create(DataDir,Cfg);
+      try
+        FPrimary.Open(St,DataDir,Cfg);
+        Break;
+      except on Ex:Exception do begin
+        ClearStoreState(St); FreeAndNil(FPrimary);
+        if LastError<>Ex.Message then begin
+          LastError:=Ex.Message;
+          WriteServer('[ZitroStats] Waiting for authoritative SQL: '+LastError);
+        end;
+      end; end;
+      LeaveCriticalSection(StateLock);
+      try for Retry:=1 to 30 do begin
+        if FStopping then Break;
+        Sleep(100);
+      end; finally EnterCriticalSection(StateLock); end;
+    until StopLoading;
+    if StopLoading then begin ClearStoreState(St); Exit; end;
+    DB.TakeState(St);
+    repeat
+      try Identity.OpenDirectory(FPrimary.StoreEpoch); Break;
+      except on Ex:Exception do begin
+        if LastError<>Ex.Message then begin
+          LastError:=Ex.Message;
+          WriteServer('[ZitroStats] Waiting for the shared account directory: '+LastError);
+        end;
+      end; end;
+      LeaveCriticalSection(StateLock);
+      try for Retry:=1 to 30 do begin if FStopping then Break; Sleep(100); end;
+      finally EnterCriticalSection(StateLock); end;
+    until StopLoading;
+    if StopLoading then Exit;
+    Writer:=TStoreWriter.Create(IO,0);
+    Writer.JournalSink:=@FPrimary.Queue;
+    WriteServer(Format('[ZitroStats] SQL ServerID %d loaded %d profiles and %d maps',[Cfg.MySQLServerID,DB.LiveProfiles,DB.MapCount]));
+  end else begin
   Migrated := False;
   Res := StoreLoad(DataDir, Cfg.SnapshotFile, Cfg.JournalFile, St, Info);
   FMaxGen := Info.MaxGen;
@@ -1382,6 +1863,7 @@ begin
   if (Cfg.MySQLEngine = MYSQL_SHARED) and not FReadOnly and (Writer <> nil) then
     if SqlStart(Self) then
       StartSnapshot(SNAP_ROUTINE, '');
+  end;
   LoadSuspects;
   BalLoadHistory;
   UpdateLeagues(DB, Cfg);
@@ -1595,6 +2077,8 @@ begin
     if FEventCount >= Length(FEvents) then
       SetLength(FEvents, Length(FEvents) * 2 + 256);
     FEvents[FEventCount] := E;
+    if (E.Kind in [zeJoin, zeLeave]) and (E.Slot >= 1) and (E.Slot <= MAX_PLAYERS) then
+      FEvents[FEventCount].Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
     Inc(FEventCount);
     { the engine takes everything that is queued at once: one wake-up for the first event is
       enough, and the engine thread is not woken for every event of a busy tick }
@@ -1615,11 +2099,11 @@ begin
   Result := False;
   { the player a console line or a big text is for, 0 = none }
   Own := 0;
-  if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
+  if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
     Own := A.Slot;
   EnterCriticalSection(FActionLock);
   try
-    if A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_BROADCAST, ACT_WRITELN] then
+    if A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_BROADCAST, ACT_WRITELN] then
     begin
       if FActionCount - FActionRead >= ACTION_LIMIT then
         Exit;
@@ -1650,6 +2134,10 @@ begin
         SetLength(FActions, Length(FActions) * 2 + 256);
     end;
     FActions[FActionCount] := A;
+    FActions[FActionCount].SlotSession := -1;
+    if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT,
+      ACT_KICK, ACT_MOVE, ACT_SETTEAM, ACT_CLIMB_RESPAWN, ACT_CLIMB_SPAWNPOS]) then
+      FActions[FActionCount].SlotSession := FEngineSession[A.Slot];
     Inc(FActionCount);
     if Own > 0 then
       Inc(FSlotText[Own]);
@@ -1665,7 +2153,7 @@ end;
 function TZSEngine.PaceStream(const A: TZSAction): LongInt;
 begin
   case A.Kind of
-    ACT_CONSOLE, ACT_BIGTEXT, ACT_KICK, ACT_SETTEAM, ACT_MOVE:
+    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_KICK, ACT_SETTEAM, ACT_MOVE:
       if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
         Result := A.Slot
       else
@@ -1684,7 +2172,7 @@ function TZSEngine.PaceAllows(const A: TZSAction; Stream: LongInt): Boolean;
 begin
   Result := False;
   case A.Kind of
-    ACT_CONSOLE, ACT_BIGTEXT:
+    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT:
       begin
         if (FPaceLines >= PACE_LINES) or (FPaceSlotLines[Stream] >= PACE_PLAYER_LINES) then
           Exit;
@@ -1773,6 +2261,7 @@ end;
 function TZSEngine.PopAction(out A: TZSAction): Boolean;
 var
   i, S: LongInt;
+  Stale: Boolean;
 begin
   Result := False;
   EnterCriticalSection(FActionLock);
@@ -1787,7 +2276,12 @@ begin
     begin
       if FActions[i].Kind <> ACT_NONE then
       begin
-        if not FPaceOn then
+        S := FActions[i].Slot;
+        Stale := (FActions[i].SlotSession <> -1) and
+          (FActions[i].SlotSession <> InterlockedCompareExchange(FInputSession[S], 0, 0));
+        if Stale then
+          Result := False
+        else if not FPaceOn then
           Result := True
         else
         begin
@@ -1800,10 +2294,10 @@ begin
               FPaceHeld[S] := True;
           end;
         end;
-        if Result then
+        if Stale or Result then
         begin
           A := FActions[i];
-          if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and
+          if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and
              (FSlotText[A.Slot] > 0) then
             Dec(FSlotText[A.Slot]);
           FActions[i].Kind := ACT_NONE;
@@ -1817,7 +2311,7 @@ begin
             FActionCount := 0;
             FPaceScan := 0;
           end;
-          Exit;
+          if Result or (FActionCount = 0) then Exit;
         end;
       end;
       Inc(i);
@@ -1833,13 +2327,17 @@ var
   Old: LongInt;
 begin
   if E.Tick > GameTick then
-    GameTick := E.Tick
+  begin
+    GameTick := E.Tick;
+    FTickMs := MonoMs;
+  end
   { the server's tick counter started again at 0 (ZSE1-08): the game time goes on from the new
     tick, everything that keeps a tick moved along; the tick of every second tells it }
   else if (E.Kind = zeTick) and (E.Tick < GameTick - TICK_WRAP_GAP) then
   begin
     Old := GameTick;
     GameTick := E.Tick;
+    FTickMs := MonoMs;
     ShiftTicks(E.Tick - Old, True);
   end;
   DB.SetNow(Now);
@@ -1883,8 +2381,15 @@ begin
     zeBridge: EvBridge(E);
     zeCommand: EvCommand(E);
     zeReloadConfig: EvReloadConfig(E);
+    zeClimb: EvClimb(E);
     zeShutdown: FStopping := True;
   end;
+  { [Climb]: the events of a climber up to this tick are handled and his HUD line is published - the
+    clock the game thread foretold (zs_climb_show) gives way to it. Not a tape: it comes with the tick
+    it was cut at, before the events of that tick }
+  if ClimbOn and SlotValid(E.Slot) and ((E.Kind = zeFlag) or (E.Kind = zeSpawn) or
+     ((E.Kind = zeClimb) and (E.I[0] <> CL_TAPE))) then
+    ShowHudAck(E.Slot, E.Tick);
 end;
 
 { ---------------- timers and persistence ---------------- }
@@ -1926,6 +2431,12 @@ begin
   except
     on Ex: Exception do
       ReportError('timers (map vote)', Ex);
+  end;
+  try
+    ClimbTimers(NowMs);
+  except
+    on Ex: Exception do
+      ReportError('timers (climb)', Ex);
   end;
   if not FReadOnly and (Writer <> nil) then
     try
@@ -2035,6 +2546,10 @@ begin
     if DB.Server.SeasonId > 0 then
     begin
       Idx := ArchiveSeason(DB, Cfg);
+      if (Idx>=0) and Cfg.ClimbEnabled then begin
+        DB.Seasons[Idx].Climb:=Copy(ClimbSeasonBoard,0,Cfg.SeasonArchiveTop);
+        DB.TouchSeason(Idx);
+      end;
       if (Idx >= 0) and not FReadOnly then
         WebhookSeason(Self, Idx);
       if (Idx >= 0) and Cfg.SeasonBroadcast then
@@ -2122,7 +2637,7 @@ begin
 
   if NowMs - FLastFlushMs >= Int64(Max(1, Cfg.JournalFlushSeconds)) * 1000 then
   begin
-    Shared := NowMs - FLastSharedFlushMs >= 60000;
+    Shared := (FPrimary<>nil) or (NowMs - FLastSharedFlushMs >= 60000);
     DB.FlushJournal(Writer, Shared);
     FLastFlushMs := NowMs;
     if Shared then
@@ -2131,6 +2646,14 @@ begin
 
   if DB.SnapshotActive or (NowMs < FSnapRetryMs) then
     Exit;
+  if FPrimary<>nil then begin
+    if FPrimary.Status<>FPrimaryError then begin
+      FPrimaryError:=FPrimary.Status;
+      if FPrimaryError<>'' then WriteServer('[ZitroStats] SQL queue pending: '+FPrimaryError)
+      else WriteServer('[ZitroStats] SQL queue synchronized');
+    end;
+    Exit;
+  end;
   { a date of the last automatic backup more than a day ahead (the clock was wrong) would stop the
     backups, and the snapshots they write, for good: a backup is due then }
   if (Cfg.AutoBackupDays > 0) and not FBackupInFlight and ((Now - DB.Server.LastAutoBackup >= Cfg.AutoBackupDays) or
@@ -2147,6 +2670,7 @@ end;
 
 procedure TZSEngine.PollResults;
 var
+  SaveIndex: LongInt;
   R: TStoreResult;
   SR: TServiceResult;
   Job: TStoreJob;
@@ -2225,21 +2749,21 @@ begin
       else if (R.Kind = sjNotify) and (R.Tag = TAG_SAVE) then
       begin
         { /zs_save: everything before this mark has been written }
-        if SaveAsker >= 0 then
+        if Length(SaveRequests) > 0 then
         begin
-          if SaveFailed then
-            Say(SaveAsker, '[ZitroStats] The changes could not be written; the next snapshot writes them (see the console).',
-              CLR_BAD)
-          else
-            Say(SaveAsker, '[ZitroStats] All changes are written.', CLR_GOOD);
+          if SaveRequests[0].Asker >= 0 then
+            if SaveRequests[0].Failed then
+              Say(SaveRequests[0].Asker, '[ZitroStats] Some changes could not be saved. See the server console and retry /zs_save.', CLR_BAD)
+            else
+              Say(SaveRequests[0].Asker, '[ZitroStats] All changes are written.', CLR_GOOD);
+          Delete(SaveRequests, 0, 1);
         end;
-        SaveAsker := -1;
-        SaveFailed := False;
       end
       else if not R.Ok then
       begin
-        if (R.Kind = sjAppend) and (SaveAsker >= 0) then
-          SaveFailed := True;
+        if R.Kind = sjAppend then
+          for SaveIndex := 0 to High(SaveRequests) do
+            SaveRequests[SaveIndex].Failed := True;
         WriteServer('[ZitroStats] storage: ' + R.Message);
         { a journal that cannot be written holds no change until the next snapshot, so write one
           now, at most one attempt per minute }
@@ -2939,7 +3463,9 @@ end;
 
 function TZSEngine.StatsOn: Boolean;
 begin
-  Result := FReady and (HumansPlaying >= Max(1, Cfg.MinHumansForStats)) and TeamsFilled;
+  { a climb server counts the runs (zs_engine_climb.inc), not the falls as selfkills }
+  Result := FReady and (HumansPlaying >= Max(1, Cfg.MinHumansForStats)) and TeamsFilled and
+    not (Cfg.ClimbEnabled and not Cfg.ClimbCountCombat);
 end;
 
 { time alive and the longest life may ask for more players than the other statistics }
@@ -2975,6 +3501,135 @@ end;
 function TZSEngine.PlayerRank(Index: LongInt): LongInt;
 begin
   Result := DB.Ranks[RANK_POINTS].RankOf(Index);
+end;
+
+{ [MySQL] WebLiveChat: a line of the public chat goes to the website as everybody on the server saw
+  it. Team chat (^), commands (! and /: a password may follow) and lines of bots, spectators that
+  were kicked or an empty text never do; control characters go, a line is at most 160 bytes. }
+procedure TZSEngine.WebChatLine(Slot: LongInt; const Text: AnsiString);
+var
+  T, Line: AnsiString;
+  k, Keep: LongInt;
+begin
+  if not Cfg.WebLiveChat or not SlotValid(Slot) or not Live[Slot].Active or not Live[Slot].Human or
+     Live[Slot].PendingKick then
+    Exit;
+  T := Text;
+  for k := 1 to Length(T) do
+    if T[k] < ' ' then
+      T[k] := ' ';
+  T := Trim(T);
+  if (T = '') or (T[1] in ['^', '!', '/']) then
+    Exit;
+  if Length(T) > 160 then
+    T := Copy(T, 1, 160);
+  Inc(FWebChatSeq);
+  Line := '{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' +
+    JsonStr(CpToUtf8(Live[Slot].Name, Cfg.SourceCodepage)) + ',"text":' + JsonStr(CpToUtf8(T, Cfg.SourceCodepage));
+  if Live[Slot].Team = TEAM_SPEC then
+    Line := Line + ',"spec":1';
+  Line := Line + '}';
+  Keep := Max(1, Cfg.WebLiveChatLines);
+  if Length(FWebChat) >= Keep then
+  begin
+    for k := 0 to Keep - 2 do
+      FWebChat[k] := FWebChat[Length(FWebChat) - Keep + 1 + k];
+    SetLength(FWebChat, Keep - 1);
+  end;
+  SetLength(FWebChat, Length(FWebChat) + 1);
+  FWebChat[High(FWebChat)] := Line;
+end;
+
+{ Keep the payload compatible with older TEXT columns. Under load every active player still
+  has recent motion frames; spectators never receive private identifiers. }
+function TZSEngine.PublicLiveJson: AnsiString;
+const
+  LIVE_MAX_BYTES = 60000;
+var
+  Detail, Chat: LongInt;
+begin
+  Chat := Length(FWebChat);
+  for Detail := 2 downto 0 do
+  begin
+    Result := PublicLiveJsonPart(Detail, Chat);
+    while (Detail = 0) and (Length(Result) > LIVE_MAX_BYTES) and (Chat > 0) do
+    begin
+      Chat := Chat div 2;
+      Result := PublicLiveJsonPart(Detail, Chat);
+    end;
+    if Length(Result) <= LIVE_MAX_BYTES then
+      Exit;
+  end;
+end;
+
+{ Detail 2: full; 1: no shots; 0: only the latest twelve motion and weapon frames. }
+function TZSEngine.PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
+var
+  S, Idx, Id: LongInt;
+  Status: AnsiString;
+  First, Motion: Boolean;
+
+  function TailFrames(const Encoded: AnsiString; FrameBytes: LongInt): AnsiString;
+  var Raw: AnsiString;
+  begin
+    if (Detail > 0) or (Length(Encoded) <= 16 * FrameBytes) then Exit(Encoded);
+    Raw := DecodeStringBase64(Encoded);
+    Result := EncodeStringBase64(Copy(Raw, Length(Raw) - 12 * FrameBytes + 1, 12 * FrameBytes));
+  end;
+begin
+  Motion := ClimbOn and Cfg.ClimbMySQL and Cfg.ClimbWebMotion;
+  Result := '{"map":' + JsonStr(CpToUtf8(Match.MapName, Cfg.SourceCodepage));
+  if Motion then begin
+    Result := Result + ',"motion":1,"objects":[';
+    First := True;
+    for S:=Low(FWebObjects) to High(FWebObjects) do if FWebObjects[S]<>'' then begin
+      if not First then Result:=Result+',';
+      First:=False; Result:=Result+FWebObjects[S];
+    end;
+    Result:=Result+']';
+  end;
+  Result := Result + ',"players":[';
+  First := True;
+  for S := 1 to MAX_PLAYERS do
+  begin
+    if not Live[S].Active or not Live[S].Human or Live[S].PendingKick then Continue;
+    if not First then Result := Result + ',';
+    First := False;
+    Idx := Identity.ProfileIndex(S);
+    Id := 0;
+    if DB.Valid(Idx) then Id := Max(0, DB.Profiles[Idx]^.ID);
+    if Live[S].Team = TEAM_SPEC then Status := 'spectating'
+    else if ClimbOn and FClimb[S].Running then Status := LowerCase(ClimbModeTitle(FClimb[S].Mode))
+    else Status := 'playing';
+    Result := Result + '{"id":' + IntToStr(Id) + ',"name":' + JsonStr(CpToUtf8(Live[S].Name, Cfg.SourceCodepage)) +
+      ',"status":' + JsonStr(Status);
+    if Motion and (Id > 0) and Live[S].Alive and (Live[S].Team <> TEAM_SPEC) and
+       (Live[S].SampleTick > 0) and (GameTick >= Live[S].SampleTick) and (GameTick - Live[S].SampleTick <= 120) and
+       (Abs(Live[S].X) <= 1000000) and (Abs(Live[S].Y) <= 1000000) then
+      Result := Result + ',"x":' + IntToStr(Round(Live[S].X)) + ',"y":' + IntToStr(Round(Live[S].Y));
+    if Motion and (Id > 0) and Live[S].Alive and (Live[S].Team <> TEAM_SPEC) and
+       (FWebFrames[S] <> '') and (MonoMs - FWebFrameAt[S] < 1200) then
+    begin
+      Result := Result + ',"frames":' + JsonStr(TailFrames(FWebFrames[S],19));
+      if FWebWeapons[S]<>'' then Result:=Result+',"weapons":'+JsonStr(TailFrames(FWebWeapons[S],3));
+      if (Detail >= 2) and (FWebShots[S]<>'') then Result:=Result+',"shots":'+JsonStr(FWebShots[S]);
+      if FWebColors[S]<>'' then Result:=Result+',"colors":'+JsonStr(FWebColors[S]);
+    end;
+    Result := Result + '}';
+  end;
+  Result := Result + ']';
+  if Cfg.WebLiveChat then
+  begin
+    Result := Result + ',"chat":[';
+    for S := Max(0, Length(FWebChat) - Chat) to High(FWebChat) do
+    begin
+      if S > Max(0, Length(FWebChat) - Chat) then
+        Result := Result + ',';
+      Result := Result + FWebChat[S];
+    end;
+    Result := Result + ']';
+  end;
+  Result := Result + '}';
 end;
 
 { the league of an account, '' when leagues are off; during placement it says how many matches
@@ -3053,5 +3708,7 @@ end;
 {$I zs_engine_admin.inc}
 {$I zs_engine_balance.inc}
 {$I zs_engine_mapvote.inc}
+{$I zs_engine_climb.inc}
+{$I zs_engine_climb_season.inc}
 
 end.

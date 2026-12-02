@@ -19,7 +19,7 @@ const
   MET_WEAPON_DMG = 1400;
 
   { The position in this table is the metric id used by PlayerMetricValue. }
-  PLAYER_METRICS: array[0..180] of TMetricDef = (
+  PLAYER_METRICS: array[0..186] of TMetricDef = (
     (Aliases: ' points pts point '; Header: 'Points'; Fmt: mfInt; Asc: False),                      { 0 }
     (Aliases: ' rating rate '; Header: 'Rating'; Fmt: mfDec1; Asc: False),
     (Aliases: ' tier division '; Header: 'Tier'; Fmt: mfTier; Asc: False),
@@ -202,7 +202,15 @@ const
     (Aliases: ' longesthit longhit '; Header: 'LongHit'; Fmt: mfMeters; Asc: False),
     (Aliases: ' hitdist avghitdist '; Header: 'HitDist'; Fmt: mfMeters; Asc: False),
     (Aliases: ' hitair avghitair hitflight '; Header: 'HitAir'; Fmt: mfSec; Asc: False),
-    (Aliases: ' killair avgkillair killflight '; Header: 'KillAir'; Fmt: mfSec; Asc: False)             { 180 }
+    (Aliases: ' killair avgkillair killflight '; Header: 'KillAir'; Fmt: mfSec; Asc: False),            { 180 }
+    { [Climb] (zs_engine_climb.inc): the points of the times, the maps finished, the records held, the
+      runs, the finishes and the time climbed }
+    (Aliases: ' climbpoints cpoints climbpts '; Header: 'ClimbPts'; Fmt: mfDec1; Asc: False),
+    (Aliases: ' climbmaps cmaps mapsfinished '; Header: 'ClimbMaps'; Fmt: mfInt; Asc: False),
+    (Aliases: ' climbrecords crecords maprecords '; Header: 'Records'; Fmt: mfInt; Asc: False),
+    (Aliases: ' climbruns cruns '; Header: 'ClimbRuns'; Fmt: mfInt; Asc: False),
+    (Aliases: ' climbfinishes cfinishes '; Header: 'Finishes'; Fmt: mfInt; Asc: False),               { 185 }
+    (Aliases: ' climbtime ctime timeclimbed '; Header: 'Climbed'; Fmt: mfTime; Asc: False)
   );
 
 var
@@ -834,6 +842,12 @@ begin
     178: Result := SafeDivD(P.HitDistSum, P.HitDistCount);
     179: Result := SafeDivD(P.HitAirTicks, P.HitAirCount) / TICKS_PER_SECOND;
     180: Result := SafeDivD(P.KillAirTicks, P.KillAirCount) / TICKS_PER_SECOND;
+    181: Result := E.ClimbAccountOf(P.ID).Pure;
+    182: Result := E.ClimbAccountOf(P.ID).Maps;
+    183: Result := E.ClimbAccountOf(P.ID).Records;
+    184: Result := P.ClimbAttempts;
+    185: Result := P.ClimbFinishes;
+    186: Result := P.ClimbSeconds;
     else Result := 0;
   end;
 end;
@@ -1428,6 +1442,29 @@ begin
   Remember(E, Slot, QK_TOPSKILL, '', Page, Pages);
 end;
 
+procedure ListClimbSeason(E: TZSEngine; Slot, Id, Page: LongInt);
+const Col: array[0..3] of LongInt=(8,36,18,18);
+var Entries: TClimbSeasonEntries; I, Per, First, Pages: LongInt;
+begin
+  if (Id=0) or (Id=E.DB.Server.SeasonId) then begin
+    Id:=E.DB.Server.SeasonId; Entries:=E.ClimbSeasonBoard;
+  end else begin
+    for I:=0 to High(E.DB.Seasons) do if E.DB.Seasons[I].Id=Id then Entries:=E.DB.Seasons[I].Climb;
+  end;
+  if Id<=0 then begin Out(E,Slot,'No season is running.',CLR_HINT); Exit end;
+  Per:=Max(5,E.Cfg.TopDisplayLinesCount); Pages:=PageCount(Length(Entries),Per);
+  Page:=EnsureRange(Page,1,Pages); First:=(Page-1)*Per;
+  Header(E,Slot,Format('Climb season %d [Page %d/%d]',[Id,Page,Pages]),LINE_W);
+  if Length(Entries)=0 then Out(E,Slot,'No ranked climb times in this season.',CLR_HINT)
+  else begin
+    Row(E,Slot,['#','Nick','Climb points','Map / mode results'],Col,CLR_SUBHEADER);
+    for I:=First to Min(High(Entries),First+Per-1) do
+      Row(E,Slot,[IntToStr(I+1),Entries[I].Name,Format('%.1f',[Entries[I].Points]),
+        IntToStr(Entries[I].Results)],Col,CLR_HINT);
+  end;
+  Remember(E,Slot,QK_TOPSEASON,IntToStr(Id),Page,Pages);
+end;
+
 procedure ListTopSeason(E: TZSEngine; Slot: LongInt; const Arg: AnsiString; Page: LongInt);
 const
   { place, nick, season points, points, K/D, caps, wins, time: 90 of LINE_W }
@@ -1439,6 +1476,7 @@ var
 begin
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Id := StrToIntDef(Trim(Arg), 0);
+  if E.ClimbOn then begin ListClimbSeason(E,Slot,Id,Page); Exit end;
   if Id > 0 then
   begin
     S := -1;

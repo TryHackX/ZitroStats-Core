@@ -16,12 +16,12 @@ unit zs_fields;
 interface
 
 uses
-  SysUtils, Classes, Math, zs_types, zs_util;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_climb_histogram;
 
 type
   TFieldKind = (fkInt32, fkInt64, fkSingle, fkDouble, fkBool, fkString,
     fkAliases, fkTrusted, fkBadges, fkAchievements, fkHeat, fkDaily,
-    fkPMWeapons, fkPMRivals, fkPMMatchups, fkMatchups);
+    fkPMWeapons, fkPMRivals, fkPMMatchups, fkMatchups, fkFinishHistory);
   TMergeKind = (mkSum, mkMax, mkMinPos, mkKeep);
 
   TFieldDef = record
@@ -658,6 +658,12 @@ begin
   for i := 0 to KIT_KINDS - 1 do
     P32(651 + i, @DP.KitPickups[i]);
 
+  { [Climb] (2400..): the runs of the account; its best times are records of their own (zs_climb) }
+  P32(2400, @DP.ClimbAttempts);
+  P32(2401, @DP.ClimbFinishes);
+  P32(2402, @DP.ClimbResets);
+  P64(2403, @DP.ClimbSeconds);
+
   { weapons: 1000 + slot * 16 + k }
   for i := 0 to WSLOT_COUNT - 1 do
   begin
@@ -786,6 +792,19 @@ begin
   M32(35, @DM.CloseMatches);
   M32(36, @DM.MatchesAborted);
   M32(37, @DM.LoadCount);
+  { [Climb] (300..): the kind and the difficulty are the admin's, and the first finisher is history:
+    a reset of the statistics keeps them }
+  M32(300, @DM.ClimbType, mkKeep, False);
+  M32(301, @DM.ClimbTier, mkKeep, False);
+  M32(302, @DM.ClimbAttempts);
+  M32(303, @DM.ClimbFinishes);
+  M32(304, @DM.ClimbResets);
+  M64(305, @DM.ClimbSeconds);
+  M32(306, @DM.ClimbFirstId, mkKeep, False);
+  AddDef(MapFields, @DM, 307, fkDouble, @DM.ClimbFirstTime, mkKeep, False);
+  M32(308, @DM.ClimbMinTicks, mkKeep, False);
+  AddDef(MapFields, @DM, 309, fkString, @DM.ClimbZones, mkKeep, False);
+  AddDef(MapFields, @DM, 310, fkFinishHistory, @DM.ClimbFinishHistory, mkKeep, True);
   MF64(38, @DM.CapTimeSum);
   M32(39, @DM.CapTimeCount);
   M64(40, @DM.MatchDurationSum);
@@ -869,6 +888,7 @@ begin
   AddDef(ServerFields, @DS, 1200, fkDaily, @DS.Daily, mkKeep, False);
   S32(1300, @DS.NextProfileID);
   S32(1301, @DS.NextMapID);
+  S32(2100, @DS.ClimbNextRun);
   S32(1302, @DS.NextSeasonId);
   S32(1303, @DS.SeasonId);
   SF64(1304, @DS.SeasonStart);
@@ -1230,10 +1250,16 @@ begin
           WU16(W, Defs[i].Id); WU8(W, T_STR); WStr16(W, PAnsiString(Ptr)^);
         end;
       fkAliases, fkTrusted, fkBadges, fkAchievements, fkHeat, fkDaily, fkPMWeapons, fkPMRivals, fkPMMatchups,
-      fkMatchups:
+      fkMatchups, fkFinishHistory:
         begin
           WInit(Sub, 256);
           case Defs[i].Kind of
+            fkFinishHistory:
+              begin
+                if Length(TFinishHistory(Ptr^)) = 0 then Continue;
+                WU32(Sub, Length(TFinishHistory(Ptr^)));
+                WRaw(Sub, @TFinishHistory(Ptr^)[0], Length(TFinishHistory(Ptr^)) * SizeOf(TFinishSeries));
+              end;
             fkPMWeapons:
               begin
                 Weps := Ptr;
@@ -1678,6 +1704,13 @@ begin
   if (Kind in [fkPMWeapons, fkPMRivals, fkPMMatchups, fkMatchups]) and (R.Remaining < Int64(Count) * 2) then
     Exit(False);
   case Kind of
+    fkFinishHistory:
+      begin
+        if R.Remaining <> Int64(n) * SizeOf(TFinishSeries) then Exit(False);
+        SetLength(TFinishHistory(Ptr^), n);
+        if n > 0 then RRaw(R, @TFinishHistory(Ptr^)[0], n * SizeOf(TFinishSeries));
+        if not ValidFinishHistory(TFinishHistory(Ptr^)) then Exit(False);
+      end;
     fkPMWeapons:
       begin
         Weps := Ptr;
@@ -1877,7 +1910,7 @@ begin
           BlobLen := RU32(R);
           if not RNeed(R, BlobLen) then Break;
           if (Ptr <> nil) and (Defs[Idx].Kind in [fkAliases, fkTrusted, fkBadges, fkAchievements, fkHeat, fkDaily,
-            fkPMWeapons, fkPMRivals, fkPMMatchups, fkMatchups]) then
+            fkPMWeapons, fkPMRivals, fkPMMatchups, fkMatchups, fkFinishHistory]) then
           begin
             SetLength(Blob, BlobLen);
             if BlobLen > 0 then RRaw(R, @Blob[1], BlobLen);
@@ -2019,6 +2052,13 @@ begin
   Blob := WDone(Sub);
   WU16(W, 10); WU8(W, T_BLOB); WU32(W, Length(Blob));
   WRaw(W, @Blob[1], Length(Blob));
+  WInit(Sub,256); WU32(Sub,Length(A.Climb));
+  for j:=0 to High(A.Climb) do begin
+    WI32(Sub,A.Climb[j].Id); WI32(Sub,A.Climb[j].Results);
+    WF64(Sub,A.Climb[j].Points); WStr16(Sub,A.Climb[j].Name);
+  end;
+  Blob:=WDone(Sub);
+  WU16(W,11); WU8(W,T_BLOB); WU32(W,Length(Blob)); WRaw(W,@Blob[1],Length(Blob));
   Result := WDone(W);
 end;
 
@@ -2034,7 +2074,7 @@ begin
   A.Id := 0;
   A.StartDate := 0;
   A.EndDate := 0;
-  SetLength(A.Entries, 0);
+  SetLength(A.Entries, 0); A.Climb:=nil;
   RInit(R, Data);
   while R.Ok and (R.Remaining > 0) do
   begin
@@ -2075,6 +2115,15 @@ begin
               A.Entries[j].Wins := RI32(Sub);
               A.Entries[j].TimePlayed := RI64(Sub);
               A.Entries[j].Rating := RF32(Sub);
+            end;
+            if not Sub.Ok then Exit(False);
+          end else if Id=11 then begin
+            RInit(Sub,Blob); Count:=RU32(Sub);
+            if (Count>100000) or (Sub.Remaining<Int64(Count)*18) then Exit(False);
+            SetLength(A.Climb,Count);
+            for j:=0 to LongInt(Count)-1 do begin
+              A.Climb[j].Id:=RI32(Sub); A.Climb[j].Results:=RI32(Sub);
+              A.Climb[j].Points:=RF64(Sub); A.Climb[j].Name:=RStr16(Sub);
             end;
             if not Sub.Ok then Exit(False);
           end;
@@ -2176,6 +2225,7 @@ begin
       fkBool: PBoolean(Ptr)^ := False;
       fkString: PAnsiString(Ptr)^ := '';
       fkHeat: SetLength(THeatCellArray(Ptr^), 0);
+      fkFinishHistory: SetLength(TFinishHistory(Ptr^), 0);
       fkMatchups: SetLength(TMatchupCellArray(Ptr^), 0);
       fkPMWeapons: SetLength(TPMWeaponArray(Ptr^), 0);
       fkPMRivals: SetLength(TPMRivalArray(Ptr^), 0);
@@ -2361,6 +2411,7 @@ var
   Found: Boolean;
 begin
   SumFields(@Dst, @Src, MapFields);
+  Dst.ClimbFinishHistory := MergeFinishHistory(Dst.ClimbFinishHistory, nil, Src.ClimbFinishHistory);
   if (Src.FirstPlayedTime > 0) and ((Dst.FirstPlayedTime <= 0) or (Src.FirstPlayedTime < Dst.FirstPlayedTime)) then
     Dst.FirstPlayedTime := Src.FirstPlayedTime;
   if Src.LastPlayedTime > Dst.LastPlayedTime then
@@ -2910,6 +2961,7 @@ begin
   Saved := Cur;
   Merge3Fields(@Cur, @Base, @Remote, MapFields);
   Cur.ID := Saved.ID;
+  Cur.ClimbFinishHistory := MergeFinishHistory(Saved.ClimbFinishHistory, Base.ClimbFinishHistory, Remote.ClimbFinishHistory);
   if (Remote.FirstPlayedTime > 0) and ((Saved.FirstPlayedTime <= 0) or (Remote.FirstPlayedTime < Saved.FirstPlayedTime)) then
     Cur.FirstPlayedTime := Remote.FirstPlayedTime
   else

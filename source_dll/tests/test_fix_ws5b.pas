@@ -877,7 +877,7 @@ begin
   Host.Messages.Clear;
   Cmd(3, '/setemail victim@example.com');
   RunJobs;
-  Check('ZSI-08 the next day the server sends again', (Host.Mails = 3) and Said(3, 'Code sent'));
+  Check('ZSI-08 the next day the server sends again', (Host.Mails = 3) and Said(3, 'accepted the verification e-mail'));
   for k := 1 to 3 do
     Id.Leave(k);
 
@@ -897,7 +897,7 @@ begin
   Host.Messages.Clear;
   Cmd(4, '/setemail else@example.com');
   RunJobs;
-  Check('ZSI-08 another network is not affected', (Host.Mails = 3) and Said(4, 'Code sent'));
+  Check('ZSI-08 another network is not affected', (Host.Mails = 3) and Said(4, 'accepted the verification e-mail'));
   for k := 1 to 4 do
     Id.Leave(k);
 

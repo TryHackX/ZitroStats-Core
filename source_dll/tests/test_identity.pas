@@ -7,7 +7,7 @@ program test_identity;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_identity;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_identity, mysqlwire;
 
 type
   TTestHost = class(TIdentityHost)
@@ -113,7 +113,7 @@ begin
 end;
 
 { the hashes are made by the service thread itself; the mails only keep their text }
-procedure RunJobs;
+procedure RunJobs(MailOk: Boolean = True);
 var
   J: TServiceJob;
   R: TServiceResult;
@@ -153,7 +153,10 @@ begin
       R.Message := '';
       R.ElapsedMs := 0;
       if J.Kind = svMail then
+      begin
+        R.Ok := MailOk;
         Host.LastMail := J.Body;
+      end;
     end;
     Id.HandleServiceResult(R);
   end;
@@ -205,8 +208,61 @@ begin
     Result := nil;
 end;
 
+procedure TestSharedLogin;
 var
-  AliceId, AliceSteamId, BobId, DaveId, GhostId, EveId, FinnId, Live, k: LongInt;
+  FirstDB,SecondDB:TStatsDB; First,Second:TIdentityManager;
+  Conn:TMyConnection; Code,Msg,Original:AnsiString;
+begin
+  if GetEnvironmentVariable('ZS_TEST_DB')<>'zs_directory_fixture' then Exit;
+  Cfg.MySQLHost:='127.0.0.1'; Cfg.MySQLUser:='root'; Cfg.MySQLDatabase:='zs_directory_fixture';
+  Cfg.MySQLPassword:=GetEnvironmentVariable('ZS_TEST_PASSWORD');
+  Cfg.MySQLPort:=StrToInt(GetEnvironmentVariable('ZS_TEST_PORT'));
+  Cfg.TrustedDevicesEnabled:=False; Cfg.PasswordIterations:=500;
+  FirstDB:=TStatsDB.Create; SecondDB:=TStatsDB.Create;
+  FirstDB.SetNow(T);SecondDB.SetNow(T);
+  First:=TIdentityManager.Create(FirstDB,@Cfg,Host);Second:=TIdentityManager.Create(SecondDB,@Cfg,Host);
+  Conn:=TMyConnection.Create;
+  try
+    Conn.Host:=Cfg.MySQLHost; Conn.Port:=Cfg.MySQLPort; Conn.User:='root';
+    Conn.Password:=Cfg.MySQLPassword; Conn.Database:=Cfg.MySQLDatabase; Conn.Connect;
+    Cfg.MySQLServerID:=17; First.OpenDirectory(StringOfChar('c',32));
+    Cfg.MySQLServerID:=18; Second.OpenDirectory(StringOfChar('d',32));
+    Id:=First; DB:=FirstDB; Id.Join(1,'NetworkUser','S0','test-house','192.0.2.1',True);
+    Id.SteamAuthFailed(1); Cmd(1,'/register Firstpass8 Firstpass8'); RunJobs;
+    Check('shared registration on first server',IsRegistered(Prof(1)^));
+    Advance(3); Cmd(1,'/setemail owner@example.com'); RunJobs;
+    Code:=ExtractCode(Host.LastMail);
+    Cmd(1,'/verifyemail '+Code);
+    Check('shared recovery address was verified',Prof(1)^.EmailVerified);
+    Id:=Second; DB:=SecondDB; Id.Join(1,'SecondNick','S0','test-house','192.0.2.11',True); Id.SteamAuthFailed(1);
+    Check('second server locks imported registration',Id.Slots[1].Locked and (Prof(1)^.Email='owner@example.com'));
+    Cmd(1,'/login Firstpass8'); RunJobs;
+    Check('same game password unlocks second server',not Id.Slots[1].Locked);
+    Check('server admin can request a reset by default',Id.AdminSetPassword(Id.ProfileIndex(1),'ServerPass9',Msg));
+    RunJobs;
+    Id:=First; DB:=FirstDB; Id.Leave(1); Id.Join(1,'NetworkUser','S0','test-house','192.0.2.1',True); Id.SteamAuthFailed(1);
+    Cmd(1,'/login Firstpass8'); RunJobs; Check('old password is refused on first server after admin reset',Id.Slots[1].Locked);
+    Advance(3); Cmd(1,'/login ServerPass9'); RunJobs; Check('admin password works on first server',not Id.Slots[1].Locked);
+    Conn.Exec('UPDATE zs_account_policy SET server_admin_reset=0 WHERE id=1');
+    Original:=Prof(1)^.PassHash; Id.AdminSetPassword(Id.ProfileIndex(1),'Disabled99',Msg); RunJobs;
+    Check('network-only policy blocks local reset and unregister',
+      (Prof(1)^.PassHash=Original) and not Id.AdminUnregister(Id.ProfileIndex(1)));
+    Advance(11*60); Host.LastMail:=''; Cmd(1,'/forgotpass'); RunJobs;
+    Code:=ExtractCode(Host.LastMail); Advance(3); Cmd(1,'/resetpass '+Code+' Recovery98 Recovery98'); RunJobs;
+    Check('verified email still recovers the shared password in network-only mode',
+      (Length(Code)=12) and (Prof(1)^.PassHash<>Original));
+    Id:=Second; DB:=SecondDB; Id.Leave(1); Id.Join(1,'SecondNick','S0','test-house','192.0.2.11',True); Id.SteamAuthFailed(1);
+    Cmd(1,'/login Recovery98'); RunJobs; Check('recovered password works on the other server',not Id.Slots[1].Locked);
+    Conn.Exec('UPDATE zs_account_policy SET server_admin_reset=1 WHERE id=1');
+    Check('default admin unregister removes global password',Id.AdminUnregister(Id.ProfileIndex(1)));
+    Id:=First; DB:=FirstDB; Cmd(1,'/account'); Check('first server sees unregister',not IsRegistered(Prof(1)^));
+  finally
+    Conn.Free; First.Free; Second.Free; FirstDB.Free; SecondDB.Free; Id:=nil; DB:=nil;
+  end;
+end;
+
+var
+  AliceId, AliceSteamId, BobId, DaveId, GhostId, EveId, FinnId, Live, k, ClimbPlace: LongInt;
   Code, Hash0: AnsiString;
   WR: TServiceResult;
 begin
@@ -391,8 +447,17 @@ begin
     (Length(ById(BobId)^.TrustedDevices) = 1));
 
   Advance(3);
+  Host.Messages.Clear;
+  Cmd(15, '!setemail bob@example.com', True);
+  Cmd(15, '!verifyemail PRIVATE123', True);
+  Cmd(15, '!forgotpass Bob', True);
+  Check('recovery in public chat is refused before queueing or changing an address',
+    (Length(Host.Jobs) = 0) and (ById(BobId)^.EmailPending = '') and Said(15, '/setemail') and
+    Said(15, '/verifyemail') and Said(15, '/forgotpass') and not Said(15, 'PRIVATE123') and not Said(15, '@'));
   Cmd(15, '/setemail bob@example.com');
+  Check('queued mail is not reported as accepted', Said(15, 'e-mail queued') and not Said(15, 'Mail service accepted'));
   RunJobs;
+  Check('the private verification instructions follow the transport result', Said(15, 'accepted the verification e-mail'));
   Code := ExtractCode(Host.LastMail);
   Check('verification mail with a code', (Length(Code) = 12) and (ById(BobId)^.EmailPending = 'bob@example.com'));
   Cmd(15, '/verifyemail WRONG123');
@@ -411,7 +476,7 @@ begin
   Cmd(16, Format('/forgotpass #%d', [BobId]));
   RunJobs;
   Code := ExtractCode(Host.LastMail);
-  Check('reset mail sent without showing the address', (Length(Code) = 12) and Said(16, 'reset code was sent') and
+  Check('reset mail sent without showing the address', (Length(Code) = 12) and Said(16, 'accepted the password reset e-mail') and
     not Said(16, '@example.com'));
   Advance(3);
   Cmd(16, '/resetpass ' + Code + ' resetpw99 resetpw99');
@@ -525,6 +590,21 @@ begin
   Host.RefuseJobs := False;
   Check('a refused mail is not reported as sent', Said(26, 'busy') and not Said(26, 'Code sent') and
     (ById(BobId)^.EmailPending = '') and (ById(BobId)^.MailSentToday = k));
+  Advance(3);
+  Host.Messages.Clear;
+  Cmd(26, '/setemail retry@example.com');
+  RunJobs(False);
+  Check('worker refusal reports failure without a success notice',
+    Said(26, 'Sending the e-mail failed') and not Said(26, 'Mail service accepted'));
+  { A failed delivery still consumes the daily mail allowance. }
+  Advance(86400);
+  Cmd(26, '/setemail retry@example.com');
+  Check('another verification is waiting before slot reuse', Length(Host.Jobs) = 1);
+  Id.Leave(26);
+  Id.Join(26, 'New arrival', '', 'HW-NEW-MAIL', '', True);
+  Host.Messages.Clear;
+  RunJobs;
+  Check('a late result cannot reach the next player in the same slot', not Said(26, 'Mail service accepted'));
   Id.Leave(26);
 
   Id.Join(17, 'Bot', '', '', '', False);
@@ -560,6 +640,20 @@ begin
   Advance(9);
   Id.Leave(21);
   Check('an empty short visit leaves no account', DB.LiveProfiles = Live);
+
+  { a climb server has no kills, shots or flags of the game: a new account that finished a climb map
+    stays when the player leaves, with its time (it went with the account before) }
+  Live := DB.LiveProfiles;
+  Id.Join(21, 'Climber', '', 'HW-CL', '1.1.1.2', True);
+  Advance(9);
+  k := Id.Slots[21].ProfileId;
+  ClimbPlace := DB.Climb.Obtain(k, 0, 'climb_test');
+  DB.Climb[ClimbPlace]^.Finishes := 1;
+  DB.Climb[ClimbPlace]^.BestTicks := 1439;
+  DB.Climb.Touch(ClimbPlace, True);
+  Id.Leave(21);
+  Check('a short visit that finished a climb map keeps its account and time', (DB.LiveProfiles = Live + 1) and
+    (ById(k) <> nil) and (DB.Climb.Find(k, 0, 'climb_test') >= 0) and DB.Climb.HasAccount(k));
 
   { the rounds of the password hash change in the settings: /changepass checks the old password
     with the account's rounds, hashes the new one with the new rounds and stores those }
@@ -631,9 +725,9 @@ begin
   Check('a webhook that did not arrive is written to the console', Said(0, 'webhook not delivered') and
     Said(0, 'error: 404'));
 
-  Id.Free;
+  Id.Free; DB.Free;
+  TestSharedLogin;
   Host.Free;
-  DB.Free;
   Svc.Free;
   if Failures = 0 then
     WriteLn('ALL TESTS PASSED')

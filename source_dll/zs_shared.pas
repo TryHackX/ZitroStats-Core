@@ -16,7 +16,7 @@ unit zs_shared;
 interface
 
 uses
-  SysUtils, Classes, Math, md5, zs_types, zs_util, zs_fields, zs_db, zs_engine;
+  SysUtils, Classes, Math, md5, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_engine;
 
 const
   POOL_PROFILES = 1;
@@ -143,9 +143,11 @@ var
   OrderShared: Boolean = False;
   OrderGen: LongWord = 0;           { E.DB.IndexGen of the order: a compaction moves the accounts }
 
+{ the copy for websites: Engine = mirror, or Engine = mysql with WebsiteTables (beside the shared
+  database, which then holds the statistics themselves) }
 function MirrorOn(E: TZSEngine): Boolean;
 begin
-  Result := E.Cfg.MySQLEnabled and (E.SqlState = nil);
+  Result := E.Cfg.MySQLEnabled and ((E.SqlState = nil) or (E.Cfg.MySQLEngine = MYSQL_SHARED));
 end;
 
 { the same player on every server: a Steam account by its SteamID, an account without Steam by

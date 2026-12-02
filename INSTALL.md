@@ -1,0 +1,119 @@
+# ZitroStats — instalacja publicznego wydania
+
+## ZitroStats 6.0.0
+
+Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
+`zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
+Przy aktualizacji zatrzymaj usługę, wykonaj kopię skryptu i prywatnej konfiguracji,
+wymień bibliotekę i `main.pas`, zaktualizuj kod WWW i uruchom usługę.
+Zachowaj własne `settings.ini`, pliki konfiguracji WWW i katalog danych.
+
+Do odtwarzania z grafiką gry wskaż w `--assets` katalog własnej instalacji
+Soldat zawierający `gostek-gfx`, `objects`, `anims`, `weapons-gfx` i `sparks-gfx`.
+Mapy i scenerie mogą pochodzić z osobnego katalogu serwera. Publiczna paczka
+zawiera bezpłatny font Font Awesome, a własny pakiet Pro można wgrać w panelu.
+
+Nowe nagrania SOLO z geometrią mapy pozwalają filtrować historię po przejściu
+przez ścianę i przedłużonym przekroczeniu prędkości. Są to wskazówki do
+weryfikacji. W szczegółach runa administrator może zmienić oznaczenie lub
+ponownie sprawdzić teleport po respawnie. Takie decyzje nie zmieniają czasu ani rankingu.
+Starsze trasy bez klasyfikacji nie wchodzą do filtra sprawdzonych tras.
+
+W panelu **Ochrona logowania** można włączyć Turnstile, hCaptcha lub reCAPTCHA v2
+oddzielnie dla adminów i graczy. Zarejestruj domenę u dostawcy, podaj klucze
+i sprawdź logowanie w drugiej przeglądarce. W PHP ustaw `allow_url_fopen`,
+w konfiguracji strony publiczny adres HTTPS i prywatny `data_dir` poza katalogiem WWW.
+Jeżeli utracisz dostęp po zmianie kluczy, administrator systemu może przenieść
+`captcha.json` poza `data_dir`, aby wyłączyć test do czasu poprawienia ustawień.
+
+Przykład instalacji Climb na Windows w PowerShell:
+
+```powershell
+py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-primary --live
+```
+
+Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Serwer gry
+
+Rozpakuj ZIP do katalogu roboczego. W istniejącym serwerze Soldat wybierz unikalny numer instancji. Poniższe polecenie instaluje Climb i włącza publikację ruchu. Instalator zapyta o hasło użytkownika bazy gry.
+
+```sh
+python3 install.py game /srv/soldat/climb --server-id 1 --mode climb --mirror --live
+```
+
+Druga instancja może użyć np. `--server-id 2 --mode rscs --mirror`. Dostępne są także tryby `ctf` i `mixed`. Do gry z zapisem wyłącznie lokalnym pomiń opcje SQL i `--live`. Tryb strony opisuje serwer. GameStyle, rotację map i ustawienia gameplay ustawia operator Soldata.
+
+Opcja `--mysql-primary` ustawia `[MySQL] Engine = mysql-primary`. W tym trybie MariaDB przechowuje stan gry osobno dla każdego ServerID. Pierwszy start importuje dotychczasową migawkę i dzienniki instancji. Przed przełączeniem zrób kopię katalogu danych przy zatrzymanym serwerze oraz kopię bazy. Dane starszego formatu najpierw zaimportuj jednokrotnie w trybie lokalnym.
+
+Serwery w trybie `mysql-primary` podłączone do tego samego schematu współdzielą rejestrację HWID i zweryfikowany adres odzyskiwania. Gracz używa komend `/register`, `/login` i `/changepass` na dowolnej z tych instancji. Numery profili, rankingi i historia gry należą do poszczególnych serwerów. Steam identyfikuje gracza swoim potwierdzonym SteamID. Dwa istniejące, niezależnie chronione hasłem profile zachowują osobne rejestracje przy migracji.
+
+Domyślnie admin każdego podłączonego serwera może wykonać `/zs_setpass` lub `/zs_unregister`. Decyzja obowiązuje całą sieć. Właściciel MariaDB może przełączyć uprawnienie z lokalnej konsoli Linuksa. Nazwę bazy zmienisz opcją `--database` przed komendą.
+
+```sh
+sudo python3 tools/shared-accounts.py policy
+sudo python3 tools/shared-accounts.py policy network
+sudo python3 tools/shared-accounts.py set-password 1 42
+sudo python3 tools/shared-accounts.py policy server
+```
+
+`set-password 1 42` pyta o nowe hasło do konta profilu 42 na serwerze 1. W trybie `network` tylko właściciel bazy może wykonać administracyjny reset. Gracz może sam zmienić hasło w obu trybach. Aby włączyć odzyskiwanie przez e-mail, skonfiguruj sekcję `[Mail]` każdej instancji. Gracz jednorazowo potwierdza adres komendami `/setemail` i `/verifyemail`, a potem korzysta z `/forgotpass` i `/resetpass`.
+
+Podczas gry biblioteka utrwala ukończony run lub mecz w kolejce na dysku. Pozostałe statystyki trafiają do niej w odstępach JournalFlushSeconds. Osobny wątek zatwierdza paczki w MariaDB i usuwa potwierdzone pliki. Gdy SQL jest niedostępny, zachowaj katalog `sql-queue-<ServerID>` razem z plikiem `origin`. Po restarcie statystyki i logowanie czekają na połączenie oraz odtworzenie kolejki. Do kopii zapasowej weź bazę oraz kolejkę z tego samego punktu przy zatrzymanych zapisach. Tabele zs_game_records i zs_game_stores są prywatne i wymagają uprawnień wyłącznie konta gry.
+
+Baza musi istnieć. Użytkownik gry potrzebuje uprawnień do utworzenia i aktualizacji tabel ZitroStats w tej bazie. Parametry połączenia to `--host`, `--port`, `--database` i `--user`. Dla zdalnej bazy użyj prywatnej sieci lub tunelu. W `server.ini` ustaw `[NETWORK] Scripting=1` i `[ScriptCore3] AllowDlls=1`. Uruchom serwer i poczekaj na pierwszy zapis tabel. Oryginalna nazwa katalogu skryptu to `scripts/ZitroStats-Core`.
+
+Strona pobiera wyniki z tabel MariaDB według `ServerID`. `FullJson = 1` publikuje szczegółowe zestawienia broni, map i graczy w kolumnach tych tabel. Gra w trybie `mirror` prowadzi także własny zapis na serwerze. Do podłączenia strony nie trzeba udostępniać katalogu statystyk gry. Pusty wykaz broni po resecie oznacza, że serwer jeszcze nie zarejestrował jej użycia.
+
+Na Climbie „Runy w historii” zliczają zachowane wyniki, także te czekające na decyzję. „Zatwierdzone runy” zliczają wyniki o statusie zatwierdzonym. Zmiana jest widoczna po zastosowaniu decyzji przez serwer gry. „Dotarcia do mety” mierzą aktywność w grze i obejmują również przejścia bez osobnego rekordu.
+
+Historia podaje, czy wynik przyjął serwer, czy zatwierdził go administrator. „Zastąpiony” oznacza wcześniejszy run, który czekał na sprawdzenie, kiedy gracz poprawił wynik. Po odrzuceniu lub usunięciu lidera serwer ponownie wybiera PB spośród zachowanych wyników. Najlepszy zastąpiony run wraca do ręcznej weryfikacji, gdy szybszy wynik odpada. Przy `Review = wr` automatycznie przyjęty run, który w ten sposób awansuje na rekord mapy, wraca do ręcznej weryfikacji. Administrator może też skierować automatycznie przyjęty wynik do kolejki przyciskiem na stronie decyzji.
+
+Przy `Review = wr` pierwszy zapisany wynik na mapie w danym trybie (PURE, SAVE lub COOP) wymaga decyzji administratora. Kolejne wyniki czekają, dopóki nie ma zatwierdzonego czasu odniesienia. Później szybszy czas wymaga decyzji, a czysty wynik równy lub wolniejszy może zostać przyjęty automatycznie. Wykryty skok pozycji w nagraniu SOLO kieruje zapisany run do weryfikacji.
+
+Na Climbie `!topmaps` pokazuje dotarcia do mety i zatwierdzone rekordy PURE, SAVE i COOP. Użyj np. `!topmapsby capsasc`, `!topmapsby capsdesc` albo `!topmapsby timeasc`. Dla rekordów SAVE i COOP służą m.in. `saveasc` i `coopasc`. Na końcu można podać numer strony.
+
+Na mapach z punktami nadekitów opcja `[Climb] BoostGrenadeKits = 1` uzupełnia zestawy po podniesieniu w punkcie, z którego pochodziły. Najpierw każdy punkt apteczek i nadekitów dostaje po jednym zestawie, o ile pozwalają na to wolne sloty obiektów. Następnie punkty nadekitów dostają po drugim i trzecim zestawie, z rezerwą dwóch slotów na inne obiekty. Wartość `0` wyłącza uzupełnianie. Już utworzone zestawy znikają przy zmianie mapy.
+
+## Strona i panel
+
+1. Przygotuj PHP 8.1+ z PDO MySQL, mbstring i iconv, serwer WWW i osobnego użytkownika SQL strony z własnym hasłem. Do logowania Steam włącz OpenSSL i `allow_url_fopen`, zainstaluj systemowe certyfikaty CA i zezwól PHP na połączenia HTTPS ze Steam. Rozszerzenie GD umożliwia generowanie miniatur map.
+2. Wygeneruj uprawnienia dla bazy i użytkownika strony, a potem zastosuj je kontem administrującym bazą. Polecenia są przeznaczone dla MySQL/MariaDB. Dla kolejnego trybu gry ponów ten krok po utworzeniu jego tabel.
+
+```sh
+python3 install.py grants --database soldat_stats --user zitroweb --account-host localhost > web-grants.sql
+mariadb -u root -p < web-grants.sql
+```
+
+3. Zainstaluj stronę w nowym katalogu. Podaj osobny prywatny katalog na dane panelu i miniatury. Instalator zapyta o hasło bazy strony, nazwę pierwszego administratora i jego nowe hasło.
+
+```sh
+python3 install.py web /var/www/zitrostats --server-id 1 --server-name Climb --mode climb --language pl --timezone Europe/Warsaw --public-url https://stats.example.org --data-dir /var/lib/zitrostats --assets /srv/soldat/climb --assets /srv/soldat/client-assets
+```
+
+Wskaż jako korzenie zasobów katalogi zawierające `maps/`, `textures/`, `scenery-gfx/`, `anims/`, `objects/` i `gostek-gfx/` z własnej instalacji Soldat. Strona odczytuje pliki z tych katalogów. Wybór wielu korzeni jest przydatny, gdy serwer dedykowany ma mapy, a osobny katalog ma grafikę klienta.
+
+4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij.
+5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.
+
+Panel pozwala prowadzić dziennik nieudanych logowań, zakładać trwałe blokady i zdejmować kary. Kluczem blokady jest adres widziany przez PHP jako `REMOTE_ADDR`. Jeżeli strona pracuje za reverse proxy, przywracaj rzeczywisty adres na serwerze WWW wyłącznie od zaufanego proxy.
+
+## Aktualizacja
+
+W zakładce **Konto gracza** właściciel konta Steam potwierdza swoją tożsamość w Steam. Strona dopasowuje jego identyfikator do profili z gry. Na koncie HWID zarejestrowanym komendą `/register` podaje się nazwę gracza lub numer profilu oraz hasło z gry. Strona sprawdza profile na podłączonych serwerach. Konta stają się dostępne po synchronizacji biblioteki z bazą. W istniejącym `config.php` ustaw `public_base_url` na rzeczywisty adres HTTPS strony, z podkatalogiem, jeśli jest używany.
+
+Każde konto gracza może raz ocenić dany run lub mapę na danym serwerze i zmienić swój głos. Dawne głosy anonimowe wchodzą do średniej. Przy aktualizacji zastosuj wynik `install.py grants` jako właściciel schematu, zanim włączysz nową stronę. Kopiuj bazę i prywatny katalog danych WWW razem, także `rating-key.php`, który pozwala rozpoznać głos konta po odtworzeniu witryny.
+
+Instalator tworzy nowe katalogi. Przed aktualizacją skopiuj konfigurację i prywatne dane. Zatrzymaj serwer gry, podmień razem `main.pas`, `config.ini` i bibliotekę dla swojego systemu, zachowaj `settings.ini` oraz katalog danych i uruchom serwer ponownie. Dla strony zastosuj aktualne `grants`, wymień pliki aplikacji i zachowaj prywatne `config.php`, `admins.php` i katalog stanu. Źródła biblioteki i skrypty kompilacji Free Pascal 3.2.2 znajdują się w `source_dll/`.
+
+## Sezony
+
+Powitanie na Climbie pokazuje miejsce i punkty gracza w klasyfikacji jego trybu (PURE, SAVE lub COOP). Osoba bez punktów zobaczy „unranked”. Po capie ustawienie `[Climb] AdvanceDelaySeconds` określa zwłokę przed przejściem dalej. Jeśli w tym czasie trwa głosowanie, serwer czeka na wynik. Wygrana ładuje wybraną mapę, a przegrane głosowanie pozwala dokończyć automatyczną zmianę.
+
+Na Climbie `!top` pokazuje stałe rekordy mapy, a `!climbtop` klasyfikację punktową wszech czasów. `!topseason` liczy najlepszy zatwierdzony wynik gracza na mapie dla każdego trybu w bieżącym sezonie. W COOP drużyna zajmuje jedno miejsce, a gracze dzielą punkty według udziału. `!topseason <numer>` pokazuje zachowaną czołówkę zakończonego sezonu. Na serwerach klasycznych ta sama komenda pokazuje sezonowe punkty gry. Na stronie obie klasyfikacje są w zakładce **Sezony**.
+
+### Website administration
+
+In **Servers**, use the same `ServerID` as in the game installation's `scripts/ZitroStats-Core/settings.ini`, section `[MySQL]`. Each instance writing to the shared database needs a distinct ID.
+
+**Login security** sets the attempt threshold, counting window and escalating lock durations for all servers on this website. **Icons** starts with the bundled Font Awesome Free 7.3.1 Solid font. To change it, select a Font Awesome Web ZIP (Free or your own licensed Pro). The browser extracts the Solid WOFF2 locally. Restore Free to switch back. The private website data directory holds both the login policy and custom icon selection and should be included in website-state backups.

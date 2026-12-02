@@ -714,6 +714,12 @@ begin
         R.Ok := False;
         Post(R);
       end;
+      if Job.Kind = svMail then
+      begin
+        R := ResultFor(Job);
+        R.Message := 'mail worker could not complete the request';
+        Post(R);
+      end;
       WipeString(Job.Password);
       WipeString(Job.Password2);
     end;

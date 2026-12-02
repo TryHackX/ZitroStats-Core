@@ -398,6 +398,17 @@ begin
   Check('backup holds the same state', StoreLoadFile(Backup, L, Info) and SameState(St, L, Why));
   Report(Why);
 
+  {$IFDEF WINDOWS}
+  Main := StorePath(Dir, SNAP);
+  Holder := TFileStream.Create(Main + '.prev', fmOpenRead or fmShareDenyWrite);
+  try
+    WriteFullSnapshot(W, St, 31, '');
+    Check('a locked previous snapshot prevents rotation and the current snapshot stays usable',
+      WaitCommit(IO, 31, R) and not R.Ok and (StoreLoad(Dir, SNAP, JOUR, L, Info) = slLoaded) and SameState(St, L, Why));
+  finally
+    Holder.Free;
+  end;
+  {$ENDIF}
   WriteFullSnapshot(W, St, 3, '');
   Check('third snapshot committed', WaitCommit(IO, 3, R) and R.Ok);
   W.Free;

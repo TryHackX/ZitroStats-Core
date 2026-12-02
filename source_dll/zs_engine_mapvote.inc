@@ -302,6 +302,93 @@ begin
     NotifyAdmins(Line, CLR_GOOD);
   end;
   FScriptKept := False;
+  { [MapVote] ShuffleMapList: every start of the script (the server's start, /recompile) the list goes in
+    a random order; the list main.pas sends back after loading it is no start, so it stays }
+  if Cfg.MapVoteShuffle then
+  begin
+    if MapListShuffle(Line) then
+      WriteServer('[ZitroStats] maps list shuffled (ShuffleMapList): ' + Line)
+    else
+      WriteServer('[ZitroStats] maps list not shuffled: ' + Line);
+  end;
+end;
+
+{ The maps list in a random order: the map that runs keeps its place in it, since the server goes on from
+  that place (the next map is the entry after it), every other entry goes to a random place. Written to
+  mapslist_random.txt in the server's folder and loaded by main.pas (Game.LoadList = /loadlist): the
+  server's mapslist.txt stays as it is and is the list of the next start; /addmap and /delmap after a
+  shuffle change mapslist_random.txt, the list loaded. }
+function TZSEngine.MapListShuffle(out Info: AnsiString): Boolean;
+const
+  RANDOM_LIST = 'mapslist_random';
+var
+  n, i, j, k, Cur: LongInt;
+  Others, L: TStringArray;
+  Tmp, Text: AnsiString;
+
+  { a number 0..m - 1 from the system's random bytes: the library never seeds the global Random, which
+    would give the same order at every start }
+  function Pick(m: LongInt): LongInt;
+  var
+    B: AnsiString;
+  begin
+    B := SecureRandomBytes(4);
+    Result := LongInt((LongWord(Ord(B[1])) or (LongWord(Ord(B[2])) shl 8) or (LongWord(Ord(B[3])) shl 16) or
+      (LongWord(Ord(B[4])) shl 24)) mod LongWord(m));
+  end;
+
+begin
+  Result := False;
+  n := Length(MV.List);
+  if not MV.ListKnown or (n < 3) then
+  begin
+    Info := 'the maps list has fewer than 3 maps';
+    Exit;
+  end;
+  Cur := MV.ListCurrent;
+  if (Cur < 0) or (Cur >= n) then
+    Cur := -1;
+  SetLength(Others, n);
+  k := 0;
+  for i := 0 to n - 1 do
+    if i <> Cur then
+    begin
+      Others[k] := MV.List[i];
+      Inc(k);
+    end;
+  SetLength(Others, k);
+  for i := High(Others) downto 1 do
+  begin
+    j := Pick(i + 1);
+    Tmp := Others[i];
+    Others[i] := Others[j];
+    Others[j] := Tmp;
+  end;
+  SetLength(L, n);
+  k := 0;
+  Text := '';
+  for i := 0 to n - 1 do
+  begin
+    if i = Cur then
+      L[i] := MV.List[i]
+    else
+    begin
+      L[i] := Others[k];
+      Inc(k);
+    end;
+    Text := Text + L[i] + #13#10;
+  end;
+  if not WriteFileAtomic(ResolvePath(RANDOM_LIST + '.txt'), Text, False) then
+  begin
+    Info := 'cannot write ' + ResolvePath(RANDOM_LIST + '.txt');
+    Exit;
+  end;
+  MvAction(ACT_MAPLIST_LOAD, 0, RANDOM_LIST);
+  if Cur >= 0 then
+    Info := Format('%d maps in a random order, next: %s', [n, L[(Cur + 1) mod n]])
+  else
+    Info := Format('%d maps in a random order', [n]);
+  Result := True;
 end;
 
 function TZSEngine.MapVoteNextMap: AnsiString;
@@ -556,6 +643,7 @@ begin
     Inc(DB.Maps[M].VotedIn);
     DB.TouchMap(M);
   end;
+  FClimbAdvanceTick := 0;
   MV.ChangeTarget := MV.Target;
   MV.ChangeDue := GameTick + MV_CHANGE_WAIT_TICKS;
   { the next map of the list goes with Map.NextMap: the list goes on after it instead of coming
@@ -826,6 +914,7 @@ end;
   new map (or before the change is given up) }
 procedure TZSEngine.MapVoteOnMapBefore;
 begin
+  FClimbAdvanceTick := 0;
   MV.ChangingUntil := GameTick + MV_CHANGING_TICKS;
   MV.ChangeTarget := '';
   if MV.Active then

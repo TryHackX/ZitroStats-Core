@@ -294,30 +294,20 @@ begin
   end;
 end;
 
-procedure TZSEngine.BalRefreshReference;
+procedure TZSEngine.BalEnsureReference;
 var
   Vals: array of Double;
-  i, n, np, Games, Family: LongInt;
+  i, n, Games, Family: LongInt;
+  Points: Boolean;
   P: PPlayerProfile;
   Cutoff, V: Double;
 begin
-  Bal.RefTick := GameTick;
-  Bal.RefDone := True;
+  if Bal.RefDone and (GameTick >= Bal.RefTick) and
+     (Int64(GameTick) - Bal.RefTick < BAL_REFERENCE_TICKS) then
+    Exit;
   Family := CurrentFamily;
   Cutoff := Now - 30;
-  SetLength(Bal.RefPoints, DB.ProfileCount);
-  np := 0;
-  for i := 0 to DB.ProfileCount - 1 do
-  begin
-    P := DB.Profiles[i];
-    if (P = nil) or (P^.LastPlayedTime < Cutoff) then
-      Continue;
-    Bal.RefPoints[np] := P^.Points;
-    Inc(np);
-  end;
-  SetLength(Bal.RefPoints, np);
-  if np > 1 then
-    SortDoubles(Bal.RefPoints, 0, np - 1);
+  Points := SameText(Trim(Cfg.BalanceSkill), 'points');
   SetLength(Vals, DB.ProfileCount);
   n := 0;
   for i := 0 to DB.ProfileCount - 1 do
@@ -325,21 +315,25 @@ begin
     P := DB.Profiles[i];
     if (P = nil) or (P^.LastPlayedTime < Cutoff) then
       Continue;
-    V := BalSkill(P^, Family, Games);
-    if Games > 0 then
+    if Points then
+      V := P^.Points
+    else
     begin
-      Vals[n] := V;
-      Inc(n);
+      V := BalSkill(P^, Family, Games);
+      if Games <= 0 then
+        Continue;
     end;
+    Vals[n] := V;
+    Inc(n);
   end;
+  SetLength(Vals, n);
   if n > 1 then
     SortDoubles(Vals, 0, n - 1);
-  if SameText(Trim(Cfg.BalanceSkill), 'points') then
-  begin
-    Bal.Median := 1500;
-    Bal.BotStrength := 1500 + 200 * EnsureRange(NormalQuantile(Cfg.BalanceBotSkill / 100), -3.0, 3.0);
-  end
-  else if n = 0 then
+  if Points then
+    Bal.RefPoints := Vals
+  else
+    Bal.RefPoints := nil;
+  if Points or (n = 0) then
   begin
     Bal.Median := 1500;
     Bal.BotStrength := 1500 + 200 * EnsureRange(NormalQuantile(Cfg.BalanceBotSkill / 100), -3.0, 3.0);
@@ -352,6 +346,8 @@ begin
       Bal.Median := (Vals[n div 2 - 1] + Vals[n div 2]) / 2;
     Bal.BotStrength := Vals[EnsureRange(Round((n - 1) * Cfg.BalanceBotSkill / 100), 0, n - 1)];
   end;
+  Bal.RefTick := GameTick;
+  Bal.RefDone := True;
 end;
 
 { the long-term strength, pulled towards the median while it rests on few matches }
@@ -359,6 +355,7 @@ function TZSEngine.BalBase(S: LongInt; out Skill: Double; out Games: LongInt): D
 var
   Idx, U: LongInt;
 begin
+  BalEnsureReference;
   Games := 0;
   Skill := Bal.Median;
   if not Live[S].Human then
@@ -393,6 +390,7 @@ var
   Games: LongInt;
   Method: AnsiString;
 begin
+  BalEnsureReference;
   if not Live[S].Human then
     Exit(Bal.BotStrength);
   Method := LowerCase(Trim(Cfg.BalanceMethod));
@@ -415,7 +413,8 @@ end;
 
 function TZSEngine.BalPowerOf(S: LongInt): Double;
 begin
-  Result := BalPower(BalStrength(S), Bal.Median, BalSkillPerDouble);
+  Result := BalStrength(S);
+  Result := BalPower(Result, Bal.Median, BalSkillPerDouble);
   if BalAfk(S) then
     Result := Result * Cfg.BalanceAfkFactor;
 end;
@@ -560,6 +559,7 @@ function TZSEngine.BalGather(out Cands: TBalCandArray; out TeamNo: TBalTeamNos; 
 var
   S, T, n: LongInt;
 begin
+  BalEnsureReference;
   TeamCount := BalTeams(TeamNo);
   Params := BalParamsFor(TeamCount);
   Cands := nil;
@@ -1733,8 +1733,6 @@ end;
 procedure TZSEngine.BalanceSecond;
 begin
   BalExpire;
-  if not Bal.RefDone or (GameTick - Bal.RefTick >= BAL_REFERENCE_TICKS) then
-    BalRefreshReference;
   if not BalanceActive then
   begin
     if Bal.Pending.Active then
@@ -2393,7 +2391,7 @@ begin
     Snap.Players[S].Team := Live[S].Team;
     Snap.Players[S].Counts := Live[S].Active and (Live[S].Human or Cfg.BalanceCountBots);
     Snap.Players[S].Human := Live[S].Active and Live[S].Human;
-    if Snap.Players[S].Counts then
+    if Snap.Assign and Snap.Players[S].Counts then
       Snap.Players[S].Power := BalPowerOf(S)
     else
       Snap.Players[S].Power := 0;
@@ -2439,6 +2437,12 @@ var
   Ev: TZSEvent;
 begin
   Result := Team;
+  { [Climb]: every climber plays in one team (the spectators stay where they are) }
+  if (ClimbWant <> 0) and (Team >= TEAM_ALPHA) and (Team <= TEAM_DELTA) and (Team <> ClimbTeamNo) and
+     (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
+    Exit(ClimbTeamNo);
+  if (ClimbWant <> 0) and (ClimbTeamNo = 0) and (Team in [TEAM_CHARLIE, TEAM_DELTA]) then
+    Exit(TEAM_ALPHA);
   Id := 0;
   JoinPower := 1;
   EnterCriticalSection(FBalLock);
@@ -2688,6 +2692,7 @@ begin
 
   { the line-up for tuning: everybody by the share of the match played in Alpha and Bravo }
   DurTicks := Max(1, GameTick - Match.StartTick);
+  BalEnsureReference;
   R.Median := Bal.Median;
   R.Bias := BalAlphaBias;
   R.AlphaWon := AlphaWon;

@@ -37,6 +37,7 @@ var
     words: the game thread reads them in ZS_Frame) }
   BridgeWantHook: LongInt = 1;
   BridgeWantMemory: LongInt = 1;
+  BridgeWantTimer: LongInt = 1;
   { 1 = the engine has the walls of the map that runs ([Bridges] MapGeometry): main.pas casts no
     Map.RayCast for a kill (published by the engine thread, a single word) }
   BridgeGeoReady: LongInt = 0;
@@ -73,6 +74,8 @@ procedure BridgeTickEnd;
 { the script stops (ZS_Shutdown): the bullets the hook saw since the last frame go to the engine
   before the hook is taken out }
 procedure BridgeDrainShots;
+{ the script stops (ZS_Shutdown): the server's timer goes back to what Windows gives it }
+procedure BridgeTimerOff;
 { the lines of /zs_perf about the bridges (taken under a lock: the engine thread reads them) }
 function BridgeStatus: AnsiString;
 { the zone of the body a part number of the server's hit test belongs to (HZ_*): its own rule -
@@ -82,7 +85,7 @@ function ZoneOfWhere(Where: LongInt): LongInt;
 implementation
 
 uses
-  SysUtils, zs_util, zs_mem, zs_hook;
+  SysUtils, zs_util, zs_mem, zs_hook, zs_climb_live, zs_climb_show;
 
 const
   SAMPLE_TICKS = 12;
@@ -98,6 +101,78 @@ const
   ST_M2 = 14;
   { at most this many shot events a tick (players x weapons x stances) }
   AGG_MAX = 96;
+
+{ [Bridges] TimerResolution. Windows 10 2004 and later honour a timer resolution only in the process
+  that asks for it, and the server never asks: its main loop sleeps in steps of 15.6 ms, a tick takes
+  31 ms ("Can't keep up") and the server catches up with ticks back to back. The library lives in
+  the server's process and asks for 1 ms for it while the script runs (measured on Windows 11: about
+  17 such warnings in 30 seconds before, none after). }
+{$IFDEF WINDOWS}
+function WinTimeBeginPeriod(Period: LongWord): LongWord; stdcall; external 'winmm.dll' name 'timeBeginPeriod';
+function WinTimeEndPeriod(Period: LongWord): LongWord; stdcall; external 'winmm.dll' name 'timeEndPeriod';
+function WinGetModuleHandle(Name: PAnsiChar): PtrUInt; stdcall; external 'kernel32.dll' name 'GetModuleHandleA';
+function WinGetProcAddress(Module: PtrUInt; Name: PAnsiChar): Pointer; stdcall; external 'kernel32.dll' name 'GetProcAddress';
+function WinGetCurrentProcess: PtrUInt; stdcall; external 'kernel32.dll' name 'GetCurrentProcess';
+
+type
+  { PROCESS_POWER_THROTTLING_STATE }
+  TPowerThrottling = record
+    Version, ControlMask, StateMask: LongWord;
+  end;
+  TSetProcessInformation = function(Process: PtrUInt; InfoClass: LongInt; Info: Pointer; Size: LongWord): LongBool; stdcall;
+
+const
+  PROCESS_POWER_THROTTLING_INFO = 4;
+  PROCESS_POWER_THROTTLING_VERSION = 1;
+  PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 4;
+
+{ Windows 11 may ignore the timer of a process whose window cannot be seen (a server minimised or run
+  as a service); the process can ask to be exempt. Windows 7 and 8 lack the call: nothing to do there. }
+procedure KeepTimerWhenHidden;
+var
+  P: TSetProcessInformation;
+  S: TPowerThrottling;
+begin
+  Pointer(P) := WinGetProcAddress(WinGetModuleHandle('kernel32.dll'), 'SetProcessInformation');
+  if not Assigned(P) then
+    Exit;
+  S.Version := PROCESS_POWER_THROTTLING_VERSION;
+  S.ControlMask := PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+  S.StateMask := 0;
+  P(WinGetCurrentProcess, PROCESS_POWER_THROTTLING_INFO, @S, SizeOf(S));
+end;
+{$ENDIF}
+
+var
+  TimerRaised: Boolean = False;
+  { Windows refused once: not asked again until the switch goes off and on }
+  TimerRefused: Boolean = False;
+
+procedure ApplyTimer(Want: Boolean);
+begin
+{$IFDEF WINDOWS}
+  if Want then
+  begin
+    if TimerRaised or TimerRefused then
+      Exit;
+    KeepTimerWhenHidden;
+    TimerRaised := WinTimeBeginPeriod(1) = 0;
+    TimerRefused := not TimerRaised;
+  end
+  else
+  begin
+    TimerRefused := False;
+    if TimerRaised then
+      WinTimeEndPeriod(1);
+    TimerRaised := False;
+  end;
+{$ENDIF}
+end;
+
+procedure BridgeTimerOff;
+begin
+  ApplyTimer(False);
+end;
 
 type
   TBridgeSlot = record
@@ -231,6 +306,7 @@ begin
   G[Slot].BotAlive := -1;
   Snap[Slot].Tick := -1;
   ResetSlot(Slot);
+  ClimbLiveForget(Slot);
 end;
 
 procedure BridgeLeave(Slot: LongInt);
@@ -242,6 +318,7 @@ begin
   G[Slot].BotAlive := -1;
   Snap[Slot].Tick := -1;
   ResetSlot(Slot);
+  ClimbLiveForget(Slot);
 end;
 
 procedure BridgeRestart(Slot: LongInt);
@@ -274,6 +351,7 @@ begin
     Snap[S].Tick := -1;
     G[S].BotAlive := -1;
   end;
+  ClimbLiveForgetAll;
 end;
 
 procedure BridgeReset;
@@ -283,6 +361,7 @@ begin
   LastState := -1;
   LastMask := 0;
   AggN := 0;
+  ClimbLiveForgetAll;
   for S := 1 to 32 do
   begin
     G[S].InGame := False;
@@ -346,6 +425,8 @@ begin
   begin
     if not SlotOk(S.Owner) then
       Continue;
+    if (ClimbWebFrames<>0) and G[S.Owner].Human then
+      ClimbLiveShot(S.Owner,ScriptTick(S.Tick),S.W,Bits(S.XB),Bits(S.YB),Bits(S.VXB),Bits(S.VYB));
     Pos := PostureAt(S.Stance, S.Ground <> 0);
     k := 0;
     while (k < AggN) and not ((Agg[k].Owner = S.Owner) and (Agg[k].W = S.W) and (Agg[k].Kind = S.Kind) and
@@ -394,6 +475,9 @@ begin
   if not MemRead(Slot, S) then
     Exit;
   Mask := Mask or LongInt(LongWord(1) shl (Slot - 1));
+  { [Climb]: R and the start of a run, in the tick they happen }
+  if ClimbWant <> 0 then
+    ClimbLiveFrame(Slot, Tick, S);
   if (not S.Active) or (S.Team = TEAM_SPEC) or not S.Alive then
   begin
     G[Slot].LastW := -1;
@@ -552,6 +636,9 @@ begin
   FrameStartUs := MicroNow;
   try
     { the switches of settings.ini, applied here: the server's code is patched only on this thread }
+    ApplyTimer(BridgeWantTimer <> 0);
+    { [Climb]: the tapes the engine asked for }
+    ClimbLiveTick(Tick);
     MemSetWanted(BridgeWantMemory <> 0);
     if BridgeWantHook <> 0 then
     begin
@@ -603,6 +690,7 @@ begin
           else if MemBound(S) then
             WatchBot(S, Tick);
         end;
+    ShowRaceBot(Tick);
     TellState(BridgeState, Tick);
     LastMask := Result;
     if Tick - StatusTick >= 60 then

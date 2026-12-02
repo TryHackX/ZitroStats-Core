@@ -315,6 +315,9 @@ begin
   ForceDirectories(Root + PathDelim + 'script');
   SetCurrentDir(Root);
   Console := TStringList.Create;
+  Check('all-run commands pass the SC3 dispatch filter',
+    IsZitroCommandFrom('!topruns', SRC_CHAT) and IsZitroCommandFrom('!topmeall', SRC_CHAT) and
+    IsZitroCommandFrom('/topruns', SRC_CONSOLE) and IsZitroCommandFrom('/topmeall', SRC_CONSOLE));
 
   Engine := TZSEngine.Create(Root + PathDelim + 'script');
   Engine.Start;

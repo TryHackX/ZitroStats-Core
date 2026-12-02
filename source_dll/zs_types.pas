@@ -5,11 +5,11 @@ unit zs_types;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '5.7.1';
-  ZS_API_VERSION = 17;
+  ZS_VERSION_STR = '6.0.0';
+  ZS_API_VERSION = 26;
   ZS_DB_FORMAT = 9;
 
   MAX_PLAYERS = 32;
@@ -128,6 +128,9 @@ const
   SRC_CHAT = 0;
   SRC_COMMAND = 1;
   SRC_CONSOLE = 2;
+  { a line of the public chat that is no command (main.pas, [MySQL] WebLiveChat): never run, only
+    shown on the website; an older library sees no command in it and leaves it }
+  SRC_SAY = 3;
 
   ACT_NONE = 0;
   ACT_CONSOLE = 1;
@@ -154,6 +157,52 @@ const
   ACT_MAP_CHANGE = 12;
   { the settings of the map vote for main.pas: P1 = MV_* flags, P2 = [MapVote] RestoreVotePercent }
   ACT_MAPVOTE = 13;
+  { [Climb] for main.pas, at every map: P1 = CF_* flags, P2 = the score limit (-1 = leave it), P3 =
+    the respawn time in ticks (-1 = leave it), P4 = the team of the climbers }
+  ACT_CLIMB_MAP = 14;
+  { [Climb]: the player starts again at once (a reset); P1 = CF_RESET_KILL for a kill instead }
+  ACT_CLIMB_RESPAWN = 15;
+  { [Climb] SAVE: where the player respawns from now on - P1 = 1 at P2, P3 (his last save), 0 = at the
+    start again }
+  ACT_CLIMB_SPAWNPOS = 16;
+  { [Climb] a text in the world of one player (the trail of !trail): P1 layer, P2 x, P3 y, F1 scale,
+    F2 ticks, Color, Text - as ACT_BIGTEXT }
+  ACT_WORLDTEXT = 17;
+  { [Climb] the ghost: P1 = 1 a dummy bot named Text joins team P2 (the one there was goes), 0 = it goes;
+    its place of every tick comes with ZS_Climb_Mark }
+  ACT_CLIMB_GHOST = 18;
+  { the maps list of the server from a file of its folder (Text: the name without .txt): main.pas loads it
+    with Game.LoadList ([MapVote] ShuffleMapList, /randomizemaplist) }
+  ACT_MAPLIST_LOAD = 19;
+
+  { P1 of ACT_CLIMB_MAP }
+  CF_BOOST_KITS = 16;
+  CF_WEB_OBJECTS = 32;
+  CF_ACTIVE = 1;          { the server is a climb server: main.pas sets the limits, R resets }
+  CF_FIXED_START = 2;     { every respawn at the first spawn point of the climbers (OnBeforeRespawn) }
+  CF_RESET_KILL = 4;      { R kills (the respawn time of the server) instead of an instant respawn }
+  CF_CAP_RESPAWN = 8;     { a capture sends the capper back to the start in OnFlagScore, before the flag
+                            is back in its base where he stands ([Climb] RespawnOnCapture) }
+
+  { what the climb module of the game thread tells the engine (zeClimb, I[0]) }
+  CL_START = 1;           { the first move after a spawn: the run starts; F[0], F[1] = where }
+  CL_RESET = 2;           { R: the run is over, the player starts again }
+  CL_DEATH = 3;           { the player died: the run is over (in SAVE mode he goes on from his save) }
+  CL_FULLRESET = 4;       { R held: start over, the saves go }
+  CL_SAVE = 5;            { a save that passed the checks of the game thread: F[0], F[1] = where }
+  CL_SAVEFAIL = 6;        { a save that did not: I[1] = why (CSF_* of zs_climb_live) }
+  CL_TAPE = 7;            { the ticks of a run from the tape: I[1] = the run, S1 = the frames (zs_climb_replay) }
+  CL_REPLAY_BOT = 9;      { SC3 result: I[1] = bot request, I[2] = bot slot, 0 = unavailable }
+  CL_RESUME = 10;         { process-local handoff of a live run across script recompilation }
+  CL_APPEARANCE = 12;
+  CL_WEB_OBJECTS = 13;
+  CL_WEB_FRAMES = 11;     { up to one second of public replay frames from a human climber }
+  CL_ZONE = 8;            { the player entered checkpoint I[1] (0 = the first) }
+
+  { the kinds of a climb map (TMapProfile.ClimbType) }
+  CLIMB_TYPE_NORMAL = 0;
+  CLIMB_TYPE_NADE = 1;
+  CLIMB_TYPE_COOP = 2;
 
   { P1 of ACT_MAPVOTE }
   MV_ENABLED = 1;         { the map vote runs: OnVoteMapStart cancels Soldat's own vote }
@@ -714,7 +763,15 @@ type
     Badges: TSeasonBadgeArray;
     Achievements: TAchievementArray;
 
+    { [Climb]: runs started (left the start), finished (capped), reset with R, and the seconds
+      climbed on the climb team; the best times are the records of zs_climb }
+    ClimbAttempts: LongInt;
+    ClimbFinishes: LongInt;
+    ClimbResets: LongInt;
+    ClimbSeconds: Int64;
+
     { runtime only }
+    ChangedAt: QWord;            { runtime revision for incremental statistics snapshots }
     Dirty: Boolean;
     { Engine = mysql (zs_sqldb): the record as the shared database last had it, its version
       there, and whether it waits for the next exchange with it }
@@ -828,6 +885,23 @@ type
     KillAirTicks, KillAirCount: Int64;
     { the weapon matchups of the map ([Matrix]): kills made with one weapon against another }
     Matchups: TMatchupCellArray;
+    { [Climb]: the kind the admin gave the map (CLIMB_TYPE_*), its difficulty (1-6, 0 = not rated),
+      the runs started, finished and reset here, the seconds climbed, and the first account that
+      ever finished it with the date }
+    ClimbType: LongInt;
+    ClimbTier: LongInt;
+    ClimbAttempts: LongInt;
+    ClimbFinishes: LongInt;
+    ClimbResets: LongInt;
+    ClimbSeconds: Int64;
+    ClimbFirstId: LongInt;
+    ClimbFirstTime: Double;
+    { [Climb]: a run shorter than this many ticks waits for a check (the admin's, 0 = none) }
+    ClimbMinTicks: LongInt;
+    { [Climb]: the checkpoints of the map, in their order: "x,y,r;x,y,r..." (whole pixels, /climb_cp) }
+    ClimbZones: AnsiString;
+    ClimbFinishHistory: TFinishHistory;
+    ChangedAt: QWord;            { runtime revision for incremental statistics snapshots }
     Dirty: Boolean;
     { Engine = mysql (zs_sqldb): the record as the shared database last had it, its version
       there, and whether it waits for the next exchange with it }
@@ -992,6 +1066,7 @@ type
     Matchups: TPMMatchupArray;    { by Mine, then Theirs }
     Heat: THeatCellArray;         { by Cell: the cells of the map heatmap, kills and deaths }
     { runtime only }
+    ChangedAt: QWord;            { runtime revision for incremental statistics snapshots }
     Dirty: Boolean;
     MapNo: LongInt;           { the number of the map in the table (TPlayerMapTable) }
     MapPos, AccPos: LongInt;  { where the table lists the record under its map and its account }
@@ -1044,6 +1119,8 @@ type
     Daily: TDailyStatArray;
     NextProfileID: LongInt;
     NextMapID: LongInt;
+    { [Climb]: the number the next climb run gets (zs_climb); numbers are never given twice }
+    ClimbNextRun: LongInt;
     NextSeasonId: LongInt;
     SeasonId: LongInt;
     SeasonStart: Double;
@@ -1089,11 +1166,20 @@ type
   end;
   TSeasonEntryArray = array of TSeasonEntry;
 
+  TClimbSeasonEntry = record
+    Id, Results: LongInt;
+    Points: Double;
+    Name: AnsiString;
+  end;
+  PClimbSeasonEntry = ^TClimbSeasonEntry;
+  TClimbSeasonEntries = array of TClimbSeasonEntry;
+
   TSeasonArchive = record
     Id: LongInt;
     StartDate: Double;
     EndDate: Double;
     Entries: TSeasonEntryArray;
+    Climb: TClimbSeasonEntries;
   end;
   TSeasonArchiveArray = array of TSeasonArchive;
 
@@ -1101,7 +1187,7 @@ type
     zeShot, zeGrenade, zeKnifeThrow, zeWeapon, zeKit, zeFlag, zeSample, zeTick,
     zeMapBefore, zeMapAfter, zePlayerScore, zeVote, zeCommand, zeAuthResult, zeMailResult,
     zeReloadConfig, zeShutdown, zeRay, zeTeamRequest, zeMoveResult, zeIntegrity, zeAmmo, zeRealistic, zeHeal,
-    zeMapList, zeBullet, zeLife, zeBridge, zeAdmin);
+    zeMapList, zeBullet, zeLife, zeBridge, zeAdmin, zeClimb);
 
 const
   { the tags of IO jobs somebody waits for }
@@ -1124,6 +1210,7 @@ type
   TZSEventArray = array of TZSEvent;
 
   TZSAction = record
+    SlotSession: LongInt; { internal queue identity, never passed through the script ABI }
     Kind: LongInt;
     Slot: LongInt;
     Color: LongInt;
@@ -1153,7 +1240,23 @@ function KitKind(Style: LongInt): LongInt;
 { every kit an account picked up, all kinds together }
 function KitsPickedUp(const P: TPlayerProfile): Int64;
 
+function ModeStatsPresent(const M: TModeStats): Boolean;
+function WeaponStatsPresent(const W: TWeaponStats): Boolean;
+
 implementation
+
+function ModeStatsPresent(const M: TModeStats): Boolean;
+begin
+  Result := (M.TimePlayed > 0) or (M.Kills > 0) or (M.Deaths > 0) or
+    (M.Wins > 0) or (M.Loses > 0) or (M.Draws > 0) or (M.Caps > 0);
+end;
+
+function WeaponStatsPresent(const W: TWeaponStats): Boolean;
+begin
+  Result := (W.TimeUsedSeconds > 0) or (W.Kills > 0) or (W.Deaths > 0) or
+    (W.Shots > 0) or (W.Hits > 0) or (W.Reloads > 0) or (W.ReloadsDone > 0) or
+    (W.ReloadDeaths > 0) or (W.Damage > 0) or (W.DamageReceived > 0);
+end;
 
 function OtherDataToString(const OD: TOtherData): AnsiString;
 var

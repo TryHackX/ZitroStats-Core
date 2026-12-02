@@ -259,7 +259,7 @@ var
   P: PPlayerProfile;
   Today: LongInt;
 begin
-  if not DB.Valid(Index) or not SameText(Trim(Cfg.InactivityMode), 'protection') then
+  if not DB.Valid(Index) then
     Exit;
   P := DB.Profiles[Index];
   Today := DayKey(DB.NowValue);
@@ -269,9 +269,11 @@ begin
   if (P^.Period[PERIOD_DAY].TimePlayed >= Cfg.ProtectSessionSeconds) and
      (P^.Period[PERIOD_DAY].Kills + P^.Period[PERIOD_DAY].Deaths >= Cfg.ProtectEventsPerDay) then
   begin
-    { ActivityForProtectDays holds the last day that earned protection }
+    { ActivityForProtectDays holds the last day with a session that counts: in every mode (5.8), as the
+      daily balance and check points pay only such players (PlayedRecently); protection mode also
+      earns a protection day with it }
     P^.ActivityForProtectDays := Today;
-    if P^.ProtectionDays < Cfg.ProtectMaxDays then
+    if SameText(Trim(Cfg.InactivityMode), 'protection') and (P^.ProtectionDays < Cfg.ProtectMaxDays) then
       Inc(P^.ProtectionDays);
     DB.Touch(Index);
   end;
@@ -359,6 +361,16 @@ end;
 function IsActiveAccount(const P: TPlayerProfile; NowT: Double; Days: LongInt): Boolean;
 begin
   Result := (P.LastPlayedTime > 0) and (NowT - P.LastPlayedTime <= Days);
+end;
+
+{ the account played a session that counts (ProtectSessionSeconds and ProtectEventsPerDay in one day)
+  today or within the last Days days. The daily balance and check points pay only such accounts (5.8):
+  before, joining was enough, and an account that came once for a minute was paid every day for two
+  weeks (the balance) and three months (check points) - one-time visitors without a kill ended up
+  above the best players }
+function PlayedRecently(const P: TPlayerProfile; NowT: Double; Days: LongInt): Boolean;
+begin
+  Result := (P.ActivityForProtectDays > 0) and (DayKey(NowT) - P.ActivityForProtectDays <= Days);
 end;
 
 procedure SortByPoints(DB: TStatsDB; var A: TIntArray; L, R: LongInt);
@@ -458,7 +470,7 @@ end;
 
 procedure DailyMaintenance(DB: TStatsDB; const Cfg: TZSConfig; out Rep: TBalanceReport);
 var
-  i, k, n, Rank, Loss: LongInt;
+  i, k, n, Gate, Rank, Loss: LongInt;
   NowT: Double;
   Recipients: TIntArray;
   P: PPlayerProfile;
@@ -475,7 +487,11 @@ begin
   UsedDay := nil;
   SetLength(UsedDay, DB.ProfileCount);
 
+  { the balance runs with BalanceMinRecipients active accounts below BalanceRecipientMaxPoints (Gate,
+    as before 5.8); of them only the ones that played a session that counts within
+    BalanceRecipientDays get a share (5.8), and what nobody gets is removed as the rest of the pool is }
   n := 0;
+  Gate := 0;
   SetLength(Recipients, DB.ProfileCount);
   for i := 0 to DB.ProfileCount - 1 do
   begin
@@ -487,8 +503,12 @@ begin
       Inc(Rep.Active);
       if P^.Points < Cfg.BalanceRecipientMaxPoints then
       begin
-        Recipients[n] := i;
-        Inc(n);
+        Inc(Gate);
+        if PlayedRecently(P^, NowT, Cfg.BalanceRecipientDays) then
+        begin
+          Recipients[n] := i;
+          Inc(n);
+        end;
       end;
     end
     else if P^.LastPlayedTime > 0 then
@@ -498,7 +518,7 @@ begin
   Rep.Recipients := n;
 
   if ((Mode = 'protection') or (Mode = 'decay')) and (Rep.Accounts >= Cfg.BalanceMinAccounts) and
-     (n >= Cfg.BalanceMinRecipients) then
+     (Gate >= Cfg.BalanceMinRecipients) then
   begin
     for i := 0 to DB.ProfileCount - 1 do
     begin
@@ -543,8 +563,11 @@ begin
     begin
       n := 0;
       SetLength(Recipients, DB.ProfileCount);
+      { the missing points go to the accounts that played a session that counts lately (5.8), not to
+        every account that joined within CheckPointsActiveDays }
       for i := 0 to DB.ProfileCount - 1 do
-        if (DB.Profiles[i] <> nil) and IsActiveAccount(DB.Profiles[i]^, NowT, Cfg.CheckPointsActiveDays) then
+        if (DB.Profiles[i] <> nil) and IsActiveAccount(DB.Profiles[i]^, NowT, Cfg.CheckPointsActiveDays) and
+           PlayedRecently(DB.Profiles[i]^, NowT, Cfg.BalanceRecipientDays) then
         begin
           Recipients[n] := i;
           Inc(n);

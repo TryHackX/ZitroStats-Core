@@ -885,10 +885,14 @@ begin
       A^.StanceHits[0] := 4;
       A^.StanceHits[1] := 5;
       A^.StanceHits[3] := 1;
+      A^.ModeStats[GS_HTF].Draws := 1;
+      A^.Weapons[WepSlot(WEP_CHAINSAW)].Reloads := 1;
     end;
     ExportText := PlayerJson(Engine, Engine.DB.IndexOfSteam('S1001'));
     if A <> nil then
     begin
+      A^.ModeStats[GS_HTF].Draws := 0;
+      A^.Weapons[WepSlot(WEP_CHAINSAW)].Reloads := 0;
       A^.CollateralKills := 0;
       A^.BackKills := 0;
       A^.BackDeaths := 0;
@@ -907,6 +911,9 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+  Check('players.json: a draw-only mode and a weapon with a reload but no shots survive the export',
+    (Pos('"htf": {', ExportText) > 0) and (Pos('"saw": {', ExportText) > 0) and
+    (Pos('"accuracy_applicable": false', ExportText) > 0));
   Check('players.json: the kits that healed, every kit picked up and each kind',
     (Pos('"heal_kits": 0, "kits": 4, ', ExportText) > 0) and
     (Pos('"kit_pickups": {"medical": 2, "grenade": 0, "cluster": 1, "vest": 1, "berserker": 0, ' +
@@ -963,14 +970,15 @@ begin
   end;
   { what used to be only "started" now also says when it is done }
   Cmd(0, '/zs_save', SRC_CONSOLE, 1);
+  Cmd(0, '/zs_save', SRC_CONSOLE, 1);
   Cmd(0, '/zs_backup', SRC_CONSOLE, 1);
   T0 := MonoMs;
   repeat
     Sleep(50);
     WaitProcessed;
     DrainActions;
-  until (MonoMs - T0 > 5000) or (Seen('All changes are written.') and Seen('backup saved:') and Seen('Export written:'));
-  Check('/zs_save says when the changes are on the disk', Seen('All changes are written.'));
+  until (MonoMs - T0 > 5000) or ((SeenCount('All changes are written.') = 2) and Seen('backup saved:') and Seen('Export written:'));
+  Check('two pending /zs_save requests each receive their own confirmation', SeenCount('All changes are written.') = 2);
   Check('/zs_backup says when the backup is written', Seen('backup saved:') and Seen('-manual.zsdb'));
   Check('/zs_export says when the files are written', Seen('Export written:') and Seen('stats.json'));
   Cmd(0, '/zs_raytest', SRC_CONSOLE, 1);

@@ -229,6 +229,10 @@ begin
   Bind := TBind(Sym(Lib, 'ZS_Bind'));
   CheckMem := TCheckMem(Sym(Lib, 'ZS_Check'));
   Bridges := TIntFunc(Sym(Lib, 'ZS_Bridges'));
+  Sym(Lib, 'ZS_Climb_Kits');
+  Sym(Lib, 'ZS_Climb_GhostSlot');
+  Sym(Lib, 'ZS_Climb_GhostTrack');
+  Sym(Lib, 'ZS_Climb_BotResult');
   Hit := THit(Sym(Lib, 'ZS_Ev_Hit'));
   Death := TDeath(Sym(Lib, 'ZS_Ev_Death'));
   if Failures > 0 then

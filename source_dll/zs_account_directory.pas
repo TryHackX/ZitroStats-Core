@@ -1,0 +1,194 @@
+unit zs_account_directory;
+
+{ The login identity is shared. The local profile number remains the foreign key
+  for runs, seasons and results on its own server. Only the engine worker uses
+  this connection, on joins and account operations. }
+{$mode objfpc}{$H+}
+interface
+uses SysUtils, zs_types, zs_db, zs_config, mysqlwire;
+type
+  TAccountAuth = record
+    Id, Revision: Int64;
+    Hash, Salt, Email: AnsiString;
+    Iterations, Codepage: LongInt;
+  end;
+  TAccountDirectory = class
+  private
+    Conn:TMyConnection;
+    Server:AnsiString;
+    Codepage:LongInt;
+    RetryAt:Int64;
+    Imported:Boolean;
+    procedure Connect;
+    function MemberKey(const P:TPlayerProfile):AnsiString;
+    function ResolveLocked(const P:TPlayerProfile; Bootstrap:Boolean):Int64;
+    function GetAuth(Id:Int64):TAccountAuth;
+    function VoteKey(const P:TPlayerProfile):AnsiString;
+  public
+    constructor Create(const C:TZSConfig);
+    destructor Destroy; override;
+    procedure Bootstrap(DB:TStatsDB; const Epoch:AnsiString);
+    function Resolve(const P:TPlayerProfile):TAccountAuth;
+    function Change(const P:TPlayerProfile; const Expected:TAccountAuth; const Hash,Salt:AnsiString;
+      Iterations:LongInt; const Email:AnsiString; Administrator:Boolean=False):Boolean;
+  end;
+
+implementation
+uses zs_util;
+
+constructor TAccountDirectory.Create(const C:TZSConfig);
+begin
+  inherited Create;
+  Server:=IntToStr(C.MySQLServerID);Codepage:=C.SourceCodepage;
+  Conn:=TMyConnection.Create;Conn.Host:=C.MySQLHost;Conn.Port:=C.MySQLPort;
+  Conn.User:=C.MySQLUser;Conn.Password:=C.MySQLPassword;Conn.Database:=C.MySQLDatabase;
+  Conn.ConnectTimeoutMs:=800;Conn.IOTimeoutMs:=1500;
+end;
+
+destructor TAccountDirectory.Destroy;
+begin
+  Conn.Free;inherited Destroy;
+end;
+
+procedure TAccountDirectory.Connect;
+begin
+  if Conn.Usable then Exit;
+  if MonoMs<RetryAt then raise Exception.Create('account directory is reconnecting');
+  RetryAt:=MonoMs+2000;
+  Conn.Close;Conn.Connect;
+  Conn.Exec('SET SESSION innodb_lock_wait_timeout=2');
+  RetryAt:=0;
+end;
+
+function TAccountDirectory.MemberKey(const P:TPlayerProfile):AnsiString;
+begin
+  Result:=Server+','+IntToStr(P.ID)+','+MyStr(IntToHex(PQWord(@P.RegisterTime)^,16));
+end;
+
+function TAccountDirectory.VoteKey(const P:TPlayerProfile):AnsiString;
+var Stamp:AnsiString;
+begin
+  if P.RegisterTime>0 then Stamp:=IntToHex(PQWord(@P.RegisterTime)^,16)
+  else Stamp:=LowerCase(P.PassSalt);
+  Result:='game:'+Server+':'+IntToStr(P.ID)+':'+BytesToHex(DigestToStr(Sha256Str(Stamp)));
+end;
+
+function TAccountDirectory.ResolveLocked(const P:TPlayerProfile; Bootstrap:Boolean):Int64;
+var Key,AliasKey,Hash,Salt,Email:AnsiString; R:TMyResult; Existing,Protected:Boolean;
+begin
+  Key:=MemberKey(P);
+  R:=Conn.Query('SELECT account_id FROM zs_account_members WHERE (server_id,profile_id,born)=('+Key+')');
+  try if R.RowCount=1 then Exit(R.Int(0,0)); finally R.Free; end;
+  if (not Bootstrap) and (P.PassHash<>'') then
+    raise Exception.Create('registered local profile has no imported account binding');
+  if IsRealSteam(P.ActiveSteam) then AliasKey:='steam:'+UpperCase(P.ActiveSteam)
+  else if Trim(P.ActiveHWID)<>'' then AliasKey:='hw:'+UpperCase(Trim(P.ActiveHWID))
+  else AliasKey:='local:'+Key;
+  AliasKey:=MyStr(BytesToHex(DigestToStr(Sha256Str(AliasKey))));
+  Conn.Exec('INSERT INTO zs_account_aliases(alias_key) VALUES('+AliasKey+') ON DUPLICATE KEY UPDATE alias_key=VALUES(alias_key)');
+  R:=Conn.Query('SELECT account_id FROM zs_account_aliases WHERE alias_key='+AliasKey+' FOR UPDATE');
+  try Result:=R.Int(0,0); finally R.Free; end;
+  Existing:=Result<>0;
+  Hash:='';Salt:='';Email:='';
+  if Bootstrap and (not IsRealSteam(P.ActiveSteam)) and (P.PassHash<>'') then begin
+    Hash:=LowerCase(P.PassHash);Salt:=LowerCase(P.PassSalt);
+    if P.EmailVerified then Email:=P.Email;
+  end;
+  if Existing then begin
+    R:=Conn.Query('SELECT EXISTS(SELECT 1 FROM zs_account_members WHERE account_id='+IntToStr(Result)+
+      ' AND server_id='+Server+'), hash_value<>'''' FROM zs_accounts WHERE id='+IntToStr(Result)+' FOR UPDATE');
+    try
+      if R.RowCount<>1 then raise Exception.Create('missing shared account');
+      Protected:=R.Int(0,1)<>0;
+      { A second protected historical account has its own owner. A second local
+        profile for one computer must also retain its own stats and credentials. }
+      if Bootstrap and ((R.Int(0,0)<>0) or ((Hash<>'') and Protected)) then Result:=0;
+    finally R.Free; end;
+  end;
+  if Result=0 then begin
+    Conn.Exec('INSERT INTO zs_accounts(hash_value,salt,iterations,email,codepage) VALUES('+
+      MyStr(Hash)+','+MyStr(Salt)+','+IntToStr(P.PassIter)+','+MyStr(Email)+','+IntToStr(Codepage)+')');
+    R:=Conn.Query('SELECT LAST_INSERT_ID()');
+    try Result:=R.Int(0,0); finally R.Free; end;
+    if not Existing then Conn.Exec('UPDATE zs_account_aliases SET account_id='+IntToStr(Result)+' WHERE alias_key='+AliasKey);
+  end else if Hash<>'' then
+    Conn.Exec('UPDATE zs_accounts SET hash_value='+MyStr(Hash)+',salt='+MyStr(Salt)+',iterations='+IntToStr(P.PassIter)+
+      ',email='+MyStr(Email)+',codepage='+IntToStr(Codepage)+',revision=revision+1 WHERE id='+IntToStr(Result)+' AND hash_value=''''');
+  if Hash<>'' then Conn.Exec('UPDATE zs_accounts SET vote_key='+MyStr(VoteKey(P))+
+    ' WHERE id='+IntToStr(Result)+' AND vote_key=''''');
+  Conn.Exec('INSERT INTO zs_account_members(server_id,profile_id,born,account_id) VALUES('+Key+','+IntToStr(Result)+')');
+end;
+
+procedure TAccountDirectory.Bootstrap(DB:TStatsDB;const Epoch:AnsiString);
+var R:TMyResult;I:LongInt;
+begin
+  Imported:=False;
+  Connect;
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_accounts(id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,revision BIGINT UNSIGNED NOT NULL DEFAULT 1,'+
+    'hash_value CHAR(64) BINARY NOT NULL,salt CHAR(32) BINARY NOT NULL,iterations INT NOT NULL,email VARBINARY(256) NOT NULL,codepage INT NOT NULL,'+
+    'vote_key VARCHAR(110) CHARACTER SET ascii NOT NULL DEFAULT '''') ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_aliases(alias_key CHAR(64) BINARY PRIMARY KEY,account_id BIGINT UNSIGNED NOT NULL DEFAULT 0) ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_members(server_id INT UNSIGNED NOT NULL,profile_id INT NOT NULL,born CHAR(16) BINARY NOT NULL,'+
+    'account_id BIGINT UNSIGNED NOT NULL,PRIMARY KEY(server_id,profile_id,born),KEY by_account(account_id,server_id)) ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_imports(server_id INT UNSIGNED NOT NULL,epoch CHAR(32) BINARY NOT NULL,'+
+    'PRIMARY KEY(server_id,epoch)) ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_policy(id TINYINT PRIMARY KEY,server_admin_reset TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB');
+  Conn.Exec('INSERT IGNORE INTO zs_account_policy(id) VALUES(1)');
+  R:=Conn.Query('SELECT 1 FROM zs_account_imports WHERE server_id='+Server+' AND epoch='+MyStr(Epoch));
+  try if R.RowCount=1 then begin Imported:=True; Exit; end; finally R.Free; end;
+  Conn.Exec('START TRANSACTION');
+  try
+    for I:=0 to DB.ProfileCount-1 do if DB.Valid(I) and not IsRealSteam(DB.Profiles[I]^.ActiveSteam) then
+      ResolveLocked(DB.Profiles[I]^,True);
+    Conn.Exec('INSERT INTO zs_account_imports VALUES('+Server+','+MyStr(Epoch)+')');Conn.Exec('COMMIT');
+    Imported:=True;
+  except Conn.Close;raise; end;
+end;
+
+function TAccountDirectory.GetAuth(Id:Int64):TAccountAuth;
+var R:TMyResult;
+begin
+  R:=Conn.Query('SELECT revision,hash_value,salt,iterations,email,codepage FROM zs_accounts WHERE id='+IntToStr(Id));
+  try
+    if R.RowCount<>1 then raise Exception.Create('missing shared login');
+    Result.Id:=Id;Result.Revision:=R.Int(0,0);Result.Hash:=R.Str(0,1);Result.Salt:=R.Str(0,2);
+    Result.Iterations:=R.Int(0,3);Result.Email:=R.Str(0,4);Result.Codepage:=R.Int(0,5);
+    if (Result.Hash<>'') and (Result.Codepage<>Codepage) then
+      raise Exception.Create('the linked game servers use different password encodings');
+  finally R.Free;end;
+end;
+
+function TAccountDirectory.Resolve(const P:TPlayerProfile):TAccountAuth;
+begin
+  if not Imported then raise Exception.Create('account import has not completed');
+  Connect; Conn.Exec('START TRANSACTION');
+  try Result:=GetAuth(ResolveLocked(P,False));Conn.Exec('COMMIT');
+  except Conn.Close;raise;end;
+end;
+
+function TAccountDirectory.Change(const P:TPlayerProfile; const Expected:TAccountAuth; const Hash,Salt:AnsiString;
+  Iterations:LongInt;const Email:AnsiString; Administrator:Boolean):Boolean;
+var Id:Int64; R:TMyResult;
+begin
+  if not Imported then raise Exception.Create('account import has not completed');
+  Result:=False;
+  Connect;Conn.Exec('START TRANSACTION');
+  try
+    if Administrator then begin
+      R:=Conn.Query('SELECT server_admin_reset FROM zs_account_policy WHERE id=1 LOCK IN SHARE MODE');
+      try
+        if (R.RowCount<>1) or (R.Int(0,0)<>1) then begin Conn.Exec('ROLLBACK'); Exit; end;
+      finally R.Free; end;
+    end;
+    Id:=ResolveLocked(P,False);
+    if Id=Expected.Id then begin
+      Conn.Exec('UPDATE zs_accounts SET hash_value='+MyStr(LowerCase(Hash))+',salt='+MyStr(LowerCase(Salt))+
+      ',iterations='+IntToStr(Iterations)+',email='+MyStr(Email)+',codepage='+IntToStr(Codepage)+
+      ',vote_key=IF(vote_key='''''+ ' AND '+MyStr(Hash)+'<>'''','+MyStr(VoteKey(P))+',vote_key)'+
+      ',revision=revision+1 WHERE id='+IntToStr(Id)+' AND revision='+IntToStr(Expected.Revision));
+      Result:=Conn.AffectedRows=1;
+    end;
+    Conn.Exec('COMMIT');
+  except Conn.Close;raise;end;
+end;
+end.

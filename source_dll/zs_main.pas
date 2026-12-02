@@ -121,7 +121,8 @@ library zitrostats_dll;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  SysUtils, zs_types, zs_util, zs_engine, zs_commands, zs_crash, zs_maps, zs_bridge, zs_hook;
+  SysUtils, zs_types, zs_util, zs_identity, zs_engine, zs_commands, zs_crash, zs_maps, zs_bridge, zs_hook, zs_climb_live, zs_climb_show, zs_climb_kits,
+  zs_mem;
 
 const
   { the names of the maps list (ZS_Ev_Map_List) are read up to this length }
@@ -134,7 +135,20 @@ const
   RTLD_NODELETE_FLAG = $1000;
 {$ENDIF}
 
+type
+  TReloadRunner = record
+    Steam, Hwid, IP: AnsiString;
+    Team: LongInt;
+    Live: TLiveClimb;
+    Event: TZSEvent;
+  end;
+
 var
+  ReloadRunners: array[1..MAX_PLAYERS] of TReloadRunner;
+  ReloadMap, ReloadDir: AnsiString;
+  ReloadStyle, LastFrameTick: LongInt;
+  ReloadAt: QWord;
+  ReloadRoster: Boolean;
   Engine: TZSEngine = nil;
   Pinned: Boolean = False;
   CurAction: TZSAction;
@@ -247,6 +261,7 @@ begin
       Exit(-ZS_API_VERSION);
     PinModule;
     BridgePush := @Queue;
+    ClimbPush := @Queue;
     BridgeReset;
     if Engine = nil then
     begin
@@ -294,6 +309,35 @@ begin
   end;
 end;
 
+procedure ClearReloadRunners;
+var
+  S: LongInt;
+begin
+  for S := 1 to MAX_PLAYERS do ReloadRunners[S] := Default(TReloadRunner);
+  ReloadMap := '';
+  ReloadRoster := False;
+end;
+
+procedure SaveReloadRunners;
+var
+  S: LongInt;
+begin
+  ClearReloadRunners;
+  if not Engine.IsReady then Exit;
+  for S := 1 to MAX_PLAYERS do
+    if Engine.ClimbReloadEvent(S, ReloadRunners[S].Event) and ClimbLiveSnapshot(S, ReloadRunners[S].Live) then
+    begin
+      ReloadRunners[S].Steam := Engine.Identity.Slots[S].Steam;
+      ReloadRunners[S].Hwid := Engine.Identity.Slots[S].Hwid;
+      ReloadRunners[S].IP := Engine.Identity.Slots[S].IP;
+      ReloadRunners[S].Team := Engine.Live[S].Team;
+      ReloadMap := Engine.Match.MapName;
+      ReloadStyle := Engine.Match.GameStyle;
+      ReloadDir := Engine.ScriptDir;
+    end;
+  ReloadAt := GetTickCount64;
+end;
+
 procedure ZS_Shutdown; cdecl;
 begin
   try
@@ -303,10 +347,12 @@ begin
     { the hooks in the server go while the script is away; the next ZS_Frame puts them back. The
       map walls go with the engine. }
     HookRemove;
+    BridgeTimerOff;
     BridgeGeoReady := 0;
     if Engine <> nil then
     begin
       Engine.Shutdown;
+      SaveReloadRunners;
       EnterCriticalSection(ExtLock);
       try
         FreeAndNil(Engine);
@@ -364,6 +410,7 @@ end;
 procedure ZS_Ev_Join(Slot: LongInt; Name, Steam, Hwid, IP: PChar; Team, Human, Admin, Tick: LongInt); cdecl;
 var
   Ev: TZSEvent;
+  Saved: ^TReloadRunner;
 begin
   try
     Ev := NewEvent(zeJoin);
@@ -374,10 +421,23 @@ begin
     Ev.S3 := Str(Hwid, 64);
     Ev.S4 := Str(IP, 64);
     Ev.I[0] := Team;
-    Ev.I[1] := Human;
+    Ev.I[1] := Human and 1;
     Ev.I[2] := Ord((Engine <> nil) and Engine.TokenValid(Admin));
     Queue(Ev);
-    BridgeJoin(Slot, Human);
+    BridgeJoin(Slot, Ev.I[1]);
+    if (Slot >= 1) and (Slot <= MAX_PLAYERS) and ReloadRoster then
+    begin
+      Saved := @ReloadRunners[Slot];
+      if (Human = 3) and (Saved^.Live.TCount > 0) and (Saved^.Team = Team) and
+         (Saved^.IP = Ev.S4) and (Saved^.Hwid = Trim(Ev.S3)) and
+         (NormalizeSteam(Ev.S2) = Saved^.Steam) and ((Saved^.Steam <> '') or (Saved^.Hwid <> '')) then
+      begin
+        ClimbLiveResume(Slot, Saved^.Live);
+        Saved^.Event.Tick := Tick;
+        Queue(Saved^.Event);
+      end;
+      Saved^ := Default(TReloadRunner);
+    end;
     CrashTrail('join', Slot, Human);
   except
   end;
@@ -459,6 +519,7 @@ begin
     Ev.F[1] := Y;
     Queue(Ev);
     BridgeRestart(Slot);
+    ClimbLiveSpawn(Slot, Tick);
   except
   end;
 end;
@@ -686,6 +747,9 @@ begin
     Ev.F[0] := X;
     Ev.F[1] := Y;
     Queue(Ev);
+    { [Climb]: the clock of the capper stops at this tick on his next HUD, before the engine got the event }
+    if Kind = FLAG_SCORE then
+      ClimbLiveCaptured(Slot, Tick);
   except
   end;
 end;
@@ -762,6 +826,11 @@ begin
     Ev.I[3] := Flags;
     { R6: the walls of the map before are no walls of this one; the engine says when it has these }
     BridgeGeoReady := 0;
+    ReloadRoster := (ReloadMap <> '') and (Flags and MF_RUNNING <> 0) and
+      (Engine <> nil) and (Engine.ScriptDir = ReloadDir) and (ReloadMap = Ev.S1) and
+      (ReloadStyle = GameStyle) and (Int64(Tick) >= LastFrameTick) and
+      (Int64(Tick) - LastFrameTick <= 2) and (GetTickCount64 - ReloadAt < 30000);
+    if not ReloadRoster and (ReloadMap <> '') then ClearReloadRunners;
     Queue(Ev);
     BridgeMapChange;
     CrashTrail('map start', GameStyle, Flags);
@@ -892,6 +961,17 @@ begin
   try
     if (Engine = nil) or (Text = nil) then
       Exit;
+    { a chat line for the website: queued as it is, never parsed as a command }
+    if Source = SRC_SAY then
+    begin
+      Ev := NewEvent(zeCommand);
+      Ev.Tick := Tick;
+      Ev.Slot := Slot;
+      Ev.S1 := Str(Text, 256);
+      Ev.I[0] := SRC_SAY;
+      Queue(Ev);
+      Exit;
+    end;
     AdminOk := Engine.TokenValid(AdminToken);
     if (Source = SRC_CONSOLE) and not AdminOk then
       Exit;
@@ -945,10 +1025,139 @@ function ZS_Frame(Tick: LongInt): LongInt; cdecl;
 begin
   Result := 0;
   try
+    if ReloadRoster then ClearReloadRunners;
+    LastFrameTick := Tick;
     Result := BridgeFrame(Tick);
   except
     Result := 0;
   end;
+end;
+
+{ [Climb] (API 18): the slots that pressed R since the last call (bit = slot - 1); main.pas calls it
+  right after ZS_Frame on a climb server and respawns them in the same tick }
+procedure ZS_Climb_LiveFlags(Mask: LongInt; RedX, RedY, BlueX, BlueY: Single); cdecl;
+begin
+  ShowLiveFlags(Mask, RedX, RedY, BlueX, BlueY);
+end;
+
+procedure ZS_Web_Object(Tick, Id, Style: LongInt; X,Y: Single); cdecl;
+begin
+  try ClimbLiveObject(Tick,Id,Style,X,Y); except end;
+end;
+
+function ZS_Climb_Tick(Tick: LongInt): LongInt; cdecl;
+begin
+  try
+    Result := ClimbLiveTakeResets;
+  except
+    Result := 0;
+  end;
+end;
+
+{ [Climb] (API 19): the marks of this tick, read by main.pas right after ZS_Climb_Tick - the race
+  markers (WorldText for one player) and the place of the ghost; then ZS_Climb_Mark(k, Field) for
+  k = 0 .. count - 1: 0 the slot (0 = the ghost), 1 x, 2 y, 3 the kind (1 record, 2 best, 3 ghost),
+  4 and 5 the speed x 100 }
+function ZS_Climb_Marks: LongInt; cdecl;
+begin
+  try
+    Result := ShowMarkCount;
+  except
+    Result := 0;
+  end;
+end;
+
+function ZS_Climb_Mark(k, Field: LongInt): LongInt; cdecl;
+begin
+  try
+    Result := ShowMark(k, Field);
+  except
+    Result := 0;
+  end;
+end;
+
+{ [Climb] (API 21): the slot of the ghost bot (0 = gone), after main.pas bound it (ZS_Bind): 1 = its
+  soldier is written directly (the library moves it), 0 = main.pas plays the marks }
+function ZS_Climb_Kits(Op, Id, Value, X, Y: LongInt): LongInt; cdecl;
+begin
+  try
+    Result := KitControl(Op, Id, Value, X, Y);
+  except
+    Result := 0;
+  end;
+end;
+
+function ZS_Climb_GhostSlot(Slot: LongInt): LongInt; cdecl;
+begin
+  try
+    if (Slot >= 1) and (Slot <= 32) and MemBound(Slot) then
+      ShowSetBotSlot(TRACK_WR, Slot)
+    else
+      ShowSetBotSlot(TRACK_WR, 0);
+    Result := Ord(ClimbGhostSlot > 0);
+  except
+    Result := 0;
+  end;
+end;
+
+{ [Climb] (API 23): the slot of the bot of a track (0 the ghost of the record, 1 the replay a player asked
+  for) after main.pas bound it, 0 = gone; 1 = its soldier is written directly, 0 = main.pas plays the marks }
+function ZS_Climb_GhostTrack(Track, Slot: LongInt): LongInt; cdecl;
+var
+  Use: LongInt;
+begin
+  try
+    Use := 0;
+    if (Slot >= 1) and (Slot <= 32) and MemBound(Slot) then
+      Use := Slot;
+    if not (Track in [TRACK_WR, TRACK_REPLAY]) then Exit(0);
+    ShowSetBotSlot(Track, Use);
+    Result := Ord(Use > 0);
+  except
+    Result := 0;
+  end;
+end;
+
+procedure ZS_Ev_Appearance(Slot, Shirt, Pants, Skin: LongInt); cdecl;
+var E: TZSEvent;
+begin
+  try
+    E:=NewEvent(zeClimb); E.Slot:=Slot; E.I[0]:=CL_APPEARANCE;
+    E.I[1]:=Shirt and $ffffff; E.I[2]:=Pants and $ffffff; E.I[3]:=Skin and $ffffff;
+    Queue(E);
+  except
+    { Keep script callbacks independent of the lifetime of the library. }
+  end;
+end;
+
+{ The SC3 bot slot exists even when native movement is unavailable. }
+procedure ZS_Climb_BotResult(Request, Slot: LongInt); cdecl;
+var
+  E: TZSEvent;
+begin
+  try
+    E := NewEvent(zeClimb);
+    E.I[0] := CL_REPLAY_BOT;
+    E.I[1] := Request;
+    E.I[2] := Slot;
+    Queue(E);
+  except
+    { Never unwind a DLL exception into SC3. }
+  end;
+end;
+
+{ [Climb] (API 20): the text of mark k (the HUD line), valid until the next ZS_Climb_MarkText }
+var
+  MarkTextBuf: AnsiString = '';
+
+function ZS_Climb_MarkText(k: LongInt): PChar; cdecl;
+begin
+  try
+    MarkTextBuf := ShowMarkText(k);
+  except
+    MarkTextBuf := '';
+  end;
+  Result := PChar(MarkTextBuf);
 end;
 
 { the soldier of a slot: Obj is the script's player object (ScriptCore passes the object itself),
@@ -1294,6 +1503,7 @@ exports
   ZS_Ev_Team,
   ZS_Ev_Steam_Auth,
   ZS_Ev_Admin,
+  ZS_Ev_Appearance,
   ZS_Ev_Spawn,
   ZS_Ev_Kill,
   ZS_Ev_Damage,
@@ -1335,6 +1545,16 @@ exports
   ZS_API_Get_Server_Peak,
   ZS_API_Get_Player_HUD,
   ZS_Frame,
+  ZS_Climb_Tick,
+  ZS_Climb_LiveFlags,
+  ZS_Web_Object,
+  ZS_Climb_Marks,
+  ZS_Climb_Mark,
+  ZS_Climb_MarkText,
+  ZS_Climb_Kits,
+  ZS_Climb_GhostSlot,
+  ZS_Climb_GhostTrack,
+  ZS_Climb_BotResult,
   ZS_Bind,
   ZS_Check,
   ZS_Bridges,

@@ -1,0 +1,307 @@
+<?php
+// The data of the replay viewer: ?p=api&f=replay&run=<n> (the frames of a run, smoothed as the library
+// smooths them; &raw=1 the places the server had) and ?p=api&f=geo&map=<name> (the walls of a map).
+declare(strict_types=1);
+
+function api_out(int $code, $data, string $etag = ''): void
+{
+    if ($etag !== '') {
+        $etag = '"' . $etag . '"';
+        header('ETag: ' . $etag);
+        header('Cache-Control: public, max-age=300');
+        if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+            http_response_code(304);
+            exit;
+        }
+    }
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    if (!ini_get('zlib.output_compression') && strpos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false) {
+        ob_start('ob_gzhandler');
+    }
+    echo is_string($data) ? $data : json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    exit;
+}
+
+// The live row of a server with its age. With APCu one read per server and quarter second is shared by
+// every viewer (the game publishes about that often), so many open live maps cost at most four queries a
+// second instead of four per viewer.
+function live_sample_row(int $sid): ?array
+{
+    if (!has_table('zs_server_live')) return null;
+    $read = static function () use ($sid) {
+        $row = row('SELECT data, sampled_at, TIMESTAMPDIFF(SECOND,sampled_at,UTC_TIMESTAMP()) AS age
+        FROM zs_server_live WHERE server_id=?', [$sid]);
+        if ($row) $row['revision'] = hash('sha256', $row['sampled_at'] . '|' . $row['data']);
+        return $row;
+    };
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return $read();
+    $db = cfg('db', []);
+    $key = 'zitrostats.live.' . hash('sha256', serialize([ZS_ROOT, $db['host'] ?? '', $db['port'] ?? 3306, $db['name'] ?? '', $sid]));
+    $slot = (int) floor(microtime(true) * 4);
+    $hit = apcu_fetch($key);
+    if (is_array($hit) && ($hit['slot'] ?? 0) === $slot) return $hit['row'];
+    $row = $read();
+    apcu_store($key, ['slot' => $slot, 'row' => $row], 2);
+    return $row;
+}
+
+function page_api(): void
+{
+    // API routes only read the signed-in identity. Let other tabs use the session during replay decoding.
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    $f = get_str('f', 10);
+    if ($f === 'live') {
+        header('Cache-Control: no-store');
+        api_out(200, ['html' => server_live_card(server_id())]);
+    } elseif ($f === 'presence') {
+        header('Cache-Control: no-store');
+        $scope = get_str('scope', 512);
+        $ids = $scope === '' ? [] : array_map('intval', explode(',', $scope));
+        if ($scope !== '' && (!preg_match('/^[1-9][0-9]*(?:,[1-9][0-9]*)*$/D',$scope)
+            || array_diff($ids,array_keys(registered_servers())) || !in_array(server_id(),$ids,true)))
+            api_out(400,['error'=>'invalid scope']);
+        api_out(200, ['html'=>player_presence(server_id(),get_int('id'),$ids)]);
+    } elseif ($f === 'motion' || $f === 'mapframe') {
+        if (server_mode() !== 'climb') api_out(404, ['error'=>'unavailable']);
+        if ($f === 'mapframe') {
+            $map = get_str('map',64);
+            $src = thumb_source($map);
+            if (!$src) api_out(404,['error'=>'no map']);
+            api_out(200,['frame'=>thumb_frame(pms_read($src[0]),640,480),'image'=>thumb_url($map,640)],'frame-'.$src[1]);
+        }
+        header('Cache-Control: no-store');
+        // Every open live map asks four times a second. One read of the row per server and second is
+        // shared by all of them (APCu); the answer itself is cut from it.
+        $r = live_sample_row(server_id());
+        if (!$r || $r['age'] < 0 || $r['age'] >= 7) api_out(200,['live'=>false]);
+        if (get_str('since',64) === $r['revision']) {
+            api_out(200,['live'=>true,'unchanged'=>true,'remaining'=>7-(int)$r['age']]);
+        }
+        $sample = json_decode((string)$r['data'],true);
+        if (($sample['motion'] ?? 0) !== 1 || !is_string($sample['map'] ?? null)) api_out(200,['live'=>false]);
+        $people = [];
+        foreach (array_slice(is_array($sample['players'] ?? null) ? $sample['players'] : [],0,32) as $p) {
+            if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] <= 0 || !is_string($p['name'] ?? null)
+                || !is_int($p['x'] ?? null) || !is_int($p['y'] ?? null)) continue;
+            $person = ['id'=>(int)$p['id'],'name'=>(string)$p['name'],'x'=>$p['x'],'y'=>$p['y']];
+            $frames = $p['frames'] ?? '';
+            if (is_string($frames) && strlen($frames)<=1520 && ($bin=base64_decode($frames,true))!==false && strlen($bin)%19===0) {
+                $person['frames']=$frames;
+                foreach (['weapons'=>[3,intdiv(strlen($bin),19)],'shots'=>[25,96]] as $field=>[$record,$max]) {
+                    $encoded=$p[$field] ?? '';
+                    if (!is_string($encoded) || $encoded==='' || strlen($encoded)>4*(int)ceil($record*$max/3)) continue;
+                    $raw=base64_decode($encoded,true);
+                    if ($raw!==false && strlen($raw)%$record===0 && strlen($raw)<=$record*$max &&
+                        ($field!=='weapons' || strlen($raw)===$record*$max)) $person[$field]=$encoded;
+                }
+                if (is_string($p['colors'] ?? null) && preg_match('/^[0-9a-f]{18}$/iD',$p['colors'])) $person['colors']=$p['colors'];
+            }
+            $people[]=$person;
+        }
+        $objects = [];
+        foreach (array_slice(is_array($sample['objects'] ?? null) ? $sample['objects'] : [],-10) as $frame) {
+            if (!is_array($frame) || count($frame)!==2 || !is_int($frame[0] ?? null) || !is_string($frame[1] ?? null) || strlen($frame[1])>1200) continue;
+            $raw=base64_decode($frame[1],true);
+            if ($raw===false || strlen($raw)%10!==0) continue;
+            $items=[];
+            for ($at=0; $at<strlen($raw); $at+=10) {
+                $v=unpack('Cid/Cstyle/gx/gy',$raw,$at);
+                if ($v['id']<1 || $v['id']>90 || !in_array($v['style'],[1,2,3,16,17,23,27],true)
+                    || !is_finite($v['x']) || !is_finite($v['y']) || max(abs($v['x']),abs($v['y']))>1000000) continue;
+                $items[]=[$v['id'],$v['style'],round($v['x'],2),round($v['y'],2)];
+            }
+            $objects[]=[$frame[0],$items];
+        }
+        $out = ['live'=>true,'revision'=>$r['revision'],'map'=>(string)$sample['map'],'players'=>$people,'objects'=>$objects,'remaining'=>7-(int)$r['age']];
+        $chat = live_chat_lines($sample);
+        if ($chat !== null) $out['chat'] = $chat;
+        api_out(200,$out);
+    } elseif ($f === 'replay') {
+        api_replay();
+    } elseif ($f === 'geo') {
+        api_geo();
+    } elseif ($f === 'asset') {
+        api_asset();
+    } elseif ($f === 'demo') {
+        api_demo();
+    } elseif ($f === 'thumb') {
+        api_thumb();
+    } elseif ($f === 'heat') {
+        api_heat();
+    }
+    api_out(404, ['error' => 'unknown']);
+}
+
+// a file of the game for the viewer: ?p=api&f=asset&kind=pms|texture|edge|scenery|gostek|anim|spark|object&name=<file>
+function api_asset(): void
+{
+    $kind = get_str('kind', 10);
+    $name = get_str('name', 140);
+    if ($kind === 'pms' && pathinfo($name, PATHINFO_EXTENSION) === '') {
+        $name .= '.pms';
+    }
+    // the server's and the game's demos: the admins only (they hold everybody's games and chat)
+    if ($kind === 'demo' && (!is_admin() || strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'sdm')) {
+        api_out(403, ['error' => 'forbidden']);
+    }
+    $file = asset_find($kind, $name);
+    if ($file === null) {
+        api_out(404, ['error' => 'no such file']);
+    }
+    asset_send($file, get_str('png', 1) === '1', $kind === 'demo');
+}
+
+// the demo of a run (only the runner, cut out of the server's demo of the map by its script): to play here
+// or, with &dl=1, to save and play in the game
+function api_demo(): void
+{
+    $run = get_int('run');
+    if (!has_table('zs_climb_demos')) {
+        api_out(404, ['error' => 'no demos']);
+    }
+    $r = row('SELECT d.data, d.bytes, u.map_name, u.player_name, u.ticks FROM zs_climb_demos d '
+        . 'JOIN zs_climb_runs u ON u.server_id = d.server_id AND u.run_id = d.run_id WHERE d.server_id = ? AND d.run_id = ?',
+        [server_id(), $run]);
+    if ($r === null || $r['data'] === null || (string) $r['data'] === '') {
+        api_out(404, ['error' => 'no demo']);
+    }
+    $data = (string) $r['data'];
+    if (!run_sdm_matches($data, $r['map_name'])) {
+        api_out(404, ['error' => 'demo map mismatch']);
+    }
+    $etag = '"d' . server_id() . '-' . $run . '-' . hash('sha256', $data) . '"';
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, no-cache');
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        http_response_code(304);
+        exit;
+    }
+    header('Content-Type: application/octet-stream');
+    header('Content-Length: ' . strlen($data));
+    if (get_str('dl', 1) === '1') {
+        $ms = (int) round((int) $r['ticks'] * 1000 / 60);
+        $name = $r['map_name'] . '_' . $r['player_name'] . '_' . sprintf('%d-%02d.%03d', intdiv($ms, 60000), intdiv($ms, 1000) % 60, $ms % 1000)
+            . '_run' . $run;
+        $name = trim(preg_replace('/[^A-Za-z0-9_.-]+/', '_', $name), '_') . '.sdm';
+        header('Content-Disposition: attachment; filename="' . $name . '"');
+    }
+    echo $data;
+    exit;
+}
+
+function api_replay(): void
+{
+    $run = get_int('run');
+    $raw = get_str('raw', 1) === '1';
+    if (!has_table('zs_climb_replays')) {
+        api_out(404, ['error' => 'no replays']);
+    }
+    $args = [server_id(), $run];
+    $from = ', u.map_name, u.climb_mode, u.player_name, u.ticks, u.splits FROM zs_climb_replays r '
+        . 'JOIN zs_climb_runs u ON u.server_id = r.server_id AND u.run_id = r.run_id WHERE r.server_id = ? AND r.run_id = ?';
+    $tag = static function (array $meta, string $digest) use ($args, $raw): string {
+        return 'replay-v3-' . hash('sha256', serialize([$args, $raw, $digest, $meta['map_name'], $meta['climb_mode'],
+            $meta['player_name'], (int) $meta['ticks'], $meta['splits']]));
+    };
+    if (!empty($_SERVER['HTTP_IF_NONE_MATCH'])) {
+        $meta = row('SELECT SHA2(r.data, 256) digest' . $from, $args);
+        if ($meta !== null && $meta['digest'] !== null) {
+            $cached = $tag($meta, $meta['digest']);
+            if (trim($_SERVER['HTTP_IF_NONE_MATCH']) === '"' . $cached . '"') api_out(304, null, $cached);
+        }
+    }
+    $r = row('SELECT r.data' . $from, $args);
+    if ($r === null || $r['data'] === null) {
+        api_out(404, ['error' => 'no replay']);
+    }
+    $etag = $tag($r, hash('sha256', $r['data']));
+    $z = zrep_decode((string) $r['data']);
+    if ($z === null || count($z['frames']) < 2) {
+        api_out(422, ['error' => 'bad replay']);
+    }
+    $frames = $raw ? $z['frames'] : zrep_smooth($z['frames']);
+    $t0 = $frames[0][0];
+    $out = [];
+    foreach ($frames as $fr) {
+        // the tick from the start, the place to a tenth of a pixel, the keys, the aim, the state
+        $out[] = [$fr[0] - $t0, round($fr[1], 1), round($fr[2], 1), $fr[3], $fr[4], $fr[5], $fr[6]];
+    }
+    api_out(200, [
+        'run' => $run, 'map' => $r['map_name'], 'mode' => $r['climb_mode'], 'player' => $r['player_name'], 'ticks' => (int) $r['ticks'],
+        'splits' => array_values(array_filter(array_map('intval', explode(',', (string) $r['splits'])))),
+        'smoothed' => !$raw, 'start_tick' => $t0, 'frames' => $out,
+    ], $etag);
+}
+
+function api_geo(): void
+{
+    $map = get_str('map', 64);
+    if (!has_table('zs_climb_mapgeo')) {
+        api_out(404, ['error' => 'no geometry']);
+    }
+    $g = row('SELECT geo_hash, geometry FROM zs_climb_mapgeo WHERE server_id = ? AND map_name = ?', [server_id(), $map]);
+    if ($g === null || $g['geometry'] === null || json_decode((string) $g['geometry']) === null) {
+        api_out(404, ['error' => 'no geometry']);
+    }
+    api_out(200, (string) $g['geometry'], 'g' . server_id() . '-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $g['geo_hash']));
+}
+
+// the picture of a map (lib/thumb.php): ?p=api&f=thumb&map=<name>&w=160|320|640; with &v=<its key> (thumb_url
+// puts it in) the browser keeps it for good: a new map file has a new key
+function api_thumb(): void
+{
+    $map = get_str('map', 64);
+    $src = thumb_source($map);
+    if ($src === null) {
+        api_out(404, ['error' => 'no such map']);
+    }
+    $w = thumb_width(get_int('w', 320));
+    $etag = '"t' . $src[1] . '-' . $w . '"';
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        header('ETag: ' . $etag);
+        http_response_code(304);
+        exit;
+    }
+    $file = thumb_file($map, $w, $src);
+    if ($file === null) {
+        api_out(404, ['error' => 'the map cannot be drawn']);
+    }
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, max-age=' . (get_str('v', 12) === $src[1] ? '31536000, immutable' : '3600'));
+    header('Content-Type: ' . (substr($file, -5) === '.webp' ? 'image/webp' : 'image/png'));
+    header('Content-Length: ' . filesize($file));
+    readfile($file);
+    exit;
+}
+
+// the heat of a map over its picture (lib/thumb.php, zs_maps.data of the library 5.8):
+// ?p=api&f=heat&map=<name>&kind=kills|deaths; with &v=<its key> the browser keeps it for good
+function api_heat(): void
+{
+    $map = get_str('map', 64);
+    $kind = get_str('kind', 8) === 'deaths' ? 'deaths' : 'kills';
+    $src = thumb_source($map);
+    $j = $src !== null ? map_json($map) : [];
+    $cells = is_array($j['heat']['cells'] ?? null) ? $j['heat']['cells'] : [];
+    if ($src === null || !$cells) {
+        api_out(404, ['error' => 'no heat of this map']);
+    }
+    $key = heat_key($src, $cells, $kind);
+    $etag = '"h' . $key . '"';
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        header('ETag: ' . $etag);
+        http_response_code(304);
+        exit;
+    }
+    $file = heat_file($map, $cells, $kind, $src);
+    if ($file === null) {
+        api_out(404, ['error' => 'the heat cannot be drawn']);
+    }
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, max-age=' . (get_str('v', 12) === $key ? '31536000, immutable' : '3600'));
+    header('Content-Type: ' . (substr($file, -5) === '.webp' ? 'image/webp' : 'image/png'));
+    header('Content-Length: ' . filesize($file));
+    readfile($file);
+    exit;
+}

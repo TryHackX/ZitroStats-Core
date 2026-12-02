@@ -30,7 +30,7 @@ interface
 
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
-  SysUtils, Classes, Math, sockets, ssockets, sha1, base64;
+  SysUtils, Classes, Math, sockets, ssockets, {$IF DEFINED(LINUX) and DEFINED(CPU386)}mwp_sha1{$ELSE}sha1{$ENDIF}, base64;
 
 type
   EMyError = class(Exception)
@@ -346,7 +346,9 @@ function MySha1(const S: AnsiString): AnsiString;
 var
   D: TSHA1Digest;
 begin
-  D := SHA1String(S);
+  { The second hash consumes binary bytes, including non-UTF-8 and NUL. }
+  if S = '' then D := SHA1String('')
+  else D := SHA1Buffer(S[1], Length(S));
   SetLength(Result, SizeOf(D));
   Move(D[0], Result[1], SizeOf(D));
 end;

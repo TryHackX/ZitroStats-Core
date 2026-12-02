@@ -1228,6 +1228,21 @@ begin
   DrainActions;
   Check('ZSC-02 once the answers are out the player is answered again',
     (SeenCount('|1|Wait a moment') = 0) and (SeenCount(Format('%d|1|', [ACT_CONSOLE])) > 10));
+  Console.Clear;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.KickPlayer(2, 'previous occupant');
+    Join(2, 'Replacement', 'S77777', TEAM_ALPHA, 0);
+    { The game already reused slot 2, the worker is still handling its previous occupant. }
+    DrainActions;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('an old kick is discarded even before the worker processes the replacement', SeenCount('previous occupant') = 0);
+  Check('replacement processed', WaitProcessed);
+  Engine.Say(2, 'new occupant', 0);
+  DrainActions;
+  Check('the new session can receive its own output', SeenCount('new occupant') = 1);
   StopEngine;
 end;
 
@@ -1293,7 +1308,7 @@ end;
 
 begin
   Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'fixws2_tmp');
-  DllPath := ExpandFileName('build' + PathDelim + 'win32' + PathDelim + 'zitrostats_dll.dll');
+  DllPath := ExpandFileName('..' + PathDelim + {$IFDEF WINDOWS}'zitrostats_dll.dll'{$ELSE}'zitrostats_dll.so'{$ENDIF});
   DeleteTree(Root);
   ForceDirectories(Root);
   Console := TStringList.Create;

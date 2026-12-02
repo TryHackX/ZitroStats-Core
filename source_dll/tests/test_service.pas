@@ -88,7 +88,7 @@ begin
   Check('body uses CRLF', Pos('Line one'#13#10'Line two', Msg) > 0);
   Check('smtp host', (SmtpHost('smtps://user@smtp.gmail.com:465/x') = 'smtp.gmail.com') and
     (SmtpHost('smtp://[::1]:25') = '::1'));
-  Check('mask email', MaskEmail('dominik@gmail.com') = 'd******@gmail.com');
+  Check('mask email', MaskEmail('example@example.com') = 'e******@example.com');
   Check('curl config value quoted and escaped', CurlQuote('us er:p"a\ss'#9'x'#13#10) = '"us er:p\"a\\ss\tx"');
 
   M.Method := 'curl';

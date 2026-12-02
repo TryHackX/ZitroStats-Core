@@ -1,4 +1,4 @@
-ZitroStats 5.7 - example settings
+ZitroStats 6.0.0 - example settings
 =================================
 
 Ready settings for the usual kinds of server. Each file is the whole settings.ini of ZitroStats
@@ -6,6 +6,10 @@ with the values that kind of server should have: every changed value has a line 
 above it that says what was changed and why, and the rest is settings.ini as it comes. The
 server never reads this folder; a file counts only once it is copied over settings.ini.
 
+
+For Climb and shared player accounts, run install.py game with --mode climb,
+--mysql-primary and a unique --server-id. Add --live for the live map.
+The installer and upgrade instructions are in INSTALL.md.
 
 The files
 ---------

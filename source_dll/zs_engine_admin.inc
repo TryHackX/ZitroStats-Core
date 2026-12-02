@@ -43,6 +43,7 @@ begin
     OP_MERGE: Result := 'merge';
     OP_UNREGISTER: Result := 'unregister';
     OP_SETPASS: Result := 'set-password';
+    OP_FIXPOINTS: Result := 'fix-points';
     else Result := 'operation';
   end;
 end;
@@ -91,6 +92,11 @@ var
 begin
   S := E.Slot;
   Src := E.I[0];
+  if Src = SRC_SAY then
+  begin
+    WebChatLine(S, E.S1);
+    Exit;
+  end;
   Admin := (E.I[1] <> 0) or (Src = SRC_CONSOLE);
   W := SplitWords(E.S1);
   if Length(W) = 0 then
@@ -181,6 +187,10 @@ begin
   ApplyPalette(Cfg);
   ApplyConfig;
   SendIntegrityConfig;
+  SendClimbConfig;
+  { TierBase, RankBonus ... may have changed }
+  ClimbRescoreAll;
+  ClimbLoadZones;
   DB.RebuildRanks;
   if Service <> nil then
     Service.SetMailSettings(MailSettingsOf(Cfg));
@@ -526,6 +536,62 @@ begin
   Result := Result + '.';
 end;
 
+{ ---------------- /zs_fixpoints: the repair of the points paid before 5.8 (zs_fixpoints) ---------------- }
+
+const
+  FIX_RULE_TEXT: array[FIX_START..FIX_MODEL] of AnsiString = (
+    'no session that counts, under 20 kills+deaths: StartingPoints',
+    '[Matrix] saw all of it: StartingPoints + its points there',
+    'under 5 h played: its fights by the kill formula vs 1000 pts');
+
+{ the list of the changes goes to the log folder (the data folder when the logs are off) }
+function FixCsvPath(E: TZSEngine; const Stamp: AnsiString): AnsiString;
+var
+  Dir: AnsiString;
+begin
+  Dir := E.LogDir;
+  if Dir = '' then
+    Dir := E.DataDir;
+  Result := StorePath(Dir, 'fixpoints-' + Stamp + '.csv');
+end;
+
+{ /zs_fixpoints: the accounts of each rule with the points they lose, and the biggest changes }
+procedure FixPointsReport(E: TZSEngine; Slot: LongInt; const Plan: TFixPlan);
+var
+  Top: TFixChanges;
+  k: LongInt;
+begin
+  for k := FIX_START to FIX_MODEL do
+    E.Say(Slot, Format(' %d %-6s %4d accounts %7d pts  %s', [k, FixRuleName(k), Plan.Count[k], -Plan.Removed[k],
+      FIX_RULE_TEXT[k]]), CLR_HINT);
+  Top := FixBiggest(Plan, 10);
+  E.Say(Slot, Format('The %d biggest changes:', [Length(Top)]), CLR_HINT);
+  for k := 0 to High(Top) do
+    E.Say(Slot, Format('  #%-6d %-24s %6d -> %6d  %-6s  %d kills, %d deaths', [Top[k].Id, Copy(Top[k].Name, 1, 24),
+      Top[k].Before, Top[k].After, FixRuleName(Top[k].Rule), Top[k].Kills, Top[k].Deaths]), CLR_HINT);
+end;
+
+{ /zs_fixpoints apply after its backup (RunPendingOp): every change of Plan (FixBuildPlan just
+  before), the list of them to a CSV file; returns what audit.log and the admins are told }
+function FixPointsApply(E: TZSEngine; const Plan: TFixPlan): AnsiString;
+var
+  Job: TStoreJob;
+  Path: AnsiString;
+  n: LongInt;
+begin
+  n := FixApplyPlan(E.DB, Plan);
+  Path := FixCsvPath(E, FormatDateTime('yyyymmdd-hhnnss', Now));
+  if E.IO <> nil then
+  begin
+    Job := NewJob(sjWriteFile);
+    Job.Path := Path;
+    Job.Data := FixPlanCsv(Plan);
+    E.IO.Enqueue(Job);
+  end;
+  Result := Format('points repaired (/zs_fixpoints): %d accounts lost %d points (start %d, matrix %d, model %d), ' +
+    'every change in %s', [n, Plan.Total, Plan.Count[FIX_START], Plan.Count[FIX_MATRIX], Plan.Count[FIX_MODEL], Path]);
+end;
+
 procedure TZSEngine.RunPendingOp;
 var
   i, Idx, Src, Removed, Kept, Slot: LongInt;
@@ -533,12 +599,13 @@ var
   Keep: TServerRecords;
   Cutoff: Double;
   What, Msg: AnsiString;
+  Fix: TFixPlan;
 begin
   Pending.WaitingBackup := False;
   Slot := Pending.AdminSlot;
   What := '';
   { the points these change are no points the players online won or lost in their session }
-  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE] then
+  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS] then
     NoteSessionPoints;
   case Pending.Kind of
     OP_RESET_ALL_PLAYERS:
@@ -648,7 +715,7 @@ begin
         Idx := DB.IndexOfId(Pending.IntArg2);
         if DB.Valid(Src) and DB.Valid(Idx) and (Src <> Idx) and (Identity.SlotOfProfile(Pending.IntArg) = 0) then
         begin
-          if IsRegistered(DB.Profiles[Src]^) and not IsRegistered(DB.Profiles[Idx]^) then
+          if (FPrimary=nil) and IsRegistered(DB.Profiles[Src]^) and not IsRegistered(DB.Profiles[Idx]^) then
           begin
             DB.BeginIdentityChange(Idx);
             CarryPassword(DB.Profiles[Idx]^, DB.Profiles[Src]^);
@@ -665,7 +732,10 @@ begin
         Idx := DB.IndexOfId(Pending.IntArg);
         if DB.Valid(Idx) then
         begin
-          Identity.AdminUnregister(Idx);
+          if not Identity.AdminUnregister(Idx) then begin
+            Say(Slot,'Registration update refused by the global account policy or database.',CLR_WARN);
+            Exit;
+          end;
           What := Format('registration of #%d was removed', [Pending.IntArg]);
         end;
       end;
@@ -683,9 +753,22 @@ begin
             What := Format('password of #%d was not changed (%s)', [Pending.IntArg, Msg]);
           end;
       end;
+    OP_FIXPOINTS:
+      begin
+        { the accounts as they are now, after the backup: the plan the admin saw may have moved by a
+          few kills since }
+        FixBuildPlan(DB, Cfg, Fix);
+        if Length(Fix.Changes) = 0 then
+          What := 'points repair: no account to change any more, nothing changed'
+        else
+          What := FixPointsApply(Self, Fix);
+      end;
   end;
-  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE] then
+  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS] then
     KeepSessionPoints;
+  { accounts merged or deleted: the points of the climb times are worked out again }
+  if ClimbOn then
+    ClimbRescoreAll;
   if What = '' then
     What := OpDescription(Pending.Kind) + ': target not found';
   Audit('admin ' + Pending.AdminName + ': ' + What);
@@ -705,7 +788,7 @@ var
 begin
   { also when the exchange never started (unreadable files): the next start reads the shared
     database again, and a restored file would only last until then }
-  if (SqlState <> nil) or (Cfg.MySQLEngine = MYSQL_SHARED) then
+  if (FPrimary<>nil) or (SqlState <> nil) or (Cfg.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY]) then
   begin
     NotifyAdmins('[ZitroStats] Engine = mysql: the statistics live in the shared database, and a backup of this ' +
       'server''s files cannot take its place. Restore the database itself, or start with Engine = local first; ' +
@@ -756,6 +839,7 @@ var
   Cmd, Arg, Why, Who: AnsiString;
   Idx, Days, k, Src, Dst, Gone, GoneSteam, Stay: LongInt;
   L: TStringList;
+  Fix: TFixPlan;
 begin
   Result := True;
   Cmd := LowerCase(W[0]);
@@ -774,8 +858,10 @@ begin
     begin
       { the changes go to the IO thread; the mark behind them says when they are on the disk }
       DB.FlushJournal(Writer, True);
-      SaveAsker := Slot;
-      SaveFailed := False;
+      k := Length(SaveRequests);
+      SetLength(SaveRequests, k + 1);
+      SaveRequests[k].Asker := Slot;
+      SaveRequests[k].Failed := not SqlSaveCheckpoint(Self);
       IO.Enqueue(NewJob(sjNotify, 0, TAG_SAVE));
       Say(Slot, '[ZitroStats] Writing the changes...', CLR_HINT);
     end
@@ -930,6 +1016,53 @@ begin
   end
   else if Cmd = 'zs_reload' then
     PushEvent(NewEvent(zeReloadConfig))
+  { the repair of the points the balance paid before 5.8 (zs_fixpoints): a preview, or apply = a backup,
+    then every change (RunPendingOp); no /yes - the rules take only what the payouts gave, and a second
+    run finds nothing }
+  else if Cmd = 'zs_fixpoints' then
+  begin
+    if (Length(W) > 2) or ((Length(W) = 2) and not SameText(Arg, 'apply')) then
+      Say(Slot, 'Usage: /zs_fixpoints (what the repair of the points would change), /zs_fixpoints apply (do it)',
+        CLR_WARN)
+    else
+    begin
+      FixBuildPlan(DB, Cfg, Fix);
+      if Length(Fix.Changes) = 0 then
+        Say(Slot, '[ZitroStats] Points repair: no account to change, nothing to do.', CLR_GOOD)
+      else if Length(W) = 1 then
+      begin
+        Say(Slot, Format('[ZitroStats] Points repair, a preview (nothing changes): %d accounts would lose %d points.',
+          [Length(Fix.Changes), Fix.Total]), CLR_WARN);
+        FixPointsReport(Self, Slot, Fix);
+        if Cfg.MySQLEngine = MYSQL_SHARED then
+          Say(Slot, 'Engine = mysql: run it on one server of the database only, the others get the points from it.',
+            CLR_WARN);
+        Say(Slot, 'Do it: /zs_fixpoints apply (a backup first; the changes go to ' + FixCsvPath(Self, '<date>') + ')',
+          CLR_HINT);
+      end
+      else if FReadOnly or (Writer = nil) then
+        Say(Slot, 'The database is read-only (see the server console), nothing is changed.', CLR_BAD)
+      else if Pending.WaitingBackup then
+        Say(Slot, 'Another operation is running, wait until it finishes.', CLR_WARN)
+      else if (Pending.Kind <> OP_NONE) and (Now <= Pending.Expires) then
+        Say(Slot, Format('%s of %s waits for /yes (%d s left): try again then.', [OpDescription(Pending.Kind),
+          Pending.AdminName, Trunc((Pending.Expires - Now) * 86400) + 1]), CLR_WARN)
+      else if DB.SnapshotActive then
+        Say(Slot, 'A save is in progress, type /zs_fixpoints apply again in a few seconds.', CLR_WARN)
+      else
+      begin
+        ClearPending;
+        Pending.Kind := OP_FIXPOINTS;
+        Pending.AdminSlot := Slot;
+        Pending.AdminName := AdminLabel(Self, Slot);
+        Pending.Expires := Now + Max(5, Cfg.AdminConfirmSeconds) / 86400;
+        Pending.WaitingBackup := True;
+        StartSnapshot(SNAP_PREOP, BackupFileName('before-' + OpDescription(OP_FIXPOINTS)));
+        Say(Slot, Format('[ZitroStats] Points repair of %d accounts: making a backup first...', [Length(Fix.Changes)]),
+          CLR_GOOD);
+      end;
+    end;
+  end
   { team balance: /bal [on|off], /mix, /swap, /move, /balexclude, /balinfo }
   else if (Cmd = 'bal') and (Source <> SRC_CHAT) then
   begin
@@ -1030,6 +1163,8 @@ begin
   Idx := Identity.ProfileIndex(Slot);
   if not Cfg.HudEnabled or not DB.Valid(Idx) or not DB.Profiles[Idx]^.DisplayHUD or (Live[Slot].Team = TEAM_SPEC) then
   begin
+    if ClimbOn then
+      ClimbHudPublish(Slot, False, '');
     if Extra[Slot].HudText <> '' then
     begin
       A := NewAction(ACT_BIGTEXT, Slot, Cfg.HudColor, ' ');
@@ -1064,7 +1199,18 @@ begin
   SetLength(Extra[Slot].HudEvents, n);
   SetLength(Extra[Slot].HudUntil, n);
   if Identity.Slots[Slot].Locked then
-    Text := 'Not logged in - stats are not saved'
+  begin
+    if ClimbOn then
+      ClimbHudPublish(Slot, False, '');
+    Text := 'Not logged in - stats are not saved';
+  end
+  { [Climb]: the game thread draws the line - the time counted from the server's ticks }
+  else if ClimbOn then
+  begin
+    ClimbHudPublish(Slot, True, Ev);
+    Extra[Slot].HudText := '';
+    Exit;
+  end
   else
     Text := Format('Rank: %d/%d  Points: %d%s', [PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count, DB.Profiles[Idx]^.Points, Ev]);
   if Force or (Text <> Extra[Slot].HudText) or
@@ -1084,7 +1230,8 @@ end;
 
 procedure TZSEngine.WelcomePlayer(Slot: LongInt);
 var
-  Idx: LongInt;
+  Idx, Mode, Rank: LongInt;
+  Points: Double;
   Text: AnsiString;
 begin
   if Identity.IsPending(Slot) or (Live[Slot].Team = TEAM_SPEC) then
@@ -1093,8 +1240,20 @@ begin
   Idx := Identity.ProfileIndex(Slot);
   if not Cfg.WelcomeEnabled or not DB.Valid(Idx) or Identity.Slots[Slot].Locked then
     Exit;
-  Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,
-    DB.Profiles[Idx]^.Points]);
+  if ClimbOn then
+  begin
+    Mode := ClimbModeOf(Slot);
+    if ClimbCoopMap then Mode := CLIMB_COOP;
+    Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, Mode, Points);
+    Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(Mode)]);
+    if Rank > 0 then
+      Text := Text + Format('#%d, %s points.', [Rank, FloatStr(Points, 1)])
+    else
+      Text := Text + 'unranked.';
+  end
+  else
+    Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,
+      DB.Profiles[Idx]^.Points]);
   if Cfg.WelcomeBroadcast then
     Broadcast(Text, CLR_GOOD)
   else

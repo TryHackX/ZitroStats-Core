@@ -51,6 +51,7 @@ uses
   as soon as it answers). }
 function SqlStart(E: TZSEngine): Boolean;
 procedure SqlTick(E: TZSEngine; NowMs: Int64);
+function SqlSaveCheckpoint(E: TZSEngine): Boolean;
 { at shutdown: what is left goes in, waiting a few seconds at most }
 procedure SqlShutdown(E: TZSEngine);
 { a job of the whole database (the daily balance, the season): True for the one server that got
@@ -61,7 +62,7 @@ function SqlStatusText(E: TZSEngine): AnsiString;
 implementation
 
 uses
-  DateUtils, md5, mysqlwire, zs_crash, zs_service, zs_matrix;
+  zs_fileio, DateUtils, md5, mysqlwire, zs_crash, zs_service, zs_matrix;
 
 const
   SK_ACCOUNT = 1;
@@ -102,6 +103,14 @@ const
   JOB_COLS: array[0..3] of AnsiString = ('job VARCHAR(32) NOT NULL', 'day INT NOT NULL DEFAULT 0',
     'server_id INT NOT NULL DEFAULT 0', 'taken_at DATETIME NULL');
   JOB_KEYS = 'PRIMARY KEY (job)';
+  { The last offline checkpoint accepted from each server and the answers needed to rebase
+    its local account numbers. Row zero identifies a complete receipt, even for no answers. }
+  REC_COLS: array[0..10] of AnsiString = (
+    'server_id INT NOT NULL', 'row_no INT NOT NULL', 'checkpoint CHAR(32) NOT NULL',
+    'kind INT NOT NULL', 'local_id INT NOT NULL', 'new_id INT NOT NULL',
+    'record_key VARBINARY(255) NOT NULL', 'data MEDIUMBLOB NOT NULL', 'version BIGINT NOT NULL',
+    'deleted TINYINT NOT NULL', 'merged_into INT NOT NULL');
+  REC_KEYS = 'PRIMARY KEY (server_id,row_no)';
   { [Matrix]: the player-on-map records, by account and map name; a removed record is a row with
     deleted = 1 and no data, so the other servers learn of the removal }
   PM_COLS: array[0..11] of AnsiString = (
@@ -179,6 +188,7 @@ type
     FPullTop: Int64;        { the seq of the database the pull read up to }
     FNeedIds: Boolean;
     FCheckJoin: Boolean;
+    FCheckpoint: AnsiString;
     FCommitSeq: Int64;      { the seq of a push whose COMMIT was sent and not answered yet }
     FRes: TSyncResult;
     FOutCount: LongInt;
@@ -186,6 +196,8 @@ type
     procedure Disconnect;
     procedure Add(const O: TSyncOut);
     procedure Push;
+    function ReadReceipt: Boolean;
+    procedure WriteReceipt;
     procedure PushPlayerMaps(const SeqText, Sid, Stamp: AnsiString);
     procedure Pull;
     procedure PullPlayerMaps;
@@ -198,7 +210,7 @@ type
     constructor Create(E: TZSEngine);
     destructor Destroy; override;
     procedure Submit(const Items: TSyncItems; const Jobs: TSyncJobs; PullSeq, PMPullSeq: Int64; NeedIds,
-      CheckJoin: Boolean);
+      CheckJoin: Boolean; const Checkpoint: AnsiString);
     function TakeResult(out R: TSyncResult): Boolean;
     procedure StopAndWait;
   end;
@@ -472,6 +484,68 @@ begin
   Inc(FOutCount);
 end;
 
+function TSqlThread.ReadReceipt: Boolean;
+var
+  R: TMyResult;
+  O: TSyncOut;
+  i: LongInt;
+begin
+  Result := False;
+  R := FConn.Query('SELECT row_no,kind,local_id,new_id,record_key,data,version,deleted,merged_into' +
+    ' FROM zs_db_recovery WHERE server_id=' + MyInt(FServerId) + ' AND checkpoint=' +
+    MyStr(FCheckpoint) + ' ORDER BY row_no');
+  try
+    if R.RowCount = 0 then Exit;
+    for i := 0 to R.RowCount - 1 do
+    begin
+      if R.Int(i, 0) <> i then
+        raise Exception.Create('incomplete offline recovery receipt');
+      if i = 0 then Continue;
+      O.Kind := R.Int(i, 1);
+      O.Id := R.Int(i, 2);
+      O.NewId := R.Int(i, 3);
+      O.Key := R.Str(i, 4);
+      O.Data := R.Str(i, 5);
+      O.Version := R.Int(i, 6);
+      O.Deleted := R.Int(i, 7) <> 0;
+      O.MergedInto := R.Int(i, 8);
+      O.Pushed := True;
+      Add(O);
+    end;
+    if R.Int(0, 2) <> FOutCount then raise Exception.Create('incomplete offline recovery receipt');
+    Result := True;
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TSqlThread.WriteReceipt;
+var
+  Rows: TMyBatch;
+  Prefix: AnsiString;
+  i: LongInt;
+  O: TSyncOut;
+begin
+  FConn.Exec('DELETE FROM zs_db_recovery WHERE server_id=' + MyInt(FServerId));
+  Rows := TMyBatch.Create(FConn, 'INSERT INTO zs_db_recovery (server_id,row_no,checkpoint,kind,local_id,' +
+    'new_id,record_key,data,version,deleted,merged_into) VALUES', '', 1024 * 1024);
+  try
+    Prefix := '(' + MyInt(FServerId) + ',';
+    Rows.Add(Prefix + '0,' + MyStr(FCheckpoint) + ',0,' + MyInt(FOutCount) + ',0,' + MyBin('') + ',' +
+      MyBin('') + ',0,0,0)');
+    for i := 0 to FOutCount - 1 do
+    begin
+      O := FRes.Rows[i];
+      Rows.Add(Prefix + MyInt(i + 1) + ',' + MyStr(FCheckpoint) + ',' + MyInt(O.Kind) + ',' +
+        MyInt(O.Id) + ',' + MyInt(O.NewId) + ',' + MyBin(O.Key) + ',' + MyBin(O.Data) + ',' +
+        MyInt(O.Version) + ',' + MyInt(Ord(O.Deleted)) + ',' + MyInt(O.MergedInto) + ')');
+    end;
+    Rows.Flush;
+  finally
+    Rows.Free;
+  end;
+end;
+
 { The changes of this server go in: one transaction, after the turn on the seq row. Every row
   is read with a lock, merged with what this server changed since it last saw it, and written
   back with the next seq. }
@@ -558,6 +632,11 @@ begin
     Seq := MetaValue(FConn, 'seq', True);
     if Seq < 0 then
       raise EMyError.CreateCode(0, 'the row seq of zs_db_meta is missing');
+    if (FCheckpoint <> '') and ReadReceipt then
+    begin
+      FConn.Exec('COMMIT');
+      Exit;
+    end;
     Inc(Seq);
     SeqText := MyInt(Seq);
 
@@ -793,7 +872,7 @@ begin
       except
         on Ex: Exception do
         begin
-          if (Ex is EMyError) and (EMyError(Ex).Code = 0) then
+          if (FCheckpoint <> '') or ((Ex is EMyError) and (EMyError(Ex).Code = 0)) then
             raise;
           FConn.Exec('ROLLBACK TO SAVEPOINT zs_pm');
           FOutCount := Mark;
@@ -802,6 +881,11 @@ begin
       end;
     end;
 
+    if FCheckpoint <> '' then
+    begin
+      if FStop then raise Exception.Create('offline recovery interrupted');
+      WriteReceipt;
+    end;
     FConn.Exec('UPDATE zs_db_meta SET value = ' + SeqText + ' WHERE name = ''seq''');
     { the mark of this server's last write: a COMMIT whose answer is lost can be looked up (Landed) }
     FConn.Exec('INSERT INTO zs_db_meta (name, value) VALUES (' + MyStr('push_' + IntToStr(FServerId)) + ', ' + SeqText +
@@ -1284,10 +1368,11 @@ begin
 end;
 
 procedure TSqlThread.Submit(const Items: TSyncItems; const Jobs: TSyncJobs; PullSeq, PMPullSeq: Int64; NeedIds,
-  CheckJoin: Boolean);
+  CheckJoin: Boolean; const Checkpoint: AnsiString);
 begin
   EnterCriticalSection(FLock);
   try
+    FCheckpoint := Checkpoint;
     FItems := Items;
     FJobs := Copy(Jobs);
     FPullSeq := PullSeq;
@@ -1444,6 +1529,8 @@ begin
         { its records of the maps as well: a new account's never went in (they wait for its number),
           an account merged away on another server had its rows added there already }
         E.DB.PM.MergeAccount(O.Id, O.NewId, E.DB.Profiles[Idx]^.SyncBase <> '');
+        { and its climb times and runs ([Climb]): DeleteProfile below would remove them }
+        E.DB.Climb.MergeAccount(O.Id, O.NewId);
         T := E.DB.Profiles[Other]^;
         UniqueProfileLists(T);
         Merge3Profile(T, OB, M, E.Cfg.NameHistoryLimit);
@@ -1510,7 +1597,11 @@ begin
     { its records of the maps: added to the account it went into, as the other server did with the
       rows; otherwise they go with it (that server removed the rows) }
     if E.DB.Valid(Other) then
-      E.DB.PM.MergeAccount(O.Id, O.MergedInto, True)
+    begin
+      E.DB.PM.MergeAccount(O.Id, O.MergedInto, True);
+      { its climb times and runs go into that account as well ([Climb]); this server keeps them }
+      E.DB.Climb.MergeAccount(O.Id, O.MergedInto);
+    end
     else
       E.DB.PM.RemoveAccount(O.Id, True, False);
     E.DB.DeleteProfile(Idx);
@@ -1581,7 +1672,7 @@ begin
   E.DB.Maps[MI].Heat := Copy(E.DB.Maps[MI].Heat);
   Merge3Map(E.DB.Maps[MI], B, R);
   if O.Id > 0 then
-    E.DB.Maps[MI].ID := O.Id;
+    E.DB.ChangeMapId(MI, O.Id);
   E.DB.Maps[MI].SyncBase := O.Data;
   E.DB.Maps[MI].SyncVersion := O.Version;
   E.DB.TouchMap(MI);
@@ -1780,6 +1871,7 @@ type
     Base: AnsiString;
   end;
   TPending = record
+    Checkpoint: AnsiString;
     Accounts: array of TPendAccount;
     Maps: array of TPendMap;
     HasServer: Boolean;
@@ -1799,7 +1891,7 @@ end;
 
 { Every record marked for the next exchange or on its way, with the state the database had
   before; nothing waiting removes the file. The engine thread calls it. }
-procedure WritePending(E: TZSEngine; St: TSqlState);
+function WritePending(E: TZSEngine; St: TSqlState): Boolean;
 var
   Pend: TPending;
   k, n, Idx, Bar: LongInt;
@@ -1809,6 +1901,19 @@ var
   D: TSyncDeletedArray;
   FS: TFileStream;
   Path, Key: AnsiString;
+
+  function RemovePending: Boolean;
+  begin
+    Result := True;
+    if FileExists(Path) and not SysUtils.DeleteFile(Path) then
+    begin
+      St.PendingOnDisk := True;
+      Result := False;
+      E.WriteServer('[ZitroStats] shared database: could not remove ' + Path);
+    end
+    else
+      St.PendingOnDisk := False;
+  end;
 
   procedure PutStr(const V: AnsiString);
   var
@@ -1825,19 +1930,14 @@ var
   end;
 
 begin
+  Result := False;
   Path := PendingPath(E);
   St.PendingAt := MonoMs;
   { a server that is not in the database by the numbers of its files keeps no list: its next start
     joins it with everything the files hold, and a list would go in by the wrong numbers }
   if St.Blocked <> '' then
   begin
-    try
-      if FileExists(Path) then
-        DeleteFile(Path);
-    except
-    end;
-    St.PendingOnDisk := False;
-    Exit;
+    Exit(RemovePending);
   end;
   Pend.Accounts := nil;
   Pend.Maps := nil;
@@ -1929,10 +2029,7 @@ begin
     if (Length(Pend.Accounts) = 0) and (Length(Pend.Maps) = 0) and not Pend.HasServer and (Length(Pend.Seasons) = 0) and
        (Length(Pend.Deleted) = 0) and (Length(Pend.PlayerMaps) = 0) and (Length(Pend.PMGone) = 0) then
     begin
-      if FileExists(Path) then
-        DeleteFile(Path);
-      St.PendingOnDisk := False;
-      Exit;
+      Exit(RemovePending);
     end;
     FS := TFileStream.Create(Path + '.tmp', fmCreate);
     try
@@ -1980,17 +2077,29 @@ begin
         PutStr(Pend.PMGone[k].MapName);
         PutStr(Pend.PMGone[k].Base);
       end;
+      { Old readers ignore this trailer. Each durable publication has its own identity. }
+      PutStr(MD5Print(MD5String(SecureRandomBytes(16))));
+      RequireSync(FS.Handle);
     finally
       FS.Free;
     end;
-    if FileExists(Path) then
-      DeleteFile(Path);
-    RenameFile(Path + '.tmp', Path);
+    if not zs_fileio.ReplaceFile(Path + '.tmp', Path) then
+      raise EInOutError.Create('cannot replace the pending file');
     St.PendingOnDisk := True;
+    Result := True;
   except
     on Ex: Exception do
       E.WriteServer('[ZitroStats] shared database: ' + Path + ' could not be written (' + Ex.Message + ')');
   end;
+end;
+
+function SqlSaveCheckpoint(E: TZSEngine): Boolean;
+var
+  St: TSqlState;
+begin
+  St := State(E);
+  if (St = nil) or (St.Online and not St.PendingOnDisk) then Exit(True);
+  Result := WritePending(E, St);
 end;
 
 { what waited beside the files, when it belongs to this server and this database }
@@ -2059,8 +2168,9 @@ begin
       for k := 0 to n - 1 do
         if not GetInt(Pend.Deleted[k].Id) or not GetInt(Pend.Deleted[k].MergedInto) then Exit;
       { the player-on-map records ([Matrix]); a file an older library wrote ends before them }
-      if GetInt(n) then
+      if FS.Position < FS.Size then
       begin
+        if not GetInt(n) then Exit;
         if (n < 0) or (n > FS.Size) then Exit;
         SetLength(Pend.PlayerMaps, n);
         for k := 0 to n - 1 do
@@ -2075,6 +2185,12 @@ begin
           if not GetInt(Pend.PMGone[k].AccountId) or not GetStr(Pend.PMGone[k].MapName) or
              not GetStr(Pend.PMGone[k].Base) then Exit;
       end;
+      if FS.Position < FS.Size then
+      begin
+        if not GetStr(Pend.Checkpoint) or (Length(Pend.Checkpoint) <> 32) or (FS.Position <> FS.Size) then Exit;
+      end
+      else
+        Pend.Checkpoint := MD5Print(MD5File(PendingPath(E)));
       Result := True;
     finally
       FS.Free;
@@ -2343,7 +2459,7 @@ end;
   PUSH_CHUNK accounts at a time: one exchange holds the turn of every server only that long, and
   the rest stays marked for the next one. All sends everything at once (PushPending: the database
   is read right after it). }
-procedure SubmitBatch(E: TZSEngine; St: TSqlState; All: Boolean = False);
+procedure SubmitBatch(E: TZSEngine; St: TSqlState; All: Boolean = False; const Checkpoint: AnsiString = '');
 var
   PIdx, MIdx, SIdx, PMIdx: TIntArray;
   Del: TSyncDeletedArray;
@@ -2355,7 +2471,19 @@ var
   P: PPlayerProfile;
   PR: PPlayerMapStats;
   Snap: TSnapObj;
-  Key: AnsiString;
+  Key, Receipt: AnsiString;
+  Hash: TMD5Context;
+  Digest: TMD5Digest;
+
+  procedure HashString(const S: AnsiString);
+  var
+    L: LongInt;
+  begin
+    L := Length(S);
+    MD5Update(Hash, L, SizeOf(L));
+    if L > 0 then MD5Update(Hash, PAnsiChar(S)^, L);
+  end;
+
 begin
   E.DB.TakeSyncWork(PIdx, MIdx, Srv, SIdx, Del);
   E.DB.PM.TakeSyncWork(PMIdx, PMGone);
@@ -2504,13 +2632,31 @@ begin
       Jobs[j].Day := StrToIntDef(Copy(St.Jobs[k], Pos('|', St.Jobs[k]) + 1, MaxInt), 0);
       Jobs[j].Granted := 0;
     end;
+  Receipt := '';
+  if Checkpoint <> '' then
+  begin
+    { The side file names the bases; the snapshot and journals supply the current values. }
+    MD5Init(Hash);
+    HashString(Checkpoint);
+    for k := 0 to High(Items) do
+    begin
+      MD5Update(Hash, Items[k].Kind, SizeOf(Items[k].Kind));
+      MD5Update(Hash, Items[k].Id, SizeOf(Items[k].Id));
+      MD5Update(Hash, Items[k].MergedInto, SizeOf(Items[k].MergedInto));
+      HashString(Items[k].Key);
+      HashString(Items[k].Base);
+      HashString(Items[k].Snap);
+    end;
+    MD5Final(Hash, Digest);
+    Receipt := MD5Print(Digest);
+  end;
   if St.NeedFull then
   begin
-    St.Thread.Submit(Items, Jobs, 0, 0, St.IdEnd - St.IdNext < ID_LOW, not St.Joined);
+    St.Thread.Submit(Items, Jobs, 0, 0, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt);
     St.NeedFull := False;
   end
   else
-    St.Thread.Submit(Items, Jobs, St.PullSeq, St.PMPullSeq, St.IdEnd - St.IdNext < ID_LOW, not St.Joined);
+    St.Thread.Submit(Items, Jobs, St.PullSeq, St.PMPullSeq, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt);
   St.Busy := True;
 end;
 
@@ -2526,13 +2672,14 @@ begin
   MyPrepareTable(C, 'zs_db_server', SRV_COLS, SRV_KEYS);
   MyPrepareTable(C, 'zs_db_seasons', SEASON_COLS, SEASON_KEYS);
   MyPrepareTable(C, 'zs_db_meta', META_COLS, META_KEYS);
+  MyPrepareTable(C, 'zs_db_recovery', REC_COLS, REC_KEYS);
   MyPrepareTable(C, 'zs_db_jobs', JOB_COLS, JOB_KEYS);
   MyPrepareTable(C, 'zs_db_player_maps', PM_COLS, PM_KEYS);
   { the servers take turns by row locks inside transactions: a table made by hand with another
     engine (MyISAM has neither) would let them write over each other's changes }
   R := C.Query('SELECT table_name, engine FROM information_schema.tables WHERE table_schema = DATABASE() AND ' +
     'table_name IN (''zs_db_accounts'', ''zs_db_maps'', ''zs_db_server'', ''zs_db_seasons'', ''zs_db_meta'', ' +
-    '''zs_db_jobs'', ''zs_db_player_maps'')');
+    '''zs_db_jobs'', ''zs_db_player_maps'', ''zs_db_recovery'')');
   try
     for i := 0 to R.RowCount - 1 do
       if not SameText(R.Str(i, 1), 'InnoDB') then
@@ -3090,7 +3237,7 @@ begin
   { nothing comes back: the whole database is read after this, so everything goes in at once }
   St.PullSeq := High(Int64);
   St.PMPullSeq := High(Int64);
-  SubmitBatch(E, St, True);
+  SubmitBatch(E, St, True, Pend.Checkpoint);
   T0 := MonoMs;
   Got := False;
   while MonoMs - T0 < 30000 do

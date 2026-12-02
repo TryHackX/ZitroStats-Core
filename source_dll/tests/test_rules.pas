@@ -29,6 +29,14 @@ begin
   DB.RefreshRanks(Result);
 end;
 
+{ an account that played a session that counts (ProtectSessionSeconds and ProtectEventsPerDay) DaysAgo
+  days ago: the daily balance and check points pay only such accounts (5.8) }
+function MkPlayer(const Name: AnsiString; Points: LongInt; DaysAgo: Double): LongInt;
+begin
+  Result := Mk(Name, Points, DaysAgo);
+  DB.Profiles[Result]^.ActivityForProtectDays := DayKey(DB.NowValue - DaysAgo);
+end;
+
 function TotalPoints: Int64;
 var
   i: LongInt;
@@ -68,7 +76,7 @@ begin
   Warn := TStringList.Create;
   SetConfigDefaults(Cfg);
   Check('shipped settings.ini loads without warnings', LoadConfigFile(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + '..' +
-    PathDelim + '..' + PathDelim + 'settings.ini', Cfg, Warn) and (Warn.Count = 0));
+    PathDelim + '..' + PathDelim + 'settings.example.ini', Cfg, Warn) and (Warn.Count = 0));
   for i := 0 to Warn.Count - 1 do
     WriteLn('       ', Warn[i]);
   Bad := TStringList.Create;
@@ -299,7 +307,7 @@ begin
   for i := 1 to 40 do
     Mk('Pro' + IntToStr(i), 2600, 0);
   for i := 1 to 20 do
-    Mk('Rec' + IntToStr(i), 1000, 0);
+    MkPlayer('Rec' + IntToStr(i), 1000, 0);
   for i := 1 to 30 do
     Mk('Gone' + IntToStr(i), 1500, 40);
   for i := 1 to 10 do
@@ -350,9 +358,55 @@ begin
   FreshDB(T0);
   Cfg.CheckPointsEnabled := True;
   for i := 1 to 10 do
-    Mk('Def' + IntToStr(i), 900, 0);
+    MkPlayer('Def' + IntToStr(i), 900, 0);
   DailyMaintenance(DB, Cfg, Rep);
   Check('deficit paid gently to active players', (Rep.CheckPaid = 250) and (TotalPoints = 9250));
+
+  { 5.8: the pool and the missing points go only to the accounts that played a session that counts
+    within BalanceRecipientDays (1: yesterday or today); joining alone is no longer enough (one-time
+    visitors without a kill ended up above the best players), and a session three days ago is too old }
+  FreshDB(T0);
+  Cfg.CheckPointsEnabled := False;
+  { the best places are active (they pay nothing, and above BalanceRecipientMaxPoints get nothing): every
+    inactive account below them pays 35 }
+  for i := 1 to 40 do
+    Mk('Pro' + IntToStr(i), 2600, 0);
+  for i := 1 to 100 do
+    Mk('Idle' + IntToStr(i), 1500, 40);
+  for i := 1 to 15 do
+    Mk('Join' + IntToStr(i), 1000, 0);
+  for i := 1 to 5 do
+    MkPlayer('Play' + IntToStr(i), 1000, 0);
+  a := MkPlayer('Yesterday', 1000, 1);
+  c := MkPlayer('ThreeDays', 1000, 3);
+  DailyMaintenance(DB, Cfg, Rep);
+  Ok := True;
+  for i := 0 to DB.ProfileCount - 1 do
+    if (DB.Profiles[i] <> nil) and (Copy(DB.Profiles[i]^.ActiveName, 1, 4) = 'Join') and (DB.Profiles[i]^.Points <> 1000) then
+      Ok := False;
+  Check('5.8: an account that only joined gets nothing', Ok);
+  Check('5.8: the players of today and yesterday get the pool', (Rep.Recipients = 6) and
+    (DB.Profiles[a]^.Points = 1000 + Cfg.BalanceMaxPayout) and (Rep.Paid = 6 * Cfg.BalanceMaxPayout));
+  Check('5.8: a session three days ago is too old', DB.Profiles[c]^.Points = 1000);
+  Check('5.8: the balance still runs with enough active accounts (the gate counts every active account)',
+    Rep.Collected = 100 * 35);
+  Cfg.CheckPointsEnabled := True;
+  FreshDB(T0);
+  for i := 1 to 10 do
+    Mk('JoinDef' + IntToStr(i), 900, 0);
+  for i := 1 to 2 do
+    MkPlayer('PlayDef' + IntToStr(i), 900, 0);
+  DailyMaintenance(DB, Cfg, Rep);
+  Check('5.8: check points pays only the players', (Rep.CheckPaid = 50) and (TotalPoints = 12 * 900 + 50));
+  { the day of a session that counts is kept in decay mode too (no protection day there) }
+  Cfg.InactivityMode := 'decay';
+  FreshDB(T0);
+  a := Mk('Decayer', 1000, 0);
+  AddActivity(DB, a, GS_CTF, 6, 4, 0, 0, 0, 0, 0, 120);
+  NoteProtectionActivity(DB, a, Cfg);
+  Check('5.8: decay mode keeps the day of a session that counts, without protection days',
+    (DB.Profiles[a]^.ActivityForProtectDays = DayKey(T0)) and (DB.Profiles[a]^.ProtectionDays = 0));
+  Cfg.InactivityMode := 'protection';
   FreshDB(T0);
   for i := 1 to 5 do
     Mk('Old' + IntToStr(i), 3000, 60);

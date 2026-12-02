@@ -25,7 +25,7 @@ unit zs_identity;
 interface
 
 uses
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_account_directory;
 
 const
   AUTH_REGISTER = 1;
@@ -54,6 +54,8 @@ type
     NextReminder: Double;
     GraceActionDone: Boolean;
     PendingTag: LongInt;
+    PendingAccount:TAccountAuth;
+    NextDirectoryCheck:Int64;
     PendingSalt: AnsiString;
     PendingIter: LongInt;    { the rounds the new password of the pending request is hashed with }
     MailTag: LongInt;
@@ -96,6 +98,7 @@ type
   end;
 
   TAdminOp = record
+    Account:TAccountAuth;
     Tag: LongInt;
     ProfileId: LongInt;
     SaltHex: AnsiString;
@@ -104,6 +107,7 @@ type
 
   TIdentityManager = class
   private
+    FDirectory:TAccountDirectory;
     FDB: TStatsDB;
     FCfg: PZSConfig;
     FHost: TIdentityHost;
@@ -114,6 +118,9 @@ type
     FMailDay: LongInt;
     FMailToday: LongInt;
     FMailSources: array of TMailSourceRec;
+    function RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
+    function SaveCredentials(Index,Slot:LongInt;const Auth:TAccountAuth;const Hash,Salt:AnsiString;
+      Iterations:LongInt;const Email:AnsiString; Administrator:Boolean=False):Boolean;
     function NowT: Double; inline;
     function SecNow: Double;
     function NextTag: LongInt;
@@ -158,6 +165,8 @@ type
   public
     Slots: array[1..MAX_PLAYERS] of TSlotIdentity;
     constructor Create(DB: TStatsDB; Cfg: PZSConfig; Host: TIdentityHost);
+    destructor Destroy; override;
+    procedure OpenDirectory(const Epoch:AnsiString);
     procedure Join(Slot: LongInt; const Name, Steam, Hwid, IP: AnsiString; Human: Boolean);
     procedure SteamAuth(Slot: LongInt; const Steam: AnsiString);
     procedure SteamAuthFailed(Slot: LongInt);
@@ -171,7 +180,7 @@ type
     function HandleCommand(Slot: LongInt; const Words: TStringArray; FromChat: Boolean): Boolean;
     procedure HandleServiceResult(const R: TServiceResult);
     function AdminSetPassword(Index: LongInt; const Password: AnsiString; out Msg: AnsiString): Boolean;
-    procedure AdminUnregister(Index: LongInt);
+    function AdminUnregister(Index: LongInt):Boolean;
   end;
 
 function NormalizeSteam(const S: AnsiString): AnsiString;
@@ -288,6 +297,62 @@ end;
 function TIdentityManager.NowT: Double;
 begin
   Result := FDB.NowValue;
+end;
+
+destructor TIdentityManager.Destroy;
+begin
+  FDirectory.Free;
+  inherited Destroy;
+end;
+
+procedure TIdentityManager.OpenDirectory(const Epoch:AnsiString);
+begin
+  if FDirectory=nil then FDirectory:=TAccountDirectory.Create(FCfg^);
+  FDirectory.Bootstrap(FDB,Epoch);
+end;
+
+function TIdentityManager.RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
+var P:PPlayerProfile; Changed:Boolean; Slot:LongInt;
+begin
+  Auth:=Default(TAccountAuth);
+  if not FDB.Valid(Index) then Exit(False);
+  P:=FDB.Profiles[Index];
+  if (FDirectory=nil) or IsRealSteam(P^.ActiveSteam) then Exit(True);
+  try Auth:=FDirectory.Resolve(P^);
+  except on E:Exception do Exit(False); end;
+  Changed:=(not SameText(P^.PassHash,Auth.Hash)) or (not SameText(P^.PassSalt,Auth.Salt))
+    or ((Auth.Hash<>'') and (P^.PassIter<>Auth.Iterations));
+  if Changed or (P^.Email<>Auth.Email) or (P^.EmailVerified<>(Auth.Email<>'')) then begin
+    FDB.BeginIdentityChange(Index);
+    P^.PassHash:=Auth.Hash; P^.PassSalt:=Auth.Salt; P^.PassIter:=Auth.Iterations;
+    P^.Email:=Auth.Email; P^.EmailVerified:=Auth.Email<>'';
+    P^.EmailPending:=''; P^.EmailCodeHash:=''; P^.EmailCodeExpire:=0;
+    P^.ResetCodeHash:=''; P^.ResetCodeExpire:=0;
+    if Changed then begin
+      P^.TrustedDevices:=nil; P^.PassSetTime:=SecNow;
+      if Auth.Hash='' then P^.PassSetTime:=0;
+    end;
+    FDB.EndIdentityChange(Index); FDB.Touch(Index);
+    if Changed then for Slot:=1 to MAX_PLAYERS do
+      if Slots[Slot].InUse and (Slots[Slot].ProfileId=P^.ID) then begin
+        Slots[Slot].LockSince:=NowT; Slots[Slot].NextReminder:=NowT;
+        Slots[Slot].GraceActionDone:=False;
+        Bind(Slot,Index,Auth.Hash='');
+      end;
+  end;
+  Result:=True;
+end;
+
+function TIdentityManager.SaveCredentials(Index,Slot:LongInt;const Auth:TAccountAuth;const Hash,Salt:AnsiString;
+  Iterations:LongInt;const Email:AnsiString;Administrator:Boolean):Boolean;
+begin
+  if FDirectory=nil then Exit(True);
+  try Result:=FDirectory.Change(FDB.Profiles[Index]^,Auth,Hash,Salt,Iterations,Email,Administrator);
+  except on E:Exception do Result:=False; end;
+  if not Result then begin
+    if Slot>0 then Tell(Slot,'Account update unavailable or changed elsewhere. Please retry.',CLR_BAD)
+    else FHost.Audit('Shared account update refused (network policy, changed account or SQL unavailable).');
+  end;
 end;
 
 { the security times of an account (locks, codes, trusted computers, the date of the password, the
@@ -471,6 +536,7 @@ var
   Target, Hint, Ghost: LongInt;
   Busy: Boolean;
   P: PPlayerProfile;
+  A:TAccountAuth;
 begin
   S := @Slots[Slot];
   S^.SteamDeadline := 0;
@@ -487,7 +553,8 @@ begin
       Target := CreateFor(Slot);
     Bind(Slot, Target, True);
     { a computer account made while Steam was late is kept only when something was played on it }
-    if FDB.Valid(Ghost) and (FDB.Profiles[Ghost]^.ID <> S^.ProfileId) and IsDisposableProfile(FDB.Profiles[Ghost]^) then
+    if FDB.Valid(Ghost) and (FDB.Profiles[Ghost]^.ID <> S^.ProfileId) and IsDisposableProfile(FDB.Profiles[Ghost]^) and
+       not FDB.Climb.HasAccount(FDB.Profiles[Ghost]^.ID) then
       FDB.DeleteProfile(Ghost);
     Exit;
   end;
@@ -510,6 +577,12 @@ begin
         [FDB.Profiles[Hint]^.ID, FDB.Profiles[Hint]^.ID]), CLR_HINT);
   end;
   P := FDB.Profiles[Target];
+  if not RefreshAccount(Target,A) then begin
+    Unbind(Slot,'Waiting for the shared account database.');
+    S^.SteamDeadline:=NowT+5/DAY_SECONDS;
+    Exit;
+  end;
+  S^.NextDirectoryCheck:=MonoMs+10000;
   Bind(Slot, Target, not IsRegistered(P^) or DeviceTrusted(P^, S^.Hwid, S^.IP));
 end;
 
@@ -641,9 +714,10 @@ begin
     FDB.Profiles[Idx]^.LastPlayedTime := NowT;
     FDB.Touch(Idx);
   end;
-  { nothing worth keeping from an account created for this short visit }
+  { nothing worth keeping from an account created for this short visit (a climb finished is something:
+    a climb server has no kills, no shots and no flags of the game to keep an account by) }
   Ghost := FDB.IndexOfId(Slots[Slot].CreatedId);
-  if FDB.Valid(Ghost) and IsDisposableProfile(FDB.Profiles[Ghost]^) then
+  if FDB.Valid(Ghost) and IsDisposableProfile(FDB.Profiles[Ghost]^) and not FDB.Climb.HasAccount(FDB.Profiles[Ghost]^.ID) then
     FDB.DeleteProfile(Ghost);
   ResetSlot(Slot);
 end;
@@ -655,6 +729,7 @@ var
   Act: AnsiString;
   Idx: LongInt;
   LockEnd: Double;
+  A:TAccountAuth;
 begin
   for Slot := 1 to MAX_PLAYERS do
   begin
@@ -669,6 +744,11 @@ begin
     end
     else if (S^.ProfileId > 0) and (ProfileIndex(Slot) < 0) then
       FinalizeSlot(Slot); { the account was removed while the player was online }
+    if (FDirectory<>nil) and (S^.ProfileId>0) and not IsRealSteam(S^.Steam) and
+      (MonoMs>=S^.NextDirectoryCheck) then begin
+      S^.NextDirectoryCheck:=MonoMs+10000;
+      RefreshAccount(ProfileIndex(Slot),A);
+    end;
     if not S^.Locked then
       Continue;
     Idx := ProfileIndex(Slot);
@@ -968,7 +1048,20 @@ function TIdentityManager.SubmitHash(Slot, Op, ProfileId: LongInt; const Pw, Sal
   const Pw2, Salt2: AnsiString; Iter2: LongInt): Boolean;
 var
   Job: TServiceJob;
+  A:TAccountAuth; Idx:LongInt; BeforeHash,BeforeSalt,BeforeEmail:AnsiString;
 begin
+  if (FDirectory<>nil) and (Slot>0) then begin
+    Idx:=FDB.IndexOfId(ProfileId);
+    if not FDB.Valid(Idx) then Exit(False);
+    BeforeHash:=FDB.Profiles[Idx]^.PassHash; BeforeSalt:=FDB.Profiles[Idx]^.PassSalt;
+    BeforeEmail:=FDB.Profiles[Idx]^.Email;
+    if not RefreshAccount(Idx,A) or (BeforeHash<>FDB.Profiles[Idx]^.PassHash) or
+       (BeforeSalt<>FDB.Profiles[Idx]^.PassSalt) or (BeforeEmail<>FDB.Profiles[Idx]^.Email) then begin
+      Tell(Slot,'Could not confirm the current account. Retry the command.',CLR_WARN);
+      Exit(False);
+    end;
+    Slots[Slot].PendingAccount:=A;
+  end;
   Job := NewServiceJob(svHash);
   Job.Tag := NextTag;
   Job.Slot := Slot;
@@ -1266,6 +1359,7 @@ end;
 function TIdentityManager.HandleCommand(Slot: LongInt; const Words: TStringArray; FromChat: Boolean): Boolean;
 var
   Cmd: AnsiString;
+  A:TAccountAuth; Idx:LongInt;
 begin
   Result := False;
   if (Length(Words) = 0) or (Slot < 1) or (Slot > MAX_PLAYERS) or not Slots[Slot].InUse then
@@ -1280,6 +1374,11 @@ begin
   Result := True;
   if not Slots[Slot].Human then
     Exit;
+  if FromChat and ((Cmd = 'setemail') or (Cmd = 'verifyemail') or (Cmd = 'forgotpass')) then
+  begin
+    Tell(Slot, 'Use /' + Cmd + ' as a private slash command for account recovery.', CLR_WARN);
+    Exit;
+  end;
   if FromChat and ((Cmd = 'register') or (Cmd = 'login') or (Cmd = 'changepass') or (Cmd = 'resetpass') or
      (Cmd = 'removemypass')) then
   begin
@@ -1292,6 +1391,11 @@ begin
   if IsPending(Slot) then
   begin
     Tell(Slot, 'Your account is still being checked, try again in a few seconds.', CLR_WARN);
+    Exit;
+  end;
+  Idx:=ProfileIndex(Slot);
+  if (FDirectory<>nil) and FDB.Valid(Idx) and not RefreshAccount(Idx,A) then begin
+    Tell(Slot,'Shared account database unavailable. Retry in a moment.',CLR_WARN);
     Exit;
   end;
   if Cmd = 'account' then
@@ -1569,7 +1673,7 @@ begin
   end;
   WipeString(Code);
   if Sent then
-    Tell(Slot, 'Code sent to ' + MaskEmail(Addr) + '. Type /verifyemail <code>', CLR_GOOD);
+    Tell(Slot, 'Verification e-mail queued for ' + MaskEmail(Addr) + '.', CLR_HINT);
 end;
 
 procedure TIdentityManager.CmdVerifyEmail(Slot: LongInt; const W: TStringArray);
@@ -1577,6 +1681,7 @@ var
   S: ^TSlotIdentity;
   Idx: LongInt;
   P: PPlayerProfile;
+  A:TAccountAuth;
 begin
   S := @Slots[Slot];
   if Length(W) <> 2 then
@@ -1590,6 +1695,7 @@ begin
     Tell(Slot, 'Log in to a registered account first.', CLR_BAD);
     Exit;
   end;
+  if not RefreshAccount(Idx,A) or S^.Locked then Exit;
   P := FDB.Profiles[Idx];
   if (P^.EmailPending = '') or (P^.EmailCodeHash = '') then
   begin
@@ -1620,6 +1726,7 @@ begin
       Tell(Slot, Format('Wrong code (%d/%d).', [S^.CodeAttempts, MAX_CODE_ATTEMPTS]), CLR_BAD);
     Exit;
   end;
+  if not SaveCredentials(Idx,Slot,A,P^.PassHash,P^.PassSalt,P^.PassIter,P^.EmailPending) then Exit;
   P^.Email := P^.EmailPending;
   P^.EmailVerified := True;
   P^.EmailPending := '';
@@ -1636,6 +1743,7 @@ var
   Target, Cur, k: LongInt;
   P: PPlayerProfile;
   Code, Msg: AnsiString;
+  A:TAccountAuth;
   Sent: Boolean;
 begin
   S := @Slots[Slot];
@@ -1656,7 +1764,7 @@ begin
     Target := Cur
   else
     Target := -1;
-  if not FDB.Valid(Target) or not IsRegistered(FDB.Profiles[Target]^) or IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) then
+  if not RefreshAccount(Target,A) or not IsRegistered(FDB.Profiles[Target]^) or IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) then
   begin
     Tell(Slot, 'No registered account found. Usage: /forgotpass <#id>', CLR_BAD);
     Exit;
@@ -1695,8 +1803,7 @@ begin
   if not Sent then
     Exit;
   FHost.Audit(Format('account #%d (%s): password reset requested from %s', [P^.ID, P^.ActiveName, S^.IP]));
-  Tell(Slot, 'A reset code was sent to the e-mail address of this account.', CLR_GOOD);
-  Tell(Slot, 'Then type: /resetpass <code> <new password> <new password>', CLR_HINT);
+  Tell(Slot, 'Password reset e-mail queued.', CLR_HINT);
 end;
 
 procedure TIdentityManager.CmdResetPass(Slot: LongInt; const W: TStringArray);
@@ -1705,6 +1812,7 @@ var
   Target, k: LongInt;
   P: PPlayerProfile;
   Msg, Salt: AnsiString;
+  A:TAccountAuth;
 begin
   S := @Slots[Slot];
   if Length(W) <> 4 then
@@ -1717,7 +1825,7 @@ begin
   Target := FDB.IndexOfId(S^.ResetTargetId);
   if not FDB.Valid(Target) and S^.Locked then
     Target := ProfileIndex(Slot);
-  if not FDB.Valid(Target) or not IsRegistered(FDB.Profiles[Target]^) then
+  if not RefreshAccount(Target,A) or not IsRegistered(FDB.Profiles[Target]^) then
   begin
     Tell(Slot, 'Request a code first: /forgotpass', CLR_BAD);
     Exit;
@@ -1879,15 +1987,21 @@ var
   SaltHex, Why: AnsiString;
   Op: TAdminOp;
   Found: Boolean;
+  A:TAccountAuth;
 begin
   if R.Kind = svMail then
   begin
     Slot := R.Slot;
-    if (Slot >= 1) and (Slot <= MAX_PLAYERS) and Slots[Slot].InUse and (Slots[Slot].MailTag = R.Tag) then
+    if (Slot >= 1) and (Slot <= MAX_PLAYERS) and Slots[Slot].InUse and (R.Tag <> 0) and
+        (Slots[Slot].MailTag = R.Tag) then
     begin
       Slots[Slot].MailTag := 0;
       if not R.Ok then
-        Tell(Slot, 'Sending the e-mail failed. Try again later.', CLR_BAD);
+        Tell(Slot, 'Sending the e-mail failed. Try again later.', CLR_BAD)
+      else if R.Op = AUTH_MAIL_VERIFY then
+        Tell(Slot, 'Mail service accepted the verification e-mail. Type /verifyemail <code> when it arrives.', CLR_GOOD)
+      else if R.Op = AUTH_MAIL_RESET then
+        Tell(Slot, 'Mail service accepted the password reset e-mail. Type /resetpass <code> <new password> <new password> when it arrives.', CLR_GOOD);
     end;
     if not R.Ok then
       FHost.Audit('mail: delivery failed: ' + R.Message);
@@ -1924,6 +2038,7 @@ begin
     if Found and R.Ok and FDB.Valid(Idx) then
     begin
       P := FDB.Profiles[Idx];
+      if not SaveCredentials(Idx,0,Op.Account,R.Hash,Op.SaltHex,Op.Iterations,P^.Email,True) then Exit;
       FDB.BeginIdentityChange(Idx);
       P^.PassHash := R.Hash;
       P^.PassSalt := Op.SaltHex;
@@ -1934,6 +2049,11 @@ begin
       P^.LoginLockUntil := 0;
       FDB.EndIdentityChange(Idx);
       FDB.Touch(Idx);
+      if FDirectory<>nil then for k:=1 to MAX_PLAYERS do
+        if Slots[k].InUse and (Slots[k].ProfileId=P^.ID) then begin
+          Slots[k].GraceActionDone:=False; Slots[k].LockSince:=NowT; Slots[k].NextReminder:=NowT;
+          Bind(k,Idx,False);
+        end;
       FHost.Audit(Format('account #%d (%s): password set by an admin', [P^.ID, P^.ActiveName]));
     end;
     Exit;
@@ -1957,11 +2077,17 @@ begin
     Exit;
   end;
   P := FDB.Profiles[Idx];
+  if (FDirectory<>nil) and (not RefreshAccount(Idx,A) or (S^.PendingAccount.Id<>A.Id) or
+       (S^.PendingAccount.Revision<>A.Revision)) then begin
+    Tell(Slot,'The account changed or is unavailable. Retry the command.',CLR_WARN);
+    Exit;
+  end;
   case R.Op of
     AUTH_REGISTER:
       begin
         if IsRegistered(P^) or (ProfileIndex(Slot) <> Idx) or S^.Locked then
           Exit;
+        if not SaveCredentials(Idx,Slot,A,R.Hash,SaltHex,Iter,'') then Exit;
         FDB.BeginIdentityChange(Idx);
         P^.PassHash := R.Hash;
         P^.PassSalt := SaltHex;
@@ -1999,6 +2125,7 @@ begin
           LoginFailed(Slot, Idx, 'The current password is wrong.');
           Exit;
         end;
+        if not SaveCredentials(Idx,Slot,A,R.Hash2,SaltHex,Iter,P^.Email) then Exit;
         P^.PassHash := R.Hash2;
         P^.PassSalt := SaltHex;
         P^.PassSetTime := SecNow;
@@ -2018,6 +2145,8 @@ begin
           LoginFailed(Slot, Idx, 'The password is wrong.');
           Exit;
         end;
+        if not SaveCredentials(Idx,Slot,A,'','',0,'') then Exit;
+        P^.Email:=''; P^.EmailVerified:=False;
         P^.PassHash := '';
         P^.PassSalt := '';
         P^.PassIter := 0;
@@ -2034,6 +2163,7 @@ begin
       begin
         if not IsRegistered(P^) then
           Exit;
+        if not SaveCredentials(Idx,Slot,A,R.Hash,SaltHex,Iter,P^.Email) then Exit;
         P^.PassHash := R.Hash;
         P^.PassSalt := SaltHex;
         P^.PassIter := Iter;
@@ -2055,6 +2185,7 @@ function TIdentityManager.AdminSetPassword(Index: LongInt; const Password: AnsiS
 var
   Salt: AnsiString;
   n: LongInt;
+  A:TAccountAuth;
 begin
   Result := False;
   if not FDB.Valid(Index) then
@@ -2069,6 +2200,7 @@ begin
   end;
   if not ValidPassword(Password, FDB.Profiles[Index]^.ActiveName, Msg) then
     Exit;
+  if not RefreshAccount(Index,A) then begin Msg:='Shared account database is unavailable.'; Exit; end;
   Salt := SecureRandomBytes(16);
   if not SubmitHash(0, AUTH_ADMINSET, FDB.Profiles[Index]^.ID, Password, Salt, FCfg^.PasswordIterations, '', '') then
   begin
@@ -2078,6 +2210,7 @@ begin
   n := Length(FAdminOps);
   SetLength(FAdminOps, n + 1);
   FAdminOps[n].Tag := FNextTag;
+  FAdminOps[n].Account:=A;
   FAdminOps[n].ProfileId := FDB.Profiles[Index]^.ID;
   FAdminOps[n].SaltHex := BytesToHex(Salt);
   FAdminOps[n].Iterations := Max(1, FCfg^.PasswordIterations);
@@ -2085,13 +2218,17 @@ begin
   Result := True;
 end;
 
-procedure TIdentityManager.AdminUnregister(Index: LongInt);
+function TIdentityManager.AdminUnregister(Index: LongInt):Boolean;
 var
   P: PPlayerProfile;
   k: LongInt;
+  A:TAccountAuth;
 begin
-  if not FDB.Valid(Index) then
-    Exit;
+  Result:=False;
+  if not RefreshAccount(Index,A) then Exit;
+  if IsRealSteam(FDB.Profiles[Index]^.ActiveSteam) then Exit;
+  if not SaveCredentials(Index,0,A,'','',0,'',True) then Exit;
+  Result:=True;
   P := FDB.Profiles[Index];
   FDB.BeginIdentityChange(Index);
   P^.PassHash := '';

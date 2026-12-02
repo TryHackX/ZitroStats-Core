@@ -35,6 +35,9 @@ external {$IFDEF WIN32} 'ZS_Claim_Token@scripts/ZitroStats-Core/zitrostats_dll.d
 procedure ZS_Shutdown();
 external {$IFDEF WIN32} 'ZS_Shutdown@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Shutdown@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
 
+procedure ZS_Ev_Appearance(Slot, Shirt, Pants, Skin: Integer);
+external {$IFDEF WIN32} 'ZS_Ev_Appearance@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Ev_Appearance@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
 procedure ZS_Ev_Join(Slot: Integer; Name, Steam, Hwid, IP: PChar; Team, Human, AdminToken, Tick: Integer);
 external {$IFDEF WIN32} 'ZS_Ev_Join@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Ev_Join@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
 
@@ -157,9 +160,39 @@ function ZS_Ev_Hit(Shooter, Victim, BulletId, Tick: Integer; Damage: Single): In
 external {$IFDEF WIN32} 'ZS_Ev_Hit@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Ev_Hit@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 function ZS_Ev_Death(Killer, Victim, BulletId, Flags, Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Ev_Death@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Ev_Death@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ [Climb] (API 18): the humans who pressed R since the last call (bit = slot - 1), read by the library
+  from the server's memory in ZS_Frame; they start again in this tick }
+procedure ZS_Climb_LiveFlags(Mask: Integer; RedX, RedY, BlueX, BlueY: Single);
+external {$IFDEF WIN32} 'ZS_Climb_LiveFlags@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_LiveFlags@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+procedure ZS_Web_Object(Tick, ID, Style: Integer; X, Y: Single);
+external {$IFDEF WIN32} 'ZS_Web_Object@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Web_Object@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
+function ZS_Climb_Tick(Tick: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ [Climb] (API 19): the marks of this tick - the race markers of !race and the place of the ghost - and
+  their fields (0 slot, 0 = the ghost; 1 x; 2 y; 3 kind: 1 record, 2 best, 3 ghost; 4, 5 speed x 100) }
+function ZS_Climb_Marks(): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_Marks@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Marks@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+function ZS_Climb_Mark(k, Field: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_Mark@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Mark@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ (API 20) the text of a mark: the HUD line with the time counted from the server's ticks }
+function ZS_Climb_MarkText(k: Integer): PChar;
+external {$IFDEF WIN32} 'ZS_Climb_MarkText@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_MarkText@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ (API 21) the slot of the ghost bot, bound with ZS_Bind (0 = gone): 1 = the library writes its soldier
+  every tick (no marks for it), 0 = the marks move it }
+function ZS_Climb_Kits(Op, Id, Value, X, Y: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_Kits@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Kits@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+function ZS_Climb_GhostSlot(Slot: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_GhostSlot@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_GhostSlot@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ (API 23) the same for a track: 0 the ghost of the record, 1 the replay a player asked for (!replay, !ghost) }
+function ZS_Climb_GhostTrack(Track, Slot: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Climb_GhostTrack@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_GhostTrack@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
+procedure ZS_Climb_BotResult(Request, Slot: Integer);
+external {$IFDEF WIN32} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
-  ZS_API_VERSION = 17;
+  ZS_API_VERSION = 26;
 
   { what ZS_Bridges answers }
   BR_HOOK = 1;       { the hook in CreateBullet: shots, grenades and thrown knives come from the server }
@@ -171,6 +204,8 @@ const
   SRC_CHAT = 0;
   SRC_COMMAND = 1;
   SRC_CONSOLE = 2;
+  { a public chat line that is no command: only for the website's live chat ([MySQL] WebLiveChat) }
+  SRC_SAY = 3;
   { the handler a player's command came through (an admin's comes through both) }
   CMD_VIA_COMMAND = 1;
   CMD_VIA_ADMIN = 2;
@@ -193,6 +228,47 @@ const
   ACT_MAP_CHANGE = 12;
   ACT_MAPVOTE = 13;
   MV_ENABLED = 1;
+  { [Climb]: the settings at every map (Int 1 = CF_* flags, Int 2 = the score limit, Int 3 = the
+    respawn time in ticks, -1 = leave them; Int 6 = the team of the climbers), and a player who
+    starts again (Int 1 = CF_RESET_KILL for a kill instead of the instant respawn) }
+  ACT_CLIMB_MAP = 14;
+  ACT_CLIMB_RESPAWN = 15;
+  { SAVE: where the player respawns from now on (Int 1 = 1: at Int 2, Int 3 - his last save; 0 = at
+    the start again) }
+  ACT_CLIMB_SPAWNPOS = 16;
+  { a text in the world of one player (the trail of !trail): as ACT_BIGTEXT }
+  ACT_WORLDTEXT = 17;
+  { the ghost: Int 1 = 1 a dummy bot named Text joins team Int 2 (the one there was goes), 0 = it goes }
+  ACT_CLIMB_GHOST = 18;
+  { the maps list from a file of the server's folder (Text, without .txt): [MapVote] ShuffleMapList,
+    /randomizemaplist }
+  ACT_MAPLIST_LOAD = 19;
+  { the kinds of the marks of a tick (ZS_Climb_Mark field 3) }
+  MARK_WR = 1;
+  MARK_PB = 2;
+  MARK_GHOST = 3;
+  MARK_DISMISS = 8;
+  MARK_HUD = 4;
+  MARK_TRAIL = 5;
+  { API 22 split timer and API 23 viewer line: BigTexts as MARK_HUD }
+  MARK_TIMER = 6;
+  MARK_REPLAY = 7;
+  { the ghost is put back on its way at most this often, unless the library asks }
+  GHOST_SNAP_TICKS = 20;
+  { the bots that run replays (ACT_CLIMB_GHOST Int 3, ZS_Climb_Mark field 0 of a ghost): the record of the
+    map, and the replay a player asked for }
+  GHOST_TRACKS = 2;
+  TRACK_REPLAY = 1;
+  CF_BOOST_KITS = 16;
+  CF_WEB_OBJECTS = 32;
+  CF_ACTIVE = 1;
+  CF_FIXED_START = 2;
+  CF_RESET_KILL = 4;
+  CF_CAP_RESPAWN = 8;
+  KIT_RESET = 0; KIT_POINT = 1; KIT_SCAN = 2; KIT_OBJECT = 3;
+  KIT_PLAN = 4; KIT_PLACED = 5; KIT_PICKUP = 6; KIT_REMOVED = 7;
+  KIT_GRENADE = 17;
+  CLIMB_KILL_DAMAGE = 4000;
 
   { why the maps list goes to the library (ZS_Ev_Map_List) }
   MAPLIST_START = 1;
@@ -359,6 +435,7 @@ var
   RayClearIsTrue: Boolean;
   RayCalibrated: Boolean;
   MapChangeTick: Integer;
+  MapEpochTick: Integer;
   { a team change the library asked for: OnBeforeJoin lets exactly this one through }
   MoveTeam: array[1..32] of Integer;
   { an admin's /setteam, allowed in the tick it was typed }
@@ -377,6 +454,7 @@ var
   ServerKillTick: array[1..32] of Integer;
   { the tick a player last asked to enter a team (OnBeforeJoin, bots too): survival kills him then }
   JoinTick: array[1..32] of Integer;
+  WatchRequest: array[1..32] of Integer;
   { the tick of a player's last respawn: a selfkill in that tick is the server refusing it }
   RespawnTick: array[1..32] of Integer;
   { the last tick a player died for real; survival gives the round away only then }
@@ -449,6 +527,34 @@ var
   ListCheckPos: Integer;
   { an admin changed the list (/addmap, /delmap, /loadlist): it is sent at this tick, 0 = no }
   ListResendTick: Integer;
+  { ---- [Climb] ---- }
+  { the CF_* flags the library sent last (0 = no climb server) and the team of the climbers }
+  KitPointsRead, KitMapActive, KitWork: Boolean;
+  NextKitScan: Integer;
+  ClimbFlags: Integer;
+  ClimbTeamNo: Integer;
+  { the score limit and the respawn time of soldat.ini, noted before the climb ones were set }
+  ClimbSaved: Boolean;
+  ClimbOldScore: Integer;
+  ClimbOldRespawn: Integer;
+  { where every climber starts: the first spawn point of the climbers on this map (FixedStart) }
+  ClimbStartX, ClimbStartY: array[1..4] of Single;
+  ClimbStartFound: array[1..4] of Boolean;
+  ClimbSpawnTeam: array[1..32] of Integer;
+  { SAVE: the place a player respawns at (his last save), and whether OnBeforeRespawn is set for him }
+  ClimbOwnOn: array[1..32] of Boolean;
+  ClimbOwnX: array[1..32] of Single;
+  ClimbOwnY: array[1..32] of Single;
+  ClimbHandler: array[1..32] of Boolean;
+  { the spawn points are looked at again once the new map has settled, 0 = no }
+  ClimbStartTick: Integer;
+  { !race: the layer of the marker (its colour, size and how long it stays come with every mark); the
+    bots of the tracks (0 the ghost of the record, 1 the replay of a player), 0 = none, and the tick each
+    was last put back on its way }
+  ClimbLayer: Integer;
+  GhostIds: array[0..1] of Integer;
+  ReplayBotRequest: Integer;
+  GhostSnapTicks: array[0..1] of Integer;
 
 implementation
 
@@ -556,7 +662,7 @@ begin
     ScoreTeams := 0;
 end;
 
-procedure SendJoin(Player: TActivePlayer);
+procedure SendJoin(Player: TActivePlayer; Bootstrap: Boolean);
 var
   ID: Integer;
   IsHuman, Admin: Boolean;
@@ -585,7 +691,8 @@ begin
   Admin := Player.IsAdmin;
   AdminSent[ID] := BoolInt(Admin);
   ZS_Ev_Join(ID, PChar(PName), PChar(PSteam), PChar(PHwid), PChar(PIp), Player.Team,
-    BoolInt(IsHuman), AdminToken(Admin), Game.TickCount);
+    BoolInt(IsHuman) + 2 * BoolInt(Bootstrap and IsHuman and Player.Alive), AdminToken(Admin), Game.TickCount);
+  if IsHuman then ZS_Ev_Appearance(ID,Player.ShirtColor and $FFFFFF,Player.PantsColor and $FFFFFF,Player.SkinColor and $FFFFFF);
   { the bots too: the library watches their lives }
   if not Bound[ID] then
     if ZS_Bind(ID, Player, Player.X, Player.Y) = 1 then
@@ -599,7 +706,8 @@ var
 begin
   S := MapName;
   LastRealistic := BoolInt(Game.Realistic);
-  ZS_Ev_Map_After(PChar(S), Game.GameStyle, Game.ScoreLimit, Game.TimeLimit, ModeFlags() or Extra, Game.TickCount);
+  MapEpochTick := Game.TickCount;
+  ZS_Ev_Map_After(PChar(S), Game.GameStyle, Game.ScoreLimit, Game.TimeLimit, ModeFlags() or Extra, MapEpochTick);
 end;
 
 { Realistic mode can be switched by a command or by another script while a map runs: the library
@@ -981,6 +1089,435 @@ begin
   Map.SetMap(Target);
 end;
 
+{ ---------------- [Climb] ---------------- }
+
+{ FixedStart: every respawn at the start of the map, and in SAVE mode at the player's last save (the
+  server takes the place, 2.8.2) }
+function HandleClimbBeforeRespawn(Player: TActivePlayer): TVector;
+var
+  ID: Integer;
+begin
+  ID := Player.ID;
+  if ClimbOwnOn[ID] then
+  begin
+    Result.X := ClimbOwnX[ID];
+    Result.Y := ClimbOwnY[ID];
+  end
+  else
+  begin
+    Result.X := ClimbStartX[ClimbSpawnTeam[ID]];
+    Result.Y := ClimbStartY[ClimbSpawnTeam[ID]];
+  end;
+end;
+
+{ the handler only where it gives a place: a player without a save on a server that leaves the
+  start to the server keeps the server's pick }
+procedure SetClimbSpawnFor(ID: Integer);
+var
+  Want: Boolean;
+begin
+  Want := False;
+  if (ClimbFlags and CF_ACTIVE) <> 0 then
+    if ClimbOwnOn[ID] then
+      Want := True
+    else if (ClimbSpawnTeam[ID] >= TEAM_ALPHA) and (ClimbSpawnTeam[ID] <= TEAM_DELTA) then
+      Want := ClimbStartFound[ClimbSpawnTeam[ID]] and ((ClimbFlags and CF_FIXED_START) <> 0);
+  if Want = ClimbHandler[ID] then
+    Exit;
+  ClimbHandler[ID] := Want;
+  if Want then
+    Players[ID].OnBeforeRespawn := @HandleClimbBeforeRespawn
+  else
+    Players[ID].OnBeforeRespawn := nil;
+end;
+
+procedure SetClimbSpawnAll();
+var
+  i: Integer;
+begin
+  for i := 1 to 32 do
+    SetClimbSpawnFor(i);
+end;
+
+{ ACT_CLIMB_SPAWNPOS; a place sent for the map before (a save just before the map changed) comes
+  within the first seconds of the new map and is not taken }
+procedure SetClimbOwnSpawn(ID, Has, X, Y: Integer);
+begin
+  if (Has = 1) and (Game.TickCount - MapChangeTick < MAP_SETTLE_TICKS) then
+    Exit;
+  ClimbOwnOn[ID] := Has = 1;
+  ClimbOwnX[ID] := X;
+  ClimbOwnY[ID] := Y;
+  SetClimbSpawnFor(ID);
+end;
+
+procedure RegisterKitPoints();
+var i, style: Integer; point: TActiveSpawnPoint;
+begin
+  ZS_Climb_Kits(KIT_RESET, 0, 0, 0, 0);
+  KitPointsRead := True;
+  KitMapActive := False;
+  for i := 1 to 255 do begin
+    point := Map.Spawns[i];
+    if point.Active then begin
+      style := point.Style;
+      if (style = 7) or (style = 8) then begin
+        if style = 7 then begin style := KIT_GRENADE; KitMapActive := True end
+        else style := KIT_MEDICAL;
+        ZS_Climb_Kits(KIT_POINT, i, style, Round(point.X), Round(point.Y));
+      end;
+    end;
+  end;
+  NextKitScan := 0;
+end;
+
+procedure SupplyClimbKits(Tick: Integer);
+var
+  i, plan, origin, donor, style: Integer;
+  obj: TActiveMapObject;
+  point: TActiveSpawnPoint;
+  kit: TNewMapObject;
+begin
+  if not KitMapActive then Exit;
+  if Tick >= NextKitScan then begin
+    ZS_Climb_Kits(KIT_SCAN, 0, 0, 0, 0);
+    for i := 1 to 90 do begin
+      obj := Map.Objects[i];
+      if obj.Active then begin
+        style := obj.Style;
+        if (style = KIT_MEDICAL) or (style = KIT_GRENADE) then
+          ZS_Climb_Kits(KIT_OBJECT, i, style, Round(obj.X), Round(obj.Y))
+        else ZS_Climb_Kits(KIT_OBJECT, i, style, 0, 0);
+      end;
+    end;
+    NextKitScan := Tick + 60;
+    KitWork := True;
+  end;
+  if not KitWork then Exit;
+  for i := 1 to 4 do begin
+    plan := ZS_Climb_Kits(KIT_PLAN, 0, 0, 0, 0);
+    if plan = 0 then begin KitWork := False; Exit end;
+    origin := plan mod 256;
+    donor := (plan div 256) mod 256;
+    point := Map.Spawns[origin];
+    if not point.Active then begin KitPointsRead := False; KitMapActive := False; Exit end;
+    if point.Style = 7 then style := KIT_GRENADE
+    else if point.Style = 8 then style := KIT_MEDICAL
+    else begin KitMapActive := False; KitPointsRead := False; Exit end;
+    if donor <> 0 then begin
+      obj := Map.Objects[donor];
+      if (not obj.Active) or (obj.Style <> plan div 65536) then begin NextKitScan := 0; Exit end;
+      obj.Kill;
+      ZS_Climb_Kits(KIT_REMOVED, donor, 0, 0, 0);
+    end;
+    kit := TNewMapObject.Create;
+    try
+      kit.Style := style; kit.X := point.X; kit.Y := point.Y;
+      obj := Map.AddObject(kit);
+      if obj = nil then begin KitWork := False; Exit end;
+      ZS_Climb_Kits(KIT_PLACED, obj.ID, origin, 0, 0);
+    finally
+      kit.Free;
+    end;
+  end;
+end;
+
+{ the first spawn point of the climbers; without one the server picks the spawn as always }
+procedure FindClimbStart();
+var
+  i, T: Integer;
+begin
+  for T := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[T] := False;
+  if (ClimbFlags and CF_ACTIVE) <> 0 then
+  begin
+    for i := 1 to 255 do
+      if Map.Spawns[i].Active then
+      begin
+        T := Map.Spawns[i].Style;
+        if (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+          if not ClimbStartFound[T] then
+          begin
+            ClimbStartX[T] := Map.Spawns[i].X;
+            ClimbStartY[T] := Map.Spawns[i].Y;
+            ClimbStartFound[T] := True;
+          end;
+      end;
+    for i := 1 to 32 do
+      if Players[i].Active then
+      begin
+        T := Players[i].Team;
+        ClimbSpawnTeam[i] := T;
+        if Players[i].Human and (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+          if (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
+            if (T <> ClimbTeamNo) and ClimbStartFound[ClimbTeamNo] then
+            begin
+              ClimbOwnOn[i] := False;
+              ClimbSpawnTeam[i] := ClimbTeamNo;
+              SetClimbSpawnFor(i);
+              Players[i].ChangeTeam(ClimbTeamNo, TJoinSilent);
+            end;
+      end;
+  end;
+  SetClimbSpawnAll();
+end;
+
+{ ACT_CLIMB_MAP: on a climb server the library changes the map after a finished run, so the score
+  limit goes high; the limits of soldat.ini come back when the server is no climb server any more }
+procedure ApplyClimb(Flags, Score, Respawn, Team: Integer);
+begin
+  if (Flags and CF_ACTIVE) <> 0 then
+  begin
+    if not ClimbSaved then
+    begin
+      ClimbOldScore := Game.ScoreLimit;
+      ClimbOldRespawn := Game.RespawnTime;
+      ClimbSaved := True;
+    end;
+    { the server announces every change of the limit: only a different one is set }
+    if (Score >= 0) and (Score <= 255) then
+      if Game.ScoreLimit <> Score then
+        Game.ScoreLimit := Score;
+    if Respawn >= 0 then
+      if Game.RespawnTime <> Respawn then
+        Game.RespawnTime := Respawn;
+  end
+  else if ClimbSaved then
+  begin
+    if Game.ScoreLimit <> ClimbOldScore then
+      Game.ScoreLimit := ClimbOldScore;
+    if Game.RespawnTime <> ClimbOldRespawn then
+      Game.RespawnTime := ClimbOldRespawn;
+    ClimbSaved := False;
+  end;
+  if (Flags and CF_BOOST_KITS) = 0 then begin KitMapActive := False; KitPointsRead := False end;
+  ClimbFlags := Flags;
+  ClimbTeamNo := Team;
+  { right after a map change the spawn points are looked at once the map settled }
+  if Game.TickCount - MapChangeTick >= MAP_SETTLE_TICKS then
+    FindClimbStart()
+  else if ClimbStartTick = 0 then
+    ClimbStartTick := MapChangeTick + MAP_SETTLE_TICKS;
+end;
+
+{ R or !r: the player starts again at once - a change to the own team is a respawn (ResurrectDead),
+  without a death on the scoreboard; or a kill (ResetMethod = kill) }
+procedure ClimbRespawn(Player: TActivePlayer; Flags: Integer);
+var
+  ID, T, D: Integer;
+begin
+  ID := Player.ID;
+  T := Player.Team;
+  if (T < TEAM_ALPHA) or (T > TEAM_DELTA) then
+    Exit;
+  if (Flags and CF_RESET_KILL) <> 0 then
+  begin
+    if Player.Alive then
+      Player.Damage(ID, CLIMB_KILL_DAMAGE);
+    Exit;
+  end;
+  if GuardBusy then
+    Exit;
+  GuardBusy := True;
+  ResurrectBusy := True;
+  Resurrect[ID] := True;
+  MoveTeam[ID] := T;
+  D := Player.Deaths;
+  Player.ChangeTeam(T, TJoinSilent);
+  if Player.Deaths <> D then
+    Player.Deaths := D;
+  MoveTeam[ID] := -1;
+  Resurrect[ID] := False;
+  ResurrectBusy := False;
+  GuardBusy := False;
+end;
+
+{ the ghost: the keys and the aim of the record in this tick - the server moves it as it moves every
+  soldier, so it runs, jumps and flies; it is put back on the way only when it strayed (field 10
+  pixels, at most every GHOST_SNAP_TICKS) or when the library asks (field 9: the start, a respawn of
+  the recording) }
+procedure ClimbGhostTick(k, X, Y: Integer);
+var
+  Keys, Snap, Tick, Track: Integer;
+  G: TActivePlayer;
+  DX, DY: Single;
+begin
+  Track := ZS_Climb_Mark(k, 0);
+  if (Track < 0) or (Track >= GHOST_TRACKS) then
+    Exit;
+  if GhostIds[Track] <= 0 then
+    Exit;
+  G := Players[GhostIds[Track]];
+  if not G.Active then
+  begin
+    GhostIds[Track] := 0;
+    Exit;
+  end;
+  if not G.Alive then
+    Exit;
+  Keys := ZS_Climb_Mark(k, 6);
+  G.KeyLeft := (Keys and 1) <> 0;
+  G.KeyRight := (Keys and 2) <> 0;
+  G.KeyUp := (Keys and 4) <> 0;
+  G.KeyCrouch := (Keys and 8) <> 0;
+  G.KeyJetpack := (Keys and 32) <> 0;
+  case ZS_Climb_Mark(k, 11) of
+    1: G.KeyProne := G.IsProne;
+    2: G.KeyProne := not G.IsProne;
+  else
+    G.KeyProne := (Keys and 1024) <> 0;
+  end;
+  G.KeyShoot := False;
+  G.MouseAimX := ZS_Climb_Mark(k, 7);
+  G.MouseAimY := ZS_Climb_Mark(k, 8);
+  Snap := ZS_Climb_Mark(k, 10);
+  Tick := Game.TickCount;
+  DX := G.X - X;
+  DY := G.Y - Y;
+  if (ZS_Climb_Mark(k, 9) <> 0) or (((DX > Snap) or (DX < -Snap) or (DY > Snap) or (DY < -Snap)) and
+     (Tick - GhostSnapTicks[Track] >= GHOST_SNAP_TICKS)) then
+  begin
+    GhostSnapTicks[Track] := Tick;
+    G.Move(X, Y);
+    G.SetVelocity(ZS_Climb_Mark(k, 4) / 100.0, ZS_Climb_Mark(k, 5) / 100.0);
+  end;
+end;
+
+{ the marks of this tick (computed by the library from the server's ticks): the HUD line and the
+  running time, the race marker and the dots of the trail only their player sees, the ghost. Their
+  layers, colours and sizes come with them ([Climb] in settings.ini) }
+procedure ClimbMarks();
+var
+  n, k, Slot, Kind, X, Y: Integer;
+  Text: string;
+begin
+  n := ZS_Climb_Marks();
+  for k := 0 to n - 1 do
+  begin
+    Slot := ZS_Climb_Mark(k, 0);
+    X := ZS_Climb_Mark(k, 1);
+    Y := ZS_Climb_Mark(k, 2);
+    Kind := ZS_Climb_Mark(k, 3);
+    if Kind = MARK_DISMISS then
+    begin
+      if (Slot >= 0) and (Slot < GHOST_TRACKS) then
+        if GhostIds[Slot] > 0 then
+          if Players[GhostIds[Slot]].Active and Players[GhostIds[Slot]].Dummy and (not Players[GhostIds[Slot]].Human) then
+            Players[GhostIds[Slot]].Kick(TKickSilent);
+    end
+    else if Kind = MARK_GHOST then
+      ClimbGhostTick(k, X, Y)
+    else if (Slot >= 1) and (Slot <= 32) then
+      if Players[Slot].Active then
+        case Kind of
+          MARK_HUD, MARK_TIMER, MARK_REPLAY:
+            begin
+              Text := ZS_Climb_MarkText(k);
+              Players[Slot].BigText(ZS_Climb_Mark(k, 6), Text, ZS_Climb_Mark(k, 7), ZS_Climb_Mark(k, 8),
+                ZS_Climb_Mark(k, 4) / 10000.0, X, Y);
+            end;
+          MARK_WR:
+            Players[Slot].WorldText(ClimbLayer, 'WR', ZS_Climb_Mark(k, 7), ZS_Climb_Mark(k, 8),
+              ZS_Climb_Mark(k, 4) / 10000.0, X, Y);
+          MARK_PB:
+            Players[Slot].WorldText(ClimbLayer, 'PB', ZS_Climb_Mark(k, 7), ZS_Climb_Mark(k, 8),
+              ZS_Climb_Mark(k, 4) / 10000.0, X, Y);
+          MARK_TRAIL:
+            if ZS_Climb_Mark(k, 8) <> 0 then
+              Players[Slot].WorldText(ZS_Climb_Mark(k, 6), ' ', 1, 0, 0.1, X, Y)
+            else
+              Players[Slot].WorldText(ZS_Climb_Mark(k, 6), '.', ZS_Climb_Mark(k, 7), ZS_Climb_Mark(k, 10),
+                ZS_Climb_Mark(k, 4) / 10000.0, X, Y);
+        end;
+  end;
+end;
+
+{ a bot of a track by its name: the ghost of the record is "[WR] ...", a replay "[RP] ..." or "[PB] ..." }
+function GhostTrackOf(Name: string): Integer;
+var
+  P: string;
+begin
+  P := Copy(Name, 1, 5);
+  if P = '[WR] ' then
+    Result := 0
+  else if (P = '[RP] ') or (P = '[PB] ') or (Copy(Name, 1, 6) = '[RWR] ') then
+    Result := TRACK_REPLAY
+  else
+    Result := -1;
+end;
+
+{ ACT_CLIMB_GHOST: the bot of a track (Int 3: 0 the ghost of the record, 1 the replay of a player) goes -
+  and one left by a reload of the script - and a new one joins }
+procedure ClimbGhost(On, Team, Track, Request: Integer; Name: string);
+var
+  i: Integer;
+  NP: TNewPlayer;
+  Bot: TActivePlayer;
+begin
+  if (Track < 0) or (Track >= GHOST_TRACKS) then
+    Exit;
+  if Track = TRACK_REPLAY then
+    ReplayBotRequest := 0;
+  ZS_Climb_GhostTrack(Track, 0);
+  for i := 1 to 32 do
+    if Players[i].Active then
+      if (not Players[i].Human) and Players[i].Dummy and (GhostTrackOf(Players[i].Name) = Track) then
+        Players[i].Kick(TKickSilent);
+  GhostIds[Track] := 0;
+  if On = 0 then
+    Exit;
+  NP := TNewPlayer.Create;
+  try
+    NP.Name := Name;
+    NP.Team := Team;
+    { the ghost of the record in magenta, a replay in cyan }
+    if Track = TRACK_REPLAY then
+    begin
+      NP.ShirtColor := $FF00FFFF;
+      NP.PantsColor := $FF00FFFF;
+    end
+    else
+    begin
+      NP.ShirtColor := $FFFF00FF;
+      NP.PantsColor := $FFFF00FF;
+    end;
+    NP.SkinColor := $FFE0C090;
+    NP.HairColor := $FF000000;
+    NP.Dummy := True;
+    try
+      Bot := Players.Add(NP, TJoinSilent);
+    except
+      Bot := nil;
+    end;
+  finally
+    NP.Free;
+  end;
+  if Bot <> nil then
+  begin
+    { its soldier in the server's memory: the library puts it where the run was, every tick }
+    if ZS_Bind(Bot.ID, Bot, Bot.X, Bot.Y) = 1 then
+      if ZS_Climb_GhostTrack(Track, Bot.ID) = 1 then GhostIds[Track] := Bot.ID;
+    if GhostIds[Track] = 0 then Bot.Kick(TKickSilent);
+  end;
+  if Track = TRACK_REPLAY then
+  begin
+    ReplayBotRequest := Request;
+    ZS_Climb_BotResult(Request, GhostIds[Track]);
+  end;
+end;
+
+procedure ClimbResets(Mask: Integer);
+var
+  k, i: Integer;
+begin
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if (Mask shr (i - 1)) and 1 <> 0 then
+      if Players[i].Active then
+        ClimbRespawn(Players[i], ClimbFlags);
+  end;
+end;
+
 procedure SnapScores();
 var
   t: Integer;
@@ -1029,7 +1566,25 @@ begin
     else if Kind = ACT_VOTE_END then
       EndSoldatVote(ZS_Action_Int(1))
     else if Kind = ACT_MAP_CHANGE then
-      ChangeMapTo(Text, ZS_Action_Int(1))
+    begin
+      if (ZS_Action_Int(2) = 0) or ((not MapPendActive) and (ZS_Action_Int(3) = MapEpochTick)) then
+        ChangeMapTo(Text, ZS_Action_Int(1));
+    end
+    else if Kind = ACT_CLIMB_MAP then
+    begin
+      ClimbLayer := ZS_Action_Int(7);
+      ApplyClimb(ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3), ZS_Action_Int(6));
+    end
+    else if Kind = ACT_CLIMB_GHOST then
+      ClimbGhost(ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3), ZS_Action_Int(6), Text)
+    else if Kind = ACT_MAPLIST_LOAD then
+    begin
+      { the library wrote the list (the shuffled one); the check of the list sends it back once loaded. The
+        result of LoadList says nothing on 2.8.2 (False after "Mapslist loaded"): the server says how it went }
+      if Game.LoadList(Text) then
+      begin
+      end;
+    end
     else if Kind = ACT_MAPVOTE then
     begin
       MvFlags := ZS_Action_Int(1);
@@ -1051,11 +1606,20 @@ begin
             { Int 4 = scale x 10000, Int 5 = display time in ticks }
             Players[Slot].BigText(ZS_Action_Int(1), Text, ZS_Action_Int(5), ZS_Action_Color(),
               ZS_Action_Int(4) / 10000.0, ZS_Action_Int(2), ZS_Action_Int(3));
+          ACT_WORLDTEXT:
+            Players[Slot].WorldText(ZS_Action_Int(1), Text, ZS_Action_Int(5), ZS_Action_Color(),
+              ZS_Action_Int(4) / 10000.0, ZS_Action_Int(2), ZS_Action_Int(3));
           ACT_SETTEAM:
             begin
               Team := ZS_Action_Int(1);
               if (Team >= 0) and (Team <= TEAM_SPECTATOR) then
-                Players[Slot].Team := Team;
+                if ZS_Action_Int(2) = 0 then
+                  Players[Slot].Team := Team
+                else if (WatchRequest[Slot] = ZS_Action_Int(2)) and (ReplayBotRequest = WatchRequest[Slot]) then
+                begin
+                  WatchRequest[Slot] := 0;
+                  Players[Slot].Team := Team;
+                end;
             end;
           ACT_KICK:
             begin
@@ -1069,6 +1633,10 @@ begin
               Answer := MovePlayer(Players[Slot], Team, ZS_Action_Int(2));
               ZS_Ev_Move_Result(Slot, Team, Answer, Game.TickCount);
             end;
+          ACT_CLIMB_RESPAWN:
+            ClimbRespawn(Players[Slot], ZS_Action_Int(1));
+          ACT_CLIMB_SPAWNPOS:
+            SetClimbOwnSpawn(Slot, ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3));
         end;
     end;
   end;
@@ -1079,6 +1647,9 @@ var
   S: string;
 begin
   S := Command;
+  if (Slot >= 1) and (Slot <= 32) then
+    if (LowerCase(Trim(S)) = '/watch') or (LowerCase(Trim(S)) = '!watch') then
+      WatchRequest[Slot] := ReplayBotRequest;
   Result := ZS_Command(Slot, PChar(S), Source, AdminToken(Admin = 1), Game.TickCount) = 1;
 end;
 
@@ -1551,12 +2122,53 @@ begin
   end;
 end;
 
+procedure ReportReplayFlags;
+var
+  Team, Mask: Integer;
+  RX, RY, BX, BY: Single;
+  F: TActiveFlag;
+begin
+  if GhostIds[0] > 0 then Team := Players[GhostIds[0]].Team
+  else if GhostIds[1] > 0 then Team := Players[GhostIds[1]].Team
+  else Exit;
+  RX := 0; RY := 0; BX := 0; BY := 0; Mask := 0;
+  F := Map.RedFlag;
+  if F <> nil then
+    if (Team <> TEAM_ALPHA) or (not F.InBase) then
+    begin
+      Mask := 1; RX := F.X; RY := F.Y;
+    end;
+  F := Map.BlueFlag;
+  if F <> nil then
+    if (Team <> TEAM_BRAVO) or (not F.InBase) then
+    begin
+      Mask := Mask or 2; BX := F.X; BY := F.Y;
+    end;
+  ZS_Climb_LiveFlags(Mask, RX, RY, BX, BY);
+end;
+
+procedure ReportWebObjects(Tick: Integer);
+var I, Style: Integer; Obj: TActiveMapObject;
+begin
+  ZS_Web_Object(Tick, 0, 0, 0, 0);
+  for I := 1 to 90 do begin
+    Obj := Map.Objects[I];
+    if Obj.Active then begin
+      Style := Obj.Style;
+      if ((Style >= 1) and (Style <= 3)) or (Style = 16) or (Style = 17) or
+         (Style = 23) or (Style = 27) then ZS_Web_Object(Tick,I,Style,Obj.X,Obj.Y);
+    end;
+  end;
+  ZS_Web_Object(Tick, -1, 0, 0, 0);
+end;
+
 procedure HandleClock(Ticks: Integer);
 var
-  i, k, Tick, Mask, Rest, Changed, Style: Integer;
+  i, k, Tick, Mask, Rest, Changed, Style, Resets: Integer;
 begin
   Tick := Game.TickCount;
   { [Bridges]: the bullets of the last tick, and the humans the library reads itself }
+  ReportReplayFlags();
   Mask := ZS_Frame(Tick);
   ClockTicks := ClockTicks + 1;
   { nothing of these spans a tick: a handler that was cut short leaves nothing behind }
@@ -1569,6 +2181,25 @@ begin
       Resurrect[i] := False;
       MoveTeam[i] := -1;
     end;
+  end;
+  { [Climb]: who pressed R starts again in this tick; the HUD times, markers, trails and the ghost }
+  Resets := ZS_Climb_Tick(Tick);
+  if (ClimbFlags and CF_ACTIVE) <> 0 then
+  begin
+    if ((ClimbFlags and CF_WEB_OBJECTS) <> 0) and (HumanCount > 0) and (Tick mod 6 = 0) then ReportWebObjects(Tick);
+    if Resets <> 0 then
+      ClimbResets(Resets);
+    ClimbMarks();
+    if not KitPointsRead then
+      if (ClimbFlags and CF_BOOST_KITS) <> 0 then
+        if Tick - MapChangeTick >= 2 then RegisterKitPoints();
+    if KitMapActive then SupplyClimbKits(Tick);
+    if ClimbStartTick <> 0 then
+      if Tick >= ClimbStartTick then
+      begin
+        ClimbStartTick := 0;
+        FindClimbStart();
+      end;
   end;
   { the score guard notes the scores of this tick itself }
   GuardTick(Tick);
@@ -1639,7 +2270,9 @@ end;
 
 procedure HandleJoinGame(Player: TActivePlayer; Team: TTeam);
 begin
-  SendJoin(Player);
+  ClimbSpawnTeam[Player.ID] := Player.Team;
+  SetClimbSpawnFor(Player.ID);
+  SendJoin(Player, False);
 end;
 
 procedure HandleJoinTeam(Player: TActivePlayer; Team: TTeam);
@@ -1648,6 +2281,9 @@ var
   Taken: Boolean;
 begin
   ID := Player.ID;
+  if ClimbSpawnTeam[ID] <> Player.Team then ClimbOwnOn[ID] := False;
+  ClimbSpawnTeam[ID] := Player.Team;
+  SetClimbSpawnFor(ID);
   LastWeapon[ID] := -1;
   { a player put back on their feet after a map change did not change team }
   if not Resurrect[ID] then
@@ -1676,9 +2312,22 @@ end;
 
 procedure HandleLeave(Player: TActivePlayer; Kicked: Boolean);
 var
-  ID: Integer;
+  ID, t: Integer;
 begin
   ID := Player.ID;
+  WatchRequest[ID] := 0;
+  { a bot of a replay left (kicked by the library, or by an admin) }
+  for t := 0 to GHOST_TRACKS - 1 do
+    if ID = GhostIds[t] then
+    begin
+      GhostIds[t] := 0;
+      ZS_Climb_GhostTrack(t, 0);
+      if (t = TRACK_REPLAY) and (ReplayBotRequest <> 0) then
+      begin
+        ZS_Climb_BotResult(ReplayBotRequest, 0);
+        ReplayBotRequest := 0;
+      end;
+    end;
   HumanSlot[ID] := False;
   NoteHumans();
   InGame[ID] := False;
@@ -1693,6 +2342,9 @@ begin
   CmdTick[ID] := -1;
   ThrowWaiting[ID] := False;
   LastHealth[ID] := -1;
+  ClimbOwnOn[ID] := False;
+  ClimbSpawnTeam[ID] := 0;
+  SetClimbSpawnFor(ID);
   SendHeal(ID, Game.TickCount);
   ZS_Ev_Leave(ID, BoolInt(Kicked), Game.TickCount);
 end;
@@ -1745,6 +2397,12 @@ begin
     Result := Answer
   else if Old <> NEW_PLAYER_TEAM then
     Result := -1;
+  if (ID >= 1) and (ID <= 32) and (Result >= 0) then
+  begin
+    if ClimbSpawnTeam[ID] <> Result then ClimbOwnOn[ID] := False;
+    ClimbSpawnTeam[ID] := Result;
+    SetClimbSpawnFor(ID);
+  end;
   { a joining player already stands at a spawn point of the team they asked for (Soldat 2.8.2
     asks this handler only after that): given another team, they are moved to its base on the
     next tick (FixJoinSpawns) }
@@ -1855,9 +2513,13 @@ var
   ID, Style: Integer;
 begin
   ID := Player.ID;
-  if not HumanSlot[ID] then
-    Exit;
   Style := Kit.Style;
+  if KitMapActive and ((Style = KIT_GRENADE) or (Style = KIT_MEDICAL)) then begin
+    if Kit.Active then begin
+      if ZS_Climb_Kits(KIT_PICKUP, Kit.ID, Style, Round(Kit.X), Round(Kit.Y)) <> 0 then KitWork := True;
+    end else NextKitScan := 0;
+  end;
+  if not HumanSlot[ID] then Exit;
   { [Bridges]: the library read the health itself and counted what the kit gave }
   if ZS_Ev_Kit(ID, Style, Game.TickCount) = 1 then
     Exit;
@@ -2014,7 +2676,16 @@ begin
 end;
 
 procedure HandleFlagGrab(Player: TActivePlayer; Flag: TActiveFlag; Team: Byte; GrabbedInBase: Boolean);
+var
+  t: Integer;
 begin
+  { a bot of a replay never keeps a flag: it dies with it at once }
+  for t := 0 to GHOST_TRACKS - 1 do
+    if (not Player.Human) and Player.Dummy and (Player.ID = GhostIds[t]) then
+    begin
+      Player.Damage(Player.ID, CLIMB_KILL_DAMAGE);
+      Exit;
+    end;
   if Player.Human then
     ZS_Ev_Flag(Player.ID, FLAG_GRAB, Team, Game.TickCount, Player.X, Player.Y);
 end;
@@ -2075,7 +2746,25 @@ begin
   if (Mine >= TEAM_ALPHA) and (Mine <= TEAM_DELTA) then
     ScoreOk[Mine] := Game.Teams[Mine].Score;
   if Player.Human then
+  begin
     ZS_Ev_Flag(ID, FLAG_SCORE, Team, Game.TickCount, Player.X, Player.Y);
+    { a climb server: back to the start now - Soldat puts the flag back into its base after this
+      event, and a climber who still stood there would take it again at once (a map whose two flags
+      stand together, and Soldat's check of mass flag cheats) }
+    if ((ClimbFlags and CF_ACTIVE) <> 0) and ((ClimbFlags and CF_CAP_RESPAWN) <> 0) then
+      ClimbRespawn(Player, ClimbFlags);
+  end;
+end;
+
+{ Soldat's check of mass flag cheats (server.ini AntiMassFlag) starts a kick vote of its own against
+  a player who takes the flag in its base and captures within one second - on a climb server every
+  run of a short map. ScriptCore passes the server's votes (Id 255) only to this function of the old
+  scripting interface; True stops the vote. }
+function OnVoteKickStart(Id, Victim: Byte; Reason: string): Boolean;
+begin
+  Result := (Id = 255) and ((ClimbFlags and CF_ACTIVE) <> 0);
+  if Result then
+    WriteLn('[ZitroStats] climb: the kick vote of the server''s mass flag check is stopped (' + Reason + ').');
 end;
 
 procedure HandleFlagDrop(Player: TActivePlayer; Flag: TActiveFlag; Team: Byte; Thrown: Boolean);
@@ -2132,6 +2821,11 @@ var
   Handled: Integer;
 begin
   S := Text;
+  { the public chat (no team chat, no command) also goes to the website's live chat; the library
+    keeps it only with [MySQL] WebLiveChat = 1 }
+  if Length(S) > 0 then
+    if (S[1] <> '^') and (S[1] <> '!') and (S[1] <> '/') and (LowerCase(Trim(S)) <> 'bal') then
+      Handled := ZS_Command(Player.ID, PChar(S), SRC_SAY, 0, Game.TickCount);
   { ScriptCore evaluates both sides of "and", so S[1] is only read once S has a character }
   if Length(S) > 1 then
     if S[1] = '^' then
@@ -2142,6 +2836,7 @@ begin
     Exit;
   if S[1] <> '!' then
     Exit;
+  if LowerCase(Trim(S)) = '!watch' then WatchRequest[Player.ID] := ReplayBotRequest;
   Handled := ZS_Command(Player.ID, PChar(S), SRC_CHAT, AdminToken(Player.IsAdmin), Game.TickCount);
 end;
 
@@ -2211,7 +2906,18 @@ procedure HandleAfterMapChange(NewMap: string);
 var
   i: Integer;
 begin
+  KitPointsRead := False; KitMapActive := False;
   MapChangeTick := Game.TickCount;
+  { [Climb]: the start of the new map is looked for once it has settled; until then the server picks.
+    No save goes over to a new map. }
+  if (ClimbFlags and CF_ACTIVE) <> 0 then
+  begin
+    for i := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[i] := False;
+    for i := 1 to 32 do
+      ClimbOwnOn[i] := False;
+    SetClimbSpawnAll();
+    ClimbStartTick := MapChangeTick + MAP_SETTLE_TICKS;
+  end;
   if MapBeforeWaiting then
     SendMapBefore();
   MapPendActive := False;
@@ -2326,6 +3032,7 @@ begin
     Resurrect[i] := False;
     ServerKillTick[i] := -1;
     JoinTick[i] := -1;
+    WatchRequest[i] := 0;
     RespawnTick[i] := -1;
     JoinFixTeam[i] := 0;
     JoinFixTick[i] := 0;
@@ -2369,6 +3076,22 @@ begin
   ListCurrent := -1;
   ListCheckPos := 0;
   ListResendTick := 0;
+  KitPointsRead := False; KitMapActive := False;
+  ClimbFlags := 0;
+  ClimbTeamNo := TEAM_ALPHA;
+  ClimbSaved := False;
+  for i := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[i] := False;
+  ClimbStartTick := 0;
+  for i := 1 to 32 do
+  begin
+    ClimbOwnOn[i] := False;
+    ClimbHandler[i] := False;
+  end;
+  for i := 0 to GHOST_TRACKS - 1 do
+  begin
+    GhostIds[i] := 0;
+    GhostSnapTicks[i] := 0;
+  end;
 
   Dir := Script.Dir;
   Version := ZS_Init(PChar(Dir), ZS_API_VERSION);
@@ -2432,13 +3155,13 @@ begin
     SendMapAfter(Game.CurrentMap, MF_RUNNING);
   for i := 1 to 32 do
     if Players[i].Active then
-      SendJoin(Players[i]);
+      SendJoin(Players[i], True);
   { after the players: the library tells the admins in the game that the script runs again }
   SendMapList(MAPLIST_START);
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 5.7.1 started, loading data in the background.');
+  WriteLn('[ZitroStats] 6.0.0 started, loading data in the background.');
 end;
 
 initialization

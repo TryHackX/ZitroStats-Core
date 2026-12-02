@@ -284,10 +284,17 @@ begin
     Bal.MapStartTick := 0;
   { [Bridges] MapGeometry: the walls of this map for the engine's rays }
   GeoLoad(MapName);
+  { [Climb]: no run goes over a map change; main.pas gets the settings for the new map }
+  ClimbMapStart;
 end;
 
 procedure TZSEngine.EvMapAfter(var E: TZSEvent);
+var I:LongInt;
 begin
+  for I:=Low(FWebObjects) to High(FWebObjects) do FWebObjects[I]:='';
+  { the chat of the last map is no news on the next one }
+  FWebChat := nil;
+  FClimbMapTick := E.Tick;
   MapVoteOnMapAfter(E.S1);
   BeginMatch(E.S1, E.I[0], E.I[1], E.I[2], E.I[3]);
 end;
@@ -349,6 +356,12 @@ begin
   EndMatch(Completed);
 end;
 
+procedure TZSEngine.PersistResult;
+begin
+  if (FPrimary<>nil) and (Writer<>nil) and not FReadOnly then
+    DB.FlushJournal(Writer,True);
+end;
+
 procedure TZSEngine.EndMatch(Completed: Boolean);
 var
   S, T, U, Idx, k, n, M, WinTeam, Best, Second, BestSlot, BestScore, BestDeaths, Family, Score, Rated: LongInt;
@@ -365,6 +378,7 @@ begin
   if not Match.Active then
     Exit;
   Match.Active := False;
+  ClimbReadReset;
   M := Match.MapIndex;
   if M >= DB.MapCount then
     M := -1;
@@ -383,8 +397,10 @@ begin
     DB.TouchMap(M);
   end;
   if not (Completed or Cfg.CountAbortedMatches) or not StatsOn or
-     (DurTicks < Cfg.MinParticipationSeconds * TICKS_PER_SECOND) then
+     (DurTicks < Cfg.MinParticipationSeconds * TICKS_PER_SECOND) then begin
+    PersistResult;
     Exit;
+  end;
 
   for S := 1 to MAX_PLAYERS do
     if Live[S].Active then
@@ -636,6 +652,7 @@ begin
   Inc(DB.Server.TotalMatches);
   DB.TouchServer;
   Match.Leavers := nil;
+  PersistResult;
 end;
 
 procedure TZSEngine.RoundEnd(WinTeam: LongInt);
@@ -1034,6 +1051,7 @@ begin
   if not Paused then
     BalanceSecond;
   MapVoteSecond;
+  ClimbSecond(Paused);
   { !lastfight: the deaths whose seconds after them are over }
   LastFightSecond(Self);
   for k := 1 to MAX_PLAYERS do
@@ -1056,6 +1074,40 @@ begin
   if Delta = 0 then
     Exit;
   LiveShiftTicks(Live, Delta, GameTick);
+  { [Climb]: a run does not count the pause }
+  for S := 1 to MAX_PLAYERS do
+    if FClimb[S].Running then
+    begin
+      FClimb[S].StartTick := ShiftTick(FClimb[S].StartTick, Delta, GameTick);
+      if not Wrap then
+        FClimb[S].Paused := True;
+    end;
+  if FClimbAdvanceTick > 0 then
+    FClimbAdvanceTick := Max(1, ShiftTick(FClimbAdvanceTick, Delta, MaxLongInt));
+  for k := TEAM_ALPHA to TEAM_DELTA do
+    with FCoop[k] do
+    begin
+      if Active then StartTick := ShiftTick(StartTick, Delta, GameTick);
+      if Wrap then
+      begin
+        Ended := ShiftTick(Ended, Delta, GameTick);
+        LastTick := ShiftTick(LastTick, Delta, GameTick);
+        DropTick := ShiftTick(DropTick, Delta, GameTick);
+      end;
+    end;
+  if Wrap then
+  begin
+    for S := 1 to MAX_PLAYERS do
+      FClimb[S].RawStart := ShiftTick(FClimb[S].RawStart, Delta, GameTick);
+    FDemoMapTick := ShiftTick(FDemoMapTick, Delta, GameTick);
+    for k := TEAM_ALPHA to TEAM_BRAVO do
+      FLooseUntil[k] := ShiftTick(FLooseUntil[k], Delta, MaxLongInt);
+    if FLooseOn[TEAM_ALPHA] or FLooseOn[TEAM_BRAVO] then
+      ClimbGhostGuards;
+  end;
+  { the game thread counts the times from the new starts }
+  if ClimbOn then
+    ClimbHudAll;
   Match.StartTick := ShiftTick(Match.StartTick, Delta, GameTick);
   Match.ScoreTick := ShiftTick(Match.ScoreTick, Delta, GameTick);
   Match.RoundTick := ShiftTick(Match.RoundTick, Delta, GameTick);

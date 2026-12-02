@@ -16,6 +16,8 @@ function FileSizeOf(const Path: AnsiString): Int64;
 function ReadWholeFile(const Path: AnsiString; out Data: AnsiString;
   MaxSize: Int64 = 1024 * 1024 * 1024): Boolean;
 function SyncHandle(Handle: THandle): Boolean;
+procedure RequireSync(Handle: THandle);
+procedure RemoveFileDurable(const Path: AnsiString);
 function ReplaceFile(const Src, Dst: AnsiString): Boolean;
 function WriteFileAtomic(const Path, Data: AnsiString; Sync: Boolean = True): Boolean;
 function AppendToFile(const Path, Data: AnsiString): Boolean;
@@ -88,6 +90,12 @@ begin
   {$ENDIF}
 end;
 
+procedure RequireSync(Handle: THandle);
+begin
+  if not SyncHandle(Handle) then
+    RaiseLastOSError;
+end;
+
 {$IFNDEF WINDOWS}
 procedure SyncDir(const Dir: AnsiString);
 var
@@ -96,13 +104,18 @@ begin
   if Dir = '' then
     Exit;
   Fd := fpOpen(Dir, O_RDONLY);
-  if Fd >= 0 then
-  begin
-    fpfsync(Fd);
-    fpClose(Fd);
-  end;
+  if Fd < 0 then RaiseLastOSError;
+  try RequireSync(Fd); finally fpClose(Fd); end;
 end;
 {$ENDIF}
+
+procedure RemoveFileDurable(const Path: AnsiString);
+begin
+  if not SysUtils.DeleteFile(Path) then RaiseLastOSError;
+  {$IFNDEF WINDOWS}
+  SyncDir(ExtractFileDir(Path));
+  {$ENDIF}
+end;
 
 function ReplaceFile(const Src, Dst: AnsiString): Boolean;
 begin
@@ -129,7 +142,7 @@ begin
       if Data <> '' then
         F.WriteBuffer(Data[1], Length(Data));
       if Sync then
-        SyncHandle(F.Handle);
+        RequireSync(F.Handle);
     finally
       F.Free;
     end;
@@ -180,7 +193,7 @@ begin
       try
         if FIn.Size > 0 then
           FOut.CopyFrom(FIn, FIn.Size);
-        SyncHandle(FOut.Handle);
+        RequireSync(FOut.Handle);
       finally
         FOut.Free;
       end;

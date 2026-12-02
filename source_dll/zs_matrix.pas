@@ -125,6 +125,8 @@ type
     FGoneCount: LongInt;
     FSnapPos: LongInt;
     FRivalGone: TIntArray;           { accounts removed: their rival entries go (FlushRivalRemovals) }
+    FKeyVersion: LongWord;
+    FChangeNumber: QWord;
     FRivalHold: LongInt;             { HoldRivalRemovals: they go at ReleaseRivalRemovals }
     { a change made here while the shared database's changes are applied (a renumbering, a merge
       of a new account): it is this server's, and goes to the database }
@@ -158,6 +160,8 @@ type
     function DropOrphans(Exists: TPMLastPlayedFunc): LongInt;
 
     property Count: LongInt read FLive;
+    property ChangeNumber: QWord read FChangeNumber;
+    property KeyVersion: LongWord read FKeyVersion;
     property Places: LongInt read FCount;
     property Items[Place: LongInt]: PPlayerMapStats read GetItem;
     { the number of a map in the table (map names in any case are one map), -1 when the table has
@@ -260,17 +264,28 @@ var
   p: LongInt;
   E: TPMRival;
 begin
-  if not PMRivalPos(R.Rivals, Id, p) then
+  if PMRivalPos(R.Rivals, Id, p) then
   begin
-    if (MaxRivals > 0) and (Length(R.Rivals) >= MaxRivals) then
-    begin
-      PMTrimRivals(R.Rivals, MaxRivals - 1);
-      PMRivalPos(R.Rivals, Id, p);
-    end;
+    if (MaxRivals <= 0) or (Length(R.Rivals) <= MaxRivals) then
+      Exit(@R.Rivals[p]);
+    { A lower limit takes effect on this fight. Keep the current rival's history. }
+    E := R.Rivals[p];
+    Delete(R.Rivals, p, 1);
+  end
+  else
+  begin
     FillChar(E, SizeOf(E), 0);
     E.Id := Id;
-    Insert(E, R.Rivals, p);
   end;
+  if (MaxRivals > 0) and (Length(R.Rivals) >= MaxRivals) then
+  begin
+    if MaxRivals = 1 then
+      R.Rivals := nil
+    else
+      PMTrimRivals(R.Rivals, MaxRivals - 1);
+    PMRivalPos(R.Rivals, Id, p);
+  end;
+  Insert(E, R.Rivals, p);
   Result := @R.Rivals[p];
 end;
 
@@ -345,6 +360,7 @@ end;
 
 procedure TPlayerMapTable.Clear;
 begin
+  Inc(FKeyVersion);
   FreePlayerMaps(FRecs);
   FCount := 0;
   FLive := 0;
@@ -942,6 +958,8 @@ begin
   R := GetItem(Place);
   if R = nil then
     Exit;
+  Inc(FChangeNumber);
+  R^.ChangedAt := FChangeNumber;
   if State = PMS_LOCAL then
     SyncMark(Place);
   if R^.Dirty then
@@ -1022,6 +1040,7 @@ begin
     if (State = PMS_LOCAL) and (R^.SyncBase <> '') then
       QueueGone(R^.AccountId, R^.MapName, R^.SyncBase);
   end;
+  Inc(FKeyVersion);
   FreePlayerMap(FRecs[Place]);
   if FFreeCount >= Length(FFree) then
     SetLength(FFree, FFreeCount * 2 + 16);
@@ -1385,6 +1404,7 @@ begin
         R^.SyncBase := '';
         R^.SyncVersion := 0;
         Unlink(L[k]);
+        Inc(FKeyVersion);
         R^.AccountId := NewId;
         Link(L[k]);
         if FRemovedCount >= Length(FRemoved) then

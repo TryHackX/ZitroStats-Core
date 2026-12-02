@@ -1,0 +1,237 @@
+<?php
+// The frame of every page: the header with the menu, the messages, the footer.
+declare(strict_types=1);
+
+function site_icon(string $key): string
+{
+    static $icons = [
+        'home'=>'house', 'maps'=>'map', 'climbers'=>'mountain', 'recent'=>'person-running',
+        'players'=>'user-group', 'weapons'=>'bullseye', 'seasons'=>'trophy', 'server'=>'server',
+        'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'search'=>'magnifying-glass',
+        'menu'=>'bars', 'prev'=>'chevron-left', 'next'=>'chevron-right', 'pending'=>'hourglass-half',
+        'history'=>'clock-rotate-left', 'icons'=>'icons', 'account'=>'user', 'finish'=>'flag-checkered',
+        'clock'=>'clock', 'timer'=>'stopwatch', 'percent'=>'percent', 'medal'=>'medal', 'target'=>'bullseye',
+        'reset'=>'rotate-right', 'check'=>'check', 'checkpoint'=>'map-pin', 'star'=>'star',
+        'calendar'=>'calendar-days', 'filters'=>'sliders', 'download'=>'download', 'edit'=>'pen-to-square',
+        'add'=>'plus', 'ban'=>'ban', 'unlock'=>'unlock', 'save'=>'floppy-disk', 'review'=>'eye',
+        'delete'=>'trash-can', 'reject'=>'xmark', 'chart'=>'chart-line', 'teams'=>'users', 'kit'=>'bandage',
+        'upload'=>'upload', 'file'=>'file',
+    ];
+    return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
+}
+
+function page_head(string $title, string $active = '', string $description = '', array $canonical = [], string $previewMap = ''): void
+{
+    $site = (string) cfg('title', 'ZitroStats');
+    $nav = [
+        'home' => [t('nav_home'), url()],
+        'maps' => [t('nav_maps'), url(['p' => 'maps'])],
+        'climbers' => [t('nav_climbers'), url(['p' => 'climbers'])],
+        'recent' => [t('nav_recent'), url(['p' => 'recent'])],
+        'players' => [t('nav_players'), url(['p' => 'players'])],
+        'weapons' => [t('nav_weapons'), url(['p' => 'weapons'])],
+        'seasons'=>[t('seasons_title'),url(['p'=>'seasons'])],
+        'server' => [t('nav_server'), url(['p' => 'server'])],
+        'demo' => [t('nav_demos'), url(['p' => 'demo'])],
+    ];
+    if (all_servers_view()) {
+        $modes=array_column(selected_servers(),'mode');
+        $nav=array_intersect_key($nav,array_flip(['home','maps','recent','players','weapons','seasons']));
+        if (!array_diff($modes,['climb'])) unset($nav['weapons']);
+        if (!array_intersect($modes,['climb','mixed'])) unset($nav['recent']);
+    } elseif (server_mode()==='climb') {
+        unset($nav['weapons']);
+        $nav['live'] = [t('live_map'), url(['p'=>'live'])];
+    } elseif (server_mode()!=='mixed') {
+        unset($nav['climbers'],$nav['recent']);
+    }
+    $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
+    if (is_admin()) {
+        $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><html lang="' . h(lang()) . '"><head><meta charset="utf-8">';
+    echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
+    if ($hasVoteForm || isset($_SESSION['player']) || is_admin() || in_array(get_str('p'),['maps','login','admin','account'],true)) header('Cache-Control: private, no-store');
+    echo '<title>' . h($title === '' ? $site : $title . ' - ' . $site) . '</title>';
+    if ($description !== '') {
+        echo '<meta property="og:title" content="' . h($title) . '"><meta property="og:description" content="' . h($description) . '">'
+            . '<meta property="og:type" content="website"><meta property="og:site_name" content="' . h($site) . '">';
+        $base = rtrim((string) cfg('public_base_url', ''), '/');
+        if ($canonical && preg_match('~^https?://~i', $base)) {
+            $address = $base . '/index.php?' . http_build_query(['s' => server_id()] + $canonical);
+            echo '<meta property="og:url" content="' . h($address) . '"><link rel="canonical" href="' . h($address) . '">';
+            if ($previewMap !== '' && ($source = thumb_source($previewMap)) !== null) {
+                $image = $base.'/index.php?'.http_build_query(['s'=>server_id(),'p'=>'api','f'=>'thumb','map'=>$previewMap,'w'=>640,'v'=>$source[1]]);
+                echo '<meta property="og:image" content="'.h($image).'"><meta property="og:image:alt" content="'.h($previewMap).'">'
+                    .'<meta property="og:image:width" content="640"><meta property="og:image:height" content="480">';
+            }
+        }
+    }
+    $icons = active_icons();
+    $font = $icons ? base_path().'index.php?p=iconfont&v='.$icons['hash'] : base_path().'assets/fa-solid-900.woff2';
+    echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
+    echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
+    echo '<link rel="stylesheet" href="' . h(asset('style.css')) . '">';
+    if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
+    echo '<script src="' . h(asset('app.js')) . '" defer></script>';
+    echo '</head><body><a class="skip-link" href="#content">'.h(t('skip_content')).'</a><header class="top"><div class="wrap top-in">';
+    echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';
+    echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
+        .'<button type="button" class="menu-toggle" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
+    echo '<nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
+    foreach ([['home','maps','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','admin']] as $group) {
+        $links = array_intersect($group, array_keys($nav));
+        if (!$links) continue;
+        echo '<span class="nav-group">';
+        foreach ($links as $key) {
+            [$label, $href] = $nav[$key];
+            echo '<a href="' . h($href) . '"' . ($key === $active ? ' class="on" aria-current="page"' : '') . '>' . site_icon($key) . h($label) . '</a>';
+        }
+        echo '</span>';
+    }
+    echo '</nav>';
+    $servers = cfg('servers', []);
+    // the search of the whole site: players, climb maps, runs
+    echo '<form class="hsearch" method="get" action="' . h(base_path() . 'index.php') . '" role="search">'
+        . '<input type="hidden" name="s" value="' . (server_scope_param()) . '">'
+        . '<input type="hidden" name="p" value="search"><input type="search" name="q" value="' . h(get_str('p') === 'search' ? get_str('q', 64) : '')
+        . '" placeholder="' . h(t('search_ph')) . '" aria-label="' . h(t('search')) . '"></form>';
+    if ($servers) {
+        echo '<form class="srv" method="get" action="' . h(base_path() . 'index.php') . '">';
+        $page=get_str('p');
+        if (in_array($page,['maps','players','search','seasons'],true)) echo '<input type="hidden" name="p" value="'.h($page).'">';
+        if ($page==='search') echo '<input type="hidden" name="q" value="'.h(get_str('q',64)).'">';
+        echo '<select name="s" aria-label="'.h(t('network_servers')).'" data-autosubmit><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
+        if (all_servers_view() && server_scope_param() !== 'all') echo '<option selected value="'.h(server_scope_param()).'">'.h(implode(' + ',array_column(selected_servers(),'name'))).'</option>';
+        foreach ($servers as $id => $name) {
+            echo '<option value="' . (int) $id . '"' . (!all_servers_view() && (int) $id === server_id() ? ' selected' : '') . '>' . h($name) . '</option>';
+        }
+        echo '</select></form>';
+    }
+    echo '</div></header><main class="wrap" id="content" tabindex="-1">';
+    foreach (take_flash() as [$kind, $text]) {
+        echo '<div class="note ' . h($kind) . '">' . h($text) . '</div>';
+    }
+    // Long public rankings and replay pages can now load alongside another tab in the same session.
+    if (session_status() === PHP_SESSION_ACTIVE && !in_array(get_str('p'),['login','logout','admin','account'],true)) {
+        if ($hasVoteForm || is_admin()) csrf_token(); // Save the token before releasing the guest session lock.
+        session_write_close();
+    }
+}
+
+function page_foot(): void
+{
+    $other = lang() === 'pl' ? 'en' : 'pl';
+    $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
+    $q['lang'] = $other;
+    echo '</main><footer class="foot"><div class="wrap foot-in">';
+    $repo = 'https://github.com/TryHackX/ZitroStats-Core';
+    echo '<span class="foot-credits"><strong>ZitroStats v'.h(ZS_WEB_VERSION).'</strong> · © 2026 <a href="'.$repo.'">TryHackX</a>'
+        .' · <a href="'.$repo.'">GitHub</a> · <a href="'.$repo.'/blob/HEAD/LICENSE">'.h(t('mit_license')).'</a></span>';
+    echo '<span class="foot-links"><a href="' . h(base_path() . 'index.php?' . http_build_query($q)) . '">'
+        . ($other === 'pl' ? 'Polski' : 'English') . '</a>';
+    if (is_admin()) {
+        echo ' &middot; ' . h(admin_name()) . ' <form method="post" action="' . h(url(['p' => 'logout'])) . '" class="inline">'
+            . csrf_field() . '<button class="link" type="submit">' . h(t('logout')) . '</button></form>';
+    }
+    echo '</span></div></footer></body></html>';
+}
+
+function page_error(int $code, string $text): void
+{
+    http_response_code($code);
+    page_head(t('error'));
+    echo '<section class="card"><h1>' . h(t('error')) . '</h1><p>' . h($text) . '</p></section>';
+    page_foot();
+}
+
+// A tile can carry a second line, for example the date belonging to a name.
+function stat_tiles(array $tiles, string $extraTile = ''): string
+{
+    static $icons = null;
+    if ($icons === null) {
+        $icons = [];
+        foreach (['maps'=>['maps','nav_maps'], 'climbers'=>['climbers'], 'players'=>['players','nav_players','accounts','peak_online'],
+            'history'=>['saved_runs'], 'recent'=>['runs'], 'finish'=>['finishes','first_finish','st_caps'], 'percent'=>['finish_share'],
+            'clock'=>['time_climbed','play_time','map_time','st_playtime_sec','avg_match'], 'timer'=>['time','prev_best'],
+            'reset'=>['resets','saves_loads'], 'check'=>['approved_runs'], 'checkpoint'=>['checkpoints','max_step'], 'medal'=>['rank','place','profile_first_places'],
+            'star'=>['points','st_points'], 'target'=>['st_acc','st_kills','st_kd'], 'calendar'=>['last_seen','last_played','first_played'],
+            'seasons'=>['records','record','route_wr','season'], 'server'=>['matches','plays','map_played'],
+            'edit'=>['score_fixes'],'ban'=>['voided_captures']] as $icon=>$keys) {
+            foreach ($keys as $key) $icons[t($key)] = $icon;
+        }
+        foreach (MODES as $mode) $icons[t('points').' '.mode_name($mode)] = 'star';
+        $icons[t('peak_online_date')]='calendar';
+    }
+    $out = '<div class="tiles">';
+    foreach ($tiles as $label => $value) {
+        $icon = $icons[$label] ?? '';
+        $hasDetail = is_array($value);
+        $out .= '<div class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
+            . h((string)($hasDetail ? $value['value'] : $value)) . '</div>'
+            . ($hasDetail ? '<div class="tile-secondary">'.h((string)$value['detail']).'</div>' : '')
+            . site_icon($icon) . '<div class="tl">' . h($label) . '</div></div>';
+    }
+    return $out . $extraTile . '</div>';
+}
+
+// the words of the viewer
+function replay_labels(): array
+{
+    return [
+        'play' => t('rp_play'), 'pause' => t('rp_pause'), 'follow' => t('rp_follow'), 'fit' => t('rp_fit'),
+        'speed' => t('rp_speed'), 'loading' => t('rp_loading'), 'nomap' => t('rp_nomap'), 'failed' => t('rp_failed'),
+        'raw' => t('rp_raw'), 'zoom' => t('rp_zoom'), 'types' => t('rp_types'), 'edges' => t('rp_edges'),
+        'full' => t('rp_full'), 'scenery' => t('rp_scenery'), 'pick' => t('rp_pick'), 'player' => t('rp_player'),
+        'all' => t('rp_all'), 'download' => t('rp_download'), 'follow_this' => t('rp_follow_this'),
+        'timeline' => t('rp_timeline'), 'moment' => t('rp_moment'), 'zoomIn' => t('rp_zoomin'), 'zoomOut' => t('rp_zoomout'), 'zoomReset'=>t('zoom_reset'),
+        'copied' => t('rp_copied'), 'manualCopy' => t('rp_manual_copy'),
+        'paths' => t('rp_paths'), 'paths_hint' => t('rp_paths_hint'),
+        'hideControls' => t('rp_hide_controls'), 'showControls' => t('rp_show_controls'),
+    ];
+}
+
+// the viewer playing a demo (.sdm) with the game's physics: its address, or one the page hands over
+// ($url ''), its map when known, one of its players (0 all)
+function demo_box(string $url, string $map = '', int $player = 0): string
+{
+    $pms = $map !== '' && asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
+    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
+    return '<div class="replay large" id="demo-view" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
+        . '" data-physics-js="' . h(asset('physics.js')) . '"' . ($url !== '' ? ' data-demo="' . h($url) . '"' : ' data-demo-pick')
+        . ' data-player="' . $player . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="[]" data-cps=""'
+        . ' data-labels="' . h(json_encode(replay_labels())) . '"><canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas>'
+        . '<div class="rp-msg">' . h($url !== '' ? t('rp_loading') : t('rp_pick')) . '</div></div>';
+}
+
+// the viewer playing the demos of runs side by side ([url, label, color] each; every demo of a run starts
+// as long before its first move: they start together)
+function demo_runs_box(string $map, array $tracks, string $checkpoints = ''): string
+{
+    $pms = asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
+    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
+    $geo = has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
+    return '<div class="replay large" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
+        . '" data-physics-js="' . h(asset('physics.js')) . '" data-demos="' . h(json_encode(array_values($tracks)))
+        . '" data-geo="' . h($geo) . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="[]" data-cps="'
+        . h($checkpoints) . '" data-labels="' . h(json_encode(replay_labels())) . '"><canvas class="rp-gl"></canvas>'
+        . '<canvas class="rp-ov"></canvas><div class="rp-msg">' . h(t('rp_loading')) . '</div>' . replay_approval($tracks) . '</div>';
+}
+
+// the viewer of a replay (assets/replay.js): the walls of the map and the runs as data- attributes
+function replay_box(string $map, array $tracks, string $checkpoints = '', bool $large = true, bool $live = false): string
+{
+    $geo = has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
+    // the map file and the game's graphics, when config.php names the folders: drawn as the game draws them
+    $pms = asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
+    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
+    $labels = replay_labels();
+    return '<div class="replay' . ($large ? ' large' : '') . '" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-geo="' . h($geo)
+        . ($live ? '" data-live-js="'.h(asset('live-map.js')) : '')
+        . ($live || array_column($tracks, 'worldDemo') ? '" data-sdm-js="' . h(asset('sdm.js')) . '" data-physics-js="' . h(asset('physics.js')) : '')
+        . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="' . h(json_encode($tracks))
+        . '" data-cps="' . h($checkpoints) . '" data-labels="' . h(json_encode($labels)) . '"><canvas class="rp-gl"></canvas>'
+        . '<canvas class="rp-ov"></canvas><div class="rp-msg">' . h(t('rp_loading')) . '</div>' . replay_approval($tracks) . '</div>';
+}

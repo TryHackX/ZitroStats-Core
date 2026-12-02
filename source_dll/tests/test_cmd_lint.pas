@@ -581,10 +581,10 @@ var
   PR: PPMRival;
   PX: PPMMatchup;
 begin
-  Root := 'C:\Users\Dominik\AppData\Local\Temp\zlint';
-  if GetEnvironmentVariable('ZLINT_DIR') <> '' then
-    Root := GetEnvironmentVariable('ZLINT_DIR');
-  DeleteTree(Root);
+  Root := GetEnvironmentVariable('ZLINT_DIR');
+  if Root='' then Root := GetTempDir(False);
+  Root := IncludeTrailingPathDelimiter(ExpandFileName(Root))+'zlint-'+IntToStr(GetProcessID)+'-'+IntToStr(GetTickCount64);
+  if DirectoryExists(Root) then raise Exception.Create('Test directory already in use');
   ForceDirectories(Root + PathDelim + 'script');
   SetCurrentDir(Root);
   Lines := TStringList.Create;

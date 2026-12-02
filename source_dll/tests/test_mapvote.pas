@@ -1223,6 +1223,51 @@ begin
   Step;
   Check('a start with nobody online says nothing', Count(Acts, ACT_WRITELN, -1, 'script compiled and running') = 0);
 
+  { ---- [MapVote] ShuffleMapList and /randomizemaplist: the list in a random order, the map that runs at its place ---- }
+  Acts.Clear;
+  DeleteFile(Root + PathDelim + 'mapslist_random.txt');
+  Cmd(0, '/randomizemaplist', SRC_CONSOLE);
+  Step;
+  { the list in the order of the file (Picks is sorted) }
+  Picks.Clear;
+  Picks.Sorted := False;
+  if FileExists(Root + PathDelim + 'mapslist_random.txt') then
+    Picks.LoadFromFile(Root + PathDelim + 'mapslist_random.txt');
+  S := '';
+  for k := 0 to Picks.Count - 1 do
+    S := S + Picks[k] + #10;
+  Check('/randomizemaplist: the list goes to mapslist_random.txt and main.pas loads it',
+    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and (Picks.Count = 5));
+  Check('/randomizemaplist: every map once, the one that runs (ctf_Run) keeps its place',
+    (Picks.Count = 5) and (Picks[1] = 'ctf_Run') and (Picks.IndexOf('ctf_Ash') >= 0) and (Picks.IndexOf('ctf_Missing') >= 0) and
+    (Picks.IndexOf('arena') >= 0) and (Picks.IndexOf('ctf_cs_Ashbury') >= 0));
+  Check('/randomizemaplist: the console hears it and the next map',
+    Count(Acts, ACT_WRITELN, -1, 'The maps list is shuffled: 5 maps in a random order, next: ') +
+    Count(Acts, ACT_CONSOLE, -1, 'The maps list is shuffled: 5 maps in a random order, next: ') = 1);
+  Picks.Clear;
+  Picks.Sorted := True;
+  Join(5, 'Eve', 'S9005', TEAM_ALPHA, 1, 0);
+  Step;
+  Acts.Clear;
+  Cmd(5, '/randomizemaplist', SRC_COMMAND);
+  Step;
+  Check('/randomizemaplist of a player who is no admin: refused, nothing loaded',
+    Said(5, 'This command is for admins.') and (Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0));
+  MakeFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MapVote]' + LineEnding + 'MapsFolder = ' + MapsDir +
+    LineEnding + 'GapSeconds = 0' + LineEnding + 'ShuffleMapList = 1');
+  Cmd(0, '/zs_reload', SRC_CONSOLE);
+  Step;
+  Acts.Clear;
+  MapList(LIST5, 1, MAPLIST_START);
+  Step;
+  Check('ShuffleMapList = 1: a start of the script shuffles the list',
+    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and Written('maps list shuffled (ShuffleMapList): 5 maps'));
+  Acts.Clear;
+  MapList(S, 1, MAPLIST_CHANGED);
+  Step;
+  Check('ShuffleMapList = 1: the list main.pas sends back once loaded is no start, no second shuffle',
+    Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+
   Check('every line fits LINE_W', AllFit(Worst));
   if Worst <> '' then
     WriteLn('       too wide: ', Worst);

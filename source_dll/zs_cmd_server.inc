@@ -516,6 +516,9 @@ begin
     E.EventsQueued, E.EventsDropped]), CLR_HINT);
   Out(E, Slot, Format('timers: %d runs, avg %s ms, max %s ms', [E.PerfTimerRuns, FloatStr(SafeDivD(E.PerfTimerMicros, E.PerfTimerRuns) / 1000, 3),
     FloatStr(E.PerfTimerMaxMicros / 1000, 2)]), CLR_HINT);
+  if E.PerfMirrorSlices > 0 then
+    Out(E, Slot, Format('SQL mirror: %d slices, max %s ms', [E.PerfMirrorSlices,
+      FloatStr(E.PerfMirrorMaxMicros / 1000, 3)]), CLR_HINT);
   Out(E, Slot, Format('data: %d accounts, %d free slots, %d maps, %d archived seasons', [E.DB.LiveProfiles, E.DB.Holes, E.DB.MapCount,
     Length(E.DB.Seasons)]), CLR_HINT);
   if E.Writer <> nil then

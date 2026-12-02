@@ -1,4 +1,4 @@
-# ZitroStats 5.7.1 - Developer API
+# ZitroStats 6.0.0 - Developer API
 
 Other ScriptCore 3 scripts on the same server can read ZitroStats data - points, ranks, kills, ratings and more - by calling functions of the ZitroStats library. The values come from the statistics ZitroStats keeps in memory, so no files are read.
 
@@ -8,7 +8,7 @@ The API was tested from a second script on Soldat Server 2.8.2 (Windows).
 
 ## Requirements
 
-- ZitroStats 5.7.1 is installed and running; its `main.pas` starts the library.
+- ZitroStats 6.0.0 is installed and running; its `main.pas` starts the library.
 - The server allows libraries for scripts: `server.ini`, section `[ScriptCore3]`, `AllowDlls=1`.
 - Your script's `config.ini` contains `Sandboxed = 0` and `AllowDlls = 1`.
 
@@ -61,7 +61,7 @@ ScriptCore refuses to load a script whose declaration names an export the librar
 | Function | Result |
 | :--- | :--- |
 | `ZS_Is_Ready(): Integer` | 1 when ZitroStats has loaded its data, otherwise 0 |
-| `ZS_Get_Api_Version(): Integer` | `17` for ZitroStats 5.7 and 5.7.1. The number follows the reserved calls of `main.pas` as well: the functions and StatIDs of this document are the same as with API 14 (ZitroStats 5.2), 15 (5.5) and 16 (5.6); 17 adds `ZS_API_Top_Player_Copy2` for other libraries |
+| `ZS_Get_Api_Version(): Integer` | `26` with public Climb world objects, the Climb kit planner and live flag positions for climb replay bots (`17` for ZitroStats 5.7 and 5.7.1). The number follows the reserved calls of `main.pas` as well: the functions and StatIDs of this document are the same as with API 14 (ZitroStats 5.2), 15 (5.5) and 16 (5.6); 17 adds `ZS_API_Top_Player_Copy2` for other libraries; 18 adds only the reserved `ZS_Climb_Tick` of `main.pas`, 19 the reserved `ZS_Climb_Marks` and `ZS_Climb_Mark` (the race markers and the ghost of the climb module), 20 the reserved `ZS_Climb_MarkText` (the HUD line with the running time), 21 the reserved `ZS_Climb_GhostSlot` (the record ghost), 22 the split HUD, and 23 the reserved `ZS_Climb_GhostTrack` and `ZS_Climb_BotResult` for binding the map and replay bots and confirming a replay request. API 24 adds `ZS_Climb_LiveFlags` and API 25 adds `ZS_Climb_Kits` on the game thread. API 26 adds `ZS_Web_Object` to publish public map objects when Climb live motion is enabled. `ZS_Init` requires the matching script API. |
 | `ZS_API_Get_Player_Stat(SlotID, StatID): Double` | A statistic of the account used by the player in slot 1-32; 0 while the player is on a registered account without having logged in (`/login`) |
 | `ZS_API_Get_Player_Name(SlotID): PChar` | Name of the player in the slot |
 | `ZS_API_Get_Player_Rank(SlotID): Integer` | Position of the player's account in the points ranking (1 = best); 0 while the player is not logged in to a registered account |
@@ -264,7 +264,7 @@ Kills := Round(ZS_API_Get_Profile_Stat(42, ZS_STAT_KILLS));   // account #42
 - **Locking.** Each call copies one value under a short lock. It never waits: when the engine is busy the call returns the value it read last for the same arguments (0 or an empty string when it has none), so the game tick is not held up. `/zs_perf` shows how long the engine takes per event. Read values when you need them or cache them per second, rather than reading every statistic of every slot on every tick.
 - **Strings.** A returned `PChar` points to a buffer inside the library that the next text call replaces. Assign it to a `string` straight away and never free it. Names use the server's code page.
 - **Numbers.** Counters are whole numbers returned as `Double`; use `Round` or `FormatFloat` to display them.
-- **Reserved functions.** Only ZitroStats' own `main.pas` may call the other exports: `ZS_Init`, `ZS_Shutdown`, `ZS_Claim_Token`, `ZS_Reload_Config`, `ZS_Ev_*` (including `ZS_Ev_Ray`, `ZS_Ev_Move_Result`, `ZS_Ev_Integrity`, `ZS_Ev_Hit`, `ZS_Ev_Death` and `ZS_Ev_Admin`), `ZS_Team_Join`, `ZS_Command`, `ZS_Action_*`, `ZS_Frame`, `ZS_Bind`, `ZS_Check` and `ZS_Bridges`. Calling them from another script adds false statistics or takes output away from ZitroStats. The admin flag of `ZS_Ev_Join`, `ZS_Ev_Admin` and `ZS_Command` and every console command need the token that `ZS_Claim_Token` hands out once, so another script cannot run admin commands through the library.
+- **Reserved functions.** Only ZitroStats' own `main.pas` may call the other exports: `ZS_Init`, `ZS_Shutdown`, `ZS_Claim_Token`, `ZS_Reload_Config`, `ZS_Ev_*` (including `ZS_Ev_Ray`, `ZS_Ev_Move_Result`, `ZS_Ev_Integrity`, `ZS_Ev_Hit`, `ZS_Ev_Death` and `ZS_Ev_Admin`), `ZS_Team_Join`, `ZS_Command`, `ZS_Action_*`, `ZS_Frame`, `ZS_Climb_Tick`, `ZS_Climb_LiveFlags`, `ZS_Climb_Marks`, `ZS_Climb_Mark`, `ZS_Climb_MarkText`, `ZS_Climb_GhostSlot`, `ZS_Climb_GhostTrack`, `ZS_Climb_BotResult`, `ZS_Bind`, `ZS_Check` and `ZS_Bridges`. Calling them from another script adds false statistics or takes output away from ZitroStats. The admin flag of `ZS_Ev_Join`, `ZS_Ev_Admin` and `ZS_Command` and every console command need the token that `ZS_Claim_Token` hands out once, so another script cannot run admin commands through the library.
 
 ---
 

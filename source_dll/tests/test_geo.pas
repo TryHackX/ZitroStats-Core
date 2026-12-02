@@ -8,7 +8,7 @@ program test_geo;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Classes, zs_geo;
+  SysUtils, Classes, zs_geo, zs_climb_replay, zs_climbrec;
 
 var
   Failures: LongInt = 0;
@@ -128,7 +128,8 @@ end;
 var
   Dir, P: AnsiString;
   G: TGeoMap;
-  n: LongInt;
+  n, k: LongInt;
+  Tape: TTapeFrameArray;
   Tris: array of TTri;
   F: TFileStream;
   B: Byte;
@@ -150,6 +151,25 @@ begin
     Check(n = 5, 'five polygons read');
     Check(G.Loaded and (G.Colliders = 1), 'one collider read');
     Check(G.Name = 'zs_Test', 'the map name');
+    SetLength(Tape, 8);
+    for k := 0 to High(Tape) do begin
+      Tape[k].Tick := k;
+      Tape[k].X := 10 + k * 5;
+      Tape[k].Y := 20;
+      Tape[k].State := TF_VEL;
+      Tape[k].VX := 5;
+    end;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED or CRF_EXPLOITED,
+      'movement deep inside an ordinary wall is flagged');
+    for k := 0 to High(Tape) do Tape[k].Y := 2;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED,
+      'moving along the edge stays clear');
+    for k := 0 to High(Tape) do begin
+      Tape[k].X := 210 + k * 5;
+      Tape[k].Y := 20;
+    end;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED,
+      'a bullets-only polygon permits player movement');
     { the normal wall stops bullets and players }
     Check(G.Ray(-50, 20, 150, 20, GR_BULLET, 0), 'a bullet through a wall is stopped');
     Check(G.Ray(-50, 20, 150, 20, GR_PLAYER, 0), 'a player through a wall is stopped');

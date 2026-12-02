@@ -18,7 +18,7 @@ program test_fix_ws5a;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, base64, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_db, zs_engine, zs_config,
-  zs_export;
+  zs_export, fpjson, jsonparser;
 
 var
   Failures: Integer = 0;
@@ -693,22 +693,49 @@ begin
   { the mirror writes the column with it }
   Src := FileText(IncludeTrailingPathDelimiter(SourceDir) + 'zs_mysql.pas');
   Check('ZSD-02: zs_mysql writes shared_data with EncodeSharedProfile, never the whole record',
-    (Pos('B.Players[n].Shared := EncodeStringBase64(EncodeSharedProfile(P^));', Src) > 0) and
+    (Pos('.Shared := EncodeStringBase64(EncodeSharedProfile(P^));', Src) > 0) and
     (Pos('EncodeStringBase64(EncodeProfile(P^))', Src) = 0));
 end;
 
 { ---------------- ZSD-04 ---------------- }
 
-function CountOf(const Part, Text: AnsiString): LongInt;
+function ValidExportAccounts(const Body: AnsiString; Expected: LongInt): Boolean;
 var
-  p: LongInt;
+  Start, Stop, k, Id: LongInt;
+  Line: AnsiString;
+  SeenIds: array of Boolean;
+  Account: TJSONData;
 begin
-  Result := 0;
-  p := Pos(Part, Text);
-  while p > 0 do
-  begin
-    Inc(Result);
-    p := Pos(Part, Text, p + Length(Part));
+  Result := False;
+  Start := Pos('  "players": [' + LineEnding, Body);
+  if Start = 0 then Exit;
+  Inc(Start, Length('  "players": [' + LineEnding));
+  SetLength(SeenIds, Expected + 1);
+  try
+    for k := 1 to Expected do
+    begin
+      Stop := Pos(LineEnding, Body, Start);
+      if Stop = 0 then Exit;
+      Line := Trim(Copy(Body, Start, Stop - Start));
+      Start := Stop + Length(LineEnding);
+      if k < Expected then
+      begin
+        if (Line = '') or (Line[Length(Line)] <> ',') then Exit;
+        Delete(Line, Length(Line), 1);
+      end;
+      Account := GetJSON(Line);
+      try
+        if not (Account is TJSONObject) then Exit;
+        Id := TJSONObject(Account).Get('id', 0);
+        if (Id < 1) or (Id > Expected) or SeenIds[Id] then Exit;
+        SeenIds[Id] := True;
+      finally
+        Account.Free;
+      end;
+    end;
+    Result := Copy(Body, Start, MaxInt) = '  ]' + LineEnding + '}' + LineEnding;
+  except
+    Result := False;
   end;
 end;
 
@@ -781,9 +808,7 @@ begin
   Check('ZSD-04: the file is complete: the head, every account once, the end',
     (Pos('{' + LineEnding + '  "format": 2,' + LineEnding + '  "generated_at": "', Body) = 1) and
     (Pos('"total_players": ' + IntToStr(N) + ',' + LineEnding + '  "players": [' + LineEnding + '    {"id": ', Body) > 0) and
-    (CountOf('{"id": ', Body) = N) and (CountOf('},' + LineEnding + '    {"id": ', Body) = N - 1) and
-    (Copy(Body, Length(Body) - Length('}}' + LineEnding + '  ]' + LineEnding + '}' + LineEnding) + 1, MaxInt) =
-      '}}' + LineEnding + '  ]' + LineEnding + '}' + LineEnding));
+    ValidExportAccounts(Body, N));
   Check('ZSD-04: the accounts are the objects of PlayerJson (first, middle, last)',
     (Samples[0] <> '') and (Pos(Samples[0], Body) > 0) and (Pos(Samples[1], Body) > 0) and (Pos(Samples[2], Body) > 0));
   Check('ZSD-04: the file was put in place at once, no part file is left', not FileExists(Path + '.part'));

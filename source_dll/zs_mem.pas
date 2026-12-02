@@ -3,9 +3,9 @@ unit zs_mem;
 { The running server read directly ([Bridges] MemoryReads): the soldiers, the bullets and the
   particles of Soldat Server 2.8.2, on the game thread only.
 
-  Nothing here writes to the server. Every raw read first checks that the address lies inside the
-  server program's own data (its global tables), because try/except does not catch a bad read on
-  Linux. The tables are found in the server's code, the way its own functions reach them:
+  The climb replay places its registered dummy at the recorded position and refreshes its
+  spawn protection to exclude the dummy from flag collisions. Every raw read and that write first check that the address lies inside the server
+  program's own data (its global tables), because try/except does not catch a bad access on Linux. The tables are found in the server's code, the way its own functions reach them:
 
   - the bullets: the code of TScriptActiveMapBullet.GetOwnerWeaponId (movzx eax,[eax+8]; imul eax,
     eax,88; movzx eax,[eax+Base]) gives the table and its record size;
@@ -79,6 +79,22 @@ function MemAlive(Slot: LongInt; out Alive: Boolean): Boolean;
 function MemStance(Slot: LongInt; out Stance: LongInt; out OnGround: Boolean): Boolean;
 function MemPos(Slot: LongInt; out X, Y: Single): Boolean;
 function MemHealth(Slot: LongInt; out H: Single): Boolean;
+{ [Climb] the ghost: a bound, living bot (ControlMethod BOT) put at X, Y with the speed VX, VY and the
+  keys (MK_* mask) and aim of this tick - written before the server moves the soldiers (the scripts
+  run first in a tick), so the server moves it one step and sends it to the clients as any bot, with
+  no forced position of Player.Move. False when it cannot be written. }
+{ Keep a registered replay dummy in Soldat's native flag-exclusion window. }
+type
+  TReplayProtection = record
+    Slot, LastTick, LastCounter, Samples: LongInt;
+    Confirmed: Boolean;
+  end;
+function MemProtectReplayDummy(Slot, Tick: LongInt; var State: TReplayProtection): Boolean;
+function MemPlaceBot(Slot: LongInt; X, Y, VX, VY: Single; Keys, AimX, AimY: LongInt): Boolean;
+procedure MemHoldReplayControls(Slot, Keys, AimX, AimY: LongInt);
+{ the soldiers in play, spectators left out (bots counted): the number the server paces its packets
+  by; -1 = not readable }
+function MemSenders: LongInt;
 { a point of his skeleton (1..25: 12 head, 9 neck, 7 chest, 5 and 6 hips, 3 and 4 knees, 1 and 2
   feet) and his eyes (3 px from the neck towards the head), within 80 px of his position }
 function MemPoint(Slot, K: LongInt; out X, Y: Single): Boolean;
@@ -783,6 +799,144 @@ begin
   Result := True;
 end;
 
+function MemProtectReplayDummy(Slot, Tick: LongInt; var State: TReplayProtection): Boolean;
+type
+  { TSprite in OpenSoldat shared/mechanics/Sprites.pas, starting at JetsCount.
+    CheckSpriteCollision excludes a spawn-protected soldier before choosing the
+    closest player, so a human standing behind the ghost can still take the flag. }
+  PActor = ^TActor;
+  TActor = packed record
+    Active, Dead, Dummy: Boolean;
+  end;
+  TSpawnState = record
+    JetsCount, JetsCountPrev: SmallInt;
+    WearHelmet, HasCigar: Byte;
+    CanMercy: Boolean;
+    RespawnCounter, CeaseFireCounter: SmallInt;
+  end;
+var
+  Spawn: ^TSpawnState;
+  R: PtrUInt;
+  Value: LongInt;
+begin
+  Result := False;
+  if (Slot = 0) or not ReadyFor(Slot) or not RecOk(Slot) then
+  begin
+    State := Default(TReplayProtection);
+    Exit;
+  end;
+  R := Rec(Slot);
+  if not PActor(R)^.Active or PActor(R)^.Dead or not PActor(R)^.Dummy or
+     (PByte(R + SP_CONTROLMETHOD)^ <> 2) then
+  begin
+    State := Default(TReplayProtection);
+    Exit;
+  end;
+  Spawn := Pointer(R + SP_JETS);
+  Value := Spawn^.CeaseFireCounter;
+  if (State.Slot <> Slot) or (Int64(Tick) <> Int64(State.LastTick) + 1) then
+    State := Default(TReplayProtection);
+  if State.Confirmed then
+    State.Confirmed := (Value >= 1) and (Value <= 3)
+  else if (State.Slot = Slot) and (Value > 0) and (Value <= 600) and (Value = State.LastCounter - 1) then
+  begin
+    Inc(State.Samples);
+    State.Confirmed := State.Samples >= 3;
+  end
+  else State.Samples := 0;
+  State.Slot := Slot;
+  State.LastTick := Tick;
+  State.LastCounter := Value;
+  if State.Confirmed then Spawn^.CeaseFireCounter := 3;
+  Result := State.Confirmed;
+end;
+
+function ReplayControl(Slot: LongInt): PtrUInt;
+const
+  CM_BOT = 2;
+var
+  R: PtrUInt;
+begin
+  Result := 0;
+  if not ReadyFor(Slot) or not RecOk(Slot) then Exit;
+  R := Rec(Slot);
+  if (PByte(R + SP_ACTIVE)^ <> 0) and (PByte(R + SP_DEAD)^ = 0) and
+     (PByte(R + SP_CONTROLMETHOD)^ = CM_BOT) then Result := R + SP_CONTROL;
+end;
+
+procedure ApplyReplayControls(C: PtrUInt; Keys, AimX, AimY: LongInt); inline;
+var
+  k: LongInt;
+begin
+  for k := 0 to High(KEY_OFF) do
+    PByte(C + KEY_OFF[k])^ := Ord(Keys and (1 shl k) <> 0);
+  PSmallInt(C + CTL_AIMX)^ := AimX;
+  PSmallInt(C + CTL_AIMY)^ := AimY;
+end;
+
+procedure MemHoldReplayControls(Slot, Keys, AimX, AimY: LongInt);
+var
+  C: PtrUInt;
+begin
+  try
+    C := ReplayControl(Slot);
+    if C <> 0 then ApplyReplayControls(C, Keys, AimX, AimY);
+  except
+    Exit;
+  end;
+end;
+
+function MemPlaceBot(Slot: LongInt; X, Y, VX, VY: Single; Keys, AimX, AimY: LongInt): Boolean;
+var
+  C, P, V, O: PtrUInt;
+begin
+  Result := False;
+  try
+    C := ReplayControl(Slot);
+    if C = 0 then Exit;
+    P := SpritePos + PtrUInt(Slot) * 8;
+    V := SpriteVel + PtrUInt(Slot) * 8;
+    { the particles: positions, velocities, then the old positions }
+    O := V + PARTICLE_STEP;
+    if not (ExeData(P, 8) and ExeData(V, 8) and ExeData(O, 8)) then
+      Exit;
+    PSingle(P)^ := X;
+    PSingle(P + 4)^ := Y;
+    PSingle(V)^ := VX;
+    PSingle(V + 4)^ := VY;
+    PSingle(O)^ := X;
+    PSingle(O + 4)^ := Y;
+    ApplyReplayControls(C, Keys, AimX, AimY);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function MemSenders: LongInt;
+const
+  TEAM_SPECTATOR = 5;
+var
+  k, n: LongInt;
+  R: PtrUInt;
+begin
+  Result := -1;
+  try
+    if MemSpriteBase = 0 then
+      Exit;
+    n := 0;
+    for k := 1 to MEM_SLOTS do
+    begin
+      R := Rec(k);
+      if (PByte(R + SP_ACTIVE)^ <> 0) and (PByte(R + SP_TEAM)^ <> TEAM_SPECTATOR) then
+        Inc(n);
+    end;
+    Result := n;
+  except
+    Result := -1;
+  end;
+end;
+
 function MemHealth(Slot: LongInt; out H: Single): Boolean;
 var
   B: LongWord;
@@ -1000,8 +1154,10 @@ begin
       Bad := 'second weapon'
     else if S.Gren <> Gren then
       Bad := 'grenades'
-    else if S.Jets <> Jets then
-      Bad := 'jet fuel'
+    { SC3 on Soldat 2.8.2 Steam exposes the low byte of the fuel counter.
+      Keep the full counter for statistics and accept a full-width getter too. }
+    else if (S.Jets <> Jets) and ((S.Jets and $FF) <> Jets) then
+      Bad := 'jet fuel ' + IntToStr(S.Jets) + ' / ' + IntToStr(Jets)
     else if S.Keys <> Keys then
       Bad := 'keys ' + IntToStr(S.Keys) + ' / ' + IntToStr(Keys)
     else if (PLongWord(@S.X)^ <> PLongWord(@X)^) or (PLongWord(@S.Y)^ <> PLongWord(@Y)^) then

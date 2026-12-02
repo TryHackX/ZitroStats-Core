@@ -97,7 +97,7 @@ begin
     Root := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + '..' + PathDelim + '..' + PathDelim);
   Dir := Root + 'Example-configs' + PathDelim;
 
-  Check('settings.ini loads without warnings', LoadClean(Root + 'settings.ini', Base));
+  Check('settings.ini loads without warnings', LoadClean(Root + 'settings.example.ini', Base));
   { these settings are in the file, with the values the library uses without them }
   Check('settings.ini: [HUD] EventSeconds 2, [Mechanics] LastStandMinPlayers 3, [MapVote] CountSpectators 1',
     (Base.HudEventSeconds = 2) and (Base.LastStandMinPlayers = 3) and Base.MapVoteCountSpectators);
@@ -106,6 +106,8 @@ begin
   Check('... the same as the built-in values', (C.HudEventSeconds = Base.HudEventSeconds) and
     (C.LastStandMinPlayers = Base.LastStandMinPlayers) and (C.MapVoteCountSpectators = Base.MapVoteCountSpectators));
 
+  { The active installation can be configured for Climb. Examples use the factory baseline. }
+  Base := C;
   { every file of the folder, also one this program does not know }
   n := 0;
   if FindFirst(Dir + '*.ini', faAnyFile, SR) = 0 then
@@ -169,16 +171,17 @@ begin
 
   LoadClean(Dir + 'several-servers-mysql.ini', C);
   Check('several-servers-mysql.ini: Engine = mysql with a placeholder password, the game as settings.ini',
-    (C.MySQLEngine = MYSQL_SHARED) and not C.MySQLEnabled and (C.MySQLPassword = 'CHANGE_ME') and
+    { the website's tables go beside the shared database (WebsiteTables, on by default) }
+    (C.MySQLEngine = MYSQL_SHARED) and C.MySQLEnabled and C.MySQLWebsiteTables and (C.MySQLPassword = 'CHANGE_ME') and
     (C.MySQLHost = '127.0.0.1') and (C.MySQLServerID = 1) and not C.MySQLShareProfiles and
-    not C.MySQLShareRankings and (C.BalanceEnabled = Base.BalanceEnabled) and
+    not C.MySQLShareRankings and C.BalanceEnabled and
     (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and LevelsAre(C, BUILT_IN) and SameRest(C, Base));
 
   LoadClean(Dir + 'website-mirror.ini', C);
   Check('website-mirror.ini: Engine = mirror with a placeholder password, the game as settings.ini',
     (C.MySQLEngine = MYSQL_MIRROR) and C.MySQLEnabled and (C.MySQLPassword = 'CHANGE_ME') and
     not C.MySQLFullJson and not C.MySQLShareProfiles and (C.MySQLMirrorSeconds = Base.MySQLMirrorSeconds) and
-    (C.BalanceEnabled = Base.BalanceEnabled) and (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and
+    C.BalanceEnabled and (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and
     LevelsAre(C, BUILT_IN) and SameRest(C, Base));
 
   if Failures = 0 then

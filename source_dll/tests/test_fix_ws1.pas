@@ -196,7 +196,8 @@ begin
     Pos('  ZS_API_VERSION = ' + IntToStr(ZS_API_VERSION) + ';', MainPas) > 0);
   Check('main.pas names the release of the library (' + ZS_VERSION_STR + ')',
     Pos('''[ZitroStats] ' + ZS_VERSION_STR + ' started, loading data in the background.''', MainPas) > 0);
-  Check('ZitroStats 5.7.1, API 17', (ZS_VERSION_STR = '5.7.1') and (ZS_API_VERSION = 17));
+  Check('the WS1 API 17 contract is still supported', (ZS_API_VERSION >= 17) and
+    (Pos('ZS_API_Top_Player_Copy2', ReadText('zs_main.pas')) > 0));
 
   { ZSS-01: build.sh never writes into the library a running server has loaded: a new file, renamed
     over the old one }
@@ -233,7 +234,7 @@ begin
   { ZSS-06: every declaration of main.pas is an export of the library; ZS_Ev_Shot, which main.pas
     never called, is no longer imported - the library keeps it for older scripts }
   Names := ImportedNames(MainPas);
-  Lib := LoadLibrary('build' + PathDelim + 'win32' + PathDelim + 'zitrostats_dll.dll');
+  Lib := LoadLibrary(ExpandFileName('..' + PathDelim + {$IFDEF WINDOWS}'zitrostats_dll.dll'{$ELSE}'zitrostats_dll.so'{$ENDIF}));
   Check('the built library loads', Lib <> NilHandle);
   Missing := '';
   if Lib <> NilHandle then

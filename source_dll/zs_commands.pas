@@ -65,6 +65,7 @@ function JoinWords(const W: TStringArray): AnsiString;
 { Shared: with the other servers of the database added (SharedWeapons, SharedServer). MaxAgeMs: the
   sums of this server's accounts may be that old (a player's view, > 0) or are added up now and kept
   for those views (0, the server console); < 0 = added up now, nothing kept (the export) }
+procedure AddWeaponTotals(var T: array of TWeaponTotals; const P: TPlayerProfile);
 procedure CollectWeaponTotals(E: TZSEngine; var T: array of TWeaponTotals; Shared: Boolean = False; MaxAgeMs: Int64 = -1);
 { '' when every metric name belongs to one metric only, otherwise the offending name (for tests) }
 function DuplicateAlias: AnsiString;
@@ -81,7 +82,7 @@ implementation
 
 uses
   zs_fight,
-  zs_fields, zs_shared, zs_maps, zs_matrix;
+  zs_fields, zs_shared, zs_maps, zs_matrix, zs_climbrec, zs_climb, zs_climb_live, zs_climb_show;
 
 type
   PSlotExtra = ^TSlotExtra;
@@ -119,6 +120,19 @@ const
   QK_PMATCHUP = 20;
   QK_MAPMATCHUP = 21;
   QK_MAPWEAPONS = 22;
+  { the times of a climb map (zs_cmd_climb.inc): Query = mode|map }
+  QK_CLIMBTOP = 23;
+  { the climb runs that wait for a check (admins) }
+  QK_CLIMBPENDING = 24;
+  { the climb ranking, the climb maps, the maps nobody finished, the last records }
+  QK_CLIMBRANK = 25;
+  QK_CLIMBMAPS = 26;
+  QK_CLIMBRECENT = 27;
+  QK_CLIMBTOPMAPS = 28;
+  { every saved run of a climb map (Query = mode|map) and the saved runs of one player on it
+    (Query = mode|account|map) }
+  QK_CLIMBRUNS = 29;
+  QK_CLIMBME = 30;
 
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact ' +
@@ -141,15 +155,21 @@ const
     'mapweapstats mapweapsstats mapwep mapweapon ' +
     { weap for wep and wep for weap, as !weap is !wep (NormalizeCommand) }
     'serverweaps srvweaps serverweapsby srvweapsby serverweap srvweap topweaps topweapsby mapweap ' +
-    'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ';
+    'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ' +
+    { [Climb] (zs_cmd_climb.inc); !toppoints is !top where !top lists the times of the map }
+    'toppoints wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
+    'topruns topmeall mytimes ' +
+    'replay ghost watch ';
   IDENTITY_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass ';
   { names of Soldat's own server commands that ZitroStats also knows (as chat commands); /votemap
     goes to the map vote only while it is switched on (ZS_Command) }
   SOLDAT_COMMANDS = ' info pm map nextmap votemap ';
   ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
-    'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass ' +
+    'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
     'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf searcha ' +
-    'balinfo mix swap move balexclude zs_mapvote zs_maps ';
+    'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier ' +
+    'climb_mintime climb_pending ' +
+    'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud ';
   { Soldat's own admin commands: the server runs them, audit.log records who did }
   SOLDAT_ADMIN_COMMANDS = ' addbot addbot1 addbot2 addbot3 addbot4 addbot5 nextmap map restart kick ban banip banhw ' +
     'unban unbanip unbanhw unbanlast tempban pkill timelimit maxplayers password bonus loadwep loadcon loadlist ' +
@@ -1397,6 +1417,7 @@ end;
 {$I zs_cmd_matrix.inc}
 {$I zs_cmd_server.inc}
 {$I zs_cmd_balance.inc}
+{$I zs_cmd_climb.inc}
 
 { ---------------- paging ---------------- }
 
@@ -1420,6 +1441,14 @@ begin
     QK_SEARCHMAP: ListSearchMaps(E, Slot, Query, Page);
     QK_PLAYERMAPS, QK_RIVALS, QK_MAPRIVALS, QK_VERSUS, QK_PMATCHUP, QK_MAPMATCHUP, QK_MAPWEAPONS:
       MatrixPage(E, Slot, Kind, Query, Page);
+    QK_CLIMBTOP: ClimbTopPage(E, Slot, Query, Page);
+    QK_CLIMBPENDING: ClimbPendingList(E, Slot, Page);
+    QK_CLIMBRANK: ClimbRankList(E, Slot, StrToIntDef(Query, CLIMB_PURE), Page);
+    QK_CLIMBMAPS: ClimbMapsList(E, Slot, Query = 'unbeaten', Page);
+    QK_CLIMBTOPMAPS: ClimbTopMaps(E,Slot,Query,Page);
+    QK_CLIMBRECENT: ClimbRecentList(E, Slot, Page);
+    QK_CLIMBRUNS: ClimbRunsPage(E, Slot, Query, Page);
+    QK_CLIMBME: ClimbMePage(E, Slot, Query, Page);
   end;
 end;
 
@@ -1463,7 +1492,8 @@ begin
       NewPage := Max(1, St^.Pages);
   end;
   if (St^.LastQueryKind in [QK_TOPBY, QK_SEARCH, QK_SEARCH_ADMIN, QK_TOPWEAPONS, QK_TOPPERIOD, QK_TOPMAPSBY,
-     QK_MAPRIVALS, QK_MAPWEAPONS]) and not SearchAllowed(E, Slot) then
+     QK_MAPRIVALS, QK_MAPWEAPONS, QK_CLIMBRANK, QK_CLIMBMAPS, QK_CLIMBRECENT, QK_CLIMBTOPMAPS, QK_CLIMBRUNS, QK_CLIMBME]) and
+     not SearchAllowed(E, Slot) then
     Exit;
   RunQuery(E, Slot, St^.LastQueryKind, St^.LastQuery, NewPage);
 end;
@@ -1531,7 +1561,13 @@ begin
 
   if (Cmd = 'zitro') or (Cmd = 'help') or (Cmd = 'reginfo') or
      (Cmd = 'info') or (Cmd = 'credits') or (Cmd = 'autor') or (Cmd = 'tworca') then
-    CmdHelp(E, Slot, Admin)
+  begin
+    { a climb server: what a climber uses, every command with !zitro all }
+    if E.ClimbOn and not SameText(Arg, 'all') then
+      CmdClimbHelp(E, Slot, Admin)
+    else
+      CmdHelp(E, Slot, Admin);
+  end
   else if Cmd = 'contact' then
   begin
     { ContactText may be set empty in settings.ini }
@@ -1628,8 +1664,12 @@ begin
       CmdAchievementList(E, Slot, Idx);
   end
 
+  { climb (zs_cmd_climb.inc): on a climb server !top lists the times of the map }
+  else if ClimbCommand(E, Slot, Cmd, W, Rest, Admin) then
+    Result := True
+
   { rankings }
-  else if Cmd = 'top' then
+  else if (Cmd = 'top') or (Cmd = 'toppoints') then
   begin
     if Rest = '' then
       ListTop(E, Slot, 1)

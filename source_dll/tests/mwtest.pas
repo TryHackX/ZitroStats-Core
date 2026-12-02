@@ -86,6 +86,8 @@ begin
   Check('sha256 55/56/64 bytes', (Length(MySha256(StringOfChar('a', 55))) = 32) and
     (Hex(MySha256(StringOfChar('a', 64))) = 'ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb'));
   Check('sha1 abc', Hex(MySha1('abc')) = 'a9993e364706816aba3e25717850c26c9cd0d89d');
+  Check('native authentication known answer', Hex(MyScrambleNative('example-not-a-password', '12345678901234567890')) =
+    '98a12300514d326bd0cff24eb7c3f4e08e012de7');
   Check('native scramble is 20 bytes', Length(MyScrambleNative('pw', StringOfChar('x', 20))) = 20);
   Check('sha2 scramble is 32 bytes', Length(MyScrambleSha2('pw', StringOfChar('x', 20))) = 32);
   Check('empty password sends nothing', (MyScrambleNative('', 'n') = '') and (MyScrambleSha2('', 'n') = ''));

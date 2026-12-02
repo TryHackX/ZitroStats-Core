@@ -894,6 +894,20 @@ begin
   PMRivalOf(R, 12, 3);
   Check('of two with as few fights the one fought longest ago goes; a rival already there pushes nobody out',
     Ok and (Length(R.Rivals) = 3) and (RivalAt(R, 10) >= 0));
+  Rv := PMRivalOf(R, 10, 2);
+  Check('lowering the cap preserves the current rival and the strongest other rival',
+    (Length(R.Rivals) = 2) and (Rv^.Id = 10) and (Rv^.Kills = 1) and (RivalAt(R, 12) >= 0));
+  Rv := PMRivalOf(R, 10, 1);
+  Check('lowering to one while fighting an existing rival keeps its history',
+    (Length(R.Rivals) = 1) and (Rv^.Kills = 1));
+  for i := 1 to 20 do
+    PMRivalOf(R, 100 + i, 1);
+  Check('a cap of one leaves exactly the most recent rival', (Length(R.Rivals) = 1) and (R.Rivals[0].Id = 120));
+  ClearPlayerMap(R);
+  for i := 1 to 640 do
+    PMRivalOf(R, i, 200)^.Kills := i;
+  Check('the default cap of 200 keeps the current rival and the strongest history',
+    (Length(R.Rivals) = 200) and (R.Rivals[0].Id = 441) and (R.Rivals[199].Id = 640));
   SetLength(A, 5);
   A[0] := Rival(1, 5, 0, 0, 0, 1);
   A[1] := Rival(2, 1, 0, 0, 0, 2);
@@ -2930,7 +2944,7 @@ begin
   TestDatabase(Base + PathDelim + 'matrix_db');
   TestTableStress;
   TestSync;
-  TestConfig(ExpandFileName('..' + PathDelim + 'settings.ini'), Tmp);
+  TestConfig(ExpandFileName('..' + PathDelim + 'settings.example.ini'), Tmp);
   TestEngine(Base + PathDelim + 'matrix_engine');
 
   if Failures = 0 then

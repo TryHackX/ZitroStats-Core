@@ -12,7 +12,7 @@ unit zs_db;
 interface
 
 uses
-  SysUtils, zs_types, zs_util, zs_fields, zs_store, zs_rank, zs_rating, zs_legacy, zs_matrix;
+  SysUtils, zs_types, zs_util, zs_fields, zs_store, zs_rank, zs_rating, zs_legacy, zs_matrix, zs_climb;
 
 const
   RANK_POINTS = 0;
@@ -57,7 +57,8 @@ type
     FDeletedCount: LongInt;
     FServerDirty: Boolean;
     FHoles: LongInt;
-    FIndexGen: LongWord;
+    FChangeNumber: QWord;
+    FIndexGen, FKeyVersion: LongWord;
     FSnapActive: Boolean;
     FBulkDelete: Boolean;
     FSnapPhase, FSnapPos: LongInt;
@@ -79,6 +80,8 @@ type
     Ranks: array[0..RANK_COUNT - 1] of TRankList;
     { the player-on-map records ([Matrix], zs_matrix): the API of the views is described there }
     PM: TPlayerMapTable;
+    { the climb times ([Climb], zs_climb): the best run of every account on every map and mode }
+    Climb: TClimbTable;
 
     { Engine = mysql: every change is also remembered for the exchange with the shared database
       (zs_sqldb), and the numbers of new accounts come from it }
@@ -107,6 +110,8 @@ type
     function IndexesOfName(const Name: AnsiString): TIntArray;
     function FindMap(const Name: AnsiString; CreateIfMissing: Boolean): LongInt;
     function LiveProfiles: LongInt;
+    property ChangeNumber: QWord read FChangeNumber;
+    property KeyVersion: LongWord read FKeyVersion;
     property IndexGen: LongWord read FIndexGen;
 
     function CreateProfile(const Name, Steam, Hwid, IP: AnsiString; StartingPoints: LongInt): LongInt;
@@ -148,6 +153,7 @@ type
     function AdoptProfile(P: PPlayerProfile): LongInt;
     function AdoptMap(const M: TMapProfile): LongInt;
     procedure ChangeProfileId(Index, NewId: LongInt);
+    procedure ChangeMapId(Index, NewId: LongInt);
     procedure RequeueDeleted(const D: TSyncDeletedArray);
     { what is marked for the next exchange, without taking it }
     function SyncServerPending: Boolean;
@@ -196,6 +202,7 @@ begin
     Ranks[k] := TRankList.Create;
   PM := TPlayerMapTable.Create;
   PM.SyncState := @PMSyncState;
+  Climb := TClimbTable.Create;
   GlickoK := 2;
   MmrStart := 1500;
   MmrK := 24;
@@ -220,6 +227,7 @@ begin
   for k := 0 to RANK_COUNT - 1 do
     Ranks[k].Free;
   PM.Free;
+  Climb.Free;
   inherited Destroy;
 end;
 
@@ -228,6 +236,7 @@ var
   k: LongInt;
 begin
   FreeProfiles(Profiles);
+  Inc(FKeyVersion);
   ProfileCount := 0;
   Maps := nil;
   MapCount := 0;
@@ -254,6 +263,7 @@ begin
   FSyncSeasons := nil;
   FSyncDeletedCount := 0;
   PM.Clear;
+  Climb.Clear;
   Inc(FIndexGen);
 end;
 
@@ -306,6 +316,11 @@ begin
   { the player-on-map records; those of accounts that are not there any more go }
   PM.TakeState(St);
   PM.DropOrphans(@AccountExists);
+  { the climb times, the same way }
+  Climb.TakeState(St);
+  Climb.DropOrphans(@AccountExists);
+  if Server.ClimbNextRun > Climb.NextRunId then
+    Climb.NextRunId := Server.ClimbNextRun;
   { 5.0 summed the match lengths without counting the matches, and a map imported from 4.x counts
     old matches that have no length at all. That old sum is set aside once, so the average match
     length starts with the first match played by 5.1. }
@@ -673,6 +688,15 @@ begin
   TouchMap(Result);
 end;
 
+procedure TStatsDB.ChangeMapId(Index, NewId: LongInt);
+begin
+  if Maps[Index].ID <> NewId then
+  begin
+    Maps[Index].ID := NewId;
+    Inc(FKeyVersion);
+  end;
+end;
+
 { the shared database gave an account another number (a new account, or one that two servers
   made at the same time): the files forget the old number }
 procedure TStatsDB.ChangeProfileId(Index, NewId: LongInt);
@@ -688,7 +712,9 @@ begin
     Inc(FDeletedCount);
     { its records on the maps, and the rival entries that name it, follow it }
     PM.RenumberAccount(Profiles[Index]^.ID, NewId);
+    Climb.RenumberAccount(Profiles[Index]^.ID, NewId);
   end;
+  Inc(FKeyVersion);
   Profiles[Index]^.ID := NewId;
   SetIdIndex(NewId, Index);
   Touch(Index);
@@ -727,7 +753,11 @@ end;
 procedure TStatsDB.Touch(Index: LongInt);
 begin
   SyncMark(Index);
-  if not Valid(Index) or Profiles[Index]^.Dirty then
+  if not Valid(Index) then
+    Exit;
+  Inc(FChangeNumber);
+  Profiles[Index]^.ChangedAt := FChangeNumber;
+  if Profiles[Index]^.Dirty then
     Exit;
   Profiles[Index]^.Dirty := True;
   if FDirtyCount >= Length(FDirty) then
@@ -739,7 +769,11 @@ end;
 procedure TStatsDB.TouchMap(Index: LongInt);
 begin
   SyncMarkMap(Index);
-  if (Index < 0) or (Index >= MapCount) or Maps[Index].Dirty then
+  if (Index < 0) or (Index >= MapCount) then
+    Exit;
+  Inc(FChangeNumber);
+  Maps[Index].ChangedAt := FChangeNumber;
+  if Maps[Index].Dirty then
     Exit;
   Maps[Index].Dirty := True;
   if FDirtyMapCount >= Length(FDirtyMaps) then
@@ -895,6 +929,8 @@ begin
   { its records on the maps go, and so do the rival entries that name it (at EndBulkDelete when
     many accounts go at once) }
   PM.RemoveAccount(Profiles[Index]^.ID, FSyncQuiet > 0, FBulkDelete);
+  Climb.RemoveAccount(Profiles[Index]^.ID);
+  Inc(FKeyVersion);
   FreeProfile(Profiles[Index]);
   Inc(FHoles);
 end;
@@ -905,6 +941,7 @@ begin
     Exit;
   { the records of the maps are added up map by map, the rival entries follow }
   PM.MergeAccount(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID, FSyncQuiet > 0);
+  Climb.MergeAccount(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID);
   UnindexProfile(SrcIndex);
   MergeProfileInto(Profiles[DstIndex]^, Profiles[SrcIndex]^, StartingPoints);
   IndexProfile(DstIndex);
@@ -1057,6 +1094,8 @@ begin
   { the player-on-map records go with the maps; a removal (a merge, a reset) at once }
   if IncludeShared or PM.PendingRemovals then
     PM.FlushJournal(W);
+  { the climb times go with the accounts: a finished run is not lost to a crash a minute later }
+  Climb.FlushJournal(W);
   W.Flush;
 end;
 
@@ -1070,6 +1109,7 @@ begin
   FSnapPhase := 0;
   FSnapPos := 0;
   PM.SnapshotBegin;
+  Climb.SnapshotBegin;
 end;
 
 { the unfinished file is thrown away; the journal of the new generation stays and is replayed
@@ -1126,8 +1166,10 @@ begin
       Exit;
     FSnapPhase := 3;
   end;
-  { the player-on-map records last }
+  { the player-on-map records, then the climb times }
   if not PM.SnapshotStep(W, Budget) then
+    Exit;
+  if not Climb.SnapshotStep(W, Budget) then
     Exit;
   FSnapActive := False;
   Result := True;

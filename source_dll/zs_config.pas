@@ -12,6 +12,7 @@ const
   MYSQL_LOCAL = 0;
   MYSQL_MIRROR = 1;
   MYSQL_SHARED = 2;
+  MYSQL_PRIMARY = 3;
 
   MAX_TIERS = 16;
 
@@ -91,6 +92,10 @@ type
     MySQLServerID: LongInt;
     MySQLMirrorSeconds: LongInt;
     MySQLFullJson: Boolean;
+    { Engine = mysql: the tables of the website are written as well (zs_players, zs_maps, zs_server, the
+      climb tables, the decisions of the website) - the copy of Engine = mirror, without its Shared
+      switches (the shared database adds the servers up itself) }
+    MySQLWebsiteTables: Boolean;
     { what the servers of one database add up ([MySQL] Shared...) }
     MySQLShareProfiles: Boolean;
     MySQLShareRankings: Boolean;
@@ -153,6 +158,9 @@ type
     BalanceMinRecipients: LongInt;
     BalanceFloorPoints: LongInt;
     BalanceRecipientMaxPoints: LongInt;
+    { 5.8: the daily balance and check points pay only accounts that played a session that counts
+      (ProtectSessionSeconds and ProtectEventsPerDay in one day) within this many days }
+    BalanceRecipientDays: LongInt;
     BalanceMaxPayout: LongInt;
     CheckPointsEnabled: Boolean;
     CheckPointsActiveDays: LongInt;
@@ -414,6 +422,7 @@ type
     MapVoteMapsFolder: AnsiString;     { '' = the maps folder of the server }
     MapVoteRescanMinutes: LongInt;     { 0 = only at the start and on /zs_maps rescan }
     MapVoteRestorePercent: LongInt;    { the vote percent put back when the old one is not known; 0 = leave it }
+    MapVoteShuffle: Boolean;           { ShuffleMapList: the maps list in a random order at every start of the script }
     MapVoteCommands: LongInt;          { MVC_* bits: the commands that answer }
 
     { debug }
@@ -423,6 +432,96 @@ type
     BridgeHook: Boolean;               { a hook in the server's CreateBullet reports every bullet }
     BridgeMemory: Boolean;             { the soldiers and bullets are read from the server's memory }
     BridgeGeometry: Boolean;           { the map file in the library: the rays of Cover (live) / (shot) }
+    BridgeTimer: Boolean;              { Windows: a 1 ms timer for the server's process (even ticks) }
+
+    { [Climb]: a climb server - every map is timed, R starts again (zs_engine_climb.inc) }
+    ClimbEnabled: Boolean;
+    ClimbTeam: LongInt;                { 0 = map starts; 1-4 = force a team }
+    ClimbResetKill: Boolean;           { ResetMethod = kill: R kills, the respawn time of the server follows }
+    ClimbFixedStart: Boolean;          { every respawn at the first spawn point of the climbers }
+    ClimbScoreLimit: LongInt;          { the score limit on a climb server, -1 = soldat.ini's }
+    ClimbRespawnTicks: LongInt;        { the respawn time in ticks, -1 = soldat.ini's }
+    ClimbCountCombat: Boolean;         { kills, deaths and points of combat count as on any server }
+    ClimbAdvanceOnCap: Boolean;        { a finished PURE run changes the map }
+    ClimbAdvanceDelay: LongInt;        { seconds after the finish }
+    ClimbRespawnOnCap: Boolean;        { a capture respawns the capper at once: no second capture from the base }
+    ClimbAdvanceMinMap: LongInt;       { the map runs at least this many seconds before a finish changes it }
+    ClimbStartRadius: LongInt;         { a run starts this near a spawn point of the climbers at most (px, 0 = anywhere) }
+    ClimbHudDigits: LongInt;           { HudTimer: 3 = ms (m:ss.mmm), 1 = tenths, 0 = whole seconds }
+    ClimbHudTicks: LongInt;            { HudTimerTicks: with ms the time is sent this often (ticks) }
+    ClimbTrailSpacing: LongInt;        { the pixels between two dots of a trail }
+    ClimbGhostSnap: LongInt;           { the ghost is put back on the way when it strays this far (pixels) }
+    ClimbGhostGuard: LongInt;          { its run ends this far before the flag it could take }
+    ClimbDefaultMode: LongInt;         { the mode of a new player: CLIMB_PURE or CLIMB_SAVE (zs_climbrec) }
+    ClimbSaveSlots: LongInt;           { SAVE: the saves a player keeps, the oldest goes first }
+    ClimbSaveGround: LongInt;          { SAVE: a save needs this many ticks on the ground }
+    ClimbSaveSpeed: Double;            { SAVE: and a speed below this (pixels a tick, 0 = any) }
+    ClimbSaveKey: AnsiString;          { SAVE: none, throw, changeweapon or flagthrow }
+    ClimbHoldTicks: LongInt;           { SAVE: R held this long starts over }
+    ClimbReview: LongInt;              { which new bests wait for an admin: 0 none, 1 records, 2 top 3, 3 all }
+    ClimbReviewImprove: LongInt;       { a record this many percent better than the old one waits as well (0 = off) }
+    ClimbMaxStep: LongInt;             { a jump between two ticks longer than this (pixels) waits as well (0 = off) }
+    ClimbBoostGrenadeKits: Boolean;
+    ClimbRecordReplays: Boolean;       { the replay of every new best is written (.zrep) }
+    ClimbReplayPath: AnsiString;
+    ClimbReplayMinutes: LongInt;       { the tape of a climber keeps this many minutes }
+    ClimbJsonExport: Boolean;          { climb.json with the export of the statistics }
+    ClimbWebMotion: Boolean;           { publish positions for the public climb map }
+    { [MySQL] WebLiveChat / WebLiveChatLines: the last public chat lines (no team chat, no commands)
+      in the public live sample of the website }
+    WebLiveChat: Boolean;
+    WebLiveChatLines: LongInt;
+    ClimbJsonPath: AnsiString;
+    ClimbJsonTop: LongInt;             { the times of every map in climb.json }
+    ClimbTierBase: array[1..6] of LongInt;   { the points of a map of each difficulty }
+    ClimbTimeExp: Double;              { how much the gap to the record costs: base x (0.5 + 0.5 x (record / time) ^ this) }
+    ClimbRankBonus: array[1..4] of LongInt;  { percent of the base for 1st, 2nd, 3rd and 4th-10th }
+    ClimbBonusMin: LongInt;            { the bonus of a place only on a map this many players finished }
+    ClimbSavePct: LongInt;             { SAVE times are worth this many percent of PURE ones }
+    ClimbAutoTier: Boolean;            { a map without a difficulty takes the suggested one, else 1 }
+    ClimbCpRadius: LongInt;            { the radius of a checkpoint /climb_cp add makes }
+    ClimbRaceTicks: LongInt;           { a race marker moves this often (ticks) }
+    ClimbTrailPoints: LongInt;         { the dots of a trail }
+    ClimbTrailSeconds: LongInt;        { a trail stays this long, then it is sent again }
+    ClimbWtLayer: LongInt;             { the layer of the race marker; the trail takes the ones above it }
+    ClimbReplayBots, ClimbReplayIdleSeconds: LongInt;
+    ClimbGhost: Boolean;               { a dummy bot runs the record of the map over and over }
+    ClimbMySQL: Boolean;               { the climb tables of the MySQL copy ([MySQL] on) }
+    ClimbReplaysSql: Boolean;          { the replays go into zs_climb_replays as well }
+    ClimbReviewSource: LongInt;        { who decides runs: 0 the game, 1 the website, 2 both }
+    ClimbDemos: Boolean;               { a new best names the demo of the server it is in }
+    ClimbDemoPath: AnsiString;         { the demos of the server (AutoRecord) }
+    ClimbDemoKeepDays: LongInt;        { demos without a run go after this many days, 0 = never }
+    ClimbRunDemoPath: AnsiString;      { the demo of every run, cut out of the server's (<run>.sdm) }
+    ClimbDemoDropUnused: Boolean;      { the server's demos no run names go at the next map start }
+    ClimbAnnounce: LongInt;            { 0 = nothing to everybody, 1 = records only, 2 = every finish }
+    ClimbTopCommand: Boolean;          { !top lists the times of the map; the points ranking is !toppoints }
+    { the HUD of a climber: split = the running time big on a layer of its own (Timer*), the line of the
+      mode, best and record small ([HUD]) and sent only when it changes; line = everything in one line }
+    ClimbHudSplit: Boolean;
+    ClimbTimerLayer: LongInt;
+    ClimbTimerX: LongInt;
+    ClimbTimerY: LongInt;
+    ClimbTimerScale: Single;
+    ClimbTimerColor: LongInt;
+    { the colours of the running time after a checkpoint: ahead of the best, behind it }
+    ClimbTintAhead: LongInt;
+    ClimbTintBehind: LongInt;
+    { big texts in the middle of the screen: a finish (time, best, place, points), a record, a checkpoint,
+      a save, the next map; NoteLayer and the layer after it }
+    ClimbNotes: Boolean;
+    ClimbNoteLayer: LongInt;
+    ClimbNoteY: LongInt;
+    ClimbNoteScale: Single;
+    ClimbNoteSeconds: LongInt;
+    { the first spawn of a player tells him how a run goes }
+    ClimbSpawnHint: Boolean;
+    { the race marker (!race) and the dots of a trail (!trail) }
+    ClimbRaceScale: Single;
+    ClimbRaceColorWR: LongInt;
+    ClimbRaceColorPB: LongInt;
+    ClimbTrailColorWR: LongInt;
+    ClimbTrailColorPB: LongInt;
 
     { tiers }
     RankTiers: array[0..MAX_TIERS - 1] of TRankTier;
@@ -458,6 +557,11 @@ procedure ApplyPalette(const C: TZSConfig);
 
 function LoadConfigFile(const Path: AnsiString; var C: TZSConfig; Warnings: TStrings): Boolean;
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
+{ a number of the server's own soldat.ini (in the server's folder, any section), Default when it is
+  not there or not a number, else kept within Lo..Hi }
+function SoldatIniInt(const Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
+{ the same for another file of the server's folder (server.ini) }
+function ServerIniInt(const FileName, Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
 function ParseColor(const S: AnsiString; Default: LongInt): LongInt;
 { the MVC_* bit of a command switch of [MapVote] (a key in lower case), 0 = no such switch }
 function MapVoteCommandSwitch(const Key: AnsiString): LongInt;
@@ -477,6 +581,44 @@ begin
   {$ELSE}
   Result := StringReplace(Result, '\', '/', [rfReplaceAll]);
   {$ENDIF}
+end;
+
+function SoldatIniInt(const Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
+begin
+  Result := ServerIniInt('soldat.ini', Key, Default, Lo, Hi);
+end;
+
+function ServerIniInt(const FileName, Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
+var
+  L: TStringList;
+  k, p, V: LongInt;
+begin
+  Result := Default;
+  if not FileExists(FileName) then
+    Exit;
+  L := TStringList.Create;
+  try
+    try
+      L.LoadFromFile(FileName);
+    except
+      Exit;
+    end;
+    for k := 0 to L.Count - 1 do
+    begin
+      p := Pos('=', L[k]);
+      if (p > 1) and SameText(Trim(Copy(L[k], 1, p - 1)), Key) then
+      begin
+        V := StrToIntDef(Trim(Copy(L[k], p + 1, MaxInt)), Default);
+        if V < Lo then
+          V := Lo;
+        if V > Hi then
+          V := Hi;
+        Exit(V);
+      end;
+    end;
+  finally
+    L.Free;
+  end;
 end;
 
 function ParseColor(const S: AnsiString; Default: LongInt): LongInt;
@@ -610,6 +752,7 @@ begin
   C.MySQLServerID := 1;
   C.MySQLMirrorSeconds := 60;
   C.MySQLFullJson := False;
+  C.MySQLWebsiteTables := True;
   C.MySQLShareProfiles := False;
   C.MySQLShareRankings := False;
   C.MySQLShareMaps := False;
@@ -665,6 +808,7 @@ begin
   C.BalanceMinRecipients := 15;
   C.BalanceFloorPoints := 1000;
   C.BalanceRecipientMaxPoints := 2500;
+  C.BalanceRecipientDays := 1;
   C.BalanceMaxPayout := 225;
   C.CheckPointsEnabled := True;
   C.CheckPointsActiveDays := 90;
@@ -914,6 +1058,94 @@ begin
   C.BridgeHook := True;
   C.BridgeMemory := True;
   C.BridgeGeometry := True;
+  C.BridgeTimer := True;
+  C.ClimbEnabled := False;
+  C.ClimbTeam := 1;
+  C.ClimbResetKill := False;
+  C.ClimbFixedStart := True;
+  C.ClimbScoreLimit := 99;
+  C.ClimbRespawnTicks := -1;
+  C.ClimbCountCombat := False;
+  C.ClimbAdvanceOnCap := True;
+  C.ClimbAdvanceDelay := 5;
+  C.ClimbRespawnOnCap := True;
+  C.ClimbAdvanceMinMap := 0;
+  C.ClimbStartRadius := 300;
+  C.ClimbHudDigits := 3;
+  C.ClimbHudTicks := 3;
+  C.ClimbTrailSpacing := 24;
+  C.ClimbGhostSnap := 24;
+  C.ClimbGhostGuard := 90;
+  C.ClimbDefaultMode := 0;
+  C.ClimbSaveSlots := 10;
+  C.ClimbSaveGround := 3;
+  C.ClimbSaveSpeed := 0.5;
+  C.ClimbSaveKey := 'none';
+  C.ClimbHoldTicks := 45;
+  C.ClimbReview := 1;
+  C.ClimbReviewImprove := 10;
+  C.ClimbMaxStep := 60;
+  C.ClimbBoostGrenadeKits := True;
+  C.ClimbRecordReplays := True;
+  C.ClimbReplayPath := 'nickreg/climb/replays/';
+  C.ClimbReplayMinutes := 30;
+  C.ClimbJsonExport := True;
+  C.ClimbWebMotion := False;
+  C.WebLiveChat := False;
+  C.WebLiveChatLines := 20;
+  C.ClimbJsonPath := 'nickreg/climb.json';
+  C.ClimbJsonTop := 10;
+  C.ClimbTierBase[1] := 10;
+  C.ClimbTierBase[2] := 25;
+  C.ClimbTierBase[3] := 50;
+  C.ClimbTierBase[4] := 90;
+  C.ClimbTierBase[5] := 150;
+  C.ClimbTierBase[6] := 250;
+  C.ClimbTimeExp := 2;
+  C.ClimbRankBonus[1] := 50;
+  C.ClimbRankBonus[2] := 30;
+  C.ClimbRankBonus[3] := 20;
+  C.ClimbRankBonus[4] := 10;
+  C.ClimbBonusMin := 5;
+  C.ClimbSavePct := 30;
+  C.ClimbAutoTier := False;
+  C.ClimbCpRadius := 48;
+  C.ClimbRaceTicks := 6;
+  C.ClimbTrailPoints := 40;
+  C.ClimbTrailSeconds := 60;
+  C.ClimbWtLayer := 200;
+  C.ClimbReplayBots := 2;
+  C.ClimbReplayIdleSeconds := 600;
+  C.ClimbGhost := False;
+  C.ClimbMySQL := True;
+  C.ClimbReplaysSql := True;
+  C.ClimbReviewSource := 0;
+  C.ClimbDemos := False;
+  C.ClimbDemoPath := 'demos/';
+  C.ClimbDemoKeepDays := 0;
+  C.ClimbRunDemoPath := 'nickreg/climb/demos/';
+  C.ClimbDemoDropUnused := False;
+  C.ClimbAnnounce := 2;
+  C.ClimbTopCommand := True;
+  C.ClimbHudSplit := True;
+  C.ClimbTimerLayer := 16;
+  C.ClimbTimerX := 20;
+  C.ClimbTimerY := 412;
+  C.ClimbTimerScale := 0.045;
+  C.ClimbTimerColor := $FFFFFF;
+  C.ClimbTintAhead := $55FF55;
+  C.ClimbTintBehind := $FF5555;
+  C.ClimbNotes := True;
+  C.ClimbNoteLayer := 17;
+  C.ClimbNoteY := 150;
+  C.ClimbNoteScale := 0.07;
+  C.ClimbNoteSeconds := 3;
+  C.ClimbSpawnHint := True;
+  C.ClimbRaceScale := 0.12;
+  C.ClimbRaceColorWR := $FF00FF;
+  C.ClimbRaceColorPB := $00FFFF;
+  C.ClimbTrailColorWR := $FF66FF;
+  C.ClimbTrailColorPB := $66FFFF;
   C.LeagueDivisions := 5;
   C.LeaguePlacementMatches := 10;
   C.LeaguePercents := '2,8,20,40,65,85';
@@ -1074,6 +1306,34 @@ begin
   Pal[18] := C.ColRankLine;
 end;
 
+{ whole numbers separated by commas into A, each kept between Lo and Hi; False when the count is wrong
+  or one is no number }
+function NumberList(const V: AnsiString; var A: array of LongInt; Lo, Hi: LongInt): Boolean;
+var
+  Parts: TStringArray;
+  k, n: LongInt;
+begin
+  Parts := V.Split([',']);
+  Result := Length(Parts) = Length(A);
+  if not Result then
+    Exit;
+  for k := 0 to High(Parts) do
+  begin
+    n := StrToIntDef(Trim(Parts[k]), Low(LongInt));
+    if n = Low(LongInt) then
+      Exit(False);
+  end;
+  for k := 0 to High(Parts) do
+  begin
+    n := StrToIntDef(Trim(Parts[k]), 0);
+    if n < Lo then
+      n := Lo;
+    if n > Hi then
+      n := Hi;
+    A[k] := n;
+  end;
+end;
+
 function LoadConfigFile(const Path: AnsiString; var C: TZSConfig; Warnings: TStrings): Boolean;
 var
   L: TStringList;
@@ -1085,6 +1345,7 @@ var
   FirstSpree: Boolean;
   SpreeSeen: array[1..MAX_SPREE_LEVELS] of Boolean;
   SpreeNo: LongInt;
+  V: AnsiString;
 
   procedure Warn(const Msg: AnsiString);
   begin
@@ -1374,12 +1635,13 @@ begin
         begin
           { a value that is none of them leaves the older Enabled switch in charge }
           if (LowerCase(Val) = 'mirror') then C.MySQLEngine := MYSQL_MIRROR
+          else if LowerCase(Val) = 'mysql-primary' then C.MySQLEngine := MYSQL_PRIMARY
           else if (LowerCase(Val) = 'mysql') or (LowerCase(Val) = 'shared') then C.MySQLEngine := MYSQL_SHARED
           else if (LowerCase(Val) = 'local') or (LowerCase(Val) = 'bin') or (LowerCase(Val) = 'files') then
             C.MySQLEngine := MYSQL_LOCAL
           else
           begin
-            Warn(Format('[%s] %s=%s is not local, mirror or mysql and is ignored', [Section, Key, Val]));
+            Warn(Format('[%s] %s=%s is not local, mirror, mysql or mysql-primary and is ignored', [Section, Key, Val]));
             Continue;
           end;
           C.MySQLEngineGiven := True;
@@ -1393,6 +1655,9 @@ begin
         else if Key = 'serverid' then C.MySQLServerID := IntVal(1, 1, 65535)
         else if Key = 'mirrorintervalseconds' then C.MySQLMirrorSeconds := IntVal(60, 5, 3600)
         else if Key = 'fulljson' then C.MySQLFullJson := BoolVal
+        else if Key = 'websitetables' then C.MySQLWebsiteTables := BoolVal
+        else if Key = 'weblivechat' then C.WebLiveChat := BoolVal
+        else if Key = 'weblivechatlines' then C.WebLiveChatLines := IntVal(20, 1, 50)
         else if (Key = 'sharedprofiles') or (Key = 'sharedstats') then C.MySQLShareProfiles := BoolVal
         else if Key = 'sharedrankings' then C.MySQLShareRankings := BoolVal
         else if Key = 'sharedmaps' then C.MySQLShareMaps := BoolVal
@@ -1433,6 +1698,132 @@ begin
         if Key = 'serverhook' then C.BridgeHook := BoolVal
         else if Key = 'memoryreads' then C.BridgeMemory := BoolVal
         else if Key = 'mapgeometry' then C.BridgeGeometry := BoolVal
+        else if Key = 'timerresolution' then C.BridgeTimer := BoolVal
+        else Unknown;
+      end
+      else if Section = 'climb' then
+      begin
+        if Key = 'enabled' then C.ClimbEnabled := BoolVal
+        else if Key = 'team' then C.ClimbTeam := IntVal(1, 0, 4)
+        else if Key = 'resetmethod' then C.ClimbResetKill := OneOf('rejoin', ['rejoin', 'kill']) = 'kill'
+        else if Key = 'fixedstart' then C.ClimbFixedStart := BoolVal
+        else if Key = 'scorelimit' then C.ClimbScoreLimit := IntVal(99, -1, 255)
+        else if Key = 'respawnticks' then C.ClimbRespawnTicks := IntVal(-1, -1, 3600)
+        else if Key = 'countcombatstats' then C.ClimbCountCombat := BoolVal
+        else if Key = 'advanceonpurecap' then C.ClimbAdvanceOnCap := BoolVal
+        else if Key = 'advancedelayseconds' then C.ClimbAdvanceDelay := IntVal(5, 0, 120)
+        else if Key = 'respawnoncapture' then C.ClimbRespawnOnCap := BoolVal
+        else if Key = 'advanceminmapseconds' then C.ClimbAdvanceMinMap := IntVal(0, 0, 7200)
+        else if Key = 'startradius' then C.ClimbStartRadius := IntVal(300, 0, 100000)
+        else if Key = 'hudtimer' then
+        begin
+          V := OneOf('ms', ['ms', 'tenths', 'seconds']);
+          if V = 'seconds' then C.ClimbHudDigits := 0
+          else if V = 'tenths' then C.ClimbHudDigits := 1
+          else C.ClimbHudDigits := 3;
+        end
+        else if Key = 'hudtimerticks' then C.ClimbHudTicks := IntVal(3, 1, 60)
+        else if Key = 'trailspacing' then C.ClimbTrailSpacing := IntVal(24, 8, 400)
+        else if Key = 'ghostsnappixels' then C.ClimbGhostSnap := IntVal(24, 4, 400)
+        else if Key = 'ghostflagguard' then C.ClimbGhostGuard := IntVal(90, 20, 1000)
+        else if Key = 'defaultmode' then
+        begin
+          if OneOf('pure', ['pure', 'save']) = 'save' then
+            C.ClimbDefaultMode := 1
+          else
+            C.ClimbDefaultMode := 0;
+        end
+        else if Key = 'saveslots' then C.ClimbSaveSlots := IntVal(10, 1, 50)
+        else if Key = 'savemingroundticks' then C.ClimbSaveGround := IntVal(3, 0, 120)
+        else if Key = 'savemaxspeed' then C.ClimbSaveSpeed := FltVal(0.5, 0, 50)
+        else if Key = 'savekey' then C.ClimbSaveKey := OneOf('none', ['none', 'throw', 'changeweapon', 'flagthrow'])
+        else if Key = 'fullrestartholdticks' then C.ClimbHoldTicks := IntVal(45, 15, 600)
+        else if Key = 'review' then
+        begin
+          V := OneOf('wr', ['off', 'wr', 'top3', 'all']);
+          if V = 'off' then C.ClimbReview := 0
+          else if V = 'top3' then C.ClimbReview := 2
+          else if V = 'all' then C.ClimbReview := 3
+          else C.ClimbReview := 1;
+        end
+        else if Key = 'reviewimprovepercent' then C.ClimbReviewImprove := IntVal(10, 0, 90)
+        else if Key = 'maxsteppixels' then C.ClimbMaxStep := IntVal(60, 0, 10000)
+        else if Key = 'boostgrenadekits' then C.ClimbBoostGrenadeKits := BoolVal
+        else if Key = 'recordreplays' then C.ClimbRecordReplays := BoolVal
+        else if Key = 'replaypath' then C.ClimbReplayPath := Val
+        else if Key = 'replaymaxminutes' then C.ClimbReplayMinutes := IntVal(30, 1, 180)
+        else if Key = 'jsonexport' then C.ClimbJsonExport := BoolVal
+        else if Key = 'weblivemotion' then C.ClimbWebMotion := BoolVal
+        else if Key = 'jsonpath' then C.ClimbJsonPath := Val
+        else if Key = 'jsontop' then C.ClimbJsonTop := IntVal(10, 1, 1000)
+        else if Key = 'tierbase' then
+        begin
+          if not NumberList(Val, C.ClimbTierBase, 0, 100000) then
+            Warn('[climb] TierBase=' + Val + ': six whole numbers are needed, the default is used');
+        end
+        else if Key = 'timeexponent' then C.ClimbTimeExp := FltVal(2, 0.1, 10)
+        else if Key = 'rankbonus' then
+        begin
+          if not NumberList(Val, C.ClimbRankBonus, 0, 1000) then
+            Warn('[climb] RankBonus=' + Val + ': four whole numbers are needed, the default is used');
+        end
+        else if Key = 'rankbonusminfinishers' then C.ClimbBonusMin := IntVal(5, 1, 1000)
+        else if Key = 'savepointspercent' then C.ClimbSavePct := IntVal(30, 0, 100)
+        else if Key = 'autotier' then C.ClimbAutoTier := BoolVal
+        else if Key = 'checkpointradius' then C.ClimbCpRadius := IntVal(48, 8, 2000)
+        else if Key = 'racerefreshticks' then C.ClimbRaceTicks := IntVal(6, 2, 60)
+        else if Key = 'trailpoints' then C.ClimbTrailPoints := IntVal(40, 4, 60)
+        else if Key = 'trailseconds' then C.ClimbTrailSeconds := IntVal(60, 10, 600)
+        else if Key = 'worldtextlayer' then C.ClimbWtLayer := IntVal(200, 1, 200)
+        else if Key = 'replaybots' then C.ClimbReplayBots := IntVal(2, 0, 2)
+        else if Key = 'replayidleseconds' then C.ClimbReplayIdleSeconds := IntVal(600, 10, 86400)
+        else if Key = 'ghost' then C.ClimbGhost := BoolVal
+        else if Key = 'mysqltables' then C.ClimbMySQL := BoolVal
+        else if Key = 'replaystomysql' then C.ClimbReplaysSql := BoolVal
+        else if Key = 'reviewsource' then
+        begin
+          V := LowerCase(Val);
+          if V = 'web' then C.ClimbReviewSource := 1
+          else if V = 'both' then C.ClimbReviewSource := 2
+          else
+          begin
+            C.ClimbReviewSource := 0;
+            if V <> 'game' then
+              Warn('[climb] ReviewSource=' + Val + ': game, web or both - game is used');
+          end;
+        end
+        else if Key = 'linkserverdemos' then C.ClimbDemos := BoolVal
+        else if Key = 'demopath' then C.ClimbDemoPath := Val
+        else if Key = 'demokeepdays' then C.ClimbDemoKeepDays := IntVal(0, 0, 3650)
+        else if Key = 'rundemopath' then C.ClimbRunDemoPath := Val
+        else if Key = 'deletedemoswithoutruns' then C.ClimbDemoDropUnused := BoolVal
+        else if Key = 'announcefinishes' then
+        begin
+          V := OneOf('all', ['all', 'records', 'none']);
+          if V = 'all' then C.ClimbAnnounce := 2
+          else if V = 'records' then C.ClimbAnnounce := 1
+          else C.ClimbAnnounce := 0;
+        end
+        else if Key = 'topcommand' then C.ClimbTopCommand := OneOf('map', ['map', 'points']) = 'map'
+        else if Key = 'hudlayout' then C.ClimbHudSplit := OneOf('split', ['split', 'line']) = 'split'
+        else if Key = 'timerlayer' then C.ClimbTimerLayer := IntVal(16, 0, 254)
+        else if Key = 'timerx' then C.ClimbTimerX := IntVal(20, 0, 4000)
+        else if Key = 'timery' then C.ClimbTimerY := IntVal(412, 0, 4000)
+        else if Key = 'timerscale' then C.ClimbTimerScale := FltVal(0.045, 0.005, 1)
+        else if Key = 'timercolor' then C.ClimbTimerColor := ParseColor(Val, $FFFFFF)
+        else if Key = 'timerahead' then C.ClimbTintAhead := ParseColor(Val, $55FF55)
+        else if Key = 'timerbehind' then C.ClimbTintBehind := ParseColor(Val, $FF5555)
+        else if Key = 'notes' then C.ClimbNotes := BoolVal
+        else if Key = 'notelayer' then C.ClimbNoteLayer := IntVal(17, 0, 253)
+        else if Key = 'notey' then C.ClimbNoteY := IntVal(150, 0, 480)
+        else if Key = 'notescale' then C.ClimbNoteScale := FltVal(0.07, 0.01, 1)
+        else if Key = 'noteseconds' then C.ClimbNoteSeconds := IntVal(3, 1, 30)
+        else if Key = 'spawnhint' then C.ClimbSpawnHint := BoolVal
+        else if Key = 'racescale' then C.ClimbRaceScale := FltVal(0.12, 0.02, 1)
+        else if Key = 'racecolorwr' then C.ClimbRaceColorWR := ParseColor(Val, $FF00FF)
+        else if Key = 'racecolorpb' then C.ClimbRaceColorPB := ParseColor(Val, $00FFFF)
+        else if Key = 'trailcolorwr' then C.ClimbTrailColorWR := ParseColor(Val, $FF66FF)
+        else if Key = 'trailcolorpb' then C.ClimbTrailColorPB := ParseColor(Val, $66FFFF)
         else Unknown;
       end
       else if Section = 'mmr' then
@@ -1531,6 +1922,7 @@ begin
         else if Key = 'mapsfolder' then C.MapVoteMapsFolder := Val
         else if Key = 'rescanminutes' then C.MapVoteRescanMinutes := IntVal(5, 0, 1440)
         else if Key = 'restorevotepercent' then C.MapVoteRestorePercent := IntVal(60, 0, 100)
+        else if Key = 'shufflemaplist' then C.MapVoteShuffle := BoolVal
         else
         begin
           { VoteCommand = 1 ... SearchMapCommand = 1: one switch per command }
@@ -1591,6 +1983,7 @@ begin
         else if Key = 'balanceminrecipients' then C.BalanceMinRecipients := IntVal(15, 1, 1000000)
         else if Key = 'balancefloorpoints' then C.BalanceFloorPoints := IntVal(1000, 0, 1000000)
         else if Key = 'balancerecipientmaxpoints' then C.BalanceRecipientMaxPoints := IntVal(2500, 0, 10000000)
+        else if Key = 'balancerecipientdays' then C.BalanceRecipientDays := IntVal(1, 1, 365)
         else if Key = 'balancemaxpayout' then C.BalanceMaxPayout := IntVal(225, 1, 100000)
         else if Key = 'checkpointsenabled' then C.CheckPointsEnabled := BoolVal
         else if Key = 'checkpointsactivedays' then C.CheckPointsActiveDays := IntVal(90, 1, 3650)
@@ -1917,12 +2310,24 @@ begin
       Warn('[Mail] FromAddress is not a valid address, e-mail sending is disabled');
       C.MailEnabled := False;
     end;
-    if (C.MySQLEngine <> MYSQL_LOCAL) and (Trim(C.MySQLHost) = '') then
+    if (C.MySQLEngine = MYSQL_PRIMARY) and (Trim(C.MySQLHost) = '') then
+      Warn('[MySQL] mysql-primary requires Host; waiting for a valid SQL connection')
+    else if (C.MySQLEngine <> MYSQL_LOCAL) and (Trim(C.MySQLHost) = '') then
     begin
       Warn('[MySQL] Engine needs a Host: the statistics stay in the files only (Engine = local)');
       C.MySQLEngine := MYSQL_LOCAL;
     end;
-    C.MySQLEnabled := C.MySQLEngine = MYSQL_MIRROR;
+    { the copy for websites: Engine = mirror, and Engine = mysql with WebsiteTables. With the shared
+      database the Shared switches are off: it adds the servers up itself, account by account }
+    C.MySQLEnabled := (C.MySQLEngine = MYSQL_MIRROR) or ((C.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY]) and C.MySQLWebsiteTables);
+    if C.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY] then
+    begin
+      C.MySQLShareProfiles := False;
+      C.MySQLShareRankings := False;
+      C.MySQLShareMaps := False;
+      C.MySQLShareWeapons := False;
+      C.MySQLShareServer := False;
+    end;
     Result := True;
   finally
     L.Free;

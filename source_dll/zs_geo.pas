@@ -24,6 +24,7 @@ const
   GR_FLAG = 2;
   GR_BULLET = 4;
   GR_COLLIDER = 8;
+  GR_ORDINARY_WALL = 16;
 
   { MapLoad: the file is not there / not a map / an error while reading }
   GEO_NO_FILE = -1;
@@ -50,7 +51,13 @@ type
     FStampNow: LongWord;
     FColX, FColY, FColR: array of Single;
     FColN: LongInt;
+    { the active spawn points: where and of which kind (1 Alpha, 2 Bravo ... 5 Alpha's flag, 6 Bravo's
+      flag, 7 grenades ...), in the order of the file }
+    FSpawnX, FSpawnY: array of Single;
+    FSpawnStyle: array of LongInt;
+    FSpawnN: LongInt;
     FLoaded: Boolean;
+    FChecksum: LongWord;
     FName: AnsiString;
     FRays: Int64;
     procedure NextStamp;
@@ -69,8 +76,16 @@ type
     function PointSolid(X, Y: Single; Flags, Team: LongInt): Boolean;
     function ColliderHit(AX, AY, BX, BY: Single): Boolean;
     property Loaded: Boolean read FLoaded;
+    property Checksum: LongWord read FChecksum;
     property Polys: LongInt read FPolyN;
     property Colliders: LongInt read FColN;
+    property SpawnCount: LongInt read FSpawnN;
+    function SpawnX(k: LongInt): Single;
+    function SpawnY(k: LongInt): Single;
+    function SpawnStyle(k: LongInt): LongInt;
+    { a polygon (1 .. Polys, as in the file) and a collider (0 .. Colliders - 1), for the geometry of a website }
+    function Poly(k: LongInt): TGeoPoly;
+    procedure Collider(k: LongInt; out X, Y, R: Single);
     property Name: AnsiString read FName;
     { the rays cast since the map was loaded (shown by /zs_perf) }
     property RaysCast: Int64 read FRays;
@@ -80,6 +95,29 @@ type
 function GeoMapFile(const Folder, Map: AnsiString): AnsiString;
 
 implementation
+
+uses zs_util;
+
+function TGeoMap.Poly(k: LongInt): TGeoPoly;
+begin
+  if (k >= 1) and (k <= FPolyN) then
+    Result := FPolys[k]
+  else
+    FillChar(Result, SizeOf(Result), 0);
+end;
+
+procedure TGeoMap.Collider(k: LongInt; out X, Y, R: Single);
+begin
+  X := 0;
+  Y := 0;
+  R := 0;
+  if (k >= 0) and (k < FColN) then
+  begin
+    X := FColX[k];
+    Y := FColY[k];
+    R := FColR[k];
+  end;
+end;
 
 const
   MAX_POLYS = 5000;
@@ -223,6 +261,10 @@ begin
   SetLength(FColY, 0);
   SetLength(FColR, 0);
   FColN := 0;
+  SetLength(FSpawnX, 0);
+  SetLength(FSpawnY, 0);
+  SetLength(FSpawnStyle, 0);
+  FSpawnN := 0;
   FRays := 0;
 end;
 
@@ -309,6 +351,7 @@ begin
     FStamp[i] := 0;
   FStampNow := 0;
   FPolyN := n;
+  FChecksum := Crc32Buf(@R.D[0], Length(R.D));
   FLoaded := True;
   FName := ChangeFileExt(ExtractFileName(FileName), '');
   Result := n;
@@ -342,6 +385,53 @@ begin
       Inc(k);
   end;
   FColN := k;
+  { the spawn points: active, 3 bytes, x, y, kind - each a 32-bit whole number }
+  if R.Bad then
+    Exit;
+  m := TakeInt(R);
+  if R.Bad or (m < 0) or (m > 255) then
+    Exit;
+  SetLength(FSpawnX, m);
+  SetLength(FSpawnY, m);
+  SetLength(FSpawnStyle, m);
+  k := 0;
+  for i := 0 to m - 1 do
+  begin
+    j := TakeByte(R);
+    Skip(R, 3);
+    FSpawnX[k] := TakeInt(R);
+    FSpawnY[k] := TakeInt(R);
+    FSpawnStyle[k] := TakeInt(R);
+    if R.Bad then
+      Break;
+    if j <> 0 then
+      Inc(k);
+  end;
+  FSpawnN := k;
+end;
+
+function TGeoMap.SpawnX(k: LongInt): Single;
+begin
+  if (k >= 0) and (k < FSpawnN) then
+    Result := FSpawnX[k]
+  else
+    Result := 0;
+end;
+
+function TGeoMap.SpawnY(k: LongInt): Single;
+begin
+  if (k >= 0) and (k < FSpawnN) then
+    Result := FSpawnY[k]
+  else
+    Result := 0;
+end;
+
+function TGeoMap.SpawnStyle(k: LongInt): LongInt;
+begin
+  if (k >= 0) and (k < FSpawnN) then
+    Result := FSpawnStyle[k]
+  else
+    Result := -1;
 end;
 
 function TGeoMap.ColliderHit(AX, AY, BX, BY: Single): Boolean;
@@ -380,6 +470,7 @@ function Blocks(T: Byte; Flags, Team: LongInt): Boolean;
 var
   NP, NB, Fl: Boolean;
 begin
+  if Flags = GR_ORDINARY_WALL then Exit(T = 0);
   NP := (Flags and GR_PLAYER) = 0;
   NB := (Flags and GR_BULLET) = 0;
   Fl := (Flags and GR_FLAG) <> 0;

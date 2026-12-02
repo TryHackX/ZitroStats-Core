@@ -24,7 +24,7 @@ unit zs_store;
 interface
 
 uses
-  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_crash;
+  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_crash, zs_climbrec;
 
 const
   REC_SERVER = 1;
@@ -38,6 +38,13 @@ const
     map name. Builds before 5.5 skip both. }
   REC_PLAYERMAP = 8;
   REC_DEL_PLAYERMAP = 9;
+  { the time of an account on a climb map in one mode ([Climb], zs_climbrec), and its removal: the
+    account id, the mode and the map name. Builds before the climb module skip both. }
+  REC_CLIMB_TIME = 10;
+  REC_DEL_CLIMB_TIME = 11;
+  { a climb run that set a personal best (the review of records) and its removal: its number }
+  REC_CLIMB_RUN = 12;
+  REC_DEL_CLIMB_RUN = 13;
   REC_END = 255;
 
   STORE_FORMAT = 9;
@@ -65,6 +72,12 @@ type
     { the player-on-map records; a nil place is one that was removed }
     PlayerMaps: TPlayerMapPtrArray;
     PlayerMapCount: LongInt;
+    { the climb times; a place whose AccountId is 0 was removed }
+    ClimbTimes: TClimbTimeArray;
+    ClimbCount: LongInt;
+    { the climb runs; a place whose RunId is 0 was removed }
+    ClimbRuns: TClimbRunArray;
+    ClimbRunCount: LongInt;
   end;
 
   TStoreLoadInfo = record
@@ -93,7 +106,7 @@ type
     <Path>.part and the last one puts it in place of the file at once, as sjWriteFile does; it
     reports like sjWriteFile (a failed part drops the rest, the file stays as it was). }
   TStoreJobKind = (sjAppend, sjSnapshotBegin, sjSnapshotData, sjSnapshotCommit, sjSnapshotAbort,
-    sjWriteFile, sjWritePart, sjAppendText, sjPruneBackups, sjNotify, sjStop);
+    sjWriteFile, sjWritePart, sjAppendText, sjPruneBackups, sjNotify, sjDeleteFile, sjStop);
 
   TStoreJob = record
     Kind: TStoreJobKind;
@@ -160,6 +173,7 @@ type
   end;
 
   { Used by the engine thread only. }
+  TJournalSink = procedure(const Frames: AnsiString) of object;
   TStoreWriter = class
   private
     FIO: TStoreIO;
@@ -175,6 +189,7 @@ type
     procedure JournalFrame(RecType: Byte; const Payload: AnsiString);
     procedure PushJournal;
   public
+    JournalSink: TJournalSink;
     { JournalBytes: the journal bytes on disk since the snapshot that was read (earlier runs); they
       count towards CompactJournalMB as if this run had written them }
     constructor Create(IO: TStoreIO; LastGen: LongWord; JournalBytes: Int64 = 0);
@@ -186,6 +201,10 @@ type
     procedure JournalDeleteMap(Id: LongInt);
     procedure JournalPlayerMap(const R: TPlayerMapStats);
     procedure JournalDeletePlayerMap(AccountId: LongInt; const MapName: AnsiString);
+    procedure JournalClimbTime(const R: TClimbTime);
+    procedure JournalDeleteClimbTime(AccountId, Mode: LongInt; const MapName: AnsiString);
+    procedure JournalClimbRun(const R: TClimbRunRec);
+    procedure JournalDeleteClimbRun(RunId: LongInt);
     procedure Flush;
     procedure BeginSnapshot(ProfileCount, MapCount, SeasonCount: LongInt);
     procedure SnapshotProfile(const P: TPlayerProfile);
@@ -193,6 +212,8 @@ type
     procedure SnapshotServer(const S: TServerRecords);
     procedure SnapshotSeason(const A: TSeasonArchive);
     procedure SnapshotPlayerMap(const R: TPlayerMapStats);
+    procedure SnapshotClimbTime(const R: TClimbTime);
+    procedure SnapshotClimbRun(const R: TClimbRunRec);
     procedure CommitSnapshot(Tag: LongInt; const BackupPath: AnsiString);
     procedure AbortSnapshot;
     property Generation: LongWord read FGen;
@@ -211,6 +232,26 @@ function JournalFileName(const Dir, JournalName: AnsiString; Gen: LongWord): Ans
 function FrameRecord(RecType: Byte; const Payload: AnsiString): AnsiString;
 function ListBackups(const BackupDir: AnsiString): TStringList;
 
+type
+  TIdIndex = array of LongInt;
+
+  TApplyCtx = record
+    ProfileIdx: TIdIndex;
+    MapIdx: TIdIndex;
+    { the player-on-map records by account and map: open addressing, place + 1 in
+      St.PlayerMaps (0 = empty; a place that holds nil was removed and is passed over) }
+    PMHash: TIdIndex;
+    PMUsed: LongInt;
+    { the climb times by account, mode and map, the same way (place + 1 in St.ClimbTimes) }
+    CTHash: TIdIndex;
+    CTUsed: LongInt;
+    { the climb runs by their number: place + 1 in St.ClimbRuns }
+    CRIdx: TIdIndex;
+  end;
+function NextRecord(const Data: AnsiString; var Offset: LongInt; out RecType: Byte;
+  out PayloadOfs, PayloadLen: LongInt): Integer;
+function ApplyRecord(var St: TStoreState; var Ctx: TApplyCtx; RecType: Byte; const Payload: AnsiString): Boolean;
+
 implementation
 
 type
@@ -224,16 +265,7 @@ type
   end;
 
   TGenArray = array of LongWord;
-  TIdIndex = array of LongInt;
 
-  TApplyCtx = record
-    ProfileIdx: TIdIndex;
-    MapIdx: TIdIndex;
-    { the player-on-map records by account and map: open addressing, place + 1 in
-      St.PlayerMaps (0 = empty; a place that holds nil was removed and is passed over) }
-    PMHash: TIdIndex;
-    PMUsed: LongInt;
-  end;
 
 { ---------------- helpers ---------------- }
 
@@ -516,6 +548,10 @@ begin
   St.Seasons := nil;
   FreePlayerMaps(St.PlayerMaps);
   St.PlayerMapCount := 0;
+  St.ClimbTimes := nil;
+  St.ClimbCount := 0;
+  St.ClimbRuns := nil;
+  St.ClimbRunCount := 0;
 end;
 
 procedure GrowIndex(var Idx: TIdIndex; Id: LongInt);
@@ -591,6 +627,66 @@ begin
   PMHashPut(St, Ctx, Place);
 end;
 
+function CTHashOf(AccountId, Mode: LongInt; const MapName: AnsiString): LongWord;
+begin
+  Result := Fnv1aLower(MapName) xor (LongWord(AccountId) * LongWord(2654435761)) xor (LongWord(Mode) * LongWord(40503));
+end;
+
+{ the place of the climb time of this account, mode and map in St.ClimbTimes, -1 for none }
+function CTFind(const St: TStoreState; const Ctx: TApplyCtx; AccountId, Mode: LongInt; const MapName: AnsiString): LongInt;
+var
+  Mask, h, v: LongInt;
+begin
+  Result := -1;
+  if Length(Ctx.CTHash) = 0 then
+    Exit;
+  Mask := High(Ctx.CTHash);
+  h := LongInt(CTHashOf(AccountId, Mode, MapName) and LongWord(Mask));
+  while Ctx.CTHash[h] <> 0 do
+  begin
+    v := Ctx.CTHash[h] - 1;
+    if (St.ClimbTimes[v].AccountId = AccountId) and (St.ClimbTimes[v].Mode = Mode) and
+       SameText(St.ClimbTimes[v].MapName, MapName) then
+      Exit(v);
+    h := (h + 1) and Mask;
+  end;
+end;
+
+procedure CTHashPut(const St: TStoreState; var Ctx: TApplyCtx; Place: LongInt);
+var
+  Mask, h: LongInt;
+begin
+  Mask := High(Ctx.CTHash);
+  h := LongInt(CTHashOf(St.ClimbTimes[Place].AccountId, St.ClimbTimes[Place].Mode, St.ClimbTimes[Place].MapName) and
+    LongWord(Mask));
+  while Ctx.CTHash[h] <> 0 do
+    h := (h + 1) and Mask;
+  Ctx.CTHash[h] := Place + 1;
+  Inc(Ctx.CTUsed);
+end;
+
+{ as PMHashAdd: at most half full; a removed place (AccountId 0) is left out when it grows }
+procedure CTHashAdd(const St: TStoreState; var Ctx: TApplyCtx; Place: LongInt);
+var
+  Old: TIdIndex;
+  NewLen, k: LongInt;
+begin
+  if (Length(Ctx.CTHash) = 0) or ((Ctx.CTUsed + 1) * 2 > Length(Ctx.CTHash)) then
+  begin
+    Old := Ctx.CTHash;
+    NewLen := Length(Old) * 2;
+    if NewLen < 1024 then
+      NewLen := 1024;
+    Ctx.CTHash := nil;
+    SetLength(Ctx.CTHash, NewLen);
+    Ctx.CTUsed := 0;
+    for k := 0 to High(Old) do
+      if (Old[k] > 0) and (St.ClimbTimes[Old[k] - 1].AccountId <> 0) then
+        CTHashPut(St, Ctx, Old[k] - 1);
+  end;
+  CTHashPut(St, Ctx, Place);
+end;
+
 function ApplyRecord(var St: TStoreState; var Ctx: TApplyCtx; RecType: Byte;
   const Payload: AnsiString): Boolean;
 var
@@ -599,6 +695,10 @@ var
   PM: PPlayerMapStats;
   A: TSeasonArchive;
   Meta: array[0..3] of LongWord;
+  CT: TClimbTime;
+  CR: TClimbRunRec;
+  Mode: LongInt;
+  Name: AnsiString;
 begin
   Result := True;
   case RecType of
@@ -749,6 +849,68 @@ begin
         if j >= 0 then
           FreePlayerMap(St.PlayerMaps[j]);
       end;
+
+    REC_CLIMB_TIME:
+      begin
+        if not DecodeClimbTime(Payload, CT) or (CT.AccountId <= 0) or (CT.AccountId > MAX_STORE_ID) then
+          Exit(False);
+        j := CTFind(St, Ctx, CT.AccountId, CT.Mode, CT.MapName);
+        if j >= 0 then
+          St.ClimbTimes[j] := CT
+        else
+        begin
+          if St.ClimbCount >= Length(St.ClimbTimes) then
+            SetLength(St.ClimbTimes, Length(St.ClimbTimes) + 1024 + Length(St.ClimbTimes) div 4);
+          St.ClimbTimes[St.ClimbCount] := CT;
+          CTHashAdd(St, Ctx, St.ClimbCount);
+          Inc(St.ClimbCount);
+        end;
+      end;
+
+    REC_DEL_CLIMB_TIME:
+      begin
+        if not DecodeClimbKey(Payload, Id, Mode, Name) then
+          Exit(False);
+        j := CTFind(St, Ctx, Id, Mode, Name);
+        { account 0 marks a hole, compacted after loading }
+        if j >= 0 then
+          ClearClimbTime(St.ClimbTimes[j]);
+      end;
+
+    REC_CLIMB_RUN:
+      begin
+        if not DecodeClimbRun(Payload, CR) or (CR.RunId > MAX_STORE_ID) then
+          Exit(False);
+        GrowIndex(Ctx.CRIdx, CR.RunId);
+        j := Ctx.CRIdx[CR.RunId] - 1;
+        if j >= 0 then
+          St.ClimbRuns[j] := CR
+        else
+        begin
+          if St.ClimbRunCount >= Length(St.ClimbRuns) then
+            SetLength(St.ClimbRuns, Length(St.ClimbRuns) + 256 + Length(St.ClimbRuns) div 4);
+          St.ClimbRuns[St.ClimbRunCount] := CR;
+          Inc(St.ClimbRunCount);
+          Ctx.CRIdx[CR.RunId] := St.ClimbRunCount;
+        end;
+      end;
+
+    REC_DEL_CLIMB_RUN:
+      begin
+        if Length(Payload) < 4 then
+          Exit(False);
+        Move(Payload[1], Id, 4);
+        if (Id > 0) and (Id < Length(Ctx.CRIdx)) then
+        begin
+          j := Ctx.CRIdx[Id] - 1;
+          { run 0 marks a hole, compacted after loading }
+          if j >= 0 then
+          begin
+            ClearClimbRun(St.ClimbRuns[j]);
+            Ctx.CRIdx[Id] := 0;
+          end;
+        end;
+      end;
   end;
   { unknown record types come from newer builds and are skipped }
 end;
@@ -793,6 +955,30 @@ begin
       Inc(n);
     end;
   St.PlayerMapCount := n;
+  n := 0;
+  for i := 0 to St.ClimbCount - 1 do
+    if St.ClimbTimes[i].AccountId <> 0 then
+    begin
+      if n <> i then
+      begin
+        St.ClimbTimes[n] := St.ClimbTimes[i];
+        ClearClimbTime(St.ClimbTimes[i]);
+      end;
+      Inc(n);
+    end;
+  St.ClimbCount := n;
+  n := 0;
+  for i := 0 to St.ClimbRunCount - 1 do
+    if St.ClimbRuns[i].RunId <> 0 then
+    begin
+      if n <> i then
+      begin
+        St.ClimbRuns[n] := St.ClimbRuns[i];
+        ClearClimbRun(St.ClimbRuns[i]);
+      end;
+      Inc(n);
+    end;
+  St.ClimbRunCount := n;
 end;
 
 function LoadSnapshotData(const Data: AnsiString; var St: TStoreState; var Ctx: TApplyCtx;
@@ -919,6 +1105,9 @@ begin
     Ctx.MapIdx := nil;
     Ctx.PMHash := nil;
     Ctx.PMUsed := 0;
+    Ctx.CTHash := nil;
+    Ctx.CTUsed := 0;
+    Ctx.CRIdx := nil;
     Info.SnapshotRecords := 0;
     Info.BadRecords := 0;
     if ReadWholeFile(Cand[i], Data) and LoadSnapshotData(Data, St, Ctx, Info, G) then
@@ -952,6 +1141,9 @@ begin
     Ctx.MapIdx := nil;
     Ctx.PMHash := nil;
     Ctx.PMUsed := 0;
+    Ctx.CTHash := nil;
+    Ctx.CTUsed := 0;
+    Ctx.CRIdx := nil;
     Info.SnapshotRecords := 0;
     if AnySnapshot then
     begin
@@ -989,6 +1181,7 @@ begin
   ResetInfo(Info);
   ClearStoreState(St);
   Ctx.PMUsed := 0;
+  Ctx.CTUsed := 0;
   Result := ReadWholeFile(Path, Data) and LoadSnapshotData(Data, St, Ctx, Info, G);
   if Result then
   begin
@@ -1166,6 +1359,10 @@ begin
             if not AppendToFile(Batch[i].Path, Batch[i].Data) then
               Post(sjAppendText, Batch[i].Tag, False, 'cannot append to ' + Batch[i].Path);
           sjPruneBackups: DoPrune(Batch[i]);
+          { a file nobody needs any more (a replay of a run that was beaten) }
+          sjDeleteFile:
+            if FileExists(Batch[i].Path) then
+              SysUtils.DeleteFile(Batch[i].Path);
           sjStop: Stop := True;
         end;
       except
@@ -1231,7 +1428,7 @@ begin
     FJournal := TFileStream.Create(Path, fmCreate or fmShareDenyWrite);
     H := MakeHeader(JOURNAL_MAGIC, Gen);
     FJournal.WriteBuffer(H[1], Length(H));
-    SyncHandle(FJournal.Handle);
+    RequireSync(FJournal.Handle);
     Result := True;
   except
     on E: Exception do
@@ -1280,7 +1477,7 @@ begin
   end;
   try
     FJournal.WriteBuffer(Job.Data[1], Length(Job.Data));
-    SyncHandle(FJournal.Handle);
+    RequireSync(FJournal.Handle);
   except
     on E: Exception do
     begin
@@ -1355,7 +1552,7 @@ begin
   Main := StorePath(FDir, FSnapshotName);
   try
     FSnap.WriteBuffer(Job.Data[1], Length(Job.Data));
-    SyncHandle(FSnap.Handle);
+    RequireSync(FSnap.Handle);
     Size := FSnap.Size;
   except
     on E: Exception do
@@ -1367,16 +1564,17 @@ begin
   end;
   FreeAndNil(FSnap);
 
-  if FileExists(Main) then
-    ReplaceFile(Main, Main + '.prev');
+  if FileExists(Main) and not ReplaceFile(Main, Main + '.prev') then
+  begin
+    Post(sjSnapshotCommit, Job.Tag, False, 'cannot preserve the previous snapshot ' + Main);
+    Exit;
+  end;
   if not ReplaceFile(Main + '.tmp', Main) then
   begin
     Post(sjSnapshotCommit, Job.Tag, False, 'cannot replace ' + Main);
     Exit;
   end;
-  { the previous snapshot stays usable together with the journals from its generation on. The
-    generation is read from the .prev that is there now: when the old snapshot could not be
-    renamed, an older .prev is left, and it needs its older journals }
+  { Keep the journals required to recover the preserved snapshot. }
   if not ReadHeaderGen(Main + '.prev', SNAPSHOT_MAGIC, PrevGen) then
     PrevGen := Job.Gen;
   DeleteJournalsBelow(PrevGen);
@@ -1427,7 +1625,7 @@ begin
           FOut.WriteBuffer(Journal[STORE_HEADER_SIZE + 1], ValidEnd - STORE_HEADER_SIZE);
       end;
       FOut.WriteBuffer(EndRecord[1], Length(EndRecord));
-      SyncHandle(FOut.Handle);
+      RequireSync(FOut.Handle);
     finally
       FOut.Free;
     end;
@@ -1578,6 +1776,30 @@ begin
   JournalFrame(REC_DEL_PLAYERMAP, S);
 end;
 
+procedure TStoreWriter.JournalClimbTime(const R: TClimbTime);
+begin
+  JournalFrame(REC_CLIMB_TIME, EncodeClimbTime(R));
+end;
+
+procedure TStoreWriter.JournalDeleteClimbTime(AccountId, Mode: LongInt; const MapName: AnsiString);
+begin
+  JournalFrame(REC_DEL_CLIMB_TIME, EncodeClimbKey(AccountId, Mode, MapName));
+end;
+
+procedure TStoreWriter.JournalClimbRun(const R: TClimbRunRec);
+begin
+  JournalFrame(REC_CLIMB_RUN, EncodeClimbRun(R));
+end;
+
+procedure TStoreWriter.JournalDeleteClimbRun(RunId: LongInt);
+var
+  S: AnsiString;
+begin
+  SetLength(S, 4);
+  Move(RunId, S[1], 4);
+  JournalFrame(REC_DEL_CLIMB_RUN, S);
+end;
+
 procedure TStoreWriter.PushJournal;
 var
   Job: TStoreJob;
@@ -1588,7 +1810,7 @@ begin
   Job.Data := Copy(FJBuf, 1, FJLen);
   { the records leave the buffer only once the IO thread has them: a hand-over that fails (no
     memory) keeps them for the next try }
-  FIO.Enqueue(Job);
+  if Assigned(JournalSink) then JournalSink(Job.Data) else FIO.Enqueue(Job);
   Inc(FJournalBytes, FJLen);
   FJLen := 0;
 end;
@@ -1680,6 +1902,26 @@ begin
   if not FSnapActive then
     Exit;
   AppendFrame(FSBuf, FSLen, REC_PLAYERMAP, EncodePlayerMap(R));
+  Inc(FSnapRecords);
+  if FSLen >= SNAPSHOT_CHUNK then
+    PushSnapshotChunk;
+end;
+
+procedure TStoreWriter.SnapshotClimbTime(const R: TClimbTime);
+begin
+  if not FSnapActive then
+    Exit;
+  AppendFrame(FSBuf, FSLen, REC_CLIMB_TIME, EncodeClimbTime(R));
+  Inc(FSnapRecords);
+  if FSLen >= SNAPSHOT_CHUNK then
+    PushSnapshotChunk;
+end;
+
+procedure TStoreWriter.SnapshotClimbRun(const R: TClimbRunRec);
+begin
+  if not FSnapActive then
+    Exit;
+  AppendFrame(FSBuf, FSLen, REC_CLIMB_RUN, EncodeClimbRun(R));
   Inc(FSnapRecords);
   if FSLen >= SNAPSHOT_CHUNK then
     PushSnapshotChunk;

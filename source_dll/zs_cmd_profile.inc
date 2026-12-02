@@ -35,13 +35,31 @@ begin
       '/balinfo', '/bal [on|off]', '/mix', '/swap p* p*', '/move p* team*', '/balexclude p*'], COLS, COLW, CLR_OBJECTIVE);
     { the map vote }
     CmdGrid(E, Slot, ['/zs_mapvote [cancel]', '/zs_maps [rescan]'], COLS, COLW, CLR_OBJECTIVE);
+    if E.ClimbOn then
+      CmdGrid(E, Slot, ['/climb_type map* kind*', '/climb_tier map* 0-6*', '/climb_mintime map* s*',
+        '/climb_pending [pg]', '/climb_run id*', '/climb_approve id*', '/climb_reject id* [why]', '/climb_delrun id*',
+        '/climb_cp add|del n|list|clear', '/climb_ghost [on|off]'],
+        COLS, COLW, CLR_OBJECTIVE);
+  end;
+  { a climb server: the times first }
+  if E.ClimbOn then
+  begin
+    Section(E, Slot, 'Climb (R = start again)', LINE_W);
+    CmdGrid(E, Slot, ['!top|!times [save|coop] [map] [pg]', '!topruns [save|coop] [map] [pg]',
+      '!topmeall [save|coop] [p] [pg]', '!wr [map]', '!pb [save|coop] [p]', '!mapinfo [map]', '!climb [p]',
+      '!climbtop [save|coop] [pg]', '!cmaps [pg]', '!unbeaten [pg]', '!recent [pg]', '!coop [run]', '!race [wr|pb|off]',
+      '!trail [wr|pb|off]', '!r', '!mode [pure|save]', '!s', '!l', '!prev'], COLS, COLW, WHITE);
   end;
   Section(E, Slot, 'Profile', LINE_W);
   CmdGrid(E, Slot, ['!stats [p]', '!statsi n*', '!otherstats [p]', '!otherstatsi n*', '!hud',
     '!status [p]', '!statusi n*', '!rank [p]', '!ranki n*', '!session [p]',
     '!sessioni n*'], COLS, COLW, WHITE);
   Section(E, Slot, 'Rankings', LINE_W);
-  CmdGrid(E, Slot, ['!top [pg|p|m]', '!topp [pg]', '!topi n*', '!topid [s]', '!topme',
+  if E.ClimbOn and E.Cfg.ClimbTopCommand then
+    Around := '!toppoints [pg|p|m]'
+  else
+    Around := '!top [pg|p|m]';
+  CmdGrid(E, Slot, [Around, '!topp [pg]', '!topi n*', '!topid [s]', '!topme',
     '!topo', '!topby m* [pg]', '!topskill [pg]', '!zs_search t*', '!seasons [pg]',
     '!topday [pg]', '!topweek [pg]', '!topmonth [pg]', '!topseason [season]'], COLS, COLW, WHITE);
   Section(E, Slot, 'Weapons and feats', LINE_W);
@@ -107,7 +125,7 @@ begin
     CmdGrid(E, Slot, MapVoteHelpItems(E), COLS, COLW, WHITE);
   end;
   { the team balance only where there are teams }
-  if E.TeamGame then
+  if E.TeamGame and not E.ClimbOn then
   begin
     Section(E, Slot, 'Team balance', LINE_W);
     CmdGrid(E, Slot, ['!bal', '!switch', '!join'], COLS, COLW, WHITE);
@@ -294,15 +312,12 @@ begin
 end;
 
 procedure CmdOtherStats(E: TZSEngine; Slot, Idx: LongInt);
-const
-  { three game modes to a line }
-  MODE_W = 33;
 var
   P: PPlayerProfile;
   Shared: TPlayerProfile;
   Note: AnsiString;
-  k, VI, F, n: LongInt;
-  Victims, Nemeses, Name: AnsiString;
+  k, VI, F: LongInt;
+  Victims, Nemeses, Name, ModeLine: AnsiString;
   Multi: TPointmatchMulti;
   TeamStyle, Seasons: Boolean;
   Badges: TStringArray;
@@ -555,15 +570,13 @@ begin
 
   F := 0;
   for k := 0 to High(P^.ModeStats) do
-    if P^.ModeStats[k].Kills + P^.ModeStats[k].Deaths > 0 then
+    if ModeStatsPresent(P^.ModeStats[k]) then
       Inc(F);
-  if F > 1 then
+  if F > 0 then
   begin
-    Section(E, Slot, 'Game Modes (kills / deaths / wins / time)', LINE_W);
-    Name := '';
-    n := 0;
+    Section(E, Slot, 'Game Modes', LINE_W);
     for k := 0 to High(P^.ModeStats) do
-      if P^.ModeStats[k].Kills + P^.ModeStats[k].Deaths > 0 then
+      if ModeStatsPresent(P^.ModeStats[k]) then
       begin
         case k of
           GS_DM: Victims := 'DM';
@@ -574,17 +587,15 @@ begin
           GS_INF: Victims := 'INF';
           else Victims := 'HTF';
         end;
-        Name := Name + PadR(Format('%s %s/%s/%s %s', [Victims, Num(P^.ModeStats[k].Kills), Num(P^.ModeStats[k].Deaths),
-          Num(P^.ModeStats[k].Wins), FormatDurationShort(P^.ModeStats[k].TimePlayed)]), MODE_W);
-        Inc(n);
-        if n mod (LINE_W div MODE_W) = 0 then
+        with P^.ModeStats[k] do
         begin
-          Out(E, Slot, TrimRight(Name), WHITE);
-          Name := '';
+          ModeLine := Format('%-4s  K/D %s/%s  W/L/D %s/%s/%s',
+            [Victims, Num(Kills), Num(Deaths), Num(Wins), Num(Loses), Num(Draws)]);
+          if k in [GS_CTF, GS_INF, GS_HTF] then
+            ModeLine := ModeLine + '  Caps ' + Num(Caps);
+          Out(E, Slot, ModeLine + '  Time ' + FormatDurationShort(TimePlayed), WHITE);
         end;
       end;
-    if Name <> '' then
-      Out(E, Slot, TrimRight(Name), WHITE);
   end;
   Footer(E, Slot, LINE_W);
 end;
