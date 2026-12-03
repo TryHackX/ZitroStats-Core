@@ -1,4 +1,4 @@
-# ZitroStats 6.0.2 installation and upgrade guide
+# ZitroStats 6.0.3 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 

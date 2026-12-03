@@ -1,4 +1,4 @@
-# ZitroStats 6.0.2 - Developer API
+# ZitroStats 6.0.3 - Developer API
 
 Other ScriptCore 3 scripts on the same server can read ZitroStats data - points, ranks, kills, ratings and more - by calling functions of the ZitroStats library. The values come from the statistics ZitroStats keeps in memory, so no files are read.
 
@@ -8,7 +8,7 @@ The API was tested from a second script on Soldat Server 2.8.2 (Windows).
 
 ## Requirements
 
-- ZitroStats 6.0.2 is installed and running; its `main.pas` starts the library.
+- ZitroStats 6.0.3 is installed and running; its `main.pas` starts the library.
 - The server allows libraries for scripts: `server.ini`, section `[ScriptCore3]`, `AllowDlls=1`.
 - Your script's `config.ini` contains `Sandboxed = 0` and `AllowDlls = 1`.
 

@@ -996,6 +996,7 @@ begin
   Chat(4, '!maplist ash');
   Step;
   Check('a player can browse the rotation by name with !maplist',
+    IsZitroCommandFrom('!maplist', SRC_CHAT) and IsZitroCommandFrom('/maplist', SRC_CONSOLE) and
     Said(4, 'Maps list: 5 maps [Page 1/1]') and Said(4, '>ctf_Ash<'));
   Acts.Clear;
   Chat(4, '!allmaps ash');

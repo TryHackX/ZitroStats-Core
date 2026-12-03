@@ -211,6 +211,8 @@ begin
     C := 'zs_first'
   else if C = 'zsend' then
     C := 'zs_end'
+  else if C = 'maplist' then
+    C := 'maps'
   else if C = 'weap' then
     C := 'wep'
   else if C = 'weapi' then

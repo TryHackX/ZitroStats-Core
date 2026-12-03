@@ -1,4 +1,4 @@
-# ZitroStats 6.0.2 website
+# ZitroStats 6.0.3 website
 
 For a fresh install use the standalone installer in [INSTALL.md](../INSTALL.md). Generate and apply `install.py grants` before using the admin panel. It includes the login-attempt log and IP penalty tables, as well as the web privileges for the available game modes.
 
