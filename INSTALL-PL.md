@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 6.1.3
+## ZitroStats 6.1.4
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -59,18 +59,18 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
 
-## Aktualizacja z 5.7.1 do 6.1.3
+## Aktualizacja z 5.7.1 do 6.1.4
 
-Dołączona biblioteka Linux i386 wymaga 32-bitowej glibc co najmniej 2.34. Jeżeli serwer działa na starszym systemie, np. Debianie 8, sprawdź to przed podmianą działającej biblioteki. Użyj zgodnego środowiska lub zbuduj wersję 6.1.3 poleceniem `sh build.sh` w katalogu `source_dll/` z bibliotekami docelowego systemu. Sprawdź taki build na kopii serwera.
+Dołączona biblioteka Linux i386 wymaga 32-bitowej glibc co najmniej 2.34. Jeżeli serwer działa na starszym systemie, np. Debianie 8, sprawdź to przed podmianą działającej biblioteki. Użyj zgodnego środowiska lub zbuduj wersję 6.1.4 poleceniem `sh build.sh` w katalogu `source_dll/` z bibliotekami docelowego systemu. Sprawdź taki build na kopii serwera.
 
-Możesz przejść bezpośrednio na 6.1.3. Rozpakuj ZIP do osobnego katalogu, wykonaj kopie z kroku 1 i uruchom z tego katalogu instalator. Podaj katalog główny dotychczasowej instalacji Soldat.
+Możesz przejść bezpośrednio na 6.1.4. Rozpakuj ZIP do osobnego katalogu, wykonaj kopie z kroku 1 i uruchom z tego katalogu instalator. Podaj katalog główny dotychczasowej instalacji Soldat.
 
 | System | Polecenie po zatrzymaniu serwera |
 | --- | --- |
 | Linux i386 | `python3 install.py upgrade-game /srv/soldat/ctf` |
 | Windows x86 (PowerShell) | `py -3 install.py upgrade-game "C:\Soldat Server"` |
 
-Instalator zapisuje poprzednie pliki programu w `zitrostats-backups/program-*` w katalogu serwera. Dane i SQL wymagają osobnej kopii. Jeśli biblioteka 5.7.1 była modyfikowana, zachowaj używaną bibliotekę i pasujący skrypt. Przećwicz aktualizację na kopii. Własne zmiany formatu danych mogą wymagać osobnej konwersji. Po uruchomieniu sprawdź wersję 6.1.3 i komunikat o zakończeniu wczytywania. Porównaj liczbę kont, map i wyniki kilku graczy. Po dołączeniu gracza i kilku minutach gry sprawdź kolejkę i odrzucone zdarzenia przez `/zs_perf`.
+Instalator zapisuje poprzednie pliki programu w `zitrostats-backups/program-*` w katalogu serwera. Dane i SQL wymagają osobnej kopii. Jeśli biblioteka 5.7.1 była modyfikowana, zachowaj używaną bibliotekę i pasujący skrypt. Przećwicz aktualizację na kopii. Własne zmiany formatu danych mogą wymagać osobnej konwersji. Po uruchomieniu sprawdź wersję 6.1.4 i komunikat o zakończeniu wczytywania. Porównaj liczbę kont, map i wyniki kilku graczy. Po dołączeniu gracza i kilku minutach gry sprawdź kolejkę i odrzucone zdarzenia przez `/zs_perf`.
 
 
 1. Zatrzymaj instancję. Zrób kopię katalogu danych ZitroStats wraz z dziennikami, konfiguracją i bazą SQL, jeżeli była używana. Zapisz liczbę profili i wyniki kilku graczy do porównania.

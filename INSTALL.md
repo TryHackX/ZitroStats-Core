@@ -1,10 +1,10 @@
-# ZitroStats 6.1.3 installation and upgrade guide
+# ZitroStats 6.1.4 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
 
-## Upgrade from 5.7.1 to 6.1.3
+## Upgrade from 5.7.1 to 6.1.4
 
 You can upgrade directly. Keep each server on its current storage engine for the first start. Extract the release ZIP into a separate directory and run the installer there. Replace the paths below with the root of your existing Soldat installation.
 
@@ -15,12 +15,12 @@ You can upgrade directly. Keep each server on its current storage engine for the
 
 Use the backup and verification steps below before letting players rejoin. The installer stores the replaced program files under `zitrostats-backups/program-*` in the server directory. Back up the data and SQL separately. If your 5.7.1 native library was customized, keep its matching script and binary with the backup and test the upgrade on a copy first. A private layout change in a customized database can require its own conversion.
 
-The packaged Linux i386 library requires 32-bit glibc 2.34 or newer. On an older distribution, including Debian 8, check this before replacing a working library. Use a compatible runtime or build the 6.1.3 source with `sh build.sh` in `source_dll/` against the target runtime, and test that build on a copy of your server.
+The packaged Linux i386 library requires 32-bit glibc 2.34 or newer. On an older distribution, including Debian 8, check this before replacing a working library. Use a compatible runtime or build the 6.1.4 source with `sh build.sh` in `source_dll/` against the target runtime, and test that build on a copy of your server.
 
 Include each `climb-review-<ServerID>.cfg` from the game data directory in backups when using a panel-managed approval policy. The game loads this file at startup even if SQL is unavailable.
 
 1. Stop the game service. Back up the entire ZitroStats data directory, including its snapshots and journals, the private settings.ini and the SQL database if used. Back up the private website state directory, config.php and admins.php. Record account counts, map counts and a few representative scores.
-2. From the extracted update, run `python3 install.py upgrade-game /srv/soldat/climb` while the game is stopped. Use the existing Soldat server directory. The installer updates the program files and retains the private settings, data, storage engine and ServerID. For a manual upgrade replace main.pas, config.ini and the native library together in scripts/ZitroStats-Core and remove the compiled main.psb cache if present. Compare settings.example.ini for new options. Start the server with its existing storage engine first. Verify the 6.1.3 startup banner and wait for the data-loaded message. Compare the account and map counts and the example scores. Run `/zs_perf` after a join and a few minutes of play to check queued and dropped events. Back up again before changing the storage engine.
+2. From the extracted update, run `python3 install.py upgrade-game /srv/soldat/climb` while the game is stopped. Use the existing Soldat server directory. The installer updates the program files and retains the private settings, data, storage engine and ServerID. For a manual upgrade replace main.pas, config.ini and the native library together in scripts/ZitroStats-Core and remove the compiled main.psb cache if present. Compare settings.example.ini for new options. Start the server with its existing storage engine first. Verify the 6.1.4 startup banner and wait for the data-loaded message. Compare the account and map counts and the example scores. Run `/zs_perf` after a join and a few minutes of play to check queued and dropped events. Back up again before changing the storage engine.
 3. For classic rankings affected by balance points awarded before 5.8, run **/zs_fixpoints** in the game server's administrative console. This previews the affected accounts and point adjustments. Review the preview before running **/zs_fixpoints apply**. Applying the correction creates a before-fix-points backup and a CSV in logs/zitrostats. Run the preview again to verify completion. For a legacy shared mysql installation run the repair once for that shared database.
 4. To migrate a local or mirror installation, stop the game and set **[MySQL] Engine = mysql-primary**. Supply the database host, port, name, writer account and a distinct ServerID. At first startup the library imports the instance's local snapshot and journals **only when its primary SQL store is empty**. An existing primary store takes precedence. Very old legacy files must first be imported using the local engine. For an old shared Engine=mysql installation, establish which snapshot owns the full statistics before migrating each server. The website tables alone cannot reconstruct the game database.
 5. The game writer creates and updates game tables and needs schema-change permissions. Apply the website grants below as a database owner. Replace the website application files and keep its private configuration and state, including rating-key.php. Check login, an existing replay and the player list on each server. To roll back a storage migration restore matching pre-upgrade binaries **and** the corresponding database backup.

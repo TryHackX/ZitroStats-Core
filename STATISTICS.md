@@ -1,6 +1,6 @@
-# ZitroStats 6.1.3 - Statistics reference
+# ZitroStats 6.1.4 - Statistics reference
 
-This document lists the statistics ZitroStats 6.1.3 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 6.1.4 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -1243,8 +1243,8 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.3] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
-| `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events dropped because the queue was full (only position samples, bullets, ammunition, hits, shots and healing are dropped). |
+| `[ZitroStats 6.1.4] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
 | `shared database: connected, <n> exchanges, <w> changes written, <r> read, last <s> s ago` | `[MySQL] Engine = mysql`: the exchange with the database of every server. `not answering (<why>), the changes wait` while it does not answer; `not reached yet (<why>), working from the files` after a start without it; `off until the next start - <why>` when nothing is exchanged until a restart (README, Troubleshooting). |
@@ -1292,8 +1292,8 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.3] engine timing since <date>` | Start of the measurement. |
-| `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events dropped because the queue was full. |
+| `[ZitroStats 6.1.4] engine timing since <date>` | Start of the measurement. |
+| `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
 | `data: <a> accounts, <h> free slots, <m> maps, <s> archived seasons` | Data sizes. |
@@ -2064,7 +2064,7 @@ What counts differently since 5.6 (the README lists every change of the release)
 - **Rankings by metrics**: a share or an average below its [minimum](#minimum-samples) is `-` and listed last.
 - **`MemoryReads` without `ServerHook`**: the hits and kills are measured from where their bullet was made also with `ServerHook = 0` (5.6 gave them no origin then: no hit distance, no air time, no collateral).
 - **Hits of a weapon with a zone modifier of 0** in `weapons.ini` count (5.6 stopped at a division by zero and lost them).
-- **A full event queue** drops only position samples, bullets, ammunition, hits, shots and healing; team changes, kills and Steam answers always go in.
+- **The input queue** keeps all published events in FIFO order in RAM until the statistics worker can process them.
 - **Per-map data**: `[Matrix] MatrixMapPruneDays` (0 = never) prunes the records of maps an account left and the rivals it no longer meets.
 - **Points of the session and the match** (`Points` of `!session`, `Pts Delta` of `!status`) stay what the player won or lost by playing when an admin resets or merges the account or a new season resets the points.
 

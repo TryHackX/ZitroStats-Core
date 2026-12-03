@@ -6,9 +6,8 @@ library zitrostats_dll;
   once except ZS_Shutdown, which waits while the engine thread writes what is pending and stops,
   and ZS_API_Top_Player_Copy, which waits for the engine and is never called from the game
   thread. Game events are only queued here; the engine thread does the work (see zs_engine).
-  When the engine falls far behind, the queue drops the events that come many times a second
-  (position samples, bullets, ammunition, hits, shots, heals), so the game thread never waits for
-  it and the queue does not grow without end; the events that carry a state always go in.
+  The input FIFO retains published events in memory until the worker consumes them. Publishing
+  an event is independent of the worker's progress and preserves the order of game callbacks.
 
   The library pins itself on the first ZS_Init. A script reload therefore finds the running
   engine again instead of unloading code under running threads. ZS_Shutdown (called from the

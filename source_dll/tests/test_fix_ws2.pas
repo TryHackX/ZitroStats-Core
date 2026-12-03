@@ -2,7 +2,7 @@ program test_fix_ws2;
 
 { Regression tests of the audit fixes of workstream 2 (ZitroStats 5.7): a restart in the middle of a
   map, the time on the names, the events queued before a shutdown, errors in the handlers, /pause, the
-  season announcement, the tick counter of the server starting again, the limit of the event queue,
+  season announcement, the tick counter of the server starting again, the event queue backlog,
   the distance of a script's bullet, the admins, a shutdown during the load, the output queue and the
   log lines. Every part runs an engine of its own in a folder of its own. }
 
@@ -10,7 +10,7 @@ program test_fix_ws2;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, dynlibs, zs_types, zs_util, zs_db, zs_engine, zs_weapons, zs_live, zs_config;
+  SysUtils, Classes, Math, dynlibs, zs_types, zs_util, zs_db, zs_engine, zs_weapons, zs_live, zs_config, zs_eventqueue;
 
 var
   Failures: Integer = 0;
@@ -604,6 +604,7 @@ procedure TestDrain;
 var
   i: LongInt;
   T0: Int64;
+  Stopper: TStopper;
 begin
   StartEngine('drain', False);
   Check('ZSE1-03 engine ready', WaitReady and not Engine.IsReadOnly);
@@ -619,7 +620,18 @@ begin
   end;
   LeaveEv(3);
   T0 := MonoMs;
-  Engine.Shutdown;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    { Leave work behind a stalled consumer beyond the former shutdown cutoff. }
+    Sample(1, EF_A_ALIVE, 100, 100);
+    Sample(2, EF_A_ALIVE, 100, 100);
+    Stopper := TStopper.Create(False);
+    Sleep(3200);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Stopper.WaitFor;
+  Stopper.Free;
   WriteLn(Format('       %d events pushed, %d processed, %d dropped; the shutdown took %d ms',
     [Pushed, Engine.Processed, Engine.EventsDropped, MonoMs - T0]));
   Check('ZSE1-03 every event queued before the shutdown is processed, the leave too',
@@ -911,9 +923,74 @@ begin
   StopEngine;
 end;
 
-{ ---- ZSE1-09: a full event queue drops only the events that come many times a second ---- }
+{ ---- The consumer can stall while several producers publish ordered, managed records. ---- }
+const
+  StreamLength = 10000;
+type
+  TInputProducer = class(TThread)
+    Input: TEventQueue;
+    Slot: LongInt;
+    procedure Execute; override;
+  end;
 
-procedure TestQueueLimit;
+procedure TInputProducer.Execute;
+var
+  I: LongInt;
+  E: TZSEvent;
+begin
+  for I := 1 to StreamLength do begin
+    E := NewEvent(zeSample);
+    E.Slot := Slot;
+    E.Tick := I;
+    E.S1 := IntToStr(I);
+    SetLength(E.Tape, 1);
+    E.Tape[0].Tick := I;
+    Input.Push(E);
+  end;
+end;
+
+procedure TestInputOrder;
+var
+  Q: TEventQueue;
+  Producers: array[1..3] of TInputProducer;
+  Last: array[1..3] of LongInt;
+  I, Received: LongInt;
+  Deadline: Int64;
+  E: TZSEvent;
+  Ordered: Boolean;
+begin
+  Q := TEventQueue.Create;
+  FillChar(Last, SizeOf(Last), 0);
+  for I := Low(Producers) to High(Producers) do begin
+    Producers[I] := TInputProducer.Create(True);
+    Producers[I].Input := Q;
+    Producers[I].Slot := I;
+    Producers[I].Start;
+  end;
+  Ordered := True;
+  Received := 0;
+  Deadline := MonoMs + 30000;
+  while (Received < Length(Producers) * StreamLength) and (MonoMs < Deadline) do begin
+    if not Q.Pop(E) then begin Sleep(1); Continue; end;
+    Inc(Received);
+    if (E.Slot < Low(Last)) or (E.Slot > High(Last)) then begin Ordered := False; Continue; end;
+    Inc(Last[E.Slot]);
+    if (E.Tick <> Last[E.Slot]) or (E.S1 <> IntToStr(E.Tick)) or
+       (Length(E.Tape) <> 1) or (E.Tape[0].Tick <> E.Tick) then Ordered := False;
+  end;
+  for I := Low(Producers) to High(Producers) do begin
+    Producers[I].WaitFor;
+    Producers[I].Free;
+    if Last[I] <> StreamLength then Ordered := False;
+  end;
+  Check('concurrent input retains every event and its payload in producer order',
+    Ordered and (Q.Pending = 0) and not Q.Pop(E));
+  Q.Free;
+end;
+
+procedure TestQueueBacklog;
+const
+  Samples = 100010;
 var
   i, Dropped0, Dropped1, Queued1: LongInt;
   Ev: TZSEvent;
@@ -930,7 +1007,7 @@ begin
     { the events taken out before the engine stopped at the lock do not count }
     Sleep(100);
     Dropped0 := Engine.EventsDropped;
-    for i := 1 to EVENT_LIMIT + 10 do
+    for i := 1 to Samples do
     begin
       Ev := NewEvent(zeSample);
       Ev.Slot := 1;
@@ -951,10 +1028,10 @@ begin
     Ev.Tick := 1200;
     Engine.PushEvent(Ev);
     WriteLn(Format('       queued %d, dropped %d', [Engine.EventsQueued, Engine.EventsDropped - Dropped0]));
-    Check('ZSE1-09 a full queue drops samples', (Queued1 >= EVENT_LIMIT) and (Dropped1 > Dropped0));
-    Check('ZSE1-09 but takes a team change and a Steam answer',
+    Check('ZSE1-09 a stalled consumer retains all samples', (Queued1 >= Samples - 1) and (Dropped1 = Dropped0));
+    Check('ZSE1-09 takes the following team change and Steam answer',
       (Engine.EventsDropped = Dropped1) and (Engine.EventsQueued = Queued1 + 2));
-    Inc(Pushed, EVENT_LIMIT + 10 - (Engine.EventsDropped - Dropped0) + 2);
+    Inc(Pushed, Samples + 2);
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
@@ -1319,7 +1396,8 @@ begin
   TestPause;
   TestSeasonPodium;
   TestTickWrap;
-  TestQueueLimit;
+  TestInputOrder;
+  TestQueueBacklog;
   TestScriptBulletDistance;
   TestAdminChange;
   TestStopDuringLoad;

@@ -18,7 +18,7 @@ unit zs_engine;
 interface
 
 uses
-  zs_fight, zs_primary,
+  zs_fight, zs_primary, zs_eventqueue,
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_fileio, zs_store, zs_legacy,
   zs_db, zs_rank, zs_rating, zs_weapons, zs_live, zs_rules, zs_service, zs_identity, zs_balance, zs_maps, zs_geo,
   zs_climbrec, zs_climb, zs_climb_replay, zs_climb_live, zs_climb_show, zs_replay_reader, zs_climb_histogram;
@@ -31,10 +31,6 @@ const
   { the script started in the middle of the map (a /recompile): the match goes on }
   MF_RUNNING = 16;
 
-  EVENT_LIMIT = 100000;
-  { ZS_Shutdown waits on the game thread while the engine applies what was queued before it; a
-    backlog it would wait longer for is dropped }
-  STOP_DRAIN_MS = 3000;
   { text waiting for the game thread (console lines, big texts, broadcasts, server console lines):
     in all, and for one player; a player whose answers wait above SLOT_TEXT_WAIT lines gets a new
     command answered once they are on their way. What controls the game (kicks, moves, the map, the
@@ -42,10 +38,6 @@ const
   ACTION_LIMIT = 20000;
   SLOT_TEXT_LIMIT = 1000;
   SLOT_TEXT_WAIT = 300;
-  { the event array the game thread fills is handed back empty; one that grew past this during a
-    backlog goes back to the memory manager instead }
-  EVENT_SPARE_MAX = 16384;
-  EVENT_PAGE = 256;
   PACE_STALE_LIMIT = 128;
   { What the game thread sends in one tick (ZS_Action_Begin). Soldat sends every console line as
     a reliable packet, and a burst to one player in one tick can hold the whole server up; a
@@ -417,10 +409,8 @@ type
   TZSEngine = class(TIdentityHost)
   private
     FThread: TEngineThread;
-    FEventLock: TRTLCriticalSection;
-    FEventWake: PRTLEvent;
-    FEvents: array of TZSEventArray;
-    FEventCount: LongInt;
+    FEvents: TEventQueue;
+    FInputClosed: LongInt;
     FEventsDropped: LongInt;
     FActionLock: TRTLCriticalSection;
     FActions: TZSActionArray;
@@ -431,7 +421,6 @@ type
     FDeferredOutputPolls: LongWord;
     FInputSession, FEngineSession: array[1..MAX_PLAYERS] of LongInt;
     FSlotText: array[0..MAX_PLAYERS] of LongInt;   { console lines and big texts waiting for each player }
-    FEventSpare: array of TZSEventArray;
     { what PopAction may still hand out in this tick; BeginActions opens the tick }
     FPaceOn: Boolean;
     FPaceStaleLeft: LongInt;
@@ -445,7 +434,6 @@ type
     FPaceHeld: array[0..PACE_STREAMS] of Boolean;
     FLibraryPath: AnsiString;
     FStopping: Boolean;
-    FStopMs: Int64;                 { when Shutdown asked the engine to stop }
     FReady: Boolean;
     FReadOnly: Boolean;
     FLastFlushMs: Int64;
@@ -607,6 +595,7 @@ type
     FDemoMapCaps: LongInt;
     procedure Run;
     function RunQueued: LongInt;
+    function GetEventsQueued: LongInt;
     procedure LoadData;
     function StopLoading: Boolean;
     procedure ArchiveDamagedFiles;
@@ -956,7 +945,7 @@ type
     property Processed: LongInt read FProcessed;
     property EventsDropped: LongInt read FEventsDropped;
     property DeferredOutputPolls: LongWord read FDeferredOutputPolls;
-    property EventsQueued: LongInt read FEventCount;
+    property EventsQueued: LongInt read GetEventsQueued;
     procedure PushEvent(const E: TZSEvent);
     { /zs_perf: the bridges as the game thread last saw them, the map's walls, the zones (lines
       separated by #10) }
@@ -1230,14 +1219,9 @@ begin
   BackupAsker := -1;
   ExportAsker := -1;
   MV.ScanAsker := -1;
-  InitCriticalSection(FEventLock);
+  FEvents := TEventQueue.Create;
   InitCriticalSection(FActionLock);
   InitCriticalSection(StateLock);
-  FEventWake := RTLEventCreate;
-  SetLength(FEvents, 1);
-  SetLength(FEvents[0], EVENT_PAGE);
-  SetLength(FEventSpare, 1);
-  SetLength(FEventSpare[0], EVENT_PAGE);
   Warnings := TStringList.Create;
   Suspects := TStringList.Create;
   PerfSince := Now;
@@ -1280,11 +1264,10 @@ begin
   DB.Free;
   Suspects.Free;
   Warnings.Free;
-  RTLEventDestroy(FEventWake);
   DoneCriticalSection(FBalLock);
   DoneCriticalSection(StateLock);
   DoneCriticalSection(FActionLock);
-  DoneCriticalSection(FEventLock);
+  FEvents.Free;
   inherited Destroy;
 end;
 
@@ -1310,9 +1293,8 @@ procedure TZSEngine.Shutdown;
 begin
   if FThread = nil then
     Exit;
-  FStopMs := MonoMs;
   FStopping := True;
-  RTLEventSetEvent(FEventWake);
+  FEvents.Wake;
   FThread.WaitFor;
   FreeAndNil(FThread);
 end;
@@ -1510,47 +1492,25 @@ begin
   Result.TimeoutSeconds := Cfg.MailTimeoutSeconds;
 end;
 
-{ Takes everything the game thread has queued and applies it, one event at a time under the state
-  lock; returns how many events it took. After Shutdown asked to stop, a rest that would keep the
-  game thread waiting longer than STOP_DRAIN_MS is dropped. }
+{ Limit this pass to the backlog at entry so new arrivals cannot starve the timers. }
 function TZSEngine.RunQueued: LongInt;
 var
-  Batch: array of TZSEventArray;
-  Event: ^TZSEvent;
-  Count, i, k: LongInt;
+  Event: TZSEvent;
+  Count: LongInt;
   T0: Int64;
 begin
-  { Swap only the page tables. The producer never relocates an existing page. }
-  EnterCriticalSection(FEventLock);
-  Batch := FEvents;
-  Count := FEventCount;
-  FEvents := FEventSpare;
-  FEventSpare := nil;
-  FEventCount := 0;
-  LeaveCriticalSection(FEventLock);
-  Result := Count;
-
-  if Count > PerfBatchMax then
-    PerfBatchMax := Count;
-  for i := 0 to Count - 1 do
+  Result := 0;
+  Count := FEvents.Pending;
+  while (Result < Count) and FEvents.Pop(Event) do
   begin
-    Event := @Batch[i div EVENT_PAGE][i mod EVENT_PAGE];
-    if FStopping and (MonoMs - FStopMs > STOP_DRAIN_MS) then
-    begin
-      Inc(FEventsDropped, Count - i);
-      for k := i to Count - 1 do
-        if Batch[k div EVENT_PAGE][k mod EVENT_PAGE].Kind = zeCommand then
-          WipeString(Batch[k div EVENT_PAGE][k mod EVENT_PAGE].S1);
-      Break;
-    end;
     EnterCriticalSection(StateLock);
     try
       T0 := MicroNow;
       try
-        ProcessEvent(Event^);
+        ProcessEvent(Event);
       except
         on Ex: Exception do
-          ReportError('event ' + IntToStr(Ord(Event^.Kind)), Ex);
+          ReportError('event ' + IntToStr(Ord(Event.Kind)), Ex);
       end;
       T0 := MicroNow - T0;
       Inc(PerfEvents);
@@ -1562,18 +1522,10 @@ begin
     end;
     Inc(FProcessed);
     { command texts may carry passwords }
-    if Event^.Kind = zeCommand then
-      WipeString(Event^.S1);
-    Event^.S1 := '';
-    Event^.S2 := '';
-    Event^.S3 := '';
-    Event^.S4 := '';
-    Event^.Tape := nil;
+    if Event.Kind = zeCommand then WipeString(Event.S1);
+    Inc(Result);
   end;
-  { the emptied array is the next one the game thread fills }
-  if Length(Batch) <= EVENT_SPARE_MAX div EVENT_PAGE then
-    FEventSpare := Batch;
-  Batch := nil;
+  if Result > PerfBatchMax then PerfBatchMax := Result;
 end;
 
 procedure TZSEngine.Run;
@@ -1619,9 +1571,9 @@ begin
   begin
     { Release StateLock between SQL slices. Events wake either wait immediately. }
     if MirrorPreparing(Self) then
-      RTLEventWaitFor(FEventWake, 5)
+      FEvents.Wait(5)
     else
-      RTLEventWaitFor(FEventWake, 50);
+      FEvents.Wait(50);
     RunQueued;
 
     EnterCriticalSection(StateLock);
@@ -1668,7 +1620,14 @@ begin
       Break;
   end;
   { what the game thread queued while the last events or the timers ran: ZS_Shutdown waits for it }
-  while not FLoadAborted and (RunQueued > 0) and (MonoMs - FStopMs <= STOP_DRAIN_MS) do ;
+  if not FLoadAborted then
+    while FEvents.Pending > 0 do begin
+      { Another producer may still be publishing the next link. Only this
+        worker retries; normal shutdown drains every accepted event. }
+      if RunQueued = 0 then Sleep(1);
+    end
+  else
+    InterlockedExchange(FInputClosed, 1);
   FinishShutdown;
 end;
 
@@ -2091,37 +2050,23 @@ end;
 
 { ---------------- queues ---------------- }
 
+function TZSEngine.GetEventsQueued: LongInt;
+begin
+  Result := FEvents.Pending;
+end;
+
 procedure TZSEngine.PushEvent(const E: TZSEvent);
 var
-  Wake: Boolean;
-  Page, Offset: LongInt;
+  Event: TZSEvent;
 begin
-  Wake := False;
-  EnterCriticalSection(FEventLock);
-  try
-    { a backlog this long (a stalled engine) drops the events that come many times a second; the
-      ones that carry a state (teams, Steam, commands, the bridges, the settings ...) always go in }
-    if (FEventCount >= EVENT_LIMIT) and (E.Kind in [zeSample, zeBullet, zeAmmo, zeDamage, zeShot, zeHeal]) then
-    begin
-      Inc(FEventsDropped);
-      Exit;
-    end;
-    Page := FEventCount div EVENT_PAGE;
-    Offset := FEventCount mod EVENT_PAGE;
-    if Page >= Length(FEvents) then SetLength(FEvents, 2 * Page + 1);
-    if FEvents[Page] = nil then SetLength(FEvents[Page], EVENT_PAGE);
-    FEvents[Page][Offset] := E;
-    if (E.Kind in [zeJoin, zeLeave]) and (E.Slot >= 1) and (E.Slot <= MAX_PLAYERS) then
-      FEvents[Page][Offset].Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
-    Inc(FEventCount);
-    { the engine takes everything that is queued at once: one wake-up for the first event is
-      enough, and the engine thread is not woken for every event of a busy tick }
-    Wake := FEventCount = 1;
-  finally
-    LeaveCriticalSection(FEventLock);
+  if InterlockedCompareExchange(FInputClosed, 0, 0) <> 0 then begin
+    InterlockedIncrement(FEventsDropped);
+    Exit;
   end;
-  if Wake then
-    RTLEventSetEvent(FEventWake);
+  Event := E;
+  if (E.Kind in [zeJoin, zeLeave]) and (E.Slot >= 1) and (E.Slot <= MAX_PLAYERS) then
+    Event.Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
+  FEvents.Push(Event);
 end;
 
 { False when the action was dropped: text above its limits (ACTION_LIMIT, SLOT_TEXT_LIMIT) }

@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '6.1.3';
+  ZS_VERSION_STR = '6.1.4';
   ZS_API_VERSION = 27;
   ZS_DB_FORMAT = 9;
 
@@ -1217,7 +1217,6 @@ type
     S1, S2, S3, S4: AnsiString;
     Tape: TTapeFrameArray;  { CL_TAPE: pinned recording, range in I[2] and I[3] }
   end;
-  TZSEventArray = array of TZSEvent;
 
   TZSAction = record
     NextInStream: LongInt; { one-based internal output queue link }

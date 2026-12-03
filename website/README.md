@@ -1,4 +1,4 @@
-# ZitroStats 6.1.3 website
+# ZitroStats 6.1.4 website
 
 For a fresh install or a website-only upgrade, follow the [English installation guide](../INSTALL.md). Once the game has published its tables, the installer can apply the website privileges to the selected database using `--db-setup existing`. For manually administered databases, generate and apply `install.py grants`. Both paths cover the login-attempt log, IP penalties and the available game modes.
 
