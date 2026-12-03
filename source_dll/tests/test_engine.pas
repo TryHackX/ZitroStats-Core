@@ -1891,6 +1891,7 @@ begin
        PS(3)^.HTFMode.TeamPointsScored - Snap[3].HTFMode.TeamPointsScored]));
     Check('both HTF points go to the carrier, the second although he died before the score was read',
       (PS(5)^.HTFMode.PointsScored = Snap[5].HTFMode.PointsScored + 2) and
+      (Engine.Live[5].SessionHtfPoints = 2) and (Engine.Live[3].SessionHtfPoints = 0) and
       (PS(3)^.HTFMode.PointsScored = Snap[3].HTFMode.PointsScored) and
       (PS(4)^.HTFMode.PointsScored = Snap[4].HTFMode.PointsScored) and
       (PS(3)^.HTFMode.TeamPointsScored = Snap[3].HTFMode.TeamPointsScored + 2));

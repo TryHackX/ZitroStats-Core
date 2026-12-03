@@ -1714,7 +1714,8 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
         . '<div class="map-overview' . ($viewer === '' ? ' facts-only' : '') . '">';
     if ($viewer !== '') {
         $thumbnail = map_thumb($map, 'lg');
-        echo '<section class="card map-media"><h2>' . h($viewerTitle) . '</h2><div class="map-stage">' . $viewer
+        $enlarge = map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')));
+        echo '<section class="card map-media"><div class="map-media-heading"><h2>' . h($viewerTitle) . '</h2>'.$enlarge.'</div><div class="map-stage">' . $viewer
             . '<noscript><div class="map-fallback">' . ($thumbnail !== '' ? $thumbnail : h(t('map_requires_js'))) . '</div></noscript></div></section>';
     }
     $rating=rating_widget('map',$map,['p'=>'map','map'=>$map]);

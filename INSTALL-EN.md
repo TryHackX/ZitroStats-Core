@@ -1,4 +1,4 @@
-# ZitroStats 6.1.0 installation and upgrade guide
+# ZitroStats 6.1.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
@@ -103,7 +103,11 @@ In **Admin → Map rotation → Download limits**, each game server has its own 
 
 Uploads start disabled. Choose a group (administrators, signed-in players or everyone), packages per window, window in minutes/hours/days, maximum compressed size and daily per-sender allowance. Configure PHP upload_max_filesize, post_max_size and the reverse proxy request-body limit to cover the selected size. Configure a CAPTCHA provider in login protection or enable PHP GD for the single-use image challenge. The effective limit is the lowest applicable limit. There is also a per-server cap of 512 MiB of staged ZIPs and 1 GiB of accepted upload traffic per rolling day.
 
-A submission ZIP can contain maps/*.pms plus their referenced images in scenery-gfx/, textures/ and textures/edges/. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file; the administrator can set a lower compressed limit. The worker checks map structure, image formats and dimensions, duplicate paths, conflicting installed files and unresolved dependencies. Review the file manifest, technical details and preview, then approve, optionally add the maps to rotation, or reject. Installation publishes dependencies before the map file. A differing existing asset requires a separate maintenance decision.
+A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Missing dependencies and conflicts with shared images block installation.
+
+Open **Admin → Map rotation** to review the maps, preview and file manifest. You can approve a package, add its maps to rotation, or reject it. Replacing an existing PMS requires explicit confirmation. Check whether older replays still need the old geometry before replacing a map. To keep both versions playable, give the revised map a new filename. Before replacement, the worker verifies the installed version again and saves its original bytes in the private exchange under `cache/map-backups/<previous SHA-256>.pms`. The review record's `previous` field identifies the backup for each replaced map. For a manual rollback, restore that file under its original map name during maintenance. The installer publishes referenced assets before their maps and can resume an interrupted approval.
+
+When upgrading an existing rotation worker, update both `tools/map_rotation.py` and `tools/map_assets.py`, then restart the worker with its existing game and exchange paths. It rechecks older pending packages and keeps their moderation history. Reviewers can dismiss an old duplicate without changing the map rotation.
 
 ## Record review and route flags
 

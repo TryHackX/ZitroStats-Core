@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 import zipfile
-from map_assets import component, dependency_files, files_at, inspect_zip, pms, require
+from map_assets import FOLDERS, ExportWarning, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
 
 TOKEN = re.compile('[a-f0-9]{32}')
 
@@ -55,6 +55,19 @@ def rotation(root):
     return decode_rotation((root/'mapslist.txt').read_bytes())
 
 
+def change_fingerprint(result):
+    changes = sorted((name.casefold(), result['files'][name]['sha256']) for name in result['changes'])
+    return digest(json.dumps(changes, ensure_ascii=False, separators=(',', ':')).encode())
+
+
+SUBMISSION_ERRORS = {
+    'installed': 'All submitted files are already installed.',
+    'pending': 'The same changes are already awaiting review.',
+    'conflict': 'A submitted file conflicts with an installed file.',
+    'missing': 'Required map assets are missing.',
+}
+
+
 class Worker:
     def __init__(self,root,state):
         self.root=root
@@ -65,10 +78,71 @@ class Worker:
             (state/d).mkdir(parents=True,exist_ok=True)
         self.files={}
         self.lookup={}
+        self.folder_stamps=None
+
+    def stamps(self):
+        stamps=[]
+        for folder in FOLDERS:
+            try: st=(self.root/folder).stat()
+            except FileNotFoundError: stamps.append(None)
+            else: stamps.append((st.st_ino,st.st_mtime_ns,st.st_ctime_ns))
+        return stamps
 
     def scan(self):
+        self.folder_stamps=self.stamps()
         self.files=files_at(self.root)
         self.lookup={name.casefold():name for name in self.files}
+
+    def comparison(self,ref,result):
+        if result['conflicts']: return 'conflict'
+        if any(m['missing'] for m in result['maps']): return 'missing'
+        if not result['changes']: return 'installed'
+        other=doc(self.state/'cache'/('pending-'+change_fingerprint(result)+'.json'))
+        if other and other!=ref and (self.state/'inbox'/(other+'.zip')).is_file():
+            record=doc(self.state/'reviews'/(other+'.json'),{})
+            if record.get('status')=='pending' and not record.get('blocked_reason'):
+                return 'pending'
+        return None
+
+    def save_review(self,path,review):
+        fingerprint=review.get('fingerprint')
+        save(path,review)
+        if fingerprint:
+            index=self.state/'cache'/('pending-'+fingerprint+'.json')
+            if review['status']=='pending' and not review.get('blocked_reason'):
+                save(index,review['id'])
+            elif doc(index)==review['id']:
+                index.unlink(missing_ok=True)
+
+    def restore_reviews(self):
+        # Older workers stored no comparison with the installed files. Keep
+        # the moderation decision with its owner while preventing a no-op install.
+        for archive in sorted((self.state/'inbox').glob('*.zip')):
+            ref=archive.stem
+            if not TOKEN.fullmatch(ref): continue
+            record=self.state/'reviews'/(ref+'.json')
+            review=doc(record,{})
+            if review.get('status') in ('duplicate','invalid','approved','rejected'):
+                archive.unlink(missing_ok=True)
+                continue
+            if review.get('status')!='pending': continue
+            if review.get('schema')==2:
+                # Restore an index after an interrupted save to the exchange.
+                if review.get('fingerprint') and not review.get('blocked_reason'):
+                    save(self.state/'cache'/('pending-'+review['fingerprint']+'.json'),ref)
+                continue
+            try:
+                require(not archive.is_symlink(),'Unsafe submission')
+                checked=inspect_zip(archive,self.files)
+                require(checked['files']==review['files'],'Submitted contents changed')
+                reason=self.comparison(ref,checked)
+                checked.pop('maps')  # retain its generated thumbnail references
+                review.update(checked,fingerprint=change_fingerprint(checked))
+                if reason: review.update(blocked_reason=reason,error=SUBMISSION_ERRORS[reason])
+            except Exception as exc:
+                review.update(blocked_reason='invalid',error=str(exc)[:240])
+            review['schema']=2
+            self.save_review(record,review)
 
     def catalog(self):
         data_list=(self.root/'mapslist.txt').read_bytes()
@@ -187,11 +261,14 @@ class Worker:
         require(bool(TOKEN.fullmatch(ref)),'Invalid submission')
         archive=inbox/(ref+'.zip')
         record=self.state/'reviews'/(ref+'.json')
+        if self.folder_stamps!=self.stamps():
+            self.scan()
         if action=='inspect':
             if record.exists(): return
             try:
                 require(not archive.is_symlink(),'Unsafe submission')
                 result=inspect_zip(archive,self.files)
+                reason=self.comparison(ref,result)
                 with zipfile.ZipFile(archive) as z:
                     for m in result['maps']:
                         name=next(k for k in result['files'] if k.casefold()==('maps/'+m['name']+'.pms').casefold())
@@ -199,37 +276,65 @@ class Worker:
                         pms(z.read(name),True,preview)
                         m['thumb']=result['files'][name]['sha256']
                         atomic(self.state/'thumbs'/(m['thumb']+'.png'),preview.getvalue())
-                save(record,dict(id=ref,status='pending',**result))
+                status='duplicate' if reason in ('installed','pending') else ('invalid' if reason else 'pending')
+                review=dict(id=ref,status=status,schema=2,fingerprint=change_fingerprint(result),**result)
+                if reason: review.update(reason=reason,error=SUBMISSION_ERRORS[reason])
+                self.save_review(record,review)
+                if reason: archive.unlink(missing_ok=True)
             except Exception as exc:
-                save(record,dict(id=ref,status='invalid',error=str(exc)[:240],maps=[],files={},bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
+                reason='export_warning' if isinstance(exc,ExportWarning) else 'invalid'
+                save(record,dict(id=ref,status='invalid',reason=reason,error=str(exc)[:240],maps=[],files={},bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
                 archive.unlink(missing_ok=True)
                 raise
             return
         review=doc(record)
         require(review and action in ('approve','reject'),'Unknown review')
+        decision_id=job['id']
         if archive.is_symlink(): raise ValueError('Unsafe submitted file')
-        if review.get('decision')==job['id'] and review['status'] in ('approved','rejected'): return
-        require(review['status']=='pending','Already reviewed')
-        if action=='reject':
-            save(record,dict(review,status='rejected',decision=job['id']))
+        if review.get('decision')==job['id'] and review['status'] in ('approved','rejected'):
             archive.unlink(missing_ok=True)
             return
+        require(review['status']=='pending','Already reviewed')
+        if action=='reject':
+            require(not review.get('installing'),'Installation started; retry the approval to finish it')
+            self.save_review(record,dict(review,status='rejected',decision=job['id']))
+            archive.unlink(missing_ok=True)
+            return
+        require(not review.get('blocked_reason'),review.get('error','Submission cannot be installed'))
+        # A retry after publishing files but before ACK must use the original
+        # reload ticket if that edit is already in progress.
+        if review.get('installing') and doc(self.state/'reload.json',{}).get('id')==review['installing']:
+            job=dict(job,id=review['installing'],append=True)
         require(not job.get('append') or rotation(self.root)[1]==job['revision']
                 or doc(self.state/'reload.json',{}).get('id')==job['id'],'Rotation changed. Refresh and retry.')
         pending=doc(self.state/'reload.json',{})
         require(not job.get('append') or pending.get('status')!='pending' or pending.get('id')==job['id'],
                 'Wait for confirmation of the preceding rotation')
         current=inspect_zip(archive,self.files)
-        require(current['files']==review['files'] and not current['conflicts'] and not any(m['missing'] for m in current['maps']),
+        require(current['files']==review['files'],'Submitted contents changed')
+        require(not current['conflicts'] and not any(m['missing'] for m in current['maps']),
                 'Unresolved dependency or conflicting file')
+        if not current['changes'] and not review.get('installing'):
+            self.save_review(record,dict(review,blocked_reason='installed',error=SUBMISSION_ERRORS['installed']))
+            raise ValueError(SUBMISSION_ERRORS['installed'])
+        require(all(review.get('previous',{}).get(k)==v for k,v in current['previous'].items())
+                and set(current['changes']).issubset(review.get('changes',current['changes']))
+                and all(k in current['previous'] or k not in current['changes'] for k in review.get('previous',{})),
+                'Installed files changed since review; submit again')
+        require(not current['updates'] or job.get('confirm_updates') is True,
+                'Confirm replacement of the listed map files')
+        if not review.get('installing'):
+            review['installing']=job['id']
+            self.save_review(record,review)
         # Assets first. Atomic no-clobber links allow a failed installation to resume.
         with zipfile.ZipFile(archive) as z:
-            for name in sorted(current['files'],key=lambda n:n.startswith('maps/')):
+            for name in sorted(current['changes'],key=lambda n:n.startswith('maps/')):
                 dest=self.root/name
                 require(dest.parent.resolve()==dest.parent and not dest.is_symlink(),'Unsafe installation directory')
                 dest.parent.mkdir(parents=True,exist_ok=True)
-                if dest.exists():
-                    require(digest(dest.read_bytes())==current['files'][name]['sha256'],'Destination changed')
+                previous=current['previous'].get(name)
+                if dest.exists() and not previous:
+                    require(file_hash(dest)==current['files'][name]['sha256'],'Destination changed')
                     continue
                 fd,tmp=tempfile.mkstemp(dir=dest.parent)
                 try:
@@ -237,9 +342,19 @@ class Worker:
                         shutil.copyfileobj(src,dst)
                         dst.flush()
                         os.fsync(dst.fileno())
-                    require(digest(Path(tmp).read_bytes())==current['files'][name]['sha256'],'File contents changed')
+                    require(file_hash(Path(tmp))==current['files'][name]['sha256'],'File contents changed')
                     os.chmod(tmp,0o644)
-                    if os.name == "nt":
+                    if previous:
+                        require(not dest.is_symlink() and dest.stat().st_size<=8*1024*1024,'Destination changed')
+                        old=dest.read_bytes()
+                        require(digest(old)==previous,'Destination changed')
+                        backups=self.state/'cache'/'map-backups'
+                        backups.mkdir(exist_ok=True)
+                        backup=backups/(previous+'.pms')
+                        if not backup.is_file() or file_hash(backup)!=previous: atomic(backup,old)
+                        require(not dest.is_symlink() and file_hash(dest)==previous,'Destination changed')
+                        os.replace(tmp,dest)
+                    elif os.name == "nt":
                         os.rename(tmp, dest)  # Windows refuses to replace an existing destination.
                     else:
                         os.link(tmp, dest)
@@ -249,7 +364,8 @@ class Worker:
             present={name.casefold() for name in names}
             names += [m['name'] for m in current['maps'] if m['name'].casefold() not in present]
             self.change(job,names)
-        save(record,dict(review,status='approved',decision=job['id']))
+        review.pop('installing',None)
+        self.save_review(record,dict(review,status='approved',decision=decision_id))
         archive.unlink(missing_ok=True)
 
     def jobs(self):
@@ -292,7 +408,9 @@ def main():
         while True:
             worker.sync()
             refresh=time.monotonic()>=deadline
-            if refresh: worker.scan()
+            if refresh:
+                worker.scan()
+                if indexed_stamp is None: worker.restore_reviews()
             changed=worker.jobs()
             info=(worker.root/'mapslist.txt').stat()
             stamp=(info.st_mtime_ns,info.st_size,info.st_ino)

@@ -113,6 +113,7 @@ type
     SessionWins: LongInt;
     SessionRoundWins: LongInt;
     SessionCaps: LongInt;
+    SessionHtfPoints: LongInt;
     { since the current map started (match leaders, webhook) }
     MatchKills: LongInt;
     MatchDeaths: LongInt;

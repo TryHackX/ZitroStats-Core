@@ -1020,6 +1020,7 @@ begin
           if S = Holder then
           begin
             Inc(P^.HTFMode.PointsScored, Delta);
+            Inc(Live[S].SessionHtfPoints, Delta);
             if T = TEAM_ALPHA then
               Inc(P^.HTFMode.AlphaPointsScored, Delta)
             else

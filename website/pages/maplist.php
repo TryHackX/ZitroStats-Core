@@ -1,28 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/map-packages.php';
 
 function rotation_size(int $bytes): string
 {
     return $bytes<1048576 ? number_format($bytes/1024,1).' KiB' : number_format($bytes/1048576,1).' MiB';
-}
-
-function rotation_upload_form(int $sid,array $policy): void
-{
-    if (!rotation_can_upload($policy)) return;
-    $provider=captcha_for('upload');
-    if (!$provider && !function_exists('imagepng')) return;
-    echo '<details class="card"><summary>'.site_icon('upload').' '.h(rot_label('Submit a map package','Zgłoś paczkę map')).'</summary>'
-        .'<form class="form site-settings" method="post" enctype="multipart/form-data">'.csrf_field()
-        .'<label>ZIP · '.(int)$policy['size'].' MiB<input name="package" type="file" accept=".zip" required></label>'
-        .'<small>maps/*.pms · scenery-gfx/ · textures/ · textures/edges/</small>';
-    if ($provider) echo captcha_widget('upload').'<script defer src="'.h(CAPTCHA_PROVIDERS[$provider['provider']][3]).'"></script>';
-    else {
-        $nonce=local_challenge('upload:'.$sid);
-        echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label>'.h(t('report_code'))
-            .'<img width="166" height="48" alt="'.h(t('report_code')).'" src="'.h(url(['s'=>$sid,'p'=>'api','f'=>'reportimg','nonce'=>$nonce])).'">'
-            .'<input name="code" minlength="6" maxlength="6" autocomplete="off" required></label>';
-    }
-    echo '<button class="primary">'.h(rot_label('Submit for review','Wyślij do sprawdzenia')).'</button></form></details>';
 }
 
 // Copy compressed members from the worker's immutable ZIP. The response needs
@@ -92,15 +74,17 @@ function page_maplist(): void
     $dir=$multi?null:rotation_dir($sid);
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         if (!$dir) { page_error(403,t('not_found')); return; }
-        try {
-            $id=rotation_upload($dir,$sid,rotation_policy($sid));
-            flash('ok',rot_label('Package submitted','Paczka w kolejce').' · '.substr($id,0,8));
-        } catch (DomainException $e) { flash('bad',$e->getMessage()); }
-        redirect(url(['p'=>'maplist','s'=>$sid]));
+        rotation_submit_package($dir,$sid);
+        return;
     }
+    $receipt=get_str('receipt',64);
+    if ($receipt!=='' && (!$dir || !rotation_owns_receipt($sid,$receipt))) { page_error(404,t('not_found')); return; }
+    if ($receipt!=='' && rotation_wants_json()) { rotation_json(rotation_receipt_status($dir,$receipt)); return; }
     $thumb=get_str('image',64);
     if ($thumb!=='') {
-        if (!$dir || !preg_match('/^[a-f0-9]{64}$/D',$thumb) || !is_file($dir.'/thumbs/'.$thumb.'.png') || (!is_admin() && !in_array($thumb,array_column(rotation_catalog($sid)['rows'] ?? [],'thumb'),true))) { page_error(404,t('not_found')); return; }
+        if (!$dir || !preg_match('/^[a-f0-9]{64}$/D',$thumb) || !is_file($dir.'/thumbs/'.$thumb.'.png')) { page_error(404,t('not_found')); return; }
+        if (!is_admin() && !hash_equals(rotation_image_signature($sid,$thumb),get_str('sig',64))
+            && !in_array($thumb,array_column(rotation_catalog($sid)['rows'] ?? [],'thumb'),true)) { page_error(404,t('not_found')); return; }
         session_write_close();
         while (ob_get_level()) ob_end_clean();
         header('Content-Type: image/png'); header('Cache-Control: private, max-age=86400');
@@ -139,9 +123,12 @@ function page_maplist(): void
     ob_start();
     if ($dir) rotation_upload_form($sid,rotation_policy($sid));
     $uploadForm=ob_get_clean();
+    if ($uploadForm!=='' || $receipt!=='') header('Cache-Control: private, no-store');
     page_head($title,'maplist');
     echo '<h1>'.site_icon('maps').' '.h($title).'</h1>';
+    if ($receipt!=='') rotation_receipt_card($dir,$sid,$receipt);
     echo $uploadForm;
+    if ($uploadForm!=='' || $receipt!=='') echo '<script defer src="'.h(asset('map-packages.js')).'"></script>';
     $q=get_str('q',100);
     echo '<form method="get" class="filters"><input type="hidden" name="p" value="maplist"><input type="hidden" name="s" value="'.h(server_scope_param()).'">'
         .'<input type="search" name="q" value="'.h($q).'" aria-label="'.h(t('find_map')).'" placeholder="'.h(t('find_map')).'"><button>'.h(t('search')).'</button></form>';
@@ -173,9 +160,9 @@ function page_maplist(): void
     foreach ($byServer as $id=>$names) $registered[$id] = registered_map_names($id,$names);
     foreach ($visible as [$id,$rank,$r,$rev]) {
         $name = $registered[$id][mb_strtolower($r['name'])] ?? null;
-        $caption = rotation_image($r,$id).'<strong>'.h($r['name']).'</strong>';
-        $cell = $name === null ? '<span class="mapname">'.$caption.'</span>'
-            : '<a class="mapname" href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name])).'">'.$caption.'</a>';
+        $caption = '<strong>'.h($r['name']).'</strong>';
+        if ($name !== null) $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name])).'">'.$caption.'</a>';
+        $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption.'</span>';
         echo '<tr><td>'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td>'.$cell;
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
         echo '</td><td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
@@ -207,9 +194,22 @@ function rotation_page_rows(array $servers,string $query,int $skip,int $limit): 
 
 function rotation_image(array $row,int $id): string
 {
-    $full=map_thumb($row['name'],'xs',$id);
-    if ($full!=='' || empty($row['thumb'])) return $full;
-    return '<img class="thumb xs" loading="lazy" decoding="async" width="160" height="120" alt="" src="'.h(url(['s'=>$id,'p'=>'maplist','image'=>$row['thumb']])).'">';
+    if (empty($row['thumb'])) return map_thumb($row['name'],'xs',$id);
+    $src=thumb_source($row['name'],$id);
+    if ($src && filesize($src[0]) === $row['bytes'] && hash_file('sha256',$src[0]) === $row['thumb']) {
+        return map_thumb($row['name'],'xs',$id);
+    }
+    return '<img class="thumb xs" loading="lazy" decoding="async" width="160" height="120" alt="" src="'.h(url([
+        's'=>$id,'p'=>'maplist','image'=>$row['thumb'],'sig'=>rotation_image_signature($id,$row['thumb'])
+    ])).'">';
+}
+
+// A public rotation row authorizes its own thumbnail. Do not decode a large catalog
+// for every image on a page. Older links fall back to the current membership check.
+function rotation_image_signature(int $sid,string $thumb): string
+{
+    $catalog = rotation_dir($sid).'/catalog.json';
+    return community_key('rotation-thumbnail',(string)$sid.'|'.(int)@filemtime($catalog).'|'.$thumb);
 }
 
 function rotation_admin(): void
@@ -257,6 +257,7 @@ function rotation_admin(): void
                     $job['ref']=post_str('ref',32);
                     if (!preg_match('/^[a-f0-9]{32}$/D',$job['ref'])) rotation_input_error(t('adm_bad_action'));
                     $job['append']=isset($_POST['append']);
+                    $job['confirm_updates']=isset($_POST['confirm_updates']);
                 }
                 $id=rotation_queue($dir,$job);
                 flash('ok',rot_label('Queued for the game host.','Wysłano do obsługi na serwerze gry.'));
@@ -306,32 +307,28 @@ function rotation_admin(): void
     echo '<label>'.h(rot_label('Window unit','Jednostka okresu')).'<select name="unit">';
     foreach (['minutes'=>'minuty','hours'=>'godziny','days'=>'dni'] as $u=>$pl)
         echo '<option value="'.$u.'"'.($policy['unit']===$u?' selected':'').'>'.h(rot_label($u,$pl)).'</option>';
-    echo '</select></label><button name="action" value="policy">'.site_icon('save').h(rot_label('Save upload policy','Zapisz zasady wysyłania')).'</button></form></section></div></div>';
+    $provider = captcha_for('upload');
+    $verification = $provider ? CAPTCHA_PROVIDERS[$provider['provider']][0] : (function_exists('imagepng')
+        ? rot_label('Local image challenge','Lokalny kod z obrazka')
+        : rot_label('Unavailable. Configure a provider to enable submissions.','Niedostępna. Skonfiguruj dostawcę, aby przyjmować paczki.'));
+    echo '</select></label>';
+    $effective = rotation_upload_byte_limit($policy);
+    if ($effective < $policy['size']*1048576) echo '<small class="dim">'.h(rot_label('PHP currently limits each upload to ','PHP ogranicza obecnie rozmiar przesyłanej paczki do ')).h(rotation_size($effective)).' (upload_max_filesize, post_max_size).</small>';
+    echo '<small class="dim">CAPTCHA · '.h($verification).' · <a href="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'security'])).'">'
+        .h(rot_label('Configure verification','Ustawienia weryfikacji')).'</a></small><button name="action" value="policy">'.site_icon('save').h(rot_label('Save upload policy','Zapisz zasady wysyłania')).'</button></form></section></div></div>';
     page_foot();
 }
 
 function rotation_admin_reviews(string $dir,string $fields): void
 {
-    echo '<section class="card"><h2>'.h(rot_label('Map submissions','Zgłoszone paczki map')).'</h2>';
+    echo '<section class="card package-queue" id="package-reviews"><h2>'.site_icon('review').h(rot_label('Map submissions','Zgłoszone paczki map')).'</h2>';
     $files=glob($dir.'/reviews/*.json')?:[];
     usort($files,static fn($a,$b)=>filemtime($b)<=>filemtime($a));
     [$off,$pages,$page,$per]=paging(count($files),get_int('reviewpage',1),12);
     if (!$files) echo '<p class="dim">'.h(t('none_yet')).'</p>';
     foreach (array_slice($files,$off,$per) as $file) {
         $r=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);
-        echo '<details class="card"><summary>'.h(implode(', ',array_column($r['maps'],'name')) ?: substr($r['id'],0,8)).' · '.h($r['status']).' · '.h(rotation_size($r['bytes'])).'</summary>';
-        if (!empty($r['error'])) echo '<p>'.h($r['error']).'</p>';
-        foreach ($r['maps'] as $map) {
-            echo '<p><img class="thumb xs" loading="lazy" alt="" src="'.h(url(['p'=>'maplist','s'=>server_id(),'image'=>$map['thumb']])).'"> <strong>'.h($map['name']).'</strong> · '.(int)$map['width'].' × '.(int)$map['height'].' · '.(int)$map['polygons'].' '.h(rot_label('polygons','polygonów')).' · '.count($map['assets']).' '.h(rot_label('assets','zasobów')).'</p>';
-            if ($map['missing']) echo '<p>'.h(rot_label('Missing','Braki')).' · '.h(implode(', ',$map['missing'])).'</p>';
-        }
-        if ($r['conflicts']) echo '<p>'.h(rot_label('Conflicting files','Konflikty plików')).' · '.h(implode(', ',$r['conflicts'])).'</p>';
-        echo '<ul>';
-        foreach ($r['files'] as $name=>$item) echo '<li>'.h($name).' · '.h(rotation_size($item['bytes'])).'</li>';
-        echo '</ul>';
-        if ($r['status']==='pending') echo '<form method="post" class="filters">'.$fields.'<input type="hidden" name="ref" value="'.h($r['id']).'">'
-            .'<label><input type="checkbox" name="append"> '.h(rot_label('Also add to rotation','Dopisz do rotacji')).'</label><button name="action" value="approve">'.h(rot_label('Approve and install','Zatwierdź i zainstaluj')).'</button><button name="action" value="reject">'.h(rot_label('Reject','Odrzuć')).'</button></form>';
-        echo '</details>';
+        rotation_review_card($r,$fields);
     }
     echo pager($page,$pages,['p'=>'admin','a'=>'maplist'],'','reviewpage').'</section>';
 }

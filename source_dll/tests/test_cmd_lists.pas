@@ -1887,8 +1887,8 @@ begin
     (Pos('Alpha by elimination: 6', L) = 1) and At(L, 37, 'Bravo by elimination: 4') and At(L, 71, 'By capture: 3') and
     not Has('Last one standing') and not Has('Team rounds'));
   Run('/mapplayerstats rscs alice');
-  Check('!mapplayerstats on CTF: the flags row and the draws of the mode, the rounds from the counters',
-    Has('Flag Caps: 0') and Has('Draws: 0') and Has('Rounds: 40W / 30L') and Has('Round First Bloods: 7') and Fits);
+  Check('!mapplayerstats on CTF: a different map without captures retains its survival history',
+    not Has('Flag Caps:') and Has('Rounds: 40W / 30L') and Has('Round First Bloods: 7') and Fits);
   Run('/mapplayerstats laos bob');
   Check('!mapplayerstats on CTF of a player without a record there', Has('No per-map data yet for Bob on ctf_Laos.'));
   { Carl on the Capture the Flag map played now: the flags, the teams, friendly fire and the special
@@ -1917,6 +1917,8 @@ begin
     RC^.EscortKills := 6;
     RC^.FlagJuggles := 2;
     RC^.ContestedHolds := 1;
+    RC^.HtfPoints := 17;
+    C^.HTFMode.PointsScored := 17;
     RC^.BaseDefenseKills := 4;
     RC^.BaseAttackKills := 8;
     RC^.Teamkills := 2;
@@ -1974,7 +1976,7 @@ begin
     Has('Flags on this Map') and Has('Flag Drops: 4 (1 thrown)') and Has('Flagger Kills: 7') and
     Has('Flagger Assists: 2') and Has('Flag Defense: 1') and Has('Kills w/ Flag: 3') and Has('Flag Hold: 6m 40s') and
     Has('Fastest Cap: 7.5s') and Has('Caps under 10s: 1') and Has('Escort Kills: 6') and Has('Flag Juggles: 2') and
-    Has('Contested Holds: 1') and not Has('TK flagger') and Has('Base Attack: 8') and Has('Base Radius: 30 m') and
+    not Has('Contested Holds:') and not Has('TK flagger') and Has('Base Attack: 8') and Has('Base Radius: 30 m') and
     not Has('HTF Points') and Fits);
   Check('!mapplayerotherstats on CTF: the team feats, the results of each team and the loss for leaving',
     Has('Saviors: 5') and Has('Avenger Kills: 2') and Has('Comeback Wins: 1') and not Has('Clutches') and
@@ -1997,6 +1999,27 @@ begin
   Check('/balinfo fits', Has('Team Balance - details') and Has('Last decisions') and Has('Alpha won') and Fits);
   Run('/bal');
   Check('!bal on CTF fits', Has('Team Balance') and Fits);
+  Run('/otherstats carl');
+  Check('CTF keeps capture details even for a player with recorded HTF points',
+    Has('Fastest Cap:') and not Has('HTF Points:') and not Has('Contested Holds:') and Fits);
+  Run('/topby help');
+  Check('CTF suggests captures and omits HTF and PM metrics', Has('[Captures]') and not Has('htfpoints') and not Has('pmscore') and Fits);
+  Run('/topby help all');
+  Check('all historical metrics remain discoverable', Has('htfpoints') and Has('pmscore') and Has('bowtime') and Fits);
+  MapAfter('ctf_Test', GS_HTF, 30, 0);
+  Check('HTF map event processed', WaitProcessed);
+  Run('/stats carl');
+  Check('HTF summary shows carrier points with two hold times', Has('HTF Points: 17') and
+    At(LineOf('HTF Points: '), 37, 'HTF Hold:') and At(LineOf('HTF Points: '), 71, 'HTF Team:') and not Has('Flag Caps:') and Fits);
+  Run('/mapplayerotherstats ctf_Test carl');
+  Check('HTF map detail on a mixed-history map omits capture and base rows', Has('HTF Points: 17') and Has('Contested Holds: 1') and
+    not Has('Fastest Cap:') and not Has('Base Attack:') and not Has('Flag Caps:') and Fits);
+  Run('/mapstats');
+  Check('HTF map keeps flag grabs without fastest capture or base gap', Has('Grabs:') and not Has('Fastest Cap:') and not Has('Base Gap:') and Fits);
+  Run('/topby help');
+  Check('HTF advertises hold goals', Has('htfteamtime') and not Has('[Captures]') and not Has('bowtime') and Fits);
+  Run('/session carl');
+  Check('HTF session shows its hold points', Has('HTF Points:') and not Has('Caps:') and Fits);
 
   { ---- the whole run ---- }
   Ok := True;

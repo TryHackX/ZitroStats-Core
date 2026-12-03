@@ -1158,7 +1158,7 @@ end;
 
 { ---------------- custom metric leaderboards ---------------- }
 
-procedure TopByHelp(E: TZSEngine; Slot: LongInt);
+procedure TopByHelp(E: TZSEngine; Slot: LongInt; AllModes: Boolean = False);
 begin
   Header(E, Slot, 'ZitroStats Custom Leaderboards - !topby Help', LINE_W);
   Out(E, Slot, 'Usage: !topby <metric1;metric2;...> [page]  (up to 5, separated by , ; or space)', CLR_HINT);
@@ -1167,7 +1167,7 @@ begin
   Out(E, Slot, '[Core & Rating] points, rating, tier, skill, kills, deaths, kdr, assists, selfkills, forced,', CLR_HEADER);
   Out(E, Slot, '  underfire, mmr, glicko, openskill, cover, covershot, favvictim, nemesis', CLR_HEADER);
   Out(E, Slot, '[Accuracy & Damage] shots, hits, acc, hs, hsacc, body, bodyacc, legs, legacc, dmg, dmgtaken,', CLR_COMBAT);
-  Out(E, Slot, '  dmgratio, dmgkills, dmgdeaths, tkdmg, tkdmgrec', CLR_COMBAT);
+  Out(E, Slot, '  dmgratio, dmgkills, dmgdeaths', CLR_COMBAT);
   Out(E, Slot, '[Healing & Kits] healed, regen, healkits (kits that healed), kits (every kit picked up), medkits,',
     CLR_COMBAT);
   Out(E, Slot, '  nadekits, clusterkits, vestkits, berserkkits, predatorkits, flamerkits', CLR_COMBAT);
@@ -1179,14 +1179,26 @@ begin
   Out(E, Slot, '  hitdist (the hits'' distance), hitair, killair (how long the bullets of hits and kills flew)',
     CLR_SHOOTING);
   Out(E, Slot, '[Streaks & Feats] maxstreak, streak5, streak10, streak15, streak20, streak25, shutdowns,', CLR_FEATS);
-  Out(E, Slot, '  finishers, firstblood, roundfirstblood, firstdmg, laststand, clutches, dom, revenge, posthumous,',
+  Out(E, Slot, '  finishers, firstblood, firstdmg, dom, revenge, posthumous',
     CLR_FEATS);
-  Out(E, Slot, '  savior, avenger', CLR_FEATS);
   Out(E, Slot, '[Movement] prone, camp, bink, airkills, heightkills, vestkills, spawnkills, spawndeaths, flytime', CLR_MATCHES);
-  Out(E, Slot, '[Objectives] caps, returns, grabs, drops, fkills, flagassist, fdefense, flagtime, killswithflag,', CLR_OBJECTIVE);
-  Out(E, Slot, '  fastcap, fastcaps, escort, juggles, contested, htfpoints, htftime, htfteamtime', CLR_OBJECTIVE);
-  Out(E, Slot, '[Matches] wins, losses, draws, winrate, rwins, rlost, roundwr, roundratio, advrounds, advwins,', CLR_SUBHEADER);
-  Out(E, Slot, '  comebacks, leaverlosses, pmscore, balmoves, volunteered (the team balance)', CLR_SUBHEADER);
+  if AllModes or ObjectiveMode(E) or (E.Match.GameStyle = GS_PM) then
+    Out(E, Slot, '[Flag carrier] grabs, drops, fkills, flagtime, killswithflag, juggles', CLR_OBJECTIVE);
+  if AllModes or ObjectiveMode(E) then Out(E, Slot, '[Flag teamplay] flagassist, fdefense, escort', CLR_OBJECTIVE);
+  if AllModes or CaptureStyle(E.Match.GameStyle) then
+    Out(E, Slot, '[Captures] caps, returns, fastcap, fastcaps', CLR_OBJECTIVE);
+  if AllModes or (E.Match.GameStyle = GS_HTF) then
+    Out(E, Slot, '[Hold the Flag] htfpoints, htftime, htfteamtime, contested', CLR_OBJECTIVE);
+  if AllModes or (E.Match.GameStyle = GS_PM) then
+    Out(E, Slot, '[Pointmatch] pmscore', CLR_OBJECTIVE);
+  if AllModes or (E.Match.GameStyle = GS_RM) then
+    Out(E, Slot, '[Rambomatch] rambo, bowkills, bowtime', CLR_OBJECTIVE);
+  Out(E, Slot, '[Matches] wins, losses, draws, winrate', CLR_SUBHEADER);
+  if AllModes or E.Match.Survival then
+    Out(E, Slot, '[Rounds] rwins, rlost, roundwr, roundratio, advrounds, advwins, roundfirstblood, laststand', CLR_SUBHEADER);
+  if AllModes or (E.TeamGame and E.Match.Survival) then Out(E, Slot, '  clutches', CLR_SUBHEADER);
+  if AllModes or E.TeamGame then
+    Out(E, Slot, '[Teamplay] savior, avenger, comebacks, leaverlosses, balmoves, volunteered (the team balance)', CLR_SUBHEADER);
   Out(E, Slot, '[Activity] time, timealive, lifespan, timedead, spec, days, protect, pace, traveled, seasonpoints,', CLR_ACTIVITY);
   Out(E, Slot, '  achievements, badges', CLR_ACTIVITY);
   Out(E, Slot, '[Multi-Kills] double, triple, multi, multix2, serial, insane, multi57, gimme, masta, stopit,', CLR_TOP2);
@@ -1195,10 +1207,12 @@ begin
   Out(E, Slot, '  grenade = kills; add time/acc/hs/dmg: aktime, spasacc, barretths, lawdmg', CLR_TOP1);
   Out(E, Slot, '[Special] stabs, throws, knifehits, knifeacc, knifestreak, sawhits, sawtime, nades, nadehits,', CLR_TEAMPLAY);
   Out(E, Slot, '  nadeacc, nadekills, cluster, clusterhits, m79shots, m79hits, m79acc, lawshots, lawhits, lawacc,', CLR_TEAMPLAY);
-  Out(E, Slot, '  flamershots, flamerhits, flameracc, rambo, bowkills, bowtime, tk, tked, friendlyhits,', CLR_TEAMPLAY);
-  Out(E, Slot, '  friendlyhitsby, statgun = stationary gun hits, fists = punch hits', CLR_TEAMPLAY);
+  Out(E, Slot, '  flamershots, flamerhits, flameracc, statgun = stationary gun hits, fists = punch hits', CLR_TEAMPLAY);
+  if AllModes or (E.TeamGame and E.Match.FriendlyFire) then
+    Out(E, Slot, '[Friendly fire] tk, tked, friendlyhits, friendlyhitsby, tkdmg, tkdmgrec', CLR_TEAMPLAY);
   Footer(E, Slot, LINE_W);
   Out(E, Slot, 'Example: !topby rating;kdr  or  !topby dmg,kills,acc 2', CLR_HINT);
+  if not AllModes then Out(E, Slot, 'Metrics for every game mode: !topby help all', CLR_HINT);
   if E.Cfg.MinSamplePercent > 0 then
     Out(E, Slot, Format('A share or an average of too few (acc: %d shots, winrate: %d matches) is "-", listed last.',
       [Ceil(SampleNeed(E, SAMPLE_SHOTS)), Ceil(SampleNeed(E, SAMPLE_GAMES))]), CLR_HINT);
@@ -1473,6 +1487,7 @@ var
   Id, k, S, Count, PerPage, Pages, First, r, Idx, Me, MeId: LongInt;
   P: PPlayerProfile;
   SE: ^TSeasonEntry;
+  Category: AnsiString;
 begin
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Id := StrToIntDef(Trim(Arg), 0);
@@ -1537,7 +1552,8 @@ begin
     Out(E, Slot, 'Nobody has played in this season yet.', CLR_HINT)
   else
   begin
-    Row(E, Slot, ['#', 'Nick', 'Season', 'Points', 'K/D', 'Caps', 'Wins', 'Time'], C, CLR_SUBHEADER);
+    Category := BoolToStr(CaptureStyle(E.Match.GameStyle), 'Caps', 'Kills');
+    Row(E, Slot, ['#', 'Nick', 'Season', 'Points', 'K/D', Category, 'Wins', 'Time'], C, CLR_SUBHEADER);
     Rule(E, Slot, LINE_W);
     for r := First to Min(Count, First + PerPage - 1) do
     begin
@@ -1545,8 +1561,10 @@ begin
       if not E.DB.Valid(Idx) then
         Continue;
       P := E.DB.Profiles[Idx];
+      if CaptureStyle(E.Match.GameStyle) then Category := Num(P^.SeasonCaps)
+      else Category := Num(P^.SeasonKills);
       Row(E, Slot, [IntToStr(r), Copy(P^.ActiveName, 1, C[1] - 1), SignedShort(P^.SeasonPoints), Num(P^.Points),
-        KD(P^.SeasonKills, P^.SeasonDeaths), Num(P^.SeasonCaps), Num(P^.SeasonWins), FormatDurationShort(P^.SeasonTime)], C,
+        KD(P^.SeasonKills, P^.SeasonDeaths), Category, Num(P^.SeasonWins), FormatDurationShort(P^.SeasonTime)], C,
         RowColor(r, Idx = Me));
     end;
   end;
@@ -1635,7 +1653,8 @@ const
   C: array[0..9] of LongInt = (5, 24, 9, 8, 8, 8, 8, 7, 7, 11);
 var
   PI, Key, k, n, Pages, First, Me, Idx: LongInt;
-  Title: AnsiString;
+  Title, Activity: AnsiString;
+  ShowCaps: Boolean;
   Rows: TIntArray;
   P: PPlayerProfile;
   PS: ^TPeriodStats;
@@ -1670,6 +1689,7 @@ begin
   SetLength(Names, Length(Entries));
   SetLength(Owners, Length(Entries));
   n := 0;
+  ShowCaps := CaptureStyle(E.Match.GameStyle);
   for k := 0 to High(Entries) do
   begin
     P := RankingView(E, Entries[k], Tmp);
@@ -1679,6 +1699,7 @@ begin
     if (P^.Period[PI].Key = Key) and (P^.Period[PI].Kills + P^.Period[PI].Deaths + P^.Period[PI].Caps + P^.Period[PI].Wins > 0) then
     begin
       Stats[n] := P^.Period[PI];
+      if Stats[n].Caps > 0 then ShowCaps := True;
       Names[n] := P^.ActiveName;
       Owners[n] := Entries[k].Idx;
       Inc(n);
@@ -1702,14 +1723,17 @@ begin
   Rows := BestRows(n, Min(n, First + PER_PAGE));
   Me := ViewerIndex(E, Slot);
   Header(E, Slot, Format('Top %s%s [Page %d/%d] (%d players)', [Title, AllServers(E), Page, Pages, n]), LINE_W);
-  Row(E, Slot, ['#', 'Nick', 'Points', 'Kills', 'Deaths', 'K/D', 'HS', 'Caps', 'Wins', 'Time'], C, CLR_SUBHEADER);
+  Row(E, Slot, ['#', 'Nick', 'Points', 'Kills', 'Deaths', 'K/D', 'HS', BoolToStr(ShowCaps, 'Caps', 'K/h'), 'Wins', 'Time'], C, CLR_SUBHEADER);
   Rule(E, Slot, LINE_W);
   for k := First to Min(n - 1, First + PER_PAGE - 1) do
   begin
     Idx := Owners[Rows[k]];
     PS := @Stats[Rows[k]];
+    if ShowCaps then Activity := Num(PS^.Caps)
+    else if PS^.TimePlayed > 0 then Activity := Num(Round(PS^.Kills * 3600.0 / PS^.TimePlayed))
+    else Activity := '-';
     Row(E, Slot, [IntToStr(k + 1), Copy(Names[Rows[k]], 1, C[1] - 1), SignedShort(PS^.PointsDelta), Num(PS^.Kills), Num(PS^.Deaths),
-      KD(PS^.Kills, PS^.Deaths), Num(PS^.Headshots), Num(PS^.Caps), Num(PS^.Wins), FormatDurationShort(PS^.TimePlayed)], C,
+      KD(PS^.Kills, PS^.Deaths), Num(PS^.Headshots), Activity, Num(PS^.Wins), FormatDurationShort(PS^.TimePlayed)], C,
       RowColor(k + 1, (Idx >= 0) and (Idx = Me)));
   end;
   PageHint(E, Slot, Page, Pages, 'players');

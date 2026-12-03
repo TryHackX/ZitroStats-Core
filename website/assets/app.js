@@ -192,6 +192,46 @@ document.addEventListener('submit', async function (event) {
   } catch (_) { status.textContent=form.dataset.error; button.disabled=false; }
 });
 
+document.addEventListener('click', function (event) {
+  const link = event.target.closest('a[data-map-preview]');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+      event.shiftKey || event.altKey || typeof HTMLDialogElement === 'undefined') return;
+  const dialog = document.createElement('dialog');
+  if (typeof dialog.showModal !== 'function') return;
+  event.preventDefault();
+  dialog.className = 'map-preview-dialog';
+  const header = document.createElement('header');
+  const title = document.createElement('h2');
+  title.id = 'map-preview-heading';
+  title.textContent = link.dataset.mapPreview;
+  dialog.setAttribute('aria-labelledby', title.id);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.autofocus = true;
+  close.textContent = link.dataset.close;
+  close.addEventListener('click', () => dialog.close());
+  const frame = document.createElement('iframe');
+  frame.title = title.textContent;
+  frame.allowFullscreen = true;
+  frame.src = link.href;
+  header.append(title, close);
+  dialog.append(header, frame);
+  document.body.append(dialog);
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => { dialog.remove(); link.focus({preventScroll:true}); }, {once:true});
+  dialog.showModal();
+});
+
+// Focus can be inside the embedded map after panning or zooming.
+if (document.body.classList.contains('preview-document') && window.parent !== window) {
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !document.fullscreenElement) {
+      const dialog = window.frameElement && window.frameElement.closest('dialog[open]');
+      if (dialog) { event.preventDefault(); dialog.close(); }
+    }
+  });
+}
+
 function setupRatings(root) {
   root.querySelectorAll('.score-star[data-cut]').forEach(star => {
     star.style.setProperty('--score-cut', star.dataset.cut + '%');

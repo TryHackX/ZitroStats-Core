@@ -210,6 +210,13 @@ begin
     Result := '';
 end;
 
+{ One map can be played under several styles. Only the running map has a known style. }
+function MapObjectiveStyle(E: TZSEngine; const MapName: AnsiString): LongInt;
+begin
+  if SameText(MapName, MatrixMapNow(E)) then Result := E.Match.GameStyle
+  else Result := -1;
+end;
+
 { a map of the statistics by a text: its exact name (any case, a ".pms" left out), else the closest
   name as the map vote finds one (the whole name, its beginning, the beginning of a word, any part;
   the shorter first); -1 = none. A text that starts with # names an account, never a map. }
@@ -764,7 +771,7 @@ end;
 procedure CmdMapPlayerStats(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; ByRank: Boolean);
 var
   MapName, Name, Third: AnsiString;
-  Idx: LongInt;
+  Idx, Style: LongInt;
   R: PPlayerMapStats;
   Shots: Int64;
   TeamStyle, Rounds, FFRows: Boolean;
@@ -772,6 +779,7 @@ begin
   if not MatrixRecord(E, Slot, Rest, '!mapplayerstats', ByRank, MapName, Idx, R) then
     Exit;
   Name := E.DB.Profiles[Idx]^.ActiveName;
+  Style := MapObjectiveStyle(E, MapName);
   TeamStyle := IsTeamStyle(E.Match.GameStyle);
   Rounds := E.Match.Survival or (R^.RoundsWon + R^.RoundsLost > 0);
   Shots := Max(Int64(R^.Shots), Int64(R^.Hits));
@@ -820,7 +828,9 @@ begin
     Row(E, Slot, [Format('Rounds: %sW / %sL', [Num(R^.RoundsWon), Num(R^.RoundsLost)]),
       'Round Win%: ' + Pct(R^.RoundsWon, Int64(R^.RoundsWon) + R^.RoundsLost),
       'Round First Bloods: ' + Num(R^.RoundFirstBloods)], COLS3, WHITE);
-  if ObjectiveMode(E) or (R^.Caps + R^.Returns + R^.Grabs > 0) then
+  if (Style = GS_HTF) or ((Style < 0) and (R^.HtfPoints + R^.HtfHoldTime + R^.HtfTeamHoldTime > 0)) then
+    HoldStats(E, Slot, R^.HtfPoints, R^.HtfHoldTime, R^.HtfTeamHoldTime);
+  if CaptureStyle(Style) or ((Style < 0) and (R^.Caps + R^.Returns > 0)) then
     Row(E, Slot, ['Flag Caps: ' + Num(R^.Caps), 'Returns: ' + Num(R^.Returns),
       Format('Held: %s (Grabs: %s)', [FormatDurationShort(R^.FlagHoldTime), Num(R^.Grabs)])], COLS3, WHITE);
   if TeamStyle then
@@ -840,7 +850,7 @@ begin
   if R^.KnifeThrows + R^.KnifeStabs > 0 then
     Row(E, Slot, ['Knife Throws: ' + Num(R^.KnifeThrows), 'Knife Hits: ' + Num(R^.KnifeThrowHits),
       'Knife Stabs: ' + Num(R^.KnifeStabs)], COLS3, WHITE);
-  if (E.Match.GameStyle = GS_RM) or (R^.RamboKills > 0) or (R^.BowKills > 0) then
+  if (Style = GS_RM) or ((Style < 0) and (R^.RamboKills + R^.BowKills > 0)) then
     Row(E, Slot, ['Bow Kills: ' + Num(R^.BowKills), 'Bow Time: ' + FormatDurationShort(R^.BowTime),
       'Rambo Kills: ' + Num(R^.RamboKills)], COLS3, WHITE);
   { what the map adds where !stats has the account's season: the first bloods (the team modes have
@@ -916,16 +926,19 @@ end;
 procedure CmdMapPlayerOtherStats(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; ByRank: Boolean);
 var
   MapName, Name, Top, Held: AnsiString;
-  Idx, k, TopW, HeldW: LongInt;
+  Idx, k, TopW, HeldW, Style: LongInt;
   R: PPlayerMapStats;
   Shots, Base: Int64;
-  TeamStyle, Rounds, Teams: Boolean;
+  TeamStyle, Rounds, Teams, Capture, Hold: Boolean;
   Frag, Cluster, M79, Law, Fists, Saw, Flamer, M2: TPMWeapon;
   Cells: TStringArray;
 begin
   if not MatrixRecord(E, Slot, Rest, '!mapplayerotherstats', ByRank, MapName, Idx, R) then
     Exit;
   Name := E.DB.Profiles[Idx]^.ActiveName;
+  Style := MapObjectiveStyle(E, MapName);
+  Capture := CaptureStyle(Style) or ((Style < 0) and ((R^.Caps + R^.BaseDefenseKills + R^.BaseAttackKills > 0) or (R^.FastestCap > 0)));
+  Hold := (Style = GS_HTF) or ((Style < 0) and (R^.HtfPoints + R^.HtfHoldTime + R^.HtfTeamHoldTime + R^.ContestedHolds > 0));
   TeamStyle := IsTeamStyle(E.Match.GameStyle);
   Rounds := E.Match.Survival or (R^.RoundsWon + R^.RoundsLost > 0);
   Shots := Max(Int64(R^.Shots), Int64(R^.Hits));
@@ -1038,29 +1051,32 @@ begin
     IfText(R^.BackKills + R^.BackDeaths > 0, 'Back Kills: ' + Num(R^.BackKills)),
     IfText(R^.BackKills + R^.BackDeaths > 0, 'Back Deaths: ' + Num(R^.BackDeaths))], COLS3, WHITE);
 
-  if (R^.Caps + R^.Returns + R^.Grabs + R^.FlagDrops + R^.FlaggerKills + R^.FlagHoldTime > 0) or ObjectiveMode(E) then
+  if Capture or Hold or (R^.Returns + R^.Grabs + R^.FlagDrops + R^.FlaggerKills + R^.FlagHoldTime > 0) then
   begin
     Section(E, Slot, 'Flags on this Map', LINE_W);
-    Row(E, Slot, ['Flag Caps: ' + Num(R^.Caps), 'Flag Returns: ' + Num(R^.Returns), 'Flag Grabs: ' + Num(R^.Grabs)], COLS3,
-      WHITE);
+    CellRows(E, Slot, [IfText(Capture, 'Flag Caps: ' + Num(R^.Caps)), IfText(Capture or (R^.Returns > 0),
+      'Flag Returns: ' + Num(R^.Returns)), 'Flag Grabs: ' + Num(R^.Grabs)], COLS3, WHITE);
     Row(E, Slot, [Format('Flag Drops: %s (%s thrown)', [Num(R^.FlagDrops), Num(R^.FlagThrows)]),
       'Flagger Kills: ' + Num(R^.FlaggerKills), 'Flagger Assists: ' + Num(R^.FlaggerAssists)], COLS3, WHITE);
     Row(E, Slot, ['Flag Defense: ' + Num(R^.FlagDefenses), 'Kills w/ Flag: ' + Num(R^.KillsWithFlag),
       'Flag Hold: ' + FormatDurationShort(R^.FlagHoldTime)], COLS3, WHITE);
-    if R^.FastestCap > 0 then
-      Top := 'Fastest Cap: ' + FloatStr(R^.FastestCap, 1) + 's'
-    else
-      Top := 'Fastest Cap: -';
-    Row(E, Slot, [Top, 'Caps under 10s: ' + Num(R^.CapsUnder10s), 'Escort Kills: ' + Num(R^.EscortKills)], COLS3, WHITE);
+    if Capture then
+    begin
+      if R^.FastestCap > 0 then
+        Top := 'Fastest Cap: ' + FloatStr(R^.FastestCap, 1) + 's'
+      else
+        Top := 'Fastest Cap: -';
+      Row(E, Slot, [Top, 'Caps under 10s: ' + Num(R^.CapsUnder10s), 'Escort Kills: ' + Num(R^.EscortKills)], COLS3, WHITE);
+      Row(E, Slot, ['Base Defense: ' + Num(R^.BaseDefenseKills), 'Base Attack: ' + Num(R^.BaseAttackKills),
+        'Base Radius: ' + IntToStr(E.Cfg.BaseRadiusMeters) + ' m'], COLS3, WHITE);
+    end;
+    if Hold then
+      HoldStats(E, Slot, R^.HtfPoints, R^.HtfHoldTime, R^.HtfTeamHoldTime);
     { the teamkills around the flag need friendly fire }
-    Row(E, Slot, ['Flag Juggles: ' + Num(R^.FlagJuggles), 'Contested Holds: ' + Num(R^.ContestedHolds),
+    CellRows(E, Slot, ['Flag Juggles: ' + Num(R^.FlagJuggles), IfText(Hold, 'Contested Holds: ' + Num(R^.ContestedHolds)),
+      IfText(Hold and not Capture, 'Escort Kills: ' + Num(R^.EscortKills)),
       IfText(E.Match.FriendlyFire or (R^.FlaggerTeamkills + R^.TeamkillsWithFlag > 0),
         Format('TK flagger: %s / w/flag: %s', [Num(R^.FlaggerTeamkills), Num(R^.TeamkillsWithFlag)]))], COLS3, WHITE);
-    Row(E, Slot, ['Base Defense: ' + Num(R^.BaseDefenseKills), 'Base Attack: ' + Num(R^.BaseAttackKills),
-      'Base Radius: ' + IntToStr(E.Cfg.BaseRadiusMeters) + ' m'], COLS3, WHITE);
-    if (R^.HtfPoints > 0) or (R^.HtfHoldTime > 0) or (E.Match.GameStyle = GS_HTF) then
-      Row(E, Slot, ['HTF Points: ' + Num(R^.HtfPoints), 'HTF Hold: ' + FormatDurationShort(R^.HtfHoldTime),
-        'HTF Team: ' + FormatDurationShort(R^.HtfTeamHoldTime)], COLS3, WHITE);
   end;
 
   { the draws of team matches, the rounds of survival }

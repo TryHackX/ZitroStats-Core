@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL-EN.md)
 
-## ZitroStats 6.1.0
+## ZitroStats 6.1.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -20,6 +20,12 @@ Do odtwarzania z grafiką gry wskaż w `--assets` katalog własnej instalacji
 Soldat zawierający `gostek-gfx`, `objects`, `anims`, `weapons-gfx` i `sparks-gfx`.
 Mapy i scenerie mogą pochodzić z osobnego katalogu serwera. Publiczna paczka
 zawiera bezpłatny font Font Awesome, a własny pakiet Pro można wgrać w panelu.
+
+Przy aktualizacji obsługi paczek map wymień razem `tools/map_rotation.py` i
+`tools/map_assets.py`, następnie uruchom ponownie proces obsługujący rotację.
+Sprawdzi on również paczki, które już czekają na decyzję. Panel wymaga osobnego
+potwierdzenia podmiany pliku PMS. Kopię poprzedniej wersji i sposób jej
+przywrócenia opisuje [instrukcja obsługi maplisty](INSTALL-EN.md#map-rotation-and-map-packages).
 
 Nowe nagrania SOLO z geometrią mapy pozwalają filtrować historię po przejściu
 przez ścianę i przedłużonym przekroczeniu prędkości. Są to wskazówki do

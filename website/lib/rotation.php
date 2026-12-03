@@ -144,6 +144,37 @@ function rotation_queue(string $dir,array $job,?string $id=null): string
     return $id;
 }
 
+// Read bounded ZIP metadata before reserving disk space or scheduling the
+// worker. Decompression and validation of game data belong to the game host.
+function rotation_upload_archive(string $path,int $bytes): void
+{
+    $invalid=rot_label('Choose a valid map ZIP (up to 768 entries).','Wybierz prawidłowy ZIP z mapami (do 768 pozycji).');
+    $file=fopen($path,'rb');
+    if (!$file) throw new RuntimeException('Cannot read upload');
+    try {
+        if (fread($file,4)!=="PK\x03\x04" || fseek($file,max(0,$bytes-65557))!==0) rotation_input_error($invalid);
+        $tail=stream_get_contents($file,65557);
+    } finally { fclose($file); }
+    $end=is_string($tail) ? strrpos($tail,"PK\x05\x06") : false;
+    if ($end===false || strlen($tail)-$end<22) rotation_input_error($invalid);
+    $entry=unpack('vdisk/vstart/vlocal/vtotal/Vsize/Voffset/vcomment',substr($tail,$end+4,18));
+    if ($entry['disk'] || $entry['start'] || $entry['local']!==$entry['total'] || $entry['total']<1 || $entry['total']>768
+        || $entry['size']>1048576 || $entry['comment']!==strlen($tail)-$end-22
+        || $entry['size']+$entry['offset']!==$bytes-strlen($tail)+$end) rotation_input_error($invalid);
+    if (!class_exists('ZipArchive')) return;
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::RDONLY)!==true) rotation_input_error($invalid);
+    try {
+        if ($zip->numFiles!==$entry['total']) rotation_input_error($invalid);
+        $maps=0;
+        for ($i=0;$i<$zip->numFiles;++$i) {
+            $name=$zip->getNameIndex($i);
+            if (is_string($name) && preg_match('~^maps/[^/\\\\]+\.[pP][mM][sS]$~D',$name)) ++$maps;
+        }
+        if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 PMS files in maps/.','Umieść od 1 do 16 plików PMS w katalogu maps/.'));
+    } finally { $zip->close(); }
+}
+
 function rotation_upload(string $dir,int $sid,array $policy): string
 {
     if (!rotation_can_upload($policy) || !csrf_ok()) rotation_input_error(t('form_expired'));
@@ -156,10 +187,12 @@ function rotation_upload(string $dir,int $sid,array $policy): string
     }
     if (!$valid) rotation_input_error(t('captcha_failed'));
     $f=$_FILES['package'] ?? [];
-    if (($f['error'] ?? -1)!==UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name']) || strtolower(pathinfo($f['name'],PATHINFO_EXTENSION))!=='zip')
+    if (($f['error'] ?? -1)!==UPLOAD_ERR_OK || !is_string($f['tmp_name']??null) || !is_string($f['name']??null)
+        || !is_uploaded_file($f['tmp_name']) || strtolower(pathinfo($f['name'],PATHINFO_EXTENSION))!=='zip')
         rotation_input_error(rot_label('Choose a ZIP within the upload limit.','Wybierz ZIP mieszczący się w limicie.'));
     $bytes=filesize($f['tmp_name']);
     if (!$bytes || $bytes>$policy['size']*1048576) rotation_input_error(rot_label('Package exceeds the size limit.','Paczka przekracza limit rozmiaru.'));
+    rotation_upload_archive($f['tmp_name'],$bytes);
     $actor=player_rating_identity() ?? (is_admin()?'admin:'.admin_name():'');
     $network=community_key('upload-network',login_address($_SERVER['REMOTE_ADDR'] ?? ''));
     $actor=$actor==='' ? $network : community_key('upload-account',$actor);

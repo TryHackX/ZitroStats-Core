@@ -148,7 +148,7 @@ var
   k, j, Wd, H, Accounts, Today, Yesterday, D7, D14, D30, D90, D365, Returning, MvpIdx, TopIdx: LongInt;
   TopKillSlot, TopDmgSlot, PeakHour, BestWd, BestWh, New7, Key7, DayNow, Ret2, Ret7, SinceDay, NewSince: LongInt;
   Kills, Deaths, Selfs, Assists, Caps, TKs, Shots, Hits, Head, Body, Legs, Play, Visits, V, MaxHour, MaxWd: Int64;
-  WHits, Matches, MapKills, MapMatches: Int64;
+  WHits, Matches, MapKills, MapMatches, HtfPoints: Int64;
   MvpPts: LongInt;
   WDmg, NowT, Delta, TodayStart, R: Double;
   Recent: array[0..2] of LongInt;
@@ -178,6 +178,7 @@ begin
   Others := Default(TPlayerProfile);
   Shared := SharedAccountSums(E, E.Cfg.MySQLShareServer, Others);
   Kills := 0; Deaths := 0; Selfs := 0; Assists := 0; Caps := 0; TKs := 0;
+  HtfPoints := 0;
   Shots := 0; Hits := 0; Head := 0; Body := 0; Legs := 0; Play := 0; Visits := 0;
   Accounts := 0; Today := 0; Yesterday := 0; D7 := 0; D14 := 0; D30 := 0; D90 := 0; D365 := 0; Returning := 0;
   Ret2 := 0; Ret7 := 0; NewSince := 0;
@@ -214,6 +215,7 @@ begin
     Inc(Selfs, P^.Selfkills);
     Inc(Assists, P^.Assist);
     Inc(Caps, P^.FlagsScore);
+    Inc(HtfPoints, P^.HTFMode.PointsScored);
     Inc(TKs, P^.Teamkills);
     Inc(Shots, Max(P^.Shots, P^.ShotsHits));
     Inc(Hits, P^.ShotsHits);
@@ -290,6 +292,7 @@ begin
     Inc(Selfs, Others.Selfkills);
     Inc(Assists, Others.Assist);
     Inc(Caps, Others.FlagsScore);
+    Inc(HtfPoints, Others.HTFMode.PointsScored);
     Inc(TKs, Others.Teamkills);
     Inc(Shots, Max(Others.Shots, Others.ShotsHits));
     Inc(Hits, Others.ShotsHits);
@@ -446,7 +449,8 @@ begin
     each other or teamkills were counted }
   CellRows(E, Slot, ['Shots: ' + Num(Shots), Format('Hits: %s (%s)', [Num(Hits), Pct(Hits, Shots)]), Third,
     'Pace: ' + FloatStr(SafeDivD(Kills * 3600.0, Play), 1) + ' kills/h', 'Playtime: ' + FormatDurationShort(Play),
-    IfText(ObjectiveMode(E) or (Caps > 0), 'Flag Caps: ' + Num(Caps)),
+    IfText(CaptureStyle(E.Match.GameStyle) or (Shared and (Caps > 0)), 'Flag Caps: ' + Num(Caps)),
+    IfText(E.Match.GameStyle = GS_HTF, 'HTF Points: ' + Num(HtfPoints)),
     IfText((E.Match.FriendlyFire and E.TeamGame) or (TKs > 0), Format('FF Index: %s (TK: %s)', [Pct(TKs, Kills + TKs), Num(TKs)]))],
     COLS3, WHITE);
   Row(E, Slot, [Format('Head: %s (%s)', [Num(Head), Pct(Head, Hits)]), Format('Body: %s (%s)', [Num(Body), Pct(Body, Hits)]),

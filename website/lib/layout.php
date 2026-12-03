@@ -226,12 +226,12 @@ function demo_runs_box(string $map, array $tracks, string $checkpoints = ''): st
 }
 
 // the viewer of a replay (assets/replay.js): the walls of the map and the runs as data- attributes
-function replay_box(string $map, array $tracks, string $checkpoints = '', bool $large = true, bool $live = false): string
+function replay_box(string $map, array $tracks, string $checkpoints = '', bool $large = true, bool $live = false, ?array $previewSources = null): string
 {
-    $geo = has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
+    $geo = $previewSources === null && has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
     // the map file and the game's graphics, when config.php names the folders: drawn as the game draws them
-    $pms = asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
-    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
+    $pms = $previewSources['pms'] ?? (asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map.'.pms']) : '');
+    $assets = $previewSources['assets'] ?? (asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '');
     $labels = replay_labels();
     return '<div class="replay' . ($large ? ' large' : '') . '" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-geo="' . h($geo)
         . ($live ? '" data-live-js="'.h(asset('live-map.js')) : '')

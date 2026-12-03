@@ -9,7 +9,7 @@ $routes = [
     'home' => 'public.php', 'maps' => 'public.php', 'map' => 'public.php', 'run' => 'public.php',
     'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
     'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
-    'maplist'=>'maplist.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
+    'maplist'=>'maplist.php', 'preview'=>'preview.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
 ];
 $p = get_str('p', 20);

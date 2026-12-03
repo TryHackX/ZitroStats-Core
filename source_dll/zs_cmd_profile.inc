@@ -66,7 +66,8 @@ begin
     else case E.Match.GameStyle of
       GS_PM: Out(E, Slot, 'Pointmatch: !pm for flag bonuses, !rank for points.', CLR_HINT);
       GS_RM: Out(E, Slot, 'Rambomatch: !rambo for bow statistics, !rank for points.', CLR_HINT);
-      GS_CTF, GS_INF, GS_HTF: Out(E, Slot, 'Flags: !stats for objectives and combat, !mapstats for this map.', CLR_HINT);
+      GS_CTF, GS_INF: Out(E, Slot, 'Flags: !stats for objectives and combat, !mapstats for this map.', CLR_HINT);
+      GS_HTF: Out(E, Slot, 'Hold the Flag: !stats for flag points and hold time, !mapstats for this map.', CLR_HINT);
       GS_TM: Out(E, Slot, 'Team deathmatch: !stats for combat, !bal for the team balance.', CLR_HINT);
       else Out(E, Slot, 'Deathmatch: !stats for combat, !session for this visit, !top for points.', CLR_HINT);
     end;
@@ -284,7 +285,12 @@ begin
     Third := 'Pace: ' + FloatStr(SafeDivD(P^.Kills * 3600.0, P^.TimePlayed), 1) + ' kills/h';
   Row(E, Slot, [Format('Matches: %sW / %sL', [Num(P^.Wins), Num(P^.Loses)]), 'Win%: ' + Pct(P^.Wins, P^.Wins + P^.Loses),
     Third], COLS3, WHITE);
-  if ObjectiveMode(E) or (P^.FlagsScore + P^.FlagsReturn + P^.FlagsGrab > 0) then
+  if E.Match.GameStyle = GS_HTF then
+    HoldStats(E, Slot, P^.HTFMode.PointsScored, P^.HTFMode.TimeWhenHaveFlag, P^.HTFMode.TimeWhenTeamHaveFlag)
+  else if E.Match.GameStyle = GS_PM then
+    Row(E, Slot, ['PM Bonus: ' + Num(P^.PointmatchMode.ExtraPoints), 'Flag Grabs: ' + Num(P^.FlagsGrab),
+      'Flag Hold: ' + FormatDurationShort(P^.TimeHoldingFlags)], COLS3, WHITE)
+  else if CaptureStyle(E.Match.GameStyle) then
     Row(E, Slot, ['Flag Caps: ' + Num(P^.FlagsScore), 'Returns: ' + Num(P^.FlagsReturn),
       Format('Held: %s (Grabs: %s)', [FormatDurationShort(P^.TimeHoldingFlags), Num(P^.FlagsGrab)])], COLS3, WHITE);
   Row(E, Slot, ['Playtime: ' + FormatDuration(P^.TimePlayed), 'Spectator: ' + FormatDurationShort(P^.TimeOnSpectator),
@@ -306,7 +312,7 @@ begin
   if P^.KnivesThrows + P^.KnivesStabsEnemy > 0 then
     Row(E, Slot, ['Knife Throws: ' + Num(P^.KnivesThrows), 'Knife Hits: ' + Num(P^.KnivesThrowsHitsEnemy),
       'Knife Stabs: ' + Num(P^.KnivesStabsEnemy)], COLS3, WHITE);
-  if (E.Match.GameStyle = GS_RM) or (P^.RamboMode.KillRamboCount > 0) or (P^.RamboMode.KillsByBow > 0) then
+  if E.Match.GameStyle = GS_RM then
     Row(E, Slot, ['Bow Kills: ' + Num(P^.RamboMode.KillsByBow), 'Bow Time: ' + FormatDurationShort(P^.RamboMode.TimeWithBow),
       'Rambo Kills: ' + Num(P^.RamboMode.KillRamboCount)], COLS3, WHITE);
   Skill := SkillText(E, P^, E.CurrentFamily);
@@ -483,28 +489,34 @@ begin
 
   if (P^.FlagsScore + P^.FlagsReturn + P^.FlagsGrab + P^.FlagsDrop + P^.FlaggerKills + P^.TimeHoldingFlags > 0) or ObjectiveMode(E) then
   begin
-    Section(E, Slot, 'CTF & Objective Telemetry', LINE_W);
-    Row(E, Slot, ['Flag Caps: ' + Num(P^.FlagsScore), 'Flag Returns: ' + Num(P^.FlagsReturn),
-      'Flag Grabs: ' + Num(P^.FlagsGrab)], COLS3, WHITE);
+    Section(E, Slot, 'Flag Objectives', LINE_W);
+    CellRows(E, Slot, [IfText(CaptureStyle(E.Match.GameStyle), 'Flag Caps: ' + Num(P^.FlagsScore)),
+      IfText(CaptureStyle(E.Match.GameStyle) or (P^.FlagsReturn > 0),
+      'Flag Returns: ' + Num(P^.FlagsReturn)), 'Flag Grabs: ' + Num(P^.FlagsGrab)], COLS3, WHITE);
     Row(E, Slot, [Format('Flag Drops: %s (%s thrown)', [Num(P^.FlagsDrop), Num(P^.FlagsThrown)]), 'Flagger Kills: ' + Num(P^.FlaggerKills),
       'Flagger Assists: ' + Num(P^.FlaggerKillsAssist)], COLS3, WHITE);
     Row(E, Slot, ['Flag Defense: ' + Num(P^.SaviorFlaggerKills), 'Kills w/ Flag: ' + Num(P^.KillsWhenHaveFlag),
       'Flag Hold: ' + FormatDurationShort(P^.TimeHoldingFlags)], COLS3, WHITE);
 
-    if P^.FastestCapSeconds > 0 then
-      Name := 'Fastest Cap: ' + FloatStr(P^.FastestCapSeconds, 1) + 's'
-    else
-      Name := 'Fastest Cap: -';
-    Row(E, Slot, [Name, 'Caps under 10s: ' + Num(P^.CapsUnder10s), 'Escort Kills: ' + Num(P^.CarrierEscortKills)], COLS3, WHITE);
+    if CaptureStyle(E.Match.GameStyle) then
+    begin
+      if P^.FastestCapSeconds > 0 then
+        Name := 'Fastest Cap: ' + FloatStr(P^.FastestCapSeconds, 1) + 's'
+      else
+        Name := 'Fastest Cap: -';
+      Row(E, Slot, [Name, 'Caps under 10s: ' + Num(P^.CapsUnder10s), 'Escort Kills: ' + Num(P^.CarrierEscortKills)], COLS3, WHITE);
+      Row(E, Slot, ['Base Defense: ' + Num(P^.BaseDefenseKills), 'Base Attack: ' + Num(P^.BaseAttackKills),
+        'Base Radius: ' + IntToStr(E.Cfg.BaseRadiusMeters) + ' m'], COLS3, WHITE);
+    end
+    else if E.Match.GameStyle = GS_HTF then
+    begin
+      HoldStats(E, Slot, P^.HTFMode.PointsScored, P^.HTFMode.TimeWhenHaveFlag, P^.HTFMode.TimeWhenTeamHaveFlag);
+      Row(E, Slot, ['Escort Kills: ' + Num(P^.CarrierEscortKills), 'Contested Holds: ' + Num(P^.ContestedHolds)], COLS2, WHITE);
+    end;
     { the teamkills around the flag need friendly fire }
-    Row(E, Slot, ['Flag Juggles: ' + Num(P^.FlagJuggles), 'Contested Holds: ' + Num(P^.ContestedHolds),
+    CellRows(E, Slot, ['Flag Juggles: ' + Num(P^.FlagJuggles),
       IfText(E.Match.FriendlyFire or (P^.FlaggerTeamkills + P^.TeamkillsWhenHaveFlag > 0),
         Format('TK flagger: %s / w/flag: %s', [Num(P^.FlaggerTeamkills), Num(P^.TeamkillsWhenHaveFlag)]))], COLS3, WHITE);
-    Row(E, Slot, ['Base Defense: ' + Num(P^.BaseDefenseKills), 'Base Attack: ' + Num(P^.BaseAttackKills),
-      'Base Radius: ' + IntToStr(E.Cfg.BaseRadiusMeters) + ' m'], COLS3, WHITE);
-    if (P^.HTFMode.PointsScored > 0) or (P^.HTFMode.TimeWhenHaveFlag > 0) or (E.Match.GameStyle = GS_HTF) then
-      Row(E, Slot, ['HTF Points: ' + Num(P^.HTFMode.PointsScored), 'HTF Hold: ' + FormatDurationShort(P^.HTFMode.TimeWhenHaveFlag),
-        'HTF Team: ' + FormatDurationShort(P^.HTFMode.TimeWhenTeamHaveFlag)], COLS3, WHITE);
   end;
 
   if (P^.Wins + P^.Loses + P^.Draws > 0) or TeamStyle then
@@ -621,8 +633,10 @@ begin
         begin
           ModeLine := Format('%-4s  K/D %s/%s  W/L/D %s/%s/%s',
             [Victims, Num(Kills), Num(Deaths), Num(Wins), Num(Loses), Num(Draws)]);
-          if k in [GS_CTF, GS_INF, GS_HTF] then
-            ModeLine := ModeLine + '  Caps ' + Num(Caps);
+          if CaptureStyle(k) then
+            ModeLine := ModeLine + '  Caps ' + Num(Caps)
+          else if k = GS_HTF then
+            ModeLine := ModeLine + '  Flag points ' + Num(P^.HTFMode.PointsScored);
           Out(E, Slot, ModeLine + '  Time ' + FormatDurationShort(TimePlayed), WHITE);
         end;
       end;
@@ -869,7 +883,8 @@ begin
     'Time: ' + FormatDurationShort(Dur)], COLS3, CLR_SHOOTING);
   { captures only where there are flags, won rounds only in survival (or when some were won) }
   CellRows(E, Slot, ['Wins: ' + Num(E.Live[T].SessionWins),
-    IfText(ObjectiveMode(E) or (E.Live[T].SessionCaps > 0), 'Caps: ' + Num(E.Live[T].SessionCaps)),
+    IfText(CaptureStyle(E.Match.GameStyle) or (E.Live[T].SessionCaps > 0), 'Caps: ' + Num(E.Live[T].SessionCaps)),
+    IfText(E.Match.GameStyle = GS_HTF, 'HTF Points: ' + Num(E.Live[T].SessionHtfPoints)),
     IfText(E.Match.Survival or (E.Live[T].SessionRoundWins > 0), 'Rounds Won: ' + Num(E.Live[T].SessionRoundWins))],
     COLS3, CLR_SHOOTING);
   Row(E, Slot, ['Current Streak: ' + IntToStr(E.Live[T].KillStreak), 'Total Points: ' + Num(RankingPoints(E, Idx)),

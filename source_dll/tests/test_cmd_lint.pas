@@ -375,7 +375,7 @@ end;
 
 function Objective: Boolean;
 begin
-  Result := CurStyle in [GS_CTF, GS_INF, GS_HTF];
+  Result := CurStyle in [GS_PM, GS_CTF, GS_INF, GS_HTF];
 end;
 
 function TeamMode: Boolean;
@@ -388,7 +388,11 @@ procedure CheckModeRows(const Cmd, T: AnsiString);
 begin
   if not Objective and ((Pos('Flag', T) > 0) or (Pos('Caps', T) > 0) or (Pos('Returns', T) > 0) or
      (Pos('Base Gap', T) > 0) or (Pos('Captures', T) > 0)) then
-    Violation(Cmd, 'flag row outside CTF/INF/HTF', T);
+    Violation(Cmd, 'flag row outside flag modes', T);
+  if not (CurStyle in [GS_CTF, GS_INF]) and ((Pos('Flag Caps:', T) > 0) or (Pos('Fastest Cap:', T) > 0)
+    or (Pos('Base Radius:', T) > 0)) then Violation(Cmd, 'capture telemetry outside CTF/INF', T);
+  if (CurStyle <> GS_HTF) and ((Pos('HTF Points:', T) > 0) or (Pos('Contested Holds:', T) > 0)) then
+    Violation(Cmd, 'hold telemetry outside HTF', T);
   { "Pts Delta" is the change of points, not the team }
   if not TeamMode and ((Pos('Alpha', T) > 0) or (Pos('Bravo', T) > 0) or (Pos('Charlie', T) > 0) or
      (Pos('Delta', StringReplace(T, 'Pts Delta', '', [])) > 0)) then

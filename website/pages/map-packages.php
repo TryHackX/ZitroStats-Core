@@ -1,0 +1,243 @@
+<?php
+declare(strict_types=1);
+
+function rotation_wants_json(): bool
+{
+    return str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json');
+}
+
+function rotation_json(array $payload, int $status = 200): void
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: private, no-store');
+    echo json_encode($payload, JSON_THROW_ON_ERROR);
+}
+
+function rotation_challenge(int $sid): array
+{
+    $nonce = local_challenge('upload:'.$sid);
+    return ['nonce'=>$nonce, 'image'=>url(['s'=>$sid,'p'=>'api','f'=>'reportimg','nonce'=>$nonce])];
+}
+
+function rotation_submit_package(string $dir, int $sid): void
+{
+    $target = ['s'=>$sid, 'p'=>'maplist'];
+    $policy = rotation_policy($sid);
+    try {
+        if (!$_POST && !$_FILES && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            rotation_input_error(rot_label('The server could not receive this ZIP. Check the file size.','Serwer nie odebrał paczki ZIP. Sprawdź rozmiar pliku.'));
+        }
+        $id = rotation_upload($dir, $sid, $policy);
+    } catch (DomainException $e) {
+        if (rotation_wants_json()) {
+            $payload = ['error'=>$e->getMessage()];
+            if (csrf_ok() && rotation_can_upload($policy) && !captcha_for('upload') && function_exists('imagepng')) {
+                $payload['challenge'] = rotation_challenge($sid);
+            }
+            rotation_json($payload, 422);
+        } else {
+            flash('bad', $e->getMessage());
+            redirect(url($target + ['upload'=>1]).'#map-upload');
+        }
+        return;
+    }
+
+    // A receipt belongs to the submitting browser and the chosen game server.
+    // The moderation queue and archive names are never exposed through this endpoint.
+    $receipts = array_filter($_SESSION['map_receipts'] ?? [], static fn($r) => $r['until'] >= time());
+    $receipts[$id] = ['server'=>$sid, 'until'=>time()+86400];
+    $_SESSION['map_receipts'] = array_slice($receipts, -32, null, true);
+    $destination = url($target + ['receipt'=>$id]).'#package-receipt';
+    if (rotation_wants_json()) rotation_json(['location'=>$destination], 202);
+    else redirect($destination);
+}
+
+function rotation_owns_receipt(int $sid, string $id): bool
+{
+    if (!preg_match('/^[a-f0-9]{32}$/D', $id)) return false;
+    $entry = $_SESSION['map_receipts'][$id] ?? null;
+    return $entry && $entry['server'] === $sid && $entry['until'] >= time();
+}
+
+function rotation_status_label(string $status): string
+{
+    return match ($status) {
+        'waiting'=>rot_label('Waiting for validation','Oczekuje na walidację'),
+        'pending'=>rot_label('Awaiting review','Do decyzji'),
+        'approved'=>rot_label('Installed','Zainstalowano'),
+        'rejected'=>rot_label('Rejected','Odrzucono'),
+        'duplicate'=>rot_label('Duplicate package','Duplikat paczki'),
+        'invalid'=>rot_label('Validation failed','Błąd walidacji'),
+        'failed'=>rot_label('Inspection interrupted','Przerwano weryfikację'),
+        default=>rot_label('Unknown status','Nieznany status'),
+    };
+}
+
+function rotation_issue_label(string $reason): string
+{
+    return match ($reason) {
+        'installed'=>rot_label('The server already has these maps and assets.','Te mapy i zasoby są już zainstalowane na serwerze.'),
+        'pending'=>rot_label('The same package is already awaiting review.','Taka sama paczka już czeka na decyzję.'),
+        'missing'=>rot_label('The package is missing files required by a map.','W paczce brakuje plików wymaganych przez mapę.'),
+        'conflict'=>rot_label('Some files conflict with installed assets.','Część plików koliduje z zainstalowanymi zasobami.'),
+        'export_warning'=>rot_label('The downloaded ZIP lists missing assets. Add those files, remove missing-assets.txt and submit it again.','Pobrany ZIP zawiera listę brakujących zasobów. Dołącz wymienione pliki, usuń missing-assets.txt i prześlij paczkę ponownie.'),
+        default=>rot_label('Check the ZIP structure, map files and referenced assets.','Sprawdź strukturę ZIP, pliki map i wymagane zasoby.'),
+    };
+}
+
+function rotation_receipt_status(string $dir, string $id): array
+{
+    $path = $dir.'/reviews/'.$id.'.json';
+    $record = is_file($path) ? json_decode(file_get_contents($path), true, 32, JSON_THROW_ON_ERROR) : [];
+    $status = $record['status'] ?? 'waiting';
+    if (!$record && is_file($dir.'/jobs/'.$id.'.json')) {
+        $job = json_decode(file_get_contents($dir.'/jobs/'.$id.'.json'), true, 8);
+        if (($job['status'] ?? '') === 'error') $status = 'failed';
+    }
+    $message = match ($status) {
+        'waiting'=>rot_label('The game host will check the maps, assets and installed versions.','Serwer gry sprawdzi mapy, pliki zasobów i zainstalowane wersje.'),
+        'pending'=>empty($record['blocked_reason'])
+            ? rot_label('The package passed validation and is waiting for a moderator.','Paczka przeszła walidację i czeka na decyzję moderatora.')
+            : rotation_issue_label($record['blocked_reason']),
+        'approved'=>rot_label('A moderator approved the installation.','Moderator zatwierdził instalację.'),
+        'rejected'=>rot_label('A moderator declined this submission.','Moderator odrzucił zgłoszenie.'),
+        'failed'=>rot_label('The host could not inspect the submission. Give its number to a moderator.','Serwer nie ukończył weryfikacji. Przekaż numer zgłoszenia moderatorowi.'),
+        default=>rotation_issue_label($record['reason'] ?? ''),
+    };
+    return ['status'=>$status, 'label'=>rotation_status_label($status), 'message'=>$message];
+}
+
+function rotation_receipt_card(string $dir, int $sid, string $id): void
+{
+    $receipt = rotation_receipt_status($dir, $id);
+    $href = url(['s'=>$sid, 'p'=>'maplist', 'receipt'=>$id]);
+    echo '<section id="package-receipt" class="card package-receipt" data-receipt="'.h($href).'" data-state="'.h($receipt['status']).'">'
+        .'<div aria-live="polite"><h2>'.site_icon('upload').' <span data-label>'.h($receipt['label']).'</span></h2>'
+        .'<p data-message>'.h($receipt['message']).'</p></div>'
+        .'<small class="dim">'.h(rot_label('Submission','Zgłoszenie')).' #'.h(substr($id,0,8)).'</small>'
+        .' <a class="small" href="'.h($href).'#package-receipt">'.h(rot_label('Check status','Sprawdź status')).'</a></section>';
+}
+
+function rotation_upload_byte_limit(array $policy): int
+{
+    $limit = (int)$policy['size'] * 1048576;
+    foreach (['upload_max_filesize','post_max_size'] as $setting) {
+        $quantity = trim((string)ini_get($setting));
+        if (preg_match('/^(\d+)\s*([KMG]?)$/iD', $quantity, $match)) {
+            $factor = [''=>1, 'K'=>1024, 'M'=>1048576, 'G'=>1073741824][strtoupper($match[2])];
+            $bytes = (float)$match[1] * $factor;
+            if ($bytes > 0 && $bytes < $limit) $limit = (int)$bytes;
+        }
+    }
+    return $limit;
+}
+
+function rotation_upload_form(int $sid, array $policy): void
+{
+    if (!rotation_can_upload($policy)) return;
+    $provider = captcha_for('upload');
+    if (!$provider && !function_exists('imagepng')) return;
+    $limit = rotation_upload_byte_limit($policy);
+    $size = $limit % 1048576 === 0 ? ($limit / 1048576).' MiB' : rotation_size($limit);
+    $prompt = rot_label('Drop a ZIP here or choose a file','Upuść ZIP tutaj lub wybierz plik');
+    echo '<details id="map-upload" class="card package-upload"'.(get_int('upload')===1?' open':'').'><summary>'
+        .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Zgłoś paczkę map')).'</strong><span>ZIP · '.h($size).'</span></summary>'
+        .'<form class="package-form" method="post" action="'.h(url(['s'=>$sid,'p'=>'maplist'])).'" enctype="multipart/form-data"'
+        .' data-max="'.$limit.'" data-provider="'.h($provider['provider'] ?? '').'"'
+        .($provider ? ' data-provider-src="'.h(CAPTCHA_PROVIDERS[$provider['provider']][3]).'"' : '').'>'.csrf_field()
+        .'<div class="package-file"><label class="package-drop">'.site_icon('upload')
+        .'<strong data-file-name>'.h($prompt).'</strong><span data-file-size>'.h(rot_label('One ZIP up to','Jedno archiwum ZIP do')).' '.h($size).'</span>'
+        .'<input type="file" name="package" accept=".zip,application/zip" required aria-label="'.h($prompt).'"></label>'
+        .'<p class="package-help">'.h(rot_label('Include maps in','Umieść mapy w')).' <code>maps/*.pms</code>'
+        .h(rot_label(' and their assets in ',' oraz używane przez nie zasoby w ')).'<code>scenery-gfx/</code>, <code>textures/</code>, <code>textures/edges/</code>.</p></div>'
+        .'<div class="package-verification">';
+    if ($provider) {
+        echo captcha_widget('upload').'<noscript>'.h(rot_label('Enable JavaScript to complete the verification.','Włącz JavaScript, aby ukończyć weryfikację.')).'</noscript>';
+    } else {
+        $challenge = rotation_challenge($sid);
+        echo '<label class="package-code">'.h(t('report_code')).'<span><img width="166" height="48" alt="'.h(t('report_code')).'" src="'.h($challenge['image']).'">'
+            .'<input type="text" name="code" minlength="6" maxlength="6" size="7" autocomplete="off" autocapitalize="characters" spellcheck="false" required></span></label>'
+            .'<input type="hidden" name="nonce" value="'.h($challenge['nonce']).'">';
+    }
+    echo '<button type="submit" class="primary">'.site_icon('upload').h(rot_label('Submit for review','Wyślij do sprawdzenia')).'</button></div>'
+        .'<div class="package-feedback" hidden><progress max="100" aria-label="'.h(rot_label('Upload progress','Postęp wysyłania')).'"></progress>'
+        .'<span role="status" aria-live="polite"></span></div></form></details>';
+}
+
+function rotation_review_card(array $review, string $fields): void
+{
+    $maps = $review['maps'];
+    $status = $review['status'];
+    $tone = match ($status) { 'approved'=>'ok', 'invalid','rejected'=>'bad', 'pending'=>'info', default=>'warn' };
+    $title = $maps[0]['name'] ?? '#'.substr($review['id'], 0, 8);
+    if (count($maps)>1) $title .= ' +'.(count($maps)-1);
+    $zipSize = isset($review['zip_bytes']) ? '<small class="dim">'.h(rotation_size($review['zip_bytes'])).'</small>' : '';
+    echo '<details class="package-review"><summary><strong>'.h($title).'</strong>'.$zipSize.'<span class="badge '.$tone.'">'.h(rotation_status_label($status)).'</span></summary>'
+        .'<div class="package-review-body">';
+    $blocked = $review['blocked_reason'] ?? '';
+    if (!$blocked && !empty($review['conflicts'])) $blocked = 'conflict';
+    foreach ($maps as $map) if (!$blocked && !empty($map['missing'])) $blocked = 'missing';
+    if ($blocked || in_array($status, ['invalid','duplicate'], true)) {
+        echo '<p class="note warn">'.h(rotation_issue_label($blocked ?: ($review['reason'] ?? ''))).'</p>';
+        if (!empty($review['error'])) echo '<p class="small dim">'.h($review['error']).'</p>';
+    }
+    foreach ($maps as $map) {
+        echo '<div class="package-map">';
+        if (!empty($map['thumb'])) {
+            $thumb = '<img class="thumb" loading="lazy" decoding="async" width="104" height="78" alt="" src="'
+                .h(url(['p'=>'maplist','s'=>server_id(),'image'=>$map['thumb']])).'">';
+            echo map_preview_link($map['name'],server_id(),$thumb,$review['id']);
+        }
+        echo '<div>'.(count($maps) > 1 ? '<strong>'.h($map['name']).'</strong>' : '').'<dl class="package-metrics">';
+        foreach ([
+            rot_label('Dimensions','Wymiary')=>(int)$map['width'].' × '.(int)$map['height'],
+            rot_label('Polygons','Polygony')=>(int)$map['polygons'],
+            rot_label('Assets','Zasoby')=>count($map['assets']),
+        ] as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h((string)$value).'</dd></div>';
+        echo '</dl></div></div>';
+        if (!empty($map['missing'])) rotation_review_paths(rot_label('Missing assets','Brakujące zasoby'), $map['missing']);
+    }
+    if ($review['conflicts']) rotation_review_paths(rot_label('Conflicting files','Konflikty plików'), $review['conflicts']);
+    if (!empty($review['updates'])) rotation_review_paths(rot_label('Maps to replace','Mapy do zastąpienia'), $review['updates'], true);
+    if ($review['files']) rotation_review_manifest($review);
+    if ($status==='pending') {
+        echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
+        if (!$blocked) {
+            if (!empty($review['updates'])) echo '<label><input type="checkbox" name="confirm_updates" required> '.h(rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';
+            echo '<label><input type="checkbox" name="append"> '.h(rot_label('Also add maps to the rotation','Dopisz mapy do rotacji')).'</label>';
+        }
+        echo '<div>';
+        $installing = !empty($review['installing']);
+        if (!$blocked) echo '<button class="primary" name="action" value="approve">'.site_icon('check')
+            .h($installing ? rot_label('Resume installation','Wznów instalację') : rot_label('Approve and install','Zatwierdź i zainstaluj')).'</button>';
+        if (!$installing) echo '<button name="action" value="reject" formnovalidate>'.site_icon('reject').h(rot_label('Reject','Odrzuć')).'</button>';
+        echo '</div></form>';
+    }
+    echo '</div></details>';
+}
+
+function rotation_review_paths(string $label, array $paths, bool $open = false): void
+{
+    echo '<details class="package-paths"'.($open?' open':'').'><summary>'.h($label).' ('.count($paths).')</summary><ul>';
+    foreach ($paths as $path) echo '<li>'.h($path).'</li>';
+    echo '</ul></details>';
+}
+
+function rotation_review_manifest(array $review): void
+{
+    $groups = [];
+    foreach ($review['files'] as $name=>$file) $groups[dirname($name)][$name] = $file['bytes'];
+    ksort($groups);
+    $sizes = [];
+    if (isset($review['zip_bytes'])) $sizes[] = 'ZIP '.rotation_size($review['zip_bytes']);
+    $sizes[] = rotation_size($review['bytes']).' '.rot_label('unpacked','po rozpakowaniu');
+    echo '<details class="package-paths"><summary>'.h(rot_label('Files in package','Pliki w paczce')).' ('.count($review['files']).')</summary>'
+        .'<p class="small dim">'.h(implode(' · ', $sizes)).'</p>';
+    foreach ($groups as $dir=>$members) {
+        echo '<details class="package-folder"><summary><code>'.h($dir).'/</code> ('.count($members).')</summary><ul>';
+        foreach ($members as $name=>$bytes) echo '<li><span>'.h(basename($name)).'</span><small>'.h(rotation_size($bytes)).'</small></li>';
+        echo '</ul></details>';
+    }
+    echo '</details>';
+}

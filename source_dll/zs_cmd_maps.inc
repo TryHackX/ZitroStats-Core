@@ -213,7 +213,7 @@ var
   Suffix, LastCell: AnsiString;
 begin
   { captures only where flags are captured; Teammatch and Hold the Flag have none }
-  Caps := E.Match.GameStyle in [GS_CTF, GS_INF];
+  Caps := CaptureStyle(E.Match.GameStyle);
   Header(E, Slot, Title, LINE_W);
   if Caps then
     Row(E, Slot, ['#', 'Map Name', 'Played Time', 'Matches', 'Kills', 'Caps'], C, CLR_SUBHEADER)
@@ -304,13 +304,13 @@ begin
   Result := False;
 end;
 
-procedure TopMapsByHelp(E: TZSEngine; Slot: LongInt);
+procedure TopMapsByHelp(E: TZSEngine; Slot: LongInt; AllModes: Boolean = False);
 const
   W = LINE_W;
 begin
   Header(E, Slot, 'ZitroStats Top Maps - !topmapsby Help', W);
   Out(E, Slot, 'Usage: !topmapsby <metric> [page]  or  !topmapsby <m1>; <m2>; <m3>  (up to 5)', CLR_HINT);
-  Out(E, Slot, 'Examples: !topmapsby pace  |  !topmapsby selfkills; returns; caps', CLR_HINT);
+  Out(E, Slot, 'Examples: !topmapsby pace  |  !topmapsby kills; matches', CLR_HINT);
   Rule(E, Slot, W);
   Out(E, Slot, '[Activity & Retention]', CLR_HEADER);
   Out(E, Slot, '  time, matches, pace, avgmatch, joins, leaves, quitrate, kicks, spec, loads, votes', WHITE);
@@ -318,13 +318,18 @@ begin
   Out(E, Slot, '[Votes & Players After the Map]', CLR_HEADER);
   Out(E, Slot, '  votedin, votedaway (votes won here), stayed, leftafter (2 min after the map)', WHITE);
   Out(E, Slot, '[Combat & Objectives]', CLR_HEADER);
-  Out(E, Slot, '  kills, selfkills, caps, returns, grabs, drops, thrown, rwins, fastcap, avgcap,', WHITE);
-  Out(E, Slot, '  comebacks, close', WHITE);
+  Out(E, Slot, '  kills, selfkills', WHITE);
+  if AllModes or ObjectiveMode(E) or (E.Match.GameStyle = GS_PM) then
+    Out(E, Slot, '  grabs, drops, thrown', WHITE);
+  if AllModes or CaptureStyle(E.Match.GameStyle) then Out(E, Slot, '  caps, returns, fastcap, avgcap', WHITE);
+  if AllModes or (E.TeamGame and E.Match.Survival) then Out(E, Slot, '  rwins', WHITE);
+  if AllModes or E.TeamGame then Out(E, Slot, '  comebacks, close', WHITE);
   Out(E, Slot, '[Range, since 5.6 (the server bridges)]', CLR_HEADER);
   Out(E, Slot, '  longesthit, hitdist (the hits'' distance), hitair, killair (how long the bullets flew)', WHITE);
   Out(E, Slot, '[Dates, newest first]', CLR_HEADER);
   Out(E, Slot, '  lastplayed (the last game with the statistics on), lastloaded (the map ran at all)', WHITE);
   Footer(E, Slot, W);
+  if not AllModes then Out(E, Slot, 'Metrics for every game mode: !topmapsby help all', CLR_HINT);
 end;
 
 procedure ListTopMapsBy(E: TZSEngine; Slot: LongInt; const Query: AnsiString; Page: LongInt);
@@ -733,7 +738,7 @@ var
   MI, S, k, n, Idx, BestKills, KillSlot, T, CurveSecs: LongInt;
   Picks: array[0..WSLOT_COUNT - 1] of Int64;
   TeamPicks: array[1..2, 0..WSLOT_COUNT - 1] of Int64;
-  AnyPick, AnyTeam, Teams, Rounds, Caps: Boolean;
+  AnyPick, AnyTeam, Teams, Rounds, Caps, CurrentMap: Boolean;
   AvgText, Line, StayText: AnsiString;
   Cells: TStringArray;
   M: PMapProfile;
@@ -770,7 +775,8 @@ begin
   Teams := E.TeamGame;
   { rounds are won by teams; captures happen in CTF and Infiltration only }
   Rounds := E.Match.Survival and Teams;
-  Caps := E.Match.GameStyle in [GS_CTF, GS_INF];
+  Caps := CaptureStyle(E.Match.GameStyle);
+  CurrentMap := (MI >= 0) and (MI = E.Match.MapIndex);
 
   Cells := nil;
   { the time played with the statistics on }
@@ -815,7 +821,7 @@ begin
   else
     PushCell(Cells, 'Avg Win Score: -');
   { main.pas reports where the flags stand in their bases (CTF, INF); the gap needs both of them }
-  if ObjectiveMode(E) and ((M^.AlphaFlagX <> 0) or (M^.AlphaFlagY <> 0)) and ((M^.BravoFlagX <> 0) or (M^.BravoFlagY <> 0)) then
+  if (Caps or not CurrentMap) and ((M^.AlphaFlagX <> 0) or (M^.AlphaFlagY <> 0)) and ((M^.BravoFlagX <> 0) or (M^.BravoFlagY <> 0)) then
     PushCell(Cells, 'Base Gap: ' + FloatStr(Sqrt(Sqr(M^.AlphaFlagX - M^.BravoFlagX) +
       Sqr(M^.AlphaFlagY - M^.BravoFlagY)) / PIXELS_PER_METER, 0) + ' m');
   PushCell(Cells, 'Heatmap: !heatmap');
@@ -939,12 +945,13 @@ begin
   end;
 
   { flags: in the modes with flags, or from matches with flags this map had before }
-  if ObjectiveMode(E) or (M^.FlagsScore + M^.FlagsReturns + M^.FlagsGrabs > 0) then
+  if (CurrentMap and (ObjectiveMode(E) or (E.Match.GameStyle = GS_PM))) or (M^.FlagsScore + M^.FlagsReturns + M^.FlagsGrabs > 0) then
   begin
     Section(E, Slot, 'Objective Telemetry', W);
-    Row(E, Slot, ['Caps: ' + Num(M^.FlagsScore), 'Returns: ' + Num(M^.FlagsReturns), 'Grabs: ' + Num(M^.FlagsGrabs),
+    CellRows(E, Slot, [IfText((CurrentMap and Caps) or (not CurrentMap and (M^.FlagsScore > 0)), 'Caps: ' + Num(M^.FlagsScore)),
+      IfText((CurrentMap and Caps) or (M^.FlagsReturns > 0), 'Returns: ' + Num(M^.FlagsReturns)), 'Grabs: ' + Num(M^.FlagsGrabs),
       Format('Drops: %s (%s thr)', [Num(M^.FlagsDrop), Num(M^.FlagsThrown)])], COLS4, WHITE);
-    if M^.FastestCapSeconds > 0 then
+    if (Caps or not CurrentMap) and (M^.FastestCapSeconds > 0) then
       Out(E, Slot, Format('Fastest Cap: %s (by %s) | Avg Cap: %s', [MetricText(mfSec, M^.FastestCapSeconds), M^.FastestCapHolder,
         MetricText(mfSec, MapMetricValue(M^, 24))]), WHITE);
   end;

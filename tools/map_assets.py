@@ -14,6 +14,10 @@ FORMATS = {'.png': 'PNG', '.bmp': 'BMP', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.gif'
 RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', re.I)
 
 
+class ExportWarning(ValueError):
+    """An incomplete rotation download was submitted for installation."""
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -139,6 +143,14 @@ def files_at(root):
     return found
 
 
+def file_hash(path):
+    with path.open('rb') as src:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: src.read(65536), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def dependency_files(deps,lookup,aliases=None):
     selected, missing = {}, []
     for folder,name in deps:
@@ -179,6 +191,8 @@ def inspect_zip(path, installed):
     with zipfile.ZipFile(path) as archive:
         infos=archive.infolist()
         require(1<=len(infos)<=768,'Maximum 768 entries')
+        if any(entry.orig_filename=='missing-assets.txt' for entry in infos):
+            raise ExportWarning('This ZIP contains a missing-assets report. Add its missing files, remove missing-assets.txt and resubmit.')
         for entry in infos:
             raw=entry.orig_filename
             require(raw==entry.filename and '\\' not in raw and not raw.startswith('/'),'Invalid ZIP path')
@@ -227,9 +241,24 @@ def inspect_zip(path, installed):
         used.update(assets)
         details.append(dict(name=name[5:-4],assets=assets,missing=missing,**meta))
     require(set(entries)==used.intersection(entries),'Unreferenced files in submitted ZIP')
-    conflicts=[]
+    conflicts, changes, updates = [], [], {}
     for name,item in entries.items():
         old=lookup.get(name.casefold())
-        if old and (old!=name or hashlib.sha256(installed[old].read_bytes()).hexdigest()!=item['sha256']):
+        if not old:
+            changes.append(name)
+            continue
+        previous = installed[old]
+        size = previous.stat().st_size
+        # A reviewed update may replace its PMS. Images can be shared by other
+        # maps and must keep their contents. Ignore casing on equivalent files.
+        bounded = size <= (8 if name.startswith('maps/') else 16) * MIB
+        sha = file_hash(previous) if bounded and (size == item['bytes'] or name.startswith('maps/')) else None
+        if sha == item['sha256']:
+            continue
+        changes.append(name)
+        if old == name and name.startswith('maps/') and sha:
+            updates[name] = sha
+        else:
             conflicts.append(name)
-    return dict(maps=details,files=entries,bytes=expanded,conflicts=conflicts)
+    return dict(maps=details,files=entries,bytes=expanded,zip_bytes=path.stat().st_size,
+                changes=sorted(changes),updates=sorted(updates),previous=updates,conflicts=sorted(conflicts))

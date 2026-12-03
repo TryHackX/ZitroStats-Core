@@ -37,9 +37,9 @@ def check_links(page, url, sql, db, widths=(360, 1440)):
         page.set_viewport_size(dict(width=width, height=800))
         open_page('maplist&q=base', 'all')
         cells = page.locator('tbody .mapname')
-        assert cells.count() == 2 and cells.first.evaluate("e=>e.tagName") == 'SPAN'
-        assert cells.last.evaluate("e=>e.tagName") == 'A'
-        navigate(cells.last)
+        assert cells.count() == 2 and cells.first.locator('a[href*="p=map&"]').count() == 0
+        assert cells.last.locator('a[data-map-preview]').count() == 1
+        navigate(cells.last.locator('a[href*="p=map&"]'))
         assert page.locator('h1').inner_text() == 'BaSe' and 's=2' in page.url
 
         for index, expected in enumerate([('recent', ''), ('recent', 'approved'), ('player', 'climb-pbs'), ('player', 'podium')]):

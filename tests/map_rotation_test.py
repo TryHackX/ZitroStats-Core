@@ -1,11 +1,13 @@
 """Run with python tests/map_rotation_test.py (Pillow required)."""
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
@@ -42,11 +44,107 @@ class RotationTests(unittest.TestCase):
         (self.root/'mapslist.txt').write_text('base\n')
         self.worker.scan()
 
-    def package(self,items):
-        path=self.state/'inbox'/('1'*32+'.zip')
-        with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
+    def package(self,items,token='1',method=zipfile.ZIP_DEFLATED):
+        path=self.state/'inbox'/(token*32+'.zip')
+        with zipfile.ZipFile(path,'w',method) as z:
             for name,data in items: z.writestr(name,data)
         return path
+
+    def review(self,path):
+        return json.loads((self.state/'reviews'/(path.stem+'.json')).read_text(encoding='utf8'))
+
+    def inspect(self,path):
+        self.worker.apply(dict(action='inspect',id=path.stem))
+        return self.review(path)
+
+    def test_installed_download_and_repacked_pending(self):
+        items=[('maps/base.pms',map_bytes()),('textures/a.png',self.png.getvalue()),('textures/edges/a.png',self.png.getvalue())]
+        installed=self.package(items)
+        self.assertEqual(self.inspect(installed)['reason'],'installed')
+        self.assertEqual(self.review(installed)['status'],'duplicate')
+        self.assertFalse(installed.exists())
+        first=self.package([('maps/new.pms',map_bytes()),items[1]],'2')
+        self.assertEqual(self.inspect(first)['status'],'pending')
+        repeated=self.package([('maps/NEW.pms',map_bytes())],'3',zipfile.ZIP_STORED)
+        self.assertEqual(self.inspect(repeated)['reason'],'pending')
+        self.worker.apply(dict(action='reject',id='4'*32,ref=first.stem))
+        after_rejection=self.package([('maps/new.pms',map_bytes())],'5')
+        self.assertEqual(self.inspect(after_rejection)['status'],'pending')
+
+    def test_late_install_and_legacy_comparison(self):
+        path=self.package([('maps/base.pms',map_bytes())])
+        checked=inspect_zip(path,self.worker.files)
+        record=self.state/'reviews'/(path.stem+'.json')
+        record.write_text(json.dumps(dict(id=path.stem,status='pending',**{k:checked[k] for k in ('maps','files','bytes','conflicts')})))
+        self.worker.restore_reviews()
+        self.assertEqual(self.review(path)['blocked_reason'],'installed')
+        self.assertEqual(self.review(path)['status'],'pending')
+        self.assertTrue(path.is_file())
+        with self.assertRaisesRegex(ValueError,'installed'):
+            self.worker.apply(dict(action='approve',id='2'*32,ref=path.stem))
+        later=self.package([('maps/new.pms',map_bytes())],'3')
+        self.inspect(later)
+        (self.root/'maps/new.pms').write_bytes(map_bytes())
+        with self.assertRaisesRegex(ValueError,'installed'):
+            self.worker.apply(dict(action='approve',id='4'*32,ref=later.stem))
+        self.assertEqual(self.review(later)['blocked_reason'],'installed')
+
+    def test_reviewed_map_update_keeps_previous_pms_and_rechecks_its_version(self):
+        original=map_bytes()
+        updated=original+bytes(2)
+        path=self.package([('maps/base.pms',updated)])
+        review=self.inspect(path)
+        self.assertEqual(review['updates'],['maps/base.pms'])
+        request=dict(action='approve',id='2'*32,ref=path.stem)
+        with self.assertRaisesRegex(ValueError,'Confirm'):
+            self.worker.apply(request)
+        target=self.root/'maps/base.pms'
+        self.assertEqual(target.read_bytes(),original)
+        target.write_bytes(original+bytes(3))
+        with self.assertRaisesRegex(ValueError,'changed since review'):
+            self.worker.apply(dict(request,confirm_updates=True))
+        target.write_bytes(original)
+        self.worker.apply(dict(request,confirm_updates=True))
+        self.assertEqual(target.read_bytes(),updated)
+        previous=review['previous']['maps/base.pms']
+        self.assertEqual((self.state/'cache/map-backups'/(previous+'.pms')).read_bytes(),original)
+
+    def test_missing_and_conflicting_assets_do_not_enter_the_queue(self):
+        incomplete=self.package([('maps/new.pms',map_bytes()),('missing-assets.txt',b'textures/b.png')],'3')
+        with self.assertRaisesRegex(ValueError,'missing-assets report'):
+            self.inspect(incomplete)
+        self.assertEqual(self.review(incomplete)['reason'],'export_warning')
+        path=self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'b.png'))])
+        self.assertEqual(self.inspect(path)['reason'],'missing')
+        changed=io.BytesIO()
+        Image.new('RGB',(3,3),'green').save(changed,format='PNG')
+        path=self.package([('maps/new.pms',map_bytes()),('textures/a.png',changed.getvalue())],'2')
+        self.assertEqual(self.inspect(path)['reason'],'conflict')
+        self.assertEqual(self.review(path)['status'],'invalid')
+        self.assertFalse(path.exists())
+
+    def test_interrupted_publish_can_finish_without_clobbering_assets(self):
+        manifest=[('maps/new.pms',map_bytes().replace(b'a.png',b'b.png')),('textures/b.png',self.png.getvalue())]
+        archive=self.package(manifest)
+        self.inspect(archive)
+        publish='rename' if os.name=='nt' else 'link'
+        original=getattr(os,publish)
+
+        def partial_publish(src,dst):
+            if Path(dst).parent==self.root/'maps':
+                raise OSError('Interrupted publish')
+            original(src,dst)
+
+        job=dict(action='approve',id='2'*32,ref=archive.stem)
+        with patch.object(os,publish,partial_publish), self.assertRaisesRegex(OSError,'Interrupted publish'):
+            self.worker.apply(job)
+        self.assertTrue((self.root/'textures/b.png').is_file())
+        self.assertFalse((self.root/'maps/new.pms').is_file())
+        with self.assertRaisesRegex(ValueError,'retry'):
+            self.worker.apply(dict(action='reject',id='3'*32,ref=archive.stem))
+        self.worker.apply(dict(job,id='4'*32))
+        self.assertEqual(self.review(archive)['status'],'approved')
+        self.assertEqual((self.root/'maps/new.pms').read_bytes(),manifest[0][1])
 
     def test_submit_approve_reload_and_conflict(self):
         self.worker.catalog()

@@ -1,6 +1,6 @@
-# ZitroStats 6.1.0 - Statistics reference
+# ZitroStats 6.1.1 - Statistics reference
 
-This document lists the statistics ZitroStats 6.1.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 6.1.1 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -205,9 +205,11 @@ Header: `[ Stats: <name> ]`.
 | `Win%:` | Wins / (wins + losses). | always |
 | `Rounds: <w>W / <l>L` | Survival rounds won and lost. | third cell when the current map has Survival on or the account has rounds |
 | `Pace: <x> kills/h` | Kills x 3600 / play time. | third cell otherwise |
-| `Flag Caps: <n>` | Flag captures. | in objective modes, or when the account has captures, returns or grabs |
+| `Flag Caps: <n>` | Flag captures. | CTF and INF |
 | `Returns:` | Flag returns. | same |
 | `Held: <time> (Grabs: <n>)` | Time alive carrying a flag; flag grabs. | same |
+| `HTF Points:` / `HTF Hold:` / `HTF Team:` | Carrier points and time holding the flag personally and as a team. | HTF |
+| `PM Bonus:` / `Flag Grabs:` / `Flag Hold:` | Pointmatch bonus, grabs and time as a carrier. | PM |
 | `Playtime:` | Play time: seconds on a team while statistics were on (alive or dead). | always |
 | `Spectator:` | Seconds in the spectator team (counted also while statistics are off). | always |
 | `Selfkills:` | Selfkills. | always |
@@ -217,7 +219,7 @@ Header: `[ Stats: <name> ]`.
 | `Knife Throws:` | Knife throws. | when throws + stabs are above 0 |
 | `Knife Hits:` | Thrown knife hits on enemies. | same |
 | `Knife Stabs:` | Knife (melee) hits on enemies. | same |
-| `Bow Kills:` | Kills with a bow (Rambo Bow or Flamed Arrows) in RM. | in RM, or when the account has Rambo kills or bow kills |
+| `Bow Kills:` | Kills with a bow (Rambo Bow or Flamed Arrows) in RM. | RM |
 | `Bow Time:` | Seconds alive holding a bow in RM. | same |
 | `Rambo Kills:` | Kills of a player who held a bow, in RM. | same |
 | `MMR:` / `Glicko-2:` / `OpenSkill:` `<value> (<n> games)` | The value of `[Ranking] RankingSystem` for the current family: MMR, Glicko-2 rating - ConservativeFactor x RD, or OpenSkill mu - 3 x sigma; `unrated` without games. | only when `RankingSystem` is `mmr`, `glicko2` or `openskill` |
@@ -322,14 +324,14 @@ Header: `[ Detailed Telemetry: <name> ]`. The sections follow in this order.
 | `Collaterals:` | Counted kills of a second (third ...) victim by one and the same bullet; not explosions, flames or blades (`[Bridges] MemoryReads`, 5.6). | when above 0 |
 | `Back Kills:` / `Back Deaths:` | Counted kills and deaths where the lethal bullet flew the way the victim faced, so it hit his back; not explosions, flames, or shots from (nearly) straight above or below (`[Bridges] MemoryReads`, 5.6). | when either is above 0 |
 
-#### CTF & Objective Telemetry
+#### Flag Objectives
 
 The whole section is shown in objective modes (CTF, INF, HTF), or when the account has captures, returns, grabs, drops, flagger kills or flag time.
 
 | Label as shown | What it means | When it is shown |
 | :--- | :--- | :--- |
-| `Flag Caps:` | Flag captures reported by the server. | section |
-| `Flag Returns:` | Flag returns. | section |
+| `Flag Caps:` | Flag captures reported by the server. | CTF and INF |
+| `Flag Returns:` | Flag returns. | CTF, INF or a recorded return |
 | `Flag Grabs:` | Flag grabs, from the base or from the ground. | section |
 | `Flag Drops: <n> (<m> thrown)` | Flags dropped (n; a carrier who dies drops the flag) and thrown (m); the two are counted separately. | section |
 | `Flagger Kills:` | Counted kills of a flag carrier. | section |
@@ -337,16 +339,16 @@ The whole section is shown in objective modes (CTF, INF, HTF), or when the accou
 | `Flag Defense:` | Savior kills where a teammate the victim had hit carried a flag. | section |
 | `Kills w/ Flag:` | Counted kills made while carrying a flag. | section |
 | `Flag Hold:` | Seconds alive carrying a flag (any mode). | section |
-| `Fastest Cap: <x>s` | Shortest time from the capper's last grab to the capture (only times of 0.5 s or more count); `-` if none. | section |
-| `Caps under 10s:` | Captures less than 10 s after the capper's last grab (a capture under 0.5 s is not timed and does not count). | section |
-| `Escort Kills:` | Team modes: counted kills where a living human teammate carrying a flag was within `EscortRadius` (350 px) of the killer or the victim. | section |
+| `Fastest Cap: <x>s` | Shortest time from the capper's last grab to the capture (only times of 0.5 s or more count); `-` if none. | CTF and INF |
+| `Caps under 10s:` | Captures less than 10 s after the capper's last grab (a capture under 0.5 s is not timed and does not count). | CTF and INF |
+| `Escort Kills:` | Team modes: counted kills where a living human teammate carrying a flag was within `EscortRadius` (350 px) of the killer or the victim. | CTF, INF and HTF |
 | `Flag Juggles:` | Grabs within `JuggleSeconds` (1.5) after the same player dropped or threw a flag. | section |
-| `Contested Holds:` | HTF only: the player kept the flag for `ContestedHoldSeconds` (5) after an enemy first hit them while they carried it. | section |
+| `Contested Holds:` | HTF only: the player kept the flag for `ContestedHoldSeconds` (5) after an enemy first hit them while they carried it. | HTF |
 | `TK flagger: <a> / w/flag: <b>` | Teamkills of a teammate who carried a flag (a); teamkills made while carrying a flag (b). | section |
-| `Base Defense:` | CTF and INF, killer on Alpha or Bravo: counted kills where the victim was within `BaseRadius` (30 m) of the killer's own flag base. | section |
-| `Base Attack:` | Same modes: counted kills where the killer was within `BaseRadius` of the enemy flag base. | section |
-| `Base Radius: <n> m` | The `[CaptureTheFlag] BaseRadius` setting, not a statistic. | section |
-| `HTF Points:` | HTF: points the team scored while this player was its living flag carrier. | when HTF points or HTF hold time are above 0, or the current mode is HTF |
+| `Base Defense:` | CTF and INF, killer on Alpha or Bravo: counted kills where the victim was within `BaseRadius` (30 m) of the killer's own flag base. | CTF and INF |
+| `Base Attack:` | Same modes: counted kills where the killer was within `BaseRadius` of the enemy flag base. | CTF and INF |
+| `Base Radius: <n> m` | The `[CaptureTheFlag] BaseRadius` setting, not a statistic. | CTF and INF |
+| `HTF Points:` | HTF: points the team scored while this player was its living flag carrier. | HTF |
 | `HTF Hold:` | HTF: seconds alive carrying the flag. | same |
 | `HTF Team:` | HTF: seconds alive while a living player of the own team (this player included; carriers are known only for humans) carried a flag. | same |
 
@@ -450,7 +452,7 @@ The section is shown when the account has teamkills or deaths by teammates, or f
 
 #### Game Modes (kills / deaths / wins / time)
 
-Shown only when the account has kills or deaths in more than one mode. One entry per mode: `<mode> <kills>/<deaths>/<wins> <time>` (`DM`, `PM`, `TM`, `CTF`, `RM`, `INF`, `HTF`), counted in the mode where they happened.
+One row per mode with recorded activity shows kills, deaths, wins, losses, draws and play time. CTF and INF include captures. HTF includes points earned as the flag carrier.
 
 ### !status
 
@@ -498,7 +500,8 @@ One line: `[Rank] <name> - Rank: <r>/<N> (<tier>) | Points: <p> | Rating: <x> | 
 | `Headshots:` | Head hits on enemies (not kills) since joining. | always |
 | `Points:` | Points now minus points when the player joined: what he won or lost by playing this session (a reset, a merge or a new season with `[Seasons] PointsReset` changes the account, not this number). | always |
 | `Time:` | Time since the player joined the server. | always |
-| `Caps:` | Flag captures since joining. | in objective modes, or when the account has captures since joining |
+| `Caps:` | Flag captures since joining. | CTF, INF or a capture during this visit |
+| `HTF Points:` | Hold the Flag points earned as the carrier since joining. | HTF |
 | `Wins:` | Match wins since joining (a win is added when a counted match ends). | always |
 | `Rounds Won:` | Survival rounds won since joining. | when the current map has Survival on, or the account has round wins since joining |
 | `Current Streak:` | Counted kills in the current life. | always |
@@ -840,7 +843,7 @@ Who is in the points ranking: every account, sorted by points; equal points put 
 - Every account is a candidate, also accounts without any game.
 - With one metric the columns are `#`, `Nick`, `Tier`, the metric, `Points`, `Rating`, `K/D`, `Kills`; a column that is the metric itself (`tier`, `points`, `rating`, `kdr`, `kills`) is left out.
 - With several metrics: `#`, `Nick` and one column per metric.
-- `!topby` alone or `!topby help` prints a short list of common metric names, ending with `A share or an average of too few (acc: 100 shots, winrate: 10 matches) is "-", listed last.` (the numbers scaled by `MinSamplePercent`; no such line with 0). All metrics are listed in [Metrics for !topby](#player-metrics-topby).
+- `!topby` alone or `!topby help` lists metrics relevant to the current mode. `!topby help all` includes metrics for every mode. The normal help includes sample-size guidance, ending with `A share or an average of too few (acc: 100 shots, winrate: 10 matches) is "-", listed last.` (the numbers scaled by `MinSamplePercent`; no such line with 0). All metrics are listed in [Metrics for !topby](#player-metrics-topby).
 
 ### Period lists: !topday, !topweek, !topmonth
 
@@ -858,7 +861,7 @@ Header: `Top Today`, `Top This Week` or `Top This Month` `[Page p/P] (N players)
 | `Deaths` | Counted deaths in the period. |
 | `K/D` | Kills / max(1, deaths). |
 | `HS` | Headshot kills in the period (kills whose lethal hit was a head hit), not head hits. |
-| `Caps` | Flag captures in the period. |
+| `Caps` or `K/h` | Captures in CTF, INF or a period with recorded captures. Otherwise the column shows kills per hour of play, rounded to the nearest whole number. |
 | `Wins` | Match wins in the period. |
 | `Time` | Play time in the period. |
 
@@ -894,7 +897,7 @@ Seasons run when `[Seasons] Enabled = 1`: a calendar month (`Length = monthly`) 
 | `Season` | Points won or lost in the season. |
 | `Points` | Current points (in the archive: points at archive time). |
 | `K/D` | Season kills / max(1, season deaths). |
-| `Caps` | Season captures. |
+| `Caps` or `Kills` | The current season shows captures in CTF and INF and kills in other combat modes. Archived seasons retain their capture totals. |
 | `Wins` | Season match wins. |
 | `Time` | Season play time. |
 
@@ -1029,7 +1032,7 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 | `Comebacks:` | Counted team matches won by a team that was 2 or more points behind the leader at some point. | team modes |
 | `First:` | Date the map record was created. | always |
 | `Avg Win Score:` | The score of the winner, summed over the matches counted this way (team: the best team's score; free-for-all: the winner's score, only when the match had one) / their count. Scores kept from before this counting began are set aside once, so the average starts with the first match measured after that; until then `-`. | always |
-| `Base Gap: <x> m` | Distance between the Alpha and Bravo flag bases. | in CTF, Infiltration or Hold the Flag, once both bases are known |
+| `Base Gap: <x> m` | Distance between the Alpha and Bravo flag bases. | in CTF and Infiltration once both bases are known, or for a historical map with both bases recorded |
 | `Heatmap: !heatmap` | A hint, no statistic. | always |
 | `Kills/Match:` | Kills / counted matches. | always |
 | `Healing: <hp> HP` / `Healing/Match: <hp> HP` | Health players got back from the map's regenerating polygons (the healing fields of RSCS maps); the same, per counted match. | when the map has healing |
@@ -1095,6 +1098,8 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 
 ### !topmaps and !topmapsby
 
+`!topmapsby help` suggests metrics for the current game mode. Use `!topmapsby help all` to see every historical map metric.
+
 `!topmaps [pg]` (`!topmapsp <pg>`): header `Top Maps [Page p/P] (Total: N)`, 10 per page, sorted by `Time` (ties: matches). `!topmaps <map>` and `!topmapsi <pos>` show the part around a map, marked ` <*>`. The running map is marked ` <actual>`.
 
 | Column | What it means |
@@ -1133,7 +1138,7 @@ The words of a per-map command, in this order: the map, when the first word name
 
 | Command | What it shows |
 | :--- | :--- |
-| `!mapplayerstats [map] [p]`, `!mapplayerstatsi [map] <pos>` | `[ Map Stats: <name> on <map> ]`: the rows of `!stats` in their places, with what the record of the map has. Where `!stats` has the rank, the points and the rating: `Map Points` (won minus lost on the map), `Played` and `Kills/h`; then kills, deaths, K/D; `Best Streak`, `Avg Life` (the time alive on the map / its ended lives), `Dmg Ratio`; `Dealt` and `Taken` as kills and deaths (when any), with `TK Dmg` (team modes with friendly fire or such damage) or `Assists` (free-for-all); `Healed`, `Regen`, `Heal Kits` (when any); `Dmg/min alive`, `Kills/min alive`, `Longest Life`; `Longest`, `Barrett`, `Avg Dist` (when the longest kill is above 0); `Accuracy`, `Hits`, `Headshots`; `Matches: <n> (<w>W / <l>L)`, `Win%` and `Draws` (team modes, or above 0); `Rounds`, `Round Win%` and `Round First Bloods` with Survival on or when the record has rounds; the flag row (`Flag Caps`, `Returns`, `Held (Grabs)`) in CTF, INF and HTF or with flag counters; the team row of `!stats` in team modes (`Teamkills`, `TK Deaths` and `Assists` with friendly fire or teamkills, else `Assists`, `First Blood` and `Clutches` with Survival on or `First Dmg`); the knife row and the Rambo row as in `!stats`; where `!stats` has the season: `First Bloods` (outside that team row), `Round First Bloods` (when there is no rounds row), `Last Stands` (Survival, or above 0), `Teamkills` (outside team modes, when above 0) and `Selfkills`; `First Played` and `Last Played`. |
+| `!mapplayerstats [map] [p]`, `!mapplayerstatsi [map] <pos>` | `[ Map Stats: <name> on <map> ]`: the rows of `!stats` in their places, with what the record of the map has. Where `!stats` has the rank, the points and the rating: `Map Points` (won minus lost on the map), `Played` and `Kills/h`; then kills, deaths, K/D; `Best Streak`, `Avg Life` (the time alive on the map / its ended lives), `Dmg Ratio`; `Dealt` and `Taken` as kills and deaths (when any), with `TK Dmg` (team modes with friendly fire or such damage) or `Assists` (free-for-all); `Healed`, `Regen`, `Heal Kits` (when any); `Dmg/min alive`, `Kills/min alive`, `Longest Life`; `Longest`, `Barrett`, `Avg Dist` (when the longest kill is above 0); `Accuracy`, `Hits`, `Headshots`; `Matches: <n> (<w>W / <l>L)`, `Win%` and `Draws` (team modes, or above 0); `Rounds`, `Round Win%` and `Round First Bloods` with Survival on or when the record has rounds; the capture row in CTF and INF, or `HTF Points`, `HTF Hold` and `HTF Team` in HTF. Other maps use their recorded counters; the team row of `!stats` in team modes (`Teamkills`, `TK Deaths` and `Assists` with friendly fire or teamkills, else `Assists`, `First Blood` and `Clutches` with Survival on or `First Dmg`); the knife row and the Rambo row as in `!stats`; where `!stats` has the season: `First Bloods` (outside that team row), `Round First Bloods` (when there is no rounds row), `Last Stands` (Survival, or above 0), `Teamkills` (outside team modes, when above 0) and `Selfkills`; `First Played` and `Last Played`. |
 | `!mapplayerotherstats [map] [p]`, `!mapplayerotherstatsi [map] <pos>` | `[ Map Telemetry: <name> on <map> ]`: the sections of `!otherstats` in their order, with what the record of the map has. `Damage & Healing`: the damage dealt and taken and their ratio; `Healed`, `Regen`, `Heal Kits` and the kits picked up by kind (all also at 0); `TK Dmg Out`, `TK Dmg In`, `TK Kills/Deaths` (when the record has friendly damage or teamkills); `Dmg/Kill`, `Dmg/Death`. `Rivals on this Map`: `Fav Victims` (the most kills of them), `Top Nemeses` (the most deaths by them), `Pts Won From` (the most points won from them), `Pts Lost To` (the most points lost to them), three each, and `Players fought here`. `Hitzones, Aim & Distance`: the zones, `Longest Kill`, `Longest Barrett`, `Avg Kill Dist`, `Longest Hit`, `Avg Hit Dist`, `Avg Hit Air` and `Avg Kill Air` (when counted), `100m+ Kills`, `Barrett Long`, `Unclear Zone`, accuracy and hits, `Collaterals` (when any) and `Accuracy by stance` (when such shots were counted). `Timing, Movement & Positioning` as in `!otherstats` (the spawn kills and deaths not with Survival on, unless above 0). `Feats & Streaks`: the cells of `Combat Feats & Streaks`, in the same modes (`Best Streak` for `Max Streak`), then `Under Fire: <n> (<x>%)` - the selfkills within `AssistSeconds` of an enemy's hit and their share of the selfkills, when there are any -, `Map Points`, and `Back Kills` and `Back Deaths` when either is above 0. `Flags on this Map`: the rows of `CTF & Objective Telemetry` (objective modes, or flag counters). `Matches & Rounds` (`Matches` without rounds): wins, losses, `Win Rate` (with the draws in team modes or when above 0), the rounds (Survival, or rounds), `Adv Won`, the results on `Alpha` and `Bravo` (when any) and `Left Lost Matches` (team modes, or above 0). `Multi-Kill Medals` (Double to Stop It), `Melee, Explosives & Heavy Arsenal` and `Teamplay & Friendly Incidents` (team modes with friendly fire, or such counters) as in `!otherstats`. `Time on this Map`: `Played`, `Matches Played`, `Kills/h`, `First Played`, `Last Played`, `Dmg/min`. `Weapons on this Map`: `Most Kills`, `Most Held`, `Weapons Used`. |
 | `!mapplayerweapstats [map] [p]`, `!mapplayerweapstatsi [map] <pos>` (`!mapplayerwepstats`, `!mapplayerwepstatsi`) | `Map Weapons: <name> on <map>`: the table of `!allweapons` with the weapons of the record only; `Share` (in place of `DmgR`, which a record does not keep) is the weapon's share of the kills on the map. Below it the damage rows of `!wep` for the map, then the range of the weapons there (section `Range: hits measured from where the bullet was made (since 5.6)`): `LongHit`, `HitDist`, `HitAir`, `KillAir` and the hits `Measured`, for each weapon with measured hits or kills (`-` where nothing was measured: the air time of a flame or a grenade). |
 | `!mapplayerrivals [map] [flag] [pg] [p]`, `!mapplayerrivalsi [map] [flag] [pg] <pos>` | `Rivals of <name> on <map>, by <order> [Page p/P] (<n>)`: every opponent of the record, the most fights (kills plus deaths between the two) first, of equal ones the latest fight: `Kills` (the account killed him), `Deaths` (he killed the account), `K/D`, `Pts Won`, `Pts Lost`, `Pts Delta` (signed), `Dmg Out`, `Dmg In`, `Last Fight`. |
@@ -1177,7 +1182,8 @@ Every list has pages of `[Ranking] TopDisplayLinesCount` (15) rows: `/zs_next`, 
 | `Recent Visitors:` | The three accounts seen most recently, with `<n>m ago`, `<n>h ago`, `yesterday` or `<n>d ago`. | always |
 | `Kills:` / `Deaths:` / `Suicides:` | Counted kills, counted deaths, selfkills (section `Server Combat & Damage Telemetry`). | always |
 | `Combat Dmg: <x> (~<y> kills)` | Damage dealt in enemy hits; y = damage / full health of the current mode. | always |
-| `Assists:` / `Flag Caps:` | Assists and flag captures. | always |
+| `Assists:` / `Flag Caps:` | Assists and flag captures. | assists always, captures in CTF and INF or shared server totals with recorded captures |
+| `HTF Points:` | Total points earned by flag carriers. | HTF |
 | `Shots:` / `Hits: <n> (<x>%)` | Shots and enemy hits of accuracy weapons. | always |
 | `Avg Dmg/Hit: <x> HP` | Damage of all weapons / enemy hits of all weapons (explosions, flames and melee included on both sides). | always |
 | `Pace: <x> kills/h` | Kills x 3600 / total play time. | always |
@@ -1237,7 +1243,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 6.1.1] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events dropped because the queue was full (only position samples, bullets, ammunition, hits, shots and healing are dropped). |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1286,7 +1292,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 6.1.1] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events dropped because the queue was full. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
 | `data: <a> accounts, <h> free slots, <m> maps, <s> archived seasons` | Data sizes. |

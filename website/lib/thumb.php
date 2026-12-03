@@ -78,6 +78,17 @@ function map_thumb(string $map, string $size = 'sm', ?int $origin = null): strin
         . '" alt="" loading="lazy" decoding="async">';
 }
 
+function map_preview_link(string $name, int $sid, string $content, ?string $review = null, bool $rotation = false): string
+{
+    if ($content === '') return '';
+    $params = ['p'=>'preview','s'=>$sid,'map'=>$name];
+    if ($review !== null) $params['review'] = $review;
+    if ($rotation) $params['rotation'] = 1;
+    $label = rot_label('Enlarge map', 'Powiększ mapę');
+    return '<a class="map-preview-link" href="'.h(url($params)).'" data-map-preview="'.h($name).'" data-close="'.h(rot_label('Close','Zamknij')).'"'
+        .' aria-haspopup="dialog" aria-label="'.h($label.' · '.$name).'">'.$content.'</a>';
+}
+
 // a map's name with its small picture, linked to its page
 function map_cell(string $map, string $size = 'xs', ?int $origin = null): string
 {

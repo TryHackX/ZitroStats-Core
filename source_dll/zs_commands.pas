@@ -1220,6 +1220,17 @@ begin
   Result := E.Match.GameStyle in [GS_CTF, GS_INF, GS_HTF];
 end;
 
+function CaptureStyle(Style: LongInt): Boolean;
+begin
+  Result := Style in [GS_CTF, GS_INF];
+end;
+
+procedure HoldStats(E: TZSEngine; Slot: LongInt; Points, HoldTime, TeamTime: Int64);
+begin
+  Row(E, Slot, ['HTF Points: ' + Num(Points), 'HTF Hold: ' + FormatDurationShort(HoldTime),
+    'HTF Team: ' + FormatDurationShort(TeamTime)], COLS3, WHITE);
+end;
+
 function WeaponView(const P: TPlayerProfile; Slot: LongInt): TWeaponView;
 var
   W: LongInt;
@@ -1746,8 +1757,8 @@ begin
     ListTopOnline(E, Slot)
   else if Cmd = 'topby' then
   begin
-    if (Rest = '') or SameText(Rest, 'help') then
-      TopByHelp(E, Slot)
+    if (Rest = '') or SameText(Rest, 'help') or SameText(Rest, 'help all') then
+      TopByHelp(E, Slot, SameText(Rest, 'help all'))
     { a text without a metric gets the help without a turn of the list limits }
     else if not HasPlayerMetric(Rest) or HeavyAllowed(E, Slot, Admin) then
       ListTopBy(E, Slot, Rest, 1);
@@ -1809,8 +1820,8 @@ begin
     ListTopMapsAround(E, Slot, Max(1, StrToIntDef(Arg, 1)))
   else if Cmd = 'topmapsby' then
   begin
-    if (Rest = '') or SameText(Rest, 'help') then
-      TopMapsByHelp(E, Slot)
+    if (Rest = '') or SameText(Rest, 'help') or SameText(Rest, 'help all') then
+      TopMapsByHelp(E, Slot, SameText(Rest, 'help all'))
     else if not HasMapMetric(Rest) or HeavyAllowed(E, Slot, Admin) then
       ListTopMapsBy(E, Slot, Rest, 1);
   end
