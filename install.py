@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Install a fresh ZitroStats game script or website from the public release."""
+"""Install or upgrade ZitroStats and optionally prepare its MariaDB database."""
 import argparse
 import getpass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,14 @@ MODES = ('climb', 'ctf', 'rscs', 'mixed')
 PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stats '
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
                  'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions').split()
+GAME_FILES = ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so')
+GAME_RIGHTS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX'
+WEB_RIGHTS = {
+    'zs_web_login_limits':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_login_events':'SELECT,INSERT,DELETE',
+    'zs_web_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_run_plays':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_run_totals':'SELECT,INSERT,UPDATE', 'zs_web_report_senders':'SELECT,INSERT,UPDATE',
+    'zs_web_run_reports':'SELECT,INSERT,UPDATE'
+}
 
 
 def secret(prompt):
@@ -51,6 +61,8 @@ def game(args):
     climb = args.mode == 'climb'
     engine = 'mysql-primary' if args.mysql_primary else ('mirror' if args.mirror else 'local')
     sql = engine != 'local'
+    if args.db_setup and not sql:
+        raise ValueError('--db-setup requires --mysql-primary or --mirror.')
     settings = ['[MySQL]', f'ServerID = {args.server_id}', f'Engine = {engine}']
     if sql:
         password = secret('Game database password: ')
@@ -68,38 +80,283 @@ def game(args):
     if args.live and not (climb and sql):
         raise ValueError('--live requires --mode climb and either --mysql-primary or --mirror.')
     def populate(stage):
-        for name in ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so'):
+        for name in GAME_FILES:
             shutil.copyfile(ROOT / name, stage / name)
         write_private(stage / 'settings.ini', '\n'.join(settings) + '\n')
+        if args.db_setup:
+            prepare_database(args, 'game', password)
     install_into(root / 'scripts' / 'ZitroStats-Core', populate)
     print('Enable [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini. Restart Soldat.')
 
 
-def grants(args):
+def validate_sql_names(args):
     for value in (args.database, args.user):
-        if not re.fullmatch(r'[A-Za-z0-9_]+', value):
+        if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', value):
             raise ValueError('For generated grants use a database and user containing letters, digits or underscores.')
-    if not re.fullmatch(r'[A-Za-z0-9_.:%-]+', args.account_host):
+    if not re.fullmatch(r'[A-Za-z0-9_.:%-]{1,255}', args.account_host):
         raise ValueError('Invalid SQL account host.')
-    print(f'USE \x60{args.database}\x60;')
-    print((ROOT / 'website/tools/security.sql').read_text(encoding='utf-8'))
-    print((ROOT / 'website/tools/player-auth.sql').read_text(encoding='utf-8'))
-    print((ROOT / 'website/tools/shared-accounts.sql').read_text(encoding='utf-8'))
+
+
+def website_grants(args, mariadb=False):
+    validate_sql_names(args)
+    yield f'USE `{args.database}`;'
+    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql'):
+        source = (ROOT / 'website/tools' / name).read_text(encoding='utf-8')
+        if mariadb and name != 'security.sql':
+            tables, procedure = source.split('DROP PROCEDURE IF EXISTS zs_web_check_player;', 1)
+            # Install the final verifier once. OR REPLACE preserves the grants of other sites.
+            source = tables
+            if name == 'shared-accounts.sql':
+                source += procedure.replace('CREATE PROCEDURE ', 'CREATE OR REPLACE PROCEDURE ', 1)
+        yield source
     user = f"'{args.user}'@'{args.account_host}'"
-    print(f'GRANT SELECT ON `{args.database}`.zs_web_login_directory TO {user};')
-    print(f'GRANT SELECT (server_id,profile_id,account_stamp,salt,iterations,codepage) ON `{args.database}`.zs_player_credentials TO {user};')
-    print(f'GRANT EXECUTE ON PROCEDURE `{args.database}`.zs_web_check_player TO {user};')
+    yield f'GRANT SELECT ON `{args.database}`.zs_web_login_directory TO {user};'
+    yield f'GRANT SELECT (server_id,profile_id,account_stamp,salt,iterations,codepage) ON `{args.database}`.zs_player_credentials TO {user};'
+    yield f'GRANT EXECUTE ON PROCEDURE `{args.database}`.zs_web_check_player TO {user};'
     for table in PUBLIC_TABLES:
         rights = 'SELECT,INSERT' if table == 'zs_climb_decisions' else 'SELECT'
         grant = f'GRANT {rights} ON \x60{args.database}\x60.{table} TO {user}'.replace("'", "''")
-        print(f"SET @zgrant=IF(EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() "
-              f"AND table_name='{table}'),'{grant}','DO 0');")
-        print('PREPARE zstmt FROM @zgrant; EXECUTE zstmt; DEALLOCATE PREPARE zstmt;')
-    for table, rights in [('zs_web_login_limits','SELECT,INSERT,UPDATE,DELETE'), ('zs_web_login_events','SELECT,INSERT,DELETE'),
-                          ('zs_web_ratings','SELECT,INSERT,UPDATE,DELETE'), ('zs_web_run_plays','SELECT,INSERT,UPDATE,DELETE'),
-                          ('zs_web_run_totals','SELECT,INSERT,UPDATE'),
-                          ('zs_web_report_senders','SELECT,INSERT,UPDATE'), ('zs_web_run_reports','SELECT,INSERT,UPDATE')]:
-        print(f'GRANT {rights} ON \x60{args.database}\x60.{table} TO {user};')
+        yield (f"SET @zgrant=IF(EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() "
+               f"AND table_name='{table}'),'{grant}','DO 0');")
+        yield 'PREPARE zstmt FROM @zgrant; EXECUTE zstmt; DEALLOCATE PREPARE zstmt;'
+    for table, rights in WEB_RIGHTS.items():
+        yield f'GRANT {rights} ON `{args.database}`.{table} TO {user};'
+
+
+def grants(args):
+    print('\n'.join(website_grants(args)))
+
+
+def check_application_grants(rows, args, role):
+    """Reject an administrator, role holder, or writer accidentally chosen as the website user."""
+    for (line,) in rows:
+        match = re.match(r'^GRANT (.+?) ON (.+?) TO ', line)
+        if not match or ' WITH GRANT OPTION' in line:
+            break
+        if role == 'game' and re.search(r'\bREQUIRE (SSL|X509|CIPHER|ISSUER|SUBJECT)\b', line):
+            raise ValueError('This account requires database TLS. The game writer uses TCP without native TLS. '
+                             'Set up a protected local connection before choosing a compatible game account.')
+        rights, obj = match.groups()
+        obj = obj.replace('`', '')
+        if obj == '*.*' and rights == 'USAGE':
+            continue
+        if role == 'game' and obj == args.database.replace('_', r'\_') + '.*':
+            if {r.strip() for r in rights.split(',')} <= set(GAME_RIGHTS.split(', ')):
+                continue
+            break
+        if obj == f'PROCEDURE {args.database}.zs_web_check_player' and rights == 'EXECUTE':
+            if role == 'web':
+                continue
+            break
+        if not obj.startswith(args.database + '.'):
+            break
+        table = obj.split('.', 1)[1]
+        if role == 'game':
+            break
+        if table == 'zs_player_credentials':
+            columns = re.fullmatch(r'SELECT\s*\(([^)]+)\)', rights.replace('`', ''))
+            allowed = {'server_id', 'profile_id', 'account_stamp', 'salt', 'iterations', 'codepage'}
+            if columns and {x.strip() for x in columns[1].split(',')} <= allowed:
+                continue
+            break
+        allowed = WEB_RIGHTS.get(table, '')
+        if table in PUBLIC_TABLES or table == 'zs_web_login_directory':
+            allowed = 'SELECT,INSERT' if table == 'zs_climb_decisions' else 'SELECT'
+        if allowed and {x.strip() for x in rights.split(',')} <= set(allowed.split(',')):
+            continue
+        break
+    else:
+        return
+    raise ValueError(f'The existing SQL account has privileges outside the {role} role on this database. '
+                     'Use a separate application account. Its current privileges were left intact.')
+
+
+def check_fresh_server_id(cur, args, tables):
+    schema = f'`{args.database}`'
+    if 'zs_db_meta' in tables:
+        cur.execute(f'SELECT 1 FROM {schema}.zs_db_meta WHERE name IN (%s,%s) LIMIT 1',
+                    (f'joined_{args.server_id}', f'push_{args.server_id}'))
+        if cur.fetchone():
+            raise ValueError('This ServerID was used by the shared Engine=mysql. Use upgrade-game on the '
+                             'original installation and retain its storage engine; see the migration guide.')
+    elif 'zs_db_accounts' in tables:
+        cur.execute(f'SELECT 1 FROM {schema}.zs_db_accounts LIMIT 1')
+        if cur.fetchone():
+            raise ValueError('Found a populated legacy shared database without ServerID metadata. '
+                             'Use upgrade-game with the original settings and follow the migration guide.')
+    scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
+                              'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
+                              'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports']
+    for table in sorted(tables.intersection(scoped)):
+        cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))
+        if cur.fetchone():
+            raise ValueError('This ServerID already has data. Upgrade the existing installation with '
+                             'upgrade-game (preserving settings and local state), or choose a new ServerID.')
+
+
+def prepare_database(args, role, app_password):
+    validate_sql_names(args)
+    if args.database.lower() in {'mysql', 'sys', 'performance_schema', 'information_schema', 'test'}:
+        raise ValueError('Choose a dedicated ZitroStats database.')
+    if args.user.casefold() in {'root', 'mysql', 'mariadb.sys', args.db_admin.casefold()}:
+        raise ValueError('Choose a dedicated application user distinct from the database administrator.')
+    if role == 'web' and args.db_setup == 'create':
+        raise ValueError('First prepare and start the game writer, then install the web role with --db-setup existing.')
+    try:
+        import pymysql
+        from pymysql.constants import CLIENT
+    except ImportError:
+        raise ValueError('Database setup needs PyMySQL. Install python3-pymysql or run python -m pip install PyMySQL.') from None
+    class SetupConnection(pymysql.connections.Connection):
+        def _request_authentication(self):
+            # PyMySQL otherwise silently continues without TLS when the server omits this capability.
+            if self.ssl and not self.server_capabilities & CLIENT.SSL:
+                raise ValueError('The remote database does not offer TLS.')
+            super()._request_authentication()
+
+    connection = dict(host=args.host, port=args.port, charset='utf8mb4', connect_timeout=10, autocommit=True)
+    if args.db_socket:
+        if args.host.lower() not in {'localhost', '127.0.0.1', '::1'}:
+            raise ValueError('Use --db-socket only for a local MariaDB host.')
+        connection['unix_socket'] = str(args.db_socket)
+        connection['ssl_disabled'] = True
+    elif args.db_ca or args.host.lower() not in {'localhost', '127.0.0.1', '::1'}:
+        connection['ssl'] = ssl.create_default_context(cafile=args.db_ca)
+    else:
+        connection['ssl_disabled'] = True
+    admin_password = getpass.getpass('Database administrator password (Enter for socket/passwordless login): ')
+    step = 'connecting as database administrator'
+    try:
+        # Multi-statements are used solely for the release's bundled SQL migrations.
+        with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
+                             client_flag=CLIENT.MULTI_STATEMENTS) as db, db.cursor() as cur:
+            if connection.get('ssl'):
+                cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+                cipher = cur.fetchone()
+                if not cipher or not cipher[1]:
+                    raise ValueError('The remote database connection must use verified TLS.')
+            cur.execute('SELECT VERSION(), CURRENT_USER()')
+            version, administrator = cur.fetchone()
+            if 'mariadb' not in version.lower():
+                raise ValueError('Automatic database setup requires MariaDB. Use install.py grants for MySQL.')
+            if administrator.split('@', 1)[0].casefold() == args.user.casefold():
+                raise ValueError('The application account must differ from the database administrator.')
+            # Serialize setup in this schema; MariaDB releases the lock on disconnect.
+            lock = 'zitrostats.install.' + sha256(args.database.casefold().encode()).hexdigest()[:40]
+            cur.execute('SELECT GET_LOCK(%s,10)', (lock,))
+            if cur.fetchone()[0] != 1:
+                raise ValueError('Another database setup is running. Retry after it completes.')
+            step = 'checking the selected schema'
+            cur.execute('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME=BINARY %s '
+                        'OR (@@lower_case_table_names<>0 AND BINARY LOWER(SCHEMA_NAME)=BINARY LOWER(%s))',
+                        (args.database, args.database))
+            schema = cur.fetchone()
+            if args.db_setup == 'existing' and not schema:
+                raise ValueError('The selected database does not exist. Check --database or choose --db-setup create.')
+            if args.db_setup == 'create' and schema:
+                raise ValueError('The selected database already exists. To use it explicitly choose --db-setup existing.')
+            tables = set()
+            if schema:
+                args.database = schema[0]
+                cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (args.database,))
+                tables = {r[0] for r in cur.fetchall()}
+                if tables and not tables.intersection(PUBLIC_TABLES + ['zs_db_accounts', 'zs_game_stores']):
+                    raise ValueError('The selected nonempty database has no recognized ZitroStats tables.')
+                if role == 'game' and any(not name.startswith('zs_') for name in tables):
+                    raise ValueError('This database also contains unrelated tables. Automatic game-writer grants '
+                                     'require a dedicated database. Keep the existing account or grant access manually.')
+            if role == 'web' and not {'zs_players', 'zs_maps', 'zs_server'} <= tables:
+                raise ValueError('Start the game with website tables enabled before applying the web grants.')
+            if args.command == 'game' and schema:
+                check_fresh_server_id(cur, args, tables)
+            step = 'checking the application account'
+            account = (args.user, args.account_host)
+            if role == 'game':
+                cur.execute("SHOW GLOBAL VARIABLES LIKE 'require_secure_transport'")
+                setting = cur.fetchone()
+                if setting and setting[1].upper() == 'ON':
+                    raise ValueError('This MariaDB requires secure transport. The game writer uses TCP without '
+                                     'native TLS. Configure a TLS-terminating local proxy for the game before '
+                                     'using the manual setup.')
+            cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', account)
+            exists = bool(cur.fetchone())
+            if exists:
+                cur.execute('SHOW GRANTS FOR %s@%s', account)
+                check_application_grants(cur.fetchall(), args, role)
+            else:
+                step = 'creating the application account'
+                cur.execute('CREATE USER %s@%s IDENTIFIED BY %s', (*account, app_password))
+            step = 'verifying the application password and matching account host'
+            app_connection = connection.copy()
+            if role == 'game':
+                app_connection.pop('unix_socket', None)
+            with SetupConnection(**app_connection, user=args.user, password=app_password.encode('utf-8')) as app, app.cursor() as check:
+                check.execute('SELECT CURRENT_USER()')
+                if check.fetchone()[0] != '@'.join(account):
+                    raise ValueError('Credentials matched a different SQL account host. Check --account-host '
+                                     'and run setup from the application host.')
+            if not schema:
+                step = 'creating the selected schema'
+                cur.execute(f'CREATE DATABASE `{args.database}` CHARACTER SET utf8mb4')
+            step = f'applying {role} privileges and schema'
+            if role == 'game':
+                scope = args.database.replace('_', r'\_')
+                cur.execute(f'GRANT {GAME_RIGHTS} ON `{scope}`.* TO %s@%s', account)
+            else:
+                for statement in website_grants(args, mariadb=True):
+                    cur.execute(statement)
+                    while cur.nextset():
+                        pass
+        print(f'MariaDB {role} setup completed for {args.database} and {args.user}@{args.account_host}.')
+    except pymysql.MySQLError as exc:
+        # Some server diagnostics include part of the SQL; never print passwords or verifier hashes.
+        number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
+        raise ValueError(f'MariaDB error {number} while {step}. Check credentials, host, TLS and '
+                         'administrator privileges. Existing application passwords are never reset. '
+                         'If a new database was created, retry with --db-setup existing.') from None
+
+
+def database(args):
+    password = secret('Application database password (existing or chosen new password): ')
+    prepare_database(args, args.role, password)
+
+
+def upgrade_game(args):
+    root = args.target.resolve()
+    target = root / 'scripts' / 'ZitroStats-Core'
+    if not (root / 'server.ini').is_file() or not (target / 'main.pas').is_file():
+        raise ValueError('Pass the existing Soldat server directory containing the installed script.')
+    if target.resolve() == ROOT:
+        raise ValueError('Extract the new release separately from the active game before upgrading.')
+    backup_root = root / 'zitrostats-backups'
+    backup_root.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.zitrostats-upgrade-', dir=target.parent) as temp:
+        stage = Path(temp)
+        for name in GAME_FILES:
+            shutil.copy2(ROOT / name, stage / name)
+        backup = Path(tempfile.mkdtemp(prefix='program-', dir=backup_root))
+        names = (*GAME_FILES, 'main.psb')
+        for name in names:
+            path = target / name
+            if path.exists():
+                shutil.copy2(path, backup / name)
+        replaced = []
+        try:
+            for name in GAME_FILES:
+                os.replace(stage / name, target / name)
+                replaced.append(name)
+            (target / 'main.psb').unlink(missing_ok=True)
+        except OSError:
+            for name in reversed(replaced):
+                if (backup / name).is_file():
+                    shutil.copy2(backup / name, stage / name)
+                    os.replace(stage / name, target / name)
+                else:
+                    (target / name).unlink()
+            raise
+    print(f'Program files upgraded. Previous binaries and script: {backup}')
+    print('Start Soldat with the existing settings.ini. The native writer updates its game tables on startup. '
+          'Check existing players and scores before changing storage engines.')
 
 
 def website(args):
@@ -145,6 +402,8 @@ def website(args):
         sprites=src/'assets'/'replay-sprites'
         if sprites.is_dir():
             shutil.copytree(sprites,stage/'assets'/'replay-sprites')
+        if args.db_setup:
+            prepare_database(args, 'web', dbpass)
         subprocess.run([args.php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
@@ -154,18 +413,30 @@ def website(args):
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     sub=cli.add_subparsers(dest='command',required=True)
-    for name,desc in [('game','install the Script Core 3 game script'),('web','install the PHP website'),('grants','print the SQL for the website account')]:
+    upgrade = sub.add_parser('upgrade-game', help='upgrade program files on a stopped, backed-up game server, preserving its settings and data')
+    upgrade.add_argument('target', type=Path)
+    for name,desc in [('game','install the Script Core 3 game script'),('web','install the PHP website'),
+                      ('grants','print the SQL for the website account'),('database','prepare MariaDB without installing files')]:
         p=sub.add_parser(name,help=desc)
         p.add_argument('--database',default='soldat_stats')
-        p.add_argument('--user',default='zitrostats' if name=='game' else 'zitroweb')
+        p.add_argument('--user', default=None if name=='database' else ('zitrostats' if name=='game' else 'zitroweb'))
+        p.add_argument('--account-host',default='localhost',help='host part of the MariaDB application account')
         if name=='grants':
-            p.add_argument('--account-host',default='localhost')
+            continue
+        p.add_argument('--host',default='127.0.0.1')
+        p.add_argument('--port',type=int,default=3306)
+        p.add_argument('--db-setup', choices=('create','existing'), required=name=='database',
+                       help='provision a new MariaDB database or use an existing database; prompts for administrator credentials')
+        p.add_argument('--db-admin', default='root', help='database administrator for optional provisioning')
+        transport = p.add_mutually_exclusive_group()
+        transport.add_argument('--db-socket', type=Path, help='local MariaDB Unix socket for installer authentication')
+        transport.add_argument('--db-ca', type=Path, help='CA bundle for a verified TLS connection')
+        if name=='database':
+            p.add_argument('--role', choices=('game','web'), required=True)
             continue
         p.add_argument('target',type=Path)
         p.add_argument('--mode',choices=MODES,required=True)
         p.add_argument('--server-id',type=int,required=True)
-        p.add_argument('--host',default='127.0.0.1')
-        p.add_argument('--port',type=int,default=3306)
         if name=='game':
             storage=p.add_mutually_exclusive_group()
             storage.add_argument('--mirror',action='store_true',help='local game files with SQL tables for the website')
@@ -181,9 +452,11 @@ def main():
             p.add_argument('--timezone',default='UTC')
             p.add_argument('--public-url',default='',help='public HTTPS site URL for Steam sign-in and shared links')
     args=cli.parse_args()
-    if args.command!='grants' and not (1<=args.server_id<=65535 and 1<=args.port<=65535):
+    if args.command=='database' and args.user is None:
+        args.user = 'zitrostats' if args.role=='game' else 'zitroweb'
+    if not (1<=getattr(args,'server_id',1)<=65535 and 1<=getattr(args,'port',3306)<=65535):
         cli.error('Server ID and database port must be between 1 and 65535.')
-    {'game':game,'web':website,'grants':grants}[args.command](args)
+    {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game}[args.command](args)
 
 
 if __name__ == '__main__':

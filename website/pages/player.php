@@ -105,7 +105,7 @@ function player_podium(array $accounts, array $link): void
     echo '</tr></thead><tbody>';
     foreach ($times as $r) {
         $sid=(int)$r['server_id'];
-        echo '<tr><td class="pos p'.(int)$r['rank_pos'].'">'.(int)$r['rank_pos'].'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'map','map'=>$r['map_name'],'mode'=>$r['climb_mode']])).'" class="mapname">'.map_thumb($r['map_name'],'xs',$sid).'<span>'.h($r['map_name']).'</span></a></td><td>'.h(mode_name($r['climb_mode'])).'</td><td>'.h(fmt_ticks($r['best_ticks']))
+        echo '<tr><td class="pos p'.(int)$r['rank_pos'].'">'.(int)$r['rank_pos'].'</td><td>'.map_cell($r['map_name'],'xs',$sid,$r['climb_mode']).'</td><td>'.h(mode_name($r['climb_mode'])).'</td><td>'.h(fmt_ticks($r['best_ticks']))
             .($r['status']==='approved' ? '' : ' '.status_badge($r['status'])).'</td>';
         if (all_servers_view()) echo '<td>'.h(cfg('servers')[$sid]).'</td>';
         echo '</tr>';

@@ -1,4 +1,5 @@
 """Browser checks for the disposable two-server rotation fixture (base.pms installed)."""
+import json
 import re
 import time
 import zipfile
@@ -15,6 +16,21 @@ def check_preview(page, link, touch=False, polygons=1):
     viewer = page.frame_locator('dialog iframe')
     zoom = viewer.locator('button').filter(has=viewer.locator('i.fa-plus'))
     zoom.wait_for()
+    # A working button can still be blank inside the independent iframe.
+    icons = viewer.locator('.rp-icon-button i')
+    glyphs = icons.evaluate_all("""async nodes => {
+        await document.fonts.ready;
+        const loaded = Array.from(document.fonts).filter(face => face.status === 'loaded');
+        return nodes.map(icon => {
+            const style = getComputedStyle(icon, '::before');
+            const size = icon.getBoundingClientRect();
+            return size.width > 0 && size.height > 0 &&
+                loaded.some(face => face.family.includes('Font Awesome') &&
+                    style.fontFamily.includes(face.family.replace(/["']/g, ''))) &&
+                !!style.getPropertyValue('--fa').trim() && style.content !== 'none' && style.content !== 'normal';
+        });
+    }""")
+    assert len(glyphs) >= 2 and all(glyphs), glyphs
     map_box = viewer.locator('.replay')
     assert map_box.evaluate('e=>e.zsViewer.pms.polys.length') == polygons
     before = map_box.evaluate('e=>e.zsViewer.cam.z')
@@ -139,6 +155,37 @@ def check_packages(page, url, state, browser):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         duplicate = page.locator('.package-review').filter(has_text='Duplikat paczki')
         assert duplicate.locator('button[value=approve]').count() == 0
+    for width in (360,1440):
+        page.set_viewport_size({'width':width,'height':820})
+        if width==1440:
+            # Legacy workers kept the ZIP and classified an installed duplicate as pending.
+            legacy='d'*32
+            staged_zip=state/'exchange/inbox'/(legacy+'.zip')
+            staged_zip.write_bytes(original)
+            worker.apply(dict(action='inspect',id=legacy))
+            record=state/'exchange/reviews'/(legacy+'.json')
+            review=json.loads(record.read_text(encoding='utf-8'))
+            review.update(status='pending',blocked_reason='installed')
+            record.write_text(json.dumps(review),encoding='utf-8')
+            staged_zip.write_bytes(original)
+        page.goto(url+'admin&a=maplist')
+        duplicate=page.locator('.package-review').filter(has_text='Duplikat paczki')
+        duplicate.locator(':scope > summary').click()
+        remove=duplicate.get_by_role('button',name='Usuń duplikat')
+        assert remove.is_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        with page.expect_navigation():
+            remove.click()
+        worker.jobs()
+        duplicate.wait_for(state='detached')
+        page.reload()
+        assert duplicate.count()==0
+        assert page.locator('.package-review').filter(has_text='new').count()==1
+        assert worker.root.joinpath('maps/base.pms').is_file()
+        if width==1440: assert not staged_zip.exists()
+    assert uploader.goto(receipt_url).ok
+    assert receipt.get_attribute('data-state')=='duplicate_removed'
+    assert page.context.request.get(receipt_url).status==404
     assert not errors, errors
     js_off.close()
     guest.close()

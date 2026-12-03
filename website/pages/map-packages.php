@@ -68,6 +68,7 @@ function rotation_status_label(string $status): string
         'approved'=>rot_label('Installed','Zainstalowano'),
         'rejected'=>rot_label('Rejected','Odrzucono'),
         'duplicate'=>rot_label('Duplicate package','Duplikat paczki'),
+        'duplicate_removed'=>rot_label('Duplicate removed','Usunięto duplikat'),
         'invalid'=>rot_label('Validation failed','Błąd walidacji'),
         'failed'=>rot_label('Inspection interrupted','Przerwano weryfikację'),
         default=>rot_label('Unknown status','Nieznany status'),
@@ -89,11 +90,13 @@ function rotation_issue_label(string $reason): string
 function rotation_receipt_status(string $dir, string $id): array
 {
     $path = $dir.'/reviews/'.$id.'.json';
-    $record = is_file($path) ? json_decode(file_get_contents($path), true, 32, JSON_THROW_ON_ERROR) : [];
+    $data = @file_get_contents($path);
+    $record = $data === false ? [] : json_decode($data, true, 32, JSON_THROW_ON_ERROR);
     $status = $record['status'] ?? 'waiting';
     if (!$record && is_file($dir.'/jobs/'.$id.'.json')) {
         $job = json_decode(file_get_contents($dir.'/jobs/'.$id.'.json'), true, 8);
         if (($job['status'] ?? '') === 'error') $status = 'failed';
+        elseif (($job['outcome'] ?? '') === 'duplicate_removed') $status = 'duplicate_removed';
     }
     $message = match ($status) {
         'waiting'=>rot_label('The game host will check the maps, assets and installed versions.','Serwer gry sprawdzi mapy, pliki zasobów i zainstalowane wersje.'),
@@ -102,6 +105,7 @@ function rotation_receipt_status(string $dir, string $id): array
             : rotation_issue_label($record['blocked_reason']),
         'approved'=>rot_label('A moderator approved the installation.','Moderator zatwierdził instalację.'),
         'rejected'=>rot_label('A moderator declined this submission.','Moderator odrzucił zgłoszenie.'),
+        'duplicate_removed'=>rot_label('A moderator removed this duplicate submission.','Moderator usunął to powtórzone zgłoszenie.'),
         'failed'=>rot_label('The host could not inspect the submission. Give its number to a moderator.','Serwer nie ukończył weryfikacji. Przekaż numer zgłoszenia moderatorowi.'),
         default=>rotation_issue_label($record['reason'] ?? ''),
     };
@@ -165,10 +169,12 @@ function rotation_upload_form(int $sid, array $policy): void
         .'<span role="status" aria-live="polite"></span></div></form></details>';
 }
 
-function rotation_review_card(array $review, string $fields): void
+function rotation_review_card(array $review, string $fields, array $registered): void
 {
     $maps = $review['maps'];
     $status = $review['status'];
+    $duplicate = $status==='duplicate' || ($status==='pending' && in_array($review['blocked_reason'] ?? '', ['installed','pending'], true));
+    if ($duplicate) $status='duplicate';
     $tone = match ($status) { 'approved'=>'ok', 'invalid','rejected'=>'bad', 'pending'=>'info', default=>'warn' };
     $title = $maps[0]['name'] ?? '#'.substr($review['id'], 0, 8);
     if (count($maps)>1) $title .= ' +'.(count($maps)-1);
@@ -180,7 +186,7 @@ function rotation_review_card(array $review, string $fields): void
     foreach ($maps as $map) if (!$blocked && !empty($map['missing'])) $blocked = 'missing';
     if ($blocked || in_array($status, ['invalid','duplicate'], true)) {
         echo '<p class="note warn">'.h(rotation_issue_label($blocked ?: ($review['reason'] ?? ''))).'</p>';
-        if (!empty($review['error'])) echo '<p class="small dim">'.h($review['error']).'</p>';
+        if (!$duplicate && !empty($review['error'])) echo '<p class="small dim">'.h($review['error']).'</p>';
     }
     foreach ($maps as $map) {
         echo '<div class="package-map">';
@@ -189,7 +195,9 @@ function rotation_review_card(array $review, string $fields): void
                 .h(url(['p'=>'maplist','s'=>server_id(),'image'=>$map['thumb']])).'">';
             echo map_preview_link($map['name'],server_id(),$thumb,$review['id']);
         }
-        echo '<div>'.(count($maps) > 1 ? '<strong>'.h($map['name']).'</strong>' : '').'<dl class="package-metrics">';
+        $profile = $registered[mb_strtolower($map['name'])] ?? null;
+        $caption = $profile !== null ? map_link($profile) : (count($maps) > 1 ? h($map['name']) : '');
+        echo '<div>'.($caption !== '' ? '<strong>'.$caption.'</strong>' : '').'<dl class="package-metrics">';
         foreach ([
             rot_label('Dimensions','Wymiary')=>(int)$map['width'].' × '.(int)$map['height'],
             rot_label('Polygons','Polygony')=>(int)$map['polygons'],
@@ -201,7 +209,10 @@ function rotation_review_card(array $review, string $fields): void
     if ($review['conflicts']) rotation_review_paths(rot_label('Conflicting files','Konflikty plików'), $review['conflicts']);
     if (!empty($review['updates'])) rotation_review_paths(rot_label('Maps to replace','Mapy do zastąpienia'), $review['updates'], true);
     if ($review['files']) rotation_review_manifest($review);
-    if ($status==='pending') {
+    if ($duplicate && empty($review['installing'])) {
+        echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
+            .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete').h(rot_label('Remove duplicate','Usuń duplikat')).'</button></div></form>';
+    } elseif ($status==='pending') {
         echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if (!$blocked) {
             if (!empty($review['updates'])) echo '<label><input type="checkbox" name="confirm_updates" required> '.h(rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';

@@ -140,8 +140,9 @@ function page_preview(): void
     header('X-Frame-Options: SAMEORIGIN');
     header('Content-Type: text/html; charset=utf-8');
     echo '<!doctype html><html lang="'.h(lang()).'" data-theme="'.h(site_theme()).'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        .'<meta name="robots" content="noindex"><title>'.h($map).'</title><link rel="stylesheet" href="'.h(asset('style.css')).'">'
-        .'<script defer src="'.h(asset('app.js')).'"></script></head><body class="preview-document"><main aria-label="'.h($map).'">';
+        .'<meta name="robots" content="noindex"><title>'.h($map).'</title>';
+    site_stylesheets();
+    echo '<script defer src="'.h(asset('app.js')).'"></script></head><body class="preview-document"><main aria-label="'.h($map).'">';
     $archived = false;
     if ($private && !is_file($archive)) {
         $local = asset_find('pms',basename($pms));

@@ -89,6 +89,65 @@ class RotationTests(unittest.TestCase):
             self.worker.apply(dict(action='approve',id='4'*32,ref=later.stem))
         self.assertEqual(self.review(later)['blocked_reason'],'installed')
 
+    def test_removing_duplicates_preserves_shared_files_rotation_and_pending_owner(self):
+        self.worker.catalog()
+        installed=self.package([('maps/base.pms',map_bytes())])
+        first=self.inspect(installed)
+        public_thumb=self.state/'thumbs'/(first['maps'][0]['thumb']+'.png')
+        gameside=self.root/'maps/base.pms'
+        before=rotation(self.root)
+        self.worker.apply(dict(action='deduplicate',id='a'*32,ref=installed.stem))
+        self.assertTrue(public_thumb.is_file())
+        self.assertEqual(gameside.read_bytes(),map_bytes())
+        self.assertEqual(rotation(self.root),before)
+        self.assertFalse((self.state/'reviews'/(installed.stem+'.json')).exists())
+        self.worker.apply(dict(action='deduplicate',id='b'*32,ref=installed.stem))
+        receipt=json.loads((self.state/'jobs'/(installed.stem+'.json')).read_text())
+        self.assertEqual(receipt['outcome'],'duplicate_removed')
+
+        items=[('maps/new.pms',map_bytes()+bytes(1))]
+        owner=self.package(items,'2')
+        pending=self.inspect(owner)
+        copy=self.package(items,'3')
+        self.assertEqual(self.inspect(copy)['reason'],'pending')
+        self.worker.apply(dict(action='deduplicate',id='c'*32,ref=copy.stem))
+        self.assertTrue((self.state/'thumbs'/(pending['maps'][0]['thumb']+'.png')).is_file())
+        self.assertTrue(owner.is_file())
+        self.assertEqual(self.review(owner),pending)
+        self.assertEqual(self.inspect(self.package(items,'4'))['reason'],'pending')
+        with self.assertRaisesRegex(ValueError,'Only duplicate'):
+            self.worker.apply(dict(action='deduplicate',id='c'*32,ref=owner.stem))
+        with self.assertRaisesRegex(ValueError,'Unknown submission'):
+            self.worker.apply(dict(action='deduplicate',id='c'*32,ref='9'*32))
+
+    def test_legacy_duplicate_removal_reclaims_orphan_preview_and_survives_retry(self):
+        items=[('maps/off_rotation.pms',map_bytes()+bytes(1))]
+        archive=self.package(items)
+        review=self.inspect(archive)
+        (self.root/'maps/off_rotation.pms').write_bytes(items[0][1])
+        record=self.state/'reviews'/(archive.stem+'.json')
+        thumb=self.state/'thumbs'/(review['maps'][0]['thumb']+'.png')
+        review.pop('schema')
+        record.write_text(json.dumps(review))
+        self.worker.scan()
+        self.worker.restore_reviews()
+        review=self.review(archive)
+        self.assertEqual(review['blocked_reason'],'installed')
+        self.assertTrue(archive.is_file() and thumb.is_file())
+        job=dict(action='deduplicate',id='d'*32,ref=archive.stem)
+        record.write_text(json.dumps(dict(review,installing='e'*32)))
+        with self.assertRaisesRegex(ValueError,'Only duplicate'):
+            self.worker.apply(job)
+        self.assertTrue(record.is_file() and archive.is_file())
+        record.write_text(json.dumps(review))
+        with patch('map_rotation.save',side_effect=OSError('Interrupted')):
+            with self.assertRaises(OSError):
+                self.worker.apply(job)
+        self.assertTrue(record.is_file())
+        self.worker.apply(job)
+        self.assertFalse(record.exists() or archive.exists() or thumb.exists())
+        self.assertEqual((self.root/'maps/off_rotation.pms').read_bytes(),items[0][1])
+
     def test_reviewed_map_update_keeps_previous_pms_and_rechecks_its_version(self):
         original=map_bytes()
         updated=original+bytes(2)

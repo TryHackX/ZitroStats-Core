@@ -1218,9 +1218,11 @@ function climb_player_directory(int $sid): void
         if ($runs) {
             echo '<section class="directory-history"><h2>'.site_icon('history').' '.h(t('last_runs')).'</h2><div class="recent-runners">';
             foreach ($runs as $r) {
-                $address=url(['p'=>'run','run'=>(int)$r['run_id']]);
-                $preview = map_thumb($r['map_name'],'md') ?: site_icon('maps');
-                echo '<article class="card recent-run"><a class="run-preview" href="'.h($address).'" aria-label="'.h(t('run').' #'.$r['run_id'].' · '.$r['map_name']).'">'.$preview.'</a>'
+                $preview = map_thumb_preview($r['map_name'],'md',$sid);
+                if ($preview === '') {
+                    $preview = '<a href="'.h(url(['p'=>'run','run'=>(int)$r['run_id']])).'" aria-label="'.h(t('run').' #'.$r['run_id'].' · '.$r['map_name']).'">'.site_icon('maps').'</a>';
+                }
+                echo '<article class="card recent-run"><span class="run-preview">'.$preview.'</span>'
                     .'<div class="run-caption"><strong>'.map_link($r['map_name']).'</strong><p>'.player_link((int)$r['account_id'],$r['player_name']).' <span class="mode">'.h(mode_name($r['climb_mode'])).'</span></p>'
                     .'<div class="run-clock">'.site_icon('timer').run_link((int)$r['run_id'],fmt_ms($r['ms'])).($r['status']==='approved' ? '' : status_badge($r['status'])).'</div><small>'.h(fmt_date($r['run_date'])).'</small></div></article>';
             }
@@ -1292,8 +1294,12 @@ function page_demo(): void
             foreach (['date'=>'demo_when','map'=>'demo_map','size'=>'demo_size','file'=>'demo_filename'] as $key=>$label)
                 echo order_header($key,t($label),$order,$params+['q'=>$find],$key==='size'?'r':'','demo-files');
             echo '</tr></thead><tbody>';
-            foreach (array_slice($list, $off, $per, true) as $name => ['size'=>$size,'time'=>$time,'map'=>$dm]) {
-                echo '<tr><td class="nowrap">' . h(date('Y-m-d H:i', $time)) . '</td><td>' . ($dm !== '' ? '<span class="mapname">' . map_thumb($dm, 'xs') . '<span>' . h($dm) . '</span></span>' : '') . '</td><td class="r">'
+            $visible = array_slice($list, $off, $per, true);
+            $registered = registered_map_names(server_id(),array_column($visible,'map'));
+            foreach ($visible as $name => ['size'=>$size,'time'=>$time,'map'=>$dm]) {
+                $map = $registered[mb_strtolower($dm)] ?? null;
+                $caption = $map === null ? h($dm) : map_link($map);
+                echo '<tr><td class="nowrap">' . h(date('Y-m-d H:i', $time)) . '</td><td>' . ($dm !== '' ? '<span class="mapname">' . map_thumb_preview($dm) . $caption . '</span>' : '') . '</td><td class="r">'
                     . h(number_format($size / 1024, 0, ',', ' ')) . ' KB</td><td><a href="' . h(url(['file'=>$name,'page'=>$page,'q'=>$find]+$params))
                     . '">' . h((string) $name) . '</a></td></tr>';
             }
@@ -1356,10 +1362,10 @@ function map_cards(array $maps): string
     $records = map_record_runs($maps);
     $out = '<div class="mapcards">';
     foreach ($maps as $m) {
-        $thumb = map_thumb($m['map_name'], 'md');
+        $thumb = map_thumb_preview($m['map_name'], 'md');
         $tier = (int) $m['tier_used'];
-        $out .= '<article class="mapcard"><a href="' . h(url(['p'=>'map','map'=>$m['map_name']])) . '" aria-label="'.h($m['map_name']).'">'
-            . ($thumb !== '' ? $thumb : '<span class="thumb md none"></span>') . '</a><span class="mc-body"><span class="mc-name">'.map_link($m['map_name'])
+        $out .= '<article class="mapcard">'
+            . ($thumb ?: '<span class="thumb md none"></span>') . '<span class="mc-body"><span class="mc-name">'.map_link($m['map_name'])
             . '</span><span class="mc-tier t' . $tier . '">' . h(tier_name($tier)) . '</span><span class="mc-wr">'
             . ((int)$m['pure_wr_ticks'] ? wr_cell((int)$m['pure_wr_ticks'],(int)$m['pure_wr_id'],$names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0) : h(t('unbeaten')))
             . '</span><span class="mc-n dim">'.h(t('runs_n',(int)$m['runs'])).'</span></span></article>';
@@ -1596,8 +1602,7 @@ function maps_climb_list(): void
         t('first_finish'), 'r') . '</tr></thead><tbody>';
     foreach ($maps as $m) {
         $tier = (int) $m['tier_used'];
-        $thumb = map_thumb($m['map_name'], 'sm');
-        echo '<tr><td class="thumbcell">' . ($thumb !== '' ? '<a href="' . h(url(['p' => 'map', 'map' => $m['map_name']])) . '">' . $thumb . '</a>' : '')
+        echo '<tr><td class="thumbcell">' . map_thumb_preview($m['map_name'], 'sm', $sid)
             . '</td><td class="mapname-cell">' . map_link($m['map_name']) . '</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['map_name'],[$sid],$mine).'</td>' : '')
             . '<td>' . h($m['kind']) . '</td><td><span class="tier t' . $tier . '">'
@@ -1662,10 +1667,7 @@ function maps_all_list(): void
     }
     echo '</tr></thead><tbody>';
     foreach ($maps as $m) {
-        $thumb = map_thumb($m['name'], 'sm');
-        $href = h(url(['p' => 'map', 'map' => $m['name']]));
-        echo '<tr><td class="thumbcell">' . ($thumb !== '' ? '<a href="' . $href . '">' . $thumb . '</a>' : '') . '</td><td class="mapname-cell"><a href="'
-            . $href . '">' . h($m['name']) . '</a></td>'
+        echo '<tr><td class="thumbcell">' . map_thumb_preview($m['name'], 'sm', $sid) . '</td><td class="mapname-cell">'.map_link($m['name']).'</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['name'],[$sid],$mine).'</td>' : '')
             . '<td class="r">' . fmt_num($m['plays']) . '</td><td class="r">' . fmt_num($m['kills'])
             . '</td><td class="r">' . fmt_num($m['caps']) . '</td><td class="r">' . h(fmt_hours($m['playtime_sec'])) . '</td><td class="r dim">'
@@ -1679,11 +1681,10 @@ function map_cards_all(array $maps): string
 {
     $out = '<div class="mapcards">';
     foreach ($maps as $m) {
-        $thumb = map_thumb($m['name'], 'md');
-        $out .= '<a class="mapcard" href="' . h(url(['p' => 'map', 'map' => $m['name']])) . '">' . ($thumb !== '' ? $thumb
-            : '<span class="thumb md none"></span>') . '<span class="mc-body"><span class="mc-name">' . h($m['name']) . '</span><span class="mc-wr">'
+        $thumb = map_thumb_preview($m['name'], 'md');
+        $out .= '<article class="mapcard">' . ($thumb ?: '<span class="thumb md none"></span>') . '<span class="mc-body"><span class="mc-name">' . map_link($m['name']) . '</span><span class="mc-wr">'
             . h(t('plays')) . ': ' . fmt_num($m['plays']) . ' &middot; ' . h(t('st_kills')) . ': ' . fmt_num($m['kills']) . '</span><span class="mc-n dim">'
-            . h(fmt_hours($m['playtime_sec'])) . ' &middot; ' . h(fmt_date($m['last_played'], false)) . '</span></span></a>';
+            . h(fmt_hours($m['playtime_sec'])) . ' &middot; ' . h(fmt_date($m['last_played'], false)) . '</span></span></article>';
     }
     return $out . '</div>';
 }
@@ -1713,7 +1714,7 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
     echo '<header class="map-title"><h1>' . $heading . '</h1>' . ($links === '' ? '' : '<div class="chips">' . $links . '</div>') . '</header>'
         . '<div class="map-overview' . ($viewer === '' ? ' facts-only' : '') . '">';
     if ($viewer !== '') {
-        $thumbnail = map_thumb($map, 'lg');
+        $thumbnail = map_thumb_preview($map, 'lg');
         $enlarge = map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')));
         echo '<section class="card map-media"><div class="map-media-heading"><h2>' . h($viewerTitle) . '</h2>'.$enlarge.'</div><div class="map-stage">' . $viewer
             . '<noscript><div class="map-fallback">' . ($thumbnail !== '' ? $thumbnail : h(t('map_requires_js'))) . '</div></noscript></div></section>';
@@ -2007,10 +2008,13 @@ function map_details(string $map, array $j): void
         $uk = heat_url($map, $cells, 'kills');
         $ud = heat_url($map, $cells, 'deaths');
         if ($uk !== '') {
-            echo '<section class="card"><h2>' . site_icon('maps') . h(t('heat_title')) . '</h2><p class="dim small">' . h(t('heat_hint')) . '</p><div class="heatpair">'
-                . '<figure><img class="thumb lg" src="' . h($uk) . '" width="640" height="480" alt="" loading="lazy"><figcaption>' . h(t('heat_kills'))
-                . '</figcaption></figure><figure><img class="thumb lg" src="' . h($ud) . '" width="640" height="480" alt="" loading="lazy"><figcaption>'
-                . h(t('heat_deaths')) . '</figcaption></figure></div></section>';
+            echo '<section class="card"><h2>' . site_icon('maps') . h(t('heat_title')) . '</h2><p class="dim small">' . h(t('heat_hint')) . '</p><div class="heatpair">';
+            foreach (['heat_kills'=>$uk,'heat_deaths'=>$ud] as $key=>$href) {
+                $label = t($key);
+                $image = '<img class="thumb lg" src="'.h($href).'" width="640" height="480" alt="" loading="lazy">';
+                echo '<figure>'.map_preview_anchor($map.' · '.$label,$href,$image,true).'<figcaption>'.h($label).'</figcaption></figure>';
+            }
+            echo '</div></section>';
         }
     }
 }

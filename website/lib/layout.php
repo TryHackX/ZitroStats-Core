@@ -20,6 +20,16 @@ function site_icon(string $key): string
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
 
+function site_stylesheets(): void
+{
+    $icons = active_icons();
+    $font = $icons ? base_path().'index.php?p=iconfont&v='.$icons['hash'] : base_path().'assets/fa-solid-900.woff2';
+    echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
+    echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
+    echo '<link rel="stylesheet" href="'.h(asset('style.css')).'">';
+    if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
+}
+
 function page_head(string $title, string $active = '', string $description = '', array $canonical = [], string $previewMap = ''): void
 {
     $site = (string) cfg('title', 'ZitroStats');
@@ -70,12 +80,7 @@ function page_head(string $title, string $active = '', string $description = '',
             }
         }
     }
-    $icons = active_icons();
-    $font = $icons ? base_path().'index.php?p=iconfont&v='.$icons['hash'] : base_path().'assets/fa-solid-900.woff2';
-    echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
-    echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
-    echo '<link rel="stylesheet" href="' . h(asset('style.css')) . '">';
-    if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
+    site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
     echo '</head><body><a class="skip-link" href="#content">'.h(t('skip_content')).'</a><header class="top"><div class="wrap top-in">';
     echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';

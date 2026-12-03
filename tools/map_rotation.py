@@ -144,6 +144,39 @@ class Worker:
             review['schema']=2
             self.save_review(record,review)
 
+    def remove_duplicate(self, ref):
+        record = self.state/'reviews'/(ref+'.json')
+        receipt = self.state/'jobs'/(ref+'.json')
+        review = doc(record)
+        if review is None and doc(receipt, {}).get('outcome') == 'duplicate_removed':
+            return
+        require(review and review.get('id') == ref, 'Unknown submission')
+        duplicate = review['status'] == 'duplicate' or (
+            review['status'] == 'pending' and review.get('blocked_reason') in ('installed','pending'))
+        require(duplicate and not review.get('installing'), 'Only duplicate submissions can be removed')
+
+        # Thumbnails are content-addressed and shared with the public catalog and other reviews.
+        unused = {m['thumb'] for m in review['maps'] if re.fullmatch('[a-f0-9]{64}', m.get('thumb',''))}
+        if unused:
+            unused.difference_update(m.get('thumb') for m in doc(self.state/'catalog.json', {}).get('rows', []))
+        for other in record.parent.glob('*.json'):
+            if not unused: break
+            if other != record:
+                unused.difference_update(m.get('thumb') for m in doc(other)['maps'])
+        for thumb in unused:
+            (self.state/'thumbs'/(thumb+'.png')).unlink(missing_ok=True)
+
+        fingerprint = review.get('fingerprint', '')
+        if re.fullmatch('[a-f0-9]{64}', fingerprint):
+            index = self.state/'cache'/('pending-'+fingerprint+'.json')
+            if doc(index) == ref:
+                index.unlink(missing_ok=True)
+        (self.state/'inbox'/(ref+'.zip')).unlink(missing_ok=True)
+        # Keep the existing submitter receipt valid. Remove the manifest last so an
+        # interrupted cleanup can resume, including after the receipt has been written.
+        save(receipt, dict(status='ok', action='inspect', outcome='duplicate_removed'))
+        record.unlink()
+
     def catalog(self):
         data_list=(self.root/'mapslist.txt').read_bytes()
         names,revision,_=decode_rotation(data_list)
@@ -247,6 +280,11 @@ class Worker:
 
     def apply(self,job):
         action=job['action']
+        if action=='deduplicate':
+            ref=job.get('ref','')
+            require(isinstance(ref,str) and TOKEN.fullmatch(ref),'Invalid submission')
+            self.remove_duplicate(ref)
+            return
         names,_,_=rotation(self.root)
         inbox=self.state/'inbox'
         if action in ('replace','add','remove'):

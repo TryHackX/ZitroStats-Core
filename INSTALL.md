@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL-EN.md)
 
-## ZitroStats 6.1.1
+## ZitroStats 6.1.2
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -10,11 +10,22 @@ Przy aktualizacji zatrzymaj usługę, wykonaj kopię skryptu i prywatnej konfigu
 wymień bibliotekę i `main.pas`, zaktualizuj kod WWW i uruchom usługę.
 Zachowaj własne `settings.ini`, pliki konfiguracji WWW i katalog danych.
 
-Zapis lokalny działa bez SQL. Dla zapisu SQL administrator bazy najpierw wykonuje
-`CREATE DATABASE IF NOT EXISTS soldat_stats CHARACTER SET utf8mb4;` i tworzy osobne
-konta dla gry i strony. Przy pierwszym połączeniu biblioteka gry tworzy lub aktualizuje
-tabele. Po starcie gry wygeneruj SQL przez `install.py grants` i wykonaj go jako
-właściciel bazy. Polecenia w odpowiedniej kolejności podaje [angielska instrukcja](INSTALL-EN.md).
+Zapis lokalny działa bez SQL. Instalator może utworzyć bazę MariaDB i osobne konta gry oraz strony. Potrzebujesz działającej usługi MariaDB, dostępu administratora bazy i modułu PyMySQL (`python3-pymysql` na Debianie albo `py -3 -m pip install PyMySQL` na Windows).
+
+**Nowa instalacja.** Utwórz bazę poleceniem gry. Uruchom grę, aby biblioteka utworzyła tabele wybranego trybu, a następnie zainstaluj stronę z osobnym kontem SQL.
+
+```sh
+python3 install.py game /srv/soldat/climb --mode climb --server-id 1 --mysql-primary --live --db-setup create --database soldat_stats --user zitrostats
+python3 install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb --data-dir /var/lib/zitrostats/web --assets /srv/soldat/climb --public-url https://stats.example.org --db-setup existing --database soldat_stats --user zitroweb
+```
+
+**Starsza instalacja.** Zrób kopię bazy i danych gry. Zatrzymaj grę i uruchom `python3 install.py upgrade-game /srv/soldat/climb` z rozpakowanej aktualizacji. Pozostaw dotychczasowe `settings.ini`, silnik zapisu i ServerID. Po starcie sprawdź liczbę profili i kilka zapisanych wyników. Aby odświeżyć uprawnienia istniejącej strony, użyj jej obecnej nazwy bazy i konta:
+
+```sh
+python3 install.py database --db-setup existing --role web --database soldat_stats --user zitroweb
+```
+
+Tryb `create` wymaga nowej nazwy. Tryb `existing` wymaga istniejącej bazy. Dla konta gry wybierz `--role game`. Przy istniejącym koncie podaj jego obecne hasło. Na Debianie możesz połączyć instalator przez `--db-socket /run/mysqld/mysqld.sock` jako użytkownik systemowy uprawniony do logowania w MariaDB. Przy połączeniu zdalnym instalator weryfikuje certyfikat serwera. Opcje połączenia instalatora są niezależne od połączenia gry. Jeśli sam zarządzasz kontami SQL, możesz nadal wygenerować uprawnienia dla strony poleceniem `install.py grants`. [Instrukcja angielska](INSTALL-EN.md#let-the-installer-prepare-mariadb)
 
 Do odtwarzania z grafiką gry wskaż w `--assets` katalog własnej instalacji
 Soldat zawierający `gostek-gfx`, `objects`, `anims`, `weapons-gfx` i `sparks-gfx`.
@@ -130,7 +141,7 @@ W zakładce **Konto gracza** właściciel konta Steam potwierdza swoją tożsamo
 
 Każde konto gracza może raz ocenić dany run lub mapę na danym serwerze i zmienić swój głos. Dawne głosy anonimowe wchodzą do średniej. Przy aktualizacji zastosuj wynik `install.py grants` jako właściciel schematu, zanim włączysz nową stronę. Kopiuj bazę i prywatny katalog danych WWW razem, także `rating-key.php`, który pozwala rozpoznać głos konta po odtworzeniu witryny.
 
-Instalator tworzy nowe katalogi. Przed aktualizacją skopiuj konfigurację i prywatne dane. Zatrzymaj serwer gry, podmień razem `main.pas`, `config.ini` i bibliotekę dla swojego systemu, zachowaj `settings.ini` oraz katalog danych i uruchom serwer ponownie. Dla strony zastosuj aktualne `grants`, wymień pliki aplikacji i zachowaj prywatne `config.php`, `admins.php` i katalog stanu. Źródła biblioteki i skrypty kompilacji Free Pascal 3.2.2 znajdują się w `source_dll/`.
+Polecenia `game` i `web` instalują program w nowych katalogach. Do aktualizacji zatrzymanego serwera gry służy `upgrade-game`. Przed aktualizacją skopiuj konfigurację, bazę i prywatne dane. Dla strony zastosuj aktualne uprawnienia, wymień pliki aplikacji i zachowaj prywatne `config.php`, `admins.php` i katalog stanu. Źródła biblioteki i skrypty kompilacji Free Pascal 3.2.2 znajdują się w `source_dll/`.
 
 ## Sezony
 

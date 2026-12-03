@@ -96,3 +96,64 @@ def check_links(page, url, sql, db, widths=(360, 1440)):
         page.wait_for_function("document.querySelector('.motion-view').classList.contains('live-waiting')")
         assert title.get_attribute('href') is None and roster.locator('a').count() == 0
     print('Passed map rotation, player metrics, live map/profile navigation and expiry at', widths, 'px.',flush=True)
+
+
+def check_thumbnail_links(page, url, touch=False):
+    """Local fixture with a one-polygon ccw_5 and ctf_Ash, a heat map and a SQL-only Climb map."""
+    from map_packages import check_preview
+
+    if urlsplit(url).hostname != '127.0.0.1':
+        raise ValueError('Thumbnail navigation checks require a local two-server fixture')
+    routes = {
+        '1': ['home','maps','maps&t=all','search&q=ccw','recent','players','player&id=1','admin','admin&a=maps','demo'],
+        '2': ['home','maps','search&q=ctf_Ash','map&map=ctf_Ash'],
+        '1,2': ['maps','recent','maplist'],
+    }
+    for scope, pages in routes.items():
+        for route in pages:
+            response = page.goto(url.replace('s=1', 's=' + scope) + route)
+            assert response.ok, (scope, route, response.status)
+            thumbs = page.locator('img.thumb')
+            assert thumbs.count() > 0, (scope, route)
+            assert thumbs.evaluate_all("""imgs => imgs.every(img => {
+                const link = img.closest('a');
+                return link && link.hasAttribute('data-map-preview')
+                    && link.getAttribute('aria-label') && !link.parentElement.closest('a');
+            })"""), (scope, route)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (scope,route)
+    for scope, route, name in [('1','player&id=1','ccw_5'),('2','maps&q=ctf_Ash','ctf_Ash'),
+                                ('1,2','maps&q=ctf_Ash','ctf_Ash')]:
+        page.goto(url.replace('s=1', 's=' + scope) + route)
+        preview = page.locator('a[data-map-preview]').filter(has=page.locator('img.thumb')).first
+        caption = page.get_by_role('link', name=name, exact=True).first
+        href = urljoin(page.url,caption.get_attribute('href'))
+        assert parse_qs(urlsplit(href).query)['s'] == ['1' if name == 'ccw_5' else '2']
+        check_preview(page,preview,touch=touch)
+        with page.expect_navigation(wait_until='domcontentloaded'):
+            (caption.tap if touch else caption.click)()
+        assert page.url == href and name in page.locator('h1').inner_text()
+    page.goto(url.replace('s=1','s=2')+'map&map=ctf_Ash')
+    heats = page.locator('.heatpair [data-preview-image]')
+    assert heats.count() == 2
+    for heat in heats.all():
+        (heat.tap if touch else heat.click)()
+        image = page.locator('dialog[open] > img')
+        image.evaluate('img => img.decode()')
+        assert image.get_attribute('src') == urljoin(page.url,heat.get_attribute('href'))
+        assert image.evaluate('img => img.naturalWidth') > 0
+        page.locator('dialog button').click()
+    page.goto(url+'map&map=qa_sql_only')
+    expand = page.locator('.map-media-heading [data-map-preview]')
+    (expand.tap if touch else expand.click)()
+    viewer = page.frame_locator('dialog iframe').locator('.replay')
+    viewer.locator('.rp-bar').wait_for()
+    assert viewer.evaluate('e => !e.zsViewer.pms && !!e.zsViewer.layers')
+    page.locator('dialog button').click()
+    page.goto(url+'admin&a=maplist')
+    review = page.locator('.package-review').first
+    review.locator('summary').first.click()
+    candidate = review.locator('.package-map [data-map-preview]')
+    assert 'review' in parse_qs(urlsplit(candidate.get_attribute('href')).query)
+    assert review.get_by_role('link', name='ccw_5', exact=True).count() == 1
+    check_preview(page,candidate,touch=touch)
+    print('Passed thumbnail modals, separate captions, heat overlays, aggregate scope and SQL-only geometry.',flush=True)

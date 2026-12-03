@@ -210,12 +210,18 @@ document.addEventListener('click', function (event) {
   close.autofocus = true;
   close.textContent = link.dataset.close;
   close.addEventListener('click', () => dialog.close());
-  const frame = document.createElement('iframe');
-  frame.title = title.textContent;
-  frame.allowFullscreen = true;
-  frame.src = link.href;
+  let viewer;
+  if (link.hasAttribute('data-preview-image')) {
+    viewer = document.createElement('img');
+    viewer.alt = title.textContent;
+  } else {
+    viewer = document.createElement('iframe');
+    viewer.title = title.textContent;
+    viewer.allowFullscreen = true;
+  }
+  viewer.src = link.href;
   header.append(title, close);
-  dialog.append(header, frame);
+  dialog.append(header, viewer);
   document.body.append(dialog);
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => { dialog.remove(); link.focus({preventScroll:true}); }, {once:true});
@@ -329,6 +335,25 @@ document.addEventListener('submit', async event => {
 });
 
 const installedNames=document.querySelector('#rotation-names');
+const cleanupLink=document.querySelector('[data-rotation-cleanup]');
+if (cleanupLink && window.fetch) {
+  let edited=false, attempts=0;
+  document.addEventListener('input',()=>{ edited=true; },{once:true});
+  async function checkCleanup() {
+    if (edited) return;
+    try {
+      const reply=await fetch(cleanupLink.href,{headers:{Accept:'application/json'},cache:'no-store'});
+      if (!reply.ok) return;
+      const result=await reply.json();
+      if (result.status==='ok' || result.status==='error') {
+        if (!edited) location.reload();
+        return;
+      }
+    } catch { /* The refresh link also works without polling. */ }
+    if (++attempts<10) setTimeout(checkCleanup,3000);
+  }
+  setTimeout(checkCleanup,2000);
+}
 if (installedNames) {
   const names=installedNames.content.textContent.trim().split('\n');
   const input=document.querySelector('input[list="installed-maps"]');

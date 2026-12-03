@@ -217,6 +217,15 @@ function rotation_admin(): void
     require_admin();
     $sid=server_id(); $dir=rotation_dir($sid);
     $target=['p'=>'admin','a'=>'maplist','s'=>$sid];
+    $job=get_str('job',32);
+    $result=[];
+    $jobFile=$dir && preg_match('/^[a-f0-9]{32}$/D',$job) ? $dir.'/jobs/'.$job.'.json' : null;
+    if ($jobFile && is_file($jobFile)) $result=json_decode(file_get_contents($jobFile),true) ?? [];
+    $cleanup=get_str('cleanup',1)==='1' && $jobFile;
+    if ($cleanup && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
+        rotation_json(['status'=>$result['status'] ?? 'waiting']);
+        return;
+    }
     $catalog=rotation_catalog($sid);
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         $id=null;
@@ -243,9 +252,9 @@ function rotation_admin(): void
                 write_site_file('map-downloads-'.$sid.'.json',json_encode($policy,JSON_THROW_ON_ERROR));
                 flash('ok',rot_label('Download limits saved.','Zapisano limity pobierania.'));
             } else {
-                if (!in_array($action,['replace','add','remove','approve','reject'],true) || !$catalog) rotation_input_error(t('adm_bad_action'));
+                if (!in_array($action,['replace','add','remove','approve','reject','deduplicate'],true) || !$catalog) rotation_input_error(t('adm_bad_action'));
                 $rev=post_str('revision',64);
-                if (($action!=='reject') && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
+                if (!in_array($action,['reject','deduplicate'],true) && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
                 $job=['action'=>$action,'revision'=>$rev];
                 if ($action==='replace') {
                     $text=$_POST['names']??'';
@@ -263,6 +272,9 @@ function rotation_admin(): void
                 flash('ok',rot_label('Queued for the game host.','Wysłano do obsługi na serwerze gry.'));
             }
         } catch (DomainException $e) { flash('bad',$e->getMessage()); }
+        if ($id && $action==='deduplicate') {
+            redirect(url($target+['job'=>$id,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)]).'#package-reviews');
+        }
         redirect(url($target+($id?['job'=>$id]:[])));
     }
     $title=rot_label('Map rotation','Maplista');
@@ -271,11 +283,10 @@ function rotation_admin(): void
     if (!$dir || !$catalog) {
         echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL-EN.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-EN.md.')).'</p>'; page_foot(); return;
     }
-    $job=get_str('job',32);
-    if (preg_match('/^[a-f0-9]{32}$/D',$job)) {
-        $p=$dir.'/jobs/'.$job.'.json';
-        $result=is_file($p)?json_decode(file_get_contents($p),true):[];
-        echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce'))).'</p>';
+    if ($jobFile) {
+        echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
+        if ($cleanup && !$result) echo ' <a data-rotation-cleanup href="'.h(url($target+['job'=>$job,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)])).'">'.h(rot_label('Refresh submissions','Odśwież zgłoszenia')).'</a>';
+        echo '</p>';
     }
     $reload=is_file($dir.'/reload.json')?json_decode(file_get_contents($dir.'/reload.json'),true):[];
     if ($reload) {
@@ -323,12 +334,18 @@ function rotation_admin_reviews(string $dir,string $fields): void
 {
     echo '<section class="card package-queue" id="package-reviews"><h2>'.site_icon('review').h(rot_label('Map submissions','Zgłoszone paczki map')).'</h2>';
     $files=glob($dir.'/reviews/*.json')?:[];
-    usort($files,static fn($a,$b)=>filemtime($b)<=>filemtime($a));
+    usort($files,static fn($a,$b)=>@filemtime($b)<=>@filemtime($a));
     [$off,$pages,$page,$per]=paging(count($files),get_int('reviewpage',1),12);
     if (!$files) echo '<p class="dim">'.h(t('none_yet')).'</p>';
+    $reviews = $names = [];
     foreach (array_slice($files,$off,$per) as $file) {
-        $r=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);
-        rotation_review_card($r,$fields);
+        $data = @file_get_contents($file);
+        if ($data === false) continue;  // A worker can remove a duplicate during this request.
+        $review = json_decode($data,true,32,JSON_THROW_ON_ERROR);
+        $reviews[] = $review;
+        foreach ($review['maps'] as $map) $names[] = $map['name'];
     }
+    $registered = registered_map_names(server_id(),$names);
+    foreach ($reviews as $review) rotation_review_card($review,$fields,$registered);
     echo pager($page,$pages,['p'=>'admin','a'=>'maplist'],'','reviewpage').'</section>';
 }

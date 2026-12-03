@@ -84,17 +84,28 @@ function map_preview_link(string $name, int $sid, string $content, ?string $revi
     $params = ['p'=>'preview','s'=>$sid,'map'=>$name];
     if ($review !== null) $params['review'] = $review;
     if ($rotation) $params['rotation'] = 1;
+    return map_preview_anchor($name, url($params), $content);
+}
+
+function map_preview_anchor(string $name, string $href, string $content, bool $image = false): string
+{
     $label = rot_label('Enlarge map', 'Powiększ mapę');
-    return '<a class="map-preview-link" href="'.h(url($params)).'" data-map-preview="'.h($name).'" data-close="'.h(rot_label('Close','Zamknij')).'"'
+    return '<a class="map-preview-link" href="'.h($href).'" data-map-preview="'.h($name).'"'.($image ? ' data-preview-image' : '').' data-close="'.h(rot_label('Close','Zamknij')).'"'
         .' aria-haspopup="dialog" aria-label="'.h($label.' · '.$name).'">'.$content.'</a>';
 }
 
-// a map's name with its small picture, linked to its page
-function map_cell(string $map, string $size = 'xs', ?int $origin = null): string
+function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null): string
 {
-    $scope = $origin === null ? [] : ['s'=>$origin];
-    return '<a class="mapname" href="' . h(url($scope + ['p' => 'map', 'map' => $map])) . '">' . map_thumb($map, $size, $origin) . '<span>' . h($map)
-        . '</span></a>';
+    $sid = $origin ?? server_id();
+    return map_preview_link($map, $sid, map_thumb($map, $size, $sid));
+}
+
+// Keep the preview and the statistics page as independent keyboard and touch targets.
+function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null): string
+{
+    $sid = $origin ?? server_id();
+    $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
+    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a></span>';
 }
 
 // the file of a map's picture, drawn when it is not there yet; null when the map cannot be drawn.
