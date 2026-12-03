@@ -120,11 +120,11 @@ def website(args):
         raise ValueError('Asset roots must be directories.')
     dbpass = secret('Website database password: ')
     admin = input('Choose the first panel admin name: ').strip()
-    password = secret('Choose a panel password (at least 10 characters): ')
+    password = secret('Choose a panel password (10 to 72 UTF-8 bytes): ')
     if not admin or len(admin.encode()) > 64 or any(ord(c)<32 for c in admin):
         raise ValueError('Enter an admin name of 1 to 64 bytes.')
-    if len(password) < 10 or password != secret('Confirm panel password: '):
-        raise ValueError('Panel passwords must match and contain at least 10 characters.')
+    if not 10 <= len(password.encode('utf-8')) <= 72 or '\0' in password or password != secret('Confirm panel password: '):
+        raise ValueError('Panel passwords must match and contain 10 to 72 UTF-8 bytes.')
     conf = {'db': {'host':args.host, 'port':args.port, 'name':args.database, 'user':args.user, 'pass':dbpass},
             'servers':{args.server_id:args.server_name}, 'server_modes':{args.server_id:args.mode},
             'language':args.language, 'timezone':args.timezone, 'data_dir':str(state), 'public_base_url':public_url,

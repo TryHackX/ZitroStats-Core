@@ -135,6 +135,8 @@ const
   QK_CLIMBME = 30;
 
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
+  CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
+    'topruns topmeall mytimes replay ghost watch ';
   PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact ' +
     'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
     'lastfight ' +
@@ -157,9 +159,7 @@ const
     'serverweaps srvweaps serverweapsby srvweapsby serverweap srvweap topweaps topweapsby mapweap ' +
     'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ' +
     { [Climb] (zs_cmd_climb.inc); !toppoints is !top where !top lists the times of the map }
-    'toppoints wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
-    'topruns topmeall mytimes ' +
-    'replay ghost watch ';
+    'toppoints ' + CLIMB_COMMANDS;
   IDENTITY_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass ';
   { names of Soldat's own server commands that ZitroStats also knows (as chat commands); /votemap
     goes to the map vote only while it is switched on (ZS_Command) }
@@ -1561,12 +1561,20 @@ begin
   else
     Arg := '';
 
-  if (Cmd = 'zitro') or (Cmd = 'help') or (Cmd = 'reginfo') or
+  if Cmd = 'reginfo' then
+  begin
+    AccountHelp(E, Slot);
+    if E.ClimbOn then
+      Out(E, Slot, '!stats shows your climb profile. !zitro lists the climb commands.', CLR_HINT)
+    else
+      Out(E, Slot, '!stats shows your match statistics. !zitro lists commands for this game mode.', CLR_HINT);
+  end
+  else if (Cmd = 'zitro') or (Cmd = 'help') or
      (Cmd = 'info') or (Cmd = 'credits') or (Cmd = 'autor') or (Cmd = 'tworca') then
   begin
     { a climb server: what a climber uses, every command with !zitro all }
-    if E.ClimbOn and not SameText(Arg, 'all') then
-      CmdClimbHelp(E, Slot, Admin)
+    if E.ClimbOn and not (E.Cfg.ClimbCountCombat and SameText(Arg, 'all')) then
+      CmdClimbHelp(E, Slot, Admin, SameText(Arg, 'all'))
     else
       CmdHelp(E, Slot, Admin);
   end
@@ -1597,6 +1605,14 @@ begin
     CmdLastFight(E, Slot, Rest)
 
   { profiles }
+  else if E.ClimbOn and ((Cmd = 'stats') or (Cmd = 'statsi') or
+       (not E.Cfg.ClimbCountCombat and ((Cmd = 'otherstats') or (Cmd = 'otherstatsi')))) then
+  begin
+    if Cmd[Length(Cmd)] = 'i' then
+      CmdClimbProfile(E, Slot, ProfileIndexAtRank(E, Slot, Arg), Admin, True)
+    else
+      CmdClimbProfile(E, Slot, TargetIndex(E, Slot, Rest), Admin);
+  end
   else if Cmd = 'stats' then
     CmdStats(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'statsi' then
@@ -1608,11 +1624,11 @@ begin
   else if Cmd = 'status' then
     CmdStatus(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'statusi' then
-    CmdStatus(E, Slot, IndexAtRank(E, Arg))
+    CmdStatus(E, Slot, ProfileIndexAtRank(E, Slot, Arg))
   else if Cmd = 'rank' then
     CmdRank(E, Slot, TargetIndex(E, Slot, Rest))
   else if (Cmd = 'ranki') or (Cmd = 'ranknum') then
-    CmdRank(E, Slot, IndexAtRank(E, Arg))
+    CmdRank(E, Slot, ProfileIndexAtRank(E, Slot, Arg))
   else if (Cmd = 'session') or (Cmd = 'today') then
   begin
     { someone else's session: a player on the server, by name or #id }
@@ -1630,7 +1646,7 @@ begin
   begin
     { no account at that place is said as for the other "i" commands; an account that is not
       on the server has no session }
-    N := IndexAtRank(E, Arg);
+    N := ProfileIndexAtRank(E, Slot, Arg);
     if not E.DB.Valid(N) then
       NotFound(E, Slot)
     else
@@ -1906,7 +1922,7 @@ begin
   else if (Cmd = 'server') or (Cmd = 'serverstats') then
   begin
     if HeavyAllowed(E, Slot, Admin) then
-      CmdServerStats(E, Slot);
+      if E.ClimbOn then CmdClimbServer(E, Slot) else CmdServerStats(E, Slot);
   end
   else if Cmd = 'activity' then
     CmdActivity(E, Slot)

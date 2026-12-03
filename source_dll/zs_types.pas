@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '6.0.3';
+  ZS_VERSION_STR = '6.1.0';
   ZS_API_VERSION = 26;
   ZS_DB_FORMAT = 9;
 

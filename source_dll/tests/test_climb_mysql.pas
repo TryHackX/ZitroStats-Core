@@ -237,6 +237,8 @@ begin
   C.Password := ParamStr(5);
   C.Connect;
   DropTables;
+  { A fresh test database starts with the server table of an older installation. }
+  C.Exec('CREATE TABLE IF NOT EXISTS zs_server (server_id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB');
   C.Exec('CREATE TABLE zs_climb_maps (server_id INT NOT NULL, map_name VARCHAR(64) NOT NULL, PRIMARY KEY(server_id,map_name)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   C.Exec('INSERT INTO zs_climb_maps VALUES (8888, ''legacy-row'')');
 
@@ -355,6 +357,18 @@ begin
     Scalar('SELECT COUNT(*) FROM zs_climb_run_members WHERE server_id=' + IntToStr(SID)) = '3');
   Check('this server advertises a committed membership index',
     Scalar('SELECT run_members_at = updated_at FROM zs_server WHERE server_id=' + IntToStr(SID)) = '1');
+  Check('upgraded server advertises its review source and original INI policy',
+    Scalar('SELECT CONCAT(climb_review_mode,''/'',climb_protection_ticks,''/'',climb_review_web) ' +
+      'FROM zs_server WHERE server_id='+IntToStr(SID)) = 'legacy/0/1');
+  C.Exec('INSERT INTO zs_climb_decisions (server_id,run_id,action,admin,value) VALUES (' +
+    IntToStr(SID) + ',0,''policy'',''webadmin'',''top3:180''),(8888,0,''policy'',''other'',''manual:0'')');
+  Check('policy row is acknowledged by the game and published back to the website',
+    WaitFor('SELECT CONCAT(s.climb_review_mode,''/'',s.climb_protection_ticks,''/'',LEFT(d.result,3)) ' +
+      'FROM zs_server s JOIN zs_climb_decisions d ON d.server_id=s.server_id AND d.applied_at IS NOT NULL ' +
+      'WHERE d.action=''policy'' AND s.server_id='+IntToStr(SID),'top3/180/ok:',30));
+  Check('running game applied policy to the correct server',
+    (Engine.ClimbReviewPolicy='top3') and (Engine.ClimbProtectionTicks=180) and
+    (Scalar('SELECT COUNT(*) FROM zs_climb_decisions WHERE server_id=8888 AND action=''policy'' AND applied_at IS NULL')='1'));
   C.Exec('INSERT INTO zs_climb_run_members VALUES (8888, 44, 2)');
   EnterCriticalSection(Engine.StateLock);
   try

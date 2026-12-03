@@ -2,7 +2,7 @@
 Options -Indexes
 DirectoryIndex index.php
 
-<FilesMatch "^(config\.php|config\.sample\.php|admins\.php|README\.md)$">
+<FilesMatch "(?i)^(?:\.|(?:config(?:\.sample)?|admins)\.php(?:$|[.~_-])|README\.md$)|(?:~|\.(?:bak|old|orig|swp|sql|log|ini))$">
     Require all denied
 </FilesMatch>
 

@@ -1,5 +1,44 @@
 { zs_commands: help, profiles, account audit, session and small player commands }
 
+procedure AccountHelp(E: TZSEngine; Slot: LongInt);
+var
+  Idx: LongInt;
+begin
+  Section(E, Slot, 'Player account', LINE_W);
+  if Slot <= 0 then
+    Out(E, Slot, 'Players can type !reginfo for their own account instructions.', CLR_HINT)
+  else if E.Identity.IsPending(Slot) then
+    Out(E, Slot, 'Waiting for account identification. Try !reginfo again in a moment.', CLR_HINT)
+  else if E.Identity.IsSteamSession(Slot) then
+    Out(E, Slot, 'Steam signs you in automatically. Use /account to see your account status.', CLR_HINT)
+  else
+  begin
+    Out(E, Slot, 'Use private slash commands in the console. /account shows your account status.', CLR_HINT);
+    Idx := E.Identity.ProfileIndex(Slot);
+    if E.DB.Valid(Idx) and not IsRegistered(E.DB.Profiles[Idx]^) then
+      CmdGrid(E, Slot, ['/register pw* pw*', '/login [p] pw*'], 5, LINE_W div 5, WHITE)
+    else if E.DB.Valid(Idx) and not E.Identity.Slots[Slot].Locked then
+      CmdGrid(E, Slot, ['/changepass pw* pw* pw*', '/login [p] pw*'], 5, LINE_W div 5, WHITE)
+    else
+      Out(E, Slot, '/login [p] pw*', WHITE);
+    if E.Cfg.MailEnabled then
+      CmdGrid(E, Slot, ['/setemail mail*', '/verifyemail code*', '/forgotpass [p]', '/resetpass code* pw* pw*'],
+        5, LINE_W div 5, WHITE);
+    if E.Cfg.AllowPasswordRemoval then
+      Out(E, Slot, '/removemypass pw*', WHITE);
+  end;
+end;
+
+procedure CommonAdminHelp(E: TZSEngine; Slot: LongInt);
+begin
+  CmdGrid(E, Slot, ['/zs_status [p]', '/zs_statusid id*', '/zs_statusi n*', '/searcha t*', '/zs_suspects',
+    '/zs_perf', '/zs_save', '/zs_reload', '/zs_export', '/zs_backup', '/zs_backups', '/zs_restore f*',
+    '/yes cpw*', '/no', '/zs_merge id* id*', '/zs_unregister id*', '/zs_setpass id* npw*',
+    '/removeolderthan d*', '/resetplayerstats p*', '/resetallplayersstats', '/resetserverstats', '/resetallmapsstats',
+    '/resetmapstats [map]', '/zs_sync', '/zs_fixpoints [apply]', '/zs_mapvote [cancel]', '/zs_maps [rescan]',
+    '/randomizemaplist'], 5, LINE_W div 5, CLR_OBJECTIVE);
+end;
+
 { Every command with its arguments: name* must be given, [name] may be left out, a|b takes either;
   the legend at the bottom says what the short argument names mean. }
 procedure CmdHelp(E: TZSEngine; Slot: LongInt; Admin: Boolean);
@@ -9,8 +48,7 @@ const
   COLS = 5;
   COLW = LINE_W div COLS;
 var
-  Feats, Pw, Mx: TStringArray;
-  Passwords: Boolean;
+  Feats, Mx: TStringArray;
   Around: AnsiString;
 
   procedure AddFeat(const S: AnsiString);
@@ -20,21 +58,25 @@ var
   end;
 
 begin
-  { passwords exist only for players without Steam, admins included }
-  Passwords := (Slot > 0) and not E.Identity.IsSteamSession(Slot);
   Header(E, Slot, 'ZitroStats ' + ZS_VERSION_STR + ' - commands', LINE_W);
+  if not E.ClimbOn then
+  begin
+    if E.Match.Survival then
+      Out(E, Slot, 'Survival: !stats for rounds and combat, !session for this visit, !top for points.', CLR_HINT)
+    else case E.Match.GameStyle of
+      GS_PM: Out(E, Slot, 'Pointmatch: !pm for flag bonuses, !rank for points.', CLR_HINT);
+      GS_RM: Out(E, Slot, 'Rambomatch: !rambo for bow statistics, !rank for points.', CLR_HINT);
+      GS_CTF, GS_INF, GS_HTF: Out(E, Slot, 'Flags: !stats for objectives and combat, !mapstats for this map.', CLR_HINT);
+      GS_TM: Out(E, Slot, 'Team deathmatch: !stats for combat, !bal for the team balance.', CLR_HINT);
+      else Out(E, Slot, 'Deathmatch: !stats for combat, !session for this visit, !top for points.', CLR_HINT);
+    end;
+  end;
   if Admin then
   begin
     Section(E, Slot, 'Admin commands', LINE_W);
-    CmdGrid(E, Slot, ['/zs_status [p]', '/zs_statusid id*', '/zs_statusi n*', '/searcha t*', '/zs_suspects',
-      '/zs_perf', '/zs_save', '/zs_reload', '/zs_export', '/zs_backup',
-      '/zs_backups', '/zs_restore f*', '/yes cpw*', '/no', '/zs_merge id* id*',
-      '/zs_unregister id*', '/zs_setpass id* npw*', '/removeolderthan d*',
-      '/resetplayerstats p*', '/resetallplayersstats',
-      '/resetserverstats', '/resetallmapsstats', '/resetmapstats [map]',
-      '/balinfo', '/bal [on|off]', '/mix', '/swap p* p*', '/move p* team*', '/balexclude p*'], COLS, COLW, CLR_OBJECTIVE);
-    { the map vote }
-    CmdGrid(E, Slot, ['/zs_mapvote [cancel]', '/zs_maps [rescan]'], COLS, COLW, CLR_OBJECTIVE);
+    CommonAdminHelp(E, Slot);
+    if E.TeamGame and not E.ClimbOn then
+      CmdGrid(E, Slot, ['/balinfo', '/bal [on|off]', '/mix', '/swap p* p*', '/move p* team*', '/balexclude p*'], COLS, COLW, CLR_OBJECTIVE);
     if E.ClimbOn then
       CmdGrid(E, Slot, ['/climb_type map* kind*', '/climb_tier map* 0-6*', '/climb_mintime map* s*',
         '/climb_pending [pg]', '/climb_run id*', '/climb_approve id*', '/climb_reject id* [why]', '/climb_delrun id*',
@@ -133,18 +175,7 @@ begin
   Section(E, Slot, 'Pages of the last list', LINE_W);
   CmdGrid(E, Slot, ['/zs_next', '/zs_prev', '/zs_page n*', '/zs_first', '/zs_end'], COLS, COLW, WHITE);
   Out(E, Slot, 'The same without the underscore works too: /zsnext, /zsprev, /zspage n ...', CLR_HINT);
-  if Passwords then
-  begin
-    Section(E, Slot, 'Password (players without Steam, / only)', LINE_W);
-    Pw := ['/register pw* pw*', '/login [p] pw*', '/changepass pw* pw* pw*', '/setemail mail*',
-      '/verifyemail code*', '/account', '/forgotpass [p]', '/resetpass code* pw* pw*'];
-    if E.Cfg.AllowPasswordRemoval then
-    begin
-      SetLength(Pw, Length(Pw) + 1);
-      Pw[High(Pw)] := '/removemypass pw*';
-    end;
-    CmdGrid(E, Slot, Pw, COLS, COLW, WHITE);
-  end;
+  if Slot > 0 then AccountHelp(E, Slot);
   Rule(E, Slot, LINE_W);
   Out(E, Slot, '* required  [ ] optional  a|b = one of them  p = nick, part of it or #id', CLR_HINT);
   Out(E, Slot, 'n = ranking position  pg = page  map = map name or part of it  t = text  s = player slot', CLR_HINT);
@@ -173,7 +204,7 @@ begin
   if E.Cfg.LastFightEnabled then
     Out(E, Slot, '!lastfight [1-3] = your last deaths (1 = the last): the hits both ways, points, a dodge estimate',
       CLR_HINT);
-  if E.TeamGame then
+  if E.TeamGame and not E.ClimbOn then
     Out(E, Slot, '!bal, bal = team chances  !switch = to the weaker team  !join = spectator joins', CLR_HINT);
   if E.Cfg.MapVoteEnabled then
     Out(E, Slot, MapVoteLegend(E), CLR_HINT);
@@ -182,8 +213,7 @@ begin
     Out(E, Slot, 'id = account number  cpw = ConfirmPassword  npw = new password for that account', CLR_HINT);
     Out(E, Slot, 'f = file from /zs_backups  d = days  team = alpha, bravo, charlie, delta or spec', CLR_HINT);
   end;
-  if Passwords then
-    Out(E, Slot, 'pw = password  mail = e-mail address  code = code from the e-mail', CLR_HINT);
+  Out(E, Slot, '!reginfo = account and sign-in instructions for this session', CLR_HINT);
   Out(E, Slot, Frame('ZitroStats ' + ZS_VERSION_STR + ' by TryHackX', LINE_W, '='), CLR_HEADER);
 end;
 
@@ -600,6 +630,35 @@ begin
   Footer(E, Slot, LINE_W);
 end;
 
+procedure ClimbSessionRows(E: TZSEngine; Slot, Target, Idx, Seconds: LongInt);
+var
+  P: PPlayerProfile;
+  Mode: LongInt;
+begin
+  P := E.DB.Profiles[Idx];
+  if E.ClimbCoopMap then Mode := CLIMB_COOP else Mode := E.ClimbModeOf(Target);
+  Row(E, Slot, ['Attempts: ' + Num(Max(0, P^.ClimbAttempts - E.Live[Target].SessionStartAttempts)),
+    'Finishes: ' + Num(Max(0, P^.ClimbFinishes - E.Live[Target].SessionStartFinishes)),
+    'Time online: ' + FormatDurationShort(Seconds)], COLS3, CLR_ACTIVITY);
+  Out(E, Slot, 'Map: ' + E.Match.MapName + '  Mode: ' + ClimbModeTitle(Mode), CLR_HINT);
+end;
+
+procedure ClimbRankRow(E: TZSEngine; Slot, Idx: LongInt);
+var
+  Rank, Mode, Target: LongInt;
+  Points: Double;
+  Place: AnsiString;
+begin
+  Target := SlotOfIndex(E, Idx);
+  if E.ClimbCoopMap then Mode := CLIMB_COOP
+  else if Target > 0 then Mode := E.ClimbModeOf(Target)
+  else Mode := CLIMB_PURE;
+  Rank := E.ClimbAccountRank(E.DB.Profiles[Idx]^.ID, Mode, Points);
+  if Rank > 0 then Place := '#' + IntToStr(Rank) else Place := 'unranked';
+  Row(E, Slot, ['Climb ' + ClimbModeTitle(Mode) + ': ' + Place, 'Points: ' + FloatStr(Points, 1)],
+    COLS2, CLR_RANK_LINE);
+end;
+
 procedure CmdStatus(E: TZSEngine; Slot, Idx: LongInt);
 var
   P: PPlayerProfile;
@@ -613,8 +672,9 @@ begin
   end;
   P := E.DB.Profiles[Idx];
   Header(E, Slot, '[ Status: ' + P^.ActiveName + ' ]', LINE_W);
-  Row(E, Slot, ['Rank: ' + RankText(E, Idx), 'Points: ' + Num(RankingPoints(E, Idx)), 'Rating: ' + FloatStr(PerfRating(E, P^), 1)],
-    COLS3, CLR_SUBHEADER);
+  if E.ClimbOn then ClimbRankRow(E, Slot, Idx)
+  else Row(E, Slot, ['Rank: ' + RankText(E, Idx), 'Points: ' + Num(RankingPoints(E, Idx)),
+    'Rating: ' + FloatStr(PerfRating(E, P^), 1)], COLS3, CLR_SUBHEADER);
   Row(E, Slot, ['Play: ' + FormatDuration(P^.TimePlayed), 'Spec: ' + FormatDurationShort(P^.TimeOnSpectator),
     Format('Protect: %d days', [P^.ProtectionDays])], COLS3, CLR_SHOOTING);
   Row(E, Slot, ['First Seen: ' + DateText(P^.RegisterTime, 'dd.mm.yyyy'), 'Last Seen: ' + DateText(P^.LastPlayedTime, 'dd.mm.yyyy'),
@@ -638,11 +698,14 @@ begin
   begin
     Section(E, Slot, 'Current Session (since joining)', LINE_W);
     Dur := Max(0, E.GameTick - E.Live[S].JoinTick) div TICKS_PER_SECOND;
+    if E.ClimbOn then ClimbSessionRows(E, Slot, S, Idx, Dur)
+    else begin
     Row(E, Slot, [Format('Kills/Deaths: %s/%s', [Num(E.Live[S].SessionKills), Num(E.Live[S].SessionDeaths)]),
       Format('K/D: %s (HS: %s)', [KD(E.Live[S].SessionKills, E.Live[S].SessionDeaths), Num(E.Live[S].SessionHeadshots)]),
       'Time: ' + FormatDurationShort(Dur)], COLS3, CLR_SHOOTING);
     Row(E, Slot, [Format('Streak: %d kills', [E.Live[S].KillStreak]), 'Pts Delta: ' + Signed(Int64(P^.Points) - E.Live[S].SessionStartPoints),
       Format('Slot: %d (Active)', [S])], COLS3, CLR_SHOOTING);
+    end;
   end;
   Footer(E, Slot, LINE_W);
 end;
@@ -798,6 +861,8 @@ begin
   P := E.DB.Profiles[Idx];
   Dur := Max(0, E.GameTick - E.Live[T].JoinTick) div TICKS_PER_SECOND;
   Header(E, Slot, 'Session Stats: ' + E.Live[T].Name, LINE_W);
+  if E.ClimbOn then ClimbSessionRows(E, Slot, T, Idx, Dur)
+  else begin
   Row(E, Slot, ['Kills: ' + Num(E.Live[T].SessionKills), 'Deaths: ' + Num(E.Live[T].SessionDeaths),
     'K/D: ' + KD(E.Live[T].SessionKills, E.Live[T].SessionDeaths)], COLS3, CLR_SHOOTING);
   Row(E, Slot, ['Headshots: ' + Num(E.Live[T].SessionHeadshots), 'Points: ' + Signed(Int64(P^.Points) - E.Live[T].SessionStartPoints),
@@ -809,6 +874,7 @@ begin
     COLS3, CLR_SHOOTING);
   Row(E, Slot, ['Current Streak: ' + IntToStr(E.Live[T].KillStreak), 'Total Points: ' + Num(RankingPoints(E, Idx)),
     'Rank: ' + RankText(E, Idx)], COLS3, CLR_SHOOTING);
+  end;
   if E.Identity.StatsIndex(T) < 0 then
   begin
     if Own then
@@ -830,6 +896,12 @@ begin
     Exit;
   end;
   P := E.DB.Profiles[Idx];
+  if E.ClimbOn then
+  begin
+    Header(E, Slot, 'Climb rank: ' + P^.ActiveName, LINE_W);
+    ClimbRankRow(E, Slot, Idx);
+    Exit;
+  end;
   Tier := Copy(E.TierName(Idx), 1, 14);
   if Tier <> '' then
     Tier := ' ' + Tier;

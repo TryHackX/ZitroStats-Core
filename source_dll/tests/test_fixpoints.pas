@@ -255,6 +255,8 @@ begin
       [Pr(a)^.ID])) > 0);
     Check('CSV: the line of a covered account', Csv.IndexOf(Format('%d,"Viewer",matrix,2519,935,10,2', [Pr(f)^.ID])) > 0);
     Check('CSV: the line of a model account', Csv.IndexOf(Format('%d,"Selfkills",model,1388,1137,29,17', [Pr(m)^.ID])) > 0);
+    Plan.Changes[0].Name := '  =Label';
+    Check('CSV: a formula-like name stays text in a spreadsheet', Pos('"''  =Label"', FixPlanCsv(Plan)) > 0);
   finally
     Csv.Free;
   end;

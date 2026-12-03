@@ -13,7 +13,8 @@ type
   private
     Conn: TMyConnection;
     Sid, Root, Epoch, CursorFile: AnsiString;
-    LastQueued, LastSent: Int64;
+    LastQueued, LastSent, LastPublished: Int64;
+    QueueWriteUncertain: Boolean;
     Wake: PRTLEvent;
     StatusLock: TRTLCriticalSection;
     ErrorText: AnsiString;
@@ -249,20 +250,32 @@ begin
     while Rows.Next do
       if not ApplyRecord(St,Ctx,Rows.Int(0),Rows.Str(1)) then raise Exception.Create('unreadable authoritative SQL record');
   finally Rows.Free; end;
-  LastSent:=Ack; LastQueued:=Ack;
+  LastSent:=Ack; LastPublished:=Ack; LastQueued:=Ack;
   Start; Started:=True;
 end;
 
 procedure TPrimaryStore.Queue(const Data:AnsiString);
-var N:Int64; Path:AnsiString;
+var N:Int64; Path,Previous:AnsiString;
 begin
   if Data='' then Exit;
   EnterCriticalSection(StatusLock);
-  try N:=LastQueued+1; finally LeaveCriticalSection(StatusLock); end;
-  Path:=QueuePath(N);
-  if FileExists(Path) or not WriteFileAtomic(Path,Data) then raise EInOutError.Create('cannot persist '+Path);
-  EnterCriticalSection(StatusLock);
-  try LastQueued:=N; finally LeaveCriticalSection(StatusLock); end;
+  try
+    N:=LastQueued+1;
+    Path:=QueuePath(N);
+    if FileExists(Path) then begin
+      { A failed directory sync can leave our rename visible. The writer retains its
+        original frames on failure and may have appended more before this retry. }
+      if not QueueWriteUncertain or not ReadWholeFile(Path,Previous) or (Previous='') or
+         (Length(Previous)>Length(Data)) or not CompareMem(@Previous[1],@Data[1],Length(Previous)) then
+        raise EInOutError.Create('unexpected file in SQL queue: '+Path);
+    end;
+    if not WriteFileAtomic(Path,Data) then begin
+      QueueWriteUncertain:=True;
+      raise EInOutError.Create('cannot persist '+Path);
+    end;
+    QueueWriteUncertain:=False;
+    LastQueued:=N;
+  finally LeaveCriticalSection(StatusLock); end;
   RTLEventSetEvent(Wake);
 end;
 
@@ -273,8 +286,11 @@ begin
   try Last:=LastQueued; finally LeaveCriticalSection(StatusLock); end;
   while (LastSent<Last) and not Terminated do begin
     N:=LastSent+1; Path:=QueuePath(N);
-    if not ReadWholeFile(Path,Data) or (Data='') then raise Exception.Create('cannot read '+Path);
-    Publish(N,Data);
+    if LastPublished<N then begin
+      if not ReadWholeFile(Path,Data) or (Data='') then raise Exception.Create('cannot read '+Path);
+      Publish(N,Data);
+      LastPublished:=N;
+    end;
     RemoveFileDurable(Path);
     LastSent:=N;
   end;

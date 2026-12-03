@@ -63,6 +63,11 @@ const
   { the player list: the number of players, the names (24 bytes, '0 ' an empty slot), the places }
   PL_COUNT = 20; PL_NAMES = 108; PL_NAME_LEN = 24; PL_POS = 1612;
   PACK_OVER = 300;
+  { A cut reads the whole map recording, playback reads a single run. On i386 the
+    decoded messages, original records and output clip coexist in memory. }
+  MAX_DEMO_PACKET = 1024 * 1024;
+  MAX_CUT_BYTES = 256 * 1024 * 1024;
+  MAX_CUT_MESSAGES = 2 * 1024 * 1024;
   { the player's last state of these kinds starts a cut that starts later }
   STATE_KINDS: array[0..6] of Byte = (ID_SPRITE, ID_MAJOR, ID_MOVE, ID_WEAPONS, ID_HELMET, ID_AIM, ID_SKELETON);
 
@@ -267,7 +272,7 @@ end;
 
 function ParseDemo(const S: AnsiString; out D: TDemo; ForPlayback: Boolean = False): Boolean;
 var
-  P, Size, Tick, U, O, R, Expanded, Limit: LongInt;
+  P, Size, Tick, U, O, R, Expanded, Limit, ByteBudget, ItemBudget: LongInt;
   Raw, Data: AnsiString;
 begin
   D.Head := #0#0#0;
@@ -278,7 +283,17 @@ begin
   D.NItems := 0;
   D.NRecs := 0;
   Expanded := 0;
-  Limit := -1;
+  if ForPlayback then
+  begin
+    ByteBudget := ZREP_MAX_BYTES;
+    ItemBudget := MAX_CUT_MESSAGES div 2;
+  end
+  else
+  begin
+    ByteBudget := MAX_CUT_BYTES;
+    ItemBudget := MAX_CUT_MESSAGES;
+  end;
+  if Length(S) > ByteBudget then Exit(False);
   P := 2;
   Tick := 0;
   while P + 1 <= Length(S) do
@@ -300,18 +315,12 @@ begin
     Raw := Copy(S, P, Size);
     Inc(P, Size);
     Data := Raw;
-    if ForPlayback then Limit := Min(1024 * 1024, ZREP_MAX_BYTES - Expanded);
+    Limit := Min(MAX_DEMO_PACKET, ByteBudget - Expanded);
     if Raw[1] = #$FF then
       if not InflateAll(Copy(Raw, 2, MaxInt), Data, Limit) then
-      begin
-        if ForPlayback then Exit(False);
-        Continue;
-      end;
-    if ForPlayback then
-    begin
-      Inc(Expanded, Length(Data));
-      if (Expanded > ZREP_MAX_BYTES) or (D.NItems > 1024 * 1024) then Exit(False);
-    end;
+        Exit(False);
+    Inc(Expanded, Length(Data));
+    if (Expanded > ByteBudget) or (D.NItems >= ItemBudget) then Exit(False);
     if D.NRecs >= Length(D.Recs) then
       SetLength(D.Recs, Length(D.Recs) * 2 + 512);
     R := D.NRecs;
@@ -325,6 +334,7 @@ begin
       O := 1;
       while O <= Length(Data) do
       begin
+        if D.NItems >= ItemBudget then Exit(False);
         if Data[O] <> Data[1] then
         begin
           AddItem(D, Tick, Copy(Data, O, MaxInt), R, D.Recs[R].N, False);
@@ -953,15 +963,20 @@ begin
       if FileExists(Job.OutPath) then
         Continue;
       { the demo of the map that runs is the server's: read once it let it go }
-      if not FileExists(Job.DemoPath) or not ReadWholeFile(Job.DemoPath, Demo) or
-         not ReadWholeFile(Job.ZrepPath, Zrep) then
+      if not ReadWholeFile(Job.DemoPath, Demo, MAX_CUT_BYTES) or
+         not ReadWholeFile(Job.ZrepPath, Zrep, ZREP_MAX_BYTES) then
       begin
         Inc(Job.Tries);
+        Why := '';
+        if (FileSizeOf(Job.DemoPath) > MAX_CUT_BYTES) or (FileSizeOf(Job.ZrepPath) > ZREP_MAX_BYTES) then
+          Why := 'recording exceeds the input size limit'
+        else if not FileExists(Job.DemoPath) then
+          Why := 'file not found';
         { the demo is gone: never again; still the server's after so long (a long map): the next map
           start asks again }
-        if not FileExists(Job.DemoPath) then
+        if Why <> '' then
         begin
-          Say(Format('the demo of run #%d: %s is not there, given up', [Job.RunId, ExtractFileName(Job.DemoPath)]));
+          Say(Format('the demo of run #%d: %s (%s), given up', [Job.RunId, ExtractFileName(Job.DemoPath), Why]));
           EnterCriticalSection(Lock);
           try
             Given.Add(IntToStr(Job.RunId));

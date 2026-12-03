@@ -1409,6 +1409,11 @@ begin
   Check('replay: a file of version 1 is still read', Same);
   Check('replay: a damaged file is refused', not ZrepDecode(Copy(Data, 1, Length(Data) - 10), Back, G) and
     not ZrepDecode('ZREX' + Copy(Data, 5, MaxInt), Back, G));
+  Check('replay: size must describe the entire file', not ZrepDecode(Data + #0, Back, G) and (Length(G) = 0));
+  { The count is smaller than the intact stream by one frame. }
+  k := Length(F) - 1;
+  Move(k, Data[38], SizeOf(k));
+  Check('replay: extra decoded frames invalidate the whole tape', not ZrepDecode(Data, Back, G) and (Length(G) = 0));
   Check('replay: the longest step leaves the respawn out and finds the 70 px jump',
     (TapeMaxStep(F) > 70) and (TapeMaxStep(F) < 75));
   G:=nil; SetLength(G,20);
@@ -1481,6 +1486,11 @@ begin
     D.Replay and (D.MaxStep = 812) and (D.PrevTicks = 5000) and (D.PrevDate = 45999) and (D.PlayerName = 'Bob') and
     (D.DecidedBy = 'admin') and (D.Reason = 'checked') and (D.Loads = 1) and (D.Saves = 2));
   Check('run: the flags in words', ClimbFlagsText(CRF_WR or CRF_TOO_FAST) = 'record, too fast');
+  Check('run: pending time warning is visible', ClimbDisplayFlags(CRF_WR or CRF_TOO_FAST, CLIMB_PENDING) = CRF_WR or CRF_TOO_FAST);
+  Check('run: approval retires the time warning and keeps the route flags',
+    ClimbDisplayFlags(CRF_WR or CRF_TOO_FAST or CRF_REVIEW or CRF_EXPLOITED or CRF_EXTENDED, CLIMB_APPROVED) = CRF_WR or CRF_EXPLOITED or CRF_EXTENDED);
+  Check('run: rejected and superseded times have left the review queue',
+    (ClimbDisplayFlags(CRF_TOO_FAST, CLIMB_REJECTED) = 0) and (ClimbDisplayFlags(CRF_TOO_FAST, CLIMB_SUPERSEDED) = 0));
   CR.Demo := '2026-11-01_18-00-00_climb_x.sdm';
   CR.DemoAt := 754;
   Check('run: version 2 keeps the demo of the server and the second in it', DecodeClimbRun(EncodeClimbRun(CR), D) and
@@ -1581,6 +1591,14 @@ begin
     Check('remove: its runs are told (their replays and website rows go)', (Length(B1) = 1) and (B1[0] = a) and
       (Length(T.TakeRemovedRuns) = 0));
     Check('removals wait for the journal', T.PendingRemovals);
+    a := T.Obtain(11, CLIMB_PURE, 'merge_tie');
+    b := T.Obtain(12, CLIMB_PURE, 'merge_tie');
+    T[a]^.BestTicks := 600; T[a]^.BestRun := 17; T[a]^.Status := CLIMB_APPROVED;
+    T[b]^.BestTicks := 600; T[b]^.BestRun := 18; T[b]^.Status := CLIMB_PENDING;
+    T.MergeAccount(12, 11);
+    a := T.Find(11, CLIMB_PURE, 'merge_tie');
+    Check('merging tied personal bests keeps the verified run reference and status together',
+      (a >= 0) and (T[a]^.BestRun = 17) and (T[a]^.Status = CLIMB_APPROVED));
   finally
     T.Free;
   end;
@@ -1745,6 +1763,93 @@ begin
     if FindMark(MARK_PB, 2) >= 0 then Inc(Markers);
   end;
   Check('a cold PB and WR trail both reach the game thread', (Markers > 0) and (Marks > 0));
+end;
+
+procedure TestWebReviewPolicy(const Root: AnsiString);
+var
+  I, First, Second, Anchor, M: LongInt;
+  Marks: TClimbTable;
+  R: TClimbRunRec;
+  function Decide(Id: LongInt; const Action, Value: AnsiString): Boolean;
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try Result := Pos('ok:', Engine.ClimbWebDecision(Id, Action, 'policy test', '', '', Value)) = 1;
+    finally LeaveCriticalSection(Engine.StateLock) end;
+  end;
+  function Finish(Ticks: LongInt; Expected: LongInt): LongInt;
+  begin
+    Result := Engine.DB.Climb.NextRunId;
+    Inc(CurTick, 180);
+    Spawn(1); Climb(1, CL_START); Inc(CurTick,Ticks); Cap(1); Settle;
+    Check(Format('policy %s at %d ticks, status %d', [Engine.ClimbReviewPolicy,Ticks,Expected]),
+      (Engine.DB.Climb.Run(Result) <> nil) and (Engine.DB.Climb.Run(Result)^.Status = Expected));
+  end;
+  function SeedSquad(Ticks, A, B: LongInt): LongInt;
+  begin
+    ClearClimbRun(R);
+    R.Mode := CLIMB_COOP; R.MapName := 'team_ref'; R.AccountId := A;
+    R.Ticks := Ticks; R.DecidedBy := 'admin'; R.DecidedDate := Now; R.Status := CLIMB_APPROVED;
+    SetLength(R.Squad,2); R.Squad[0].AccountId := A; R.Squad[1].AccountId := B;
+    Result := Marks.AddRun(R);
+  end;
+  procedure CoopFinish(Ticks, Expected: LongInt);
+  var Id: LongInt;
+  begin
+    Id := Engine.DB.Climb.NextRunId;
+    Inc(CurTick,180);
+    Spawn(1); FlagEv(0,FLAG_BASE,TEAM_BRAVO,500,100); Climb(1,CL_START);
+    FlagEv(1,FLAG_GRAB,TEAM_BRAVO,500,100);
+    Inc(CurTick,Ticks); FlagEv(1,FLAG_SCORE,TEAM_BRAVO,800,-400); Settle;
+    Check('COOP policy at '+IntToStr(Ticks)+' ticks', (Engine.DB.Climb.Run(Id) <> nil) and
+      (Engine.DB.Climb.Run(Id)^.Mode = CLIMB_COOP) and (Engine.DB.Climb.Run(Id)^.Status = Expected));
+  end;
+begin
+  MapAfter('review_policy'); Join(1,'Alice','S2001',TEAM_ALPHA); Settle;
+  Engine.Cfg.ClimbReviewSource := 0;
+  Check('game-only source rejects a web policy',not Decide(0,'policy','manual:0'));
+  Engine.Cfg.ClimbReviewSource := 2;
+  Check('enable explicit manual policy',Decide(0,'policy','manual:0'));
+  First := Finish(3300,CLIMB_PENDING);
+  Second := Finish(3000,CLIMB_PENDING);
+  Check('later PB does not remove a pending manual finish',Engine.DB.Climb.Run(First)^.Status=CLIMB_PENDING);
+  Check('no run or map target on policy rows', not Decide(Second,'policy','top1:180'));
+  Check('invalid or out-of-range values preserve the old policy',
+    not Decide(0,'policy','top1:1e2') and not Decide(0,'policy','top4:0') and
+    not Decide(0,'policy','top1:5184001') and not Decide(0,'policy','manual:25') and (Engine.ClimbReviewPolicy='manual'));
+  Check('Top 1 can be applied twice', Decide(0,'policy','top1:180') and Decide(0,'policy','top1:180'));
+  Finish(4000,CLIMB_PENDING);
+  Check('manually approve the 50 second anchor', Decide(Second,'approve',''));
+  Finish(2700,CLIMB_PENDING); Finish(2940,CLIMB_PENDING); Finish(3000,CLIMB_PENDING);
+  Finish(3120,CLIMB_PENDING); Finish(3180,CLIMB_PENDING); Finish(3181,CLIMB_APPROVED); Finish(3300,CLIMB_APPROVED);
+  M := Engine.DB.FindMap('review_policy',False);
+  Engine.DB.Maps[M].ClimbMinTicks := 3500;
+  I := Finish(3300,CLIMB_PENDING);
+  Check('manual map minimum overrides automatic acceptance',Engine.DB.Climb.Run(I)^.Flags and CRF_TOO_FAST <> 0);
+  Check('Top 3 setting',Decide(0,'policy','top3:180'));
+  Finish(3800,CLIMB_PENDING);
+  MapAfter('policy_coop'); Settle; Cmd(1,'/climb_type policy_coop coop',1); Settle;
+  Check('zero protection is valid',Decide(0,'policy','top1:0'));
+  Anchor := Engine.DB.Climb.NextRunId;
+  CoopFinish(1200,CLIMB_PENDING);
+  Check('approve COOP anchor',Decide(Anchor,'approve',''));
+  CoopFinish(1200,CLIMB_PENDING); CoopFinish(1201,CLIMB_APPROVED);
+  Marks := TClimbTable.Create;
+  try
+    SeedSquad(2000,11,12); SeedSquad(1500,12,11); SeedSquad(1750,11,13);
+    Check('reversed squad is one place',Marks.ReviewedRankTicks('team_ref',CLIMB_COOP,3)=0);
+    I := SeedSquad(1600,12,13);
+    Check('Top 3 uses three distinct squads',Marks.ReviewedRankTicks('team_ref',CLIMB_COOP,3)=1750);
+    Marks.RemoveRun(I);
+    Check('removing a reference invalidates the board',Marks.ReviewedRankTicks('team_ref',CLIMB_COOP,3)=0);
+  finally Marks.Free end;
+  Check('save policy before restart',Decide(0,'policy','top3:1'));
+  Engine.Free;
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Pushed := 0; Engine.Start;
+  Check('server restart reloads policy and protection',WaitReady and (Engine.ClimbReviewPolicy='top3') and
+    (Engine.ClimbProtectionTicks=1));
+  Engine.Cfg.ClimbReviewSource := 2;
+  Check('return to settings.ini policy',Decide(0,'policy','legacy:0') and (Engine.ClimbReviewPolicy='legacy'));
 end;
 
 var
@@ -2060,8 +2165,27 @@ begin
   Console.Clear;
   Cmd(1, '!zitro all', 1);
   Settle;
-  Check('!zitro all: every command, the climb ones first', Seen('Climb (R = start again)') and Seen('!toppoints') and
-    Seen('Weapons and feats'));
+  Check('!zitro all: extended climb help and server admin, without inactive combat commands',
+    Seen('Profiles and lists') and Seen('/climb_pending') and Seen('/zs_sync') and not Seen('Weapons and feats'));
+  Console.Clear;
+  Cmd(2, '!reginfo');
+  Settle;
+  Check('Steam climb registration help', Seen('Steam signs you in') and Seen('your climb profile') and not Seen('/register pw'));
+  Console.Clear;
+  Cmd(1, '!statsi 1', 1);
+  Settle;
+  Check('climb !statsi follows PURE climb ranking', Seen('Climb: Bob') and Seen('Map records: 1') and not Seen('Kills:'));
+  Console.Clear;
+  Cmd(2, '!rank');
+  Cmd(2, '!session');
+  Cmd(1, '!server', 1);
+  Settle;
+  Check('climb rank, session and server use climb totals', Seen('Climb rank: Bob') and Seen('Time online:') and
+    Seen('Climb server: climb_one') and Seen('Time climbing:') and not Seen('Kills:'));
+  Console.Clear;
+  Cmd(1, '!topmapsby kills', 1);
+  Settle;
+  Check('invalid climb map sort gives climb help', Seen('caps|time|pure|save|coop') and not Seen('Top Maps by Kills'));
 
   { ---- SAVE mode: Dave on the map that runs ---- }
   Console.Clear;
@@ -2652,6 +2776,9 @@ begin
     JsonText := Engine.ClimbWebDecision(0, 'mintime', 'web', '', 'climb_one', '12,5');
     Check('website: the minimum time of a map (a comma is a point)', (Pos('ok: ', JsonText) = 1) and
       (Engine.DB.Maps[M].ClimbMinTicks = 750));
+    Check('a nonfinite minimum leaves the previous threshold intact',
+      (Pos('refused:', Engine.ClimbWebDecision(0, 'mintime', 'web', '', 'climb_one', 'NaN')) = 1)
+      and (Engine.DB.Maps[M].ClimbMinTicks = 750));
     Check('website: a wrong value and a map that is not there are refused',
       (Pos('refused: the difficulty is 0', Engine.ClimbWebDecision(0, 'tier', 'web', '', 'climb_one', '9')) = 1) and
       (Pos('refused: no map', Engine.ClimbWebDecision(0, 'tier', 'web', '', 'climb_nothere', '2')) = 1) and
@@ -2848,6 +2975,8 @@ begin
     FlagEv(0, FLAG_BASE, TEAM_BRAVO, 500, 100);
     FlagEv(1, FLAG_GRAB, TEAM_BRAVO, 500, 100);
     FlagEv(2, FLAG_GRAB, TEAM_ALPHA, 32, 40);
+    Inc(CurTick, 5);
+    FlagEv(1, FLAG_GRAB, TEAM_BRAVO, 500, 100);
     CurTick := 98320;
     FlagEv(2, FLAG_SCORE, TEAM_ALPHA, 500, 100);
     CurTick := 98400;
@@ -2857,6 +2986,17 @@ begin
     B := CoopOf('S2002','ss_kithell');
     Check('simultaneous red and blue coop chains finish independently', (A <> nil) and (B <> nil)
       and (A^.BestTicks = 200) and (B^.BestTicks = 120) and (A^.BestRun <> B^.BestRun));
+    RunA := Engine.DB.Climb.Run(A^.BestRun);
+    Check('duplicate grab preserves the full carry once', (Length(RunA^.Squad) = 1)
+      and (RunA^.Squad[0].Holds = 200) and (RunA^.Squad[0].Carried = Round(Hypot(500-32,100-40))));
+    Engine.Cfg.ClimbReview := 3;
+    CurTick := 99000; FlagEv(1, FLAG_GRAB, TEAM_BRAVO, 500, 100);
+    Inc(CurTick, 90); FlagEv(1, FLAG_SCORE, TEAM_BRAVO, 32, 40); Settle;
+    Engine.Cfg.ClimbReview := 0;
+    CurTick := 99200; FlagEv(1, FLAG_GRAB, TEAM_BRAVO, 500, 100);
+    Inc(CurTick, 150); FlagEv(1, FLAG_SCORE, TEAM_BRAVO, 32, 40); Settle;
+    Check('coop approved PB updates even when a faster time is still pending',
+      (A^.BestTicks = 90) and (A^.Status = CLIMB_PENDING) and (A^.ApprovedTicks = 150));
   end;
   { The new season starts with no map time. A slower run qualifies exclusively for the
     season, survives the archive codec and never replaces the permanent record. }
@@ -2882,6 +3022,8 @@ begin
       Engine.DB.Server.SeasonId:=502; Engine.DB.Server.SeasonStart:=Now-0.001;
       Engine.DB.Server.SeasonEnd:=Now-0.00001; { deadline passed, rollover job still pending }
       Check('old time is eligible to be beaten independently',Engine.ClimbSeasonImprovement(A^.AccountId,CLIMB_PURE,1200,'season_test'));
+      { Keep this synthetic season active for the remaining assertions while the worker is running. }
+      Engine.DB.Server.SeasonEnd:=Now+1;
     finally LeaveCriticalSection(Engine.StateLock) end;
     Spawn(1); CurTick:=112000; Climb(1,CL_START); CurTick:=113200; Cap(1); Settle;
     A:=TimeOf('S2001','season_test');
@@ -3001,6 +3143,21 @@ begin
       (Pos('ok:',Engine.ClimbWebDecision(k,'delete','QA','','',''))=1)
       and (A^.BestTicks=0) and (A^.BestRun=0) and (A^.Finishes=3));
   finally LeaveCriticalSection(Engine.StateLock) end;
+  MapAfter('review_lines'); Join(2,'Bob','S2002',TEAM_ALPHA); Spawn(2); Settle;
+  CurTick:=150000; Climb(2, CL_START); Inc(CurTick,2050); Cap(2); Settle;
+  k := Engine.DB.Climb.NextRunId - 1;
+  A := TimeOf('S2002','review_lines');
+  Check('verified PB improves behind a faster pending personal best',
+    (A <> nil) and (A^.BestTicks = 1995) and (A^.Status = CLIMB_PENDING) and
+    (A^.ApprovedTicks = 2050) and (Engine.DB.Climb.Run(k)^.Status = CLIMB_APPROVED));
+  TapeEv := NewEvent(zeClimb);
+  TapeEv.I[0] := CL_TAPE;
+  TapeEv.I[1] := k;
+  TapeEv.S1 := FramesText(2050,150000,1000,400);
+  Push(TapeEv); Settle;
+  Check('late tape warning restores the previous verified time and keeps the provisional PB',
+    (A <> nil) and (A^.BestTicks = 1995) and (A^.ApprovedTicks = 2100) and
+    (Engine.DB.Climb.Run(k)^.Flags and CRF_TELEPORT <> 0) and (Engine.DB.Climb.Run(k)^.Status = CLIMB_PENDING));
   MapAfter('all_finishes');
   Engine.Cfg.TopDisplayLinesCount := 10;
   Engine.Cfg.ClimbReview := 0;
@@ -3035,16 +3192,18 @@ begin
   EnterCriticalSection(Engine.StateLock);
   try
     RunA:=Engine.DB.Climb.Run(A^.BestRun);
-    RunA^.Flags:=RunA^.Flags or CRF_EXPLOITED or CRF_EXTENDED;
+    RunA^.Flags:=RunA^.Flags or CRF_TOO_FAST or CRF_EXPLOITED or CRF_EXTENDED;
   finally LeaveCriticalSection(Engine.StateLock) end;
   Engine.HeavyWindowMs := MonoMs - 1000;
   Console.Clear; Cmd(1,'!topruns 1',1); Settle;
   Check('all-run table displays wall and speed warnings',Seen('exploited, extended velocity'));
+  Check('all-run table hides resolved time warnings',not Seen('too fast'));
   Console.Clear; Cmd(1,'!topmeall 1',1); Settle;
   Check('personal run table displays route warnings',Seen('exploited, extended velocity'));
   Console.Clear; Cmd(1,'!top',1); Settle;
   Check('map leaderboard displays route warnings',Seen('exploited, extended velocity'));
   CheckLargeLiveSample;
+  TestWebReviewPolicy(Root);
   Engine.Free;
   Console.Free;
 

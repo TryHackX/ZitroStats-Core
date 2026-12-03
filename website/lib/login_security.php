@@ -16,32 +16,17 @@ function login_event(string $ip, string $event, string $actor = ''): void
     q('INSERT INTO zs_web_login_events (at_time,ip,event,actor) VALUES (UNIX_TIMESTAMP(),INET6_ATON(?),?,?)',[$ip,$event,$actor]);
 }
 
-// A hash of the same algorithm and cost as the real admins' hashes, so an unknown name takes as
-// long to refuse as a wrong password (the time does not tell which admin names exist).
-function login_dummy_hash(array $admins): string
+function admin_password_matches(array $admins, string $name, string $password): bool
 {
-    $sample = (string) (reset($admins) ?: '');
-    $info = $sample !== '' ? password_get_info($sample) : ['algo' => null, 'options' => []];
-    $algo = $info['algo'] ?: PASSWORD_DEFAULT;
-    $options = $info['options'] ?: [];
-    $key = 'zitrostats.dummyhash.' . hash('sha256', serialize([$algo, $options]));
-    if (function_exists('apcu_enabled') && apcu_enabled()) {
-        $cached = apcu_fetch($key);
-        if (is_string($cached)) return $cached;
-    }
-    $hash = password_hash(bin2hex(random_bytes(16)), $algo, $options);
-    if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store($key, $hash, 86400);
-    return $hash;
+    // Unknown names still pay for one verification using the site's configured hash cost.
+    $known = is_string($admins[$name] ?? null);
+    $hash = $known ? $admins[$name] : reset($admins);
+    return is_string($hash) && password_verify($password,$hash) && $known;
 }
 
 function login_attempt(string $ip, string $name, string $pass): string
 {
-    return limited_login($ip, function () use ($name,$pass): bool {
-        $admins = cfg('admins',[]);
-        $known = is_string($admins[$name] ?? null);
-        $hash = $known ? $admins[$name] : login_dummy_hash($admins);
-        return password_verify($pass,$hash) && $known;
-    });
+    return limited_login($ip, static fn(): bool => admin_password_matches(cfg('admins',[]),$name,$pass));
 }
 
 function limited_login(string $ip, callable $verify, string $actor = ''): string

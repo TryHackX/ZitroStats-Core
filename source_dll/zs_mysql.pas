@@ -69,11 +69,12 @@ const
     'playtime_sec BIGINT NOT NULL DEFAULT 0', 'last_played DATETIME NULL', 'updated_at DATETIME NULL',
     'shared_data MEDIUMTEXT NULL', 'shared_at DATETIME NULL', 'data MEDIUMTEXT NULL');
   MAP_KEYS = 'PRIMARY KEY (server_id, map_id)';
-  SERVER_COLS: array[0..9] of AnsiString = (
+  SERVER_COLS: array[0..12] of AnsiString = (
     'server_id INT NOT NULL', 'accounts INT NOT NULL DEFAULT 0', 'peak_online INT NOT NULL DEFAULT 0',
     'total_matches BIGINT NOT NULL DEFAULT 0', 'updated_at DATETIME NULL', 'shared_data MEDIUMTEXT NULL',
     'shared_sum MEDIUMTEXT NULL', 'shared_at DATETIME NULL', 'data MEDIUMTEXT NULL',
-    'run_members_at DATETIME NULL');
+    'run_members_at DATETIME NULL', 'climb_review_mode VARCHAR(12) NULL', 'climb_protection_ticks INT NOT NULL DEFAULT 0',
+    'climb_review_web TINYINT NOT NULL DEFAULT 0');
   SERVER_KEYS = 'PRIMARY KEY (server_id)';
   { MEDIUMTEXT: with the motion of the climbers (frames, shots, weapons) and the chat a sample of a
     full server goes well past the 64 KB of TEXT }
@@ -288,6 +289,9 @@ type
     PlayerMaps: array of TMirrorPM;
     SendPM: Boolean;        { [Matrix] Enabled: the table zs_player_map_stats is written }
     Accounts, PeakOnline: LongInt;
+    ClimbReviewMode: AnsiString;
+    ClimbProtectionTicks: LongInt;
+    ClimbReviewWeb: Boolean;
     TotalMatches: Int64;
     Stamp: TDateTime;
     Full: Boolean;      { holds every account, so rows that are missing may be deleted }
@@ -855,9 +859,11 @@ begin
     Tail := SQL_SERVER_TAIL;
     if B.SendClimb and FWriteClimb then
     begin
-      Cols := Cols + ', run_members_at';
-      Tail := Tail + ', run_members_at = VALUES(run_members_at)';
-      Line := Line + ', ' + Stamp;
+      Cols := Cols + ', run_members_at, climb_review_mode, climb_protection_ticks, climb_review_web';
+      Tail := Tail + ', run_members_at = VALUES(run_members_at), climb_review_mode = VALUES(climb_review_mode)' +
+        ', climb_protection_ticks = VALUES(climb_protection_ticks), climb_review_web = VALUES(climb_review_web)';
+      Line := Line + ', ' + Stamp + ', ' + MyStr(B.ClimbReviewMode) + ', ' + MyInt(B.ClimbProtectionTicks) +
+        ', ' + MyInt(Ord(B.ClimbReviewWeb));
     end;
     if B.FullJson and (B.ServerJson <> '') then
     begin
@@ -1659,7 +1665,12 @@ begin
     except
       on Ex: Exception do
       begin
-        Report('mirror failed: ' + Ex.Message, True);
+        if (Ex is EMyError) and (EMyError(Ex).Code = 1366) and
+           (Pos('incorrect string value', LowerCase(Ex.Message)) > 0) then
+          Report('mirror failed: ' + Ex.Message + '. Check the character set of the existing table and column; ' +
+            'the website tables use utf8mb4.', True)
+        else
+          Report('mirror failed: ' + Ex.Message, True);
         Disconnect;
         EnterCriticalSection(FLock);
         Inc(FFailures);
@@ -2275,6 +2286,9 @@ begin
   Batch.TotalMatches := E.DB.Server.TotalMatches;
   if Batch.SendClimb then
   begin
+    Batch.ClimbReviewMode := E.ClimbReviewPolicy;
+    Batch.ClimbProtectionTicks := E.ClimbProtectionTicks;
+    Batch.ClimbReviewWeb := E.Cfg.ClimbReviewSource <> 0;
     SetLength(Batch.ClimbTimes, TimeRows);
     SetLength(Batch.ClimbRuns, RunRows);
     SetLength(Batch.ClimbReplays, ReplayRows);

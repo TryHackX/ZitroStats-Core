@@ -2,7 +2,7 @@ unit zs_climb_replay;
 
 { The replay of a climb run (.zrep): what the soldier did in every tick of the run, read from the
   server's memory on the game thread (zs_climb_live keeps a tape of every climber) and written when
-  a run sets a personal best.
+  the server records a timed finish.
 
   The file (little endian):
     'ZREP', version (u16: 2, or 1 without the speeds), flags (u16, 1 = the frames are deflated)
@@ -365,16 +365,17 @@ function Inflate(const S: AnsiString; RawLen: LongInt): AnsiString;
 var
   Src: TStringStream;
   D: TDecompressionStream;
+  Extra: Byte;
 begin
   Result := '';
   SetLength(Result, RawLen);
-  if RawLen = 0 then
-    Exit;
   Src := TStringStream.Create(S);
   try
     D := TDecompressionStream.Create(Src);
     try
-      D.ReadBuffer(Result[1], RawLen);
+      if RawLen > 0 then D.ReadBuffer(Result[1], RawLen);
+      if D.Read(Extra, 1) <> 0 then
+        raise EStreamError.Create('Replay exceeds its declared frame length');
     finally
       D.Free;
     end;
@@ -455,7 +456,9 @@ end;
 
 function ZrepDecode(const Data: AnsiString; out Info: TZrepInfo; out F: TTapeFrameArray): Boolean;
 var
-  P, k, Count, RawLen, PackLen, Flags, IX, IY, Version: LongInt;
+  P, k, Count, RawLen, PackLen, Flags, Version, FrameSize: LongInt;
+  IX, IY: Int64;
+  Frames: TTapeFrameArray;
   Raw: AnsiString;
   Q: LongInt;
   Sx, Sy: SmallInt;
@@ -541,12 +544,15 @@ begin
   Info.PlayerName := Name(P);
   RawLen := I32(Data, P);
   PackLen := I32(Data, P);
-  if Bad or (Count < 0) or (Count > ZREP_MAX_FRAMES) or (RawLen < 0) or
-     (RawLen > ZREP_MAX_BYTES) or (PackLen < 0) or (Int64(P) + PackLen - 1 > Length(Data)) then
+  if Bad or (Flags > 1) or (Count < 0) or (Count > ZREP_MAX_FRAMES) or (RawLen < 0) or
+     (RawLen > ZREP_MAX_BYTES) or (PackLen < 0) or (PackLen > ZREP_MAX_BYTES) or
+     (Int64(P) + PackLen - 1 <> Length(Data)) then
     Exit;
-  { a frame takes at least 8 bytes of the raw data: a count beyond that is no replay of ours }
-  if Int64(Count) * 8 > Int64(RawLen) + 64 then
-    Exit;
+  FrameSize := 12;
+  if Version >= 2 then Inc(FrameSize, 4);
+  { The first frame always has absolute coordinates. Every absolute frame uses eight extra bytes. }
+  if (RawLen < Count * FrameSize + Ord(Count > 0) * 8) or
+     (RawLen > Count * (FrameSize + 8)) or ((Flags = 0) and (PackLen <> RawLen)) then Exit;
   try
     if Flags and 1 <> 0 then
       Raw := Inflate(Copy(Data, P, PackLen), RawLen)
@@ -555,7 +561,7 @@ begin
   except
     Exit;
   end;
-  SetLength(F, Count);
+  SetLength(Frames, Count);
   Q := 1;
   IX := 0;
   IY := 0;
@@ -564,7 +570,7 @@ begin
     B8 := U8(Raw, Q);
     if B8 = 0 then
     begin
-      F[k].Tick := I32(Raw, Q);
+      Frames[k].Tick := I32(Raw, Q);
       IX := I32(Raw, Q);
       IY := I32(Raw, Q);
     end
@@ -572,7 +578,8 @@ begin
     begin
       if k = 0 then
         Exit;
-      F[k].Tick := F[k - 1].Tick + B8;
+      if Frames[k - 1].Tick > High(LongInt) - B8 then Exit;
+      Frames[k].Tick := Frames[k - 1].Tick + B8;
       Sx := 0;
       Sy := 0;
       Take(Sx, 2, Raw, Q);
@@ -580,28 +587,28 @@ begin
       Inc(IX, Sx);
       Inc(IY, Sy);
     end;
-    if (F[k].Tick < 0) or ((k > 0) and (F[k].Tick < F[k - 1].Tick)) then Exit;
-    F[k].X := IX / 8;
-    F[k].Y := IY / 8;
-    F[k].Keys := U16(Raw, Q);
-    Take(F[k].AimX, 2, Raw, Q);
-    Take(F[k].AimY, 2, Raw, Q);
-    F[k].State := U8(Raw, Q);
-    F[k].Pad := 0;
-    F[k].VX := 0;
-    F[k].VY := 0;
+    if (Frames[k].Tick < 0) or ((k > 0) and (Frames[k].Tick < Frames[k - 1].Tick)) then Exit;
+    if (IX < Low(LongInt)) or (IX > High(LongInt)) or (IY < Low(LongInt)) or (IY > High(LongInt)) then Exit;
+    Frames[k].X := IX / 8;
+    Frames[k].Y := IY / 8;
+    Frames[k].Keys := U16(Raw, Q);
+    Take(Frames[k].AimX, 2, Raw, Q);
+    Take(Frames[k].AimY, 2, Raw, Q);
+    Frames[k].State := U8(Raw, Q);
     if Version >= 2 then
     begin
       Take(Sx, 2, Raw, Q);
       Take(Sy, 2, Raw, Q);
-      F[k].VX := Sx / VEL_SCALE;
-      F[k].VY := Sy / VEL_SCALE;
+      Frames[k].VX := Sx / VEL_SCALE;
+      Frames[k].VY := Sy / VEL_SCALE;
     end
     else
-      F[k].State := F[k].State and not TF_VEL;
+      Frames[k].State := Frames[k].State and not TF_VEL;
     if Bad then
       Exit;
   end;
+  if Q - 1 <> Length(Raw) then Exit;
+  F := Frames;
   Result := True;
 end;
 

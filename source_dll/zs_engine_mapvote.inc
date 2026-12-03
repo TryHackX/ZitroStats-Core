@@ -352,19 +352,10 @@ const
   RANDOM_LIST = 'mapslist_random';
 var
   n, i, j, k, Cur: LongInt;
-  Others, L: TStringArray;
-  Tmp, Text: AnsiString;
-
-  { a number 0..m - 1 from the system's random bytes: the library never seeds the global Random, which
-    would give the same order at every start }
-  function Pick(m: LongInt): LongInt;
-  var
-    B: AnsiString;
-  begin
-    B := SecureRandomBytes(4);
-    Result := LongInt((LongWord(Ord(B[1])) or (LongWord(Ord(B[2])) shl 8) or (LongWord(Ord(B[3])) shl 16) or
-      (LongWord(Ord(B[4])) shl 24)) mod LongWord(m));
-  end;
+  Others: TStringArray;
+  OutputList: TStringList;
+  Tmp, Entropy, NextName: AnsiString;
+  Draw: LongWord;
 
 begin
   Result := False;
@@ -386,35 +377,41 @@ begin
       Inc(k);
     end;
   SetLength(Others, k);
+  Entropy := SecureRandomBytes(4 * High(Others));
   for i := High(Others) downto 1 do
   begin
-    j := Pick(i + 1);
+    Move(Entropy[4*(i-1)+1], Draw, SizeOf(Draw));
+    j := Draw mod LongWord(i + 1);
     Tmp := Others[i];
     Others[i] := Others[j];
     Others[j] := Tmp;
   end;
-  SetLength(L, n);
-  k := 0;
-  Text := '';
-  for i := 0 to n - 1 do
-  begin
-    if i = Cur then
-      L[i] := MV.List[i]
-    else
+  OutputList := TStringList.Create;
+  try
+    OutputList.Capacity := n;
+    OutputList.LineBreak := #13#10;
+    k := 0;
+    for i := 0 to n - 1 do
     begin
-      L[i] := Others[k];
-      Inc(k);
+      if i = Cur then OutputList.Add(MV.List[i])
+      else
+      begin
+        OutputList.Add(Others[k]);
+        Inc(k);
+      end;
     end;
-    Text := Text + L[i] + #13#10;
-  end;
-  if not WriteFileAtomic(ResolvePath(RANDOM_LIST + '.txt'), Text, False) then
-  begin
-    Info := 'cannot write ' + ResolvePath(RANDOM_LIST + '.txt');
-    Exit;
+    if not WriteFileAtomic(ResolvePath(RANDOM_LIST + '.txt'), OutputList.Text, False) then
+    begin
+      Info := 'cannot write ' + ResolvePath(RANDOM_LIST + '.txt');
+      Exit;
+    end;
+    NextName := OutputList[(Cur + 1) mod n];
+  finally
+    OutputList.Free;
   end;
   MvAction(ACT_MAPLIST_LOAD, 0, RANDOM_LIST);
   if Cur >= 0 then
-    Info := Format('%d maps in a random order, next: %s', [n, L[(Cur + 1) mod n]])
+    Info := Format('%d maps in a random order, next: %s', [n, NextName])
   else
     Info := Format('%d maps in a random order', [n]);
   Result := True;

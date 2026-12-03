@@ -115,7 +115,7 @@ function ClimbRouteNote(CR: PClimbRunRec): AnsiString;
 begin
   Result := '';
   if CR = nil then Exit;
-  Result := ClimbFlagsText(CR^.Flags and not (CRF_WR or CRF_REVIEW));
+  Result := ClimbFlagsText(ClimbDisplayFlags(CR^.Flags, CR^.Status) and not (CRF_WR or CRF_REVIEW));
   if Result <> '' then Result := ' [' + Result + ']';
 end;
 
@@ -770,51 +770,36 @@ begin
   for S := 1 to MAX_PLAYERS do
     if E.Live[S].Active and (E.DB.Valid(E.Identity.ProfileIndex(S))) and
        (E.DB.Profiles[E.Identity.ProfileIndex(S)]^.ID = AccountId) then
+    begin
+      if E.ClimbCoopMap then Exit(CLIMB_COOP);
       Exit(E.ClimbModeOf(S));
+    end;
 end;
 
-procedure CmdClimbProfile(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; Admin: Boolean);
+procedure CmdClimbProfile(E: TZSEngine; Slot, Idx: LongInt; Admin: Boolean; RankedLookup: Boolean = False);
 var
-  Idx, k, Id, Maps, Done, Records, Podium, Rank: LongInt;
+  k, Id, Maps, Rank: LongInt;
   Points: Double;
   P: PPlayerProfile;
   R: PClimbTime;
-  Board: TIntArray;
+  Account: TClimbAccount;
   Place: AnsiString;
 begin
-  if Trim(Rest) = '' then
-    Idx := ViewerIndex(E, Slot)
-  else
-    Idx := FindProfileText(E, Trim(Rest), Slot);
   if not E.DB.Valid(Idx) then
   begin
     NotFound(E, Slot);
     Exit;
   end;
-  { every record of the account, and the board of every map it finished }
-  if not HeavyAllowed(E, Slot, Admin) then
+  if not RankedLookup and not HeavyAllowed(E, Slot, Admin) then
     Exit;
   P := E.DB.Profiles[Idx];
   Id := P^.ID;
   Maps := 0;
-  Done := 0;
-  Records := 0;
-  Podium := 0;
+  Account := E.ClimbAccountOf(Id);
   for k := 0 to E.DB.Climb.Places - 1 do
   begin
     R := E.DB.Climb[k];
-    if (R = nil) or (R^.AccountId <> Id) or (R^.Mode <> CLIMB_PURE) then
-      Continue;
-    Inc(Maps);
-    if not ClimbCounts(R^) then
-      Continue;
-    Inc(Done);
-    Board := E.DB.Climb.Board(R^.MapName, CLIMB_PURE);
-    Rank := ClimbRankOf(Board, k);
-    if Rank = 1 then
-      Inc(Records);
-    if (Rank >= 1) and (Rank <= 3) then
-      Inc(Podium);
+    if (R <> nil) and (R^.AccountId = Id) and (R^.Mode = CLIMB_PURE) then Inc(Maps);
   end;
   Header(E, Slot, 'Climb: ' + P^.ActiveName, LINE_W);
   Rank := E.ClimbAccountRank(Id, CLIMB_PURE, Points);
@@ -823,12 +808,35 @@ begin
   else
     Place := '';
   Row(E, Slot, ['Points: ' + FloatStr(Points, 1) + Place,
-    'SAVE / coop points: ' + FloatStr(E.ClimbAccountOf(Id).Save, 1) + ' / ' + FloatStr(E.ClimbAccountOf(Id).Coop, 1),
+    'SAVE / coop points: ' + FloatStr(Account.Save, 1) + ' / ' + FloatStr(Account.Coop, 1),
     'Climbed: ' + FormatDuration(P^.ClimbSeconds)], COLS3, CLR_RANK_LINE);
-  Row(E, Slot, ['Maps finished: ' + Num(Done) + ' of ' + Num(Maps) + ' tried', 'Map records: ' + Num(Records),
-    'Top 3 places: ' + Num(Podium)], COLS3, CLR_TOP1);
+  Row(E, Slot, ['Maps finished: ' + Num(Account.Maps) + ' of ' + Num(Maps) + ' tried', 'Map records: ' + Num(Account.Records),
+    'Top 3 places: ' + Num(Account.Top3)], COLS3, CLR_TOP1);
   Row(E, Slot, ['Runs: ' + Num(P^.ClimbAttempts) + ', finished ' + Num(P^.ClimbFinishes), 'Resets (R): ' + Num(P^.ClimbResets),
     'Mode now: ' + ClimbModeName(ClimbModeNow(E, Id))], COLS3, CLR_ACTIVITY);
+end;
+
+procedure CmdClimbServer(E: TZSEngine; Slot: LongInt);
+var
+  k, Maps: LongInt;
+  Attempts, Finishes, Seconds: Int64;
+begin
+  Attempts := 0;
+  Finishes := 0;
+  Seconds := 0;
+  Maps := 0;
+  for k := 0 to E.DB.MapCount - 1 do
+    with E.DB.Maps[k] do
+    begin
+      if (ClimbAttempts > 0) or (ClimbFinishes > 0) or (ClimbSeconds > 0) then Inc(Maps);
+      Inc(Attempts, ClimbAttempts);
+      Inc(Finishes, ClimbFinishes);
+      Inc(Seconds, ClimbSeconds);
+    end;
+  Header(E, Slot, 'Climb server: ' + E.Match.MapName, LINE_W);
+  Row(E, Slot, ['Attempts: ' + Num(Attempts), 'Finishes: ' + Num(Finishes), 'Time climbing: ' + FormatDuration(Seconds)],
+    COLS3, CLR_ACTIVITY);
+  Out(E, Slot, 'Maps with climb activity: ' + Num(Maps) + '  |  !mapstats [map]  !climbtop  !recent', CLR_HINT);
 end;
 
 procedure CmdClimbSetMap(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; const W: TStringArray);
@@ -913,13 +921,13 @@ begin
 end;
 
 { the players by the points of their climb times }
-procedure ClimbRankList(E: TZSEngine; Slot, Mode, Page: LongInt);
+type TClimbScores = array of Double;
+
+function ClimbRankOrder(E: TZSEngine; Mode: LongInt; out Ids: TIntArray; out Pts: TClimbScores): LongInt;
 var
-  Ids: TIntArray;
-  Pts: array of Double;
-  n, k, j, PerPage, Pages, First, Viewer, Color, Id: LongInt;
+  n, k: LongInt;
   A: TClimbAccount;
-  V, T: Double;
+  V: Double;
 begin
   n := 0;
   Ids := nil;
@@ -943,6 +951,45 @@ begin
       Inc(n);
     end;
   ClimbSortByPoints(Ids, Pts, n);
+  Result := n;
+end;
+
+function ProfileIndexAtRank(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt;
+var
+  Ids: TIntArray;
+  Points: TClimbScores;
+  Place, Count: LongInt;
+begin
+  if not E.ClimbOn then Exit(IndexAtRank(E, Arg));
+  if Arg = '' then Place := 1 else Place := StrToIntDef(Arg, 0);
+  if Place < 1 then
+  begin
+    RankRefusal := 'Use a position on !climbtop, e.g. !statsi 3.';
+    Exit(-1);
+  end;
+  if not HeavyAllowed(E, Slot, CallerAdmin) then
+  begin
+    FindRefused := True;
+    Exit(-1);
+  end;
+  Count := ClimbRankOrder(E, CLIMB_PURE, Ids, Points);
+  if Place > Count then
+  begin
+    RankRefusal := Format('The PURE climb ranking has %d places.', [Count]);
+    Exit(-1);
+  end;
+  Result := E.DB.IndexOfId(Ids[Place - 1]);
+end;
+
+procedure ClimbRankList(E: TZSEngine; Slot, Mode, Page: LongInt);
+var
+  Ids: TIntArray;
+  Pts: TClimbScores;
+  n, k, PerPage, Pages, First, Viewer, Color, Id: LongInt;
+  A: TClimbAccount;
+  T: Double;
+begin
+  n := ClimbRankOrder(E, Mode, Ids, Pts);
   if n = 0 then
   begin
     Out(E, Slot, 'Nobody has climb points yet.', CLR_HEADER);
@@ -1206,7 +1253,7 @@ end;
 procedure CmdClimbRun(E: TZSEngine; Slot, RunId: LongInt);
 var
   CR: PClimbRunRec;
-  Rep: AnsiString;
+  Rep, Marks: AnsiString;
 begin
   CR := E.DB.Climb.Run(RunId);
   if CR = nil then
@@ -1225,8 +1272,9 @@ begin
     Rep := 'none';
   Row(E, Slot, ['Saves/loads: ' + IntToStr(CR^.Saves) + '/' + IntToStr(CR^.Loads),
     'Longest step: ' + FloatStr(CR^.MaxStep / 10, 1) + ' px', 'Replay: ' + Rep], COLS3, CLR_ACTIVITY);
-  if CR^.Flags <> 0 then
-    Out(E, Slot, 'Marked: ' + ClimbFlagsText(CR^.Flags), CLR_WARN);
+  Marks := ClimbFlagsText(ClimbDisplayFlags(CR^.Flags, CR^.Status));
+  if Marks <> '' then
+    Out(E, Slot, 'Marked: ' + Marks, CLR_WARN);
   if CR^.PrevTicks > 0 then
     Out(E, Slot, 'The player''s approved best before: ' + FormatClimbTicks(CR^.PrevTicks), CLR_HINT);
   if CR^.Demo <> '' then
@@ -1617,7 +1665,6 @@ procedure CmdClimbAdmin(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; cons
 var
   Id, M, k: LongInt;
   Msg, Reason, MapText: AnsiString;
-  Sec: Double;
 begin
   if Cmd = 'climb_pending' then
   begin
@@ -1638,16 +1685,15 @@ begin
     for k := 1 to High(W) - 1 do
       MapText := Trim(MapText + ' ' + W[k]);
     M := FindMapText(E, MapText);
-    Sec := StrToIntDef(W[High(W)], -1);
-    if (M < 0) or (Sec < 0) then
+    if M < 0 then
     begin
       Out(E, Slot, 'Usage: /climb_mintime <map> <seconds>  (a map of the statistics; 0 = none)', CLR_WARN);
       Exit;
     end;
-    E.DB.Maps[M].ClimbMinTicks := Round(Sec * TICKS_PER_SECOND);
-    E.DB.TouchMap(M);
-    Out(E, Slot, Format('%s: a run under %s waits for a check.', [E.DB.Maps[M].MapName,
-      FormatClimbTicks(E.DB.Maps[M].ClimbMinTicks)]), CLR_GOOD);
+    if E.ClimbWebMapDecision('mintime', E.DB.Maps[M].MapName, W[High(W)], Msg) then
+      Out(E, Slot, Msg, CLR_GOOD)
+    else
+      Out(E, Slot, Msg, CLR_WARN);
     Exit;
   end;
   { ReviewSource = web: the runs are decided on the website (zs_climb_decisions) }
@@ -1686,7 +1732,7 @@ end;
 { True when Cmd is a climb command (and was answered) }
 { !zitro on a climb server: what a climber uses, each command with what it does, in the order a run
   needs them (the commands of every server: !zitro all) }
-procedure CmdClimbHelp(E: TZSEngine; Slot: LongInt; Admin: Boolean);
+procedure CmdClimbHelp(E: TZSEngine; Slot: LongInt; Admin, Full: Boolean);
 const
   { the column of the descriptions }
   UW = 32;
@@ -1724,10 +1770,13 @@ begin
   Item('!prev', 'SAVE: the last save goes, back to the one before', WHITE);
   Item('!race [wr|pb|off]', 'WR (or PB) in the world: where the record was at your time', WHITE);
   Item('!trail [wr|pb|off]', 'dots along the way of the record (or of your best)', WHITE);
-  Item('!ghost [pb|wr|off]', 'a bot runs your best (or the record) along your runs', WHITE);
-  Item('!replay [wr|pb|#run|p]', 'a bot replays a run of this map; !replay pause|restart|stop', WHITE);
-  Item('!watch', 'switch to spectator to follow your theatre replay', WHITE);
-  Item('!hud', 'show or hide your line: mode, running time, best, record', WHITE);
+  if E.Cfg.ClimbReplayBots > 0 then
+  begin
+    Item('!ghost [pb|wr|off]', 'a bot runs your best (or the record) along your runs', WHITE);
+    Item('!replay [wr|pb|#run|p]', 'a bot replays a run of this map; !replay pause|restart|stop', WHITE);
+    Item('!watch', 'switch to spectator to follow your theatre replay', WHITE);
+  end;
+  if E.Cfg.HudEnabled then Item('!hud', 'show or hide your line: mode, running time, best, record', WHITE);
 
   Section(E, Slot, 'Times and records', LINE_W);
   if E.Cfg.ClimbTopCommand then
@@ -1750,19 +1799,26 @@ begin
   Item('!climb [p]', 'a climber: points, place, maps finished, records, runs', WHITE);
   Item('!climbtop [save|coop] [pg]', 'the climbers by points', WHITE);
   Item('!cmaps [pg]', 'the climb maps: difficulty, record, your place', WHITE);
-  Item('!topmaps [pg]', 'approved PURE/SAVE/COOP records and captures; !topmapsby capsasc or capsdesc', WHITE);
+  Item('!topmaps [pg]', 'approved PURE, SAVE and COOP records and capture counts', WHITE);
+  Item('!topmapsby <metric> [pg]', 'sort by caps, pure, save or coop; add asc or desc', WHITE);
   Item('!unbeaten [pg]', 'the maps nobody has finished in PURE mode', WHITE);
 
   { what every server answers, in the columns of !zitro all }
   Section(E, Slot, 'More', LINE_W);
-  CmdGrid(E, Slot, ['!stats [p]', '!rank [p]', '!session [p]', '!server', '!contact'], 5, LINE_W div 5, WHITE);
+  CmdGrid(E, Slot, ['!stats [p]', '!rank [p]', '!session [p]', '!server', '!reginfo', '!mapstats [map]', '!contact'],
+    5, LINE_W div 5, WHITE);
   Votes := MapVoteHelpItems(E);
   if Length(Votes) > 0 then
     CmdGrid(E, Slot, Votes, 5, LINE_W div 5, WHITE);
   CmdGrid(E, Slot, ['/zs_next', '/zs_prev', '/zs_page n*', '/zs_first', '/zs_end'], 5, LINE_W div 5, WHITE);
-  { passwords exist only for players without Steam }
-  if (Slot > 0) and not E.Identity.IsSteamSession(Slot) then
-    CmdGrid(E, Slot, ['/register pw* pw*', '/login [p] pw*', '/account', '/forgotpass [p]'], 5, LINE_W div 5, WHITE);
+  if Full then
+  begin
+    Section(E, Slot, 'Profiles and lists', LINE_W);
+    CmdGrid(E, Slot, ['!status [p]', '!statsi n*', '!ranki n*', '!statusi n*', '!sessioni n*', '!zs_search t*',
+      '!times [save|coop] [map] [pg]', '!mytimes [save|coop] [p] [pg]', '!topmapsi n*', '!activity'], 5, LINE_W div 5, WHITE);
+    Out(E, Slot, 'Profile commands ending in i take a position on the PURE !climbtop list.', CLR_HINT);
+    if Slot > 0 then AccountHelp(E, Slot);
+  end;
 
   if Admin then
   begin
@@ -1783,6 +1839,7 @@ begin
     Item('/climb_cp add|del n|list|clear', 'the checkpoints of this map (the splits)', CLR_OBJECTIVE);
     Item('/climb_ghost [on|off]', 'a bot that runs the record of the map', CLR_OBJECTIVE);
     Item('/climb_hud [preview]', 'the layers and places of the HUD texts (a sample on screen)', CLR_OBJECTIVE);
+    if Full then CommonAdminHelp(E, Slot);
   end;
 
   Rule(E, Slot, LINE_W);
@@ -1791,7 +1848,7 @@ begin
     Out(E, Slot, 'map = map name or part of it  run = run number (/climb_pending)  sec = seconds', CLR_HINT)
   else
     Out(E, Slot, 'map = map name or part of it  save|coop = the times of that mode (PURE without)', CLR_HINT);
-  Out(E, Slot, 'Every other command (profile, rankings, maps, admin): !zitro all', CLR_HINT);
+  if not Full then Out(E, Slot, 'More commands for this server: !zitro all   Account help: !reginfo', CLR_HINT);
   Out(E, Slot, Frame('ZitroStats ' + ZS_VERSION_STR + ' by TryHackX', LINE_W, '='), CLR_HEADER);
 end;
 
@@ -1803,6 +1860,11 @@ var
   Metric: AnsiString;
 begin
   Result := True;
+  if not E.ClimbOn and ((Pos(' ' + Cmd + ' ', CLIMB_COMMANDS) > 0) or (Copy(Cmd, 1, 6) = 'climb_')) then
+  begin
+    Out(E, Slot, 'This command needs Climb. Use !zitro for the commands on this server.', CLR_HINT);
+    Exit;
+  end;
   if E.ClimbOn and ((Cmd='topmaps') or (Cmd='topmapsp') or (Cmd='topmapsi')) then begin
     if not HeavyAllowed(E,Slot,Admin) then Exit;
     Page := StrToIntDef(Rest,1);
@@ -1818,7 +1880,12 @@ begin
       Out(E,Slot,'time = approved PURE WR. Also: pure, save, coop with asc or desc.',CLR_HINT);
     end else begin
       Metric := LowerCase(W[1]);
-      if not ClimbMapSort(Metric,Mode,Asc) then Exit(False);
+      if not ClimbMapSort(Metric,Mode,Asc) then
+      begin
+        if E.Cfg.ClimbCountCombat then Exit(False);
+        Out(E, Slot, 'Usage: !topmapsby caps|time|pure|save|coop with asc or desc, e.g. capsdesc', CLR_WARN);
+        Exit;
+      end;
       Page := 1;
       if Length(W)>2 then Page := StrToIntDef(W[2],0);
       if (Page<1) or (Length(W)>3) then Out(E,Slot,'Usage: !topmapsby <metric> [page]',CLR_WARN)
@@ -1844,7 +1911,7 @@ begin
   else if Cmd = 'mapinfo' then
     CmdClimbMapInfo(E, Slot, Rest)
   else if (Cmd = 'climb') or (Cmd = 'cstats') then
-    CmdClimbProfile(E, Slot, Rest, Admin)
+    CmdClimbProfile(E, Slot, TargetIndex(E, Slot, Rest), Admin)
   else if (Cmd = 'climbtop') or (Cmd = 'ctop') then
   begin
     if HeavyAllowed(E, Slot, Admin) then

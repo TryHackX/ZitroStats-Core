@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const RUN_ROUTE_ACTIONS = ['wall_on','wall_off','vel_on','vel_off','spawncheck','routecheck'];
+
 // The first track is the run being reviewed. Other tracks may be comparisons from the same map.
 function replay_approval(array $tracks): string
 {
@@ -20,8 +22,7 @@ function replay_approval(array $tracks): string
 function queue_run_decision(int $id,string $action,string $reason,bool $onlyPending=false): array
 {
     if (!is_admin()) return [403,t('form_expired')];
-    $labels=['wall_on','wall_off','vel_on','vel_off','spawncheck','routecheck'];
-    if ($id<1 || !in_array($action,array_merge(['approve','reject','delete','recheck'],$labels),true)) return [400,t('adm_bad_action')];
+    if ($id<1 || !in_array($action,array_merge(['approve','reject','delete','recheck'],RUN_ROUTE_ACTIONS),true)) return [400,t('adm_bad_action')];
     $sid=server_id();
     $lock='zs-review-'.substr(hash('sha256',cfg('db')['name'].'/'.$sid.'/'.$id),0,48);
     if ((int)val('SELECT GET_LOCK(?,2)',[$lock])!==1) return [503,t('failed')];
@@ -35,6 +36,6 @@ function queue_run_decision(int $id,string $action,string $reason,bool $onlyPend
         if (val('SELECT 1 FROM zs_climb_decisions WHERE server_id=? AND run_id=? AND applied_at IS NULL LIMIT 1',[$sid,$id]))
             return [409,t('adm_already_sent')];
         insert_decision($id,$action,$reason,null,null);
-        return [202,t(in_array($action,$labels,true) ? 'sent_route_label' : 'adm_sent_'.$action,$id)];
+        return [202,t(in_array($action,RUN_ROUTE_ACTIONS,true) ? 'sent_route_label' : 'adm_sent_'.$action,$id)];
     } finally { val('SELECT RELEASE_LOCK(?)',[$lock]); }
 }

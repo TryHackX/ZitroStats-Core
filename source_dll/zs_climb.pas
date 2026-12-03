@@ -29,6 +29,8 @@ type
     Count: LongInt;
     RunPlaces: TIntArray;
     RunCount: LongInt;
+    ReviewRankValid: array[CLIMB_PURE..CLIMB_COOP] of Boolean;
+    ReviewTicks: array[CLIMB_PURE..CLIMB_COOP, 1..3] of LongInt;
     procedure AddRun(Place: LongInt);
     procedure Add(Place: LongInt);
     procedure Remove(Place: LongInt);
@@ -112,6 +114,7 @@ type
     { the places of every record of a map (all modes) }
     function MapTimeCount(const MapName: AnsiString): LongInt;
     function ApprovedTimes(const MapName: AnsiString): TClimbApprovedTimes;
+    function ReviewedRankTicks(const MapName: AnsiString; Mode, Rank: LongInt): LongInt;
     function OfMap(const MapName: AnsiString): TIntArray;
     { the records of a map in a mode with a time that counts, the best first (ties: the earlier) }
     function Board(const MapName: AnsiString; Mode: LongInt): TIntArray;
@@ -580,11 +583,15 @@ begin
     d := Obtain(DstId, R.Mode, R.MapName);
     Dst := @FRecs[d];
     Src := @R;
-    if ClimbCounts(Src^) and (not ClimbCounts(Dst^) or (Src^.BestTicks < Dst^.BestTicks)) then
+    if ClimbCounts(Src^) and (not ClimbCounts(Dst^) or (Src^.BestTicks < Dst^.BestTicks)
+      or ((Src^.BestTicks = Dst^.BestTicks) and ((Src^.Status < Dst^.Status)
+        or ((Src^.Status = Dst^.Status) and (Src^.BestDate < Dst^.BestDate))))) then
     begin
       Dst^.BestTicks := Src^.BestTicks;
       Dst^.BestDate := Src^.BestDate;
       Dst^.Status := Src^.Status;
+      Dst^.BestRun := Src^.BestRun;
+      Dst^.Splits := Copy(Src^.Splits);
     end;
     Inc(Dst^.Finishes, Src^.Finishes);
     Inc(Dst^.Attempts, Src^.Attempts);
@@ -594,11 +601,6 @@ begin
     begin
       Dst^.ApprovedTicks := Src^.ApprovedTicks;
       Dst^.ApprovedDate := Src^.ApprovedDate;
-    end;
-    if Dst^.BestTicks = Src^.BestTicks then
-    begin
-      Dst^.BestRun := Src^.BestRun;
-      Dst^.Splits := Copy(Src^.Splits);
     end;
     Touch(d, True);
   end;
@@ -665,6 +667,66 @@ begin
        ((Result[R^.Mode] = 0) or (R^.ApprovedTicks < Result[R^.Mode])) then
       Result[R^.Mode] := R^.ApprovedTicks;
   end;
+end;
+
+{ Manual reference boards count each runner once, or each distinct squad in COOP.
+  Neither the order of the flag passes nor repeated runs add another place. }
+function ReviewCompetitor(const R: TClimbRunRec): AnsiString;
+var
+  I: LongInt;
+  Members: TStringList;
+begin
+  if (R.Mode <> CLIMB_COOP) or (Length(R.Squad) = 0) then Exit('p' + IntToStr(R.AccountId));
+  Members := TStringList.Create;
+  try
+    Members.Sorted := True;
+    Members.Duplicates := dupIgnore;
+    for I := 0 to High(R.Squad) do
+      if R.Squad[I].AccountId > 0 then Members.Add('p' + IntToStr(R.Squad[I].AccountId))
+      else Members.Add('g' + LowerCase(R.Squad[I].Name));
+    Result := Members.DelimitedText;
+  finally
+    Members.Free;
+  end;
+end;
+
+function TClimbTable.ReviewedRankTicks(const MapName: AnsiString; Mode, Rank: LongInt): LongInt;
+var
+  L: TClimbMapList;
+  R: PClimbRunRec;
+  Ids: array[1..3] of AnsiString;
+  I, Slot, J: LongInt;
+  Competitor: AnsiString;
+begin
+  if not (Mode in [CLIMB_PURE,CLIMB_SAVE,CLIMB_COOP]) or not (Rank in [1,3]) then Exit(0);
+  L := MapList(MapName, False);
+  if L = nil then Exit(0);
+  if not L.ReviewRankValid[Mode] then
+  begin
+    FillChar(L.ReviewTicks[Mode], SizeOf(L.ReviewTicks[Mode]), 0);
+    for I := 0 to L.RunCount - 1 do
+    begin
+      R := @FRuns[L.RunPlaces[I]];
+      if (R^.RunId = 0) or (R^.Mode <> Mode) or (R^.Status <> CLIMB_APPROVED) or
+         (R^.DecidedBy = '') or (R^.Ticks <= 0) then Continue;
+      if (L.ReviewTicks[Mode,3] > 0) and (R^.Ticks >= L.ReviewTicks[Mode,3]) then Continue;
+      Competitor := ReviewCompetitor(R^);
+      Slot := 1;
+      while (Slot < 3) and (Ids[Slot] <> '') and (Ids[Slot] <> Competitor) do Inc(Slot);
+      if (Ids[Slot] = Competitor) and (L.ReviewTicks[Mode,Slot] <= R^.Ticks) then Continue;
+      J := Slot;
+      while (J > 1) and (L.ReviewTicks[Mode,J-1] > R^.Ticks) do
+      begin
+        L.ReviewTicks[Mode,J] := L.ReviewTicks[Mode,J-1];
+        Ids[J] := Ids[J-1];
+        Dec(J);
+      end;
+      L.ReviewTicks[Mode,J] := R^.Ticks;
+      Ids[J] := Competitor;
+    end;
+    L.ReviewRankValid[Mode] := True;
+  end;
+  Result := L.ReviewTicks[Mode,Rank];
 end;
 
 function TClimbTable.OfMap(const MapName: AnsiString): TIntArray;
@@ -761,6 +823,8 @@ begin
   P := Run(RunId);
   if P = nil then
     Exit;
+  if (P^.DecidedBy <> '') and (P^.Mode in [CLIMB_PURE,CLIMB_SAVE,CLIMB_COOP]) then
+    MapList(P^.MapName, True).ReviewRankValid[P^.Mode] := False;
   Inc(FVersion);
   Inc(FRunRevision);
   P^.ChangedAt := FRunRevision;
@@ -780,6 +844,8 @@ begin
   P := Run(RunId);
   if P = nil then
     Exit;
+  if (P^.DecidedBy <> '') and (P^.Mode in [CLIMB_PURE,CLIMB_SAVE,CLIMB_COOP]) then
+    MapList(P^.MapName, True).ReviewRankValid[P^.Mode] := False;
   Inc(FKeyVersion);
   Inc(FRunRevision);
   ClearClimbRun(P^);

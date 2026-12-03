@@ -100,6 +100,7 @@ type
     procedure WriteAll(const Buf; Count: LongInt);
     function ReadPacket: AnsiString;
     procedure WritePacket(const Payload: AnsiString);
+    procedure ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
     procedure ServerError(const P: AnsiString);
     procedure Authenticate(const Greeting: AnsiString);
     function Send(const SQL: AnsiString): AnsiString;
@@ -1031,15 +1032,23 @@ begin
 end;
 
 { one row of the text protocol: a length-encoded value per column, $FB for NULL }
-procedure ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
+procedure TMyConnection.ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
 var
   i, P: LongInt;
   L: Int64;
+
+  procedure InvalidRow;
+  begin
+    Drop;
+    raise EMyError.CreateCode(0, 'invalid database result row');
+  end;
 begin
   P := 1;
   for i := 0 to High(Row) do
   begin
-    if (P <= Length(Pkt)) and (Byte(Pkt[P]) = $FB) then
+    if (P > Length(Pkt)) or (Byte(Pkt[P]) = $FF) then
+      InvalidRow;
+    if Byte(Pkt[P]) = $FB then
     begin
       Inc(P);
       Row[i] := '';
@@ -1048,9 +1057,8 @@ begin
     else
     begin
       L := LenEnc(Pkt, P);
-      { a length past the end of the packet (a broken answer) stops at its end, as in LenEncStr }
-      if L > Int64(Length(Pkt)) - P + 1 then
-        L := Int64(Length(Pkt)) - P + 1;
+      if (L < 0) or (L > Int64(Length(Pkt)) - P + 1) then
+        InvalidRow;
       if L > 0 then
       begin
         Row[i] := Copy(Pkt, P, L);
@@ -1061,6 +1069,8 @@ begin
       Nul[i] := False;
     end;
   end;
+  if P <> Length(Pkt) + 1 then
+    InvalidRow;
 end;
 
 procedure TMyResult.AddRow(const R: TMyRow; const N: array of Boolean);
@@ -1167,7 +1177,7 @@ begin
     FDone := True;
     FConn.ServerError(Pkt);
   end;
-  ParseRow(Pkt, FRow, FNull);
+  FConn.ParseRow(Pkt, FRow, FNull);
   Result := True;
 end;
 
@@ -1409,7 +1419,12 @@ begin
   repeat
     ReadExact(Hd, 4);
     Len := Hd[0] or (Hd[1] shl 8) or (Hd[2] shl 16);
-    FSeq := Byte(Hd[3] + 1);
+    if Hd[3] <> FSeq then
+    begin
+      Drop;
+      raise EMyError.CreateCode(0, 'database packet out of sequence');
+    end;
+    FSeq := Byte(FSeq + 1);
     if Int64(Length(Result)) + Len > MAX_ANSWER then
     begin
       Drop;

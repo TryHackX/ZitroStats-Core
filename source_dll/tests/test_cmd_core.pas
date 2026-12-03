@@ -568,7 +568,7 @@ begin
   Check('!zitro: a long command takes two columns and touches nothing',
     (Pos('/resetallplayersstats', LineWith('/resetplayerstats p*')) = 41) and
     (Pos('/resetserverstats', LineWith('/resetplayerstats p*')) = 81) and
-    (Pos('/balinfo', LineWith('/resetmapstats [map]')) = 61) and (Pos('/move', LineWith('/mix')) = 41));
+    (Pos('/zs_sync', LineWith('/resetmapstats [map]')) = 61));
   Check('!zitro: the page commands in one row', Pos('/zs_end', LineWith('/zs_next')) = 81);
   L := LineWith('!allweaponsby m* [p]');
   Check('!zitro: the weapon tables by metrics take two columns each and fill their rows',
@@ -597,9 +597,10 @@ begin
     Seen('per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2') and
     Seen('flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p') and
     Seen('matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep'));
-  Check('!zitro: the password commands for a player without Steam only', Seen('1|3|/register pw* pw*') and
-    not Seen('0|/register pw* pw*'));
-  Check('!zitro: no team balance on a deathmatch server', not Seen('!switch = to the weaker team'));
+  Check('!zitro: pending Steam identity waits before offering registration', Seen('1|3|Waiting for account identification')
+    and not Seen('0|/register pw* pw*'));
+  Check('!zitro: survival help and no team tools on RSCS Deathmatch', Seen('Survival: !stats for rounds')
+    and not Seen('!switch = to the weaker team') and not Seen('/balinfo'));
 
   { the dispatcher }
   Check('an admin command from a player is refused out loud', Seen('1|2|This command is for admins.'));
@@ -706,6 +707,22 @@ begin
   Check('help commands processed', WaitProcessed);
   DrainActions;
   Check('the engine answers !zitro once, !commands and !cmds not at all', SeenCount(' - commands ') = 1);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Identity.Slots[3].SteamDeadline := 1;
+    Engine.Identity.Tick;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Console.Clear;
+  Cmd(2, '!reginfo', SRC_CHAT, 0);
+  Cmd(3, '!reginfo', SRC_CHAT, 0);
+  Cmd(2, '!topruns', SRC_CHAT, 0);
+  Check('mode and account help processed', WaitProcessed);
+  DrainActions;
+  Check('HWID gets private password help; Steam gets its account status',
+    Seen('1|3|/register pw* pw*') and Seen('1|2|Steam signs you in') and not Seen('/forgotpass'));
+  Check('DM gives a clear response to climb-only commands', Seen('This command needs Climb.'));
 
   { the longest names, last seen long ago: "Recent Visitors" still fits the line }
   Console.Clear;

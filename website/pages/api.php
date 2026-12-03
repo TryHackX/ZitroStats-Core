@@ -3,8 +3,9 @@
 // smooths them; &raw=1 the places the server had) and ?p=api&f=geo&map=<name> (the walls of a map).
 declare(strict_types=1);
 
-function api_out(int $code, $data, string $etag = ''): void
+function api_json_headers(int $code, string $etag = ''): void
 {
+    header('Vary: Accept-Encoding');
     if ($etag !== '') {
         $etag = '"' . $etag . '"';
         header('ETag: ' . $etag);
@@ -17,8 +18,13 @@ function api_out(int $code, $data, string $etag = ''): void
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     if (!ini_get('zlib.output_compression') && strpos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false) {
-        ob_start('ob_gzhandler');
+        ob_start('ob_gzhandler', 32768);
     }
+}
+
+function api_out(int $code, $data, string $etag = ''): void
+{
+    api_json_headers($code, $etag);
     echo is_string($data) ? $data : json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     exit;
 }
@@ -84,9 +90,14 @@ function page_api(): void
         if (($sample['motion'] ?? 0) !== 1 || !is_string($sample['map'] ?? null)) api_out(200,['live'=>false]);
         $people = [];
         foreach (array_slice(is_array($sample['players'] ?? null) ? $sample['players'] : [],0,32) as $p) {
-            if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] <= 0 || !is_string($p['name'] ?? null)
-                || !is_int($p['x'] ?? null) || !is_int($p['y'] ?? null)) continue;
-            $person = ['id'=>(int)$p['id'],'name'=>(string)$p['name'],'x'=>$p['x'],'y'=>$p['y']];
+            if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] < 0 || !is_string($p['name'] ?? null) || $p['name']==='') continue;
+            $person = ['id'=>$p['id'],'name'=>$p['name']];
+            // Spectators and newly joined players can have a profile before they have a position.
+            if (!$p['id'] || !is_int($p['x'] ?? null) || !is_int($p['y'] ?? null)) {
+                $people[]=$person;
+                continue;
+            }
+            $person += ['x'=>$p['x'],'y'=>$p['y']];
             $frames = $p['frames'] ?? '';
             if (is_string($frames) && strlen($frames)<=1520 && ($bin=base64_decode($frames,true))!==false && strlen($bin)%19===0) {
                 $person['frames']=$frames;
@@ -194,6 +205,7 @@ function api_demo(): void
 
 function api_replay(): void
 {
+    require_once __DIR__.'/../lib/replay_frames.php';
     $run = get_int('run');
     $raw = get_str('raw', 1) === '1';
     if (!has_table('zs_climb_replays')) {
@@ -218,22 +230,31 @@ function api_replay(): void
         api_out(404, ['error' => 'no replay']);
     }
     $etag = $tag($r, hash('sha256', $r['data']));
-    $z = zrep_decode((string) $r['data']);
-    if ($z === null || count($z['frames']) < 2) {
+    $z = zrep_read_frames((string) $r['data']);
+    unset($r['data']);
+    if ($z === null) {
         api_out(422, ['error' => 'bad replay']);
     }
-    $frames = $raw ? $z['frames'] : zrep_smooth($z['frames']);
-    $t0 = $frames[0][0];
-    $out = [];
-    foreach ($frames as $fr) {
-        // the tick from the start, the place to a tenth of a pixel, the keys, the aim, the state
-        $out[] = [$fr[0] - $t0, round($fr[1], 1), round($fr[2], 1), $fr[3], $fr[4], $fr[5], $fr[6]];
-    }
-    api_out(200, [
+    $t0 = $z['frames']->current()[0];
+    $frames = $raw ? $z['frames'] : zrep_smoothed_frames($z['frames'], $z['count']);
+    $meta = [
         'run' => $run, 'map' => $r['map_name'], 'mode' => $r['climb_mode'], 'player' => $r['player_name'], 'ticks' => (int) $r['ticks'],
         'splits' => array_values(array_filter(array_map('intval', explode(',', (string) $r['splits'])))),
-        'smoothed' => !$raw, 'start_tick' => $t0, 'frames' => $out,
-    ], $etag);
+        'smoothed' => !$raw, 'start_tick' => $t0,
+    ];
+    $prefix = json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    api_json_headers(200, $etag);
+    echo substr($prefix,0,-1), ',"frames":[';
+    $separator = '';
+    foreach ($frames as $fr) {
+        $fr[0] -= $t0;
+        $fr[1] = round($fr[1], 1);
+        $fr[2] = round($fr[2], 1);
+        echo $separator, json_encode($fr, JSON_PRESERVE_ZERO_FRACTION);
+        $separator = ',';
+    }
+    echo ']}';
+    exit;
 }
 
 function api_geo(): void

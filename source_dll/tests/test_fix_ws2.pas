@@ -707,33 +707,37 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
-  { an error half way through a kill (a position that is no number): the victim still dies, and
-    errors.log takes 10 lines of it a minute plus one that counts the rest }
+  { Missing spatial data must not interrupt kill processing. Its diagnostic is rate-limited. }
   for i := 1 to 300 do
   begin
     CurTick := 2000 + i * 10;
     Spawn(2, 500, 100);
     Kill(1, 2, WEP_AK74, NaN, NaN, 500, 100, 0);
   end;
-  Check('ZSE1-04 failing kills processed', WaitProcessed);
+  Check('ZSE1-04 kills with a missing position processed', WaitProcessed);
   EnterCriticalSection(Engine.StateLock);
   try
     Alive := Engine.Live[2].Alive;
     P := Prof('S2101');
-    Check('ZSE1-04 a kill whose counters fail half way still ends the life of the victim',
-      not Alive and (P^.Kills = Kills0 + 300));
+    Check('ZSE1-04 a missing position preserves kills and streaks and ends the victim life',
+      not Alive and (P^.Kills = Kills0 + 300) and (P^.MaxKillStreak >= 300));
+    Check('ZSE1-04 only the measured victim position appears on the heat map',
+      (Length(Engine.DB.Maps[Engine.Match.MapIndex].Heat) = 1) and
+      (Engine.DB.Maps[Engine.Match.MapIndex].Heat[0].Kills = 0) and
+      (Engine.DB.Maps[Engine.Match.MapIndex].Heat[0].Deaths = 300));
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
   DrainActions;
-  Check('ZSE1-04 the console gets 10 lines a minute, as before', SeenCount('internal error') = 10);
+  Check('ZSE1-04 the console gets 10 lines a minute, as before', SeenCount('internal error in heat map') = 10);
   StopEngine;
   Log := FileText(Root + PathDelim + 'errors' + PathDelim + 'logs' + PathDelim + 'zitrostats' + PathDelim +
     'errors.log');
   WriteLn(Format('       errors.log: %d lines of the error, %d summary lines',
-    [LinesWith(Log, 'event 6: EInvalidOp'), LinesWith(Log, '290 more in the same minute')]));
+    [LinesWith(Log, 'heat map: invalid position'), LinesWith(Log, '290 more in the same minute')]));
   Check('ZSE1-04 errors.log: 10 lines of the error and one line with the 290 more',
-    (LinesWith(Log, 'event 6: EInvalidOp') = 11) and (LinesWith(Log, 'event 6: EInvalidOp: 290 more in the same minute') = 1));
+    (LinesWith(Log, 'heat map: invalid position') = 11) and
+    (LinesWith(Log, 'heat map: invalid position: 290 more in the same minute') = 1));
 end;
 
 { ---- ZSE1-05: /pause - the seconds of a paused game count for nothing ---- }
@@ -950,17 +954,12 @@ begin
     Check('ZSE1-09 a full queue drops samples', (Queued1 >= EVENT_LIMIT) and (Dropped1 > Dropped0));
     Check('ZSE1-09 but takes a team change and a Steam answer',
       (Engine.EventsDropped = Dropped1) and (Engine.EventsQueued = Queued1 + 2));
+    Inc(Pushed, EVENT_LIMIT + 10 - (Engine.EventsDropped - Dropped0) + 2);
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
-  { the engine goes on and applies the team change }
-  i := 0;
-  while (i < 400) and (Engine.EventsQueued > 0) do
-  begin
-    Sleep(25);
-    Inc(i);
-  end;
-  Sleep(200);
+  { The queue can be empty while the worker still processes its private batch. }
+  Check('ZSE1-09 every accepted event finishes processing', WaitProcessed);
   EnterCriticalSection(Engine.StateLock);
   try
     Check('ZSE1-09 the team change behind the full queue arrives', Engine.Live[4].Team = TEAM_ALPHA);

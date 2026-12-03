@@ -122,11 +122,12 @@
   };
 
   // TeamCollides for a player
-  World.prototype.kitPolyAt = function (x,y) {
+  World.prototype.kitPolyAt = function (x,y,flag) {
     var list=this.sector(x,y) || [];
     for (var j=0;j<list.length;j++) {
       var w=list[j]-1, poly=this.polys[w];
       if (!poly || [1,2,3,21,22,24,25].includes(poly.t)) continue;
+      if (flag && poly.t>=10 && poly.t<=17) continue;
       if (this.pointInPolyEdges(x,y,w)) return w;
     }
     return -1;
@@ -602,7 +603,9 @@
     opts = opts || {};
     var world = map instanceof World ? map : new World(map);
     var s = new Soldier(world, anims, opts.team), out = new Array(ticks + 1), k = 0, errs = [], lastSync = -1;
+    var history = opts.history || [], nextChange = 0;
     for (var t = 0; t <= ticks; t++) {
+      while (nextChange < history.length && history[nextChange].tick <= t) s.team = history[nextChange++].team;
       var applied = false;
       while (k < feed.length && feed[k].tick <= t) {
         var m = feed[k++];
@@ -612,6 +615,7 @@
         s.apply(m);
         applied = true;
       }
+      if (s.team===5) s.dead=true;
       if (!s.dead) {
         s.euler();
         s.update(t);

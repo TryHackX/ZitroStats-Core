@@ -1,4 +1,4 @@
-# ZitroStats 6.0.3 - Developer API
+# ZitroStats 6.1.0 - Developer API
 
 Other ScriptCore 3 scripts on the same server can read ZitroStats data - points, ranks, kills, ratings and more - by calling functions of the ZitroStats library. The values come from the statistics ZitroStats keeps in memory, so no files are read.
 
@@ -8,7 +8,7 @@ The API was tested from a second script on Soldat Server 2.8.2 (Windows).
 
 ## Requirements
 
-- ZitroStats 6.0.3 is installed and running; its `main.pas` starts the library.
+- ZitroStats 6.1.0 is installed and running; its `main.pas` starts the library.
 - The server allows libraries for scripts: `server.ini`, section `[ScriptCore3]`, `AllowDlls=1`.
 - Your script's `config.ini` contains `Sandboxed = 0` and `AllowDlls = 1`.
 
@@ -261,7 +261,7 @@ Kills := Round(ZS_API_Get_Profile_Stat(42, ZS_STAT_KILLS));   // account #42
 ## Notes
 
 - **Timing.** ZitroStats applies game events on its own thread a moment after they happen. Inside your own `OnKill` handler, the kill may not be counted yet.
-- **Locking.** Each call copies one value under a short lock. It never waits: when the engine is busy the call returns the value it read last for the same arguments (0 or an empty string when it has none), so the game tick is not held up. `/zs_perf` shows how long the engine takes per event. Read values when you need them or cache them per second, rather than reading every statistic of every slot on every tick.
+- **Locking.** Game-thread API calls try the state lock once. When the engine is busy or is processing a slot change, slot-based calls return 0 or an empty name. Read the slot again on a later tick. Profile-by-ID and server-wide calls can reuse the last value for the same arguments while the engine is busy. `/zs_perf` reports engine time per event.
 - **Strings.** A returned `PChar` points to a buffer inside the library that the next text call replaces. Assign it to a `string` straight away and never free it. Names use the server's code page.
 - **Numbers.** Counters are whole numbers returned as `Double`; use `Round` or `FormatFloat` to display them.
 - **Reserved functions.** Only ZitroStats' own `main.pas` may call the other exports: `ZS_Init`, `ZS_Shutdown`, `ZS_Claim_Token`, `ZS_Reload_Config`, `ZS_Ev_*` (including `ZS_Ev_Ray`, `ZS_Ev_Move_Result`, `ZS_Ev_Integrity`, `ZS_Ev_Hit`, `ZS_Ev_Death` and `ZS_Ev_Admin`), `ZS_Team_Join`, `ZS_Command`, `ZS_Action_*`, `ZS_Frame`, `ZS_Climb_Tick`, `ZS_Climb_LiveFlags`, `ZS_Climb_Marks`, `ZS_Climb_Mark`, `ZS_Climb_MarkText`, `ZS_Climb_GhostSlot`, `ZS_Climb_GhostTrack`, `ZS_Climb_BotResult`, `ZS_Bind`, `ZS_Check` and `ZS_Bridges`. Calling them from another script adds false statistics or takes output away from ZitroStats. The admin flag of `ZS_Ev_Join`, `ZS_Ev_Admin` and `ZS_Command` and every console command need the token that `ZS_Claim_Token` hands out once, so another script cannot run admin commands through the library.

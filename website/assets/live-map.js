@@ -46,6 +46,7 @@ function chatView(panel) {
 export function startLive(v) {
   const panel=v.box.closest('.motion-view'), select=panel.querySelector('select'), title=panel.querySelector('[data-map-name]');
   const status=panel.querySelector('[role=status]'), showChat=chatView(panel);
+  const roster=panel.querySelector('.live-profiles'), profiles=new Map();
   let wanted=Number(panel.dataset.player) || -1, focused=0, map=null, timer=0, expiry=0, pending=false, deadline=0;
   const cache=new Map();
   const projectiles=new Map();
@@ -60,12 +61,41 @@ export function startLive(v) {
     while(select.options.length>1) select.remove(1);
   }
   function say(s) { if(status.textContent!==s) status.textContent=s; }
+  function showMap(name) {
+    if(title.textContent===name) return;
+    title.textContent=name;
+    if(!name) { title.removeAttribute('href'); return; }
+    const url=new URL(panel.dataset.mapUrl,document.baseURI);
+    url.searchParams.set('map',name); title.href=url.href;
+  }
+  function showProfiles(players) {
+    const current=new Set();
+    for(const [slot,{id,name}] of players.entries()) {
+      if(!Number.isSafeInteger(id) || id<0 || !name) continue;
+      const key=id || 'guest-'+slot;
+      if(current.has(key)) continue;
+      current.add(key);
+      let label=profiles.get(key);
+      if(!label) {
+        label=document.createElement(id ? 'a' : 'span');
+        if(id) {
+          const url=new URL(panel.dataset.profileUrl,document.baseURI);
+          url.searchParams.set('id',id); label.href=url.href;
+        }
+        const item=document.createElement('li'); item.append(label); roster.append(item);
+        profiles.set(key,label);
+      }
+      if(label.textContent!==name) label.textContent=name;
+    }
+    for(const [id,a] of profiles) if(!current.has(id)) { a.parentElement.remove(); profiles.delete(id); }
+    roster.hidden=!profiles.size;
+  }
   let revision='';
   function stale() {
     if (!panel.classList.contains('live-waiting')) {
       revision=''; clear(); showChat(null,'');
       panel.classList.add('live-waiting');
-      title.textContent=''; select.disabled=true;
+      showMap(''); showProfiles([]); select.disabled=true;
     }
     say(panel.dataset.wait);
   }
@@ -86,7 +116,7 @@ export function startLive(v) {
   function changeMap(name) {
     clear(); const old=v.gl;
     if(old) old.gl.getExtension('WEBGL_lose_context')?.loseContext();
-    map=name; title.textContent=name; v.bounds=null; v.layers=null; v.pms=null; v.gl=null; v.spawns=[];
+    map=name; v.bounds=null; v.layers=null; v.pms=null; v.gl=null; v.spawns=[];
     const canvas=v.glCanvas.cloneNode(false); v.glCanvas.replaceWith(canvas); v.glCanvas=canvas;
     const scene=Object.create(v), geo=new URL(panel.dataset.geo,document.baseURI);
     geo.searchParams.set('map',name); scene.geoUrl=geo.href; scene.pmsUrl='';
@@ -164,10 +194,10 @@ export function startLive(v) {
   function accept(sample) {
     if (panel.classList.contains('live-waiting')) {
       panel.classList.remove('live-waiting');
-      title.textContent=sample.map;
       v.resize();
     }
     if(sample.map!==map) changeMap(sample.map);
+    showMap(sample.map); showProfiles(sample.players);
     const next=[], addedShots=[], weapons=new Set();
     for (const p of sample.players) {
       if(!p.frames) continue;
@@ -238,7 +268,8 @@ export function startLive(v) {
     }
     if(weapons.size) v.gostek.loadWeapons(Array.from(weapons)).then(()=>v.invalidate());
     if(v.t>edge || edge-v.t>65 || !v.len) v.t=Math.max(0,edge-30);
-    v.len=edge; select.disabled=!next.length; syncFocus(false); say(next.length ? '' : panel.dataset.empty); v.invalidate();
+    v.len=edge; select.disabled=!next.length; syncFocus(false);
+    say(next.length ? '' : sample.players.length ? panel.dataset.noPositions : panel.dataset.empty); v.invalidate();
   }
   async function poll() {
     if(pending || document.hidden) return;

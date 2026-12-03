@@ -187,8 +187,8 @@ type
     the same tick (another script's OnDamage may make bullets in the meantime) }
   THitSnap = record
     Tick, Bullet, Shooter, W: LongInt;
-    Ours, Origin: Boolean;
-    OX, OY: Single;
+    Flags: LongInt;
+    OX, OY, BX, BY: Single;
     OTick, Stance: LongInt;
     BVX, BVY: Single;
   end;
@@ -797,6 +797,43 @@ begin
   Zone := ZoneOfWhere(H.Where);
 end;
 
+const
+  HIT_BULLET_FLAGS = EF_BULLET or EF_ORIGIN or EF_SCRIPT_BULLET;
+
+procedure RememberHit(const E: TZSEvent);
+begin
+  with Snap[E.Slot2] do
+  begin
+    Tick := E.Tick;
+    Bullet := E.I[0];
+    Shooter := E.Slot;
+    W := E.I[1];
+    Flags := E.I[2] and HIT_BULLET_FLAGS;
+    OTick := E.I[4];
+    Stance := E.I[5];
+    OX := E.F[13]; OY := E.F[14];
+    BX := E.F[2]; BY := E.F[3];
+    BVX := E.F[4]; BVY := E.F[5];
+  end;
+end;
+
+function TakeHitForKill(var E: TZSEvent): Boolean;
+begin
+  with Snap[E.Slot2] do
+  begin
+    Result := (Tick = E.Tick) and (Bullet = E.I[0]) and (Shooter = E.Slot);
+    if not Result then Exit;
+    Tick := -1;
+    E.I[1] := W;
+    E.I[2] := (E.I[2] and not HIT_BULLET_FLAGS) or Flags;
+    E.I[4] := OTick;
+    E.I[6] := Stance;
+    E.F[7] := OX; E.F[8] := OY;
+    E.F[4] := BX; E.F[5] := BY;
+    E.F[17] := BVX; E.F[18] := BVY;
+  end;
+end;
+
 function ReadHit(Shooter, Victim, BulletId, Tick: LongInt; Damage: Single; var E: TZSEvent): Boolean;
 var
   SS, VS: TMemSoldier;
@@ -881,19 +918,7 @@ begin
     E.F[10] := VS.VY;
     E.F[11] := SS.VX;
     E.F[12] := SS.VY;
-    { for the kill that may follow }
-    Snap[Victim].Tick := Tick;
-    Snap[Victim].Bullet := BulletId;
-    Snap[Victim].Shooter := Shooter;
-    Snap[Victim].W := W;
-    Snap[Victim].Ours := Ours and not ScriptDamage;
-    Snap[Victim].Origin := Origin;
-    Snap[Victim].OX := OX;
-    Snap[Victim].OY := OY;
-    Snap[Victim].OTick := OTick;
-    Snap[Victim].Stance := E.I[5];
-    Snap[Victim].BVX := BVX;
-    Snap[Victim].BVY := BVY;
+    RememberHit(E);
     Inc(CntHits);
     Result := True;
   except
@@ -908,32 +933,25 @@ begin
     Inc(CntFallback);
 end;
 
-{ the kill's bullet: the hit a moment ago when it is that bullet's, else its record now }
-procedure KillBullet(Killer, Victim, BulletId, Tick: LongInt; var E: TZSEvent; out W: LongInt; out Valid: Boolean;
-  out BVX, BVY: Single);
+{ With no matching hit, read the current bullet once. A script fallback already supplies its impact. }
+procedure ReadKillBullet(var E: TZSEvent; NeedImpact: Boolean);
 var
-  Ours, Origin: Boolean;
-  OX, OY, BX, BY: Single;
-  OTick, Stance: LongInt;
+  Ours, Origin, Valid, HasPosition: Boolean;
+  OX, OY, BX, BY, BVX, BVY: Single;
+  W, OTick, Stance: LongInt;
 begin
-  BulletOf(BulletId, Killer, W, Valid, Ours, Origin, OX, OY, OTick, Stance);
-  BVX := 0;
-  BVY := 0;
-  if (Snap[Victim].Tick = Tick) and (Snap[Victim].Bullet = BulletId) and (Snap[Victim].Shooter = Killer) then
+  BulletOf(E.I[0], E.Slot, W, Valid, Ours, Origin, OX, OY, OTick, Stance);
+  HasPosition := Valid and MemBulletPos(E.I[0], BX, BY, BVX, BVY);
+  if NeedImpact then
   begin
-    { the slot may hold another bullet by now (a script made one in its OnDamage): the hit knew }
-    W := Snap[Victim].W;
-    Ours := Snap[Victim].Ours;
-    Origin := Snap[Victim].Origin;
-    OX := Snap[Victim].OX;
-    OY := Snap[Victim].OY;
-    OTick := Snap[Victim].OTick;
-    Stance := Snap[Victim].Stance;
-    BVX := Snap[Victim].BVX;
-    BVY := Snap[Victim].BVY;
-  end
-  else if Valid then
-    MemBulletPos(BulletId, BX, BY, BVX, BVY);
+    E.I[1] := W;
+    if HasPosition then
+    begin
+      E.I[2] := E.I[2] or EF_BULLET;
+      E.F[4] := BX;
+      E.F[5] := BY;
+    end;
+  end;
   if Origin and (W <> WEP_WORLD) then
   begin
     E.I[2] := E.I[2] or EF_ORIGIN;
@@ -944,16 +962,17 @@ begin
   if (W <> WEP_WORLD) and HookInstalled and not Ours then
     E.I[2] := E.I[2] or EF_SCRIPT_BULLET;
   E.I[6] := Stance;
-  E.F[17] := BVX;
-  E.F[18] := BVY;
+  if HasPosition then
+  begin
+    E.F[17] := BVX;
+    E.F[18] := BVY;
+  end;
 end;
 
 function ReadDeath(Killer, Victim, BulletId, Flags, Tick: LongInt; var E: TZSEvent): Boolean;
 var
   KS, VS: TMemSoldier;
-  W: LongInt;
-  Valid: Boolean;
-  BX, BY, BVX, BVY, PX, PY: Single;
+  PX, PY: Single;
   Pts: LongInt;
 begin
   Result := False;
@@ -971,23 +990,16 @@ begin
     E.I[2] := StanceFlags(KS, EF_A_FLAGGER, EF_A_PRONE, EF_A_ONGROUND, EF_A_CROUCH) or
       StanceFlags(VS, EF_B_FLAGGER, EF_B_PRONE, EF_B_ONGROUND, EF_B_CROUCH) or EF_MEMORY or
       (Flags and (EF_SERVER_KILL or EF_LOS or EF_RAY_RAW or EF_RAY_CAL));
-    KillBullet(Killer, Victim, BulletId, Tick, E, W, Valid, BVX, BVY);
     E.I[0] := BulletId;
-    E.I[1] := W;
+    if not TakeHitForKill(E) then ReadKillBullet(E, True);
     if KS.Alive then
       E.I[2] := E.I[2] or EF_A_ALIVE;
     E.I[3] := VS.W;
     E.I[5] := VS.Direction;
-    BX := 0;
-    BY := 0;
-    if Valid and MemBulletPos(BulletId, BX, BY, PX, PY) then
-      E.I[2] := E.I[2] or EF_BULLET;
     E.F[0] := KS.X;
     E.F[1] := KS.Y;
     E.F[2] := VS.X;
     E.F[3] := VS.Y;
-    E.F[4] := BX;
-    E.F[5] := BY;
     E.F[6] := VS.Vest;
     { the points of the line of sight: the killer's eyes, the victim's head, chest and hips }
     Pts := 0;
@@ -1046,17 +1058,16 @@ begin
     if HookInstalled then
       DrainShots;
     HitOf(E.Slot, E.Slot2, E.I[0], Zone, ScriptDamage);
+    E.I[5] := -1;
     if ScriptDamage then
     begin
       E.I[1] := WEP_WORLD;
       E.I[2] := E.I[2] and not EF_BULLET;
-      Exit;
     end;
-    if E.I[1] = WEP_WORLD then
-      Exit;
-    if MemTablesOk then
+    if (E.I[1] <> WEP_WORLD) and MemTablesOk then
     begin
       BulletOf(E.I[0], E.Slot, W, Valid, Ours, Origin, OX, OY, OTick, Stance);
+      if Ours then E.I[5] := Stance;
       if Origin and (BridgeWantMemory <> 0) then
       begin
         E.I[2] := E.I[2] or EF_ORIGIN;
@@ -1074,24 +1085,20 @@ begin
           Inc(CntZones);
         end;
     end;
+    RememberHit(E);
   except
   end;
 end;
 
 procedure BridgeAddToKill(var E: TZSEvent);
-var
-  W: LongInt;
-  Valid: Boolean;
-  BVX, BVY: Single;
 begin
   try
     if not (SlotOk(E.Slot) and SlotOk(E.Slot2)) then
       Exit;
-    if not MemTablesOk or (BridgeWantMemory = 0) or (E.I[1] = WEP_WORLD) then
-      Exit;
     if HookInstalled then
       DrainShots;
-    KillBullet(E.Slot, E.Slot2, E.I[0], E.Tick, E, W, Valid, BVX, BVY);
+    if TakeHitForKill(E) then Exit;
+    if MemTablesOk and (BridgeWantMemory <> 0) and (E.I[1] <> WEP_WORLD) then ReadKillBullet(E, False);
   except
   end;
 end;

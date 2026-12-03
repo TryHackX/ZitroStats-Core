@@ -234,6 +234,8 @@ function PMRivalOf(var R: TPlayerMapStats; Id, MaxRivals: LongInt): PPMRival;
 function PMMatchupOf(var R: TPlayerMapStats; Mine, Theirs: LongInt): PPMMatchup;
 { a kill (IsKill) or a death at X, Y in the cell of the map heatmap; a new cell only while the
   record has fewer than PM_MAX_HEAT }
+function MeasuredPosition(X, Y: Single): Boolean; inline;
+function HeatCellAt(X, Y: Single; CellPixels: LongInt; out Cell: LongInt): Boolean;
 procedure PMHeatAdd(var R: TPlayerMapStats; X, Y: Single; IsKill: Boolean);
 { the weapon matchups of a map: one kill with Killer against Victim (weapon slots) }
 procedure MapMatchupAdd(var M: TMapProfile; Killer, Victim: LongInt);
@@ -304,13 +306,26 @@ begin
   Result := @R.Matchups[p];
 end;
 
+function MeasuredPosition(X, Y: Single): Boolean;
+begin
+  Result := not (IsNan(X) or IsInfinite(X) or IsNan(Y) or IsInfinite(Y));
+end;
+
+function HeatCellAt(X, Y: Single; CellPixels: LongInt; out Cell: LongInt): Boolean;
+begin
+  Result := MeasuredPosition(X, Y);
+  if Result then
+    Cell := (Floor(EnsureRange(Y / CellPixels, -2048.0, 2047.0)) + 2048) * 4096
+      + Floor(EnsureRange(X / CellPixels, -2048.0, 2047.0)) + 2048;
+end;
+
 procedure PMHeatAdd(var R: TPlayerMapStats; X, Y: Single; IsKill: Boolean);
 var
   Cell, p: LongInt;
   E: THeatCell;
 begin
-  Cell := EnsureRange(Floor(Y / PM_HEAT_CELL_PX) + 2048, 0, 4095) * 4096 +
-    EnsureRange(Floor(X / PM_HEAT_CELL_PX) + 2048, 0, 4095);
+  if not HeatCellAt(X, Y, PM_HEAT_CELL_PX, Cell) then
+    Exit;
   if not HeatCellPos(R.Heat, Cell, p) then
   begin
     if Length(R.Heat) >= PM_MAX_HEAT then

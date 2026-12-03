@@ -1050,7 +1050,7 @@ procedure TestApiLocked;
 var
   Root, Dir0: AnsiString;
   Ev: TZSEvent;
-  AccountId: LongInt;
+  AccountId, ObservedId: LongInt;
   T0: Int64;
   Ready: Boolean;
 begin
@@ -1076,8 +1076,14 @@ begin
   Ev.I[1] := 10;
   Push(Ev);
   EngineJoin(1, 'Owner', 'HW-API', '10.1.1.1');
-  WaitProcessed;
-  AccountId := Round(Engine.ApiPlayerStat(1, 37));
+  Check('ZSI-06 setup: join processed', WaitProcessed);
+  { A contended read can return zero. Wait for the first real account. }
+  T0 := MonoMs;
+  repeat
+    AccountId := Round(Engine.ApiPlayerStat(1, 37));
+    if AccountId > 0 then Break;
+    Sleep(10);
+  until MonoMs - T0 >= 20000;
   Check('ZSI-06 setup: the account number of a player on his account', AccountId > 0);
   EngineCmd(1, '/register apipass1 apipass1');
   WaitProcessed;
@@ -1089,22 +1095,39 @@ begin
     Sleep(20);
   end;
   Check('ZSI-06 setup: the account is registered', Ready);
-  EngineLeave(1);
-  { the same computer from another network (or a copied HWID): the account, not logged in }
-  EngineJoin(2, 'Copy', 'HW-API', '10.9.9.9');
+  { A new connection reuses this slot from a different network. }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    EngineLeave(1);
+    EngineJoin(1, 'Copy', 'HW-API', '10.9.9.9');
+    Check('a slot being reassigned has no current name', Engine.ApiPlayerName(1) = '');
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
   WaitProcessed;
-  Check('ZSI-06 setup: the session waits for /login', Engine.Identity.Slots[2].Locked and
-    (Engine.Identity.Slots[2].ProfileId = AccountId));
-  Check('ZSI-06 a session not logged in gets no statistic of the account',
-    (Engine.ApiPlayerStat(2, 37) = 0) and (Engine.ApiPlayerStat(2, 1) = 0));
-  Check('ZSI-06 a session not logged in gets no rank', Engine.ApiPlayerRank(2) = 0);
-  Check('ZSI-06 the account by its number still answers', Round(Engine.ApiProfileStat(AccountId, 37)) = AccountId);
-  EngineCmd(2, '/login apipass1');
+  { Read a single settled state. A cache miss would also return zero for a locked session. }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('the reused slot has the new session name', Engine.ApiPlayerName(1) = 'Copy');
+    Check('ZSI-06 setup: the session waits for /login', Engine.Identity.Slots[1].Locked and
+      (Engine.Identity.Slots[1].ProfileId = AccountId));
+    Check('ZSI-06 a session not logged in gets no statistic of the account',
+      (Engine.ApiPlayerStat(1, 37) = 0) and (Engine.ApiPlayerStat(1, 1) = 0));
+    Check('ZSI-06 a session not logged in gets no rank', Engine.ApiPlayerRank(1) = 0);
+    Check('ZSI-06 the account by its number still answers', (AccountId > 0) and
+      (Round(Engine.ApiProfileStat(AccountId, 37)) = AccountId));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  EngineCmd(1, '/login apipass1');
   WaitProcessed;
   T0 := MonoMs;
-  while (Engine.ApiPlayerStat(2, 37) = 0) and (MonoMs - T0 < 20000) do
+  repeat
+    ObservedId := Round(Engine.ApiPlayerStat(1, 37));
+    if ObservedId > 0 then Break;
     Sleep(20);
-  Check('ZSI-06 after /login the API gives the account again', Round(Engine.ApiPlayerStat(2, 37)) = AccountId);
+  until MonoMs - T0 >= 20000;
+  Check('ZSI-06 after /login the API gives the account again', (AccountId > 0) and (ObservedId = AccountId));
   Engine.Free;
   SetCurrentDir(Dir0);
   DeleteTree(Root);

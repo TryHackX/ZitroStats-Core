@@ -451,11 +451,9 @@ var
   F: THandle;
   Got, R: Integer;
 {$ENDIF}
-var
-  i: Integer;
 begin
-  SetLength(Result, Count);
   if Count <= 0 then Exit('');
+  SetLength(Result, Count);
   {$IFDEF WINDOWS}
   if RtlGenRandom(@Result[1], Count) then Exit;
   {$ENDIF}
@@ -467,6 +465,7 @@ begin
     while Got < Count do
     begin
       R := FpRead(F, Result[Got + 1], Count - Got);
+      if (R < 0) and (fpgeterrno = ESysEINTR) then Continue;
       if R <= 0 then Break;
       Inc(Got, R);
     end;
@@ -474,10 +473,8 @@ begin
     if Got = Count then Exit;
   end;
   {$ENDIF}
-  { Last resort: never reached on supported platforms. }
-  Randomize;
-  for i := 1 to Count do
-    Result[i] := Chr(Random(256) xor Byte(MicroNow shr (i mod 17)));
+  { Account verification and reset codes must always use the system RNG. }
+  raise EOSError.Create('System random source unavailable');
 end;
 
 function RandomCode(Len: Integer): AnsiString;

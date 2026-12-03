@@ -148,6 +148,7 @@ procedure ClearClimbRun(out R: TClimbRunRec);
 function ClimbModeTitle(Mode: LongInt): AnsiString;
 { approved, pending, rejected, superseded }
 function ClimbStatusTitle(Status: LongInt): AnsiString;
+function ClimbDisplayFlags(Flags, Status: LongInt): LongInt;
 { the flags in words: record, teleport, too fast ... }
 function ClimbFlagsText(Flags: LongInt): AnsiString;
 
@@ -176,6 +177,13 @@ begin
   else
     Result := 'approved';
   end;
+end;
+
+function ClimbDisplayFlags(Flags, Status: LongInt): LongInt;
+begin
+  Result := Flags;
+  if Status <> CLIMB_PENDING then
+    Result := Result and not (CRF_TOO_FAST or CRF_REVIEW);
 end;
 
 function ClimbFlagsText(Flags: LongInt): AnsiString;

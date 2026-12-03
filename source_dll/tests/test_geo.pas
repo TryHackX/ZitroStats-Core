@@ -136,19 +136,21 @@ var
 begin
   Dir := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'geo_tmp') + PathDelim;
   ForceDirectories(Dir);
-  SetLength(Tris, 5);
+  SetLength(Tris, 6);
   { a normal wall, a floor only bullets hit, a floor only players hit, a decoration, a red bullet wall }
   Tris[0] := Tri(0, 0, 100, 0, 0, 100, 0);
   Tris[1] := Tri(200, 0, 300, 0, 200, 100, 1);
   Tris[2] := Tri(400, 0, 500, 0, 400, 100, 2);
   Tris[3] := Tri(600, 0, 700, 0, 600, 100, 3);
   Tris[4] := Tri(800, 0, 900, 0, 800, 100, 10);
+  Tris[5] := Tri(-200, 0, -100, 0, -200, 100, 4);
   WriteMap(Dir + 'zs_Test.pms', Tris, [1200], [50], [17], 100, 10);
 
   G := TGeoMap.Create;
   try
     n := G.Load(Dir + 'zs_Test.pms');
-    Check(n = 5, 'five polygons read');
+    Check(n = 6, 'six polygons read');
+    Check(G.PointSolid(-190, 10, GR_ORDINARY_WALL, 0), 'ice is solid for route classification');
     Check(G.Loaded and (G.Colliders = 1), 'one collider read');
     Check(G.Name = 'zs_Test', 'the map name');
     SetLength(Tape, 8);
@@ -217,7 +219,7 @@ begin
     Check(GeoMapFile(Dir, 'ZS_TEST') <> '', 'the map file is found in any case');
     Check(GeoMapFile(Dir, '..\zs_Test') = '', 'a map name with a path is refused');
     n := G.Load(Dir + 'ZS_TEST.pms');
-    Check(n = 5, 'loaded under another case');
+    Check(n = 6, 'loaded under another case');
     { missing and broken files }
     n := G.Load(Dir + 'nothing.pms');
     Check((n = GEO_NO_FILE) and not G.Loaded, 'a missing file');

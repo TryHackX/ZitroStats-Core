@@ -49,8 +49,12 @@ var
 begin
   if (MapIndex < 0) or (MapIndex >= DB.MapCount) then
     Exit;
+  if not HeatCellAt(X, Y, CELL_PX, Cell) then
+  begin
+    ReportErrorDetail('heat map', 'invalid position', 'skipped a non-finite coordinate');
+    Exit;
+  end;
   MP := @DB.Maps[MapIndex];
-  Cell := EnsureRange(Floor(Y / CELL_PX) + 2048, 0, 4095) * 4096 + EnsureRange(Floor(X / CELL_PX) + 2048, 0, 4095);
   Lo := 0;
   Hi := High(MP^.Heat);
   while Lo <= Hi do
@@ -530,9 +534,9 @@ begin
       FoeX := DB.Maps[M].AlphaFlagX;
       FoeY := DB.Maps[M].AlphaFlagY;
     end;
-    if ((OwnX <> 0) or (OwnY <> 0)) and (Hypot(VX - OwnX, VY - OwnY) <= R) then
+    if MeasuredPosition(VX, VY) and ((OwnX <> 0) or (OwnY <> 0)) and (Hypot(VX - OwnX, VY - OwnY) <= R) then
       Inc(KP^.BaseDefenseKills);
-    if ((FoeX <> 0) or (FoeY <> 0)) and (Hypot(KX - FoeX, KY - FoeY) <= R) then
+    if MeasuredPosition(KX, KY) and ((FoeX <> 0) or (FoeY <> 0)) and (Hypot(KX - FoeX, KY - FoeY) <= R) then
       Inc(KP^.BaseAttackKills);
   end;
 
@@ -547,11 +551,13 @@ begin
     HX := VX;
     HY := VY;
   end;
-  if IsMeleeWeapon(W) or (W = WEP_NONE) then
+  if not MeasuredPosition(HX, HY) then
+    DistOk := False
+  else if IsMeleeWeapon(W) or (W = WEP_NONE) then
   begin
     SX := KX;
     SY := KY;
-    DistOk := True;
+    DistOk := MeasuredPosition(SX, SY);
   end
   { [Bridges]: where the lethal bullet was made (its Initial), as the server's own kill message
     measures it - for every weapon and every shooter }
@@ -562,13 +568,14 @@ begin
     { a script's bullet made right at the victim says nothing about the distance: Basic-Extended
       finishes a bleeding or downed player with one made 8 px above him. One made far away (its
       Javelin, from the launcher) is measured. }
-    DistOk := (Flags and EF_SCRIPT_BULLET = 0) or (Hypot(HX - SX, HY - SY) >= 2 * PIXELS_PER_METER);
+    DistOk := MeasuredPosition(SX, SY) and ((Flags and EF_SCRIPT_BULLET = 0) or
+      (Hypot(HX - SX, HY - SY) >= 2 * PIXELS_PER_METER));
   end
   else if W = WEP_M2 then
   begin
     SX := KX;
     SY := KY;
-    DistOk := True;
+    DistOk := MeasuredPosition(SX, SY);
   end
   { the lethal hit came a moment before the kill: its bullet velocity gives the direction of flight }
   else if Live[K].Pair[V].LastDamageTick >= Tk - 2 then
@@ -913,7 +920,7 @@ begin
   if (Live[V].Pair[K].LastDamageTick > 0) and (Tk - Live[V].Pair[K].LastDamageTick <= Round(Cfg.BinkSeconds * TICKS_PER_SECOND)) and
      (Live[V].Pair[K].DamageThisLife >= Cfg.BinkDamage) then
     Inc(KP^.BinkRecoveryKills);
-  if KY + Cfg.HeightAdvantagePixels < VY then
+  if MeasuredPosition(KX, KY) and MeasuredPosition(VX, VY) and (KY + Cfg.HeightAdvantagePixels < VY) then
     Inc(KP^.HeightKills);
   if E.F[6] > 0 then
     Inc(KP^.VestKills);
@@ -937,8 +944,8 @@ begin
     for A := 1 to MAX_PLAYERS do
       if (A <> K) and Live[A].Active and Live[A].Alive and LiveIsTeammate(Live, K, A, True) and
          (Live[A].Flags and EF_A_FLAGGER <> 0) and
-         ((Hypot(KX - Live[A].X, KY - Live[A].Y) <= Cfg.EscortRadius) or
-          (Hypot(VX - Live[A].X, VY - Live[A].Y) <= Cfg.EscortRadius)) then
+         ((MeasuredPosition(KX, KY) and (Hypot(KX - Live[A].X, KY - Live[A].Y) <= Cfg.EscortRadius)) or
+          (MeasuredPosition(VX, VY) and (Hypot(VX - Live[A].X, VY - Live[A].Y) <= Cfg.EscortRadius))) then
       begin
         Inc(KP^.CarrierEscortKills);
         Break;

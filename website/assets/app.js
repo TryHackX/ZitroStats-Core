@@ -287,3 +287,18 @@ document.addEventListener('submit', async event => {
   } catch { status.textContent=form.dataset.error; }
   finally { form.removeAttribute('aria-busy'); }
 });
+
+const installedNames=document.querySelector('#rotation-names');
+if (installedNames) {
+  const names=installedNames.content.textContent.trim().split('\n');
+  const input=document.querySelector('input[list="installed-maps"]');
+  input.addEventListener('input',()=>{
+    const query=input.value.trim().toLowerCase();
+    const choices=[];
+    if (query) for (const name of names) {
+      if (name.toLowerCase().includes(query)) choices.push(new Option(name,name));
+      if (choices.length===24) break;
+    }
+    input.list.replaceChildren(...choices);
+  });
+}

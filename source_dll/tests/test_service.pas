@@ -42,7 +42,19 @@ var
   Salt: AnsiString;
   i: LongInt;
   Found: Boolean;
+  ChildExit: LongInt;
 begin
+  if ParamStr(1) = '--sample-output' then
+  begin
+    Write(StringOfChar('a', 1000));
+    Flush(Output);
+    Sleep(60);
+    Write(StringOfChar('b', 9999));
+    Halt;
+  end;
+  Check('helper diagnostics stay within 8 KiB', RunProgram(ParamStr(0),
+    ['--sample-output'], '', 5000, nil, Msg, ChildExit) and (ChildExit = 0)
+    and (Length(Msg) = 8192) and (Copy(Msg, 1, 1000) = StringOfChar('a', 1000)));
   S := TServiceThread.Create;
 
   Salt := HexToBytes('00112233445566778899aabbccddeeff');

@@ -11,6 +11,7 @@ const CRF_REVIEW = 32;
 const CRF_EXPLOITED = 64;
 const CRF_EXTENDED = 128;
 const CRF_CLASSIFIED = 256;
+const CRF_PENDING_WARNINGS = CRF_TOO_FAST | CRF_REVIEW;
 const MODES = ['pure', 'save', 'coop'];
 
 function h($s): string
@@ -177,9 +178,14 @@ function mode_of(string $m): string
 }
 
 // the marks of a run as small labels
+function visible_run_flags(int $bits, string $status): int
+{
+    return $status === 'pending' ? $bits : $bits & ~CRF_PENDING_WARNINGS;
+}
+
 function flag_badges(int $bits, string $status): string
 {
-    if ($status !== 'pending') $bits &= ~CRF_REVIEW;
+    $bits = visible_run_flags($bits, $status);
     $out = [];
     $list = [CRF_WR => ['record', 'wr'], CRF_TELEPORT => ['flag_teleport', 'bad'], CRF_TOO_FAST => ['flag_toofast', 'bad'],
         CRF_NO_REPLAY => ['flag_noreplay', 'warn'], CRF_PAUSED => ['flag_paused', 'warn'], CRF_REVIEW => ['flag_review', 'info'],
@@ -239,9 +245,9 @@ function player_link(int $id, ?string $name): string
     return '<a href="' . h(url(['p' => 'player', 'id' => $id])) . '">' . h($n) . '</a>';
 }
 
-function map_link(string $map): string
+function map_link(string $map, ?int $sid = null): string
 {
-    return '<a href="' . h(url(['p' => 'map', 'map' => $map])) . '">' . h($map) . '</a>';
+    return '<a href="' . h(url(['s'=>$sid, 'p'=>'map', 'map'=>$map])) . '">' . h($map) . '</a>';
 }
 
 function run_link(int $run, string $text = ''): string

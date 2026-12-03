@@ -1,5 +1,46 @@
 { ---------------- the website: MySQL tables, decisions, geometry, demos ---------------- }
 
+function DecodeClimbPolicy(const Value: AnsiString; out Mode: AnsiString; out Ticks: LongInt): Boolean;
+var
+  I, Delimiter: LongInt;
+begin
+  Result := False;
+  Delimiter := Pos(':', Value);
+  if (Delimiter < 2) or (Delimiter >= Length(Value)) then Exit;
+  Mode := Copy(Value, 1, Delimiter - 1);
+  if (Mode <> 'legacy') and (Mode <> 'manual') and (Mode <> 'top1') and (Mode <> 'top3') then Exit;
+  for I := Delimiter + 1 to Length(Value) do
+    if not (Value[I] in ['0'..'9']) then Exit;
+  Result := TryStrToInt(Copy(Value, Delimiter + 1, MaxInt), Ticks) and
+    (Ticks >= 0) and (Ticks <= 86400 * TICKS_PER_SECOND) and
+    ((Ticks = 0) or (Mode = 'top1') or (Mode = 'top3'));
+end;
+
+function TZSEngine.ClimbPolicyFile: AnsiString;
+begin
+  Result := StorePath(DataDir, 'climb-review-' + IntToStr(Cfg.MySQLServerID) + '.cfg');
+end;
+
+procedure TZSEngine.LoadClimbPolicy;
+var
+  Raw, Mode: AnsiString;
+  Ticks: LongInt;
+begin
+  FReviewPolicy := 'legacy';
+  FProtectionTicks := 0;
+  if not Cfg.ClimbEnabled or not FileExists(ClimbPolicyFile) then Exit;
+  if ReadWholeFile(ClimbPolicyFile, Raw, 64) and DecodeClimbPolicy(Trim(Raw), Mode, Ticks) then
+  begin
+    FReviewPolicy := Mode;
+    FProtectionTicks := Ticks;
+  end
+  else
+  begin
+    FReviewPolicy := 'manual';
+    WriteServer('[ZitroStats] Cannot read Climb review policy. All new runs require review until the policy is saved again.');
+  end;
+end;
+
 function TZSEngine.ClimbTakeDirty(All: Boolean): TStringArray;
 var
   k, n: LongInt;
@@ -92,8 +133,8 @@ begin
   begin
     FS := DefaultFormatSettings;
     FS.DecimalSeparator := '.';
-    Sec := StrToFloatDef(StringReplace(Low, ',', '.', []), -1, FS);
-    if (Sec < 0) or (Sec > 86400) then
+    if not TryStrToFloat(StringReplace(Low, ',', '.', []), Sec, FS) or
+       IsNan(Sec) or IsInfinite(Sec) or (Sec < 0) or (Sec > 86400) then
     begin
       Msg := 'the minimum time is 0 to 86400 seconds';
       Exit;
@@ -120,7 +161,8 @@ var
   Frames: TTapeFrameArray;
   Step: Single;
   ReviewGeo: TGeoMap;
-  MapFile: AnsiString;
+  MapFile, PolicyMode: AnsiString;
+  PolicyTicks: LongInt;
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
@@ -128,7 +170,19 @@ begin
     Exit('refused: [Climb] is off');
   if Cfg.ClimbReviewSource = 0 then
     Exit('refused: [Climb] ReviewSource = game');
-  if (A = 'approve') or (A = 'approved') or (A = 'accept') then
+  if A = 'policy' then
+  begin
+    if (RunId <> 0) or (MapName <> '') or not DecodeClimbPolicy(Value, PolicyMode, PolicyTicks) then
+      Exit('refused: invalid Climb review policy');
+    if not WriteFileAtomic(ClimbPolicyFile, Value + LineEnding) then
+      Exit('refused: could not save Climb review policy');
+    FReviewPolicy := PolicyMode;
+    FProtectionTicks := PolicyTicks;
+    Msg := 'Climb review policy ' + PolicyMode + ', protection ' + FormatClimbTicks(PolicyTicks);
+    Audit(Msg + ' by ' + By);
+    Ok := True;
+  end
+  else if (A = 'approve') or (A = 'approved') or (A = 'accept') then
     Ok := ClimbDecide(RunId, True, By, Reason, Msg)
   else if (A = 'reject') or (A = 'rejected') then
     Ok := ClimbDecide(RunId, False, By, Reason, Msg)

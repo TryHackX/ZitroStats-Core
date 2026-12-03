@@ -3,6 +3,23 @@ const test = require('node:test');
 const demo = require('../../website/assets/sdm.js');
 
 const ghost = { num: 3, name: '[RP] runner', pants: 0xff00ffff };
+test('a later team change applies at the recorded tick, including after a backward seek', () => {
+  function join(tick, team, shirt) {
+    const msg = new Uint8Array(61);
+    msg[0] = demo.ID.NEW_PLAYER;
+    msg[3] = 7;
+    msg.set(Buffer.from('Runner'), 7);
+    new DataView(msg.buffer).setUint32(31, shirt, true);
+    msg[51] = team;
+    return {tick, msg};
+  }
+  const history=demo.summary({items:[join(0,1,0xd20f05),join(90,2,0x050fd2)],ticks:120}).history[7];
+  for (const [tick,team,shirt] of [[89,1,0xffd20f05],[90,2,0xff050fd2],[15,1,0xffd20f05]]) {
+    const player=demo.playerAt(history,tick);
+    assert.equal(player.team, team);
+    assert.equal(player.shirt, shirt);
+  }
+});
 function movement(tick, serverTick, keys) {
   const msg = new Uint8Array(27);
   msg[0] = demo.ID.MOVE;

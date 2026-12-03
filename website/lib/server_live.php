@@ -51,7 +51,7 @@ function server_live_card(int $sid): string
     $html .= '<p class="dim" data-live-stale' . ($remaining > 0 ? ' hidden' : '') . '>' . h(t('live_stale')) . '</p>';
     if ($remaining > 0) {
         $html .= '<div data-live-current><div class="live-map-row">';
-        if ($sample['map'] !== '') $html .= '<p><span class="dim">' . h(t('the_map')) . '</span> <strong>' . h($sample['map']) . '</strong></p>';
+        if ($sample['map'] !== '') $html .= '<p><span class="dim">' . h(t('the_map')) . '</span> <strong>' . map_link($sample['map'], $sid) . '</strong></p>';
         if (($sample['motion'] ?? 0) === 1 && (registered_servers()[$sid]['mode'] ?? '') === 'climb') {
             $html .= '<a class="btn live-map-action" href="'.h(url(['p'=>'live','s'=>$sid])).'">'.site_icon('maps').h(t('live_map')).'</a>';
         }
@@ -120,7 +120,7 @@ function player_presence(int $origin, int $id, array $scope = []): string
         [$status,$map,$motion] = $online[$sid][$pid];
         $label = $status === 'spectating' ? t('live_spectating') : (in_array($status,MODES,true) ? mode_name($status) : t('live_playing'));
         $item = '<a href="'.h(url(['s'=>$sid,'p'=>'server'])).'">'.h($servers[$sid]['name']).'</a> · '.h($label);
-        if ($map !== '') $item .= ' · '.h($map);
+        if ($map !== '') $item .= ' · '.map_link($map,$sid);
         if ($motion && $servers[$sid]['mode'] === 'climb' && $status !== 'spectating') {
             $item .= ' · <a href="'.h(url(['p'=>'live','s'=>$sid,'id'=>$pid])).'">'.h(t('watch_player')).'</a>';
         }

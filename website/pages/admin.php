@@ -8,6 +8,10 @@ require_once __DIR__ . '/public.php';
 
 function page_login(): void
 {
+    if (!player_private_transport()) {
+        page_error(403,t('login_https_required'));
+        return;
+    }
     if (is_admin()) {
         redirect(url(['p' => 'admin']));
     }
@@ -16,7 +20,8 @@ function page_login(): void
         if (!csrf_ok()) {
             $err = t('form_expired');
         } else {
-            $err = captcha_valid('admin') ? login(post_str('name', 64), (string) ($_POST['pass'] ?? '')) : t('captcha_failed');
+            $pass = $_POST['pass'] ?? '';
+            $err = captcha_valid('admin') ? login(post_str('name', 64), is_string($pass) ? $pass : '') : t('captcha_failed');
             if ($err === '') {
                 redirect(url(['p' => 'admin']));
             }
@@ -76,6 +81,11 @@ function page_admin(): void
     }
     if (!admin_climb_enabled()) { redirect(url(['p'=>'admin','a'=>'servers'])); }
     $a = get_str('a', 12);
+    if ($a === 'rules') {
+        require_once __DIR__.'/review_policy.php';
+        admin_review_policy();
+        return;
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!csrf_ok()) {
             flash('bad', t('form_expired'));
@@ -175,11 +185,11 @@ function admin_tabs(string $on): void
     $tabs = [];
     if ($moderate) {
         $pending = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]);
-        $tabs = [''=>t('adm_pending').($pending ? ' ('.$pending.')' : ''),'maps'=>t('adm_maps'),'history'=>t('adm_history'),'reports'=>t('report_queue')];
+        $tabs = [''=>t('adm_pending').($pending ? ' ('.$pending.')' : ''),'rules'=>t('review_rules'),'maps'=>t('adm_maps'),'history'=>t('adm_history'),'reports'=>t('report_queue')];
     }
     $tabs += ['maplist'=>rot_label('Map rotation','Maplista'),'servers'=>t('network_servers'),'security'=>t('auth_title'),'icons'=>t('icons_title')];
     echo '<div class="tabs">';
-    $icons = ['maplist'=>'maps',''=>'pending','maps'=>'maps','history'=>'history','reports'=>'flag','servers'=>'server','security'=>'admin','icons'=>'icons'];
+    $icons = ['maplist'=>'maps',''=>'pending','rules'=>'filters','maps'=>'maps','history'=>'history','reports'=>'flag','servers'=>'server','security'=>'admin','icons'=>'icons'];
     foreach ($tabs as $k => $label) {
         $current = $on === $k ? ' aria-current="page"' : '';
         echo '<a class="tab' . ($on === $k ? ' on' : '') . '"'.$current.' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">' . site_icon($icons[$k]) . ' ' . h($label) . '</a>';
@@ -330,56 +340,78 @@ function admin_run(): void
     page_head(t('run') . ' #' . $r['run_id'], 'admin');
     admin_tabs('');
     run_view($r, true);
-    $waiting = waiting_decisions()['run' . $r['run_id']] ?? [];
-    echo '<section class="card"><h2>' . site_icon('review') . h(t('adm_decide')) . '</h2>';
+    $run = (int) $r['run_id'];
+    $waiting = row('SELECT action, created_at FROM zs_climb_decisions WHERE server_id=? AND run_id=? AND applied_at IS NULL ORDER BY id LIMIT 1', [server_id(), $run]);
+    $disabled = $waiting ? ' disabled' : '';
+    $target = h(url(['p'=>'admin','a'=>'decide']));
+    $fields = csrf_field() . '<input type="hidden" name="run" value="' . $run . '">';
+    echo '<section id="run-decision" class="card run-decision" aria-labelledby="decision-title"><header class="decision-header">'
+        . '<h2 id="decision-title">' . site_icon('review') . h(t('adm_decide')) . '</h2>'
+        . status_badge($r['status'], !empty($r['decided_at'])) . '</header>';
     if ($waiting) {
-        echo '<div class="note info">' . h(t('adm_waiting', $waiting[0]['action'], fmt_date($waiting[0]['created_at']))) . '</div>';
+        $actionLabel = match ($waiting['action']) {
+            'approve','reject','recheck','delete' => t('adm_' . $waiting['action']),
+            'wall_on','wall_off','vel_on','vel_off','routecheck','spawncheck' => t($waiting['action']),
+            'wallcheck' => t('adm_route_flags'),
+            default => t('adm_decide')
+        };
+        // Change the query on each check so the browser fetches the status before scrolling to the panel.
+        $refresh = url(['p'=>'admin','a'=>'run','run'=>$run,'check'=>get_int('check') === 1 ? 0 : 1]);
+        echo '<div class="decision-pending"><div role="status">' . site_icon('pending') . '<div><strong>' . h(t('adm_waiting')) . '</strong>'
+            . '<span>' . h($actionLabel) . ' · ' . h(fmt_date($waiting['created_at'])) . '</span></div></div>'
+            . '<a class="btn" href="' . h($refresh) . '#run-decision">' . site_icon('reset')
+            . h(t('adm_refresh_status')) . '</a></div>';
     }
     $explain = [];
-    $bits = (int) $r['flag_bits'];
-    if ($r['status'] !== 'pending') $bits &= ~CRF_REVIEW;
+    $bits = visible_run_flags((int) $r['flag_bits'], $r['status']);
     foreach ([CRF_TELEPORT => 'why_teleport', CRF_TOO_FAST => 'why_toofast', CRF_NO_REPLAY => 'why_noreplay', CRF_PAUSED => 'why_paused',
         CRF_REVIEW => 'why_review'] as $bit => $key) {
         if ($bits & $bit) {
             $explain[] = '<li>' . h(t($key)) . '</li>';
         }
     }
-    if ($explain) {
-        echo '<ul class="why">' . implode('', $explain) . '</ul>';
+    echo '<div class="decision-body"><section class="decision-analysis"><h3>' . h(t('adm_route_flags')) . '</h3>';
+    $tools = [($bits & CRF_EXPLOITED ? 'wall_off' : 'wall_on')=>'flag', ($bits & CRF_EXTENDED ? 'vel_off' : 'vel_on')=>'timer'];
+    if (!empty($r['replay'])) $tools['routecheck'] = 'reset';
+    if ($bits & CRF_TELEPORT) $tools['spawncheck'] = 'checkpoint';
+    echo '<form class="decision-tools" method="post" action="' . $target . '">' . $fields;
+    foreach ($tools as $key=>$icon) {
+        echo '<button type="submit" name="action" value="' . $key . '"' . $disabled . '>' . site_icon($icon) . h(t($key)) . '</button>';
     }
-    $action = h(url(['p' => 'admin', 'a' => 'decide']));
-    $run = (int) $r['run_id'];
-    echo '<div class="decide">';
-    echo '<form method="post" class="filters" action="'.$action.'">'.csrf_field().'<input type="hidden" name="run" value="'.$run.'">';
-    foreach ([($bits & CRF_EXPLOITED ? 'wall_off' : 'wall_on'),($bits & CRF_EXTENDED ? 'vel_off' : 'vel_on')] as $label)
-        echo '<button name="action" value="'.$label.'">'.h(t($label)).'</button>';
-    if (!empty($r['replay'])) echo '<button name="action" value="routecheck">'.h(t('routecheck')).'</button>';
-    if ($bits & CRF_TELEPORT) echo '<button name="action" value="spawncheck">'.h(t('spawncheck')).'</button>';
-    echo '</form>';
+    echo '</form></section><section class="decision-verdict"><h3>' . h(t('adm_run_verdict')) . '</h3>';
+    if ($explain) echo '<ul class="decision-reasons">' . implode('', $explain) . '</ul>';
+    if ($r['status'] !== 'rejected') {
+        echo '<label class="decision-reason">' . h(t('adm_reason')) . '<input type="text" name="reason" form="decision-reject" maxlength="200"' . $disabled . '></label>';
+    }
+    echo '<div class="decision-verdict-actions">';
     if ($r['status'] === 'approved' && empty($r['decided_at'])) {
-        echo '<form method="post" action="' . $action . '">' . csrf_field() . '<input type="hidden" name="run" value="' . $run . '">'
-            . '<button name="action" value="recheck">' . site_icon('review') . h(t('adm_recheck')) . '</button></form>';
+        echo '<form method="post" action="' . $target . '">' . $fields . '<button name="action" value="recheck"' . $disabled . '>'
+            . site_icon('review') . h(t('adm_recheck')) . '</button></form>';
     }
     if ($r['status'] !== 'approved') {
-        echo '<form method="post" action="' . $action . '">' . csrf_field() . '<input type="hidden" name="run" value="' . $run . '">'
-            . '<input type="hidden" name="action" value="approve"><button class="primary ok" type="submit">' . site_icon('check') . h(t('adm_approve')) . '</button></form>';
+        echo '<form method="post" action="' . $target . '">' . $fields . '<button class="primary ok" name="action" value="approve"' . $disabled . '>'
+            . site_icon('check') . h(t('adm_approve')) . '</button></form>';
     }
     if ($r['status'] !== 'rejected') {
-        echo '<form method="post" action="' . $action . '" class="grow">' . csrf_field() . '<input type="hidden" name="run" value="' . $run . '">'
-            . '<input type="hidden" name="action" value="reject"><label>' . h(t('adm_reason')) . '<input name="reason" maxlength="200"></label>'
-            . '<button class="bad" type="submit">' . site_icon('reject') . h(t('adm_reject')) . '</button></form>';
+        echo '<form id="decision-reject" method="post" action="' . $target . '">' . $fields . '<button class="decision-reject" name="action" value="reject"' . $disabled . '>'
+            . site_icon('reject') . h(t('adm_reject')) . '</button></form>';
     }
-    echo '<form method="post" action="' . $action . '" data-confirm="' . h(t('adm_delete_confirm')) . '">' . csrf_field()
-        . '<input type="hidden" name="run" value="' . $run . '"><input type="hidden" name="action" value="delete">'
-        . '<button class="ghost" type="submit">' . site_icon('delete') . h(t('adm_delete')) . '</button></form>';
-    echo '</div><p class="dim small">' . h(t('adm_how')) . '</p></section>';
+    echo '</div></section></div><footer class="decision-footer"><div><span>' . h(t('adm_how')) . '</span> '
+        . '<a href="' . h(url(['p'=>'admin','a'=>'history'])) . '">' . h(t('adm_decision_history')) . '</a></div>'
+        . '<form method="post" action="' . $target . '" data-confirm="' . h(t('adm_delete_confirm')) . '">' . $fields
+        . '<button class="ghost" name="action" value="delete"' . $disabled . '>' . site_icon('delete') . h(t('adm_delete')) . '</button></form></footer></section>';
     page_foot();
 }
 
 function admin_decide(): void
 {
-    [$code,$message]=queue_run_decision((int)($_POST['run'] ?? 0),post_str('action',10),post_str('reason',200));
+    $run = (int)($_POST['run'] ?? 0);
+    $action = post_str('action',10);
+    [$code,$message]=queue_run_decision($run,$action,post_str('reason',200));
     flash($code===202?'ok':'warn',$message);
+    if (($code === 202 || $code === 409) && in_array($action, RUN_ROUTE_ACTIONS, true)) {
+        redirect(url(['p'=>'admin','a'=>'run','run'=>$run]) . '#run-decision');
+    }
 }
 
 function insert_decision(int $run, string $action, string $reason, ?string $map, ?string $value): void
@@ -418,6 +450,9 @@ function admin_maps(): void
     $params=['p'=>'admin','a'=>'maps','q'=>$find,'order'=>order_param($order)];
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
     $pct=has_column('zs_climb_maps','review_percent') ? 'review_percent' : 'NULL';
+    require_once __DIR__.'/review_policy.php';
+    $rules = review_policy_active($sid);
+    if ($rules && $rules['mode'] !== 'legacy') $pct = 'NULL';
     $maps = rows("SELECT $pct review_percent,map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers FROM zs_climb_maps WHERE $where "
         . 'ORDER BY '.table_order_sql($order,$columns,'map_name').' LIMIT ?, ?', array_merge($args, [$off, $per]));
     $refs=[];
@@ -428,7 +463,7 @@ function admin_maps(): void
             array_merge([$sid],array_column($maps,'map_name'))) as $ref)
             $refs[mb_strtolower($ref['map_name'])][$ref['climb_mode']]=(int)$ref['best'];
     }
-    echo '<p class="dim small">'.h(t('min_help')).'</p>';
+    echo '<p class="dim small">'.h(t('min_help')).' <a href="'.h(url(['p'=>'admin','a'=>'rules'])).'">'.h(t('review_rules')).'</a></p>';
     echo '<div class="toolbar">' . list_search('admin', $find, t('find_map'), ['a'=>'maps','order'=>order_param($order)]) . '</div>';
     echo '<section class="card flush"><form method="post" action="' . h(url($params)) . '">' . csrf_field()
         . '<input type="hidden" name="q" value="' . h($find) . '"><input type="hidden" name="page" value="' . $page . '">'
@@ -542,17 +577,26 @@ function decisions_table(array $list,array $order=[]): void
     echo '</tr></thead><tbody>';
     foreach ($list as $d) {
         $label=t('run').' #'.(int)$d['run_id'];
-        $target = (int)$d['run_id'] > 0 ? (isset($d['target_ms']) ? run_link((int)$d['run_id'],$label.' · '.fmt_ms($d['target_ms'])) : h($label)) : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
-            . h($d['value']) : '');
+        if ($d['action'] === 'policy') {
+            require_once __DIR__.'/review_policy.php';
+            $target = '<a href="'.h(url(['p'=>'admin','a'=>'rules'])).'">'.h(review_policy_summary((string)$d['value'])).'</a>';
+        } else {
+            $target = (int)$d['run_id'] > 0 ? (isset($d['target_ms']) ? run_link((int)$d['run_id'],$label.' · '.fmt_ms($d['target_ms'])) : h($label)) : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
+                . h($d['value']) : '');
+        }
         if ($d['applied_at'] === null) {
             $answer = '<span class="badge info">' . h(t('adm_sent')) . '</span>';
         } else {
             $res = (string) $d['result'];
+            $detail=preg_replace('/^(ok|refused):\s*/', '', $res);
+            if ($d['action']==='wallcheck' && preg_match('/^ok: run #\d+: route checked \[([^\]]*)\]$/D',$res,$match)) {
+                $detail=str_contains($match[1],'exploited') ? t('flag_exploited') : t('flag_legit');
+            }
             $answer = '<span class="badge ' . (strpos($res, 'ok') === 0 ? 'ok' : 'bad') . '">' . h(strpos($res, 'ok') === 0 ? 'ok' : t('refused'))
-                . '</span> <span class="small">' . h(preg_replace('/^(ok|refused):\s*/', '', $res)) . '</span>';
+                . '</span> <span class="small">' . h($detail) . '</span>';
         }
         echo '<tr><td class="dim nowrap">' . h(fmt_date($d['created_at'])) . '</td><td>' . h(preg_replace('/^web:/', '', (string) $d['admin']))
-            . '</td><td>' . h($d['action']) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td>' . $target
+            . '</td><td>' . h($d['action'] === 'policy' ? t('review_rules') : $d['action']) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td>' . $target
             . '</td><td>' . $answer . '</td></tr>';
     }
     echo '</tbody></table></div>';

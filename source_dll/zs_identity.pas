@@ -1881,7 +1881,7 @@ var
   S: ^TSlotIdentity;
   Idx, k, Trusted: LongInt;
   P: PPlayerProfile;
-  Mail: AnsiString;
+  Mail, Msg: AnsiString;
 begin
   S := @Slots[Slot];
   Idx := ProfileIndex(Slot);
@@ -1971,10 +1971,14 @@ begin
   else
     Tell(Slot, Format('Trusted computers: on, %d day(s), same network required: %s.',
       [FCfg^.TrustedDeviceDays, BoolToStr(FCfg^.TrustDeviceSameIP, 'yes', 'no')]), CLR_HINT);
-  if FCfg^.TrustedDevicesEnabled and FCfg^.AllowTrustChoice then
-    Tell(Slot, '/changepass  /setemail  /account untrust  /account trust on|off', CLR_HINT)
-  else
-    Tell(Slot, '/changepass  /setemail  /account untrust', CLR_HINT);
+  Msg := '/changepass';
+  if FCfg^.MailEnabled then Msg := Msg + '  /setemail';
+  if FCfg^.TrustedDevicesEnabled then
+  begin
+    Msg := Msg + '  /account untrust';
+    if FCfg^.AllowTrustChoice then Msg := Msg + '  /account trust on|off';
+  end;
+  Tell(Slot, Msg, CLR_HINT);
 end;
 
 { ---------------- service results ---------------- }

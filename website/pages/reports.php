@@ -32,7 +32,7 @@ function admin_reports(): void
     echo '<section class="card"><form class="filters" method="post">'.csrf_field().'<label>'.h(t('report_who')).' <select name="mode">';
     $mode=report_mode();
     foreach (['off','members','all'] as $v) echo '<option value="'.$v.'"'.($mode===$v?' selected':'').'>'.h(t('report_'.$v)).'</option>';
-    echo '</select></label><button name="action" value="mode">'.site_icon('save').h(t('policy_save')).'</button></form></section>';
+    echo '</select></label><button name="action" value="mode">'.site_icon('save').h(t('report_save')).'</button></form></section>';
     $states=['open','resolved','dismissed']; $state=get_str('state',12);
     if (!in_array($state,$states,true)) $state='open';
     echo '<div class="filters">';

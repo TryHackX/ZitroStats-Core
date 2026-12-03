@@ -297,7 +297,7 @@ function stats_list(array $cols, string $sort, bool $asc, string $find, bool $al
     $total = (int) val($countQuery, $args);
     [$off, $pages, $page, $per] = paging($total, $page);
     if ($all) {
-        $rows = rows("SELECT SUBSTRING_INDEX(GROUP_CONCAT(CONCAT(p.server_id, ':', p.profile_id) ORDER BY p.last_seen DESC, p.server_id, p.profile_id), ',', 1) who, "
+        $rows = rows("SELECT $key AS account_key, SUBSTRING_INDEX(GROUP_CONCAT(CONCAT(p.server_id, ':', p.profile_id) ORDER BY p.last_seen DESC, p.server_id, p.profile_id), ',', 1) who, "
             . "SUBSTRING_INDEX(GROUP_CONCAT(p.name ORDER BY p.last_seen DESC, p.server_id, p.profile_id SEPARATOR '\\n'), '\\n', 1) name, COUNT(*) servers, "
             . implode(', ', $sel) . " FROM zs_players p WHERE $where GROUP BY $key$having ORDER BY " . implode(', ', $order)
             . ', SUM(p.points) DESC, who LIMIT ?, ?', array_merge($args, [$off, $per]));

@@ -9,36 +9,13 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-function ask(string $prompt): string
-{
-    echo $prompt;
-    $hide = DIRECTORY_SEPARATOR === '/' && function_exists('shell_exec');
-    if ($hide) {
-        shell_exec('stty -echo');
-    }
-    $line = fgets(STDIN);
-    if ($hide) {
-        shell_exec('stty echo');
-        echo "\n";
-    }
-    return rtrim((string) $line, "\r\n");
-}
-
-$name = $argv[1] ?? ask('Admin name: ');
-$name = trim($name);
+require_once __DIR__.'/cli-password.php';
+if (!isset($argv[1])) fwrite(STDERR,'Admin name: ');
+$name=trim($argv[1] ?? (string)fgets(STDIN));
 if ($name === '' || strlen($name) > 64 || preg_match('/[\'"\\\\\x00-\x1f]/', $name)) {
     fwrite(STDERR, "A name of 1 to 64 characters, without quotes or backslashes.\n");
     exit(1);
 }
-$a = ask('Password: ');
-$b = ask('Again: ');
-if ($a !== $b) {
-    fwrite(STDERR, "The two passwords differ.\n");
-    exit(1);
-}
-if (strlen($a) < 10) {
-    fwrite(STDERR, "Use at least 10 characters.\n");
-    exit(1);
-}
+$hash=new_admin_hash();
 echo "\nPut this line into 'admins' of config.php:\n\n";
-echo "        '" . $name . "' => '" . password_hash($a, PASSWORD_DEFAULT) . "',\n\n";
+echo '        '.var_export($name,true).' => '.var_export($hash,true).",\n\n";

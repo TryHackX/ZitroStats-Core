@@ -109,6 +109,7 @@ type
     SessionDeaths: LongInt;
     SessionHeadshots: LongInt;
     SessionStartPoints: LongInt;
+    SessionStartAttempts, SessionStartFinishes: LongInt;
     SessionWins: LongInt;
     SessionRoundWins: LongInt;
     SessionCaps: LongInt;

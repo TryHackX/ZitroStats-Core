@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '6.0.3');
+define('ZS_WEB_VERSION', '6.1.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -40,7 +40,6 @@ require __DIR__ . '/player_auth.php';
 require __DIR__ . '/captcha.php';
 require __DIR__ . '/run_community.php';
 require __DIR__ . '/run_review.php';
-require __DIR__ . '/zrep.php';
 require __DIR__ . '/assets.php';
 require __DIR__ . '/thumb.php';
 require __DIR__ . '/stats.php';
@@ -68,7 +67,15 @@ if (defined('ZS_FONT_REQUEST') && ZS_FONT_REQUEST) {
     serve_icon_font();
     exit;
 }
+$api = get_str('p',20) === 'api' ? get_str('f',10) : '';
+$publicAsset = $api === 'asset' && get_str('kind',10) !== 'demo';
+if ($publicAsset || in_array($api,['geo','replay','demo','thumb','heat','motion','mapframe'],true)) {
+    // These responses depend only on public game data. Never attach a session cookie to shared media.
+    lang_init(false);
+    return;
+}
 ini_set('session.use_strict_mode','1');
+ini_set('session.use_only_cookies','1');
 session_name('zsweb');
 session_set_cookie_params([
     'lifetime' => 0,

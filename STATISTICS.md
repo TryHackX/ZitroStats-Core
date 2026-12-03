@@ -1,6 +1,6 @@
-# ZitroStats 6.0.3 - Statistics reference
+# ZitroStats 6.1.0 - Statistics reference
 
-This document lists the statistics ZitroStats 6.0.3 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 6.1.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -108,12 +108,13 @@ A few things are counted even while statistics are off: spectator time, the play
 
 | Command or output | What it shows | Game modes / mode-dependent parts |
 | :--- | :--- | :--- |
-| `!zitro`, `!help`, `!info`, `!reginfo`, `!credits`, `!autor`, `!tworca` | Every command with its arguments (`!commands` and `!cmds` are left to other scripts). | `!pm` is listed only in PM, `!rambo` and `!ramboi` only in RM, the team balance commands only in team modes, `!lastfight` only with `[LastFight] Enabled = 1`, the map vote commands that are switched on, the per-map commands only with `[Matrix] Enabled = 1` (`!playerheatmap` with `PlayerHeatmap = 1`). Password commands only for players without Steam (`/removemypass` only with `AllowPasswordRemoval = 1`), admin commands only for admins. |
-| `!stats [p]`, `!statsi <pos>` | Main profile. | Team row only in team modes; flag row in objective modes or with flag data; Rambo row in RM or with bow data; Survival and Friendly fire change some cells. |
-| `!otherstats [p]`, `!otherstatsi <pos>` | Detailed profile in 13 sections. | CTF section in objective modes or with flag data; HTF row in HTF or with HTF data; cells change with Survival, Realistic and Friendly fire; ratings of the current family. |
-| `!status [p]`, `!statusi <pos>` | Play time, dates, account type and, for any player on the server, the live session. | none |
-| `!rank [p]`, `!ranki <pos>`, `!ranknum <pos>` | One line with rank, points, rating, K/D. | Rating depends on the current mode. |
-| `!session`, `!today` | Your counters since you joined the server; a map change does not reset them. | none |
+| `!zitro`, `!help`, `!info`, `!credits`, `!autor`, `!tworca` | Commands and arguments for this server. `!zitro all` opens the extended list on Climb. | The list follows the configured game mode, active features and admin permissions. Climb with combat tracking enabled also shows combat commands in the full list. |
+| `!reginfo` | Account and sign-in instructions. | Steam and HWID sessions get their own guidance. Recovery commands appear when e-mail is enabled. |
+| `!stats [p]`, `!statsi <pos>` | Main profile. | Climb shows climb points, maps, records, attempts and finishes. Combat modes show team and objective rows where applicable. Survival, Friendly Fire and the bow affect the combat rows. |
+| `!otherstats [p]`, `!otherstatsi <pos>` | Detailed profile. | Uses the climb profile on Climb when combat recording is off. Combat rows depend on the mode, Survival, Realistic and Friendly Fire. |
+| `!status [p]`, `!statusi <pos>` | Play time, dates, account type and current session for online players. | Climb shows climb rank and session counters. |
+| `!rank [p]`, `!ranki <pos>`, `!ranknum <pos>` | Ranking position and points. | On Climb, uses climb points and identifies the category. Combat modes add rating and K/D. |
+| `!session`, `!today` | Your counters for this visit, across map changes. | Climb shows timed attempts and finishes since joining with the current profile, time online, map and category. |
 | `!lastfight [1-3]` | Your last 3 deaths since you joined: the killer, a timeline of the hits both ways, who hurt you, what you dealt, points, a dodge estimate; lines after each death. | Runtime only, `[LastFight]`; the role `teammate` only in team modes. |
 | `!spree [p]`, `!spreei <pos>`, `!pointmatch [p]`, `!pm [p]` | Kill streaks and multi-kill medals. | Title and `PM Bonus` cell depend on PM. |
 | `!rambo [p]` | Rambomatch counters. | Counted only in RM. |
@@ -127,7 +128,7 @@ A few things are counted even while statistics are off: spectator time, the play
 | `!serverwep <weapon>`, `!serverweapon`, `!serverweap`, `!srvwep`, `!srvweap` | One weapon for the whole server, with the top killer, the best accuracy, the kill distances, times to kill, duels and picks of the server. | Heavy list; `!serverwep help` is free. |
 | `!matchup [weapon] [pg]`, `!matchups`, `!matrix` | Weapon against weapon results of the whole server, in pages. | none |
 | `!topweapons [pg]`, `!topweps`, `!topweaps`, `!topweaponsby <metrics>`, `!topwepsby`, `!topweapsby` | Weapon rankings. | none |
-| `!top [pg]`, `!topp <pg>`, `!top <name>`, `!topi <pos>`, `!topme`, `!topid <slot>` | Points ranking, or the part around a player or position. | Rating column depends on the current mode. |
+| `!top [pg]`, `!topp <pg>`, `!top <name>`, `!topi <pos>`, `!topme`, `!topid <slot>` | Points ranking, or the part around a player or position. | On Climb with `TopCommand = map`, `!top` shows map times and `!topme` shows your recorded finishes on the map. |
 | `!top <metrics>`, `!topby <metrics> [pg]` | Ranking by up to 5 metrics. | `rating`, `tier`, `skill`, `mmr`, `glicko`, `openskill` use the current mode or family. |
 | `!topo`, `!toponline` | Players on the server, by points. | none |
 | `!topday`, `!topweek`, `!topmonth` `[pg]` | Best players of the day, ISO week, month. | none |
@@ -137,15 +138,15 @@ A few things are counted even while statistics are off: spectator time, the play
 | `!v`, `!vote`, `!nextmap`, `!lastmap`, `!randommap`, `!map [map]`, `!votemap`, `/votemap` | The map vote: vote yes, or start one. | Needs `[MapVote] Enabled`; a command switched off in `[MapVote]` gets no answer. |
 | `!maps [pg\|map]`, `!allmaps [pg\|map]`, `!searchmap <part> [pg]` | The maps list with the next and the last map; every map of the maps folder (with a map, both open at the page that has it); the maps of both whose name holds a text. | `[MapVote] Enabled` |
 | `/zs_mapvote [cancel]`, `/zs_maps [rescan]` | The map vote's settings and state; the maps folder (named from the server folder) and its problem files. | admins |
-| `!mapstats [map]` | Map record: the time played, the last game and the last load, how the survival rounds ended, the kill balance of the teams, how far the hits here flew (5.6). | Sections depend on data and the current mode; leaders only for the running map. |
+| `!mapstats [map]` | Climb attempts, finishes, completion rate, resets, climbing time and the PURE record. Combat modes show play time, the last game and map load, team balance and hit distances. | Additional combat sections depend on the mode, including survival rounds and leaders of the current match. |
 | `!heatmap [map]`, `!heat` | Picture of where kills and deaths happen. | Flag bases are only known in CTF and INF. |
-| `!topmaps [pg or map]`, `!topmapsp <pg>`, `!topmapsi <pos>`, `!topmapsby <metrics>` | Map rankings. | Last column of `!topmaps` is `Selfs` in DM/PM/RM and `Flags` in team modes. |
+| `!topmaps [pg or map]`, `!topmapsp <pg>`, `!topmapsi <pos>`, `!topmapsby <metrics>` | Climb ranks maps by finishes or approved record times, for example `capsdesc` or `pureasc`. | In combat modes the last column of `!topmaps` is `Selfs` in DM/PM/RM and `Flags` in team modes. |
 | `!mapplayerstats [map] [p]`, `!mapplayerotherstats [map] [p]`, `!mapplayerweapstats [map] [p]` (`!mapplayerwepstats`); the `i` forms `!mapplayerstatsi [map] <pos>` ... | One player on one map: the rows of `!stats` and the sections of `!otherstats` with what a per-map record keeps, and the weapon table of `!allweapons`. | Rows and sections of a mode (flags, rounds, teams, teamkills, draws, Rambo) in that mode or with such counters; `[Matrix] Enabled`. |
 | `!mapplayerrivals [map] [flag] [pg] [p]`, `!mapplayermatchup [map] [flag] [pg] [p]`, `!mapplayermatrix`, `!playerheatmap [map] [p]`; the `i` forms | The same player's rivals (with the points won from and lost to each), weapon matchups and kills and deaths on that map. | `!playerheatmap` needs `[Matrix] PlayerHeatmap`. |
 | `!playermaps [flag] [pg] [p]`, `!rivals [flag] [pg] [p]`, `!versus [flag] [pg] <p> [p2]`, `!playermatchup [weapon] [flag] [pg] [p]`, `!playermatrix`; the `i` forms | One player over all his maps: every map with time, K/D, results and points; his rivals; two players head to head; his weapons against the others'. | `[Matrix] Enabled` |
 | `!maprivals [map] [flag] [pg]`, `!mapmatchup [map] [weapon] [flag] [pg]`, `!mapmatrix` | One map with all its players: the pairs with the most fights; the weapon duels of the map. | `!maprivals` is a heavy list. |
 | `!mapweapstats [map] [flag] [pg]`, `!mapweapsstats`, `!mapwepstats`, `!mapwepsstats`, `!mapwep <weapon> [map]`, `!mapweapon`, `!mapweap` | The weapons of one map: every weapon used there; one weapon there with the players who killed most with it; how far their hits there flew (5.6). | Heavy lists; the kills and picks of the map are counted with `[Matrix] Enabled = 0` as well. |
-| `!server`, `!serverstats` | Visitors, activity, server totals, hall of fame. | `FF Index` cell only with friendly fire on. |
+| `!server`, `!serverstats` | On Climb, attempts, finishes, total time climbing and active maps. Combat modes show visitors, activity, totals and hall of fame. | Includes the FF Index when friendly fire is on. |
 | `!activity` | Play time by weekday and hour. | none |
 | `!hud` and the HUD line | Rank and points on screen with short event notes. | Hidden for spectators. |
 | `!contact` | The contact text from settings. | none |
@@ -1236,7 +1237,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.0.3] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 6.1.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events dropped because the queue was full (only position samples, bullets, ammunition, hits, shots and healing are dropped). |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1285,7 +1286,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.0.3] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 6.1.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events dropped because the queue was full. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
 | `data: <a> accounts, <h> free slots, <m> maps, <s> archived seasons` | Data sizes. |

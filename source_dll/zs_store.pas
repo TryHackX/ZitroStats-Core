@@ -1007,17 +1007,26 @@ procedure ReplayJournal(const Path: AnsiString; ExpectedGen: LongWord; var St: T
 var
   Data: AnsiString;
   Gen: LongWord;
-  Ofs, PO, PLen, Rc: LongInt;
+  Ofs, PO, PLen, Rc, Fmt: LongInt;
   RT: Byte;
 begin
   if not ReadWholeFile(Path, Data) then
   begin
+    Inc(Info.BadRecords);
     AddMessage(Info, 'cannot read ' + ExtractFileName(Path));
     Exit;
   end;
   if not ParseHeader(Data, JOURNAL_MAGIC, Gen) or (Gen <> ExpectedGen) then
   begin
-    if Length(Data) > 0 then
+    Inc(Info.BadRecords);
+    Fmt := ReadHeaderFormat(Path, JOURNAL_MAGIC);
+    if Fmt > STORE_FORMAT then
+    begin
+      Info.NewerFormat := True;
+      AddMessage(Info, Format('%s was written by a newer ZitroStats (store format %d, this build reads %d)',
+        [ExtractFileName(Path), Fmt, STORE_FORMAT]));
+    end
+    else
       AddMessage(Info, ExtractFileName(Path) + ' has no valid header, skipped');
     Exit;
   end;
@@ -1066,7 +1075,20 @@ begin
   begin
     CandOk[i] := ReadHeaderGen(Cand[i], SNAPSHOT_MAGIC, CandGen[i]);
     if (i <> 1) and FileExists(Cand[i]) then
+    begin
       AnySnapshot := True;
+      if not CandOk[i] then
+      begin
+        Fmt := ReadHeaderFormat(Cand[i], SNAPSHOT_MAGIC);
+        if Fmt > STORE_FORMAT then
+        begin
+          Info.NewerFormat := True;
+          AddMessage(Info, Format('%s was written by a newer ZitroStats (store format %d, this build reads %d): ' +
+            'use the newer library, the file is left as it is', [ExtractFileName(Cand[i]), Fmt, STORE_FORMAT]));
+          Exit(slFailed);
+        end;
+      end;
+    end;
     Order[i] := i;
   end;
   { newest readable snapshot first }
@@ -1087,17 +1109,7 @@ begin
     if not CandOk[i] then
     begin
       if (i <> 1) and FileExists(Cand[i]) then
-      begin
-        Fmt := ReadHeaderFormat(Cand[i], SNAPSHOT_MAGIC);
-        if Fmt > STORE_FORMAT then
-        begin
-          Info.NewerFormat := True;
-          AddMessage(Info, Format('%s was written by a newer ZitroStats (store format %d, this build reads %d): ' +
-            'use the newer library, the file is left as it is', [ExtractFileName(Cand[i]), Fmt, STORE_FORMAT]));
-        end
-        else
-          AddMessage(Info, ExtractFileName(Cand[i]) + ' has no valid header');
-      end;
+        AddMessage(Info, ExtractFileName(Cand[i]) + ' has no valid header');
       Continue;
     end;
     ClearStoreState(St);
@@ -1154,11 +1166,18 @@ begin
 
   for i := 0 to High(Gens) do
     if Gens[i] >= Info.SnapshotGen then
+    begin
       ReplayJournal(JournalFileName(Dir, JournalName, Gens[i]), Gens[i], St, Ctx, Info);
+      if Info.NewerFormat then
+      begin
+        ClearStoreState(St);
+        Exit(slFailed);
+      end;
+    end;
 
   if not Loaded then
   begin
-    if Info.JournalRecords = 0 then
+    if (Info.JournalRecords = 0) and (Info.BadRecords = 0) and (Info.TornTails = 0) then
     begin
       ClearStoreState(St);
       Exit(slEmpty);
@@ -1429,6 +1448,7 @@ begin
     H := MakeHeader(JOURNAL_MAGIC, Gen);
     FJournal.WriteBuffer(H[1], Length(H));
     RequireSync(FJournal.Handle);
+    SyncParentDirectory(Path);
     Result := True;
   except
     on E: Exception do
@@ -1543,7 +1563,7 @@ var
   PrevGen: LongWord;
   Size: Int64;
 begin
-  if (FSnap = nil) or FSnapFailed or (FSnapGen <> Job.Gen) then
+  if (FSnap = nil) or FSnapFailed or FJournalBroken or (FSnapGen <> Job.Gen) then
   begin
     CloseSnapshot(True);
     Post(sjSnapshotCommit, Job.Tag, False, 'snapshot was not written completely');
@@ -1596,7 +1616,7 @@ function TStoreIO.WriteBackup(const Main: AnsiString; Gen: LongWord; const EndRe
 var
   FOut, FIn: TFileStream;
   Journal, Tmp: AnsiString;
-  Ofs, PO, PLen, ValidEnd: LongInt;
+  Ofs, PO, PLen, Rc: LongInt;
   RT: Byte;
   JGen: LongWord;
 begin
@@ -1614,16 +1634,17 @@ begin
         FIn.Free;
       end;
       { changes made while the snapshot was being encoded are in the journal of its generation }
-      if ReadWholeFile(JournalFileName(FDir, FJournalName, Gen), Journal) and
-         ParseHeader(Journal, JOURNAL_MAGIC, JGen) and (JGen = Gen) then
-      begin
-        Ofs := STORE_HEADER_SIZE;
-        ValidEnd := Ofs;
-        while NextRecord(Journal, Ofs, RT, PO, PLen) > 0 do
-          ValidEnd := Ofs;
-        if ValidEnd > STORE_HEADER_SIZE then
-          FOut.WriteBuffer(Journal[STORE_HEADER_SIZE + 1], ValidEnd - STORE_HEADER_SIZE);
-      end;
+      if not ReadWholeFile(JournalFileName(FDir, FJournalName, Gen), Journal) or
+         not ParseHeader(Journal, JOURNAL_MAGIC, JGen) or (JGen <> Gen) then
+        raise EInOutError.Create('cannot read journal for backup');
+      Ofs := STORE_HEADER_SIZE;
+      repeat
+        Rc := NextRecord(Journal, Ofs, RT, PO, PLen);
+      until Rc <= 0;
+      if Rc < 0 then
+        raise EInOutError.Create('incomplete journal for backup');
+      if Ofs > STORE_HEADER_SIZE then
+        FOut.WriteBuffer(Journal[STORE_HEADER_SIZE + 1], Ofs - STORE_HEADER_SIZE);
       FOut.WriteBuffer(EndRecord[1], Length(EndRecord));
       RequireSync(FOut.Handle);
     finally

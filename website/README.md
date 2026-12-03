@@ -1,6 +1,6 @@
-# ZitroStats 6.0.3 website
+# ZitroStats 6.1.0 website
 
-For a fresh install use the standalone installer in [INSTALL.md](../INSTALL.md). Generate and apply `install.py grants` before using the admin panel. It includes the login-attempt log and IP penalty tables, as well as the web privileges for the available game modes.
+For a fresh install or a website-only upgrade, follow the [English installation guide](../INSTALL-EN.md). Generate and apply `install.py grants` before using the admin panel. It includes the login-attempt log and IP penalty tables, as well as the web privileges for the available game modes.
 
 A website for a ZitroStats server: the climb maps with their pictures and times, every run with its replay drawn on the map, the climbers by points, the last runs, the players with every figure of the script, a search of the whole site, and an admin panel that approves, rejects and deletes runs and sets the difficulty, the kind and the minimum time of the maps. The website runs on PHP 8.1+ with PDO MySQL, mbstring, iconv and zlib. Enable GD for map thumbnails. The interface supports English and Polish.
 
@@ -17,6 +17,8 @@ The website never changes the records itself. The library on the game server wri
 For separate game statistics and shared player logins, install each game instance with `--mysql-primary` and a unique server ID. Sign in to the panel at `index.php?p=login`. Login protection supports Turnstile, hCaptcha and reCAPTCHA v2 for the admin and player forms. Run details let an admin review movement flags and recheck spawn corrections.
 
 ## What it shows
+
+On a Climb server, **Admin > Run approval** displays the active rule and any change awaiting game-server acknowledgement. Select **Manual** to review every finish, or **TOP 1** / **TOP 3** to enter a protection time in seconds. An existing installation uses its `settings.ini` rules until changed. An older game library or a game-only review source is identified in the panel. The page follows the browser's light or dark preference. **Admin > Appearance** selects the accent colour.
 
 | Page | |
 |---|---|

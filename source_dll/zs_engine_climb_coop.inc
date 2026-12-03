@@ -89,8 +89,9 @@ begin
           Exit;
         end;
         { the flag taken while somebody held it (his drop was not seen): his link ends here }
-        if Chain^.Active and Chain^.Held and (Chain^.Count > 0) and (Chain^.Links[Chain^.Count - 1].Slot <> S) then
+        if Chain^.Active and Chain^.Held and (Chain^.Count > 0) then
         begin
+          if Chain^.Links[Chain^.Count - 1].Slot = S then Exit;
           Chain^.Links[Chain^.Count - 1].EndTick := Tick;
           Chain^.Links[Chain^.Count - 1].EX := X;
           Chain^.Links[Chain^.Count - 1].EY := Y;
@@ -163,7 +164,7 @@ end;
   and the capture - and the times of the squad }
 procedure TZSEngine.ClimbCoopFinish(var Chain: TCoopChain; S, Tick: LongInt; X, Y: Single);
 var
-  Ticks, k, j, n, M, Idx, RunId, WrOld, VerifiedWR, Biggest, Total, Place: LongInt;
+  Ticks, k, j, n, M, Idx, RunId, WrOld, Biggest, Total, Place: LongInt;
   Q: TCoopMembers;
   Score: array of Double;
   Sum: Double;
@@ -277,19 +278,8 @@ begin
   CR.Squad := Q;
   if NewWR then
     CR.Flags := CR.Flags or CRF_WR;
-  if (M >= 0) and (DB.Maps[M].ClimbMinTicks > 0) and (Ticks < DB.Maps[M].ClimbMinTicks) then
-    CR.Flags := CR.Flags or CRF_TOO_FAST;
-  VerifiedWR := DB.Climb.ApprovedTimes(Map)[CLIMB_COOP];
-  if (VerifiedWR > 0) and (Cfg.ClimbReviewImprove > 0) and (Int64(Ticks) * 100 < Int64(VerifiedWR) * (100 - Cfg.ClimbReviewImprove)) then
-    CR.Flags := CR.Flags or CRF_TOO_FAST;
-  case Cfg.ClimbReview of
-    1: if (VerifiedWR = 0) or (Ticks < VerifiedWR) then CR.Flags := CR.Flags or CRF_REVIEW;
-    2: if Place <= 3 then CR.Flags := CR.Flags or CRF_REVIEW;
-    3: CR.Flags := CR.Flags or CRF_REVIEW;
-  end;
-  Waits := CR.Flags and (CRF_TOO_FAST or CRF_REVIEW) <> 0;
-  if Waits then
-    CR.Status := CLIMB_PENDING;
+  ClimbClassifyFinish(CR, M, Place);
+  Waits := CR.Status = CLIMB_PENDING;
   { the run belongs to the capper, or to the first member with an account; none: no run }
   if CR.AccountId = 0 then
     for k := 0 to High(Q) do
@@ -316,7 +306,8 @@ begin
     R := DB.Climb[j];
     Inc(R^.Finishes);
     Inc(R^.Attempts);
-    R^.LastDate := Now;
+    R^.LastDate := CR.Date;
+    ClimbKeepApproved(R^, CR);
     Better := not ClimbCounts(R^) or (Ticks < R^.BestTicks);
     if Better then
     begin
@@ -326,15 +317,10 @@ begin
         OldRuns[High(OldRuns)] := R^.BestRun;
       end;
       R^.BestTicks := Ticks;
-      R^.BestDate := Now;
+      R^.BestDate := CR.Date;
       R^.BestRun := RunId;
       R^.Status := CR.Status;
       R^.Splits := nil;
-      if not Waits then
-      begin
-        R^.ApprovedTicks := Ticks;
-        R^.ApprovedDate := Now;
-      end;
     end;
     DB.Climb.Touch(j, True);
     Idx := DB.IndexOfId(Q[k].AccountId);

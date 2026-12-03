@@ -25,7 +25,7 @@ var Cfg:TZSConfig; Dir:AnsiString; Store:TPrimaryStore; St:TStoreState; Info:TSt
     Before,After:TStringList; Engine:TZSEngine; Deadline:Int64; Profiles,Maps:LongInt;
 begin
   Dir:=GetEnvironmentVariable('ZS_TEST_DIR');
-  Cfg.MySQLHost:='127.0.0.1'; Cfg.MySQLPort:=3306;
+  Cfg.MySQLHost:='127.0.0.1'; Cfg.MySQLPort:=StrToIntDef(GetEnvironmentVariable('ZS_TEST_PORT'),3306);
   Cfg.MySQLDatabase:=GetEnvironmentVariable('ZS_TEST_DB');
   Cfg.MySQLUser:=GetEnvironmentVariable('ZS_TEST_USER');
   Cfg.MySQLPassword:=GetEnvironmentVariable('ZS_TEST_PASSWORD');

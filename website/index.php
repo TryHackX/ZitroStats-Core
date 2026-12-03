@@ -40,6 +40,10 @@ try {
     if ($p !== 'api' || get_str('f',10) !== 'asset' || all_servers_view()) db();
 } catch (Throwable $e) {
     error_log('ZitroStats website: ' . $e->getMessage());
+    if ($p === 'api') {
+        require_once __DIR__ . '/pages/api.php';
+        api_out(503, ['error'=>'unavailable']);
+    }
     page_error(503, t('db_down'));
     exit;
 }
@@ -48,6 +52,7 @@ require __DIR__ . '/pages/' . $routes[$p];
 $html = $p !== 'api';
 if ($html) ob_start();
 try {
+    if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
     if (all_servers_view() && !in_array($p, ['login','logout','account','maplist'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
         require_once __DIR__ . '/pages/network.php';

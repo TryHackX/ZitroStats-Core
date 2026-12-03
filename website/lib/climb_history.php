@@ -31,7 +31,7 @@ function map_climb_history(string $map, string $mode): void
     [$off,$pages,$page,$per] = paging(count($records),get_int('wrpage',1),20);
     $end = count($records)-$off;
     $ids = array_slice($records,max(0,$end-$per),min($per,$end));
-    $changes = $ids ? rows('SELECT run_id,ticks,player_name,run_date FROM zs_climb_runs WHERE server_id=? AND run_id IN ('
+    $changes = $ids ? rows('SELECT run_id,ticks,account_id,player_name,run_date FROM zs_climb_runs WHERE server_id=? AND run_id IN ('
         .implode(',',array_fill(0,count($ids),'?')).') ORDER BY run_date,run_id',array_merge([server_id()],$ids)) : [];
     echo '<section class="card" id="history"><h2>' . h(t('wr_history', mode_name($mode))) . '</h2>';
     if (count($routes)>1) {
@@ -59,7 +59,8 @@ function map_climb_history(string $map, string $mode): void
         }
         echo '<ol>';
         foreach (array_reverse($changes) as $r) {
-            echo '<li>' . run_link((int) $r['run_id'], fmt_ticks($r['ticks'])) . ' · ' . h($r['player_name']) . ' · ' . h(fmt_date($r['run_date'])) . '</li>';
+            $runner = (int)$r['account_id'] > 0 ? player_link((int)$r['account_id'],$r['player_name']) : h($r['player_name']);
+            echo '<li>' . run_link((int) $r['run_id'], fmt_ticks($r['ticks'])) . ' · ' . $runner . ' · ' . h(fmt_date($r['run_date'])) . '</li>';
         }
         echo '</ol>'.pager($page,$pages,['p'=>'map','map'=>$map,'mode'=>$mode,'history'=>1,
             'wrroute'=>$route,'route'=>get_str('route',32)],'history','wrpage');

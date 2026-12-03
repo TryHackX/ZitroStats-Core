@@ -312,6 +312,7 @@ var
   Dealt0: Double;
   Lose0, Lose1, Win0, Win1: LongInt;
   Ok: Boolean;
+  Hit, Death: TZSEvent;
 begin
   { the zones of the server's hit test: its own rule }
   Check('the part numbers of the server''s hit test: up to 4 the legs, up to 11 the chest, then the head',
@@ -319,6 +320,22 @@ begin
     (ZoneOfWhere(4) = HZ_LEGS) and (ZoneOfWhere(5) = HZ_BODY) and (ZoneOfWhere(11) = HZ_BODY) and
     (ZoneOfWhere(12) = HZ_HEAD) and (ZoneOfWhere(25) = HZ_HEAD));
   Check('without a server nothing runs: no hooks, no reading, no map walls', BridgeState = 0);
+
+  Hit := NewEvent(zeDamage);
+  Hit.Tick := 150; Hit.Slot := 1; Hit.Slot2 := 2; Hit.I[0] := 12;
+  Hit.I[1] := WEP_AK74; Hit.I[2] := EF_BULLET;
+  Hit.F[2] := 240; Hit.F[3] := 85; Hit.F[4] := 15;
+  BridgeAddToDamage(Hit);
+  Death := NewEvent(zeKill);
+  Death.Tick := 150; Death.Slot := 1; Death.Slot2 := 2; Death.I[0] := 12;
+  Death.I[1] := WEP_WORLD; Death.F[4] := 900;
+  BridgeAddToKill(Death);
+  Check('a reused bullet slot cannot change the matching hit position, speed or weapon',
+    (Death.I[1] = WEP_AK74) and (Death.I[2] and EF_BULLET <> 0) and
+    (Death.F[4] = 240) and (Death.F[5] = 85) and (Death.F[17] = 15));
+  Death.I[1] := WEP_WORLD; Death.F[4] := 910;
+  BridgeAddToKill(Death);
+  Check('a hit snapshot is consumed only once', (Death.I[1] = WEP_WORLD) and (Death.F[4] = 910));
 
   Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'bridge_tmp');
   DeleteTree(Root);

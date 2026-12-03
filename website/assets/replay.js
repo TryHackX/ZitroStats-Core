@@ -1317,8 +1317,9 @@
     this.loadShotSprites(shots);
     if (!demo._fieldTracks) demo._fieldTracks = window.ZsDemo.fieldTracks(demo);
     var teams = {};
-    window.ZsDemo.summary(demo).players.forEach(function (player) { teams[player.num] = player.team; });
-    return {offset: offset, kits: window.ZsDemo.kitTracks(demo), field: demo._fieldTracks, shots: shots, teams: teams};
+    var roster=window.ZsDemo.summary(demo);
+    roster.players.forEach(function (player) { teams[player.num] = player.team; });
+    return {offset: offset, kits: window.ZsDemo.kitTracks(demo), field: demo._fieldTracks, shots: shots, teams: teams, roster:roster.history};
   };
 
   Viewer.prototype.loadShotSprites = function (shots) {
@@ -1343,15 +1344,18 @@
     var feed = window.ZsDemo.feed(demo, p.num, omitted);
     if (!feed.length) return null;
     var states;
+    var history=window.ZsDemo.summary(demo).history[p.num];
     var physics = this.pms && this.gostek && this.gostek.ready && window.ZsPhysics;
     if (physics) {
-      states = window.ZsPhysics.simulate(this.pms, this.gostek.anims, feed, demo.ticks, { team: p.team });
+      states = window.ZsPhysics.simulate(this.pms, this.gostek.anims, feed, demo.ticks, { team: p.team,history:history });
     } else {
       // no map or no soldier: the places of the messages, held between them
       states = [];
-      var k = 0, cur = null;
+      var k = 0, cur = null, team = p.team, nextChange = 0;
       for (var t = 0; t <= demo.ticks; t++) {
+        while (history && nextChange < history.length && history[nextChange].tick <= t) team = history[nextChange++].team;
         while (k < feed.length && feed[k].tick <= t) { cur = feed[k].kind === 'death' ? null : feed[k]; k++; }
+        if (team === 5) cur = null;
         states.push(cur ? { x: cur.x, y: cur.y, keys: cur.keys, ax: cur.aim[0], ay: cur.aim[1], dir: cur.aim[0] >= cur.x ? 1 : -1, pos: 0, ground: false, dead: false } : { dead: true });
       }
     }
@@ -1375,6 +1379,7 @@
     var tr = { meta: { label: label || (p.name || ('#' + p.num)).trim(), color: color, num: p.num }, frames: frames, len: frames[frames.length - 1][0], path: path, splits: [], omittedMoves: omitted };
     tr.meta.name = p.name || tr.meta.label;
     tr.meta.team = p.team;
+    tr.history=history;
     tr.world = demo._world || (demo._world = this.demoWorld(demo, 0));
     if (Number.isFinite(p.shirt) && !window.ZsDemo.isReplayBot(p)) {
       var rgb = function (c) { return '#' + (c & 0xffffff).toString(16).padStart(6, '0'); };
@@ -1690,16 +1695,25 @@
       bar.appendChild(bp);
     }
     if (this.tracks.length && !this.demo) {
-      var btnRaw = button(L.raw, 'smoothed / raw', false, function () {
+      var btnRaw = button(L.raw, L.rawHelp, false, function () {
+        btnRaw.disabled = true;
         self.raw = !self.raw;
         btnRaw.className = self.raw ? 'on' : '';
         Promise.all(self.tracks.map(function (tr) { return self.fetchTrack(tr.meta); })).then(function (list) {
-          if (!list.every(Boolean)) return;
+          btnRaw.disabled = false;
+          if (!list.every(Boolean)) {
+            self.raw = !self.raw;
+            btnRaw.classList.toggle('on', self.raw);
+            self.say(L.failed);
+            return;
+          }
+          btnRaw.setAttribute('aria-pressed',String(self.raw));
           list.forEach(function (tr) { self.prepare(tr); });
           self.tracks = list;
           self.invalidate();
         });
       });
+      btnRaw.setAttribute('aria-pressed','false');
       bar.appendChild(btnRaw);
     }
     var fullTarget = this.live ? this.box.closest('.motion-view') : this.box;
@@ -1750,6 +1764,7 @@
     this.tracks.forEach(function (tr, i) {
       var row = el(this.tracks.length > 1 ? 'button' : 'div', i === (self.fi || 0) && self.tracks.length > 1 ? 'on' : ''), dot = el('i');
       dot.style.background = tr.meta.color;
+      tr.legendDot=dot;
       row.appendChild(dot);
       row.appendChild(document.createTextNode(tr.meta.label));
       if (self.tracks.length > 1) {
@@ -1978,7 +1993,23 @@
       this.cam.y += (p0[2] - 10 - this.cam.y) * 0.25;
       this.cameraMoving = Math.abs(p0[1] - this.cam.x) + Math.abs(p0[2] - 10 - this.cam.y) > 0.02;
     }
-    var soldiers = this.tracks.map(function (tr) { return self.soldier(tr); });
+    var soldiers = this.tracks.map(function (tr) {
+      var now=tr.history && window.ZsDemo.playerAt(tr.history,self.t);
+      if (now && now!==tr.currentPlayer) {
+        tr.currentPlayer=now; tr.meta.team=now.team; tr.meta.name=now.name.trim();
+        if (!self.demos && tr.legendDot && tr.meta.label !== tr.meta.name) {
+          tr.meta.label = tr.meta.name;
+          tr.legendDot.nextSibling.nodeValue = tr.meta.label;
+        }
+        if (tr.appearance) {
+          var rgb=function (c) {return '#'+(c & 0xffffff).toString(16).padStart(6,'0');};
+          tr.meta.color=tr.appearance.main=rgb(now.shirt);
+          tr.appearance.pants=rgb(now.pants); tr.appearance.skin=rgb(now.skin);
+          if (tr.legendDot) tr.legendDot.style.background=tr.meta.color;
+        }
+      }
+      return self.soldier(tr);
+    });
     if (this.gl) {
       // the soldiers behind the front polygons, as the game draws them (the first runner on top)
       this.gl.draw(this.W, this.H, d, this.cam, this.opt, function (g) {
@@ -2336,7 +2367,8 @@
   Viewer.prototype.fragBodyEntry = function (b, tick, x, y, dx, dy) {
     var first=Infinity;
     for (var tr of this.activeWorld.soldiers || this.tracks) {
-      if (tr.world!==this.activeWorld || !tr.frames.length || tr.meta.team===5 ||
+      var roster=tr.history && window.ZsDemo.playerAt(tr.history,tick);
+      if (tr.world!==this.activeWorld || !tr.frames.length || (roster ? roster.team : tr.meta.team)===5 ||
           tick<tr.frames[0][0] || tick>tr.len) continue;
       var slot=tr.meta.num || tr.world.runner;
       if (slot===b.num && tick-b.tick<=51) continue;
@@ -2360,7 +2392,9 @@
   Viewer.prototype.prepareFrag = function (b, world, colliders, edge) {
     if (!b.flight || b.flight.world!==world || b.geometry!==this.pms) {
       var teams=this.activeWorld && this.activeWorld.teams;
-      b.flight=fragFlight(b,world,colliders,(teams && teams[b.num]) || 0);
+      var history=this.activeWorld?.roster?.[b.num];
+      var who=history && window.ZsDemo.playerAt(history,b.tick+this.activeWorld.offset);
+      b.flight=fragFlight(b,world,colliders,who ? who.team : (teams && teams[b.num]) || 0);
       b.geometry=this.pms;
     }
     var flight=b.flight, age, s=flight.segments;
@@ -2726,8 +2760,11 @@
 
   Viewer.prototype.drawFieldObjects = function (ctx,world) {
     var tick=this.t+world.offset;
+    if (this.pms && this.pms.sectors && window.ZsPhysics && this.kitGeometry!==this.pms) {
+      this.kitGeometry=this.pms; this.kitPhysics=new window.ZsPhysics.World(this.pms);
+    }
     for (var track of world.field || []) {
-      var object=window.ZsDemo.kitAt(track,tick);
+      var object=window.ZsDemo.kitAt(track,tick,this.kitGeometry===this.pms ? this.kitPhysics : null);
       if (!object) continue;
       var p=object.points;
       if (object.style<=3) {
@@ -2907,26 +2944,50 @@
 
   function start() {
     document.querySelectorAll('.replay').forEach(function (b) {
-      if (!b.zsViewer) b.zsViewer = new Viewer(b);
+      if (!b.hidden && !b.zsViewer) b.zsViewer = new Viewer(b);
     });
     // a demo file of the visitor into its viewer (read in the browser, sent nowhere); another file, a new viewer
     document.querySelectorAll('input[data-demo-file]').forEach(function (inp) {
-      inp.addEventListener('change', function () {
-        var f = inp.files && inp.files[0], box = document.querySelector(inp.getAttribute('data-demo-file'));
-        if (!f || !box) return;
-        if (box.zsViewer && (box.zsViewer.demo || box.zsViewer.demoUrl)) {
-          if (box.zsViewer.unbind) box.zsViewer.unbind();
-          var nb = box.cloneNode(false);
-          nb.removeAttribute('data-demo');
-          nb.setAttribute('data-demo-pick', '');
-          nb.innerHTML = '<canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg"></div>';
-          box.parentNode.replaceChild(nb, box);
-          box = nb;
-          box.zsViewer = new Viewer(box);
+      var zone=inp.closest('[data-demo-drop]'), status=document.getElementById('demo-file-status'), serial=0;
+      async function openFile(f) {
+        if (!f) return;
+        var id=++serial, box=document.querySelector(inp.dataset.demoFile);
+        var labels=JSON.parse(box.dataset.labels);
+        try {
+          if (!/\.sdm$/i.test(f.name) || f.size<3) throw new Error();
+          await loadScript(box.dataset.sdmJs);
+          if (id!==serial) return;
+          if (f.size>window.ZsDemo.maxPlaybackBytes) {
+            if (status) status.textContent=inp.dataset.tooLarge || labels.failed;
+            return;
+          }
+          var bytes=await f.arrayBuffer();
+          if (id!==serial) return;
+          if (box.zsViewer && box.zsViewer.unbind) box.zsViewer.unbind();
+          var next=box.cloneNode(false);
+          next.hidden=false;
+          next.removeAttribute('data-demo');
+          next.setAttribute('data-pms','');
+          next.setAttribute('data-player','0');
+          next.setAttribute('data-demo-pick','');
+          next.innerHTML='<canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg"></div>';
+          box.replaceWith(next);
+          next.zsViewer=new Viewer(next);
+          next.dispatchEvent(new CustomEvent('zs-demo',{detail:bytes}));
+          if (status) status.textContent=f.name;
+        } catch {
+          if (id===serial && status) status.textContent=labels.failed;
         }
-        f.arrayBuffer().then(function (b) { box.dispatchEvent(new CustomEvent('zs-demo', { detail: b })); });
-        inp.value = '';
-      });
+      }
+      inp.addEventListener('change',function () { openFile(inp.files[0]); inp.value=''; });
+      if (inp.files.length) { openFile(inp.files[0]); inp.value=''; }
+      if (zone) {
+        zone.addEventListener('dragover',function (e) { e.preventDefault(); zone.classList.add('over'); });
+        zone.addEventListener('dragleave',function (e) { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); });
+        zone.addEventListener('drop',function (e) {
+          e.preventDefault(); zone.classList.remove('over'); openFile(e.dataTransfer.files[0]);
+        });
+      }
     });
   }
   // Keep the classic replay.js entry usable by older page templates.

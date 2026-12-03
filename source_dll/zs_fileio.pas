@@ -17,6 +17,7 @@ function ReadWholeFile(const Path: AnsiString; out Data: AnsiString;
   MaxSize: Int64 = 1024 * 1024 * 1024): Boolean;
 function SyncHandle(Handle: THandle): Boolean;
 procedure RequireSync(Handle: THandle);
+procedure SyncParentDirectory(const Path: AnsiString);
 procedure RemoveFileDurable(const Path: AnsiString);
 function ReplaceFile(const Src, Dst: AnsiString): Boolean;
 function WriteFileAtomic(const Path, Data: AnsiString; Sync: Boolean = True): Boolean;
@@ -96,25 +97,28 @@ begin
     RaiseLastOSError;
 end;
 
+procedure SyncParentDirectory(const Path: AnsiString);
 {$IFNDEF WINDOWS}
-procedure SyncDir(const Dir: AnsiString);
 var
+  Dir: AnsiString;
   Fd: LongInt;
+{$ENDIF}
 begin
-  if Dir = '' then
-    Exit;
+  {$IFNDEF WINDOWS}
+  Dir := ExtractFileDir(Path);
+  if Dir = '' then Dir := '.';
   Fd := fpOpen(Dir, O_RDONLY);
   if Fd < 0 then RaiseLastOSError;
   try RequireSync(Fd); finally fpClose(Fd); end;
+  {$ENDIF}
 end;
-{$ENDIF}
 
 procedure RemoveFileDurable(const Path: AnsiString);
 begin
-  if not SysUtils.DeleteFile(Path) then RaiseLastOSError;
-  {$IFNDEF WINDOWS}
-  SyncDir(ExtractFileDir(Path));
-  {$ENDIF}
+  if not SysUtils.DeleteFile(Path) then
+    if GetLastOSError <> {$IFDEF WINDOWS}ERROR_FILE_NOT_FOUND{$ELSE}ESysENOENT{$ENDIF} then
+      RaiseLastOSError;
+  SyncParentDirectory(Path);
 end;
 
 function ReplaceFile(const Src, Dst: AnsiString): Boolean;
@@ -124,7 +128,7 @@ begin
   {$ELSE}
   Result := fpRename(Src, Dst) = 0;
   if Result then
-    SyncDir(ExtractFileDir(Dst));
+    SyncParentDirectory(Dst);
   {$ENDIF}
 end;
 

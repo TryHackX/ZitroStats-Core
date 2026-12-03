@@ -470,7 +470,9 @@ function Blocks(T: Byte; Flags, Team: LongInt): Boolean;
 var
   NP, NB, Fl: Boolean;
 begin
-  if Flags = GR_ORDINARY_WALL then Exit(T in [0, PT_ONLY_PLAYER]);
+  { Unconditional player collision, including ice and other material surfaces.
+    Team, flag and background layers require context absent from old replays. }
+  if Flags = GR_ORDINARY_WALL then Exit(T in [0, PT_ONLY_PLAYER, 4..9, 18..20]);
   NP := (Flags and GR_PLAYER) = 0;
   NB := (Flags and GR_BULLET) = 0;
   Fl := (Flags and GR_FLAG) <> 0;

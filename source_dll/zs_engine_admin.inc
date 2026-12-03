@@ -1322,17 +1322,13 @@ end;
 
 { The game thread asks these while the engine thread may hold the state lock (an event batch or a
   piece of a snapshot). Waiting there would stop the whole server, so a reader tries the lock
-  once and otherwise answers with the value it read last. }
+  once. Global statistics can reuse a previous value. Slot data requires a current binding. }
 const
   API_CACHE_SIZE = 128;
-  API_PLAYER_STAT = 1;
   API_PROFILE_STAT = 2;
-  API_PLAYER_RANK = 3;
-  API_PLAYER_NAME = 4;
   API_TOP_PLAYER = 5;
   API_PROFILE_COUNT = 6;
   API_SERVER_PEAK = 7;
-  API_PLAYER_HUD = 8;
 
 type
   TApiCacheEntry = record
@@ -1388,21 +1384,22 @@ begin
   Result := TryEnterCriticalSection(StateLock) <> 0;
 end;
 
+function TZSEngine.ApiTrySlotLock(Slot: LongInt): Boolean;
+begin
+  Result := False;
+  if not FReady or (Slot < 1) or (Slot > MAX_PLAYERS) or not ApiTryLock then Exit;
+  { Join and leave are queued by the game before the worker can update Live and Identity. }
+  Result := SlotValid(Slot) and (FEngineSession[Slot] = InterlockedCompareExchange(FInputSession[Slot], 0, 0));
+  if not Result then LeaveCriticalSection(StateLock);
+end;
+
 function TZSEngine.ApiPlayerStat(Slot, StatId: LongInt): Double;
 var
   Idx: LongInt;
-  Key: Int64;
-  Txt: AnsiString;
 begin
   Result := 0;
-  if not FReady then
+  if not ApiTrySlotLock(Slot) then
     Exit;
-  Key := ApiKey(API_PLAYER_STAT, Slot, StatId);
-  if not ApiTryLock then
-  begin
-    ApiCacheGet(Key, Result, Txt);
-    Exit;
-  end;
   try
     { a session that has not logged in to its registered account gets nothing of the account }
     Idx := Identity.StatsIndex(Slot);
@@ -1411,7 +1408,6 @@ begin
   finally
     LeaveCriticalSection(StateLock);
   end;
-  ApiCachePut(Key, Result, '');
 end;
 
 function TZSEngine.ApiProfileStat(ProfileId, StatId: LongInt): Double;
@@ -1440,47 +1436,26 @@ begin
 end;
 
 function TZSEngine.ApiPlayerRank(Slot: LongInt): LongInt;
-var
-  Key: Int64;
-  V: Double;
-  Txt: AnsiString;
 begin
   Result := 0;
-  if not FReady then
+  if not ApiTrySlotLock(Slot) then
     Exit;
-  Key := ApiKey(API_PLAYER_RANK, Slot, 0);
-  if not ApiTryLock then
-  begin
-    ApiCacheGet(Key, V, Txt);
-    Exit(Round(V));
-  end;
   try
     Result := PlayerRank(Identity.StatsIndex(Slot));
   finally
     LeaveCriticalSection(StateLock);
   end;
-  ApiCachePut(Key, Result, '');
 end;
 
 function TZSEngine.ApiPlayerName(Slot: LongInt): AnsiString;
-var
-  Key: Int64;
-  V: Double;
 begin
   Result := '';
-  Key := ApiKey(API_PLAYER_NAME, Slot, 0);
-  if not ApiTryLock then
-  begin
-    ApiCacheGet(Key, V, Result);
-    Exit;
-  end;
+  if not ApiTrySlotLock(Slot) then Exit;
   try
-    if SlotValid(Slot) then
-      Result := Live[Slot].Name;
+    Result := Live[Slot].Name;
   finally
     LeaveCriticalSection(StateLock);
   end;
-  ApiCachePut(Key, 0, Result);
 end;
 
 function TZSEngine.ApiTopPlayer(Rank: LongInt): AnsiString;
@@ -1583,19 +1558,10 @@ end;
 function TZSEngine.ApiPlayerHud(Slot: LongInt): Boolean;
 var
   Idx: LongInt;
-  Key: Int64;
-  V: Double;
-  Txt: AnsiString;
 begin
   Result := False;
-  if not FReady then
+  if not ApiTrySlotLock(Slot) then
     Exit;
-  Key := ApiKey(API_PLAYER_HUD, Slot, 0);
-  if not ApiTryLock then
-  begin
-    ApiCacheGet(Key, V, Txt);
-    Exit(V <> 0);
-  end;
   try
     { with [HUD] Enabled = 0 nobody sees the HUD, whatever the account says }
     Idx := Identity.ProfileIndex(Slot);
@@ -1603,5 +1569,4 @@ begin
   finally
     LeaveCriticalSection(StateLock);
   end;
-  ApiCachePut(Key, Ord(Result), '');
 end;

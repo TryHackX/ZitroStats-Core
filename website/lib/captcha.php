@@ -30,9 +30,10 @@ function captcha_save(): void
     if (!isset(CAPTCHA_PROVIDERS[$provider])) throw new InvalidArgumentException(t('captcha_config_error'));
     $site=post_str('sitekey',256);
     $secret=post_str('secretkey',512);
-    if ($secret==='' && $provider===$old['provider']) $secret=$old['secret'];
+    if ($secret==='' && $site!=='' && $provider===$old['provider']) $secret=$old['secret'];
     $options=['provider'=>$provider,'site'=>$site,'secret'=>$secret,'admin'=>isset($_POST['protect_admin']),'player'=>isset($_POST['protect_player'])];
-    $enabled=$options['admin'] || $options['player'];
+    // Paired keys also activate verification for reports and map uploads.
+    $enabled=$options['admin'] || $options['player'] || $secret!=='' || $site!=='';
     if ($enabled && ($secret==='' || $site==='' || !player_steam_base_url() || !filter_var(ini_get('allow_url_fopen'),FILTER_VALIDATE_BOOLEAN)))
         throw new InvalidArgumentException(t('captcha_config_error'));
     $dir=realpath(dirname(site_state_path('captcha.json')));

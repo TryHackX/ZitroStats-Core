@@ -108,6 +108,25 @@ function climb_ready(): bool
     return has_table('zs_climb_maps') && has_table('zs_climb_times') && has_table('zs_climb_runs');
 }
 
+// Rotation entries belong to an installation. Only maps registered by this server have a profile.
+function registered_map_names(int $sid, array $names): array
+{
+    if (!$names) return [];
+    $names = array_values(array_unique($names));
+    $in = implode(',',array_fill(0,count($names),'?'));
+    $queries = $args = [];
+    foreach (['zs_maps'=>'name','zs_climb_maps'=>'map_name'] as $table=>$column) {
+        if (!has_table($table)) continue;
+        $queries[] = "SELECT $column AS name FROM $table WHERE server_id=? AND $column IN ($in)";
+        array_push($args,$sid,...$names);
+    }
+    $found = [];
+    if ($queries) foreach (rows(implode(' UNION ALL ',$queries),$args) as $r) {
+        $found[mb_strtolower($r['name'])] = $r['name'];
+    }
+    return $found;
+}
+
 // Cache only public aggregate numbers. The game commits its mirror timestamp with the scores and review decisions.
 function public_totals(string $view, array $servers, callable $calculate): array
 {

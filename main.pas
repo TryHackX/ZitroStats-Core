@@ -955,17 +955,23 @@ procedure SendMapList(Reason: Integer);
 var
   i, n: Integer;
   S, Entry: string;
+  Names: TStringList;
 begin
   n := Game.MapsList.MapsCount;
   if n < 0 then
     n := 0;
   SetLength(ListNames, n);
-  S := '';
-  for i := 0 to n - 1 do
-  begin
-    Entry := Game.MapsList.Map[i];
-    ListNames[i] := Entry;
-    S := S + Entry + #10;
+  Names := File.CreateStringList();
+  try
+    for i := 0 to n - 1 do
+    begin
+      Entry := Game.MapsList.Map[i];
+      ListNames[i] := Entry;
+      Names.Add(Entry);
+    end;
+    S := Names.Text;
+  finally
+    Names.Free;
   end;
   ListCount := n;
   ListCurrent := Game.MapsList.CurrentMapId;
@@ -1057,10 +1063,12 @@ begin
   if Game.VotePercent <> VOTE_PERCENT_NEVER then
     Exit;
   if P < 0 then
+  begin
     P := MvFallback;
-  if P > 0 then
-    if P < VOTE_PERCENT_NEVER then
-      Game.VotePercent := P;
+    if P <= 0 then Exit;
+  end;
+  if P < VOTE_PERCENT_NEVER then
+    Game.VotePercent := P;
 end;
 
 { A percent of 200 that nobody puts back - left by a script that stopped in the middle of a vote, or
@@ -2098,7 +2106,10 @@ begin
   for i := 1 to 32 do
     if Players[i].Active then
       if Players[i].Human then
+      begin
+        SendHeal(i, Tick);
         ZS_Ev_Player_Score(i, Players[i].Kills, Players[i].Deaths, Tick);
+      end;
   S := MapPendName;
   ZS_Ev_Map_Before(PChar(S), Game.Teams[1].Score, Game.Teams[2].Score, Game.Teams[3].Score, Game.Teams[4].Score,
     Game.TimeLeft, Game.ScoreLimit, Tick);
@@ -2924,8 +2935,13 @@ begin
   MapPendActive := False;
   MapPendName := '';
   LastRealDeath := Game.TickCount;
+  JoinFixes := 0;
   for i := 1 to 32 do
   begin
+    JoinFixTeam[i] := 0;
+    { Healing may arrive during the countdown after SendMapBefore. }
+    SendHeal(i, MapChangeTick);
+    LastHealth[i] := -1;
     LastWeapon[i] := -1;
     ThrowWaiting[i] := False;
     ServerKillTick[i] := -1;
@@ -3162,7 +3178,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 6.0.3 started, loading data in the background.');
+  WriteLn('[ZitroStats] 6.1.0 started, loading data in the background.');
 end;
 
 initialization
@@ -3174,7 +3190,12 @@ finalization
 begin
   { writes pending changes and stops the library threads }
   if Started then
+  begin
+    if MvSavedPercent >= 0 then
+      if Game.VotePercent = VOTE_PERCENT_NEVER then
+        Game.VotePercent := MvSavedPercent;
     ZS_Shutdown();
+  end;
 end;
 
 end.

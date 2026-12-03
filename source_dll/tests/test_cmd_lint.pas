@@ -364,7 +364,7 @@ begin
       while (j <= Length(T)) and (T[j] in ['a'..'z', '0'..'9', '_']) do
         Inc(j);
       N := Copy(T, i + 1, j - i - 1);
-      if Known.IndexOf(N) < 0 then
+      if (Known.IndexOf(N) < 0) and (Known.IndexOf(NormalizeCommand(N)) < 0) then
         Violation(Cmd, 'unknown command ' + T[i] + N, T);
       i := j;
     end
@@ -611,7 +611,7 @@ begin
     'antifake', 'af_search', 'zsstatus', 'zsstatusi', 'zsstatusid', 'info', 'credits', 'reginfo']);
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
-    'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps']);
+    'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync']);
   { the weapon tables by metrics }
   AddKnown(['allweaponsby', 'allweaponsbyi', 'weaponsby', 'weaponsbyi', 'serverweaponsby', 'serverwepsby', 'srvweaponsby',
     'srvwepsby']);

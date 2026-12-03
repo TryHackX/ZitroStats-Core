@@ -24,6 +24,7 @@
     0x03: 3, 0x07: 3, 0x0d: 3, 0x11: 3, 0x13: 3, 0x15: 3, 0x19: 3, 0x1a: 3, 0x1d: 3, 0x25: 3, 0x29: 3
   };
   var MAX_PLAYERS = 32;
+  var MAX_PLAYBACK_BYTES = 256 * 1024 * 1024;
   // the player list (2150 bytes): the number of players, the names (24 bytes each, '0 ' an empty slot)
   var PL_COUNT = 20, PL_NAMES = 108, PL_NAME_LEN = 24, PL_SHIRT = 876, PL_PANTS = 1004, PL_SKIN = 1132,
     PL_HAIR = 1260, PL_JET = 1388, PL_TEAM = 1516, PL_POS = 1612;
@@ -53,23 +54,45 @@
   }
 
   // in a browser: the packed records unpacked first (DecompressionStream), then parse()
-  function parseAsync(buf) {
+  async function parseAsync(buf) {
     var u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), pos = 1, jobs = [], done = {};
-    while (pos + 2 <= u8.length) {
-      var size = dv.getUint16(pos, true);
-      pos += 2;
-      if (size <= 1) continue;
-      if (pos + size > u8.length) break;
-      if (u8[pos] === 0xff) jobs.push(unpack(pos, u8.subarray(pos + 1, pos + size)));
-      pos += size;
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), pos = 1, done = {};
+    var budget = MAX_PLAYBACK_BYTES - u8.length, stopped = false;
+    if (budget < 0) throw new RangeError('Demo exceeds the browser playback limit');
+    async function worker() {
+      while (!stopped && pos + 2 <= u8.length) {
+        var size = dv.getUint16(pos, true);
+        pos += 2;
+        if (size <= 1) continue;
+        var at = pos;
+        pos += size;
+        if (pos > u8.length || u8[at] !== 0xff) continue;
+        var stream = new Blob([u8.subarray(at + 1, pos)]).stream().pipeThrough(new DecompressionStream('deflate'));
+        var reader = stream.getReader(), chunks = [], length = 0;
+        try {
+          while (true) {
+            var part = await reader.read();
+            if (part.done) break;
+            length += part.value.length;
+            budget -= part.value.length;
+            if (budget < 0 || length > 2 * 1024 * 1024 || stopped) {
+              stopped = true;
+              await reader.cancel();
+              throw new RangeError('Demo exceeds the browser playback limit');
+            }
+            chunks.push(part.value);
+          }
+          var record = new Uint8Array(length), offset = 0;
+          for (var chunk of chunks) { record.set(chunk, offset); offset += chunk.length; }
+          done[at] = record;
+        } catch (error) {
+          if (stopped) throw error;
+          // Damaged individual records have historically been skipped during playback.
+        } finally { reader.releaseLock(); }
+      }
     }
-    function unpack(at, bytes) {
-      var ds = new DecompressionStream('deflate');
-      var out = new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
-      return out.then(function (b) { done[at] = new Uint8Array(b); }).catch(function () { /* a broken record is left out */ });
-    }
-    return Promise.all(jobs).then(function () { return parse(u8, done); });
+    await Promise.all(Array.from({length: 8}, worker));
+    return parse(u8, done);
   }
 
   // the records of a file and their messages: items [{tick, msg, rec, k}] in order (msg: one message, its id
@@ -252,7 +275,8 @@
     if (!m || m[0] !== ID.NEW_PLAYER || m.length < 61) return null;
     return {
       num: m[3], name: text(m, 7, PL_NAME_LEN), team: m[51],
-      shirt: (u32(m, 31) | 0xff000000) >>> 0, pants: (u32(m, 35) | 0xff000000) >>> 0
+      shirt: (u32(m, 31) | 0xff000000) >>> 0, pants: (u32(m, 35) | 0xff000000) >>> 0,
+      skin: (u32(m, 39) | 0xff000000) >>> 0, hair: u32(m,43), jet: u32(m,47)
     };
   }
 
@@ -264,14 +288,26 @@
 
   // what the demo holds: the map, the players, and every player's moves by tick
   function summary(demo) {
+    if (demo._summary) return demo._summary;
     var list = null, joined = {}, moves = {}, firstCamera = 0;
+    var history={};
+    function remember(p,tick) {
+      if (!p || !p.name.trim() || isDemoPlayer(p) || p.num<1 || p.num>MAX_PLAYERS) return;
+      var changes=history[p.num] || (history[p.num]=[]), last=changes[changes.length-1];
+      if (last && ['team','name','shirt','pants','skin'].every(function (key) {return last[key]===p[key];})) return;
+      changes.push(Object.assign({tick:tick},p));
+      if (!joined[p.num]) joined[p.num]=p;
+    }
     demo.items.forEach(function (it) {
       var m = it.msg, id = m[0];
       if (id === ID.CAMERA && m.length >= 4 && !firstCamera && m[3] > 0 && m[3] <= MAX_PLAYERS) firstCamera = m[3];
-      else if (id === ID.PLAYERS && !list) list = m;
+      else if (id === ID.PLAYERS) {
+        if (!list) list=m;
+        players(m).forEach(function (p) {remember(p,it.tick);});
+      }
       else if (id === ID.NEW_PLAYER) {
         var np = newPlayer(m);
-        if (np && np.name.replace(/\s+$/, '') !== 'DEMO') { np.tick = it.tick; joined[np.num] = np; }
+        remember(np,it.tick);
       } else {
         var mv = move(m);
         if (mv) (moves[mv.num] = moves[mv.num] || []).push(it.tick);
@@ -287,7 +323,17 @@
       p.first = t.length ? t[0] : -1;
       p.last = t.length ? t[t.length - 1] : -1;
     });
-    return { map: mapName(list), ticks: demo.ticks, players: ps, firstCamera: firstCamera };
+    return demo._summary={ map: mapName(list), ticks: demo.ticks, players: ps, firstCamera: firstCamera, history:history };
+  }
+
+  function playerAt(history,tick) {
+    if (!history) return null;
+    var lo=0, hi=history.length;
+    while (lo<hi) {
+      var mid=(lo+hi)>>>1;
+      if (history[mid].tick<=tick) lo=mid+1; else hi=mid;
+    }
+    return history[lo-1] || null;
   }
 
   function isDemoPlayer(np) { return !!np && np.name.replace(/\s+$/, '') === 'DEMO'; }
@@ -469,7 +515,7 @@
     demo.items.forEach(function (it) {
       if (omittedMoves && omittedMoves.has(it)) return;
       var m = it.msg;
-      if (m[0] === ID.DEATH && m[3] === num) { out.push({ tick: it.tick, kind: 'death' }); return; }
+      if ((m[0] === ID.DEATH || m[0]===ID.DISCONNECT) && m[3] === num) { out.push({ tick: it.tick, kind: 'death' }); return; }
       var mv = move(m);
       if (!mv || mv.num !== num) return;
       // the byte after the keys: the angle of the aim, (byte - 128) * 360 / 256 degrees, 0 to the right, y down
@@ -525,7 +571,11 @@
       var m = it.msg, id = m[0];
       if (!m[3] || (id !== ID.THING && id !== ID.THING_MUST && id !== ID.THING_TAKEN)) return;
       var track = slots.get(m[3]), last = track && track[track.length - 1], style = m[5];
-      if (id === ID.THING_TAKEN && style >= 1 && style <= 3) return;
+      if (id === ID.THING_TAKEN && style >= 1 && style <= 3) {
+        if (last && last.style===style && m[4]>0 && m[4]<=MAX_PLAYERS)
+          track.push({tick:it.tick, style:style, holder:m[4], points:last.points, reset:true});
+        return;
+      }
       if (id === ID.THING_TAKEN || !accepts(style)) {
         if (last && last.style && (id !== ID.THING_TAKEN || last.style === style))
           track.push({tick: it.tick, style: 0});
@@ -536,7 +586,7 @@
       for (var i = 0; i < 8; i++) points.push(f32(m, 7 + i * 4));
       if (!points.every(Number.isFinite)) return;
       if (!track) { track = []; slots.set(m[3],track); }
-      var previous = isKit(style) ? points.map(function (_,i) { return f32(m,39+i*4); }) : null;
+      var previous = isKit(style) || style<=3 ? points.map(function (_,i) { return f32(m,39+i*4); }) : null;
       track.push({tick: it.tick, style: style, holder: m[6], points: points,
         previous: previous && previous.every(Number.isFinite) ? previous : null, reset: id === ID.THING_MUST});
     });
@@ -589,6 +639,51 @@
     return {style:sample.style,holder:sample.holder,points:s.p};
   }
 
+  // Four flag.po particles. Restart at each authoritative Pos/OldPos pair
+  // (or a backward seek), so a return or a pickup never becomes a flight.
+  var flagEdges=[[0,2,24],[2,4,10],[4,6,12],[6,0,Math.hypot(10,12)]];
+  var poleProbes=[[-10,-8],[10,-8],[-10,0],[10,0]];
+  function looseFlag(sample,tick,world) {
+    var age=Math.floor(tick)-sample.tick;
+    if (!age) return sample;
+    var s=sample.flight;
+    if (!s || s.world!==world || age<s.age) {
+      s=sample.flight={world:world,p:sample.points.slice(),old:sample.previous.slice(),age:0,sleep:false};
+    }
+    while (!s.sleep && s.age<Math.min(age,3600)) {
+      var contacts=0, lift=0, p=s.p, old=s.old;
+      for (var j=0;j<8;j+=2) {
+        var x=p[j], y=p[j+1], force=0;
+        if (j===0) {
+          if (poleProbes.some(function (q) {return world.kitPolyAt(x+q[0],y+q[1]-.5,true)>=0;})) {
+            x=old[0]; y=old[1]; ++contacts; lift=-16*.06;
+          }
+        } else {
+          var poly=world.kitPolyAt(x,y-.5,true);
+          if (poly>=0) {
+            var n=world.closestPerp(poly,x,y-.5), speed=Math.hypot(x-old[j],y-old[j+1]);
+            x-=n.x*n.d; y-=n.y*n.d;
+            old[j]=x+n.x*speed; old[j+1]=y+n.y*speed;
+            if (j===2) force=-1;
+            ++contacts;
+          }
+        }
+        p[j]=x+(x-old[j])*.991;
+        p[j+1]=y+(y-old[j+1])*.991+.06+force+(j===2?lift:0);
+        old[j]=x; old[j+1]=y;
+      }
+      flagEdges.forEach(function (edge) {
+        var a=edge[0], b=edge[1], dx=p[b]-p[a], dy=p[b+1]-p[a+1], len=Math.hypot(dx,dy);
+        if (len===0) return;
+        var scale=.5*(len-edge[2])/len;
+        p[a]+=dx*scale; p[a+1]+=dy*scale; p[b]-=dx*scale; p[b+1]-=dy*scale;
+      });
+      s.sleep=contacts>=2 && (Math.hypot(p[0]-old[0],p[1]-old[1])+Math.hypot(p[2]-old[2],p[3]-old[3]))*.5<.63;
+      ++s.age;
+    }
+    return age>3600 && !s.sleep ? null : {style:sample.style,holder:0,points:s.p};
+  }
+
   function kitAt(track, tick, world) {
     var lo = 0, hi = track.length;
     while (lo < hi) {
@@ -597,6 +692,7 @@
     }
     var a = track[lo - 1], b = track[lo];
     if (!a || !a.style) return null;
+    if (a.style<=3 && !a.holder && a.previous && world) return looseFlag(a,tick,world);
     if (!b || b.reset || a.style !== b.style || a.holder!==b.holder || b.tick - a.tick > 30 ||
         Math.hypot(b.points[0] - a.points[0], b.points[1] - a.points[1]) > 64)
       return world && a.previous && isKit(a.style) ? predictedKit(a,tick,world) : a;
@@ -633,8 +729,9 @@
   }
 
   var api = {
+    maxPlaybackBytes: MAX_PLAYBACK_BYTES,
     ID: ID, parse: parse, parseAsync: parseAsync, write: write, writeAsync: writeAsync, cut: cut, summary: summary, move: move, players: players,
-    newPlayer: newPlayer, special: special, mapName: mapName, check: check, seal: seal, feed: feed, texts: texts,
+    newPlayer: newPlayer, playerAt:playerAt, special: special, mapName: mapName, check: check, seal: seal, feed: feed, texts: texts,
     isReplayBot: isReplayBot, ghostPredictions: ghostPredictions,
     weapons: weapons, bullets: bullets, kitTracks: kitTracks, fieldTracks: fieldTracks, kitAt: kitAt, runOffset: runOffset
   };

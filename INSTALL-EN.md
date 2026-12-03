@@ -1,8 +1,10 @@
-# ZitroStats 6.0.3 installation and upgrade guide
+# ZitroStats 6.1.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 ## Upgrade an existing server (including 5.7.1)
+
+Include each `climb-review-<ServerID>.cfg` from the game data directory in backups when using a panel-managed approval policy. The game loads this file at startup even if SQL is unavailable.
 
 1. Stop the game service. Back up the entire ZitroStats data directory, including its snapshots and journals, the private settings.ini and the SQL database if used. Back up the private website state directory, config.php and admins.php. Record account counts, map counts and a few representative scores.
 2. Replace main.pas, config.ini and the native library together in scripts/ZitroStats-Core. Use zitrostats_dll.dll on Windows and zitrostats_dll.so on Linux. Remove the compiled main.psb cache from the stopped instance if present, so the game compiles the new script. Keep your settings.ini and data files. Compare settings.example.ini for new options. Start the server with its existing storage engine first. Verify the version in the console, the counts and the example scores. Back up again before changing the storage engine.
@@ -10,23 +12,44 @@ The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Lin
 4. To migrate a local or mirror installation, stop the game and set **[MySQL] Engine = mysql-primary**. Supply the database host, port, name, writer account and a distinct ServerID. At first startup the library imports the instance's local snapshot and journals **only when its primary SQL store is empty**. An existing primary store takes precedence. Very old legacy files must first be imported using the local engine. For an old shared Engine=mysql installation, establish which snapshot owns the full statistics before migrating each server. The website tables alone cannot reconstruct the game database.
 5. The game writer creates and updates game tables and needs schema-change permissions. Apply the website grants below as a database owner. Replace the website application files and keep its private configuration and state, including rating-key.php. Check login, an existing replay and the player list on each server. To roll back a storage migration restore matching pre-upgrade binaries **and** the corresponding database backup.
 
+**Manually created website tables.** The writer creates new tables with `utf8mb4`. An existing `latin1` name column keeps its encoding during a schema upgrade and can cause the statistics update to fail when a player uses a name such as `Łukasz`. In the old database, run `SHOW FULL COLUMNS FROM zs_players LIKE 'name';` and check its collation. Before conversion, record a few known names containing accents with their `server_id`, `profile_id` and `HEX(name)`, then restore the backup into a test database.
+
+For a table whose text is correctly encoded as declared, test `ALTER TABLE zs_players CONVERT TO CHARACTER SET utf8mb4;` on that copy. Using an `utf8mb4` client connection, compare the decoded names with the original game profiles. If the restored names already look corrupted, identify their actual byte encoding from the backup before converting. Apply the verified conversion during maintenance and check that a fresh statistics update publishes the original spelling on the player page.
+
 In mysql-primary mode each instance keeps its statistics under its own ServerID. During a database outage its durable local queue holds pending changes for delivery when connectivity returns. A writer must never share a ServerID with another running instance.
 
 ## Fresh installation
 
+### Updating just the website
+
+Back up the active document root and the private state directory. Extract the website package to a staging directory. Copy its `website/` application files into a copy of the active site, including the hidden Apache file `.htaccess`. Preserve your existing `config.php`, `admins.php`, private state, and locally installed replay artwork. Switch the virtual host to the prepared directory, or use your deployment tool to replace the application files together. Keep the previous directory for rollback. The `web` installer creates a **new** document root and refuses to overwrite an existing one.
+
+Open the public player list, follow a personal-best timestamp and play its replay. Sign in to the panel over HTTPS and check the map rotation for each registered server. For TLS termination at a reverse proxy, configure the trusted web server to pass the verified HTTPS state to PHP. New panel passwords accept 10 to 72 UTF-8 bytes. The website-only package includes the `web` and `grants` installation inputs. Use the complete game release for a game server installation.
+
 Requirements: a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
 
-From the extracted release:
+Local-only storage works without a database. For SQL storage, first create the database using a database administrator account. For example, run the following in the MariaDB or MySQL client:
+
+~~~sql
+CREATE DATABASE IF NOT EXISTS soldat_stats CHARACTER SET utf8mb4;
+~~~
+
+Create separate game-writer and website accounts, then use their respective credentials when prompted. The game writer needs schema-change permissions on this database. Use the extracted release to install the game files:
 
 ~~~sh
 python3 install.py game /srv/soldat/climb --mode climb --server-id 1 --mysql-primary --live
 python3 install.py game /srv/soldat/rscs --mode rscs --server-id 2 --mysql-primary
+~~~
+
+Set `[NETWORK] Scripting=1` and `[ScriptCore3] AllowDlls=1` in server.ini and start each game server. On first connection its native library creates or upgrades the game tables. Once these tables exist, generate the website SQL and apply it as the database owner:
+
+~~~sh
 python3 install.py grants --database soldat_stats --user zitroweb > website-grants.sql
 mariadb -u root -p soldat_stats < website-grants.sql
 python3 install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb --database soldat_stats --user zitroweb --data-dir /var/lib/zitrostats/web --assets /srv/soldat/climb --public-url https://stats.example.org --rotation-dir /var/lib/soldat-rotations/1
 ~~~
 
-Create the database and separate game-writer and website accounts first. Use the same credentials when prompted by the installer. Specify --host, --port, --database and --user on the game command for non-default game database settings. Set [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini. Start the game before generating the website grants so all game tables exist. Reapply the grants when enabling a feature that creates additional tables. The installer refuses to overwrite an existing installation. Use the upgrade procedure above for an existing site or game.
+Specify `--host`, `--port`, `--database` and `--user` on the game command for non-default game database settings. Reapply the grants when enabling a feature that creates additional tables. Use the upgrade procedure above for an existing site or game.
 
 Point the HTTPS virtual host at the installed website. On Linux give the PHP worker read access to config.php and admins.php and write access to the private web state directory. On Windows grant equivalent ACLs to the web service identity. Apache must honor the supplied .htaccess. With nginx expose only index.php and assets/. Do not expose game or exchange directories over HTTP. Add additional ServerIDs under **Admin → Servers** and configure server_asset_dirs per instance when they use different map revisions. The admin login is at index.php?p=login.
 
@@ -75,6 +98,8 @@ In the private website config.php, map each numeric game ServerID to its exchang
 ~~~
 
 Open **Server → Map rotation** to browse or download. The combined view groups archives by game server, including when map names match. In **Admin → Map rotation** edit the ordered list or add/remove a map. Changes target mapslist.txt and load that list into the running game. The panel reports confirmation only when the game returns the matching sequence. Removing a map from rotation keeps its files and historical statistics. An in-game shuffle can subsequently change the active order.
+
+In **Admin → Map rotation → Download limits**, each game server has its own pool of up to four concurrent downloads. Set the daily count to zero for unlimited downloads or enter a limit shared by all visitors. Each accepted ZIP or TXT download counts once, including interrupted transfers. HEAD requests and thumbnail previews are free. The daily count resets at midnight UTC. The PHP workers serving the same rotation must share the website data directory and support file locking.
 
 Uploads start disabled. Choose a group (administrators, signed-in players or everyone), packages per window, window in minutes/hours/days, maximum compressed size and daily per-sender allowance. Configure PHP upload_max_filesize, post_max_size and the reverse proxy request-body limit to cover the selected size. Configure a CAPTCHA provider in login protection or enable PHP GD for the single-use image challenge. The effective limit is the lowest applicable limit. There is also a per-server cap of 512 MiB of staged ZIPs and 1 GiB of accepted upload traffic per rolling day.
 

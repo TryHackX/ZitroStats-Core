@@ -22,6 +22,15 @@ function network_page(string $page): void
     page_head(t($titles[$page]),$page);
     echo '<h1>'.h($page === 'home' && server_scope_param() !== 'all' ? t('select_servers') : t($titles[$page])).'</h1>';
     $find = get_str('q',64);
+    if ($page === 'maps' && climb_ready()) {
+        $tab = get_str('t',8) === 'activity' ? 'activity' : 'all';
+        map_list_tabs(['all'=>[t('maps_all'),null], 'activity'=>[t('map_activity'),null]],$tab);
+        if ($tab === 'activity') {
+            maps_activity_list();
+            page_foot();
+            return;
+        }
+    }
     if ($page === 'home') {
         echo rotation_link();
         echo '<form method="get" class="card toolbar"><input type="hidden" name="choose_servers" value="1">';
@@ -47,7 +56,7 @@ function network_page(string $page): void
                 $tiles[t('finishes')] = fmt_num($totals['finishes']);
                 $tiles[t('time_climbed')] = fmt_hours($totals['climb_secs']);
             }
-            echo stat_tiles($tiles);
+            echo stat_tiles($tiles, '', server_stat_routes());
         }
         $published = has_table('zs_server') ? array_flip(array_column(rows('SELECT server_id FROM zs_server p WHERE '.$scope),'server_id')) : [];
         echo '<section class="card"><h2>'.site_icon('server') . h(t('network_servers')).'</h2><div class="filters">';
@@ -181,8 +190,13 @@ function network_player(): void
         ? row("SELECT p.name,$key AS identity_key FROM zs_players p WHERE p.server_id=? AND p.profile_id=?",[$sid,$id]) : null;
     if (!$source) { page_error(404,t('no_player')); return; }
     $climbTime = has_column('zs_players','data') ? "JSON_EXTRACT(IF(JSON_VALID(p.data),p.data,'{}'),'$.climb_sec')" : 'NULL';
-    $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,'.$climbTime.' AS climb_sec FROM zs_players p WHERE '.stats_scope(true)
-        ." AND $key=? ORDER BY p.server_id,p.profile_id",[$source['identity_key']]);
+    $metric = get_str('stat',32);
+    if (!in_array($metric,array_merge(...array_values(STAT_GROUPS)),true)
+        || (STAT_DEFS[$metric][0] === 'j' && !has_column('zs_players','data'))) $metric='';
+    $where = ' FROM zs_players p WHERE '.stats_scope(true)." AND $key=?";
+    $field = $metric === '' ? '' : ','.stat_sql($metric).' AS metric';
+    $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,'.$climbTime.' AS climb_sec'.$field
+        .$where.' ORDER BY p.server_id,p.profile_id',[$source['identity_key']]);
     page_head($source['name'],'players');
     echo '<h1>'.h($source['name']).'</h1>';
     echo player_presence($sid,$id,array_keys(selected_servers()));
@@ -205,7 +219,18 @@ function network_player(): void
         $deaths=array_sum(array_column($members,'deaths'));
         $tiles += [t('st_kills')=>fmt_num($kills),t('st_deaths')=>fmt_num($deaths),t('st_kd')=>stat_fmt('kd',$deaths ? $kills/$deaths : $kills),t('st_caps')=>fmt_num(array_sum(array_column($members,'caps')))];
     }
-    echo stat_tiles($tiles).'<section class="card"><h2>'.site_icon('server') . h(t('network_servers')).'</h2><div class="filters">';
+    echo stat_tiles($tiles);
+    if ($metric !== '') {
+        $value = val('SELECT '.stat_sql_all($metric).$where,[$source['identity_key']]);
+        echo '<section class="card" id="network-stat" tabindex="-1"><h2>'.h(t('st_'.$metric)).' · '.h(stat_fmt($metric,$value)).'</h2>'
+            .'<div class="scroll"><table class="list"><thead><tr><th>'.h(t('nav_server')).'</th><th>'.h(t('player')).'</th><th class="r">'.h(t('st_'.$metric)).'</th></tr></thead><tbody>';
+        foreach ($members as $member) {
+            $s=(int)$member['server_id'];
+            echo '<tr><td>'.h(cfg('servers')[$s]).'</td><td><a href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h($member['name']).'</a></td><td class="r">'.h(stat_fmt($metric,$member['metric'])).'</td></tr>';
+        }
+        echo '</tbody></table></div></section>';
+    }
+    echo '<section class="card"><h2>'.site_icon('server') . h(t('network_servers')).'</h2><div class="filters">';
     foreach ($members as $member) {
         $s=(int)$member['server_id'];
         echo '<a class="chip" href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h(cfg('servers')[$s]).' · '.h($member['name']).'</a>';

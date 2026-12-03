@@ -27,7 +27,7 @@ function rotation_catalog(int $sid): array
 
 function rotation_link(): string
 {
-    return '<p><a class="action" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a></p>';
+    return '<a class="btn small" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a>';
 }
 
 function rotation_map_link(int $sid,string $map): string
@@ -72,6 +72,58 @@ function rotation_can_upload(array $policy): bool
     return match ($policy['group']) {
         'all'=>true, 'members'=>player_rating_identity()!==null || is_admin(), 'admins'=>is_admin(), default=>false
     };
+}
+
+function rotation_download_policy(int $sid): array
+{
+    $path=site_state_path('map-downloads-'.$sid.'.json');
+    return is_file($path) ? json_decode(file_get_contents($path),true,8,JSON_THROW_ON_ERROR)
+                          : ['parallel'=>4,'daily'=>0];
+}
+
+// Keep the returned file handle alive through the transfer. OS locks also
+// disappear if a PHP worker exits before it can clean up.
+function rotation_download_slot(int $sid)
+{
+    header('Cache-Control: private, no-store');
+    $prefix='map-transfer-'.$sid;
+    $gate=fopen(site_state_path($prefix.'.lock'),'c');
+    if (!$gate || !flock($gate,LOCK_EX)) throw new RuntimeException('Cannot lock download quota');
+    try {
+        $policy=rotation_download_policy($sid);
+        $active=0;
+        $slot=null;
+        for ($i=0;$i<4;++$i) {
+            $candidate=fopen(site_state_path($prefix.'-'.$i.'.lock'),'c');
+            if (!$candidate) throw new RuntimeException('Cannot open download slot');
+            if (!flock($candidate,LOCK_EX|LOCK_NB,$busy)) {
+                if (!$busy) throw new RuntimeException('Cannot check download slot');
+                ++$active;
+            } elseif ($slot===null) {
+                $slot=$candidate;
+                continue;
+            }
+            fclose($candidate);
+        }
+        if ($active >= $policy['parallel'] || !$slot) {
+            header('Retry-After: 5');
+            page_error(429,rot_label('All download slots are busy. Try again shortly.','Wszystkie miejsca pobierania są zajęte. Spróbuj ponownie za chwilę.'));
+            return null;
+        }
+        $file=$prefix.'-count.json';
+        $path=site_state_path($file);
+        $now=time();
+        $day=gmdate('Y-m-d',$now);
+        $row=is_file($path)?json_decode(file_get_contents($path),true,8,JSON_THROW_ON_ERROR):[];
+        $count=($row['day']??'')===$day ? (int)$row['count'] : 0;
+        if ($policy['daily']>0 && $count >= $policy['daily']) {
+            header('Retry-After: '.(86400-$now%86400));
+            page_error(429,rot_label('The daily download limit resets at 00:00 UTC.','Dzienny limit pobrań odnawia się o 00:00 UTC.'));
+            return null;
+        }
+        write_site_file($file,json_encode(['day'=>$day,'count'=>$count+1],JSON_THROW_ON_ERROR));
+        return $slot;
+    } finally { fclose($gate); }
 }
 
 function rotation_input_error(string $text): void { throw new DomainException($text); }

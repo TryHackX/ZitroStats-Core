@@ -284,22 +284,31 @@ function RunProgram(const Exe: AnsiString; const Args: array of AnsiString; cons
   TimeoutMs: LongInt; Abort: PBoolean; out Output: AnsiString; out ExitCode: LongInt): Boolean;
 var
   P: TProcess;
-  i, n, OldLen: LongInt;
+  i: LongInt;
   T0: Int64;
   Buf: array[0..4095] of Byte;
 
   procedure Drain;
+  var
+    Left, N, Keep, OldLen: LongInt;
   begin
-    while P.Output.NumBytesAvailable > 0 do
+    { A continuously writing child must still reach the deadline check. }
+    Left := P.Output.NumBytesAvailable;
+    while Left > 0 do
     begin
-      n := P.Output.Read(Buf, SizeOf(Buf));
-      if n <= 0 then
+      N := Left;
+      if N > SizeOf(Buf) then N := SizeOf(Buf);
+      N := P.Output.Read(Buf, N);
+      if N <= 0 then
         Break;
-      if Length(Output) < 8192 then
+      Dec(Left, N);
+      OldLen := Length(Output);
+      Keep := 8192 - OldLen;
+      if Keep > N then Keep := N;
+      if Keep > 0 then
       begin
-        OldLen := Length(Output);
-        SetLength(Output, OldLen + n);
-        Move(Buf, Output[OldLen + 1], n);
+        SetLength(Output, OldLen + Keep);
+        Move(Buf, Output[OldLen + 1], Keep);
       end;
     end;
   end;
@@ -328,6 +337,10 @@ begin
       if StdIn <> '' then
         P.Input.WriteBuffer(StdIn[1], Length(StdIn));
     except
+      P.CloseInput;
+      P.Terminate(255);
+      Output := 'could not send the complete message to the helper';
+      Exit;
     end;
     P.CloseInput;
     T0 := MonoMs;
@@ -393,6 +406,8 @@ begin
   EnterCriticalSection(FLock);
   try
     Result := not ((Job.Kind = svHash) and (FPendingHashes >= MaxPendingHashes));
+    if Job.Kind in [svMail, svHttpPost] then
+      Result := not FAbort and (FJobCount < 1000);
     if not Result then
       Exit;
     if Job.Kind = svHash then

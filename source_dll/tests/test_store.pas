@@ -440,8 +440,10 @@ begin
   SetLength(Data, 28);
   Move(Hdr[0], Data[1], 28);
   WriteFileAtomic(Main, Data + 'records of the future', False);
+  Check('prepare a readable older fallback', CopyFileDurable(Backup, Main + '.prev'));
   Res := StoreLoad(Dir, SNAP, JOUR, L, Info);
-  Check('a newer store format is named as such', (Res = slFailed) and Info.NewerFormat and
+  Check('a newer main snapshot prevents downgrade even with a readable previous snapshot',
+    (Res = slFailed) and Info.NewerFormat and
     (Pos('newer ZitroStats', Info.Messages) > 0));
   Check('a newer backup is named as such', not StoreLoadFile(Main, L, Info) and Info.NewerFormat);
 
@@ -449,11 +451,45 @@ begin
     goes on above their numbers, so it never meets one of them as its own }
   Dir2 := Dir + PathDelim + 'j';
   CleanDir(Dir2);
+  Check('prepare readable snapshot for journal checks', CopyFileDurable(Backup, StorePath(Dir2, SNAP)));
+  Hdr[0] := JOURNAL_MAGIC;
+  Hdr[6] := Crc32Buf(@Hdr[0], 24);
+  Move(Hdr[0], Data[1], 28);
+  Path1 := JournalFileName(Dir2, JOUR, 99);
+  WriteFileAtomic(Path1, Data, False);
+  Res := StoreLoad(Dir2, SNAP, JOUR, L, Info);
+  Check('a newer active journal prevents downgrade', (Res = slFailed) and Info.NewerFormat);
+  WriteFileAtomic(Path1, '', False);
+  Res := StoreLoad(Dir2, SNAP, JOUR, L, Info);
+  Check('invalid journal is reported to strict import', (Res = slLoaded) and (Info.BadRecords = 1));
+  DeleteFile(StorePath(Dir2, SNAP));
+  Res := StoreLoad(Dir2, SNAP, JOUR, L, Info);
+  Check('damaged journal alone does not count as a fresh store', Res = slFailed);
+  RemoveFileDurable(Path1);
+  RemoveFileDurable(Path1);
+  Check('durable deletion can be retried after the file is gone', not FileExists(Path1));
+  CleanDir(Dir2);
   WriteFileAtomic(StorePath(Dir2, SNAP), 'no snapshot at all', False);
   WriteFileAtomic(JournalFileName(Dir2, JOUR, 3), 'journal three', False);
   WriteFileAtomic(JournalFileName(Dir2, JOUR, 5), 'journal five', False);
   Res := StoreLoad(Dir2, SNAP, JOUR, L, Info);
   Check('an unreadable store still names the journal numbers in use', (Res = slFailed) and (Info.MaxGen = 5));
+
+  CleanDir(Dir2);
+  Path2 := JournalFileName(Dir2, JOUR, 2);
+  Check('prepare unavailable journal path', CreateDir(Path2));
+  IO := TStoreIO.Create(Dir2, SNAP, JOUR);
+  W := TStoreWriter.Create(IO, 0);
+  try
+    WriteFullSnapshot(W, St, 32, StorePath(Dir2, 'missing-journal-backup.zsdb'));
+    Check('a snapshot without its change journal cannot publish a successful backup',
+      WaitCommit(IO, 32, R) and not R.Ok and not FileExists(StorePath(Dir2, SNAP)) and
+      not FileExists(StorePath(Dir2, 'missing-journal-backup.zsdb')));
+  finally
+    W.Free;
+    IO.Free;
+    RemoveDir(Path2);
+  end;
 
   { a journal of an earlier run with the number the writer starts at, held open by another program:
     Windows then refuses to move it, but would let it be emptied - it is never emptied }

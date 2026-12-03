@@ -11,7 +11,7 @@
   held starts over; the run goes on through the loads, its time counts from the start, it has a
   board of its own and a finish changes no map. A change of the mode starts over.
 
-  Every new personal best is a run of its own (zs_climb, TClimbRunRec) with a number: its replay is
+  Every measured finish gets its own run number (zs_climb, TClimbRunRec): its replay is
   cut from the tape of the game thread (CL_TAPE) and written as <number>.zrep, and [Climb] Review
   decides which runs wait for an admin (a record, a top 3, every one) - as does a run far better than
   the record, under the shortest time of the map, or with a jump no soldier makes (MaxStepPixels).
@@ -841,9 +841,49 @@ begin
   FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
 end;
 
+{ A verified time can improve even while a faster, provisional PB is under review. }
+procedure ClimbKeepApproved(var Entry: TClimbTime; const Run: TClimbRunRec);
+begin
+  if (Run.Status = CLIMB_APPROVED) and ((Entry.ApprovedTicks = 0) or (Run.Ticks < Entry.ApprovedTicks)) then
+  begin
+    Entry.ApprovedTicks := Run.Ticks;
+    Entry.ApprovedDate := Run.Date;
+  end;
+end;
+
+procedure TZSEngine.ClimbClassifyFinish(var Finish: TClimbRunRec; MapIndex, Rank: LongInt);
+var
+  Reference, ProtectedRank: LongInt;
+begin
+  if (MapIndex >= 0) and (DB.Maps[MapIndex].ClimbMinTicks > Finish.Ticks) then
+    Finish.Flags := Finish.Flags or CRF_TOO_FAST;
+  if (FReviewPolicy = 'top1') or (FReviewPolicy = 'top3') then
+  begin
+    if FReviewPolicy = 'top3' then ProtectedRank := 3 else ProtectedRank := 1;
+    Reference := DB.Climb.ReviewedRankTicks(Finish.MapName, Finish.Mode, ProtectedRank);
+    if (Reference = 0) or (Finish.Ticks <= Int64(Reference) + FProtectionTicks) then
+      Finish.Flags := Finish.Flags or CRF_REVIEW;
+  end
+  else if FReviewPolicy = 'manual' then
+    Finish.Flags := Finish.Flags or CRF_REVIEW
+  else
+  begin
+    Reference := DB.Climb.ApprovedTimes(Finish.MapName)[Finish.Mode];
+    if (Reference > 0) and (Cfg.ClimbReviewImprove > 0) and
+       (Int64(Finish.Ticks) * 100 < Int64(Reference) * (100 - Cfg.ClimbReviewImprove)) then
+      Finish.Flags := Finish.Flags or CRF_TOO_FAST;
+    case Cfg.ClimbReview of
+      1: if (Reference = 0) or (Finish.Ticks < Reference) then Finish.Flags := Finish.Flags or CRF_REVIEW;
+      2: if Rank <= 3 then Finish.Flags := Finish.Flags or CRF_REVIEW;
+      3: Finish.Flags := Finish.Flags or CRF_REVIEW;
+    end;
+  end;
+  if Finish.Flags and (CRF_TOO_FAST or CRF_REVIEW or CRF_PAUSED) <> 0 then Finish.Status := CLIMB_PENDING;
+end;
+
 procedure TZSEngine.ClimbFinish(S, Ticks, FinishTick: LongInt);
 var
-  Idx, M, k, Old, WrOld, VerifiedWR, Rank, Mode, RunId, OldRun: LongInt;
+  Idx, M, k, Old, WrOld, Rank, Mode, RunId, OldRun: LongInt;
   P: PPlayerProfile;
   R: PClimbTime;
   Board: TIntArray;
@@ -915,12 +955,11 @@ begin
   if NewPB then
   begin
     R^.BestTicks := Ticks;
-    R^.BestDate := Now;
+    R^.BestDate := R^.LastDate;
     R^.Status := CLIMB_APPROVED;
   end;
-  DB.Climb.Touch(k, NewPB);
   NewWR := NewPB and ((WrOld = 0) or (Ticks < WrOld));
-  Board := DB.Climb.Board(Map, Mode);
+  if NewPB then Board := DB.Climb.Board(Map, Mode);
   Rank := 1;
   for Idx := 0 to High(Board) do
   begin
@@ -936,7 +975,7 @@ begin
   CR.RouteId := ClimbSplitRoute(FClimb[S].CheckpointRoute);
   if CR.RouteId <> 'mixed' then CR.RouteZones := FCheckpointZones;
   CR.Ticks := Ticks;
-  CR.Date := Now;
+  CR.Date := R^.LastDate;
   CR.Loads := FClimb[S].Loads;
   CR.Saves := FClimb[S].SavesMade;
   CR.PlayerName := Who;
@@ -956,34 +995,19 @@ begin
     CR.Flags := CR.Flags or CRF_WR;
   if FClimb[S].Paused then
     CR.Flags := CR.Flags or CRF_PAUSED;
-  VerifiedWR := DB.Climb.ApprovedTimes(Map)[Mode];
-  if (VerifiedWR > 0) and (Cfg.ClimbReviewImprove > 0) and (Int64(Ticks) * 100 < Int64(VerifiedWR) * (100 - Cfg.ClimbReviewImprove)) then
-    CR.Flags := CR.Flags or CRF_TOO_FAST;
-  if (M >= 0) and (DB.Maps[M].ClimbMinTicks > 0) and (Ticks < DB.Maps[M].ClimbMinTicks) then
-    CR.Flags := CR.Flags or CRF_TOO_FAST;
-  case Cfg.ClimbReview of
-    1: if (VerifiedWR = 0) or (Ticks < VerifiedWR) then CR.Flags := CR.Flags or CRF_REVIEW;
-    2: if Rank <= 3 then CR.Flags := CR.Flags or CRF_REVIEW;
-    3: CR.Flags := CR.Flags or CRF_REVIEW;
-  end;
-  { the pause is taken out of the time to the second the game reports it: a run with a pause waits }
-  Waits := CR.Flags and (CRF_TOO_FAST or CRF_REVIEW or CRF_PAUSED) <> 0;
-  if Waits then
-    CR.Status := CLIMB_PENDING;
+  ClimbClassifyFinish(CR, M, Rank);
+  Waits := CR.Status = CLIMB_PENDING;
   OldRun := R^.BestRun;
   RunId := ClimbAddRun(CR);
   R := DB.Climb[k];
+  ClimbKeepApproved(R^, CR);
   if NewPB then begin
     R^.BestRun := RunId;
     R^.Status := CR.Status;
     R^.Splits := Copy(CR.Splits);
-    if not Waits then begin
-      R^.ApprovedTicks := Ticks;
-      R^.ApprovedDate := R^.BestDate;
-    end;
-    DB.Climb.Touch(k, True);
     if OldRun > 0 then ClimbRetireRun(OldRun);
   end;
+  DB.Climb.Touch(k, NewPB);
   { the replay: the tape of the game thread, from the first move to the capture }
   if ClimbTapeMax > 0 then
     ClimbLiveRequestTape(S, RunId, FClimb[S].RawStart, FinishTick);
@@ -1158,6 +1182,8 @@ begin
     Exit;
   if CR^.Status = CLIMB_PENDING then
   begin
+    { Explicit web policies review each qualifying finish, even after a later PB. }
+    if (FReviewPolicy <> '') and (FReviewPolicy <> 'legacy') then Exit;
     { This run may need its evidence again if the faster run is rejected. }
     CR^.Status := CLIMB_SUPERSEDED;
     DB.Climb.TouchRun(RunId);
@@ -1183,8 +1209,6 @@ var
   Step: Single;
   Geo: TGeoMap;
   Job: TStoreJob;
-  k: LongInt;
-  T: PClimbTime;
   Ask: Boolean;
 begin
   CR := DB.Climb.Run(E.I[1]);
@@ -1192,10 +1216,10 @@ begin
     Exit;
   F := TapeFrames(E.S1);
   Ask := False;
-  if (Length(F) = 0) or (F[High(F)].Tick - F[0].Tick + 1 < CR^.Ticks - TICKS_PER_SECOND div 2) then
+  if (Length(F) < 2) or (Int64(F[High(F)].Tick) - F[0].Tick + 1 < CR^.Ticks - TICKS_PER_SECOND div 2) then
   begin
     CR^.Flags := CR^.Flags or CRF_NO_REPLAY;
-    Ask := CR^.Flags and CRF_WR <> 0;
+    Ask := (CR^.Flags and CRF_WR <> 0) or ((FReviewPolicy <> '') and (FReviewPolicy <> 'legacy'));
   end
   else
   begin
@@ -1236,15 +1260,8 @@ begin
     if CR^.Status = CLIMB_APPROVED then
     begin
       CR^.Status := CLIMB_PENDING;
-      k := DB.Climb.Find(CR^.AccountId, CR^.Mode, CR^.MapName);
-      T := DB.Climb[k];
-      if (T <> nil) and (T^.BestRun = CR^.RunId) then
-      begin
-        T^.Status := CLIMB_PENDING;
-        T^.ApprovedTicks := CR^.PrevTicks;
-        T^.ApprovedDate := CR^.PrevDate;
-        DB.Climb.Touch(k, True);
-      end;
+      ClimbRebuildRunTimes(CR);
+      DB.TouchServer;
     end;
     NotifyAdmins(Format('[ZitroStats] climb: run #%d of %s on %s (%s) waits for a check: %s - /climb_pending',
       [CR^.RunId, CR^.PlayerName, CR^.MapName, FormatClimbTicks(CR^.Ticks), ClimbFlagsText(CR^.Flags)]), CLR_WARN);
@@ -1284,7 +1301,7 @@ var
     { Old databases can have a verified time without a historical run. }
     LegacyTicks := T^.ApprovedTicks;
     LegacyDate := T^.ApprovedDate;
-    if (LegacyTicks = CR^.Ticks) and (T^.BestRun = CR^.RunId) and (CR^.Status <> CLIMB_APPROVED) then
+    if (LegacyTicks = CR^.Ticks) and (CR^.Status <> CLIMB_APPROVED) and ClimbRunIncludes(CR^, Account) then
     begin
       LegacyTicks := PrevTicks;
       LegacyDate := PrevDate;
@@ -1432,7 +1449,7 @@ begin
     Exit;
   end;
   RemovedLeader := False;
-  if not Approve and (Cfg.ClimbReview = 1) then
+  if not Approve and ((FReviewPolicy = '') or (FReviewPolicy = 'legacy')) and (Cfg.ClimbReview = 1) then
   begin
     Board := DB.Climb.Board(CR^.MapName, CR^.Mode);
     RemovedLeader := (Length(Board) > 0) and (DB.Climb[Board[0]]^.BestRun = RunId);

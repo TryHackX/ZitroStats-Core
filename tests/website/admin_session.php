@@ -36,10 +36,10 @@ check('a new password ends the sessions of the old one', !is_admin());
 $_SESSION = ['admin' => 'Mallory', 'admin_since' => $now, 'admin_seen' => $now, 'admin_tag' => 'x'];
 check('a name that is no admin never counts', !is_admin());
 
-// the refusal of an unknown name costs the same as a wrong password of a known one
-$GLOBALS['ZS_CFG']['admins'] = ['Alice' => password_hash('pw', PASSWORD_BCRYPT, ['cost' => 11])];
-$dummy = login_dummy_hash(cfg('admins'));
-$info = password_get_info($dummy);
-check('the dummy hash has the cost of the real ones', ($info['options']['cost'] ?? 0) === 11);
+$admins = ['Alice' => password_hash('pw', PASSWORD_BCRYPT, ['cost' => 11])];
+check('configured admin credentials match', admin_password_matches($admins,'Alice','pw'));
+check('a different password is refused', !admin_password_matches($admins,'Alice','different'));
+check('the password alone cannot authenticate an unknown name', !admin_password_matches($admins,'Bob','pw'));
+check('an empty admin registry refuses login', !admin_password_matches([],'Alice','pw'));
 
 exit($fail ? 1 : 0);

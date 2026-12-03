@@ -644,8 +644,9 @@ function player_climb(int $id): void
                 . h(fmt_date($r['best_date'])) . '</td></tr>';
         }
         echo '</tbody></table></div>' . pager($page, $pages, $base + ['pbsort'=>$sort, 'pbdir'=>$descending ? 'desc' : 'asc'], 'climb-pbs', 'pbpage') . '</section>';
+    } else {
+        echo '<section id="climb-pbs" class="card"><h2>'.site_icon('timer').h(t('climb_times')).'</h2><p class="dim">'.h(t('none_yet')).'</p></section>';
     }
-    if ($entries === 0 && $total === 0) echo '<p class="dim">' . h(t('none_yet')) . '</p>';
     if ($total > 0) {
         [$off,$pages,$page,$per] = paging($total,get_int('runpage',1),15);
         $order = table_order(RUN_COLUMNS);

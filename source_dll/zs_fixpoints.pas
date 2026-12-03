@@ -111,6 +111,7 @@ var
   Q: array[0..3] of LongInt;
   Done: array[0..3] of LongInt;
   N, i, t, Best: LongInt;
+  Events: Int64;
   Need, BestNeed: Double;
   Pts, V: Int64;
 begin
@@ -118,7 +119,10 @@ begin
   Q[1] := P.Deaths;
   Q[2] := P.SelfkillsUnderFire;
   Q[3] := P.ForcedSelfkills;
-  N := Q[0] + Q[1] + Q[2] + Q[3];
+  Events := Int64(Q[0]) + Q[1] + Q[2] + Q[3];
+  { A legacy counter outside the range of this reconstruction cannot justify a deduction. }
+  if (Events < 0) or (Events > High(LongInt)) then Exit(P.Points);
+  N := LongInt(Events);
   for t := 0 to 3 do
     Done[t] := 0;
   Pts := Cfg.StartingPoints;
@@ -130,7 +134,7 @@ begin
     for t := 0 to 3 do
       if Done[t] < Q[t] then
       begin
-        Need := i * Q[t] / N - Done[t];
+        Need := Int64(i) * Q[t] / N - Done[t];
         if Need > BestNeed then
         begin
           BestNeed := Need;
@@ -187,7 +191,7 @@ begin
   if P^.Points <= Start then
     Exit;
   { 1: never a session that counts, hardly a fight }
-  if (P^.ActivityForProtectDays = 0) and (P^.Kills + P^.Deaths < FIX_START_EVENTS) then
+  if (P^.ActivityForProtectDays = 0) and (Int64(P^.Kills) + P^.Deaths < FIX_START_EVENTS) then
   begin
     NewPoints := Start;
     Exit(FIX_START);
@@ -196,7 +200,7 @@ begin
   DB.PM.SumAccount(P^.ID, S);
   if FixMatrixCovers(P^, S, Length(DB.PM.OfAccount(P^.ID))) then
   begin
-    NewPoints := Max(Cfg.MinimumPoints, Start + S.Points);
+    NewPoints := EnsureRange(Int64(Start) + S.Points, Int64(Cfg.MinimumPoints), Int64(High(LongInt)));
     if NewPoints < P^.Points then
       Result := FIX_MATRIX
     else
@@ -354,6 +358,10 @@ begin
   for k := 1 to Length(Result) do
     if (Result[k] < ' ') or (Result[k] = #127) then
       Result[k] := '?';
+  k := 1;
+  while (k <= Length(Result)) and (Result[k] = ' ') do Inc(k);
+  if (k <= Length(Result)) and (Result[k] in ['=', '+', '-', '@']) then
+    Result := '''' + Result;
   Result := '"' + StringReplace(Result, '"', '""', [rfReplaceAll]) + '"';
 end;
 

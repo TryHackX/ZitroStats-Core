@@ -102,14 +102,15 @@ function page_head(string $title, string $active = '', string $description = '',
     if ($servers) {
         echo '<form class="srv" method="get" action="' . h(base_path() . 'index.php') . '">';
         $page=get_str('p');
-        if (in_array($page,['maps','players','search','seasons'],true)) echo '<input type="hidden" name="p" value="'.h($page).'">';
-        if ($page==='search') echo '<input type="hidden" name="q" value="'.h(get_str('q',64)).'">';
+        if (in_array($page,['maps','maplist','players','search','seasons','server'],true)) echo '<input type="hidden" name="p" value="'.h($page).'">';
+        if (in_array($page,['maps','maplist','players','search'],true) && get_str('q',100)!=='')
+            echo '<input type="hidden" name="q" value="'.h(get_str('q',100)).'">';
         echo '<select name="s" aria-label="'.h(t('network_servers')).'" data-autosubmit><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
         if (all_servers_view() && server_scope_param() !== 'all') echo '<option selected value="'.h(server_scope_param()).'">'.h(implode(' + ',array_column(selected_servers(),'name'))).'</option>';
         foreach ($servers as $id => $name) {
             echo '<option value="' . (int) $id . '"' . (!all_servers_view() && (int) $id === server_id() ? ' selected' : '') . '>' . h($name) . '</option>';
         }
-        echo '</select></form>';
+        echo '</select><noscript><button>'.h(t('apply_servers')).'</button></noscript></form>';
     }
     echo '</div></header><main class="wrap" id="content" tabindex="-1">';
     foreach (take_flash() as [$kind, $text]) {
@@ -149,7 +150,7 @@ function page_error(int $code, string $text): void
 }
 
 // A tile can carry a second line, for example the date belonging to a name.
-function stat_tiles(array $tiles, string $extraTile = ''): string
+function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): string
 {
     static $icons = null;
     if ($icons === null) {
@@ -170,10 +171,13 @@ function stat_tiles(array $tiles, string $extraTile = ''): string
     foreach ($tiles as $label => $value) {
         $icon = $icons[$label] ?? '';
         $hasDetail = is_array($value);
-        $out .= '<div class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
+        $linked = isset($routes[$label]);
+        $tag = $linked ? 'a' : 'div';
+        $href = $linked ? ' href="'.h(url($routes[$label])).'"' : '';
+        $out .= '<'.$tag.$href.' class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
             . h((string)($hasDetail ? $value['value'] : $value)) . '</div>'
             . ($hasDetail ? '<div class="tile-secondary">'.h((string)$value['detail']).'</div>' : '')
-            . site_icon($icon) . '<div class="tl">' . h($label) . '</div></div>';
+            . site_icon($icon) . '<div class="tl">' . h($label) . '</div></'.$tag.'>';
     }
     return $out . $extraTile . '</div>';
 }
@@ -184,7 +188,7 @@ function replay_labels(): array
     return [
         'play' => t('rp_play'), 'pause' => t('rp_pause'), 'follow' => t('rp_follow'), 'fit' => t('rp_fit'),
         'speed' => t('rp_speed'), 'loading' => t('rp_loading'), 'nomap' => t('rp_nomap'), 'failed' => t('rp_failed'),
-        'raw' => t('rp_raw'), 'zoom' => t('rp_zoom'), 'types' => t('rp_types'), 'edges' => t('rp_edges'),
+        'raw' => t('rp_raw'), 'rawHelp'=>t('rp_raw_help'), 'zoom' => t('rp_zoom'), 'types' => t('rp_types'), 'edges' => t('rp_edges'),
         'full' => t('rp_full'), 'scenery' => t('rp_scenery'), 'pick' => t('rp_pick'), 'player' => t('rp_player'),
         'all' => t('rp_all'), 'download' => t('rp_download'), 'follow_this' => t('rp_follow_this'),
         'timeline' => t('rp_timeline'), 'moment' => t('rp_moment'), 'zoomIn' => t('rp_zoomin'), 'zoomOut' => t('rp_zoomout'), 'zoomReset'=>t('zoom_reset'),
@@ -200,7 +204,7 @@ function demo_box(string $url, string $map = '', int $player = 0): string
 {
     $pms = $map !== '' && asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
     $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
-    return '<div class="replay large" id="demo-view" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
+    return '<div class="replay large" id="demo-view" '.($url==='' ? 'hidden ' : '').'data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
         . '" data-physics-js="' . h(asset('physics.js')) . '"' . ($url !== '' ? ' data-demo="' . h($url) . '"' : ' data-demo-pick')
         . ' data-player="' . $player . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="[]" data-cps=""'
         . ' data-labels="' . h(json_encode(replay_labels())) . '"><canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas>'

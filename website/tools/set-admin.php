@@ -20,56 +20,50 @@ function line(string $prompt): string
     return trim((string) fgets(STDIN));
 }
 
-// a password typed without an echo: PowerShell on Windows, stty elsewhere
-function secret(string $prompt): string
-{
-    if (DIRECTORY_SEPARATOR === '\\') {
-        // the prompt goes in single quotes of PowerShell, the whole command in the double ones of Windows
-        $ps = 'powershell -NoProfile -Command "$s = Read-Host -AsSecureString -Prompt \'' . str_replace(['\'', '"'], '', $prompt)
-            . '\'; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))"';
-        $out = shell_exec($ps);
-        return rtrim((string) $out, "\r\n");
-    }
-    echo $prompt;
-    shell_exec('stty -echo');
-    $s = (string) fgets(STDIN);
-    shell_exec('stty echo');
-    echo "\n";
-    return rtrim($s, "\r\n");
-}
-
-$admins = is_file($file) ? (array) (require $file) : [];
+require_once __DIR__.'/cli-password.php';
 
 if (($argv[1] ?? '') === '--remove') {
     $name = (string) ($argv[2] ?? '');
-    if (!isset($admins[$name])) {
-        fwrite(STDERR, "No admin \"$name\" in $file.\n");
-        exit(1);
-    }
-    unset($admins[$name]);
+    $hash=null;
 } else {
     $name = line('Admin name: ');
     if ($name === '' || strlen($name) > 64 || preg_match('/[\x00-\x1f]/', $name)) {
         fwrite(STDERR, "A name of 1 to 64 characters.\n");
         exit(1);
     }
-    $a = secret('Password, at least 10 characters');
-    $b = secret('Again');
-    if ($a !== $b) {
-        fwrite(STDERR, "The two passwords differ.\n");
-        exit(1);
-    }
-    if (strlen($a) < 10) {
-        fwrite(STDERR, "Use at least 10 characters.\n");
-        exit(1);
-    }
-    $admins[$name] = password_hash($a, PASSWORD_DEFAULT);
+    $hash=new_admin_hash();
 }
 
-$php = "<?php\n// The admins of the panel: name => password hash (tools/set-admin.php writes this file).\nreturn "
-    . var_export($admins, true) . ";\n";
-if (file_put_contents($file, $php, LOCK_EX) === false) {
-    fwrite(STDERR, "Could not write $file.\n");
-    exit(1);
+// Serialize changes from separate CLI invocations and publish a complete file to PHP readers.
+umask(0027);
+$lock=fopen(dirname($file).'/.zs-admin.lock','c');
+if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('Cannot lock the admin file.');
+$tmp=null;
+try {
+    $admins=is_file($file) ? (array)(require $file) : [];
+    if ($hash===null) {
+        if (!isset($admins[$name])) throw new RuntimeException('No such admin in the admin file.');
+        unset($admins[$name]);
+    } else {
+        $admins[$name]=$hash;
+    }
+    $php="<?php\nreturn ".var_export($admins,true).";\n";
+    $tmp=tempnam(dirname($file),'.zs-admin-');
+    if ($tmp===false || realpath(dirname($tmp))!==realpath(dirname($file)) || file_put_contents($tmp,$php)!==strlen($php))
+        throw new RuntimeException('Could not prepare the admin file.');
+    if (PHP_OS_FAMILY!=='Windows') {
+        $template = is_file($file) ? $file : $cfgFile;
+        if (is_file($template)) {
+            if (fileowner($tmp)!==fileowner($template) && !chown($tmp,fileowner($template)))
+                throw new RuntimeException('Could not preserve the admin file owner.');
+            if (filegroup($tmp)!==filegroup($template) && !chgrp($tmp,filegroup($template)))
+                throw new RuntimeException('Could not preserve the admin file group.');
+        }
+    }
+    $mode=is_file($file) ? fileperms($file)&0660 : 0640;
+    if (!chmod($tmp,$mode) || !rename($tmp,$file)) throw new RuntimeException('Could not replace the admin file.');
+} finally {
+    if ($tmp && is_file($tmp)) unlink($tmp);
+    fclose($lock);
 }
 echo "Saved: " . count($admins) . " admin(s) in $file\n";

@@ -502,6 +502,8 @@ type
     { [Climb] (zs_engine_climb.inc): the runs, the map change a finish asked for (0 = none), whether
       main.pas has the settings, and the board of the map that runs while nothing changes }
     FClimb: array[1..MAX_PLAYERS] of TClimbRun;
+    FReviewPolicy: AnsiString;
+    FProtectionTicks: LongInt;
     FWebFrames: array[1..MAX_PLAYERS] of AnsiString;
     FPrimary: TPrimaryStore;
     FPrimaryError: AnsiString;
@@ -604,6 +606,7 @@ type
     procedure ArchiveDamagedFiles;
     function AutoRestoreBackup: Boolean;
     function ApiTryLock: Boolean;
+    function ApiTrySlotLock(Slot: LongInt): Boolean;
     function MigrateLegacy(var St: TStoreState): Boolean;
     procedure ApplyConfig;
     procedure ProcessEvent(var E: TZSEvent);
@@ -616,6 +619,7 @@ type
     function PaceStream(const A: TZSAction): LongInt;
     function PaceAllows(const A: TZSAction; Stream: LongInt): Boolean;
     procedure ReportError(const Where: AnsiString; E: Exception);
+    procedure ReportErrorDetail(const Where, Kind, Detail: AnsiString);
     procedure ErrorSummary;
     function CheckDuplicate(S: LongInt; const What, Mode: AnsiString; Kind: LongInt; const Value: AnsiString): Boolean;
     procedure NoteSuspect(const Text: AnsiString; Notify: Boolean = True);
@@ -772,6 +776,9 @@ type
     procedure WelcomePlayer(Slot: LongInt);
 
     { climb: zs_engine_climb.inc }
+    function ClimbPolicyFile: AnsiString;
+    procedure LoadClimbPolicy;
+    procedure ClimbClassifyFinish(var Finish: TClimbRunRec; MapIndex, Rank: LongInt);
     procedure ClimbForget(S: LongInt);
     procedure ClimbFixLayers;
     procedure ClimbReplayOnMap;
@@ -1092,6 +1099,8 @@ type
     function CoopPlaces(const Board: TIntArray): TIntArray;
     function ClimbCoopChain(S: LongInt): TStringArray;
     function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
+    property ClimbReviewPolicy: AnsiString read FReviewPolicy;
+    property ClimbProtectionTicks: LongInt read FProtectionTicks;
     function ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
     { what main.pas needs for a climb server (ACT_CLIMB_MAP) }
     procedure SendClimbConfig;
@@ -1343,6 +1352,7 @@ begin
     Dir := '.';
   if Dir <> DataDir then
     DataDir := Dir;
+  LoadClimbPolicy;
   Dir := ResolvePath(Cfg.LogPath);
   if Dir <> LogDir then
     LogDir := Dir;
@@ -3224,6 +3234,11 @@ begin
 end;
 
 procedure TZSEngine.ReportError(const Where: AnsiString; E: Exception);
+begin
+  ReportErrorDetail(Where, E.ClassName, E.Message);
+end;
+
+procedure TZSEngine.ReportErrorDetail(const Where, Kind, Detail: AnsiString);
 var
   NowMs: Int64;
   Key: AnsiString;
@@ -3238,10 +3253,10 @@ begin
   end;
   Inc(FErrorCount);
   if FErrorCount <= 10 then
-    WriteServer('[ZitroStats] internal error in ' + Where + ': ' + E.ClassName + ': ' + E.Message);
+    WriteServer('[ZitroStats] internal error in ' + Where + ': ' + Kind + ': ' + Detail);
   { an error that comes with every event of a kind would write the disk full: errors.log takes the
     first ERROR_LOG_LINES of each place and kind a minute (ErrorSummary counts the rest) }
-  Key := Where + ': ' + E.ClassName;
+  Key := Where + ': ' + Kind;
   k := High(FErrorKeys);
   while (k >= 0) and (FErrorKeys[k] <> Key) do
     Dec(k);
@@ -3264,7 +3279,7 @@ begin
   end;
   Inc(FErrorKeyCounts[k]);
   if FErrorKeyCounts[k] <= ERROR_LOG_LINES then
-    AppendLog('errors.log', Where + ': ' + E.ClassName + ': ' + E.Message);
+    AppendLog('errors.log', Where + ': ' + Kind + ': ' + Detail);
 end;
 
 { the end of a minute of errors: how many of each kind errors.log did not take }
@@ -3368,6 +3383,8 @@ begin
   if DB.Valid(Idx) then
   begin
     Live[Slot].SessionStartPoints := DB.Profiles[Idx]^.Points;
+    Live[Slot].SessionStartAttempts := DB.Profiles[Idx]^.ClimbAttempts;
+    Live[Slot].SessionStartFinishes := DB.Profiles[Idx]^.ClimbFinishes;
     Live[Slot].MatchStartPoints := DB.Profiles[Idx]^.Points;
   end;
   Extra[Slot].HudText := '';

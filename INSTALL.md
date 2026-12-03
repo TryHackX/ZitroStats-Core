@@ -2,13 +2,19 @@
 
 [English installation and upgrade guide](INSTALL-EN.md)
 
-## ZitroStats 6.0.3
+## ZitroStats 6.1.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
 Przy aktualizacji zatrzymaj usługę, wykonaj kopię skryptu i prywatnej konfiguracji,
 wymień bibliotekę i `main.pas`, zaktualizuj kod WWW i uruchom usługę.
 Zachowaj własne `settings.ini`, pliki konfiguracji WWW i katalog danych.
+
+Zapis lokalny działa bez SQL. Dla zapisu SQL administrator bazy najpierw wykonuje
+`CREATE DATABASE IF NOT EXISTS soldat_stats CHARACTER SET utf8mb4;` i tworzy osobne
+konta dla gry i strony. Przy pierwszym połączeniu biblioteka gry tworzy lub aktualizuje
+tabele. Po starcie gry wygeneruj SQL przez `install.py grants` i wykonaj go jako
+właściciel bazy. Polecenia w odpowiedniej kolejności podaje [angielska instrukcja](INSTALL-EN.md).
 
 Do odtwarzania z grafiką gry wskaż w `--assets` katalog własnej instalacji
 Soldat zawierający `gostek-gfx`, `objects`, `anims`, `weapons-gfx` i `sparks-gfx`.
@@ -43,6 +49,10 @@ Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Win
 3. Dla klasycznego rankingu sprzed 5.8 wpisz w konsoli administratora `/zs_fixpoints`. Podgląd pokaże liczbę kont i przewidywane obniżki. Dopiero `/zs_fixpoints apply` zapisuje kopię `before-fix-points` i wykonuje jednorazową korektę. Sprawdź raport `logs/zitrostats/fixpoints-<data>.csv` oraz ponowny podgląd. Reguły naprawy opisano w [README](README.md#repairing-the-points-paid-before-58-zs_fixpoints). Przy starym wspólnym `Engine=mysql` wykonaj korektę raz dla tej bazy.
 4. Przejście z zapisu lokalnego lub lustrzanego na SQL wykonaj przy zatrzymanym serwerze i po sprawdzeniu kopii. Ustaw `[MySQL] Engine=mysql-primary`, połączenie z MariaDB oraz unikalny `ServerID`. Przy pierwszym uruchomieniu dla pustego magazynu tej instancji gra importuje lokalną migawkę i dzienniki. Przy istniejącym magazynie odczytuje stan z SQL. Stary współdzielony tryb `mysql` wymaga osobnego sprawdzenia, skąd pochodzi pełny stan każdego serwera. Sam wybór innego silnika nie scala rankingów i nie odtwarza lokalnej historii z tabel WWW.
 5. Sprawdź konsolę po imporcie, liczbę profili i wyniki przed ponownym wpuszczeniem graczy. Tabele gry aktualizuje biblioteka z prawami do zmian schematu. Dla strony wykonaj aktualne `install.py grants` opisane poniżej. Zachowaj ustawienia WWW i prywatny katalog stanu. Uruchomienia wersji sprzed aktualizacji testuj na kopii danych sprzed migracji.
+
+**Ręcznie utworzone tabele strony.** Nowe tabele mają kodowanie `utf8mb4`. Przy aktualizacji istniejąca kolumna z nickiem zachowuje swoje kodowanie. Przy `latin1` zapis statystyk może się zatrzymać na nicku takim jak `Łukasz`. W starej bazie wykonaj `SHOW FULL COLUMNS FROM zs_players LIKE 'name';` i sprawdź kolumnę `Collation`. Zapisz kilka znanych nicków ze znakami diakrytycznymi wraz z ich `server_id`, `profile_id` i `HEX(name)`, a kopię zapasową odtwórz w bazie testowej.
+
+Jeśli zapisane dane odpowiadają kodowaniu zadeklarowanemu w tabeli, na kopii wykonaj `ALTER TABLE zs_players CONVERT TO CHARACTER SET utf8mb4;`. Połącz się klientem z kodowaniem `utf8mb4` i porównaj odczytane nicki z profilami graczy w grze. Jeśli już po odtworzeniu widzisz uszkodzone znaki, ustal rzeczywiste kodowanie bajtów w kopii przed konwersją. Sprawdzoną zmianę wykonaj w przerwie technicznej, a po najbliższej aktualizacji statystyk sprawdź pisownię nicków na stronie.
 
 ## Serwer gry
 
