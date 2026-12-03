@@ -119,6 +119,8 @@ var
   Info: TZrepInfo;
   Frames: TTapeFrameArray;
   Step: Single;
+  ReviewGeo: TGeoMap;
+  MapFile: AnsiString;
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
@@ -132,14 +134,35 @@ begin
     Ok := ClimbDecide(RunId, False, By, Reason, Msg)
   else if A = 'recheck' then
     Ok := ClimbReturnToReview(RunId, By, Msg)
-  else if A='spawncheck' then
+  else if (A='spawncheck') or (A='routecheck') then
   begin
     CR:=DB.Climb.Run(RunId);
     Ok:=(CR<>nil) and ReadWholeFile(ClimbReplayFile(RunId),Raw,ZREP_MAX_BYTES) and
       ZrepDecode(Raw,Info,Frames) and (Info.RunId=RunId) and (Info.Ticks=CR^.Ticks) and
       SameText(Info.MapName,CR^.MapName);
     if Ok then begin
-      Step:=TapeMaxStep(Frames);
+      ReviewGeo := nil;
+      try
+        if Assigned(FGeo) and SameText(FGeo.Name,CR^.MapName) then ReviewGeo := FGeo
+        else begin
+          ReviewGeo := TGeoMap.Create;
+          MapFile := GeoMapFile(IncludeTrailingPathDelimiter(MapVoteFolder),CR^.MapName);
+          if MapFile <> '' then ReviewGeo.Load(MapFile);
+        end;
+        if A='routecheck' then begin
+          if not ReviewGeo.Loaded then Exit('refused: map geometry unavailable');
+          Bit := TapeRouteFlags(Frames,ReviewGeo);
+          if Bit and CRF_CLASSIFIED = 0 then Exit('refused: too few usable replay frames');
+          CR^.Flags := (CR^.Flags and not (CRF_CLASSIFIED or CRF_EXPLOITED or CRF_EXTENDED)) or Bit;
+          DB.Climb.TouchRun(RunId);
+          Msg := Format('run #%d: route checked [%s]',[RunId,ClimbFlagsText(Bit)]);
+          Audit('climb: '+Msg+' by '+By);
+          Exit('ok: '+Msg);
+        end;
+        Step := TapeMaxStep(Frames,ReviewGeo);
+      finally
+        if ReviewGeo <> FGeo then ReviewGeo.Free;
+      end;
       if (Cfg.ClimbMaxStep>0) and (CR^.Flags and CRF_TELEPORT<>0) and
          (Step<=Cfg.ClimbMaxStep) and (CR^.MaxStep>Round(Step*10)+3) then begin
         CR^.MaxStep:=Round(Step*10);

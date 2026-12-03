@@ -729,8 +729,15 @@ button.rating-remove { position:absolute; inset-inline-start:calc(100% + .15rem)
 .site-settings .captcha-check input { width:auto; }
 .replay-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.8rem; }
 .replay-actions .btn { display:inline-flex; align-items:center; justify-content:center; min-height:2.25rem; }
-.map-rating-tile { display:grid; align-content:center; justify-items:start; gap:.2rem; }
-.map-rating-tile .rating-widget { margin:0; }
+.map-rating-tile { display:grid; place-content:center; justify-items:center; gap:.25rem; text-align:center; }
+.map-rating-tile .rating-wrap { margin:0; flex-direction:column; gap:.25rem; }
+.map-rating-tile .rating-status:empty { display:none; }
+.map-rating-tile .tl { padding:0; }
+.map-time-reference { display:block; white-space:nowrap; color:var(--dim); }
+.report-reason { overflow-wrap:anywhere; }
+:root[data-theme="blue"] { --accent:#2864c7; }
+:root[data-theme="teal"] { --accent:#08786f; }
+:root[data-theme="violet"] { --accent:#7042bc; }
 .foot-credits { line-height:1.75; }
 .pack-current { display:flex; gap:.75rem; align-items:center; padding-bottom:1rem; border-bottom:1px solid var(--line); margin-bottom:1rem; }
 .pack-current > .fa-solid { color:var(--accent); font-size:1.6rem; }

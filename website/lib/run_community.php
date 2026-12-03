@@ -1,0 +1,160 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/ratings.php';
+
+function run_views_sql(): string
+{
+    // All callers alias the run as p. Include its timestamp because IDs can be reused after a reset.
+    $game=has_column('zs_climb_runs','game_views') ? 'p.game_views' : '0';
+    if (!has_table('zs_web_run_totals')) return $game.' AS views';
+    return $game.' + COALESCE((SELECT v.plays FROM zs_web_run_totals v
+        WHERE v.server_id=p.server_id AND v.run_id=p.run_id AND v.run_date=p.run_date),0) AS views';
+}
+
+function community_key(string $scope, string $value): string
+{
+    return hash_hmac('sha256',$scope.chr(0).$value,rating_key());
+}
+
+function record_web_play(): void
+{
+    header('Cache-Control: no-store');
+    if ($_SERVER['REQUEST_METHOD']!=='POST' || !csrf_ok()) api_out(403,[]);
+    $id=filter_var($_POST['run'] ?? '',FILTER_VALIDATE_INT);
+    $date=post_str('date',20);
+    if (!$id || $id<1 || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D',$date) || !has_table('zs_web_run_totals')) api_out(404,[]);
+    $actor=player_rating_identity() ?? 'ip:'.login_address($_SERVER['REMOTE_ADDR']);
+    $key=community_key('play:'.server_id().':'.$id.':'.$date,$actor);
+    $sources=[];
+    foreach (['zs_climb_replays','zs_climb_demos'] as $table)
+        if (has_table($table)) $sources[]="EXISTS(SELECT 1 FROM $table clip WHERE clip.server_id=p.server_id AND clip.run_id=p.run_id AND clip.bytes>0)";
+    if (!$sources) api_out(404,[]);
+    $available=implode(' OR ',$sources);
+    db()->beginTransaction();
+    try {
+        $seen=q('INSERT INTO zs_web_run_plays(server_id,run_id,run_date,visitor,last_play)
+            SELECT server_id,run_id,run_date,UNHEX(?),UTC_TIMESTAMP() FROM zs_climb_runs p
+            WHERE server_id=? AND run_id=? AND run_date=? AND ('.$available.')
+            ON DUPLICATE KEY UPDATE last_play=IF(last_play<=UTC_TIMESTAMP()-INTERVAL 30 MINUTE,UTC_TIMESTAMP(),last_play)',
+            [$key,server_id(),$id,$date]);
+        // PDO uses changed-row counts. A paused or recently replayed run leaves the timestamp unchanged.
+        if ($seen->rowCount()>0) q('INSERT INTO zs_web_run_totals(server_id,run_id,run_date,plays)
+            VALUES(?,?,?,1) ON DUPLICATE KEY UPDATE plays=plays+1',[server_id(),$id,$date]);
+        db()->commit();
+    } catch (Throwable $e) { db()->rollBack(); throw $e; }
+    if (random_int(1,64)===1) q('DELETE FROM zs_web_run_plays WHERE last_play < UTC_TIMESTAMP()-INTERVAL 1 DAY ORDER BY last_play LIMIT 256');
+    api_out(200,['ok'=>true]);
+}
+
+function report_mode(): string
+{
+    $file=site_state_path('reports.txt');
+    $mode=is_file($file) ? trim((string)file_get_contents($file)) : 'members';
+    return in_array($mode,['members','all'],true) ? $mode : 'off';
+}
+
+function reports_allowed(): bool
+{
+    $mode=report_mode();
+    return ($mode==='all' || ($mode==='members' && player_rating_identity()!==null)) && has_table('zs_web_run_reports');
+}
+
+function report_local_challenge(array $run): string
+{
+    return local_challenge(server_id().'@'.run_rating_key($run));
+}
+
+function local_challenge(string $subject): string
+{
+    $nonce=bin2hex(random_bytes(12));
+    $letters='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $answer='';
+    for ($i=0;$i<6;$i++) $answer.=$letters[random_int(0,strlen($letters)-1)];
+    $entries=array_filter($_SESSION['report_challenges'] ?? [],static fn($r)=>$r['until']>=time());
+    $entries=array_slice($entries,-7,null,true);
+    $entries[$nonce]=['run'=>$subject,'until'=>time()+300,'answer'=>$answer];
+    $_SESSION['report_challenges']=$entries;
+    return $nonce;
+}
+
+function report_image(): void
+{
+    $entry=$_SESSION['report_challenges'][get_str('nonce',24)] ?? null;
+    header('Cache-Control: private, no-store');
+    if (!$entry || $entry['until']<time() || !function_exists('imagepng')) { http_response_code(404); return; }
+    $im=imagecreatetruecolor(166,48);
+    imagefill($im,0,0,imagecolorallocate($im,238,241,247));
+    $line=imagecolorallocate($im,150,166,181);
+    for ($i=0;$i<7;$i++) imageline($im,random_int(0,165),random_int(1,46),random_int(0,165),random_int(1,46),$line);
+    $ink=imagecolorallocate($im,25,40,59);
+    foreach (str_split($entry['answer']) as $i=>$c) {
+        $x=8+$i*25; $y=random_int(7,22);
+        imagechar($im,5,$x,$y,$c,$ink);
+        imagechar($im,5,$x+1,$y,$c,$ink);
+    }
+    header('Content-Type: image/png'); imagepng($im);
+}
+
+function report_form(array $run,string $nonce): void
+{
+    if (!reports_allowed()) {
+        if (report_mode()==='members' && player_rating_identity()===null)
+            echo '<p class="small"><a href="'.h(player_signin_url()).'">'.h(t('report_signin')).'</a></p>';
+        return;
+    }
+    $provider=captcha_for('report');
+    if (!$provider && !$nonce) return;
+    echo '<details class="card"><summary>'.site_icon('flag').' '.h(t('report_run')).'</summary><form method="post" class="form site-settings">'
+        .csrf_field().'<input type="hidden" name="report_date" value="'.h($run['run_date']).'">'
+        .'<label>'.h(t('report_reason')).'<textarea required minlength="5" maxlength="800" rows="3" name="reason"></textarea></label>';
+    if ($provider) echo captcha_widget('report').'<script defer src="'.h(CAPTCHA_PROVIDERS[$provider['provider']][3]).'"></script>';
+    else echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label>'.h(t('report_code'))
+        .'<img width="166" height="48" alt="'.h(t('report_code')).'" src="'.h(url(['p'=>'api','f'=>'reportimg','nonce'=>$nonce])).'">'
+        .'<input required minlength="6" maxlength="6" autocomplete="off" name="code"></label>';
+    echo '<small>'.h(t('report_limit')).'</small><button name="report" value="1">'.h(t('report_send')).'</button></form></details>';
+}
+
+function submit_run_report(array $run): void
+{
+    if ($_SERVER['REQUEST_METHOD']!=='POST' || !isset($_POST['report'])) return;
+    $reason=trim(post_str('reason',801));
+    $subject=run_rating_key($run);
+    $ok=reports_allowed() && csrf_ok() && post_str('report_date',20)===$run['run_date'] && mb_strlen($reason)>=5 && mb_strlen($reason)<=800;
+    if ($ok && captcha_for('report')) $ok=captcha_valid('report');
+    elseif ($ok) {
+        $nonce=post_str('nonce',24);
+        $entry=$_SESSION['report_challenges'][$nonce] ?? [];
+        unset($_SESSION['report_challenges'][$nonce]);
+        $ok=($entry['until'] ?? 0)>=time() && $entry['run']===server_id().'@'.$subject
+            && hash_equals($entry['answer'],strtoupper(post_str('code',8)));
+    }
+    $message='report_invalid';
+    if ($ok) {
+        $network=community_key('report-net',login_address($_SERVER['REMOTE_ADDR']));
+        $identity=player_rating_identity();
+        $actor=$identity===null ? $network : community_key('report-account',$identity);
+        $keys=array_unique([$actor,$network]); sort($keys,SORT_STRING);
+        db()->beginTransaction();
+        try {
+            $blocked=false;
+            foreach ($keys as $key) {
+                q('INSERT INTO zs_web_report_senders(sender) VALUES(UNHEX(?)) ON DUPLICATE KEY UPDATE sender=VALUES(sender)',[$key]);
+                $blocked=(bool)val('SELECT banned FROM zs_web_report_senders WHERE sender=UNHEX(?) FOR UPDATE',[$key]) || $blocked;
+            }
+            $count=val('SELECT COUNT(*) FROM zs_web_run_reports WHERE created>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AND (actor=UNHEX(?) OR network=UNHEX(?))',[$actor,$network]);
+            if ($blocked) $message='report_blocked';
+            elseif ($count>=3) $message='report_limit';
+            elseif (val('SELECT 1 FROM zs_web_run_reports WHERE server_id=? AND run_id=? AND run_date=? AND actor=UNHEX(?)',[server_id(),$run['run_id'],$run['run_date'],$actor])) $message='report_duplicate';
+            else {
+                $saved=q('INSERT INTO zs_web_run_reports(server_id,run_id,run_date,actor,network,reason,created)
+                    SELECT server_id,run_id,run_date,UNHEX(?),UNHEX(?),?,UTC_TIMESTAMP() FROM zs_climb_runs WHERE server_id=? AND run_id=? AND run_date=?',
+                    [$actor,$network,$reason,server_id(),$run['run_id'],$run['run_date']]);
+                $message=$saved->rowCount() ? 'report_saved' : 'report_invalid';
+            }
+            db()->commit();
+        } catch (Throwable $e) { db()->rollBack(); throw $e; }
+    }
+    flash($message==='report_saved'?'ok':'warn',t($message));
+    redirect(url(['p'=>'run','run'=>$run['run_id']]));
+}

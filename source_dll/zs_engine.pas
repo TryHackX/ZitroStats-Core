@@ -444,6 +444,8 @@ type
     FReady: Boolean;
     FReadOnly: Boolean;
     FLastFlushMs: Int64;
+    FRotationRequest: AnsiString;
+    FRotationRetry: Int64;
     FLastSharedFlushMs: Int64;
     FLastSnapshotMs: Int64;
     FSnapshotAgeMs: Int64;          { how old the snapshot read at the start was (its header's date) }
@@ -562,6 +564,7 @@ type
     FGhostRun: LongInt;
     { the replay bot (!replay, !ghost): the player it runs for (0 = none), the run, how (REPLAY_*), when it
       goes by itself (GameTick), whether the bot is in the game; the frames of the last run read (a cache) }
+    FRpCountPending: Boolean;
     FRpSlot, FRpRun, FRpMode, FRpKind, FRpIdleLeft, FRpJoinLeft, FRpRequest, FRpBotSlot: LongInt;
     FRpLastStart: LongInt;
     FRpLastX, FRpLastY: Single;
@@ -804,6 +807,7 @@ type
     function ClimbReadable(RunNo: LongInt): Boolean;
     procedure ClimbWrLoad(RunNo: LongInt);
     procedure ClimbRaceRetry(S, Kind: LongInt);
+    procedure ClimbRecordPlay;
     procedure ClimbReplayEnd;
     function ClimbKitMap: Boolean;
     function ClimbBotMapAllowed: Boolean;
@@ -863,6 +867,8 @@ type
     function MvStarterKey(Slot: LongInt): LongInt;
     function MvCooldownLeft(Key: LongInt): LongInt;
     procedure MvNoteStarter(Key: LongInt);
+    procedure PollRotation;
+    procedure ConfirmRotation;
     procedure MvScan(const Folder: AnsiString; NowMs: Int64);
     procedure EvMapList(var E: TZSEvent);
     procedure SendMapVoteConfig;

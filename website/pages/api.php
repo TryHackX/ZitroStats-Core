@@ -51,6 +51,8 @@ function page_api(): void
     // API routes only read the signed-in identity. Let other tabs use the session during replay decoding.
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     $f = get_str('f', 10);
+    if ($f==='runview') { record_web_play(); return; }
+    if ($f==='reportimg') { report_image(); return; }
     if ($f === 'live') {
         header('Cache-Control: no-store');
         api_out(200, ['html' => server_live_card(server_id())]);

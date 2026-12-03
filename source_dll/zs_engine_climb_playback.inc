@@ -669,6 +669,8 @@ begin
   ClimbGhostGuards;
   ShowSetReplayPause(False);
   ShowSetReplay(S, Mode, F, Title);
+  FRpCountPending := Mode = REPLAY_LOOP;
+  ClimbRecordPlay;
   Result := True;
 end;
 
@@ -678,8 +680,21 @@ begin
   if Force or (S = FRpSlot) then ClimbReplayEnd;
 end;
 
+procedure TZSEngine.ClimbRecordPlay;
+var CR: PClimbRunRec;
+begin
+  if not FRpCountPending or (FRpBotSlot = 0) then Exit;
+  FRpCountPending := False;
+  CR := DB.Climb.Run(FRpRun);
+  if (CR <> nil) and (CR^.GameViews < High(LongInt)) then begin
+    Inc(CR^.GameViews);
+    DB.Climb.TouchRun(FRpRun);
+  end;
+end;
+
 procedure TZSEngine.ClimbReplayEnd;
 begin
+  FRpCountPending := False;
   if FRpSlot = 0 then Exit;
   FRpSlot := 0;
   FRpRun := 0;

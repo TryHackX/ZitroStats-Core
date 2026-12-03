@@ -111,6 +111,14 @@ begin
 end;
 
 { COOP: the squads of a map, best first - one line a run }
+function ClimbRouteNote(CR: PClimbRunRec): AnsiString;
+begin
+  Result := '';
+  if CR = nil then Exit;
+  Result := ClimbFlagsText(CR^.Flags and not (CRF_WR or CRF_REVIEW));
+  if Result <> '' then Result := ' [' + Result + ']';
+end;
+
 procedure ClimbCoopTop(E: TZSEngine; Slot: LongInt; const Map: AnsiString; Page: LongInt);
 var
   Board, Runs: TIntArray;
@@ -154,6 +162,7 @@ begin
     Mark := '';
     if CR^.Status = CLIMB_PENDING then
       Mark := ' ?';
+    Mark := Mark + ClimbRouteNote(CR);
     if k = 0 then
       Color := CLR_TOP1
     else
@@ -219,7 +228,7 @@ begin
     else
       Color := CLR_OTHER_ROW;
     Row(E, Slot, [IntToStr(k + 1), Clip(E.ClimbAccountName(R^.AccountId), 24), FormatClimbTicks(R^.BestTicks) + Mark, Gap,
-      Num(R^.Finishes) + '/' + Num(R^.Attempts), DateText(R^.BestDate, 'yyyy-mm-dd hh:nn')], CLIMB_TOP_COLS, Color);
+      Num(R^.Finishes) + '/' + Num(R^.Attempts), DateText(R^.BestDate, 'yyyy-mm-dd hh:nn') + ClimbRouteNote(E.DB.Climb.Run(R^.BestRun))], CLIMB_TOP_COLS, Color);
   end;
   { the viewer's own place when it is not on the page }
   Own := E.DB.Climb.Find(Viewer, Mode, Map);
@@ -405,6 +414,7 @@ begin
     Note := DateText(CR^.Date, 'yyyy-mm-dd hh:nn');
     if CR^.Flags and CRF_WR <> 0 then
       Note := Note + ' record';
+    Note := Note + ClimbRouteNote(CR);
     Row(E, Slot, [IntToStr(k + 1), Clip(Who, 22), FormatClimbTicks(CR^.Ticks) + ClimbRunMark(CR^), Gap,
       '#' + IntToStr(CR^.RunId), Note], CLIMB_RUNS_COLS, RowColor(k + 1, ClimbRunIncludes(CR^, Viewer)));
   end;
@@ -523,6 +533,7 @@ begin
     Note := DateText(CR^.Date, 'yyyy-mm-dd hh:nn');
     if CR^.Flags and CRF_WR <> 0 then
       Note := Note + ' record';
+    Note := Note + ClimbRouteNote(CR);
     if CR^.RunId = BestRun then
       Color := CLR_TOP1
     else
@@ -1146,10 +1157,10 @@ begin
       Note := Note + ' ?';
     if CR^.Flags and CRF_WR <> 0 then
       Row(E, Slot, ['#' + IntToStr(CR^.RunId), Clip(CR^.MapName, 20), ClimbModeName(CR^.Mode), Clip(CR^.PlayerName, 18),
-        FormatClimbTicks(CR^.Ticks), Note], CLIMB_RECENT_COLS, CLR_TOP1)
+        FormatClimbTicks(CR^.Ticks), Note + ClimbRouteNote(CR)], CLIMB_RECENT_COLS, CLR_TOP1)
     else
       Row(E, Slot, ['#' + IntToStr(CR^.RunId), Clip(CR^.MapName, 20), ClimbModeName(CR^.Mode), Clip(CR^.PlayerName, 18),
-        FormatClimbTicks(CR^.Ticks), Note], CLIMB_RECENT_COLS, CLR_OTHER_ROW);
+        FormatClimbTicks(CR^.Ticks), Note + ClimbRouteNote(CR)], CLIMB_RECENT_COLS, CLR_OTHER_ROW);
   end;
   PageHint(E, Slot, Page, Pages, 'runs');
   Remember(E, Slot, QK_CLIMBRECENT, '', Page, Pages);

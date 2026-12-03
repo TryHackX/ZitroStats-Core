@@ -105,7 +105,7 @@ function player_podium(array $accounts, array $link): void
     echo '</tr></thead><tbody>';
     foreach ($times as $r) {
         $sid=(int)$r['server_id'];
-        echo '<tr><td class="pos p'.(int)$r['rank_pos'].'">'.(int)$r['rank_pos'].'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'map','map'=>$r['map_name'],'mode'=>$r['climb_mode']])).'">'.h($r['map_name']).'</a></td><td>'.h(mode_name($r['climb_mode'])).'</td><td>'.h(fmt_ticks($r['best_ticks']))
+        echo '<tr><td class="pos p'.(int)$r['rank_pos'].'">'.(int)$r['rank_pos'].'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'map','map'=>$r['map_name'],'mode'=>$r['climb_mode']])).'" class="mapname">'.map_thumb($r['map_name'],'xs',$sid).'<span>'.h($r['map_name']).'</span></a></td><td>'.h(mode_name($r['climb_mode'])).'</td><td>'.h(fmt_ticks($r['best_ticks']))
             .($r['status']==='approved' ? '' : ' '.status_badge($r['status'])).'</td>';
         if (all_servers_view()) echo '<td>'.h(cfg('servers')[$sid]).'</td>';
         echo '</tr>';
@@ -651,8 +651,9 @@ function player_climb(int $id): void
         $order = table_order(RUN_COLUMNS);
         $by = table_order_sql($order,RUN_COLUMNS,'run_date DESC, run_id DESC');
         $params = ['p'=>'player','id'=>$id,'pbpage'=>get_int('pbpage',1),'pbsort'=>get_str('pbsort',10),'pbdir'=>get_str('pbdir',4)];
-        $runs = rows("SELECT run_id, account_id, map_name, climb_mode, player_name, ms, run_date, status, decided_at, prev_ticks, flag_bits
-            FROM zs_climb_runs WHERE $historyWhere ORDER BY $by LIMIT ?,?",array_merge($historyArgs,[$off,$per]));
+        $views=run_views_sql();
+        $runs = rows("SELECT $views, run_id, account_id, map_name, climb_mode, player_name, ms, run_date, status, decided_at, prev_ticks, flag_bits
+            FROM zs_climb_runs p WHERE $historyWhere ORDER BY $by LIMIT ?,?",array_merge($historyArgs,[$off,$per]));
         echo '<section class="card flush" id="run-history"><h2 class="pad">' . site_icon('history') . h(t('last_runs')) . '</h2>';
         runs_table($runs, false, $params, $order, 'run-history');
         echo pager($page,$pages,$params+['order'=>order_param($order)],'run-history','runpage');

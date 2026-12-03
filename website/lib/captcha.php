@@ -18,6 +18,8 @@ function captcha_options(): array
 function captcha_for(string $role): ?array
 {
     $options=captcha_options();
+    if ($role==='upload') return !empty($options['secret']) && !empty($options['site']) ? $options : null;
+    if ($role==='report') return report_mode()!=='off' && !empty($options['secret']) && !empty($options['site']) ? $options : null;
     return empty($options[$role]) ? null : $options;
 }
 

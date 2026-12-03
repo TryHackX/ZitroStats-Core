@@ -170,6 +170,12 @@ begin
     end;
     Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED,
       'a bullets-only polygon permits player movement');
+    for k := 0 to High(Tape) do begin
+      Tape[k].X := 410 + k * 5;
+      Tape[k].State := 0;
+    end;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED or CRF_EXPLOITED,
+      'older replay with no native velocity still detects movement through a player wall');
     { the normal wall stops bullets and players }
     Check(G.Ray(-50, 20, 150, 20, GR_BULLET, 0), 'a bullet through a wall is stopped');
     Check(G.Ray(-50, 20, 150, 20, GR_PLAYER, 0), 'a player through a wall is stopped');

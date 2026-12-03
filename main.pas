@@ -1584,6 +1584,7 @@ begin
       if Game.LoadList(Text) then
       begin
       end;
+      if Text = 'mapslist' then ListResendTick := Game.TickCount + 2;
     end
     else if Kind = ACT_MAPVOTE then
     begin
@@ -3161,7 +3162,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 6.0.0 started, loading data in the background.');
+  WriteLn('[ZitroStats] 6.0.1 started, loading data in the background.');
 end;
 
 initialization

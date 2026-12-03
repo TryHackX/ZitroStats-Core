@@ -62,6 +62,9 @@ return [
     // rows on one page of a list
     'per_page' => 30,
 
+    // Private exchange directories, one per game server running tools/map_rotation.py.
+    // Example: [1 => '/var/lib/soldat-rotations/1', 2 => '/var/lib/soldat-rotations/2']
+    'rotation_dirs' => [],
     // a private writable folder for server registry and thumbnail cache; '' = the system's temporary folder
     'data_dir' => '',
 ];

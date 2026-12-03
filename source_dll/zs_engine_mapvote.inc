@@ -269,6 +269,34 @@ end;
 
 { the maps list of the server: at the start of the script, after every map change, after /addmap,
   /delmap and /loadlist, and when the check of main.pas sees another list }
+procedure TZSEngine.PollRotation;
+var Token, Ack: AnsiString;
+    K: Integer;
+begin
+  if GetTickCount64 < QWord(FRotationRetry) then Exit;
+  FRotationRetry := GetTickCount64 + 5000;
+  if not ReadWholeFile(ScriptDir + 'rotation.request',Token,32) or (Length(Token) <> 32) then Exit;
+  for K := 1 to 32 do if not (Token[K] in ['0'..'9','a'..'f']) then Exit;
+  if ReadWholeFile(ScriptDir + 'rotation.ack',Ack,32) and (Ack = Token) then Exit;
+  FRotationRequest := Token;
+  FRotationRetry := GetTickCount64 + 30000;
+  MvAction(ACT_MAPLIST_LOAD, 0, 'mapslist');
+end;
+
+procedure TZSEngine.ConfirmRotation;
+var Expected: TStringArray;
+    Raw, Request: AnsiString;
+    K: Integer;
+begin
+  if FRotationRequest = '' then Exit;
+  if not ReadWholeFile(ScriptDir + 'rotation.request',Request,32) or
+     (Request <> FRotationRequest) or not ReadWholeFile(ResolvePath('mapslist.txt'),Raw,1048576) then Exit;
+  Expected := SplitMapList(Raw);
+  if Length(Expected) <> Length(MV.List) then Exit;
+  for K := 0 to High(Expected) do if not SameText(Expected[K],MV.List[K]) then Exit;
+  if WriteFileAtomic(ScriptDir + 'rotation.ack',Request) then FRotationRequest := '';
+end;
+
 procedure TZSEngine.EvMapList(var E: TZSEvent);
 var
   Line: AnsiString;
@@ -279,6 +307,7 @@ begin
   MV.ListReason := E.I[2];
   MV.ListTick := GameTick;
   MV.ListKnown := True;
+  ConfirmRotation;
   if E.I[2] <> MAPLIST_START then
     Exit;
   { the script started: in the middle of a map, which no vote has to wait for; the vote of the
@@ -888,6 +917,7 @@ procedure TZSEngine.MapVoteSecond;
 var
   Yes, Voters: LongInt;
 begin
+  PollRotation;
   if MV.Active then
   begin
     MvCount(Yes, Voters);

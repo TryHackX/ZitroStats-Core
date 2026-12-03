@@ -127,9 +127,9 @@ const
     'first_played = VALUES(first_played), last_played = VALUES(last_played), updated_at = VALUES(updated_at)';
 
   { [Climb] MySQLTables }
-  CM_COLS: array[0..21] of AnsiString = (
+  CM_COLS: array[0..22] of AnsiString = (
     'server_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL', 'kind VARCHAR(8) NOT NULL DEFAULT ''normal''',
-    'tier INT NOT NULL DEFAULT 0', 'tier_used INT NOT NULL DEFAULT 1', 'tier_suggested INT NOT NULL DEFAULT 0',
+    'review_percent INT NULL', 'tier INT NOT NULL DEFAULT 0', 'tier_used INT NOT NULL DEFAULT 1', 'tier_suggested INT NOT NULL DEFAULT 0',
     'runs INT NOT NULL DEFAULT 0', 'finishes INT NOT NULL DEFAULT 0', 'resets INT NOT NULL DEFAULT 0',
     'seconds BIGINT NOT NULL DEFAULT 0', 'first_id INT NOT NULL DEFAULT 0', 'first_date DATETIME NULL',
     'min_ticks INT NOT NULL DEFAULT 0', 'checkpoints VARCHAR(1024) NOT NULL DEFAULT ''''',
@@ -139,14 +139,14 @@ const
   CM_KEYS = 'PRIMARY KEY (server_id, map_name)';
   SQL_CM_COLS = 'server_id, map_name, kind, tier, tier_used, tier_suggested, runs, finishes, resets, seconds, first_id, ' +
     'first_date, min_ticks, checkpoints, pure_wr_ticks, pure_wr_id, pure_finishers, save_wr_ticks, save_wr_id, ' +
-    'save_finishers, updated_at, finish_histogram';
+    'save_finishers, updated_at, review_percent, finish_histogram';
   SQL_CM_TAIL = 'ON DUPLICATE KEY UPDATE kind = VALUES(kind), tier = VALUES(tier), tier_used = VALUES(tier_used), ' +
     'tier_suggested = VALUES(tier_suggested), runs = VALUES(runs), finishes = VALUES(finishes), resets = VALUES(resets), ' +
     'seconds = VALUES(seconds), first_id = VALUES(first_id), first_date = VALUES(first_date), ' +
     'min_ticks = VALUES(min_ticks), checkpoints = VALUES(checkpoints), pure_wr_ticks = VALUES(pure_wr_ticks), ' +
     'pure_wr_id = VALUES(pure_wr_id), pure_finishers = VALUES(pure_finishers), save_wr_ticks = VALUES(save_wr_ticks), ' +
     'save_wr_id = VALUES(save_wr_id), save_finishers = VALUES(save_finishers), updated_at = VALUES(updated_at), ' +
-    'finish_histogram = VALUES(finish_histogram)';
+    'review_percent = VALUES(review_percent), finish_histogram = VALUES(finish_histogram)';
   CT_COLS: array[0..16] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'best_ticks INT NOT NULL DEFAULT 0', 'best_ms BIGINT NOT NULL DEFAULT 0',
@@ -161,7 +161,7 @@ const
     'best_date = VALUES(best_date), finishes = VALUES(finishes), runs = VALUES(runs), last_date = VALUES(last_date), ' +
     'status = VALUES(status), approved_ticks = VALUES(approved_ticks), rank_pos = VALUES(rank_pos), ' +
     'points = VALUES(points), best_run = VALUES(best_run), splits = VALUES(splits), updated_at = VALUES(updated_at)';
-  CR_COLS: array[0..26] of AnsiString = (
+  CR_COLS: array[0..27] of AnsiString = (
     'server_id INT NOT NULL', 'run_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'player_name VARCHAR(64) NOT NULL DEFAULT ''''', 'ticks INT NOT NULL DEFAULT 0',
     'ms BIGINT NOT NULL DEFAULT 0', 'run_date DATETIME NULL', 'status VARCHAR(12) NOT NULL DEFAULT ''approved''',
@@ -169,17 +169,17 @@ const
     'saves INT NOT NULL DEFAULT 0', 'max_step_px DOUBLE NOT NULL DEFAULT 0', 'prev_ticks INT NOT NULL DEFAULT 0',
     'splits VARCHAR(255) NOT NULL DEFAULT ''''', 'replay TINYINT NOT NULL DEFAULT 0', 'demo VARCHAR(128) NULL',
     'demo_at INT NOT NULL DEFAULT 0', 'decided_by VARCHAR(64) NULL', 'decided_at DATETIME NULL', 'reason VARCHAR(255) NULL',
-    'updated_at DATETIME NULL', 'squad TEXT NULL', 'route_id VARCHAR(25) NULL', 'route_zones VARCHAR(1024) NULL');
+    'updated_at DATETIME NULL', 'squad TEXT NULL', 'route_id VARCHAR(25) NULL', 'route_zones VARCHAR(1024) NULL', 'game_views INT NOT NULL DEFAULT 0');
   CR_KEYS = 'PRIMARY KEY (server_id, run_id), KEY idx_map (server_id, map_name), KEY idx_status (server_id, status), ' +
     'KEY idx_map_time (server_id, map_name, climb_mode, ticks, run_id)';
   SQL_CR_COLS = 'server_id, run_id, account_id, map_name, climb_mode, player_name, ticks, ms, run_date, status, flags, ' +
     'flag_bits, loads, saves, max_step_px, prev_ticks, splits, replay, demo, demo_at, decided_by, decided_at, reason, updated_at, ' +
-    'squad, route_id, route_zones';
+    'squad, route_id, route_zones, game_views';
   SQL_CR_TAIL = 'ON DUPLICATE KEY UPDATE account_id = VALUES(account_id), player_name = VALUES(player_name), ' +
     'status = VALUES(status), flags = VALUES(flags), flag_bits = VALUES(flag_bits), max_step_px = VALUES(max_step_px), ' +
     'replay = VALUES(replay), demo = VALUES(demo), demo_at = VALUES(demo_at), decided_by = VALUES(decided_by), ' +
     'decided_at = VALUES(decided_at), reason = VALUES(reason), updated_at = VALUES(updated_at), squad = VALUES(squad), ' +
-    'route_id = VALUES(route_id), route_zones = VALUES(route_zones)';
+    'route_id = VALUES(route_id), route_zones = VALUES(route_zones), game_views = VALUES(game_views)';
   MEMBER_COLS: array[0..2] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'run_id INT NOT NULL');
   MEMBER_KEYS = 'PRIMARY KEY (server_id, account_id, run_id), KEY idx_run (server_id, run_id)';
@@ -204,7 +204,7 @@ type
   TMirrorClimbMap = record
     Name, Kind, Zones: AnsiString;
     FinishHistory: TFinishHistory;
-    Tier, TierUsed, TierSug, Runs, Finishes, Resets, FirstId, MinTicks: LongInt;
+    Tier, TierUsed, TierSug, Runs, Finishes, Resets, FirstId, MinTicks, ReviewPercent: LongInt;
     PureWr, PureWrId, PureN, SaveWr, SaveWrId, SaveN: LongInt;
     Seconds: Int64;
     FirstDate: TDateTime;
@@ -219,6 +219,7 @@ type
 
   TMirrorClimbRun = record
     RunId, AccountId, Mode, Ticks, Status, Flags, Loads, Saves, MaxStep, PrevTicks, DemoAt: LongInt;
+    GameViews: LongInt;
     MapName, PlayerName, Splits, DecidedBy, Reason, Demo, RouteId, RouteZones: AnsiString;
     Members: TIntArray;
     WriteMembers: Boolean;
@@ -1023,7 +1024,7 @@ begin
           MyInt(Seconds) + ', ' + MyInt(FirstId) + ', ' + MyDate(FirstDate) + ', ' + MyInt(MinTicks) + ', ' +
           MyStrMax(Zones, 1024) + ', ' + MyInt(PureWr) + ', ' + MyInt(PureWrId) + ', ' + MyInt(PureN) + ', ' +
           MyInt(SaveWr) + ', ' + MyInt(SaveWrId) + ', ' + MyInt(SaveN) + ', ' + Stamp + ', ' +
-          MyStr(FinishHistoryJSON(FinishHistory, FServerId)) + ')');
+          MyInt(ReviewPercent) + ', ' + MyStr(FinishHistoryJSON(FinishHistory, FServerId)) + ')');
     Rows.Flush;
   finally
     Rows.Free;
@@ -1061,7 +1062,7 @@ begin
           NullOr(CpToUtf8(Demo, FCodepage), 128) + ', ' + MyInt(DemoAt) + ', ' +
           NullOr(CpToUtf8(DecidedBy, FCodepage), 64) + ', ' + MyDate(DecidedDate) + ', ' +
           NullOr(CpToUtf8(Reason, FCodepage), 255) + ', ' + Stamp + ', ' + NullOr(CpToUtf8(Squad, FCodepage), 60000) + ', ' +
-          NullOr(RouteId, 25) + ', ' + MyStrMax(RouteZones, 1024) + ')');
+          NullOr(RouteId, 25) + ', ' + MyStrMax(RouteZones, 1024) + ', ' + MyInt(GameViews) + ')');
     end;
     Rows.Flush;
   finally
@@ -1892,6 +1893,7 @@ begin
       Seconds := E.DB.Maps[M].ClimbSeconds;
       FirstId := E.DB.Maps[M].ClimbFirstId;
       FirstDate := E.DB.Maps[M].ClimbFirstTime;
+      ReviewPercent := E.Cfg.ClimbReviewImprove;
       MinTicks := E.DB.Maps[M].ClimbMinTicks;
       Zones := E.DB.Maps[M].ClimbZones;
       FinishHistory := E.DB.Maps[M].ClimbFinishHistory;
@@ -1982,6 +1984,7 @@ begin
   Batch.ClimbRuns[RunRows].PrevTicks := CR^.PrevTicks;
   Batch.ClimbRuns[RunRows].Splits := SplitsText(CR^.Splits);
   Batch.ClimbRuns[RunRows].RouteId := CR^.RouteId;
+  Batch.ClimbRuns[RunRows].GameViews := CR^.GameViews;
   Batch.ClimbRuns[RunRows].RouteZones := CR^.RouteZones;
   Batch.ClimbRuns[RunRows].Replay := CR^.Replay;
   Batch.ClimbRuns[RunRows].Demo := CR^.Demo;

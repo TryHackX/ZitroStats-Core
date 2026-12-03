@@ -1,4 +1,4 @@
-ZitroStats 6.0.0 - example settings
+ZitroStats 6.0.1 - example settings
 =================================
 
 Ready settings for the usual kinds of server. Each file is the whole settings.ini of ZitroStats

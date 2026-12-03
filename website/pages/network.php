@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 function network_page(string $page): void
 {
+    if ($page === 'server') { redirect(url(['p'=>'maplist'])); }
     if ($page === 'recent') { page_recent(); return; }
     if ($page === 'seasons') {
         page_head(t('seasons_title'),'seasons');
@@ -22,6 +23,7 @@ function network_page(string $page): void
     echo '<h1>'.h($page === 'home' && server_scope_param() !== 'all' ? t('select_servers') : t($titles[$page])).'</h1>';
     $find = get_str('q',64);
     if ($page === 'home') {
+        echo rotation_link();
         echo '<form method="get" class="card toolbar"><input type="hidden" name="choose_servers" value="1">';
         echo '<fieldset class="filters"><legend>'.h(t('select_servers')).'</legend>';
         $selected = selected_servers();
@@ -144,21 +146,26 @@ function network_runs(string $page, string $find): void
     }
     $total = (int)val('SELECT COUNT(*)'.$from,$args);
     [$off,$pages,$n,$per] = paging($total,$page==='home' ? 1 : get_int('rp',1),$page==='home' ? 8 : 0);
-    $runs = rows('SELECT server_id,run_id,map_name,climb_mode,ms,status,player_name,run_date'.$from
-        .' ORDER BY run_date DESC,server_id,run_id DESC LIMIT ?,?',array_merge($args,[$off,$per]));
+    $columns=['map'=>'map_name','player'=>'player_name','time'=>'ms','views'=>'views','date'=>'run_date','server'=>'server_id'];
+    $order=table_order($columns,'rorder');
+    $params=['p'=>$page,'q'=>$find,'order'=>order_param(table_order(network_map_columns())),'mp'=>get_int('mp',1)];
+    $runs = rows('SELECT '.run_views_sql().',server_id,run_id,map_name,climb_mode,ms,status,player_name,run_date'.$from
+        .' ORDER BY '.table_order_sql($order,$columns,'run_date DESC,server_id,run_id DESC').' LIMIT ?,?',array_merge($args,[$off,$per]));
     echo '<section class="card" id="runs">';
     if ($page!=='recent') echo '<h2>'.site_icon('history') . h(t('last_runs')).'</h2>';
     if ($runs) {
+        $ratings=run_list_scores($runs);
         echo '<div class="scroll"><table class="list"><thead><tr>';
-        foreach (['nav_server','map','player','time','date'] as $t) echo '<th>'.h(t($t)).'</th>';
-        echo '</tr></thead><tbody>';
+        foreach (['server'=>'nav_server','map'=>'map','player'=>'player','time'=>'time','views'=>'run_views','date'=>'date'] as $key=>$label)
+            echo order_header($key,t($label),$order,$params,'','runs','rorder');
+        echo '<th>'.h(t('stars_run')).'</th></tr></thead><tbody>';
         foreach ($runs as $r) {
             $sid=(int)$r['server_id'];
             echo '<tr><td>'.h(cfg('servers')[$sid]).'</td><td>'.map_cell($r['map_name'],'xs',$sid).' <span class="mode">'.h(mode_name($r['climb_mode'])).'</span></td><td>'.h($r['player_name']).'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']])).'">'.h(fmt_ms($r['ms'])).'</a> '
-                .($r['status']==='approved' ? '' : status_badge($r['status'])).'</td><td>'.h(fmt_date($r['run_date'])).'</td></tr>';
+                .($r['status']==='approved' ? '' : status_badge($r['status'])).'</td><td>'.fmt_num($r['views']).'</td><td>'.h(fmt_date($r['run_date'])).'</td><td>'.run_list_stars($r,$ratings).'</td></tr>';
         }
         echo '</tbody></table></div>';
-        if ($page !== 'home') echo pager($n,$pages,['p'=>$page,'q'=>$find,'order'=>order_param(table_order(network_map_columns())),'mp'=>get_int('mp',1)],'runs','rp')
+        if ($page !== 'home') echo pager($n,$pages,$params+['rorder'=>order_param($order)],'runs','rp')
             .'<p><a href="'.h(url(['p'=>'recent','q'=>$find])).'">'.h(t('all_runs')).' &rarr;</a></p>';
         elseif ($pages>1) echo '<p><a href="'.h(url(['p'=>'recent'])).'">'.h(t('all_runs')).'</a></p>';
     } else echo '<p class="dim">'.h(t('none_yet')).'</p>';

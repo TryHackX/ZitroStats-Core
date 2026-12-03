@@ -443,6 +443,7 @@ begin
       if (E.I[2] >= 1) and (E.I[2] <= MAX_PLAYERS) then
       begin
         FRpBotSlot := E.I[2];
+        ClimbRecordPlay;
         if FRpMode = REPLAY_LOOP then
           Say(FRpSlot, 'Replay bot ready. Use !watch to spectate.', CLR_GOOD)
         else
@@ -1178,6 +1179,7 @@ var
   F: TTapeFrameArray;
   Info: TZrepInfo;
   Step: Single;
+  Geo: TGeoMap;
   Job: TStoreJob;
   k: LongInt;
   T: PClimbTime;
@@ -1195,11 +1197,11 @@ begin
   end
   else
   begin
-    Step := TapeMaxStep(F);
-    if Assigned(FGeo) and SameText(FGeo.Name, CR^.MapName) then
-      CR^.Flags := CR^.Flags or TapeRouteFlags(F,FGeo)
-    else
-      CR^.Flags := CR^.Flags or TapeRouteFlags(F,nil);
+    Geo := nil;
+    if Assigned(FGeo) and SameText(FGeo.Name, CR^.MapName) then Geo := FGeo;
+    Step := TapeMaxStep(F, Geo);
+    CR^.Flags := CR^.Flags or TapeRouteFlags(F, Geo);
+    Ask := CR^.Flags and (CRF_EXPLOITED or CRF_EXTENDED) <> 0;
     CR^.MaxStep := Round(Step * 10);
     if (Cfg.ClimbMaxStep > 0) and (Step > Cfg.ClimbMaxStep) then
     begin
@@ -1227,7 +1229,7 @@ begin
   end;
   { the tape found something (a teleport, a record without a replay): the run waits, and the admins hear
     it - also when it waited already for another reason }
-  if Ask and (CR^.Status in [CLIMB_APPROVED, CLIMB_PENDING]) then
+  if Ask and (CR^.DecidedBy = '') and (CR^.Status in [CLIMB_APPROVED, CLIMB_PENDING]) then
   begin
     if CR^.Status = CLIMB_APPROVED then
     begin

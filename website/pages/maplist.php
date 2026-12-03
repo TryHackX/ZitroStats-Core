@@ -1,0 +1,213 @@
+<?php
+declare(strict_types=1);
+
+function rotation_size(int $bytes): string
+{
+    return $bytes<1048576 ? number_format($bytes/1024,1).' KiB' : number_format($bytes/1048576,1).' MiB';
+}
+
+function rotation_upload_form(int $sid,array $policy): void
+{
+    if (!rotation_can_upload($policy)) return;
+    $provider=captcha_for('upload');
+    if (!$provider && !function_exists('imagepng')) return;
+    echo '<details class="card"><summary>'.site_icon('upload').' '.h(rot_label('Submit a map package','Zgłoś paczkę map')).'</summary>'
+        .'<form class="form site-settings" method="post" enctype="multipart/form-data">'.csrf_field()
+        .'<label>ZIP · '.(int)$policy['size'].' MiB<input name="package" type="file" accept=".zip" required></label>'
+        .'<small>maps/*.pms · scenery-gfx/ · textures/ · textures/edges/</small>';
+    if ($provider) echo captcha_widget('upload').'<script defer src="'.h(CAPTCHA_PROVIDERS[$provider['provider']][3]).'"></script>';
+    else {
+        $nonce=local_challenge('upload:'.$sid);
+        echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label>'.h(t('report_code'))
+            .'<img width="166" height="48" alt="'.h(t('report_code')).'" src="'.h(url(['s'=>$sid,'p'=>'api','f'=>'reportimg','nonce'=>$nonce])).'">'
+            .'<input name="code" minlength="6" maxlength="6" autocomplete="off" required></label>';
+    }
+    echo '<button class="primary">'.h(rot_label('Submit for review','Wyślij do sprawdzenia')).'</button></form></details>';
+}
+
+function page_maplist(): void
+{
+    $multi=all_servers_view();
+    $sid=server_id();
+    $servers=$multi?selected_servers():[$sid=>registered_servers()[$sid]];
+    $dir=$multi?null:rotation_dir($sid);
+    if ($_SERVER['REQUEST_METHOD']==='POST') {
+        if (!$dir) { page_error(403,t('not_found')); return; }
+        try {
+            $id=rotation_upload($dir,$sid,rotation_policy($sid));
+            flash('ok',rot_label('Package submitted','Paczka w kolejce').' · '.substr($id,0,8));
+        } catch (DomainException $e) { flash('bad',$e->getMessage()); }
+        redirect(url(['p'=>'maplist','s'=>$sid]));
+    }
+    $thumb=get_str('image',64);
+    if ($thumb!=='') {
+        if (!$dir || !preg_match('/^[a-f0-9]{64}$/D',$thumb) || !is_file($dir.'/thumbs/'.$thumb.'.png') || (!is_admin() && !in_array($thumb,array_column(rotation_catalog($sid)['rows'] ?? [],'thumb'),true))) { page_error(404,t('not_found')); return; }
+        session_write_close();
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: image/png'); header('Cache-Control: private, max-age=86400');
+        readfile($dir.'/thumbs/'.$thumb.'.png'); return;
+    }
+    if (get_str('download',4)==='zip') {
+        if (!$dir || !is_file($dir.'/rotation.zip') || !($f=fopen($dir.'/rotation.zip','rb'))) { page_error(404,t('not_found')); return; }
+        session_write_close();
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="soldat-rotation-'.$sid.'.zip"');
+        header('Content-Length: '.fstat($f)['size']);
+        header('Cache-Control: no-cache');
+        fpassthru($f); fclose($f); return;
+    }
+    $title=rot_label('Map rotation','Maplista');
+    // Creating the one-use challenge requires the open session. page_head releases it.
+    ob_start();
+    if ($dir) rotation_upload_form($sid,rotation_policy($sid));
+    $uploadForm=ob_get_clean();
+    page_head($title,'server');
+    echo '<h1>'.site_icon('maps').' '.h($title).'</h1>';
+    echo $uploadForm;
+    $q=get_str('q',100);
+    echo '<form method="get" class="filters"><input type="hidden" name="p" value="maplist"><input type="hidden" name="s" value="'.h(server_scope_param()).'">'
+        .'<input type="search" name="q" value="'.h($q).'" placeholder="'.h(t('find_map')).'"><button>'.h(t('search')).'</button></form>';
+    $flat=[];
+    foreach ($servers as $id=>$server) {
+        $catalog=rotation_catalog((int)$id);
+        echo '<section class="card"><h2><a href="'.h(url(['p'=>'maplist','s'=>$id])).'">'.h($server['name']).'</a></h2>';
+        if (!$catalog) { echo '<p class="dim">'.h(rot_label('Rotation has not been indexed.','Maplista czeka na indeksowanie.')).'</p></section>'; continue; }
+        echo '<div class="filters"><span>'.count($catalog['rows']).' '.h(t('maps')).'</span><a class="action" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'zip'])).'">'
+            .site_icon('download').' ZIP · '.h(rotation_size($catalog['zip_bytes'])).'</a>';
+        if (is_admin()) echo '<a href="'.h(url(['s'=>$id,'p'=>'admin','a'=>'maplist'])).'">'.h(rot_label('Manage rotation','Zarządzaj rotacją')).'</a>';
+        echo '</div>';
+        if ($catalog['issues']) echo '<small>'.h(rot_label('Package warnings','Uwagi do paczki')).' · '.(int)$catalog['issues'].' (missing-assets.txt)</small>';
+        echo '</section>';
+        foreach ($catalog['rows'] as $i=>$r) if ($q==='' || mb_stripos($r['name'],$q)!==false) $flat[]=[$id,$i+1,$r,$catalog['revision']];
+    }
+    [$off,$pages,$page,$per]=paging(count($flat),get_int('page',1),30);
+    echo '<section class="card flush"><div class="scroll"><table class="list"><thead><tr><th>#</th>'.($multi?'<th>'.h(t('nav_server')).'</th>':'')
+        .'<th>'.h(t('map')).'</th><th>PMS</th><th>'.h(rot_label('Dimensions','Wymiary')).'</th><th>'.h(rot_label('Polygons','Polygony')).'</th><th>'.h(rot_label('Assets','Zasoby')).'</th>'
+        .(is_admin()?'<th></th>':'').'</tr></thead><tbody>';
+    foreach (array_slice($flat,$off,$per) as [$id,$rank,$r,$rev]) {
+        echo '<tr><td>'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td>'.rotation_image($r,$id).' <strong>'.h($r['name']).'</strong>';
+        if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
+        echo '</td><td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
+            .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td>'.(is_admin()?'<td>'.rotation_button($id,$r['name'],$rev,true).'</td>':'').'</tr>';
+    }
+    echo '</tbody></table></div>'.pager($page,$pages,['p'=>'maplist','q'=>$q]).'</section>';
+    if (!$flat) echo '<p class="dim">'.h(t('none_yet')).'</p>';
+    page_foot();
+}
+
+function rotation_image(array $row,int $id): string
+{
+    $full=map_thumb($row['name'],'xs',$id);
+    if ($full!=='' || empty($row['thumb'])) return $full;
+    return '<img class="thumb xs" loading="lazy" decoding="async" width="160" height="120" alt="" src="'.h(url(['s'=>$id,'p'=>'maplist','image'=>$row['thumb']])).'">';
+}
+
+function rotation_admin(): void
+{
+    require_admin();
+    $sid=server_id(); $dir=rotation_dir($sid);
+    $target=['p'=>'admin','a'=>'maplist','s'=>$sid];
+    $catalog=rotation_catalog($sid);
+    if ($_SERVER['REQUEST_METHOD']==='POST') {
+        $id=null;
+        try {
+            if (!$dir || !csrf_ok()) rotation_input_error(t('form_expired'));
+            $action=post_str('action',12);
+            if ($action==='policy') {
+                $policy=['group'=>post_str('group',8),'unit'=>post_str('unit',8)];
+                if (!in_array($policy['group'],['off','admins','members','all'],true) || !in_array($policy['unit'],['minutes','hours','days'],true)) rotation_input_error(t('invalid_server'));
+                foreach (['count'=>100,'period'=>30,'size'=>64,'daily'=>1024] as $field=>$max) {
+                    $v=filter_var($_POST[$field]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>$max]]);
+                    if ($v===false) rotation_input_error(t('invalid_server'));
+                    $policy[$field]=$v;
+                }
+                write_site_file('map-uploads-'.$sid.'.json',json_encode($policy,JSON_THROW_ON_ERROR));
+                flash('ok',rot_label('Upload policy saved.','Zapisano zasady wysyłania.'));
+            } else {
+                if (!in_array($action,['replace','add','remove','approve','reject'],true) || !$catalog) rotation_input_error(t('adm_bad_action'));
+                $rev=post_str('revision',64);
+                if (($action!=='reject') && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
+                $job=['action'=>$action,'revision'=>$rev];
+                if ($action==='replace') {
+                    $text=$_POST['names']??'';
+                    if (!is_string($text) || strlen($text)>1048576) rotation_input_error(t('adm_bad_action'));
+                    $job['names']=preg_split('/\R/u',trim($text),-1,PREG_SPLIT_NO_EMPTY);
+                    if (!$job['names'] || count($job['names'])>20000) rotation_input_error(t('adm_bad_action'));
+                } elseif ($action==='add' || $action==='remove') $job['name']=post_str('name',120);
+                else {
+                    $job['ref']=post_str('ref',32);
+                    if (!preg_match('/^[a-f0-9]{32}$/D',$job['ref'])) rotation_input_error(t('adm_bad_action'));
+                    $job['append']=isset($_POST['append']);
+                }
+                $id=rotation_queue($dir,$job);
+                flash('ok',rot_label('Queued for the game host.','Wysłano do obsługi na serwerze gry.'));
+            }
+        } catch (DomainException $e) { flash('bad',$e->getMessage()); }
+        redirect(url($target+($id?['job'=>$id]:[])));
+    }
+    $title=rot_label('Map rotation','Maplista');
+    page_head($title,'admin'); admin_tabs('maplist');
+    echo '<h1>'.site_icon('maps').' '.h($title).' · '.h(server_name()).'</h1>';
+    if (!$dir || !$catalog) {
+        echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL-EN.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-EN.md.')).'</p>'; page_foot(); return;
+    }
+    $job=get_str('job',32);
+    if (preg_match('/^[a-f0-9]{32}$/D',$job)) {
+        $p=$dir.'/jobs/'.$job.'.json';
+        $result=is_file($p)?json_decode(file_get_contents($p),true):[];
+        echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce'))).'</p>';
+    }
+    $reload=is_file($dir.'/reload.json')?json_decode(file_get_contents($dir.'/reload.json'),true):[];
+    if ($reload) {
+        $labels=['pending'=>rot_label('Saved · awaiting confirmation from the game','Zapisano · oczekiwanie na potwierdzenie gry'),'loaded'=>rot_label('Loaded by the game','Gra potwierdziła wczytanie'),'conflict'=>rot_label('The list changed on disk','Lista zmieniła się na dysku')];
+        echo '<p class="note">'.h($labels[$reload['status']]??'').'</p>';
+    }
+    $fields=csrf_field().'<input type="hidden" name="revision" value="'.h($catalog['revision']).'">';
+    echo rotation_link().'<section class="card"><h2>'.h(rot_label('Edit rotation order','Edytuj kolejność map')).'</h2><form class="form" method="post">'.$fields
+        .'<label>'.h(rot_label('One installed map per line','Jedna zainstalowana mapa na wiersz')).'<textarea style="box-sizing:border-box;width:100%;max-width:100%" rows="9" name="names" required>'.h(implode("\n",array_column($catalog['rows'],'name'))).'</textarea></label>'
+        .'<button class="primary" name="action" value="replace">'.h(rot_label('Save and reload','Zapisz i wczytaj')).'</button></form>'
+        .'<form method="post" class="filters">'.$fields.'<input required name="name" list="installed-maps" placeholder="'.h(t('find_map')).'"><datalist id="installed-maps">';
+    foreach ($catalog['installed'] as $name) echo '<option value="'.h($name).'"></option>';
+    echo '</datalist><button name="action" value="add">'.h(rot_label('Add to rotation','Dodaj do rotacji')).'</button></form></section>';
+    rotation_admin_reviews($dir,$fields);
+    $policy=rotation_policy($sid);
+    echo '<section class="card"><h2>'.h(rot_label('Upload policy','Zasady wysyłania')).'</h2><form method="post" class="form site-settings">'.csrf_field()
+        .'<label>'.h(rot_label('Who may submit','Kto może wysyłać')).'<select name="group">';
+    foreach (['off'=>rot_label('Disabled','Wyłączone'),'admins'=>rot_label('Administrators','Administratorzy'),'members'=>rot_label('Signed-in players','Zalogowani gracze'),'all'=>rot_label('Everyone','Wszyscy')] as $k=>$label)
+        echo '<option value="'.$k.'"'.($k===$policy['group']?' selected':'').'>'.h($label).'</option>';
+    echo '</select></label>';
+    foreach (['count'=>[rot_label('Package limit','Limit paczek'),100],'period'=>[rot_label('Window length','Długość okresu'),30],'size'=>[rot_label('Maximum ZIP (MiB)','Maks. ZIP (MiB)'),64],'daily'=>[rot_label('MiB per 24 hours','MiB na 24 godziny'),1024]] as $key=>[$label,$max])
+        echo '<label>'.h($label).'<input type="number" min="1" max="'.$max.'" name="'.$key.'" required value="'.(int)$policy[$key].'"></label>';
+    echo '<label>'.h(rot_label('Window unit','Jednostka okresu')).'<select name="unit">';
+    foreach (['minutes'=>'minuty','hours'=>'godziny','days'=>'dni'] as $u=>$pl)
+        echo '<option value="'.$u.'"'.($policy['unit']===$u?' selected':'').'>'.h(rot_label($u,$pl)).'</option>';
+    echo '</select></label><button name="action" value="policy">'.h(rot_label('Save upload policy','Zapisz zasady wysyłania')).'</button></form></section>';
+    page_foot();
+}
+
+function rotation_admin_reviews(string $dir,string $fields): void
+{
+    echo '<section class="card"><h2>'.h(rot_label('Map submissions','Zgłoszone paczki map')).'</h2>';
+    $files=glob($dir.'/reviews/*.json')?:[];
+    usort($files,static fn($a,$b)=>filemtime($b)<=>filemtime($a));
+    [$off,$pages,$page,$per]=paging(count($files),get_int('reviewpage',1),12);
+    if (!$files) echo '<p class="dim">'.h(t('none_yet')).'</p>';
+    foreach (array_slice($files,$off,$per) as $file) {
+        $r=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);
+        echo '<details class="card"><summary>'.h(implode(', ',array_column($r['maps'],'name')) ?: substr($r['id'],0,8)).' · '.h($r['status']).' · '.h(rotation_size($r['bytes'])).'</summary>';
+        if (!empty($r['error'])) echo '<p>'.h($r['error']).'</p>';
+        foreach ($r['maps'] as $map) {
+            echo '<p><img class="thumb xs" loading="lazy" alt="" src="'.h(url(['p'=>'maplist','s'=>server_id(),'image'=>$map['thumb']])).'"> <strong>'.h($map['name']).'</strong> · '.(int)$map['width'].' × '.(int)$map['height'].' · '.(int)$map['polygons'].' '.h(rot_label('polygons','polygonów')).' · '.count($map['assets']).' '.h(rot_label('assets','zasobów')).'</p>';
+            if ($map['missing']) echo '<p>'.h(rot_label('Missing','Braki')).' · '.h(implode(', ',$map['missing'])).'</p>';
+        }
+        if ($r['conflicts']) echo '<p>'.h(rot_label('Conflicting files','Konflikty plików')).' · '.h(implode(', ',$r['conflicts'])).'</p>';
+        echo '<ul>';
+        foreach ($r['files'] as $name=>$item) echo '<li>'.h($name).' · '.h(rotation_size($item['bytes'])).'</li>';
+        echo '</ul>';
+        if ($r['status']==='pending') echo '<form method="post" class="filters">'.$fields.'<input type="hidden" name="ref" value="'.h($r['id']).'">'
+            .'<label><input type="checkbox" name="append"> '.h(rot_label('Also add to rotation','Dopisz do rotacji')).'</label><button name="action" value="approve">'.h(rot_label('Approve and install','Zatwierdź i zainstaluj')).'</button><button name="action" value="reject">'.h(rot_label('Reject','Odrzuć')).'</button></form>';
+        echo '</details>';
+    }
+    echo pager($page,$pages,['p'=>'admin','a'=>'maplist'],'','reviewpage').'</section>';
+}

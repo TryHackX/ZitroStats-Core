@@ -1771,7 +1771,7 @@ begin
 
   { maps }
   else if Cmd = 'mapstats' then
-    CmdMapStats(E, Slot, Rest)
+    if E.ClimbOn then CmdClimbMapInfo(E, Slot, Rest) else CmdMapStats(E, Slot, Rest)
   else if Cmd = 'topmaps' then
   begin
     if (Rest = '') or (StrToIntDef(Rest, -1) > 0) then

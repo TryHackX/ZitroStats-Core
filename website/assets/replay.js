@@ -1276,7 +1276,7 @@
       this.demos.forEach(function (d, i) {
         var p = d.sum.players.filter(function (x) { return x.moves > 0; })[0];
         var tr = p && self.demoTrack(p, d.meta.color || PALETTE[i % PALETTE.length], d.demo, d.meta.label);
-        if (tr) self.tracks.push(tr);
+        if (tr) { Object.assign(tr.meta, d.meta); self.tracks.push(tr); }
       });
       this.len = this.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
       this.follow = this.tracks.length > 0;
@@ -1850,6 +1850,15 @@
     if (!this.tracks.length) return;
     if (!this.playing && this.t >= this.len) this.t = 0;
     this.playing = !this.playing;
+    if (this.playing) this.tracks.forEach(function (track) {
+      var m = track.meta;
+      if (!m.viewUrl || !m.run || !m.date || m.playCounted) return;
+      m.playCounted = true;
+      fetch(m.viewUrl, { method: 'POST', credentials: 'same-origin', keepalive: true,
+        body: new URLSearchParams({run: m.run, date: m.date, csrf: m.csrf})
+      }).then(function (response) { if (!response.ok) m.playCounted = false; })
+        .catch(function () { m.playCounted = false; });
+    });
     this.btnPlay.textContent = this.playing ? this.L.pause : this.L.play;
     this.last = performance.now();
   };

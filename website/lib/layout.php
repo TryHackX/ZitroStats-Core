@@ -15,7 +15,7 @@ function site_icon(string $key): string
         'calendar'=>'calendar-days', 'filters'=>'sliders', 'download'=>'download', 'edit'=>'pen-to-square',
         'add'=>'plus', 'ban'=>'ban', 'unlock'=>'unlock', 'save'=>'floppy-disk', 'review'=>'eye',
         'delete'=>'trash-can', 'reject'=>'xmark', 'chart'=>'chart-line', 'teams'=>'users', 'kit'=>'bandage',
-        'upload'=>'upload', 'file'=>'file',
+        'upload'=>'upload', 'file'=>'file', 'flag'=>'flag',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -36,7 +36,7 @@ function page_head(string $title, string $active = '', string $description = '',
     ];
     if (all_servers_view()) {
         $modes=array_column(selected_servers(),'mode');
-        $nav=array_intersect_key($nav,array_flip(['home','maps','recent','players','weapons','seasons']));
+        $nav=array_intersect_key($nav,array_flip(['home','maps','recent','players','weapons','seasons','server']));
         if (!array_diff($modes,['climb'])) unset($nav['weapons']);
         if (!array_intersect($modes,['climb','mixed'])) unset($nav['recent']);
     } elseif (server_mode()==='climb') {
@@ -50,7 +50,7 @@ function page_head(string $title, string $active = '', string $description = '',
         $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
     }
     header('Content-Type: text/html; charset=utf-8');
-    echo '<!doctype html><html lang="' . h(lang()) . '"><head><meta charset="utf-8">';
+    echo '<!doctype html><html lang="' . h(lang()) . '" data-theme="'.h(site_theme()).'"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
     $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
     if ($hasVoteForm || isset($_SESSION['player']) || is_admin() || in_array(get_str('p'),['maps','login','admin','account'],true)) header('Cache-Control: private, no-store');

@@ -48,7 +48,7 @@ const
   CRF_EXTENDED = 128;
   CRF_CLASSIFIED = 256;   { geometry and the recorded movement were available }
   CLIMB_REC_VERSION = 3;
-  CLIMB_RUN_VERSION = 5;
+  CLIMB_RUN_VERSION = 6;
   { the checkpoints a map may have (/climb_cp) }
   CLIMB_CP_MAX = 16;
 
@@ -119,6 +119,7 @@ type
     PrevDate: Double;
     { the ticks from the start to every checkpoint }
     Splits: TClimbSplits;
+    GameViews: LongInt;
     RouteId, RouteZones: AnsiString;  { version 5: the course used for these splits }
     PlayerName: AnsiString;      { the name at the finish }
     DecidedBy: AnsiString;
@@ -472,6 +473,7 @@ begin
   R.Splits := nil;
   R.RouteId := '';
   R.RouteZones := '';
+  R.GameViews := 0;
   R.PlayerName := '';
   R.DecidedBy := '';
   R.DecidedDate := 0;
@@ -572,6 +574,7 @@ begin
   PutSquad(B, R.Squad);
   PutText(B, R.RouteId, 25);
   PutText(B, R.RouteZones, 1024);
+  PutInt(B, R.GameViews);
   Result := Done(B);
 end;
 
@@ -619,7 +622,8 @@ begin
     R.RouteId := TakeText(C);
     R.RouteZones := TakeText(C);
   end;
-  Result := not C.Bad and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
+  if Version >= 6 then R.GameViews := TakeInt(C);
+  Result := not C.Bad and (R.GameViews >= 0) and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
 end;
 
 end.

@@ -21,6 +21,15 @@ function write_site_file(string $name, string $data): void
     }
 }
 
+const SITE_THEMES = ['orange','blue','teal','violet'];
+
+function site_theme(): string
+{
+    $file=site_state_path('theme.txt');
+    $theme=is_file($file) ? trim((string)file_get_contents($file)) : 'orange';
+    return in_array($theme,SITE_THEMES,true) ? $theme : 'orange';
+}
+
 function login_policy(): array
 {
     $file = site_state_path('login-policy.json');

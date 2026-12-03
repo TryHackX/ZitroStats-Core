@@ -59,6 +59,45 @@ function run_rating_key(array $r): string
     return $r['run_id'].'@'.$r['run_date'];
 }
 
+function rating_tile(string $widget,string $label): string
+{
+    return $widget==='' ? '' : '<div class="tile map-rating-tile"><div class="tl">'.h(t($label)).'</div>'.$widget.'</div>';
+}
+
+// Query only the visible page, including the run timestamp to survive ID reuse.
+function run_list_scores(array $list): array
+{
+    if (!$list || !has_table('zs_web_ratings')) return [];
+    $groups=[]; $out=[];
+    foreach ($list as $r) $groups[(int)($r['server_id'] ?? server_id())][run_rating_key($r)]=true;
+    $identity=player_rating_identity();
+    foreach ($groups as $sid=>$targets) {
+        $targets=array_keys($targets);
+        $args=[$sid,...$targets];
+        $marks=implode(',',array_fill(0,count($targets),'?'));
+        foreach (rows("SELECT target,COUNT(*) n,AVG(score) mean FROM zs_web_ratings
+            WHERE server_id=? AND kind='run' AND target IN ($marks) GROUP BY target",$args) as $v)
+            $out[$sid][$v['target']]=[(int)$v['n'],(float)$v['mean'],null];
+        if ($identity===null || !isset($out[$sid])) continue;
+        $pairs=[]; $args=[$sid];
+        foreach (array_keys($out[$sid]) as $key) {
+            $pairs[]='(?,UNHEX(?))';
+            array_push($args,$key,rating_account_hash($identity,$sid,'run',$key));
+        }
+        foreach (rows("SELECT target,score FROM zs_web_ratings WHERE server_id=? AND kind='run'
+            AND (target,voter) IN (".implode(',',$pairs).')',$args) as $v)
+            $out[$sid][$v['target']][2]=(int)$v['score'];
+    }
+    return $out;
+}
+
+function run_list_stars(array $r,array $ratings): string
+{
+    $sid=(int)($r['server_id'] ?? server_id());
+    [$n,$mean,$mine]=$ratings[$sid][run_rating_key($r)] ?? [0,null,null];
+    return rating_table_stars($n,$mean,url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']]).'#rating',$mine);
+}
+
 function rating_value(float $stars, int $places = 1): string
 {
     return number_format($stars,$places,lang()==='pl' ? ',' : '.','');

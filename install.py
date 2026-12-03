@@ -96,7 +96,9 @@ def grants(args):
               f"AND table_name='{table}'),'{grant}','DO 0');")
         print('PREPARE zstmt FROM @zgrant; EXECUTE zstmt; DEALLOCATE PREPARE zstmt;')
     for table, rights in [('zs_web_login_limits','SELECT,INSERT,UPDATE,DELETE'), ('zs_web_login_events','SELECT,INSERT,DELETE'),
-                          ('zs_web_ratings','SELECT,INSERT,UPDATE,DELETE')]:
+                          ('zs_web_ratings','SELECT,INSERT,UPDATE,DELETE'), ('zs_web_run_plays','SELECT,INSERT,UPDATE,DELETE'),
+                          ('zs_web_run_totals','SELECT,INSERT,UPDATE'),
+                          ('zs_web_report_senders','SELECT,INSERT,UPDATE'), ('zs_web_run_reports','SELECT,INSERT,UPDATE')]:
         print(f'GRANT {rights} ON \x60{args.database}\x60.{table} TO {user};')
 
 
@@ -134,6 +136,11 @@ def website(args):
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
+        if args.rotation_dir:
+            rotation=args.rotation_dir.resolve()
+            if rotation==target or target in rotation.parents:
+                raise ValueError('The rotation directory must be outside the web root.')
+            conf['rotation_dirs']={args.server_id:str(rotation)}
         data = {'config':conf,'admin':admin,'password':password}
         sprites=src/'assets'/'replay-sprites'
         if sprites.is_dir():
@@ -167,6 +174,7 @@ def main():
         else:
             p.add_argument('--server-name',required=True)
             p.add_argument('--data-dir',type=Path,required=True)
+            p.add_argument('--rotation-dir',type=Path,help='private exchange directory for the map rotation worker')
             p.add_argument('--assets',action='append',default=[],type=Path)
             p.add_argument('--php',default='php')
             p.add_argument('--language',choices=('pl','en'),default='en')

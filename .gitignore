@@ -41,6 +41,8 @@ logs/
 *.zsdb.prev
 *.journal
 *.lock
+rotation.request
+rotation.ack
 *.zrep
 *.sdm
 # compiler and interpreter leftovers outside build/

@@ -7,7 +7,11 @@ function admin_icons(): void
         if (!csrf_ok()) flash('bad',t('form_expired'));
         else {
             try {
-                if (post_str('action',12)==='reset') {
+                if (post_str('action',12)==='theme') {
+                    $theme=post_str('theme',12);
+                    if (!in_array($theme,SITE_THEMES,true)) throw new InvalidArgumentException(t('adm_bad_action'));
+                    write_site_file('theme.txt',$theme);
+                } elseif (post_str('action',12)==='reset') {
                     change_icon_pack(null);
                 } else {
                     $file = $_FILES['solid'] ?? [];
@@ -16,7 +20,7 @@ function admin_icons(): void
                     }
                     change_icon_pack(file_get_contents($file['tmp_name']),post_str('label',45));
                 }
-                flash('ok',t('icons_saved'));
+                flash('ok',t(post_str('action',12)==='theme' ? 'theme_saved' : 'icons_saved'));
             } catch (InvalidArgumentException $e) { flash('bad',$e->getMessage()); }
               catch (Throwable $e) { error_log($e->getMessage()); flash('bad',t('failed')); }
         }
@@ -33,6 +37,9 @@ function admin_icons(): void
         .($pack ? '<button type="submit" form="reset-pack" name="action" value="reset">'.site_icon('reset').h(t('icons_reset')).'</button>' : '').'</div><span role="status"></span>'
         .'<noscript>'.h(t('icons_js')).'</noscript></form>';
     if ($pack) echo '<form id="reset-pack" method="post">'.csrf_field().'</form>';
-    echo '</section></div><script defer src="'.h(asset('fflate-0.8.2.js')).'"></script><script defer src="'.h(asset('icon-upload.js')).'"></script>';
+    echo '</section><section class="card"><h2>'.h(t('site_theme')).'</h2><form method="post" class="filters">'.csrf_field()
+        .'<select name="theme" aria-label="'.h(t('site_theme')).'">';
+    foreach (SITE_THEMES as $theme) echo '<option value="'.$theme.'"'.(site_theme()===$theme?' selected':'').'>'.h(t('theme_'.$theme)).'</option>';
+    echo '</select><button name="action" value="theme">'.site_icon('save').h(t('policy_save')).'</button></form></section></div><script defer src="'.h(asset('fflate-0.8.2.js')).'"></script><script defer src="'.h(asset('icon-upload.js')).'"></script>';
     page_foot();
 }

@@ -1,0 +1,132 @@
+<?php
+declare(strict_types=1);
+
+function rot_label(string $en,string $pl): string { return lang()==='pl' ? $pl : $en; }
+
+function rotation_dir(int $sid): ?string
+{
+    $root=(string)(cfg('rotation_dirs',[])[$sid] ?? '');
+    if ($root==='' || !isset(registered_servers()[$sid])) return null;
+    $dir=realpath($root);
+    if (!$dir || !is_dir($dir.'/inbox')) return null;
+    foreach ([ZS_ROOT,$_SERVER['DOCUMENT_ROOT'] ?? ''] as $web) {
+        if ($web!=='' && ($base=realpath($web)) && ($dir===$base || str_starts_with($dir,$base.DIRECTORY_SEPARATOR))) return null;
+    }
+    return $dir;
+}
+
+function rotation_catalog(int $sid): array
+{
+    static $cache=[];
+    if (!isset($cache[$sid])) {
+        $dir=rotation_dir($sid);
+        $cache[$sid]=$dir && is_file($dir.'/catalog.json') ? json_decode(file_get_contents($dir.'/catalog.json'),true,32,JSON_THROW_ON_ERROR) : [];
+    }
+    return $cache[$sid];
+}
+
+function rotation_link(): string
+{
+    return '<p><a class="action" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a></p>';
+}
+
+function rotation_shortcut(int $sid,string $map): string
+{
+    if (!is_admin() || !($catalog=rotation_catalog($sid))) return '';
+    $names=array_column($catalog['rows'],'name');
+    $in=in_array(mb_strtolower($map),array_map('mb_strtolower',$names),true);
+    return rotation_button($sid,$map,$catalog['revision'],$in);
+}
+
+function rotation_button(int $sid,string $name,string $revision,bool $in): string
+{
+    return '<form method="post" class="filters" action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
+        .'<input type="hidden" name="revision" value="'.h($revision).'"><input type="hidden" name="name" value="'.h($name).'">'
+        .'<button name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
+        .h($in?rot_label('Remove from rotation','Usuń z rotacji'):rot_label('Add to rotation','Dodaj do rotacji')).'</button></form>';
+}
+
+function rotation_policy(int $sid): array
+{
+    $p=site_state_path('map-uploads-'.$sid.'.json');
+    return (is_file($p)?json_decode(file_get_contents($p),true,8,JSON_THROW_ON_ERROR):[])
+        + ['group'=>'off','count'=>3,'period'=>1,'unit'=>'hours','size'=>12,'daily'=>32];
+}
+
+function rotation_can_upload(array $policy): bool
+{
+    return match ($policy['group']) {
+        'all'=>true, 'members'=>player_rating_identity()!==null || is_admin(), 'admins'=>is_admin(), default=>false
+    };
+}
+
+function rotation_input_error(string $text): void { throw new DomainException($text); }
+
+function rotation_write(string $path,array $value): void
+{
+    $tmp=tempnam(dirname($path),'.pending-');
+    try {
+        $data=json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        if (!$tmp || file_put_contents($tmp,$data)!==strlen($data) || !chmod($tmp,0660) || !rename($tmp,$path)) throw new RuntimeException('Cannot write rotation request');
+    } finally { if ($tmp && is_file($tmp)) unlink($tmp); }
+}
+
+function rotation_queue(string $dir,array $job,?string $id=null): string
+{
+    $id??=bin2hex(random_bytes(16));
+    rotation_write($dir.'/inbox/'.$id.'.json',['id'=>$id]+$job);
+    return $id;
+}
+
+function rotation_upload(string $dir,int $sid,array $policy): string
+{
+    if (!rotation_can_upload($policy) || !csrf_ok()) rotation_input_error(t('form_expired'));
+    if (captcha_for('upload')) { $valid=captcha_valid('upload'); }
+    else {
+        $nonce=post_str('nonce',24);
+        $entry=$_SESSION['report_challenges'][$nonce] ?? [];
+        unset($_SESSION['report_challenges'][$nonce]);
+        $valid=($entry['until'] ?? 0)>=time() && $entry['run']==='upload:'.$sid && hash_equals($entry['answer'],strtoupper(post_str('code',8)));
+    }
+    if (!$valid) rotation_input_error(t('captcha_failed'));
+    $f=$_FILES['package'] ?? [];
+    if (($f['error'] ?? -1)!==UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name']) || strtolower(pathinfo($f['name'],PATHINFO_EXTENSION))!=='zip')
+        rotation_input_error(rot_label('Choose a ZIP within the upload limit.','Wybierz ZIP mieszczący się w limicie.'));
+    $bytes=filesize($f['tmp_name']);
+    if (!$bytes || $bytes>$policy['size']*1048576) rotation_input_error(rot_label('Package exceeds the size limit.','Paczka przekracza limit rozmiaru.'));
+    $actor=player_rating_identity() ?? (is_admin()?'admin:'.admin_name():'');
+    $network=community_key('upload-network',login_address($_SERVER['REMOTE_ADDR'] ?? ''));
+    $actor=$actor==='' ? $network : community_key('upload-account',$actor);
+    $ledger=site_state_path('map-upload-quota-'.$sid.'.json');
+    $lock=fopen($ledger.'.lock','c');
+    if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('Cannot lock upload quota');
+    try {
+        $now=time();
+        $window=$policy['period']*['minutes'=>60,'hours'=>3600,'days'=>86400][$policy['unit']];
+        $history=is_file($ledger)?json_decode(file_get_contents($ledger),true,16,JSON_THROW_ON_ERROR):[];
+        // Retain the longest configurable interval even if the operator changes the policy.
+        $history=array_values(array_filter($history,static fn($r)=>$r[0]>$now-30*86400));
+        $count=$daily=$global=0;
+        foreach ($history as [$ts,$a,$net,$size]) {
+            if ($ts>$now-86400) $global+=$size;
+            if ($a!==$actor && $net!==$network) continue;
+            if ($ts>$now-$window) ++$count;
+            if ($ts>$now-86400) $daily+=$size;
+        }
+        $pending=0;
+        foreach (new DirectoryIterator($dir.'/inbox') as $file)
+            if ($file->isFile() && $file->getExtension()==='zip') $pending+=$file->getSize();
+        if ($count>=$policy['count'] || $daily+$bytes>$policy['daily']*1048576 || $global+$bytes>1024*1048576 || $pending+$bytes>512*1048576 || count($history)>=50000)
+            rotation_input_error(rot_label('Upload quota reached. Try later.','Osiągnięto limit wysyłania. Spróbuj później.'));
+        $id=bin2hex(random_bytes(16));
+        $path=$dir.'/inbox/'.$id.'.zip';
+        if (!move_uploaded_file($f['tmp_name'],$path)) throw new RuntimeException('Cannot stage upload');
+        try {
+            if (!chmod($path,0660)) throw new RuntimeException('Cannot share upload with worker');
+            $history[]=[$now,$actor,$network,$bytes];
+            rotation_write($ledger,$history);
+            try { return rotation_queue($dir,['action'=>'inspect'],$id); }
+            catch (Throwable $e) { array_pop($history); rotation_write($ledger,$history); throw $e; }
+        } catch (Throwable $e) { unlink($path); throw $e; }
+    } finally { fclose($lock); }
+}

@@ -20,7 +20,7 @@ function replay_approval(array $tracks): string
 function queue_run_decision(int $id,string $action,string $reason,bool $onlyPending=false): array
 {
     if (!is_admin()) return [403,t('form_expired')];
-    $labels=['wall_on','wall_off','vel_on','vel_off','spawncheck'];
+    $labels=['wall_on','wall_off','vel_on','vel_off','spawncheck','routecheck'];
     if ($id<1 || !in_array($action,array_merge(['approve','reject','delete','recheck'],$labels),true)) return [400,t('adm_bad_action')];
     $sid=server_id();
     $lock='zs-review-'.substr(hash('sha256',cfg('db')['name'].'/'.$sid.'/'.$id),0,48);

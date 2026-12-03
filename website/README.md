@@ -1,4 +1,4 @@
-# ZitroStats 6.0.0 website
+# ZitroStats 6.0.1 website
 
 For a fresh install use the standalone installer in [INSTALL.md](../INSTALL.md). Generate and apply `install.py grants` before using the admin panel. It includes the login-attempt log and IP penalty tables, as well as the web privileges for the available game modes.
 
@@ -58,7 +58,7 @@ The run page shows each recorded split. It calculates gaps against the WR when t
 
 On the map history page, the chart links through its accompanying list to the selected page of approved record improvements of a route (20 per page). Equal times keep the earlier record. Unversioned runs and runs with a mid-run route change have their own lists. On a run page, signed bars show the lead or deficit at each recorded checkpoint and at the finish against the fastest approved run on that version. A missing checkpoint retains its original number.
 
-Set `public_base_url` to the site's public HTTPS directory (including any subdirectory). It is the trusted return address for Steam sign-in. PHP needs HTTPS streams, trusted CA certificates and outbound access to Steam. The game library mirrors registered HWID accounts to MariaDB. Players choose their game server and sign in with their in-game name or profile number and password. Run `install.py grants` as documented in `INSTALL.md` when updating. Players can change their rating on the same account and visitors can see the average. Back up `rating-key.php` with the database.
+Set `public_base_url` to the site's public HTTPS directory (including any subdirectory). It is the trusted return address for Steam sign-in. PHP needs HTTPS streams, trusted CA certificates and outbound access to Steam. Players sign in with Steam or enter their in-game name or profile number and password. The website looks for matching profiles across connected servers. Instances using mysql-primary and the shared account directory can use the same registration and password. Run `install.py grants` as documented in `INSTALL.md` when updating. Players can change their rating on the same account and visitors can see the average. Back up `rating-key.php` with the database.
 
 A shared run link includes its time and, when the server's PMS is available, the map thumbnail. Run `php tests/website/translations.php` from the project directory to check the English and Polish keys and formatting arguments.
 
@@ -70,7 +70,7 @@ The DLL adds `finish_histogram` to `zs_climb_maps` during its normal schema chec
 
 In the admin panel open **Servers**. Enter a positive **ServerID**, the public name and the game mode (Climb, RSCS, CTF or mixed). You can create the entry before the game server starts. To rename it or change its mode, save the same ID again. The panel stores these entries in `data/servers.json`. Give the web service write access to this directory, or set `server_registry_file` in config.php to a private writable path. For unattended installation, set matching IDs in `servers` and `server_modes` in config.php.
 
-Each game installation publishes to the same MariaDB database using its own unique `[MySQL] ServerID`. For example, reserve 1 for Climb, 2 for RSCS and 3 for CTF. On a remote VPS, use the reachable database host or a private tunnel. Use the game writer credentials on each game server and the website reader credentials on the web host. For independent scores on RSCS and CTF, set `Engine = mirror` and leave the Shared switches off. Several instances using `Engine = mysql` share one set of game statistics, so publishing those same totals for multiple IDs would count them more than once. For Climb enable `[Climb] MySQLTables = 1`, and `ReplaysToMySQL = 1` for web replays.
+Each game installation publishes to the same MariaDB database using its own unique `[MySQL] ServerID`. For example, reserve 1 for Climb, 2 for RSCS and 3 for CTF. On a remote VPS, use the reachable database host or a private tunnel. Use the game writer credentials on each game server and the website reader credentials on the web host. For independent scores with SQL as the primary store, use `Engine = mysql-primary` and a distinct ServerID for each instance. Use `Engine = mirror` for installations that keep local game data and publish a SQL copy. Several instances using `Engine = mysql` share one set of game statistics, so publishing those same totals for multiple IDs would count them more than once. For Climb enable `[Climb] MySQLTables = 1`, and `ReplaysToMySQL = 1` for web replays.
 
 Visitors select **All servers** for combined statistics or a named server to see its own results. The current DLL publishes a Steam identity for matching profiles even when game-side sharing is disabled. Accounts without a Steam identity stay separate. Places in the profile’s Top 3 section use the same ranking as the game, including shared COOP places and the review status of a provisional time.
 
@@ -154,3 +154,12 @@ Demo links of the runs: set `demo_url` to the address the server's `demos` folde
 | `pages/` | the public pages, the search, the admin panel, the data of the viewer and the pictures (`?p=api&f=replay&run=<n>`, `?p=api&f=geo&map=<name>`, `?p=api&f=asset&kind=<kind>&name=<file>`, `?p=api&f=demo&run=<n>`, `?p=api&f=thumb&map=<name>&w=<width>`) |
 | `assets/` | the style, the small script of every page, the replay viewer |
 | `tools/hash-password.php` | the password hash of an admin (command line only) |
+
+
+### Odtworzenia i zgłoszenia runów
+
+Licznik na stronie runa i w tabeli sumuje uruchomienia bota `!replay` oraz odtworzenia w przeglądarce. Pauza, automatyczna pętla bota i sam podgląd strony nie zwiększają licznika. WWW liczy ponowne odtworzenie tego samego runa po 30 minutach. Odtworzenia offline pobranego pliku SDM nie trafiają do serwera. Statystyka rozpoczyna się po aktualizacji.
+
+W panelu **Zgłoszenia** wybierz, czy zgłaszać mogą zalogowani gracze (domyślnie), wszyscy, lub wyłącz funkcję. Formularz znajduje się na stronie pojedynczego runa. Jedno konto lub adres może wysłać trzy zgłoszenia w ciągu pięciu minut. Weryfikacja korzysta z kluczy CAPTCHA ustawionych w ochronie logowania lub lokalnego obrazka PHP GD. Administrator może oddalić, rozpatrzyć i ponownie otworzyć zgłoszenie oraz blokować i odblokowywać zgłaszanie dla konta lub adresu. Blokada dotyczy wyłącznie formularza zgłoszeń.
+
+W panelu **Wygląd** administrator wybiera wspólny kolor akcentu. W **Mapach** pole progu ręcznego pozostaje niezależne od aktualnego zatwierdzonego rekordu i konfiguracji `ReviewImprovePercent`.

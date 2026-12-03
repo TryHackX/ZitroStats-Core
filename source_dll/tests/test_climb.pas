@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64;
+  fpjson, jsonparser, base64, zs_geo;
 
 var
   Failures: Integer = 0;
@@ -1321,6 +1321,42 @@ begin
   Result := Raw + Packed_;
 end;
 
+procedure TestDelayedSpawn;
+var Geo: TGeoMap; F: TTapeFrameArray; I, J: LongInt; MapFile: AnsiString;
+begin
+  MapFile := GeoMapFile(IncludeTrailingPathDelimiter(ExpandFileName('../../../maps')), 'AL_Easy');
+  if MapFile = '' then Exit;
+  Geo := TGeoMap.Create;
+  try
+    Geo.Load(MapFile);
+    J := 0;
+    while (J < Geo.SpawnCount) and not (Geo.SpawnStyle(J) in [0,1,2]) do Inc(J);
+    Check('delayed spawn: map has an active player spawn', J < Geo.SpawnCount);
+    SetLength(F,32);
+    for I := 0 to High(F) do begin
+      F[I].Tick := I; F[I].State := TF_VEL;
+      F[I].X := Geo.SpawnX(J); F[I].Y := Geo.SpawnY(J);
+      if I < 21 then F[I].X := F[I].X+150;
+    end;
+    F[0].Keys := 512;
+    Check('delayed reload lands at verified player spawn', TapeMaxStep(F,Geo)=0);
+    Check('unknown geometry cannot excuse the jump', TapeMaxStep(F)=150);
+    F[0].Keys := 0;
+    Check('unmarked jump at spawn stays visible', TapeMaxStep(F,Geo)=150);
+    F[0].State := TF_VEL or TF_SPAWN;
+    Check('delayed spawn snapshot at verified spawn', TapeMaxStep(F,Geo)=0);
+    for I := 0 to High(F) do F[I].Y := F[I].Y+100000;
+    Check('a different destination stays visible', TapeMaxStep(F,Geo)=150);
+    for I := 0 to High(F) do begin
+      F[I].Y := Geo.SpawnY(J); F[I].X := Geo.SpawnX(J);
+      if I < 27 then F[I].X := F[I].X+150;
+    end;
+    Check('late jump at verified spawn stays visible', TapeMaxStep(F,Geo)=150);
+  finally
+    Geo.Free;
+  end;
+end;
+
 procedure TestReplay;
 var
   F, G, F2: TTapeFrameArray;
@@ -1379,6 +1415,10 @@ begin
   for k:=0 to High(G) do begin G[k].Tick:=k; G[k].State:=TF_VEL; if k>=2 then G[k].X:=-117 end;
   G[0].State:=TF_VEL or TF_SPAWN;
   Check('al_easy: opening correction two ticks after marked spawn',TapeMaxStep(G)=0);
+  G[0].State:=TF_VEL;
+  Check('unmarked jump without reload stays visible',TapeMaxStep(G)=117);
+  G[0].Keys:=512; G[2].Keys:=512;
+  Check('reload snapshot settles at spawn',TapeMaxStep(G)=0);
   G[12].X:=0;
   Check('later jumps remain visible',TapeMaxStep(G)=117);
   for k:=0 to High(G) do begin G[k].VX:=14; G[k].X:=k*14 end;
@@ -1449,6 +1489,9 @@ begin
   CR.DemoAt := 0;
   { version 1 ended with the splits: an empty demo is 2 + 4 bytes, an empty squad (version 3) 1 }
   Data := EncodeClimbRun(CR);
+  SetLength(Data, Length(Data) - 4);
+  Data[1] := #5;
+  Check('version 5 starts with no play history', DecodeClimbRun(Data,D) and (D.GameViews=0));
   SetLength(Data, Length(Data) - 4); { version 4 ended before the two route strings }
   Data[1] := #4;
   Check('version 4 keeps its splits with unknown route provenance', DecodeClimbRun(Data, D) and (D.RouteId = ''));
@@ -1457,8 +1500,9 @@ begin
     (D.Reason = 'checked') and (Length(D.Squad) = 0));
   CR.RouteId := '0000000000000001-00000023';
   CR.RouteZones := '12,34,48';
+  CR.GameViews := 19;
   Check('run keeps the route and original checkpoint positions', DecodeClimbRun(EncodeClimbRun(CR), D) and
-    (D.RouteId = CR.RouteId) and (D.RouteZones = CR.RouteZones));
+    (D.GameViews = 19) and (D.RouteId = CR.RouteId) and (D.RouteZones = CR.RouteZones));
   SetLength(CR.Squad, 2);
   CR.Squad[0].AccountId := 4;
   CR.Squad[0].Name := 'Ann';
@@ -1727,6 +1771,7 @@ begin
   TestTable;
   TestLive;
   TestReplay;
+  TestDelayedSpawn;
   TestFinishDistribution;
   { The public reference configuration is neutral. install.py enables Climb for that mode. }
   Shipped := TStringList.Create;
@@ -2405,6 +2450,13 @@ begin
   Push(TapeEv);
   Settle;
   Check('SC3 confirms that the bot is ready', Seen('Replay bot ready'));
+  Check('confirmed !replay counts one game play', Engine.DB.Climb.Run(Engine.ClimbReplayRun)^.GameViews=1);
+  Push(TapeEv);
+  Settle;
+  Check('duplicate bot acknowledgement does not count twice', Engine.DB.Climb.Run(Engine.ClimbReplayRun)^.GameViews=1);
+  Cmd(3, '!mapstats');
+  Settle;
+  Check('mapstats uses Climb counters', Seen('Resets (R)'));
   Cmd(3, '!watch');
   Cmd(3, '!replay restart');
   Cmd(3, '!replay pause');
@@ -2881,6 +2933,11 @@ begin
   CurTick:=128100; Climb(2,CL_START); CurTick:=130200; Cap(2); Settle;
   Check('a clean slower PB behind a verified record can still be accepted automatically',
     Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId-1)^.Status=CLIMB_APPROVED);
+  Spawn(2); CurTick:=130300; Climb(2,CL_START); CurTick:=132295; Cap(2); Settle;
+  Check('a small improvement over the certified WR waits without a too-fast warning',
+    (Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId-1)^.Status=CLIMB_PENDING) and
+    (Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId-1)^.Flags and CRF_TOO_FAST=0) and
+    (Engine.DB.Climb.ApprovedTimes('review_lines')[CLIMB_PURE]=2001));
   { The vote is still open when the capture timer expires. After it wins the server first
     reports BeforeMapChange, then loads the chosen map several seconds later. }
   CurTick := 132000;
@@ -2975,6 +3032,18 @@ begin
   Cmd(1, '/zs_next', 1);
   Settle;
   Check('next page of personal history reaches the slowest finish', Seen('0:15.583') and Seen('Page 4/4'));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    RunA:=Engine.DB.Climb.Run(A^.BestRun);
+    RunA^.Flags:=RunA^.Flags or CRF_EXPLOITED or CRF_EXTENDED;
+  finally LeaveCriticalSection(Engine.StateLock) end;
+  Engine.HeavyWindowMs := MonoMs - 1000;
+  Console.Clear; Cmd(1,'!topruns 1',1); Settle;
+  Check('all-run table displays wall and speed warnings',Seen('exploited, extended velocity'));
+  Console.Clear; Cmd(1,'!topmeall 1',1); Settle;
+  Check('personal run table displays route warnings',Seen('exploited, extended velocity'));
+  Console.Clear; Cmd(1,'!top',1); Settle;
+  Check('map leaderboard displays route warnings',Seen('exploited, extended velocity'));
   CheckLargeLiveSample;
   Engine.Free;
   Console.Free;

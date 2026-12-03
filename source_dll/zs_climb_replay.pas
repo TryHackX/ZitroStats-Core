@@ -71,7 +71,7 @@ function TapeFrames(const Raw: AnsiString): TTapeFrameArray;
 function ZrepEncode(const Info: TZrepInfo; const F: TTapeFrameArray): AnsiString;
 function ZrepDecode(const Data: AnsiString; out Info: TZrepInfo; out F: TTapeFrameArray): Boolean;
 { the longest move between two ticks that follow each other, in pixels (respawns left out) }
-function TapeMaxStep(const F: TTapeFrameArray): Single;
+function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap = nil): Single;
 function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap): LongInt;
 { the way of a run without the server's corrections: the server moves a human between the packets
   of his game and puts him where his game says when one comes, so a packet a tick early or late is
@@ -89,12 +89,32 @@ uses zs_climbrec;
 { In the opening snapshot window the server can first publish the old position,
   then the new spawn. The marker, low movement speed and a stationary landing
   distinguish this correction from an ordinary jump later in a run. }
-function OpeningCorrection(const F: TTapeFrameArray; K: LongInt): Boolean;
+function OpeningCorrection(const F: TTapeFrameArray; K: LongInt; Geo: TGeoMap): Boolean;
+const ReloadKey = 512;
 var J: LongInt;
 begin
   Result := False;
-  if (K < 1) or (K >= High(F)) or (K > 6) or
-     (F[0].State and TF_SPAWN = 0) or (F[K].Tick-F[0].Tick <> K) or
+  if (K < 1) or (K >= High(F)) or (K > 24) then Exit;
+  { A delayed respawn can arrive while the old soldier is already moving.
+    Require the destination to match an active player spawn in this map. }
+  if K > 6 then begin
+    if not Assigned(Geo) or not Geo.Loaded or (K + 2 > High(F)) or
+       ((F[0].State and TF_SPAWN = 0) and (F[0].Keys and ReloadKey = 0)) or
+       (F[K].Tick - F[0].Tick <> K) or (F[K+1].Tick <> F[K].Tick + 1) or
+       (F[K+2].Tick <> F[K].Tick + 2) or (F[K].State and TF_VEL = 0) or
+       (Max(Abs(F[K].VX),Abs(F[K].VY)) > 1) or
+       (Sqr(F[K].X-F[K-1].X) + Sqr(F[K].Y-F[K-1].Y) < 1600) then Exit;
+    for J := K+1 to K+2 do
+      if Max(Abs(F[J].X-F[J-1].X),Abs(F[J].Y-F[J-1].Y)) > 1.5 then Exit;
+    for J := 0 to Geo.SpawnCount-1 do
+      if (Geo.SpawnStyle(J) in [0,1,2]) and
+         (Sqr(F[K].X-Geo.SpawnX(J)) + Sqr(F[K].Y-Geo.SpawnY(J)) <= 36) then Exit(True);
+    Exit;
+  end;
+  if ((F[0].State and TF_SPAWN = 0) and
+      ((K > 3) or (F[0].Keys and ReloadKey = 0) or (F[K].Keys and ReloadKey = 0) or
+       (Abs(F[K].VX) > 0.125) or (Abs(F[K].VY) > 0.25) or
+       (Abs(F[K+1].X-F[K].X) > 0.5) or (Abs(F[K+1].Y-F[K].Y) > 0.5))) or (F[K].Tick-F[0].Tick <> K) or
      (F[K+1].Tick <> F[K].Tick+1) or (F[K].State and TF_VEL = 0) then Exit;
   for J := 1 to K-1 do
     if (Abs(F[J].X-F[0].X)>4) or (Abs(F[J].Y-F[0].Y)>4) then Exit;
@@ -103,22 +123,22 @@ begin
 end;
 
 function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap): LongInt;
-var K, Fast, Inside: LongInt;
+var K, Fast, Inside, Samples: LongInt;
     X,Y,DX,DY,WallX,WallY,SpeedX,SpeedY: Single;
-    HasGeo, HasVelocity: Boolean;
+    HasGeo: Boolean;
 begin
   Result := 0;
   Fast := 0; Inside := 0; WallX := 0; WallY := 0; SpeedX := 0; SpeedY := 0;
   HasGeo := Assigned(Geo) and Geo.Loaded;
-  HasVelocity := False;
+  Samples := 0;
   for K := 1 to High(F) do begin
     X := F[K].X; Y := F[K].Y;
     DX := X-F[K-1].X; DY := Y-F[K-1].Y;
     if (F[K].Tick-F[K-1].Tick <> 1) or (F[K].State and TF_SPAWN <> 0) or
-       OpeningCorrection(F,K) or (Max(Abs(DX),Abs(DY))>40) then begin
+       OpeningCorrection(F,K,Geo) or (Max(Abs(DX),Abs(DY))>40) then begin
       Fast := 0; Inside := 0; Continue;
     end;
-    if F[K].State and TF_VEL <> 0 then HasVelocity := True;
+    Inc(Samples);
     { Soldat clamps each velocity component to 11 pixels/tick. Require both
       sustained native velocity and net displacement across a full packet interval. }
     if (F[K].State and TF_VEL <> 0) and (Max(Abs(F[K].VX),Abs(F[K].VY))>12) then begin
@@ -136,7 +156,7 @@ begin
       if (Inside>=3) and (Sqr(X-WallX)+Sqr(Y-WallY)>=100) then Result:=Result or CRF_EXPLOITED;
     end else Inside := 0;
   end;
-  if HasGeo and HasVelocity then Result := Result or CRF_CLASSIFIED;
+  if HasGeo and (Samples >= 3) then Result := Result or CRF_CLASSIFIED;
 end;
 
 function TapeFrames(const Raw: AnsiString): TTapeFrameArray;
@@ -150,14 +170,14 @@ begin
     Move(Raw[1], Result[0], n * SizeOf(TTapeFrame));
 end;
 
-function TapeMaxStep(const F: TTapeFrameArray): Single;
+function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap): Single;
 var
   k: LongInt;
   D: Single;
 begin
   Result := 0;
   for k := 1 to High(F) do
-    if (F[k].Tick - F[k - 1].Tick = 1) and (F[k].State and TF_SPAWN = 0) and not OpeningCorrection(F,k) then
+    if (F[k].Tick - F[k - 1].Tick = 1) and (F[k].State and TF_SPAWN = 0) and not OpeningCorrection(F,k,Geo) then
     begin
       D := Sqrt(Sqr(F[k].X - F[k - 1].X) + Sqr(F[k].Y - F[k - 1].Y));
       if D > Result then

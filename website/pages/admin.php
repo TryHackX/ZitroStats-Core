@@ -66,7 +66,9 @@ function page_admin(): void
         redirect(url(['p'=>'run','run'=>$id]));
     }
     require_admin();
+    if (get_str('a',12)==='maplist') { require_once __DIR__.'/maplist.php'; rotation_admin(); return; }
     if (get_str('a',12) === 'icons') { require_once __DIR__.'/appearance.php'; admin_icons(); return; }
+    if (get_str('a',12)==='reports' && admin_climb_enabled()) { require_once __DIR__.'/reports.php'; admin_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
     if (get_str('a',12) === 'servers') {
         admin_servers();
@@ -173,11 +175,11 @@ function admin_tabs(string $on): void
     $tabs = [];
     if ($moderate) {
         $pending = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]);
-        $tabs = [''=>t('adm_pending').($pending ? ' ('.$pending.')' : ''),'maps'=>t('adm_maps'),'history'=>t('adm_history')];
+        $tabs = [''=>t('adm_pending').($pending ? ' ('.$pending.')' : ''),'maps'=>t('adm_maps'),'history'=>t('adm_history'),'reports'=>t('report_queue')];
     }
-    $tabs += ['servers'=>t('network_servers'),'security'=>t('auth_title'),'icons'=>t('icons_title')];
+    $tabs += ['maplist'=>rot_label('Map rotation','Maplista'),'servers'=>t('network_servers'),'security'=>t('auth_title'),'icons'=>t('icons_title')];
     echo '<div class="tabs">';
-    $icons = [''=>'pending','maps'=>'maps','history'=>'history','servers'=>'server','security'=>'admin','icons'=>'icons'];
+    $icons = ['maplist'=>'maps',''=>'pending','maps'=>'maps','history'=>'history','reports'=>'flag','servers'=>'server','security'=>'admin','icons'=>'icons'];
     foreach ($tabs as $k => $label) {
         $current = $on === $k ? ' aria-current="page"' : '';
         echo '<a class="tab' . ($on === $k ? ' on' : '') . '"'.$current.' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">' . site_icon($icons[$k]) . ' ' . h($label) . '</a>';
@@ -277,9 +279,9 @@ function admin_home(): void
     $params=['p'=>'admin','order'=>order_param($order)];
     $total = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [$sid]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
-    $list = rows("SELECT r.*, (SELECT MIN(w.ticks) FROM zs_climb_runs w WHERE w.server_id = r.server_id AND w.map_name = r.map_name "
-        . "AND w.climb_mode = r.climb_mode AND w.status = 'approved' AND w.ticks > 0) AS wr_ticks "
-        . "FROM zs_climb_runs r WHERE r.server_id = ? AND r.status = 'pending' ORDER BY "
+    $list = rows("SELECT r.*, wr.run_id wr_id, wr.ticks wr_ticks FROM zs_climb_runs r LEFT JOIN zs_climb_runs wr ON wr.server_id=r.server_id AND wr.run_id=(SELECT w.run_id FROM zs_climb_runs w WHERE w.server_id = r.server_id AND w.map_name = r.map_name "
+        . "AND w.climb_mode = r.climb_mode AND w.status = 'approved' AND w.ticks > 0 ORDER BY w.ticks,w.run_date,w.run_id LIMIT 1) "
+        . "WHERE r.server_id = ? AND r.status = 'pending' ORDER BY "
         . table_order_sql($order,$columns,'r.run_date, r.run_id').' LIMIT ?, ?',
         [$sid, $off, $per]);
     echo '<section class="card flush">';
@@ -297,8 +299,8 @@ function admin_home(): void
             $busy = isset($waiting['run' . $r['run_id']]);
             echo '<tr><td>' . (int) $r['run_id'] . '</td><td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td>'
                 . map_cell($r['map_name']) . ' <span class="mode">' . h(mode_name($r['climb_mode'])) . '</span></td><td>'
-                . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">' . h(fmt_ms($r['ms'])) . '</td><td class="r mono">'
-                . ($wrTicks > 0 ? h(fmt_ticks($wrTicks)) . ' <span class="' . ($gap < 0 ? 'fast' : 'slow') . '">'
+                . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">' . run_link((int)$r['run_id'],fmt_ms($r['ms'])) . '</td><td class="r mono">'
+                . ($wrTicks > 0 ? run_link((int)$r['wr_id'],fmt_ticks($wrTicks)) . ' <span class="' . ($gap < 0 ? 'fast' : 'slow') . '">'
                 . h(($gap < 0 ? '-' : '+') . number_format(abs($gap) / 1000, 3)) . '</span>' : '<span class="dim">-</span>')
                 . '</td><td class="r">' . h(number_format((float) $r['max_step_px'], 1)) . '</td><td>' . flag_badges((int) $r['flag_bits'], $r['status'])
                 . '</td><td class="r nowrap">' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span> ' : '')
@@ -309,7 +311,7 @@ function admin_home(): void
     }
     echo '</section>';
     // the last answers of the server
-    $last = rows('SELECT * FROM zs_climb_decisions WHERE server_id = ? ORDER BY id DESC LIMIT 8', [$sid]);
+    $last = rows('SELECT d.*, (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY id DESC LIMIT 8', [$sid]);
     if ($last) {
         echo '<section class="card flush"><h2 class="pad">' . site_icon('history') . h(t('adm_last_decisions')) . '</h2>';
         decisions_table($last);
@@ -351,6 +353,7 @@ function admin_run(): void
     echo '<form method="post" class="filters" action="'.$action.'">'.csrf_field().'<input type="hidden" name="run" value="'.$run.'">';
     foreach ([($bits & CRF_EXPLOITED ? 'wall_off' : 'wall_on'),($bits & CRF_EXTENDED ? 'vel_off' : 'vel_on')] as $label)
         echo '<button name="action" value="'.$label.'">'.h(t($label)).'</button>';
+    if (!empty($r['replay'])) echo '<button name="action" value="routecheck">'.h(t('routecheck')).'</button>';
     if ($bits & CRF_TELEPORT) echo '<button name="action" value="spawncheck">'.h(t('spawncheck')).'</button>';
     echo '</form>';
     if ($r['status'] === 'approved' && empty($r['decided_at'])) {
@@ -414,16 +417,36 @@ function admin_maps(): void
     $order=table_order($columns);
     $params=['p'=>'admin','a'=>'maps','q'=>$find,'order'=>order_param($order)];
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
-    $maps = rows("SELECT map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers FROM zs_climb_maps WHERE $where "
+    $pct=has_column('zs_climb_maps','review_percent') ? 'review_percent' : 'NULL';
+    $maps = rows("SELECT $pct review_percent,map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers FROM zs_climb_maps WHERE $where "
         . 'ORDER BY '.table_order_sql($order,$columns,'map_name').' LIMIT ?, ?', array_merge($args, [$off, $per]));
+    $refs=[];
+    if ($maps && has_column('zs_climb_times','approved_ticks')) {
+        $slots=implode(',',array_fill(0,count($maps),'?'));
+        foreach (rows("SELECT map_name,climb_mode,MIN(approved_ticks) best FROM zs_climb_times
+            WHERE server_id=? AND approved_ticks>0 AND map_name IN ($slots) GROUP BY map_name,climb_mode",
+            array_merge([$sid],array_column($maps,'map_name'))) as $ref)
+            $refs[mb_strtolower($ref['map_name'])][$ref['climb_mode']]=(int)$ref['best'];
+    }
+    echo '<p class="dim small">'.h(t('min_help')).'</p>';
     echo '<div class="toolbar">' . list_search('admin', $find, t('find_map'), ['a'=>'maps','order'=>order_param($order)]) . '</div>';
     echo '<section class="card flush"><form method="post" action="' . h(url($params)) . '">' . csrf_field()
         . '<input type="hidden" name="q" value="' . h($find) . '"><input type="hidden" name="page" value="' . $page . '">'
         . '<div class="scroll"><table class="list"><thead><tr>';
-    foreach (['map'=>'map','tier'=>'difficulty','suggested'=>'suggested','kind'=>'kind','min'=>'min_time','runs'=>'runs','finishers'=>'finishers'] as $key=>$label)
+    foreach (['map'=>'map','tier'=>'difficulty','suggested'=>'suggested','kind'=>'kind','min'=>'min_manual','runs'=>'runs','finishers'=>'finishers'] as $key=>$label)
         echo order_header($key,t($label),$order,$params,in_array($key,['runs','finishers'],true)?'r':'');
     echo '<th></th></tr></thead><tbody>';
     foreach ($maps as $i => $m) {
+        $reference='';
+        foreach ($refs[mb_strtolower($m['map_name'])] ?? [] as $mode=>$best) {
+            $reference.='<small class="map-time-reference">'.h(mode_name($mode).' · '.t('ref_wr').' '.fmt_ticks($best));
+            if ($m['review_percent']!==null) {
+                $pct=(int)$m['review_percent'];
+                $threshold=max((int)$m['min_ticks'],$pct>0 ? intdiv($best*(100-$pct)+99,100) : 0);
+                if ($threshold>0) $reference.=' · '.h(t('min_auto').' '.fmt_ticks($threshold));
+            }
+            $reference.='</small>';
+        }
         $key = 'm' . $i;
         $busy = isset($waiting['map' . strtolower($m['map_name'])]);
         echo '<tr><td>' . map_cell($m['map_name']) . '<input type="hidden" name="map[' . $key . ']" value="' . h($m['map_name']) . '">'
@@ -440,7 +463,7 @@ function admin_maps(): void
             echo '<option' . ($k === $m['kind'] ? ' selected' : '') . '>' . $k . '</option>';
         }
         echo '</select></td><td><input class="num" aria-label="'.h(t('min_time').' · '.$m['map_name']).'" name="min[' . $key . ']" value="' . h(rtrim(rtrim(number_format((int) $m['min_ticks'] / 60, 2,
-            '.', ''), '0'), '.')) . '" inputmode="decimal" maxlength="8"> s</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r">'
+            '.', ''), '0'), '.')) . '" inputmode="decimal" maxlength="8"> s'.$reference.'</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r">'
             . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '') . '</td></tr>';
     }
     echo '</tbody></table></div><div class="pad"><button class="primary" type="submit">' . site_icon('save') . h(t('adm_save_maps')) . '</button> <span class="dim small">'
@@ -500,7 +523,7 @@ function admin_history(): void
         'answer'=>"CASE WHEN applied_at IS NULL THEN 0 WHEN result LIKE 'ok%' THEN 1 ELSE 2 END"];
     $order=table_order($columns);
     $params=['p'=>'admin','a'=>'history','order'=>order_param($order)];
-    $list = rows('SELECT * FROM zs_climb_decisions WHERE server_id = ? ORDER BY '.table_order_sql($order,$columns,'id DESC').' LIMIT ?, ?', [$sid, $off, $per]);
+    $list = rows('SELECT d.*, (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY '.table_order_sql($order,$columns,'id DESC').' LIMIT ?, ?', [$sid, $off, $per]);
     echo '<section class="card flush">';
     decisions_table($list,$order);
     echo pager($page, $pages, $params) . '</section>';
@@ -518,8 +541,8 @@ function decisions_table(array $list,array $order=[]): void
         echo $key==='target' ? '<th>'.h(t($key)).'</th>' : order_header($key,t($key),$order,['p'=>'admin','a'=>'history']);
     echo '</tr></thead><tbody>';
     foreach ($list as $d) {
-        $target = (int) $d['run_id'] > 0 ? '<a href="' . h(url(['p' => 'admin', 'a' => 'run', 'run' => $d['run_id']])) . '">' . h(t('run')) . ' #'
-            . (int) $d['run_id'] . '</a>' : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
+        $label=t('run').' #'.(int)$d['run_id'];
+        $target = (int)$d['run_id'] > 0 ? (isset($d['target_ms']) ? run_link((int)$d['run_id'],$label.' · '.fmt_ms($d['target_ms'])) : h($label)) : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
             . h($d['value']) : '');
         if ($d['applied_at'] === null) {
             $answer = '<span class="badge info">' . h(t('adm_sent')) . '</span>';

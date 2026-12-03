@@ -1,6 +1,8 @@
 # ZitroStats — instalacja publicznego wydania
 
-## ZitroStats 6.0.0
+[English installation and upgrade guide](INSTALL-EN.md)
+
+## ZitroStats 6.0.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -33,6 +35,14 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 5.7.1 do 6.x
+
+1. Zatrzymaj instancję. Zrób kopię katalogu danych ZitroStats wraz z dziennikami, konfiguracją i bazą SQL, jeżeli była używana. Zapisz liczbę profili i wyniki kilku graczy do porównania.
+2. Wymień pliki programu, w tym `main.pas`, `config.ini` oraz odpowiednią bibliotekę i386. Zachowaj `settings.ini`, katalog danych i ustawienia punktacji tej instalacji. Porównaj nowe opcje z `settings.example.ini`. Uruchom serwer najpierw z dotychczasowym zapisem. Starsze rekordy w obsługiwanym formacie biblioteka odczyta po starcie.
+3. Dla klasycznego rankingu sprzed 5.8 wpisz w konsoli administratora `/zs_fixpoints`. Podgląd pokaże liczbę kont i przewidywane obniżki. Dopiero `/zs_fixpoints apply` zapisuje kopię `before-fix-points` i wykonuje jednorazową korektę. Sprawdź raport `logs/zitrostats/fixpoints-<data>.csv` oraz ponowny podgląd. Reguły naprawy opisano w [README](README.md#repairing-the-points-paid-before-58-zs_fixpoints). Przy starym wspólnym `Engine=mysql` wykonaj korektę raz dla tej bazy.
+4. Przejście z zapisu lokalnego lub lustrzanego na SQL wykonaj przy zatrzymanym serwerze i po sprawdzeniu kopii. Ustaw `[MySQL] Engine=mysql-primary`, połączenie z MariaDB oraz unikalny `ServerID`. Przy pierwszym uruchomieniu dla pustego magazynu tej instancji gra importuje lokalną migawkę i dzienniki. Przy istniejącym magazynie odczytuje stan z SQL. Stary współdzielony tryb `mysql` wymaga osobnego sprawdzenia, skąd pochodzi pełny stan każdego serwera. Sam wybór innego silnika nie scala rankingów i nie odtwarza lokalnej historii z tabel WWW.
+5. Sprawdź konsolę po imporcie, liczbę profili i wyniki przed ponownym wpuszczeniem graczy. Tabele gry aktualizuje biblioteka z prawami do zmian schematu. Dla strony wykonaj aktualne `install.py grants` opisane poniżej. Zachowaj ustawienia WWW i prywatny katalog stanu. Uruchomienia wersji sprzed aktualizacji testuj na kopii danych sprzed migracji.
 
 ## Serwer gry
 
