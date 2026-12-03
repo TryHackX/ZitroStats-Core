@@ -3162,7 +3162,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 6.0.1 started, loading data in the background.');
+  WriteLn('[ZitroStats] 6.0.2 started, loading data in the background.');
 end;
 
 initialization

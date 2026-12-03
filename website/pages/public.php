@@ -268,7 +268,6 @@ function page_map(): void
     $mode = mode_of(get_str('mode', 8) ?: ($m['kind'] === 'coop' ? 'coop' : 'pure'));
     $find = get_str('q', 40);
     page_head($map, 'maps', t('climb').' · '.mode_name($mode).' · '.server_name(), ['p'=>'map','map'=>$map,'mode'=>$mode], $map);
-    echo rotation_shortcut($sid,$map);
     $tier = (int) $m['tier_used'];
     $first = (int) $m['first_id'] > 0 ? names_for([(int) $m['first_id']]) : [];
     $cps = trim((string) $m['checkpoints']);
@@ -307,7 +306,7 @@ function page_map(): void
         || asset_find('pms', $map . '.pms') !== null) {
         $viewer = replay_box($map, [], $cps);
     }
-    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . $demoLink);
+    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . rotation_map_link($sid,$map) . $demoLink . rotation_shortcut($sid,$map));
 
     if ($history) {
         echo '<div class="map-history-grid">';
@@ -1561,7 +1560,6 @@ function map_general_page(array $g): void
     $j = json_decode((string) ($g['data'] ?? ''), true);
     if (!is_array($j)) $j = [];
     page_head($map, 'maps');
-    echo rotation_shortcut($sid,$map);
     $tiles = [t('plays') => fmt_num($g['plays']), t('st_kills') => fmt_num($g['kills']), t('st_caps') => fmt_num($g['caps']),
         t('map_time') => fmt_hours($g['playtime_sec']), t('last_played') => fmt_date($g['last_played'], false)];
     if ($j) {
@@ -1573,7 +1571,7 @@ function map_general_page(array $g): void
     }
     $viewer = asset_find('pms', $map . '.pms') !== null ? replay_box($map, []) : '';
     $curve = $j['players_by_time'] ?? [];
-    map_overview($map, h($map), $tiles, $viewer, t('the_map'), '', is_array($curve) ? $curve : []);
+    map_overview($map, h($map), $tiles, $viewer, t('the_map'), rotation_map_link($sid,$map) . rotation_shortcut($sid,$map), is_array($curve) ? $curve : []);
     if ($j) {
         map_details($map, $j);
     } else {

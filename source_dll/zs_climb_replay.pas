@@ -122,21 +122,52 @@ begin
     (Abs(F[K+1].X-F[K].X)<3) and (Abs(F[K+1].Y-F[K].Y)<3);
 end;
 
+{ A narrow wall can be traversed between two clear positions without spending
+  three ticks five pixels deep. Check a strip across that actual contact.
+  Its two ends must be clear across the strip and its middle must be solid
+  across it. Following a floor or brushing a corner doesn't meet that test. }
+function CrossedWall(const F: TTapeFrameArray; A, B: LongInt; Geo: TGeoMap): Boolean;
+var DX,DY,L,NX,NY,X,Y: Single;
+    I,Steps,SolidSteps: LongInt;
+  function Solid(PX,PY: Single): Boolean;
+  begin Result:=Geo.PointSolid(PX,PY,GR_ORDINARY_WALL,0) end;
+  function ClearEnd(PX,PY: Single): Boolean;
+  begin Result:=not (Solid(PX,PY) or Solid(PX+NX,PY+NY) or Solid(PX-NX,PY-NY)) end;
+begin
+  Result:=False;
+  if (A<0) or (B-A<4) or (B-A>32) then Exit;
+  DX:=F[B].X-F[A].X; DY:=F[B].Y-F[A].Y;
+  L:=Sqrt(DX*DX+DY*DY);
+  if (L<10) or (L>80) then Exit;
+  NX:=-3*DY/L; NY:=3*DX/L;
+  if not (ClearEnd(F[A].X,F[A].Y) and ClearEnd(F[B].X,F[B].Y)) then Exit;
+  for I:=A+1 to B-1 do
+    if Abs((F[I].X-F[A].X)*DY-(F[I].Y-F[A].Y)*DX)>9*L then Exit;
+  Steps:=Ceil(L/2); SolidSteps:=0;
+  for I:=1 to Steps-1 do begin
+    X:=F[A].X+DX*I/Steps; Y:=F[A].Y+DY*I/Steps;
+    if Solid(X,Y) and Solid(X+NX,Y+NY) and Solid(X-NX,Y-NY) then begin
+      Inc(SolidSteps);
+      if (SolidSteps-1)*L/Steps>=6 then Exit(True);
+    end else SolidSteps:=0;
+  end;
+end;
+
 function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap): LongInt;
-var K, Fast, Inside, Samples: LongInt;
+var K, Fast, Inside, Samples, Contact, ClearTicks, ContactTicks: LongInt;
     X,Y,DX,DY,WallX,WallY,SpeedX,SpeedY: Single;
     HasGeo: Boolean;
 begin
   Result := 0;
   Fast := 0; Inside := 0; WallX := 0; WallY := 0; SpeedX := 0; SpeedY := 0;
   HasGeo := Assigned(Geo) and Geo.Loaded;
-  Samples := 0;
+  Samples := 0; Contact := -1; ClearTicks := 0; ContactTicks := 0;
   for K := 1 to High(F) do begin
     X := F[K].X; Y := F[K].Y;
     DX := X-F[K-1].X; DY := Y-F[K-1].Y;
     if (F[K].Tick-F[K-1].Tick <> 1) or (F[K].State and TF_SPAWN <> 0) or
        OpeningCorrection(F,K,Geo) or (Max(Abs(DX),Abs(DY))>40) then begin
-      Fast := 0; Inside := 0; Continue;
+      Fast := 0; Inside := 0; Contact := -1; Continue;
     end;
     Inc(Samples);
     { Soldat clamps each velocity component to 11 pixels/tick. Require both
@@ -147,6 +178,18 @@ begin
       if (Fast>=8) and (Max(Abs(X-SpeedX),Abs(Y-SpeedY))>12*Fast) then
         Result := Result or CRF_EXTENDED;
     end else Fast := 0;
+    if HasGeo and (Result and CRF_EXPLOITED = 0) then begin
+      if Geo.PointSolid(X,Y,GR_ORDINARY_WALL,0) then begin
+        if Contact<0 then begin Contact:=K-1; ContactTicks:=0 end;
+        Inc(ContactTicks);
+        ClearTicks:=0;
+      end else if Contact>=0 then begin
+        Inc(ClearTicks);
+        if (ContactTicks>=3) and CrossedWall(F,Contact,K,Geo) then Result:=Result or CRF_EXPLOITED;
+        { A point exactly on a shared edge may be outside both triangles. }
+        if ClearTicks>=3 then Contact:=-1;
+      end;
+    end;
     if HasGeo and (Result and CRF_EXPLOITED = 0) and
        Geo.PointSolid(X,Y,GR_ORDINARY_WALL,0) and
        Geo.PointSolid(X-4,Y,GR_ORDINARY_WALL,0) and Geo.PointSolid(X+4,Y,GR_ORDINARY_WALL,0) and

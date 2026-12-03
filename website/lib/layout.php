@@ -5,7 +5,7 @@ declare(strict_types=1);
 function site_icon(string $key): string
 {
     static $icons = [
-        'home'=>'house', 'maps'=>'map', 'climbers'=>'mountain', 'recent'=>'person-running',
+        'home'=>'house', 'maps'=>'map', 'maplist'=>'list', 'climbers'=>'mountain', 'recent'=>'person-running',
         'players'=>'user-group', 'weapons'=>'bullseye', 'seasons'=>'trophy', 'server'=>'server',
         'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'search'=>'magnifying-glass',
         'menu'=>'bars', 'prev'=>'chevron-left', 'next'=>'chevron-right', 'pending'=>'hourglass-half',
@@ -26,6 +26,7 @@ function page_head(string $title, string $active = '', string $description = '',
     $nav = [
         'home' => [t('nav_home'), url()],
         'maps' => [t('nav_maps'), url(['p' => 'maps'])],
+        'maplist' => [rot_label('Map rotation','Maplista'), url(['p'=>'maplist'])],
         'climbers' => [t('nav_climbers'), url(['p' => 'climbers'])],
         'recent' => [t('nav_recent'), url(['p' => 'recent'])],
         'players' => [t('nav_players'), url(['p' => 'players'])],
@@ -36,7 +37,7 @@ function page_head(string $title, string $active = '', string $description = '',
     ];
     if (all_servers_view()) {
         $modes=array_column(selected_servers(),'mode');
-        $nav=array_intersect_key($nav,array_flip(['home','maps','recent','players','weapons','seasons','server']));
+        $nav=array_intersect_key($nav,array_flip(['home','maps','maplist','recent','players','weapons','seasons','server']));
         if (!array_diff($modes,['climb'])) unset($nav['weapons']);
         if (!array_intersect($modes,['climb','mixed'])) unset($nav['recent']);
     } elseif (server_mode()==='climb') {
@@ -81,7 +82,7 @@ function page_head(string $title, string $active = '', string $description = '',
     echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
         .'<button type="button" class="menu-toggle" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
     echo '<nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
-    foreach ([['home','maps','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','admin']] as $group) {
+    foreach ([['home','maps','maplist','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','admin']] as $group) {
         $links = array_intersect($group, array_keys($nav));
         if (!$links) continue;
         echo '<span class="nav-group">';

@@ -165,6 +165,16 @@ begin
     Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED,
       'moving along the edge stays clear');
     for k := 0 to High(Tape) do begin
+      Tape[k].X := -4 + k * 4;
+      Tape[k].Y := 88;
+    end;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED or CRF_EXPLOITED,
+      'a narrow crossing between clear positions keeps its wall flag');
+    Tape[3].State := TF_SPAWN;
+    Check(TapeRouteFlags(Tape, G) = CRF_CLASSIFIED,
+      'a respawn breaks a narrow crossing');
+    Tape[3].State := TF_VEL;
+    for k := 0 to High(Tape) do begin
       Tape[k].X := 210 + k * 5;
       Tape[k].Y := 20;
     end;

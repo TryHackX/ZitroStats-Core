@@ -101,7 +101,7 @@ class Worker:
                     assets,missing=dependency_files(entry['deps'],self.lookup,aliases)
                     missing += entry['meta'].get('invalid_references',[])
                     needed.update((alias,self.files[path]) for alias,path in aliases.items())
-                    row.update(entry['meta'],thumb=entry['thumb'],assets=len(assets),bytes=st.st_size,
+                    row.update(entry['meta'],thumb=entry['thumb'],members=['maps/'+name+'.pms',*sorted(aliases)],assets=len(assets),bytes=st.st_size,
                                asset_bytes=sum(self.files[a].stat().st_size for a in assets),missing=missing)
                     warnings.extend(name+': '+m for m in missing)
                 except (ValueError,OSError) as exc:
@@ -112,12 +112,13 @@ class Worker:
                 warnings.append(name+': Missing PMS')
             rows.append(row)
         save(cachefile,cache)
-        signature=digest(json.dumps([revision,warnings,[(k,p.stat().st_size,p.stat().st_mtime_ns) for k,p in sorted(needed.items())]]).encode())
+        signature=digest(json.dumps([2,revision,warnings,[(k,p.stat().st_size,p.stat().st_mtime_ns) for k,p in sorted(needed.items())]]).encode())
         archive=self.state/'rotation.zip'
         if not archive.exists() or doc(self.state/'cache/pack.json')!=signature:
             tmp=self.state/'cache/build.zip'
             try:
                 with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as z:
+                    z.comment=signature.encode('ascii')
                     z.writestr('mapslist_rotation.txt',data_list)
                     for key,path in sorted(needed.items()):
                         z.write(path,key)
@@ -127,7 +128,7 @@ class Worker:
                 save(self.state/'cache/pack.json',signature)
             finally: tmp.unlink(missing_ok=True)
         inventory=sorted((p[5:-4] for p in self.files if p.startswith('maps/')),key=str.casefold)
-        save(self.state/'catalog.json',dict(revision=revision,rows=rows,installed=inventory,
+        save(self.state/'catalog.json',dict(revision=revision,archive_id=signature,rows=rows,installed=inventory,
              zip_bytes=archive.stat().st_size,issues=len(warnings),updated=int(time.time())))
 
     def sync(self):

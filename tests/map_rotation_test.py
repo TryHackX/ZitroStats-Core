@@ -72,6 +72,12 @@ class RotationTests(unittest.TestCase):
         self.assertTrue((self.root/'maps/new.pms').is_file())
 
     def test_validation(self):
+        bmp=io.BytesIO()
+        Image.new('RGB',(16,16)).save(bmp,format='BMP')
+        # A readable BMP header can still be followed by incomplete pixel data.
+        with self.assertRaises((ValueError,OSError)):
+            inspect_zip(self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'a.bmp')),
+                                      ('textures/a.bmp',bmp.getvalue()[:-100])]),self.worker.files)
         self.assertEqual(pms(map_bytes()+bytes(8),True)[0]['width'],50)
         cases=[
             [('maps/test.pms',b'Incomplete')],

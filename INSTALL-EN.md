@@ -1,4 +1,4 @@
-# ZitroStats 6.0.1 installation and upgrade guide
+# ZitroStats 6.0.2 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
@@ -14,7 +14,7 @@ In mysql-primary mode each instance keeps its statistics under its own ServerID.
 
 ## Fresh installation
 
-Requirements: a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib and GD for the website. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
+Requirements: a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
 
 From the extracted release:
 
@@ -31,6 +31,8 @@ Create the database and separate game-writer and website accounts first. Use the
 Point the HTTPS virtual host at the installed website. On Linux give the PHP worker read access to config.php and admins.php and write access to the private web state directory. On Windows grant equivalent ACLs to the web service identity. Apache must honor the supplied .htaccess. With nginx expose only index.php and assets/. Do not expose game or exchange directories over HTTP. Add additional ServerIDs under **Admin → Servers** and configure server_asset_dirs per instance when they use different map revisions. The admin login is at index.php?p=login.
 
 ## Map rotation and map packages
+
+Players can open **Map rotation** in the public navigation to search each rotation and download a single map ZIP, the full ZIP or the ordered TXT file. In game, use **!maplist** (also **!maps**), **!maplist 2** for the next page, or **!maplist <map>** to find its position. Both names follow the MapsCommand setting. **!searchmap <text>** also searches the installed maps folder.
 
 Run one worker per game installation, under its game account. Install Python 3.9+ and Pillow (Debian: python3-pil). Keep **both** tools/map_rotation.py and tools/map_assets.py together in a read-only program directory. The worker reads the installation's mapslist.txt, maps/, scenery-gfx/, textures/ and textures/edges/. A pass creates the searchable catalogue, thumbnail images and a ZIP64-capable archive. Large archives are built on disk and streamed to the browser. The missing-assets.txt entry lists any unavailable references. The download names its rotation mapslist_rotation.txt to preserve the recipient's own configuration.
 

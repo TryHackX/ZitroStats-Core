@@ -880,6 +880,8 @@ begin
   Idx := Identity.StatsIndex(S);
   if not DB.Valid(Idx) then
   begin
+    Audit(Format('climb: finish without a profile on %s, slot %d, time %s; no run saved',
+      [Map, S, FormatClimbTicks(Ticks)]));
     Say(S, Format('Finished in %s%s - you are not logged in, so the time is not saved.', [FormatClimbTicks(Ticks), Saves]),
       CLR_WARN);
     ClimbNote(S, FormatClimbTicks(Ticks), CLR_GOOD);

@@ -5,7 +5,7 @@
 
 const
   MAPVOTE_COMMANDS = ' v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps ' +
-    'searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ';
+    'maplist searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ';
   { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
@@ -46,7 +46,7 @@ begin
     else
       Result := MVC_SLASHVOTEMAP;
   end
-  else if Cmd = 'maps' then
+  else if (Cmd = 'maps') or (Cmd = 'maplist') then
     Result := MVC_MAPS
   else if Cmd = 'allmaps' then
     Result := MVC_ALLMAPS
@@ -97,6 +97,7 @@ begin
   Add(MVC_MAPS, '!maps [pg|map]');
   Add(MVC_ALLMAPS, '!allmaps [pg|map]');
   Add(MVC_SEARCHMAP, '!searchmap t* [pg]');
+  Add(MVC_MAPS, '!maplist [pg|map]');
   Result := Items;
 end;
 
@@ -745,7 +746,7 @@ begin
   if not MvOn(E, MapVoteSwitchOf(Cmd, Source)) then
     Exit;
   { !maps and !allmaps: a number is a page, anything else a map - the page that has it }
-  if Cmd = 'maps' then
+  if (Cmd = 'maps') or (Cmd = 'maplist') then
   begin
     if (Rest = '') or (StrToIntDef(Rest, -1) > 0) then
       ListMapsList(E, Slot, Max(1, StrToIntDef(Rest, 1)), '')

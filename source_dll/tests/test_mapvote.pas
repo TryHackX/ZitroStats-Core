@@ -506,8 +506,8 @@ begin
   Check('the command of F12 and the vote menu', IsVoteMapWord('votemap') and IsVoteMapWord('/VoteMap') and
     not IsVoteMapWord('!votemap') and not IsVoteMapWord('map'));
   Check('the maps folder of the server is two levels above the script folder',
-    DefaultMapsFolder('C:' + PathDelim + 'srv' + PathDelim + 'scripts' + PathDelim + 'ZitroStats-Core' + PathDelim) =
-    'C:' + PathDelim + 'srv' + PathDelim + 'maps');
+    DefaultMapsFolder(ExpandFileName('srv') + PathDelim + 'scripts' + PathDelim + 'ZitroStats-Core' + PathDelim) =
+    ExpandFileName('srv') + PathDelim + 'maps');
 
   { the thread: asked, it reads the folder and hands the result over once }
   C := TMapCatalog.Create;
@@ -993,6 +993,11 @@ begin
 
   { !maps and !allmaps with a map: the page that has it, the map marked > < }
   Acts.Clear;
+  Chat(4, '!maplist ash');
+  Step;
+  Check('a player can browse the rotation by name with !maplist',
+    Said(4, 'Maps list: 5 maps [Page 1/1]') and Said(4, '>ctf_Ash<'));
+  Acts.Clear;
   Chat(4, '!allmaps ash');
   Step;
   Check('!allmaps <map>: the whole folder at the page of the map, the map marked',
@@ -1149,7 +1154,8 @@ begin
   Step;
   Check('!zitro: the map vote section without !v, F12 in the legend', Said(4, '-- Map vote --') and
     SaidLine(4, '!nextmap            !lastmap            !randommap          !map [map]          !votemap map*') and
-    SaidLine(4, '/votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]') and
+    Said(4, '/votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]') and
+    Said(4, '!maplist [pg|map]') and
     Said(4, 'F12 = yes to the running map vote  !map alone = the current, next and last map'));
   Check('!zitro: the lists that open at the page of a map',
     SaidLine(4, '!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m'));

@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL-EN.md)
 
-## ZitroStats 6.0.1
+## ZitroStats 6.0.2
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.

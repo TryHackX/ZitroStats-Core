@@ -25,6 +25,58 @@ function rotation_upload_form(int $sid,array $policy): void
     echo '<button class="primary">'.h(rot_label('Submit for review','Wyślij do sprawdzenia')).'</button></form></details>';
 }
 
+// Copy compressed members from the worker's immutable ZIP. The response needs
+// memory for one compressed image and the central directory, even on a large map.
+function download_rotation_map(int $sid,string $dir,string $map): void
+{
+    $catalog=rotation_catalog($sid);
+    $row=null;
+    foreach ($catalog['rows'] ?? [] as $candidate) {
+        if ($candidate['name']===$map) { $row=$candidate; break; }
+    }
+    if (!$row || empty($row['members'])) { page_error(404,t('not_found')); return; }
+    if (!class_exists('ZipArchive')) { page_error(503,rot_label('The PHP ZIP extension is required.','Pobranie mapy wymaga rozszerzenia PHP ZIP.')); return; }
+    $zip=new ZipArchive();
+    if ($zip->open($dir.'/rotation.zip',ZipArchive::RDONLY)!==true) { page_error(503,t('not_found')); return; }
+    try {
+        if (!$catalog['archive_id'] || $zip->getArchiveComment()!==$catalog['archive_id']) {
+            page_error(503,rot_label('Rotation is being updated. Please retry.','Maplista jest aktualizowana. Spróbuj ponownie.')); return;
+        }
+        $entries=[]; $offset=0; $directory='';
+        foreach (array_unique($row['members']) as $path) {
+            $s=$zip->statName($path);
+            if (!$s || !in_array($s['comp_method'],[0,8],true)) { page_error(503,t('not_found')); return; }
+            $entries[]=[$path,$s['index'],$s['comp_method'],$s['crc'],$s['comp_size'],$s['size']];
+        }
+        $warning=implode("\n",$row['missing'] ?? []);
+        if ($warning!=='') $entries[]=['missing-assets.txt',null,0,crc32($warning),strlen($warning),strlen($warning)];
+        $headers=[];
+        foreach ($entries as [$path,$index,$method,$crc,$packed,$size]) {
+            // DOS epoch date (1980-01-01) and UTF-8 filenames.
+            $fields=pack('vvvvvVVVv',20,0x800,$method,0,33,$crc,$packed,$size,strlen($path));
+            $header="PK\x03\x04".$fields.pack('v',0).$path;
+            $directory.="PK\x01\x02".pack('v',20).$fields.pack('vvvvVV',0,0,0,0,0,$offset).$path;
+            $offset+=strlen($header)+$packed;
+            if ($offset>=0xffffffff || $size>=0xffffffff) { page_error(413,t('not_found')); return; }
+            $headers[]=$header;
+        }
+        $count=count($entries);
+        $footer="PK\x05\x06".pack('vvvvVVv',0,0,$count,$count,strlen($directory),$offset,0);
+        session_write_close();
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: application/zip');
+        header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($map.'.zip'));
+        header('Content-Length: '.($offset+strlen($directory)+strlen($footer)));
+        foreach ($entries as $i=>[, $index,,,$packed]) {
+            $bytes=$index===null ? $warning : $zip->getFromIndex($index,$packed,ZipArchive::FL_COMPRESSED);
+            if ($bytes===false || strlen($bytes)!==$packed) return;
+            echo $headers[$i],$bytes;
+            unset($bytes);
+        }
+        echo $directory,$footer;
+    } finally { $zip->close(); }
+}
+
 function page_maplist(): void
 {
     $multi=all_servers_view();
@@ -47,7 +99,18 @@ function page_maplist(): void
         header('Content-Type: image/png'); header('Cache-Control: private, max-age=86400');
         readfile($dir.'/thumbs/'.$thumb.'.png'); return;
     }
-    if (get_str('download',4)==='zip') {
+    $download=get_str('download',4);
+    if ($download==='map' || $download==='txt') {
+        if (!$dir || !($catalog=rotation_catalog($sid))) { page_error(404,t('not_found')); return; }
+        if ($download==='map') { download_rotation_map($sid,$dir,get_str('map',120)); return; }
+        session_write_close();
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: text/plain; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="mapslist.txt"');
+        echo implode("\r\n",array_column($catalog['rows'],'name'))."\r\n";
+        return;
+    }
+    if ($download==='zip') {
         if (!$dir || !is_file($dir.'/rotation.zip') || !($f=fopen($dir.'/rotation.zip','rb'))) { page_error(404,t('not_found')); return; }
         session_write_close();
         while (ob_get_level()) ob_end_clean();
@@ -62,7 +125,7 @@ function page_maplist(): void
     ob_start();
     if ($dir) rotation_upload_form($sid,rotation_policy($sid));
     $uploadForm=ob_get_clean();
-    page_head($title,'server');
+    page_head($title,'maplist');
     echo '<h1>'.site_icon('maps').' '.h($title).'</h1>';
     echo $uploadForm;
     $q=get_str('q',100);
@@ -74,7 +137,8 @@ function page_maplist(): void
         echo '<section class="card"><h2><a href="'.h(url(['p'=>'maplist','s'=>$id])).'">'.h($server['name']).'</a></h2>';
         if (!$catalog) { echo '<p class="dim">'.h(rot_label('Rotation has not been indexed.','Maplista czeka na indeksowanie.')).'</p></section>'; continue; }
         echo '<div class="filters"><span>'.count($catalog['rows']).' '.h(t('maps')).'</span><a class="action" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'zip'])).'">'
-            .site_icon('download').' ZIP · '.h(rotation_size($catalog['zip_bytes'])).'</a>';
+            .site_icon('download').' '.h(rot_label('Download entire rotation','Pobierz całą rotację')).' · ZIP · '.h(rotation_size($catalog['zip_bytes'])).'</a>'
+            .'<a class="action" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'txt'])).'">'.site_icon('download').' '.h(rot_label('Download map list (TXT)','Pobierz pełną listę (TXT)')).'</a>';
         if (is_admin()) echo '<a href="'.h(url(['s'=>$id,'p'=>'admin','a'=>'maplist'])).'">'.h(rot_label('Manage rotation','Zarządzaj rotacją')).'</a>';
         echo '</div>';
         if ($catalog['issues']) echo '<small>'.h(rot_label('Package warnings','Uwagi do paczki')).' · '.(int)$catalog['issues'].' (missing-assets.txt)</small>';
@@ -84,12 +148,12 @@ function page_maplist(): void
     [$off,$pages,$page,$per]=paging(count($flat),get_int('page',1),30);
     echo '<section class="card flush"><div class="scroll"><table class="list"><thead><tr><th>#</th>'.($multi?'<th>'.h(t('nav_server')).'</th>':'')
         .'<th>'.h(t('map')).'</th><th>PMS</th><th>'.h(rot_label('Dimensions','Wymiary')).'</th><th>'.h(rot_label('Polygons','Polygony')).'</th><th>'.h(rot_label('Assets','Zasoby')).'</th>'
-        .(is_admin()?'<th></th>':'').'</tr></thead><tbody>';
+        .'<th>'.h(rot_label('Download','Pobierz')).'</th>'.(is_admin()?'<th></th>':'').'</tr></thead><tbody>';
     foreach (array_slice($flat,$off,$per) as [$id,$rank,$r,$rev]) {
         echo '<tr><td>'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td>'.rotation_image($r,$id).' <strong>'.h($r['name']).'</strong>';
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
         echo '</td><td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
-            .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td>'.(is_admin()?'<td>'.rotation_button($id,$r['name'],$rev,true).'</td>':'').'</tr>';
+            .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td><td>'.(!empty($r['members'])?rotation_zip_link($id,$r['name']):'—').'</td>'.(is_admin()?'<td>'.rotation_button($id,$r['name'],$rev,true).'</td>':'').'</tr>';
     }
     echo '</tbody></table></div>'.pager($page,$pages,['p'=>'maplist','q'=>$q]).'</section>';
     if (!$flat) echo '<p class="dim">'.h(t('none_yet')).'</p>';

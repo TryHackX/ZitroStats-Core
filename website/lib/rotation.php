@@ -30,6 +30,20 @@ function rotation_link(): string
     return '<p><a class="action" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a></p>';
 }
 
+function rotation_map_link(int $sid,string $map): string
+{
+    foreach (rotation_catalog($sid)['rows'] ?? [] as $row)
+        if (strcasecmp($row['name'],$map)===0 && !empty($row['members']))
+            return rotation_zip_link($sid,$row['name']);
+    return '';
+}
+
+function rotation_zip_link(int $sid,string $map): string
+{
+    return '<a class="btn small" href="'.h(url(['s'=>$sid,'p'=>'maplist','download'=>'map','map'=>$map])).'">'
+        .site_icon('download').' '.h(rot_label('Download map (ZIP)','Pobierz mapę (ZIP)')).'</a>';
+}
+
 function rotation_shortcut(int $sid,string $map): string
 {
     if (!is_admin() || !($catalog=rotation_catalog($sid))) return '';
@@ -40,9 +54,9 @@ function rotation_shortcut(int $sid,string $map): string
 
 function rotation_button(int $sid,string $name,string $revision,bool $in): string
 {
-    return '<form method="post" class="filters" action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
+    return '<form method="post" class="rotation-action" action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
         .'<input type="hidden" name="revision" value="'.h($revision).'"><input type="hidden" name="name" value="'.h($name).'">'
-        .'<button name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
+        .'<button class="btn small" name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
         .h($in?rot_label('Remove from rotation','Usuń z rotacji'):rot_label('Add to rotation','Dodaj do rotacji')).'</button></form>';
 }
 

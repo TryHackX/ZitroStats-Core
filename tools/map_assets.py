@@ -165,6 +165,7 @@ def inspect_zip(path, installed):
     require(0<path.stat().st_size<=64*MIB,'ZIP exceeds 64 MiB')
     entries, package, maps = {}, {}, {}
     expanded=0
+    decoded_pixels=0
     # Bound central-directory allocations before ZipFile constructs every ZipInfo.
     with path.open('rb') as raw:
         raw.seek(max(0,path.stat().st_size-65557))
@@ -207,6 +208,13 @@ def inspect_zip(path, installed):
                     require(img.format==FORMATS[ext] and img.width*img.height<=16_777_216 and max(img.size)<=8192
                             and getattr(img,'n_frames',1)<=64,'Invalid image format or dimensions')
                     img.verify()
+                # Some formats validate the header before decoding their pixel data.
+                with Image.open(io.BytesIO(data)) as img:
+                    for frame in range(getattr(img,'n_frames',1)):
+                        img.seek(frame)
+                        decoded_pixels+=img.width*img.height
+                        require(decoded_pixels<=128*1024*1024, 'Decoded images exceed the package limit')
+                        img.load()
             package[raw.casefold()]=raw
             entries[raw]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
     require(maps,'No maps/*.pms in this ZIP')
