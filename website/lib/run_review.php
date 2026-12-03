@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const RUN_ROUTE_ACTIONS = ['wall_on','wall_off','vel_on','vel_off','spawncheck','routecheck'];
+const RUN_ROUTE_ACTIONS = ['tp_on','tp_off','wall_on','wall_off','vel_on','vel_off','spawncheck','routecheck'];
 
 // The first track is the run being reviewed. Other tracks may be comparisons from the same map.
 function replay_approval(array $tracks): string

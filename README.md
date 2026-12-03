@@ -6,6 +6,7 @@
 
 **New in 6.1.4**
 
+- Climb now checks an early position reset against a player spawn on the recorded map. Admins can add or clear the teleport flag in run review while keeping the moderation status and other flags.
 - Server callbacks publish events into a FIFO using atomic pointer operations. Players' joins, kills, position samples and other events keep their order while the statistics worker is busy.
 - Pending events use RAM until the worker catches up. A normal shutdown after loading drains the backlog before saving. A large backlog can increase memory use and shutdown time. The update uses the existing database format and configuration.
 

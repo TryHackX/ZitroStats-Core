@@ -89,20 +89,18 @@ begin
   if (K < 1) or (K >= High(F)) or (K > 24) then Exit;
   { A delayed respawn can arrive while the old soldier is already moving.
     Require the destination to match an active player spawn in this map. }
-  if K > 6 then begin
-    if not Assigned(Geo) or not Geo.Loaded or (K + 2 > High(F)) or
-       ((F[0].State and TF_SPAWN = 0) and (F[0].Keys and ReloadKey = 0)) or
-       (F[K].Tick - F[0].Tick <> K) or (F[K+1].Tick <> F[K].Tick + 1) or
-       (F[K+2].Tick <> F[K].Tick + 2) or (F[K].State and TF_VEL = 0) or
-       (Max(Abs(F[K].VX),Abs(F[K].VY)) > 1) or
-       (Sqr(F[K].X-F[K-1].X) + Sqr(F[K].Y-F[K-1].Y) < 1600) then Exit;
-    for J := K+1 to K+2 do
-      if Max(Abs(F[J].X-F[J-1].X),Abs(F[J].Y-F[J-1].Y)) > 1.5 then Exit;
+  if Assigned(Geo) and Geo.Loaded and (K + 2 <= High(F)) and
+     ((F[0].State and TF_SPAWN <> 0) or (F[0].Keys and ReloadKey <> 0)) and
+     (F[K].Tick-F[0].Tick=K) and (F[K].Tick-F[K-1].Tick=1) and
+     (F[K+1].Tick=F[K].Tick+1) and (F[K+2].Tick=F[K].Tick+2) and
+     (F[K].State and TF_VEL <> 0) and (Max(Abs(F[K].VX),Abs(F[K].VY))<=1) and
+     (Sqr(F[K].X-F[K-1].X)+Sqr(F[K].Y-F[K-1].Y)>=1600) and
+     (Max(Abs(F[K+1].X-F[K].X),Abs(F[K+1].Y-F[K].Y))<=1.5) and
+     (Max(Abs(F[K+2].X-F[K+1].X),Abs(F[K+2].Y-F[K+1].Y))<=1.5) then
     for J := 0 to Geo.SpawnCount-1 do
       if (Geo.SpawnStyle(J) in [0,1,2]) and
          (Sqr(F[K].X-Geo.SpawnX(J)) + Sqr(F[K].Y-Geo.SpawnY(J)) <= 36) then Exit(True);
-    Exit;
-  end;
+  if K > 6 then Exit;
   if ((F[0].State and TF_SPAWN = 0) and
       ((K > 3) or (F[0].Keys and ReloadKey = 0) or (F[K].Keys and ReloadKey = 0) or
        (Abs(F[K].VX) > 0.125) or (Abs(F[K].VY) > 0.25) or

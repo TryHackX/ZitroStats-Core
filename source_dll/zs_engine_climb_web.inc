@@ -203,11 +203,11 @@ begin
           MapFile := GeoMapFile(IncludeTrailingPathDelimiter(MapVoteFolder),CR^.MapName);
           if MapFile <> '' then ReviewGeo.Load(MapFile);
         end;
-        if (A='routecheck') or (A='wallcheck') then begin
-          if not ReviewGeo.Loaded then Exit('refused: map geometry unavailable');
-          if (Length(CR^.RouteId)=25) and (CR^.RouteId[17]='-') and
+        if ReviewGeo.Loaded and (Length(CR^.RouteId)=25) and (CR^.RouteId[17]='-') and
              not SameText(Copy(CR^.RouteId,1,16),IntToHex(Int64(ReviewGeo.Checksum)+1,16)) then
             Exit('refused: map revision differs from the recorded route');
+        if (A='routecheck') or (A='wallcheck') then begin
+          if not ReviewGeo.Loaded then Exit('refused: map geometry unavailable');
           Bit := TapeRouteFlags(Frames,ReviewGeo);
           if Bit and CRF_CLASSIFIED = 0 then Exit('refused: too few usable replay frames');
           if A='wallcheck' then
@@ -233,12 +233,16 @@ begin
       Audit('climb: '+Msg+' by '+By);
     end else Msg:='matching replay unavailable';
   end
-  else if (A='wall_on') or (A='wall_off') or (A='vel_on') or (A='vel_off') then
+  else if (A='wall_on') or (A='wall_off') or (A='vel_on') or (A='vel_off') or (A='tp_on') or (A='tp_off') then
   begin
     CR := DB.Climb.Run(RunId);
     Ok := CR<>nil;
     if Ok then begin
-      if Copy(A,1,3)='vel' then Bit:=CRF_EXTENDED else Bit:=CRF_EXPLOITED;
+      case A of
+        'tp_on','tp_off': Bit:=CRF_TELEPORT;
+        'vel_on','vel_off': Bit:=CRF_EXTENDED;
+        else Bit:=CRF_EXPLOITED;
+      end;
       if Pos('_on',A)>0 then CR^.Flags:=CR^.Flags or Bit else CR^.Flags:=CR^.Flags and not Bit;
       if Bit=CRF_EXPLOITED then CR^.Flags:=CR^.Flags or CRF_CLASSIFIED;
       DB.Climb.TouchRun(RunId);

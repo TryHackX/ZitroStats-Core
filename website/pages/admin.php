@@ -351,7 +351,7 @@ function admin_run(): void
     if ($waiting) {
         $actionLabel = match ($waiting['action']) {
             'approve','reject','recheck','delete' => t('adm_' . $waiting['action']),
-            'wall_on','wall_off','vel_on','vel_off','routecheck','spawncheck' => t($waiting['action']),
+            'tp_on','tp_off','wall_on','wall_off','vel_on','vel_off','routecheck','spawncheck' => t($waiting['action']),
             'wallcheck' => t('adm_route_flags'),
             default => t('adm_decide')
         };
@@ -371,9 +371,9 @@ function admin_run(): void
         }
     }
     echo '<div class="decision-body"><section class="decision-analysis"><h3>' . h(t('adm_route_flags')) . '</h3>';
-    $tools = [($bits & CRF_EXPLOITED ? 'wall_off' : 'wall_on')=>'flag', ($bits & CRF_EXTENDED ? 'vel_off' : 'vel_on')=>'timer'];
+    $tools = [($bits & CRF_TELEPORT ? 'tp_off' : 'tp_on')=>'checkpoint', ($bits & CRF_EXPLOITED ? 'wall_off' : 'wall_on')=>'flag', ($bits & CRF_EXTENDED ? 'vel_off' : 'vel_on')=>'timer'];
     if (!empty($r['replay'])) $tools['routecheck'] = 'reset';
-    if ($bits & CRF_TELEPORT) $tools['spawncheck'] = 'checkpoint';
+    if (($bits & CRF_TELEPORT) && !empty($r['replay'])) $tools['spawncheck'] = 'checkpoint';
     echo '<form class="decision-tools" method="post" action="' . $target . '">' . $fields;
     foreach ($tools as $key=>$icon) {
         echo '<button type="submit" name="action" value="' . $key . '"' . $disabled . '>' . site_icon($icon) . h(t($key)) . '</button>';
@@ -596,7 +596,7 @@ function decisions_table(array $list,array $order=[]): void
                 . '</span> <span class="small">' . h($detail) . '</span>';
         }
         echo '<tr><td class="dim nowrap">' . h(fmt_date($d['created_at'])) . '</td><td>' . h(preg_replace('/^web:/', '', (string) $d['admin']))
-            . '</td><td>' . h($d['action'] === 'policy' ? t('review_rules') : $d['action']) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td>' . $target
+            . '</td><td>' . h($d['action'] === 'policy' ? t('review_rules') : (in_array($d['action'], RUN_ROUTE_ACTIONS, true) ? t($d['action']) : $d['action'])) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td>' . $target
             . '</td><td>' . $answer . '</td></tr>';
     }
     echo '</tbody></table></div>';

@@ -1511,6 +1511,16 @@ begin
       if I < 27 then F[I].X := F[I].X+150;
     end;
     Check('late jump at verified spawn stays visible', TapeMaxStep(F,Geo)=150);
+    { #224: the old soldier was moving and released reload on the landing tick. }
+    F[0].Keys:=517;
+    for I:=0 to High(F) do begin
+      F[I].X:=Geo.SpawnX(J)+3; F[I].Y:=Geo.SpawnY(J)-1;
+      if I<3 then F[I].X:=F[I].X-215-3*I;
+    end;
+    Check('moving respawn at tick three', TapeMaxStep(F,Geo)=3);
+    Check('moving start without map evidence', TapeMaxStep(F)>220);
+    F[8].X:=F[8].X+110;
+    Check('another jump survives spawn correction', TapeMaxStep(F,Geo)=110);
   finally
     Geo.Free;
   end;
@@ -2029,7 +2039,7 @@ var
   Bonus: Boolean;
   TapeEv: TZSEvent;
   JsonText: AnsiString;
-  OldTier, OldType, OldMin: LongInt;
+  OldTier, OldType, OldMin, OldFlags: LongInt;
 begin
   TestRecord;
   TestTable;
@@ -2924,6 +2934,14 @@ begin
   try
     Engine.Cfg.ClimbReviewSource := 2;
     Engine.ClimbTakeDirty(False);
+    RunA:=Engine.DB.Climb.Run(k);
+    OldFlags:=RunA^.Flags;
+    Check('web adds teleport without changing accepted status',
+      (Pos('ok:',Engine.ClimbWebDecision(k,'tp_on','web','','',''))=1) and
+      (RunA^.Flags=(OldFlags or CRF_TELEPORT)) and (RunA^.Status=CLIMB_APPROVED));
+    Check('web clears teleport and preserves every other flag',
+      (Pos('ok:',Engine.ClimbWebDecision(k,'tp_off','web','','',''))=1) and
+      (RunA^.Flags=(OldFlags and not CRF_TELEPORT)) and (RunA^.Status=CLIMB_APPROVED));
     M := Engine.DB.FindMap('climb_one', False);
     OldTier := Engine.DB.Maps[M].ClimbTier;
     OldType := Engine.DB.Maps[M].ClimbType;
