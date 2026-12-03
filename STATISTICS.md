@@ -1,6 +1,6 @@
-# ZitroStats 6.1.2 - Statistics reference
+# ZitroStats 6.1.3 - Statistics reference
 
-This document lists the statistics ZitroStats 6.1.2 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 6.1.3 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -1243,7 +1243,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.2] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 6.1.3] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events dropped because the queue was full (only position samples, bullets, ammunition, hits, shots and healing are dropped). |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1292,8 +1292,9 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.1.2] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 6.1.3] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events dropped because the queue was full. |
+| `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
 | `data: <a> accounts, <h> free slots, <m> maps, <s> archived seasons` | Data sizes. |
 | `storage: journal gen <g>, <k> KB since snapshot, IO queue <q> KB, saving now: <yes/no>` | Storage state (the journals since the last snapshot, the runs before this one included), or `storage: read-only, nothing is saved`. |
@@ -1303,7 +1304,7 @@ Admins only. Diagnostics, no player statistics.
 | `bridges: memory: <state>` | The reading of the server's memory (`MemoryReads`): `on, <n> soldiers bound, <c> checks passed`, `off: <why>` (a check found a difference: the script reads the players itself until the server restarts), or `not available: <why>` (a server the library does not know). |
 | `bridges: read from memory: <h> hits, <k> kills; from the script: <n>` | Hits and kills read from memory (`main.pas` sent only the ids), and the ones the script sent in full because a player could not be read. |
 | `bridges: zones from the server: <n>; hits of scripts' bullets: <n>` | Hits whose zone came from the server's hit test; hits of bullets other scripts made (no shots of the player). |
-| `bridges: script tick: <x> us on average, <y> us at most, <n> ticks` and `library frame: <x> us on average` | What `main.pas` spends in a tick (from `ZS_Frame` to its look at the library's output) and the library's part of it. |
+| `bridges: clock incl. output: <x> us on average, <y> us at most, <n> ticks` and `library frame: <x> us on average` | The interval from entry to `ZS_Frame` through applying queued actions in Soldat, and time spent inside `ZS_Frame`. The server's full tick also includes separate join callbacks, game simulation and other scripts. |
 | `bridges: map walls: <map>, <p> polygons, <c> colliders; Cover rays <n>` | The map file read for the rays of Cover (`MapGeometry`); `not read (<code>) - the script casts the rays` or `off`. |
 | `bridges: zones where the damage tells it too: <a> the same, <b> different` | For the weapons whose damage names the zone: how often it named the server's. |
 

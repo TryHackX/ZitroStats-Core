@@ -2375,7 +2375,7 @@ end;
 procedure TZSEngine.BalRefreshSnapshot;
 var
   Snap: TBalSnapshot;
-  S, k: LongInt;
+  S: LongInt;
 begin
   Bal.Dirty := False;
   Snap.Valid := True;
@@ -2402,17 +2402,7 @@ begin
   Snap.SeenId := Bal.SeenId;
   EnterCriticalSection(FBalLock);
   try
-    FBalSnap := Snap;
-    k := 0;
-    while k < Length(FJoinReqs) do
-      { seen by the engine, or so old that the join never arrived (a dropped event) }
-      if (FJoinReqs[k].Id <= Bal.SeenId) or (GameTick - FJoinReqs[k].Tick > BAL_EXPECT_TICKS) then
-      begin
-        FJoinReqs[k] := FJoinReqs[High(FJoinReqs)];
-        SetLength(FJoinReqs, Length(FJoinReqs) - 1);
-      end
-      else
-        Inc(k);
+    FBalPublished := Snap;
   finally
     LeaveCriticalSection(FBalLock);
   end;
@@ -2431,7 +2421,7 @@ function TZSEngine.TeamJoinAdvice(Slot, Team, OldTeam, Tick: LongInt): LongInt;
 var
   Pow, After: TBalTeamValues;
   Cnt: TBalTeamCounts;
-  k, t, S, Req, Best, Id, Humans, Old, Spread: LongInt;
+  k, t, S, Req, Best, Id, Humans, Old, Spread, Keep: LongInt;
   JoinPower, BestOther: Double;
   IsNew, Known, Locked: Boolean;
   Ev: TZSEvent;
@@ -2445,10 +2435,16 @@ begin
     Exit(TEAM_ALPHA);
   Id := 0;
   JoinPower := 1;
-  EnterCriticalSection(FBalLock);
-  try
-    if not FBalSnap.Valid or not FBalSnap.Assign then
-      Exit;
+  { Soldat needs its answer before the callback returns. If the worker is in the
+    middle of publishing, use the previous complete snapshot for this decision. }
+  if TryEnterCriticalSection(FBalLock) <> 0 then
+    try
+      FBalSnap := FBalPublished;
+    finally
+      LeaveCriticalSection(FBalLock);
+    end;
+  if FBalSnap.Valid and FBalSnap.Assign then
+  begin
     Req := BalTeamIndexOf(FBalSnap.TeamNo, FBalSnap.TeamCount, Team);
     { the spectators and team 0 are nobody's business }
     if Req < 0 then
@@ -2487,10 +2483,14 @@ begin
         Inc(Cnt[t]);
       end;
     end;
+    Keep := 0;
     for k := 0 to High(FJoinReqs) do
     begin
-      if (FJoinReqs[k].Id <= FBalSnap.SeenId) or ((FJoinReqs[k].Slot > 0) and (FJoinReqs[k].Slot = Slot)) then
+      if (FJoinReqs[k].Id <= FBalSnap.SeenId) or (Tick - FJoinReqs[k].Tick > BAL_EXPECT_TICKS) then
         Continue;
+      if Keep <> k then FJoinReqs[Keep] := FJoinReqs[k];
+      Inc(Keep);
+      if (FJoinReqs[k].Slot > 0) and (FJoinReqs[k].Slot = Slot) then Continue;
       t := BalTeamIndexOf(FBalSnap.TeamNo, FBalSnap.TeamCount, FJoinReqs[k].Team);
       if t >= 0 then
       begin
@@ -2498,6 +2498,7 @@ begin
         Inc(Cnt[t]);
       end;
     end;
+    if Keep <> Length(FJoinReqs) then SetLength(FJoinReqs, Keep);
     { a player on the server is known; a new one is taken for the median until the engine knows more }
     if Known then
       JoinPower := FBalSnap.Players[Slot].Power;
@@ -2571,8 +2572,6 @@ begin
       FJoinReqs[k].Requested := Team;
       FJoinReqs[k].Note := Result <> Team;
     end;
-  finally
-    LeaveCriticalSection(FBalLock);
   end;
   if Id > 0 then
   begin

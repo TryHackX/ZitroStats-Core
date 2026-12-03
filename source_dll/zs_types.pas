@@ -8,8 +8,8 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '6.1.2';
-  ZS_API_VERSION = 26;
+  ZS_VERSION_STR = '6.1.3';
+  ZS_API_VERSION = 27;
   ZS_DB_FORMAT = 9;
 
   MAX_PLAYERS = 32;
@@ -1196,6 +1196,15 @@ const
   TAG_EXPORT_DONE = 7003;
 
 type
+  TTapeFrame = packed record
+    Tick: LongInt;
+    X, Y: Single;
+    Keys: Word;
+    AimX, AimY: SmallInt;
+    State, Pad: Byte;
+    VX, VY: Single;
+  end;
+  TTapeFrameArray = array of TTapeFrame;
   TZSEvent = record
     Kind: TZSEventKind;
     Tick: LongInt;
@@ -1206,10 +1215,12 @@ type
     I: array[0..7] of LongInt;
     F: array[0..19] of Single;
     S1, S2, S3, S4: AnsiString;
+    Tape: TTapeFrameArray;  { CL_TAPE: pinned recording, range in I[2] and I[3] }
   end;
   TZSEventArray = array of TZSEvent;
 
   TZSAction = record
+    NextInStream: LongInt; { one-based internal output queue link }
     SlotSession: LongInt; { internal queue identity, never passed through the script ABI }
     Kind: LongInt;
     Slot: LongInt;

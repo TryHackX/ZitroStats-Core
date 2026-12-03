@@ -64,6 +64,7 @@ function MemInit: Boolean;
 { what was found, for /zs_perf }
 function MemInfo: AnsiString;
 function MemTablesOk: Boolean;
+function MemBindUnavailable: Boolean;
 { the soldier of a slot, from the script's player object (Obj): 1 = bound (or already), 0 = not;
   X, Y are his Player.X, Player.Y (they must match the position table) }
 function MemBind(Slot: LongInt; Obj: Pointer; X, Y: Single): LongInt;
@@ -548,6 +549,11 @@ end;
 function MemTablesOk: Boolean;
 begin
   Result := Tables;
+end;
+
+function MemBindUnavailable: Boolean;
+begin
+  Result := Dead or (Tried and not Tables);
 end;
 
 function MemInfo: AnsiString;

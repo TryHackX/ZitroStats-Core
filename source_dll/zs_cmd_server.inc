@@ -518,6 +518,7 @@ begin
   Out(E, Slot, Format('events: %d, avg %s ms, max %s ms, batch max %d, queued %d, dropped %d', [E.PerfEvents,
     FloatStr(SafeDivD(E.PerfEventMicros, E.PerfEvents) / 1000, 3), FloatStr(E.PerfEventMaxMicros / 1000, 2), E.PerfBatchMax,
     E.EventsQueued, E.EventsDropped]), CLR_HINT);
+  Out(E, Slot, Format('output polls deferred (busy queue): %u', [E.DeferredOutputPolls]), CLR_HINT);
   Out(E, Slot, Format('timers: %d runs, avg %s ms, max %s ms', [E.PerfTimerRuns, FloatStr(SafeDivD(E.PerfTimerMicros, E.PerfTimerRuns) / 1000, 3),
     FloatStr(E.PerfTimerMaxMicros / 1000, 2)]), CLR_HINT);
   if E.PerfMirrorSlices > 0 then

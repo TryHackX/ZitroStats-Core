@@ -281,7 +281,7 @@ function rotation_admin(): void
     page_head($title,'admin'); admin_tabs('maplist');
     echo '<header class="rotation-heading"><h1>'.site_icon('maps').' '.h($title).' · '.h(server_name()).'</h1>'.rotation_link().'</header>';
     if (!$dir || !$catalog) {
-        echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL-EN.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-EN.md.')).'</p>'; page_foot(); return;
+        echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-PL.md.')).'</p>'; page_foot(); return;
     }
     if ($jobFile) {
         echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));

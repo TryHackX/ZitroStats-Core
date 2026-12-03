@@ -78,7 +78,9 @@ library zitrostats_dll;
                         feet), 1 when a capture was taken back, text (the map of IGE_MAPCHANGE)
   Actions: ZS_Action_Begin once a tick (it returns how many wait, and 0 for a tick that comes
   less than 8 ms after the last one, when Soldat catches up after a stall), then ZS_Action_Next
-  until 0. ZS_Action_Slot, ZS_Action_Color, ZS_Action_Int and ZS_Action_Text describe the action
+  until 0 or the script's per-tick limit. After a nonempty Begin, call ZS_Action_End after
+  applying the actions to finish the clock sample. ZS_Action_Slot, ZS_Action_Color,
+  ZS_Action_Int and ZS_Action_Text describe the action
   ZS_Action_Next returned last (0 and '' after it returned 0); the text stays valid until the
   next ZS_Action_Next. They are for one reader, the game thread. The library keeps to the limits
   of a tick (4 console lines or big texts per player and 24 in all, 2 team moves or kicks, 2
@@ -149,6 +151,8 @@ var
   ReloadStyle, LastFrameTick: LongInt;
   ReloadAt: QWord;
   ReloadRoster: Boolean;
+  TeamSpawnStyle: array[Boolean, 1..255] of Byte; { live ScriptCore slots; game thread only }
+  PublishedSpawns: Boolean;
   Engine: TZSEngine = nil;
   Pinned: Boolean = False;
   CurAction: TZSAction;
@@ -224,11 +228,13 @@ end;
 {$ENDIF}
 
 function Str(P: PChar; MaxLen: LongInt): AnsiString;
+var
+  N: LongInt;
 begin
-  if P = nil then
-    Result := ''
-  else
-    Result := Copy(StrPas(P), 1, MaxLen);
+  if (P = nil) or (MaxLen <= 0) then Exit('');
+  N := 0;
+  while (N < MaxLen) and (P[N] <> #0) do Inc(N);
+  SetString(Result, P, N);
 end;
 
 procedure Queue(var Ev: TZSEvent);
@@ -325,7 +331,7 @@ begin
   ClearReloadRunners;
   if not Engine.IsReady then Exit;
   for S := 1 to MAX_PLAYERS do
-    if Engine.ClimbReloadEvent(S, ReloadRunners[S].Event) and ClimbLiveSnapshot(S, ReloadRunners[S].Live) then
+    if Engine.ClimbReloadEvent(S, ReloadRunners[S].Event) and ClimbLiveTakeForReload(S, ReloadRunners[S].Live) then
     begin
       ReloadRunners[S].Steam := Engine.Identity.Slots[S].Steam;
       ReloadRunners[S].Hwid := Engine.Identity.Slots[S].Hwid;
@@ -935,6 +941,34 @@ begin
   end;
 end;
 
+{ API 27. The script samples Soldat's live spawn properties in small batches.
+  Keep slot IDs, not coordinates: the script validates the selected point and
+  reads its actual position when placing a redirected player. }
+function ZS_Team_Spawn(Op, ID, Team: LongInt): LongInt; cdecl;
+var
+  Slots: array[1..255] of Byte;
+  k, Count: LongInt;
+begin
+  Result := 0;
+  case Op of
+    0: FillChar(TeamSpawnStyle[not PublishedSpawns], SizeOf(TeamSpawnStyle[False]), 0);
+    1: if (ID >= 1) and (ID <= 255) and (Team >= TEAM_ALPHA) and (Team <= TEAM_DELTA) then
+         TeamSpawnStyle[not PublishedSpawns,ID] := Team;
+    2: if (Team >= TEAM_ALPHA) and (Team <= TEAM_DELTA) then
+       begin
+         Count := 0;
+         for k := 1 to 255 do
+           if TeamSpawnStyle[PublishedSpawns,k] = Team then
+           begin
+             Inc(Count);
+             Slots[Count] := k;
+           end;
+         if Count > 0 then Result := Slots[1 + Random(Count)];
+       end;
+    3: PublishedSpawns := not PublishedSpawns;
+  end;
+end;
+
 { OnBeforeJoin: OldTeam 255 for a player who is joining the server. The answer is never -1 for
   such a player, because the server would send them away as if it were full. }
 function ZS_Team_Join(Slot, Team, OldTeam, Tick: LongInt): LongInt; cdecl;
@@ -1187,13 +1221,14 @@ begin
   end;
 end;
 
-{ what runs: 1 = the hook in CreateBullet (shots, grenades and thrown knives come from it),
-  2 = the soldiers are read from memory, 4 = the hook in HealthHit (the zones of the hits) }
+{ 1 = shot hook, 2 = soldier memory, 4 = hit-zone hook, 8 = GeoIP ready,
+  16 = ScriptCore can skip binding player positions until the next status refresh. }
 function ZS_Bridges: LongInt; cdecl;
 begin
   Result := 0;
   try
     Result := BridgeState;
+    if (BridgeWantMemory = 0) or MemBindUnavailable then Result := Result or 16;
   except
     Result := 0;
   end;
@@ -1242,12 +1277,17 @@ function ZS_Action_Begin: LongInt; cdecl;
 begin
   Result := 0;
   try
-    BridgeTickEnd;
     if Engine <> nil then
       Result := Engine.BeginActions;
   except
     Result := 0;
   end;
+  if Result = 0 then BridgeTickEnd;
+end;
+
+procedure ZS_Action_End; cdecl;
+begin
+  BridgeTickEnd;
 end;
 
 { the action the script reads after ZS_Action_Next said 0: nothing, not the last one again }
@@ -1527,8 +1567,10 @@ exports
   ZS_Ev_Move_Result,
   ZS_Ev_Integrity,
   ZS_Team_Join,
+  ZS_Team_Spawn,
   ZS_Command,
   ZS_Action_Begin,
+  ZS_Action_End,
   ZS_Action_Next,
   ZS_Action_Slot,
   ZS_Action_Color,

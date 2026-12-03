@@ -43,6 +43,8 @@ type
     { the tape: TCount frames from THead on }
     Tape: TTapeFrameArray;
     THead, TCount: LongInt;
+    TapeOutOfOrder: Boolean;
+    TapePublished: Boolean;   { a reader can still be using the recorded prefix }
     SpawnMark: Boolean;       { the next frame is the first after a respawn }
     InZones: LongWord;        { the checkpoints the soldier stands in (bit = checkpoint) }
     RunStart: LongInt;        { the tick of the first move of the run }
@@ -93,8 +95,9 @@ procedure ClimbLiveSpawn(Slot, Tick: LongInt);
   this tick on the next HUD, before the engine heard of it }
 procedure ClimbLiveCaptured(Slot, Tick: LongInt);
 { a join, a leave: the slot starts afresh }
-function ClimbLiveSnapshot(Slot: LongInt; out Saved: TLiveClimb): Boolean;
-procedure ClimbLiveResume(Slot: LongInt; const Saved: TLiveClimb);
+{ Transfer the tape's append cursor on shutdown and back on roster restore. }
+function ClimbLiveTakeForReload(Slot: LongInt; out Saved: TLiveClimb): Boolean;
+procedure ClimbLiveResume(Slot: LongInt; var Saved: TLiveClimb);
 procedure ClimbLiveForget(Slot: LongInt);
 procedure ClimbLiveForgetAll;
 { ZS_Climb_Tick: the slots that pressed R since the last call (bit = slot - 1), then none }
@@ -140,8 +143,10 @@ const
   TAPE_SHRINK_FRAMES = 8 * 60 * 60;
 
 type
+  PTapeAsk = ^TTapeAsk;
   TTapeAsk = record
     Slot, RunId, FromTick, ToTick: LongInt;
+    Next: PTapeAsk;
   end;
   TWebShot = packed record
     Tick: LongInt;
@@ -151,6 +156,10 @@ type
   end;
   TWebLoadout = packed record
     Weapon, Secondary, Ammo: Byte;
+  end;
+  TCheckpointSet = record
+    Count: LongInt;
+    X, Y, R: array[0..31] of LongInt;
   end;
 
 var
@@ -163,13 +172,12 @@ var
   WebLoadout: array[1..32,0..59] of TWebLoadout;
   Resets: LongInt = 0;
   SaveAsked: array[1..32] of LongInt;
-  AskLock: TRTLCriticalSection;
-  Asks: array of TTapeAsk;
-  AskCount: LongInt = 0;
-  { the checkpoints, set by the engine thread under ZoneLock; ZoneCount alone is read without it }
+  PendingTapes: Pointer = nil;
+  { The engine publishes a whole set. The game thread continues to check its
+    latest snapshot even when a new set is being published. }
   ZoneLock: TRTLCriticalSection;
-  ZoneX, ZoneY, ZoneR: array[0..31] of LongInt;
-  ZoneCount: LongInt = 0;
+  PublishedZones, ActiveZones: TCheckpointSet;
+  ZonesChanged: LongInt = 0;
   { the tape of a slot that was left (a leave, a map change), kept OLD_TAPE_TICKS for a replay the
     engine may still ask for; the last tick seen }
   OldTape: array[1..32] of TLiveClimb;
@@ -230,6 +238,27 @@ begin
   P.Tape := nil;
   P.THead := 0;
   P.TCount := 0;
+  P.TapeOutOfOrder := False;
+  P.TapePublished := False;
+end;
+
+{ No append writes into a published range. When recycling a buffer's front,
+  preserve the original storage until the last statistics event releases it. }
+procedure CompactTape(var P: TLiveClimb; Capacity: LongInt);
+var
+  Fresh: TTapeFrameArray;
+begin
+  if P.TapePublished then begin
+    SetLength(Fresh, Capacity);
+    if P.TCount > 0 then Move(P.Tape[P.THead], Fresh[0], P.TCount * SizeOf(TTapeFrame));
+    P.Tape := Fresh;
+  end else begin
+    if (P.TCount > 0) and (P.THead <> 0) then
+      Move(P.Tape[P.THead], P.Tape[0], P.TCount * SizeOf(TTapeFrame));
+    if Length(P.Tape) <> Capacity then SetLength(P.Tape, Capacity);
+  end;
+  P.THead := 0;
+  P.TapePublished := False;
 end;
 
 { the run of P is over at this tick (a reset, a death, a capture, a respawn) }
@@ -257,12 +286,7 @@ begin
     Max_ := IDLE_TAPE_TICKS;
     { an array grown by a long run goes back to a small one }
     if (P.TCount <= Max_) and (Length(P.Tape) > TAPE_SHRINK_FRAMES) then
-    begin
-      if P.TCount > 0 then
-        Move(P.Tape[P.THead], P.Tape[0], P.TCount * SizeOf(TTapeFrame));
-      P.THead := 0;
-      SetLength(P.Tape, IDLE_TAPE_TICKS * 2 + 1024);
-    end;
+      CompactTape(P, IDLE_TAPE_TICKS * 2 + 1024);
   end;
   if P.TCount >= Max_ then
   begin
@@ -270,13 +294,13 @@ begin
     P.TCount := Max_ - 1;
   end;
   if (P.THead > 0) and (P.THead >= Length(P.Tape) div 2) then
-  begin
-    Move(P.Tape[P.THead], P.Tape[0], P.TCount * SizeOf(TTapeFrame));
-    P.THead := 0;
-  end;
+    CompactTape(P, Length(P.Tape));
   k := P.THead + P.TCount;
-  if k >= Length(P.Tape) then
+  if (P.TCount > 0) and (P.Tape[k-1].Tick > Tick) then P.TapeOutOfOrder := True;
+  if k >= Length(P.Tape) then begin
     SetLength(P.Tape, Length(P.Tape) * 2 + 1024);
+    P.TapePublished := False;
+  end;
   F := @P.Tape[k];
   F^.Tick := Tick;
   F^.X := S.X;
@@ -356,22 +380,43 @@ begin
   SendData(CL_WEB_FRAMES,Slot,Tick,0,0,0,Data,Weapons,Shots);
 end;
 
-{ the frames of the ticks FromTick..ToTick, as a string of TTapeFrame }
-function TapeCut(const P: TLiveClimb; FromTick, ToTick: LongInt): AnsiString;
+{ Half-open indices into the contiguous live portion of the tape. }
+function TickBound(const P: TLiveClimb; First, Limit, Tick: LongInt; After: Boolean): LongInt;
 var
-  a, b: LongInt;
+  Mid, Value: LongInt;
 begin
-  Result := '';
-  a := P.THead;
-  while (a < P.THead + P.TCount) and (P.Tape[a].Tick < FromTick) do
-    Inc(a);
-  b := a;
-  while (b < P.THead + P.TCount) and (P.Tape[b].Tick <= ToTick) do
-    Inc(b);
+  while First < Limit do begin
+    Mid := First + (Limit - First) div 2;
+    Value := P.Tape[Mid].Tick;
+    if (Value < Tick) or (After and (Value = Tick)) then First := Mid + 1
+    else Limit := Mid;
+  end;
+  Result := First;
+end;
+
+{ Pin the recorded range. The statistics thread copies only that range before
+  encoding it. The game can keep appending further frames or replace the buffer. }
+procedure TapeCut(var P: TLiveClimb; FromTick, ToTick: LongInt; var E: TZSEvent);
+var
+  a, b, Limit: LongInt;
+begin
+  if (P.TCount = 0) or (FromTick > ToTick) then Exit;
+  Limit := P.THead + P.TCount;
+  if P.TapeOutOfOrder then begin
+    a := P.THead;
+    while (a < Limit) and (P.Tape[a].Tick < FromTick) do Inc(a);
+    b := a;
+    while (b < Limit) and (P.Tape[b].Tick <= ToTick) do Inc(b);
+  end else begin
+    a := TickBound(P, P.THead, Limit, FromTick, False);
+    b := TickBound(P, a, Limit, ToTick, True);
+  end;
   if b > a then
   begin
-    SetLength(Result, (b - a) * SizeOf(TTapeFrame));
-    Move(P.Tape[a], Result[1], (b - a) * SizeOf(TTapeFrame));
+    E.Tape := P.Tape;
+    E.I[2] := a;
+    E.I[3] := b - a;
+    P.TapePublished := True;
   end;
 end;
 
@@ -396,32 +441,39 @@ begin
   end;
 end;
 
+procedure RefreshZones;
+begin
+  if ZonesChanged = 0 then Exit;
+  if TryEnterCriticalSection(ZoneLock) = 0 then Exit;
+  try
+    ActiveZones := PublishedZones;
+    InterlockedExchange(ZonesChanged, 0);
+  finally
+    LeaveCriticalSection(ZoneLock);
+  end;
+end;
+
 { entering a checkpoint: once, until the soldier leaves it }
 procedure CheckZones(Slot, Tick: LongInt; const S: TMemSoldier);
 var
   k: LongInt;
   DX, DY: Single;
-  Bit: LongWord;
-  Inside: Boolean;
+  Bit, InsideZones: LongWord;
 begin
-  EnterCriticalSection(ZoneLock);
-  try
-    for k := 0 to ZoneCount - 1 do
+  InsideZones := 0;
+  for k := 0 to ActiveZones.Count - 1 do
+  begin
+    DX := S.X - ActiveZones.X[k];
+    DY := S.Y - ActiveZones.Y[k];
+    if DX * DX + DY * DY <= Single(ActiveZones.R[k]) * ActiveZones.R[k] then
     begin
-      DX := S.X - ZoneX[k];
-      DY := S.Y - ZoneY[k];
-      Inside := DX * DX + DY * DY <= Single(ZoneR[k]) * ZoneR[k];
       Bit := LongWord(1) shl k;
-      if Inside and (L[Slot].InZones and Bit = 0) then
+      InsideZones := InsideZones or Bit;
+      if L[Slot].InZones and Bit = 0 then
         Send(CL_ZONE, Slot, Tick, k, S.X, S.Y);
-      if Inside then
-        L[Slot].InZones := L[Slot].InZones or Bit
-      else
-        L[Slot].InZones := L[Slot].InZones and not Bit;
     end;
-  finally
-    LeaveCriticalSection(ZoneLock);
   end;
+  L[Slot].InZones := InsideZones;
 end;
 
 procedure ClimbLiveSetZones(const X, Y, R: array of LongInt; Count: LongInt);
@@ -434,11 +486,12 @@ begin
   try
     for k := 0 to Count - 1 do
     begin
-      ZoneX[k] := X[k];
-      ZoneY[k] := Y[k];
-      ZoneR[k] := R[k];
+      PublishedZones.X[k] := X[k];
+      PublishedZones.Y[k] := Y[k];
+      PublishedZones.R[k] := R[k];
     end;
-    ZoneCount := Count;
+    PublishedZones.Count := Count;
+    InterlockedExchange(ZonesChanged, 1);
   finally
     LeaveCriticalSection(ZoneLock);
   end;
@@ -475,10 +528,13 @@ begin
       with WebLoadout[Slot,LongWord(Tick) mod 60] do begin
         Weapon:=Byte(S.W); Secondary:=Byte(S.SW); Ammo:=Byte(S.A);
       end;
-      if Tick mod 15 = 0 then PublishFrames(Slot,Tick,P^);
+      { Each player publishes four times a second. Spread the 32 slots over
+        that interval so at most three frame windows are copied in one tick. }
+      if LongWord(Tick) mod 15 = LongWord(Slot) mod 15 then PublishFrames(Slot,Tick,P^);
     end;
   end;
-  if Playing and (ZoneCount > 0) then
+  RefreshZones;
+  if Playing and (ActiveZones.Count > 0) then
     CheckZones(Slot, Tick, S)
   else
     P^.InZones := 0;
@@ -568,7 +624,8 @@ begin
     Exit;
   { a run that started after the last spawn; with checkpoints only the engine knows whether they
     were passed in their order (else the capture is not timed) }
-  if (L[Slot].State = ST_RUNNING) and (ZoneCount = 0) then
+  RefreshZones;
+  if (L[Slot].State = ST_RUNNING) and (ActiveZones.Count = 0) then
     ShowRunCaptured(Slot, Tick, False);
   EndRun(L[Slot], Tick);
 end;
@@ -588,16 +645,20 @@ begin
   L[Slot].InZones := 0;
 end;
 
-function ClimbLiveSnapshot(Slot: LongInt; out Saved: TLiveClimb): Boolean;
+function ClimbLiveTakeForReload(Slot: LongInt; out Saved: TLiveClimb): Boolean;
 begin
   Result := (L[Slot].State = ST_RUNNING) and L[Slot].LastAlive and (L[Slot].TCount > 0);
-  if Result then Saved := L[Slot];
+  if Result then begin
+    Saved := L[Slot];
+    TapeClear(L[Slot]);
+  end;
 end;
 
-procedure ClimbLiveResume(Slot: LongInt; const Saved: TLiveClimb);
+procedure ClimbLiveResume(Slot: LongInt; var Saved: TLiveClimb);
 begin
   L[Slot] := Saved;
   ClimbSlotSave[Slot] := Ord(Saved.SaveRun);
+  TapeClear(Saved);
 end;
 
 procedure ClimbLiveForget(Slot: LongInt);
@@ -624,6 +685,7 @@ begin
     OldTape[Slot].Tape := L[Slot].Tape;
     OldTape[Slot].THead := L[Slot].THead;
     OldTape[Slot].TCount := L[Slot].TCount;
+    OldTape[Slot].TapeOutOfOrder := L[Slot].TapeOutOfOrder;
     OldUntil[Slot] := Int64(LastTick) + OLD_TAPE_TICKS;
     if (NextOldExpiry = 0) or (OldUntil[Slot] < NextOldExpiry) then NextOldExpiry := OldUntil[Slot];
   end;
@@ -643,7 +705,9 @@ begin
   { the checkpoints and the ghost were the old map's: the engine sets the new ones }
   EnterCriticalSection(ZoneLock);
   try
-    ZoneCount := 0;
+    ActiveZones.Count := 0;
+    PublishedZones.Count := 0;
+    InterlockedExchange(ZonesChanged, 0);
   finally
     LeaveCriticalSection(ZoneLock);
   end;
@@ -663,28 +727,66 @@ begin
 end;
 
 procedure ClimbLiveRequestTape(Slot, RunId, FromTick, ToTick: LongInt);
+var
+  Request: PTapeAsk;
+  Prior: Pointer;
 begin
   if (Slot < 1) or (Slot > 32) then
     Exit;
-  EnterCriticalSection(AskLock);
+  New(Request);
+  Request^.Slot := Slot;
+  Request^.RunId := RunId;
+  Request^.FromTick := FromTick;
+  Request^.ToTick := ToTick;
+  { The engine publishes a fully initialized node. Only this producer adds nodes;
+    a concurrent game tick can only detach the entire list. }
+  repeat
+    Prior := InterlockedCompareExchange(PendingTapes, nil, nil);
+    Request^.Next := Prior;
+  until InterlockedCompareExchange(PendingTapes, Pointer(Request), Prior) = Prior;
+end;
+
+procedure FlushTapeRequests(Tick: LongInt; Deliver: Boolean);
+var
+  List, Ordered, Request: PTapeAsk;
+  E: TZSEvent;
+begin
+  List := InterlockedExchange(PendingTapes, nil);
+  Ordered := nil;
+  while List <> nil do begin
+    Request := List;
+    List := Request^.Next;
+    Request^.Next := Ordered;
+    Ordered := Request;
+  end;
   try
-    if AskCount >= Length(Asks) then
-      SetLength(Asks, Length(Asks) * 2 + 8);
-    Asks[AskCount].Slot := Slot;
-    Asks[AskCount].RunId := RunId;
-    Asks[AskCount].FromTick := FromTick;
-    Asks[AskCount].ToTick := ToTick;
-    Inc(AskCount);
+    while Ordered <> nil do begin
+      Request := Ordered;
+      if Deliver and Assigned(ClimbPush) then begin
+        E := Default(TZSEvent);
+        E.Kind := zeClimb;
+        E.I[0] := CL_TAPE;
+        E.I[1] := Request^.RunId;
+        E.Slot := Request^.Slot;
+        E.Tick := Tick;
+        TapeCut(L[E.Slot], Request^.FromTick, Request^.ToTick, E);
+        if (E.Tape = nil) and (Tick < OldUntil[E.Slot]) then
+          TapeCut(OldTape[E.Slot], Request^.FromTick, Request^.ToTick, E);
+        ClimbPush(E);
+      end;
+      Ordered := Request^.Next;
+      Dispose(Request);
+    end;
   finally
-    LeaveCriticalSection(AskLock);
+    while Ordered <> nil do begin
+      Request := Ordered; Ordered := Ordered^.Next; Dispose(Request);
+    end;
   end;
 end;
 
 procedure ClimbLiveTick(Tick: LongInt);
 var
-  Mine: array of TTapeAsk;
-  n, k: LongInt;
-  Data: AnsiString;
+  k: LongInt;
 begin
   { the marks of the last tick were read by main.pas; the ghost and the HUD times a tick on }
   if (NextOldExpiry <> 0) and ((Tick >= NextOldExpiry) or (Tick < LastTick)) then
@@ -704,33 +806,14 @@ begin
   end;
   LastTick := Tick;
   ShowTick(Tick);
-  { one look at a word when nobody asks }
-  if AskCount = 0 then
-    Exit;
-  EnterCriticalSection(AskLock);
-  try
-    n := AskCount;
-    Mine := Copy(Asks, 0, n);
-    AskCount := 0;
-  finally
-    LeaveCriticalSection(AskLock);
-  end;
-  for k := 0 to n - 1 do
-  begin
-    Data := TapeCut(L[Mine[k].Slot], Mine[k].FromTick, Mine[k].ToTick);
-    { the player left right after his finish: the tape he left }
-    if (Data = '') and (Tick < OldUntil[Mine[k].Slot]) then
-      Data := TapeCut(OldTape[Mine[k].Slot], Mine[k].FromTick, Mine[k].ToTick);
-    SendData(CL_TAPE, Mine[k].Slot, Tick, Mine[k].RunId, 0, 0, Data);
-  end;
+  if PendingTapes <> nil then FlushTapeRequests(Tick, True);
 end;
 
 initialization
-  InitCriticalSection(AskLock);
   InitCriticalSection(ZoneLock);
 
 finalization
-  DoneCriticalSection(AskLock);
+  FlushTapeRequests(0, False);
   DoneCriticalSection(ZoneLock);
 
 end.

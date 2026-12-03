@@ -1,6 +1,6 @@
-# ZitroStats 6.1.2 website
+# ZitroStats 6.1.3 website
 
-For a fresh install or a website-only upgrade, follow the [English installation guide](../INSTALL-EN.md). Once the game has published its tables, the installer can apply the website privileges to the selected database using `--db-setup existing`. For manually administered databases, generate and apply `install.py grants`. Both paths cover the login-attempt log, IP penalties and the available game modes.
+For a fresh install or a website-only upgrade, follow the [English installation guide](../INSTALL.md). Once the game has published its tables, the installer can apply the website privileges to the selected database using `--db-setup existing`. For manually administered databases, generate and apply `install.py grants`. Both paths cover the login-attempt log, IP penalties and the available game modes.
 
 A website for a ZitroStats server: the climb maps with their pictures and times, every run with its replay drawn on the map, the climbers by points, the last runs, the players with every figure of the script, a search of the whole site, and an admin panel that approves, rejects and deletes runs and sets the difficulty, the kind and the minimum time of the maps. The website runs on PHP 8.1+ with PDO MySQL, mbstring, iconv and zlib. Enable GD for map thumbnails. The interface supports English and Polish.
 

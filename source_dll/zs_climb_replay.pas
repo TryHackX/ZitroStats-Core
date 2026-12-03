@@ -24,7 +24,7 @@ unit zs_climb_replay;
 interface
 
 uses
-  SysUtils, Classes, Math, zstream, zs_geo;
+  SysUtils, Classes, Math, zstream, zs_geo, zs_types;
 
 const
   TF_GROUND = 1;
@@ -47,18 +47,9 @@ const
   VEL_SCALE = 256;
 
 type
-  TTapeFrame = packed record
-    Tick: LongInt;
-    X, Y: Single;
-    Keys: Word;
-    AimX, AimY: SmallInt;
-    State: Byte;
-    Pad: Byte;
-    { the speed the server gave the soldier, read with the place (TF_VEL) }
-    VX, VY: Single;
-  end;
+  TTapeFrame = zs_types.TTapeFrame;
   PTapeFrame = ^TTapeFrame;
-  TTapeFrameArray = array of TTapeFrame;
+  TTapeFrameArray = zs_types.TTapeFrameArray;
 
   TZrepInfo = record
     RunId, AccountId, Mode, Ticks, StartTick, Loads, Saves: LongInt;
@@ -68,6 +59,7 @@ type
 
 { the frames handed over by the game thread: a string of TTapeFrame }
 function TapeFrames(const Raw: AnsiString): TTapeFrameArray;
+function RecordedFrames(const E: TZSEvent): TTapeFrameArray;
 function ZrepEncode(const Info: TZrepInfo; const F: TTapeFrameArray): AnsiString;
 function ZrepDecode(const Data: AnsiString; out Info: TZrepInfo; out F: TTapeFrameArray): Boolean;
 { the longest move between two ticks that follow each other, in pixels (respawns left out) }
@@ -211,6 +203,12 @@ begin
   SetLength(Result, n);
   if n > 0 then
     Move(Raw[1], Result[0], n * SizeOf(TTapeFrame));
+end;
+
+function RecordedFrames(const E: TZSEvent): TTapeFrameArray;
+begin
+  if E.Tape = nil then Exit(TapeFrames(E.S1));
+  Result := Copy(E.Tape, E.I[2], E.I[3]);
 end;
 
 function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap): Single;

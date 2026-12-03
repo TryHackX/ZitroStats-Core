@@ -249,6 +249,10 @@ type
   end;
   PHud = ^THud;
 
+  TTrailBox = record
+    MinX, MinY, MaxX, MaxY: Single;
+  end;
+  TTrailIndex = array of TTrailBox;
   TSlotShow = record
     { the race marker }
     RaceVer, RaceUsed: LongInt;
@@ -259,6 +263,7 @@ type
     TrailVer, TrailUsed: LongInt;
     TrailKind: LongInt;
     Dots: TRacePath;
+    DotIndex: TTrailIndex;
     Layer: array[0..TRAIL_POOL_MAX - 1] of LongInt;   { the dot a layer shows, -1 = none }
     SentAt: array[0..TRAIL_POOL_MAX - 1] of LongInt;
     NextTrail: LongInt;
@@ -271,6 +276,7 @@ var
   PubRaceVer, PubTrailVer: array[1..32] of LongInt;
   PubRaceKind, PubTrailKind: array[1..32] of LongInt;
   PubRace, PubTrail: array[1..32] of TRacePath;
+  PubDotIndex: array[1..32] of TTrailIndex;
   SS: array[1..32] of TSlotShow;
   { the ghost }
   PubGhostVer: LongInt = 0;
@@ -520,16 +526,62 @@ begin
   end;
 end;
 
+const
+  TRAIL_LEAF_POINTS = 32;
+
+function BuildTrailIndex(const Dots: TRacePath): TTrailIndex;
+var
+  Leaves: LongInt;
+  Tree: TTrailIndex;
+  procedure Build(Node, First, Limit: LongInt);
+  var
+    I, Mid: LongInt;
+    Box, Right: TTrailBox;
+  begin
+    if Limit - First <= TRAIL_LEAF_POINTS then begin
+      Box.MinX := Dots.P[First].X; Box.MaxX := Box.MinX;
+      Box.MinY := Dots.P[First].Y; Box.MaxY := Box.MinY;
+      for I := First + 1 to Limit - 1 do begin
+        Box.MinX := Min(Box.MinX, Dots.P[I].X);
+        Box.MaxX := Max(Box.MaxX, Dots.P[I].X);
+        Box.MinY := Min(Box.MinY, Dots.P[I].Y);
+        Box.MaxY := Max(Box.MaxY, Dots.P[I].Y);
+      end;
+    end else begin
+      Mid := First + (Limit - First) div 2;
+      Build(Node * 2, First, Mid);
+      Build(Node * 2 + 1, Mid, Limit);
+      Box := Tree[Node * 2]; Right := Tree[Node * 2 + 1];
+      Box.MinX := Min(Box.MinX, Right.MinX); Box.MaxX := Max(Box.MaxX, Right.MaxX);
+      Box.MinY := Min(Box.MinY, Right.MinY); Box.MaxY := Max(Box.MaxY, Right.MaxY);
+    end;
+    Tree[Node] := Box;
+  end;
+begin
+  Result := nil;
+  if Length(Dots.P) <= TRAIL_LEAF_POINTS then Exit;
+  Leaves := 1;
+  while Int64(Leaves) * TRAIL_LEAF_POINTS < Length(Dots.P) do Leaves := Leaves * 2;
+  SetLength(Tree, 2 * Leaves);
+  Build(1, 0, Length(Dots.P));
+  Result := Tree;
+end;
+
 procedure ShowSetTrail(Slot, Kind: LongInt; const Dots: TRacePath);
+var
+  Index: TTrailIndex;
 begin
   if (Slot < 1) or (Slot > 32) then
     Exit;
+  { Construct the read-only index on the statistics thread, outside the publication lock. }
+  if Kind <> 0 then Index := BuildTrailIndex(Dots) else Index := nil;
   EnterCriticalSection(ShowLock);
   try
     if Length(Dots.P) = 0 then
       Kind := 0;
     PubTrailKind[Slot] := Kind;
     PubTrail[Slot] := Dots;
+    PubDotIndex[Slot] := Index;
     Inc(PubTrailVer[Slot]);
   finally
     LeaveCriticalSection(ShowLock);
@@ -626,7 +678,8 @@ procedure HudTake(H: PHud);
 begin
   if H^.PubVer = H^.Ver then
     Exit;
-  EnterCriticalSection(ShowLock);
+  { Keep the last complete HUD while the worker is publishing another one. }
+  if TryEnterCriticalSection(ShowLock) = 0 then Exit;
   try
     H^.Ver := H^.PubVer;
     H^.Show := H^.PubShow;
@@ -874,13 +927,13 @@ begin
 end;
 
 { the guards the engine set, copied when they changed (they are read every tick of the ghost) }
-procedure GuardsTake;
+function GuardsTake: Boolean;
 var
   k: LongInt;
 begin
   if GuardVer = MyGuardVer then
-    Exit;
-  EnterCriticalSection(ShowLock);
+    Exit(True);
+  if TryEnterCriticalSection(ShowLock) = 0 then Exit(False);
   try
     MyGuardVer := GuardVer;
     MyGuardCount := GuardCount;
@@ -890,6 +943,7 @@ begin
       MyGuardY[k] := GuardY[k];
       MyGuardUntil[k] := GuardUntil[k];
     end;
+    Result := True;
   finally
     LeaveCriticalSection(ShowLock);
   end;
@@ -913,7 +967,8 @@ begin
     if ((LiveFlagMask and (1 shl k)) <> 0) and
        (Sqr(X - LiveFlagX[k]) + Sqr(Y - LiveFlagY[k]) <= Sqr(Single(ClimbGuardRadius))) then
       Exit(True);
-  GuardsTake;
+  { Treat a pending guard update as protected until its coordinates are available. }
+  if not GuardsTake then Exit(True);
   for k := 0 to MyGuardCount - 1 do
     if ((MyGuardUntil[k] = 0) or (Tick < MyGuardUntil[k])) and
        (Sqr(X - MyGuardX[k]) + Sqr(Y - MyGuardY[k]) < Sqr(Single(ClimbGuardRadius))) then
@@ -1161,7 +1216,7 @@ var
 begin
   if PubRpVer <> RpVer then
   begin
-    EnterCriticalSection(ShowLock);
+    if TryEnterCriticalSection(ShowLock) = 0 then Exit;
     try
       RpVer := PubRpVer;
       { the line of the replay before goes from the screen of its player }
@@ -1266,7 +1321,7 @@ var
 begin
   if PubGhostVer <> GhostVer then
   begin
-    EnterCriticalSection(ShowLock);
+    if TryEnterCriticalSection(ShowLock) = 0 then Exit;
     try
       GhostVer := PubGhostVer;
       GhostEnd := PubGhostEnd;
@@ -1408,11 +1463,60 @@ end;
 { the trail: the dot nearest to the player, and the window of dots from a few behind him on; a
   layer shows the dot whose number gives it (number mod pool), so a dot that comes into the window
   takes the layer of the one that left it. At most 16 dots a tick. }
+function NearestTrailDot(const Dots: TRacePath; const Index: TTrailIndex; X, Y: Single): LongInt;
+var
+  Closest: LongInt;
+  Best: Single;
+  function LowerBound(const Box: TTrailBox): Single;
+  var
+    DX, DY: Extended;
+  begin
+    DX := 0;
+    DY := 0;
+    if X < Box.MinX then DX := Extended(Box.MinX) - X
+    else if X > Box.MaxX then DX := Extended(X) - Box.MaxX;
+    if Y < Box.MinY then DY := Extended(Box.MinY) - Y
+    else if Y > Box.MaxY then DY := Extended(Y) - Box.MaxY;
+    Result := Sqr(DX) + Sqr(DY);
+  end;
+  procedure Visit(Node, First, Limit: LongInt; Bound: Single);
+  var
+    I, Mid: LongInt;
+    D, Left, Right: Single;
+  begin
+    if (Bound > Best) or ((Bound = Best) and (First >= Closest)) then Exit;
+    if Limit - First <= TRAIL_LEAF_POINTS then begin
+      for I := First to Limit - 1 do begin
+        D := Sqr(Dots.P[I].X - X) + Sqr(Dots.P[I].Y - Y);
+        if (D < Best) or ((D = Best) and (I < Closest)) then begin
+          Closest := I;
+          Best := D;
+        end;
+      end;
+      Exit;
+    end;
+    Mid := First + (Limit - First) div 2;
+    Left := LowerBound(Index[2 * Node]);
+    Right := LowerBound(Index[2 * Node + 1]);
+    if Left <= Right then begin
+      Visit(2 * Node, First, Mid, Left);
+      Visit(2 * Node + 1, Mid, Limit, Right);
+    end else begin
+      Visit(2 * Node + 1, Mid, Limit, Right);
+      Visit(2 * Node, First, Mid, Left);
+    end;
+  end;
+begin
+  Closest := 0;
+  Best := Sqr(Dots.P[0].X - X) + Sqr(Dots.P[0].Y - Y);
+  Visit(1, 0, Length(Dots.P), 0);
+  Result := Closest;
+end;
+
 procedure TrailStep(Slot, Tick: LongInt; X, Y: Single);
 var
   P: ^TSlotShow;
-  n, k, c, First, Last, i, L, Pool, Sent: LongInt;
-  D, Best: Single;
+  n, c, First, Last, i, L, Pool, Sent: LongInt;
 begin
   P := @SS[Slot];
   if Tick < P^.NextTrail then
@@ -1426,17 +1530,7 @@ begin
   Last := -1;
   if (P^.TrailKind <> 0) and (n > 0) then
   begin
-    c := 0;
-    Best := 1E30;
-    for k := 0 to n - 1 do
-    begin
-      D := Sqr(P^.Dots.P[k].X - X) + Sqr(P^.Dots.P[k].Y - Y);
-      if D < Best then
-      begin
-        Best := D;
-        c := k;
-      end;
-    end;
+    c := NearestTrailDot(P^.Dots, P^.DotIndex, X, Y);
     First := c - ClimbTrailBehind;
     if First < 0 then
       First := 0;
@@ -1498,7 +1592,7 @@ begin
   P := @SS[Slot];
   if (PubRaceVer[Slot] <> P^.RaceUsed) or (PubTrailVer[Slot] <> P^.TrailUsed) then
   begin
-    EnterCriticalSection(ShowLock);
+    if TryEnterCriticalSection(ShowLock) = 0 then Exit;
     try
       if PubRaceVer[Slot] <> P^.RaceUsed then
       begin
@@ -1512,6 +1606,7 @@ begin
         P^.TrailUsed := PubTrailVer[Slot];
         P^.TrailKind := PubTrailKind[Slot];
         P^.Dots := PubTrail[Slot];
+        P^.DotIndex := PubDotIndex[Slot];
         P^.NextTrail := 0;
         { the dots of the trail before are other dots }
         for k := 0 to TRAIL_POOL_MAX - 1 do
@@ -1538,6 +1633,7 @@ begin
   SS[Slot].RacePath.P := nil;
   SS[Slot].TrailKind := 0;
   SS[Slot].Dots.P := nil;
+  SS[Slot].DotIndex := nil;
   for k := 0 to TRAIL_POOL_MAX - 1 do
     SS[Slot].Layer[k] := -1;
   SS[Slot].NextTrail := MaxLongInt;

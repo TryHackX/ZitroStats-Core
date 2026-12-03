@@ -26,6 +26,7 @@ type
   THit = function(Shooter, Victim, BulletId, Tick: LongInt; Damage: Single): LongInt; cdecl;
   TDeath = function(Killer, Victim, BulletId, Flags, Tick: LongInt): LongInt; cdecl;
   TTeamJoin = function(Slot, Team, OldTeam, Tick: LongInt): LongInt; cdecl;
+  TTeamSpawn = function(Op, ID, Team: LongInt): LongInt; cdecl;
   TTopCopy = function(Rank: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
   TMapList = procedure(Count, CurrentId, Reason, Tick: LongInt; Names: PChar); cdecl;
   TDamage = procedure(Shooter, Victim, BulletId, Weapon, Flags, Tick: LongInt; Damage, VictimVest, BX, BY, BVX, BVY,
@@ -133,6 +134,7 @@ var
   Heal: THeal;
   Kit: TKit;
   TeamJoin: TTeamJoin;
+  TeamSpawn: TTeamSpawn;
   TopCopy: TTopCopy;
   TopCopy2: TTopCopy;
   MapListEv: TMapList;
@@ -213,6 +215,7 @@ begin
   Kit := TKit(Sym(Lib, 'ZS_Ev_Kit'));
   { the exports main.pas needs for the team balance and the score guard }
   TeamJoin := TTeamJoin(Sym(Lib, 'ZS_Team_Join'));
+  TeamSpawn := TTeamSpawn(Sym(Lib, 'ZS_Team_Spawn'));
   Sym(Lib, 'ZS_Ev_Move_Result');
   Sym(Lib, 'ZS_Ev_Integrity');
   Sym(Lib, 'ZS_Ev_Ray');
@@ -318,6 +321,19 @@ begin
   Check('developer API: MMR before the first rated match', Round(PlayerStat(1, 39)) = 1500);
   Check('developer API: unknown StatID gives 0', PlayerStat(1, 40) = 0);
   Check('the API version of the library', ApiVersion() = ZS_API_VERSION);
+  TeamSpawn(0,0,0);
+  TeamSpawn(1,1,TEAM_ALPHA);
+  TeamSpawn(1,255,TEAM_BRAVO);
+  TeamSpawn(1,256,TEAM_ALPHA);
+  TeamSpawn(3,0,0);
+  Check('team spawn selection uses only live slots of the requested team',
+    (TeamSpawn(2,0,TEAM_ALPHA)=1) and (TeamSpawn(2,0,TEAM_BRAVO)=255) and (TeamSpawn(2,0,TEAM_DELTA)=0));
+  TeamSpawn(0,0,0);
+  TeamSpawn(1,5,TEAM_BRAVO);
+  Check('partial reindex retains the preceding complete spawn table',TeamSpawn(2,0,TEAM_BRAVO)=255);
+  TeamSpawn(3,0,0);
+  Check('removed or moved starts disappear on publication',
+    (TeamSpawn(2,0,TEAM_ALPHA)=0) and (TeamSpawn(2,0,TEAM_BRAVO)=5));
 
   { main.pas sends the healing of a player once a second; it lands in the profile and !stats
     shows it. Negative values and slots without a player change nothing. Slot 2, because slot 1

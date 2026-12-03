@@ -485,6 +485,13 @@ begin
   LiveEv[High(LiveEv)] := E;
 end;
 
+procedure ReplaceZonesDuringCrossing(var E: TZSEvent);
+begin
+  CollectLive(E);
+  if (E.I[0] = CL_ZONE) and (E.I[1] = 0) then
+    ClimbLiveSetZones([500], [200], [30], 1);
+end;
+
 function LiveCount(Kind: LongInt): LongInt;
 var
   k: LongInt;
@@ -517,6 +524,54 @@ begin
   S.X := 100;
   S.Y := 200;
   S.VX := VX;
+end;
+
+procedure TestWebFrameCadence;
+var
+  S: TMemSoldier;
+  Tick, Slot, I, Burst, Peak, LastSample: LongInt;
+  Sent, LastSent: array[1..32] of LongInt;
+  CadenceOK, ContentOK: Boolean;
+  OldWant, OldMax, OldWeb: LongInt;
+  OldPush: TClimbPush;
+begin
+  OldPush := ClimbPush; OldWant := ClimbWant; OldMax := ClimbTapeMax; OldWeb := ClimbWebFrames;
+  ClimbPush := @CollectLive; ClimbWant := 1; ClimbTapeMax := 60; ClimbWebFrames := 1;
+  FillChar(Sent, SizeOf(Sent), 0);
+  FillChar(LastSent, SizeOf(LastSent), 0);
+  Peak := 0; CadenceOK := True; ContentOK := True;
+  Soldier(S, 0, True);
+  for Tick := 90000 to 90074 do
+  begin
+    LiveEv := nil;
+    for Slot := 1 to 32 do ClimbLiveFrame(Slot, Tick, S);
+    Burst := 0;
+    for I := 0 to High(LiveEv) do
+      if LiveEv[I].I[0] = CL_WEB_FRAMES then
+      begin
+        Inc(Burst);
+        Slot := LiveEv[I].Slot;
+        if (Sent[Slot] > 0) and (Tick - LastSent[Slot] <> 15) then CadenceOK := False;
+        LastSent[Slot] := Tick;
+        Inc(Sent[Slot]);
+        if Tick >= 90060 then
+          if (Length(LiveEv[I].S1) <> 60*19) or (Length(LiveEv[I].S2) <> 60*3) then ContentOK := False
+          else begin
+            Move(LiveEv[I].S1[1+59*19], LastSample, SizeOf(LastSample));
+            if LastSample <> Tick then ContentOK := False;
+          end;
+      end;
+    if Burst > Peak then Peak := Burst;
+  end;
+  for Slot := 1 to 32 do
+  begin
+    CadenceOK := CadenceOK and (Sent[Slot] = 5);
+    ClimbLiveForget(Slot);
+  end;
+  Check('live web: all 32 players publish every 15 ticks, with at most three windows per tick', CadenceOK and (Peak <= 3));
+  Check('live web: staggered windows keep all 60 timed samples and their loadouts', ContentOK);
+  ClimbPush := OldPush; ClimbWant := OldWant; ClimbTapeMax := OldMax; ClimbWebFrames := OldWeb;
+  LiveEv := nil;
 end;
 
 { the HUD text of slot Slot among the marks of this tick ('' = none) }
@@ -839,15 +894,15 @@ begin
     ClimbLiveFrame(8, 30000 + k, S);
   ClimbLiveRequestTape(8, 11, 0, 999999);
   ClimbLiveTick(33001);
-  Check('tape: standing at the start keeps the last 2 s only (' + IntToStr(Length(TapeFrames(LiveLast(CL_TAPE).S1))) + ')',
-    Length(TapeFrames(LiveLast(CL_TAPE).S1)) = 120);
+  Check('tape: standing at the start keeps the last 2 s only (' + IntToStr(Length(RecordedFrames(LiveLast(CL_TAPE)))) + ')',
+    Length(RecordedFrames(LiveLast(CL_TAPE))) = 120);
   Soldier(S, MK_RIGHT, True);
   for k := 3001 to 6000 do
     ClimbLiveFrame(8, 30000 + k, S);
   ClimbLiveRequestTape(8, 12, 33001, 36000);
   ClimbLiveTick(36001);
-  Check('tape: a run keeps every tick from its first move (' + IntToStr(Length(TapeFrames(LiveLast(CL_TAPE).S1))) + ')',
-    Length(TapeFrames(LiveLast(CL_TAPE).S1)) = 3000);
+  Check('tape: a run keeps every tick from its first move (' + IntToStr(Length(RecordedFrames(LiveLast(CL_TAPE)))) + ')',
+    Length(RecordedFrames(LiveLast(CL_TAPE))) = 3000);
   { the run ended (R): its tape is there for the engine a while longer }
   Soldier(S, MK_RELOAD, True);
   ClimbLiveFrame(8, 36001, S);
@@ -857,9 +912,52 @@ begin
     ClimbLiveFrame(8, 30000 + k, S);
   ClimbLiveRequestTape(8, 13, 33001, 36000);
   ClimbLiveTick(36301);
-  Check('tape: a run that ended is kept 10 s for the engine', Length(TapeFrames(LiveLast(CL_TAPE).S1)) = 3000);
+  Check('tape: a run that ended is kept 10 s for the engine', Length(RecordedFrames(LiveLast(CL_TAPE))) = 3000);
   ClimbLiveForget(8);
   ClimbTapeMax := 0;
+end;
+
+procedure TestTrailLookup;
+var
+  Path: TRacePath;
+  I, Q, J, Best, Count: LongInt;
+  X, Y, Dist, BestDist, SavedScale: Single;
+  Pool, Behind: LongInt;
+  OK: Boolean;
+begin
+  Pool := ClimbTrailPool; Behind := ClimbTrailBehind; SavedScale := ClimbTrailScale;
+  ClimbTrailPool := 1; ClimbTrailBehind := 0; ClimbTrailScale := 0;
+  SetLength(Path.P, 259);
+  for I := 0 to High(Path.P) do begin
+    Path.P[I].X := 150 + (I * 71) mod 341;
+    Path.P[I].Y := 130 + (I * 53) mod 283;
+  end;
+  Path.P[3].X := -1; Path.P[3].Y := 0;
+  Path.P[245].X := 1; Path.P[245].Y := 0;
+  OK := True;
+  for Q := 0 to 90 do begin
+    X := (Q * 17) mod 500; Y := (Q * 29) mod 400;
+    Best := 0; BestDist := 1e30;
+    for I := 0 to High(Path.P) do begin
+      Dist := Sqr(Path.P[I].X - X) + Sqr(Path.P[I].Y - Y);
+      if Dist < BestDist then begin Best := I; BestDist := Dist; end;
+    end;
+    ShowSetTrail(17, MARK_WR, Path);
+    ShowTick(Q + 1);
+    ShowFrame(17, Q + 1, X, Y, True, False, 0);
+    Count := 0;
+    for J := 0 to ShowMarkCount - 1 do
+      if ShowMark(J, 3) = MARK_TRAIL then begin
+        Inc(Count);
+        OK := OK and (ShowMark(J, 1) = Round(Path.P[Best].X)) and
+          (ShowMark(J, 2) = Round(Path.P[Best].Y));
+      end;
+    OK := OK and (Count = 1);
+  end;
+  ShowForget(17);
+  Path.P := nil; ShowSetTrail(17, 0, Path);
+  ClimbTrailPool := Pool; ClimbTrailBehind := Behind; ClimbTrailScale := SavedScale;
+  Check('trail index agrees with the full scan on crossings, distant points and ties', OK);
 end;
 
 procedure TestLive;
@@ -868,6 +966,8 @@ var
   T, k, Resets: LongInt;
   F, G: TTapeFrameArray;
   Path, NoPath, Dots: TRacePath;
+  HeldTape: TZSEvent;
+  Reloaded: TLiveClimb;
   j, First: LongInt;
 begin
   ClimbPush := @CollectLive;
@@ -981,11 +1081,11 @@ begin
   ClimbLiveRequestTape(1, 7, 5002, 5006);
   ClimbLiveTick(5011);
   Check('live: the tape of a run goes to the engine: 5 frames of the ticks asked for', (LiveCount(CL_TAPE) = 1) and
-    (LiveLast(CL_TAPE).I[1] = 7) and (Length(TapeFrames(LiveLast(CL_TAPE).S1)) = 5) and
-    (TapeFrames(LiveLast(CL_TAPE).S1)[0].Tick = 5002) and (TapeFrames(LiveLast(CL_TAPE).S1)[0].X = 12));
+    (LiveLast(CL_TAPE).I[1] = 7) and (Length(RecordedFrames(LiveLast(CL_TAPE))) = 5) and
+    (RecordedFrames(LiveLast(CL_TAPE))[0].Tick = 5002) and (RecordedFrames(LiveLast(CL_TAPE))[0].X = 12));
   ClimbLiveRequestTape(1, 8, 5000, 5000);
   ClimbLiveTick(5012);
-  Check('live: the first frame after a spawn is marked', TF_SPAWN and TapeFrames(LiveLast(CL_TAPE).S1)[0].State <> 0);
+  Check('live: the first frame after a spawn is marked', TF_SPAWN and RecordedFrames(LiveLast(CL_TAPE))[0].State <> 0);
   { the tape keeps ClimbTapeMax ticks }
   ClimbTapeMax := 50;
   for k := 11 to 200 do
@@ -995,8 +1095,46 @@ begin
   end;
   ClimbLiveRequestTape(1, 9, 0, 999999);
   ClimbLiveTick(5201);
-  Check('live: the tape keeps the last ticks only', (Length(TapeFrames(LiveLast(CL_TAPE).S1)) = 50) and
-    (TapeFrames(LiveLast(CL_TAPE).S1)[0].Tick = 5151));
+  Check('live: the tape keeps the last ticks only', (Length(RecordedFrames(LiveLast(CL_TAPE))) = 50) and
+    (RecordedFrames(LiveLast(CL_TAPE))[0].Tick = 5151));
+  { Duplicate timestamps remain inclusive. A backward clock keeps the contiguous
+    ordering of the original recording. Both requests are delivered in FIFO order. }
+  ClimbLiveFrame(1, 5200, S);
+  ClimbLiveRequestTape(1, 10, 5200, 5200);
+  ClimbLiveRequestTape(1, 11, 5300, 5300);
+  LiveEv := nil;
+  ClimbLiveTick(5202);
+  Check('live: inclusive duplicate tick range and FIFO tape requests', (Length(LiveEv) = 2) and
+    (LiveEv[0].I[1] = 10) and (Length(RecordedFrames(LiveEv[0])) = 2) and
+    (LiveEv[1].I[1] = 11) and (Length(RecordedFrames(LiveEv[1])) = 0));
+  ClimbLiveFrame(1, 5190, S);
+  ClimbLiveForget(1);
+  ClimbLiveRequestTape(1, 12, 5200, 5200);
+  ClimbLiveTick(5801);
+  F := RecordedFrames(LiveLast(CL_TAPE));
+  Check('live: unsorted tape still available after leave up to expiry', (Length(F) = 3) and (F[2].Tick = 5190));
+  ClimbLiveRequestTape(1, 13, 5200, 5200);
+  ClimbLiveTick(5802);
+  Check('live: expired tape is no longer returned', (LiveLast(CL_TAPE).I[1] = 13) and (Length(RecordedFrames(LiveLast(CL_TAPE))) = 0));
+  ClimbLiveForget(7);
+  ClimbLiveSpawn(7, 7000);
+  for k := 1 to 50 do ClimbLiveFrame(7, 7000 + k, S);
+  ClimbLiveRequestTape(7, 21, 7003, 7020);
+  ClimbLiveTick(7051);
+  HeldTape := LiveLast(CL_TAPE);
+  Soldier(S, MK_RIGHT, True);
+  ClimbLiveFrame(7, 7051, S);
+  Check('live: take active runner for reload', ClimbLiveTakeForReload(7, Reloaded));
+  ClimbLiveForget(7);
+  ClimbLiveResume(7, Reloaded);
+  Check('live: restored tape has a single append cursor', Reloaded.TCount = 0);
+  for k := 51 to 3000 do ClimbLiveFrame(7, 7000 + k, S);
+  ClimbLiveForget(7);
+  ClimbLiveSpawn(7, 10001);
+  ClimbLiveFrame(7, 10002, S);
+  F := RecordedFrames(HeldTape);
+  Check('live: queued recording survives compaction and slot reuse',
+    (Length(F) = 18) and (F[0].Tick = 7003) and (F[17].Tick = 7020));
   ClimbTapeMax := 0;
   { the checkpoints: entering one sends CL_ZONE once, until the soldier leaves it }
   ClimbLiveSetZones([100], [200], [30], 1);
@@ -1011,7 +1149,28 @@ begin
   S.X := 110;
   ClimbLiveFrame(1, 6003, S);
   Check('live: out and in again is a second CL_ZONE', LiveCount(CL_ZONE) = 2);
-  ClimbLiveSetZones([0], [0], [0], 0);
+  S.X := 0;
+  ClimbLiveFrame(1, 6004, S);
+  ClimbLiveSetZones([100, 100], [200, 200], [30, 30], 2);
+  ClimbPush := @ReplaceZonesDuringCrossing;
+  S.X := 100;
+  LiveEv := nil;
+  ClimbLiveFrame(1, 6005, S);
+  Check('live: a publication during a crossing cannot split the checkpoint set',
+    (LiveCount(CL_ZONE) = 2) and (LiveLast(CL_ZONE).I[1] = 1));
+  ClimbPush := @CollectLive;
+  ClimbLiveFrame(1, 6006, S);
+  S.X := 500;
+  ClimbLiveFrame(1, 6007, S);
+  Check('live: next frame checks the newly published checkpoint', (LiveCount(CL_ZONE) = 3) and
+    (LiveLast(CL_ZONE).Tick = 6007) and (LiveLast(CL_ZONE).I[1] = 0));
+  ClimbLiveSetZones([600], [200], [30], 1);
+  ClimbLiveForgetAll;
+  LiveEv := nil;
+  ClimbLiveFrame(1, 6008, S);
+  S.X := 600;
+  ClimbLiveFrame(1, 6009, S);
+  Check('live: map change discards active and pending checkpoints', LiveCount(CL_ZONE) = 0);
   { ---- what the climbers see (zs_climb_show): the frames of a run 2400 ticks long, x = the tick ---- }
   F := nil;
   SetLength(F, 2401);
@@ -1874,6 +2033,8 @@ var
 begin
   TestRecord;
   TestTable;
+  TestWebFrameCadence;
+  TestTrailLookup;
   TestLive;
   TestReplay;
   TestDelayedSpawn;

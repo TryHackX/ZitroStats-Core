@@ -2,9 +2,9 @@ unit ZitroStats_Core;
 
 { ZitroStats 5 - bridge between ScriptCore 3 and zitrostats_dll.
 
-  The library keeps the statistics, accounts, rankings and files, and does all of that work in
-  its own threads. The handlers below only hand game data over and print what the library asks
-  for, so the game thread is never held up by disk, network or password hashing.
+  The engine, storage and service threads handle statistics, accounts, rankings and persistence.
+  Game callbacks collect Soldat state, return the decisions needed by the current event and
+  apply queued actions through Script Core on the game thread.
 
   The map vote ([MapVote] in settings.ini) runs in the library as well: the script sends it the
   maps list, turns the vote menu, /votemap and F12 into its requests and votes, shows a vote to
@@ -121,6 +121,9 @@ external {$IFDEF WIN32} 'ZS_Ev_Move_Result@scripts/ZitroStats-Core/zitrostats_dl
 function ZS_Team_Join(Slot, Team, OldTeam, Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Team_Join@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Team_Join@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
 
+function ZS_Team_Spawn(Op, ID, Team: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Team_Spawn@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Team_Spawn@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
 function ZS_Command(Slot: Integer; Text: PChar; Source, AdminToken, Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Command@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Command@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
 
@@ -129,6 +132,8 @@ external {$IFDEF WIN32} 'ZS_Action_Begin@scripts/ZitroStats-Core/zitrostats_dll.
 
 function ZS_Action_Next(): Integer;
 external {$IFDEF WIN32} 'ZS_Action_Next@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Action_Next@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
+procedure ZS_Action_End();
+external {$IFDEF WIN32} 'ZS_Action_End@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Action_End@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 function ZS_Action_Slot(): Integer;
 external {$IFDEF WIN32} 'ZS_Action_Slot@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Action_Slot@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
@@ -192,11 +197,17 @@ procedure ZS_Climb_BotResult(Request, Slot: Integer);
 external {$IFDEF WIN32} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
-  ZS_API_VERSION = 26;
+  ZS_API_VERSION = 27;
+  TEAM_SPAWN_BEGIN = 0;
+  TEAM_SPAWN_SET = 1;
+  TEAM_SPAWN_PICK = 2;
+  TEAM_SPAWN_PUBLISH = 3;
+  SPAWN_BATCH = 8;
 
   { what ZS_Bridges answers }
   BR_HOOK = 1;       { the hook in CreateBullet: shots, grenades and thrown knives come from the server }
   BR_MEMORY = 2;     { the soldiers are read from the server's memory }
+  BR_NO_BIND = 16;   { disabled, unsupported, or stopped after a failed memory check }
   BR_HITHOOK = 4;    { the hook in HealthHit: the part of the body every hit landed on }
   BR_MAPWALLS = 8;   { the library has the walls of the map: a kill needs no Map.RayCast }
 
@@ -278,6 +289,8 @@ const
   { once a second the list is compared with what the library has: the count, the current entry and
     this many names, so a list of 200 maps is looked at whole every 10 seconds }
   MAPLIST_CHECK_NAMES = 20;
+  { Maximum indexed Script Core reads per tick when publishing a rotation. }
+  MAPLIST_BATCH = 32;
   { Soldat's own vote, which shows the vote of the library to the clients, runs 20 seconds (and
     one more to be sure); a vote percent of 200 is one no vote reaches }
   SOLDAT_VOTE_TICKS = 1260;
@@ -425,11 +438,10 @@ var
   CmdVia: array[1..32] of Integer;
   CmdHandled: array[1..32] of Boolean;
   { a knife left the hand of a living player: it counts as a throw once a thrown knife flies }
-  ThrowWaiting: array[1..32] of Boolean;
+  PendingThrows: Integer; { one bit per player slot }
   ThrowTick: array[1..32] of Integer;
   ThrowX: array[1..32] of Single;
   ThrowY: array[1..32] of Single;
-  ThrowsWaiting: Integer;
   ScriptErrors: Integer;
   { which answer of Map.RayCast means a clear line, settled by CalibrateRayCast }
   RayClearIsTrue: Boolean;
@@ -475,6 +487,8 @@ var
   JoinFixTeam: array[1..32] of Integer;
   JoinFixTick: array[1..32] of Integer;
   JoinFixes: Integer;
+  SpawnScanSlot, SpawnScanTick: Integer;
+  SpawnIndexReady: Boolean;
   { what a command or an event handler wants to say is written on the next tick: a write to a
     player inside such a handler can hold up the whole server }
   PauseNote: array[1..32] of Boolean;
@@ -488,6 +502,7 @@ var
     and as bits (bit = slot - 1); a loop of ScriptCore costs about a microsecond a turn }
   HumanSlot: array[1..32] of Boolean;
   HumanList: array[1..32] of Integer;
+  HumanIndex: array[1..32] of Integer;
   HumanCount: Integer;
   HumanMask: Integer;
   { the humans the library followed in the last tick (ZS_Frame) }
@@ -521,10 +536,11 @@ var
   { the tick a passed vote changed the map: the score guard never cancels that change }
   MvChangeTick: Integer;
   { the maps list as the library has it, and where the check once a second goes on }
-  ListNames: array of string;
+  ListNames: TStringList;
   ListCount: Integer;
   ListCurrent: Integer;
   ListCheckPos: Integer;
+  ListReadPos, ListReadReason: Integer;
   { an admin changed the list (/addmap, /delmap, /loadlist): it is sent at this tick, 0 = no }
   ListResendTick: Integer;
   { ---- [Climb] ---- }
@@ -635,19 +651,28 @@ begin
 end;
 
 { the list and the bits of the humans, after a join or a leave }
-procedure NoteHumans();
+procedure NoteHuman(ID: Integer; IsHuman: Boolean);
 var
-  i: Integer;
+  Index, Last: Integer;
 begin
-  HumanCount := 0;
-  HumanMask := 0;
-  for i := 1 to 32 do
-    if HumanSlot[i] then
-    begin
-      HumanCount := HumanCount + 1;
-      HumanList[HumanCount] := i;
-      HumanMask := HumanMask or (1 shl (i - 1));
-    end;
+  if HumanSlot[ID] = IsHuman then Exit;
+  HumanSlot[ID] := IsHuman;
+  if IsHuman then
+  begin
+    HumanCount := HumanCount + 1;
+    HumanList[HumanCount] := ID;
+    HumanIndex[ID] := HumanCount;
+    HumanMask := HumanMask or (1 shl (ID - 1));
+  end else
+  begin
+    Index := HumanIndex[ID];
+    Last := HumanList[HumanCount];
+    HumanList[Index] := Last;
+    HumanIndex[Last] := Index;
+    HumanIndex[ID] := 0;
+    HumanCount := HumanCount - 1;
+    HumanMask := HumanMask and not (1 shl (ID - 1));
+  end;
 end;
 
 { the teams that score: none in Deathmatch, Pointmatch and Rambomatch, Alpha and Bravo in the flag
@@ -683,10 +708,9 @@ begin
   end;
   LastWeapon[ID] := -1;
   CmdTick[ID] := -1;
-  ThrowWaiting[ID] := False;
-  HumanSlot[ID] := IsHuman;
+  PendingThrows := PendingThrows and not (1 shl (ID - 1));
+  NoteHuman(ID, IsHuman);
   InGame[ID] := True;
-  NoteHumans();
   { the join tells the library the admin rights; CheckAdmins sends a later change }
   Admin := Player.IsAdmin;
   AdminSent[ID] := BoolInt(Admin);
@@ -694,7 +718,7 @@ begin
     BoolInt(IsHuman) + 2 * BoolInt(Bootstrap and IsHuman and Player.Alive), AdminToken(Admin), Game.TickCount);
   if IsHuman then ZS_Ev_Appearance(ID,Player.ShirtColor and $FFFFFF,Player.PantsColor and $FFFFFF,Player.SkinColor and $FFFFFF);
   { the bots too: the library watches their lives }
-  if not Bound[ID] then
+  if not Bound[ID] and ((BridgeBits and BR_NO_BIND) = 0) then
     if ZS_Bind(ID, Player, Player.X, Player.Y) = 1 then
       Bound[ID] := True;
 end;
@@ -822,22 +846,18 @@ begin
       begin
         o := Bul.Owner;
         if (o >= 1) and (o <= 32) then
-          if ThrowWaiting[o] then
+          if (PendingThrows and (1 shl (o - 1))) <> 0 then
           begin
             ZS_Ev_Knife_Throw(o, ThrowTick[o], ThrowX[o], ThrowY[o]);
-            ThrowWaiting[o] := False;
+            PendingThrows := PendingThrows and not (1 shl (o - 1));
+            if PendingThrows = 0 then Exit;
           end;
       end;
   end;
-  ThrowsWaiting := 0;
   for i := 1 to 32 do
-    if ThrowWaiting[i] then
-    begin
+    if (PendingThrows and (1 shl (i - 1))) <> 0 then
       if Tick - ThrowTick[i] >= THROW_CONFIRM_TICKS then
-        ThrowWaiting[i] := False
-      else
-        ThrowsWaiting := ThrowsWaiting + 1;
-    end;
+        PendingThrows := PendingThrows and not (1 shl (i - 1));
 end;
 
 { Map.RayCast tells whether a line is clear, but the wiki does not say which way round the answer
@@ -949,62 +969,69 @@ end;
 
 { ---------------- the map vote of the library ---------------- }
 
-{ The maps list goes to the library whole: the names in their order, each followed by a line break,
-  and the entry being played (the next map is the one after it). A copy stays here for the check. }
-procedure SendMapList(Reason: Integer);
+{ The engine consumes a complete, ordered snapshot. Only Script Core can read Soldat's live
+  list, so collect it over several ticks. The last published list stays usable by the engine. }
+procedure RequestMapList(Reason: Integer);
+begin
+  if ListReadReason <> MAPLIST_START then ListReadReason := Reason;
+  ListReadPos := 0;
+end;
+
+procedure CopyMapListBatch();
 var
-  i, n: Integer;
-  S, Entry: string;
-  Names: TStringList;
+  n, Stop: Integer;
 begin
   n := Game.MapsList.MapsCount;
-  if n < 0 then
-    n := 0;
-  SetLength(ListNames, n);
-  Names := File.CreateStringList();
-  try
-    for i := 0 to n - 1 do
-    begin
-      Entry := Game.MapsList.Map[i];
-      ListNames[i] := Entry;
-      Names.Add(Entry);
-    end;
-    S := Names.Text;
-  finally
-    Names.Free;
+  if n < 0 then n := 0;
+  if ListCount <> n then ListReadPos := 0;
+  if ListReadPos = 0 then
+  begin
+    ListNames.Clear;
+    ListCount := n;
   end;
-  ListCount := n;
+  Stop := ListReadPos + MAPLIST_BATCH;
+  if Stop > n then Stop := n;
+  while ListReadPos < Stop do
+  begin
+    ListNames.Add(Game.MapsList.Map[ListReadPos]);
+    ListReadPos := ListReadPos + 1;
+  end;
+  if ListReadPos < n then Exit;
   ListCurrent := Game.MapsList.CurrentMapId;
   ListCheckPos := 0;
-  ZS_Ev_Map_List(n, ListCurrent, Reason, Game.TickCount, PChar(S));
+  ZS_Ev_Map_List(n, ListCurrent, ListReadReason, Game.TickCount, PChar(ListNames.Text));
+  ListReadReason := 0;
 end;
 
 { Other scripts change the list without any event (Game.LoadList, MapsList.AddMap): once a second the
   count, the entry being played and a part of the names are compared with the copy. }
 procedure CheckMapList();
 var
-  k, i: Integer;
+  k, i, Limit: Integer;
   Changed: Boolean;
 begin
+  if ListReadReason <> 0 then Exit;
   Changed := False;
+  Limit := MAPLIST_CHECK_NAMES;
+  if ListCount < Limit then Limit := ListCount;
   if Game.MapsList.MapsCount <> ListCount then
     Changed := True
   else if Game.MapsList.CurrentMapId <> ListCurrent then
     Changed := True
   else
-    for k := 1 to MAPLIST_CHECK_NAMES do
-      if not Changed then
-        if ListCount > 0 then
-        begin
-          if ListCheckPos >= ListCount then
-            ListCheckPos := 0;
-          i := ListCheckPos;
-          ListCheckPos := ListCheckPos + 1;
-          if Game.MapsList.Map[i] <> ListNames[i] then
-            Changed := True;
-        end;
+    for k := 1 to Limit do
+    begin
+      if ListCheckPos >= ListCount then ListCheckPos := 0;
+      i := ListCheckPos;
+      ListCheckPos := ListCheckPos + 1;
+      if Game.MapsList.Map[i] <> ListNames.Strings[i] then
+      begin
+        Changed := True;
+        Break;
+      end;
+    end;
   if Changed then
-    SendMapList(MAPLIST_CHANGED);
+    RequestMapList(MAPLIST_CHANGED);
 end;
 
 { /addmap, /delmap and /loadlist change the list after the handlers of the command have run: it goes
@@ -1179,29 +1206,13 @@ begin
   NextKitScan := 0;
 end;
 
-procedure SupplyClimbKits(Tick: Integer);
+procedure SupplyClimbKits();
 var
   i, plan, origin, donor, style: Integer;
   obj: TActiveMapObject;
   point: TActiveSpawnPoint;
   kit: TNewMapObject;
 begin
-  if not KitMapActive then Exit;
-  if Tick >= NextKitScan then begin
-    ZS_Climb_Kits(KIT_SCAN, 0, 0, 0, 0);
-    for i := 1 to 90 do begin
-      obj := Map.Objects[i];
-      if obj.Active then begin
-        style := obj.Style;
-        if (style = KIT_MEDICAL) or (style = KIT_GRENADE) then
-          ZS_Climb_Kits(KIT_OBJECT, i, style, Round(obj.X), Round(obj.Y))
-        else ZS_Climb_Kits(KIT_OBJECT, i, style, 0, 0);
-      end;
-    end;
-    NextKitScan := Tick + 60;
-    KitWork := True;
-  end;
-  if not KitWork then Exit;
   for i := 1 to 4 do begin
     plan := ZS_Climb_Kits(KIT_PLAN, 0, 0, 0, 0);
     if plan = 0 then begin KitWork := False; Exit end;
@@ -1275,6 +1286,8 @@ procedure ApplyClimb(Flags, Score, Respawn, Team: Integer);
 begin
   if (Flags and CF_ACTIVE) <> 0 then
   begin
+    { Drop presses from before Script Core received the enable action. }
+    if (ClimbFlags and CF_ACTIVE) = 0 then ZS_Climb_Tick(Game.TickCount);
     if not ClimbSaved then
     begin
       ClimbOldScore := Game.ScoreLimit;
@@ -1534,16 +1547,12 @@ begin
     ScoreOk[t] := Game.Teams[t].Score;
 end;
 
-procedure PollActions();
+procedure ApplyQueuedActions();
 var
   n, Kind, Slot, Team, Answer: Integer;
   Text: string;
   Kicked: Boolean;
 begin
-  { the library keeps to the limits of a tick: a few lines per player, two team moves; an empty
-    queue costs this one call }
-  if ZS_Action_Begin() = 0 then
-    Exit;
   for n := 1 to ACTIONS_PER_TICK do
   begin
     Kind := ZS_Action_Next();
@@ -1648,6 +1657,18 @@ begin
             SetClimbOwnSpawn(Slot, ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3));
         end;
     end;
+  end;
+end;
+
+procedure PollActions();
+begin
+  { An empty queue needs just one call. Include time spent in Soldat applying
+    the actions in the clock measurement even when an action raises. }
+  if ZS_Action_Begin() = 0 then Exit;
+  try
+    ApplyQueuedActions();
+  finally
+    ZS_Action_End();
   end;
 end;
 
@@ -1948,38 +1969,69 @@ begin
   end;
 end;
 
-{ One of the spawn points of a team, the way the server picks one (RandomizeStart): a random
-  point of the team, a few pixels off. No point of that team: nothing is moved. }
+{ The map API belongs to the game thread. Feed the current slots to the DLL in
+  small batches on a map change, and refresh after using the index. }
+procedure ScanTeamSpawns(Budget, Tick: Integer);
+var
+  Stop, Style: Integer;
+  Point: TActiveSpawnPoint;
+begin
+  if SpawnScanSlot = 1 then ZS_Team_Spawn(TEAM_SPAWN_BEGIN, 0, 0);
+  Stop := SpawnScanSlot + Budget - 1;
+  if Stop > 255 then Stop := 255;
+  while SpawnScanSlot <= Stop do
+  begin
+    Point := Map.Spawns[SpawnScanSlot];
+    if Point.Active then
+    begin
+      Style := Point.Style;
+      if (Style >= TEAM_ALPHA) and (Style <= TEAM_DELTA) then
+        ZS_Team_Spawn(TEAM_SPAWN_SET, SpawnScanSlot, Style);
+    end;
+    SpawnScanSlot := SpawnScanSlot + 1;
+  end;
+  if SpawnScanSlot > 255 then
+  begin
+    ZS_Team_Spawn(TEAM_SPAWN_PUBLISH, 0, 0);
+    SpawnScanSlot := 0;
+    SpawnScanTick := Tick;
+    SpawnIndexReady := True;
+  end;
+end;
+
+function MoveToTeamSpawn(Player: TActivePlayer; Team: Integer): Boolean;
+var
+  ID: Integer;
+  Point: TActiveSpawnPoint;
+begin
+  Result := False;
+  ID := ZS_Team_Spawn(TEAM_SPAWN_PICK, 0, Team);
+  if ID = 0 then Exit;
+  Point := Map.Spawns[ID];
+  if not Point.Active then Exit;
+  if Point.Style <> Team then Exit;
+  Player.Move(Point.X + Random(-4, 4), Point.Y + Random(-4, 0));
+  Result := True;
+end;
+
 procedure PlaceAtTeamSpawn(Player: TActivePlayer; Team: Integer);
 var
-  i, Count, Pick: Integer;
-  X, Y: Single;
+  Tick: Integer;
 begin
-  Count := 0;
-  for i := 1 to 255 do
-    if Map.Spawns[i].Active then
-      if Map.Spawns[i].Style = Team then
-        Count := Count + 1;
-  if Count = 0 then
-    Exit;
-  Pick := Random(1, Count + 1);
-  if Pick > Count then
-    Pick := Count;
-  if Pick < 1 then
-    Pick := 1;
-  for i := 1 to 255 do
-    if Map.Spawns[i].Active then
-      if Map.Spawns[i].Style = Team then
-      begin
-        Pick := Pick - 1;
-        if Pick = 0 then
-        begin
-          X := Map.Spawns[i].X + Random(-4, 4);
-          Y := Map.Spawns[i].Y + Random(-4, 0);
-          Player.Move(X, Y);
-          Exit;
-        end;
-      end;
+  Tick := Game.TickCount;
+  if SpawnIndexReady then
+  begin
+    if MoveToTeamSpawn(Player, Team) then
+    begin
+      if (SpawnScanSlot = 0) and (Tick - SpawnScanTick >= TICKS_PER_SECOND) then SpawnScanSlot := 1;
+      Exit;
+    end;
+    { Another script may have changed the spawns. Rebuild once for this tick. }
+    if SpawnScanTick = Tick then Exit;
+    SpawnScanSlot := 1;
+  end;
+  ScanTeamSpawns(255, Tick);
+  MoveToTeamSpawn(Player, Team);
 end;
 
 { Soldat 2.8.2 puts a joining player at a spawn point of the team they clicked and only then asks
@@ -2159,28 +2211,46 @@ begin
   ZS_Climb_LiveFlags(Mask, RX, RY, BX, BY);
 end;
 
-procedure ReportWebObjects(Tick: Integer);
-var I, Style: Integer; Obj: TActiveMapObject;
+{ Both consumers need the same live slots. Read them once when the web snapshot and
+  the kit inventory are due together. The DLL owns the inventory and the spawn plan. }
+procedure ScanClimbObjects(Tick: Integer; Web, Kits: Boolean);
+var
+  I, Style: Integer;
+  Obj: TActiveMapObject;
+  IsKit, Visible: Boolean;
+  X, Y: Single;
 begin
-  ZS_Web_Object(Tick, 0, 0, 0, 0);
+  if Kits then ZS_Climb_Kits(KIT_SCAN, 0, 0, 0, 0);
+  if Web then ZS_Web_Object(Tick, 0, 0, 0, 0);
   for I := 1 to 90 do begin
     Obj := Map.Objects[I];
     if Obj.Active then begin
       Style := Obj.Style;
-      if ((Style >= 1) and (Style <= 3)) or (Style = 16) or (Style = 17) or
-         (Style = 23) or (Style = 27) then ZS_Web_Object(Tick,I,Style,Obj.X,Obj.Y);
+      IsKit := (Style = KIT_MEDICAL) or (Style = KIT_GRENADE);
+      Visible := Web and (IsKit or ((Style >= 1) and (Style <= 3)) or (Style = 23) or (Style = 27));
+      if IsKit or Visible then begin X := Obj.X; Y := Obj.Y end;
+      if Visible then ZS_Web_Object(Tick, I, Style, X, Y);
+      if Kits then begin
+        if IsKit then ZS_Climb_Kits(KIT_OBJECT, I, Style, Round(X), Round(Y))
+        else ZS_Climb_Kits(KIT_OBJECT, I, Style, 0, 0);
+      end;
     end;
   end;
-  ZS_Web_Object(Tick, -1, 0, 0, 0);
+  if Web then ZS_Web_Object(Tick, -1, 0, 0, 0);
+  if Kits then begin
+    NextKitScan := Tick + TICKS_PER_SECOND - (Tick mod 6);
+    KitWork := True;
+  end;
 end;
 
 procedure HandleClock(Ticks: Integer);
 var
   i, k, Tick, Mask, Rest, Changed, Style, Resets: Integer;
+  WebObjects, KitInventory: Boolean;
 begin
   Tick := Game.TickCount;
   { [Bridges]: the bullets of the last tick, and the humans the library reads itself }
-  ReportReplayFlags();
+  if (ClimbFlags and CF_ACTIVE) <> 0 then ReportReplayFlags();
   Mask := ZS_Frame(Tick);
   ClockTicks := ClockTicks + 1;
   { nothing of these spans a tick: a handler that was cut short leaves nothing behind }
@@ -2195,17 +2265,19 @@ begin
     end;
   end;
   { [Climb]: who pressed R starts again in this tick; the HUD times, markers, trails and the ghost }
-  Resets := ZS_Climb_Tick(Tick);
   if (ClimbFlags and CF_ACTIVE) <> 0 then
   begin
-    if ((ClimbFlags and CF_WEB_OBJECTS) <> 0) and (HumanCount > 0) and (Tick mod 6 = 0) then ReportWebObjects(Tick);
+    Resets := ZS_Climb_Tick(Tick);
     if Resets <> 0 then
       ClimbResets(Resets);
     ClimbMarks();
     if not KitPointsRead then
       if (ClimbFlags and CF_BOOST_KITS) <> 0 then
         if Tick - MapChangeTick >= 2 then RegisterKitPoints();
-    if KitMapActive then SupplyClimbKits(Tick);
+    WebObjects := ((ClimbFlags and CF_WEB_OBJECTS) <> 0) and (HumanCount > 0) and (Tick mod 6 = 0);
+    KitInventory := KitMapActive and (Tick >= NextKitScan);
+    if WebObjects or KitInventory then ScanClimbObjects(Tick, WebObjects, KitInventory);
+    if KitMapActive and KitWork then SupplyClimbKits();
     if ClimbStartTick <> 0 then
       if Tick >= ClimbStartTick then
       begin
@@ -2218,6 +2290,7 @@ begin
   if MapBeforeWaiting then
     SendMapBefore();
   CheckLostMapChange(Tick);
+  if (SpawnScanSlot > 0) and (ScoreTeams > 0) then ScanTeamSpawns(SPAWN_BATCH, Tick);
   if JoinFixes > 0 then
     FixJoinSpawns(Tick);
   { a human the library starts or stops reading starts afresh in TrackPlayer (and a kit counts from
@@ -2246,15 +2319,16 @@ begin
         if Players[i].Active then
           TrackPlayer(Players[i], Tick);
     end;
-  if ThrowsWaiting > 0 then
+  if PendingThrows <> 0 then
     ConfirmThrows(Tick);
   { the map vote: the list an admin changed, and the vote percent once Soldat's own vote is over }
   if ListResendTick <> 0 then
     if Tick >= ListResendTick then
     begin
       ListResendTick := 0;
-      SendMapList(MAPLIST_ADMIN);
+      RequestMapList(MAPLIST_ADMIN);
     end;
+  if ListReadReason <> 0 then CopyMapListBatch();
   if MvRestoreWanted then
     CheckVotePercent(Tick);
   if ClockTicks mod TICKS_PER_SECOND = 0 then
@@ -2269,7 +2343,7 @@ begin
     CheckAdmins();
     CheckMapList();
     BridgeBits := ZS_Bridges();
-    BindNext();
+    if (BridgeBits and BR_NO_BIND) = 0 then BindNext();
     if BridgeBits and BR_MEMORY <> 0 then
       CheckMemory();
   end;
@@ -2340,8 +2414,7 @@ begin
         ReplayBotRequest := 0;
       end;
     end;
-  HumanSlot[ID] := False;
-  NoteHumans();
+  NoteHuman(ID, False);
   InGame[ID] := False;
   JoinFixTeam[ID] := 0;
   PauseNote[ID] := False;
@@ -2352,7 +2425,7 @@ begin
   ServerKillTick[ID] := -1;
   RespawnTick[ID] := -1;
   CmdTick[ID] := -1;
-  ThrowWaiting[ID] := False;
+  PendingThrows := PendingThrows and not (1 shl (ID - 1));
   LastHealth[ID] := -1;
   ClimbOwnOn[ID] := False;
   ClimbSpawnTeam[ID] := 0;
@@ -2481,7 +2554,7 @@ var
 begin
   ID := Player.ID;
   RespawnTick[ID] := Game.TickCount;
-  if not Bound[ID] then
+  if not Bound[ID] and ((BridgeBits and BR_NO_BIND) = 0) then
     if InGame[ID] then
       if ZS_Bind(ID, Player, Player.X, Player.Y) = 1 then
         Bound[ID] := True;
@@ -2506,11 +2579,10 @@ begin
      (Secondary.WType <> WEP_KNIFE) then
     if ZS_Bridges() and BR_HOOK = 0 then
     begin
-      ThrowWaiting[ID] := True;
+      PendingThrows := PendingThrows or (1 shl (ID - 1));
       ThrowTick[ID] := Game.TickCount;
       ThrowX[ID] := Player.X;
       ThrowY[ID] := Player.Y;
-      ThrowsWaiting := ThrowsWaiting + 1;
     end;
   ZS_Ev_Weapon(ID, Primary.WType, Secondary.WType, Primary.Ammo, Secondary.Ammo, Game.TickCount);
   if LastWeapon[ID] >= 0 then
@@ -2920,6 +2992,8 @@ var
 begin
   KitPointsRead := False; KitMapActive := False;
   MapChangeTick := Game.TickCount;
+  SpawnScanSlot := 1;
+  SpawnIndexReady := False;
   { [Climb]: the start of the new map is looked for once it has settled; until then the server picks.
     No save goes over to a new map. }
   if (ClimbFlags and CF_ACTIVE) <> 0 then
@@ -2943,17 +3017,16 @@ begin
     SendHeal(i, MapChangeTick);
     LastHealth[i] := -1;
     LastWeapon[i] := -1;
-    ThrowWaiting[i] := False;
     ServerKillTick[i] := -1;
   end;
-  ThrowsWaiting := 0;
+  PendingThrows := 0;
   ScriptErrors := 0;
   { a map where the calibration did not work gets one try of its own }
   RayTried := False;
   SendMapAfter(NewMap, 0);
   { the map vote: the list moves on with Map.NextMap, and a vote percent of 200 that nobody puts
     back goes back }
-  SendMapList(MAPLIST_MAPCHANGE);
+  RequestMapList(MAPLIST_MAPCHANGE);
   NoteStuckVotePercent();
   NoteStyle(Game.GameStyle);
   SnapScores();
@@ -3027,7 +3100,7 @@ var
 begin
   Started := False;
   ClockTicks := 0;
-  ThrowsWaiting := 0;
+  PendingThrows := 0;
   ScriptErrors := 0;
   for i := 1 to 32 do
   begin
@@ -3042,7 +3115,6 @@ begin
     CmdHash[i] := 0;
     CmdVia[i] := 0;
     CmdHandled[i] := False;
-    ThrowWaiting[i] := False;
     MoveTeam[i] := -1;
     AdminTeam[i] := -1;
     AdminTeamTick[i] := -1;
@@ -3092,6 +3164,7 @@ begin
   ListCount := 0;
   ListCurrent := -1;
   ListCheckPos := 0;
+  ListReadReason := 0;
   ListResendTick := 0;
   KitPointsRead := False; KitMapActive := False;
   ClimbFlags := 0;
@@ -3128,6 +3201,8 @@ begin
     Exit;
   end;
   Started := True;
+  SpawnScanSlot := 1;
+  SpawnIndexReady := False;
   RayClearIsTrue := True;
   RayCalibrated := False;
   Token := ZS_Claim_Token();
@@ -3174,11 +3249,12 @@ begin
     if Players[i].Active then
       SendJoin(Players[i], True);
   { after the players: the library tells the admins in the game that the script runs again }
-  SendMapList(MAPLIST_START);
+  ListNames := File.CreateStringList();
+  RequestMapList(MAPLIST_START);
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 6.1.2 started, loading data in the background.');
+  WriteLn('[ZitroStats] 6.1.3 started, loading data in the background.');
 end;
 
 initialization
@@ -3191,6 +3267,7 @@ begin
   { writes pending changes and stops the library threads }
   if Started then
   begin
+    if ListNames <> nil then ListNames.Free;
     if MvSavedPercent >= 0 then
       if Game.VotePercent = VOTE_PERCENT_NEVER then
         Game.VotePercent := MvSavedPercent;

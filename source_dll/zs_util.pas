@@ -8,6 +8,7 @@ interface
 uses
   {$IFDEF WINDOWS}Windows,{$ENDIF}
   {$IFDEF UNIX}BaseUnix, Unix,{$ENDIF}
+  {$IFDEF LINUX}Linux,{$ENDIF}
   SysUtils, Classes, Math;
 
 type
@@ -796,11 +797,16 @@ begin
     Result := Int64(GetTickCount64) * 1000;
 end;
 {$ELSE}
+{$IFDEF LINUX}
 var
-  TV: TTimeVal;
+  TS: TTimeSpec;
+{$ENDIF}
 begin
-  fpgettimeofday(@TV, nil);
-  Result := Int64(TV.tv_sec) * 1000000 + TV.tv_usec;
+  {$IFDEF LINUX}
+  if clock_gettime(CLOCK_MONOTONIC, @TS) = 0 then
+    Exit(Int64(TS.tv_sec) * 1000000 + TS.tv_nsec div 1000);
+  {$ENDIF}
+  Result := Int64(GetTickCount64) * 1000;
 end;
 {$ENDIF}
 

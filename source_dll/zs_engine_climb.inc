@@ -1214,7 +1214,7 @@ begin
   CR := DB.Climb.Run(E.I[1]);
   if CR = nil then
     Exit;
-  F := TapeFrames(E.S1);
+  F := RecordedFrames(E);
   Ask := False;
   if (Length(F) < 2) or (Int64(F[High(F)].Tick) - F[0].Tick + 1 < CR^.Ticks - TICKS_PER_SECOND div 2) then
   begin

@@ -45,6 +45,8 @@ const
   { the event array the game thread fills is handed back empty; one that grew past this during a
     backlog goes back to the memory manager instead }
   EVENT_SPARE_MAX = 16384;
+  EVENT_PAGE = 256;
+  PACE_STALE_LIMIT = 128;
   { What the game thread sends in one tick (ZS_Action_Begin). Soldat sends every console line as
     a reliable packet, and a burst to one player in one tick can hold the whole server up; a
     team move rebuilds the player on every client. The rest waits for the next tick, each
@@ -417,19 +419,22 @@ type
     FThread: TEngineThread;
     FEventLock: TRTLCriticalSection;
     FEventWake: PRTLEvent;
-    FEvents: TZSEventArray;
+    FEvents: array of TZSEventArray;
     FEventCount: LongInt;
     FEventsDropped: LongInt;
     FActionLock: TRTLCriticalSection;
     FActions: TZSActionArray;
     FActionCount: LongInt;
-    FActionRead: LongInt;
+    FPendingActions: LongInt;
+    { One-based links into FActions. Each stream preserves insertion order. }
+    FStreamHead, FStreamTail: array[0..PACE_STREAMS] of LongInt;
+    FDeferredOutputPolls: LongWord;
     FInputSession, FEngineSession: array[1..MAX_PLAYERS] of LongInt;
     FSlotText: array[0..MAX_PLAYERS] of LongInt;   { console lines and big texts waiting for each player }
-    FEventSpare: TZSEventArray;
+    FEventSpare: array of TZSEventArray;
     { what PopAction may still hand out in this tick; BeginActions opens the tick }
     FPaceOn: Boolean;
-    FPaceScan: LongInt;
+    FPaceStaleLeft: LongInt;
     FPaceLines: LongInt;
     FPaceMoves: LongInt;
     FPaceBroadcasts: LongInt;
@@ -479,7 +484,8 @@ type
     FStay: TStayCheck;
     FIntegritySent: Boolean;
     FBalLock: TRTLCriticalSection;
-    FBalSnap: TBalSnapshot;
+    FBalPublished: TBalSnapshot;   { worker publication, protected by FBalLock }
+    FBalSnap: TBalSnapshot;        { last snapshot acquired by the game thread }
     FJoinReqs: TBalExpectedArray;
     FJoinReqId: LongInt;
     FLoadMs: Int64;                 { how long loading the data took (the notice of a /recompile) }
@@ -616,6 +622,8 @@ type
     procedure PollResults;
     procedure FinishShutdown;
     function EmitAction(const A: TZSAction): Boolean;
+    function TryOutputPoll: Boolean;
+    procedure LinkAction(Index: LongInt);
     function PaceStream(const A: TZSAction): LongInt;
     function PaceAllows(const A: TZSAction; Stream: LongInt): Boolean;
     procedure ReportError(const Where: AnsiString; E: Exception);
@@ -947,6 +955,7 @@ type
     function TokenValid(Value: LongInt): Boolean;
     property Processed: LongInt read FProcessed;
     property EventsDropped: LongInt read FEventsDropped;
+    property DeferredOutputPolls: LongWord read FDeferredOutputPolls;
     property EventsQueued: LongInt read FEventCount;
     procedure PushEvent(const E: TZSEvent);
     { /zs_perf: the bridges as the game thread last saw them, the map's walls, the zones (lines
@@ -1160,6 +1169,7 @@ begin
   Result.S2 := '';
   Result.S3 := '';
   Result.S4 := '';
+  Result.Tape := nil;
 end;
 
 function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSAction;
@@ -1224,8 +1234,10 @@ begin
   InitCriticalSection(FActionLock);
   InitCriticalSection(StateLock);
   FEventWake := RTLEventCreate;
-  SetLength(FEvents, 1024);
-  SetLength(FEventSpare, 1024);
+  SetLength(FEvents, 1);
+  SetLength(FEvents[0], EVENT_PAGE);
+  SetLength(FEventSpare, 1);
+  SetLength(FEventSpare[0], EVENT_PAGE);
   Warnings := TStringList.Create;
   Suspects := TStringList.Create;
   PerfSince := Now;
@@ -1503,11 +1515,12 @@ end;
   game thread waiting longer than STOP_DRAIN_MS is dropped. }
 function TZSEngine.RunQueued: LongInt;
 var
-  Batch: TZSEventArray;
+  Batch: array of TZSEventArray;
+  Event: ^TZSEvent;
   Count, i, k: LongInt;
   T0: Int64;
 begin
-  { the game thread gets an empty array with room at once, so it never allocates }
+  { Swap only the page tables. The producer never relocates an existing page. }
   EnterCriticalSection(FEventLock);
   Batch := FEvents;
   Count := FEventCount;
@@ -1521,22 +1534,23 @@ begin
     PerfBatchMax := Count;
   for i := 0 to Count - 1 do
   begin
+    Event := @Batch[i div EVENT_PAGE][i mod EVENT_PAGE];
     if FStopping and (MonoMs - FStopMs > STOP_DRAIN_MS) then
     begin
       Inc(FEventsDropped, Count - i);
       for k := i to Count - 1 do
-        if Batch[k].Kind = zeCommand then
-          WipeString(Batch[k].S1);
+        if Batch[k div EVENT_PAGE][k mod EVENT_PAGE].Kind = zeCommand then
+          WipeString(Batch[k div EVENT_PAGE][k mod EVENT_PAGE].S1);
       Break;
     end;
     EnterCriticalSection(StateLock);
     try
       T0 := MicroNow;
       try
-        ProcessEvent(Batch[i]);
+        ProcessEvent(Event^);
       except
         on Ex: Exception do
-          ReportError('event ' + IntToStr(Ord(Batch[i].Kind)), Ex);
+          ReportError('event ' + IntToStr(Ord(Event^.Kind)), Ex);
       end;
       T0 := MicroNow - T0;
       Inc(PerfEvents);
@@ -1548,15 +1562,16 @@ begin
     end;
     Inc(FProcessed);
     { command texts may carry passwords }
-    if Batch[i].Kind = zeCommand then
-      WipeString(Batch[i].S1);
-    Batch[i].S1 := '';
-    Batch[i].S2 := '';
-    Batch[i].S3 := '';
-    Batch[i].S4 := '';
+    if Event^.Kind = zeCommand then
+      WipeString(Event^.S1);
+    Event^.S1 := '';
+    Event^.S2 := '';
+    Event^.S3 := '';
+    Event^.S4 := '';
+    Event^.Tape := nil;
   end;
   { the emptied array is the next one the game thread fills }
-  if Length(Batch) <= EVENT_SPARE_MAX then
+  if Length(Batch) <= EVENT_SPARE_MAX div EVENT_PAGE then
     FEventSpare := Batch;
   Batch := nil;
 end;
@@ -2079,6 +2094,7 @@ end;
 procedure TZSEngine.PushEvent(const E: TZSEvent);
 var
   Wake: Boolean;
+  Page, Offset: LongInt;
 begin
   Wake := False;
   EnterCriticalSection(FEventLock);
@@ -2090,11 +2106,13 @@ begin
       Inc(FEventsDropped);
       Exit;
     end;
-    if FEventCount >= Length(FEvents) then
-      SetLength(FEvents, Length(FEvents) * 2 + 256);
-    FEvents[FEventCount] := E;
+    Page := FEventCount div EVENT_PAGE;
+    Offset := FEventCount mod EVENT_PAGE;
+    if Page >= Length(FEvents) then SetLength(FEvents, 2 * Page + 1);
+    if FEvents[Page] = nil then SetLength(FEvents[Page], EVENT_PAGE);
+    FEvents[Page][Offset] := E;
     if (E.Kind in [zeJoin, zeLeave]) and (E.Slot >= 1) and (E.Slot <= MAX_PLAYERS) then
-      FEvents[FEventCount].Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
+      FEvents[Page][Offset].Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
     Inc(FEventCount);
     { the engine takes everything that is queued at once: one wake-up for the first event is
       enough, and the engine thread is not woken for every event of a busy tick }
@@ -2121,7 +2139,7 @@ begin
   try
     if A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_BROADCAST, ACT_WRITELN] then
     begin
-      if FActionCount - FActionRead >= ACTION_LIMIT then
+      if FPendingActions >= ACTION_LIMIT then
         Exit;
       if (Own > 0) and (FSlotText[Own] >= SLOT_TEXT_LIMIT) then
         Exit;
@@ -2131,11 +2149,14 @@ begin
       { move what is still waiting to the front; the places the paced output already took
         (Kind 0) go }
       n := 0;
-      for i := FActionRead to FActionCount - 1 do
+      FillChar(FStreamHead, SizeOf(FStreamHead), 0);
+      FillChar(FStreamTail, SizeOf(FStreamTail), 0);
+      for i := 0 to FActionCount - 1 do
         if FActions[i].Kind <> ACT_NONE then
         begin
           if i <> n then
             FActions[n] := FActions[i];
+          LinkAction(n);
           Inc(n);
         end;
       for i := n to FActionCount - 1 do
@@ -2144,9 +2165,7 @@ begin
         FActions[i].Text := '';
       end;
       FActionCount := n;
-      FActionRead := 0;
-      FPaceScan := 0;
-      if FActionCount >= Length(FActions) then
+      if FActionCount >= Length(FActions) - Length(FActions) div 4 then
         SetLength(FActions, Length(FActions) * 2 + 256);
     end;
     FActions[FActionCount] := A;
@@ -2154,7 +2173,9 @@ begin
     if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT,
       ACT_KICK, ACT_MOVE, ACT_SETTEAM, ACT_CLIMB_RESPAWN, ACT_CLIMB_SPAWNPOS]) then
       FActions[FActionCount].SlotSession := FEngineSession[A.Slot];
+    LinkAction(FActionCount);
     Inc(FActionCount);
+    Inc(FPendingActions);
     if Own > 0 then
       Inc(FSlotText[Own]);
     Result := True;
@@ -2166,6 +2187,18 @@ end;
 { which queue an action waits in: every player has one, so the output of one player keeps its
   order; lines to everybody and to the console share one, ray casts have one, and the settings
   of the score guard are never held back }
+procedure TZSEngine.LinkAction(Index: LongInt);
+var
+  Stream, Tail: LongInt;
+begin
+  Stream := PaceStream(FActions[Index]);
+  Tail := FStreamTail[Stream];
+  if Tail = 0 then FStreamHead[Stream] := Index + 1
+  else FActions[Tail - 1].NextInStream := Index + 1;
+  FActions[Index].NextInStream := 0;
+  FStreamTail[Stream] := Index + 1;
+end;
+
 function TZSEngine.PaceStream(const A: TZSAction): LongInt;
 begin
   case A.Kind of
@@ -2248,19 +2281,27 @@ begin
       FZoneDiff]);
 end;
 
+function TZSEngine.TryOutputPoll: Boolean;
+begin
+  Result := TryEnterCriticalSection(FActionLock) <> 0;
+  if not Result then Inc(FDeferredOutputPolls); { only the game thread writes this counter }
+end;
+
 function TZSEngine.BeginActions: LongInt;
 var
   T: Int64;
 begin
   Result := 0;
-  EnterCriticalSection(FActionLock);
+  { If the producer is growing or compacting the queue, leave the entire
+    batch for a later tick. Only a successful poll resets the pace limits. }
+  if not TryOutputPoll then Exit;
   try
     T := MicroNow;
     if FPaceOn and (T - FPaceLastUs < PACE_TICK_US) then
       Exit;
     FPaceLastUs := T;
     FPaceOn := True;
-    FPaceScan := FActionRead;
+    FPaceStaleLeft := PACE_STALE_LIMIT;
     FPaceLines := 0;
     FPaceMoves := 0;
     FPaceBroadcasts := 0;
@@ -2268,7 +2309,7 @@ begin
     FPaceRays := 0;
     FillChar(FPaceSlotLines, SizeOf(FPaceSlotLines), 0);
     FillChar(FPaceHeld, SizeOf(FPaceHeld), 0);
-    Result := FActionCount - FActionRead;
+    Result := FPendingActions;
   finally
     LeaveCriticalSection(FActionLock);
   end;
@@ -2276,63 +2317,54 @@ end;
 
 function TZSEngine.PopAction(out A: TZSAction): Boolean;
 var
-  i, S: LongInt;
+  I, S, Stream, Head: LongInt;
   Stale: Boolean;
 begin
   Result := False;
-  EnterCriticalSection(FActionLock);
+  if FPaceOn then begin
+    if not TryOutputPoll then Exit;
+  end else
+    EnterCriticalSection(FActionLock);
   try
-    { Every place before FPaceScan was either taken or belongs to a queue that is held for the
-      rest of the tick, so the search goes on from there: each action is looked at once a tick. }
-    if FPaceOn then
-      i := Max(FPaceScan, FActionRead)
-    else
-      i := FActionRead;
-    while i < FActionCount do
-    begin
-      if FActions[i].Kind <> ACT_NONE then
-      begin
-        S := FActions[i].Slot;
-        Stale := (FActions[i].SlotSession <> -1) and
-          (FActions[i].SlotSession <> InterlockedCompareExchange(FInputSession[S], 0, 0));
-        if Stale then
-          Result := False
-        else if not FPaceOn then
-          Result := True
-        else
-        begin
-          S := PaceStream(FActions[i]);
-          if not FPaceHeld[S] then
-          begin
-            Result := PaceAllows(FActions[i], S);
-            { a queue that could not send holds everything behind it until the next tick }
-            if not Result then
-              FPaceHeld[S] := True;
-          end;
+    while FPendingActions > 0 do begin
+      { Pick the oldest eligible head. A thousand held lines for one player
+        cost one comparison and cannot hide another player's move. }
+      Head := 0;
+      Stream := 0;
+      for S := 0 to PACE_STREAMS do
+        if (FStreamHead[S] <> 0) and (not FPaceOn or not FPaceHeld[S]) and
+          ((Head = 0) or (FStreamHead[S] < Head)) then begin
+          Head := FStreamHead[S];
+          Stream := S;
         end;
-        if Stale or Result then
-        begin
-          A := FActions[i];
-          if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and
-             (FSlotText[A.Slot] > 0) then
-            Dec(FSlotText[A.Slot]);
-          FActions[i].Kind := ACT_NONE;
-          FActions[i].Text := '';
-          FPaceScan := i + 1;
-          while (FActionRead < FActionCount) and (FActions[FActionRead].Kind = ACT_NONE) do
-            Inc(FActionRead);
-          if FActionRead >= FActionCount then
-          begin
-            FActionRead := 0;
-            FActionCount := 0;
-            FPaceScan := 0;
+      if Head = 0 then Exit;
+      I := Head - 1;
+      S := FActions[I].Slot;
+      Stale := (FActions[I].SlotSession <> -1) and
+        (FActions[I].SlotSession <> InterlockedCompareExchange(FInputSession[S], 0, 0));
+      if FPaceOn then begin
+        if Stale then begin
+          if FPaceStaleLeft = 0 then begin
+            FPaceHeld[Stream] := True;
+            Continue;
           end;
-          if Result or (FActionCount = 0) then Exit;
+          Dec(FPaceStaleLeft);
+        end else if not PaceAllows(FActions[I], Stream) then begin
+          FPaceHeld[Stream] := True;
+          Continue;
         end;
       end;
-      Inc(i);
+      FStreamHead[Stream] := FActions[I].NextInStream;
+      if FStreamHead[Stream] = 0 then FStreamTail[Stream] := 0;
+      if (FActions[I].Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and
+        (S >= 1) and (S <= MAX_PLAYERS) and (FSlotText[S] > 0) then Dec(FSlotText[S]);
+      if not Stale then A := FActions[I];
+      FActions[I].Kind := ACT_NONE;
+      FActions[I].Text := '';
+      Dec(FPendingActions);
+      if FPendingActions = 0 then FActionCount := 0;
+      if not Stale then Exit(True);
     end;
-    FPaceScan := i;
   finally
     LeaveCriticalSection(FActionLock);
   end;

@@ -69,7 +69,7 @@ function BridgeCheck(Slot, State, W, A, SW, SA, Gren, Jets, Team, Keys: LongInt;
 { 1 = the CreateBullet hook is in place, 2 = the soldiers are read from memory, 4 = the HealthHit hook,
   8 = the engine has the map's walls }
 function BridgeState: LongInt;
-{ the end of the script's tick (ZS_Action_Begin): its length is measured from ZS_Frame }
+{ End of the clock sample, after the game script has applied the queued output. }
 procedure BridgeTickEnd;
 { the script stops (ZS_Shutdown): the bullets the hook saw since the last frame go to the engine
   before the hook is taken out }
@@ -604,11 +604,12 @@ begin
   T := T + #10 + Format('zones from the server: %d; hits of scripts'' bullets: %d', [CntZones, CntScriptHits]);
   if TickRuns > 0 then
   begin
-    T := T + #10 + Format('script tick: %d us on average, %d us at most, %d ticks', [TickUs div TickRuns, TickMaxUs,
+    T := T + #10 + Format('clock incl. output: %d us on average, %d us at most, %d ticks', [TickUs div TickRuns, TickMaxUs,
       TickRuns]);
     T := T + #10 + Format('library frame: %d us on average', [FrameUs div TickRuns]);
   end;
-  EnterCriticalSection(StatusLock);
+  { Optional diagnostics: the next sample can replace one a reader is still copying. }
+  if TryEnterCriticalSection(StatusLock) = 0 then Exit;
   try
     StatusText := T;
   finally
@@ -713,7 +714,7 @@ begin
     Exit;
   D := MicroNow - FrameStartUs;
   FrameStartUs := 0;
-  if (D < 0) or (D > 1000000) then
+  if D < 0 then
     Exit;
   Inc(TickRuns);
   Inc(TickUs, D);
