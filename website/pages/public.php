@@ -66,10 +66,13 @@ function demo_link(int $run, bool $compact = false): string
     return $compact ? $button : '<p class="muted">'.$button.' '.h(t('demo_download_hint')).'</p>';
 }
 
-function replay_track(int $run, string $label, string $color): array
+function replay_track(int $run, string $label, string $color, bool $pending = false): array
 {
     $track = ['url' => url(['p' => 'api', 'f' => 'replay', 'run' => $run]), 'label' => $label, 'color' => $color, 'run' => $run]+play_track_meta($run);
-    if (has_demo($run)) $track['worldDemo'] = demo_track($run, $label, $color)['url'];
+    if (has_demo($run) || ($pending && has_table('zs_climb_demos'))) {
+        $track['worldDemo'] = demo_track($run, $label, $color)['url'];
+        $track['pending'] = $pending;
+    }
     return $track;
 }
 
@@ -362,7 +365,7 @@ function page_map(): void
         $n = names_for([(int) $wr['account_id']]);
         $label = ($n[(int) $wr['account_id']] ?? '') . ' ' . fmt_ticks($wr['best_ticks']);
         $viewerTitle = t('record_replay');
-        $useDemo = $recordDemo && (!$recordTape || asset_find('pms',$map.'.pms') !== null);
+        $useDemo = !$recordTape;
         $viewer = $useDemo ? demo_runs_box($map, [demo_track($record, $label, '#ffb703')], $recordZones)
             : replay_box($map, [replay_track($record, $label, '#ffb703')], $recordZones);
         if ($recordDemo) $demoLink = demo_link($record, true);
@@ -616,11 +619,12 @@ function run_view(array $r, bool $admin): void
         $pair = $other > 0 && $other !== $run;
         $pairTape = $pair && $tape && has_replay($other);
         $pairDemo = $pair && $demo && has_demo($other);
-        $canSwitch = $tape && $demo && (!$pair || ($pairTape && $pairDemo));
-        $useTape = $tape && ($pairTape || !$pairDemo) && !($canSwitch && get_str('view', 4) === 'sdm');
-        $track = $useTape ? 'replay_track' : 'demo_track';
-        $tracks = [$track($run, $r['player_name'] . ' ' . fmt_ms($r['ms']), '#4cc9f0')];
-        if ($useTape ? $pairTape : $pairDemo) $tracks[] = $track($other, $otherLabel, '#ffb703');
+        $canSwitch = $tape && $demo && (!$compare || ($pairTape && $pairDemo));
+        $useTape = $tape && !($compare && $pairDemo && !$pairTape) && !($canSwitch && get_str('view', 4) === 'sdm');
+        $label = $r['player_name'] . ' ' . fmt_ms($r['ms']);
+        $tracks = [$useTape ? replay_track($run, $label, '#4cc9f0', $r['status'] === 'pending') : demo_track($run, $label, '#4cc9f0')];
+        if ($useTape && $pairTape) $tracks[] = replay_track($other, $otherLabel, '#ffb703');
+        if (!$useTape && $pairDemo) $tracks[] = demo_track($other, $otherLabel, '#ffb703');
         $switch = '';
         if ($canSwitch) {
             $params = $admin ? ['p'=>'admin','a'=>'run','run'=>$run] : ['p'=>'run','run'=>$run];

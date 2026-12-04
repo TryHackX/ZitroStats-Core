@@ -611,7 +611,8 @@
   // lives (Timeout: 7 s, a grenade 3 s, a flame 32 ticks, the M2 1 s), whether it bounces off the walls (a
   // grenade, a flame) or explodes (a grenade at its time, the M79's shell, the LAW's rocket, a flaming arrow, a
   // cluster at the wall); the punches (255), the knife's slash (11) and the saw (12) are bullets of a tick, not drawn
-  var BULLET_GRAV = 0.06 * 2.25, BULLET_DAMP = 0.99, GRENADE_SURFACE = 0.88, BULLET_TRAIL = 13, BULLET_ALPHA = 110;
+  var BULLET_GRAV = Math.fround(Math.fround(0.06) * 2.25), BULLET_DAMP = Math.fround(0.99),
+    GRENADE_SURFACE = Math.fround(0.88), BULLET_TRAIL = 13, BULLET_ALPHA = 110;
   var BULLET_IMG = { 0: 'colt-bullet', 1: 'eagles-bullet', 2: 'mp5-bullet', 3: 'ak74-bullet', 4: 'steyraug-bullet', 6: 'ruger77-bullet',
     8: 'barretm82-bullet', 9: 'm249-bullet', 10: 'minigun-bullet' };
   function shotStyle(w) {
@@ -1174,7 +1175,7 @@
     Promise.all(jobs).then(function (res) {
       var mapOk = res[0];
       self.tracks = res.slice(1, 1 + self.meta.length).filter(Boolean);
-      if (self.meta.length && !self.tracks.length) { self.say(self.L.failed); return; }
+      if (self.meta.length && !res[1]) { self.say(self.L.failed); return; }
       if (!mapOk && !self.tracks.length) { self.say(self.L.nomap); return; }
       self.tracks.forEach(function (tr) { self.prepare(tr); });
       self.say(mapOk ? '' : self.L.nomap);
@@ -1227,16 +1228,16 @@
       // the runs' demos: each read, the first one leads (its map, its clock)
       return Promise.all(r[1].map(function (b) { return b ? window.ZsDemo.parseAsync(b).catch(function () { return null; }) : null; }))
         .then(function (list) {
+          if (!list[0]) throw new Error('primary run demo unavailable');
           self.demos = [];
           list.forEach(function (d, i) { if (d) self.demos.push({ demo: d, sum: window.ZsDemo.summary(d), meta: self.demoList[i] }); });
-          if (!self.demos.length) throw new Error('no demo');
           return self.demos[0].demo;
         });
     }).then(function (demo) {
       self.demo = demo;
       self.demoSum = window.ZsDemo.summary(demo);
       if (!self.pmsUrl && self.assets && self.demoSum.map) {
-        self.pmsUrl = self.assets + '&kind=pms&name=' + encodeURIComponent(self.demoSum.map);
+        self.pmsUrl = self.assets + '&kind=pms&name=' + encodeURIComponent(self.demoSum.map + '.pms');
       }
       return Promise.all([self.loadMap(), gJob]);
     }).then(function (r) {
@@ -1274,8 +1275,10 @@
     if (this.demos) {
       this.tracks = [];
       this.demos.forEach(function (d, i) {
-        var p = d.sum.players.filter(function (x) { return x.moves > 0; })[0];
+        var movers = d.sum.players.filter(function (x) { return x.moves > 0; });
+        var p = movers.find(function (x) { return x.num === d.sum.firstCamera; }) || movers[0];
         var tr = p && self.demoTrack(p, d.meta.color || PALETTE[i % PALETTE.length], d.demo, d.meta.label);
+        if (!tr && !i) throw new Error('primary run track unavailable');
         if (tr) { Object.assign(tr.meta, d.meta); self.tracks.push(tr); }
       });
       this.len = this.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
@@ -1534,6 +1537,33 @@
     if (isFinite(b.x0)) this.bounds = b;
   };
 
+  Viewer.prototype.loadRunWorld = function (meta, clock) {
+    var self = this;
+    if (!meta.worldJob) {
+      meta.worldJob = Promise.all([Promise.all(this.libs.map(loadScript)), fetch(meta.worldDemo, {cache:'no-cache'})])
+        .then(function (parts) {
+          var response = parts[1];
+          if (meta.pending && response.status === 404) {
+            return response.json().then(function (error) {
+              meta.waitingForDemo = error.error === 'no demo';
+              return null;
+            });
+          }
+          if (!response.ok) return null;
+          meta.waitingForDemo = false;
+          return response.arrayBuffer().then(function (bytes) { return window.ZsDemo.parseAsync(bytes); });
+        }).then(function (demo) {
+          if (!demo) return null;
+          var offset = window.ZsDemo.runOffset(demo, clock);
+          if (offset === null) return null;
+          var world = self.demoWorld(demo, offset);
+          world.runner = window.ZsDemo.summary(demo).firstCamera;
+          return world;
+        }).catch(function () { return null; });
+    }
+    return meta.worldJob;
+  };
+
   Viewer.prototype.fetchTrack = function (m) {
     var self = this;
     var url = m.url + (this.raw ? '&raw=1' : '');
@@ -1546,23 +1576,50 @@
       }
       var tr = { meta: m, frames: f, len: f[f.length - 1][0], path: path, splits: d.splits || [] };
       if (m.worldDemo) {
-        if (!m.worldJob) m.worldJob = Promise.all([Promise.all(self.libs.map(loadScript)), fetchBuffer(m.worldDemo)])
-          .then(function (parts) { return window.ZsDemo.parseAsync(parts[1]); })
-          .then(function (demo) {
-            var offset = window.ZsDemo.runOffset(demo, d);
-            if (offset === null) return null;
-            var world = self.demoWorld(demo, offset);
-            world.runner = window.ZsDemo.summary(demo).firstCamera;
-            return world;
-          }).catch(function () { return null; });
-        m.worldJob.then(function (world) {
+        // CutRunDemo clips to the last tape frame, including when the official
+        // finish time and the recorded movement span differ.
+        tr.worldClock = {map:d.map, start_tick:d.start_tick, ticks:tr.len};
+        return self.loadRunWorld(m, tr.worldClock).then(function (world) {
           tr.world = world;
-          if (world && tr.tl) self.prepare(tr);
-          self.invalidate();
+          return tr;
         });
       }
       return tr;
     }).catch(function () { return null; });
+  };
+
+  Viewer.prototype.updateWorldNotice = function () {
+    var self = this;
+    var missing = this.tracks.filter(function (tr) { return tr.meta.run && !tr.world; });
+    if (!missing.length) {
+      if (this.worldNotice) this.worldNotice.remove();
+      return;
+    }
+    if (!this.worldNotice) {
+      this.worldNotice = el('p', 'dim small');
+      this.worldNotice.setAttribute('role','status');
+      this.box.after(this.worldNotice);
+    }
+    var status = missing.map(function (tr) {
+      return '#' + tr.meta.run + ' — ' + (tr.meta.waitingForDemo ? self.L.worldPending : self.L.worldUnavailable);
+    }).join(' ');
+    if (this.worldNotice.textContent !== status) this.worldNotice.textContent = status;
+    var pending = missing.filter(function (tr) { return tr.meta.waitingForDemo; });
+    if (!pending.length) return;
+    setTimeout(async function () {
+      if (!self.box.isConnected) return;
+      if (!document.hidden) {
+        await Promise.all(pending.map(async function (tr) {
+          tr.meta.worldJob = null;
+          var world = await self.loadRunWorld(tr.meta, tr.worldClock);
+          // The raw-position toggle can replace the track while this request is running.
+          var current = self.tracks.find(function (item) { return item.meta === tr.meta; });
+          if (world && current) { current.world = world; self.prepare(current); }
+        }));
+        self.invalidate();
+      }
+      self.updateWorldNotice();
+    }, 20000);
   };
 
   Viewer.prototype.ui = function () {
@@ -1625,8 +1682,8 @@
       speed.setAttribute('aria-label', L.speed);
       speed.addEventListener('change', function () { self.speed = +speed.value; });
       [this.btnPlay, this.slider, this.timeEl, speed].forEach(function (e) { bar.appendChild(e); });
-      var page = new URLSearchParams(location.search).get('p');
-      if (page === 'run' || (page === 'demo' && this.demoUrl)) {
+      var query = new URLSearchParams(location.search), page = query.get('p');
+      if (page === 'run' || (page === 'admin' && query.get('a') === 'run') || (page === 'demo' && this.demoUrl)) {
         var resetLabel, manual = el('input'), feedback = el('span', 'sr-only');
         manual.readOnly = true;
         manual.hidden = true;
@@ -1730,6 +1787,7 @@
     this.bar = bar;
     this.box.appendChild(bar);
     if (this.tracks.length && !this.live) {
+      this.updateWorldNotice();
       this.stage = el('div','rp-stage');
       this.dock = el('div','rp-dock');
       this.box.classList.add('rp-layout');
@@ -2330,14 +2388,17 @@
   // TBullet.Update checks the map twice for a frag, before BulletParts.Euler.
   function bounceFrag(world, p, offsetY, team) {
     var steps=Math.max(1,Math.trunc(Math.max(Math.abs(p.vx),Math.abs(p.vy))/2.5));
+    var stepX=Math.fround(p.vx/steps), stepY=Math.fround(p.vy/steps);
     for (var i=0;i<steps;i++) {
-      var x=p.x+p.vx*i/steps, y=p.y+offsetY+p.vy*i/steps;
+      var x=Math.fround(p.x+stepX*i), y=Math.fround(p.y+offsetY+stepY*i);
       var poly=world.solidPolyAt(x,y,team);
       if (poly<0) continue;
       var edge=world.closestPerp(poly,p.x,p.y);
+      var length=Math.fround(Math.hypot(edge.x,edge.y)) || 1;
+      var nx=Math.fround(edge.x/length), ny=Math.fround(edge.y/length);
       p.x=x; p.y=y;
-      p.vx=(p.vx-edge.x*edge.d)*GRENADE_SURFACE;
-      p.vy=(p.vy-edge.y*edge.d)*GRENADE_SURFACE;
+      p.vx=Math.fround(Math.fround(p.vx-Math.fround(nx*edge.d))*GRENADE_SURFACE);
+      p.vy=Math.fround(Math.fround(p.vy-Math.fround(ny*edge.d))*GRENADE_SURFACE);
       return;
     }
   }
@@ -2356,9 +2417,12 @@
         return {world:world,path:path,segments:segments,checked:0,colliderEntry:entry,
           impact:{tick:b.tick+age,x:p.x,y:p.y,cause:entry<=1?'collider':'timeout'}};
       }
-      p.vy+=BULLET_GRAV;
-      p.x+=p.vx; p.y+=p.vy;
-      p.vx*=BULLET_DAMP; p.vy*=BULLET_DAMP;
+      // Soldat stores each vector operation in Single. Even a sub-pixel drift
+      // changes which side of a thin or overlapping polygon the next probe hits.
+      p.vy=Math.fround(p.vy+BULLET_GRAV);
+      p.x=Math.fround(p.x+p.vx); p.y=Math.fround(p.y+p.vy);
+      p.vx=Math.fround(p.vx*BULLET_DAMP);
+      p.vy=Math.fround(p.vy*BULLET_DAMP);
       path.push(p.x,p.y);
     }
   }
@@ -2877,8 +2941,10 @@
         while (k+1<frames.length && frames[k+1][0]<=tick) k++;
         var fr=frames[k];
         if (k!==i && fr[0]===tick && ((fr[6]&TF_SPAWN) || fr[0]-frames[k-1][0]>3)) break;
+        // Server recordings use the full 90-tick respawn protection before
+        // ground contact or the jet key can release the parachute.
         if (attached && ((fr[6]&TF_FLAG) || tick-fr[0]>3 ||
-            (tick-f[0]>=30 && ((fr[6]&TF_GROUND) || (fr[3]&K_JET))))) {
+            (tick-f[0]>=90 && ((fr[6]&TF_GROUND) || (fr[3]&K_JET))))) {
           attached=false; end=Math.min(end,tick+180);
         }
         chuteStep(p,old,force,attached,world);
@@ -2968,6 +3034,7 @@
           next.hidden=false;
           next.removeAttribute('data-demo');
           next.setAttribute('data-pms','');
+          next.setAttribute('data-geo','');
           next.setAttribute('data-player','0');
           next.setAttribute('data-demo-pick','');
           next.innerHTML='<canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg"></div>';

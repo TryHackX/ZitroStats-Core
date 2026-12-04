@@ -200,48 +200,43 @@ function replay_labels(): array
         'copied' => t('rp_copied'), 'manualCopy' => t('rp_manual_copy'),
         'paths' => t('rp_paths'), 'paths_hint' => t('rp_paths_hint'),
         'hideControls' => t('rp_hide_controls'), 'showControls' => t('rp_show_controls'),
+        'worldPending' => t('rp_world_pending'), 'worldUnavailable' => t('rp_world_unavailable'),
     ];
 }
 
-// the viewer playing a demo (.sdm) with the game's physics: its address, or one the page hands over
-// ($url ''), its map when known, one of its players (0 all)
+// All entry points use the same canvas, map sources and versioned playback scripts.
+function replay_markup(string $map, array $attributes, array $reviewTracks = [], ?array $previewSources = null): string
+{
+    $pick = isset($attributes['data-demo-pick']);
+    $pms = $previewSources['pms'] ?? ($map !== '' && asset_find('pms', $map . '.pms') !== null
+        ? url(['p'=>'api', 'f'=>'asset', 'kind'=>'pms', 'name'=>$map . '.pms']) : '');
+    $attributes += [
+        'class'=>'replay large', 'data-js'=>asset('replay.js'), 'data-controls-js'=>asset('replay-controls.js'),
+        'data-sdm-js'=>asset('sdm.js'), 'data-physics-js'=>asset('physics.js'),
+        'data-geo'=>$map !== '' && $previewSources === null && has_table('zs_climb_mapgeo') ? url(['p'=>'api','f'=>'geo','map'=>$map]) : '',
+        'data-pms'=>$pms, 'data-assets'=>$previewSources['assets'] ?? (asset_dirs() ? url(['p'=>'api','f'=>'asset']) : ''),
+        'data-tracks'=>'[]', 'data-cps'=>'', 'data-labels'=>json_encode(replay_labels()),
+    ];
+    $html = '<div';
+    foreach ($attributes as $name=>$value) $html .= ' ' . $name . '="' . h($value) . '"';
+    return $html . '><canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg">'
+        . h(t($pick ? 'rp_pick' : 'rp_loading')) . '</div>' . replay_approval($reviewTracks) . '</div>';
+}
+
 function demo_box(string $url, string $map = '', int $player = 0): string
 {
-    $pms = $map !== '' && asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
-    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
-    return '<div class="replay large" id="demo-view" '.($url==='' ? 'hidden ' : '').'data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
-        . '" data-physics-js="' . h(asset('physics.js')) . '"' . ($url !== '' ? ' data-demo="' . h($url) . '"' : ' data-demo-pick')
-        . ' data-player="' . $player . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="[]" data-cps=""'
-        . ' data-labels="' . h(json_encode(replay_labels())) . '"><canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas>'
-        . '<div class="rp-msg">' . h($url !== '' ? t('rp_loading') : t('rp_pick')) . '</div></div>';
+    $source = $url === '' ? ['hidden'=>'', 'data-demo-pick'=>''] : ['data-demo'=>$url];
+    return replay_markup($map, ['id'=>'demo-view', 'data-player'=>$player] + $source);
 }
 
-// the viewer playing the demos of runs side by side ([url, label, color] each; every demo of a run starts
-// as long before its first move: they start together)
 function demo_runs_box(string $map, array $tracks, string $checkpoints = ''): string
 {
-    $pms = asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map]) : '';
-    $assets = asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '';
-    $geo = has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
-    return '<div class="replay large" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-sdm-js="' . h(asset('sdm.js'))
-        . '" data-physics-js="' . h(asset('physics.js')) . '" data-demos="' . h(json_encode(array_values($tracks)))
-        . '" data-geo="' . h($geo) . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="[]" data-cps="'
-        . h($checkpoints) . '" data-labels="' . h(json_encode(replay_labels())) . '"><canvas class="rp-gl"></canvas>'
-        . '<canvas class="rp-ov"></canvas><div class="rp-msg">' . h(t('rp_loading')) . '</div>' . replay_approval($tracks) . '</div>';
+    return replay_markup($map, ['data-demos'=>json_encode(array_values($tracks)), 'data-cps'=>$checkpoints], $tracks);
 }
 
-// the viewer of a replay (assets/replay.js): the walls of the map and the runs as data- attributes
 function replay_box(string $map, array $tracks, string $checkpoints = '', bool $large = true, bool $live = false, ?array $previewSources = null): string
 {
-    $geo = $previewSources === null && has_table('zs_climb_mapgeo') ? url(['p' => 'api', 'f' => 'geo', 'map' => $map]) : '';
-    // the map file and the game's graphics, when config.php names the folders: drawn as the game draws them
-    $pms = $previewSources['pms'] ?? (asset_find('pms', $map . '.pms') !== null ? url(['p' => 'api', 'f' => 'asset', 'kind' => 'pms', 'name' => $map.'.pms']) : '');
-    $assets = $previewSources['assets'] ?? (asset_dirs() ? url(['p' => 'api', 'f' => 'asset']) : '');
-    $labels = replay_labels();
-    return '<div class="replay' . ($large ? ' large' : '') . '" data-js="' . h(asset('replay.js')) . '" data-controls-js="' . h(asset('replay-controls.js')) . '" data-geo="' . h($geo)
-        . ($live ? '" data-live-js="'.h(asset('live-map.js')) : '')
-        . ($live || array_column($tracks, 'worldDemo') ? '" data-sdm-js="' . h(asset('sdm.js')) . '" data-physics-js="' . h(asset('physics.js')) : '')
-        . '" data-pms="' . h($pms) . '" data-assets="' . h($assets) . '" data-tracks="' . h(json_encode($tracks))
-        . '" data-cps="' . h($checkpoints) . '" data-labels="' . h(json_encode($labels)) . '"><canvas class="rp-gl"></canvas>'
-        . '<canvas class="rp-ov"></canvas><div class="rp-msg">' . h(t('rp_loading')) . '</div>' . replay_approval($tracks) . '</div>';
+    $attributes = ['class'=>$large ? 'replay large' : 'replay', 'data-tracks'=>json_encode($tracks), 'data-cps'=>$checkpoints];
+    if ($live) $attributes['data-live-js'] = asset('live-map.js');
+    return replay_markup($map, $attributes, $tracks, $previewSources);
 }

@@ -1,14 +1,14 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
 const assets = join(__dirname, '../../website/assets');
 const source = readFileSync(join(assets, 'replay.js'), 'utf8').split('  var entryUrl =')[0];
-const context = { window: {} };
-vm.runInNewContext(source + 'Object.assign(window,{Viewer,chainExplosions,texturedThing});})();', context);
-const { Viewer, chainExplosions, texturedThing } = context.window;
+const context = { window: {ZsPhysics: require(join(assets, 'physics.js'))} };
+vm.runInNewContext(source + 'Object.assign(window,{Viewer,chainExplosions,texturedThing,parsePms,fragFlight,chuteSpans});})();', context);
+const { Viewer, chainExplosions, texturedThing, parsePms, fragFlight, chuteSpans } = context.window;
 
 function viewer() {
   const v = Object.create(Viewer.prototype);
@@ -16,6 +16,28 @@ function viewer() {
   v.tracks = [];
   return v;
 }
+
+const pural = join(__dirname, '../../../../maps/pe_vir_pural.pms');
+test('run 228 frag follows the dedicated server into the bottom pocket', {skip:!existsSync(pural)}, () => {
+  const bytes = readFileSync(pural);
+  const map = parsePms(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+  const world = new context.window.ZsPhysics.World(map);
+  const shot = {tick:1416, x:-208.3557586669922, y:1311.2093505859375,
+    vx:1.2221876382827759, vy:3.737574338912964, s:{t:180}};
+  const flight = fragFlight(shot, world, map.colliders, 1);
+  // Sampled from Map.Bullets in Soldat dedicated 2.8.2 with the same map and throw.
+  for (const [age,x,y] of [[100,-220.424255,1594.891113],[130,-210.589615,1707.693726],
+    [150,-210.354584,1706.072632],[170,-207.958649,1705.623901]]) {
+    assert.ok(Math.hypot(flight.path[2*age]-x,flight.path[2*age+1]-y)<0.001, 'age '+age);
+  }
+});
+
+test('a jet tap during server spawn protection leaves the chute on the runner', () => {
+  const frames = Array.from({length:360}, (_,t) => [t,0,t, t>=27 && t<=32 || t===120 ? 32 : 0,0,0,0]);
+  const spans = chuteSpans(viewer(), {meta:{team:1},frames}, {spawns:[[0,0,1]],polys:[]});
+  assert.equal(spans.length,1);
+  assert.equal(spans[0].end,300); // release at 120, then 180 ticks of loose canopy
+});
 
 test('frag owner grace, other player, spectators and unrelated replay tracks', () => {
   const v = viewer();

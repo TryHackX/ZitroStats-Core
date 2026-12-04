@@ -46,9 +46,9 @@
     this.polys = m.polys.map(function (p) {
       var perp = [], bounce = 0;
       for (var k = 0; k < 3; k++) {
-        var n = p.n ? p.n[k] : [0, 0], l = Math.hypot(n[0], n[1]);
+        var n = p.n ? p.n[k] : [0, 0], l = Math.fround(Math.hypot(n[0], n[1]));
         if (k === 2) bounce = l;
-        perp.push(l < 0.001 ? [0, 0] : [n[0] / l, n[1] / l]);
+        perp.push(l < 0.001 ? [0, 0] : [Math.fround(n[0] / l), Math.fround(n[1] / l)]);
       }
       return { v: p.v, t: p.t, perp: perp, bounce: bounce };
     });
@@ -84,9 +84,10 @@
 
   function pointLineDistance(p1x, p1y, p2x, p2y, p3x, p3y) {
     var dx = p2x - p1x, dy = p2y - p1y, den = dx * dx + dy * dy;
-    var u = den ? ((p3x - p1x) * dx + (p3y - p1y) * dy) / den : 0;
-    var x = p1x + u * dx, y = p1y + u * dy;
-    return Math.sqrt((x - p3x) * (x - p3x) + (y - p3y) * (y - p3y));
+    // U, X, Y and the return value are Single in Calc.PointLineDistance.
+    var u = den ? Math.fround(((p3x - p1x) * dx + (p3y - p1y) * dy) / den) : 0;
+    var x = Math.fround(p1x + u * dx), y = Math.fround(p1y + u * dy);
+    return Math.fround(Math.hypot(x - p3x, y - p3y));
   }
 
   // the side of polygon w closest to a point: its normal, the distance, its number (1..3)
