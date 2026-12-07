@@ -1,0 +1,171 @@
+# ZitroStats 7.1.0 installation and upgrade guide
+
+The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
+
+[Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.0.0 to 7.1.0
+
+Only the website and the map rotation worker change. The library, `main.pas` and the settings of the game are those of 7.0.0, so the game servers keep running. Apply the website grants first, as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`): they create the tables of `tools/community.sql` (favourites, the ratings of signed-in players, moderation) and give the website account its rights on them. Until then the website runs as before, without favourites, and ratings are counted as in 7.0.0. Then replace the website files as in [Updating just the website](#updating-just-the-website), replace `map_rotation.py` and `map_assets.py` of each rotation worker and restart the workers. The tab All maps stays off until an admin turns it on in **Admin → Settings**; to draw its pictures ahead of the visitors run `php tools/thumbs.php` as the user of the website's PHP, at a low priority (`nice -n 19 ionice -c3`). Favourites, ratings and moderators are set up in **Admin → Community**.
+
+## Upgrade from 6.2.0 to 7.0.0
+
+Stop the game, run `upgrade-game` as below and update the website in the same step: `main.pas` and the library of 7.0.0 speak API 29 and only start together. At its first start the library adds the new indexes to `zs_climb_runs`, `zs_maps` and `zs_players` of an existing database (a few seconds on a large one). Install APCu for PHP (`php-apcu`, then reload PHP-FPM) so the new limits of the website work. Settings files need no change.
+
+## Upgrade from 5.7.1 to 6.2.0 (or 7.0.0)
+
+You can upgrade directly. Keep each server on its current storage engine for the first start. Extract the release ZIP into a separate directory and run the installer there. Replace the paths below with the root of your existing Soldat installation.
+
+| Platform | Command for the stopped server |
+| --- | --- |
+| Linux i386 | `python3 install.py upgrade-game /srv/soldat/ctf` |
+| Windows x86 (PowerShell) | `py -3 install.py upgrade-game "C:\Soldat Server"` |
+
+Use the backup and verification steps below before letting players rejoin. The installer stores the replaced program files under `zitrostats-backups/program-*` in the server directory. Back up the data and SQL separately. If your 5.7.1 native library was customized, keep its matching script and binary with the backup and test the upgrade on a copy first. A private layout change in a customized database can require its own conversion.
+
+The packaged Linux i386 library requires 32-bit glibc 2.34 or newer. On an older distribution, including Debian 8, check this before replacing a working library. Use a compatible runtime or build the 6.2.0 source with `sh build.sh` in `source_dll/` against the target runtime, and test that build on a copy of your server.
+
+Include each `climb-review-<ServerID>.cfg` from the game data directory in backups when using a panel-managed approval policy. The game loads this file at startup even if SQL is unavailable.
+
+1. Stop the game service. Back up the entire ZitroStats data directory, including its snapshots and journals, the private settings.ini and the SQL database if used. Back up the private website state directory, config.php and admins.php. Record account counts, map counts and a few representative scores.
+2. From the extracted update, run `python3 install.py upgrade-game /srv/soldat/climb` while the game is stopped. Use the existing Soldat server directory. The installer updates the program files and retains the private settings, data, storage engine and ServerID. For a manual upgrade replace main.pas, config.ini and the native library together in scripts/ZitroStats-Core and remove the compiled main.psb cache if present. Compare settings.example.ini for new options. Start the server with its existing storage engine first. Verify the 6.2.0 startup banner and wait for the data-loaded message. Compare the account and map counts and the example scores. Run `/zs_perf` after a join and a few minutes of play to check queued and dropped events. Back up again before changing the storage engine.
+3. For classic rankings affected by balance points awarded before 5.8, run **/zs_fixpoints** in the game server's administrative console. This previews the affected accounts and point adjustments. Review the preview before running **/zs_fixpoints apply**. Applying the correction creates a before-fix-points backup and a CSV in logs/zitrostats. The repair runs once: afterwards the preview only says when it was applied. For a legacy shared mysql installation run the repair once for that shared database.
+4. To migrate a local or mirror installation, stop the game and set **[MySQL] Engine = mysql-primary**. Supply the database host, port, name, writer account and a distinct ServerID. At first startup the library imports the instance's local snapshot and journals **only when its primary SQL store is empty**. An existing primary store takes precedence. Very old legacy files must first be imported using the local engine. For an old shared Engine=mysql installation, establish which snapshot owns the full statistics before migrating each server. The website tables alone cannot reconstruct the game database.
+5. The game writer creates and updates game tables and needs schema-change permissions. Apply the website grants below as a database owner. Replace the website application files and keep its private configuration and state, including rating-key.php. Check login, an existing replay and the player list on each server. To roll back a storage migration restore matching pre-upgrade binaries **and** the corresponding database backup.
+
+**Manually created website tables.** The writer creates new tables with `utf8mb4`. An existing `latin1` name column keeps its encoding during a schema upgrade and can cause the statistics update to fail when a player uses a name such as `Łukasz`. In the old database, run `SHOW FULL COLUMNS FROM zs_players LIKE 'name';` and check its collation. Before conversion, record a few known names containing accents with their `server_id`, `profile_id` and `HEX(name)`, then restore the backup into a test database.
+
+For a table whose text is correctly encoded as declared, test `ALTER TABLE zs_players CONVERT TO CHARACTER SET utf8mb4;` on that copy. Using an `utf8mb4` client connection, compare the decoded names with the original game profiles. If the restored names already look corrupted, identify their actual byte encoding from the backup before converting. Apply the verified conversion during maintenance and check that a fresh statistics update publishes the original spelling on the player page.
+
+In mysql-primary mode each instance keeps its statistics under its own ServerID. During a database outage its durable local queue holds pending changes for delivery when connectivity returns. A writer must never share a ServerID with another running instance.
+
+## Fresh installation
+
+### Updating just the website
+
+Back up the active document root and the private state directory. Extract the website package to a staging directory. Copy its `website/` application files into a copy of the active site, including the hidden Apache file `.htaccess`. Preserve your existing `config.php`, `admins.php`, private state, and locally installed replay artwork. Switch the virtual host to the prepared directory, or use your deployment tool to replace the application files together. Keep the previous directory for rollback. The `web` installer creates a **new** document root and refuses to overwrite an existing one.
+
+Open the public player list, follow a personal-best timestamp and play its replay. Sign in to the panel over HTTPS and check the map rotation for each registered server. For TLS termination at a reverse proxy, configure the trusted web server to pass the verified HTTPS state to PHP. New panel passwords accept 10 to 72 UTF-8 bytes. The website-only package includes the `web` and `grants` installation inputs. Use the complete game release for a game server installation.
+
+Requirements: a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. APCu (`php-apcu`) is recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches need it. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
+
+### Let the installer prepare MariaDB
+
+The optional database setup needs an existing MariaDB service, its administrator login and the PyMySQL driver for the Python running the installer (`python3-pymysql` on Debian or `py -3 -m pip install PyMySQL` on Windows). Local-only installations do not need MariaDB or this driver.
+
+1. **New database.** Install the game using `--db-setup create`. Pick the database name and a dedicated game account. On a second server sharing this database, use `--db-setup existing` and a different ServerID.
+
+~~~sh
+python3 install.py game /srv/soldat/climb --mode climb --server-id 1 --mysql-primary --live --db-setup create --database soldat_stats --user zitrostats
+~~~
+
+2. **Existing statistics.** Back up the database and game data. For an existing installation use the upgrade steps above and preserve the current database name, ServerID and storage engine. If the application's SQL permissions also need updating, use the standalone command with the actual game account name. Selecting `existing` requires the named database to exist.
+
+~~~sh
+python3 install.py database --db-setup existing --role game --database soldat_stats --user zitrostats
+~~~
+
+3. **Website.** Start the game so the native writer creates or upgrades the tables for the selected mode. Then install the website with its own account. For an existing website use the standalone `database --db-setup existing --role web` command with the current website user to apply the grants, and update the application files as described above.
+
+~~~sh
+python3 install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb --data-dir /var/lib/zitrostats/web --assets /srv/soldat/climb --public-url https://stats.example.org --db-setup existing --database soldat_stats --user zitroweb
+~~~
+
+Enter passwords at the prompts. If an application account already exists, use its current password. If that account has administrative privileges, choose a dedicated account for the component. Use `--account-host` for the host part of the MariaDB account and run provisioning from the application host. Apply the website grants again when you first enable a game mode that creates additional tables.
+
+On Debian, a socket-authenticated database administrator can connect locally with `--db-admin root --db-socket /run/mysqld/mysqld.sock` under the corresponding OS account. Remote provisioning uses verified TLS and accepts a custom CA via `--db-ca`. These options cover the installer connection. The native Soldat writer uses TCP and requires a trusted local connection, private network or tunnel as described in [MySQL / MariaDB](README.md#mysql--mariadb).
+
+### Prepare SQL manually
+
+For SQL storage with accounts managed by your database administrator, create the database in the MariaDB or MySQL client:
+
+~~~sql
+CREATE DATABASE IF NOT EXISTS soldat_stats CHARACTER SET utf8mb4;
+~~~
+
+Create separate game-writer and website accounts, then use their respective credentials when prompted. The game writer needs schema-change permissions on this database. Use the extracted release to install the game files:
+
+~~~sh
+python3 install.py game /srv/soldat/climb --mode climb --server-id 1 --mysql-primary --live
+python3 install.py game /srv/soldat/rscs --mode rscs --server-id 2 --mysql-primary
+~~~
+
+Set `[NETWORK] Scripting=1` and `[ScriptCore3] AllowDlls=1` in server.ini and start each game server. On first connection its native library creates or upgrades the game tables. Once these tables exist, generate the website SQL and apply it as the database owner:
+
+~~~sh
+python3 install.py grants --database soldat_stats --user zitroweb > website-grants.sql
+mariadb -u root -p soldat_stats < website-grants.sql
+python3 install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb --database soldat_stats --user zitroweb --data-dir /var/lib/zitrostats/web --assets /srv/soldat/climb --public-url https://stats.example.org --rotation-dir /var/lib/soldat-rotations/1
+~~~
+
+Specify `--host`, `--port`, `--database` and `--user` on the game command for non-default game database settings. Reapply the grants when enabling a feature that creates additional tables. Use the upgrade procedure above for an existing site or game.
+
+Point the HTTPS virtual host at the installed website. On Linux give the PHP worker read access to config.php and admins.php and write access to the private web state directory. On Windows grant equivalent ACLs to the web service identity. Apache must honor the supplied .htaccess. With nginx expose only index.php and assets/. Do not expose game or exchange directories over HTTP. Add additional ServerIDs under **Admin → Servers** and configure server_asset_dirs per instance when they use different map revisions. The admin login is at index.php?p=login.
+
+## Map rotation and map packages
+
+Players can open **Map rotation** in the public navigation to search each rotation and download a single map ZIP, the full ZIP or the ordered TXT file. In game, use **!maplist** (also **!maps**), **!maplist 2** for the next page, or **!maplist <map>** to find its position. Both names follow the MapsCommand setting. **!searchmap <text>** also searches the installed maps folder.
+
+Run one worker per game installation, under its game account. Install Python 3.9+ and Pillow (Debian: python3-pil). Keep **both** tools/map_rotation.py and tools/map_assets.py together in a read-only program directory. The worker reads the installation's mapslist.txt, maps/, scenery-gfx/, textures/ and textures/edges/. A pass creates the searchable catalogue, thumbnail images and a ZIP64-capable archive. Large archives are built on disk and streamed to the browser. The missing-assets.txt entry lists any unavailable references. The download names its rotation mapslist_rotation.txt to preserve the recipient's own configuration.
+
+On Linux with game user soldat and PHP group www-data, prepare a separate exchange directory per instance:
+
+~~~sh
+sudo install -d -o root -g root -m 0755 /var/lib/soldat-rotations
+sudo install -d -o soldat -g www-data -m 2750 /var/lib/soldat-rotations/1
+sudo install -d -o soldat -g www-data -m 2770 /var/lib/soldat-rotations/1/inbox
+sudo -u soldat python3 /opt/zitrostats/tools/map_rotation.py --game /srv/soldat/climb --exchange /var/lib/soldat-rotations/1 --once
+~~~
+
+Keep the worker running for review and reloads. Example systemd unit:
+
+~~~ini
+[Unit]
+Description=ZitroStats Climb map rotation
+After=local-fs.target
+[Service]
+User=soldat
+Group=www-data
+UMask=0027
+ExecStart=/usr/bin/python3 /opt/zitrostats/tools/map_rotation.py --game /srv/soldat/climb --exchange /var/lib/soldat-rotations/1
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target
+~~~
+
+Save as /etc/systemd/system/zitrostats-rotation-climb.service, run systemctl daemon-reload and systemctl enable --now zitrostats-rotation-climb. For RSCS use a second unit with its own paths. On Windows install Pillow with **py -3 -m pip install Pillow** and run the same worker command with Windows paths as a startup task under the game account. Give the web service read access to catalogue, thumbnails, archive, reviews and job results and write access only to inbox/ plus its separate private web state. The game account needs write access to the rotation, game asset directories and scripts/ZitroStats-Core/ for reload acknowledgement. For separate game and web hosts, mount the exchange securely with these same permissions. Keep a single worker per exchange.
+
+In the private website config.php, map each numeric game ServerID to its exchange directory:
+
+~~~php
+'rotation_dirs' => [
+    1 => '/var/lib/soldat-rotations/1',
+    2 => '/var/lib/soldat-rotations/2',
+],
+~~~
+
+Open **Server → Map rotation** to browse or download. The combined view groups archives by game server, including when map names match. In **Admin → Map rotation** edit the ordered list or add/remove a map. Changes target mapslist.txt and load that list into the running game. The panel reports confirmation only when the game returns the matching sequence. Removing a map from rotation keeps its files and historical statistics. An in-game shuffle can subsequently change the active order.
+
+In **Admin → Map rotation → Download limits**, each game server has its own pool of up to four concurrent downloads. Set the daily count to zero for unlimited downloads or enter a limit shared by all visitors. Each accepted ZIP or TXT download counts once, including interrupted transfers. HEAD requests and thumbnail previews are free. The daily count resets at midnight UTC. The PHP workers serving the same rotation must share the website data directory and support file locking.
+
+Uploads start disabled. Choose a group (administrators, signed-in players or everyone), packages per window, window in minutes/hours/days, maximum compressed size and daily per-sender allowance. Configure PHP upload_max_filesize, post_max_size and the reverse proxy request-body limit to cover the selected size. Configure a CAPTCHA provider in login protection or enable PHP GD for the single-use image challenge. The effective limit is the lowest applicable limit. There is also a per-server cap of 512 MiB of staged ZIPs and 1 GiB of accepted upload traffic per rolling day.
+
+A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Missing dependencies and conflicts with shared images block installation.
+
+Open **Admin → Map rotation** to review the maps, preview and file manifest. You can approve a package, add its maps to rotation, or reject it. Replacing an existing PMS requires explicit confirmation. Check whether older replays still need the old geometry before replacing a map. To keep both versions playable, give the revised map a new filename. Before replacement, the worker verifies the installed version again and saves its original bytes in the private exchange under `cache/map-backups/<previous SHA-256>.pms`. The review record's `previous` field identifies the backup for each replaced map. For a manual rollback, restore that file under its original map name during maintenance. The installer publishes referenced assets before their maps and can resume an interrupted approval.
+
+When upgrading an existing rotation worker, update both `tools/map_rotation.py` and `tools/map_assets.py`, then restart the worker with its existing game and exchange paths. It rechecks older pending packages and keeps their moderation history. Administrators can select **Remove duplicate** for a duplicate or an older pending upload identified as a duplicate. The worker clears its staged files and review entry and preserves the installed map and rotation.
+
+## Record review and route flags
+
+With [Climb] Review = wr the first result and each time faster than the approved record of the same map and mode wait for an administrator. A pending result can appear provisionally with a question mark. It never advances the approved reference. ReviewImprovePercent controls the separate “too fast” warning. For example, with a record of 57.567 s and a 10% margin, a finish at 56 s waits, and one at 51 s also gets the warning. A slower or tied clean run can be accepted automatically. Manual minimums, replay gaps, teleports and detected wall or speed anomalies have their own checks. Other Review modes are configurable.
+
+The in-game lists !top, !topruns, !topmeall and !recent show available route warnings. Open a historical run under Admin to recalculate wall and velocity flags from its stored replay and matching map. This explicit action replaces those two classifications and keeps the existing moderation decision. Use the same map revision that was played.
+
+## Checks after upgrading
+
+- Open a known map, a run, the run list and the admin review queue. Click a pending time and its comparison record. The two links identify different runs when a previous approved record exists.
+- Play a replay and check the view counter. Web playback is deduplicated for 30 minutes per viewer and run. Offline playback of a downloaded demo cannot be counted. Run reports are managed in **Admin → Reports**.
+- Test the rotation with a small copy first. Check the ZIP manifest, confirm a known map loads and verify that the panel reports the edit as loaded. Preserve game files, configuration, SQL data, private web state and pending submissions in backups.

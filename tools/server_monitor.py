@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Watches a Soldat + ZitroStats server and mails root when something is wrong (and when it is right again).
+
+Checks: the free space of the file systems (alarm at --disk percent used, 90 by default), the systemd units
+that must run, the website answering, and the game data reaching the database (zs_server.updated_at of every
+server not older than --stale minutes while its game runs). One mail per alarm at most every --repeat hours,
+and one when it clears; the mail goes to root through sendmail (/etc/aliases says where root's mail goes).
+
+  python3 server_monitor.py [--units u1,u2] [--site URL] [--database soldat_stats] [--dry-run]
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+DEFAULT_UNITS = 'apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,zitrostats-rotation-rscs'
+GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
+
+
+def active(unit):
+    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+
+
+def exists(unit):
+    out = subprocess.run(['systemctl', 'list-unit-files', unit + '.service'], capture_output=True, text=True).stdout
+    return (unit + '.service') in out
+
+
+def disks(limit):
+    found, seen = {}, set()
+    with open('/proc/mounts', encoding='utf-8') as f:
+        for line in f:
+            dev, mount, kind = line.split()[:3]
+            # a device mounted twice (bind mounts) is counted once
+            if not dev.startswith('/dev/') or kind in ('squashfs', 'iso9660') or dev in seen:
+                continue
+            seen.add(dev)
+            u = shutil.disk_usage(mount)
+            used = 100.0 * (u.total - u.free) / u.total if u.total else 0
+            if used >= limit:
+                found['disk:' + mount] = '%s is %.0f%% full (%.1f GB free)' % (mount, used, u.free / 1e9)
+    return found
+
+
+def stale(database, minutes):
+    found = {}
+    for unit, sid in GAMES.items():
+        if not exists(unit) or not active(unit):
+            continue
+        sql = 'SELECT TIMESTAMPDIFF(MINUTE, updated_at, NOW()) FROM zs_server WHERE server_id = %d' % sid
+        r = subprocess.run(['mysql', '--batch', '--skip-column-names', '-e', sql, database], capture_output=True, text=True)
+        age = r.stdout.strip()
+        if r.returncode != 0:
+            found['data:%d' % sid] = 'the statistics of server %d (%s) cannot be read: %s' % (
+                sid, unit, (r.stderr.strip() or 'mysql exit %d' % r.returncode)[:120])
+        elif not age.lstrip('-').isdigit():
+            found['data:%d' % sid] = 'the statistics of server %d (%s) never reached the database' % (sid, unit)
+        elif int(age) > minutes:
+            found['data:%d' % sid] = 'the statistics of server %d (%s) last reached the database %s min ago' % (
+                sid, unit, age)
+    return found
+
+
+def site_down(url):
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'ZitroStats-Monitor/7.0'})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status == 200:
+                return {}
+            return {'site': '%s answered %d' % (url, resp.status)}
+    except Exception as e:  # any failure is the alarm itself
+        return {'site': '%s does not answer: %s' % (url, e)}
+
+
+def mail(subject, body, dry):
+    text = 'To: root\nSubject: %s\nContent-Type: text/plain; charset=utf-8\n\n%s\n' % (subject, body)
+    if dry:
+        print(text)
+        return True
+    r = subprocess.run(['/usr/sbin/sendmail', '-t', '-oi'], input=text, text=True)
+    return r.returncode == 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--disk', type=float, default=90)
+    ap.add_argument('--units', default=DEFAULT_UNITS)
+    ap.add_argument('--site', default='')
+    ap.add_argument('--database', default='soldat_stats')
+    ap.add_argument('--stale', type=int, default=15)
+    ap.add_argument('--repeat', type=float, default=12)
+    ap.add_argument('--state', default='/var/lib/zitrostats-monitor/state.json')
+    ap.add_argument('--dry-run', action='store_true')
+    a = ap.parse_args()
+    host = os.uname().nodename
+    problems = disks(a.disk)
+    for unit in [u.strip() for u in a.units.split(',') if u.strip()]:
+        if exists(unit) and not active(unit):
+            problems['unit:' + unit] = '%s is not running' % unit
+    if a.site:
+        problems.update(site_down(a.site))
+    problems.update(stale(a.database, a.stale))
+    state_file = Path(a.state)
+    state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}
+    now = int(time.time())
+    due = {k: v for k, v in problems.items() if now - state.get(k, 0) >= a.repeat * 3600}
+    cleared = [k for k in state if k not in problems]
+    if due and mail('[%s] alarm: %s' % (host, '; '.join(due.values())[:180]),
+                    'Problems now:\n' + '\n'.join('- ' + v for v in problems.values()), a.dry_run):
+        for k in due:
+            state[k] = now
+    if cleared and mail('[%s] cleared: %s' % (host, ', '.join(cleared)[:180]),
+                        'These alarms are over: ' + ', '.join(cleared) + (
+                            '\nStill wrong:\n' + '\n'.join('- ' + v for v in problems.values()) if problems else ''), a.dry_run):
+        for k in cleared:
+            state.pop(k, None)
+    print('ok' if not problems else 'problems: ' + '; '.join(problems.values()))
+    if not a.dry_run:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_file.with_suffix('.tmp')
+        tmp.write_text(json.dumps(state), encoding='utf-8')
+        tmp.replace(state_file)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,471 @@
+<?php
+// Small helpers: escaping, links, times, pages, names.
+declare(strict_types=1);
+
+const CRF_WR = 1;
+const CRF_TELEPORT = 2;
+const CRF_TOO_FAST = 4;
+const CRF_NO_REPLAY = 8;
+const CRF_PAUSED = 16;
+const CRF_REVIEW = 32;
+const CRF_EXPLOITED = 64;
+const CRF_EXTENDED = 128;
+const CRF_CLASSIFIED = 256;
+const CRF_PB = 512;
+const CRF_PENDING_WARNINGS = CRF_TOO_FAST | CRF_REVIEW;
+const MODES = ['pure', 'save', 'coop'];
+
+function h($s): string
+{
+    return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function base_path(): string
+{
+    $d = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/'));
+    return rtrim($d, '/') . '/';
+}
+
+// the server shown: ?s=<ServerID> of config.php, else the first one
+function server_id(): int
+{
+    $servers = cfg('servers', [1 => 'Server']);
+    $s = isset($_GET['s']) ? (int) $_GET['s'] : 0;
+    if (!isset($servers[$s])) {
+        $s = (int) array_key_first($servers);
+    }
+    return $s;
+}
+
+function server_name(): string
+{
+    $servers = cfg('servers', []);
+    return (string) ($servers[server_id()] ?? ('#' . server_id()));
+}
+
+// a link to index.php; the server goes along when there is more than one
+function url(array $params = []): string
+{
+    if ((all_servers_view() || count(cfg('servers', [])) > 1) && !isset($params['s'])) {
+        $params = ['s' => server_scope_param()] + $params;
+    }
+    $params = array_filter($params, function ($v) {
+        return $v !== null && $v !== '';
+    });
+    return base_path() . 'index.php' . ($params ? '?' . http_build_query($params) : '');
+}
+
+function asset(string $file): string
+{
+    $path = ZS_ROOT . '/assets/' . $file;
+    $v = is_file($path) ? (string) filemtime($path) : ZS_WEB_VERSION;
+    return base_path() . 'assets/' . $file . '?v=' . $v;
+}
+
+function redirect(string $to): void
+{
+    header('Location: ' . $to, true, 303);
+    exit;
+}
+
+function get_str(string $k, int $max = 64): string
+{
+    $v = $_GET[$k] ?? '';
+    return is_string($v) && mb_check_encoding($v, 'UTF-8') ? mb_substr(trim($v), 0, $max) : '';
+}
+
+function get_int(string $k, int $default = 0): int
+{
+    $v = $_GET[$k] ?? null;
+    return is_string($v) && preg_match('/^-?\d{1,9}$/', $v) ? (int) $v : $default;
+}
+
+function post_str(string $k, int $max = 255): string
+{
+    $v = $_POST[$k] ?? '';
+    return is_string($v) && mb_check_encoding($v, 'UTF-8') ? mb_substr(trim($v), 0, $max) : '';
+}
+
+// ---------------- times ----------------
+
+// m:ss.mmm (h:mm:ss.mmm from an hour)
+function fmt_ms($ms): string
+{
+    $ms = (int) $ms;
+    if ($ms <= 0) {
+        return '-';
+    }
+    $s = intdiv($ms, 1000);
+    $r = $ms % 1000;
+    if ($s >= 3600) {
+        return sprintf('%d:%02d:%02d.%03d', intdiv($s, 3600), intdiv($s % 3600, 60), $s % 60, $r);
+    }
+    return sprintf('%d:%02d.%03d', intdiv($s, 60), $s % 60, $r);
+}
+
+function ticks_ms($ticks): int
+{
+    return intdiv((int) $ticks * 1000 + 30, 60);
+}
+
+function fmt_ticks($ticks): string
+{
+    return fmt_ms(ticks_ms($ticks));
+}
+
+function climb_finish_share($finishes, $started): string
+{
+    return (int)$started > 0 && $finishes !== null && $finishes >= 0 && $finishes <= $started
+        ? fmt_num(100 * $finishes / $started,1).'%' : '–';
+}
+
+// +1.234 (a gap to the record)
+function fmt_gap(int $ms): string
+{
+    if ($ms <= 0) {
+        return '';
+    }
+    $s = intdiv($ms, 1000);
+    if ($s >= 60) {
+        return sprintf('+%d:%02d.%03d', intdiv($s, 60), $s % 60, $ms % 1000);
+    }
+    return sprintf('+%d.%03d', $s, $ms % 1000);
+}
+
+function fmt_date($dt, bool $time = true): string
+{
+    if ($dt === null || $dt === '' || strpos((string) $dt, '0000') === 0) {
+        return '-';
+    }
+    $t = strtotime((string) $dt);
+    if ($t === false) {
+        return '-';
+    }
+    return date($time ? 'Y-m-d H:i:s' : 'Y-m-d', $t);
+}
+
+function fmt_hours($seconds): string
+{
+    $s = (int) $seconds;
+    if ($s < 3600) {
+        return sprintf('%dm', intdiv($s, 60));
+    }
+    return sprintf('%dh %02dm', intdiv($s, 3600), intdiv($s % 3600, 60));
+}
+
+function fmt_num($n, int $dec = 0): string
+{
+    // a space that never breaks a number in two (narrow columns)
+    return number_format((float) $n, $dec, '.', "\u{00A0}");
+}
+
+// ---------------- climb words ----------------
+
+function tier_name(int $t): string
+{
+    $names = [1 => 'Easy', 2 => 'Medium', 3 => 'Hard', 4 => 'Insane', 5 => 'Extreme', 6 => 'Godlike'];
+    return $names[$t] ?? t('not_rated');
+}
+
+function mode_name(string $m): string
+{
+    return strtoupper($m);
+}
+
+function mode_of(string $m): string
+{
+    $m = strtolower($m);
+    return in_array($m, MODES, true) ? $m : 'pure';
+}
+
+// the marks of a run as small labels
+function visible_run_flags(int $bits, string $status): int
+{
+    return $status === 'pending' ? $bits : $bits & ~CRF_PENDING_WARNINGS;
+}
+
+function flag_badges(int $bits, string $status): string
+{
+    $bits = visible_run_flags($bits, $status);
+    $out = [];
+    $list = [CRF_WR => ['record', 'wr'], CRF_TELEPORT => ['flag_teleport', 'bad'], CRF_TOO_FAST => ['flag_toofast', 'bad'],
+        CRF_NO_REPLAY => ['flag_noreplay', 'warn'], CRF_PAUSED => ['flag_paused', 'warn'], CRF_REVIEW => ['flag_review', 'info'],
+        CRF_EXPLOITED => ['flag_exploited','warn'], CRF_EXTENDED => ['flag_extended','warn']];
+    foreach ($list as $bit => [$key, $cls]) {
+        if ($bits & $bit) {
+            $out[] = '<span class="badge ' . $cls . '">' . h(t($key)) . '</span>';
+        }
+    }
+    return implode(' ', $out);
+}
+
+function status_badge(string $st, ?bool $manual = null): string
+{
+    $cls = ['approved' => 'ok', 'pending' => 'warn', 'rejected' => 'bad', 'superseded' => 'dim'][$st] ?? 'dim';
+    $label = $st === 'approved' && $manual !== null ? ($manual ? 'approved_manual' : 'approved_auto') : 'st_' . $st;
+    return '<span class="badge ' . $cls . '">' . h(t($label)) . '</span>';
+}
+
+// ---------------- names ----------------
+
+// account number => the name of its account (zs_players), else the name of its last run
+function names_for(array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    $out = [];
+    if (!$ids) {
+        return $out;
+    }
+    $sid = server_id();
+    foreach (array_chunk($ids, 500) as $chunk) {
+        $in = implode(',', array_fill(0, count($chunk), '?'));
+        if (has_table('zs_players')) {
+            foreach (rows("SELECT profile_id, name FROM zs_players WHERE server_id = ? AND profile_id IN ($in)",
+                array_merge([$sid], $chunk)) as $r) {
+                $out[(int) $r['profile_id']] = $r['name'];
+            }
+        }
+        $missing = array_values(array_diff($chunk, array_keys($out)));
+        if ($missing && has_table('zs_climb_runs')) {
+            // the name of each account's newest run only (not every run of every player, sorted)
+            $in2 = implode(',', array_fill(0, count($missing), '?'));
+            foreach (rows("SELECT r.account_id, r.player_name FROM zs_climb_runs r JOIN (SELECT account_id, MAX(run_id) AS run_id "
+                . "FROM zs_climb_runs WHERE server_id = ? AND account_id IN ($in2) GROUP BY account_id) last "
+                . "ON last.account_id = r.account_id AND last.run_id = r.run_id WHERE r.server_id = ?",
+                array_merge([$sid], $missing, [$sid])) as $r) {
+                $out[(int) $r['account_id']] = $r['player_name'];
+            }
+        }
+    }
+    return $out;
+}
+
+function player_link(int $id, ?string $name): string
+{
+    $n = ($name === null || $name === '') ? ('#' . $id) : $name;
+    return '<a href="' . h(url(['p' => 'player', 'id' => $id])) . '">' . h($n) . '</a>';
+}
+
+function map_link(string $map, ?int $sid = null): string
+{
+    return '<a href="' . h(url(['s'=>$sid, 'p'=>'map', 'map'=>$map])) . '">' . h($map) . '</a>';
+}
+
+function run_link(int $run, string $text = ''): string
+{
+    return '<a href="' . h(url(['p' => 'run', 'run' => $run])) . '">' . h($text === '' ? '#' . $run : $text) . '</a>';
+}
+
+// ---------------- pages ----------------
+
+// Only keys from a table's own column map can reach its ORDER BY.
+function table_order(array $columns, string $param = 'order'): array
+{
+    $order = [];
+    foreach (explode(',', get_str($param, 320)) as $term) {
+        $desc = str_starts_with($term, '-');
+        $key = $desc ? substr($term, 1) : $term;
+        if (isset($columns[$key]) && !isset($order[$key])) $order[$key] = $desc ? 'desc' : 'asc';
+    }
+    return $order;
+}
+
+function order_param(array $order): string
+{
+    $terms = [];
+    foreach ($order as $key => $dir) $terms[] = ($dir === 'desc' ? '-' : '') . $key;
+    return implode(',', $terms);
+}
+
+function table_order_sql(array $order, array $columns, string $fallback): string
+{
+    $terms = [];
+    foreach ($order as $key => $dir) {
+        $expr = $columns[$key];
+        $terms[] = $expr . ($dir === 'desc' ? ' DESC' : ' ASC');
+    }
+    $terms[] = $fallback;
+    return implode(', ', $terms);
+}
+
+// Snapshots and the demo directory already reside in memory. PHP's stable sort keeps the
+// published order for ties, including when all selected columns are removed.
+function ordered_records(array $records, array $order, array $columns): array
+{
+    if (!$order) return $records;
+    uasort($records, static function ($a,$b) use ($order,$columns) {
+        foreach ($order as $key=>$dir) {
+            $field=$columns[$key];
+            $left=$a[$field] ?? null;
+            $right=$b[$field] ?? null;
+            if ($left===null || $right===null) {
+                if ($left!==$right) return $left===null ? 1 : -1;
+                continue;
+            }
+            $cmp=is_string($left) && is_string($right) ? strnatcasecmp($left,$right) : ($left <=> $right);
+            if ($cmp) return $dir==='asc' ? $cmp : -$cmp;
+        }
+        return 0;
+    });
+    return $records;
+}
+
+function order_header(string $key, string $label, array $order, array $params, string $class = '', string $anchor = '', string $param = 'order'): string
+{
+    $next = $order;
+    $dir = $order[$key] ?? '';
+    if ($dir === 'desc') unset($next[$key]);
+    else $next[$key] = $dir === 'asc' ? 'desc' : 'asc';
+    $priority = array_search($key, array_keys($order), true);
+    $aria = $priority === 0 ? ' aria-sort="' . ($dir === 'asc' ? 'ascending' : 'descending') . '"' : '';
+    $href = url([$param=>order_param($next)] + $params) . ($anchor === '' ? '' : '#' . rawurlencode($anchor));
+    $mark = $dir === '' ? '' : '<span class="sort-mark"' . (count($order) > 1 ? '' : ' aria-hidden="true"') . '>' . ($dir === 'asc' ? '↑' : '↓')
+        . (count($order) > 1 ? '<sup>' . ($priority + 1) . '</sup>' : '') . '</span>';
+    return '<th scope="col" class="' . h($class) . '"' . $aria . '><a class="order-link" rel="nofollow" data-column="' . h($key)
+        . '" href="' . h($href) . '" title="'.h(t('order_help')).'">' . h($label) . $mark . '</a></th>';
+}
+
+// [offset, pages, page] of a list of $total rows
+function paging(int $total, int $page, int $per = 0): array
+{
+    $per = $per > 0 ? $per : max(5, (int) cfg('per_page', 30));
+    $pages = max(1, (int) ceil($total / $per));
+    $page = min(max(1, $page), $pages);
+    return [($page - 1) * $per, $pages, $page, $per];
+}
+
+function pager(int $page, int $pages, array $params, string $anchor = '', string $pageKey = 'page'): string
+{
+    if ($pages <= 1) {
+        return '';
+    }
+    $link = static function(int $n, string $label, string $body, string $rel='') use ($params,$pageKey,$anchor): string {
+        $address = url(array_merge($params,[$pageKey=>$n])).($anchor === '' ? '' : '#'.rawurlencode($anchor));
+        return '<a href="'.h($address).'" aria-label="'.h($label).'"'.($rel ? ' rel="'.$rel.'"' : '').'>'.$body.'</a>';
+    };
+    $out = '<nav class="pager" aria-label="'.h(t('pages_label')).'">';
+    if ($page>1) $out .= $link($page-1,t('prev_page'),site_icon('prev'),'prev');
+    $show = [1, $pages];
+    for ($i = $page - 2; $i <= $page + 2; $i++) {
+        $show[] = $i;
+    }
+    $show = array_unique(array_filter($show, function ($i) use ($pages) {
+        return $i >= 1 && $i <= $pages;
+    }));
+    sort($show);
+    $last = 0;
+    foreach ($show as $i) {
+        if ($i - $last > 1) {
+            $out .= '<span class="gap">&hellip;</span>';
+        }
+        if ($i === $page) {
+            $out .= '<span class="cur" aria-current="page" aria-label="'.h(t('page_num',$i)).'">' . $i . '</span>';
+        } else {
+            $out .= $link($i,t('page_num',$i),(string)$i);
+        }
+        $last = $i;
+    }
+    if ($page<$pages) $out .= $link($page+1,t('next_page'),site_icon('next'),'next');
+    return $out . '</nav>';
+}
+
+// the network of the visitor: an IPv4 address, or the /64 of an IPv6 one (a home has the whole /64 and could
+// take a new address for every request)
+function client_network(): string
+{
+    $bin = @inet_pton((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    if ($bin === false) return '';
+    if (strlen($bin) === 16 && substr($bin, 0, 12) === str_repeat("\0", 10) . "\xff\xff") $bin = substr($bin, 12);
+    return strlen($bin) === 16 ? inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) : inet_ntop($bin);
+}
+
+// at most $limit uses of $what by one network in a window of $seconds (counted in APCu, shared by the PHP
+// workers); always true without APCu
+function client_rate_ok(string $what, int $limit, int $seconds): bool
+{
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return true;
+    $key = 'zitrostats.rate.' . $what . '.' . hash('sha256', ZS_ROOT . '|' . client_network()) . '.' . intdiv(time(), $seconds);
+    apcu_add($key, 0, $seconds + 5);
+    $n = apcu_inc($key);
+    return $n === false || $n <= $limit;
+}
+
+// the answer to a network that asked too often: 429 with Retry-After, a page or JSON
+function client_rate_refuse(int $seconds, bool $json = false): void
+{
+    header('Retry-After: ' . $seconds);
+    header('Cache-Control: no-store');
+    if ($json) {
+        http_response_code(429);
+        header('Content-Type: application/json; charset=utf-8');
+        echo '{"error":"too many requests"}';
+        exit;
+    }
+    page_error(429, t('rate_limited'));
+    exit;
+}
+
+// the part of a file of $size bytes the browser asks for (Range: bytes=a-b, one range: a download that goes on):
+// [first, last]; the whole file without a usable Range; null for a range outside the file (416)
+function download_range(int $size, string $etag): ?array
+{
+    $range = trim((string) ($_SERVER['HTTP_RANGE'] ?? ''));
+    $ifRange = trim((string) ($_SERVER['HTTP_IF_RANGE'] ?? ''));
+    if ($range === '' || ($ifRange !== '' && $ifRange !== $etag) || !preg_match('/^bytes=(\d*)-(\d*)$/D', $range, $m)
+        || ($m[1] === '' && $m[2] === '')) return [0, $size - 1];
+    if ($m[1] === '') {
+        $first = max(0, $size - (int) $m[2]);
+        $last = $size - 1;
+    } else {
+        $first = (int) $m[1];
+        $last = $m[2] === '' ? $size - 1 : min((int) $m[2], $size - 1);
+    }
+    return $first <= $last && $first < $size ? [$first, $last] : null;
+}
+
+// $length bytes of the open file $f from $first, for at most $seconds: a client that reads too slowly gives its
+// download slot back (the time limit of PHP does not count the waiting for the network)
+function send_file_part($f, int $first, int $length, int $seconds): void
+{
+    $until = time() + $seconds;
+    if (fseek($f, $first) !== 0) return;
+    while ($length > 0 && !feof($f) && !connection_aborted() && time() < $until) {
+        $chunk = fread($f, min(65536, $length));
+        if ($chunk === false || $chunk === '') break;
+        echo $chunk;
+        flush();
+        $length -= strlen($chunk);
+    }
+}
+
+// the sha256 of a file, kept in APCu by its path, size and time: a list of 30 maps reads no file twice
+function file_sha256(string $path): ?string
+{
+    $stat = @stat($path);
+    if ($stat === false) return null;
+    $apcu = function_exists('apcu_enabled') && apcu_enabled();
+    $key = 'zitrostats.sha.' . md5($path) . '.' . $stat['size'] . '.' . $stat['mtime'];
+    if ($apcu) {
+        $hit = apcu_fetch($key);
+        if (is_string($hit)) return $hit;
+    }
+    $hash = hash_file('sha256', $path);
+    if ($hash === false) return null;
+    if ($apcu) apcu_store($key, $hash, 86400);
+    return $hash;
+}
+
+// ---------------- messages for the next page ----------------
+
+function flash(string $kind, string $text): void
+{
+    session_need();
+    $_SESSION['flash'][] = [$kind, $text];
+}
+
+function take_flash(): array
+{
+    $f = $_SESSION['flash'] ?? [];
+    unset($_SESSION['flash']);
+    return $f;
+}

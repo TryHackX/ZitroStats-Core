@@ -1,0 +1,24 @@
+# ZitroStats website (Apache): only index.php and assets/ are for the browser.
+Options -Indexes
+DirectoryIndex index.php
+
+<FilesMatch "(?i)^(?:\.|(?:config(?:\.sample)?|admins)\.php(?:$|[.~_-])|README\.md$)|(?:~|\.(?:bak|old|orig|swp|sql|log|ini))$">
+    Require all denied
+</FilesMatch>
+
+RedirectMatch 404 ^.*/(lib|pages|tools|data)(/.*)?$
+
+# Stylesheets and scripts are always linked with their version (?v=<mtime>): kept for a year.
+# The icon font and the replay sprites are loaded by a relative name without a version: a week,
+# so an update reaches every browser within days.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+    <FilesMatch "\.(woff2|png|webp|svg)$">
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/css application/javascript text/javascript application/json image/svg+xml
+</IfModule>

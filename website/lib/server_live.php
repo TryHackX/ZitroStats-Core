@@ -1,0 +1,136 @@
+<?php
+declare(strict_types=1);
+
+// The chat lines of a live sample ([MySQL] WebLiveChat of the game server), checked field by field:
+// [['n'=>int,'t'=>int,'name'=>string,'text'=>string,'spec'=>bool]], oldest first; null = the server
+// publishes no chat (an older library or WebLiveChat = 0).
+function live_chat_lines($sample): ?array
+{
+    if (!is_array($sample) || !is_array($sample['chat'] ?? null)) return null;
+    $out = [];
+    foreach (array_slice($sample['chat'], -50) as $line) {
+        if (!is_array($line) || !is_int($line['n'] ?? null) || !is_string($line['name'] ?? null) || !is_string($line['text'] ?? null)) continue;
+        $text = trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', mb_substr($line['text'], 0, 200)) ?? '');
+        if ($text === '') continue;
+        $out[] = ['n' => $line['n'], 't' => is_int($line['t'] ?? null) ? $line['t'] : 0,
+            'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1];
+    }
+    return $out;
+}
+
+// The chat as a list for the server card (escaped here; the live map builds the same list in JS).
+function live_chat_html(array $lines): string
+{
+    if (!$lines) return '<p class="dim live-chat-empty">' . h(t('live_chat_empty')) . '</p>';
+    $html = '<ol class="live-chat-lines">';
+    foreach ($lines as $l) {
+        $html .= '<li><span class="who">' . h($l['name']) . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
+            . '</span> <span class="what">' . h($l['text']) . '</span></li>';
+    }
+    return $html . '</ol>';
+}
+
+// UTC timestamps and expiry are evaluated on the same database clock used by the mirror.
+function server_live_card(int $sid): string
+{
+    if (!has_table('zs_server_live')) return '';
+    $row = row('SELECT sampled_at, data, ttl_seconds - TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP()) AS remaining '
+        . 'FROM zs_server_live WHERE server_id = ?', [$sid]);
+    if (!$row || !$row['sampled_at']) return '';
+    $sample = json_decode((string) $row['data'], true);
+    $valid = is_array($sample) && is_string($sample['map'] ?? null) && is_array($sample['players'] ?? null);
+    $remaining = $valid ? max(0, min(120, (int) $row['remaining'])) : 0;
+    $at = (string) $row['sampled_at'];
+    // The sample key changes with a new chat line too, so an open page refreshes the card for it.
+    $lastChat = ($valid && is_array($sample['chat'] ?? null) && $sample['chat']) ? $sample['chat'][array_key_last($sample['chat'])] : null;
+    $chatKey = is_array($lastChat) ? (int) ($lastChat['n'] ?? 0) : 0;
+    $html = '<section class="card server-live" data-live-url="' . h(url(['p'=>'api', 'f'=>'live', 's'=>$sid])) .
+        '" data-remaining="' . $remaining . '" data-sample="' . h($at . '#' . $chatKey) . '"><header><h2>' . h(t('live_title')) . ' · ' . h(registered_servers()[$sid]['name']) .
+        '</h2><small class="dim">' . h(t('live_updated')) . ' <time datetime="' . h(str_replace(' ', 'T', $at) . 'Z') . '">' .
+        h($at) . ' UTC</time></small></header>';
+    $html .= '<p class="dim" data-live-stale' . ($remaining > 0 ? ' hidden' : '') . '>' . h(t('live_stale')) . '</p>';
+    if ($remaining > 0) {
+        $html .= '<div data-live-current><div class="live-map-row">';
+        if ($sample['map'] !== '') $html .= '<p><span class="dim">' . h(t('the_map')) . '</span> <strong>' . map_link($sample['map'], $sid) . '</strong></p>';
+        if (($sample['motion'] ?? 0) === 1 && (registered_servers()[$sid]['mode'] ?? '') === 'climb') {
+            $html .= '<a class="btn live-map-action" href="'.h(url(['p'=>'live','s'=>$sid])).'">'.site_icon('maps').h(t('live_map')).'</a>';
+        }
+        $html .= '</div>';
+        $members = '';
+        foreach (array_slice($sample['players'], 0, 32) as $player) {
+            if (!is_array($player) || !is_string($player['name'] ?? null) || $player['name'] === '') continue;
+            $id = max(0, (int) ($player['id'] ?? 0));
+            $status = $player['status'] ?? '';
+            if ($status === 'spectating') $label = t('live_spectating');
+            elseif (in_array($status, MODES, true)) $label = mode_name($status);
+            else $label = t('live_playing');
+            $members .= '<li>' . ($id ? '<a href="'.h(url(['p'=>'player','s'=>$sid,'id'=>$id])).'">'.h($player['name']).'</a>' : h($player['name'])) .
+                ' <span class="dim">' . h($label) . '</span></li>';
+        }
+        $html .= $members === '' ? '<p class="dim">' . h(t('live_empty')) . '</p>' : '<ul>' . $members . '</ul>';
+        $chat = live_chat_lines($sample);
+        if ($chat !== null) {
+            $html .= '<details class="live-chat"' . ($chat ? ' open' : '') . '><summary>' . h(t('live_chat'))
+                . ($chat ? ' <span class="count">' . count($chat) . '</span>' : '') . '</summary>' . live_chat_html(array_slice($chat, -10)) . '</details>';
+        }
+        $html .= '</div>';
+    }
+    return $html . '</section>';
+}
+
+function player_presence(int $origin, int $id, array $scope = []): string
+{
+    $servers = registered_servers();
+    if ($scope) $servers = array_intersect_key($servers, array_flip($scope));
+    if (!isset($servers[$origin]) || $id < 1 || !has_table('zs_server_live')) return '';
+    $samples = rows('SELECT server_id, data, ttl_seconds - TIMESTAMPDIFF(SECOND,sampled_at,UTC_TIMESTAMP()) AS remaining
+        FROM zs_server_live WHERE server_id IN ('.implode(',',array_map('intval',array_keys($servers))).')');
+    $online = []; $fresh = 0; $ttl = 120;
+    foreach ($samples as $r) {
+        $sid = (int)$r['server_id'];
+        $sample = json_decode((string)$r['data'], true);
+        if ($r['remaining'] <= 0 || !is_array($sample['players'] ?? null)) continue;
+        ++$fresh;
+        $ttl = min($ttl, (int)$r['remaining']);
+        foreach (array_slice($sample['players'],0,32) as $person) {
+            $pid = (int)($person['id'] ?? 0);
+            if ($pid > 0) $online[$sid][$pid] = [$person['status'] ?? '', (string)($sample['map'] ?? ''), ($sample['motion'] ?? 0) === 1];
+        }
+    }
+    $matches = [];
+    if (isset($online[$origin][$id])) $matches[$origin] = $id;
+    if ($online && has_table('zs_players')) {
+        $filters = []; $args = [];
+        foreach ($online as $sid=>$people) {
+            if ($sid === $origin) continue;
+            $filters[] = '(p.server_id=? AND p.profile_id IN ('.implode(',',array_fill(0,count($people),'?')).'))';
+            array_push($args,$sid,...array_keys($people));
+        }
+        if ($filters) {
+            $key = stats_account_key();
+            $args[] = $origin; $args[] = $id;
+            foreach (rows('SELECT p.server_id,p.profile_id FROM zs_players p WHERE ('.implode(' OR ',$filters).')
+                AND '.$key.'=(SELECT '.$key.' FROM zs_players p WHERE p.server_id=? AND p.profile_id=?)',$args) as $r) {
+                $matches[(int)$r['server_id']] = (int)$r['profile_id'];
+            }
+        }
+    }
+    $items = [];
+    foreach ($matches as $sid=>$pid) {
+        [$status,$map,$motion] = $online[$sid][$pid];
+        $label = $status === 'spectating' ? t('live_spectating') : (in_array($status,MODES,true) ? mode_name($status) : t('live_playing'));
+        $item = '<a href="'.h(url(['s'=>$sid,'p'=>'server'])).'">'.h($servers[$sid]['name']).'</a> · '.h($label);
+        if ($map !== '') $item .= ' · '.map_link($map,$sid);
+        if ($motion && $servers[$sid]['mode'] === 'climb' && $status !== 'spectating') {
+            $item .= ' · <a href="'.h(url(['p'=>'live','s'=>$sid,'id'=>$pid])).'">'.h(t('watch_player')).'</a>';
+        }
+        $items[] = $item;
+    }
+    $known = $matches || $fresh === count($servers);
+    $content = $items ? implode('<br>',$items) : h(t('no_presence'));
+    $poll = ['p'=>'api','f'=>'presence','s'=>$origin,'id'=>$id];
+    if ($scope) $poll['scope'] = implode(',',array_keys($servers));
+    return '<div class="presence" data-live-url="'.h(url($poll)).'"
+        data-remaining="'.($known ? $ttl : 0).'" data-sample="'.sha1($known.'|'.$content).'"><strong>'.h(t('presence')).'</strong> · '
+        .($known ? '<span data-live-current>'.$content.'</span>' : '').'<span class="dim" data-live-stale'.($known ? ' hidden' : '').'>'.h(t('presence_unknown')).'</span></div>';
+}

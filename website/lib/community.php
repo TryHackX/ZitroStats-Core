@@ -1,0 +1,994 @@
+<?php
+declare(strict_types=1);
+
+// Favourite maps, ratings tied to the player's account, their limits and the moderation (7.1.0).
+// A list belongs to HMAC(rating key, "member-v1\0" + identity): stable for one account and never shown.
+// zs_web_ratings keeps exactly the counted ratings (the averages and the game read only that table);
+// zs_web_member_ratings keeps every rating made since 7.1.0 with its state: counted, held or hidden.
+
+const COMMUNITY_TABLES = ['zs_web_members', 'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_member_events', 'zs_web_moderation_log'];
+const COMMUNITY_FOREVER = 4294967295;
+const COMMUNITY_VISIBILITY = ['members', 'private', 'public'];
+const COMMUNITY_EVENT_DAYS = 2;
+const COMMUNITY_LOG_DAYS = 365;
+
+// A refused action: its HTTP status, the message for the visitor and the seconds to wait (429).
+final class CommunityRefusal extends RuntimeException
+{
+    public int $status;
+    public int $retry;
+
+    public function __construct(int $status, string $message, int $retry = 0)
+    {
+        parent::__construct($message);
+        $this->status = $status;
+        $this->retry = $retry;
+    }
+}
+
+// ---------------- settings ----------------
+
+function community_defaults(): array
+{
+    return [
+        'fav_enabled'=>true, 'fav_limit'=>1000, 'fav_lists'=>true, 'fav_guest_login'=>true, 'fav_counter'=>'members',
+        'rate_maps'=>true, 'rate_runs'=>true, 'require_played'=>false, 'min_minutes'=>0,
+        'fav_default'=>'members', 'rated_default'=>'members', 'allow_public'=>false,
+        'rate_min'=>10, 'rate_hour'=>100, 'rate_day'=>300, 'fav_min'=>30, 'fav_hour'=>300,
+        'net_rate_hour'=>200, 'net_fav_hour'=>600,
+        'detect'=>true, 'detect_short_min'=>15, 'detect_short_count'=>20, 'detect_long_hours'=>24, 'detect_long_count'=>60,
+        'detect_share'=>85, 'detect_action'=>'hold', 'hold_hours'=>24,
+        'mod_block'=>true, 'mod_max_days'=>7,
+    ];
+}
+
+function community_ranges(): array
+{
+    return [
+        'fav_limit'=>[10, 10000], 'min_minutes'=>[0, 6000],
+        'rate_min'=>[1, 1000], 'rate_hour'=>[1, 10000], 'rate_day'=>[1, 100000], 'fav_min'=>[1, 1000], 'fav_hour'=>[1, 10000],
+        'net_rate_hour'=>[1, 100000], 'net_fav_hour'=>[1, 100000],
+        'detect_short_min'=>[1, 240], 'detect_short_count'=>[3, 1000], 'detect_long_hours'=>[1, 168], 'detect_long_count'=>[3, 10000],
+        'detect_share'=>[50, 100], 'hold_hours'=>[1, 720], 'mod_max_days'=>[1, 365],
+    ];
+}
+
+function community_choices(): array
+{
+    return ['fav_counter'=>['off', 'members', 'all'], 'fav_default'=>COMMUNITY_VISIBILITY, 'rated_default'=>COMMUNITY_VISIBILITY,
+        'detect_action'=>['hold', 'flag']];
+}
+
+// Known keys only, each one checked: a flag is a boolean, a number stays in its range, a choice in its list.
+function community_clean(array $in): array
+{
+    $out = community_defaults();
+    $ranges = community_ranges();
+    $choices = community_choices();
+    foreach ($out as $k => $default) {
+        if (!array_key_exists($k, $in)) continue;
+        $v = $in[$k];
+        if (is_bool($default)) {
+            $b = is_bool($v) ? $v : filter_var($v, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($b !== null) $out[$k] = $b;
+        } elseif (is_int($default)) {
+            if ((is_int($v) || (is_string($v) && preg_match('/^-?\d{1,9}$/D', $v)))) $out[$k] = max($ranges[$k][0], min($ranges[$k][1], (int) $v));
+        } elseif (is_string($v) && in_array($v, $choices[$k] ?? [], true)) {
+            $out[$k] = $v;
+        }
+    }
+    return $out;
+}
+
+function community_settings(): array
+{
+    static $s;
+    if ($s === null) {
+        $over = cfg('community', []);
+        $s = community_clean(array_merge(is_array($over) ? $over : [], read_json_file(site_state_path('community.json'))));
+    }
+    return $s;
+}
+
+function community_set(string $key)
+{
+    return community_settings()[$key];
+}
+
+function community_save(array $values): void
+{
+    write_site_file('community.json', json_encode(community_clean($values), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+}
+
+// The five tables exist and the website may use them (SHOW TABLES lists only granted tables).
+function community_ready(): bool
+{
+    static $ready;
+    if ($ready === null) {
+        $ready = true;
+        try {
+            foreach (array_merge(COMMUNITY_TABLES, ['zs_web_ratings']) as $t) {
+                if (!has_table($t)) { $ready = false; break; }
+            }
+        } catch (Throwable $e) {
+            $ready = false;
+        }
+        if ($ready) community_gc();
+    }
+    return $ready;
+}
+
+// The counters of the limits live COMMUNITY_EVENT_DAYS, the moderation log COMMUNITY_LOG_DAYS: the first
+// request of an hour (APCu, else a stamp file in data_dir) removes what is older, also on a quiet site.
+// $force: now (after "delete all"). Never inside a transaction, where it would hold the locks longer.
+function community_gc(bool $force = false): void
+{
+    try {
+        if (db()->inTransaction()) return;
+        if (!$force) {
+            if (function_exists('apcu_enabled') && apcu_enabled()) {
+                if (!apcu_add('zitrostats.community.gc.' . hash('sha256', ZS_ROOT), 1, 3600)) return;
+            } else {
+                $stamp = site_state_path('community-gc.stamp');
+                $at = @filemtime($stamp);
+                if (($at !== false && $at > time() - 3600) || !@touch($stamp)) return;
+            }
+        }
+        foreach ([['zs_web_member_events', COMMUNITY_EVENT_DAYS], ['zs_web_moderation_log', COMMUNITY_LOG_DAYS]] as [$table, $days]) {
+            for ($i = 0; $i < 10 && q("DELETE FROM $table WHERE at_time<? LIMIT 5000", [time() - $days * 86400])->rowCount() === 5000; $i++);
+        }
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: community clean-up: ' . $e->getMessage());
+    }
+}
+
+// ---------------- who ----------------
+
+function community_owner(string $identity): string
+{
+    return hash_hmac('sha256', "member-v1\0" . $identity, rating_key());
+}
+
+// The signed-in player: identity, owner (hex), profiles and the stored row (null before the first action).
+function community_viewer(): ?array
+{
+    static $memo = [];
+    if (!community_ready()) return null;
+    $user = player_current();
+    if ($user === null) return null;
+    $key = $user['key'];
+    if (!array_key_exists($key, $memo)) {
+        $owner = community_owner($key);
+        $memo[$key] = ['identity'=>$key, 'owner'=>$owner, 'profiles'=>$user['profiles'],
+            'member'=>row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE owner=UNHEX(?)', [$owner])];
+    }
+    return $memo[$key];
+}
+
+// guest, member, moderator or admin (the panel's admins moderate everything)
+function community_role(): string
+{
+    if (is_admin()) return 'admin';
+    $viewer = community_viewer();
+    if ($viewer === null) return 'guest';
+    return ($viewer['member']['role'] ?? '') === 'moderator' ? 'moderator' : 'member';
+}
+
+function community_can_moderate(): bool
+{
+    return community_ready() && in_array(community_role(), ['admin', 'moderator'], true);
+}
+
+// The one acting in the moderation: [type, owner hex or null, name].
+function community_actor(): array
+{
+    if (is_admin()) return ['admin', null, admin_name()];
+    $viewer = community_viewer();
+    if ($viewer !== null && ($viewer['member']['role'] ?? '') === 'moderator') {
+        return ['mod', $viewer['owner'], (string) ($viewer['member']['display'] ?? '')];
+    }
+    throw new CommunityRefusal(403, t('mod_denied'));
+}
+
+// A whole IPv4 address or the /56 of an IPv6 one, keyed: the raw address never reaches a table.
+function community_network(): string
+{
+    $bin = @inet_pton((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    if ($bin === false) $bin = '';
+    if (strlen($bin) === 16 && substr($bin, 0, 12) === str_repeat("\0", 10) . "\xff\xff") $bin = substr($bin, 12);
+    if (strlen($bin) === 16) $bin = substr($bin, 0, 7);
+    return substr(hash_hmac('sha256', "network-v1\0" . $bin, rating_key()), 0, 32);
+}
+
+// S + unsigned 32-bit account ID, or a personal SteamID64, as the SteamID64 (decimal addition: 32-bit PHP too).
+function community_steam_id64(string $key): ?string
+{
+    if (preg_match('/^[0-9]{17}$/D', $key)) return player_game_steam_key($key) !== null ? $key : null;
+    if (!preg_match('/^S([1-9][0-9]{0,9})$/D', $key, $m)) return null;
+    if (strlen($m[1]) === 10 && strcmp($m[1], '4294967295') > 0) return null;
+    $a = str_pad($m[1], 17, '0', STR_PAD_LEFT);
+    $out = '';
+    $carry = 0;
+    for ($i = 16; $i >= 0; --$i) {
+        $n = (int) $a[$i] + (int) PLAYER_STEAM_BASE[$i] + $carry;
+        $carry = intdiv($n, 10);
+        $out = ($n % 10) . $out;
+    }
+    return $carry ? null : $out;
+}
+
+// The identity the website gives the owner of a game profile, the same one player_current() gives after a
+// sign-in; null when the profile has no website account or the answer would be ambiguous.
+function profile_identity(int $sid, int $pid): ?string
+{
+    if (!has_table('zs_players')) return null;
+    $p = row('SELECT site_steam FROM zs_players WHERE server_id=? AND profile_id=?', [$sid, $pid]);
+    if ($p === null) return null;
+    $steam = trim((string) ($p['site_steam'] ?? ''));
+    if (!in_array($steam, ['', '0', 'S0'], true)) {
+        $id = community_steam_id64($steam);
+        return $id === null ? null : 'steam:' . $id;
+    }
+    if (has_table('zs_web_login_directory')) {
+        $d = row('SELECT account_id, vote_key, account_stamp FROM zs_web_login_directory WHERE server_id=? AND profile_id=?', [$sid, $pid]);
+        if ($d === null) return null;
+        if ((int) $d['account_id'] > 0) return (string) $d['vote_key'] !== '' ? (string) $d['vote_key'] : null;
+        return 'game:' . $sid . ':' . $pid . ':' . $d['account_stamp'];
+    }
+    if (!has_table('zs_player_credentials')) return null;
+    $stamp = val('SELECT account_stamp FROM zs_player_credentials WHERE server_id=? AND profile_id=?', [$sid, $pid]);
+    return is_string($stamp) && $stamp !== '' ? 'game:' . $sid . ':' . $pid . ':' . $stamp : null;
+}
+
+function community_member_by_owner(string $owner): ?array
+{
+    return row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE owner=UNHEX(?)', [$owner]);
+}
+
+function community_member_by_id(int $id): ?array
+{
+    return row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE id=?', [$id]);
+}
+
+// The profile that names the account: the one on this server, else the first.
+function community_home(array $viewer): array
+{
+    $home = $viewer['profiles'][0] ?? null;
+    foreach ($viewer['profiles'] as $p) {
+        if ((int) $p['server_id'] === server_id()) { $home = $p; break; }
+    }
+    return $home === null ? [0, 0, ''] : [(int) $home['server_id'], (int) $home['profile_id'], mb_substr((string) $home['name'], 0, 64)];
+}
+
+// Inside a transaction: the account's row, created when missing, locked before any other read so that two
+// sessions of one account take their turns (the limits count what the other one wrote).
+function community_lock_member(array $viewer): array
+{
+    [$sid, $pid, $name] = community_home($viewer);
+    $now = time();
+    q('INSERT INTO zs_web_members (owner, display, home_sid, home_pid, created, last_seen) VALUES (UNHEX(?), ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE display=VALUES(display), home_sid=VALUES(home_sid), home_pid=VALUES(home_pid),
+        last_seen=IF(last_seen < VALUES(last_seen) - 3600, VALUES(last_seen), last_seen)',
+        [$viewer['owner'], $name, $sid, $pid, $now, $now]);
+    $m = row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$viewer['owner']]);
+    if ($m === null) throw new RuntimeException('member row missing');
+    return $m;
+}
+
+// Runs $work in a transaction; a refusal or an error rolls everything back. A deadlock or a lock wait that
+// timed out (two moderators on the same accounts) is tried once more, then refused with "try again".
+function community_atomic(callable $work)
+{
+    $pdo = db();
+    for ($try = 0; ; $try++) {
+        $pdo->beginTransaction();
+        try {
+            $result = $work();
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $code = $e instanceof PDOException ? (int) ($e->errorInfo[1] ?? 0) : 0;
+            if ($code !== 1213 && $code !== 1205) throw $e;
+            if ($try >= 1) throw new CommunityRefusal(503, t('community_busy'), 2);
+            usleep(random_int(20000, 150000));
+        }
+    }
+}
+
+// ---------------- visibility ----------------
+
+function community_visibility(?array $member, string $list): string
+{
+    $s = community_settings();
+    $v = $member[$list . '_visibility'] ?? null;
+    if (!in_array($v, COMMUNITY_VISIBILITY, true)) $v = $s[$list === 'fav' ? 'fav_default' : 'rated_default'];
+    if ($v === 'public' && !$s['allow_public']) $v = 'members';
+    return $v;
+}
+
+function community_visibility_label(string $v): string
+{
+    return t('vis_' . $v);
+}
+
+// $list is fav or rated. The owner, the moderators and the admins always see it.
+function community_may_view(?array $member, string $list): bool
+{
+    $viewer = community_viewer();
+    if ($viewer !== null && $member !== null && hash_equals(strtolower((string) $member['owner_hex']), $viewer['owner'])) return true;
+    $role = community_role();
+    if ($role === 'admin' || $role === 'moderator') return true;
+    $v = community_visibility($member, $list);
+    return $v === 'public' || ($v === 'members' && $viewer !== null);
+}
+
+// The first rating or favourite says once who sees the lists.
+function community_take_notice(array $m): ?string
+{
+    if ((int) $m['noticed']) return null;
+    q('UPDATE zs_web_members SET noticed=1 WHERE id=?', [(int) $m['id']]);
+    $fav = community_visibility($m, 'fav');
+    $rated = community_visibility($m, 'rated');
+    return $fav === $rated ? t('community_notice', community_visibility_label($fav))
+        : t('community_notice_two', community_visibility_label($fav), community_visibility_label($rated));
+}
+
+// ---------------- limits ----------------
+
+function community_blocked(array $m, string $what): void
+{
+    $until = (int) $m[$what . '_until'];
+    if ($until <= time()) return;
+    $reason = trim((string) $m[$what . '_reason']);
+    $text = $until >= COMMUNITY_FOREVER ? t('blocked_forever_' . $what) : t('blocked_until_' . $what, community_date($until));
+    throw new CommunityRefusal(403, $text . ($reason !== '' ? ' ' . t('blocked_reason', $reason) : ''));
+}
+
+// Sliding windows of the account and of its network ($action: rate or fav).
+function community_limits(string $owner, string $network, string $action): void
+{
+    $s = community_settings();
+    $now = time();
+    $windows = $action === 'rate'
+        ? [[60, $s['rate_min']], [3600, $s['rate_hour']], [86400, $s['rate_day']]]
+        : [[60, $s['fav_min']], [3600, $s['fav_hour']]];
+    foreach ($windows as [$span, $max]) {
+        $r = row('SELECT COUNT(*) AS n, MIN(at_time) AS first FROM zs_web_member_events WHERE owner=UNHEX(?) AND action=? AND at_time>?',
+            [$owner, $action, $now - $span]);
+        if ((int) $r['n'] >= $max) {
+            $wait = max(1, (int) $r['first'] + $span - $now + 1);
+            throw new CommunityRefusal(429, t('community_slow', community_wait($wait)), $wait);
+        }
+    }
+    $max = $action === 'rate' ? $s['net_rate_hour'] : $s['net_fav_hour'];
+    $r = row('SELECT COUNT(*) AS n, MIN(at_time) AS first FROM zs_web_member_events WHERE network=UNHEX(?) AND action=? AND at_time>?',
+        [$network, $action, $now - 3600]);
+    if ((int) $r['n'] >= $max) {
+        $wait = max(1, (int) $r['first'] + 3600 - $now + 1);
+        throw new CommunityRefusal(429, t('community_slow_network', community_wait($wait)), $wait);
+    }
+}
+
+// one counted action for the limits (the old ones go in community_gc)
+function community_event(string $owner, string $network, string $action): void
+{
+    q('INSERT INTO zs_web_member_events (at_time, owner, network, action) VALUES (?, UNHEX(?), UNHEX(?), ?)', [time(), $owner, $network, $action]);
+}
+
+function community_wait(int $seconds): string
+{
+    return $seconds < 90 ? t('n_seconds', $seconds) : ($seconds < 5400 ? t('n_minutes', (int) ceil($seconds / 60)) : t('n_hours', (int) ceil($seconds / 3600)));
+}
+
+function community_date(int $t, bool $time = true): string
+{
+    return $t <= 0 ? '–' : date($time ? 'Y-m-d H:i' : 'Y-m-d', $t);
+}
+
+// The account's profiles on one server.
+function community_profile_ids(array $profiles, int $sid): array
+{
+    $ids = [];
+    foreach ($profiles as $p) {
+        if ((int) $p['server_id'] === $sid) $ids[] = (int) $p['profile_id'];
+    }
+    return $ids;
+}
+
+function community_played(array $profiles, int $sid, string $map): bool
+{
+    $ids = community_profile_ids($profiles, $sid);
+    if (!$ids || $map === '') return false;
+    $in = implode(',', $ids);
+    foreach (['zs_player_map_stats', 'zs_climb_times'] as $table) {
+        if (has_table($table) && val("SELECT 1 FROM $table WHERE server_id=? AND account_id IN ($in) AND map_name=? LIMIT 1", [$sid, $map])) return true;
+    }
+    return false;
+}
+
+function community_minutes(array $profiles, int $sid): int
+{
+    $ids = community_profile_ids($profiles, $sid);
+    if (!$ids || !has_table('zs_players')) return 0;
+    // a number on MySQL too (JSON_VALUE gives text there, and GREATEST would compare text)
+    $climb = has_column('zs_players', 'data') ? "COALESCE(CAST(JSON_VALUE(data,'$.climb_sec') AS UNSIGNED),0)" : '0';
+    $time = has_column('zs_players', 'playtime_sec') ? 'playtime_sec' : '0';
+    return intdiv((int) val("SELECT SUM(GREATEST($time, $climb)) FROM zs_players WHERE server_id=? AND profile_id IN (" . implode(',', $ids) . ')', [$sid]), 60);
+}
+
+function community_requirements(array $viewer, int $sid, string $map): void
+{
+    $s = community_settings();
+    if ($s['min_minutes'] > 0 && community_minutes($viewer['profiles'], $sid) < $s['min_minutes']) {
+        throw new CommunityRefusal(403, t('rate_need_time', $s['min_minutes']));
+    }
+    if ($s['require_played'] && (has_table('zs_player_map_stats') || has_table('zs_climb_times'))
+        && !community_played($viewer['profiles'], $sid, $map)) {
+        throw new CommunityRefusal(403, t('rate_need_played'));
+    }
+}
+
+// ---------------- moderation log ----------------
+
+function community_log(array $actor, string $action, ?array $subject, int $sid = 0, string $kind = '', string $target = '', string $detail = ''): void
+{
+    [$type, $owner, $name] = $actor;
+    q('INSERT INTO zs_web_moderation_log (at_time, actor_type, actor_owner, actor_name, action, subject_id, subject_name, server_id, kind, target, detail)
+        VALUES (?, ?, ' . ($owner === null ? 'NULL' : 'UNHEX(?)') . ', ?, ?, ?, ?, ?, ?, ?, ?)',
+        array_merge([time(), $type], $owner === null ? [] : [$owner],
+            [mb_substr($name, 0, 64), $action, (int) ($subject['id'] ?? 0), mb_substr((string) ($subject['display'] ?? ''), 0, 64), $sid, $kind,
+                $target, mb_substr($detail, 0, 400)]));
+}
+
+// ---------------- favourites ----------------
+
+// The canonical name of a map this server knows: statistics, Climb, the map folders, the rotation's catalog
+// (its folder may be another one than the server's map folders).
+function community_map_name(int $sid, string $map): ?string
+{
+    if ($map === '' || mb_strlen($map) > 120) return null;
+    $known = registered_map_names($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null;
+    if ($known !== null) return (string) $known;
+    try {
+        $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
+        if ($file !== null) return pathinfo($file, PATHINFO_FILENAME);
+        foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
+            if (is_array($row) && is_string($row['name'] ?? null) && strcasecmp($row['name'], $map) === 0) return $row['name'];
+        }
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: favourite map name: ' . $e->getMessage());
+    }
+    return null;
+}
+
+function community_fav_count(int $sid, string $map): int
+{
+    return (int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE server_id=? AND target=?', [$sid, mb_strtolower($map, 'UTF-8')]);
+}
+
+function community_counter_visible(): bool
+{
+    $c = community_set('fav_counter');
+    return $c === 'all' || ($c === 'members' && (community_viewer() !== null || is_admin()));
+}
+
+// Which of the names the signed-in player keeps among the favourites: [lower-case name => true].
+function community_fav_marks(int $sid, array $names): array
+{
+    $viewer = community_viewer();
+    if ($viewer === null || !$names || !community_set('fav_enabled')) return [];
+    $targets = array_values(array_unique(array_map(static fn($n) => mb_strtolower((string) $n, 'UTF-8'), $names)));
+    $marks = [];
+    foreach (array_chunk($targets, 500) as $chunk) {
+        $in = implode(',', array_fill(0, count($chunk), '?'));
+        foreach (rows("SELECT target FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target IN ($in)",
+            array_merge([$viewer['owner'], $sid], $chunk)) as $r) $marks[(string) $r['target']] = true;
+    }
+    return $marks;
+}
+
+// Hearts on the lists of maps: a signed-in player on one server.
+function community_hearts(): bool
+{
+    return community_ready() && !all_servers_view() && community_set('fav_enabled') && community_set('fav_lists') && community_viewer() !== null;
+}
+
+// The query string of this page, for the way back after a form without JavaScript.
+function community_here(): string
+{
+    $q = (string) ($_SERVER['QUERY_STRING'] ?? '');
+    return strlen($q) <= 600 && preg_match('/^[A-Za-z0-9_.~%+=&;\-]*$/D', $q) ? $q : '';
+}
+
+function community_back(string $q): string
+{
+    return base_path() . 'index.php' . ($q !== '' && strlen($q) <= 600 && preg_match('/^[A-Za-z0-9_.~%+=&;\-]*$/D', $q) ? '?' . $q : '');
+}
+
+function community_heart(int $sid, string $map, bool $on, string $class = ''): string
+{
+    // the way back without JavaScript returns to this heart, not to the top of a long list
+    static $ids = [];
+    $id = 'fav-' . substr(md5($sid . '|' . mb_strtolower($map, 'UTF-8')), 0, 12);
+    $ids[$id] = ($ids[$id] ?? 0) + 1;
+    if ($ids[$id] > 1) $id .= '-' . $ids[$id];
+    $label = t($on ? 'fav_remove' : 'fav_add');
+    return '<form id="' . $id . '" class="fav-form' . ($class !== '' ? ' ' . $class : '') . '" method="post" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '" data-fav'
+        . ' data-on="' . h(t('fav_remove')) . '" data-off="' . h(t('fav_add')) . '">' . csrf_field()
+        . '<input type="hidden" name="op" value="' . ($on ? 'unfav' : 'fav') . '"><input type="hidden" name="map" value="' . h($map) . '">'
+        . '<input type="hidden" name="back" value="' . h(community_here()) . '"><input type="hidden" name="anchor" value="' . $id . '">'
+        . '<button type="submit" class="fav-btn" aria-pressed="' . ($on ? 'true' : 'false') . '" title="' . h($label) . '" aria-label="'
+        . h($label . ': ' . $map) . '">' . site_icon('heart') . '</button></form>';
+}
+
+function community_count_text(int $n): string
+{
+    return $n === 1 ? t('fav_count_one') : t('fav_count', fmt_num($n));
+}
+
+// The heart of the map page with the number of players who keep the map (when it may be shown).
+function community_map_heart(int $sid, string $map): string
+{
+    if (!community_ready() || all_servers_view() || !community_set('fav_enabled')) return '';
+    $count = community_counter_visible() ? community_fav_count($sid, $map) : null;
+    $counter = $count === null ? '' : '<span class="fav-count" data-fav-count title="' . h(community_count_text($count)) . '">'
+        . h(fmt_num($count)) . '</span>';
+    $viewer = community_viewer();
+    if ($viewer === null) {
+        if (!community_set('fav_guest_login')) return $counter === '' ? '' : '<span class="fav-box">' . $counter . '</span>';
+        return '<span class="fav-box"><a class="fav-btn" href="' . h(player_signin_url()) . '" title="' . h(t('fav_signin')) . '" aria-label="'
+            . h(t('fav_signin')) . '">' . site_icon('heart') . '</a>' . $counter . '</span>';
+    }
+    $on = isset(community_fav_marks($sid, [$map])[mb_strtolower($map, 'UTF-8')]);
+    return '<span class="fav-box">' . community_heart($sid, $map, $on) . $counter . '</span>';
+}
+
+// Adds or removes a favourite of the signed-in player: ['on', 'count', 'notice'].
+function community_fav(int $sid, string $map, bool $add): array
+{
+    $viewer = community_viewer();
+    if ($viewer === null) throw new CommunityRefusal(401, t('fav_signin'));
+    $s = community_settings();
+    if (!$s['fav_enabled']) throw new CommunityRefusal(403, t('fav_disabled'));
+    $name = $map;
+    if ($add) {
+        $name = community_map_name($sid, $map);
+        if ($name === null) throw new CommunityRefusal(404, t('fav_no_map'));
+    }
+    $target = mb_strtolower($name, 'UTF-8');
+    $network = community_network();
+    $notice = community_atomic(static function () use ($viewer, $s, $sid, $target, $name, $add, $network) {
+        $m = community_lock_member($viewer);
+        if ($add) {
+            if (!val('SELECT 1 FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', [$viewer['owner'], $sid, $target])) {
+                community_blocked($m, 'fav');
+                community_limits($viewer['owner'], $network, 'fav');
+                if ((int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$viewer['owner']]) >= $s['fav_limit']) {
+                    throw new CommunityRefusal(422, t('fav_full', fmt_num($s['fav_limit'])));
+                }
+                q('INSERT INTO zs_web_favorites (owner, server_id, target, name, created) VALUES (UNHEX(?), ?, ?, ?, ?)',
+                    [$viewer['owner'], $sid, $target, mb_substr($name, 0, 120), time()]);
+                community_event($viewer['owner'], $network, 'fav');
+            }
+        } else {
+            q('DELETE FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', [$viewer['owner'], $sid, $target]);
+        }
+        return $add ? community_take_notice($m) : null;
+    });
+    return ['on'=>$add, 'count'=>community_fav_count($sid, $target), 'notice'=>$notice];
+}
+
+// ---------------- ratings ----------------
+
+// The signed-in player's own rating of one subject on this server: ['score', 'state'] or null.
+function community_own_rating(string $kind, string $target): ?array
+{
+    $viewer = community_viewer();
+    if ($viewer === null) return null;
+    return row('SELECT score, state FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?',
+        [$viewer['owner'], server_id(), $kind, $target]);
+}
+
+// Own ratings of many subjects (not hidden ones): [sid][target] => score.
+function community_own_scores(string $kind, array $targetsByServer): array
+{
+    $viewer = community_viewer();
+    if ($viewer === null || !$targetsByServer) return [];
+    $pairs = $args = [];
+    foreach ($targetsByServer as $sid => $targets) {
+        foreach (array_unique($targets) as $t) {
+            $pairs[] = '(?,?)';
+            array_push($args, (int) $sid, (string) $t);
+        }
+    }
+    if (!$pairs) return [];
+    $out = [];
+    foreach (array_chunk($pairs, 400, true) as $i => $chunk) {
+        $slice = array_slice($args, $i * 800, count($chunk) * 2);
+        foreach (rows("SELECT server_id, target, score FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND kind=? AND state<>'hidden'
+            AND (server_id, target) IN (" . implode(',', $chunk) . ')', array_merge([$viewer['owner'], $kind], $slice)) as $r) {
+            $out[(int) $r['server_id']][(string) $r['target']] = (int) $r['score'];
+        }
+    }
+    return $out;
+}
+
+// Saves ($score 1..10) or removes ($score null) the signed-in player's rating; the state follows the table of
+// the plan: a hidden rating stays hidden, a held one stays held (its score may change, but only the
+// moderation's decision removes the hold: withdrawn and given again it would count), an account on hold gets
+// held ratings.
+function community_rate(string $kind, string $target, ?int $score, string $name, string $map): array
+{
+    $viewer = community_viewer();
+    if ($viewer === null) throw new CommunityRefusal(401, t('stars_signin'));
+    $s = community_settings();
+    $sid = server_id();
+    if ($score !== null && !$s[$kind === 'run' ? 'rate_runs' : 'rate_maps']) throw new CommunityRefusal(403, t('rate_disabled'));
+    $voter = rating_account_hash($viewer['identity'], $sid, $kind, $target);
+    $network = community_network();
+    return community_atomic(static function () use ($viewer, $s, $sid, $kind, $target, $score, $name, $map, $voter, $network) {
+        $now = time();
+        $m = community_lock_member($viewer);
+        $key = [$viewer['owner'], $sid, $kind, $target];
+        $cur = row('SELECT score, state, updated, event_at FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
+        if ($cur !== null && $cur['state'] === 'hidden') throw new CommunityRefusal(422, t('rate_hidden'));
+        if ($score === null) {
+            if ($cur !== null && $cur['state'] === 'held') throw new CommunityRefusal(422, t('rate_held_keep'));
+            q('DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?', $key);
+            q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', [$sid, $kind, $target, $voter]);
+            return ['state'=>null, 'message'=>t('stars_removed'), 'notice'=>null];
+        }
+        if ($cur !== null && (int) $cur['score'] === $score) {
+            return ['state'=>$cur['state'], 'message'=>t($cur['state'] === 'held' ? 'rate_held' : 'stars_saved'), 'notice'=>null];
+        }
+        community_blocked($m, 'rate');
+        community_requirements($viewer, $sid, $map);
+        // one correction within a minute of a counted change is not a new action; the minute runs from that
+        // change (event_at), so corrections do not stretch it, and the next one counts again
+        $quick = $cur !== null && (int) $cur['updated'] === (int) $cur['event_at'] && $now - (int) $cur['event_at'] < 60;
+        if (!$quick) community_limits($viewer['owner'], $network, 'rate');
+        $state = ($cur !== null && $cur['state'] === 'held') || (int) $m['hold_until'] > $now ? 'held' : 'counted';
+        if ($cur === null) {
+            q('INSERT INTO zs_web_member_ratings (owner, server_id, kind, target, voter, score, state, name, map, created, updated, event_at)
+                VALUES (UNHEX(?), ?, ?, ?, UNHEX(?), ?, ?, ?, ?, ?, ?, ?)',
+                [$viewer['owner'], $sid, $kind, $target, $voter, $score, $state, mb_substr($name, 0, 200), mb_substr($map, 0, 120), $now, $now, $now]);
+        } else {
+            // a quick correction keeps event_at below updated: the next change within the minute is counted
+            $eventAt = $quick ? min((int) $cur['event_at'], $now - 1) : $now;
+            q('UPDATE zs_web_member_ratings SET score=?, state=?, name=?, map=?, updated=?, event_at=? WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?',
+                array_merge([$score, $state, mb_substr($name, 0, 200), mb_substr($map, 0, 120), $now, $eventAt], $key));
+        }
+        if ($state === 'counted') {
+            q('INSERT INTO zs_web_ratings (server_id, kind, target, voter, score) VALUES (?, ?, ?, UNHEX(?), ?)
+                ON DUPLICATE KEY UPDATE score=VALUES(score)', [$sid, $kind, $target, $voter, $score]);
+        } else {
+            q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', [$sid, $kind, $target, $voter]);
+        }
+        if (!$quick) community_event($viewer['owner'], $network, 'rate');
+        if ($state === 'counted' && $s['detect'] && community_detect($m, $now)) $state = 'held';
+        return ['state'=>$state, 'message'=>t($state === 'held' ? 'rate_held' : 'stars_saved'), 'notice'=>community_take_notice($m)];
+    });
+}
+
+// Inside the rating's transaction: do the account's latest ratings look automated? One row per rated subject
+// (its latest score), in a short and a long window. Ratings a moderator already looked at (changed before
+// reviewed_at) are not counted again. True when the ratings were held.
+function community_detect(array $m, int $now): bool
+{
+    $s = community_settings();
+    $owner = (string) $m['owner_hex'];
+    $reviewed = (int) ($m['reviewed_at'] ?? 0);
+    $hit = null;
+    foreach ([[$s['detect_short_min'] * 60, $s['detect_short_count']], [$s['detect_long_hours'] * 3600, $s['detect_long_count']]] as [$span, $least]) {
+        $since = max($now - $span, $reviewed);
+        $groups = rows("SELECT score, COUNT(*) AS n FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND updated>? AND state<>'hidden'
+            GROUP BY score ORDER BY n DESC, score", [$owner, $since]);
+        $total = array_sum(array_map(static fn($g) => (int) $g['n'], $groups));
+        if ($groups && $total >= $least && (int) $groups[0]['n'] * 100 >= $s['detect_share'] * $total) {
+            $hit = [$span, $since, $total, (int) $groups[0]['score'], (int) $groups[0]['n']];
+            break;
+        }
+    }
+    if ($hit === null) return false;
+    [$span, $since, $total, $score, $same] = $hit;
+    $hold = $s['detect_action'] === 'hold';
+    // flagged in this window already (the flag-only mode): no second entry for the same burst
+    if (!$hold && (int) $m['flagged_at'] > $since) return false;
+    if ($hold) {
+        q('UPDATE zs_web_members SET flagged_at=?, hold_until=GREATEST(hold_until, ?) WHERE id=?', [$now, $now + $s['hold_hours'] * 3600, (int) $m['id']]);
+        q("DELETE r FROM zs_web_ratings r JOIN zs_web_member_ratings m ON m.server_id=r.server_id AND m.kind=r.kind AND m.target=r.target
+            AND m.voter=r.voter WHERE m.owner=UNHEX(?) AND m.state='counted' AND m.updated>?", [$owner, $since]);
+        $held = q("UPDATE zs_web_member_ratings SET state='held' WHERE owner=UNHEX(?) AND state='counted' AND updated>?", [$owner, $since])->rowCount();
+    } else {
+        q('UPDATE zs_web_members SET flagged_at=? WHERE id=?', [$now, (int) $m['id']]);
+        $held = 0;
+    }
+    community_log(['system', null, ''], $hold ? 'auto_hold' : 'auto_flag', $m, 0, '', '',
+        sprintf('%d/%d %s %s (%s)%s', $same, $total, t('detect_same'), rating_value($score / 2), community_wait($span),
+            $hold ? '; ' . t('detect_held', $held, $s['hold_hours']) : ''));
+    return $hold;
+}
+
+// ---------------- moderation ----------------
+
+// May the actor touch this account? Moderators never act on themselves or on other moderators.
+function community_may_moderate(array $actor, array $subject): void
+{
+    if ($actor[0] !== 'mod') return;
+    if (hash_equals(strtolower((string) $actor[1]), strtolower((string) $subject['owner_hex']))) throw new CommunityRefusal(403, t('mod_not_self'));
+    if ($subject['role'] === 'moderator') throw new CommunityRefusal(403, t('mod_not_peer'));
+}
+
+// One rating from one state to another, keeping zs_web_ratings equal to the counted ones. A hidden rating
+// remembers who hid it: what an admin hid, a moderator does not restore.
+function community_rating_state(array $subject, int $sid, string $kind, string $target, array $from, string $to, array $actor): bool
+{
+    $key = [(string) $subject['owner_hex'], $sid, $kind, $target];
+    $r = row('SELECT HEX(voter) AS voter, score, state, hidden_by FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
+    if ($r === null || !in_array($r['state'], $from, true)) return false;
+    if ($r['state'] === 'hidden' && $r['hidden_by'] === 'admin' && $actor[0] !== 'admin') throw new CommunityRefusal(403, t('mod_admin_hidden'));
+    $by = $to === 'hidden' ? $actor[0] : null;
+    if (q('UPDATE zs_web_member_ratings SET state=?, hidden_by=? WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? AND state=?',
+        array_merge([$to, $by], $key, [$r['state']]))->rowCount() !== 1) return false;
+    if ($to === 'counted') {
+        q('INSERT INTO zs_web_ratings (server_id, kind, target, voter, score) VALUES (?, ?, ?, UNHEX(?), ?) ON DUPLICATE KEY UPDATE score=VALUES(score)',
+            [$sid, $kind, $target, $r['voter'], (int) $r['score']]);
+    } else {
+        q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', [$sid, $kind, $target, $r['voter']]);
+    }
+    return true;
+}
+
+// The account's ratings at once: hide (counted and held, optionally only the recent ones) or approve the held ones.
+function community_bulk(array $subject, string $op, array $actor, int $since = 0): int
+{
+    $owner = (string) $subject['owner_hex'];
+    $recent = $since > 0 ? ' AND m.updated>?' : '';
+    $args = $since > 0 ? [$owner, $since] : [$owner];
+    if ($op === 'hide') {
+        q("DELETE r FROM zs_web_ratings r JOIN zs_web_member_ratings m ON m.server_id=r.server_id AND m.kind=r.kind AND m.target=r.target
+            AND m.voter=r.voter WHERE m.owner=UNHEX(?) AND m.state='counted'$recent", $args);
+        return q("UPDATE zs_web_member_ratings m SET m.state='hidden', m.hidden_by=? WHERE m.owner=UNHEX(?) AND m.state IN ('counted','held')$recent",
+            array_merge([$actor[0]], $args))->rowCount();
+    }
+    if ($op === 'approve') {
+        q("INSERT INTO zs_web_ratings (server_id, kind, target, voter, score) SELECT m.server_id, m.kind, m.target, m.voter, m.score
+            FROM zs_web_member_ratings m WHERE m.owner=UNHEX(?) AND m.state='held' ON DUPLICATE KEY UPDATE score=VALUES(score)", [$owner]);
+        return q("UPDATE zs_web_member_ratings SET state='counted' WHERE owner=UNHEX(?) AND state='held'", [$owner])->rowCount();
+    }
+    throw new InvalidArgumentException('bulk ' . $op);
+}
+
+// A moderator looked at the account: the burst detection starts counting anew (community_detect).
+function community_reviewed(array $subject): void
+{
+    q('UPDATE zs_web_members SET reviewed_at=? WHERE id=?', [time(), (int) $subject['id']]);
+}
+
+// Blocks one capability (rate or fav) for $days (0 = for ever, admins only) or lifts it ($days < 0).
+function community_block(array $actor, array $subject, string $what, int $days, string $reason): void
+{
+    $s = community_settings();
+    $until = (int) $subject[$what . '_until'];
+    $by = (string) ($subject[$what . '_by'] ?? '');
+    $active = $until > time();
+    if ($actor[0] === 'mod') {
+        if (!$s['mod_block']) throw new CommunityRefusal(403, t('mod_no_blocks'));
+        if ($active && $by === 'admin') throw new CommunityRefusal(403, t('mod_admin_block'));
+        if ($days === 0 || $days > $s['mod_max_days']) throw new CommunityRefusal(403, t('mod_block_days', $s['mod_max_days']));
+    }
+    if ($days < 0) {
+        q("UPDATE zs_web_members SET {$what}_until=0, {$what}_by=NULL, {$what}_reason='' WHERE id=?", [(int) $subject['id']]);
+        community_log($actor, 'unblock_' . $what, $subject);
+        return;
+    }
+    $new = $days === 0 ? COMMUNITY_FOREVER : time() + $days * 86400;
+    $by = $actor[0] === 'admin' ? 'admin' : 'mod';
+    q("UPDATE zs_web_members SET {$what}_until=?, {$what}_by=?, {$what}_reason=? WHERE id=?", [$new, $by, mb_substr($reason, 0, 200), (int) $subject['id']]);
+    community_log($actor, 'block_' . $what, $subject, 0, '', '', ($days === 0 ? t('block_forever') : t('n_days', $days)) . ($reason !== '' ? ' · ' . $reason : ''));
+}
+
+// ---------------- lists ----------------
+
+function community_like(string $q): string
+{
+    return '%' . addcslashes($q, '%_\\') . '%';
+}
+
+// One page of a list: favourites (sort new|old|az|za) or ratings (kind map|run; sort new|old|best|worst|az|za).
+// $o: sid (0 = all servers), q, sort, page, per, kind, states (true: also held and hidden).
+function community_list_page(string $list, string $owner, array $o): array
+{
+    $per = $o['per'] ?? 30;
+    if ($list === 'fav') {
+        $where = 'owner=UNHEX(?)';
+        $args = [$owner];
+        $orders = ['new'=>'created DESC', 'old'=>'created', 'az'=>'name', 'za'=>'name DESC'];
+        $table = 'zs_web_favorites';
+        $fields = 'server_id, target, name, created AS at';
+    } else {
+        $where = 'owner=UNHEX(?) AND kind=?';
+        $args = [$owner, $o['kind'] ?? 'map'];
+        if (empty($o['states'])) $where .= " AND state='counted'";
+        $orders = ['new'=>'updated DESC', 'old'=>'updated', 'best'=>'score DESC, updated DESC', 'worst'=>'score, updated DESC', 'az'=>'name', 'za'=>'name DESC'];
+        $table = 'zs_web_member_ratings';
+        $fields = 'server_id, kind, target, name, map, score, state, updated AS at';
+    }
+    if (!empty($o['sid'])) {
+        $where .= ' AND server_id=?';
+        $args[] = (int) $o['sid'];
+    }
+    if (($o['q'] ?? '') !== '') {
+        $where .= ' AND name LIKE ?';
+        $args[] = community_like($o['q']);
+    }
+    $total = (int) val("SELECT COUNT(*) FROM $table WHERE $where", $args);
+    [$off, $pages, $page, $per] = paging($total, (int) ($o['page'] ?? 1), $per);
+    $order = $orders[$o['sort'] ?? 'new'] ?? reset($orders);
+    $items = $total ? rows("SELECT $fields FROM $table WHERE $where ORDER BY $order, target LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
+    return [$items, $total, $pages, $page];
+}
+
+// The averages of the maps or runs on one page: [sid][target] => [count, mean steps].
+function community_averages(string $kind, array $items): array
+{
+    $pairs = $args = [];
+    foreach ($items as $r) {
+        $pairs[] = '(?,?)';
+        array_push($args, (int) $r['server_id'], (string) $r['target']);
+    }
+    if (!$pairs) return [];
+    $out = [];
+    foreach (rows('SELECT server_id, target, COUNT(*) AS n, AVG(score) AS mean FROM zs_web_ratings WHERE kind=? AND (server_id, target) IN ('
+        . implode(',', $pairs) . ') GROUP BY server_id, target', array_merge([$kind], $args)) as $r) {
+        $out[(int) $r['server_id']][(string) $r['target']] = [(int) $r['n'], (float) $r['mean']];
+    }
+    return $out;
+}
+
+function community_item_url(array $r): string
+{
+    $sid = (int) $r['server_id'];
+    if (($r['kind'] ?? 'map') === 'run') {
+        $run = (int) strtok((string) $r['target'], '@');
+        return url(['s'=>$sid, 'p'=>'run', 'run'=>$run]);
+    }
+    return url(['s'=>$sid, 'p'=>'map', 'map'=>(string) ($r['map'] ?? '') !== '' ? $r['map'] : $r['name']]);
+}
+
+// The list with its search, sort, server filter (when $servers), kinds (ratings) and pages.
+// $base: the page's own parameters; $own: the viewer owns the list (hearts and states).
+function community_list_view(string $list, array $member, array $base, bool $own, bool $servers, int $fixedSid = 0): void
+{
+    $kinds = ['map'=>t('rated_maps'), 'run'=>t('rated_runs')];
+    $kind = $list === 'rated' && isset($kinds[get_str('kind', 4)]) ? get_str('kind', 4) : 'map';
+    $sorts = $list === 'fav'
+        ? ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')]
+        : ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'best'=>t('sort_best'), 'worst'=>t('sort_worst'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')];
+    $sort = isset($sorts[get_str('sort', 8)]) ? get_str('sort', 8) : 'new';
+    $q = get_str('q', 64);
+    $all = registered_servers();
+    $sid = $fixedSid ?: ($servers && isset($all[get_int('fs')]) ? get_int('fs') : 0);
+    $params = $base + ['q'=>$q, 'sort'=>$sort === 'new' ? '' : $sort, 'fs'=>$servers && $sid ? $sid : '', 'kind'=>$list === 'rated' && $kind !== 'map' ? $kind : ''];
+    [$items, $total, $pages, $page] = community_list_page($list === 'fav' ? 'fav' : 'rated', (string) $member['owner_hex'],
+        ['sid'=>$sid, 'q'=>$q, 'sort'=>$sort, 'page'=>get_int('lp', 1), 'kind'=>$kind, 'states'=>$own]);
+    if ($list === 'rated') {
+        echo '<nav class="filters" aria-label="' . h(t('rated_kinds')) . '">';
+        foreach ($kinds as $k => $label) {
+            echo '<a class="chip' . ($k === $kind ? ' on' : '') . '" href="' . h(url(array_merge($params, ['kind'=>$k === 'map' ? '' : $k]))) . '">' . h($label) . '</a>';
+        }
+        echo '</nav>';
+    }
+    echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">';
+    foreach ($base as $k => $v) echo '<input type="hidden" name="' . h($k) . '" value="' . h((string) $v) . '">';
+    if (!isset($base['s']) && count(cfg('servers', [])) > 1) echo '<input type="hidden" name="s" value="' . h((string) server_scope_param()) . '">';
+    if ($list === 'rated' && $kind !== 'map') echo '<input type="hidden" name="kind" value="' . h($kind) . '">';
+    echo '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . h(t('find_map')) . '" aria-label="' . h(t('find_map')) . '">';
+    if ($servers && count($all) > 1) {
+        echo '<select name="fs" aria-label="' . h(t('network_servers')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
+        foreach ($all as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $sid ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
+        echo '</select>';
+    }
+    echo '<select name="sort" aria-label="' . h(t('allmaps_sort')) . '">';
+    foreach ($sorts as $k => $label) echo '<option value="' . h($k) . '"' . ($k === $sort ? ' selected' : '') . '>' . h($label) . '</option>';
+    echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button>'
+        . '<span class="count">' . h(t('community_count', fmt_num($total))) . '</span></form>';
+    if (!$items) {
+        echo '<p class="dim">' . h(t($q !== '' ? 'search_none' : ($list === 'fav' ? 'fav_empty' : 'rated_empty'))) . '</p>';
+        return;
+    }
+    $averages = community_averages($list === 'fav' ? 'map' : $kind, $items);
+    echo '<div class="scroll"><table class="list community-list"><thead><tr>' . ($list === 'fav' || $kind === 'map' ? '<th class="thumbcell"></th>' : '')
+        . '<th>' . h(t($list === 'fav' || $kind === 'map' ? 'map' : 'run')) . '</th>'
+        . ($servers && count($all) > 1 ? '<th>' . h(t('list_server')) . '</th>' : '')
+        . ($list === 'rated' ? '<th>' . h(t('rated_score')) . '</th>' : '') . '<th>' . h(t('stars_map_short')) . '</th>'
+        . '<th class="r">' . h(t($list === 'fav' ? 'fav_added_at' : 'rated_at')) . '</th>' . ($own && $list === 'fav' ? '<th></th>' : '') . '</tr></thead><tbody>';
+    foreach ($items as $r) {
+        $rsid = (int) $r['server_id'];
+        $link = community_item_url($r + ['kind'=>$list === 'fav' ? 'map' : $r['kind']]);
+        $mapName = $list === 'fav' ? (string) $r['name'] : ((string) $r['map'] !== '' ? (string) $r['map'] : (string) $r['name']);
+        [$n, $mean] = $averages[$rsid][(string) $r['target']] ?? [0, null];
+        echo '<tr>' . ($list === 'fav' || $kind === 'map' ? '<td class="thumbcell">' . map_thumb_preview($mapName, 'sm', $rsid) . '</td>' : '')
+            . '<td class="mapname-cell"><a href="' . h($link) . '">' . h((string) $r['name']) . '</a>';
+        if ($list === 'rated' && $own && $r['state'] !== 'counted') {
+            echo ' <span class="badge ' . ($r['state'] === 'held' ? 'warn' : 'bad') . '">' . h(t('state_' . $r['state'])) . '</span>';
+        }
+        echo '</td>' . ($servers && count($all) > 1 ? '<td>' . h($all[$rsid]['name'] ?? ('#' . $rsid)) . '</td>' : '');
+        if ($list === 'rated') echo '<td class="map-score"><span class="table-score">' . rating_stars((float) $r['score']) . '<small>' . h(rating_value((int) $r['score'] / 2)) . '</small></span></td>';
+        echo '<td class="map-score">' . rating_table_stars($n, $mean, $link . '#rating') . '</td><td class="r dim">' . h(community_date((int) $r['at'], false)) . '</td>';
+        if ($own && $list === 'fav') echo '<td class="fav-cell">' . community_heart($rsid, (string) $r['name'], true) . '</td>';
+        echo '</tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, $params, '', 'lp');
+}
+
+// The account behind a game profile, when its lists may be shown: [member, owner] or null.
+function community_profile_member(int $sid, int $pid): ?array
+{
+    if (!community_ready()) return null;
+    $identity = profile_identity($sid, $pid);
+    if ($identity === null) return null;
+    $member = community_member_by_owner(community_owner($identity));
+    if ($member === null) return null;
+    return $member;
+}
+
+// The two sections of a profile: the first 12 favourites and ratings of this server, by the visibility.
+function community_profile_sections(int $sid, int $pid): void
+{
+    $member = community_profile_member($sid, $pid);
+    if ($member === null) return;
+    $own = ($v = community_viewer()) !== null && hash_equals(strtolower((string) $member['owner_hex']), $v['owner']);
+    foreach (['fav'=>'favorites', 'rated'=>'ratings'] as $list => $param) {
+        if ($list === 'fav' && !community_set('fav_enabled')) continue;
+        if (!community_may_view($member, $list)) continue;
+        [$items, $total] = community_list_page($list, (string) $member['owner_hex'], ['sid'=>$sid, 'sort'=>'new', 'page'=>1, 'per'=>12, 'kind'=>'map']);
+        $runs = $list === 'rated' ? (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind='run' AND state='counted'",
+            [(string) $member['owner_hex'], $sid]) : 0;
+        if (!$total && !$runs && !$own) continue;
+        echo '<section class="card community-section" id="' . h($param) . '"><h2>' . site_icon($list === 'fav' ? 'heart' : 'star')
+            . h(t($list === 'fav' ? 'fav_title' : 'rated_title')) . ' <span class="dim">' . h(fmt_num($total + $runs)) . '</span></h2>';
+        if ($own) echo '<p class="dim small">' . h(t('list_seen_by', community_visibility_label(community_visibility($member, $list)))) . '</p>';
+        if (!$items) {
+            echo '<p class="dim">' . h(t($list === 'fav' ? 'fav_empty' : 'rated_empty')) . '</p>';
+        } else {
+            echo '<ul class="community-chips">';
+            foreach ($items as $r) {
+                $name = (string) $r['name'];
+                echo '<li><a href="' . h(url(['s'=>$sid, 'p'=>'map', 'map'=>$name])) . '">' . map_thumb($name, 'xs', $sid) . '<span>' . h($name) . '</span>'
+                    . ($list === 'rated' ? '<small>' . rating_stars((float) $r['score']) . '</small>' : '') . '</a></li>';
+            }
+            echo '</ul>';
+        }
+        if ($total + $runs > count($items)) {
+            echo '<p><a class="btn" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>$param])) . '">' . h(t('list_all', fmt_num($total + $runs))) . '</a></p>';
+        }
+        echo '</section>';
+    }
+}
+
+// p=player&list=favorites|ratings: the whole list of this server's items.
+function community_profile_list(int $sid, int $pid, string $name, string $param): bool
+{
+    $list = $param === 'favorites' ? 'fav' : ($param === 'ratings' ? 'rated' : '');
+    if ($list === '') return false;
+    $member = community_profile_member($sid, $pid);
+    header('X-Robots-Tag: noindex, nofollow');
+    page_head(t($list === 'fav' ? 'fav_title' : 'rated_title') . ' · ' . $name, 'players');
+    echo '<p class="crumbs"><a href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid])) . '">' . site_icon('prev') . h($name) . '</a></p>'
+        . '<h1>' . site_icon($list === 'fav' ? 'heart' : 'star') . h(t($list === 'fav' ? 'fav_title' : 'rated_title')) . ' <span class="dim">' . h($name) . '</span></h1>';
+    if ($member === null || ($list === 'fav' && !community_set('fav_enabled')) || !community_may_view($member, $list)) {
+        echo '<section class="card"><p class="dim">' . h(t(community_viewer() === null ? 'list_signin' : 'list_hidden')) . '</p>'
+            . (community_viewer() === null && !is_admin() ? '<p><a class="btn" href="' . h(player_signin_url()) . '">' . site_icon('signin') . h(t('log_in')) . '</a></p>' : '')
+            . '</section>';
+        page_foot();
+        return true;
+    }
+    $own = ($v = community_viewer()) !== null && hash_equals(strtolower((string) $member['owner_hex']), $v['owner']);
+    echo '<section class="card">';
+    community_list_view($list, $member, ['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>$param], $own, false, $sid);
+    echo '</section>';
+    page_foot();
+    return true;
+}

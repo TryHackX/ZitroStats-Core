@@ -1,0 +1,412 @@
+<?php
+declare(strict_types=1);
+
+function rot_label(string $en,string $pl): string { return lang()==='pl' ? $pl : $en; }
+
+function rotation_dir(int $sid): ?string
+{
+    $root=(string)(cfg('rotation_dirs',[])[$sid] ?? '');
+    if ($root==='' || !isset(registered_servers()[$sid])) return null;
+    $dir=realpath($root);
+    if (!$dir || !is_dir($dir.'/inbox')) return null;
+    foreach ([ZS_ROOT,$_SERVER['DOCUMENT_ROOT'] ?? ''] as $web) {
+        if ($web!=='' && ($base=realpath($web)) && ($dir===$base || str_starts_with($dir,$base.DIRECTORY_SEPARATOR))) return null;
+    }
+    return $dir;
+}
+
+function rotation_catalog(int $sid): array
+{
+    static $cache=[];
+    if (!isset($cache[$sid])) {
+        $dir=rotation_dir($sid);
+        $cache[$sid]=$dir ? read_json_file($dir.'/catalog.json',[],32) : [];
+    }
+    return $cache[$sid];
+}
+
+function rotation_link(): string
+{
+    return '<a class="btn small" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a>';
+}
+
+function rotation_map_link(int $sid,string $map): string
+{
+    foreach (rotation_catalog($sid)['rows'] ?? [] as $row)
+        if (strcasecmp($row['name'],$map)===0 && !empty($row['members']))
+            return rotation_zip_link($sid,$row['name']);
+    return '';
+}
+
+function rotation_zip_link(int $sid,string $map): string
+{
+    return '<a class="btn small" rel="nofollow" href="'.h(url(['s'=>$sid,'p'=>'maplist','download'=>'map','map'=>$map])).'">'
+        .site_icon('download').' '.h(rot_label('Download map (ZIP)','Pobierz mapę (ZIP)')).'</a>';
+}
+
+function rotation_shortcut(int $sid,string $map): string
+{
+    if (!is_admin() || !($catalog=rotation_catalog($sid))) return '';
+    $names=array_column($catalog['rows'],'name');
+    $in=in_array(mb_strtolower($map),array_map('mb_strtolower',$names),true);
+    return rotation_button($sid,$map,$catalog['revision'],$in);
+}
+
+// A removal reaches the game host only after ROTATION_UNDO_SECONDS: until then "Restore" cancels it
+// (tools/map_rotation.py leaves a job alone before its not_before and claims it by renaming it).
+const ROTATION_UNDO_SECONDS = 30;
+// the log of the admins' changes of a rotation: trimmed to its newest ROTATION_LOG_KEEP lines past ROTATION_LOG_MAX bytes
+const ROTATION_LOG_MAX = 1048576;
+const ROTATION_LOG_KEEP = 4000;
+
+function rotation_button(int $sid,string $name,string $revision,bool $in): string
+{
+    // a removal asks in a large dialog (assets/app.js) and can be undone for a while; without the script the
+    // browser asks, and the admin page lists the removals that still wait (with their "Restore")
+    $ask=$in ? ' data-rotation-remove data-map="'.h($name).'" data-confirm="'.h(rotation_remove_question($sid,$name)).'"' : ' data-rotation-add data-map="'.h($name).'"';
+    return rotation_texts().'<form method="post" class="rotation-action"'.$ask.' action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
+        .'<input type="hidden" name="revision" value="'.h($revision).'"><input type="hidden" name="name" value="'.h($name).'">'
+        .'<button class="btn small" name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
+        .h($in?rot_label('Remove from rotation','Usuń z rotacji'):rot_label('Add to rotation','Dodaj do rotacji')).'</button></form>';
+}
+
+function rotation_remove_question(int $sid,string $name): string
+{
+    $server=registered_servers()[$sid]['name'] ?? '';
+    return sprintf(rot_label('Remove %s from the rotation of %s? It leaves the list of maps and the votes in %d seconds; until then "Restore" brings it back.',
+        'Usunąć mapę %s z rotacji serwera %s? Zniknie z listy map i z głosowań za %d sekund; do tego czasu „Przywróć” ją zostawi.'),
+        $name,$server,ROTATION_UNDO_SECONDS);
+}
+
+// the words of the removal dialog and its countdown, once a page (read by assets/app.js)
+function rotation_texts(): string
+{
+    static $done=false;
+    if ($done) return '';
+    $done=true;
+    return '<span hidden id="rotation-texts" data-title="'.h(rot_label('Remove the map from the rotation?','Usunąć mapę z rotacji?')).'"'
+        .' data-ok="'.h(rot_label('Remove from rotation','Usuń z rotacji')).'" data-cancel="'.h(rot_label('Cancel','Anuluj')).'"'
+        .' data-undo="'.h(rot_label('Restore (%d s)','Przywróć (%d s)')).'" data-removed="'.h(rot_label('Removed','Usunięto')).'"'
+        .' data-restored="'.h(rot_label('Restored: the map stays in the rotation.','Przywrócono: mapa zostaje w rotacji.')).'"'
+        .' data-queued="'.h(rot_label('Queued','W kolejce')).'"'
+        .' data-failed="'.h(rot_label('Not done: %s','Nie udało się: %s')).'"></span>';
+}
+
+// the removals still waiting in the inbox of the game host: [id => [name, until]] (until may be past: the
+// game host has not taken it yet)
+function rotation_pending_removals(string $dir): array
+{
+    $out=[];
+    foreach ((array)glob($dir.'/inbox/*.json') as $file) {
+        $id=basename((string)$file,'.json');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id) || @filesize($file)>65536) continue;
+        $job=json_decode((string)@file_get_contents($file),true);
+        if (is_array($job) && ($job['action']??'')==='remove' && is_int($job['not_before']??null) && is_string($job['name']??null))
+            $out[$id]=['name'=>$job['name'],'until'=>$job['not_before']];
+    }
+    uasort($out,static fn($a,$b)=>$a['until']<=>$b['until']);
+    return $out;
+}
+
+// "Restore": the waiting removal $id is cancelled (its file renamed away, so the game host never takes it).
+// Null when it is too late (the game host took it) or $id is no waiting removal.
+function rotation_cancel(string $dir,string $id): ?array
+{
+    if (!preg_match('/^[a-f0-9]{32}$/D',$id)) return null;
+    $file=$dir.'/inbox/'.$id.'.json';
+    $job=is_file($file) && @filesize($file)<=65536 ? json_decode((string)@file_get_contents($file),true) : null;
+    if (!is_array($job) || ($job['action']??'')!=='remove' || !isset($job['not_before'])) return null;
+    $gone=$dir.'/inbox/'.$id.'.cancel';
+    if (!@rename($file,$gone)) return null;
+    @unlink($gone);
+    return $job;
+}
+
+// One change of the rotation of $sid in its log (who, when, what): the admin page and the history show it.
+function rotation_log(int $sid,array $entry): void
+{
+    $file=site_state_path('rotation-log-'.$sid.'.jsonl');
+    try {
+        $line=json_encode(['t'=>time(),'who'=>admin_name()]+$entry,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+        $h=fopen($file,'c+b');
+        if ($h===false) throw new RuntimeException('cannot open '.basename($file));
+        try {
+            if (!flock($h,LOCK_EX)) throw new RuntimeException('cannot lock '.basename($file));
+            $size=(int)fstat($h)['size'];
+            if ($size>ROTATION_LOG_MAX) {
+                $lines=preg_split('/\n/',trim((string)stream_get_contents($h,-1,0)),-1,PREG_SPLIT_NO_EMPTY);
+                $kept=implode("\n",array_slice($lines,-ROTATION_LOG_KEEP))."\n";
+                ftruncate($h,0);
+                rewind($h);
+                fwrite($h,$kept);
+            }
+            fseek($h,0,SEEK_END);
+            fwrite($h,$line);
+            fflush($h);
+        } finally {
+            flock($h,LOCK_UN);
+            fclose($h);
+        }
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: rotation log: '.$e->getMessage());
+    }
+}
+
+// the log entry of a request to the game host: which maps it adds or removes (a saved list against the list now)
+function rotation_log_entry(string $dir,array $catalog,array $job): array
+{
+    $action=$job['action'];
+    if ($action==='add') return ['what'=>'add','map'=>$job['name']];
+    if ($action==='remove') return ['what'=>'remove','map'=>$job['name'],'wait'=>ROTATION_UNDO_SECONDS];
+    if ($action==='replace') {
+        $old=array_column($catalog['rows']??[],'name');
+        $added=array_values(array_udiff($job['names'],$old,'strcasecmp'));
+        $removed=array_values(array_udiff($old,$job['names'],'strcasecmp'));
+        return ['what'=>'replace','count'=>count($job['names']),'n_added'=>count($added),'added'=>array_slice($added,0,40),
+            'n_removed'=>count($removed),'removed'=>array_slice($removed,0,40)];
+    }
+    $review=preg_match('/^[a-f0-9]{32}$/D',(string)($job['ref']??'')) ? read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16) : [];
+    $maps=array_slice(array_values(array_filter(array_column((array)($review['maps']??[]),'name'),'is_string')),0,40);
+    return ['what'=>$action,'ref'=>(string)($job['ref']??''),'maps'=>$maps];
+}
+
+// the log of $sid, newest first
+function rotation_log_entries(int $sid): array
+{
+    $file=site_state_path('rotation-log-'.$sid.'.jsonl');
+    $out=[];
+    $data=is_file($file) ? (string)@file_get_contents($file,false,null,0,2*ROTATION_LOG_MAX) : '';
+    foreach (preg_split('/\n/',$data,-1,PREG_SPLIT_NO_EMPTY) as $line) {
+        $e=json_decode($line,true);
+        if (is_array($e) && is_int($e['t']??null) && is_string($e['what']??null)) $out[]=$e;
+    }
+    return array_reverse($out);
+}
+
+// a log entry in words
+function rotation_log_text(array $e): string
+{
+    $list=static fn(array $names,int $count)=>implode(', ',array_map('strval',$names)).($count>count($names)?' … (+'.($count-count($names)).')':'');
+    $map=(string)($e['map']??'');
+    switch ($e['what']) {
+        case 'add': return sprintf(rot_label('added %s','dodano %s'),$map);
+        case 'remove': return sprintf(rot_label('removed %s (%d s to undo)','usunięto %s (%d s na cofnięcie)'),$map,(int)($e['wait']??ROTATION_UNDO_SECONDS));
+        case 'undo': return sprintf(rot_label('restored %s (the removal undone)','przywrócono %s (cofnięto usunięcie)'),$map);
+        case 'replace':
+            $parts=[];
+            if (!empty($e['n_added'])) $parts[]=rot_label('added','dodano').': '.$list((array)($e['added']??[]),(int)$e['n_added']);
+            if (!empty($e['n_removed'])) $parts[]=rot_label('removed','usunięto').': '.$list((array)($e['removed']??[]),(int)$e['n_removed']);
+            if (!$parts) $parts[]=rot_label('changed the order','zmieniono kolejność');
+            return sprintf(rot_label('saved the list (maps: %d): %s','zapisano listę (map: %d): %s'),(int)($e['count']??0),implode('; ',$parts));
+        case 'approve': return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+        case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+        case 'deduplicate': return rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
+        case 'policy': return rot_label('changed the upload policy','zmieniono zasady wysyłania');
+        case 'downloads': return rot_label('changed the download limits','zmieniono limity pobierania');
+    }
+    return (string)$e['what'];
+}
+
+// the log as a table: $limit entries from $skip
+function rotation_log_table(array $entries,bool $server=false,array $names=[]): string
+{
+    if (!$entries) return '<p class="dim">'.h(rot_label('No changes yet.','Nie ma jeszcze zmian.')).'</p>';
+    $html='<div class="table-scroll"><table class="list rotation-log"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
+        .($server?'<th>'.h(rot_label('Server','Serwer')).'</th>':'').'<th>'.h(rot_label('Who','Kto')).'</th><th>'
+        .h(rot_label('What','Co')).'</th></tr></thead><tbody>';
+    foreach ($entries as $e) {
+        $html.='<tr><td class="nowrap">'.h(date('Y-m-d H:i:s',$e['t'])).'</td>'.($server?'<td>'.h($names[$e['sid']??0]??'').'</td>':'')
+            .'<td>'.h((string)($e['who']??'') ?: '—').'</td><td>'.h(rotation_log_text($e)).'</td></tr>';
+    }
+    return $html.'</tbody></table></div>';
+}
+
+function rotation_policy(int $sid): array
+{
+    return read_json_file(site_state_path('map-uploads-'.$sid.'.json'),[],8)
+        + ['group'=>'off','count'=>3,'period'=>1,'unit'=>'hours','size'=>12,'daily'=>32];
+}
+
+function rotation_can_upload(array $policy): bool
+{
+    return match ($policy['group']) {
+        // everybody only with an outside captcha (the site's own code is easy for a robot); else as members
+        'all'=>captcha_provider_ready() || player_rating_identity()!==null || is_admin(),
+        'members'=>player_rating_identity()!==null || is_admin(), 'admins'=>is_admin(), default=>false
+    };
+}
+
+function rotation_download_policy(int $sid): array
+{
+    return read_json_file(site_state_path('map-downloads-'.$sid.'.json'),[],8)+['parallel'=>4,'daily'=>0];
+}
+
+// Keep the returned file handle alive through the transfer. OS locks also
+// disappear if a PHP worker exits before it can clean up.
+// one transfer at a time from one network (APCu, given back when the request ends); true without APCu
+function rotation_client_transfer(int $sid): bool
+{
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return true;
+    $key='zitrostats.transfer.'.$sid.'.'.hash('sha256',ZS_ROOT.'|'.client_network());
+    apcu_add($key,0,3600);
+    $n=apcu_inc($key);
+    if ($n===false) return true;
+    if ($n>1) { apcu_dec($key); return false; }
+    register_shutdown_function(static function () use ($key): void { apcu_dec($key); });
+    return true;
+}
+
+function rotation_download_slot(int $sid)
+{
+    header('Cache-Control: private, no-store');
+    header('X-Robots-Tag: noindex, nofollow');
+    if (!rotation_client_transfer($sid)) {
+        header('Retry-After: 30');
+        page_error(429,rot_label('Another download from your network is still running.','Inne pobieranie z Twojej sieci jeszcze trwa.'));
+        return null;
+    }
+    $prefix='map-transfer-'.$sid;
+    $gate=fopen(site_state_path($prefix.'.lock'),'c');
+    if (!$gate || !flock($gate,LOCK_EX)) throw new RuntimeException('Cannot lock download quota');
+    try {
+        $policy=rotation_download_policy($sid);
+        $active=0;
+        $slot=null;
+        for ($i=0;$i<4;++$i) {
+            $candidate=fopen(site_state_path($prefix.'-'.$i.'.lock'),'c');
+            if (!$candidate) throw new RuntimeException('Cannot open download slot');
+            if (!flock($candidate,LOCK_EX|LOCK_NB,$busy)) {
+                if (!$busy) throw new RuntimeException('Cannot check download slot');
+                ++$active;
+            } elseif ($slot===null) {
+                $slot=$candidate;
+                continue;
+            }
+            fclose($candidate);
+        }
+        if ($active >= $policy['parallel'] || !$slot) {
+            header('Retry-After: 5');
+            page_error(429,rot_label('All download slots are busy. Try again shortly.','Wszystkie miejsca pobierania są zajęte. Spróbuj ponownie za chwilę.'));
+            return null;
+        }
+        $file=$prefix.'-count.json';
+        $path=site_state_path($file);
+        $now=time();
+        $day=gmdate('Y-m-d',$now);
+        $row=read_json_file($path,[],8);
+        $count=($row['day']??'')===$day ? (int)$row['count'] : 0;
+        // one network may take a quarter of the daily limit (at least 3): a crawler does not use it up for all
+        if ($policy['daily']>0 && ($count >= $policy['daily'] || !client_rate_ok('download-'.$sid,max(3,intdiv($policy['daily'],4)),86400))) {
+            header('Retry-After: '.(86400-$now%86400));
+            page_error(429,rot_label('The daily download limit resets at 00:00 UTC.','Dzienny limit pobrań odnawia się o 00:00 UTC.'));
+            return null;
+        }
+        write_site_file($file,json_encode(['day'=>$day,'count'=>$count+1],JSON_THROW_ON_ERROR));
+        return $slot;
+    } finally { fclose($gate); }
+}
+
+function rotation_input_error(string $text): void { throw new DomainException($text); }
+
+function rotation_write(string $path,array $value): void
+{
+    $tmp=tempnam(dirname($path),'.pending-');
+    try {
+        $data=json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        if (!$tmp || file_put_contents($tmp,$data)!==strlen($data) || !chmod($tmp,0660) || !rename($tmp,$path)) throw new RuntimeException('Cannot write rotation request');
+    } finally { if ($tmp && is_file($tmp)) unlink($tmp); }
+}
+
+function rotation_queue(string $dir,array $job,?string $id=null): string
+{
+    $id??=bin2hex(random_bytes(16));
+    rotation_write($dir.'/inbox/'.$id.'.json',['id'=>$id]+$job);
+    return $id;
+}
+
+// Read bounded ZIP metadata before reserving disk space or scheduling the
+// worker. Decompression and validation of game data belong to the game host.
+function rotation_upload_archive(string $path,int $bytes): void
+{
+    $invalid=rot_label('Choose a valid map ZIP (up to 768 entries).','Wybierz prawidłowy ZIP z mapami (do 768 pozycji).');
+    $file=fopen($path,'rb');
+    if (!$file) throw new RuntimeException('Cannot read upload');
+    try {
+        if (fread($file,4)!=="PK\x03\x04" || fseek($file,max(0,$bytes-65557))!==0) rotation_input_error($invalid);
+        $tail=stream_get_contents($file,65557);
+    } finally { fclose($file); }
+    $end=is_string($tail) ? strrpos($tail,"PK\x05\x06") : false;
+    if ($end===false || strlen($tail)-$end<22) rotation_input_error($invalid);
+    $entry=unpack('vdisk/vstart/vlocal/vtotal/Vsize/Voffset/vcomment',substr($tail,$end+4,18));
+    if ($entry['disk'] || $entry['start'] || $entry['local']!==$entry['total'] || $entry['total']<1 || $entry['total']>768
+        || $entry['size']>1048576 || $entry['comment']!==strlen($tail)-$end-22
+        || $entry['size']+$entry['offset']!==$bytes-strlen($tail)+$end) rotation_input_error($invalid);
+    if (!class_exists('ZipArchive')) return;
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::RDONLY)!==true) rotation_input_error($invalid);
+    try {
+        if ($zip->numFiles!==$entry['total']) rotation_input_error($invalid);
+        $maps=0;
+        for ($i=0;$i<$zip->numFiles;++$i) {
+            $name=$zip->getNameIndex($i);
+            if (is_string($name) && preg_match('~^maps/[^/\\\\]+\.[pP][mM][sS]$~D',$name)) ++$maps;
+        }
+        if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 PMS files in maps/.','Umieść od 1 do 16 plików PMS w katalogu maps/.'));
+    } finally { $zip->close(); }
+}
+
+function rotation_upload(string $dir,int $sid,array $policy): string
+{
+    if (!rotation_can_upload($policy) || !csrf_ok()) rotation_input_error(t('form_expired'));
+    if (captcha_for('upload')) { $valid=captcha_valid('upload'); }
+    else {
+        $nonce=post_str('nonce',24);
+        $entry=$_SESSION['report_challenges'][$nonce] ?? [];
+        unset($_SESSION['report_challenges'][$nonce]);
+        $valid=($entry['until'] ?? 0)>=time() && $entry['run']==='upload:'.$sid && hash_equals($entry['answer'],strtoupper(post_str('code',8)));
+    }
+    if (!$valid) rotation_input_error(t('captcha_failed'));
+    $f=$_FILES['package'] ?? [];
+    if (($f['error'] ?? -1)!==UPLOAD_ERR_OK || !is_string($f['tmp_name']??null) || !is_string($f['name']??null)
+        || !is_uploaded_file($f['tmp_name']) || strtolower(pathinfo($f['name'],PATHINFO_EXTENSION))!=='zip')
+        rotation_input_error(rot_label('Choose a ZIP within the upload limit.','Wybierz ZIP mieszczący się w limicie.'));
+    $bytes=filesize($f['tmp_name']);
+    if (!$bytes || $bytes>$policy['size']*1048576) rotation_input_error(rot_label('Package exceeds the size limit.','Paczka przekracza limit rozmiaru.'));
+    rotation_upload_archive($f['tmp_name'],$bytes);
+    $actor=player_rating_identity() ?? (is_admin()?'admin:'.admin_name():'');
+    // the network: an IPv6 /64 counts as one sender
+    $network=community_key('upload-network',client_network());
+    $actor=$actor==='' ? $network : community_key('upload-account',$actor);
+    $ledger=site_state_path('map-upload-quota-'.$sid.'.json');
+    $lock=fopen($ledger.'.lock','c');
+    if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('Cannot lock upload quota');
+    try {
+        $now=time();
+        $window=$policy['period']*['minutes'=>60,'hours'=>3600,'days'=>86400][$policy['unit']];
+        $history=array_filter(read_json_file($ledger,[],16),static fn($r)=>is_array($r) && count($r)>=4);
+        // Retain the longest configurable interval even if the operator changes the policy.
+        $history=array_values(array_filter($history,static fn($r)=>$r[0]>$now-30*86400));
+        $count=$daily=$global=0;
+        foreach ($history as [$ts,$a,$net,$size]) {
+            if ($ts>$now-86400) $global+=$size;
+            if ($a!==$actor && $net!==$network) continue;
+            if ($ts>$now-$window) ++$count;
+            if ($ts>$now-86400) $daily+=$size;
+        }
+        $pending=0;
+        foreach (new DirectoryIterator($dir.'/inbox') as $file)
+            if ($file->isFile() && $file->getExtension()==='zip') $pending+=$file->getSize();
+        if ($count>=$policy['count'] || $daily+$bytes>$policy['daily']*1048576 || $global+$bytes>1024*1048576 || $pending+$bytes>512*1048576 || count($history)>=50000)
+            rotation_input_error(rot_label('Upload quota reached. Try later.','Osiągnięto limit wysyłania. Spróbuj później.'));
+        $id=bin2hex(random_bytes(16));
+        $path=$dir.'/inbox/'.$id.'.zip';
+        if (!move_uploaded_file($f['tmp_name'],$path)) throw new RuntimeException('Cannot stage upload');
+        try {
+            if (!chmod($path,0660)) throw new RuntimeException('Cannot share upload with worker');
+            $history[]=[$now,$actor,$network,$bytes];
+            rotation_write($ledger,$history);
+            try { return rotation_queue($dir,['action'=>'inspect'],$id); }
+            catch (Throwable $e) { array_pop($history); rotation_write($ledger,$history); throw $e; }
+        } catch (Throwable $e) { unlink($path); throw $e; }
+    } finally { fclose($lock); }
+}

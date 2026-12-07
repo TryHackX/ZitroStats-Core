@@ -1,0 +1,75 @@
+<?php
+// ZitroStats website: copy this file to config.php and fill it in.
+// The library writes the tables ([MySQL] Engine = mirror, [Climb] MySQLTables = 1); the website only
+// reads them and inserts the decisions of its admins into zs_climb_decisions (see README.md).
+return [
+    // the name in the title bar and the header
+    'title' => 'ZitroStats',
+
+    // the database the server mirrors into; use install.py grants for the read-only statistics and security tables; admins insert into
+    // zs_climb_decisions only (README.md has the GRANT lines)
+    'db' => [
+        'host' => '127.0.0.1',
+        'port' => 3306,
+        'name' => 'soldat_stats',
+        'user' => 'zitroweb',
+        'pass' => '',
+    ],
+
+    // the servers writing into this database: [MySQL] ServerID => the name shown on the page
+    'server_modes' => [1 => 'climb'],
+    // Optional private writable path for the admin panel's registry. Default: data_dir/servers.json.
+    // 'server_registry_file' => '/var/lib/zitrostats/servers.json',
+    'servers' => [
+        1 => 'Climb server',
+    ],
+
+    // Public HTTPS directory, e.g. https://example.com/stats. Steam sends players back here after login.
+    'public_base_url' => '',
+
+    // Require a run linked to a server demo before listing a Climb map.
+    'climb_maps_require_demo' => true,
+
+    // the admins of the panel: name => password hash. Simplest: run
+    //   php tools/set-admin.php
+    // which keeps them in admins.php next to this file; or paste a hash of tools/hash-password.php
+    // here. Nobody can log in while there is no admin.
+    'admins' => [
+    ],
+
+    // en or pl: the language of the page (a visitor can switch it at the bottom of the page)
+    'language' => 'en',
+
+    // the time zone the dates are shown in (the server writes its own local time)
+    'timezone' => 'Europe/Warsaw',
+
+    // where the server's demos can be downloaded, the file name is added at the end
+    // (e.g. 'https://example.com/demos/'); '' = no demo links
+    'demo_url' => '',
+
+    // the folders the replay viewer draws the maps and the soldier from: the server's folder (maps/) and
+    // the game's folder (textures/, gostek-gfx/, anims/); the first that has a file wins. Empty: the viewer
+    // draws the walls the server sent to the database, without textures.
+    'asset_dirs' => [
+        // 'C:/soldatserver',
+        // 'C:/Program Files (x86)/Steam/steamapps/common/Soldat',
+    ],
+    // Optional local roots for the maps and recordings of each additional game server.
+    'server_asset_dirs' => [
+        // 2 => ['/srv/soldat/rscs'],
+    ],
+
+    // rows on one page of a list
+    'per_page' => 30,
+
+    // Private exchange directories, one per game server running tools/map_rotation.py.
+    // Example: [1 => '/var/lib/soldat-rotations/1', 2 => '/var/lib/soldat-rotations/2']
+    'rotation_dirs' => [],
+    // the code page of the players' names in the demos (the game servers' Windows ANSI code page):
+    // 1250 Central Europe, 1252 Western Europe, 1251 Cyrillic, 65001 UTF-8
+    'demo_codepage' => 1250,
+    // a private writable folder for the server registry, the settings of the admin panel, the thumbnails
+    // and the music tracks; '' = the folder data next to index.php, closed only by .htaccess: better a
+    // folder outside the web root, e.g. '/var/lib/zitrostats' (writable by the web server's user)
+    'data_dir' => '',
+];

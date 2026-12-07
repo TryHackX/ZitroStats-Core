@@ -1,0 +1,73 @@
+<?php
+// ZitroStats website: every page goes through here (?p=<page>).
+declare(strict_types=1);
+
+define('ZS_FONT_REQUEST', ($_GET['p'] ?? '') === 'iconfont');
+require __DIR__ . '/lib/bootstrap.php';
+
+$routes = [
+    'home' => 'public.php', 'maps' => 'public.php', 'map' => 'public.php', 'run' => 'public.php',
+    'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
+    'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
+    'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
+    'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
+];
+$p = get_str('p', 20);
+if (isset($_GET['choose_servers'])) {
+    $ids = $_GET['ids'] ?? [];
+    if (!is_array($ids) || !$ids || count($ids)>count(registered_servers())) {
+        page_error(400,t('select_servers')); exit;
+    }
+    foreach ($ids as $id) {
+        if (!is_string($id) || !ctype_digit($id) || !isset(registered_servers()[(int)$id])) {
+            page_error(400,t('select_servers')); exit;
+        }
+    }
+    $ids = array_unique(array_map('intval',$ids)); sort($ids,SORT_NUMERIC);
+    redirect(url(['s'=>count($ids)===count(registered_servers()) && count($ids)>1 ? 'all' : implode(',',$ids)]));
+}
+if ($p === '') {
+    $p = 'home';
+}
+if (!isset($routes[$p]) || (isset($_GET['s']) && !all_servers_view() &&
+    (!is_string($_GET['s']) || !ctype_digit($_GET['s']) || !isset(registered_servers()[(int)$_GET['s']])))) {
+    page_error(404, t('not_found'));
+    exit;
+}
+
+try {
+    // The public artwork and animation files use the filesystem. Private demo access still checks the admin session.
+    if ($p !== 'api' || !in_array(get_str('f',10), ['asset','music'], true) || all_servers_view()) db();
+} catch (Throwable $e) {
+    error_log('ZitroStats website: ' . $e->getMessage());
+    if ($p === 'api') {
+        require_once __DIR__ . '/pages/api.php';
+        api_out(503, ['error'=>'unavailable']);
+    }
+    page_error(503, t('db_down'));
+    exit;
+}
+
+// a search reads much more than a page: at most 40 a minute from one network
+if ($p !== 'api' && trim((string) ($_GET['q'] ?? '')) !== '' && !client_rate_ok('search', 40, 60)) client_rate_refuse(60);
+
+require __DIR__ . '/pages/' . $routes[$p];
+$html = $p !== 'api';
+if ($html) ob_start();
+try {
+    if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
+    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate'], true)) {
+        if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
+        require_once __DIR__ . '/pages/network.php';
+        network_page($p);
+    } else {
+        $fn = 'page_' . $p;
+        $fn();
+    }
+} catch (Throwable $e) {
+    error_log('ZitroStats website: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    if ($html) {
+        ob_end_clean();
+        page_error(500,t('failed'));
+    } elseif (!headers_sent()) api_out(500,['error'=>'unavailable']);
+}
