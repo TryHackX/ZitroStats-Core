@@ -1,13 +1,9 @@
 <?php
 // The tab "All maps" (lib/allmaps.php): a card for every map file of the server, with its picture (the
-// preview opens on a click), its size and date, whether the rotation has it and a link to its statistics;
-// an admin adds it to the rotation or removes it from there.
+// preview opens on a click), its heart and rating, its size and date, whether the rotation has it and a link to
+// its page; the map with its textures and sceneries as a ZIP; the whole collection as one ZIP (streamed). An
+// admin adds the map to the rotation or removes it, a moderator adds it, a player asks for it (lib/requests.php).
 declare(strict_types=1);
-
-function allmaps_bytes(int $bytes): string
-{
-    return $bytes < 1048576 ? number_format($bytes / 1024, 1, '.', '') . ' KiB' : number_format($bytes / 1048576, 1, '.', '') . ' MiB';
-}
 
 function page_allmaps(): void
 {
@@ -19,6 +15,15 @@ function page_allmaps(): void
     $sid = server_id();
     if (!allmaps_visible($sid)) {
         page_error(404, t('not_found'));
+        return;
+    }
+    $download = get_str('download', 4);
+    if ($download === 'map') {
+        allmaps_download_map($sid, get_str('map', 120));
+        return;
+    }
+    if ($download === 'pack') {
+        allmaps_download_pack($sid, get_str('variant', 4));
         return;
     }
     $settings = allmaps_settings();
@@ -45,6 +50,7 @@ function page_allmaps(): void
     page_head($title, 'allmaps');
     echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . ' <small>' . h(server_name()) . '</small></h1>';
     echo '<p class="dim allmaps-intro">' . h(t('allmaps_intro')) . '</p>';
+    allmaps_pack_bar($sid);
 
     $select = static function (string $name, string $label, array $options, string $value): string {
         $html = '<label><span>' . h($label) . '</span><select name="' . h($name) . '">';
@@ -82,11 +88,18 @@ function page_allmaps(): void
         page_foot();
         return;
     }
-    $catalog = is_admin() ? rotation_catalog($sid) : [];
-    $hearts = community_hearts();
-    $favs = $hearts ? community_fav_marks($sid, array_map(static fn($i) => $index['names'][$i], array_slice($found, $off, $per))) : [];
+    $shown = array_slice($found, $off, $per);
+    $names = array_map(static fn(int $i): string => $index['names'][$i], $shown);
+    // the hearts, ratings and requests of the page: one query each
+    $favs = community_heart_mode() === 'toggle' ? community_fav_marks($sid, $names) : [];
+    $rated = has_table('zs_web_ratings');
+    $scores = $rated ? map_list_scores(array_map(static fn(string $n): array => ['name' => $n], $names), 'name', [$sid]) : [];
+    $mine = $rated ? rating_map_votes($sid, $names) : [];
+    $requests = $rotation !== null ? requests_open_for($sid, 'rotation', $names) : [];
+    $zip = allmaps_settings()['downloads'];
+    $decides = rotation_can_add();
     echo '<ul class="allmaps-grid">';
-    foreach (array_slice($found, $off, $per) as $i) {
+    foreach ($shown as $i) {
         $name = $index['names'][$i];
         $lower = mb_strtolower($name);
         $thumb = allmaps_thumb_url($sid, $name, $index['sizes'][$i], $index['times'][$i]);
@@ -94,23 +107,200 @@ function page_allmaps(): void
             ? '<img class="thumb card-thumb" src="' . h($thumb) . '" width="' . ALLMAPS_THUMB . '" height="' . (int) round(ALLMAPS_THUMB * THUMB_RATIO)
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
-        $caption = isset($profiles[$lower])
-            ? '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower]])) . '" title="' . h(t('allmaps_stats')) . '">' . h($name) . '</a>'
-            : h($name);
+        // every map has its page: the statistics, or the file's facts with its rating (pages/public.php)
+        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
+            . (isset($profiles[$lower]) ? ' title="' . h(t('allmaps_stats')) . '"' : '') . '>' . h($name) . '</a>';
+        $in = $rotation !== null && isset($rotation[$lower]);
+        $request = $requests[$lower] ?? null;
         echo '<li class="allmap">' . map_preview_link($name, $sid, $picture)
-            . '<div class="allmap-body"><strong class="allmap-name">' . $caption . '</strong>'
-            . ($hearts ? community_heart($sid, $name, isset($favs[$lower]), 'allmap-fav') : '')
-            . '<span class="allmap-meta">' . h(allmaps_bytes($index['sizes'][$i])) . ' · <time datetime="' . h(date('Y-m-d', $index['times'][$i])) . '">'
+            . '<div class="allmap-body"><div class="allmap-title"><strong class="allmap-name">' . $caption . '</strong>'
+            . community_list_heart($sid, $name, $favs) . '</div>'
+            . '<span class="allmap-meta">' . h(allmaps_size_text((int) $index['sizes'][$i])) . ' · <time datetime="' . h(date('Y-m-d', $index['times'][$i])) . '">'
             . h(date('Y-m-d', $index['times'][$i])) . '</time></span>';
+        if ($rated) echo '<span class="allmap-score">' . map_list_stars($scores, $name, [$sid], $mine) . '</span>';
         $badges = '';
-        if ($rotation !== null && isset($rotation[$lower])) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
+        if ($in) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
         if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
+        if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
         if ($badges !== '') echo '<span class="allmap-badges">' . $badges . '</span>';
-        if ($catalog) echo rotation_button($sid, $name, (string) $catalog['revision'], isset($rotation[$lower]));
+        $actions = ($zip ? allmaps_zip_link($sid, $name, true) : '') . map_rotation_action($sid, $name, $in, $request);
+        if ($actions !== '') echo '<div class="allmap-actions">' . $actions . '</div>';
         echo '</div></li>';
     }
     echo '</ul>' . pager($page, $pages, $params);
     page_foot();
+}
+
+// The whole collection as one ZIP: its two archives with their sizes, or how far their preparing is.
+function allmaps_pack_bar(int $sid): void
+{
+    $variants = allmaps_pack_variants();
+    if (!$variants) return;
+    $state = allmaps_pack_state($sid);
+    // archives nobody prepared yet: an admin sees where to do it, a visitor nothing
+    if (!$state['fresh'] && !allmaps_pack_begun($sid)) {
+        if (!is_admin()) return;
+        echo '<section class="card allmaps-pack" aria-label="' . h(t('allmaps_pack')) . '"><span class="allmaps-pack-title">' . site_icon('download') . ' '
+            . h(t('allmaps_pack')) . '</span><span class="dim">' . h(t('allmaps_pack_state_none')) . '</span><a class="action" href="'
+            . h(url(['p' => 'admin', 'a' => 'settings']) . '#allmaps') . '">' . site_icon('box') . ' ' . h(t('allmaps_pack_build')) . '</a></section>';
+        return;
+    }
+    echo '<section class="card allmaps-pack" aria-label="' . h(t('allmaps_pack')) . '"><span class="allmaps-pack-title">' . site_icon('download') . ' '
+        . h(t('allmaps_pack')) . '</span>';
+    if ($state['fresh']) {
+        foreach ($variants as $variant) {
+            $v = $state['variants'][$variant];
+            echo '<a class="action" rel="nofollow" href="' . h(url(['p' => 'allmaps', 's' => $sid, 'download' => 'pack', 'variant' => $variant])) . '">'
+                . site_icon('download') . ' ' . h(t('allmaps_pack_' . $variant)) . ' · ZIP · ' . h(allmaps_size_text((int) $v['bytes']))
+                . ' <span class="dim">(' . h(t('allmaps_pack_files', fmt_num((int) $v['files']))) . ')</span></a>';
+        }
+        echo '<small class="dim">' . h(t('allmaps_pack_help')) . '</small>';
+    } else {
+        $total = (int) ($state['total'] ?? 0);
+        $share = ($state['status'] ?? '') === 'building' && $total > 0 ? (int) floor(100 * (int) ($state['done'] ?? 0) / $total) : null;
+        echo '<span class="dim">' . site_icon('pending') . ' ' . h($share === null ? t('allmaps_pack_wait') : t('allmaps_pack_building', $share)) . '</span>';
+        allmaps_pack_refresh_later($sid);
+    }
+    echo '</section>';
+}
+
+// One map with its texture, the texture's edges and its sceneries as a ZIP (built in memory; missing files are
+// listed in missing-assets.txt as in the rotation's archives).
+function allmaps_download_map(int $sid, string $name): void
+{
+    if (!allmaps_settings()['downloads']) {
+        page_error(404, t('not_found'));
+        return;
+    }
+    $file = asset_name_ok($name . '.pms') ? asset_find('pms', $name . '.pms', $sid) : null;
+    $d = $file !== null ? pms_file_details($file) : null;
+    if ($d === null) {
+        page_error(404, t('not_found'));
+        return;
+    }
+    [$files, $missing] = pms_dependency_files($sid, $d);
+    // a map too big for one ZIP is refused by the sizes in its folders, before it takes a download
+    $total = (int) @filesize($file);
+    foreach ($files as $path) $total += (int) @filesize($path);
+    if ($total > ZIP_MAP_MAX) {
+        page_error(413, t('allmaps_zip_big'));
+        return;
+    }
+    // the files are read only for a download that got its slot (HEAD: the headers, without the length)
+    $head = $_SERVER['REQUEST_METHOD'] === 'HEAD';
+    $zip = '';
+    if (!$head) {
+        if (!($slot = rotation_download_slot($sid))) return;
+        $data = @file_get_contents($file);
+        if ($data === false) {
+            page_error(404, t('not_found'));
+            return;
+        }
+        $entries = [['maps/' . basename($file), $data, (int) filemtime($file)]];
+        $total = strlen($data);
+        foreach ($files as $zipName => $path) {
+            $data = @file_get_contents($path);
+            if ($data === false) {
+                $missing[] = $zipName;
+                continue;
+            }
+            $total += strlen($data);
+            if ($total > ZIP_MAP_MAX) {
+                page_error(413, t('allmaps_zip_big'));
+                return;
+            }
+            $entries[] = [$zipName, $data, (int) @filemtime($path)];
+        }
+        unset($data);
+        if ($missing) $entries[] = ['missing-assets.txt', implode("\r\n", $missing) . "\r\n", (int) filemtime($file)];
+        try {
+            $zip = zip_build($entries);
+        } catch (LengthException $e) {
+            page_error(413, t('allmaps_zip_big'));
+            return;
+        }
+        unset($entries);
+    }
+    session_write_close();
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/zip');
+    header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode(pathinfo($file, PATHINFO_FILENAME) . '.zip'));
+    if (!$head) header('Content-Length: ' . strlen($zip));
+    header('Cache-Control: private, no-store');
+    header('X-Robots-Tag: noindex, nofollow');
+    if (!$head) echo $zip;
+}
+
+// The whole collection as one stored ZIP, streamed with its length known (a range continues a broken download).
+function allmaps_download_pack(int $sid, string $variant): void
+{
+    if (!in_array($variant, allmaps_pack_variants(), true)) {
+        page_error(404, t('not_found'));
+        return;
+    }
+    $layout = allmaps_pack_layout($sid, $variant);
+    if ($layout === null) {
+        // not ready: it gets ready in the background once the admin prepared it (or began to)
+        if (!allmaps_pack_begun($sid)) {
+            page_error(404, t('not_found'));
+            return;
+        }
+        allmaps_pack_refresh_later($sid);
+        header('Retry-After: 120');
+        page_error(503, t('allmaps_pack_wait'));
+        return;
+    }
+    // the archive server sends it (tools/pack_server.py): PHP checks the day's limit and signs the way there
+    if (allmaps_pack_server() !== '') {
+        if (!allmaps_pack_budget_ok($sid)) return;
+        header('Cache-Control: private, no-store');
+        header('X-Robots-Tag: noindex, nofollow');
+        if (!allmaps_pack_server_up()) {
+            header('Retry-After: 60');
+            page_error(503, t('allmaps_pack_down'));
+            return;
+        }
+        header('Location: ' . allmaps_pack_link($sid, $variant), true, 303);
+        return;
+    }
+    $size = $layout['size'];
+    $etag = '"' . $layout['etag'] . '"';
+    $part = download_range($size, $etag);
+    if ($part === null) {
+        header('Content-Range: bytes */' . $size);
+        http_response_code(416);
+        return;
+    }
+    $head = $_SERVER['REQUEST_METHOD'] === 'HEAD';
+    // the day's limit (it counts the data sent: allmaps_pack_charge below), then a slot
+    if (!$head && (!allmaps_pack_budget_ok($sid) || !($slot = allmaps_pack_slot($sid)))) return;
+    session_write_close();
+    while (ob_get_level()) ob_end_clean();
+    @set_time_limit(0);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="soldat-' . ($variant === 'full' ? 'maps-full' : 'maps') . '-' . $sid . '.zip"');
+    header('Accept-Ranges: bytes');
+    header('ETag: ' . $etag);
+    header('Cache-Control: private, no-store');
+    header('X-Robots-Tag: noindex, nofollow');
+    // nginx passes it on as it comes (no copy of gigabytes on its disk), and the slot lasts as long as the transfer
+    header('X-Accel-Buffering: no');
+    if ($part[0] > 0 || $part[1] < $size - 1) {
+        http_response_code(206);
+        header('Content-Range: bytes ' . $part[0] . '-' . $part[1] . '/' . $size);
+    }
+    header('Content-Length: ' . ($part[1] - $part[0] + 1));
+    if ($head) return;
+    // what the download sent counts when its request ends: whole, broken off or let go for being too slow
+    $sent = 0;
+    register_shutdown_function(static function () use ($sid, $size, &$sent): void {
+        allmaps_pack_charge($sid, $sent, $size);
+    });
+    if (zip_stored_send($layout, $part[0], $part[1], ALLMAPS_PACK_SECONDS, ALLMAPS_PACK_MIN_RATE, $sent) === 'changed') {
+        // a file changed after the archive was laid out: it is laid out again (its next download gets a new ETag)
+        @unlink(site_state_path('allmaps-pack-' . $sid . '.json'));
+        error_log('ZitroStats website: a file of the archive of all maps changed during a download; the archive is prepared again');
+    }
 }
 
 // the tab over several servers: the servers that show it, each with the number of its maps

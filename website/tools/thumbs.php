@@ -5,16 +5,18 @@
 //   sudo -u www-data nice -n 19 ionice -c3 php tools/thumbs.php      the servers that show the tab
 //   php tools/thumbs.php --server=2 --limit=500                      one server, at most 500 new pictures
 //   php tools/thumbs.php --prune                                     only the clean-up
-// A run stops after --hours (6) and a new run goes on where it stopped: pictures already made are skipped.
+//   php tools/thumbs.php --pack                                      only the archives of all maps (7.2.0)
+// A run stops after --hours (6) and a new run goes on where it stopped: pictures already made are skipped,
+// and so are the files of the archives already read.
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
-$opts = getopt('', ['server:', 'limit:', 'hours:', 'prune', 'quiet', 'help']);
+$opts = getopt('', ['server:', 'limit:', 'hours:', 'prune', 'pack', 'quiet', 'help']);
 if ($opts === false || isset($opts['help'])) {
-    echo "php tools/thumbs.php [--server=ID] [--limit=N] [--hours=H] [--prune] [--quiet]\n";
+    echo "php tools/thumbs.php [--server=ID] [--limit=N] [--hours=H] [--prune | --pack] [--quiet]\n";
     exit(0);
 }
 $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -26,6 +28,30 @@ $quiet = isset($opts['quiet']);
 $say = static function (string $line) use ($quiet): void {
     if (!$quiet) echo date('H:i:s'), ' ', $line, "\n";
 };
+// --pack: the archives of the whole collection that the tab offers (lib/allmaps.php allmaps_pack_build). They
+// have their own lock, so this runs beside the drawing of the pictures.
+if (isset($opts['pack'])) {
+    if (!allmaps_pack_variants()) {
+        $say('The archives of all maps are off (admin: Settings).');
+        exit(0);
+    }
+    $settings = allmaps_settings();
+    $code = 0;
+    foreach (array_keys(registered_servers()) as $sid) {
+        $sid = (int) $sid;
+        if (isset($opts['server']) ? $sid !== (int) $opts['server'] : empty($settings['servers'][$sid])) continue;
+        if (allmaps_pack_state($sid)['fresh']) {
+            $say("server $sid: the archives are ready");
+            continue;
+        }
+        if (!allmaps_pack_build($sid, (int) round(3600 * max(0.05, (float) ($opts['hours'] ?? 6))), $say)) {
+            $say("server $sid: not finished (another run is busy, or the time is up: run it again)");
+            $code = 2;
+        }
+    }
+    exit($code);
+}
+
 $dir = thumb_dir();
 if ($dir === '') {
     fwrite(STDERR, "No writable folder for the pictures (config.php data_dir).\n");

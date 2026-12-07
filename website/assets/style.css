@@ -1274,3 +1274,159 @@ img.thumb.thumb-failed { opacity:.3; }
   .community-filters .count { margin-left:0; width:100%; }
   .mod-table td.mod-actions { white-space:normal; }
 }
+
+/* 7.2.0: the heart by a map's name, the favourites' tile, All maps (downloads, the archive), the technical details,
+   the tools of the preview, the requests, the notifications, the menu's counters and the field of the pager */
+main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content-wide); }
+.map-name { display:flex; align-items:center; gap:.3rem .45rem; min-width:0; }
+.map-name h1 { margin:0; overflow-wrap:anywhere; min-width:0; }
+.map-name .fav-form { margin:0; flex:none; }
+.map-title-fav .fav-btn, .run-map-tools .fav-btn { width:2.35rem; height:2.35rem; font-size:1.15rem; }
+.run-title { flex-wrap:wrap; margin-bottom:.5rem; }
+.run-map-tools { display:inline-flex; align-items:center; gap:.45rem; }
+.map-fav-tile { display:grid; align-content:center; justify-items:center; gap:.35rem; text-align:center; }
+.map-fav-tile .tl { padding:0; }
+.fav-tile-body { display:flex; align-items:center; gap:.55rem; }
+.fav-large .fav-btn { width:2.75rem; height:2.75rem; font-size:1.35rem; border-color:var(--line); }
+.fav-guest .fav-btn:hover { text-decoration:none; }
+.fav-tile-body .fav-count { font-size:1.35rem; line-height:1; font-variant-numeric:tabular-nums; }
+.fav-tile-note { color:var(--dim); font-size:.78rem; line-height:1.25; }
+.map-file-note { display:flex; align-items:center; gap:.45rem; margin:0 0 1rem; }
+
+/* All maps: a card's name with its heart, its stars, its buttons; the archive of the collection */
+.allmap-body { display:flex; flex-direction:column; }
+.allmap-title { display:flex; align-items:flex-start; gap:.2rem; min-width:0; }
+.allmap-title .allmap-name { flex:1; min-width:0; padding-top:.25rem; }
+.allmap-title .fav-form { margin:0; flex:none; }
+.allmap-title .fav-btn { width:1.8rem; height:1.8rem; font-size:.9rem; }
+.allmap-score { display:block; min-height:1.3rem; }
+.allmap-actions { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:auto; padding-top:.3rem; }
+.allmap-actions .rotation-action { margin:0; padding:0; flex:1 1 6.5rem; min-width:0; }
+.allmap-actions .rotation-action .btn { width:100%; }
+.allmap-actions .btn { display:inline-flex; align-items:center; justify-content:center; gap:.3rem; }
+.allmap-actions .allmap-zip { flex:0 0 auto; }
+.allmap-actions .request-badge, .allmap-actions .rotation-queued { align-self:center; }
+.allmaps-pack { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; padding:.75rem .95rem; margin-bottom:.8rem; }
+.allmaps-pack-title { display:inline-flex; align-items:center; gap:.45rem; font-weight:700; }
+.allmaps-pack .action { display:inline-flex; align-items:center; gap:.4rem; padding:.4rem .75rem; border:1px solid var(--line); border-radius:7px;
+  font-weight:600; color:var(--ink); }
+.allmaps-pack .action:hover, .allmaps-pack .action:focus-visible { border-color:var(--accent); text-decoration:none; }
+.allmaps-pack small { flex-basis:100%; }
+
+/* the technical details of a map file (lib/pms.php): folded, in groups */
+.map-tech { padding:0; margin-bottom:1rem; overflow:hidden; }
+.map-tech > summary { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .55rem; padding:.85rem 1rem; cursor:pointer; font-weight:600; list-style:none; }
+.map-tech > summary::-webkit-details-marker { display:none; }
+.map-tech > summary::after { content:""; margin-inline-start:auto; width:.5rem; height:.5rem; border:solid var(--dim); border-width:0 2px 2px 0;
+  transform:rotate(45deg); transition:transform .15s; }
+.map-tech[open] > summary::after { transform:rotate(-135deg); }
+.map-tech > summary .dim { font-weight:400; font-size:.875rem; }
+.map-tech > summary:focus-visible { outline:2px solid var(--link); outline-offset:-2px; }
+.map-tech-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap:1rem 1.5rem; padding:.9rem 1rem 1rem;
+  border-top:1px solid var(--line); }
+.tech-group { min-width:0; }
+.tech-group h3 { margin:0 0 .5rem; font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); }
+.tech-list { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:.3rem .85rem; margin:0; font-size:.875rem; }
+.tech-list dt { color:var(--dim); }
+.tech-list dd { margin:0; overflow-wrap:anywhere; }
+.tech-list dd .badge { margin-inline-start:.2rem; }
+.tech-swatch { width:.95rem; height:.95rem; vertical-align:-.12rem; margin-inline-end:.35rem; }
+.tech-counts, .tech-files { list-style:none; margin:0; padding:0; display:grid; gap:.25rem; font-size:.875rem; }
+.tech-counts li, .tech-files li { display:flex; align-items:center; gap:.45rem; min-width:0; }
+.tech-counts li > span:not(.pt-dot, .tech-n), .tech-files code { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.tech-files { margin-top:.6rem; max-height:17rem; overflow:auto; padding-inline-end:.25rem; }
+.tech-n { margin-inline-start:auto; font-variant-numeric:tabular-nums; color:var(--dim); white-space:nowrap; }
+@media (min-width:64rem) { .tech-scenery { grid-column:span 2; } .tech-scenery .tech-files { grid-template-columns:repeat(auto-fill, minmax(15rem, 1fr)); column-gap:1.25rem; } }
+.pt-dot { flex:none; width:.7rem; height:.7rem; border-radius:.2rem; background:#94a3b8; box-shadow:inset 0 0 0 1px rgba(0, 0, 0, .15); }
+.pt-1 { background:#fbbf24; } .pt-2 { background:#38bdf8; } .pt-3 { background:#a855f7; } .pt-4 { background:#67e8f9; } .pt-5 { background:#ef4444; }
+.pt-6 { background:#dc2626; } .pt-7 { background:#f97316; } .pt-8 { background:#22c55e; } .pt-9 { background:#ff4500; } .pt-10 { background:#fca5a5; }
+.pt-11 { background:#f87171; } .pt-12 { background:#93c5fd; } .pt-13 { background:#60a5fa; } .pt-14 { background:#fde047; } .pt-15 { background:#eab308; }
+.pt-16 { background:#86efac; } .pt-17 { background:#4ade80; } .pt-18 { background:#ec4899; } .pt-19 { background:#f59e0b; } .pt-20 { background:#fb7185; }
+.pt-21 { background:#e879f9; } .pt-22 { background:#c084fc; } .pt-23 { background:#f472b6; } .pt-24 { background:#475569; } .pt-25 { background:#64748b; }
+
+/* the preview (pages/preview.php): the map above, its details below, folded */
+.preview-document main { display:flex; flex-direction:column; }
+.preview-document main .replay, .preview-document .preview-poster { flex:1 1 0; min-height:0; height:auto; }
+.preview-document .map-tech { flex:none; max-height:45vh; max-height:45dvh; overflow:auto; margin:0; border-radius:0; border-width:1px 0 0; box-shadow:none; }
+.preview-document .map-tech > summary { position:sticky; top:0; z-index:1; background:var(--card); padding:.55rem 1rem; }
+
+/* the tools of the preview's dialog (p=maptools): heart, stars, download, rotation, coop, the map's page */
+.map-preview-dialog header { flex-wrap:wrap; }
+.map-preview-dialog h2 { flex:0 1 auto; min-width:0; }
+.map-preview-tools { display:flex; flex:1 1 auto; justify-content:flex-end; min-width:0; }
+.map-preview-tools:empty { display:none; }
+.map-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.4rem .55rem; }
+.map-tools > form, .map-tools .fav-form { margin:0; }
+.map-tools .btn { display:inline-flex; align-items:center; gap:.35rem; }
+.map-tools-rating .rating-wrap { margin:0; gap:.4rem; }
+.map-tools-rating .community-rating { --star-size:1rem; --star-slot:1.3rem; --star-height:1.75rem; }
+.map-tools-rating .rating-status { max-width:12rem; }
+@media (max-width:640px) {
+  .map-preview-tools { order:3; flex-basis:100%; justify-content:flex-start; }
+  .map-tools { justify-content:flex-start; }
+}
+
+/* the requests of the players (lib/requests.php) */
+.rotation-action { margin:0; }
+.rotation-action .btn { display:inline-flex; align-items:center; gap:.35rem; }
+.request-badge { display:inline-flex; align-items:center; gap:.3rem; }
+.request-note a { font-weight:600; }
+/* the decisions may wrap (the cell is also .mod-actions, which keeps its buttons on one line) */
+.mod-table td.req-actions { white-space:normal; min-width:12rem; }
+.req-actions form { display:inline-flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:.15rem .25rem .15rem 0; vertical-align:middle; }
+.req-reject input { width:13rem; max-width:100%; padding:.25rem .5rem; font-size:.85rem; }
+.req-table .dim.small { margin-top:.15rem; }
+.ask-dialog.safe { border-top:4px solid var(--accent); }
+.ask-dialog.safe .ask-icon { color:var(--accent); }
+
+/* the notifications (pages/notifications.php) */
+.card-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin-bottom:.75rem; }
+.card-head h2 { margin:0; }
+.card-head form { margin:0; }
+.notify-list { list-style:none; margin:0; padding:0; display:grid; gap:.5rem; }
+.notify-item { display:flex; align-items:center; gap:.75rem; padding:.65rem .8rem; border:1px solid var(--line); border-inline-start-width:4px;
+  border-radius:.5rem; background:var(--card); }
+.notify-item.ok { border-inline-start-color:var(--ok); }
+.notify-item.bad { border-inline-start-color:var(--bad); }
+.notify-item.warn { border-inline-start-color:var(--warn); }
+.notify-item.unread { background:color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.notify-icon { flex:none; display:grid; place-items:center; width:2.1rem; height:2.1rem; border-radius:999px; background:var(--bg); color:var(--dim); }
+.notify-item.ok .notify-icon { color:var(--ok); }
+.notify-item.bad .notify-icon { color:var(--bad); }
+.notify-item.warn .notify-icon { color:var(--warn); }
+.notify-body { flex:1; min-width:0; }
+.notify-body p { margin:0 0 .15rem; overflow-wrap:anywhere; }
+.notify-new { color:var(--accent-text); font-weight:700; }
+.notify-item > .btn { flex:none; }
+.my-requests td .dim.small { max-width:28rem; overflow-wrap:anywhere; }
+.my-requests form { margin:0; }
+@media (max-width:480px) {
+  /* the text takes the row beside its icon; the button goes under it */
+  .notify-item { flex-wrap:wrap; }
+  .notify-body { flex-basis:calc(100% - 2.85rem); }
+  .notify-item > .btn { margin-inline-start:2.85rem; }
+  .req-reject input { width:100%; }
+}
+
+/* the menu: the unread notifications and the requests to decide; a dot on the menu's button when it is closed */
+.nav-count { display:inline-grid; place-items:center; min-width:1.2rem; height:1.2rem; padding:0 .32rem; border-radius:999px; background:var(--bad);
+  color:#fff; font-size:.7rem; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+.menu-toggle { position:relative; }
+.menu-toggle.has-news::after { content:""; position:absolute; top:.3rem; right:.3rem; width:.55rem; height:.55rem; border-radius:50%;
+  background:var(--bad); box-shadow:0 0 0 2px #1d2230; }
+.menu-toggle.has-news[aria-expanded=true]::after { display:none; }
+
+/* the pager: a field that goes to any page of a long list */
+.pager-jump { display:inline-flex; align-items:center; gap:.3rem; margin-inline-start:.35rem; }
+.pager-jump label { display:inline-flex; margin:0; }
+.pager-jump input { width:4.9rem; padding:5px 7px; text-align:center; }
+.pager-jump button { padding:5px 11px; }
+@media (max-width:480px) { .pager-jump { margin-inline-start:0; flex-basis:100%; justify-content:center; } }
+
+/* admin: Settings, the downloads of All maps and the archives' state */
+.settings-downloads { display:grid; gap:.65rem; margin:0; border:1px solid var(--line); border-radius:.5rem; padding:.55rem .8rem .8rem; }
+.settings-downloads legend { padding:0 .3rem; color:var(--dim); font-size:.8125rem; }
+.settings-card h3 { display:flex; align-items:center; gap:.45rem; margin:1.2rem 0 .35rem; font-size:1rem; }
+.pack-status { list-style:none; margin:.35rem 0 .6rem; padding:0; display:grid; gap:.5rem; }
+.pack-status li { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; }
+.inline-form { display:inline-flex; margin:0; }

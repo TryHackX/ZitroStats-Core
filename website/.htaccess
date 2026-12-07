@@ -22,3 +22,14 @@ RedirectMatch 404 ^.*/(lib|pages|tools|data)(/.*)?$
 <IfModule mod_deflate.c>
     AddOutputFilterByType DEFLATE text/css application/javascript text/javascript application/json image/svg+xml
 </IfModule>
+
+# The archives of All maps (gigabytes) are sent by tools/pack_server.py when config.php names it
+# ('pack_server'): Apache forwards /transfer/pack there, uncompressed. The port is the one of the server's
+# --listen. Without mod_proxy_http nothing is forwarded and PHP sends the archives itself. The rule needs
+# Options FollowSymLinks or SymLinksIfOwnerMatch here (Apache's default), as every rewrite rule in .htaccess.
+<IfModule mod_rewrite.c>
+    <IfModule mod_proxy_http.c>
+        RewriteEngine On
+        RewriteRule ^transfer/pack$ http://127.0.0.1:8093/pack [P,L,E=no-gzip:1]
+    </IfModule>
+</IfModule>

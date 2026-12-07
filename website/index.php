@@ -9,7 +9,8 @@ $routes = [
     'home' => 'public.php', 'maps' => 'public.php', 'map' => 'public.php', 'run' => 'public.php',
     'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
     'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
-    'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
+    'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
+    'maptools'=>'maptools.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
 ];
 $p = get_str('p', 20);
@@ -56,7 +57,7 @@ $html = $p !== 'api';
 if ($html) ob_start();
 try {
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
-    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate'], true)) {
+    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);

@@ -44,12 +44,20 @@ function rotation_zip_link(int $sid,string $map): string
         .site_icon('download').' '.h(rot_label('Download map (ZIP)','Pobierz mapę (ZIP)')).'</a>';
 }
 
+// the rotation's button of a map's page: an admin adds or removes, a moderator adds, a player asks (lib/requests.php)
 function rotation_shortcut(int $sid,string $map): string
 {
-    if (!is_admin() || !($catalog=rotation_catalog($sid))) return '';
-    $names=array_column($catalog['rows'],'name');
-    $in=in_array(mb_strtolower($map),array_map('mb_strtolower',$names),true);
-    return rotation_button($sid,$map,$catalog['revision'],$in);
+    return map_rotation_action($sid,$map);
+}
+
+// The download of a map for its page or its preview: the map of the rotation as the server has it (the
+// rotation's ZIP), else the map file of "All maps" with its textures and sceneries when that tab allows it.
+function map_download_link(int $sid,string $map): string
+{
+    $link=rotation_map_link($sid,$map);
+    if ($link!=='' || !allmaps_downloads_allowed($sid)) return $link;
+    $file=asset_name_ok($map.'.pms') ? asset_find('pms',$map.'.pms',$sid) : null;
+    return $file===null ? '' : allmaps_zip_link($sid,pathinfo($file,PATHINFO_FILENAME));
 }
 
 // A removal reaches the game host only after ROTATION_UNDO_SECONDS: until then "Restore" cancels it
@@ -63,7 +71,9 @@ function rotation_button(int $sid,string $name,string $revision,bool $in): strin
 {
     // a removal asks in a large dialog (assets/app.js) and can be undone for a while; without the script the
     // browser asks, and the admin page lists the removals that still wait (with their "Restore")
-    $ask=$in ? ' data-rotation-remove data-map="'.h($name).'" data-confirm="'.h(rotation_remove_question($sid,$name)).'"' : ' data-rotation-add data-map="'.h($name).'"';
+    $server=registered_servers()[$sid]['name'] ?? '';
+    $ask=$in ? ' data-rotation-remove data-map="'.h($name).'" data-confirm="'.h(rotation_remove_question($sid,$name)).'"'
+        : ' data-rotation-add data-map="'.h($name).'" data-title="'.h(t('rot_add_title')).'" data-question="'.h(t('rot_add_question',$name,$server)).'" data-ok="'.h(t('rot_add')).'"';
     return rotation_texts().'<form method="post" class="rotation-action"'.$ask.' action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
         .'<input type="hidden" name="revision" value="'.h($revision).'"><input type="hidden" name="name" value="'.h($name).'">'
         .'<button class="btn small" name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
@@ -127,7 +137,8 @@ function rotation_log(int $sid,array $entry): void
 {
     $file=site_state_path('rotation-log-'.$sid.'.jsonl');
     try {
-        $line=json_encode(['t'=>time(),'who'=>admin_name()]+$entry,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+        // the entry may name its own actor (a moderator: "Name (mod)")
+        $line=json_encode(array_merge(['t'=>time(),'who'=>admin_name()],$entry),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
         $h=fopen($file,'c+b');
         if ($h===false) throw new RuntimeException('cannot open '.basename($file));
         try {
@@ -189,7 +200,8 @@ function rotation_log_text(array $e): string
     $list=static fn(array $names,int $count)=>implode(', ',array_map('strval',$names)).($count>count($names)?' … (+'.($count-count($names)).')':'');
     $map=(string)($e['map']??'');
     switch ($e['what']) {
-        case 'add': return sprintf(rot_label('added %s','dodano %s'),$map);
+        case 'add': return sprintf(rot_label('added %s','dodano %s'),$map).(!empty($e['request'])
+            ? ' · '.sprintf(rot_label('request #%d of %d players','zgłoszenie #%d, graczy: %d'),(int)$e['request'],max(1,(int)($e['votes']??1))) : '');
         case 'remove': return sprintf(rot_label('removed %s (%d s to undo)','usunięto %s (%d s na cofnięcie)'),$map,(int)($e['wait']??ROTATION_UNDO_SECONDS));
         case 'undo': return sprintf(rot_label('restored %s (the removal undone)','przywrócono %s (cofnięto usunięcie)'),$map);
         case 'replace':
@@ -243,12 +255,18 @@ function rotation_download_policy(int $sid): array
 
 // Keep the returned file handle alive through the transfer. OS locks also
 // disappear if a PHP worker exits before it can clean up.
-// one transfer at a time from one network (APCu, given back when the request ends); true without APCu
-function rotation_client_transfer(int $sid): bool
+// one transfer at a time from one network (APCu, given back when the request ends); true without APCu.
+// $alone: a kind of transfer with a lock of its own (the archives of All maps), held at most $ttl seconds
+function rotation_client_transfer(int $sid,string $alone='',int $ttl=3600): bool
 {
     if (!function_exists('apcu_enabled') || !apcu_enabled()) return true;
-    $key='zitrostats.transfer.'.$sid.'.'.hash('sha256',ZS_ROOT.'|'.client_network());
-    apcu_add($key,0,3600);
+    $key='zitrostats.transfer.'.($alone!=='' ? $alone.'.' : '').$sid.'.'.hash('sha256',ZS_ROOT.'|'.client_network());
+    if ($alone!=='') {
+        if (!apcu_add($key,1,$ttl)) return false;
+        register_shutdown_function(static function () use ($key): void { apcu_delete($key); });
+        return true;
+    }
+    apcu_add($key,0,$ttl);
     $n=apcu_inc($key);
     if ($n===false) return true;
     if ($n>1) { apcu_dec($key); return false; }
@@ -258,18 +276,27 @@ function rotation_client_transfer(int $sid): bool
 
 function rotation_download_slot(int $sid)
 {
+    $policy=rotation_download_policy($sid);
+    return download_slot($sid,'map-transfer-'.$sid,$policy['parallel'],$policy['daily'],'download-'.$sid);
+}
+
+// One download slot of a kind ($prefix: the files of its locks and of its daily count): at most $parallel at
+// once, $daily a day (0: no limit; one network takes a quarter, at least 3) and one transfer at a time from a
+// network. The open lock (keep it until the transfer ends), or null after an answer 429.
+// $counted: the download counts for the daily limit; $alone, $ttl: the network's lock (rotation_client_transfer)
+function download_slot(int $sid,string $prefix,int $parallel,int $daily,string $rateKey,bool $counted=true,string $alone='',int $ttl=3600)
+{
     header('Cache-Control: private, no-store');
     header('X-Robots-Tag: noindex, nofollow');
-    if (!rotation_client_transfer($sid)) {
+    if (!rotation_client_transfer($sid,$alone,$ttl)) {
         header('Retry-After: 30');
         page_error(429,rot_label('Another download from your network is still running.','Inne pobieranie z Twojej sieci jeszcze trwa.'));
         return null;
     }
-    $prefix='map-transfer-'.$sid;
     $gate=fopen(site_state_path($prefix.'.lock'),'c');
     if (!$gate || !flock($gate,LOCK_EX)) throw new RuntimeException('Cannot lock download quota');
     try {
-        $policy=rotation_download_policy($sid);
+        $policy=['parallel'=>$parallel,'daily'=>$daily];
         $active=0;
         $slot=null;
         for ($i=0;$i<4;++$i) {
@@ -289,6 +316,7 @@ function rotation_download_slot(int $sid)
             page_error(429,rot_label('All download slots are busy. Try again shortly.','Wszystkie miejsca pobierania są zajęte. Spróbuj ponownie za chwilę.'));
             return null;
         }
+        if (!$counted) return $slot;
         $file=$prefix.'-count.json';
         $path=site_state_path($file);
         $now=time();
@@ -296,7 +324,7 @@ function rotation_download_slot(int $sid)
         $row=read_json_file($path,[],8);
         $count=($row['day']??'')===$day ? (int)$row['count'] : 0;
         // one network may take a quarter of the daily limit (at least 3): a crawler does not use it up for all
-        if ($policy['daily']>0 && ($count >= $policy['daily'] || !client_rate_ok('download-'.$sid,max(3,intdiv($policy['daily'],4)),86400))) {
+        if ($policy['daily']>0 && ($count >= $policy['daily'] || !client_rate_ok($rateKey,max(3,intdiv($policy['daily'],4)),86400))) {
             header('Retry-After: '.(86400-$now%86400));
             page_error(429,rot_label('The daily download limit resets at 00:00 UTC.','Dzienny limit pobrań odnawia się o 00:00 UTC.'));
             return null;

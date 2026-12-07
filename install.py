@@ -28,7 +28,9 @@ WEB_RIGHTS = {
     'zs_web_run_reports':'SELECT,INSERT,UPDATE',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
-    'zs_web_moderation_log':'SELECT,INSERT,DELETE'
+    'zs_web_moderation_log':'SELECT,INSERT,DELETE',
+    'zs_web_requests':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_request_votes':'SELECT,INSERT,DELETE',
+    'zs_web_notifications':'SELECT,INSERT,UPDATE,DELETE'
 }
 
 
@@ -190,7 +192,7 @@ def check_fresh_server_id(cur, args, tables):
     scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
                               'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports',
-                              'zs_web_favorites', 'zs_web_member_ratings']
+                              'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications']
     for table in sorted(tables.intersection(scoped)):
         cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))
         if cur.fetchone():
@@ -363,6 +365,32 @@ def upgrade_game(args):
           'Check existing players and scores before changing storage engines.')
 
 
+def unit_path(path):
+    """A path as a systemd unit can take it without quoting or escaping."""
+    text = path.as_posix()
+    if any(c.isspace() or c in '%$\\"\';' or ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ValueError('The archive server needs website and data paths without spaces, quotes, %, $, ; or backslashes.')
+    return text
+
+
+def pack_setup(stage, port, user, target, state):
+    """Point the staged .htaccess and unit of the archive server (tools/pack_server.py) at this site."""
+    edits = {'.htaccess': [('http://127.0.0.1:8093/pack', f'http://127.0.0.1:{port}/pack')],
+             'tools/zitrostats-pack.service': [
+                 ('User=www-data', 'User=' + user),
+                 ('/var/www/zitrostats/tools/pack_server.py --data /var/lib/zitrostats --listen 127.0.0.1:8093',
+                  f'{unit_path(target)}/tools/pack_server.py --data {unit_path(state)} --listen 127.0.0.1:{port}'),
+                 ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))]}
+    for name, pairs in edits.items():
+        path = stage / name
+        text = path.read_bytes().decode('utf-8')
+        for old, new in pairs:
+            if text.count(old) != 1:
+                raise ValueError(f'Unexpected {name} in this release: {old}')
+            text = text.replace(old, new)
+        path.write_bytes(text.encode('utf-8'))
+
+
 def website(args):
     target, state = args.target.resolve(), args.data_dir.resolve()
     public_url = args.public_url.rstrip('/')
@@ -374,6 +402,14 @@ def website(args):
             raise ValueError('Use the public HTTPS URL of the website, optionally with its installation path.')
     if state == target or target in state.parents or state in target.parents:
         raise ValueError('Choose separate paths for the website and private state.')
+    pack = f'http://127.0.0.1:{args.pack_port}' if args.pack_server else ''
+    if pack:
+        if not 1024 <= args.pack_port <= 65535:
+            raise ValueError('Give the archive server a port from 1024 to 65535.')
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,31}', args.pack_user):
+            raise ValueError("Give --pack-user the system user of the website's PHP.")
+        for path in (target, state):
+            unit_path(path)
     if target.exists():
         raise ValueError(f'Website directory already exists: {target}')
     assets = [p.resolve(strict=True) for p in args.assets]
@@ -389,14 +425,16 @@ def website(args):
     conf = {'db': {'host':args.host, 'port':args.port, 'name':args.database, 'user':args.user, 'pass':dbpass},
             'servers':{args.server_id:args.server_name}, 'server_modes':{args.server_id:args.mode},
             'language':args.language, 'timezone':args.timezone, 'data_dir':str(state), 'public_base_url':public_url,
-            'asset_dirs':list(map(str,assets)), 'admins':{}}
+            'asset_dirs':list(map(str,assets)), 'pack_server':pack, 'admins':{}}
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','config.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
+        for path in [src / n for n in ('index.php','.htaccess','config.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
+        if pack:
+            pack_setup(stage, args.pack_port, args.pack_user, target, state)
         if args.rotation_dir:
             rotation=args.rotation_dir.resolve()
             if rotation==target or target in rotation.parents:
@@ -412,6 +450,18 @@ def website(args):
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
     print('Sign in at index.php?p=login. Additional servers can be registered in the Servers tab.')
+    if not pack:
+        print('PHP sends the archives of All maps. tools/pack_server.py can send them instead (INSTALL.md).')
+    elif os.name == 'posix':
+        print(f"The archive server of All maps ({pack}) runs as {args.pack_user}, the user of the website's PHP. Enable it:")
+        print(f'  sudo cp {target}/tools/zitrostats-pack.service /etc/systemd/system/')
+        print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-pack')
+        print('  sudo a2enmod proxy proxy_http && sudo systemctl restart apache2')
+        print(f'  curl -s {pack}/health')
+    else:
+        print(f'Run "{target / "tools" / "pack_server.py"}" --data "{state}" --listen 127.0.0.1:{args.pack_port} '
+              f"with Python 3.9+ as a service of {args.pack_user}, the account of the website's PHP; "
+              'Apache needs mod_proxy and mod_proxy_http.')
 
 
 def main():
@@ -455,6 +505,10 @@ def main():
             p.add_argument('--language',choices=('pl','en'),default='en')
             p.add_argument('--timezone',default='UTC')
             p.add_argument('--public-url',default='',help='public HTTPS site URL for Steam sign-in and shared links')
+            p.add_argument('--pack-server',action='store_true',
+                           help='let tools/pack_server.py send the archives of All maps instead of PHP (Apache mod_proxy_http)')
+            p.add_argument('--pack-port',type=int,default=8093,help='its port on 127.0.0.1 (default 8093)')
+            p.add_argument('--pack-user',default='www-data',help="the system user of the website's PHP, for its service")
     args=cli.parse_args()
     if args.command=='database' and args.user is None:
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'

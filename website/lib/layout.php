@@ -17,6 +17,7 @@ function site_icon(string $key): string
         'delete'=>'trash-can', 'reject'=>'xmark', 'chart'=>'chart-line', 'teams'=>'users', 'kit'=>'bandage',
         'upload'=>'upload', 'file'=>'file', 'flag'=>'flag', 'music'=>'music', 'volume'=>'volume-high',
         'signin'=>'right-to-bracket', 'settings'=>'gear', 'heart'=>'heart', 'community'=>'heart', 'moderate'=>'user-shield',
+        'notifications'=>'bell', 'question'=>'circle-question', 'zip'=>'file-zipper', 'box'=>'box-archive',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -62,8 +63,18 @@ function page_head(string $title, string $active = '', string $description = '',
     $shown = all_servers_view() ? array_keys(selected_servers()) : [server_id()];
     if (!array_filter($shown, static fn($id): bool => allmaps_visible((int) $id))) unset($nav['allmaps']);
     $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
-    // moderators and admins: the moderation of ratings (lib/community.php)
-    if (community_can_moderate()) $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'])];
+    // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them the
+    // page keeps his requests while the players may ask for maps
+    $counts = [];
+    if (community_viewer() !== null && (notifications_ready() || requests_offered())) {
+        $nav['notifications'] = [t(notifications_ready() ? 'nt_title' : 'req_mine'), url(['p'=>'notifications'])];
+        if (notifications_ready()) $counts['notifications'] = [notify_unread(), 'nt_unread'];
+    }
+    // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide
+    if (community_can_moderate()) {
+        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + (requests_open_count() ? ['t'=>'requests'] : []))];
+        $counts['moderate'] = [requests_open_count(), 'req_open_count'];
+    }
     if (is_admin()) {
         $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
     }
@@ -99,15 +110,17 @@ function page_head(string $title, string $active = '', string $description = '',
     echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a><header class="top"><div class="wrap top-in">';
     echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';
     echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
-        .'<button type="button" class="menu-toggle" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
+        .'<button type="button" class="menu-toggle'.(array_sum(array_column($counts,0)) ? ' has-news' : '').'" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
     echo '<nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
-    foreach ([['home','maps','maplist','allmaps','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','moderate','admin']] as $group) {
+    foreach ([['home','maps','maplist','allmaps','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','notifications','moderate','admin']] as $group) {
         $links = array_intersect($group, array_keys($nav));
         if (!$links) continue;
         echo '<span class="nav-group">';
         foreach ($links as $key) {
             [$label, $href] = $nav[$key];
-            echo '<a href="' . h($href) . '"' . ($key === $active ? ' class="on" aria-current="page"' : '') . '>' . site_icon($key) . h($label) . '</a>';
+            [$n, $words] = $counts[$key] ?? [0, ''];
+            echo '<a href="' . h($href) . '"' . ($key === $active ? ' class="on" aria-current="page"' : '') . '>' . site_icon($key) . h($label)
+                . ($n > 0 ? '<span class="nav-count" title="' . h(t($words, $n)) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
         }
         echo '</span>';
     }

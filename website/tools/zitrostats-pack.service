@@ -1,0 +1,57 @@
+# ZitroStats archive server (tools/pack_server.py): sends the archives of the tab All maps in place of PHP.
+#
+# install.py web --pack-server fills this in for its site. Otherwise set the user of the website's PHP (it reads
+# the map folders and data_dir, and writes the daily count there), the path of the website and its data_dir, then:
+#   sudo cp tools/zitrostats-pack.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-pack
+#   curl -s http://127.0.0.1:8093/health
+# and put 'pack_server' => 'http://127.0.0.1:8093' into config.php. The site's .htaccess forwards
+# /transfer/pack to this port (Apache: a2enmod proxy proxy_http). Another port: change it in all three places,
+# and keep it for this server alone: Apache forwards /transfer/pack to whatever listens there.
+# The map folders stay readable wherever they are; only data_dir is writable (ReadWritePaths).
+[Unit]
+Description=ZitroStats archive server (All maps)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /var/www/zitrostats/tools/pack_server.py --data /var/lib/zitrostats --listen 127.0.0.1:8093
+Restart=on-failure
+RestartSec=5
+# downloads give way to the game servers
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+LimitNOFILE=4096
+TasksMax=128
+MemoryMax=256M
+
+# Hardening: everything is read-only for the service but data_dir; no privileges, no capabilities.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/zitrostats
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

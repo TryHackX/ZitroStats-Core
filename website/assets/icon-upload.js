@@ -4,8 +4,35 @@
   const submit = form.querySelector('button');
   const status = form.querySelector('[role=status]');
   const picker = form.querySelector('input[type=file]');
-  const update = () => { submit.disabled = !picker.files.length; };
+  // the field of the archive takes a dropped file as the music's field does (pages/music.php)
+  const zone = form.querySelector('.dropzone');
+  const named = zone && zone.querySelector('[data-file-name]');
+  const blank = named ? named.textContent : '';
+  const update = () => {
+    submit.disabled = !picker.files.length;
+    const file = picker.files[0];
+    if (named) named.textContent = file ? file.name + ' · ' + (file.size / 1048576).toFixed(1) + ' MB' : blank;
+  };
   picker.addEventListener('change', () => { update(); status.textContent = ''; });
+  if (zone && window.DataTransfer) {
+    zone.addEventListener('dragover', event => {
+      if (!event.dataTransfer || ![...event.dataTransfer.types].includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('over');
+    });
+    zone.addEventListener('dragleave', event => { if (!zone.contains(event.relatedTarget)) zone.classList.remove('over'); });
+    zone.addEventListener('drop', event => {
+      event.preventDefault();
+      zone.classList.remove('over');
+      const file = event.dataTransfer && event.dataTransfer.files[0];
+      if (!file) return;
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event('change'));
+    });
+  }
   update();
 
   form.addEventListener('submit', async event => {

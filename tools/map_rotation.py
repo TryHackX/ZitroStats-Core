@@ -13,6 +13,12 @@ import zipfile
 from map_assets import FOLDERS, ExportWarning, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
 
 TOKEN = re.compile('[a-f0-9]{32}')
+# how long an add or a due removal waits in the inbox for the game to load the preceding edit (seconds)
+GAME_WAIT = 600
+
+
+class Later(Exception):
+    """The job stays in the inbox for a later pass: the game has not loaded the preceding edit yet."""
 
 
 def digest(data):
@@ -266,12 +272,15 @@ class Worker:
         if pending.get('id')==job['id']:
             self.sync()
             return
+        # an add and a removal that waited out its undo window change one name of the list as it is now: an edit
+        # made meanwhile does not undo them (and they change nothing else). While the game loads the preceding edit
+        # (it looks every 5 seconds) they wait for it in the inbox; a whole list waits for nothing.
+        single=job['action']=='add' or (job['action']=='remove' and 'not_before' in job)
+        if single and pending.get('status')=='pending': raise Later('Wait for the game to acknowledge the preceding edit')
         require(pending.get('status')!='pending','Wait for the game to acknowledge the preceding edit')
         previous,rev,encoding=rotation(self.root)
         existing=set(previous)
-        # a removal that waited out its undo window takes the name out of the list as it is now: an edit made
-        # meanwhile does not undo it (and it changes nothing else)
-        require(rev==job['revision'] or (job['action']=='remove' and 'not_before' in job),'Rotation changed. Refresh and retry.')
+        require(rev==job['revision'] or single,'Rotation changed. Refresh and retry.')
         require(0<len(names)<=20000,'Rotation must contain 1 to 20000 maps')
         for name in names:
             require(isinstance(name,str) and component(name) and (name in existing or ('maps/'+name+'.pms').casefold() in self.lookup),'Unknown map: '+str(name)[:120])
@@ -440,6 +449,14 @@ class Worker:
                     self.apply(job)
                     save(result,dict(status='ok',action=job['action']))
                     changed|=job['action'] in ('add','remove','replace','approve')
+            except Later as exc:
+                # back to the inbox for the next pass, in its turn (a rename keeps the time of the job), for a while
+                try:
+                    if time.time()-work.stat().st_mtime<GAME_WAIT:
+                        work.rename(work.with_suffix('.json'))
+                        continue
+                except OSError: pass
+                save(result,dict(status='error',message=str(exc)[:240]))
             except Exception as exc:
                 save(result,dict(status='error',message=str(exc)[:240]))
             work.unlink(missing_ok=True)

@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-// POST only: the favourites and the privacy of the signed-in player's lists (lib/community.php).
+// POST only: the favourites and the privacy of the signed-in player's lists (lib/community.php), a request of
+// a map for the rotation or for coop and a moderator's adding of a map to the rotation (lib/requests.php).
 // JSON for fetch (Accept: application/json), else a message and the way back to the page.
 function page_community(): void
 {
@@ -18,10 +19,30 @@ function page_community(): void
     try {
         if (!community_ready()) throw new CommunityRefusal(503, t('community_off'));
         if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
-        $viewer = community_viewer();
-        if ($viewer === null) throw new CommunityRefusal(401, t('fav_signin'));
         $op = post_str('op', 16);
-        if ($op === 'fav' || $op === 'unfav') {
+        $viewer = community_viewer();
+        if ($viewer === null) throw new CommunityRefusal(401, t(in_array($op, ['request', 'rotation_add'], true) ? 'req_signin' : 'fav_signin'));
+        if ($op === 'request') {
+            $r = request_make(server_id(), post_str('kind', 8), post_str('map', 120));
+            $out = ['ok'=>true, 'message'=>$r['message'], 'badge'=>$r['badge'], 'votes'=>$r['votes']];
+        } elseif ($op === 'rotation_add') {
+            // a moderator (when the admin lets him) adds a map at once; admins use the panel's form (pages/maplist.php)
+            if (!rotation_can_add()) throw new CommunityRefusal(403, t('mod_denied'));
+            // a map file of the server's folders the rotation does not have, as a player's request needs it
+            $name = request_map(server_id(), 'rotation', post_str('name', 120));
+            try {
+                $job = rotation_add_map(server_id(), $name, request_actor());
+            } catch (DomainException $e) {
+                throw new CommunityRefusal(409, $e->getMessage());
+            } catch (CommunityRefusal $e) {
+                throw $e;
+            } catch (RuntimeException $e) {
+                // the rotation's folder could not take the job, or the database failed
+                error_log('ZitroStats website: rotation add: ' . $e->getMessage());
+                throw new CommunityRefusal(503, t('failed'));
+            }
+            $out = ['job'=>$job, 'message'=>t('rot_added', $name)];
+        } elseif ($op === 'fav' || $op === 'unfav') {
             $r = community_fav(server_id(), post_str('map', 120), $op === 'fav');
             $out = ['on'=>$r['on'], 'count'=>$r['count'], 'count_text'=>community_count_text($r['count']),
                 'message'=>t($r['on'] ? 'fav_added' : 'fav_removed'), 'notice'=>$r['notice']];
@@ -82,6 +103,6 @@ function page_community(): void
     else flash('ok', $out['message']);
     if (!empty($out['notice'])) flash('ok', $out['notice']);
     // back to the heart that was pressed (community_heart), not to the top of a long list
-    $anchor = post_str('anchor', 24);
-    redirect($back . (preg_match('/^fav-[0-9a-f]{12}(?:-[0-9]{1,4})?$/D', $anchor) ? '#' . $anchor : ''));
+    $anchor = post_str('anchor', 32);
+    redirect($back . (preg_match('/^fav-[0-9a-f]{12}(?:-[a-z]{1,8})?(?:-[0-9]{1,4})?$/D', $anchor) ? '#' . $anchor : ''));
 }

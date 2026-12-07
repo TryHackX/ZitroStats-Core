@@ -6,13 +6,14 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from map_assets import inspect_zip, pms
-from map_rotation import Worker, rotation
+from map_rotation import GAME_WAIT, Worker, rotation
 from PIL import Image
 
 
@@ -247,6 +248,49 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(json.loads((self.state/'jobs'/('6'*32+'.json')).read_text())['status'],'ok')
         self.assertFalse((self.state/'jobs'/('5'*32+'.json')).exists())
         self.assertFalse((inbox/('6'*32+'.json')).exists() or (inbox/('6'*32+'.work')).exists())
+
+    def test_single_edits_wait_for_the_game_and_apply_to_the_list_as_it_is(self):
+        inbox=self.state/'inbox'
+        for name in ('one','two','three'): (self.root/'maps'/(name+'.pms')).write_bytes(map_bytes())
+        self.worker.scan()
+        _,rev,_=rotation(self.root)
+        now=time.time()
+        def queue(token,age,**job):
+            path=inbox/(token*32+'.json')
+            path.write_text(json.dumps(dict(id=token*32,revision=rev,**job)))
+            os.utime(path,(now-age,now-age))
+        def result(token):
+            path=self.state/'jobs'/(token*32+'.json')
+            return json.loads(path.read_text()) if path.exists() else None
+        # two adds made for the same list: the second waits in the inbox while the game loads the first
+        queue('a',20,action='add',name='one')
+        queue('b',10,action='add',name='two')
+        self.assertTrue(self.worker.jobs())
+        self.assertEqual(rotation(self.root)[0],['base','one'])
+        self.assertIsNone(result('b'))
+        self.assertTrue((inbox/('b'*32+'.json')).is_file())
+        self.assertFalse(self.worker.jobs())
+        # a whole list does not wait: it was made for the list it would replace
+        queue('c',5,action='replace',names=['base'])
+        self.worker.jobs()
+        self.assertIn('acknowledge',result('c')['message'])
+        (self.worker.script/'rotation.ack').write_text('a'*32)
+        self.worker.sync()
+        self.assertTrue(self.worker.jobs())
+        self.assertEqual(rotation(self.root)[0],['base','one','two'])
+        self.assertEqual(result('b')['status'],'ok')
+        self.assertFalse((inbox/('b'*32+'.json')).exists() or (inbox/('b'*32+'.work')).exists())
+        # a due removal waits the same way; an add that waited too long gives up
+        queue('d',GAME_WAIT+60,action='add',name='three')
+        queue('e',1,action='remove',name='one',not_before=1)
+        self.worker.jobs()
+        self.assertIn('acknowledge',result('d')['message'])
+        self.assertTrue((inbox/('e'*32+'.json')).is_file())
+        (self.worker.script/'rotation.ack').write_text('b'*32)
+        self.worker.sync()
+        self.assertTrue(self.worker.jobs())
+        self.assertEqual(rotation(self.root)[0],['base','two'])
+        self.assertEqual(result('e')['status'],'ok')
 
     def test_claimed_job_survives_a_crash(self):
         _,rev,_=rotation(self.root)

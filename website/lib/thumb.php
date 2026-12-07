@@ -136,19 +136,23 @@ function map_thumb(string $map, string $size = 'sm', ?int $origin = null): strin
         . '" alt=""' . ($size === 'lg' ? '' : ' loading="lazy"') . ' decoding="async">';
 }
 
-function map_preview_link(string $name, int $sid, string $content, ?string $review = null, bool $rotation = false): string
+// $tools: the dialog of the preview shows the map's heart, rating, download and rotation buttons on top
+// (pages/maptools.php); not on the map's own page, which has them already, nor for a private package
+function map_preview_link(string $name, int $sid, string $content, ?string $review = null, bool $rotation = false, bool $tools = true): string
 {
     if ($content === '') return '';
     $params = ['p'=>'preview','s'=>$sid,'map'=>$name];
     if ($review !== null) $params['review'] = $review;
     if ($rotation) $params['rotation'] = 1;
-    return map_preview_anchor($name, url($params), $content);
+    $toolsUrl = $tools && $review === null ? url(['s'=>$sid,'p'=>'maptools','map'=>$name]) : '';
+    return map_preview_anchor($name, url($params), $content, false, $toolsUrl);
 }
 
-function map_preview_anchor(string $name, string $href, string $content, bool $image = false): string
+function map_preview_anchor(string $name, string $href, string $content, bool $image = false, string $tools = ''): string
 {
     $label = rot_label('Enlarge map', 'Powiększ mapę');
     return '<a class="map-preview-link" href="'.h($href).'" data-map-preview="'.h($name).'"'.($image ? ' data-preview-image' : '').' data-close="'.h(rot_label('Close','Zamknij')).'"'
+        .($tools !== '' ? ' data-map-tools="'.h($tools).'"' : '')
         .' aria-haspopup="dialog" aria-label="'.h($label.' · '.$name).'">'.$content.'</a>';
 }
 
@@ -158,12 +162,15 @@ function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null
     return map_preview_link($map, $sid, map_thumb($map, $size, $sid));
 }
 
-// Keep the preview and the statistics page as independent keyboard and touch targets.
-function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null): string
+// Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart of a
+// signed-in player beside the name (the tables of runs and records; a guest gets none there, the pages of
+// maps show him the link to the sign-in)
+function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true): string
 {
     $sid = $origin ?? server_id();
     $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
-    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a></span>';
+    $fav = $heart ? community_list_heart($sid, $map, null, '', true, false) : '';
+    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a>'.$fav.'</span>';
 }
 
 // the file of a map's picture, drawn when it is not there yet; null when the map cannot be drawn, or not

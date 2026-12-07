@@ -39,6 +39,8 @@ function community_defaults(): array
         'detect'=>true, 'detect_short_min'=>15, 'detect_short_count'=>20, 'detect_long_hours'=>24, 'detect_long_count'=>60,
         'detect_share'=>85, 'detect_action'=>'hold', 'hold_hours'=>24,
         'mod_block'=>true, 'mod_max_days'=>7,
+        // 7.2.0: the players' requests (lib/requests.php), who decides them and the notifications
+        'req_rotation'=>true, 'req_coop'=>true, 'req_day'=>10, 'req_open'=>20, 'mod_rotation'=>true, 'mod_coop'=>false, 'notify'=>true,
     ];
 }
 
@@ -50,6 +52,7 @@ function community_ranges(): array
         'net_rate_hour'=>[1, 100000], 'net_fav_hour'=>[1, 100000],
         'detect_short_min'=>[1, 240], 'detect_short_count'=>[3, 1000], 'detect_long_hours'=>[1, 168], 'detect_long_count'=>[3, 10000],
         'detect_share'=>[50, 100], 'hold_hours'=>[1, 720], 'mod_max_days'=>[1, 365],
+        'req_day'=>[1, 1000], 'req_open'=>[1, 1000],
     ];
 }
 
@@ -137,6 +140,7 @@ function community_gc(bool $force = false): void
         foreach ([['zs_web_member_events', COMMUNITY_EVENT_DAYS], ['zs_web_moderation_log', COMMUNITY_LOG_DAYS]] as [$table, $days]) {
             for ($i = 0; $i < 10 && q("DELETE FROM $table WHERE at_time<? LIMIT 5000", [time() - $days * 86400])->rowCount() === 5000; $i++);
         }
+        requests_gc();
     } catch (Throwable $e) {
         error_log('ZitroStats website: community clean-up: ' . $e->getMessage());
     }
@@ -443,19 +447,20 @@ function community_log(array $actor, string $action, ?array $subject, int $sid =
 
 // ---------------- favourites ----------------
 
-// The canonical name of a map this server knows: statistics, Climb, the map folders, the rotation's catalog
-// (its folder may be another one than the server's map folders).
+// The canonical name of a map this server knows: statistics, Climb, the rotation's catalog (its folder may be
+// another one than the server's map folders), a file of the map folders for those who see the tab All maps (as
+// the map's page has it: map_file_source).
 function community_map_name(int $sid, string $map): ?string
 {
     if ($map === '' || mb_strlen($map) > 120) return null;
     $known = registered_map_names($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null;
     if ($known !== null) return (string) $known;
     try {
-        $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
-        if ($file !== null) return pathinfo($file, PATHINFO_FILENAME);
         foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
             if (is_array($row) && is_string($row['name'] ?? null) && strcasecmp($row['name'], $map) === 0) return $row['name'];
         }
+        $file = asset_name_ok($map . '.pms') && allmaps_visible($sid) ? asset_find('pms', $map . '.pms', $sid) : null;
+        if ($file !== null) return pathinfo($file, PATHINFO_FILENAME);
     } catch (Throwable $e) {
         error_log('ZitroStats website: favourite map name: ' . $e->getMessage());
     }
@@ -494,6 +499,69 @@ function community_hearts(): bool
     return community_ready() && !all_servers_view() && community_set('fav_enabled') && community_set('fav_lists') && community_viewer() !== null;
 }
 
+// What a heart is for this visitor: 'toggle' (a signed-in player), 'signin' (a guest or an admin of the panel,
+// who is no player: a link to the sign-in, when the admin lets guests see it) or '' (no heart). $list: a list
+// of maps (the setting fav_lists), else the map's own page; $guests: guests see the link here.
+function community_heart_mode(bool $list = true, bool $guests = true): string
+{
+    if (!community_ready() || all_servers_view() || !community_set('fav_enabled') || ($list && !community_set('fav_lists'))) return '';
+    if (community_viewer() !== null) return 'toggle';
+    return $guests && community_set('fav_guest_login') ? 'signin' : '';
+}
+
+// Every favourite of the signed-in player on $sid: [lower-case name => true], read once a request (at most
+// fav_limit rows), so a long table asks the database once and not for every row.
+function community_fav_set(int $sid): array
+{
+    static $memo = [];
+    $viewer = community_viewer();
+    if ($viewer === null || !community_set('fav_enabled')) return [];
+    $key = $viewer['owner'] . '|' . $sid;
+    if (!isset($memo[$key])) {
+        $memo[$key] = [];
+        foreach (rows('SELECT target FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=?', [$viewer['owner'], $sid]) as $r) {
+            $memo[$key][(string) $r['target']] = true;
+        }
+    }
+    return $memo[$key];
+}
+
+// the heart of a guest: the same look, a link to the sign-in
+function community_signin_heart(string $map, string $class = ''): string
+{
+    $label = t('fav_signin');
+    return '<span class="fav-form fav-guest' . ($class !== '' ? ' ' . $class : '') . '"><a class="fav-btn" href="' . h(player_signin_url())
+        . '" title="' . h($label) . '" aria-label="' . h($label . ': ' . $map) . '">' . site_icon('heart') . '</a></span>';
+}
+
+// The heart beside a map's name, as this visitor may use it ('' without one). $marks: the favourites of the
+// page ([lower-case name => true], null: read them with community_fav_set()).
+function community_list_heart(int $sid, string $map, ?array $marks = null, string $class = '', bool $list = true, bool $guests = true, string $idSuffix = ''): string
+{
+    $mode = community_heart_mode($list, $guests);
+    if ($mode === 'signin') return community_signin_heart($map, $class);
+    if ($mode !== 'toggle') return '';
+    $marks ??= community_fav_set($sid);
+    return community_heart($sid, $map, isset($marks[mb_strtolower($map, 'UTF-8')]), $class, $idSuffix);
+}
+
+// The tile "Favourites" of a map's page: a large heart and how many players keep the map (when the admin
+// shows the number). '' when favourites are off.
+function community_fav_tile(int $sid, string $map): string
+{
+    $mode = community_heart_mode(false);
+    if (!community_ready() || all_servers_view() || !community_set('fav_enabled')) return '';
+    $count = community_counter_visible() ? community_fav_count($sid, $map) : null;
+    $heart = $mode === 'signin' ? community_signin_heart($map, 'fav-large')
+        : ($mode === 'toggle' ? community_list_heart($sid, $map, null, 'fav-large', false, true, 'tile') : '');
+    // like the tile of the rating: the heart (with the number) and a short line under it
+    $number = $count === null ? '' : '<strong class="fav-count" data-fav-count data-fav-map="' . h(mb_strtolower($map, 'UTF-8')) . '" title="'
+        . h(community_count_text($count)) . '">' . h(fmt_num($count)) . '</strong>';
+    $note = t($count !== null ? 'fav_tile_players' : ($mode === 'toggle' ? 'fav_tile_hint' : 'fav_signin'));
+    return '<div class="tile map-fav-tile"><div class="tl">' . h(t('fav_tile')) . '</div><div class="fav-tile-body">' . $heart . $number
+        . '</div><small class="fav-tile-note">' . h($note) . '</small></div>';
+}
+
 // The query string of this page, for the way back after a form without JavaScript.
 function community_here(): string
 {
@@ -506,11 +574,11 @@ function community_back(string $q): string
     return base_path() . 'index.php' . ($q !== '' && strlen($q) <= 600 && preg_match('/^[A-Za-z0-9_.~%+=&;\-]*$/D', $q) ? '?' . $q : '');
 }
 
-function community_heart(int $sid, string $map, bool $on, string $class = ''): string
+function community_heart(int $sid, string $map, bool $on, string $class = '', string $idSuffix = ''): string
 {
     // the way back without JavaScript returns to this heart, not to the top of a long list
     static $ids = [];
-    $id = 'fav-' . substr(md5($sid . '|' . mb_strtolower($map, 'UTF-8')), 0, 12);
+    $id = 'fav-' . substr(md5($sid . '|' . mb_strtolower($map, 'UTF-8')), 0, 12) . ($idSuffix !== '' ? '-' . $idSuffix : '');
     $ids[$id] = ($ids[$id] ?? 0) + 1;
     if ($ids[$id] > 1) $id .= '-' . $ids[$id];
     $label = t($on ? 'fav_remove' : 'fav_add');
@@ -532,8 +600,8 @@ function community_map_heart(int $sid, string $map): string
 {
     if (!community_ready() || all_servers_view() || !community_set('fav_enabled')) return '';
     $count = community_counter_visible() ? community_fav_count($sid, $map) : null;
-    $counter = $count === null ? '' : '<span class="fav-count" data-fav-count title="' . h(community_count_text($count)) . '">'
-        . h(fmt_num($count)) . '</span>';
+    $counter = $count === null ? '' : '<span class="fav-count" data-fav-count data-fav-map="' . h(mb_strtolower($map, 'UTF-8')) . '" title="'
+        . h(community_count_text($count)) . '">' . h(fmt_num($count)) . '</span>';
     $viewer = community_viewer();
     if ($viewer === null) {
         if (!community_set('fav_guest_login')) return $counter === '' ? '' : '<span class="fav-box">' . $counter . '</span>';
@@ -781,12 +849,16 @@ function community_block(array $actor, array $subject, string $what, int $days, 
     if ($days < 0) {
         q("UPDATE zs_web_members SET {$what}_until=0, {$what}_by=NULL, {$what}_reason='' WHERE id=?", [(int) $subject['id']]);
         community_log($actor, 'unblock_' . $what, $subject);
+        // a block that had ended already is no news for the player
+        if ($active) notify([(string) $subject['owner_hex']], 'unblock_' . $what, 0, '');
         return;
     }
     $new = $days === 0 ? COMMUNITY_FOREVER : time() + $days * 86400;
     $by = $actor[0] === 'admin' ? 'admin' : 'mod';
-    q("UPDATE zs_web_members SET {$what}_until=?, {$what}_by=?, {$what}_reason=? WHERE id=?", [$new, $by, mb_substr($reason, 0, 200), (int) $subject['id']]);
+    $reason = mb_substr($reason, 0, 200);
+    q("UPDATE zs_web_members SET {$what}_until=?, {$what}_by=?, {$what}_reason=? WHERE id=?", [$new, $by, $reason, (int) $subject['id']]);
     community_log($actor, 'block_' . $what, $subject, 0, '', '', ($days === 0 ? t('block_forever') : t('n_days', $days)) . ($reason !== '' ? ' · ' . $reason : ''));
+    notify([(string) $subject['owner_hex']], 'block_' . $what, 0, '', $new . '|' . $reason);
 }
 
 // ---------------- lists ----------------

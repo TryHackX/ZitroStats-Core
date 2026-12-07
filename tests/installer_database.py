@@ -3,6 +3,9 @@ loopback MariaDB with root access; ZITRO_TEST_MYSQL_PASSWORD defaults to empty.
 Set ZITRO_TEST_PHP to the PHP CLI and ZITRO_TEST_GAME_DRIVER to a 32-bit executable
 compiled from tests/db_smoke.pas to additionally exercise the installed PHP site and native library.
 """
+from contextlib import redirect_stdout
+import io
+import json
 import os
 from pathlib import Path
 import secrets
@@ -62,6 +65,63 @@ class UpgradeTest(unittest.TestCase):
                 cli('upgrade-game', root)
             for name in (*install.GAME_FILES, 'main.psb'):
                 self.assertEqual((target / name).read_bytes(), b'original')
+
+
+class WebFilesTest(unittest.TestCase):
+    """The website's files and the optional archive server, without a database (setup.php is not run)."""
+
+    def web(self, root, *options):
+        site, state = root / 'site', root / 'state'
+        setups, out = [], io.StringIO()
+        def setup(command, **kw):
+            setups.append(json.loads(kw['input']))
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(install.subprocess, 'run', side_effect=setup), \
+                patch('builtins.input', return_value='admin'), redirect_stdout(out):
+            cli('web', site, '--server-id', 7, '--server-name', 'Test', '--mode', 'climb', '--data-dir', state,
+                *options, passwords=['database secret', 'panel secret', 'panel secret'])
+        self.assertEqual(len(setups), 1)
+        return site, state, setups[0]['config'], out.getvalue()
+
+    def test_archive_server_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site, state, config, out = self.web(Path(tmp))
+            for name in ('.htaccess', 'tools/pack_server.py', 'tools/zitrostats-pack.service'):
+                self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
+            self.assertEqual(config['pack_server'], '')
+            self.assertIn('PHP sends the archives', out)
+
+    def test_archive_server_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site, state, config, out = self.web(Path(tmp), '--pack-server', '--pack-port', 8199,
+                                                '--pack-user', 'soldatstats')
+            self.assertEqual(config['pack_server'], 'http://127.0.0.1:8199')
+            access = (site / '.htaccess').read_text('utf-8')
+            self.assertIn('RewriteRule ^transfer/pack$ http://127.0.0.1:8199/pack [P,L,E=no-gzip:1]', access)
+            self.assertNotIn(':8093', access)
+            unit = (site / 'tools/zitrostats-pack.service').read_text('utf-8')
+            self.assertIn('\nUser=soldatstats\n', unit)
+            self.assertIn(f'\nExecStart=/usr/bin/python3 {site.as_posix()}/tools/pack_server.py '
+                          f'--data {state.as_posix()} --listen 127.0.0.1:8199\n', unit)
+            self.assertIn(f'\nReadWritePaths={state.as_posix()}\n', unit)
+            self.assertNotIn('www-data', unit)
+            self.assertEqual((site / 'tools/pack_server.py').read_bytes(),
+                             (install.ROOT / 'website/tools/pack_server.py').read_bytes())
+            self.assertIn('enable --now zitrostats-pack' if os.name == 'posix' else 'pack_server.py', out)
+
+    def test_archive_server_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for options in (('--pack-port', 80), ('--pack-user', 'bad user'), ('--pack-user', 'x\nGroup=root')):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    self.web(root, '--pack-server', *options)
+            with self.assertRaises(ValueError):
+                self.web(root / 'with space', '--pack-server')
+            self.assertFalse((root / 'site').exists())
+            self.assertFalse((root / 'state').exists())
+            # without the archive server any path is fine
+            site, state, config, out = self.web(root / 'with space')
+            self.assertEqual(config['pack_server'], '')
 
 
 @unittest.skipUnless(os.environ.get('ZITRO_TEST_MYSQL_PORT'), 'requires an isolated MariaDB instance')

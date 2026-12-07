@@ -1,4 +1,5 @@
 -- ZitroStats 7.1.0: favourites, ratings tied to the player's account, limits and moderation.
+-- 7.2.0 adds the players' requests and their notifications (the last three tables).
 -- The owner of the database runs this (install.py grants / deploy.py web); the website account gets
 -- per-table rights. All times are unix seconds. A map's target is its name in lower case; a run's is
 -- run_id@run_date, as in zs_web_ratings.
@@ -94,4 +95,51 @@ CREATE TABLE IF NOT EXISTS zs_web_moderation_log (
   KEY by_time (at_time),
   KEY by_subject (subject_id,at_time),
   KEY by_actor (actor_owner,at_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 7.2.0: the players' requests (lib/requests.php): a map for the rotation of a server, or a map of Climb
+-- marked as coop. One open request a map and kind (open_key = kind:target, NULL once decided); the players
+-- who asked are in zs_web_request_votes. job: the rotation's job id or d<id of zs_climb_decisions>;
+-- result: ok, or why the game host refused it (state failed).
+CREATE TABLE IF NOT EXISTS zs_web_requests (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  server_id INT NOT NULL,
+  kind ENUM('rotation','coop') NOT NULL,
+  target VARBINARY(480) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  state ENUM('open','approved','rejected','failed') NOT NULL DEFAULT 'open',
+  created INT UNSIGNED NOT NULL,
+  decided_at INT UNSIGNED NOT NULL DEFAULT 0,
+  decided_by VARCHAR(64) NOT NULL DEFAULT '',
+  decided_type ENUM('system','mod','admin') NULL,
+  reason VARCHAR(200) NOT NULL DEFAULT '',
+  job VARCHAR(40) NOT NULL DEFAULT '',
+  result VARCHAR(255) NOT NULL DEFAULT '',
+  open_key VARBINARY(490) NULL,
+  UNIQUE KEY by_open (server_id,open_key),
+  KEY by_target (server_id,kind,target,state),
+  KEY by_state (state,decided_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS zs_web_request_votes (
+  request_id INT UNSIGNED NOT NULL,
+  owner BINARY(32) NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  PRIMARY KEY (request_id,owner),
+  KEY by_owner (owner,created)
+) ENGINE=InnoDB;
+
+-- What a player should hear of: his requests decided, what the moderation did to his ratings and his account.
+-- seen: when he saw it (0 = unread). Kept 90 days after seen, a year at most (community_gc).
+CREATE TABLE IF NOT EXISTS zs_web_notifications (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  owner BINARY(32) NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  seen INT UNSIGNED NOT NULL DEFAULT 0,
+  kind VARCHAR(24) NOT NULL,
+  server_id INT NOT NULL DEFAULT 0,
+  target VARCHAR(200) NOT NULL DEFAULT '',
+  detail VARCHAR(400) NOT NULL DEFAULT '',
+  KEY by_owner (owner,seen,created),
+  KEY by_time (created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

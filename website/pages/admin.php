@@ -316,7 +316,7 @@ function admin_home(): void
             $gap = $wrTicks > 0 ? (int) $r['ms'] - ticks_ms($wrTicks) : 0;
             $busy = isset($waiting['run' . $r['run_id']]);
             echo '<tr><td>' . (int) $r['run_id'] . '</td><td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td>'
-                . map_cell($r['map_name']) . ' <span class="mode">' . h(mode_name($r['climb_mode'])) . '</span></td><td>'
+                . map_cell($r['map_name'], 'xs', null, null, false) . ' <span class="mode">' . h(mode_name($r['climb_mode'])) . '</span></td><td>'
                 . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">' . run_link((int)$r['run_id'],fmt_ms($r['ms'])) . '</td><td class="r mono">'
                 . ($wrTicks > 0 ? run_link((int)$r['wr_id'],fmt_ticks($wrTicks)) . ' <span class="' . ($gap < 0 ? 'fast' : 'slow') . '">'
                 . h(($gap < 0 ? '-' : '+') . number_format(abs($gap) / 1000, 3)) . '</span>' : '<span class="dim">-</span>')
@@ -455,6 +455,7 @@ function admin_maps(): void
         page_foot();
         return;
     }
+    echo requests_admin_note($sid, 'coop');
     $waiting = waiting_decisions();
     $find = get_str('q', 64);
     $where = 'server_id = ?';
@@ -475,6 +476,7 @@ function admin_maps(): void
     $maps = rows("SELECT $pct review_percent,map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers FROM zs_climb_maps WHERE $where "
         . 'ORDER BY '.table_order_sql($order,$columns,'map_name').' LIMIT ?, ?', array_merge($args, [$off, $per]));
     $refs=[];
+    $asked = requests_open_for($sid, 'coop', array_column($maps, 'map_name'));
     if ($maps && has_column('zs_climb_times','approved_ticks')) {
         $slots=implode(',',array_fill(0,count($maps),'?'));
         foreach (rows("SELECT map_name,climb_mode,MIN(approved_ticks) best FROM zs_climb_times
@@ -503,7 +505,7 @@ function admin_maps(): void
         }
         $key = 'm' . $i;
         $busy = isset($waiting['map' . strtolower($m['map_name'])]);
-        echo '<tr><td>' . map_cell($m['map_name']) . '<input type="hidden" name="map[' . $key . ']" value="' . h($m['map_name']) . '">'
+        echo '<tr><td>' . map_cell($m['map_name'], 'xs', null, null, false) . '<input type="hidden" name="map[' . $key . ']" value="' . h($m['map_name']) . '">'
             . '<input type="hidden" name="old_tier[' . $key . ']" value="' . (int) $m['tier'] . '"><input type="hidden" name="old_kind[' . $key
             . ']" value="' . h($m['kind']) . '"><input type="hidden" name="old_min[' . $key . ']" value="' . (int) $m['min_ticks'] . '"></td>'
             . '<td><select aria-label="'.h(t('difficulty').' · '.$m['map_name']).'" name="tier[' . $key . ']">';
@@ -519,7 +521,9 @@ function admin_maps(): void
         }
         echo '</select></td><td><input class="num" aria-label="'.h(t('min_time').' · '.$m['map_name']).'" name="min[' . $key . ']" value="' . h(rtrim(rtrim(number_format((int) $m['min_ticks'] / 60, 2,
             '.', ''), '0'), '.')) . '" inputmode="decimal" maxlength="8"> s'.$reference.'</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r">'
-            . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '') . '</td></tr>';
+            . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '')
+            . (isset($asked[mb_strtolower($m['map_name'], 'UTF-8')]) && $m['kind'] !== 'coop' ? ' <span class="badge warn" title="' . h(t('req_coop_asked_hint')) . '">'
+                . site_icon('teams') . ' ' . h(t('req_coop_asked', $asked[mb_strtolower($m['map_name'], 'UTF-8')]['votes'])) . '</span>' : '') . '</td></tr>';
     }
     echo '</tbody></table></div><div class="pad"><button class="primary" type="submit">' . site_icon('save') . h(t('adm_save_maps')) . '</button> <span class="dim small">'
         . h(t('adm_maps_how')) . '</span></div></form>' . pager($page, $pages, $params) . '</section>';
@@ -554,6 +558,8 @@ function admin_save_maps(): void
         }
         if (in_array($kind, ['normal', 'nade', 'coop', 'broken'], true) && $kind !== (string) ($_POST['old_kind'][$key] ?? '')) {
             insert_decision(0, 'kind', '', $map, $kind);
+            // the players who asked for coop hear of it (lib/requests.php)
+            if ($kind === 'coop') requests_close_for(server_id(), 'coop', $map, request_actor(), 'd' . (int) db()->lastInsertId());
             $sent++;
         }
         if (preg_match('/^\d{1,5}(\.\d{1,3})?$/', $min) && (int) round((float) $min * 60) !== (int) ($_POST['old_min'][$key] ?? -1)) {

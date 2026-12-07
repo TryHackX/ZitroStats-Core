@@ -151,9 +151,12 @@ function rating_table_stars(int $count, ?float $meanSteps, string $mapUrl, ?int 
         .rating_tip($tip,$mySteps).'</'.$tag.'>';
 }
 
-function rating_widget(string $kind, string $target, array $page): string
+function rating_widget(string $kind, string $target, array $page, string $box = ''): string
 {
     if (!has_table('zs_web_ratings')) return '';
+    // a second widget of the page (the preview's) has its own ids: $box is a short word of letters
+    if (!preg_match('/^[a-z]{0,8}$/D', $box)) $box = '';
+    $sfx = $box === '' ? '' : '-' . $box;
     if ($kind==='map') $target=mb_strtolower($target,'UTF-8');
     $identity=player_rating_identity();
     $voter=$identity!==null && is_file(site_state_path('rating-key.php')) ? rating_account_hash($identity,server_id(),$kind,$target) : null;
@@ -173,12 +176,12 @@ function rating_widget(string $kind, string $target, array $page): string
     $average=rating_average($n,$mean);
     $tipText=$state==='hidden' ? t('rate_hidden') : ($mine ? t('stars_yours',rating_value($mine/2)).($state==='held' ? ' · '.t('rate_held_short') : '')
         : t($closed ? 'rate_disabled' : ($identity===null ? 'stars_signin' : ($n ? 'stars_unset' : 'stars_first'))));
-    $tip=rating_tip($tipText,$mine,'own-rating');
+    $tip=rating_tip($tipText,$mine,'own-rating'.$sfx);
     $visual=rating_stars($mean);
     $count='<small class="rating-count">'.h(t('stars_votes',$n)).'</small>';
     if ($identity===null) {
         $body='<a class="rating-signin" href="'.h(player_signin_url()).'" aria-label="'.h($label.'. '.$average.'. '.$tipText).'"
-            aria-describedby="own-rating">'.$visual.$count.'</a>'.$tip;
+            aria-describedby="own-rating'.$sfx.'">'.$visual.$count.'</a>'.$tip;
     } elseif ($state==='hidden' || $closed) {
         $body='<div class="rating-strip">'.$visual.'</div><div class="rating-caption">'.$count
             .($state==='hidden' ? ' <span class="badge bad">'.h(t('state_hidden')).'</span>' : '').'</div>'.$tip;
@@ -189,15 +192,16 @@ function rating_widget(string $kind, string $target, array $page): string
                 aria-pressed="'.($value===$mine?'true':'false').'"></button>';
         }
         $body='<form class="score-form" method="post" data-error="'.h(t('failed')).'" action="'.h(url($page)).'">'.csrf_field()
-            .'<input type="hidden" name="rating_vote" value="1"><div class="rating-strip">'.$visual
-            .'<div class="rating-halves" role="group" aria-label="'.h($label.'. '.$average).'" aria-describedby="own-rating">'.$buttons.'</div></div>'
-            .'<div class="rating-caption"><button type="button" class="rating-count" aria-expanded="false" aria-controls="own-rating">'.$count.'</button>'
+            .'<input type="hidden" name="rating_vote" value="1">'.($box !== '' ? '<input type="hidden" name="rating_box" value="'.$box.'">' : '')
+            .'<div class="rating-strip">'.$visual
+            .'<div class="rating-halves" role="group" aria-label="'.h($label.'. '.$average).'" aria-describedby="own-rating'.$sfx.'">'.$buttons.'</div></div>'
+            .'<div class="rating-caption"><button type="button" class="rating-count" aria-expanded="false" aria-controls="own-rating'.$sfx.'">'.$count.'</button>'
             // a held rating waits for the moderation: its score may change, but it cannot be withdrawn
             .($mine && $state!=='held' ? '<button type="submit" class="rating-remove" name="op" value="remove" title="'.h(t('stars_remove')).'" aria-label="'.h(t('stars_remove')).'">×</button>' : '')
             .($state==='held' ? '<span class="badge warn rating-held" title="'.h(t('rate_held')).'">'.h(t('state_held')).'</span>' : '')
             .'</div></form>'.$tip;
     }
-    return '<div class="rating-wrap" id="rating" data-mean="'.h((string)$mean).'"><div class="community-rating">'.$body
+    return '<div class="rating-wrap" id="rating'.$sfx.'" data-mean="'.h((string)$mean).'"><div class="community-rating">'.$body
         .'</div><span class="rating-status" role="status"></span></div>';
 }
 
@@ -248,7 +252,8 @@ function rating_post(string $kind, string $target, array $page, string $name = '
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
-        echo json_encode(['message'=>$message,'notice'=>$notice,'html'=>in_array($status,[200,401],true) ? rating_widget($kind,$target,$page) : null],JSON_THROW_ON_ERROR);
+        $box = is_string($_POST['rating_box'] ?? null) && preg_match('/^[a-z]{1,8}$/D', $_POST['rating_box']) ? $_POST['rating_box'] : '';
+        echo json_encode(['message'=>$message,'notice'=>$notice,'html'=>in_array($status,[200,401],true) ? rating_widget($kind,$target,$page,$box) : null],JSON_THROW_ON_ERROR);
         exit;
     }
     flash($status===200 ? 'ok' : 'bad',$message);

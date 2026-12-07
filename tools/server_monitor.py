@@ -2,8 +2,9 @@
 """Watches a Soldat + ZitroStats server and mails root when something is wrong (and when it is right again).
 
 Checks: the free space of the file systems (alarm at --disk percent used, 90 by default), the systemd units
-that must run, the website answering, and the game data reaching the database (zs_server.updated_at of every
-server not older than --stale minutes while its game runs). One mail per alarm at most every --repeat hours,
+that must run, the website answering, the archive server of the website answering while its unit runs, and the
+game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
+game runs). One mail per alarm at most every --repeat hours,
 and one when it clears; the mail goes to root through sendmail (/etc/aliases says where root's mail goes).
 
   python3 server_monitor.py [--units u1,u2] [--site URL] [--database soldat_stats] [--dry-run]
@@ -18,7 +19,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-DEFAULT_UNITS = 'apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,zitrostats-rotation-rscs'
+DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,'
+                 'zitrostats-rotation-rscs,zitrostats-pack')
+PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
 GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
 
 
@@ -77,6 +80,19 @@ def site_down(url):
         return {'site': '%s does not answer: %s' % (url, e)}
 
 
+def pack_down(url):
+    """The archive server answers its health check (only while its unit runs: a stopped one is a unit alarm)."""
+    if not exists(PACK_UNIT) or not active(PACK_UNIT):
+        return {}
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            if resp.status == 200 and resp.read(8) == b'ok\n':
+                return {}
+            return {'pack': 'the archive server (%s) answered %d' % (url, resp.status)}
+    except Exception as e:  # any failure is the alarm itself
+        return {'pack': 'the archive server (%s) does not answer: %s' % (url, e)}
+
+
 def mail(subject, body, dry):
     text = 'To: root\nSubject: %s\nContent-Type: text/plain; charset=utf-8\n\n%s\n' % (subject, body)
     if dry:
@@ -91,6 +107,7 @@ def main():
     ap.add_argument('--disk', type=float, default=90)
     ap.add_argument('--units', default=DEFAULT_UNITS)
     ap.add_argument('--site', default='')
+    ap.add_argument('--pack-url', default='http://127.0.0.1:8093/health')
     ap.add_argument('--database', default='soldat_stats')
     ap.add_argument('--stale', type=int, default=15)
     ap.add_argument('--repeat', type=float, default=12)
@@ -104,6 +121,7 @@ def main():
             problems['unit:' + unit] = '%s is not running' % unit
     if a.site:
         problems.update(site_down(a.site))
+    problems.update(pack_down(a.pack_url))
     problems.update(stale(a.database, a.stale))
     state_file = Path(a.state)
     state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}

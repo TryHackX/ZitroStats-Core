@@ -366,6 +366,19 @@ function pager(int $page, int $pages, array $params, string $anchor = '', string
         $last = $i;
     }
     if ($page<$pages) $out .= $link($page+1,t('next_page'),site_icon('next'),'next');
+    // many pages: a field to go to one of them (the same address with another page)
+    if ($pages > 7) {
+        $address = url(array_merge($params,[$pageKey=>1]));
+        $hidden = '';
+        foreach (explode('&', (string) parse_url($address, PHP_URL_QUERY)) as $pair) {
+            if ($pair === '') continue;
+            [$k, $v] = array_map('urldecode', explode('=', $pair, 2) + [1 => '']);
+            if ($k !== $pageKey) $hidden .= '<input type="hidden" name="'.h($k).'" value="'.h($v).'">';
+        }
+        $out .= '<form class="pager-jump" method="get" action="'.h(base_path().'index.php'.($anchor === '' ? '' : '#'.rawurlencode($anchor))).'">'.$hidden
+            .'<label><span class="sr-only">'.h(t('page_jump')).'</span><input type="number" name="'.h($pageKey).'" min="1" max="'.$pages.'" value="'.$page.'" inputmode="numeric" required'
+            .' aria-label="'.h(t('page_jump')).' (1-'.$pages.')"></label><button type="submit" class="small">'.h(t('page_go')).'</button></form>';
+    }
     return $out . '</nav>';
 }
 

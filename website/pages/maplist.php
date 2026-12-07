@@ -168,25 +168,30 @@ function page_maplist(): void
         }
     }
     [$off,$pages,$page,$per]=paging($matched,get_int('page',1),30);
+    $rated = has_table('zs_web_ratings');
     echo '<section class="card flush"><div class="scroll"><table class="list"><thead><tr><th>#</th>'.($multi?'<th>'.h(t('nav_server')).'</th>':'')
-        .'<th>'.h(t('map')).'</th><th>PMS</th><th>'.h(rot_label('Dimensions','Wymiary')).'</th><th>'.h(rot_label('Polygons','Polygony')).'</th><th>'.h(rot_label('Assets','Zasoby')).'</th>'
+        .'<th>'.h(t('map')).'</th>'.($rated?'<th>'.h(t('stars_map')).'</th>':'').'<th>PMS</th><th>'.h(rot_label('Dimensions','Wymiary')).'</th><th>'.h(rot_label('Polygons','Polygony')).'</th><th>'.h(rot_label('Assets','Zasoby')).'</th>'
         .'<th>'.h(rot_label('Download','Pobierz')).'</th>'.(is_admin()?'<th></th>':'').'</tr></thead><tbody>';
     $visible = iterator_to_array(rotation_page_rows($servers,$q,$off,$per), false);
     $byServer = $registered = [];
     foreach ($visible as [$id,,$r]) $byServer[$id][] = $r['name'];
     foreach ($byServer as $id=>$names) $registered[$id] = registered_map_names($id,$names);
-    $hearts = community_hearts();
-    $favs = [];
-    if ($hearts) foreach ($byServer as $id=>$names) $favs[$id] = community_fav_marks($id,$names);
+    // the hearts (a guest gets the link to the sign-in), the ratings and the requests of the page: one query a server
+    $favs = $scores = $mine = $requests = [];
+    if (community_heart_mode() === 'toggle') foreach ($byServer as $id=>$names) $favs[$id] = community_fav_marks($id,$names);
+    if ($rated) foreach ($byServer as $id=>$names) {
+        $scores[$id] = map_list_scores(array_map(static fn($n)=>['name'=>$n],$names),'name',[(int)$id]);
+        $mine[$id] = rating_map_votes((int)$id,$names);
+    }
     foreach ($visible as [$id,$rank,$r,$rev]) {
         $name = $registered[$id][mb_strtolower($r['name'])] ?? null;
         $caption = '<strong>'.h($r['name']).'</strong>';
         if ($name !== null) $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name])).'">'.$caption.'</a>';
         $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption
-            .($hearts ? community_heart($id,$r['name'],isset($favs[$id][mb_strtolower($r['name'],'UTF-8')])) : '').'</span>';
+            .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).'</span>';
         echo '<tr><td>'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td>'.$cell;
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
-        echo '</td><td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
+        echo '</td>'.($rated?'<td class="map-score">'.map_list_stars($scores[$id] ?? [],$r['name'],[(int)$id],$mine[$id] ?? []).'</td>':'').'<td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
             .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td><td>'.(!empty($r['members'])?rotation_zip_link($id,$r['name']):'—').'</td>'.(is_admin()?'<td>'.rotation_button($id,$r['name'],$rev,true).'</td>':'').'</tr>';
     }
     echo '</tbody></table></div>'.pager($page,$pages,['p'=>'maplist','q'=>$q]).'</section>';
@@ -285,18 +290,30 @@ function rotation_admin(): void
             } else {
                 if (!in_array($action,['replace','add','remove','approve','reject','deduplicate'],true) || !$catalog) rotation_input_error(t('adm_bad_action'));
                 $rev=post_str('revision',64);
-                if (!in_array($action,['reject','deduplicate'],true) && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
+                // an add and a removal change one name of the list as the game host has it then (tools/map_rotation.py):
+                // a page with an older list may ask for them; a whole list and a package need the list the admin saw
+                if (in_array($action,['replace','approve'],true) && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
                 $job=['action'=>$action,'revision'=>$rev];
                 if ($action==='replace') {
                     $text=$_POST['names']??'';
                     if (!is_string($text) || strlen($text)>1048576) rotation_input_error(t('adm_bad_action'));
                     $job['names']=preg_split('/\R/u',trim($text),-1,PREG_SPLIT_NO_EMPTY);
                     if (!$job['names'] || count($job['names'])>20000) rotation_input_error(t('adm_bad_action'));
-                } elseif ($action==='add' || $action==='remove') {
+                } elseif ($action==='add') {
+                    $name=post_str('name',120);
+                    if ($name==='') rotation_input_error(t('adm_bad_action'));
+                    $id=rotation_add_map($sid,$name,request_actor());
+                    if (rotation_wants_json()) {
+                        rotation_json(['job'=>$id,'message'=>sprintf(rot_label('%s waits for the game host: it joins the rotation in a moment.','%s czeka na serwer gry: za chwilę dołączy do rotacji.'),$name)]);
+                        return;
+                    }
+                    flash('ok',rot_label('Queued for the game host.','Wysłano do obsługi na serwerze gry.'));
+                    redirect(url($target+['job'=>$id]));
+                } elseif ($action==='remove') {
                     $job['name']=post_str('name',120);
                     if ($job['name']==='') rotation_input_error(t('adm_bad_action'));
                     // a removal waits ROTATION_UNDO_SECONDS in the inbox: "Restore" cancels it until then
-                    if ($action==='remove') $job['not_before']=time()+ROTATION_UNDO_SECONDS;
+                    $job['not_before']=time()+ROTATION_UNDO_SECONDS;
                 } else {
                     $job['ref']=post_str('ref',32);
                     if (!preg_match('/^[a-f0-9]{32}$/D',$job['ref'])) rotation_input_error(t('adm_bad_action'));
@@ -307,10 +324,6 @@ function rotation_admin(): void
                 rotation_log($sid,rotation_log_entry($dir,$catalog,$job));
                 if ($action==='remove' && rotation_wants_json()) {
                     rotation_json(['job'=>$id,'until'=>$job['not_before'],'seconds'=>ROTATION_UNDO_SECONDS]);
-                    return;
-                }
-                if ($action==='add' && rotation_wants_json()) {
-                    rotation_json(['job'=>$id,'message'=>sprintf(rot_label('%s waits for the game host: it joins the rotation in a moment.','%s czeka na serwer gry: za chwilę dołączy do rotacji.'),$job['name'])]);
                     return;
                 }
                 flash('ok',$action==='remove'
@@ -344,6 +357,7 @@ function rotation_admin(): void
     }
     page_head($title,'admin'); admin_tabs('maplist');
     echo '<header class="rotation-heading"><h1>'.site_icon('maps').' '.h($title).' · '.h(server_name()).'</h1>'.rotation_link().'</header>';
+    echo requests_admin_note($sid,'rotation');
     if (!$dir || !$catalog) {
         echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-PL.md.')).'</p>'; page_foot(); return;
     }

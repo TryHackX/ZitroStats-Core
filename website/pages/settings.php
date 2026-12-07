@@ -18,8 +18,23 @@ function admin_settings(): void
                     if (is_string($id) && ctype_digit($id) && isset(registered_servers()[(int) $id])) $on[] = (int) $id;
                 }
                 $per = filter_var($_POST['per_page'] ?? null, FILTER_VALIDATE_INT);
-                allmaps_save($on, post_str('who', 8), $per === false ? 0 : (int) $per);
+                $parallel = filter_var($_POST['pack_parallel'] ?? null, FILTER_VALIDATE_INT);
+                $daily = filter_var($_POST['pack_daily'] ?? null, FILTER_VALIDATE_INT);
+                allmaps_save($on, post_str('who', 8), $per === false ? 0 : (int) $per, ['downloads' => post_str('downloads', 1) === '1',
+                    'pack' => post_str('pack', 8), 'pack_parallel' => $parallel === false ? 0 : (int) $parallel, 'pack_daily' => $daily === false ? -1 : (int) $daily]);
                 flash('ok', t('allmaps_saved'));
+            } elseif ($action === 'pack_build') {
+                // the archives of the whole collection of one server: in the background after the answer (PHP-FPM),
+                // else for a minute now (the next press goes on where this one stopped)
+                $sid = (int) post_str('sid', 9);
+                if (!isset(registered_servers()[$sid]) || !allmaps_visible($sid) || !allmaps_pack_variants()) throw new InvalidArgumentException(t('adm_bad_action'));
+                if (function_exists('fastcgi_finish_request')) {
+                    allmaps_pack_refresh_later($sid, true);
+                    flash('ok', t('allmaps_pack_started'));
+                } else {
+                    @set_time_limit(120);
+                    flash(allmaps_pack_build($sid, 50) ? 'ok' : 'info', t(allmaps_pack_state($sid)['fresh'] ? 'allmaps_pack_ready' : 'allmaps_pack_partly'));
+                }
             } else {
                 flash('bad', t('adm_bad_action'));
             }
@@ -29,7 +44,7 @@ function admin_settings(): void
             error_log('ZitroStats website: settings: ' . $e->getMessage());
             flash('bad', t('failed'));
         }
-        redirect(url($target) . ($action === 'allmaps' ? '#allmaps' : ''));
+        redirect(url($target) . (in_array($action, ['allmaps', 'pack_build'], true) ? '#allmaps' : ''));
     }
     page_head(t('settings_title'), 'admin');
     admin_tabs('settings');
@@ -51,7 +66,16 @@ function admin_settings(): void
     foreach (ALLMAPS_PER_PAGE as $n) {
         echo '<option value="' . $n . '"' . ($s['per_page'] === $n ? ' selected' : '') . '>' . $n . '</option>';
     }
-    echo '</select></label></div><div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form>';
+    echo '</select></label></div>';
+    // 7.2.0: the downloads of the tab (one map with its files, the whole collection streamed as one ZIP)
+    echo '<fieldset class="settings-downloads"><legend>' . h(t('allmaps_downloads')) . '</legend>'
+        . '<label class="check"><input type="checkbox" name="downloads" value="1"' . ($s['downloads'] ? ' checked' : '') . '> ' . h(t('allmaps_downloads_one')) . '</label>'
+        . '<div class="limit-grid"><label>' . h(t('allmaps_pack_offer')) . '<select name="pack">';
+    foreach (ALLMAPS_PACKS as $pack) echo '<option value="' . $pack . '"' . ($s['pack'] === $pack ? ' selected' : '') . '>' . h(t('allmaps_pack_opt_' . $pack)) . '</option>';
+    echo '</select></label><label>' . h(t('allmaps_pack_parallel')) . '<input type="number" name="pack_parallel" min="1" max="4" required value="' . (int) $s['pack_parallel'] . '"></label>'
+        . '<label>' . h(t('allmaps_pack_daily')) . '<input type="number" name="pack_daily" min="0" max="1000" required value="' . (int) $s['pack_daily'] . '"></label></div>'
+        . '<small class="dim">' . h(t('allmaps_pack_limits_help')) . '</small></fieldset>'
+        . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form>';
     // how far the pictures of the cards are
     $shown = false;
     foreach (registered_servers() as $id => $server) {
@@ -63,6 +87,38 @@ function admin_settings(): void
     if ($shown) {
         $command = 'sudo -u <web user> nice -n 19 ionice -c3 php ' . ZS_ROOT . '/tools/thumbs.php';
         echo '<p class="dim small">' . h(t('allmaps_pictures_help', '')) . '<code>' . h($command) . '</code></p>';
+    }
+    // the archives of the whole collection: how far each server is, and the button that prepares them
+    if ($shown && allmaps_pack_variants()) {
+        echo '<h3>' . site_icon('box') . ' ' . h(t('allmaps_pack')) . '</h3><ul class="pack-status">';
+        foreach (registered_servers() as $id => $server) {
+            if (empty($s['servers'][$id])) continue;
+            $state = allmaps_pack_state((int) $id);
+            $total = (int) ($state['total'] ?? 0);
+            if ($state['fresh']) {
+                $parts = [];
+                foreach (allmaps_pack_variants() as $v) {
+                    $parts[] = t('allmaps_pack_' . $v) . ': ' . t('allmaps_pack_files', fmt_num((int) $state['variants'][$v]['files'])) . ', '
+                        . allmaps_size_text((int) $state['variants'][$v]['bytes']);
+                }
+                $text = '<span class="badge ok">' . h(t('allmaps_pack_state_ready')) . '</span> ' . h(implode(' · ', $parts))
+                    . ' <span class="dim">(' . h(community_date((int) ($state['built'] ?? 0))) . ')</span>'
+                    . ((int) ($state['skipped'] ?? 0) > 0 ? ' <span class="badge warn">' . h(t('allmaps_pack_skipped', fmt_num((int) $state['skipped']))) . '</span>' : '');
+            } elseif (($state['status'] ?? '') === 'building' && $total > 0) {
+                $text = '<span class="badge warn">' . h(t('allmaps_pack_building', (int) floor(100 * (int) ($state['done'] ?? 0) / $total))) . '</span>';
+            } else {
+                $text = '<span class="badge info">' . h(t('allmaps_pack_state_none')) . '</span>';
+            }
+            echo '<li><strong>' . h($server['name']) . '</strong> ' . $text;
+            if (!$state['fresh']) {
+                echo '<form method="post" class="inline-form" action="' . h(url($target)) . '">' . csrf_field()
+                    . '<input type="hidden" name="action" value="pack_build"><input type="hidden" name="sid" value="' . (int) $id . '">'
+                    . '<button type="submit" class="small">' . site_icon('box') . ' ' . h(t('allmaps_pack_build')) . '</button></form>';
+            }
+            echo '</li>';
+        }
+        $command = 'sudo -u <web user> nice -n 19 ionice -c3 php ' . ZS_ROOT . '/tools/thumbs.php --pack';
+        echo '</ul><p class="dim small">' . h(t('allmaps_pack_cli')) . ' <code>' . h($command) . '</code></p>';
     }
     echo '</section>';
     page_foot();

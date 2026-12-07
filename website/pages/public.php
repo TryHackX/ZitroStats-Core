@@ -322,11 +322,11 @@ function page_map(): void
                     . 'WHERE server_id=? AND TIMESTAMPDIFF(SECOND,sampled_at,UTC_TIMESTAMP()) BETWEEN 0 AND ttl_seconds',[$sid]);
                 if (is_string($liveMap) && mb_strtolower($liveMap) === mb_strtolower($map)) $known = $liveMap;
             }
-            if ($known !== null) {
-                page_head($known,'maps');
-                echo '<header class="map-title"><h1>'.h($known).'</h1><div class="chips">'.community_map_heart($sid,$known).rotation_map_link($sid,$known).rotation_shortcut($sid,$known).'</div></header>'
-                    .'<p class="card dim">'.h(t('none_yet')).'</p>';
-                page_foot();
+            // a map without numbers: known by name, a file of the server's folders (All maps) or a map of the rotation
+            $source = map_file_source($sid, $known ?? get_str('map', 120), $known !== null);
+            if ($source !== null) {
+                rating_post('map',$source['name'],['p'=>'map','map'=>$source['name']]);
+                map_file_page($sid, $source);
                 return;
             }
             page_error(404, t('no_map_any'));
@@ -381,7 +381,8 @@ function page_map(): void
         || asset_find('pms', $map . '.pms') !== null) {
         $viewer = replay_box($map, [], $cps);
     }
-    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . rotation_map_link($sid,$map) . $demoLink . rotation_shortcut($sid,$map));
+    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . map_download_link($sid,$map) . $demoLink . rotation_shortcut($sid,$map)
+        . map_coop_action($sid,$map,(string) $m['kind']));
 
     if ($history) {
         echo '<div class="map-history-grid">';
@@ -577,8 +578,10 @@ function run_view(array $r, bool $admin): void
     $route = (string) ($r['route_id'] ?? '');
     $wr = record_run($map, $mode, $route);
     $sameRecordRoute = $route !== '' && $route !== 'mixed' && $route === ($wr['route_id'] ?? '');
-    echo '<h1>' . h(fmt_ms($r['ms'])) . ' <span class="dim">' . h(t('on')) . '</span> ' . map_link($map) . ' <span class="mode">'
-        . h(mode_name($mode)) . '</span> ' . status_badge($r['status'], !empty($r['decided_at'])) . '</h1>';
+    $mapTools = $admin ? '' : community_list_heart(server_id(), $map, null, 'map-title-fav', false) . map_rating_badge(server_id(), $map);
+    echo '<div class="map-name run-title"><h1>' . h(fmt_ms($r['ms'])) . ' <span class="dim">' . h(t('on')) . '</span> ' . map_link($map) . ' <span class="mode">'
+        . h(mode_name($mode)) . '</span> ' . status_badge($r['status'], !empty($r['decided_at'])) . '</h1>'
+        . ($mapTools !== '' ? '<span class="run-map-tools">' . $mapTools . '</span>' : '') . '</div>';
     if ($r['status'] === 'superseded') echo '<p class="dim">' . h(t('superseded_help')) . '</p>';
     echo '<p class="sub">' . player_link((int) $r['account_id'], $r['player_name']) . ' &middot; ' . h(fmt_date($r['run_date'])) . ' &middot; '
         . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status']) . '</p>';
@@ -1636,8 +1639,7 @@ function maps_climb_list(): void
     echo '<p class="dim small">* '.h(t('auto_tier')).'</p>';
     $scores=$rated ? map_list_scores($maps,'map_name',[$sid]) : [];
     $mine=$rated ? rating_map_votes($sid,array_column($maps,'map_name')) : [];
-    $hearts=community_hearts();
-    $favs=$hearts ? community_fav_marks($sid,array_column($maps,'map_name')) : [];
+    $favs=community_heart_mode()==='toggle' ? community_fav_marks($sid,array_column($maps,'map_name')) : [];
     $head = static fn($key,$label,$cls='') => order_header($key,$label,$order,$params,$cls);
     echo '<section class="card flush"><div class="scroll"><table class="list maps"><thead><tr><th class="thumbcell"></th>' . $head('name', t('map'))
         . ($rated ? $head('rating',t('stars_map')) : '')
@@ -1648,7 +1650,7 @@ function maps_climb_list(): void
         $tier = (int) $m['tier_used'];
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['map_name'], 'sm', $sid)
             . '</td><td class="mapname-cell">' . map_link($m['map_name'])
-            . ($hearts ? community_heart($sid,$m['map_name'],isset($favs[mb_strtolower($m['map_name'],'UTF-8')])) : '') . '</td>'
+            . community_list_heart($sid,$m['map_name'],$favs) . '</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['map_name'],[$sid],$mine).'</td>' : '')
             . '<td>' . h($m['kind']) . '</td><td><span class="tier t' . $tier . '">'
             . h(tier_name($tier)) . '</span>' . ((int) $m['tier'] === 0 && $tier > 0 ? ' <span class="dim" title="' . h(t('auto_tier'))
@@ -1704,8 +1706,7 @@ function maps_all_list(): void
     $params = ['p' => 'maps', 't' => 'all', 'q' => $find] + $sorting;
     $scores=$rated ? map_list_scores($maps,'name',[$sid]) : [];
     $mine=$rated ? rating_map_votes($sid,array_column($maps,'name')) : [];
-    $hearts=community_hearts();
-    $favs=$hearts ? community_fav_marks($sid,array_column($maps,'name')) : [];
+    $favs=community_heart_mode()==='toggle' ? community_fav_marks($sid,array_column($maps,'name')) : [];
     echo '<section class="card flush"><div class="scroll"><table class="list maps"><thead><tr><th class="thumbcell"></th>';
     foreach ($sorts as $key => [, $label]) {
         $title = $key === 'name' ? 'map' : (in_array($key,['kills','caps'],true) ? 'st_'.$key : $label);
@@ -1715,7 +1716,7 @@ function maps_all_list(): void
     echo '</tr></thead><tbody>';
     foreach ($maps as $m) {
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['name'], 'sm', $sid) . '</td><td class="mapname-cell">'.map_link($m['name'])
-            . ($hearts ? community_heart($sid,$m['name'],isset($favs[mb_strtolower($m['name'],'UTF-8')])) : '').'</td>'
+            . community_list_heart($sid,$m['name'],$favs).'</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['name'],[$sid],$mine).'</td>' : '')
             . '<td class="r">' . fmt_num($m['plays']) . '</td><td class="r">' . fmt_num($m['kills'])
             . '</td><td class="r">' . fmt_num($m['caps']) . '</td><td class="r">' . h(fmt_hours($m['playtime_sec'])) . '</td><td class="r dim">'
@@ -1759,17 +1760,19 @@ function general_map_row(int $sid, string $map): ?array
 
 function map_overview(string $map, string $heading, array $tiles, string $viewer, string $viewerTitle, string $links = '', array $curve = []): void
 {
-    $links = community_map_heart(server_id(), $map) . $links;
-    echo '<header class="map-title"><h1>' . $heading . '</h1>' . ($links === '' ? '' : '<div class="chips">' . $links . '</div>') . '</header>'
+    // the heart right of the name; the downloads, the rotation and the requests on the right
+    $heart = community_list_heart(server_id(), $map, null, 'map-title-fav', false);
+    echo '<header class="map-title"><div class="map-name"><h1>' . $heading . '</h1>' . $heart . '</div>'
+        . ($links === '' ? '' : '<div class="chips">' . $links . '</div>') . '</header>'
         . '<div class="map-overview' . ($viewer === '' ? ' facts-only' : '') . '">';
     if ($viewer !== '') {
         $thumbnail = map_thumb_preview($map, 'lg');
-        $enlarge = map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')));
+        $enlarge = map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')),null,false,false);
         echo '<section class="card map-media"><div class="map-media-heading"><h2>' . h($viewerTitle) . '</h2>'.$enlarge.'</div><div class="map-stage">' . $viewer
             . '<noscript><div class="map-fallback">' . ($thumbnail !== '' ? $thumbnail : h(t('map_requires_js'))) . '</div></noscript></div></section>';
     }
     $rating=rating_widget('map',$map,['p'=>'map','map'=>$map]);
-    $tile=rating_tile($rating,'stars_map');
+    $tile=rating_tile($rating,'stars_map').community_fav_tile(server_id(),$map);
     echo '<div class="map-facts">' . stat_tiles($tiles,$tile);
     if (count($curve) === 10 && array_filter($curve, 'is_numeric')) {
         $labels = [];
@@ -1798,7 +1801,7 @@ function map_general_page(array $g): void
     }
     $viewer = asset_find('pms', $map . '.pms') !== null ? replay_box($map, []) : '';
     $curve = $j['players_by_time'] ?? [];
-    map_overview($map, h($map), $tiles, $viewer, t('the_map'), rotation_map_link($sid,$map) . rotation_shortcut($sid,$map), is_array($curve) ? $curve : []);
+    map_overview($map, h($map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . rotation_shortcut($sid,$map), is_array($curve) ? $curve : []);
     if ($j) {
         map_details($map, $j);
     } else {
@@ -1876,6 +1879,86 @@ function map_general_page(array $g): void
             . h(fmt_hours($r['playtime_sec'])) . '</td><td class="r dim">' . h(fmt_date($r['last_played'], false)) . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params + ['sort' => $sort], 'map-players') . '</section>';
+    page_foot();
+}
+
+// ---------------- a map without numbers (7.2.0) ----------------
+
+// A map the statistics have no numbers of: its name, its file in the server's folders (null when only the
+// rotation has it) and the rotation's row. Null when the server does not know it, or when only the folder has it
+// and the visitor may not see the tab "All maps".
+function map_file_source(int $sid, string $map, bool $known): ?array
+{
+    if ($map === '' || mb_strlen($map) > 120) return null;
+    $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
+    $row = null;
+    foreach (rotation_catalog($sid)['rows'] ?? [] as $r) {
+        if (is_array($r) && is_string($r['name'] ?? null) && strcasecmp($r['name'], $map) === 0) {
+            $row = $r;
+            break;
+        }
+    }
+    if (!$known && $row === null && ($file === null || !allmaps_visible($sid))) return null;
+    $name = $known ? $map : (string) ($row['name'] ?? pathinfo((string) $file, PATHINFO_FILENAME));
+    return ['name' => $name, 'file' => $file, 'row' => $row];
+}
+
+// the compact stars of a map's rating (the run page), a link to the rating of its page
+function map_rating_badge(int $sid, string $map): string
+{
+    if (!has_table('zs_web_ratings')) return '';
+    $r = row("SELECT COUNT(*) AS n, AVG(score) AS mean FROM zs_web_ratings WHERE server_id=? AND kind='map' AND target=?", [$sid, mb_strtolower($map, 'UTF-8')]);
+    $mine = rating_map_votes($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null;
+    return rating_table_stars((int) $r['n'], $r['n'] ? (float) $r['mean'] : null, url(['s' => $sid, 'p' => 'map', 'map' => $map]) . '#rating', $mine);
+}
+
+// The page of a map without numbers: its rating, its heart, the facts of its file, its picture, the download,
+// the rotation's button or the request, the technical details.
+function map_file_page(int $sid, array $src): void
+{
+    $map = (string) $src['name'];
+    $file = $src['file'];
+    $row = $src['row'];
+    // the files of a large collection are no pages for a search engine
+    if ($row === null) header('X-Robots-Tag: noindex, follow');
+    page_head($map, 'maps');
+    $d = null;
+    $has = null;
+    if ($file !== null) {
+        $d = pms_file_details($file);
+        $has = pms_has_installed($sid);
+    } elseif ($row !== null) {
+        $bytes = pms_rotation_bytes($sid, $row);
+        try {
+            $d = $bytes !== null ? pms_details($bytes) : null;
+        } catch (RuntimeException $e) {
+            $d = null;
+        }
+        $has = pms_has_members((array) ($row['members'] ?? []));
+    }
+    $tiles = [];
+    $size = $file !== null ? (int) @filesize($file) : (int) ($row['bytes'] ?? 0);
+    if ($size > 0) $tiles[t('tech_size')] = allmaps_size_text($size);
+    if ($file !== null) $tiles[t('tech_saved')] = date('Y-m-d', (int) @filemtime($file));
+    if ($d !== null) {
+        $tiles[t('tech_dimensions')] = fmt_num($d['width']) . ' × ' . fmt_num($d['height']);
+        $tiles[t('tech_polygons')] = fmt_num($d['polygons']);
+        $tiles[t('tech_scenery_used')] = fmt_num(count(array_filter($d['sceneries'], static fn(array $s): bool => $s['uses'] > 0)));
+        $tiles[t('tech_spawns')] = fmt_num(array_sum($d['spawns']));
+    }
+    $links = map_download_link($sid, $map) . map_rotation_action($sid, $map);
+    $viewer = '';
+    if ($file !== null) {
+        $viewer = replay_box($map, []);
+    } else {
+        // only the rotation has the file: its picture in the preview, which reads the rotation's archive
+        $links = map_preview_link($map, $sid, site_icon('review') . ' ' . h(rot_label('Enlarge map', 'Powiększ mapę')), null, true, false) . $links;
+    }
+    map_overview($map, h($map), $tiles, $viewer, t('the_map'), $links);
+    echo '<p class="dim map-file-note">' . site_icon('chart') . ' ' . h(t('map_no_stats')) . '</p>';
+    if ($d !== null) {
+        echo map_tech_details($d, $has, ['name' => $file !== null ? basename($file) : $map . '.pms', 'date' => $file !== null ? (int) @filemtime($file) : 0]);
+    }
     page_foot();
 }
 

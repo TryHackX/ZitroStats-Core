@@ -213,5 +213,46 @@ function page_preview(): void
         echo '<img class="preview-poster" src="'.h($fallback).'" alt="'.h($map).'">';
         if (!$archived) echo '</noscript>';
     }
+    echo preview_tech($sid,$map,$private,isset($params['rotation']),$members,$archive,$private ? $pms : null);
     echo '</main></body></html>';
+}
+
+// The technical details of the map under its picture, folded (lib/pms.php): read from the installed file, the
+// rotation's archive or the package under review ('' when there is no file to read).
+function preview_tech(int $sid, string $map, bool $private, bool $rotation, array $members, ?string $archive, ?string $pms): string
+{
+    $file = null;
+    $bytes = null;
+    try {
+        if ($private) {
+            if ($archive !== null && $pms !== null && is_file($archive) && class_exists('ZipArchive')) {
+                $zip = new ZipArchive();
+                if ($zip->open($archive, ZipArchive::RDONLY) === true) {
+                    try {
+                        $stat = $zip->statName($pms);
+                        if ($stat && $stat['size'] > 0 && $stat['size'] <= PMS_MAX_BYTES) $bytes = $zip->getFromIndex($stat['index'], $stat['size']);
+                    } finally { $zip->close(); }
+                }
+            }
+        } elseif ($rotation) {
+            foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
+                if (is_array($row) && ($row['name'] ?? null) === $map) { $bytes = pms_rotation_bytes($sid, $row); break; }
+            }
+        } else {
+            $file = asset_find('pms', $map.'.pms', $sid);
+        }
+        if ($file !== null) {
+            $d = pms_file_details($file);
+            $has = pms_has_installed($sid);
+        } elseif (is_string($bytes) && $bytes !== '') {
+            $d = pms_details($bytes);
+            $has = pms_has_members($members);
+        } else {
+            return '';
+        }
+    } catch (Throwable $e) {
+        return '';
+    }
+    if ($d === null) return '';
+    return map_tech_details($d, $has, ['name'=>$file !== null ? basename($file) : $map.'.pms', 'date'=>$file !== null ? (int) @filemtime($file) : 0]);
 }

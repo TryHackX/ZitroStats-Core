@@ -12,7 +12,8 @@ function community_form_fields(): array
         'cm_group_limits'=>['rate_min'=>'int', 'rate_hour'=>'int', 'rate_day'=>'int', 'fav_min'=>'int', 'fav_hour'=>'int', 'net_rate_hour'=>'int', 'net_fav_hour'=>'int'],
         'cm_group_detect'=>['detect'=>'bool', 'detect_action'=>'detect_action', 'detect_short_min'=>'int', 'detect_short_count'=>'int',
             'detect_long_hours'=>'int', 'detect_long_count'=>'int', 'detect_share'=>'int', 'hold_hours'=>'int'],
-        'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int'],
+        'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool'],
+        'cm_group_requests'=>['req_rotation'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
     ];
 }
 
@@ -76,8 +77,12 @@ function admin_community(): void
     $tiles = [];
     foreach (['cm_members'=>'members', 'fav_title'=>'favs', 'state_counted'=>'counted', 'state_held'=>'held', 'state_hidden'=>'hidden',
                  'mod_tab_flagged'=>'flagged', 'mod_tab_blocks'=>'blocked'] as $label => $k) $tiles[t($label)] = fmt_num($n[$k]);
+    if (requests_ready()) $tiles[t('mod_tab_requests')] = fmt_num((int) val("SELECT COUNT(*) FROM zs_web_requests WHERE state='open'"));
     echo '<section class="card"><h2>' . h(t('cm_overview')) . '</h2>' . stat_tiles($tiles) . '<p><a class="btn primary" href="' . h(url(['s'=>server_id(), 'p'=>'moderate'])) . '">' . site_icon('moderate') . h(t('mod_title'))
-        . ((int) $n['held'] ? ' (' . (int) $n['held'] . ')' : '') . '</a></p></section>';
+        . ((int) $n['held'] ? ' (' . (int) $n['held'] . ')' : '') . '</a></p>'
+        // 7.2.0: the requests and the notifications have their own tables (tools/community.sql)
+        . (!requests_ready() || !has_table('zs_web_notifications') ? '<p class="note">' . h(t('cm_requests_missing')) . ' <code>python3 install.py grants …</code></p>' : '')
+        . '</section>';
     // moderators
     $mods = rows("SELECT id, display, home_sid, home_pid FROM zs_web_members WHERE role='moderator' ORDER BY display");
     echo '<section class="card" id="moderators"><h2>' . h(t('cm_moderators')) . '</h2><p class="dim">' . h(t('cm_moderators_help')) . '</p>';

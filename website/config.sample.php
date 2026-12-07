@@ -68,6 +68,10 @@ return [
     // the code page of the players' names in the demos (the game servers' Windows ANSI code page):
     // 1250 Central Europe, 1252 Western Europe, 1251 Cyrillic, 65001 UTF-8
     'demo_codepage' => 1250,
+    // the archives of the tab All maps (gigabytes) sent by tools/pack_server.py instead of PHP: its address, e.g.
+    // 'http://127.0.0.1:8093' (the site's .htaccess forwards /transfer/pack there; INSTALL.md shows its service).
+    // '' = PHP sends the archives itself and holds a worker for each download
+    'pack_server' => '',
     // a private writable folder for the server registry, the settings of the admin panel, the thumbnails
     // and the music tracks; '' = the folder data next to index.php, closed only by .htaccess: better a
     // folder outside the web root, e.g. '/var/lib/zitrostats' (writable by the web server's user)

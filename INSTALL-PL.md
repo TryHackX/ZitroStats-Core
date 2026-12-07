@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.1.0
+## ZitroStats 7.2.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,12 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.1.0 do 7.2.0
+
+Zmieniają się tylko strona i proces rotacji map; serwery gry działają dalej bez restartu. Najpierw jako właściciel bazy nadaj stronie uprawnienia (`install.py grants` albo `install.py database --db-setup existing --role web`, jak wyżej): to tworzy tabele zgłoszeń graczy i powiadomień z `tools/community.sql` i daje do nich prawa kontu strony. Do tego czasu strona działa jak 7.1.0, bez zgłoszeń i powiadomień. Potem wymień pliki strony, a w każdym procesie rotacji `tools/map_rotation.py` (`map_assets.py` się nie zmienił), i uruchom te procesy ponownie: dodanie mapy i zaplanowane usunięcie czekają teraz, aż gra wczyta poprzednią zmianę, więc mapy zatwierdzane jedna po drugiej trafiają do rotacji wszystkie.
+
+W **Admin → Ustawienia** zakładka „Wszystkie mapy” dostaje pobieranie, wyłączone, dopóki go nie włączysz: pojedyncza mapa jako ZIP z teksturami i sceneriami oraz cała kolekcja jako jeden ZIP bez kompresji (same mapy albo z teksturami i sceneriami), z liczbą pobrań archiwum naraz i liczbą całych archiwów wysłanych na dobę. Dzienny limit liczy wysłane dane, więc wznowione pobieranie zużywa tylko dosłaną część; jedna sieć może wykorzystać ćwierć limitu (co najmniej 3 archiwa) i pobiera archiwum jednym połączeniem naraz, a klient, który przez minutę czyta wolniej niż 32 KiB/s, zostaje rozłączony (może wznowić). Archiwum przygotowuje przycisk w ustawieniach albo zawczasu polecenie `php tools/thumbs.php --pack` uruchomione jako użytkownik PHP strony (`nice -n 19 ionice -c3`): pierwszy raz czyta każdy plik, żeby poznać jego CRC-32, później tylko pliki nowe i zmienione. Odwiedzający widzą archiwum, gdy zostało przygotowane; po zmianie folderów strony odświeżają je w tle (PHP-FPM). Pobieranie archiwum może trwać godzinami, dlatego wysyła je serwer archiwów zamiast PHP. `tools/pack_server.py` (Python 3.9+, tylko biblioteka standardowa) działa jako usługa użytkownika strony; `tools/zitrostats-pack.service` to przykład (ustaw użytkownika, ścieżkę strony i `data_dir`, potem `systemctl enable --now zitrostats-pack`). W `config.php` wpisz `'pack_server' => 'http://127.0.0.1:8093'`; plik `.htaccess` strony przekazuje `/transfer/pack` na ten port, gdy Apache ma `mod_proxy` i `mod_proxy_http` (`a2enmod proxy proxy_http`); jego reguła przepisywania wymaga dla katalogu strony `Options FollowSymLinks` albo `SymLinksIfOwnerMatch`, czyli ustawienia domyślnego Apache (bez nich po włączeniu `mod_proxy_http` Apache odmówi każdej strony serwisu). PHP tylko sprawdza odwiedzającego i podpisuje link ważny dobę z jego sieci, a żadne ustawienie PHP-FPM ani Apache nie musi się zmieniać. Bez serwera archiwów PHP wysyła archiwa sam i na każde pobieranie zajmuje proces PHP-FPM: `pm.max_children` musi być wyraźnie większe od liczby slotów archiwum, a `request_terminate_timeout` równe 0 albo co najmniej trzy godziny. Zgłoszenia graczy (mapa do rotacji, oznaczenie mapy Climb jako coop), uprawnienia moderatorów i powiadomienia ustawia się w **Admin → Społeczność**: moderatorzy dodają mapy do rotacji i rozpatrują jej zgłoszenia, dopóki tego tam nie wyłączysz, a oznaczenie coop należy do admina, chyba że im na nie pozwolisz.
 
 ## Aktualizacja z 7.0.0 do 7.1.0
 
@@ -149,6 +155,8 @@ python3 install.py web /var/www/zitrostats --server-id 1 --server-name Climb --m
 ```
 
 Wskaż jako korzenie zasobów katalogi zawierające `maps/`, `textures/`, `scenery-gfx/`, `anims/`, `objects/` i `gostek-gfx/` z własnej instalacji Soldat. Strona odczytuje pliki z tych katalogów. Wybór wielu korzeni jest przydatny, gdy serwer dedykowany ma mapy, a osobny katalog ma grafikę klienta.
+
+Opcja `--pack-server` sprawia, że archiwa zakładki „Wszystkie mapy” wysyła serwer archiwów `tools/pack_server.py` zamiast PHP (zob. [Aktualizacja z 7.1.0 do 7.2.0](#aktualizacja-z-710-do-720)). Instalator wpisze wtedy `pack_server` do `config.php`, ustawi port w `.htaccess` strony (`--pack-port`, domyślnie 8093), zapisze dla tej strony `tools/zitrostats-pack.service` z użytkownikiem `--pack-user` (użytkownik PHP strony, domyślnie `www-data`) i wypisze polecenia, które go włączają. Bez tej opcji archiwa wysyła PHP i nic więcej się nie zmienia.
 
 4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij.
 5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.

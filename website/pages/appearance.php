@@ -31,7 +31,8 @@ function admin_icons(): void
     echo '<div class="settings-page icons-page"><h1>'.site_icon('icons') . h(t('icons_title')).'</h1><section class="card icon-settings">'
         .'<header class="pack-current">'.site_icon('icons').'<div><small>'.h(t('icons_active')).'</small><strong>'.h($pack['label'] ?? 'Font Awesome Free 7.3.1').'</strong></div></header>'
         .'<form id="icon-upload" method="post" enctype="multipart/form-data" class="form site-settings" data-icon-upload data-error="'.h(t('icons_invalid')).'" data-loading="'.h(t('icons_loading')).'">'.csrf_field()
-        .'<label>'.h(t('icons_zip')).'<input type="file" accept=".zip" required aria-describedby="icon-help"></label>'
+        .'<label class="dropzone">'.site_icon('upload').'<span class="dropzone-text"><strong>'.h(t('icons_drop')).'</strong><small data-file-name>'.h(t('icons_zip')).'</small></span>'
+        .'<input type="file" accept=".zip,application/zip" required aria-describedby="icon-help"></label>'
         .'<input hidden type="file" name="solid"><input type="hidden" name="label">'
         .'<small id="icon-help" class="dim">'.h(t('icons_help')).'</small><div class="pack-actions"><button class="primary" type="submit" disabled>'.site_icon('upload') . h(t('icons_upload')).'</button>'
         .($pack ? '<button type="submit" form="reset-pack" name="action" value="reset">'.site_icon('reset').h(t('icons_reset')).'</button>' : '').'</div><span role="status"></span>'

@@ -74,14 +74,14 @@ ZitroStats is a native library for Windows (x86) and Linux (i386), driven by the
 
 - Players, profiles, rankings and seasons; servers with their current map, players and live chat; weapons; maps with previews, heat maps and statistics.
 - Climb boards, run history and replays drawn in the browser, with server demos and background music; a live map of the running game.
-- Sign-in with the game account or Steam, favourite maps and ratings with privacy choices, moderators and limits against flooding.
-- An admin panel for Climb runs, map uploads, the map rotation (with a 30-second undo and its history), music, appearance, servers and security, and an optional tab with every map file of a server.
+- Sign-in with the game account or Steam, favourite maps and ratings with privacy choices, moderators and limits against flooding; players ask for a map in the rotation or for a coop mark, moderators decide, and the players get notifications.
+- An admin panel for Climb runs, map uploads, the map rotation (with a 30-second undo and its history), music, appearance, servers and security, and an optional tab with every map file of a server: previews with technical details, ratings, favourites, and downloads of one map or of the whole collection as one ZIP that resumes.
 - English and Polish.
 
 ## Requirements
 
 - Soldat Dedicated Server 2.8.2 (Soldat 1.7.1) with ScriptCore 3 and 32-bit library support: Windows x86, or Linux i386 with 32-bit glibc 2.34 or newer.
-- Python 3.9 or newer for the installer and the optional map rotation worker.
+- Python 3.9 or newer for the installer, the optional map rotation worker and the optional archive server of the tab All maps.
 - Optional: MariaDB or MySQL (InnoDB) for SQL-backed statistics, several servers on one database and the website.
 - For the website: PHP 8.1 or newer with PDO MySQL, mbstring, iconv, zlib, ZIP and GD; APCu recommended; Apache or nginx; HTTPS for sign-in.
 
@@ -96,7 +96,7 @@ ZitroStats is a native library for Windows (x86) and Linux (i386), driven by the
 
    On Windows run `py -3 install.py game "C:\Soldat Server" --mode ctf --server-id 1`.
 3. Set `[NETWORK] Scripting=1` and `[ScriptCore3] AllowDlls=1` in `server.ini` and `[Admin] ConfirmPassword` in `settings.ini`, then start the server.
-4. Optional: let the installer prepare MariaDB (`--db-setup create`) and install the website with `install.py web`.
+4. Optional: let the installer prepare MariaDB (`--db-setup create`) and install the website with `install.py web` (`--pack-server` adds the server that sends the archives of All maps).
 
 [INSTALL.md](INSTALL.md) ([po polsku](INSTALL-PL.md)) covers every option, the database, the website, the map rotation and upgrades from earlier releases. [Installation](#installation) below describes the files and a manual installation.
 
@@ -890,7 +890,7 @@ The folder `website/` holds the website: PHP that reads the tables the game serv
 - **Public pages:** the servers with their current map, players and live chat; the players and their profiles; rankings and seasons; weapons; maps with a preview of their objects, heat maps and statistics; the Climb boards, the run history and the map of the day; replays drawn in the browser, with the server demo where there is one and background music; the live map of a running game.
 - **Player accounts:** players sign in with their game account or Steam. Signed-in players mark favourite maps and rate maps, and choose who sees their lists. Limits per account and per network stop flooding, and a burst of equal ratings waits for a moderator before it counts.
 - **Moderators:** the admin makes players moderators. They approve or hide ratings, one by one or all at once, and block accounts from rating or favourites for a time; every action goes to the moderation log.
-- **Admin panel:** the review of Climb runs and its rules, map uploads, the map rotation of each server (removing a map can be undone for 30 seconds, and the history records who changed what and when), music, appearance, seasons, servers, network limits and the community settings. The tab All maps (off by default) lists every map file of a server's map folders; `tools/thumbs.php` draws its pictures ahead of the visitors.
+- **Admin panel:** the review of Climb runs and its rules, map uploads, the map rotation of each server (removing a map can be undone for 30 seconds, and the history records who changed what and when), music, appearance, seasons, servers, network limits and the community settings. The tab All maps (off by default) lists every map file of a server's map folders; `tools/thumbs.php` draws its pictures ahead of the visitors and `--pack` prepares the archive of the whole collection. Requests of the players (a map for the rotation, a coop mark) are decided in the moderation.
 - **Setup:** `install.py web` creates the site and `install.py grants` the rights of its database account, as [INSTALL.md](INSTALL.md) describes; [website/README.md](website/README.md) covers the configuration, several servers and security.
 
 ---
