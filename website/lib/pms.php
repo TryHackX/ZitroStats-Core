@@ -216,8 +216,9 @@ function asset_exact(string $kind, string $name, ?int $origin = null): ?string
 function pms_swatch(array $rgb): string
 {
     $hex = sprintf('%02x%02x%02x', $rgb[0], $rgb[1], $rgb[2]);
-    $svg = "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'><rect width='14' height='14' rx='3' fill='#" . $hex
-        . "' stroke='rgba(128,128,128,.6)'/></svg>";
+    // the colour alone; its rounded corners and the thin ring in the colour of the theme's lines come from style.css
+    // (.tech-swatch), so no light edge of a drawn border shows on a dark page (7.4.0)
+    $svg = "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'><rect width='14' height='14' fill='#" . $hex . "'/></svg>";
     return '<img class="tech-swatch" width="14" height="14" alt="" src="data:image/svg+xml,' . rawurlencode($svg) . '"><code>#' . $hex . '</code>';
 }
 

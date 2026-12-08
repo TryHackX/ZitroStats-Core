@@ -51,6 +51,29 @@ function server_scope_param(): string
     return $ids ? implode(',',$ids) : (string)server_id();
 }
 
+// The kinds of server in the registry (7.3.0): climb and mixed (climb with fights) open the climb pages; the game types
+// of Soldat the library counts and the mods played on them are servers of fights (kills, rounds, weapons). The kind
+// names the server on the pages; the library itself reads the game type of every map.
+const SERVER_MODE_GROUPS = [
+    'climb' => ['climb', 'mixed'],
+    'game' => ['dm', 'pm', 'tm', 'ctf', 'rm', 'inf', 'htf'],
+    'mod' => ['tw', 'ttw', 'rscs'],
+];
+
+function server_modes(): array
+{
+    return array_merge(...array_values(SERVER_MODE_GROUPS));
+}
+
+function server_mode_label(string $mode): string
+{
+    static $names = ['dm' => 'Deathmatch', 'pm' => 'Pointmatch', 'tm' => 'Teammatch', 'ctf' => 'Capture the Flag', 'rm' => 'Rambomatch',
+        'inf' => 'Infiltration', 'htf' => 'Hold the Flag', 'tw' => 'Trenchwar', 'ttw' => 'Tactical Trenchwar'];
+    if ($mode === 'climb') return 'Climb';
+    if ($mode === 'mixed') return t('server_mode_mixed');
+    return strtoupper($mode) . (isset($names[$mode]) ? ' · ' . $names[$mode] : '');
+}
+
 function server_mode(): string
 {
     return registered_servers()[server_id()]['mode'] ?? 'mixed';
@@ -59,7 +82,7 @@ function server_mode(): string
 function save_server_entry(int $id, string $name, string $mode, int $edit=0): void
 {
     if ($id < 1 || $id > 65535 || $name === '' || mb_strlen($name) > 64 ||
-        preg_match('/[[:cntrl:]]/u',$name) || !in_array($mode,['climb','ctf','rscs','mixed'],true)) {
+        preg_match('/[[:cntrl:]]/u',$name) || !in_array($mode,server_modes(),true)) {
         throw new InvalidArgumentException(t('invalid_server'));
     }
     $file = server_registry_path();

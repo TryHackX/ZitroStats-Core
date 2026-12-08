@@ -787,6 +787,48 @@ begin
   ClearPending;
 end;
 
+{ 7.4.0: the website resets the statistics of map MapName (All: of every map) as /resetmapstats and
+  /resetallmapsstats do after /yes: a backup first, then the reset (RunPendingOp, which tells the admins
+  and audit.log). The website's admin signed in to its panel and confirmed there: no /yes is asked. The
+  climb times and runs of the map stay, as with the commands. }
+function TZSEngine.WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
+var
+  Idx: LongInt;
+begin
+  if FReadOnly or (Writer = nil) then
+    Exit('refused: the database is read-only');
+  Idx := -1;
+  if not All then
+  begin
+    Idx := DB.FindMap(Trim(MapName), False);
+    if Idx < 0 then
+      Exit('refused: no statistics of map ' + Copy(Trim(MapName), 1, 64));
+  end;
+  if Pending.WaitingBackup or ((Pending.Kind <> OP_NONE) and (MonoMs <= Pending.Expires)) then
+    Exit('refused: another operation is running, try again in a minute');
+  if DB.SnapshotActive then
+    Exit('refused: a save is in progress, try again in a minute');
+  ClearPending;
+  if All then
+    Pending.Kind := OP_RESET_ALL_MAPS
+  else
+  begin
+    Pending.Kind := OP_RESET_MAP;
+    Pending.Arg := DB.Maps[Idx].MapName;
+  end;
+  Pending.AdminSlot := 0;
+  Pending.AdminName := By;
+  Pending.Expires := MonoMs + Int64(Max(5, Cfg.AdminConfirmSeconds)) * 1000;
+  Pending.WaitingBackup := True;
+  StartSnapshot(SNAP_PREOP, BackupFileName('before-' + OpDescription(Pending.Kind)));
+  if All then
+    Result := 'ok: a backup first, then the statistics of all maps are reset'
+  else
+    Result := 'ok: a backup first, then the statistics of map ' + Pending.Arg + ' are reset';
+  Audit('admin ' + By + ': ' + Copy(Result, 5, MaxInt));
+  WriteServer('[ZitroStats] ' + Copy(Result, 5, MaxInt) + ' (website, ' + By + ')');
+end;
+
 procedure TZSEngine.RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt);
 var
   St: TStoreState;

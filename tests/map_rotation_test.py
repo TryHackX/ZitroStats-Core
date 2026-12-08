@@ -12,8 +12,8 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from map_assets import inspect_zip, pms
-from map_rotation import GAME_WAIT, Worker, rotation
+from map_assets import clean_pms, inspect_zip, pms
+from map_rotation import GAME_WAIT, WEBCHAT_PENDING, Worker, rotation
 from PIL import Image
 
 
@@ -25,6 +25,28 @@ def map_bytes():
     for i,(x,y) in enumerate([(0,0),(50,0),(0,100)]):
         struct.pack_into('<ff',tri,i*28,x,y)
     return bytes(data)+struct.pack('<i',1)+tri+struct.pack('<iiHiiiii',100,0,0,0,0,0,0,0)
+
+
+def scenery_map(used, unused=(), texture=b'a.png'):
+    """A map whose active props show the sceneries of used; unused only name entries no prop shows."""
+    data=bytearray(map_bytes()[:88])
+    data[43]=len(texture)
+    data[44:44+len(texture)]=texture
+    tri=bytearray(121)
+    for i,(x,y) in enumerate([(0,0),(50,0),(0,100)]):
+        struct.pack_into('<ff',tri,i*28,x,y)
+    names=list(unused)+list(used)
+    props=b''
+    for i,name in enumerate(names,1):
+        prop=bytearray(44)
+        prop[0]=name in used
+        struct.pack_into('<H',prop,2,i)
+        struct.pack_into('<ii',prop,4,10,10)
+        struct.pack_into('<5f',prop,12,1,2,0,1,1)
+        props+=bytes(prop)
+    table=b''.join(bytes([len(n)])+n+bytes(54-len(n)) for n in names)
+    return (bytes(data)+struct.pack('<i',1)+bytes(tri)+struct.pack('<iiH',100,0,0)+struct.pack('<i',len(names))+props
+            +struct.pack('<i',len(names))+table+struct.pack('<iii',0,0,0))
 
 
 class RotationTests(unittest.TestCase):
@@ -300,6 +322,31 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(work.exists())
         self.assertTrue((self.state/'jobs'/('7'*32+'.json')).is_file())
 
+    def test_web_chat_lines_reach_the_game_folder_and_leave_no_result(self):
+        """7.3.0: a line of the website's chat becomes webchat-<ms>-<id>.txt beside the library (name, text, UTF-8);
+        a stale, a malformed or one more than WEBCHAT_PENDING waiting line is dropped; none leaves a job result."""
+        script=self.root/'scripts/ZitroStats-Core'
+        def queue(token,**job):
+            job=dict(id=token*32,action='say',**job)
+            (self.state/'inbox'/(token*32+'.json')).write_text(json.dumps(job),encoding='utf8')
+        now=int(time.time())
+        queue('a',name='Ola\u017c',text='cze\u015b\u0107 "wszystkim"',at=now)
+        queue('b',name='Old',text='too late',at=now-3600)
+        queue('c',name='Bad',text='line\nbreak',at=now)
+        queue('d',name='',text='nobody',at=now)
+        self.worker.jobs()
+        files=sorted(script.glob('webchat-*.txt'))
+        self.assertEqual(len(files),1)
+        self.assertRegex(files[0].name,r'^webchat-\d{13}-aaaaaaaa\.txt$')
+        self.assertEqual(files[0].read_bytes().decode('utf-8'),'Ola\u017c\ncze\u015b\u0107 "wszystkim"\n')
+        self.assertEqual(list((self.state/'jobs').iterdir()),[])
+        self.assertEqual(list((self.state/'inbox').iterdir()),[])
+        for n in range(WEBCHAT_PENDING):
+            (script/('webchat-%013d-x.txt'%n)).write_text('a\nb\n')
+        queue('e',name='Ann',text='one too many',at=now)
+        self.worker.jobs()
+        self.assertFalse(any('Ann' in f.read_text(encoding='utf-8') for f in script.glob('webchat-*.txt')))
+
     def test_validation(self):
         bmp=io.BytesIO()
         Image.new('RGB',(16,16)).save(bmp,format='BMP')
@@ -312,15 +359,102 @@ class RotationTests(unittest.TestCase):
             [('maps/test.pms',b'Incomplete')],
             [('maps/test.pms',map_bytes()),('src/readme.txt',b'x')],
             [('maps/test.pms',map_bytes()),('maps/Test.pms',map_bytes())],
-            [('maps/test.pms',map_bytes()),('textures/a.png',b'not an image')],
-            [('maps/test.pms',map_bytes()),('scenery-gfx/unused.png',self.png.getvalue())]]
+            [('maps/test.pms',map_bytes()),('textures/a.png',b'not an image')]]
         for items in cases:
             with self.subTest(items=items[0][0]), self.assertRaises((ValueError,OSError)):
                 inspect_zip(self.package(items),self.worker.files)
+        # 7.4.0: a file no map uses is listed and left out, not a reason to refuse the package
+        checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('scenery-gfx/unused.png',self.png.getvalue())]),self.worker.files)
+        self.assertEqual(checked['unused'],['scenery-gfx/unused.png'])
+        self.assertEqual(checked['changes'],['maps/test.pms'])
         other=io.BytesIO()
         Image.new('RGB',(3,3),'green').save(other,format='PNG')
         checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('textures/a.png',other.getvalue())]),self.worker.files)
         self.assertEqual(checked['conflicts'],['textures/a.png'])
+
+
+    def test_a_map_goes_in_without_unused_scenery_and_unused_files_stay_out(self):
+        original=scenery_map([b'tree.png'],[b'old.png',b'gone.png'])
+        cleaned,total,removed=clean_pms(original)
+        self.assertEqual((total,removed),(3,['old.png','gone.png']))
+        self.assertEqual(len(original)-len(cleaned),110)
+        self.assertEqual(pms(cleaned,True)[1],pms(original,True)[1])
+        archive=self.package([('maps/clean.pms',original),('scenery-gfx/tree.png',self.png.getvalue()),
+                              ('scenery-gfx/old.png',self.png.getvalue())])
+        review=self.inspect(archive)
+        self.assertEqual(review['status'],'pending')
+        self.assertEqual(review['unused'],['scenery-gfx/old.png'])
+        self.assertEqual(review['maps'][0]['scenery_removed'],['old.png','gone.png'])
+        self.assertEqual(review['maps'][0]['files'],['maps/clean.pms','scenery-gfx/tree.png'])
+        self.worker.apply(dict(action='approve',id='2'*32,ref=archive.stem,maps={'clean':'files'}))
+        self.assertEqual((self.root/'maps/clean.pms').read_bytes(),cleaned)
+        self.assertTrue((self.root/'scenery-gfx/tree.png').is_file())
+        self.assertFalse((self.root/'scenery-gfx/old.png').exists())
+        self.assertEqual(rotation(self.root)[0],['base'])
+        self.assertEqual(self.review(archive)['decisions'],{'clean':'files'})
+        # the same package again: its map is installed (cleaned or not, it is the same map)
+        again=self.package([('maps/clean.pms',original),('scenery-gfx/tree.png',self.png.getvalue())],'5')
+        self.assertEqual(self.inspect(again)['reason'],'installed')
+
+    def test_each_map_of_a_package_has_its_own_decision(self):
+        broken=map_bytes().replace(b'a.png',b'b.png')
+        archive=self.package([('maps/one.pms',map_bytes()),('maps/two.pms',map_bytes()),('maps/three.pms',broken)])
+        review=self.inspect(archive)
+        # the map with a missing texture stays out, the others can go in
+        self.assertEqual(review['status'],'pending')
+        self.assertNotIn('blocked_reason',review)
+        self.assertEqual({m['name']:bool(m['missing']) for m in review['maps']},{'one':False,'two':False,'three':True})
+        _,rev,_=rotation(self.root)
+        with self.assertRaisesRegex(ValueError,'Unresolved'):
+            self.worker.apply(dict(action='approve',id='2'*32,ref=archive.stem,revision=rev,maps={'one':'rotation','three':'files'}))
+        with self.assertRaisesRegex(ValueError,'at least one'):
+            self.worker.apply(dict(action='approve',id='3'*32,ref=archive.stem,revision=rev,maps={'one':'skip'}))
+        self.worker.apply(dict(action='approve',id='4'*32,ref=archive.stem,revision=rev,maps={'one':'rotation','two':'skip','three':'skip'}))
+        self.assertTrue((self.root/'maps/one.pms').is_file())
+        self.assertFalse((self.root/'maps/two.pms').exists())
+        self.assertEqual(rotation(self.root)[0],['base','one'])
+        self.assertEqual(self.review(archive)['decisions'],{'one':'rotation','two':'skip','three':'skip'})
+
+    def test_a_package_approved_elsewhere_installs_here_without_the_rotation(self):
+        other_root,other_state=self.root.parent/'game2',self.root.parent/'exchange2'
+        for folder in ('maps','textures','textures/edges','scenery-gfx','scripts/ZitroStats-Core'):
+            (other_root/folder).mkdir(parents=True,exist_ok=True)
+        (other_root/'textures/a.png').write_bytes(self.png.getvalue())
+        (other_root/'mapslist.txt').write_text('base\n')
+        other=Worker(other_root,other_state)
+        other.scan()
+        items=[('maps/one.pms',scenery_map([b'tree.png'],[b'old.png'])),('maps/two.pms',map_bytes().replace(b'a.png',b'c.png')),
+               ('scenery-gfx/tree.png',self.png.getvalue())]
+        ref='6'*32
+        with zipfile.ZipFile(other_state/'inbox'/(ref+'.zip'),'w') as z:
+            for name,data in items: z.writestr(name,data)
+        note=other.apply(dict(action='install',id=ref,ref=ref,maps={'one':'rotation','two':'files'},origin=1))
+        self.assertEqual((note['installed'],note['left'],note['kept']),(['one'],['two'],[]))
+        self.assertIn('left out',note['message'])
+        self.assertEqual(json.loads((other_state/'reviews'/(ref+'.json')).read_text())['origin'],1)
+        self.assertEqual((other_root/'maps/one.pms').read_bytes(),clean_pms(items[0][1])[0])
+        self.assertFalse((other_root/'maps/two.pms').exists())
+        self.assertEqual(rotation(other_root)[0],['base'])
+        # a retry says the same and changes nothing
+        self.assertEqual(other.apply(dict(action='install',id=ref,ref=ref,maps={'one':'files'}))['installed'],['one'])
+
+
+    def test_a_review_of_7_3_gets_the_maps_of_7_4_and_keeps_its_pictures(self):
+        archive=self.package([('maps/one.pms',map_bytes()),('maps/two.pms',map_bytes().replace(b'a.png',b'b.png'))])
+        review=self.inspect(archive)
+        thumbs={m['name']:m['thumb'] for m in review['maps']}
+        # as the worker of 7.3.0 left it: one problem for the whole package, nothing for each map
+        for m in review['maps']:
+            for key in ('files','conflicts','update','scenery','scenery_removed'): m.pop(key)
+        review.pop('unused')
+        review.update(schema=2,blocked_reason='missing',error='Required map assets are missing.')
+        (self.state/'reviews'/(archive.stem+'.json')).write_text(json.dumps(review),encoding='utf8')
+        self.worker.restore_reviews()
+        upgraded=self.review(archive)
+        self.assertEqual(upgraded['schema'],3)
+        self.assertNotIn('blocked_reason',upgraded)
+        self.assertEqual({m['name']:m['thumb'] for m in upgraded['maps']},thumbs)
+        self.assertEqual([m['files'] for m in upgraded['maps']],[['maps/one.pms'],['maps/two.pms']])
 
 
 if __name__=='__main__':

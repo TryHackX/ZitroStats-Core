@@ -32,21 +32,23 @@ function page_moderate(): void
         (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
         (SELECT COUNT(*) FROM zs_web_members WHERE rate_until>? OR fav_until>? OR hold_until>?) AS blocked", [$now, $now, $now]);
     if (requests_ready()) requests_sync();
-    $tabs = ['held'=>t('mod_tab_held') . ' (' . (int) $counts['held'] . ')']
-        + (requests_ready() ? ['requests'=>t('mod_tab_requests') . ' (' . requests_open_count() . ')'] : [])
-        + ['recent'=>t('mod_tab_recent'),
-        'flagged'=>t('mod_tab_flagged') . ' (' . (int) $counts['flagged'] . ')', 'blocks'=>t('mod_tab_blocks') . ' (' . (int) $counts['blocked'] . ')',
-        'log'=>t('mod_tab_log')];
+    // 7.3.0: ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
+    // (its tab comes first while it holds anything)
+    $tabs = ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
+        + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
+        + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
-    if ($tab !== 'member' && !isset($tabs[$tab])) $tab = 'held';
+    if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
     page_head(t('mod_title'), 'moderate');
     echo '<h1>' . site_icon('moderate') . h(t('mod_title')) . '</h1>';
     echo '<p class="dim small">' . h($actor[0] === 'admin' ? t('mod_as_admin', $actor[2]) : t('mod_as_mod', $actor[2]));
     if ($actor[0] === 'admin') echo ' · <a href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>'community'])) . '">' . h(t('community_title')) . '</a>';
-    echo '</p><div class="tabs">';
-    foreach ($tabs as $k => $label) {
+    echo '</p>' . moderate_free_note() . '<div class="tabs">';
+    foreach ($tabs as $k => [$label, $count]) {
         echo '<a class="tab' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="'
-            . h(moderate_url(['t'=>$k === 'held' ? '' : $k])) . '">' . h($label) . '</a>';
+            . h(moderate_url(['t'=>$k])) . '">' . site_icon($icons[$k]) . h($label)
+            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
     }
     echo '</div>';
     if ($tab === 'held') moderate_held($actor);
@@ -57,6 +59,16 @@ function page_moderate(): void
     elseif ($tab === 'log') moderate_log($actor);
     else moderate_member($actor);
     page_foot();
+}
+
+// How the ratings work, over the tabs: they count at once; what the detection holds (or only marks) and when.
+function moderate_free_note(): string
+{
+    $s = community_settings();
+    if (!$s['detect']) $text = t('mod_free_off');
+    else $text = t($s['detect_action'] === 'hold' ? 'mod_free_hold' : 'mod_free_flag', $s['detect_short_count'], $s['detect_short_min'],
+        $s['detect_long_count'], $s['detect_long_hours'], $s['detect_share']);
+    return '<p class="note info mod-free">' . site_icon('question') . '<span>' . h($text) . '</span></p>';
 }
 
 // ---------------- changes ----------------
@@ -347,7 +359,7 @@ function moderate_held(array $actor): void
     echo '<section class="card"><h2>' . h(t('mod_tab_held')) . '</h2><p class="dim">' . h(t('mod_held_help')) . '</p>';
     [$items, , $pages, $page] = moderate_rating_rows("r.state='held'", [], get_int('page', 1));
     moderate_ratings($items, $actor, true, 'mod_empty_held');
-    echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate']) . '</section>';
+    echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'held']) . '</section>';
 }
 
 function moderate_recent(array $actor): void

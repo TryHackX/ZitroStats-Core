@@ -48,3 +48,12 @@ CREATE TABLE IF NOT EXISTS zs_web_run_reports (
   UNIQUE KEY subject(server_id,run_id,run_date,actor), KEY queue(server_id,status,id),
   KEY recent_actor(actor,created), KEY recent_network(network,created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS zs_web_map_reports (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, server_id INT NOT NULL, map_name VARCHAR(64) NOT NULL,
+  kind VARCHAR(16) NOT NULL, actor BINARY(32) NOT NULL, network BINARY(32) NOT NULL,
+  reason VARCHAR(800) NOT NULL, created DATETIME NOT NULL,
+  status ENUM('open','resolved','dismissed') NOT NULL DEFAULT 'open',
+  handled_by VARCHAR(100) NULL, handled_at DATETIME NULL,
+  KEY subject(server_id,map_name,actor,status), KEY queue(server_id,status,id),
+  KEY recent_actor(actor,created), KEY recent_network(network,created)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

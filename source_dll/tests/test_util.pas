@@ -78,6 +78,14 @@ begin
     'Za'#$C5#$BC#$C3#$B3#$C5#$82#$E2#$82#$AC'!'#$F0#$9F#$98#$80);
   CheckEq('broken utf-8 cannot break the JSON', CpToUtf8('a'#$C5'b'#$C0#$80'c'#$ED#$A0#$80'd'#$F5#$80#$80#$80#$1F'e'#$C5, 65001),
     'a?b??c???d????e?');
+  { 7.3.0: the website's chat in the server's code page (the reverse of CpToUtf8) }
+  CheckEq('utf-8 polish to cp1250', Utf8ToCp(#$C4#$84#$C4#$85#$C4#$86#$C4#$87#$C4#$98#$C4#$99#$C5#$81#$C5#$82#$C5#$83#$C5#$84#$C3#$93#$C3#$B3#$C5#$9A#$C5#$9B +
+    #$C5#$B9#$C5#$BA#$C5#$BB#$C5#$BC, 1250), #$A5#$B9#$C6#$E6#$CA#$EA#$A3#$B3#$D1#$F1#$D3#$F3#$8C#$9C#$8F#$9F#$AF#$BF);
+  CheckEq('cp1250 round trip', Utf8ToCp(CpToUtf8('Za'#$BF#$F3#$B3#$E6' g'#$EA#$9C'l'#$B9' ja'#$9F#$F1, 1250), 1250), 'Za'#$BF#$F3#$B3#$E6' g'#$EA#$9C'l'#$B9' ja'#$9F#$F1);
+  CheckEq('cp1252: accents and the euro, a letter it lacks is ?', Utf8ToCp('caf'#$C3#$A9' '#$E2#$82#$AC'5 '#$C5#$BC, 1252), 'caf'#$E9' '#$80'5 ?');
+  CheckEq('latin-1: no euro', Utf8ToCp(#$C3#$A9#$E2#$82#$AC, 28591), #$E9'?');
+  CheckEq('utf-8 stays, an emoji too', Utf8ToCp('Za'#$C5#$BC#$F0#$9F#$98#$80, 65001), 'Za'#$C5#$BC#$F0#$9F#$98#$80);
+  CheckEq('control characters go, a broken sequence is ?', Utf8ToCp('a'#1'b'#$C5'c'#127'd'#$ED#$A0#$80, 1250), 'ab?cd???');
   CheckEq('json escape', JsonStr('a"b\c'#10), '"a\"b\\c\n"');
   CheckEq('json control characters', JsonStr(#1#31#127'/'), '"\u0001\u001F'#127'/"');
   CheckEq('json is safe inside HTML and <script>', JsonStr('<a>&'#$E2#$80#$A8'z'#$E2#$80#$A9#$E2#$80'x'),

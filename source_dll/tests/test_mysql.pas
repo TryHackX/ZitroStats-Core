@@ -7,7 +7,9 @@ program test_mysql;
 
   It works in its own server id (7777, and 7778 after a reload of the settings) and removes its
   tables at the end. The player-on-map records ([Matrix]) go to zs_player_map_stats: written,
-  written again after a game, and a whole pass deletes the rows of records that are gone. }
+  written again after a game, and a whole pass deletes the rows of records that are gone. A reset of a
+  map's statistics from the website (a row of zs_climb_decisions, without [Climb]) is answered, and the
+  map's player rows leave with the next pass. }
 
 {$mode objfpc}{$H+}
 
@@ -304,6 +306,21 @@ begin
   end;
 end;
 
+{ the files in Dir whose name has Part }
+function FilesLike(const Dir, Part: AnsiString): LongInt;
+var
+  SR: TSearchRec;
+begin
+  Result := 0;
+  if FindFirst(Dir + PathDelim + '*' + Part + '*', faAnyFile, SR) = 0 then
+  begin
+    repeat
+      Inc(Result);
+    until FindNext(SR) <> 0;
+    FindClose(SR);
+  end;
+end;
+
 var
   Root: AnsiString;
   C: TMyConnection;
@@ -355,6 +372,7 @@ begin
     C.Exec('DROP TABLE IF EXISTS zs_maps');
     C.Exec('DROP TABLE IF EXISTS zs_server');
     C.Exec('DROP TABLE IF EXISTS zs_player_map_stats');
+    C.Exec('DROP TABLE IF EXISTS zs_climb_decisions');
     C.Exec('CREATE TABLE zs_players (server_id INT NOT NULL, profile_id INT NOT NULL, name VARCHAR(64) NOT NULL, ' +
       'points INT NOT NULL, updated_at DATETIME NOT NULL, PRIMARY KEY (server_id, profile_id)) ENGINE=InnoDB');
     C.Exec('INSERT INTO zs_players VALUES (7777, 999, ''Gone'', 1000, ''2020-01-01 00:00:00'')');
@@ -808,6 +826,46 @@ begin
     Check('every pass of the copy writes a later time than the passes before it, also after a restart',
       Scalar(C, 'SELECT (SELECT MIN(updated_at) FROM zs_player_map_stats WHERE server_id = 7777) > ' +
         '(SELECT MAX(updated_at) FROM zs_player_map_stats WHERE server_id = 7778)') = '1');
+
+    { 7.4.0: the website resets the statistics of a map on a server without [Climb]. The library made
+      zs_climb_decisions, reads the request and answers it; the player rows of the map leave
+      zs_player_map_stats with the next pass (a whole one at once), not within the hour. }
+    Check('zs_climb_decisions: made by the library on a server without [Climb]', Scalar(C, 'SELECT COUNT(*) FROM ' +
+      'information_schema.tables WHERE table_schema = DATABASE() AND table_name = ''zs_climb_decisions''') = '1');
+    Rows := StrToIntDef(Scalar(C, 'SELECT COUNT(*) FROM zs_player_map_stats WHERE server_id = 7777 AND ' +
+      'map_name = ''ctf_Ash'''), 0);
+    WriteLn('       before the website''s reset of ctf_Ash: ', Rows, ' player row(s)');
+    Check('ctf_Ash has player rows before the reset', Rows > 0);
+    C.Exec('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES ' +
+      '(7777, 0, ''mapreset'', NULL, ''Admin'', ''ctf_Nowhere'', NULL), (7777, 5, ''approve'', NULL, ''Admin'', NULL, NULL)');
+    T0 := MonoMs;
+    repeat
+      Sleep(250);
+      Got := Scalar(C, 'SELECT COUNT(*) FROM zs_climb_decisions WHERE server_id = 7777 AND applied_at IS NOT NULL');
+    until (Got = '2') or (MonoMs - T0 > 20000);
+    Check('a reset of a map without statistics is refused, and so is a decision of [Climb]',
+      (Scalar(C, 'SELECT result FROM zs_climb_decisions WHERE server_id = 7777 AND map_name = ''ctf_Nowhere''') =
+        'refused: no statistics of map ctf_Nowhere') and
+      (Scalar(C, 'SELECT result FROM zs_climb_decisions WHERE server_id = 7777 AND action = ''approve''') =
+        'refused: [Climb] is off'));
+    C.Exec('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES ' +
+      '(7777, 0, ''mapreset'', NULL, ''Admin'', ''ctf_Ash'', NULL)');
+    T0 := MonoMs;
+    repeat
+      Sleep(250);
+      Rows := StrToIntDef(Scalar(C, 'SELECT COUNT(*) FROM zs_player_map_stats WHERE server_id = 7777 AND ' +
+        'map_name = ''ctf_Ash'''), -1);
+      Got := Scalar(C, 'SELECT CONCAT(plays, '' '', kills) FROM zs_maps WHERE server_id = 7777 AND name = ''ctf_Ash''');
+    until ((Rows = 0) and (Got = '0 0')) or (MonoMs - T0 > 30000);
+    WriteLn('       after the website''s reset of ctf_Ash: ', Rows, ' player row(s), plays and kills "', Got, '"');
+    Check('the website''s reset of a map is answered', Pos('ok: a backup first, then the statistics of map ctf_Ash',
+      Scalar(C, 'SELECT result FROM zs_climb_decisions WHERE server_id = 7777 AND map_name = ''ctf_Ash''')) = 1);
+    Check('the reset map has no player rows and zeroed numbers after the next pass, not within the hour',
+      (Rows = 0) and (Got = '0 0'));
+    Check('a backup was made before the reset', FilesLike(Root + PathDelim + 'nickreg' + PathDelim + 'backup',
+      'before-reset') = 1);
+    Check('the rows of another server stay after the reset', Scalar(C, 'SELECT kills FROM zs_player_map_stats ' +
+      'WHERE server_id = 8888 AND account_id = 1') = '3');
     { An account that has been offline since yesterday can lose its place in today's game. }
     EnterCriticalSection(Engine.StateLock);
     try
@@ -956,6 +1014,7 @@ begin
     C.Exec('DROP TABLE IF EXISTS zs_maps');
     C.Exec('DROP TABLE IF EXISTS zs_server');
     C.Exec('DROP TABLE IF EXISTS zs_player_map_stats');
+    C.Exec('DROP TABLE IF EXISTS zs_climb_decisions');
   finally
     C.Free;
   end;

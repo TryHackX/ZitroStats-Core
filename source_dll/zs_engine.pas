@@ -1012,6 +1012,9 @@ type
     function PublicLiveJson: AnsiString;
     { a line of the public chat of a player (main.pas sends the ones that are no command) }
     procedure WebChatLine(Slot: LongInt; const Text: AnsiString);
+    procedure WebChatKeep(const Line: AnsiString);
+    procedure WebChatSay(const Name, Text: AnsiString);
+    procedure PollWebChat;
     function PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
     function TierName(Index: LongInt): AnsiString;
     function PlainTierName(Index: LongInt): AnsiString;
@@ -1120,6 +1123,8 @@ type
     function CoopPlaces(const Board: TIntArray): TIntArray;
     function ClimbCoopChain(S: LongInt): TStringArray;
     function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
+    { 7.4.0: the website resets the statistics of a map, or of all maps (a backup first) }
+    function WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
     property ClimbReviewPolicy: AnsiString read FReviewPolicy;
     property ClimbProtectionTicks: LongInt read FProtectionTicks;
     function ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
@@ -3585,7 +3590,7 @@ end;
 procedure TZSEngine.WebChatLine(Slot: LongInt; const Text: AnsiString);
 var
   T, Line: AnsiString;
-  k, Keep: LongInt;
+  k: LongInt;
 begin
   if not Cfg.WebLiveChat or not SlotValid(Slot) or not Live[Slot].Active or not Live[Slot].Human or
      Live[Slot].PendingKick then
@@ -3605,6 +3610,14 @@ begin
   if Live[Slot].Team = TEAM_SPEC then
     Line := Line + ',"spec":1';
   Line := Line + '}';
+  WebChatKeep(Line);
+end;
+
+{ the newest line of the live chat (a JSON object); the oldest go past [MySQL] WebLiveChatLines }
+procedure TZSEngine.WebChatKeep(const Line: AnsiString);
+var
+  k, Keep: LongInt;
+begin
   Keep := Max(1, Cfg.WebLiveChatLines);
   if Length(FWebChat) >= Keep then
   begin
@@ -3614,6 +3627,25 @@ begin
   end;
   SetLength(FWebChat, Length(FWebChat) + 1);
   FWebChat[High(FWebChat)] := Line;
+end;
+
+{ 7.3.0: a line of the website's chat (lib/webchat.php: a signed-in player, the name of their profile, a
+  flood guard): said to everybody as "[WWW] Name: text" in the server's code page and, with WebLiveChat,
+  kept for the live chat with the badge of the website ("web":1). Name and Text come in UTF-8. }
+procedure TZSEngine.WebChatSay(const Name, Text: AnsiString);
+var
+  N, T: AnsiString;
+begin
+  N := Trim(CpToUtf8(Copy(Name, 1, 96), 65001));
+  T := Trim(CpToUtf8(Copy(Text, 1, 480), 65001));
+  if (N = '') or (T = '') then
+    Exit;
+  Broadcast('[WWW] ' + Utf8ToCp(N, Cfg.SourceCodepage) + ': ' + Utf8ToCp(T, Cfg.SourceCodepage), CLR_HINT);
+  if not Cfg.WebLiveChat then
+    Exit;
+  Inc(FWebChatSeq);
+  WebChatKeep('{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' + JsonStr(N) +
+    ',"text":' + JsonStr(T) + ',"web":1}');
 end;
 
 { Keep the payload compatible with older TEXT columns. Under load every active player still

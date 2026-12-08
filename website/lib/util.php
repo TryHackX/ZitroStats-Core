@@ -113,6 +113,12 @@ function fmt_ticks($ticks): string
     return fmt_ms(ticks_ms($ticks));
 }
 
+// a word with its first letter in capitals (a chip of a filter: "Approved" beside "All")
+function first_upper(string $s): string
+{
+    return mb_strtoupper(mb_substr($s, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($s, 1, null, 'UTF-8');
+}
+
 function climb_finish_share($finishes, $started): string
 {
     return (int)$started > 0 && $finishes !== null && $finishes >= 0 && $finishes <= $started
@@ -339,9 +345,9 @@ function pager(int $page, int $pages, array $params, string $anchor = '', string
     if ($pages <= 1) {
         return '';
     }
-    $link = static function(int $n, string $label, string $body, string $rel='') use ($params,$pageKey,$anchor): string {
+    $link = static function(int $n, string $label, string $body, string $rel='', string $class='') use ($params,$pageKey,$anchor): string {
         $address = url(array_merge($params,[$pageKey=>$n])).($anchor === '' ? '' : '#'.rawurlencode($anchor));
-        return '<a href="'.h($address).'" aria-label="'.h($label).'"'.($rel ? ' rel="'.$rel.'"' : '').'>'.$body.'</a>';
+        return '<a href="'.h($address).'" aria-label="'.h($label).'"'.($rel ? ' rel="'.$rel.'"' : '').($class ? ' class="'.$class.'"' : '').'>'.$body.'</a>';
     };
     $out = '<nav class="pager" aria-label="'.h(t('pages_label')).'">';
     if ($page>1) $out .= $link($page-1,t('prev_page'),site_icon('prev'),'prev');
@@ -361,7 +367,9 @@ function pager(int $page, int $pages, array $params, string $anchor = '', string
         if ($i === $page) {
             $out .= '<span class="cur" aria-current="page" aria-label="'.h(t('page_num',$i)).'">' . $i . '</span>';
         } else {
-            $out .= $link($i,t('page_num',$i),(string)$i);
+            // a phone shows one neighbour a side (the second one would push the arrow to the next line)
+            $far = abs($i - $page) === 2 && $i > 2 && $i < $pages - 1;
+            $out .= $link($i,t('page_num',$i),(string)$i,'',$far ? 'far' : '');
         }
         $last = $i;
     }

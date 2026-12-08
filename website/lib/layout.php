@@ -18,6 +18,7 @@ function site_icon(string $key): string
         'upload'=>'upload', 'file'=>'file', 'flag'=>'flag', 'music'=>'music', 'volume'=>'volume-high',
         'signin'=>'right-to-bracket', 'settings'=>'gear', 'heart'=>'heart', 'community'=>'heart', 'moderate'=>'user-shield',
         'notifications'=>'bell', 'question'=>'circle-question', 'zip'=>'file-zipper', 'box'=>'box-archive',
+        'send'=>'paper-plane', 'clean'=>'broom', 'wipe'=>'eraser', 'warning'=>'triangle-exclamation', 'flagged'=>'user-tag', 'hidden'=>'eye-slash', 'signout'=>'right-from-bracket',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -54,8 +55,8 @@ function page_head(string $title, string $active = '', string $description = '',
         if (!array_diff($modes,['climb'])) unset($nav['weapons']);
         if (!array_intersect($modes,['climb','mixed'])) unset($nav['recent']);
     } elseif (server_mode()==='climb') {
+        // the live map and the chat are a part of the page of the server (p=live is its map alone)
         unset($nav['weapons']);
-        $nav['live'] = [t('live_map'), url(['p'=>'live'])];
     } elseif (server_mode()!=='mixed') {
         unset($nav['climbers'],$nav['recent']);
     }
@@ -107,44 +108,59 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
-    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a><header class="top"><div class="wrap top-in">';
+    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>';
+    // the live map is a part of the server's page: its menu entry is the server's
+    if ($active === 'live') $active = 'server';
+    $link = static function (string $key, string $class = '') use ($nav, $counts, $active): string {
+        [$label, $href] = $nav[$key];
+        [$n, $words] = $counts[$key] ?? [0, ''];
+        $classes = trim($class . ($key === $active ? ' on' : ''));
+        return '<a href="' . h($href) . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . ($key === $active ? ' aria-current="page"' : '')
+            . ($class !== '' ? ' title="' . h($label) . '"' : '') . '>' . site_icon($key) . '<span class="nav-label">' . h($label) . '</span>'
+            . ($n > 0 ? '<span class="nav-count" title="' . h(t($words, $n)) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
+    };
+    $userKeys = array_values(array_intersect(['notifications', 'moderate', 'admin', 'account'], array_keys($nav)));
+    // the first row: the name of the site, the search of the whole site, the server and the account's links
+    echo '<header class="top"><div class="top-bar"><div class="wrap top-in">';
     echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';
-    echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
-        .'<button type="button" class="menu-toggle'.(array_sum(array_column($counts,0)) ? ' has-news' : '').'" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
-    echo '<nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
-    foreach ([['home','maps','maplist','allmaps','climbers','recent'], ['players','weapons','seasons'], ['server','live','demo'], ['account','notifications','moderate','admin']] as $group) {
-        $links = array_intersect($group, array_keys($nav));
-        if (!$links) continue;
-        echo '<span class="nav-group">';
-        foreach ($links as $key) {
-            [$label, $href] = $nav[$key];
-            [$n, $words] = $counts[$key] ?? [0, ''];
-            echo '<a href="' . h($href) . '"' . ($key === $active ? ' class="on" aria-current="page"' : '') . '>' . site_icon($key) . h($label)
-                . ($n > 0 ? '<span class="nav-count" title="' . h(t($words, $n)) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
-        }
-        echo '</span>';
-    }
-    echo '</nav>';
-    $servers = cfg('servers', []);
-    // the search of the whole site: players, climb maps, runs
     echo '<form class="hsearch" method="get" action="' . h(base_path() . 'index.php') . '" role="search">'
-        . '<input type="hidden" name="s" value="' . (server_scope_param()) . '">'
-        . '<input type="hidden" name="p" value="search"><input type="search" name="q" value="' . h(get_str('p') === 'search' ? get_str('q', 64) : '')
-        . '" placeholder="' . h(t('search_ph')) . '" aria-label="' . h(t('search')) . '"></form>';
+        . '<input type="hidden" name="s" value="' . (server_scope_param()) . '"><input type="hidden" name="p" value="search">'
+        . site_icon('search') . '<input type="search" name="q" value="' . h(get_str('p') === 'search' ? get_str('q', 64) : '')
+        . '" placeholder="' . h(t('search_ph')) . '" title="' . h(t('search_hint')) . '" aria-label="' . h(t('search')) . '" autocomplete="off" enterkeyhint="search">'
+        . '<kbd class="hsearch-key" aria-hidden="true">/</kbd></form>';
+    echo '<div class="top-tools">';
+    $servers = cfg('servers', []);
     if ($servers) {
         echo '<form class="srv" method="get" action="' . h(base_path() . 'index.php') . '">';
         $page=get_str('p');
         if (in_array($page,['maps','maplist','players','search','seasons','server'],true)) echo '<input type="hidden" name="p" value="'.h($page).'">';
         if (in_array($page,['maps','maplist','players','search'],true) && get_str('q',100)!=='')
             echo '<input type="hidden" name="q" value="'.h(get_str('q',100)).'">';
-        echo '<select name="s" aria-label="'.h(t('network_servers')).'" data-autosubmit><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
+        echo site_icon('server') . '<select name="s" aria-label="'.h(t('network_servers')).'" title="'.h(t('network_servers')).'" data-autosubmit><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
         if (all_servers_view() && server_scope_param() !== 'all') echo '<option selected value="'.h(server_scope_param()).'">'.h(implode(' + ',array_column(selected_servers(),'name'))).'</option>';
         foreach ($servers as $id => $name) {
             echo '<option value="' . (int) $id . '"' . (!all_servers_view() && (int) $id === server_id() ? ' selected' : '') . '>' . h($name) . '</option>';
         }
         echo '</select><noscript><button>'.h(t('apply_servers')).'</button></noscript></form>';
     }
-    echo '</div></header><main class="wrap" id="content" tabindex="-1">';
+    if ($userKeys) {
+        echo '<nav class="user-nav" aria-label="' . h(t('nav_user_menu')) . '">';
+        foreach ($userKeys as $key) echo $link($key, 'user-link user-' . $key);
+        echo '</nav>';
+    }
+    echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
+        .'<button type="button" class="menu-toggle'.(array_sum(array_column($counts,0)) ? ' has-news' : '').'" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
+    echo '</div></div></div>';
+    // the second row: the pages of the site in groups (on a narrow screen: the menu's button opens it, with the account's links)
+    echo '<div class="top-nav"><div class="wrap"><nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
+    foreach ([['home','maps','maplist','allmaps','climbers','recent'], ['players','weapons','seasons'], ['server','demo'], $userKeys] as $group) {
+        $links = array_values(array_intersect($group, array_keys($nav)));
+        if (!$links) continue;
+        echo '<span class="nav-group' . ($group === $userKeys ? ' nav-user' : '') . '">';
+        foreach ($links as $key) echo $link($key);
+        echo '</span>';
+    }
+    echo '</nav></div></div></header><main class="wrap" id="content" tabindex="-1">';
     foreach (take_flash() as [$kind, $text]) {
         echo '<div class="note ' . h($kind) . '">' . h($text) . '</div>';
     }
@@ -160,6 +176,8 @@ function page_foot(): void
     $other = lang() === 'pl' ? 'en' : 'pl';
     $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
     $q['lang'] = $other;
+    // the frame of the panel's pages (admin_tabs: its menu at the left)
+    if (!empty($GLOBALS['ZS_ADMIN_SHELL'])) echo '</div></div>';
     echo '</main><footer class="foot"><div class="wrap foot-in">';
     $repo = 'https://github.com/TryHackX/ZitroStats-Core';
     echo '<span class="foot-credits"><strong>ZitroStats v'.h(ZS_WEB_VERSION).'</strong> · © 2026 <a href="'.$repo.'">TryHackX</a>'
@@ -206,8 +224,11 @@ function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): s
         $linked = isset($routes[$label]);
         $tag = $linked ? 'a' : 'div';
         $href = $linked ? ' href="'.h(url($routes[$label])).'"' : '';
+        $text = (string)($hasDetail ? $value['value'] : $value);
+        // a date never breaks at its hyphens ("2026-" over "11-28"): its tile keeps the date's width (7.4.0)
+        $html = preg_match('/^(\d{4}-\d{2}-\d{2})(.*)$/s', $text, $m) ? '<span class="nowrap">' . h($m[1]) . '</span>' . h($m[2]) : h($text);
         $out .= '<'.$tag.$href.' class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
-            . h((string)($hasDetail ? $value['value'] : $value)) . '</div>'
+            . $html . '</div>'
             . ($hasDetail ? '<div class="tile-secondary">'.h((string)$value['detail']).'</div>' : '')
             . site_icon($icon) . '<div class="tl">' . h($label) . '</div></'.$tag.'>';
     }
@@ -230,7 +251,7 @@ function replay_labels(): array
         'worldPending' => t('rp_world_pending'), 'worldUnavailable' => t('rp_world_unavailable'),
         'objects' => t('rp_objects'), 'obj_spawns' => t('obj_spawns'), 'obj_flags' => t('obj_flags'), 'obj_medkits' => t('obj_medkits'),
         'obj_grenades' => t('obj_grenades'), 'obj_clusters' => t('obj_clusters'), 'obj_bonuses' => t('obj_bonuses'), 'obj_bow' => t('obj_bow'),
-        'obj_statguns' => t('obj_statguns'),
+        'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'),
     ];
 }
 

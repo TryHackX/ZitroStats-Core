@@ -1,17 +1,64 @@
 // ZitroStats website: the small things of every page (no inline script: the CSP forbids it).
 'use strict';
-// The captcha of a login form: this deferred script runs before the provider's (it comes later in
-// the page), so the widget is drawn in the page's light or dark mode and, in a narrow form, compact.
+// The captcha of a form: this deferred script runs before the provider's (it comes later in the page,
+// or this script adds it: data-src), so the widget is drawn in the page's light or dark mode and, in a
+// narrow form, compact. A form folded in a <details> waits until it opens: a closed one has no width.
 document.querySelectorAll('.captcha-box > [data-sitekey]').forEach(function (widget) {
-  var box = widget.parentNode;
-  if (!widget.classList.contains('cf-turnstile')) {
-    widget.setAttribute('data-theme', window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  var box = widget.parentNode, folded = box.closest('details');
+  function prepare() {
+    if (!widget.classList.contains('cf-turnstile')) {
+      widget.setAttribute('data-theme', window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    }
+    // the providers' normal widgets are 300 to 304 pixels wide
+    if (box.clientWidth < 304) {
+      widget.setAttribute('data-size', 'compact');
+      box.classList.add('compact');
+    }
+    if (box.dataset.src) loadCaptcha(box);
   }
-  if (box.clientWidth < 300) {
-    widget.setAttribute('data-size', 'compact');
-    box.classList.add('compact');
+  if (folded && !folded.open) {
+    folded.addEventListener('toggle', function opened() {
+      if (!folded.open) return;
+      folded.removeEventListener('toggle', opened);
+      prepare();
+    });
+  } else {
+    prepare();
   }
 });
+// A table that turns into cards on a phone (table.stack-sm, assets/style.css): every cell gets the words
+// of its column's head, shown above its value.
+document.querySelectorAll('table.stack-sm').forEach(function (table) {
+  var heads = [];
+  table.querySelectorAll('thead th').forEach(function (th) {
+    var words = th.cloneNode(true);
+    words.querySelectorAll('.sort-mark').forEach(function (mark) { mark.remove(); });
+    for (var n = 0; n < th.colSpan; n++) heads.push(words.textContent.trim());
+  });
+  table.querySelectorAll('tbody tr').forEach(function (row) {
+    var column = 0;
+    Array.prototype.forEach.call(row.children, function (cell) {
+      if (heads[column] && !cell.hasAttribute('data-label')) cell.setAttribute('data-label', heads[column]);
+      column += cell.colSpan || 1;
+    });
+  });
+});
+function loadCaptcha(box) {
+  if (box.dataset.loading) return;
+  box.dataset.loading = '1';
+  var script = document.createElement('script');
+  script.src = box.dataset.src;
+  script.onerror = function () {
+    script.remove();
+    var note = document.createElement('p');
+    note.className = 'captcha-error';
+    note.setAttribute('role', 'alert');
+    note.textContent = document.documentElement.lang === 'pl' ? 'Nie udało się wczytać weryfikacji. Odśwież stronę, aby spróbować ponownie.'
+      : 'The verification could not load. Reload the page to try again.';
+    box.replaceChildren(note);
+  };
+  document.head.append(script);
+}
 // Every password field gets an eye button inside it that shows what was typed and hides it again. The
 // button sits beside the label (a label holds one control), over the right end of the field; the form
 // always sends the field hidden again, so a password manager and the back button see a password field.
@@ -320,34 +367,124 @@ setupFavorites();
 
 document.addEventListener('DOMContentLoaded', function () {
   // the music under a replay (lib/music.php): none until the visitor picks a track; the track and the
-  // volume stay in this browser, and the music plays while the replay plays (its zs-replay events)
+  // volume stay in this browser, and the music plays while the replay plays (its zs-replay events). A
+  // track longer than what is left of the run starts at a random place and fades in; a shorter one (and
+  // every track at its end) starts again. The bar of the track moves it; the volume goes up to 150 %.
   document.querySelectorAll('.replay-music').forEach(function (box) {
     var card = box.closest('.card') || box.parentNode;
     var pick = box.querySelector('[data-music-pick]'), volume = box.querySelector('[data-music-volume]');
-    var audio = new Audio(), playing = false;
+    var seek = box.querySelector('[data-music-seek]'), seekRow = box.querySelector('.music-seek');
+    var nowText = box.querySelector('[data-music-now]'), lengthText = box.querySelector('[data-music-length]');
+    var levelText = box.querySelector('[data-music-level]');
+    var audio = new Audio(), playing = false, run = null, begun = false, seeking = false, fade = 0, fading = 1, graph = null;
     audio.loop = true;
-    audio.preload = 'none';
+    audio.preload = 'metadata';
     function kept(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
     function keep(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* private mode */ } }
     var track = kept('zs-music-track'), level = kept('zs-music-volume');
     if (track && Array.prototype.some.call(pick.options, function (o) { return o.value === track; })) pick.value = track;
     if (level !== null && level !== '' && !isNaN(level)) volume.value = level;
-    audio.volume = Math.min(1, Math.max(0, volume.value / 100));
+    function loud() { return Math.min(1.5, Math.max(0, volume.value / 100)); }
+    function applyVolume() {
+      var v = loud() * fading;
+      if (graph) { audio.volume = 1; graph.gain.gain.value = v; }
+      else audio.volume = Math.min(1, v);
+      if (levelText) levelText.textContent = volume.value + '%';
+    }
+    // above 100 %: the Web Audio API (the element alone stops at the file's own level), a limiter
+    // keeping the peaks; made at a click (a browser starts the sound of a page only after one)
+    function boost() {
+      if (graph || loud() <= 1) return;
+      var Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      try {
+        var ctx = new Context(), source = ctx.createMediaElementSource(audio), gain = ctx.createGain(), limit = ctx.createDynamicsCompressor();
+        limit.threshold.value = -3; limit.knee.value = 6; limit.ratio.value = 12; limit.attack.value = 0.003; limit.release.value = 0.25;
+        source.connect(gain); gain.connect(limit); limit.connect(ctx.destination);
+        graph = {ctx: ctx, gain: gain};
+      } catch (e) { graph = null; }
+      applyVolume();
+    }
+    function clock(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+    function showTime() {
+      var d = audio.duration;
+      if (!isFinite(d) || d <= 0) return;
+      lengthText.textContent = clock(d);
+      if (seeking) return;
+      nowText.textContent = clock(audio.currentTime);
+      seek.value = String(Math.round(audio.currentTime / d * 1000));
+    }
+    function fadeIn() {
+      var from = performance.now();
+      cancelAnimationFrame(fade);
+      fading = 0;
+      applyVolume();
+      (function step(now) {
+        fading = Math.min(1, Math.max(0, (now - from) / 1500));
+        applyVolume();
+        if (fading < 1) fade = requestAnimationFrame(step);
+      })(from);
+    }
+    // the first play of a track: longer than what is left of the run, it starts at a random place
+    function startTrack() {
+      begun = true;
+      var d = audio.duration, left = run ? Math.max(0, (run.len - run.t) / 60 / (run.speed || 1)) : 0;
+      if (isFinite(d) && d > 0 && left > 0 && d > left + 5) audio.currentTime = Math.random() * (d - left);
+      fadeIn();
+    }
     function sync() {
       var option = pick.selectedOptions[0], src = option && option.value ? option.getAttribute('data-src') : '';
-      if (!src) { audio.pause(); audio.removeAttribute('src'); audio.load(); return; }
-      if (audio.getAttribute('src') !== src) { audio.src = src; }
-      if (playing) audio.play().catch(function () { /* blocked until a gesture: the next play starts it */ });
-      else audio.pause();
+      if (!src) { audio.pause(); audio.removeAttribute('src'); audio.load(); seekRow.hidden = true; return; }
+      seekRow.hidden = false;
+      if (audio.getAttribute('src') !== src) {
+        audio.src = src;
+        begun = false;
+        nowText.textContent = lengthText.textContent = '0:00';
+        seek.value = '0';
+      }
+      if (!playing) { audio.pause(); return; }
+      boost();
+      if (graph && graph.ctx.state === 'suspended') graph.ctx.resume();
+      if (!begun) {
+        if (audio.readyState >= 1) startTrack();
+        else audio.addEventListener('loadedmetadata', function () { if (playing && !begun) startTrack(); }, {once: true});
+      }
+      audio.play().catch(function () { /* blocked until a gesture: the next play starts it */ });
     }
+    audio.addEventListener('loadedmetadata', showTime);
+    audio.addEventListener('timeupdate', showTime);
+    seek.addEventListener('input', function () {
+      seeking = true;
+      var d = audio.duration;
+      if (isFinite(d) && d > 0) nowText.textContent = clock(seek.value / 1000 * d);
+    });
+    seek.addEventListener('change', function () {
+      var d = audio.duration;
+      if (isFinite(d) && d > 0) { audio.currentTime = seek.value / 1000 * d; begun = true; }
+      seeking = false;
+    });
     pick.addEventListener('change', function () { keep('zs-music-track', pick.value); sync(); });
     volume.addEventListener('input', function () {
-      audio.volume = Math.min(1, Math.max(0, volume.value / 100));
+      boost();
+      if (graph && graph.ctx.state === 'suspended' && playing) graph.ctx.resume();
+      applyVolume();
       keep('zs-music-volume', volume.value);
     });
     // on the card, not the viewer: opening another demo file puts a new viewer in its place
-    card.addEventListener('zs-replay', function (e) { playing = !!e.detail.playing; sync(); });
+    card.addEventListener('zs-replay', function (e) { playing = !!e.detail.playing; run = e.detail; sync(); });
     document.addEventListener('visibilitychange', function () { if (document.hidden) audio.pause(); else if (playing) sync(); });
+    applyVolume();
+    // a track kept from an earlier visit: its length shows before the replay plays
+    if (pick.value) sync();
+  });
+  // a list whose options carry their own question (the reset of all maps names the chosen server)
+  document.querySelectorAll('form[data-confirm] select[data-confirm-from]').forEach(function (pick) {
+    var set = function () {
+      var o = pick.options[pick.selectedIndex];
+      if (o && o.dataset.confirm) pick.form.setAttribute('data-confirm', o.dataset.confirm);
+    };
+    pick.addEventListener('change', set);
+    set();
   });
   // a form that asks before it goes (deleting a run, a track): the question in a dialog of the page
   document.querySelectorAll('form[data-confirm]:not([data-rotation-remove])').forEach(function (f) {
@@ -454,19 +591,46 @@ document.addEventListener('DOMContentLoaded', function () {
     setInterval(refreshLive, 7000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshLive(); });
   });
+  // the menu's panel on a narrow screen (style.css): the button under the bar opens it, Escape or a click
+  // elsewhere closes it, and a window grown past the width of the panel forgets it
   var navButton = document.querySelector('.menu-toggle');
   if (navButton) {
-    var header = navButton.closest('.top-in');
-    function closeMenu() { navButton.setAttribute('aria-expanded','false'); }
+    var header = navButton.closest('header.top');
+    function closeMenu() { navButton.setAttribute('aria-expanded','false'); header.classList.remove('menu-open'); }
     header.classList.add('has-toggle');
     navButton.addEventListener('click', function () {
-      navButton.setAttribute('aria-expanded', String(navButton.getAttribute('aria-expanded') !== 'true'));
+      var open = navButton.getAttribute('aria-expanded') !== 'true';
+      navButton.setAttribute('aria-expanded', String(open));
+      header.classList.toggle('menu-open', open);
     });
     header.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && navButton.getAttribute('aria-expanded') === 'true') { closeMenu(); navButton.focus(); }
     });
     document.addEventListener('click', function (event) { if (!header.contains(event.target)) closeMenu(); });
+    var wide = window.matchMedia('(min-width: 62.01rem)');
+    if (wide.addEventListener) wide.addEventListener('change', function (e) { if (e.matches) closeMenu(); });
   }
+  // the panel's menu on a narrow screen (style.css): its button names the open page and unfolds the others
+  var adminSide = document.querySelector('.admin-side');
+  if (adminSide) {
+    var adminToggle = adminSide.querySelector('.admin-side-toggle');
+    adminSide.classList.add('js');
+    adminToggle.addEventListener('click', function () {
+      var open = adminToggle.getAttribute('aria-expanded') !== 'true';
+      adminToggle.setAttribute('aria-expanded', String(open));
+      adminSide.classList.toggle('open', open);
+    });
+  }
+  // "/" anywhere outside a field goes to the search of the site (its key shows in the field)
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .replay')) return;
+    var field = document.querySelector('.hsearch input[type=search]');
+    if (!field || !field.offsetParent) return;
+    e.preventDefault();
+    field.focus();
+    field.select();
+  });
   // the server list sends itself
   document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
     s.addEventListener('change', function () { s.form.submit(); });
@@ -639,6 +803,35 @@ document.addEventListener('click', function (event) {
   dialog.showModal();
 });
 
+// the website's chat (lib/webchat.php): a line goes without leaving the page, the answer under the field
+document.addEventListener('submit', function (event) {
+  const form = event.target;
+  if (!form.matches || !form.matches('form[data-webchat]') || !window.fetch || !window.FormData) return;
+  event.preventDefault();
+  if (form.getAttribute('aria-busy') === 'true') return;
+  const input = form.elements.text, status = form.querySelector('.webchat-status'), button = form.querySelector('button[type=submit]');
+  form.setAttribute('aria-busy', 'true');
+  button.disabled = true;
+  fetch(form.action, {method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: {Accept: 'application/json'}})
+    .then(r => r.json().catch(() => null).then(j => ({ok: r.ok && !!j && j.ok === true, j})))
+    .then(({ok, j}) => {
+      status.textContent = (j && j.message) || form.dataset.error;
+      status.classList.toggle('bad', !ok);
+      if (ok) input.value = '';
+    })
+    .catch(() => { status.textContent = form.dataset.error; status.classList.add('bad'); })
+    .finally(() => { form.removeAttribute('aria-busy'); button.disabled = false; input.focus(); });
+});
+
+// "Enlarge" over the record's replay on a map's page: the viewer itself goes full screen (replay.js)
+document.addEventListener('click', function (event) {
+  const button = event.target.closest('[data-enlarge-replay]');
+  if (!button) return;
+  const box = button.closest('.map-media')?.querySelector('.replay');
+  if (box?.zsViewer?.toggleFull) box.zsViewer.toggleFull();
+  else if (box?.requestFullscreen) box.requestFullscreen().catch(() => {});
+});
+
 // Focus can be inside the embedded map after panning or zooming.
 if (document.body.classList.contains('preview-document') && window.parent !== window) {
   document.addEventListener('keydown', function (event) {
@@ -660,6 +853,8 @@ function setupRatings(root) {
 }
 setupRatings(document);
 
+// the half stars a button of the stars stands for (the own score's button takes the rating back: its value is "remove")
+function ratingStep(button) { return Number(button.dataset.step || button.value); }
 function paintRating(group, steps) {
   const stars = group.parentElement.querySelector('.score-stars').children;
   for (let i=0; i<stars.length; i++) {
@@ -677,7 +872,7 @@ document.addEventListener('pointerover', event => {
   const widget=event.target.closest('.community-rating');
   if (widget && !widget.contains(event.relatedTarget)) widget.classList.remove('tip-dismissed');
   const button=event.target.closest('.rating-halves button');
-  if (button && event.pointerType==='mouse') paintRating(button.parentElement,Number(button.value));
+  if (button && event.pointerType==='mouse') paintRating(button.parentElement,ratingStep(button));
 });
 document.addEventListener('pointerout', event => {
   const group=event.target.closest('.rating-halves');
@@ -709,12 +904,12 @@ document.addEventListener('keydown', event => {
   const button=event.target.closest('.rating-halves button');
   if (!button || !['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
   event.preventDefault();
-  const index=Number(button.value)-1;
+  const index=ratingStep(button)-1;
   const next=event.key==='Home' ? 0 : event.key==='End' ? 9 : Math.max(0,Math.min(9,index+(['ArrowLeft','ArrowDown'].includes(event.key)?-1:1)));
   const target=button.parentElement.children[next];
   button.tabIndex=-1; target.tabIndex=0;
   target.focus();
-  paintRating(button.parentElement,Number(target.value));
+  paintRating(button.parentElement,ratingStep(target));
 });
 document.addEventListener('submit', async event => {
   const form=event.target;
@@ -723,6 +918,8 @@ document.addEventListener('submit', async event => {
   if (form.getAttribute('aria-busy')==='true') return;
   const wrap=form.closest('.rating-wrap');
   const status=wrap.querySelector('.rating-status');
+  // a list's small stars answer in a note at the bottom (in their sheet on a touch screen: below the stars)
+  const quiet=wrap.classList.contains('compact') && !wrap.closest('.rate-sheet');
   const button=event.submitter;
   const keyboardFocus=button.matches(':focus-visible');
   const data=new FormData(form);
@@ -740,10 +937,11 @@ document.addEventListener('submit', async event => {
       if (keyboardFocus) widget.querySelector('[tabindex="0"],.rating-signin')?.focus({preventScroll:true});
       if (window.matchMedia('(pointer:coarse)').matches) setRatingTip(widget,true);
     }
-    status.textContent=result.message || form.dataset.error;
+    if (quiet) toast(result.message || form.dataset.error, !response.ok);
+    else status.textContent=result.message || form.dataset.error;
     // the first rating of an account says once who sees its lists (lib/community.php)
     if (result.notice) toast(result.notice);
-  } catch { status.textContent=form.dataset.error; }
+  } catch { if (quiet) toast(form.dataset.error, true); else status.textContent=form.dataset.error; }
   finally { form.removeAttribute('aria-busy'); }
 });
 
@@ -780,3 +978,31 @@ if (installedNames) {
     input.list.replaceChildren(...choices);
   });
 }
+
+// A list's small stars on a touch screen: a tap opens them large in a sheet at the bottom of the screen. The same
+// form moves into the sheet and back when it closes, so a vote there answers as on the map's page.
+document.addEventListener('click', event => {
+  const widget=event.target.closest('.rating-wrap.compact .community-rating');
+  if (!widget || widget.closest('.rate-sheet') || !widget.querySelector('.rating-halves')
+      || typeof HTMLDialogElement==='undefined' || !window.matchMedia('(pointer:coarse)').matches) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const wrap=widget.closest('.rating-wrap'), spot=document.createComment('rating');
+  const dialog=document.createElement('dialog'), head=document.createElement('header');
+  const title=document.createElement('h2'), close=document.createElement('button');
+  dialog.className='rate-sheet';
+  title.textContent=wrap.dataset.title || widget.querySelector('.rating-halves').getAttribute('aria-label') || '';
+  close.type='button';
+  close.className='rate-sheet-close';
+  close.setAttribute('aria-label', document.body.dataset.askCancel || 'Close');
+  close.innerHTML='<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+  head.append(title, close);
+  wrap.replaceWith(spot);
+  dialog.append(head, wrap);
+  document.body.append(dialog);
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', e => { if (e.target===dialog) dialog.close(); });
+  dialog.addEventListener('close', () => { wrap.querySelector('.rating-status').textContent=''; spot.replaceWith(wrap); dialog.remove(); }, {once:true});
+  dialog.showModal();
+  setupRatings(wrap);
+}, true);

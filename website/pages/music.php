@@ -69,7 +69,7 @@ function admin_music(): void
             . (int) $lim[$key] . '"></label>';
     }
     echo '</div><p class="dim small">' . h(t('music_usage', music_size($used), count($tracks), $free === null ? '?' : music_size((int) $free))) . '</p>'
-        . '<div><button type="submit">' . site_icon('save') . h(t('music_limits_save')) . '</button></div></form></section>';
+        . '<div><button class="primary" type="submit">' . site_icon('save') . h(t('music_limits_save')) . '</button></div></form></section>';
     echo '<section class="card"><h2>' . site_icon('music') . h(t('music_list')) . ' (' . count($tracks) . ')</h2>';
     if (!$tracks) {
         echo '<p class="dim">' . h(t('music_empty')) . '</p>';

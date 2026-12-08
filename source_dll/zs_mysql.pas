@@ -401,6 +401,7 @@ type
       read and not yet taken by the engine, the ids handed over (never twice), the answers a failed
       pass did not write }
     FWriteClimb: Boolean;
+    FDecisionsOk: Boolean;   { the table of the website's requests is there (7.4.0) }
     FReplaysUp: TStringList;
     FReplaysRead: Boolean;
     FDecisions: TMirrorDecisions;
@@ -421,6 +422,7 @@ type
     FGeoRead: Boolean;
     procedure WriteRunMembers(const B: TMirrorBatch; const Sid: AnsiString);
     procedure WriteClimb(const B: TMirrorBatch; const Sid, Stamp: AnsiString);
+    procedure WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
     procedure SendReplays(const B: TMirrorBatch);
     procedure SendRunFiles(const Table, What: AnsiString; const Items: array of TMirrorReplay; Full: Boolean;
       Up, Bad: TStringList; var Read: Boolean);
@@ -463,7 +465,7 @@ var
   Mirror: TMirrorThread = nil;
   Building: TMirrorBuild = nil;
   LastRanks: TIntArray;
-  LastKeyVersion: LongWord;
+  LastKeyVersion, LastPMKeyVersion: LongWord;
   LastChangeNumber, LastPMChangeNumber, LastRunRevision: QWord;
   LastRunMs: Int64;
   LastMotionCheck, LastMotionSent: Int64;
@@ -663,6 +665,20 @@ begin
   end;
   if FWritePM then
     MyPrepareTable(FConn, 'zs_player_map_stats', PM_COLS, PM_KEYS);
+  { the website's requests: of [Climb], and on every server the map statistics reset (7.4.0); without
+    [Climb] a table that cannot be made costs only the requests }
+  try
+    MyPrepareTable(FConn, 'zs_climb_decisions', CD_COLS, CD_KEYS);
+    FDecisionsOk := True;
+  except
+    on Ex: Exception do
+    begin
+      FDecisionsOk := False;
+      if FWriteClimb then
+        raise;
+      Report('the website requests (zs_climb_decisions): ' + Ex.Message, True);
+    end;
+  end;
   if FWriteClimb then
   begin
     MyPrepareTable(FConn, 'zs_climb_maps', CM_COLS, CM_KEYS);
@@ -679,7 +695,6 @@ begin
     MyPrepareTable(FConn, 'zs_climb_replays', CRP_COLS, CRP_KEYS);
     MyPrepareTable(FConn, 'zs_climb_demos', CRP_COLS, CRP_KEYS);
     MyPrepareTable(FConn, 'zs_climb_mapgeo', CG_COLS, CG_KEYS);
-    MyPrepareTable(FConn, 'zs_climb_decisions', CD_COLS, CD_KEYS);
     FReplaysRead := False;
     FDemosRead := False;
     FGeoRead := False;
@@ -916,6 +931,7 @@ begin
 
     if B.SendClimb and FWriteClimb then
       WriteClimb(B, Sid, Stamp);
+    WriteAnswers(B, Sid);
 
     { this pass wrote every account and map of this server, so older rows are accounts that were
       deleted or merged in the meantime }
@@ -947,8 +963,7 @@ begin
     FConn.Exec('COMMIT');
     FRetryGone := nil;
     { the answers to the decisions went in with it }
-    if B.SendClimb then
-      FRetryDecided := nil;
+    FRetryDecided := nil;
   except
     try
       if FConn.Connected then
@@ -1054,7 +1069,6 @@ procedure TMirrorThread.WriteClimb(const B: TMirrorBatch; const Sid, Stamp: Ansi
 var
   Rows: TMyBatch;
   k, i: LongInt;
-  D: TMirrorDecisions;
   Gone: AnsiString;
 begin
   Rows := TMyBatch.Create(FConn, 'INSERT INTO zs_climb_maps (' + SQL_CM_COLS + ') VALUES', SQL_CM_TAIL);
@@ -1138,7 +1152,15 @@ begin
       'geometry = VALUES(geometry), updated_at = VALUES(updated_at)');
   for k := 0 to High(B.ClimbGeo) do
     FGeoUp.Add(LowerCase(B.ClimbGeo[k].Name));
-  { the answers: the ones of this pass and the ones a failed pass left }
+end;
+
+{ the answers to the website's decisions: the ones of this pass and the ones a failed pass left (7.4.0: on
+  every server, not only with [Climb]) }
+procedure TMirrorThread.WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
+var
+  D: TMirrorDecisions;
+  k: LongInt;
+begin
   D := Copy(FRetryDecided);
   for k := 0 to High(B.Decided) do
   begin
@@ -1813,7 +1835,7 @@ begin
       end;
     end;
     { [Climb]: the replays, then the decisions of the website }
-    if Wrote and B.SendClimb and FWriteClimb and not FStop and B.ReadDecisions then
+    if Wrote and not FStop and B.ReadDecisions and FDecisionsOk then
       try
         ReadDecisions;
       except
@@ -2240,7 +2262,9 @@ begin
   Batch.ShareServer := E.Cfg.MySQLShareWeapons or E.Cfg.MySQLShareServer;
   Batch.SendClimb := E.Cfg.ClimbEnabled and E.Cfg.ClimbMySQL;
   Batch.SendReplays := Batch.SendClimb and E.Cfg.ClimbReplaysSql;
-  Batch.ReadDecisions := Batch.SendClimb and (E.Cfg.ClimbReviewSource <> 0);
+  { every server reads the website's requests: a map statistics reset comes on any server (7.4.0); a
+    decision of [Climb] there is answered by ClimbWebDecision (refused without [Climb] or ReviewSource) }
+  Batch.ReadDecisions := True;
   Batch.SendPM := E.Cfg.MatrixEnabled;
   KeyVersion := E.DB.KeyVersion;
   PMVersion := E.DB.PM.KeyVersion;
@@ -2457,6 +2481,7 @@ begin
   Decided := nil;
   LastRanks := Ranks;
   LastKeyVersion := KeyVersion;
+  LastPMKeyVersion := PMVersion;
   LastChangeNumber := ChangeNumber;
   LastPMChangeNumber := PMChangeNumber;
   if Batch.SendClimb then LastRunRevision := RunRevision;
@@ -2523,7 +2548,11 @@ begin
     if NowMs - LastRunMs < Wait then
       Exit;
     Since := Mirror.DoneStamp;
+    { records of players on maps that are gone (a map statistics reset, from the website as well,
+      a deleted or merged account, the daily pruning) leave zs_player_map_stats only in a whole pass:
+      one comes at once, not within the hour, so a map's page shows no player rows of before }
     Full := (Since <= 0) or (Failures > 0) or (LastKeyVersion <> E.DB.KeyVersion) or
+      (E.Cfg.MatrixEnabled and (LastPMKeyVersion <> E.DB.PM.KeyVersion)) or
       (NowMs - LastFullMs >= FULL_MIRROR_MS);
     Building := TMirrorBuild.Create(E, Full, Since);
   end;

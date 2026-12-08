@@ -38,10 +38,9 @@ function rotation_map_link(int $sid,string $map): string
     return '';
 }
 
-function rotation_zip_link(int $sid,string $map): string
+function rotation_zip_link(int $sid,string $map,bool $short=false): string
 {
-    return '<a class="btn small" rel="nofollow" href="'.h(url(['s'=>$sid,'p'=>'maplist','download'=>'map','map'=>$map])).'">'
-        .site_icon('download').' '.h(rot_label('Download map (ZIP)','Pobierz mapę (ZIP)')).'</a>';
+    return map_zip_html(url(['s'=>$sid,'p'=>'maplist','download'=>'map','map'=>$map]),$map,$short);
 }
 
 // the rotation's button of a map's page: an admin adds or removes, a moderator adds, a player asks (lib/requests.php)
@@ -178,6 +177,12 @@ function rotation_log_entry(string $dir,array $catalog,array $job): array
     }
     $review=preg_match('/^[a-f0-9]{32}$/D',(string)($job['ref']??'')) ? read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16) : [];
     $maps=array_slice(array_values(array_filter(array_column((array)($review['maps']??[]),'name'),'is_string')),0,40);
+    // an approval of 7.4.0 names what went where: the rotation, the files only, left out
+    if ($action==='approve' && isset($job['maps']) && is_array($job['maps'])) {
+        $choices=$job['maps'];
+        return ['what'=>'approve','ref'=>(string)$job['ref'],'maps'=>array_slice(array_keys($choices,'rotation',true),0,40),
+            'files'=>array_slice(array_keys($choices,'files',true),0,40),'skipped'=>array_slice(array_keys($choices,'skip',true),0,40)];
+    }
     return ['what'=>$action,'ref'=>(string)($job['ref']??''),'maps'=>$maps];
 }
 
@@ -210,7 +215,33 @@ function rotation_log_text(array $e): string
             if (!empty($e['n_removed'])) $parts[]=rot_label('removed','usunięto').': '.$list((array)($e['removed']??[]),(int)$e['n_removed']);
             if (!$parts) $parts[]=rot_label('changed the order','zmieniono kolejność');
             return sprintf(rot_label('saved the list (maps: %d): %s','zapisano listę (map: %d): %s'),(int)($e['count']??0),implode('; ',$parts));
-        case 'approve': return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+        case 'approve':
+            if (!isset($e['files'])) return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+            $parts=[];
+            foreach (['maps'=>rot_label('into the rotation','do maplisty'),'files'=>rot_label('files only','tylko pliki'),'skipped'=>rot_label('rejected','odrzucone')] as $key=>$label) {
+                if (!empty($e[$key])) $parts[]=$label.': '.$list((array)$e[$key],count((array)$e[$key]));
+            }
+            $to=array_intersect_key(array_map(static fn(array $s): string => (string)$s['name'],registered_servers()),array_flip(array_map('intval',(array)($e['to']??[]))));
+            return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),implode('; ',$parts))
+                .($to ? ' · '.sprintf(rot_label('also sent to %s','wysłano także na: %s'),implode(', ',$to)) : '');
+        case 'install':
+            $from=registered_servers()[(int)($e['from']??0)]['name'] ?? '?';
+            // what the game host answered (tools/map_rotation.py install_copy says what went in and what stayed out)
+            $dir=rotation_dir((int)($e['server']??0));
+            $ref=(string)($e['ref']??'');
+            $result=$dir && preg_match('/^[a-f0-9]{32}$/D',$ref) ? read_json_file($dir.'/jobs/'.$ref.'.json',[],4) : [];
+            $parts=[];
+            foreach (['installed'=>rot_label('installed','zainstalowano'),'left'=>rot_label('left out (missing assets or conflicting files)','pominięto (brak zasobów lub konflikt plików)'),
+                'kept'=>rot_label('left out (would replace an installed map)','pominięto (zastąpiłaby zainstalowaną mapę)')] as $key=>$label) {
+                if (!empty($result[$key]) && is_array($result[$key])) $parts[]=$label.': '.implode(', ',array_map('strval',$result[$key]));
+            }
+            $outcome=match ($result['status'] ?? '') {
+                'ok'=>$parts ? implode('; ',$parts) : rot_label('nothing new to install','nic nowego do instalacji'),
+                'error'=>rot_label('not installed: ','nie zainstalowano: ').(string)($result['message'] ?? ''),
+                default=>rot_label('waiting for the game host','czeka na serwer gry'),
+            };
+            return sprintf(rot_label('a package approved on %s, to install: %s','paczka zatwierdzona na serwerze %s, do instalacji: %s'),$from,
+                $list((array)($e['maps']??[]),count((array)($e['maps']??[])))).' · '.$outcome;
         case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
         case 'deduplicate': return rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
         case 'policy': return rot_label('changed the upload policy','zmieniono zasady wysyłania');
@@ -223,12 +254,12 @@ function rotation_log_text(array $e): string
 function rotation_log_table(array $entries,bool $server=false,array $names=[]): string
 {
     if (!$entries) return '<p class="dim">'.h(rot_label('No changes yet.','Nie ma jeszcze zmian.')).'</p>';
-    $html='<div class="table-scroll"><table class="list rotation-log"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
+    $html='<div class="table-scroll"><table class="list rotation-log stack-sm"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
         .($server?'<th>'.h(rot_label('Server','Serwer')).'</th>':'').'<th>'.h(rot_label('Who','Kto')).'</th><th>'
         .h(rot_label('What','Co')).'</th></tr></thead><tbody>';
     foreach ($entries as $e) {
         $html.='<tr><td class="nowrap">'.h(date('Y-m-d H:i:s',$e['t'])).'</td>'.($server?'<td>'.h($names[$e['sid']??0]??'').'</td>':'')
-            .'<td>'.h((string)($e['who']??'') ?: '—').'</td><td>'.h(rotation_log_text($e)).'</td></tr>';
+            .'<td>'.h((string)($e['who']??'') ?: '—').'</td><td class="cell-wide">'.h(rotation_log_text($e)).'</td></tr>';
     }
     return $html.'</tbody></table></div>';
 }

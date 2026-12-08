@@ -694,7 +694,9 @@
     {key: 'clusters', spawn: [9], styles: [22]},
     {key: 'bonuses', spawn: [10, 11, 12, 13], styles: [18, 19, 20, 21]},
     {key: 'bow', spawn: [15], styles: [15]},
-    {key: 'statguns', spawn: [16], styles: [27]}
+    {key: 'statguns', spawn: [16], styles: [27]},
+    // the circles of the map file a soldier and the bullets bump into: off until switched on (optIn)
+    {key: 'colliders', spawn: [], styles: [], optIn: true}
   ];
   var SPAWN_GROUP = {}, STYLE_GROUP = {};
   OBJECT_GROUPS.forEach(function (g) {
@@ -707,14 +709,25 @@
   var SPAWN_STYLE = {7: 17, 8: 16, 9: 22, 10: 20, 11: 18, 12: 21, 13: 19, 15: 15, 16: 27};
   var OBJECTS_KEY = 'zs-map-objects';
 
-  // the groups switched off in this browser (stored as the hidden ones, so a new group starts shown)
+  // the groups switched off in this browser (stored as the hidden ones, so a new group starts shown); a group
+  // that starts hidden (optIn) is stored as "+key" while it is shown
   function hiddenObjectGroups() {
-    var hidden = new Set();
+    var hidden = new Set(), kept = [];
     try {
-      var kept = JSON.parse(localStorage.getItem(OBJECTS_KEY) || '[]');
-      if (Array.isArray(kept)) kept.forEach(function (key) { if (OBJECT_GROUPS.some(function (g) { return g.key === key; })) hidden.add(key); });
+      kept = JSON.parse(localStorage.getItem(OBJECTS_KEY) || '[]');
+      if (!Array.isArray(kept)) kept = [];
     } catch (ignored) {}
+    OBJECT_GROUPS.forEach(function (g) {
+      if (g.optIn ? kept.indexOf('+' + g.key) < 0 : kept.indexOf(g.key) >= 0) hidden.add(g.key);
+    });
     return hidden;
+  }
+  function keepObjectGroups(hidden) {
+    var kept = [];
+    OBJECT_GROUPS.forEach(function (g) {
+      if (g.optIn ? !hidden.has(g.key) : hidden.has(g.key)) kept.push(g.optIn ? '+' + g.key : g.key);
+    });
+    try { localStorage.setItem(OBJECTS_KEY, JSON.stringify(kept)); } catch (ignored) {}
   }
 
   // the high-resolution body parts of 1.7.1 are drawn at 1 / 4.5 (mod.ini [SCALE] DefaultScale)
@@ -1768,6 +1781,10 @@
   Viewer.prototype.ui = function () {
     var self = this, L = this.L;
     var bar = el('div', 'rp-bar');
+    // two groups (7.4.0): playing (play, the time line, the time, the speed and the full screen) and the view
+    // (zoom and the switches); a bar too narrow for both puts the whole view on a line of its own, so no
+    // single button ends up alone on the next line (style.css .rp-group)
+    var playGroup = el('div', 'rp-group rp-play'), viewGroup = el('div', 'rp-group rp-view');
     function button(text, title, on, fn) {
       var b = el('button', on ? 'on' : '', text);
       b.type = 'button';
@@ -1830,7 +1847,7 @@
       speed.title = L.speed;
       speed.setAttribute('aria-label', L.speed);
       speed.addEventListener('change', function () { self.speed = +speed.value; });
-      [this.btnPlay, this.slider, this.timeEl, speed].forEach(function (e) { bar.appendChild(e); });
+      [this.btnPlay, this.slider, this.timeEl, speed].forEach(function (e) { playGroup.appendChild(e); });
       var query = new URLSearchParams(location.search), page = query.get('p');
       if (page === 'run' || (page === 'admin' && query.get('a') === 'run') || (page === 'demo' && this.demoUrl)) {
         var resetLabel, manual = el('input'), feedback = el('span', 'sr-only');
@@ -1864,47 +1881,49 @@
           feedback.textContent = self.moment.textContent = L.copied;
           resetLabel = setTimeout(function () { self.moment.textContent = L.moment; }, 2200);
         });
-        bar.appendChild(this.moment);
-        bar.appendChild(manual);
-        bar.appendChild(feedback);
+        // the link to this moment opens the view group (its own line on most screens), so the full screen
+        // button keeps its place at the end of the playing group
+        viewGroup.appendChild(this.moment);
+        viewGroup.appendChild(manual);
+        viewGroup.appendChild(feedback);
       }
     }
-    bar.appendChild(iconButton('minus', L.zoomOut, function () { self.zoomAt(1 / 1.3, self.W / 2, self.H / 2); }));
-    bar.appendChild(button('100%', L.zoomReset, false, function () {
+    viewGroup.appendChild(iconButton('minus', L.zoomOut, function () { self.zoomAt(1 / 1.3, self.W / 2, self.H / 2); }));
+    viewGroup.appendChild(button('100%', L.zoomReset, false, function () {
       self.zoomAt(self.normalZoom / self.cam.z, self.W / 2, self.H / 2);
     }));
-    bar.appendChild(iconButton('plus', L.zoomIn, function () { self.zoomAt(1.3, self.W / 2, self.H / 2); }));
+    viewGroup.appendChild(iconButton('plus', L.zoomIn, function () { self.zoomAt(1.3, self.W / 2, self.H / 2); }));
     // the live map builds its bar before its map and players arrive, so it gets these buttons anyway
     if (this.tracks.length || this.live) {
       this.btnFollow = toggleButton(L.follow, '', this.follow, function () { self.setFollow(!self.follow); });
       this.btnFollow.classList.add('rp-follow');
-      bar.appendChild(this.btnFollow);
+      viewGroup.appendChild(this.btnFollow);
     }
     var fitButton = button(L.fit, '', false, function () { self.setFollow(false); self.fit(); });
     fitButton.classList.add('rp-fit');
-    bar.appendChild(fitButton);
+    viewGroup.appendChild(fitButton);
     if (this.gl || this.live) {
       var bt = toggleButton(L.types, '', false, function () { self.opt.types = !self.opt.types; setOn(bt, self.opt.types); });
       var be = toggleButton(L.edges, '', false, function () { self.opt.edges = !self.opt.edges; setOn(be, self.opt.edges); });
-      bar.appendChild(bt);
-      bar.appendChild(be);
+      viewGroup.appendChild(bt);
+      viewGroup.appendChild(be);
       if ((this.pms && this.pms.props.length) || this.live) {
         var bs = toggleButton(L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; setOn(bs, self.opt.scenery); });
-        bar.appendChild(bs);
+        viewGroup.appendChild(bs);
       }
     }
     // which objects of the map show: spawns, flags, kits, bonuses, the bow, the guns (kept in this browser)
     var objects = this.objectMenu(button);
-    bar.appendChild(objects.button);
+    viewGroup.appendChild(objects.button);
     this.objectsPanel = objects.panel;
-    if (this.demo) this.demoControls(bar, button);
+    if (this.demo) this.demoControls(viewGroup, button);
     // every player's way through the whole demo at once: where the players go, the brighter the more often
     if (this.demo && this.tracks.length > 1) {
       var bp = toggleButton(L.paths || 'Paths', L.paths_hint || '', false, function () {
         self.allPaths = !self.allPaths;
         setOn(bp, self.allPaths);
       });
-      bar.appendChild(bp);
+      viewGroup.appendChild(bp);
     }
     // the lines of the ways (the whole way and the trail of its last second) on or off: some watch
     // the runner on a clean map; the choice stays for the next replays in this browser
@@ -1918,7 +1937,7 @@
         try { localStorage.setItem('zs-replay-lines', self.lines ? '1' : '0'); } catch (ignored) {}
         self.invalidate();
       });
-      bar.appendChild(bl);
+      viewGroup.appendChild(bl);
     }
     if (this.tracks.length && !this.demo) {
       var btnRaw = toggleButton(L.raw, L.rawHelp, false, function () {
@@ -1939,22 +1958,20 @@
           self.invalidate();
         });
       });
-      bar.appendChild(btnRaw);
+      viewGroup.appendChild(btnRaw);
     }
     var fullTarget = this.live ? this.box.closest('.motion-view') : this.box;
     this.fullTarget = fullTarget;
     if (fullTarget) {
       // the browser's full screen; where it gives none to a part of the page (the iPhone) or refuses it,
       // the viewer covers the page instead (the same button or Escape gives the page back)
-      bar.appendChild(iconButton('expand', L.full, function () {
-        var shown = document.fullscreenElement || document.webkitFullscreenElement;
-        if (shown === fullTarget) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
-        if (fullTarget.classList.contains('rp-pseudo-full')) { self.pseudoFull(false); return; }
-        var ask = fullTarget.requestFullscreen || fullTarget.webkitRequestFullscreen;
-        new Promise(function (done) { done(ask ? ask.call(fullTarget) : Promise.reject(new Error('no full screen'))); })
-          .catch(function () { self.pseudoFull(true); });
-      }));
+      // it ends the playing group (its last line, at the right), or the view where there is no playing (the live map)
+      var fullButton = iconButton('expand', L.full, function () { self.toggleFull(); });
+      fullButton.classList.add('rp-full');
+      (playGroup.childNodes.length ? playGroup : viewGroup).appendChild(fullButton);
     }
+    if (playGroup.childNodes.length) bar.appendChild(playGroup);
+    bar.appendChild(viewGroup);
     this.bar = bar;
     this.box.appendChild(bar);
     this.box.appendChild(this.objectsPanel);
@@ -2121,6 +2138,18 @@
   };
 
   // the viewer over the whole page, where the browser gives no full screen to it
+  // the full screen of the viewer on and off: its button, and "Enlarge" over the record's replay (app.js)
+  Viewer.prototype.toggleFull = function () {
+    var self = this, target = this.fullTarget;
+    if (!target) return;
+    var shown = document.fullscreenElement || document.webkitFullscreenElement;
+    if (shown === target) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    if (target.classList.contains('rp-pseudo-full')) { this.pseudoFull(false); return; }
+    var ask = target.requestFullscreen || target.webkitRequestFullscreen;
+    new Promise(function (done) { done(ask ? ask.call(target) : Promise.reject(new Error('no full screen'))); })
+      .catch(function () { self.pseudoFull(true); });
+  };
+
   Viewer.prototype.pseudoFull = function (on) {
     var self = this, target = this.fullTarget;
     if (!target) return;
@@ -2140,7 +2169,9 @@
 
   // playing or not, for what goes along with the replay on the page (the music under a run: app.js)
   Viewer.prototype.announce = function () {
-    this.box.dispatchEvent(new CustomEvent('zs-replay', { bubbles: true, detail: { playing: this.playing } }));
+    // len and t in ticks (60 a second): the music picks its start by what is left of the run
+    this.box.dispatchEvent(new CustomEvent('zs-replay', { bubbles: true,
+      detail: { playing: this.playing, len: this.len, t: this.t, speed: this.speed } }));
   };
 
   // the frame index at tick t of a run, and how far toward the next one
@@ -2333,6 +2364,7 @@
     }
     this.hasFlagSnapshot = !!this.drawnFlags;
     this.drawSpawns(ctx, z, !!recorded || !!this.live);
+    this.drawColliders(ctx, z);
     // the whole ways: of every run side by side; of a demo's players only the one followed (fifteen players'
     // ways over a whole match hide the map) - all of them with the button of the ways
     var whole = this.allPaths || this.live || this.lines === false ? [] : this.tracks.filter(function (tr) {
@@ -3032,7 +3064,7 @@
       box.checked = self.shows(g.key);
       box.addEventListener('change', function () {
         if (box.checked) self.hiddenObjects.delete(g.key); else self.hiddenObjects.add(g.key);
-        try { localStorage.setItem(OBJECTS_KEY, JSON.stringify(Array.from(self.hiddenObjects))); } catch (ignored) {}
+        keepObjectGroups(self.hiddenObjects);
         self.invalidate();
       });
       row.append(box, el('span', '', L['obj_' + g.key] || g.key), count);
@@ -3047,7 +3079,8 @@
       if (on) {
         // counted at every opening: the live map changes maps
         rows.forEach(function (r) {
-          var n = (self.spawns || []).filter(function (s) { return SPAWN_GROUP[s[2]] === r.key; }).length;
+          var n = r.key === 'colliders' ? self.colliderList().length
+            : (self.spawns || []).filter(function (s) { return SPAWN_GROUP[s[2]] === r.key; }).length;
           r.count.textContent = String(n);
           r.row.classList.toggle('none', !n);
         });
@@ -3090,18 +3123,62 @@
     });
   };
 
+  // the colliders of the map: of its file, or of the live map's outline of it
+  Viewer.prototype.colliderList = function () {
+    return (this.pms && this.pms.colliders) || this.flatColliders || [];
+  };
+
+  // The colliders (a switch of "Objects", off at first) as the map editor shows them: the circle a soldier
+  // bumps into (a half of the size the file keeps), the dashed ring of the bullets (the size / 1.7) and the
+  // centre; lines and marks keep their width on the screen at every zoom.
+  Viewer.prototype.drawColliders = function (ctx, z) {
+    if (!this.shows('colliders')) return;
+    var list = this.colliderList();
+    if (!list.length) return;
+    var px = 1 / z, mark = 4 * px;
+    ctx.save();
+    list.forEach(function (c) {
+      var x = c[0], y = c[1], size = Math.abs(c[2]);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(2 * px, size * 0.5), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.92)';
+      ctx.lineWidth = 1.8 * px;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.arc(x, y, Math.max(2 * px, size / 1.7), 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+      ctx.lineWidth = px;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x - mark, y); ctx.lineTo(x + mark, y);
+      ctx.moveTo(x, y - mark); ctx.lineTo(x, y + mark);
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 1.2 * px;
+      ctx.stroke();
+    });
+    ctx.restore();
+  };
+
   // A kit, the bow or the stationary gun where the map spawns it, drawn as the game draws the object.
-  // Zoomed out the picture keeps about 12 pixels, so a kit is still found on a whole map.
+  // Zoomed out an object keeps about 12 pixels across, so a kit is still found on a whole map. Each grows by its
+  // own width (a kit 9 units, the bow 24, the gun 27): with the kit's measure a gun grew three times past it
+  // and stood larger than the buildings of a whole map (7.4.0)
   Viewer.prototype.drawSpawnObject = function (ctx, style, x, y, z) {
-    var grow = Math.max(1, 12 / (9 * z));
+    function grow(width) { return Math.max(1, 12 / (width * z)); }
     if (style === 27) {
-      this.drawStatGun(ctx, scaledPoints([x,y,x+13.33,y+8,x-13.33,y+8,x-10,y], x, y, grow), grow);
+      var gun = grow(27);
+      this.drawStatGun(ctx, scaledPoints([x,y,x+13.33,y+8,x-13.33,y+8,x-10,y], x, y, gun), gun);
     } else if (style === 15) {
-      this.drawBow(ctx, x, y - 3, grow);
+      this.drawBow(ctx, x, y - 3, grow(24));
     } else {
+      var kit = grow(9);
       // objects/kit.po: the first particle on the spawn point, the box to its left and up (live-map.js)
       var img = KIT_PICTURE[style] && this.worldImage('objects/' + KIT_PICTURE[style]);
-      if (img) texturedThing(ctx, img, scaledPoints([x,y,x-8.96,y,x-8.96,y-8.6,x,y-8.6], x-4.48, y-4.3, grow), false);
+      if (img) texturedThing(ctx, img, scaledPoints([x,y,x-8.96,y,x-8.96,y-8.6,x,y-8.6], x-4.48, y-4.3, kit), false);
     }
   };
 

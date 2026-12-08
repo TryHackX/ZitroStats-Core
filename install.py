@@ -15,7 +15,8 @@ import tempfile
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-MODES = ('climb', 'ctf', 'rscs', 'mixed')
+# the kind of the server, as the website's registry knows it (website/lib/servers.php SERVER_MODE_GROUPS)
+MODES = ('climb', 'mixed', 'dm', 'pm', 'tm', 'ctf', 'rm', 'inf', 'htf', 'tw', 'ttw', 'rscs')
 PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stats '
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
                  'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions').split()
@@ -25,7 +26,7 @@ WEB_RIGHTS = {
     'zs_web_login_limits':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_login_events':'SELECT,INSERT,DELETE',
     'zs_web_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_run_plays':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_run_totals':'SELECT,INSERT,UPDATE', 'zs_web_report_senders':'SELECT,INSERT,UPDATE',
-    'zs_web_run_reports':'SELECT,INSERT,UPDATE',
+    'zs_web_run_reports':'SELECT,INSERT,UPDATE', 'zs_web_map_reports':'SELECT,INSERT,UPDATE',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
     'zs_web_moderation_log':'SELECT,INSERT,DELETE',
@@ -191,7 +192,7 @@ def check_fresh_server_id(cur, args, tables):
                              'Use upgrade-game with the original settings and follow the migration guide.')
     scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
                               'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
-                              'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports',
+                              'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
                               'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications']
     for table in sorted(tables.intersection(scoped)):
         cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))

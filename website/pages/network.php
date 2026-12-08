@@ -25,7 +25,7 @@ function network_page(string $page): void
     $find = get_str('q',64);
     if ($page === 'maps' && climb_ready()) {
         $tab = get_str('t',8) === 'activity' ? 'activity' : 'all';
-        map_list_tabs(['all'=>[t('maps_all'),null], 'activity'=>[t('map_activity'),null]],$tab);
+        map_list_tabs(['all'=>[t('maps_tab_all'),null], 'activity'=>[t('maps_tab_activity'),null]],$tab,t('maps_tab_'.$tab.'_help'));
         if ($tab === 'activity') {
             maps_activity_list();
             page_foot();
@@ -171,7 +171,7 @@ function network_runs(string $page, string $find): void
         echo '<th>'.h(t('stars_run')).'</th></tr></thead><tbody>';
         foreach ($runs as $r) {
             $sid=(int)$r['server_id'];
-            echo '<tr><td>'.h(cfg('servers')[$sid]).'</td><td>'.map_cell($r['map_name'],'xs',$sid).' <span class="mode">'.h(mode_name($r['climb_mode'])).'</span></td><td>'.h($r['player_name']).'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']])).'">'.h(fmt_ms($r['ms'])).'</a> '
+            echo '<tr><td>'.h(cfg('servers')[$sid]).'</td><td>'.map_cell($r['map_name'],'xs',$sid,null,true,'<span class="mode">'.h(mode_name($r['climb_mode'])).'</span>').'</td><td>'.h($r['player_name']).'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']])).'">'.h(fmt_ms($r['ms'])).'</a> '
                 .($r['status']==='approved' ? '' : status_badge($r['status'])).'</td><td>'.fmt_num($r['views']).'</td><td>'.h(fmt_date($r['run_date'])).'</td><td>'.run_list_stars($r,$ratings).'</td></tr>';
         }
         echo '</tbody></table></div>';

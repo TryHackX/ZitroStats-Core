@@ -87,10 +87,16 @@ function allmaps_pack_variants(): array
 
 function allmaps_zip_link(int $sid, string $name, bool $short = false): string
 {
+    return map_zip_html(url(['s' => $sid, 'p' => 'allmaps', 'download' => 'map', 'map' => $name]), $name, $short);
+}
+
+// One map as a ZIP with its texture and sceneries: the same button in the rotation's list and in "All maps"
+// ($short: "ZIP") and on the map's page or its preview, whichever of the two serves the file
+function map_zip_html(string $href, string $map, bool $short): string
+{
     $label = t('allmaps_zip');
-    return '<a class="btn small allmap-zip" rel="nofollow" href="' . h(url(['s' => $sid, 'p' => 'allmaps', 'download' => 'map', 'map' => $name])) . '"'
-        . ' title="' . h(t('allmaps_zip_help')) . '"' . ($short ? ' aria-label="' . h($label . ': ' . $name) . '"' : '') . '>' . site_icon('download')
-        . ' ' . h($short ? 'ZIP' : $label) . '</a>';
+    return '<a class="btn small zip-btn" rel="nofollow" href="' . h($href) . '" title="' . h(t('allmaps_zip_help')) . '"'
+        . ($short ? ' aria-label="' . h($label . ': ' . $map) . '"' : '') . '>' . site_icon('download') . ' ' . h($short ? 'ZIP' : $label) . '</a>';
 }
 
 // the tab is on for $sid and this visitor may see it

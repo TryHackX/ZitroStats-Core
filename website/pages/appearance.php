@@ -41,6 +41,6 @@ function admin_icons(): void
     echo '</section><section class="card"><h2>'.h(t('site_theme')).'</h2><form method="post" class="filters">'.csrf_field()
         .'<select name="theme" aria-label="'.h(t('site_theme')).'">';
     foreach (SITE_THEMES as $theme) echo '<option value="'.$theme.'"'.(site_theme()===$theme?' selected':'').'>'.h(t('theme_'.$theme)).'</option>';
-    echo '</select><button name="action" value="theme">'.site_icon('save').h(t('theme_save')).'</button></form></section></div><script defer src="'.h(asset('fflate-0.8.3.js')).'"></script><script defer src="'.h(asset('icon-upload.js')).'"></script>';
+    echo '</select><button class="primary" name="action" value="theme">'.site_icon('save').h(t('theme_save')).'</button></form></section></div><script defer src="'.h(asset('fflate-0.8.3.js')).'"></script><script defer src="'.h(asset('icon-upload.js')).'"></script>';
     page_foot();
 }

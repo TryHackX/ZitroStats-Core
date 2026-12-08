@@ -131,6 +131,49 @@ def pms(data, strict=False, preview=None):
                 props=props,texture=texture,invalid_references=bad_refs,**counts), sorted(set(deps))
 
 
+def clean_pms(data):
+    """The map without the scenery entries none of its props shows (7.4.0), as Soldat Map Tool cleans a map: an
+    entry counts when an active prop of the layers 0 to 2 points at it; the kept entries keep their order and
+    bytes, the props point at their new places (a prop whose entry went points at none), every other byte stays.
+    Returns the bytes (the same object when nothing goes), the number of entries before and the removed names.
+    Call it on a map pms() accepted."""
+    pos = 88
+    polys = struct.unpack_from('<i', data, pos)[0]
+    pos += 4 + polys * 121 + 4
+    grid = struct.unpack_from('<i', data, pos)[0]
+    pos += 4
+    for _ in range((grid * 2 + 1) ** 2):
+        pos += 2 + 2 * struct.unpack_from('<H', data, pos)[0]
+    props = struct.unpack_from('<i', data, pos)[0]
+    first = pos + 4
+    table = first + props * 44
+    count = struct.unpack_from('<i', data, table)[0]
+    entries = [data[table + 4 + i * 55:table + 4 + (i + 1) * 55] for i in range(count)]
+    rest = table + 4 + count * 55
+    require(rest <= len(data), 'Incomplete PMS')
+    used = set()
+    for i in range(props):
+        at = first + i * 44
+        style = struct.unpack_from('<H', data, at + 2)[0]
+        if data[at] and data[at + 40] <= 2 and 1 <= style <= count:
+            used.add(style)
+    if len(used) == count:
+        return data, count, []
+    place = {old: new for new, old in enumerate(sorted(used), 1)}
+    out = bytearray(data[:first])
+    for i in range(props):
+        prop = bytearray(data[first + i * 44:first + (i + 1) * 44])
+        struct.pack_into('<H', prop, 2, place.get(struct.unpack_from('<H', prop, 2)[0], 0))
+        out += prop
+    out += struct.pack('<i', len(used))
+    for old in sorted(used):
+        out += entries[old - 1]
+    out += data[rest:]
+    removed = [e[1:1 + min(e[0], 50)].split(b'\0')[0].decode('cp1252', errors='replace')
+               for i, e in enumerate(entries, 1) if i not in used]
+    return bytes(out), count, removed
+
+
 def files_at(root):
     found={}
     for folder in FOLDERS:
@@ -213,9 +256,15 @@ def inspect_zip(path, installed):
             with archive.open(entry) as src:
                 data=src.read(entry.file_size+1)
             require(len(data)==entry.file_size,'Invalid decompressed length')
+            clean=None
             if folder=='maps':
                 require(len(maps)<16,'Maximum 16 maps per submission')
                 meta,deps=pms(data,True)
+                # the map as it is installed: without the scenery entries none of its props shows (7.4.0)
+                clean,total,removed=clean_pms(data)
+                if removed:
+                    require(pms(clean,True)[1]==deps,'Scenery cleanup changed the map assets')
+                meta.update(scenery=total,scenery_removed=removed)
                 maps[raw]=(meta,deps)
             else:
                 with Image.open(io.BytesIO(data)) as img:
@@ -231,6 +280,8 @@ def inspect_zip(path, installed):
                         img.load()
             package[raw.casefold()]=raw
             entries[raw]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+            if clean is not None and clean is not data:
+                entries[raw].update(clean_bytes=len(clean),clean_sha256=hashlib.sha256(clean).hexdigest())
     require(maps,'No maps/*.pms in this ZIP')
     lookup={name.casefold():name for name in installed}
     available=lookup|package
@@ -239,10 +290,13 @@ def inspect_zip(path, installed):
     for name,(meta,deps) in maps.items():
         assets,missing=dependency_files(deps,available)
         used.update(assets)
-        details.append(dict(name=name[5:-4],assets=assets,missing=missing,**meta))
-    require(set(entries)==used.intersection(entries),'Unreferenced files in submitted ZIP')
+        # the files of the package the map needs: what installing it alone copies
+        details.append(dict(name=name[5:-4],assets=assets,missing=missing,files=[name]+[a for a in assets if a in entries],**meta))
+    # a file no map of the package uses is not installed (7.4.0: listed, no longer a reason to refuse the package)
+    unused=sorted(set(entries)-used)
     conflicts, changes, updates = [], [], {}
     for name,item in entries.items():
+        if name in unused: continue
         old=lookup.get(name.casefold())
         if not old:
             changes.append(name)
@@ -253,12 +307,16 @@ def inspect_zip(path, installed):
         # maps and must keep their contents. Ignore casing on equivalent files.
         bounded = size <= (8 if name.startswith('maps/') else 16) * MIB
         sha = file_hash(previous) if bounded and (size == item['bytes'] or name.startswith('maps/')) else None
-        if sha == item['sha256']:
+        # an installed map is the same with or without its unused scenery entries
+        if sha in (item['sha256'], item.get('clean_sha256')):
             continue
         changes.append(name)
         if old == name and name.startswith('maps/') and sha:
             updates[name] = sha
         else:
             conflicts.append(name)
-    return dict(maps=details,files=entries,bytes=expanded,zip_bytes=path.stat().st_size,
+    for m in details:
+        m['conflicts']=[f for f in m['files'] if f in conflicts]
+        m['update']=m['files'][0] in updates
+    return dict(maps=details,files=entries,bytes=expanded,zip_bytes=path.stat().st_size,unused=unused,
                 changes=sorted(changes),updates=sorted(updates),previous=updates,conflicts=sorted(conflicts))

@@ -296,6 +296,43 @@ begin
   MvAction(ACT_MAPLIST_LOAD, 0, 'mapslist');
 end;
 
+{ 7.3.0: the lines of the website's chat. tools/map_rotation.py writes each as webchat-<ms>-<id>.txt beside
+  the library (the name, a line feed, the text; UTF-8); the oldest five a second are said and deleted. A file
+  that is not two lines of at most 1 KiB is deleted unsaid. }
+procedure TZSEngine.PollWebChat;
+var
+  SR: TSearchRec;
+  Files: TStringList;
+  Raw: AnsiString;
+  K, P: LongInt;
+begin
+  Files := TStringList.Create;
+  try
+    if FindFirst(ScriptDir + 'webchat-*.txt', faAnyFile, SR) = 0 then
+    try
+      repeat
+        if (SR.Attr and faDirectory) = 0 then
+          Files.Add(SR.Name);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    Files.Sort;
+    for K := 0 to Min(Files.Count, 5) - 1 do
+    begin
+      if ReadWholeFile(ScriptDir + Files[K], Raw, 1024) then
+      begin
+        P := Pos(#10, Raw);
+        if P > 0 then
+          WebChatSay(Copy(Raw, 1, P - 1), StringReplace(Copy(Raw, P + 1, MaxInt), #10, ' ', [rfReplaceAll]));
+      end;
+      DeleteFile(ScriptDir + Files[K]);
+    end;
+  finally
+    Files.Free;
+  end;
+end;
+
 procedure TZSEngine.ConfirmRotation;
 var Expected: TStringArray;
     Raw, Request: AnsiString;
@@ -1203,6 +1240,7 @@ var
   Yes, Voters: LongInt;
 begin
   PollRotation;
+  PollWebChat;
   if MV.Active then
   begin
     MvCount(Yes, Voters);

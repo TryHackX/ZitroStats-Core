@@ -10,7 +10,7 @@ $routes = [
     'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
     'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
-    'maptools'=>'maptools.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
+    'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
 ];
 $p = get_str('p', 20);

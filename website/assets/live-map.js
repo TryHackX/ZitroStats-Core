@@ -24,6 +24,8 @@ function chatView(panel) {
   function line(l) {
     const li=document.createElement('li'), who=document.createElement('span'), what=document.createElement('span');
     who.className='who'; who.textContent=l.name;
+    // a line written on the website (lib/webchat.php): its badge before the name
+    if (l.web) { const b=document.createElement('span'); b.className='badge info chat-web'; b.textContent=panel.dataset.chatWeb||'WWW'; li.classList.add('from-web'); who.prepend(b,' '); }
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }
     what.className='what'; what.textContent=l.text;
     if (l.t) li.title=new Date(l.t*1000).toLocaleTimeString();
@@ -59,7 +61,9 @@ function chatView(panel) {
 
 export function startLive(v) {
   const panel=v.box.closest('.motion-view'), select=panel.querySelector('select'), title=panel.querySelector('[data-map-name]');
-  const status=panel.querySelector('[role=status]'), showChat=chatView(panel);
+  const status=panel.querySelector('.live-state') || panel.querySelector('[role=status]'), showChat=chatView(panel);
+  const tools=panel.querySelector('[data-live-tools]');
+  let toolsFor='';
   const roster=panel.querySelector('.live-profiles'), profiles=new Map();
   let wanted=Number(panel.dataset.player) || -1, focused=0, map=null, timer=0, expiry=0, pending=false, deadline=0;
   const cache=new Map();
@@ -78,9 +82,25 @@ export function startLive(v) {
   function showMap(name) {
     if(title.textContent===name) return;
     title.textContent=name;
+    showTools(name);
     if(!name) { title.removeAttribute('href'); return; }
     const url=new URL(panel.dataset.mapUrl,document.baseURI);
     url.searchParams.set('map',name); title.href=url.href;
+  }
+  // the heart and the stars of the map being played (p=maptools&only=live): the forms post as the map page's do
+  function showTools(name) {
+    if (!tools || !panel.dataset.toolsUrl || name===toolsFor) return;
+    toolsFor=name; tools.replaceChildren();
+    if (!name) return;
+    const url=new URL(panel.dataset.toolsUrl,document.baseURI);
+    url.searchParams.set('map',name);
+    fetch(url,{headers:{Accept:'application/json'},credentials:'same-origin'}).then(r=>r.ok ? r.json() : null).then(j=>{
+      if (!j || typeof j.html!=='string' || toolsFor!==name) return;
+      const box=document.createElement('template');
+      box.innerHTML=j.html;
+      tools.replaceChildren(box.content);
+      if (typeof window.setupRatings==='function') window.setupRatings(tools);
+    }).catch(()=>{ /* the live map works without them */ });
   }
   function showProfiles(players) {
     const current=new Set();

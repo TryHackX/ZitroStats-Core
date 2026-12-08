@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.2.0');
+define('ZS_WEB_VERSION', '7.4.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -57,6 +57,8 @@ require __DIR__ . '/auth.php';
 require __DIR__ . '/player_auth.php';
 require __DIR__ . '/captcha.php';
 require __DIR__ . '/run_community.php';
+require __DIR__ . '/map_reports.php';
+require __DIR__ . '/map_reset.php';
 require __DIR__ . '/run_review.php';
 require __DIR__ . '/assets.php';
 require __DIR__ . '/music.php';
@@ -71,9 +73,11 @@ require __DIR__ . '/stats.php';
 require __DIR__ . '/layout.php';
 require __DIR__ . '/rotation.php';
 require __DIR__ . '/server_live.php';
+require __DIR__ . '/webchat.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
-$challengeRole=['account'=>'player','login'=>'admin','run'=>'report','maplist'=>'upload'][is_string($_GET['p'] ?? null)?$_GET['p']:''] ?? '';
+// (7.4.0: a map's report and the package form of All maps)
+$challengeRole=['account'=>'player','login'=>'admin','run'=>'report','map'=>'report','maplist'=>'upload','allmaps'=>'upload'][is_string($_GET['p'] ?? null)?$_GET['p']:''] ?? '';
 $challenge=$challengeRole!=='' ? captcha_for($challengeRole) : null;
 $origins=$challenge ? ' '.CAPTCHA_PROVIDERS[$challenge['provider']][5] : '';
 header("Content-Security-Policy: default-src 'self'; script-src 'self'$origins; style-src 'self'$origins; img-src 'self' data:$origins; "

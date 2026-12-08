@@ -109,7 +109,8 @@ function run_list_stars(array $r,array $ratings): string
 {
     $sid=(int)($r['server_id'] ?? server_id());
     [$n,$mean,$mine]=$ratings[$sid][run_rating_key($r)] ?? [0,null,null];
-    return rating_table_stars($n,$mean,url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']]).'#rating',$mine);
+    return rating_list_widget('run',run_rating_key($r),$sid,$n,$mean,$mine,['p'=>'run','run'=>(int)$r['run_id']],
+        ($r['map_name'] ?? '').(isset($r['player_name']) ? ' · '.$r['player_name'] : ''));
 }
 
 function rating_value(float $stars, int $places = 1): string
@@ -151,12 +152,12 @@ function rating_table_stars(int $count, ?float $meanSteps, string $mapUrl, ?int 
         .rating_tip($tip,$mySteps).'</'.$tag.'>';
 }
 
-function rating_widget(string $kind, string $target, array $page, string $box = ''): string
+function rating_widget(string $kind, string $target, array $page, string $box = '', string $title = ''): string
 {
     if (!has_table('zs_web_ratings')) return '';
-    // a second widget of the page (the preview's) has its own ids: $box is a short word of letters
-    if (!preg_match('/^[a-z]{0,8}$/D', $box)) $box = '';
-    $sfx = $box === '' ? '' : '-' . $box;
+    // a second widget of the page (the preview's, a list's) has its own ids: $box is a short word, a letter first;
+    // a list's ones start with an l and are the small stars of a row (rating_list_widget)
+    if (!preg_match('/^[a-z][a-z0-9]{0,11}$/D', $box)) $box = '';
     if ($kind==='map') $target=mb_strtolower($target,'UTF-8');
     $identity=player_rating_identity();
     $voter=$identity!==null && is_file(site_state_path('rating-key.php')) ? rating_account_hash($identity,server_id(),$kind,$target) : null;
@@ -172,14 +173,28 @@ function rating_widget(string $kind, string $target, array $page, string $box = 
         $own=community_own_rating($kind,$target);
         if ($own!==null) { $mine=(int)$own['score']; $state=(string)$own['state']; }
     }
+    return rating_form_html($kind,$n,$mean,$mine,$state,$closed,$identity!==null,url($page),$box,$title);
+}
+
+// The stars of a page or of a list's row ($box starting with an l: the small ones). A signed-in player rates by
+// half stars; a click on the own score takes the rating back (not a held one: its score may change, but only the
+// moderation's decision ends the hold). A guest's stars lead to signing in.
+function rating_form_html(string $kind, int $n, float $mean, int $mine, string $state, bool $closed, bool $signedIn,
+    string $action, string $box, string $title = ''): string
+{
+    $sfx = $box === '' ? '' : '-' . $box;
+    $compact = $box !== '' && $box[0] === 'l';
     $label=t($kind==='run' ? 'stars_run' : 'stars_map');
     $average=rating_average($n,$mean);
     $tipText=$state==='hidden' ? t('rate_hidden') : ($mine ? t('stars_yours',rating_value($mine/2)).($state==='held' ? ' · '.t('rate_held_short') : '')
-        : t($closed ? 'rate_disabled' : ($identity===null ? 'stars_signin' : ($n ? 'stars_unset' : 'stars_first'))));
+        : t($closed ? 'rate_disabled' : (!$signedIn ? 'stars_signin' : ($n ? 'stars_unset' : 'stars_first'))));
     $tip=rating_tip($tipText,$mine,'own-rating'.$sfx);
     $visual=rating_stars($mean);
-    $count='<small class="rating-count">'.h(t('stars_votes',$n)).'</small>';
-    if ($identity===null) {
+    // the stars show the bare number of the ratings beside them (7.4.0: every widget, as a list's did); its words
+    // stay for a screen reader, the pointer's tip and the sheet of a phone
+    $count='<small class="rating-count" title="'.h(t('stars_votes',$n)).'"><span class="rc-short" aria-hidden="true">'.fmt_num($n)
+        .'</span><span class="rc-full">'.h(t('stars_votes',$n)).'</span></small>';
+    if (!$signedIn) {
         $body='<a class="rating-signin" href="'.h(player_signin_url()).'" aria-label="'.h($label.'. '.$average.'. '.$tipText).'"
             aria-describedby="own-rating'.$sfx.'">'.$visual.$count.'</a>'.$tip;
     } elseif ($state==='hidden' || $closed) {
@@ -188,21 +203,35 @@ function rating_widget(string $kind, string $target, array $page, string $box = 
     } else {
         $buttons='';
         for ($value=1;$value<=10;$value++) {
-            $buttons.='<button type="submit" name="score" value="'.$value.'" aria-label="'.h(t('stars_choice',rating_value($value/2))).'"
-                aria-pressed="'.($value===$mine?'true':'false').'"></button>';
+            $again=$value===$mine && $state!=='held';
+            $words=$again ? t('stars_again',rating_value($value/2)) : t('stars_choice',rating_value($value/2));
+            $buttons.='<button type="submit" name="'.($again ? 'op' : 'score').'" value="'.($again ? 'remove' : $value).'" data-step="'.$value.'"'
+                .' aria-label="'.h($words).'"'.($again ? ' title="'.h($words).'"' : '').' aria-pressed="'.($value===$mine?'true':'false').'"></button>';
         }
-        $body='<form class="score-form" method="post" data-error="'.h(t('failed')).'" action="'.h(url($page)).'">'.csrf_field()
+        $body='<form class="score-form" method="post" data-error="'.h(t('failed')).'" action="'.h($action).'">'.csrf_field()
             .'<input type="hidden" name="rating_vote" value="1">'.($box !== '' ? '<input type="hidden" name="rating_box" value="'.$box.'">' : '')
             .'<div class="rating-strip">'.$visual
             .'<div class="rating-halves" role="group" aria-label="'.h($label.'. '.$average).'" aria-describedby="own-rating'.$sfx.'">'.$buttons.'</div></div>'
             .'<div class="rating-caption"><button type="button" class="rating-count" aria-expanded="false" aria-controls="own-rating'.$sfx.'">'.$count.'</button>'
-            // a held rating waits for the moderation: its score may change, but it cannot be withdrawn
-            .($mine && $state!=='held' ? '<button type="submit" class="rating-remove" name="op" value="remove" title="'.h(t('stars_remove')).'" aria-label="'.h(t('stars_remove')).'">×</button>' : '')
             .($state==='held' ? '<span class="badge warn rating-held" title="'.h(t('rate_held')).'">'.h(t('state_held')).'</span>' : '')
             .'</div></form>'.$tip;
     }
-    return '<div class="rating-wrap" id="rating'.$sfx.'" data-mean="'.h((string)$mean).'"><div class="community-rating">'.$body
+    return '<div class="rating-wrap'.($compact ? ' compact' : '').'" id="rating'.$sfx.'" data-mean="'.h((string)$mean).'"'
+        .($title !== '' ? ' data-title="'.h($title).'"' : '').'><div class="community-rating">'.$body
         .'</div><span class="rating-status" role="status"></span></div>';
+}
+
+// The small stars of a list's row: the page shows its rows' sums from one query (map_list_scores, run_list_scores)
+// and the account's own scores (rating_map_votes); the form posts to the page of the map or the run, which answers
+// with the same small stars (rating_post). A row of a list of several servers only shows the average.
+function rating_list_widget(string $kind, string $target, int $sid, int $count, ?float $meanSteps, ?int $mine, array $page, string $title = ''): string
+{
+    static $rows = 0;
+    if (!has_table('zs_web_ratings')) return '';
+    if ($kind==='map') $target=mb_strtolower($target,'UTF-8');
+    $closed=community_ready() && !community_set($kind==='run' ? 'rate_runs' : 'rate_maps');
+    return rating_form_html($kind,$count,(float)($meanSteps ?? 0),(int)($mine ?? 0),'',$closed,player_rating_identity()!==null,
+        url(['s'=>$sid]+$page),'l'.(++$rows),$title);
 }
 
 // The page resolves the actual public run or map before accepting its vote.
@@ -252,8 +281,9 @@ function rating_post(string $kind, string $target, array $page, string $name = '
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
-        $box = is_string($_POST['rating_box'] ?? null) && preg_match('/^[a-z]{1,8}$/D', $_POST['rating_box']) ? $_POST['rating_box'] : '';
-        echo json_encode(['message'=>$message,'notice'=>$notice,'html'=>in_array($status,[200,401],true) ? rating_widget($kind,$target,$page,$box) : null],JSON_THROW_ON_ERROR);
+        $box = is_string($_POST['rating_box'] ?? null) && preg_match('/^[a-z][a-z0-9]{0,11}$/D', $_POST['rating_box']) ? $_POST['rating_box'] : '';
+        echo json_encode(['message'=>$message,'notice'=>$notice,'ok'=>$status===200,
+            'html'=>in_array($status,[200,401],true) ? rating_widget($kind,$target,$page,$box,$name) : null],JSON_THROW_ON_ERROR);
         exit;
     }
     flash($status===200 ? 'ok' : 'bad',$message);

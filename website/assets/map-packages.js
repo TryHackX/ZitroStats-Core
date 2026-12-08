@@ -3,27 +3,7 @@
   const pl = document.documentElement.lang === 'pl';
   const label = (en, polish) => pl ? polish : en;
   const form = document.querySelector('.package-form');
-  if (form?.dataset.providerSrc) {
-    const panel = form.closest('details');
-    let loading = false;
-    function loadProvider() {
-      if (!panel.open || loading) return;
-      loading = true;
-      const script = document.createElement('script');
-      script.src = form.dataset.providerSrc;
-      script.onerror = () => {
-        loading = false;
-        script.remove();
-        const status = form.querySelector('.package-feedback');
-        status.hidden = false;
-        status.querySelector('progress').hidden = true;
-        status.querySelector('[role=status]').textContent = label('The verification could not load. Reopen this form to retry.', 'Nie udało się wczytać weryfikacji. Zamknij i ponownie otwórz formularz.');
-      };
-      document.head.append(script);
-    }
-    panel.addEventListener('toggle', loadProvider);
-    loadProvider();
-  }
+  // the verification's script comes when the form opens (assets/app.js: the captcha box with data-src)
   if (form && window.FormData && window.XMLHttpRequest) setupUpload(form);
 
   function setupUpload(form) {

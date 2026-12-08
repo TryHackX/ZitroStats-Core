@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.2.0
+## ZitroStats 7.4.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,22 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.3.0 do 7.4.0
+
+Zmieniają się strona, proces rotacji map i biblioteka. `main.pas` podaje tylko nowe wydanie w wierszu startowym (API 29 bez zmian), a ustawienia gry zostają takie same. Najpierw, jako właściciel bazy, nadaj uprawnienia strony (`install.py grants` jak w [Prepare SQL manually](INSTALL.md#prepare-sql-manually) albo `install.py database --db-setup existing --role web`): tworzą tabelę zgłoszeń map z `tools/security.sql` i dają do niej prawa kontu strony. Do tego czasu strony map nie pokazują formularza zgłoszenia. Wymień pliki strony, a w każdym procesie rotacji razem `tools/map_rotation.py` i `tools/map_assets.py`, i uruchom te procesy ponownie. Potem zatrzymaj każdą grę, uruchom `install.py upgrade-game` (ręcznie wymień `zitrostats_dll.dll` albo `zitrostats_dll.so` oraz `main.pas` i usuń `main.psb`) i uruchom grę ponownie; konsola pokaże `[ZitroStats] 7.4.0 started`. Nowa biblioteka przyjmuje resety statystyk map wysyłane ze strony, na każdym serwerze, z modułem climb i bez niego. W sieci, w której nie było serwera Climb, jej pierwszy start tworzy `zs_climb_decisions`; po tym starcie nadaj uprawnienia strony jeszcze raz, aby strona mogła wysyłać resety (do tego czasu nie pokazuje przycisków resetu). Serwer gry z biblioteką 7.3.0 działa z nową stroną dalej; wysłany do niego reset czeka, a strona mówi o tym po dziesięciu minutach.
+
+**Zgłoszenia map.** Każda strona mapy ma formularz zgłoszenia: kategorię (duplikat, uszkodzona mapa, niedozwolone treści i inne) oraz wymagany opis własnymi słowami. Kto może zgłaszać, ustawia jedno pole dla runów i map, u góry **Admin → Zgłoszenia**. Zgłoszenia od niezalogowanych gości wymagają dostawcy CAPTCHA w **Admin → Ochrona logowania**; zalewowi zapobiegają też własny kod z obrazka, ukryte pole, limity na konto i sieć oraz blokady nadawców w **Admin → Zgłoszenia**. Zgłoszenia czekają w zakładce **Mapy** w **Admin → Zgłoszenia**, która na serwerach bez modułu climb stoi w grupie map.
+
+**Paczki map.** Przegląd wysłanej paczki daje każdej mapie osobną decyzję: do maplisty, na serwer bez maplisty albo odrzucona, a to samo zatwierdzenie może zainstalować wybrane mapy na innych serwerach z wymianą rotacji. Zanim mapa zostanie zapisana, proces rotacji usuwa z jej PMS wpisy scenerii, których nie używa żaden obiekt (pozostałe obiekty zachowują swoje), a pliki paczki, których nie używa żadna wybrana mapa, zostają pominięte.
+
+**Statystyki map.** Admin resetuje statystyki jednej mapy przyciskiem **Resetuj statystyki** w nagłówku jej strony, a wszystkich map serwera w **Admin → Ustawienia → Statystyki wszystkich map** po wpisaniu `RESET`. Serwer gry najpierw zapisuje kopię zapasową bazy (w grze przywracają ją `/zs_backups` i `/zs_restore`), potem zeruje to, co `/resetmapstats` i `/resetallmapsstats`: liczniki, rekordy i mapy ciepła map oraz statystyki graczy na nich. Ogólne statystyki graczy, czasy i przejścia climb oraz oceny zostają. Statystyki mapy idą za jej nazwą: mapa podmieniona na nową wersję pod tą samą nazwą kontynuuje swoje liczby i ranking Climb, a każdy run zachowuje trasę, na której powstał (`route_id`: geometria i checkpointy mapy), i jego strona porównuje go z rekordem tej trasy. Zresetuj mapę, gdy jej nowa wersja ma zacząć od zera.
+
+## Aktualizacja z 7.2.0 do 7.3.0
+
+Zmieniają się strona, proces rotacji map i biblioteka. `main.pas` podaje tylko nowe wydanie w wierszu startowym (API 29 bez zmian), a ustawienia gry i baza zostają takie same. Wymień pliki strony, a w każdym procesie rotacji `tools/map_rotation.py`, i uruchom te procesy ponownie. Nowa biblioteka jest potrzebna tylko do czatu ze strony: zatrzymaj grę, uruchom `install.py upgrade-game` (wymienia bibliotekę i `main.pas`; ręcznie wymień `zitrostats_dll.dll` albo `zitrostats_dll.so` oraz `main.pas` i usuń `main.psb`) i uruchom grę ponownie. Konsola pokaże wtedy `[ZitroStats] 7.3.0 started`. Serwer gry z biblioteką 7.2.0 działa z nową stroną dalej, tylko nie pokazuje wiadomości napisanych na stronie.
+
+**Admin → Ustawienia → Czat strony** pozwala zalogowanym graczom pisać na czacie gry ze strony **Serwer** (domyślnie wyłączony). Działa na serwerach, które publikują czat na żywo (`[MySQL] WebLiveChat = 1`) i mają wymianę rotacji (`rotation_dirs` w `config.php` i działający `tools/map_rotation.py`); karta pokazuje te serwery i ustawia limity przeciw zalewowi wiadomości. Rejestr serwerów w **Admin → Serwery** i `install.py --mode` znają wszystkie tryby gry Soldat (`dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`), mody `tw`, `ttw` i `rscs` oraz `climb` i `mixed`; istniejące wpisy nie wymagają zmian.
 
 ## Aktualizacja z 7.1.0 do 7.2.0
 

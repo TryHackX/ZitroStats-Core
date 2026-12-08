@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 // The chat lines of a live sample ([MySQL] WebLiveChat of the game server), checked field by field:
-// [['n'=>int,'t'=>int,'name'=>string,'text'=>string,'spec'=>bool]], oldest first; null = the server
-// publishes no chat (an older library or WebLiveChat = 0).
+// [['n'=>int,'t'=>int,'name'=>string,'text'=>string,'spec'=>bool,'web'=>bool]], oldest first; null = the
+// server publishes no chat (an older library or WebLiveChat = 0). web: a line of the website's chat (7.3.0).
 function live_chat_lines($sample): ?array
 {
     if (!is_array($sample) || !is_array($sample['chat'] ?? null)) return null;
@@ -13,7 +13,7 @@ function live_chat_lines($sample): ?array
         $text = trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', mb_substr($line['text'], 0, 200)) ?? '');
         if ($text === '') continue;
         $out[] = ['n' => $line['n'], 't' => is_int($line['t'] ?? null) ? $line['t'] : 0,
-            'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1];
+            'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1, 'web' => ($line['web'] ?? 0) === 1];
     }
     return $out;
 }
@@ -24,10 +24,23 @@ function live_chat_html(array $lines): string
     if (!$lines) return '<p class="dim live-chat-empty">' . h(t('live_chat_empty')) . '</p>';
     $html = '<ol class="live-chat-lines">';
     foreach ($lines as $l) {
-        $html .= '<li><span class="who">' . h($l['name']) . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
+        $html .= '<li' . (!empty($l['web']) ? ' class="from-web"' : '') . '><span class="who">'
+            . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
+            . h($l['name']) . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
             . '</span> <span class="what">' . h($l['text']) . '</span></li>';
     }
     return $html . '</ol>';
+}
+
+// the server sends the positions of its players (the live map): its last sample says so ([MySQL] WebLiveMotion)
+// and is still fresh. A server that stopped sending shows the card of server_live_card() instead (7.4.0), as a
+// server without the live map does, not a live map that waits for ever.
+function server_live_motion(int $sid): bool
+{
+    if (!has_table('zs_server_live')) return false;
+    $data = val('SELECT data FROM zs_server_live WHERE server_id = ? AND TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP()) BETWEEN 0 AND ttl_seconds', [$sid]);
+    $sample = is_string($data) ? json_decode($data, true) : null;
+    return is_array($sample) && ($sample['motion'] ?? 0) === 1;
 }
 
 // UTC timestamps and expiry are evaluated on the same database clock used by the mirror.
@@ -71,7 +84,8 @@ function server_live_card(int $sid): string
         $chat = live_chat_lines($sample);
         if ($chat !== null) {
             $html .= '<details class="live-chat"' . ($chat ? ' open' : '') . '><summary>' . h(t('live_chat'))
-                . ($chat ? ' <span class="count">' . count($chat) . '</span>' : '') . '</summary>' . live_chat_html(array_slice($chat, -10)) . '</details>';
+                . ($chat ? ' <span class="count">' . count($chat) . '</span>' : '') . '</summary>' . live_chat_html(array_slice($chat, -10))
+                . webchat_form($sid) . '</details>';
         }
         $html .= '</div>';
     }

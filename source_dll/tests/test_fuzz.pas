@@ -243,7 +243,7 @@ begin
       WriteLn('       ', Warn[k]);
     Check('an unknown section is reported once, a wrong value by its name',
       (Warn.Count = 4) and (Pos('[mysqll] is not a known section', Warn.Text) > 0) and
-      (Pos('not local, mirror or mysql', Warn.Text) > 0) and (Pos('not file or mysql', Warn.Text) > 0) and
+      (Pos('not local, mirror, mysql or mysql-primary', Warn.Text) > 0) and (Pos('not file or mysql', Warn.Text) > 0) and
       (Pos('names are read as Latin-1', Warn.Text) > 0) and (Cfg.SourceCodepage = 1251));
     Check('the older switch still works after a wrong Engine', (Cfg.MySQLEngine = MYSQL_MIRROR) and Cfg.MySQLEnabled and
       (Cfg.MySQLPort = 3306));

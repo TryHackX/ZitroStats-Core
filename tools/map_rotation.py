@@ -10,11 +10,15 @@ import shutil
 import tempfile
 import time
 import zipfile
-from map_assets import FOLDERS, ExportWarning, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
+from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
 
 TOKEN = re.compile('[a-f0-9]{32}')
 # how long an add or a due removal waits in the inbox for the game to load the preceding edit (seconds)
 GAME_WAIT = 600
+# a line of the website's chat older than this (seconds) is dropped: after a pause of the worker the game
+# does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
+WEBCHAT_FRESH = 60
+WEBCHAT_PENDING = 64
 
 
 class Later(Exception):
@@ -61,6 +65,11 @@ def rotation(root):
     return decode_rotation((root/'mapslist.txt').read_bytes())
 
 
+def manifest(files):
+    """The names, sizes and digests of a package's files as they were sent (a review keeps more of each map)."""
+    return {name: (item['bytes'], item['sha256']) for name, item in files.items()}
+
+
 def change_fingerprint(result):
     changes = sorted((name.casefold(), result['files'][name]['sha256']) for name in result['changes'])
     return digest(json.dumps(changes, ensure_ascii=False, separators=(',', ':')).encode())
@@ -100,9 +109,11 @@ class Worker:
         self.lookup={name.casefold():name for name in self.files}
 
     def comparison(self,ref,result):
-        if result['conflicts']: return 'conflict'
-        if any(m['missing'] for m in result['maps']): return 'missing'
-        if not result['changes']: return 'installed'
+        # 7.4.0: a map with a missing asset or a conflicting file stays out, the other maps of the package go on
+        usable=[m for m in result['maps'] if not m['missing'] and not m['conflicts']]
+        if not usable: return 'conflict' if result['conflicts'] else 'missing'
+        if not {f for m in usable for f in m['files']}.intersection(result['changes']):
+            return 'installed' if len(usable)==len(result['maps']) else ('conflict' if result['conflicts'] else 'missing')
         other=doc(self.state/'cache'/('pending-'+change_fingerprint(result)+'.json'))
         if other and other!=ref and (self.state/'inbox'/(other+'.zip')).is_file():
             record=doc(self.state/'reviews'/(other+'.json'),{})
@@ -132,22 +143,27 @@ class Worker:
                 archive.unlink(missing_ok=True)
                 continue
             if review.get('status')!='pending': continue
-            if review.get('schema')==2:
+            if review.get('schema')==3 or review.get('installing'):
                 # Restore an index after an interrupted save to the exchange.
                 if review.get('fingerprint') and not review.get('blocked_reason'):
                     save(self.state/'cache'/('pending-'+review['fingerprint']+'.json'),ref)
                 continue
+            # an older review gets the maps of 7.4.0 (their files, problems and unused scenery) and keeps its pictures
             try:
                 require(not archive.is_symlink(),'Unsafe submission')
                 checked=inspect_zip(archive,self.files)
-                require(checked['files']==review['files'],'Submitted contents changed')
+                require(manifest(checked['files'])==manifest(review['files']),'Submitted contents changed')
                 reason=self.comparison(ref,checked)
-                checked.pop('maps')  # retain its generated thumbnail references
+                thumbs={m.get('name'):m.get('thumb') for m in review.get('maps',[])}
+                for m in checked['maps']:
+                    if thumbs.get(m['name']): m['thumb']=thumbs[m['name']]
+                review.pop('blocked_reason',None)
+                review.pop('error',None)
                 review.update(checked,fingerprint=change_fingerprint(checked))
                 if reason: review.update(blocked_reason=reason,error=SUBMISSION_ERRORS[reason])
             except Exception as exc:
                 review.update(blocked_reason='invalid',error=str(exc)[:240])
-            review['schema']=2
+            review['schema']=3
             self.save_review(record,review)
 
     def remove_duplicate(self, ref):
@@ -326,7 +342,7 @@ class Worker:
                         m['thumb']=result['files'][name]['sha256']
                         atomic(self.state/'thumbs'/(m['thumb']+'.png'),preview.getvalue())
                 status='duplicate' if reason in ('installed','pending') else ('invalid' if reason else 'pending')
-                review=dict(id=ref,status=status,schema=2,fingerprint=change_fingerprint(result),**result)
+                review=dict(id=ref,status=status,schema=3,fingerprint=change_fingerprint(result),**result)
                 if reason: review.update(reason=reason,error=SUBMISSION_ERRORS[reason])
                 self.save_review(record,review)
                 if reason: archive.unlink(missing_ok=True)
@@ -336,6 +352,8 @@ class Worker:
                 archive.unlink(missing_ok=True)
                 raise
             return
+        if action=='install':
+            return self.install_copy(job,ref,record)
         review=doc(record)
         require(review and action in ('approve','reject'),'Unknown review')
         decision_id=job['id']
@@ -350,48 +368,66 @@ class Worker:
             archive.unlink(missing_ok=True)
             return
         require(not review.get('blocked_reason'),review.get('error','Submission cannot be installed'))
+        current=inspect_zip(archive,self.files)
+        require(manifest(current['files'])==manifest(review['files']),'Submitted contents changed')
+        # 7.4.0: a choice for each map (into the rotation, its files only, or left out); a website before it
+        # sent none: every map, into the rotation when it asked so
+        decisions=job.get('maps')
+        if isinstance(decisions,dict):
+            require(len(decisions)<=16 and all(v in ('rotation','files','skip') for v in decisions.values()),'Invalid map decision')
+        else:
+            decisions={m['name']:('rotation' if job.get('append') else 'files') for m in current['maps']}
+        chosen=[m for m in current['maps'] if decisions.get(m['name'],'skip')!='skip']
+        require(chosen,'Choose at least one map to install')
+        require(not any(m['missing'] or m['conflicts'] for m in chosen),'Unresolved dependency or conflicting file')
+        append=any(decisions.get(m['name'])=='rotation' for m in chosen)
         # A retry after publishing files but before ACK must use the original
         # reload ticket if that edit is already in progress.
         if review.get('installing') and doc(self.state/'reload.json',{}).get('id')==review['installing']:
-            job=dict(job,id=review['installing'],append=True)
-        require(not job.get('append') or rotation(self.root)[1]==job['revision']
+            job=dict(job,id=review['installing'])
+            append=True
+        require(not append or rotation(self.root)[1]==job.get('revision')
                 or doc(self.state/'reload.json',{}).get('id')==job['id'],'Rotation changed. Refresh and retry.')
         pending=doc(self.state/'reload.json',{})
-        require(not job.get('append') or pending.get('status')!='pending' or pending.get('id')==job['id'],
+        require(not append or pending.get('status')!='pending' or pending.get('id')==job['id'],
                 'Wait for confirmation of the preceding rotation')
-        current=inspect_zip(archive,self.files)
-        require(current['files']==review['files'],'Submitted contents changed')
-        require(not current['conflicts'] and not any(m['missing'] for m in current['maps']),
-                'Unresolved dependency or conflicting file')
-        if not current['changes'] and not review.get('installing'):
+        files={f for m in chosen for f in m['files']}
+        todo=[n for n in current['changes'] if n in files]
+        if not todo and not review.get('installing') and not append:
             self.save_review(record,dict(review,blocked_reason='installed',error=SUBMISSION_ERRORS['installed']))
             raise ValueError(SUBMISSION_ERRORS['installed'])
         require(all(review.get('previous',{}).get(k)==v for k,v in current['previous'].items())
                 and set(current['changes']).issubset(review.get('changes',current['changes']))
                 and all(k in current['previous'] or k not in current['changes'] for k in review.get('previous',{})),
                 'Installed files changed since review; submit again')
-        require(not current['updates'] or job.get('confirm_updates') is True,
+        require(not any(n in files for n in current['updates']) or job.get('confirm_updates') is True,
                 'Confirm replacement of the listed map files')
         if not review.get('installing'):
             review['installing']=job['id']
             self.save_review(record,review)
         # Assets first. Atomic no-clobber links allow a failed installation to resume.
         with zipfile.ZipFile(archive) as z:
-            for name in sorted(current['changes'],key=lambda n:n.startswith('maps/')):
+            for name in sorted(todo,key=lambda n:n.startswith('maps/')):
                 dest=self.root/name
                 require(dest.parent.resolve()==dest.parent and not dest.is_symlink(),'Unsafe installation directory')
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 previous=current['previous'].get(name)
+                item=current['files'][name]
+                # a map goes in without the scenery entries none of its props shows (map_assets.clean_pms)
+                expected=item.get('clean_sha256',item['sha256'])
                 if dest.exists() and not previous:
-                    require(file_hash(dest)==current['files'][name]['sha256'],'Destination changed')
+                    require(file_hash(dest) in (expected,item['sha256']),'Destination changed')
                     continue
                 fd,tmp=tempfile.mkstemp(dir=dest.parent)
                 try:
-                    with os.fdopen(fd,'wb') as dst,z.open(name) as src:
-                        shutil.copyfileobj(src,dst)
+                    with os.fdopen(fd,'wb') as dst:
+                        if 'clean_sha256' in item:
+                            dst.write(clean_pms(z.read(name))[0])
+                        else:
+                            with z.open(name) as src: shutil.copyfileobj(src,dst)
                         dst.flush()
                         os.fsync(dst.fileno())
-                    require(file_hash(Path(tmp))==current['files'][name]['sha256'],'File contents changed')
+                    require(file_hash(Path(tmp))==expected,'File contents changed')
                     os.chmod(tmp,0o644)
                     if previous:
                         require(not dest.is_symlink() and dest.stat().st_size<=8*1024*1024,'Destination changed')
@@ -409,13 +445,62 @@ class Worker:
                         os.link(tmp, dest)
                 finally: Path(tmp).unlink(missing_ok=True)
         self.scan()
-        if job.get('append'):
+        if append:
             present={name.casefold() for name in names}
-            names += [m['name'] for m in current['maps'] if m['name'].casefold() not in present]
+            names += [m['name'] for m in chosen if decisions.get(m['name'])=='rotation' and m['name'].casefold() not in present]
             self.change(job,names)
         review.pop('installing',None)
-        self.save_review(record,dict(review,status='approved',decision=decision_id))
+        self.save_review(record,dict(review,status='approved',decision=decision_id,
+                                     decisions={m['name']:decisions.get(m['name'],'skip') for m in current['maps']}))
         archive.unlink(missing_ok=True)
+
+    def install_copy(self,job,ref,record):
+        """A package a moderator approved on another server of the website (7.4.0): this server checks it as a
+        new submission, then installs the chosen maps that can go in here, without its rotation. Returns what went
+        in and what stayed out (the website words it), with an English summary."""
+        review=doc(record)
+        if review is None:
+            self.apply(dict(action='inspect',id=ref))
+            review=doc(record)
+            # the queue of this server shows where the package came from (a moderator here may decide it)
+            if isinstance(job.get('origin'),int) and not isinstance(job.get('origin'),bool):
+                review['origin']=job['origin']
+                self.save_review(record,review)
+        if review.get('decision')==job['id'] and review['status']=='approved':
+            done=[k for k,v in review.get('decisions',{}).items() if v!='skip']
+            return dict(message='Installed: '+', '.join(done),installed=done)
+        if review['status']=='duplicate':
+            require(review.get('reason')=='installed',review.get('error','Submission cannot be installed'))
+            return dict(message=SUBMISSION_ERRORS['installed'],installed=[])
+        require(review['status']=='pending' and not review.get('blocked_reason'),review.get('error','Submission cannot be installed'))
+        wanted=job.get('maps')
+        require(isinstance(wanted,dict) and len(wanted)<=16,'Invalid map decision')
+        here={m['name']:m for m in review['maps']}
+        decisions,left,kept=({},[],[])
+        for name,choice in wanted.items():
+            m=here.get(name)
+            if choice=='skip' or m is None: continue
+            if m['missing'] or m['conflicts']: left.append(name)
+            # a map of the same name with other contents stays: a moderator of this server decides that one
+            elif m.get('update') and job.get('confirm_updates') is not True: kept.append(name)
+            else: decisions[name]='files'
+        require(decisions,'None of the chosen maps can be installed here: '+', '.join(left+kept)[:200])
+        self.apply(dict(job,action='approve',ref=ref,maps=decisions,append=False))
+        note='Installed: '+', '.join(decisions)
+        if left: note+='; left out (missing assets or conflicting files): '+', '.join(left)
+        if kept: note+='; left out (would replace an installed map): '+', '.join(kept)
+        return dict(message=note,installed=list(decisions),left=left,kept=kept)
+
+    def say(self,job):
+        """A line of the website's chat (7.3.0): a file webchat-<ms>-<id>.txt beside the library (the name, then the
+        text, UTF-8), which says it in the game as "[WWW] Name: text" and deletes the file."""
+        name,text,at=job.get('name'),job.get('text'),job.get('at')
+        require(isinstance(name,str) and isinstance(text,str) and 0<len(name)<=24 and 0<len(text)<=120,'Invalid chat line')
+        require(not any(ord(c)<32 or 0x7f<=ord(c)<0xa0 or c in '\u2028\u2029' for c in name+text),'Invalid chat line')
+        if not isinstance(at,int) or isinstance(at,bool) or time.time()-at>WEBCHAT_FRESH: return
+        # a game that reads no lines (stopped, or an older library) does not collect them without end
+        if sum(1 for _ in self.script.glob('webchat-*.txt'))>=WEBCHAT_PENDING: return
+        atomic(self.script/('webchat-%013d-%s.txt'%(time.time_ns()//1000000,job['id'][:8])),(name+'\n'+text+'\n').encode('utf-8'))
 
     def due(self):
         """The requests of the website to do now, oldest first: a job claimed before a crash (.work), then the
@@ -445,10 +530,17 @@ class Worker:
                 require(work.stat().st_size<=2097152 and not work.is_symlink(),'Invalid job')
                 job=doc(work)
                 require(isinstance(job,dict) and job.get('id')==path.stem,'Invalid job ID')
-                if not result.exists():
-                    self.apply(job)
-                    save(result,dict(status='ok',action=job['action']))
-                    changed|=job['action'] in ('add','remove','replace','approve')
+                if job.get('action')=='say':
+                    # a chat line leaves no result: the website does not wait for one
+                    try: self.say(job)
+                    except Exception: pass
+                elif not result.exists():
+                    note=self.apply(job)
+                    extra={}
+                    if isinstance(note,dict):
+                        extra={k:([str(n)[:120] for n in v][:16] if isinstance(v,list) else str(v)[:240]) for k,v in note.items()}
+                    save(result,dict(status='ok',action=job['action'],**extra))
+                    changed|=job['action'] in ('add','remove','replace','approve','install')
             except Later as exc:
                 # back to the inbox for the next pass, in its turn (a rename keeps the time of the job), for a while
                 try:

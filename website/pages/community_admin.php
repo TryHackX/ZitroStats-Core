@@ -63,8 +63,8 @@ function admin_community(): void
     }
     page_head(t('community_title'), 'admin');
     admin_tabs('community');
-    echo '<h1>' . site_icon('community') . ' ' . h(t('community_title')) . '</h1>';
     if (!$ready) {
+        echo '<h1>' . site_icon('community') . h(t('community_title')) . '</h1>';
         echo '<section class="card"><p class="note">' . h(t('cm_not_ready')) . '</p><p class="dim small"><code>python3 install.py grants …</code></p></section>';
         page_foot();
         return;
@@ -74,59 +74,81 @@ function admin_community(): void
         (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='counted') AS counted, (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held') AS held,
         (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='hidden') AS hidden, (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
         (SELECT COUNT(*) FROM zs_web_members WHERE rate_until>? OR fav_until>?) AS blocked", [$now, $now]);
-    $tiles = [];
-    foreach (['cm_members'=>'members', 'fav_title'=>'favs', 'state_counted'=>'counted', 'state_held'=>'held', 'state_hidden'=>'hidden',
-                 'mod_tab_flagged'=>'flagged', 'mod_tab_blocks'=>'blocked'] as $label => $k) $tiles[t($label)] = fmt_num($n[$k]);
-    if (requests_ready()) $tiles[t('mod_tab_requests')] = fmt_num((int) val("SELECT COUNT(*) FROM zs_web_requests WHERE state='open'"));
-    echo '<section class="card"><h2>' . h(t('cm_overview')) . '</h2>' . stat_tiles($tiles) . '<p><a class="btn primary" href="' . h(url(['s'=>server_id(), 'p'=>'moderate'])) . '">' . site_icon('moderate') . h(t('mod_title'))
-        . ((int) $n['held'] ? ' (' . (int) $n['held'] . ')' : '') . '</a></p>'
-        // 7.2.0: the requests and the notifications have their own tables (tools/community.sql)
-        . (!requests_ready() || !has_table('zs_web_notifications') ? '<p class="note">' . h(t('cm_requests_missing')) . ' <code>python3 install.py grants …</code></p>' : '')
-        . '</section>';
-    // moderators
+    $held = (int) $n['held'];
+    $moderate = ['s'=>server_id(), 'p'=>'moderate'];
+    echo '<header class="cm-heading"><h1>' . site_icon('community') . h(t('community_title')) . '</h1><a class="btn' . ($held ? ' primary' : '') . '" href="' . h(url($moderate)) . '">'
+        . site_icon('moderate') . h(t('mod_title')) . ($held ? '<span class="tab-count">' . $held . '</span>' : '') . '</a></header>';
+    // the overview: every number leads to its list in the moderation
+    $stats = [['players', 'cm_members', (int) $n['members'], null], ['heart', 'fav_title', (int) $n['favs'], null],
+        ['check', 'state_counted', (int) $n['counted'], ['t'=>'recent', 'st'=>'counted']], ['warning', 'mod_tab_held', $held, ['t'=>'held']],
+        ['hidden', 'state_hidden', (int) $n['hidden'], ['t'=>'recent', 'st'=>'hidden']], ['flagged', 'mod_tab_flagged', (int) $n['flagged'], ['t'=>'flagged']],
+        ['ban', 'mod_tab_blocks', (int) $n['blocked'], ['t'=>'blocks']]];
+    if (requests_ready()) $stats[] = ['flag', 'mod_tab_requests', (int) val("SELECT COUNT(*) FROM zs_web_requests WHERE state='open'"), ['t'=>'requests']];
+    echo '<section class="card cm-overview" aria-labelledby="cm-overview"><h2 id="cm-overview" class="sr-only">' . h(t('cm_overview')) . '</h2><div class="link-tiles">';
+    foreach ($stats as [$icon, $label, $value, $link]) {
+        $tag = $link === null ? 'div' : 'a';
+        $warn = $value > 0 && in_array($label, ['mod_tab_held', 'mod_tab_requests'], true);
+        echo '<' . $tag . ($link === null ? '' : ' href="' . h(url($moderate + $link)) . '"') . ' class="link-tile' . ($warn ? ' warn' : '') . '">' . site_icon($icon)
+            . '<strong>' . h(fmt_num($value)) . '</strong><span>' . h(t($label)) . '</span></' . $tag . '>';
+    }
+    echo '</div>';
+    // 7.2.0: the requests and the notifications have their own tables (tools/community.sql)
+    if (!requests_ready() || !has_table('zs_web_notifications')) echo '<p class="note">' . h(t('cm_requests_missing')) . ' <code>python3 install.py grants …</code></p>';
+    echo '</section>';
+    // moderators: the list, then one row to make another
     $mods = rows("SELECT id, display, home_sid, home_pid FROM zs_web_members WHERE role='moderator' ORDER BY display");
-    echo '<section class="card" id="moderators"><h2>' . h(t('cm_moderators')) . '</h2><p class="dim">' . h(t('cm_moderators_help')) . '</p>';
+    $servers = registered_servers();
+    echo '<section class="card" id="moderators"><h2>' . site_icon('moderate') . h(t('cm_moderators')) . ($mods ? '<span class="tab-count">' . count($mods) . '</span>' : '')
+        . '</h2><p class="dim small cm-lead">' . h(t('cm_moderators_help')) . '</p>';
     if ($mods) {
         echo '<ul class="cm-mods">';
         foreach ($mods as $m) {
-            echo '<li><a href="' . h(url(['s'=>(int) $m['home_sid'] ?: server_id(), 'p'=>'player', 'id'=>(int) $m['home_pid']])) . '">' . h((string) $m['display']) . '</a>'
+            $sid = (int) $m['home_sid'] ?: server_id();
+            echo '<li><span class="cm-mod">' . site_icon('account') . '<a href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $m['home_pid']])) . '">' . h((string) $m['display']) . '</a>'
+                . '<small class="dim">' . h($servers[$sid]['name'] ?? '#' . $sid) . '</small></span>'
                 . '<form method="post" action="' . h(url($target)) . '" data-confirm="' . h(t('cm_revoke_confirm', (string) $m['display'])) . '">' . csrf_field()
                 . '<input type="hidden" name="action" value="revoke"><input type="hidden" name="m" value="' . (int) $m['id'] . '">'
                 . '<button type="submit" class="small bad">' . site_icon('reject') . h(t('cm_revoke')) . '</button></form></li>';
         }
         echo '</ul>';
     } else {
-        echo '<p class="dim">' . h(t('cm_no_mods')) . '</p>';
+        echo '<p class="cm-empty">' . site_icon('moderate') . h(t('cm_no_mods')) . '</p>';
     }
     echo '<form method="post" class="form cm-grant" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="grant">'
-        . '<div class="limit-grid"><label>' . h(t('list_server')) . '<select name="sid">';
-    foreach (registered_servers() as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === server_id() ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
-    echo '</select></label><label>' . h(t('cm_profile')) . '<input name="profile" required maxlength="64" placeholder="' . h(t('cm_profile_ph')) . '"></label></div>'
+        . '<label>' . h(t('list_server')) . '<select name="sid">';
+    foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === server_id() ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
+    echo '</select></label><label>' . h(t('cm_profile')) . '<input name="profile" required maxlength="64" placeholder="' . h(t('cm_profile_ph')) . '"></label>'
         . '<button type="submit" class="primary">' . site_icon('add') . h(t('cm_grant')) . '</button></form></section>';
-    // settings
+    // settings: one row per group, what it does at the left and its switches and fields at the right
     $s = community_settings();
     $ranges = community_ranges();
     $choices = community_choices();
-    echo '<section class="card settings-card" id="settings"><h2>' . site_icon('settings') . ' ' . h(t('cm_settings')) . '</h2>'
-        . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">';
+    $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
+        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications'];
+    echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'
+        . '<form method="post" class="form cm-settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">';
     foreach (community_form_fields() as $group => $fields) {
-        echo '<fieldset class="cm-group"><legend>' . h(t($group)) . '</legend><div class="limit-grid">';
+        $switches = '';
+        $inputs = '';
         foreach ($fields as $key => $kind) {
             $label = h(t('set_' . $key));
             if ($kind === 'bool') {
-                echo '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '> ' . $label . '</label>';
+                $switches .= '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
             } elseif ($kind === 'int') {
                 [$lo, $hi] = $ranges[$key];
-                echo '<label>' . $label . '<input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="' . (int) $s[$key] . '" required></label>';
+                $inputs .= '<label><span>' . $label . '</span><input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="' . (int) $s[$key] . '" required></label>';
             } else {
-                echo '<label>' . $label . '<select name="' . $key . '">';
-                foreach ($choices[$kind] as $v) echo '<option value="' . h($v) . '"' . ($s[$key] === $v ? ' selected' : '') . '>' . h(t('opt_' . $kind . '_' . $v)) . '</option>';
-                echo '</select></label>';
+                $inputs .= '<label><span>' . $label . '</span><select name="' . $key . '">';
+                foreach ($choices[$kind] as $v) $inputs .= '<option value="' . h($v) . '"' . ($s[$key] === $v ? ' selected' : '') . '>' . h(t('opt_' . $kind . '_' . $v)) . '</option>';
+                $inputs .= '</select></label>';
             }
         }
-        echo '</div><p class="dim small">' . h(t('help_' . $group)) . '</p></fieldset>';
+        $id = 'cm-' . substr($group, 9);
+        echo '<div class="cm-group" role="group" aria-labelledby="' . $id . '"><div class="cm-group-about"><h3 id="' . $id . '">' . site_icon($icons[$group]) . h(t($group)) . '</h3>'
+            . '<p>' . h(t('help_' . $group)) . '</p></div><div class="cm-group-controls">'
+            . ($switches !== '' ? '<div class="cm-switches">' . $switches . '</div>' : '') . ($inputs !== '' ? '<div class="cm-fields">' . $inputs . '</div>' : '') . '</div></div>';
     }
-    echo '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
+    echo '<div class="cm-save"><button class="primary">' . site_icon('save') . h(t('settings_save')) . '</button></div></form></section>';
     page_foot();
 }
 

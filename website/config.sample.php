@@ -17,6 +17,7 @@ return [
     ],
 
     // the servers writing into this database: [MySQL] ServerID => the name shown on the page
+    // the kind of each server: climb, mixed (climb and fights), dm, pm, tm, ctf, rm, inf, htf, tw, ttw or rscs
     'server_modes' => [1 => 'climb'],
     // Optional private writable path for the admin panel's registry. Default: data_dir/servers.json.
     // 'server_registry_file' => '/var/lib/zitrostats/servers.json',

@@ -78,8 +78,9 @@ function page_admin(): void
     if (get_str('a',12) === 'music') { require_once __DIR__.'/music.php'; admin_music(); return; }
     if (get_str('a',12) === 'settings') { require_once __DIR__.'/settings.php'; admin_settings(); return; }
     if (get_str('a',12) === 'community') { require_once __DIR__.'/community_admin.php'; admin_community(); return; }
-    if (get_str('a',12)==='reports' && admin_climb_enabled()) { require_once __DIR__.'/reports.php'; admin_reports(); return; }
+    if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
+    if (get_str('a',12) === 'mapreset') { admin_map_reset(); return; }
     if (get_str('a',12) === 'servers') {
         admin_servers();
         return;
@@ -150,8 +151,8 @@ function admin_servers(): void
         }
     }
     page_head(t('network_servers'),'admin');
-    echo '<div class="registry-page">';
     admin_tabs('servers');
+    echo '<div class="registry-page">';
     echo '<header class="registry-heading"><h1>'.site_icon('server').h(t('network_servers')).' <small>'.count($registry).'</small></h1>';
     if (!$showForm || $entry) {
         echo '<a class="btn registry-add" href="'.h(url($target+['add'=>1]).'#registry-editor').'">'.site_icon('add').h(t('server_add')).'</a>';
@@ -161,7 +162,7 @@ function admin_servers(): void
         $current = (int)$id === $edit;
         $label = t('registry_edit').' '.$server['name'];
         echo '<tr'.($current?' class="editing"':'').'><td>'.(int)$id.'</td><td><a class="registry-edit" href="'.h(url($target+['edit'=>$id]).'#registry-editor').'" aria-label="'.h($label).'"'.($current?' aria-current="true"':'').'>'
-            .h($server['name']).site_icon('edit').'</a></td><td><span class="mode">'.h(strtoupper($server['mode'])).'</span></td></tr>';
+            .h($server['name']).site_icon('edit').'</a></td><td><span class="mode" title="'.h(server_mode_label($server['mode'])).'">'.h(strtoupper($server['mode'])).'</span></td></tr>';
     }
     echo '</tbody></table></div>';
     if ($showForm) {
@@ -170,8 +171,12 @@ function admin_servers(): void
         echo '<form class="registry-form" method="post" action="'.h(url($target+($entry?['edit'=>$edit]:['add'=>1])).'#registry-editor').'">'.csrf_field()
             .'<label>ServerID <input required type="number" min="1" max="65535" aria-describedby="server-id-help" name="server_id" '.($entry?'readonly ':'').'value="'.h($entry ? (string)$edit : $idValue).'"></label>'
             .'<label>'.h(t('name')).' <input required maxlength="64" name="name" value="'.h($name).'"></label><label>'.h(t('mode')).' <select name="mode">';
-        foreach (['climb','ctf','rscs','mixed'] as $m) echo '<option value="'.$m.'"'.($mode===$m ? ' selected' : '').'>'.strtoupper($m).'</option>';
-        echo '</select></label><div class="registry-actions"><button class="primary">'.site_icon('save').h(t('save_server')).'</button>'
+        foreach (SERVER_MODE_GROUPS as $group => $modes) {
+            echo '<optgroup label="'.h(t('server_modes_'.$group)).'">';
+            foreach ($modes as $m) echo '<option value="'.$m.'"'.($mode===$m ? ' selected' : '').'>'.h(server_mode_label($m)).'</option>';
+            echo '</optgroup>';
+        }
+        echo '</select></label><p class="registry-mode-help dim small">'.h(t('server_mode_help')).'</p><div class="registry-actions"><button class="primary">'.site_icon('save').h(t('save_server')).'</button>'
             .'<a class="btn" href="'.h(url($target)).'">'.h(t('registry_cancel')).'</a></div></form></section>';
     }
     echo '<div class="registry-help"><p class="server-id-note" id="server-id-help">'.h(t('server_find_id')).' <code>scripts/ZitroStats-Core/settings.ini</code> · <code>[MySQL] → ServerID</code></p>'
@@ -184,24 +189,39 @@ function admin_climb_enabled(): bool
     return in_array(server_mode(),['climb','mixed'],true) && climb_ready() && has_table('zs_climb_decisions');
 }
 
+// The panel's menu (7.3.0): a column of groups at the left of every page of the panel (a list over the page on a
+// narrow screen), the page beside it at one width for all. page_foot() closes the frame it opens.
 function admin_tabs(string $on): void
 {
     $moderate = admin_climb_enabled();
-    $tabs = [];
-    if ($moderate) {
-        $pending = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]);
-        $tabs = [''=>t('adm_pending').($pending ? ' ('.$pending.')' : ''),'rules'=>t('review_rules'),'maps'=>t('adm_maps'),'history'=>t('adm_history'),'reports'=>t('report_queue')];
+    $pending = $moderate ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]) : 0;
+    $tabs = ['' => t('adm_pending'), 'rules' => t('review_rules'), 'reports' => t('report_queue'), 'history' => t('adm_history'),
+        'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'servers' => t('network_servers'), 'security' => t('auth_title'),
+        'icons' => t('icons_title'), 'music' => t('music_title'), 'community' => t('community_title'), 'settings' => t('settings_title')];
+    $icons = ['maplist' => 'maplist', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
+        'servers' => 'server', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music', 'community' => 'community', 'settings' => 'settings'];
+    // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
+    $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [], t('adm_group_maps') => $moderate ? ['maps', 'maplist'] : ['maplist', 'reports'],
+        t('adm_group_server') => ['servers', 'security'], t('adm_group_site') => ['icons', 'music', 'community', 'settings']];
+    $GLOBALS['ZS_ADMIN_SHELL'] = true;
+    // on a narrow screen the list folds under a button that names the open page (app.js)
+    echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
+        . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="admin-menu">' . site_icon($icons[$on] ?? 'admin')
+        . '<span class="admin-side-text">' . h($tabs[$on] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
+        . '<div class="admin-side-list" id="admin-menu">';
+    $reports = array_sum(open_report_counts());
+    foreach ($groups as $label => $keys) {
+        if (!$keys) continue;
+        echo '<div class="admin-side-group"><span class="admin-side-label">' . h($label) . '</span>';
+        foreach ($keys as $k) {
+            $count = $k === '' && $pending > 0 ? '<span class="tab-count" title="' . h(t('adm_pending')) . '">' . $pending . '</span>'
+                : ($k === 'reports' && $reports > 0 ? '<span class="tab-count warn" title="' . h(t('report_open')) . '">' . $reports . '</span>' : '');
+            echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">'
+                . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($tabs[$k]) . '</span>' . $count . '</a>';
+        }
+        echo '</div>';
     }
-    $tabs += ['maplist'=>rot_label('Map rotation','Maplista'),'servers'=>t('network_servers'),'security'=>t('auth_title'),'icons'=>t('icons_title'),
-        'music'=>t('music_title'),'community'=>t('community_title'),'settings'=>t('settings_title')];
-    echo '<div class="tabs">';
-    $icons = ['maplist'=>'maps',''=>'pending','rules'=>'filters','maps'=>'maps','history'=>'history','reports'=>'flag','servers'=>'server','security'=>'admin','icons'=>'icons',
-        'music'=>'music','community'=>'community','settings'=>'settings'];
-    foreach ($tabs as $k => $label) {
-        $current = $on === $k ? ' aria-current="page"' : '';
-        echo '<a class="tab' . ($on === $k ? ' on' : '') . '"'.$current.' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">' . site_icon($icons[$k]) . ' ' . h($label) . '</a>';
-    }
-    echo '</div>';
+    echo '</div></nav><div class="admin-body">';
 }
 
 function admin_security(): void
@@ -229,15 +249,16 @@ function admin_security(): void
     }
     page_head(t('auth_title'),'admin'); admin_tabs('security');
     $policy = login_policy();
-    echo '<h1>'.site_icon('admin') . h(t('auth_title')).'</h1><section class="card"><h2>'.site_icon('filters') . h(t('policy_title')).'</h2>'
+    // the two forms side by side on a wide screen; the address form opens the list of the blocks it changes
+    echo '<h1>'.site_icon('admin') . h(t('auth_title')).'</h1><div class="admin-pair"><section class="card"><h2>'.site_icon('filters') . h(t('policy_title')).'</h2>'
         .'<form class="form site-settings" method="post">'.csrf_field()
         .'<div class="settings-pair"><label>'.h(t('policy_tries')).'<input required type="number" min="1" max="100" name="tries" value="'.$policy['tries'].'"></label>'
         .'<label>'.h(t('policy_window')).'<input required type="number" min="1" max="1440" name="window" value="'.intdiv($policy['window'],60).'"></label></div>'
         .'<label>'.h(t('policy_delays')).'<input required name="penalties" maxlength="150" aria-describedby="penalty-help" value="'.h(format_penalties($policy['penalties'])).'"></label>'
         .'<small id="penalty-help" class="dim">'.h(t('policy_help')).'</small><button class="primary" name="action" value="policy">'.site_icon('save') . h(t('policy_save')).'</button></form></section>';
-    echo captcha_settings_form();
-    echo '<form class="card filters" method="post">'.csrf_field()
-        .'<label>IP <input name="ip" maxlength="64" required></label><button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
+    echo captcha_settings_form() . '</div>';
+    $ipForm = '<form class="toolbar auth-ip" method="post">'.csrf_field()
+        .'<label>IP <input name="ip" maxlength="64" required placeholder="203.0.113.7"></label><button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
         .'</button><button name="action" value="clear">'.site_icon('unlock') . h(t('auth_clear')).'</button></form>';
     $ruleCols=['ip'=>'ip','strikes'=>'strikes','until'=>'CASE WHEN permanent=1 THEN 9223372036854775807 ELSE until_at END'];
     $logCols=['date'=>'at_time','ip'=>'ip','action'=>'event','actor'=>'actor'];
@@ -250,7 +271,7 @@ function admin_security(): void
     [$off,$pages,$page,$per]=paging($count,get_int('blocks',1));
     $rules=rows('SELECT INET6_NTOA(ip) addr,permanent,strikes,until_at FROM zs_web_login_limits WHERE permanent=1 OR strikes>0
         ORDER BY '.table_order_sql($ruleOrder,$ruleCols,'permanent DESC,until_at DESC,ip').' LIMIT ?,?',[$off,$per]);
-    echo '<section id="blocks" class="card"><h2>'.site_icon('ban').h(t('auth_limits')).'</h2>';
+    echo '<section id="blocks" class="card"><h2>'.site_icon('ban').h(t('auth_limits')).'</h2>'.$ipForm;
     if ($rules) {
         echo '<div class="scroll"><table class="list"><thead><tr>';
         foreach (['ip'=>'IP','strikes'=>t('auth_strikes'),'until'=>t('auth_until')] as $key=>$label)
@@ -280,6 +301,7 @@ function waiting_decisions(): array
 {
     $out = [];
     foreach (rows('SELECT * FROM zs_climb_decisions WHERE server_id = ? AND applied_at IS NULL ORDER BY id', [server_id()]) as $d) {
+        if (in_array($d['action'], MAP_RESET_ACTIONS, true)) continue;
         $out[(int) $d['run_id'] > 0 ? 'run' . $d['run_id'] : 'map' . strtolower((string) ($d['map_name'] ?? ''))][] = $d;
     }
     return $out;
@@ -289,8 +311,8 @@ function admin_home(): void
 {
     $sid = server_id();
     page_head(t('nav_admin'), 'admin');
-    echo '<h1>' . h(t('nav_admin')) . '</h1>';
     admin_tabs('');
+    echo '<h1>' . site_icon('pending') . h(t('adm_pending')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     $waiting = waiting_decisions();
     $columns=['id'=>'r.run_id','date'=>'r.run_date','map'=>'r.map_name','player'=>'r.player_name','time'=>'r.ms','step'=>'r.max_step_px'];
     $order=table_order($columns);
@@ -316,7 +338,7 @@ function admin_home(): void
             $gap = $wrTicks > 0 ? (int) $r['ms'] - ticks_ms($wrTicks) : 0;
             $busy = isset($waiting['run' . $r['run_id']]);
             echo '<tr><td>' . (int) $r['run_id'] . '</td><td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td>'
-                . map_cell($r['map_name'], 'xs', null, null, false) . ' <span class="mode">' . h(mode_name($r['climb_mode'])) . '</span></td><td>'
+                . map_cell($r['map_name'], 'xs', null, null, false, '<span class="mode">' . h(mode_name($r['climb_mode'])) . '</span>') . '</td><td>'
                 . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">' . run_link((int)$r['run_id'],fmt_ms($r['ms'])) . '</td><td class="r mono">'
                 . ($wrTicks > 0 ? run_link((int)$r['wr_id'],fmt_ticks($wrTicks)) . ' <span class="' . ($gap < 0 ? 'fast' : 'slow') . '">'
                 . h(($gap < 0 ? '-' : '+') . number_format(abs($gap) / 1000, 3)) . '</span>' : '<span class="dim">-</span>')
@@ -381,7 +403,9 @@ function admin_run(): void
     foreach ($tools as $key=>$icon) {
         echo '<button type="submit" name="action" value="' . $key . '"' . $disabled . '>' . site_icon($icon) . h(t($key)) . '</button>';
     }
-    echo '</form></section><section class="decision-verdict"><h3>' . h(t('adm_run_verdict')) . '</h3>';
+    echo '</form>';
+    if ($r['status'] !== 'pending') echo '<p class="decision-hint">' . h(t('adm_flags_anytime')) . '</p>';
+    echo '</section><section class="decision-verdict"><h3>' . h(t('adm_run_verdict')) . '</h3>';
     if ($explain) echo '<ul class="decision-reasons">' . implode('', $explain) . '</ul>';
     if ($r['status'] !== 'rejected') {
         echo '<label class="decision-reason">' . h(t('adm_reason')) . '<input type="text" name="reason" form="decision-reject" maxlength="200"' . $disabled . '></label>';
@@ -429,6 +453,8 @@ function decision_label(string $action): string
         'kind' => t('kind'),
         'mintime' => t('min_time'),
         'policy' => t('review_rules'),
+        'mapreset' => t('adm_mapreset'),
+        'mapsreset' => t('adm_mapsreset'),
         default => $action
     };
 }
@@ -448,8 +474,8 @@ function admin_maps(): void
 {
     $sid = server_id();
     page_head(t('adm_maps'), 'admin');
-    echo '<h1>' . h(t('nav_admin')) . '</h1>';
     admin_tabs('maps');
+    echo '<h1>' . site_icon('maps') . h(t('adm_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     if (!has_column('zs_climb_decisions', 'map_name')) {
         echo '<div class="note warn">' . h(t('adm_maps_old')) . '</div>';
         page_foot();
@@ -484,7 +510,6 @@ function admin_maps(): void
             array_merge([$sid],array_column($maps,'map_name'))) as $ref)
             $refs[mb_strtolower($ref['map_name'])][$ref['climb_mode']]=(int)$ref['best'];
     }
-    echo '<p class="dim small">'.h(t('min_help')).' <a href="'.h(url(['p'=>'admin','a'=>'rules'])).'">'.h(t('review_rules')).'</a></p>';
     echo '<div class="toolbar">' . list_search('admin', $find, t('find_map'), ['a'=>'maps','order'=>order_param($order)]) . '</div>';
     echo '<section class="card flush"><form method="post" action="' . h(url($params)) . '">' . csrf_field()
         . '<input type="hidden" name="q" value="' . h($find) . '"><input type="hidden" name="page" value="' . $page . '">'
@@ -527,6 +552,9 @@ function admin_maps(): void
     }
     echo '</tbody></table></div><div class="pad"><button class="primary" type="submit">' . site_icon('save') . h(t('adm_save_maps')) . '</button> <span class="dim small">'
         . h(t('adm_maps_how')) . '</span></div></form>' . pager($page, $pages, $params) . '</section>';
+    // what the manual limit is for, in small print under the table
+    echo '<p class="admin-footnote" id="min-note">' . site_icon('question') . '<span><strong>' . h(t('min_manual')) . '</strong> · ' . h(t('min_help'))
+        . ' <a href="' . h(url(['p' => 'admin', 'a' => 'rules'])) . '">' . h(t('review_rules')) . '</a></span></p>';
     page_foot();
 }
 
@@ -576,8 +604,8 @@ function admin_history(): void
 {
     $sid = server_id();
     page_head(t('adm_history'), 'admin');
-    echo '<h1>' . h(t('nav_admin')) . '</h1>';
     admin_tabs('history');
+    echo '<h1>' . site_icon('history') . h(t('adm_history')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     // the changes of the map rotation (who added or removed what, and when) have a history of their own
     if (rotation_dir($sid)) echo '<p class="history-links"><a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid,'history'=>1])).'">'
         .site_icon('maps').' '.h(rot_label('Rotation history','Historia rotacji')).'</a></p>';
@@ -600,7 +628,7 @@ function decisions_table(array $list,array $order=[]): void
         echo '<p class="pad dim">' . h(t('none_yet')) . '</p>';
         return;
     }
-    echo '<div class="scroll"><table class="list"><thead><tr>';
+    echo '<div class="scroll"><table class="list stack-sm decisions"><thead><tr>';
     foreach (['date','admin','action','target','answer'] as $key)
         echo $key==='target' ? '<th>'.h(t($key)).'</th>' : order_header($key,t($key),$order,['p'=>'admin','a'=>'history']);
     echo '</tr></thead><tbody>';
@@ -609,6 +637,8 @@ function decisions_table(array $list,array $order=[]): void
         if ($d['action'] === 'policy') {
             require_once __DIR__.'/review_policy.php';
             $target = '<a href="'.h(url(['p'=>'admin','a'=>'rules'])).'">'.h(review_policy_summary((string)$d['value'])).'</a>';
+        } elseif ($d['action'] === 'mapsreset') {
+            $target = h(t('maps_reset_target'));
         } else {
             $target = (int)$d['run_id'] > 0 ? (isset($d['target_ms']) ? run_link((int)$d['run_id'],$label.' · '.fmt_ms($d['target_ms'])) : h($label)) : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
                 . h($d['value']) : '');
@@ -618,6 +648,7 @@ function decisions_table(array $list,array $order=[]): void
         } else {
             $res = (string) $d['result'];
             $detail=preg_replace('/^(ok|refused):\s*/', '', $res);
+            if (in_array($d['action'], MAP_RESET_ACTIONS, true)) $detail = map_reset_answer($d)[1];
             if ($d['action']==='wallcheck' && preg_match('/^ok: run #\d+: route checked \[([^\]]*)\]$/D',$res,$match)) {
                 $detail=str_contains($match[1],'exploited') ? t('flag_exploited') : t('flag_legit');
             }
@@ -625,8 +656,8 @@ function decisions_table(array $list,array $order=[]): void
                 . '</span> <span class="small">' . h($detail) . '</span>';
         }
         echo '<tr><td class="dim nowrap">' . h(fmt_date($d['created_at'])) . '</td><td>' . h(preg_replace('/^web:/', '', (string) $d['admin']))
-            . '</td><td>' . h(decision_label((string) $d['action'])) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td>' . $target
-            . '</td><td>' . $answer . '</td></tr>';
+            . '</td><td class="cell-wide">' . h(decision_label((string) $d['action'])) . ($d['reason'] ? ' <span class="dim small">' . h($d['reason']) . '</span>' : '') . '</td><td class="cell-main">' . $target
+            . '</td><td class="cell-wide">' . $answer . '</td></tr>';
     }
     echo '</tbody></table></div>';
 }

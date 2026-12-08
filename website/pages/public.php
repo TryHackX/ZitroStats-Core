@@ -116,10 +116,10 @@ function page_home(): void
         if (!$recs) {
             echo '<p class="dim">' . h(t('none_yet')) . '</p>';
         } else {
-            echo '<div class="scroll"><table class="list"><thead><tr><th>' . h(t('map')) . '</th><th>' . h(t('player')) . '</th><th class="r">'
+            echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('map')) . '</th><th>' . h(t('player')) . '</th><th class="r">'
                 . h(t('time')) . '</th><th class="r">' . h(t('date')) . '</th></tr></thead><tbody>';
             foreach ($recs as $r) {
-                echo '<tr><td>' . map_cell($r['map_name']) . ' <span class="mode">' . h(mode_name($r['climb_mode'])) . '</span></td><td>'
+                echo '<tr><td class="cell-main">' . map_cell($r['map_name'], 'xs', null, null, true, '<span class="mode">' . h(mode_name($r['climb_mode'])) . '</span>') . '</td><td>'
                     . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">'
                     . run_link((int) $r['run_id'], fmt_ms($r['ms'])) . ($r['status'] === 'pending' ? ' <span class="badge warn">?</span>' : '')
                     . '</td><td class="r dim nowrap">' . h(fmt_date($r['run_date'])) . '</td></tr>';
@@ -159,7 +159,7 @@ function page_home(): void
         echo '<div class="grid2">';
         foreach ([['points', ['points', 'kills', 'kd', 'playtime_sec']], ['kills', ['kills', 'deaths', 'kd', 'acc']]] as [$by, $cols]) {
             [$list] = stats_list($cols, $by, false, '', false, $sid, 1);
-            echo '<section class="card flush"><h2 class="pad">' . site_icon('medal') . h(t('top_players')) . ' <span class="mode">' . h(t('st_' . $by)) . '</span></h2>'
+            echo '<section class="card flush top-players"><h2 class="pad">' . site_icon('medal') . h(t('top_players')) . ' <span class="mode">' . h(t('st_' . $by)) . '</span></h2>'
                 . stats_table($cols, array_slice($list, 0, 10), 0, $by, false, ['p' => 'players'])
                 . '<p class="more pad"><a href="' . h(url(['p' => 'players', 'sort' => $by === 'points' ? '' : $by])) . '">' . h(t('all_players'))
                 . ' &rarr;</a></p></section>';
@@ -168,7 +168,7 @@ function page_home(): void
         $maps = has_table('zs_maps') ? rows('SELECT name, plays, kills, caps, playtime_sec, last_played FROM ' . all_maps_sql()
             . ' am WHERE server_id = ? ORDER BY plays DESC, playtime_sec DESC, name LIMIT 12', [$sid]) : [];
         if ($maps) {
-            echo '<section class="card"><h2>' . site_icon('maps') . h(t('most_played')) . ' <span class="mode">' . h(t('maps_all')) . '</span></h2>' . map_cards_all($maps) . '<p class="more"><a href="'
+            echo '<section class="card"><h2>' . site_icon('maps') . h(t('most_played')) . ' <span class="mode">' . h(t('maps_tab_all')) . '</span></h2>' . map_cards_all($maps) . '<p class="more"><a href="'
                 . h(url(['p' => 'maps', 't' => 'all'])) . '">' . h(t('all_maps')) . ' &rarr;</a></p></section>';
         }
     } elseif (!$climb) {
@@ -200,15 +200,17 @@ function page_maps(): void
             has_table('zs_maps') ? (int)val('SELECT COUNT(*) FROM '.all_maps_sql().' am WHERE server_id=?',[$sid]) : 0];
     });
     $tab = get_str('t', 8);
-    $tabs = ['climb'=>[t('maps_climb'),$nClimb], 'all'=>[t('maps_all'),$nAll]];
+    // the maps of Climb (with a finish), every map anything happened on (not the archive of All maps) and the climb's activity
+    $climbServer = in_array(server_mode(), ['climb', 'mixed'], true);
+    $tabs = ($climbServer || $nClimb ? ['climb'=>[t('maps_tab_climb'),$nClimb]] : []) + ['all'=>[t('maps_tab_all'),$nAll]];
     if (climb_ready() && (server_mode() === 'climb' || $nClimb || $tab === 'activity')) {
-        $tabs['activity'] = [t('map_activity'),null];
+        $tabs['activity'] = [t('maps_tab_activity'),null];
     }
     if (!isset($tabs[$tab])) {
         $tab = server_mode()==='climb' || (server_mode()==='mixed' && $nClimb>0) ? 'climb' : 'all';
     }
-    echo '<h1>' . h(t('nav_maps')) . '</h1>';
-    map_list_tabs($tabs, $tab);
+    echo '<h1>' . h(t('nav_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
+    map_list_tabs($tabs, $tab, t('maps_tab_' . $tab . '_help'));
     if ($tab === 'activity') {
         maps_activity_list();
     } elseif ($tab === 'climb') {
@@ -219,16 +221,16 @@ function page_maps(): void
     page_foot();
 }
 
-function map_list_tabs(array $tabs, string $active): void
+function map_list_tabs(array $tabs, string $active, string $help = ''): void
 {
-    echo '<div class="tabs page-tabs">';
+    echo '<div class="tabs page-tabs'.($help !== '' ? ' has-help' : '').'">';
     foreach ($tabs as $tab => [$label, $count]) {
         $current = $tab === $active;
         echo '<a class="tab'.($current ? ' on' : '').'"'.($current ? ' aria-current="page"' : '').' href="'
             .h(url(['p'=>'maps','t'=>$tab])).'">'.h($label)
-            .($count !== null ? ' <span class="dim">'.(int)$count.'</span>' : '').'</a>';
+            .($count !== null ? ' <span class="tab-count">'.fmt_num($count).'</span>' : '').'</a>';
     }
-    echo '</div>';
+    echo '</div>'.($help !== '' ? '<p class="tab-help">'.h($help).'</p>' : '');
 }
 
 // These counters include activity on maps for which no timed run was saved.
@@ -296,7 +298,9 @@ function wr_cell(int $ticks, int $id, array $names, int $run): string
         return '<span class="dim">-</span>';
     }
     $time=fmt_ticks($ticks);
-    return '<span class="mono">'.($run ? run_link($run,$time) : h($time)).'</span> '.player_link($id,$names[$id] ?? null);
+    // the time above, the player under it
+    return '<span class="wr-cell"><span class="mono wr-time">'.($run ? run_link($run,$time) : h($time)).'</span>'
+        .'<span class="wr-who">'.player_link($id,$names[$id] ?? null).'</span></span>';
 }
 
 // ---------------- one map ----------------
@@ -325,6 +329,7 @@ function page_map(): void
             // a map without numbers: known by name, a file of the server's folders (All maps) or a map of the rotation
             $source = map_file_source($sid, $known ?? get_str('map', 120), $known !== null);
             if ($source !== null) {
+                submit_map_report($source['name']);
                 rating_post('map',$source['name'],['p'=>'map','map'=>$source['name']]);
                 map_file_page($sid, $source);
                 return;
@@ -332,11 +337,13 @@ function page_map(): void
             page_error(404, t('no_map_any'));
             return;
         }
+        submit_map_report((string) $g['name']);
         rating_post('map',$g['name'],['p'=>'map','map'=>$g['name']]);
         map_general_page($g);
         return;
     }
     $map = $m['map_name'];
+    submit_map_report($map);
     rating_post('map',$map,['p'=>'map','map'=>$map]);
     $mode = mode_of(get_str('mode', 8) ?: ($m['kind'] === 'coop' ? 'coop' : 'pure'));
     $find = get_str('q', 40);
@@ -381,8 +388,9 @@ function page_map(): void
         || asset_find('pms', $map . '.pms') !== null) {
         $viewer = replay_box($map, [], $cps);
     }
+    if ($gm !== null) echo map_reset_note($sid, $map);
     map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . map_download_link($sid,$map) . $demoLink . rotation_shortcut($sid,$map)
-        . map_coop_action($sid,$map,(string) $m['kind']));
+        . map_coop_action($sid,$map,(string) $m['kind']) . ($gm !== null ? map_reset_action($sid,$map) : ''), [], $recordTape || $recordDemo);
 
     if ($history) {
         echo '<div class="map-history-grid">';
@@ -428,7 +436,7 @@ function page_map(): void
     }
     if (!$times) {
         echo '<p class="dim">' . h(t($find !== '' ? 'search_none' : 'nobody_finished')) . '</p></section>';
-        page_foot();
+        map_page_foot($map);
         return;
     }
     $lead = (int) $wr['best_ticks'];
@@ -453,7 +461,7 @@ function page_map(): void
         echo '</tbody></table></div>';
     }
     echo pager($page, $pages, ['p' => 'map', 'q' => $find] + $filters) . '</section>';
-    page_foot();
+    map_page_foot($map);
 }
 
 // The history is requested separately from the board. An equal time keeps the earlier record.
@@ -578,10 +586,14 @@ function run_view(array $r, bool $admin): void
     $route = (string) ($r['route_id'] ?? '');
     $wr = record_run($map, $mode, $route);
     $sameRecordRoute = $route !== '' && $route !== 'mixed' && $route === ($wr['route_id'] ?? '');
-    $mapTools = $admin ? '' : community_list_heart(server_id(), $map, null, 'map-title-fav', false) . map_rating_badge(server_id(), $map);
+    // the map's heart beside its name; its rating is the map page's (the tile below rates the run: 7.4.0)
+    $mapTools = $admin ? '' : community_list_heart(server_id(), $map, null, 'map-title-fav', false);
+    // an admin reaches the run's decision and route marks from here, whatever its status (7.4.0)
+    $manage = !$admin && is_admin() ? '<a class="btn small run-manage" href="' . h(url(['p'=>'admin','a'=>'run','run'=>$run]) . '#run-decision') . '">'
+        . site_icon('review') . h(t('adm_manage_run')) . '</a>' : '';
     echo '<div class="map-name run-title"><h1>' . h(fmt_ms($r['ms'])) . ' <span class="dim">' . h(t('on')) . '</span> ' . map_link($map) . ' <span class="mode">'
         . h(mode_name($mode)) . '</span> ' . status_badge($r['status'], !empty($r['decided_at'])) . '</h1>'
-        . ($mapTools !== '' ? '<span class="run-map-tools">' . $mapTools . '</span>' : '') . '</div>';
+        . ($mapTools !== '' ? '<span class="run-map-tools">' . $mapTools . '</span>' : '') . $manage . '</div>';
     if ($r['status'] === 'superseded') echo '<p class="dim">' . h(t('superseded_help')) . '</p>';
     echo '<p class="sub">' . player_link((int) $r['account_id'], $r['player_name']) . ' &middot; ' . h(fmt_date($r['run_date'])) . ' &middot; '
         . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status']) . '</p>';
@@ -752,16 +764,16 @@ function page_climbers(): void
     $names = names_for(array_column($list, 'account_id'));
     $counts = player_run_counts($sid,array_column($list,'account_id'),$mode);
     $caps = recent_player_caps($sid,array_keys($counts),$mode);
-    echo '<div class="scroll"><table class="list"><thead><tr><th>#</th><th>' . h(t('player')) . '</th><th class="r">' . h(t('points'))
+    echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>#</th><th>' . h(t('player')) . '</th><th class="r">' . h(t('points'))
         . '</th><th class="r">' . h(t('maps')) . '</th><th class="r">' . h(t('records')) . '</th><th class="r">' . h(t('top3'))
         . '</th><th class="r">' . h(t('saved_runs')) . '</th><th class="r">' . h(t('last_best')) . '</th><th>' . h(t('recent_caps')) . '</th></tr></thead><tbody>';
     foreach ($list as $i => $r) {
         $id = (int) $r['account_id'];
         $pos = $place[$id] ?? $off + $i + 1;
-        echo '<tr><td class="pos p' . $pos . '">' . $pos . '</td><td>' . player_link($id, $names[$id] ?? null) . '</td><td class="r mono">'
+        echo '<tr><td class="pos cell-rank p' . $pos . '">' . $pos . '</td><td class="cell-main">' . player_link($id, $names[$id] ?? null) . '</td><td class="r mono">'
             . h(fmt_num($r['pts'], 1)) . '</td><td class="r">' . (int) $r['maps'] . '</td><td class="r">' . (int) $r['recs'] . '</td><td class="r">'
             . (int) $r['podium'] . '</td><td class="r">' . fmt_num($counts[$id]['saved'] ?? 0) . '</td><td class="r dim">' . h(fmt_date($r['last']))
-            . '</td><td>' . recent_caps_list($caps[$id] ?? []) . '</td></tr>';
+            . '</td><td class="cell-wide">' . recent_caps_list($caps[$id] ?? []) . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, ['p' => 'climbers', 'mode' => $mode, 'q' => $find]) . '</section>';
     page_foot();
@@ -975,7 +987,7 @@ function page_recent(): void
     $hint = $player ? 'find_map' : ($map === '' ? 'find_run' : 'find_player');
     echo '<div class="toolbar">' . list_search('recent', $find, $player && $map!=='' ? t('run').' #' : t($hint), $keep, '', 'run-search', ['from','to','flag']) . '<div class="filters">';
     foreach (['','approved','pending','rejected','superseded'] as $k) {
-        echo '<a class="chip' . ($status === $k ? ' on' : '') . '" href="' . h(url(['status'=>$k] + $params)) . '">' . h(t($k === '' ? 'all' : 'st_'.$k)) . '</a>';
+        echo '<a class="chip' . ($status === $k ? ' on' : '') . '" href="' . h(url(['status'=>$k] + $params)) . '">' . h(first_upper(t($k === '' ? 'all' : 'st_'.$k))) . '</a>';
     }
     echo '</div><div class="filters">';
     foreach (array_merge([''], MODES) as $md) {
@@ -1023,7 +1035,7 @@ function runs_table(array $list, bool $admin, array $params = [], array $order =
     $network = all_servers_view();
     $servers = $network ? cfg('servers') : [];
     $ratings=run_list_scores($list);
-    echo '<div class="scroll"><table class="list"><thead><tr>';
+    echo '<div class="scroll"><table class="list stack-sm runs-list"><thead><tr>';
     if ($network) echo '<th>'.h(t('nav_server')).'</th>';
     foreach (['date'=>'date','map'=>'map','player'=>'player','time'=>'time','gain'=>'better_by','views'=>'run_views','rating'=>'stars_run','flags'=>'marks','status'=>'status'] as $key=>$label) {
         $class = in_array($key,['gain','time','views'],true) ? 'r' : '';
@@ -1038,15 +1050,15 @@ function runs_table(array $list, bool $admin, array $params = [], array $order =
         if ($network) {
             $origin = (int)$r['server_id'];
             $originLink = static fn(array $to,string $label) => '<a href="'.h(url(['s'=>$origin]+$to)).'">'.h($label).'</a>';
-            $map = map_cell($r['map_name'],'xs',$origin);
+            $map = map_cell($r['map_name'],'xs',$origin,null,true,'<span class="mode">'.h(mode_name($r['climb_mode'])).'</span>');
             $player = $originLink(['p'=>'player','id'=>$r['account_id']],$r['player_name']);
             $link = $originLink(['p'=>'run','run'=>$r['run_id']],fmt_ms($r['ms']));
         } else {
-            $map = map_cell($r['map_name']);
+            $map = map_cell($r['map_name'],'xs',null,null,true,'<span class="mode">'.h(mode_name($r['climb_mode'])).'</span>');
             $player = player_link((int)$r['account_id'],$r['player_name']);
         }
-        echo '<tr>'.($network ? '<td>'.h($servers[$origin]).'</td>' : '').'<td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td>' . $map . ' <span class="mode">'
-            . h(mode_name($r['climb_mode'])) . '</span></td><td>' . $player . '</td><td class="r mono">'
+        echo '<tr>'.($network ? '<td>'.h($servers[$origin]).'</td>' : '').'<td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td class="cell-main">' . $map
+            . '</td><td>' . $player . '</td><td class="r mono">'
             . $link . '</td><td class="r mono dim">' . ($better > 0 ? '-' . h(number_format($better / 1000, 3)) : '') . '</td><td class="r">'.fmt_num($r['views']).'</td><td>'.run_list_stars($r,$ratings).'</td><td>'
             . flag_badges((int) $r['flag_bits'], $r['status']) . '</td><td>' . status_badge($r['status'], !empty($r['decided_at'])) . '</td></tr>';
     }
@@ -1198,7 +1210,8 @@ function climb_player_directory(int $sid): void
     $where='p.server_id=?'; $args=[$sid];
     if ($find!=='') { $where.=' AND p.name LIKE ?'; $args[]=like($find); }
     $count=(int)val('SELECT COUNT(*) FROM zs_players p WHERE '.$where,$args);
-    [$off,$pages,$page,$per]=paging($count,get_int('page',1));
+    // 24 a page: the grid of 1 to 4 columns fills its rows
+    [$off,$pages,$page,$per]=paging($count,get_int('page',1),24);
     $list=rows("SELECT p.profile_id,p.name,COALESCE(s.n,0) maps,COALESCE(s.podium,0) podium,s.latest,
         (SELECT MAX(r.run_id) FROM zs_climb_times pb JOIN zs_climb_runs r
             ON r.server_id=pb.server_id AND r.run_id=pb.best_run AND r.map_name=pb.map_name
@@ -1238,7 +1251,7 @@ function climb_player_directory(int $sid): void
     echo '</div>'.pager($page,$pages,['p'=>'players','q'=>$find]);
     if ($find==='' && $page===1) {
         $runs=rows("SELECT map_name,player_name,ms,run_id,run_date,climb_mode,account_id,status FROM zs_climb_runs
-            WHERE server_id=? AND ticks>0 ORDER BY run_date DESC,run_id DESC LIMIT 6",[$sid]);
+            WHERE server_id=? AND ticks>0 ORDER BY run_date DESC,run_id DESC LIMIT 8",[$sid]);
         if ($runs) {
             echo '<section class="directory-history"><h2>'.site_icon('history').' '.h(t('last_runs')).'</h2><div class="recent-runners">';
             foreach ($runs as $r) {
@@ -1256,23 +1269,31 @@ function climb_player_directory(int $sid): void
     echo '</div>';
 }
 
+// The old address of the live map (?p=live, &id= a player to follow): the page "Server", which shows it (7.3.0)
 function page_live(): void
 {
-    if (server_mode() !== 'climb') { page_error(404,t('not_found')); return; }
-    page_head(t('live_map'),'live');
-    // The chat panel stays hidden until the game server publishes a chat ([MySQL] WebLiveChat).
-    echo '<section class="card motion-view" data-source="'.h(url(['p'=>'api','f'=>'motion'])).'"
-        data-geo="'.h(url(['p'=>'api','f'=>'geo'])).'" data-player="'.get_int('id').'"
-        data-map-url="'.h(url(['s'=>server_id(),'p'=>'map'])).'" data-profile-url="'.h(url(['s'=>server_id(),'p'=>'player'])).'"
+    page_server();
+}
+
+// The live map of a Climb server on its page "Server": the players, the map being played with its heart and
+// its stars (p=maptools&only=live, assets/live-map.js), the map with the players, and the chat beside it. The
+// chat panel stays hidden until the game server publishes a chat ([MySQL] WebLiveChat); the website's own
+// chat (lib/webchat.php) writes into it when the admin allows that.
+function live_map_section(int $sid, int $player): string
+{
+    return '<section class="card motion-view" data-source="'.h(url(['s'=>$sid,'p'=>'api','f'=>'motion'])).'"
+        data-geo="'.h(url(['s'=>$sid,'p'=>'api','f'=>'geo'])).'" data-player="'.$player.'"
+        data-map-url="'.h(url(['s'=>$sid,'p'=>'map'])).'" data-profile-url="'.h(url(['s'=>$sid,'p'=>'player'])).'"
+        data-tools-url="'.h(url(['s'=>$sid,'p'=>'maptools','only'=>'live'])).'"
         data-wait="'.h(t('motion_wait')).'" data-empty="'.h(t('motion_empty')).'" data-no-positions="'.h(t('motion_no_positions')).'" data-no-map="'.h(t('motion_terrain')).'"
-        data-chat-empty="'.h(t('live_chat_empty')).'" data-chat-spec="'.h(t('live_chat_spec')).'">
-        <header><div><h1>'.site_icon('live').h(t('live_map')).' · '.h(server_name()).'</h1><strong><a data-map-name></a></strong> <span role="status"></span>
+        data-chat-empty="'.h(t('live_chat_empty')).'" data-chat-spec="'.h(t('live_chat_spec')).'" data-chat-web="'.h(t('webchat_badge')).'">
+        <header><div class="live-head"><h2>'.site_icon('live').h(t('live_title')).'</h2><div class="live-map-line"><strong><a data-map-name></a></strong>'
+        .'<span class="live-map-tools" data-live-tools></span><span class="live-state" role="status"></span></div>
         <ul class="live-profiles" aria-label="'.h(t('nav_players')).'" hidden></ul></div>
-        <label>'.h(t('player')).' <select><option value="0">'.h(t('rp_all')).'</option></select></label>
+        <label class="live-follow">'.h(t('player')).' <select><option value="0">'.h(t('rp_all')).'</option></select></label>
         </header><div class="motion-layout">'.replay_box('',[],'',true,true)
         .'<aside class="live-chat-panel" data-live-chat hidden><h2>'.site_icon('teams').h(t('live_chat')).'</h2>'
-        .'<ol class="live-chat-lines" aria-live="polite" aria-relevant="additions"></ol></aside></div></section>';
-    page_foot();
+        .'<ol class="live-chat-lines" aria-live="polite" aria-relevant="additions"></ol>'.webchat_form($sid).'</aside></div></section>';
 }
 
 function page_demo(): void
@@ -1410,7 +1431,7 @@ function map_cards(array $maps): string
         $thumb = map_thumb_preview($m['map_name'], 'md');
         $tier = (int) $m['tier_used'];
         $out .= '<article class="mapcard">'
-            . ($thumb ?: '<span class="thumb md none"></span>') . '<span class="mc-body"><span class="mc-name">'.map_link($m['map_name'])
+            . ($thumb ?: '<span class="thumb md none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('maps') . '</span>') . '<span class="mc-body"><span class="mc-name">'.map_link($m['map_name'])
             . '</span><span class="mc-tier t' . $tier . '">' . h(tier_name($tier)) . '</span><span class="mc-wr">'
             . ((int)$m['pure_wr_ticks'] ? wr_cell((int)$m['pure_wr_ticks'],(int)$m['pure_wr_id'],$names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0) : h(t('unbeaten')))
             . '</span><span class="mc-n dim">'.h(t('runs_n',(int)$m['runs'])).'</span></span></article>';
@@ -1641,7 +1662,7 @@ function maps_climb_list(): void
     $mine=$rated ? rating_map_votes($sid,array_column($maps,'map_name')) : [];
     $favs=community_heart_mode()==='toggle' ? community_fav_marks($sid,array_column($maps,'map_name')) : [];
     $head = static fn($key,$label,$cls='') => order_header($key,$label,$order,$params,$cls);
-    echo '<section class="card flush"><div class="scroll"><table class="list maps"><thead><tr><th class="thumbcell"></th>' . $head('name', t('map'))
+    echo '<section class="card flush"><div class="scroll"><table class="list maps stack-sm"><thead><tr><th class="thumbcell"></th>' . $head('name', t('map'))
         . ($rated ? $head('rating',t('stars_map')) : '')
         . $head('kind',t('kind')) . $head('tier', t('difficulty')) . $head('wr', t('record') . ' PURE', 'r')
         . $head('save', t('record') . ' SAVE','r') . $head('finishers', t('finishers'), 'r') . $head('runs', t('runs'), 'r') . $head('first',
@@ -1649,7 +1670,7 @@ function maps_climb_list(): void
     foreach ($maps as $m) {
         $tier = (int) $m['tier_used'];
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['map_name'], 'sm', $sid)
-            . '</td><td class="mapname-cell">' . map_link($m['map_name'])
+            . '</td><td class="mapname-cell cell-main">' . map_link($m['map_name'])
             . community_list_heart($sid,$m['map_name'],$favs) . '</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['map_name'],[$sid],$mine).'</td>' : '')
             . '<td>' . h($m['kind']) . '</td><td><span class="tier t' . $tier . '">'
@@ -1731,7 +1752,7 @@ function map_cards_all(array $maps): string
     $out = '<div class="mapcards">';
     foreach ($maps as $m) {
         $thumb = map_thumb_preview($m['name'], 'md');
-        $out .= '<article class="mapcard">' . ($thumb ?: '<span class="thumb md none"></span>') . '<span class="mc-body"><span class="mc-name">' . map_link($m['name']) . '</span><span class="mc-wr">'
+        $out .= '<article class="mapcard">' . ($thumb ?: '<span class="thumb md none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('maps') . '</span>') . '<span class="mc-body"><span class="mc-name">' . map_link($m['name']) . '</span><span class="mc-wr">'
             . h(t('plays')) . ': ' . fmt_num($m['plays']) . ' &middot; ' . h(t('st_kills')) . ': ' . fmt_num($m['kills']) . '</span><span class="mc-n dim">'
             . h(fmt_hours($m['playtime_sec'])) . ' &middot; ' . h(fmt_date($m['last_played'], false)) . '</span></span></article>';
     }
@@ -1758,7 +1779,10 @@ function general_map_row(int $sid, string $map): ?array
     return $fallback;
 }
 
-function map_overview(string $map, string $heading, array $tiles, string $viewer, string $viewerTitle, string $links = '', array $curve = []): void
+// $runViewer: the viewer plays the record's run; "Enlarge" makes that viewer full screen (the map's own
+// preview would show the bare map)
+function map_overview(string $map, string $heading, array $tiles, string $viewer, string $viewerTitle, string $links = '', array $curve = [],
+    bool $runViewer = false): void
 {
     // the heart right of the name; the downloads, the rotation and the requests on the right
     $heart = community_list_heart(server_id(), $map, null, 'map-title-fav', false);
@@ -1767,7 +1791,10 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
         . '<div class="map-overview' . ($viewer === '' ? ' facts-only' : '') . '">';
     if ($viewer !== '') {
         $thumbnail = map_thumb_preview($map, 'lg');
-        $enlarge = map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')),null,false,false);
+        $enlarge = $runViewer
+            ? '<button type="button" class="map-preview-link enlarge-replay" data-enlarge-replay aria-label="'.h(t('rp_enlarge_run').' · '.$map).'">'
+                .site_icon('review').' '.h(t('rp_enlarge_run')).'</button>'
+            : map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')),null,false,false);
         echo '<section class="card map-media"><div class="map-media-heading"><h2>' . h($viewerTitle) . '</h2>'.$enlarge.'</div><div class="map-stage">' . $viewer
             . '<noscript><div class="map-fallback">' . ($thumbnail !== '' ? $thumbnail : h(t('map_requires_js'))) . '</div></noscript></div></section>';
     }
@@ -1781,6 +1808,13 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
             . activity_chart($curve, $labels, t('players_by_time'), 2) . '</figure>';
     }
     echo '</div></div>';
+}
+
+// the end of a map's page: the map's folded report (7.4.0, lib/map_reports.php), then the page's foot
+function map_page_foot(string $map): void
+{
+    map_report_form($map);
+    page_foot();
 }
 
 function map_general_page(array $g): void
@@ -1801,7 +1835,9 @@ function map_general_page(array $g): void
     }
     $viewer = asset_find('pms', $map . '.pms') !== null ? replay_box($map, []) : '';
     $curve = $j['players_by_time'] ?? [];
-    map_overview($map, h($map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . rotation_shortcut($sid,$map), is_array($curve) ? $curve : []);
+    echo map_reset_note($sid, $map);
+    map_overview($map, h($map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . rotation_shortcut($sid,$map) . map_reset_action($sid,$map),
+        is_array($curve) ? $curve : []);
     if ($j) {
         map_details($map, $j);
     } else {
@@ -1810,7 +1846,7 @@ function map_general_page(array $g): void
     echo '<section class="card" id="map-players"><h2>' . site_icon('players') . h(t('map_players')) . '</h2>';
     if (!has_table('zs_player_map_stats')) {
         echo '<p class="dim">' . h(t('map_no_players')) . '</p></section>';
-        page_foot();
+        map_page_foot($map);
         return;
     }
     $sorts = ['points' => ['points DESC', 'st_points'], 'matches' => ['matches DESC', 'plays'], 'wins' => ['wins DESC', 'st_wins'],
@@ -1840,7 +1876,7 @@ function map_general_page(array $g): void
     $total = (int) val("SELECT COUNT(*) FROM zs_player_map_stats pm WHERE $where", $args);
     if ($total === 0 && $find === '') {
         echo '<p class="dim">' . h(t('map_no_players')) . '</p></section>';
-        page_foot();
+        map_page_foot($map);
         return;
     }
     $columns=['points'=>'points','matches'=>'matches','wins'=>'wins','kills'=>'kills','deaths'=>'deaths',
@@ -1856,7 +1892,7 @@ function map_general_page(array $g): void
         array_merge($args, [$off, $per]));
     if (!$list) {
         echo '<p class="dim">' . h(t('search_none')) . '</p></section>';
-        page_foot();
+        map_page_foot($map);
         return;
     }
     $names = names_for(array_column($list, 'account_id'));
@@ -1879,7 +1915,7 @@ function map_general_page(array $g): void
             . h(fmt_hours($r['playtime_sec'])) . '</td><td class="r dim">' . h(fmt_date($r['last_played'], false)) . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params + ['sort' => $sort], 'map-players') . '</section>';
-    page_foot();
+    map_page_foot($map);
 }
 
 // ---------------- a map without numbers (7.2.0) ----------------
@@ -1901,15 +1937,6 @@ function map_file_source(int $sid, string $map, bool $known): ?array
     if (!$known && $row === null && ($file === null || !allmaps_visible($sid))) return null;
     $name = $known ? $map : (string) ($row['name'] ?? pathinfo((string) $file, PATHINFO_FILENAME));
     return ['name' => $name, 'file' => $file, 'row' => $row];
-}
-
-// the compact stars of a map's rating (the run page), a link to the rating of its page
-function map_rating_badge(int $sid, string $map): string
-{
-    if (!has_table('zs_web_ratings')) return '';
-    $r = row("SELECT COUNT(*) AS n, AVG(score) AS mean FROM zs_web_ratings WHERE server_id=? AND kind='map' AND target=?", [$sid, mb_strtolower($map, 'UTF-8')]);
-    $mine = rating_map_votes($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null;
-    return rating_table_stars((int) $r['n'], $r['n'] ? (float) $r['mean'] : null, url(['s' => $sid, 'p' => 'map', 'map' => $map]) . '#rating', $mine);
 }
 
 // The page of a map without numbers: its rating, its heart, the facts of its file, its picture, the download,
@@ -1959,7 +1986,7 @@ function map_file_page(int $sid, array $src): void
     if ($d !== null) {
         echo map_tech_details($d, $has, ['name' => $file !== null ? basename($file) : $map . '.pms', 'date' => $file !== null ? (int) @filemtime($file) : 0]);
     }
-    page_foot();
+    map_page_foot($map);
 }
 
 // ---------------- the whole record of a map and of the server (zs_maps.data, zs_server.data: FullJson 5.8) ----------------
@@ -2358,9 +2385,10 @@ function page_server(): void
 {
     $sid = server_id();
     page_head(t('nav_server'), 'server');
-    echo '<header class="rotation-heading"><h1>' . h(t('nav_server')) . ' <span class="dim">' . h(server_name()) . '</span></h1>'.rotation_link().'</header>';
+    echo '<header class="rotation-heading"><h1>' . site_icon('server') . h(t('nav_server')) . ' <span class="dim">' . h(server_name()) . '</span></h1>'.rotation_link().'</header>';
     if (server_mode() === 'climb') {
-        echo server_live_card($sid);
+        // the live map with its chat where the server sends the players' positions, else the card of who plays
+        echo server_live_motion($sid) ? live_map_section($sid, get_int('id')) : server_live_card($sid);
         if (climb_ready()) {
             $counts=climb_activity_totals($sid);
             echo stat_tiles([t('maps')=>fmt_num($counts['maps']),t('saved_runs')=>fmt_num($counts['saved']),
@@ -2374,8 +2402,9 @@ function page_server(): void
         page_foot();
         return;
     }
-    echo server_tiles();
+    // who plays now first, then the figures, as on the start page and the page of a Climb server
     echo server_live_card($sid);
+    echo server_tiles();
     $s = server_json();
     if (!$s) {
         echo '<div class="note info">' . h(t('stats_nojson_server')) . '</div>';
@@ -2463,7 +2492,7 @@ function page_server(): void
             $text = $fmt === 'n' ? fmt_num($v) : ($fmt === 'm' ? number_format($v, 1) . ' m' : ($fmt === 'sec' ? number_format($v, 2) . ' s'
                 : ($fmt === 'dur' ? fmt_hours($v) : ($fmt === 'km' ? number_format($v, 1) . ' km' : ($fmt === 'pct' ? number_format($v, 1) . '%'
                 : number_format($v, 2))))));
-            echo '<tr><td>' . h(t($label)) . '</td><td>' . player_link((int) $r['profile_id'], $r['name']) . '</td><td class="r mono">' . h($text)
+            echo '<tr><td>' . h(t($label)) . '</td><td>' . player_link((int) $r['profile_id'], $r['name']) . '</td><td class="r mono nowrap">' . h($text)
                 . '</td></tr>';
         }
         echo '</tbody></table>';

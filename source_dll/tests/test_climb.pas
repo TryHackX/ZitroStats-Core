@@ -137,6 +137,20 @@ begin
   end;
 end;
 
+{ a line of the website's chat as tools/map_rotation.py leaves it beside the library }
+procedure WebChatFile(const Name, Data: AnsiString);
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Engine.ScriptDir + Name, fmCreate);
+  try
+    if Data <> '' then
+      F.WriteBuffer(Data[1], Length(Data));
+  finally
+    F.Free;
+  end;
+end;
+
 function Seen(const Part: AnsiString): Boolean;
 var
   k: LongInt;
@@ -2298,6 +2312,35 @@ begin
     (Pos('first', ChatSample) > 0) and (Pos('second \"quoted\"', ChatSample) > 0) and (Pos('gg everyone', ChatSample) = 0));
   Check('team chat and commands never reach the website', (Pos('secret', ChatSample) = 0) and
     (Pos('hunter2', ChatSample) = 0) and (Pos('login', ChatSample) = 0));
+  { 7.3.0: a line of the website's chat (tools/map_rotation.py writes it beside the library): said in the
+    server's code page, kept for the live chat with the badge, the file gone; a file without its second line
+    is dropped unsaid, the oldest five go in one second }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.WebLiveChatLines := 10;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  WebChatFile('webchat-0000000000001-aaaa.txt', 'Ola'#$C5#$BC#10'cze'#$C5#$9B#$C4#$87' "wszystkim"'#10);
+  WebChatFile('webchat-0000000000002-bbbb.txt', 'broken');
+  for k := 3 to 8 do
+    WebChatFile(Format('webchat-000000000000%d-cccc.txt', [k]), Format('Web%d'#10'line %d'#10, [k, k]));
+  Console.Clear;
+  CurTick := CurTick + 60;
+  TickEv(False);
+  Settle;
+  ChatSample := Engine.PublicLiveJson;
+  Check('a web line is said in cp1250', Seen('[WWW] Ola'#$BF': cze'#$9C#$E6' "wszystkim"'));
+  Check('a web line reaches the live chat in UTF-8 with its badge (' + ChatSample + ')',
+    Pos('"name":"Ola'#$C5#$BC'","text":"cze'#$C5#$9B#$C4#$87' \"wszystkim\"","web":1', ChatSample) > 0);
+  Check('a file without a text is dropped unsaid', not Seen('broken') and not FileExists(Root + PathDelim + 'script' + PathDelim + 'webchat-0000000000002-bbbb.txt'));
+  Check('five files a second: the oldest first, the rest wait', Seen('[WWW] Web5: line 5') and not Seen('Web6') and
+    FileExists(Root + PathDelim + 'script' + PathDelim + 'webchat-0000000000006-cccc.txt'));
+  CurTick := CurTick + 60;
+  TickEv(False);
+  Settle;
+  Check('the next second says the rest', Seen('[WWW] Web8: line 8') and
+    not FileExists(Root + PathDelim + 'script' + PathDelim + 'webchat-0000000000008-cccc.txt'));
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.Cfg.WebLiveChat := False;

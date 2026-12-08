@@ -85,6 +85,7 @@ function IsValidEmail(const S: AnsiString): Boolean;
 function IsPrintableNoSpace(const S: AnsiString): Boolean;
 function SanitizeText(const S: AnsiString; MaxLen: Integer): AnsiString;
 function CpToUtf8(const S: AnsiString; CodePage: Integer): AnsiString;
+function Utf8ToCp(const S: AnsiString; CodePage: Integer): AnsiString;
 function JsonStr(const Utf8: AnsiString): AnsiString;
 function FloatStr(V: Double; Decimals: Integer): AnsiString;
 function PadR(const S: AnsiString; Width: Integer): AnsiString;
@@ -699,6 +700,80 @@ begin
     end;
     if CP = 0 then CP := Ord('?');
     AppendUtf8(Result, CP);
+  end;
+end;
+
+{ 7.3.0: a text of the website (UTF-8) in the code page of the server's names and chat, the reverse of
+  CpToUtf8 (the chat of the website): a character the code page has no byte for becomes '?', a broken
+  sequence too, and control characters go }
+function Utf8ToCp(const S: AnsiString; CodePage: Integer): AnsiString;
+var
+  i, n, k: Integer;
+  b: Byte;
+  CP: LongWord;
+  Found: Boolean;
+begin
+  Result := '';
+  i := 1;
+  while i <= Length(S) do
+  begin
+    n := Utf8SeqLen(S, i);
+    if n = 0 then
+    begin
+      Result := Result + '?';
+      Inc(i);
+      Continue;
+    end;
+    if n = 1 then
+    begin
+      if (Ord(S[i]) >= 32) and (Ord(S[i]) <> 127) then
+        Result := Result + S[i];
+      Inc(i);
+      Continue;
+    end;
+    if CodePage = 65001 then
+    begin
+      Result := Result + Copy(S, i, n);
+      Inc(i, n);
+      Continue;
+    end;
+    CP := LongWord(Ord(S[i])) and ($FF shr (n + 1));
+    for k := 1 to n - 1 do
+      CP := (CP shl 6) or LongWord(Ord(S[i + k]) and $3F);
+    Inc(i, n);
+    Found := False;
+    case CodePage of
+      1250:
+        for b := $80 to $FF do
+          if CP1250[b] = CP then
+          begin
+            Result := Result + Chr(b);
+            Found := True;
+            Break;
+          end;
+      1252:
+        if (CP >= $A0) and (CP <= $FF) then
+        begin
+          Result := Result + Chr(CP);
+          Found := True;
+        end
+        else
+          for b := $80 to $9F do
+            if CP1252[b] = CP then
+            begin
+              Result := Result + Chr(b);
+              Found := True;
+              Break;
+            end;
+      else
+        if (CP >= $A0) and (CP <= $FF) then
+        begin
+          Result := Result + Chr(CP);
+          Found := True;
+        end;
+    end;
+    if not Found then
+      Result := Result + '?';
   end;
 end;
 

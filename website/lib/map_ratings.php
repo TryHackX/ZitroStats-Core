@@ -38,7 +38,8 @@ function map_list_stars(array $scores, string $map, array $servers, array $mine 
         $sum+=$points;
         $count+=$votes;
     }
-    // A network-wide average can span several independent map pages.
-    $href=count($servers)===1 ? url(['s'=>$servers[0],'p'=>'map','map'=>$map]).'#rating' : '';
-    return rating_table_stars($count,$count ? $sum/$count : null,$href,$mine[$name] ?? null);
+    // a row of one server rates there; a network-wide average can span several independent map pages
+    if (count($servers)===1) return rating_list_widget('map',$map,(int)$servers[0],$count,$count ? $sum/$count : null,$mine[$name] ?? null,
+        ['p'=>'map','map'=>$map],$map);
+    return rating_table_stars($count,$count ? $sum/$count : null,'',$mine[$name] ?? null);
 }

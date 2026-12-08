@@ -168,6 +168,9 @@ var
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
+  { 7.4.0: the statistics of one map or of all maps, on every server (WebMapReset) }
+  if (A = 'mapreset') or (A = 'mapsreset') then
+    Exit(WebMapReset(A = 'mapsreset', MapName, By));
   if not Cfg.ClimbEnabled then
     Exit('refused: [Climb] is off');
   if Cfg.ClimbReviewSource = 0 then

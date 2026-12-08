@@ -4,6 +4,7 @@
 // its page; the map with its textures and sceneries as a ZIP; the whole collection as one ZIP (streamed). An
 // admin adds the map to the rotation or removes it, a moderator adds it, a player asks for it (lib/requests.php).
 declare(strict_types=1);
+require_once __DIR__ . '/map-packages.php';
 
 function page_allmaps(): void
 {
@@ -44,12 +45,27 @@ function page_allmaps(): void
     [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), $settings['per_page']);
     $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort];
 
+    // the rotation's package form, as on the map rotation page (7.4.0): it posts there, its receipt comes back here
+    $dir = rotation_dir($sid);
+    $receipt = get_str('receipt', 64);
+    if ($receipt !== '' && (!$dir || !rotation_owns_receipt($sid, $receipt))) {
+        page_error(404, t('not_found'));
+        return;
+    }
+    // creating the one-use challenge requires the open session: page_head releases it
+    ob_start();
+    if ($dir) rotation_upload_form($sid, rotation_policy($sid), 'allmaps');
+    $uploadForm = ob_get_clean();
+
     // thousands of pages of filters and orders are no pages for a search engine
     header('X-Robots-Tag: noindex, nofollow');
     $title = t('nav_allmaps');
     page_head($title, 'allmaps');
     echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . ' <small>' . h(server_name()) . '</small></h1>';
     echo '<p class="dim allmaps-intro">' . h(t('allmaps_intro')) . '</p>';
+    if ($receipt !== '') rotation_receipt_card($dir, $sid, $receipt);
+    echo $uploadForm;
+    if ($uploadForm !== '' || $receipt !== '') echo '<script defer src="' . h(asset('map-packages.js')) . '"></script>';
     allmaps_pack_bar($sid);
 
     $select = static function (string $name, string $label, array $options, string $value): string {
@@ -98,7 +114,8 @@ function page_allmaps(): void
     $requests = $rotation !== null ? requests_open_for($sid, 'rotation', $names) : [];
     $zip = allmaps_settings()['downloads'];
     $decides = rotation_can_add();
-    echo '<ul class="allmaps-grid">';
+    // the grid shows 1, 2, 3, 4 or 6 columns (by the width it has): every page size (ALLMAPS_PER_PAGE) fills its rows
+    echo '<div class="allmaps-shelf"><ul class="allmaps-grid">';
     foreach ($shown as $i) {
         $name = $index['names'][$i];
         $lower = mb_strtolower($name);
@@ -108,26 +125,26 @@ function page_allmaps(): void
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
         // every map has its page: the statistics, or the file's facts with its rating (pages/public.php)
-        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
-            . (isset($profiles[$lower]) ? ' title="' . h(t('allmaps_stats')) . '"' : '') . '>' . h($name) . '</a>';
+        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '" title="'
+            . h($name . (isset($profiles[$lower]) ? ' · ' . t('allmaps_stats') : '')) . '">' . h($name) . '</a>';
         $in = $rotation !== null && isset($rotation[$lower]);
         $request = $requests[$lower] ?? null;
-        echo '<li class="allmap">' . map_preview_link($name, $sid, $picture)
+        $badges = '';
+        if ($in) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
+        if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
+        if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
+        echo '<li class="allmap"><div class="allmap-media">' . map_preview_link($name, $sid, $picture)
+            . ($badges !== '' ? '<span class="allmap-badges">' . $badges . '</span>' : '') . '</div>'
             . '<div class="allmap-body"><div class="allmap-title"><strong class="allmap-name">' . $caption . '</strong>'
             . community_list_heart($sid, $name, $favs) . '</div>'
             . '<span class="allmap-meta">' . h(allmaps_size_text((int) $index['sizes'][$i])) . ' · <time datetime="' . h(date('Y-m-d', $index['times'][$i])) . '">'
             . h(date('Y-m-d', $index['times'][$i])) . '</time></span>';
         if ($rated) echo '<span class="allmap-score">' . map_list_stars($scores, $name, [$sid], $mine) . '</span>';
-        $badges = '';
-        if ($in) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
-        if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
-        if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
-        if ($badges !== '') echo '<span class="allmap-badges">' . $badges . '</span>';
         $actions = ($zip ? allmaps_zip_link($sid, $name, true) : '') . map_rotation_action($sid, $name, $in, $request);
         if ($actions !== '') echo '<div class="allmap-actions">' . $actions . '</div>';
         echo '</div></li>';
     }
-    echo '</ul>' . pager($page, $pages, $params);
+    echo '</ul></div>' . pager($page, $pages, $params);
     page_foot();
 }
 

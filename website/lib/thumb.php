@@ -163,14 +163,16 @@ function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null
 }
 
 // Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart of a
-// signed-in player beside the name (the tables of runs and records; a guest gets none there, the pages of
-// maps show him the link to the sign-in)
-function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true): string
+// signed-in player (the tables of runs and records; a guest gets none there, the pages of maps show him the
+// link to the sign-in); $tail: more marks (the mode). In a table the heart and the marks stand at the right
+// end of the cell, one under another from row to row (style.css).
+function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true, string $tail = ''): string
 {
     $sid = $origin ?? server_id();
     $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
-    $fav = $heart ? community_list_heart($sid, $map, null, '', true, false) : '';
-    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a>'.$fav.'</span>';
+    $end = ($heart ? community_list_heart($sid, $map, null, '', true, false) : '') . $tail;
+    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a>'
+        .($end !== '' ? '<span class="mapname-tail">'.$end.'</span>' : '').'</span>';
 }
 
 // the file of a map's picture, drawn when it is not there yet; null when the map cannot be drawn, or not

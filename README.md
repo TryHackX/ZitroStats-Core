@@ -72,10 +72,10 @@ ZitroStats is a native library for Windows (x86) and Linux (i386), driven by the
 
 **Website** (PHP, in `website/`)
 
-- Players, profiles, rankings and seasons; servers with their current map, players and live chat; weapons; maps with previews, heat maps and statistics.
-- Climb boards, run history and replays drawn in the browser, with server demos and background music; a live map of the running game.
-- Sign-in with the game account or Steam, favourite maps and ratings with privacy choices, moderators and limits against flooding; players ask for a map in the rotation or for a coop mark, moderators decide, and the players get notifications.
-- An admin panel for Climb runs, map uploads, the map rotation (with a 30-second undo and its history), music, appearance, servers and security, and an optional tab with every map file of a server: previews with technical details, ratings, favourites, and downloads of one map or of the whole collection as one ZIP that resumes.
+- Players, profiles with each player's standing among the players of the server, rankings and seasons; servers with their current map, players and live chat; weapons; maps with previews, heat maps and statistics.
+- Climb boards, run history and replays drawn in the browser, with server demos and background music; each climber's finished maps by difficulty; a live map of the running game.
+- Sign-in with the game account or Steam, favourite maps and ratings with privacy choices, moderators and limits against flooding; players ask for a map in the rotation or for a coop mark, moderators decide, and the players get notifications; reports of runs and maps, with a CAPTCHA for visitors who are not signed in.
+- An admin panel for Climb runs, map uploads (each map of a package into the rotation, onto the server only or rejected, without the sceneries it does not use, and onto other servers too), the map rotation (with a 30-second undo and its history), resets of map statistics after a backup, music, appearance, servers and security, and an optional tab with every map file of a server: previews with technical details, ratings, favourites, and downloads of one map or of the whole collection as one ZIP that resumes.
 - English and Polish.
 
 ## Requirements
@@ -88,7 +88,7 @@ ZitroStats is a native library for Windows (x86) and Linux (i386), driven by the
 ## Quick start
 
 1. Download `ZitroStats-Core-v<version>.zip` from the [latest release](https://github.com/TryHackX/ZitroStats-Core/releases/latest) and extract it into a staging directory outside the website's document root.
-2. Stop the game server and install the game part with its mode (`climb`, `ctf`, `rscs` or `mixed`) and a unique server number:
+2. Stop the game server and install the game part with its kind (`climb`, `mixed` for Climb with fights, a game type `dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`, or a mod `tw`, `ttw`, `rscs`) and a unique server number:
 
    ~~~sh
    python3 install.py game /srv/soldat/ctf --mode ctf --server-id 1
@@ -373,7 +373,7 @@ Admin commands that take an account accept `#id`, an account number or the exact
 | `/zs_maps [rescan]` | The maps folder, its files Linux may not load and the maps of the list without a file; `rescan` reads the folder again. The folder is named from the server folder (`maps`), one elsewhere by its last folders (`...\soldat\maps`) |
 | `/balexclude <p>` | The balance does not move this player until they leave; the same command again lifts it |
 
-Resets, restores, merges, `/zs_unregister`, `/zs_setpass` and `/removeolderthan` need confirmation with `/yes <password>` (see [Files, backups and admin safety](#files-backups-and-admin-safety)). Commands typed in the server console or sent with Soldat Admin work too, and their answers appear in the console. Admin rights a player gets or loses while he plays (`/adminlog`, Basic-Extended's `/steamadmin` or `/adm`) reach ZitroStats within a second: the notices to the admins follow them.
+Resets, restores, merges, `/zs_unregister`, `/zs_setpass` and `/removeolderthan` need confirmation with `/yes <password>` (see [Files, backups and admin safety](#files-backups-and-admin-safety)). An admin of the website resets the statistics of one map (the button on its page) or of all maps of a server (**Admin → Settings**) without `/yes`: the library takes the request at its next copy to the database, writes the same backup first and tells the admins and `audit.log`, with `web:<name>` as the admin. Commands typed in the server console or sent with Soldat Admin work too, and their answers appear in the console. Admin rights a player gets or loses while he plays (`/adminlog`, Basic-Extended's `/steamadmin` or `/adm`) reach ZitroStats within a second: the notices to the admins follow them.
 
 Whatever runs in the background says when it is done, to the admin who asked: `/zs_save` ("All changes are written"), `/zs_backup` (the file, its size and the number of accounts), `/zs_export` (every file written, with its size), `/zs_reload` (and every line of `settings.ini` it could not use), a restore, and every operation confirmed with `/yes`. A failure is said the same way.
 

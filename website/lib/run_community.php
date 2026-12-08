@@ -95,12 +95,17 @@ function report_image(): void
     $nonce=get_str('nonce',24);
     $entry=$_SESSION['report_challenges'][$nonce] ?? null;
     $run=get_int('run');
+    $map=get_str('map',64);
     if ($entry===null && $run>0 && preg_match('/^[0-9a-f]{24}$/D',$nonce) && reports_allowed() && !captcha_for('report')) {
         $row=row('SELECT run_id, run_date FROM zs_climb_runs WHERE server_id=? AND run_id=?',[server_id(),$run]);
         if ($row!==null) {
             local_challenge(server_id().'@'.run_rating_key($row),$nonce);
             $entry=$_SESSION['report_challenges'][$nonce] ?? null;
         }
+    } elseif ($entry===null && $map!=='' && preg_match('/^[0-9a-f]{24}$/D',$nonce) && map_reports_allowed() && !captcha_for('report')) {
+        // a map's report (lib/map_reports.php): the code belongs to the name the form was opened with
+        local_challenge(map_report_subject($map),$nonce);
+        $entry=$_SESSION['report_challenges'][$nonce] ?? null;
     }
     header('Cache-Control: private, no-store');
     if (!$entry || $entry['until']<time() || !function_exists('imagepng')) { http_response_code(404); return; }
@@ -126,15 +131,19 @@ function report_form(array $run,string $nonce): void
     }
     $provider=captcha_for('report');
     if (!$provider && !$nonce) return;
-    echo '<details class="card"><summary>'.site_icon('flag').' '.h(t('report_run')).'</summary><form method="post" class="form site-settings">'
+    // folded under the run: the reason, the verification beside it (under it on a phone), the limit and the button
+    echo '<details class="card fold-card report-run" id="report"><summary>'.site_icon('flag').'<strong>'.h(t('report_run')).'</strong>'
+        .'<span>'.h(t('report_hint')).'</span></summary><form method="post" class="report-form">'
         .csrf_field().'<input type="hidden" name="report_date" value="'.h($run['run_date']).'">'
-        .'<label>'.h(t('report_reason')).'<textarea required minlength="5" maxlength="800" rows="3" name="reason"></textarea></label>';
-    if ($provider) echo captcha_widget('report').'<script defer src="'.h(CAPTCHA_PROVIDERS[$provider['provider']][3]).'"></script>';
-    else echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label>'.h(t('report_code'))
-        .'<img width="166" height="48" loading="lazy" alt="'.h(t('report_code')).'" src="'
+        .'<label class="report-reason"><span>'.h(t('report_reason')).'</span><textarea required minlength="5" maxlength="800" rows="4" name="reason"'
+        .' placeholder="'.h(t('report_placeholder')).'"></textarea></label><div class="report-verify">';
+    if ($provider) echo captcha_widget('report',true);
+    else echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label class="package-code">'.h(t('report_code'))
+        .'<span><img width="166" height="48" loading="lazy" alt="'.h(t('report_code')).'" src="'
         .h(url(['p'=>'api','f'=>'reportimg','nonce'=>$nonce,'run'=>(int)$run['run_id']])).'">'
-        .'<input required minlength="6" maxlength="6" autocomplete="off" name="code"></label>';
-    echo '<small>'.h(t('report_limit')).'</small><button name="report" value="1">'.h(t('report_send')).'</button></form></details>';
+        .'<input required minlength="6" maxlength="6" size="7" autocomplete="off" autocapitalize="characters" spellcheck="false" name="code"></span></label>';
+    echo '</div><div class="report-foot"><small class="dim">'.site_icon('clock').' '.h(t('report_limit')).'</small>'
+        .'<button class="primary" name="report" value="1">'.site_icon('flag').h(t('report_send')).'</button></div></form></details>';
 }
 
 function submit_run_report(array $run): void

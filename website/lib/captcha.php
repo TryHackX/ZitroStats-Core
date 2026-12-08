@@ -58,16 +58,17 @@ function captcha_save(): void
     write_site_file('captcha.json',json_encode($options,JSON_THROW_ON_ERROR));
 }
 
-function captcha_widget(string $role): string
+function captcha_widget(string $role, bool $lazy=false): string
 {
     $options=captcha_for($role);
     if (!$options) return '';
-    [, $class] = CAPTCHA_PROVIDERS[$options['provider']];
+    [, $class, , $script] = CAPTCHA_PROVIDERS[$options['provider']];
     // The full widget in a box that keeps its place while it loads. Its theme follows the light or dark
     // mode of the page: Turnstile does that itself, app.js sets it for the others and picks the compact
-    // size in a narrow form, before the provider's script (deferred after it) draws the widget.
+    // size in a narrow form, before the provider's script (deferred after it) draws the widget. $lazy: the
+    // form is folded in a <details>; app.js adds the provider's script when it opens (a closed one has no width).
     $turnstile=$options['provider']==='turnstile';
-    return '<div class="captcha-box"><div class="'.h($class).'" data-sitekey="'.h($options['site']).'" data-theme="'
+    return '<div class="captcha-box"'.($lazy ? ' data-src="'.h($script).'"' : '').'><div class="'.h($class).'" data-sitekey="'.h($options['site']).'" data-theme="'
         .($turnstile ? 'auto' : 'light').'"'.($turnstile ? ' data-size="flexible"' : '').'></div></div>';
 }
 
@@ -92,7 +93,7 @@ function captcha_valid(string $role): bool
 function captcha_settings_form(): string
 {
     $options=captcha_options();
-    $html='<section class="card"><h2>'.h(t('captcha_title')).'</h2><form class="form site-settings" method="post">'.csrf_field()
+    $html='<section class="card"><h2>'.site_icon('admin').h(t('captcha_title')).'</h2><form class="form site-settings" method="post">'.csrf_field()
         .'<label>'.h(t('captcha_provider')).'<select name="provider">';
     foreach (CAPTCHA_PROVIDERS as $id=>$provider)
         $html.='<option value="'.$id.'"'.($options['provider']===$id?' selected':'').'>'.h($provider[0]).'</option>';
