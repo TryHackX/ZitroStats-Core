@@ -32,12 +32,17 @@ function page_account(): void
                 $action = post_str('action',16);
                 // an account with many wrong passwords asks a captcha (when a provider is set up)
                 if ($action === 'password' && login_account_strained(login_account_key('player','0|'.post_str('account',128)))) captcha_force('player');
+                // 7.5.1: the link of a game profile checks its password as a sign-in does (lib/profile_links.php)
+                if ($action === 'link' && login_account_strained(login_account_key('player',(int)post_str('link_sid',10).'|'.trim(post_str('link_profile',64))))) captcha_force('player');
+                if ($action === 'link') $GLOBALS['ZS_LINK_OPEN'] = true;
                 if ($action === 'logout') {
                     player_set_session(null);
                     redirect(player_return_url(player_destination()));
-                } elseif (in_array($action,['steam','password'],true) && !captcha_valid('player')) {
+                } elseif (in_array($action,['steam','password','link'],true) && !captcha_valid('player')) {
                     http_response_code(403);
                     $error=t('captcha_failed');
+                } elseif (in_array($action,['link','unlink'],true)) {
+                    $error = account_link_action($action);
                 } elseif ($action === 'steam' && $steamBase !== null) {
                     redirect(player_steam_begin($steamBase));
                 } elseif ($action === 'password') {
@@ -45,8 +50,9 @@ function page_account(): void
                     if ($status === 'ok') redirect(player_return_url(player_destination()));
                     if ($status === 'locked' || $status === 'wait') http_response_code(429);
                     if ($status === 'busy') http_response_code(503);
+                    if ($status === 'linked') http_response_code(409);
                     $error = $status === 'locked' ? t('auth_blocked') : ($status === 'wait' ? t('login_wait') :
-                        ($status === 'busy' ? t('auth_unavailable') : t('player_login_help')));
+                        ($status === 'busy' ? t('auth_unavailable') : ($status === 'linked' ? t('acc_link_signin') : t('player_login_help'))));
                 }
             }
         }
@@ -93,6 +99,38 @@ function page_account(): void
     }
     echo '</div>';
     page_foot();
+}
+
+// 7.5.1: links an account of the game to the signed-in account, or unlinks one (lib/profile_links.php). A link that went goes
+// back to the page with a note; a refusal comes back as the error of the page, its card open.
+function account_link_action(string $action): string
+{
+    $me = player_current();
+    if ($me === null) {
+        http_response_code(403);
+        return t('form_expired');
+    }
+    if ($action === 'unlink') {
+        $sid = (int) post_str('sid', 10);
+        $pid = (int) post_str('pid', 10);
+        $name = '#' . $pid;
+        foreach ($me['profiles'] as $p) if ((int) $p['server_id'] === $sid && (int) $p['profile_id'] === $pid) $name = (string) $p['name'];
+        if (profile_link_remove($me, $sid, $pid)) flash('ok', t('acc_unlinked', $name));
+        redirect(url(['p' => 'account']));
+    }
+    $linked = null;
+    $status = profile_link_add($me, (int) post_str('link_sid', 10), post_str('link_profile', 64),
+        is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $linked);
+    if ($status === 'ok') {
+        unset($GLOBALS['ZS_LINK_OPEN']);
+        flash('ok', t('acc_link_done', (string) $linked['name']));
+        redirect(url(['p' => 'account']));
+    }
+    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine' => 409, default => 422 });
+    return match ($status) {
+        'locked' => t('auth_blocked'), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_link_mine'),
+        'limit' => t('acc_link_limit', PROFILE_LINKS_MAX), default => t('acc_link_bad'),
+    };
 }
 
 // The parts of a signed-in player's account (the profile, the lists and their privacy; lib/community.php):
@@ -146,29 +184,34 @@ function account_page(array $user, string $actionUrl, string $csrf): void
         . '<span class="account-link-text">' . h(t('mod_title')) . '</span></a>';
     echo '</nav><form method="post" class="account-out" action="' . $actionUrl . '">' . $csrf . '<button name="action" value="logout">' . site_icon('signout')
         . h(t('player_sign_out')) . '</button></form></aside><div class="account-body">';
-    if ($tab === '') account_profiles($profiles, $numbers, $tabs, $viewer);
+    if ($tab === '') account_profiles($profiles, $numbers, $tabs, $viewer, $actionUrl, $csrf);
     else account_community($tab);
     echo '</div></div>';
 }
 
 // The default part: every game profile of the account as a card with the numbers of its server's game; on a
 // chosen server its profiles first (or a note how one comes) and the others apart. Then the account on the website.
-function account_profiles(array $profiles, array $numbers, array $tabs, ?array $viewer): void
+function account_profiles(array $profiles, array $numbers, array $tabs, ?array $viewer, string $actionUrl = '', string $csrf = ''): void
 {
     $servers = registered_servers();
     $here = all_servers_view() || !isset($servers[server_id()]) ? 0 : server_id();
     echo '<h1>' . site_icon('account') . h(t('player_linked_profiles')) . ' <span class="dim">' . count($profiles) . '</span></h1>';
+    $open = !empty($GLOBALS['ZS_LINK_OPEN']);
     if ($here === 0) {
-        account_profile_cards($profiles, $numbers);
+        account_profile_cards($profiles, $numbers, 0, $actionUrl, $csrf);
     } else {
         // 7.5.0: the chosen server's profile first and marked, the others beside it; without one, how one comes (a
         // computer's account, played without Steam, is not the Steam account: its statistics are elsewhere)
         $mine = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] === $here));
         $other = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] !== $here));
         if (!$mine) echo '<p class="note account-none-here">' . site_icon('question') . '<span>' . h(t('acc_none_here', $servers[$here]['name']))
-            . (($_SESSION['player']['type'] ?? '') === 'steam' ? ' ' . h(t('acc_none_here_steam')) : '') . '</span></p>';
-        account_profile_cards(array_merge($mine, $other), $numbers, $here);
+            . (($_SESSION['player']['type'] ?? '') === 'steam' ? ' ' . h(t('acc_none_here_steam')) : '')
+            . (profile_links_ready() ? ' <a href="#link-profile">' . h(t('acc_none_here_link')) . '</a>' : '') . '</span></p>';
+        account_profile_cards(array_merge($mine, $other), $numbers, $here, $actionUrl, $csrf);
+        if (!$mine) $open = true;
     }
+    // 7.5.1: a profile played without Steam joins the account with its password from the game (lib/profile_links.php)
+    if ($actionUrl !== '') echo profile_link_form($open, $actionUrl, $csrf);
     if ($viewer === null) return;
     // the account on the website: its lists, who sees them and the notifications, each leading to its part
     $tiles = [];
@@ -252,7 +295,7 @@ function account_numbers(array $profiles): array
 }
 
 // the cards of game profiles, each with its numbers (account_numbers()); those of $here (the chosen server) marked
-function account_profile_cards(array $profiles, array $numbers, int $here = 0): void
+function account_profile_cards(array $profiles, array $numbers, int $here = 0, string $actionUrl = '', string $csrf = ''): void
 {
     if (!$profiles) return;
     $servers = registered_servers();
@@ -262,11 +305,21 @@ function account_profile_cards(array $profiles, array $numbers, int $here = 0): 
         $mode = $numbers[$sid . ':' . (int) $p['profile_id']]['mode'] ?? ($servers[$sid]['mode'] ?? 'mixed');
         $stats = $numbers[$sid . ':' . (int) $p['profile_id']]['stats'] ?? [];
         echo '<li class="account-profile' . ($sid === $here ? ' here' : '') . '"><div class="account-profile-head"><a class="account-profile-name" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $p['profile_id']])) . '">'
-            . h((string) $p['name']) . '</a><span class="mode" title="' . h(server_mode_label($mode)) . '">' . h(strtoupper($mode)) . '</span></div>'
+            . h((string) $p['name']) . '</a>' . (!empty($p['linked']) ? '<span class="account-linked" title="' . h(t('acc_linked_hint')) . '">' . site_icon('link')
+            . h(t('acc_linked')) . '</span>' : '') . '<span class="mode" title="' . h(server_mode_label($mode)) . '">' . h(strtoupper($mode)) . '</span></div>'
             . '<div class="account-profile-meta">' . site_icon('server') . h($servers[$sid]['name'] ?? '#' . $sid) . ' · #' . (int) $p['profile_id']
             . ($sid === $here ? '<span class="account-here">' . h(t('acc_this_server')) . '</span>' : '') . '</div><dl class="account-profile-stats">';
         foreach ($stats as $label => $value) echo '<div><dt>' . h($label) . '</dt><dd>' . h($value) . '</dd></div>';
-        echo '</dl></li>';
+        echo '</dl>';
+        // 7.5.1: a linked profile leaves the account with a button (its password links it again)
+        if (!empty($p['linked']) && $actionUrl !== '') {
+            echo '<form method="post" class="account-unlink" action="' . $actionUrl . '" data-title="' . h(t('acc_unlink')) . '" data-confirm="'
+                . h((int) ($p['link_size'] ?? 1) > 1 ? t('acc_unlink_q_many', (string) $p['name'], (int) $p['link_size'] - 1)
+                    : t('acc_unlink_q', (string) $p['name'])) . '" data-safe>' . $csrf . '<input type="hidden" name="action" value="unlink">'
+                . '<input type="hidden" name="sid" value="' . $sid . '"><input type="hidden" name="pid" value="' . (int) $p['profile_id'] . '">'
+                . '<button type="submit">' . site_icon('unlink') . h(t('acc_unlink')) . '</button></form>';
+        }
+        echo '</li>';
     }
     echo '</ul>';
 }

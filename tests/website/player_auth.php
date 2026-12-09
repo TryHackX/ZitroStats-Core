@@ -8,6 +8,8 @@ function check(bool $ok,string $reason): void
     if (!$ok) throw new RuntimeException($reason);
 }
 function registered_servers(): array { return [1=>['name'=>'A'],2=>['name'=>'B']]; }
+// 7.5.1: no linked accounts of the game here (lib/profile_links.php has its own checks)
+function profile_links_ready(): bool { return false; }
 function has_table(string $name): bool { global $pdo; return (bool)$pdo->query("SELECT 1 FROM sqlite_master WHERE name=".$pdo->quote($name))->fetchColumn(); }
 function rows(string $sql,array $args): array
 {

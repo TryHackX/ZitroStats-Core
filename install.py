@@ -38,7 +38,8 @@ WEB_RIGHTS = {
     'zs_web_lists':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_list_items':'SELECT,INSERT,DELETE', 'zs_web_list_pins':'SELECT,INSERT,DELETE',
     'zs_web_follows':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_follow_marks':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
-    'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE'
+    'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE'
 }
 
 
@@ -202,7 +203,7 @@ def check_fresh_server_id(cur, args, tables):
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
                               'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications',
                               'zs_web_uploads', 'zs_web_lists', 'zs_web_follows', 'zs_web_follow_marks',
-                              'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps']
+                              'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps', 'zs_web_profile_links']
     for table in sorted(tables.intersection(scoped)):
         cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))
         if cur.fetchone():

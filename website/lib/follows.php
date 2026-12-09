@@ -195,6 +195,9 @@ function follow_owners(int $sid, array $pids): array
             }
         }
     }
+    // 7.5.1: an account of the game linked to an account of the website is that account's (lib/profile_links.php)
+    $targets = profile_link_targets(array_column($out, 0));
+    if ($targets) foreach ($out as $pid => $o) if ($o[0] !== null && isset($targets[$o[0]])) $out[$pid][0] = $targets[$o[0]];
     return $out;
 }
 

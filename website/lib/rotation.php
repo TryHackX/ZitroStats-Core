@@ -315,6 +315,13 @@ function rotation_can_upload(array $policy): bool
     };
 }
 
+// 7.5.1: the groups who may upload maps, as the panel names them (the rotation's page and the list of servers)
+function rotation_upload_groups(): array
+{
+    return ['off'=>rot_label('Disabled','Wyłączone'),'admins'=>rot_label('Administrators','Administratorzy'),
+        'members'=>rot_label('Signed-in players','Zalogowani gracze'),'all'=>rot_label('Everyone','Wszyscy')];
+}
+
 function rotation_download_policy(int $sid): array
 {
     return read_json_file(site_state_path('map-downloads-'.$sid.'.json'),[],8)+['parallel'=>4,'daily'=>0];

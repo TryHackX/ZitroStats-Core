@@ -117,11 +117,15 @@ function player_password_bytes(string $pass, int $codepage): ?string
     return $bytes !== false && @iconv($encoding,'UTF-8',$bytes) === $pass ? $bytes : null;
 }
 
-function player_password_login(int $sid, string $login, string $pass): string
+// The check of a password of the game, without a session (7.5.1: also the link of a profile, lib/profile_links.php):
+// 'ok' with the profile in $candidate, else the answer of limited_login ('bad', 'locked', 'wait', 'busy').
+function player_password_check(int $sid, string $login, string $pass, ?array &$candidate): string
 {
     $candidate = null;
-    $status = limited_login(login_address($_SERVER['REMOTE_ADDR'] ?? ''),function () use ($sid,$login,$pass,&$candidate) {
+    $found = null;
+    $status = limited_login(login_address($_SERVER['REMOTE_ADDR'] ?? ''),function () use ($sid,$login,$pass,&$found) {
         $candidate = player_password_candidate($sid,$login);
+        $found = $candidate;
         $salt = $candidate['salt'] ?? str_repeat('0',32);
         // An unknown account costs as many rounds as the accounts of the game use, so the time of
         // the answer does not tell whether a player name has a password.
@@ -135,7 +139,20 @@ function player_password_login(int $sid, string $login, string $pass): string
         $check->closeCursor();
         return $ok;
     },'player',login_account_key('player',$sid.'|'.$login));
+    if ($status === 'ok') $candidate = $found;
+    return $status;
+}
+
+function player_password_login(int $sid, string $login, string $pass): string
+{
+    $candidate = null;
+    $status = player_password_check($sid,$login,$pass,$candidate);
     if ($status === 'ok') {
+        // 7.5.1: an account of the game linked to an account of the website signs in with that account only
+        // (lib/profile_links.php); its identity is the one player_current gives it
+        $key = (string)($candidate['vote_key'] ?? '') !== '' ? (string)$candidate['vote_key']
+            : 'game:'.(int)$candidate['server_id'].':'.(int)$candidate['profile_id'].':'.$candidate['account_stamp'];
+        if (profile_links_ready() && profile_link_target(community_owner($key)) !== null) return 'linked';
         player_set_session(['type'=>'game','sid'=>(int)$candidate['server_id'],'id'=>(int)$candidate['profile_id'],
             'stamp'=>$candidate['account_stamp'],'salt'=>$candidate['salt']]);
     }
@@ -174,6 +191,24 @@ function player_current(): ?array
                 $profiles=array_values(array_filter($profiles,static fn($r)=>isset($servers[(int)$r['server_id']])));
             }
             $result = ['key'=>$p['vote_key'] ?: 'game:'.$a['sid'].':'.$a['id'].':'.$a['stamp'],'profiles'=>$profiles];
+        }
+    }
+    // 7.5.1: an account of the game linked to an account of the website signs in with that account only; the
+    // accounts of the game linked to this one come with their profiles, marked as such (lib/profile_links.php)
+    if ($result !== null && profile_links_ready()) {
+        $self = community_owner($result['key']);
+        if ($a['type'] === 'game' && profile_link_target($self) !== null) {
+            $result = null;
+        } else {
+            $have = [];
+            foreach ($result['profiles'] as $p) $have[(int)$p['server_id'].':'.(int)$p['profile_id']] = true;
+            foreach (profile_links_of($self) as $link) {
+                foreach ($link['profiles'] as $p) {
+                    if (isset($have[$p['server_id'].':'.$p['profile_id']])) continue;
+                    $have[$p['server_id'].':'.$p['profile_id']] = true;
+                    $result['profiles'][] = $p + ['linked'=>true, 'link_size'=>count($link['profiles'])];
+                }
+            }
         }
     }
     return $memo[$key] = $result;

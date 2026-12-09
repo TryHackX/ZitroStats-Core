@@ -134,6 +134,28 @@ function admin_servers(): void
     $name = $entry['name'] ?? '';
     $mode = $entry['mode'] ?? 'climb';
     $error = '';
+    // 7.5.1: who may upload maps to a server, from its row (the limits stay: Admin → Map rotation of the server)
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_str('action',8) === 'uploads') {
+        $sid = (int) post_str('sid',10);
+        $group = post_str('group',8);
+        $groups = rotation_upload_groups();
+        if (!csrf_ok()) {
+            flash('bad', t('form_expired'));
+        } elseif (!isset($registry[$sid]) || rotation_dir($sid) === null || !isset($groups[$group])) {
+            flash('bad', t('adm_bad_action'));
+        } else {
+            try {
+                $policy = ['group'=>$group] + rotation_policy($sid);
+                write_site_file('map-uploads-'.$sid.'.json', json_encode($policy, JSON_THROW_ON_ERROR));
+                rotation_log($sid, ['what'=>'policy','detail'=>$policy]);
+                flash('ok', t('srv_uploads_saved', $registry[$sid]['name'], $groups[$group]));
+            } catch (Throwable $e) {
+                error_log($e->getMessage());
+                flash('bad', t('failed'));
+            }
+        }
+        redirect(url($target).'#server-form');
+    }
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $showForm = true;
         $idValue = post_str('server_id',10);
@@ -165,12 +187,28 @@ function admin_servers(): void
     if (!$showForm || $entry) {
         echo '<a class="btn registry-add" href="'.h(url($target+['add'=>1]).'#registry-editor').'">'.site_icon('add').h(t('server_add')).'</a>';
     }
-    echo '</header><section class="card registry" id="server-form"><div class="scroll"><table class="list sortable" aria-label="'.h(t('registered_list')).'"><thead><tr><th scope="col">ID</th><th scope="col">'.h(t('name')).'</th><th scope="col">'.h(t('mode')).'</th></tr></thead><tbody>';
+    echo '</header><section class="card registry" id="server-form"><div class="scroll"><table class="list sortable" aria-label="'.h(t('registered_list')).'"><thead><tr><th scope="col">ID</th><th scope="col">'.h(t('name')).'</th><th scope="col" class="registry-mode-col">'.h(t('mode')).'</th>'
+        .'<th scope="col" class="registry-uploads-col">'.h(t('srv_uploads')).'</th></tr></thead><tbody>';
+    $groups = rotation_upload_groups();
     foreach ($registry as $id=>$server) {
         $current = (int)$id === $edit;
         $label = t('registry_edit').' '.$server['name'];
         echo '<tr'.($current?' class="editing"':'').'><td>'.(int)$id.'</td><td><a class="registry-edit" href="'.h(url($target+['edit'=>$id]).'#registry-editor').'" aria-label="'.h($label).'"'.($current?' aria-current="true"':'').'>'
-            .h($server['name']).site_icon('edit').'</a></td><td><span class="mode" title="'.h(server_mode_label($server['mode'])).'">'.h(strtoupper($server['mode'])).'</span></td></tr>';
+            .h($server['name']).site_icon('edit').'</a></td><td><span class="mode" title="'.h(server_mode_label($server['mode'])).'">'.h(strtoupper($server['mode'])).'</span></td>';
+        // 7.5.1: who may upload maps; a server without a folder of its rotation has no uploads
+        if (rotation_dir((int)$id) === null) {
+            echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h(t('srv_uploads_none')).'"><span class="dim small">'.h(t('srv_uploads_none')).'</span></td></tr>';
+            continue;
+        }
+        $group = (string) rotation_policy((int)$id)['group'];
+        $options = '';
+        foreach ($groups as $k=>$glabel) $options .= '<option value="'.$k.'"'.($group===$k?' selected':'').'>'.h($glabel).'</option>';
+        $save = t('srv_uploads_save', $server['name']);
+        echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><form method="post" class="registry-uploads" action="'.h(url($target)).'">'.csrf_field()
+            .'<input type="hidden" name="action" value="uploads"><input type="hidden" name="sid" value="'.(int)$id.'">'
+            .'<select name="group" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
+            .'<button type="submit" class="small" title="'.h($save).'" aria-label="'.h($save).'">'.site_icon('save').'</button>'
+            .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></form></td></tr>';
     }
     echo '</tbody></table></div>';
     if ($showForm) {
@@ -274,10 +312,10 @@ function admin_security(): void
         .'<div class="settings-pair"><label>'.h(t('policy_tries')).'<input required type="number" min="1" max="100" name="tries" value="'.$policy['tries'].'"></label>'
         .'<label>'.h(t('policy_window')).'<input required type="number" min="1" max="1440" name="window" value="'.intdiv($policy['window'],60).'"></label></div>'
         .'<label>'.h(t('policy_delays')).'<input required name="penalties" maxlength="150" aria-describedby="penalty-help" value="'.h(format_penalties($policy['penalties'])).'"></label>'
-        .'<small id="penalty-help" class="dim">'.h(t('policy_help')).'</small>'.admin_reauth_fields().'<button class="primary" name="action" value="policy">'.site_icon('save') . h(t('policy_save')).'</button></form></section>';
+        .'<small id="penalty-help" class="dim">'.h(t('policy_help')).'</small>'.admin_reauth_guard().'<button class="primary" name="action" value="policy">'.site_icon('save') . h(t('policy_save')).'</button></form></section>';
     echo captcha_settings_form() . '</div>';
     $ipForm = '<form class="toolbar auth-ip" method="post">'.csrf_field()
-        .'<label>IP <input name="ip" maxlength="64" required placeholder="203.0.113.7"></label>'.admin_reauth_fields().'<button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
+        .'<label>IP <input name="ip" maxlength="64" required placeholder="203.0.113.7"></label>'.admin_reauth_guard().'<button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
         .'</button><button name="action" value="clear">'.site_icon('unlock') . h(t('auth_clear')).'</button></form>';
     $ruleCols=['ip'=>'ip','strikes'=>'strikes','until'=>'CASE WHEN permanent=1 THEN 9223372036854775807 ELSE until_at END'];
     $logCols=['date'=>'at_time','ip'=>'ip','action'=>'event','actor'=>'actor'];

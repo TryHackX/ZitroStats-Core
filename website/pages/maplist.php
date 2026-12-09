@@ -372,7 +372,8 @@ function rotation_admin(bool $submissions=false): void
         page_head(rot_label('Rotation history','Historia rotacji'),'admin'); admin_tabs('maplist');
         echo '<header class="rotation-heading"><h1>'.site_icon('history').h(rot_label('Rotation history','Historia rotacji')).' <span class="dim">'.h(server_name()).'</span></h1>'
             .'<a class="btn small" href="'.h(url($target)).'">'.site_icon('maps').' '.h($title).'</a></header>'
-            .'<section class="card flush">'.rotation_log_table(array_slice($entries,$off,$per)).pager($page,$pages,$target+['history'=>1]).'</section>';
+            // 7.5.1: without changes the note has the card's padding (a flush card has none: its table reaches the edges)
+            .'<section class="card'.($entries ? ' flush' : '').'">'.rotation_log_table(array_slice($entries,$off,$per)).pager($page,$pages,$target+['history'=>1]).'</section>';
         page_foot();
         return;
     }
@@ -437,7 +438,7 @@ function rotation_admin(bool $submissions=false): void
     $policy=rotation_policy($sid);
     echo '<section class="card" id="upload-policy"><h2>'.site_icon('upload').h(rot_label('Upload policy','Zasady wysyłania')).'</h2><form method="post" class="rotation-policy">'.csrf_field()
         .'<label>'.h(rot_label('Who may submit','Kto może wysyłać')).'<select name="group">';
-    foreach (['off'=>rot_label('Disabled','Wyłączone'),'admins'=>rot_label('Administrators','Administratorzy'),'members'=>rot_label('Signed-in players','Zalogowani gracze'),'all'=>rot_label('Everyone','Wszyscy')] as $k=>$label)
+    foreach (rotation_upload_groups() as $k=>$label)
         echo '<option value="'.$k.'"'.($k===$policy['group']?' selected':'').'>'.h($label).'</option>';
     echo '</select></label>';
     foreach (['count'=>[rot_label('Package limit','Limit paczek'),100],'period'=>[rot_label('Window length','Długość okresu'),30],'size'=>[rot_label('Maximum ZIP (MiB)','Maks. ZIP (MiB)'),64],'daily'=>[rot_label('MiB per 24 hours','MiB na 24 godziny'),1024]] as $key=>[$label,$max])

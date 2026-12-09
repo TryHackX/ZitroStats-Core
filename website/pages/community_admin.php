@@ -142,12 +142,13 @@ function admin_community(): void
                 $switches .= '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
             } elseif ($kind === 'servers') {
                 // 7.5.0: a box for each server (the ratings of players only where the admin wants them)
-                $inputs .= '<fieldset class="cm-servers"><legend>' . $label . '</legend>';
+                // 7.5.1: the boxes in a row of their own under the words, as the other fields (no frame of a fieldset)
+                $inputs .= '<fieldset class="cm-servers"><legend>' . $label . '</legend><div class="cm-server-boxes">';
                 foreach (registered_servers() as $sid => $srv) {
                     $inputs .= '<label class="check"><input type="checkbox" name="' . $key . '[]" value="' . (int) $sid . '"'
                         . (in_array((int) $sid, $s[$key], true) ? ' checked' : '') . '><span>' . h($srv['name']) . '</span></label>';
                 }
-                $inputs .= '</fieldset>';
+                $inputs .= '</div></fieldset>';
             } elseif ($kind === 'int') {
                 [$lo, $hi] = $ranges[$key];
                 $inputs .= '<label><span>' . $label . '</span><input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="' . (int) $s[$key] . '" required></label>';
@@ -178,9 +179,9 @@ function community_grant(int $sid, string $profile): string
     if (!$found) throw new CommunityRefusal(404, t('cm_no_profile'));
     if (count($found) > 1) throw new CommunityRefusal(409, t('cm_many_profiles'));
     $pid = (int) $found[0]['profile_id'];
-    $identity = profile_identity($sid, $pid);
-    if ($identity === null) throw new CommunityRefusal(422, t('cm_no_account'));
-    $owner = community_owner($identity);
+    // 7.5.1: the owner of a profile linked to an account is that account (community_profile_owner)
+    $owner = community_profile_owner($sid, $pid);
+    if ($owner === null) throw new CommunityRefusal(422, t('cm_no_account'));
     $now = time();
     q("INSERT INTO zs_web_members (owner, display, home_sid, home_pid, role, created, last_seen) VALUES (UNHEX(?), ?, ?, ?, 'moderator', ?, ?)
         ON DUPLICATE KEY UPDATE role='moderator'", [$owner, mb_substr((string) $found[0]['name'], 0, 64), $sid, $pid, $now, $now]);

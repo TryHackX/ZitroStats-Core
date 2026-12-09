@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.5.0
+## ZitroStats 7.5.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,15 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.5.0 do 7.5.1
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, proces rotacji map i ustawienia gry zostają jak w 7.5.0 (konsola dalej pokazuje `[ZitroStats] 7.5.0 started`).
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). Tworzą tabelę `zs_web_profile_links`: konta z gry, które członkowie łączą ze swoimi kontami strony (`tools/community.sql`).
+2. Wymień pliki strony.
+
+Członek zalogowany przez Steam widzi profile grane przez ten Steam. Profil grany bez Steam należy do konta z gry swojego komputera: w **Konto gracza → Profil → Połącz profil z gry** członek podaje nazwę jednego z jego profili i hasło ustawione w grze przez `/register`, a wszystkie profile tego konta dołączają do jego konta (statystyki, obserwowani, oceny, prywatność). Samo to hasło przestaje wtedy logować; **Odłącz** to cofa. **Admin → Serwery** ustawia, kto wysyła mapy na każdy serwer, który ma folder rotacji; limity zostają w **Admin → Maplista**.
 
 ## Aktualizacja z 7.4.0 do 7.5.0
 

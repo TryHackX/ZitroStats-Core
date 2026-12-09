@@ -2541,3 +2541,101 @@ button.fw-unfollow:not(.link):hover:enabled, button.fw-unfollow:focus-visible { 
 @media (max-width: 48rem), (pointer: coarse) {
   .follow-btn, .ml-heart-btn, button.fw-unfollow, .request-form button, .request-form .btn { min-height:2rem; }
 }
+
+/* 7.5.1: the count beside the stars of a table: its digits end 2 px above the stars' points, so they looked higher
+   (the middles agree); one pixel down puts them on the line of the stars */
+.rating-wrap.compact .rating-count { position:relative; top:1px; }
+/* 7.5.1: the servers of the ratings of players: the words like the other fields' and the boxes in a row, no frame */
+.cm-fields fieldset.cm-servers { grid-column:1 / -1; min-width:0; margin:0; padding:0; border:0; }
+.cm-group .cm-servers legend { float:none; width:auto; margin:0 0 .45rem; padding:0; font-weight:inherit; font-size:14px; line-height:1.3; color:var(--dim); }
+.cm-server-boxes { display:flex; flex-wrap:wrap; gap:.5rem 1.5rem; }
+.form .cm-server-boxes label.check { margin:0; }
+.cm-fields .cm-server-boxes input[type=checkbox] { width:auto; flex:none; }
+
+/* 7.5.1: the confirmation of an operation of the panel (the server's name, the password, the captcha) waits in the
+   window of the form's button (assets/app.js, guardConfirm); assets/noscript.css shows it in the form without JavaScript */
+form .op-guard[data-guard] { display:none; }
+.guard-dialog .op-guard { grid-template-columns:minmax(0, 1fr); gap:.75rem; margin:0 0 1.1rem; padding:0; border:0; max-width:none; text-align:start; }
+.guard-dialog .op-guard label { font-size:.875rem; }
+.guard-captcha { display:flex; justify-content:center; margin:0 0 1.1rem; }
+.guard-captcha[hidden], .ask-dialog p[hidden] { display:none; }
+.guard-captcha .captcha-box { justify-content:center; }
+.ask-dialog p.guard-error { margin:-.35rem 0 1rem; color:var(--bad); font-size:.875rem; }
+/* 7.5.1: the cards of Server data in a row are as high as the highest, the button of each at its bottom, in the middle */
+.data-grid { align-items:stretch; }
+.data-grid > .data-card { display:flex; flex-direction:column; }
+.data-grid > .data-card > .op-form { margin-top:auto; }
+.data-grid > .data-card > .op-form > .op-submit { justify-content:center; }
+.op-form > .op-note { margin:-.2rem 0 0; line-height:1.4; }
+/* 7.5.1: Login protection: the two cards as high as the higher one, their buttons at the bottom in the middle */
+.admin-pair { align-items:stretch; }
+.admin-pair > .card { display:flex; flex-direction:column; }
+.admin-pair > .card > .site-settings { flex:1 1 auto; display:flex; flex-direction:column; gap:12px; }
+.admin-pair > .card > .site-settings > button { margin-top:auto; align-self:center; }
+.auth-ip { align-items:center; }
+
+/* 7.5.1: the chat beside the live map: its width from the handle between them and a button that folds it to a strip,
+   both kept in the browser (assets/live-map.js, chatLayout); in the narrow layout (the chat under the map) the folding only */
+.motion-layout:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr) 1rem var(--chat-w, minmax(16rem, 22rem)); column-gap:0; }
+.live-chat-resizer { display:none; }
+.motion-layout:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:block; position:relative; cursor:col-resize; touch-action:none; border-radius:4px; }
+.live-chat-resizer::after { content:""; position:absolute; top:2.5rem; bottom:2.5rem; left:calc(50% - 1px); width:2px; border-radius:2px; background:var(--line); transition:background-color .15s, width .15s, left .15s; }
+.live-chat-resizer:hover::after, .live-chat-resizer:focus-visible::after, .motion-layout.chat-resizing > .live-chat-resizer::after { left:calc(50% - 2px); width:4px; background:var(--accent); }
+.live-chat-resizer:focus-visible { outline:2px solid var(--link); outline-offset:-2px; }
+.motion-layout.chat-resizing { cursor:col-resize; user-select:none; }
+.live-chat-head { display:flex; align-items:center; gap:.25rem; border-bottom:1px solid var(--line); }
+.live-chat-head h2 { flex:1 1 auto; min-width:0; border-bottom:0; }
+.live-chat-fold { flex:none; position:relative; display:inline-grid; place-items:center; width:2.25rem; height:2.25rem; min-height:0; margin-inline-end:.35rem; padding:0;
+  background:transparent; border:0; border-radius:6px; color:var(--dim); box-shadow:none; }
+.live-chat-fold:hover { color:var(--ink); background:color-mix(in srgb, var(--line) 60%, transparent); }
+.live-chat-unread { position:absolute; top:-.2rem; right:-.3rem; min-width:1.1rem; height:1.1rem; padding:0 .28rem; border-radius:999px;
+  background:var(--accent); color:#fff; font:700 .62rem/1.1rem system-ui, sans-serif; text-align:center; }
+.live-chat-unread[hidden] { display:none; }
+.motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr) auto; column-gap:1rem; }
+.motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:none; }
+.motion-layout.chat-folded > .live-chat-panel { align-self:start; }
+.motion-layout.chat-folded > .live-chat-panel > :not(.live-chat-head), .motion-layout.chat-folded .live-chat-head h2 { display:none; }
+.motion-layout.chat-folded .live-chat-head { border-bottom:0; }
+.motion-layout.chat-folded .live-chat-fold { margin:.3rem; }
+@media (max-width: 64rem) {
+  .motion-layout:has(> .live-chat-panel:not([hidden])), .motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
+  .motion-layout:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:none; }
+  .motion-layout.chat-folded .live-chat-head h2 { display:block; }
+  .motion-layout.chat-folded > .live-chat-panel { align-self:stretch; }
+  .live-chat-fold .fa-angles-right { transform:rotate(-90deg); }
+}
+
+/* 7.5.1: a game profile linked to the account: its mark on the card, its button that unlinks it, and the card that
+   links one (lib/profile_links.php) */
+.account-linked { display:inline-flex; align-items:center; gap:.3rem; margin-inline-start:.5rem; color:var(--dim); font-size:.75rem; }
+.account-profile .account-unlink { margin:.7rem 0 0; display:flex; justify-content:flex-end; }
+.account-unlink button { min-height:0; padding:.25rem .6rem; font-size:.8rem; }
+.account-link-card > summary { display:flex; align-items:center; gap:.5rem; cursor:pointer; list-style:none; }
+.account-link-card > summary::-webkit-details-marker { display:none; }
+.account-link-card > summary::after { content:"\f078"; font:900 .75rem/1 "Font Awesome 7 Free"; margin-inline-start:auto; color:var(--dim); transition:transform .15s; }
+.account-link-card[open] > summary::after { transform:rotate(180deg); }
+.account-link-card > p.dim { margin:.75rem 0; font-size:.875rem; line-height:1.5; }
+.account-link-fields { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap:12px 16px; align-items:end; }
+.account-link-go { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:12px 16px; }
+.account-link-go > .captcha-box { flex:0 1 20rem; width:20rem; max-width:100%; justify-content:flex-start; margin-inline-end:auto; }
+@media (max-width: 40rem) {
+  .account-link-go > .captcha-box { flex-basis:100%; width:100%; justify-content:center; margin:0; }
+}
+
+/* 7.5.1: who may upload maps, in the list of servers of the panel */
+.registry th.registry-mode-col { width:6rem; }
+.registry th.registry-uploads-col { width:min(25rem, 46%); }
+.registry-uploads { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .65rem; margin:0; }
+.registry-uploads select { flex:1 1 9rem; min-width:0; max-width:14rem; }
+.registry-uploads button { flex:none; min-height:2.25rem; padding:.35rem .65rem; }
+.registry-uploads a { flex:none; font-size:.875rem; }
+@media (max-width: 40rem) {
+  .registry table, .registry thead, .registry tbody { display:block; }
+  .registry thead tr, .registry tbody tr { display:grid; grid-template-columns:2.75rem minmax(0, 1fr) auto; align-items:center; border-bottom:1px solid var(--line); }
+  .registry table.list th, .registry table.list td { border-bottom:0; }
+  .registry thead th.registry-uploads-col { display:none; }
+  .registry th:first-child, .registry th:last-child, .registry th.registry-mode-col { width:auto; }
+  .registry tbody td.registry-uploads-cell { grid-column:1 / -1; padding-top:0; border-top:0; }
+  .registry tbody td.registry-uploads-cell::before { content:attr(data-label); display:block; margin:0 0 .3rem; color:var(--dim); font-size:.75rem; }
+  .registry-uploads select { max-width:none; }
+}

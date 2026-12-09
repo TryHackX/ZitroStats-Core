@@ -24,6 +24,8 @@ function site_icon(string $key): string
         // 7.5.0: the community's second part (lib/lang_social.php)
         'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
         'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
+        // 7.5.1: the chat of the live map folded and shown, a game profile linked to an account and unlinked
+        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -35,6 +37,8 @@ function site_stylesheets(): void
     echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
     echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
     echo '<link rel="stylesheet" href="'.h(asset('style.css')).'">';
+    // 7.5.1: without JavaScript the confirmations of the panel stay in their forms
+    echo '<noscript><link rel="stylesheet" href="'.h(asset('noscript.css')).'"></noscript>';
     if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
 }
 
@@ -115,7 +119,7 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
-    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>';
+    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>';
     // the live map is a part of the server's page: its menu entry is the server's
     if ($active === 'live') $active = 'server';
     $link = static function (string $key, string $class = '') use ($nav, $counts, $active): string {

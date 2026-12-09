@@ -1,8 +1,17 @@
-# ZitroStats 7.5.0 installation and upgrade guide
+# ZitroStats 7.5.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.5.0 to 7.5.1
+
+Only the website changes. The library, `main.pas`, the rotation worker and the settings of the game stay as in 7.5.0 (the console still shows `[ZitroStats] 7.5.0 started`).
+
+1. Apply the website grants as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). They create `zs_web_profile_links`, the accounts of the game that members link to their accounts of the website (`tools/community.sql`).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website).
+
+A member signed in with Steam sees the profiles that play with that Steam. A profile played without Steam belongs to the account of the game of its computer: in **Player account → Profile → Link a game profile** the member gives the name of one of its profiles and the password set in the game with `/register`, and every profile of that account joins the member's account (statistics, following, ratings, privacy). That password alone then no longer signs in; **Unlink** gives it back. **Admin → Servers** sets who may upload maps to each server that has a folder of its rotation; the limits stay in **Admin → Map rotation**.
 
 ## Upgrade from 7.4.0 to 7.5.0
 

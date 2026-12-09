@@ -338,3 +338,19 @@ CREATE TABLE IF NOT EXISTS zs_web_upload_maps (
   KEY by_owner (owner,approved),
   KEY by_upload (upload_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 7.5.1: an account of the game its owner linked to an account of the website with a password from the game
+-- (/register): the account shows its profiles as its own and the website counts them as the member's
+-- (lib/profile_links.php). linked: the keyed hash of the identity of the account of the game (profile_identity);
+-- owner: the keyed hash of the member (as in the other tables); server_id/profile_id: the profile whose password linked
+-- it; account_id: its shared account (0: the profile alone, whose new registration ends the link).
+CREATE TABLE IF NOT EXISTS zs_web_profile_links (
+  linked BINARY(32) NOT NULL,
+  owner BINARY(32) NOT NULL,
+  server_id INT NOT NULL,
+  profile_id INT NOT NULL,
+  account_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  created INT UNSIGNED NOT NULL,
+  PRIMARY KEY (linked),
+  KEY by_owner (owner)
+) ENGINE=InnoDB;

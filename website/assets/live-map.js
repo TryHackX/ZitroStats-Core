@@ -47,8 +47,11 @@ function chatView(panel) {
       shownMap=mapName; last=newest;
     } else if (newest>last) {
       list.querySelector('.live-chat-empty')?.remove();
-      for (const l of fresh) if (l.n>last) list.append(line(l));
+      let added=0;
+      for (const l of fresh) if (l.n>last) { list.append(line(l)); added++; }
       last=newest;
+      // 7.5.1: a folded chat counts them (chatLayout)
+      if (added) box.dispatchEvent(new CustomEvent('zs-chat-new',{detail:added}));
     }
     if (!list.children.length) {
       const empty=document.createElement('li');
@@ -59,9 +62,90 @@ function chatView(panel) {
   };
 }
 
+// 7.5.1: the chat beside the live map: its width from the handle between them (dragged, the arrow keys on it; a double
+// click gives back the width of the page) and the button that folds it to a strip, which counts the lines that come
+// while it is folded. Both are kept in the browser. In the narrow layout (the chat under the map) the handle is hidden.
+function chatLayout(panel) {
+  const layout=panel.querySelector('.motion-layout'), box=layout && layout.querySelector('[data-live-chat]');
+  const grip=layout && layout.querySelector('.live-chat-resizer'), fold=box && box.querySelector('.live-chat-fold');
+  if (!layout || !box || !grip || !fold || layout.dataset.chatLayout) return;
+  layout.dataset.chatLayout='1';
+  const icon=fold.querySelector('.fa-solid'), badge=fold.querySelector('.live-chat-unread');
+  const keep=(key,value)=>{ try { if (value===null) localStorage.removeItem(key); else localStorage.setItem(key,value); } catch (e) { /* not kept (private mode) */ } };
+  const kept=key=>{ try { return localStorage.getItem(key); } catch (e) { return null; } };
+  let want=0, unread=0;
+  // from 14rem to 60% of the layout: the map keeps the most of it
+  function bounds() {
+    const lo=14*(parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    return [Math.round(lo), Math.round(Math.max(lo, layout.clientWidth*0.6))];
+  }
+  function apply() {
+    if (!want) { layout.style.removeProperty('--chat-w'); grip.removeAttribute('aria-valuenow'); return; }
+    const [lo,hi]=bounds(), w=Math.round(Math.min(hi,Math.max(lo,want)));
+    layout.style.setProperty('--chat-w',w+'px');
+    grip.setAttribute('aria-valuemin',String(lo));
+    grip.setAttribute('aria-valuemax',String(hi));
+    grip.setAttribute('aria-valuenow',String(w));
+  }
+  function setWidth(px,save) {
+    const [lo,hi]=bounds();
+    want=Math.round(Math.min(hi,Math.max(lo,px)));
+    apply();
+    if (save) keep('zs-live-chat-width',String(want));
+  }
+  want=parseInt(kept('zs-live-chat-width') || '',10) || 0;
+  apply();
+  grip.addEventListener('pointerdown',e=>{
+    if (e.button!==0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    layout.classList.add('chat-resizing');
+    const right=layout.getBoundingClientRect().right;
+    const move=ev=>setWidth(right-ev.clientX-grip.offsetWidth/2,false);
+    const stop=()=>{
+      grip.removeEventListener('pointermove',move);
+      grip.removeEventListener('pointerup',stop);
+      grip.removeEventListener('pointercancel',stop);
+      layout.classList.remove('chat-resizing');
+      if (want) keep('zs-live-chat-width',String(want));
+    };
+    grip.addEventListener('pointermove',move);
+    grip.addEventListener('pointerup',stop);
+    grip.addEventListener('pointercancel',stop);
+  });
+  grip.addEventListener('keydown',e=>{
+    const step=e.shiftKey ? 64 : 16, now=box.getBoundingClientRect().width, [lo,hi]=bounds();
+    const to={ArrowLeft:now+step, ArrowRight:now-step, Home:lo, End:hi}[e.key];
+    if (to===undefined) return;
+    e.preventDefault();
+    setWidth(to,true);
+  });
+  grip.addEventListener('dblclick',()=>{ want=0; apply(); keep('zs-live-chat-width',null); });
+  // a narrower window keeps the chat within its bounds; a wider one gives back the width that was chosen
+  if ('ResizeObserver' in window) new ResizeObserver(()=>{ if (want) apply(); }).observe(layout);
+  function setFolded(on,save) {
+    layout.classList.toggle('chat-folded',on);
+    const label=on ? panel.dataset.chatShow : panel.dataset.chatHide;
+    fold.setAttribute('aria-expanded',on ? 'false' : 'true');
+    if (label) { fold.setAttribute('aria-label',label); fold.title=label; }
+    if (icon) icon.className='fa-solid '+(on ? 'fa-comments' : 'fa-angles-right');
+    if (!on) { unread=0; if (badge) badge.hidden=true; }
+    if (save) keep('zs-live-chat-folded',on ? '1' : null);
+  }
+  setFolded(kept('zs-live-chat-folded')==='1',false);
+  fold.addEventListener('click',()=>setFolded(!layout.classList.contains('chat-folded'),true));
+  box.addEventListener('zs-chat-new',e=>{
+    if (!layout.classList.contains('chat-folded') || !badge) return;
+    unread+=e.detail || 0;
+    badge.textContent=unread>99 ? '99+' : String(unread);
+    badge.hidden=false;
+  });
+}
+
 export function startLive(v) {
   const panel=v.box.closest('.motion-view'), select=panel.querySelector('select'), title=panel.querySelector('[data-map-name]');
   const status=panel.querySelector('.live-state') || panel.querySelector('[role=status]'), showChat=chatView(panel);
+  chatLayout(panel);
   const tools=panel.querySelector('[data-live-tools]');
   let toolsFor='';
   const roster=panel.querySelector('.live-profiles'), profiles=new Map();

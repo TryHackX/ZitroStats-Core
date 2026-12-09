@@ -1,0 +1,4 @@
+/* ZitroStats website without JavaScript (lib/layout.php links this file inside <noscript>).
+   The confirmation of an operation of the panel (the server's name, the password, the captcha) stays in its form:
+   with JavaScript it waits in the window of the form's button (assets/app.js, guardConfirm). */
+form .op-guard[data-guard] { display: grid; }

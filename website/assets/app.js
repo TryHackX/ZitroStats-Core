@@ -5,15 +5,10 @@
 // narrow form, compact. A form folded in a <details> waits until it opens: a closed one has no width.
 document.querySelectorAll('.captcha-box > [data-sitekey]').forEach(function (widget) {
   var box = widget.parentNode, folded = box.closest('details');
+  // 7.5.1: the captcha of a confirmation of the panel is drawn in its window only (guardConfirm)
+  if (box.closest('.op-guard[data-guard]')) return;
   function prepare() {
-    if (!widget.classList.contains('cf-turnstile')) {
-      widget.setAttribute('data-theme', window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    }
-    // the providers' normal widgets are 300 to 304 pixels wide
-    if (box.clientWidth < 304) {
-      widget.setAttribute('data-size', 'compact');
-      box.classList.add('compact');
-    }
+    captchaLook(widget, box);
     if (box.dataset.src) loadCaptcha(box);
   }
   if (folded && !folded.open) {
@@ -43,6 +38,17 @@ document.querySelectorAll('table.stack-sm').forEach(function (table) {
     });
   });
 });
+// the light or dark mode of the page and, in a narrow box, the compact size (the providers' normal widgets are 300
+// to 304 pixels wide)
+function captchaLook(widget, box) {
+  if (!widget.classList.contains('cf-turnstile')) {
+    widget.setAttribute('data-theme', window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  }
+  if (box.clientWidth < 304) {
+    widget.setAttribute('data-size', 'compact');
+    box.classList.add('compact');
+  }
+}
 function loadCaptcha(box) {
   if (box.dataset.loading) return;
   box.dataset.loading = '1';
@@ -152,6 +158,133 @@ function askDialog(opts) {
     document.body.append(dialog);
     dialog.showModal();
     (field || cancel).focus();
+  });
+}
+
+// 7.5.1: the confirmation of an operation of the panel (Server data, Login protection, the changes of Game settings) in
+// one window. The guard of the form (the server's name, the password) goes into the window while it is open and back
+// into the form before the form goes, so its fields are sent as before; without JavaScript it stays in the form
+// (assets/noscript.css). The captcha is drawn once, in the window only: a widget moved in the page reloads its frame
+// and stops answering. Its answer is copied into a hidden field of the form. Hidden in the form, the guard's fields are
+// not required (a hidden required field would stop the form before the window opens); in the window they are.
+var guardTemplate = null, guardBox = null;
+function guardSetup() {
+  document.querySelectorAll('form .op-guard[data-guard]').forEach(function (guard) {
+    if (typeof HTMLDialogElement !== 'function') { guard.removeAttribute('data-guard'); return; }
+    guard.querySelectorAll('[required]').forEach(function (field) { field.required = false; field.dataset.guardRequired = '1'; });
+    var box = guard.querySelector('.captcha-box');
+    if (!box) return;
+    if (!guardTemplate) guardTemplate = box.cloneNode(true);
+    box.remove();
+    guard.dataset.captcha = '1';
+  });
+}
+function guardWindow() {
+  if (guardBox) return guardBox;
+  var g = {dialog: document.createElement('dialog'), icon: document.createElement('div'), title: document.createElement('h2'),
+    text: document.createElement('p'), fields: document.createElement('div'), captcha: document.createElement('div'),
+    error: document.createElement('p'), row: document.createElement('div'), no: document.createElement('button'), yes: document.createElement('button')};
+  g.dialog.setAttribute('aria-labelledby', 'guard-title');
+  g.dialog.setAttribute('aria-describedby', 'guard-text');
+  g.icon.className = 'ask-icon';
+  g.title.id = 'guard-title';
+  g.text.id = 'guard-text';
+  g.fields.className = 'guard-fields';
+  g.captcha.className = 'guard-captcha';
+  g.error.className = 'guard-error';
+  g.error.setAttribute('role', 'alert');
+  g.row.className = 'ask-buttons';
+  g.no.type = g.yes.type = 'button';
+  g.row.append(g.no, g.yes);
+  g.dialog.append(g.icon, g.title, g.text, g.fields, g.captcha, g.error, g.row);
+  document.body.append(g.dialog);
+  return guardBox = g;
+}
+// the one widget of the window: drawn by the provider's script when it loads, or at once when it has loaded already
+function guardCaptcha(g) {
+  if (g.captcha.firstChild || !guardTemplate) return;
+  var box = guardTemplate.cloneNode(true), widget = box.querySelector('[data-sitekey]');
+  g.captcha.append(box);
+  captchaLook(widget, box);
+  var api = widget.classList.contains('cf-turnstile') ? window.turnstile : widget.classList.contains('h-captcha') ? window.hcaptcha : window.grecaptcha;
+  if (api && typeof api.render === 'function') {
+    if (typeof api.ready === 'function') api.ready(function () { api.render(widget); });
+    else api.render(widget);
+  } else if (box.dataset.src) {
+    loadCaptcha(box);
+  }
+}
+function guardConfirm(form, guard, opts) {
+  return new Promise(function (resolve) {
+    var g = guardWindow(), words = document.body.dataset, danger = !!opts.danger;
+    var needs = !!guard.dataset.captcha && !!guardTemplate, answer = false, mark = document.createComment('guard');
+    g.dialog.className = 'ask-dialog guard-dialog ' + (danger ? 'danger' : 'safe');
+    g.icon.innerHTML = '<i class="fa-solid ' + (danger ? 'fa-triangle-exclamation' : 'fa-shield-halved') + '" aria-hidden="true"></i>';
+    g.title.textContent = opts.title || words.askTitle || 'Are you sure?';
+    g.text.textContent = opts.text || '';
+    g.text.hidden = !opts.text;
+    g.no.textContent = words.askCancel || 'Cancel';
+    g.yes.textContent = opts.ok || words.askOk || 'OK';
+    g.yes.className = danger ? 'bad' : 'primary';
+    g.error.hidden = true;
+    g.captcha.hidden = !needs;
+    guard.before(mark);
+    g.fields.replaceChildren(guard);
+    var asked = guard.querySelectorAll('[data-guard-required], [data-pw-toggle]');
+    asked.forEach(function (field) { field.required = true; });
+    function token() {
+      var t = g.captcha.querySelector('[name$="-response"]');
+      return t && t.value ? t : null;
+    }
+    function yes() {
+      var bad = Array.prototype.find.call(guard.querySelectorAll('input, select'), function (field) { return !field.checkValidity(); });
+      if (bad) { bad.reportValidity(); return; }
+      if (needs && !token()) {
+        g.error.textContent = words.guardCaptcha || 'Complete the verification first.';
+        g.error.hidden = false;
+        return;
+      }
+      answer = true;
+      g.dialog.close();
+    }
+    function no() { g.dialog.close(); }
+    function key(e) { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); yes(); } }
+    // a click beside the window (on its backdrop) closes it; one inside it, also on its padding, does not
+    function outside(e) {
+      if (e.target !== g.dialog) return;
+      var r = g.dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) g.dialog.close();
+    }
+    g.yes.addEventListener('click', yes);
+    g.no.addEventListener('click', no);
+    g.dialog.addEventListener('keydown', key);
+    g.dialog.addEventListener('click', outside);
+    g.dialog.addEventListener('close', function done() {
+      g.dialog.removeEventListener('close', done);
+      g.yes.removeEventListener('click', yes);
+      g.no.removeEventListener('click', no);
+      g.dialog.removeEventListener('keydown', key);
+      g.dialog.removeEventListener('click', outside);
+      asked.forEach(function (field) { field.required = false; });
+      mark.replaceWith(guard);
+      if (answer && needs) {
+        var t = token(), kept = form.querySelector('input[data-guard-token]');
+        if (!kept) {
+          kept = document.createElement('input');
+          kept.type = 'hidden';
+          kept.setAttribute('data-guard-token', '');
+          form.append(kept);
+        }
+        kept.name = t.name;
+        kept.value = t.value;
+      }
+      resolve(answer);
+    });
+    g.dialog.showModal();
+    // drawn once the window is open: a closed one has no width, and the widget would come out compact
+    if (needs) guardCaptcha(g);
+    var first = guard.querySelector('input:not([type=hidden]), select');
+    (first || g.no).focus();
   });
 }
 
@@ -594,6 +727,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // a track kept from an earlier visit: its length shows before the replay plays
     if (pick.value) sync();
   });
+  guardSetup();
   // a list whose options carry their own question (the reset of all maps names the chosen server)
   document.querySelectorAll('form[data-confirm] select[data-confirm-from]').forEach(function (pick) {
     var set = function () {
@@ -614,13 +748,42 @@ document.addEventListener('DOMContentLoaded', function () {
       var reason = f.dataset.reason ? f.querySelector('input[type=hidden][name=reason]') : null;
       var opts = {title: f.dataset.title, text: f.getAttribute('data-confirm'), ok: (button ? button.textContent.trim() : '') || f.dataset.ok,
         danger: !f.hasAttribute('data-safe'), field: reason ? {label: f.dataset.reason, max: +(reason.dataset.max || 200)} : null};
-      askDialog(opts).then(function (yes) {
+      // 7.5.1: a confirmation of the panel (its guard: the server's name, the password, the captcha) asks in its window
+      var guard = f.querySelector('.op-guard[data-guard]');
+      (guard ? guardConfirm(f, guard, opts) : askDialog(opts)).then(function (yes) {
         if (!yes) return;
         if (reason) reason.value = opts.value || '';
         asked = true;
         if (f.requestSubmit) f.requestSubmit(button || undefined);
         else {
           // the button's name and value go with the form as a click would send them
+          if (button && button.name) {
+            var kept = document.createElement('input');
+            kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
+            f.append(kept);
+          }
+          f.submit();
+        }
+        asked = false;
+      });
+    });
+  });
+  // 7.5.1: a form of the panel without a question of its own (Login protection, the changes of Game settings) asks its
+  // guard in the window too; data-guard-for names the one button that needs it (the review of the changes does not)
+  document.querySelectorAll('form:not([data-confirm])').forEach(function (f) {
+    var guard = f.querySelector('.op-guard[data-guard]');
+    if (!guard) return;
+    var asked = false;
+    f.addEventListener('submit', function (e) {
+      var button = e.submitter;
+      if (asked || (guard.dataset.guardFor && (!button || button.value !== guard.dataset.guardFor))) return;
+      e.preventDefault();
+      var label = button ? button.textContent.trim() : '';
+      guardConfirm(f, guard, {title: label, text: guard.dataset.guardText, ok: label, danger: !!button && button.classList.contains('bad')}).then(function (yes) {
+        if (!yes) return;
+        asked = true;
+        if (f.requestSubmit) f.requestSubmit(button || undefined);
+        else {
           if (button && button.name) {
             var kept = document.createElement('input');
             kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;

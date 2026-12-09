@@ -241,6 +241,16 @@ function admin_reauth_fields(bool $required = true): string
         . ' autocomplete="current-password" title="' . h(t('op_password_help')) . '"></label>' . (admin_reauth_captcha() !== null ? captcha_widget('admin', true) : '');
 }
 
+// 7.5.1: the password asked again (and the captcha when one is asked) as a guard of its form: app.js asks it in the
+// window of the form's button and puts it back in the form before the form goes; without JavaScript it stays in the
+// form (assets/noscript.css). $for: only the button of this value asks it (the other buttons of the form do not).
+function admin_reauth_guard(bool $required = true, string $for = ''): string
+{
+    $text = t(admin_reauth_captcha() !== null ? 'guard_text_captcha' : 'guard_text');
+    return '<div class="op-guard" data-guard data-guard-text="' . h($text) . '"' . ($for !== '' ? ' data-guard-for="' . h($for) . '"' : '') . '>'
+        . admin_reauth_fields($required) . '</div>';
+}
+
 function server_op_name_ok(string $server, string $typed): bool
 {
     $typed = trim($typed);
@@ -255,7 +265,7 @@ function server_op_guard(string $op, string $server): string
         $html .= '<label>' . h(t('op_confirm_name', $server)) . '<input name="confirm_name" required maxlength="80" autocomplete="off" spellcheck="false"></label>';
     }
     if (in_array($op, SERVER_OP_PASSWORD, true)) $html .= admin_reauth_fields();
-    return $html === '' ? '' : '<div class="op-guard">' . $html . '</div>';
+    return $html === '' ? '' : '<div class="op-guard" data-guard>' . $html . '</div>';
 }
 
 // a form of one operation: it asks in the dialog of the page before it goes (app.js, form[data-confirm])
@@ -578,10 +588,10 @@ function data_resets(int $sid, string $server, bool $busy): void
         $select .= '<option value="' . $d . '"' . ($d === 180 ? ' selected' : '') . '>'
             . h(isset($counts[$d]) ? t('rs_inactive_opt', $d, fmt_num($counts[$d])) : t('rs_inactive_plain', $d)) . '</option>';
     }
-    $select .= '</select></label>';
+    $select .= '</select></label>' . ($counts ? '<p class="small dim op-note">' . h(t('rs_inactive_note')) . '</p>' : '');
     echo '<section class="card data-card"><h2>' . site_icon('clean') . h(t('rs_inactive_title')) . '</h2><p class="dim">' . h(t('rs_inactive_help')) . '</p>'
         . server_op_form('removeolder', 'resets', $server, t('rs_inactive_btn'), t('rs_q_all', t('op_name_removeolder'), $server), $select, true, $busy)
-        . ($counts ? '<p class="small dim">' . h(t('rs_inactive_note')) . '</p>' : '') . '</section>';
+        . '</section>';
     echo '</div>';
 }
 

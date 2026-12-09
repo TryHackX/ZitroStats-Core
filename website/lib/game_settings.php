@@ -289,8 +289,8 @@ function admin_game_settings(): void
                     . '</del> → <ins>' . h($c['remove'] ? t('gs_val_default', game_setting_show($k, $c['new'])) : game_setting_show($k, $c['new'])) . '</ins></div></td><td>'
                     . h(game_setting_show($k, (string) $k['def'])) . '</td></tr>';
             }
-            echo '</tbody></table></div><input type="hidden" name="reviewed" value="' . h(game_settings_digest($review)) . '"><div class="op-guard">' . admin_reauth_fields(false)
-                . '</div><div class="op-submit"><button type="submit" name="op" value="save" class="bad">' . site_icon('save')
+            echo '</tbody></table></div><input type="hidden" name="reviewed" value="' . h(game_settings_digest($review)) . '">' . admin_reauth_guard(false, 'save')
+                . '<div class="op-submit"><button type="submit" name="op" value="save" class="bad">' . site_icon('save')
                 . h(t('gs_save_btn')) . '</button></div>';
         }
         echo '</section>';

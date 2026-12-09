@@ -291,7 +291,10 @@ function community_profile_owner(int $sid, int $pid): ?string
 {
     if (!community_ready()) return null;
     $identity = profile_identity($sid, $pid);
-    return $identity === null ? null : community_owner($identity);
+    if ($identity === null) return null;
+    $owner = community_owner($identity);
+    // 7.5.1: an account of the game linked to an account of the website is that account's (lib/profile_links.php)
+    return profile_link_target($owner) ?? $owner;
 }
 
 // 7.5.0: the parts a member hides of the public profiles of his game profiles: [part => true]
@@ -1119,11 +1122,8 @@ function community_list_view(string $list, array $member, array $base, bool $own
 function community_profile_member(int $sid, int $pid): ?array
 {
     if (!community_ready()) return null;
-    $identity = profile_identity($sid, $pid);
-    if ($identity === null) return null;
-    $member = community_member_by_owner(community_owner($identity));
-    if ($member === null) return null;
-    return $member;
+    $owner = community_profile_owner($sid, $pid);
+    return $owner === null ? null : community_member_by_owner($owner);
 }
 
 // The two sections of a profile: the first 12 favourites and ratings of this server, by the visibility.
