@@ -614,7 +614,7 @@ function run_view(array $r, bool $admin): void
         . ($mapTools !== '' ? '<span class="run-map-tools">' . $mapTools . '</span>' : '') . $manage . '</div>';
     if ($r['status'] === 'superseded') echo '<p class="dim">' . h(t('superseded_help')) . '</p>';
     echo '<p class="sub">' . player_link((int) $r['account_id'], $r['player_name']) . ' &middot; ' . h(fmt_date($r['run_date'])) . ' &middot; '
-        . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status']) . '</p>' . run_decided_line($r);
+        . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status'], run_record_now(server_id(), $r)) . '</p>' . run_decided_line($r);
     $rating=rating_widget('run',run_rating_key($r),['p'=>'run','run'=>$run]);
     $tiles = [t('time') => fmt_ms($r['ms']),t('run_views')=>fmt_num($r['views'])];
     if ((int) $r['prev_ticks'] > 0) {
@@ -1080,7 +1080,7 @@ function runs_table(array $list, bool $admin, array $params = [], array $order =
         echo '<tr>'.($network ? '<td>'.h($servers[$origin]).'</td>' : '').'<td class="dim nowrap">' . h(fmt_date($r['run_date'])) . '</td><td class="cell-main">' . $map
             . '</td><td>' . $player . '</td><td class="r mono">'
             . $link . '</td><td class="r mono dim">' . ($better > 0 ? '-' . h(number_format($better / 1000, 3)) : '') . '</td><td class="r">'.fmt_num($r['views']).'</td><td>'.run_list_stars($r,$ratings).'</td><td>'
-            . flag_badges((int) $r['flag_bits'], $r['status']) . '</td><td>' . run_status_badge($r) . '</td></tr>';
+            . flag_badges((int) $r['flag_bits'], $r['status'], run_record_now($network ? (int) $r['server_id'] : server_id(), $r)) . '</td><td>' . run_status_badge($r) . '</td></tr>';
     }
     echo '</tbody></table></div>';
 }

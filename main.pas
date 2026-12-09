@@ -260,6 +260,9 @@ const
   ACT_MAPLIST_LOAD = 19;
   { !resflag passed (7.5.3): the flags of Int 1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn points }
   ACT_FLAG_RESET = 20;
+  { the style of a parachute object: !resflag holds the free object slots below a flag with them for a moment, so
+    the new flag gets the old one's slot (7.5.4) }
+  OBJ_PARACHUTE = 23;
   { the kinds of the marks of a tick (ZS_Climb_Mark field 3) }
   MARK_WR = 1;
   MARK_PB = 2;
@@ -361,7 +364,7 @@ const
     changes: the time of a capture is the time the flag spent out of its base (API 28) }
   FLAG_INBASE = 6;
   { !resflag ran (7.5.3): Team = the flags put back, Info = the flags asked for, in bits 2-3 those without a spawn
-    point, in bits 4-5 those left because of the object slots }
+    point, in bits 4-5 those left as they were because the new flag would not get the old one's object slot }
   FLAG_RESET = 7;
   { ZS_Ev_Flag Info: taken in its base; the player is a bot (the flag's state only, no statistics) }
   FLAG_INFO_INBASE = 1;
@@ -826,21 +829,24 @@ begin
 end;
 
 { !resflag (7.5.3): one flag back at a spawn point of its kind (5 Alpha's, 6 Bravo's; the server picks one of them
-  at random too), as the server's own respawn of a flag does it: the old object goes, a new one comes. Result:
-  0 done, 1 left (carried, in its base or not there), 2 no spawn point, 3 a free object slot below the flag (the
-  new flag would not take the slot of the old one) }
+  at random too), as the server's own respawn of a flag does it: the old object goes, a new one comes in the same
+  slot. 7.5.4: any flag nobody carries, also one still in its base that a blast or a fall moved a little. Result:
+  0 done, 1 left (carried or not there), 2 no spawn point, 3 the new flag would not get the old one's slot (it stays
+  as it was) }
 function ResetFlag(Team: Integer): Integer;
 var
   Flag: TActiveFlag;
   Obj: TActiveMapObject;
-  NewFlag: TNewMapObject;
+  NewObj: TNewMapObject;
+  Fill: array of Integer;
   i, n, Pick, Slot: Integer;
   X, Y: Single;
+  Ok: Boolean;
 begin
   Result := 1;
   if Team = TEAM_ALPHA then Flag := Map.RedFlag else Flag := Map.BlueFlag;
   if Flag = nil then Exit;
-  if (not Flag.Active) or Flag.InBase then Exit;
+  if not Flag.Active then Exit;
   { a carried flag stays with its carrier: a player carries the flag of the other team }
   for i := 1 to 32 do
     if Players[i].Active then
@@ -866,21 +872,52 @@ begin
           Break;
         end;
       end;
-  { the server puts a new object in the first free slot: with none below, the new flag takes the old one's }
+  { Map.RedFlag and Map.BlueFlag keep the slot of the flag they found, alive or not, so the new flag must take the
+    old one's slot, as in the server's own respawn. The server puts a new object in the first free slot: each free
+    slot below the flag gets a parachute for this moment (the server tells the players nothing about a parachute it
+    makes), the flag goes in, then the parachutes go (7.5.4) }
   Slot := Flag.ID;
-  for i := 1 to Slot - 1 do
-    if not Map.Objects[i].Active then begin Result := 3; Exit; end;
-  Flag.Kill;
-  NewFlag := TNewMapObject.Create;
+  SetLength(Fill, 0);
+  n := 0;
+  Ok := True;
+  Obj := nil;
+  NewObj := TNewMapObject.Create;
   try
-    NewFlag.Style := Team;
-    NewFlag.X := X;
-    NewFlag.Y := Y;
-    Obj := Map.AddObject(NewFlag);
+    NewObj.Style := OBJ_PARACHUTE;
+    NewObj.X := X;
+    NewObj.Y := Y;
+    for i := 1 to Slot - 1 do
+      if Ok and not Map.Objects[i].Active then
+      begin
+        Obj := Map.AddObject(NewObj);
+        if Obj = nil then
+          Ok := False
+        else
+        begin
+          SetLength(Fill, n + 1);
+          Fill[n] := Obj.ID;
+          n := n + 1;
+          if Obj.ID <> i then Ok := False;
+        end;
+      end;
+    Obj := nil;
+    if Ok then
+    begin
+      Flag.Kill;
+      NewObj.Style := Team;
+      Obj := Map.AddObject(NewObj);
+    end;
   finally
-    NewFlag.Free;
+    NewObj.Free;
   end;
-  if Obj <> nil then Result := 0;
+  for i := 0 to n - 1 do
+    Map.Objects[Fill[i]].Kill;
+  if Obj = nil then
+    Result := 3
+  else if Obj.ID <> Slot then
+    Result := 3
+  else
+    Result := 0;
 end;
 
 procedure ResetFlags(Mask, Tick: Integer);
@@ -3460,7 +3497,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 7.5.3 started, loading data in the background.');
+  WriteLn('[ZitroStats] 7.5.4 started, loading data in the background.');
 end;
 
 initialization

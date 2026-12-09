@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.5.3
+## ZitroStats 7.5.4
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,23 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.5.3 do 7.5.4
+
+Zmieniają się biblioteka, `main.pas`, strona i proces rotacji map. Baza danych i ustawienia gry zostają jak w 7.5.3.
+
+1. Wymień pliki strony.
+2. Skopiuj razem `tools/map_rotation.py`, `tools/map_assets.py` i `tools/map_share.py` do katalogu programu procesów rotacji, a potem uruchom ponownie każdy z nich (np. `systemctl restart zitrostats-rotation-climb`).
+3. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.5.4 started`.
+
+**Co się zmienia.** `!resflag` odstawia każdą flagę, której nikt nie niesie, także taką, która stoi w bazie, ale wybuch albo upadek trochę ją przesunął, a nowa flaga zajmuje slot obiektu starej, tak jak przy zwykłym powrocie flagi w grze (7.5.3 odmawiał dla flagi w bazie i dla flagi z wolnym slotem obiektu poniżej). Na listach runów znacznik **Rekord** zostaje przy obecnym rekordzie; run, który ustanowił rekord, a później został pobity, ma znacznik **Dawny rekord**. Odtwarzacz runów i dem, strona mapy i mapa na żywo pokazują pogodę mapy, która ją ma (deszcz, burzę piaskową albo śnieg), tak jak rysuje ją gra, na całym widoku przy każdym ruchu kamery; przycisk **Pogoda** odtwarzacza ją wyłącza, a przeglądarka pamięta wybór.
+
+**Wspólne pliki map.** Serwer wiodący (najniższe ID) trzyma teraz każdy plik map wspólnych serwerów: plik, który ma tylko inny wspólny serwer, trafia do folderów wiodącego jako hard link (bez drugiej kopii na dysku), więc kopia folderów `maps`, `textures` (z `textures/edges`) i `scenery-gfx` wiodącego to kopia wszystkich. Łączenie działa samo, do minuty po pojawieniu się albo zniknięciu pliku na wspólnym serwerze, a także po ustawieniu serwera jako wspólnego: jego pliki, które wiodący ma z tą samą treścią, stają się dowiązaniami, a resztę przejmuje wiodący.
+
+- Plik usunięty na innym serwerze zostaje na wiodącym. Plik usunięty na wiodącym wraca, dopóki ma go inny wspólny serwer: aby usunąć mapę wszędzie, usuń ją najpierw na pozostałych serwerach, a na wiodącym na końcu.
+- Plik o tej samej nazwie i innej treści zostaje na każdym serwerze bez zmian; karta go liczy. Nazwa, którą wiodący ma zapisaną innymi literami (`Map.pms` obok `map.pms`), jest pomijana.
+- Wiodący przejmuje plik, gdy ten nie zmienia się od dwóch minut (trwające wgrywanie poczeka).
+- **Zatrzymaj** na karcie wstrzymuje automatyczne łączenie do kolejnego naciśnięcia **Połącz pliki**.
 
 ## Aktualizacja z 7.5.2 do 7.5.3
 

@@ -3,5 +3,5 @@ from the Soldat base game content: https://github.com/soldat/base
 Copyright the authors of Soldat (Michal Marcinkowski and the Soldat contributors).
 Licensed under the Creative Commons Attribution 4.0 International license (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
-The replay viewer of the website draws the soldiers, weapons, shots and objects with them.
+The replay viewer of the website draws the soldiers, weapons, shots, objects and the weather of maps with them.
 The files may have been converted to PNG for the website.

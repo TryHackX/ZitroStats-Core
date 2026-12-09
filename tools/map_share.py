@@ -1,8 +1,17 @@
 """Shared map files (7.5.2): the servers of one machine whose map files the admin made "Shared" (Admin -> Servers) keep
 each identical map file once on the disk. A worker changes only the files of its own game: a file that the lead server
-(the lowest ID of the shared ones) has at the same path with the same contents becomes a hard link to the lead's file;
-the lead changes nothing. A map installed here from a package is linked to an identical file of another shared server
-instead of copied (Worker.apply).
+(the lowest ID of the shared ones) has at the same path with the same contents becomes a hard link to the lead's file.
+A map installed here from a package is linked to an identical file of another shared server instead of copied
+(Worker.apply).
+
+7.5.4: the folders of the lead hold every file of the shared servers. A file another shared server has and the lead
+has not at that path, in any letters (a map of a package approved there, a file copied there), comes into the lead's
+folder as a link to it, so a copy of the lead's folders is a copy of all of them. It works by itself: while nothing
+runs, a shared server looks every minute whether files came or went in its folders or in those of the shared servers
+it links with since its last task began, and then starts a linking (a member links its identical files, the lead
+takes in the files it lacks); a server whose setting changed does it at the next look. A file deleted on a member
+stays deleted there; one deleted on the lead while a member still has it comes back to the lead. A stop from the panel
+pauses this until the next linking from the panel.
 
 The website asks with jobs of the action 'share': op 'set' (which servers share, by their IDs), 'check' (counts what is
 identical, changes nothing), 'link' and 'stop'. A check or a linking runs a little at every pass of the worker's loop;
@@ -20,11 +29,19 @@ import shutil
 import stat
 import tempfile
 import time
+import zlib
 
 from map_assets import FOLDERS, FORMATS, component, file_hash
 
-VERSION = '7.5.2'
+VERSION = '7.5.4'
 SID = re.compile('[1-9][0-9]{0,8}')
+# 7.5.4: while nothing runs, a shared server looks this often whether files came or went in the folders of the shared
+# servers; a change starts a linking by itself
+AUTO_EVERY = 60
+# the names a pass of the lead's taking in looks at, at most (it reads no file: lstat and, for a missing one, a link)
+ADOPT_NAMES = 4000
+# the lead takes in a file only once it has not changed for this many seconds (an upload going on waits for a later run)
+FRESH = 120
 # a pass of the worker's loop gives a running task about this much time and reads at most this much (the disk is the
 # database's too): the chat of the website and the edits of the rotation wait a pass, not the whole linking
 STEP = 1.2
@@ -93,6 +110,22 @@ def real_dir(path):
         return False
 
 
+def folder_stamps(root):
+    """7.5.4: the folders of a game as they are now, by the names of the files the rotation keeps there (a file that came
+    or went); the times of a folder would change with every temporary file of an installation."""
+    out = []
+    for folder in FOLDERS:
+        base = root / folder
+        try:
+            st = os.lstat(base)
+            names = sorted(n for n in os.listdir(base) if wanted(folder, n)) if stat.S_ISDIR(st.st_mode) else []
+        except OSError:
+            out.append(None)
+            continue
+        out.append([st.st_ino, len(names), zlib.crc32('\0'.join(names).encode('utf-8', 'surrogateescape'))])
+    return out
+
+
 def stamp_of(job, key):
     """A time the website put in a job (milliseconds), or None."""
     value = job.get(key)
@@ -148,6 +181,11 @@ class Share:
         self.rebuild = False   # the worker rebuilds its catalog once, when a linking ends
         self.dirty = False     # share.json could not be saved (a full disk): the next pass tries again
         self.peers_at = 0.0
+        # 7.5.4: when this worker looks next whether the folders changed (the folders when the last task began are in
+        # share.json as 'seen'), and the names the lead's task looks at: ((server, folder), their names, that game, the
+        # names of this folder here by their casefold)
+        self.auto_due = time.monotonic() + AUTO_EVERY
+        self.lead_names = None
 
     # -- the state
 
@@ -266,10 +304,16 @@ class Share:
             role = 'lead' if lead == own else 'member'
         peers, problems = self.check_peers(shared, own)
         before = copy.deepcopy(self.data)
-        if self.running() and (role != 'member' or lead != self.data.get('lead')):
+        # a member's task goes on while its lead stays; the lead's task ends with any change of the shared servers
+        if self.running() and (role != self.task().get('role', 'member') or lead != self.data.get('lead')
+                               or (role == 'lead' and shared != self.data.get('shared'))):
             self.end('stopped', 'The setting changed')
+        changed = (role, lead, shared) != (self.data.get('role'), self.data.get('lead'), self.data.get('shared'))
         self.data.update(version=VERSION, sid=own, shared=shared, lead=lead, role=role, peers=peers, problems=problems,
                          set_at=int(time.time()), rev=rev if rev is not None else self.data.get('rev'))
+        if changed:
+            # 7.5.4: a new setting links at the next look, whatever the folders did
+            self.data['seen'] = None
         try:
             self.store()
         except OSError:
@@ -283,12 +327,32 @@ class Share:
         note = 'The lead of the shared map files' if role == 'lead' else 'Shared map files, linked to the files of server %d' % lead
         return dict(message=note + ''.join('; ' + p for p in problems))
 
-    def start(self, op, job=None):
+    def games(self):
+        """The games a task of this server works with, as [(server ID, game)]: the lead's for a member (ValueError when
+        it cannot be read), for the lead those of the other shared servers that can be read now."""
+        own, lead = self.own_sid(), self.data.get('lead')
+        if self.data.get('role') == 'member':
+            return [(lead, self.peer(lead))]
+        games = []
+        for sid in sorted(s for s in (self.data.get('shared') or []) if s != own):
+            try:
+                games.append((sid, self.peer(sid)))
+            except (ValueError, OSError):
+                pass
+        return games
+
+    def stamps_of(self, games):
+        """The folders of this game and of those games, as folder_stamps sees them."""
+        seen = {'own': folder_stamps(self.worker.root)}
+        for sid, game in games:
+            seen[str(sid)] = folder_stamps(game)
+        return seen
+
+    def start(self, op, job=None, auto=False):
+        """A check or a linking (7.5.4: on the lead too, which takes in the files it lacks); auto: started by itself."""
         job = job or {}
         role = self.data.get('role')
-        if role == 'lead':
-            return dict(message='This server is the lead: the other shared servers link to its files')
-        require(role == 'member', 'The map files of this server are not shared')
+        require(role in ('lead', 'member'), 'The map files of this server are not shared')
         # a check or a linking the admin queued before pressing Stop does not start after it (it may have waited in the
         # inbox for the pause while the stop was answered)
         queued, stopped = stamp_of(job, 'queued_ms'), stamp_of(self.data, 'stopped_ms')
@@ -302,21 +366,32 @@ class Share:
         t = self.task()
         if t and isinstance(t.get('finished'), int) and time.time() - t['finished'] < COOLDOWN:
             raise Later('Waiting for the pause between two tasks')
-        lead = self.peer(self.data['lead'])
-        task = dict(op=op, status='running', lead=self.data['lead'], started=int(time.time()), finished=None, folder=0, after='',
-                    done=0, total=0, same=0, same_bytes=0, linked_before=0, linked=0, freed=0, conflicts=0, only=0, skipped=0,
-                    names=0, errors=0, reasons=[], message='', free_before=shutil.disk_usage(self.worker.root).free, free_after=None)
-        previous = self.data.get('task')
+        games = self.games()
+        require(games, 'No other shared server can be read yet')
+        # the folders as they are before the task: a file that comes or goes while it runs starts another one
+        seen = self.stamps_of(games)
+        task = dict(op=op, status='running', role=role, lead=self.data['lead'], peers=[sid for sid, _ in games], peer=0,
+                    auto=auto, started=int(time.time()), finished=None, folder=0, after='', done=0, total=0, same=0,
+                    same_bytes=0, linked_before=0, linked=0, freed=0, conflicts=0, only=0, adopted=0, missing=0, have=0, case=0,
+                    fresh=0, skipped=0, names=0, errors=0, reasons=[], message='',
+                    free_before=shutil.disk_usage(self.worker.root).free, free_after=None)
+        before = copy.deepcopy(self.data)
         self.data['task'] = task
-        self.names = None
+        self.data['seen'] = seen
+        if op == 'link' and not auto:
+            self.data.pop('auto_paused', None)
+        self.names = self.lead_names = None
         failure = None
         try:
             self.clean()
             try:
-                self.probe(lead)
+                for _, game in games:
+                    self.probe(game)
             except OSError as exc:
                 failure = 'Files cannot be linked here: ' + reason(exc)
-            if failure is None:
+            if failure is None and role == 'lead':
+                task['total'] = sum(len(self.listing_at(game / folder, folder)[0]) for _, game in games for folder in FOLDERS)
+            elif failure is None:
                 task['total'] = sum(len(self.listing(i)[0]) for i in range(len(FOLDERS)))
         except OSError as exc:
             failure = reason(exc)
@@ -328,18 +403,22 @@ class Share:
             self.store()
         except OSError:
             # a task the website cannot see does not run: the admin starts it again
-            self.data['task'] = previous
-            self.names = None
+            self.data = before
+            self.names = self.lead_names = None
             raise
-        return dict(message='%s the map files: %d files' % ('Checking' if op == 'check' else 'Linking', task['total']))
+        what = 'Checking' if op == 'check' else 'Linking'
+        if role == 'lead':
+            return dict(message='%s the files of the other shared servers: %d files' % (what, task['total']))
+        return dict(message='%s the map files: %d files' % (what, task['total']))
 
     def stop(self, message, job=None):
+        """A stop from the panel; 7.5.4: it pauses the automatic linking too, until the next linking from the panel."""
         at = stamp_of(job or {}, 'queued_ms')
         if at is not None:
             self.data['stopped_ms'] = max(at, stamp_of(self.data, 'stopped_ms') or 0)
+        self.data['auto_paused'] = True
         if not self.running():
-            if at is not None:
-                self.flush()
+            self.flush()
             return dict(message='Nothing runs')
         self.end('stopped', message)
         self.flush()
@@ -354,17 +433,24 @@ class Share:
             t['free_after'] = shutil.disk_usage(self.worker.root).free
         except OSError:
             pass
-        if t.get('op') == 'link':
+        # 7.5.4: only a linking that changed files here rebuilds the catalog (one started by itself often finds nothing)
+        if t.get('op') == 'link' and (t.get('linked') or t.get('adopted')):
             self.rebuild = True
-        self.names = None
+        if t.get('fresh'):
+            # files too new to take in: the next look runs again
+            self.data['seen'] = None
+        self.names = self.lead_names = None
 
     # -- the task
 
     def listing(self, index):
         """The sorted names of a folder of this game that the task looks at, and how many names were left out as not
         UTF-8 (the website could not name them)."""
-        folder = FOLDERS[index]
-        base = self.worker.root / folder
+        return self.listing_at(self.worker.root / FOLDERS[index], FOLDERS[index])
+
+    @staticmethod
+    def listing_at(base, folder):
+        """listing() of the folder base of any game (7.5.4: the lead lists the folders of the other shared servers)."""
         if not real_dir(base):
             return [], 0
         names, bad = [], 0
@@ -393,13 +479,13 @@ class Share:
                     except OSError:
                         pass
 
-    def probe(self, lead):
-        """A link of one file of the lead into each folder of this game, removed at once: the same file system and the
-        rights to link (a check says so before anyone counts on its numbers). The sample is a file of this user, as the
-        task links only those: Linux (fs.protected_hardlinks) refuses a link to a file of another user, which the task
-        leaves alone anyway."""
+    def probe(self, game):
+        """A link of one file of the other game (the lead's for a member, 7.5.4: each other shared server's for the lead)
+        into each folder of this game, removed at once: the same file system and the rights to link (a check says so
+        before anyone counts on its numbers). The sample is a file of this user, as the task links only those: Linux
+        (fs.protected_hardlinks) refuses a link to a file of another user, which the task leaves alone anyway."""
         for folder in FOLDERS:
-            base, other = self.worker.root / folder, lead / folder
+            base, other = self.worker.root / folder, game / folder
             if not real_dir(base) or not real_dir(other):
                 continue
             sample = None
@@ -428,11 +514,14 @@ class Share:
             self.flush()
         if not self.running():
             self.refresh_peers()
+            self.auto()
             return False
         t = self.task()
         try:
-            if self.data.get('role') != 'member' or t.get('lead') != self.data.get('lead'):
+            if self.data.get('role') != t.get('role', 'member') or t.get('lead') != self.data.get('lead'):
                 self.end('stopped', 'The setting changed')
+            elif t.get('role') == 'lead':
+                self.adopt(t, seconds)
             else:
                 lead = self.peer(t['lead'])
                 deadline = time.monotonic() + seconds
@@ -485,6 +574,24 @@ class Share:
         if peers != self.data.get('peers') or problems != self.data.get('problems'):
             self.data.update(peers=peers, problems=problems)
             self.flush()
+
+    def auto(self):
+        """7.5.4: a linking that starts by itself, while nothing runs. Every AUTO_EVERY seconds this worker looks whether
+        files came or went in its folders or in those of the shared servers it links with since its last task began, or
+        whether its setting changed since. A stop from the panel pauses it until the next linking from the panel; a task
+        that failed waits for such a change."""
+        if self.data.get('role') not in ('lead', 'member') or time.monotonic() < self.auto_due:
+            return
+        self.auto_due = time.monotonic() + AUTO_EVERY
+        t = self.task()
+        if self.data.get('auto_paused') or (t and isinstance(t.get('finished'), int) and time.time() - t['finished'] < COOLDOWN):
+            return
+        try:
+            games = self.games()
+            if games and self.stamps_of(games) != self.data.get('seen'):
+                self.start('link', auto=True)
+        except (ValueError, OSError, Later):
+            pass
 
     def one(self, folder, name, lead, t):
         """Compares one file of this game with the lead's file of the same path, and links it when the task links;
@@ -610,6 +717,139 @@ class Share:
                     os.unlink(tmp)
                 except FileNotFoundError:
                     pass
+
+    # -- the lead's task (7.5.4)
+
+    @staticmethod
+    def note(t, text):
+        t['errors'] += 1
+        if len(t['reasons']) < REASONS:
+            t['reasons'].append(text[:200])
+
+    def adopt(self, t, seconds):
+        """A part of the lead's check or linking: the files of the other shared servers (t['peers'], in their order)
+        that this game lacks at their paths, in any letters, come in as hard links to them (take). A file this game has
+        at that path stays as it is, whatever its contents (the other server's own task counts it)."""
+        deadline = time.monotonic() + seconds
+        left = ADOPT_NAMES
+        while time.monotonic() < deadline and left > 0:
+            if t['peer'] >= len(t['peers']):
+                self.end('done')
+                return
+            if t['folder'] >= len(FOLDERS):
+                t['peer'] += 1
+                t['folder'] = 0
+                t['after'] = ''
+                self.lead_names = None
+                continue
+            key = (t['peer'], t['folder'])
+            if self.lead_names is None or self.lead_names[0] != key:
+                sid, folder = t['peers'][t['peer']], FOLDERS[t['folder']]
+                try:
+                    game = self.peer(sid)
+                except (ValueError, OSError) as exc:
+                    # a server that cannot be read any more (its worker went, its setting changed): the rest of its files
+                    # waits for the next run
+                    self.note(t, '#%d: %s' % (sid, reason(exc)))
+                    t['peer'] += 1
+                    t['folder'] = 0
+                    t['after'] = ''
+                    self.lead_names = None
+                    continue
+                names, bad = self.listing_at(game / folder, folder)
+                if t['after'] == '':
+                    t['names'] += bad
+                own = self.worker.root / folder
+                if not real_dir(own):
+                    # this game has no such folder, or reaches it through a symbolic link: nothing comes in there
+                    rest = len(names) - bisect.bisect_right(names, t['after'])
+                    t['done'] += rest
+                    t['skipped'] += rest
+                    t['folder'] += 1
+                    t['after'] = ''
+                    self.lead_names = None
+                    continue
+                self.lead_names = (key, names, game, {n.casefold(): n for n in os.listdir(own)})
+            _, names, game, here = self.lead_names
+            i = bisect.bisect_right(names, t['after'])
+            if i >= len(names):
+                t['folder'] += 1
+                t['after'] = ''
+                self.lead_names = None
+                continue
+            t['after'] = names[i]
+            t['done'] += 1
+            left -= 1
+            self.take(FOLDERS[t['folder']], names[i], game, here, t)
+
+    def take(self, folder, name, game, here, t):
+        """One file of another shared server for the lead's task: here already ('have'), here in other letters ('case',
+        it stays out: Soldat would find either of the two), too new ('fresh'), or missing: a check counts it, a linking
+        takes it in. Only a regular file of this user that is not empty comes in."""
+        known = here.get(name.casefold())
+        if known is not None:
+            t['have' if known == name else 'case'] += 1
+            return
+        src, dst = game / folder / name, self.worker.root / folder / name
+        try:
+            st = os.lstat(src)
+            if not stat.S_ISREG(st.st_mode) or st.st_size == 0 or not self.owner_ok(st):
+                t['skipped'] += 1
+                return
+            if 0 <= time.time() - st.st_mtime < FRESH:
+                t['fresh'] += 1
+                return
+            if t['op'] == 'check':
+                t['missing'] += 1
+                return
+            made = self.adopt_file(src, st, dst)
+            if made is None:
+                t['skipped'] += 1
+            elif made:
+                t['adopted'] += 1
+                here[name.casefold()] = name
+            else:
+                t['have'] += 1
+        except FileNotFoundError:
+            # deleted there meanwhile
+            t['skipped'] += 1
+        except OSError as exc:
+            if exc.errno in FATAL:
+                raise
+            self.note(t, folder + '/' + name + ': ' + reason(exc))
+
+    def adopt_file(self, src, st, dst):
+        """A hard link at dst, a path this game does not have, to src as it was at st: True when made, False when a file
+        came to dst meanwhile (it stays as it is), None when src changed meanwhile (nothing is made)."""
+        tmp = None
+        for _ in range(4):
+            candidate = dst.parent / (PREFIX + secrets.token_hex(8))
+            try:
+                os.link(src, candidate)
+            except FileExistsError:
+                continue
+            tmp = candidate
+            break
+        if tmp is None:
+            raise OSError(errno.EEXIST, 'No free temporary name')
+        try:
+            now = os.lstat(tmp)
+            if not same_file(now, st) or now.st_size != st.st_size or now.st_mtime_ns != st.st_mtime_ns:
+                return None
+            # a file anybody of the group may write would change on every server at once: only its owner writes it now
+            mode = stat.S_IMODE(now.st_mode)
+            if os.name != 'nt' and mode & 0o022:
+                os.chmod(tmp, mode & ~0o022)
+            try:
+                os.link(tmp, dst)
+            except FileExistsError:
+                return False
+            return True
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
 
     # -- the installation of a package
 

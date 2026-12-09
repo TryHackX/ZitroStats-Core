@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.5.3';
+  ZS_VERSION_STR = '7.5.4';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -190,7 +190,7 @@ const
     with Game.LoadList ([MapVote] ShuffleMapList, /randomizemaplist) }
   ACT_MAPLIST_LOAD = 19;
   { 7.5.3, !resflag passed: main.pas puts the flags of P1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn
-    points - those nobody carries and that do not stand at home - and answers with FLAG_RESET }
+    points - those nobody carries (7.5.4: also those in their bases) - and answers with FLAG_RESET }
   ACT_FLAG_RESET = 20;
 
   { P1 of ACT_CLIMB_MAP }

@@ -490,6 +490,10 @@ class ShareTests(unittest.TestCase):
             os.unlink(self.base/'probe')
         except OSError:
             self.skipTest('no hard links on this file system')
+        # 7.5.4: the files of a test are new; the lead's wait for files that may still be uploading is a test of its own
+        fresh=patch('map_share.FRESH',0)
+        fresh.start()
+        self.addCleanup(fresh.stop)
         for sid in (1,2):
             worker=Worker(self.games[sid],self.base/'exchange'/str(sid))
             worker.scan()
@@ -529,9 +533,12 @@ class ShareTests(unittest.TestCase):
         self.assertIn('server 1',self.share(2,op='set',lead=1,shared=[1,2])['message'])
         self.assertEqual(self.workers[1].share.data['role'],'lead')
         self.assertTrue(self.workers[2].share.data['peers']['1']['ok'])
-        # the lead changes nothing
-        self.assertIn('lead',self.share(1,op='link')['message'])
-        self.assertFalse(self.workers[1].share.running())
+        # 7.5.4: the lead's check counts the files only another shared server has, and changes nothing
+        note,task=self.run_task(1,'check')
+        self.assertIn('the other shared servers: 7 files',note['message'])
+        self.assertEqual((task['status'],task['role'],task['missing'],task['adopted'],task['have'],task['total']),('done','lead',1,0,6,7))
+        self.assertFalse((g1/'maps/mine.pms').exists())
+        self.assertFalse(self.workers[1].share.take_rebuild())
         _,task=self.run_task(2,'check')
         self.assertEqual(task['status'],'done')
         self.assertEqual((task['same'],task['conflicts'],task['only'],task['skipped'],task['linked'],task['total']),(4,1,1,1,0,7))
@@ -560,6 +567,17 @@ class ShareTests(unittest.TestCase):
         # a task right after another waits in the inbox for the pause
         with self.assertRaises(Later):
             self.share(2,op='check')
+        # 7.5.4: the lead's linking takes in the file only server 2 has: the lead's folders hold every file
+        with patch('map_share.COOLDOWN',0):
+            _,task=self.run_task(1,'link')
+        self.assertEqual((task['status'],task['adopted'],task['have'],task['errors']),('done',1,6,0))
+        self.assertTrue(self.same(g1/'maps/mine.pms',g2/'maps/mine.pms'))
+        self.assertFalse((g1/'maps/notes.txt').exists())
+        self.assertTrue(self.workers[1].share.take_rebuild())
+        self.assertEqual(self.leftovers(g1),[])
+        with patch('map_share.COOLDOWN',0):
+            _,task=self.run_task(2,'check')
+        self.assertEqual((task['linked_before'],task['only']),(5,0))
 
     def test_a_task_goes_on_over_passes_and_after_a_restart(self):
         self.both()
@@ -586,7 +604,7 @@ class ShareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'not shared'): self.share(2,op='check')
         info=self.base/'exchange/1/worker.json'
         data=json.loads(info.read_text(encoding='utf8'))
-        self.assertEqual((data['sid'],data['version'],data['game']),(1,'7.5.2',str(self.games[1])))
+        self.assertEqual((data['sid'],data['version'],data['game']),(1,'7.5.4',str(self.games[1])))
         info.write_text(json.dumps(dict(data,version='7.5.1')))
         self.assertIn('needs version 7.5.2',self.share(2,op='set',lead=1,shared=[1,2])['message'])
         self.assertFalse(self.workers[2].share.data['peers']['1']['ok'])
@@ -644,7 +662,8 @@ class ShareTests(unittest.TestCase):
             self.assertTrue(share.step())
         self.assertEqual(share.task()['status'],'failed')
         self.assertIn('ENOSPC',share.task()['message'])
-        self.assertTrue(share.take_rebuild())
+        # 7.5.4: nothing was linked, so nothing is rebuilt
+        self.assertFalse(share.take_rebuild())
         # a task that failed does not start again with the worker
         again=Worker(self.games[2],self.base/'exchange/2')
         self.assertEqual(again.share.task()['status'],'failed')
@@ -718,7 +737,7 @@ class ShareTests(unittest.TestCase):
         with patch.object(sys,'argv',argv):
             map_rotation.main()
         info=json.loads((state/'worker.json').read_text(encoding='utf8'))
-        self.assertEqual((info['sid'],info['version'],info['actions']),(3,'7.5.2',['share']))
+        self.assertEqual((info['sid'],info['version'],info['actions']),(3,'7.5.4',['share']))
 
     def test_a_job_queued_before_a_stop_does_not_start_after_it(self):
         self.both()
@@ -865,6 +884,117 @@ class ShareTests(unittest.TestCase):
         self.assertEqual((task['linked'],task['only'],task['skipped']),(3,1,1))
         self.assertFalse(self.same(self.games[1]/'maps/Case.pms',self.games[2]/'maps/case.pms'))
         self.assertTrue((self.games[2]/'maps/alias.pms').is_symlink())
+
+    def image(self,color):
+        data=io.BytesIO()
+        Image.new('RGB',(2,2),color).save(data,format='PNG')
+        return data.getvalue()
+
+    def settle(self,limit=6):
+        """7.5.4: looks of both servers until neither starts a task; how many tasks each started."""
+        runs={1:0,2:0}
+        for _ in range(limit):
+            started=False
+            for sid in (1,2):
+                share=self.workers[sid].share
+                share.auto_due=0
+                share.auto()
+                if share.running():
+                    started=True
+                    runs[sid]+=1
+                    self.assertTrue(share.task()['auto'])
+                    while share.running(): share.step()
+            if not started: return runs
+        self.fail('the automatic linking does not settle: %r'%runs)
+
+    def test_the_lead_holds_every_file_and_a_deletion_follows_the_role(self):
+        """7.5.4: the lead takes in what only a member has; a member's deletion stays, the lead's comes back."""
+        self.both()
+        g1,g2=self.games[1],self.games[2]
+        (g2/'maps/mine.pms').write_bytes(map_bytes()+b'm')
+        (g2/'textures/b.png').write_bytes(self.image('red'))
+        note,task=self.run_task(1,'link')
+        self.assertIn('Linking the files of the other shared servers',note['message'])
+        self.assertEqual((task['status'],task['adopted'],task['errors']),('done',2,0))
+        for rel in ('maps/mine.pms','textures/b.png'): self.assertTrue(self.same(g1/rel,g2/rel),rel)
+        self.assertEqual(self.leftovers(g1),[])
+        with patch('map_share.COOLDOWN',0):
+            # a member that deletes a file does not get it back, the lead keeps it
+            (g2/'maps/mine.pms').unlink()
+            self.run_task(2,'link')
+            _,task=self.run_task(1,'link')
+            self.assertEqual(task['adopted'],0)
+            self.assertFalse((g2/'maps/mine.pms').exists())
+            self.assertEqual((g1/'maps/mine.pms').read_bytes(),map_bytes()+b'm')
+            # the lead that deletes a file a member still has takes it in again
+            (g1/'textures/b.png').unlink()
+            _,task=self.run_task(1,'link')
+        self.assertEqual(task['adopted'],1)
+        self.assertTrue(self.same(g1/'textures/b.png',g2/'textures/b.png'))
+
+    def test_the_lead_waits_for_new_files_and_leaves_out_its_names_in_other_letters(self):
+        self.both()
+        g1,g2=self.games[1],self.games[2]
+        lead=self.workers[1].share
+        (g2/'maps/new.pms').write_bytes(map_bytes()+b'n')
+        (g1/'maps/other.pms').write_bytes(map_bytes()+b'1')
+        (g2/'maps/OTHER.pms').write_bytes(map_bytes()+b'2')
+        # a file that may still be uploading waits; the next look runs again
+        with patch('map_share.FRESH',3600):
+            _,task=self.run_task(1,'link')
+        self.assertEqual((task['fresh'],task['case'],task['adopted']),(1,1,0))
+        self.assertFalse((g1/'maps/new.pms').exists())
+        self.assertIsNone(lead.data['seen'])
+        with patch('map_share.COOLDOWN',0):
+            lead.auto_due=0
+            lead.auto()
+            self.assertTrue(lead.running())
+            while lead.running(): lead.step()
+        self.assertEqual((lead.task()['adopted'],lead.task()['case']),(1,1))
+        self.assertTrue(self.same(g1/'maps/new.pms',g2/'maps/new.pms'))
+        self.assertEqual(sorted(p.name for p in (g1/'maps').iterdir() if p.name.lower()=='other.pms'),['other.pms'])
+        self.assertEqual((g1/'maps/other.pms').read_bytes(),map_bytes()+b'1')
+
+    def test_the_linking_starts_by_itself_and_a_stop_pauses_it(self):
+        """7.5.4: a new setting links at the next look, a file that comes later as well; a stop from the panel pauses
+        the automatic linking until a linking from the panel."""
+        self.both()
+        g1,g2=self.games[1],self.games[2]
+        lead,member=self.workers[1].share,self.workers[2].share
+        (g2/'maps/mine.pms').write_bytes(map_bytes()+b'm')
+        # not before the time of a look
+        self.assertFalse(member.step())
+        self.assertFalse(member.running())
+        with patch('map_share.COOLDOWN',0):
+            # the look of the worker's loop: the new setting starts a linking
+            member.auto_due=0
+            self.assertFalse(member.step())
+            self.assertTrue(member.running() and member.task()['auto'])
+            while member.running(): member.step()
+            runs=self.settle()
+            self.assertLessEqual(max(runs.values()),2)
+            for rel in ('maps/base.pms','maps/mine.pms','textures/a.png','textures/edges/a.png'):
+                self.assertTrue(self.same(g1/rel,g2/rel),rel)
+            self.assertEqual(self.settle(),{1:0,2:0})
+            # a file that comes later on the member: the lead takes it in by itself
+            (g2/'textures/c.png').write_bytes(self.image('green'))
+            runs=self.settle()
+            self.assertGreaterEqual(runs[1],1)
+            self.assertTrue(self.same(g1/'textures/c.png',g2/'textures/c.png'))
+            self.assertTrue(self.workers[1].share.take_rebuild())
+            # a stop from the panel pauses it, over a restart too
+            self.assertEqual(self.share(1,op='stop',queued_ms=5000)['message'],'Nothing runs')
+            (g2/'maps/later.pms').write_bytes(map_bytes()+b'l')
+            self.assertEqual(self.settle()[1],0)
+            self.assertFalse((g1/'maps/later.pms').exists())
+            self.assertTrue(Worker(g1,self.base/'exchange/1').share.data['auto_paused'])
+            # a linking from the panel ends the pause
+            _,task=self.run_task(1,'link')
+            self.assertFalse(task['auto'])
+            self.assertNotIn('auto_paused',lead.data)
+            self.assertTrue(self.same(g1/'maps/later.pms',g2/'maps/later.pms'))
+            self.assertLessEqual(max(self.settle().values()),2)
+            self.assertEqual(self.settle(),{1:0,2:0})
 
 
 if __name__=='__main__':

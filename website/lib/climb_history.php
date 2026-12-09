@@ -260,7 +260,8 @@ function my_map_times(string $map, string $mode): string
         . '</th><th>' . h(t('marks')) . '</th><th class="r">' . h(t('date')) . '</th></tr></thead><tbody>';
     foreach ($runs as $i => $r) {
         $html .= '<tr' . ($off + $i === 0 ? ' class="best"' : '') . '><td class="pos">' . ($off + $i + 1) . '</td><td class="r mono">' . run_link((int) $r['run_id'], fmt_ms($r['ms']))
-            . '</td><td class="r mono dim">' . h(fmt_gap((int) $r['ms'] - $best)) . '</td><td>' . flag_badges((int) $r['flag_bits'], $r['status'])
+            . '</td><td class="r mono dim">' . h(fmt_gap((int) $r['ms'] - $best)) . '</td><td>'
+            . flag_badges((int) $r['flag_bits'], $r['status'], run_record_now($sid, $r + ['map_name' => $map, 'climb_mode' => $mode]))
             . '</td><td class="r dim nowrap">' . h(fmt_date($r['run_date'])) . '</td></tr>';
     }
     $params = ['p'=>'map', 'map'=>$map, 'mode'=>$mode, 'history'=>get_int('history') ?: null,

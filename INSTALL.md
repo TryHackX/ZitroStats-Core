@@ -1,8 +1,25 @@
-# ZitroStats 7.5.3 installation and upgrade guide
+# ZitroStats 7.5.4 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.5.3 to 7.5.4
+
+The library, `main.pas`, the website and the map rotation worker change. The database and the settings of the game stay as in 7.5.3.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website).
+2. Copy `tools/map_rotation.py`, `tools/map_assets.py` and `tools/map_share.py` together into the program directory of the workers, then restart each worker (for example `systemctl restart zitrostats-rotation-climb`).
+3. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.5.4 started`.
+
+**What changes.** `!resflag` puts back every flag nobody carries, also one still in its base that a blast or a fall moved a little, and the new flag keeps the object slot of the old one, as the game's own return of a flag does it (7.5.3 refused a flag in its base, and one with a free object slot below it). In the lists of runs the mark **Record** stays on the record of now; a run that set the record and was beaten since shows **Former record**. The viewer of runs and demos, the map page and the live map show the weather of a map that has one (rain, sandstorm or snow) as the game draws it, over the whole view at every move of the camera; the button **Weather** of the viewer switches it off and the browser keeps the choice.
+
+**Shared map files.** The lead server (the lowest ID) now holds every map file of the shared servers: a file that only another shared server has comes into the lead's folders as a hard link (no second copy on the disk), so a copy of the lead's `maps`, `textures` (with `textures/edges`) and `scenery-gfx` folders is a copy of all of them. The linking runs by itself, within a minute of a file coming to or leaving a shared server, and when a server becomes shared: its files that the lead has with the same contents become links, and the lead takes in the rest.
+
+- A file deleted on another server stays on the lead. A file deleted on the lead comes back while another shared server still has it: to delete a map everywhere, delete it on the other servers first and on the lead last.
+- A file of the same name with other contents stays on each server as it is; the card counts it. A name the lead has in other letters (`Map.pms` beside `map.pms`) is left out.
+- The lead takes in a file once it has not changed for two minutes (an upload going on waits).
+- **Stop** in the card pauses the automatic linking until **Link the files** is pressed again.
 
 ## Upgrade from 7.5.2 to 7.5.3
 

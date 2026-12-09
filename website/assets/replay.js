@@ -92,7 +92,10 @@
     m.bgBottom = color();
     // the fuel of the jets (PolyMap.pas: StartJet := 119 * StartJet div 100)
     m.startJet = Math.floor(119 * i32() / 100);
-    u8(); u8(); u8(); u8(); i32();
+    // the grenades and medikits of a spawn, the weather (byte 82: 0 none, 1 rain, 2 sandstorm, 3 snow), the steps
+    u8(); u8();
+    m.weather = u8();
+    u8(); i32();
     var count = i32();
     if (count < 0 || count > 100000) throw new Error('bad polygon count');
     m.polys = new Array(count);
@@ -564,6 +567,77 @@
     props(2);
     if (opt.types) run('types', self.white);
     if (opt.edges) run('lines', self.white, gl.LINES);
+  };
+
+  // The weather (7.5.4): one quad over the whole view; for each of up to 3 layers the place in its texture at a corner
+  // of the view is uC + uN * corner (the CPU keeps uC, the middle of the view, within one repeat: small numbers, exact
+  // in any precision of the GPU), the layers laid one over another (the first on top), premultiplied as the map
+  var WEATHER_VS = 'attribute vec2 aPos; uniform vec2 uC[3]; uniform vec4 uN[3]; varying vec2 vA; varying vec2 vB; varying vec2 vD;' +
+    'void main() { gl_Position = vec4(aPos, 0.0, 1.0);' +
+    ' vA = uC[0] + vec2(dot(uN[0].xy, aPos), dot(uN[0].zw, aPos));' +
+    ' vB = uC[1] + vec2(dot(uN[1].xy, aPos), dot(uN[1].zw, aPos));' +
+    ' vD = uC[2] + vec2(dot(uN[2].xy, aPos), dot(uN[2].zw, aPos)); }';
+  var WEATHER_FS = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
+    'uniform sampler2D uTex; uniform vec3 uA; varying vec2 vA; varying vec2 vB; varying vec2 vD;' +
+    'void main() { vec4 n = texture2D(uTex, vA) * uA.x, m = texture2D(uTex, vB) * uA.y, f = texture2D(uTex, vD) * uA.z;' +
+    ' m += f * (1.0 - m.a); gl_FragColor = n + m * (1.0 - n.a); }';
+
+  // canvas: the weather's texture (made a texture of this context once); C, N, A: Float32Arrays of 6, 12 and 3 numbers
+  MapGL.prototype.drawWeather = function (canvas, C, N, A) {
+    var gl = this.gl, w = this.weatherGL;
+    if (!w) {
+      w = this.weatherGL = { textures: new Map() };
+      try {
+        var prog = gl.createProgram();
+        [[gl.VERTEX_SHADER, WEATHER_VS], [gl.FRAGMENT_SHADER, WEATHER_FS]].forEach(function (s) {
+          var sh = gl.createShader(s[0]);
+          gl.shaderSource(sh, s[1]);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+          gl.attachShader(prog, sh);
+        });
+        gl.bindAttribLocation(prog, 0, 'aPos');
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+        w.prog = prog;
+        w.uC = gl.getUniformLocation(prog, 'uC');
+        w.uN = gl.getUniformLocation(prog, 'uN');
+        w.uA = gl.getUniformLocation(prog, 'uA');
+        gl.useProgram(prog);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0);
+        w.buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, w.buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      } catch (e) {
+        // a GPU that cannot: no weather, the map as before
+        w.prog = null;
+        if (window.console) console.warn('weather', e);
+      }
+    }
+    if (!w.prog) { gl.useProgram(this.prog); this.attribs(this.buf); return; }
+    var tex = w.textures.get(canvas);
+    if (!tex) {
+      tex = this.texture(canvas, true);
+      // one mip level a fetch (not two blended): half the texture reads of the pass over the whole view, and the thin
+      // streaks and flakes look the same
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
+      w.textures.set(canvas, tex);
+    }
+    gl.useProgram(w.prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, w.buf);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.disableVertexAttribArray(1);
+    gl.disableVertexAttribArray(2);
+    gl.uniform2fv(w.uC, C);
+    gl.uniform4fv(w.uN, N);
+    gl.uniform3fv(w.uA, A);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // the map's program again, for the sceneries and the polygons drawn after the weather
+    gl.useProgram(this.prog);
+    gl.enableVertexAttribArray(1);
+    gl.enableVertexAttribArray(2);
+    this.attribs(this.buf);
   };
 
   // ---------------- the soldier (gostek) ----------------
@@ -1193,6 +1267,204 @@
     return out;
   };
 
+  // ---------------- the weather (7.5.4) ----------------
+
+  // The game makes its weather of sparks (WeatherEffects.pas, Sparks.pas): every 17 ticks a row of 8 pictures of
+  // sparks-gfx (rain.png, sand.png, snow.png: 576 px, 128 units at the game's scale of 1 / 4.5) above the camera, white
+  // at alpha 105, moving as sparks do (GRAV / 1.4, 0.998 a tick) from (0, 12) the rain, (10, 7) the sand and (1, 2) the
+  // snow, drawn in the pass of the sparks: after the soldiers, before the sceneries of level 1 and the front polygons
+  // (GameRendering.pas). A camera that moves fast leaves those pictures behind: squares of weather, and the ground it
+  // shows gets its weather only with the next rows. Here the pieces of the game's pictures (each streak, grain and
+  // flake) are laid out once on a texture that repeats without a seam, and the weather is that texture in layers fixed
+  // to the world, over the whole view in every frame: nothing is left behind by a jump of the camera, a zoom or a resize.
+  // s: the size of a layer (1 the game's), v: its speed (units a tick), a: its alpha (times the game's 105), sway: the
+  // wind's swing [x units, x ticks, y units, y ticks]; density: pieces of the game's picture per its area; slant: the
+  // streaks lean the way the rain falls; flipY: the pieces may be turned upside down (not the rain: dark on top); zoom:
+  // zoomed out further, the weather keeps its size on the screen (WEATHER_ZOOM; the grains of sand would be dust sooner).
+  // Three layers of sizes that never line up (each repeats, together they do not), the smaller ones slower and fainter.
+  var WEATHER = {
+    1: { name: 'rain', icon: 'cloud-rain', pieces: 11, density: 0.26, slant: true, layers: [
+      { s: 1, v: [1, 12.5], a: 1 },
+      { s: 0.83, v: [0.9, 11.2], a: 0.8 },
+      { s: 0.69, v: [0.8, 10], a: 0.6 }] },
+    2: { name: 'sand', icon: 'wind', pieces: 207, density: 0.22, flipY: true, zoom: 1.6, layers: [
+      { s: 1, v: [9.6, 7.6], a: 1, sway: [34, 260, 10, 150] },
+      { s: 0.84, v: [8.8, 7], a: 0.8, sway: [30, 230, 9, 170] },
+      { s: 0.71, v: [8.2, 6.4], a: 0.65, sway: [26, 210, 8, 190] }] },
+    3: { name: 'snow', icon: 'snowflake', pieces: 84, density: 0.55, flipY: true, layers: [
+      { s: 1, v: [0.95, 2.8], a: 1, sway: [12, 200, 0, 1] },
+      { s: 0.8, v: [0.8, 2.3], a: 0.85, sway: [9, 250, 0, 1] },
+      { s: 0.62, v: [0.62, 1.8], a: 0.7, sway: [7, 170, 0, 1] }] }
+  };
+  var WEATHER_ALPHA = 105 / 255, WEATHER_KEY = 'zs-replay-weather';
+  // the texture: 1024 texels at the pictures' 4.5 a unit (227.6 units a repeat; a power of two for WebGL 1)
+  var WEATHER_TEXELS = 1024, WEATHER_PERIOD = WEATHER_TEXELS / 4.5, WEATHER_PICTURE = 576;
+  // zoomed out further than this, the weather keeps its size on the screen (smaller it would be dust, not rain)
+  var WEATHER_ZOOM = 1;
+
+  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function lessMotion() { return !!(motionQuery && motionQuery.matches); }
+
+  // the same "random" numbers every time (mulberry32): the weather's texture is the same on every visit
+  function seeded(seed) {
+    return function () {
+      seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // the pieces of a picture of the weather (the drawn pixels that touch: a streak, a grain, a flake), each with only
+  // its own pixels, side by side on a sheet: {sheet, pieces: [{x, y, w, h}], count, area}
+  function cutPieces(src) {
+    var w = src.width, h = src.height, px = src.getContext('2d').getImageData(0, 0, w, h).data;
+    var label = new Int32Array(w * h), stack = new Int32Array(w * h), boxes = [];
+    for (var i = 0; i < w * h; i++) {
+      if (label[i] || !px[4 * i + 3]) continue;
+      var id = boxes.length + 1, n = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+      label[i] = id;
+      stack[n++] = i;
+      while (n) {
+        var j = stack[--n], x = j % w, y = (j - x) / w;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (x > 0 && !label[j - 1] && px[4 * j - 1]) { label[j - 1] = id; stack[n++] = j - 1; }
+        if (x < w - 1 && !label[j + 1] && px[4 * j + 7]) { label[j + 1] = id; stack[n++] = j + 1; }
+        if (y > 0 && !label[j - w] && px[4 * (j - w) + 3]) { label[j - w] = id; stack[n++] = j - w; }
+        if (y < h - 1 && !label[j + w] && px[4 * (j + w) + 3]) { label[j + w] = id; stack[n++] = j + w; }
+      }
+      boxes.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+    }
+    return sheetOf(boxes, function (b, k, out, ow, ox, oy) {
+      for (var yy = 0; yy < b.h; yy++) {
+        for (var xx = 0; xx < b.w; xx++) {
+          var s = (b.y + yy) * w + b.x + xx;
+          if (label[s] !== k + 1) continue;
+          var d = 4 * ((oy + yy) * ow + ox + xx);
+          out[d] = px[4 * s]; out[d + 1] = px[4 * s + 1]; out[d + 2] = px[4 * s + 2]; out[d + 3] = px[4 * s + 3];
+        }
+      }
+    }, w * h);
+  }
+
+  // the pieces in rows on a sheet of their own (2 texels apart); paint(box, k, rgba, sheet width, x, y) gives the pixels
+  function sheetOf(boxes, paint, area) {
+    var ow = WEATHER_PICTURE, x = 0, y = 0, row = 0, at = [];
+    boxes.forEach(function (b) {
+      if (x + b.w > ow) { x = 0; y += row + 2; row = 0; }
+      at.push({ x: x, y: y, w: b.w, h: b.h });
+      x += b.w + 2;
+      row = Math.max(row, b.h);
+    });
+    var c = document.createElement('canvas');
+    c.width = ow;
+    c.height = Math.max(1, y + row);
+    var g = c.getContext('2d'), data = g.createImageData(c.width, c.height);
+    boxes.forEach(function (b, k) { paint(b, k, data.data, ow, at[k].x, at[k].y); });
+    g.putImageData(data, 0, 0);
+    return { sheet: c, pieces: at, count: boxes.length, area: area };
+  }
+
+  // without the game's picture (a server with no sparks-gfx): pieces drawn as the picture has them (the analysis of
+  // rain.png, sand.png and snow.png: 4-5 texels wide streaks of 32-131, dark on top; grains and flakes of 4 texels)
+  function drawnPieces(type) {
+    var rnd = seeded(97 + type), boxes = [], cols = [];
+    var streaks = [90, 99, 85, 85, 122, 63, 131, 99, 58, 36, 32];
+    for (var i = 0; i < WEATHER[type].pieces; i++) {
+      var r = rnd();
+      if (type === 1) {
+        boxes.push({ w: 4 + (i % 2), h: streaks[i % streaks.length] });
+        cols.push([54 + 20 * r, 62 + 24 * r, 61 + 24 * r]);
+      } else {
+        var big = rnd() < 0.15 ? 1 : 0;
+        boxes.push({ w: 4 + big, h: 4 + big });
+        // sand: dark grains (11..140, most dark); snow: white flakes, a few grey
+        var c = type === 2 ? 11 + 129 * r * r * r : (r < 0.8 ? 255 : 143 + 97 * rnd());
+        cols.push([c, c, type === 2 ? c * 0.92 : c]);
+      }
+    }
+    return sheetOf(boxes, function (b, k, out, ow, ox, oy) {
+      var top = cols[k];
+      for (var yy = 0; yy < b.h; yy++) {
+        // a streak from its colour on top to (95, 111, 109) below; a grain or a flake one colour
+        var f = type === 1 && b.h > 1 ? yy / (b.h - 1) : 0;
+        for (var xx = 0; xx < b.w; xx++) {
+          var d = 4 * ((oy + yy) * ow + ox + xx);
+          out[d] = top[0] + (95 - top[0]) * f;
+          out[d + 1] = top[1] + (111 - top[1]) * f;
+          out[d + 2] = top[2] + (109 - top[2]) * f;
+          out[d + 3] = 255;
+        }
+      }
+    }, WEATHER_PICTURE * WEATHER_PICTURE);
+  }
+
+  // the texture of a weather: its pieces as dense as the game's picture times the weather's density, one in each of
+  // as many cells of a grid in a random order (even, not in clumps), turned at random, each drawn again across every
+  // edge it crosses so the texture repeats without a seam
+  function layWeather(set, type) {
+    var W = WEATHER[type], N = WEATHER_TEXELS, rnd = seeded(7919 * type + 17);
+    var count = Math.max(1, Math.round(W.density * set.count * N * N / set.area));
+    var side = Math.ceil(Math.sqrt(count)), cell = N / side, cells = [];
+    for (var i = 0; i < side * side; i++) cells.push(i);
+    for (i = cells.length - 1; i > 0; i--) {
+      var j = Math.floor(rnd() * (i + 1)), tmp = cells[i];
+      cells[i] = cells[j];
+      cells[j] = tmp;
+    }
+    var c = document.createElement('canvas');
+    c.width = c.height = N;
+    var g = c.getContext('2d');
+    for (i = 0; i < count; i++) {
+      var p = set.pieces[Math.floor(rnd() * set.pieces.length)], cx = cells[i] % side, cy = (cells[i] - cx) / side;
+      var x = Math.floor((cx + rnd()) * cell - p.w / 2), y = Math.floor((cy + rnd()) * cell - p.h / 2);
+      x = ((x % N) + N) % N;
+      y = ((y % N) + N) % N;
+      var fx = rnd() < 0.5, fy = !!W.flipY && rnd() < 0.5;
+      for (var ox = 0; ox >= -N; ox -= N) {
+        for (var oy = 0; oy >= -N; oy -= N) {
+          if (x + ox + p.w <= 0 || y + oy + p.h <= 0) continue;
+          g.setTransform(fx ? -1 : 1, 0, 0, fy ? -1 : 1, x + ox + (fx ? p.w : 0), y + oy + (fy ? p.h : 0));
+          g.drawImage(set.sheet, p.x, p.y, p.w, p.h, 0, 0, p.w, p.h);
+        }
+      }
+    }
+    return c;
+  }
+
+  // the textures of the weathers, made once a page (the game's picture from the viewer's source of files, else drawn):
+  // the canvas, null while it is made; done (optional) is called once it is there
+  var weatherTextures = {};
+  function weatherTexture(base, type, done) {
+    var key = (base || '') + '|' + type, entry = weatherTextures[key];
+    if (!entry) {
+      entry = weatherTextures[key] = { canvas: null, waiting: [] };
+      (base ? loadAsset(base, 'spark', WEATHER[type].name + '.png', false) : Promise.resolve(null)).then(function (img) {
+        var set = null;
+        try { if (img && img.width && img.height) set = cutPieces(img); } catch (e) { set = null; }
+        if (!set || !set.count) set = drawnPieces(type);
+        entry.canvas = layWeather(set, type);
+      }).catch(function () {
+        try { entry.canvas = layWeather(drawnPieces(type), type); } catch (e) { entry.canvas = null; }
+      }).then(function () {
+        var waiting = entry.waiting;
+        entry.waiting = null;
+        waiting.forEach(function (f) { f(); });
+      });
+    }
+    if (!entry.canvas && done && entry.waiting && entry.waiting.indexOf(done) < 0) entry.waiting.push(done);
+    return entry.canvas;
+  }
+
+  // where a layer's weather has moved by tick t (axis 0: x, 1: y): its speed and the swing of the wind
+  function weatherAt(layer, axis, t, k) {
+    var s = layer.sway, at = layer.v[axis] * t;
+    return s && s[2 * axis] ? at + s[2 * axis] * Math.sin(2 * Math.PI * t / s[2 * axis + 1] + 1.7 * k + axis) : at;
+  }
+
   // ---------------- the viewer ----------------
 
   function Viewer(box) {
@@ -1224,6 +1496,10 @@
     this.bounds = null;
     this.spawns = [];
     this.opt = { types: false, edges: false, scenery: true };
+    // 7.5.4: the map's weather is shown unless it was switched off in this browser
+    var keptWeather = null;
+    try { keptWeather = localStorage.getItem(WEATHER_KEY); } catch (ignored) {}
+    this.weatherOn = keptWeather !== '0';
     this.hiddenObjects = hiddenObjectGroups();
     this.t = 0;
     this.len = 0;
@@ -1936,6 +2212,19 @@
         var bs = iconToggle('tree', L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; setOn(bs, self.opt.scenery); });
         viewGroup.appendChild(bs);
       }
+      // 7.5.4: the weather of a map that has one (the live map's button shows while its map has weather); the choice
+      // stays in this browser
+      if (this.weatherType() || this.live) {
+        var bw = iconToggle('cloud-rain', L.weather || 'Weather', '', this.weatherOn, function () {
+          self.weatherOn = !self.weatherOn;
+          setOn(bw, self.weatherOn);
+          try { localStorage.setItem(WEATHER_KEY, self.weatherOn ? '1' : '0'); } catch (ignored) {}
+          self.invalidate();
+        });
+        this.btnWeather = bw;
+        this.showWeatherButton();
+        viewGroup.appendChild(bw);
+      }
     }
     // which objects of the map show: spawns, flags, kits, bonuses, the bow, the guns (kept in this browser)
     var objects = this.objectMenu(function (fn) { return iconButton('object-ungroup', L.objects || 'Objects', fn); });
@@ -2380,13 +2669,16 @@
       }
       self.last = now;
       self.draw();
-      if (self.playing || self.cameraMoving || (self.live && self.t < self.len && self.tracks.length)) self.invalidate();
+      // 7.5.4: the weather of the map page and of the live map moves by itself (weatherMoves)
+      if (self.playing || self.cameraMoving || (self.live && self.t < self.len && self.tracks.length) || self.weatherMoves()) self.invalidate();
     };
     this.invalidate();
   };
 
   Viewer.prototype.draw = function () {
     var ctx = this.ctx, z = this.cam.z, d = this.dpr, self = this;
+    // 7.5.4: another map (the live map) can have another weather or none: its button with it
+    if (this.weatherType() !== this.weatherShown) this.showWeatherButton();
     // the run the camera follows (a click on a name in the corner chooses it)
     var ft = this.tracks[this.fi || 0] || this.tracks[0];
     this.cameraMoving = false;
@@ -2426,6 +2718,9 @@
           if (tr.sparks && tr.sparks.length) self.gostek.quads(g, self.gostek.sparkParts(tr.sparks, self.t, []), {}, list);
         });
         g.sprites(list);
+        // the weather in the pass of the sparks, as the game draws it: over the soldiers, under the sceneries of
+        // level 1, the front polygons and the sceneries of level 2
+        self.drawWeather(g);
       });
     }
     ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -2532,6 +2827,136 @@
       }
       if (this.demo) this.drawTexts(ctx);
     }
+  };
+
+  // ---------------- the weather of the map (7.5.4) ----------------
+
+  // the map's weather (1 rain, 2 sandstorm, 3 snow) where the map is drawn in WebGL, else 0
+  Viewer.prototype.weatherType = function () {
+    var w = this.gl && this.pms ? this.pms.weather : 0;
+    return WEATHER[w] ? w : 0;
+  };
+
+  // the weather of a replay or a demo goes with its clock (it stops with a pause, follows the speed); that of the map
+  // page and of the live map goes in real time
+  Viewer.prototype.weatherRealTime = function () { return !!this.live || !this.tracks.length; };
+
+  // the tick the weather is at; still for a visitor who asked for less motion
+  Viewer.prototype.weatherClock = function () {
+    if (lessMotion()) return 0;
+    return this.weatherRealTime() ? performance.now() * 0.06 : this.t;
+  };
+
+  // the weather wants the next frame by itself: it is shown and moves in real time, the page and the viewer are on the
+  // screen (a replay's weather moves only while it plays, and then the frames come anyway)
+  Viewer.prototype.weatherMoves = function () {
+    var type = this.weatherOn ? this.weatherType() : 0;
+    return !!type && this.weatherRealTime() && !lessMotion() && !document.hidden && this.onScreen !== false &&
+      !!this.weatherCanvas(type);
+  };
+
+  // the texture of the map's weather (a canvas), null while it is made; looked up again only for another kind
+  Viewer.prototype.weatherCanvas = function (type) {
+    if (this.weatherFor !== type || !this.weatherTex) {
+      var self = this;
+      if (!this.weatherDone) this.weatherDone = function () { self.invalidate(); };
+      this.weatherFor = type;
+      this.weatherTex = weatherTexture(this.assets, type, this.weatherDone);
+    }
+    return this.weatherTex;
+  };
+
+  // the weather's button: shown while the map has weather (the live map changes maps), its kind's icon and name
+  Viewer.prototype.showWeatherButton = function () {
+    var b = this.btnWeather, type = this.weatherType();
+    this.weatherShown = type;
+    if (!b) return;
+    b.hidden = !type;
+    // .rp-bar button sets its display: the hidden attribute alone would not hide it
+    b.style.display = type ? '' : 'none';
+    if (!type) return;
+    var name = this.L.weather || 'Weather', kind = this.L['weather_' + type];
+    b.firstChild.className = 'fa-solid fa-' + WEATHER[type].icon;
+    b.title = kind ? name + ' – ' + kind : name;
+  };
+
+  // the weather moves only while it can be seen: from the first frame with weather on, the viewer on the screen
+  // (IntersectionObserver) and the page shown are watched, and a frame is asked for as soon as they come back (or the
+  // wish for less motion changes)
+  Viewer.prototype.watchWeather = function () {
+    var self = this, seen = null;
+    this.weatherWatched = true;
+    function again() {
+      if (!self.box.isConnected) {
+        document.removeEventListener('visibilitychange', again);
+        if (motionQuery && motionQuery.removeEventListener) motionQuery.removeEventListener('change', again);
+        return;
+      }
+      if (!document.hidden) self.invalidate();
+    }
+    if (window.IntersectionObserver) {
+      seen = new IntersectionObserver(function (entries) {
+        if (!self.box.isConnected) { seen.disconnect(); return; }
+        var on = entries[entries.length - 1].isIntersecting;
+        if (on === self.onScreen) return;
+        self.onScreen = on;
+        if (on) self.invalidate();
+      });
+      seen.observe(this.box);
+    }
+    document.addEventListener('visibilitychange', again);
+    if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', again);
+  };
+
+  // The weather over the whole view, in the pass of the sparks. Each layer keeps the place in its texture at the
+  // middle of the view (st.c, within one repeat, so the numbers stay small); a frame moves it by the camera's move -
+  // the weather stays with the world through a pan, a jump of the follow camera or a zoom about a point - and by the
+  // weather's own move since the last frame. Zoomed out past the kind's zoom (WEATHER_ZOOM) the layers grow with the
+  // zoom (grow): their size and speed on the screen stay those at that zoom. No allocation in a frame.
+  Viewer.prototype.drawWeather = function (g) {
+    var type = this.weatherOn ? this.weatherType() : 0;
+    if (!type) return;
+    var tex = this.weatherCanvas(type);
+    if (!tex) return;
+    if (!this.weatherWatched) this.watchWeather();
+    var W = WEATHER[type], cam = this.cam, z = cam.z, grow = Math.max(1, (W.zoom || WEATHER_ZOOM) / z), t = this.weatherClock();
+    var st = this.weatherState;
+    if (!st || st.type !== type) {
+      st = this.weatherState = { type: type, fresh: true, t: t, x: cam.x, y: cam.y, c: new Float64Array(6),
+        C: new Float32Array(6), N: new Float32Array(12), A: new Float32Array(3) };
+    }
+    var dx = cam.x - st.x, dy = cam.y - st.y;
+    for (var i = 0; i < 3; i++) {
+      var L = W.layers[i];
+      if (!L) { st.A[i] = 0; continue; }
+      // the units of a repeat of the layer's texture (wide: grown when zoomed out); the rain leans as it falls
+      var period = WEATHER_PERIOD * L.s, wide = period * grow, lean = W.slant ? L.v[0] / L.v[1] : 0;
+      var mx = weatherAt(L, 0, t, i), my = weatherAt(L, 1, t, i), u, v;
+      if (st.fresh) {
+        u = (cam.x - mx - lean * (cam.y - my)) / wide + 0.37 * i;
+        v = (cam.y - my) / wide + 0.61 * i;
+      } else {
+        var ox = mx - weatherAt(L, 0, st.t, i), oy = my - weatherAt(L, 1, st.t, i);
+        u = st.c[2 * i] + (dx - lean * dy) / wide - (ox - lean * oy) / period;
+        v = st.c[2 * i + 1] + dy / wide - oy / period;
+      }
+      u -= Math.floor(u);
+      v -= Math.floor(v);
+      st.c[2 * i] = st.C[2 * i] = u;
+      st.c[2 * i + 1] = st.C[2 * i + 1] = v;
+      // from the middle of the view to its corners: half its size in css pixels, in units, in repeats of the layer
+      var k = 1 / (z * wide);
+      st.N[4 * i] = this.W / 2 * k;
+      st.N[4 * i + 1] = lean * this.H / 2 * k;
+      st.N[4 * i + 2] = 0;
+      st.N[4 * i + 3] = -this.H / 2 * k;
+      st.A[i] = L.a * WEATHER_ALPHA;
+    }
+    st.fresh = false;
+    st.t = t;
+    st.x = cam.x;
+    st.y = cam.y;
+    g.drawWeather(tex, st.C, st.N, st.A);
   };
 
   // The whole ways (a long demo's are long) drawn into a picture of their own, the view and a margin round it

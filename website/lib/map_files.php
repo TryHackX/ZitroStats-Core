@@ -4,7 +4,9 @@ declare(strict_types=1);
 // 7.5.2: the shared map files of the servers of one machine (tools/map_share.py). The admin makes the map files of a
 // server "Own" or "Shared" in Admin → Servers (data/map-files.json); the website sends the setting to the rotation
 // workers as jobs and names the servers only by their IDs. Each worker says who it is (worker.json of its exchange
-// directory) and how its check or linking goes (share.json): the card under the list of servers shows both.
+// directory) and how its check or linking goes (share.json): the card under the list of servers shows both. 7.5.4: the
+// lead keeps every file of the shared servers (it takes in, as links, the files only the others have) and the workers
+// link by themselves when files come or go; a stop from the card pauses that until a linking from the card.
 
 const MAP_FILES_VERSION = '7.5.2';
 const MAP_FILES_STALE = 180;
@@ -187,42 +189,48 @@ function map_files_state(int $sid, int $lead, array $names): array
     $task = is_array($status['task'] ?? null) ? $status['task'] : null;
     $busy = $waiting && !$stuck;
     $progress = '';
-    if ($sid === $lead) {
-        $state = t('mf_lead');
-        $numbers = [];
-    } else {
-        $state = t('mf_member', $names[$lead] ?? ('#' . $lead));
-        $numbers = [];
-        if ($task !== null) {
-            $op = ($task['op'] ?? '') === 'link' ? 'link' : 'check';
-            $st = (string) ($task['status'] ?? '');
-            $running = $st === 'running';
-            $busy = $busy || $running;
-            $word = $running ? t('mf_st_running_' . $op) : ($st === 'done' ? t('mf_st_done_' . $op) : ($st === 'failed' ? t('mf_st_failed') : t('mf_st_stopped')));
-            $state .= ' · ' . $word;
-            $n = static fn(string $k): int => (int) ($task[$k] ?? 0);
-            $numbers[] = t('mf_n_files', fmt_num($running ? $n('done') : $n('total')) . ($running ? ' / ' . fmt_num($n('total')) : ''));
-            if ($n('same')) $numbers[] = t('mf_n_same', fmt_num($n('same'))) . ' · ' . t('mf_would_free', allmaps_size_text($n('same_bytes')));
-            if ($n('linked_before')) $numbers[] = t('mf_n_linked_before', fmt_num($n('linked_before')));
-            if ($n('linked')) $numbers[] = t('mf_n_linked', fmt_num($n('linked'))) . ' · ' . t('mf_freed', allmaps_size_text($n('freed')));
-            if ($n('conflicts')) $numbers[] = t('mf_n_conflicts', fmt_num($n('conflicts')));
-            if ($n('only')) $numbers[] = t('mf_n_only', fmt_num($n('only')));
-            if ($n('skipped') + $n('names')) $numbers[] = t('mf_n_skipped', fmt_num($n('skipped') + $n('names')));
-            if ($n('errors')) $numbers[] = t('mf_n_errors', fmt_num($n('errors')));
-            $free = $task['free_after'] ?? $task['free_before'] ?? null;
-            if (is_int($free)) $numbers[] = t('mf_disk', allmaps_size_text($free));
-            $at = (int) ($task['finished'] ?? 0) ?: (int) ($status['updated'] ?? 0);
-            if ($at > 0) $numbers[] = t('mf_when', date('Y-m-d H:i', $at));
-            if ($running && time() - (int) ($status['updated'] ?? 0) > MAP_FILES_STALE) {
-                $problems[] = t('mf_stale', fmt_hours(time() - (int) ($status['updated'] ?? 0)));
-            }
-            if ((string) ($task['message'] ?? '') !== '' && $st !== 'done') $problems[] = (string) $task['message'];
-            foreach ((array) ($task['reasons'] ?? []) as $r) $problems[] = (string) $r;
-            if ($running) $progress = '<progress max="' . max(1, $n('total')) . '" value="' . min($n('done'), max(1, $n('total'))) . '" aria-label="' . h($word) . '"></progress>';
-        } else {
-            $state .= ' · ' . t('mf_st_none');
+    $numbers = [];
+    $isLead = $sid === $lead;
+    $state = $isLead ? t('mf_lead') : t('mf_member', $names[$lead] ?? ('#' . $lead));
+    // 7.5.4: the lead has tasks of its own (it takes in the files only the other servers have); a task of the other
+    // role (from before the setting changed) is not this server's state any more
+    if ($task !== null && (($task['role'] ?? 'member') === 'lead') !== $isLead) $task = null;
+    if ($task !== null) {
+        $op = ($task['op'] ?? '') === 'link' ? 'link' : 'check';
+        $st = (string) ($task['status'] ?? '');
+        $running = $st === 'running';
+        $busy = $busy || $running;
+        $word = $running ? t('mf_st_running_' . $op) : ($st === 'done' ? t('mf_st_done_' . $op) : ($st === 'failed' ? t('mf_st_failed') : t('mf_st_stopped')));
+        if (!empty($task['auto'])) $word .= ' (' . t('mf_auto_run') . ')';
+        $state .= ' · ' . $word;
+        $n = static fn(string $k): int => (int) ($task[$k] ?? 0);
+        $numbers[] = t($isLead ? 'mf_n_files_lead' : 'mf_n_files', fmt_num($running ? $n('done') : $n('total')) . ($running ? ' / ' . fmt_num($n('total')) : ''));
+        if ($n('same')) $numbers[] = t('mf_n_same', fmt_num($n('same'))) . ' · ' . t('mf_would_free', allmaps_size_text($n('same_bytes')));
+        if ($n('linked_before')) $numbers[] = t('mf_n_linked_before', fmt_num($n('linked_before')));
+        if ($n('linked')) $numbers[] = t('mf_n_linked', fmt_num($n('linked'))) . ' · ' . t('mf_freed', allmaps_size_text($n('freed')));
+        if ($n('conflicts')) $numbers[] = t('mf_n_conflicts', fmt_num($n('conflicts')));
+        if ($n('only')) $numbers[] = t('mf_n_only', fmt_num($n('only')));
+        if ($n('missing')) $numbers[] = t('mf_n_missing', fmt_num($n('missing')));
+        if ($n('adopted')) $numbers[] = t('mf_n_adopted', fmt_num($n('adopted')));
+        if ($n('case')) $numbers[] = t('mf_n_case', fmt_num($n('case')));
+        if ($n('fresh')) $numbers[] = t('mf_n_fresh', fmt_num($n('fresh')));
+        if ($n('skipped') + $n('names')) $numbers[] = t('mf_n_skipped', fmt_num($n('skipped') + $n('names')));
+        if ($n('errors')) $numbers[] = t('mf_n_errors', fmt_num($n('errors')));
+        $free = $task['free_after'] ?? $task['free_before'] ?? null;
+        if (is_int($free)) $numbers[] = t('mf_disk', allmaps_size_text($free));
+        $at = (int) ($task['finished'] ?? 0) ?: (int) ($status['updated'] ?? 0);
+        if ($at > 0) $numbers[] = t('mf_when', date('Y-m-d H:i', $at));
+        if ($running && time() - (int) ($status['updated'] ?? 0) > MAP_FILES_STALE) {
+            $problems[] = t('mf_stale', fmt_hours(time() - (int) ($status['updated'] ?? 0)));
         }
+        if ((string) ($task['message'] ?? '') !== '' && $st !== 'done') $problems[] = (string) $task['message'];
+        foreach ((array) ($task['reasons'] ?? []) as $r) $problems[] = (string) $r;
+        if ($running) $progress = '<progress max="' . max(1, $n('total')) . '" value="' . min($n('done'), max(1, $n('total'))) . '" aria-label="' . h($word) . '"></progress>';
+    } else {
+        $state .= ' · ' . t('mf_st_none');
     }
+    // 7.5.4: a stop from the panel pauses the automatic linking until a linking from the panel
+    if (!empty($status['auto_paused'])) $numbers[] = t('mf_auto_paused');
     if ($waiting) $state .= ' · ' . t('mf_waiting');
     return [$state, $progress, $numbers, array_values(array_filter($problems, static fn(string $p): bool => $p !== '')), $busy];
 }
@@ -256,7 +264,8 @@ function map_files_card(array $registry, array $target): string
         . '<p class="dim small">' . h(t('mf_effects')) . '</p></section>';
 }
 
-// POST of the card: a check, a linking or a stop on every shared server but the lead
+// POST of the card: a check, a linking or a stop on every shared server (7.5.4: the lead too, which takes in the files
+// only the other servers have; a worker before 7.5.4 answers that it is the lead)
 function map_files_post(string $action, array $registry): void
 {
     $op = ['shcheck' => 'check', 'shlink' => 'link', 'shstop' => 'stop'][$action] ?? '';
@@ -265,9 +274,8 @@ function map_files_post(string $action, array $registry): void
         flash('bad', t('adm_bad_action'));
         return;
     }
-    $members = array_slice($shared, 1);
     // the lead the website shows: a worker with another setting refuses the job instead of acting on its own one
-    $sent = map_files_send($members, $op === 'stop' ? ['op' => $op] : ['op' => $op, 'lead' => $shared[0]]);
+    $sent = map_files_send($shared, $op === 'stop' ? ['op' => $op] : ['op' => $op, 'lead' => $shared[0]]);
     foreach (array_keys($sent) as $sid) rotation_log($sid, ['what' => 'share', 'op' => $op]);
     flash('ok', t('mf_queued', implode(', ', array_map(static fn(int $s): string => (string) ($registry[$s]['name'] ?? ('#' . $s)), array_keys($sent)))));
 }

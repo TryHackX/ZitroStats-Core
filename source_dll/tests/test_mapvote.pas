@@ -1603,8 +1603,8 @@ begin
   Acts.Clear;
   Chat(5, '!resflag');
   Step;
-  Check('!resflag with both flags in their bases: nothing to reset',
-    SaidLine(5, 'Every flag is in its base or carried: nothing to reset.') and not VoteActive);
+  Check('7.5.4: !resflag with both flags in their bases can reset them (the cooldown of Eve''s map vote holds here)',
+    Said(5, 'before you start another vote.') and not Said(5, 'nothing to reset') and not VoteActive);
   FlagEv(0, FLAG_INBASE, 2, 3 or FLAG_INFO_EXISTS);
   Acts.Clear;
   Chat(5, '!resflag');
@@ -1614,8 +1614,8 @@ begin
   Acts.Clear;
   Chat(6, '!resflag');
   Step;
-  Check('!resflag: a vote of the chat for the red flag, no dialog of Soldat',
-    Told('Finn wants the red flag back in the base: !v or !resflag to vote, 20 s, 60% needed (1/3).') and VoteActive and
+  Check('!resflag: a vote of the chat for both flags (7.5.4: the blue one in its base too), no dialog of Soldat',
+    Told('Finn wants the flags back in the base: !v or !resflag to vote, 20 s, 60% needed (1/3).') and VoteActive and
     (Count(Acts, ACT_VOTE_START, -1, '') = 0));
   Acts.Clear;
   Chat(7, '!map run');
@@ -1627,14 +1627,15 @@ begin
   Chat(5, '!v');
   Step;
   k := IndexOfAct(Acts, ACT_FLAG_RESET, '');
-  Check('!v passes the flag reset: main.pas is asked for the red flag, no map change',
+  Check('!v passes the flag reset: main.pas is asked for both flags, no map change',
     Told('Eve voted for the flag reset (2/3, 60% needed).') and Told('The flag reset passed (2/3).') and (k >= 0) and
-    (P1Of(Acts[k]) = 1) and (Count(Acts, ACT_MAP_CHANGE, -1, '') = 0) and (Count(Acts, ACT_VOTE_END, -1, '') = 0) and
+    (P1Of(Acts[k]) = 3) and (Count(Acts, ACT_MAP_CHANGE, -1, '') = 0) and (Count(Acts, ACT_VOTE_END, -1, '') = 0) and
     not VoteActive);
   Acts.Clear;
-  FlagEv(0, FLAG_RESET, 1, 1);
+  FlagEv(0, FLAG_RESET, 1, 3);
   Step;
-  Check('main.pas put the red flag back: everybody hears it', Told('The red flag is back in its base.'));
+  Check('main.pas put the red flag back, the blue one was taken meanwhile: everybody hears both',
+    Told('The red flag is back in its base.') and Told('The flag reset left the blue flag as it was: taken meanwhile.'));
   { both out: Gina starts, Eve says yes with !resflag (her cooldown does not hold a yes) }
   FlagEv(0, FLAG_INBASE, 0, 3 or FLAG_INFO_EXISTS);
   Acts.Clear;
@@ -1652,18 +1653,20 @@ begin
   Acts.Clear;
   FlagEv(0, FLAG_RESET, 0, 1);
   Step;
-  Check('a flag taken meanwhile: left as it was', Told('The flag reset left the red flag as it was: taken or back in the base meanwhile.'));
+  Check('a flag taken meanwhile: left as it was', Told('The flag reset left the red flag as it was: taken meanwhile.'));
   { a carried flag stays with its carrier }
   CurTick := CurTick + 60 * 50;
   TickEv(380);
   FlagEv(6, FLAG_GRAB, TEAM_ALPHA, 0);
-  FlagEv(0, FLAG_INBASE, 2, 3 or FLAG_INFO_EXISTS);
+  FlagEv(7, FLAG_GRAB, TEAM_BRAVO, 0);
+  FlagEv(0, FLAG_INBASE, 0, 3 or FLAG_INFO_EXISTS);
   Acts.Clear;
   Chat(5, '!resflag');
   Step;
-  Check('!resflag with the red flag carried: nothing to reset',
-    SaidLine(5, 'Every flag is in its base or carried: nothing to reset.') and not VoteActive);
+  Check('!resflag with both flags carried: nothing to reset',
+    SaidLine(5, 'Every flag is carried: nothing to reset.') and not VoteActive);
   FlagEv(6, FLAG_DROP, TEAM_ALPHA, 0);
+  FlagEv(7, FLAG_DROP, TEAM_BRAVO, 0);
   SetCfg(3, MVC_ALL and not MVC_RESFLAG);
   Acts.Clear;
   Chat(5, '!resflag');
@@ -1679,7 +1682,7 @@ begin
   Acts.Clear;
   Chat(5, '!resflag');
   Step;
-  Check('!resflag after the drop: the vote starts', Told('Eve wants the red flag back in the base') and VoteActive);
+  Check('!resflag after the drops: the vote starts', Told('Eve wants the flags back in the base') and VoteActive);
   Acts.Clear;
   MapBefore('ctf_Ash');
   Step;

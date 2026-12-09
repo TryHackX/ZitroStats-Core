@@ -1278,7 +1278,8 @@ begin
     Result := MvVoteKeys;
 end;
 
-{ the flags of the map that nobody carries and that stand out of their bases (Soldat's base radius) }
+{ the flags of the map that nobody carries: 7.5.4 also those still in their bases (Soldat's base radius is wide, and
+  a blast or a fall may have moved a flag a little) }
 function TZSEngine.FlagResetMask: LongInt;
 var
   T, Bit: LongInt;
@@ -1289,7 +1290,7 @@ begin
   for T := TEAM_ALPHA to TEAM_BRAVO do
   begin
     Bit := 1 shl (T - TEAM_ALPHA);
-    if (MV.FlagExists and Bit <> 0) and not Match.FlagInBase[T] and (Match.FlagCarrier[T] = 0) then
+    if (MV.FlagExists and Bit <> 0) and (Match.FlagCarrier[T] = 0) then
       Result := Result or Bit;
   end;
 end;
@@ -1335,7 +1336,7 @@ begin
     if MV.FlagExists = 0 then
       Say(Slot, 'This map has no team flags.', CLR_WARN)
     else
-      Say(Slot, 'Every flag is in its base or carried: nothing to reset.', CLR_WARN);
+      Say(Slot, 'Every flag is carried: nothing to reset.', CLR_WARN);
     Exit;
   end;
   { a player the server is kicking counts for nothing }
@@ -1386,12 +1387,12 @@ begin
   else if Done = 2 then
     Broadcast('The blue flag is back in its base.', CLR_GOOD);
   if Left <> 0 then
-    Broadcast(Format('The flag reset left %s as it was: taken or back in the base meanwhile.', [FlagsName(Left)]),
+    Broadcast(Format('The flag reset left %s as it was: taken meanwhile.', [FlagsName(Left)]),
       CLR_HINT);
   if NoSpawn <> 0 then
     NotifyAdmins(Format('[ZitroStats] !resflag: the map has no spawn point for %s.', [FlagsName(NoSpawn)]), CLR_WARN);
   if (Asked shr 4) and 3 <> 0 then
-    NotifyAdmins(Format('[ZitroStats] !resflag: %s was not moved (a free object slot below it).',
+    NotifyAdmins(Format('[ZitroStats] !resflag: %s was not moved (its object slot could not be kept).',
       [FlagsName((Asked shr 4) and 3)]), CLR_WARN);
 end;
 

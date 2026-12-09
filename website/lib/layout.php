@@ -267,6 +267,9 @@ function replay_labels(): array
         'objects' => t('rp_objects'), 'obj_spawns' => t('obj_spawns'), 'obj_flags' => t('obj_flags'), 'obj_medkits' => t('obj_medkits'),
         'obj_grenades' => t('obj_grenades'), 'obj_clusters' => t('obj_clusters'), 'obj_bonuses' => t('obj_bonuses'), 'obj_bow' => t('obj_bow'),
         'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'), 'keys' => t('rp_keys'),
+        // 7.5.4: the map's weather (lang_754w.php), by the number of the map file (1 rain, 2 sandstorm, 3 snow)
+        'weather' => t('rp_weather'), 'weather_1' => t('rp_weather_rain'), 'weather_2' => t('rp_weather_sandstorm'),
+        'weather_3' => t('rp_weather_snow'),
     ];
 }
 

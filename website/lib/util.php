@@ -202,7 +202,9 @@ function visible_run_flags(int $bits, string $status): int
     return $status === 'pending' ? $bits : $bits & ~CRF_PENDING_WARNINGS;
 }
 
-function flag_badges(int $bits, string $status): string
+// The marks of a run. The record mark (CRF_WR) says the run set the record of its map when it was saved; 7.5.4: with
+// $current known (run_record_now), a run beaten since shows "Former record" and the record of now "Record".
+function flag_badges(int $bits, string $status, ?bool $current = null): string
 {
     $bits = visible_run_flags($bits, $status);
     $out = [];
@@ -210,11 +212,36 @@ function flag_badges(int $bits, string $status): string
         CRF_NO_REPLAY => ['flag_noreplay', 'warn'], CRF_PAUSED => ['flag_paused', 'warn'], CRF_REVIEW => ['flag_review', 'info'],
         CRF_EXPLOITED => ['flag_exploited','warn'], CRF_EXTENDED => ['flag_extended','warn']];
     foreach ($list as $bit => [$key, $cls]) {
-        if ($bits & $bit) {
-            $out[] = '<span class="badge ' . $cls . '">' . h(t($key)) . '</span>';
+        if (!($bits & $bit)) continue;
+        $title = '';
+        if ($bit === CRF_WR && $current !== null) {
+            [$key, $cls] = $current ? ['record', 'wr'] : ['record_former', 'dim'];
+            $title = ' title="' . h(t($current ? 'record_now_hint' : 'record_former_hint')) . '"';
         }
+        $out[] = '<span class="badge ' . $cls . '"' . $title . '>' . h(t($key)) . '</span>';
     }
     return implode(' ', $out);
+}
+
+// 7.5.4: the run of the record of a map in a mode now (approved, the fastest, the earliest of equal times, as
+// record_run finds it); 0 = none. Cached for the page: a list asks for its maps once.
+function record_run_id(int $sid, string $map, string $mode): int
+{
+    static $cache = [];
+    $key = $sid . "\n" . mb_strtolower($map) . "\n" . $mode;
+    if (!array_key_exists($key, $cache)) {
+        $cache[$key] = (int) (val("SELECT run_id FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? "
+            . "AND ticks > 0 AND status = 'approved' ORDER BY ticks, run_date, run_id LIMIT 1", [$sid, $map, $mode]) ?? 0);
+    }
+    return $cache[$key];
+}
+
+// 7.5.4: whether a run with the record mark holds the record still, for flag_badges; null for a run without the mark
+// and for one that waits for a decision (it would be the record once approved)
+function run_record_now(int $sid, array $r): ?bool
+{
+    if (!((int) ($r['flag_bits'] ?? 0) & CRF_WR) || ($r['status'] ?? '') === 'pending') return null;
+    return (int) $r['run_id'] === record_run_id($sid, (string) $r['map_name'], (string) $r['climb_mode']);
 }
 
 function status_badge(string $st, ?bool $manual = null): string
