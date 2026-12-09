@@ -25,7 +25,7 @@ function site_icon(string $key): string
         'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
         'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
         // 7.5.1: the chat of the live map folded and shown, a game profile linked to an account and unlinked
-        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
+        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }

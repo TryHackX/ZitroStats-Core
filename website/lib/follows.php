@@ -275,22 +275,25 @@ function follow_remove(array $viewer, int $sid, int $pid): array
 
 // The button beside the name of a player: "Follow" (or "Following") opens the choice of what to hear of the player;
 // a guest gets the way to the sign-in when the admin lets guests see the hearts so. None on the member's own profile.
-function follow_button(int $sid, int $pid, string $name): string
+// $icon (7.5.3, the cards of the list of the players): the icon alone, its word kept for screen readers.
+function follow_button(int $sid, int $pid, string $name, bool $icon = false): string
 {
     if (!follows_on() || all_servers_view()) return '';
+    $class = 'btn small follow-btn' . ($icon ? ' icon-only' : '');
     $viewer = community_viewer();
     if ($viewer === null) {
         if (!community_set('fav_guest_login')) return '';
-        return '<a class="btn small follow-btn" href="' . h(player_signin_url()) . '" title="' . h(t('fw_signin')) . '">' . site_icon('follow')
+        return '<a class="' . $class . '" href="' . h(player_signin_url()) . '" title="' . h(t('fw_signin')) . '">' . site_icon('follow')
             . '<span>' . h(t('fw_follow')) . '</span></a>';
     }
     if (rating_kind_own($viewer, 'player', $sid, (string) $pid)) return '';
     $on = follow_row((string) $viewer['owner'], $sid, $pid) !== null;
     if (!$on && !follow_allowed($sid, $pid)) return '';
     $dialog = ['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'op'=>'follow'];
-    return '<a class="btn small follow-btn' . ($on ? ' on' : '') . '" data-follow data-lists="' . h(url($dialog)) . '" data-on="' . h(t('fw_following'))
-        . '" data-off="' . h(t('fw_follow')) . '" href="' . h(url($dialog + ['back'=>community_here()])) . '" aria-haspopup="dialog" title="'
-        . h(t('fw_title', $name)) . '">' . site_icon($on ? 'following' : 'follow') . '<span>' . h(t($on ? 'fw_following' : 'fw_follow')) . '</span></a>';
+    return '<a class="' . $class . ($on ? ' on' : '') . '" data-follow data-pid="' . $pid . '" data-lists="' . h(url($dialog)) . '" data-on="'
+        . h(t('fw_following')) . '" data-off="' . h(t('fw_follow')) . '" href="' . h(url($dialog + ['back'=>community_here()]))
+        . '" aria-haspopup="dialog" title="' . h(t('fw_title', $name)) . '">' . site_icon($on ? 'following' : 'follow') . '<span>'
+        . h(t($on ? 'fw_following' : 'fw_follow')) . '</span></a>';
 }
 
 // The inside of the dialog of the button (and of its page without JavaScript): what to hear of the player, and the

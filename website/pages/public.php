@@ -1248,7 +1248,8 @@ function climb_player_directory(int $sid): void
     $caps=recent_player_caps($sid,array_keys($counts));
     echo '<div class="runner-grid">';
     foreach ($list as $p) {
-        echo '<article class="card runner"><div class="runner-summary"><header><h2>'.player_link((int)$p['profile_id'],$p['name']).'</h2><small class="dim">#'.(int)$p['profile_id'].'</small></header>';
+        echo '<article class="card runner"><div class="runner-summary"><header><h2>'.player_link((int)$p['profile_id'],$p['name']).'</h2><small class="dim">#'.(int)$p['profile_id'].'</small>'
+            .follow_button($sid,(int)$p['profile_id'],(string)$p['name'],true).'</header>';
         if ($p['latest']) {
             $label=t('dir_latest_pb').' · '.fmt_date($p['latest']);
             echo '<small class="dim">'.($p['latest_run'] ? run_link((int)$p['latest_run'],$label) : h($label)).'</small>';

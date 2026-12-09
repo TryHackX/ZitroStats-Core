@@ -344,7 +344,17 @@ begin
   Expected := SplitMapList(Raw);
   if Length(Expected) <> Length(MV.List) then Exit;
   for K := 0 to High(Expected) do if not SameText(Expected[K],MV.List[K]) then Exit;
-  if WriteFileAtomic(ScriptDir + 'rotation.ack',Request) then FRotationRequest := '';
+  if not WriteFileAtomic(ScriptDir + 'rotation.ack',Request) then Exit;
+  FRotationRequest := '';
+  { 7.5.3: [MapVote] ShuffleMapList - the list the website changed came from mapslist.txt in the order of the
+    file: it goes in a random order again, as at the start of the script }
+  if Cfg.MapVoteShuffle then
+  begin
+    if MapListShuffle(Raw) then
+      WriteServer('[ZitroStats] maps list shuffled after the change of the rotation (ShuffleMapList): ' + Raw)
+    else
+      WriteServer('[ZitroStats] maps list not shuffled after the change of the rotation: ' + Raw);
+  end;
 end;
 
 procedure TZSEngine.EvMapList(var E: TZSEvent);
@@ -917,6 +927,17 @@ end;
 
 { ---------------- the vote ---------------- }
 
+{ "the red flag", "the blue flag", "the flags" (bit 0 the flag of Alpha, bit 1 of Bravo) }
+function FlagsName(Mask: LongInt): AnsiString;
+begin
+  case Mask and 3 of
+    1: Result := 'the red flag';
+    2: Result := 'the blue flag';
+  else
+    Result := 'the flags';
+  end;
+end;
+
 function TZSEngine.MvStarterKey(Slot: LongInt): LongInt;
 var
   Idx: LongInt;
@@ -988,6 +1009,19 @@ var
   M: LongInt;
   Next: AnsiString;
 begin
+  { !resflag: main.pas puts back the flags that still need it and answers with FLAG_RESET }
+  if MV.Kind = MVK_FLAGS then
+  begin
+    M := FlagResetMask;
+    if M = 0 then
+    begin
+      MvFinish('passed', Line + ' No flag needs it any more.', CLR_HINT);
+      Exit;
+    end;
+    MvAction(ACT_FLAG_RESET, M, '');
+    MvFinish('passed', Line, CLR_GOOD);
+    Exit;
+  end;
   M := Match.MapIndex;
   if (M >= 0) and (M < DB.MapCount) then
   begin
@@ -1010,11 +1044,12 @@ begin
   MvFinish('passed', Line, CLR_GOOD);
 end;
 
-procedure TZSEngine.MvStart(Slot: LongInt; const Target: AnsiString; Key: LongInt);
+procedure TZSEngine.MvStart(Slot: LongInt; const Target: AnsiString; Key, Kind: LongInt);
 var
   M, Yes, Voters: LongInt;
 begin
   MV.Active := True;
+  MV.Kind := Kind;
   MV.Target := Target;
   MV.StarterName := Live[Slot].Name;
   MV.StartTick := GameTick;
@@ -1024,7 +1059,7 @@ begin
   MV.Voted[Slot] := True;
   MvNoteStarter(Key);
   M := Match.MapIndex;
-  if (M >= 0) and (M < DB.MapCount) then
+  if (Kind = MVK_MAP) and (M >= 0) and (M < DB.MapCount) then
   begin
     Inc(DB.Maps[M].VoteStarts);
     DB.TouchMap(M);
@@ -1033,7 +1068,17 @@ begin
   if MvPasses(Yes, Voters) then
   begin
     { nobody else to ask: the clients never see a vote }
-    MvPass(Format('%s wants %s: the vote passed at once (%d/%d).', [MV.StarterName, Target, Yes, Voters]));
+    if Kind = MVK_FLAGS then
+      MvPass(Format('%s asked for the flag reset: the vote passed at once (%d/%d).', [MV.StarterName, Yes, Voters]))
+    else
+      MvPass(Format('%s wants %s: the vote passed at once (%d/%d).', [MV.StarterName, Target, Yes, Voters]));
+    Exit;
+  end;
+  { the flag reset is a vote of the chat: Soldat's vote dialog shows maps only }
+  if Kind = MVK_FLAGS then
+  begin
+    Broadcast(Format('%s wants %s back in the base: %s to vote, %d s, %d%% needed (%d/%d).', [MV.StarterName,
+      FlagsName(FlagResetMask), FlagVoteKeys, Cfg.MapVoteSeconds, Cfg.MapVotePercent, Yes, Voters]), CLR_GOOD);
     Exit;
   end;
   MV.Shown := True;
@@ -1096,7 +1141,7 @@ begin
   MvCount(Yes, Voters);
   Broadcast(Format('%s voted for %s (%s).', [Live[Slot].Name, MV.Target, MvCountText(Yes, Voters)]), CLR_HINT);
   if MvPasses(Yes, Voters) then
-    MvPass(Format('%s won the vote (%d/%d).', [MV.Target, Yes, Voters]));
+    MvPass(MvWonLine(Yes, Voters));
 end;
 
 { Slot asks for a vote for Target (as the maps list or the folder writes it). A vote for the map of
@@ -1111,13 +1156,13 @@ begin
     Exit;
   if MV.Active then
   begin
-    if SameText(Target, MV.Target) then
+    if (MV.Kind = MVK_MAP) and SameText(Target, MV.Target) then
     begin
       MapVoteYes(Slot);
       Exit(MVR_VOTED);
     end;
     Say(Slot, Format('A vote for %s is running (%d s left): %s to vote for it.', [MV.Target, MapVoteSecondsLeft,
-      MvVoteKeys]), CLR_WARN);
+      MvKeysNow]), CLR_WARN);
     Exit;
   end;
   if (MV.ChangeTarget <> '') or (GameTick < MV.ChangingUntil) then
@@ -1203,8 +1248,151 @@ begin
         CLR_WARN);
     Exit;
   end;
-  MvStart(Slot, Target, Key);
+  MvStart(Slot, Target, Key, MVK_MAP);
   Result := MVR_STARTED;
+end;
+
+{ ---------------- !resflag (7.5.3) ---------------- }
+
+function TZSEngine.MvWonLine(Yes, Voters: LongInt): AnsiString;
+begin
+  if MV.Kind = MVK_FLAGS then
+    Result := Format('The flag reset passed (%d/%d).', [Yes, Voters])
+  else
+    Result := Format('%s won the vote (%d/%d).', [MV.Target, Yes, Voters]);
+end;
+
+function TZSEngine.FlagVoteKeys: AnsiString;
+begin
+  if MvCmdOn(MVC_VOTE) then
+    Result := '!v or !resflag'
+  else
+    Result := '!resflag';
+end;
+
+function TZSEngine.MvKeysNow: AnsiString;
+begin
+  if MV.Active and (MV.Kind = MVK_FLAGS) then
+    Result := FlagVoteKeys
+  else
+    Result := MvVoteKeys;
+end;
+
+{ the flags of the map that nobody carries and that stand out of their bases (Soldat's base radius) }
+function TZSEngine.FlagResetMask: LongInt;
+var
+  T, Bit: LongInt;
+begin
+  Result := 0;
+  if not MV.FlagsKnown or not ((Match.GameStyle = GS_CTF) or (Match.GameStyle = GS_INF)) then
+    Exit;
+  for T := TEAM_ALPHA to TEAM_BRAVO do
+  begin
+    Bit := 1 shl (T - TEAM_ALPHA);
+    if (MV.FlagExists and Bit <> 0) and not Match.FlagInBase[T] and (Match.FlagCarrier[T] = 0) then
+      Result := Result or Bit;
+  end;
+end;
+
+{ !resflag: a vote of the chat with the rules of the map vote (VotePercent, VoteSeconds, MinPlayers, GapSeconds,
+  StarterCooldownSeconds); a yes when the flag reset runs already }
+function TZSEngine.FlagVoteRequest(Slot: LongInt): LongInt;
+var
+  Yes, Voters, Left, Key: LongInt;
+  Spec: AnsiString;
+begin
+  Result := MVR_REFUSED;
+  if not Cfg.MapVoteEnabled or not SlotValid(Slot) or not Live[Slot].Human then
+    Exit;
+  if MV.Active then
+  begin
+    if MV.Kind = MVK_FLAGS then
+    begin
+      MapVoteYes(Slot);
+      Exit(MVR_VOTED);
+    end;
+    Say(Slot, Format('A vote for %s is running (%d s left): the flag reset can start after it.', [MV.Target,
+      MapVoteSecondsLeft]), CLR_WARN);
+    Exit;
+  end;
+  if not ((Match.GameStyle = GS_CTF) or (Match.GameStyle = GS_INF)) then
+  begin
+    Say(Slot, 'The flag reset is for Capture the Flag and Infiltration.', CLR_WARN);
+    Exit;
+  end;
+  if (MV.ChangeTarget <> '') or (GameTick < MV.ChangingUntil) then
+  begin
+    Say(Slot, 'The map is changing, wait a moment.', CLR_WARN);
+    Exit;
+  end;
+  if not MV.FlagsKnown then
+  begin
+    Say(Slot, 'The flag reset needs main.pas 7.5.3 or newer on this server.', CLR_WARN);
+    Exit;
+  end;
+  if FlagResetMask = 0 then
+  begin
+    if MV.FlagExists = 0 then
+      Say(Slot, 'This map has no team flags.', CLR_WARN)
+    else
+      Say(Slot, 'Every flag is in its base or carried: nothing to reset.', CLR_WARN);
+    Exit;
+  end;
+  { a player the server is kicking counts for nothing }
+  if Live[Slot].PendingKick then
+    Exit;
+  Left := MV.GapUntil - GameTick;
+  if Left > 0 then
+  begin
+    Say(Slot, Format('A vote ended a moment ago: the next one can start in %d s.',
+      [(Left + TICKS_PER_SECOND - 1) div TICKS_PER_SECOND]), CLR_WARN);
+    Exit;
+  end;
+  Key := MvStarterKey(Slot);
+  Left := MvCooldownLeft(Key);
+  if Left > 0 then
+  begin
+    Say(Slot, Format('Wait %d s before you start another vote.', [(Left + TICKS_PER_SECOND - 1) div
+      TICKS_PER_SECOND]), CLR_WARN);
+    Exit;
+  end;
+  MvCount(Yes, Voters);
+  Spec := '';
+  if not MvEligible(Slot) then
+  begin
+    Inc(Voters);
+    Spec := ': the players on the teams and you';
+  end;
+  if Voters < Cfg.MapVoteMinPlayers then
+  begin
+    Say(Slot, Format('A vote needs %d players (%d now%s).', [Cfg.MapVoteMinPlayers, Voters, Spec]), CLR_WARN);
+    Exit;
+  end;
+  MvStart(Slot, MV_FLAGS_TARGET, Key, MVK_FLAGS);
+  Result := MVR_STARTED;
+end;
+
+procedure TZSEngine.FlagResetDone(Done, Asked: LongInt);
+var
+  Left, NoSpawn: LongInt;
+begin
+  NoSpawn := (Asked shr 2) and 3;
+  Left := Asked and 3 and not Done and not NoSpawn and not ((Asked shr 4) and 3);
+  Done := Done and 3;
+  if Done = 3 then
+    Broadcast('Both flags are back in their bases.', CLR_GOOD)
+  else if Done = 1 then
+    Broadcast('The red flag is back in its base.', CLR_GOOD)
+  else if Done = 2 then
+    Broadcast('The blue flag is back in its base.', CLR_GOOD);
+  if Left <> 0 then
+    Broadcast(Format('The flag reset left %s as it was: taken or back in the base meanwhile.', [FlagsName(Left)]),
+      CLR_HINT);
+  if NoSpawn <> 0 then
+    NotifyAdmins(Format('[ZitroStats] !resflag: the map has no spawn point for %s.', [FlagsName(NoSpawn)]), CLR_WARN);
+  if (Asked shr 4) and 3 <> 0 then
+    NotifyAdmins(Format('[ZitroStats] !resflag: %s was not moved (a free object slot below it).',
+      [FlagsName((Asked shr 4) and 3)]), CLR_WARN);
 end;
 
 function TZSEngine.MapVoteCancel: Boolean;
@@ -1227,8 +1415,11 @@ begin
   Name := Trim(Map);
   if Kind = 3 then
   begin
-    if MV.Active and SameText(Name, MV.Target) then
+    if MV.Active and (MV.Kind = MVK_MAP) and SameText(Name, MV.Target) then
       MapVoteYes(Slot)
+    else if MV.Active and (MV.Kind = MVK_FLAGS) then
+      Say(Slot, Format('A vote for %s is running (%d s left): %s to vote for it.', [MV.Target, MapVoteSecondsLeft,
+        FlagVoteKeys]), CLR_WARN)
     else
       MvSayNoVote(Slot);
     Exit;
@@ -1255,7 +1446,7 @@ begin
     else if Voters = 0 then
       MvFinish('ended', Format('The vote for %s ended: nobody is left to vote.', [MV.Target]), CLR_WARN)
     else if MvPasses(Yes, Voters) then
-      MvPass(Format('%s won the vote (%d/%d).', [MV.Target, Yes, Voters]))
+      MvPass(MvWonLine(Yes, Voters))
     else if GameTick - MV.StartTick >= Cfg.MapVoteSeconds * TICKS_PER_SECOND then
       MvFinish('failed', Format('The vote for %s failed (%s).', [MV.Target, MvCountText(Yes, Voters)]), CLR_BAD);
   end;

@@ -28,7 +28,8 @@ const
   MVC_ALLMAPS = 256;       { !allmaps }
   MVC_SEARCHMAP = 512;     { !searchmap }
   MVC_LISTS = 1024;        { !lists, !list (!maplistid), !randomlist: the map lists of the website (7.5.0) }
-  MVC_ALL = 2047;
+  MVC_RESFLAG = 2048;      { !resflag: a vote to put the flags back in their bases (7.5.3) }
+  MVC_ALL = 4095;
   { [Sprees]: the levels of a kill streak, and where the message of each goes }
   MAX_SPREE_LEVELS = 12;
   SPREE_OFF = 0;
@@ -659,6 +660,7 @@ begin
   else if Key = 'allmapscommand' then Result := MVC_ALLMAPS
   else if Key = 'searchmapcommand' then Result := MVC_SEARCHMAP
   else if Key = 'listcommands' then Result := MVC_LISTS
+  else if Key = 'flagresetcommand' then Result := MVC_RESFLAG
   else Result := 0;
 end;
 

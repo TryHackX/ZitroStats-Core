@@ -258,6 +258,8 @@ const
   { the maps list from a file of the server's folder (Text, without .txt): [MapVote] ShuffleMapList,
     /randomizemaplist }
   ACT_MAPLIST_LOAD = 19;
+  { !resflag passed (7.5.3): the flags of Int 1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn points }
+  ACT_FLAG_RESET = 20;
   { the kinds of the marks of a tick (ZS_Climb_Mark field 3) }
   MARK_WR = 1;
   MARK_PB = 2;
@@ -358,9 +360,14 @@ const
   { which flags stand in their bases (Team = bit 0 the flag of Alpha, bit 1 of Bravo), sent when it
     changes: the time of a capture is the time the flag spent out of its base (API 28) }
   FLAG_INBASE = 6;
+  { !resflag ran (7.5.3): Team = the flags put back, Info = the flags asked for, in bits 2-3 those without a spawn
+    point, in bits 4-5 those left because of the object slots }
+  FLAG_RESET = 7;
   { ZS_Ev_Flag Info: taken in its base; the player is a bot (the flag's state only, no statistics) }
   FLAG_INFO_INBASE = 1;
   FLAG_INFO_BOT = 2;
+  { the Info of FLAG_INBASE (7.5.3): bits 0-1 are the flags the map has }
+  FLAG_INFO_EXISTS = 8;
 
   MF_SURVIVAL = 1;
   MF_REALISTIC = 2;
@@ -795,19 +802,106 @@ end;
   moment the new map has settled. }
 procedure ReportFlagState(Tick: Integer);
 var
-  Mask: Integer;
+  Mask, Have: Integer;
 begin
   Mask := 0;
+  Have := 0;
   if Map.RedFlag <> nil then
+  begin
+    Have := 1;
     if Map.RedFlag.InBase then
       Mask := 1;
+  end;
   if Map.BlueFlag <> nil then
+  begin
+    Have := Have or 2;
     if Map.BlueFlag.InBase then
       Mask := Mask or 2;
-  if Mask = FlagBaseMask then
+  end;
+  { the flags the map has go with it (7.5.3, for !resflag) }
+  if Mask + Have * 4 = FlagBaseMask then
     Exit;
-  FlagBaseMask := Mask;
-  ZS_Ev_Flag(0, FLAG_INBASE, Mask, 0, Tick, 0, 0);
+  FlagBaseMask := Mask + Have * 4;
+  ZS_Ev_Flag(0, FLAG_INBASE, Mask, Have or FLAG_INFO_EXISTS, Tick, 0, 0);
+end;
+
+{ !resflag (7.5.3): one flag back at a spawn point of its kind (5 Alpha's, 6 Bravo's; the server picks one of them
+  at random too), as the server's own respawn of a flag does it: the old object goes, a new one comes. Result:
+  0 done, 1 left (carried, in its base or not there), 2 no spawn point, 3 a free object slot below the flag (the
+  new flag would not take the slot of the old one) }
+function ResetFlag(Team: Integer): Integer;
+var
+  Flag: TActiveFlag;
+  Obj: TActiveMapObject;
+  NewFlag: TNewMapObject;
+  i, n, Pick, Slot: Integer;
+  X, Y: Single;
+begin
+  Result := 1;
+  if Team = TEAM_ALPHA then Flag := Map.RedFlag else Flag := Map.BlueFlag;
+  if Flag = nil then Exit;
+  if (not Flag.Active) or Flag.InBase then Exit;
+  { a carried flag stays with its carrier: a player carries the flag of the other team }
+  for i := 1 to 32 do
+    if Players[i].Active then
+      if Players[i].Flagger and (Players[i].Team = 3 - Team) then Exit;
+  n := 0;
+  for i := 1 to 255 do
+    if Map.Spawns[i].Active then
+      if Map.Spawns[i].Style = Team + 4 then n := n + 1;
+  if n = 0 then begin Result := 2; Exit; end;
+  Pick := Random(0, n) + 1;
+  if Pick > n then Pick := n;
+  X := 0; Y := 0;
+  n := 0;
+  for i := 1 to 255 do
+    if Map.Spawns[i].Active then
+      if Map.Spawns[i].Style = Team + 4 then
+      begin
+        n := n + 1;
+        if n = Pick then
+        begin
+          X := Map.Spawns[i].X;
+          Y := Map.Spawns[i].Y;
+          Break;
+        end;
+      end;
+  { the server puts a new object in the first free slot: with none below, the new flag takes the old one's }
+  Slot := Flag.ID;
+  for i := 1 to Slot - 1 do
+    if not Map.Objects[i].Active then begin Result := 3; Exit; end;
+  Flag.Kill;
+  NewFlag := TNewMapObject.Create;
+  try
+    NewFlag.Style := Team;
+    NewFlag.X := X;
+    NewFlag.Y := Y;
+    Obj := Map.AddObject(NewFlag);
+  finally
+    NewFlag.Free;
+  end;
+  if Obj <> nil then Result := 0;
+end;
+
+procedure ResetFlags(Mask, Tick: Integer);
+var
+  Team, Bit, Done, Info: Integer;
+begin
+  Done := 0;
+  Info := Mask and 3;
+  for Team := TEAM_ALPHA to TEAM_BRAVO do
+  begin
+    if Team = TEAM_ALPHA then Bit := 1 else Bit := 2;
+    if (Mask and Bit) <> 0 then
+      case ResetFlag(Team) of
+        0: Done := Done or Bit;
+        2: Info := Info or (Bit * 4);
+        3: Info := Info or (Bit * 16);
+      end;
+  end;
+  { the state of the flags goes again at the next tick }
+  FlagBaseMask := -1;
+  ZS_Ev_Flag(0, FLAG_RESET, Done, Info, Tick, 0, 0);
 end;
 
 procedure SendSample(Player: TActivePlayer; Weapon, Ammo, Tick: Integer);
@@ -1674,6 +1768,8 @@ begin
     end
     else if Kind = ACT_CLIMB_GHOST then
       ClimbGhost(ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3), ZS_Action_Int(6), Text)
+    else if Kind = ACT_FLAG_RESET then
+      ResetFlags(ZS_Action_Int(1), Game.TickCount)
     else if Kind = ACT_MAPLIST_LOAD then
     begin
       { the library wrote the list (the shuffled one); the check of the list sends it back once loaded. The
@@ -3364,7 +3460,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 7.5.0 started, loading data in the background.');
+  WriteLn('[ZitroStats] 7.5.3 started, loading data in the background.');
 end;
 
 initialization

@@ -369,6 +369,33 @@ begin
   Push(Ev);
 end;
 
+{ a flag event of main.pas: a player's (Slot > 0) or one without a player (FLAG_INBASE, FLAG_RESET) }
+procedure FlagEv(Slot, Kind, I1, I2: LongInt);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeFlag);
+  Ev.Slot := Slot;
+  Ev.I[0] := Kind;
+  Ev.I[1] := I1;
+  Ev.I[2] := I2;
+  Push(Ev);
+end;
+
+{ a file with exactly these bytes (no line end) }
+procedure MakeRaw(const Path, Text: AnsiString);
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Path, fmCreate);
+  try
+    if Text <> '' then
+      F.WriteBuffer(Text[1], Length(Text));
+  finally
+    F.Free;
+  end;
+end;
+
 function MapStat(const Name: AnsiString; What: LongInt): LongInt;
 var
   M: LongInt;
@@ -1316,7 +1343,7 @@ begin
   Chat(4, '!zitro');
   Step;
   Check('!zitro with MapsCommand = 0: !maps left out of the grid and of the legend',
-    SaidLine(4, '!votemap map*       /votemap map*       !allmaps [pg|map]   !searchmap t* [pg]') and
+    SaidLine(4, '!votemap map*       /votemap map*       !allmaps [pg|map]   !searchmap t* [pg]  !resflag') and
     SaidLine(4, '!top p / !topmaps, !allmaps map = the page around that player or map  !top m = !topby m'));
   SetCfg(3, MVC_ALL);
   Acts.Clear;
@@ -1532,6 +1559,132 @@ begin
   Chat(5, '!lists');
   Step;
   Check('lists that cannot be read: said', SaidLine(5, 'The map lists of the website cannot be read on this server now.'));
+
+  { ---- 7.5.3: a rotation the website changed (mapslist.txt loaded again) is shuffled again with ShuffleMapList = 1 ---- }
+  MakeFile(Root + PathDelim + 'mapslist.txt', LIST5);
+  DeleteFile(Root + PathDelim + 'script' + PathDelim + 'rotation.ack');
+  MakeRaw(Root + PathDelim + 'script' + PathDelim + 'rotation.request', '0123456789abcdef0123456789abcdef');
+  { PollRotation reads the request at most every 5 s }
+  Sleep(5300);
+  Acts.Clear;
+  CurTick := CurTick + 60;
+  TickEv(450);
+  Step;
+  k := IndexOfAct(Acts, ACT_MAPLIST_LOAD, 'mapslist');
+  Check('7.5.3 rotation: the request of the website loads mapslist.txt', (k >= 0) and (TextOf(Acts[k]) = 'mapslist'));
+  Acts.Clear;
+  MapList(LIST5, 1, MAPLIST_CHANGED);
+  Step;
+  Check('7.5.3 rotation: the list of the file is confirmed, then shuffled again (ShuffleMapList = 1)',
+    FileExists(Root + PathDelim + 'script' + PathDelim + 'rotation.ack') and
+    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and
+    Written('maps list shuffled after the change of the rotation (ShuffleMapList): 5 maps'));
+  Acts.Clear;
+  MapList(LIST5, 1, MAPLIST_CHANGED);
+  Step;
+  Check('7.5.3 rotation: a confirmed request is not shuffled twice', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+
+  { ---- 7.5.3: !resflag, a vote of the chat to put the flags back in their bases ---- }
+  { the vote of !randomlist 7 above passed: its map change comes now }
+  MapBefore('ctf_Ash');
+  CurTick := CurTick + 60;
+  MapAfter('ctf_Ash', GS_CTF);
+  Join(6, 'Finn', 'S9006', TEAM_BRAVO, 1, 0);
+  Join(7, 'Gina', 'S9007', TEAM_ALPHA, 1, 0);
+  CurTick := CurTick + 60;
+  TickEv(440);
+  Step;
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Step;
+  Check('!resflag before main.pas 7.5.3 said which flags the map has: refused',
+    SaidLine(5, 'The flag reset needs main.pas 7.5.3 or newer on this server.') and not VoteActive);
+  FlagEv(0, FLAG_INBASE, 3, 3 or FLAG_INFO_EXISTS);
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Step;
+  Check('!resflag with both flags in their bases: nothing to reset',
+    SaidLine(5, 'Every flag is in its base or carried: nothing to reset.') and not VoteActive);
+  FlagEv(0, FLAG_INBASE, 2, 3 or FLAG_INFO_EXISTS);
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Step;
+  Check('!resflag keeps the cooldown of the starter of a map vote', Said(5, 'before you start another vote.') and
+    not VoteActive);
+  Acts.Clear;
+  Chat(6, '!resflag');
+  Step;
+  Check('!resflag: a vote of the chat for the red flag, no dialog of Soldat',
+    Told('Finn wants the red flag back in the base: !v or !resflag to vote, 20 s, 60% needed (1/3).') and VoteActive and
+    (Count(Acts, ACT_VOTE_START, -1, '') = 0));
+  Acts.Clear;
+  Chat(7, '!map run');
+  Step;
+  Check('a map vote waits for the flag reset, with the keys of that vote',
+    Said(7, 'A vote for the flag reset is running (') and Said(7, '!v or !resflag to vote for it.') and
+    (Count(Acts, ACT_VOTE_START, -1, '') = 0));
+  Acts.Clear;
+  Chat(5, '!v');
+  Step;
+  k := IndexOfAct(Acts, ACT_FLAG_RESET, '');
+  Check('!v passes the flag reset: main.pas is asked for the red flag, no map change',
+    Told('Eve voted for the flag reset (2/3, 60% needed).') and Told('The flag reset passed (2/3).') and (k >= 0) and
+    (P1Of(Acts[k]) = 1) and (Count(Acts, ACT_MAP_CHANGE, -1, '') = 0) and (Count(Acts, ACT_VOTE_END, -1, '') = 0) and
+    not VoteActive);
+  Acts.Clear;
+  FlagEv(0, FLAG_RESET, 1, 1);
+  Step;
+  Check('main.pas put the red flag back: everybody hears it', Told('The red flag is back in its base.'));
+  { both out: Gina starts, Eve says yes with !resflag (her cooldown does not hold a yes) }
+  FlagEv(0, FLAG_INBASE, 0, 3 or FLAG_INFO_EXISTS);
+  Acts.Clear;
+  Chat(7, '!resflag');
+  Chat(5, '!resflag');
+  Step;
+  k := IndexOfAct(Acts, ACT_FLAG_RESET, '');
+  Check('!resflag of a second player is a yes: both flags asked for', Told('Gina wants the flags back in the base') and
+    (k >= 0) and (P1Of(Acts[k]) = 3));
+  Acts.Clear;
+  FlagEv(0, FLAG_RESET, 2, 3 or 4);
+  Step;
+  Check('the answer of main.pas: the blue flag back, the red one without a spawn point (no line for the players)',
+    Told('The blue flag is back in its base.') and (Count(Acts, ACT_BROADCAST, -1, 'red flag') = 0));
+  Acts.Clear;
+  FlagEv(0, FLAG_RESET, 0, 1);
+  Step;
+  Check('a flag taken meanwhile: left as it was', Told('The flag reset left the red flag as it was: taken or back in the base meanwhile.'));
+  { a carried flag stays with its carrier }
+  CurTick := CurTick + 60 * 50;
+  TickEv(380);
+  FlagEv(6, FLAG_GRAB, TEAM_ALPHA, 0);
+  FlagEv(0, FLAG_INBASE, 2, 3 or FLAG_INFO_EXISTS);
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Step;
+  Check('!resflag with the red flag carried: nothing to reset',
+    SaidLine(5, 'Every flag is in its base or carried: nothing to reset.') and not VoteActive);
+  FlagEv(6, FLAG_DROP, TEAM_ALPHA, 0);
+  SetCfg(3, MVC_ALL and not MVC_RESFLAG);
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Chat(5, '!zitro');
+  Step;
+  Check('FlagResetCommand = 0: no answer, !zitro leaves it out', (Count(Acts, ACT_CONSOLE, 5, '!resflag') = 0) and
+    (Count(Acts, ACT_CONSOLE, 5, 'reset') = 0) and (Count(Acts, ACT_BROADCAST, -1, '') = 0) and not VoteActive);
+  SetCfg(3, MVC_ALL);
+  Acts.Clear;
+  Chat(5, '!zitro');
+  Step;
+  Check('!zitro names !resflag', Said(5, '!resflag'));
+  Acts.Clear;
+  Chat(5, '!resflag');
+  Step;
+  Check('!resflag after the drop: the vote starts', Told('Eve wants the red flag back in the base') and VoteActive);
+  Acts.Clear;
+  MapBefore('ctf_Ash');
+  Step;
+  Check('a map change ends the flag reset like a map vote', Told('The map is changing: the vote for the flag reset is over.') and
+    not VoteActive and (Count(Acts, ACT_VOTE_END, -1, '') = 0));
 
   Check('every line fits LINE_W', AllFit(Worst));
   if Worst <> '' then

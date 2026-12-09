@@ -103,3 +103,11 @@ function logout(): void
     $_SESSION = [];
     session_regenerate_id(true);
 }
+
+// 7.5.3: the logout of the panel (its menu): the admin goes, a player signed in on the same browser stays
+function admin_logout(): void
+{
+    unset($_SESSION['admin'], $_SESSION['admin_since'], $_SESSION['admin_seen'], $_SESSION['admin_tag'], $_SESSION['reauth_fails']);
+    session_regenerate_id(true);
+    $_SESSION['csrf'] = bin2hex(random_bytes(32));
+}

@@ -1,8 +1,18 @@
-# ZitroStats 7.5.2 installation and upgrade guide
+# ZitroStats 7.5.3 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.5.2 to 7.5.3
+
+The library, `main.pas` and the website change; the map rotation worker stays as in 7.5.2. The settings of the game keep working: the new key `[MapVote] FlagResetCommand` has its default (1), described in `settings.example.ini`.
+
+1. Apply the website grants as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). They add the columns of the chat mutes to `zs_web_members` and create `zs_web_chat_lines`, the lines written from the website that the moderation sees (`tools/community.sql`).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website).
+3. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.5.3 started`.
+
+**What changes.** `!resflag` starts a vote of the chat that puts the flags nobody carries back in their bases (Capture the Flag and Infiltration), with the rules of the map vote. With `ShuffleMapList = 1` the maps list is shuffled again after a change of the rotation from the website. **Admin → Server data** merges two accounts of a server (as `/zs_merge`), and on the account's page a player signed in through Steam moves the account of a computer into the Steam profile with its password from the game; both need the library of 7.5.3 (an older one refuses them). The moderation mutes accounts in the chat of the website, and the admin panel has its own **Log out**.
 
 ## Upgrade from 7.5.1 to 7.5.2
 

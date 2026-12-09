@@ -158,7 +158,7 @@ const
     'lists list maplistid randomlist ' +
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
     'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
-    'randomranked maprandomranked rankedmaps maprankedlist rankedlist ' +
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag ' +
     'mapplayerstats mapplayerotherstats mapplayerweapstats mapplayerrivals mapplayermatchup playerheatmap ' +
     'playermaps rivals versus playermatchup maprivals mapmatchup ' +
     'mapplayerstatsi mapplayerotherstatsi mapplayerweapstatsi mapplayerrivalsi mapplayermatchupi playerheatmapi ' +

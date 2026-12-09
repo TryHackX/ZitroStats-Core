@@ -566,8 +566,41 @@ begin
     Exit(WebRestore(Reason, By));
   if (A = 'seasonfix') or (A = 'seasondel') or (A = 'seasonend') then
     Exit(WebSeasonAction(A, Value, Reason, By));
+  if A = 'merge' then
+    Exit(WebMerge(Value, By));
   Handled := False;
   Result := '';
+end;
+
+{ 7.5.3: two accounts in one, as /zs_merge does after /yes, with the backup before it: the admins' "Merge accounts"
+  (Admin -> Server data) and a player who moves an account without Steam to his Steam account (the website checks
+  the password of the old account). Value "<#from>><#into>"; the merged account keeps the identity of #into, so a
+  Steam account never goes into one without Steam, and #from must not be playing (RunPendingOp checks it again). }
+function TZSEngine.WebMerge(const Value, By: AnsiString): AnsiString;
+var
+  P, FromId, IntoId, Src, Dst: LongInt;
+begin
+  P := Pos('>', Value);
+  if P = 0 then
+    Exit('refused: two accounts are needed');
+  FromId := StrToIntDef(Trim(Copy(Value, 1, P - 1)), 0);
+  IntoId := StrToIntDef(Trim(Copy(Value, P + 1, 12)), 0);
+  Src := DB.IndexOfId(FromId);
+  Dst := DB.IndexOfId(IntoId);
+  if (FromId <= 0) or not DB.Valid(Src) then
+    Exit('refused: no account #' + IntToStr(Max(0, FromId)));
+  if (IntoId <= 0) or not DB.Valid(Dst) then
+    Exit('refused: no account #' + IntToStr(Max(0, IntoId)));
+  if Src = Dst then
+    Exit('refused: the same account twice');
+  if FReadOnly or (Writer = nil) then
+    Exit('refused: the database is read-only');
+  if IsRealSteam(DB.Profiles[Src]^.ActiveSteam) and not IsRealSteam(DB.Profiles[Dst]^.ActiveSteam) then
+    Exit(Format('refused: #%d is a Steam account and #%d is not', [FromId, IntoId]));
+  if Identity.SlotOfProfile(FromId) > 0 then
+    Exit(Format('refused: #%d is playing now', [FromId]));
+  Result := WebOperation(OP_MERGE, '', FromId, IntoId, By, Format('account #%d %s is merged into #%d %s',
+    [FromId, DB.Profiles[Src]^.ActiveName, IntoId, DB.Profiles[Dst]^.ActiveName]));
 end;
 
 { ---------------- 7.5.0: the tab "Game settings" (zs_setedit, zs_settings_requests) ----------------

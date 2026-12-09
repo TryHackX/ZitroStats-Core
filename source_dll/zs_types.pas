@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.5.0';
+  ZS_VERSION_STR = '7.5.3';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -105,10 +105,16 @@ const
   { no player: which flags stand in their bases now (I[1]: bit 0 the flag of Alpha, bit 1 of Bravo);
     main.pas sends it when that changes, so a flag pushed out by a blast starts its time too }
   FLAG_INBASE = 6;
+  { 7.5.3, no player: !resflag ran in main.pas - I[1] the flags put back, I[2] the flags it was asked for (bit 0
+    the flag of Alpha, bit 1 of Bravo) }
+  FLAG_RESET = 7;
   { ZS_Ev_Flag Info (I[2]): the flag was taken in its base; the player is a bot (only the state of the
     flag follows a bot, no statistics) }
   FLAG_INFO_INBASE = 1;
   FLAG_INFO_BOT = 2;
+  { the Info of FLAG_INBASE from main.pas 7.5.3: bits 0-1 are the flags the map has (bit 0 Alpha's, bit 1
+    Bravo's), for !resflag }
+  FLAG_INFO_EXISTS = 8;
   { TMatchState.FlagOutTick: the flag is out of its base, since when nobody knows }
   FLAG_OUT_UNKNOWN = -1;
 
@@ -183,6 +189,9 @@ const
   { the maps list of the server from a file of its folder (Text: the name without .txt): main.pas loads it
     with Game.LoadList ([MapVote] ShuffleMapList, /randomizemaplist) }
   ACT_MAPLIST_LOAD = 19;
+  { 7.5.3, !resflag passed: main.pas puts the flags of P1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn
+    points - those nobody carries and that do not stand at home - and answers with FLAG_RESET }
+  ACT_FLAG_RESET = 20;
 
   { P1 of ACT_CLIMB_MAP }
   CF_BOOST_KITS = 16;

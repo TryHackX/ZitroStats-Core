@@ -48,6 +48,13 @@ const
   MVR_STARTED = 1;
   MVR_VOTED = 2;
 
+  { what the vote that runs is about (TMapVoteData.Kind, 7.5.3): a map, or the flags back in their bases
+    (!resflag: the chat only, no dialog of Soldat, the rules of the map vote) }
+  MVK_MAP = 0;
+  MVK_FLAGS = 1;
+  { the name of the flag vote in the lines of the vote ("X voted for the flag reset") }
+  MV_FLAGS_TARGET = 'the flag reset';
+
   { the filters of the random maps of a climb server (MapVoteRandomFiltered) }
   MVF_UNPLAYED = 1;        { !randommapunplayed: the player started no run there }
   MVF_UNCAPPED = 2;        { !randomuncaped: the player has no time there (in any mode) }
@@ -139,6 +146,7 @@ type
     ScanReported: Boolean;         { the first scan was written to the server console }
     { the vote that runs }
     Active: Boolean;
+    Kind: LongInt;                 { MVK_MAP or MVK_FLAGS (!resflag) }
     Target: AnsiString;
     TargetIsNext: Boolean;         { the next map of the list: Map.NextMap moves the list on }
     StarterName: AnsiString;
@@ -160,6 +168,10 @@ type
     PrevMap: AnsiString;           { the map played before CurMap }
     KickVoteUntil: LongInt;        { Soldat's kick vote may run until this tick }
     Starters: array of TMapVoteStarter;
+    { 7.5.3, !resflag: the flags of the map (bit 0 Alpha's, bit 1 Bravo's), as main.pas 7.5.3 reports them with
+      FLAG_INBASE; FlagsKnown stays False with an older main.pas }
+    FlagsKnown: Boolean;
+    FlagExists: LongInt;
   end;
 
 { the scan itself (the thread runs it; the tests call it) }

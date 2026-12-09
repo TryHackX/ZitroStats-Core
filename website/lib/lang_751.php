@@ -22,7 +22,7 @@ function lang_words_751(): array
         'acc_unlink_q_many' => 'Unlink %s from this account? The other profiles of its game account (%d) go with it. Its password links them again.',
         'acc_unlinked' => 'Unlinked: %s.',
         'acc_link_signin' => 'This game profile is linked to an account of the website: sign in with that account (for example with Steam).',
-        'acc_none_here_link' => 'Do you play there without Steam? Link that profile below.',
+        'acc_none_here_link' => 'Played there without Steam? Those statistics are on the account of your computer: set its password in the game with /register, join once through Steam, then move that account into this one below.',
         // the window that confirms an operation of the panel
         'guard_text' => 'Confirm with your password.', 'guard_text_captcha' => 'Confirm with your password and the verification.',
         'guard_captcha' => 'Complete the verification first.', 'captcha_save' => 'Save the CAPTCHA settings',
@@ -48,7 +48,7 @@ function lang_words_751(): array
         'acc_unlink_q_many' => 'Odłączyć %s od tego konta? Razem z nim odłączysz pozostałe profile jego konta z gry (%d). Hasło połączy je ponownie.',
         'acc_unlinked' => 'Odłączono: %s.',
         'acc_link_signin' => 'Ten profil z gry jest połączony z kontem strony: zaloguj się tamtym kontem (np. przez Steam).',
-        'acc_none_here_link' => 'Grasz tam bez Steam? Połącz ten profil poniżej.',
+        'acc_none_here_link' => 'Konto grane tam bez Steam? Jego statystyki są na koncie komputera: ustaw mu hasło w grze komendą /register, wejdź raz przez Steam, potem przenieś je do tego konta poniżej.',
         'guard_text' => 'Potwierdź swoim hasłem.', 'guard_text_captcha' => 'Potwierdź hasłem i weryfikacją.',
         'guard_captcha' => 'Najpierw ukończ weryfikację.', 'captcha_save' => 'Zapisz ustawienia CAPTCHA',
         'live_chat_hide' => 'Schowaj czat', 'live_chat_show' => 'Pokaż czat',

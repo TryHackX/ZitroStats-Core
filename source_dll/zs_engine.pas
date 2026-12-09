@@ -862,6 +862,8 @@ type
     function SeasonsRework(Apply, RemoveEmpty: Boolean; DeleteId: LongInt; const DeleteStart: AnsiString;
       out What: AnsiString): LongInt;
     function WebSeasonAction(const A, Value, Reason, By: AnsiString): AnsiString;
+    { 7.5.3: /zs_merge from the website - Value "<#from>><#into>" }
+    function WebMerge(const Value, By: AnsiString): AnsiString;
     procedure RollSeasonNow;
     function TrashDirOf(const BackupName: AnsiString): AnsiString;
     procedure TrashRemovedReplays(const BackupName: AnsiString);
@@ -972,7 +974,15 @@ type
     procedure MvAction(Kind, P1: LongInt; const Text: AnsiString);
     procedure MvFinish(const Outcome, Line: AnsiString; Color: LongInt);
     procedure MvPass(const Line: AnsiString);
-    procedure MvStart(Slot: LongInt; const Target: AnsiString; Key: LongInt);
+    procedure MvStart(Slot: LongInt; const Target: AnsiString; Key, Kind: LongInt);
+    { the line of a vote that passed: "<map> won the vote (2/3)" or the flag reset's own }
+    function MvWonLine(Yes, Voters: LongInt): AnsiString;
+    { how a player votes in the vote that runs: a flag reset has no dialog of Soldat (no F12) }
+    function MvKeysNow: AnsiString;
+    function FlagVoteKeys: AnsiString;
+    { 7.5.3: main.pas answered ACT_FLAG_RESET (FLAG_RESET): Done the flags put back, Asked those of the vote and
+      in bits 2-3 those without a spawn point, in bits 4-5 those the rule of the object slots kept }
+    procedure FlagResetDone(Done, Asked: LongInt);
     procedure MvSayNoVote(Slot: LongInt);
     function MvStarterKey(Slot: LongInt): LongInt;
     function MvCooldownLeft(Key: LongInt): LongInt;
@@ -1266,6 +1276,10 @@ type
 
     { the map vote, for the commands (zs_cmd_mapvote.inc) }
     function MapVoteRequest(Slot: LongInt; const Target: AnsiString): LongInt;
+    { 7.5.3, !resflag: a vote to put the flags back in their bases (a yes when that vote runs) }
+    function FlagVoteRequest(Slot: LongInt): LongInt;
+    { the flags a reset would put back now: on the map, nobody carries them, not at home (bit 0 Alpha's) }
+    function FlagResetMask: LongInt;
     procedure MapVoteYes(Slot: LongInt);
     function MapVoteCancel: Boolean;
     function MapVoteLate(Slot: LongInt; const Text: AnsiString): Boolean;

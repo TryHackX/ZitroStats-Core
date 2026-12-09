@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.5.2
+## ZitroStats 7.5.3
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,16 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.5.2 do 7.5.3
+
+Zmieniają się biblioteka, `main.pas` i strona; proces rotacji map zostaje jak w 7.5.2. Ustawienia gry działają dalej: nowy klucz `[MapVote] FlagResetCommand` ma wartość domyślną (1), opisaną w `settings.example.ini`.
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). Dodają one do `zs_web_members` kolumny wyciszeń czatu i tworzą `zs_web_chat_lines`, wiadomości wysłane ze strony, które widzi moderacja (`tools/community.sql`).
+2. Wymień pliki strony.
+3. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.5.3 started`.
+
+**Co się zmienia.** `!resflag` uruchamia głosowanie na czacie, które odstawia do baz flagi, których nikt nie niesie (Capture the Flag i Infiltration), na zasadach głosowania na mapę. Przy `ShuffleMapList = 1` lista map jest ponownie tasowana po zmianie rotacji ze strony. **Admin → Dane serwera** scala dwa konta serwera (jak `/zs_merge`), a na stronie konta, po zalogowaniu przez Steam, konto komputera można przenieść do profilu Steam, podając jego hasło z gry; obie operacje wymagają biblioteki 7.5.3 (starsza je odrzuca). Moderacja wycisza konta na czacie strony, a panel administratora ma własny przycisk **Wyloguj**.
 
 ## Aktualizacja z 7.5.1 do 7.5.2
 

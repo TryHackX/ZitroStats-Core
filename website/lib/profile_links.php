@@ -11,8 +11,9 @@ declare(strict_types=1);
 // map (community_profile_owner, follow_owners), and it signs in with the member's account only. A new registration of
 // a single profile changes its identity and ends the link. The table keeps keyed hashes only (community_owner), as the
 // other tables of the community do.
-
-const PROFILE_LINKS_MAX = 20;
+// 7.5.3: a player no longer links an account here: they move it into their Steam account (profile_move), and the game
+// merges the two. The links made before stay until their owner unlinks them; a move links the old sign-in to the Steam
+// account, so it signs in there.
 
 function profile_links_ready(): bool
 {
@@ -100,36 +101,6 @@ function profile_links_of(string $ownerHex, bool $drop = false): array
     return $out;
 }
 
-// Links the account of the game of the profile $login (a name or #number) of server $sid to the signed-in account $user
-// (player_current) with its password: 'ok' ($linked: the profile), 'mine' (on the account already), 'limit', or the
-// answer of the check of the password ('bad', 'locked', 'wait', 'busy'). The password proves the account of the game:
-// one linked to another member before moves to this one, and so do the links it made while it signed in itself.
-function profile_link_add(array $user, int $sid, string $login, string $pass, ?array &$linked = null): string
-{
-    $linked = null;
-    if (!profile_links_ready() || !isset(registered_servers()[$sid])) return 'bad';
-    $candidate = null;
-    $status = player_password_check($sid, trim($login), $pass, $candidate);
-    if ($status !== 'ok') return $status;
-    if (!is_array($candidate)) return 'bad';
-    $csid = (int) $candidate['server_id'];
-    $cpid = (int) $candidate['profile_id'];
-    $identity = profile_identity($csid, $cpid);
-    if ($identity === null) return 'bad';
-    $hex = community_owner($identity);
-    $owner = community_owner((string) $user['key']);
-    if (hash_equals($owner, $hex)) return 'mine';
-    foreach ($user['profiles'] as $p) if ((int) $p['server_id'] === $csid && (int) $p['profile_id'] === $cpid) return 'mine';
-    if (count(profile_links_of($owner, true)) >= PROFILE_LINKS_MAX) return 'limit';
-    q('INSERT INTO zs_web_profile_links (linked, owner, server_id, profile_id, account_id, created) VALUES (UNHEX(?), UNHEX(?), ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE owner=VALUES(owner), server_id=VALUES(server_id), profile_id=VALUES(profile_id), account_id=VALUES(account_id), created=VALUES(created)',
-        [$hex, $owner, $csid, $cpid, max(0, (int) ($candidate['account_id'] ?? 0)), time()]);
-    q('UPDATE zs_web_profile_links SET owner=UNHEX(?) WHERE owner=UNHEX(?)', [$owner, $hex]);
-    profile_links_forget();
-    $linked = $candidate;
-    return 'ok';
-}
-
 // Unlinks the account of the game of a profile from the signed-in account; true when it was linked to it
 function profile_link_remove(array $user, int $sid, int $pid): bool
 {
@@ -142,21 +113,253 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
     return $done;
 }
 
-// The card that links an account of the game on the account's page: closed, or open where the chosen server has no
-// profile of the account and after a refusal. The captcha of the sign-in of players goes with it when one is asked.
-function profile_link_form(bool $open, string $actionUrl, string $csrf): string
+// ---------------- 7.5.3: an account without Steam moved into the Steam account ----------------
+// A player who played without Steam (an account of the computer, with a password from the game: /register) and plays
+// with Steam now moves that account into the profile of their Steam account on the same server. The game merges them as
+// an admin's /zs_merge does, with a backup before it: kills, points, climb times and runs add up in the Steam profile
+// and the old account is gone (a later game without Steam on that computer starts a new, empty one: the game never
+// joins a computer to a Steam account by itself). The password of the old account proves it is the player's. What the
+// old account kept on the website (favourites, ratings, lists, follows, notifications) moves to the Steam account at
+// once, and its sign-in leads to the Steam account. An admin merges any two accounts in Admin -> Server data.
+
+// Steam profiles only: a profile without Steam is an account of a computer
+function profile_is_steam(?array $p): bool
 {
-    if (!profile_links_ready()) return '';
+    return $p !== null && !in_array(trim((string) ($p['site_steam'] ?? '')), ['', '0', 'S0'], true);
+}
+
+// A merge for the game (zs_climb_decisions, as the operations of Admin -> Server data): $from into $into on $sid.
+// $by: who asked (the admin, or "player:" and the name). $reason: "<new owner>:<old owner>" (hex) of a player's move,
+// whose website data moved already; ":<old owner>" of an admin's merge, whose data moves once the game merged them.
+function profile_merge_queue(int $sid, int $from, int $into, string $by, ?string $reason = null): void
+{
+    q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, ?, ?, NULL, ?)',
+        [$sid, 'merge', $reason, mb_substr($by, 0, 64), $from . '>' . $into]);
+}
+
+// whether profile $pid of server $sid is the only profile its sign-in has: a merge of it ends that sign-in, so what its
+// owner kept on the website goes along
+function profile_identity_sole(int $sid, int $pid): bool
+{
+    $identity = profile_identity($sid, $pid);
+    if ($identity === null) return false;
+    if (str_starts_with($identity, 'steam:')) return count(player_steam_profiles(substr($identity, 6))) <= 1;
+    if (str_starts_with($identity, 'game:') || !has_table('zs_web_login_directory')) return true;
+    $aid = (int) val('SELECT account_id FROM zs_web_login_directory WHERE server_id=? AND profile_id=?', [$sid, $pid]);
+    return $aid <= 0 || (int) val('SELECT COUNT(*) FROM zs_web_login_directory WHERE account_id=?', [$aid]) <= 1;
+}
+
+// the moves a member asked for, newest first (their rows of zs_climb_decisions)
+function profile_moves_of(string $ownerHex, int $limit = 5): array
+{
+    if (!preg_match('/^[a-f0-9]{64}$/D', $ownerHex)) return [];
+    return rows("SELECT id, server_id, action, value, reason, map_name, admin, created_at, applied_at, result, " . server_op_ages_sql()
+        . " FROM zs_climb_decisions WHERE action='merge' AND run_id=0 AND reason LIKE ? ORDER BY id DESC LIMIT " . max(1, min(20, $limit)), [$ownerHex . ':%']);
+}
+
+// Moves the account of the game of profile $login (a name or #number) of server $sid into the Steam profile of the
+// signed-in account on that server: 'ok' ($info: from, into, the names), 'steam_only' (not signed in with Steam),
+// 'none_here' (the Steam account has no profile there yet), 'is_steam' (that profile plays with Steam), 'mine',
+// 'op_busy' (an operation of that server waits), or the answer of the check of the password.
+function profile_move(array $user, int $sid, string $login, string $pass, ?array &$info = null): string
+{
+    $info = null;
+    if (!profile_links_ready() || !server_ops_ready() || !isset(registered_servers()[$sid])) return 'bad';
+    $key = (string) $user['key'];
+    if (!str_starts_with($key, 'steam:')) return 'steam_only';
+    $into = null;
+    foreach ($user['profiles'] as $p) {
+        if ((int) $p['server_id'] === $sid && empty($p['linked'])) {
+            $into = $p;
+            break;
+        }
+    }
+    if ($into === null) return 'none_here';
+    $candidate = null;
+    $status = player_password_check($sid, trim($login), $pass, $candidate);
+    if ($status !== 'ok') return $status;
+    if (!is_array($candidate) || (int) $candidate['server_id'] !== $sid) return 'bad';
+    $from = (int) $candidate['profile_id'];
+    if ($from === (int) $into['profile_id']) return 'mine';
+    if (profile_is_steam(row('SELECT site_steam FROM zs_players WHERE server_id=? AND profile_id=?', [$sid, $from]))) return 'is_steam';
+    if (server_op_open($sid) !== null) return 'op_busy';
+    $identity = profile_identity($sid, $from);
+    $owner = community_owner($key);
+    $old = $identity !== null ? community_owner($identity) : '';
+    community_atomic(static function () use ($sid, $from, $into, $owner, $old, $key, $candidate): void {
+        if ($old !== '' && !hash_equals($old, $owner)) {
+            member_rekey($old, $owner, $key);
+            // its sign-in leads to the Steam account (as a linked one does): until the game merged it, and for the
+            // profiles of its other servers
+            q('INSERT INTO zs_web_profile_links (linked, owner, server_id, profile_id, account_id, created) VALUES (UNHEX(?), UNHEX(?), ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE owner=VALUES(owner), server_id=VALUES(server_id), profile_id=VALUES(profile_id), account_id=VALUES(account_id)',
+                [$old, $owner, $sid, $from, max(0, (int) ($candidate['account_id'] ?? 0)), time()]);
+        }
+        profile_merge_queue($sid, $from, (int) $into['profile_id'], 'player:' . (string) $into['name'], $owner . ':' . $old);
+    });
+    profile_links_forget();
+    $info = ['from' => $from, 'into' => (int) $into['profile_id'], 'from_name' => (string) ($candidate['name'] ?? '#' . $from), 'into_name' => (string) $into['name']];
+    return 'ok';
+}
+
+// What a member kept on the website moves from the old owner to the new one (both hex). A row the new owner has of the
+// same thing (a favourite, a follow, a vote) stays and the old one goes. The ratings move with the voter of the new
+// identity ($identity, as rating_account_hash takes it; without it they stay where they are).
+function member_rekey(string $old, string $new, ?string $identity = null): void
+{
+    if (!preg_match('/^[a-f0-9]{64}$/D', $old) || !preg_match('/^[a-f0-9]{64}$/D', $new) || hash_equals($old, $new)) return;
+    member_rekey_member($old, $new);
+    // the tables with a key of the owner: the old rows the new owner has already are left out, then deleted
+    foreach (['zs_web_favorites', 'zs_web_member_privacy', 'zs_web_follows', 'zs_web_follow_marks', 'zs_web_tier_votes'] as $table) {
+        if (!has_table($table)) continue;
+        q("UPDATE IGNORE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
+        q("DELETE FROM $table WHERE owner=UNHEX(?)", [$old]);
+    }
+    foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links'] as $table) {
+        if (has_table($table)) q("UPDATE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
+    }
+    // the website may only add and delete these
+    foreach (['zs_web_request_votes' => 'request_id', 'zs_web_list_pins' => 'list_id'] as $table => $col) {
+        if (!has_table($table)) continue;
+        q("INSERT IGNORE INTO $table ($col, owner, created) SELECT $col, UNHEX(?), created FROM $table WHERE owner=UNHEX(?)", [$new, $old]);
+        q("DELETE FROM $table WHERE owner=UNHEX(?)", [$old]);
+    }
+    if ($identity === null || !has_table('zs_web_member_ratings')) return;
+    // a rating counts once per account: its vote (zs_web_ratings, by the voter's hash) moves to the hash of the new one
+    $lists = false;
+    foreach (rows('SELECT server_id, kind, target, LOWER(HEX(voter)) AS voter FROM zs_web_member_ratings WHERE owner=UNHEX(?) FOR UPDATE', [$old]) as $r) {
+        $key = [(int) $r['server_id'], (string) $r['kind'], (string) $r['target']];
+        $shared = rating_shared((string) $r['kind']);
+        $lists = $lists || $r['kind'] === 'list';
+        if (val('SELECT 1 FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?', array_merge([$new], $key))) {
+            // the new account rated it too: its own rating stands
+            q('DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?', array_merge([$old], $key));
+        } else {
+            $voter = rating_account_hash($identity, ...$key);
+            q('UPDATE zs_web_member_ratings SET owner=UNHEX(?), voter=UNHEX(?) WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?',
+                array_merge([$new, $voter, $old], $key));
+            if ($shared) q('UPDATE IGNORE zs_web_ratings SET voter=UNHEX(?) WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)',
+                array_merge([$voter], $key, [(string) $r['voter']]));
+        }
+        if ($shared) q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', array_merge($key, [(string) $r['voter']]));
+    }
+    if ($lists) lists_rescore();
+}
+
+// The member of the old owner joins the new one: the row itself when the new owner has none yet, else the moderator's
+// role, the limits of the moderation that last longer and the choices the new one has not made.
+function member_rekey_member(string $old, string $new): void
+{
+    $o = row('SELECT * FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$old]);
+    if ($o === null) return;
+    $n = row('SELECT * FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$new]);
+    if ($n === null) {
+        q('UPDATE zs_web_members SET owner=UNHEX(?) WHERE owner=UNHEX(?)', [$new, $old]);
+        return;
+    }
+    $set = ['hold_until' => max((int) $n['hold_until'], (int) $o['hold_until']), 'flagged_at' => max((int) $n['flagged_at'], (int) $o['flagged_at'])];
+    if ($o['role'] === 'moderator') $set['role'] = 'moderator';
+    foreach (['rate', 'fav', 'chat'] as $what) {
+        if (!array_key_exists($what . '_until', $o) || (int) $o[$what . '_until'] <= (int) $n[$what . '_until']) continue;
+        $set[$what . '_until'] = (int) $o[$what . '_until'];
+        $set[$what . '_by'] = $o[$what . '_by'];
+        $set[$what . '_reason'] = (string) $o[$what . '_reason'];
+    }
+    foreach (['fav_visibility', 'rated_visibility'] as $c) if ($n[$c] === null && $o[$c] !== null) $set[$c] = $o[$c];
+    if ((int) $n['home_pid'] === 0 && (int) $o['home_pid'] > 0) $set += ['home_sid' => (int) $o['home_sid'], 'home_pid' => (int) $o['home_pid']];
+    q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
+        array_merge(array_values($set), [$new]));
+}
+
+// The merges the game finished ("done: account #A was merged into #B"): the website's own rows of profile A of that
+// server become B's (the follows of other members, the ratings of the player, a home profile), and after an admin's
+// merge what the owner of A kept moves to the owner of B. Each once (the rows done are kept in the site's state); a
+// merge the game skipped changes nothing here.
+function profile_merge_followups(): void
+{
+    static $done = false;
+    if ($done || !server_ops_ready() || !community_ready()) return;
+    $done = true;
+    try {
+        $rows = rows("SELECT id, server_id, reason, result FROM zs_climb_decisions WHERE action='merge' AND run_id=0 AND result LIKE 'done:%'
+            AND applied_at > NOW() - INTERVAL 30 DAY ORDER BY id LIMIT 200");
+        if (!$rows) return;
+        $seen = array_flip(array_map('intval', (array) (read_json_file(site_state_path('merges-done.json'), [], 4)['ids'] ?? [])));
+        $fresh = false;
+        foreach ($rows as $r) {
+            $id = (int) $r['id'];
+            if (isset($seen[$id])) continue;
+            $seen[$id] = true;
+            $fresh = true;
+            if (!preg_match('/^done: account #([0-9]+) was merged into #([0-9]+)/', (string) $r['result'], $m)) continue;
+            [$sid, $from, $into] = [(int) $r['server_id'], (int) $m[1], (int) $m[2]];
+            [$movedTo, $oldOwner] = array_pad(explode(':', (string) $r['reason'], 2), 2, '');
+            community_atomic(static function () use ($sid, $from, $into, $movedTo, $oldOwner): void {
+                if (has_table('zs_web_follows')) {
+                    q('UPDATE IGNORE zs_web_follows SET profile_id=? WHERE server_id=? AND profile_id=?', [$into, $sid, $from]);
+                    q('DELETE FROM zs_web_follows WHERE server_id=? AND profile_id=?', [$sid, $from]);
+                }
+                if (has_table('zs_web_member_ratings')) {
+                    q("UPDATE IGNORE zs_web_member_ratings SET target=? WHERE server_id=? AND kind='player' AND target=?", [(string) $into, $sid, (string) $from]);
+                    q("DELETE FROM zs_web_member_ratings WHERE server_id=? AND kind='player' AND target=?", [$sid, (string) $from]);
+                }
+                q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
+                if ($movedTo !== '' || !preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
+                $identity = profile_identity($sid, $into);
+                if ($identity === null) return;
+                $own = community_owner($identity);
+                $target = profile_link_target($own);
+                member_rekey($oldOwner, $target ?? $own, $target === null ? $identity : null);
+            });
+        }
+        if ($fresh) write_site_file('merges-done.json', json_encode(['ids' => array_slice(array_keys($seen), -500)], JSON_THROW_ON_ERROR));
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: merges: ' . $e->getMessage());
+    }
+}
+
+// The card of the account's page: a Steam account moves an account of the game into it (the server, a profile of the
+// old account and its password, then a question that says it cannot be undone); the moves asked for lately below.
+function profile_move_form(array $user, bool $open, string $actionUrl, string $csrf): string
+{
+    if (!profile_links_ready() || !server_ops_ready()) return '';
+    // a move sent within the hour keeps the card open: its state shows at once
+    $moves = str_starts_with((string) $user['key'], 'steam:') ? profile_moves_of(community_owner((string) $user['key'])) : [];
+    if ($moves && server_op_since($moves[0], 'created_at') < 3600) $open = true;
+    $html = '<details class="card account-link-card" id="link-profile"' . ($open ? ' open' : '') . '><summary>' . site_icon('link') . '<strong>'
+        . h(t('acc_move_title')) . '</strong></summary><p class="dim">' . h(t('acc_move_help')) . '</p>';
+    if (!str_starts_with((string) $user['key'], 'steam:')) {
+        return $html . '<p class="note info">' . site_icon('question') . '<span>' . h(t('acc_move_steam_only')) . '</span></p></details>';
+    }
     $servers = registered_servers();
+    $mine = [];
+    foreach ($user['profiles'] as $p) if (empty($p['linked'])) $mine[(int) $p['server_id']] ??= (string) $p['name'];
     $here = all_servers_view() || !isset($servers[server_id()]) ? 0 : server_id();
     $options = '';
-    foreach ($servers as $sid => $srv) $options .= '<option value="' . (int) $sid . '"' . ((int) $sid === $here ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
-    return '<details class="card account-link-card" id="link-profile"' . ($open ? ' open' : '') . '><summary>' . site_icon('link') . '<strong>' . h(t('acc_link_title')) . '</strong></summary>'
-        . '<p class="dim">' . h(t('acc_link_help')) . '</p>'
-        . '<form method="post" class="form account-link-form" action="' . $actionUrl . '">' . $csrf . '<input type="hidden" name="action" value="link">'
-        . '<div class="account-link-fields"><label>' . h(t('acc_link_server')) . '<select name="link_sid" required>' . $options . '</select></label>'
-        . '<label>' . h(t('acc_link_profile')) . '<input name="link_profile" required maxlength="64" autocomplete="off" spellcheck="false"></label>'
-        . '<label>' . h(t('acc_link_pass')) . '<input type="password" name="link_pass" required maxlength="128" autocomplete="off"></label></div>'
-        . '<div class="account-link-go">' . captcha_widget('player', true)
-        . '<button class="primary" type="submit">' . site_icon('link') . h(t('acc_link_btn')) . '</button></div></form></details>';
+    foreach ($servers as $sid => $srv) {
+        if (!isset($mine[(int) $sid])) continue;
+        $options .= '<option value="' . (int) $sid . '"' . ((int) $sid === $here ? ' selected' : '') . '>' . h($srv['name']) . ' → ' . h($mine[(int) $sid]) . '</option>';
+    }
+    if ($options === '') {
+        $html .= '<p class="note info">' . site_icon('question') . '<span>' . h(t('acc_move_no_profiles')) . '</span></p>';
+    } else {
+        $html .= '<form method="post" class="form account-link-form" action="' . $actionUrl . '" data-title="' . h(t('acc_move_title')) . '" data-confirm="'
+            . h(t('acc_move_q')) . '">' . $csrf . '<input type="hidden" name="action" value="move">'
+            . '<div class="account-link-fields"><label>' . h(t('acc_move_server')) . '<select name="link_sid" required>' . $options . '</select></label>'
+            . '<label>' . h(t('acc_link_profile')) . '<input name="link_profile" required maxlength="64" autocomplete="off" spellcheck="false"></label>'
+            . '<label>' . h(t('acc_link_pass')) . '<input type="password" name="link_pass" required maxlength="128" autocomplete="off"></label></div>'
+            . '<div class="account-link-go">' . captcha_widget('player', true)
+            . '<button class="primary" type="submit">' . site_icon('link') . h(t('acc_move_btn')) . '</button></div></form>';
+    }
+    if ($moves) {
+        $html .= '<ul class="account-moves">';
+        foreach ($moves as $d) {
+            [$from, $into] = array_map('intval', array_pad(explode('>', (string) $d['value'], 2), 2, '0'));
+            $a = admin_op_answer($d);
+            $html .= '<li><span>' . h(t('acc_move_row', $servers[(int) $d['server_id']]['name'] ?? ('#' . $d['server_id']), $from, $into)) . '</span>' . admin_op_badge($a)
+                . ($a['detail'] !== '' && $a['class'] === 'bad' ? '<span class="small dim">' . h($a['detail']) . '</span>' : '') . '</li>';
+        }
+        $html .= '</ul>';
+    }
+    return $html . '</details>';
 }

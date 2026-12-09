@@ -1413,7 +1413,10 @@ function setupLists() {
       .then(function (r) { return answer(r, 'message'); })
       .then(function (j) {
         if (auto) form._fwSaved = auto;
-        if (typeof j.following === 'boolean') followButtons(j.following);
+        if (typeof j.following === 'boolean') {
+          var who = form.querySelector('input[name=profile]');
+          followButtons(j.following, who ? who.value : '');
+        }
         if (pick && j.html) {
           // the dialog (or the page of the choice) drawn again: the search words stay, the focus goes back to the same row
           var search = pick.querySelector('[data-ml-filter]'), words = search ? search.value : '';
@@ -1467,8 +1470,10 @@ function setupLists() {
   });
   // 7.5.0: following players (lib/follows.php). The button "Follow" of a profile follows the answers of its dialog;
   // the boxes of the account's tab "Followed" are saved as soon as they change (their button stays for no JavaScript)
-  function followButtons(on) {
+  // 7.5.3: only the buttons of that player (a list of players has one on every card)
+  function followButtons(on, pid) {
     document.querySelectorAll('a.follow-btn[data-follow]').forEach(function (b) {
+      if (pid && b.dataset.pid && b.dataset.pid !== String(pid)) return;
       b.classList.toggle('on', on);
       var label = b.querySelector('span'), icon = b.querySelector('.fa-solid');
       if (label) label.textContent = on ? b.dataset.on : b.dataset.off;

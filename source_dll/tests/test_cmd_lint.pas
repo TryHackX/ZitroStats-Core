@@ -658,7 +658,7 @@ begin
     'antifake', 'af_search', 'zsstatus', 'zsstatusi', 'zsstatusid', 'info', 'credits', 'reginfo']);
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
-    'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync']);
+    'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync', 'resflag']);
   { the map lists of the website (zs_cmd_maplists.inc); the maps that give points of a climb server }
   AddKnown(['lists', 'list', 'maplistid', 'randomlist', 'rankedmaps', 'maprankedlist', 'rankedlist', 'randomranked',
     'maprandomranked', 'climb_ranked']);

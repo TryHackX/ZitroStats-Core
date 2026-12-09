@@ -12,13 +12,13 @@ declare(strict_types=1);
 
 // the operations of this page; with the reset of one map (lib/map_reset.php, from the map's page) the rows of the list
 const SERVER_OPS = ['mapsreset', 'playerreset', 'playersreset', 'serverreset', 'removeolder', 'backupnow', 'restore',
-    'seasonfix', 'seasondel', 'seasonend'];
+    'seasonfix', 'seasondel', 'seasonend', 'merge'];
 const SERVER_OP_ACTIONS = ['mapreset', 'mapsreset', 'playerreset', 'playersreset', 'serverreset', 'removeolder', 'backupnow',
-    'restore', 'seasonfix', 'seasondel', 'seasonend'];
+    'restore', 'seasonfix', 'seasondel', 'seasonend', 'merge'];
 // the ones that work on the whole server: its name typed
 const SERVER_OP_NAMED = ['mapsreset', 'playersreset', 'serverreset', 'removeolder', 'restore', 'seasonfix', 'seasonend'];
 // the ones confirmed with the password of the panel again
-const SERVER_OP_PASSWORD = ['mapsreset', 'playersreset', 'serverreset', 'removeolder', 'restore', 'seasonfix', 'seasondel', 'seasonend'];
+const SERVER_OP_PASSWORD = ['mapsreset', 'playersreset', 'serverreset', 'removeolder', 'restore', 'seasonfix', 'seasondel', 'seasonend', 'merge'];
 const SERVER_OP_LATE = 600;     // no answer after 10 minutes: the server is off or runs an older library
 const SERVER_OP_STUCK = 900;    // taken or accepted, and no end after 15 minutes: the game stopped meanwhile
 const SERVER_OP_EXPIRE = 3600;  // a row not taken within an hour expires: the library refuses it then, it holds nothing back
@@ -123,6 +123,8 @@ function server_op_why(string $detail): string
             str_contains($detail, 'is not the running season') => t('op_why_season_gone'),
         str_contains($detail, 'no statistics of map') => t('op_why_nomap'),
         str_contains($detail, '[Climb]'), str_contains($detail, 'the action is') => t('op_why_old'),
+        str_contains($detail, 'is playing now') => t('op_why_playing'),
+        str_contains($detail, 'is a Steam account') => t('op_why_steam'),
         default => $detail,
     };
 }
@@ -160,6 +162,7 @@ function server_op_target(array $d): string
         'restore' => (string) $d['reason'],
         'seasondel' => t('op_target_season', (string) $d['value']),
         'seasonend' => (string) $d['value'] !== '' ? t('op_target_season', (string) $d['value']) : '',
+        'merge' => t('op_target_merge', ...array_map('intval', array_pad(explode('>', (string) $d['value'], 2), 2, '0'))),
         default => '',
     };
 }
@@ -466,6 +469,31 @@ function admin_server_op(): void
                 redirect($back);
             }
             break;
+        case 'merge':
+            // 7.5.3: two accounts of this server in one (/zs_merge): a Steam account never goes into one without Steam
+            $from = (int) ltrim(trim(post_str('from', 12)), '#');
+            $into = (int) ltrim(trim(post_str('into', 12)), '#');
+            $steam = has_column('zs_players', 'site_steam') ? ', site_steam' : '';
+            $a = $from > 0 ? row('SELECT name' . $steam . ' FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $from]) : null;
+            $b = $into > 0 ? row('SELECT name' . $steam . ' FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $into]) : null;
+            if ($a === null || $b === null) {
+                flash('bad', t('op_why_noaccount'));
+                redirect($back);
+            }
+            if ($from === $into) {
+                flash('bad', t('rs_merge_same'));
+                redirect($back);
+            }
+            if (profile_is_steam($a) && !profile_is_steam($b)) {
+                flash('bad', t('rs_merge_steam', $from, $into));
+                redirect($back);
+            }
+            $value = $from . '>' . $into;
+            // what the owner of #from kept on the website goes to the owner of #into once the game merged them, when #from
+            // was the only profile of its sign-in (profile_merge_followups)
+            $identity = community_ready() ? profile_identity($sid, $from) : null;
+            if ($identity !== null && profile_identity_sole($sid, $from)) $reason = ':' . community_owner($identity);
+            break;
         case 'seasonend':
             // the season the page showed: the library refuses to end another one
             [, $cur] = server_op_seasons();
@@ -515,6 +543,7 @@ function admin_data(): void
         return;
     }
     $sid = server_id();
+    profile_merge_followups();
     echo '<p class="dim data-lead">' . h(t('data_lead')) . '</p><nav class="tabs data-tabs" aria-label="' . h(t('data_title')) . '">';
     foreach (DATA_TABS as $key => $icon) {
         echo '<a class="tab' . ($key === $tab ? ' on' : '') . '"' . ($key === $tab ? ' aria-current="page"' : '') . ' href="'
@@ -592,6 +621,12 @@ function data_resets(int $sid, string $server, bool $busy): void
     echo '<section class="card data-card"><h2>' . site_icon('clean') . h(t('rs_inactive_title')) . '</h2><p class="dim">' . h(t('rs_inactive_help')) . '</p>'
         . server_op_form('removeolder', 'resets', $server, t('rs_inactive_btn'), t('rs_q_all', t('op_name_removeolder'), $server), $select, true, $busy)
         . '</section>';
+    // 7.5.3: two accounts in one (/zs_merge, with the backup before it)
+    $fields = '<div class="limit-grid"><label>' . h(t('rs_merge_from')) . '<input name="from" required maxlength="10" inputmode="numeric" pattern="#?[0-9]{1,9}"'
+        . ' autocomplete="off" placeholder="#"></label><label>' . h(t('rs_merge_into')) . '<input name="into" required maxlength="10" inputmode="numeric"'
+        . ' pattern="#?[0-9]{1,9}" autocomplete="off" placeholder="#"></label></div>';
+    echo '<section class="card data-card" id="merge"><h2>' . site_icon('link') . h(t('rs_merge_title')) . '</h2><p class="dim">' . h(t('rs_merge_help')) . '</p>'
+        . server_op_form('merge', 'resets', $server, t('rs_merge_btn'), t('rs_merge_q', $server), $fields, true, $busy, 'link') . '</section>';
     echo '</div>';
 }
 

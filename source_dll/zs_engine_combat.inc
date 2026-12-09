@@ -1546,6 +1546,17 @@ begin
   if E.I[0] = FLAG_INBASE then
   begin
     FlagReport(E.I[1]);
+    { main.pas 7.5.3 says which flags the map has, for !resflag }
+    if E.I[2] and FLAG_INFO_EXISTS <> 0 then
+    begin
+      MV.FlagsKnown := True;
+      MV.FlagExists := E.I[2] and 3;
+    end;
+    Exit;
+  end;
+  if E.I[0] = FLAG_RESET then
+  begin
+    FlagResetDone(E.I[1], E.I[2]);
     Exit;
   end;
   S := E.Slot;

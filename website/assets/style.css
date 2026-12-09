@@ -2677,3 +2677,75 @@ form .op-guard[data-guard] { display:none; }
 .map-files-problems { margin:.1rem 0 0; padding-inline-start:1.1rem; color:var(--warn); font-size:.85rem; overflow-wrap:anywhere; }
 .map-files-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin:0 0 .75rem; }
 .map-files-actions form { margin:0; }
+
+/* ---------------- 7.5.3 ---------------- */
+/* card galleries: a short last row stands in the middle, its cards as wide as those above. A flex row whose columns
+   follow the width of the gallery, at the widths where the grid of each gallery had them */
+.runner-grid { display:flex; flex-wrap:wrap; justify-content:center; container-type:inline-size; }
+.runner-grid > * { flex:0 0 100%; min-width:0; }
+@container (min-width:43rem) { .runner-grid > * { flex-basis:calc((100% - 1rem) / 2); } }
+@container (min-width:65rem) { .runner-grid > * { flex-basis:calc((100% - 2rem) / 3); } }
+@container (min-width:87rem) { .runner-grid > * { flex-basis:calc((100% - 3rem) / 4); } }
+.runner-grid > .runner:only-child { flex-basis:100%; }
+.recent-runners { display:flex; flex-wrap:wrap; justify-content:center; }
+.recent-runners > * { flex:0 0 100%; min-width:0; }
+@container (min-width:40rem) { .directory-history .recent-runners > * { flex-basis:calc((100% - 1rem) / 2); } }
+@container (min-width:61rem) { .directory-history .recent-runners > * { flex-basis:calc((100% - 2rem) / 3); } }
+@container (min-width:82rem) { .directory-history .recent-runners > * { flex-basis:calc((100% - 3rem) / 4); } }
+.account-profiles { display:flex; flex-wrap:wrap; justify-content:center; container-type:inline-size; }
+.account-profiles > * { flex:0 0 100%; min-width:0; }
+@container (min-width:38.9rem) { .account-profiles > * { flex-basis:calc((100% - .9rem) / 2); } }
+@container (min-width:58.8rem) { .account-profiles > * { flex-basis:calc((100% - 1.8rem) / 3); } }
+@container (min-width:78.7rem) { .account-profiles > * { flex-basis:calc((100% - 2.7rem) / 4); } }
+.ml-grid { display:flex; flex-wrap:wrap; justify-content:center; container-type:inline-size; }
+.ml-grid > * { flex:0 0 100%; min-width:0; }
+@container (min-width:30.9rem) { .ml-grid > * { flex-basis:calc((100% - .9rem) / 2); } }
+@container (min-width:46.8rem) { .ml-grid > * { flex-basis:calc((100% - 1.8rem) / 3); } }
+@container (min-width:62.7rem) { .ml-grid > * { flex-basis:calc((100% - 2.7rem) / 4); } }
+@container (min-width:78.6rem) { .ml-grid > * { flex-basis:calc((100% - 3.6rem) / 5); } }
+@container (min-width:94.5rem) { .ml-grid > * { flex-basis:calc((100% - 4.5rem) / 6); } }
+.mapcards { display:flex; flex-wrap:wrap; justify-content:center; }
+.mapcards > * { flex:0 0 calc((100% - 70px) / 6); min-width:0; }
+@media (max-width:1400px) { .mapcards > * { flex-basis:calc((100% - 42px) / 4); } }
+@media (max-width:1000px) { .mapcards > * { flex-basis:calc((100% - 28px) / 3); } }
+@media (max-width:700px) { .mapcards > * { flex-basis:calc((100% - 14px) / 2); } }
+
+/* the ratings: in the rows of a table the number goes under the stars; beside its stars it sits on their middle as
+   the eye sees it - a star's ink lies a little below the middle of its box (one point up, two down) */
+td .rating-wrap.compact .score-form, td .rating-wrap.compact .rating-signin { flex-direction:column; gap:.1rem; }
+td.map-score .rating-wrap.compact { top:0; }
+.rating-wrap.compact .rating-caption { top:calc(var(--star-size) * .06); }
+td .rating-wrap.compact .rating-caption { top:0; }
+/* the favourites and ratings of an account (and every list of several servers): the number a little off its stars */
+.table-score { row-gap:.15rem; }
+
+/* "My requests": every cell in the middle of its row */
+.my-requests .req-table td { vertical-align:middle; }
+.my-requests .req-table td > .badge { vertical-align:middle; }
+
+/* the colour of the theme, not the green of "ok": the notes next to a click, the followed state, the row of now */
+.click-note { border-color:var(--accent); }
+.click-note::after { border-color:var(--accent); }
+.click-note.bad, .click-note.bad::after { border-color:var(--bad); }
+.follow-btn.on { color:var(--accent-text); border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7%, transparent); }
+
+/* the follow button of a player's card (the list of the players): an icon alone in the corner of the card */
+.runner-summary header { padding-inline-end:2.4rem; position:relative; }
+.runner-summary header .follow-btn.icon-only { position:absolute; inset-block-start:-.2rem; inset-inline-end:0; }
+.follow-btn.icon-only { width:2rem; height:2rem; min-height:2rem; padding:0; justify-content:center; gap:0; }
+.follow-btn.icon-only > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+/* the panel: the logout under its menu */
+.admin-logout { margin:.6rem 0 0; }
+.admin-logout button { width:100%; justify-content:flex-start; gap:.5rem; display:flex; align-items:center; }
+
+/* the chat of the website: a muted member, the lines and mutes of the moderation */
+.webchat-muted { display:flex; align-items:center; gap:.5rem; color:var(--warn); font-size:.9rem; margin:.4rem 0 0; }
+.chat-lines td.chat-text { overflow-wrap:anywhere; max-width:36rem; }
+.chat-mute-form { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:0; }
+.chat-mute-form select { width:auto; }
+/* the account's page: the moves of accounts without Steam into the Steam profile, newest first */
+.account-moves { list-style:none; margin:.9rem 0 0; padding:.75rem 0 0; border-top:1px solid var(--line); display:grid; gap:.45rem; font-size:.875rem; }
+.account-moves li { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
+.chat-mute-form input[name=reason] { width:auto; flex:1 1 9rem; min-width:7rem; }

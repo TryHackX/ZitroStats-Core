@@ -44,8 +44,9 @@ function page_moderate(): void
         + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
         + (lists_ready() ? ['lists'=>[t('mod_tab_lists'), null]] : [])
         + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), moderate_runs_count()]] : [])
+        + (webchat_moderated() ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
         + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'lists'=>'lists', 'runs'=>'recent', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'lists'=>'lists', 'runs'=>'recent', 'chat'=>'chat', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
     if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
     page_head(t('mod_title'), 'moderate');
@@ -64,6 +65,7 @@ function page_moderate(): void
     elseif ($tab === 'recent') moderate_recent($actor);
     elseif ($tab === 'lists') moderate_lists($actor);
     elseif ($tab === 'runs') moderate_runs();
+    elseif ($tab === 'chat') moderate_chat($actor);
     elseif ($tab === 'flagged') moderate_accounts('flagged');
     elseif ($tab === 'blocks') moderate_accounts('blocks');
     elseif ($tab === 'log') moderate_log($actor);
@@ -230,6 +232,17 @@ function moderate_apply(array $actor): string
             if (!in_array($what, ['rate', 'fav'], true)) throw new CommunityRefusal(422, t('failed'));
             community_block($actor, $subject, $what, -1, '');
             return t('mod_saved');
+        // 7.5.3: the chat of the website (lib/webchat.php)
+        case 'chat_mute':
+            if (!webchat_moderated()) throw new CommunityRefusal(404, t('community_off'));
+            $len = post_str('len', 8);
+            if (!array_key_exists($len, WEBCHAT_MUTES)) throw new CommunityRefusal(422, t('failed'));
+            webchat_mute($actor, $subject, WEBCHAT_MUTES[$len], post_str('reason', 200));
+            return t('mod_saved');
+        case 'chat_unmute':
+            if (!webchat_moderated()) throw new CommunityRefusal(404, t('community_off'));
+            webchat_mute($actor, $subject, -1, '');
+            return t('mod_saved');
     }
     throw new CommunityRefusal(400, t('failed'));
 }
@@ -361,6 +374,76 @@ function moderate_requests(array $actor): void
 function moderate_can(array $actor, array $r): bool
 {
     return $actor[0] === 'admin' || ($r['role'] !== 'moderator' && !hash_equals(strtolower((string) $actor[1]), strtolower((string) $r['oh'])));
+}
+
+// 7.5.3: the chat of the website - the mutes that hold, then the lines of the last days on this server, each with a mute
+// for its writer (none for a moderator, for oneself, or while the admin keeps the mutes to the admins)
+function moderate_chat(array $actor): void
+{
+    $now = time();
+    $s = community_settings();
+    $canMute = $actor[0] === 'admin' || $s['mod_block'];
+    $limit = $actor[0] === 'admin' ? PHP_INT_MAX : (int) $s['mod_max_days'] * 86400;
+    $here = community_here();
+    $may = static function (array $m) use ($actor, $canMute): bool {
+        if (!isset($m['mid']) || $m['mid'] === null) return false;
+        if ($actor[0] === 'admin') return true;
+        return $canMute && $m['role'] !== 'moderator' && !hash_equals(strtolower((string) $actor[1]), strtolower((string) $m['owner_hex']));
+    };
+    $mutes = rows('SELECT id AS mid, display, role, chat_until, chat_by, chat_reason, HEX(owner) AS owner_hex FROM zs_web_members
+        WHERE chat_until>? ORDER BY chat_until DESC LIMIT 200', [$now]);
+    echo '<section class="card"><h2>' . site_icon('ban') . h(t('chat_mutes_title')) . '</h2>';
+    if (!$mutes) echo '<p class="dim">' . h(t('chat_mutes_none')) . '</p>';
+    else {
+        echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('mod_account')) . '</th><th>' . h(t('chat_until_col')) . '</th><th>'
+            . h(t('chat_by_col')) . '</th><th>' . h(t('chat_reason_col')) . '</th><th></th></tr></thead><tbody>';
+        foreach ($mutes as $m) {
+            $until = (int) $m['chat_until'];
+            $why = (string) $m['chat_reason'] !== '' ? (string) $m['chat_reason'] : ($m['chat_by'] === 'system' ? t('chat_flood_why') : '');
+            $lift = $may($m) && ($actor[0] === 'admin' || $m['chat_by'] !== 'admin');
+            echo '<tr><td class="cell-main">' . moderate_account_link($m) . '</td><td>' . h($until >= COMMUNITY_FOREVER ? t('block_forever') : community_date($until))
+                . '</td><td>' . h(t('by_' . ($m['chat_by'] ?: 'system'))) . '</td><td class="cell-wide">' . h($why) . '</td><td class="row-actions">'
+                . ($lift ? '<form method="post" action="' . h(moderate_url()) . '">' . csrf_field() . '<input type="hidden" name="m" value="' . (int) $m['mid'] . '">'
+                    . '<input type="hidden" name="back" value="' . h($here) . '"><button type="submit" name="op" value="chat_unmute">' . site_icon('unlock')
+                    . h(t('chat_unmute')) . '</button></form>' : '') . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    }
+    echo '</section>';
+    $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=?', [server_id()]);
+    [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
+    $lines = $total ? rows('SELECT l.at, l.name, l.text, m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
+        FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
+        [server_id(), $off, $per]) : [];
+    echo '<section class="card"><h2>' . site_icon('chat') . h(t('chat_lines_title')) . '</h2><p class="dim small">' . h(t('chat_lines_help', WEBCHAT_KEEP_DAYS)) . '</p>';
+    if (!$lines) {
+        echo '<p class="dim">' . h(t('chat_lines_none')) . '</p></section>';
+        return;
+    }
+    $options = '';
+    foreach (WEBCHAT_MUTES as $key => $seconds) {
+        if (($seconds === 0 && $actor[0] !== 'admin') || $seconds > $limit) continue;
+        $options .= '<option value="' . $key . '"' . ($key === '30m' ? ' selected' : '') . '>' . h(webchat_mute_label($seconds)) . '</option>';
+    }
+    echo '<div class="scroll"><table class="list chat-lines stack-sm"><thead><tr><th>' . h(t('chat_when_col')) . '</th><th>' . h(t('mod_account')) . '</th><th>'
+        . h(t('chat_text_col')) . '</th><th></th></tr></thead><tbody>';
+    foreach ($lines as $l) {
+        $muted = (int) ($l['chat_until'] ?? 0) > $now;
+        $who = $l['mid'] !== null ? moderate_account_link($l) : h((string) $l['name']);
+        echo '<tr><td class="dim">' . h(community_date((int) $l['at'])) . '</td><td class="cell-main">' . $who
+            . ((string) $l['name'] !== '' && (string) $l['name'] !== (string) ($l['display'] ?? '') ? ' <span class="dim small">(' . h((string) $l['name']) . ')</span>' : '')
+            . ($muted ? ' <span class="badge bad">' . h(t('chat_muted_badge')) . '</span>' : '') . '</td><td class="chat-text cell-wide">' . h((string) $l['text']) . '</td><td class="row-actions">';
+        if (!$muted && $options !== '' && $may($l)) {
+            echo '<form method="post" class="chat-mute-form" action="' . h(moderate_url()) . '" data-confirm="' . h(t('chat_mute_q', (string) ($l['display'] ?: $l['name']))) . '">'
+                . csrf_field() . '<input type="hidden" name="m" value="' . (int) $l['mid'] . '"><input type="hidden" name="back" value="' . h($here) . '">'
+                . '<label class="sr-only" for="mute-len-' . (int) $l['mid'] . '-' . (int) $l['at'] . '">' . h(t('chat_mute_len')) . '</label>'
+                . '<select name="len" id="mute-len-' . (int) $l['mid'] . '-' . (int) $l['at'] . '">' . $options . '</select>'
+                . '<input name="reason" maxlength="200" placeholder="' . h(t('chat_mute_reason')) . '" aria-label="' . h(t('chat_mute_reason')) . '">'
+                . '<button type="submit" name="op" value="chat_mute" class="bad">' . site_icon('ban') . h(t('chat_mute')) . '</button></form>';
+        }
+        echo '</td></tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'chat']) . '</section>';
 }
 
 function moderate_account_link(array $r): string
@@ -565,8 +648,8 @@ function moderate_status(array $r): string
     $out = [];
     if ((int) $r['flagged_at'] > 0) $out[] = '<span class="badge warn">' . h(t('mod_flagged_at', community_date((int) $r['flagged_at']))) . '</span>';
     if ((int) $r['hold_until'] > $now) $out[] = '<span class="badge warn">' . h(t('mod_hold_until', community_date((int) $r['hold_until']))) . '</span>';
-    foreach (['rate', 'fav'] as $w) {
-        $until = (int) $r[$w . '_until'];
+    foreach (['rate', 'fav', 'chat'] as $w) {
+        $until = (int) ($r[$w . '_until'] ?? 0);
         if ($until <= $now) continue;
         $out[] = '<span class="badge bad">' . h(t('mod_blocked_' . $w, $until >= COMMUNITY_FOREVER ? t('block_forever') : community_date($until))
             . ' · ' . t('by_' . ($r[$w . '_by'] ?: 'system'))) . '</span>';

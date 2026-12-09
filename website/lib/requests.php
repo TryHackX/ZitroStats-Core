@@ -716,6 +716,13 @@ function notify_view(array $n): array
         case 'up_done': return ['upload', t('nt_up_done', $server, upload_done_text($detail)), url(['p'=>'account', 'tab'=>'uploads'])];
         case 'unblock_rate': return ['unlock', t('nt_unblock_rate'), ''];
         case 'unblock_fav': return ['unlock', t('nt_unblock_fav'), ''];
+        // 7.5.3: the chat of the website (lib/webchat.php; detail "until|reason", @flood: the flood guard's own)
+        case 'block_chat':
+            [$until, $why] = array_pad(explode('|', $detail, 2), 2, '');
+            if ($why === '@flood') $why = t('chat_flood_why');
+            return ['ban', t('nt_block_chat', (int) $until >= COMMUNITY_FOREVER ? t('nt_forever') : community_date((int) $until))
+                . ($why !== '' ? ' ' . t('blocked_reason', $why) : ''), ''];
+        case 'unblock_chat': return ['unlock', t('nt_unblock_chat'), ''];
     }
     return ['flag', (string) $n['kind'], $link];
 }

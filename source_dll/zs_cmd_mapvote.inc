@@ -1,5 +1,5 @@
 { zs_commands: the map vote - !v (!vote), !nextmap, !lastmap (!votelast, !votelastmap), !randommap and
-  its filtered kinds of a climb server (!randomuncaped ...),
+  its filtered kinds of a climb server (!randomuncaped ...), !resflag (the flags back in their bases, 7.5.3),
   !map, !votemap, /votemap, !maps, !allmaps, !searchmap and the admins' /zs_mapvote and /zs_maps.
   The vote runs in the engine (zs_engine_mapvote.inc). A command [MapVote] switched off gets no
   answer, so another script may answer it; /map and /nextmap stay the server's admin commands. }
@@ -9,7 +9,7 @@ const
     'searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ' +
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
     'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
-    'randomranked maprandomranked rankedmaps maprankedlist rankedlist ';
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag ';
   { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
@@ -90,6 +90,8 @@ begin
     Result := MVC_ALLMAPS
   else if Cmd = 'searchmap' then
     Result := MVC_SEARCHMAP
+  else if Cmd = 'resflag' then
+    Result := MVC_RESFLAG
   else
     Result := 0;
 end;
@@ -143,6 +145,9 @@ begin
   Add(MVC_ALLMAPS, '!allmaps [pg|map]');
   Add(MVC_SEARCHMAP, '!searchmap t* [pg]');
   Add(MVC_MAPS, '!maplist [pg|map]');
+  { the flag reset where the mode has team flags }
+  if (E.Match.GameStyle = GS_CTF) or (E.Match.GameStyle = GS_INF) then
+    Add(MVC_RESFLAG, '!resflag');
   { the map lists of the website (zs_cmd_maplists.inc) }
   if ListsOn(E) then
   begin
@@ -906,6 +911,8 @@ begin
     Out(E, Slot, 'The map vote is for players on the server.', CLR_WARN)
   else if (Cmd = 'v') or (Cmd = 'vote') then
     E.MapVoteYes(Slot)
+  else if Cmd = 'resflag' then
+    E.FlagVoteRequest(Slot)
   else if Cmd = 'nextmap' then
   begin
     Target := E.MapVoteNextMap;
@@ -949,7 +956,7 @@ begin
     else
       Out(E, Slot, 'Usage: /' + Cmd + ' <map name or a part of it>', CLR_WARN);
   end
-  else if E.MV.Active and SameText(Rest, E.MV.Target) then
+  else if E.MV.Active and (E.MV.Kind = MVK_MAP) and SameText(Rest, E.MV.Target) then
     E.MapVoteYes(Slot)
   else if (Source <> SRC_CHAT) and E.MapVoteLate(Slot, Rest) then
   begin

@@ -354,3 +354,20 @@ CREATE TABLE IF NOT EXISTS zs_web_profile_links (
   PRIMARY KEY (linked),
   KEY by_owner (owner)
 ) ENGINE=InnoDB;
+
+-- 7.5.3: the chat of the website. A member the moderation muted (or the flood guard, for a few minutes): chat_until as
+-- the other blocks (4294967295 = until further notice), who set it and the reason the member sees. The lines written
+-- of the last two weeks, for the moderation (lib/webchat.php); owner: the member's keyed hash as in the other tables.
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='chat_until'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN chat_until INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN chat_by ENUM(''system'',''mod'',''admin'') NULL, ADD COLUMN chat_reason VARCHAR(200) NOT NULL DEFAULT ''''');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+CREATE TABLE IF NOT EXISTS zs_web_chat_lines (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  server_id INT NOT NULL,
+  owner BINARY(32) NOT NULL,
+  name VARCHAR(64) NOT NULL DEFAULT '',
+  text VARCHAR(255) NOT NULL DEFAULT '',
+  at INT UNSIGNED NOT NULL,
+  KEY by_server (server_id, at),
+  KEY by_owner (owner, at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

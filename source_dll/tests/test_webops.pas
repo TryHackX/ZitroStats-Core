@@ -232,7 +232,7 @@ end;
 var
   L: TStringList;
   Text, Ans, Name, ReplayPath, TrashName: AnsiString;
-  RunAccount, Idx, RunId, NextId, Old: LongInt;
+  RunAccount, Idx, RunId, NextId, Old, MergeFrom, MergeInto: LongInt;
   R: TClimbRunRec;
   P: PPlayerProfile;
   A: TSeasonArchive;
@@ -497,6 +497,41 @@ begin
     Unlock;
   end;
   Check('a decision of [Climb] is still refused without it', Pos('refused: [Climb] is off', Decide(30, 'approve', '', '', '')) = 1);
+  { 7.5.3: two accounts in one from the website (Admin -> Server data; a player who moves an account to Steam) }
+  Locked;
+  try
+    Idx := Engine.DB.CreateProfile('OldPc', '', 'HW-OldPc', '4.4.4.4', 1000);
+    Engine.DB.Profiles[Idx]^.Kills := 5;
+    MergeFrom := Engine.DB.Profiles[Idx]^.ID;
+    Engine.DB.Touch(Idx);
+    Idx := Engine.DB.CreateProfile('SteamMan', 'S777', 'HW-SteamMan', '5.5.5.5', 1000);
+    Engine.DB.Profiles[Idx]^.Kills := 3;
+    MergeInto := Engine.DB.Profiles[Idx]^.ID;
+    Engine.DB.Touch(Idx);
+  finally
+    Unlock;
+  end;
+  Check('merge: two accounts are needed', Decide(920, 'merge', '', '12', '') = 'refused: two accounts are needed');
+  Check('merge: an unknown account', Decide(921, 'merge', '', '99>' + IntToStr(MergeInto), '') = 'refused: no account #99');
+  Check('merge: the same account twice', Decide(922, 'merge', '', Format('%d>%d', [MergeInto, MergeInto]), '') =
+    'refused: the same account twice');
+  Check('merge: a Steam account never goes into one without Steam',
+    Decide(923, 'merge', '', Format('%d>%d', [MergeInto, MergeFrom]), '') =
+    Format('refused: #%d is a Steam account and #%d is not', [MergeInto, MergeFrom]));
+  Text := Decide(924, 'merge', '', Format('%d>%d', [MergeFrom, MergeInto]), '');
+  Check('merge: a backup first: ' + Text, Text = Format('ok: a backup first, then account #%d OldPc is merged into #%d SteamMan',
+    [MergeFrom, MergeInto]));
+  Ans := AnswerOf(924, 20000);
+  Check('merge: the row hears it is done: ' + Ans, Ans = Format('done: account #%d was merged into #%d', [MergeFrom, MergeInto]));
+  Locked;
+  try
+    Check('merge: the numbers add up in the Steam account, the old one is gone',
+      (Engine.DB.Profiles[Engine.DB.IndexOfId(MergeInto)]^.Kills = 8) and not Engine.DB.Valid(Engine.DB.IndexOfId(MergeFrom)));
+  finally
+    Unlock;
+  end;
+  Check('merge: a backup before it', FindFile(Root + PathDelim + 'backup', '*-before-merge.zsdb') <> '');
+
   Engine.Free;
   Engine := nil;
 

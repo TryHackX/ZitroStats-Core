@@ -48,7 +48,13 @@ function page_login(): void
 function page_logout(): void
 {
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && csrf_ok()) {
-        logout();
+        // the button of the panel's menu logs the admin out alone (7.5.3); the one of the footer everything
+        if (post_str('scope', 8) === 'admin') {
+            admin_logout();
+            flash('ok', t('adm_logged_out'));
+        } else {
+            logout();
+        }
     }
     redirect(url());
 }
@@ -307,6 +313,10 @@ function admin_tabs(string $on): void
         }
         echo '</div>';
     }
+    // 7.5.3: the way out of the panel, under its menu (the player signed in on this browser stays)
+    echo '<form method="post" class="admin-logout" action="' . h(url(['p' => 'logout'])) . '">' . csrf_field()
+        . '<input type="hidden" name="scope" value="admin"><button type="submit" class="admin-side-link">' . site_icon('signout')
+        . '<span class="admin-side-text">' . h(t('adm_logout')) . '</span></button></form>';
     echo '</div></nav><div class="admin-body">';
 }
 

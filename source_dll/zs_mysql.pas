@@ -1438,7 +1438,7 @@ const
   WEB_REQUEST_EXPIRE_S = 3600;
   { the operations of the tab "Server data" and the reset of a map expire; the decisions of [Climb] do not }
   WEB_SERVER_OPS = '''mapreset'', ''mapsreset'', ''playerreset'', ''playersreset'', ''serverreset'', ' +
-    '''removeolder'', ''backupnow'', ''restore'', ''seasonfix'', ''seasondel'', ''seasonend''';
+    '''removeolder'', ''backupnow'', ''restore'', ''seasonfix'', ''seasondel'', ''seasonend'', ''merge''';
 
 { 7.5.0: a request of the website the game server did not take within the hour (it was off, or its copy
   failed) is refused, not applied when the server comes back hours later: the admin who sent it may have

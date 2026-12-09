@@ -32,16 +32,17 @@ function page_account(): void
                 $action = post_str('action',16);
                 // an account with many wrong passwords asks a captcha (when a provider is set up)
                 if ($action === 'password' && login_account_strained(login_account_key('player','0|'.post_str('account',128)))) captcha_force('player');
-                // 7.5.1: the link of a game profile checks its password as a sign-in does (lib/profile_links.php)
-                if ($action === 'link' && login_account_strained(login_account_key('player',(int)post_str('link_sid',10).'|'.trim(post_str('link_profile',64))))) captcha_force('player');
-                if ($action === 'link') $GLOBALS['ZS_LINK_OPEN'] = true;
+                // 7.5.3: the move of an account of the game into the Steam account checks its password as a sign-in does
+                // (lib/profile_links.php)
+                if ($action === 'move' && login_account_strained(login_account_key('player',(int)post_str('link_sid',10).'|'.trim(post_str('link_profile',64))))) captcha_force('player');
+                if ($action === 'move') $GLOBALS['ZS_LINK_OPEN'] = true;
                 if ($action === 'logout') {
                     player_set_session(null);
                     redirect(player_return_url(player_destination()));
-                } elseif (in_array($action,['steam','password','link'],true) && !captcha_valid('player')) {
+                } elseif (in_array($action,['steam','password','move'],true) && !captcha_valid('player')) {
                     http_response_code(403);
                     $error=t('captcha_failed');
-                } elseif (in_array($action,['link','unlink'],true)) {
+                } elseif (in_array($action,['move','unlink'],true)) {
                     $error = account_link_action($action);
                 } elseif ($action === 'steam' && $steamBase !== null) {
                     redirect(player_steam_begin($steamBase));
@@ -101,8 +102,9 @@ function page_account(): void
     page_foot();
 }
 
-// 7.5.1: links an account of the game to the signed-in account, or unlinks one (lib/profile_links.php). A link that went goes
-// back to the page with a note; a refusal comes back as the error of the page, its card open.
+// 7.5.3: moves an account of the game into the signed-in Steam account (a merge of the game), or unlinks an account linked
+// in 7.5.1 (lib/profile_links.php). A move asked for goes back to the page with a note; a refusal comes back as the error
+// of the page, its card open.
 function account_link_action(string $action): string
 {
     $me = player_current();
@@ -118,18 +120,19 @@ function account_link_action(string $action): string
         if (profile_link_remove($me, $sid, $pid)) flash('ok', t('acc_unlinked', $name));
         redirect(url(['p' => 'account']));
     }
-    $linked = null;
-    $status = profile_link_add($me, (int) post_str('link_sid', 10), post_str('link_profile', 64),
-        is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $linked);
+    $info = null;
+    $sid = (int) post_str('link_sid', 10);
+    $status = profile_move($me, $sid, post_str('link_profile', 64), is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $info);
     if ($status === 'ok') {
         unset($GLOBALS['ZS_LINK_OPEN']);
-        flash('ok', t('acc_link_done', (string) $linked['name']));
-        redirect(url(['p' => 'account']));
+        flash('ok', t('acc_move_sent', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
+        redirect(url(['p' => 'account']) . '#link-profile');
     }
-    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine' => 409, default => 422 });
+    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy' => 409, 'steam_only' => 403, default => 422 });
     return match ($status) {
-        'locked' => t('auth_blocked'), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_link_mine'),
-        'limit' => t('acc_link_limit', PROFILE_LINKS_MAX), default => t('acc_link_bad'),
+        'locked' => t('auth_blocked'), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_move_mine'),
+        'steam_only' => t('acc_move_steam_only'), 'none_here' => t('acc_move_none_here', registered_servers()[$sid]['name'] ?? '#' . $sid),
+        'is_steam' => t('acc_move_is_steam'), 'op_busy' => t('acc_move_busy'), default => t('acc_link_bad'),
     };
 }
 
@@ -231,8 +234,11 @@ function account_profiles(array $profiles, array $numbers, array $tabs, ?array $
         account_profile_cards(array_merge($mine, $other), $numbers, $here, $actionUrl, $csrf);
         if (!$mine) $open = true;
     }
-    // 7.5.1: a profile played without Steam joins the account with its password from the game (lib/profile_links.php)
-    if ($actionUrl !== '') echo profile_link_form($open, $actionUrl, $csrf);
+    // 7.5.3: an account played without Steam moves into the Steam account with its password from the game (lib/profile_links.php)
+    if ($actionUrl !== '' && ($me = player_current()) !== null) {
+        profile_merge_followups();
+        echo profile_move_form($me, $open, $actionUrl, $csrf);
+    }
     if ($viewer === null) return;
     // the account on the website: its lists, who sees them and the notifications, each leading to its part
     $tiles = [];
