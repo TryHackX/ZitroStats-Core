@@ -1,8 +1,21 @@
-# ZitroStats 7.5.1 installation and upgrade guide
+# ZitroStats 7.5.2 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.5.1 to 7.5.2
+
+The website and the map rotation worker change. The library, `main.pas`, the database and the settings of the game stay as in 7.5.0 (the console still shows `[ZitroStats] 7.5.0 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website).
+2. Copy `tools/map_rotation.py`, `tools/map_assets.py` and the new `tools/map_share.py` together into the program directory of the workers, then restart each worker (for example `systemctl restart zitrostats-rotation-climb`).
+
+**Shared map files.** Servers of one machine often install the same maps. In **Admin → Servers** the column **Map files** makes the files of a server *Own* or *Shared*; it offers the choice once the server's worker runs 7.5.2. The shared servers keep each identical file once: a file of the same path and the same contents becomes a hard link to the file of the lead server (the lowest ID). In the card under the list, **Check** counts the identical files and the space they would free and changes nothing; **Link the files** links them. Each worker replaces only files of its own game. A map that a shared server installs later from a package becomes a link at once when another shared server already has the same file.
+
+- Requirements: the games on one file system, the workers under one user and without `ReadWritePaths`, `ProtectHome` or `BindPaths` in their units (those make separate mounts, which hard links cannot cross), and exchange directories named by the ServerID as in [Map rotation and map packages](#map-rotation-and-map-packages). A check reads every map file once.
+- A linked file is one file. Never overwrite a map file in place in these folders (for example `cp` onto an existing file): upload under a new name and rename it. The panel, the worker and the packages always write a new file and rename it, so a map changed or removed on one server stays as it is on the other.
+- After the linking each linked server rebuilds its rotation download and its archive of **All maps** once.
 
 ## Upgrade from 7.5.0 to 7.5.1
 
@@ -161,7 +174,7 @@ Point the HTTPS virtual host at the installed website. On Linux give the PHP wor
 
 Players can open **Map rotation** in the public navigation to search each rotation and download a single map ZIP, the full ZIP or the ordered TXT file. In game, use **!maplist** (also **!maps**), **!maplist 2** for the next page, or **!maplist <map>** to find its position. Both names follow the MapsCommand setting. **!searchmap <text>** also searches the installed maps folder.
 
-Run one worker per game installation, under its game account. Install Python 3.9+ and Pillow (Debian: python3-pil). Keep **both** tools/map_rotation.py and tools/map_assets.py together in a read-only program directory. The worker reads the installation's mapslist.txt, maps/, scenery-gfx/, textures/ and textures/edges/. A pass creates the searchable catalogue, thumbnail images and a ZIP64-capable archive. Large archives are built on disk and streamed to the browser. The missing-assets.txt entry lists any unavailable references. The download names its rotation mapslist_rotation.txt to preserve the recipient's own configuration.
+Run one worker per game installation, under its game account. Install Python 3.9+ and Pillow (Debian: python3-pil). Keep tools/map_rotation.py, tools/map_assets.py and tools/map_share.py (7.5.2) together in a read-only program directory. The worker reads the installation's mapslist.txt, maps/, scenery-gfx/, textures/ and textures/edges/. A pass creates the searchable catalogue, thumbnail images and a ZIP64-capable archive. Large archives are built on disk and streamed to the browser. The missing-assets.txt entry lists any unavailable references. The download names its rotation mapslist_rotation.txt to preserve the recipient's own configuration.
 
 On Linux with game user soldat and PHP group www-data, prepare a separate exchange directory per instance:
 
@@ -211,7 +224,7 @@ A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx
 
 Open **Admin → Map rotation** to review the maps, preview and file manifest. You can approve a package, add its maps to rotation, or reject it. Replacing an existing PMS requires explicit confirmation. Check whether older replays still need the old geometry before replacing a map. To keep both versions playable, give the revised map a new filename. Before replacement, the worker verifies the installed version again and saves its original bytes in the private exchange under `cache/map-backups/<previous SHA-256>.pms`. The review record's `previous` field identifies the backup for each replaced map. For a manual rollback, restore that file under its original map name during maintenance. The installer publishes referenced assets before their maps and can resume an interrupted approval.
 
-When upgrading an existing rotation worker, update both `tools/map_rotation.py` and `tools/map_assets.py`, then restart the worker with its existing game and exchange paths. It rechecks older pending packages and keeps their moderation history. Administrators can select **Remove duplicate** for a duplicate or an older pending upload identified as a duplicate. The worker clears its staged files and review entry and preserves the installed map and rotation.
+When upgrading an existing rotation worker, update `tools/map_rotation.py`, `tools/map_assets.py` and `tools/map_share.py` together, then restart the worker with its existing game and exchange paths. It rechecks older pending packages and keeps their moderation history. Administrators can select **Remove duplicate** for a duplicate or an older pending upload identified as a duplicate. The worker clears its staged files and review entry and preserves the installed map and rotation.
 
 ## Record review and route flags
 

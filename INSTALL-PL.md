@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.5.1
+## ZitroStats 7.5.2
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -32,8 +32,8 @@ Soldat zawierający `gostek-gfx`, `objects`, `anims`, `weapons-gfx` i `sparks-gf
 Mapy i scenerie mogą pochodzić z osobnego katalogu serwera. Publiczna paczka
 zawiera bezpłatny font Font Awesome, a własny pakiet Pro można wgrać w panelu.
 
-Przy aktualizacji obsługi paczek map wymień razem `tools/map_rotation.py` i
-`tools/map_assets.py`, następnie uruchom ponownie proces obsługujący rotację.
+Przy aktualizacji obsługi paczek map wymień razem `tools/map_rotation.py`,
+`tools/map_assets.py` i `tools/map_share.py`, następnie uruchom ponownie proces obsługujący rotację.
 Sprawdzi on również paczki, które już czekają na decyzję. Panel wymaga osobnego
 potwierdzenia podmiany pliku PMS. Kopię poprzedniej wersji i sposób jej
 przywrócenia opisuje [instrukcja obsługi maplisty](INSTALL.md#map-rotation-and-map-packages).
@@ -58,6 +58,19 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.5.1 do 7.5.2
+
+Zmieniają się strona i proces rotacji map. Biblioteka, `main.pas`, baza i ustawienia gry zostają jak w 7.5.0 (konsola dalej pokazuje `[ZitroStats] 7.5.0 started`).
+
+1. Wymień pliki strony.
+2. Skopiuj razem `tools/map_rotation.py`, `tools/map_assets.py` i nowy `tools/map_share.py` do katalogu programu workerów, potem uruchom ponownie każdy worker (np. `systemctl restart zitrostats-rotation-climb`).
+
+**Wspólne pliki map.** Serwery na jednej maszynie często mają te same mapy. W **Admin → Serwery** kolumna **Pliki map** ustawia pliki serwera jako *Własne* albo *Wspólne*; wybór pojawia się, gdy worker serwera działa w wersji 7.5.2. Wspólne serwery trzymają każdy identyczny plik raz: plik o tej samej ścieżce i tej samej treści staje się hard linkiem do pliku serwera wiodącego (najniższe ID). Na karcie pod listą **Sprawdź** liczy identyczne pliki i miejsce, które by zwolniły, i niczego nie zmienia; **Połącz pliki** je łączy. Każdy worker podmienia tylko pliki własnej gry. Mapa, którą wspólny serwer zainstaluje później z paczki, od razu staje się linkiem, gdy inny wspólny serwer ma już ten sam plik.
+
+- Wymagania: gry na jednym systemie plików, workery jako jeden użytkownik i bez `ReadWritePaths`, `ProtectHome` ani `BindPaths` w jednostkach (tworzą osobne montowania, przez które hard link nie przejdzie), katalogi wymiany nazwane numerem ServerID jak w [instrukcji maplisty](INSTALL.md#map-rotation-and-map-packages). Sprawdzenie czyta raz każdy plik map.
+- Połączony plik to jeden plik. W tych folderach nigdy nie nadpisuj pliku mapy w miejscu (np. `cp` na istniejący plik): wgraj go pod nową nazwą i zmień nazwę. Panel, worker i paczki zawsze zapisują nowy plik i zmieniają jego nazwę, więc mapa zmieniona albo usunięta na jednym serwerze zostaje bez zmian na drugim.
+- Po połączeniu każdy połączony serwer raz przebuduje paczkę rotacji i archiwum **Wszystkich map**.
 
 ## Aktualizacja z 7.5.0 do 7.5.1
 

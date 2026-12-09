@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.5.1');
+define('ZS_WEB_VERSION', '7.5.2');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -77,6 +77,7 @@ require_once __DIR__ . '/map_ratings.php';
 require __DIR__ . '/stats.php';
 require __DIR__ . '/layout.php';
 require __DIR__ . '/rotation.php';
+require __DIR__ . '/map_files.php';
 require __DIR__ . '/uploads.php';
 require __DIR__ . '/follows.php';
 require __DIR__ . '/profile_links.php';

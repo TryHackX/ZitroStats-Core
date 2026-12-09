@@ -119,7 +119,7 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
-    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>';
+    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
     // the live map is a part of the server's page: its menu entry is the server's
     if ($active === 'live') $active = 'server';
     $link = static function (string $key, string $class = '') use ($nav, $counts, $active): string {

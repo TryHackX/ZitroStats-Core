@@ -1,8 +1,10 @@
 """Run with python tests/map_rotation_test.py (Pillow required)."""
+import errno
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
@@ -14,6 +16,7 @@ import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from map_assets import clean_pms, inspect_zip, pms
 from map_rotation import GAME_WAIT, WEBCHAT_PENDING, Worker, rotation
+from map_share import PREFIX, Later, write_identity
 from PIL import Image
 
 
@@ -371,6 +374,12 @@ class RotationTests(unittest.TestCase):
         Image.new('RGB',(3,3),'green').save(other,format='PNG')
         checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('textures/a.png',other.getvalue())]),self.worker.files)
         self.assertEqual(checked['conflicts'],['textures/a.png'])
+        # 7.5.2: an image of another size than the installed one is a conflict too (it was taken for the same one)
+        bigger=io.BytesIO()
+        Image.new('RGB',(40,40),'green').save(bigger,format='PNG')
+        self.assertNotEqual(len(bigger.getvalue()),len(self.png.getvalue()))
+        checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('textures/a.png',bigger.getvalue())]),self.worker.files)
+        self.assertEqual((checked['conflicts'],checked['changes']),(['textures/a.png'],['maps/test.pms','textures/a.png']))
 
 
     def test_a_map_goes_in_without_unused_scenery_and_unused_files_stay_out(self):
@@ -455,6 +464,407 @@ class RotationTests(unittest.TestCase):
         self.assertNotIn('blocked_reason',upgraded)
         self.assertEqual({m['name']:m['thumb'] for m in upgraded['maps']},thumbs)
         self.assertEqual([m['files'] for m in upgraded['maps']],[['maps/one.pms'],['maps/two.pms']])
+
+
+class ShareTests(unittest.TestCase):
+    """7.5.2: the shared map files of two games of one machine (tools/map_share.py)."""
+
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.png=io.BytesIO()
+        Image.new('RGB',(2,2),'blue').save(self.png,format='PNG')
+        self.games,self.workers={},{}
+        for sid in (1,2):
+            root=self.base/('game%d'%sid)
+            for folder in ('maps','textures','textures/edges','scenery-gfx','scripts/ZitroStats-Core'):
+                (root/folder).mkdir(parents=True,exist_ok=True)
+            (root/'maps/base.pms').write_bytes(map_bytes())
+            (root/'textures/a.png').write_bytes(self.png.getvalue())
+            (root/'textures/edges/a.png').write_bytes(self.png.getvalue())
+            (root/'mapslist.txt').write_text('base\n')
+            self.games[sid]=root
+        try:
+            os.link(self.games[1]/'maps/base.pms',self.base/'probe')
+            os.unlink(self.base/'probe')
+        except OSError:
+            self.skipTest('no hard links on this file system')
+        for sid in (1,2):
+            worker=Worker(self.games[sid],self.base/'exchange'/str(sid))
+            worker.scan()
+            write_identity(worker)
+            self.workers[sid]=worker
+
+    def share(self,sid,**job):
+        return self.workers[sid].apply(dict(action='share',id='0'*32,**job))
+
+    def both(self):
+        for sid in (1,2): self.share(sid,op='set',lead=1,shared=[1,2])
+
+    def run_task(self,sid,op):
+        note=self.share(sid,op=op)
+        share=self.workers[sid].share
+        for _ in range(500):
+            if not share.step(): break
+        return note,share.task()
+
+    def same(self,a,b):
+        return os.path.samefile(a,b)
+
+    def leftovers(self,root):
+        return [p.name for folder in ('maps','textures','textures/edges','scenery-gfx') for p in (root/folder).iterdir() if p.name.startswith(PREFIX)]
+
+    def test_a_check_counts_and_a_linking_replaces_only_this_servers_identical_files(self):
+        g1,g2=self.games[1],self.games[2]
+        (g1/'maps/same.pms').write_bytes(map_bytes()+b'x')
+        (g2/'maps/same.pms').write_bytes(map_bytes()+b'x')
+        (g1/'maps/other.pms').write_bytes(map_bytes()+b'1')
+        (g2/'maps/other.pms').write_bytes(map_bytes()+b'2')
+        (g2/'maps/mine.pms').write_bytes(map_bytes())
+        (g1/'maps/empty.pms').write_bytes(b'')
+        (g2/'maps/empty.pms').write_bytes(b'')
+        (g2/'maps/notes.txt').write_text('not a map')
+        self.assertIn('lead',self.share(1,op='set',lead=1,shared=[1,2])['message'])
+        self.assertIn('server 1',self.share(2,op='set',lead=1,shared=[1,2])['message'])
+        self.assertEqual(self.workers[1].share.data['role'],'lead')
+        self.assertTrue(self.workers[2].share.data['peers']['1']['ok'])
+        # the lead changes nothing
+        self.assertIn('lead',self.share(1,op='link')['message'])
+        self.assertFalse(self.workers[1].share.running())
+        _,task=self.run_task(2,'check')
+        self.assertEqual(task['status'],'done')
+        self.assertEqual((task['same'],task['conflicts'],task['only'],task['skipped'],task['linked'],task['total']),(4,1,1,1,0,7))
+        self.assertGreater(task['same_bytes'],0)
+        self.assertFalse(self.same(g1/'maps/same.pms',g2/'maps/same.pms'))
+        self.assertFalse(self.workers[2].share.take_rebuild())
+        with patch('map_share.COOLDOWN',0):
+            _,task=self.run_task(2,'link')
+        self.assertEqual(task['status'],'done')
+        self.assertEqual((task['linked'],task['conflicts'],task['only']),(4,1,1))
+        self.assertGreater(task['freed'],0)
+        for rel in ('maps/same.pms','maps/base.pms','textures/a.png','textures/edges/a.png'):
+            self.assertTrue(self.same(g1/rel,g2/rel),rel)
+        self.assertFalse(self.same(g1/'maps/other.pms',g2/'maps/other.pms'))
+        self.assertEqual((g2/'maps/other.pms').read_bytes(),map_bytes()+b'2')
+        self.assertEqual((g1/'maps/same.pms').read_bytes(),map_bytes()+b'x')
+        self.assertTrue(self.workers[2].share.take_rebuild())
+        self.assertFalse(self.workers[2].share.take_rebuild())
+        self.assertEqual(self.leftovers(g2),[])
+        saved=json.loads((self.base/'exchange/2/share.json').read_text(encoding='utf8'))
+        self.assertEqual((saved['task']['status'],saved['task']['linked']),('done',4))
+        # again: what is identical is linked already
+        with patch('map_share.COOLDOWN',0):
+            _,task=self.run_task(2,'check')
+        self.assertEqual((task['linked_before'],task['same']),(4,0))
+        # a task right after another waits in the inbox for the pause
+        with self.assertRaises(Later):
+            self.share(2,op='check')
+
+    def test_a_task_goes_on_over_passes_and_after_a_restart(self):
+        self.both()
+        with patch('map_share.READ_BUDGET',1):
+            self.share(2,op='link')
+            share=self.workers[2].share
+            self.assertTrue(share.step())
+            self.assertEqual((share.task()['done'],share.task()['after']),(1,'base.pms'))
+            share.store()
+            again=Worker(self.games[2],self.base/'exchange/2')
+            passes=0
+            while again.share.step(): passes+=1
+        self.assertGreaterEqual(passes,3)
+        self.assertEqual((again.share.task()['status'],again.share.task()['linked']),('done',3))
+        for rel in ('maps/base.pms','textures/a.png','textures/edges/a.png'):
+            self.assertTrue(self.same(self.games[1]/rel,self.games[2]/rel),rel)
+
+    def test_a_setting_names_servers_by_their_ids_and_checks_them(self):
+        for bad in ([1,'2'],[1,True],[0,2],'1,2',[1,2]*40):
+            with self.assertRaises(ValueError): self.share(2,op='set',lead=1,shared=bad)
+        with self.assertRaisesRegex(ValueError,'lowest ID'): self.share(2,op='set',lead=2,shared=[1,2])
+        # a server alone shares nothing
+        self.assertEqual(self.share(2,op='set',lead=None,shared=[2])['message'],'Own map files')
+        with self.assertRaisesRegex(ValueError,'not shared'): self.share(2,op='check')
+        info=self.base/'exchange/1/worker.json'
+        data=json.loads(info.read_text(encoding='utf8'))
+        self.assertEqual((data['sid'],data['version'],data['game']),(1,'7.5.2',str(self.games[1])))
+        info.write_text(json.dumps(dict(data,version='7.5.1')))
+        self.assertIn('needs version 7.5.2',self.share(2,op='set',lead=1,shared=[1,2])['message'])
+        self.assertFalse(self.workers[2].share.data['peers']['1']['ok'])
+        with self.assertRaisesRegex(ValueError,'needs version'): self.share(2,op='check')
+        info.write_text(json.dumps(dict(data,game=str(self.games[2]))))
+        self.assertIn('the game of this server',self.share(2,op='set',lead=1,shared=[1,2])['message'])
+        info.write_text(json.dumps(dict(data,sid=3)))
+        self.assertIn('names another server',self.share(2,op='set',lead=1,shared=[1,2])['message'])
+        info.unlink()
+        self.assertIn('has not started',self.share(2,op='set',lead=1,shared=[1,2])['message'])
+        self.assertIn('no exchange directory',self.share(2,op='set',lead=2,shared=[2,7])['message'])
+        other=Worker(self.games[2],self.base/'exchange'/'second')
+        with self.assertRaisesRegex(ValueError,'not named by its server ID'):
+            other.apply(dict(action='share',op='set',lead=1,shared=[1,2]))
+        with self.assertRaisesRegex(ValueError,'Invalid share'): self.share(2,op='drop')
+
+    def test_a_file_replaced_after_its_comparison_is_not_linked(self):
+        self.both()
+        share=self.workers[2].share
+        own,other=self.games[2]/'maps/base.pms',self.games[1]/'maps/base.pms'
+        ost,lst=os.lstat(own),os.lstat(other)
+        _,equal,lfst=share.compare(own,ost,other,lst)
+        self.assertTrue(equal)
+        fresh=self.games[1]/'maps/fresh.tmp'
+        fresh.write_bytes(map_bytes()+b'new')
+        os.replace(fresh,other)
+        self.assertIsNone(share.link(own,ost,other,lfst))
+        self.assertEqual(own.read_bytes(),map_bytes())
+        self.assertFalse(self.same(own,other))
+        self.assertEqual(self.leftovers(self.games[2]),[])
+        # this server's file changed after its comparison
+        own.write_bytes(map_bytes()+b'new')
+        ost,lst=os.lstat(own),os.lstat(other)
+        _,equal,lfst=share.compare(own,ost,other,lst)
+        self.assertTrue(equal)
+        os.utime(own,ns=(ost.st_atime_ns,ost.st_mtime_ns+10**9))
+        self.assertIsNone(share.link(own,ost,other,lfst))
+        self.assertFalse(self.same(own,other))
+        self.assertEqual(self.leftovers(self.games[2]),[])
+
+    def test_an_error_ends_the_task_and_the_worker_goes_on(self):
+        self.both()
+        share=self.workers[2].share
+        # the probe: no link at all into this game
+        with patch('map_share.os.link',side_effect=OSError(errno.EXDEV,'Invalid cross-device link')):
+            self.share(2,op='link')
+        self.assertEqual(share.task()['status'],'failed')
+        self.assertIn('cannot be linked here',share.task()['message'])
+        self.assertIn('EXDEV',share.task()['message'])
+        self.assertFalse(share.step())
+        # in the middle: an error after which nothing can be linked ends the task
+        with patch('map_share.COOLDOWN',0):
+            self.share(2,op='link')
+        with patch.object(share,'link',side_effect=OSError(errno.ENOSPC,'No space left on device')):
+            self.assertTrue(share.step())
+        self.assertEqual(share.task()['status'],'failed')
+        self.assertIn('ENOSPC',share.task()['message'])
+        self.assertTrue(share.take_rebuild())
+        # a task that failed does not start again with the worker
+        again=Worker(self.games[2],self.base/'exchange/2')
+        self.assertEqual(again.share.task()['status'],'failed')
+        self.assertFalse(again.share.step())
+        # an error of one file is counted and the task goes on
+        with patch('map_share.COOLDOWN',0):
+            self.share(2,op='check')
+        calls=[]
+        real=share.compare
+        def flaky(*args):
+            calls.append(1)
+            if len(calls)==1: raise PermissionError(errno.EACCES,'Permission denied')
+            return real(*args)
+        with patch.object(share,'compare',side_effect=flaky):
+            while share.step(): pass
+        self.assertEqual((share.task()['status'],share.task()['errors'],share.task()['same']),('done',1,2))
+        self.assertIn('maps/base.pms: Permission denied',share.task()['reasons'][0])
+        # stop
+        with patch('map_share.COOLDOWN',0):
+            self.share(2,op='check')
+        self.assertEqual(self.share(2,op='stop')['message'],'Stopped')
+        self.assertEqual(share.task()['status'],'stopped')
+        self.assertEqual(self.share(2,op='stop')['message'],'Nothing runs')
+
+    def test_a_package_installed_here_is_linked_to_the_file_a_shared_server_has(self):
+        self.both()
+        red=io.BytesIO()
+        Image.new('RGB',(2,2),'red').save(red,format='PNG')
+        items=[('maps/one.pms',map_bytes().replace(b'a.png',b'b.png')),('textures/b.png',red.getvalue())]
+        for sid in (1,2):
+            ref=str(sid)*32
+            with zipfile.ZipFile(self.base/'exchange'/str(sid)/'inbox'/(ref+'.zip'),'w') as z:
+                for name,data in items: z.writestr(name,data)
+            note=self.workers[sid].apply(dict(action='install',id=ref,ref=ref,maps={'one':'files'},origin=3-sid))
+            self.assertEqual(note['installed'],['one'])
+        for rel,data in items:
+            self.assertTrue(self.same(self.games[1]/rel,self.games[2]/rel),rel)
+            self.assertEqual((self.games[2]/rel).read_bytes(),data)
+        self.assertEqual(self.leftovers(self.games[2]),[])
+        # own files: a copy
+        self.share(2,op='set',lead=None,shared=[])
+        ref='3'*32
+        with zipfile.ZipFile(self.base/'exchange/2/inbox'/(ref+'.zip'),'w') as z:
+            z.writestr('maps/two.pms',map_bytes())
+        (self.games[1]/'maps/two.pms').write_bytes(map_bytes())
+        self.workers[2].apply(dict(action='install',id=ref,ref=ref,maps={'two':'files'},origin=1))
+        self.assertFalse(self.same(self.games[1]/'maps/two.pms',self.games[2]/'maps/two.pms'))
+
+    def test_worker_json_is_written_only_by_the_worker_that_holds_the_lock(self):
+        import map_rotation
+        state=self.base/'exchange'/'3'
+        Worker(self.games[2],state)
+        lock=(state/'cache/worker.lock').open('a+b')
+        self.addCleanup(lock.close)
+        if os.name=='nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        argv=['map_rotation.py','--game',str(self.games[2]),'--exchange',str(state),'--once']
+        with patch.object(sys,'argv',argv):
+            with self.assertRaises(OSError): map_rotation.main()
+        self.assertFalse((state/'worker.json').exists())
+        if os.name=='nt':
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1)
+        else:
+            fcntl.flock(lock,fcntl.LOCK_UN)
+        with patch.object(sys,'argv',argv):
+            map_rotation.main()
+        info=json.loads((state/'worker.json').read_text(encoding='utf8'))
+        self.assertEqual((info['sid'],info['version'],info['actions']),(3,'7.5.2',['share']))
+
+    def test_a_job_queued_before_a_stop_does_not_start_after_it(self):
+        self.both()
+        share=self.workers[2].share
+        _,task=self.run_task(2,'check')
+        self.assertEqual(task['status'],'done')
+        # a linking queued right after: it waits in the inbox for the pause, the admin presses Stop meanwhile
+        with self.assertRaises(Later):
+            self.share(2,op='link',lead=1,queued_ms=1000)
+        self.assertEqual(self.share(2,op='stop',queued_ms=2000)['message'],'Nothing runs')
+        with patch('map_share.COOLDOWN',0):
+            self.assertEqual(self.share(2,op='link',lead=1,queued_ms=1000)['message'],'Stopped from the panel before it started')
+            self.assertEqual(share.task()['op'],'check')
+            self.assertFalse(self.same(self.games[1]/'maps/base.pms',self.games[2]/'maps/base.pms'))
+            # one queued after the stop starts
+            self.assertIn('Linking',self.share(2,op='link',lead=1,queued_ms=3000)['message'])
+        self.assertTrue(share.running())
+        again=Worker(self.games[2],self.base/'exchange/2')
+        self.assertEqual(again.share.data['stopped_ms'],2000)
+
+    def test_a_setting_older_than_the_one_in_force_is_left_out(self):
+        for sid in (1,2): self.share(sid,op='set',lead=1,shared=[1,2],rev=5)
+        share=self.workers[2].share
+        self.assertIn('older setting',self.share(2,op='set',lead=None,shared=[],rev=4)['message'])
+        self.assertEqual((share.data['role'],share.data['rev']),('member',5))
+        # the same setting sent again by the website is taken
+        self.assertIn('server 1',self.share(2,op='set',lead=1,shared=[1,2],rev=5)['message'])
+        for bad in ('6',True,-1):
+            with self.assertRaisesRegex(ValueError,'Invalid revision'): self.share(2,op='set',lead=1,shared=[1,2],rev=bad)
+        # a check for another lead than the one of this worker's setting
+        with self.assertRaisesRegex(ValueError,'another lead server'): self.share(2,op='check',lead=3)
+        self.assertFalse(share.running())
+        self.assertIn('Checking',self.share(2,op='check',lead=1)['message'])
+        self.assertEqual(self.share(2,op='set',lead=None,shared=[],rev=6)['message'],'Own map files')
+        self.assertEqual((share.task()['status'],share.task()['message']),('stopped','The setting changed'))
+
+    def test_a_full_disk_does_not_stop_the_worker(self):
+        self.both()
+        share=self.workers[2].share
+        full=OSError(errno.ENOSPC,'No space left on device')
+        # a task whose start cannot be saved does not run, a setting that cannot be saved is not in force
+        with patch('map_share.save',side_effect=full):
+            with self.assertRaises(OSError): self.share(2,op='check')
+            self.assertFalse(share.running())
+            with self.assertRaises(OSError): self.share(2,op='set',lead=None,shared=[])
+        self.assertEqual(share.data['role'],'member')
+        # a running task goes on; its state is saved once the disk takes it again
+        self.share(2,op='check')
+        with patch('map_share.save',side_effect=full):
+            while share.step(): pass
+        self.assertEqual(share.task()['status'],'done')
+        self.assertTrue(share.dirty)
+        saved=json.loads((self.base/'exchange/2/share.json').read_text(encoding='utf8'))
+        self.assertEqual(saved['task']['status'],'running')
+        self.assertFalse(share.step())
+        self.assertFalse(share.dirty)
+        saved=json.loads((self.base/'exchange/2/share.json').read_text(encoding='utf8'))
+        self.assertEqual(saved['task']['status'],'done')
+
+    def test_the_worker_loop_goes_on_after_a_problem_of_the_shared_files(self):
+        import map_rotation
+        import map_share
+        state=self.base/'exchange'/'4'
+        argv=['map_rotation.py','--game',str(self.games[2]),'--exchange',str(state),'--once']
+        with patch.object(sys,'argv',argv), patch.object(map_share.Share,'step',side_effect=RuntimeError('broken')), \
+             patch('map_rotation.write_identity',side_effect=OSError(errno.ENOSPC,'No space left on device')), \
+             patch('sys.stderr',new_callable=io.StringIO) as err:
+            map_rotation.main()
+        self.assertIn('Shared map files: broken',err.getvalue())
+        self.assertIn('worker.json not written yet',err.getvalue())
+        self.assertFalse((state/'worker.json').exists())
+        self.assertTrue((state/'catalog.json').exists())
+
+    def test_the_probe_takes_a_file_this_user_may_link(self):
+        self.both()
+        share=self.workers[2].share
+        lead=self.games[1]
+        # files of another user in the lead's folder (Linux: fs.protected_hardlinks refuses a link to them)
+        for i in range(6): (lead/('maps/a%d.pms'%i)).write_bytes(map_bytes()+bytes([i]))
+        foreign={os.lstat(p).st_ino for p in (lead/'maps').iterdir() if p.name!='base.pms'}
+        real_link,owner=os.link,share.owner_ok
+        def link(src,dst,*args,**kwargs):
+            if os.lstat(src).st_ino in foreign: raise PermissionError(errno.EPERM,'Operation not permitted')
+            return real_link(src,dst,*args,**kwargs)
+        with patch('map_share.os.link',side_effect=link), patch.object(share,'owner_ok',side_effect=lambda st: st.st_ino not in foreign and owner(st)):
+            self.assertIn('Checking',self.share(2,op='check')['message'])
+            while share.step(): pass
+        self.assertEqual((share.task()['status'],share.task()['same']),('done',3))
+
+    def test_a_server_whose_worker_started_after_the_setting_counts(self):
+        (self.base/'exchange/1/worker.json').unlink()
+        self.both()
+        share=self.workers[2].share
+        self.assertFalse(share.data['peers']['1']['ok'])
+        write_identity(self.workers[1])
+        # an installation links to it at once
+        ref='5'*32
+        (self.games[1]/'maps/late.pms').write_bytes(map_bytes())
+        with zipfile.ZipFile(self.base/'exchange/2/inbox'/(ref+'.zip'),'w') as z:
+            z.writestr('maps/late.pms',map_bytes())
+        self.workers[2].apply(dict(action='install',id=ref,ref=ref,maps={'late':'files'},origin=1))
+        self.assertTrue(self.same(self.games[1]/'maps/late.pms',self.games[2]/'maps/late.pms'))
+        # and the card learns it at a pass while nothing runs
+        with patch('map_share.PEERS_EVERY',0):
+            self.assertFalse(share.step())
+        self.assertTrue(share.data['peers']['1']['ok'])
+        self.assertEqual(share.data['problems'],[])
+        saved=json.loads((self.base/'exchange/2/share.json').read_text(encoding='utf8'))
+        self.assertTrue(saved['peers']['1']['ok'])
+
+    @unittest.skipIf(os.name=='nt','symbolic links of folders: a POSIX file system')
+    def test_a_folder_reached_through_a_symbolic_link_is_left_alone(self):
+        self.both()
+        g1,g2=self.games[1],self.games[2]
+        # this server's textures: a link to a folder outside the game (textures/edges is reached through it too)
+        outside=self.base/'outside'
+        shutil.move(str(g2/'textures'),str(outside))
+        os.symlink(outside,g2/'textures')
+        _,task=self.run_task(2,'link')
+        self.assertEqual((task['status'],task['linked'],task['total']),('done',1,1))
+        self.assertTrue(self.same(g1/'maps/base.pms',g2/'maps/base.pms'))
+        self.assertFalse(self.same(g1/'textures/a.png',outside/'a.png'))
+        self.assertFalse(self.same(g1/'textures/edges/a.png',outside/'edges/a.png'))
+        # the lead's textures reached through a link: none of this server's textures is linked to them
+        os.unlink(g2/'textures')
+        shutil.move(str(outside),str(g2/'textures'))
+        elsewhere=self.base/'elsewhere'
+        shutil.move(str(g1/'textures'),str(elsewhere))
+        os.symlink(elsewhere,g1/'textures')
+        with patch('map_share.COOLDOWN',0):
+            _,task=self.run_task(2,'link')
+        self.assertEqual((task['status'],task['skipped'],task['linked'],task['linked_before']),('done',2,0,1))
+        self.assertFalse(self.same(elsewhere/'a.png',g2/'textures/a.png'))
+        self.assertFalse(self.same(elsewhere/'edges/a.png',g2/'textures/edges/a.png'))
+
+    @unittest.skipIf(os.name=='nt','names in other letters and symbolic links: a POSIX file system')
+    def test_names_in_other_letters_and_symbolic_links_are_left_alone(self):
+        self.both()
+        (self.games[1]/'maps/Case.pms').write_bytes(b'same')
+        (self.games[2]/'maps/case.pms').write_bytes(b'same')
+        os.symlink(self.games[2]/'maps/base.pms',self.games[2]/'maps/alias.pms')
+        (self.games[1]/'maps/alias.pms').write_bytes(map_bytes())
+        _,task=self.run_task(2,'link')
+        self.assertEqual((task['linked'],task['only'],task['skipped']),(3,1,1))
+        self.assertFalse(self.same(self.games[1]/'maps/Case.pms',self.games[2]/'maps/case.pms'))
+        self.assertTrue((self.games[2]/'maps/alias.pms').is_symlink())
 
 
 if __name__=='__main__':

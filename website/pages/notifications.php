@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// 7.5.2: the page is drawn in the frame of the account's pages (its card and menu at the left, pages/account.php)
+require_once __DIR__ . '/account.php';
+
 // p=notifications: what a signed-in player should hear of (lib/requests.php): his requests decided, what the
 // moderation did to his ratings and his account; and his own requests, open and decided (they stay when the
 // admin turned the notifications off). A notification shown is seen (the menu's badge goes away); "Delete all"
@@ -42,9 +45,13 @@ function page_notifications(): void
     }
     $title = t($notify ? 'nt_title' : 'req_mine');
     page_head($title, 'notifications');
+    // 7.5.2: a part of the account: its menu at the left, the notifications beside it (as its other tabs)
+    $user = player_private_transport() ? player_current() : null;
+    if ($user !== null) account_shell_open($user, 'notifications', h(player_signin_url()), csrf_field());
     echo '<h1>' . site_icon('notifications') . h($title) . '</h1>';
     if ($notify) notifications_list($items, $total, $page, $pages, $filter);
     if (requests_ready()) notifications_requests($owner, $notify);
+    if ($user !== null) account_shell_close();
     page_foot();
 }
 

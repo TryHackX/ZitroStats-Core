@@ -245,6 +245,13 @@ function rotation_log_text(array $e): string
         case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
         case 'deduplicate': return rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
         case 'policy': return rot_label('changed the upload policy','zmieniono zasady wysyłania');
+        // 7.5.2: the shared map files (lib/map_files.php)
+        case 'files': return !empty($e['shared']) ? rot_label('made the map files shared','ustawiono wspólne pliki map') : rot_label('made the map files own','ustawiono własne pliki map');
+        case 'share': return match ((string)($e['op']??'')) {
+            'check'=>rot_label('started a check of the shared map files','uruchomiono sprawdzenie wspólnych plików map'),
+            'link'=>rot_label('started the linking of the shared map files','uruchomiono łączenie wspólnych plików map'),
+            default=>rot_label('stopped the work on the shared map files','zatrzymano pracę nad wspólnymi plikami map'),
+        };
         case 'downloads': return rot_label('changed the download limits','zmieniono limity pobierania');
     }
     return (string)$e['what'];

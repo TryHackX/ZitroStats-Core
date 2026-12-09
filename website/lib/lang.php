@@ -34,8 +34,9 @@ function site_translations(): array
     require_once __DIR__ . '/lang_750.php';
     require_once __DIR__ . '/lang_social.php';
     require_once __DIR__ . '/lang_751.php';
+    require_once __DIR__ . '/lang_752.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
-        lang_words_750(), lang_words_social(), lang_words_751());
+        lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752());
 }
 
 function lang_words(): array

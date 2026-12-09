@@ -371,7 +371,7 @@ function list_maps_table(array $l, bool $own, array $items): void
     foreach ($slice as $r) {
         $gone = $folders && !$r['rotation'] && asset_find('pms', $r['name'] . '.pms', $sid) === null;
         $mark = $gone ? '<span class="badge warn" title="' . h(t('ml_missing')) . '">' . site_icon('warning') . '<span class="sr-only">' . h(t('ml_missing')) . '</span></span>' : '';
-        echo '<tr><td class="r dim cell-rank">' . $r['pos'] . '</td><td class="cell-main">' . map_cell($r['name'], 'xs', $sid, null, true, $mark . list_add_button($sid, $r['name']), isset($stats[mb_strtolower($r['name'])])) . '</td>'
+        echo '<tr><td class="r dim cell-rank">' . $r['pos'] . '</td><td class="cell-main">' . map_cell($r['name'], 'xs', $sid, null, true, '', isset($stats[mb_strtolower($r['name'])]), list_add_button($sid, $r['name']) . $mark) . '</td>'
             . '<td>' . ($r['rotation'] ? '<span class="badge ok">' . h(t('ml_in_rotation')) . '</span>' : '<span class="dim">–</span>') . '</td>'
             . '<td class="map-score">' . map_list_stars($scores, $r['name'], [$sid], $mine) . '</td>'
             . '<td class="r nowrap">' . ($r['w'] !== null ? h($r['w'] . ' × ' . $r['h']) : '<span class="dim">–</span>') . '</td>'

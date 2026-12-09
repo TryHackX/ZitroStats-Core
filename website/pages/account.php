@@ -162,30 +162,51 @@ function account_page(array $user, string $actionUrl, string $csrf): void
     $tab = get_str('tab', 10);
     if (!isset($tabs[$tab])) $tab = '';
     $profiles = $user['profiles'];
+    $numbers = account_numbers($profiles);
+    account_shell_open($user, $tab, $actionUrl, $csrf, $tabs, $numbers);
+    if ($tab === '') account_profiles($profiles, $numbers, $tabs, $viewer, $actionUrl, $csrf);
+    else account_community($tab);
+    account_shell_close();
+}
+
+// 7.5.2: the frame of the account's pages: the card at the left (its name, how it signed in, its menu and the sign-out)
+// and the open part beside it. The notifications (pages/notifications.php) are drawn in it too, so they read as a part
+// of the account and keep its menu. $active: a key of account_tab_list, or 'notifications'
+function account_shell_open(array $user, string $active, string $actionUrl, string $csrf, ?array $tabs = null, ?array $numbers = null): void
+{
+    $viewer = community_viewer();
+    $tabs ??= account_tab_list($viewer);
+    $profiles = $user['profiles'];
+    $numbers ??= account_numbers($profiles);
     $name = (string) ($viewer['member']['display'] ?? '') !== '' ? (string) $viewer['member']['display'] : (string) ($profiles[0]['name'] ?? '?');
     $steam = (($_SESSION['player']['type'] ?? '') === 'steam');
-    $numbers = account_numbers($profiles);
     echo '<div class="account-shell"><aside class="account-side">'
         . '<div class="account-id"><span class="account-avatar" aria-hidden="true">' . h(mb_strtoupper(mb_substr($name, 0, 1, 'UTF-8'), 'UTF-8')) . '</span>'
         . '<div class="account-who"><strong>' . h($name) . '</strong><small>' . site_icon($steam ? 'signin' : 'unlock') . h(t($steam ? 'acc_via_steam' : 'acc_via_game')) . '</small>'
         . account_lines($profiles, $numbers) . '</div></div>'
         . '<nav class="account-nav" aria-label="' . h(t('nav_account')) . '">';
     foreach ($tabs as $k => [$label, $icon, $count]) {
-        echo '<a class="account-link' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'account', 'tab'=>$k])) . '">'
+        $on = $active !== 'notifications' && (string) $k === $active;
+        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'account', 'tab'=>$k])) . '">'
             . site_icon($icon) . '<span class="account-link-text">' . h($label) . '</span>' . ($count ? '<span class="tab-count">' . h(fmt_num($count)) . '</span>' : '') . '</a>';
     }
-    // the other pages of a player: the notifications and, for a moderator, the moderation
-    if (notifications_ready()) {
-        $unread = notify_unread();
-        echo '<a class="account-link" href="' . h(url(['p'=>'notifications'])) . '">' . site_icon('notifications') . '<span class="account-link-text">' . h(t('nt_title')) . '</span>'
+    // the other pages of a player: the notifications (without them, his requests while the players may ask for maps:
+    // as the menu of the page, lib/layout.php) and, for a moderator, the moderation
+    if (notifications_ready() || requests_offered()) {
+        $unread = notifications_ready() ? notify_unread() : 0;
+        $on = $active === 'notifications';
+        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'notifications'])) . '">'
+            . site_icon('notifications') . '<span class="account-link-text">' . h(t(notifications_ready() ? 'nt_title' : 'req_mine')) . '</span>'
             . ($unread ? '<span class="tab-count warn">' . $unread . '</span>' : '') . '</a>';
     }
     if (community_can_moderate()) echo '<a class="account-link" href="' . h(url(['s'=>server_id(), 'p'=>'moderate'])) . '">' . site_icon('moderate')
         . '<span class="account-link-text">' . h(t('mod_title')) . '</span></a>';
     echo '</nav><form method="post" class="account-out" action="' . $actionUrl . '">' . $csrf . '<button name="action" value="logout">' . site_icon('signout')
         . h(t('player_sign_out')) . '</button></form></aside><div class="account-body">';
-    if ($tab === '') account_profiles($profiles, $numbers, $tabs, $viewer, $actionUrl, $csrf);
-    else account_community($tab);
+}
+
+function account_shell_close(): void
+{
     echo '</div></div>';
 }
 

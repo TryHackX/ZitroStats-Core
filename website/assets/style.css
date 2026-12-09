@@ -553,7 +553,9 @@ img.thumb.lg { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: va
 .mapname > a:last-of-type { overflow-wrap: anywhere; }
 /* a map in a table: its picture and name at the left, its heart and marks at the right end of the cell */
 td > .mapname { display: flex; width: 100%; }
-.mapname-tail { display: inline-flex; align-items: center; gap: .45rem; flex: none; margin-left: auto; padding-left: .6rem; }
+/* 7.5.2: the heart and the marks right after the name (they went to the far end of a wide cell, away from their map) */
+.mapname-tail { display: inline-flex; align-items: center; gap: .45rem; flex: none; margin-left: .1rem; }
+.mapname-marks { display: inline-flex; align-items: center; gap: .45rem; flex: none; margin-left: auto; padding-left: .6rem; }
 .mapname .mapname-tail .fav-form { margin: 0; }
 table.list td.thumbcell, table.list th.thumbcell { width: 1%; padding-right: 0; }
 table.maps td { padding-top: 6px; padding-bottom: 6px; }
@@ -1032,9 +1034,10 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
 .score-stars { display:inline-flex; align-items:center; vertical-align:middle; }
 .score-star { display:grid; place-items:center; position:relative; width:var(--star-slot); height:var(--star-height);
   font-size:var(--star-size); color:color-mix(in srgb,var(--dim) 50%,var(--line)); }
-/* the star of Font Awesome 7 is drawn about .13em above the middle of its em box: down by that, it sits in the middle */
-.score-star .fa-solid { grid-area:1 / 1; position:relative; top:.13em; }
-.score-star .fa-solid:last-child {
+/* 7.5.2: the star is a shape (lib/ratings.php rating_stars), one em high, in the middle of its box at any size */
+.svg-defs { position:absolute; width:0; height:0; overflow:hidden; }
+.score-star > .star-shape { grid-area:1 / 1; display:block; width:1.125em; height:1em; fill:currentColor; overflow:visible; }
+.score-star > .star-shape:last-child {
   color:#f5a623; clip-path:inset(-.25em var(--score-cut,100%) -.25em 0); }
 .score-star.fill-1 { --score-cut:50%; }
 .score-star.fill-2 { --score-cut:0%; }
@@ -1044,8 +1047,16 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
 /* voting on a touch screen: a star 44 px wide and high (its two halves 22 px each) */
 @media (pointer:coarse) { .community-rating { --star-size:1.5rem; --star-slot:2.75rem; --star-height:2.75rem; } }
 .rating-caption { display:flex; align-items:center; position:relative; }
-.rating-count,.table-score small { display:block; color:var(--dim); font-size:.74rem; line-height:1.35; }
-button.rating-count { background:none; border:0; border-radius:2px; padding:0 .2rem; min-height:1.15rem; }
+/* 7.5.2: the number of the ratings is centred on its stars by the ink of its digits, not by its line: the line is trimmed
+   to the height of the capitals (text-box), so the middle of the box is the middle of the digits in any font. Without
+   text-box the line of one em is the closest, a few tenths of a pixel off */
+.rating-count,.table-score small { display:block; color:var(--dim); font-size:.74rem; line-height:1; }
+@supports (text-box: trim-both cap alphabetic) {
+  .rating-count,.table-score small { text-box:trim-both cap alphabetic; }
+  /* the sheet of the touch rating writes the whole "N ratings": its letters keep their line */
+  .rate-sheet .rating-count { text-box:normal; }
+}
+button.rating-count { display:flex; align-items:center; background:none; border:0; border-radius:2px; padding:0 .2rem; min-height:1.15rem; }
 button.rating-count small { font:inherit; }
 .rating-count:hover { color:var(--ink); }
 .score-tip { position:absolute; bottom:calc(100% + .3rem); left:50%; transform:translateX(-50%); z-index:4;
@@ -1494,7 +1505,7 @@ img.thumb.thumb-failed { opacity:.3; }
 .fav-btn:hover, .fav-btn:focus-visible { color:#e5484d; background:rgba(229, 72, 77, .12); }
 /* the accent border every button gets on hover is not the heart's: it keeps its own (red) ring (7.4.0) */
 .fav-form button.fav-btn:hover:enabled { border-color:transparent; }
-.fav-large .fav-btn:is(:hover, :focus-visible), .fav-form.fav-large button.fav-btn:hover:enabled { border-color:rgba(229, 72, 77, .5); }
+.fav-tile-heart .fav-btn:is(:hover, :focus-visible), .fav-form.fav-tile-heart button.fav-btn:hover:enabled { border-color:rgba(229, 72, 77, .5); }
 .fav-btn[aria-pressed="true"] { color:#e5484d; }
 /* the drawn heart (community_heart_icon) covers the whole button, border included, so it takes the ring's pixels and stays on its
    centre at any size and zoom; the heart is half of the button (7.5.0) */
@@ -1547,8 +1558,9 @@ td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:cen
 
 /* 7.2.0: the heart by a map's name, the favourites' tile, All maps (downloads, the archive), the technical details,
    the tools of the preview, the requests, the notifications, the menu's counters and the field of the pager */
-/* 7.5.0: the notifications page only (the requests tab of the moderation keeps the width of the other tabs) */
-main.wrap:has(.allmaps-grid, section.notifications, .my-requests) { max-width:var(--content-wide); }
+/* 7.5.0: the notifications page only (the requests tab of the moderation keeps the width of the other tabs); 7.5.2: in the
+   frame of the account (a signed-in player) it keeps the width of the account's other pages */
+main.wrap:has(.allmaps-grid), main.wrap:has(section.notifications, .my-requests):not(:has(.account-shell)) { max-width:var(--content-wide); }
 .map-name { display:flex; align-items:center; gap:.3rem .45rem; min-width:0; }
 .map-name h1 { margin:0; overflow-wrap:anywhere; min-width:0; }
 .map-name .fav-form { margin:0; flex:none; }
@@ -1557,15 +1569,20 @@ main.wrap:has(.allmaps-grid, section.notifications, .my-requests) { max-width:va
 .run-map-tools { display:inline-flex; align-items:center; gap:.45rem; }
 /* an admin's way to the run's decision panel: at the end of the title row, under it when the row wraps (7.4.0) */
 .run-title .run-manage { margin-inline-start:auto; align-self:center; }
-.map-fav-tile { display:grid; align-content:start; justify-items:start; gap:.3rem; }
-.map-fav-tile .tl { padding:0; order:2; }
-.map-fav-tile .fav-tile-body { order:1; }
-.map-fav-tile .fav-tile-note { order:3; }
-.fav-tile-body { display:flex; align-items:center; gap:.55rem; }
-.fav-large .fav-btn { width:2.75rem; height:2.75rem; border-color:var(--line); }
+/* 7.5.2: the tile "Favourite" reads like the other tiles (stat_tiles): the number at the top left, the heart in the place
+   of their icon (top right) as the button that adds the map, the words under them. The button reaches into the tile's
+   padding, so the first row is not taller than the other tiles' */
+.map-fav-tile > .tv { min-height:1.2em; }
+.map-fav-tile > .tv-note { font-size:.9rem; font-weight:600; line-height:1.3; align-self:center; }
+.map-fav-tile > .fav-state::before { content:attr(data-off); }
+.map-fav-tile:has(.fav-btn[aria-pressed="true"]) > .fav-state::before { content:attr(data-on); }
+.map-fav-tile .fav-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.map-fav-tile > .fav-form, .map-fav-tile > .fa-solid { grid-column:2; grid-row:1; justify-self:end; align-self:center; }
+.map-fav-tile > .fav-form { margin:-.35rem -.45rem -.35rem 0; }
+.map-fav-tile .fav-btn { width:2.1rem; height:2.1rem; border-color:var(--line); }
+.map-fav-tile > .tl, .map-fav-tile > .fav-tile-note { grid-column:1 / -1; }
 .fav-guest .fav-btn:hover { text-decoration:none; }
-.fav-tile-body .fav-count { font-size:1.35rem; line-height:1; font-variant-numeric:tabular-nums; }
-.fav-tile-note { color:var(--dim); font-size:.78rem; line-height:1.25; }
+.fav-tile-note { display:block; color:var(--dim); font-size:.78rem; line-height:1.25; margin-top:.15rem; }
 .map-file-note { display:flex; align-items:center; gap:.45rem; margin:0 0 1rem; }
 
 /* All maps: the archive of the collection */
@@ -1664,6 +1681,9 @@ main.wrap:has(.allmaps-grid, section.notifications, .my-requests) { max-width:va
 .notify-new { color:var(--accent-text); font-weight:700; }
 .notify-item > .btn { flex:none; }
 .my-requests td .dim.small { max-width:28rem; overflow-wrap:anywhere; }
+/* 7.5.2: the first lines of a request's cells on one line (its state has a note under it, the other cells one line) */
+.my-requests .req-table td { vertical-align:baseline; }
+.my-requests .req-table td > .badge { top:0; vertical-align:baseline; }
 .my-requests form { margin:0; }
 @media (max-width:480px) {
   /* the text takes the row beside its icon; the button goes under it */
@@ -1715,7 +1735,7 @@ th.row-actions, td.row-actions { width:1%; white-space:nowrap; }
    opens them large in a sheet at the bottom of the screen (app.js) */
 .rating-wrap.compact { display:inline-flex; margin:0; gap:0; vertical-align:middle; }
 .rating-wrap.compact .community-rating { --star-size:.8rem; --star-slot:.98rem; --star-height:1.3rem; }
-.rating-wrap.compact .rating-count, .rating-wrap.compact button.rating-count small { font-size:.68rem; line-height:1.3; }
+.rating-wrap.compact .rating-count, .rating-wrap.compact button.rating-count small { font-size:.68rem; line-height:1; }
 .rating-wrap.compact button.rating-count { min-height:0; padding:0 .15rem; }
 .rating-wrap.compact .rating-status { display:none; }
 /* 7.5.0: in a table row the small stars sat a little below the middle of the map's name: up by that */
@@ -1788,7 +1808,7 @@ td.map-score .rating-wrap.compact { position:relative; top:-.1em; }
   table.stack-sm td.mapname-cell > .cell-acts { float:none; margin-left:0; vertical-align:middle; }
   /* in a card the heart and the mode follow the name */
   table.stack-sm td > .mapname { width:auto; }
-  table.stack-sm .mapname-tail { margin-left:.15rem; padding-left:0; }
+  table.stack-sm .mapname-tail, table.stack-sm .mapname-marks { margin-left:.15rem; padding-left:0; }
   table.stack-sm .recent-caps { margin:0; }
 }
 
@@ -2480,6 +2500,13 @@ h1 > .fa-solid { position:relative; top:-.055em; }
 .map-rating-tile .score-form, .map-rating-tile .rating-signin { width:auto; max-width:100%; flex-wrap:wrap; row-gap:.1rem; }
 .map-rating-tile .community-rating:not(:has(> .score-form, > .rating-signin)) { flex-wrap:wrap; row-gap:.1rem; }
 .map-rating-tile .rating-count { white-space:nowrap; }
+/* 7.5.2: a tile of the map's page four in a row is narrower than five stars and their number: there the stars are
+   smaller, so the number stays on their line (a long number still goes under them) */
+.map-facts .tiles > .map-rating-tile { container:zs-rating-tile / inline-size; }
+@container zs-rating-tile (max-width: 11rem) {
+  .map-rating-tile .community-rating { --star-size:.9rem; --star-slot:1.06rem; --star-height:1.6rem; }
+  .map-rating-tile .score-form, .map-rating-tile .rating-signin { column-gap:.35rem; }
+}
 
 /* 7.5.0: following players (lib/follows.php): the button beside the name of a player, the dialog of what to hear of
    the player, the tab "Followed" of the account, the filter and the lists of the notifications */
@@ -2542,9 +2569,6 @@ button.fw-unfollow:not(.link):hover:enabled, button.fw-unfollow:focus-visible { 
   .follow-btn, .ml-heart-btn, button.fw-unfollow, .request-form button, .request-form .btn { min-height:2rem; }
 }
 
-/* 7.5.1: the count beside the stars of a table: its digits end 2 px above the stars' points, so they looked higher
-   (the middles agree); one pixel down puts them on the line of the stars */
-.rating-wrap.compact .rating-count { position:relative; top:1px; }
 /* 7.5.1: the servers of the ratings of players: the words like the other fields' and the boxes in a row, no frame */
 .cm-fields fieldset.cm-servers { grid-column:1 / -1; min-width:0; margin:0; padding:0; border:0; }
 .cm-group .cm-servers legend { float:none; width:auto; margin:0 0 .45rem; padding:0; font-weight:inherit; font-size:14px; line-height:1.3; color:var(--dim); }
@@ -2624,7 +2648,9 @@ form .op-guard[data-guard] { display:none; }
 
 /* 7.5.1: who may upload maps, in the list of servers of the panel */
 .registry th.registry-mode-col { width:6rem; }
-.registry th.registry-uploads-col { width:min(25rem, 46%); }
+.registry th.registry-uploads-col { width:min(21rem, 34%); }
+/* 7.5.2: the map files of a server (own or shared) and the Save of its row, the last column */
+.registry th.registry-files-col, .registry th.registry-files-col:last-child { width:min(15rem, 26%); }
 .registry-uploads { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .65rem; margin:0; }
 .registry-uploads select { flex:1 1 9rem; min-width:0; max-width:14rem; }
 .registry-uploads button { flex:none; min-height:2.25rem; padding:.35rem .65rem; }
@@ -2633,9 +2659,21 @@ form .op-guard[data-guard] { display:none; }
   .registry table, .registry thead, .registry tbody { display:block; }
   .registry thead tr, .registry tbody tr { display:grid; grid-template-columns:2.75rem minmax(0, 1fr) auto; align-items:center; border-bottom:1px solid var(--line); }
   .registry table.list th, .registry table.list td { border-bottom:0; }
-  .registry thead th.registry-uploads-col { display:none; }
+  .registry thead th.registry-uploads-col, .registry thead th.registry-files-col { display:none; }
   .registry th:first-child, .registry th:last-child, .registry th.registry-mode-col { width:auto; }
-  .registry tbody td.registry-uploads-cell { grid-column:1 / -1; padding-top:0; border-top:0; }
-  .registry tbody td.registry-uploads-cell::before { content:attr(data-label); display:block; margin:0 0 .3rem; color:var(--dim); font-size:.75rem; }
+  .registry tbody td:is(.registry-uploads-cell, .registry-files-cell) { grid-column:1 / -1; padding-top:0; border-top:0; }
+  .registry tbody td:is(.registry-uploads-cell, .registry-files-cell)::before { content:attr(data-label); display:block; margin:0 0 .3rem; color:var(--dim); font-size:.75rem; }
   .registry-uploads select { max-width:none; }
 }
+.registry-row-form select { flex:1 1 7rem; max-width:10rem; }
+@media (max-width: 40rem) { .registry-row-form select { max-width:none; } }
+.registry-files-off { flex:1 1 6rem; min-width:0; }
+.map-files { margin-top:1rem; }
+.map-files-list { list-style:none; margin:.8rem 0; padding:0; display:grid; gap:.55rem; }
+.map-files-server { display:grid; gap:.3rem; padding:.65rem .8rem; border:1px solid var(--line); border-radius:.5rem; background:var(--bg); min-width:0; }
+.map-files-server > strong small { color:var(--dim); font-weight:400; }
+.map-files-server progress { width:100%; max-width:30rem; height:.55rem; }
+.map-files-numbers { display:flex; flex-wrap:wrap; gap:.15rem 1rem; color:var(--dim); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.map-files-problems { margin:.1rem 0 0; padding-inline-start:1.1rem; color:var(--warn); font-size:.85rem; overflow-wrap:anywhere; }
+.map-files-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin:0 0 .75rem; }
+.map-files-actions form { margin:0; }

@@ -307,8 +307,10 @@ def inspect_zip(path, installed):
         # maps and must keep their contents. Ignore casing on equivalent files.
         bounded = size <= (8 if name.startswith('maps/') else 16) * MIB
         sha = file_hash(previous) if bounded and (size == item['bytes'] or name.startswith('maps/')) else None
-        # an installed map is the same with or without its unused scenery entries
-        if sha in (item['sha256'], item.get('clean_sha256')):
+        # an installed map is the same with or without its unused scenery entries (7.5.2: a file of another size has no
+        # digest here, and an image has no clean one: None matched None, so another image of the same name went in as
+        # the same and kept the installed one without a conflict)
+        if sha is not None and sha in (item['sha256'], item.get('clean_sha256')):
             continue
         changes.append(name)
         if old == name and name.startswith('maps/') and sha:

@@ -379,6 +379,9 @@ function page_map(): void
     $heading = h($map) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> <span class="mode">' . h($m['kind']) . '</span>'
         . (array_key_exists('scores', $m) ? ' ' . climb_points_badge($m['scores']) : '');
     $runsLink = '<a class="btn small" href="' . h(url(['p' => 'recent', 'map' => $map,'q'=>$find])) . '">' . site_icon('history') . h(t('all_runs_map')) . '</a>';
+    // 7.5.2: the record's history among the map's buttons (it was a lone chip over the records)
+    if (!$history) $runsLink .= '<a class="btn small" href="' . h(url(['p'=>'map', 'map'=>$map, 'mode'=>$mode, 'history'=>1]) . '#history') . '">'
+        . site_icon('chart') . h(t('climb_history')) . '</a>';
     $viewer = '';
     $viewerTitle = t('the_map');
     $demoLink = '';
@@ -412,8 +415,6 @@ function page_map(): void
         map_climb_history($map, $mode);
         map_finish_histogram($map, $mode, $m['finish_histogram'] ?? null);
         echo '</div>';
-    } else {
-        echo '<p><a class="chip" href="' . h(url(['p'=>'map', 'map'=>$map, 'mode'=>$mode, 'history'=>1]) . '#history') . '">' . h(t('climb_history')) . '</a></p>';
     }
     // the signed-in player's saved runs here, as !topme shows them in the game
     echo my_map_times($map, $mode);

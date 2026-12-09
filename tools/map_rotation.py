@@ -7,10 +7,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import sys
 import tempfile
 import time
 import zipfile
 from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
+# 7.5.2: the shared map files of the servers of one machine (Later lives there: a job of the shared files waits too)
+from map_share import Later, Share, write_identity
 
 TOKEN = re.compile('[a-f0-9]{32}')
 # how long an add or a due removal waits in the inbox for the game to load the preceding edit (seconds)
@@ -19,10 +23,6 @@ GAME_WAIT = 600
 # does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
 WEBCHAT_FRESH = 60
 WEBCHAT_PENDING = 64
-
-
-class Later(Exception):
-    """The job stays in the inbox for a later pass: the game has not loaded the preceding edit yet."""
 
 
 def digest(data):
@@ -94,6 +94,7 @@ class Worker:
         self.files={}
         self.lookup={}
         self.folder_stamps=None
+        self.share=Share(self)
 
     def stamps(self):
         stamps=[]
@@ -307,6 +308,8 @@ class Worker:
 
     def apply(self,job):
         action=job['action']
+        if action=='share':
+            return self.share.job(job)
         if action=='deduplicate':
             ref=job.get('ref','')
             require(isinstance(ref,str) and TOKEN.fullmatch(ref),'Invalid submission')
@@ -418,17 +421,22 @@ class Worker:
                 if dest.exists() and not previous:
                     require(file_hash(dest) in (expected,item['sha256']),'Destination changed')
                     continue
-                fd,tmp=tempfile.mkstemp(dir=dest.parent)
+                # 7.5.2: a file another shared server has with the same path and contents is linked, not copied
+                tmp=self.share.twin_temp(name,expected,dest.parent)
+                fd=None
+                if tmp is None: fd,tmp=tempfile.mkstemp(dir=dest.parent)
                 try:
-                    with os.fdopen(fd,'wb') as dst:
-                        if 'clean_sha256' in item:
-                            dst.write(clean_pms(z.read(name))[0])
-                        else:
-                            with z.open(name) as src: shutil.copyfileobj(src,dst)
-                        dst.flush()
-                        os.fsync(dst.fileno())
+                    if fd is not None:
+                        with os.fdopen(fd,'wb') as dst:
+                            if 'clean_sha256' in item:
+                                dst.write(clean_pms(z.read(name))[0])
+                            else:
+                                with z.open(name) as src: shutil.copyfileobj(src,dst)
+                            dst.flush()
+                            os.fsync(dst.fileno())
                     require(file_hash(Path(tmp))==expected,'File contents changed')
-                    os.chmod(tmp,0o644)
+                    # a file linked from another shared server is that server's file too: its mode changes only when needed
+                    if stat.S_IMODE(os.stat(tmp).st_mode)!=0o644: os.chmod(tmp,0o644)
                     if previous:
                         require(not dest.is_symlink() and dest.stat().st_size<=8*1024*1024,'Destination changed')
                         old=dest.read_bytes()
@@ -571,15 +579,35 @@ def main():
         else:
             import fcntl
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # 7.5.2: who this worker is, for the other workers and the website (only the worker that holds the lock says it;
+        # a full disk delays it to a later pass, the rotation goes on)
+        identity=False
         deadline=0
         indexed_stamp=None
         while True:
+            if not identity:
+                try:
+                    write_identity(worker)
+                    identity=True
+                except OSError as exc:
+                    print('worker.json not written yet: %s'%exc,file=sys.stderr,flush=True)
             worker.sync()
             refresh=time.monotonic()>=deadline
+            # 7.5.2: while this server links its map files the catalog is not refreshed every 5 minutes (each linked
+            # file changes its time): it is rebuilt once, when the linking ends
+            if refresh and indexed_stamp is not None and worker.share.linking():
+                refresh=False
+                deadline=time.monotonic()+300
             if refresh:
                 worker.scan()
                 if indexed_stamp is None: worker.restore_reviews()
             changed=worker.jobs()
+            # a problem of the shared map files never stops the rotation (Share.step ends its task on errors itself)
+            try: worker.share.step()
+            except Exception as exc: print('Shared map files: %s'%exc,file=sys.stderr,flush=True)
+            if worker.share.take_rebuild():
+                worker.scan()
+                refresh=True
             info=(worker.root/'mapslist.txt').stat()
             stamp=(info.st_mtime_ns,info.st_size,info.st_ino)
             if changed or refresh or stamp!=indexed_stamp:

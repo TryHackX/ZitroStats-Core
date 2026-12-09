@@ -644,14 +644,25 @@ function community_fav_tile(int $sid, string $map): string
     $mode = community_heart_mode(false);
     if (!community_ready() || all_servers_view() || !community_set('fav_enabled')) return '';
     $count = community_counter_visible() ? community_fav_count($sid, $map) : null;
-    $heart = $mode === 'signin' ? community_signin_heart($map, 'fav-large')
-        : ($mode === 'toggle' ? community_list_heart($sid, $map, null, 'fav-large', false, true, 'tile') : '');
-    // like the tile of the rating: the heart (with the number) and a short line under it
-    $number = $count === null ? '' : '<strong class="fav-count" data-fav-count data-fav-map="' . h(mb_strtolower($map, 'UTF-8')) . '" title="'
+    // 7.5.2: no number and no heart (guests are not asked to sign in): the tile would have nothing to say
+    if ($count === null && $mode === '') return '';
+    $heart = $mode === 'signin' ? community_signin_heart($map, 'fav-tile-heart')
+        : ($mode === 'toggle' ? community_list_heart($sid, $map, null, 'fav-tile-heart', false, true, 'tile') : site_icon('heart'));
+    // 7.5.2: laid out like the other tiles: the number at the top left, the heart where their icon is (top right, still
+    // the button that adds the map and takes it back), the words under them. Without the number its place has the
+    // short line (add it, or sign in to add it)
+    if ($count === null) {
+        // a signed-in player: whether the map is his favourite, Yes or No, as his heart says (styles: it follows the
+        // button the moment it is clicked); a guest: how to add it
+        $value = $mode === 'toggle'
+            ? '<div class="tv fav-state" aria-hidden="true" data-on="' . h(t('fav_tile_yes')) . '" data-off="' . h(t('fav_tile_no')) . '"></div>'
+            : '<div class="tv tv-note">' . h(t('fav_signin')) . '</div>';
+        return '<div class="tile tile-icon map-fav-tile">' . $value . $heart . '<div class="tl">' . h(t('fav_tile')) . '</div></div>';
+    }
+    $number = '<strong class="fav-count" data-fav-count data-fav-map="' . h(mb_strtolower($map, 'UTF-8')) . '" title="'
         . h(community_count_text($count)) . '">' . h(fmt_num($count)) . '</strong>';
-    $note = t($count !== null ? 'fav_tile_players' : ($mode === 'toggle' ? 'fav_tile_hint' : 'fav_signin'));
-    return '<div class="tile map-fav-tile"><div class="tl">' . h(t('fav_tile')) . '</div><div class="fav-tile-body">' . $heart . $number
-        . '</div><small class="fav-tile-note">' . h($note) . '</small></div>';
+    return '<div class="tile tile-icon map-fav-tile"><div class="tv">' . $number . '</div>' . $heart . '<div class="tl">' . h(t('fav_tile')) . '</div>'
+        . '<small class="fav-tile-note">' . h(t('fav_tile_players')) . '</small></div>';
 }
 
 // The query string of this page, for the way back after a form without JavaScript.

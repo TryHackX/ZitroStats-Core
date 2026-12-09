@@ -134,21 +134,45 @@ function admin_servers(): void
     $name = $entry['name'] ?? '';
     $mode = $entry['mode'] ?? 'climb';
     $error = '';
-    // 7.5.1: who may upload maps to a server, from its row (the limits stay: Admin → Map rotation of the server)
+    // 7.5.2: the buttons of the card of the shared map files (lib/map_files.php), before the save of a server
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(post_str('action',8), ['shcheck','shlink','shstop'], true)) {
+        if (!csrf_ok()) {
+            flash('bad', t('form_expired'));
+        } else {
+            try {
+                map_files_post(post_str('action',8), $registry);
+            } catch (Throwable $e) {
+                error_log($e->getMessage());
+                flash('bad', t('failed'));
+            }
+        }
+        redirect(url($target).'#map-files');
+    }
+    // 7.5.1: who may upload maps to a server, from its row (the limits stay: Admin → Map rotation of the server);
+    // 7.5.2: and whether its map files are shared, with one Save a row (only what changed is written and logged)
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_str('action',8) === 'uploads') {
         $sid = (int) post_str('sid',10);
         $group = post_str('group',8);
+        $files = post_str('files',8);
         $groups = rotation_upload_groups();
         if (!csrf_ok()) {
             flash('bad', t('form_expired'));
-        } elseif (!isset($registry[$sid]) || rotation_dir($sid) === null || !isset($groups[$group])) {
+        } elseif (!isset($registry[$sid]) || rotation_dir($sid) === null || !isset($groups[$group]) || !in_array($files, ['', 'own', 'shared'], true)) {
             flash('bad', t('adm_bad_action'));
         } else {
             try {
-                $policy = ['group'=>$group] + rotation_policy($sid);
-                write_site_file('map-uploads-'.$sid.'.json', json_encode($policy, JSON_THROW_ON_ERROR));
-                rotation_log($sid, ['what'=>'policy','detail'=>$policy]);
-                flash('ok', t('srv_uploads_saved', $registry[$sid]['name'], $groups[$group]));
+                $done = [];
+                $policy = rotation_policy($sid);
+                if ((string) $policy['group'] !== $group) {
+                    $policy = ['group'=>$group] + $policy;
+                    write_site_file('map-uploads-'.$sid.'.json', json_encode($policy, JSON_THROW_ON_ERROR));
+                    rotation_log($sid, ['what'=>'policy','detail'=>$policy]);
+                    $done[] = t('srv_uploads').': '.$groups[$group];
+                }
+                if ($files !== '' && map_files_worker_ok($sid) && map_files_set($sid, $files === 'shared')) {
+                    $done[] = t($files === 'shared' ? 'mf_saved_shared' : 'mf_saved_own');
+                }
+                flash('ok', $done ? t('srv_row_saved', $registry[$sid]['name'], implode(', ', $done)) : t('srv_row_same', $registry[$sid]['name']));
             } catch (Throwable $e) {
                 error_log($e->getMessage());
                 flash('bad', t('failed'));
@@ -188,7 +212,7 @@ function admin_servers(): void
         echo '<a class="btn registry-add" href="'.h(url($target+['add'=>1]).'#registry-editor').'">'.site_icon('add').h(t('server_add')).'</a>';
     }
     echo '</header><section class="card registry" id="server-form"><div class="scroll"><table class="list sortable" aria-label="'.h(t('registered_list')).'"><thead><tr><th scope="col">ID</th><th scope="col">'.h(t('name')).'</th><th scope="col" class="registry-mode-col">'.h(t('mode')).'</th>'
-        .'<th scope="col" class="registry-uploads-col">'.h(t('srv_uploads')).'</th></tr></thead><tbody>';
+        .'<th scope="col" class="registry-uploads-col">'.h(t('srv_uploads')).'</th><th scope="col" class="registry-files-col" title="'.h(t('mf_col_help')).'">'.h(t('mf_col')).'</th></tr></thead><tbody>';
     $groups = rotation_upload_groups();
     foreach ($registry as $id=>$server) {
         $current = (int)$id === $edit;
@@ -197,18 +221,24 @@ function admin_servers(): void
             .h($server['name']).site_icon('edit').'</a></td><td><span class="mode" title="'.h(server_mode_label($server['mode'])).'">'.h(strtoupper($server['mode'])).'</span></td>';
         // 7.5.1: who may upload maps; a server without a folder of its rotation has no uploads
         if (rotation_dir((int)$id) === null) {
-            echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h(t('srv_uploads_none')).'"><span class="dim small">'.h(t('srv_uploads_none')).'</span></td></tr>';
+            echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h(t('srv_uploads_none')).'"><span class="dim small">'.h(t('srv_uploads_none')).'</span></td>'
+                .'<td class="registry-files-cell" data-label="'.h(t('mf_col')).'" data-v="-"><span class="dim small">-</span></td></tr>';
             continue;
         }
         $group = (string) rotation_policy((int)$id)['group'];
         $options = '';
         foreach ($groups as $k=>$glabel) $options .= '<option value="'.$k.'"'.($group===$k?' selected':'').'>'.h($glabel).'</option>';
-        $save = t('srv_uploads_save', $server['name']);
-        echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><form method="post" class="registry-uploads" action="'.h(url($target)).'">'.csrf_field()
-            .'<input type="hidden" name="action" value="uploads"><input type="hidden" name="sid" value="'.(int)$id.'">'
-            .'<select name="group" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
-            .'<button type="submit" class="small" title="'.h($save).'" aria-label="'.h($save).'">'.site_icon('save').'</button>'
-            .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></form></td></tr>';
+        // 7.5.2: the row's form and its Save at the end of the row; the select of the uploads belongs to it (form=)
+        $form = 'srv-row-'.(int)$id;
+        $save = t('srv_row_save', $server['name']);
+        $files = map_files_cell((int)$id, (string)$server['name'], $form);
+        $filesValue = map_files_worker_ok((int)$id) ? t(in_array((int)$id, map_files_shared(), true) ? 'mf_shared' : 'mf_own') : '-';
+        echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><div class="registry-uploads">'
+            .'<select name="group" form="'.$form.'" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
+            .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></div></td>'
+            .'<td class="registry-files-cell" data-label="'.h(t('mf_col')).'" data-v="'.h($filesValue).'"><form method="post" class="registry-uploads registry-row-form" id="'.$form.'" action="'.h(url($target)).'">'.csrf_field()
+            .'<input type="hidden" name="action" value="uploads"><input type="hidden" name="sid" value="'.(int)$id.'">'.$files
+            .'<button type="submit" class="small" title="'.h($save).'" aria-label="'.h($save).'">'.site_icon('save').'</button></form></td></tr>';
     }
     echo '</tbody></table></div>';
     if ($showForm) {
@@ -226,7 +256,9 @@ function admin_servers(): void
             .'<a class="btn" href="'.h(url($target)).'">'.h(t('registry_cancel')).'</a></div></form></section>';
     }
     echo '<div class="registry-help"><p class="server-id-note" id="server-id-help">'.h(t('server_find_id')).' <code>scripts/ZitroStats-Core/settings.ini</code> · <code>[MySQL] → ServerID</code></p>'
-        .'<details><summary>'.h(t('server_config_help')).'</summary><p>'.h(t('server_id_example')).'</p><p>'.h(t('server_setup')).'</p></details></div></section></div>';
+        .'<details><summary>'.h(t('server_config_help')).'</summary><p>'.h(t('server_id_example')).'</p><p>'.h(t('server_setup')).'</p></details></div></section>';
+    // 7.5.2: the shared map files, while two servers or more share them
+    echo map_files_card($registry, $target).'</div>';
     page_foot();
 }
 

@@ -118,15 +118,28 @@ function rating_value(float $stars, int $places = 1): string
     return number_format($stars,$places,lang()==='pl' ? ',' : '.','');
 }
 
+// 7.5.2: a star of the ratings is a shape of its own (one <symbol> of the page, rating_star_defs), not the star of the
+// icon font: the font's glyph is fitted to the pixels of each size apart (from 0.7 px above to 2.7 px below the middle of
+// its box), so no shift kept it level with the number beside it; the shape always fills the middle of its box
 function rating_stars(float $steps): string
 {
     $stars = '';
+    // width and height: the size of a star should the style sheet not load (the style sheet sets it in em)
+    $glyph = '<svg class="star-shape" width="18" height="16" focusable="false"><use href="#zs-star"/></svg>';
     for ($i=1; $i<=5; $i++) {
         $fill=min(1,max(0,$steps/2 - ($i-1)));
-        $glyph=site_icon('star');
         $stars.='<span class="score-star fill-'.(int)round(2*$fill).'" data-cut="'.(int)round(100*(1-$fill)).'">'.$glyph.$glyph.'</span>';
     }
     return '<span class="score-stars" aria-hidden="true">'.$stars.'</span>';
+}
+
+// the star of rating_stars, once at the top of every page (the star of Font Awesome Free, CC BY 4.0, as its font)
+function rating_star_defs(): string
+{
+    return '<svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false"><symbol id="zs-star" viewBox="0 0 576 512">'
+        . '<path d="M316.9 18C311.6 7 300.4 0 288.1 0s-23.4 7-28.8 18L195 150.3 51.4 171.5c-12 1.8-22 10.2-25.7 21.7s-.7 24.2 7.9 32.7'
+        . 'L137.8 329 113.2 474.7c-2 12 3 24.2 12.9 31.3s23 8 33.8 2.3l128.3-68.5 128.3 68.5c10.8 5.7 23.9 4.9 33.8-2.3s14.9-19.3 12.9-31.3'
+        . 'L438.5 329 542.7 225.9c8.6-8.5 11.7-21.2 7.9-32.7s-13.7-19.9-25.7-21.7L381.2 150.3 316.9 18z"/></symbol></svg>';
 }
 
 function rating_average(int $count, float $steps): string

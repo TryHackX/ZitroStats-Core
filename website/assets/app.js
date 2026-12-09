@@ -528,6 +528,8 @@ setupThumbRetries();
 // follows the answer (and the counter of the map page). Without JavaScript the form posts and comes back.
 function setupFavorites() {
   if (!window.fetch || !window.FormData) return;
+  // 7.5.2: the number as the server writes it (fmt_num: thousands apart by a space that does not break)
+  function favNumber(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (!form.matches || !form.matches('form[data-fav]')) return;
@@ -555,12 +557,12 @@ function setupFavorites() {
           var row = f.closest('.community-list tr');
           if (row) row.classList.toggle('fav-gone', !j.on);
           var count = f.closest('.fav-box') && f.closest('.fav-box').querySelector('[data-fav-count]');
-          if (count && typeof j.count === 'number') { count.textContent = j.count; count.title = j.count_text || ''; }
+          if (count && typeof j.count === 'number') { count.textContent = favNumber(j.count); count.title = j.count_text || ''; }
         });
         if (typeof j.count === 'number') {
           document.querySelectorAll('[data-fav-count][data-fav-map]').forEach(function (count) {
             if (count.dataset.favMap !== map.toLowerCase()) return;
-            count.textContent = j.count;
+            count.textContent = favNumber(j.count);
             count.title = j.count_text || '';
           });
         }
