@@ -52,8 +52,9 @@ begin
   try
     for I:=0 to DB.Climb.RunPlaces-1 do begin
       R:=DB.Climb.RunItems[I];
+      { [Climb] RankedMaps (7.5.0): a map without points is no part of the season }
       if (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0)
-        and (R^.Date>=DB.Server.SeasonStart) then Runs.Add(R);
+        and (R^.Date>=DB.Server.SeasonStart) and ClimbMapScores(DB.FindMap(R^.MapName,False)) then Runs.Add(R);
     end;
     Runs.Sort(@CompareSeasonRuns);
     FSeasonBest:=nil; SetLength(FSeasonBest,DB.Climb.Places);

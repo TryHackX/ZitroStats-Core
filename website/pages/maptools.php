@@ -25,13 +25,14 @@ function page_maptools(): void
     // the live map's header (assets/live-map.js): the heart and the small stars of the map being played
     if (get_str('only', 8) === 'live') {
         $html = '<span class="live-map-tools-in">' . community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'lv')
-            . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'lv', $name) . '</span>';
+            . list_add_button($sid, $name, 'map-tools-list') . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'lv', $name) . '</span>';
         echo json_encode(['html' => $html, 'map' => $name], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }
     $climb = climb_map_kind($sid, $name);
     $parts = [
         community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'pv'),
+        list_add_button($sid, $name, 'map-tools-list'),
         '<div class="map-tools-rating">' . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'pv') . '</div>',
         map_download_link($sid, $name),
         map_rotation_action($sid, $name),

@@ -326,7 +326,9 @@ begin
     Idx := DB.IndexOfId(Q[k].AccountId);
     if not DB.Valid(Idx) then
       Continue;
+    { an attempt and a finish, as on his COOP record above: a profile never has more finishes than attempts }
     Inc(DB.Profiles[Idx]^.ClimbFinishes);
+    Inc(DB.Profiles[Idx]^.ClimbAttempts);
     DB.Touch(Idx);
     for n := 1 to MAX_PLAYERS do
       if Live[n].Active and (Identity.StatsIndex(n) = Idx) then

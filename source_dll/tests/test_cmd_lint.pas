@@ -96,6 +96,10 @@ const
     '!lastmap', '!votelast', '!randommap', '!map ash', '!map zzz', '!votemap', '!votemap run', '/votemap ash',
     '/zs_mapvote', '/zs_maps', '/zs_mapvote cancel', '!searchmap', '!searchmap ctf', '!searchmap zzz',
     '!searchmap ctf 2', '!searchmap longname');
+  { the map lists of the website (zs_cmd_maplists.inc), with the lists of SetLintLists }
+  LISTS_CMDS: array[0..18] of AnsiString = ('!lists', '!lists 2', '!lists ctf', '!lists zzz 2', '!list', '!list 3',
+    '!list #4', '!list 8', '!list 999', '!list 3 9', '!list x', '!maplistid 3', '!randomlist', '!randomlist 3',
+    '!randomlist 999', '!randomlist x', '!rankedmaps', '!rankedlist 2', '!randomranked');
   LINT_MAPS: array[0..5] of AnsiString = ('ctf_Ash.pms', 'ctf_Run.pms', 'rscs_lint.pms', 'inf_Moon.PMS', 'htf_Tower.Pms',
     LONG_NAME + '_Map.pms');
 
@@ -459,6 +463,38 @@ begin
     Result := nil;
 end;
 
+{ the map lists of the website as the mirror thread hands them over: 12 lists (two pages), one with the
+  longest title and author, one without maps, maps with and without a file and outside the maps list }
+procedure SetLintLists;
+var
+  L: TWebMapLists;
+  k, j: LongInt;
+begin
+  L := nil;
+  SetLength(L, 12);
+  for k := 0 to High(L) do
+  begin
+    L[k].Id := k + 1;
+    L[k].Pins := k * 1234;
+    L[k].Title := 'ctf list ' + IntToStr(k + 1);
+    L[k].Author := 'Author ' + IntToStr(k);
+    SetLength(L[k].Maps, k);
+    for j := 0 to k - 1 do
+      L[k].Maps[j] := Copy(LINT_MAPS[j mod Length(LINT_MAPS)], 1, Pos('.', LINT_MAPS[j mod Length(LINT_MAPS)]) - 1);
+  end;
+  L[2].Maps := ['ctf_Ash', 'rscs_lint', LONG_NAME + '_Map', 'ctf_Missing', 'inf_Moon', 'ctf_Run'];
+  L[3].Title := StringOfChar('W', 60);
+  L[3].Author := StringOfChar('M', 64);
+  L[7].Maps := nil;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.WebLists := L;
+    Engine.WebListsState := 1;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+end;
+
 procedure AddKnown(const Names: array of AnsiString);
 var
   k: LongInt;
@@ -565,6 +601,13 @@ begin
     Run(2, MAPVOTE_CMDS[k], False);
     Lint('player ' + MAPVOTE_CMDS[k], 2, False);
   end;
+  for k := 0 to High(LISTS_CMDS) do
+  begin
+    Run(0, LISTS_CMDS[k], True);
+    Lint('console ' + LISTS_CMDS[k], 0, False);
+    Run(5, LISTS_CMDS[k], False);
+    Lint('player ' + LISTS_CMDS[k], 5, False);
+  end;
   { the password commands of a player without Steam }
   Run(3, '!zitro', False);
   Lint('nosteam !zitro', 3, False);
@@ -616,6 +659,9 @@ begin
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
     'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync']);
+  { the map lists of the website (zs_cmd_maplists.inc); the maps that give points of a climb server }
+  AddKnown(['lists', 'list', 'maplistid', 'randomlist', 'rankedmaps', 'maprankedlist', 'rankedlist', 'randomranked',
+    'maprandomranked', 'climb_ranked']);
   { the weapon tables by metrics }
   AddKnown(['allweaponsby', 'allweaponsbyi', 'weaponsby', 'weaponsbyi', 'serverweaponsby', 'serverwepsby', 'srvweaponsby',
     'srvwepsby']);
@@ -821,6 +867,7 @@ begin
     LeaveCriticalSection(Engine.StateLock);
   end;
   FightForLint;
+  SetLintLists;
   Run(2, '!lastfight', False);
   Check('Bob''s death is there for !lastfight', (Pos('[ Last Fight 1/1: Bob ]', Lines.Text) > 0) and
     (Pos('Killed by Bot Boogie (bot) with AK-74', Lines.Text) > 0) and (Pos('The hit that killed you: 21 dmg', Lines.Text) > 0) and

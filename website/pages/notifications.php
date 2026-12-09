@@ -29,9 +29,13 @@ function page_notifications(): void
         WHERE r.state='open' OR (r.state='approved' AND r.result='') LIMIT 1", [$owner]) !== null) {
         requests_sync();
     }
-    $total = $notify ? (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)', [$owner]) : 0;
+    // 7.5.0: a filter of the list while players can be followed: what they did, or the rest (lib/follows.php)
+    $filter = follows_on() ? get_str('f', 8) : '';
+    if (!in_array($filter, ['', 'follows', 'me'], true)) $filter = '';
+    $where = notifications_where($filter);
+    $total = $notify ? (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]) : 0;
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), NOTIFY_PER_PAGE);
-    $items = $total ? rows('SELECT * FROM zs_web_notifications WHERE owner=UNHEX(?) ORDER BY id DESC LIMIT ?, ?', [$owner, $off, $per]) : [];
+    $items = $total ? rows('SELECT * FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' ORDER BY id DESC LIMIT ?, ?', [$owner, $off, $per]) : [];
     $unseen = array_map('intval', array_column(array_filter($items, static fn(array $n): bool => (int) $n['seen'] === 0), 'id'));
     if ($unseen) {
         q('UPDATE zs_web_notifications SET seen=? WHERE owner=UNHEX(?) AND seen=0 AND id IN (' . implode(',', $unseen) . ')', [time(), $owner]);
@@ -39,47 +43,80 @@ function page_notifications(): void
     $title = t($notify ? 'nt_title' : 'req_mine');
     page_head($title, 'notifications');
     echo '<h1>' . site_icon('notifications') . h($title) . '</h1>';
-    if ($notify) notifications_list($items, $total, $page, $pages);
+    if ($notify) notifications_list($items, $total, $page, $pages, $filter);
     if (requests_ready()) notifications_requests($owner, $notify);
     page_foot();
 }
 
-// the notifications of one page, newest first
-function notifications_list(array $items, int $total, int $page, int $pages): void
+// 7.5.0: the filter of the list: what the followed players did (fw_*), the rest (about the member)
+function notifications_where(string $filter): string
+{
+    return $filter === 'follows' ? " AND LEFT(kind, 3)='fw_'" : ($filter === 'me' ? " AND LEFT(kind, 3)<>'fw_'" : '');
+}
+
+// 7.5.0: the runs or the maps of a notification of a followed player, behind a summary
+function notify_more(array $view): string
+{
+    $items = $view[3] ?? [];
+    if (!$items) return '';
+    $rest = (int) ($view[4] ?? 0);
+    $html = '<details class="notify-more"><summary>' . h(t('fw_show', fmt_num(count($items) + $rest))) . '</summary><ul class="notify-runs">';
+    foreach ($items as [$what, $words, $href]) {
+        $html .= '<li>' . ($href !== '' ? '<a href="' . h($href) . '">' . h($what) . '</a>' : h($what)) . ' <span class="dim">' . h($words) . '</span></li>';
+    }
+    return $html . ($rest > 0 ? '<li class="dim">' . h(t('fw_more', fmt_num($rest))) . '</li>' : '') . '</ul></details>';
+}
+
+// the notifications of one page, newest first ($filter: the chips above them, 7.5.0)
+function notifications_list(array $items, int $total, int $page, int $pages, string $filter = ''): void
 {
     echo '<section class="card notifications"><div class="card-head"><h2>' . h(t('nt_list')) . '</h2>';
     if ($total) {
-        echo '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t('nt_clear_question')) . '">' . csrf_field()
-            . '<input type="hidden" name="op" value="clear"><button type="submit" class="small bad">' . site_icon('delete') . h(t('nt_clear')) . '</button></form>';
+        echo '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t($filter !== '' ? 'nt_clear_question_f' : 'nt_clear_question')) . '">' . csrf_field()
+            . '<input type="hidden" name="op" value="clear"><input type="hidden" name="f" value="' . h($filter) . '">'
+            . '<button type="submit" class="small bad">' . site_icon('delete') . h(t('nt_clear')) . '</button></form>';
     }
     echo '</div>';
+    if (follows_on()) {
+        echo '<div class="filters notify-filters" role="group" aria-label="' . h(t('nt_filter')) . '">';
+        foreach (['' => 'nt_f_all', 'follows' => 'nt_f_follows', 'me' => 'nt_f_me'] as $k => $label) {
+            $on = (string) $k === $filter;
+            echo '<a class="chip' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="true"' : '') . ' href="' . h(notifications_url((string) $k !== '' ? ['f'=>$k] : [])) . '">'
+                . h(t($label)) . '</a>';
+        }
+        echo '</div>';
+    }
     if (!$items) {
-        echo '<p class="dim">' . h(t('nt_empty')) . '</p>';
+        echo '<p class="dim">' . h(t($filter === 'follows' ? 'nt_empty_follows' : 'nt_empty')) . '</p>';
     } else {
         echo '<ul class="notify-list">';
         foreach ($items as $n) {
-            [$icon, $text, $link] = notify_view($n);
-            $kind = (string) $n['kind'];
-            $tone = str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || $kind === 'mod_restore' || $kind === 'mod_approve' ? 'ok'
-                : (str_starts_with($kind, 'req_failed') ? 'warn' : 'bad');
+            $view = notify_view($n);
+            [$icon, $text, $link] = $view;
+            $tone = notify_tone((string) $n['kind']);
             echo '<li class="notify-item ' . $tone . ((int) $n['seen'] === 0 ? ' unread' : '') . '"><span class="notify-icon" aria-hidden="true">' . site_icon($icon) . '</span>'
-                . '<div class="notify-body"><p>' . h($text) . '</p><small class="dim">' . h(community_date((int) $n['created']))
+                . '<div class="notify-body"><p>' . h($text) . '</p>' . notify_more($view) . '<small class="dim">' . h(community_date((int) $n['created']))
                 . ((int) $n['seen'] === 0 ? ' · <strong class="notify-new">' . h(t('nt_new')) . '</strong>' : '') . '</small></div>'
                 . ($link !== '' ? '<a class="btn small" href="' . h($link) . '">' . h(t('nt_open')) . '</a>' : '') . '</li>';
         }
-        echo '</ul>' . pager($page, $pages, ['p' => 'notifications']);
+        echo '</ul>' . pager($page, $pages, ['p' => 'notifications'] + ($filter !== '' ? ['f' => $filter] : []));
     }
     echo '</section>';
 }
 
 function notifications_post(array $viewer): void
 {
+    $back = [];
     try {
         if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
         $owner = (string) $viewer['owner'];
         $op = post_str('op', 8);
         if ($op === 'clear' && notifications_ready()) {
-            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)', [$owner]);
+            // 7.5.0: what the filter showed
+            $filter = post_str('f', 8);
+            if (!in_array($filter, ['follows', 'me'], true)) $filter = '';
+            if ($filter !== '') $back = ['f' => $filter];
+            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . notifications_where($filter), [$owner]);
             flash('ok', t('nt_cleared'));
         } elseif ($op === 'withdraw' && requests_ready()) {
             $id = post_str('rid', 10);
@@ -100,7 +137,7 @@ function notifications_post(array $viewer): void
     } catch (CommunityRefusal $e) {
         flash('bad', $e->getMessage());
     }
-    redirect(notifications_url());
+    redirect(notifications_url($back));
 }
 
 // His own requests: the open ones (he can withdraw his support) and the ones decided in the last weeks
@@ -123,7 +160,7 @@ function notifications_requests(string $owner, bool $titled = true): void
         $state = (string) $r['state'];
         $k = (string) $r['kind'];
         $note = $state === 'rejected' ? (string) $r['reason'] : ($state === 'failed' ? t('req_failed_note')
-            : ($state === 'approved' ? t((string) $r['result'] === '' ? 'req_waits_server' : 'req_result_ok') : t('req_wait_hint')));
+            : ($state === 'approved' ? t((string) $r['result'] === '' ? 'req_waits_server' : 'req_result_ok') : t($k === 'unrotate' ? 'req_wait_hint_admin' : 'req_wait_hint')));
         $action = '';
         if ($state === 'open') {
             $action = '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t('req_withdraw_question', (string) $r['name'])) . '">' . csrf_field()
@@ -131,7 +168,7 @@ function notifications_requests(string $owner, bool $titled = true): void
                 . '<button type="submit" class="small">' . site_icon('reject') . h(t('req_withdraw')) . '</button></form>';
         }
         echo '<tr><td><a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => (string) $r['name']])) . '">' . h((string) $r['name']) . '</a></td>'
-            . '<td><span class="badge ' . ($k === 'coop' ? 'warn' : 'info') . '">' . site_icon($k === 'coop' ? 'teams' : 'upload') . ' ' . h(t('req_kind_' . $k)) . '</span></td>'
+            . '<td>' . request_kind_badge($k) . '</td>'
             . '<td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td><td class="r">' . fmt_num((int) $r['votes']) . '</td>'
             . '<td><span class="badge ' . (['open'=>'info', 'approved'=>'ok', 'rejected'=>'bad', 'failed'=>'warn'][$state] ?? 'info') . '">' . h(t('req_state_' . $state)) . '</span>'
             . ($note !== '' ? '<div class="dim small">' . h($note) . '</div>' : '') . '</td><td class="r">' . $action . '</td></tr>';

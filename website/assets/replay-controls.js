@@ -45,11 +45,18 @@ export function bindReplayControls() {
     if (!match) return;
     self.t = Math.min(self.len, Number(match[1]));
     self.playing = false;
-    self.btnPlay.textContent = self.L.play;
+    self.playButton();
+    self.announce();
     self.invalidate();
   }
+  // the full screen ended: the dock's controls come back (their button shows only in the full screen)
+  function fullChange() {
+    var full = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!(full && full.contains(self.box)) && self.cleanView) self.cleanView(false);
+    resize();
+  }
   window.addEventListener('resize', resize);
-  document.addEventListener('fullscreenchange', resize);
+  document.addEventListener('fullscreenchange', fullChange);
   window.addEventListener('hashchange', seekHash);
   this.unbind = function () {
     // a viewer that goes (another demo file opened) gives the page back and stops what plays along
@@ -63,7 +70,7 @@ export function bindReplayControls() {
     if (observer) observer.disconnect();
     window.removeEventListener('resize', resize);
     window.removeEventListener('hashchange', seekHash);
-    document.removeEventListener('fullscreenchange', resize);
+    document.removeEventListener('fullscreenchange', fullChange);
     cancelAnimationFrame(self.frameRequest);
   };
   ['click', 'input', 'change'].forEach(function (event) {

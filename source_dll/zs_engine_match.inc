@@ -1111,6 +1111,8 @@ begin
   begin
     for S := 1 to MAX_PLAYERS do
       FClimb[S].RawStart := ShiftTick(FClimb[S].RawStart, Delta, GameTick);
+    for k := 0 to High(FAttemptBuckets) do
+      FAttemptBuckets[k].Tick := ShiftTick(FAttemptBuckets[k].Tick, Delta, GameTick);
     FDemoMapTick := ShiftTick(FDemoMapTick, Delta, GameTick);
     for k := TEAM_ALPHA to TEAM_BRAVO do
       FLooseUntil[k] := ShiftTick(FLooseUntil[k], Delta, MaxLongInt);

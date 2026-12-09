@@ -858,8 +858,15 @@ begin
       Got := Scalar(C, 'SELECT CONCAT(plays, '' '', kills) FROM zs_maps WHERE server_id = 7777 AND name = ''ctf_Ash''');
     until ((Rows = 0) and (Got = '0 0')) or (MonoMs - T0 > 30000);
     WriteLn('       after the website''s reset of ctf_Ash: ', Rows, ' player row(s), plays and kills "', Got, '"');
-    Check('the website''s reset of a map is answered', Pos('ok: a backup first, then the statistics of map ctf_Ash',
-      Scalar(C, 'SELECT result FROM zs_climb_decisions WHERE server_id = 7777 AND map_name = ''ctf_Ash''')) = 1);
+    { The row first hears "ok: a backup first, ..." and, once the reset ran, the final answer. }
+    T0 := MonoMs;
+    repeat
+      Got := Scalar(C, 'SELECT result FROM zs_climb_decisions WHERE server_id = 7777 AND map_name = ''ctf_Ash''');
+      if Pos('done:', Got) = 1 then Break;
+      Sleep(250);
+    until MonoMs - T0 > 20000;
+    Check('the website''s reset of a map is answered: ' + Got, Got = 'done: statistics of map ctf_Ash were reset');
+    Got := Scalar(C, 'SELECT CONCAT(plays, '' '', kills) FROM zs_maps WHERE server_id = 7777 AND name = ''ctf_Ash''');
     Check('the reset map has no player rows and zeroed numbers after the next pass, not within the hour',
       (Rows = 0) and (Got = '0 0'));
     Check('a backup was made before the reset', FilesLike(Root + PathDelim + 'nickreg' + PathDelim + 'backup',

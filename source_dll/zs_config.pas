@@ -27,7 +27,8 @@ const
   MVC_MAPS = 128;          { !maps }
   MVC_ALLMAPS = 256;       { !allmaps }
   MVC_SEARCHMAP = 512;     { !searchmap }
-  MVC_ALL = 1023;
+  MVC_LISTS = 1024;        { !lists, !list (!maplistid), !randomlist: the map lists of the website (7.5.0) }
+  MVC_ALL = 2047;
   { [Sprees]: the levels of a kill streak, and where the message of each goes }
   MAX_SPREE_LEVELS = 12;
   SPREE_OFF = 0;
@@ -75,6 +76,9 @@ type
     CompactJournalMB: LongInt;
     AutoBackupDays: LongInt;
     BackupKeep: LongInt;
+    { 7.5.0: the backups before an operation, the manual ones and the copies of settings.ini go after
+      this many days (0 = never); the newest ones always stay }
+    BackupDays: LongInt;
     RestoreOnDamage: Boolean;
 
     { [MySQL] Engine: local (files only), mirror (files, and a copy in MySQL for websites and for
@@ -482,6 +486,13 @@ type
     ClimbBonusMin: LongInt;            { the bonus of a place only on a map this many players finished }
     ClimbSavePct: LongInt;             { SAVE times are worth this many percent of PURE ones }
     ClimbAutoTier: Boolean;            { a map without a difficulty takes the suggested one, else 1 }
+    ClimbRankedMarked: Boolean;        { RankedMaps = marked: only the maps marked /climb_ranked give points (7.5.0) }
+    { 7.5.0: a run is an attempt of the map once it went on AttemptMinSeconds (0: every run that starts),
+      got AttemptMinDistance pixels from its start (0: no such rule) or finished; at most
+      AttemptsPerMinute attempts of a player count a minute (0: no limit; a finish always counts) }
+    ClimbAttemptMinSeconds: LongInt;
+    ClimbAttemptMinDistance: LongInt;
+    ClimbAttemptsPerMinute: LongInt;
     ClimbCpRadius: LongInt;            { the radius of a checkpoint /climb_cp add makes }
     ClimbRaceTicks: LongInt;           { a race marker moves this often (ticks) }
     ClimbTrailPoints: LongInt;         { the dots of a trail }
@@ -647,6 +658,7 @@ begin
   else if Key = 'mapscommand' then Result := MVC_MAPS
   else if Key = 'allmapscommand' then Result := MVC_ALLMAPS
   else if Key = 'searchmapcommand' then Result := MVC_SEARCHMAP
+  else if Key = 'listcommands' then Result := MVC_LISTS
   else Result := 0;
 end;
 
@@ -741,6 +753,7 @@ begin
   C.CompactJournalMB := 32;
   C.AutoBackupDays := 14;
   C.BackupKeep := 12;
+  C.BackupDays := 30;
   C.RestoreOnDamage := True;
 
   C.MySQLEnabled := False;
@@ -1113,6 +1126,10 @@ begin
   C.ClimbBonusMin := 5;
   C.ClimbSavePct := 30;
   C.ClimbAutoTier := False;
+  C.ClimbRankedMarked := False;
+  C.ClimbAttemptMinSeconds := 3;
+  C.ClimbAttemptMinDistance := 120;
+  C.ClimbAttemptsPerMinute := 6;
   C.ClimbCpRadius := 48;
   C.ClimbRaceTicks := 6;
   C.ClimbTrailPoints := 40;
@@ -1615,6 +1632,7 @@ begin
         else if Key = 'compactjournalmb' then C.CompactJournalMB := IntVal(32, 1, 1024)
         else if Key = 'autobackupdays' then C.AutoBackupDays := IntVal(14, 0, 365)
         else if Key = 'backupkeep' then C.BackupKeep := IntVal(12, 1, 1000)
+        else if Key = 'backupdays' then C.BackupDays := IntVal(30, 0, 3650)
         else if Key = 'restoreondamage' then C.RestoreOnDamage := BoolVal
         else if Key = 'type' then
         begin
@@ -1775,6 +1793,18 @@ begin
         else if Key = 'rankbonusminfinishers' then C.ClimbBonusMin := IntVal(5, 1, 1000)
         else if Key = 'savepointspercent' then C.ClimbSavePct := IntVal(30, 0, 100)
         else if Key = 'autotier' then C.ClimbAutoTier := BoolVal
+        else if Key = 'rankedmaps' then
+        begin
+          if SameText(Val, 'marked') then
+            C.ClimbRankedMarked := True
+          else if SameText(Val, 'all') then
+            C.ClimbRankedMarked := False
+          else
+            Warn('[climb] RankedMaps=' + Val + ': all or marked, all is used');
+        end
+        else if Key = 'attemptminseconds' then C.ClimbAttemptMinSeconds := IntVal(3, 0, 30)
+        else if Key = 'attemptmindistance' then C.ClimbAttemptMinDistance := IntVal(120, 0, 2000)
+        else if Key = 'attemptsperminute' then C.ClimbAttemptsPerMinute := IntVal(6, 0, 60)
         else if Key = 'checkpointradius' then C.ClimbCpRadius := IntVal(48, 8, 2000)
         else if Key = 'racerefreshticks' then C.ClimbRaceTicks := IntVal(6, 2, 60)
         else if Key = 'trailpoints' then C.ClimbTrailPoints := IntVal(40, 4, 60)

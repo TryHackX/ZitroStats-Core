@@ -8,7 +8,8 @@ const
   MAPVOTE_COMMANDS = ' v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps ' +
     'searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ' +
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
-    'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ';
+    'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist ';
   { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
@@ -46,8 +47,16 @@ begin
     Result := MVF_RATED
   else if Cmd = 'randomchase' then
     Result := MVF_CHASE
+  else if (Cmd = 'randomranked') or (Cmd = 'maprandomranked') then
+    Result := MVF_RANKED
   else
     Result := 0;
+end;
+
+{ !rankedmaps and its other names (7.5.0) }
+function IsRankedMapsCommand(const Cmd: AnsiString): Boolean;
+begin
+  Result := (Cmd = 'rankedmaps') or (Cmd = 'maprankedlist') or (Cmd = 'rankedlist');
 end;
 
 function IsMapVoteCommand(const Cmd: AnsiString): Boolean;
@@ -75,7 +84,7 @@ begin
     else
       Result := MVC_SLASHVOTEMAP;
   end
-  else if Cmd = 'maps' then
+  else if (Cmd = 'maps') or IsRankedMapsCommand(Cmd) then
     Result := MVC_MAPS
   else if Cmd = 'allmaps' then
     Result := MVC_ALLMAPS
@@ -88,6 +97,13 @@ end;
 function MvOn(E: TZSEngine; Bit: LongInt): Boolean;
 begin
   Result := E.Cfg.MapVoteEnabled and (Bit <> 0) and (E.Cfg.MapVoteCommands and Bit <> 0);
+end;
+
+{ the commands of the map lists of the website (zs_cmd_maplists.inc) answer: [MapVote] Enabled and
+  ListCommands, on a server that writes the website's tables or has its lists already }
+function ListsOn(E: TZSEngine): Boolean;
+begin
+  Result := MvOn(E, MVC_LISTS) and (E.Cfg.MySQLEnabled or (E.WebListsState <> 0));
 end;
 
 function MvKeys(E: TZSEngine): AnsiString;
@@ -127,6 +143,14 @@ begin
   Add(MVC_ALLMAPS, '!allmaps [pg|map]');
   Add(MVC_SEARCHMAP, '!searchmap t* [pg]');
   Add(MVC_MAPS, '!maplist [pg|map]');
+  { the map lists of the website (zs_cmd_maplists.inc) }
+  if ListsOn(E) then
+  begin
+    Add(MVC_LISTS, '!lists [t] [pg]');
+    Add(MVC_LISTS, '!list id* [pg]');
+    if MvOn(E, MVC_RANDOMMAP) then
+      Add(MVC_LISTS, '!randomlist id*');
+  end;
   Result := Items;
 end;
 
@@ -302,6 +326,81 @@ begin
     IfText(Next <> '', 'Next: ' + Next), IfText(Prev <> '', 'Last: ' + Prev), Hint], CLR_HINT);
   PageHint(E, Slot, Page, Pages, 'maps');
   Remember(E, Slot, QK_MAPS, '', Page, Pages);
+end;
+
+{ !rankedmaps [page] (!maprankedlist, !rankedlist), a climb server: the maps of the maps list that give
+  points ([Climb] RankedMaps: with all every map but a broken one, with marked those /climb_ranked marked),
+  each with the difficulty its points use, the map being played in brackets }
+procedure ListRankedMaps(E: TZSEngine; Slot, Page: LongInt);
+var
+  Names, Items: TStringArray;
+  n, k, M, Pages, First, Last, InList: LongInt;
+  Name, Title: AnsiString;
+  CurShown: Boolean;
+begin
+  if not E.ClimbOn then
+  begin
+    Out(E, Slot, 'This command needs Climb.', CLR_WARN);
+    Exit;
+  end;
+  if not E.MV.ListKnown then
+  begin
+    Out(E, Slot, 'The maps list is not known yet, try again in a moment.', CLR_WARN);
+    Exit;
+  end;
+  Names := nil;
+  SetLength(Names, Length(E.MV.List));
+  n := 0;
+  InList := 0;
+  for k := 0 to High(E.MV.List) do
+  begin
+    Name := E.MV.List[k];
+    { a map twice in the list once }
+    if (Name = '') or (FindInList(E.MV.List, E.MV.ListOrder, Name) <> k) then
+      Continue;
+    Inc(InList);
+    if E.ClimbMapScores(E.DB.FindMap(Name, False)) then
+    begin
+      Names[n] := Name;
+      Inc(n);
+    end;
+  end;
+  if n = 0 then
+  begin
+    if E.Cfg.ClimbRankedMarked then
+      Out(E, Slot, 'No map of the maps list gives points yet: the admins mark them (/climb_ranked).', CLR_WARN)
+    else
+      Out(E, Slot, 'No map of the maps list gives points: they are all marked broken.', CLR_WARN);
+    Exit;
+  end;
+  Pages := PageCount(n, MAPS_PER_PAGE);
+  Page := EnsureRange(Page, 1, Pages);
+  First := (Page - 1) * MAPS_PER_PAGE;
+  Last := Min(n, First + MAPS_PER_PAGE) - 1;
+  CurShown := False;
+  Items := nil;
+  SetLength(Items, Last - First + 1);
+  for k := First to Last do
+  begin
+    M := E.DB.FindMap(Names[k], False);
+    Name := Names[k];
+    if SameText(Name, E.MapVoteCurrentMap) then
+    begin
+      Name := '[' + Name + ']';
+      CurShown := True;
+    end;
+    Items[k - First] := Name + ' (' + IntToStr(E.ClimbTierOf(M)) + ')';
+  end;
+  if E.Cfg.ClimbRankedMarked then
+    Title := Format('Maps that give points: %d of %d in the list [Page %d/%d]', [n, InList, Page, Pages])
+  else
+    Title := Format('Maps that give points: %d of %d, all but broken ones [Page %d/%d]', [n, InList, Page, Pages]);
+  Header(E, Slot, Title, LINE_W);
+  CmdGrid(E, Slot, Items, MAPS_COLS, LINE_W div MAPS_COLS, WHITE);
+  OutParts(E, Slot, ['(n) = the difficulty of its points', IfText(CurShown, '[ ] = the map being played'),
+    IfText(MvOn(E, MVC_RANDOMMAP), '!randomranked votes for one of them')], CLR_HINT);
+  PageHint(E, Slot, Page, Pages, 'maps');
+  Remember(E, Slot, QK_RANKEDMAPS, '', Page, Pages);
 end;
 
 { !allmaps [page|map]: every map of the maps folder (with FilterByGameStyle those of the style
@@ -789,6 +888,8 @@ begin
     else
       ListAllMaps(E, Slot, Rest, 1);
   end
+  else if IsRankedMapsCommand(Cmd) then
+    ListRankedMaps(E, Slot, Max(1, StrToIntDef(Rest, 1)))
   else if Cmd = 'searchmap' then
   begin
     { a number after the text is the page: !searchmap ctf 2 }

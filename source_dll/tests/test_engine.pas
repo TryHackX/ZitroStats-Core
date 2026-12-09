@@ -5,7 +5,7 @@ program test_engine;
 {$mode objfpc}{$H+}
 
 uses
-  {$IFDEF UNIX}cthreads,{$ENDIF}
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_fileio, zs_db, zs_rank, zs_engine, zs_commands, zs_weapons,
   zs_config, zs_export;
 
@@ -716,6 +716,31 @@ begin
     (Engine.DB.Maps[M].FastestCapHolder = Holder);
 end;
 
+{$IFDEF UNIX}
+{ 7.5.0: a backup holds the password checks of the accounts: every backup in Dir is the owner's only
+  (mode 600), and there is one }
+function BackupsPrivate(const Dir: AnsiString): Boolean;
+var
+  SR: TSearchRec;
+  St: Stat;
+  Found: Boolean;
+begin
+  Result := True;
+  Found := False;
+  if FindFirst(IncludeTrailingPathDelimiter(Dir) + 'zitrostats-*.zsdb', faAnyFile, SR) = 0 then
+  try
+    repeat
+      Found := True;
+      if (fpStat(IncludeTrailingPathDelimiter(Dir) + SR.Name, St) <> 0) or ((St.st_mode and &777) <> &600) then
+        Result := False;
+    until FindNext(SR) <> 0;
+  finally
+    FindClose(SR);
+  end;
+  Result := Result and Found;
+end;
+{$ENDIF}
+
 var
   Root, ExportText: AnsiString;
   A, B, C: PPlayerProfile;
@@ -1014,6 +1039,9 @@ begin
   until (MonoMs - T0 > 5000) or ((SeenCount('All changes are written.') = 2) and Seen('backup saved:') and Seen('Export written:'));
   Check('two pending /zs_save requests each receive their own confirmation', SeenCount('All changes are written.') = 2);
   Check('/zs_backup says when the backup is written', Seen('backup saved:') and Seen('-manual.zsdb'));
+  {$IFDEF UNIX}
+  Check('a backup is for the owner of the server only (mode 600)', BackupsPrivate(Engine.BackupDir));
+  {$ENDIF}
   Check('/zs_export says when the files are written', Seen('Export written:') and Seen('stats.json'));
   Cmd(0, '/zs_raytest', SRC_CONSOLE, 1);
   Check('the test command is gone', WaitProcessed and (RayQuestions = 1));

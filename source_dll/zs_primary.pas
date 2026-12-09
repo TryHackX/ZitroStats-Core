@@ -38,6 +38,11 @@ type
     property StoreEpoch:AnsiString read Epoch;
   end;
 
+{ 7.5.0: the batch that replaces the whole state of this server in zs_game_records with St (a restored
+  backup): REC_REPLACE_ALL, then every record as ImportLocal writes them. A record WriteObject would
+  refuse makes the whole batch refused (Why), before anything is queued. }
+function PrimaryRestoreBatch(const St: TStoreState; out Batch, Why: AnsiString): Boolean;
+
 implementation
 
 uses zs_util, zs_types, zs_fields, zs_climbrec, zs_fileio{$ifdef unix}, BaseUnix{$endif};
@@ -114,8 +119,11 @@ begin
     'PRIMARY KEY(server_id,kind,entity,mode_id,map_key)) ENGINE=InnoDB');
 end;
 
-procedure TPrimaryStore.WriteObject(Kind: Byte; const Data: AnsiString; NewOnly: Boolean);
-var Id,Mode:LongInt; Name,Key,Sql:AnsiString; Remove,Ok:Boolean;
+{ the key of a record in zs_game_records: Kind becomes the kind of the row a removal removes; False =
+  no record of the store (WriteObject refuses the batch then) }
+function RecordKey(var Kind: Byte; const Data: AnsiString; out Id, Mode: LongInt; out Name: AnsiString;
+  out Remove: Boolean): Boolean;
+var Ok:Boolean;
   P:PPlayerProfile; M:TMapProfile; A:TSeasonArchive; PM:PPlayerMapStats; CT:TClimbTime; CR:TClimbRunRec;
 begin
   Id:=0; Mode:=0; Name:=''; Remove:=False; Ok:=True;
@@ -146,9 +154,25 @@ begin
     REC_DEL_CLIMB_TIME: begin
       Remove:=True; Kind:=REC_CLIMB_TIME; Ok:=DecodeClimbKey(Data,Id,Mode,Name);
     end;
+    { 7.5.0: an archived season removed (the website's season tools) }
+    REC_DEL_SEASON: begin
+      Remove:=True; Kind:=REC_SEASON; Ok:=Length(Data)>=4;
+      if Ok then Move(Data[1],Id,4);
+    end;
     else Ok:=False;
   end;
-  if not Ok or ((Kind<>REC_SERVER) and (Id<=0)) or (Length(Name)>255) then
+  Result:=Ok and ((Kind=REC_SERVER) or (Id>0)) and (Length(Name)<=255);
+end;
+
+procedure TPrimaryStore.WriteObject(Kind: Byte; const Data: AnsiString; NewOnly: Boolean);
+var Id,Mode:LongInt; Name,Key,Sql:AnsiString; Remove:Boolean;
+begin
+  { 7.5.0: a restored backup - the records after this one, in the same transaction, are the whole state }
+  if Kind=REC_REPLACE_ALL then begin
+    Conn.Exec('DELETE FROM zs_game_records WHERE server_id='+Sid);
+    Exit;
+  end;
+  if not RecordKey(Kind,Data,Id,Mode,Name,Remove) then
     raise EConvertError.Create('invalid game record in SQL batch');
   Key:=Sid+','+IntToStr(Kind)+','+IntToStr(Id)+','+IntToStr(Mode)+','+BinarySQL(LowerCase(Name));
   if Remove then
@@ -189,6 +213,61 @@ begin
       Conn.Exec('COMMIT');
     except Conn.Close; raise; end;
   finally ClearStoreState(St); end;
+end;
+
+function PrimaryRestoreBatch(const St: TStoreState; out Batch, Why: AnsiString): Boolean;
+var
+  Parts: TStringList;
+  Count: LongInt;
+
+  function Add(Kind: Byte; const Data: AnsiString): Boolean;
+  var K: Byte; Id, Mode: LongInt; Name: AnsiString; Remove: Boolean;
+  begin
+    K := Kind;
+    Result := RecordKey(K, Data, Id, Mode, Name, Remove) and not Remove;
+    if Result then
+    begin
+      Parts.Add(FrameRecord(Kind, Data));
+      Inc(Count);
+    end
+    else if Why = '' then
+      Why := Format('record %d of kind %d cannot be stored', [Count + 1, Kind]);
+  end;
+
+var
+  K: LongInt;
+  Head: AnsiString;
+begin
+  Batch := '';
+  Why := '';
+  Count := 0;
+  Parts := TStringList.Create;
+  try
+    Add(REC_SERVER, EncodeServer(St.Server));
+    for K := 0 to St.ProfileCount - 1 do
+      if St.Profiles[K] <> nil then Add(REC_PROFILE, EncodeProfile(St.Profiles[K]^));
+    for K := 0 to St.MapCount - 1 do
+      if St.Maps[K].ID > 0 then Add(REC_MAP, EncodeMap(St.Maps[K]));
+    for K := 0 to High(St.Seasons) do
+      if St.Seasons[K].Id > 0 then Add(REC_SEASON, EncodeSeason(St.Seasons[K]));
+    for K := 0 to St.PlayerMapCount - 1 do
+      if St.PlayerMaps[K] <> nil then Add(REC_PLAYERMAP, EncodePlayerMap(St.PlayerMaps[K]^));
+    for K := 0 to St.ClimbCount - 1 do
+      if St.ClimbTimes[K].AccountId > 0 then Add(REC_CLIMB_TIME, EncodeClimbTime(St.ClimbTimes[K]));
+    for K := 0 to St.ClimbRunCount - 1 do
+      if St.ClimbRuns[K].RunId > 0 then Add(REC_CLIMB_RUN, EncodeClimbRun(St.ClimbRuns[K]));
+    Result := Why = '';
+    if not Result then
+      Exit;
+    { the number of records after the mark: a batch cut short is no restore }
+    SetLength(Head, 4);
+    Move(Count, Head[1], 4);
+    Parts.Insert(0, FrameRecord(REC_REPLACE_ALL, Head));
+    Parts.LineBreak := '';
+    Batch := Parts.Text;
+  finally
+    Parts.Free;
+  end;
 end;
 
 function TPrimaryStore.QueuePath(N:Int64): AnsiString;

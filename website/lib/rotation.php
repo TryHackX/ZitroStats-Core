@@ -264,6 +264,42 @@ function rotation_log_table(array $entries,bool $server=false,array $names=[]): 
     return $html.'</tbody></table></div>';
 }
 
+// The reviews of a rotation as [id => [time, state]], newest first ('duplicate' for a package the game host held as
+// one), counted again when the folder of the reviews changes: the game host replaces a review as a whole, which
+// changes the folder's time (and after a minute at most, should two changes come within its second).
+function rotation_review_index(string $dir): array
+{
+    static $memo=[];
+    $folder=$dir.'/reviews';
+    clearstatcache(true,$folder);
+    $stamp=@filemtime($folder);
+    if ($stamp===false) return [];
+    $key='zs_reviews_'.md5($folder).'_'.$stamp;
+    if (isset($memo[$key])) return $memo[$key];
+    $hit=false;
+    $cached=function_exists('apcu_fetch')?apcu_fetch($key,$hit):null;
+    if ($hit && is_array($cached)) return $memo[$key]=$cached;
+    $out=[];
+    foreach (glob($folder.'/*.json')?:[] as $file) {
+        $id=basename($file,'.json');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id)) continue;
+        $review=read_json_file($file,[],32);
+        if (!$review) continue;  // a game host can remove a duplicate meanwhile
+        $state=(string)($review['status']??'');
+        if ($state==='pending' && in_array($review['blocked_reason']??'',['installed','pending'],true)) $state='duplicate';
+        $out[$id]=[(int)@filemtime($file),$state];
+    }
+    uasort($out,static fn($a,$b)=>$b[0]<=>$a[0]);
+    if (function_exists('apcu_store')) apcu_store($key,$out,60);
+    return $memo[$key]=$out;
+}
+
+// how many packages of a rotation wait for a decision of an admin (or for the removal of a duplicate)
+function rotation_submissions_waiting(string $dir): int
+{
+    return count(array_filter(rotation_review_index($dir),static fn($r)=>in_array($r[1],['pending','duplicate'],true)));
+}
+
 function rotation_policy(int $sid): array
 {
     return read_json_file(site_state_path('map-uploads-'.$sid.'.json'),[],8)

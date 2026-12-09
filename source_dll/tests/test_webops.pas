@@ -1,0 +1,523 @@
+program test_webops;
+
+{ 7.5.0: the website's tab "Server data" (ClimbWebDecision with the actions of WebServerAction, on a
+  server without [Climb]): every operation is refused or accepted at once ("ok: a backup first, ..."),
+  then answered again when it ran ("done: ..." or "failed: ...", WebAnswer). A player reset, the removal
+  of inactive accounts (their replays go to the trash of the backup before it), a manual backup, a
+  restore (the accounts made after the backup go, the numbers given out stay given out, the trashed
+  replays come back), the season tools (empty archives removed and the seasons numbered from 1, one
+  archive removed, the running season ended) kept after a restart, the expiry of old backups (never the
+  newest ones) and the list of the backups for the website. Run from source_dll. }
+
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  SysUtils, Classes, zs_types, zs_util, zs_db, zs_store, zs_climbrec, zs_engine;
+
+var
+  Failures: Integer = 0;
+  Engine: TZSEngine;
+  Root: AnsiString;
+  Console, Answers: TStringList;
+
+procedure Check(const Name: string; Ok: Boolean);
+begin
+  if Ok then
+    WriteLn('[ OK ] ', Name)
+  else
+  begin
+    WriteLn('[FAIL] ', Name);
+    Inc(Failures);
+  end;
+end;
+
+procedure DeleteTree(const Dir: AnsiString);
+var
+  SR: TSearchRec;
+  P: AnsiString;
+begin
+  if not DirectoryExists(Dir) then
+    Exit;
+  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
+  try
+    repeat
+      if (SR.Name = '.') or (SR.Name = '..') then
+        Continue;
+      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
+      if (SR.Attr and faDirectory) <> 0 then
+        DeleteTree(P)
+      else
+        DeleteFile(P);
+    until FindNext(SR) <> 0;
+  finally
+    FindClose(SR);
+  end;
+  RemoveDir(Dir);
+end;
+
+procedure Drain;
+var
+  A: TZSAction;
+begin
+  if Engine = nil then
+    Exit;
+  while Engine.PopAction(A) do
+    if A.Kind in [ACT_WRITELN, ACT_CONSOLE] then
+      Console.Add(Format('%d|%s', [A.Slot, A.Text]));
+end;
+
+procedure StartEngine;
+var
+  T0: Int64;
+begin
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Engine.Start;
+  T0 := MonoMs;
+  while not Engine.IsReady and (MonoMs - T0 < 20000) do
+    Sleep(10);
+end;
+
+{ a row of the website, as the copy hands it to the engine (under its lock, with its id) }
+function Decide(Id: Int64; const Action, Map, Value, Reason: AnsiString): AnsiString;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.WebDecisionId := Id;
+    try
+      Result := Engine.ClimbWebDecision(0, Action, 'Admin', Reason, Map, Value);
+    finally
+      Engine.WebDecisionId := 0;
+    end;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+end;
+
+{ the later answer of row Id ('' = none within Ms) }
+function AnswerOf(Id: Int64; Ms: Int64): AnsiString;
+var
+  A: TWebAnswers;
+  k: LongInt;
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  repeat
+    EnterCriticalSection(Engine.StateLock);
+    try
+      if Engine.TakeWebAnswers(A) then
+        for k := 0 to High(A) do
+          Answers.Values[IntToStr(A[k].Id)] := A[k].Answer;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    Result := Answers.Values[IntToStr(Id)];
+    if Result <> '' then
+      Exit;
+    Drain;
+    Sleep(20);
+  until MonoMs - T0 > Ms;
+end;
+
+function FindFile(const Dir, Mask: AnsiString): AnsiString;
+var
+  SR: TSearchRec;
+begin
+  Result := '';
+  if FindFirst(IncludeTrailingPathDelimiter(Dir) + Mask, faAnyFile, SR) = 0 then
+  begin
+    Result := SR.Name;
+    FindClose(SR);
+  end;
+end;
+
+function Locked: Boolean;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  Result := True;
+end;
+
+procedure Unlock;
+begin
+  LeaveCriticalSection(Engine.StateLock);
+end;
+
+{ the start of an archive as the website has it (the JSON of the server) }
+function StartText(T: TDateTime): AnsiString;
+begin
+  Result := FormatDateTime('yyyy"-"mm"-"dd"T"hh":"nn":"ss', T);
+end;
+
+function HasName(const Name: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  for k := 0 to Engine.DB.ProfileCount - 1 do
+    if (Engine.DB.Profiles[k] <> nil) and (Engine.DB.Profiles[k]^.ActiveName = Name) then
+      Exit(True);
+end;
+
+procedure TouchFile(const Path: AnsiString; Bytes: LongInt; When: TDateTime);
+var
+  S: AnsiString;
+begin
+  S := StringOfChar('x', Bytes);
+  ForceDirectories(ExtractFileDir(Path));
+  with TFileStream.Create(Path, fmCreate) do
+  try
+    if Bytes > 0 then
+      WriteBuffer(S[1], Bytes);
+  finally
+    Free;
+  end;
+  FileSetDate(Path, DateTimeToFileDate(When));
+end;
+
+procedure TestExpiry;
+var
+  Dir, Data, Gone, Json: AnsiString;
+  k: LongInt;
+  T: TDateTime;
+begin
+  Dir := Root + PathDelim + 'expire';
+  Data := Root + PathDelim + 'expdata';
+  ForceDirectories(Dir);
+  ForceDirectories(Data);
+  Check('the date in a backup name', BackupNameTime('zitrostats-20250102-030405-before-reset-map.zsdb', T) and
+    (FormatDateTime('yyyy-mm-dd hh:nn:ss', T) = '2025-01-02 03:04:05'));
+  Check('the date in a trash folder and a copy of settings.ini',
+    BackupNameTime('trash-zitrostats-20250102-030405-2-before-restore', T) and BackupNameTime('settings-20250102-030405.ini', T));
+  Check('no date in another name', not BackupNameTime('zitrostats.zsdb', T) and not BackupNameTime('notes-20250102-030405.txt', T));
+  { an automatic backup and 7 before operations, all a year old; 6 copies of settings.ini }
+  TouchFile(Dir + PathDelim + 'zitrostats-20250101-000000-auto.zsdb', 10, Now - 400);
+  for k := 1 to 7 do
+    TouchFile(Dir + PathDelim + Format('zitrostats-20250101-00000%d-before-reset-map.zsdb', [k]), 10, Now - 400);
+  for k := 1 to 6 do
+    TouchFile(Dir + PathDelim + Format('settings-20250101-00000%d.ini', [k]), 10, Now - 400);
+  TouchFile(Dir + PathDelim + 'trash-zitrostats-20250101-000001-before-reset-map' + PathDelim + '5.zrep', 10, Now - 400);
+  TouchFile(Dir + PathDelim + 'trash-zitrostats-20250101-000007-before-reset-map' + PathDelim + '6.zrep', 10, Now - 400);
+  TouchFile(Data + PathDelim + 'journal-1.zsj.20250101-000000.old', 28, Now - 400);
+  TouchFile(Data + PathDelim + 'journal-2.zsj.20250101-000000.old', 100, Now - 400);
+  Check('BackupDays = 0: nothing expires', ExpireBackups(Dir, Data, 0, Now) = '');
+  Gone := ExpireBackups(Dir, Data, 30, Now);
+  Check('the two oldest backups before an operation expired',
+    not FileExists(Dir + PathDelim + 'zitrostats-20250101-000001-before-reset-map.zsdb') and
+    not FileExists(Dir + PathDelim + 'zitrostats-20250101-000002-before-reset-map.zsdb'));
+  Check('the five newest backups stay, however old',
+    FileExists(Dir + PathDelim + 'zitrostats-20250101-000003-before-reset-map.zsdb') and
+    FileExists(Dir + PathDelim + 'zitrostats-20250101-000007-before-reset-map.zsdb'));
+  Check('an automatic backup is left to BackupKeep', FileExists(Dir + PathDelim + 'zitrostats-20250101-000000-auto.zsdb'));
+  Check('the oldest copy of settings.ini expired, the five newest stay',
+    not FileExists(Dir + PathDelim + 'settings-20250101-000001.ini') and
+    FileExists(Dir + PathDelim + 'settings-20250101-000002.ini'));
+  Check('the trash of an expired backup went, the trash of a kept one stays',
+    not DirectoryExists(Dir + PathDelim + 'trash-zitrostats-20250101-000001-before-reset-map') and
+    FileExists(Dir + PathDelim + 'trash-zitrostats-20250101-000007-before-reset-map' + PathDelim + '6.zrep'));
+  Check('an empty journal moved aside went, one with records stays',
+    not FileExists(Data + PathDelim + 'journal-1.zsj.20250101-000000.old') and
+    FileExists(Data + PathDelim + 'journal-2.zsj.20250101-000000.old'));
+  Check('the names that went are told', (Pos('zitrostats-20250101-000001-before-reset-map.zsdb', Gone) > 0) and
+    (Pos('settings-20250101-000001.ini', Gone) > 0) and (Pos('journal-1.zsj.20250101-000000.old', Gone) > 0));
+  Check('a second pass removes nothing', ExpireBackups(Dir, Data, 30, Now) = '');
+  Json := BackupListJson(Dir, 30, '"engine": "local"');
+  Check('the list: newest first, kinds and operations',
+    (Pos('{"name": "zitrostats-20250101-000007-before-reset-map.zsdb", "kind": "before", "op": "reset-map"', Json) > 0) and
+    (Pos('"kind": "auto"', Json) > 0) and (Pos('"engine": "local"', Json) > 0) and (Pos('"days": 30', Json) > 0));
+  Check('the list: the newest never expire, a file that is no snapshot cannot be restored',
+    (Pos('"expires": null, "ok": false, "trash": 1}', Json) > 0));
+  Check('the list: the copies of settings.ini apart', Pos('"settings": [{"name": "settings-20250101-000006.ini", "kind": "settings"', Json) > 0);
+end;
+
+var
+  L: TStringList;
+  Text, Ans, Name, ReplayPath, TrashName: AnsiString;
+  RunAccount, Idx, RunId, NextId, Old: LongInt;
+  R: TClimbRunRec;
+  P: PPlayerProfile;
+  A: TSeasonArchive;
+  Home: AnsiString;
+begin
+  Home := GetCurrentDir;
+  Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'webops_tmp');
+  DeleteTree(Root);
+  ForceDirectories(Root + PathDelim + 'script');
+  L := TStringList.Create;
+  try
+    { paths count from the server's folder (the current one), as on a server }
+    L.Add('[General]');
+    L.Add('LogPath = logs/');
+    L.Add('[Database]');
+    L.Add('BackupPath = backup/');
+    L.Add('AutoBackupDays = 0');
+    L.Add('BackupDays = 30');
+    L.Add('[Inactivity]');
+    L.Add('Mode = none');
+    L.Add('CheckPointsEnabled = 0');
+    L.Add('[Seasons]');
+    L.Add('Enabled = 1');
+    L.Add('SeasonBroadcast = 0');
+    L.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
+  finally
+    L.Free;
+  end;
+  SetCurrentDir(Root);
+  Console := TStringList.Create;
+  Answers := TStringList.Create;
+  TestExpiry;
+
+  StartEngine;
+  Check('engine ready and writable', Engine.IsReady and not Engine.IsReadOnly);
+  Locked;
+  try
+    Idx := Engine.DB.CreateProfile('Runner', '', 'HW-Runner', '1.1.1.1', 1000);
+    Engine.DB.Profiles[Idx]^.Kills := 40;
+    Engine.DB.Touch(Idx);
+    Idx := Engine.DB.CreateProfile('Gone', '', 'HW-Gone', '2.2.2.2', 1000);
+    P := Engine.DB.Profiles[Idx];
+    P^.Kills := 7;
+    P^.LastPlayedTime := Now - 400;
+    RunAccount := P^.ID;
+    Engine.DB.Touch(Idx);
+    { a run of the account that goes, with its replay }
+    R := Default(TClimbRunRec);
+    R.AccountId := RunAccount;
+    R.MapName := 'climb_Test';
+    R.Ticks := 600;
+    RunId := Engine.DB.Climb.AddRun(R);
+    ReplayPath := Engine.ClimbReplayFile(RunId);
+  finally
+    Unlock;
+  end;
+  TouchFile(ReplayPath, 64, Now);
+
+  Check('an unknown account is refused', Pos('refused: no account #99', Decide(10, 'playerreset', '', '99', '')) = 1);
+  Check('no answer comes later for a refusal', AnswerOf(10, 300) = '');
+  Text := Decide(11, 'playerreset', '', '1', '');
+  Check('a player: a backup first', Text = 'ok: a backup first, then the statistics of #1 Runner are reset');
+  Check('a second operation while the first runs is refused',
+    Pos('refused: another operation is running', Decide(12, 'serverreset', '', '', '')) = 1);
+  Ans := AnswerOf(11, 20000);
+  Check('the row hears it is done: ' + Ans, Ans = 'done: statistics of #1 Runner were reset');
+  Locked;
+  try
+    Check('the player lost his numbers', Engine.DB.Profiles[Engine.DB.IndexOfId(1)]^.Kills = 0);
+  finally
+    Unlock;
+  end;
+  Check('a backup before it', FindFile(Root + PathDelim + 'backup', '*-before-reset-player.zsdb') <> '');
+
+  Check('too few days are refused', Pos('refused: the days must be 30-3650', Decide(13, 'removeolder', '', '10', '')) = 1);
+  Text := Decide(14, 'removeolder', '', '365', '');
+  Check('inactive accounts: a backup first', Text = 'ok: a backup first, then the accounts inactive for 365 days are removed');
+  Ans := AnswerOf(14, 20000);
+  Check('done with the number: ' + Ans, Ans = 'done: 1 accounts inactive for 365 days were removed');
+  Name := FindFile(Root + PathDelim + 'backup', '*-before-remove-inactive.zsdb');
+  TrashName := 'trash-' + ChangeFileExt(Name, '');
+  Sleep(300);
+  Check('the replay of its run went to the trash of the backup before it',
+    not FileExists(ReplayPath) and FileExists(Root + PathDelim + 'backup' + PathDelim + TrashName + PathDelim +
+    ExtractFileName(ReplayPath)));
+
+  Text := Decide(15, 'backupnow', '', '', '');
+  Check('a manual backup is being written', Text = 'ok: a backup is being written');
+  Ans := AnswerOf(15, 20000);
+  Check('done with its file: ' + Ans, (Pos('done: backup saved: zitrostats-', Ans) = 1) and (Pos('-manual.zsdb', Ans) > 0));
+
+  { an account made after the backup before the removal }
+  Locked;
+  try
+    Engine.DB.CreateProfile('Later', '', 'HW-Later', '3.3.3.3', 1000);
+    NextId := Engine.DB.Server.NextProfileID;
+  finally
+    Unlock;
+  end;
+  Check('an unknown backup is refused', Pos('refused: no backup', Decide(16, 'restore', '', '', 'zitrostats-none.zsdb')) = 1);
+  Check('a path is refused', Pos('refused: no backup', Decide(16, 'restore', '', '', '..' + PathDelim + Name)) = 1);
+  Text := Decide(17, 'restore', '', '', Name);
+  Check('a restore: a backup first', Text = 'ok: a backup first, then the statistics are replaced with backup ' + Name);
+  Ans := AnswerOf(17, 20000);
+  Check('done: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name);
+  Locked;
+  try
+    Check('the removed account is back, the later one is gone',
+      Engine.DB.Valid(Engine.DB.IndexOfId(RunAccount)) and not HasName('Later'));
+    Check('the numbers given out stay given out', Engine.DB.Server.NextProfileID >= NextId);
+  finally
+    Unlock;
+  end;
+  Sleep(300);
+  Check('the trashed replay is back', FileExists(ReplayPath));
+  { the replay goes to the trash of a newer backup; an older backup that has its run brings it back from there }
+  Old := 0;
+  repeat
+    Text := Decide(18, 'removeolder', '', '365', '');
+    if Pos('refused: a save', Text) <> 1 then
+      Break;
+    Sleep(100);
+    Inc(Old);
+  until Old > 50;
+  Ans := AnswerOf(18, 20000);
+  Check('removed again: ' + Ans, Ans = 'done: 1 accounts inactive for 365 days were removed');
+  Sleep(300);
+  Check('its replay is in the trash again', not FileExists(ReplayPath));
+  Name := FindFile(Root + PathDelim + 'backup', '*-before-reset-player.zsdb');
+  Old := 0;
+  repeat
+    Text := Decide(19, 'restore', '', '', Name);
+    if Pos('refused: a save', Text) <> 1 then
+      Break;
+    Sleep(100);
+    Inc(Old);
+  until Old > 50;
+  Ans := AnswerOf(19, 20000);
+  Check('an older backup restored: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name);
+  Sleep(300);
+  Check('the replay came back from the trash of the newer backup', FileExists(ReplayPath));
+  { a restart right after a restore starts with the restored state (the snapshot of it went to the disk
+    before the journal of what came after) }
+  Engine.Free;
+  Engine := nil;
+  StartEngine;
+  Locked;
+  try
+    Check('after a restart: the numbers of the older backup stay', Engine.DB.Valid(Engine.DB.IndexOfId(1)) and
+      (Engine.DB.Profiles[Engine.DB.IndexOfId(1)]^.Kills = 40) and Engine.DB.Valid(Engine.DB.IndexOfId(RunAccount)));
+  finally
+    Unlock;
+  end;
+
+  { RSCS after its cleaning: one empty archive (3), season 4 runs, a badge of a season long gone }
+  Locked;
+  try
+    A := Default(TSeasonArchive);
+    A.Id := 3;
+    A.StartDate := EncodeDate(2026, 11, 1);
+    A.EndDate := EncodeDate(2026, 12, 1);
+    SetLength(Engine.DB.Seasons, 1);
+    Engine.DB.Seasons[0] := A;
+    Engine.DB.TouchSeason(0);
+    Engine.DB.Server.SeasonId := 4;
+    Engine.DB.Server.NextSeasonId := 5;
+    Engine.DB.TouchServer;
+    for Idx := 0 to Engine.DB.ProfileCount - 1 do
+      if Engine.DB.Profiles[Idx] <> nil then
+      begin
+        Engine.DB.Profiles[Idx]^.SeasonId := 4;
+        Engine.DB.Profiles[Idx]^.SeasonKills := 3;
+        Engine.DB.Touch(Idx);
+      end;
+    P := Engine.DB.Profiles[Engine.DB.IndexOfId(1)];
+    SetLength(P^.Badges, 1);
+    P^.Badges[0].SeasonId := 2;
+    P^.Badges[0].Place := 1;
+  finally
+    Unlock;
+  end;
+  Check('a season of another start is refused', Pos('refused: season 3 is not the archive',
+    Decide(20, 'seasondel', '', '3', '2026-10-01T00:00:00')) = 1);
+  Check('an unknown season is refused', Pos('refused: no archived season 9', Decide(20, 'seasondel', '', '9', '')) = 1);
+  Text := Decide(21, 'seasonfix', '', '', '');
+  Check('the seasons: a backup first: ' + Text, Pos('ok: a backup first, then 1 archived season(s) removed, the seasons numbered from 1 ' +
+    '(the running season 4 is season 1 now)', Text) = 1);
+  Ans := AnswerOf(21, 20000);
+  Check('done: ' + Ans, Pos('done: seasons: 1 archived season(s) removed', Ans) = 1);
+  Locked;
+  try
+    P := Engine.DB.Profiles[Engine.DB.IndexOfId(1)];
+    Check('season 1 runs, no archive, the next one is 2', (Engine.DB.Server.SeasonId = 1) and
+      (Engine.DB.Server.NextSeasonId = 2) and (Length(Engine.DB.Seasons) = 0));
+    Check('the accounts play season 1 with their numbers', (P^.SeasonId = 1) and (P^.SeasonKills = 3));
+    Check('the badge of a season that is gone went', Length(P^.Badges) = 0);
+  finally
+    Unlock;
+  end;
+  Check('nothing to fix any more', Pos('refused: the seasons are numbered from 1', Decide(22, 'seasonfix', '', '', '')) = 1);
+
+  Check('the end of another season than the running one is refused', Decide(23, 'seasonend', '', '2', '') =
+    'refused: season 2 is not the running season (season 1 runs now)');
+  Check('...and one without its number', Decide(23, 'seasonend', '', '', '') = 'refused: no season number');
+  Text := Decide(23, 'seasonend', '', '1', '');
+  Check('the end of the season: a backup first', Text = 'ok: a backup first, then season 1 ends now and season 2 starts');
+  Ans := AnswerOf(23, 20000);
+  Check('done: ' + Ans, Ans = 'done: season 1 was ended, season 2 started');
+  Locked;
+  try
+    Check('season 1 archived, season 2 runs', (Length(Engine.DB.Seasons) = 1) and (Engine.DB.Seasons[0].Id = 1) and
+      (Engine.DB.Server.SeasonId = 2));
+    Text := StartText(Engine.DB.Seasons[0].StartDate);
+  finally
+    Unlock;
+  end;
+  Text := Decide(24, 'seasondel', '', '1', Text);
+  Check('one archive: a backup first', Pos('ok: a backup first, then 1 archived season(s) removed', Text) = 1);
+  Ans := AnswerOf(24, 20000);
+  Check('done: ' + Ans, Pos('done: seasons: 1 archived season(s) removed', Ans) = 1);
+  Locked;
+  try
+    Check('no archive, season 1 runs again', (Length(Engine.DB.Seasons) = 0) and (Engine.DB.Server.SeasonId = 1));
+  finally
+    Unlock;
+  end;
+  { a restart reads the snapshot before the removal and its journal: the removal is in the journal }
+  Engine.Free;
+  Engine := nil;
+  StartEngine;
+  Locked;
+  try
+    Check('after a restart: the removed archive stays removed', (Length(Engine.DB.Seasons) = 0) and
+      (Engine.DB.Server.SeasonId = 1) and (Engine.DB.Server.NextSeasonId = 2));
+  finally
+    Unlock;
+  end;
+  { one more archive that stays, then a restart: the store keeps exactly these seasons }
+  Check('season 1 ends again', Pos('ok:', Decide(25, 'seasonend', '', '1', '')) = 1);
+  Ans := AnswerOf(25, 20000);
+  Check('done: ' + Ans, Ans = 'done: season 1 was ended, season 2 started');
+
+  Text := '';
+  Old := 0;
+  while (Old < 100) and (Pos('"op": "season-end"', Engine.BackupsJson) = 0) do
+  begin
+    Sleep(50);
+    Inc(Old);
+  end;
+  Check('the list of the backups for the website', (Pos('"kind": "before", "op": "season-end"', Engine.BackupsJson) > 0) and
+    (Pos('"kind": "manual"', Engine.BackupsJson) > 0) and (Pos('"engine": "local"', Engine.BackupsJson) > 0));
+
+  Engine.Free;
+  Engine := nil;
+  StartEngine;
+  Locked;
+  try
+    Check('after a restart: season 2 runs, archive 1 only', (Engine.DB.Server.SeasonId = 2) and
+      (Length(Engine.DB.Seasons) = 1) and (Engine.DB.Seasons[0].Id = 1) and (Engine.DB.Server.NextSeasonId = 3));
+    Check('after a restart: the accounts in season 2', Engine.DB.Profiles[Engine.DB.IndexOfId(1)]^.SeasonId = 2);
+  finally
+    Unlock;
+  end;
+  Check('a decision of [Climb] is still refused without it', Pos('refused: [Climb] is off', Decide(30, 'approve', '', '', '')) = 1);
+  Engine.Free;
+  Engine := nil;
+
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(Root + PathDelim + 'logs' + PathDelim + 'audit.log');
+    Check('audit.log keeps the operations', (Pos('web:Admin: statistics of #1 Runner were reset', L.Text) > 0) and
+      (Pos('web:Admin: restored 2 accounts from', L.Text) > 0) and (Pos('web:Admin: season 1 was ended', L.Text) > 0));
+  except
+    Check('audit.log keeps the operations', False);
+  end;
+  L.Free;
+  Console.Free;
+  Answers.Free;
+  SetCurrentDir(Home);
+  DeleteTree(Root);
+  WriteLn;
+  if Failures = 0 then
+    WriteLn('All web operation tests passed.')
+  else
+    WriteLn(Failures, ' web operation test(s) FAILED.');
+  if Failures > 0 then
+    Halt(1);
+end.

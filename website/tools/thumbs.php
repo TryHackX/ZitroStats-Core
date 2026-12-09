@@ -1,6 +1,7 @@
 <?php
 // Draws the card pictures of the tab "All maps" (lib/allmaps.php) ahead of the visitors, one map at a time,
-// then takes away the pictures of map files that are gone or changed. Run it as the user of the website (the
+// measures the map files for the tab's orders (dimensions, polygons: 7.5.0), then takes away the pictures of map
+// files that are gone or changed. Run it as the user of the website (the
 // owner of data_dir), at a low priority, for example:
 //   sudo -u www-data nice -n 19 ionice -c3 php tools/thumbs.php      the servers that show the tab
 //   php tools/thumbs.php --server=2 --limit=500                      one server, at most 500 new pictures
@@ -122,6 +123,51 @@ if (!isset($opts['prune'])) {
         $say(sprintf('server %d: %d of %d ready', $sid, $ready, $all));
     }
     $say(sprintf('drawn %d, failed or skipped %d%s', $drawn, $failed, $stop ? ' (stopped)' : (time() >= $until ? ' (time is up: run it again)' : '')));
+
+    // 7.5.0: the measures of the map files (lib/allmaps.php allmaps_measures): a file is read once, and again when
+    // its size or time changes; the measures of files that are gone go with them
+    foreach ($servers as $sid) {
+        if ($stop || time() >= $until) break;
+        $index = allmaps_index($sid);
+        $facts = allmaps_facts_read($sid);
+        $keep = $todo = [];
+        foreach ($index['names'] as $i => $name) {
+            $lower = mb_strtolower($name);
+            $f = $facts[$lower] ?? null;
+            if (is_array($f) && count($f) === 5 && (int) $f[0] === (int) $index['sizes'][$i] && (int) $f[1] === (int) $index['times'][$i]) $keep[$lower] = $f;
+            else $todo[] = $i;
+        }
+        $measured = 0;
+        foreach ($todo as $i) {
+            if ($stop || time() >= $until) break;
+            $name = $index['names'][$i];
+            $src = thumb_source($name, $sid);
+            // the file the index saw (another folder of the server may have one of the same name)
+            if ($src === null || (int) @filesize($src[0]) !== (int) $index['sizes'][$i] || (int) @filemtime($src[0]) !== (int) $index['times'][$i]) continue;
+            $fact = [(int) $index['sizes'][$i], (int) $index['times'][$i], 0, 0, -1];
+            $bytes = $index['sizes'][$i] <= PMS_MAX_BYTES ? @file_get_contents($src[0]) : false;
+            if (is_string($bytes)) {
+                try {
+                    $d = pms_details($bytes);
+                    $fact = [$fact[0], $fact[1], (int) $d['width'], (int) $d['height'], (int) $d['polygons']];
+                } catch (Throwable $e) {
+                    // no map: it stays without measures (polygons -1) until the file changes
+                }
+            }
+            $keep[mb_strtolower($name)] = $fact;
+            if (++$measured % 1000 === 0) {
+                allmaps_facts_write($sid, $keep + $facts);
+                $say(sprintf('server %d: %d of %d maps measured now', $sid, $measured, count($todo)));
+            }
+        }
+        // the old entries of maps not measured yet stay until their turn (a run that stopped goes on next time);
+        // entries of files that are gone go
+        $live = array_flip(array_map('mb_strtolower', $index['names']));
+        $save = array_intersect_key($keep + $facts, $live);
+        if ($measured || count($save) !== count($facts)) allmaps_facts_write($sid, $save);
+        $say(sprintf('server %d: measures of %d of %d maps (%d now)', $sid, count(array_filter($save, static fn($f): bool => (int) $f[4] >= 0)),
+            count($index['names']), $measured));
+    }
 }
 
 // The clean-up: a picture of no map file of any server (the file changed or is gone), the heat of the old

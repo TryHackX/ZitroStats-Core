@@ -1117,6 +1117,18 @@ type
 
 { the maps an account has a time on (any mode, and PURE), the maps it finished first, its approved
   records; read only for an account that finished a climb run and lacks one of these achievements }
+{ [Climb] RankedMaps = marked (7.5.0): a map without points (not marked, or broken) counts for no climb
+  achievement; with all every map does, as before }
+function ClimbAchMapCounts(DB: TStatsDB; const MapName: AnsiString): Boolean;
+var
+  M: LongInt;
+begin
+  if not DB.ClimbRankedOnly then
+    Exit(True);
+  M := DB.FindMap(MapName, False);
+  Result := (M >= 0) and (DB.Maps[M].ClimbRanked = 1) and (DB.Maps[M].ClimbType <> CLIMB_TYPE_BROKEN);
+end;
+
 function ClimbAchOf(DB: TStatsDB; Id: LongInt): TClimbAch;
 var
   k, M: LongInt;
@@ -1133,7 +1145,7 @@ begin
     for k := 0 to DB.Climb.Places - 1 do
     begin
       R := DB.Climb[k];
-      if (R = nil) or (R^.AccountId <> Id) or not ClimbCounts(R^) then
+      if (R = nil) or (R^.AccountId <> Id) or not ClimbCounts(R^) or not ClimbAchMapCounts(DB, R^.MapName) then
         Continue;
       Done.Add(LowerCase(R^.MapName));
       if R^.Mode = CLIMB_PURE then
@@ -1144,12 +1156,13 @@ begin
     Done.Free;
   end;
   for M := 0 to DB.MapCount - 1 do
-    if DB.Maps[M].ClimbFirstId = Id then
+    if (DB.Maps[M].ClimbFirstId = Id) and ClimbAchMapCounts(DB, DB.Maps[M].MapName) then
       Inc(Result.FirstMaps);
   for k := 0 to DB.Climb.RunPlaces - 1 do
   begin
     Run := DB.Climb.RunItems[k];
-    if (Run <> nil) and (Run^.Flags and CRF_WR <> 0) and (Run^.Status = CLIMB_APPROVED) and ClimbRunIncludes(Run^, Id) then
+    if (Run <> nil) and (Run^.Flags and CRF_WR <> 0) and (Run^.Status = CLIMB_APPROVED) and ClimbRunIncludes(Run^, Id) and
+       ClimbAchMapCounts(DB, Run^.MapName) then
       Inc(Result.Records);
   end;
 end;

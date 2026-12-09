@@ -58,6 +58,7 @@ const
   MVF_HARD = 7;            { !randomhard: difficulty 3-6 }
   MVF_RATED = 8;           { !randomrated: 4 stars or more from the votes of the website }
   MVF_CHASE = 9;           { !randomchase: the player's best is close to the record }
+  MVF_RANKED = 10;         { !randomranked: the map gives points ([Climb] RankedMaps, 7.5.0) }
   { !randomrated: the least mean of the website's map votes (scores 1-10, half stars), in tenths }
   MV_RATED_MIN = 80;
   { !randomchase: the player's best at most this many per cent slower than the record }

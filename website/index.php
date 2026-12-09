@@ -12,6 +12,7 @@ $routes = [
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
     'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
+    'lists' => 'lists.php', 'list' => 'lists.php',
 ];
 $p = get_str('p', 20);
 if (isset($_GET['choose_servers'])) {
@@ -57,7 +58,7 @@ $html = $p !== 'api';
 if ($html) ob_start();
 try {
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
-    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications'], true)) {
+    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications','lists','list'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);

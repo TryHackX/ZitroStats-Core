@@ -299,6 +299,9 @@ begin
   Check('zs_climb_runs: both runs', WaitFor('SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ' + IntToStr(SID), '2', 30));
   Check('zs_climb_maps: the record and two finishers', WaitFor('SELECT CONCAT(pure_wr_ticks, '' '', pure_finishers, '' '', kind) ' +
     'FROM zs_climb_maps WHERE server_id = ' + IntToStr(SID) + ' AND map_name = ''climb_sql''', '3000 2 normal', 20));
+  { 7.5.0: the columns the copy adds to an older table - not marked, gives points (RankedMaps = all) }
+  Check('zs_climb_maps 7.5.0: ranked 0, scores 1', WaitFor('SELECT CONCAT(ranked, '' '', scores) ' +
+    'FROM zs_climb_maps WHERE server_id = ' + IntToStr(SID) + ' AND map_name = ''climb_sql''', '0 1', 20));
   S := Scalar('SELECT CONCAT(rank_pos, '' '', ROUND(points, 1), '' '', status, '' '', best_ms) FROM zs_climb_times t ' +
     'WHERE server_id = ' + IntToStr(SID) + ' AND best_ticks = 3000');
   Check('zs_climb_times: Alice first, 10 points, waits, 50000 ms (' + S + ')', S = '1 10.0 pending 50000');

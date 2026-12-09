@@ -80,10 +80,19 @@ function thumb_live_keys(string $map): array
 // along: the browser keeps it
 function thumb_url(string $map, int $w = 160, ?int $origin = null): string
 {
+    return thumb_urls($map, [$w], $origin)[$w] ?? '';
+}
+
+// 7.5.0: the addresses of a map's picture in several widths with one look for its file: [width => address], []
+// where thumb_url gives ''
+function thumb_urls(string $map, array $widths, ?int $origin = null): array
+{
     $src = thumb_source($map, $origin);
+    if ($src === null || thumb_failed($map, $src)) return [];
     $scope = $origin === null ? [] : ['s'=>$origin];
-    return $src === null || thumb_failed($map, $src) ? ''
-        : url($scope + ['p' => 'api', 'f' => 'thumb', 'map' => $map, 'w' => thumb_width($w), 'v' => $src[1]]);
+    $out = [];
+    foreach ($widths as $w) $out[(int) $w] = url($scope + ['p' => 'api', 'f' => 'thumb', 'map' => $map, 'w' => thumb_width((int) $w), 'v' => $src[1]]);
+    return $out;
 }
 
 // the start of the names of a map's files in the folder of the pictures
@@ -165,13 +174,15 @@ function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null
 // Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart of a
 // signed-in player (the tables of runs and records; a guest gets none there, the pages of maps show him the
 // link to the sign-in); $tail: more marks (the mode). In a table the heart and the marks stand at the right
-// end of the cell, one under another from row to row (style.css).
-function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true, string $tail = ''): string
+// end of the cell, one under another from row to row (style.css). $link false (7.5.0): the name without the link
+// of a map with no statistics (as the map rotation and "All maps" show such a map).
+function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true, string $tail = '', bool $link = true): string
 {
     $sid = $origin ?? server_id();
     $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
     $end = ($heart ? community_list_heart($sid, $map, null, '', true, false) : '') . $tail;
-    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).'<a href="'.h($href).'">'.h($map).'</a>'
+    $name = $link ? '<a href="'.h($href).'">'.h($map).'</a>' : '<span class="mapname-text">'.h($map).'</span>';
+    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).$name
         .($end !== '' ? '<span class="mapname-tail">'.$end.'</span>' : '').'</span>';
 }
 

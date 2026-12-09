@@ -301,6 +301,7 @@ var
   RootA, RootB, S: AnsiString;
   A, B: TZSEngine;
   Alice, Bob, k, Src, Dst, BobTimes, AliceFinishes, RunOwner: LongInt;
+  Pts: Double;
   T0: QWord;
   R: PClimbTime;
   Run: PClimbRunRec;
@@ -423,6 +424,47 @@ begin
   Check(Format('A: Bob''s run belongs to Alice now (#%d)', [RunOwner]), RunOwner = Alice);
   Check('WebsiteTables = 0: B wrote no rows of the website', Scalar('SELECT COUNT(*) FROM zs_players WHERE server_id = ' +
     IntToStr(SID_B)) = '0');
+
+  { 7.5.0: RankedMaps = marked on A; B marks climb_sql, A takes the mark from the shared database and counts the
+    points of its times again (once, ClimbHousekeeping) }
+  Pts := -1;
+  EnterCriticalSection(A.StateLock);
+  try
+    A.Cfg.ClimbRankedMarked := True;
+    A.DB.ClimbRankedOnly := True;
+    A.ClimbRankedChanged;
+    k := A.DB.Climb.Find(Alice, CLIMB_PURE, 'climb_sql');
+    if k >= 0 then
+      Pts := A.DB.Climb[k]^.Points;
+  finally
+    LeaveCriticalSection(A.StateLock);
+  end;
+  Check(Format('A, RankedMaps = marked: climb_sql gives no points before a mark (%.1f)', [Pts]), Pts = 0);
+  EnterCriticalSection(B.StateLock);
+  try
+    k := B.DB.FindMap('climb_sql', False);
+    if k >= 0 then
+    begin
+      B.DB.Maps[k].ClimbRanked := 1;
+      B.DB.TouchMap(k);
+    end;
+  finally
+    LeaveCriticalSection(B.StateLock);
+  end;
+  Check('B knows climb_sql and marks it', k >= 0);
+  T0 := GetTickCount64;
+  repeat
+    Sleep(250);
+    EnterCriticalSection(A.StateLock);
+    try
+      k := A.DB.Climb.Find(Alice, CLIMB_PURE, 'climb_sql');
+      if k >= 0 then
+        Pts := A.DB.Climb[k]^.Points;
+    finally
+      LeaveCriticalSection(A.StateLock);
+    end;
+  until (Pts > 0) or (GetTickCount64 - T0 > 30000);
+  Check(Format('A takes the mark of B from the shared database and counts the points again (%.1f)', [Pts]), Pts > 0);
 
   B.Free;
   A.Free;

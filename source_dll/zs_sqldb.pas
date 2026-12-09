@@ -1664,7 +1664,8 @@ end;
 
 procedure ApplyMap(E: TZSEngine; St: TSqlState; const O: TSyncOut);
 var
-  MI, k: LongInt;
+  MI, k, OldRanked, OldTier: LongInt;
+  OldBroken: Boolean;
   B, R: TMapProfile;
   Snap: TSnapObj;
 begin
@@ -1690,6 +1691,9 @@ begin
       R.SyncBase := O.Data;
       R.SyncVersion := O.Version;
       E.DB.AdoptMap(R);
+      { [Climb] (7.5.0): marked, rated or broken by another server - the points counted again, once }
+      if (R.ClimbRanked <> 0) or (R.ClimbTier > 0) or (R.ClimbType = CLIMB_TYPE_BROKEN) then
+        E.ClimbRankedLater;
       Exit;
     end;
     if O.Version <= E.DB.Maps[MI].SyncVersion then
@@ -1698,7 +1702,15 @@ begin
       Exit;
   end;
   E.DB.Maps[MI].Heat := Copy(E.DB.Maps[MI].Heat);
+  OldRanked := E.DB.Maps[MI].ClimbRanked;
+  OldTier := E.DB.Maps[MI].ClimbTier;
+  OldBroken := E.DB.Maps[MI].ClimbType = CLIMB_TYPE_BROKEN;
   Merge3Map(E.DB.Maps[MI], B, R);
+  { [Climb] (7.5.0): another server marked the map, took its mark, made it broken or gave it a difficulty -
+    the points of every climb time counted again, once (ClimbHousekeeping) }
+  if (E.DB.Maps[MI].ClimbRanked <> OldRanked) or (E.DB.Maps[MI].ClimbTier <> OldTier) or
+     ((E.DB.Maps[MI].ClimbType = CLIMB_TYPE_BROKEN) <> OldBroken) then
+    E.ClimbRankedLater;
   if O.Id > 0 then
     E.DB.ChangeMapId(MI, O.Id);
   E.DB.Maps[MI].SyncBase := O.Data;

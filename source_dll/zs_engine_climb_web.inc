@@ -53,9 +53,9 @@ begin
     Names.Duplicates := dupIgnore;
     if All then
     begin
+      { 7.5.0: a map marked or rated but never played as well - the pass deletes the rows it did not write }
       for k := 0 to DB.MapCount - 1 do
-        if (DB.Maps[k].ClimbAttempts > 0) or (Length(DB.Maps[k].ClimbFinishHistory) > 0) or
-           (DB.Climb.MapTimeCount(DB.Maps[k].MapName) > 0) then
+        if ClimbMapListed(k) then
           Names.Add(LowerCase(DB.Maps[k].MapName));
     end
     else
@@ -84,11 +84,12 @@ begin
   FClimbGoneRuns := nil;
 end;
 
-{ a decision of the website about a map, as /climb_tier, /climb_type and /climb_mintime: the
-  difficulty 0-6, the kind normal|nade|coop|broken, the seconds under which a run waits for a check }
+{ a decision of the website about a map, as /climb_tier, /climb_type, /climb_ranked and /climb_mintime:
+  the difficulty 0-6, the kind normal|nade|coop|broken, 1|0 the map gives points, the seconds under
+  which a run waits for a check }
 function TZSEngine.ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
 var
-  M, V: LongInt;
+  M, V, Old: LongInt;
   Sec: Double;
   Low: AnsiString;
   FS: TFormatSettings;
@@ -128,8 +129,33 @@ begin
       Msg := 'the kind is normal, nade, coop or broken';
       Exit;
     end;
+    Old := DB.Maps[M].ClimbType;
     DB.Maps[M].ClimbType := V;
+    { a broken map gives no points (7.5.0): every account counted again, once after the decisions of the pass }
+    if (Old = CLIMB_TYPE_BROKEN) <> (V = CLIMB_TYPE_BROKEN) then
+      ClimbRankedLater;
     Msg := Format('%s is a %s map now', [DB.Maps[M].MapName, Low]);
+  end
+  else if A = 'ranked' then
+  begin
+    if (Low = '1') or (Low = 'on') then
+      V := 1
+    else if (Low = '0') or (Low = 'off') then
+      V := 0
+    else
+    begin
+      Msg := 'ranked is 1 (the map gives points) or 0';
+      Exit;
+    end;
+    if DB.Maps[M].ClimbRanked <> V then
+    begin
+      DB.Maps[M].ClimbRanked := V;
+      ClimbRankedLater;
+    end;
+    if V = 1 then
+      Msg := Format('%s gives points with RankedMaps = marked', [DB.Maps[M].MapName])
+    else
+      Msg := Format('%s gives no points with RankedMaps = marked', [DB.Maps[M].MapName]);
   end
   else
   begin
@@ -147,6 +173,66 @@ begin
   DB.TouchMap(M);
   if FClimbDirty <> nil then
     FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
+  Result := True;
+end;
+
+{ the website's "mark many maps" (7.5.0, Admin panel - Maps): rotation = every map of the maps list that is
+  not broken, tiered = every map with a difficulty from an admin (1-6), clear = no map marked. Marking adds,
+  only clear takes marks away. }
+function TZSEngine.ClimbWebRankedBulk(const Value: AnsiString; out Msg: AnsiString): Boolean;
+var
+  Low: AnsiString;
+  k, M, n: LongInt;
+
+  procedure Mark(Index: LongInt; V: LongInt);
+  begin
+    if (Index < 0) or (DB.Maps[Index].ClimbRanked = V) then
+      Exit;
+    DB.Maps[Index].ClimbRanked := V;
+    DB.TouchMap(Index);
+    Inc(n);
+  end;
+
+begin
+  Result := False;
+  Low := LowerCase(Trim(Value));
+  n := 0;
+  if Low = 'rotation' then
+  begin
+    if not MV.ListKnown then
+    begin
+      Msg := 'the maps list is not known yet, try again in a moment';
+      Exit;
+    end;
+    for k := 0 to High(MV.List) do
+      if MV.List[k] <> '' then
+      begin
+        M := DB.FindMap(MV.List[k], True);
+        if (M >= 0) and (DB.Maps[M].ClimbType <> CLIMB_TYPE_BROKEN) then
+          Mark(M, 1);
+      end;
+    Msg := Format('%d map(s) of the maps list marked as giving points', [n]);
+  end
+  else if Low = 'tiered' then
+  begin
+    for M := 0 to DB.MapCount - 1 do
+      if (DB.Maps[M].ClimbTier >= 1) and (DB.Maps[M].ClimbTier <= 6) then
+        Mark(M, 1);
+    Msg := Format('%d map(s) with a difficulty marked as giving points', [n]);
+  end
+  else if Low = 'clear' then
+  begin
+    for M := 0 to DB.MapCount - 1 do
+      Mark(M, 0);
+    Msg := Format('the mark taken from %d map(s)', [n]);
+  end
+  else
+  begin
+    Msg := 'rankedbulk is rotation, tiered or clear';
+    Exit;
+  end;
+  if n > 0 then
+    ClimbRankedLater;
   Result := True;
 end;
 
@@ -168,9 +254,11 @@ var
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
-  { 7.4.0: the statistics of one map or of all maps, on every server (WebMapReset) }
-  if (A = 'mapreset') or (A = 'mapsreset') then
-    Exit(WebMapReset(A = 'mapsreset', MapName, By));
+  { 7.4.0/7.5.0: the statistics of maps, players and the server, the seasons and the backups, on every
+  server (WebServerAction, zs_engine_webops.inc) }
+  Msg := WebServerAction(A, MapName, Value, Reason, By, Ok);
+  if Ok then
+    Exit(Msg);
   if not Cfg.ClimbEnabled then
     Exit('refused: [Climb] is off');
   if Cfg.ClimbReviewSource = 0 then
@@ -257,12 +345,15 @@ begin
   end
   else if A = 'delete' then
     Ok := ClimbDeleteRun(RunId, By, Msg)
-  else if (A = 'tier') or (A = 'kind') or (A = 'mintime') then
+  else if (A = 'tier') or (A = 'kind') or (A = 'mintime') or (A = 'ranked') then
     Ok := ClimbWebMapDecision(A, MapName, Value, Msg)
+  else if A = 'rankedbulk' then
+    Ok := ClimbWebRankedBulk(Value, Msg)
   else
   begin
     Ok := False;
-    Msg := 'the action is approve, reject, recheck, delete, tier, kind or mintime, not "' + Copy(Action, 1, 20) + '"';
+    Msg := 'the action is approve, reject, recheck, delete, tier, kind, ranked, rankedbulk or mintime, not "' +
+      Copy(Action, 1, 20) + '"';
   end;
   if Ok then
   begin

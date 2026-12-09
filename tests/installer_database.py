@@ -168,7 +168,7 @@ class DatabaseTest(unittest.TestCase):
             cur.execute('CREATE TABLE zs_players (server_id INT,profile_id INT,points INT)')
             cur.execute('INSERT INTO zs_players VALUES (7,34,878)')
             cur.execute('ALTER TABLE zs_players ADD COLUMN kills INT DEFAULT 0')
-            for table in ('zs_maps','zs_server','zs_climb_decisions'):
+            for table in ('zs_maps','zs_server','zs_climb_decisions','zs_settings_requests'):
                 cur.execute(f'CREATE TABLE {table} (server_id INT)')
         with self.assertRaisesRegex(ValueError, 'already exists'):
             self.setup_db('game', 'create')
@@ -204,6 +204,7 @@ class DatabaseTest(unittest.TestCase):
             cur.execute('SELECT profile_id,points,kills FROM zs_players')
             self.assertEqual(cur.fetchall(), ((34,878,0),))
             cur.execute('INSERT INTO zs_climb_decisions VALUES (7)')
+            cur.execute('INSERT INTO zs_settings_requests VALUES (7)')
             cur.execute('CALL zs_web_check_player(7,34,%s,%s)', ('a','b'))
             self.assertEqual(cur.fetchone()[0], 0)
             cur.execute('SELECT salt FROM zs_player_credentials LIMIT 0')

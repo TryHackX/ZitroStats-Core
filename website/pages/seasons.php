@@ -41,7 +41,7 @@ function page_seasons(): void
     }
     echo '<section class="card"><h2>'.site_icon('calendar') . h(t('season_n',$id)).' <small class="dim">'.h(fmt_date($selected['start'] ?? null,false))
         .' &ndash; '.h(fmt_date($selected['end'] ?? null,false)).'</small></h2>';
-    if ($climb) echo '<p>'.h(t('season_climb_rule')).' <a href="'.h(url(['p'=>'climbers'])).'">'.h(t('season_alltime')).'</a></p>';
+    if ($climb) echo '<p>'.h(t('season_climb_rule')).(climb_ranked_marked() ? ' '.h(t('season_marked_rule')) : '').' <a href="'.h(url(['p'=>'climbers'])).'">'.h(t('season_alltime')).'</a></p>';
     $columns=['place'=>'place','player'=>'name','points'=>$climb ? 'points' : 'season_points']
         +($climb ? ['results'=>'results'] : ['kills'=>'kills','deaths'=>'deaths','wins'=>'wins']);
     $order=table_order($columns);

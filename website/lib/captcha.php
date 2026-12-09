@@ -101,5 +101,6 @@ function captcha_settings_form(): string
         .'<label>Secret key<input type="password" name="secretkey" maxlength="512" autocomplete="new-password"></label></div><small>'.h(t('captcha_key_hint')).'</small>';
     foreach (['admin'=>'admin_login','player'=>'nav_account'] as $role=>$label) $html.='<label class="captcha-check"><input type="checkbox" name="protect_'.$role.'"'
         .($options[$role]?' checked':'').'> '.h(t($label)).'</label>';
-    return $html.'<button name="action" value="captcha" class="primary">'.site_icon('save').h(t('policy_save')).'</button></form></section>';
+    // 7.5.0: the password again (and the captcha when one is asked) for every change of the protection
+    return $html.admin_reauth_fields().'<button name="action" value="captcha" class="primary">'.site_icon('save').h(t('policy_save')).'</button></form></section>';
 }

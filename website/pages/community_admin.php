@@ -12,8 +12,12 @@ function community_form_fields(): array
         'cm_group_limits'=>['rate_min'=>'int', 'rate_hour'=>'int', 'rate_day'=>'int', 'fav_min'=>'int', 'fav_hour'=>'int', 'net_rate_hour'=>'int', 'net_fav_hour'=>'int'],
         'cm_group_detect'=>['detect'=>'bool', 'detect_action'=>'detect_action', 'detect_short_min'=>'int', 'detect_short_count'=>'int',
             'detect_long_hours'=>'int', 'detect_long_count'=>'int', 'detect_share'=>'int', 'hold_hours'=>'int'],
-        'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool'],
-        'cm_group_requests'=>['req_rotation'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
+        'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool', 'mod_runs'=>'bool'],
+        'cm_group_requests'=>['req_rotation'=>'bool', 'req_unrotate'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
+        'cm_group_lists'=>['lists_enabled'=>'bool', 'lists_max'=>'int', 'list_items_max'=>'int', 'lists_day'=>'int', 'list_pins_max'=>'int', 'list_zip'=>'bool'],
+        // 7.5.0, second part (lib/social.php): following players and the ratings of lists and players; the difficulty
+        'cm_group_social'=>['follow'=>'bool', 'list_rate'=>'bool', 'player_rate_servers'=>'servers', 'player_rate_minutes'=>'int'],
+        'cm_group_tiers'=>['tier_votes'=>'bool', 'mod_tier'=>'bool', 'tier_min_votes'=>'int'],
     ];
 }
 
@@ -33,7 +37,9 @@ function admin_community(): void
                 if ($action === 'save') {
                     $values = [];
                     foreach (community_form_fields() as $fields) {
-                        foreach ($fields as $key => $kind) $values[$key] = $kind === 'bool' ? isset($_POST[$key]) : post_str($key, 12);
+                        foreach ($fields as $key => $kind) {
+                            $values[$key] = $kind === 'bool' ? isset($_POST[$key]) : ($kind === 'servers' ? (is_array($_POST[$key] ?? null) ? $_POST[$key] : []) : post_str($key, 12));
+                        }
                     }
                     community_save($values);
                     flash('ok', t('cm_saved'));
@@ -124,7 +130,7 @@ function admin_community(): void
     $ranges = community_ranges();
     $choices = community_choices();
     $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
-        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications'];
+        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty'];
     echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'
         . '<form method="post" class="form cm-settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">';
     foreach (community_form_fields() as $group => $fields) {
@@ -134,6 +140,14 @@ function admin_community(): void
             $label = h(t('set_' . $key));
             if ($kind === 'bool') {
                 $switches .= '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
+            } elseif ($kind === 'servers') {
+                // 7.5.0: a box for each server (the ratings of players only where the admin wants them)
+                $inputs .= '<fieldset class="cm-servers"><legend>' . $label . '</legend>';
+                foreach (registered_servers() as $sid => $srv) {
+                    $inputs .= '<label class="check"><input type="checkbox" name="' . $key . '[]" value="' . (int) $sid . '"'
+                        . (in_array((int) $sid, $s[$key], true) ? ' checked' : '') . '><span>' . h($srv['name']) . '</span></label>';
+                }
+                $inputs .= '</fieldset>';
             } elseif ($kind === 'int') {
                 [$lo, $hi] = $ranges[$key];
                 $inputs .= '<label><span>' . $label . '</span><input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="' . (int) $s[$key] . '" required></label>';
@@ -144,7 +158,7 @@ function admin_community(): void
             }
         }
         $id = 'cm-' . substr($group, 9);
-        echo '<div class="cm-group" role="group" aria-labelledby="' . $id . '"><div class="cm-group-about"><h3 id="' . $id . '">' . site_icon($icons[$group]) . h(t($group)) . '</h3>'
+        echo '<div class="cm-group" role="group" aria-labelledby="' . $id . '"><div class="cm-group-about"><h3 id="' . $id . '">' . site_icon($icons[$group] ?? 'settings') . h(t($group)) . '</h3>'
             . '<p>' . h(t('help_' . $group)) . '</p></div><div class="cm-group-controls">'
             . ($switches !== '' ? '<div class="cm-switches">' . $switches . '</div>' : '') . ($inputs !== '' ? '<div class="cm-fields">' . $inputs . '</div>' : '') . '</div></div>';
     }

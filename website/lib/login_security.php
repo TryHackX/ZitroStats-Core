@@ -96,14 +96,16 @@ function admin_password_matches(array $admins, string $name, string $password): 
     return is_string($hash) && password_verify($password,$hash) && $known;
 }
 
-function login_attempt(string $ip, string $name, string $pass): string
+// $actor: the name the history shows (7.5.0: the admin whose password the panel asked again)
+function login_attempt(string $ip, string $name, string $pass, string $actor = ''): string
 {
-    return limited_login($ip, static fn(): bool => admin_password_matches(cfg('admins',[]),$name,$pass), '',
-        login_account_key('admin', $name));
+    return limited_login($ip, static fn(): bool => admin_password_matches(cfg('admins',[]),$name,$pass), $actor,
+        login_account_key('admin', $name), true);
 }
 
-// 'ok', 'bad', 'locked' (this address), 'wait' (this account, Retry-After sent) or 'busy'
-function limited_login(string $ip, callable $verify, string $actor = '', string $account = ''): string
+// 'ok', 'bad', 'locked' (this address), 'wait' (this account, Retry-After sent) or 'busy'. $clear: a right password
+// clears the limit of the address (an admin's always; by default only a try without $actor, so not a player's)
+function limited_login(string $ip, callable $verify, string $actor = '', string $account = '', ?bool $clear = null): string
 {
     if ($account !== '' && ($wait = login_account_wait($account)) > 0) {
         header('Retry-After: ' . $wait);
@@ -127,7 +129,7 @@ function limited_login(string $ip, callable $verify, string $actor = '', string 
             $result = 'locked';
         } else {
             if ($verify()) {
-                if ($actor === '') q('DELETE FROM zs_web_login_limits WHERE ip=INET6_ATON(?)',[$key]);
+                if ($clear ?? $actor === '') q('DELETE FROM zs_web_login_limits WHERE ip=INET6_ATON(?)',[$key]);
                 if ($account !== '') login_account_result($account, true);
                 $result = 'ok';
             } else {

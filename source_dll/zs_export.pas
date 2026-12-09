@@ -463,7 +463,8 @@ begin
       KI('first_id', E.DB.Maps[M].ClimbFirstId) + ', ');
     Sug := E.ClimbSuggestTier(M, Per, Triers);
     Put(W, KI('tier_used', E.ClimbTierOf(M)) + ', ' + KI('tier_suggested', Sug) + ', ' + KF('runs_per_finish', Per, 2) +
-      ', ' + KI('players_tried', Triers) + ', ' + KS('checkpoints', E.DB.Maps[M].ClimbZones) + ', ');
+      ', ' + KI('players_tried', Triers) + ', ' + KS('checkpoints', E.DB.Maps[M].ClimbZones) + ', ' +
+      KB('ranked', E.DB.Maps[M].ClimbRanked = 1) + ', ' + KB('scores', E.ClimbMapScores(M)) + ', ');
     if E.DB.Maps[M].ClimbFirstId > 0 then
       Put(W, KS('first_name', E.ClimbAccountName(E.DB.Maps[M].ClimbFirstId)) + ', ')
     else
@@ -1122,6 +1123,14 @@ begin
   Put(W,']'); Result:=Text(W);
 end;
 
+function RankedMapsText(Marked: Boolean): AnsiString;
+begin
+  if Marked then
+    Result := 'marked'
+  else
+    Result := 'all';
+end;
+
 function ServerJson(E: TZSEngine): AnsiString;
 var
   T: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
@@ -1147,7 +1156,35 @@ begin
     KI('peak_online_sec', S^.PeakOnlineDurationSec) + ', ' + KI('total_matches', S^.TotalMatches) + ', ' +
     KI('score_fixes', S^.ScoreFixes) + ', ' + KI('voided_captures', S^.VoidedCaptures) + ', "season": {' + KI('id', S^.SeasonId) + ', ' +
     KT('start', S^.SeasonStart) + ', ' + KT('end', S^.SeasonEnd) + '}');
+  { [MapVote] ListCommands (7.5.0): the game answers !list <number> with the lists of the website (the
+    page of a list tells it) }
+  Put(W, ', ' + KB('map_lists', E.Cfg.MySQLEnabled and E.Cfg.MapVoteEnabled and
+    (E.Cfg.MapVoteCommands and MVC_LISTS <> 0) and (E.WebListsState = 1)));
   if E.Cfg.ClimbEnabled then Put(W,', "climb_season": '+SeasonClimbJSON(E.ClimbSeasonBoard,E.Cfg.SeasonArchiveTop));
+  { [Climb] the rules of the points as this server has them, for the website's card that explains them (7.5.0) }
+  if E.Cfg.ClimbEnabled then
+  begin
+    Put(W, ', "climb_points": {"tier_base": [');
+    for k := 1 to 6 do
+    begin
+      if k > 1 then
+        Put(W, ',');
+      Put(W, IntToStr(E.Cfg.ClimbTierBase[k]));
+    end;
+    Put(W, '], ' + KF('time_exp', E.Cfg.ClimbTimeExp, 2) + ', "rank_bonus": [');
+    for k := 1 to 4 do
+    begin
+      if k > 1 then
+        Put(W, ',');
+      Put(W, IntToStr(E.Cfg.ClimbRankBonus[k]));
+    end;
+    Put(W, '], ' + KI('bonus_min', E.Cfg.ClimbBonusMin) + ', ' + KI('save_pct', E.Cfg.ClimbSavePct) + ', ' +
+      KS('ranked_maps', RankedMapsText(E.Cfg.ClimbRankedMarked)) + ', ' + KI('ranked_count', E.ClimbRankedCount) +
+      ', ' + KB('auto_tier', E.Cfg.ClimbAutoTier) + ', ' +
+      { 7.5.0: when a run is an attempt (the hint of "Attempts completed" on the website) }
+      KI('attempt_seconds', E.Cfg.ClimbAttemptMinSeconds) + ', ' + KI('attempt_px', E.Cfg.ClimbAttemptMinDistance) + ', ' +
+      KI('attempts_minute', E.Cfg.ClimbAttemptsPerMinute) + '}');
+  end;
   { the players on the server by the hour of the day, and by the day of the week (0 = Sunday) and the
     hour: player-seconds }
   Put(W, ', "hourly": [');

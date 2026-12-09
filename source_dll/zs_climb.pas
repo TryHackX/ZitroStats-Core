@@ -107,6 +107,9 @@ type
     { the account finished a climb map or has a run (an account that only climbs is no short visit) }
     function HasAccount(AccountId: LongInt): Boolean;
     procedure RemoveMap(const MapName: AnsiString);
+    { 7.5.0: the records of the map with attempts only (no time, no approved time, no finish, no saved run of
+      the account there) go - a reset of the map's statistics; the number gone }
+    function RemoveIdle(const MapName: AnsiString): LongInt;
     { the records of SrcId go to DstId: the better time stays, the counters add up }
     procedure MergeAccount(SrcId, DstId: LongInt);
     procedure RenumberAccount(OldId, NewId: LongInt);
@@ -328,6 +331,8 @@ begin
   FDirtyCount := 0;
   FGone := nil;
   FGoneCount := 0;
+  { 7.5.0: the replays of runs removed before a restore stay: the restored state may have them again }
+  FRemoved := nil;
   FSnapPos := 0;
   Inc(FVersion);
 end;
@@ -564,6 +569,42 @@ begin
   Recs := OfMap(MapName);
   for k := 0 to High(Recs) do
     Release(Recs[k], True);
+end;
+
+function TClimbTable.RemoveIdle(const MapName: AnsiString): LongInt;
+var
+  L: TClimbMapList;
+  Recs: TIntArray;
+  k, i, Place: LongInt;
+  R: PClimbTime;
+  Keep: Boolean;
+begin
+  Result := 0;
+  L := MapList(MapName, False);
+  if L = nil then
+    Exit;
+  Recs := Copy(L.Items, 0, L.Count);
+  for k := 0 to High(Recs) do
+  begin
+    R := GetItem(Recs[k]);
+    if (R = nil) or (R^.BestTicks > 0) or (R^.ApprovedTicks > 0) or (R^.Finishes > 0) or (R^.BestRun > 0) then
+      Continue;
+    Keep := False;
+    for i := 0 to L.RunCount - 1 do
+    begin
+      Place := L.RunPlaces[i];
+      if (FRuns[Place].RunId <> 0) and (FRuns[Place].Mode = R^.Mode) and SameText(FRuns[Place].MapName, R^.MapName) and
+         ClimbRunIncludes(FRuns[Place], R^.AccountId) then
+      begin
+        Keep := True;
+        Break;
+      end;
+    end;
+    if Keep then
+      Continue;
+    Release(Recs[k], True);
+    Inc(Result);
+  end;
 end;
 
 procedure TClimbTable.MergeAccount(SrcId, DstId: LongInt);

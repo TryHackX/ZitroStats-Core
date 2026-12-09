@@ -165,6 +165,18 @@ function fmt_num($n, int $dec = 0): string
     return number_format((float) $n, $dec, '.', "\u{00A0}");
 }
 
+// 7.5.0: a count in a narrow place (the number of the ratings beside the stars): the number up to 9 999, then
+// shortened, rounded down so it never says more than there is (12,3 tys. / 12.3k, 123 tys. / 123k, 1,2 mln / 1.2M)
+function fmt_count(int $n): string
+{
+    if ($n < 10000) return fmt_num($n);
+    $pl = lang() === 'pl';
+    [$value, $unit] = $n < 1000000 ? [$n / 1000, $pl ? "\u{00A0}tys." : 'k'] : [$n / 1000000, $pl ? "\u{00A0}mln" : 'M'];
+    $tenths = (int) floor($value * 10 + 1e-9);
+    $text = $value >= 100 || $tenths % 10 === 0 ? (string) intdiv($tenths, 10) : intdiv($tenths, 10) . ($pl ? ',' : '.') . ($tenths % 10);
+    return $text . $unit;
+}
+
 // ---------------- climb words ----------------
 
 function tier_name(int $t): string
@@ -369,7 +381,7 @@ function pager(int $page, int $pages, array $params, string $anchor = '', string
         } else {
             // a phone shows one neighbour a side (the second one would push the arrow to the next line)
             $far = abs($i - $page) === 2 && $i > 2 && $i < $pages - 1;
-            $out .= $link($i,t('page_num',$i),(string)$i,'',$far ? 'far' : '');
+            $out .= $link($i,t('page_num',$i),(string)$i,'',$far ? 'pg-far' : '');
         }
         $last = $i;
     }
@@ -489,4 +501,20 @@ function take_flash(): array
     $f = $_SESSION['flash'] ?? [];
     unset($_SESSION['flash']);
     return $f;
+}
+
+// 7.5.0: a number with its word in the language of the page: Polish has three forms (1 mapa, 3 mapy, 5 map),
+// English two (1 map, 3 maps)
+function count_label(int $n, string $enOne, string $enMany, string $plOne, string $plFew, string $plMany): string
+{
+    return fmt_num($n) . ' ' . count_word($n, $enOne, $enMany, $plOne, $plFew, $plMany);
+}
+
+// the word alone (7.5.0: beside a number the page updates by itself)
+function count_word(int $n, string $enOne, string $enMany, string $plOne, string $plFew, string $plMany): string
+{
+    if (lang() !== 'pl') return $n === 1 ? $enOne : $enMany;
+    $tens = $n % 100;
+    $ones = $n % 10;
+    return $n === 1 ? $plOne : ($ones >= 2 && $ones <= 4 && ($tens < 12 || $tens > 14) ? $plFew : $plMany);
 }

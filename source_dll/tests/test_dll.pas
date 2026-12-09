@@ -316,6 +316,10 @@ begin
   end;
   Check('command output polled through the exports', Help and (Lines >= 3));
   Check(Format('one player gets at most 4 lines a tick (%d lines in %d ticks)', [Lines, Ticks]), MostInTick <= 4);
+  { the engine thread makes the profiles of the joins; on a busy machine that can come after the output }
+  T0 := GetTickCount64;
+  while (ProfileCount() < 2) and (GetTickCount64 - T0 < 5000) do
+    Sleep(10);
   Check('developer API: profile count', ProfileCount() = 2);
   Check('developer API: player points', Round(PlayerStat(1, 0)) = 1000);
   Check('developer API: MMR before the first rated match', Round(PlayerStat(1, 39)) = 1500);

@@ -808,6 +808,8 @@ begin
   M32(308, @DM.ClimbMinTicks, mkKeep, False);
   AddDef(MapFields, @DM, 309, fkString, @DM.ClimbZones, mkKeep, False);
   AddDef(MapFields, @DM, 310, fkFinishHistory, @DM.ClimbFinishHistory, mkKeep, True);
+  { 7.5.0: the map gives points with [Climb] RankedMaps = marked - the admin's, kept like the tier }
+  M32(311, @DM.ClimbRanked, mkKeep, False);
   MF64(38, @DM.CapTimeSum);
   M32(39, @DM.CapTimeCount);
   M64(40, @DM.MatchDurationSum);

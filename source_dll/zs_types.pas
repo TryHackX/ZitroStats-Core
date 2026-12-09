@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.4.0';
+  ZS_VERSION_STR = '7.5.0';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -913,6 +913,9 @@ type
     { [Climb]: the checkpoints of the map, in their order: "x,y,r;x,y,r..." (whole pixels, /climb_cp) }
     ClimbZones: AnsiString;
     ClimbFinishHistory: TFinishHistory;
+    { [Climb] RankedMaps = marked (7.5.0): 1 = the admin marked the map as one that gives points
+      (/climb_ranked, the website); 0 = not marked }
+    ClimbRanked: LongInt;
     ChangedAt: QWord;            { runtime revision for incremental statistics snapshots }
     Dirty: Boolean;
     { Engine = mysql (zs_sqldb): the record as the shared database last had it, its version

@@ -159,7 +159,7 @@ function network_runs(string $page, string $find): void
     $columns=['map'=>'map_name','player'=>'player_name','time'=>'ms','views'=>'views','date'=>'run_date','server'=>'server_id'];
     $order=table_order($columns,'rorder');
     $params=['p'=>$page,'q'=>$find,'order'=>order_param(table_order(network_map_columns())),'mp'=>get_int('mp',1)];
-    $runs = rows('SELECT '.run_views_sql().',server_id,run_id,map_name,climb_mode,ms,status,player_name,run_date'.$from
+    $runs = rows('SELECT '.run_views_sql().',server_id,run_id,map_name,climb_mode,ms,status,decided_at,decided_by,player_name,run_date'.$from
         .' ORDER BY '.table_order_sql($order,$columns,'run_date DESC,server_id,run_id DESC').' LIMIT ?,?',array_merge($args,[$off,$per]));
     echo '<section class="card" id="runs">';
     if ($page!=='recent') echo '<h2>'.site_icon('history') . h(t('last_runs')).'</h2>';
@@ -172,7 +172,7 @@ function network_runs(string $page, string $find): void
         foreach ($runs as $r) {
             $sid=(int)$r['server_id'];
             echo '<tr><td>'.h(cfg('servers')[$sid]).'</td><td>'.map_cell($r['map_name'],'xs',$sid,null,true,'<span class="mode">'.h(mode_name($r['climb_mode'])).'</span>').'</td><td>'.h($r['player_name']).'</td><td><a href="'.h(url(['s'=>$sid,'p'=>'run','run'=>$r['run_id']])).'">'.h(fmt_ms($r['ms'])).'</a> '
-                .($r['status']==='approved' ? '' : status_badge($r['status'])).'</td><td>'.fmt_num($r['views']).'</td><td>'.h(fmt_date($r['run_date'])).'</td><td>'.run_list_stars($r,$ratings).'</td></tr>';
+                .($r['status']==='approved' ? '' : run_status_badge($r)).'</td><td>'.fmt_num($r['views']).'</td><td>'.h(fmt_date($r['run_date'])).'</td><td>'.run_list_stars($r,$ratings).'</td></tr>';
         }
         echo '</tbody></table></div>';
         if ($page !== 'home') echo pager($n,$pages,$params+['rorder'=>order_param($order)],'runs','rp')

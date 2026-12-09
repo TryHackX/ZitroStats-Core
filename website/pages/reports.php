@@ -87,17 +87,21 @@ function admin_reports(): void
             $badge='<span class="badge warn">'.h(map_report_kind_label($r['kind'])).'</span>';
             $others=$mapOpen[mb_strtolower($r['map_name'])] ?? 0;
             $more=$others>1 ? '<span class="dim">'.h(t('map_report_others',fmt_num($others))).'</span>' : '';
+            // 7.5.0: a map reported for leaving the rotation: an admin takes it out from here while it is still in it
+            // (a form of its own among the actions, not in the paragraph of the details)
+            $act=$r['kind']==='rotation' && $r['status']==='open' && is_admin() && rotation_has(server_id(),(string)$r['map_name'])
+                ? map_rotation_action(server_id(),(string)$r['map_name'],true) : '';
         } else {
             $label='#'.(int)$r['id'].' · Run #'.(int)$r['run_id'];
             $title=$r['player_name']!==null ? '<a href="'.h(url(['p'=>'run','run'=>$r['run_id']])).'">'.h($label.' · '.$r['player_name'].' · '.$r['map_name']).'</a>' : h($label);
-            $badge=''; $more='';
+            $badge=''; $more=''; $act='';
         }
         echo '<article class="card report-card"><header class="report-card-head"><h2>'.$title.'</h2>'.$badge.'</header>'
             .'<p class="report-meta"><span>'.site_icon('clock').' '.h(fmt_date($r['created'].' UTC')).'</span>'.$more.'</p>'
             .'<p class="report-text">'.nl2br(h($r['reason'])).'</p>';
         if ($r['handled_at']) echo '<p class="report-meta dim">'.h($r['handled_by'].' · '.fmt_date($r['handled_at'].' UTC')).'</p>';
         $fields=csrf_field().'<input type="hidden" name="id" value="'.(int)$r['id'].'">';
-        echo '<div class="report-actions"><form method="post">'.$fields;
+        echo '<div class="report-actions">'.$act.'<form method="post">'.$fields;
         foreach ($states as $v) if ($v!==$state) echo '<button name="action" value="'.$v.'"'.($v==='resolved'?' class="primary"':'').'>'
             .site_icon($v==='open'?'reset':($v==='resolved'?'check':'reject')).h(t('report_action_'.$v)).'</button>';
         echo '</form>';

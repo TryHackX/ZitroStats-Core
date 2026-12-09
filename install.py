@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parent
 MODES = ('climb', 'mixed', 'dm', 'pm', 'tm', 'ctf', 'rm', 'inf', 'htf', 'tw', 'ttw', 'rscs')
 PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stats '
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
-                 'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions').split()
+                 'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions zs_settings_requests').split()
+# the library's tables the website also writes to: its requests (resets, seasons, backups, settings)
+WEB_REQUEST_TABLES = ('zs_climb_decisions', 'zs_settings_requests')
 GAME_FILES = ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so')
 GAME_RIGHTS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX'
 WEB_RIGHTS = {
@@ -31,7 +33,12 @@ WEB_RIGHTS = {
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
     'zs_web_moderation_log':'SELECT,INSERT,DELETE',
     'zs_web_requests':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_request_votes':'SELECT,INSERT,DELETE',
-    'zs_web_notifications':'SELECT,INSERT,UPDATE,DELETE'
+    'zs_web_notifications':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_member_privacy':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_uploads':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_lists':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_list_items':'SELECT,INSERT,DELETE', 'zs_web_list_pins':'SELECT,INSERT,DELETE',
+    'zs_web_follows':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_follow_marks':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE'
 }
 
 
@@ -120,7 +127,7 @@ def website_grants(args, mariadb=False):
     yield f'GRANT SELECT (server_id,profile_id,account_stamp,salt,iterations,codepage) ON `{args.database}`.zs_player_credentials TO {user};'
     yield f'GRANT EXECUTE ON PROCEDURE `{args.database}`.zs_web_check_player TO {user};'
     for table in PUBLIC_TABLES:
-        rights = 'SELECT,INSERT' if table == 'zs_climb_decisions' else 'SELECT'
+        rights = 'SELECT,INSERT' if table in WEB_REQUEST_TABLES else 'SELECT'
         grant = f'GRANT {rights} ON \x60{args.database}\x60.{table} TO {user}'.replace("'", "''")
         yield (f"SET @zgrant=IF(EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() "
                f"AND table_name='{table}'),'{grant}','DO 0');")
@@ -167,7 +174,7 @@ def check_application_grants(rows, args, role):
             break
         allowed = WEB_RIGHTS.get(table, '')
         if table in PUBLIC_TABLES or table == 'zs_web_login_directory':
-            allowed = 'SELECT,INSERT' if table == 'zs_climb_decisions' else 'SELECT'
+            allowed = 'SELECT,INSERT' if table in WEB_REQUEST_TABLES else 'SELECT'
         if allowed and {x.strip() for x in rights.split(',')} <= set(allowed.split(',')):
             continue
         break
@@ -193,7 +200,9 @@ def check_fresh_server_id(cur, args, tables):
     scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
                               'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
-                              'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications']
+                              'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications',
+                              'zs_web_uploads', 'zs_web_lists', 'zs_web_follows', 'zs_web_follow_marks',
+                              'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps']
     for table in sorted(tables.intersection(scoped)):
         cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))
         if cur.fetchone():

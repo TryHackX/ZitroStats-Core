@@ -1,8 +1,30 @@
-# ZitroStats 7.4.0 installation and upgrade guide
+# ZitroStats 7.5.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.4.0 to 7.5.0
+
+The website and the library change; `main.pas` only names the new release in its start line (API 29 as before), the rotation worker stays as it is, and the settings of the game keep working: every new key has a default, described in `settings.example.ini`.
+
+1. Apply the website grants first, as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). They create the tables of the map lists, of the parts of a profile a member hides, of the packages a member sent, of the followed players, of the ratings of lists and players, of the votes on the difficulty and of who sent a map, let the players ask for a map to leave the rotation (`tools/community.sql`; running it again changes nothing) and give the website account its rights on them.
+2. Replace the website files as in [Updating just the website](#updating-just-the-website).
+3. Read once who sent the maps of the packages approved so far: in the website's folder run `php tools/upload-credits.php` as the website's user (for example `sudo -u www-data php tools/upload-credits.php`), never as root. It prints how many maps it credited; the website does the same about once an hour by itself, so this only shows the names at once.
+4. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.5.0 started`. The first start creates `zs_settings_requests` and the columns `backups` and `settings` of `zs_server`. Apply the website grants once more after that start, so the website may send changes of the settings (until then **Admin → Game settings** says that the table is missing).
+5. The game reads the public map lists of the website (`!lists`, `!list <number>`, `!randomlist <number>`). A game account made by the installer may read the whole database; with grants of your own give it `SELECT` on `zs_web_lists`, `zs_web_list_items` and `zs_web_members` (check with `SHOW GRANTS`).
+
+A game server with the library of 7.4.0 keeps working with the new website. It refuses the new operations of **Admin → Server data** at its next copy (the page says that the server runs an older ZitroStats) and resets the statistics of one map or of all maps as before - also a reset sent while it was off: the page shows such a request expired after an hour, but the library of 7.4.0 does not let requests expire. **Admin → Game settings** stays empty until the server sends its settings.
+
+**Backups expire.** The backups made with `/zs_backup`, before admin operations and from the website, the copies of `settings.ini` kept before a change from the website and the replays an operation removed are deleted once they are `[Database] BackupDays` days old (30 by default, 0 = never); the 5 newest backups always stay, and the automatic ones still follow `AutoBackupDays` and `BackupKeep`. The first start of 7.5.0 already deletes the older ones: set `BackupDays = 0` before the upgrade, or copy them elsewhere, if they must stay.
+
+**Server data and game settings.** **Admin → Server data** resets one player (also from the player's page), all maps, all players or the sums of the server, removes inactive accounts, removes the archives of seasons or numbers them again from 1 (the empty ones left by a cleaning go), ends the current season, and makes or restores backups. **Admin → Game settings** changes the settings of `settings.ini` a website may change, after a review of the changes; the game server keeps the old file and loads the new one as `/zs_reload` does. Both ask for the admin's password again, as [website/README.md](website/README.md) describes.
+
+**Climb.** `[Climb] RankedMaps = all` (the default) gives points on every map except the broken ones; `marked` gives them only on the maps an admin marks (**Admin → Maps**, the map's page, `/climb_ranked`), and `!rankedmaps` and `!randomranked` list them and vote for one. A run counts as an attempt by `AttemptMinSeconds`, `AttemptMinDistance` and `AttemptsPerMinute`, so pressing R again and again no longer makes a map look hard; the counters from before 7.5.0 stay as they were until the statistics of the map (or the player) are reset, and a reset of a map also removes the records of players with attempts only there (no time, no saved run).
+
+**Map lists and profiles.** Signed-in players make lists of maps, public or private, add the lists of others to their favourites and download a list as a ZIP; **Admin → Community → Map lists** sets them up. A member chooses in the account's privacy which parts of the public profile the others see (everything by default), and the profile shows the map packages the member sent.
+
+**Community.** Signed-in players follow other players and hear of their records, new maps and progress, rate the play of the players who allow it and rate public lists; on Climb servers they vote on the difficulty of maps, and on servers with a rotation they ask for a map to leave it. The pages of runs say who decided a run, and the maps of approved packages who sent them. **Admin → Community** sets them up, as [website/README.md](website/README.md#following-ratings-and-difficulty) describes.
 
 ## Upgrade from 7.3.0 to 7.4.0
 

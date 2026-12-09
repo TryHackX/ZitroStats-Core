@@ -131,19 +131,20 @@ function report_form(array $run,string $nonce): void
     }
     $provider=captcha_for('report');
     if (!$provider && !$nonce) return;
-    // folded under the run: the reason, the verification beside it (under it on a phone), the limit and the button
+    // folded under the run: the reason, then at the bottom the limit, the verification and the button (a verification
+    // stays valid for minutes only: it comes after the words)
     echo '<details class="card fold-card report-run" id="report"><summary>'.site_icon('flag').'<strong>'.h(t('report_run')).'</strong>'
         .'<span>'.h(t('report_hint')).'</span></summary><form method="post" class="report-form">'
         .csrf_field().'<input type="hidden" name="report_date" value="'.h($run['run_date']).'">'
         .'<label class="report-reason"><span>'.h(t('report_reason')).'</span><textarea required minlength="5" maxlength="800" rows="4" name="reason"'
-        .' placeholder="'.h(t('report_placeholder')).'"></textarea></label><div class="report-verify">';
+        .' placeholder="'.h(t('report_placeholder')).'"></textarea></label>'
+        .'<div class="report-foot"><small class="dim">'.site_icon('clock').' '.h(t('report_limit')).'</small><div class="report-verify">';
     if ($provider) echo captcha_widget('report',true);
     else echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label class="package-code">'.h(t('report_code'))
         .'<span><img width="166" height="48" loading="lazy" alt="'.h(t('report_code')).'" src="'
         .h(url(['p'=>'api','f'=>'reportimg','nonce'=>$nonce,'run'=>(int)$run['run_id']])).'">'
         .'<input required minlength="6" maxlength="6" size="7" autocomplete="off" autocapitalize="characters" spellcheck="false" name="code"></span></label>';
-    echo '</div><div class="report-foot"><small class="dim">'.site_icon('clock').' '.h(t('report_limit')).'</small>'
-        .'<button class="primary" name="report" value="1">'.site_icon('flag').h(t('report_send')).'</button></div></form></details>';
+    echo '</div><button class="primary" name="report" value="1">'.site_icon('flag').h(t('report_send')).'</button></div></form></details>';
 }
 
 function submit_run_report(array $run): void

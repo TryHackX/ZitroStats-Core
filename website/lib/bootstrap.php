@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.4.0');
+define('ZS_WEB_VERSION', '7.5.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -59,6 +59,9 @@ require __DIR__ . '/captcha.php';
 require __DIR__ . '/run_community.php';
 require __DIR__ . '/map_reports.php';
 require __DIR__ . '/map_reset.php';
+require __DIR__ . '/server_ops.php';
+require __DIR__ . '/game_settings.php';
+require __DIR__ . '/climb_points.php';
 require __DIR__ . '/run_review.php';
 require __DIR__ . '/assets.php';
 require __DIR__ . '/music.php';
@@ -68,10 +71,14 @@ require __DIR__ . '/zipstream.php';
 require __DIR__ . '/allmaps.php';
 require __DIR__ . '/community.php';
 require __DIR__ . '/requests.php';
+require __DIR__ . '/lists.php';
+require __DIR__ . '/social.php';
 require_once __DIR__ . '/map_ratings.php';
 require __DIR__ . '/stats.php';
 require __DIR__ . '/layout.php';
 require __DIR__ . '/rotation.php';
+require __DIR__ . '/uploads.php';
+require __DIR__ . '/follows.php';
 require __DIR__ . '/server_live.php';
 require __DIR__ . '/webchat.php';
 
@@ -79,10 +86,14 @@ require __DIR__ . '/webchat.php';
 // (7.4.0: a map's report and the package form of All maps)
 $challengeRole=['account'=>'player','login'=>'admin','run'=>'report','map'=>'report','maplist'=>'upload','allmaps'=>'upload'][is_string($_GET['p'] ?? null)?$_GET['p']:''] ?? '';
 $challenge=$challengeRole!=='' ? captcha_for($challengeRole) : null;
-$origins=$challenge ? ' '.CAPTCHA_PROVIDERS[$challenge['provider']][5] : '';
-header("Content-Security-Policy: default-src 'self'; script-src 'self'$origins; style-src 'self'$origins; img-src 'self' data:$origins; "
-    . "connect-src 'self'$origins; frame-src 'self'$origins; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-    . (($_GET['p'] ?? '') === 'account' ? ' https://steamcommunity.com' : ''));
+// 7.5.0: a function, sent again below for the pages of the panel whose password asked again has a captcha
+function send_csp(string $origins): void
+{
+    header("Content-Security-Policy: default-src 'self'; script-src 'self'$origins; style-src 'self'$origins; img-src 'self' data:$origins; "
+        . "connect-src 'self'$origins; frame-src 'self'$origins; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        . (($_GET['p'] ?? '') === 'account' ? ' https://steamcommunity.com' : ''));
+}
+send_csp($challenge ? ' '.CAPTCHA_PROVIDERS[$challenge['provider']][5] : '');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('X-Frame-Options: DENY');
@@ -132,6 +143,12 @@ if (isset($_COOKIE[session_name()]) || !in_array($_SERVER['REQUEST_METHOD'] ?? '
     || in_array(get_str('p', 20), ['login', 'logout', 'admin', 'account'], true)) {
     session_start();
     header('Cache-Control: private, no-store');
+}
+// 7.5.0: the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
+// only while one is asked (the admin login asks one, a wrong password of this session, an account with many)
+if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security'], true)
+    && ($reauthChallenge = admin_reauth_captcha()) !== null) {
+    send_csp(' ' . CAPTCHA_PROVIDERS[$reauthChallenge['provider']][5]);
 }
 
 lang_init();

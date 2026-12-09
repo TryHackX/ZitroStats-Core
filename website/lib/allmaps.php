@@ -7,7 +7,10 @@ declare(strict_types=1);
 
 const ALLMAPS_PER_PAGE = [24, 48, 96];
 const ALLMAPS_WHO = ['all', 'members', 'admins'];
-const ALLMAPS_SORTS = ['az', 'za', 'new', 'old', 'big', 'small'];
+const ALLMAPS_SORTS = ['az', 'za', 'new', 'old', 'big', 'small', 'area', 'areaup', 'polys', 'polysup', 'rated', 'votes'];
+// 7.5.0: the orders by a map's measures (tools/thumbs.php reads them with the pictures) and by its rating
+const ALLMAPS_MEASURE_SORTS = ['area', 'areaup', 'polys', 'polysup'];
+const ALLMAPS_RATING_SORTS = ['rated', 'votes'];
 // the list of the files is read again after this many seconds, or at once when a maps folder changes
 const ALLMAPS_INDEX_TTL = 900;
 // the width of the pictures of the cards (tools/thumbs.php draws them ahead of the visitors)
@@ -205,8 +208,10 @@ function allmaps_kinds(array $index): array
 
 // The positions in $index of the maps that match: every word of $q in the name, the kind ('' any, '-' no
 // prefix), in the rotation or not ($rotation: [lower-case name => true], null without one), with a profile
-// of statistics or not ($profiles: [lower-case name => name]); sorted by $sort.
-function allmaps_find(array $index, string $q, string $kind, ?array $rotation, string $rot, ?array $profiles, string $rec, string $sort): array
+// of statistics or not ($profiles: [lower-case name => name]); sorted by $sort. The orders by measures and
+// ratings take their values from $keys ([position => number]): a map without one comes last, by its name.
+function allmaps_find(array $index, string $q, string $kind, ?array $rotation, string $rot, ?array $profiles, string $rec, string $sort,
+    array $keys = []): array
 {
     $words = preg_split('/\s+/u', mb_strtolower(trim($q)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
     $out = [];
@@ -223,12 +228,91 @@ function allmaps_find(array $index, string $q, string $kind, ?array $rotation, s
         $out[] = $i;
     }
     if ($sort === 'za') return array_reverse($out);
+    if (in_array($sort, ALLMAPS_MEASURE_SORTS, true) || in_array($sort, ALLMAPS_RATING_SORTS, true)) {
+        $known = $unknown = [];
+        foreach ($out as $i) {
+            if (isset($keys[$i])) $known[] = $i;
+            else $unknown[] = $i;
+        }
+        $values = array_map(static fn(int $i): float => (float) $keys[$i], $known);
+        array_multisort($values, in_array($sort, ['areaup', 'polysup'], true) ? SORT_ASC : SORT_DESC, SORT_NUMERIC, $known, SORT_ASC, SORT_NUMERIC);
+        return array_merge($known, $unknown);
+    }
     if (in_array($sort, ['new', 'old', 'big', 'small'], true)) {
         $column = in_array($sort, ['new', 'old'], true) ? $index['times'] : $index['sizes'];
         $keys = [];
         foreach ($out as $i) $keys[] = $column[$i];
         // equal times or sizes keep the order of the names
         array_multisort($keys, in_array($sort, ['new', 'big'], true) ? SORT_DESC : SORT_ASC, SORT_NUMERIC, $out, SORT_ASC, SORT_NUMERIC);
+    }
+    return $out;
+}
+
+// 7.5.0: the measures of the map files for the orders of the tab. tools/thumbs.php reads every file once (and
+// again when it changes) and keeps [lower-case name => [size, time, width, height, polygons]] in data_dir;
+// polygons -1: a file it could not read.
+function allmaps_facts_file(int $sid): string
+{
+    return 'allmaps-facts-' . $sid . '.json';
+}
+
+function allmaps_facts_read(int $sid): array
+{
+    $data = read_json_file(site_state_path(allmaps_facts_file($sid)), [], 6);
+    return ($data['v'] ?? 0) === 1 && is_array($data['maps'] ?? null) ? $data['maps'] : [];
+}
+
+function allmaps_facts_write(int $sid, array $maps): void
+{
+    write_site_file(allmaps_facts_file($sid), json_encode(['v' => 1, 'maps' => $maps], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+// The measures of the maps of $index: [position => [width, height, polygons]] of the files read as they are now
+// (the same size and time), else the rotation's own measures of its maps of the same size; a map not read yet
+// has none.
+function allmaps_measures(int $sid, array $index): array
+{
+    $facts = allmaps_facts_read($sid);
+    $rotation = [];
+    foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
+        if (isset($row['name'], $row['width'], $row['height'], $row['polygons'])) $rotation[mb_strtolower((string) $row['name'])] = $row;
+    }
+    $out = [];
+    foreach ($index['names'] as $i => $name) {
+        $lower = mb_strtolower($name);
+        $f = $facts[$lower] ?? null;
+        if (is_array($f) && count($f) === 5 && (int) $f[0] === (int) $index['sizes'][$i] && (int) $f[1] === (int) $index['times'][$i]) {
+            if ((int) $f[4] >= 0) $out[$i] = [(int) $f[2], (int) $f[3], (int) $f[4]];
+        } elseif (isset($rotation[$lower]) && (int) ($rotation[$lower]['bytes'] ?? -1) === (int) $index['sizes'][$i]) {
+            $out[$i] = [(int) $rotation[$lower]['width'], (int) $rotation[$lower]['height'], (int) $rotation[$lower]['polygons']];
+        }
+    }
+    return $out;
+}
+
+// The values of the orders by rating: [position => number]. 'rated': the mean pulled toward the mean of all the
+// maps by two votes (a map of one vote of 10 is not first before one of fifty of 9), the number of votes after it;
+// 'votes': the number of votes, the mean after it.
+function allmaps_rating_keys(int $sid, array $index, string $sort): array
+{
+    if (!has_table('zs_web_ratings')) return [];
+    $sums = [];
+    $all = $votes = 0;
+    foreach (rows(map_rating_totals_sql([$sid])) as $r) {
+        $n = (int) $r['vote_count'];
+        if ($n <= 0) continue;
+        $sums[(string) $r['rating_target']] = [(int) $r['score_sum'], $n];
+        $all += (int) $r['score_sum'];
+        $votes += $n;
+    }
+    if (!$votes) return [];
+    $mean = $all / $votes;
+    $out = [];
+    foreach ($index['names'] as $i => $name) {
+        $v = $sums[mb_strtolower($name, 'UTF-8')] ?? null;
+        if ($v === null) continue;
+        [$sum, $n] = $v;
+        $out[$i] = $sort === 'votes' ? $n + ($sum / $n) / 100 : ($sum + 2 * $mean) / ($n + 2) + $n / 1e7;
     }
     return $out;
 }

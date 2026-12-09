@@ -62,7 +62,16 @@ try {
         file_put_contents($dir.'/all.zip', $whole);
         zip_test_read($dir.'/all.zip', $entries);
     }
-    // a file changed after the layout: the download breaks off (its CRC-32 would not match)
+    // 7.5.0: an entry made on the spot (the missing-assets.txt of a list of maps) has its bytes and no file
+    $text = "maps/zażółć.pms: textures/missing.png\r\n";
+    $mixed = [$entries[0], ['name'=>'missing-assets.txt', 'size'=>strlen($text), 'mtime'=>1700000000, 'crc'=>crc32($text), 'data'=>$text]];
+    $layout = zip_stored_layout($mixed);
+    $whole = zip_test_send($layout, 0, $layout['size'] - 1);
+    if (zip_test_send($layout, 40, $layout['size'] - 1) !== substr($whole, 40)) throw new RuntimeException('range of an entry made on the spot');
+    file_put_contents($dir.'/mixed.zip', $whole);
+    zip_test_read($dir.'/mixed.zip', $mixed);
+    // a file changed after the layout: the download breaks off (its CRC-32 would not match), also when the
+    // entry carries its bytes for the check above
     file_put_contents($entries[2]['file'], 'x');
     ob_start();
     $state = zip_stored_send(zip_stored_layout($entries), 0, PHP_INT_MAX, 60);

@@ -96,6 +96,11 @@ const
   OP_SETPASS = 10;
   { /zs_fixpoints apply (zs_fixpoints): no /yes, only the backup before it }
   OP_FIXPOINTS = 11;
+  { 7.5.0, the website's tab "Server data" (zs_engine_webops.inc): the archived seasons - empty ones
+    removed and all numbered from 1, one removed (and the rest numbered again), the running one ended }
+  OP_SEASON_FIX = 12;
+  OP_SEASON_DELETE = 13;
+  OP_SEASON_END = 14;
   { [Climb] SAVE: the most saves a player keeps ([Climb] SaveSlots) }
   CLIMB_SAVE_MAX = 50;
 
@@ -159,7 +164,21 @@ type
     IntArg2: LongInt;
     Expires: Int64;        { MonoMs: the deadline of /yes (a clock that never jumps) }
     WaitingBackup: Boolean;
+    { 7.5.0: the row of zs_climb_decisions that asked for it (the website; 0 = an admin in the game): it
+      hears "done:" or "failed:" at the end }
+    WebId: Int64;
+    { the backup made before it: the replays it removes go to the trash folder of that backup }
+    BackupName: AnsiString;
+    { the admins and the website were told how it ended (RunPendingOpGuarded) }
+    Answered: Boolean;
   end;
+
+  { 7.5.0: an answer to a row of zs_climb_decisions that comes after its first one (WebAnswer) }
+  TWebAnswer = record
+    Id: Int64;
+    Answer: AnsiString;
+  end;
+  TWebAnswers = array of TWebAnswer;
 
   TTeamTicks = array[TEAM_ALPHA..TEAM_DELTA] of LongInt;
 
@@ -384,6 +403,17 @@ type
     Splits: array[0..CLIMB_CP_MAX - 1] of LongInt;
     { the player heard how a run goes ([Climb] SpawnHint): once a visit }
     Hinted: Boolean;
+    { 7.5.0: where the run started, and whether it is an attempt of the map already (ClimbTryAttempt) }
+    StartX, StartY: Single;
+    Counted: Boolean;
+  end;
+
+  { [Climb] AttemptsPerMinute (7.5.0): the attempts a player may still have counted - tokens, one back
+    every 60 / AttemptsPerMinute seconds of the game - kept by account (a guest by his slot: -slot) }
+  TClimbAttemptBucket = record
+    Key: LongInt;
+    Tokens: Double;
+    Tick: LongInt;
   end;
 
   { [Climb] coop maps: one carrier of the flag, from his grab to his drop, throw or capture }
@@ -406,6 +436,16 @@ type
     Pure, Save, Coop: Double;   { points of the PURE and the SAVE times, and the parts of coop runs }
     Maps, Records, Top3: LongInt;   { PURE: maps finished, records held, places 1-3 }
   end;
+
+  { [MapVote] ListCommands (7.5.0): a public map list of the website (zs_web_lists), read by the
+    mirror thread for !lists, !list and !randomlist: its number, the pins of the others, the title
+    and the author (in the codepage of the server) and the maps in the order they were added }
+  TWebMapList = record
+    Id, Pins: LongInt;
+    Title, Author: AnsiString;
+    Maps: TStringArray;
+  end;
+  TWebMapLists = array of TWebMapList;
 
   { the players on the teams when a map ended, looked at again a while into the next map }
   TStayCheck = record
@@ -469,6 +509,21 @@ type
     FYesLockUntil: Int64;  { MonoMs }
     FProcessed: LongInt;
     FBackupInFlight: Boolean;
+    { 7.5.0: the website (zs_engine_webops.inc) - the row ClimbWebDecision answers now, the answers that
+      come later, the row waiting for its manual backup, the list of the backups for the copy, when it
+      was asked for and the day the backups last expired }
+    FWebDecisionId: Int64;
+    FWebAnswers: TWebAnswers;
+    FBackupWebId: Int64;
+    FBackupsJson: AnsiString;
+    FBackupsListedMs: Int64;
+    FExpireDay: LongInt;
+    { 7.5.0: the tab "Game settings" - the keys of settings.ini for the copy (zs_server.settings), the time
+      and size of the file they were built of and when, the hash of the file the game loaded last }
+    FSettingsJson: AnsiString;
+    FSettingsStamp: AnsiString;
+    FSettingsBuiltMs: Int64;
+    FSettingsLoadedHash: AnsiString;
     FLoadFailed: Boolean;           { the stored database could not be read }
     FLoadAborted: Boolean;          { the shutdown came during the load: nothing of it is written or sent }
     FLibraryNoted: Boolean;
@@ -507,6 +562,7 @@ type
     { [Climb] (zs_engine_climb.inc): the runs, the map change a finish asked for (0 = none), whether
       main.pas has the settings, and the board of the map that runs while nothing changes }
     FClimb: array[1..MAX_PLAYERS] of TClimbRun;
+    FAttemptBuckets: array of TClimbAttemptBucket;
     FReviewPolicy: AnsiString;
     FProtectionTicks: LongInt;
     FWebFrames: array[1..MAX_PLAYERS] of AnsiString;
@@ -581,6 +637,7 @@ type
     { [Climb] for the website: the maps whose times changed since the MySQL copy last looked, the
       geometry of the map that runs (sent once), the maps whose geometry file was written }
     FClimbDirty: TStringList;
+    FClimbRankedLater: Boolean;   { 7.5.0: ClimbRankedLater asked for a recount (ClimbRankedFlush) }
     FClimbGeoName, FClimbGeoHash, FClimbGeoJson: AnsiString;
     FClimbGeoTaken: Boolean;
     FMassFlagWarned: Boolean;     { [Climb]: the console heard about server.ini AntiMassFlag }
@@ -790,8 +847,32 @@ type
     procedure AskConfirmation(Slot, Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt; const What: AnsiString;
       const Note: AnsiString = '');
     procedure RunPendingOp;
+    { 7.5.0: RunPendingOp that stops with an exception still ends the operation (failed: for the website) }
+    procedure RunPendingOpGuarded;
     procedure ClearPending;
-    procedure RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt);
+    { the backup becomes the statistics (local: the files; mysql-primary: zs_game_records too); False:
+      nothing changed, Msg says why }
+    function RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt; out Msg: AnsiString): Boolean;
+    { 7.5.0, the website's tab "Server data": zs_engine_webops.inc }
+    function WebOperation(Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt;
+      const By, What: AnsiString): AnsiString;
+    function BackupKnown(const Name: AnsiString): Boolean;
+    function WebBackupNow(const By: AnsiString): AnsiString;
+    function WebRestore(const FileName, By: AnsiString): AnsiString;
+    function SeasonsRework(Apply, RemoveEmpty: Boolean; DeleteId: LongInt; const DeleteStart: AnsiString;
+      out What: AnsiString): LongInt;
+    function WebSeasonAction(const A, Value, Reason, By: AnsiString): AnsiString;
+    procedure RollSeasonNow;
+    function TrashDirOf(const BackupName: AnsiString): AnsiString;
+    procedure TrashRemovedReplays(const BackupName: AnsiString);
+    procedure RestoreTrash;
+    procedure RequestBackupList;
+    function StoreEngineName: AnsiString;
+    procedure BackupTimers(Today: LongInt);
+    procedure WatchPendingBackup;
+    procedure SettingsLoaded;
+    function SettingsTrial(const Text: AnsiString; out C: TZSConfig; Warnings: TStrings): Boolean;
+    function SettingsCopyPath: AnsiString;
     procedure RefreshHud(Slot: LongInt; Force: Boolean);
     procedure WelcomePlayer(Slot: LongInt);
 
@@ -871,6 +952,8 @@ type
     function ClimbMapTeam: LongInt;
     function ClimbBotTeam: LongInt;
     function ClimbStartOk(Team: LongInt; X, Y: Single): Boolean;
+    function ClimbAttemptToken(S, Tick: LongInt; Finish: Boolean): Boolean;
+    procedure ClimbTryAttempt(S, Tick: LongInt; X, Y: Single; HasPos, Finish: Boolean);
     procedure EvClimb(var E: TZSEvent);
     procedure ClimbScheduleAdvance(S: LongInt);
     procedure ClimbAdvanceNow;
@@ -953,6 +1036,14 @@ type
     MV: TMapVoteData;
     MapCat: TMapCatalog;            { reads the maps folder on a thread of its own, made at the first scan }
     MapVoteSlash: LongInt;          { 1 while /votemap belongs to the map vote; read by the game thread }
+    { [MapVote] ListCommands (7.5.0): the public map lists of the website, popular first, as the mirror
+      thread last read them; WebListsState 0 = not read yet, 1 = read, 2 = they cannot be read (no
+      table or no right: logged once, read again after /zs_reload) }
+    WebLists: TWebMapLists;
+    WebListsState: LongInt;
+    WebListsTime: TDateTime;
+    { /zs_reload counts up: what the mirror thread gave up on is tried again }
+    ConfigReloads: LongInt;
 
     constructor Create(const AScriptDir: AnsiString);
     destructor Destroy; override;
@@ -1082,7 +1173,21 @@ type
     function ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
     { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
     function ClimbTierOf(M: LongInt): LongInt;
-    { 1-6 from the runs it takes to finish the map (0 = fewer than 5 players tried it) }
+    { [Climb] RankedMaps (7.5.0): the map (its index, -1 = no record of it) gives points }
+    function ClimbMapScores(M: LongInt): Boolean;
+    { the maps that give points changed (/climb_ranked, broken, the website): every account counted again }
+    procedure ClimbRankedChanged;
+    { the same once, a little later (7.5.0): ClimbRankedFlush does it after the decisions of a pass of the
+      website (a page of Admin - Maps sends one per map) and ClimbHousekeeping after a change of a shared database }
+    procedure ClimbRankedLater;
+    procedure ClimbRankedFlush;
+    { RankedMaps: the map counts for the maps, records and top 3 places of an account }
+    function ClimbMapCounted(M: LongInt): Boolean;
+    { the map has a row in zs_climb_maps: climb activity, a time, or what an admin set for it }
+    function ClimbMapListed(M: LongInt): Boolean;
+    { the maps marked /climb_ranked that are not broken: the maps that give points with marked }
+    function ClimbRankedCount: LongInt;
+    { 1-6 from the attempts it takes the accounts to finish the map (0 = fewer than 5 players tried it) }
     function ClimbSuggestTier(M: LongInt; out RunsPerFinish: Double; out Triers: LongInt): LongInt;
     procedure ClimbRescoreMap(const MapName: AnsiString);
     procedure ClimbRescoreAll;
@@ -1125,9 +1230,24 @@ type
     function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
     { 7.4.0: the website resets the statistics of a map, or of all maps (a backup first) }
     function WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
+    { 7.5.0: the actions of the website's tab "Server data" (Handled = False: not one of them) }
+    function WebServerAction(const A, MapName, Value, Reason, By: AnsiString; out Handled: Boolean): AnsiString;
+    { the row ClimbWebDecision answers now (set by the copy around the call), and the answers that come
+      after the first one (done:/failed:), taken by the copy for its next pass }
+    property WebDecisionId: Int64 read FWebDecisionId write FWebDecisionId;
+    procedure WebAnswer(Id: Int64; const Answer: AnsiString);
+    function TakeWebAnswers(out A: TWebAnswers): Boolean;
+    { the list of the backups for the website (JSON, '' = not listed yet): zs_server.backups }
+    property BackupsJson: AnsiString read FBackupsJson;
+    { 7.5.0: the keys of settings.ini the website may change, as the parser reads the file now (JSON,
+      '' = the file cannot be read; built again when the file changed): zs_server.settings; a change the
+      website asks for (zs_settings_requests): the answer, and the keys changed (JSON) }
+    function SettingsJsonNow: AnsiString;
+    function WebSettingsRequest(const Admin, Hash, Payload: AnsiString; out Changes: AnsiString): AnsiString;
     property ClimbReviewPolicy: AnsiString read FReviewPolicy;
     property ClimbProtectionTicks: LongInt read FProtectionTicks;
     function ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
+    function ClimbWebRankedBulk(const Value: AnsiString; out Msg: AnsiString): Boolean;
     { what main.pas needs for a climb server (ACT_CLIMB_MAP) }
     procedure SendClimbConfig;
     function ClimbGeoTake(Again: Boolean; out Name, Hash, Json: AnsiString): Boolean;
@@ -1181,7 +1301,11 @@ function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSActio
 implementation
 
 uses
-  base64, zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints;
+  base64, zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints,
+  zs_setedit;
+
+{ the name of an operation (zs_engine_admin.inc): in the backup's file name, audit.log and the website }
+function OpDescription(Kind: LongInt): AnsiString; forward;
 
 function NewEvent(Kind: TZSEventKind): TZSEvent;
 begin
@@ -1329,6 +1453,7 @@ begin
   ApplyConfig;
   for k := 0 to Warnings.Count - 1 do
     WriteServer('[ZitroStats] settings.ini: ' + Warnings[k]);
+  SettingsLoaded;
   BalCheckOthers;
   FThread := TEngineThread.Create(Self);
 end;
@@ -1398,6 +1523,7 @@ begin
   SetStreakAchievements(Cfg);
   BackupDir := ResolvePath(Cfg.BackupPath);
   DB.RatingSystem := RatingSystemOf(Cfg);
+  DB.ClimbRankedOnly := Cfg.ClimbRankedMarked;
   DB.GlickoK := Cfg.GlickoConservative;
   DB.GlickoR := Cfg.GlickoRating;
   DB.GlickoRD := Cfg.GlickoRD;
@@ -2542,7 +2668,7 @@ procedure TZSEngine.WallSecond;
 var
   Rep: TBalanceReport;
   H, M, S, MS: Word;
-  Today, Idx, k: LongInt;
+  Today: LongInt;
   NowMs: Int64;
   Line: AnsiString;
 
@@ -2575,6 +2701,9 @@ begin
     end
     else
       ConfirmCountdown(Format('Confirm: /yes <password> or /no  (%d s)', [Max(1, (Pending.Expires - MonoMs + 999) div 1000)]));
+  { 7.5.0: a backup before an operation that never finished; the backups that expire, their list }
+  WatchPendingBackup;
+  BackupTimers(Today);
   { with one database for several servers only one of them does it (zs_sqldb) }
   if (DB.Server.LastBalanceDay <> Today) and (H >= Cfg.BalanceHour) and FReady and not FReadOnly and
      ((SqlState = nil) or SqlJob(Self, 'balance', Today)) then
@@ -2608,37 +2737,9 @@ begin
       DB.RebuildRanks;
   end;
 
+  { the archive and the next season (7.5.0: also the website's "end the season now", RollSeasonNow) }
   if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
-  begin
-    if DB.Server.SeasonId > 0 then
-    begin
-      Idx := ArchiveSeason(DB, Cfg);
-      if (Idx>=0) and Cfg.ClimbEnabled then begin
-        DB.Seasons[Idx].Climb:=Copy(ClimbSeasonBoard,0,Cfg.SeasonArchiveTop);
-        DB.TouchSeason(Idx);
-      end;
-      if (Idx >= 0) and not FReadOnly then
-        WebhookSeason(Self, Idx);
-      if (Idx >= 0) and Cfg.SeasonBroadcast then
-      begin
-        Broadcast(Format('Season %d is over!', [DB.Seasons[Idx].Id]), CLR_HEADER);
-        for k := 0 to Min(2, High(DB.Seasons[Idx].Entries)) do
-        begin
-          { Format of FPC has no "+" flag: it printed the name again instead of the points }
-          Line := IntToStr(DB.Seasons[Idx].Entries[k].SeasonPoints);
-          if DB.Seasons[Idx].Entries[k].SeasonPoints >= 0 then
-            Line := '+' + Line;
-          Broadcast(Format('  %d. %s  %s pts', [k + 1, DB.Seasons[Idx].Entries[k].Name, Line]), CLR_TOP1);
-        end;
-      end;
-    end;
-    { SeasonPointsReset = soft or hard changes the points of the players online too }
-    NoteSessionPoints;
-    StartSeason(DB, Cfg);
-    KeepSessionPoints;
-    if Cfg.SeasonBroadcast then
-      Broadcast(Format('Season %d has started. Standings: !topseason', [DB.Server.SeasonId]), CLR_SUBHEADER);
-  end;
+    RollSeasonNow;
 
   if (Cfg.InfoBroadcastSeconds > 0) and (Trim(Cfg.InfoBroadcastText) <> '') and
      (NowMs - FLastInfoMs >= Int64(Cfg.InfoBroadcastSeconds) * 1000) then
@@ -2721,6 +2822,14 @@ begin
       if FPrimaryError<>'' then WriteServer('[ZitroStats] SQL queue pending: '+FPrimaryError)
       else WriteServer('[ZitroStats] SQL queue synchronized');
     end;
+    { 7.5.0: the automatic backups are written in mysql-primary too (a file of this server, as the
+      backups before an operation): without them a quiet month would leave no backup at all }
+    if (Cfg.AutoBackupDays > 0) and not FBackupInFlight and ((Now - DB.Server.LastAutoBackup >= Cfg.AutoBackupDays) or
+       (DB.Server.LastAutoBackup > Now + 1)) then
+    begin
+      FBackupInFlight := True;
+      StartSnapshot(SNAP_BACKUP, BackupFileName('auto'));
+    end;
     Exit;
   end;
   { a date of the last automatic backup more than a day ahead (the clock was wrong) would stop the
@@ -2762,7 +2871,13 @@ begin
                   Say(BackupAsker, Format('[ZitroStats] Backup saved: %s (%d KB, %d accounts).',
                     [ExtractFileName(R.Message), R.Bytes div 1024, DB.LiveProfiles]), CLR_GOOD);
                 if R.Tag = SNAP_MANUAL then
+                begin
                   BackupAsker := -1;
+                  { 7.5.0: the website asked for it }
+                  WebAnswer(FBackupWebId, 'done: backup saved: ' + ExtractFileName(R.Message));
+                  FBackupWebId := 0;
+                end;
+                RequestBackupList;
                 if R.Tag = SNAP_BACKUP then
                 begin
                   DB.Server.LastAutoBackup := Now;
@@ -2773,8 +2888,10 @@ begin
                   Job.Keep := Max(1, Cfg.BackupKeep);
                   IO.Enqueue(Job);
                 end;
-                if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup then
-                  RunPendingOp;
+                { the backup of the operation that waits: a late one of an operation given up is not it }
+                if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup and
+                   SameText(ExtractFileName(R.Message), ExtractFileName(Pending.BackupName)) then
+                  RunPendingOpGuarded;
               end;
             SNAP_RESTORED:
               NotifyAdmins('[ZitroStats] restored database saved.', CLR_GOOD);
@@ -2789,10 +2906,15 @@ begin
             if BackupAsker > 0 then
               Say(BackupAsker, '[ZitroStats] The backup failed: ' + R.Message, CLR_BAD);
             BackupAsker := -1;
+            WebAnswer(FBackupWebId, 'failed: the backup failed: ' + R.Message);
+            FBackupWebId := 0;
           end;
           if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup then
           begin
             NotifyAdmins('[ZitroStats] The backup failed, the operation was cancelled.', CLR_BAD);
+            Audit('admin ' + Pending.AdminName + ': ' + OpDescription(Pending.Kind) + ' cancelled, the backup failed: ' +
+              R.Message);
+            WebAnswer(Pending.WebId, 'failed: the backup failed (' + R.Message + '), nothing was changed');
             ClearPending;
           end;
         end;
@@ -2815,6 +2937,17 @@ begin
       end
       else if (R.Kind = sjNotify) and (R.Tag = TAG_EXPORT_DONE) then
         ExportAsker := -1
+      { 7.5.0: the backups that expired ([Database] BackupDays), the list of the backups for the website }
+      else if (R.Kind = sjExpireBackups) and R.Ok then
+      begin
+        if R.Message <> '' then
+        begin
+          Audit(Format('backups expired after %d days: %s', [Cfg.BackupDays, R.Message]));
+          WriteServer(Format('[ZitroStats] backups older than %d days removed: %s', [Cfg.BackupDays, R.Message]));
+        end;
+      end
+      else if (R.Kind = sjListBackups) and R.Ok then
+        FBackupsJson := R.Message
       else if (R.Kind = sjNotify) and (R.Tag = TAG_SAVE) then
       begin
         { /zs_save: everything before this mark has been written }
@@ -3814,6 +3947,7 @@ end;
 {$I zs_engine_combat.inc}
 {$I zs_engine_match.inc}
 {$I zs_engine_admin.inc}
+{$I zs_engine_webops.inc}
 {$I zs_engine_balance.inc}
 {$I zs_engine_mapvote.inc}
 {$I zs_engine_climb.inc}

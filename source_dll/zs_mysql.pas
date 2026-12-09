@@ -36,6 +36,9 @@ procedure MirrorShutdown(E: TZSEngine);
   as the other columns do - and in between when it was played since the last pass (Active: on
   the server now, or the running map) }
 function MirrorRecordDue(Full, Active: Boolean; LastPlayed, Since: TDateTime): Boolean;
+{ 7.5.0: the fingerprint of the public map lists of a server ([MapVote] ListCommands): how many, the latest
+  change, the pins, the maps and which lists. Unchanged, the game reads nothing more of them. }
+function MapListsPrintSQL(ServerId: LongInt): AnsiString;
 
 implementation
 
@@ -71,12 +74,15 @@ const
     'playtime_sec BIGINT NOT NULL DEFAULT 0', 'last_played DATETIME NULL', 'updated_at DATETIME NULL',
     'shared_data MEDIUMTEXT NULL', 'shared_at DATETIME NULL', 'data MEDIUMTEXT NULL');
   MAP_KEYS = 'PRIMARY KEY (server_id, map_id), KEY idx_name (server_id, name)';
-  SERVER_COLS: array[0..12] of AnsiString = (
+  { 7.5.0: backups - the list of the backups of the server for the website's tab "Server data"; settings -
+    the keys of settings.ini the website's tab "Game settings" may change, with their values and limits
+    (kept out of data, the public record of the server) }
+  SERVER_COLS: array[0..14] of AnsiString = (
     'server_id INT NOT NULL', 'accounts INT NOT NULL DEFAULT 0', 'peak_online INT NOT NULL DEFAULT 0',
     'total_matches BIGINT NOT NULL DEFAULT 0', 'updated_at DATETIME NULL', 'shared_data MEDIUMTEXT NULL',
     'shared_sum MEDIUMTEXT NULL', 'shared_at DATETIME NULL', 'data MEDIUMTEXT NULL',
     'run_members_at DATETIME NULL', 'climb_review_mode VARCHAR(12) NULL', 'climb_protection_ticks INT NOT NULL DEFAULT 0',
-    'climb_review_web TINYINT NOT NULL DEFAULT 0');
+    'climb_review_web TINYINT NOT NULL DEFAULT 0', 'backups MEDIUMTEXT NULL', 'settings MEDIUMTEXT NULL');
   SERVER_KEYS = 'PRIMARY KEY (server_id)';
   { MEDIUMTEXT: with the motion of the climbers (frames, shots, weapons) and the chat a sample of a
     full server goes well past the 64 KB of TEXT }
@@ -130,7 +136,7 @@ const
     'first_played = VALUES(first_played), last_played = VALUES(last_played), updated_at = VALUES(updated_at)';
 
   { [Climb] MySQLTables }
-  CM_COLS: array[0..22] of AnsiString = (
+  CM_COLS: array[0..24] of AnsiString = (
     'server_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL', 'kind VARCHAR(8) NOT NULL DEFAULT ''normal''',
     'review_percent INT NULL', 'tier INT NOT NULL DEFAULT 0', 'tier_used INT NOT NULL DEFAULT 1', 'tier_suggested INT NOT NULL DEFAULT 0',
     'runs INT NOT NULL DEFAULT 0', 'finishes INT NOT NULL DEFAULT 0', 'resets INT NOT NULL DEFAULT 0',
@@ -138,18 +144,21 @@ const
     'min_ticks INT NOT NULL DEFAULT 0', 'checkpoints VARCHAR(1024) NOT NULL DEFAULT ''''',
     'pure_wr_ticks INT NOT NULL DEFAULT 0', 'pure_wr_id INT NOT NULL DEFAULT 0', 'pure_finishers INT NOT NULL DEFAULT 0',
     'save_wr_ticks INT NOT NULL DEFAULT 0', 'save_wr_id INT NOT NULL DEFAULT 0', 'save_finishers INT NOT NULL DEFAULT 0',
-    'updated_at DATETIME NULL', 'finish_histogram MEDIUMTEXT NULL');
+    'updated_at DATETIME NULL', 'finish_histogram MEDIUMTEXT NULL',
+    { 7.5.0: marked /climb_ranked, gives points ([Climb] RankedMaps) }
+    'ranked TINYINT NOT NULL DEFAULT 0', 'scores TINYINT NOT NULL DEFAULT 1');
   CM_KEYS = 'PRIMARY KEY (server_id, map_name)';
   SQL_CM_COLS = 'server_id, map_name, kind, tier, tier_used, tier_suggested, runs, finishes, resets, seconds, first_id, ' +
     'first_date, min_ticks, checkpoints, pure_wr_ticks, pure_wr_id, pure_finishers, save_wr_ticks, save_wr_id, ' +
-    'save_finishers, updated_at, review_percent, finish_histogram';
+    'save_finishers, updated_at, review_percent, finish_histogram, ranked, scores';
   SQL_CM_TAIL = 'ON DUPLICATE KEY UPDATE kind = VALUES(kind), tier = VALUES(tier), tier_used = VALUES(tier_used), ' +
     'tier_suggested = VALUES(tier_suggested), runs = VALUES(runs), finishes = VALUES(finishes), resets = VALUES(resets), ' +
     'seconds = VALUES(seconds), first_id = VALUES(first_id), first_date = VALUES(first_date), ' +
     'min_ticks = VALUES(min_ticks), checkpoints = VALUES(checkpoints), pure_wr_ticks = VALUES(pure_wr_ticks), ' +
     'pure_wr_id = VALUES(pure_wr_id), pure_finishers = VALUES(pure_finishers), save_wr_ticks = VALUES(save_wr_ticks), ' +
     'save_wr_id = VALUES(save_wr_id), save_finishers = VALUES(save_finishers), updated_at = VALUES(updated_at), ' +
-    'review_percent = VALUES(review_percent), finish_histogram = VALUES(finish_histogram)';
+    'review_percent = VALUES(review_percent), finish_histogram = VALUES(finish_histogram), ranked = VALUES(ranked), ' +
+    'scores = VALUES(scores)';
   CT_COLS: array[0..16] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'best_ticks INT NOT NULL DEFAULT 0', 'best_ms BIGINT NOT NULL DEFAULT 0',
@@ -201,6 +210,13 @@ const
     'reason VARCHAR(255) NULL', 'admin VARCHAR(64) NULL', 'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
     'applied_at DATETIME NULL', 'result VARCHAR(255) NULL', 'map_name VARCHAR(64) NULL', 'value VARCHAR(32) NULL');
   CD_KEYS = 'PRIMARY KEY (id), KEY idx_open (server_id, applied_at)';
+  { 7.5.0: the changes of settings.ini the website asks for (the tab "Game settings"): one line per key,
+    "Section.Key=value" or "Section.Key" (back to the default); the website may SELECT and INSERT }
+  SR_COLS: array[0..8] of AnsiString = (
+    'id BIGINT NOT NULL AUTO_INCREMENT', 'server_id INT NOT NULL', 'admin VARCHAR(64) NULL',
+    'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP', 'file_hash CHAR(64) NOT NULL DEFAULT ''''',
+    'payload MEDIUMTEXT NULL', 'applied_at DATETIME NULL', 'result VARCHAR(255) NULL', 'changes MEDIUMTEXT NULL');
+  SR_KEYS = 'PRIMARY KEY (id), KEY idx_open (server_id, applied_at)';
   { a replay bigger than this stays out of the table (the packet limit of the database) }
   REPLAY_SQL_MAX = 6 * 1024 * 1024;
 
@@ -211,6 +227,7 @@ type
     FinishHistory: TFinishHistory;
     Tier, TierUsed, TierSug, Runs, Finishes, Resets, FirstId, MinTicks, ReviewPercent: LongInt;
     PureWr, PureWrId, PureN, SaveWr, SaveWrId, SaveN: LongInt;
+    Ranked, Scores: LongInt;
     Seconds: Int64;
     FirstDate: TDateTime;
   end;
@@ -242,12 +259,16 @@ type
     Name, Hash, Json: AnsiString;
   end;
 
-  { a row of zs_climb_decisions: read by the thread, applied by the engine, its answer written back }
+  { a row of zs_climb_decisions: read by the thread, applied by the engine, its answer written back;
+    7.5.0: or a row of zs_settings_requests (Table 1: Value = the hash of settings.ini the website read,
+    Payload = the changes, Changes = the keys changed, for the website's history) }
   TMirrorDecision = record
     Id: Int64;
     RunId: LongInt;
     Action, Reason, Admin, Answer: AnsiString;
     MapName, Value: AnsiString;     { a decision about a map: tier, kind, mintime }
+    Table: Byte;
+    Payload, Changes: AnsiString;
   end;
   TMirrorDecisions = array of TMirrorDecision;
 
@@ -323,6 +344,12 @@ type
       for the maps zs_climb_mapgeo does not have yet; '' = none }
     ClimbGeoDir: AnsiString;
     Decided: TMirrorDecisions;
+    { 7.5.0: the list of the backups and the keys of the tab "Game settings" ('' = not written) }
+    BackupsJson, SettingsJson: AnsiString;
+    { [MapVote] ListCommands (7.5.0): the public map lists of the website are read (every 5 minutes);
+      ListsEpoch counts the /zs_reload of the engine: lists that could not be read are tried again }
+    ReadLists: Boolean;
+    ListsEpoch: LongInt;
   end;
 
   { Owned by the engine until Submit. Only plain records and strings cross to the SQL thread. }
@@ -336,7 +363,7 @@ type
     ChangeNumber, PMChangeNumber, RunRevision: QWord;
     ClimbNames: TStringList;
     ClimbVersion: LongWord;
-    NextClimbMap, NextTime, NextRun, RunLimit, Triers: LongInt;
+    NextClimbMap, NextTime, NextRun, RunLimit: LongInt;
     TimeRows, RunRows, ReplayRows, DemoRows: LongInt;
     MapTimes: TIntArray;
     Best: array[CLIMB_PURE..CLIMB_SAVE] of TClimbTime;
@@ -398,14 +425,14 @@ type
     FSincePlayers, FSinceMaps: Int64;                  { the newest shared_at read (database clock) }
     FListedMs: Int64;
     { [Climb]: the tables, the replays in zs_climb_replays (read once a connection), the decisions
-      read and not yet taken by the engine, the ids handed over (never twice), the answers a failed
-      pass did not write }
+      taken (ClaimRows) and not yet handed to the engine, the answers a failed pass did not write }
     FWriteClimb: Boolean;
     FDecisionsOk: Boolean;   { the table of the website's requests is there (7.4.0) }
+    FDecisionsSwept: Boolean; { 7.5.0: the rows taken before this thread and never answered are marked }
+    FSettingsOk, FSettingsSwept: Boolean; { the same for zs_settings_requests (7.5.0) }
     FReplaysUp: TStringList;
     FReplaysRead: Boolean;
     FDecisions: TMirrorDecisions;
-    FDecisionSeen: TStringList;
     { [Climb]: the website's map votes (zs_web_ratings, for !randomrated), read every 10 minutes and
       waiting for the engine: the names, the sums of the scores and the numbers of votes }
     FRatingNames: TStringArray;
@@ -414,6 +441,16 @@ type
     FRatingsMs: Int64;
     FRetryDecided: TMirrorDecisions;
     FRetryGone: TIntArray;
+    { [MapVote] ListCommands: the public map lists of the website (zs_web_lists), read every 5 minutes
+      when their fingerprint changed (and at least once an hour, for the names of the authors) and
+      waiting for the engine; FListsOff: the table is missing or may not be read (1142, 1146), not
+      tried again before the next /zs_reload (FListsEpoch) }
+    FLists: TWebMapLists;
+    FListsState: LongInt;
+    FListsNew, FListsOff: Boolean;
+    FListsMs, FListsFullMs: Int64;
+    FListsPrint: AnsiString;
+    FListsEpoch: LongInt;
     FMaxPacket: Int64;                 { the server's max_allowed_packet }
     FReplayBad: TStringList;           { replays the table cannot take (too big, refused): not again }
     FDemosUp, FDemoBad: TStringList;   { the same for the runs' demos (zs_climb_demos) }
@@ -427,8 +464,14 @@ type
     procedure SendRunFiles(const Table, What: AnsiString; const Items: array of TMirrorReplay; Full: Boolean;
       Up, Bad: TStringList; var Read: Boolean);
     procedure SendGeoFiles(const B: TMirrorBatch);
+    procedure SweepRunning(const Table: AnsiString);
+    procedure ExpireOld(const Table, Only: AnsiString);
+    procedure ClaimRows(const Table: AnsiString; const Cand: TMirrorDecisions);
     procedure ReadDecisions;
+    procedure ReadSettingsRequests;
     procedure ReadRatings;
+    procedure ReadLists;
+    procedure PutLists(const L: TWebMapLists; State: LongInt);
     function Scalar1(const SQL: AnsiString): AnsiString;
     procedure Report(const Msg: AnsiString; IsError: Boolean);
     procedure Connect;
@@ -456,6 +499,9 @@ type
     function TakeDecisions(out D: TMirrorDecisions): Boolean;
     { [Climb]: the map votes of the website when they were read again since the last call }
     function TakeRatings(out Names: TStringArray; out Sums, Counts: TIntArray): Boolean;
+    { [MapVote] ListCommands: the map lists of the website when they were read again since the last
+      call, and whether they can be read (TZSEngine.WebListsState) }
+    function TakeLists(out L: TWebMapLists; out State: LongInt): Boolean;
     procedure StopAndWait;
   end;
 
@@ -465,7 +511,7 @@ var
   Mirror: TMirrorThread = nil;
   Building: TMirrorBuild = nil;
   LastRanks: TIntArray;
-  LastKeyVersion, LastPMKeyVersion: LongWord;
+  LastKeyVersion, LastPMKeyVersion, LastClimbKeyVersion: LongWord;
   LastChangeNumber, LastPMChangeNumber, LastRunRevision: QWord;
   LastRunMs: Int64;
   LastMotionCheck, LastMotionSent: Int64;
@@ -565,9 +611,6 @@ begin
   FGeoUp := TStringList.Create;
   FGeoUp.Sorted := True;
   FGeoUp.Duplicates := dupIgnore;
-  FDecisionSeen := TStringList.Create;
-  FDecisionSeen.Sorted := True;
-  FDecisionSeen.Duplicates := dupIgnore;
   FReplayBad := TStringList.Create;
   FReplayBad.Sorted := True;
   FReplayBad.Duplicates := dupIgnore;
@@ -594,7 +637,6 @@ begin
   FRawServers.Free;
   FReplaysUp.Free;
   FGeoUp.Free;
-  FDecisionSeen.Free;
   FReplayBad.Free;
   FDemosUp.Free;
   FDemoBad.Free;
@@ -677,6 +719,17 @@ begin
       if FWriteClimb then
         raise;
       Report('the website requests (zs_climb_decisions): ' + Ex.Message, True);
+    end;
+  end;
+  { 7.5.0: the changes of settings.ini asked by the website; a table that cannot be made costs only them }
+  try
+    MyPrepareTable(FConn, 'zs_settings_requests', SR_COLS, SR_KEYS);
+    FSettingsOk := True;
+  except
+    on Ex: Exception do
+    begin
+      FSettingsOk := False;
+      Report('the website settings requests (zs_settings_requests): ' + Ex.Message, False);
     end;
   end;
   if FWriteClimb then
@@ -922,6 +975,18 @@ begin
       Tail := Tail + ', data = VALUES(data)';
       Line := Line + ', ' + MyStr(B.ServerJson);
     end;
+    if B.BackupsJson <> '' then
+    begin
+      Cols := Cols + ', backups';
+      Tail := Tail + ', backups = VALUES(backups)';
+      Line := Line + ', ' + MyStr(CpToUtf8(B.BackupsJson, FCodepage));
+    end;
+    if B.SettingsJson <> '' then
+    begin
+      Cols := Cols + ', settings';
+      Tail := Tail + ', settings = VALUES(settings)';
+      Line := Line + ', ' + MyStr(CpToUtf8(B.SettingsJson, FCodepage));
+    end;
     if B.ShareServer then
       FConn.Exec('INSERT INTO zs_server (' + Cols + ', shared_data, shared_sum, shared_at) VALUES' + Line +
         ', ' + MyStr(B.ServerBlob) + ', ' + MyStr(B.SumBlob) + ', NOW()) ' + Tail +
@@ -1080,7 +1145,8 @@ begin
           MyInt(Seconds) + ', ' + MyInt(FirstId) + ', ' + MyDate(FirstDate) + ', ' + MyInt(MinTicks) + ', ' +
           MyStrMax(Zones, 1024) + ', ' + MyInt(PureWr) + ', ' + MyInt(PureWrId) + ', ' + MyInt(PureN) + ', ' +
           MyInt(SaveWr) + ', ' + MyInt(SaveWrId) + ', ' + MyInt(SaveN) + ', ' + Stamp + ', ' +
-          MyInt(ReviewPercent) + ', ' + MyStr(FinishHistoryJSON(FinishHistory, FServerId)) + ')');
+          MyInt(ReviewPercent) + ', ' + MyStr(FinishHistoryJSON(FinishHistory, FServerId)) + ', ' + MyInt(Ranked) + ', ' +
+          MyInt(Scores) + ')');
     Rows.Flush;
   finally
     Rows.Free;
@@ -1160,6 +1226,7 @@ procedure TMirrorThread.WriteAnswers(const B: TMirrorBatch; const Sid: AnsiStrin
 var
   D: TMirrorDecisions;
   k: LongInt;
+  Changes: AnsiString;
 begin
   D := Copy(FRetryDecided);
   for k := 0 to High(B.Decided) do
@@ -1168,8 +1235,19 @@ begin
     D[High(D)] := B.Decided[k];
   end;
   for k := 0 to High(D) do
-    FConn.Exec('UPDATE zs_climb_decisions SET applied_at = NOW(), result = ' + MyStrMax(CpToUtf8(D[k].Answer, FCodepage), 255) +
-      ' WHERE id = ' + MyInt(D[k].Id) + ' AND server_id = ' + Sid);
+    if D[k].Table = 1 then
+    begin
+      if D[k].Changes <> '' then
+        Changes := MyStr(CpToUtf8(D[k].Changes, FCodepage))
+      else
+        Changes := 'NULL';
+      FConn.Exec('UPDATE zs_settings_requests SET applied_at = NOW(), result = ' +
+        MyStrMax(CpToUtf8(D[k].Answer, FCodepage), 255) + ', changes = ' + Changes + ' WHERE id = ' + MyInt(D[k].Id) +
+        ' AND server_id = ' + Sid);
+    end
+    else
+      FConn.Exec('UPDATE zs_climb_decisions SET applied_at = NOW(), result = ' + MyStrMax(CpToUtf8(D[k].Answer, FCodepage), 255) +
+        ' WHERE id = ' + MyInt(D[k].Id) + ' AND server_id = ' + Sid);
 end;
 
 function HexOf(const Data: AnsiString): AnsiString;
@@ -1345,52 +1423,151 @@ begin
   end;
 end;
 
-{ [Climb]: the decisions of the website not applied yet, the oldest first; each one goes to the
-  engine once }
-procedure TMirrorThread.ReadDecisions;
+{ 7.5.0: the rows of Table taken before this thread and never answered: the game stopped between
+  taking one and the pass that writes its answer. Whether it was applied is not known here (audit.log of
+  the game knows), so it is not applied again: its answer says so. }
+procedure TMirrorThread.SweepRunning(const Table: AnsiString);
+begin
+  FConn.Exec('UPDATE ' + Table + ' SET applied_at = NOW(), result = ' +
+    MyStr('unknown: the game server stopped before it answered; check audit.log of the server') +
+    ' WHERE server_id = ' + MyInt(FServerId) + ' AND applied_at IS NULL AND result = ''running''');
+end;
+
+const
+  { 7.5.0: a request of the website waits an hour for the game server at most (ExpireOld) }
+  WEB_REQUEST_EXPIRE_S = 3600;
+  { the operations of the tab "Server data" and the reset of a map expire; the decisions of [Climb] do not }
+  WEB_SERVER_OPS = '''mapreset'', ''mapsreset'', ''playerreset'', ''playersreset'', ''serverreset'', ' +
+    '''removeolder'', ''backupnow'', ''restore'', ''seasonfix'', ''seasondel'', ''seasonend''';
+
+{ 7.5.0: a request of the website the game server did not take within the hour (it was off, or its copy
+  failed) is refused, not applied when the server comes back hours later: the admin who sent it may have
+  forgotten it by then. The website shows it expired after the same hour (both by the clock of the
+  database). Only: more conditions of the rows. }
+procedure TMirrorThread.ExpireOld(const Table, Only: AnsiString);
 var
-  C: TMyCursor;
-  D: TMirrorDecision;
+  n: Int64;
+begin
+  FConn.Exec('UPDATE ' + Table + ' SET applied_at = NOW(), result = ' +
+    MyStr('refused: expired: the game server did not take it within an hour') + ' WHERE server_id = ' +
+    MyInt(FServerId) + ' AND applied_at IS NULL AND result IS NULL AND created_at < NOW() - INTERVAL ' +
+    IntToStr(WEB_REQUEST_EXPIRE_S) + ' SECOND' + Only);
+  n := FConn.AffectedRows;
+  if n > 0 then
+    Report(Format('%d request(s) of the website in %s waited more than an hour for this server: refused, ' +
+      'not applied', [n, Table]), False);
+end;
+
+{ 7.5.0: each row is taken before the engine applies it (result 'running'; the website still sees it
+  waiting, applied_at stays empty until the answer): a game that stops before the answer is written
+  never applies it a second time after its restart, and a row taken is not read again. The rows taken
+  go to the engine, also when taking the next one fails (a row not taken is read again next pass). }
+procedure TMirrorThread.ClaimRows(const Table: AnsiString; const Cand: TMirrorDecisions);
+var
   Got: TMirrorDecisions;
   k: LongInt;
 begin
   Got := nil;
-  { every decision not applied yet: two admins saving at once can commit a higher id first, so the
-    newest id read is no mark to go on from; the ones read before are skipped by FDecisionSeen }
+  try
+    for k := 0 to High(Cand) do
+    begin
+      FConn.Exec('UPDATE ' + Table + ' SET result = ''running'' WHERE id = ' + MyInt(Cand[k].Id) +
+        ' AND server_id = ' + MyInt(FServerId) + ' AND applied_at IS NULL AND result IS NULL');
+      if FConn.AffectedRows = 1 then
+      begin
+        SetLength(Got, Length(Got) + 1);
+        Got[High(Got)] := Cand[k];
+      end;
+    end;
+  finally
+    if Length(Got) > 0 then
+    begin
+      EnterCriticalSection(FLock);
+      try
+        for k := 0 to High(Got) do
+        begin
+          SetLength(FDecisions, Length(FDecisions) + 1);
+          FDecisions[High(FDecisions)] := Got[k];
+        end;
+      finally
+        LeaveCriticalSection(FLock);
+      end;
+    end;
+  end;
+end;
+
+{ [Climb]: the decisions of the website not taken yet, the oldest first; each one goes to the engine
+  once (ClaimRows). The operations of the website older than an hour expire first (ExpireOld). }
+procedure TMirrorThread.ReadDecisions;
+var
+  C: TMyCursor;
+  D: TMirrorDecision;
+  Cand: TMirrorDecisions;
+begin
+  Cand := nil;
+  if not FDecisionsSwept then
+  begin
+    SweepRunning('zs_climb_decisions');
+    FDecisionsSwept := True;
+  end;
+  ExpireOld('zs_climb_decisions', ' AND run_id = 0 AND action IN (' + WEB_SERVER_OPS + ')');
+  { every decision not taken yet: two admins saving at once can commit a higher id first, so the newest
+    id read is no mark to go on from }
   C := FConn.Open('SELECT id, run_id, action, reason, admin, map_name, value FROM zs_climb_decisions WHERE server_id = ' +
-    MyInt(FServerId) + ' AND applied_at IS NULL ORDER BY id LIMIT 100');
+    MyInt(FServerId) + ' AND applied_at IS NULL AND result IS NULL ORDER BY id LIMIT 100');
   try
     while C.Next do
     begin
+      D := Default(TMirrorDecision);
       D.Id := C.Int(0);
-      if FDecisionSeen.IndexOf(IntToStr(D.Id)) >= 0 then
-        Continue;
       D.RunId := C.Int(1);
       D.Action := C.Str(2);
       D.Reason := Utf8ToCodepage(C.Str(3), FCodepage);
       D.Admin := Utf8ToCodepage(C.Str(4), FCodepage);
       D.MapName := Utf8ToCodepage(C.Str(5), FCodepage);
       D.Value := C.Str(6);
-      D.Answer := '';
-      SetLength(Got, Length(Got) + 1);
-      Got[High(Got)] := D;
-      FDecisionSeen.Add(IntToStr(D.Id));
+      SetLength(Cand, Length(Cand) + 1);
+      Cand[High(Cand)] := D;
     end;
   finally
     C.Free;
   end;
-  if Length(Got) = 0 then
-    Exit;
-  EnterCriticalSection(FLock);
+  ClaimRows('zs_climb_decisions', Cand);
+end;
+
+{ 7.5.0: the changes of settings.ini the website asked for and not applied yet, the oldest first, taken
+  as the decisions are and handed to the engine with them (TMirrorDecision.Table = 1) }
+procedure TMirrorThread.ReadSettingsRequests;
+var
+  C: TMyCursor;
+  D: TMirrorDecision;
+  Cand: TMirrorDecisions;
+begin
+  Cand := nil;
+  if not FSettingsSwept then
+  begin
+    SweepRunning('zs_settings_requests');
+    FSettingsSwept := True;
+  end;
+  ExpireOld('zs_settings_requests', '');
+  C := FConn.Open('SELECT id, admin, file_hash, payload FROM zs_settings_requests WHERE server_id = ' +
+    MyInt(FServerId) + ' AND applied_at IS NULL AND result IS NULL ORDER BY id LIMIT 10');
   try
-    for k := 0 to High(Got) do
+    while C.Next do
     begin
-      SetLength(FDecisions, Length(FDecisions) + 1);
-      FDecisions[High(FDecisions)] := Got[k];
+      D := Default(TMirrorDecision);
+      D.Id := C.Int(0);
+      D.Table := 1;
+      D.Admin := Utf8ToCodepage(C.Str(1), FCodepage);
+      D.Value := C.Str(2);
+      D.Payload := Utf8ToCodepage(C.Str(3), FCodepage);
+      SetLength(Cand, Length(Cand) + 1);
+      Cand[High(Cand)] := D;
     end;
   finally
-    LeaveCriticalSection(FLock);
+    C.Free;
   end;
+  ClaimRows('zs_settings_requests', Cand);
 end;
 
 { [Climb]: the mean score of each map from the votes of the website; a website that keeps no votes (no
@@ -1452,6 +1629,121 @@ begin
     FRatingSums := nil;
     FRatingCounts := nil;
     FRatingsNew := False;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function MapListsPrintSQL(ServerId: LongInt): AnsiString;
+begin
+  { which lists as well: the moderation hiding one and restoring another (it does not touch updated) leaves the
+    count and the sums as they were }
+  Result := 'SELECT COUNT(*), COALESCE(MAX(updated), 0), COALESCE(SUM(pins), 0), COALESCE(SUM(items), 0), ' +
+    'COALESCE(BIT_XOR(CRC32(id)), 0) FROM zs_web_lists WHERE server_id = ' + MyInt(ServerId) +
+    ' AND visibility = ''public'' AND state = ''ok''';
+end;
+
+{ [MapVote] ListCommands (7.5.0): the public map lists of this server, as the website shows them in
+  its directory (popular first, the maps in the order they were added). A cheap fingerprint first:
+  unchanged, nothing more is read (but once an hour, for the names of the authors). At most 500 lists;
+  the maps come in a second query, so no LIMIT cuts a list in two. }
+procedure TMirrorThread.ReadLists;
+const
+  LISTS_MAX = 500;
+var
+  C: TMyCursor;
+  L: TWebMapLists;
+  Print, Ids: AnsiString;
+  Index: TStringList;
+  n, k, At: LongInt;
+begin
+  Print := '';
+  C := FConn.Open(MapListsPrintSQL(FServerId));
+  try
+    if C.Next then
+      Print := C.Str(0) + '/' + C.Str(1) + '/' + C.Str(2) + '/' + C.Str(3) + '/' + C.Str(4);
+  finally
+    C.Free;
+  end;
+  if (Print = FListsPrint) and (FListsFullMs > 0) and (MonoMs - FListsFullMs < 60 * 60 * 1000) then
+    Exit;
+  L := nil;
+  n := 0;
+  Index := TStringList.Create;
+  try
+    Index.Sorted := True;
+    Index.Duplicates := dupIgnore;
+    C := FConn.Open('SELECT l.id, l.title, l.pins, COALESCE(m.display, '''') FROM zs_web_lists l ' +
+      'LEFT JOIN zs_web_members m ON m.owner = l.owner WHERE l.server_id = ' + MyInt(FServerId) +
+      ' AND l.visibility = ''public'' AND l.state = ''ok'' ORDER BY l.pins DESC, l.items DESC, l.updated DESC, l.id DESC ' +
+      'LIMIT ' + IntToStr(LISTS_MAX));
+    try
+      SetLength(L, LISTS_MAX);
+      Ids := '';
+      while C.Next do
+      begin
+        L[n].Id := LongInt(C.Int(0));
+        L[n].Title := Utf8ToCodepage(C.Str(1), FCodepage);
+        L[n].Pins := LongInt(Min(C.Int(2), High(LongInt)));
+        L[n].Author := Utf8ToCodepage(C.Str(3), FCodepage);
+        L[n].Maps := nil;
+        Index.AddObject(IntToStr(L[n].Id), TObject(PtrInt(n)));
+        if Ids <> '' then
+          Ids := Ids + ',';
+        Ids := Ids + IntToStr(L[n].Id);
+        Inc(n);
+      end;
+    finally
+      C.Free;
+    end;
+    SetLength(L, n);
+    if n > 0 then
+    begin
+      C := FConn.Open('SELECT list_id, name FROM zs_web_list_items WHERE list_id IN (' + Ids + ') ' +
+        'ORDER BY list_id, created, target');
+      try
+        while C.Next do
+        begin
+          k := Index.IndexOf(C.Str(0));
+          if k < 0 then
+            Continue;
+          At := LongInt(PtrInt(Index.Objects[k]));
+          SetLength(L[At].Maps, Length(L[At].Maps) + 1);
+          L[At].Maps[High(L[At].Maps)] := Utf8ToCodepage(C.Str(1), FCodepage);
+        end;
+      finally
+        C.Free;
+      end;
+    end;
+  finally
+    Index.Free;
+  end;
+  FListsPrint := Print;
+  FListsFullMs := MonoMs;
+  PutLists(L, 1);
+end;
+
+procedure TMirrorThread.PutLists(const L: TWebMapLists; State: LongInt);
+begin
+  EnterCriticalSection(FLock);
+  try
+    FLists := L;
+    FListsState := State;
+    FListsNew := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMirrorThread.TakeLists(out L: TWebMapLists; out State: LongInt): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := FListsNew;
+    L := FLists;
+    State := FListsState;
+    FLists := nil;
+    FListsNew := False;
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -1845,6 +2137,50 @@ begin
           Disconnect;
         end;
       end;
+    if Wrote and not FStop and B.ReadDecisions and FSettingsOk then
+      try
+        ReadSettingsRequests;
+      except
+        on Ex: Exception do
+        begin
+          Report('reading zs_settings_requests: ' + Ex.Message, True);
+          Disconnect;
+        end;
+      end;
+    { [MapVote] ListCommands: the map lists of the website (!lists, !list), every 5 minutes; after a
+      /zs_reload at once, and tried again when they could not be read }
+    if Wrote and B.ReadLists and not FStop then
+    begin
+      if B.ListsEpoch <> FListsEpoch then
+      begin
+        FListsEpoch := B.ListsEpoch;
+        FListsOff := False;
+        FListsMs := 0;
+        FListsPrint := '';
+      end;
+      if not FListsOff and ((FListsMs = 0) or (MonoMs - FListsMs >= 5 * 60 * 1000)) then
+        try
+          FListsMs := MonoMs;
+          Connect;
+          ReadLists;
+        except
+          on Ex: Exception do
+          begin
+            { no table (the website's community.sql not applied) or no right to read it: said once }
+            if (Ex is EMyError) and ((EMyError(Ex).Code = 1142) or (EMyError(Ex).Code = 1146)) then
+            begin
+              FListsOff := True;
+              FListsPrint := '';
+              PutLists(nil, 2);
+              Report('the map lists of the website cannot be read (' + Ex.Message + '): !lists and !list stay ' +
+                'without lists until /zs_reload', True);
+            end
+            else
+              Report('reading zs_web_lists: ' + Ex.Message, True);
+            Disconnect;
+          end;
+        end;
+    end;
     { [Climb]: the map votes of the website (!randomrated), every 10 minutes }
     if Wrote and B.SendClimb and not FStop and ((FRatingsMs = 0) or (MonoMs - FRatingsMs >= 10 * 60 * 1000)) then
       try
@@ -2053,6 +2389,7 @@ begin
     Name := ClimbNames[NextClimbMap];
     Kind := 'normal';
     M := E.DB.FindMap(Name, False);
+    Scores := Ord(E.ClimbMapScores(M));
     if M >= 0 then
     begin
       Name := E.DB.Maps[M].MapName;
@@ -2062,6 +2399,7 @@ begin
         CLIMB_TYPE_BROKEN: Kind := 'broken';
       end;
       Tier := E.DB.Maps[M].ClimbTier;
+      Ranked := E.DB.Maps[M].ClimbRanked;
       Runs := E.DB.Maps[M].ClimbAttempts;
       Finishes := E.DB.Maps[M].ClimbFinishes;
       Resets := E.DB.Maps[M].ClimbResets;
@@ -2075,7 +2413,6 @@ begin
     end;
     MapTimes := E.DB.Climb.OfMap(Name);
   end;
-  Triers := 0;
   Best[CLIMB_PURE] := Default(TClimbTime);
   Best[CLIMB_SAVE] := Default(TClimbTime);
   NextTime := 0;
@@ -2085,7 +2422,6 @@ end;
 procedure TMirrorBuild.AddClimbTime(T: PClimbTime);
 begin
   if T = nil then Exit;
-  if (T^.Mode = CLIMB_PURE) and (T^.Attempts > 0) then Inc(Triers);
   if (T^.Mode in [CLIMB_PURE, CLIMB_SAVE]) and ClimbCounts(T^) then
   begin
     if (Best[T^.Mode].AccountId = 0) or ClimbBetter(T^, Best[T^.Mode]) then
@@ -2116,6 +2452,9 @@ begin
 end;
 
 procedure TMirrorBuild.FinishClimbMap(E: TZSEngine);
+var
+  M, Tried: LongInt;
+  Per: Double;
 begin
   with Batch.ClimbMaps[NextClimbMap] do
   begin
@@ -2123,12 +2462,12 @@ begin
     PureWrId := Best[CLIMB_PURE].AccountId;
     SaveWr := Best[CLIMB_SAVE].BestTicks;
     SaveWrId := Best[CLIMB_SAVE].AccountId;
-    if E.DB.FindMap(Name, False) >= 0 then
+    { the difficulty as the engine has it (7.5.0: no copy of its rules here) }
+    M := E.DB.FindMap(Name, False);
+    if M >= 0 then
     begin
-      TierSug := SuggestedClimbTier(Triers, Runs / Max(1, Finishes));
-      if Tier in [1..6] then TierUsed := Tier
-      else if E.Cfg.ClimbAutoTier then TierUsed := Max(1, TierSug)
-      else TierUsed := 1;
+      TierSug := E.ClimbSuggestTier(M, Per, Tried);
+      TierUsed := E.ClimbTierOf(M);
     end;
   end;
   MapTimes := nil;
@@ -2231,21 +2570,64 @@ end;
 procedure ApplyDecisions(E: TZSEngine);
 var
   D: TMirrorDecisions;
-  k: LongInt;
+  Later: TWebAnswers;
+  W: TMirrorDecision;
+  k, State: LongInt;
   Names: TStringArray;
   Sums, Counts: TIntArray;
+  Lists: TWebMapLists;
 begin
   { the map votes of the website, read again by the thread }
   if (Mirror <> nil) and Mirror.TakeRatings(Names, Sums, Counts) then
     E.MapRatingsSet(Names, Sums, Counts);
-  if (Mirror = nil) or not Mirror.TakeDecisions(D) then
-    Exit;
-  for k := 0 to High(D) do
+  { the map lists of the website: built by the thread, only handed over here }
+  if (Mirror <> nil) and Mirror.TakeLists(Lists, State) then
   begin
-    D[k].Answer := E.ClimbWebDecision(D[k].RunId, D[k].Action, D[k].Admin, D[k].Reason, D[k].MapName, D[k].Value);
-    SetLength(Decided, Length(Decided) + 1);
-    Decided[High(Decided)] := D[k];
+    E.WebLists := Lists;
+    E.WebListsState := State;
+    E.WebListsTime := Now;
   end;
+  if (Mirror <> nil) and Mirror.TakeDecisions(D) then
+    for k := 0 to High(D) do
+    begin
+      { a row taken is answered whatever happens (else it stays 'running' until the next start) }
+      try
+        if D[k].Table = 1 then
+          D[k].Answer := E.WebSettingsRequest(D[k].Admin, D[k].Value, D[k].Payload, D[k].Changes)
+        else
+        begin
+          { 7.5.0: an operation of the website remembers its row: "done:"/"failed:" come later (WebAnswer) }
+          E.WebDecisionId := D[k].Id;
+          try
+            D[k].Answer := E.ClimbWebDecision(D[k].RunId, D[k].Action, D[k].Admin, D[k].Reason, D[k].MapName,
+              D[k].Value);
+          finally
+            E.WebDecisionId := 0;
+          end;
+        end;
+      except
+        on Ex: Exception do
+        begin
+          D[k].Answer := 'failed: ' + Ex.Message;
+          E.WriteServer('[ZitroStats] a request of the website failed: ' + Ex.Message);
+        end;
+      end;
+      D[k].Payload := '';
+      SetLength(Decided, Length(Decided) + 1);
+      Decided[High(Decided)] := D[k];
+    end;
+  { the maps that give points changed with them (Admin - Maps): every account counted again, once }
+  E.ClimbRankedFlush;
+  { the answers that come after the first one go after it, in the same or a later pass }
+  if E.TakeWebAnswers(Later) then
+    for k := 0 to High(Later) do
+    begin
+      W := Default(TMirrorDecision);
+      W.Id := Later[k].Id;
+      W.Answer := Later[k].Answer;
+      SetLength(Decided, Length(Decided) + 1);
+      Decided[High(Decided)] := W;
+    end;
 end;
 
 constructor TMirrorBuild.Create(E: TZSEngine; AFull: Boolean; ASince: TDateTime);
@@ -2265,6 +2647,8 @@ begin
   { every server reads the website's requests: a map statistics reset comes on any server (7.4.0); a
     decision of [Climb] there is answered by ClimbWebDecision (refused without [Climb] or ReviewSource) }
   Batch.ReadDecisions := True;
+  Batch.ReadLists := E.Cfg.MapVoteEnabled and (E.Cfg.MapVoteCommands and MVC_LISTS <> 0);
+  Batch.ListsEpoch := E.ConfigReloads;
   Batch.SendPM := E.Cfg.MatrixEnabled;
   KeyVersion := E.DB.KeyVersion;
   PMVersion := E.DB.PM.KeyVersion;
@@ -2477,11 +2861,14 @@ begin
   Batch.LiveSampleMs := MonoMs;
   Batch.LiveTTL := Min(120, 2 * Max(5, E.Cfg.MySQLMirrorSeconds) + 5);
   Batch.Decided := Decided;
+  Batch.BackupsJson := E.BackupsJson;
+  Batch.SettingsJson := E.SettingsJsonNow;
   Mirror.Submit(Batch);
   Decided := nil;
   LastRanks := Ranks;
   LastKeyVersion := KeyVersion;
   LastPMKeyVersion := PMVersion;
+  if Batch.SendClimb and (ClimbNames <> nil) then LastClimbKeyVersion := ClimbVersion;
   LastChangeNumber := ChangeNumber;
   LastPMChangeNumber := PMChangeNumber;
   if Batch.SendClimb then LastRunRevision := RunRevision;
@@ -2553,6 +2940,8 @@ begin
       one comes at once, not within the hour, so a map's page shows no player rows of before }
     Full := (Since <= 0) or (Failures > 0) or (LastKeyVersion <> E.DB.KeyVersion) or
       (E.Cfg.MatrixEnabled and (LastPMKeyVersion <> E.DB.PM.KeyVersion)) or
+      { climb records gone (7.5.0: a reset of a map takes the ones with attempts only) }
+      (E.Cfg.ClimbEnabled and E.Cfg.ClimbMySQL and (LastClimbKeyVersion <> E.DB.Climb.KeyVersion)) or
       (NowMs - LastFullMs >= FULL_MIRROR_MS);
     Building := TMirrorBuild.Create(E, Full, Since);
   end;

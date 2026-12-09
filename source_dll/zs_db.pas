@@ -53,6 +53,7 @@ type
     FDirtyMaps: array of LongInt;
     FDirtyMapCount: LongInt;
     FDirtySeasons: array of LongInt;
+    FDeletedSeasons: TIntArray;     { 7.5.0: the numbers of archived seasons removed, for the journal }
     FDeleted: array of LongInt;
     FDeletedCount: LongInt;
     FServerDirty: Boolean;
@@ -89,6 +90,8 @@ type
     NextProfileIdHook: TIdHook;
 
     RatingSystem: LongInt;
+    { [Climb] RankedMaps = marked (7.5.0): the climb achievements count only the maps that give points }
+    ClimbRankedOnly: Boolean;
     GlickoK: Double;
     HideAfterDays: LongInt;
     GlickoR, GlickoRD, GlickoVol: Double;
@@ -121,6 +124,9 @@ type
     procedure TouchMap(Index: LongInt);
     procedure TouchServer;
     procedure TouchSeason(Index: LongInt);
+    { 7.5.0: the archived seasons become NewSeasons (removed, numbered again): the journal removes every
+      old number first, then writes every archive, so the store ends with exactly these }
+    procedure ReplaceSeasons(const NewSeasons: TSeasonArchiveArray);
     function NoteName(Index: LongInt; const Name: AnsiString; NewVisit: Boolean; TimePlayed, TimeSpec: Int64;
       Limit: LongInt): Boolean;
     procedure SetActiveIdentity(Index: LongInt; const Name, Hwid, IP: AnsiString);
@@ -254,6 +260,7 @@ begin
   FDirtyCount := 0;
   FDirtyMapCount := 0;
   FDirtySeasons := nil;
+  FDeletedSeasons := nil;
   FDeletedCount := 0;
   FServerDirty := False;
   FHoles := 0;
@@ -855,6 +862,25 @@ begin
   FDirtySeasons[k] := Index;
 end;
 
+procedure TStatsDB.ReplaceSeasons(const NewSeasons: TSeasonArchiveArray);
+var
+  k, n: LongInt;
+begin
+  for k := 0 to High(Seasons) do
+    if Seasons[k].Id > 0 then
+    begin
+      n := Length(FDeletedSeasons);
+      SetLength(FDeletedSeasons, n + 1);
+      FDeletedSeasons[n] := Seasons[k].Id;
+    end;
+  Seasons := Copy(NewSeasons);
+  { the indexes of the old array mean nothing any more }
+  FDirtySeasons := nil;
+  FSyncSeasons := nil;
+  for k := 0 to High(Seasons) do
+    TouchSeason(k);
+end;
+
 function TStatsDB.NoteName(Index: LongInt; const Name: AnsiString; NewVisit: Boolean; TimePlayed, TimeSpec: Int64;
   Limit: LongInt): Boolean;
 var
@@ -1132,6 +1158,10 @@ begin
       end;
     end;
     FDirtyMapCount := 0;
+    { removals first: a number removed can come back with another archive in the same flush }
+    for k := 0 to High(FDeletedSeasons) do
+      W.JournalDeleteSeason(FDeletedSeasons[k]);
+    FDeletedSeasons := nil;
     for k := 0 to High(FDirtySeasons) do
       if (FDirtySeasons[k] >= 0) and (FDirtySeasons[k] < Length(Seasons)) then
         W.JournalSeason(Seasons[FDirtySeasons[k]]);

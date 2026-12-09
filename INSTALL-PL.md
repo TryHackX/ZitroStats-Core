@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.4.0
+## ZitroStats 7.5.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,28 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.4.0 do 7.5.0
+
+Zmieniają się strona i biblioteka. `main.pas` zmienia tylko numer wydania w linii startu (API 29 jak dotąd), proces rotacji map zostaje bez zmian, a ustawienia gry działają dalej: każdy nowy klucz ma wartość domyślną, opisaną w `settings.example.ini`.
+
+1. Najpierw nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). Tworzą one tabele list map, ukrytych części profilu, paczek wysłanych przez członków, obserwowanych graczy, ocen list i graczy, głosów na trudność i autorów map, pozwalają graczom prosić o usunięcie mapy z rotacji (`tools/community.sql`; ponowne uruchomienie niczego nie zmienia) i dają kontu strony prawa do nich.
+2. Wymień pliki strony.
+3. Raz odczytaj autorów map z paczek zatwierdzonych do tej pory: w folderze strony uruchom `php tools/upload-credits.php` jako użytkownik strony (np. `sudo -u www-data php tools/upload-credits.php`), nigdy jako root. Wypisze, ilu mapom przypisał autora; strona robi to sama mniej więcej co godzinę, więc ten krok tylko pokazuje nazwy od razu.
+4. Zatrzymaj każdą grę, uruchom `upgrade-game` (ręcznie: wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas`, usuń `main.psb`) i uruchom ją ponownie. Konsola pokaże `[ZitroStats] 7.5.0 started`. Pierwszy start tworzy tabelę `zs_settings_requests` i kolumny `backups` oraz `settings` w `zs_server`. Po tym starcie nadaj uprawnienia strony jeszcze raz, żeby strona mogła wysyłać zmiany ustawień (do tego czasu **Admin → Ustawienia gry** pokazuje brak tabeli).
+5. Gra czyta publiczne listy map ze strony (`!lists`, `!list <numer>`, `!randomlist <numer>`). Konto gry utworzone przez instalator czyta całą bazę. Przy własnych uprawnieniach daj mu `SELECT` na `zs_web_lists`, `zs_web_list_items` i `zs_web_members` (sprawdź przez `SHOW GRANTS`).
+
+Serwer gry z biblioteką 7.4.0 działa dalej z nową stroną. Nowe operacje z **Admin → Dane serwera** odrzuca przy najbliższej kopii (strona mówi, że serwer ma starszy ZitroStats), a statystyki jednej mapy albo wszystkich map resetuje jak dotąd – także reset wysłany, gdy był wyłączony: strona po godzinie pokazuje taką prośbę jako wygasłą, ale biblioteka 7.4.0 nie zna wygasania. **Admin → Ustawienia gry** jest pusta, dopóki serwer nie wyśle swoich ustawień.
+
+**Kopie wygasają.** Kopie zrobione przez `/zs_backup`, przed operacjami admina i ze strony, kopie `settings.ini` sprzed zmiany ze strony oraz powtórki usunięte przez operację znikają po `[Database] BackupDays` dniach (domyślnie 30, 0 = nigdy). 5 najnowszych kopii zostaje zawsze, a automatyczne dalej podlegają `AutoBackupDays` i `BackupKeep`. Już pierwszy start 7.5.0 usuwa starsze kopie: jeśli mają zostać, przed aktualizacją ustaw `BackupDays = 0` albo przenieś je w inne miejsce.
+
+**Dane serwera i ustawienia gry.** **Admin → Dane serwera** resetuje jednego gracza (także ze strony gracza), wszystkie mapy, wszystkich graczy albo sumy serwera, usuwa nieaktywne konta, usuwa archiwa sezonów albo numeruje je od 1 (puste po czyszczeniu znikają), kończy bieżący sezon oraz robi i przywraca kopie. **Admin → Ustawienia gry** zmienia te ustawienia `settings.ini`, które strona może zmieniać, po przejrzeniu zmian. Serwer gry zachowuje stary plik i wczytuje nowy jak `/zs_reload`. Obie zakładki pytają ponownie o hasło admina (szczegóły w [website/README.md](website/README.md)).
+
+**Climb.** `[Climb] RankedMaps = all` (domyślnie) daje punkty na każdej mapie poza zepsutymi. `marked` daje je tylko na mapach oznaczonych przez admina (**Admin → Mapy**, strona mapy, `/climb_ranked`), a `!rankedmaps` i `!randomranked` je wypisują i głosują na jedną z nich. Bieg liczy się jako próba według `AttemptMinSeconds`, `AttemptMinDistance` i `AttemptsPerMinute`, więc wielokrotne wciskanie R nie zawyża już trudności mapy. Liczniki sprzed 7.5.0 zostają, dopóki statystyki mapy (albo gracza) nie zostaną zresetowane, a reset mapy usuwa też rekordy graczy z samymi próbami na niej (bez czasu i bez zapisanego biegu).
+
+**Listy map i profile.** Zalogowani gracze tworzą publiczne lub prywatne listy map, dodają listy innych do ulubionych i pobierają listę jako ZIP. Ustawienia są w **Admin → Społeczność → Listy map**. W prywatności konta członek wybiera, które części publicznego profilu widzą inni (domyślnie wszystkie), a profil pokazuje paczki map wysłane przez członka.
+
+**Społeczność.** Zalogowani gracze obserwują innych graczy i dostają powiadomienia o ich rekordach, nowych mapach i postępach, oceniają grę graczy, którzy na to pozwalają, i oceniają publiczne listy. Na serwerach climb głosują na trudność map, a na serwerach z rotacją proszą o usunięcie mapy z rotacji. Strony runów mówią, kto zdecydował o runie, a mapy z zatwierdzonych paczek, kto je wysłał. Ustawienia są w **Admin → Społeczność**, opis w [website/README.md](website/README.md#following-ratings-and-difficulty).
 
 ## Aktualizacja z 7.3.0 do 7.4.0
 

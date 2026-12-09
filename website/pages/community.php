@@ -57,11 +57,47 @@ function page_community(): void
                 $sets[] = $k . '=?';
                 $values[] = in_array($v, COMMUNITY_VISIBILITY, true) ? $v : null;
             }
-            community_atomic(static function () use ($viewer, $sets, $values) {
+            // 7.5.0: the consent to the ratings of the own play, when the form showed it (lib/social.php)
+            if (post_str('social_form', 1) === '1' && social_ready('members')) {
+                $sets[] = 'rate_me=?';
+                $values[] = isset($_POST['rate_me']) ? 1 : 0;
+            }
+            // 7.5.0: the consent to being followed, when the form showed it (lib/follows.php)
+            if (post_str('follow_form', 1) === '1' && social_ready('members')) {
+                $sets[] = 'follow_me=?';
+                $values[] = isset($_POST['follow_me']) ? 1 : 0;
+            }
+            // 7.5.0: the parts of the public profile the form showed (a box ticked: shown); the others stay hidden
+            $hidden = null;
+            if (post_str('parts_form', 1) === '1' && has_table('zs_web_member_privacy')) {
+                $shown = array_filter(is_array($_POST['show'] ?? null) ? $_POST['show'] : [], 'is_string');
+                $hidden = implode(',', array_values(array_diff(PROFILE_PARTS, $shown)));
+            }
+            community_atomic(static function () use ($viewer, $sets, $values, $hidden) {
                 $m = community_lock_member($viewer);
                 q('UPDATE zs_web_members SET ' . implode(', ', array_merge($sets, ['noticed=1'])) . ' WHERE id=?', array_merge($values, [(int) $m['id']]));
+                if ($hidden !== null) {
+                    q('INSERT INTO zs_web_member_privacy (owner, hidden, updated) VALUES (UNHEX(?), ?, ?)
+                        ON DUPLICATE KEY UPDATE hidden=VALUES(hidden), updated=VALUES(updated)', [$viewer['owner'], $hidden, time()]);
+                }
             });
             $out = ['message'=>t('privacy_saved')];
+        } elseif ($op === 'rate_me') {
+            // 7.5.0: the switch of the own profile: the others may rate the member's play (off hides the ratings, keeps them)
+            if (!social_ready('members')) throw new CommunityRefusal(503, t('community_off'));
+            $on = post_str('on', 1) === '1';
+            community_atomic(static function () use ($viewer, $on) {
+                $m = community_lock_member($viewer);
+                q('UPDATE zs_web_members SET rate_me=? WHERE id=?', [$on ? 1 : 0, (int) $m['id']]);
+            });
+            $out = ['message'=>t($on ? 'rate_me_on' : 'rate_me_off')];
+        } elseif ($op === 'tier') {
+            // 7.5.0: the vote on the difficulty of a climb map; the answer has the tile drawn again (lib/social.php)
+            $tier = post_str('tier', 1);
+            if (!preg_match('/^[1-6]$/D', $tier)) throw new CommunityRefusal(422, t('failed'));
+            $message = tier_vote($viewer, server_id(), post_str('map', 120), (int) $tier);
+            $m = row('SELECT map_name, tier, tier_used, tier_suggested FROM zs_climb_maps WHERE server_id=? AND map_name=?', [server_id(), post_str('map', 120)]);
+            $out = ['message'=>$message, 'html'=>$m !== null ? tier_tile(server_id(), $m, post_str('back', 600)) : ''];
         } elseif ($op === 'delete_favs' || $op === 'delete_ratings') {
             // asked by a box to tick, not only by a dialog of the page: without JavaScript one click is not enough
             if (post_str('confirm', 1) !== '1') throw new CommunityRefusal(422, t('confirm_needed'));
@@ -81,10 +117,29 @@ function page_community(): void
                     $n = q("DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state='counted'", [$viewer['owner']])->rowCount();
                     return [$n, (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state='held'", [$viewer['owner']])];
                 });
+                // 7.5.0: the lists the member rated lose these ratings from their scores
+                lists_rescore();
                 $out = ['message'=>t('rated_deleted_all', $n) . ($kept ? ' ' . t('rated_kept_held', $kept) : '')];
             }
             // the counters older than COMMUNITY_EVENT_DAYS go now, as the page promises
             community_gc(true);
+        } elseif ($op === 'follow' || $op === 'unfollow') {
+            // 7.5.0: following a player (lib/follows.php); the dialog of the button gets its inside drawn again
+            $pid = (int) post_str('profile', 10);
+            $what = array_values(array_filter(is_array($_POST['what'] ?? null) ? $_POST['what'] : [], 'is_string'));
+            $out = $op === 'follow' ? follow_save($viewer, server_id(), $pid, $what) : follow_remove($viewer, server_id(), $pid);
+            if (post_str('pick', 1) === '1') $out['html'] = follow_dialog_html($viewer, server_id(), $pid, '');
+        } elseif ($op === 'beaten') {
+            // 7.5.0: the member hears (or not) of the own times other players beat
+            if (!social_ready('follows')) throw new CommunityRefusal(503, t('community_off'));
+            $on = post_str('on', 1) === '1';
+            community_atomic(static function () use ($viewer, $on) {
+                $m = community_lock_member($viewer);
+                q('UPDATE zs_web_members SET beaten_on=? WHERE id=?', [$on ? 1 : 0, (int) $m['id']]);
+            });
+            $out = ['message'=>t($on ? 'fw_beaten_on' : 'fw_beaten_off')];
+        } elseif (in_array($op, ['listnew', 'listadd', 'listdel', 'listmany', 'listpin', 'listunpin', 'listedit', 'listdelete', 'listdelall'], true)) {
+            $out = community_list_op($viewer, $op);
         } else {
             throw new CommunityRefusal(400, t('failed'));
         }
@@ -102,7 +157,45 @@ function page_community(): void
     if (isset($out['error'])) flash('bad', $out['error']);
     else flash('ok', $out['message']);
     if (!empty($out['notice'])) flash('ok', $out['notice']);
-    // back to the heart that was pressed (community_heart), not to the top of a long list
+    // back to the heart or the "+" that was pressed (community_heart, list_add_button), not to the top of a long list
     $anchor = post_str('anchor', 32);
-    redirect($back . (preg_match('/^fav-[0-9a-f]{12}(?:-[a-z]{1,8})?(?:-[0-9]{1,4})?$/D', $anchor) ? '#' . $anchor : ''));
+    $ok = preg_match('/^(?:fav-[0-9a-f]{12}(?:-[a-z]{1,8})?|ml-[0-9a-f]{12})(?:-[0-9]{1,4})?$|^list-(?:[1-9][0-9]{0,9}|maps)$|^tier-vote$|^fw-[0-9]{1,5}-[0-9]{1,10}$/D', $anchor);
+    redirect($back . ($ok ? '#' . $anchor : ''));
+}
+
+// 7.5.0: the lists of maps (lib/lists.php). A form of the dialog of the "+" (pick=1) gets the dialog's inside drawn
+// again in its answer ('html').
+function community_list_op(array $viewer, string $op): array
+{
+    $raw = post_str('list', 10);
+    $id = preg_match('/^[1-9][0-9]{0,9}$/D', $raw) ? (int) $raw : 0;
+    $map = post_str('map', 120);
+    if ($op === 'listnew') {
+        $r = list_create($viewer, post_str('title', 240), post_str('public', 1) === '1', $map);
+        $out = ['id'=>$r['id'], 'message'=>$r['message'], 'url'=>list_url(['server_id'=>server_id(), 'id'=>$r['id']])];
+    } elseif ($op === 'listadd' || $op === 'listdel') {
+        $out = list_toggle($viewer, $id, $map, $op === 'listadd');
+    } elseif ($op === 'listmany') {
+        // 7.5.0: the maps ticked on "All maps" (maps[]) into the chosen list, or into a new one (list=new)
+        $maps = is_array($_POST['maps'] ?? null) ? $_POST['maps'] : [];
+        if ($raw !== 'new' && $id === 0) throw new CommunityRefusal(422, t('ml_many_pick'));
+        $out = list_add_many($viewer, $raw === 'new' ? 0 : $id, $maps, post_str('title', 240), post_str('public', 1) === '1');
+    } elseif ($op === 'listpin' || $op === 'listunpin') {
+        $out = list_pin($viewer, $id, $op === 'listpin');
+    } elseif ($op === 'listedit') {
+        // no choice sent: who sees the list stays as it is
+        $public = post_str('public', 1);
+        $out = list_edit($viewer, $id, post_str('title', 240), post_str('note', 1200), $public === '' ? null : $public === '1');
+    } elseif ($op === 'listdelete') {
+        $out = list_delete($viewer, $id);
+    } else {
+        // every list: asked by a box to tick, as the other deletions of the privacy
+        if (post_str('confirm', 1) !== '1') throw new CommunityRefusal(422, t('confirm_needed'));
+        $out = ['message'=>t('ml_deleted_all', lists_delete_all($viewer))];
+    }
+    if (post_str('pick', 1) === '1' && $map !== '' && in_array($op, ['listnew', 'listadd', 'listdel', 'listpin', 'listunpin'], true)) {
+        $name = community_map_name(server_id(), $map);
+        if ($name !== null) $out['html'] = lists_pick_html($viewer, server_id(), $name, post_str('back', 600), post_str('anchor', 32));
+    }
+    return $out;
 }

@@ -33,7 +33,7 @@ function page_allmaps(): void
     $q = get_str('q', 64);
     $kind = get_str('kind', 9);
     if ($kind !== '-' && ($kind === '' || !array_key_exists($kind, $kinds))) $kind = '';
-    $sort = get_str('sort', 5);
+    $sort = get_str('sort', 8);
     if (!in_array($sort, ALLMAPS_SORTS, true)) $sort = 'az';
     $rotation = allmaps_rotation($sid);
     $rot = get_str('rot', 3);
@@ -41,7 +41,12 @@ function page_allmaps(): void
     $profiles = allmaps_profiles($sid);
     $rec = get_str('rec', 3);
     if (!in_array($rec, ['yes', 'no'], true)) $rec = '';
-    $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort);
+    // the orders by a map's measures and by its rating (7.5.0): a map without the value comes last
+    $measures = in_array($sort, ALLMAPS_MEASURE_SORTS, true) ? allmaps_measures($sid, $index) : [];
+    $keys = [];
+    foreach ($measures as $i => [$w, $h, $polys]) $keys[$i] = str_starts_with($sort, 'area') ? $w * $h : $polys;
+    if (in_array($sort, ALLMAPS_RATING_SORTS, true)) $keys = allmaps_rating_keys($sid, $index, $sort);
+    $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort, $keys);
     [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), $settings['per_page']);
     $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort];
 
@@ -97,8 +102,17 @@ function page_allmaps(): void
     echo '</div></form>';
 
     $total = count($index['names']);
-    echo '<p class="allmaps-count" role="status">' . h(t('allmaps_count', fmt_num(count($found)), fmt_num($total)))
-        . ($pages > 1 ? ' · ' . h(t('page_num', $page)) . ' / ' . fmt_num($pages) : '') . '</p>';
+    $unmeasured = in_array($sort, ALLMAPS_MEASURE_SORTS, true) ? count(array_filter($found, static fn(int $i): bool => !isset($keys[$i]))) : 0;
+    // 7.5.0: a signed-in member ticks many maps (also on other pages and searches) and puts them into a list at once
+    $many = $found && lists_on() && community_viewer() !== null && !all_servers_view();
+    echo '<div class="allmaps-count-row"><p class="allmaps-count" role="status">' . h(t('allmaps_count', fmt_num(count($found)), fmt_num($total)))
+        . ($pages > 1 ? ' · ' . h(t('page_num', $page)) . ' / ' . fmt_num($pages) : '')
+        . ($unmeasured ? ' · <span class="dim">' . h(t('allmaps_unmeasured', fmt_num($unmeasured))) . '</span>' : '') . '</p>';
+    if ($many) {
+        echo '<button type="button" class="btn small ml-select-toggle" data-ml-select aria-pressed="false" data-on="' . h(t('ml_select_end'))
+            . '" data-off="' . h(t('ml_select')) . '" hidden>' . site_icon('check') . '<span>' . h(t('ml_select')) . '</span></button>';
+    }
+    echo '</div>';
     if (!$found) {
         echo '<p class="card dim">' . h($total ? t('allmaps_nothing') : t('allmaps_empty')) . '</p>';
         page_foot();
@@ -114,6 +128,8 @@ function page_allmaps(): void
     $requests = $rotation !== null ? requests_open_for($sid, 'rotation', $names) : [];
     $zip = allmaps_settings()['downloads'];
     $decides = rotation_can_add();
+    // 7.5.0: who sent the maps of the page (lib/uploads.php)
+    $credits = upload_credits($sid, $names);
     // the grid shows 1, 2, 3, 4 or 6 columns (by the width it has): every page size (ALLMAPS_PER_PAGE) fills its rows
     echo '<div class="allmaps-shelf"><ul class="allmaps-grid">';
     foreach ($shown as $i) {
@@ -124,9 +140,10 @@ function page_allmaps(): void
             ? '<img class="thumb card-thumb" src="' . h($thumb) . '" width="' . ALLMAPS_THUMB . '" height="' . (int) round(ALLMAPS_THUMB * THUMB_RATIO)
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
-        // every map has its page: the statistics, or the file's facts with its rating (pages/public.php)
-        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '" title="'
-            . h($name . (isset($profiles[$lower]) ? ' · ' . t('allmaps_stats') : '')) . '">' . h($name) . '</a>';
+        // 7.5.0: a link only to the page of a map with statistics, as on the map rotation; the others are plain names
+        $caption = isset($profiles[$lower])
+            ? '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower]])) . '" title="' . h($name . ' · ' . t('allmaps_stats')) . '">' . h($name) . '</a>'
+            : h($name);
         $in = $rotation !== null && isset($rotation[$lower]);
         $request = $requests[$lower] ?? null;
         $badges = '';
@@ -134,17 +151,41 @@ function page_allmaps(): void
         if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
         if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
         echo '<li class="allmap"><div class="allmap-media">' . map_preview_link($name, $sid, $picture)
-            . ($badges !== '' ? '<span class="allmap-badges">' . $badges . '</span>' : '') . '</div>'
-            . '<div class="allmap-body"><div class="allmap-title"><strong class="allmap-name">' . $caption . '</strong>'
-            . community_list_heart($sid, $name, $favs) . '</div>'
+            . ($badges !== '' ? '<span class="allmap-badges">' . $badges . '</span>' : '')
+            . ($many ? '<label class="allmap-check" hidden><input type="checkbox" value="' . h($name) . '" data-ml-check><span class="sr-only">'
+                . h(t('ml_select_map', $name)) . '</span></label>' : '') . '</div>'
+            . '<div class="allmap-body"><div class="allmap-title"><strong class="allmap-name" title="' . h($name) . '">' . $caption . '</strong>'
+            . community_list_heart($sid, $name, $favs) . list_add_button($sid, $name) . '</div>'
             . '<span class="allmap-meta">' . h(allmaps_size_text((int) $index['sizes'][$i])) . ' · <time datetime="' . h(date('Y-m-d', $index['times'][$i])) . '">'
-            . h(date('Y-m-d', $index['times'][$i])) . '</time></span>';
+            . h(date('Y-m-d', $index['times'][$i])) . '</time>'
+            // the measure the cards are ordered by
+            . (isset($measures[$i]) ? ' · ' . h(str_starts_with($sort, 'area') ? fmt_num($measures[$i][0]) . ' × ' . fmt_num($measures[$i][1])
+                : t('allmaps_polys', fmt_num($measures[$i][2]))) : '') . '</span>'
+            . (isset($credits[$lower]) ? '<span class="allmap-meta allmap-credit" title="' . h(t('up_credit_hint')) . '">' . site_icon('upload') . ' '
+                . h(t($credits[$lower]['kind'] === 'updated' ? 'up_credit_line_upd' : 'up_credit_line', $credits[$lower]['name'])) . '</span>' : '');
         if ($rated) echo '<span class="allmap-score">' . map_list_stars($scores, $name, [$sid], $mine) . '</span>';
         $actions = ($zip ? allmaps_zip_link($sid, $name, true) : '') . map_rotation_action($sid, $name, $in, $request);
         if ($actions !== '') echo '<div class="allmap-actions">' . $actions . '</div>';
         echo '</div></li>';
     }
-    echo '</ul></div>' . pager($page, $pages, $params);
+    echo '</ul>';
+    if ($many) {
+        // the names of every map found, for "Select all found", when they fit into one addition
+        $every = $pages > 1 && count($found) <= LIST_MANY_MAX ? array_map(static fn(int $i): string => (string) $index['names'][$i], $found) : [];
+        echo '<div class="ml-bulk" data-ml-bulk="' . h(url(['s' => $sid, 'p' => 'lists', 'op' => 'many', 'back' => community_here()])) . '" data-ml-server="' . (int) $sid
+            . '" data-ml-max="' . LIST_MANY_MAX . '" data-count-text="' . h(t('ml_selected_n', '%s')) . '" data-title-text="' . h(t('ml_many_title', '%s'))
+            . '" data-go-text="' . h(t('ml_many_go', '%s')) . '" data-max-text="' . h(t('ml_many_max', fmt_num(LIST_MANY_MAX)))
+            . '" data-open-text="' . h(t('ml_many_open')) . '" data-close-text="' . h(t('ml_close')) . '"'
+            . ($every ? ' data-ml-all="' . h(json_encode($every, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '"' : '') . ' hidden>'
+            . '<span class="ml-bulk-count" data-ml-count aria-live="polite"></span>'
+            . '<span class="ml-bulk-tools"><button type="button" class="btn small" data-ml-page>' . site_icon('check') . h(t('ml_select_page')) . '</button>'
+            . ($every ? '<button type="button" class="btn small" data-ml-every>' . site_icon('check') . h(t('ml_select_all', fmt_num(count($every)))) . '</button>' : '')
+            . '<button type="button" class="btn small" data-ml-clear>' . site_icon('reset') . h(t('ml_select_clear')) . '</button></span>'
+            . '<button type="button" class="primary ml-bulk-add" data-ml-add>' . site_icon('plus') . h(t('ml_add')) . '</button>'
+            . '<button type="button" class="ml-bulk-end" data-ml-end title="' . h(t('ml_select_end')) . '" aria-label="' . h(t('ml_select_end')) . '">' . site_icon('reject') . '</button>'
+            . '<p class="ml-bulk-help dim small">' . h(t('ml_select_help')) . '</p></div>';
+    }
+    echo '</div>' . pager($page, $pages, $params);
     page_foot();
 }
 
@@ -157,13 +198,13 @@ function allmaps_pack_bar(int $sid): void
     // archives nobody prepared yet: an admin sees where to do it, a visitor nothing
     if (!$state['fresh'] && !allmaps_pack_begun($sid)) {
         if (!is_admin()) return;
-        echo '<section class="card allmaps-pack" aria-label="' . h(t('allmaps_pack')) . '"><span class="allmaps-pack-title">' . site_icon('download') . ' '
-            . h(t('allmaps_pack')) . '</span><span class="dim">' . h(t('allmaps_pack_state_none')) . '</span><a class="action" href="'
+        echo '<section class="card allmaps-pack" aria-labelledby="allmaps-pack-title"><h2 class="allmaps-pack-title" id="allmaps-pack-title">' . site_icon('box') . ' '
+            . h(t('allmaps_pack')) . '</h2><span class="dim">' . h(t('allmaps_pack_state_none')) . '</span><a class="action" href="'
             . h(url(['p' => 'admin', 'a' => 'settings']) . '#allmaps') . '">' . site_icon('box') . ' ' . h(t('allmaps_pack_build')) . '</a></section>';
         return;
     }
-    echo '<section class="card allmaps-pack" aria-label="' . h(t('allmaps_pack')) . '"><span class="allmaps-pack-title">' . site_icon('download') . ' '
-        . h(t('allmaps_pack')) . '</span>';
+    echo '<section class="card allmaps-pack" aria-labelledby="allmaps-pack-title"><h2 class="allmaps-pack-title" id="allmaps-pack-title">' . site_icon('box') . ' '
+        . h(t('allmaps_pack')) . '</h2>';
     if ($state['fresh']) {
         foreach ($variants as $variant) {
             $v = $state['variants'][$variant];

@@ -6,7 +6,9 @@
 // field a robot fills in gives it away. The moderators answer under Reports (pages/reports.php).
 declare(strict_types=1);
 
-const MAP_REPORT_KINDS = ['duplicate', 'broken', 'content', 'stolen', 'details', 'other'];
+// 7.5.0: 'rotation' asked to take the map out of the server's rotation: since the second part of 7.5.0 that is a request
+// (lib/requests.php, kind unrotate); the reports sent before it keep their kind and its words
+const MAP_REPORT_KINDS = ['duplicate', 'broken', 'content', 'stolen', 'details', 'rotation', 'other'];
 
 function map_reports_ready(): bool
 {
@@ -30,7 +32,8 @@ function map_report_kind_label(string $kind): string
     return in_array($kind, MAP_REPORT_KINDS, true) ? t('map_report_' . $kind) : $kind;
 }
 
-// folded under the map, as a run's report under the run: the kind, the words, the verification, the limit
+// folded under the map, as a run's report under the run: the kind, the words, then at the bottom the limit,
+// the verification and the button (a verification stays valid for minutes only: it comes after the words)
 function map_report_form(string $map): void
 {
     if (!map_reports_ready() || report_mode() === 'off') return;
@@ -43,9 +46,10 @@ function map_report_form(string $map): void
     echo '<details class="card fold-card report-map" id="report"><summary>' . site_icon('flag') . '<strong>' . h(t('map_report')) . '</strong>'
         . '<span>' . h(t('map_report_hint')) . '</span></summary>'
         . '<form method="post" class="report-form" action="' . h(url(['p' => 'map', 'map' => $map])) . '">' . csrf_field()
-        . '<input type="hidden" name="map_report" value="1"><div class="report-fields">'
+        . '<input type="hidden" name="map_report" value="1">'
         . '<fieldset class="report-kinds"><legend>' . h(t('map_report_kind')) . '</legend>';
     foreach (MAP_REPORT_KINDS as $kind) {
+        if ($kind === 'rotation') continue;
         echo '<label class="report-kind"><input type="radio" name="kind" value="' . $kind . '" required><span><strong>' . h(t('map_report_' . $kind))
             . '</strong><small>' . h(t('map_report_' . $kind . '_hint')) . '</small></span></label>';
     }
@@ -53,7 +57,7 @@ function map_report_form(string $map): void
         . ' placeholder="' . h(t('map_report_placeholder')) . '"></textarea></label>'
         // a person does not see this field and leaves it empty
         . '<div class="hp-field" aria-hidden="true"><label>Leave empty <input type="text" name="hp_extra" tabindex="-1" autocomplete="off"></label></div>'
-        . '</div><div class="report-verify">';
+        . '<div class="report-foot"><small class="dim">' . site_icon('clock') . ' ' . h(t('report_limit')) . '</small><div class="report-verify">';
     if ($provider) {
         echo captcha_widget('report', true);
     } else {
@@ -63,8 +67,7 @@ function map_report_form(string $map): void
             . h(url(['p' => 'api', 'f' => 'reportimg', 'nonce' => $nonce, 'map' => $map])) . '">'
             . '<input required minlength="6" maxlength="6" size="7" autocomplete="off" autocapitalize="characters" spellcheck="false" name="code"></span></label>';
     }
-    echo '</div><div class="report-foot"><small class="dim">' . site_icon('clock') . ' ' . h(t('report_limit')) . '</small>'
-        . '<button class="primary" name="report" value="1">' . site_icon('flag') . h(t('report_send')) . '</button></div></form></details>';
+    echo '</div><button class="primary" name="report" value="1">' . site_icon('flag') . h(t('report_send')) . '</button></div></form></details>';
 }
 
 function submit_map_report(string $map): void
@@ -73,7 +76,8 @@ function submit_map_report(string $map): void
     $reason = trim(post_str('reason', 801));
     $kind = post_str('kind', 16);
     $length = mb_strlen($reason);
-    $ok = map_reports_allowed() && csrf_ok() && in_array($kind, MAP_REPORT_KINDS, true) && $length >= 10 && $length <= 800;
+    $ok = map_reports_allowed() && csrf_ok() && in_array($kind, MAP_REPORT_KINDS, true) && $length >= 10 && $length <= 800
+        && $kind !== 'rotation';
     if ($ok && captcha_for('report')) {
         $ok = captcha_valid('report');
     } elseif ($ok) {

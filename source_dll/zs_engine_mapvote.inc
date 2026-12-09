@@ -573,12 +573,12 @@ var
   function RunWord(Count: LongInt): AnsiString;
   begin
     if Count = 1 then
-      Result := '1 run'
+      Result := '1 attempt'
     else
-      Result := IntToStr(Count) + ' runs';
+      Result := IntToStr(Count) + ' attempts';
   end;
 
-  { the records of an account on a map in every mode: a run started, a time that counts, the runs }
+  { the records of an account on a map in every mode: an attempt, a time that counts, the attempts }
   procedure TimesOf(Id: LongInt; const Map: AnsiString; out AnyRun, AnyTime: Boolean; out Count: LongInt);
   var
     Md, Pl: LongInt;
@@ -676,7 +676,7 @@ begin
           TimesOf(Me, Name, Started, Timed, Runs);
           Keep := not Started and not Timed;
           if (M >= 0) and (DB.Maps[M].ClimbAttempts > 0) then
-            Note := Format('%s has not played %s yet (others started %s there)', [Who, Name,
+            Note := Format('%s has not played %s yet (others made %s there)', [Who, Name,
               RunWord(DB.Maps[M].ClimbAttempts)])
           else
             Note := Format('%s has not played %s yet', [Who, Name]);
@@ -694,7 +694,7 @@ begin
         begin
           Keep := not SomebodyTimed(Name);
           if (M >= 0) and (DB.Maps[M].ClimbAttempts > 0) then
-            Note := Format('nobody has finished %s yet (%s started)', [Name, RunWord(DB.Maps[M].ClimbAttempts)])
+            Note := Format('nobody has finished %s yet (%s)', [Name, RunWord(DB.Maps[M].ClimbAttempts)])
           else
             Note := Format('nobody has finished %s yet', [Name]);
         end;
@@ -735,6 +735,11 @@ begin
           else
             Note := Format('%s has %d.%d stars from %d votes on the website', [Name, Stars div 10, Stars mod 10, Votes]);
         end;
+      MVF_RANKED:
+        begin
+          Keep := ClimbMapScores(M);
+          Note := Format('%s gives points (difficulty %d)', [Name, ClimbTierOf(M)]);
+        end;
       MVF_CHASE:
         begin
           { the mode where the player is closest to the record (COOP needs a squad) }
@@ -772,7 +777,7 @@ begin
   if n = 0 then
   begin
     case Filter of
-      MVF_UNPLAYED: Why := 'You have started runs on every map of the list';
+      MVF_UNPLAYED: Why := 'You have an attempt on every map of the list';
       MVF_UNCAPPED: Why := 'You have a time on every map of the list';
       MVF_UNCAPPED_ALL: Why := 'Every map of the list has been finished';
       MVF_UNCAPPED_HERE: Why := 'Every map of the list has been finished by a player here';
@@ -781,6 +786,7 @@ begin
       MVF_HARD: Why := 'No map of the list is rated hard (difficulty 3-6)';
       MVF_RATED: Why := 'No map of the list has 4 stars from the votes on the website yet';
       MVF_CHASE: Why := Format('None of your times is within %d%% of a record', [MV_CHASE_PERCENT]);
+      MVF_RANKED: Why := 'No other map of the list gives points';
     else
       Why := 'There is no map to pick';
     end;

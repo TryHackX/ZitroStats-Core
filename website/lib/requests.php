@@ -66,8 +66,16 @@ function requests_offered(): bool
     return $s['req_rotation'] || $s['req_coop'];
 }
 
+// 7.5.0: the kinds of requests the database takes ('unrotate': to take a map out of the rotation, tools/community.sql)
+function request_kinds(): array
+{
+    return social_ready('unrotate') ? ['rotation', 'unrotate', 'coop'] : REQUEST_KINDS;
+}
+
 function request_can_decide(string $kind): bool
 {
+    // 7.5.0: taking a map out of the rotation is an admin's decision (moderators see that)
+    if ($kind === 'unrotate') return is_admin();
     return $kind === 'rotation' ? rotation_can_add() : coop_can_decide();
 }
 
@@ -142,13 +150,28 @@ function requests_open_for(int $sid, string $kind, array $names): array
     return $out;
 }
 
-// the open requests this visitor may decide (the badge of the moderation's menu entry and tab)
+// the open requests and the maps of the players' difficulty this visitor may decide (the badge of the moderation's
+// menu entry and tab)
 function requests_open_count(): int
 {
     static $n;
     if ($n !== null) return $n;
+    $n = requests_maps_open_count();
+    try {
+        if (tier_view_on()) $n += tier_reviews_count();
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: the difficulty votes: ' . $e->getMessage());
+    }
+    return $n;
+}
+
+// the open requests of the kinds the viewer decides
+function requests_maps_open_count(): int
+{
+    static $n;
+    if ($n !== null) return $n;
     if (!requests_ready()) return $n = 0;
-    $kinds = array_values(array_filter(REQUEST_KINDS, 'request_can_decide'));
+    $kinds = array_values(array_filter(request_kinds(), 'request_can_decide'));
     if (!$kinds) return $n = 0;
     try {
         return $n = (int) val("SELECT COUNT(*) FROM zs_web_requests WHERE state='open' AND kind IN ('" . implode("','", $kinds) . "')");
@@ -161,6 +184,14 @@ function requests_open_count(): int
 // folders that the rotation does not have yet, for coop a map of Climb that is not coop yet.
 function request_map(int $sid, string $kind, string $map): string
 {
+    // 7.5.0: a map of the rotation, by the name the rotation has
+    if ($kind === 'unrotate') {
+        if (!rotation_ready($sid)) throw new CommunityRefusal(404, t('req_no_rotation'));
+        foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
+            if (is_array($row) && is_string($row['name'] ?? null) && mb_strtolower($row['name'], 'UTF-8') === mb_strtolower($map, 'UTF-8')) return $row['name'];
+        }
+        throw new CommunityRefusal(409, t('req_not_in_rotation'));
+    }
     if ($kind === 'rotation') {
         if (!rotation_ready($sid)) throw new CommunityRefusal(404, t('req_no_rotation'));
         $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
@@ -183,9 +214,9 @@ function request_make(int $sid, string $kind, string $map): array
     $viewer = community_viewer();
     if ($viewer === null) throw new CommunityRefusal(401, t('req_signin'));
     if (!requests_ready()) throw new CommunityRefusal(503, t('community_off'));
-    if (!in_array($kind, REQUEST_KINDS, true)) throw new CommunityRefusal(400, t('failed'));
+    if (!in_array($kind, request_kinds(), true)) throw new CommunityRefusal(400, t('failed'));
     $s = community_settings();
-    if (!$s[$kind === 'rotation' ? 'req_rotation' : 'req_coop']) throw new CommunityRefusal(403, t('req_off'));
+    if (!$s[['rotation'=>'req_rotation', 'unrotate'=>'req_unrotate', 'coop'=>'req_coop'][$kind]]) throw new CommunityRefusal(403, t('req_off'));
     $name = request_map($sid, $kind, $map);
     $target = mb_strtolower($name, 'UTF-8');
     return community_atomic(static function () use ($viewer, $s, $sid, $kind, $name, $target) {
@@ -216,7 +247,7 @@ function request_make(int $sid, string $kind, string $map): array
         $id = (int) db()->lastInsertId();
         $added = q('INSERT IGNORE INTO zs_web_request_votes (request_id, owner, created) VALUES (?, UNHEX(?), ?)', [$id, $viewer['owner'], $now])->rowCount();
         $votes = (int) val('SELECT COUNT(*) FROM zs_web_request_votes WHERE request_id=?', [$id]);
-        $message = !$added ? t('req_already') : t($votes > 1 ? 'req_supported' : ($kind === 'rotation' ? 'req_sent_rotation' : 'req_sent_coop'), $name);
+        $message = !$added ? t('req_already') : t($votes > 1 ? ($kind === 'unrotate' ? 'req_supported_unrotate' : 'req_supported') : 'req_sent_' . $kind, $name);
         return ['id'=>$id, 'votes'=>$votes, 'message'=>$message, 'badge'=>request_badge($kind, $votes)];
     });
 }
@@ -229,7 +260,7 @@ function request_badge_text(int $votes, bool $mine): string
 // what stands in place of the button once the player asked (or supported the request of others)
 function request_badge(string $kind, int $votes): string
 {
-    return '<span class="badge info request-badge" title="' . h(t('req_wait_hint')) . '">' . site_icon($kind === 'coop' ? 'teams' : 'pending') . ' '
+    return '<span class="badge info request-badge" title="' . h(t($kind === 'unrotate' ? 'req_wait_hint_admin' : 'req_wait_hint')) . '">' . site_icon($kind === 'coop' ? 'teams' : 'pending') . ' '
         . h($kind === 'coop' ? t('req_coop_waiting', $votes) : request_badge_text($votes, true)) . '</span>';
 }
 
@@ -278,6 +309,22 @@ function request_decide(int $id, bool $approve, string $reason, array $actor): s
             community_log($actor, 'request_no', null, $sid, $kind, (string) $r['target'], $name . ($reason !== '' ? ' · ' . $reason : ''));
             return t('req_rejected_one', $name);
         }
+        if ($kind === 'unrotate') {
+            if (!rotation_has($sid, $name)) {
+                requests_close_for($sid, 'unrotate', $name, $actor, '', 'ok');
+                return t('req_was_done', $name);
+            }
+            try {
+                $job = rotation_remove_map($sid, $name, $actor, $id, count($voters));
+            } catch (DomainException $e) {
+                throw new CommunityRefusal(409, $e->getMessage());
+            }
+            // approved now; its players hear of it once the game host removed the map (requests_sync)
+            q("UPDATE zs_web_requests SET state='approved', open_key=NULL, decided_at=?, decided_by=?, decided_type=?, job=?, result='' WHERE id=?",
+                [time(), mb_substr($actor[2], 0, 64), $type, $job, $id]);
+            community_log($actor, 'request_ok', null, $sid, $kind, (string) $r['target'], $name);
+            return t('req_approved_unrotate', $name, ROTATION_UNDO_SECONDS);
+        }
         if ($kind === 'rotation') {
             if (rotation_has($sid, $name)) {
                 requests_close_for($sid, 'rotation', $name, $actor, '', 'ok');
@@ -316,7 +363,7 @@ function rotation_add_map(int $sid, string $name, array $actor, int $request = 0
     $job = ['action'=>'add', 'revision'=>(string) $catalog['revision'], 'name'=>$name];
     // an approved request has one job: the decision's transaction may run again (a deadlock), the job is queued
     // and logged once
-    $id = $request > 0 ? substr(hash('sha256', ZS_ROOT . '|request|' . $sid . '|' . $request), 0, 32) : null;
+    $id = $request > 0 ? request_job_id($sid, $request) : null;
     if ($id === null || !rotation_job_known($dir, $id)) {
         $id = rotation_queue($dir, $job, $id);
         $entry = rotation_log_entry($dir, $catalog, $job);
@@ -335,6 +382,34 @@ function rotation_add_map(int $sid, string $name, array $actor, int $request = 0
         error_log('ZitroStats website: after the rotation add of ' . $name . ': ' . $e->getMessage());
     }
     return $id;
+}
+
+// 7.5.0: takes $name out of the rotation of $sid for an approved request: the removal of Admin -> Maplist (it waits
+// ROTATION_UNDO_SECONDS in the game host's inbox; "Restore" there cancels it) and its log. One job a request: the
+// decision's transaction may run again. The job's id.
+function rotation_remove_map(int $sid, string $name, array $actor, int $request, int $votes): string
+{
+    $dir = rotation_dir($sid);
+    $catalog = rotation_catalog($sid);
+    if (!$dir || !$catalog) throw new DomainException(rot_label('This server has no rotation the website changes.', 'Ten serwer nie ma rotacji zmienianej przez stronę.'));
+    $id = request_job_id($sid, $request);
+    if (!rotation_job_known($dir, $id)) {
+        $job = ['action'=>'remove', 'revision'=>(string) $catalog['revision'], 'name'=>$name, 'not_before'=>time() + ROTATION_UNDO_SECONDS];
+        $id = rotation_queue($dir, $job, $id);
+        $entry = rotation_log_entry($dir, $catalog, $job) + ['request'=>$request, 'votes'=>$votes];
+        if ($actor[0] !== 'admin') $entry['who'] = $actor[2] . ' (mod)';
+        rotation_log($sid, $entry);
+    }
+    return $id;
+}
+
+// 7.5.0: the job of approved request $request: the same for each run of its decision's transaction, and with the
+// request's creation in it, since the game host keeps the results of old jobs while a database restored from a
+// backup numbers its requests again (an old result would pass for the new job)
+function request_job_id(int $sid, int $request): string
+{
+    $created = (int) val('SELECT created FROM zs_web_requests WHERE id=?', [$request]);
+    return substr(hash('sha256', ZS_ROOT . '|request|' . $sid . '|' . $request . '|' . $created), 0, 32);
 }
 
 // a job of the website the game host has: waiting, at work or done
@@ -372,6 +447,41 @@ function requests_sync(?int $only = null): void
                         request_failed((int) $r['id'], $sid, 'rotation', (string) $r['name'], (string) ($res['message'] ?? ''));
                     }
                 }
+                // 7.5.0: the requests to take a map out: done another way (the map left the rotation), done by their removal
+                // (the players hear of it only now), failed, or cancelled by "Restore" of Admin -> Maplist (open again)
+                if (social_ready('unrotate')) {
+                    foreach (rows("SELECT name FROM zs_web_requests WHERE server_id=? AND kind='unrotate' AND state='open'", [$sid]) as $r) {
+                        if (!rotation_has($sid, (string) $r['name'])) requests_close_for($sid, 'unrotate', (string) $r['name'], null, '', 'ok');
+                    }
+                    foreach (rows("SELECT id, name, target, job FROM zs_web_requests WHERE server_id=? AND kind='unrotate' AND state='approved' AND result=''
+                        AND job<>'' AND decided_at>?", [$sid, $now - REQUEST_RESULT_DAYS * 86400]) as $r) {
+                        if (!preg_match('/^[a-f0-9]{32}$/D', (string) $r['job'])) continue;
+                        $res = read_json_file($dir . '/jobs/' . $r['job'] . '.json', [], 4);
+                        $status = (string) ($res['status'] ?? '');
+                        if ($status === 'ok' || !rotation_has($sid, (string) $r['name'])) {
+                            if (q("UPDATE zs_web_requests SET result='ok' WHERE id=? AND result=''", [(int) $r['id']])->rowCount()) {
+                                notify(request_voters((int) $r['id']), 'req_ok_unrotate', $sid, (string) $r['name']);
+                            }
+                        } elseif ($status === 'error') {
+                            request_failed((int) $r['id'], $sid, 'unrotate', (string) $r['name'], (string) ($res['message'] ?? ''));
+                        } elseif (!rotation_job_known($dir, (string) $r['job'])) {
+                            try {
+                                q("UPDATE zs_web_requests SET state='open', open_key=CONCAT(kind, ':', target), decided_at=0, decided_by='', decided_type=NULL,
+                                    job='', result='' WHERE id=? AND state='approved'", [(int) $r['id']]);
+                            } catch (PDOException $e) {
+                                if ((string) $e->getCode() !== '23000') throw $e;
+                                // a player asked again while the removal waited: its players support that request now
+                                $other = (int) val('SELECT id FROM zs_web_requests WHERE server_id=? AND open_key=?', [$sid, 'unrotate:' . $r['target']]);
+                                if ($other > 0) {
+                                    q('INSERT IGNORE INTO zs_web_request_votes (request_id, owner, created) SELECT ?, owner, created FROM zs_web_request_votes WHERE request_id=?',
+                                        [$other, (int) $r['id']]);
+                                    q('DELETE FROM zs_web_request_votes WHERE request_id=?', [(int) $r['id']]);
+                                    q("DELETE FROM zs_web_requests WHERE id=? AND state='approved'", [(int) $r['id']]);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (has_table('zs_climb_maps') && has_table('zs_climb_decisions')) {
                 // the engine's tables and these may have been made with other default collations
@@ -387,15 +497,28 @@ function requests_sync(?int $only = null): void
                     else request_failed((int) $r['id'], $sid, 'coop', (string) $r['name'], $result);
                 }
             }
+            // 7.5.0: the runners hear of the decisions the game applied to their runs (lib/run_review.php)
+            if (has_table('zs_climb_decisions')) run_notices_sync($sid);
+            // 7.5.0: a difficulty set from the players' votes: its voters hear of it once the game applied it
+            if (social_ready('tiers') && has_table('zs_climb_decisions')) tier_reviews_sync($sid);
             // an approved request whose result never came (the game host gone, its job lost) fails at last, unless
             // the map got what was asked for anyway
             foreach (rows("SELECT id, kind, name FROM zs_web_requests WHERE server_id=? AND state='approved' AND result=''
                 AND decided_at<=? LIMIT 200", [$sid, $now - REQUEST_RESULT_DAYS * 86400]) as $r) {
                 $kind = (string) $r['kind'];
                 $name = (string) $r['name'];
-                $done = $kind === 'rotation' ? rotation_ready($sid) && rotation_has($sid, $name) : (climb_map_kind($sid, $name)['kind'] ?? '') === 'coop';
-                if ($done) q("UPDATE zs_web_requests SET result='ok' WHERE id=?", [(int) $r['id']]);
-                else request_failed((int) $r['id'], $sid, $kind, $name, 'No result from the game server in ' . REQUEST_RESULT_DAYS . ' days');
+                $done = match ($kind) {
+                    'rotation' => rotation_ready($sid) && rotation_has($sid, $name),
+                    'unrotate' => rotation_ready($sid) && !rotation_has($sid, $name),
+                    default => (climb_map_kind($sid, $name)['kind'] ?? '') === 'coop',
+                };
+                if ($done) {
+                    q("UPDATE zs_web_requests SET result='ok' WHERE id=?", [(int) $r['id']]);
+                    // the players of a removal hear of it once it is done (the others heard at the approval)
+                    if ($kind === 'unrotate') notify(request_voters((int) $r['id']), 'req_ok_unrotate', $sid, $name);
+                } else {
+                    request_failed((int) $r['id'], $sid, $kind, $name, 'No result from the game server in ' . REQUEST_RESULT_DAYS . ' days');
+                }
             }
         } catch (Throwable $e) {
             error_log('ZitroStats website: requests of server ' . $sid . ': ' . $e->getMessage());
@@ -438,7 +561,7 @@ function requests_admin_note(int $sid, string $kind): string
     if (!requests_ready()) return '';
     $n = (int) val("SELECT COUNT(*) FROM zs_web_requests WHERE server_id=? AND kind=? AND state='open'", [$sid, $kind]);
     if (!$n) return '';
-    return '<div class="note info request-note">' . site_icon($kind === 'coop' ? 'teams' : 'upload') . ' ' . h(t('req_admin_note_' . $kind, $n))
+    return '<div class="note info request-note">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload') . ' ' . h(t('req_admin_note_' . $kind, $n))
         . ' <a href="' . h(url(['s'=>$sid, 'p'=>'moderate', 't'=>'requests', 'kind'=>$kind, 'fs'=>$sid])) . '">' . h(t('req_admin_open')) . '</a></div>';
 }
 
@@ -452,7 +575,9 @@ function map_rotation_action(int $sid, string $name, ?bool $in = null, $request 
     if (all_servers_view() || !rotation_ready($sid)) return '';
     $in ??= rotation_has($sid, $name);
     if (is_admin()) return rotation_button($sid, $name, (string) rotation_catalog($sid)['revision'], $in);
-    if ($in || !community_ready()) return '';
+    // 7.5.0: a map of the rotation: a player may ask to take it out (the map's own page, not the rows of a list)
+    if ($in) return $request === false ? map_unrotate_action($sid, $name, $class) : '';
+    if (!community_ready()) return '';
     $server = registered_servers()[$sid]['name'] ?? '';
     if (rotation_can_add()) {
         return rotation_texts() . '<form method="post" class="rotation-action' . ($class !== '' ? ' ' . $class : '') . '" data-rotation-add data-map="' . h($name) . '"'
@@ -478,16 +603,33 @@ function map_coop_action(int $sid, string $name, string $kind, $request = false,
     return request_form($sid, 'coop', $name, is_array($request) ? (int) $request['votes'] : 0, registered_servers()[$sid]['name'] ?? '', $class);
 }
 
+// 7.5.0: "Ask to take it out of the rotation" for a player on a map of the rotation ('' otherwise): a request of
+// the kind unrotate that others support and an admin decides; the badge once asked
+function map_unrotate_action(int $sid, string $name, string $class = ''): string
+{
+    if (!community_ready() || !requests_ready() || !social_ready('unrotate') || !community_set('req_unrotate') || community_viewer() === null) return '';
+    $request = requests_open_for($sid, 'unrotate', [$name])[mb_strtolower($name, 'UTF-8')] ?? null;
+    if (is_array($request) && $request['mine']) return request_badge('unrotate', $request['votes']);
+    return request_form($sid, 'unrotate', $name, is_array($request) ? (int) $request['votes'] : 0, registered_servers()[$sid]['name'] ?? '', $class);
+}
+
+// the badge of a request's kind in the tables (Moderation, the player's requests)
+function request_kind_badge(string $kind): string
+{
+    return '<span class="badge ' . (['coop'=>'warn', 'unrotate'=>'bad'][$kind] ?? 'info') . '">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload')
+        . ' ' . h(t('req_kind_' . $kind)) . '</span>';
+}
+
 function request_form(int $sid, string $kind, string $name, int $votes, string $server, string $class = ''): string
 {
-    $label = $votes > 0 ? t('req_support', $votes) : t($kind === 'rotation' ? 'req_rotation_btn' : 'req_coop_btn');
-    $question = $votes > 0 ? t('req_support_question', $name) : t($kind === 'rotation' ? 'req_rotation_question' : 'req_coop_question', $name, $server);
+    $label = $votes > 0 ? t('req_support', $votes) : t('req_' . $kind . '_btn');
+    $question = $votes > 0 ? t($kind === 'unrotate' ? 'req_support_question_unrotate' : 'req_support_question', $name) : t('req_' . $kind . '_question', $name, $server);
     return '<form method="post" class="rotation-action request-form' . ($class !== '' ? ' ' . $class : '') . '" data-request data-map="' . h($name) . '"'
-        . ' data-title="' . h(t($kind === 'rotation' ? 'req_rotation_title' : 'req_coop_title')) . '" data-question="' . h($question) . '"'
+        . ' data-title="' . h(t('req_' . $kind . '_title')) . '" data-question="' . h($question) . '"'
         . ' data-ok="' . h($votes > 0 ? t('req_support_ok') : t('req_send')) . '" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">' . csrf_field()
         . '<input type="hidden" name="op" value="request"><input type="hidden" name="kind" value="' . $kind . '">'
         . '<input type="hidden" name="map" value="' . h($name) . '"><input type="hidden" name="back" value="' . h(community_here()) . '">'
-        . '<button class="btn small" type="submit">' . site_icon($kind === 'rotation' ? 'upload' : 'teams') . ' ' . h($label) . '</button></form>';
+        . '<button class="btn small" type="submit">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload') . ' ' . h($label) . '</button></form>';
 }
 
 // ---------------- notifications ----------------
@@ -538,6 +680,10 @@ function notify_view(array $n): array
         case 'req_ok_coop': return ['teams', t('nt_coop_ok', $map, $server), $link];
         case 'req_no_coop': return ['reject', t('nt_coop_no', $map, $server) . $reason, $link];
         case 'req_failed_coop': return ['ban', t('nt_coop_failed', $map, $server), $link];
+        // 7.5.0: a map out of the rotation (approved: told once the game host removed it)
+        case 'req_ok_unrotate': return ['check', t('nt_unrot_ok', $map, $server), $link];
+        case 'req_no_unrotate': return ['reject', t('nt_unrot_no', $map, $server) . $reason, $link];
+        case 'req_failed_unrotate': return ['ban', t('nt_unrot_failed', $map, $server), $link];
         // what the moderation did to the player's ratings: one rating by its name, several by their number
         case 'mod_hide': case 'mod_restore': case 'mod_approve':
             $many = (int) $detail > 1 || $map === '';
@@ -547,8 +693,39 @@ function notify_view(array $n): array
             [$until, $why] = array_pad(explode('|', $detail, 2), 2, '');
             $when = (int) $until >= COMMUNITY_FOREVER ? t('nt_forever') : community_date((int) $until);
             return ['ban', t($n['kind'] === 'block_rate' ? 'nt_block_rate' : 'nt_block_fav', $when) . ($why !== '' ? ' ' . t('blocked_reason', $why) : ''), url(['p'=>'account'])];
+        // 7.5.0: a list of maps the moderation hid or restored (target: its title, detail: "id|reason")
+        case 'list_hide': case 'list_show':
+            [$lid, $why] = array_pad(explode('|', $detail, 2), 2, '');
+            $where = ctype_digit($lid) && $sid > 0 ? url(['s'=>$sid, 'p'=>'list', 'id'=>(int) $lid]) : '';
+            return [$n['kind'] === 'list_hide' ? 'hidden' : 'check', t('nt_' . $n['kind'], $map) . ($n['kind'] === 'list_hide' && $why !== '' ? ' ' . t('blocked_reason', $why) : ''), $where];
+        // 7.5.0: the difficulty of a map set from the players' votes (lib/social.php tier_reviews_sync; detail: the level)
+        case 'tier_set': return ['difficulty', t('nt_tier_set', $map, tier_name((int) $detail), $server), $link !== '' ? $link . '#tier-vote' : ''];
+        // 7.5.0: a decision about the player's run the game applied (lib/run_review.php run_notices_sync; detail: run|ms|who|reason)
+        case 'run_ok': case 'run_no':
+            [$runId, $ms, $who, $why] = array_pad(explode('|', $detail, 4), 4, '');
+            $mod = str_starts_with($who, 'mod:') ? (int) substr($who, 4) : 0;
+            $by = $mod > 0 ? t('run_nt_by_mod', (member_names([$mod])[$mod] ?? '') ?: '#' . $mod) : t('run_nt_by_admin');
+            return [$n['kind'] === 'run_ok' ? 'check' : 'reject', t('nt_' . $n['kind'], fmt_ms((int) $ms), $map, $server, $by)
+                . ($n['kind'] === 'run_no' && $why !== '' ? ' ' . t('blocked_reason', $why) : ''),
+                ctype_digit($runId) && $sid > 0 ? url(['s'=>$sid, 'p'=>'run', 'run'=>(int) $runId]) : ''];
+        // 7.5.0: what a followed player did, and a time of the member's own another player beat (lib/follows.php)
+        case 'fw_climb': case 'fw_upload': case 'fw_rank': case 'fw_ach': case 'my_beaten':
+            return follow_notify_view($n, $server);
+        // 7.5.0: an admin decided a package the member sent (lib/uploads.php uploads_tell; target: the package,
+        // detail: its maps in the rotation, as files only and rejected)
+        case 'up_done': return ['upload', t('nt_up_done', $server, upload_done_text($detail)), url(['p'=>'account', 'tab'=>'uploads'])];
         case 'unblock_rate': return ['unlock', t('nt_unblock_rate'), ''];
         case 'unblock_fav': return ['unlock', t('nt_unblock_fav'), ''];
     }
     return ['flag', (string) $n['kind'], $link];
+}
+
+// 7.5.0: the colour of a notification: good news green, a refusal or a block red, a failure of the game host amber;
+// everything else (what the followed players did, a vote decided, a package installed) neutral
+function notify_tone(string $kind): string
+{
+    if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok'], true)) return 'ok';
+    if (str_starts_with($kind, 'req_failed')) return 'warn';
+    if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no'], true)) return 'bad';
+    return 'info';
 }

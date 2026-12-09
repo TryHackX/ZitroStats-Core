@@ -36,6 +36,8 @@ function rotation_submit_package(string $dir, int $sid): void
             rotation_input_error(rot_label('The server could not receive this ZIP. Check the file size.','Serwer nie odebrał paczki ZIP. Sprawdź rozmiar pliku.'));
         }
         $id = rotation_upload($dir, $sid, $policy);
+        // 7.5.0: the package goes on the signed-in member's page (lib/uploads.php)
+        uploads_record($sid, $id);
     } catch (DomainException $e) {
         if (rotation_wants_json()) {
             $payload = ['error'=>$e->getMessage()];
@@ -154,7 +156,7 @@ function rotation_upload_form(int $sid, array $policy, string $page = 'maplist')
     $size = $limit % 1048576 === 0 ? ($limit / 1048576).' MiB' : rotation_size($limit);
     $prompt = rot_label('Drop a ZIP here or choose a file','Upuść ZIP tutaj lub wybierz plik');
     echo '<details id="map-upload" class="card package-upload"'.(get_int('upload')===1?' open':'').'><summary>'
-        .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Zgłoś paczkę map')).'</strong><span>ZIP · '.h($size).'</span></summary>'
+        .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Wyślij paczkę map')).'</strong><span>ZIP · '.h($size).'</span></summary>'
         .'<form class="package-form" method="post" action="'.h(url(['s'=>$sid,'p'=>'maplist'])).'" enctype="multipart/form-data"'
         .' data-max="'.$limit.'" data-provider="'.h($provider['provider'] ?? '').'">'.csrf_field()
         .($page === 'allmaps' ? '<input type="hidden" name="back" value="allmaps">' : '')
@@ -179,10 +181,11 @@ function rotation_upload_form(int $sid, array $policy, string $page = 'maplist')
 
 // A submitted package for the moderator (7.4.0: a decision for each map). $others: the other servers of the
 // site with a rotation, where the chosen maps can be installed too (without their rotation).
-function rotation_review_card(array $review, string $fields, array $registered, array $others = []): void
+// $sender: who sent it signed in (uploads_senders(), 7.5.0), $time: when its review last changed
+function rotation_review_card(array $review, string $fields, array $registered, array $others = [], ?array $sender = null, int $time = 0): void
 {
-    $maps = $review['maps'];
-    $status = $review['status'];
+    $maps = (array)$review['maps'];
+    $status = (string)$review['status'];
     $duplicate = $status==='duplicate' || ($status==='pending' && in_array($review['blocked_reason'] ?? '', ['installed','pending'], true));
     if ($duplicate) $status='duplicate';
     $tone = match ($status) { 'approved'=>'ok', 'invalid','rejected'=>'bad', 'pending'=>'info', default=>'warn' };
@@ -192,6 +195,15 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     // a package a moderator approved on another server of the site (7.4.0)
     $origin = registered_servers()[(int)($review['origin'] ?? 0)]['name'] ?? '';
     if ($origin !== '') $zipSize .= '<small class="dim">'.h(sprintf(rot_label('from %s','z serwera %s'), $origin)).'</small>';
+    // the maps it holds, who sent it and when (a guest's or an older package has no sender)
+    $meta = '<small class="dim">'.h(count_label(count($maps), 'map', 'maps', 'mapa', 'mapy', 'map')).'</small>';
+    if ($sender !== null) {
+        $who = $sender['link'] !== '' ? '<a href="'.h($sender['link']).'">'.h($sender['name']).'</a>' : h($sender['name']);
+        $meta .= '<small class="dim">'.sprintf(h(rot_label('sent by %s','nadawca: %s')), $who).'</small>';
+        $time = $sender['created'];
+    }
+    if ($time > 0) $meta .= '<small class="dim">'.h(date('Y-m-d H:i', $time)).'</small>';
+    $zipSize = '<span class="package-meta">'.$meta.$zipSize.'</span>';
     echo '<details class="package-review"><summary><strong>'.h($title).'</strong>'.$zipSize.'<span class="badge '.$tone.'">'.h(rotation_status_label($status)).'</span></summary>'
         .'<div class="package-review-body">';
     $blocked = $review['blocked_reason'] ?? '';
@@ -222,9 +234,10 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         $profile = $registered[mb_strtolower($map['name'])] ?? null;
         $caption = $profile !== null ? map_link($profile) : h($map['name']);
         $metrics = [
-            rot_label('Dimensions','Wymiary')=>(int)$map['width'].' × '.(int)$map['height'],
-            rot_label('Polygons','Polygony')=>(int)$map['polygons'],
-            rot_label('Assets','Zasoby')=>count($map['assets']),
+            // a package the worker could not read has no figures of its maps
+            rot_label('Dimensions','Wymiary')=>isset($map['width'], $map['height']) ? (int)$map['width'].' × '.(int)$map['height'] : '–',
+            rot_label('Polygons','Polygony')=>isset($map['polygons']) ? (int)$map['polygons'] : '–',
+            rot_label('Assets','Zasoby')=>count((array)($map['assets'] ?? [])),
         ];
         if (isset($map['scenery'])) {
             $metrics[rot_label('Sceneries','Scenerie')] = ((int)$map['scenery']-count((array)($map['scenery_removed'] ?? []))).' / '.(int)$map['scenery'];
@@ -257,10 +270,10 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         if (!empty($map['missing'])) rotation_review_paths(sprintf(rot_label('Missing assets of %s','Brakujące zasoby: %s'), $map['name']), $map['missing']);
         if (!empty($map['conflicts'])) rotation_review_paths(sprintf(rot_label('Conflicting files of %s','Konflikty plików: %s'), $map['name']), $map['conflicts']);
     }
-    if (!$perMap && $review['conflicts']) rotation_review_paths(rot_label('Conflicting files','Konflikty plików'), $review['conflicts']);
+    if (!$perMap && !empty($review['conflicts'])) rotation_review_paths(rot_label('Conflicting files','Konflikty plików'), $review['conflicts']);
     if (!empty($review['unused'])) rotation_review_paths(rot_label('Files no map uses (left out)','Pliki nieużywane przez mapy (pominięte)'), $review['unused']);
     if (!empty($review['updates'])) rotation_review_paths(rot_label('Maps to replace','Mapy do zastąpienia'), $review['updates'], true);
-    if ($review['files']) rotation_review_manifest($review);
+    if (!empty($review['files'])) rotation_review_manifest($review);
     if ($duplicate && !$installing) {
         echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
             .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete').h(rot_label('Remove duplicate','Usuń duplikat')).'</button></div></form>';
@@ -300,7 +313,7 @@ function rotation_package_choices(string $dir, string $ref): array
     $review = read_json_file($dir.'/reviews/'.$ref.'.json', [], 16);
     $maps = array_values((array)($review['maps'] ?? []));
     if (!$maps || ($review['status'] ?? '') !== 'pending') {
-        rotation_input_error(rot_label('The submission changed. Refresh first.','Zgłoszenie zmieniło się. Odśwież stronę.'));
+        rotation_input_error(rot_label('The submission changed. Refresh first.','Paczka zmieniła się. Odśwież stronę.'));
     }
     $posted = is_array($_POST['map'] ?? null) ? $_POST['map'] : [];
     $choices = [];

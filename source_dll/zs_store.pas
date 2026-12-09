@@ -45,7 +45,18 @@ const
   { a climb run that set a personal best (the review of records) and its removal: its number }
   REC_CLIMB_RUN = 12;
   REC_DEL_CLIMB_RUN = 13;
+  { 7.5.0: an archived season removed (the website's season tools): its number (4 bytes). Builds
+    before 7.5.0 skip it, as every record they do not know. }
+  REC_DEL_SEASON = 14;
+  { 7.5.0, mysql-primary only: the first record of the batch of a restored backup. Every record of
+    this server in zs_game_records goes, in the same transaction as the records after it (the whole
+    restored state). It never goes into a file. }
+  REC_REPLACE_ALL = 15;
   REC_END = 255;
+
+  { 7.5.0: the backups expire after [Database] BackupDays, but the newest ones of each kind always
+    stay (a quiet month must not leave no backup at all) }
+  BACKUP_KEEP_NEWEST = 5;
 
   STORE_FORMAT = 9;
   SNAPSHOT_MAGIC = $4244535A; { 'ZSDB' }
@@ -106,7 +117,8 @@ type
     <Path>.part and the last one puts it in place of the file at once, as sjWriteFile does; it
     reports like sjWriteFile (a failed part drops the rest, the file stays as it was). }
   TStoreJobKind = (sjAppend, sjSnapshotBegin, sjSnapshotData, sjSnapshotCommit, sjSnapshotAbort,
-    sjWriteFile, sjWritePart, sjAppendText, sjPruneBackups, sjNotify, sjDeleteFile, sjStop);
+    sjWriteFile, sjWritePart, sjAppendText, sjPruneBackups, sjNotify, sjDeleteFile, sjMoveFile,
+    sjExpireBackups, sjListBackups, sjStop);
 
   TStoreJob = record
     Kind: TStoreJobKind;
@@ -205,6 +217,7 @@ type
     procedure JournalDeleteClimbTime(AccountId, Mode: LongInt; const MapName: AnsiString);
     procedure JournalClimbRun(const R: TClimbRunRec);
     procedure JournalDeleteClimbRun(RunId: LongInt);
+    procedure JournalDeleteSeason(Id: LongInt);
     procedure Flush;
     procedure BeginSnapshot(ProfileCount, MapCount, SeasonCount: LongInt);
     procedure SnapshotProfile(const P: TPlayerProfile);
@@ -231,6 +244,22 @@ function StorePath(const Dir, Name: AnsiString): AnsiString;
 function JournalFileName(const Dir, JournalName: AnsiString; Gen: LongWord): AnsiString;
 function FrameRecord(RecType: Byte; const Payload: AnsiString): AnsiString;
 function ListBackups(const BackupDir: AnsiString): TStringList;
+{ the store format of a file whose header is sound and of this kind, -1 otherwise }
+function ReadHeaderFormat(const Path: AnsiString; Magic: LongWord): LongInt;
+{ 7.5.0: the date in the name of a backup, of a copy of settings.ini or of a trash folder
+  (zitrostats-yyyymmdd-hhnnss-..., settings-yyyymmdd-hhnnss..., trash-zitrostats-...) }
+function BackupNameTime(const Name: AnsiString; out T: TDateTime): Boolean;
+{ 7.5.0: the backups (not -auto: those rotate by BackupKeep), the copies of settings.ini and the
+  trash folders of removed replays older than Days go, but never the BACKUP_KEEP_NEWEST newest
+  backups or copies; the empty journals moved aside in DataDir (*.old, a header only) go after Days
+  too. Days <= 0: nothing goes. The names that went, separated by ", " ('' = none). }
+function ExpireBackups(const BackupDir, DataDir: AnsiString; Days: LongInt; NowT: TDateTime): AnsiString;
+{ 7.5.0: the backups for the website (zs_server.backups), newest first, at most 100, as a JSON object:
+  "days" (BackupDays), Extra (more members, '' = none) and "list" - each with name, kind (auto, before,
+  manual, settings, other), op (what a before-* backup came before), bytes, time, expires (null: never,
+  or kept among the newest), ok (this build can restore it: a snapshot of STORE_FORMAT) and trash (the
+  removed replays its operation keeps) }
+function BackupListJson(const BackupDir: AnsiString; Days: LongInt; const Extra: AnsiString): AnsiString;
 
 type
   TIdIndex = array of LongInt;
@@ -253,6 +282,11 @@ function NextRecord(const Data: AnsiString; var Offset: LongInt; out RecType: By
 function ApplyRecord(var St: TStoreState; var Ctx: TApplyCtx; RecType: Byte; const Payload: AnsiString): Boolean;
 
 implementation
+
+{$IFDEF UNIX}
+uses
+  BaseUnix;
+{$ENDIF}
 
 type
   TStoreHeader = packed record
@@ -534,6 +568,255 @@ end;
 function ListBackups(const BackupDir: AnsiString): TStringList;
 begin
   Result := ListFiles(BackupDir, 'zitrostats-*.zsdb');
+end;
+
+function BackupNameTime(const Name: AnsiString; out T: TDateTime): Boolean;
+var
+  S: AnsiString;
+  k: LongInt;
+  Y, Mo, D, H, Mi, Se: Word;
+begin
+  T := 0;
+  Result := False;
+  S := LowerCase(ExtractFileName(Name));
+  if Copy(S, 1, 6) = 'trash-' then
+    Delete(S, 1, 6);
+  if Copy(S, 1, 11) = 'zitrostats-' then
+    Delete(S, 1, 11)
+  else if Copy(S, 1, 9) = 'settings-' then
+    Delete(S, 1, 9)
+  else
+    Exit;
+  if (Length(S) < 15) or (S[9] <> '-') then
+    Exit;
+  for k := 1 to 15 do
+    if (k <> 9) and not (S[k] in ['0'..'9']) then
+      Exit;
+  Y := StrToInt(Copy(S, 1, 4));
+  Mo := StrToInt(Copy(S, 5, 2));
+  D := StrToInt(Copy(S, 7, 2));
+  H := StrToInt(Copy(S, 10, 2));
+  Mi := StrToInt(Copy(S, 12, 2));
+  Se := StrToInt(Copy(S, 14, 2));
+  Result := TryEncodeDate(Y, Mo, D, T) and (H < 24) and (Mi < 60) and (Se < 60);
+  if Result then
+    T := T + EncodeTime(H, Mi, Se, 0)
+  else
+    T := 0;
+end;
+
+function BackupListJson(const BackupDir: AnsiString; Days: LongInt; const Extra: AnsiString): AnsiString;
+
+  function Iso(T: TDateTime): AnsiString;
+  var
+    Y, Mo, D, H, Mi, S, Ms: Word;
+  begin
+    if T <= 0 then
+      Exit('null');
+    DecodeDate(T, Y, Mo, D);
+    DecodeTime(T, H, Mi, S, Ms);
+    Result := Format('"%.4d-%.2d-%.2dT%.2d:%.2d:%.2d"', [Y, Mo, D, H, Mi, S]);
+  end;
+
+  function TrashFiles(const Base: AnsiString): LongInt;
+  var
+    SR: TSearchRec;
+  begin
+    Result := 0;
+    if FindFirst(StorePath(StorePath(BackupDir, 'trash-' + Base), '*'), faAnyFile, SR) = 0 then
+    try
+      repeat
+        if SR.Attr and faDirectory = 0 then
+          Inc(Result);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+  end;
+
+  { newest first (the names start with the date), at most 100; the newest ones never expire }
+  function Items(L: TStringList; IsZ: Boolean): AnsiString;
+  var
+    k, First: LongInt;
+    Name, Base, Rest, Kind, Op: AnsiString;
+    T: TDateTime;
+    Ok: Boolean;
+  begin
+    Result := '';
+    First := L.Count - 100;
+    if First < 0 then
+      First := 0;
+    for k := L.Count - 1 downto First do
+    begin
+      Name := L[k];
+      if not BackupNameTime(Name, T) and not FileAge(StorePath(BackupDir, Name), T) then
+        T := 0;
+      Kind := 'settings';
+      Op := '';
+      Ok := False;
+      Base := ChangeFileExt(Name, '');
+      if IsZ then
+      begin
+        { zitrostats-yyyymmdd-hhnnss[-n]-reason }
+        Kind := 'other';
+        Rest := Copy(Base, 28, MaxInt);
+        if (Rest <> '') and (Rest[1] in ['0'..'9']) and (Pos('-', Rest) > 0) then
+          Rest := Copy(Rest, Pos('-', Rest) + 1, MaxInt);
+        if Rest = 'auto' then
+          Kind := 'auto'
+        else if Rest = 'manual' then
+          Kind := 'manual'
+        else if Copy(Rest, 1, 7) = 'before-' then
+        begin
+          Kind := 'before';
+          Op := Copy(Rest, 8, 40);
+        end;
+        Ok := ReadHeaderFormat(StorePath(BackupDir, Name), SNAPSHOT_MAGIC) = STORE_FORMAT;
+      end;
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + '{"name": ' + JsonStr(Name) + ', "kind": "' + Kind + '", "op": ' + JsonStr(Op) +
+        ', "bytes": ' + IntToStr(FileSizeOf(StorePath(BackupDir, Name))) + ', "time": ' + Iso(T) + ', "expires": ';
+      { -auto: rotated by BackupKeep }
+      if (Days <= 0) or (Kind = 'auto') or (T <= 0) or (k >= L.Count - BACKUP_KEEP_NEWEST) then
+        Result := Result + 'null'
+      else
+        Result := Result + Iso(T + Days);
+      Result := Result + ', "ok": ' + BoolToStr(Ok, 'true', 'false');
+      if IsZ then
+        Result := Result + ', "trash": ' + IntToStr(TrashFiles(Base));
+      Result := Result + '}';
+    end;
+  end;
+
+var
+  Z, S: TStringList;
+begin
+  Z := ListFiles(BackupDir, 'zitrostats-*.zsdb');
+  S := ListFiles(BackupDir, 'settings-*.ini');
+  try
+    Z.Sort;
+    S.Sort;
+    Result := '{"days": ' + IntToStr(Days) + ', "keep_newest": ' + IntToStr(BACKUP_KEEP_NEWEST) + ', "count": ' +
+      IntToStr(Z.Count);
+    if Extra <> '' then
+      Result := Result + ', ' + Extra;
+    Result := Result + ', "list": [' + Items(Z, True) + '], "settings": [' + Items(S, False) + ']}';
+  finally
+    Z.Free;
+    S.Free;
+  end;
+end;
+
+function ExpireBackups(const BackupDir, DataDir: AnsiString; Days: LongInt; NowT: TDateTime): AnsiString;
+var
+  Gone: TStringList;
+
+  function TimeOf(const SR: TSearchRec): TDateTime;
+  begin
+    if not BackupNameTime(SR.Name, Result) then
+      Result := FileDateToDateTime(SR.Time);
+  end;
+
+  { the files of one kind, oldest first (the names start with the date); the newest ones stay }
+  procedure ExpireFiles(const Mask: AnsiString; SkipAuto: Boolean);
+  var
+    L: TStringList;
+    SR: TSearchRec;
+    k: LongInt;
+    T: TDateTime;
+  begin
+    L := TStringList.Create;
+    try
+      if FindFirst(StorePath(BackupDir, Mask), faAnyFile, SR) = 0 then
+      try
+        repeat
+          if SR.Attr and faDirectory = 0 then
+            L.Add(SR.Name);
+        until FindNext(SR) <> 0;
+      finally
+        FindClose(SR);
+      end;
+      L.Sort;
+      for k := 0 to L.Count - 1 - BACKUP_KEEP_NEWEST do
+      begin
+        if SkipAuto and (LowerCase(Copy(L[k], Length(L[k]) - 9, MaxInt)) = '-auto.zsdb') then
+          Continue;
+        if not BackupNameTime(L[k], T) and not FileAge(StorePath(BackupDir, L[k]), T) then
+          Continue;
+        if (NowT - T >= Days) and SysUtils.DeleteFile(StorePath(BackupDir, L[k])) then
+          Gone.Add(L[k]);
+      end;
+    finally
+      L.Free;
+    end;
+  end;
+
+  procedure RemoveTree(const Dir: AnsiString);
+  var
+    SR: TSearchRec;
+  begin
+    if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
+    try
+      repeat
+        if (SR.Name = '.') or (SR.Name = '..') then
+          Continue;
+        if SR.Attr and faDirectory <> 0 then
+          RemoveTree(IncludeTrailingPathDelimiter(Dir) + SR.Name)
+        else
+          SysUtils.DeleteFile(IncludeTrailingPathDelimiter(Dir) + SR.Name);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    RemoveDir(Dir);
+  end;
+
+var
+  SR: TSearchRec;
+  Path: AnsiString;
+begin
+  Result := '';
+  if (Days <= 0) or (BackupDir = '') then
+    Exit;
+  Gone := TStringList.Create;
+  try
+    { -auto backups rotate by BackupKeep (sjPruneBackups), but count among the newest that stay }
+    ExpireFiles('zitrostats-*.zsdb', True);
+    ExpireFiles('settings-*.ini', False);
+    { the removed replays of an operation stay as long as the backup before it }
+    if FindFirst(StorePath(BackupDir, 'trash-*'), faDirectory, SR) = 0 then
+    try
+      repeat
+        Path := StorePath(BackupDir, SR.Name);
+        if (SR.Attr and faDirectory <> 0) and (NowT - TimeOf(SR) >= Days) and
+           not FileExists(StorePath(BackupDir, Copy(SR.Name, 7, MaxInt) + '.zsdb')) then
+        begin
+          RemoveTree(Path);
+          if not DirectoryExists(Path) then
+            Gone.Add(SR.Name + PathDelim);
+        end;
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    { mysql-primary writes no journal of its own: every restart moves an empty one aside }
+    if (DataDir <> '') and (FindFirst(StorePath(DataDir, '*.old'), faAnyFile, SR) = 0) then
+    try
+      repeat
+        if (SR.Attr and faDirectory = 0) and (SR.Size <= STORE_HEADER_SIZE) and
+           (NowT - FileDateToDateTime(SR.Time) >= Days) and SysUtils.DeleteFile(StorePath(DataDir, SR.Name)) then
+          Gone.Add(SR.Name);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    Gone.Delimiter := ',';
+    Gone.StrictDelimiter := True;
+    Result := StringReplace(Gone.DelimitedText, ',', ', ', [rfReplaceAll]);
+  finally
+    Gone.Free;
+  end;
 end;
 
 { ---------------- loading ---------------- }
@@ -912,6 +1195,16 @@ begin
             Ctx.CRIdx[Id] := 0;
           end;
         end;
+      end;
+
+    REC_DEL_SEASON:
+      begin
+        if Length(Payload) < 4 then
+          Exit(False);
+        Move(Payload[1], Id, 4);
+        for k := High(St.Seasons) downto 0 do
+          if St.Seasons[k].Id = Id then
+            Delete(St.Seasons, k, 1);
       end;
   end;
   { unknown record types come from newer builds and are skipped }
@@ -1391,6 +1684,20 @@ begin
           sjDeleteFile:
             if FileExists(Batch[i].Path) then
               SysUtils.DeleteFile(Batch[i].Path);
+          { 7.5.0: a replay an operation removed goes to the trash folder of the backup before it (Data:
+            the new path), and back again when that backup is restored; a file that is not there or
+            whose new place is taken stays }
+          sjMoveFile:
+            if FileExists(Batch[i].Path) and not FileExists(Batch[i].Data) then
+            begin
+              EnsureDir(ExtractFileDir(Batch[i].Data));
+              if not RenameFile(Batch[i].Path, Batch[i].Data) then
+                Post(sjMoveFile, Batch[i].Tag, False, 'cannot move ' + Batch[i].Path + ' to ' + Batch[i].Data);
+            end;
+          sjExpireBackups:
+            Post(sjExpireBackups, Batch[i].Tag, True, ExpireBackups(Batch[i].Path, Batch[i].Data, Batch[i].Keep, Now));
+          sjListBackups:
+            Post(sjListBackups, Batch[i].Tag, True, BackupListJson(Batch[i].Path, Batch[i].Keep, Batch[i].Data));
           sjStop: Stop := True;
         end;
       except
@@ -1635,6 +1942,11 @@ begin
     EnsureDir(ExtractFileDir(Dest));
     FOut := TFileStream.Create(Tmp, fmCreate);
     try
+      {$IFDEF UNIX}
+      { 7.5.0: a backup holds the password checks of the accounts: for the owner of the server only
+        (set on the new, still empty file: the BaseUnix of FPC 3.2.2 has no fpFChmod) }
+      fpChmod(Tmp, &600);
+      {$ENDIF}
       FIn := TFileStream.Create(Main, fmOpenRead or fmShareDenyNone);
       try
         if FIn.Size - Length(EndRecord) > 0 then
@@ -1788,6 +2100,15 @@ begin
   SetLength(S, 4);
   Move(Id, S[1], 4);
   JournalFrame(REC_DEL_MAP, S);
+end;
+
+procedure TStoreWriter.JournalDeleteSeason(Id: LongInt);
+var
+  S: AnsiString;
+begin
+  SetLength(S, 4);
+  Move(Id, S[1], 4);
+  JournalFrame(REC_DEL_SEASON, S);
 end;
 
 procedure TStoreWriter.JournalPlayerMap(const R: TPlayerMapStats);

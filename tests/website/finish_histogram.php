@@ -5,6 +5,8 @@ require __DIR__ . '/../../website/lib/lang.php';
 require __DIR__ . '/../../website/pages/public.php';
 
 function cfg(string $key, $fallback = null) { return $fallback; }
+// no database here: the route numbers come from the finish times alone
+function has_column(string $table, string $column): bool { return false; }
 function render_histogram(string $mode, ?string $json): string
 {
     ob_start();

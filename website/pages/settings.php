@@ -131,7 +131,6 @@ function admin_settings(): void
     }
     echo '</section>';
     webchat_settings_card($target);
-    map_reset_settings_card();
     page_foot();
 }
 

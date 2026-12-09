@@ -480,7 +480,7 @@ begin
   if (n = 0) and ((Rec < 0) or not ClimbCounts(E.DB.Climb[Rec]^)) then
   begin
     if Rec >= 0 then
-      Out(E, Slot, Format('%s has not finished %s yet in %s mode (%d runs started).', [Name, Map, ClimbModeName(Mode),
+      Out(E, Slot, Format('%s has not finished %s yet in %s mode (%d attempts).', [Name, Map, ClimbModeName(Mode),
         E.DB.Climb[Rec]^.Attempts]), CLR_HINT)
     else
       Out(E, Slot, Format('%s has not climbed %s yet in %s mode.', [Name, Map, ClimbModeName(Mode)]), CLR_HINT);
@@ -511,7 +511,7 @@ begin
     Out(E, Slot, 'Fastest saved time: ' + FormatClimbTicks(Best), CLR_GOOD);
   end;
   if R <> nil then
-    Row(E, Slot, ['Finished: ' + Num(R^.Finishes) + ' of ' + Num(R^.Attempts) + ' runs', 'Saved runs: ' + Num(n),
+    Row(E, Slot, ['Finished: ' + Num(R^.Finishes) + ' of ' + Num(R^.Attempts) + ' attempts', 'Saved runs: ' + Num(n),
       'Last run: ' + DateText(R^.LastDate, 'yyyy-mm-dd hh:nn')], COLS3, CLR_ACTIVITY)
   else Out(E, Slot, 'Saved runs: ' + Num(n), CLR_ACTIVITY);
   if n = 0 then
@@ -638,7 +638,7 @@ begin
     Out(E, Slot, 'Nobody has finished it yet.', CLR_HINT);
   M := E.DB.FindMap(Map, False);
   if (M >= 0) and (E.DB.Maps[M].ClimbAttempts > 0) then
-    Out(E, Slot, Format('Runs started: %s, finished: %s.', [Num(E.DB.Maps[M].ClimbAttempts), Num(E.DB.Maps[M].ClimbFinishes)]),
+    Out(E, Slot, Format('Attempts: %s, finished: %s.', [Num(E.DB.Maps[M].ClimbAttempts), Num(E.DB.Maps[M].ClimbFinishes)]),
       CLR_HINT);
 end;
 
@@ -678,7 +678,7 @@ begin
   if (k < 0) or not ClimbCounts(E.DB.Climb[k]^) then
   begin
     if k >= 0 then
-      Out(E, Slot, Format('%s has not finished %s yet in %s mode (%d runs started).', [Name, Map, ClimbModeName(Mode),
+      Out(E, Slot, Format('%s has not finished %s yet in %s mode (%d attempts).', [Name, Map, ClimbModeName(Mode),
         E.DB.Climb[k]^.Attempts]), CLR_HINT)
     else
       Out(E, Slot, Format('%s has not climbed %s yet in %s mode.', [Name, Map, ClimbModeName(Mode)]), CLR_HINT);
@@ -698,7 +698,7 @@ begin
   Header(E, Slot, Format('Personal Best: %s on %s - %s', [Name, Map, ClimbModeName(Mode)]), LINE_W);
   Row(E, Slot, ['Time: ' + FormatClimbTicks(R^.BestTicks), Format('Place: #%d of %d', [Rank, Total]),
     'Record: ' + FormatClimbDelta(R^.BestTicks - E.DB.Climb[Board[0]]^.BestTicks)], COLS3, CLR_GOOD);
-  Row(E, Slot, ['Finished: ' + Num(R^.Finishes) + ' of ' + Num(R^.Attempts) + ' runs', 'Set on: ' +
+  Row(E, Slot, ['Finished: ' + Num(R^.Finishes) + ' of ' + Num(R^.Attempts) + ' attempts', 'Set on: ' +
     DateText(R^.BestDate, 'yyyy-mm-dd hh:nn'), 'Last run: ' + DateText(R^.LastDate, 'yyyy-mm-dd hh:nn')], COLS3, CLR_ACTIVITY);
   if R^.Status = CLIMB_PENDING then
     Out(E, Slot, Format('This time waits for a check by an admin (run #%d).', [R^.BestRun]), CLR_HINT);
@@ -708,7 +708,6 @@ procedure CmdClimbMapInfo(E: TZSEngine; Slot: LongInt; const Rest: AnsiString);
 var
   Map, First: AnsiString;
   M, Sug, Triers, TriedN, k: LongInt;
-  Seen: TStringList;
   Per: Double;
   Board: TIntArray;
   Tried: TIntArray;
@@ -723,29 +722,24 @@ begin
     Exit;
   end;
   Board := E.DB.Climb.Board(Map, CLIMB_PURE);
-  { the accounts that tried it, each once (a time in PURE and SAVE is one player) }
+  { the players with an attempt or a time in PURE, as the map's page counts them (7.5.0) }
   Tried := E.DB.Climb.OfMap(Map);
-  Seen := TStringList.Create;
-  try
-    Seen.Sorted := True;
-    Seen.Duplicates := dupIgnore;
-    for k := 0 to High(Tried) do
-      if E.DB.Climb[Tried[k]] <> nil then
-        Seen.Add(IntToStr(E.DB.Climb[Tried[k]]^.AccountId));
-    TriedN := Seen.Count;
-  finally
-    Seen.Free;
-  end;
+  TriedN := 0;
+  for k := 0 to High(Tried) do
+    if (E.DB.Climb[Tried[k]] <> nil) and (E.DB.Climb[Tried[k]]^.Mode = CLIMB_PURE) and
+       ((E.DB.Climb[Tried[k]]^.Attempts > 0) or (E.DB.Climb[Tried[k]]^.BestTicks > 0)) then
+      Inc(TriedN);
+  TriedN := Max(TriedN, Length(Board));
   if E.DB.Maps[M].ClimbFirstId > 0 then
     First := E.ClimbAccountName(E.DB.Maps[M].ClimbFirstId) + ' (' + DateText(E.DB.Maps[M].ClimbFirstTime, 'yyyy-mm-dd') + ')'
   else
     First := 'nobody yet';
   Row(E, Slot, ['Kind: ' + ClimbTypeName(E.DB.Maps[M].ClimbType), 'Difficulty: ' + ClimbTierName(E.DB.Maps[M].ClimbTier),
     'First finish: ' + First], COLS3, CLR_SUBHEADER);
-  Row(E, Slot, ['Runs: ' + Num(E.DB.Maps[M].ClimbAttempts) + ', finished ' + Num(E.DB.Maps[M].ClimbFinishes),
-    'Finished: ' + FloatStr(SafeDivD(E.DB.Maps[M].ClimbFinishes * 100.0, E.DB.Maps[M].ClimbAttempts), 1) + '% of runs',
+  Row(E, Slot, ['Attempts: ' + Num(E.DB.Maps[M].ClimbAttempts) + ', finished ' + Num(E.DB.Maps[M].ClimbFinishes),
+    'Finished: ' + FloatStr(SafeDivD(E.DB.Maps[M].ClimbFinishes * 100.0, E.DB.Maps[M].ClimbAttempts), 1) + '% of attempts',
     'Resets (R): ' + Num(E.DB.Maps[M].ClimbResets)], COLS3, CLR_ACTIVITY);
-  Row(E, Slot, ['Players: ' + Num(TriedN) + ' tried, ' + Num(Length(Board)) + ' finished',
+  Row(E, Slot, ['PURE players: ' + Num(TriedN) + ' tried, ' + Num(Length(Board)) + ' finished',
     'Climbed: ' + FormatDuration(E.DB.Maps[M].ClimbSeconds), 'Loads: ' + Num(E.DB.Maps[M].LoadCount)], COLS3, CLR_ACTIVITY);
   if Length(Board) > 0 then
     Out(E, Slot, Format('Record: %s by %s', [FormatClimbTicks(E.DB.Climb[Board[0]]^.BestTicks),
@@ -800,7 +794,9 @@ begin
   for k := 0 to E.DB.Climb.Places - 1 do
   begin
     R := E.DB.Climb[k];
-    if (R <> nil) and (R^.AccountId = Id) and (R^.Mode = CLIMB_PURE) then Inc(Maps);
+    { the maps tried that count, as the maps finished do (RankedMaps = marked: the ones that give points) }
+    if (R <> nil) and (R^.AccountId = Id) and (R^.Mode = CLIMB_PURE) and E.ClimbMapCounted(E.DB.FindMap(R^.MapName, False)) then
+      Inc(Maps);
   end;
   Header(E, Slot, 'Climb: ' + P^.ActiveName, LINE_W);
   Rank := E.ClimbAccountRank(Id, CLIMB_PURE, Points);
@@ -813,7 +809,7 @@ begin
     'Climbed: ' + FormatDuration(P^.ClimbSeconds)], COLS3, CLR_RANK_LINE);
   Row(E, Slot, ['Maps finished: ' + Num(Account.Maps) + ' of ' + Num(Maps) + ' tried', 'Map records: ' + Num(Account.Records),
     'Top 3 places: ' + Num(Account.Top3)], COLS3, CLR_TOP1);
-  Row(E, Slot, ['Runs: ' + Num(P^.ClimbAttempts) + ', finished ' + Num(P^.ClimbFinishes), 'Resets (R): ' + Num(P^.ClimbResets),
+  Row(E, Slot, ['Attempts: ' + Num(P^.ClimbAttempts) + ', finished ' + Num(P^.ClimbFinishes), 'Resets (R): ' + Num(P^.ClimbResets),
     'Mode now: ' + ClimbModeName(ClimbModeNow(E, Id))], COLS3, CLR_ACTIVITY);
 end;
 
@@ -842,13 +838,27 @@ end;
 
 procedure CmdClimbSetMap(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; const W: TStringArray);
 var
-  M, V, k: LongInt;
+  M, V, k, Old: LongInt;
   Low, MapText: AnsiString;
 begin
+  { /climb_ranked alone: which maps give points }
+  if (Cmd = 'climb_ranked') and (Length(W) = 1) then
+  begin
+    if E.Cfg.ClimbRankedMarked then
+      Out(E, Slot, Format('[Climb] RankedMaps = marked: only the %d map(s) marked here give points (!rankedmaps).',
+        [E.ClimbRankedCount]), CLR_HINT)
+    else
+      Out(E, Slot, Format('[Climb] RankedMaps = all: every map but a broken one gives points; %d map(s) marked for ' +
+        'RankedMaps = marked.', [E.ClimbRankedCount]), CLR_HINT);
+    Out(E, Slot, 'Usage: /climb_ranked <map> on|off', CLR_HINT);
+    Exit;
+  end;
   if Length(W) < 3 then
   begin
     if Cmd = 'climb_type' then
       Out(E, Slot, 'Usage: /climb_type <map> normal|nade|coop|broken', CLR_WARN)
+    else if Cmd = 'climb_ranked' then
+      Out(E, Slot, 'Usage: /climb_ranked <map> on|off', CLR_WARN)
     else
       Out(E, Slot, 'Usage: /climb_tier <map> <0-6>  (0 = not rated, 1 Easy ... 6 Godlike)', CLR_WARN);
     Exit;
@@ -878,8 +888,43 @@ begin
       Out(E, Slot, 'The kind is normal, nade, coop or broken (not playable: the random picks skip it).', CLR_WARN);
       Exit;
     end;
+    Old := E.DB.Maps[M].ClimbType;
     E.DB.Maps[M].ClimbType := V;
+    { a broken map gives no points (7.5.0) }
+    if (Old = CLIMB_TYPE_BROKEN) <> (V = CLIMB_TYPE_BROKEN) then
+      E.ClimbRankedChanged;
     Out(E, Slot, Format('%s is a %s map now.', [E.DB.Maps[M].MapName, ClimbTypeName(V)]), CLR_GOOD);
+  end
+  else if Cmd = 'climb_ranked' then
+  begin
+    if (Low = 'on') or (Low = '1') or (Low = 'yes') then
+      V := 1
+    else if (Low = 'off') or (Low = '0') or (Low = 'no') then
+      V := 0
+    else
+    begin
+      Out(E, Slot, 'on = the map gives points with [Climb] RankedMaps = marked, off = it does not.', CLR_WARN);
+      Exit;
+    end;
+    if E.DB.Maps[M].ClimbRanked <> V then
+    begin
+      E.DB.Maps[M].ClimbRanked := V;
+      E.ClimbRankedChanged;
+    end;
+    if not E.Cfg.ClimbRankedMarked then
+    begin
+      if V = 1 then
+        MapText := '%s is marked: it gives points with RankedMaps = marked (now all: every map but a broken one does).'
+      else
+        MapText := '%s is not marked: no points with RankedMaps = marked (now all: every map but a broken one gives them).';
+    end
+    else if V = 0 then
+      MapText := '%s gives no points now.'
+    else if E.DB.Maps[M].ClimbType = CLIMB_TYPE_BROKEN then
+      MapText := '%s is marked, but gives points only once it is no longer broken (/climb_type).'
+    else
+      MapText := '%s gives points now.';
+    Out(E, Slot, Format(MapText, [E.DB.Maps[M].MapName]), CLR_GOOD);
   end
   else
   begin
@@ -1138,7 +1183,7 @@ begin
     First := (Page - 1) * PerPage;
     Viewer := ClimbViewerId(E, Slot);
     Header(E, Slot, Format('%s [Page %d/%d] (%d)', [Title, Page, Pages, L.Count]), LINE_W);
-    Row(E, Slot, ['Map', 'Difficulty', 'Runs', 'Record', 'Finished', 'You'], CLIMB_MAPS_COLS, CLR_SUBHEADER);
+    Row(E, Slot, ['Map', 'Difficulty', 'Attempts', 'Record', 'Finished', 'You'], CLIMB_MAPS_COLS, CLR_SUBHEADER);
     for k := First to Min(L.Count, First + PerPage) - 1 do
     begin
       M := LongInt(PtrInt(L.Objects[k]));
@@ -1808,12 +1853,14 @@ begin
   Item('!topmaps [pg]', 'approved PURE, SAVE and COOP records and capture counts', WHITE);
   Item('!topmapsby <metric> [pg]', 'sort by caps, pure, save or coop; add asc or desc', WHITE);
   Item('!unbeaten [pg]', 'the maps nobody has finished in PURE mode', WHITE);
+  if MvOn(E, MVC_MAPS) then
+    Item('!rankedmaps [pg]', 'the maps of the list that give points, with their difficulty', WHITE);
   Item('!mapday [vote]', 'the map of the day: the best PURE times of today', WHITE);
   { the random map votes with a filter (zs_cmd_mapvote.inc), from the maps list }
   if MvOn(E, MVC_RANDOMMAP) then
   begin
     Section(E, Slot, 'Vote for a random map of the list', LINE_W);
-    Item('!randommapunplayed', 'one you never started a run on', WHITE);
+    Item('!randommapunplayed', 'one you have no attempt on', WHITE);
     Item('!randomuncaped', 'one where you have no time yet', WHITE);
     Item('!randomuncapedall', 'one nobody has finished yet', WHITE);
     Item('!randomuncapedhere', 'one nobody on the server has finished', WHITE);
@@ -1821,6 +1868,7 @@ begin
     Item('!randomeasy, !randomhard', 'difficulty 1-2, or 3-6 (set by the admins)', WHITE);
     Item('!randomrated', '4 stars or more from the votes on the website', WHITE);
     Item('!randomchase', Format('your best is at most %d%% slower than the record', [MV_CHASE_PERCENT]), WHITE);
+    Item('!randomranked', 'one that gives points (!rankedmaps)', WHITE);
   end;
 
   { what every server answers, in the columns of !zitro all }
@@ -1855,6 +1903,7 @@ begin
     end;
     Item('/climb_type map* kind*', 'normal, nade, coop (a squad) or broken (no random pick)', CLR_OBJECTIVE);
     Item('/climb_tier map* 0-6*', 'difficulty: 0 not rated, 1 Easy ... 6 Godlike', CLR_OBJECTIVE);
+    Item('/climb_ranked [map* on|off]', 'the map gives points ([Climb] RankedMaps = marked)', CLR_OBJECTIVE);
     Item('/climb_mintime map* sec*', 'a faster run of the map waits for a check (0 = none)', CLR_OBJECTIVE);
     Item('/climb_cp add|del n|list|clear', 'the checkpoints of this map (the splits)', CLR_OBJECTIVE);
     Item('/climb_ghost [on|off]', 'a bot that runs the record of the map', CLR_OBJECTIVE);
@@ -2080,7 +2129,7 @@ begin
     else
       E.ClimbPrev(Slot);
   end
-  else if (Cmd = 'climb_type') or (Cmd = 'climb_tier') then
+  else if (Cmd = 'climb_type') or (Cmd = 'climb_tier') or (Cmd = 'climb_ranked') then
   begin
     if Admin then
       CmdClimbSetMap(E, Slot, Cmd, W)

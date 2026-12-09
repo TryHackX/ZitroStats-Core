@@ -7,6 +7,12 @@ declare(strict_types=1);
 
 const MODERATE_PER_PAGE = 50;
 
+// Who decided, as the moderation shows it: an admin's login only to the admins (7.5.0)
+function moderate_by(string $type, string $who): string
+{
+    return t('by_' . $type) . ($type === 'admin' && !is_admin() ? '' : ': ' . $who);
+}
+
 function moderate_url(array $params = []): string
 {
     return url(['s'=>server_id(), 'p'=>'moderate'] + $params);
@@ -36,8 +42,10 @@ function page_moderate(): void
     // (its tab comes first while it holds anything)
     $tabs = ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
         + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
+        + (lists_ready() ? ['lists'=>[t('mod_tab_lists'), null]] : [])
+        + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), moderate_runs_count()]] : [])
         + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'lists'=>'lists', 'runs'=>'recent', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
     if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
     page_head(t('mod_title'), 'moderate');
@@ -48,12 +56,14 @@ function page_moderate(): void
     foreach ($tabs as $k => [$label, $count]) {
         echo '<a class="tab' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="'
             . h(moderate_url(['t'=>$k])) . '">' . site_icon($icons[$k]) . h($label)
-            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
+            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests', 'runs'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
     }
     echo '</div>';
     if ($tab === 'held') moderate_held($actor);
     elseif ($tab === 'requests') moderate_requests($actor);
     elseif ($tab === 'recent') moderate_recent($actor);
+    elseif ($tab === 'lists') moderate_lists($actor);
+    elseif ($tab === 'runs') moderate_runs();
     elseif ($tab === 'flagged') moderate_accounts('flagged');
     elseif ($tab === 'blocks') moderate_accounts('blocks');
     elseif ($tab === 'log') moderate_log($actor);
@@ -86,6 +96,25 @@ function moderate_post(): void
             $id = post_str('rid', 10);
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $id)) throw new CommunityRefusal(404, t('req_gone'));
             flash('ok', request_decide((int) $id, $op === 'req_approve', post_str('reason', 200), $actor));
+        } elseif ($op === 'tier_set' || $op === 'tier_skip') {
+            // 7.5.0: the difficulty of a map from the players' votes (lib/social.php), in its own transaction
+            if (!tier_view_on()) throw new CommunityRefusal(404, t('community_off'));
+            $sid = post_str('sid', 10);
+            if (!preg_match('/^[1-9][0-9]{0,9}$/D', $sid)) throw new CommunityRefusal(404, t('req_gone'));
+            flash('ok', tier_review_decide((int) $sid, post_str('map', 120), $op === 'tier_set', $actor));
+        } elseif ($op === 'run_approve' || $op === 'run_reject') {
+            // 7.5.0: a moderator of runs decides a waiting run of this server (lib/run_review.php); the game applies it
+            $run = post_str('run', 10);
+            if (!preg_match('/^[1-9][0-9]{0,9}$/D', $run)) throw new CommunityRefusal(404, t('no_run'));
+            $reason = mb_substr(trim(preg_replace('/[[:cntrl:]]+/u', ' ', post_str('reason', 200)) ?? ''), 0, 200);
+            [$code, $message] = queue_run_decision((int) $run, $op === 'run_approve' ? 'approve' : 'reject', $reason, true, true);
+            if ($code !== 202) throw new CommunityRefusal($code, $message);
+            $r = row('SELECT map_name, player_name, ms FROM zs_climb_runs WHERE server_id=? AND run_id=?', [server_id(), (int) $run]);
+            community_log($actor, $op === 'run_approve' ? 'run_ok' : 'run_no', null, server_id(), 'run', $run,
+                ($r ? $r['map_name'] . ' · ' . $r['player_name'] . ' · ' . fmt_ms((int) $r['ms']) : '#' . $run) . ($reason !== '' ? ' · ' . $reason : ''));
+            flash('ok', $message);
+        } elseif ($op === 'listhide' || $op === 'listshow') {
+            flash('ok', community_atomic(static fn() => moderate_list($actor, $op === 'listhide')));
         } else {
             flash('ok', community_atomic(static fn() => moderate_apply($actor)));
         }
@@ -123,7 +152,7 @@ function moderate_apply(array $actor): string
         [$from, $to] = $moves[$op];
         $parsed = [];
         foreach (array_slice(array_values(array_unique(array_filter($items, 'is_string'))), 0, 200) as $item) {
-            if (preg_match('/^([1-9][0-9]{0,9})\|([0-9]{1,9})\|(map|run)\|((?:[0-9a-f]{2}){1,320})$/D', $item, $x)) $parsed[] = $x;
+            if (preg_match('/^([1-9][0-9]{0,9})\|([0-9]{1,9})\|(map|run|list|player)\|((?:[0-9a-f]{2}){1,320})$/D', $item, $x)) $parsed[] = $x;
         }
         // the accounts are locked in the order of their ids: two moderators never wait for each other in a circle
         $ids = array_values(array_unique(array_map(static fn($x) => (int) $x[1], $parsed)));
@@ -222,6 +251,37 @@ function moderate_notify(string $op, array $touched, array $first, array $count)
     }
 }
 
+// 7.5.0: a public list of maps hidden (with a reason) or restored (lib/lists.php). A hidden list is private for
+// everybody but its owner, who cannot publish it again; what an admin hid only an admin restores. The owner's row
+// is locked before the list, as lib/lists.php does.
+function moderate_list(array $actor, bool $hide): string
+{
+    if (!lists_ready()) throw new CommunityRefusal(404, t('community_off'));
+    $raw = post_str('list', 10);
+    $id = preg_match('/^[1-9][0-9]{0,9}$/D', $raw) ? (int) $raw : 0;
+    $owner = (string) val('SELECT HEX(owner) FROM zs_web_lists WHERE id=?', [$id]);
+    if ($owner === '') throw new CommunityRefusal(404, t('ml_gone'));
+    $subject = row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$owner]);
+    $l = list_row($id, true);
+    if ($subject === null || $l === null || $l['visibility'] !== 'public') throw new CommunityRefusal(404, t('ml_gone'));
+    community_may_moderate($actor, $subject);
+    $reason = '';
+    if ($hide) {
+        if ($l['state'] === 'hidden') throw new CommunityRefusal(409, t('mod_nothing'));
+        $reason = list_clean(post_str('reason', 400), 200, false);
+        q("UPDATE zs_web_lists SET state='hidden', hidden_by=?, hidden_reason=? WHERE id=?", [$actor[0] === 'admin' ? 'admin' : 'mod', $reason, $id]);
+    } else {
+        if ($l['state'] !== 'hidden') throw new CommunityRefusal(409, t('mod_nothing'));
+        if ($l['hidden_by'] === 'admin' && $actor[0] !== 'admin') throw new CommunityRefusal(403, t('ml_admin_hidden'));
+        q("UPDATE zs_web_lists SET state='ok', hidden_by=NULL, hidden_reason='' WHERE id=?", [$id]);
+    }
+    $title = (string) $l['title'];
+    community_log($actor, $hide ? 'list_hide' : 'list_show', $subject, (int) $l['server_id'], 'list', (string) $id,
+        mb_substr($title . ($reason !== '' ? ' · ' . $reason : ''), 0, 400));
+    notify([$owner], $hide ? 'list_hide' : 'list_show', (int) $l['server_id'], $title, $id . '|' . $reason);
+    return t($hide ? 'ml_mod_hidden' : 'ml_mod_shown', $title);
+}
+
 // ---------------- views ----------------
 
 // The players' requests (lib/requests.php): the open ones to decide, the decided ones to look back at.
@@ -229,8 +289,13 @@ function moderate_requests(array $actor): void
 {
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
-    $kind = in_array(get_str('kind', 8), REQUEST_KINDS, true) ? get_str('kind', 8) : '';
+    $kind = in_array(get_str('kind', 8), request_kinds(), true) ? get_str('kind', 8) : '';
     $done = get_str('st', 4) === 'done';
+    // 7.5.0: the difficulty of maps from the players' votes: a view of its own in this tab (lib/social.php)
+    if (get_str('kind', 8) === 'tier' && tier_view_on()) {
+        moderate_tiers($fs, $done);
+        return;
+    }
     $where = $done ? "r.state<>'open'" : "r.state='open'";
     $args = [];
     if ($fs) { $where .= ' AND r.server_id=?'; $args[] = $fs; }
@@ -239,14 +304,14 @@ function moderate_requests(array $actor): void
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     $items = $total ? rows("SELECT r.*, (SELECT COUNT(*) FROM zs_web_request_votes v WHERE v.request_id=r.id) AS votes FROM zs_web_requests r
         WHERE $where ORDER BY " . ($done ? 'r.decided_at DESC' : 'votes DESC, r.created') . ', r.id DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
-    $cannot = array_map(static fn($k) => t('req_kind_' . $k), array_values(array_filter(REQUEST_KINDS, static fn($k) => !request_can_decide($k))));
-    echo '<section class="card"><h2>' . h(t('mod_tab_requests')) . '</h2><p class="dim">' . h(t('req_mod_help', REQUEST_COOLDOWN_DAYS)) . '</p>';
+    $cannot = array_map(static fn($k) => t('req_kind_' . $k), array_values(array_filter(request_kinds(), static fn($k) => !request_can_decide($k))));
+    echo '<section class="card"><h2>' . h(t('mod_tab_requests')) . '</h2>' . moderate_request_views(false) . '<p class="dim">' . h(t('req_mod_help', REQUEST_COOLDOWN_DAYS, ROTATION_UNDO_SECONDS)) . '</p>';
     if ($cannot) echo '<p class="note small">' . h(t('req_mod_cannot', implode(', ', $cannot))) . '</p>';
     echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
         . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="requests">'
         . '<select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('req_open_ones')) . '</option><option value="done"' . ($done ? ' selected' : '') . '>'
         . h(t('req_decided_ones')) . '</option></select><select name="kind" aria-label="' . h(t('req_kind')) . '"><option value="">' . h(t('mod_any_kind')) . '</option>';
-    foreach (REQUEST_KINDS as $k) echo '<option value="' . $k . '"' . ($k === $kind ? ' selected' : '') . '>' . h(t('req_kind_' . $k)) . '</option>';
+    foreach (request_kinds() as $k) echo '<option value="' . $k . '"' . ($k === $kind ? ' selected' : '') . '>' . h(t('req_kind_' . $k)) . '</option>';
     echo '</select><select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
     foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $fs ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
     echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button></form>';
@@ -264,12 +329,11 @@ function moderate_requests(array $actor): void
         $name = (string) $r['name'];
         $server = (string) ($servers[$sid]['name'] ?? '#' . $sid);
         $k = (string) $r['kind'];
-        echo '<tr><td>' . map_cell($name, 'xs', $sid, null, false) . '</td><td><span class="badge ' . ($k === 'coop' ? 'warn' : 'info') . '">'
-            . site_icon($k === 'coop' ? 'teams' : 'upload') . ' ' . h(t('req_kind_' . $k)) . '</span></td><td>' . h($server) . '</td>'
+        echo '<tr><td>' . map_cell($name, 'xs', $sid, null, false) . '</td><td>' . request_kind_badge($k) . '</td><td>' . h($server) . '</td>'
             . '<td class="r">' . fmt_num((int) $r['votes']) . '</td><td class="r dim">' . h(community_date((int) $r['created'])) . '</td>';
         if ($done) {
             $state = (string) $r['state'];
-            $by = $r['decided_type'] === 'system' || $r['decided_type'] === null ? t('by_system') : t('by_' . $r['decided_type']) . ': ' . $r['decided_by'];
+            $by = $r['decided_type'] === 'system' || $r['decided_type'] === null ? t('by_system') : moderate_by((string) $r['decided_type'], (string) $r['decided_by']);
             $detail = $state === 'rejected' ? (string) $r['reason'] : ($state === 'failed' ? (string) $r['result']
                 : ((string) $r['result'] === '' ? t('req_waits_server') : t('req_result_ok')));
             echo '<td><span class="badge ' . (['approved'=>'ok', 'rejected'=>'bad', 'failed'=>'warn'][$state] ?? 'info') . '">' . h(t('req_state_' . $state)) . '</span>'
@@ -282,11 +346,14 @@ function moderate_requests(array $actor): void
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">';
         echo '<td class="mod-actions req-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('req_approve_title')) . '" data-confirm="'
-            . h(t($k === 'coop' ? 'req_confirm_coop' : 'req_confirm_rotation', $name, $server)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
+            . h(t('req_confirm_' . $k, $name, $server, ROTATION_UNDO_SECONDS)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
             . '<button type="submit" class="small">' . site_icon('check') . h(t('req_approve')) . '</button></form>'
-            . '<form method="post" class="req-reject" action="' . h(moderate_url()) . '" data-title="' . h(t('req_reject_title')) . '" data-confirm="' . h(t('req_confirm_reject', $name)) . '">'
-            . $hidden . '<input type="hidden" name="op" value="req_reject"><input name="reason" maxlength="200" placeholder="' . h(t('req_reason')) . '" aria-label="'
-            . h(t('req_reason')) . '"><button type="submit" class="small bad">' . site_icon('ban') . h(t('req_reject')) . '</button></form></td></tr>';
+            // 7.5.0: the reason is asked in the dialog of the rejection (not a field in the row)
+            . '<form method="post" class="req-reject" action="' . h(moderate_url()) . '" data-title="' . h(t('req_reject_title')) . '" data-confirm="' . h(t('req_confirm_reject', $name)) . '"'
+            . ' data-reason="' . h(t('req_reason')) . '">' . $hidden . '<input type="hidden" name="op" value="req_reject"><input type="hidden" name="reason" value="" data-max="200">'
+            // without JavaScript the reason is a field of the row (with it, the dialog asks)
+            . '<noscript><input name="reason" maxlength="200" placeholder="' . h(t('req_reason')) . '" aria-label="' . h(t('req_reason')) . '"></noscript>'
+            . '<button type="submit" class="small bad">' . site_icon('ban') . h(t('req_reject')) . '</button></form></td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'requests', 'st'=>$done ? 'done' : '', 'kind'=>$kind, 'fs'=>$fs ?: '']) . '</section>';
 }
@@ -330,7 +397,8 @@ function moderate_ratings(array $items, array $actor, bool $account, string $emp
         }
         echo '<tr><td>' . ($can ? '<input type="checkbox" name="items[]" value="' . h($key) . '" aria-label="' . h(t('mod_select')) . '">' : '') . '</td>'
             . ($account ? '<td>' . moderate_account_link($r) . '</td>' : '')
-            . '<td><a href="' . h(community_item_url($r)) . '">' . h((string) $r['name']) . '</a>' . ($r['kind'] === 'run' ? ' <span class="dim small">' . h(t('run')) . '</span>' : '') . '</td>'
+            . '<td><a href="' . h(community_item_url($r)) . '">' . h((string) $r['name']) . '</a>'
+            . ($r['kind'] !== 'map' ? ' <span class="dim small">' . h(t(['run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$r['kind']] ?? 'run')) . '</span>' : '') . '</td>'
             . '<td>' . h($servers[(int) $r['server_id']]['name'] ?? '#' . $r['server_id']) . '</td>'
             . '<td class="map-score"><span class="table-score">' . rating_stars((float) $r['score']) . '<small>' . h(rating_value((int) $r['score'] / 2)) . '</small></span></td>'
             . '<td><span class="badge ' . ['counted'=>'ok', 'held'=>'warn', 'hidden'=>'bad'][$r['state']] . '"'
@@ -366,7 +434,9 @@ function moderate_recent(array $actor): void
 {
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
-    $kind = in_array(get_str('kind', 4), ['map', 'run'], true) ? get_str('kind', 4) : '';
+    // 7.5.0: the ratings of lists and players too, once the database has them
+    $kinds = ['map'=>t('rated_maps'), 'run'=>t('rated_runs')] + (social_ready('kinds') ? ['list'=>t('rated_lists'), 'player'=>t('rated_players')] : []);
+    $kind = isset($kinds[get_str('kind', 6)]) ? get_str('kind', 6) : '';
     $state = in_array(get_str('st', 8), ['counted', 'held', 'hidden'], true) ? get_str('st', 8) : '';
     $score = get_int('score', 0);
     if ($score < 1 || $score > 10) $score = 0;
@@ -382,9 +452,9 @@ function moderate_recent(array $actor): void
         . '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . h(t('mod_find')) . '" aria-label="' . h(t('mod_find')) . '">';
     echo '<select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
     foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $fs ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
-    echo '</select><select name="kind" aria-label="' . h(t('rated_kinds')) . '"><option value="">' . h(t('mod_any_kind')) . '</option>'
-        . '<option value="map"' . ($kind === 'map' ? ' selected' : '') . '>' . h(t('rated_maps')) . '</option><option value="run"' . ($kind === 'run' ? ' selected' : '') . '>'
-        . h(t('rated_runs')) . '</option></select><select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('mod_any_state')) . '</option>';
+    echo '</select><select name="kind" aria-label="' . h(t('rated_kinds')) . '"><option value="">' . h(t('mod_any_kind')) . '</option>';
+    foreach ($kinds as $k => $label) echo '<option value="' . $k . '"' . ($kind === $k ? ' selected' : '') . '>' . h($label) . '</option>';
+    echo '</select><select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('mod_any_state')) . '</option>';
     foreach (['counted', 'held', 'hidden'] as $st) echo '<option value="' . $st . '"' . ($st === $state ? ' selected' : '') . '>' . h(t('state_' . $st)) . '</option>';
     echo '</select><select name="score" aria-label="' . h(t('rated_score')) . '"><option value="">' . h(t('mod_any_score')) . '</option>';
     for ($v = 1; $v <= 10; $v++) echo '<option value="' . $v . '"' . ($v === $score ? ' selected' : '') . '>' . h(rating_value($v / 2)) . '</option>';
@@ -393,6 +463,71 @@ function moderate_recent(array $actor): void
     echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . '</p>';
     moderate_ratings($items, $actor, true, 'search_none');
     echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'recent', 'fs'=>$fs ?: '', 'kind'=>$kind, 'st'=>$state, 'score'=>$score ?: '', 'q'=>$q]) . '</section>';
+}
+
+// 7.5.0: the public lists of maps, the latest changed first: a search, the server, shown or hidden; hide (with a
+// reason) or restore each one.
+function moderate_lists(array $actor): void
+{
+    $servers = registered_servers();
+    $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
+    $state = in_array(get_str('st', 8), ['ok', 'hidden'], true) ? get_str('st', 8) : '';
+    $q = get_str('q', 64);
+    $where = "l.visibility='public'";
+    $args = [];
+    if ($fs) { $where .= ' AND l.server_id=?'; $args[] = $fs; }
+    if ($state !== '') { $where .= ' AND l.state=?'; $args[] = $state; }
+    if ($q !== '') { $where .= ' AND (l.title LIKE ? OR m.display LIKE ?)'; array_push($args, community_like($q), community_like($q)); }
+    $from = " FROM zs_web_lists l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE $where";
+    $total = (int) val('SELECT COUNT(*)' . $from, $args);
+    [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
+    $items = $total ? rows('SELECT l.id, l.server_id, l.title, l.note, l.state, l.hidden_by, l.hidden_reason, l.items, l.pins, l.updated,
+        HEX(l.owner) AS oh, m.id AS mid, m.display, m.role' . $from . ' ORDER BY l.updated DESC, l.id DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
+    echo '<section class="card"><p class="dim small">' . h(t('ml_mod_help')) . '</p><form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
+        . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="lists">'
+        . '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . h(t('ml_search_all')) . '" aria-label="' . h(t('ml_search_all')) . '">';
+    echo '<select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
+    foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $fs ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
+    echo '</select><select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('mod_any_state')) . '</option>'
+        . '<option value="ok"' . ($state === 'ok' ? ' selected' : '') . '>' . h(t('ml_public')) . '</option>'
+        . '<option value="hidden"' . ($state === 'hidden' ? ' selected' : '') . '>' . h(t('ml_hidden')) . '</option></select>'
+        . '<button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button></form>';
+    echo '<p class="dim small">' . h(t('ml_found', fmt_num($total))) . '</p>';
+    if (!$items) {
+        echo '<p class="dim">' . h(t('ml_mod_none')) . '</p></section>';
+        return;
+    }
+    $here = h(community_here());
+    echo '<div class="scroll"><table class="list stack-sm ml-mod-table"><thead><tr><th scope="col">' . h(t('ml_title_label')) . '</th><th scope="col">' . h(t('mod_account'))
+        . '</th>' . (count($servers) > 1 ? '<th scope="col">' . h(t('list_server')) . '</th>' : '') . '<th scope="col" class="r">' . h(t('nav_maps')) . '</th><th scope="col" class="r">'
+        . h(t('ml_filter_pinned')) . '</th><th scope="col">' . h(t('mod_state')) . '</th><th scope="col"><span class="sr-only">' . h(t('mod_what')) . '</span></th></tr></thead><tbody>';
+    foreach ($items as $r) {
+        $id = (int) $r['id'];
+        $hidden = $r['state'] === 'hidden';
+        $badge = $hidden ? '<span class="badge bad">' . h(t('ml_hidden') . ' · ' . t('by_' . ($r['hidden_by'] ?: 'mod'))) . '</span>'
+            . ((string) $r['hidden_reason'] !== '' ? '<br><span class="dim small">' . h((string) $r['hidden_reason']) . '</span>' : '')
+            : '<span class="badge info">' . h(t('ml_public')) . '</span>';
+        $keep = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="list" value="' . $id . '">';
+        $action = '';
+        if ($r['mid'] !== null && moderate_can($actor, $r)) {
+            if (!$hidden) {
+                $action = '<form method="post" action="' . h(moderate_url(['t'=>'lists'])) . '" class="ml-mod-form">' . $keep . '<input type="hidden" name="op" value="listhide">'
+                    . '<input name="reason" maxlength="200" placeholder="' . h(t('ml_reason')) . '" aria-label="' . h(t('ml_reason') . ': ' . $r['title']) . '">'
+                    . '<button type="submit" class="btn small bad">' . site_icon('hidden') . h(t('ml_hide')) . '</button></form>';
+            } elseif ($r['hidden_by'] !== 'admin' || $actor[0] === 'admin') {
+                $action = '<form method="post" action="' . h(moderate_url(['t'=>'lists'])) . '" class="inline">' . $keep . '<input type="hidden" name="op" value="listshow">'
+                    . '<button type="submit" class="btn small">' . site_icon('review') . h(t('ml_show')) . '</button></form>';
+            } else {
+                $action = '<span class="dim small">' . h(t('ml_admin_hidden')) . '</span>';
+            }
+        }
+        echo '<tr><td class="cell-main"><a href="' . h(url(['s'=>(int) $r['server_id'], 'p'=>'list', 'id'=>$id])) . '">' . h((string) $r['title']) . '</a>'
+            . ((string) $r['note'] !== '' ? '<br><span class="dim small">' . h(mb_strimwidth((string) $r['note'], 0, 120, '…', 'UTF-8')) . '</span>' : '') . '</td>'
+            . '<td>' . ($r['mid'] !== null ? moderate_account_link($r) : '<span class="dim">' . h(t('ml_someone')) . '</span>') . '</td>'
+            . (count($servers) > 1 ? '<td>' . h((string) ($servers[(int) $r['server_id']]['name'] ?? '#' . $r['server_id'])) . '</td>' : '')
+            . '<td class="r">' . fmt_num((int) $r['items']) . '</td><td class="r">' . fmt_num((int) $r['pins']) . '</td><td>' . $badge . '</td><td>' . $action . '</td></tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'lists', 'fs'=>$fs ?: '', 'st'=>$state, 'q'=>$q]) . '</section>';
 }
 
 // Flagged accounts or the ones with a block or a hold.
@@ -459,9 +594,9 @@ function moderate_log(array $actor): void
     echo '<div class="scroll"><table class="list"><thead><tr><th>' . h(t('rated_at')) . '</th><th>' . h(t('mod_who')) . '</th><th>' . h(t('mod_what')) . '</th><th>'
         . h(t('mod_account')) . '</th><th>' . h(t('mod_item')) . '</th><th>' . h(t('mod_detail')) . '</th></tr></thead><tbody>';
     foreach ($items as $r) {
-        $who = $r['actor_type'] === 'system' ? t('by_system') : t('by_' . $r['actor_type']) . ': ' . $r['actor_name'];
+        $who = $r['actor_type'] === 'system' ? t('by_system') : moderate_by((string) $r['actor_type'], (string) $r['actor_name']);
         $item = (string) $r['target'] === '' ? '' : ((int) $r['server_id'] && isset($servers[(int) $r['server_id']]) ? $servers[(int) $r['server_id']]['name'] . ' · ' : '')
-            . ($r['kind'] === 'run' ? t('run') . ' ' : '') . $r['target'];
+            . ($r['kind'] === 'run' ? t('run') . ' ' : ($r['kind'] === 'list' ? t('ml_list') . ' #' : '')) . $r['target'];
         echo '<tr><td class="dim">' . h(community_date((int) $r['at_time'])) . '</td><td>' . h($who) . '</td><td>' . h(t('log_' . $r['action'])) . '</td><td>'
             . ((int) $r['subject_id'] ? '<a href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $r['subject_id']])) . '">' . h((string) $r['subject_name'] !== '' ? $r['subject_name'] : '#' . $r['subject_id']) . '</a>' : '')
             . '</td><td>' . h($item) . '</td><td class="dim">' . h((string) $r['detail']) . '</td></tr>';
@@ -528,4 +663,152 @@ function moderate_member(array $actor): void
         . fmt_num((int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$m['owner_hex']])) . '</p>';
     moderate_ratings($items, $actor, false, 'rated_empty');
     echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'member', 'm'=>(int) $m['id']]) . '</section>';
+}
+
+// 7.5.0: what the requests of this tab are about: maps (rotation, coop) or the difficulty from the players' votes
+function moderate_request_views(bool $tier): string
+{
+    if (!tier_view_on()) return '';
+    $maps = requests_maps_open_count();
+    $tiers = tier_reviews_count();
+    $chip = static fn(bool $on, array $q, string $icon, string $label, int $n): string => '<a class="chip' . ($on ? ' on' : '') . '"'
+        . ($on ? ' aria-current="page"' : '') . ' href="' . h(moderate_url($q)) . '">' . site_icon($icon) . ' ' . h($label)
+        . ($n > 0 ? ' <span class="tab-count warn">' . $n . '</span>' : '') . '</a>';
+    return '<nav class="filters req-views" aria-label="' . h(t('req_views')) . '">' . $chip(!$tier, ['t'=>'requests'], 'flag', t('req_view_maps'), $maps)
+        . $chip($tier, ['t'=>'requests', 'kind'=>'tier'], 'difficulty', t('req_view_tier'), $tiers) . '</nav>';
+}
+
+// 7.5.0: the maps whose players' difficulty differs from the one in force (lib/social.php tier_reviews): set the
+// median (a decision of the game, as Admin -> Maps sends it) or skip the map; the decided ones with their answers
+function moderate_tiers(int $fs, bool $done): void
+{
+    $servers = registered_servers();
+    echo '<section class="card"><h2>' . h(t('mod_tab_requests')) . '</h2>' . moderate_request_views(true)
+        . '<p class="dim">' . h(t('tier_rev_help', fmt_num(max(1, (int) community_set('tier_min_votes'))), TIER_REVIEW_AGAIN)) . '</p>';
+    if (!is_admin()) echo '<p class="note small">' . h(t(tier_can_decide(0) ? 'tier_rev_mod_note' : 'tier_rev_admin_only')) . '</p>';
+    echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
+        . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="requests">'
+        . '<input type="hidden" name="kind" value="tier"><select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('req_open_ones'))
+        . '</option><option value="done"' . ($done ? ' selected' : '') . '>' . h(t('req_decided_ones')) . '</option></select>'
+        . '<select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
+    foreach ($servers as $id => $srv) {
+        if (coop_requests_on((int) $id)) echo '<option value="' . (int) $id . '"' . ((int) $id === $fs ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
+    }
+    echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button></form>';
+    $source = static fn(array $r): string => t((int) $r['tier'] > 0 ? 'tier_src_admin' : ((int) $r['data'] > 0 ? 'tier_src_runs' : 'tier_src_default'));
+    if ($done) {
+        $where = $fs ? ' WHERE r.server_id=?' : '';
+        $args = $fs ? [$fs] : [];
+        $total = (int) val('SELECT COUNT(*) FROM zs_web_tier_reviews r' . $where, $args);
+        [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
+        $items = $total ? rows('SELECT r.*, d.applied_at, d.result FROM zs_web_tier_reviews r LEFT JOIN zs_climb_decisions d ON d.id=r.job' . $where
+            . ' ORDER BY r.decided_at DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
+        echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . '</p>';
+        if (!$items) {
+            echo '<p class="dim">' . h(t('tier_rev_empty_done')) . '</p></section>';
+            return;
+        }
+        echo '<div class="scroll"><table class="list mod-table req-table"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
+            . h(t('mod_state')) . '</th><th class="r">' . h(t('tier_rev_votes')) . '</th><th>' . h(t('mod_detail')) . '</th></tr></thead><tbody>';
+        foreach ($items as $r) {
+            $sid = (int) $r['server_id'];
+            $set = $r['state'] === 'set';
+            [$type, $who] = array_pad(explode(':', (string) $r['decided_by'], 2), 2, '');
+            $by = in_array($type, ['admin', 'mod'], true) ? moderate_by($type, $who) : (string) $r['decided_by'];
+            $detail = !$set ? '–' : ($r['job'] === null ? t('tier_rev_applied') : t('req_waits_server'));
+            echo '<tr><td>' . map_cell((string) $r['name'], 'xs', $sid, null, false) . '</td><td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td>'
+                . '<td><span class="badge ' . ($set ? 'ok' : 'info') . '">' . h(t($set ? 'tier_rev_state_set' : 'tier_rev_state_dismissed', tier_name((int) $r['median'])))
+                . '</span><div class="dim small">' . h($by) . ' · ' . h(community_date((int) $r['decided_at'])) . '</div></td>'
+                . '<td class="r">' . fmt_num((int) $r['votes']) . '</td><td class="dim">' . h($detail) . '</td></tr>';
+        }
+        echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'requests', 'kind'=>'tier', 'st'=>'done', 'fs'=>$fs ?: '']) . '</section>';
+        return;
+    }
+    $all = tier_reviews($fs);
+    $total = count($all);
+    [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
+    $items = array_slice($all, $off, $per);
+    echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . '</p>';
+    if (!$items) {
+        echo '<p class="dim">' . h(t('tier_rev_empty')) . '</p></section>';
+        return;
+    }
+    $here = h(community_here());
+    echo '<div class="scroll"><table class="list mod-table req-table"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
+        . h(t('tier_rev_in_force')) . '</th><th>' . h(t('tier_rev_players')) . '</th><th class="r">' . h(t('tier_rev_votes')) . '</th><th>' . h(t('mod_actions'))
+        . '</th></tr></thead><tbody>';
+    foreach ($items as $r) {
+        $sid = $r['sid'];
+        $server = (string) ($servers[$sid]['name'] ?? '#' . $sid);
+        $spread = implode(' · ', array_map(static fn($t) => tier_name($t) . ' ' . $r['counts'][$t], array_keys(array_filter($r['counts']))));
+        echo '<tr><td>' . map_cell($r['name'], 'xs', $sid, null, false) . '</td><td>' . h($server) . '</td>'
+            . '<td><span class="tier t' . $r['used'] . '">' . h(tier_name($r['used'])) . '</span><div class="dim small">' . h($source($r)) . '</div></td>'
+            . '<td><span class="tier t' . $r['median'] . '">' . h(tier_name($r['median'])) . '</span><div class="dim small">' . h($spread) . '</div></td>'
+            . '<td class="r">' . fmt_num($r['n']) . '</td>';
+        if (!tier_can_decide($r['tier'])) {
+            echo '<td><span class="dim small">' . h(t('req_admin_only')) . '</span></td></tr>';
+            continue;
+        }
+        $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="sid" value="' . $sid . '">'
+            . '<input type="hidden" name="map" value="' . h($r['name']) . '">';
+        echo '<td class="mod-actions req-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_set_title'))
+            . '" data-confirm="' . h(t('tier_rev_confirm_set', $r['name'], tier_name($r['median']), $server)) . '">' . $hidden . '<input type="hidden" name="op" value="tier_set">'
+            . '<button type="submit" class="small">' . site_icon('check') . h(t('tier_rev_set', tier_name($r['median']))) . '</button></form>'
+            . '<form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_skip_title')) . '" data-confirm="'
+            . h(t('tier_rev_confirm_skip', $r['name'], TIER_REVIEW_AGAIN)) . '">' . $hidden . '<input type="hidden" name="op" value="tier_skip">'
+            . '<button type="submit" class="small">' . site_icon('hidden') . h(t('tier_rev_skip')) . '</button></form></td></tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'requests', 'kind'=>'tier', 'fs'=>$fs ?: '']) . '</section>';
+}
+
+// 7.5.0: the runs waiting for a decision, for the moderators of runs (mod_runs): each opens the run's page, where
+// they decide (lib/run_review.php run_mod_card); an admin sees the same list
+function moderate_runs(): void
+{
+    $servers = registered_servers();
+    $fs = get_int('fs');
+    $climb = array_values(array_filter(array_map('intval', array_keys($servers)), 'coop_requests_on'));
+    echo '<section class="card"><h2>' . h(t('mod_tab_runs')) . '</h2><p class="dim">' . h(t('run_mod_tab_help')) . '</p>';
+    if (!$climb) {
+        echo '<p class="dim">' . h(t('run_mod_tab_empty')) . '</p></section>';
+        return;
+    }
+    if (count($climb) > 1) {
+        echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
+            . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="runs">'
+            . '<select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
+        foreach ($climb as $id) echo '<option value="' . $id . '"' . ($id === $fs ? ' selected' : '') . '>' . h($servers[$id]['name']) . '</option>';
+        echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button></form>';
+    }
+    $in = in_array($fs, $climb, true) ? [$fs] : $climb;
+    $where = "r.status='pending' AND r.server_id IN (" . implode(',', $in) . ')';
+    $total = (int) val('SELECT COUNT(*) FROM zs_climb_runs r WHERE ' . $where);
+    [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
+    $items = $total ? rows('SELECT r.server_id, r.run_id, r.map_name, r.climb_mode, r.player_name, r.ms, r.run_date, r.flag_bits, r.status,
+        EXISTS(SELECT 1 FROM zs_climb_decisions d WHERE d.server_id=r.server_id AND d.run_id=r.run_id AND d.applied_at IS NULL) AS waiting
+        FROM zs_climb_runs r WHERE ' . $where . ' ORDER BY r.run_date, r.run_id LIMIT ?, ?', [$off, $per]) : [];
+    echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . '</p>';
+    if (!$items) {
+        echo '<p class="dim">' . h(t('run_mod_tab_empty')) . '</p></section>';
+        return;
+    }
+    echo '<div class="scroll"><table class="list mod-table run-mod-table"><thead><tr><th>' . h(t('run')) . '</th><th>' . h(t('req_map')) . '</th><th>' . h(t('player'))
+        . '</th>' . (count($climb) > 1 ? '<th>' . h(t('list_server')) . '</th>' : '') . '<th>' . h(t('marks')) . '</th><th>' . h(t('mod_state')) . '</th><th></th></tr></thead><tbody>';
+    foreach ($items as $r) {
+        $sid = (int) $r['server_id'];
+        $link = url(['s'=>$sid, 'p'=>'run', 'run'=>(int) $r['run_id']]);
+        echo '<tr><td class="nowrap"><a class="mono" href="' . h($link) . '">' . h(fmt_ms((int) $r['ms'])) . '</a><div class="dim small">#' . (int) $r['run_id'] . ' · '
+            . h(fmt_date((string) $r['run_date'], false)) . '</div></td><td>' . map_cell((string) $r['map_name'], 'xs', $sid, null, false) . '</td><td>' . h((string) $r['player_name']) . '</td>'
+            . (count($climb) > 1 ? '<td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td>' : '')
+            . '<td>' . flag_badges((int) $r['flag_bits'], 'pending') . '</td><td class="dim small">' . h(t((int) $r['waiting'] ? 'run_mod_state_game' : 'run_mod_state_wait')) . '</td>'
+            . '<td class="r"><a class="btn small" href="' . h($link . '#run-decision') . '">' . site_icon('review') . h(t('run_mod_open')) . '</a></td></tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'runs', 'fs'=>$fs ?: '']) . '</section>';
+}
+
+// the runs waiting for a decision on the climb servers (the count of the tab)
+function moderate_runs_count(): int
+{
+    $climb = array_values(array_filter(array_map('intval', array_keys(registered_servers())), 'coop_requests_on'));
+    return $climb ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE status='pending' AND server_id IN (" . implode(',', $climb) . ')') : 0;
 }

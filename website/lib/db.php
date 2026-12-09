@@ -89,6 +89,21 @@ function has_table(string $name): bool
     return isset($tables[strtolower($name)]);
 }
 
+// 7.5.0: does an ENUM column take $value (a value appended by tools/community.sql); cached like the tables
+function enum_has(string $table, string $column, string $value): bool
+{
+    static $types = [];
+    $key = strtolower($table . '.' . $column);
+    if (!isset($types[$key])) {
+        $types[$key] = !has_column($table, $column) ? [] : schema_cached('enum.' . $key, static function () use ($table, $column): array {
+            $r = db()->query('SHOW COLUMNS FROM `' . str_replace('`', '', $table) . '` LIKE ' . db()->quote($column))->fetch(PDO::FETCH_ASSOC);
+            preg_match_all("/'((?:[^']|'')*)'/", (string) ($r['Type'] ?? ''), $m);
+            return array_fill_keys(array_map(static fn(string $v): string => str_replace("''", "'", $v), $m[1]), true);
+        });
+    }
+    return isset($types[$key][$value]);
+}
+
 function has_column(string $table, string $column): bool
 {
     static $cols = [];

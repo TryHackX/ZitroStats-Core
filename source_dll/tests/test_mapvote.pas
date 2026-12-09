@@ -537,7 +537,7 @@ const
   { the maps list of the server: ctf_Missing has no file, arena is Arena.pms in another case }
   LIST5 = 'ctf_Ash' + #10 + 'ctf_Run' + #10 + 'ctf_Missing' + #10 + 'arena' + #10 + 'ctf_cs_Ashbury' + #10;
 
-{ a climb time of an account (A1 tests): runs started, finishes, best ticks (0 = none) }
+{ a climb time of an account (A1 tests): attempts, finishes, best ticks (0 = none) }
 { a saved PURE run of an account (the map of the day): its ticks and date, approved }
 procedure AddRun(Id: LongInt; const Map: AnsiString; Ticks: LongInt; When: TDateTime);
 var
@@ -563,6 +563,43 @@ begin
   Engine.DB.Climb[k]^.BestTicks := Best;
   Engine.DB.Climb[k]^.Status := CLIMB_APPROVED;
   Engine.DB.Climb.Touch(k, True);
+end;
+
+{ the map lists of the website as the mirror thread hands them over (zs_mysql ApplyDecisions): #12 with
+  a map in lower case, one without a file, the map being played and two outside the maps list; #7 with one
+  map to vote for; #5 with only a map outside the maps list; #30 with the longest title and author and
+  no map }
+procedure SetLists(State: LongInt);
+var
+  L: TWebMapLists;
+
+  procedure Put(k, Id, Pins: LongInt; const Title, Author: AnsiString; const Maps: array of AnsiString);
+  var
+    j: LongInt;
+  begin
+    L[k].Id := Id;
+    L[k].Pins := Pins;
+    L[k].Title := Title;
+    L[k].Author := Author;
+    SetLength(L[k].Maps, Length(Maps));
+    for j := 0 to High(Maps) do
+      L[k].Maps[j] := Maps[j];
+  end;
+
+begin
+  L := nil;
+  SetLength(L, 4);
+  Put(0, 12, 3, 'Hard jumps for the evening', 'WeZzZzdy', ['ctf_ash', 'ctf_Run', 'ctf_Missing', 'dm_Other', 'inf_Moon']);
+  Put(1, 7, 0, 'Only one to vote', '', ['ctf_Run', 'ctf_Missing', 'ctf_Ash']);
+  Put(2, 5, 1, 'Outside the list', 'Kim', ['ctf_Run', 'dm_Other']);
+  Put(3, 30, 0, StringOfChar('T', 60), StringOfChar('A', 64), []);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.WebLists := L;
+    Engine.WebListsState := State;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
 end;
 
 { the maps a random filter picks for a player in 60 tries, sorted, comma separated }
@@ -732,7 +769,7 @@ begin
     PutTime(Alice, CLIMB_PURE, 'ctf_cs_Ashbury', 2, 1, 5400);
     Engine.DB.Maps[Engine.DB.FindMap('ctf_Run', True)].ClimbTier := 2;
     Engine.DB.Maps[Engine.DB.FindMap('arena', True)].ClimbTier := 5;
-    { the map's own counter of the runs started there (Alice's two) }
+    { the map's own counter of the attempts there (Alice's two) }
     Engine.DB.Maps[Engine.DB.FindMap('arena', True)].ClimbAttempts := 2;
     Engine.MapRatingsSet(['ctf_run', 'arena'], [17, 5], [2, 1]);
     Check('random filter: unplayed by Alice is ctf_Missing only', PickSet(1, MVF_UNPLAYED) = 'ctf_Missing');
@@ -753,7 +790,7 @@ begin
       (Engine.MapVoteRandomFiltered(2, MVF_CHASE, Why, Reason) = '') and (Why = 'None of your times is within 10% of a record.'));
     Target := Engine.MapVoteRandomFiltered(1, MVF_UNCAPPED_ALL, Why, Reason);
     Check('random filter: the reason names the map and how many fit: ' + Reason,
-      ((Target = 'arena') and (Reason = 'nobody has finished arena yet (2 runs started) (1 of 2 maps that fit)')) or
+      ((Target = 'arena') and (Reason = 'nobody has finished arena yet (2 attempts) (1 of 2 maps that fit)')) or
       ((Target = 'ctf_Missing') and (Reason = 'nobody has finished ctf_Missing yet (1 of 2 maps that fit)')));
     { a map an admin marked broken is no pick, of any random command }
     Engine.DB.Maps[Engine.DB.FindMap('arena', True)].ClimbType := CLIMB_TYPE_BROKEN;
@@ -1388,6 +1425,113 @@ begin
   Step;
   Check('ShuffleMapList = 1: the list main.pas sends back once loaded is no start, no second shuffle',
     Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+
+  { ---- the map lists of the website (7.5.0): !lists, !list (!maplistid), !randomlist ---- }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.CommandsPerSecond := 100000;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  CurTick := CurTick + 1300;
+  TickEv(500);
+  Step;
+  Acts.Clear;
+  Chat(5, '!lists');
+  Step;
+  Check('!lists without the website (no [MySQL], no lists): no answer, the help leaves them out',
+    LinesTo(5) = 0);
+  Acts.Clear;
+  Chat(5, '!zitro');
+  Step;
+  Check('!zitro without the lists: no !lists', Count(Acts, ACT_CONSOLE, 5, '!lists') = 0);
+  SetLists(1);
+  Acts.Clear;
+  Chat(5, '!lists');
+  Step;
+  Check('!lists: popular first (as read), maps, pins and the author, the commands below',
+    Said(5, 'Map lists of the website: 4 [Page 1/1]') and
+    SaidLine(5, '#12    Hard jumps for the evening (5 maps, 3 pins) - WeZzZzdy') and
+    SaidLine(5, '#7     Only one to vote (3 maps)') and
+    SaidLine(5, '#5     Outside the list (2 maps, 1 pin) - Kim') and
+    Said(5, '#30    ' + StringOfChar('T', 45) + '... (0 maps) - AAAA') and
+    SaidLine(5, '!list <number> = the maps of a list  !randomlist <number> = a vote for a random map of it'));
+  Acts.Clear;
+  Chat(5, '!lists only 2');
+  Chat(5, '!lists qqq');
+  Step;
+  Check('!lists <text> [page]: the lists whose title or author holds it, the page kept in range',
+    Said(5, 'Map lists with "only": 1 [Page 1/1]') and SaidLine(5, '#7     Only one to vote (3 maps)') and
+    SaidLine(5, 'No public map list matches "qqq" - !lists shows them all.'));
+  Acts.Clear;
+  Chat(5, '!list 12');
+  Step;
+  Check('!list: the maps with a file in the case of the folder, * outside the maps list, [ ] the map played',
+    Said(5, 'List #12: Hard jumps for the evening [Page 1/1]') and
+    SaidLine(5, 'by WeZzZzdy, 5 maps (1 without a file on this server, not shown)') and
+    SaidLine(5, 'ctf_Ash             [ctf_Run]           dm_Other*           inf_Moon*') and
+    SaidLine(5, '* = not in the maps list, can be voted too  [ ] = the map being played') and
+    SaidLine(5, '!randomlist 12 = a vote for a random one'));
+  Acts.Clear;
+  Chat(5, '!maplistid #7');
+  Chat(5, '!list 30');
+  Step;
+  Check('!maplistid #7 = !list 7; a list without maps says so',
+    Said(5, 'List #7: Only one to vote [Page 1/1]') and SaidLine(5, '3 maps (1 without a file on this server, not shown)') and
+    SaidLine(5, '[ctf_Run]           ctf_Ash') and SaidLine(5, 'The list has no maps yet.'));
+  Acts.Clear;
+  Chat(5, '!list');
+  Chat(5, '!list x');
+  Chat(5, '!list 999');
+  Chat(5, '!list 12 0');
+  Step;
+  Check('!list: the usage, an unknown list, a page that is no page',
+    (Count(Acts, ACT_CONSOLE, 5, 'Usage: !list <number> [page] - !lists shows the numbers of the lists.') = 3) and
+    SaidLine(5, 'No public list #999 on this server (!lists shows them; the lists are read again every 5 minutes).'));
+  SetCfg(2, 0);
+  Acts.Clear;
+  Chat(5, '!randomlist 5');
+  Step;
+  Check('!randomlist with AllowAnyMap = 0: a list of maps outside the maps list has none to vote for',
+    SaidLine(5, 'No map of list #5 can be voted here: only maps of the maps list can be voted.') and
+    (Count(Acts, ACT_VOTE_START, -1, '') = 0));
+  SetCfg(2, 1);
+  Acts.Clear;
+  Chat(5, '!randomlist');
+  Cmd(0, '/randomlist 7', SRC_CONSOLE);
+  Step;
+  Check('!randomlist: the usage; the console cannot vote',
+    SaidLine(5, 'Usage: !randomlist <number> - !lists shows the numbers of the lists.') and
+    Written('The map vote is for players on the server.'));
+  Acts.Clear;
+  Chat(5, '!randomlist 7');
+  Step;
+  Check('!randomlist 7: neither the map played nor the map without a file, the reason to everyone',
+    Told('Eve wants ctf_Ash') and Told('Random pick from list #7 (Only one to vote): ctf_Ash.'));
+  SetCfg(3, MVC_ALL and not MVC_LISTS);
+  Acts.Clear;
+  Chat(5, '!lists');
+  Chat(5, '!list 12');
+  Step;
+  Check('ListCommands = 0: no answer (another script may have one)', LinesTo(5) = 0);
+  SetCfg(3, MVC_ALL and not MVC_RANDOMMAP);
+  Acts.Clear;
+  Chat(5, '!randomlist 7');
+  Chat(5, '!lists');
+  Step;
+  Check('RandomMapCommand = 0: !randomlist gives no answer, !lists does not offer it',
+    (Count(Acts, ACT_CONSOLE, 5, 'randomlist') = 0) and SaidLine(5, '!list <number> = the maps of a list'));
+  SetCfg(3, MVC_ALL);
+  Acts.Clear;
+  Chat(5, '!zitro');
+  Step;
+  Check('!zitro with the lists: !lists, !list and !randomlist in the map vote section',
+    Said(5, '!lists [t] [pg]') and Said(5, '!list id* [pg]') and Said(5, '!randomlist id*'));
+  SetLists(2);
+  Acts.Clear;
+  Chat(5, '!lists');
+  Step;
+  Check('lists that cannot be read: said', SaidLine(5, 'The map lists of the website cannot be read on this server now.'));
 
   Check('every line fits LINE_W', AllFit(Worst));
   if Worst <> '' then

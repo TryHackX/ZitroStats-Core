@@ -15,10 +15,15 @@ function site_icon(string $key): string
         'calendar'=>'calendar-days', 'filters'=>'sliders', 'download'=>'download', 'edit'=>'pen-to-square',
         'add'=>'plus', 'ban'=>'ban', 'unlock'=>'unlock', 'save'=>'floppy-disk', 'review'=>'eye',
         'delete'=>'trash-can', 'reject'=>'xmark', 'chart'=>'chart-line', 'teams'=>'users', 'kit'=>'bandage',
-        'upload'=>'upload', 'file'=>'file', 'flag'=>'flag', 'music'=>'music', 'volume'=>'volume-high',
+        'upload'=>'upload', 'submissions'=>'inbox', 'file'=>'file', 'flag'=>'flag', 'music'=>'music', 'volume'=>'volume-high',
         'signin'=>'right-to-bracket', 'settings'=>'gear', 'heart'=>'heart', 'community'=>'heart', 'moderate'=>'user-shield',
         'notifications'=>'bell', 'question'=>'circle-question', 'zip'=>'file-zipper', 'box'=>'box-archive',
         'send'=>'paper-plane', 'clean'=>'broom', 'wipe'=>'eraser', 'warning'=>'triangle-exclamation', 'flagged'=>'user-tag', 'hidden'=>'eye-slash', 'signout'=>'right-from-bracket',
+        'pin'=>'thumbtack', 'lists'=>'rectangle-list', 'plus'=>'plus', 'copy'=>'copy',
+        'database'=>'database', 'gamesettings'=>'screwdriver-wrench', 'undo'=>'rotate-left',
+        // 7.5.0: the community's second part (lib/lang_social.php)
+        'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
+        'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -63,6 +68,8 @@ function page_head(string $title, string $active = '', string $description = '',
     // "All maps" only where an admin turned it on (lib/allmaps.php) and for whom it is meant
     $shown = all_servers_view() ? array_keys(selected_servers()) : [server_id()];
     if (!array_filter($shown, static fn($id): bool => allmaps_visible((int) $id))) unset($nav['allmaps']);
+    // 7.5.0: the players' lists of maps (lib/lists.php); the groups of the menu put it after "All maps"
+    if (lists_on()) $nav['lists'] = [t('ml_nav'), url(['p'=>'lists'])];
     $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
     // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them the
     // page keeps his requests while the players may ask for maps
@@ -153,7 +160,7 @@ function page_head(string $title, string $active = '', string $description = '',
     echo '</div></div></div>';
     // the second row: the pages of the site in groups (on a narrow screen: the menu's button opens it, with the account's links)
     echo '<div class="top-nav"><div class="wrap"><nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
-    foreach ([['home','maps','maplist','allmaps','climbers','recent'], ['players','weapons','seasons'], ['server','demo'], $userKeys] as $group) {
+    foreach ([['home','maps','maplist','allmaps','lists','climbers','recent'], ['players','weapons','seasons'], ['server','demo'], $userKeys] as $group) {
         $links = array_values(array_intersect($group, array_keys($nav)));
         if (!$links) continue;
         echo '<span class="nav-group' . ($group === $userKeys ? ' nav-user' : '') . '">';
@@ -173,6 +180,8 @@ function page_head(string $title, string $active = '', string $description = '',
 
 function page_foot(): void
 {
+    // 7.5.0: what the followed players did is looked for after this page went out (lib/follows.php)
+    follows_scan_later();
     $other = lang() === 'pl' ? 'en' : 'pl';
     $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
     $q['lang'] = $other;
@@ -206,12 +215,12 @@ function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): s
     if ($icons === null) {
         $icons = [];
         foreach (['maps'=>['maps','nav_maps'], 'climbers'=>['climbers'], 'players'=>['players','nav_players','accounts','peak_online'],
-            'history'=>['saved_runs'], 'recent'=>['runs'], 'finish'=>['finishes','first_finish','st_caps'], 'percent'=>['finish_share'],
+            'history'=>['saved_runs'], 'recent'=>['runs'], 'finish'=>['finishes','first_finish','st_caps'], 'percent'=>['finish_share','finished_by','maps_done_tried','srv_players_done','srv_maps_done'],
             'clock'=>['time_climbed','play_time','map_time','st_playtime_sec','avg_match'], 'timer'=>['time','prev_best'],
             'reset'=>['resets','saves_loads'], 'check'=>['approved_runs'], 'checkpoint'=>['checkpoints','max_step'], 'medal'=>['rank','place','profile_first_places'],
-            'star'=>['points','st_points'], 'target'=>['st_acc','st_kills','st_kd'], 'calendar'=>['last_seen','last_played','first_played'],
+            'star'=>['points','st_points','pts_tile'], 'target'=>['st_acc','st_kills','st_kd'], 'calendar'=>['last_seen','last_played','first_played'],
             'seasons'=>['records','record','route_wr','season'], 'server'=>['matches','plays','map_played'],
-            'edit'=>['score_fixes'],'ban'=>['voided_captures']] as $icon=>$keys) {
+            'edit'=>['score_fixes'],'ban'=>['voided_captures'],'upload'=>['up_added_by','up_updated_by']] as $icon=>$keys) {
             foreach ($keys as $key) $icons[t($key)] = $icon;
         }
         foreach (MODES as $mode) $icons[t('points').' '.mode_name($mode)] = 'star';
@@ -220,14 +229,16 @@ function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): s
     $out = '<div class="tiles">';
     foreach ($tiles as $label => $value) {
         $icon = $icons[$label] ?? '';
-        $hasDetail = is_array($value);
+        $hasDetail = is_array($value) && array_key_exists('detail', $value);
+        // 7.5.0: a hint of the tile (title)
+        $title = is_array($value) && (string) ($value['title'] ?? '') !== '' ? ' title="' . h((string) $value['title']) . '"' : '';
         $linked = isset($routes[$label]);
         $tag = $linked ? 'a' : 'div';
         $href = $linked ? ' href="'.h(url($routes[$label])).'"' : '';
-        $text = (string)($hasDetail ? $value['value'] : $value);
+        $text = (string)(is_array($value) ? $value['value'] : $value);
         // a date never breaks at its hyphens ("2026-" over "11-28"): its tile keeps the date's width (7.4.0)
         $html = preg_match('/^(\d{4}-\d{2}-\d{2})(.*)$/s', $text, $m) ? '<span class="nowrap">' . h($m[1]) . '</span>' . h($m[2]) : h($text);
-        $out .= '<'.$tag.$href.' class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
+        $out .= '<'.$tag.$href.$title.' class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
             . $html . '</div>'
             . ($hasDetail ? '<div class="tile-secondary">'.h((string)$value['detail']).'</div>' : '')
             . site_icon($icon) . '<div class="tl">' . h($label) . '</div></'.$tag.'>';
@@ -251,7 +262,7 @@ function replay_labels(): array
         'worldPending' => t('rp_world_pending'), 'worldUnavailable' => t('rp_world_unavailable'),
         'objects' => t('rp_objects'), 'obj_spawns' => t('obj_spawns'), 'obj_flags' => t('obj_flags'), 'obj_medkits' => t('obj_medkits'),
         'obj_grenades' => t('obj_grenades'), 'obj_clusters' => t('obj_clusters'), 'obj_bonuses' => t('obj_bonuses'), 'obj_bow' => t('obj_bow'),
-        'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'),
+        'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'), 'keys' => t('rp_keys'),
     ];
 }
 

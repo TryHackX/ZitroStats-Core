@@ -62,25 +62,67 @@ begin
     if DB.Valid(k) and (Score(DB.Profiles[k]^.ID) > Points) then Inc(Result);
 end;
 
+{ AutoTier: the attempts per finish of the accounts on the map, from their records (7.5.0: an attempt of a
+  guest counts for nothing, and the account with the most attempts counts for twice the second one at most, so
+  one player's spam does not make a map harder), and the players with an attempt in PURE (Triers) }
 function TZSEngine.ClimbSuggestTier(M: LongInt; out RunsPerFinish: Double; out Triers: LongInt): LongInt;
 var
   Recs: TIntArray;
-  k: LongInt;
-  T: PClimbTime;
+  k, md, j: LongInt;
+  T, O: PClimbTime;
+  First: Boolean;
+  A, F, SumA, SumF, Top, Second: Int64;
 begin
   Result := 0;
   RunsPerFinish := 0;
   Triers := 0;
   if (M < 0) or (M >= DB.MapCount) then
     Exit;
+  SumA := 0;
+  SumF := 0;
+  Top := 0;
+  Second := 0;
   Recs := DB.Climb.OfMap(DB.Maps[M].MapName);
   for k := 0 to High(Recs) do
   begin
     T := DB.Climb[Recs[k]];
-    if (T <> nil) and (T^.Mode = CLIMB_PURE) and (T^.Attempts > 0) then
+    if T = nil then
+      Continue;
+    if (T^.Mode = CLIMB_PURE) and (T^.Attempts > 0) then
       Inc(Triers);
+    { an account once, at its record of the lowest mode on the map: its attempts and finishes in every mode }
+    First := True;
+    for md := CLIMB_PURE to T^.Mode - 1 do
+      if DB.Climb.Find(T^.AccountId, md, T^.MapName) >= 0 then
+        First := False;
+    if not First then
+      Continue;
+    A := 0;
+    F := 0;
+    for md := T^.Mode to CLIMB_COOP do
+    begin
+      j := DB.Climb.Find(T^.AccountId, md, T^.MapName);
+      if j < 0 then
+        Continue;
+      O := DB.Climb[j];
+      if O = nil then
+        Continue;
+      Inc(A, Max(O^.Attempts, O^.Finishes));
+      Inc(F, O^.Finishes);
+    end;
+    Inc(SumA, A);
+    Inc(SumF, F);
+    if A > Top then
+    begin
+      Second := Top;
+      Top := A;
+    end
+    else if A > Second then
+      Second := A;
   end;
-  RunsPerFinish := DB.Maps[M].ClimbAttempts / Max(1, DB.Maps[M].ClimbFinishes);
+  if Top > 2 * Second then
+    Dec(SumA, Top - 2 * Second);
+  RunsPerFinish := SumA / Max(Int64(1), SumF);
   Result := SuggestedClimbTier(Triers, RunsPerFinish);
 end;
 
@@ -96,6 +138,70 @@ begin
     Result := DB.Maps[M].ClimbTier
   else if Cfg.ClimbAutoTier then
     Result := Max(1, ClimbSuggestTier(M, Per, Triers));
+end;
+
+function TZSEngine.ClimbMapScores(M: LongInt): Boolean;
+begin
+  if (M < 0) or (M >= DB.MapCount) then
+    Exit(not Cfg.ClimbRankedMarked);
+  if DB.Maps[M].ClimbType = CLIMB_TYPE_BROKEN then
+    Exit(False);
+  Result := not Cfg.ClimbRankedMarked or (DB.Maps[M].ClimbRanked = 1);
+end;
+
+function TZSEngine.ClimbRankedCount: LongInt;
+var
+  M: LongInt;
+begin
+  Result := 0;
+  for M := 0 to DB.MapCount - 1 do
+    if (DB.Maps[M].ClimbRanked = 1) and (DB.Maps[M].ClimbType <> CLIMB_TYPE_BROKEN) then
+      Inc(Result);
+end;
+
+{ a map that gives points or not counts for the maps, records and top 3 places of an account (with
+  marked), so the sums are made again from nothing; every map with climb activity goes to the website
+  again (its "ranked" and "scores") }
+procedure TZSEngine.ClimbRankedChanged;
+var
+  k: LongInt;
+begin
+  FClimbRankedLater := False;
+  ClimbRescoreAll;
+  if FClimbDirty <> nil then
+    for k := 0 to DB.MapCount - 1 do
+      if ClimbMapListed(k) then
+        FClimbDirty.Add(LowerCase(DB.Maps[k].MapName));
+  FSeasonCacheId := 0;
+end;
+
+procedure TZSEngine.ClimbRankedLater;
+begin
+  FClimbRankedLater := True;
+end;
+
+procedure TZSEngine.ClimbRankedFlush;
+begin
+  { not before the data is in: the first count of the points (FClimbScored) comes then anyway }
+  if FClimbRankedLater and FReady then
+    ClimbRankedChanged;
+end;
+
+function TZSEngine.ClimbMapCounted(M: LongInt): Boolean;
+begin
+  Result := not Cfg.ClimbRankedMarked or ClimbMapScores(M);
+end;
+
+{ the maps the full pass of the copy writes (and keeps): with climb activity or a time, and the ones an admin
+  marked, rated, gave a kind, a shortest time or checkpoints before anybody played them }
+function TZSEngine.ClimbMapListed(M: LongInt): Boolean;
+begin
+  if (M < 0) or (M >= DB.MapCount) then
+    Exit(False);
+  with DB.Maps[M] do
+    Result := (ClimbAttempts > 0) or (Length(ClimbFinishHistory) > 0) or (ClimbRanked <> 0) or (ClimbTier > 0) or
+      (ClimbType <> CLIMB_TYPE_NORMAL) or (ClimbMinTicks > 0) or (ClimbZones <> '') or
+      (DB.Climb.MapTimeCount(MapName) > 0);
 end;
 
 { COOP: the places of a board where a squad is one place - Result[j] is the place of Board[j], and the
@@ -148,6 +254,7 @@ var
   T: PClimbTime;
   A: ^TClimbAccount;
   V: Double;
+  Scores, Counted: Boolean;
   { the records of the map sorted by their number, with their index in Recs: a place of the board is
     found by a binary search }
   Sorted, SortedAt: TIntArray;
@@ -231,6 +338,12 @@ begin
   M := DB.FindMap(MapName, False);
   FSeasonCacheId:=0;
   Tier := ClimbTierOf(M);
+  { [Climb] RankedMaps (7.5.0): a map without points keeps its places and records on its own boards;
+    with marked it counts for no maps, records or top 3 places of an account either (with all a map
+    marked broken still does, as before). Which maps count changes only through ClimbRankedChanged,
+    which counts everything again, so what a record added before is what it adds now. }
+  Scores := ClimbMapScores(M);
+  Counted := ClimbMapCounted(M);
   Recs := DB.Climb.OfMap(MapName);
   if FClimbDirty <> nil then
     FClimbDirty.Add(LowerCase(MapName));
@@ -278,15 +391,20 @@ begin
       end
       else
         V := ClimbValue(Tier, Rank, Length(Board), T^.BestTicks, Wr, Mode);
+      if not Scores then
+        V := 0;
       A := ClimbAccPtr(T^.AccountId);
       if A <> nil then
       begin
         if Mode = CLIMB_PURE then
         begin
           A^.Pure := A^.Pure + V - T^.Points;
-          A^.Maps := A^.Maps + Ord(Rank > 0) - Ord(T^.Rank > 0);
-          A^.Records := A^.Records + Ord(Rank = 1) - Ord(T^.Rank = 1);
-          A^.Top3 := A^.Top3 + Ord((Rank >= 1) and (Rank <= 3)) - Ord((T^.Rank >= 1) and (T^.Rank <= 3));
+          if Counted then
+          begin
+            A^.Maps := A^.Maps + Ord(Rank > 0) - Ord(T^.Rank > 0);
+            A^.Records := A^.Records + Ord(Rank = 1) - Ord(T^.Rank = 1);
+            A^.Top3 := A^.Top3 + Ord((Rank >= 1) and (Rank <= 3)) - Ord((T^.Rank >= 1) and (T^.Rank <= 3));
+          end;
         end
         else if Mode = CLIMB_COOP then
           A^.Coop := A^.Coop + V - T^.Points

@@ -55,6 +55,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* 7.5.0: a hidden element stays hidden whatever its display (a span of texts for the dialogs in a flex row) */
+[hidden] { display: none !important; }
 body {
   background: var(--bg);
   color: var(--ink);
@@ -223,6 +225,9 @@ h1 .mode, h1 .tier, h1 .badge { font-size: 13px; }
 .tier.t4 { background: #c2410c; }
 .tier.t5 { background: #c1121f; }
 .tier.t6 { background: #6a0dad; }
+/* 7.5.0: a label in a table's cell: vertical-align:middle sets the middle of its box on the middle of the small letters,
+   a little below the line of the names and their icons, so up by that */
+table.list td > :is(.tier, .badge, .mode) { position: relative; top: -.12em; }
 
 /* notes */
 .note { border-radius: var(--radius); padding: 11px 14px; margin-bottom: 16px; border: 1px solid var(--line); background: var(--card); }
@@ -597,12 +602,26 @@ main.wrap:has(.map-overview) { max-width: 100rem; }
 .ask-dialog h2 { margin:0 0 8px; font-size:20px; }
 .ask-dialog p { margin:0 0 20px; color:var(--dim); overflow-wrap:anywhere; }
 .ask-buttons { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
+/* 7.5.0: a question with a line to fill (the reason of a rejection) */
+.ask-field { display:grid; gap:.35rem; margin:-6px 0 20px; text-align:start; }
+.ask-field span { font-size:.9rem; font-weight:600; }
+.ask-field input { width:100%; box-sizing:border-box; }
 .ask-buttons button { min-width:9rem; padding:9px 16px; font-weight:600; }
-/* a short note at the bottom (app.js toast) */
-.toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:1000; max-width:min(92vw,34rem); padding:10px 16px;
-  background:var(--card); color:var(--ink); border:1px solid var(--ok); border-radius:8px; box-shadow:var(--shadow); transition:opacity .6s; }
-.toast.bad { border-color:var(--bad); }
-.toast.gone { opacity:0; }
+/* a short note next to what was clicked (app.js toast): above the button, or below it when the bar of the page is
+   in the way; its pointer (--tip-x) shows the button. It never takes a click. */
+.click-note { position:absolute; z-index:1000; width:max-content; max-width:min(calc(100vw - 16px),22rem); padding:8px 12px;
+  font-size:14px; line-height:1.4; white-space:pre-line; overflow-wrap:anywhere; text-align:left; background:var(--card); color:var(--ink);
+  border:1px solid var(--ok); border-radius:8px; box-shadow:var(--shadow); pointer-events:none; transition:opacity .25s, transform .25s; }
+.click-note::after { content:""; position:absolute; left:var(--tip-x,50%); bottom:-6px; width:10px; height:10px; margin-left:-5px;
+  background:var(--card); border:solid var(--ok); border-width:0 1px 1px 0; transform:rotate(45deg); }
+.click-note.bad, .click-note.bad::after { border-color:var(--bad); }
+.click-note.below::after { bottom:auto; top:-6px; border-width:1px 0 0 1px; }
+.click-note.fixed { position:fixed; }
+.click-note.loose::after { display:none; }
+.click-note.enter { opacity:0; transform:translateY(4px); }
+.click-note.below.enter { transform:translateY(-4px); }
+.click-note.gone { opacity:0; }
+@media (prefers-reduced-motion: reduce) { .click-note { transition:none; } }
 /* a removal from the rotation that can still be undone, and one that is done */
 button.undo { border-color:var(--warn); color:var(--warn); font-variant-numeric:tabular-nums; }
 .rotation-removed > :not(:last-child) { opacity:.45; text-decoration:line-through; }
@@ -647,6 +666,13 @@ button.undo { border-color:var(--warn); color:var(--warn); font-variant-numeric:
 /* the search and the lists */
 .toolbar { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
 .toolbar .search, .toolbar .filters { margin: 0; }
+/* the choice of servers of All servers (pages/network.php): its words before the chips, without a box of its own
+   inside the card; a chosen server's chip has the accent's edge (7.5.0) */
+.toolbar fieldset.filters { align-items: center; min-width: 0; padding: 0; border: 0; }
+.toolbar fieldset.filters > legend { float: left; padding: 0; margin-inline-end: 4px; color: var(--dim); font-size: 14px; }
+.toolbar fieldset.filters label.chip { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); cursor: pointer; }
+.toolbar fieldset.filters label.chip:has(input:checked) { border-color: var(--accent); }
+.toolbar fieldset.filters label.chip input { margin: 0; }
 .toolbar .search { flex: 1 1 16rem; max-width: 25rem; }
 .card.flush .toolbar { padding: 12px 16px 4px; }
 .card.flush .toolbar + .scroll { border-top: 1px solid var(--line); margin-top: 8px; }
@@ -826,7 +852,9 @@ svg.bar .bar-fg { fill: var(--accent); }
   .rp-layout .rp-keys { order:2; box-shadow:none; }
   .rp-layout .rp-review { flex-basis:100%; order:3; }
   .rp-layout .rp-objects { position:static; flex-basis:100%; max-height:none; min-width:0; box-shadow:none; }
-  .rp-layout .rp-dock-toggle { display:inline-flex; position:absolute; top:.4rem; right:.4rem; z-index:2; gap:.35rem; align-items:center; justify-content:center; min-width:36px; min-height:36px; padding:.2rem .55rem; color:white; background:#111722e8; }
+  .rp-layout .rp-dock-toggle { display:none; position:absolute; top:.4rem; right:.4rem; z-index:2; gap:.35rem; align-items:center; justify-content:center; min-width:36px; min-height:36px; padding:.2rem .55rem; color:white; background:#111722e8; }
+  /* 7.5.0: the button that hides the dock shows in the full screen only (on the page nothing covers the map) */
+  .rp-layout:is(:fullscreen, .rp-pseudo-full) .rp-dock-toggle, .motion-view:is(:fullscreen, .rp-pseudo-full) .rp-layout .rp-dock-toggle { display:inline-flex; }
   .rp-layout .rp-dock-toggle[aria-expanded="true"] > span { display:none; }
   .rp-layout.rp-clean .rp-dock { display:none; }
   .rp-layout:fullscreen { height:100%; }
@@ -980,7 +1008,7 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
   .tiles { gap:.5rem; }
   .tiles > * { flex-basis:8rem; }
   .pager { --pager-h:2.4rem; gap:.25rem; padding:.65rem .4rem; }
-  .pager > .far { display:none; }
+  .pager > .pg-far { display:none; }
   .rp-bar { gap:.25rem; padding:.3rem; }
 }
 
@@ -999,11 +1027,13 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
 .score-form,.rating-signin { display:grid; justify-items:center; width:max-content; }
 .rating-signin { color:inherit; border-radius:3px; }
 .rating-signin:hover,.table-score:hover { text-decoration:none; }
-.rating-strip { position:relative; }
+/* 7.5.0: a flex box, so the stars are centred in it and not set on the baseline of a line (it grew under them) */
+.rating-strip { position:relative; display:flex; align-items:center; }
 .score-stars { display:inline-flex; align-items:center; vertical-align:middle; }
 .score-star { display:grid; place-items:center; position:relative; width:var(--star-slot); height:var(--star-height);
   font-size:var(--star-size); color:color-mix(in srgb,var(--dim) 50%,var(--line)); }
-.score-star .fa-solid { grid-area:1 / 1; }
+/* the star of Font Awesome 7 is drawn about .13em above the middle of its em box: down by that, it sits in the middle */
+.score-star .fa-solid { grid-area:1 / 1; position:relative; top:.13em; }
 .score-star .fa-solid:last-child {
   color:#f5a623; clip-path:inset(-.25em var(--score-cut,100%) -.25em 0); }
 .score-star.fill-1 { --score-cut:50%; }
@@ -1254,16 +1284,30 @@ button:disabled { opacity: .6; cursor: default; }
 /* a folded form (the report of a run): no padding of its own, its summary is the bar */
 .fold-card { padding:0; }
 .fold-card > summary:hover strong { color:var(--link); }
-.report-form { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0,3fr) minmax(19.5rem,2fr); gap:1rem 1.6rem; padding:1.15rem; align-items:start; }
+/* the words across the card, then a foot with the limit, the verification and the button in the bottom right corner (7.5.0) */
+.report-form { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; padding:1.15rem; container:report-form / inline-size; }
 .report-reason { display:grid; gap:.4rem; margin:0; font-weight:600; }
 .report-reason textarea { width:100%; min-height:6.5rem; resize:vertical; font-weight:400; }
-.report-verify { display:grid; justify-items:start; align-content:start; gap:.6rem; min-width:0; }
-.report-verify .captcha-box, .package-verification .captcha-box { justify-content:flex-start; }
-.report-foot { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.6rem 1rem; }
-.report-foot small { display:inline-flex; align-items:center; gap:.4rem; }
+.report-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.75rem 1rem; padding-top:1rem; border-top:1px solid var(--line); }
+.report-foot > small { display:inline-flex; align-items:center; gap:.4rem; margin-inline-end:auto; }
+/* the widgets are 300 to 304 px wide: the box keeps that width, or app.js picks the compact one */
+.report-verify { flex:0 1 19rem; display:grid; justify-items:end; gap:.6rem; min-width:0; max-width:100%; }
+.report-verify .captcha-box { justify-content:flex-end; }
+.package-verification .captcha-box { justify-content:flex-start; }
+/* a narrower form: the verification and the button in a row, the limit under them; a phone's: one under another,
+   the button across the form */
+@container report-form (max-width:50rem) { .report-foot > small { order:3; flex-basis:100%; margin:0; } }
+@container report-form (max-width:30rem) {
+  .report-foot { flex-direction:column; align-items:stretch; }
+  .report-verify { flex:none; width:100%; justify-items:center; }
+  .report-verify .captcha-box { justify-content:center; }
+  .report-foot > button { width:100%; }
+}
 /* a map's report (7.4.0, lib/map_reports.php): its kinds as small cards, the words under them */
-.report-fields { display:grid; gap:1rem; min-width:0; }
-.report-kinds { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap:.5rem; margin:0; padding:0; border:0; min-width:0; }
+/* the six kinds fill their rows: three across, two in a narrower form, one on a phone (7.5.0) */
+.report-kinds { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; margin:0; padding:0; border:0; min-width:0; }
+@container report-form (min-width:32rem) { .report-kinds { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+@container report-form (min-width:50rem) { .report-kinds { grid-template-columns:repeat(3, minmax(0,1fr)); } }
 .report-kinds legend { padding:0; margin-bottom:.45rem; font-weight:600; }
 .report-kind { display:flex; align-items:flex-start; gap:.6rem; padding:.6rem .75rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg);
   cursor:pointer; transition:border-color .15s, background-color .15s; }
@@ -1286,11 +1330,10 @@ button:disabled { opacity: .6; cursor: default; }
 .report-actions form { display:flex; flex-wrap:wrap; gap:.5rem; margin:0; }
 .captcha-error { margin:0; color:var(--bad); font-size:.85rem; }
 @media (max-width:700px) {
-  .report-form { grid-template-columns:minmax(0,1fr); padding:.85rem; }
+  .report-form { padding:.85rem; }
   .fold-card > summary { padding:.85rem; flex-wrap:wrap; }
   .fold-card > summary strong { flex:1; min-width:0; }
   .fold-card > summary span { flex-basis:100%; order:3; text-align:start; margin:0; }
-  .report-foot button { flex:1 1 100%; }
   .package-verification > button { width:100%; }
 }
 .package-form { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0, 3fr) minmax(19.5rem, 2fr); gap:1rem 1.6rem; padding:1.15rem; align-items:start; }
@@ -1362,6 +1405,10 @@ button:disabled { opacity: .6; cursor: default; }
 .package-servers { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin:0; padding:.55rem .75rem .65rem; border:1px solid var(--line); border-radius:8px; }
 .package-servers legend { padding:0 .3rem; font-size:.85rem; color:var(--dim); }
 .package-review > summary small + small::before { content:"· "; }
+/* 7.5.0: the maps, the sender, the time, the size and the server of a package, kept together beside its name */
+.package-meta { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:baseline; gap:.1rem .4rem; min-width:0; }
+.package-meta small + small::before { content:"·"; margin-inline-end:.4rem; }
+@media (max-width:640px) { .package-review > summary { flex-wrap:wrap; } .package-meta { order:3; flex-basis:100%; justify-content:flex-start; } }
 @media (max-width:700px) { .package-form { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:480px) {
   .package-upload > summary, .package-form { padding:.85rem; }
@@ -1402,7 +1449,9 @@ img.thumb.thumb-failed { opacity:.3; }
 .allmap-title { display:flex; align-items:center; gap:.25rem; min-width:0; }
 .allmap-name { flex:1; min-width:0; font-size:.9rem; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .allmap-title .fav-form { margin:0; flex:none; }
-.allmap-title .fav-btn { width:1.8rem; height:1.8rem; font-size:.9rem; }
+/* 7.5.0: the middle of the name's line is above the middle of its small letters: the heart and the plus down by that */
+.allmap-title .fav-form, .allmap-title .list-form { position:relative; top:.1em; }
+.allmap-title .fav-btn { width:1.8rem; height:1.8rem; }
 .allmap-meta { font-size:.75rem; color:var(--dim); font-variant-numeric:tabular-nums; }
 .allmap-score { display:block; min-height:1.3rem; }
 .allmap-actions { display:flex; gap:.4rem; margin-top:auto; padding-top:.35rem; min-width:0; }
@@ -1439,20 +1488,25 @@ img.thumb.thumb-failed { opacity:.3; }
 
 /* 7.1.0: favourite maps, the lists of an account and the moderation (lib/community.php) */
 .fav-form { display:inline-flex; margin:0; vertical-align:middle; }
-.fav-btn { display:inline-flex; align-items:center; justify-content:center; width:2rem; height:2rem; padding:0; border:1px solid transparent;
-  border-radius:999px; background:transparent; color:var(--dim); cursor:pointer; font-size:1rem; line-height:1; text-decoration:none;
+.fav-btn { position:relative; display:inline-flex; align-items:center; justify-content:center; width:2rem; height:2rem; padding:0; border:1px solid transparent;
+  border-radius:999px; background:transparent; color:var(--dim); cursor:pointer; line-height:1; text-decoration:none;
   transition:color .15s, background-color .15s, transform .15s; }
 .fav-btn:hover, .fav-btn:focus-visible { color:#e5484d; background:rgba(229, 72, 77, .12); }
 /* the accent border every button gets on hover is not the heart's: it keeps its own (red) ring (7.4.0) */
 .fav-form button.fav-btn:hover:enabled { border-color:transparent; }
 .fav-large .fav-btn:is(:hover, :focus-visible), .fav-form.fav-large button.fav-btn:hover:enabled { border-color:rgba(229, 72, 77, .5); }
 .fav-btn[aria-pressed="true"] { color:#e5484d; }
+/* the drawn heart (community_heart_icon) covers the whole button, border included, so it takes the ring's pixels and stays on its
+   centre at any size and zoom; the heart is half of the button (7.5.0) */
+.fav-heart { position:absolute; top:-1px; left:-1px; width:calc(100% + 2px); height:calc(100% + 2px); fill:currentColor; pointer-events:none; }
 .fav-btn:active { transform:scale(.88); }
 .fav-form[aria-busy="true"] .fav-btn { opacity:.5; pointer-events:none; }
 .mapname-cell .fav-form, .mapname .fav-form { margin-left:.3rem; }
 /* in the lists of maps the heart stands at the right end of the name's cell, like in the tables of runs */
 td.mapname-cell > .fav-form { float:right; margin-left:.6rem; }
-.mapname-cell .fav-btn, .mapname .fav-btn { width:1.6rem; height:1.6rem; font-size:.85rem; }
+/* the heart and the "+" of the lists together at the right end, in the order of every other place (7.5.0) */
+td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:center; margin-left:.3rem; }
+.mapname-cell .fav-btn, .mapname .fav-btn { width:1.6rem; height:1.6rem; }
 .fav-box { display:inline-flex; align-items:center; gap:.3rem; padding:.1rem .6rem .1rem .15rem; border:1px solid var(--line); border-radius:999px; background:var(--card); }
 .fav-box .fav-count { font-variant-numeric:tabular-nums; color:var(--dim); font-size:.9rem; }
 .community-section h2 .dim { font-weight:400; font-size:.9em; }
@@ -1493,11 +1547,12 @@ td.mapname-cell > .fav-form { float:right; margin-left:.6rem; }
 
 /* 7.2.0: the heart by a map's name, the favourites' tile, All maps (downloads, the archive), the technical details,
    the tools of the preview, the requests, the notifications, the menu's counters and the field of the pager */
-main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content-wide); }
+/* 7.5.0: the notifications page only (the requests tab of the moderation keeps the width of the other tabs) */
+main.wrap:has(.allmaps-grid, section.notifications, .my-requests) { max-width:var(--content-wide); }
 .map-name { display:flex; align-items:center; gap:.3rem .45rem; min-width:0; }
 .map-name h1 { margin:0; overflow-wrap:anywhere; min-width:0; }
 .map-name .fav-form { margin:0; flex:none; }
-.map-title-fav .fav-btn, .run-map-tools .fav-btn { width:2.35rem; height:2.35rem; font-size:1.15rem; }
+.map-title-fav .fav-btn, .run-map-tools .fav-btn { width:2.35rem; height:2.35rem; }
 .run-title { flex-wrap:wrap; margin-bottom:.5rem; }
 .run-map-tools { display:inline-flex; align-items:center; gap:.45rem; }
 /* an admin's way to the run's decision panel: at the end of the title row, under it when the row wraps (7.4.0) */
@@ -1507,7 +1562,7 @@ main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content
 .map-fav-tile .fav-tile-body { order:1; }
 .map-fav-tile .fav-tile-note { order:3; }
 .fav-tile-body { display:flex; align-items:center; gap:.55rem; }
-.fav-large .fav-btn { width:2.75rem; height:2.75rem; font-size:1.35rem; border-color:var(--line); }
+.fav-large .fav-btn { width:2.75rem; height:2.75rem; border-color:var(--line); }
 .fav-guest .fav-btn:hover { text-decoration:none; }
 .fav-tile-body .fav-count { font-size:1.35rem; line-height:1; font-variant-numeric:tabular-nums; }
 .fav-tile-note { color:var(--dim); font-size:.78rem; line-height:1.25; }
@@ -1515,7 +1570,8 @@ main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content
 
 /* All maps: the archive of the collection */
 .allmaps-pack { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; padding:.75rem .95rem; margin-bottom:.8rem; }
-.allmaps-pack-title { display:inline-flex; align-items:center; gap:.45rem; font-weight:700; }
+/* 7.5.0: the title is a heading with the box of the archive (dim), so that only the framed links look like buttons */
+.card h2.allmaps-pack-title { margin:0; font-size:1rem; font-weight:700; }
 .allmaps-pack .action { display:inline-flex; align-items:center; gap:.4rem; padding:.4rem .75rem; border:1px solid var(--line); border-radius:7px;
   font-weight:600; color:var(--ink); }
 .allmaps-pack .action:hover, .allmaps-pack .action:focus-visible { border-color:var(--accent); text-decoration:none; }
@@ -1582,7 +1638,6 @@ main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content
 /* the decisions may wrap (the cell is also .mod-actions, which keeps its buttons on one line) */
 .mod-table td.req-actions { white-space:normal; min-width:12rem; }
 .req-actions form { display:inline-flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:.15rem .25rem .15rem 0; vertical-align:middle; }
-.req-reject input { width:13rem; max-width:100%; padding:.25rem .5rem; font-size:.85rem; }
 .req-table .dim.small { margin-top:.15rem; }
 .ask-dialog.safe { border-top:4px solid var(--accent); }
 .ask-dialog.safe .ask-icon { color:var(--accent); }
@@ -1597,11 +1652,13 @@ main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content
 .notify-item.ok { border-inline-start-color:var(--ok); }
 .notify-item.bad { border-inline-start-color:var(--bad); }
 .notify-item.warn { border-inline-start-color:var(--warn); }
+.notify-item.info { border-inline-start-color:var(--info); }
 .notify-item.unread { background:color-mix(in srgb, var(--accent) 7%, var(--card)); }
 .notify-icon { flex:none; display:grid; place-items:center; width:2.1rem; height:2.1rem; border-radius:999px; background:var(--bg); color:var(--dim); }
 .notify-item.ok .notify-icon { color:var(--ok); }
 .notify-item.bad .notify-icon { color:var(--bad); }
 .notify-item.warn .notify-icon { color:var(--warn); }
+.notify-item.info .notify-icon { color:var(--info); }
 .notify-body { flex:1; min-width:0; }
 .notify-body p { margin:0 0 .15rem; overflow-wrap:anywhere; }
 .notify-new { color:var(--accent-text); font-weight:700; }
@@ -1613,7 +1670,6 @@ main.wrap:has(.allmaps-grid, .notify-list, .req-table) { max-width:var(--content
   .notify-item { flex-wrap:wrap; }
   .notify-body { flex-basis:calc(100% - 2.85rem); }
   .notify-item > .btn { margin-inline-start:2.85rem; }
-  .req-reject input { width:100%; }
 }
 
 /* the menu: the unread notifications and the requests to decide; a dot on the menu's button when it is closed */
@@ -1662,6 +1718,8 @@ th.row-actions, td.row-actions { width:1%; white-space:nowrap; }
 .rating-wrap.compact .rating-count, .rating-wrap.compact button.rating-count small { font-size:.68rem; line-height:1.3; }
 .rating-wrap.compact button.rating-count { min-height:0; padding:0 .15rem; }
 .rating-wrap.compact .rating-status { display:none; }
+/* 7.5.0: in a table row the small stars sat a little below the middle of the map's name: up by that */
+td.map-score .rating-wrap.compact { position:relative; top:-.1em; }
 /* a list's stars: the number of the ratings at their right, the words of it for a screen reader (and in the sheet of a phone) */
 .rating-wrap.compact .score-form, .rating-wrap.compact .rating-signin { display:flex; align-items:center; gap:.3rem; }
 /* 7.4.0: every widget shows the bare number beside its stars, not "Ratings: N" under them */
@@ -1726,6 +1784,8 @@ th.row-actions, td.row-actions { width:1%; white-space:nowrap; }
   table.stack-sm td.thumbcell { position:absolute; top:.7rem; right:.85rem; width:auto; padding:0; }
   table.stack-sm tr:has(> td.thumbcell) td.cell-main { min-height:3rem; padding-inline-end:5.75rem; }
   table.stack-sm td.mapname-cell .fav-form { float:none; margin-left:.4rem; }
+  /* the heart and the "+" of the lists follow the name (7.5.0) */
+  table.stack-sm td.mapname-cell > .cell-acts { float:none; margin-left:0; vertical-align:middle; }
   /* in a card the heart and the mode follow the name */
   table.stack-sm td > .mapname { width:auto; }
   table.stack-sm .mapname-tail { margin-left:.15rem; padding-left:0; }
@@ -1736,9 +1796,12 @@ th.row-actions, td.row-actions { width:1%; white-space:nowrap; }
 .motion-view header h2 { margin:0 0 .3rem; display:flex; align-items:center; gap:.5rem; font-size:1.15rem; }
 .live-map-line { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem .8rem; min-height:2rem; }
 .live-map-line strong { font-size:1.05rem; }
+/* 7.5.0: a flex box too: the tools inside a plain span sat on its baseline, half a heart above the name; the middle of a
+   line box is above the middle of its small letters, so down by that */
+.live-map-tools { display:inline-flex; align-items:center; position:relative; top:.1em; }
 .live-map-tools-in { display:inline-flex; align-items:center; gap:.35rem; }
 .live-map-tools-in .fav-form { margin:0; }
-.live-map-tools-in .fav-btn { width:1.9rem; height:1.9rem; font-size:.95rem; }
+.live-map-tools-in .fav-btn { width:1.9rem; height:1.9rem; }
 .live-state:empty { display:none; }
 .live-state { color:var(--dim); font-size:.875rem; }
 /* the website's chat under the live chat (lib/webchat.php) */
@@ -1806,7 +1869,7 @@ main.wrap:has(.admin-shell) { max-width:100rem; }
 .cm-heading .btn.primary .tab-count { background:rgba(255, 255, 255, .22); color:inherit; }
 /* tiles of numbers that lead to their lists (community admin, the account) */
 .link-tiles { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:.75rem; }
-.link-tile { display:grid; grid-template-columns:auto minmax(0, 1fr); grid-template-rows:auto auto; column-gap:.75rem; align-items:center;
+.link-tile { display:grid; grid-template-columns:auto minmax(0, 1fr); grid-template-rows:auto auto; column-gap:.75rem; align-items:center; align-content:center;
   padding:.75rem .85rem; border:1px solid var(--line); border-radius:.6rem; background:var(--bg); color:var(--ink); }
 .link-tile > .fa-solid { grid-row:1 / span 2; display:grid; place-items:center; width:2.3rem; height:2.3rem; margin:0; border-radius:.55rem;
   background:color-mix(in srgb, var(--ink) 7%, transparent); color:var(--dim); font-size:.95rem; }
@@ -1893,6 +1956,21 @@ main.wrap:has(.account-shell) { max-width:100rem; }
 .account-out button { width:100%; justify-content:flex-start; gap:.65rem; padding-inline:.65rem; border-color:transparent; background:none; box-shadow:none; color:var(--dim); font-weight:500; }
 .account-out button:hover { color:var(--bad); background:color-mix(in srgb, var(--bad) 8%, transparent); }
 .account-out button > .fa-solid { width:1.15rem; margin:0; text-align:center; }
+/* 7.5.0: the parts of the public profile the others see (pages/account.php account_privacy) */
+.privacy-parts { border:1px solid var(--line); border-radius:.5rem; padding:.6rem .85rem .85rem; margin:.4rem 0 .9rem; min-width:0; }
+.privacy-parts legend { padding:0 .3rem; font-weight:600; }
+.privacy-parts > p { margin:0 0 .6rem; }
+.privacy-part-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap:.5rem .9rem; }
+.privacy-part-grid label.check { display:flex; align-items:flex-start; gap:.55rem; margin:0; }
+.privacy-part-grid label.check input { margin:.2rem 0 0; flex:none; width:auto; }
+.privacy-part-grid label.check span { display:grid; gap:.1rem; min-width:0; }
+.privacy-part-grid label.check small { color:var(--dim); font-size:.8rem; line-height:1.3; }
+.profile-hidden-note { display:flex; align-items:center; gap:.5rem; font-size:.9rem; }
+/* the maps a member sent (lib/uploads.php) */
+.uploads-table td .badge { white-space:nowrap; }
+/* 7.5.0: the chosen server has no profile of the account (a computer's account is not the Steam account) */
+.account-none-here { display:flex; align-items:flex-start; gap:.6rem; font-size:.9rem; }
+.account-none-here > i { color:var(--link); margin-top:.2rem; }
 .account-profiles { list-style:none; margin:0 0 18px; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap:.9rem; }
 .link-tile.text strong { font-size:1rem; line-height:1.3; }
 .account-profile { display:grid; align-content:start; gap:.5rem; padding:1rem 1.05rem; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
@@ -1900,8 +1978,10 @@ main.wrap:has(.account-shell) { max-width:100rem; }
 .account-profile-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1.08rem; font-weight:700; }
 .account-profile-meta { display:flex; align-items:center; gap:.4rem; color:var(--dim); font-size:.82rem; }
 .account-profile-meta > .fa-solid { margin:0; font-size:.85em; }
-.account-profile-stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(5.5rem, 1fr)); gap:.5rem; margin:.25rem 0 0; padding-top:.7rem; border-top:1px solid var(--line); }
+/* 7.5.0: two columns of numbers, so the cards of a row line up (four numbers are two rows of two) */
+.account-profile-stats { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.55rem .75rem; margin:.25rem 0 0; padding-top:.7rem; border-top:1px solid var(--line); }
 .account-profile-stats div { min-width:0; }
+.account-profile-stats:has(> div:nth-child(3):last-child) { grid-template-columns:repeat(3, minmax(0, 1fr)); }
 .account-profile-stats dt { color:var(--dim); font-size:.75rem; line-height:1.3; }
 .account-profile-stats dd { margin:.1rem 0 0; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .account-site h2 { display:flex; align-items:center; gap:.55rem; }
@@ -1912,11 +1992,18 @@ main.wrap:has(.account-shell) { max-width:100rem; }
   .account-id { padding:0; border:0; }
   .account-out { grid-row:1; grid-column:2; padding:0; border:0; }
   .account-out button { width:auto; min-height:2.4rem; }
-  .account-nav { grid-column:1 / -1; grid-template-columns:repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap:.4rem; padding-top:.7rem; border-top:1px solid var(--line); }
-  .account-link { justify-content:center; padding:.45rem .5rem; border:1px solid var(--line); background:var(--bg); font-size:.86rem; }
-  .account-link-text { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* rows of equal buttons (as many as 9.5rem allow), a shorter last row in the middle */
+  .account-nav { grid-column:1 / -1; display:flex; flex-wrap:wrap; justify-content:center; gap:.4rem; padding-top:.7rem; border-top:1px solid var(--line);
+    container:account-nav / inline-size; }
+  .account-link { flex:0 0 calc((100% - .4rem) / 2); min-width:0; justify-content:center; gap:.4rem; padding:.45rem .4rem; border:1px solid var(--line); background:var(--bg); font-size:.86rem; }
+  .account-link > .fa-solid { width:1rem; }
+  .account-link-text { flex:0 1 auto; min-width:0; text-align:center; line-height:1.2; overflow-wrap:break-word; }
+  .account-link .tab-count { min-width:1.3rem; padding:0 .3rem; }
   .account-link.on { box-shadow:none; border-color:color-mix(in srgb, var(--accent) 55%, var(--line)); }
 }
+@container account-nav (min-width:29.3rem) { .account-nav > .account-link { flex-basis:calc((100% - .8rem) / 3); } }
+@container account-nav (min-width:39.2rem) { .account-nav > .account-link { flex-basis:calc((100% - 1.2rem) / 4); } }
+@container account-nav (min-width:49.1rem) { .account-nav > .account-link { flex-basis:calc((100% - 1.6rem) / 5); } }
 .privacy-form > button { justify-self:start; }
 .account-list > p:first-child { margin-top:0; }
 /* a long command or path in a sentence breaks anywhere instead of widening a phone's page */
@@ -1957,3 +2044,500 @@ p code, small code, li code { overflow-wrap:anywhere; }
 .tiles > .tile:has(.tv > .nowrap) { min-width:min-content; }
 .tile-icon:has(.tv > .nowrap) { grid-template-columns:minmax(max-content, 1fr) auto; }
 
+
+/* 7.5.0: the lists of maps (lib/lists.php): the "+" beside a map (the heart's ring and sizes), its dialog (a sheet at the
+   bottom on a touch screen), the cards of the directory, the profile and the account, a list's page */
+.list-form { display:inline-flex; margin:0; vertical-align:middle; flex:none; }
+.list-btn { position:relative; display:inline-flex; align-items:center; justify-content:center; width:2rem; height:2rem; padding:0; border:1px solid transparent;
+  border-radius:999px; background:transparent; color:var(--dim); cursor:pointer; line-height:1; text-decoration:none;
+  transition:color .15s, background-color .15s, transform .15s; }
+.list-btn:hover, .list-btn:focus-visible { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); text-decoration:none; }
+.list-btn:active { transform:scale(.88); }
+/* the drawn plus covers the whole button like the heart, so it sits on the ring's centre at any size */
+.list-plus { position:absolute; top:-1px; left:-1px; width:calc(100% + 2px); height:calc(100% + 2px); fill:currentColor; pointer-events:none; }
+.mapname .list-btn, .mapname-cell .list-btn { width:1.6rem; height:1.6rem; }
+.map-title-list .list-btn, .run-map-tools .list-btn { width:2.35rem; height:2.35rem; }
+.allmap-title .list-btn { width:1.8rem; height:1.8rem; }
+.live-map-tools-in .list-btn { width:1.9rem; height:1.9rem; }
+.map-name .list-form, .allmap-title .list-form, .map-tools .list-form { margin:0; flex:none; }
+.mapname-cell .list-form, .mapname .list-form { margin-left:.1rem; }
+@media (prefers-reduced-motion: reduce) { .list-btn { transition:none; } }
+
+.ml-dialog { box-sizing:border-box; width:min(92vw,30rem); max-height:min(86vh,42rem); padding:0; margin:auto; inset-block:0 14vh; overflow:hidden;
+  background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
+.ml-dialog[open] { display:flex; flex-direction:column; }
+.ml-dialog::backdrop { background:rgba(8,12,20,.7); }
+.ml-dialog > header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.75rem .8rem .65rem 1.15rem; border-bottom:1px solid var(--line); }
+.ml-dialog h2 { margin:0; font-size:1.05rem; overflow-wrap:anywhere; }
+.ml-dialog h2:focus { outline:none; }
+.ml-dialog-close { display:grid; place-items:center; width:2.5rem; height:2.5rem; padding:0; flex:none; border-radius:999px; }
+.ml-dialog-close .fa-solid { margin:0; }
+.ml-dialog-body { overflow:auto; overscroll-behavior:contain; padding:.85rem 1.15rem 1.1rem; min-height:6rem; }
+.ml-dialog-body[aria-busy="true"]::before { content:""; display:block; width:1.6rem; height:1.6rem; margin:1.6rem auto; border:3px solid var(--line);
+  border-top-color:var(--accent); border-radius:50%; animation:ml-spin .8s linear infinite; }
+@keyframes ml-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ml-dialog-body[aria-busy="true"]::before { animation-duration:2.4s; } }
+.ml-dialog.sheet { width:100%; max-width:32rem; max-height:88vh; max-height:88dvh; margin:auto auto 0; inset-block:auto 0; border-bottom:0;
+  border-radius:1rem 1rem 0 0; box-shadow:0 -12px 32px rgba(0,0,0,.4); }
+.ml-dialog.sheet .ml-dialog-body { padding-bottom:calc(1.1rem + env(safe-area-inset-bottom)); }
+@media (max-height: 34rem) { .ml-dialog:not(.sheet) { inset-block:0; max-height:calc(100vh - 2em); } }
+
+.ml-pick { display:grid; gap:.8rem; }
+.ml-search { display:flex; align-items:center; gap:.5rem; padding:0 .65rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--dim); }
+.ml-search:focus-within { border-color:var(--accent); }
+.ml-search input { flex:1; min-width:0; padding:.55rem 0; border:0; background:transparent; outline:none; }
+.ml-rows { list-style:none; margin:0; padding:0; display:grid; gap:.35rem; }
+.ml-row { display:flex; align-items:center; gap:.35rem; min-width:0; }
+.ml-row[hidden] { display:none; }
+.ml-row > .ml-toggle-form { flex:1; min-width:0; margin:0; }
+.ml-toggle { display:flex; align-items:center; justify-content:flex-start; gap:.6rem; width:100%; min-height:2.6rem; padding:.45rem .65rem; text-align:left;
+  border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink); font-weight:500; }
+.ml-toggle:hover:enabled, .ml-toggle:focus-visible { border-color:var(--accent); }
+.ml-toggle:disabled { opacity:.55; cursor:not-allowed; }
+.ml-box { display:grid; place-items:center; width:1.15rem; height:1.15rem; flex:none; border:2px solid var(--dim); border-radius:4px; }
+.ml-box .fa-solid { margin:0; font-size:.7rem; visibility:hidden; }
+.ml-toggle[aria-checked="true"] .ml-box { background:var(--accent-fill); border-color:var(--accent-fill); color:var(--accent-ink); }
+.ml-toggle[aria-checked="true"] .ml-box .fa-solid { visibility:visible; }
+.ml-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ml-count { flex:none; font-size:.8rem; font-weight:400; }
+.ml-pin-form { margin:0; flex:none; }
+.ml-pin { display:grid; place-items:center; width:2.4rem; height:2.4rem; padding:0; border:1px solid transparent; border-radius:999px; background:transparent; color:var(--dim); }
+.ml-pin:hover:enabled, .ml-pin:focus-visible { color:var(--accent); border-color:transparent; background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.ml-pin .fa-solid { margin:0; transform:rotate(35deg); transition:transform .15s; }
+.ml-pin[aria-pressed="true"] { color:var(--accent); }
+.ml-pin[aria-pressed="true"] .fa-solid { transform:none; }
+.ml-toggle-form[aria-busy="true"], .ml-pin-form[aria-busy="true"] { opacity:.6; pointer-events:none; }
+.ml-fav .ml-row-main { display:flex; align-items:center; gap:.6rem; min-height:2.6rem; padding:0 .3rem; }
+.ml-fav .fav-btn { width:2rem; height:2rem; }
+.ml-empty { margin:0; }
+.ml-new { display:grid; gap:.55rem; padding-top:.85rem; border-top:1px solid var(--line); }
+.ml-new .ml-new-title { display:grid; gap:.3rem; font-size:.9rem; font-weight:600; }
+.ml-new .ml-new-title input { width:100%; }
+.ml-new-public { display:flex; align-items:center; gap:.45rem; font-size:.875rem; color:var(--ink); }
+.ml-new-public input { margin:0; width:auto; flex:none; }
+.ml-new button { justify-self:start; }
+.ml-foot { margin:0; color:var(--dim); }
+.ml-pick-page { max-width:34rem; }
+
+/* 7.5.0: many maps at once on "All maps": the button, the boxes of the cards, the bar of the selection and its dialog */
+.allmaps-count-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.35rem 1rem; margin:.25rem .15rem .65rem; }
+.allmaps-count-row .allmaps-count { margin:0; }
+.ml-select-toggle[hidden], .allmap-check[hidden], .ml-bulk[hidden] { display:none; }
+.ml-select-toggle[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.allmap-check { position:absolute; top:.45rem; left:.45rem; z-index:2; display:grid; place-items:center; width:2rem; height:2rem; border-radius:.5rem;
+  background:rgba(8,12,20,.66); box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; }
+.allmap-check input { width:1.15rem; height:1.15rem; margin:0; accent-color:var(--accent-fill); cursor:pointer; }
+.allmaps-grid.selecting .allmap-media > .map-preview-link { cursor:pointer; }
+.allmaps-grid.selecting .allmap.picked { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.ml-bulk { position:sticky; bottom:.75rem; z-index:20; display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .6rem; margin:.9rem 0 0; padding:.6rem .7rem .6rem .9rem;
+  border:1px solid var(--line); border-radius:.65rem; background:var(--card); box-shadow:0 10px 28px rgba(0,0,0,.38); }
+.ml-bulk-count { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ml-bulk-tools { display:flex; flex-wrap:wrap; gap:.4rem; }
+.ml-bulk-tools .btn { display:inline-flex; align-items:center; gap:.35rem; }
+.ml-bulk-add { margin-inline-start:auto; display:inline-flex; align-items:center; gap:.4rem; }
+.ml-bulk-end { display:grid; place-items:center; width:2.2rem; height:2.2rem; padding:0; flex:none; border-radius:999px; }
+.ml-bulk-end .fa-solid { margin:0; }
+.ml-bulk-help { flex-basis:100%; margin:0; }
+.ml-many { display:grid; gap:.6rem; }
+.ml-many-hint { margin:0; }
+.ml-many-choice { display:flex; align-items:center; gap:.6rem; width:100%; min-height:2.6rem; padding:.45rem .65rem; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+.ml-many-choice:hover, .ml-many-choice:focus-within { border-color:var(--accent); }
+.ml-many-choice:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+.ml-many-choice.full { opacity:.55; cursor:not-allowed; }
+.ml-many-choice input { margin:0; flex:none; width:auto; accent-color:var(--accent-fill); }
+.ml-many-choice .ml-title { display:flex; align-items:center; gap:.4rem; }
+.ml-many-new { display:grid; gap:.45rem; }
+.ml-many-new-fields { display:grid; gap:.45rem; padding:0 .2rem .2rem 2.35rem; }
+.ml-many-new-fields input[name="title"] { width:100%; }
+.ml-many-foot { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin:.4rem 0 0; }
+.ml-many-foot .btn.primary { background:var(--accent-fill); border-color:var(--accent-fill); color:var(--accent-ink); }
+.ml-many-foot .btn { display:inline-flex; align-items:center; gap:.4rem; }
+.ml-many[aria-busy="true"] { opacity:.65; pointer-events:none; }
+.ml-many-dialog .note { margin:0; }
+.crumbs { margin:0 0 .6rem; }
+.crumbs a { display:inline-flex; align-items:center; gap:.35rem; }
+
+.ml-grid { list-style:none; margin:0 0 1rem; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap:.9rem; }
+.ml-card { display:flex; flex-direction:column; margin:0; padding:0; overflow:hidden; }
+.ml-card-pic { display:block; aspect-ratio:4 / 3; background:color-mix(in srgb, var(--line) 35%, transparent); }
+.ml-card-pic .thumb { display:grid; place-items:center; width:100%; height:100%; object-fit:cover; border-radius:0; }
+.ml-card-pic .thumb.none { font-size:2rem; color:var(--dim); }
+/* 7.5.0: the pictures of up to four maps (lib/lists.php list_cover): one fills the card, two one above the other, three
+   one wide above two, four in a square; "+N" for the others, which app.js shows in turn (a slow cross-fade) */
+.ml-card-pic.ml-cover { position:relative; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:2px; overflow:hidden; }
+.ml-cover[data-tiles="1"] { grid-template-columns:1fr; grid-template-rows:1fr; }
+.ml-cover[data-tiles="2"] { grid-template-columns:1fr; }
+.ml-cover[data-tiles="3"] > .ml-tile:first-child { grid-column:1 / -1; }
+.ml-tile { position:relative; min-width:0; min-height:0; overflow:hidden; background:#0b0e14; }
+.ml-tile img { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; opacity:1; transition:opacity .9s ease; }
+.ml-tile img.incoming { opacity:0; }
+.ml-cover-more { position:absolute; right:.45rem; bottom:.45rem; padding:.1rem .5rem; border-radius:999px; background:rgba(8,12,20,.74); color:#fff;
+  font-size:.78rem; font-weight:700; font-variant-numeric:tabular-nums; box-shadow:0 1px 3px rgba(0,0,0,.4); pointer-events:none; }
+.ml-card-pic.ml-cover:hover .ml-tile img { transition-duration:.3s; }
+@media (prefers-reduced-motion: reduce) { .ml-tile img { transition:none; } }
+.ml-card-body { display:grid; align-content:start; gap:.25rem; padding:.7rem .85rem .8rem; min-width:0; }
+.ml-card-title { margin:0; font-size:1rem; line-height:1.3; overflow-wrap:anywhere; }
+.ml-card-by, .ml-card-meta, .ml-card-badges { margin:0; }
+.ml-card-by { color:var(--dim); overflow-wrap:anywhere; }
+.ml-count-line, .ml-filter-note { margin:0 0 .7rem; }
+.ml-filter-note { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.ml-more { margin:.25rem 0 0; }
+
+.ml-head { margin-bottom:.4rem; }
+.ml-head h1 { margin:0 0 .3rem; overflow-wrap:anywhere; }
+.ml-head-meta { margin:0; color:var(--dim); }
+.ml-note { margin:.6rem 0 0; max-width:48rem; overflow-wrap:anywhere; }
+.ml-game-hint { margin:.4rem 0 0; }
+.ml-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.5rem; margin:.9rem 0 1rem; }
+.ml-actions > form { margin:0; }
+.ml-pin-btn .fa-solid { transform:rotate(35deg); }
+.ml-pin-btn.on { border-color:var(--accent); color:var(--accent); }
+.ml-pin-btn.on .fa-solid { transform:none; }
+.ml-edit > summary { list-style:none; }
+.ml-edit > summary::-webkit-details-marker { display:none; }
+.ml-edit[open] { flex-basis:100%; order:9; }
+.ml-edit[open] > summary { border-color:var(--accent); }
+.ml-edit-form { display:grid; gap:.65rem; max-width:32rem; margin-top:.6rem; padding:.9rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--card); }
+.ml-edit-form > label { display:grid; gap:.3rem; font-size:.9rem; font-weight:600; }
+.ml-edit-form input:not([type=radio]), .ml-edit-form textarea { width:100%; }
+.ml-vis { display:grid; gap:.35rem; margin:0; padding:.5rem .75rem .65rem; border:1px solid var(--line); border-radius:8px; }
+.ml-vis legend { padding:0 .3rem; font-size:.9rem; font-weight:600; }
+.ml-vis label { display:flex; align-items:center; gap:.45rem; }
+.ml-vis input { margin:0; width:auto; }
+.ml-edit-form button { justify-self:start; }
+/* 7.5.0: Cancel and Save side by side; in the dialog (app.js setupListEdit) the form has no frame of its own */
+.ml-edit-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.ml-edit-buttons > .btn, .ml-edit-buttons > button { display:inline-flex; align-items:center; gap:.4rem; }
+.ml-edit-dialog .ml-edit-form { max-width:none; margin:0; padding:0; border:0; background:none; }
+.ml-edit-dialog .ml-edit-buttons { justify-content:flex-end; margin-top:.2rem; }
+.ml-edit-dialog .ml-edit-form textarea { resize:vertical; min-height:5.5rem; }
+.mapname-text { overflow-wrap:anywhere; }
+.scroll .mapname-text { overflow-wrap:normal; }
+.ml-table tr.ml-gone td { opacity:.4; }
+.btn.icon-only { padding:3px 8px; }
+.btn.icon-only .fa-solid { margin:0; }
+.ml-pins { list-style:none; margin:0; padding:0; display:grid; gap:.4rem; }
+.ml-pin-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem 1rem; padding:.5rem .7rem; border:1px solid var(--line); border-radius:8px; }
+.ml-pin-row form { margin:0; }
+.ml-pin-what { display:grid; gap:.1rem; min-width:0; }
+.ml-pin-title { font-weight:600; overflow-wrap:anywhere; }
+.ml-new-account { margin-top:1rem; max-width:32rem; }
+.ml-mod-form { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:0; }
+.ml-mod-form input { width:11rem; min-width:0; }
+@media (max-width:36rem) {
+  .ml-actions { gap:.4rem; }
+  .ml-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.6rem; }
+  .ml-card-body { padding:.55rem .65rem .65rem; }
+  .ml-card-title { font-size:.95rem; }
+  .ml-mod-form input { width:100%; }
+}
+/* the two groups of chips of the directory (whose lists, the order) apart */
+.ml-toolbar .filters + .filters, .ml-toolbar .filters + .ml-sort-more { padding-inline-start:16px; border-inline-start:1px solid var(--line); }
+/* deleting a list is there, not loud: red words, filled only under the pointer */
+.ml-actions .btn.bad { background:transparent; color:var(--bad); border-color:color-mix(in srgb, var(--bad) 55%, transparent); }
+.ml-actions .btn.bad:hover:enabled, .ml-actions .btn.bad:focus-visible { background:var(--bad); border-color:var(--bad); color:#fff; }
+@media (max-width:36rem) { .ml-toolbar .filters + .filters, .ml-toolbar .filters + .ml-sort-more { padding-inline-start:0; border-inline-start:0; } }
+/* 7.5.0: a replay that plays while the pointer rests: its bar of controls fades away and the pointer hides over the map
+   (replay.js setupIdle); the bar keeps its place, so nothing on the map moves. Not in the dock of a narrow screen. */
+.replay .rp-bar, .replay .rp-review { transition:opacity .3s, visibility .3s; }
+.replay.rp-idle:not(.rp-docked) .rp-bar, .replay.rp-idle:not(.rp-docked) .rp-review { opacity:0; visibility:hidden; }
+.replay.rp-idle canvas.rp-ov, .replay.rp-idle .rp-stage { cursor:none; }
+/* the keys of the runner slide down into the bar's place while it is away, and up again above it when it comes back */
+.replay .rp-keys { transition:transform .35s ease; }
+.replay.rp-idle:not(.rp-docked) .rp-keys { transform:translateY(var(--rp-bar-h, 40px)); }
+.rp-keys[hidden] { display:none; }
+@media (prefers-reduced-motion: reduce) { .replay .rp-bar, .replay .rp-review, .replay .rp-keys { transition:none; } }
+/* the ring of the focus on the map only for the Tab key, not after a click (replay.js: .rp-pointer) */
+.replay canvas.rp-ov.rp-pointer:focus-visible { outline:none; }
+/* the music under the record's replay of a map's page */
+.map-media .replay-music { margin-top:.75rem; }
+
+/* 7.5.0: the points of climb maps (lib/climb_points.php) - the badge of a map, the switch and the rules on the
+   page of the climbers, the card of the bulk marks in Admin → Maps */
+.pts-badge { margin-inline-start:.35rem; white-space:nowrap; }
+.pts-badge i { font-size:.85em; }
+.badge.pts-none { background:rgba(128,128,140,.16); color:var(--dim); }
+.mapname-cell .pts-badge { font-size:10px; padding:1px 6px; }
+.pts-switch { margin:0 0 12px; }
+.pts-switch .chip.on { cursor:default; }
+.points-rules-body { padding:0 1.15rem 1rem; }
+.points-rules-body > p { margin:.2rem 0 .8rem; }
+.pts-bases { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; margin:0 0 .9rem; }
+.pts-base { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 4px; border:1px solid var(--line); border-radius:8px; }
+.pts-base strong { font-size:1.05rem; }
+.pts-rules-list { margin:0; padding-inline-start:1.2rem; display:grid; gap:.45rem; }
+@media (max-width:640px) { .pts-bases { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+.ranked-card > p { margin:.3rem 0 .7rem; }
+.ranked-bulk { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+.ranked-bulk-form { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; margin:0; }
+.ranked-bulk-form small { line-height:1.35; }
+
+/* 7.5.0: Admin → Server data (lib/server_ops.php) - the cards of the resets side by side, the forms of the operations
+   with the fields that confirm them (the name of the server, the password), the archives, the backups and the list of
+   the last operations - and Admin → Game settings (lib/game_settings.php): the bar with the search and the review,
+   the sections that fold, a key with its description, its field and its default, the review of the changes */
+.data-lead { margin:-.25rem 0 .9rem; max-width:75ch; }
+.data-tabs { margin-bottom:14px; }
+.data-servers { list-style:none; padding:0; margin:0 0 18px; display:flex; flex-wrap:wrap; gap:8px; }
+.data-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap:16px; align-items:start; margin-bottom:18px; }
+.data-grid > .card { margin:0; }
+.data-card h2, .data-ops h2, .gs-review h2, #gs-history h2, #gs-copies h2 { display:flex; align-items:center; gap:.5rem; }
+.data-card h3 { display:flex; align-items:center; gap:.45rem; margin:1.3rem 0 .45rem; font-size:1rem; }
+.data-card h3 .fa-solid { color:var(--dim); font-size:.9em; }
+.data-card > p.dim { margin:.15rem 0 .8rem; line-height:1.45; }
+.data-open { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .5rem; }
+.op-form { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin:0; }
+.op-form label { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0; font-size:14px; color:var(--dim); }
+.op-form select { width:100%; max-width:40rem; }
+.op-guard { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:10px; padding:10px 12px; max-width:48rem;
+  border:1px dashed color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius:8px; }
+.op-guard label { display:grid; gap:4px; font-size:14px; color:var(--dim); }
+.op-guard input { width:100%; min-width:0; }
+.op-guard > .captcha-box { grid-column:1 / -1; justify-content:flex-start; }
+.site-settings > .captcha-box, .auth-ip > .captcha-box { justify-content:flex-start; }
+.op-submit { display:flex; flex-wrap:wrap; gap:8px; }
+.data-search { margin:0 0 10px; flex-wrap:nowrap; }
+.data-search input { flex:1 1 auto; min-width:0; }
+.data-players { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+.data-players > li { display:grid; gap:8px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+.data-player { display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .5rem; }
+.data-player .small { flex-basis:100%; }
+.data-plan { margin:.2rem 0 .8rem; padding-inline-start:1.2rem; display:grid; gap:.25rem; }
+table.list tbody tr.data-current { background:color-mix(in srgb, var(--ok) 7%, transparent); }
+table.list tbody tr.data-picked { background:color-mix(in srgb, var(--accent) 9%, transparent); }
+.data-backups td:last-child { text-align:end; white-space:nowrap; }
+.data-card > .op-form, .data-card > .scroll { margin-bottom:12px; }
+.op-target, .op-said { display:block; margin-top:2px; }
+.op-said { overflow-wrap:anywhere; }
+.op-list td { vertical-align:top; }
+.player-admin { margin:0 0 14px; display:flex; flex-wrap:wrap; gap:8px; }
+.player-admin .op-submit button { padding:3px 10px; font-size:13px; }
+.gs-form { margin:0 0 16px; }
+.gs-fields { border:0; padding:0; margin:0; min-width:0; display:grid; gap:14px; }
+.gs-fields:disabled { opacity:.75; }
+.gs-bar { position:sticky; top:4.25rem; z-index:5; display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 12px;
+  background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
+/* the page's colour above the stuck bar: the keys that scroll under it do not show between it and the menu */
+.gs-bar::before { content:""; position:absolute; left:-1px; right:-1px; bottom:100%; height:calc(4.25rem - 2.9rem); background:var(--bg); }
+.gs-find { display:flex; align-items:center; gap:.45rem; flex:1 1 14rem; min-width:0; color:var(--dim); }
+.gs-find input { flex:1; min-width:0; }
+.gs-scope { margin:-4px 0 0; }
+.gs-section { padding:0; margin:0; overflow:hidden; }
+.gs-section > summary { list-style:none; cursor:pointer; padding:12px 16px; }
+.gs-section > summary::-webkit-details-marker { display:none; }
+.gs-section > summary h2 { margin:0; font-size:1.05rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+.gs-section > summary h2 code { font-size:.78em; color:var(--dim); font-weight:400; }
+.gs-chev { color:var(--dim); font-size:.8em; transition:transform .15s; }
+.gs-section[open] > summary .gs-chev { transform:rotate(90deg); }
+.gs-keys { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,24rem),1fr)); border-top:1px solid var(--line); }
+.gs-key { padding:12px 16px; border-bottom:1px solid var(--line); display:grid; gap:6px; align-content:start; min-width:0; }
+.gs-key-head { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .5rem; }
+.gs-key-head label { font-weight:600; color:var(--ink); }
+.gs-key-head code { font-size:12px; color:var(--dim); }
+.gs-desc { margin:0; color:var(--dim); font-size:14px; line-height:1.45; }
+.gs-input { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.gs-input input[type=number] { width:8.5rem; }
+.gs-input input[type=text] { flex:1 1 100%; min-width:0; }
+.gs-input select { min-width:8rem; max-width:100%; }
+.gs-default { display:inline-flex; align-items:center; gap:.35rem; font-size:13px; color:var(--ink); cursor:pointer; }
+.gs-key.gs-bad { background:color-mix(in srgb, var(--bad) 7%, transparent); }
+.gs-key[hidden], .gs-section[hidden] { display:none; }
+.gs-review { margin:0; border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); display:grid; gap:12px; }
+.gs-review h2 { margin:0; }
+.gs-review del, .gs-history del { color:var(--dim); }
+.gs-review ins, .gs-history ins { text-decoration:none; font-weight:600; }
+.gs-diff { margin-top:3px; overflow-wrap:anywhere; }
+.gs-changes { list-style:none; margin:4px 0 0; padding:0; display:grid; gap:4px; }
+.gs-changes li { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .45rem; overflow-wrap:anywhere; }
+.gs-history td { vertical-align:top; }
+.gs-copies code { overflow-wrap:anywhere; }
+.gs-errors { margin:0; padding-inline-start:1.1rem; }
+@media (max-width:640px) {
+  .gs-bar { top:3.6rem; }
+  .gs-bar::before { height:.6rem; }
+  .gs-key, .gs-section > summary { padding-inline:12px; }
+}
+
+/* 7.5.0: the ink of an icon beside words sits on the middle of their capitals. A flex row centres the icon on its
+   line box, whose middle is higher (the font's ascent is larger than its descent), so those icons go down a
+   little; an icon in running text stands on the baseline with the tail of its glyph under it, so those go up. The
+   values are in em of the icon (they scale with the text and with a Pro icon set) and come from a measurement of
+   pixels: the middle of each icon's ink against the middle of the ink of the capital or digit after it. */
+:is(.account-link, .admin-side-link, .admin-side-toggle) > .fa-solid { position:relative; top:.12em; }
+.tab > .fa-solid { position:relative; top:.15em; }
+:is(.menu a, .card h2) > .fa-solid { position:relative; top:.05em; }
+h1 > .fa-solid { position:relative; top:-.055em; }
+:is(.admin-body h1, .account-body > h1, .settings-page h1) > .fa-solid { top:.05em; }
+.crumbs a > .fa-solid { position:relative; top:.05em; }
+.ml-stat > .fa-solid { position:relative; top:.06em; }
+.ml-head-stats .ml-stat > .fa-solid { top:.12em; }
+
+/* 7.5.0: the account's profiles in one row, the chosen server's first and marked; its tiles three to a row with
+   the last row in the middle; the numbers under the account's name (app.js shows one line at a time on all servers) */
+.account-profile.here { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow:inset 0 3px 0 var(--accent), var(--shadow); }
+.account-here { margin-inline-start:auto; padding:.05rem .45rem; border-radius:999px; background:color-mix(in srgb, var(--accent) 12%, transparent);
+  color:var(--accent-text); font-size:.72rem; font-weight:600; white-space:nowrap; }
+.link-tiles.three { display:flex; flex-wrap:wrap; justify-content:center; }
+.link-tiles.three > .link-tile { flex:0 1 calc((100% - 1.5rem) / 3); min-width:0; }
+@media (max-width:48rem) { .link-tiles.three > .link-tile { flex-basis:calc((100% - .5rem) / 2); } }
+.account-lines { display:grid; gap:.05rem; margin:.3rem 0 0; font-size:.78rem; line-height:1.35; }
+.account-line { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.account-line b { margin-inline-end:.25rem; color:var(--dim); font-weight:600; }
+.account-lines.turning .account-line { display:none; }
+.account-lines.turning .account-line.on { display:block; animation:account-line-in .45s ease both; }
+@keyframes account-line-in { from { opacity:0; transform:translateY(.3rem); } to { opacity:1; transform:none; } }
+
+/* 7.5.0: what the players think of a list: its stars, hearts, views and downloads; the other orders */
+.ml-card-stats { display:flex; flex-wrap:wrap; align-items:center; gap:.15rem .85rem; margin:0; color:var(--dim); }
+.ml-stat { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.ml-stat-vis { display:inline-flex; align-items:center; gap:.3rem; }
+.ml-stat > .fa-solid { font-size:.85em; }
+.ml-stat-hearts > .fa-solid { color:#e5484d; }
+.ml-stat-rating .score-stars { font-size:.78rem; }
+.ml-stat-rating .ml-stat-n { color:var(--ink); font-weight:600; }
+.ml-head-stats { display:flex; flex-wrap:wrap; gap:.2rem 1.1rem; margin:.35rem 0 0; color:var(--dim); }
+.ml-head.has-rating { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:.75rem 1.5rem; align-items:start; }
+.ml-head.has-rating > .map-rating-tile { min-width:11rem; }
+@media (max-width:40rem) { .ml-head.has-rating { grid-template-columns:minmax(0, 1fr); } }
+.ml-heart-btn.on, .ml-heart-btn[aria-pressed="true"] { color:#e5484d; border-color:rgba(229, 72, 77, .5); }
+.ml-heart-btn:is(:hover, :focus-visible) > .fa-solid { color:#e5484d; }
+.ml-sort-more { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:0; }
+/* 7.5.0: stars that cannot be clicked (one's own list, ratings turned off) keep their number beside them as well */
+.map-rating-tile .community-rating:not(:has(> .score-form, > .rating-signin)) { display:flex; align-items:center; gap:.45rem; }
+/* 7.5.0: the stars of a player beside its name; the member's own switch under them */
+.player-head.has-rating { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:.75rem 1.5rem; align-items:start; margin-bottom:.6rem; }
+.player-head.has-rating > .map-rating-tile { min-width:11rem; max-width:18rem; }
+.player-rate-switch { order:3; margin:0; }
+.player-rate-off > p { margin:0; order:1; }
+@media (max-width:40rem) {
+  .player-head.has-rating { grid-template-columns:minmax(0, 1fr); }
+  .player-head.has-rating > .map-rating-tile { max-width:none; }
+}
+/* the switches of the member's own community (the ratings of the play; following) laid out as the parts above */
+.privacy-social label.check { display:flex; align-items:flex-start; gap:.55rem; margin:0; }
+.privacy-social label.check input { margin:.2rem 0 0; flex:none; width:auto; }
+.privacy-social label.check span { display:grid; gap:.1rem; min-width:0; }
+.privacy-social label.check small { color:var(--dim); font-size:.8rem; line-height:1.3; }
+.privacy-social label.check + label.check { margin-top:.6rem; }
+
+/* 7.5.0: the difficulty of a climb map (lib/social.php tier_tile): the one in force with its source, the players'
+   votes as six buttons in the colours of the levels (three to a row on a phone), the median and the own vote marked */
+.tiles > .tier-tile, .map-facts .tiles > .tier-tile { flex-basis:100%; }
+.tier-tile { display:grid; gap:.55rem; }
+.tier-tile-now { display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .6rem; }
+.tier-tile-now > .tier { font-size:13px; padding:2px 10px; }
+.tier-tile-src { color:var(--dim); font-size:.85rem; }
+.tier-poll { display:grid; gap:.45rem; margin:0; }
+.tier-opts { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:.4rem; min-width:0; margin:0; padding:0; border:0; }
+.tier-opt { --tc:#646b7d; display:grid; align-content:start; gap:.3rem; min-width:0; margin:0; padding:.45rem .5rem .4rem; border:1px solid var(--line);
+  border-radius:.5rem; background:var(--bg); color:var(--ink); font:inherit; font-size:.8rem; line-height:1.2; text-align:left; cursor:pointer; }
+.tier-opt.t1 { --tc:#1e7a3a; }
+.tier-opt.t2 { --tc:#3b7a1f; }
+.tier-opt.t3 { --tc:#9a5b00; }
+.tier-opt.t4 { --tc:#c2410c; }
+.tier-opt.t5 { --tc:#c1121f; }
+.tier-opt.t6 { --tc:#6a0dad; }
+.tier-opt-top { display:flex; align-items:baseline; justify-content:space-between; gap:.3rem; min-width:0; }
+.tier-opt-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.tier-opt-n { color:var(--dim); font-variant-numeric:tabular-nums; }
+.tier-opt-bar { display:block; width:100%; height:6px; }
+.tier-opt-bar .bg { fill:color-mix(in srgb, var(--ink) 10%, transparent); }
+.tier-opt-bar .fg { fill:var(--tc); }
+.tier-opt-mark { color:var(--dim); font-size:.72rem; line-height:1; }
+.tier-opt:is(:hover, :focus-visible):enabled { border-color:var(--tc); }
+.tier-opt.mine { border-color:var(--tc); background:color-mix(in srgb, var(--tc) 16%, var(--bg)); box-shadow:inset 0 0 0 1px var(--tc); }
+.tier-opt.mine .tier-opt-n { color:var(--ink); font-weight:600; }
+.tier-opts:disabled .tier-opt { cursor:default; opacity:.72; }
+.tier-poll[aria-busy="true"] .tier-opts { opacity:.6; }
+.tier-poll-foot { margin:0; color:var(--dim); font-size:.85rem; }
+@media (max-width:40rem) { .tier-opts { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+.req-views { margin:0 0 .75rem; }
+.tier-col { white-space:nowrap; }
+
+/* 7.5.0: the bubble of a run's status in the lists (who decided it): hover, focus or a tap (assets/app.js); it opens
+   to the left, the status being the last column */
+.tip-host { position:relative; display:inline-block; cursor:help; border-radius:4px; }
+.tip-host .score-tip { left:auto; right:0; transform:none; white-space:normal; width:max-content; max-width:min(22rem, 70vw); text-align:start; }
+.tip-host .score-tip::after { left:auto; right:.9rem; transform:none; }
+@media (max-width:36rem) {
+  .tip-host .score-tip { right:auto; left:0; max-width:46vw; }
+  .tip-host .score-tip::after { right:auto; left:.9rem; }
+}
+.tip-host:focus-visible .score-tip, .tip-host.tip-open .score-tip { visibility:visible; opacity:1; }
+@media(hover:hover) { .tip-host:hover .score-tip { visibility:visible; opacity:1; } }
+.run-decided { display:flex; align-items:baseline; gap:.45rem; margin:-.2rem 0 .9rem; color:var(--dim); font-size:.92rem; }
+.run-mod-card .decision-verdict-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+.run-mod-card .decision-reasons { margin:0 0 .6rem; }
+.run-mod-table td { vertical-align:middle; }
+
+/* 7.5.0: who sent the map, on the cards of All maps */
+.allmap-credit { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* 7.5.0: the number of the ratings goes under the stars when the line of the tile is too short for both (a narrow
+   tile, thousands of ratings): the tile is as wide as the others and nothing passes its edge */
+.map-rating-tile .rating-wrap { justify-self:stretch; min-width:0; max-width:100%; }
+.map-rating-tile .community-rating { display:block; width:auto; max-width:100%; }
+.map-rating-tile .score-form, .map-rating-tile .rating-signin { width:auto; max-width:100%; flex-wrap:wrap; row-gap:.1rem; }
+.map-rating-tile .community-rating:not(:has(> .score-form, > .rating-signin)) { flex-wrap:wrap; row-gap:.1rem; }
+.map-rating-tile .rating-count { white-space:nowrap; }
+
+/* 7.5.0: following players (lib/follows.php): the button beside the name of a player, the dialog of what to hear of
+   the player, the tab "Followed" of the account, the filter and the lists of the notifications */
+.player-name-row { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .85rem; margin:4px 0 14px; min-width:0; }
+.player-name-row h1 { margin:0; min-width:0; overflow-wrap:anywhere; }
+.follow-btn { display:inline-flex; align-items:center; gap:.45rem; flex:none; }
+.follow-btn.on { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.fw-pick .privacy-parts { margin:0; }
+.fw-note { margin:0; }
+.fw-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.75rem; }
+.fw-stop { margin:0; }
+.fw-beaten-form { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.6rem 1rem; margin:0; }
+.fw-beaten-form label.check { display:flex; align-items:flex-start; gap:.55rem; margin:0; }
+.fw-beaten-form label.check input { margin:.2rem 0 0; flex:none; width:auto; }
+.fw-beaten-form label.check span { display:grid; gap:.1rem; }
+.fw-beaten-form label.check small { color:var(--dim); font-size:.8rem; line-height:1.3; }
+.fw-live .fw-save { display:none; }
+.fw-rows { list-style:none; margin:.4rem 0 0; padding:0; }
+.fw-row { display:grid; grid-template-columns:minmax(9rem, 14rem) minmax(0, 1fr) auto; align-items:center; gap:.5rem 1rem; padding:.75rem 0;
+  border-top:1px solid var(--line); }
+.fw-who { display:grid; justify-items:start; gap:.15rem; min-width:0; }
+.fw-name { font-weight:600; overflow-wrap:anywhere; }
+.fw-what { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:0; min-width:0; }
+.fw-chip { position:relative; display:inline-flex; align-items:center; gap:.35rem; padding:4px 12px; border:1px solid var(--line); border-radius:99px;
+  background:var(--card); color:var(--dim); font-size:14px; line-height:1.35; cursor:pointer; user-select:none; }
+.fw-chip input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.fw-chip:has(input:checked) { background:var(--accent-fill); border-color:var(--accent-fill); color:var(--accent-ink); }
+.fw-chip:has(input:checked)::before { content:"\f00c"; font-family:"Font Awesome 7 Free"; font-weight:900; font-size:.75em; }
+.fw-chip:has(input:focus-visible) { outline:2px solid var(--link); outline-offset:2px; }
+.fw-what[aria-busy="true"] .fw-chip { opacity:.7; }
+.fw-empty { display:grid; justify-items:center; gap:.6rem; padding:1.4rem .5rem; color:var(--dim); text-align:center; }
+.fw-empty > .fa-solid { font-size:1.8rem; opacity:.6; }
+.fw-empty p { margin:0; max-width:32rem; }
+@media (max-width:48rem) {
+  .fw-row { grid-template-columns:minmax(0, 1fr) auto; }
+  .fw-what { grid-column:1 / -1; grid-row:2; }
+}
+.notify-filters { margin:0 0 .85rem; }
+.notify-more { margin:.3rem 0 .15rem; }
+.notify-more summary { width:max-content; max-width:100%; color:var(--link); font-size:.88rem; cursor:pointer; }
+.notify-runs { list-style:none; display:grid; gap:.25rem; margin:.35rem 0 0; padding:0; font-size:.88rem; }
+.notify-runs li { display:flex; flex-wrap:wrap; gap:.1rem .5rem; min-width:0; }
+.notify-runs a { overflow-wrap:anywhere; }
+.notify-runs .dim { font-variant-numeric:tabular-nums; }
+
+/* 7.5.0: stopping a follow: an outlined button, red when pointed at; an opened list of a notification puts its icon and
+   its button at the top */
+.fw-pick > .fw-stop { display:none; }
+button.fw-unfollow:not(.link):hover:enabled, button.fw-unfollow:focus-visible { border-color:var(--bad); color:var(--bad); }
+.notify-item:has(.notify-more[open]) { align-items:flex-start; }
+
+/* 7.5.0 audit: a favourite list's heart is red and its words keep the colour of the text (contrast); the badge "here"
+   of the account's lines in the colour of the text on its tinted background */
+.ml-heart-btn.on, .ml-heart-btn[aria-pressed="true"] { color:var(--ink); }
+.ml-heart-btn.on > .fa-solid, .ml-heart-btn[aria-pressed="true"] > .fa-solid { color:#e5484d; }
+.account-here { color:var(--ink); }
+
+/* 7.5.0 UX audit: the buttons of following, the heart of a list and the requests big enough for a finger */
+@media (max-width: 48rem), (pointer: coarse) {
+  .follow-btn, .ml-heart-btn, button.fw-unfollow, .request-form button, .request-form .btn { min-height:2rem; }
+}

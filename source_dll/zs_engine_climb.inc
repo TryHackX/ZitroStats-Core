@@ -245,11 +245,22 @@ begin
 end;
 
 procedure TZSEngine.ClimbForget(S: LongInt);
+var
+  k: LongInt;
 begin
   if not SlotValid(S) then
     Exit;
   FWebFrames[S] := ''; FWebColors[S]:='';
   FWebWeapons[S]:=''; FWebShots[S]:='';
+  { the run of a player who leaves is the attempt it was (the account is still known here) }
+  if Live[S].Active then
+    ClimbTryAttempt(S, GameTick, 0, 0, False, False);
+  for k := High(FAttemptBuckets) downto 0 do
+    if FAttemptBuckets[k].Key = -S then
+    begin
+      FAttemptBuckets[k] := FAttemptBuckets[High(FAttemptBuckets)];
+      SetLength(FAttemptBuckets, Length(FAttemptBuckets) - 1);
+    end;
   FClimb[S].Running := False;
   FClimb[S].Paused := False;
   FClimb[S].HudShown := -1;
@@ -501,6 +512,92 @@ begin
   SetString(E.S3, PAnsiChar(@FDemoMapTime), SizeOf(FDemoMapTime));
 end;
 
+{ [Climb] AttemptsPerMinute (7.5.0): one more attempt of the player may count while his bucket has a
+  token; a token comes back every 60 / AttemptsPerMinute seconds of the game, up to AttemptsPerMinute.
+  A finish always counts and takes a token when there is one. }
+function TZSEngine.ClimbAttemptToken(S, Tick: LongInt; Finish: Boolean): Boolean;
+var
+  k, n, Key, Idx, Cap: LongInt;
+  B: ^TClimbAttemptBucket;
+begin
+  Cap := Cfg.ClimbAttemptsPerMinute;
+  if Cap <= 0 then
+    Exit(True);
+  Idx := Identity.StatsIndex(S);
+  if DB.Valid(Idx) then
+    Key := DB.Profiles[Idx]^.ID
+  else
+    Key := -S;
+  { the bucket of an account without an attempt for a minute is full again: it goes }
+  for k := High(FAttemptBuckets) downto 0 do
+    if (FAttemptBuckets[k].Key > 0) and (FAttemptBuckets[k].Key <> Key) and
+       (Tick - FAttemptBuckets[k].Tick >= 60 * TICKS_PER_SECOND) then
+    begin
+      FAttemptBuckets[k] := FAttemptBuckets[High(FAttemptBuckets)];
+      SetLength(FAttemptBuckets, Length(FAttemptBuckets) - 1);
+    end;
+  n := -1;
+  for k := 0 to High(FAttemptBuckets) do
+    if FAttemptBuckets[k].Key = Key then
+      n := k;
+  if n < 0 then
+  begin
+    n := Length(FAttemptBuckets);
+    SetLength(FAttemptBuckets, n + 1);
+    FAttemptBuckets[n].Key := Key;
+    FAttemptBuckets[n].Tokens := Cap;
+    FAttemptBuckets[n].Tick := Tick;
+  end;
+  B := @FAttemptBuckets[n];
+  if Tick > B^.Tick then
+  begin
+    B^.Tokens := Min(1.0 * Cap, B^.Tokens + (Tick - B^.Tick) * Cap / (60.0 * TICKS_PER_SECOND));
+    B^.Tick := Tick;
+  end;
+  Result := Finish or (B^.Tokens >= 1);
+  if B^.Tokens >= 1 then
+    B^.Tokens := B^.Tokens - 1;
+end;
+
+{ [Climb] AttemptMinSeconds, AttemptMinDistance (7.5.0): the run of S is an attempt of the map once it
+  is real - it went on AttemptMinSeconds (0: right from its start), the player got AttemptMinDistance
+  pixels from where it started (X, Y: where the player is, when the event knows it) or it finished - and the
+  player's bucket has a token (AttemptsPerMinute). Once a run: the attempts of the map, of the profile
+  and of the record of the account on the map, which the first attempt that counts makes. A run that
+  is real but finds no token may still count later in the run (the second of ClimbSecond). }
+procedure TZSEngine.ClimbTryAttempt(S, Tick: LongInt; X, Y: Single; HasPos, Finish: Boolean);
+var
+  M, Idx, k: LongInt;
+  P: PPlayerProfile;
+begin
+  if not FClimb[S].Running or FClimb[S].Counted or (FClimb[S].MapSerial <> FMapSerial) then
+    Exit;
+  if not Finish and (Cfg.ClimbAttemptMinSeconds > 0) and
+     (Int64(Tick) - FClimb[S].StartTick < Int64(Cfg.ClimbAttemptMinSeconds) * TICKS_PER_SECOND) and
+     (not HasPos or (Cfg.ClimbAttemptMinDistance <= 0) or
+      (Sqr(X - FClimb[S].StartX) + Sqr(Y - FClimb[S].StartY) < Sqr(1.0 * Cfg.ClimbAttemptMinDistance))) then
+    Exit;
+  if not ClimbAttemptToken(S, Tick, Finish) then
+    Exit;
+  FClimb[S].Counted := True;
+  M := Match.MapIndex;
+  if (M >= 0) and (M < DB.MapCount) then
+  begin
+    Inc(DB.Maps[M].ClimbAttempts);
+    DB.TouchMap(M);
+  end;
+  Idx := Identity.StatsIndex(S);
+  if not DB.Valid(Idx) then
+    Exit;
+  P := DB.Profiles[Idx];
+  Inc(P^.ClimbAttempts);
+  DB.Touch(Idx);
+  k := DB.Climb.Obtain(P^.ID, FClimb[S].Mode, Match.MapName);
+  Inc(DB.Climb[k]^.Attempts);
+  DB.Climb[k]^.LastDate := Now;
+  DB.Climb.Touch(k);
+end;
+
 procedure TZSEngine.EvClimb(var E: TZSEvent);
 var
   S, Idx, M, k: LongInt;
@@ -620,20 +717,11 @@ begin
         FClimb[S].Paused := False;
         FClimb[S].Loads := 0;
         FClimb[S].HudShown := -1;
-        if M >= 0 then
-        begin
-          Inc(DB.Maps[M].ClimbAttempts);
-          DB.TouchMap(M);
-        end;
-        if (P <> nil) and Match.Active then
-        begin
-          Inc(P^.ClimbAttempts);
-          DB.Touch(Idx);
-          k := DB.Climb.Obtain(P^.ID, FClimb[S].Mode, Match.MapName);
-          Inc(DB.Climb[k]^.Attempts);
-          DB.Climb[k]^.LastDate := Now;
-          DB.Climb.Touch(k);
-        end;
+        FClimb[S].StartX := E.F[0];
+        FClimb[S].StartY := E.F[1];
+        FClimb[S].Counted := False;
+        { an attempt of the map once it is real (AttemptMinSeconds = 0: right away, as every start) }
+        ClimbTryAttempt(S, E.Tick, E.F[0], E.F[1], True, False);
         RefreshHud(S, True);
       end;
     CL_RESET:
@@ -648,6 +736,8 @@ begin
           Inc(P^.ClimbResets);
           DB.Touch(Idx);
         end;
+        { the run is an attempt if it went far enough from its start (X, Y: where R was pressed) }
+        ClimbTryAttempt(S, E.Tick, E.F[0], E.F[1], True, False);
         { SAVE: R is a load - main.pas respawns the player at his save, the run goes on }
         if ClimbGoesOn(FClimb[S]) then
           Inc(FClimb[S].Loads)
@@ -660,6 +750,7 @@ begin
       end;
     CL_DEATH:
       begin
+        ClimbTryAttempt(S, E.Tick, E.F[0], E.F[1], True, False);
         if ClimbGoesOn(FClimb[S]) then
           Inc(FClimb[S].Loads)
         else
@@ -672,6 +763,7 @@ begin
     CL_FULLRESET:
       if FClimb[S].Chosen = CLIMB_SAVE then
       begin
+        ClimbTryAttempt(S, E.Tick, E.F[0], E.F[1], True, False);
         FClimb[S].Running := False;
         ClimbClearSaves(S);
         ClimbRespawnNow(S);
@@ -707,6 +799,7 @@ begin
     Exit;
   if FClimb[S].Mode = CLIMB_PURE then
   begin
+    ClimbTryAttempt(S, GameTick, 0, 0, False, False);
     FClimb[S].Running := False;
     RefreshHud(S, True);
   end;
@@ -760,6 +853,7 @@ begin
     Say(S, 'Join a team first.', CLR_WARN);
     Exit;
   end;
+  ClimbTryAttempt(S, GameTick, 0, 0, False, False);
   FClimb[S].Running := False;
   ClimbClearSaves(S);
   ClimbRespawnNow(S);
@@ -776,6 +870,7 @@ begin
     Say(S, Format('You climb in %s mode already.', [ClimbModeTitle(Mode)]), CLR_HINT);
     Exit;
   end;
+  ClimbTryAttempt(S, GameTick, 0, 0, False, False);
   FClimb[S].Running := False;
   ClimbClearSaves(S);
   FClimb[S].Chosen := Mode;
@@ -1672,6 +1767,8 @@ begin
     ClimbCoopFlag(S, Kind, FlagTeam, Tick, X, Y);
     if Kind = FLAG_SCORE then
     begin
+      { the capture of the squad ends the capper's run as a finish: its attempt counts (7.5.0) }
+      ClimbTryAttempt(S, Tick, X, Y, True, True);
       FClimb[S].Running := False;
       if FClimb[S].SaveCount > 0 then
         ClimbClearSaves(S);
@@ -1690,6 +1787,7 @@ begin
   if FClimb[S].Running and (FClimb[S].MapSerial = FMapSerial) and (FClimb[S].NextCp < FClimbZoneN) then
   begin
     Mode := FClimb[S].Mode;
+    ClimbTryAttempt(S, Tick, X, Y, True, False);
     FClimb[S].Running := False;
     Say(S, Format('Captured, but not timed: checkpoint %d of %d was missed (the checkpoints go in their order).',
       [FClimb[S].NextCp + 1, FClimbZoneN]), CLR_WARN);
@@ -1697,6 +1795,8 @@ begin
   else if FClimb[S].Running and (FClimb[S].MapSerial = FMapSerial) then
   begin
     Mode := FClimb[S].Mode;
+    { a finish is always an attempt, AttemptsPerMinute or not }
+    ClimbTryAttempt(S, Tick, X, Y, True, True);
     FClimb[S].Running := False;
     Ticks := Max(1, Tick - FClimb[S].StartTick);
     FClimb[S].LastTicks := Ticks;
@@ -1736,6 +1836,10 @@ begin
   if Paused then
     Exit;
   ClimbReplaySecond;
+  { a run that went on AttemptMinSeconds is an attempt (or is, once the player has a token again) }
+  for S := 1 to MAX_PLAYERS do
+    if FClimb[S].Running and not FClimb[S].Counted and Live[S].Active then
+      ClimbTryAttempt(S, GameTick, 0, 0, False, False);
   M := Match.MapIndex;
   if M >= DB.MapCount then
     M := -1;
@@ -2138,6 +2242,12 @@ var
   Gone: TIntArray;
   k: LongInt;
 begin
+  { the maps that give points changed (a shared database, 7.5.0): everything counted again, once }
+  if FReady and FClimbRankedLater then
+  begin
+    DB.Climb.NeedRescore := False;
+    ClimbRankedFlush;
+  end;
   if FReady and DB.Climb.NeedRescore then
   begin
     DB.Climb.NeedRescore := False;

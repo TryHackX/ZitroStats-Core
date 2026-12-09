@@ -68,7 +68,8 @@ function zip_local_header(array $e): string
 }
 
 // The layout of a stored archive of $entries (each ['name', 'file', 'size', 'mtime', 'crc'], and 'dos' when it
-// is kept; tools/pack_server.py build_layout() lays out the same bytes): every entry gets
+// is kept, or 'data' in place of 'file' for an entry made on the spot; tools/pack_server.py build_layout() lays
+// out the same bytes): every entry gets
 // its 'offset'; the central directory and the end records come back as one string. ['entries', 'tail', 'size'].
 // ($wide, $many: the limits of the 32-bit fields and of the number of entries; a test lowers them)
 function zip_stored_layout(array $entries, int $wide = 0xFFFFFFFF, int $many = 0xFFFF): array
@@ -142,6 +143,12 @@ function zip_stored_send(array $layout, int $first, int $last, int $seconds, int
         $at = $e['offset'] + strlen($header);
         $end = $at + $e['size'] - 1;
         if ($e['size'] === 0 || $end < $first || $at > $last) continue;
+        // 7.5.0: an entry made on the spot (the missing-assets.txt of a list of maps) carries its bytes; an entry
+        // with a file is always read from it, so a file changed since the layout still breaks the download off
+        if (!isset($e['file']) && isset($e['data'])) {
+            $piece((string) $e['data'], $at);
+            continue;
+        }
         $f = @fopen($e['file'], 'rb');
         $st = $f ? fstat($f) : false;
         if (!$f || !$st || (int) $st['size'] !== $e['size'] || (int) $st['mtime'] !== $e['mtime']) {
@@ -186,6 +193,23 @@ function zip_crc_cache(int $sid): array
     }
     fclose($h);
     return $out;
+}
+
+// 7.5.0: the CRC-32 of a file the kept list of its collection does not have, kept in APCu by its path, size and
+// time (as file_sha256): a list asked for again reads no file twice
+function file_crc32(string $path, int $size, int $mtime): ?int
+{
+    $apcu = function_exists('apcu_enabled') && apcu_enabled();
+    $key = 'zitrostats.crc.' . md5($path) . '.' . $size . '.' . $mtime;
+    if ($apcu) {
+        $hit = apcu_fetch($key);
+        if (is_int($hit)) return $hit;
+    }
+    $crc = @hash_file('crc32b', $path);
+    if ($crc === false) return null;
+    $value = (int) hexdec($crc);
+    if ($apcu) apcu_store($key, $value, 86400);
+    return $value;
 }
 
 function zip_crc_save(int $sid, array $cache): void

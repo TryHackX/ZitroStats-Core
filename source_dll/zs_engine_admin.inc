@@ -44,6 +44,9 @@ begin
     OP_UNREGISTER: Result := 'unregister';
     OP_SETPASS: Result := 'set-password';
     OP_FIXPOINTS: Result := 'fix-points';
+    OP_SEASON_FIX: Result := 'season-fix';
+    OP_SEASON_DELETE: Result := 'season-delete';
+    OP_SEASON_END: Result := 'season-end';
     else Result := 'operation';
   end;
 end;
@@ -164,6 +167,7 @@ procedure TZSEngine.EvReloadConfig(var E: TZSEvent);
 var
   NewCfg: TZSConfig;
   k: LongInt;
+  WasMarked: Boolean;
 begin
   SetConfigDefaults(NewCfg);
   Warnings.Clear;
@@ -183,13 +187,19 @@ begin
     NewCfg.SnapshotFile := Cfg.SnapshotFile;
     NewCfg.JournalFile := Cfg.JournalFile;
   end;
+  WasMarked := Cfg.ClimbRankedMarked;
   Cfg := NewCfg;
+  Inc(ConfigReloads);
+  SettingsLoaded;
   ApplyPalette(Cfg);
   ApplyConfig;
   SendIntegrityConfig;
   SendClimbConfig;
-  { TierBase, RankBonus ... may have changed }
-  ClimbRescoreAll;
+  { TierBase, RankBonus ... may have changed; RankedMaps changes which maps count (7.5.0) }
+  if Cfg.ClimbRankedMarked <> WasMarked then
+    ClimbRankedChanged
+  else
+    ClimbRescoreAll;
   ClimbLoadZones;
   DB.RebuildRanks;
   if Service <> nil then
@@ -208,6 +218,9 @@ begin
       [Warnings.Count]), CLR_WARN)
   else
     NotifyAdmins('[ZitroStats] Settings reloaded.', CLR_GOOD);
+  if Cfg.ClimbEnabled and Cfg.ClimbRankedMarked and (ClimbRankedCount = 0) then
+    NotifyAdmins('[ZitroStats] [Climb] RankedMaps = marked, but no map is marked: nobody gets points (/climb_ranked ' +
+      '<map> on, or the website: Admin panel - Maps).', CLR_WARN);
 end;
 
 { ---------------- score guard (see [Integrity] and main.pas) ---------------- }
@@ -312,6 +325,9 @@ begin
   WipeString(Pending.Arg);
   Pending.Kind := OP_NONE;
   Pending.WaitingBackup := False;
+  Pending.WebId := 0;
+  Pending.BackupName := '';
+  Pending.Answered := False;
 end;
 
 { Note: a line after "This will ...", what else the admin should know before /yes ('' = none) }
@@ -485,11 +501,12 @@ begin
   end;
   if not OpNeedsBackup(Pending.Kind) or FReadOnly or (Writer = nil) then
   begin
-    RunPendingOp;
+    RunPendingOpGuarded;
     Exit;
   end;
   Pending.WaitingBackup := True;
-  StartSnapshot(SNAP_PREOP, BackupFileName('before-' + OpDescription(Pending.Kind)));
+  Pending.BackupName := BackupFileName('before-' + OpDescription(Pending.Kind));
+  StartSnapshot(SNAP_PREOP, Pending.BackupName);
   Say(Slot, 'Confirmed. Making a backup first...', CLR_GOOD);
 end;
 
@@ -594,18 +611,21 @@ end;
 
 procedure TZSEngine.RunPendingOp;
 var
-  i, Idx, Src, Removed, Kept, Slot: LongInt;
+  i, Idx, Src, Removed, Kept, Slot, Plan: LongInt;
+  Names: TStringArray;
   P: PPlayerProfile;
   Keep: TServerRecords;
   Cutoff: Double;
   What, Msg: AnsiString;
   Fix: TFixPlan;
+  Failed: Boolean;
 begin
   Pending.WaitingBackup := False;
   Slot := Pending.AdminSlot;
   What := '';
+  Failed := False;
   { the points these change are no points the players online won or lost in their session }
-  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS] then
+  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS, OP_RESTORE] then
     NoteSessionPoints;
   case Pending.Kind of
     OP_RESET_ALL_PLAYERS:
@@ -633,6 +653,15 @@ begin
           DB.TouchMap(i);
         end;
         DB.PM.RemoveAll;
+        { [Climb] (7.5.0): the records with attempts only go with the counters (no time, no finish, no saved
+          run); every map counted again (AutoTier counts the players) and sent to the website }
+        if Cfg.ClimbEnabled then
+        begin
+          Names := DB.Climb.MapNames;
+          for i := 0 to High(Names) do
+            DB.Climb.RemoveIdle(Names[i]);
+          ClimbRankedChanged;
+        end;
         What := 'all map statistics were reset';
       end;
     OP_RESET_PLAYER:
@@ -658,6 +687,13 @@ begin
           ResetMapStats(DB.Maps[Idx]);
           DB.TouchMap(Idx);
           DB.PM.RemoveMap(DB.Maps[Idx].MapName);
+          { [Climb] (7.5.0): the records of the map with attempts only go with its counters; its points (AutoTier
+            counts the players) and its row of the website again }
+          if Cfg.ClimbEnabled then
+          begin
+            DB.Climb.RemoveIdle(DB.Maps[Idx].MapName);
+            ClimbRescoreMap(DB.Maps[Idx].MapName);
+          end;
           What := 'statistics of map ' + Pending.Arg + ' were reset';
         end;
       end;
@@ -705,9 +741,42 @@ begin
           What := What + Format(' (%d more kept: registered, with protection days or online)', [Kept]);
       end;
     OP_RESTORE:
+      if RestoreBackup(Pending.Arg, Slot, Msg) then
       begin
-        RestoreBackup(Pending.Arg, Slot);
-        What := 'backup ' + Pending.Arg + ' restore started';
+        What := Msg;
+        { the replays of its runs the operations after it put in the trash come back }
+        RestoreTrash;
+      end
+      else
+      begin
+        What := 'backup ' + Pending.Arg + ' was not restored: ' + Msg;
+        Failed := True;
+      end;
+    { 7.5.0: the website's season tools (zs_engine_webops.inc); checked again, the backup took a moment }
+    OP_SEASON_FIX, OP_SEASON_DELETE:
+      begin
+        if Pending.Kind = OP_SEASON_DELETE then
+          Plan := SeasonsRework(True, False, Pending.IntArg, Pending.Arg, Msg)
+        else
+          Plan := SeasonsRework(True, True, 0, '', Msg);
+        if Plan > 0 then
+          What := 'seasons: ' + Msg
+        else
+        begin
+          What := 'seasons not changed: ' + Msg;
+          Failed := Plan < 0;
+        end;
+      end;
+    OP_SEASON_END:
+      if Cfg.SeasonsEnabled and (DB.Server.SeasonId > 0) and (DB.Server.SeasonId = Pending.IntArg) then
+      begin
+        RollSeasonNow;
+        What := Format('season %d was ended, season %d started', [Pending.IntArg, DB.Server.SeasonId]);
+      end
+      else
+      begin
+        What := Format('season %d was not ended: it is not the running season any more', [Pending.IntArg]);
+        Failed := True;
       end;
     OP_MERGE:
       begin
@@ -773,104 +842,160 @@ begin
         end;
       end;
   end;
-  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS] then
+  if Pending.Kind in [OP_RESET_ALL_PLAYERS, OP_RESET_PLAYER, OP_MERGE, OP_FIXPOINTS, OP_RESTORE] then
     KeepSessionPoints;
   { accounts merged or deleted: the points of the climb times are worked out again }
   if ClimbOn then
     ClimbRescoreAll;
   if What = '' then
+  begin
     What := OpDescription(Pending.Kind) + ': target not found';
+    Failed := True;
+  end;
   Audit('admin ' + Pending.AdminName + ': ' + What);
-  NotifyAdmins('[ZitroStats] ' + What + '.', CLR_GOOD);
+  if Failed then
+    NotifyAdmins('[ZitroStats] ' + What + '.', CLR_BAD)
+  else
+    NotifyAdmins('[ZitroStats] ' + What + '.', CLR_GOOD);
+  { 7.5.0: the website hears how it ended }
+  if Failed then
+    WebAnswer(Pending.WebId, 'failed: ' + What)
+  else
+    WebAnswer(Pending.WebId, 'done: ' + What);
+  Pending.Answered := True;
+  { the replays of the runs it removed wait in the trash of the backup before it }
+  TrashRemovedReplays(Pending.BackupName);
   if (Pending.Kind <> OP_RESTORE) and (Writer <> nil) then
     DB.FlushJournal(Writer, True);
+  RequestBackupList;
   ClearPending;
 end;
 
-{ 7.4.0: the website resets the statistics of map MapName (All: of every map) as /resetmapstats and
-  /resetallmapsstats do after /yes: a backup first, then the reset (RunPendingOp, which tells the admins
-  and audit.log). The website's admin signed in to its panel and confirmed there: no /yes is asked. The
-  climb times and runs of the map stay, as with the commands. }
-function TZSEngine.WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
+{ 7.5.0: an operation that stops with an exception (a bug, memory) still ends: errors.log, audit.log, the
+  admins and the website hear it failed - with the backup made before it - and the next operation is not
+  held back. An exception after the answer (the trash, the journal) is only reported. }
+procedure TZSEngine.RunPendingOpGuarded;
 var
-  Idx: LongInt;
+  What: AnsiString;
 begin
-  if FReadOnly or (Writer = nil) then
-    Exit('refused: the database is read-only');
-  Idx := -1;
-  if not All then
-  begin
-    Idx := DB.FindMap(Trim(MapName), False);
-    if Idx < 0 then
-      Exit('refused: no statistics of map ' + Copy(Trim(MapName), 1, 64));
+  try
+    RunPendingOp;
+  except
+    on Ex: Exception do
+    begin
+      ReportError('operation ' + OpDescription(Pending.Kind), Ex);
+      if (Pending.Kind <> OP_NONE) and not Pending.Answered then
+      begin
+        What := OpDescription(Pending.Kind) + ' stopped with an error (' + Ex.Message + ')';
+        if Pending.BackupName <> '' then
+          What := What + '; the backup before it: ' + ExtractFileName(Pending.BackupName);
+        Audit('admin ' + Pending.AdminName + ': ' + What);
+        NotifyAdmins('[ZitroStats] ' + What + '.', CLR_BAD);
+        WebAnswer(Pending.WebId, 'failed: ' + What);
+      end;
+      ClearPending;
+    end;
   end;
-  if Pending.WaitingBackup or ((Pending.Kind <> OP_NONE) and (MonoMs <= Pending.Expires)) then
-    Exit('refused: another operation is running, try again in a minute');
-  if DB.SnapshotActive then
-    Exit('refused: a save is in progress, try again in a minute');
-  ClearPending;
-  if All then
-    Pending.Kind := OP_RESET_ALL_MAPS
-  else
-  begin
-    Pending.Kind := OP_RESET_MAP;
-    Pending.Arg := DB.Maps[Idx].MapName;
-  end;
-  Pending.AdminSlot := 0;
-  Pending.AdminName := By;
-  Pending.Expires := MonoMs + Int64(Max(5, Cfg.AdminConfirmSeconds)) * 1000;
-  Pending.WaitingBackup := True;
-  StartSnapshot(SNAP_PREOP, BackupFileName('before-' + OpDescription(Pending.Kind)));
-  if All then
-    Result := 'ok: a backup first, then the statistics of all maps are reset'
-  else
-    Result := 'ok: a backup first, then the statistics of map ' + Pending.Arg + ' are reset';
-  Audit('admin ' + By + ': ' + Copy(Result, 5, MaxInt));
-  WriteServer('[ZitroStats] ' + Copy(Result, 5, MaxInt) + ' (website, ' + By + ')');
 end;
 
-procedure TZSEngine.RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt);
+{ the backup becomes the statistics. Local: the state in memory, then a snapshot of it. mysql-primary
+  (7.5.0): the whole state of this server in zs_game_records is replaced in one transaction of the SQL
+  queue (REC_REPLACE_ALL), after the changes made before it, then the state in memory. The numbers given
+  out since the backup are never given out again: accounts (the shared account directory knows them),
+  maps and climb runs (their replays and the rows of the website). mysql-shared: refused, the shared
+  database holds the statistics of every server. }
+function TZSEngine.RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt; out Msg: AnsiString): Boolean;
 var
   St: TStoreState;
   Info: TStoreLoadInfo;
-  Path: AnsiString;
+  Path, Batch, Why: AnsiString;
   S: LongInt;
   Names, Steams, Hwids, IPs: array[1..MAX_PLAYERS] of AnsiString;
 begin
-  { also when the exchange never started (unreadable files): the next start reads the shared
-    database again, and a restored file would only last until then }
-  if (FPrimary<>nil) or (SqlState <> nil) or (Cfg.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY]) then
+  Result := False;
+  Msg := '';
+  if (SqlState <> nil) or (Cfg.MySQLEngine = MYSQL_SHARED) or ((Cfg.MySQLEngine = MYSQL_PRIMARY) and (FPrimary = nil)) then
   begin
-    NotifyAdmins('[ZitroStats] Engine = mysql: the statistics live in the shared database, and a backup of this ' +
-      'server''s files cannot take its place. Restore the database itself, or start with Engine = local first; ' +
-      'damaged files: move them away and restart, the start reads the database.', CLR_BAD);
+    Msg := 'Engine = mysql: the statistics live in the shared database, and a backup of this server''s files ' +
+      'cannot take its place. Restore the database itself, or start with Engine = local first';
+    NotifyAdmins('[ZitroStats] ' + Msg + '; damaged files: move them away and restart, the start reads the database.',
+      CLR_BAD);
     Exit;
   end;
   Path := StorePath(BackupDir, ExtractFileName(FileName));
   if not StoreLoadFile(Path, St, Info) then
   begin
-    NotifyAdmins('[ZitroStats] backup ' + Path + ' could not be read, nothing changed.', CLR_BAD);
+    Msg := 'backup ' + ExtractFileName(Path) + ' could not be read, nothing changed';
+    NotifyAdmins('[ZitroStats] ' + Msg + '.', CLR_BAD);
     Exit;
   end;
-  for S := 1 to MAX_PLAYERS do
-    if Live[S].Active and Live[S].Human then
+  try
+    St.Server.NextProfileID := Max(St.Server.NextProfileID, DB.Server.NextProfileID);
+    St.Server.NextMapID := Max(St.Server.NextMapID, DB.Server.NextMapID);
+    St.Server.ClimbNextRun := Max(St.Server.ClimbNextRun, Max(DB.Server.ClimbNextRun, DB.Climb.NextRunId));
+    if FPrimary <> nil then
     begin
-      Names[S] := Identity.Slots[S].Name;
-      Steams[S] := Identity.Slots[S].Steam;
-      Hwids[S] := Identity.Slots[S].Hwid;
-      IPs[S] := Identity.Slots[S].IP;
-      Identity.Slots[S].InUse := False;
-    end;
-  DB.TakeState(St);
-  for S := 1 to MAX_PLAYERS do
-    if Live[S].Active and Live[S].Human then
+      if Info.BadRecords > 0 then
+      begin
+        Msg := Format('backup %s has %d damaged record(s), nothing changed', [ExtractFileName(Path), Info.BadRecords]);
+        NotifyAdmins('[ZitroStats] ' + Msg + '.', CLR_BAD);
+        Exit;
+      end;
+      if not PrimaryRestoreBatch(St, Batch, Why) then
+      begin
+        Msg := 'backup ' + ExtractFileName(Path) + ' cannot be stored in SQL (' + Why + '), nothing changed';
+        NotifyAdmins('[ZitroStats] ' + Msg + '.', CLR_BAD);
+        Exit;
+      end;
+      { the changes made before it go first: the queue keeps the order of its batches }
+      if Writer <> nil then
+        DB.FlushJournal(Writer, True);
+      try
+        FPrimary.Queue(Batch);
+      except
+        on Ex: Exception do
+        begin
+          Msg := 'the SQL queue did not take the restore (' + Ex.Message + '), nothing changed';
+          NotifyAdmins('[ZitroStats] ' + Msg + '.', CLR_BAD);
+          Exit;
+        end;
+      end;
+    end
+    else if (Writer <> nil) and not FReadOnly then
     begin
-      Identity.Join(S, Names[S], Steams[S], Hwids[S], IPs[S], True);
-      { Steam answered long ago for these players: without a SteamID they use the computer account }
-      Identity.SteamAuthFailed(S);
+      { 7.5.0, local: what is not on the disk yet goes there first, as changes of the state before the
+        restore; a snapshot of that state being written is dropped (an automatic backup comes again) }
+      if DB.SnapshotActive then
+      begin
+        if FSnapTag = SNAP_BACKUP then
+          FBackupInFlight := False;
+        if FSnapTag = SNAP_MANUAL then
+        begin
+          if BackupAsker > 0 then
+            Say(BackupAsker, '[ZitroStats] The backup was stopped by a restore.', CLR_BAD);
+          BackupAsker := -1;
+          WebAnswer(FBackupWebId, 'failed: a restore stopped the backup');
+          FBackupWebId := 0;
+        end;
+        DB.AbortSnapshot(Writer);
+      end;
+      DB.FlushJournal(Writer, True);
     end;
+    for S := 1 to MAX_PLAYERS do
+      if Live[S].Active and Live[S].Human then
+      begin
+        Names[S] := Identity.Slots[S].Name;
+        Steams[S] := Identity.Slots[S].Steam;
+        Hwids[S] := Identity.Slots[S].Hwid;
+        IPs[S] := Identity.Slots[S].IP;
+        Identity.Slots[S].InUse := False;
+      end;
+    DB.TakeState(St);
+  finally
+    ClearStoreState(St);
+  end;
   { a restore is the way out of read-only after a damaged database }
-  if FReadOnly and FLoadFailed and (IO <> nil) and (IO.LockError = '') then
+  if FReadOnly and FLoadFailed and (IO <> nil) and (IO.LockError = '') and (FPrimary = nil) then
   begin
     ArchiveDamagedFiles;
     if Writer = nil then
@@ -879,10 +1004,31 @@ begin
     FLoadFailed := False;
     LoadMessage := 'restored from backup ' + ExtractFileName(Path);
   end;
+  { 7.5.0, local: the restored state goes to the IO thread whole, as one snapshot, before anything else of
+    it is written (the players online are counted on it below, their changes go into the journal after
+    it): a crash or a shutdown before the snapshot is on the disk starts with the state before the
+    restore, never with a mix of both. The snapshot of the local files says when it is saved. }
+  if FPrimary = nil then
+  begin
+    StartSnapshot(SNAP_RESTORED, '');
+    if DB.SnapshotActive then
+    begin
+      while not DB.ContinueSnapshot(Writer, MaxInt) do ;
+      Writer.CommitSnapshot(FSnapTag, FSnapBackupPath);
+    end;
+  end;
+  for S := 1 to MAX_PLAYERS do
+    if Live[S].Active and Live[S].Human then
+    begin
+      Identity.Join(S, Names[S], Steams[S], Hwids[S], IPs[S], True);
+      { Steam answered long ago for these players: without a SteamID they use the computer account }
+      Identity.SteamAuthFailed(S);
+    end;
   if Match.Active then
     Match.MapIndex := DB.FindMap(Match.MapName, True);
-  StartSnapshot(SNAP_RESTORED, '');
-  NotifyAdmins(Format('[ZitroStats] restored %d accounts from %s, saving...', [DB.LiveProfiles, ExtractFileName(Path)]), CLR_GOOD);
+  { RunPendingOp tells the admins }
+  Msg := Format('restored %d accounts from %s', [DB.LiveProfiles, ExtractFileName(Path)]);
+  Result := True;
 end;
 
 function TZSEngine.AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
@@ -1116,7 +1262,8 @@ begin
         Pending.AdminName := AdminLabel(Self, Slot);
         Pending.Expires := MonoMs + Int64(Max(5, Cfg.AdminConfirmSeconds)) * 1000;
         Pending.WaitingBackup := True;
-        StartSnapshot(SNAP_PREOP, BackupFileName('before-' + OpDescription(OP_FIXPOINTS)));
+        Pending.BackupName := BackupFileName('before-' + OpDescription(OP_FIXPOINTS));
+        StartSnapshot(SNAP_PREOP, Pending.BackupName);
         Say(Slot, Format('[ZitroStats] Points repair of %d accounts: making a backup first...', [Length(Fix.Changes)]),
           CLR_GOOD);
       end;

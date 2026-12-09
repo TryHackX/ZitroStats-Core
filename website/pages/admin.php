@@ -74,6 +74,8 @@ function page_admin(): void
     }
     require_admin();
     if (get_str('a',12)==='maplist') { require_once __DIR__.'/maplist.php'; rotation_admin(); return; }
+    // 7.5.0: the map packages of the players on a page of their own (the same decisions as on the rotation's page)
+    if (get_str('a',12)==='submissions') { require_once __DIR__.'/maplist.php'; rotation_admin(true); return; }
     if (get_str('a',12) === 'icons') { require_once __DIR__.'/appearance.php'; admin_icons(); return; }
     if (get_str('a',12) === 'music') { require_once __DIR__.'/music.php'; admin_music(); return; }
     if (get_str('a',12) === 'settings') { require_once __DIR__.'/settings.php'; admin_settings(); return; }
@@ -81,6 +83,12 @@ function page_admin(): void
     if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
     if (get_str('a',12) === 'mapreset') { admin_map_reset(); return; }
+    // 7.5.0: Server data (resets, seasons, backups) and Game settings (lib/server_ops.php, lib/game_settings.php)
+    if (get_str('a',12) === 'data') { admin_data(); return; }
+    if (get_str('a',12) === 'serverop') { admin_server_op(); return; }
+    if (get_str('a',12) === 'gamesettings') { admin_game_settings(); return; }
+    // 7.5.0: the points of one map (from its page) or of many (Admin → Maps), lib/climb_points.php
+    if (get_str('a',12) === 'ranked' || get_str('a',12) === 'rankedbulk') { admin_climb_ranked(get_str('a',12) === 'rankedbulk'); return; }
     if (get_str('a',12) === 'servers') {
         admin_servers();
         return;
@@ -196,13 +204,19 @@ function admin_tabs(string $on): void
     $moderate = admin_climb_enabled();
     $pending = $moderate ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]) : 0;
     $tabs = ['' => t('adm_pending'), 'rules' => t('review_rules'), 'reports' => t('report_queue'), 'history' => t('adm_history'),
-        'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'servers' => t('network_servers'), 'security' => t('auth_title'),
+        'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'submissions' => rot_label('Map submissions', 'Nadesłane mapy'),
+        'servers' => t('network_servers'), 'data' => t('data_title'),
+        'gamesettings' => t('gs_title'), 'security' => t('auth_title'),
         'icons' => t('icons_title'), 'music' => t('music_title'), 'community' => t('community_title'), 'settings' => t('settings_title')];
-    $icons = ['maplist' => 'maplist', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
-        'servers' => 'server', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music', 'community' => 'community', 'settings' => 'settings'];
+    $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
+        'servers' => 'server', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
+        'community' => 'community', 'settings' => 'settings'];
     // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
-    $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [], t('adm_group_maps') => $moderate ? ['maps', 'maplist'] : ['maplist', 'reports'],
-        t('adm_group_server') => ['servers', 'security'], t('adm_group_site') => ['icons', 'music', 'community', 'settings']];
+    // the map packages of the players only where a rotation folder takes them (rotation_dirs)
+    $subs = rotation_dir(server_id()) ? ['submissions'] : [];
+    $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
+        t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
+        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'community', 'settings']];
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     // on a narrow screen the list folds under a button that names the open page (app.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
@@ -210,12 +224,14 @@ function admin_tabs(string $on): void
         . '<span class="admin-side-text">' . h($tabs[$on] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
         . '<div class="admin-side-list" id="admin-menu">';
     $reports = array_sum(open_report_counts());
+    $waiting = $subs ? rotation_submissions_waiting((string) rotation_dir(server_id())) : 0;
     foreach ($groups as $label => $keys) {
         if (!$keys) continue;
         echo '<div class="admin-side-group"><span class="admin-side-label">' . h($label) . '</span>';
         foreach ($keys as $k) {
             $count = $k === '' && $pending > 0 ? '<span class="tab-count" title="' . h(t('adm_pending')) . '">' . $pending . '</span>'
-                : ($k === 'reports' && $reports > 0 ? '<span class="tab-count warn" title="' . h(t('report_open')) . '">' . $reports . '</span>' : '');
+                : ($k === 'reports' && $reports > 0 ? '<span class="tab-count warn" title="' . h(t('report_open')) . '">' . $reports . '</span>'
+                : ($k === 'submissions' && $waiting > 0 ? '<span class="tab-count warn" title="' . h(rot_label('Awaiting a decision', 'Do decyzji')) . '">' . $waiting . '</span>' : ''));
             echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">'
                 . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($tabs[$k]) . '</span>' . $count . '</a>';
         }
@@ -229,6 +245,9 @@ function admin_security(): void
     $target=['p'=>'admin','a'=>'security'];
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!csrf_ok()) flash('bad',t('form_expired'));
+        // 7.5.0: every change here asks the password again (and the captcha when one is asked): the protection
+        // against guessing cannot be loosened, nor an address unblocked, from a computer left signed in
+        elseif (($why = admin_reauth(true)) !== '') flash('bad',$why);
         else {
             try {
                 if (post_str('action',10) === 'captcha') {
@@ -250,15 +269,15 @@ function admin_security(): void
     page_head(t('auth_title'),'admin'); admin_tabs('security');
     $policy = login_policy();
     // the two forms side by side on a wide screen; the address form opens the list of the blocks it changes
-    echo '<h1>'.site_icon('admin') . h(t('auth_title')).'</h1><div class="admin-pair"><section class="card"><h2>'.site_icon('filters') . h(t('policy_title')).'</h2>'
+    echo '<h1>'.site_icon('admin') . h(t('auth_title')).'</h1><p class="dim data-lead">'.h(t('auth_reauth_note', ADMIN_REAUTH_TRIES)).'</p><div class="admin-pair"><section class="card"><h2>'.site_icon('filters') . h(t('policy_title')).'</h2>'
         .'<form class="form site-settings" method="post">'.csrf_field()
         .'<div class="settings-pair"><label>'.h(t('policy_tries')).'<input required type="number" min="1" max="100" name="tries" value="'.$policy['tries'].'"></label>'
         .'<label>'.h(t('policy_window')).'<input required type="number" min="1" max="1440" name="window" value="'.intdiv($policy['window'],60).'"></label></div>'
         .'<label>'.h(t('policy_delays')).'<input required name="penalties" maxlength="150" aria-describedby="penalty-help" value="'.h(format_penalties($policy['penalties'])).'"></label>'
-        .'<small id="penalty-help" class="dim">'.h(t('policy_help')).'</small><button class="primary" name="action" value="policy">'.site_icon('save') . h(t('policy_save')).'</button></form></section>';
+        .'<small id="penalty-help" class="dim">'.h(t('policy_help')).'</small>'.admin_reauth_fields().'<button class="primary" name="action" value="policy">'.site_icon('save') . h(t('policy_save')).'</button></form></section>';
     echo captcha_settings_form() . '</div>';
     $ipForm = '<form class="toolbar auth-ip" method="post">'.csrf_field()
-        .'<label>IP <input name="ip" maxlength="64" required placeholder="203.0.113.7"></label><button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
+        .'<label>IP <input name="ip" maxlength="64" required placeholder="203.0.113.7"></label>'.admin_reauth_fields().'<button name="action" value="ban">'.site_icon('ban') . h(t('auth_ban'))
         .'</button><button name="action" value="clear">'.site_icon('unlock') . h(t('auth_clear')).'</button></form>';
     $ruleCols=['ip'=>'ip','strikes'=>'strikes','until'=>'CASE WHEN permanent=1 THEN 9223372036854775807 ELSE until_at END'];
     $logCols=['date'=>'at_time','ip'=>'ip','action'=>'event','actor'=>'actor'];
@@ -301,7 +320,8 @@ function waiting_decisions(): array
 {
     $out = [];
     foreach (rows('SELECT * FROM zs_climb_decisions WHERE server_id = ? AND applied_at IS NULL ORDER BY id', [server_id()]) as $d) {
-        if (in_array($d['action'], MAP_RESET_ACTIONS, true)) continue;
+        // the operations of Server data (7.5.0) wait in their own list there
+        if (in_array($d['action'], SERVER_OP_ACTIONS, true)) continue;
         $out[(int) $d['run_id'] > 0 ? 'run' . $d['run_id'] : 'map' . strtolower((string) ($d['map_name'] ?? ''))][] = $d;
     }
     return $out;
@@ -351,7 +371,7 @@ function admin_home(): void
     }
     echo '</section>';
     // the last answers of the server
-    $last = rows('SELECT d.*, (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY id DESC LIMIT 8', [$sid]);
+    $last = rows('SELECT d.*, ' . server_op_ages_sql('d') . ', (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY id DESC LIMIT 8', [$sid]);
     if ($last) {
         echo '<section class="card flush"><h2 class="pad">' . site_icon('history') . h(t('adm_last_decisions')) . '</h2>';
         decisions_table($last);
@@ -377,7 +397,7 @@ function admin_run(): void
     $fields = csrf_field() . '<input type="hidden" name="run" value="' . $run . '">';
     echo '<section id="run-decision" class="card run-decision" aria-labelledby="decision-title"><header class="decision-header">'
         . '<h2 id="decision-title">' . site_icon('review') . h(t('adm_decide')) . '</h2>'
-        . status_badge($r['status'], !empty($r['decided_at'])) . '</header>';
+        . run_status_badge($r, false) . '</header>';
     if ($waiting) {
         $actionLabel = decision_label($waiting['action']);
         // Change the query on each check so the browser fetches the status before scrolling to the panel.
@@ -455,19 +475,10 @@ function decision_label(string $action): string
         'policy' => t('review_rules'),
         'mapreset' => t('adm_mapreset'),
         'mapsreset' => t('adm_mapsreset'),
-        default => $action
+        'ranked' => t('pts_col'),
+        'rankedbulk' => t('pts_admin_title'),
+        default => in_array($action, SERVER_OP_ACTIONS, true) ? t('op_name_' . $action) : $action
     };
-}
-
-function insert_decision(int $run, string $action, string $reason, ?string $map, ?string $value): void
-{
-    if ($map !== null && has_column('zs_climb_decisions', 'map_name')) {
-        q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [server_id(), $run, $action, $reason === '' ? null : $reason, admin_name(), $map, $value]);
-    } else {
-        q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin) VALUES (?, ?, ?, ?, ?)',
-            [server_id(), $run, $action, $reason === '' ? null : $reason, admin_name()]);
-    }
 }
 
 function admin_maps(): void
@@ -482,6 +493,9 @@ function admin_maps(): void
         return;
     }
     echo requests_admin_note($sid, 'coop');
+    // 7.5.0: which maps give points, and the three ways to mark many at once
+    echo climb_ranked_admin_card($sid);
+    $points = climb_ranked_ready();
     $waiting = waiting_decisions();
     $find = get_str('q', 64);
     $where = 'server_id = ?';
@@ -491,7 +505,8 @@ function admin_maps(): void
         $args[] = like($find);
     }
     $total = (int) val("SELECT COUNT(*) FROM zs_climb_maps WHERE $where", $args);
-    $columns=['map'=>'map_name','tier'=>'tier','suggested'=>'tier_suggested','kind'=>'kind','min'=>'min_ticks','runs'=>'runs','finishers'=>'pure_finishers'];
+    $columns=['map'=>'map_name','tier'=>'tier','suggested'=>'tier_suggested','kind'=>'kind']+($points ? ['ranked'=>'ranked'] : [])
+        +['min'=>'min_ticks','runs'=>'runs','finishers'=>'pure_finishers'];
     $order=table_order($columns);
     $params=['p'=>'admin','a'=>'maps','q'=>$find,'order'=>order_param($order)];
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
@@ -499,10 +514,13 @@ function admin_maps(): void
     require_once __DIR__.'/review_policy.php';
     $rules = review_policy_active($sid);
     if ($rules && $rules['mode'] !== 'legacy') $pct = 'NULL';
-    $maps = rows("SELECT $pct review_percent,map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers FROM zs_climb_maps WHERE $where "
+    $maps = rows("SELECT $pct review_percent,map_name, kind, tier, tier_used, tier_suggested, min_ticks, runs, pure_finishers"
+        . ($points ? ', ranked, scores' : '') . " FROM zs_climb_maps WHERE $where "
         . 'ORDER BY '.table_order_sql($order,$columns,'map_name').' LIMIT ?, ?', array_merge($args, [$off, $per]));
     $refs=[];
     $asked = requests_open_for($sid, 'coop', array_column($maps, 'map_name'));
+    // 7.5.0: the players' difficulty of these maps (lib/social.php)
+    $tierVotes = tier_votes_on($sid) ? tier_votes_many($sid, array_column($maps, 'map_name')) : null;
     if ($maps && has_column('zs_climb_times','approved_ticks')) {
         $slots=implode(',',array_fill(0,count($maps),'?'));
         foreach (rows("SELECT map_name,climb_mode,MIN(approved_ticks) best FROM zs_climb_times
@@ -511,11 +529,18 @@ function admin_maps(): void
             $refs[mb_strtolower($ref['map_name'])][$ref['climb_mode']]=(int)$ref['best'];
     }
     echo '<div class="toolbar">' . list_search('admin', $find, t('find_map'), ['a'=>'maps','order'=>order_param($order)]) . '</div>';
+    // 7.5.0: "Set" of the players' difficulty is a form of its own (its buttons sit in the table, form="tier-now"): Enter in a
+    // field of the table still saves the table
+    if ($tierVotes !== null) echo '<form id="tier-now" method="post" action="' . h(url($params)) . '" hidden>' . csrf_field()
+        . '<input type="hidden" name="q" value="' . h($find) . '"><input type="hidden" name="page" value="' . $page . '"></form>';
     echo '<section class="card flush"><form method="post" action="' . h(url($params)) . '">' . csrf_field()
         . '<input type="hidden" name="q" value="' . h($find) . '"><input type="hidden" name="page" value="' . $page . '">'
         . '<div class="scroll"><table class="list"><thead><tr>';
-    foreach (['map'=>'map','tier'=>'difficulty','suggested'=>'suggested','kind'=>'kind','min'=>'min_manual','runs'=>'runs','finishers'=>'finishers'] as $key=>$label)
+    foreach (['map'=>'map','tier'=>'difficulty','suggested'=>'suggested','kind'=>'kind']+($points ? ['ranked'=>'pts_col'] : [])
+        +['min'=>'min_manual','runs'=>'runs','finishers'=>'finishers'] as $key=>$label) {
         echo order_header($key,t($label),$order,$params,in_array($key,['runs','finishers'],true)?'r':'');
+        if ($key === 'suggested' && $tierVotes !== null) echo '<th>' . h(t('adm_tier_players')) . '</th>';
+    }
     echo '<th></th></tr></thead><tbody>';
     foreach ($maps as $i => $m) {
         $reference='';
@@ -532,19 +557,28 @@ function admin_maps(): void
         $busy = isset($waiting['map' . strtolower($m['map_name'])]);
         echo '<tr><td>' . map_cell($m['map_name'], 'xs', null, null, false) . '<input type="hidden" name="map[' . $key . ']" value="' . h($m['map_name']) . '">'
             . '<input type="hidden" name="old_tier[' . $key . ']" value="' . (int) $m['tier'] . '"><input type="hidden" name="old_kind[' . $key
-            . ']" value="' . h($m['kind']) . '"><input type="hidden" name="old_min[' . $key . ']" value="' . (int) $m['min_ticks'] . '"></td>'
+            . ']" value="' . h($m['kind']) . '"><input type="hidden" name="old_min[' . $key . ']" value="' . (int) $m['min_ticks'] . '">'
+            . ($points ? '<input type="hidden" name="old_ranked[' . $key . ']" value="' . (int) $m['ranked'] . '">' : '') . '</td>'
             . '<td><select aria-label="'.h(t('difficulty').' · '.$m['map_name']).'" name="tier[' . $key . ']">';
         for ($tier = 0; $tier <= 6; $tier++) {
             echo '<option value="' . $tier . '"' . ($tier === (int) $m['tier'] ? ' selected' : '') . '>' . $tier . ' ' . h(tier_name($tier))
                 . '</option>';
         }
         echo '</select></td><td class="dim">' . ((int) $m['tier_suggested'] > 0 ? h((int) $m['tier_suggested'] . ' ' . tier_name((int) $m['tier_suggested']))
-            : '-') . '</td><td><select aria-label="'.h(t('kind').' · '.$m['map_name']).'" name="kind[' . $key . ']">';
+            : '-') . '</td>' . ($tierVotes !== null ? admin_tier_cell($m, $tierVotes, $busy) : '') . '<td><select aria-label="'.h(t('kind').' · '.$m['map_name']).'" name="kind[' . $key . ']">';
         // broken: not playable, the random map votes of the game skip it
         foreach (['normal', 'nade', 'coop', 'broken'] as $k) {
             echo '<option' . ($k === $m['kind'] ? ' selected' : '') . '>' . $k . '</option>';
         }
-        echo '</select></td><td><input class="num" aria-label="'.h(t('min_time').' · '.$m['map_name']).'" name="min[' . $key . ']" value="' . h(rtrim(rtrim(number_format((int) $m['min_ticks'] / 60, 2,
+        echo '</select></td>';
+        // 7.5.0: marked as a map that gives points (RankedMaps = marked); "gives none" when it gives none now
+        if ($points) {
+            echo '<td><select aria-label="' . h(t('pts_col') . ' · ' . $m['map_name']) . '" name="ranked[' . $key . ']">'
+                . '<option value="1"' . ((int) $m['ranked'] === 1 ? ' selected' : '') . '>' . h(t('pts_marked')) . '</option>'
+                . '<option value="0"' . ((int) $m['ranked'] !== 1 ? ' selected' : '') . '>' . h(t('pts_unmarked')) . '</option></select>'
+                . ((int) $m['scores'] !== 1 ? ' <small class="dim">' . h(t('pts_no')) . '</small>' : '') . '</td>';
+        }
+        echo '<td><input class="num" aria-label="'.h(t('min_time').' · '.$m['map_name']).'" name="min[' . $key . ']" value="' . h(rtrim(rtrim(number_format((int) $m['min_ticks'] / 60, 2,
             '.', ''), '0'), '.')) . '" inputmode="decimal" maxlength="8"> s'.$reference.'</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r">'
             . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '')
             . (isset($asked[mb_strtolower($m['map_name'], 'UTF-8')]) && $m['kind'] !== 'coop' ? ' <span class="badge warn" title="' . h(t('req_coop_asked_hint')) . '">'
@@ -558,8 +592,35 @@ function admin_maps(): void
     page_foot();
 }
 
+// 7.5.0: the players' difficulty of a map in Admin -> Maps: the median and the number of votes, "Set" when it
+// differs from the one in force and no decision about the map waits for the game (the form tier-now: one decision;
+// the voters hear of it once the game applied it)
+function admin_tier_cell(array $m, array $votes, bool $busy): string
+{
+    $v = $votes[mb_strtolower((string) $m['map_name'], 'UTF-8')] ?? null;
+    if ($v === null || $v['n'] < 1) return '<td class="dim">-</td>';
+    $out = '<td class="tier-col"><span class="tier t' . $v['median'] . '">' . h(tier_name($v['median'])) . '</span> <small class="dim">'
+        . h(fmt_num($v['n']) . ' ' . tier_votes_word($v['n'])) . '</small>';
+    if ($v['median'] !== (int) $m['tier_used'] && !$busy) {
+        $out .= ' <button type="submit" form="tier-now" name="tier_now" value="' . h((string) $m['map_name']) . '" class="small" title="'
+            . h(t('adm_tier_set_hint', tier_name($v['median']))) . '">' . h(t('adm_tier_set')) . '</button>';
+    }
+    return $out . '</td>';
+}
+
 function admin_save_maps(): void
 {
+    // 7.5.0: "Set" of the players' difficulty (the form tier-now): that one decision (lib/social.php)
+    $tierNow = post_str('tier_now', 120);
+    if ($tierNow !== '') {
+        try {
+            flash('ok', tier_review_decide(server_id(), $tierNow, true, ['admin', null, admin_name()]));
+        } catch (CommunityRefusal $e) {
+            flash('bad', $e->getMessage());
+        }
+        $page = (int) post_str('page', 9);
+        redirect(url(['p' => 'admin', 'a' => 'maps', 'q' => post_str('q', 64), 'order'=>get_str('order',320),'page' => $page > 1 ? $page : '']));
+    }
     $maps = $_POST['map'] ?? [];
     if (!is_array($maps) || !has_column('zs_climb_decisions', 'map_name')) {
         return;
@@ -594,6 +655,12 @@ function admin_save_maps(): void
             insert_decision(0, 'mintime', '', $map, $min);
             $sent++;
         }
+        // 7.5.0: the mark of a map that gives points
+        $ranked = (string) ($_POST['ranked'][$key] ?? '');
+        if (in_array($ranked, ['0', '1'], true) && isset($_POST['old_ranked'][$key]) && $ranked !== (string) (int) $_POST['old_ranked'][$key]) {
+            insert_decision(0, 'ranked', '', $map, $ranked);
+            $sent++;
+        }
     }
     flash($sent > 0 ? 'ok' : 'info', $sent > 0 ? t('adm_maps_sent', $sent) : t('adm_maps_nothing'));
     $page = (int) post_str('page', 9);
@@ -615,7 +682,7 @@ function admin_history(): void
         'answer'=>"CASE WHEN applied_at IS NULL THEN 0 WHEN result LIKE 'ok%' THEN 1 ELSE 2 END"];
     $order=table_order($columns);
     $params=['p'=>'admin','a'=>'history','order'=>order_param($order)];
-    $list = rows('SELECT d.*, (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY '.table_order_sql($order,$columns,'id DESC').' LIMIT ?, ?', [$sid, $off, $per]);
+    $list = rows('SELECT d.*, ' . server_op_ages_sql('d') . ', (SELECT p.ms FROM zs_climb_runs p WHERE p.server_id=d.server_id AND p.run_id=d.run_id AND p.run_date<=d.created_at) AS target_ms FROM zs_climb_decisions d WHERE server_id = ? ORDER BY '.table_order_sql($order,$columns,'id DESC').' LIMIT ?, ?', [$sid, $off, $per]);
     echo '<section class="card flush">';
     decisions_table($list,$order);
     echo pager($page, $pages, $params) . '</section>';
@@ -639,16 +706,21 @@ function decisions_table(array $list,array $order=[]): void
             $target = '<a href="'.h(url(['p'=>'admin','a'=>'rules'])).'">'.h(review_policy_summary((string)$d['value'])).'</a>';
         } elseif ($d['action'] === 'mapsreset') {
             $target = h(t('maps_reset_target'));
+        } elseif (in_array($d['action'], SERVER_OP_ACTIONS, true) && $d['action'] !== 'mapreset') {
+            $target = h(server_op_target($d));
         } else {
             $target = (int)$d['run_id'] > 0 ? (isset($d['target_ms']) ? run_link((int)$d['run_id'],$label.' · '.fmt_ms($d['target_ms'])) : h($label)) : map_link((string) ($d['map_name'] ?? '')) . (isset($d['value']) && $d['value'] !== null ? ' = '
                 . h($d['value']) : '');
         }
-        if ($d['applied_at'] === null) {
+        if (in_array($d['action'], SERVER_OP_ACTIONS, true)) {
+            // 7.5.0: the operations answer twice (accepted, then done or failed), lib/server_ops.php
+            $a = admin_op_answer($d);
+            $answer = admin_op_badge($a) . ($a['detail'] !== '' ? ' <span class="small dim">' . h($a['detail']) . '</span>' : '');
+        } elseif ($d['applied_at'] === null) {
             $answer = '<span class="badge info">' . h(t('adm_sent')) . '</span>';
         } else {
             $res = (string) $d['result'];
             $detail=preg_replace('/^(ok|refused):\s*/', '', $res);
-            if (in_array($d['action'], MAP_RESET_ACTIONS, true)) $detail = map_reset_answer($d)[1];
             if ($d['action']==='wallcheck' && preg_match('/^ok: run #\d+: route checked \[([^\]]*)\]$/D',$res,$match)) {
                 $detail=str_contains($match[1],'exploited') ? t('flag_exploited') : t('flag_legit');
             }

@@ -322,6 +322,9 @@ begin
     FieldIs(ProfileFields, 430, @P1, @P1.HealKits, fkDouble, mkSum, True) and
     FieldIs(ProfileFields, 431, @P1, @P1.HealKitCount, fkInt32, mkSum, True));
   Check('healing field of the map (245)', FieldIs(MapFields, 245, @M1, @M1.HealRegen, fkDouble, mkSum, True));
+  Check('the map gives points ([Climb] RankedMaps, 311): the admin''s, kept by a reset like the difficulty (301)',
+    FieldIs(MapFields, 311, @M1, @M1.ClimbRanked, fkInt32, mkKeep, False) and
+    FieldIs(MapFields, 301, @M1, @M1.ClimbTier, fkInt32, mkKeep, False));
   Check('the hits'' distance and air time of the map (274-280): sums added up, the longest hit the larger',
     FieldIs(MapFields, 274, @M1, @M1.HitDistSum, fkDouble, mkSum, True) and
     FieldIs(MapFields, 275, @M1, @M1.HitDistCount, fkInt64, mkSum, True) and

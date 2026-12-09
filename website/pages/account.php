@@ -104,6 +104,12 @@ function account_tab_list(?array $viewer): array
         $owner = (string) $viewer['owner'];
         if (community_set('fav_enabled')) $tabs['favorites'] = [t('fav_title'), 'heart', (int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$owner])];
         $tabs['ratings'] = [t('rated_title'), 'star', (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state<>'hidden'", [$owner])];
+        // 7.5.0: the member's lists of maps on every server (lib/lists.php)
+        if (lists_on()) $tabs['lists'] = [t('ml_mine'), 'lists', (int) val('SELECT COUNT(*) FROM zs_web_lists WHERE owner=UNHEX(?)', [$owner])];
+        // 7.5.0: the packages of maps the member sent (lib/uploads.php)
+        if (uploads_ready()) $tabs['uploads'] = [t('up_title'), 'upload', (int) val('SELECT COUNT(*) FROM zs_web_uploads WHERE owner=UNHEX(?)', [$owner])];
+        // 7.5.0: the players the member follows (lib/follows.php)
+        if (follows_on()) $tabs['follows'] = [t('fw_tab'), 'following', (int) val('SELECT COUNT(*) FROM zs_web_follows WHERE owner=UNHEX(?)', [$owner])];
         $tabs['privacy'] = [t('privacy_title'), 'unlock', null];
     }
     return $tabs;
@@ -120,9 +126,11 @@ function account_page(array $user, string $actionUrl, string $csrf): void
     $profiles = $user['profiles'];
     $name = (string) ($viewer['member']['display'] ?? '') !== '' ? (string) $viewer['member']['display'] : (string) ($profiles[0]['name'] ?? '?');
     $steam = (($_SESSION['player']['type'] ?? '') === 'steam');
+    $numbers = account_numbers($profiles);
     echo '<div class="account-shell"><aside class="account-side">'
         . '<div class="account-id"><span class="account-avatar" aria-hidden="true">' . h(mb_strtoupper(mb_substr($name, 0, 1, 'UTF-8'), 'UTF-8')) . '</span>'
-        . '<div class="account-who"><strong>' . h($name) . '</strong><small>' . site_icon($steam ? 'signin' : 'unlock') . h(t($steam ? 'acc_via_steam' : 'acc_via_game')) . '</small></div></div>'
+        . '<div class="account-who"><strong>' . h($name) . '</strong><small>' . site_icon($steam ? 'signin' : 'unlock') . h(t($steam ? 'acc_via_steam' : 'acc_via_game')) . '</small>'
+        . account_lines($profiles, $numbers) . '</div></div>'
         . '<nav class="account-nav" aria-label="' . h(t('nav_account')) . '">';
     foreach ($tabs as $k => [$label, $icon, $count]) {
         echo '<a class="account-link' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'account', 'tab'=>$k])) . '">'
@@ -138,17 +146,51 @@ function account_page(array $user, string $actionUrl, string $csrf): void
         . '<span class="account-link-text">' . h(t('mod_title')) . '</span></a>';
     echo '</nav><form method="post" class="account-out" action="' . $actionUrl . '">' . $csrf . '<button name="action" value="logout">' . site_icon('signout')
         . h(t('player_sign_out')) . '</button></form></aside><div class="account-body">';
-    if ($tab === '') account_profiles($profiles, $tabs, $viewer);
+    if ($tab === '') account_profiles($profiles, $numbers, $tabs, $viewer);
     else account_community($tab);
     echo '</div></div>';
 }
 
-// The default part: every game profile of the account as a card with its numbers, then the account on the website.
-function account_profiles(array $profiles, array $tabs, ?array $viewer): void
+// The default part: every game profile of the account as a card with the numbers of its server's game; on a
+// chosen server its profiles first (or a note how one comes) and the others apart. Then the account on the website.
+function account_profiles(array $profiles, array $numbers, array $tabs, ?array $viewer): void
 {
     $servers = registered_servers();
+    $here = all_servers_view() || !isset($servers[server_id()]) ? 0 : server_id();
     echo '<h1>' . site_icon('account') . h(t('player_linked_profiles')) . ' <span class="dim">' . count($profiles) . '</span></h1>';
-    // the numbers of all the profiles in two queries: one pair of server and profile per profile
+    if ($here === 0) {
+        account_profile_cards($profiles, $numbers);
+    } else {
+        // 7.5.0: the chosen server's profile first and marked, the others beside it; without one, how one comes (a
+        // computer's account, played without Steam, is not the Steam account: its statistics are elsewhere)
+        $mine = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] === $here));
+        $other = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] !== $here));
+        if (!$mine) echo '<p class="note account-none-here">' . site_icon('question') . '<span>' . h(t('acc_none_here', $servers[$here]['name']))
+            . (($_SESSION['player']['type'] ?? '') === 'steam' ? ' ' . h(t('acc_none_here_steam')) : '') . '</span></p>';
+        account_profile_cards(array_merge($mine, $other), $numbers, $here);
+    }
+    if ($viewer === null) return;
+    // the account on the website: its lists, who sees them and the notifications, each leading to its part
+    $tiles = [];
+    foreach (['favorites', 'ratings', 'lists'] as $k) if (isset($tabs[$k])) $tiles[] = [$tabs[$k][1], $tabs[$k][0], fmt_num((int) $tabs[$k][2]), url(['p'=>'account', 'tab'=>$k]), ''];
+    $tiles[] = ['unlock', t('acc_who_sees'), community_visibility_label(community_visibility($viewer['member'], 'rated')), url(['p'=>'account', 'tab'=>'privacy']), ' text'];
+    if (notifications_ready()) {
+        $unread = notify_unread();
+        $tiles[] = ['notifications', t('acc_unread'), fmt_num($unread), url(['p'=>'notifications']), $unread > 0 ? ' warn' : ''];
+    }
+    echo '<section class="card account-site" aria-labelledby="account-site"><h2 id="account-site">' . site_icon('community') . h(t('acc_on_site')) . '</h2><div class="link-tiles three">';
+    foreach ($tiles as [$icon, $label, $value, $href, $class]) {
+        echo '<a class="link-tile' . $class . '" href="' . h($href) . '">' . site_icon($icon) . '<strong>' . h($value) . '</strong><span>' . h($label) . '</span></a>';
+    }
+    echo '</div></section>';
+}
+
+// The numbers of every game profile of the account (the points and the place of Climb's PURE board on a climb
+// server, the points and the rank elsewhere): [server:profile => [mode, stats, line]], the line being the short
+// form under the account's name. In two queries: one pair of server and profile per profile.
+function account_numbers(array $profiles): array
+{
+    $servers = registered_servers();
     $args = [];
     foreach ($profiles as $p) array_push($args, (int) $p['server_id'], (int) $p['profile_id']);
     $match = static fn(string $column): string => implode(' OR ', array_fill(0, count($profiles), "(server_id=? AND $column=?)"));
@@ -158,12 +200,31 @@ function account_profiles(array $profiles, array $tabs, ?array $viewer): void
         foreach (rows('SELECT server_id, profile_id, points, rank_pos, playtime_sec, last_seen FROM zs_players WHERE ' . $match('profile_id'), $args) as $r)
             $players[(int) $r['server_id'] . ':' . (int) $r['profile_id']] = $r;
         if (climb_ready()) {
-            foreach (rows('SELECT server_id, account_id, SUM(best_ticks>0) AS done, SUM(best_ticks>0 AND rank_pos=1) AS wr FROM zs_climb_times WHERE '
+            // RankedMaps = marked (7.5.0) on a server: its maps without points count for no maps, records or place
+            $marked = array_keys(climb_marked_servers(array_column($profiles, 'server_id')));
+            $markedCond = climb_counted_cond('zs_climb_times', true);
+            $on = $marked && $markedCond !== '' ? '(server_id NOT IN (' . implode(',', $marked) . ') OR ' . $markedCond . ')' : '1';
+            // the maps finished, each once (a map finished in PURE and SAVE is one map, as on the profile)
+            foreach (rows("SELECT server_id, account_id, COUNT(DISTINCT CASE WHEN best_ticks>0 AND $on THEN map_name END) AS done,
+                SUM(best_ticks>0 AND rank_pos=1 AND $on) AS wr,
+                SUM(CASE WHEN climb_mode='pure' AND best_ticks>0 THEN points ELSE 0 END) AS pts,
+                SUM(climb_mode='pure' AND best_ticks>0 AND rank_pos=1 AND $on) AS pure_wr FROM zs_climb_times WHERE "
                 . $match('account_id') . ' GROUP BY server_id, account_id', $args) as $r)
                 $climb[(int) $r['server_id'] . ':' . (int) $r['account_id']] = $r;
+            // the place on the PURE board of the climbers' page (its order: the points, the records, the number); the
+            // profile's own sum is compared in SQL (a sum sent back from PHP loses digits and would count itself)
+            foreach ($climb as $key => $r) {
+                if ((float) $r['pts'] <= 0) continue;
+                $sum = "SELECT account_id, ROUND(SUM(points), 6) AS pts, SUM(rank_pos=1) AS recs FROM zs_climb_times
+                    WHERE server_id=? AND climb_mode='pure' AND best_ticks>0"
+                    . (in_array((int) $r['server_id'], $marked, true) ? climb_counted_sql('zs_climb_times', true) : '');
+                $climb[$key]['place'] = 1 + (int) val("SELECT COUNT(*) FROM ($sum GROUP BY account_id) t, ($sum AND account_id=? GROUP BY account_id) m
+                    WHERE t.pts>m.pts OR (t.pts=m.pts AND (t.recs>m.recs OR (t.recs=m.recs AND t.account_id<m.account_id)))",
+                    [(int) $r['server_id'], (int) $r['server_id'], (int) $r['account_id']]);
+            }
         }
     }
-    echo '<ul class="account-profiles">';
+    $out = [];
     foreach ($profiles as $p) {
         $sid = (int) $p['server_id'];
         $key = $sid . ':' . (int) $p['profile_id'];
@@ -171,38 +232,64 @@ function account_profiles(array $profiles, array $tabs, ?array $viewer): void
         $r = $players[$key] ?? [];
         $c = $climb[$key] ?? null;
         $stats = [];
-        if ($c !== null || $mode === 'climb') {
-            $stats[t('acc_maps_done')] = fmt_num((int) ($c['done'] ?? 0));
-            $stats[t('records')] = fmt_num((int) ($c['wr'] ?? 0));
-        }
-        if ($mode !== 'climb') {
+        if ($mode === 'climb' || ($mode === 'mixed' && $c !== null)) {
+            // the numbers of Climb: its points are not the points of the ranking of matches (those start at 1000)
+            $stats[t('acc_climb_points')] = fmt_num((float) ($c['pts'] ?? 0), 1);
+            $stats[t('acc_climb_place')] = isset($c['place']) ? '#' . fmt_num((int) $c['place']) : '–';
+            $stats[t('acc_maps_done')] = fmt_num((int) ($c['done'] ?? 0)) . ((int) ($c['wr'] ?? 0) > 0 ? ' · ' . t('acc_records_n', fmt_num((int) $c['wr'])) : '');
+            $line = t('acc_pts', fmt_num((float) ($c['pts'] ?? 0), 1)) . (isset($c['place']) ? ' · #' . fmt_num((int) $c['place']) : '');
+        } else {
             $stats[t('points')] = fmt_num((int) ($r['points'] ?? 0));
-            if ((int) ($r['rank_pos'] ?? 0) > 0 && count($stats) < 3) $stats[t('rank')] = '#' . fmt_num((int) $r['rank_pos']);
+            if ((int) ($r['rank_pos'] ?? 0) > 0) $stats[t('rank')] = '#' . fmt_num((int) $r['rank_pos']);
+            if ((int) ($r['playtime_sec'] ?? 0) > 0) $stats[t('play_time')] = fmt_hours((int) $r['playtime_sec']);
+            $line = t('acc_pts', fmt_num((int) ($r['points'] ?? 0))) . ((int) ($r['rank_pos'] ?? 0) > 0 ? ' · #' . fmt_num((int) $r['rank_pos']) : '');
         }
-        if ((int) ($r['playtime_sec'] ?? 0) > 0 && count($stats) < 3) $stats[t('play_time')] = fmt_hours((int) $r['playtime_sec']);
         $stats = array_slice($stats, 0, 3, true);
         $stats[t('last_seen')] = !empty($r['last_seen']) ? fmt_date($r['last_seen'], false) : '–';
-        echo '<li class="account-profile"><div class="account-profile-head"><a class="account-profile-name" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $p['profile_id']])) . '">'
+        $out[$key] = ['mode' => $mode, 'stats' => $stats, 'line' => $line];
+    }
+    return $out;
+}
+
+// the cards of game profiles, each with its numbers (account_numbers()); those of $here (the chosen server) marked
+function account_profile_cards(array $profiles, array $numbers, int $here = 0): void
+{
+    if (!$profiles) return;
+    $servers = registered_servers();
+    echo '<ul class="account-profiles">';
+    foreach ($profiles as $p) {
+        $sid = (int) $p['server_id'];
+        $mode = $numbers[$sid . ':' . (int) $p['profile_id']]['mode'] ?? ($servers[$sid]['mode'] ?? 'mixed');
+        $stats = $numbers[$sid . ':' . (int) $p['profile_id']]['stats'] ?? [];
+        echo '<li class="account-profile' . ($sid === $here ? ' here' : '') . '"><div class="account-profile-head"><a class="account-profile-name" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $p['profile_id']])) . '">'
             . h((string) $p['name']) . '</a><span class="mode" title="' . h(server_mode_label($mode)) . '">' . h(strtoupper($mode)) . '</span></div>'
-            . '<div class="account-profile-meta">' . site_icon('server') . h($servers[$sid]['name'] ?? '#' . $sid) . ' · #' . (int) $p['profile_id'] . '</div><dl class="account-profile-stats">';
+            . '<div class="account-profile-meta">' . site_icon('server') . h($servers[$sid]['name'] ?? '#' . $sid) . ' · #' . (int) $p['profile_id']
+            . ($sid === $here ? '<span class="account-here">' . h(t('acc_this_server')) . '</span>' : '') . '</div><dl class="account-profile-stats">';
         foreach ($stats as $label => $value) echo '<div><dt>' . h($label) . '</dt><dd>' . h($value) . '</dd></div>';
         echo '</dl></li>';
     }
     echo '</ul>';
-    if ($viewer === null) return;
-    // the account on the website: its lists, who sees them and the notifications, each leading to its part
-    $tiles = [];
-    foreach (['favorites', 'ratings'] as $k) if (isset($tabs[$k])) $tiles[] = [$tabs[$k][1], $tabs[$k][0], fmt_num((int) $tabs[$k][2]), url(['p'=>'account', 'tab'=>$k]), ''];
-    $tiles[] = ['unlock', t('acc_who_sees'), community_visibility_label(community_visibility($viewer['member'], 'rated')), url(['p'=>'account', 'tab'=>'privacy']), ' text'];
-    if (notifications_ready()) {
-        $unread = notify_unread();
-        $tiles[] = ['notifications', t('acc_unread'), fmt_num($unread), url(['p'=>'notifications']), $unread > 0 ? ' warn' : ''];
+}
+
+// 7.5.0: the main number of the account's game profiles under its name: on a chosen server its own line, on all
+// servers one line after another (app.js; all of them at once without scripts or with reduced motion); a reader
+// of the screen gets them all at once
+function account_lines(array $profiles, array $numbers): string
+{
+    $servers = registered_servers();
+    $here = all_servers_view() || !isset($servers[server_id()]) ? 0 : server_id();
+    $lines = [];
+    foreach ($profiles as $p) {
+        $sid = (int) $p['server_id'];
+        $line = $numbers[$sid . ':' . (int) $p['profile_id']]['line'] ?? '';
+        if (($here > 0 && $sid !== $here) || $line === '') continue;
+        $lines[] = [(string) ($servers[$sid]['name'] ?? '#' . $sid), $line];
     }
-    echo '<section class="card account-site" aria-labelledby="account-site"><h2 id="account-site">' . site_icon('community') . h(t('acc_on_site')) . '</h2><div class="link-tiles">';
-    foreach ($tiles as [$icon, $label, $value, $href, $class]) {
-        echo '<a class="link-tile' . $class . '" href="' . h($href) . '">' . site_icon($icon) . '<strong>' . h($value) . '</strong><span>' . h($label) . '</span></a>';
-    }
-    echo '</div></section>';
+    if (!$lines) return '';
+    $html = '<p class="account-lines' . (count($lines) > 1 ? ' turns' : '') . '" data-account-lines><span class="sr-only">'
+        . h(implode('; ', array_map(static fn(array $l): string => $l[0] . ': ' . $l[1], $lines))) . '</span>';
+    foreach ($lines as [$server, $line]) $html .= '<span class="account-line" aria-hidden="true"><b>' . h($server) . '</b> ' . h($line) . '</span>';
+    return $html . '</p>';
 }
 
 function account_community(string $tab): void
@@ -211,7 +298,19 @@ function account_community(string $tab): void
     if ($viewer === null) return;
     $member = $viewer['member'] ?? ['owner_hex'=>$viewer['owner'], 'fav_visibility'=>null, 'rated_visibility'=>null];
     if ($tab === 'privacy') {
-        account_privacy($viewer['member']);
+        account_privacy($viewer['member'], $viewer['owner']);
+        return;
+    }
+    if ($tab === 'uploads') {
+        account_uploads($viewer['owner']);
+        return;
+    }
+    if ($tab === 'lists') {
+        account_lists($viewer);
+        return;
+    }
+    if ($tab === 'follows') {
+        follows_account_tab($viewer);
         return;
     }
     $list = $tab === 'favorites' ? 'fav' : 'rated';
@@ -222,13 +321,74 @@ function account_community(string $tab): void
     echo '</section>';
 }
 
-// Who sees the two lists, and deleting them.
-function account_privacy(?array $member): void
+// 7.5.0: the maps of the packages the member sent, with what became of each
+function account_uploads(string $owner): void
+{
+    [$packages, $counts] = uploads_of($owner);
+    echo '<h1>' . site_icon('upload') . h(t('up_title')) . '</h1>' . uploads_summary($counts) . '<section class="card flush account-list">';
+    if (!$packages) {
+        echo '<p class="dim pad">' . h(t('up_none')) . '</p>';
+    } else {
+        echo uploads_table($packages, count(registered_servers()) > 1);
+    }
+    echo '<p class="dim small pad">' . h(t('up_help')) . '</p></section>';
+}
+
+// 7.5.0: the member's lists of maps on every server (a filter of the server), a new list, and the lists of the
+// others the member pinned (one no longer public stays as an unavailable list, to unpin)
+function account_lists(array $viewer): void
+{
+    $servers = registered_servers();
+    $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
+    $page = max(1, get_int('page', 1));
+    [$list, $total] = lists_find(['servers'=>$fs ? [$fs] : array_keys($servers), 'mine'=>$viewer['owner'], 'sort'=>'changed', 'page'=>$page, 'per'=>LISTS_PER_PAGE]);
+    $pages = max(1, (int) ceil($total / LISTS_PER_PAGE));
+    $here = h(community_here());
+    echo '<h1>' . site_icon('lists') . h(t('ml_mine')) . '</h1><section class="card account-list"><p class="dim small">' . lists_game_hint('ml_account_help', $fs ? [$fs] : array_keys($servers))
+        . ' <a href="' . h(url(['p'=>'lists'])) . '">' . h(t('ml_directory')) . '</a></p>';
+    if (count($servers) > 1) {
+        echo '<div class="filters" role="group" aria-label="' . h(t('list_server')) . '"><a class="chip' . (!$fs ? ' on' : '') . '"' . (!$fs ? ' aria-current="true"' : '')
+            . ' href="' . h(url(['p'=>'account', 'tab'=>'lists'])) . '">' . h(t('list_all_servers')) . '</a>';
+        foreach ($servers as $sid => $srv) {
+            echo '<a class="chip' . ($fs === $sid ? ' on' : '') . '"' . ($fs === $sid ? ' aria-current="true"' : '') . ' href="'
+                . h(url(['p'=>'account', 'tab'=>'lists', 'fs'=>$sid])) . '">' . h((string) $srv['name']) . '</a>';
+        }
+        echo '</div>';
+    }
+    echo $list ? lists_cards($list, count($servers) > 1 && !$fs, true, false) . pager($page, $pages, ['p'=>'account', 'tab'=>'lists', 'fs'=>$fs ?: ''])
+        : '<p class="dim">' . h(t('ml_none_yet')) . '</p>';
+    // a new list on the chosen server (in the view of all servers: the first one, or the one of the filter)
+    $sid = $fs ?: (all_servers_view() ? (int) array_key_first($servers) : server_id());
+    echo '<form method="post" class="ml-new ml-new-account" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">' . csrf_field()
+        . '<input type="hidden" name="op" value="listnew"><input type="hidden" name="back" value="' . $here . '">'
+        . '<label class="ml-new-title"><span>' . h(count($servers) > 1 ? t('ml_new_here', (string) ($servers[$sid]['name'] ?? '#' . $sid)) : t('ml_new')) . '</span>'
+        . '<input name="title" maxlength="' . LIST_TITLE_MAX . '" required placeholder="' . h(t('ml_new_ph')) . '"></label>'
+        . '<label class="ml-new-public"><input type="checkbox" name="public" value="1"> ' . h(t('ml_make_public')) . '</label>'
+        . '<button type="submit" class="primary">' . site_icon('plus') . h(t('ml_create')) . '</button></form></section>';
+    $pins = lists_pinned_by($viewer['owner'], max(200, (int) (community_settings()['list_pins_max'] ?? 200)));
+    if (!$pins) return;
+    echo '<section class="card account-list"><h2>' . site_icon('heart') . h(t('ml_pinned_title')) . ' <span class="dim">' . fmt_num(count($pins)) . '</span></h2><ul class="ml-pins">';
+    foreach ($pins as $r) {
+        $sid = (int) $r['server_id'];
+        [$author] = list_author($r);
+        $what = list_public($r)
+            ? '<a class="ml-pin-title" href="' . h(list_url($r)) . '">' . h((string) $r['title']) . '</a><span class="dim small">' . h($author)
+                . (count($servers) > 1 ? ' · ' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) : '') . ' · ' . h(lists_count_text('maps', (int) $r['items'])) . '</span>'
+            : '<span class="dim">' . h(t('ml_unavailable_list')) . '</span>';
+        echo '<li class="ml-pin-row"><span class="ml-pin-what">' . $what . '</span><form method="post" class="inline" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">'
+            . csrf_field() . '<input type="hidden" name="op" value="listunpin"><input type="hidden" name="list" value="' . (int) $r['id'] . '"><input type="hidden" name="back" value="' . $here . '">'
+            . '<button type="submit" class="btn small ml-heart-btn on">' . site_icon('heart') . h(t('ml_fav_remove')) . '</button></form></li>';
+    }
+    echo '</ul></section>';
+}
+
+// Who sees the two lists and the parts of the public profile, and deleting the lists.
+function account_privacy(?array $member, string $owner = ''): void
 {
     $s = community_settings();
     $options = $s['allow_public'] ? ['members','private','public'] : ['members','private'];
     $back = h(community_here());
-    echo '<h1>'.site_icon('unlock').h(t('privacy_title')).'</h1><section class="card"><h2>'.site_icon('review').h(t('acc_who_sees')).'</h2><p>'.h(t('privacy_help')).'</p>'
+    echo '<h1>'.site_icon('unlock').h(t('privacy_title')).'</h1><section class="card"><h2>'.site_icon('review').h(t('privacy_who')).'</h2><p>'.h(t('privacy_help')).'</p>'
         .'<form method="post" class="form privacy-form" action="'.h(url(['p'=>'community'])).'">'.csrf_field()
         .'<input type="hidden" name="op" value="privacy"><input type="hidden" name="back" value="'.$back.'"><div class="limit-grid">';
     foreach (['fav'=>'privacy_fav','rated'=>'privacy_rated'] as $list => $label) {
@@ -239,10 +399,39 @@ function account_privacy(?array $member): void
         foreach ($options as $v) echo '<option value="'.$v.'"'.($current === $v ? ' selected' : '').'>'.h(community_visibility_label($v)).'</option>';
         echo '</select></label>';
     }
-    echo '</div><p class="dim small">'.h(t('privacy_levels')).'</p><button class="primary" type="submit">'.site_icon('save').h(t('privacy_save')).'</button></form></section>';
+    echo '</div><p class="dim small">'.h(t('privacy_levels')).'</p>';
+    // 7.5.0: the parts of the public profile the others see (a ticked box: shown; all are shown by default)
+    if (has_table('zs_web_member_privacy') && $owner !== '') {
+        $hidden = community_hidden_parts($owner);
+        echo '<input type="hidden" name="parts_form" value="1"><fieldset class="privacy-parts"><legend>'.h(t('privacy_parts')).'</legend>'
+            .'<p class="dim small">'.h(t('privacy_parts_help')).'</p><div class="privacy-part-grid">';
+        foreach (PROFILE_PARTS as $part) {
+            echo '<label class="check"><input type="checkbox" name="show[]" value="'.h($part).'"'.(isset($hidden[$part]) ? '' : ' checked').'> '
+                .'<span><strong>'.h(t('part_'.$part)).'</strong><small>'.h(t('part_'.$part.'_help')).'</small></span></label>';
+        }
+        echo '</div></fieldset>';
+    }
+    // 7.5.0: the consent to the ratings of the own play (lib/social.php), while some server has them
+    if (social_ready('members') && $s['player_rate_servers']) {
+        $names = array_map(static fn(int $sid): string => (string) (registered_servers()[$sid]['name'] ?? '#' . $sid), $s['player_rate_servers']);
+        $least = (int) $s['player_rate_minutes'];
+        echo '<input type="hidden" name="social_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('rate_me_title')).'</legend>'
+            .'<label class="check"><input type="checkbox" name="rate_me" value="1"'.((int) ($member['rate_me'] ?? 0) === 1 ? ' checked' : '').'> <span><strong>'
+            .h(t('rate_me_label')).'</strong><small>'.h(t('rate_me_help', implode(', ', $names), $least > 0 ? t('rate_me_minutes', $least) : '')).'</small></span></label></fieldset>';
+    }
+    // 7.5.0: the consent to being followed (lib/follows.php)
+    if (follows_on() && social_ready('members')) {
+        echo '<input type="hidden" name="follow_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('fw_me_title')).'</legend>'
+            .'<label class="check"><input type="checkbox" name="follow_me" value="1"'.((int) ($member['follow_me'] ?? 1) === 1 ? ' checked' : '').'> <span><strong>'
+            .h(t('fw_me_label')).'</strong><small>'.h(t('fw_me_help')).'</small></span></label></fieldset>';
+    }
+    echo '<button class="primary" type="submit">'.site_icon('save').h(t('privacy_save')).'</button></form></section>';
     echo '<section class="card danger-zone"><h2>'.site_icon('delete').h(t('privacy_delete')).'</h2><p class="dim">'.h(t('privacy_keeps',COMMUNITY_EVENT_DAYS)).'</p><div class="mod-actions-row">';
-    foreach (['delete_favs'=>['fav_delete_all','fav_delete_confirm'],'delete_ratings'=>['rated_delete_all','rated_delete_confirm']] as $op => [$label,$confirm]) {
+    foreach (['delete_favs'=>['fav_delete_all','fav_delete_confirm'],'delete_ratings'=>['rated_delete_all','rated_delete_confirm'],'listdelall'=>['ml_delete_all','ml_delete_all_q']] as $op => [$label,$confirm]) {
         if ($op === 'delete_favs' && !$s['fav_enabled']) continue;
+        // 7.5.0: the lists of maps (also while the admin turned them off: what is kept can always go)
+        if ($op === 'listdelall' && (!lists_ready() || (!val('SELECT 1 FROM zs_web_lists WHERE owner=UNHEX(?) LIMIT 1', [$owner])
+            && !val('SELECT 1 FROM zs_web_list_pins WHERE owner=UNHEX(?) LIMIT 1', [$owner])))) continue;
         // the box to tick asks without JavaScript too; the dialog of the page asks once more
         echo '<form method="post" class="danger-form" action="'.h(url(['p'=>'community'])).'" data-confirm="'.h(t($confirm)).'">'.csrf_field()
             .'<input type="hidden" name="op" value="'.$op.'"><input type="hidden" name="back" value="'.$back.'">'

@@ -133,6 +133,11 @@ const
     (Query = mode|account|map) }
   QK_CLIMBRUNS = 29;
   QK_CLIMBME = 30;
+  { the map lists of the website (zs_cmd_maplists.inc): Query = the text of !lists, the number of !list }
+  QK_WEBLISTS = 31;
+  QK_WEBLIST = 32;
+  { the maps of the list that give points on a climb server (!rankedmaps, 7.5.0) }
+  QK_RANKEDMAPS = 33;
 
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
@@ -150,8 +155,10 @@ const
     'achievements ach badges achievementsi achi badgesi achlist achievementslist achlisti achievementslisti seasons ' +
     'heatmap heat zs_next zs_prev zs_page zs_first zs_end bal teams switch join ' +
     'v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps searchmap ' +
+    'lists list maplistid randomlist ' +
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
     'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist ' +
     'mapplayerstats mapplayerotherstats mapplayerweapstats mapplayerrivals mapplayermatchup playerheatmap ' +
     'playermaps rivals versus playermatchup maprivals mapmatchup ' +
     'mapplayerstatsi mapplayerotherstatsi mapplayerweapstatsi mapplayerrivalsi mapplayermatchupi playerheatmapi ' +
@@ -169,7 +176,7 @@ const
   ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
     'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
     'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf searcha ' +
-    'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier ' +
+    'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier climb_ranked ' +
     'climb_mintime climb_pending ' +
     'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud ';
   { Soldat's own admin commands: the server runs them, audit.log records who did }
@@ -1424,6 +1431,7 @@ begin
 end;
 
 {$I zs_cmd_mapvote.inc}
+{$I zs_cmd_maplists.inc}
 {$I zs_cmd_profile.inc}
 {$I zs_cmd_fight.inc}
 {$I zs_cmd_lists.inc}
@@ -1464,6 +1472,9 @@ begin
     QK_CLIMBRECENT: ClimbRecentList(E, Slot, Page);
     QK_CLIMBRUNS: ClimbRunsPage(E, Slot, Query, Page);
     QK_CLIMBME: ClimbMePage(E, Slot, Query, Page);
+    QK_WEBLISTS: if ListsOn(E) then ListWebLists(E, Slot, Query, Page);
+    QK_WEBLIST: if ListsOn(E) then ListWebList(E, Slot, StrToIntDef(Query, 0), Page);
+    QK_RANKEDMAPS: ListRankedMaps(E, Slot, Page);
   end;
 end;
 
@@ -1869,6 +1880,9 @@ begin
   { the map vote (zs_cmd_mapvote.inc) }
   else if IsMapVoteCommand(Cmd) then
     CmdMapVote(E, Slot, Cmd, Rest, Source, Admin)
+  { the map lists of the website (zs_cmd_maplists.inc) }
+  else if IsMapListCommand(Cmd) then
+    CmdMapLists(E, Slot, Cmd, Rest)
 
   { weapons }
   else if (Cmd = 'allweapons') or (Cmd = 'weapons') then

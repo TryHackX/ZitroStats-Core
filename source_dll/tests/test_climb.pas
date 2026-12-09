@@ -161,6 +161,16 @@ begin
       Exit(True);
 end;
 
+function HasName(const Names: TStringArray; const Name: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  for k := 0 to High(Names) do
+    if SameText(Names[k], Name) then
+      Exit(True);
+end;
+
 procedure Settle;
 begin
   WaitProcessed;
@@ -2054,6 +2064,9 @@ var
   TapeEv: TZSEvent;
   JsonText: AnsiString;
   OldTier, OldType, OldMin, OldFlags: LongInt;
+  RkRec: PClimbTime;
+  RkAcc, RkMaps, RkBoard: LongInt;
+  RkPts, RkVal: Double;
 begin
   TestRecord;
   TestTable;
@@ -2208,8 +2221,10 @@ begin
   Settle;
   A := TimeOf('S2001', 'climb_one');
   PA := Prof('S2001');
-  Check('a reset ends the run: the capture is not timed, nothing finished', (A <> nil) and (A^.Finishes = 1) and
-    (A^.Attempts = 2) and (PA^.ClimbResets = 1) and Seen('your run was not timed'));
+  { 7.5.0: R 1.67 s after the start, where it started, is no attempt (AttemptMinSeconds 3, AttemptMinDistance
+    120): the attempts stay at the one of her finish }
+  Check('a reset ends the run: the capture is not timed, nothing finished, the short run is no attempt', (A <> nil) and
+    (A^.Finishes = 1) and (A^.Attempts = 1) and (PA^.ClimbResets = 1) and Seen('your run was not timed'));
 
   { Carl: a death ends the run; a pause of 10 s in the next run is not in the time }
   CurTick := 9800;
@@ -2895,6 +2910,18 @@ begin
   Check('coop: every member hears his part - Alice threw the pass, Bob carried it up and capped',
     Seen('Your part: 21% - carried 45 px (40 up), held 0:05.000, 1 pass(es).') and
     Seen('Your part: 79% - carried 525 px (450 up), held 0:09.000, the capture.'));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    k := Engine.DB.IndexOfSteam('S2002');
+    Check('coop (7.5.0): the capper without a run of his own has an attempt with the squad''s finish on his profile',
+      Engine.DB.Valid(k) and (Engine.DB.Profiles[k]^.ClimbFinishes >= 1) and
+      (Engine.DB.Profiles[k]^.ClimbAttempts >= Engine.DB.Profiles[k]^.ClimbFinishes));
+    k := Engine.DB.IndexOfSteam('S2001');
+    Check('coop (7.5.0): and so has every member of the squad', Engine.DB.Valid(k) and
+      (Engine.DB.Profiles[k]^.ClimbAttempts >= Engine.DB.Profiles[k]^.ClimbFinishes));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
   RunA := Engine.DB.Climb.Run(CoopOf('S2001', 'climb_team')^.BestRun);
   Check('coop: the run keeps the squad and the parts (per mille, 1000 together)', (RunA <> nil) and (RunA^.Mode = CLIMB_COOP) and
     (Length(RunA^.Squad) = 2) and (RunA^.Squad[0].Share = 208) and (RunA^.Squad[1].Share = 792) and RunA^.Squad[1].Capped and
@@ -3016,6 +3043,114 @@ begin
     LeaveCriticalSection(Engine.StateLock);
   end;
 
+  { [Climb] RankedMaps (7.5.0): a broken map gives no points; with marked only the marked maps do, and
+    a map without points counts for no maps, records or top 3 places of an account }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbReviewSource := 2;
+    M := Engine.DB.FindMap('climb_one', False);
+    RkBoard := Length(Engine.DB.Climb.Board('climb_one', CLIMB_PURE));
+    RkRec := nil;
+    if RkBoard > 0 then
+      RkRec := Engine.DB.Climb[Engine.DB.Climb.Board('climb_one', CLIMB_PURE)[0]];
+    Check('RankedMaps: climb_one has a record that gives points', (RkRec <> nil) and (RkRec^.Points > 0) and
+      (RkRec^.Rank = 1) and Engine.ClimbMapScores(M) and not Engine.Cfg.ClimbRankedMarked);
+    if RkRec <> nil then
+    begin
+      RkAcc := RkRec^.AccountId;
+      RkVal := RkRec^.Points;
+      RkPts := Engine.ClimbAccountOf(RkAcc).Pure;
+      RkMaps := Engine.ClimbAccountOf(RkAcc).Maps;
+      OldType := Engine.DB.Maps[M].ClimbType;
+      JsonText := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_one', 'broken');
+      Check('website (7.5.0): the kind at once, the points counted again once after the decisions of the pass',
+        (Pos('ok: ', JsonText) = 1) and (Engine.DB.Maps[M].ClimbType = CLIMB_TYPE_BROKEN) and (RkRec^.Points = RkVal));
+      Engine.ClimbRankedFlush;
+      Check('all: a map marked broken gives no points, its place stays and counts for the maps of the account',
+        (Pos('ok: ', JsonText) = 1) and (RkRec^.Points = 0) and (RkRec^.Rank = 1) and not Engine.ClimbMapScores(M) and
+        (Abs(Engine.ClimbAccountOf(RkAcc).Pure - (RkPts - RkVal)) < 0.001) and (Engine.ClimbAccountOf(RkAcc).Maps = RkMaps));
+      JsonText := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_one', 'normal');
+      Engine.ClimbRankedFlush;
+      Check('all: no longer broken, the points come back', (RkRec^.Points = RkVal) and
+        (Abs(Engine.ClimbAccountOf(RkAcc).Pure - RkPts) < 0.001));
+      { the kind it had: the rest of the test counts on it }
+      Engine.DB.Maps[M].ClimbType := OldType;
+      Engine.Cfg.ClimbRankedMarked := True;
+      Engine.DB.ClimbRankedOnly := True;
+      Engine.ClimbRankedChanged;
+      Check('marked without a marked map: no points, no maps, records or top 3 places',
+        (RkRec^.Points = 0) and (RkRec^.Rank = 1) and (Engine.ClimbAccountOf(RkAcc).Pure = 0) and
+        (Engine.ClimbAccountOf(RkAcc).Maps = 0) and (Engine.ClimbAccountOf(RkAcc).Records = 0) and
+        (Engine.ClimbAccountOf(RkAcc).Top3 = 0) and (Engine.ClimbRankedCount = 0));
+      Engine.ClimbTakeDirty(False);
+      JsonText := Engine.ClimbWebDecision(0, 'ranked', 'web', '', 'climb_one', '1');
+      Engine.ClimbRankedFlush;
+      Names := Engine.ClimbTakeDirty(False);
+      Check('website: ranked 1 marks the map, its points and its place count again, the maps go to the copy',
+        (Pos('ok: climb_one gives points', JsonText) = 1) and (Engine.DB.Maps[M].ClimbRanked = 1) and
+        (RkRec^.Points = RkVal) and (Engine.ClimbAccountOf(RkAcc).Maps = 1) and (Engine.ClimbAccountOf(RkAcc).Records = 1) and
+        (Length(Names) >= 2));
+      Check('website: a wrong ranked value is refused', (Pos('refused: ranked is 1', Engine.ClimbWebDecision(0, 'ranked',
+        'web', '', 'climb_one', 'yes')) = 1) and (Engine.DB.Maps[M].ClimbRanked = 1));
+      JsonText := Engine.ClimbWebDecision(0, 'rankedbulk', 'web', '', '', 'clear');
+      Engine.ClimbRankedFlush;
+      Check('website: rankedbulk clear takes every mark', (Pos('ok: the mark taken from 1 map(s)', JsonText) = 1) and
+        (Engine.ClimbRankedCount = 0) and (RkRec^.Points = 0));
+      Engine.DB.Maps[M].ClimbTier := 3;
+      JsonText := Engine.ClimbWebDecision(0, 'rankedbulk', 'web', '', '', 'tiered');
+      Engine.ClimbRankedFlush;
+      Check('website: rankedbulk tiered marks the maps with a difficulty',
+        (Pos('ok: 1 map(s) with a difficulty marked', JsonText) = 1) and
+        (Engine.DB.Maps[M].ClimbRanked = 1) and (RkRec^.Points > 0));
+      Engine.DB.Maps[M].ClimbType := CLIMB_TYPE_BROKEN;
+      Check('a marked map that is broken (7.5.0): not one of the maps that give points, counts for no maps of an account',
+        (Engine.ClimbRankedCount = 0) and not Engine.ClimbMapCounted(M));
+      Engine.DB.Maps[M].ClimbType := OldType;
+      Engine.DB.Maps[M].ClimbTier := OldTier;
+      Engine.ClimbWebDecision(0, 'rankedbulk', 'web', '', '', 'clear');
+      JsonText := Engine.ClimbWebDecision(0, 'rankedbulk', 'web', '', '', 'rotation');
+      Check('website: rankedbulk rotation marks the maps of the maps list that are not broken',
+        (Pos('ok: 2 map(s) of the maps list marked', JsonText) = 1) and (Engine.DB.Maps[M].ClimbRanked = 1) and
+        (Engine.DB.FindMap('climb_two', False) >= 0) and (Engine.DB.Maps[Engine.DB.FindMap('climb_two', False)].ClimbRanked = 1));
+      Names := Engine.ClimbTakeDirty(True);
+      Check('a whole pass of the copy (7.5.0) keeps a marked map nobody played (climb_two): it deletes the rows it does not write',
+        HasName(Names, 'climb_two') and HasName(Names, 'climb_one'));
+      Check('website: an unknown rankedbulk is refused', Pos('refused: rankedbulk is rotation',
+        Engine.ClimbWebDecision(0, 'rankedbulk', 'web', '', '', 'everything')) = 1);
+      Engine.DB.Maps[Engine.DB.FindMap('climb_two', False)].ClimbRanked := 0;
+      Engine.ClimbRankedChanged;
+    end;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Console.Clear;
+  Cmd(1, '!rankedmaps', 1);
+  Cmd(1, '/climb_ranked', 1);
+  Cmd(1, '/climb_ranked climb_one off', 1);
+  Cmd(2, '/climb_ranked climb_one on', 0);
+  Settle;
+  Check('!rankedmaps: the maps of the list that give points with their difficulty',
+    Seen('Maps that give points: 1 of 2 in the list [Page 1/1]') and Seen('climb_one (3)') and
+    Seen('(n) = the difficulty of its points'));
+  Check('/climb_ranked alone: the setting and the marked maps; on/off for admins only',
+    Seen('[Climb] RankedMaps = marked: only the 1 map(s) marked here give points (!rankedmaps).') and
+    Seen('climb_one gives no points now.') and Seen('This command is for admins.'));
+  Console.Clear;
+  Cmd(1, '!rankedmaps', 1);
+  Settle;
+  Check('!rankedmaps with marked and nothing marked', Seen('No map of the maps list gives points yet: the admins mark them'));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbRankedMarked := False;
+    Engine.DB.ClimbRankedOnly := False;
+    Engine.ClimbRankedChanged;
+    Check('all again: the points as before', (RkRec <> nil) and (RkRec^.Points = RkVal) and
+      (Abs(Engine.ClimbAccountOf(RkAcc).Pure - RkPts) < 0.001) and (Engine.ClimbAccountOf(RkAcc).Maps = RkMaps));
+    Engine.Cfg.ClimbReviewSource := 0;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
   { climb.json with the export }
   Cmd(1, '/zs_export', 1);
   Settle;
@@ -3055,7 +3190,7 @@ begin
     B := TimeOf('S2002', 'climb_one');
     M := Engine.DB.FindMap('climb_one', False);
     Check('after the restart: the times, the runs and the map are back', (A <> nil) and (A^.BestTicks = 3000) and
-      (A^.Attempts = 2) and (B <> nil) and (B^.BestTicks = 2400) and (B^.Finishes = 2) and (M >= 0) and
+      (A^.Attempts = 1) and (B <> nil) and (B^.BestTicks = 2400) and (B^.Finishes = 2) and (M >= 0) and
       (Engine.DB.Maps[M].ClimbFinishes = 4) and (Engine.DB.Maps[M].ClimbType = CLIMB_TYPE_COOP) and
       (Engine.DB.Climb.Count = 12));
     Check('after the restart: the runs, their decisions and replays are back', (Engine.DB.Climb.Run(3) <> nil) and

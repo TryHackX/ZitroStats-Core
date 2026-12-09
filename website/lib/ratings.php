@@ -155,6 +155,20 @@ function rating_table_stars(int $count, ?float $meanSteps, string $mapUrl, ?int 
 function rating_widget(string $kind, string $target, array $page, string $box = '', string $title = ''): string
 {
     if (!has_table('zs_web_ratings')) return '';
+    // 7.5.0: a list's and a player's ratings are the members' ones alone (lib/social.php)
+    if (!rating_shared($kind)) {
+        if (!in_array($kind, RATING_KINDS, true) || !social_ready('kinds')) return '';
+        if (!preg_match('/^[a-z][a-z0-9]{0,11}$/D', $box)) $box = '';
+        $row = row("SELECT COUNT(*) AS n, AVG(score) AS mean FROM zs_web_member_ratings WHERE server_id=? AND kind=? AND target=? AND state='counted'",
+            [server_id(), $kind, $target]);
+        $own = community_own_rating($kind, $target);
+        // a list or a profile of the member's own: its average, without the stars to click
+        $viewer = community_viewer();
+        $closed = !rating_kind_open($kind, server_id());
+        $why = !$closed && $viewer !== null && rating_kind_own($viewer, $kind, server_id(), $target) ? t($kind === 'list' ? 'rate_own_list' : 'rate_own_player') : '';
+        return rating_form_html($kind, (int) $row['n'], (float) $row['mean'], (int) ($own['score'] ?? 0), (string) ($own['state'] ?? ''),
+            $closed || $why !== '', $viewer !== null, url($page), $box, $title, RATING_LEAST[$kind], $why);
+    }
     // a second widget of the page (the preview's, a list's) has its own ids: $box is a short word, a letter first;
     // a list's ones start with an l and are the small stars of a row (rating_list_widget)
     if (!preg_match('/^[a-z][a-z0-9]{0,11}$/D', $box)) $box = '';
@@ -179,20 +193,24 @@ function rating_widget(string $kind, string $target, array $page, string $box = 
 // The stars of a page or of a list's row ($box starting with an l: the small ones). A signed-in player rates by
 // half stars; a click on the own score takes the rating back (not a held one: its score may change, but only the
 // moderation's decision ends the hold). A guest's stars lead to signing in.
+// 7.5.0: $least = the ratings the average needs to show (a list's 3, a player's 5: RATING_LEAST); $closedWhy = why
+// the stars cannot be clicked, when it is not that the rating is off (one's own list or profile)
 function rating_form_html(string $kind, int $n, float $mean, int $mine, string $state, bool $closed, bool $signedIn,
-    string $action, string $box, string $title = ''): string
+    string $action, string $box, string $title = '', int $least = 1, string $closedWhy = ''): string
 {
     $sfx = $box === '' ? '' : '-' . $box;
     $compact = $box !== '' && $box[0] === 'l';
-    $label=t($kind==='run' ? 'stars_run' : 'stars_map');
-    $average=rating_average($n,$mean);
+    $label=t(['run'=>'stars_run', 'list'=>'stars_list', 'player'=>'stars_player'][$kind] ?? 'stars_map');
+    if ($n > 0 && $n < $least) $mean = 0.0;
+    $average=$n > 0 && $n < $least ? t('stars_too_few', $least) : rating_average($n,$mean);
     $tipText=$state==='hidden' ? t('rate_hidden') : ($mine ? t('stars_yours',rating_value($mine/2)).($state==='held' ? ' · '.t('rate_held_short') : '')
-        : t($closed ? 'rate_disabled' : (!$signedIn ? 'stars_signin' : ($n ? 'stars_unset' : 'stars_first'))));
+        : ($closed && $closedWhy !== '' ? $closedWhy : t($closed ? 'rate_disabled' : (!$signedIn ? 'stars_signin'
+            : ($kind === 'player' ? 'stars_player' : ($n ? 'stars_unset' : 'stars_first'))))));
     $tip=rating_tip($tipText,$mine,'own-rating'.$sfx);
     $visual=rating_stars($mean);
     // the stars show the bare number of the ratings beside them (7.4.0: every widget, as a list's did); its words
     // stay for a screen reader, the pointer's tip and the sheet of a phone
-    $count='<small class="rating-count" title="'.h(t('stars_votes',$n)).'"><span class="rc-short" aria-hidden="true">'.fmt_num($n)
+    $count='<small class="rating-count" title="'.h(t('stars_votes',$n)).'"><span class="rc-short" aria-hidden="true">'.fmt_count($n)
         .'</span><span class="rc-full">'.h(t('stars_votes',$n)).'</span></small>';
     if (!$signedIn) {
         $body='<a class="rating-signin" href="'.h(player_signin_url()).'" aria-label="'.h($label.'. '.$average.'. '.$tipText).'"
@@ -251,6 +269,8 @@ function rating_post(string $kind, string $target, array $page, string $name = '
     if ($identity===null) { $status=401; $message=t('stars_signin'); }
     elseif (!csrf_ok()) { $status=403; $message=t('form_expired'); }
     elseif (!has_table('zs_web_ratings')) { $status=503; $message=t('failed'); }
+    // 7.5.0: a list's and a player's ratings belong to the members' accounts only
+    elseif (!rating_shared($kind) && !community_ready()) { $status=503; $message=t('failed'); }
     elseif ($op!=='remove' && ($op!=='save' || !is_string($score) || !preg_match('/^(?:[1-9]|10)$/D',$score))) {
         $status=422; $message=t('stars_pick');
     } elseif (community_ready()) {

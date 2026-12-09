@@ -1235,6 +1235,11 @@
     this.last = 0;
     this.frameRequest = 0;
     this.canvas.tabIndex = 0;
+    // 7.5.0: the ring of the focus only for a visitor who came with the Tab key, not after a click on the map
+    // (Space then pauses the replay: Chrome would draw the ring from that key on)
+    var canvas = this.canvas;
+    canvas.addEventListener('pointerdown', function () { canvas.classList.add('rp-pointer'); });
+    canvas.addEventListener('blur', function () { canvas.classList.remove('rp-pointer'); });
     // a widget of its own keys (replay-controls.js), named with them for a screen reader
     this.canvas.setAttribute('role', 'application');
     if (this.L.canvas) this.canvas.setAttribute('aria-label', this.L.canvas);
@@ -1804,6 +1809,13 @@
       b.appendChild(el('i', 'fa-solid fa-' + icon)).setAttribute('aria-hidden', 'true');
       return b;
     }
+    // 7.5.0: a switch with an icon (its name for a screen reader and in its title, with the hint after it)
+    function iconToggle(icon, name, hint, on, fn) {
+      var b = iconButton(icon, name, fn);
+      if (hint) b.title = name + ' \u2013 ' + hint;
+      setOn(b, on);
+      return b;
+    }
     if (this.tracks.length) {
       this.legend();
       // the keys of the runner as a keyboard at the bottom left: the arrows (jump, crouch, the sides),
@@ -1827,7 +1839,12 @@
       keys.appendChild(acts);
       this.keysEl = keys;
       this.box.appendChild(keys);
-      this.btnPlay = button(L.play, '', false, function () { self.toggle(); });
+      // 7.5.0: the keys are shown or not (the choice stays in this browser)
+      var keptKeys = null;
+      try { keptKeys = localStorage.getItem('zs-replay-keys'); } catch (ignored) {}
+      keys.hidden = keptKeys === '0';
+      this.btnPlay = iconButton('play', L.play, function () { self.toggle(); });
+      this.btnPlay.classList.add('rp-play-button');
       this.slider = el('input');
       this.slider.type = 'range';
       this.slider.setAttribute('aria-label', L.timeline);
@@ -1855,7 +1872,14 @@
         manual.hidden = true;
         manual.setAttribute('aria-label', L.manualCopy);
         feedback.setAttribute('role', 'status');
-        this.moment = button(L.moment, '', false, async function () {
+        var momentLabel = function (copied) {
+          var name = copied ? L.copied : L.moment;
+          self.moment.title = name;
+          self.moment.setAttribute('aria-label', name);
+          self.moment.firstChild.className = 'fa-solid fa-' + (copied ? 'check' : 'share-from-square');
+          self.moment.classList.toggle('on', copied);
+        };
+        this.moment = iconButton('share-from-square', L.moment, async function () {
           var address = new URL(location.href);
           address.hash = 'tick=' + Math.max(0, Math.min(self.len, Math.round(self.t)));
           clearTimeout(resetLabel);
@@ -1871,15 +1895,16 @@
             var copied = false;
             try { copied = document.execCommand('copy'); } catch (ignored) {}
             if (!copied) {
-              self.moment.textContent = L.moment;
+              momentLabel(false);
               feedback.textContent = L.manualCopy;
               return;
             }
             manual.hidden = true;
             self.moment.focus();
           }
-          feedback.textContent = self.moment.textContent = L.copied;
-          resetLabel = setTimeout(function () { self.moment.textContent = L.moment; }, 2200);
+          feedback.textContent = L.copied;
+          momentLabel(true);
+          resetLabel = setTimeout(function () { momentLabel(false); }, 2200);
         });
         // the link to this moment opens the view group (its own line on most screens), so the full screen
         // button keeps its place at the end of the playing group
@@ -1895,31 +1920,31 @@
     viewGroup.appendChild(iconButton('plus', L.zoomIn, function () { self.zoomAt(1.3, self.W / 2, self.H / 2); }));
     // the live map builds its bar before its map and players arrive, so it gets these buttons anyway
     if (this.tracks.length || this.live) {
-      this.btnFollow = toggleButton(L.follow, '', this.follow, function () { self.setFollow(!self.follow); });
+      this.btnFollow = iconToggle('location-crosshairs', L.follow, '', this.follow, function () { self.setFollow(!self.follow); });
       this.btnFollow.classList.add('rp-follow');
       viewGroup.appendChild(this.btnFollow);
     }
-    var fitButton = button(L.fit, '', false, function () { self.setFollow(false); self.fit(); });
+    var fitButton = iconButton('map', L.fit, function () { self.setFollow(false); self.fit(); });
     fitButton.classList.add('rp-fit');
     viewGroup.appendChild(fitButton);
     if (this.gl || this.live) {
-      var bt = toggleButton(L.types, '', false, function () { self.opt.types = !self.opt.types; setOn(bt, self.opt.types); });
-      var be = toggleButton(L.edges, '', false, function () { self.opt.edges = !self.opt.edges; setOn(be, self.opt.edges); });
+      var bt = iconToggle('palette', L.types, '', false, function () { self.opt.types = !self.opt.types; setOn(bt, self.opt.types); });
+      var be = iconToggle('draw-polygon', L.edges, '', false, function () { self.opt.edges = !self.opt.edges; setOn(be, self.opt.edges); });
       viewGroup.appendChild(bt);
       viewGroup.appendChild(be);
       if ((this.pms && this.pms.props.length) || this.live) {
-        var bs = toggleButton(L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; setOn(bs, self.opt.scenery); });
+        var bs = iconToggle('tree', L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; setOn(bs, self.opt.scenery); });
         viewGroup.appendChild(bs);
       }
     }
     // which objects of the map show: spawns, flags, kits, bonuses, the bow, the guns (kept in this browser)
-    var objects = this.objectMenu(button);
+    var objects = this.objectMenu(function (fn) { return iconButton('object-ungroup', L.objects || 'Objects', fn); });
     viewGroup.appendChild(objects.button);
     this.objectsPanel = objects.panel;
     if (this.demo) this.demoControls(viewGroup, button);
     // every player's way through the whole demo at once: where the players go, the brighter the more often
     if (this.demo && this.tracks.length > 1) {
-      var bp = toggleButton(L.paths || 'Paths', L.paths_hint || '', false, function () {
+      var bp = iconToggle('shoe-prints', L.paths || 'Paths', L.paths_hint || '', false, function () {
         self.allPaths = !self.allPaths;
         setOn(bp, self.allPaths);
       });
@@ -1931,7 +1956,7 @@
       var keptLines = null;
       try { keptLines = localStorage.getItem('zs-replay-lines'); } catch (ignored) {}
       this.lines = keptLines !== '0';
-      var bl = toggleButton(L.lines || 'Lines', L.lines_hint || '', this.lines, function () {
+      var bl = iconToggle('route', L.lines || 'Lines', L.lines_hint || '', this.lines, function () {
         self.lines = !self.lines;
         setOn(bl, self.lines);
         try { localStorage.setItem('zs-replay-lines', self.lines ? '1' : '0'); } catch (ignored) {}
@@ -1939,8 +1964,19 @@
       });
       viewGroup.appendChild(bl);
     }
+    // 7.5.0: the keys of the runner shown or hidden
+    if (this.keysEl) {
+      var bk = iconToggle('keyboard', L.keys || 'Keys', '', !this.keysEl.hidden, function () {
+        self.keysEl.hidden = !self.keysEl.hidden;
+        setOn(bk, !self.keysEl.hidden);
+        try { localStorage.setItem('zs-replay-keys', self.keysEl.hidden ? '0' : '1'); } catch (ignored) {}
+        self.measure();
+        self.invalidate();
+      });
+      viewGroup.appendChild(bk);
+    }
     if (this.tracks.length && !this.demo) {
-      var btnRaw = toggleButton(L.raw, L.rawHelp, false, function () {
+      var btnRaw = iconToggle('wave-square', L.raw, L.rawHelp, false, function () {
         btnRaw.disabled = true;
         self.raw = !self.raw;
         setOn(btnRaw, self.raw);
@@ -1988,23 +2024,72 @@
       this.box.appendChild(this.dock);
       var review = this.box.querySelector('.rp-review');
       [bar,this.objectsPanel,this.legendEl,this.keysEl,review].filter(Boolean).forEach(function (item) { self.dock.appendChild(item); });
-      var toggle = button('',L.hideControls,false,function () {
-        var visible = !self.box.classList.toggle('rp-clean');
-        toggle.setAttribute('aria-expanded',String(visible));
-        toggle.setAttribute('aria-label',visible ? L.hideControls : L.showControls);
-        toggle.title = toggle.getAttribute('aria-label');
-        toggle.lastChild.textContent = visible ? L.hideControls : L.showControls;
-        self.resize(); if (self.fitted) self.fit();
-        self.invalidate();
-      });
+      // 7.5.0: the button shows in the full screen only (style.css): on the page the dock stays, and it comes
+      // back by itself when the full screen ends (cleanView)
+      var toggle = button('',L.hideControls,false,function () { self.cleanView(!self.box.classList.contains('rp-clean')); });
       // only the icon while the controls show (less to hit by chance), its words once they are hidden
       toggle.className = 'rp-dock-toggle';
       toggle.setAttribute('aria-expanded','true');
       toggle.appendChild(el('i', 'fa-solid fa-sliders')).setAttribute('aria-hidden','true');
       toggle.appendChild(el('span','',L.hideControls));
       this.stage.appendChild(toggle);
+      this.dockToggle = toggle;
     }
     this.measure();
+    if (this.tracks.length && !this.live) this.setupIdle();
+  };
+
+  // 7.5.0: the play button is an icon: its icon and its name follow the playing
+  Viewer.prototype.playButton = function () {
+    var b = this.btnPlay;
+    if (!b) return;
+    var name = this.playing ? this.L.pause : this.L.play;
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    if (b.firstChild) b.firstChild.className = 'fa-solid fa-' + (this.playing ? 'pause' : 'play');
+  };
+
+  // The dock's controls hidden (the map alone) or shown again.
+  Viewer.prototype.cleanView = function (on) {
+    var toggle = this.dockToggle, L = this.L;
+    if (!toggle || this.box.classList.contains('rp-clean') === on) return;
+    this.box.classList.toggle('rp-clean', on);
+    toggle.setAttribute('aria-expanded', String(!on));
+    toggle.setAttribute('aria-label', on ? L.showControls : L.hideControls);
+    toggle.title = toggle.getAttribute('aria-label');
+    toggle.lastChild.textContent = on ? L.showControls : L.hideControls;
+    this.resize(); if (this.fitted) this.fit();
+    this.invalidate();
+  };
+
+  // 7.5.0: while a replay plays and the pointer rests on it (or left it), its bar of controls and the pointer go
+  // away after a moment, as in the players of videos; a move, a touch, a key, a pause or the end bring them back.
+  // The bar stays while the pointer is on it, while a key put the focus in it, while the panel of the objects is
+  // open, and where it lies in the dock under the map (a narrow screen: nothing covers the map there).
+  Viewer.prototype.setupIdle = function () {
+    var self = this, box = this.box, timer = 0;
+    function busy() {
+      if (!self.playing) return true;
+      var bar = self.bar;
+      if (bar && (bar.matches(':hover') || bar.querySelector(':focus-visible'))) return true;
+      return !!(self.objectsPanel && !self.objectsPanel.hidden);
+    }
+    function sleep() {
+      timer = 0;
+      if (!self.playing) return;
+      if (busy()) { timer = setTimeout(sleep, 2500); return; }
+      box.classList.add('rp-idle');
+    }
+    function wake(soon) {
+      box.classList.remove('rp-idle');
+      clearTimeout(timer);
+      timer = self.playing ? setTimeout(sleep, soon ? 900 : 2500) : 0;
+    }
+    ['pointermove', 'pointerdown', 'keydown', 'focusin', 'wheel'].forEach(function (name) {
+      box.addEventListener(name, function () { wake(false); }, { passive: true });
+    });
+    box.addEventListener('pointerleave', function () { wake(true); });
+    box.addEventListener('zs-replay', function (e) { wake(false); if (!e.detail.playing) clearTimeout(timer); });
   };
 
   // the names and colours of the runs (again after another player was chosen)
@@ -2132,7 +2217,7 @@
       }).then(function (response) { if (!response.ok) m.playCounted = false; })
         .catch(function () { m.playCounted = false; });
     });
-    this.btnPlay.textContent = this.playing ? this.L.pause : this.L.play;
+    this.playButton();
     this.last = performance.now();
     this.announce();
   };
@@ -2162,6 +2247,8 @@
       document.removeEventListener('keydown', this.pseudoKey);
       this.pseudoKey = null;
     }
+    // the page again: the dock's controls with it (their button shows only in the full screen)
+    if (!on) this.cleanView(false);
     this.resize();
     if (this.fitted) this.fit();
     this.invalidate();
@@ -2202,8 +2289,12 @@
   Viewer.prototype.docked = function () { return !!this.isDocked; };
   Viewer.prototype.measure = function () {
     this.isDocked = !!this.dock && getComputedStyle(this.dock).display !== 'contents';
+    // the dock under the map: the bar never hides there (setupIdle, style.css)
+    this.box.classList.toggle('rp-docked', this.isDocked);
     var docked = this.isDocked, k = this.keysEl;
     this.barH = this.bar && !docked ? this.bar.offsetHeight : 0;
+    // 7.5.0: how far the keys slide down while the bar is away (style.css .rp-idle)
+    this.box.style.setProperty('--rp-bar-h', (this.barH || 40) + 'px');
     if (!k) return;
     // the keyboard stays just above the bar (the bar grows when its buttons wrap)
     var bottom = docked ? '' : (this.barH || 40) + 8 + 'px';
@@ -2283,7 +2374,7 @@
         self.t = Math.min(self.len, self.t + dt * 0.06 * self.speed);
         if (self.t >= self.len) {
           self.playing = false;
-          self.btnPlay.textContent = self.L.play;
+          self.playButton();
           self.announce();
         }
       }
@@ -3050,7 +3141,8 @@
 
   Viewer.prototype.shows = function (group) { return !!group && !this.hiddenObjects.has(group); };
 
-  // The "Objects" menu: a switch for each group of OBJECT_GROUPS with the number the map spawns.
+  // The "Objects" menu: a switch for each group of OBJECT_GROUPS with the number the map spawns. button(fn)
+  // makes its button (7.5.0: an icon).
   var objectMenus = 0;
   Viewer.prototype.objectMenu = function (button) {
     var self = this, L = this.L, panel = el('div', 'rp-objects'), rows = [];
@@ -3071,7 +3163,7 @@
       rows.push({key: g.key, row: row, count: count});
       panel.appendChild(row);
     });
-    var open = button(L.objects || 'Objects', '', false, function () { show(panel.hidden); });
+    var open = button(function () { show(panel.hidden); });
     open.setAttribute('aria-expanded', 'false');
     open.setAttribute('aria-controls', panel.id);
     function outside(e) { if (!panel.contains(e.target) && !open.contains(e.target)) show(false); }
