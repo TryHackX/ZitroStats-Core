@@ -1766,9 +1766,10 @@
   // event that has one, in the order of their importance. The tab that asked the pulse plays (the others take its
   // answer from the storage): its first answer is the baseline, a rise plays ONE sound, of the most important event
   // that rose; a new message of the open conversation plays its own. Never two sounds within a few seconds, even from
-  // two tabs (zs_ding). The pre-roll wakes an amplifier at the end of an HDMI link before the sound (silence, or a very
-  // quiet 60 Hz hum for one that waits for a signal); afterwards the output is let go to sleep again. Browsers play
-  // only after a click or a key on the page: a sound due before that waits for it, five minutes at most.
+  // two tabs (zs_ding). The pre-roll wakes an amplifier at the end of an HDMI link before the sound: silence goes out
+  // first (7.6.1: only silence, the quiet hum of 7.6.0 could be heard), and afterwards the output is let go to sleep
+  // again. Browsers play only after a click or a key on the page: a sound due before that waits for it, five minutes
+  // at most.
   var AC = window.AudioContext || window.webkitAudioContext;
   var snd = {cfg: D.sounds && D.sounds.ev ? D.sounds : null, ctx: null, buffers: {}, last: null, lastAt: 0, pending: null, idle: 0, unlocked: false};
   function sndContext() {
@@ -1806,7 +1807,7 @@
   // 'missing'
   function sndPlay(kind, o) {
     var c = snd.cfg || {}, url = (o && o.url) || (c.ev && c.ev[kind]) || '';
-    o = {vol: o && o.vol !== undefined ? o.vol : c.vol, pre: o && o.pre !== undefined ? o.pre : c.pre, kind: o && o.kind || c.pre_kind};
+    o = {vol: o && o.vol !== undefined ? o.vol : c.vol, pre: o && o.pre !== undefined ? o.pre : c.pre};
     if (!url) return Promise.resolve('none');
     if (!AC) return Promise.resolve('unsupported');
     return sndRunning().then(function (ok) {
@@ -1815,19 +1816,7 @@
         var ctx = snd.ctx, vol = Math.max(0, Math.min(100, +o.vol || 0)) / 100, pre = Math.max(0, Math.min(3000, +o.pre || 0)) / 1000,
           t0 = ctx.currentTime + 0.05;
         clearTimeout(snd.idle);
-        if (pre > 0 && o.kind === 'hum') {
-          var osc = ctx.createOscillator(), hg = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = 60;
-          hg.gain.setValueAtTime(0, t0);
-          hg.gain.linearRampToValueAtTime(0.004, t0 + 0.08);
-          hg.gain.setValueAtTime(0.004, t0 + Math.max(0.08, pre - 0.08));
-          hg.gain.linearRampToValueAtTime(0, t0 + pre);
-          osc.connect(hg);
-          hg.connect(ctx.destination);
-          osc.start(t0);
-          osc.stop(t0 + pre + 0.01);
-        } else if (pre > 0) {
+        if (pre > 0) {
           var quiet = ctx.createBufferSource();
           quiet.buffer = ctx.createBuffer(1, Math.max(1, Math.ceil(ctx.sampleRate * pre)), ctx.sampleRate);
           quiet.connect(ctx.destination);
@@ -1926,7 +1915,7 @@
       snd.unlocked = true;
       var p = snd.pending;
       snd.pending = null;
-      if (p && Date.now() - p.at < 300000) sndPlay(p.kind, {url: p.url, vol: p.o.vol, pre: p.o.pre, kind: p.o.kind});
+      if (p && Date.now() - p.at < 300000) sndPlay(p.kind, {url: p.url, vol: p.o.vol, pre: p.o.pre});
       else if (snd.ctx && snd.ctx.state === 'running') snd.ctx.suspend().catch(function () {});
     });
   }
@@ -1954,9 +1943,105 @@
           id = v === 'default' ? (defaults[kind] || '') : (v === 'off' ? '' : v), url = id && lib[id] ? lib[id] : '';
         if (!url) { tell(w('snd_test_none')); return; }
         tell(w('snd_testing'));
-        sndPlay(kind, {url: url, vol: vol ? +vol.value : 60, pre: +((form.elements.pre || {}).value || 0), kind: (form.elements.pre_kind || {}).value || 'silence'})
+        sndPlay(kind, {url: url, vol: vol ? +vol.value : 60, pre: +((form.elements.pre || {}).value || 0)})
           .then(function (r) { tell(w('snd_test_' + r)); });
       });
+    });
+  }
+
+  // 7.6.1: Admin -> Sounds, the library: the button of a tile plays its sound as the file is (no volume, no wake-up);
+  // a second click or the button of another tile stops it. Without this script the button is a link to the file.
+  function initSoundLibrary() {
+    var list = document.querySelector('[data-snd-tiles]');
+    if (!list || !window.Audio) return;
+    var now = null;
+    function look(btn, playing) {
+      var label = (playing ? list.dataset.labelStop : list.dataset.labelPlay) || '', tile = btn.closest('.snd-tile'),
+        name = tile && tile.querySelector('.snd-tile-name'), icon = btn.querySelector('.fa-solid');
+      btn.classList.toggle('on', playing);
+      btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+      btn.title = label;
+      btn.setAttribute('aria-label', label + (name ? ': ' + name.textContent : ''));
+      if (icon) { icon.classList.toggle('fa-play', !playing); icon.classList.toggle('fa-stop', playing); }
+    }
+    function stop() {
+      if (!now) return;
+      now.audio.pause();
+      look(now.btn, false);
+      now = null;
+    }
+    function done(audio) { if (now && now.audio === audio) stop(); }
+    list.querySelectorAll('[data-snd-play]').forEach(function (btn) { btn.setAttribute('aria-pressed', 'false'); });
+    list.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-snd-play]');
+      if (!btn || !list.contains(btn)) return;
+      e.preventDefault();
+      var again = now && now.btn === btn;
+      stop();
+      if (again) return;
+      var audio = new Audio(btn.getAttribute('href'));
+      now = {btn: btn, audio: audio};
+      look(btn, true);
+      audio.addEventListener('ended', function () { done(audio); });
+      audio.addEventListener('error', function () { done(audio); });
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () { done(audio); });
+    });
+    // a link that acts as a button answers the space bar too
+    list.addEventListener('keydown', function (e) {
+      var btn = e.key === ' ' && e.target.closest && e.target.closest('[data-snd-play]');
+      if (!btn) return;
+      e.preventDefault();
+      btn.click();
+    });
+  }
+
+  // 7.6.1: Admin -> Sounds, the upload: the file is measured before it goes up (its size, and its length as the browser
+  // decodes it) against the limits of the page, and the name field shows the name the file gets when the field stays
+  // empty (as lib/sounds.php sound_name_from_file). Only a warning: the server checks everything again.
+  function initSoundUpload() {
+    var form = document.querySelector('form[data-snd-upload]');
+    var picker = form && form.querySelector('input[type=file]');
+    if (!picker) return;
+    var note = form.querySelector('[data-snd-check]'), name = form.querySelector('[data-snd-name]'), blank = name ? name.placeholder : '',
+      maxBytes = +form.dataset.maxBytes || 0, maxMs = +form.dataset.maxMs || 0, turn = 0,
+      OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    function tell(lines) {
+      if (!note) return;
+      note.textContent = lines.join(' ');
+      note.hidden = !lines.length;
+    }
+    function pretty(file) {
+      var base = file.replace(/^.*[\\/]/, '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      return base.charAt(0).toUpperCase() + base.slice(1);
+    }
+    function bytes(file) {
+      if (file.arrayBuffer) return file.arrayBuffer();
+      return new Promise(function (ok, bad) {
+        var r = new FileReader();
+        r.onload = function () { ok(r.result); };
+        r.onerror = bad;
+        r.readAsArrayBuffer(file);
+      });
+    }
+    picker.addEventListener('change', function () {
+      var file = picker.files && picker.files[0], mine = ++turn, lines = [];
+      if (name) name.placeholder = file ? (pretty(file.name) || blank) : blank;
+      if (file && maxBytes && file.size > maxBytes) lines.push(form.dataset.msgBig || '');
+      tell(lines);
+      // the length: decoded without a device (no sound, no click needed); a file far too big is not read at all
+      if (!file || !OAC || !maxMs || file.size > 8 * 1048576) return;
+      bytes(file).then(function (data) {
+        return new Promise(function (ok, bad) {
+          // the callbacks answer (older Safari has no promise); the promise newer browsers return as well would
+          // otherwise end in the console as an unhandled refusal when a file does not decode
+          var p = new OAC(1, 1, 44100).decodeAudioData(data, ok, bad);
+          if (p && p.catch) p.catch(function () {});
+        });
+      }).then(function (buf) {
+        if (mine !== turn) return;
+        if (buf.duration * 1000 > maxMs + 100) tell(lines.concat(form.dataset.msgLong || ''));
+      }, function () { /* the server says what is wrong with it */ });
     });
   }
 
@@ -2378,6 +2463,8 @@
     initMessages();
     initFriends();
     initSounds();
+    initSoundLibrary();
+    initSoundUpload();
     pulse();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

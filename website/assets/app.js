@@ -931,6 +931,39 @@ document.addEventListener('DOMContentLoaded', function () {
       adminSide.classList.toggle('open', open);
     });
   }
+  // 7.6.1: a field one file is dropped on or picked in ([data-dropzone], as the music's: style.css .dropzone) shows the
+  // file's name and size; the forms with scripts of their own (music-upload.js, icon-upload.js) have no data-dropzone
+  document.querySelectorAll('[data-dropzone]').forEach(function (zone) {
+    var picker = zone.querySelector('input[type=file]'), named = zone.querySelector('[data-file-name]'), blank = named ? named.textContent : '';
+    if (!picker) return;
+    function show() {
+      var file = picker.files && picker.files[0];
+      if (named) named.textContent = file ? file.name + ' · ' + (file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + ' MB'
+        : Math.max(1, Math.round(file.size / 1024)) + ' KB') : blank;
+      zone.classList.toggle('has-file', !!file);
+    }
+    picker.addEventListener('change', show);
+    if (window.DataTransfer) {
+      zone.addEventListener('dragover', function (event) {
+        if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types, 'Files') < 0) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        zone.classList.add('over');
+      });
+      zone.addEventListener('dragleave', function (event) { if (!zone.contains(event.relatedTarget)) zone.classList.remove('over'); });
+      zone.addEventListener('drop', function (event) {
+        var file = event.dataTransfer && event.dataTransfer.files[0];
+        event.preventDefault();
+        zone.classList.remove('over');
+        if (!file) return;
+        var transfer = new DataTransfer();
+        transfer.items.add(file);
+        picker.files = transfer.files;
+        picker.dispatchEvent(new Event('change', {bubbles: true}));
+      });
+    }
+    show();
+  });
   // "/" anywhere outside a field goes to the search of the site (its key shows in the field)
   document.addEventListener('keydown', function (e) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;

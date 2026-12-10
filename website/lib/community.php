@@ -1018,8 +1018,9 @@ function community_like(string $q): string
     return '%' . addcslashes($q, '%_\\') . '%';
 }
 
-// One page of a list: favourites (sort new|old|az|za) or ratings (kind map|run; sort new|old|best|worst|az|za).
-// $o: sid (0 = all servers), q, sort, page, per, kind, states (true: also held and hidden).
+// One page of a list: favourites (sort new|old|az|za|avg|avgl) or ratings (kind map|run|list|player; sort
+// new|old|best|worst|az|za, and avg|avgl for maps and runs). $o: sid (0 = all servers), q, sort, page, per, kind,
+// states (true: also held and hidden).
 function community_list_page(string $list, string $owner, array $o): array
 {
     $per = $o['per'] ?? 30;
@@ -1029,6 +1030,8 @@ function community_list_page(string $list, string $owner, array $o): array
         $orders = ['new'=>'created DESC', 'old'=>'created', 'az'=>'name', 'za'=>'name DESC'];
         $table = 'zs_web_favorites';
         $fields = 'server_id, target, name, created AS at';
+        $avg = "(SELECT AVG(r.score) FROM zs_web_ratings r WHERE r.kind='map' AND r.server_id=zs_web_favorites.server_id AND r.target=zs_web_favorites.target)";
+        $then = 'created DESC';
     } else {
         $where = 'owner=UNHEX(?) AND kind=?';
         $args = [$owner, $o['kind'] ?? 'map'];
@@ -1042,7 +1045,13 @@ function community_list_page(string $list, string $owner, array $o): array
         $table = 'zs_web_member_ratings';
         $fields = 'server_id, kind, target, ' . ($lists ? 'COALESCE((SELECT l.title FROM zs_web_lists l WHERE l.id=zs_web_member_ratings.target), name) AS name' : 'name')
             . ', map, score, state, updated AS at';
+        $avg = rating_shared($o['kind'] ?? 'map') ? '(SELECT AVG(r.score) FROM zs_web_ratings r WHERE r.kind=zs_web_member_ratings.kind'
+            . ' AND r.server_id=zs_web_member_ratings.server_id AND r.target=zs_web_member_ratings.target)' : '';
+        $then = 'updated DESC';
     }
+    // 7.6.1: by everyone's average, the unrated last; only of maps and runs (the average of a list or a player shows
+    // from a few ratings on, and an order would tell the hidden ones)
+    if ($avg !== '') $orders += ['avg'=>"$avg IS NULL, $avg DESC, $then", 'avgl'=>"$avg IS NULL, $avg, $then"];
     if (!empty($o['sid'])) {
         $where .= ' AND server_id=?';
         $args[] = (int) $o['sid'];
@@ -1094,6 +1103,9 @@ function community_list_view(string $list, array $member, array $base, bool $own
     $sorts = $list === 'fav'
         ? ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')]
         : ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'best'=>t('sort_best'), 'worst'=>t('sort_worst'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')];
+    // 7.6.1: by everyone's average too (maps and runs, lib/community.php community_list_page)
+    $byAvg = $list === 'fav' || rating_shared($kind);
+    if ($byAvg) $sorts += ['avg'=>t('sort_avg_best'), 'avgl'=>t('sort_avg_worst')];
     $sort = isset($sorts[get_str('sort', 8)]) ? get_str('sort', 8) : 'new';
     $q = get_str('q', 64);
     $all = registered_servers();
@@ -1127,11 +1139,13 @@ function community_list_view(string $list, array $member, array $base, bool $own
         return;
     }
     $averages = community_averages($list === 'fav' ? 'map' : $kind, $items);
+    // 7.6.1: the heads sort the whole list (the parameter of the select above: both stay in step)
     echo '<div class="scroll"><table class="list community-list"><thead><tr>' . ($list === 'fav' || $kind === 'map' ? '<th class="thumbcell"></th>' : '')
-        . '<th>' . h(t($list === 'fav' ? 'map' : ['map'=>'map', 'run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$kind])) . '</th>'
-        . ($servers && count($all) > 1 ? '<th>' . h(t('list_server')) . '</th>' : '')
-        . ($list === 'rated' ? '<th>' . h(t('rated_score')) . '</th>' : '') . '<th>' . h(t('stars_map_short')) . '</th>'
-        . '<th class="r">' . h(t($list === 'fav' ? 'fav_added_at' : 'rated_at')) . '</th>' . ($own && $list === 'fav' ? '<th></th>' : '') . '</tr></thead><tbody>';
+        . community_sort_th(t($list === 'fav' ? 'map' : ['map'=>'map', 'run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$kind]), 'az', 'za', false, $sort, $params)
+        . ($servers && count($all) > 1 ? '<th scope="col">' . h(t('list_server')) . '</th>' : '')
+        . ($list === 'rated' ? community_sort_th(t('rated_score'), 'worst', 'best', true, $sort, $params) : '')
+        . ($byAvg ? community_sort_th(t('stars_map_short'), 'avgl', 'avg', true, $sort, $params) : '<th scope="col">' . h(t('stars_map_short')) . '</th>')
+        . community_sort_th(t($list === 'fav' ? 'fav_added_at' : 'rated_at'), 'old', 'new', true, $sort, $params, 'r') . ($own && $list === 'fav' ? '<th></th>' : '') . '</tr></thead><tbody>';
     foreach ($items as $r) {
         $rsid = (int) $r['server_id'];
         $link = community_item_url($r + ['kind'=>$list === 'fav' ? 'map' : $r['kind']]);
@@ -1152,6 +1166,19 @@ function community_list_view(string $list, array $member, array $base, bool $own
         echo '</tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params, '', 'lp');
+}
+
+// 7.6.1: the head of a column of a list that sorts by it (the parameter sort, as the select of the list): the first
+// click sorts the way of $descFirst, the next one the other way. A link: it works without JavaScript and sorts every
+// page, not only the one shown.
+function community_sort_th(string $label, string $asc, string $desc, bool $descFirst, string $sort, array $params, string $class = ''): string
+{
+    $on = $sort === $asc ? 'asc' : ($sort === $desc ? 'desc' : '');
+    $next = $on === 'asc' ? $desc : ($on === 'desc' ? $asc : ($descFirst ? $desc : $asc));
+    $href = url(array_merge($params, ['sort'=>$next === 'new' ? '' : $next]));
+    return '<th scope="col"' . ($class !== '' ? ' class="' . h($class) . '"' : '') . ($on !== '' ? ' aria-sort="' . ($on === 'asc' ? 'ascending' : 'descending') . '"' : '')
+        . '><a class="order-link" rel="nofollow" href="' . h($href) . '" title="' . h(t('sort_toggle_help')) . '">' . h($label)
+        . ($on !== '' ? '<span class="sort-mark" aria-hidden="true">' . ($on === 'asc' ? '↑' : '↓') . '</span>' : '') . '</a></th>';
 }
 
 // The account behind a game profile, when its lists may be shown: [member, owner] or null.

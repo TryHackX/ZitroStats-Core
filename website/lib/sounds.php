@@ -13,15 +13,15 @@ declare(strict_types=1);
 //
 // The PREFERENCES are one JSON a member (zs_web_members.sound_prefs, NULL: never set): on (OFF until the member turns
 // it on: a page that starts making noise uninvited is a page people mute for good), the volume, the pre-roll (an
-// amplifier at the end of an HDMI link wakes when a stream starts and eats its first second: so much silence, or a
-// very quiet hum for one that waits for a signal, before the sound) and the sound of every event: null follows the
+// amplifier at the end of an HDMI link wakes when a stream starts and eats its first second: so much silence before
+// the sound; 7.6.1: silence only, the quiet hum of 7.6.0 was audible) and the sound of every event: null follows the
 // site's default, '' is silence, an id is that sound. The browser plays (assets/social.js): the pulse of the badges
 // says how many of each event wait, a rise plays one sound, the most important event's.
 
-const SOUNDS_MAX_BYTES = 512 * 1024;
 const SOUNDS_MIN_BYTES = 256;
-const SOUNDS_MAX_CUSTOM = 40;
-const SOUNDS_MAX_MS = 15000;
+// 7.6.1: the admin's limits of an upload (Admin -> Sounds, kept in sounds.json): [default, lowest, highest]. The largest
+// file in KB, the longest sound in seconds, the sounds of the admin's own and all of them together in MB.
+const SOUNDS_LIMITS = ['max_kb'=>[512, 16, 2048], 'max_s'=>[15, 1, 30], 'max_count'=>[40, 1, 200], 'total_mb'=>[20, 1, 1024]];
 const SOUNDS_PREROLL_MAX_MS = 3000;
 const SOUNDS_NAME_MIN = 2;
 const SOUNDS_NAME_MAX = 60;
@@ -57,14 +57,90 @@ function sounds_state(bool $fresh = false): array
     if (is_array($raw['defaults'] ?? null)) {
         foreach (SOUND_EVENTS as $k) if (array_key_exists($k, $raw['defaults']) && is_string($raw['defaults'][$k])) $defaults[$k] = $raw['defaults'][$k];
     }
-    return $memo = ['on'=>($raw['on'] ?? true) === true, 'defaults'=>$defaults, 'list'=>$list];
+    // 7.6.1: the limits, each within its range (a file of 7.6.0 has none: the defaults)
+    $limits = [];
+    foreach (SOUNDS_LIMITS as $k => [$default, $low, $high]) {
+        $v = $raw['limits'][$k] ?? $default;
+        $limits[$k] = is_int($v) ? max($low, min($high, $v)) : $default;
+    }
+    return $memo = ['on'=>($raw['on'] ?? true) === true, 'defaults'=>$defaults, 'list'=>$list, 'limits'=>$limits];
 }
 
 function sounds_save_state(array $s): void
 {
-    write_site_file('sounds.json', json_encode(['on'=>(bool) $s['on'], 'defaults'=>$s['defaults'], 'list'=>array_values($s['list'])],
-        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    write_site_file('sounds.json', json_encode(['on'=>(bool) $s['on'], 'defaults'=>$s['defaults'], 'list'=>array_values($s['list']),
+        'limits'=>$s['limits']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     sounds_state(true);
+}
+
+// ---------------- 7.6.1: the limits of an upload ----------------
+
+function sounds_limits(): array
+{
+    return sounds_state()['limits'];
+}
+
+// a size of php.ini (8M, 1G, ...) in bytes; 0 for none
+function sound_ini_bytes(string $v): int
+{
+    $n = (int) $v;
+    $unit = strtolower(substr(trim($v), -1));
+    return $unit === 'g' ? $n << 30 : ($unit === 'm' ? $n << 20 : ($unit === 'k' ? $n << 10 : $n));
+}
+
+// What PHP takes in one upload, 0 when it says no limit: the smaller of upload_max_filesize and post_max_size, less
+// what the other fields of the form need
+function sounds_php_cap(): int
+{
+    $cap = 0;
+    $file = sound_ini_bytes((string) ini_get('upload_max_filesize'));
+    $post = sound_ini_bytes((string) ini_get('post_max_size'));
+    if ($file > 0) $cap = $file;
+    if ($post > 0) $cap = $cap > 0 ? min($cap, max(1, $post - 16384)) : max(1, $post - 16384);
+    return $cap;
+}
+
+// The largest file an upload takes now: the admin's limit, or PHP's where it is smaller
+function sounds_max_bytes(): int
+{
+    $max = sounds_limits()['max_kb'] * 1024;
+    $cap = sounds_php_cap();
+    return $cap > 0 ? min($max, $cap) : $max;
+}
+
+// The admin's limits from the form, each a whole number within its range; all together at least the largest file
+function sounds_limits_save(array $values): void
+{
+    $out = [];
+    foreach (SOUNDS_LIMITS as $k => [, $low, $high]) {
+        $v = filter_var($values[$k] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>$low, 'max_range'=>$high]]);
+        if ($v === false) throw new InvalidArgumentException(t('snd_limits_invalid'));
+        $out[$k] = $v;
+    }
+    if ($out['total_mb'] * 1024 < $out['max_kb']) throw new InvalidArgumentException(t('snd_limits_invalid'));
+    sounds_locked(static function (array $st) use ($out): void {
+        $st['limits'] = $out;
+        sounds_save_state($st);
+    });
+}
+
+// The bytes of the sounds of the admin's own
+function sounds_used_bytes(array $st): int
+{
+    return array_sum(array_map(static fn(array $s): int => (int) $s['size'], $st['list']));
+}
+
+// "512 KB", "1.5 MB"
+function sound_size(int $bytes): string
+{
+    return $bytes >= 1048576 ? rtrim(rtrim(number_format($bytes / 1048576, 1, '.', ''), '0'), '.') . ' MB' : sound_kb($bytes);
+}
+
+// "notify-8.mp3" -> "Notify 8": the name of an upload that came without one
+function sound_name_from_file(string $file): string
+{
+    $base = (string) preg_replace('/\.[A-Za-z0-9]{1,5}$/D', '', basename(str_replace('\\', '/', $file)));
+    return sound_clean_name(sound_pretty_name($base));
 }
 
 // one change of the list at a time (two admins, two tabs)
@@ -109,7 +185,9 @@ function sounds_builtins(): array
     $dir = ZS_ROOT . '/assets/sounds';
     foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $f) {
         if (!preg_match('/^([a-z0-9][a-z0-9-]{0,48})\.(mp3|ogg|wav)$/D', $f, $m)) continue;
-        $out['b:' . $m[1]] = ['id'=>'b:' . $m[1], 'name'=>sound_pretty_name($m[1]), 'url'=>asset('sounds/' . $f), 'ms'=>null, 'custom'=>false];
+        // file: the path on the disk, for the library of Admin -> Sounds (never sent to a browser)
+        $out['b:' . $m[1]] = ['id'=>'b:' . $m[1], 'name'=>sound_pretty_name($m[1]), 'url'=>asset('sounds/' . $f), 'ms'=>null, 'custom'=>false,
+            'file'=>$dir . '/' . $f];
     }
     ksort($out);
     return $out;
@@ -311,22 +389,27 @@ function sound_name_problem(string $name, string $except = ''): ?string
 
 // ---------------- the admin's changes ----------------
 
-// An uploaded file kept: the name first (the cheapest check), then the bytes. Refused with InvalidArgumentException.
+// An uploaded file kept: the name first (the cheapest check), then the bytes, within the admin's limits (7.6.1; they
+// are read again under the lock, an admin may change them meanwhile). Refused with InvalidArgumentException.
 function sounds_store(string $name, string $path, int $size): array
 {
+    $max = sounds_limits()['max_kb'] * 1024;
     if ($size < SOUNDS_MIN_BYTES) throw new InvalidArgumentException(t('snd_too_small'));
-    if ($size > SOUNDS_MAX_BYTES) throw new InvalidArgumentException(t('snd_too_big', sound_kb(SOUNDS_MAX_BYTES)));
-    $bytes = (string) file_get_contents($path, false, null, 0, SOUNDS_MAX_BYTES + 1);
+    if ($size > $max) throw new InvalidArgumentException(t('snd_too_big', sound_size($max)));
+    $bytes = (string) file_get_contents($path, false, null, 0, $max + 1);
     if (strlen($bytes) !== $size) throw new InvalidArgumentException(t('snd_not_audio'));
     $dir = site_state_path('sounds');
     if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) throw new RuntimeException('cannot create ' . $dir);
     return sounds_locked(static function (array $st) use ($name, $bytes, $size): array {
+        $lim = $st['limits'];
         $name = sound_clean_name($name);
         if (($bad = sound_name_problem($name)) !== null) throw new InvalidArgumentException(t($bad));
-        if (count($st['list']) >= SOUNDS_MAX_CUSTOM) throw new InvalidArgumentException(t('snd_too_many', SOUNDS_MAX_CUSTOM));
+        if ($size > $lim['max_kb'] * 1024) throw new InvalidArgumentException(t('snd_too_big', sound_size($lim['max_kb'] * 1024)));
+        if (count($st['list']) >= $lim['max_count']) throw new InvalidArgumentException(t('snd_too_many', $lim['max_count']));
+        if (sounds_used_bytes($st) + $size > $lim['total_mb'] * 1048576) throw new InvalidArgumentException(t('snd_total_full', sound_size($lim['total_mb'] * 1048576)));
         $kind = sound_sniff($bytes);
         if ($kind === null || ($kind['ms'] !== null && $kind['ms'] < 50)) throw new InvalidArgumentException(t('snd_not_audio'));
-        if ($kind['ms'] !== null && $kind['ms'] > SOUNDS_MAX_MS) throw new InvalidArgumentException(t('snd_too_long', SOUNDS_MAX_MS / 1000));
+        if ($kind['ms'] !== null && $kind['ms'] > $lim['max_s'] * 1000) throw new InvalidArgumentException(t('snd_too_long', $lim['max_s']));
         $sha = sha1($bytes);
         foreach ($st['list'] as $s) if ($s['sha1'] === $sha) throw new InvalidArgumentException(t('snd_duplicate', $s['name']));
         $s = ['id'=>bin2hex(random_bytes(8)), 'kind'=>$kind['kind'], 'name'=>$name, 'size'=>$size, 'ms'=>$kind['ms'], 'sha1'=>$sha, 'at'=>time()];
@@ -401,10 +484,11 @@ function sound_length(?int $ms): string
 
 // ---------------- a member's preferences ----------------
 
-// Off, 60 % loud, a second of silence first, every event on the site's default
+// Off, 60 % loud, a second of silence first, every event on the site's default (7.6.1: the kind of the pre-roll is gone,
+// it is silence; a 'pre_kind' kept by 7.6.0 is left out at the next save)
 function sound_prefs_default(): array
 {
-    return ['on'=>0, 'vol'=>60, 'pre'=>1000, 'pre_kind'=>'silence', 'ev'=>array_fill_keys(SOUND_EVENTS, null)];
+    return ['on'=>0, 'vol'=>60, 'pre'=>1000, 'ev'=>array_fill_keys(SOUND_EVENTS, null)];
 }
 
 // Whatever came in (the stored JSON, a form, nothing) as preferences this code vouches for: numbers clamped, the
@@ -417,7 +501,6 @@ function sound_prefs_validate($raw, array $ids): array
     $p['on'] = !empty($raw['on']) ? 1 : 0;
     if (isset($raw['vol']) && is_numeric($raw['vol'])) $p['vol'] = max(0, min(100, (int) $raw['vol']));
     if (isset($raw['pre']) && is_numeric($raw['pre'])) $p['pre'] = max(0, min(SOUNDS_PREROLL_MAX_MS, (int) (round((int) $raw['pre'] / 100) * 100)));
-    $p['pre_kind'] = in_array($raw['pre_kind'] ?? null, ['silence', 'hum'], true) ? $raw['pre_kind'] : 'silence';
     $ev = is_array($raw['ev'] ?? null) ? $raw['ev'] : [];
     foreach (SOUND_EVENTS as $k) {
         // missing, null or no string at all: the default
@@ -477,7 +560,7 @@ function sound_client_build(): ?array
         if ($s !== null) $ev[$k] = $s['url'];
     }
     // me: whose counts the browser keeps between pages (assets/social.js, zs_snd)
-    return $ev ? ['me'=>(int) ($me['id'] ?? 0), 'vol'=>$p['vol'], 'pre'=>$p['pre'], 'pre_kind'=>$p['pre_kind'], 'ev'=>$ev, 'order'=>SOUND_EVENTS] : null;
+    return $ev ? ['me'=>(int) ($me['id'] ?? 0), 'vol'=>$p['vol'], 'pre'=>$p['pre'], 'ev'=>$ev, 'order'=>SOUND_EVENTS] : null;
 }
 
 // For the pulse of a member who hears sounds: the newest unread message from a friend and from anyone else (by id: a

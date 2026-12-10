@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.6.0
+## ZitroStats 7.6.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,14 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.6.0 do 7.6.1
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, proces rotacji map, baza danych i ustawienia gry zostają jak w 7.6.0 (konsola dalej pokazuje `[ZitroStats] 7.6.0 started`).
+
+1. Wymień pliki strony. Nie ma nowych uprawnień do nadania.
+
+**Co się zmienia.** Karty moderacji to boczne menu w grupach, jak w panelu admina. **Admin → Dźwięki** pokazuje bibliotekę jako małe kafelki, które odtwarzają swój dźwięk, przyjmuje plik upuszczony na pole wgrywania (wgrany bez nazwy dostaje nazwę pliku) i ustala limity wgrywania: największy plik, najdłuższy dźwięk, liczbę własnych dźwięków i ich łączny rozmiar (domyślnie 512 KB, 15 s, 40 i 20 MB; plik ograniczają też `upload_max_filesize` i `post_max_size` PHP). Rozbudzenie przed dźwiękiem to już tylko cisza; członek, który wybrał cichy szum z 7.6.0, dostaje ciszę. Karty wszystkich graczy i statystyk serwera w **Admin → Dane serwera → Resety** pokazują, co reset wyczyści, i ostatnią taką operację. Listy ulubionych i ocenionych map w profilu sortują się kliknięciem w nagłówek (także według średniej wszystkich), tak samo podium, porównanie map Climb i pozostałe tabele profilu.
 
 ## Aktualizacja z 7.5.4 do 7.6.0
 

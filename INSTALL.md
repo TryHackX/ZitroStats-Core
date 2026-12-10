@@ -1,8 +1,16 @@
-# ZitroStats 7.6.0 installation and upgrade guide
+# ZitroStats 7.6.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.6.0 to 7.6.1
+
+Only the website changes. The library, `main.pas`, the rotation worker, the database and the settings of the game stay as in 7.6.0 (the console still shows `[ZitroStats] 7.6.0 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). There are no new grants to apply.
+
+**What changes.** The tabs of the moderation are a side menu in groups, as in the admin panel. **Admin → Sounds** shows its library as small tiles that play their sound, takes a file dropped on the upload field (an upload left without a name takes the file's), and sets the limits of an upload: the largest file, the longest sound, the number of sounds of your own and their size together (512 KB, 15 s, 40 and 20 MB by default; PHP's `upload_max_filesize` and `post_max_size` cap a file too). The wake-up before a sound is silence only; a member who chose the quiet hum of 7.6.0 gets silence. The cards of all players and of the server's statistics in **Admin → Server data → Resets** show what a reset clears and the last such operation. The lists of favourite and rated maps of a profile sort by a click on their heads (also by everyone's average), and so do the podium, the comparison of Climb maps and the other tables of a profile.
 
 ## Upgrade from 7.5.4 to 7.6.0
 

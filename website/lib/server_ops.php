@@ -605,10 +605,12 @@ function data_resets(int $sid, string $server, bool $busy): void
     }
     echo server_op_form('mapsreset', 'resets', $server, t('rs_maps_btn'), t('rs_q_all', t('op_name_mapsreset'), $server), '', true, $busy) . '</section>';
     // every player
-    echo '<section class="card data-card"><h2>' . site_icon('players') . h(t('rs_players_title')) . '</h2><p class="dim">' . h(t('rs_players_help')) . '</p>'
+    echo '<section class="card data-card" id="players-reset"><h2>' . site_icon('players') . h(t('rs_players_title')) . '</h2><p class="dim">' . h(t('rs_players_help')) . '</p>'
+        . data_reset_figures($sid, 'playersreset')
         . server_op_form('playersreset', 'resets', $server, t('rs_players_btn'), t('rs_q_all', t('op_name_playersreset'), $server), '', true, $busy) . '</section>';
     // the server
-    echo '<section class="card data-card"><h2>' . site_icon('server') . h(t('rs_server_title')) . '</h2><p class="dim">' . h(t('rs_server_help')) . '</p>'
+    echo '<section class="card data-card" id="server-reset"><h2>' . site_icon('server') . h(t('rs_server_title')) . '</h2><p class="dim">' . h(t('rs_server_help')) . '</p>'
+        . data_reset_figures($sid, 'serverreset')
         . server_op_form('serverreset', 'resets', $server, t('rs_server_btn'), t('rs_q_all', t('op_name_serverreset'), $server), '', true, $busy) . '</section>';
     // the accounts nobody plays
     $counts = server_op_inactive_counts($sid);
@@ -628,6 +630,38 @@ function data_resets(int $sid, string $server, bool $busy): void
     echo '<section class="card data-card" id="merge"><h2>' . site_icon('link') . h(t('rs_merge_title')) . '</h2><p class="dim">' . h(t('rs_merge_help')) . '</p>'
         . server_op_form('merge', 'resets', $server, t('rs_merge_btn'), t('rs_merge_q', $server), $fields, true, $busy, 'link') . '</section>';
     echo '</div>';
+}
+
+// 7.6.1: what a reset of every player or of the server's statistics clears, as tiles in its card, then the last such
+// operation with the server's answer (as the card of the maps). The players: their accounts (which stay), kills and
+// play time; the server: its own records (the weapons' figures are sums of the accounts, cleared with the players).
+function data_reset_figures(int $sid, string $action): string
+{
+    $tiles = [];
+    if ($action === 'playersreset') {
+        $sum = row('SELECT COUNT(*) n, COALESCE(SUM(kills), 0) kills, COALESCE(SUM(playtime_sec), 0) secs FROM zs_players WHERE server_id = ?', [$sid]) ?? [];
+        $tiles[t('accounts')] = fmt_num($sum['n'] ?? 0);
+        $tiles[t('st_kills')] = fmt_num($sum['kills'] ?? 0);
+        $tiles[t('st_playtime_sec')] = fmt_hours($sum['secs'] ?? 0);
+    } else {
+        $srv = has_table('zs_server') ? row('SELECT peak_online, total_matches' . (has_column('zs_server', 'data') ? ', data' : '')
+            . ' FROM zs_server WHERE server_id = ?', [$sid]) : null;
+        $j = is_string($srv['data'] ?? null) ? json_decode($srv['data'], true) : null;
+        $days = is_array($j) && is_array($j['daily'] ?? null) ? array_values(array_filter($j['daily'], 'is_array')) : [];
+        // the days are stamps of their midnight (2026-11-28T00:00:00), the oldest first: shown as the page Server does
+        $first = ($days[0]['day'] ?? '') !== '' ? stat_fmt('first_seen', $days[0]['day']) : '-';
+        $tiles[t('matches')] = fmt_num($srv['total_matches'] ?? 0);
+        $tiles[t('peak_online')] = fmt_num($srv['peak_online'] ?? 0);
+        $tiles[t('rs_srv_days')] = $first !== '-' ? ['value'=>fmt_num(count($days)), 'detail'=>t('rs_srv_since', $first)] : fmt_num(count($days));
+    }
+    $html = stat_tiles($tiles);
+    $last = row('SELECT id, action, value, reason, map_name, admin, created_at, applied_at, result, ' . server_op_ages_sql()
+        . ' FROM zs_climb_decisions WHERE server_id = ? AND run_id = 0 AND action = ? ORDER BY id DESC LIMIT 1', [$sid, $action]);
+    if ($last !== null) {
+        $a = admin_op_answer($last);
+        $html .= '<p class="small"><span class="badge ' . $a['class'] . '">' . h(t('op_state_' . $a['state'])) . '</span> ' . h($a['text']) . '</p>';
+    }
+    return $html;
 }
 
 function data_seasons(int $sid, string $server, bool $busy): void

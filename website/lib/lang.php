@@ -39,8 +39,10 @@ function site_translations(): array
     require_once __DIR__ . '/lang_754.php';
     require_once __DIR__ . '/lang_754w.php';
     require_once __DIR__ . '/lang_760.php';
+    require_once __DIR__ . '/lang_761.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
-        lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760());
+        lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760(),
+        lang_words_761());
 }
 
 function lang_words(): array

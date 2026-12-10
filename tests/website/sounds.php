@@ -27,7 +27,7 @@ $shipped = glob(__DIR__ . '/../../website/assets/sounds/*.mp3');
 check(count($shipped) === 13, 'the 13 shipped sounds');
 foreach ($shipped as $f) {
     $r = sound_sniff((string) file_get_contents($f));
-    check($r !== null && $r['kind'] === 'mp3' && $r['ms'] > 50 && $r['ms'] <= SOUNDS_MAX_MS, basename($f) . ' is an MP3 under the cap');
+    check($r !== null && $r['kind'] === 'mp3' && $r['ms'] > 50 && $r['ms'] <= SOUNDS_LIMITS['max_s'][0] * 1000, basename($f) . ' is an MP3 under the cap');
 }
 $mp3 = (string) file_get_contents($shipped[0]);
 check(sound_sniff(substr($mp3, 0, 100)) === null, 'the first 100 bytes of an MP3 are no run of frames');
@@ -41,7 +41,7 @@ check($r !== null && $r['kind'] === 'mp3' && abs($r['ms'] - 2 * $one) <= 30, 'an
 $r = sound_sniff(wav(1, 8000, 16, str_repeat("\0\x10", 4000)));
 check($r === ['kind'=>'wav', 'ms'=>500], 'PCM WAVE of 500 ms');
 $r = sound_sniff(wav(1, 8000, 8, str_repeat("\x80", 128000)));
-check($r !== null && $r['ms'] === 16000 && $r['ms'] > SOUNDS_MAX_MS, 'a WAVE of 16 s is measured (and over the cap)');
+check($r !== null && $r['ms'] === 16000 && $r['ms'] > SOUNDS_LIMITS['max_s'][0] * 1000, 'a WAVE of 16 s is measured (and over the default cap)');
 check(sound_sniff(wav(2, 8000, 4, str_repeat("\0", 4000))) === null, 'an ADPCM WAVE is refused');
 $r = sound_sniff(wav(1, 8000, 16, '') . str_repeat("\0", 300));
 check($r !== null && $r['ms'] === 0, 'an empty WAVE has no length (the upload refuses it as no sound)');
@@ -76,7 +76,7 @@ check(sound_name_key('Ąę Dźwięk') === 'ąę dźwięk', 'names compare withou
 $ids = ['b:ding', 'c:0123456789abcdef'];
 $p = sound_prefs_validate(['on'=>'1', 'vol'=>150, 'pre'=>1234, 'pre_kind'=>'bogus', 'ev'=>['message'=>'c:0123456789abcdef', 'comment'=>'',
     'friend'=>'c:ffffffffffffffff', 'notification'=>['x'], 'nonsense'=>'b:ding']], $ids);
-check($p['on'] === 1 && $p['vol'] === 100 && $p['pre'] === 1200 && $p['pre_kind'] === 'silence', 'clamped, rounded, a kind of its own');
+check($p['on'] === 1 && $p['vol'] === 100 && $p['pre'] === 1200 && !array_key_exists('pre_kind', $p), 'clamped, rounded; the kind of pre-roll of 7.6.0 is left out (7.6.1: silence only)');
 check($p['ev']['message'] === 'c:0123456789abcdef' && $p['ev']['comment'] === '' && $p['ev']['friend'] === null && $p['ev']['notification'] === null
     && !isset($p['ev']['nonsense']) && array_keys($p['ev']) === SOUND_EVENTS, 'a sound kept, silence kept, the unknown and the wrong follow the default');
 $p = sound_prefs_validate('{"on":0,"vol":-5,"pre":99999}', $ids);
@@ -96,4 +96,13 @@ $defaults['friend'] = '';
 check(sound_resolve(sound_prefs_default(), $lib, $defaults, 'friend') === null, 'a default of none is silence');
 check(count(SOUND_DEFAULTS) === count(SOUND_EVENTS) && !array_diff(SOUND_EVENTS, array_keys(SOUND_DEFAULTS)), 'every event has a shipped default');
 foreach (SOUND_DEFAULTS as $id) check(is_file(__DIR__ . '/../../website/assets/sounds/' . substr($id, 2) . '.mp3'), $id . ' is shipped');
+
+// 7.6.1: the limits of an upload, the sizes in words, the name taken from a file
+foreach (SOUNDS_LIMITS as $k => [$default, $low, $high]) check($low <= $default && $default <= $high, $k . ': the default lies in its range');
+check(SOUNDS_LIMITS['total_mb'][0] * 1024 >= SOUNDS_LIMITS['max_kb'][0] * SOUNDS_LIMITS['max_count'][0], 'the default total holds the default count of the largest files');
+check(sound_ini_bytes('8M') === 8388608 && sound_ini_bytes('1G') === 1073741824 && sound_ini_bytes('512k') === 524288 && sound_ini_bytes('2048') === 2048
+    && sound_ini_bytes('0') === 0 && sound_ini_bytes('') === 0, 'the sizes of php.ini');
+check(sound_size(524288) === '512 KB' && sound_size(1572864) === '1.5 MB' && sound_size(20 * 1048576) === '20 MB' && sound_size(1048576) === '1 MB', 'sizes in words');
+check(sound_name_from_file('notify-8.mp3') === 'Notify 8' && sound_name_from_file('C:\\fakepath\\my_new__sound.OGG') === 'My new sound'
+    && sound_name_from_file('a.b.wav') === 'A.b' && sound_name_from_file('.mp3') === '', 'a name from the name of a file');
 echo "sounds: all checks passed\n";

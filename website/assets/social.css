@@ -651,18 +651,55 @@ a.pm-report:hover, a.pm-report:focus-visible { color: var(--bad); text-decoratio
 .snd-volume input[type=range] { flex: 1; min-width: 0; }
 .snd-volume output { min-width: 3.2em; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; color: var(--dim); }
 .snd-events { margin: 0; }
-.snd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .75rem 1rem; }
+/* 7.6.1: the events in equal columns, a short last row in the middle (as the card galleries of style.css) */
+.snd-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 1rem; container-type: inline-size; }
+.snd-grid > * { flex: 0 0 100%; }
+@container (min-width: 39rem) { .snd-grid > * { flex-basis: calc((100% - 1rem) / 2); } }
+@container (min-width: 59rem) { .snd-grid > * { flex-basis: calc((100% - 2rem) / 3); } }
 .snd-row { display: flex; align-items: flex-end; gap: .5rem; min-width: 0; }
 .snd-row label { flex: 1 1 auto; min-width: 0; }
 .snd-row select { width: 100%; min-width: 0; }
 .snd-row .btn { flex: none; min-height: 2.25rem; }
 .snd-row .btn[hidden] { display: none; }
 .snd-status { min-height: 1.3em; margin: 0; }
-.snd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
-.snd-item { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 9px; min-width: 0; }
-.snd-item .snd-name { font-weight: 600; }
-.snd-item audio { flex: 1 1 100%; width: 100%; height: 36px; }
-.snd-rename { display: flex; flex: 1 1 18rem; gap: .4rem; min-width: 0; margin: 0; }
+
+/* 7.6.1: Admin - Sounds. The fields of a form in equal columns with a short last row in the middle (the defaults of
+   the events, the limits); the warning about the file of an upload; the library as small tiles: a round button that
+   plays the sound (assets/social.js), the name, the kind, size and length, the events it is the default of, and for an
+   upload a pencil at the top right that unfolds the renaming and the deleting under it */
+.even-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; container-type: inline-size; }
+.even-grid > * { flex: 0 0 100%; min-width: 0; }
+@container (min-width: 26.75rem) { .even-grid > * { flex-basis: calc((100% - 12px) / 2); } }
+@container (min-width: 40.5rem) { .even-grid > * { flex-basis: calc((100% - 24px) / 3); } }
+@container (min-width: 54.25rem) { .even-grid > * { flex-basis: calc((100% - 36px) / 4); } }
+.snd-check { margin: 0; padding: .5rem .75rem; border: 1px solid rgba(199, 125, 0, .5); border-radius: var(--radius); color: var(--warn); }
+.snd-check[hidden] { display: none; }
+.dropzone.has-file { border-style: solid; }
+.snd-lib { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; container-type: inline-size; }
+.snd-lib > * { flex: 0 0 100%; }
+@container (min-width: 32.6rem) { .snd-lib > * { flex-basis: calc((100% - .6rem) / 2); } }
+@container (min-width: 49.2rem) { .snd-lib > * { flex-basis: calc((100% - 1.2rem) / 3); } }
+@container (min-width: 65.8rem) { .snd-lib > * { flex-basis: calc((100% - 1.8rem) / 4); } }
+@container (min-width: 82.4rem) { .snd-lib > * { flex-basis: calc((100% - 2.4rem) / 5); } }
+.snd-tile { position: relative; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: .65rem;
+  padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.snd-tile.custom { padding-inline-end: 2.75rem; }
+.snd-play { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border: 1px solid var(--line); border-radius: 50%;
+  background: var(--card); color: var(--accent-text); font-size: .85rem; text-decoration: none; }
+.snd-play .fa-play { margin-inline-start: .12em; }
+.snd-play:hover, .snd-play:focus-visible { border-color: var(--accent); text-decoration: none; }
+.snd-play.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.snd-tile-main { display: grid; gap: .05rem; min-width: 0; line-height: 1.3; }
+.snd-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .92rem; }
+.snd-tile-meta { color: var(--dim); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.snd-tile-uses { color: var(--accent-text); font-size: .76rem; }
+.snd-tile-edit { grid-column: 1 / -1; min-width: 0; }
+.snd-tile-edit > summary { position: absolute; top: .45rem; inset-inline-end: .4rem; display: inline-flex; align-items: center; justify-content: center;
+  width: 2rem; height: 2rem; border-radius: 7px; color: var(--dim); cursor: pointer; list-style: none; }
+.snd-tile-edit > summary::-webkit-details-marker { display: none; }
+.snd-tile-edit > summary:hover, .snd-tile-edit > summary:focus-visible, .snd-tile-edit[open] > summary { color: var(--accent-text); background: var(--card); }
+.snd-tile-forms { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin-block-start: .55rem; margin-inline-end: -2.05rem; padding-top: .55rem;
+  border-top: 1px solid var(--line); }
+.snd-rename { display: flex; flex: 1 1 100%; gap: .4rem; min-width: 0; margin: 0; }
 .snd-rename input { flex: 1 1 auto; min-width: 0; }
 .snd-delete { margin: 0; }
-.snd-uses { color: var(--accent-text); }

@@ -50,21 +50,18 @@ function page_moderate(): void
             ? ['comments'=>[t('mod_tab_comments'), reports_comments_count()]] : [])
         + (webchat_moderated() ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
         + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comments', 'chat'=>'chat',
+    // 7.6.1: one icon a tab in the menu (the requests had the flag of the reports, the comments the bubbles of the chat)
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'inbox', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comment', 'chat'=>'chat',
         'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
     if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
     page_head(t('mod_title'), 'moderate');
+    moderate_menu($tabs, $icons, $tab);
     echo '<h1>' . site_icon('moderate') . h(t('mod_title')) . '</h1>';
     echo '<p class="dim small">' . h($actor[0] === 'admin' ? t('mod_as_admin', $actor[2]) : t('mod_as_mod', $actor[2]));
     if ($actor[0] === 'admin') echo ' · <a href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>'community'])) . '">' . h(t('community_title')) . '</a>';
-    echo '</p>' . moderate_free_note() . '<div class="tabs">';
-    foreach ($tabs as $k => [$label, $count]) {
-        echo '<a class="tab' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="'
-            . h(moderate_url(['t'=>$k])) . '">' . site_icon($icons[$k]) . h($label)
-            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests', 'runs', 'creports', 'comments'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
-    }
-    echo '</div>';
+    // 7.6.1: how the ratings work, over the two tabs of the ratings only
+    echo '</p>' . ($tab === 'recent' || $tab === 'held' ? moderate_free_note() : '');
     if ($tab === 'held') moderate_held($actor);
     elseif ($tab === 'requests') moderate_requests($actor);
     elseif ($tab === 'creports') reports_moderate_tab($actor);
@@ -80,7 +77,35 @@ function page_moderate(): void
     page_foot();
 }
 
-// How the ratings work, over the tabs: they count at once; what the detection holds (or only marks) and when.
+// 7.6.1: the tabs as the panel's menu (pages/admin.php admin_tabs): a column of groups at the left of the page, a list
+// under a button that names the open tab on a narrow screen (app.js); page_foot() closes the frame. A count shows
+// while it is above 0; the one of a queue waiting for a decision in the colour of a warning.
+function moderate_menu(array $tabs, array $icons, string $on): void
+{
+    $groups = ['mod_group_ratings'=>['recent', 'held'], 'mod_group_decide'=>['requests', 'creports', 'runs'],
+        'mod_group_content'=>['comments', 'lists', 'chat'], 'mod_group_accounts'=>['flagged', 'blocks', 'log']];
+    $GLOBALS['ZS_ADMIN_SHELL'] = true;
+    echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('mod_title')) . '">'
+        . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="mod-menu">' . site_icon($icons[$on] ?? 'moderate')
+        . '<span class="admin-side-text">' . h($tabs[$on][0] ?? t('mod_title')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
+        . '<div class="admin-side-list" id="mod-menu">';
+    foreach ($groups as $group => $keys) {
+        $keys = array_values(array_filter($keys, static fn(string $k): bool => isset($tabs[$k])));
+        if (!$keys) continue;
+        echo '<div class="admin-side-group"><span class="admin-side-label">' . h(t($group)) . '</span>';
+        foreach ($keys as $k) {
+            [$label, $count] = $tabs[$k];
+            $warn = in_array($k, ['held', 'requests', 'runs', 'creports', 'comments'], true);
+            echo '<a class="admin-side-link' . ($k === $on ? ' on' : '') . '"' . ($k === $on ? ' aria-current="page"' : '') . ' href="' . h(moderate_url(['t'=>$k])) . '">'
+                . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($label) . '</span>'
+                . ($count !== null && $count > 0 ? '<span class="tab-count' . ($warn ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
+        }
+        echo '</div>';
+    }
+    echo '</div></nav><div class="admin-body">';
+}
+
+// How the ratings work, over the tabs of the ratings: they count at once; what the detection holds (or only marks) and when.
 function moderate_free_note(): string
 {
     $s = community_settings();

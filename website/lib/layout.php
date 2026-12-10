@@ -37,6 +37,8 @@ function site_icon(string $key): string
         'sound_off'=>'volume-xmark', 'back'=>'arrow-left', 'standing'=>'scale-balanced', 'mute'=>'comment-slash', 'read'=>'check-double',
         'more'=>'ellipsis', 'restore'=>'rotate-left', 'collapse'=>'minus', 'expand'=>'plus', 'preview'=>'eye', 'write'=>'pen',
         'help'=>'circle-question', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
+        // 7.6.1: the library of the sounds plays a sound with a click
+        'play'=>'play', 'stop'=>'stop',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -249,7 +251,7 @@ function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): s
             'history'=>['saved_runs'], 'recent'=>['runs'], 'finish'=>['finishes','first_finish','st_caps'], 'percent'=>['finish_share','finished_by','maps_done_tried','srv_players_done','srv_maps_done'],
             'clock'=>['time_climbed','play_time','map_time','st_playtime_sec','avg_match'], 'timer'=>['time','prev_best'],
             'reset'=>['resets','saves_loads'], 'check'=>['approved_runs'], 'checkpoint'=>['checkpoints','max_step'], 'medal'=>['rank','place','profile_first_places'],
-            'star'=>['points','st_points','pts_tile'], 'target'=>['st_acc','st_kills','st_kd'], 'calendar'=>['last_seen','last_played','first_played'],
+            'star'=>['points','st_points','pts_tile'], 'target'=>['st_acc','st_kills','st_kd'], 'calendar'=>['last_seen','last_played','first_played','rs_srv_days'],
             'seasons'=>['records','record','route_wr','season'], 'server'=>['matches','plays','map_played'],
             'edit'=>['score_fixes'],'ban'=>['voided_captures'],'upload'=>['up_added_by','up_updated_by']] as $icon=>$keys) {
             foreach ($keys as $key) $icons[t($key)] = $icon;

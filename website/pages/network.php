@@ -224,10 +224,10 @@ function network_player(): void
     if ($metric !== '') {
         $value = val('SELECT '.stat_sql_all($metric).$where,[$source['identity_key']]);
         echo '<section class="card" id="network-stat" tabindex="-1"><h2>'.h(t('st_'.$metric)).' · '.h(stat_fmt($metric,$value)).'</h2>'
-            .'<div class="scroll"><table class="list"><thead><tr><th>'.h(t('nav_server')).'</th><th>'.h(t('player')).'</th><th class="r">'.h(t('st_'.$metric)).'</th></tr></thead><tbody>';
+            .'<div class="scroll"><table class="list sortable"><thead><tr><th>'.h(t('nav_server')).'</th><th>'.h(t('player')).'</th><th class="r">'.h(t('st_'.$metric)).'</th></tr></thead><tbody>';
         foreach ($members as $member) {
             $s=(int)$member['server_id'];
-            echo '<tr><td>'.h(cfg('servers')[$s]).'</td><td><a href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h($member['name']).'</a></td><td class="r">'.h(stat_fmt($metric,$member['metric'])).'</td></tr>';
+            echo '<tr><td>'.h(cfg('servers')[$s]).'</td><td><a href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h($member['name']).'</a></td><td class="r" data-v="'.(float)$member['metric'].'">'.h(stat_fmt($metric,$member['metric'])).'</td></tr>';
         }
         echo '</tbody></table></div></section>';
     }
