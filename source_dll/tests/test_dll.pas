@@ -282,6 +282,9 @@ begin
   Check('Soldat''s /info and /pm stay Soldat''s, !info and !pm are ours', (Command(1, '/info', 1, 0, 10) = 0) and
     (Command(0, '/pm 2 hello', 2, Token, 10) = 0) and (Command(1, '!info', 0, 0, 10) = 1) and (Command(1, '!pm', 0, 0, 10) = 1));
   Check('identity commands are claimed', Command(1, '/login secret', 1, 0, 10) = 1);
+  { 7.6.0 (the audit): the commands of the website's messages reach the engine from the chat (slot 7: nobody's) }
+  Check('!checkmessages and !newmessages are claimed', (Command(7, '!checkmessages', SRC_CHAT, 0, 10) = 1) and
+    (Command(7, '!newmessages', SRC_CHAT, 0, 10) = 1));
   Sleep(400);
 
   { the way main.pas polls: ZS_Action_Begin opens a tick, ZS_Action_Next until 0 }

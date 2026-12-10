@@ -291,6 +291,12 @@ type
     AchievementBroadcast: Boolean;
     RoundWinBroadcast: Boolean;
     SeasonBroadcast: Boolean;
+    { 7.6.0: the address of the website, a line about it at a join, and the new messages of the website told in the
+      game (zs_web_member_profiles: the website says which member a profile is) }
+    WebsiteUrl: AnsiString;
+    SiteWelcome: Boolean;
+    SiteWelcomeText: AnsiString;
+    MessageNotices: Boolean;
     HudLayer: LongInt;
     HudX: LongInt;
     HudY: LongInt;
@@ -948,6 +954,10 @@ begin
   C.AchievementBroadcast := True;
   C.RoundWinBroadcast := True;
   C.SeasonBroadcast := True;
+  C.WebsiteUrl := '';
+  C.SiteWelcome := True;
+  C.SiteWelcomeText := 'Statistics, records, replays and messages: {url}';
+  C.MessageNotices := True;
   C.HudLayer := 12;
   C.HudX := 20;
   C.HudY := 436;
@@ -2185,6 +2195,10 @@ begin
         else if Key = 'achievementbroadcast' then C.AchievementBroadcast := BoolVal
         else if Key = 'roundwinbroadcast' then C.RoundWinBroadcast := BoolVal
         else if Key = 'seasonbroadcast' then C.SeasonBroadcast := BoolVal
+        else if Key = 'websiteurl' then C.WebsiteUrl := Trim(SanitizeText(Val, 80))
+        else if Key = 'sitewelcome' then C.SiteWelcome := BoolVal
+        else if Key = 'sitewelcometext' then C.SiteWelcomeText := Trim(SanitizeText(Val, 150))
+        else if Key = 'messagenotices' then C.MessageNotices := BoolVal
         else Unknown;
       end
       else if Section = 'hud' then

@@ -26,6 +26,17 @@ function site_icon(string $key): string
         'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
         // 7.5.1: the chat of the live map folded and shown, a game profile linked to an account and unlinked
         'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
+        // 7.6.0: comments, messages, friends, reports and the editor (lib/lang_760.php)
+        'messages'=>'envelope', 'comment'=>'comment', 'comments'=>'comments', 'reply'=>'reply', 'friends'=>'user-group',
+        'friend_add'=>'user-plus', 'friend_remove'=>'user-minus', 'block'=>'user-slash', 'report'=>'flag', 'share'=>'share-nodes',
+        'vote_up'=>'arrow-up', 'vote_down'=>'arrow-down', 'archive'=>'box-archive', 'inbox'=>'inbox', 'trash'=>'trash-can',
+        'emoji'=>'face-smile', 'bold'=>'bold', 'italic'=>'italic', 'underline'=>'underline', 'strike'=>'strikethrough',
+        'color'=>'palette', 'size'=>'text-height', 'highlight'=>'highlighter', 'sub'=>'subscript', 'sup'=>'superscript',
+        'list_ul'=>'list-ul', 'list_ol'=>'list-ol', 'quote'=>'quote-left', 'code'=>'code', 'table'=>'table', 'spoiler'=>'eye-slash',
+        'hr'=>'minus', 'paragraph'=>'paragraph', 'heading'=>'heading', 'center'=>'align-center', 'left'=>'align-left', 'right'=>'align-right',
+        'sound_off'=>'volume-xmark', 'back'=>'arrow-left', 'standing'=>'scale-balanced', 'mute'=>'comment-slash', 'read'=>'check-double',
+        'more'=>'ellipsis', 'restore'=>'rotate-left', 'collapse'=>'minus', 'expand'=>'plus', 'preview'=>'eye', 'write'=>'pen',
+        'help'=>'circle-question', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -37,6 +48,8 @@ function site_stylesheets(): void
     echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
     echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
     echo '<link rel="stylesheet" href="'.h(asset('style.css')).'">';
+    // 7.6.0: the editor, the texts of players, the comments, the messages and the friends
+    if (talk_ready()) echo '<link rel="stylesheet" href="'.h(asset('social.css')).'">';
     // 7.5.1: without JavaScript the confirmations of the panel stay in their forms
     echo '<noscript><link rel="stylesheet" href="'.h(asset('noscript.css')).'"></noscript>';
     if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
@@ -82,13 +95,21 @@ function page_head(string $title, string $active = '', string $description = '',
         $nav['notifications'] = [t(notifications_ready() ? 'nt_title' : 'req_mine'), url(['p'=>'notifications'])];
         if (notifications_ready()) $counts['notifications'] = [notify_unread(), 'nt_unread'];
     }
-    // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide
+    // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide; 7.6.0: and
+    // the open reports of comments and messages (the link opens the queue that waits)
     if (community_can_moderate()) {
-        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + (requests_open_count() ? ['t'=>'requests'] : []))];
-        $counts['moderate'] = [requests_open_count(), 'req_open_count'];
+        $reqs = requests_open_count();
+        $reps = reports_open_count();
+        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + ($reqs ? ['t'=>'requests'] : ($reps ? ['t'=>'creports'] : [])))];
+        $counts['moderate'] = [$reqs + $reps, 'mod_open_count'];
     }
     if (is_admin()) {
         $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
+    }
+    // 7.6.0: the messages of a signed-in player (lib/messages.php), the unread ones counted
+    if (community_viewer() !== null && talk_ready() && people_messages_on() && function_exists('messages_unread_count')) {
+        $nav['messages'] = [t('pm_nav'), url(['p'=>'messages'])];
+        $counts['messages'] = [messages_unread_count(), 'pm_unread'];
     }
     header('Content-Type: text/html; charset=utf-8');
     $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
@@ -119,18 +140,23 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
+    // 7.6.0: the editor, the comments, the messages, the friends and the pulse of the badges (after app.js: it uses its
+    // dialogs and notes)
+    if (talk_ready()) echo '<script src="' . h(asset('social.js')) . '" defer></script>';
     echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
+    // 7.6.0: the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
+    if (talk_ready()) echo '<script type="application/json" id="soc-data">' . json_encode(social_script_data(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . '</script>';
     // the live map is a part of the server's page: its menu entry is the server's
     if ($active === 'live') $active = 'server';
     $link = static function (string $key, string $class = '') use ($nav, $counts, $active): string {
         [$label, $href] = $nav[$key];
         [$n, $words] = $counts[$key] ?? [0, ''];
         $classes = trim($class . ($key === $active ? ' on' : ''));
-        return '<a href="' . h($href) . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . ($key === $active ? ' aria-current="page"' : '')
+        return '<a href="' . h($href) . '" data-nav="' . $key . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . ($key === $active ? ' aria-current="page"' : '')
             . ($class !== '' ? ' title="' . h($label) . '"' : '') . '>' . site_icon($key) . '<span class="nav-label">' . h($label) . '</span>'
             . ($n > 0 ? '<span class="nav-count" title="' . h(t($words, $n)) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
     };
-    $userKeys = array_values(array_intersect(['notifications', 'moderate', 'admin', 'account'], array_keys($nav)));
+    $userKeys = array_values(array_intersect(['messages', 'notifications', 'moderate', 'admin', 'account'], array_keys($nav)));
     // the first row: the name of the site, the search of the whole site, the server and the account's links
     echo '<header class="top"><div class="top-bar"><div class="wrap top-in">';
     echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';
@@ -177,7 +203,8 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     // Long public rankings and replay pages can now load alongside another tab in the same session.
     if (session_status() === PHP_SESSION_ACTIVE && !in_array(get_str('p'),['login','logout','admin','account'],true)) {
-        if ($hasVoteForm || is_admin()) csrf_token(); // Save the token before releasing the guest session lock.
+        // Save the token before releasing the guest session lock (7.6.0: a signed-in player has forms on many pages)
+        if ($hasVoteForm || is_admin() || (talk_ready() && community_viewer() !== null)) csrf_token();
         session_write_close();
     }
 }

@@ -31,6 +31,12 @@ function social_ready(string $what): bool
             'tiers' => has_table('zs_web_tier_votes') && has_table('zs_web_tier_reviews') && has_column('zs_web_tier_reviews', 'job'),
             'credits' => has_table('zs_web_upload_maps'),
             'unrotate' => enum_has('zs_web_requests', 'kind', 'unrotate'),
+            // 7.6.0: comments, messages, friends, blocks and reports (tools/community.sql); the last values of the
+            // ENUM too, so a half-applied update leaves the features off instead of failing their writes
+            'talk' => has_table('zs_web_comments') && has_table('zs_web_comment_votes') && has_table('zs_web_pm_threads')
+                && has_table('zs_web_pm_messages') && has_table('zs_web_pm_typing') && has_table('zs_web_friends') && has_table('zs_web_blocks')
+                && has_table('zs_web_content_reports') && has_column('zs_web_members', 'joined') && has_column('zs_web_members', 'pm_until')
+                && has_column('zs_web_members', 'social_pid') && enum_has('zs_web_member_events', 'action', 'report'),
             default => false,
         };
     } catch (Throwable $e) {

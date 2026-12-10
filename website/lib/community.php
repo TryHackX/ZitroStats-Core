@@ -49,6 +49,16 @@ function community_defaults(): array
         // servers, after minutes of play there), the difficulty voted by the players and what the moderators decide
         'follow'=>true, 'list_rate'=>true, 'player_rate_servers'=>[], 'player_rate_minutes'=>60,
         'tier_votes'=>true, 'tier_min_votes'=>5, 'mod_tier'=>false, 'mod_runs'=>false,
+        // 7.6.0: the editor (lib/richtext.php), comments (lib/comments.php), private messages (lib/messages.php), friends
+        // (lib/people.php), reports of comments and messages (lib/content_reports.php) and the pulse of the signed-in pages
+        'rt_formats'=>'both', 'rt_default'=>'bbcode', 'rt_preview_min'=>30,
+        'cmt_maps'=>true, 'cmt_runs'=>true, 'cmt_guests_read'=>true, 'cmt_max'=>1000, 'cmt_lines'=>20, 'cmt_links'=>3, 'cmt_depth'=>3,
+        'cmt_per_page'=>20, 'cmt_edit_min'=>15, 'cmt_delete_min'=>60, 'cmt_hour'=>30, 'cmt_votes'=>true, 'cmt_sort'=>'best',
+        'cmt_premod'=>false, 'cmt_new_days'=>3, 'cmt_mod'=>true,
+        'pm_enabled'=>true, 'pm_who'=>'friends', 'pm_day'=>50, 'pm_max'=>4000, 'pm_links'=>10, 'pm_new_hour'=>8, 'pm_new_day'=>20,
+        'pm_net_hour'=>240, 'pm_live'=>'10', 'pm_typing'=>true, 'pm_archive_returns'=>true, 'pm_trash_days'=>30, 'live_seconds'=>'60',
+        'fr_enabled'=>true, 'fr_max'=>500, 'fr_day'=>50,
+        'crep_comments'=>true, 'crep_messages'=>true, 'crep_hour'=>20, 'crep_mod_messages'=>false,
     ];
 }
 
@@ -63,13 +73,20 @@ function community_ranges(): array
         'req_day'=>[1, 1000], 'req_open'=>[1, 1000],
         'lists_max'=>[1, 500], 'list_items_max'=>[10, 2000], 'lists_day'=>[1, 1000], 'list_pins_max'=>[10, 5000],
         'player_rate_minutes'=>[0, 6000], 'tier_min_votes'=>[2, 100],
+        'rt_preview_min'=>[5, 300], 'cmt_max'=>[50, 10000], 'cmt_lines'=>[3, 200], 'cmt_links'=>[0, 20], 'cmt_depth'=>[0, 8],
+        'cmt_per_page'=>[5, 100], 'cmt_edit_min'=>[0, 1440], 'cmt_delete_min'=>[0, 1440], 'cmt_hour'=>[1, 1000], 'cmt_new_days'=>[0, 90],
+        'pm_day'=>[1, 1000], 'pm_max'=>[200, 20000], 'pm_links'=>[0, 50], 'pm_new_hour'=>[0, 1000], 'pm_new_day'=>[0, 10000],
+        'pm_net_hour'=>[1, 100000], 'pm_trash_days'=>[0, 365], 'fr_max'=>[10, 1000], 'fr_day'=>[1, 1000], 'crep_hour'=>[1, 1000],
     ];
 }
 
 function community_choices(): array
 {
     return ['fav_counter'=>['off', 'members', 'all'], 'fav_default'=>COMMUNITY_VISIBILITY, 'rated_default'=>COMMUNITY_VISIBILITY,
-        'detect_action'=>['hold', 'flag']];
+        'detect_action'=>['hold', 'flag'],
+        // 7.6.0: the seconds of the live refresh are a choice: 0 (off) or a sensible interval, never 1 or 2
+        'rt_formats'=>['both', 'bbcode', 'markdown'], 'rt_default'=>['bbcode', 'markdown'], 'cmt_sort'=>['best', 'new', 'old'],
+        'pm_who'=>['friends', 'all', 'nobody'], 'pm_live'=>['0', '5', '10', '15', '30', '60'], 'live_seconds'=>['0', '15', '30', '60', '120', '300']];
 }
 
 // Known keys only, each one checked: a flag is a boolean, a number stays in its range, a choice in its list, a list
@@ -164,6 +181,12 @@ function community_gc(bool $force = false): void
         // a visitor for a day, their rows go after 2
         lists_rescore();
         if (social_ready('lists')) q('DELETE FROM zs_web_list_hits WHERE day<? LIMIT 20000', [intdiv(time(), 86400) - 2]);
+        // 7.6.0: comments, messages and reports of contents (lib/comments.php, messages.php, content_reports.php)
+        if (talk_ready()) {
+            comments_gc();
+            if (function_exists('messages_gc')) messages_gc();
+            if (function_exists('reports_gc')) reports_gc();
+        }
         // 7.5.0: who sent the maps of the approved packages (lib/uploads.php). It reads every review and map file:
         // after the page went to the visitor ($force and tools/upload-credits.php: at once)
         if (social_ready('credits')) {
@@ -350,10 +373,12 @@ function community_lock_member(array $viewer): array
 {
     [$sid, $pid, $name] = community_home($viewer);
     $now = time();
-    q('INSERT INTO zs_web_members (owner, display, home_sid, home_pid, created, last_seen) VALUES (UNHEX(?), ?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE display=VALUES(display), home_sid=VALUES(home_sid), home_pid=VALUES(home_pid),
-        last_seen=IF(last_seen < VALUES(last_seen) - 3600, VALUES(last_seen), last_seen)',
-        [$viewer['owner'], $name, $sid, $pid, $now, $now]);
+    // 7.6.0: joined, the member's own first action (a row made for a player someone wrote to has 0 until then)
+    $joined = has_column('zs_web_members', 'joined');
+    q('INSERT INTO zs_web_members (owner, display, home_sid, home_pid, created, last_seen' . ($joined ? ', joined' : '') . ') VALUES (UNHEX(?), ?, ?, ?, ?, ?'
+        . ($joined ? ', ?' : '') . ') ON DUPLICATE KEY UPDATE display=VALUES(display), home_sid=VALUES(home_sid), home_pid=VALUES(home_pid),
+        last_seen=IF(last_seen < VALUES(last_seen) - 3600, VALUES(last_seen), last_seen)' . ($joined ? ', joined=IF(joined=0, VALUES(joined), joined)' : ''),
+        array_merge([$viewer['owner'], $name, $sid, $pid, $now, $now], $joined ? [$now] : []));
     $m = row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$viewer['owner']]);
     if ($m === null) throw new RuntimeException('member row missing');
     return $m;

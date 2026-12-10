@@ -18,6 +18,17 @@ function community_form_fields(): array
         // 7.5.0, second part (lib/social.php): following players and the ratings of lists and players; the difficulty
         'cm_group_social'=>['follow'=>'bool', 'list_rate'=>'bool', 'player_rate_servers'=>'servers', 'player_rate_minutes'=>'int'],
         'cm_group_tiers'=>['tier_votes'=>'bool', 'mod_tier'=>'bool', 'tier_min_votes'=>'int'],
+        // 7.6.0 (lib/richtext.php, comments.php, messages.php, people.php, content_reports.php): always in the form, so a save
+        // never turns the switches of a missing group off
+        'cm_group_editor'=>['rt_formats'=>'rt_formats', 'rt_default'=>'rt_default', 'rt_preview_min'=>'int'],
+        'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_mod'=>'bool',
+            'cmt_sort'=>'cmt_sort', 'cmt_max'=>'int', 'cmt_lines'=>'int', 'cmt_links'=>'int', 'cmt_depth'=>'int', 'cmt_per_page'=>'int', 'cmt_edit_min'=>'int',
+            'cmt_delete_min'=>'int', 'cmt_hour'=>'int', 'cmt_new_days'=>'int'],
+        'cm_group_messages'=>['pm_enabled'=>'bool', 'pm_typing'=>'bool', 'pm_archive_returns'=>'bool', 'pm_who'=>'pm_who', 'pm_live'=>'pm_live',
+            'live_seconds'=>'live_seconds', 'pm_max'=>'int', 'pm_links'=>'int', 'pm_day'=>'int', 'pm_new_hour'=>'int', 'pm_new_day'=>'int', 'pm_net_hour'=>'int',
+            'pm_trash_days'=>'int'],
+        'cm_group_friends'=>['fr_enabled'=>'bool', 'fr_max'=>'int', 'fr_day'=>'int'],
+        'cm_group_reports'=>['crep_comments'=>'bool', 'crep_messages'=>'bool', 'crep_mod_messages'=>'bool', 'crep_hour'=>'int'],
     ];
 }
 
@@ -41,7 +52,10 @@ function admin_community(): void
                             $values[$key] = $kind === 'bool' ? isset($_POST[$key]) : ($kind === 'servers' ? (is_array($_POST[$key] ?? null) ? $_POST[$key] : []) : post_str($key, 12));
                         }
                     }
+                    // 7.6.0: the game tells new messages only while the website shows them (lib/member_profiles.php)
+                    $pmWas = (bool) community_set('pm_enabled');
                     community_save($values);
+                    if ((bool) $values['pm_enabled'] !== $pmWas) member_profiles_switch((bool) $values['pm_enabled']);
                     flash('ok', t('cm_saved'));
                     $anchor = '#settings';
                 } elseif ($action === 'grant') {
@@ -79,7 +93,8 @@ function admin_community(): void
     $n = row("SELECT (SELECT COUNT(*) FROM zs_web_members) AS members, (SELECT COUNT(*) FROM zs_web_favorites) AS favs,
         (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='counted') AS counted, (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held') AS held,
         (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='hidden') AS hidden, (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
-        (SELECT COUNT(*) FROM zs_web_members WHERE rate_until>? OR fav_until>?) AS blocked", [$now, $now]);
+        (SELECT COUNT(*) FROM zs_web_members WHERE rate_until>? OR fav_until>?" . (talk_ready() ? ' OR comment_until>? OR pm_until>?' : '') . ') AS blocked',
+        talk_ready() ? [$now, $now, $now, $now] : [$now, $now]);
     $held = (int) $n['held'];
     $moderate = ['s'=>server_id(), 'p'=>'moderate'];
     echo '<header class="cm-heading"><h1>' . site_icon('community') . h(t('community_title')) . '</h1><a class="btn' . ($held ? ' primary' : '') . '" href="' . h(url($moderate)) . '">'
@@ -130,7 +145,8 @@ function admin_community(): void
     $ranges = community_ranges();
     $choices = community_choices();
     $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
-        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty'];
+        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
+        'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report'];
     echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'
         . '<form method="post" class="form cm-settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">';
     foreach (community_form_fields() as $group => $fields) {
@@ -186,6 +202,7 @@ function community_grant(int $sid, string $profile): string
     q("INSERT INTO zs_web_members (owner, display, home_sid, home_pid, role, created, last_seen) VALUES (UNHEX(?), ?, ?, ?, 'moderator', ?, ?)
         ON DUPLICATE KEY UPDATE role='moderator'", [$owner, mb_substr((string) $found[0]['name'], 0, 64), $sid, $pid, $now, $now]);
     $member = community_member_by_owner($owner);
+    if ($member !== null) member_profiles_add($sid, $pid, (int) $member['id']);
     community_log(['admin', null, admin_name()], 'grant', $member, $sid);
     return t('cm_granted', (string) $found[0]['name']);
 }

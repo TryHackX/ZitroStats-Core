@@ -82,7 +82,7 @@ implementation
 
 uses
   zs_fight,
-  zs_fields, zs_shared, zs_maps, zs_matrix, zs_climbrec, zs_climb, zs_climb_live, zs_climb_show;
+  zs_fields, zs_shared, zs_maps, zs_matrix, zs_climbrec, zs_climb, zs_climb_live, zs_climb_show, zs_mysql;
 
 type
   PSlotExtra = ^TSlotExtra;
@@ -142,7 +142,7 @@ const
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
     'topruns topmeall mytimes replay ghost watch mapday daymap ';
-  PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact ' +
+  PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact checkmessages newmessages ' +
     'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
     'lastfight ' +
     'top topp topi topo toponline topme topid topby topskill toprating topseason topday topweek topmonth ' +
@@ -365,6 +365,22 @@ begin
   end;
   if S <> '' then
     Out(E, Slot, TrimRight(S), Color);
+end;
+
+{ 7.6.0: Items and, where this server tells the new messages of the website (zs_mysql: InboxOn), !checkmessages }
+function WithInbox(E: TZSEngine; const Items: array of AnsiString): TStringArray;
+var
+  k: LongInt;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for k := 0 to High(Items) do
+    Result[k] := Items[k];
+  if InboxOn(E) then
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := '!checkmessages';
+  end;
 end;
 
 { cells padded to fixed widths; the last cell is not padded }
@@ -1609,6 +1625,14 @@ begin
       Out(E, Slot, 'This server has no contact set.', CLR_HINT)
     else
       Out(E, Slot, E.Cfg.ContactText, CLR_HINT);
+  end
+  { 7.6.0: the new private messages of the website (zs_mysql: InboxCommand) }
+  else if (Cmd = 'checkmessages') or (Cmd = 'newmessages') then
+  begin
+    if Slot <= 0 then
+      Out(E, Slot, '!checkmessages is for players on the server.', CLR_WARN)
+    else
+      InboxCommand(E, Slot);
   end
   { team balance }
   else if (Cmd = 'bal') or (Cmd = 'teams') then

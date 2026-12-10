@@ -157,6 +157,9 @@ function page_api(): void
         $id = get_str('id', 16);
         foreach (music_tracks() as $t) if ($t['id'] === $id) music_send($t);
         api_out(404, ['error' => 'no such track']);
+    } elseif ($f === 'sound') {
+        // 7.6.0: an uploaded sound of the notifications (lib/sounds.php)
+        sound_send(get_str('id', 16));
     }
     api_out(404, ['error' => 'unknown']);
 }

@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.5.4
+## ZitroStats 7.6.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,18 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.5.4 do 7.6.0
+
+Zmieniają się strona, biblioteka i `main.pas`. Proces rotacji map zostaje jak w 7.5.4.
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). Tworzą one tabele komentarzy i ich głosów, rozmów, ich wiadomości i znaczników „pisze…”, znajomych, blokad oraz zgłoszeń komentarzy i wiadomości, a także profile gry każdego członka (gra czyta je, by powiadomić gracza o nowych wiadomościach), a do `zs_web_members` dodają wybory członka (kto może do niego pisać i zapraszać go do znajomych, o jakich komentarzach dostaje powiadomienia, czy gra mówi mu o nowych wiadomościach, jego dźwięki), wyciszenia komentarzy i wiadomości oraz dzień pierwszej aktywności (`tools/community.sql`; ponowne uruchomienie niczego nie zmienia).
+2. Wymień pliki strony, razem z nowymi folderami `assets/emoji` i `assets/sounds`.
+3. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.6.0 started`.
+4. Podaj każdej grze adres strony: `WebsiteUrl` w `[Messages]` pliku `settings.ini` (albo w **Admin → Ustawienia gry**), np. `https://stats.example.com`, najwyżej 80 znaków. Bez niego powitanie strony się nie pokazuje, a powiadomienia o wiadomościach nie podają adresu.
+5. Przejrzyj nowe grupy w **Admin → Społeczność** (Edytor, Komentarze, Wiadomości, Znajomi, Zgłoszenia treści) oraz **Admin → Dźwięki**. Wszystko jest włączone od początku; do gracza piszą tylko znajomi, dopóki sam nie wybierze inaczej, a dźwięki słyszy dopiero po ich włączeniu.
+
+**Co się zmienia.** W grze gracz dowiaduje się o nowych wiadomościach na stronie, od kogo są i gdzie je przeczytać, po powitaniu i gdy przyjdzie nowa (`[Messages] MessageNotices`; każdy gracz może to wyłączyć w **Prywatności** na stronie), a `!checkmessages` (`!newmessages`) pyta w dowolnej chwili; nowy wiersz wita wchodzącego gracza adresem strony (`[Messages] SiteWelcome`, `SiteWelcomeText`). Każdy członek wybiera dźwięki wiadomości i powiadomień w **Konto gracza → Dźwięki**, a **Admin → Dźwięki** wgrywa kolejne i ustala domyślne. Muzyka pod powtórką ma przycisk wyciszenia. Zalogowani gracze komentują runy i mapy w wątkach z odpowiedziami, głosami i wzmiankami; piszą prywatne wiadomości (**Konto gracza → Wiadomości**, koperta w nagłówku liczy nieprzeczytane); zapraszają do znajomych i blokują graczy (**Konto gracza → Znajomi** oraz przyciski obok nazwy na profilu gracza); zgłaszają komentarze i wiadomości. Komentarze i wiadomości przyjmują BBCode albo Markdown, z podglądem i emoji, bez załączników. Moderacja dostaje karty **Zgłoszenia treści** i **Komentarze**, a gracz widzi swoje blokady, wyciszenia i ostrzeżenia w **Konto gracza → Stan konta**. Gdy łączą się dwa konta jednej osoby, jej komentarze, znajomi, blokady, rozmowy i zgłoszenia przechodzą na nowe konto. Szczegóły opisuje [website/README.md](website/README.md#comments-messages-friends-and-reports).
 
 ## Aktualizacja z 7.5.3 do 7.5.4
 

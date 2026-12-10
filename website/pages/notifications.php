@@ -32,9 +32,10 @@ function page_notifications(): void
         WHERE r.state='open' OR (r.state='approved' AND r.result='') LIMIT 1", [$owner]) !== null) {
         requests_sync();
     }
-    // 7.5.0: a filter of the list while players can be followed: what they did, or the rest (lib/follows.php)
-    $filter = follows_on() ? get_str('f', 8) : '';
-    if (!in_array($filter, ['', 'follows', 'me'], true)) $filter = '';
+    // 7.5.0: a filter of the list while players can be followed: what they did, or the rest (lib/follows.php);
+    // 7.6.0: comments and friends too
+    $filter = get_str('f', 8);
+    if (!in_array($filter, array_merge([''], array_keys(notifications_filters())), true)) $filter = '';
     $where = notifications_where($filter);
     $total = $notify ? (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]) : 0;
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), NOTIFY_PER_PAGE);
@@ -55,10 +56,27 @@ function page_notifications(): void
     page_foot();
 }
 
-// 7.5.0: the filter of the list: what the followed players did (fw_*), the rest (about the member)
+// The filters of the list beside "All": [filter => its words] (none while there is only one kind of news)
+function notifications_filters(): array
+{
+    $f = [];
+    if (talk_ready()) {
+        $f['cmt'] = 'nt_f_cmt';
+        if (people_friends_on()) $f['fr'] = 'nt_f_fr';
+    }
+    if (follows_on()) $f['follows'] = 'nt_f_follows';
+    return $f ? $f + ['me'=>'nt_f_me'] : [];
+}
+
+// 7.5.0: the filter of the list: what the followed players did (fw_*), the rest (about the member); 7.6.0: comments
+// (cmt_*) and friends (fr_*), out of "About me"
 function notifications_where(string $filter): string
 {
-    return $filter === 'follows' ? " AND LEFT(kind, 3)='fw_'" : ($filter === 'me' ? " AND LEFT(kind, 3)<>'fw_'" : '');
+    if ($filter === 'cmt') return " AND LEFT(kind, 4)='cmt_'";
+    if ($filter === 'fr') return " AND LEFT(kind, 3)='fr_'";
+    if ($filter === 'follows') return " AND LEFT(kind, 3)='fw_'";
+    $other = array_intersect_key(['cmt'=>"LEFT(kind, 4)<>'cmt_'", 'fr'=>"LEFT(kind, 3)<>'fr_'", 'follows'=>"LEFT(kind, 3)<>'fw_'"], notifications_filters());
+    return $filter === 'me' && $other ? ' AND ' . implode(' AND ', $other) : '';
 }
 
 // 7.5.0: the runs or the maps of a notification of a followed player, behind a summary
@@ -84,9 +102,10 @@ function notifications_list(array $items, int $total, int $page, int $pages, str
             . '<button type="submit" class="small bad">' . site_icon('delete') . h(t('nt_clear')) . '</button></form>';
     }
     echo '</div>';
-    if (follows_on()) {
+    $filters = notifications_filters();
+    if ($filters) {
         echo '<div class="filters notify-filters" role="group" aria-label="' . h(t('nt_filter')) . '">';
-        foreach (['' => 'nt_f_all', 'follows' => 'nt_f_follows', 'me' => 'nt_f_me'] as $k => $label) {
+        foreach (['' => 'nt_f_all'] + $filters as $k => $label) {
             $on = (string) $k === $filter;
             echo '<a class="chip' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="true"' : '') . ' href="' . h(notifications_url((string) $k !== '' ? ['f'=>$k] : [])) . '">'
                 . h(t($label)) . '</a>';
@@ -94,8 +113,10 @@ function notifications_list(array $items, int $total, int $page, int $pages, str
         echo '</div>';
     }
     if (!$items) {
-        echo '<p class="dim">' . h(t($filter === 'follows' ? 'nt_empty_follows' : 'nt_empty')) . '</p>';
+        echo '<p class="dim">' . h(t(['follows'=>'nt_empty_follows', 'cmt'=>'nt_empty_cmt', 'fr'=>'nt_empty_fr'][$filter] ?? 'nt_empty')) . '</p>';
     } else {
+        // 7.6.0: the names and the quoted words of a whole page in one query each (not one a notification)
+        if (function_exists('social_notify_prefetch')) social_notify_prefetch($items);
         echo '<ul class="notify-list">';
         foreach ($items as $n) {
             $view = notify_view($n);
@@ -121,7 +142,7 @@ function notifications_post(array $viewer): void
         if ($op === 'clear' && notifications_ready()) {
             // 7.5.0: what the filter showed
             $filter = post_str('f', 8);
-            if (!in_array($filter, ['follows', 'me'], true)) $filter = '';
+            if (!isset(notifications_filters()[$filter])) $filter = '';
             if ($filter !== '') $back = ['f' => $filter];
             q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . notifications_where($filter), [$owner]);
             flash('ok', t('nt_cleared'));

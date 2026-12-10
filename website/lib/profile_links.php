@@ -259,7 +259,8 @@ function member_rekey_member(string $old, string $new): void
     }
     $set = ['hold_until' => max((int) $n['hold_until'], (int) $o['hold_until']), 'flagged_at' => max((int) $n['flagged_at'], (int) $o['flagged_at'])];
     if ($o['role'] === 'moderator') $set['role'] = 'moderator';
-    foreach (['rate', 'fav', 'chat'] as $what) {
+    // 7.6.0: the mutes of comments and messages as the other limits
+    foreach (['rate', 'fav', 'chat', 'comment', 'pm'] as $what) {
         if (!array_key_exists($what . '_until', $o) || (int) $o[$what . '_until'] <= (int) $n[$what . '_until']) continue;
         $set[$what . '_until'] = (int) $o[$what . '_until'];
         $set[$what . '_by'] = $o[$what . '_by'];
@@ -267,8 +268,24 @@ function member_rekey_member(string $old, string $new): void
     }
     foreach (['fav_visibility', 'rated_visibility'] as $c) if ($n[$c] === null && $o[$c] !== null) $set[$c] = $o[$c];
     if ((int) $n['home_pid'] === 0 && (int) $o['home_pid'] > 0) $set += ['home_sid' => (int) $o['home_sid'], 'home_pid' => (int) $o['home_pid']];
+    // 7.6.0: who may write and invite, the notifications of comments and the profile shown: the new member's choice,
+    // else the old one's; the age of the account from the earlier first action
+    if (array_key_exists('pm_who', $o)) {
+        foreach (['pm_who', 'fr_who', 'cmt_notify'] as $c) if ($n[$c] === null && $o[$c] !== null) $set[$c] = $o[$c];
+        if ((int) $n['social_pid'] === 0 && (int) $o['social_pid'] > 0) $set += ['social_sid' => (int) $o['social_sid'], 'social_pid' => (int) $o['social_pid']];
+        $joined = array_filter([(int) $n['joined'], (int) $o['joined']]);
+        if ($joined) $set['joined'] = min($joined);
+    }
+    // 7.6.0 (the game and the sounds): the sounds of the new member, else the old one's; a "no" to new messages in the
+    // game stays a no
+    if (array_key_exists('pm_game', $o)) {
+        if ($n['sound_prefs'] === null && $o['sound_prefs'] !== null) $set['sound_prefs'] = $o['sound_prefs'];
+        if ((int) $o['pm_game'] === 0) $set['pm_game'] = 0;
+    }
     q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
         array_merge(array_values($set), [$new]));
+    // 7.6.0: comments, votes, friends, blocks, conversations and reports (lib/social_merge.php)
+    if (array_key_exists('pm_who', $o)) social_merge_members((int) $o['id'], (int) $n['id']);
 }
 
 // The merges the game finished ("done: account #A was merged into #B"): the website's own rows of profile A of that
@@ -304,6 +321,8 @@ function profile_merge_followups(): void
                     q("DELETE FROM zs_web_member_ratings WHERE server_id=? AND kind='player' AND target=?", [$sid, (string) $from]);
                 }
                 q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
+                // 7.6.0: the profile a member shows in comments, messages and among friends follows the merge too
+                if (talk_ready()) q('UPDATE zs_web_members SET social_pid=? WHERE social_sid=? AND social_pid=?', [$into, $sid, $from]);
                 if ($movedTo !== '' || !preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
                 $identity = profile_identity($sid, $into);
                 if ($identity === null) return;

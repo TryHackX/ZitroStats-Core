@@ -139,8 +139,8 @@ begin
   end;
   CmdGrid(E, Slot, Feats, COLS, COLW, WHITE);
   Section(E, Slot, 'Maps and server', LINE_W);
-  CmdGrid(E, Slot, ['!mapstats [map]', '!heatmap [map]', '!topmaps [pg|map]', '!topmapsp [pg]', '!topmapsi n*',
-    '!topmapsby m* [pg]', '!server', '!activity', '!contact'], COLS, COLW, WHITE);
+  CmdGrid(E, Slot, WithInbox(E, ['!mapstats [map]', '!heatmap [map]', '!topmaps [pg|map]', '!topmapsp [pg]', '!topmapsi n*',
+    '!topmapsby m* [pg]', '!server', '!activity', '!contact']), COLS, COLW, WHITE);
   { what the players did on the maps, while [Matrix] records it (zs_cmd_matrix.inc): x[i] is the
     command and its "i" form; two columns each (three for the longest), two to a row }
   if E.Cfg.MatrixEnabled then

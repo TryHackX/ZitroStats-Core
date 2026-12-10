@@ -2,3 +2,6 @@
    The confirmation of an operation of the panel (the server's name, the password, the captcha) stays in its form:
    with JavaScript it waits in the window of the form's button (assets/app.js, guardConfirm). */
 form .op-guard[data-guard] { display: grid; }
+/* 7.6.0: the hidden words of a text (||text||) show: social.js is what hides them until a click */
+.rt-ispoiler { cursor: auto; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.rt-ispoiler > .rt-ispoiler-in { visibility: visible; }

@@ -38,8 +38,9 @@ function site_translations(): array
     require_once __DIR__ . '/lang_753.php';
     require_once __DIR__ . '/lang_754.php';
     require_once __DIR__ . '/lang_754w.php';
+    require_once __DIR__ . '/lang_760.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
-        lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w());
+        lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760());
 }
 
 function lang_words(): array
@@ -1436,6 +1437,7 @@ function lang_words_730(): array
         'obj_colliders' => 'Colliders (soldier and bullets)',
         'rp_enlarge_run' => 'Enlarge the replay',
         'music_seek' => 'Position in the track',
+        'music_mute' => 'Mute the music', 'music_unmute' => 'Turn the music back on',
         'webchat_badge' => 'WWW', 'webchat_label' => 'Message for the game chat', 'webchat_placeholder' => 'Write in the game as %s…',
         'webchat_send' => 'Send to the game', 'webchat_signin' => 'Sign in to write in the game chat', 'webchat_off' => 'The chat of the website is off.',
         'webchat_empty' => 'Write something first.', 'webchat_wait' => 'Not so fast: wait %d s.', 'webchat_repeat' => 'You have just sent this line.',
@@ -1598,6 +1600,7 @@ function lang_words_730(): array
         'obj_colliders' => 'Kolidery (gracz i pociski)',
         'rp_enlarge_run' => 'Powiększ replay',
         'music_seek' => 'Pozycja w utworze',
+        'music_mute' => 'Wycisz muzykę', 'music_unmute' => 'Włącz z powrotem muzykę',
         'webchat_badge' => 'WWW', 'webchat_label' => 'Wiadomość na czat gry', 'webchat_placeholder' => 'Napisz w grze jako %s…',
         'webchat_send' => 'Wyślij do gry', 'webchat_signin' => 'Zaloguj się, aby pisać na czacie gry', 'webchat_off' => 'Czat strony jest wyłączony.',
         'webchat_empty' => 'Najpierw coś napisz.', 'webchat_wait' => 'Nie tak szybko: odczekaj %d s.', 'webchat_repeat' => 'Ta wiadomość została już przed chwilą wysłana.',

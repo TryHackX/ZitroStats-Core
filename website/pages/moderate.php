@@ -34,19 +34,24 @@ function page_moderate(): void
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') moderate_post();
     $actor = community_actor();
     $now = time();
+    [$blockedSql, $blockedArgs] = moderate_blocked_sql('');
     $counts = row("SELECT (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held') AS held,
         (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
-        (SELECT COUNT(*) FROM zs_web_members WHERE rate_until>? OR fav_until>? OR hold_until>?) AS blocked", [$now, $now, $now]);
+        (SELECT COUNT(*) FROM zs_web_members WHERE $blockedSql) AS blocked", $blockedArgs);
     if (requests_ready()) requests_sync();
     // 7.3.0: ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
-    // (its tab comes first while it holds anything)
+    // (its tab comes first while it holds anything). 7.6.0: the reports of comments and messages, the comments.
     $tabs = ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
         + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
+        + (reports_kinds_seen() ? ['creports'=>[t('mod_tab_creports'), reports_open_count()]] : [])
         + (lists_ready() ? ['lists'=>[t('mod_tab_lists'), null]] : [])
         + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), moderate_runs_count()]] : [])
+        + (comments_moderator() && (comments_on('map') || comments_on('run') || val('SELECT 1 FROM zs_web_comments LIMIT 1'))
+            ? ['comments'=>[t('mod_tab_comments'), reports_comments_count()]] : [])
         + (webchat_moderated() ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
         + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'lists'=>'lists', 'runs'=>'recent', 'chat'=>'chat', 'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'flag', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comments', 'chat'=>'chat',
+        'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
     if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
     page_head(t('mod_title'), 'moderate');
@@ -57,11 +62,13 @@ function page_moderate(): void
     foreach ($tabs as $k => [$label, $count]) {
         echo '<a class="tab' . ($k === $tab ? ' on' : '') . '"' . ($k === $tab ? ' aria-current="page"' : '') . ' href="'
             . h(moderate_url(['t'=>$k])) . '">' . site_icon($icons[$k]) . h($label)
-            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests', 'runs'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
+            . ($count !== null ? '<span class="tab-count' . ($count > 0 && in_array($k, ['held', 'requests', 'runs', 'creports', 'comments'], true) ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
     }
     echo '</div>';
     if ($tab === 'held') moderate_held($actor);
     elseif ($tab === 'requests') moderate_requests($actor);
+    elseif ($tab === 'creports') reports_moderate_tab($actor);
+    elseif ($tab === 'comments') reports_comments_tab($actor);
     elseif ($tab === 'recent') moderate_recent($actor);
     elseif ($tab === 'lists') moderate_lists($actor);
     elseif ($tab === 'runs') moderate_runs();
@@ -85,14 +92,32 @@ function moderate_free_note(): string
 
 // ---------------- changes ----------------
 
+// The accounts blocked or muted now: [SQL condition, its arguments] (the mutes of comments and messages since 7.6.0)
+function moderate_blocked_sql(string $alias): array
+{
+    $now = time();
+    $cols = array_merge(['rate_until', 'fav_until', 'hold_until'], talk_ready() ? ['comment_until', 'pm_until'] : []);
+    return ['(' . implode(' OR ', array_map(static fn(string $c): string => $alias . $c . '>?', $cols)) . ')', array_fill(0, count($cols), $now)];
+}
+
 function moderate_post(): void
 {
-    $back = community_back(post_str('back', 600));
+    // the way back keeps the anchor of a card of the reports or of the comments
+    [$bq, $anchor] = array_pad(explode('#', post_str('back', 600), 2), 2, '');
+    $back = community_back($bq) . (preg_match('/^(?:crep|cm)-[0-9]{1,20}$/D', $anchor) ? '#' . $anchor : '');
     try {
         if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
         $actor = community_actor();
         $op = post_str('op', 16);
-        if ($op === 'req_approve' || $op === 'req_reject') {
+        if (str_starts_with($op, 'crep_')) {
+            // 7.6.0: the reports of comments and messages (lib/content_reports.php), each in its own transaction
+            if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
+            flash('ok', reports_moderate_post($op));
+        } elseif (in_array($op, ['cmt_approve', 'cmt_remove', 'cmt_restore'], true)) {
+            // 7.6.0: the tab Comments (lib/comments.php)
+            if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
+            flash('ok', comments_moderate($op, (int) post_str('id', 20), post_str('reason', 255))['message']);
+        } elseif ($op === 'req_approve' || $op === 'req_reject') {
             // a request is decided in its own transaction (request_decide)
             if (!requests_ready()) throw new CommunityRefusal(404, t('community_off'));
             $id = post_str('rid', 10);
@@ -218,8 +243,9 @@ function moderate_apply(array $actor): string
             community_log($actor, $op, $subject);
             return t('mod_saved');
         case 'block':
-            $what = post_str('what', 4);
-            if (!in_array($what, ['rate', 'fav', 'both'], true)) throw new CommunityRefusal(422, t('failed'));
+            $what = post_str('what', 8);
+            // 7.6.0: the mutes of comments and of messages
+            if (!in_array($what, array_merge(['rate', 'fav', 'both'], talk_ready() ? ['comment', 'pm'] : []), true)) throw new CommunityRefusal(422, t('failed'));
             $forever = post_str('forever', 1) === '1';
             $days = post_str('days', 4);
             if (!$forever && !preg_match('/^[1-9][0-9]{0,3}$/D', $days)) throw new CommunityRefusal(422, t('mod_days_bad'));
@@ -228,8 +254,8 @@ function moderate_apply(array $actor): string
             }
             return t('mod_saved');
         case 'unblock':
-            $what = post_str('what', 4);
-            if (!in_array($what, ['rate', 'fav'], true)) throw new CommunityRefusal(422, t('failed'));
+            $what = post_str('what', 8);
+            if (!in_array($what, array_merge(['rate', 'fav'], talk_ready() ? ['comment', 'pm'] : []), true)) throw new CommunityRefusal(422, t('failed'));
             community_block($actor, $subject, $what, -1, '');
             return t('mod_saved');
         // 7.5.3: the chat of the website (lib/webchat.php)
@@ -616,16 +642,17 @@ function moderate_lists(array $actor): void
 // Flagged accounts or the ones with a block or a hold.
 function moderate_accounts(string $which): void
 {
-    $now = time();
-    $where = $which === 'flagged' ? 'm.flagged_at>0' : 'm.rate_until>? OR m.fav_until>? OR m.hold_until>?';
-    $args = $which === 'flagged' ? [] : [$now, $now, $now];
+    [$where, $args] = $which === 'flagged' ? ['m.flagged_at>0', []] : moderate_blocked_sql('m.');
+    $talk = talk_ready();
     $total = (int) val("SELECT COUNT(*) FROM zs_web_members m WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     $items = $total ? rows("SELECT m.id AS mid, m.display, m.role, m.flagged_at, m.hold_until, m.rate_until, m.rate_by, m.fav_until, m.fav_by,
+        " . ($talk ? 'm.comment_until, m.comment_by, m.pm_until, m.pm_by,' : '') . "
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='counted') AS counted,
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='held') AS held,
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='hidden') AS hidden
-        FROM zs_web_members m WHERE $where ORDER BY " . ($which === 'flagged' ? 'm.flagged_at' : 'GREATEST(m.rate_until, m.fav_until, m.hold_until)') . ' DESC LIMIT ?, ?',
+        FROM zs_web_members m WHERE $where ORDER BY " . ($which === 'flagged' ? 'm.flagged_at'
+            : 'GREATEST(m.rate_until, m.fav_until, m.hold_until' . ($talk ? ', m.comment_until, m.pm_until' : '') . ')') . ' DESC LIMIT ?, ?',
         array_merge($args, [$off, $per])) : [];
     echo '<section class="card"><h2>' . h(t($which === 'flagged' ? 'mod_tab_flagged' : 'mod_tab_blocks')) . '</h2>';
     if (!$items) {
@@ -648,7 +675,7 @@ function moderate_status(array $r): string
     $out = [];
     if ((int) $r['flagged_at'] > 0) $out[] = '<span class="badge warn">' . h(t('mod_flagged_at', community_date((int) $r['flagged_at']))) . '</span>';
     if ((int) $r['hold_until'] > $now) $out[] = '<span class="badge warn">' . h(t('mod_hold_until', community_date((int) $r['hold_until']))) . '</span>';
-    foreach (['rate', 'fav', 'chat'] as $w) {
+    foreach (['rate', 'fav', 'chat', 'comment', 'pm'] as $w) {
         $until = (int) ($r[$w . '_until'] ?? 0);
         if ($until <= $now) continue;
         $out[] = '<span class="badge bad">' . h(t('mod_blocked_' . $w, $until >= COMMUNITY_FOREVER ? t('block_forever') : community_date($until))
@@ -679,7 +706,7 @@ function moderate_log(array $actor): void
     foreach ($items as $r) {
         $who = $r['actor_type'] === 'system' ? t('by_system') : moderate_by((string) $r['actor_type'], (string) $r['actor_name']);
         $item = (string) $r['target'] === '' ? '' : ((int) $r['server_id'] && isset($servers[(int) $r['server_id']]) ? $servers[(int) $r['server_id']]['name'] . ' · ' : '')
-            . ($r['kind'] === 'run' ? t('run') . ' ' : ($r['kind'] === 'list' ? t('ml_list') . ' #' : '')) . $r['target'];
+            . ($r['kind'] === 'run' ? t('run') . ' ' : ($r['kind'] === 'list' ? t('ml_list') . ' #' : (in_array($r['kind'], ['comment', 'message'], true) ? t('crep_kind_' . $r['kind']) . ' #' : ''))) . $r['target'];
         echo '<tr><td class="dim">' . h(community_date((int) $r['at_time'])) . '</td><td>' . h($who) . '</td><td>' . h(t('log_' . $r['action'])) . '</td><td>'
             . ((int) $r['subject_id'] ? '<a href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $r['subject_id']])) . '">' . h((string) $r['subject_name'] !== '' ? $r['subject_name'] : '#' . $r['subject_id']) . '</a>' : '')
             . '</td><td>' . h($item) . '</td><td class="dim">' . h((string) $r['detail']) . '</td></tr>';
@@ -721,7 +748,7 @@ function moderate_member(array $actor): void
             . $form('hide_all', t('mod_hide_all'), 'ban', t('mod_confirm_hide_all'), $tick('mod_tick'), 'bad');
         if ((int) $m['hold_until'] > time()) echo $form('clear_hold', t('mod_clear_hold'), 'unlock');
         if ((int) $m['flagged_at'] > 0) echo $form('unflag', t('mod_unflag'), 'flag');
-        foreach (['rate', 'fav'] as $w) {
+        foreach (array_merge(['rate', 'fav'], talk_ready() ? ['comment', 'pm'] : []) as $w) {
             if ((int) $m[$w . '_until'] > time() && ($actor[0] === 'admin' || $m[$w . '_by'] !== 'admin')) {
                 echo $form('unblock', t('mod_unblock_' . $w), 'unlock', '', '<input type="hidden" name="what" value="' . $w . '">');
             }
@@ -734,13 +761,18 @@ function moderate_member(array $actor): void
                 . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="m" value="' . (int) $m['id'] . '">'
                 . '<fieldset><legend>' . h(t('mod_block')) . '</legend><div class="limit-grid"><label>' . h(t('mod_block_what')) . '<select name="what">'
                 . '<option value="rate">' . h(t('mod_block_rate')) . '</option><option value="fav">' . h(t('mod_block_fav')) . '</option><option value="both">'
-                . h(t('mod_block_both')) . '</option></select></label><label>' . h(t('mod_days', $max)) . '<input type="number" name="days" min="1" max="' . $max . '" value="'
+                . h(t('mod_block_both')) . '</option>'
+                . (talk_ready() ? '<option value="comment">' . h(t('mod_block_comment')) . '</option><option value="pm">' . h(t('mod_block_pm')) . '</option>' : '')
+                . '</select></label><label>' . h(t('mod_days', $max)) . '<input type="number" name="days" min="1" max="' . $max . '" value="'
                 . min(7, $max) . '"></label>' . ($actor[0] === 'admin' ? '<label class="check"><input type="checkbox" name="forever" value="1"> ' . h(t('block_forever')) . '</label>' : '')
                 . '<label class="wide">' . h(t('mod_reason')) . '<input name="reason" maxlength="200"></label></div>'
                 . '<button type="submit" name="op" value="block" class="bad">' . site_icon('ban') . h(t('mod_block_button')) . '</button></fieldset></form>';
         }
     }
-    echo '</section><section class="card"><h2>' . h(t('rated_title')) . '</h2>';
+    echo '</section>';
+    // 7.6.0: its comments, the reports of its contents and its warnings (lib/content_reports.php)
+    if (talk_ready()) echo reports_member_section($m);
+    echo '<section class="card"><h2>' . h(t('rated_title')) . '</h2>';
     [$items, $total, $pages, $page] = moderate_rating_rows('r.owner=UNHEX(?)', [$m['owner_hex']], get_int('page', 1));
     echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . ' · ' . h(t('fav_title')) . ': '
         . fmt_num((int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$m['owner_hex']])) . '</p>';

@@ -122,6 +122,20 @@ type
     HudText: AnsiString;
     HudSentTick: LongInt;
     Welcomed: Boolean;
+    { 7.6.0: the messages of the website (zs_inbox; zs_mysql: InboxTick, InboxCommand): the number the asks of
+      this player carry, the profile they were for, the last answer of the mirror thread (its state, whether the
+      member wants no notices, the unread ones, the newest one, who sent them (newest first, InboxPackNames) and how
+      many, when it came: 0 = none yet), the newest message told, a command that waits for an answer (since then) and
+      an ask due at once }
+    InboxGen: LongWord;
+    InboxProfile: LongInt;
+    InboxState: LongInt;
+    InboxQuiet: Boolean;
+    InboxUnread, InboxSenders: LongInt;
+    InboxNewest, InboxTold: Int64;
+    InboxNames: AnsiString;
+    InboxReadMs, InboxWaitMs: Int64;
+    InboxDue: Boolean;
     CmdWindowMs: Int64;
     CmdCount: LongInt;
     HeavyUntilMs: Int64;
@@ -1316,7 +1330,7 @@ implementation
 
 uses
   base64, zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints,
-  zs_setedit;
+  zs_setedit, zs_inbox;
 
 { the name of an operation (zs_engine_admin.inc): in the backup's file name, audit.log and the website }
 function OpDescription(Kind: LongInt): AnsiString; forward;

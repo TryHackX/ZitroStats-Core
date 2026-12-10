@@ -591,6 +591,8 @@ function page_run(): void
     run_view($r, false);
     // 7.5.0: a moderator of runs decides a waiting run here
     echo run_mod_card($r);
+    // 7.6.0: the comments of the run, over its report (lib/comments.php)
+    if (talk_ready()) echo comments_section(comments_place_run(server_id(), $r));
     report_form($r,$challenge);
     page_foot();
 }
@@ -1855,6 +1857,8 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
 // the end of a map's page: the map's folded report (7.4.0, lib/map_reports.php), then the page's foot
 function map_page_foot(string $map): void
 {
+    // 7.6.0: the comments of the map, under every kind of its page (lib/comments.php)
+    if (talk_ready()) echo comments_section(comments_place_map(server_id(), $map));
     map_report_form($map);
     page_foot();
 }

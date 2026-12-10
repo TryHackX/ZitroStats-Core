@@ -371,3 +371,198 @@ CREATE TABLE IF NOT EXISTS zs_web_chat_lines (
   KEY by_server (server_id, at),
   KEY by_owner (owner, at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 7.6.0: comments under runs and maps, private messages, friends, blocks and reports of comments and messages
+-- (lib/comments.php, lib/messages.php, lib/people.php, lib/content_reports.php). A member is zs_web_members.id; a map's
+-- target is its name in lower case, a run's run_id@run_date (as in zs_web_ratings). Texts are kept as written (BBCode or
+-- Markdown) and drawn when read (lib/richtext.php).
+
+-- A comment: a root (parent_id and root_id NULL) or a reply (root_id: the root of its thread, depth: 1 under a root).
+-- state: visible, pending (waiting for the moderation) or deleted (a tombstone while a reply under it is visible; the
+-- words of one its author deleted are wiped, one the moderation removed keeps them for a restore). plain_links: its
+-- author's account was new when it was written, its links are drawn as text. score = ups - downs.
+CREATE TABLE IF NOT EXISTS zs_web_comments (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  server_id INT NOT NULL,
+  kind ENUM('map','run') NOT NULL,
+  target VARBINARY(320) NOT NULL,
+  parent_id BIGINT UNSIGNED NULL,
+  root_id BIGINT UNSIGNED NULL,
+  depth TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  author_id INT UNSIGNED NOT NULL,
+  body TEXT NOT NULL,
+  format ENUM('bbcode','markdown') NOT NULL DEFAULT 'bbcode',
+  plain_links TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  state ENUM('visible','pending','deleted') NOT NULL DEFAULT 'visible',
+  created INT UNSIGNED NOT NULL,
+  edited INT UNSIGNED NOT NULL DEFAULT 0,
+  edited_by ENUM('author','mod','admin') NULL,
+  deleted INT UNSIGNED NOT NULL DEFAULT 0,
+  deleted_by ENUM('author','mod','admin') NULL,
+  delete_reason VARCHAR(255) NOT NULL DEFAULT '',
+  score INT NOT NULL DEFAULT 0,
+  ups INT UNSIGNED NOT NULL DEFAULT 0,
+  downs INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY by_target (server_id, kind, target, root_id, id),
+  KEY by_root (root_id, id, parent_id, state, author_id),
+  KEY by_author (author_id, created),
+  KEY by_state (server_id, state, created)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS zs_web_comment_votes (
+  comment_id BIGINT UNSIGNED NOT NULL,
+  member_id INT UNSIGNED NOT NULL,
+  vote TINYINT NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  PRIMARY KEY (comment_id, member_id),
+  KEY by_member (member_id, created)
+) ENGINE=InnoDB;
+
+-- One conversation per pair of members (u_low < u_high). Each side has its own place: archived, the id up to which it
+-- deleted for good (cleared) and the id up to which its messages are in its Trash (trash, since trashed). A side sees
+-- the messages above GREATEST(cleared, trash); its Trash holds (cleared, trash].
+CREATE TABLE IF NOT EXISTS zs_web_pm_threads (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  u_low INT UNSIGNED NOT NULL,
+  u_high INT UNSIGNED NOT NULL,
+  starter_id INT UNSIGNED NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  last_at INT UNSIGNED NOT NULL DEFAULT 0,
+  last_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  low_archived TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  low_cleared BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  low_trash BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  low_trashed INT UNSIGNED NOT NULL DEFAULT 0,
+  high_archived TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  high_cleared BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  high_trash BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  high_trashed INT UNSIGNED NOT NULL DEFAULT 0,
+  UNIQUE KEY by_pair (u_low, u_high),
+  KEY by_low (u_low, last_at),
+  KEY by_high (u_high, last_at),
+  KEY by_starter (starter_id, created),
+  KEY by_low_trash (low_trashed),
+  KEY by_high_trash (high_trashed)
+) ENGINE=InnoDB;
+
+-- removed: the moderation took the words out for both (after a report; the report keeps them).
+CREATE TABLE IF NOT EXISTS zs_web_pm_messages (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  thread_id INT UNSIGNED NOT NULL,
+  sender_id INT UNSIGNED NOT NULL,
+  body MEDIUMTEXT NOT NULL,
+  format ENUM('bbcode','markdown') NOT NULL DEFAULT 'bbcode',
+  created INT UNSIGNED NOT NULL,
+  read_at INT UNSIGNED NOT NULL DEFAULT 0,
+  reported TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  removed ENUM('','mod','admin') NOT NULL DEFAULT '',
+  KEY by_thread (thread_id, id),
+  KEY by_unread (thread_id, read_at, sender_id),
+  KEY by_sender (sender_id, created)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- "is writing": a row lives a few seconds (until), the clean-up removes the old ones
+CREATE TABLE IF NOT EXISTS zs_web_pm_typing (
+  thread_id INT UNSIGNED NOT NULL,
+  member_id INT UNSIGNED NOT NULL,
+  until INT UNSIGNED NOT NULL,
+  PRIMARY KEY (thread_id, member_id),
+  KEY by_until (until)
+) ENGINE=InnoDB;
+
+-- One row per pair (u_low < u_high): a request of requester_id (pending) or a friendship (accepted).
+CREATE TABLE IF NOT EXISTS zs_web_friends (
+  u_low INT UNSIGNED NOT NULL,
+  u_high INT UNSIGNED NOT NULL,
+  requester_id INT UNSIGNED NOT NULL,
+  status ENUM('pending','accepted') NOT NULL DEFAULT 'pending',
+  created INT UNSIGNED NOT NULL,
+  accepted INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (u_low, u_high),
+  KEY by_high (u_high, status),
+  KEY by_requester (requester_id, created)
+) ENGINE=InnoDB;
+
+-- member_id blocks blocked_id (one way)
+CREATE TABLE IF NOT EXISTS zs_web_blocks (
+  member_id INT UNSIGNED NOT NULL,
+  blocked_id INT UNSIGNED NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  PRIMARY KEY (member_id, blocked_id),
+  KEY by_blocked (blocked_id)
+) ENGINE=InnoDB;
+
+-- A report of a comment or a private message by one member. open_slot is 1 while the report is open and NULL after,
+-- so one member has at most one open report of one thing and may report it again once it was closed. snapshot: the
+-- words when it was reported; context (messages): the message before it in the conversation.
+CREATE TABLE IF NOT EXISTS zs_web_content_reports (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  kind ENUM('comment','message') NOT NULL,
+  target_id BIGINT UNSIGNED NOT NULL,
+  server_id INT NOT NULL DEFAULT 0,
+  author_id INT UNSIGNED NOT NULL,
+  reporter_id INT UNSIGNED NOT NULL,
+  category ENUM('spam','abuse','offensive','other') NOT NULL,
+  text VARCHAR(300) NOT NULL DEFAULT '',
+  snapshot MEDIUMTEXT NOT NULL,
+  snapshot_format ENUM('bbcode','markdown') NOT NULL DEFAULT 'bbcode',
+  snapshot_at INT UNSIGNED NOT NULL DEFAULT 0,
+  context MEDIUMTEXT NULL,
+  context_format ENUM('bbcode','markdown') NULL,
+  context_sender INT UNSIGNED NULL,
+  context_at INT UNSIGNED NOT NULL DEFAULT 0,
+  status ENUM('open','closed') NOT NULL DEFAULT 'open',
+  open_slot TINYINT UNSIGNED NULL DEFAULT 1,
+  outcome VARCHAR(16) NOT NULL DEFAULT '',
+  handled_type ENUM('mod','admin') NULL,
+  handled_name VARCHAR(64) NOT NULL DEFAULT '',
+  handled_at INT UNSIGNED NOT NULL DEFAULT 0,
+  note VARCHAR(500) NOT NULL DEFAULT '',
+  reply VARCHAR(1000) NOT NULL DEFAULT '',
+  created INT UNSIGNED NOT NULL,
+  UNIQUE KEY by_open (kind, target_id, reporter_id, open_slot),
+  KEY by_queue (kind, status, created),
+  KEY by_server (server_id, kind, status),
+  KEY by_author (author_id, created),
+  KEY by_reporter (reporter_id, created)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The member: the mutes of comments and of messages (as rate_*), who may write to it and invite it (NULL: the site's
+-- default), which comment notifications it wants (bits; NULL: all), the profile it shows in comments, messages and
+-- among friends (social_sid/social_pid; 0: not chosen yet) and the time of its own first action (joined: the age of an
+-- account counts from it, not from a row made when someone wrote to it; the rows of before 7.6.0 take created).
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='comment_until'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN comment_until INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN comment_by ENUM(''system'',''mod'',''admin'') NULL, ADD COLUMN comment_reason VARCHAR(200) NOT NULL DEFAULT '''', ADD COLUMN pm_until INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN pm_by ENUM(''system'',''mod'',''admin'') NULL, ADD COLUMN pm_reason VARCHAR(200) NOT NULL DEFAULT ''''');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_who'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_who ENUM(''all'',''friends'',''nobody'') NULL, ADD COLUMN fr_who ENUM(''all'',''nobody'') NULL, ADD COLUMN cmt_notify TINYINT UNSIGNED NULL, ADD COLUMN social_sid INT NOT NULL DEFAULT 0, ADD COLUMN social_pid INT NOT NULL DEFAULT 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_new=NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='joined');
+SET @zs_sql=IF(@zs_new,'ALTER TABLE zs_web_members ADD COLUMN joined INT UNSIGNED NOT NULL DEFAULT 0','DO 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(@zs_new,'UPDATE zs_web_members SET joined=created','DO 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+-- the counters of the new limits (the values of an ENUM are only appended)
+ALTER TABLE zs_web_member_events MODIFY action ENUM('rate','fav','comment','cedit','vote','pm','pmnew','friend','people','report') NOT NULL;
+
+-- 7.6.0 (the game and the sounds): the member a profile of the game belongs to, as the website knows it. The game reads
+-- it to tell a player of new messages: the owner of a profile is a keyed hash the game cannot make. Written while a
+-- signed-in member uses the website and when somebody writes to a player who has not come yet (lib/member_profiles.php),
+-- moved with merges; when the table is made, the home and the social profile of every member (a profile two members
+-- name - the row a merge left behind and the member it joined - goes to the one seen last).
+SET @zs_new=NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_member_profiles');
+CREATE TABLE IF NOT EXISTS zs_web_member_profiles (
+  server_id INT NOT NULL,
+  profile_id INT NOT NULL,
+  member_id INT UNSIGNED NOT NULL,
+  seen INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (server_id, profile_id),
+  KEY by_member (member_id, seen)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+SET @zs_sql=IF(@zs_new,'INSERT IGNORE INTO zs_web_member_profiles (server_id, profile_id, member_id, seen) SELECT sid, pid, id, 0 FROM (SELECT home_sid AS sid, home_pid AS pid, id, last_seen FROM zs_web_members WHERE home_sid>0 AND home_pid>0 UNION ALL SELECT social_sid, social_pid, id, last_seen FROM zs_web_members WHERE social_sid>0 AND social_pid>0) x ORDER BY last_seen DESC, id DESC','DO 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+-- The member: new messages told in the game (pm_game, 1 = yes) and its sounds (sound_prefs, JSON; NULL = off)
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_game'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_game TINYINT UNSIGNED NOT NULL DEFAULT 1, ADD COLUMN sound_prefs VARCHAR(600) NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;

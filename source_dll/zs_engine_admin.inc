@@ -1436,37 +1436,44 @@ end;
 
 procedure TZSEngine.WelcomePlayer(Slot: LongInt);
 var
-  Idx, Mode, Rank: LongInt;
+  Idx, Mode, Rank, k: LongInt;
   Points: Double;
   Text: AnsiString;
+  Lines: TInboxLines;
 begin
   if Identity.IsPending(Slot) or (Live[Slot].Team = TEAM_SPEC) then
     Exit;
   Extra[Slot].Welcomed := True;
   Idx := Identity.ProfileIndex(Slot);
-  if not Cfg.WelcomeEnabled or not DB.Valid(Idx) or Identity.Slots[Slot].Locked then
-    Exit;
-  if ClimbOn then
+  if Cfg.WelcomeEnabled and DB.Valid(Idx) and not Identity.Slots[Slot].Locked then
   begin
-    Mode := ClimbModeOf(Slot);
-    if ClimbCoopMap then Mode := CLIMB_COOP;
-    Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, Mode, Points);
-    Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(Mode)]);
-    if Rank > 0 then
-      Text := Text + Format('#%d, %s points.', [Rank, FloatStr(Points, 1)])
+    if ClimbOn then
+    begin
+      Mode := ClimbModeOf(Slot);
+      if ClimbCoopMap then Mode := CLIMB_COOP;
+      Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, Mode, Points);
+      Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(Mode)]);
+      if Rank > 0 then
+        Text := Text + Format('#%d, %s points.', [Rank, FloatStr(Points, 1)])
+      else
+        Text := Text + 'unranked.';
+    end
     else
-      Text := Text + 'unranked.';
-  end
-  else
-    Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,
-      DB.Profiles[Idx]^.Points]);
-  if Cfg.WelcomeBroadcast then
-    Broadcast(Text, CLR_GOOD)
-  else
-    Say(Slot, Text, CLR_GOOD);
-  { passwords are offered only to players without Steam }
-  if not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
-    Say(Slot, 'Your stats belong to this computer. Protect them with a password: /register', CLR_HINT);
+      Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,
+        DB.Profiles[Idx]^.Points]);
+    if Cfg.WelcomeBroadcast then
+      Broadcast(Text, CLR_GOOD)
+    else
+      Say(Slot, Text, CLR_GOOD);
+    { passwords are offered only to players without Steam }
+    if not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
+      Say(Slot, 'Your stats belong to this computer. Protect them with a password: /register', CLR_HINT);
+  end;
+  { 7.6.0: the line about the website ([Messages] SiteWelcome), to the player only and also without the welcome;
+    the new messages of the website follow when the mirror thread has read them (zs_mysql: InboxTick) }
+  Lines := SiteWelcomeLines(Cfg.SiteWelcome, Cfg.SiteWelcomeText, Cfg.WebsiteUrl);
+  for k := 0 to High(Lines) do
+    Say(Slot, Lines[k], CLR_HINT);
 end;
 
 { ---------------- developer API (game thread) ---------------- }

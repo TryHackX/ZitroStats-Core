@@ -386,6 +386,9 @@ function music_picker(): string
     return $html . '</select></label><div class="music-seek" hidden><span class="music-time" data-music-now>0:00</span>'
         . '<input type="range" min="0" max="1000" step="1" value="0" data-music-seek aria-label="' . h(t('music_seek')) . '">'
         . '<span class="music-time" data-music-length>0:00</span></div>'
-        . '<label class="music-volume">' . site_icon('volume') . '<span>' . h(t('music_volume')) . '</span>'
-        . '<input type="range" min="0" max="150" step="5" value="80" data-music-volume><output data-music-level>80%</output></label></div>';
+        // 7.6.0: the icon is a button that mutes (inside the label a click on it went on to the slider and turned it down)
+        . '<div class="music-volume"><button type="button" class="music-mute" data-music-mute aria-pressed="false" aria-label="' . h(t('music_mute')) . '" title="'
+        . h(t('music_mute')) . '" data-label-mute="' . h(t('music_mute')) . '" data-label-unmute="' . h(t('music_unmute')) . '">' . site_icon('volume') . '</button>'
+        . '<label><span>' . h(t('music_volume')) . '</span>'
+        . '<input type="range" min="0" max="150" step="5" value="80" data-music-volume><output data-music-level>80%</output></label></div></div>';
 }

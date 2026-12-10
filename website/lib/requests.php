@@ -724,6 +724,8 @@ function notify_view(array $n): array
                 . ($why !== '' ? ' ' . t('blocked_reason', $why) : ''), ''];
         case 'unblock_chat': return ['unlock', t('nt_unblock_chat'), ''];
     }
+    // 7.6.0: comments, friends, reports of contents, warnings and mutes (lib/people.php social_notify_view)
+    if (function_exists('social_notify_view') && ($view = social_notify_view($n)) !== null) return $view;
     return ['flag', (string) $n['kind'], $link];
 }
 
@@ -731,8 +733,9 @@ function notify_view(array $n): array
 // everything else (what the followed players did, a vote decided, a package installed) neutral
 function notify_tone(string $kind): string
 {
-    if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok'], true)) return 'ok';
-    if (str_starts_with($kind, 'req_failed')) return 'warn';
-    if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no'], true)) return 'bad';
+    if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok',
+        'cmt_approved', 'fr_accepted', 'crep_removed', 'crep_handled'], true)) return 'ok';
+    if (str_starts_with($kind, 'req_failed') || $kind === 'cmt_edited') return 'warn';
+    if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no', 'cmt_removed', 'warn', 'pm_removed'], true)) return 'bad';
     return 'info';
 }

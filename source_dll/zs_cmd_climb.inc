@@ -1873,8 +1873,8 @@ begin
 
   { what every server answers, in the columns of !zitro all }
   Section(E, Slot, 'More', LINE_W);
-  CmdGrid(E, Slot, ['!stats [p]', '!rank [p]', '!session [p]', '!server', '!reginfo', '!mapstats [map]', '!contact'],
-    5, LINE_W div 5, WHITE);
+  CmdGrid(E, Slot, WithInbox(E, ['!stats [p]', '!rank [p]', '!session [p]', '!server', '!reginfo', '!mapstats [map]',
+    '!contact']), 5, LINE_W div 5, WHITE);
   Votes := MapVoteHelpItems(E);
   if Length(Votes) > 0 then
     CmdGrid(E, Slot, Votes, 5, LINE_W div 5, WHITE);

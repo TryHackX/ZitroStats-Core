@@ -617,10 +617,15 @@ begin
   Lint('nosteam /register', 3, False);
   Run(3, '/login', False);
   Lint('nosteam /login', 3, False);
+  { 7.6.0: the messages of the website, on a server without MySQL }
+  Run(1, '!checkmessages', False);
+  Lint('player !checkmessages', 1, False);
+  Run(0, '!newmessages', True);
+  Lint('console !newmessages', 0, False);
 end;
 
 var
-  Root: AnsiString;
+  Root, Unreached: AnsiString;
   A, B, E, D: PPlayerProfile;
   M, w: LongInt;
   R: PPlayerMapStats;
@@ -656,6 +661,8 @@ begin
     'srvweps', 'srvweapons', 'serverweps', 'serverweapon', 'matchups', 'heat', 'ranknum', 'today', 'adminlog',
     'achievementslist', 'achievementslisti', 'pointmatch', 'kills', 'enemy', 'matrix', 'password', 'unrated',
     'antifake', 'af_search', 'zsstatus', 'zsstatusi', 'zsstatusid', 'info', 'credits', 'reginfo']);
+  { 7.6.0: the new messages of the website }
+  AddKnown(['checkmessages', 'newmessages']);
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
     'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync', 'resflag']);
@@ -677,6 +684,20 @@ begin
   { wep or weap, either spelling of a weapon command }
   AddKnown(['mapweap', 'serverweap', 'srvweap', 'serverweaps', 'srvweaps', 'serverweapsby', 'srvweapsby', 'topweaps',
     'topweapsby', 'mapwepstats', 'mapwepsstats', 'mapplayerwepstats', 'mapplayerwepstatsi']);
+  { the test runs its commands through the engine's events; the game's chat reaches the engine only through
+    ZS_Command, which queues what IsZitroCommandFrom accepts (the 7.6.0 audit: !checkmessages was answered by the
+    engine and listed by !zitro, but the game never passed it on). Known also lets the answers name what is no
+    command of ZitroStats: Soldat's /adminlog and /password, the AntiFake-Extended script's !antifake and !af_search,
+    and the words kills, enemy and unrated }
+  Unreached := '';
+  for M := 0 to Known.Count - 1 do
+    if not IsZitroCommandFrom('!' + Known[M], SRC_CHAT) and
+       (Pos(' ' + Known[M] + ' ', ' adminlog password antifake af_search kills enemy unrated ') = 0) then
+      Unreached := Unreached + ' !' + Known[M];
+  Check('every command the test knows reaches the engine from the chat (not:' + Unreached + ')', Unreached = '');
+  Check('!checkmessages and !newmessages from the chat, /checkmessages from the console',
+    IsZitroCommandFrom('!checkmessages', SRC_CHAT) and IsZitroCommandFrom('!newmessages', SRC_CHAT) and
+    IsZitroCommandFrom('/checkmessages', SRC_CONSOLE) and IsZitroCommandFrom('/NewMessages', SRC_CONSOLE));
   { a maps folder of its own, one file with ".PMS" and one with ".Pms" among the maps }
   ForceDirectories(Root + PathDelim + 'maps');
   for M := 0 to High(LINT_MAPS) do

@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.5.4');
+define('ZS_WEB_VERSION', '7.6.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -83,6 +83,16 @@ require __DIR__ . '/follows.php';
 require __DIR__ . '/profile_links.php';
 require __DIR__ . '/server_live.php';
 require __DIR__ . '/webchat.php';
+// 7.6.0: comments, messages, friends, blocks and reports of contents
+require __DIR__ . '/richtext.php';
+require __DIR__ . '/people.php';
+require __DIR__ . '/comments.php';
+require __DIR__ . '/messages.php';
+require __DIR__ . '/content_reports.php';
+require __DIR__ . '/social_merge.php';
+// 7.6.0: the profiles of the game of each member, for the game's message notices; the sounds of the notifications
+require __DIR__ . '/member_profiles.php';
+require __DIR__ . '/sounds.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
 // (7.4.0: a map's report and the package form of All maps)
@@ -122,7 +132,7 @@ if (defined('ZS_FONT_REQUEST') && ZS_FONT_REQUEST) {
 }
 $api = get_str('p',20) === 'api' ? get_str('f',10) : '';
 $publicAsset = $api === 'asset' && get_str('kind',10) !== 'demo';
-if ($publicAsset || in_array($api,['geo','replay','demo','thumb','heat','motion','mapframe','music'],true)) {
+if ($publicAsset || in_array($api,['geo','replay','demo','thumb','heat','motion','mapframe','music','sound'],true)) {
     // These responses depend only on public game data. Never attach a session cookie to shared media.
     lang_init(false);
     return;

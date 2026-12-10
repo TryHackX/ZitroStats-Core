@@ -148,6 +148,11 @@ function lang_words_750(): array
         'gs_k_messages_achievementbroadcast' => 'Announce achievements', 'gs_d_messages_achievementbroadcast' => 'Everybody sees when a player earns an achievement.',
         'gs_k_messages_roundwinbroadcast' => 'Announce winners', 'gs_d_messages_roundwinbroadcast' => 'Announce the winner of every survival round and of the match.',
         'gs_k_messages_seasonbroadcast' => 'Announce seasons', 'gs_d_messages_seasonbroadcast' => 'Announce the end of a season and the start of the next one.',
+        // 7.6.0
+        'gs_k_messages_websiteurl' => 'Website address', 'gs_d_messages_websiteurl' => 'The address players see in the game (the line about the website, messages), e.g. https://stats.example.com. Empty: no address.',
+        'gs_k_messages_sitewelcome' => 'Line about the website', 'gs_d_messages_sitewelcome' => 'After joining, each player sees a line about the website (only that player).',
+        'gs_k_messages_sitewelcometext' => 'Text of the line about the website', 'gs_d_messages_sitewelcometext' => '{url} becomes the website address; a text with {url} and no address is not shown.',
+        'gs_k_messages_messagenotices' => 'New messages in the game', 'gs_d_messages_messagenotices' => 'Players hear of new private messages of the website and who sent them; !checkmessages answers too. Needs MySQL and the website.',
         'gs_k_hud_enabled' => 'HUD line', 'gs_d_hud_enabled' => 'The line on the screen with the place and the points; players switch it with !hud. Off: nobody sees it.',
         'gs_k_hud_defaulton' => 'On for new accounts', 'gs_d_hud_defaulton' => 'New accounts see the HUD line from their first join; the others turn it on with !hud.',
         'gs_k_hud_refreshseconds' => 'Refresh (seconds)', 'gs_d_hud_refreshseconds' => 'How often the HUD line is drawn again.',
@@ -357,6 +362,11 @@ function lang_words_750(): array
         'gs_k_messages_achievementbroadcast' => 'Ogłaszaj osiągnięcia', 'gs_d_messages_achievementbroadcast' => 'Wszyscy widzą, gdy gracz zdobędzie osiągnięcie.',
         'gs_k_messages_roundwinbroadcast' => 'Ogłaszaj zwycięzców', 'gs_d_messages_roundwinbroadcast' => 'Ogłasza zwycięzcę każdej rundy survival i meczu.',
         'gs_k_messages_seasonbroadcast' => 'Ogłaszaj sezony', 'gs_d_messages_seasonbroadcast' => 'Ogłasza koniec sezonu i początek następnego.',
+        // 7.6.0
+        'gs_k_messages_websiteurl' => 'Adres strony', 'gs_d_messages_websiteurl' => 'Adres widoczny w grze (wiersz o stronie, wiadomości), np. https://stats.example.com. Pusty: bez adresu.',
+        'gs_k_messages_sitewelcome' => 'Wiersz o stronie', 'gs_d_messages_sitewelcome' => 'Po wejściu każdy gracz widzi wiersz o stronie (tylko on).',
+        'gs_k_messages_sitewelcometext' => 'Treść wiersza o stronie', 'gs_d_messages_sitewelcometext' => '{url} zamienia się w adres strony; tekst z {url} bez adresu się nie pokazuje.',
+        'gs_k_messages_messagenotices' => 'Nowe wiadomości w grze', 'gs_d_messages_messagenotices' => 'Gra mówi graczom o nowych prywatnych wiadomościach ze strony i od kogo są; odpowiada też !checkmessages. Wymaga MySQL i strony.',
         'gs_k_hud_enabled' => 'Pasek HUD', 'gs_d_hud_enabled' => 'Linia na ekranie z miejscem i punktami; gracze przełączają ją przez !hud. Wyłączony: nikt go nie widzi.',
         'gs_k_hud_defaulton' => 'Włączony dla nowych kont', 'gs_d_hud_defaulton' => 'Nowe konta widzą pasek od pierwszego wejścia; pozostali włączają go przez !hud.',
         'gs_k_hud_refreshseconds' => 'Odświeżanie (sekundy)', 'gs_d_hud_refreshseconds' => 'Jak często pasek HUD jest rysowany od nowa.',

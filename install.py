@@ -39,7 +39,8 @@ WEB_RIGHTS = {
     'zs_web_follows':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_follow_marks':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
-    'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE'
+    'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE'
 }
 
 
@@ -204,7 +205,7 @@ def check_fresh_server_id(cur, args, tables):
                               'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications',
                               'zs_web_uploads', 'zs_web_lists', 'zs_web_follows', 'zs_web_follow_marks',
                               'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps', 'zs_web_profile_links',
-                              'zs_web_chat_lines']
+                              'zs_web_chat_lines', 'zs_web_comments', 'zs_web_content_reports', 'zs_web_member_profiles']
     for table in sorted(tables.intersection(scoped)):
         cur.execute(f'SELECT 1 FROM {schema}.`{table}` WHERE server_id=%s LIMIT 1', (args.server_id,))
         if cur.fetchone():
@@ -456,6 +457,10 @@ def website(args):
         sprites=src/'assets'/'replay-sprites'
         if sprites.is_dir():
             shutil.copytree(sprites,stage/'assets'/'replay-sprites')
+        # 7.6.0: the names of the emoji of the editor, English and Polish (with their licence)
+        emoji=src/'assets'/'emoji'
+        if emoji.is_dir():
+            shutil.copytree(emoji,stage/'assets'/'emoji')
         if args.db_setup:
             prepare_database(args, 'web', dbpass)
         subprocess.run([args.php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)

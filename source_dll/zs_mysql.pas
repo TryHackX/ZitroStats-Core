@@ -39,12 +39,19 @@ function MirrorRecordDue(Full, Active: Boolean; LastPlayed, Since: TDateTime): B
 { 7.5.0: the fingerprint of the public map lists of a server ([MapVote] ListCommands): how many, the latest
   change, the pins, the maps and which lists. Unchanged, the game reads nothing more of them. }
 function MapListsPrintSQL(ServerId: LongInt): AnsiString;
+{ 7.6.0: the new private messages of the website told in the game (zs_inbox): whether this server tells them
+  ([Messages] MessageNotices and the copy to MySQL), and !checkmessages / !newmessages of a player }
+function InboxOn(E: TZSEngine): Boolean;
+procedure InboxCommand(E: TZSEngine; Slot: LongInt);
+{ 7.6.0: the SQL of the unread messages of these members (a list of IDs) by sender, counted as the website counts
+  them (website/lib/messages.php: messages_unread_count): the member, the sender, how many, the newest }
+function InboxUnreadSQL(const Members: AnsiString): AnsiString;
 
 implementation
 
 uses
   base64, md5, mysqlwire, zs_config, zs_fields, zs_service, zs_crash, zs_export, zs_shared, zs_matrix, zs_fileio, zs_climbrec,
-  zs_climb, zs_commands, zs_climb_histogram;
+  zs_climb, zs_commands, zs_climb_histogram, zs_inbox;
 
 const
   ERROR_REPEAT_MS = 10 * 60 * 1000;
@@ -451,6 +458,15 @@ type
     FListsMs, FListsFullMs: Int64;
     FListsPrint: AnsiString;
     FListsEpoch: LongInt;
+    { 7.6.0: the messages of the website for the players online (zs_inbox): the ask of the engine waiting for the
+      thread, the answers waiting for the engine; FInboxOff: the tables cannot be read (1054, 1142, 1146), not tried
+      again before the next /zs_reload (FInboxEpoch) }
+    FInboxAsk: TInboxAsks;
+    FInboxHasAsk: Boolean;
+    FInboxAskEpoch: LongInt;
+    FInboxNews: TInboxNewsList;
+    FInboxNew, FInboxOff: Boolean;
+    FInboxEpoch: LongInt;
     FMaxPacket: Int64;                 { the server's max_allowed_packet }
     FReplayBad: TStringList;           { replays the table cannot take (too big, refused): not again }
     FDemosUp, FDemoBad: TStringList;   { the same for the runs' demos (zs_climb_demos) }
@@ -472,6 +488,9 @@ type
     procedure ReadRatings;
     procedure ReadLists;
     procedure PutLists(const L: TWebMapLists; State: LongInt);
+    procedure InboxPass(const Ask: TInboxAsks; Epoch: LongInt);
+    procedure ReadInbox(const Ask: TInboxAsks; var L: TInboxNewsList);
+    procedure PutInbox(const L: TInboxNewsList);
     function Scalar1(const SQL: AnsiString): AnsiString;
     procedure Report(const Msg: AnsiString; IsError: Boolean);
     procedure Connect;
@@ -502,6 +521,10 @@ type
     { [MapVote] ListCommands: the map lists of the website when they were read again since the last
       call, and whether they can be read (TZSEngine.WebListsState) }
     function TakeLists(out L: TWebMapLists; out State: LongInt): Boolean;
+    { 7.6.0: the messages of the website of these players, read at the thread's next turn (only on an open
+      connection: the passes open it), and the answers read since the last call }
+    procedure SubmitInbox(const Ask: TInboxAsks; Epoch: LongInt);
+    function TakeInbox(out L: TInboxNewsList): Boolean;
     procedure StopAndWait;
   end;
 
@@ -1749,6 +1772,268 @@ begin
   end;
 end;
 
+function InboxUnreadSQL(const Members: AnsiString): AnsiString;
+begin
+  { both sides of a conversation (lib/messages.php: pm_mine_sql): what the member deleted (cleared, trash) hides the
+    messages up to there; a message counts while unread, not removed and not the member's own }
+  Result := 'SELECT x.me, m.sender_id, COUNT(*), MAX(m.id) FROM (' +
+    'SELECT t.id, t.u_low AS me, t.low_cleared AS cleared, t.low_trash AS trash, t.last_id ' +
+    'FROM zs_web_pm_threads t WHERE t.u_low IN (' + Members + ') UNION ALL ' +
+    'SELECT t.id, t.u_high, t.high_cleared, t.high_trash, t.last_id ' +
+    'FROM zs_web_pm_threads t WHERE t.u_high IN (' + Members + ')) x ' +
+    'JOIN zs_web_pm_messages m ON m.thread_id = x.id AND m.id > GREATEST(x.cleared, x.trash) ' +
+    'WHERE x.last_id > GREATEST(x.cleared, x.trash) AND m.sender_id <> x.me AND m.read_at = 0 AND m.removed = '''' ' +
+    'GROUP BY x.me, m.sender_id';
+end;
+
+{ 7.6.0: the members of the profiles asked (zs_web_member_profiles, written by the website), their unread messages
+  by sender and the senders' names as the website shows them (lib/people.php: people_cards). A profile the website
+  does not know is IB_NOLINK; the others IB_READ, Quiet when the member wants no notices in the game. }
+procedure TMirrorThread.ReadInbox(const Ask: TInboxAsks; var L: TInboxNewsList);
+type
+  TSent = record
+    Member, Sender, Count: LongInt;
+    Newest: Int64;
+  end;
+var
+  C: TMyCursor;
+  Pids, Mids, Sids: AnsiString;
+  Member: array of LongInt;
+  Sent: array of TSent;
+  SenderId: array of LongInt;
+  SenderName: array of AnsiString;
+  Mine: array of LongInt;
+  k, j, i, n, Pid, Best: LongInt;
+  T: LongInt;
+
+  function NameOf(Id: LongInt): AnsiString;
+  var
+    q: LongInt;
+  begin
+    for q := 0 to High(SenderId) do
+      if SenderId[q] = Id then
+        Exit(SenderName[q]);
+    Result := '#' + IntToStr(Id);
+  end;
+
+  procedure AddId(var List: AnsiString; Id: LongInt);
+  begin
+    if Pos(',' + IntToStr(Id) + ',', ',' + List + ',') > 0 then
+      Exit;
+    if List <> '' then
+      List := List + ',';
+    List := List + IntToStr(Id);
+  end;
+
+begin
+  SetLength(L, Length(Ask));
+  SetLength(Member, Length(Ask));
+  Pids := '';
+  for k := 0 to High(Ask) do
+  begin
+    L[k] := Default(TInboxNews);
+    L[k].Slot := Ask[k].Slot;
+    L[k].Gen := Ask[k].Gen;
+    L[k].Profile := Ask[k].Profile;
+    L[k].State := IB_NOLINK;
+    Member[k] := 0;
+    AddId(Pids, Ask[k].Profile);
+  end;
+  if Pids = '' then
+    Exit;
+  C := FConn.Open('SELECT mp.profile_id, mp.member_id, m.pm_game FROM zs_web_member_profiles mp ' +
+    'JOIN zs_web_members m ON m.id = mp.member_id WHERE mp.server_id = ' + MyInt(FServerId) +
+    ' AND mp.profile_id IN (' + Pids + ')');
+  try
+    while C.Next do
+    begin
+      Pid := LongInt(C.Int(0));
+      for k := 0 to High(Ask) do
+        if Ask[k].Profile = Pid then
+        begin
+          Member[k] := LongInt(C.Int(1));
+          L[k].State := IB_READ;
+          L[k].Quiet := C.Int(2) = 0;
+        end;
+    end;
+  finally
+    C.Free;
+  end;
+  Mids := '';
+  for k := 0 to High(Ask) do
+    if Member[k] > 0 then
+      AddId(Mids, Member[k]);
+  if Mids = '' then
+    Exit;
+  Sent := nil;
+  Sids := '';
+  C := FConn.Open(InboxUnreadSQL(Mids));
+  try
+    while C.Next do
+    begin
+      n := Length(Sent);
+      SetLength(Sent, n + 1);
+      Sent[n].Member := LongInt(C.Int(0));
+      Sent[n].Sender := LongInt(C.Int(1));
+      Sent[n].Count := LongInt(Min(C.Int(2), Int64(High(LongInt))));
+      Sent[n].Newest := C.Int(3);
+      AddId(Sids, Sent[n].Sender);
+    end;
+  finally
+    C.Free;
+  end;
+  if Sids = '' then
+    Exit;
+  SenderId := nil;
+  SenderName := nil;
+  C := FConn.Open('SELECT m.id, COALESCE(NULLIF(TRIM(p.name), ''''), NULLIF(TRIM(m.display), ''''), ' +
+    'CONCAT(''#'', m.id)) FROM zs_web_members m LEFT JOIN zs_players p ' +
+    'ON p.server_id = IF(m.social_pid > 0, m.social_sid, m.home_sid) ' +
+    'AND p.profile_id = IF(m.social_pid > 0, m.social_pid, m.home_pid) WHERE m.id IN (' + Sids + ')');
+  try
+    while C.Next do
+    begin
+      n := Length(SenderId);
+      SetLength(SenderId, n + 1);
+      SetLength(SenderName, n + 1);
+      SenderId[n] := LongInt(C.Int(0));
+      SenderName[n] := InboxName(Utf8ToCodepage(C.Str(1), FCodepage));
+    end;
+  finally
+    C.Free;
+  end;
+  for k := 0 to High(Ask) do
+  begin
+    if Member[k] <= 0 then
+      Continue;
+    { this member's senders, newest first }
+    Mine := nil;
+    for j := 0 to High(Sent) do
+      if Sent[j].Member = Member[k] then
+      begin
+        SetLength(Mine, Length(Mine) + 1);
+        Mine[High(Mine)] := j;
+      end;
+    for i := 0 to High(Mine) - 1 do
+    begin
+      Best := i;
+      for j := i + 1 to High(Mine) do
+        if Sent[Mine[j]].Newest > Sent[Mine[Best]].Newest then
+          Best := j;
+      T := Mine[i];
+      Mine[i] := Mine[Best];
+      Mine[Best] := T;
+    end;
+    if Length(Mine) = 0 then
+      Continue;
+    for i := 0 to High(Mine) do
+    begin
+      L[k].Unread := L[k].Unread + Sent[Mine[i]].Count;
+      if i < INBOX_NAMES then
+        L[k].Names[i] := NameOf(Sent[Mine[i]].Sender);
+    end;
+    L[k].Newest := Sent[Mine[0]].Newest;
+    L[k].Senders := Length(Mine);
+  end;
+end;
+
+procedure TMirrorThread.InboxPass(const Ask: TInboxAsks; Epoch: LongInt);
+var
+  L: TInboxNewsList;
+  State, k: LongInt;
+begin
+  if Epoch <> FInboxEpoch then
+  begin
+    FInboxEpoch := Epoch;
+    FInboxOff := False;
+  end;
+  L := nil;
+  State := IB_READ;
+  if FInboxOff then
+    State := IB_FAIL
+  else if (FConn = nil) or not FConn.Connected then
+    State := IB_DOWN
+  else
+    try
+      ReadInbox(Ask, L);
+    except
+      on Ex: Exception do
+      begin
+        { no table or column (the website's community.sql of 7.6.0 not applied) or no right: said once }
+        if (Ex is EMyError) and ((EMyError(Ex).Code = 1054) or (EMyError(Ex).Code = 1142) or
+           (EMyError(Ex).Code = 1146)) then
+        begin
+          FInboxOff := True;
+          State := IB_FAIL;
+          Report('the messages of the website cannot be read (' + Ex.Message + '): players are not told of new ' +
+            'messages until /zs_reload', True);
+        end
+        else
+        begin
+          State := IB_DOWN;
+          Report('reading the messages of the website: ' + Ex.Message, True);
+          Disconnect;
+        end;
+      end;
+    end;
+  if State <> IB_READ then
+  begin
+    SetLength(L, Length(Ask));
+    for k := 0 to High(Ask) do
+    begin
+      L[k] := Default(TInboxNews);
+      L[k].Slot := Ask[k].Slot;
+      L[k].Gen := Ask[k].Gen;
+      L[k].Profile := Ask[k].Profile;
+      L[k].State := State;
+    end;
+  end;
+  PutInbox(L);
+end;
+
+procedure TMirrorThread.PutInbox(const L: TInboxNewsList);
+var
+  k, n: LongInt;
+begin
+  EnterCriticalSection(FLock);
+  try
+    { answers the engine did not take yet stay: the newer ones come after them }
+    n := Length(FInboxNews);
+    SetLength(FInboxNews, n + Length(L));
+    for k := 0 to High(L) do
+      FInboxNews[n + k] := L[k];
+    FInboxNew := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMirrorThread.TakeInbox(out L: TInboxNewsList): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := FInboxNew;
+    L := FInboxNews;
+    FInboxNews := nil;
+    FInboxNew := False;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TMirrorThread.SubmitInbox(const Ask: TInboxAsks; Epoch: LongInt);
+begin
+  EnterCriticalSection(FLock);
+  try
+    FInboxAsk := Copy(Ask);
+    FInboxAskEpoch := Epoch;
+    FInboxHasAsk := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  RTLEventSetEvent(FWake);
+end;
+
 function TMirrorThread.TakeDecisions(out D: TMirrorDecisions): Boolean;
 begin
   EnterCriticalSection(FLock);
@@ -2058,11 +2343,13 @@ var
   B: TMirrorBatch;
   Motion: AnsiString;
   SampleMs: Int64;
-  Have, Wrote: Boolean;
-  k: LongInt;
+  Have, Wrote, HaveAsk: Boolean;
+  k, AskEpoch: LongInt;
+  Ask: TInboxAsks;
 begin
   GuardWorkerThread;
   CrashThread(CT_MIRROR);
+  AskEpoch := 0;
   while not FStop do
   begin
     RTLEventWaitFor(FWake, 1000);
@@ -2078,10 +2365,24 @@ begin
         FBatch := Default(TMirrorBatch);
         FHasBatch := False;
       end;
+      HaveAsk := FInboxHasAsk;
+      if HaveAsk then
+      begin
+        Ask := FInboxAsk;
+        AskEpoch := FInboxAskEpoch;
+        FInboxAsk := nil;
+        FInboxHasAsk := False;
+      end;
     finally
       LeaveCriticalSection(FLock);
     end;
     if FStop then Break;
+    { 7.6.0: the messages of the website of the players online, before a pass that may take a while }
+    if HaveAsk then
+    begin
+      InboxPass(Ask, AskEpoch);
+      Ask := nil;
+    end;
     if not Have then
     begin
       { Let the normal mirror pass establish/recover the connection with its usual backoff. }
@@ -2874,6 +3175,203 @@ begin
   if Batch.SendClimb then LastRunRevision := RunRevision;
 end;
 
+{ ---------------- 7.6.0: the messages of the website in the game (game thread) ---------------- }
+
+var
+  InboxAskedMs: Int64 = 0;
+  InboxGenNext: LongWord = 0;
+  { after an answer "the database is not reachable now": the players not read yet are asked again from then on }
+  InboxHoldMs: Int64 = 0;
+
+function InboxOn(E: TZSEngine): Boolean;
+begin
+  Result := E.Cfg.MessageNotices and MirrorOn(E);
+end;
+
+{ a player whose messages may be read: a person on the server whose account is known and its own (not waiting for
+  Steam, not a registered account before its /login) }
+function InboxPlayer(E: TZSEngine; S: LongInt): Boolean;
+begin
+  Result := (S >= 1) and (S <= MAX_PLAYERS) and E.Live[S].Active and E.Live[S].Human and
+    not E.Identity.IsPending(S) and not E.Identity.Slots[S].Locked and E.DB.Valid(E.Identity.ProfileIndex(S));
+end;
+
+procedure SayLines(E: TZSEngine; S: LongInt; const Lines: TInboxLines; Color: LongInt);
+var
+  k: LongInt;
+begin
+  for k := 0 to High(Lines) do
+    E.Say(S, Lines[k], Color);
+end;
+
+{ the answer of !checkmessages from what the last answer of the thread said }
+procedure InboxAnswer(E: TZSEngine; S: LongInt);
+var
+  Url: AnsiString;
+begin
+  Url := E.Cfg.WebsiteUrl;
+  if E.Extra[S].InboxReadMs = 0 then
+    E.Say(S, InboxDownText, CLR_HINT)
+  else
+    case E.Extra[S].InboxState of
+      IB_NOLINK: SayLines(E, S, InboxNoLinkLines(Url), CLR_HINT);
+      IB_FAIL: SayLines(E, S, InboxFailLines(Url), CLR_HINT);
+      IB_READ:
+        if E.Extra[S].InboxUnread > 0 then
+          SayLines(E, S, InboxListLines(E.Extra[S].InboxUnread, InboxUnpackNames(E.Extra[S].InboxNames),
+            E.Extra[S].InboxSenders, Url), CLR_HINT)
+        else
+          E.Say(S, InboxNoneText, CLR_HINT);
+    else
+      E.Say(S, InboxDownText, CLR_HINT);
+    end;
+end;
+
+{ an answer of the thread: kept for the player it was asked for; a newer message is told (after the welcome all the
+  unread ones, later the newest) unless the member wants no notices or the player asked (then the answer tells) }
+procedure InboxApply(E: TZSEngine; const N: TInboxNews; NowMs: Int64);
+var
+  S: LongInt;
+  First, Waiting: Boolean;
+begin
+  S := N.Slot;
+  if (S < 1) or (S > MAX_PLAYERS) or (N.Gen = 0) or not E.Live[S].Active or (E.Extra[S].InboxGen <> N.Gen) or
+     (E.Extra[S].InboxProfile <> N.Profile) then
+    Exit;
+  Waiting := E.Extra[S].InboxWaitMs > 0;
+  if N.State = IB_DOWN then
+  begin
+    { not read yet (a join while the connection was being made again): asked again in a moment, not in 20 s }
+    if E.Extra[S].InboxReadMs = 0 then
+    begin
+      E.Extra[S].InboxDue := True;
+      InboxHoldMs := NowMs + 3000;
+    end;
+  end
+  else
+  begin
+    First := E.Extra[S].InboxReadMs = 0;
+    E.Extra[S].InboxState := N.State;
+    E.Extra[S].InboxQuiet := N.Quiet;
+    E.Extra[S].InboxUnread := N.Unread;
+    E.Extra[S].InboxSenders := N.Senders;
+    E.Extra[S].InboxNewest := N.Newest;
+    E.Extra[S].InboxNames := InboxPackNames(N.Names);
+    E.Extra[S].InboxReadMs := NowMs;
+    if (N.State = IB_READ) and (N.Unread > 0) and (N.Newest > E.Extra[S].InboxTold) then
+    begin
+      if not N.Quiet and not Waiting and E.Cfg.MessageNotices then
+      begin
+        if First then
+          SayLines(E, S, InboxListLines(N.Unread, N.Names, N.Senders, E.Cfg.WebsiteUrl), CLR_GOOD)
+        else
+          SayLines(E, S, InboxNewLines(N.Unread, N.Names[0], E.Cfg.WebsiteUrl), CLR_GOOD);
+      end;
+      E.Extra[S].InboxTold := N.Newest;
+    end;
+  end;
+  if Waiting then
+  begin
+    E.Extra[S].InboxWaitMs := 0;
+    InboxAnswer(E, S);
+  end;
+end;
+
+{ every tick of the mirror: the answers of the thread, the commands that waited too long, and the asks - every
+  INBOX_EVERY_MS for every player, at once for one who came (after its welcome) or asked. The players to ask are
+  kept in Slots; the list for the thread is made only when it goes (this runs many times a second) }
+procedure InboxTick(E: TZSEngine; NowMs: Int64);
+var
+  L: TInboxNewsList;
+  Ask: TInboxAsks;
+  Slots: array[1..MAX_PLAYERS] of LongInt;
+  k, S, n, Id: LongInt;
+  Due: Boolean;
+begin
+  if Mirror.TakeInbox(L) then
+    for k := 0 to High(L) do
+      InboxApply(E, L[k], NowMs);
+  for S := 1 to MAX_PLAYERS do
+    if (E.Extra[S].InboxWaitMs > 0) and (NowMs - E.Extra[S].InboxWaitMs >= INBOX_WAIT_MS) then
+    begin
+      E.Extra[S].InboxWaitMs := 0;
+      if E.Live[S].Active then
+        InboxAnswer(E, S);
+    end;
+  if not E.Cfg.MessageNotices then
+    Exit;
+  Due := (InboxAskedMs = 0) or (NowMs - InboxAskedMs >= INBOX_EVERY_MS);
+  n := 0;
+  for S := 1 to MAX_PLAYERS do
+  begin
+    if not InboxPlayer(E, S) then
+      Continue;
+    { the notices come after the welcome (a spectator gets none: then at once); a command does not wait for it }
+    if not E.Extra[S].Welcomed and (E.Live[S].Team <> TEAM_SPEC) and (E.Extra[S].InboxWaitMs = 0) then
+      Continue;
+    Id := E.DB.Profiles[E.Identity.ProfileIndex(S)]^.ID;
+    { another account in the slot (a /login): what was read and told was the other one's }
+    if (E.Extra[S].InboxGen <> 0) and (E.Extra[S].InboxProfile <> Id) then
+    begin
+      E.Extra[S].InboxGen := 0;
+      E.Extra[S].InboxState := IB_NONE;
+      E.Extra[S].InboxUnread := 0;
+      E.Extra[S].InboxSenders := 0;
+      E.Extra[S].InboxNewest := 0;
+      E.Extra[S].InboxTold := 0;
+      E.Extra[S].InboxNames := '';
+      E.Extra[S].InboxReadMs := 0;
+    end;
+    if E.Extra[S].InboxGen = 0 then
+    begin
+      Inc(InboxGenNext);
+      if InboxGenNext = 0 then
+        InboxGenNext := 1;
+      E.Extra[S].InboxGen := InboxGenNext;
+      E.Extra[S].InboxProfile := Id;
+      Due := True;
+    end;
+    if E.Extra[S].InboxDue and (NowMs >= InboxHoldMs) then
+      Due := True;
+    Inc(n);
+    Slots[n] := S;
+  end;
+  if not Due or (n = 0) then
+    Exit;
+  SetLength(Ask, n);
+  for k := 0 to n - 1 do
+  begin
+    S := Slots[k + 1];
+    Ask[k].Slot := S;
+    Ask[k].Gen := E.Extra[S].InboxGen;
+    { the profile of the slot now: InboxProfile was set to it above with the number }
+    Ask[k].Profile := E.Extra[S].InboxProfile;
+    E.Extra[S].InboxDue := False;
+  end;
+  InboxAskedMs := NowMs;
+  Mirror.SubmitInbox(Ask, E.ConfigReloads);
+end;
+
+procedure InboxCommand(E: TZSEngine; Slot: LongInt);
+begin
+  if (Slot < 1) or (Slot > MAX_PLAYERS) then
+    Exit;
+  if not InboxOn(E) then
+    SayLines(E, Slot, InboxOffLines(E.Cfg.WebsiteUrl), CLR_HINT)
+  else if E.Identity.IsPending(Slot) then
+    E.Say(Slot, 'Waiting for account identification. Try again in a moment.', CLR_HINT)
+  else if not InboxPlayer(E, Slot) then
+    E.Say(Slot, 'Log in first: /login <password>', CLR_WARN)
+  else if (Mirror = nil) or (Owner <> E) then
+    E.Say(Slot, InboxDownText, CLR_HINT)
+  { read now (a message may have come a moment ago); while the answer to the last one is on its way, nothing more }
+  else if E.Extra[Slot].InboxWaitMs = 0 then
+  begin
+    E.Extra[Slot].InboxWaitMs := MonoMs;
+    E.Extra[Slot].InboxDue := True;
+  end;
+end;
+
 procedure MirrorTick(E: TZSEngine; NowMs: Int64);
 var
   Msg: AnsiString;
@@ -2909,6 +3407,8 @@ begin
   while Mirror.TakeMessage(Msg) do
     E.WriteServer('[ZitroStats] MySQL: ' + Msg);
   ApplyDecisions(E);
+  { 7.6.0: the new messages of the website of the players (zs_inbox) }
+  InboxTick(E, NowMs);
   { the fast live sample: the climbers' motion, or the chat ([MySQL] WebLiveChat) on any server; unchanged
     it is sent again every 4 s so it never expires while the server runs }
   if ((E.ClimbOn and E.Cfg.ClimbMySQL and E.Cfg.ClimbWebMotion) or E.Cfg.WebLiveChat) and

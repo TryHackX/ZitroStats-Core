@@ -29,4 +29,12 @@ foreach ($keys as $key) {
         throw new RuntimeException("Different format arguments for $key");
     }
 }
+// 7.6.0: array_replace_recursive overwrites an older word without a sound; the words of 7.6.0 add, never replace
+$older = array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(),
+    lang_words_730(), lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w());
+foreach (lang_words_760() as $language => $new) {
+    foreach (array_keys($new) as $key) {
+        if (isset($older[$language][$key])) throw new RuntimeException("7.6.0 overwrites the older $language word $key");
+    }
+}
 echo count($keys), " translation keys and format arguments matched in English and Polish.\n";

@@ -84,6 +84,7 @@ function page_admin(): void
     if (get_str('a',12)==='submissions') { require_once __DIR__.'/maplist.php'; rotation_admin(true); return; }
     if (get_str('a',12) === 'icons') { require_once __DIR__.'/appearance.php'; admin_icons(); return; }
     if (get_str('a',12) === 'music') { require_once __DIR__.'/music.php'; admin_music(); return; }
+    if (get_str('a',12) === 'sounds') { require_once __DIR__.'/sounds.php'; admin_sounds(); return; }
     if (get_str('a',12) === 'settings') { require_once __DIR__.'/settings.php'; admin_settings(); return; }
     if (get_str('a',12) === 'community') { require_once __DIR__.'/community_admin.php'; admin_community(); return; }
     if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
@@ -283,16 +284,16 @@ function admin_tabs(string $on): void
         'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'submissions' => rot_label('Map submissions', 'Nadesłane mapy'),
         'servers' => t('network_servers'), 'data' => t('data_title'),
         'gamesettings' => t('gs_title'), 'security' => t('auth_title'),
-        'icons' => t('icons_title'), 'music' => t('music_title'), 'community' => t('community_title'), 'settings' => t('settings_title')];
+        'icons' => t('icons_title'), 'music' => t('music_title'), 'sounds' => t('snd_admin_title'), 'community' => t('community_title'), 'settings' => t('settings_title')];
     $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
         'servers' => 'server', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
-        'community' => 'community', 'settings' => 'settings'];
+        'sounds' => 'volume', 'community' => 'community', 'settings' => 'settings'];
     // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
     // the map packages of the players only where a rotation folder takes them (rotation_dirs)
     $subs = rotation_dir(server_id()) ? ['submissions'] : [];
     $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
         t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
-        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'community', 'settings']];
+        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'settings']];
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     // on a narrow screen the list folds under a button that names the open page (app.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'

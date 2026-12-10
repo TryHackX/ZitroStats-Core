@@ -1,8 +1,20 @@
-# ZitroStats 7.5.4 installation and upgrade guide
+# ZitroStats 7.6.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.5.4 to 7.6.0
+
+The website, the library and `main.pas` change. The map rotation worker stays as in 7.5.4.
+
+1. Apply the website grants as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). They create the tables of the comments and their votes, of the conversations, their messages and their "typing" marks, of the friends, of the blocks and of the reports of comments and messages, and the game profiles of each member (the game reads them to tell a player of new messages), and add to `zs_web_members` the choices of a member (who may write to it and invite it, which comments it hears of, whether the game tells it of new messages, its sounds), the mutes of its comments and messages and the day of its first action (`tools/community.sql`; running it again changes nothing).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website), the new folders `assets/emoji` and `assets/sounds` included.
+3. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.6.0 started`.
+4. Give each game the address of the website: `WebsiteUrl` in `[Messages]` of `settings.ini` (or **Admin → Game settings**), for example `https://stats.example.com`, at most 80 characters. Without it the welcome line of the website is not shown and the notices of messages name no address.
+5. Look through the new groups of **Admin → Community** (Editor, Comments, Messages, Friends, Content reports) and **Admin → Sounds**. Everything is on from the start; a player may get messages from friends only unless it chooses otherwise, and hears sounds only once it turns them on.
+
+**What changes.** In the game a player hears of new messages on the website, who sent them and where to read them, after the welcome and when one comes (`[Messages] MessageNotices`; each player may turn it off in **Privacy** on the website), and `!checkmessages` (`!newmessages`) asks at any time; a new line greets a joining player with the address of the website (`[Messages] SiteWelcome`, `SiteWelcomeText`). Each member picks the sounds of its messages and notifications in **Player account → Sounds**, and **Admin → Sounds** uploads more and picks the defaults. The music under a replay has a button that mutes it. Signed-in players comment on runs and maps in threads with replies, votes and mentions; write private messages (**Player account → Messages**, the envelope in the header counts the unread ones); invite friends and block players (**Player account → Friends**, and the buttons beside the name on a player's profile); and report comments and messages. Comments and messages take BBCode or Markdown, with a preview and emoji, and no attachments. The moderation gets the tabs **Content reports** and **Comments**, and a player sees its blocks, mutes and warnings in **Player account → Account standing**. When two accounts of one person join, their comments, friends, blocks, conversations and reports follow the new account. [website/README.md](website/README.md#comments-messages-friends-and-reports) describes it all.
 
 ## Upgrade from 7.5.3 to 7.5.4
 
@@ -264,3 +276,4 @@ The in-game lists !top, !topruns, !topmeall and !recent show available route war
 - Open a known map, a run, the run list and the admin review queue. Click a pending time and its comparison record. The two links identify different runs when a previous approved record exists.
 - Play a replay and check the view counter. Web playback is deduplicated for 30 minutes per viewer and run. Offline playback of a downloaded demo cannot be counted. Run reports are managed in **Admin → Reports**.
 - Test the rotation with a small copy first. Check the ZIP manifest, confirm a known map loads and verify that the panel reports the edit as loaded. Preserve game files, configuration, SQL data, private web state and pending submissions in backups.
+- With two player accounts, write a comment under a run and answer it from the other account (the first one gets a notification), send a message to the other account and report it: the report waits in **Moderation → Content reports**.

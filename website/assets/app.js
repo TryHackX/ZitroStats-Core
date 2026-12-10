@@ -144,6 +144,10 @@ function askDialog(opts) {
       field = document.createElement('input');
       field.type = 'text';
       field.maxLength = opts.field.max || 200;
+      // 7.6.0: a value to start from and a hint (the address of a link in the editor, assets/social.js)
+      if (opts.field.value) field.value = opts.field.value;
+      if (opts.field.placeholder) field.placeholder = opts.field.placeholder;
+      if (opts.field.inputMode) field.inputMode = opts.field.inputMode;
       field.autocomplete = 'off';
       field.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ok.click(); } });
       label.append(caption, field);
@@ -627,18 +631,18 @@ document.addEventListener('DOMContentLoaded', function () {
     var pick = box.querySelector('[data-music-pick]'), volume = box.querySelector('[data-music-volume]');
     var seek = box.querySelector('[data-music-seek]'), seekRow = box.querySelector('.music-seek');
     var nowText = box.querySelector('[data-music-now]'), lengthText = box.querySelector('[data-music-length]');
-    var levelText = box.querySelector('[data-music-level]');
+    var levelText = box.querySelector('[data-music-level]'), mute = box.querySelector('[data-music-mute]');
     var audio = new Audio(), playing = false, run = null, begun = false, seeking = false, fade = 0, fading = 1, graph = null;
     audio.loop = true;
     audio.preload = 'metadata';
     function kept(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
     function keep(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* private mode */ } }
-    var track = kept('zs-music-track'), level = kept('zs-music-volume');
+    var track = kept('zs-music-track'), level = kept('zs-music-volume'), muted = kept('zs-music-muted') === '1';
     if (track && Array.prototype.some.call(pick.options, function (o) { return o.value === track; })) pick.value = track;
     if (level !== null && level !== '' && !isNaN(level)) volume.value = level;
     function loud() { return Math.min(1.5, Math.max(0, volume.value / 100)); }
     function applyVolume() {
-      var v = loud() * fading;
+      var v = muted ? 0 : loud() * fading;
       if (graph) { audio.volume = 1; graph.gain.gain.value = v; }
       else audio.volume = Math.min(1, v);
       if (levelText) levelText.textContent = volume.value + '%';
@@ -655,6 +659,22 @@ document.addEventListener('DOMContentLoaded', function () {
         source.connect(gain); gain.connect(limit); limit.connect(ctx.destination);
         graph = {ctx: ctx, gain: gain};
       } catch (e) { graph = null; }
+      applyVolume();
+    }
+    // the button beside the slider mutes and unmutes; the music plays on silently, in step with the run
+    function paintMute() {
+      if (!mute) return;
+      var words = mute.getAttribute(muted ? 'data-label-unmute' : 'data-label-mute') || '', icon = mute.querySelector('.fa-solid');
+      mute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+      mute.setAttribute('aria-label', words);
+      mute.title = words;
+      if (icon) { icon.classList.toggle('fa-volume-high', !muted); icon.classList.toggle('fa-volume-xmark', muted); }
+      box.classList.toggle('muted', muted);
+    }
+    function setMuted(on) {
+      muted = on;
+      keep('zs-music-muted', on ? '1' : '0');
+      paintMute();
       applyVolume();
     }
     function clock(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
@@ -716,7 +736,10 @@ document.addEventListener('DOMContentLoaded', function () {
       seeking = false;
     });
     pick.addEventListener('change', function () { keep('zs-music-track', pick.value); sync(); });
+    if (mute) mute.addEventListener('click', function () { setMuted(!muted); });
     volume.addEventListener('input', function () {
+      // moving the volume means hearing it
+      if (muted) setMuted(false);
       boost();
       if (graph && graph.ctx.state === 'suspended' && playing) graph.ctx.resume();
       applyVolume();
@@ -725,6 +748,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // on the card, not the viewer: opening another demo file puts a new viewer in its place
     card.addEventListener('zs-replay', function (e) { playing = !!e.detail.playing; run = e.detail; sync(); });
     document.addEventListener('visibilitychange', function () { if (document.hidden) audio.pause(); else if (playing) sync(); });
+    paintMute();
     applyVolume();
     // a track kept from an earlier visit: its length shows before the replay plays
     if (pick.value) sync();

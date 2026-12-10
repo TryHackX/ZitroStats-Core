@@ -162,7 +162,8 @@ function player_head(string $title, string $presence, string $rating): string
 // 7.5.0: the name of the player with the button "Follow" beside it (lib/follows.php)
 function player_name_row(string $h1, int $sid, int $id, string $name): string
 {
-    $follow = follow_button($sid, $id, $name);
+    // 7.6.0: beside it the friendship, the message and the block (lib/people.php)
+    $follow = follow_button($sid, $id, $name) . people_profile_buttons($sid, $id);
     return $follow === '' ? $h1 : '<div class="player-name-row">' . $h1 . $follow . '</div>';
 }
 

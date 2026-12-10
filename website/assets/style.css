@@ -319,6 +319,13 @@ button.ghost { color: var(--bad); }
 .music-seek { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 16rem; min-width: 0; max-width: 28rem; }
 .music-seek[hidden] { display: none; }
 .replay-music .music-seek input[type=range] { flex: 1; width: auto; min-width: 6rem; }
+/* 7.6.0: the volume: a button that mutes, then the slider in its label */
+.music-volume { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.replay-music .music-volume > label { gap: 8px; min-width: 0; }
+.music-mute { flex: none; padding: 4px 7px; border-color: transparent; background: none; color: inherit; font-weight: 400; }
+.music-mute:hover, .music-mute:focus-visible { border-color: var(--line); color: var(--ink); }
+.music-mute[aria-pressed=true] { color: var(--ink); }
+.replay-music.muted .music-volume input[type=range], .replay-music.muted .music-volume output { opacity: .45; }
 .music-time, .music-volume output { font-variant-numeric: tabular-nums; font-size: 12px; min-width: 2.6em; text-align: center; }
 .music-volume output { min-width: 3.2em; text-align: end; }
 @media (max-width: 36rem) {
@@ -326,6 +333,7 @@ button.ghost { color: var(--bad); }
   .replay-music > label:first-child { flex: 1 1 100%; }
   .replay-music > label:first-child select { flex: 1; max-width: none; min-width: 0; }
   .music-seek, .music-volume { flex: 1 1 100%; max-width: none; }
+  .replay-music .music-volume > label { flex: 1; }
   .replay-music .music-volume input[type=range] { flex: 1; width: auto; }
 }
 .music-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
