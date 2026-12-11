@@ -16,6 +16,11 @@ const RT_MENTIONS_MAX = 5;
 const RT_SPOILERS_MAX = 100;
 const RT_NEST = 6;
 const RT_BYTES = ['comment' => 60000, 'pm' => 80000];
+// 7.7.0 (audit WWW-17): a Markdown table has at most RT_TABLE_COLS columns, and all the tables of one text at most
+// RT_TABLE_CELLS cells (every row is made as wide as the table): a table past them stays as its text. Without them a
+// short text of one wide row of dashes and many empty rows made millions of cells.
+const RT_TABLE_COLS = 50;
+const RT_TABLE_CELLS = 5000;
 const RT_COLORS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown', 'gray'];
 
 final class RtDoc
@@ -27,6 +32,8 @@ final class RtDoc
     /** @var array<int,true> */
     public array $mentions = [];
     public int $spoilers = 0;
+    /** the cells of the tables made so far (RT_TABLE_CELLS) */
+    public int $cells = 0;
 
     public function __construct(public bool $plainLinks = false)
     {
@@ -466,6 +473,11 @@ function rt_md_tables(RtDoc $d, string $s): string
             $align[] = $l && $r ? 'center' : ($r ? 'right' : ($l ? 'left' : ''));
         }
         $count = count($align);
+        $lines = array_filter(explode("\n", trim($m[3])), static fn(string $line): bool => trim($line) !== '');
+        // the cells the table would have, counted before one is made: past the limits the table stays as its text
+        $need = $count * (count($lines) + 1);
+        if ($count > RT_TABLE_COLS || $d->cells + $need > RT_TABLE_CELLS) return $m[0];
+        $d->cells += $need;
         $row = static function (array $vals, string $tag) use ($d, $align, $count): string {
             $vals = array_slice(array_pad($vals, $count, ''), 0, $count);
             $out = '';
@@ -475,9 +487,7 @@ function rt_md_tables(RtDoc $d, string $s): string
             return $d->hold('<tr>', true) . $out . $d->hold('</tr>', true);
         };
         $html = $row($cells($m[1]), 'th');
-        foreach (explode("\n", trim($m[3])) as $line) {
-            if (trim($line) !== '') $html .= $row($cells($line), 'td');
-        }
+        foreach ($lines as $line) $html .= $row($cells($line), 'td');
         return $d->hold('<div class="rt-table-wrap"><table class="rt-table">', true) . $html . $d->hold('</table></div>', true) . "\n";
     }, $s) ?? $s;
 }
@@ -885,15 +895,25 @@ function rt_limits(string $place): array
 
 // What is wrong with a text about to be saved, in the reader's words, or null. Counted on the source, as the editor
 // counts; the links on what the renderer makes of it, so no way of writing one goes uncounted.
-function rt_problem(string $body, string $format, string $place): ?string
+// $linkCount: the links of the text counted already by the caller (null: counted here).
+function rt_problem(string $body, string $format, string $place, ?int $linkCount = null): ?string
 {
-    [$max, $bytes, $lines, $links] = rt_limits($place);
+    if (($problem = rt_size_problem($body, $place)) !== null) return $problem;
+    $links = rt_limits($place)[3];
+    $c = $linkCount ?? rt_link_count(rt_html($body, $format, false, static fn(array $ids): array => []));
+    if ($c > $links) return $links === 0 ? t('rt_no_links') : t('rt_too_many_links', $c, $links);
+    return null;
+}
+
+// What is wrong with the size of a text (empty, too long, too many lines), or null: checked on the source alone, before
+// anything is drawn of it (7.7.0, audit WWW-17: the preview checks it first)
+function rt_size_problem(string $body, string $place): ?string
+{
+    [$max, $bytes, $lines] = rt_limits($place);
     if (trim($body) === '') return t('rt_empty');
     $n = mb_strlen($body, 'UTF-8');
     if ($n > $max || strlen($body) > $bytes) return t('rt_too_long', fmt_num($n), fmt_num($max));
     if ($lines > 0 && ($l = substr_count($body, "\n") + 1) > $lines) return t('rt_too_many_lines', $l, $lines);
-    $c = rt_link_count(rt_html($body, $format, false, static fn(array $ids): array => []));
-    if ($c > $links) return $links === 0 ? t('rt_no_links') : t('rt_too_many_links', $c, $links);
     return null;
 }
 

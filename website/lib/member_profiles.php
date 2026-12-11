@@ -29,16 +29,38 @@ const MEMBER_PROFILES_SEED = 'INSERT IGNORE INTO zs_web_member_profiles (server_
 // Admin -> Community switched the messages of the website off or on. Off: the map is emptied, so no player hears in
 // the game of messages the website does not show. On: every member's home and social profile at once, the other
 // profiles of a member when it next uses the website (the memo of each member is forgotten, so that is the next pulse).
-function member_profiles_switch(bool $on): void
+// 7.7.0 (audit WWW-06): true when it was done. A failure is said to the admin, and while the messages are off the map
+// is emptied again at every save of the settings and by the hourly clean-up (member_profiles_settle) until it is.
+function member_profiles_switch(bool $on): bool
 {
     static $ok = null;
-    if (!($ok ??= has_table('zs_web_member_profiles'))) return;
+    if (!($ok ??= has_table('zs_web_member_profiles'))) return true;
     try {
         q($on ? MEMBER_PROFILES_SEED : 'DELETE FROM zs_web_member_profiles');
         if (function_exists('apcu_enabled') && apcu_enabled() && class_exists('APCUIterator')) apcu_delete(new APCUIterator('/^zs_mp_/'));
+        return true;
     } catch (Throwable $e) {
         error_log('ZitroStats website: member profiles: ' . $e->getMessage());
+        return false;
     }
+}
+
+// 7.7.0 (audit WWW-06): while the messages of the website are off the game is told of none, so a map left behind (an
+// emptying that failed, the table made by tools/community.sql while they were off) is emptied. true: nothing is left.
+function member_profiles_left(): bool
+{
+    return !community_set('pm_enabled') && has_table('zs_web_member_profiles') && (bool) val('SELECT 1 FROM zs_web_member_profiles LIMIT 1');
+}
+
+function member_profiles_settle(): bool
+{
+    try {
+        if (!member_profiles_left()) return true;
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: member profiles: ' . $e->getMessage());
+        return false;
+    }
+    return member_profiles_switch(false);
 }
 
 // The profiles a signed-in viewer has now: [[server, profile], ...], one each, sorted

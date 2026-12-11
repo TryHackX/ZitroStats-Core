@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.6.1');
+define('ZS_WEB_VERSION', '7.7.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -93,6 +93,8 @@ require __DIR__ . '/social_merge.php';
 // 7.6.0: the profiles of the game of each member, for the game's message notices; the sounds of the notifications
 require __DIR__ . '/member_profiles.php';
 require __DIR__ . '/sounds.php';
+// 7.7.0: the e-mails of the website and of the game (zs_web_mail, tools/mail-worker.php)
+require __DIR__ . '/mail.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
 // (7.4.0: a map's report and the package form of All maps)
@@ -158,7 +160,7 @@ if (isset($_COOKIE[session_name()]) || !in_array($_SERVER['REQUEST_METHOD'] ?? '
 }
 // 7.5.0: the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
 // only while one is asked (the admin login asks one, a wrong password of this session, an account with many)
-if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security'], true)
+if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail'], true)
     && ($reauthChallenge = admin_reauth_captcha()) !== null) {
     send_csp(' ' . CAPTCHA_PROVIDERS[$reauthChallenge['provider']][5]);
 }

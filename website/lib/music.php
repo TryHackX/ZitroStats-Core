@@ -179,14 +179,45 @@ function music_store(string $path, int $size, string $title, bool $uploaded): ar
     if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) throw new RuntimeException('cannot create ' . $dir);
     return music_locked(static function () use ($path, $size, $title, $kind, $uploaded): array {
         $list = music_tracks(true);
+        music_orphans_sweep();
         music_room($size, $list, 0, true);
         $t = ['id'=>bin2hex(random_bytes(8)), 'kind'=>$kind, 'title'=>music_title($title), 'size'=>$size, 'on'=>true];
         $stored = $uploaded ? move_uploaded_file($path, music_file($t)) : rename($path, music_file($t));
         if (!$stored) throw new RuntimeException('cannot store the uploaded track');
         $list[] = $t;
-        music_save($list);
+        try {
+            music_save($list);
+        } catch (Throwable $e) {
+            // 7.7.0 (audit WWW-16): a list that cannot be written keeps the old one (write_site_file), so the file goes
+            // too: no track off the list and outside its limits
+            @unlink(music_file($t));
+            throw $e;
+        }
         return $t;
     });
+}
+
+// 7.7.0 (audit WWW-16): the files of the music folder without their track in the list (a stop between the file and
+// the list, or between a removal from the list and its file) go. Called under the lock of the list, where every
+// change of the list is made: a file without its track is no upload under way. A file of the last ten minutes stays,
+// and without a list that reads (none, or a broken one) nothing goes: the files may be all that is left.
+function music_orphans_sweep(): int
+{
+    $dir = site_state_path('music');
+    $raw = is_file(site_state_path('music.json')) ? json_decode((string) @file_get_contents(site_state_path('music.json')), true, 8) : null;
+    if (!is_dir($dir) || !is_array($raw)) return 0;
+    $known = [];
+    foreach ($raw as $t) {
+        if (is_array($t) && is_string($t['id'] ?? null) && is_string($t['kind'] ?? null)) $known[$t['id'] . '.' . $t['kind']] = true;
+    }
+    $gone = 0;
+    foreach ((array) scandir($dir) as $name) {
+        $name = (string) $name;
+        if (isset($known[$name]) || !preg_match('/^[0-9a-f]{16}\.(?:' . implode('|', array_keys(MUSIC_TYPES)) . ')$/D', $name)) continue;
+        $file = $dir . DIRECTORY_SEPARATOR . $name;
+        if (time() - (int) @filemtime($file) >= 600 && @unlink($file)) $gone++;
+    }
+    return $gone;
 }
 
 // the form without the script: one file in one request (PHP's limits apply)

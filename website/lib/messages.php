@@ -318,6 +318,15 @@ function pm_send(array $viewer, array $to, string $body, string $format): array
         q('DELETE FROM zs_web_pm_typing WHERE thread_id=? AND member_id=?', [(int) $t['id'], $mid]);
         social_event($me, 'pm');
         if ($new) social_event($me, 'pmnew');
+        // 7.7.0: by e-mail too, when the other side chose it (lib/mail.php: one of a kind every few minutes)
+        $otherHex = (string) ($other['owner_hex'] ?? '');
+        if ($otherHex !== '' && function_exists('mail_notify')) {
+            // the name the page shows for the sender: the profile it chose for messages (Privacy), not the one of this server
+            $from = trim((string) (people_card($mid)['name'] ?? ''));
+            if ($from === '') $from = trim((string) ($me['display'] ?? ''));
+            if ($from === '') $from = '#' . $mid;
+            mail_notify([$otherHex], 'pm', 0, '', '', static fn(): array => ['messages', t('mail_pm_text', $from), url(['p' => 'messages', 'with' => $mid])]);
+        }
         return ['id'=>$id, 'thread'=>(int) $t['id'], 'other'=>$oid, 'member'=>$me];
     });
 }

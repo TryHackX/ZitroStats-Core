@@ -114,6 +114,17 @@ The players get notifications of the decisions, of their ratings a moderator hid
 
 **Who decided a run.** The page of a run says who approved or rejected it: an admin, a moderator, the server console, a player in the game or the automatic rules. When **Admin → Community** lets them, the moderators approve and reject the runs waiting for a decision on the run's page (**Moderation → Runs** lists them), never their own nor one with them in its squad, and the runner hears of the decision once the game applied it.
 
+### E-mails
+
+The website sends the e-mails of the game servers and of its own members from one outbox (the table `zs_web_mail`, made by `tools/mail.sql`):
+
+- **From the game.** With `[Mail] Method = website` (the default since 7.7.0) a game server writes each e-mail into the outbox through its own database connection instead of sending it: the codes of `/setemail` and `/forgotpass`, and the security notices of its accounts (a password changed, reset with a code, set by an admin or removed; the recovery address changed, told to the old address). The row holds the kind and its values, never a finished text; a code that expired while it waited is not sent, and a sent e-mail keeps no code and only a hidden address.
+- **For the members.** In **Player account → Privacy → E-mail notifications** a member chooses which notifications also come by e-mail (private messages, friends, replies and mentions, moderation, requests, runs, followed players, a beaten time; the admin chooses the kinds on offer). Nothing is sent until it chooses, an e-mail goes only to the verified address (`/verifyemail`) of a game account the member owns on the website, at most `member_day` a day and one per `gap_minutes` per kind, in the member's language, and each has a link that turns that kind off at once (also as `List-Unsubscribe` with one click, signed with the site's key, no sign-in needed).
+
+**The mail worker.** `tools/mail-worker.php` takes the outbox: `--loop` as a service of the website's user (`tools/zitrostats-mail.service`, hardened, with only `data_dir` writable; `install.py web --mail-worker` fills it in), or `--once` every minute from a scheduled task. One worker runs at a time (a database lock), a row is sent once (a pass takes it as `sending`, then `sent` or `failed` with the reason), and failed e-mails are tried again three times with growing gaps. `--test <address>` sends a test e-mail from the command line. An e-mail that waited two days is not sent any more, and rows older than `keep_days` (30) are removed.
+
+**Admin → Mail** turns the sending on and off; sets the sender (an address of your domain with SPF, DKIM and DMARC, or the e-mails end in spam), the reply address, the language of the game's e-mails and the site address in the links (`public_base_url` by default); the way out: PHP's `mail()` through the machine's mail server, or an SMTP server (STARTTLS on 587 or TLS on 465, `AUTH PLAIN` or `LOGIN`; a login without TLS only to the same machine) whose password is read from `config.php` only (`'mail' => ['smtp_pass' => '...']`); the kinds of notifications members may choose and the limits. It shows whether the worker runs, the queue, and the log of the last e-mails with hidden addresses and the reason of each failure, and sends a test e-mail to an address given there. Saving asks for the admin's password again.
+
 ### Comments, messages, friends and reports
 
 Signed-in players write comments and private messages, keep friends and block players. Everything is set in **Admin → Community** (groups Editor, Comments, Messages, Friends and Content reports), and works from the tables of 7.6.0 in `tools/community.sql`; without them the website runs as before.
@@ -132,7 +143,7 @@ Signed-in players write comments and private messages, keep friends and block pl
 
 **In the game.** The game tells a player of new messages on the website, who sent them and where to read them, after its welcome on joining and when a new one comes, and answers `!checkmessages` (`!newmessages`). The website keeps which game profiles belong to each member in `zs_web_member_profiles` (when a member signs in, writes or is written to, and when accounts merge), and the library reads the unread messages the way the header counts them, every 20 s for the players on the server, over its MySQL connection. A member may turn the notices off in **Privacy** (`pm_game`); the server's switch is `[Messages] MessageNotices`, the address `[Messages] WebsiteUrl`. While the messages of the website are off (**Admin → Community**) the game tells of none: switching them off empties `zs_web_member_profiles`, switching them on fills it again with every member's home and social profile (the other profiles of a member come back as it uses the website).
 
-**Merged accounts.** When two accounts of one person join (a profile linked to a Steam account, a merge of the game), comments, votes, friends, blocks, conversations and reports follow the new account; two conversations with the same player become one.
+**Merged accounts.** When two accounts of one person join (a profile moved into a Steam account, a merge of the game), comments, votes, friends, blocks, conversations and reports follow the new account once the game has merged them - also when nobody opens the page then; a merge the game refuses changes nothing on the website. Two conversations with the same player become one.
 
 ## Setting it up
 
@@ -226,6 +237,8 @@ Demo links of the runs: set `demo_url` to the address the server's `demos` folde
 | `assets/` | the style, the small script of every page, the replay viewer |
 | `tools/hash-password.php` | the password hash of an admin (command line only) |
 | `tools/upload-credits.php` | reads at once who sent the maps of the approved packages (command line only, as the website's user, never as root) |
+| `tools/mail-worker.php` | sends the e-mails of the outbox (`--loop`, `--once`, `--test <address>`; as the website's user, never as root) |
+| `tools/mail.sql`, `tools/zitrostats-mail.service` | the tables of the e-mails; the service of the mail worker |
 
 
 ### Odtworzenia i zgłoszenia runów

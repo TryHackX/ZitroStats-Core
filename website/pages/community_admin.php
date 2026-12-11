@@ -52,11 +52,14 @@ function admin_community(): void
                             $values[$key] = $kind === 'bool' ? isset($_POST[$key]) : ($kind === 'servers' ? (is_array($_POST[$key] ?? null) ? $_POST[$key] : []) : post_str($key, 12));
                         }
                     }
-                    // 7.6.0: the game tells new messages only while the website shows them (lib/member_profiles.php)
+                    // 7.6.0: the game tells new messages only while the website shows them (lib/member_profiles.php). 7.7.0
+                    // (audit WWW-06): while they stay off every save empties what is left of the map, and a failure is said
                     $pmWas = (bool) community_set('pm_enabled');
                     community_save($values);
-                    if ((bool) $values['pm_enabled'] !== $pmWas) member_profiles_switch((bool) $values['pm_enabled']);
-                    flash('ok', t('cm_saved'));
+                    $pmNow = (bool) $values['pm_enabled'];
+                    $mapped = $pmNow !== $pmWas ? member_profiles_switch($pmNow) : member_profiles_settle();
+                    if ($mapped) flash('ok', t('cm_saved'));
+                    else flash('warn', t($pmNow ? 'cm_saved_pm_seed' : 'cm_saved_pm_map'));
                     $anchor = '#settings';
                 } elseif ($action === 'grant') {
                     flash('ok', community_grant((int) post_str('sid', 9), post_str('profile', 64)));
@@ -147,7 +150,10 @@ function admin_community(): void
     $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
         'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
         'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report'];
+    // 7.7.0 (audit WWW-06): the messages are off, but the game still has whom to tell of them (an emptying failed)
+    try { $pmLeft = member_profiles_left(); } catch (Throwable $e) { $pmLeft = false; }
     echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'
+        . ($pmLeft ? '<p class="note warn">' . h(t('cm_pm_map_left')) . '</p>' : '')
         . '<form method="post" class="form cm-settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">';
     foreach (community_form_fields() as $group => $fields) {
         $switches = '';

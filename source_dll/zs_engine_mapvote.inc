@@ -1378,7 +1378,7 @@ var
   Left, NoSpawn: LongInt;
 begin
   NoSpawn := (Asked shr 2) and 3;
-  Left := Asked and 3 and not Done and not NoSpawn and not ((Asked shr 4) and 3);
+  Left := Asked and 3 and not Done and not NoSpawn and not ((Asked shr 4) and 3) and not ((Asked shr 6) and 3);
   Done := Done and 3;
   if Done = 3 then
     Broadcast('Both flags are back in their bases.', CLR_GOOD)
@@ -1394,6 +1394,12 @@ begin
   if (Asked shr 4) and 3 <> 0 then
     NotifyAdmins(Format('[ZitroStats] !resflag: %s was not moved (its object slot could not be kept).',
       [FlagsName((Asked shr 4) and 3)]), CLR_WARN);
+  { 7.7.0 (G-05): main.pas of 7.7.0 tells when the old flag was taken away and the new one did not come, or stands
+    in another object slot }
+  if (Asked shr 6) and 3 <> 0 then
+    NotifyAdmins(Format('[ZitroStats] !resflag: %s was taken away, but the server did not put the new one in its ' +
+      'object slot - if a flag is missing or does not count, /restart the map.', [FlagsName((Asked shr 6) and 3)]),
+      CLR_BAD);
 end;
 
 function TZSEngine.MapVoteCancel: Boolean;
@@ -1467,6 +1473,9 @@ procedure TZSEngine.MapVoteOnMapBefore;
 begin
   FClimbAdvanceTick := 0;
   MV.ChangingUntil := GameTick + MV_CHANGING_TICKS;
+  { 7.7.0: the new map is known only at MapAfter - the passed vote waits there to be compared }
+  if MV.ChangeTarget <> '' then
+    MV.ChangeExpect := MV.ChangeTarget;
   MV.ChangeTarget := '';
   if MV.Active then
     MvFinish('cancelled', Format('The map is changing: the vote for %s is over.', [MV.Target]), CLR_WARN);
@@ -1475,6 +1484,16 @@ end;
 procedure TZSEngine.MapVoteOnMapAfter(const NewMap: AnsiString);
 begin
   MV.ChangingUntil := 0;
+  { 7.7.0: another change came first (an admin, the end of the match): the players know what they voted
+    for, the admins hear once that it was not carried out }
+  if (MV.ChangeExpect <> '') and (NewMap <> '') and not SameText(MV.ChangeExpect, NewMap) then
+  begin
+    NotifyAdmins(Format('[ZitroStats] map vote: the server changed to %s instead of %s, the map the vote passed for.',
+      [NewMap, MV.ChangeExpect]), CLR_WARN);
+    WriteServer(Format('[ZitroStats] map vote: the server changed to %s instead of %s, the map the vote passed for.',
+      [NewMap, MV.ChangeExpect]));
+  end;
+  MV.ChangeExpect := '';
   MV.ChangeTarget := '';
   { a script that starts sends the map it finds, the one already played: no change }
   if (MV.CurMap <> '') and not SameText(MV.CurMap, NewMap) then

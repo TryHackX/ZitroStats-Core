@@ -175,7 +175,8 @@ function submit_run_report(array $run): void
                 q('INSERT INTO zs_web_report_senders(sender) VALUES(UNHEX(?)) ON DUPLICATE KEY UPDATE sender=VALUES(sender)',[$key]);
                 $blocked=(bool)val('SELECT banned FROM zs_web_report_senders WHERE sender=UNHEX(?) FOR UPDATE',[$key]) || $blocked;
             }
-            $count=val('SELECT COUNT(*) FROM zs_web_run_reports WHERE created>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AND (actor=UNHEX(?) OR network=UNHEX(?))',[$actor,$network]);
+            // 7.7.0 (audit WWW-15): the reports of runs and of maps together, as the form of a map counts them
+            $count=report_senders_recent($actor,$network);
             if ($blocked) $message='report_blocked';
             elseif ($count>=3) $message='report_limit';
             elseif (val('SELECT 1 FROM zs_web_run_reports WHERE server_id=? AND run_id=? AND run_date=? AND actor=UNHEX(?)',[server_id(),$run['run_id'],$run['run_date'],$actor])) $message='report_duplicate';

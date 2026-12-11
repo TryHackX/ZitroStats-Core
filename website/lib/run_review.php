@@ -206,21 +206,32 @@ function run_notices_sync(int $sid): void
             return;
         }
         $to = $last;
-        foreach (rows("SELECT d.id, d.run_id, d.action, d.reason, d.admin, d.result, d.applied_at, d.created_at<NOW()-INTERVAL 1 DAY AS stale,
-            r.map_name, r.ms, r.account_id FROM zs_climb_decisions d
-            LEFT JOIN zs_climb_runs r ON r.server_id=d.server_id AND r.run_id=d.run_id
-            WHERE d.server_id=? AND d.id>? AND d.run_id>0 AND d.action IN ('approve','reject') ORDER BY d.id LIMIT 200", [$sid, $last]) as $d) {
-            if ($d['applied_at'] === null && !(int) $d['stale']) break;
-            $to = (int) $d['id'];
-            if ($d['applied_at'] === null || !str_starts_with((string) $d['result'], 'ok') || (int) $d['account_id'] <= 0) continue;
-            // the account of the runner, signed in with Steam or with the game's own account
-            $owner = community_profile_owner($sid, (int) $d['account_id']);
-            if ($owner === null) continue;
-            $who = preg_match('/^mod:#([1-9][0-9]{0,9})$/D', (string) $d['admin'], $m) ? 'mod:' . $m[1] : 'admin';
-            notify([$owner], $d['action'] === 'approve' ? 'run_ok' : 'run_no', $sid, (string) $d['map_name'],
-                (int) $d['run_id'] . '|' . (int) $d['ms'] . '|' . $who . '|' . trim((string) $d['reason']));
+        // 7.7.0 (audit WWW-02): the cursor is a file written after the notices, so a stop or a failed write between them
+        // went over the same decisions again. The cursor now moves past a decision only once its notice is written (and
+        // is saved also when a later one fails), and a runner who already has the notice of a decision gets no second one.
+        try {
+            foreach (rows("SELECT d.id, d.run_id, d.action, d.reason, d.admin, d.result, d.applied_at, d.created_at<NOW()-INTERVAL 1 DAY AS stale,
+                r.map_name, r.ms, r.account_id FROM zs_climb_decisions d
+                LEFT JOIN zs_climb_runs r ON r.server_id=d.server_id AND r.run_id=d.run_id
+                WHERE d.server_id=? AND d.id>? AND d.run_id>0 AND d.action IN ('approve','reject') ORDER BY d.id LIMIT 200", [$sid, $last]) as $d) {
+                if ($d['applied_at'] === null && !(int) $d['stale']) break;
+                // the account of the runner, signed in with Steam or with the game's own account
+                $owner = $d['applied_at'] === null || !str_starts_with((string) $d['result'], 'ok') || (int) $d['account_id'] <= 0
+                    ? null : community_profile_owner($sid, (int) $d['account_id']);
+                if ($owner !== null) {
+                    $who = preg_match('/^mod:#([1-9][0-9]{0,9})$/D', (string) $d['admin'], $m) ? 'mod:' . $m[1] : 'admin';
+                    $kind = $d['action'] === 'approve' ? 'run_ok' : 'run_no';
+                    $detail = mb_substr((int) $d['run_id'] . '|' . (int) $d['ms'] . '|' . $who . '|' . trim((string) $d['reason']), 0, 400);
+                    if (!val('SELECT 1 FROM zs_web_notifications WHERE owner=UNHEX(?) AND kind=? AND server_id=? AND detail=? LIMIT 1',
+                        [$owner, $kind, $sid, $detail])) {
+                        notify([$owner], $kind, $sid, (string) $d['map_name'], $detail);
+                    }
+                }
+                $to = (int) $d['id'];
+            }
+        } finally {
+            if ($to !== $last) write_site_file($file, json_encode(['last'=>$to]));
         }
-        if ($to !== $last) write_site_file($file, json_encode(['last'=>$to]));
     } finally {
         val('SELECT RELEASE_LOCK(?)', [$lock]);
     }

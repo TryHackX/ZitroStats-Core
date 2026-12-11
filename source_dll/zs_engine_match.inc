@@ -313,7 +313,12 @@ end;
 procedure TZSEngine.EvPlayerScore(var E: TZSEvent);
 begin
   if SlotValid(E.Slot) then
+  begin
     Live[E.Slot].MatchScore := E.I[0];
+    { 7.7.0: the deaths of the scoreboard too - a tie of a free-for-all is decided by them }
+    Live[E.Slot].MatchBoardDeaths := E.I[1];
+    Live[E.Slot].MatchBoardSent := True;
+  end;
 end;
 
 procedure TZSEngine.EvMapBefore(var E: TZSEvent);
@@ -346,6 +351,13 @@ begin
   { a map shorter than the check: the previous map's players are counted now }
   FinishStayCheck;
   StartStayCheck;
+  { 7.7.0: Survival CTF - the point that ended the match may have come after the last look of EvTick: its
+    round is counted here, once (EvTick stored the scores it counted), before the scores of this event
+    replace them. MxMapBefore then sees the point and records no round cut short. }
+  if StatsOn and TeamGame and Match.Survival and (Match.GameStyle = GS_CTF) and Match.ScoreKnown then
+    for T := 1 to 4 do
+      if E.I[T - 1] > Match.TeamScore[T] then
+        RoundEnd(T);
   MxMapBefore(Self, E);
   for T := 1 to 4 do
     Match.TeamScore[T] := E.I[T - 1];
@@ -375,7 +387,7 @@ end;
 
 procedure TZSEngine.EndMatch(Completed: Boolean);
 var
-  S, T, U, Idx, k, n, M, WinTeam, Best, Second, BestSlot, BestScore, BestDeaths, Family, Score, Rated: LongInt;
+  S, T, U, Idx, k, n, M, WinTeam, Best, Second, BestSlot, BestScore, BestDeaths, Deaths, Family, Score, Rated: LongInt;
   DurTicks, Need, PlayTicks, KeptTicks: LongInt;
   IsDraw, Tied: Boolean;
   Players, Teams, Scores: TIntArray;
@@ -596,15 +608,20 @@ begin
       Players[n] := Idx;
       Scores[n] := Score;
       Teams[n] := S;
-      if (Score > BestScore) or ((Score = BestScore) and (Live[S].MatchDeaths < BestDeaths)) then
+      { 7.7.0: the deaths of the game's scoreboard when it was sent (a script that started in the middle of
+        the map counted only its own part), else the engine's own count }
+      Deaths := Live[S].MatchDeaths;
+      if Live[S].MatchBoardSent then
+        Deaths := Live[S].MatchBoardDeaths;
+      if (Score > BestScore) or ((Score = BestScore) and (Deaths < BestDeaths)) then
       begin
         { a new leader: whoever was tied before is behind now }
         Tied := False;
         BestSlot := S;
         BestScore := Score;
-        BestDeaths := Live[S].MatchDeaths;
+        BestDeaths := Deaths;
       end
-      else if (Score = BestScore) and (Live[S].MatchDeaths = BestDeaths) then
+      else if (Score = BestScore) and (Deaths = BestDeaths) then
         Tied := True;
     end;
     if Tied and (Length(Players) >= 2) then
@@ -1105,6 +1122,24 @@ begin
         Ended := ShiftTick(Ended, Delta, GameTick);
         LastTick := ShiftTick(LastTick, Delta, GameTick);
         DropTick := ShiftTick(DropTick, Delta, GameTick);
+        { 7.7.0: the carriers' times of the chain move with the counter of the server too }
+        for S := 0 to Count - 1 do
+        begin
+          Links[S].GrabTick := ShiftTick(Links[S].GrabTick, Delta, GameTick);
+          Links[S].EndTick := ShiftTick(Links[S].EndTick, Delta, GameTick);
+        end;
+      end
+      else if Active then
+      begin
+        { 7.7.0 (G-10): a pause is no time with the flag and no time of a throw - the carrier holding it now and
+          the window of a pass go on after it as before it (the shares of the squad were the pause's), and
+          the run is marked as paused, as a solo run }
+        Paused := True;
+        if Held and (Count > 0) and not Links[Count - 1].Ended then
+          Links[Count - 1].GrabTick := ShiftTick(Links[Count - 1].GrabTick, Delta, GameTick);
+        if not Held then
+          DropTick := ShiftTick(DropTick, Delta, GameTick);
+        LastTick := ShiftTick(LastTick, Delta, GameTick);
       end;
     end;
   if Wrap then

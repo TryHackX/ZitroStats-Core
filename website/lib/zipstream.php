@@ -149,6 +149,8 @@ function zip_stored_send(array $layout, int $first, int $last, int $seconds, int
             $piece((string) $e['data'], $at);
             continue;
         }
+        // 7.7.0 (audit WWW-04): a file is read only from its own folder, as when the archive was laid out
+        if (!zip_file_inside((string) $e['file'])) return 'changed';
         $f = @fopen($e['file'], 'rb');
         $st = $f ? fstat($f) : false;
         if (!$f || !$st || (int) $st['size'] !== $e['size'] || (int) $st['mtime'] !== $e['mtime']) {
@@ -176,6 +178,15 @@ function zip_stored_send(array $layout, int $first, int $last, int $seconds, int
     $piece($layout['tail'], $tailAt);
     flush();
     return 'ok';
+}
+
+// 7.7.0 (audit WWW-04): a file of a collection is a file of its own folder: a link that leads out of the folder (to a
+// file anywhere the web server may read) is none, as asset_find refuses it for a single file
+function zip_file_inside(string $file): bool
+{
+    $real = realpath($file);
+    $dir = realpath(dirname($file));
+    return $real !== false && $dir !== false && dirname($real) === $dir;
 }
 
 // ---------------- the CRC-32 of the files of a collection ----------------

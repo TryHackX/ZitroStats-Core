@@ -17,7 +17,7 @@
   var RUNSPEED = 0.118, RUNSPEEDUP = RUNSPEED / 6, FLYSPEED = 0.03, JUMPSPEED = 0.66, CROUCHRUNSPEED = RUNSPEED / 0.6,
     PRONESPEED = RUNSPEED * 4.0, ROLLSPEED = RUNSPEED / 1.2, JUMPDIRSPEED = 0.30, JETSPEED = 0.10;
   var SURFACECOEFX = 0.970, SURFACECOEFY = 0.970, CROUCHMOVESURFACECOEFX = 0.850, CROUCHMOVESURFACECOEFY = 0.970,
-    STANDSURFACECOEFX = 0, STANDSURFACECOEFY = 0, SPRITE_COL_RADIUS = 3, SLIDELIMIT = 0.2;
+    STANDSURFACECOEFX = 0, STANDSURFACECOEFY = 0, SPRITE_COL_RADIUS = 3, SLIDELIMIT = 0.2, MAX_RADIUS_STEPS = 64;
   var POS_STAND = 1, POS_CROUCH = 2, POS_PRONE = 4;
   var K_LEFT = 1, K_RIGHT = 2, K_UP = 4, K_DOWN = 8, K_JET = 32;
   var T_ONLY_BULLETS = 1, T_ONLY_PLAYER = 2, T_DOESNT = 3, T_ICE = 4, T_RED_BULLETS = 10, T_RED_PLAYER = 11,
@@ -518,10 +518,12 @@
     return false;
   };
 
-  // CheckRadiusMapCollision: the round body along its speed
+  // CheckRadiusMapCollision: the round body along its speed, a step a pixel of it as the game takes them (there at
+  // most 16: TSprite.Update holds a soldier to 11 a side); never more than MAX_RADIUS_STEPS, so a speed no soldier
+  // has (a damaged demo, Infinity) cannot hold the page in this loop
   Soldier.prototype.radiusCollision = function (X, Y) {
     var w = this.w, sx = X, sy = Y - 3;
-    var acc = Math.trunc(Math.hypot(this.vx, this.vy)) || 1, stx = this.vx / acc, sty = this.vy / acc;
+    var acc = Math.min(Math.trunc(Math.hypot(this.vx, this.vy)) || 1, MAX_RADIUS_STEPS), stx = this.vx / acc, sty = this.vy / acc;
     for (var z = 0; z < acc; z++) {
       sx += stx;
       sy += sty;

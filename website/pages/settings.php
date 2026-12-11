@@ -89,7 +89,7 @@ function admin_settings(): void
     $shown = false;
     foreach (registered_servers() as $id => $server) {
         if (empty($s['servers'][$id])) continue;
-        [$done, $all] = allmaps_thumb_progress(allmaps_index((int) $id));
+        [$done, $all] = allmaps_thumb_progress(allmaps_index((int) $id), (int) $id);
         echo '<p class="settings-progress">' . h(t('allmaps_pictures', $server['name'], fmt_num($done), fmt_num($all))) . '</p>';
         $shown = true;
     }

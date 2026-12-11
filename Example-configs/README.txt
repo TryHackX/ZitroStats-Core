@@ -109,9 +109,13 @@ What you still fill in
     The answer of !contact, and the line repeated every InfoBroadcastMinutes.
 
 [Mail]
-    Only for e-mail codes (/setemail, /forgotpass): Enabled = 1, SmtpUrl, SmtpUser,
-    SmtpPassword, FromAddress (a valid address, or e-mail stays off) and ServerName. The limits
-    (MaxPerDay of an account, MaxPerDayServer, MaxPerDaySource) are set already.
+    Only for e-mail codes (/setemail, /forgotpass) and the security notices of accounts:
+    Enabled = 1 and ServerName. With Method = website (the default) the website sends them: the
+    game needs the website's database ([MySQL] Engine = mirror, or mysql with WebsiteTables = 1)
+    and the website its mail worker and a sender (Admin -> Mail). Without a website set
+    Method = curl with SmtpUrl, SmtpUser, SmtpPassword and FromAddress (a valid address, or
+    e-mail stays off). The limits (MaxPerDay of an account, MaxPerDayServer, MaxPerDaySource)
+    are set already.
 
 [Webhook]
     Only for posts to a website or to Discord: Enabled = 1, Url, Events and Format (discord for

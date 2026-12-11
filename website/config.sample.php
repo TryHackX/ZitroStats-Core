@@ -73,6 +73,21 @@ return [
     // 'http://127.0.0.1:8093' (the site's .htaccess forwards /transfer/pack there; INSTALL.md shows its service).
     // '' = PHP sends the archives itself and holds a worker for each download
     'pack_server' => '',
+    // E-mails (tools/mail-worker.php sends them: the codes and notices of the game servers with
+    // [Mail] Method = website, and the notifications the members choose). Admin -> Mail sets everything below
+    // but the password and keeps it in the data folder; these are only the starting values. The password of
+    // an SMTP server is read from here only, never shown or saved by the panel.
+    'mail' => [
+        // 'enabled' => true,
+        // 'from_address' => 'noreply@example.com',    // an address of your domain (SPF, DKIM, DMARC)
+        // 'from_name' => 'ZitroStats',
+        // 'transport' => 'mail',                       // 'mail' = PHP mail() (a local mail server), 'smtp'
+        // 'smtp_host' => 'smtp.example.com',
+        // 'smtp_port' => 587,
+        // 'smtp_secure' => 'tls',                      // 'tls' = STARTTLS, 'ssl' = TLS from the start, 'none'
+        // 'smtp_user' => 'noreply@example.com',
+        // 'smtp_pass' => '',
+    ],
     // a private writable folder for the server registry, the settings of the admin panel, the thumbnails
     // and the music tracks; '' = the folder data next to index.php, closed only by .htaccess: better a
     // folder outside the web root, e.g. '/var/lib/zitrostats' (writable by the web server's user)

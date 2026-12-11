@@ -68,6 +68,8 @@ function chatView(panel) {
 function chatLayout(panel) {
   const layout=panel.querySelector('.motion-layout'), box=layout && layout.querySelector('[data-live-chat]');
   const grip=layout && layout.querySelector('.live-chat-resizer'), fold=box && box.querySelector('.live-chat-fold');
+  // 7.7.0: only the chat (the map hidden)
+  const only=box && box.querySelector('.live-chat-only');
   if (!layout || !box || !grip || !fold || layout.dataset.chatLayout) return;
   layout.dataset.chatLayout='1';
   const icon=fold.querySelector('.fa-solid'), badge=fold.querySelector('.live-chat-unread');
@@ -123,7 +125,16 @@ function chatLayout(panel) {
   grip.addEventListener('dblclick',()=>{ want=0; apply(); keep('zs-live-chat-width',null); });
   // a narrower window keeps the chat within its bounds; a wider one gives back the width that was chosen
   if ('ResizeObserver' in window) new ResizeObserver(()=>{ if (want) apply(); }).observe(layout);
+  function setOnly(on,save) {
+    if (!only) return;
+    layout.classList.toggle('chat-only',on);
+    only.setAttribute('aria-pressed',on ? 'true' : 'false');
+    // the opposite of a folded chat: one ends the other
+    if (on && layout.classList.contains('chat-folded')) setFolded(false,save);
+    if (save) keep('zs-live-chat-only',on ? '1' : null);
+  }
   function setFolded(on,save) {
+    if (on && layout.classList.contains('chat-only')) setOnly(false,save);
     layout.classList.toggle('chat-folded',on);
     const label=on ? panel.dataset.chatShow : panel.dataset.chatHide;
     fold.setAttribute('aria-expanded',on ? 'false' : 'true');
@@ -134,6 +145,8 @@ function chatLayout(panel) {
   }
   setFolded(kept('zs-live-chat-folded')==='1',false);
   fold.addEventListener('click',()=>setFolded(!layout.classList.contains('chat-folded'),true));
+  setOnly(kept('zs-live-chat-only')==='1',false);
+  if (only) only.addEventListener('click',()=>setOnly(!layout.classList.contains('chat-only'),true));
   box.addEventListener('zs-chat-new',e=>{
     if (!layout.classList.contains('chat-folded') || !badge) return;
     unread+=e.detail || 0;

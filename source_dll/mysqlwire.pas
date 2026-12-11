@@ -1354,20 +1354,20 @@ begin
 end;
 {$ELSE}
 var
-  S: TFDSet;
-  T: TTimeVal;
+  P: TPollFd;
   R: LongInt;
 begin
-  if (H < 0) or (H >= FD_MAXFDSET) then
+  if H < 0 then
     Exit(True);
-  { a signal to the process (a helper program ending, for one) interrupts the wait: it is waited
+  { 7.7.0 (I-04): poll, not select - select has no room for a socket numbered FD_SETSIZE (1024) or above, which a
+    busy server process reaches; such a socket counted as "has something to read" and Usable cut the sound idle
+    connection. A signal to the process (a helper program ending, for one) interrupts the wait: it is waited
     again, not taken for an answer - Usable would cut a sound connection for it }
   repeat
-    fpFD_ZERO(S);
-    fpFD_SET(H, S);
-    T.tv_sec := Ms div 1000;
-    T.tv_usec := (Ms mod 1000) * 1000;
-    R := fpSelect(H + 1, @S, nil, nil, @T);
+    P.fd := H;
+    P.events := POLLIN;
+    P.revents := 0;
+    R := fpPoll(@P, 1, Ms);
   until (R >= 0) or (fpgeterrno <> ESysEINTR);
   Result := R <> 0;
 end;

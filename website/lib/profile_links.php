@@ -129,8 +129,10 @@ function profile_is_steam(?array $p): bool
 }
 
 // A merge for the game (zs_climb_decisions, as the operations of Admin -> Server data): $from into $into on $sid.
-// $by: who asked (the admin, or "player:" and the name). $reason: "<new owner>:<old owner>" (hex) of a player's move,
-// whose website data moved already; ":<old owner>" of an admin's merge, whose data moves once the game merged them.
+// $by: who asked (the admin, or "player:" and the name). $reason: "<new owner>:<old owner>:<account>" (hex, hex, the
+// number of the old sign-in's shared account or 0) of a player's move (7.7.0), whose website data moves once the game
+// merged them; "<new owner>:<old owner>" of a move asked before 7.7.0, whose data moved at once; ":<old owner>" of an
+// admin's merge, whose data moves once the game merged them (profile_merge_followups).
 function profile_merge_queue(int $sid, int $from, int $into, string $by, ?string $reason = null): void
 {
     q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, ?, ?, NULL, ?)',
@@ -186,18 +188,12 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     $identity = profile_identity($sid, $from);
     $owner = community_owner($key);
     $old = $identity !== null ? community_owner($identity) : '';
-    community_atomic(static function () use ($sid, $from, $into, $owner, $old, $key, $candidate): void {
-        if ($old !== '' && !hash_equals($old, $owner)) {
-            member_rekey($old, $owner, $key);
-            // its sign-in leads to the Steam account (as a linked one does): until the game merged it, and for the
-            // profiles of its other servers
-            q('INSERT INTO zs_web_profile_links (linked, owner, server_id, profile_id, account_id, created) VALUES (UNHEX(?), UNHEX(?), ?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE owner=VALUES(owner), server_id=VALUES(server_id), profile_id=VALUES(profile_id), account_id=VALUES(account_id)',
-                [$old, $owner, $sid, $from, max(0, (int) ($candidate['account_id'] ?? 0)), time()]);
-        }
-        profile_merge_queue($sid, $from, (int) $into['profile_id'], 'player:' . (string) $into['name'], $owner . ':' . $old);
-    });
-    profile_links_forget();
+    // 7.7.0 (audit WWW-09): nothing of the website changes before the game merged the accounts. The game may refuse
+    // (the old account is playing, its store is read-only): then the old account keeps its favourites, ratings, lists,
+    // conversations and its own sign-in. The row of the game keeps both owners and the old sign-in's shared account,
+    // and profile_merge_followups moves the website's data and links the old sign-in once the game answers "done".
+    profile_merge_queue($sid, $from, (int) $into['profile_id'], 'player:' . (string) $into['name'],
+        $owner . ':' . $old . ':' . max(0, (int) ($candidate['account_id'] ?? 0)));
     $info = ['from' => $from, 'into' => (int) $into['profile_id'], 'from_name' => (string) ($candidate['name'] ?? '#' . $from), 'into_name' => (string) $into['name']];
     return 'ok';
 }
@@ -210,12 +206,13 @@ function member_rekey(string $old, string $new, ?string $identity = null): void
     if (!preg_match('/^[a-f0-9]{64}$/D', $old) || !preg_match('/^[a-f0-9]{64}$/D', $new) || hash_equals($old, $new)) return;
     member_rekey_member($old, $new);
     // the tables with a key of the owner: the old rows the new owner has already are left out, then deleted
-    foreach (['zs_web_favorites', 'zs_web_member_privacy', 'zs_web_follows', 'zs_web_follow_marks', 'zs_web_tier_votes'] as $table) {
+    // 7.7.0: the choice of e-mails (zs_web_mail_prefs) as the choice of what the profile shows
+    foreach (['zs_web_favorites', 'zs_web_member_privacy', 'zs_web_follows', 'zs_web_follow_marks', 'zs_web_tier_votes', 'zs_web_mail_prefs'] as $table) {
         if (!has_table($table)) continue;
         q("UPDATE IGNORE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
         q("DELETE FROM $table WHERE owner=UNHEX(?)", [$old]);
     }
-    foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links'] as $table) {
+    foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links', 'zs_web_mail'] as $table) {
         if (has_table($table)) q("UPDATE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
     }
     // the website may only add and delete these
@@ -290,51 +287,104 @@ function member_rekey_member(string $old, string $new): void
 
 // The merges the game finished ("done: account #A was merged into #B"): the website's own rows of profile A of that
 // server become B's (the follows of other members, the ratings of the player, a home profile), and after an admin's
-// merge what the owner of A kept moves to the owner of B. Each once (the rows done are kept in the site's state); a
-// merge the game skipped changes nothing here.
+// merge or a player's move (7.7.0) what the owner of A kept moves to the owner of B. Each once; a merge the game
+// refused or never finished changes nothing here.
+// 7.7.0 (audit WWW-10): every finished merge is followed up, also one older than a month or past the first 200 of a
+// look: the state (merges-done.json) keeps 'below', the number up to which every merge is settled (followed up, or it
+// ended another way: refused, failed, unknown, or it waited longer than a day, after which the game never runs it), and
+// 'ids', the merges above it followed up already. Following up is the same again when it repeats (a stop between the
+// rows and the state, a state that cannot be written). Also called by the hourly clean-up (lib/community.php).
+const PROFILE_MERGE_SETTLED = 86400;
+
 function profile_merge_followups(): void
 {
     static $done = false;
     if ($done || !server_ops_ready() || !community_ready()) return;
     $done = true;
+    profile_merge_followups_run();
+}
+
+// one look at the merges of the game (once a request: profile_merge_followups)
+function profile_merge_followups_run(): void
+{
     try {
-        $rows = rows("SELECT id, server_id, reason, result FROM zs_climb_decisions WHERE action='merge' AND run_id=0 AND result LIKE 'done:%'
-            AND applied_at > NOW() - INTERVAL 30 DAY ORDER BY id LIMIT 200");
-        if (!$rows) return;
-        $seen = array_flip(array_map('intval', (array) (read_json_file(site_state_path('merges-done.json'), [], 4)['ids'] ?? [])));
+        $state = read_json_file(site_state_path('merges-done.json'), [], 4);
+        $below = max(0, (int) ($state['below'] ?? 0));
+        $seen = array_flip(array_map('intval', (array) ($state['ids'] ?? [])));
+        $rows = rows("SELECT id, server_id, reason, result, applied_at, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_sent FROM zs_climb_decisions
+            WHERE action='merge' AND run_id=0 AND id>? ORDER BY id LIMIT 200", [$below]);
         $fresh = false;
+        $settled = true;
+        $to = $below;
         foreach ($rows as $r) {
             $id = (int) $r['id'];
-            if (isset($seen[$id])) continue;
-            $seen[$id] = true;
-            $fresh = true;
-            if (!preg_match('/^done: account #([0-9]+) was merged into #([0-9]+)/', (string) $r['result'], $m)) continue;
-            [$sid, $from, $into] = [(int) $r['server_id'], (int) $m[1], (int) $m[2]];
-            [$movedTo, $oldOwner] = array_pad(explode(':', (string) $r['reason'], 2), 2, '');
-            community_atomic(static function () use ($sid, $from, $into, $movedTo, $oldOwner): void {
-                if (has_table('zs_web_follows')) {
-                    q('UPDATE IGNORE zs_web_follows SET profile_id=? WHERE server_id=? AND profile_id=?', [$into, $sid, $from]);
-                    q('DELETE FROM zs_web_follows WHERE server_id=? AND profile_id=?', [$sid, $from]);
+            $result = (string) $r['result'];
+            $kind = $r['applied_at'] === null ? '' : strtolower(trim((string) strstr($result, ':', true)));
+            if (!in_array($kind, ['done', 'failed', 'refused', 'unknown'], true) && (int) $r['age_sent'] <= PROFILE_MERGE_SETTLED) $settled = false;
+            if ($kind === 'done' && !isset($seen[$id])) {
+                // one that fails (the database busy) is tried again next time and holds 'below'; the others go on
+                try {
+                    profile_merge_followup((int) $r['server_id'], $result, (string) $r['reason']);
+                    $seen[$id] = true;
+                    $fresh = true;
+                } catch (Throwable $e) {
+                    error_log('ZitroStats website: merge ' . $id . ': ' . $e->getMessage());
+                    $settled = false;
                 }
-                if (has_table('zs_web_member_ratings')) {
-                    q("UPDATE IGNORE zs_web_member_ratings SET target=? WHERE server_id=? AND kind='player' AND target=?", [(string) $into, $sid, (string) $from]);
-                    q("DELETE FROM zs_web_member_ratings WHERE server_id=? AND kind='player' AND target=?", [$sid, (string) $from]);
-                }
-                q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
-                // 7.6.0: the profile a member shows in comments, messages and among friends follows the merge too
-                if (talk_ready()) q('UPDATE zs_web_members SET social_pid=? WHERE social_sid=? AND social_pid=?', [$into, $sid, $from]);
-                if ($movedTo !== '' || !preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
-                $identity = profile_identity($sid, $into);
-                if ($identity === null) return;
-                $own = community_owner($identity);
-                $target = profile_link_target($own);
-                member_rekey($oldOwner, $target ?? $own, $target === null ? $identity : null);
-            });
+            }
+            if ($settled) $to = $id;
         }
-        if ($fresh) write_site_file('merges-done.json', json_encode(['ids' => array_slice(array_keys($seen), -500)], JSON_THROW_ON_ERROR));
+        if ($fresh || $to !== $below) {
+            $ids = array_values(array_filter(array_keys($seen), static fn(int $i): bool => $i > $to));
+            write_site_file('merges-done.json', json_encode(['below' => $to, 'ids' => array_slice($ids, -2000)], JSON_THROW_ON_ERROR));
+        }
     } catch (Throwable $e) {
         error_log('ZitroStats website: merges: ' . $e->getMessage());
     }
+}
+
+// One merge the game finished ("done: account #A was merged into #B" of server $sid; $reason: profile_merge_queue)
+function profile_merge_followup(int $sid, string $result, string $reason): void
+{
+    if (!preg_match('/^done: account #([0-9]+) was merged into #([0-9]+)/', $result, $m)) return;
+    [$from, $into] = [(int) $m[1], (int) $m[2]];
+    $parts = explode(':', $reason);
+    [$movedTo, $oldOwner] = array_pad($parts, 2, '');
+    // 7.7.0: a player's move, whose website data waited for the game (three parts: the old sign-in's shared account last)
+    $account = count($parts) >= 3 ? (int) $parts[2] : null;
+    community_atomic(static function () use ($sid, $from, $into, $movedTo, $oldOwner, $account): void {
+        if (has_table('zs_web_follows')) {
+            q('UPDATE IGNORE zs_web_follows SET profile_id=? WHERE server_id=? AND profile_id=?', [$into, $sid, $from]);
+            q('DELETE FROM zs_web_follows WHERE server_id=? AND profile_id=?', [$sid, $from]);
+        }
+        if (has_table('zs_web_member_ratings')) {
+            q("UPDATE IGNORE zs_web_member_ratings SET target=? WHERE server_id=? AND kind='player' AND target=?", [(string) $into, $sid, (string) $from]);
+            q("DELETE FROM zs_web_member_ratings WHERE server_id=? AND kind='player' AND target=?", [$sid, (string) $from]);
+        }
+        q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
+        // 7.6.0: the profile a member shows in comments, messages and among friends follows the merge too
+        if (talk_ready()) q('UPDATE zs_web_members SET social_pid=? WHERE social_sid=? AND social_pid=?', [$into, $sid, $from]);
+        if (!preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
+        if ($movedTo === '') {
+            // an admin's merge: what the owner of A kept goes to the owner of B (or to the member B's sign-in is linked to)
+            $identity = profile_identity($sid, $into);
+            if ($identity === null) return;
+            $own = community_owner($identity);
+            $target = profile_link_target($own);
+            member_rekey($oldOwner, $target ?? $own, $target === null ? $identity : null);
+            return;
+        }
+        // 7.7.0 (audit WWW-09): a player's move: what the old account kept goes to the Steam account now, and the old
+        // sign-in leads there (as a linked one does, for the profiles of its other servers). A move asked before 7.7.0
+        // moved all that at once (two parts): nothing is left to move.
+        if ($account === null || !preg_match('/^[a-f0-9]{64}$/D', $movedTo) || hash_equals($oldOwner, $movedTo)) return;
+        $identity = profile_identity($sid, $into);
+        member_rekey($oldOwner, $movedTo, $identity !== null && hash_equals(community_owner($identity), $movedTo) ? $identity : null);
+        q('INSERT INTO zs_web_profile_links (linked, owner, server_id, profile_id, account_id, created) VALUES (UNHEX(?), UNHEX(?), ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE owner=VALUES(owner), server_id=VALUES(server_id), profile_id=VALUES(profile_id), account_id=VALUES(account_id)',
+            [$oldOwner, $movedTo, $sid, $from, max(0, $account), time()]);
+    });
+    profile_links_forget();
 }
 
 // The card of the account's page: a Steam account moves an account of the game into it (the server, a profile of the

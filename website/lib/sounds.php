@@ -413,15 +413,45 @@ function sounds_store(string $name, string $path, int $size): array
         $sha = sha1($bytes);
         foreach ($st['list'] as $s) if ($s['sha1'] === $sha) throw new InvalidArgumentException(t('snd_duplicate', $s['name']));
         $s = ['id'=>bin2hex(random_bytes(8)), 'kind'=>$kind['kind'], 'name'=>$name, 'size'=>$size, 'ms'=>$kind['ms'], 'sha1'=>$sha, 'at'=>time()];
+        sounds_orphans_sweep();
         $file = sound_file($s);
         if (file_put_contents($file, $bytes) !== $size) {
             @unlink($file);
             throw new RuntimeException('cannot store the sound');
         }
         $st['list'][] = $s;
-        sounds_save_state($st);
+        try {
+            sounds_save_state($st);
+        } catch (Throwable $e) {
+            // 7.7.0 (audit WWW-16): sounds.json is written whole or not at all (write_site_file); when it keeps the old
+            // list, the file goes too (no sound off the list and outside its limits)
+            if (!in_array($s['id'], array_column(sounds_state(true)['list'], 'id'), true)) @unlink($file);
+            throw $e;
+        }
         return $s;
     });
+}
+
+// 7.7.0 (audit WWW-16): the files of the sounds folder without their sound in sounds.json (a stop between the file and
+// the list, or between a removal and its file) go. Called under the lock of the sounds, where every change of the list
+// is made; a file of the last ten minutes stays, and without a sounds.json that reads nothing goes.
+function sounds_orphans_sweep(): int
+{
+    $dir = site_state_path('sounds');
+    $raw = is_file(site_state_path('sounds.json')) ? json_decode((string) @file_get_contents(site_state_path('sounds.json')), true, 8) : null;
+    if (!is_dir($dir) || !is_array($raw) || !is_array($raw['list'] ?? null)) return 0;
+    $known = [];
+    foreach ($raw['list'] as $s) {
+        if (is_array($s) && is_string($s['id'] ?? null) && is_string($s['kind'] ?? null)) $known[$s['id'] . '.' . $s['kind']] = true;
+    }
+    $gone = 0;
+    foreach ((array) scandir($dir) as $name) {
+        $name = (string) $name;
+        if (isset($known[$name]) || !preg_match('/^[0-9a-f]{16}\.(?:ogg|wav|mp3)$/D', $name)) continue;
+        $file = $dir . DIRECTORY_SEPARATOR . $name;
+        if (time() - (int) @filemtime($file) >= 600 && @unlink($file)) $gone++;
+    }
+    return $gone;
 }
 
 // Only the name changes: the id stays, so every default and every member's choice still means the same sound

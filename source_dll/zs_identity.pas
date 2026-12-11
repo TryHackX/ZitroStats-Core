@@ -118,6 +118,10 @@ type
     FMailDay: LongInt;
     FMailToday: LongInt;
     FMailSources: array of TMailSourceRec;
+    { 7.7.0: the security notices of the day, apart from the codes: on the server and for each account (Key = #id) }
+    FNoticeToday: LongInt;
+    FNoticeAccounts: array of TMailSourceRec;
+    procedure MailNewDay;
     function RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
     function SaveCredentials(Index,Slot:LongInt;const Auth:TAccountAuth;const Hash,Salt:AnsiString;
       Iterations:LongInt;const Email:AnsiString; Administrator:Boolean=False):Boolean;
@@ -151,6 +155,9 @@ type
     function MailAllowed(Slot, Index: LongInt; out Msg: AnsiString): Boolean;
     function MailsFromSource(Slot: LongInt; Add: Boolean): LongInt;
     function SendCodeMail(Slot, Index, Op: LongInt; const Address, Code: AnsiString): Boolean;
+    { 7.7.0: an e-mail about the security of the account to its (verified) address: Kind pass_changed,
+      pass_reset, pass_admin, pass_removed, mail_changed (Extra: the new address, hidden) or mail_removed }
+    procedure SendNoticeMail(Index: LongInt; const Kind, Address, IP, Extra: AnsiString);
     procedure LoginSucceeded(Slot, Index: LongInt);
     procedure LoginFailed(Slot, Index: LongInt; const What: AnsiString);
     procedure CmdRegister(Slot: LongInt; const W: TStringArray);
@@ -1144,12 +1151,7 @@ begin
   end;
   { the limits of the account are not enough: an account is easy to make. The server sends at most
     MaxPerDayServer a day, and one computer or network asks for at most MaxPerDaySource }
-  if FMailDay <> Today then
-  begin
-    FMailDay := Today;
-    FMailToday := 0;
-    FMailSources := nil;
-  end;
+  MailNewDay;
   if FMailToday >= Max(1, FCfg^.MailMaxPerDayServer) then
   begin
     Msg := 'The server has sent all its e-mails for today. Try again tomorrow.';
@@ -1219,28 +1221,39 @@ begin
   Job.ProfileId := P^.ID;
   Job.Op := Op;
   Job.MailTo := Address;
+  { 7.7.0: Method = website - the website writes the e-mail from these values (its templates and language) }
+  Job.MailData := '{"account":' + IntToStr(P^.ID) + ',"server":' + JsonStr(Server) + ',"code":' + JsonStr(Code) +
+    ',"minutes":' + IntToStr(Max(1, FCfg^.MailCodeMinutes)) + '}';
   if Op = AUTH_MAIL_VERIFY then
   begin
-    Job.Subject := Server + ': e-mail verification';
+    Job.MailKind := 'verify';
+    Job.Subject := Server + ': your e-mail verification code';
     { no name of a player in the text: anybody can choose any name (the account number is enough) }
     Job.Body := 'Hello,' + LineEnding + LineEnding +
-      'the e-mail verification code for account #' + IntToStr(P^.ID) + ' is:' + LineEnding + LineEnding +
+      'someone (hopefully you) added this address to account #' + IntToStr(P^.ID) + ' on the Soldat server ' +
+      Server + '. The verification code is:' + LineEnding + LineEnding +
       '    ' + Code + LineEnding + LineEnding +
-      'Type in game: /verifyemail ' + Code + LineEnding +
-      'The code is valid for ' + IntToStr(FCfg^.MailCodeMinutes) + ' minutes.' + LineEnding + LineEnding +
-      'If you did not ask for this, ignore this message.' + LineEnding;
+      'Type in the game: /verifyemail ' + Code + LineEnding +
+      'The code is valid for ' + IntToStr(Max(1, FCfg^.MailCodeMinutes)) + ' minutes.' + LineEnding + LineEnding +
+      'With a verified address you can get back into the account with /forgotpass.' + LineEnding +
+      'If you did not ask for this, ignore this message: the address is not added without the code.' + LineEnding;
   end
   else
   begin
-    Job.Subject := Server + ': password reset';
+    Job.MailKind := 'reset';
+    Job.Subject := Server + ': your password reset code';
     Job.Body := 'Hello,' + LineEnding + LineEnding +
-      'the password reset code for account #' + IntToStr(P^.ID) + ' is:' + LineEnding + LineEnding +
+      'someone asked to reset the password of account #' + IntToStr(P^.ID) + ' on the Soldat server ' +
+      Server + '. The reset code is:' + LineEnding + LineEnding +
       '    ' + Code + LineEnding + LineEnding +
-      'Type in game: /resetpass ' + Code + ' <new password> <new password>' + LineEnding +
-      'The code is valid for ' + IntToStr(FCfg^.MailCodeMinutes) + ' minutes.' + LineEnding + LineEnding +
-      'If you did not ask for this, your account is safe: ignore this message.' + LineEnding;
+      'Type in the game: /resetpass ' + Code + ' <new password> <new password>' + LineEnding +
+      'The code is valid for ' + IntToStr(Max(1, FCfg^.MailCodeMinutes)) + ' minutes.' + LineEnding + LineEnding +
+      'If you did not ask for this, your account is safe: the password stays as it is. Ignore this message.' +
+      LineEnding;
   end;
   Result := FHost.SubmitJob(Job);
+  WipeString(Job.MailData);
+  WipeString(Job.Body);
   if not Result then
   begin
     Tell(Slot, 'The server is busy, please try again later.', CLR_WARN);
@@ -1255,6 +1268,124 @@ begin
   if FMailToday = Max(1, FCfg^.MailMaxPerDayServer) then
     FHost.Audit(Format('mail: the limit of the server for today is reached ([Mail] MaxPerDayServer = %d)',
       [FMailToday]));
+end;
+
+{ a new day: the counts of the e-mails of the day start again (codes, their sources, the security notices) }
+procedure TIdentityManager.MailNewDay;
+var
+  Today: LongInt;
+begin
+  Today := DayKey(NowT);
+  if FMailDay = Today then
+    Exit;
+  FMailDay := Today;
+  FMailToday := 0;
+  FMailSources := nil;
+  FNoticeToday := 0;
+  FNoticeAccounts := nil;
+end;
+
+procedure TIdentityManager.SendNoticeMail(Index: LongInt; const Kind, Address, IP, Extra: AnsiString);
+const
+  { the notices of one account a day: the first ones of an attack reach the owner; more of them would only let a
+    player flood its own address }
+  NOTICE_ACCOUNT_DAY = 5;
+var
+  P: PPlayerProfile;
+  Job: TServiceJob;
+  Server, What, Net, Acc, Hidden: AnsiString;
+  k, n: LongInt;
+begin
+  if not FCfg^.MailEnabled or not FCfg^.MailSecurityNotices or not FDB.Valid(Index) or
+     not IsValidEmail(Address) then
+    Exit;
+  P := FDB.Profiles[Index];
+  { 7.7.0: limits of their own, counted apart from the codes (an alternating /changepass must not use up the e-mails
+    /setemail and /forgotpass need): NOTICE_ACCOUNT_DAY a day for one account, MaxPerDayServer a day on the server.
+    A notice a limit stops is written to audit.log, once a day for each account and for the server. }
+  MailNewDay;
+  k := -1;
+  for n := 0 to High(FNoticeAccounts) do
+    if FNoticeAccounts[n].Key = '#' + IntToStr(P^.ID) then
+    begin
+      k := n;
+      Break;
+    end;
+  if k < 0 then
+  begin
+    k := Length(FNoticeAccounts);
+    SetLength(FNoticeAccounts, k + 1);
+    FNoticeAccounts[k].Key := '#' + IntToStr(P^.ID);
+    FNoticeAccounts[k].Count := 0;
+  end;
+  if FNoticeAccounts[k].Count >= NOTICE_ACCOUNT_DAY then
+  begin
+    if FNoticeAccounts[k].Count = NOTICE_ACCOUNT_DAY then
+      FHost.Audit(Format('mail: account #%d had %d security notices today; the next ones today are not sent (%s)',
+        [P^.ID, NOTICE_ACCOUNT_DAY, Kind]));
+    Inc(FNoticeAccounts[k].Count);
+    Exit;
+  end;
+  if FNoticeToday >= Max(1, FCfg^.MailMaxPerDayServer) then
+  begin
+    if FNoticeToday = Max(1, FCfg^.MailMaxPerDayServer) then
+      FHost.Audit(Format('mail: the server sent %d security notices today ([Mail] MaxPerDayServer); the next ones ' +
+        'today are not sent (%s for account #%d)', [FNoticeToday, Kind, P^.ID]));
+    Inc(FNoticeToday);
+    Exit;
+  end;
+  Server := CpToUtf8(FCfg^.MailServerName, FCfg^.SourceCodepage);
+  { the network only (the last part of the address hidden): enough to recognise one's own connection }
+  Net := IpPrefix(IP);
+  if Net <> '' then
+    if Pos(':', Net) > 0 then
+      Net := Net + ':*'
+    else
+      Net := Net + '.*';
+  Acc := '#' + IntToStr(P^.ID);
+  if Kind = 'pass_changed' then
+    What := 'The password of account ' + Acc + ' was changed in the game.'
+  else if Kind = 'pass_reset' then
+    What := 'The password of account ' + Acc + ' was reset with a code sent to this address.'
+  else if Kind = 'pass_admin' then
+    What := 'An admin of the server set a new password for account ' + Acc + '.'
+  else if Kind = 'pass_removed' then
+    What := 'The password of account ' + Acc + ' was removed, and this recovery address with it: the account is ' +
+      'no longer protected.'
+  else if Kind = 'mail_changed' then
+    What := 'The recovery address of account ' + Acc + ' was changed to ' + MaskEmail(Extra) +
+      '. This address no longer recovers the account.'
+  else if Kind = 'mail_removed' then
+    What := 'An admin of the server removed the password and the recovery address of account ' + Acc + '.'
+  else
+    Exit;
+  Job := NewServiceJob(svMail);
+  Job.Tag := 0;   { nobody waits in the game for the answer }
+  Job.ProfileId := P^.ID;
+  Job.MailTo := Address;
+  Job.MailKind := Kind;
+  Hidden := '';
+  if Extra <> '' then
+    Hidden := MaskEmail(Extra);
+  Job.MailData := '{"account":' + IntToStr(P^.ID) + ',"server":' + JsonStr(Server) + ',"net":' + JsonStr(Net) +
+    ',"new":' + JsonStr(Hidden) + '}';
+  Job.Subject := Server + ': security notice for account ' + Acc;
+  Job.Body := 'Hello,' + LineEnding + LineEnding + What + LineEnding + 'Server: ' + Server + LineEnding;
+  if Net <> '' then
+    Job.Body := Job.Body + 'From the network: ' + Net + LineEnding;
+  Job.Body := Job.Body + LineEnding + 'If this was you, there is nothing to do.' + LineEnding;
+  { this address still recovers the account after a new password, not after the address itself went }
+  if (Kind = 'pass_changed') or (Kind = 'pass_reset') or (Kind = 'pass_admin') then
+    Job.Body := Job.Body + 'If not, get the account back in the game with /forgotpass ' + Acc +
+      ' and tell an admin of the server.' + LineEnding
+  else
+    Job.Body := Job.Body + 'If not, tell an admin of the server at once: only an admin can give the account back now.' +
+      LineEnding;
+  if FHost.SubmitJob(Job) then
+  begin
+    Inc(FNoticeToday);
+    Inc(FNoticeAccounts[k].Count);
+  end;
 end;
 
 procedure TIdentityManager.LoginSucceeded(Slot, Index: LongInt);
@@ -1692,6 +1823,7 @@ var
   S: ^TSlotIdentity;
   Idx: LongInt;
   P: PPlayerProfile;
+  OldMail: AnsiString;
   A:TAccountAuth;
 begin
   S := @Slots[Slot];
@@ -1738,6 +1870,10 @@ begin
     Exit;
   end;
   if not SaveCredentials(Idx,Slot,A,P^.PassHash,P^.PassSalt,P^.PassIter,P^.EmailPending) then Exit;
+  { 7.7.0: the address that recovered the account until now hears that it no longer does }
+  OldMail := '';
+  if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
+    OldMail := P^.Email;
   P^.Email := P^.EmailPending;
   P^.EmailVerified := True;
   P^.EmailPending := '';
@@ -1746,6 +1882,8 @@ begin
   FDB.Touch(Idx);
   FHost.Audit(Format('account #%d (%s): e-mail verified', [P^.ID, P^.ActiveName]));
   Tell(Slot, 'E-mail verified. You can recover your password with /forgotpass.', CLR_GOOD);
+  if OldMail <> '' then
+    SendNoticeMail(Idx, 'mail_changed', OldMail, S^.IP, P^.Email);
 end;
 
 procedure TIdentityManager.CmdForgotPass(Slot: LongInt; const W: TStringArray);
@@ -1999,7 +2137,7 @@ var
   Slot, Idx, k, Iter: LongInt;
   S: ^TSlotIdentity;
   P: PPlayerProfile;
-  SaltHex, Why: AnsiString;
+  SaltHex, Why, OldMail: AnsiString;
   Op: TAdminOp;
   Found: Boolean;
   A:TAccountAuth;
@@ -2011,12 +2149,17 @@ begin
         (Slots[Slot].MailTag = R.Tag) then
     begin
       Slots[Slot].MailTag := 0;
+      { 7.7.0: 'queued' - the website sends it (Method = website), in a few seconds }
+      if R.Ok and (R.Message = 'queued') then
+        Why := 'The website is sending the'
+      else
+        Why := 'Mail service accepted the';
       if not R.Ok then
         Tell(Slot, 'Sending the e-mail failed. Try again later.', CLR_BAD)
       else if R.Op = AUTH_MAIL_VERIFY then
-        Tell(Slot, 'Mail service accepted the verification e-mail. Type /verifyemail <code> when it arrives.', CLR_GOOD)
+        Tell(Slot, Why + ' verification e-mail. Type /verifyemail <code> when it arrives (check the spam folder too).', CLR_GOOD)
       else if R.Op = AUTH_MAIL_RESET then
-        Tell(Slot, 'Mail service accepted the password reset e-mail. Type /resetpass <code> <new password> <new password> when it arrives.', CLR_GOOD);
+        Tell(Slot, Why + ' password reset e-mail. Type /resetpass <code> <new password> <new password> when it arrives.', CLR_GOOD);
     end;
     if not R.Ok then
       FHost.Audit('mail: delivery failed: ' + R.Message);
@@ -2064,12 +2207,17 @@ begin
       P^.LoginLockUntil := 0;
       FDB.EndIdentityChange(Idx);
       FDB.Touch(Idx);
-      if FDirectory<>nil then for k:=1 to MAX_PLAYERS do
+      { 7.7.0: every storage mode, not only the shared account directory - a password an admin sets to take
+        an account back ends the sessions logged in with the old one (Steam accounts get no password) }
+      for k:=1 to MAX_PLAYERS do
         if Slots[k].InUse and (Slots[k].ProfileId=P^.ID) then begin
           Slots[k].GraceActionDone:=False; Slots[k].LockSince:=NowT; Slots[k].NextReminder:=NowT;
           Bind(k,Idx,False);
+          Tell(k, 'The password of this account was changed by an admin. Log in again: /login <password>', CLR_WARN);
         end;
       FHost.Audit(Format('account #%d (%s): password set by an admin', [P^.ID, P^.ActiveName]));
+      if P^.EmailVerified then
+        SendNoticeMail(Idx, 'pass_admin', P^.Email, '', '');
     end;
     Exit;
   end;
@@ -2149,6 +2297,8 @@ begin
         DropTrustedDevices(Idx, S^.Hwid, S^.IP);
         FDB.Touch(Idx);
         FHost.Audit(Format('account #%d (%s): password changed from %s', [P^.ID, P^.ActiveName, S^.IP]));
+        if P^.EmailVerified then
+          SendNoticeMail(Idx, 'pass_changed', P^.Email, S^.IP, '');
         Tell(Slot, 'Password changed. Other computers must log in again.', CLR_GOOD);
       end;
     AUTH_REMOVEPASS:
@@ -2161,6 +2311,9 @@ begin
           Exit;
         end;
         if not SaveCredentials(Idx,Slot,A,'','',0,'') then Exit;
+        OldMail := '';
+        if P^.EmailVerified then
+          OldMail := P^.Email;
         P^.Email:=''; P^.EmailVerified:=False;
         P^.PassHash := '';
         P^.PassSalt := '';
@@ -2171,6 +2324,8 @@ begin
         DropTrustedDevices(Idx, '', '');
         FDB.Touch(Idx);
         FHost.Audit(Format('account #%d (%s): password removed from %s', [P^.ID, P^.ActiveName, S^.IP]));
+        if OldMail <> '' then
+          SendNoticeMail(Idx, 'pass_removed', OldMail, S^.IP, '');
         Tell(Slot, 'Password removed. Anyone on this computer now plays on this account.', CLR_WARN);
         Tell(Slot, 'Protect it again any time with /register <password> <password>.', CLR_HINT);
       end;
@@ -2188,6 +2343,19 @@ begin
         P^.ResetCodeExpire := 0;
         FDB.Touch(Idx);
         FHost.Audit(Format('account #%d (%s): password reset by e-mail code from %s', [P^.ID, P^.ActiveName, S^.IP]));
+        if P^.EmailVerified then
+          SendNoticeMail(Idx, 'pass_reset', P^.Email, S^.IP, '');
+        { 7.7.0: a session still logged in with the old password ends here - the owner who recovered the
+          account gets in (LoginSucceeded refuses an account another session plays unlocked) }
+        for k := 1 to MAX_PLAYERS do
+          if (k <> Slot) and Slots[k].InUse and (Slots[k].ProfileId = P^.ID) and not Slots[k].Locked then
+          begin
+            Slots[k].GraceActionDone := False;
+            Slots[k].LockSince := NowT;
+            Slots[k].NextReminder := NowT;
+            Bind(k, Idx, False);
+            Tell(k, 'The password of this account was reset by e-mail. Log in again: /login <password>', CLR_WARN);
+          end;
         Tell(Slot, 'Your password has been reset.', CLR_GOOD);
         LoginSucceeded(Slot, Idx);
       end;
@@ -2237,6 +2405,7 @@ function TIdentityManager.AdminUnregister(Index: LongInt):Boolean;
 var
   P: PPlayerProfile;
   k: LongInt;
+  OldMail: AnsiString;
   A:TAccountAuth;
 begin
   Result:=False;
@@ -2245,6 +2414,9 @@ begin
   if not SaveCredentials(Index,0,A,'','',0,'',True) then Exit;
   Result:=True;
   P := FDB.Profiles[Index];
+  OldMail := '';
+  if P^.EmailVerified then
+    OldMail := P^.Email;
   FDB.BeginIdentityChange(Index);
   P^.PassHash := '';
   P^.PassSalt := '';
@@ -2266,6 +2438,8 @@ begin
     if Slots[k].InUse and (Slots[k].ProfileId = P^.ID) and Slots[k].Locked then
       Bind(k, Index, True);
   FHost.Audit(Format('account #%d (%s): registration removed by an admin', [P^.ID, P^.ActiveName]));
+  if OldMail <> '' then
+    SendNoticeMail(Index, 'mail_removed', OldMail, '', '');
 end;
 
 end.

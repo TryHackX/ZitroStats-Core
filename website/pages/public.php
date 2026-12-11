@@ -885,7 +885,9 @@ function recent_caps_list(array $runs): string
 // Keep the same account grouping and server selection as the combined rankings.
 function combined_player_caps(array $players): ?array
 {
-    $servers = array_keys(array_filter(selected_servers(),static fn($s)=>$s['mode']==='climb'));
+    // 7.7.0 (audit WWW-33): every server with the climb (climb and mixed: SERVER_MODE_GROUPS), as the profile over the
+    // servers counts them
+    $servers = array_keys(array_filter(selected_servers(),static fn($s)=>in_array($s['mode'],SERVER_MODE_GROUPS['climb'],true)));
     if (!$servers || !has_table('zs_climb_runs')) return null;
     if (!$players) return [];
     $keys = array_column($players,'account_key');
@@ -1319,6 +1321,9 @@ function live_map_section(int $sid, int $player): string
         // 7.5.1: the handle between the map and the chat (its width) and the button that folds the chat (assets/live-map.js)
         .'<div class="live-chat-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="'.h(t('live_chat_width')).'" title="'.h(t('live_chat_width')).'"></div>'
         .'<aside class="live-chat-panel" data-live-chat hidden><div class="live-chat-head"><h2>'.site_icon('teams').h(t('live_chat')).'</h2>'
+        // 7.7.0: only the chat, the map hidden (assets/live-map.js)
+        .'<button type="button" class="live-chat-only" aria-pressed="false" aria-label="'.h(t('live_chat_only')).'" title="'.h(t('live_chat_only')).'">'
+        .site_icon('chat_only').'</button>'
         .'<button type="button" class="live-chat-fold" aria-expanded="true" aria-label="'.h(t('live_chat_hide')).'" title="'.h(t('live_chat_hide')).'">'
         .site_icon('chat_hide').'<span class="live-chat-unread" hidden></span></button></div>'
         .'<ol class="live-chat-lines" aria-live="polite" aria-relevant="additions"></ol>'.webchat_form($sid).'</aside></div></section>';
@@ -2604,12 +2609,15 @@ function climb_map_visible_sql(): string
 // board !mapday shows in the game
 function climb_day_card(int $sid, string $map, string $date): string
 {
+    // 7.7.0 (audit WWW-32): the best run of each account first (on a tie its oldest, as the game's !today takes it), then
+    // the five fastest of them: the 200 fastest runs alone could all be one player's and hide the others
     $best = [];
-    foreach (rows("SELECT run_id, account_id, player_name, ms FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = 'pure' "
-        . "AND status IN ('approved', 'pending') AND ticks > 0 AND run_date >= ? AND run_date < ? + INTERVAL 1 DAY "
-        . 'ORDER BY ticks, run_date, run_id LIMIT 200', [$sid, $map, $date, $date]) as $r) {
-        $best[(int) $r['account_id']] ??= $r;
-        if (count($best) >= 5) break;
+    foreach (rows("SELECT run_id, account_id, player_name, ms FROM (SELECT run_id, account_id, player_name, ms, ticks, run_date, "
+        . 'ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY ticks, run_date, run_id) AS k '
+        . "FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = 'pure' "
+        . "AND status IN ('approved', 'pending') AND ticks > 0 AND run_date >= ? AND run_date < ? + INTERVAL 1 DAY) r "
+        . 'WHERE k = 1 ORDER BY ticks, run_date, run_id LIMIT 5', [$sid, $map, $date, $date]) as $r) {
+        $best[(int) $r['account_id']] = $r;
     }
     $html = '<section class="card day-map"><h2>' . site_icon('calendar') . h(t('day_map')) . ' <span class="mode">PURE</span></h2>'
         . '<div class="day-map-body">' . map_thumb_preview($map, 'sm', $sid) . '<div><p class="day-map-name">' . map_link($map)

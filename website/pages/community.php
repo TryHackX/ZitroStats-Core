@@ -44,8 +44,9 @@ function page_community(): void
             $out = ['job'=>$job, 'message'=>t('rot_added', $name)];
         } elseif ($op === 'fav' || $op === 'unfav') {
             $r = community_fav(server_id(), post_str('map', 120), $op === 'fav');
-            $out = ['on'=>$r['on'], 'count'=>$r['count'], 'count_text'=>community_count_text($r['count']),
-                'message'=>t($r['on'] ? 'fav_added' : 'fav_removed'), 'notice'=>$r['notice']];
+            // 7.7.0 (audit WWW-30): the number only where the pages show it
+            $out = ['on'=>$r['on'], 'message'=>t($r['on'] ? 'fav_added' : 'fav_removed'), 'notice'=>$r['notice']]
+                + ($r['count'] === null ? [] : ['count'=>$r['count'], 'count_text'=>community_count_text($r['count'])]);
         } elseif ($op === 'privacy') {
             // only the lists the form showed: the choice for favourites stays while favourites are off
             $sets = [];

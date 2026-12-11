@@ -1046,6 +1046,60 @@ begin
   StopEngine;
 end;
 
+{ 7.7.0 (B-01): the queue of a stalled worker has limits - over the first one the samples are dropped and
+  counted (EventsDropped), a team change is still taken and arrives }
+procedure TestQueueLimit;
+const
+  Soft = 200000;   { zs_engine: EVENTS_SOFT_LIMIT }
+  Over = 50;
+var
+  i, Dropped0, Queued0, Shed: LongInt;
+  Ev: TZSEvent;
+begin
+  StartEngine('queuelimit', False);
+  Check('B-01 engine ready', WaitReady and not Engine.IsReadOnly);
+  CurTick := 1000;
+  MapAfterFlags('ctf_Queue', GS_CTF, 10, 0);
+  JoinFour;
+  Check('B-01 players processed', WaitProcessed);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Sleep(100);
+    Dropped0 := Engine.EventsDropped;
+    Queued0 := Engine.EventsQueued;
+    for i := 1 to Soft + Over do
+    begin
+      Ev := NewEvent(zeSample);
+      Ev.Slot := 1;
+      Ev.I[0] := EF_A_ALIVE;
+      Ev.Tick := 1100;
+      Engine.PushEvent(Ev);
+    end;
+    Shed := Engine.EventsDropped - Dropped0;
+    WriteLn(Format('       queued %d, dropped %d', [Engine.EventsQueued, Shed]));
+    { the events the worker took before it stopped at the lock leave room for a few more }
+    Check('B-01 over the first limit the samples are dropped and counted', (Shed > 0) and (Shed <= Over) and
+      (Engine.EventsQueued - Queued0 = Soft + Over - Shed));
+    Ev := NewEvent(zeTeam);
+    Ev.Slot := 4;
+    Ev.I[0] := TEAM_ALPHA;
+    Ev.Tick := 1200;
+    Engine.PushEvent(Ev);
+    Check('B-01 a team change over the first limit is taken', Engine.EventsDropped - Dropped0 = Shed);
+    Inc(Pushed, Soft + Over - Shed + 1);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('B-01 every accepted event finishes processing', WaitProcessed);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('B-01 the team change behind the full queue arrives', Engine.Live[4].Team = TEAM_ALPHA);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  StopEngine;
+end;
+
 { ---- X-04: a script's bullet made at the victim (a finishing bullet of Basic-Extended) has no
   kill distance ---- }
 
@@ -1398,6 +1452,7 @@ begin
   TestTickWrap;
   TestInputOrder;
   TestQueueBacklog;
+  TestQueueLimit;
   TestScriptBulletDistance;
   TestAdminChange;
   TestStopDuringLoad;

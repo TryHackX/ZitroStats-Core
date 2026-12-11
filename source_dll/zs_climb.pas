@@ -85,6 +85,8 @@ type
     procedure Clear;
     { the records read from the files; St keeps none of them afterwards }
     procedure TakeState(var St: TStoreState);
+    { 7.7.0: every climb time and run copied into St (SqlStart keeps them through the shared state) }
+    procedure CopyToState(var St: TStoreState);
     { the records of accounts that are gone }
     function DropOrphans(Exists: TClimbAccountFunc): LongInt;
 
@@ -409,6 +411,37 @@ begin
   MapList(R.MapName, True).Add(Result);
 end;
 
+{ 7.7.0: a copy of every climb time and run into St (Engine = mysql: the shared state replaces the rest, the
+  climb is this server's own). The squads are copies of their own: the numbers in St may change. }
+procedure TClimbTable.CopyToState(var St: TStoreState);
+var
+  i, n: LongInt;
+begin
+  n := St.ClimbCount;
+  SetLength(St.ClimbTimes, n + FCount);
+  for i := 0 to FCount - 1 do
+    if FRecs[i].AccountId <> 0 then
+    begin
+      St.ClimbTimes[n] := FRecs[i];
+      St.ClimbTimes[n].Splits := Copy(FRecs[i].Splits);
+      Inc(n);
+    end;
+  SetLength(St.ClimbTimes, n);
+  St.ClimbCount := n;
+  n := St.ClimbRunCount;
+  SetLength(St.ClimbRuns, n + FRunCount);
+  for i := 0 to FRunCount - 1 do
+    if FRuns[i].RunId <> 0 then
+    begin
+      St.ClimbRuns[n] := FRuns[i];
+      St.ClimbRuns[n].Squad := Copy(FRuns[i].Squad);
+      St.ClimbRuns[n].Splits := Copy(FRuns[i].Splits);
+      Inc(n);
+    end;
+  SetLength(St.ClimbRuns, n);
+  St.ClimbRunCount := n;
+end;
+
 procedure TClimbTable.TakeState(var St: TStoreState);
 var
   i: LongInt;
@@ -534,7 +567,7 @@ end;
 
 procedure TClimbTable.RemoveAccount(AccountId: LongInt);
 var
-  i: LongInt;
+  i, k, Heir, Place: LongInt;
 begin
   if AccountId = 0 then
     Exit;
@@ -543,7 +576,34 @@ begin
       Release(i, True);
   for i := 0 to FRunCount - 1 do
     if (FRuns[i].RunId <> 0) and (FRuns[i].AccountId = AccountId) then
-      RemoveRun(FRuns[i].RunId);
+    begin
+      { 7.7.0: a coop run belongs to its squad - the other members keep it as their time (BestRun). It goes to
+        one of them (the first whose best it is, else the first other member) instead of leaving their times
+        pointing at a run that is gone. A run of one account goes with it, as before. }
+      Heir := -1;
+      if FRuns[i].Mode = CLIMB_COOP then
+        for k := 0 to High(FRuns[i].Squad) do
+          if (FRuns[i].Squad[k].AccountId > 0) and (FRuns[i].Squad[k].AccountId <> AccountId) then
+          begin
+            if Heir < 0 then
+              Heir := k;
+            Place := Find(FRuns[i].Squad[k].AccountId, CLIMB_COOP, FRuns[i].MapName);
+            if (Place >= 0) and (FRecs[Place].BestRun = FRuns[i].RunId) then
+            begin
+              Heir := k;
+              Break;
+            end;
+          end;
+      if Heir >= 0 then
+      begin
+        FRuns[i].AccountId := FRuns[i].Squad[Heir].AccountId;
+        if FRuns[i].Squad[Heir].Name <> '' then
+          FRuns[i].PlayerName := FRuns[i].Squad[Heir].Name;
+        TouchRun(FRuns[i].RunId);
+      end
+      else
+        RemoveRun(FRuns[i].RunId);
+    end;
 end;
 
 function TClimbTable.HasAccount(AccountId: LongInt): Boolean;
@@ -785,8 +845,8 @@ end;
 
 function TClimbTable.Board(const MapName: AnsiString; Mode: LongInt): TIntArray;
 var
-  All: TIntArray;
-  k, n, j, v: LongInt;
+  All, Tmp: TIntArray;
+  k, n, Width, Lo, Mid, Hi, a, b, t: LongInt;
 begin
   Result := nil;
   All := OfMap(MapName);
@@ -795,18 +855,59 @@ begin
   for k := 0 to High(All) do
     if (FRecs[All[k]].Mode = Mode) and ClimbCounts(FRecs[All[k]]) then
     begin
-      { insertion: a board has a few hundred records at most }
-      v := All[k];
-      j := n;
-      while (j > 0) and ClimbBetter(FRecs[v], FRecs[Result[j - 1]]) do
-      begin
-        Result[j] := Result[j - 1];
-        Dec(j);
-      end;
-      Result[j] := v;
+      Result[n] := All[k];
       Inc(n);
     end;
   SetLength(Result, n);
+  if n < 2 then
+    Exit;
+  { 7.7.0: a merge sort, n log n (the insertion before it took 0.1 s on the engine's thread for a map of
+    10000 climbers). ClimbBetter is a total order - time, date, account - so the board is the same. }
+  SetLength(Tmp, n);
+  Width := 1;
+  while Width < n do
+  begin
+    Lo := 0;
+    while Lo < n do
+    begin
+      if Lo + Width < n then Mid := Lo + Width else Mid := n;
+      if Mid + Width < n then Hi := Mid + Width else Hi := n;
+      a := Lo;
+      b := Mid;
+      t := Lo;
+      while (a < Mid) and (b < Hi) do
+      begin
+        if ClimbBetter(FRecs[Result[b]], FRecs[Result[a]]) then
+        begin
+          Tmp[t] := Result[b];
+          Inc(b);
+        end
+        else
+        begin
+          Tmp[t] := Result[a];
+          Inc(a);
+        end;
+        Inc(t);
+      end;
+      while a < Mid do
+      begin
+        Tmp[t] := Result[a];
+        Inc(a);
+        Inc(t);
+      end;
+      while b < Hi do
+      begin
+        Tmp[t] := Result[b];
+        Inc(b);
+        Inc(t);
+      end;
+      Lo := Hi;
+    end;
+    All := Result;
+    Result := Tmp;
+    Tmp := All;
+    Width := Width * 2;
+  end;
 end;
 
 function TClimbTable.MapNames: TStringArray;

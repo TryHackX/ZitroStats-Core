@@ -637,6 +637,19 @@ begin
   end;
 end;
 
+{ 7.7.0 (T-02): a call without a known mode, or "live" without a valid port, says how to call it and ends with 2
+  before a socket or a file is opened - it ended with "ALL 0 CHECKS PASSED" and 0 before }
+procedure Usage(const Why: AnsiString);
+begin
+  WriteLn('mwtest: ', Why);
+  WriteLn('  mwtest unit');
+  WriteLn('  mwtest rsa <public key file> <message> <cipher out>');
+  WriteLn('  mwtest live <port> [mariadb]');
+  Halt(2);
+end;
+
+var
+  LivePort: LongInt;
 begin
   Fails := 0;
   Checks := 0;
@@ -647,12 +660,28 @@ begin
   end
   else if ParamStr(1) = 'rsa' then
   begin
+    if (ParamStr(2) = '') or (ParamStr(3) = '') or (ParamStr(4) = '') then
+      Usage('rsa needs a public key file, a message and a file for the cipher');
     RsaCase(ParamStr(2), ParamStr(3), ParamStr(4));
     Exit;
   end
   else if ParamStr(1) = 'live' then
-    LiveTests(StrToIntDef(ParamStr(2), 3306), ParamStr(3) = 'mariadb');
+  begin
+    LivePort := StrToIntDef(ParamStr(2), 0);
+    if (LivePort < 1) or (LivePort > 65535) then
+      Usage('live needs the port of the test server (1..65535), not "' + ParamStr(2) + '"');
+    if (ParamStr(3) <> '') and (ParamStr(3) <> 'mariadb') then
+      Usage('the third argument of live can only be "mariadb"');
+    LiveTests(LivePort, ParamStr(3) = 'mariadb');
+  end
+  else
+    Usage('no known mode given ("' + ParamStr(1) + '")');
   WriteLn;
+  if Checks = 0 then
+  begin
+    WriteLn('NO CHECKS RAN');
+    Halt(1);
+  end;
   if Fails = 0 then
     WriteLn('ALL ', Checks, ' CHECKS PASSED')
   else

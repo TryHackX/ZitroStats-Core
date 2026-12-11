@@ -932,6 +932,15 @@ begin
     Exit;
   Kind := Bal.Slots[S].MoveKind;
   By := Bal.Slots[S].MoveBy;
+  { 7.7.0: the answer names the team of its own move (main.pas): the answer to an earlier move that a later
+    one replaced (a second /move before the game answered the first) does not finish the later one - that
+    one's own answer comes next and tells how it went }
+  if (Kind <> BK_NONE) and (E.I[0] <> Bal.Slots[S].MoveTeam) then
+  begin
+    BalNote(Format('%s: the answer to an earlier move (to %s) came after a newer one, ignored', [Live[S].Name,
+      TeamTitle(E.I[0])]));
+    Exit;
+  end;
   Bal.Slots[S].MoveKind := BK_NONE;
   if Kind = BK_NONE then
     Exit;
@@ -1513,12 +1522,15 @@ end;
 function TZSEngine.BalVolunteerCanHelp(var Cands: TBalCandArray; TeamCount: LongInt; const P: TBalParams;
   const TeamNo: TBalTeamNos; From, Into: LongInt; D0: Double; Spread0: LongInt): Boolean;
 var
-  i, S, Spread1: LongInt;
+  i, S, Spread1, Sq0, Sq1: LongInt;
   Ch, Pow: TBalTeamValues;
   Cnt: TBalTeamCounts;
   D1: Double;
+  Closer: Boolean;
 begin
   Result := False;
+  BalTotals(Cands, TeamCount, Pow, Cnt);
+  Sq0 := BalSumSq(Cnt, TeamCount);
   for i := 0 to High(Cands) do
   begin
     S := Cands[i].Id;
@@ -1530,9 +1542,14 @@ begin
     Cands[i].Team := Into;
     BalTotals(Cands, TeamCount, Pow, Cnt);
     Spread1 := BalSpread(Cnt, TeamCount);
+    Sq1 := BalSumSq(Cnt, TeamCount);
     D1 := BalMatchImbalance(Cands, TeamCount, P, Ch);
     Cands[i].Team := From;
-    if ((Spread1 <= Cfg.BalanceMaxCountDiff) or (Spread1 < Spread0)) and BalSwitchHelps(D0, D1, Spread0, Spread1) then
+    { 7.7.0: teams too far apart in size come closer by the sum of the squares, also where one switch leaves
+      the spread as it is (four teams at 3/3/1/1) }
+    Closer := (Spread0 > Cfg.BalanceMaxCountDiff) and (Sq1 < Sq0);
+    if ((Spread1 <= Cfg.BalanceMaxCountDiff) or (Spread1 < Spread0) or Closer) and
+       (BalSwitchHelps(D0, D1, Spread0, Spread1) or Closer) then
       Exit(True);
   end;
 end;
@@ -2280,6 +2297,11 @@ begin
     Say(AdminSlot, '[Balance] This team does not exist in this game mode.', CLR_WARN);
     Exit;
   end;
+  { 7.7.0: a move of this player the game has not answered yet is replaced: the admin hears it (its answer
+    is ignored when it comes, EvMoveResult) }
+  if (Bal.Slots[S].MoveKind <> BK_NONE) and (Bal.Slots[S].MoveTeam <> Team) then
+    Say(AdminSlot, Format('[Balance] This replaces the move of %s to %s that is still under way.', [Live[S].Name,
+      TeamTitle(Bal.Slots[S].MoveTeam)]), CLR_HINT);
   { survival kills a living player who changes team: a move into another team waits for the death,
     as with /swap and /bal; a move to the spectators goes at once }
   BalSend(S, Team, BK_ADMIN, Match.Survival and (Team <> TEAM_SPEC), 0, 0, 0, AdminSlot);

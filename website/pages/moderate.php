@@ -112,7 +112,9 @@ function moderate_free_note(): string
     if (!$s['detect']) $text = t('mod_free_off');
     else $text = t($s['detect_action'] === 'hold' ? 'mod_free_hold' : 'mod_free_flag', $s['detect_short_count'], $s['detect_short_min'],
         $s['detect_long_count'], $s['detect_long_hours'], $s['detect_share']);
-    return '<p class="note info mod-free">' . site_icon('question') . '<span>' . h($text) . '</span></p>';
+    // 7.7.0: an admin sets these in Admin -> Community (the group of the detection); a moderator only reads them
+    $edit = is_admin() ? ' <a href="' . h(url(['s' => server_id(), 'p' => 'admin', 'a' => 'community']) . '#cm-detect') . '">' . h(t('mod_free_edit')) . '</a>' : '';
+    return '<p class="note info mod-free">' . site_icon('question') . '<span>' . h($text) . $edit . '</span></p>';
 }
 
 // ---------------- changes ----------------
@@ -153,7 +155,9 @@ function moderate_post(): void
             if (!tier_view_on()) throw new CommunityRefusal(404, t('community_off'));
             $sid = post_str('sid', 10);
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $sid)) throw new CommunityRefusal(404, t('req_gone'));
-            flash('ok', tier_review_decide((int) $sid, post_str('map', 120), $op === 'tier_set', $actor));
+            // 7.7.0 (audit WWW-27): the median the page showed (a page of before sent none)
+            $shown = post_str('median', 1);
+            flash('ok', tier_review_decide((int) $sid, post_str('map', 120), $op === 'tier_set', $actor, ctype_digit($shown) ? (int) $shown : null));
         } elseif ($op === 'run_approve' || $op === 'run_reject') {
             // 7.5.0: a moderator of runs decides a waiting run of this server (lib/run_review.php); the game applies it
             $run = post_str('run', 10);
@@ -461,12 +465,14 @@ function moderate_chat(array $actor): void
         echo '</tbody></table></div>';
     }
     echo '</section>';
-    $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=?', [server_id()]);
+    // 7.7.0 (audit WWW-07): only the days the help promises, also before the clean-up removed the older lines
+    $from = webchat_keep_from();
+    $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=? AND at>=?', [server_id(), $from]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     $lines = $total ? rows('SELECT l.at, l.name, l.text, m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
-        FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
-        [server_id(), $off, $per]) : [];
-    echo '<section class="card"><h2>' . site_icon('chat') . h(t('chat_lines_title')) . '</h2><p class="dim small">' . h(t('chat_lines_help', WEBCHAT_KEEP_DAYS)) . '</p>';
+        FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? AND l.at>=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
+        [server_id(), $from, $off, $per]) : [];
+    echo '<section class="card"><h2>' . site_icon('chat') . h(t('chat_lines_title')) . '</h2><p class="dim small">' . h(t('chat_lines_help_sent', WEBCHAT_KEEP_DAYS)) . '</p>';
     if (!$lines) {
         echo '<p class="dim">' . h(t('chat_lines_none')) . '</p></section>';
         return;
@@ -890,7 +896,7 @@ function moderate_tiers(int $fs, bool $done): void
             continue;
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="sid" value="' . $sid . '">'
-            . '<input type="hidden" name="map" value="' . h($r['name']) . '">';
+            . '<input type="hidden" name="map" value="' . h($r['name']) . '"><input type="hidden" name="median" value="' . (int) $r['median'] . '">';
         echo '<td class="mod-actions req-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_set_title'))
             . '" data-confirm="' . h(t('tier_rev_confirm_set', $r['name'], tier_name($r['median']), $server)) . '">' . $hidden . '<input type="hidden" name="op" value="tier_set">'
             . '<button type="submit" class="small">' . site_icon('check') . h(t('tier_rev_set', tier_name($r['median']))) . '</button></form>'

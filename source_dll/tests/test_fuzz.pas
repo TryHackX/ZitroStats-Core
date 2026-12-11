@@ -91,11 +91,10 @@ begin
     Result := '';
 end;
 
-{ every load attempt has to end in a result, never in an exception }
-function TryLoad(const Dir: AnsiString; out Res: TStoreLoadResult): Boolean;
+{ every load attempt has to end in a result, never in an exception; Info says what the loader read }
+function TryLoadInfo(const Dir: AnsiString; out Res: TStoreLoadResult; out Info: TStoreLoadInfo): Boolean;
 var
   St: TStoreState;
-  Info: TStoreLoadInfo;
 begin
   Result := True;
   try
@@ -111,8 +110,18 @@ begin
   end;
 end;
 
+function TryLoad(const Dir: AnsiString; out Res: TStoreLoadResult): Boolean;
 var
-  Dir, Path, Good, Broken, Line: AnsiString;
+  Info: TStoreLoadInfo;
+begin
+  Result := TryLoadInfo(Dir, Res, Info);
+end;
+
+var
+  Dir, Path, Good, Broken, Line, NoisePath: AnsiString;
+  Info: TStoreLoadInfo;
+  GoodJournals: LongInt;
+  Seen: Boolean;
   Res: TStoreLoadResult;
   Survived: Boolean;
   i, k, At: LongInt;
@@ -161,19 +170,51 @@ begin
   Check('a scrambled snapshot is usually refused', Refused > 0);
   WriteLn(Format('       of 120 scrambled files: %d refused, %d still readable', [Refused, Loaded]));
 
-  { a journal of pure noise next to a good snapshot }
+  { a journal of pure noise next to a good snapshot. 7.7.0 (T-03): under the name the store writes
+    (JournalFileName) and as the generation after the good ones - the old name was one the loader skips, so
+    nothing was read; now the loader has to name it as skipped }
   MakeGood(Dir);
+  Check('the good files load', TryLoadInfo(Dir, Res, Info) and (Res = slLoaded));
+  GoodJournals := Info.JournalFiles;
+  NoisePath := JournalFileName(Dir, 'fuzz.journal', Info.MaxGen + 1);
   Survived := True;
+  Seen := True;
   for i := 1 to 40 do
   begin
     SetLength(Broken, 200 + Random(2000));
     for k := 1 to Length(Broken) do
       Broken[k] := AnsiChar(Random(256));
-    WriteFileAtomic(IncludeTrailingPathDelimiter(Dir) + 'fuzz.journal.000000002', Broken, False);
-    if not TryLoad(Dir, Res) then
-      Survived := False;
+    WriteFileAtomic(NoisePath, Broken, False);
+    if not TryLoadInfo(Dir, Res, Info) then
+      Survived := False
+    else if (Pos(ExtractFileName(NoisePath), Info.Messages) = 0) or (Info.JournalFiles <> GoodJournals) then
+      Seen := False;
   end;
   Check('a journal full of noise never raises', Survived);
+  Check('the loader reads that journal and skips it as damaged (the good ones stay read)', Seen);
+  SysUtils.DeleteFile(NoisePath);
+
+  { 7.7.0: a good journal with noise after its records - the reader of records meets the noise itself }
+  MakeGood(Dir);
+  Check('the good files load again', TryLoadInfo(Dir, Res, Info) and (Res = slLoaded) and (Info.JournalFiles > 0));
+  NoisePath := JournalFileName(Dir, 'fuzz.journal', Info.MaxGen);
+  Good := ReadFileText(NoisePath);
+  Check('the last good journal is there', Good <> '');
+  Survived := True;
+  Seen := True;
+  for i := 1 to 40 do
+  begin
+    SetLength(Broken, 50 + Random(500));
+    for k := 1 to Length(Broken) do
+      Broken[k] := AnsiChar(Random(256));
+    WriteFileAtomic(NoisePath, Good + Broken, False);
+    if not TryLoadInfo(Dir, Res, Info) then
+      Survived := False
+    else if (Res <> slLoaded) or (Info.TornTails + Info.BadRecords = 0) then
+      Seen := False;
+  end;
+  Check('noise after the records of a journal never raises', Survived);
+  Check('the data before the noise is read and the noise is counted as a torn tail or a bad record', Seen);
 
   CleanDir(Dir);
   Check('an empty folder means an empty database', TryLoad(Dir, Res) and (Res = slEmpty));

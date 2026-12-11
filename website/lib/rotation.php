@@ -82,8 +82,8 @@ function rotation_button(int $sid,string $name,string $revision,bool $in): strin
 function rotation_remove_question(int $sid,string $name): string
 {
     $server=registered_servers()[$sid]['name'] ?? '';
-    return sprintf(rot_label('Remove %s from the rotation of %s? It leaves the list of maps and the votes in %d seconds; until then "Restore" brings it back.',
-        'Usunąć mapę %s z rotacji serwera %s? Zniknie z listy map i z głosowań za %d sekund; do tego czasu „Przywróć” ją zostawi.'),
+    return sprintf(rot_label('Remove %s from the rotation of %s? It leaves the list of maps and the votes after %d seconds, when the game host takes the change; until then "Restore" brings it back.',
+        'Usunąć mapę %s z rotacji serwera %s? Zniknie z listy map i z głosowań po %d sekundach, gdy serwer gry przyjmie zmianę; do tego czasu „Przywróć” ją zostawi.'),
         $name,$server,ROTATION_UNDO_SECONDS);
 }
 
@@ -98,6 +98,8 @@ function rotation_texts(): string
         .' data-undo="'.h(rot_label('Restore (%d s)','Przywróć (%d s)')).'" data-removed="'.h(rot_label('Removed','Usunięto')).'"'
         .' data-restored="'.h(rot_label('Restored: the map stays in the rotation.','Przywrócono: mapa zostaje w rotacji.')).'"'
         .' data-queued="'.h(rot_label('Queued','W kolejce')).'"'
+        // 7.7.0 (audit WWW-25): after the undo window the removal waits for the answer of the game host
+        .' data-pending="'.h(t('rot_wait_host')).'" data-unconfirmed="'.h(t('rot_unconfirmed')).'" data-refused="'.h(t('rot_refused')).'"'
         .' data-failed="'.h(rot_label('Not done: %s','Nie udało się: %s')).'"></span>';
 }
 
@@ -115,6 +117,23 @@ function rotation_pending_removals(string $dir): array
     }
     uasort($out,static fn($a,$b)=>$a['until']<=>$b['until']);
     return $out;
+}
+
+// 7.7.0 (audit WWW-25): what became of job $id of the game host (tools/map_rotation.py), in the order a job lives:
+// 'waiting' (in the inbox: its undo window, or the game host has not taken it yet), 'taken' (being done), 'ok' or
+// 'error' (its result, with its words), 'gone' (cancelled: neither a job nor a result). Looked at twice before 'gone'
+// (a job moving between two looks).
+function rotation_job_state(string $dir,string $id): array
+{
+    if (!preg_match('/^[a-f0-9]{32}$/D',$id)) return ['status'=>'gone'];
+    for ($pass=0; $pass<2; $pass++) {
+        if (is_file($dir.'/inbox/'.$id.'.json')) return ['status'=>'waiting'];
+        if (is_file($dir.'/inbox/'.$id.'.work')) return ['status'=>'taken'];
+        $result=read_json_file($dir.'/jobs/'.$id.'.json',[],4);
+        if (in_array($result['status']??'',['ok','error'],true)) return ['status'=>$result['status'],'message'=>mb_substr((string)($result['message']??''),0,240)];
+        clearstatcache();
+    }
+    return ['status'=>'gone'];
 }
 
 // "Restore": the waiting removal $id is cancelled (its file renamed away, so the game host never takes it).

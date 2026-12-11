@@ -447,12 +447,10 @@ function reports_card(array $actor, string $kind, int $id): string
     }
     $out .= '<div class="crep-text"><p class="crep-label">' . h(t($gone ? 'crep_now_gone' : 'crep_now')) . '</p>'
         . ($gone ? '' : rt_render($nowBody, (string) $now['format'], true)) . '</div>';
-    foreach ($reports as $r) {
-        if ((string) $r['snapshot'] !== $nowBody && !$gone) {
-            $out .= '<div class="crep-text crep-then"><p class="crep-label">' . h(t('crep_then', community_date((int) $r['created']))) . '</p>'
-                . rt_render((string) $r['snapshot'], (string) $r['snapshot_format'], true) . '</div>';
-            break;
-        }
+    $then = reports_then($reports, $nowBody, $gone);
+    if ($then !== null) {
+        $out .= '<div class="crep-text crep-then"><p class="crep-label">' . h(t('crep_then', community_date((int) $then['created']))) . '</p>'
+            . rt_render((string) $then['snapshot'], (string) $then['snapshot_format'], true) . '</div>';
     }
     $out .= '</div><ul class="crep-reports">';
     foreach ($reports as $r) {
@@ -481,6 +479,17 @@ function reports_card(array $actor, string $kind, int $id): string
     if (!$can) $out .= '<p class="note">' . h(t('mod_cannot')) . '</p>';
     elseif ($openN > 0) $out .= reports_actions($actor, $kind, $id, $gone ? '' : sha1($nowBody), $gone);
     return $out . '</article>';
+}
+
+// The report (newest first in $reports) whose words, as they were reported, show beside the words now: the newest that
+// differs from them. 7.7.0 (audit WWW-11): of a thing removed since (by its author or by the moderation) the newest
+// report's words, so the moderation still reads what was reported; null when there is nothing else to show.
+function reports_then(array $reports, string $nowBody, bool $gone): ?array
+{
+    foreach ($reports as $r) {
+        if ($gone ? (string) $r['snapshot'] !== '' : (string) $r['snapshot'] !== $nowBody) return $r;
+    }
+    return null;
 }
 
 // Where a comment is: "map X" or "run #N on X"

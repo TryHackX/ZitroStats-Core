@@ -34,8 +34,7 @@ function is_admin(): bool
     static $allowed;
     if ($allowed === null) {
         try {
-            $allowed = !val('SELECT 1 FROM zs_web_login_limits WHERE ip=INET6_ATON(?) AND (permanent=1 OR until_at>UNIX_TIMESTAMP())',
-                [login_address($_SERVER['REMOTE_ADDR'] ?? '')]);
+            $allowed = !login_address_blocked($_SERVER['REMOTE_ADDR'] ?? '');
         } catch (Throwable $e) { $allowed = false; }
     }
     return $allowed;

@@ -348,21 +348,64 @@ function rotation_package_copies(string $dir, int $sid, string $ref, array $choi
     $archive = $dir.'/inbox/'.$ref.'.zip';
     if (!is_file($archive)) rotation_input_error(rot_label('The submission changed. Refresh first.','Zgłoszenie zmieniło się. Odśwież stronę.'));
     $maps = array_map(static fn(string $c): string => $c === 'skip' ? 'skip' : 'files', $choices);
+    // 7.7.0 (audit WWW-14): all of them or none. Every copy is made before any is queued (a copy without its job is
+    // nothing the game host reads), a failure takes back what this try made, and the copy of a server has a name made
+    // of the package and the server: a second try finds what an earlier one left and queues each server once.
+    $staged = [];
     $sent = [];
-    foreach ($wanted as $other) {
-        $target = (string)rotation_dir($other);
-        $id = bin2hex(random_bytes(16));
-        // a partial copy has no name the game host reads: it gets its name when it is whole
-        $part = $target.'/inbox/.'.$id.'.part';
-        if (!@copy($archive, $part) || !@rename($part, $target.'/inbox/'.$id.'.zip')) {
-            @unlink($part);
-            rotation_input_error(sprintf(rot_label('The package could not be copied to %s.','Nie udało się skopiować paczki na serwer %s.'), $others[$other]));
+    try {
+        foreach ($wanted as $other) {
+            $target = (string)rotation_dir($other);
+            $id = rotation_package_copy_id($ref, $sid, $other);
+            // queued by an earlier try (waiting, taken or done): once is enough, and it belongs to this approval
+            if (rotation_job_known($target, $id)) {
+                $sent[$other] = $id;
+                continue;
+            }
+            $made = false;
+            if (!is_file($target.'/inbox/'.$id.'.zip')) {
+                // a partial copy has no name the game host reads: it gets its name when it is whole
+                $part = $target.'/inbox/.'.$id.'.part';
+                if (!@copy($archive, $part) || !@rename($part, $target.'/inbox/'.$id.'.zip')) {
+                    @unlink($part);
+                    rotation_input_error(sprintf(rot_label('The package could not be copied to %s.','Nie udało się skopiować paczki na serwer %s.'), $others[$other]));
+                }
+                $made = true;
+            }
+            $staged[$other] = [$target, $id, $made];
         }
-        rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'maps'=>$maps, 'origin'=>$sid], $id);
+        foreach ($staged as $other => [$target, $id]) {
+            rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'maps'=>$maps, 'origin'=>$sid], $id);
+            $sent[$other] = $id;
+        }
+    } catch (Throwable $e) {
+        rotation_package_copies_undo($sent);
+        foreach ($staged as $other => [$target, $id, $made]) {
+            if ($made && !isset($sent[$other])) @unlink($target.'/inbox/'.$id.'.zip');
+        }
+        throw $e;
+    }
+    foreach ($sent as $other => $id) {
         rotation_log($other, ['what'=>'install', 'ref'=>$id, 'from'=>$sid, 'server'=>$other, 'maps'=>array_slice(array_keys(array_diff($maps, ['skip'])), 0, 40)]);
-        $sent[$other] = $id;
     }
     return $sent;
+}
+
+// the name of the copy of package $ref of server $sid for server $other (7.7.0): the same at every try
+function rotation_package_copy_id(string $ref, int $sid, int $other): string
+{
+    return substr(hash('sha256', 'package-copy|' . $ref . '|' . $sid . '|' . $other), 0, 32);
+}
+
+// Takes back the copies of a package queued for other servers ([server => id]) whose game host has not taken them yet
+// (7.7.0, audit WWW-14): the approval they belong to did not go through. A job taken already ('.work') stays.
+function rotation_package_copies_undo(array $sent): void
+{
+    foreach ($sent as $other => $id) {
+        $target = rotation_dir((int) $other);
+        if ($target === null || !preg_match('/^[a-f0-9]{32}$/D', (string) $id)) continue;
+        if (@unlink($target.'/inbox/'.$id.'.json')) @unlink($target.'/inbox/'.$id.'.zip');
+    }
 }
 
 function rotation_review_paths(string $label, array $paths, bool $open = false): void

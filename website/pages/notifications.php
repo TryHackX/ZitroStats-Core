@@ -69,14 +69,26 @@ function notifications_filters(): array
 }
 
 // 7.5.0: the filter of the list: what the followed players did (fw_*), the rest (about the member); 7.6.0: comments
-// (cmt_*) and friends (fr_*), out of "About me"
-function notifications_where(string $filter): string
+// (cmt_*) and friends (fr_*), out of "About me". $strict (7.7.0): "About me" leaves out the kinds of all the other
+// filters, offered now or not (the clearing of a filter switched off since the page was drawn)
+function notifications_where(string $filter, bool $strict = false): string
 {
     if ($filter === 'cmt') return " AND LEFT(kind, 4)='cmt_'";
     if ($filter === 'fr') return " AND LEFT(kind, 3)='fr_'";
     if ($filter === 'follows') return " AND LEFT(kind, 3)='fw_'";
-    $other = array_intersect_key(['cmt'=>"LEFT(kind, 4)<>'cmt_'", 'fr'=>"LEFT(kind, 3)<>'fr_'", 'follows'=>"LEFT(kind, 3)<>'fw_'"], notifications_filters());
+    $other = ['cmt'=>"LEFT(kind, 4)<>'cmt_'", 'fr'=>"LEFT(kind, 3)<>'fr_'", 'follows'=>"LEFT(kind, 3)<>'fw_'"];
+    if (!$strict) $other = array_intersect_key($other, notifications_filters());
     return $filter === 'me' && $other ? ' AND ' . implode(' AND ', $other) : '';
+}
+
+// 7.7.0 (audit WWW-24): the condition of a clearing of the list. Only "All" (no filter) clears everything; a filter the
+// page offered and the site has switched off since clears its own kind still (it fell back to everything before), and
+// an unknown one clears nothing.
+function notifications_clear_where(string $filter): ?string
+{
+    if ($filter === '') return '';
+    if (!in_array($filter, ['cmt', 'fr', 'follows', 'me'], true)) return null;
+    return notifications_where($filter, !isset(notifications_filters()[$filter]));
 }
 
 // 7.5.0: the runs or the maps of a notification of a followed player, behind a summary
@@ -140,11 +152,12 @@ function notifications_post(array $viewer): void
         $owner = (string) $viewer['owner'];
         $op = post_str('op', 8);
         if ($op === 'clear' && notifications_ready()) {
-            // 7.5.0: what the filter showed
+            // 7.5.0: what the filter showed (7.7.0: never more, notifications_clear_where)
             $filter = post_str('f', 8);
-            if (!isset(notifications_filters()[$filter])) $filter = '';
-            if ($filter !== '') $back = ['f' => $filter];
-            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . notifications_where($filter), [$owner]);
+            $where = notifications_clear_where($filter);
+            if ($where === null) throw new CommunityRefusal(400, t('failed'));
+            if (isset(notifications_filters()[$filter])) $back = ['f' => $filter];
+            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
             flash('ok', t('nt_cleared'));
         } elseif ($op === 'withdraw' && requests_ready()) {
             $id = post_str('rid', 10);

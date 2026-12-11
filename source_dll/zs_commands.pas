@@ -46,6 +46,11 @@ type
     HitDistCount: Int64;
     LongestHit: Single;
     HitAirTicks, HitAirCount, KillAirTicks, KillAirCount: Int64;
+    { 7.7.0: one account's own kill distances and times to kill (Own: the totals are one account's, as
+      !wep shows them - the server's come from TWeaponGlobal) }
+    Own: Boolean;
+    KillDistSum: Double;
+    KillDistCount, TTKSumTicks, TTKCount: Int64;
   end;
 
 function IsZitroCommand(const Word: AnsiString): Boolean;
@@ -1508,6 +1513,14 @@ begin
   { IP, HWID and SteamID of the admin search only while the caller still is an admin }
   if (St^.LastQueryKind = QK_SEARCH_ADMIN) and not Admin then
     St^.LastQueryKind := QK_SEARCH;
+  { 7.7.0: the list of the runs that wait for a check is the admins' - a page of it only while the caller
+    still is one (the right may have been taken away since the list was opened) }
+  if (St^.LastQueryKind = QK_CLIMBPENDING) and not Admin then
+  begin
+    St^.LastQueryKind := QK_NONE;
+    Out(E, Slot, 'That list is for admins only.', CLR_WARN);
+    Exit;
+  end;
   if Cmd = 'zs_next' then
     NewPage := St^.Page + 1
   else if Cmd = 'zs_prev' then

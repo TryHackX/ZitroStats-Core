@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.6.0';
+  ZS_VERSION_STR = '7.7.0';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -500,6 +500,9 @@ type
     ActiveIP: AnsiString;
     DisplayHUD: Boolean;
     RegisterTime: Double;
+    { 7.7.0: the mark of the last reset of the statistics (NewResetStamp): two resets on two servers of one
+      shared database at the same time add up from nothing (Merge3Profile) }
+    StatsResetStamp: Int64;
     LastPlayedTime: Double;
     MergedInto: LongInt;
     OtherNames: TOtherDataArray;    { names used on the account, with play time and joins }
@@ -827,6 +830,7 @@ type
   TMapProfile = record
     ID: LongInt;
     MapName: AnsiString;
+    StatsResetStamp: Int64;    { 7.7.0: the mark of the last reset of its statistics (Merge3Map) }
     FirstPlayedTime: Double;
     LastPlayedTime: Double;
     Kills: LongInt;
@@ -1132,6 +1136,7 @@ type
   TDailyStatArray = array of TDailyStat;
 
   TServerRecords = record
+    StatsResetStamp: Int64;      { 7.7.0: the mark of the last reset of the server statistics (Merge3Server) }
     PeakOnlineCount: LongInt;
     PeakOnlineDurationSec: Int64;
     PeakOnlineDate: Double;

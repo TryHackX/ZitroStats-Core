@@ -965,7 +965,8 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
 #server-form code { overflow-wrap: anywhere; }
 
 /* Site navigation and data tables at narrow and intermediate sizes. */
-.skip-link { position: fixed; left: .6rem; top: .4rem; z-index: 20; padding: .55rem .9rem; background: var(--card); transform: translateY(-160%); }
+/* 7.7.0 (audit WWW-39): above the header (z-index 30), which covered it when it got the focus */
+.skip-link { position: fixed; left: .6rem; top: .4rem; z-index: 40; padding: .55rem .9rem; background: var(--card); transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
 :where(a,button,select,input):focus-visible, label.btn:focus-within { outline: 2px solid var(--link); outline-offset: 2px; }
 .grid2 > *, .toolbar > * { min-width:0; }
@@ -983,11 +984,10 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
 #content:focus { outline:none; }
 :where([id]) { scroll-margin-top:4.5rem; }
 /* the header on a narrower screen: the account's links leave the bar for the menu's panel; on a phone the
-   search is a button (the page of the search) and the name of the site leaves the logo alone */
-@media (max-width:66rem) {
-  .user-nav { display:none; }
-}
+   search is a button (the page of the search) and the name of the site leaves the logo alone. 7.7.0 (audit WWW-38):
+   they leave the bar where the panel takes them (62rem; they left at 66rem, and between the two neither showed them) */
 @media (max-width:62rem) {
+  .user-nav { display:none; }
   .top { --bar-h:3.5rem; top:0; }
   .top-in { gap:.6rem; }
   .menu { flex-wrap:wrap; overflow:visible; min-height:0; padding-block:.35rem; }
@@ -1479,7 +1479,7 @@ img.thumb.thumb-failed { opacity:.3; }
 .allmap-actions > .zip-btn:only-child { flex:1 1 auto; }
 .allmap-actions .btn { min-height:2rem; white-space:nowrap; }
 .allmap-actions form .btn, .allmap-actions > .zip-btn:only-child { width:100%; }
-.allmap-actions .request-badge, .allmap-actions .rotation-queued, .allmap-actions .rotation-done { align-self:center; flex:none; }
+.allmap-actions .request-badge, .allmap-actions .rotation-queued, .allmap-actions .rotation-done, .allmap-actions .rotation-pending-badge { align-self:center; flex:none; }
 /* a phone: a row a map, its picture at the left */
 @container (max-width:32.99rem) {
   .allmap { flex-direction:row; }
@@ -1999,6 +1999,9 @@ main.wrap:has(.account-shell) { max-width:100rem; }
 /* 7.5.0: the chosen server has no profile of the account (a computer's account is not the Steam account) */
 .account-none-here { display:flex; align-items:flex-start; gap:.6rem; font-size:.9rem; }
 .account-none-here > i { color:var(--link); margin-top:.2rem; }
+/* 7.7.0: the notes of the e-mails (Admin -> Mail, the e-mail notifications of an account): the icon beside the text */
+.mail-note { display:flex; align-items:flex-start; gap:.6rem; }
+.mail-note > i { margin-top:.2rem; flex:none; }
 .account-profiles { list-style:none; margin:0 0 18px; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap:.9rem; }
 .link-tile.text strong { font-size:1rem; line-height:1.3; }
 .account-profile { display:grid; align-content:start; gap:.5rem; padding:1rem 1.05rem; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
@@ -2309,6 +2312,14 @@ p code, small code, li code { overflow-wrap:anywhere; }
 .data-servers { list-style:none; padding:0; margin:0 0 18px; display:flex; flex-wrap:wrap; gap:8px; }
 .data-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap:16px; align-items:start; margin-bottom:18px; }
 .data-grid > .card { margin:0; }
+/* 7.7.0: the cards of a row as high as each other, their buttons at the bottom */
+.data-grid { align-items:stretch; }
+.data-grid > .data-card { display:flex; flex-direction:column; }
+.data-grid > .data-card > .op-form { margin-top:auto; }
+.data-grid > .data-card > .tiles { margin-bottom:12px; }
+.data-recent { list-style:none; margin:0 0 .4rem; padding:0; display:grid; gap:.35rem; }
+.data-recent li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .5rem; min-width:0; }
+.data-recent a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
 .data-card h2, .data-ops h2, .gs-review h2, #gs-history h2, #gs-copies h2 { display:flex; align-items:center; gap:.5rem; }
 .data-card h3 { display:flex; align-items:center; gap:.45rem; margin:1.3rem 0 .45rem; font-size:1rem; }
 .data-card h3 .fa-solid { color:var(--dim); font-size:.9em; }
@@ -2629,6 +2640,16 @@ form .op-guard[data-guard] { display:none; }
 .motion-layout.chat-folded > .live-chat-panel > :not(.live-chat-head), .motion-layout.chat-folded .live-chat-head h2 { display:none; }
 .motion-layout.chat-folded .live-chat-head { border-bottom:0; }
 .motion-layout.chat-folded .live-chat-fold { margin:.3rem; }
+/* 7.7.0: only the chat - the map and the handle go, the chat takes the width and more of the height (the map stays
+   while the server publishes no chat) */
+.live-chat-only { flex:none; display:inline-grid; place-items:center; width:2.25rem; height:2.25rem; min-height:0; padding:0;
+  background:transparent; border:0; border-radius:6px; color:var(--dim); box-shadow:none; }
+.live-chat-only:hover { color:var(--ink); background:color-mix(in srgb, var(--line) 60%, transparent); }
+.live-chat-only[aria-pressed="true"] { color:var(--accent-text); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.motion-layout.chat-only:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
+.motion-layout.chat-only:has(> .live-chat-panel:not([hidden])) > :not(.live-chat-panel) { display:none; }
+.motion-layout.chat-only > .live-chat-panel { max-height:clamp(320px, 78vh, 1100px); }
+.motion-layout.chat-folded .live-chat-only { display:none; }
 @media (max-width: 64rem) {
   .motion-layout:has(> .live-chat-panel:not([hidden])), .motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
   .motion-layout:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:none; }

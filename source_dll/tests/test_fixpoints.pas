@@ -2,8 +2,8 @@ program test_fixpoints;
 
 { /zs_fixpoints (5.8, zs_fixpoints): the one-time repair of the points the daily balance and check
   points paid before 5.8 to accounts that only joined.
-  Part 1 runs the rules on a TStatsDB of its own: the model against the values the repair of the RSCS
-  copy found (zs_reset.pas, 2026-11-21), each of the three rules and where each stops, their order,
+  Part 1 runs the rules on a TStatsDB of its own: the model against values a repair of an older copy
+  found (7.7.0: cases A..I and made-up names, no players' names), each of the three rules and where each stops, their order,
   the plan and its CSV, the day, week, month and season, and a second run that finds nothing.
   Part 2 runs the command in an engine on a folder of its own (Engine = local): only admins, the
   preview changes nothing, apply waits for nobody's /yes but for the backup, changes the accounts,
@@ -141,19 +141,19 @@ begin
   DB.Server.SeasonId := 3;
   Today := DayKey(T);
 
-  { the model gives what the repair of the RSCS copy found (zs_reset model, opponents 1000), but for the
+  { the model gives what a repair of an older copy found (zs_reset model, opponents 1000), but for the
     selfkills forced on an opponent: zs_reset paid them with the roles of the killer and the victim
-    swapped and cut instead of rounded (NeftePanDa 722, DuduJendry 1399); the model pays them as the
+    swapped and cut instead of rounded (case C 722, case G 1399); the model pays them as the
     engine does }
-  Check('model: tundra, 12 kills, 42 deaths, 3 selfkills under fire: 613', Model(12, 42, 3, 0) = 613);
-  Check('model: hellas, 87 kills, 109 deaths: 903', Model(87, 109, 0, 0) = 903);
-  Check('model: NeftePanDa, 4/20, 2 under fire, 1 forced: 725', Model(4, 20, 2, 1) = 725);
-  Check('model: Major, 40/27: 1141', Model(40, 27, 0, 0) = 1141);
-  Check('model: Timon, 73/170/2/1: 637', Model(73, 170, 2, 1) = 637);
-  Check('model: DogFish, 29/17/3: 1137', Model(29, 17, 3, 0) = 1137);
-  Check('model: DuduJendry, 657/270/6/23: 1389', Model(657, 270, 6, 23) = 1389);
-  Check('model: KimitO, 0/4: 914', Model(0, 4, 0, 0) = 914);
-  Check('model: Mojt1234, 22/8: 1221', Model(22, 8, 0, 0) = 1221);
+  Check('model: case A, 12 kills, 42 deaths, 3 selfkills under fire: 613', Model(12, 42, 3, 0) = 613);
+  Check('model: case B, 87 kills, 109 deaths: 903', Model(87, 109, 0, 0) = 903);
+  Check('model: case C, 4/20, 2 under fire, 1 forced: 725', Model(4, 20, 2, 1) = 725);
+  Check('model: case D, 40/27: 1141', Model(40, 27, 0, 0) = 1141);
+  Check('model: case E, 73/170/2/1: 637', Model(73, 170, 2, 1) = 637);
+  Check('model: case F, 29/17/3: 1137', Model(29, 17, 3, 0) = 1137);
+  Check('model: case G, 657/270/6/23: 1389', Model(657, 270, 6, 23) = 1389);
+  Check('model: case H, 0/4: 914', Model(0, 4, 0, 0) = 914);
+  Check('model: case I, 22/8: 1221', Model(22, 8, 0, 0) = 1221);
   Check('model: no fight = StartingPoints', Model(0, 0, 0, 0) = 1000);
   Cfg.MinimumPoints := 900;
   Check('model: never below MinimumPoints', Model(0, 200, 0, 0) = 900);
@@ -186,7 +186,7 @@ begin
   MkMap(f, 'ctf_Laos', 4, 1, 3, 0, 0, -25);
   Check('rule 2: covered on two maps: StartingPoints + the matrix points (2519 -> 935)', Gives(f, FIX_MATRIX, 935));
   { rule 1 comes first: a covered visitor goes to StartingPoints, not to its matrix points }
-  g := Mk('KimitO', 2296, 0, 4, 120, 0);
+  g := Mk('Silent', 2296, 0, 4, 120, 0);
   MkMap(g, 'ctf_Ash', 0, 4, 0, 0, 0, -86);
   Check('rule 1 before rule 2: a covered visitor gets StartingPoints, not 914', Gives(g, FIX_START, 1000));
   { covered, but the matrix gives more than it has: it stays, and the model does not take it }
@@ -222,7 +222,7 @@ begin
   n2 := Mk('AlmostRegular', 2601, 657, 270, FIX_MODEL_SECONDS - 1, Today - 1);
   Pr(n2)^.SelfkillsUnderFire := 6;
   Pr(n2)^.ForcedSelfkills := 23;
-  o := Mk('Mojt1234', 1117, 22, 8, 960, Today - 60);
+  o := Mk('Lurker77', 1117, 22, 8, 960, Today - 60);
   Check('rule 3 stops at 5 hours of play: a player the balance paid by its design', Gives(n, FIX_NONE, 2601));
   Check('rule 3: a second less than 5 hours is a visitor (2601 -> 1389)', Gives(n2, FIX_MODEL, 1389));
   Check('rule 3 never raises (the model gives 1221 to an account of 1117)', Gives(o, FIX_NONE, 1117));
@@ -246,7 +246,7 @@ begin
       Ok := False;
   Check('plan: by rule, then by account number', Ok);
   Top := FixBiggest(Plan, 3);
-  Check('the biggest changes: the most points first, equals by number (Viewer 1584, Visitor 1296, KimitO 1296)',
+  Check('the biggest changes: the most points first, equals by number (Viewer 1584, Visitor 1296, Silent 1296)',
     (Length(Top) = 3) and (Top[0].Id = Pr(f)^.ID) and (Top[1].Id = Pr(a)^.ID) and (Top[2].Id = Pr(g)^.ID));
   Csv := TStringList.Create;
   try
@@ -495,7 +495,7 @@ end;
 procedure CommandPart;
 var
   L, Csvs, Backups: TStringList;
-  Visitor, Viewer, Tundra, Regular, Below: LongInt;
+  Visitor, Viewer, Ranger, Regular, Below: LongInt;
   VisitorIdx, k: LongInt;
   Text, Audit, Home: AnsiString;
   Ev: TZSEvent;
@@ -549,9 +549,9 @@ begin
     Engine.DB.Profiles[k]^.Selfkills := 8;
     MapIn(Engine.DB, k, 'ctf_Ash', 10, 2, 8, 0, 0, -65);
     Viewer := Engine.DB.Profiles[k]^.ID;
-    k := MkIn(Engine.DB, 'tundra', 2610, 12, 42, 2407, DayKey(T) - 40);
+    k := MkIn(Engine.DB, 'ranger', 2610, 12, 42, 2407, DayKey(T) - 40);
     Engine.DB.Profiles[k]^.SelfkillsUnderFire := 3;
-    Tundra := Engine.DB.Profiles[k]^.ID;
+    Ranger := Engine.DB.Profiles[k]^.ID;
     Regular := Engine.DB.Profiles[MkIn(Engine.DB, 'Regular', 2601, 657, 270, 33840, DayKey(T) - 1)]^.ID;
     Below := Engine.DB.Profiles[MkIn(Engine.DB, 'Below', 990, 0, 2, 60, 0)]^.ID;
     Engine.Cfg.SteamAuthWaitSeconds := 0;
@@ -573,7 +573,7 @@ begin
   Console.Clear;
   Cmd(1, '/zs_fixpoints apply', SRC_COMMAND, 0);
   Check('a player without admin rights is refused', Pos('1|This command is for admins.', Console.Text) > 0);
-  Check('and nothing changes', (PointsOfId(Visitor) = 2296) and (PointsOfId(Tundra) = 2610));
+  Check('and nothing changes', (PointsOfId(Visitor) = 2296) and (PointsOfId(Ranger) = 2610));
 
   Text := Run('/zs_fixpoints now');
   Check('/zs_fixpoints with another word: how to use it', Pos('Usage: /zs_fixpoints', Text) > 0);
@@ -585,7 +585,7 @@ begin
   Check('preview: one account of each rule', (Pos(' 1 start     1 accounts   -1296 pts', Text) > 0) and
     (Pos(' 2 matrix    1 accounts   -1584 pts', Text) > 0) and (Pos(' 3 model     1 accounts   -1997 pts', Text) > 0));
   Check('preview: the biggest changes, the most points first', (Pos('The 3 biggest changes:', Text) > 0) and
-    (Pos('tundra', Text) > 0) and (Pos('tundra', Text) < Pos('Viewer', Text)) and (Pos('Viewer', Text) < Pos('Visitor', Text)) and
+    (Pos('ranger', Text) > 0) and (Pos('ranger', Text) < Pos('Viewer', Text)) and (Pos('Viewer', Text) < Pos('Visitor', Text)) and
     (Pos('2610 ->    613  model   12 kills, 42 deaths', Text) > 0) and (Pos('2519 ->    935  matrix  10 kills, 2 deaths', Text) > 0) and
     (Pos('2296 ->   1000  start   0 kills, 4 deaths', Text) > 0));
   Check('preview: how to apply it', Pos('Do it: /zs_fixpoints apply (a backup first; the changes go to logs' + PathDelim +
@@ -599,7 +599,7 @@ begin
     end;
   Check('preview: no line longer than 100 characters', Ok);
   Check('preview: nothing changes', (PointsOfId(Visitor) = 2296) and (PointsOfId(Viewer) = 2519) and
-    (PointsOfId(Tundra) = 2610));
+    (PointsOfId(Ranger) = 2610));
 
   { an operation waiting for /yes is not taken over }
   EnterCriticalSection(Engine.StateLock);
@@ -620,7 +620,7 @@ begin
   Check('apply: the backup is saved before', (Pos('backup saved', Console.Text) > 0) and
     (Pos('backup saved', Console.Text) < Pos('points repaired', Console.Text)));
   Check('apply: rule 1, 2 and 3 accounts get 1000, 935 and 613', (PointsOfId(Visitor) = 1000) and
-    (PointsOfId(Viewer) = 935) and (PointsOfId(Tundra) = 613));
+    (PointsOfId(Viewer) = 935) and (PointsOfId(Ranger) = 613));
   Check('apply: a player of 9 h and an account below the start stay', (PointsOfId(Regular) = 2601) and
     (PointsOfId(Below) = 990));
   EnterCriticalSection(Engine.StateLock);
@@ -643,7 +643,7 @@ begin
         (Pos('id,name,rule,before,after,kills,deaths', Text) = 1) and
         (Pos(Format('%d,"Visitor",start,2296,1000,0,4', [Visitor]), Text) > 0) and
         (Pos(Format('%d,"Viewer",matrix,2519,935,10,2', [Viewer]), Text) > 0) and
-        (Pos(Format('%d,"tundra",model,2610,613,12,42', [Tundra]), Text) > 0) and (Pos('Regular', Text) = 0));
+        (Pos(Format('%d,"ranger",model,2610,613,12,42', [Ranger]), Text) > 0) and (Pos('Regular', Text) = 0));
     end;
     Check('apply: a backup before-fix-points', Backups.Count = 1);
   finally
@@ -665,13 +665,13 @@ begin
   Csvs.Free;
   Backups.Free;
   Check('a second apply changes nothing', (PointsOfId(Visitor) = 1000) and (PointsOfId(Viewer) = 935) and
-    (PointsOfId(Tundra) = 613) and (PointsOfId(Regular) = 2601));
+    (PointsOfId(Ranger) = 613) and (PointsOfId(Regular) = 2601));
 
   { the journal keeps it }
   Engine.Free;
   StartEngine;
   Check('after a restart: the points stay repaired', (PointsOfId(Visitor) = 1000) and (PointsOfId(Viewer) = 935) and
-    (PointsOfId(Tundra) = 613) and (PointsOfId(Regular) = 2601) and (PointsOfId(Below) = 990));
+    (PointsOfId(Ranger) = 613) and (PointsOfId(Regular) = 2601) and (PointsOfId(Below) = 990));
   Text := Run('/zs_fixpoints');
   Check('after a restart: the repair is still marked as done', Pos('already, and it runs once', Text) > 0);
   Engine.Free;

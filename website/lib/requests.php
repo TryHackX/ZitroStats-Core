@@ -58,12 +58,13 @@ function coop_can_decide(): bool
     return community_ready() && community_set('mod_coop') && community_role() === 'moderator';
 }
 
-// the players may ask for maps (a kind of request is on): their requests have a page of their own
+// the players may ask for maps (a kind of request is on): their requests have a page of their own. 7.7.0 (audit
+// WWW-34): asking to take a map out of the rotation counts too, when the database takes it (request_kinds)
 function requests_offered(): bool
 {
     if (!requests_ready()) return false;
     $s = community_settings();
-    return $s['req_rotation'] || $s['req_coop'];
+    return $s['req_rotation'] || $s['req_coop'] || ($s['req_unrotate'] && in_array('unrotate', request_kinds(), true));
 }
 
 // 7.5.0: the kinds of requests the database takes ('unrotate': to take a map out of the rotation, tools/community.sql)
@@ -648,6 +649,8 @@ function notify(array $owners, string $kind, int $sid, string $target, string $d
         }
         if ($rows) q('INSERT INTO zs_web_notifications (owner, created, seen, kind, server_id, target, detail) VALUES ' . implode(',', $rows), $args);
     }
+    // 7.7.0: by e-mail too, to the members who chose the kind (lib/mail.php; never fails the action)
+    if (function_exists('mail_notify')) mail_notify($owners, $kind, $sid, $target, $detail);
 }
 
 // the unread notifications of the signed-in player (the badge of the menu)

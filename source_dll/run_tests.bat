@@ -3,7 +3,9 @@ rem Builds and runs the tests of the library (tests\test_*.pas) one by one.
 rem   run_tests.bat            every test that needs no database
 rem   run_tests.bat climb dll  only tests\test_climb.pas and tests\test_dll.pas
 rem The output of every test goes to build\test\logs\<test>.log; the summary to build\test\logs\summary.txt.
-rem The SQL tests, including the account directory and primary storage fixtures, need a separate database. test_demo and
+rem The SQL tests (test_mysql, test_sqldb, test_climb_mysql, test_climb_shared, test_maplists_mysql,
+rem test_webops_mysql), including the account directory and primary storage fixtures, need a separate database and
+rem its address as arguments: run them by hand (each says what it needs when started without them). test_demo and
 rem test_demo_run a demo of the server: run them by hand (README). test_dll loads the library built by
 rem build.bat (..\zitrostats_dll.dll); test_fuzz and bench_db are tools.
 setlocal enabledelayedexpansion
@@ -20,7 +22,7 @@ if "%~1"=="" (
   for %%F in (tests\test_*.pas) do (
     set "N=%%~nF"
     set "SKIP="
-    for %%S in (test_mysql test_sqldb test_climb_mysql test_climb_shared test_account_directory test_primary test_primary_import test_fuzz test_demo test_demo_run) do if /i "!N!"=="%%S" set "SKIP=1"
+    for %%S in (test_mysql test_sqldb test_climb_mysql test_climb_shared test_maplists_mysql test_webops_mysql test_account_directory test_mail_outbox test_primary test_primary_import test_fuzz test_demo test_demo_run) do if /i "!N!"=="%%S" set "SKIP=1"
     if not defined SKIP set "LIST=!LIST! !N!"
   )
 ) else (

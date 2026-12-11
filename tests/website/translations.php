@@ -37,4 +37,11 @@ foreach (lang_words_760() as $language => $new) {
         if (isset($older[$language][$key])) throw new RuntimeException("7.6.0 overwrites the older $language word $key");
     }
 }
+// 7.7.0: the same for the words of 7.7.0 (lib/lang_770.php)
+$older = array_replace_recursive($older, lang_words_760(), lang_words_761());
+foreach (lang_words_770() as $language => $new) {
+    foreach (array_keys($new) as $key) {
+        if (isset($older[$language][$key])) throw new RuntimeException("7.7.0 overwrites the older $language word $key");
+    }
+}
 echo count($keys), " translation keys and format arguments matched in English and Polish.\n";

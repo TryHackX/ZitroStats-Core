@@ -346,8 +346,14 @@ begin
     9: Result := T.DamageIn;
     10: Result := SafeDivD(T.Damage, T.DamageIn);
     11: Result := T.Time;
-    12: Result := SafeDivD(SV^.WeaponGlobal[T.WSlot].KillDistSum, SV^.WeaponGlobal[T.WSlot].KillDistCount);
-    13: Result := SafeDivD(SV^.WeaponGlobal[T.WSlot].TTKSumTicks, SV^.WeaponGlobal[T.WSlot].TTKCount) / TICKS_PER_SECOND;
+    12: if T.Own then
+          Result := SafeDivD(T.KillDistSum, T.KillDistCount)
+        else
+          Result := SafeDivD(SV^.WeaponGlobal[T.WSlot].KillDistSum, SV^.WeaponGlobal[T.WSlot].KillDistCount);
+    13: if T.Own then
+          Result := SafeDivD(T.TTKSumTicks, T.TTKCount) / TICKS_PER_SECOND
+        else
+          Result := SafeDivD(SV^.WeaponGlobal[T.WSlot].TTKSumTicks, SV^.WeaponGlobal[T.WSlot].TTKCount) / TICKS_PER_SECOND;
     14: Result := T.Picks;
     15: Result := T.VestKills;
     16: Result := T.Longest;
@@ -392,7 +398,11 @@ begin
     6: Result := ZoneClassifiableStyle(W) or (T.Headshots > 0);
     7: Result := (ZoneClassifiableStyle(W) or (T.Headshots > 0)) and (T.Hits > 0);
     10: Result := T.DamageIn > 0;
-    12: Result := SV^.WeaponGlobal[T.WSlot].KillDistCount > 0;
+    12: if T.Own then
+          Result := T.KillDistCount > 0
+        else
+          Result := SV^.WeaponGlobal[T.WSlot].KillDistCount > 0;
+    13: Result := not T.Own or (T.TTKCount > 0);
     19, 23, 26, 27: Result := ReloadTracked(W);
     20: Result := T.ReloadTimed > 0;
     21, 24, 25: Result := ReloadTracked(W) and (T.Reloads > 0);
@@ -429,8 +439,14 @@ begin
   case Id of
     5: Result := T.Shots;
     7: Result := T.Hits;
-    12: Result := SV^.WeaponGlobal[T.WSlot].KillDistCount;
-    13: Result := SV^.WeaponGlobal[T.WSlot].TTKCount;
+    12: if T.Own then
+          Result := T.KillDistCount
+        else
+          Result := SV^.WeaponGlobal[T.WSlot].KillDistCount;
+    13: if T.Own then
+          Result := T.TTKCount
+        else
+          Result := SV^.WeaponGlobal[T.WSlot].TTKCount;
     35: Result := T.HitDistCount;
     36: Result := T.HitAirCount;
     37: Result := T.KillAirCount;
@@ -1377,12 +1393,12 @@ const
     wcTime);
   SERVER_WCOLS: array[0..8] of TWeaponCol = (wcKills, wcShare, wcPickShare, wcShots, wcHits, wcAcc, wcHS, wcDmg, wcTime);
 
-{ the metrics of the server record - kill distances, times to kill, picks and vest kills: an account
-  has no such values of its own }
+{ the metrics of the server record - the picks at the spawn: an account has no such values of its own.
+  7.7.0: kill distances, times to kill and vest kills are the account's own too (as !wep shows them). }
 function ServerOnlyWeaponMetric(Id: LongInt): Boolean;
 begin
   case Id of
-    12, 13, 14, 15, 17, 18, 28: Result := True;
+    14, 17, 18, 28: Result := True;
     else Result := False;
   end;
 end;
@@ -1411,6 +1427,13 @@ begin
   Result.HitAirCount := P.Weapons[S].HitAirCount;
   Result.KillAirTicks := P.Weapons[S].KillAirTicks;
   Result.KillAirCount := P.Weapons[S].KillAirCount;
+  { 7.7.0: the account's own kill distances, times to kill and vest kills (kept since 5.5, !wep) }
+  Result.Own := True;
+  Result.KillDistSum := P.Weapons[S].KillDistSum;
+  Result.KillDistCount := P.Weapons[S].KillDistCount;
+  Result.TTKSumTicks := P.Weapons[S].TTKSumTicks;
+  Result.TTKCount := P.Weapons[S].TTKCount;
+  Result.VestKills := P.Weapons[S].VestKills;
 end;
 
 { a cell of the plain weapon tables, as WeaponLine and WeaponTotalsLine write it }
@@ -1538,9 +1561,9 @@ begin
   Out(E, Slot, '  kills, deaths, kd, shots, hits, acc, hs, hs%, dmg, dmgtaken, dmgratio, time, longest', WHITE);
   Out(E, Slot, '  killeq, deatheq (damage as kills / deaths), dmgperkill, dmgperdeath, kdmgratio', WHITE);
   Out(E, Slot, '  longesthit, hitdist (the hits'' distance), hitair, killair (how long the bullets flew)', WHITE);
+  Out(E, Slot, '  avgdist (average kill distance), ttk (average time to kill), vestkills', WHITE);
   if Server then
   begin
-    Out(E, Slot, '  avgdist (average kill distance), ttk (average time to kill), vestkills', WHITE);
     Out(E, Slot, '  picks, pick% (share of its group: the primaries, or socom/knife/saw/law)', WHITE);
     Out(E, Slot, '  alphapicks, bravopicks (spawns with the weapon on that team)', WHITE);
   end;
@@ -1551,8 +1574,10 @@ begin
   Footer(E, Slot, LINE_W);
   Out(E, Slot, 'A value that means nothing for a weapon (the accuracy of a knife) is "-" and comes last.', CLR_HINT);
   if not Server then
-    Out(E, Slot, 'Kill distances, times to kill, picks and vest kills are the whole server''s: !serverweaponsby.',
-      CLR_HINT);
+  begin
+    Out(E, Slot, 'The picks of a weapon at the spawn are the whole server''s: !serverweaponsby.', CLR_HINT);
+    Out(E, Slot, 'Kill distances and times to kill count from 5.5 on.', CLR_HINT);
+  end;
 end;
 
 { the metrics a weapon table by metrics left out, and why }

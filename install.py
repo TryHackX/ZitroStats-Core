@@ -8,18 +8,22 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
+import uuid
 
 ROOT = Path(__file__).resolve().parent
 # the kind of the server, as the website's registry knows it (website/lib/servers.php SERVER_MODE_GROUPS)
 MODES = ('climb', 'mixed', 'dm', 'pm', 'tm', 'ctf', 'rm', 'inf', 'htf', 'tw', 'ttw', 'rscs')
 PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stats '
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
-                 'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions zs_settings_requests').split()
+                 'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions zs_settings_requests '
+                 # 7.7.0: the verified recovery addresses, for the e-mails the members choose (website/lib/mail.php)
+                 'zs_mail_contacts').split()
 # the library's tables the website also writes to: its requests (resets, seasons, backups, settings)
 WEB_REQUEST_TABLES = ('zs_climb_decisions', 'zs_settings_requests')
 GAME_FILES = ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so')
@@ -40,7 +44,9 @@ WEB_RIGHTS = {
     'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
-    'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE'
+    'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
+    # 7.7.0: the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
+    'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE'
 }
 
 
@@ -73,7 +79,8 @@ def game(args):
     root = args.target.resolve()
     if not (root / 'server.ini').is_file():
         raise ValueError('Pass the Soldat server directory containing server.ini.')
-    climb = args.mode == 'climb'
+    # 7.7.0 (audit WWW-41): mixed is Climb with the fights - the runs are timed and the fights counted
+    climb = args.mode in ('climb', 'mixed')
     engine = 'mysql-primary' if args.mysql_primary else ('mirror' if args.mirror else 'local')
     sql = engine != 'local'
     if args.db_setup and not sql:
@@ -90,17 +97,31 @@ def game(args):
         settings += ['WebsiteTables = 1', 'FullJson = 1']
     settings += ['', '[Climb]', f'Enabled = {int(climb)}', 'Team = 0', f'MySQLTables = {int(climb and sql)}',
                  f'ReplaysToMySQL = {int(climb and sql)}', f'WebLiveMotion = {int(climb and args.live)}']
+    if args.mode == 'mixed':
+        settings.append('CountCombatStats = 1')
     if climb:
         settings.extend(['BoostGrenadeKits = 1', '', '[HUD]', 'DefaultOn = 1'])
+    if sql:
+        # 7.7.0: the website sends the e-mails of the game (website/tools/mail-worker.php; Admin -> Mail)
+        settings += ['', '[Mail]', 'Enabled = 1', 'Method = website']
     if args.live and not (climb and sql):
-        raise ValueError('--live requires --mode climb and either --mysql-primary or --mirror.')
+        raise ValueError('--live requires --mode climb or mixed and either --mysql-primary or --mirror.')
+    # 7.7.0 (audit I-02): this installation's mark; --db-setup reserves the ServerID for it (zs_server_ids)
+    args.install_id = uuid.uuid4().hex
+    args.install_path = root / 'scripts' / 'ZitroStats-Core'
     def populate(stage):
         for name in GAME_FILES:
             shutil.copyfile(ROOT / name, stage / name)
         write_private(stage / 'settings.ini', '\n'.join(settings) + '\n')
+        (stage / 'install-id').write_text(args.install_id + '\n', encoding='ascii')
         if args.db_setup:
             prepare_database(args, 'game', password)
     install_into(root / 'scripts' / 'ZitroStats-Core', populate)
+    if sql and not args.db_setup:
+        print(f'Without --db-setup the ServerID {args.server_id} is not reserved: make sure no other server of the database uses it.')
+    if sql:
+        print('E-mails ([Mail] Method = website): the website sends them. Run its mail worker (install.py web --mail-worker, '
+              'or tools/mail-worker.php) and set the sender in Admin -> Mail; without a website set [Mail] Enabled = 0.')
     print('Enable [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini. Restart Soldat.')
 
 
@@ -115,7 +136,7 @@ def validate_sql_names(args):
 def website_grants(args, mariadb=False):
     validate_sql_names(args)
     yield f'USE `{args.database}`;'
-    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql'):
+    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql'):
         source = (ROOT / 'website/tools' / name).read_text(encoding='utf-8')
         if mariadb and name in ('player-auth.sql', 'shared-accounts.sql'):
             tables, procedure = source.split('DROP PROCEDURE IF EXISTS zs_web_check_player;', 1)
@@ -213,6 +234,39 @@ def check_fresh_server_id(cur, args, tables):
                              'upgrade-game (preserving settings and local state), or choose a new ServerID.')
 
 
+def server_id_owner(cur, args, lock=False):
+    """The reservation of args.server_id (install_id, host, path) or None; ValueError when another installation holds
+    it. A retry of an installation that stopped before its folder was made (the same machine and folder, no folder
+    yet) may take it over."""
+    schema = f'`{args.database}`'
+    cur.execute(f'SELECT install_id, host, path FROM {schema}.zs_server_ids WHERE server_id=%s' + (' FOR UPDATE' if lock else ''),
+                (args.server_id,))
+    row = cur.fetchone()
+    here = (socket.gethostname()[:255], str(args.install_path)[:1024])
+    if row is not None and row[0] != args.install_id and ((row[1], row[2]) != here or Path(row[2]).exists()):
+        raise ValueError(f'ServerID {args.server_id} is reserved by another installation ({row[1]}: {row[2]}). '
+                         'Choose another ServerID, or upgrade that installation with upgrade-game.')
+    return row
+
+
+def reserve_server_id(cur, args):
+    """7.7.0 (audit I-02): a ServerID belongs to one installation (zs_server_ids, under the installer's lock). A second
+    installation is refused even before the first one wrote anything (server_id_owner checks it before an SQL account
+    is made, this after the grants)."""
+    schema = f'`{args.database}`'
+    cur.execute(f'CREATE TABLE IF NOT EXISTS {schema}.zs_server_ids (server_id INT NOT NULL PRIMARY KEY, '
+                'install_id CHAR(32) NOT NULL, host VARCHAR(255) NOT NULL, path VARCHAR(1024) NOT NULL, '
+                'created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')
+    row = server_id_owner(cur, args, lock=True)
+    here = (socket.gethostname()[:255], str(args.install_path)[:1024])
+    if row is None:
+        cur.execute(f'INSERT INTO {schema}.zs_server_ids (server_id, install_id, host, path) VALUES (%s,%s,%s,%s)',
+                    (args.server_id, args.install_id, *here))
+    elif row[0] != args.install_id:
+        cur.execute(f'UPDATE {schema}.zs_server_ids SET install_id=%s, created=NOW() WHERE server_id=%s',
+                    (args.install_id, args.server_id))
+
+
 def prepare_database(args, role, app_password):
     validate_sql_names(args)
     if args.database.lower() in {'mysql', 'sys', 'performance_schema', 'information_schema', 'test'}:
@@ -279,7 +333,7 @@ def prepare_database(args, role, app_password):
                 args.database = schema[0]
                 cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (args.database,))
                 tables = {r[0] for r in cur.fetchall()}
-                if tables and not tables.intersection(PUBLIC_TABLES + ['zs_db_accounts', 'zs_game_stores']):
+                if tables and not tables.intersection(PUBLIC_TABLES + ['zs_db_accounts', 'zs_game_stores', 'zs_server_ids']):
                     raise ValueError('The selected nonempty database has no recognized ZitroStats tables.')
                 if role == 'game' and any(not name.startswith('zs_') for name in tables):
                     raise ValueError('This database also contains unrelated tables. Automatic game-writer grants '
@@ -288,6 +342,9 @@ def prepare_database(args, role, app_password):
                 raise ValueError('Start the game with website tables enabled before applying the web grants.')
             if args.command == 'game' and schema:
                 check_fresh_server_id(cur, args, tables)
+                # 7.7.0: a ServerID another installation holds is refused before any SQL account is made
+                if 'zs_server_ids' in tables:
+                    server_id_owner(cur, args)
             step = 'checking the application account'
             account = (args.user, args.account_host)
             if role == 'game':
@@ -321,6 +378,9 @@ def prepare_database(args, role, app_password):
             if role == 'game':
                 scope = args.database.replace('_', r'\_')
                 cur.execute(f'GRANT {GAME_RIGHTS} ON `{scope}`.* TO %s@%s', account)
+                if args.command == 'game':
+                    step = 'reserving the ServerID'
+                    reserve_server_id(cur, args)
             else:
                 for statement in website_grants(args, mariadb=True):
                     cur.execute(statement)
@@ -404,6 +464,19 @@ def pack_setup(stage, port, user, target, state):
         path.write_bytes(text.encode('utf-8'))
 
 
+def mail_setup(stage, user, target, state, php):
+    """7.7.0: point the staged unit of the mail worker (tools/mail-worker.php) at this site."""
+    path = stage / 'tools/zitrostats-mail.service'
+    text = path.read_bytes().decode('utf-8')
+    for old, new in [('User=www-data', 'User=' + user),
+                     ('/usr/bin/php /var/www/zitrostats/tools/mail-worker.php', f'{unit_path(Path(php))} {unit_path(target)}/tools/mail-worker.php'),
+                     ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))]:
+        if text.count(old) != 1:
+            raise ValueError(f'Unexpected tools/zitrostats-mail.service in this release: {old}')
+        text = text.replace(old, new)
+    path.write_bytes(text.encode('utf-8'))
+
+
 def website(args):
     target, state = args.target.resolve(), args.data_dir.resolve()
     public_url = args.public_url.rstrip('/')
@@ -416,6 +489,20 @@ def website(args):
     if state == target or target in state.parents or state in target.parents:
         raise ValueError('Choose separate paths for the website and private state.')
     pack = f'http://127.0.0.1:{args.pack_port}' if args.pack_server else ''
+    # 7.7.0: the user of the website's PHP for the services (--pack-user is its older name)
+    args.php_user = args.php_user or args.pack_user
+    php = ''
+    if args.mail_worker:
+        if os.name != 'posix':
+            raise ValueError('--mail-worker writes a systemd service (Linux). On Windows run '
+                             '"php tools/mail-worker.php --once" every minute from the Task Scheduler as the user of the website.')
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,31}', args.php_user):
+            raise ValueError("Give --php-user the system user of the website's PHP.")
+        php = shutil.which(args.php) or ''
+        if not php.startswith('/'):
+            raise ValueError('--mail-worker needs PHP by its full path on this machine (--php /usr/bin/php).')
+        for path in (target, state, Path(php)):
+            unit_path(path)
     if pack:
         if not 1024 <= args.pack_port <= 65535:
             raise ValueError('Give the archive server a port from 1024 to 65535.')
@@ -442,7 +529,7 @@ def website(args):
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','config.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
+        for path in [src / n for n in ('index.php','.htaccess','config.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
@@ -461,12 +548,27 @@ def website(args):
         emoji=src/'assets'/'emoji'
         if emoji.is_dir():
             shutil.copytree(emoji,stage/'assets'/'emoji')
+        # 7.7.0 (audit I-01): the sounds of the notifications that come with the site (and where they come from)
+        sounds=src/'assets'/'sounds'
+        if sounds.is_dir():
+            shutil.copytree(sounds,stage/'assets'/'sounds')
+        if args.mail_worker:
+            mail_setup(stage, args.php_user, target, state, php)
         if args.db_setup:
             prepare_database(args, 'web', dbpass)
         subprocess.run([args.php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
     print('Sign in at index.php?p=login. Additional servers can be registered in the Servers tab.')
+    # 7.7.0: the mail worker sends the e-mails of the game ([Mail] Method = website) and of the website
+    if args.mail_worker and os.name == 'posix':
+        print(f'The mail worker runs as {args.php_user}. Enable it:')
+        print(f'  sudo cp {target}/tools/zitrostats-mail.service /etc/systemd/system/')
+        print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-mail')
+        print('Then set the sender address in Admin -> Mail and send a test e-mail.')
+    else:
+        print(f'E-mails: run "{args.php} {target / "tools" / "mail-worker.php"} --once" every minute as the user of the website '
+              '(or install.py web --mail-worker on Linux), then set the sender in Admin -> Mail.')
     if not pack:
         print('PHP sends the archives of All maps. tools/pack_server.py can send them instead (INSTALL.md).')
     elif os.name == 'posix':
@@ -526,6 +628,9 @@ def main():
                            help='let tools/pack_server.py send the archives of All maps instead of PHP (Apache mod_proxy_http)')
             p.add_argument('--pack-port',type=int,default=8093,help='its port on 127.0.0.1 (default 8093)')
             p.add_argument('--pack-user',default='www-data',help="the system user of the website's PHP, for its service")
+            p.add_argument('--mail-worker',action='store_true',
+                           help='fill in tools/zitrostats-mail.service, the service that sends the e-mails (systemd)')
+            p.add_argument('--php-user',default=None,help="the system user of the website's PHP for the services (default: --pack-user)")
     args=cli.parse_args()
     if args.command=='database' and args.user is None:
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'

@@ -526,7 +526,9 @@ end;
 
 { /zs_merge: the merged account keeps the identity of #into (MergeProfileInto). When only #from has a
   password, it goes along with its trusted computers: else whoever plays on the computer of #into
-  would play on an account its owner had locked. }
+  would play on an account its owner had locked. 7.7.0: its recovery e-mail goes with it - the address
+  recovers the password it was verified for, never another one (an address of #from is never given to
+  a password of #into). Codes on their way were keyed to the old salt and account: they go. }
 procedure CarryPassword(var Dst: TPlayerProfile; const Src: TPlayerProfile);
 begin
   Dst.PassHash := Src.PassHash;
@@ -535,6 +537,13 @@ begin
   Dst.PassSetTime := Src.PassSetTime;
   Dst.TrustedDevices := Copy(Src.TrustedDevices);
   Dst.NoTrustedDevices := Src.NoTrustedDevices;
+  Dst.Email := Src.Email;
+  Dst.EmailVerified := Src.EmailVerified and (Src.Email <> '');
+  Dst.EmailPending := '';
+  Dst.EmailCodeHash := '';
+  Dst.EmailCodeExpire := 0;
+  Dst.ResetCodeHash := '';
+  Dst.ResetCodeExpire := 0;
 end;
 
 { what the confirmation of /zs_merge tells about the identities }
@@ -545,9 +554,17 @@ begin
   else
     Result := Format('#%d keeps its computer', [Dst.ID]);
   if IsRegistered(Src) and not IsRegistered(Dst) then
-    Result := Result + Format(' and gets the password of #%d', [Src.ID])
+  begin
+    Result := Result + Format(' and gets the password of #%d', [Src.ID]);
+    if (Src.Email <> '') and Src.EmailVerified then
+      Result := Result + ' with its recovery e-mail';
+  end
   else if IsRegistered(Src) then
+  begin
     Result := Result + Format(' and its own password (that of #%d goes)', [Src.ID]);
+    if (Src.Email <> '') and Src.EmailVerified then
+      Result := Result + Format('; the recovery e-mail of #%d is not carried over', [Src.ID]);
+  end;
   if IsRealSteam(Src.ActiveSteam) and IsRealSteam(Dst.ActiveSteam) then
     Result := Result + Format('; the Steam ID of #%d gets a new account at its next join', [Src.ID]);
   Result := Result + '.';
@@ -614,7 +631,6 @@ var
   i, Idx, Src, Removed, Kept, Slot, Plan: LongInt;
   Names: TStringArray;
   P: PPlayerProfile;
-  Keep: TServerRecords;
   Cutoff: Double;
   What, Msg: AnsiString;
   Fix: TFixPlan;
@@ -699,23 +715,9 @@ begin
       end;
     OP_RESET_SERVER:
       begin
-        Keep := DB.Server;
-        ClearServer(DB.Server);
-        DB.Server.NextProfileID := Keep.NextProfileID;
-        DB.Server.NextMapID := Keep.NextMapID;
-        DB.Server.NextSeasonId := Keep.NextSeasonId;
-        DB.Server.SeasonId := Keep.SeasonId;
-        DB.Server.SeasonStart := Keep.SeasonStart;
-        DB.Server.SeasonEnd := Keep.SeasonEnd;
-        DB.Server.LastBalanceDay := Keep.LastBalanceDay;
-        DB.Server.LastCheckpointsDay := Keep.LastCheckpointsDay;
-        DB.Server.LastAutoBackup := Keep.LastAutoBackup;
-        { the wait of the check points is bookkeeping of the balance, not a statistic }
-        DB.Server.CheckWaitSince := Keep.CheckWaitSince;
-        DB.Server.MatchupsFixed := True;
-        DB.Server.MatchLengthsSplit := True;
-        DB.Server.ScoresSplit := True;
-        DB.Server.HitModel := Keep.HitModel;
+        { 7.7.0: one place keeps the bookkeeping (ClearServerStats) - the numbers of climb runs, the mark of
+          /zs_fixpoints and the base of the exchange with a shared database were lost here before }
+        ClearServerStats(DB.Server, NewResetStamp);
         DB.TouchServer;
         What := 'server statistics were reset';
       end;
@@ -794,7 +796,11 @@ begin
           What := Format('account #%d was merged into #%d', [Pending.IntArg, Pending.IntArg2]);
         end
         else
+        begin
+          { 7.7.0: a merge that did not happen is a failure for the website and the admins, not "done" }
           What := 'merge skipped: accounts missing or the source is online';
+          Failed := True;
+        end;
       end;
     OP_UNREGISTER:
       begin
@@ -857,9 +863,15 @@ begin
     NotifyAdmins('[ZitroStats] ' + What + '.', CLR_BAD)
   else
     NotifyAdmins('[ZitroStats] ' + What + '.', CLR_GOOD);
-  { 7.5.0: the website hears how it ended }
+  { 7.5.0: the website hears how it ended. 7.7.0: a restore of local files is done once its snapshot is on
+    the disk - PollResults answers then (SNAP_RESTORED), "failed" when it could not be written }
   if Failed then
     WebAnswer(Pending.WebId, 'failed: ' + What)
+  else if (Pending.Kind = OP_RESTORE) and FRestoreSaving then
+  begin
+    FRestoreWebId := Pending.WebId;
+    FRestoreWhat := What;
+  end
   else
     WebAnswer(Pending.WebId, 'done: ' + What);
   Pending.Answered := True;
@@ -1008,6 +1020,7 @@ begin
     it is written (the players online are counted on it below, their changes go into the journal after
     it): a crash or a shutdown before the snapshot is on the disk starts with the state before the
     restore, never with a mix of both. The snapshot of the local files says when it is saved. }
+  FRestoreSaving := False;
   if FPrimary = nil then
   begin
     StartSnapshot(SNAP_RESTORED, '');
@@ -1015,6 +1028,8 @@ begin
     begin
       while not DB.ContinueSnapshot(Writer, MaxInt) do ;
       Writer.CommitSnapshot(FSnapTag, FSnapBackupPath);
+      { 7.7.0: RunPendingOp leaves the website's answer to PollResults, which hears whether it was saved }
+      FRestoreSaving := True;
     end;
   end;
   for S := 1 to MAX_PLAYERS do

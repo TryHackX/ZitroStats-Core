@@ -118,6 +118,11 @@ type
     MatchKills: LongInt;
     MatchDeaths: LongInt;
     MatchScore: LongInt;
+    { 7.7.0: the deaths of the game's own final scoreboard (EvPlayerScore before the map change, when
+      MatchBoardSent): they decide a tie of a free-for-all, also when the script started in the middle of
+      the map }
+    MatchBoardDeaths: LongInt;
+    MatchBoardSent: Boolean;
     MatchCaps: LongInt;
     MatchRoundWins: LongInt;
     MatchStartPoints: LongInt;
@@ -197,6 +202,8 @@ begin
     L[S].MatchKills := 0;
     L[S].MatchDeaths := 0;
     L[S].MatchScore := 0;
+    L[S].MatchBoardDeaths := 0;
+    L[S].MatchBoardSent := False;
     L[S].MatchCaps := 0;
     L[S].MatchRoundWins := 0;
     L[S].FlagGrabTick := 0;

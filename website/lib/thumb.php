@@ -45,7 +45,8 @@ function thumb_width(int $w): int
     return THUMB_WIDTHS[count(THUMB_WIDTHS) - 1];
 }
 
-// the map's file and the key of its pictures, null without the file
+// the map's file, the key of its pictures and the server whose file it is (its textures and sceneries draw it), null
+// without the file
 function thumb_source(string $map, ?int $origin = null): ?array
 {
     if ($map === '' || !asset_name_ok($map . '.pms')) {
@@ -55,14 +56,31 @@ function thumb_source(string $map, ?int $origin = null): ?array
     if ($file === null) {
         return null;
     }
-    return [$file, thumb_key(basename($file), (int) @filesize($file), (int) @filemtime($file))];
+    return [$file, thumb_key(basename($file), (int) @filesize($file), (int) @filemtime($file), thumb_scope($origin)), $origin ?? server_id()];
 }
 
 // the key of the pictures of a map file: its name, size and time, not its folder (the same file in the
-// folders of two servers has one picture)
-function thumb_key(string $fileName, int $size, int $mtime): string
+// folders of two servers has one picture), and the folders of the textures and sceneries it is drawn with ($scope)
+function thumb_key(string $fileName, int $size, int $mtime, string $scope = ''): string
 {
-    return substr(md5(strtolower($fileName) . '|' . $mtime . '|' . $size . '|' . THUMB_VERSION), 0, 10);
+    return substr(md5(strtolower($fileName) . '|' . $mtime . '|' . $size . '|' . THUMB_VERSION . ($scope !== '' ? '|' . $scope : '')), 0, 10);
+}
+
+// 7.7.0 (audit WWW-23): the textures and sceneries of a server, as a part of the key of its pictures. '' for the first
+// server and for every server with its folders (the keys of before, one picture for all of them); a server with
+// folders of its own has pictures of its own, drawn with them (a map file of one name, size and time drew the
+// textures of whichever server asked first). A texture changed in place keeps its picture until the map file changes.
+function thumb_scope(?int $origin = null): string
+{
+    static $memo = [];
+    $sid = $origin ?? server_id();
+    if (!isset($memo[$sid])) {
+        $first = (int) array_key_first(cfg('servers', []));
+        $dirs = static fn(int $s): array => [asset_dirs('texture', $s), asset_dirs('scenery', $s)];
+        $own = $dirs($sid);
+        $memo[$sid] = $sid === $first || $own === $dirs($first) ? '' : substr(md5(json_encode($own)), 0, 8);
+    }
+    return $memo[$sid];
 }
 
 // the keys of the map's file on every server: a picture of any of them stays
@@ -225,7 +243,7 @@ function thumb_file(string $map, int $w, array $src, ?bool &$busy = null): ?stri
         $mark = thumb_fail_mark($dir, $map, $src);
         @touch($mark);
         @set_time_limit(90);
-        $im = thumb_draw($src[0], $w);
+        $im = thumb_draw($src[0], $w, $src[2] ?? null);
         if ($im === null) {
             return null;
         }
@@ -260,8 +278,18 @@ function thumb_file(string $map, int $w, array $src, ?bool &$busy = null): ?stri
 // the parts of a map file a picture needs (the layout replay.js reads: Soldat Map Studio's pmsParser)
 function pms_read(string $file): array
 {
-    $b = (string) @file_get_contents($file);
+    // 7.7.0 (audit WWW-22): no more than a map file may have (PMS_MAX_BYTES of lib/pms.php, as pms_details): the size
+    // is asked first, and the read stops past it (a file that grew meanwhile)
+    $max = defined('PMS_MAX_BYTES') ? PMS_MAX_BYTES : 8388608;
+    $size = @filesize($file);
+    if ($size === false || $size > $max) {
+        throw new RuntimeException('bad map file');
+    }
+    $b = (string) @file_get_contents($file, false, null, 0, $max + 1);
     $n = strlen($b);
+    if ($n > $max) {
+        throw new RuntimeException('bad map file');
+    }
     if ($n < 100) {
         throw new RuntimeException('short map file');
     }
@@ -356,9 +384,9 @@ function thumb_load(string $file)
 }
 
 // the map's texture made small: [n => [[r, g, b, a] of every texel of an n x n picture], 'max' => n]
-function thumb_texture(string $name): ?array
+function thumb_texture(string $name, ?int $origin = null): ?array
 {
-    $file = $name !== '' ? asset_find('texture', $name) : null;
+    $file = $name !== '' ? asset_find('texture', $name, $origin) : null;
     $img = $file !== null ? thumb_load($file) : null;
     if ($img === null) {
         return null;
@@ -436,12 +464,12 @@ function thumb_mid(array $p, array $q): array
 
 // a scenery's picture, pure green see-through as the game makes it; made smaller first (keeping every
 // pixel's colour) when it is drawn much smaller than it is. Kept for the picture being drawn
-function thumb_scenery(string $name, float $px, array &$cache)
+function thumb_scenery(string $name, float $px, array &$cache, ?int $origin = null)
 {
     if (array_key_exists($name, $cache)) {
         return $cache[$name];
     }
-    $file = asset_find('scenery', $name);
+    $file = asset_find('scenery', $name, $origin);
     $im = $file !== null ? thumb_load($file) : null;
     if ($im !== null) {
         $w = imagesx($im);
@@ -604,8 +632,9 @@ function thumb_frame(array $m, int $W, int $H): array
     return [$k, $ox, $oy];
 }
 
-// the picture of a map file, $w pixels wide (null when the file cannot be read)
-function thumb_draw(string $pmsFile, int $w)
+// the picture of a map file, $w pixels wide (null when the file cannot be read), with the textures and sceneries of
+// server $origin (the server of the map file; null: this page's)
+function thumb_draw(string $pmsFile, int $w, ?int $origin = null)
 {
     try {
         $m = pms_read($pmsFile);
@@ -632,7 +661,7 @@ function thumb_draw(string $pmsFile, int $w)
             | (int) round($tb + ($bb - $tb) * $f));
     }
 
-    $tex = thumb_texture((string) $m['texture']);
+    $tex = thumb_texture((string) $m['texture'], $origin);
     // a part of a polygon at most about 11 pixels of the picture across
     $lim = 16.0 * $ss;
     $polys = function (bool $back) use ($m, $im, $tex, $k, $ox, $oy, $lim): void {
@@ -666,13 +695,13 @@ function thumb_draw(string $pmsFile, int $w)
         }
     }
     $cache = [];
-    $props = function (int $level) use ($m, $im, $k, $ox, $oy, $big, &$cache): void {
+    $props = function (int $level) use ($m, $im, $k, $ox, $oy, $big, &$cache, $origin): void {
         foreach ($m['props'] as $q) {
             if (!$q['on'] || $q['level'] !== $level || !isset($big[$q['style']]) || $q['w'] <= 0 || $q['h'] <= 0
                 || !is_finite($q['x']) || !is_finite($q['y']) || abs($q['x']) > 200000 || abs($q['y']) > 200000) {
                 continue;
             }
-            $src = thumb_scenery($m['scenery'][$q['style'] - 1], $big[$q['style']], $cache);
+            $src = thumb_scenery($m['scenery'][$q['style'] - 1], $big[$q['style']], $cache, $origin);
             if ($src !== null) {
                 thumb_prop($im, $src, $q, $k, $ox, $oy);
             }

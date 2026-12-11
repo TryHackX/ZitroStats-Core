@@ -276,8 +276,26 @@ begin
 end;
 
 procedure TPrimaryStore.Publish(N:Int64; const Data:AnsiString);
-var R:TMyResult; Hash:AnsiString; Ack:Int64; Ofs,PayloadAt,Len,RC:LongInt; Kind:Byte;
+var R:TMyResult; Hash:AnsiString; Ack:Int64; Ofs,PayloadAt,Len,RC,Declared,Seen:LongInt; Kind:Byte;
+  First:Boolean;
 begin
+  { 7.7.0: a restored backup replaces the whole state, and its mark says how many records follow. A batch
+    that holds fewer (a queue file that lost frames after it was written) or a mark anywhere but first is
+    refused before anything is deleted: the server's records are never replaced by a part of a backup. }
+  Ofs:=0; Declared:=-1; Seen:=0; First:=True;
+  repeat
+    RC:=NextRecord(Data,Ofs,Kind,PayloadAt,Len);
+    if RC<0 then raise Exception.Create('incomplete or corrupt SQL queue batch');
+    if RC>0 then begin
+      if Kind=REC_REPLACE_ALL then begin
+        if (not First) or (Len<4) then raise Exception.Create('misplaced restore mark in SQL queue batch');
+        Move(Data[PayloadAt+1],Declared,4);
+      end else Inc(Seen);
+      First:=False;
+    end;
+  until RC=0;
+  if (Declared>=0) and (Seen<>Declared) then
+    raise Exception.Create(Format('SQL queue restore batch holds %d of its %d records',[Seen,Declared]));
   Hash:=BytesToHex(DigestToStr(Sha256Str(Data)));
   Connect;
   Conn.Exec('START TRANSACTION');

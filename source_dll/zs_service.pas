@@ -25,6 +25,9 @@ type
     Salt, Salt2: AnsiString;
     Iterations: LongInt;
     MailTo, Subject, Body: AnsiString;
+    { 7.7.0: [Mail] Method = website - what the website's mail worker writes the e-mail from: the kind (verify,
+      reset, pass_changed, pass_reset, pass_admin, pass_removed, mail_changed) and its values as JSON }
+    MailKind, MailData: AnsiString;
     Url, Payload: AnsiString;
     { the rounds of Password2 (a new password takes the rounds of the settings, the old one is
       checked with the account's own); 0 = Iterations }
@@ -48,6 +51,10 @@ type
     SendmailPath: AnsiString;
     CommandTemplate: AnsiString;
     TimeoutSeconds: LongInt;
+    { 7.7.0: Method = website - the e-mails go to the outbox of the website (zs_web_mail) in the database of
+      [MySQL], and its mail worker sends them; the server of the row is ServerId }
+    SqlHost, SqlDatabase, SqlUser, SqlPassword, SqlServerKey: AnsiString;
+    SqlPort, ServerId: LongInt;
   end;
 
   TServiceThread = class(TThread)
@@ -65,11 +72,16 @@ type
     FMail: TMailSettings;
     FPendingHashes: LongInt;
     FAbort: Boolean;
+    { 7.7.0: the tables of the website's mail were made (or found) by this thread }
+    FOutboxReady: Boolean;
+    { 7.7.0: the connection of a mail being written to the website's outbox (under FLock): StopAndWait closes it }
+    FMailConn: TObject;
     procedure Post(const R: TServiceResult);
     procedure RunJob(var Job: TServiceJob; var Stop: Boolean);
     procedure RunHashes(var Stop: Boolean);
     procedure DoHash(var Job: TServiceJob);
     procedure DoMail(const Job: TServiceJob);
+    procedure DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
     procedure DoHttpPost(const Job: TServiceJob);
   protected
     procedure Execute; override;
@@ -95,6 +107,9 @@ function CurlQuote(const S: AnsiString): AnsiString;
 
 implementation
 
+uses
+  mysqlwire;
+
 function NewServiceJob(Kind: TServiceJobKind): TServiceJob;
 begin
   Result.Kind := Kind;
@@ -111,6 +126,8 @@ begin
   Result.MailTo := '';
   Result.Subject := '';
   Result.Body := '';
+  Result.MailKind := '';
+  Result.MailData := '';
   Result.Url := '';
   Result.Payload := '';
 end;
@@ -398,7 +415,13 @@ procedure TServiceThread.StopAndWait;
 begin
   if Finished then
     Exit;
+  EnterCriticalSection(FLock);
   FAbort := True;
+  { 7.7.0: a mail being written to the website's outbox stops at once: a database that stopped answering would
+    hold the game for the connect and answer times otherwise }
+  if FMailConn <> nil then
+    TMyConnection(FMailConn).Abort;
+  LeaveCriticalSection(FLock);
   Enqueue(NewServiceJob(svStop));
   WaitFor;
 end;
@@ -406,6 +429,9 @@ end;
 procedure TServiceThread.SetMailSettings(const M: TMailSettings);
 begin
   EnterCriticalSection(FLock);
+  { another database: its tables are looked for again }
+  if (M.SqlHost <> FMail.SqlHost) or (M.SqlDatabase <> FMail.SqlDatabase) or (M.SqlPort <> FMail.SqlPort) then
+    FOutboxReady := False;
   FMail := M;
   LeaveCriticalSection(FLock);
 end;
@@ -555,6 +581,18 @@ begin
   if M.TimeoutSeconds <= 0 then
     M.TimeoutSeconds := 30;
   TimeoutMs := (M.TimeoutSeconds + 5) * 1000;
+  Method := LowerCase(Trim(M.Method));
+  { 7.7.0: the website sends it (its own sender address, templates and languages): only the recipient is checked }
+  if Method = 'website' then
+  begin
+    if not IsValidEmail(Job.MailTo) then
+      R.Message := 'invalid recipient address'
+    else
+      DoMailWebsite(Job, M, R);
+    R.ElapsedMs := MonoMs - T0;
+    Post(R);
+    Exit;
+  end;
   if not IsValidEmail(Job.MailTo) or not IsValidEmail(M.FromAddress) then
   begin
     R.Message := 'invalid sender or recipient address';
@@ -563,7 +601,6 @@ begin
   end;
 
   Msg := BuildMailMessage(M.FromAddress, M.FromName, Job.MailTo, Job.Subject, Job.Body);
-  Method := LowerCase(Trim(M.Method));
   MsgFile := '';
   Login := '';
   Started := False;
@@ -648,11 +685,109 @@ begin
   Post(R);
 end;
 
+const
+  { 7.7.0: the outbox of the website - website/tools/mail.sql makes the same table, and the website's mail
+    worker (tools/mail-worker.php) sends its rows: state 0 waits, 1 is being sent, 2 sent, 3 failed, 4 not sent
+    (a code that expired meanwhile, a member who switched the kind off). owner: the member of a website e-mail. }
+  OUTBOX_TABLE = 'CREATE TABLE IF NOT EXISTS zs_web_mail (' +
+    'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,' +
+    'created INT UNSIGNED NOT NULL,' +
+    'server_id INT NOT NULL DEFAULT 0,' +
+    'source ENUM(''game'',''web'') NOT NULL DEFAULT ''web'',' +
+    'kind VARCHAR(24) NOT NULL,' +
+    'owner BINARY(32) NULL,' +
+    'recipient VARCHAR(255) NOT NULL,' +
+    'lang VARCHAR(5) NOT NULL DEFAULT '''',' +
+    'data TEXT NOT NULL,' +
+    'state TINYINT UNSIGNED NOT NULL DEFAULT 0,' +
+    'tries TINYINT UNSIGNED NOT NULL DEFAULT 0,' +
+    'next_try INT UNSIGNED NOT NULL DEFAULT 0,' +
+    'sent INT UNSIGNED NOT NULL DEFAULT 0,' +
+    'error VARCHAR(255) NOT NULL DEFAULT '''',' +
+    'KEY by_state (state,next_try),' +
+    'KEY by_owner (owner,kind,created),' +
+    'KEY by_time (created)' +
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+
+{ 7.7.0: [Mail] Method = website - the e-mail goes to the outbox of the website (zs_web_mail); the website's mail
+  worker writes it from its kind and values (its sender, templates and language) and sends it. Ok: the row is in
+  the outbox - whether the e-mail left the website, Admin -> Mail shows. A job without a kind goes as plain text. }
+procedure TServiceThread.DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
+var
+  C: TMyConnection;
+  Ready, Stopping: Boolean;
+  Kind, Data, Sql: AnsiString;
+begin
+  if (Trim(M.SqlHost) = '') or (Trim(M.SqlDatabase) = '') then
+  begin
+    R.Message := '[Mail] Method = website needs the database of the website ([MySQL] Engine = mirror, or mysql with WebsiteTables = 1)';
+    Exit;
+  end;
+  Kind := Job.MailKind;
+  Data := Job.MailData;
+  if (Kind = '') or (Data = '') then
+  begin
+    Kind := 'text';
+    Data := '{"subject":' + JsonStr(Job.Subject) + ',"body":' + JsonStr(Job.Body) + '}';
+  end;
+  C := TMyConnection.Create;
+  try
+    C.Host := M.SqlHost;
+    C.Port := M.SqlPort;
+    C.Database := M.SqlDatabase;
+    C.User := M.SqlUser;
+    C.Password := M.SqlPassword;
+    C.ServerPublicKey := M.SqlServerKey;
+    C.ConnectTimeoutMs := 5000;
+    C.IOTimeoutMs := M.TimeoutSeconds * 1000;
+    EnterCriticalSection(FLock);
+    Stopping := FAbort;
+    if not Stopping then
+      FMailConn := C;
+    LeaveCriticalSection(FLock);
+    try
+      if Stopping then
+        raise Exception.Create('the server is stopping');
+      C.Connect;
+      EnterCriticalSection(FLock);
+      Ready := FOutboxReady;
+      LeaveCriticalSection(FLock);
+      if not Ready then
+      begin
+        { a game account without the CREATE right uses the table the website's setup made }
+        try
+          C.Exec(OUTBOX_TABLE);
+        except
+        end;
+        EnterCriticalSection(FLock);
+        FOutboxReady := True;
+        LeaveCriticalSection(FLock);
+      end;
+      Sql := 'INSERT INTO zs_web_mail (created,server_id,source,kind,recipient,data) VALUES (UNIX_TIMESTAMP(),' +
+        IntToStr(M.ServerId) + ',''game'',' + MyStr(Kind) + ',' + MyStr(Job.MailTo) + ',' + MyStr(Data) + ')';
+      C.Exec(Sql);
+      R.Ok := True;
+      R.Message := 'queued';
+    except
+      on E: Exception do
+        R.Message := 'the outbox of the website (zs_web_mail): ' + Trim(StripCRLF(Copy(E.Message, 1, 180)));
+    end;
+  finally
+    EnterCriticalSection(FLock);
+    if FMailConn = TObject(C) then
+      FMailConn := nil;
+    LeaveCriticalSection(FLock);
+    WipeString(Sql);
+    WipeString(Data);
+    C.Free;
+  end;
+end;
+
 procedure TServiceThread.DoHttpPost(const Job: TServiceJob);
 var
   R: TServiceResult;
   M: TMailSettings;
-  BodyFile, Output: AnsiString;
+  BodyFile, Output, UrlConfig: AnsiString;
   ExitCode: LongInt;
   Started: Boolean;
   T0: Int64;
@@ -676,14 +811,18 @@ begin
       Post(R);
       Exit;
     end;
+    { 7.7.0: the address goes to curl on its standard input ("--config -"), as the SMTP login does: a webhook
+      URL holds its token, and the command line of a process can be read by every user of the machine }
+    UrlConfig := 'url = ' + CurlQuote(Job.Url) + LineEnding;
     Started := RunProgram(M.CurlPath, ['--silent', '--show-error', '--fail', '--max-time', '15',
-      '-H', 'Content-Type: application/json', '--data-binary', '@' + BodyFile, Job.Url],
-      '', 20000, @FAbort, Output, ExitCode);
+      '-H', 'Content-Type: application/json', '--data-binary', '@' + BodyFile, '--config', '-'],
+      UrlConfig, 20000, @FAbort, Output, ExitCode);
     R.Ok := Started and (ExitCode = 0);
     if not R.Ok then
-      R.Message := Trim(StripCRLF(Copy(Output, 1, 200)));
+      R.Message := Trim(StripCRLF(Copy(StringReplace(Output, Job.Url, '<webhook URL>', [rfReplaceAll]), 1, 200)));
   finally
     DeleteFile(BodyFile);
+    WipeString(UrlConfig);
   end;
   R.ElapsedMs := MonoMs - T0;
   Post(R);
@@ -779,6 +918,12 @@ begin
     begin
       RunHashes(Stop);
       RunJob(Batch[i], Stop);
+      { 7.7.0: the codes of a mail: the batch is their last holder now, so they are zeroed where they are }
+      if Batch[i].Kind = svMail then
+      begin
+        WipeString(Batch[i].MailData);
+        WipeString(Batch[i].Body);
+      end;
     end;
     Batch := nil;
   until Stop;

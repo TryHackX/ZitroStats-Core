@@ -1130,6 +1130,13 @@ begin
     Out(E, Slot, 'The HUD is for players with statistics on this server.', CLR_WARN);
     Exit;
   end;
+  { 7.7.0: a setting kept in the account is changed only by its owner - a session that waits for /login
+    (the account is protected by a password) changes nothing }
+  if E.Identity.StatsIndex(Slot) <> Idx then
+  begin
+    Out(E, Slot, 'Log in first (/login <password>): the HUD setting is kept in your account.', CLR_WARN);
+    Exit;
+  end;
   E.DB.Profiles[Idx]^.DisplayHUD := not E.DB.Profiles[Idx]^.DisplayHUD;
   E.DB.Touch(Idx);
   if E.DB.Profiles[Idx]^.DisplayHUD then

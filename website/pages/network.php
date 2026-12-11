@@ -198,9 +198,19 @@ function network_player(): void
     $field = $metric === '' ? '' : ','.stat_sql($metric).' AS metric';
     $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,'.$climbTime.' AS climb_sec'.$field
         .$where.' ORDER BY p.server_id,p.profile_id',[$source['identity_key']]);
+    // 7.7.0 (audit WWW-21): the parts the members of these profiles hide from this visitor, as on the profile of each
+    // server (the member and the admins see them, with the note): the activity (online now, the play time and the time
+    // climbed), the statistics (the figures and the table of one of them), the Climb (the podium and the time climbed)
+    $hide = $hidden = [];
+    foreach ($members as $member) {
+        [$memberHide, $memberHidden] = community_profile_hidden((int)$member['server_id'],(int)$member['profile_id']);
+        $hide += $memberHide;
+        $hidden += $memberHidden;
+    }
     page_head($source['name'],'players');
     echo '<h1>'.h($source['name']).'</h1>';
-    echo player_presence($sid,$id,array_keys(selected_servers()));
+    if (!isset($hide['activity'])) echo player_presence($sid,$id,array_keys(selected_servers()));
+    player_hidden_note($hide,$hidden);
     $tiles = [];
     $climb = [];
     $combat = false;
@@ -210,17 +220,19 @@ function network_player(): void
         if (in_array($mode,['climb','mixed'],true)) $climb[$s][]=(int)$member['profile_id'];
         if ($mode!=='climb') $combat=true;
     }
-    if ($climb) {
+    if ($climb && !isset($hide['climb']) && !isset($hide['activity'])) {
         $seconds=array_filter(array_column($members,'climb_sec'),'is_numeric');
         $tiles[t('time_climbed')] = $seconds ? fmt_hours(array_sum($seconds)) : '–';
     }
-    if ($combat) {
-        $tiles[t('play_time')] = fmt_hours(array_sum(array_column($members,'playtime_sec')));
+    if ($combat && !isset($hide['stats'])) {
+        if (!isset($hide['activity'])) $tiles[t('play_time')] = fmt_hours(array_sum(array_column($members,'playtime_sec')));
         $kills=array_sum(array_column($members,'kills'));
         $deaths=array_sum(array_column($members,'deaths'));
         $tiles += [t('st_kills')=>fmt_num($kills),t('st_deaths')=>fmt_num($deaths),t('st_kd')=>stat_fmt('kd',$deaths ? $kills/$deaths : $kills),t('st_caps')=>fmt_num(array_sum(array_column($members,'caps')))];
     }
-    echo stat_tiles($tiles);
+    if ($tiles) echo stat_tiles($tiles);
+    // one figure over the servers: a part of the statistics (a figure of the activity goes with the activity too)
+    if (isset($hide['stats']) || (isset($hide['activity']) && in_array($metric,ACTIVITY_KEYS,true))) $metric='';
     if ($metric !== '') {
         $value = val('SELECT '.stat_sql_all($metric).$where,[$source['identity_key']]);
         echo '<section class="card" id="network-stat" tabindex="-1"><h2>'.h(t('st_'.$metric)).' · '.h(stat_fmt($metric,$value)).'</h2>'
@@ -237,7 +249,7 @@ function network_player(): void
         echo '<a class="chip" href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h(cfg('servers')[$s]).' · '.h($member['name']).'</a>';
     }
     echo '</div></section>';
-    if ($climb && climb_ready()) player_podium($climb,['p'=>'player','origin'=>$sid,'id'=>$id]);
+    if ($climb && climb_ready() && !isset($hide['climb'])) player_podium($climb,['p'=>'player','origin'=>$sid,'id'=>$id]);
     page_foot();
 }
 

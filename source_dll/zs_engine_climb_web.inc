@@ -502,7 +502,10 @@ begin
   if FindFirst(Dir + '*.sdm', faAnyFile, SR) = 0 then
   try
     repeat
-      if (SR.Attr and faDirectory <> 0) or (Pos(LowerCase(Match.MapName), LowerCase(SR.Name)) = 0) then
+      { 7.7.0: the demo of this map by its whole name (AutoRecord: yyyy-mm-dd_hh-nn-ss_<map>.sdm), not any
+        name that holds it: climb_one must not take the demo of climb_one_extra recorded a moment before }
+      if (SR.Attr and faDirectory <> 0) or not IsAutoDemoName(SR.Name) or
+         not SameText(Copy(SR.Name, 21, Length(SR.Name) - 24), Match.MapName) then
         Continue;
       Age := FileDateToDateTime(SR.Time);
       if (Age >= FDemoMapTime - 2 / 1440) and (Age >= Best) then

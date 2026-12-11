@@ -263,6 +263,12 @@ function rotation_admin(bool $submissions=false): void
         rotation_json(['status'=>$result['status'] ?? 'waiting']);
         return;
     }
+    // 7.7.0 (audit WWW-25): what became of a removal, asked by the page after its undo window (assets/app.js): the
+    // answer of the game host, not the end of the countdown
+    if (get_str('state',1)==='1' && $jobFile && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
+        rotation_json(rotation_job_state((string)$dir,$job));
+        return;
+    }
     $catalog=rotation_catalog($sid);
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         $id=null;
@@ -336,7 +342,13 @@ function rotation_admin(bool $submissions=false): void
                         $copies=rotation_package_copies($dir,$sid,$job['ref'],$job['maps']);
                     }
                 }
-                $id=rotation_queue($dir,$job);
+                try {
+                    $id=rotation_queue($dir,$job);
+                } catch (Throwable $e) {
+                    // 7.7.0 (audit WWW-14): the approval here did not go through: its copies for the other servers go back
+                    if (!empty($copies)) rotation_package_copies_undo($copies);
+                    throw $e;
+                }
                 rotation_log($sid,rotation_log_entry($dir,$catalog,$job)+(!empty($copies) ? ['to'=>array_keys($copies)] : []));
                 if (!empty($copies)) {
                     $names=array_intersect_key(rotation_other_servers($sid),$copies);
@@ -348,7 +360,7 @@ function rotation_admin(bool $submissions=false): void
                     return;
                 }
                 flash('ok',$action==='remove'
-                    ? sprintf(rot_label('%s leaves the rotation in %d seconds. Restore it below until then.','%s zniknie z rotacji za %d sekund. Do tego czasu możesz to cofnąć niżej.'),$job['name'],ROTATION_UNDO_SECONDS)
+                    ? sprintf(rot_label('%s leaves the rotation after %d seconds, when the game host takes the change. Restore it below until then.','%s zniknie z rotacji po %d sekundach, gdy serwer gry przyjmie zmianę. Do tego czasu możesz to cofnąć niżej.'),$job['name'],ROTATION_UNDO_SECONDS)
                     : rot_label('Queued for the game host.','Wysłano do obsługi na serwerze gry.'));
             }
         } catch (DomainException $e) {

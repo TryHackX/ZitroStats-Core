@@ -161,6 +161,9 @@ type
     SoldatUntil: LongInt;          { Soldat's own vote (the clients' dialog, F12) lasts until this tick }
     { a vote that passed and waits for its map change }
     ChangeTarget: AnsiString;
+    { 7.7.0: the map the vote passed for, kept from the announced change to the new map: another map than
+      this one tells the admins the vote was not carried out }
+    ChangeExpect: AnsiString;
     ChangeDue: LongInt;
     ChangingUntil: LongInt;        { the server announced a map change: no new vote before this tick }
     MapStartTick: LongInt;         { the last real map change }

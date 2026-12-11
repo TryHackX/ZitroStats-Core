@@ -25,6 +25,24 @@ if ($argv[2] === 'save') {
     else $p->exec('DELETE FROM zs_server_live WHERE server_id=1');
 }'''
 
+# where the map, the handle between it and the chat (7.5.1) and the chat are, and what of them is shown
+GEOMETRY = '''() => {
+    const layout = document.querySelector('.motion-layout');
+    const box = el => {
+        const r = el.getBoundingClientRect();
+        return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, shown: getComputedStyle(el).display !== 'none' && r.width > 0};
+    };
+    return {map: box(layout.querySelector(':scope > .replay') || layout.firstElementChild),
+            grip: box(layout.querySelector(':scope > .live-chat-resizer')), chat: box(layout.querySelector(':scope > [data-live-chat]')),
+            lines: box(layout.querySelector('[data-live-chat] .live-chat-lines')).shown, folded: layout.classList.contains('chat-folded')};
+}'''
+
+
+def beside(g):
+    """The map, the handle and the chat from the left to the right, on the same rows."""
+    return (g['grip']['shown'] and g['lines'] and not g['folded'] and g['map']['right'] <= g['grip']['left'] + 1
+            and g['grip']['right'] <= g['chat']['left'] + 1 and g['chat']['top'] < g['map']['bottom'] and g['map']['top'] < g['chat']['bottom'])
+
 
 def main(base, database):
     if urlparse(base).hostname not in ('127.0.0.1', 'localhost', '::1') or not re.fullmatch(r'zs_qa_[a-z0-9_]+', database):
@@ -59,9 +77,20 @@ def main(base, database):
                 failures.append(f'live panel lines: {texts}')
             if page.locator('[data-live-chat] b').count():
                 failures.append('live panel: a chat line was inserted as HTML')
-            side = page.evaluate("getComputedStyle(document.querySelector('.motion-layout')).gridTemplateColumns.split(' ').length")
-            if side != 2:
-                failures.append(f'live panel: {side} columns at 1440 px instead of the map and the chat side by side')
+            # the chat beside the map with the handle between them (its own grid track since 7.5.1: three columns)
+            wide = page.evaluate(GEOMETRY)
+            if not beside(wide):
+                failures.append(f'live panel: the map, the handle and the chat are not side by side at 1440 px: {wide}')
+            # folded to a strip beside the map and opened again
+            fold = page.locator('[data-live-chat] .live-chat-fold')
+            fold.click()
+            folded = page.evaluate(GEOMETRY)
+            if (fold.get_attribute('aria-expanded') != 'false' or not folded['folded'] or folded['lines'] or folded['grip']['shown']
+                    or folded['chat']['left'] < folded['map']['right']):
+                failures.append(f'live panel: the folded chat: {folded}')
+            fold.click()
+            if fold.get_attribute('aria-expanded') != 'true' or not beside(page.evaluate(GEOMETRY)):
+                failures.append(f'live panel: the chat opened again: {page.evaluate(GEOMETRY)}')
             api = base.rstrip('/') + '/index.php?p=api&f=motion&s=1'
             fresh = page.request.get(api).json()
             assert fresh.get('revision')
@@ -70,6 +99,9 @@ def main(base, database):
             page.set_viewport_size({'width': 375, 'height': 820})
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
             assert page.locator('[data-live-chat]').is_visible()
+            narrow = page.evaluate(GEOMETRY)
+            if narrow['grip']['shown'] or not narrow['lines'] or narrow['chat']['top'] < narrow['map']['bottom'] - 1:
+                failures.append(f'live panel: the chat is not under the map at 375 px: {narrow}')
             # a new line arrives once, the old ones are not repeated
             sample['chat'].append({'n': 3, 't': 1764700010, 'name': 'Carl', 'text': 'third'})
             sql('put', json.dumps(sample))

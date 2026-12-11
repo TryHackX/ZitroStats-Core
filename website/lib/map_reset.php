@@ -29,11 +29,12 @@ function map_reset_last(int $sid, string $map = ''): ?array
 function map_reset_answer(array $d): array
 {
     $a = admin_op_answer($d);
+    // 7.7.0 (audit WWW-35): "done" only when the server said so; taken without an end is unknown, not done
     if ($a['state'] === 'done') {
-        return ['ok', t($d['action'] === 'mapsreset' ? 'maps_reset_done' : 'map_reset_done', fmt_date($d['applied_at']))];
+        return ['ok', t($d['action'] === 'mapsreset' ? 'maps_reset_finished' : 'map_reset_finished', fmt_date($d['applied_at']))];
     }
     if ($a['class'] === 'info') return ['info', $a['text']];
-    if ($a['state'] === 'expired') return ['warn', $a['text']];
+    if ($a['state'] === 'expired' || $a['state'] === 'unknown') return ['warn', $a['text']];
     if ($a['state'] === 'refused') return ['bad', t('map_reset_refused', fmt_date($d['applied_at']), $a['detail'])];
     return ['bad', $a['text'] . ($a['detail'] !== '' ? ' (' . $a['detail'] . ')' : '')];
 }

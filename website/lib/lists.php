@@ -358,8 +358,12 @@ function list_pin(array $viewer, int $id, bool $on): array
         list_recount($id, false);
         // 7.5.0: another member's list goes to the favourites (a heart), one's own list is pinned (first in the dialog
         // of the "+"); the list's page shows its hearts again (hearts_text)
-        $hearts = (int) val('SELECT pins FROM zs_web_lists WHERE id=?', [$id]);
-        $out = ['on'=>$on, 'hearts'=>$hearts, 'hearts_text'=>fmt_num($hearts)];
+        // 7.7.0 (audit WWW-30): the number of hearts only where the pages show it (list_stats: community_counter_visible)
+        $out = ['on'=>$on];
+        if (community_counter_visible()) {
+            $hearts = (int) val('SELECT pins FROM zs_web_lists WHERE id=?', [$id]);
+            $out += ['hearts'=>$hearts, 'hearts_text'=>fmt_num($hearts)];
+        }
         if (!$own && !list_public($l)) return $out + ['message'=>t('ml_unfaved_unavailable')];
         return $out + ['message'=>t($own ? ($on ? 'ml_pinned' : 'ml_unpinned') : ($on ? 'ml_faved' : 'ml_unfaved'), (string) $l['title'])];
     });

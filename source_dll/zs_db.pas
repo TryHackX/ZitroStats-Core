@@ -1018,6 +1018,9 @@ begin
   { the account keeps its own first-seen stamp: it names the account in the shared account directory
     (zs_account_members.born) and in the website's login data, and a merge must not cut it off there }
   Born := Profiles[DstIndex]^.RegisterTime;
+  { 7.7.0: the account merged in may have played this season, this week, while the other one last played an
+    older one: its newer season and periods are kept, not dropped }
+  AdoptNewerPeriods(Profiles[DstIndex]^, Profiles[SrcIndex]^);
   MergeProfileInto(Profiles[DstIndex]^, Profiles[SrcIndex]^, StartingPoints);
   Profiles[DstIndex]^.RegisterTime := Born;
   IndexProfile(DstIndex);

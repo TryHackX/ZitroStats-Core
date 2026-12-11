@@ -89,7 +89,14 @@ procedure FreeProfile(var P: PPlayerProfile);
 procedure FreeProfiles(var Arr: TProfilePtrArray);
 procedure ResetProfileStats(var P: TPlayerProfile);
 procedure ResetMapStats(var M: TMapProfile);
+{ 7.7.0: a mark for one reset of statistics (StatsResetStamp) }
+function NewResetStamp: Int64;
+{ 7.7.0: the server statistics gone, the bookkeeping and the exchange base kept; Stamp 0 = the mark stays }
+procedure ClearServerStats(var S: TServerRecords; Stamp: Int64);
 procedure MergeProfileInto(var Dst: TPlayerProfile; const Src: TPlayerProfile; StartingPoints: LongInt);
+{ 7.7.0: before two accounts of this server become one, the newer season and the newer day, week and month
+  of the two is the one of the merged account (MergeProfileInto adds up equal ones only) }
+procedure AdoptNewerPeriods(var Dst: TPlayerProfile; const Src: TPlayerProfile);
 { the entries of Src added into Dst (one entry per account, the three largest kept); Skip1 and
   Skip2 (0 = none) are left out }
 procedure MergeNemesis(var Dst: TNemesisArray; const Src: TNemesisArray; Skip1, Skip2: LongInt);
@@ -370,6 +377,7 @@ begin
   PS(5, @DP.ActiveIP);
   PB(6, @DP.DisplayHUD);
   PF64(7, @DP.RegisterTime, mkKeep, False);
+  P64(14, @DP.StatsResetStamp, mkKeep, False);   { 7.7.0 }
   PF64(8, @DP.LastPlayedTime, mkMax, False);
   P32(9, @DP.MergedInto, mkKeep, False);
   PX(10, fkAliases, @DP.OtherNames);
@@ -767,6 +775,7 @@ begin
   AddDef(MapFields, @DM, 2, fkString, @DM.MapName, mkKeep, False);
   AddDef(MapFields, @DM, 3, fkDouble, @DM.FirstPlayedTime, mkKeep, False);
   AddDef(MapFields, @DM, 4, fkDouble, @DM.LastPlayedTime, mkKeep, False);
+  AddDef(MapFields, @DM, 5, fkInt64, @DM.StatsResetStamp, mkKeep, False);   { 7.7.0 }
   M32(10, @DM.Kills);
   M32(11, @DM.Selfkills);
   M32(12, @DM.ActiveMapPlays);
@@ -857,6 +866,7 @@ begin
   S32(1, @DS.PeakOnlineCount);
   S64(2, @DS.PeakOnlineDurationSec);
   SF64(3, @DS.PeakOnlineDate);
+  S64(4, @DS.StatsResetStamp);   { 7.7.0 }
   for i := 0 to 23 do
     S64(10 + i, @DS.HourlyActivity[i]);
   for i := 0 to 6 do
@@ -2240,16 +2250,71 @@ begin
   end;
 end;
 
+{ 7.7.0: these no longer set Dirty. The caller marks the record with TStatsDB.Touch / TouchMap, which puts
+  it on the journal's list only when Dirty is still False; a flag set here made Touch skip it, so a reset or a
+  merge stayed out of the journal (and out of the SQL primary) until the next full snapshot. }
+{ 7.7.0: a mark for one reset of statistics - another reset (here or on another server) has another one }
+function NewResetStamp: Int64;
+begin
+  Result := Int64(Trunc((Now - 25569.0) * 86400000.0)) * 1000 + Random(1000);
+  if Result <= 0 then
+    Result := 1 + Random(MaxInt);
+end;
+
 procedure ResetProfileStats(var P: TPlayerProfile);
 begin
   ZeroStatFields(@P, ProfileFields);
-  P.Dirty := True;
+  P.StatsResetStamp := NewResetStamp;
 end;
 
 procedure ResetMapStats(var M: TMapProfile);
 begin
   ZeroStatFields(@M, MapFields);
-  M.Dirty := True;
+  M.StatsResetStamp := NewResetStamp;
+end;
+
+{ 7.7.0: the server statistics gone, the bookkeeping kept (the numbering, the season, the days of the daily work,
+  the hit model, the marks of done repairs and the exchange with a shared database - before, a reset in
+  Engine = mysql lost the base of the exchange and the database kept the old statistics); Stamp 0 = no new mark }
+procedure ClearServerStats(var S: TServerRecords; Stamp: Int64);
+var
+  Keep: TServerRecords;
+begin
+  Keep := S;
+  ClearServer(S);
+  S.NextProfileID := Keep.NextProfileID;
+  S.NextMapID := Keep.NextMapID;
+  { 7.7.0: the numbers of climb runs are never given twice, and /zs_fixpoints apply runs once - a reset of the
+    server statistics made both forget it }
+  S.ClimbNextRun := Keep.ClimbNextRun;
+  S.PointsFixedAt := Keep.PointsFixedAt;
+  S.NextSeasonId := Keep.NextSeasonId;
+  S.SeasonId := Keep.SeasonId;
+  S.SeasonStart := Keep.SeasonStart;
+  S.SeasonEnd := Keep.SeasonEnd;
+  S.LastBalanceDay := Keep.LastBalanceDay;
+  S.LastCheckpointsDay := Keep.LastCheckpointsDay;
+  S.LastAutoBackup := Keep.LastAutoBackup;
+  { the wait of the check points is bookkeeping of the balance, not a statistic }
+  S.CheckWaitSince := Keep.CheckWaitSince;
+  S.MatchupsFixed := True;
+  S.MatchLengthsSplit := True;
+  S.ScoresSplit := True;
+  S.HitModel := Keep.HitModel;
+  S.SyncBase := Keep.SyncBase;
+  S.SyncVersion := Keep.SyncVersion;
+  S.SyncDirty := Keep.SyncDirty;
+  if Stamp <> 0 then
+    S.StatsResetStamp := Stamp
+  else
+    S.StatsResetStamp := Keep.StatsResetStamp;
+end;
+
+{ 7.7.0: the statistics were reset here and on another server since Base (both marks differ from Base's and
+  from each other): each side holds only what came after its reset }
+function ResetOnBothSides(CurStamp, BaseStamp, RemoteStamp: Int64): Boolean;
+begin
+  Result := (CurStamp <> BaseStamp) and (RemoteStamp <> BaseStamp) and (CurStamp <> RemoteStamp);
 end;
 
 procedure MergeAliasArrays(var Dst: TOtherDataArray; const Src: TOtherDataArray);
@@ -2845,7 +2910,7 @@ begin
   end;
 end;
 
-procedure Merge3Profile(var Cur: TPlayerProfile; const Base, Remote: TPlayerProfile; NameLimit: LongInt);
+procedure Merge3ProfileBody(var Cur: TPlayerProfile; const Base, Remote: TPlayerProfile; NameLimit: LongInt);
 var
   Saved: TPlayerProfile;
   i, j, n: LongInt;
@@ -2960,7 +3025,7 @@ begin
   Result := False;
 end;
 
-procedure Merge3Map(var Cur: TMapProfile; const Base, Remote: TMapProfile);
+procedure Merge3MapBody(var Cur: TMapProfile; const Base, Remote: TMapProfile);
 var
   Saved: TMapProfile;
   i, n, BK, BD, RK, RD: LongInt;
@@ -3035,7 +3100,7 @@ begin
   Cur.SyncDirty := Saved.SyncDirty;
 end;
 
-procedure Merge3Server(var Cur: TServerRecords; const Base, Remote: TServerRecords);
+procedure Merge3ServerBody(var Cur: TServerRecords; const Base, Remote: TServerRecords);
 var
   Saved: TServerRecords;
   i, j, k, n: LongInt;
@@ -3222,6 +3287,66 @@ begin
   Cur.SyncDirty := Saved.SyncDirty;
 end;
 
+{ 7.7.0 (B-18): the statistics of a record were reset here and on another server at the same time: each side
+  holds only what came after its own reset, so both add up from a base reset the same way - from the old base
+  the reset was taken away twice and the counters went below zero (7 kills, two resets: -7). The newest mark
+  of the two stays. }
+procedure Merge3Profile(var Cur: TPlayerProfile; const Base, Remote: TPlayerProfile; NameLimit: LongInt);
+var
+  B0: TPlayerProfile;
+  Stamp: Int64;
+begin
+  if ResetOnBothSides(Cur.StatsResetStamp, Base.StatsResetStamp, Remote.StatsResetStamp) then
+  begin
+    Stamp := Max(Cur.StatsResetStamp, Remote.StatsResetStamp);
+    B0 := Base;
+    ZeroStatFields(@B0, ProfileFields);
+    B0.StatsResetStamp := Cur.StatsResetStamp;
+    Merge3ProfileBody(Cur, B0, Remote, NameLimit);
+    Cur.StatsResetStamp := Stamp;
+  end
+  else
+    Merge3ProfileBody(Cur, Base, Remote, NameLimit);
+end;
+
+procedure Merge3Map(var Cur: TMapProfile; const Base, Remote: TMapProfile);
+var
+  B0: TMapProfile;
+  Stamp: Int64;
+begin
+  if ResetOnBothSides(Cur.StatsResetStamp, Base.StatsResetStamp, Remote.StatsResetStamp) then
+  begin
+    Stamp := Max(Cur.StatsResetStamp, Remote.StatsResetStamp);
+    B0 := Base;
+    ZeroStatFields(@B0, MapFields);
+    B0.StatsResetStamp := Cur.StatsResetStamp;
+    Merge3MapBody(Cur, B0, Remote);
+    Cur.StatsResetStamp := Stamp;
+  end
+  else
+    Merge3MapBody(Cur, Base, Remote);
+end;
+
+procedure Merge3Server(var Cur: TServerRecords; const Base, Remote: TServerRecords);
+var
+  B0: TServerRecords;
+  Stamp: Int64;
+begin
+  Stamp := Remote.StatsResetStamp;
+  if Cur.StatsResetStamp <> Base.StatsResetStamp then
+    Stamp := Cur.StatsResetStamp;
+  if ResetOnBothSides(Cur.StatsResetStamp, Base.StatsResetStamp, Remote.StatsResetStamp) then
+  begin
+    Stamp := Max(Cur.StatsResetStamp, Remote.StatsResetStamp);
+    B0 := Base;
+    ClearServerStats(B0, 0);
+    Merge3ServerBody(Cur, B0, Remote);
+  end
+  else
+    Merge3ServerBody(Cur, Base, Remote);
+  Cur.StatsResetStamp := Stamp;
+end;
+
 procedure MergeProfileInto(var Dst: TPlayerProfile; const Src: TPlayerProfile; StartingPoints: LongInt);
 var
   i, j, n, Skip1, Skip2: LongInt;
@@ -3244,11 +3369,8 @@ begin
   MergeNemesis(Dst.TopVictims, Src.TopVictims, Skip1, Skip2);
   MergeNemesis(Dst.TopNemeses, Src.TopNemeses, Skip1, Skip2);
   MergeAliasArrays(Dst.OtherNames, Src.OtherNames);
-  if (Dst.Email = '') and (Src.Email <> '') and Src.EmailVerified then
-  begin
-    Dst.Email := Src.Email;
-    Dst.EmailVerified := True;
-  end;
+  { 7.7.0: no e-mail of Src any more. The recovery address belongs to the password it recovers: an address
+    verified for Src could reset the password of Dst. /zs_merge carries it with the password (CarryPassword). }
   if Src.SeasonId = Dst.SeasonId then
   begin
     Inc(Dst.SeasonPoints, Src.SeasonPoints);
@@ -3304,7 +3426,30 @@ begin
       Dst.Achievements[n] := Src.Achievements[i];
     end;
   end;
-  Dst.Dirty := True;
+  { no Dirty here (7.7.0): TStatsDB.MergeProfile touches the account afterwards, see ResetProfileStats }
+end;
+
+procedure AdoptNewerPeriods(var Dst: TPlayerProfile; const Src: TPlayerProfile);
+var
+  j: LongInt;
+begin
+  if Src.SeasonId > Dst.SeasonId then
+  begin
+    { what Dst counted in an older season is over (its archive keeps it): the same as RollSeason }
+    Dst.SeasonId := Src.SeasonId;
+    Dst.SeasonPoints := 0;
+    Dst.SeasonKills := 0;
+    Dst.SeasonDeaths := 0;
+    Dst.SeasonCaps := 0;
+    Dst.SeasonWins := 0;
+    Dst.SeasonTime := 0;
+  end;
+  for j := 0 to 2 do
+    if Src.Period[j].Key > Dst.Period[j].Key then
+    begin
+      FillChar(Dst.Period[j], SizeOf(TPeriodStats), 0);
+      Dst.Period[j].Key := Src.Period[j].Key;
+    end;
 end;
 
 { The counts by length came after five fixed levels, so an older account holds its streaks of 5,

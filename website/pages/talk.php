@@ -59,10 +59,18 @@ function talk_post(): void
             $body = rt_read_body($place);
             $format = rt_format_in(post_str('format', 8));
             $canonical = rt_mentions_canonical($body, $format);
-            $me = people_me();
-            $html = rt_render($canonical, $format, $place === 'comment' && people_is_new((array) $me) && !comments_moderator());
-            $out = ['html'=>$html !== '' ? $html : '<p class="dim">' . h(t('rt_preview_empty')) . '</p>', 'problem'=>trim($body) === '' ? null : rt_problem($canonical, $format, $place),
-                'links'=>rt_link_count(rt_html($canonical, $format, false, static fn(array $ids): array => []))];
+            // 7.7.0 (audit WWW-17): the size first, on the source: a text that could not be saved is not drawn; the
+            // links are counted once (the preview and the check of the limits share the count)
+            $sized = trim($body) === '' ? null : rt_size_problem($canonical, $place);
+            if ($sized !== null) {
+                $out = ['html'=>'', 'problem'=>$sized, 'links'=>0];
+            } else {
+                $me = people_me();
+                $html = rt_render($canonical, $format, $place === 'comment' && people_is_new((array) $me) && !comments_moderator());
+                $links = rt_link_count(rt_html($canonical, $format, false, static fn(array $ids): array => []));
+                $out = ['html'=>$html !== '' ? $html : '<p class="dim">' . h(t('rt_preview_empty')) . '</p>',
+                    'problem'=>trim($body) === '' ? null : rt_problem($canonical, $format, $place, $links), 'links'=>$links];
+            }
         } elseif (str_starts_with($op, 'cmt_')) {
             [$out, $back] = talk_comment_op($viewer, $op, $back);
         } elseif (in_array($op, ['fr_ask', 'fr_accept', 'fr_decline', 'fr_cancel', 'fr_remove', 'blk_block', 'blk_unblock'], true)) {
@@ -196,7 +204,8 @@ function talk_get(string $f): void
     // the background asks often: the session is closed at once (nothing here writes it, and an admin's session is
     // not kept alive by it)
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-    if (!talk_ready()) talk_json(503, ['error'=>t('community_off')]);
+    // 7.7.0 (audit WWW-13): switched off says so ('off'), so the scripts stop asking; any other 503 passes
+    if (!talk_ready()) talk_json(503, ['error'=>t('community_off'), 'off'=>true]);
     try {
         if ($f === 'pulse') talk_json(200, talk_pulse());
         if ($f === 'cmt_more') talk_json(200, talk_more());

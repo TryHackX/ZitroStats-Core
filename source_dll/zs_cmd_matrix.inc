@@ -1480,7 +1480,8 @@ end;
 { a map of !versus: the entry of one side (Swap: the entry B keeps of A); both sides count the same
   kills and damage, so of a map the larger of each count holds - one side may have lost its entry to
   MaxRivals -, and each side keeps the points it won and lost itself }
-procedure VersusAdd(var V: TVersusMapArray; var n: LongInt; const MapName: AnsiString; const Rv: TPMRival; Swap: Boolean);
+procedure VersusAdd(var V: TVersusMapArray; var n: LongInt; Index: TStringList; const MapName: AnsiString;
+  const Rv: TPMRival; Swap: Boolean);
 var
   k, AK, BK: LongInt;
   AD, BD: Double;
@@ -1499,11 +1500,14 @@ begin
     AD := Rv.DamageDealt;
     BD := Rv.DamageTaken;
   end;
-  k := 0;
-  while (k < n) and not SameText(V[k].MapName, MapName) do
-    Inc(k);
-  if k = n then
+  { 7.7.0: the map by a sorted index (case-insensitive, as SameText): the scan of the list for every entry
+    made a long shared history quadratic (0.17 s for 4000 maps on the engine's thread) }
+  if Index.Find(MapName, k) then
+    k := PtrInt(Index.Objects[k])
+  else
   begin
+    k := n;
+    Index.AddObject(MapName, TObject(PtrInt(n)));
     if n >= Length(V) then
       SetLength(V, n * 2 + 8);
     V[n].MapName := MapName;
@@ -1574,6 +1578,7 @@ var
   TAD, TBD, TLast: Double;
   X: TVersusMap;
   Y: TPMRival;
+  Index: TStringList;
 begin
   IA := E.DB.IndexOfId(IdA);
   IB := E.DB.IndexOfId(IdB);
@@ -1586,14 +1591,21 @@ begin
   NB := E.DB.Profiles[IB]^.ActiveName;
   V := nil;
   n := 0;
-  L := E.DB.PM.OfAccount(IdA);
-  for k := 0 to High(L) do
-    if PMRivalPos(L[k]^.Rivals, IdB, p) then
-      VersusAdd(V, n, L[k]^.MapName, L[k]^.Rivals[p], False);
-  L := E.DB.PM.OfAccount(IdB);
-  for k := 0 to High(L) do
-    if PMRivalPos(L[k]^.Rivals, IdA, p) then
-      VersusAdd(V, n, L[k]^.MapName, L[k]^.Rivals[p], True);
+  Index := TStringList.Create;
+  try
+    Index.CaseSensitive := False;
+    Index.Sorted := True;
+    L := E.DB.PM.OfAccount(IdA);
+    for k := 0 to High(L) do
+      if PMRivalPos(L[k]^.Rivals, IdB, p) then
+        VersusAdd(V, n, Index, L[k]^.MapName, L[k]^.Rivals[p], False);
+    L := E.DB.PM.OfAccount(IdB);
+    for k := 0 to High(L) do
+      if PMRivalPos(L[k]^.Rivals, IdA, p) then
+        VersusAdd(V, n, Index, L[k]^.MapName, L[k]^.Rivals[p], True);
+  finally
+    Index.Free;
+  end;
   if n = 0 then
   begin
     NoMatrixData(E, Slot, Format('%s and %s have not fought each other yet.', [NA, NB]));

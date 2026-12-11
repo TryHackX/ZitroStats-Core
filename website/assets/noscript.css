@@ -5,3 +5,16 @@ form .op-guard[data-guard] { display: grid; }
 /* 7.6.0: the hidden words of a text (||text||) show: social.js is what hides them until a click */
 .rt-ispoiler { cursor: auto; background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .rt-ispoiler > .rt-ispoiler-in { visibility: visible; }
+/* 7.7.0 (audit U-01): nothing of the header runs past the edge of a narrow screen. The menu shows under the bar (no
+   button opens it): its groups wrap their links. The form of the servers has its button only here (lib/layout.php, in
+   <noscript>): it takes a row of its own under the bar, its list as wide as the button leaves */
+@media (max-width: 62rem) {
+  .nav-group { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+}
+@media (max-width: 48rem) {
+  .top-in { flex-wrap: wrap; padding-block: .5rem; }
+  .top-tools { display: contents; }
+  .compact-search { margin-inline-start: auto; }
+  .srv { flex: 1 1 100%; order: 2; min-width: 0; }
+  .srv select { flex: 1 1 auto; min-width: 0; max-width: none; }
+}

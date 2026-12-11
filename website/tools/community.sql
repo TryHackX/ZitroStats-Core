@@ -538,10 +538,17 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_who'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_who ENUM(''all'',''friends'',''nobody'') NULL, ADD COLUMN fr_who ENUM(''all'',''nobody'') NULL, ADD COLUMN cmt_notify TINYINT UNSIGNED NULL, ADD COLUMN social_sid INT NOT NULL DEFAULT 0, ADD COLUMN social_pid INT NOT NULL DEFAULT 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
-SET @zs_new=NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='joined');
-SET @zs_sql=IF(@zs_new,'ALTER TABLE zs_web_members ADD COLUMN joined INT UNSIGNED NOT NULL DEFAULT 0','DO 0');
+-- 7.7.0 (audit WWW-20): the column comes with a mark in its comment, made in the same statement: 'zs:fill:<time>'. The
+-- rows made before that time take created while the mark is there, and the mark goes after them, so an install stopped
+-- between the two copies them at its next run (also over a first action the website wrote meanwhile; the rows made
+-- after the column keep theirs). A column of 7.6.0 has no mark: nothing to copy.
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='joined'),
+  'DO 0',CONCAT('ALTER TABLE zs_web_members ADD COLUMN joined INT UNSIGNED NOT NULL DEFAULT 0 COMMENT ''zs:fill:',UNIX_TIMESTAMP(),''''));
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
-SET @zs_sql=IF(@zs_new,'UPDATE zs_web_members SET joined=created','DO 0');
+SET @zs_fill=(SELECT column_comment FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='joined');
+SET @zs_sql=IF(@zs_fill LIKE 'zs:fill:%',CONCAT('UPDATE zs_web_members SET joined=created WHERE created<=',CAST(SUBSTRING(@zs_fill,9) AS UNSIGNED)),'DO 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(@zs_fill LIKE 'zs:fill:%','ALTER TABLE zs_web_members MODIFY joined INT UNSIGNED NOT NULL DEFAULT 0 COMMENT ''''','DO 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- the counters of the new limits (the values of an ENUM are only appended)
 ALTER TABLE zs_web_member_events MODIFY action ENUM('rate','fav','comment','cedit','vote','pm','pmnew','friend','people','report') NOT NULL;
@@ -550,8 +557,9 @@ ALTER TABLE zs_web_member_events MODIFY action ENUM('rate','fav','comment','cedi
 -- it to tell a player of new messages: the owner of a profile is a keyed hash the game cannot make. Written while a
 -- signed-in member uses the website and when somebody writes to a player who has not come yet (lib/member_profiles.php),
 -- moved with merges; when the table is made, the home and the social profile of every member (a profile two members
--- name - the row a merge left behind and the member it joined - goes to the one seen last).
-SET @zs_new=NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_member_profiles');
+-- name - the row a merge left behind and the member it joined - goes to the one seen last). 7.7.0 (audit WWW-20): a new
+-- table comes with the mark 'zs:fill' as its comment, which goes after the rows are in: an install stopped between the
+-- two fills it at its next run (INSERT IGNORE keeps what the website wrote meanwhile). A table of 7.6.0 has no mark.
 CREATE TABLE IF NOT EXISTS zs_web_member_profiles (
   server_id INT NOT NULL,
   profile_id INT NOT NULL,
@@ -559,8 +567,11 @@ CREATE TABLE IF NOT EXISTS zs_web_member_profiles (
   seen INT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (server_id, profile_id),
   KEY by_member (member_id, seen)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-SET @zs_sql=IF(@zs_new,'INSERT IGNORE INTO zs_web_member_profiles (server_id, profile_id, member_id, seen) SELECT sid, pid, id, 0 FROM (SELECT home_sid AS sid, home_pid AS pid, id, last_seen FROM zs_web_members WHERE home_sid>0 AND home_pid>0 UNION ALL SELECT social_sid, social_pid, id, last_seen FROM zs_web_members WHERE social_sid>0 AND social_pid>0) x ORDER BY last_seen DESC, id DESC','DO 0');
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='zs:fill';
+SET @zs_fill=EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_member_profiles' AND table_comment='zs:fill');
+SET @zs_sql=IF(@zs_fill,'INSERT IGNORE INTO zs_web_member_profiles (server_id, profile_id, member_id, seen) SELECT sid, pid, id, 0 FROM (SELECT home_sid AS sid, home_pid AS pid, id, last_seen FROM zs_web_members WHERE home_sid>0 AND home_pid>0 UNION ALL SELECT social_sid, social_pid, id, last_seen FROM zs_web_members WHERE social_sid>0 AND social_pid>0) x ORDER BY last_seen DESC, id DESC','DO 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(@zs_fill,'ALTER TABLE zs_web_member_profiles COMMENT=''''','DO 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- The member: new messages told in the game (pm_game, 1 = yes) and its sounds (sound_prefs, JSON; NULL = off)
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_game'),

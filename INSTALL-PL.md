@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.6.1
+## ZitroStats 7.7.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,18 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.6.1 do 7.7.0
+
+Zmieniają się biblioteka, `main.pas`, strona, instalator i narzędzia, a także proces rotacji map (zapisuje w logu odrzuconą linię czatu ze strony; uruchom go ponownie z nowym plikiem). Ustawienia gry działają bez zmian.
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). Tworzą tabele e-maili (`tools/mail.sql`: kolejkę `zs_web_mail`, wybory członków `zs_web_mail_prefs` i zweryfikowane adresy kont z gry `zs_mail_contacts`) i dają stronie prawa do nich; ponowne uruchomienie niczego nie zmienia.
+2. Wymień pliki strony.
+3. Uruchom robota poczty jako użytkownik PHP strony. Na Linuxie skopiuj `tools/zitrostats-mail.service` do `/etc/systemd/system/`, ustaw w nim użytkownika i ścieżki (`install.py web --mail-worker` robi to dla nowej strony), potem `systemctl daemon-reload && systemctl enable --now zitrostats-mail`; bez systemd uruchamiaj `php tools/mail-worker.php --once` co minutę (Harmonogram zadań, cron). W **Admin → Poczta** ustaw nadawcę (adres Twojej domeny z SPF, DKIM i DMARC), sposób wysyłki (`mail()` PHP przez serwer pocztowy maszyny albo serwer SMTP, którego hasło wpisuje się tylko do `config.php`: `'mail' => ['smtp_pass' => '...']`) i wyślij e-mail testowy.
+4. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` i usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.7.0 started`, a biblioteka starsza niż `main.pas` zostanie tam wskazana.
+5. Aby e-maile gry wysyłała strona, ustaw `Method = website` w jej `[Mail]` (`Enabled = 1`); `FromAddress` i linie SMTP nie są wtedy używane. `[Mail]` bez linii `Method` oznacza teraz `website`, chyba że podaje własny `SmtpUrl` albo `SmtpUser` (starsza konfiguracja curl zostaje przy curl). `Method = website` wymaga bazy strony dla gry (`[MySQL] Engine = mirror` albo `mysql` z `WebsiteTables = 1`); bez niej konsola mówi o tym przy starcie, a e-mail zostaje wyłączony.
+
+**Co się zmienia.** E-maile gry wysyła strona, w swoim języku, jako HTML z częścią tekstową: kody `/setemail` i `/forgotpass` (nigdy po wygaśnięciu w kolejce) oraz powiadomienia o bezpieczeństwie na zweryfikowany adres konta z gry, gdy jego hasło zostanie zmienione, zresetowane, ustawione przez administrację lub usunięte albo gdy zmieni się adres (`[Mail] SecurityNotices`, domyślnie włączone; stary adres dostaje informację o nowym, ukrytym). Członkowie wybierają w **Konto gracza → Prywatność → Powiadomienia e-mail**, które powiadomienia mają też przychodzić e-mailem (do czasu wyboru nic), każdy taki e-mail ma wypisanie jednym kliknięciem, a **Admin → Poczta** ustawia nadawcę, sposób wysyłki, oferowane rodzaje i limity, wysyła e-mail testowy i pokazuje dziennik z ukrytymi adresami. Profile z gry w **Koncie** pokazują na serwerach walk ranking (Glicko, MMR), K/D, celność i czas gry, a na Climb osobno mapy i rekordy. Mapa na żywo serwera pokazuje po kliknięciu tylko czat (mapa ukryta). W **Admin → Dane serwera → Resety** karta jednego gracza pokazuje przed wyszukaniem liczbę kont, aktywnych i ostatnio widzianych graczy, a karta map, co czyści jej reset. Notatka moderacji o seriach jednakowych ocen prowadzi admina do ich progów w **Admin → Społeczność**. Instalator kopiuje dźwięki powiadomień, rezerwuje w bazie ServerID dla jednej instalacji (druga instalacja z tym samym ServerID zostanie odrzucona), instaluje serwer `mixed` jako Climb z liczeniem walk, zapisuje `[Mail] Method = website` dla gry z bazą i uzupełnia jednostkę robota poczty (`--mail-worker`). Razem z nimi przychodzą poprawki z zewnętrznego audytu: resety i scalenia, kolejka zdarzeń pod obciążeniem, limity i prywatność strony, uszkodzone dema w odtwarzaczu, monitor serwera i webhook rekordów.
 
 ## Aktualizacja z 7.6.0 do 7.6.1
 
@@ -212,7 +224,7 @@ Rozpakuj ZIP do katalogu roboczego. W istniejącym serwerze Soldat wybierz unika
 python3 install.py game /srv/soldat/climb --server-id 1 --mode climb --mirror --live
 ```
 
-Druga instancja może użyć np. `--server-id 2 --mode rscs --mirror`. Dostępne są także tryby `ctf` i `mixed`. Do gry z zapisem wyłącznie lokalnym pomiń opcje SQL i `--live`. Tryb strony opisuje serwer. GameStyle, rotację map i ustawienia gameplay ustawia operator Soldata.
+Druga instancja może użyć np. `--server-id 2 --mode rscs --mirror`. `--mode` określa, w co gra serwer: `climb` (moduł Climb włączony, walki nieliczone), `mixed` (Climb, a do tego liczone zabójstwa, śmierci i bronie: `[Climb] Enabled = 1` i `CountCombatStats = 1`) albo tryb gry - `dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`, `tw`, `ttw` lub `rscs` - dla statystyk i rankingów bez Climb. Z `--mysql-primary` lub `--mirror` instalator zapisuje też `[Mail] Enabled = 1` i `Method = website` (e-maile wysyła strona); z `--db-setup` rezerwuje ServerID dla tej instalacji, więc druga instalacja z tym samym ServerID zostanie odrzucona. Do gry z zapisem wyłącznie lokalnym pomiń opcje SQL i `--live`. Tryb strony opisuje serwer. GameStyle, rotację map i ustawienia gameplay ustawia operator Soldata.
 
 Opcja `--mysql-primary` ustawia `[MySQL] Engine = mysql-primary`. W tym trybie MariaDB przechowuje stan gry osobno dla każdego ServerID. Pierwszy start importuje dotychczasową migawkę i dzienniki instancji. Przed przełączeniem zrób kopię katalogu danych przy zatrzymanym serwerze oraz kopię bazy. Dane starszego formatu najpierw zaimportuj jednokrotnie w trybie lokalnym.
 
@@ -264,6 +276,8 @@ python3 install.py web /var/www/zitrostats --server-id 1 --server-name Climb --m
 Wskaż jako korzenie zasobów katalogi zawierające `maps/`, `textures/`, `scenery-gfx/`, `anims/`, `objects/` i `gostek-gfx/` z własnej instalacji Soldat. Strona odczytuje pliki z tych katalogów. Wybór wielu korzeni jest przydatny, gdy serwer dedykowany ma mapy, a osobny katalog ma grafikę klienta.
 
 Opcja `--pack-server` sprawia, że archiwa zakładki „Wszystkie mapy” wysyła serwer archiwów `tools/pack_server.py` zamiast PHP (zob. [Aktualizacja z 7.1.0 do 7.2.0](#aktualizacja-z-710-do-720)). Instalator wpisze wtedy `pack_server` do `config.php`, ustawi port w `.htaccess` strony (`--pack-port`, domyślnie 8093), zapisze dla tej strony `tools/zitrostats-pack.service` z użytkownikiem `--pack-user` (użytkownik PHP strony, domyślnie `www-data`) i wypisze polecenia, które go włączają. Bez tej opcji archiwa wysyła PHP i nic więcej się nie zmienia.
+
+**Robot poczty.** Opcja `--mail-worker` w `install.py web` na Linuxie uzupełnia dla tej strony `tools/zitrostats-mail.service`: użytkownika PHP strony (`--php-user`, inaczej `--pack-user`), pełną ścieżkę PHP (`--php /usr/bin/php`), stronę i jej prywatny katalog danych; instalator wypisze polecenia, które go włączają. Robot wysyła e-maile serwerów gry (`[Mail] Method = website`, które `install.py game` zapisuje dla gry z bazą) i powiadomienia e-mail członków. Bez tej opcji uruchamiaj `php tools/mail-worker.php --once` co minutę jako użytkownik strony. W obu przypadkach ustaw nadawcę w **Admin → Poczta**. Pełna lista wymagań jest w [REQUIREMENTS.md](REQUIREMENTS.md).
 
 4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij.
 5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.

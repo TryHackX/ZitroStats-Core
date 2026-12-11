@@ -120,6 +120,16 @@ def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def inside_folder(path):
+    """7.7.0 (audit WWW-04): a file of the archive is read only from its own folder; a link that leads out of it
+    is no file of the collection (as lib/zipstream.php zip_file_inside and lib/assets.php asset_find)."""
+    try:
+        real = os.path.realpath(path)
+        return os.path.isfile(real) and os.path.dirname(real) == os.path.realpath(os.path.dirname(path))
+    except (OSError, ValueError):
+        return False
+
+
 def settings(data, sid):
     """The admin's settings of the archives of $sid (allmaps.json, as lib/allmaps.php reads it); None when the
     tab or its archives are off."""
@@ -479,6 +489,8 @@ class Handler(BaseHTTPRequestHandler):
             end = at + size - 1
             if size == 0 or end < first or at > last:
                 continue
+            if not inside_folder(path):
+                return 'changed'
             try:
                 f = open(path, 'rb')
             except OSError:

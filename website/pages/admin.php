@@ -86,6 +86,8 @@ function page_admin(): void
     if (get_str('a',12) === 'music') { require_once __DIR__.'/music.php'; admin_music(); return; }
     if (get_str('a',12) === 'sounds') { require_once __DIR__.'/sounds.php'; admin_sounds(); return; }
     if (get_str('a',12) === 'settings') { require_once __DIR__.'/settings.php'; admin_settings(); return; }
+    // 7.7.0: the e-mails of the website and of the game (pages/mail.php)
+    if (get_str('a',12) === 'mail') { require_once __DIR__.'/mail.php'; admin_mail(); return; }
     if (get_str('a',12) === 'community') { require_once __DIR__.'/community_admin.php'; admin_community(); return; }
     if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
@@ -284,16 +286,16 @@ function admin_tabs(string $on): void
         'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'submissions' => rot_label('Map submissions', 'Nadesłane mapy'),
         'servers' => t('network_servers'), 'data' => t('data_title'),
         'gamesettings' => t('gs_title'), 'security' => t('auth_title'),
-        'icons' => t('icons_title'), 'music' => t('music_title'), 'sounds' => t('snd_admin_title'), 'community' => t('community_title'), 'settings' => t('settings_title')];
+        'icons' => t('icons_title'), 'music' => t('music_title'), 'sounds' => t('snd_admin_title'), 'community' => t('community_title'), 'mail' => t('mail_admin_title'), 'settings' => t('settings_title')];
     $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
         'servers' => 'server', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
-        'sounds' => 'volume', 'community' => 'community', 'settings' => 'settings'];
+        'sounds' => 'volume', 'community' => 'community', 'mail' => 'messages', 'settings' => 'settings'];
     // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
     // the map packages of the players only where a rotation folder takes them (rotation_dirs)
     $subs = rotation_dir(server_id()) ? ['submissions'] : [];
     $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
         t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
-        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'settings']];
+        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'mail', 'settings']];
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     // on a narrow screen the list folds under a button that names the open page (app.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
@@ -683,7 +685,8 @@ function admin_tier_cell(array $m, array $votes, bool $busy): string
     $out = '<td class="tier-col"><span class="tier t' . $v['median'] . '">' . h(tier_name($v['median'])) . '</span> <small class="dim">'
         . h(fmt_num($v['n']) . ' ' . tier_votes_word($v['n'])) . '</small>';
     if ($v['median'] !== (int) $m['tier_used'] && !$busy) {
-        $out .= ' <button type="submit" form="tier-now" name="tier_now" value="' . h((string) $m['map_name']) . '" class="small" title="'
+        // 7.7.0 (audit WWW-27): the median shown goes with the map ("<median>:<map>"; no map name has a colon)
+        $out .= ' <button type="submit" form="tier-now" name="tier_now" value="' . h((int) $v['median'] . ':' . (string) $m['map_name']) . '" class="small" title="'
             . h(t('adm_tier_set_hint', tier_name($v['median']))) . '">' . h(t('adm_tier_set')) . '</button>';
     }
     return $out . '</td>';
@@ -692,10 +695,13 @@ function admin_tier_cell(array $m, array $votes, bool $busy): string
 function admin_save_maps(): void
 {
     // 7.5.0: "Set" of the players' difficulty (the form tier-now): that one decision (lib/social.php)
-    $tierNow = post_str('tier_now', 120);
+    $tierNow = post_str('tier_now', 124);
     if ($tierNow !== '') {
+        // 7.7.0 (audit WWW-27): "<median shown>:<map>" (a page of before sends the map alone)
+        $shown = preg_match('/^([1-6]):(.+)$/sD', $tierNow, $tm) ? (int) $tm[1] : null;
+        if ($shown !== null) $tierNow = $tm[2];
         try {
-            flash('ok', tier_review_decide(server_id(), $tierNow, true, ['admin', null, admin_name()]));
+            flash('ok', tier_review_decide(server_id(), $tierNow, true, ['admin', null, admin_name()], $shown));
         } catch (CommunityRefusal $e) {
             flash('bad', $e->getMessage());
         }

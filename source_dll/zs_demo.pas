@@ -911,6 +911,7 @@ type
     DemoPath, ZrepPath, OutPath: AnsiString;
     NextMs: Int64;
     Tries: LongInt;
+    WriteTries: LongInt;  { 7.7.0: writes of the cut demo that failed }
   end;
 
   TDemoCutter = class(TThread)
@@ -932,6 +933,8 @@ const
   RETRY_MS = 20000;
   { a demo that cannot be read for so long (the map runs on, or it is gone): given up }
   MAX_TRIES = 360;
+  { 7.7.0: a cut demo that cannot be written is tried again so often (5 minutes), then at the next map start }
+  WRITE_TRIES = 15;
 
 procedure Say(const Msg: AnsiString);
 begin
@@ -1019,7 +1022,30 @@ begin
           if WriteFileAtomic(Job.OutPath, Cut) then
             Say(Format('the demo of run #%d: %s (%d KB)', [Job.RunId, ExtractFileName(Job.OutPath), (Length(Cut) + 1023) div 1024]))
           else
-            Say(Format('the demo of run #%d: %s cannot be written', [Job.RunId, Job.OutPath]));
+          begin
+            { 7.7.0: a write that failed (a full disk, a folder without rights) is no run given up: tried again
+              every 20 s for 5 minutes, then at the next map start (not in Given) }
+            Inc(Job.WriteTries);
+            if Job.WriteTries < WRITE_TRIES then
+            begin
+              if Job.WriteTries = 1 then
+                Say(Format('the demo of run #%d: %s cannot be written, trying again', [Job.RunId, Job.OutPath]));
+              Job.NextMs := MonoMs + RETRY_MS;
+              EnterCriticalSection(Lock);
+              try
+                if NJobs >= Length(Jobs) then
+                  SetLength(Jobs, NJobs * 2 + 8);
+                Jobs[NJobs] := Job;
+                Inc(NJobs);
+              finally
+                LeaveCriticalSection(Lock);
+              end;
+            end
+            else
+              Say(Format('the demo of run #%d: %s cannot be written, the next map start tries again',
+                [Job.RunId, Job.OutPath]));
+            Continue;
+          end;
         end
         else if DemoCancel <> 0 then
           Exit  { stopped by the shutdown: not given up, the next map start asks again }
@@ -1093,6 +1119,7 @@ begin
     Jobs[NJobs].OutPath := OutPath;
     Jobs[NJobs].NextMs := 0;
     Jobs[NJobs].Tries := 0;
+    Jobs[NJobs].WriteTries := 0;
     Inc(NJobs);
   finally
     LeaveCriticalSection(Lock);

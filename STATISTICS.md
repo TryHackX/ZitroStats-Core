@@ -1,6 +1,6 @@
-# ZitroStats 7.0.0 - Statistics reference
+# ZitroStats 7.7.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.0.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.7.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -52,7 +52,7 @@ A few things are counted even while statistics are off: spectator time, the play
 
 ### Bots
 
-- `main.pas` sends shots, grenades, knife throws, position samples, spawns, weapon changes, kit pickups and flag events only for human players. Kill and damage events are sent only when at least one human takes part.
+- `main.pas` sends shots, grenades, knife throws, position samples, spawns, weapon changes and kit pickups only for human players. Flag events (grab, return, drop, throw, capture) are sent for bots too, marked as a bot's (`FLAG_INFO_BOT`): the clock of the fastest capture counts from the moment the flag leaves its base, whoever carries it; the statistics of a bot are not kept. Kill and damage events are sent only when at least one human takes part.
 - The library counts a kill, death, hit, damage, assist, teamkill or selfkill only when the players involved are human. A kill by or of a bot gives no points, no kill, no death, no map kill, no heat map cell, no weapon matchup and no distance data.
 - Bots never count toward `MinHumansForStats`, `MinHumansForSurvival`, `MinTeamPerSide`, `MinFFAHumans` or the online peak.
 - Bots have no account, so they never get match results, ratings or achievements, and they are never the winner of a free-for-all match.
@@ -1255,7 +1255,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.2.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.7.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1304,7 +1304,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 6.2.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.7.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -2014,7 +2014,7 @@ What the Shared switches change in the headers: a profile with numbers of other 
 | 38 | 1 when the account has a password |
 | 39 | MMR, family of the current mode (start value when unrated) |
 
-Other functions: `ZS_Is_Ready` (1 after loading), `ZS_Get_Api_Version` (17), `ZS_API_Get_Player_Name(Slot)`, `ZS_API_Get_Player_Rank(Slot)` (points ranking position; 0 for a player not logged in to his registered account), `ZS_API_Get_Player_HUD(Slot)` (1 when `!hud` is on), `ZS_API_Get_Profile_Count` (accounts), `ZS_API_Get_Top_Player(Rank)` (name at that points ranking position), `ZS_API_Top_Player_Copy(Rank, Buf, Size)` (the same with the SteamID, for another library), `ZS_API_Top_Player_Copy2(Rank, Buf, Size)` (API 17: the same with the SteamID and the computer of the account), `ZS_API_Get_Server_Peak` (online record).
+Other functions: `ZS_Is_Ready` (1 after loading), `ZS_Get_Api_Version` (29 since 7.0.0; a reader of the statistics needs 14 or later), `ZS_Get_Version` (7.7.0: the release, for example `7.7.0`), `ZS_API_Get_Player_Name(Slot)`, `ZS_API_Get_Player_Rank(Slot)` (points ranking position; 0 for a player not logged in to his registered account), `ZS_API_Get_Player_HUD(Slot)` (1 when `!hud` is on), `ZS_API_Get_Profile_Count` (accounts), `ZS_API_Get_Top_Player(Rank)` (name at that points ranking position), `ZS_API_Top_Player_Copy(Rank, Buf, Size)` (the same with the SteamID, for another library), `ZS_API_Top_Player_Copy2(Rank, Buf, Size)` (API 17: the same with the SteamID and the computer of the account), `ZS_API_Get_Server_Peak` (online record).
 
 ---
 
@@ -2032,15 +2032,15 @@ These values are stored or used but no in-game command prints them:
 | Per-weapon values without the 4.x larger-of rule | `players.json` `weapons{}` |
 | Weapon picks of Charlie and Delta per weapon, as numbers for every team | `stats.json` `weapons[]` (`picks_alpha` ... `picks_delta`); `!wep` shows Charlie/Delta together |
 
-These counters are stored with every account or map but are neither printed nor exported:
+These counters are stored with every account or map but are not printed in the game; the JSON export (`/zs_export`, the website) carries the ones marked *export*:
 
 | Stored value | What is counted |
 | :--- | :--- |
-| `AlphaScore`, `BravoScore` | Captures made while on Alpha or Bravo. |
-| `AlphaTeamScore`, `BravoTeamScore` | CTF captures of a teammate while on Alpha or Bravo. |
-| `CharlieWins`, `DeltaWins` | Team match wins on Charlie or Delta (only used to decide whether a row of `!otherstats` is shown). |
-| `CharlieLoses`, `DeltaLoses` | Team match losses on Charlie or Delta. |
-| `RoundsAlphaWins` ... `RoundsDeltaLoses` (8 counters) | Survival round wins and losses per team. |
+| `AlphaScore`, `BravoScore` | Captures made while on Alpha or Bravo (*export* `alpha_caps`, `bravo_caps`). |
+| `AlphaTeamScore`, `BravoTeamScore` | CTF captures of a teammate while on Alpha or Bravo (*export* `alpha_team_caps`, `bravo_team_caps`). |
+| `CharlieWins`, `DeltaWins` | Team match wins on Charlie or Delta (in the game only used to decide whether a row of `!otherstats` is shown; *export* `teams.charlie.wins`, `teams.delta.wins`, and for a map `charlie_wins`, `delta_wins`). |
+| `CharlieLoses`, `DeltaLoses` | Team match losses on Charlie or Delta (*export* `teams.charlie.loses`, `teams.delta.loses`). |
+| `RoundsAlphaWins` ... `RoundsDeltaLoses` (8 counters) | Survival round wins and losses per team (*export* `teams.<team>.rounds_won`, `rounds_lost`). |
 | `ShotsHitsByFriendlyHead/Body/Leg` | Friendly hits received, by zone. |
 | `ShotsHitsSelfHead/Body/Leg` | Self hits, by zone. |
 | `KnivesThrowsHitsByFriends`, `KnivesStabsByFriendly`, `ChainsawHurtsByFriendly`, `FlamethrowerHitsByFriendly`, `HandsHurtsByFriendly`, `NadeHurtsByFriendly`, `ClusterNadesHurtsByFriendly`, `M79HurtsByFriendly`, `M72LAWHurtsByFriendly`, `BowFlamedArrowsHurtsByFriendly`, `M2MGHitsByFriendly` | Friendly damage events received from each special weapon. |

@@ -123,6 +123,30 @@ class WebFilesTest(unittest.TestCase):
             site, state, config, out = self.web(root / 'with space')
             self.assertEqual(config['pack_server'], '')
 
+    def test_mail_worker(self):
+        """7.7.0: the mail files are copied as they are; --mail-worker fills in the unit (Linux) or is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site, state, config, out = self.web(root / 'plain')
+            for name in ('tools/mail-worker.php', 'tools/mail.sql', 'tools/zitrostats-mail.service'):
+                self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
+            self.assertTrue((site / 'assets/sounds').is_dir())
+            if os.name != 'posix':
+                with self.assertRaises(ValueError):
+                    self.web(root / 'worker', '--mail-worker')
+                self.assertFalse((root / 'worker').exists())
+                return
+            with patch.object(install.shutil, 'which', return_value='/usr/bin/php8.4'):
+                site, state, config, out = self.web(root / 'worker', '--mail-worker', '--php-user', 'soldatstats')
+            unit = (site / 'tools/zitrostats-mail.service').read_text('utf-8')
+            self.assertIn('\nUser=soldatstats\n', unit)
+            self.assertIn(f'\nExecStart=/usr/bin/php8.4 {site.as_posix()}/tools/mail-worker.php --loop', unit)
+            self.assertIn(f'\nReadWritePaths={state.as_posix()}\n', unit)
+            self.assertNotIn('www-data', unit)
+            self.assertIn('enable --now zitrostats-mail', out)
+            with patch.object(install.shutil, 'which', return_value='php'), self.assertRaises(ValueError):
+                self.web(root / 'relative', '--mail-worker')
+
 
 @unittest.skipUnless(os.environ.get('ZITRO_TEST_MYSQL_PORT'), 'requires an isolated MariaDB instance')
 class DatabaseTest(unittest.TestCase):
@@ -224,6 +248,41 @@ class DatabaseTest(unittest.TestCase):
             cur.execute(f"GRANT DROP ON `{scope}`.* TO %s@'localhost'", (self.writer,))
         with self.assertRaisesRegex(ValueError, 'outside the game role'):
             self.setup_db('game', 'existing')
+
+    def test_server_id_reserved(self):
+        """7.7.0 (audit I-02): a ServerID belongs to one installation, even before that one wrote anything; a retry of
+        an installation whose folder was never made takes its reservation over."""
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second, retry = Path(tmp) / 'first', Path(tmp) / 'second', Path(tmp) / 'retry'
+            for root in (first, second, retry):
+                root.mkdir()
+                (root / 'server.ini').touch()
+            self.setup_db('game', 'create', target=first)
+            mark = (first / 'scripts/ZitroStats-Core/install-id').read_text('ascii').strip()
+            self.assertRegex(mark, r'^[0-9a-f]{32}$')
+            with self.assertRaisesRegex(ValueError, 'reserved by another installation'):
+                self.setup_db('game', 'existing', target=second)
+            self.assertFalse((second / 'scripts/ZitroStats-Core').exists())
+            # a refused installation makes no SQL account (the check comes before CREATE USER)
+            extra = self.id + 'x'
+            with self.assertRaisesRegex(ValueError, 'reserved by another installation'):
+                self.setup_db('game', 'existing', target=second, user=extra)
+            with self.db.cursor() as cur:
+                cur.execute('SELECT COUNT(*) FROM mysql.user WHERE User = %s', (extra,))
+                left = cur.fetchone()[0]
+                cur.execute("DROP USER IF EXISTS %s@'localhost'", (extra,))
+            self.assertEqual(left, 0)
+            with self.db.cursor() as cur:
+                cur.execute(f'SELECT install_id FROM `{self.id}`.zs_server_ids WHERE server_id = 7')
+                self.assertEqual(cur.fetchone()[0], mark)
+                # an installation into retry/ that stopped after the reservation, before its folder was made
+                cur.execute(f'UPDATE `{self.id}`.zs_server_ids SET path = %s, install_id = %s WHERE server_id = 7',
+                            (str(retry / 'scripts' / 'ZitroStats-Core'), 'f' * 32))
+            self.setup_db('game', 'existing', target=retry)
+            mark = (retry / 'scripts/ZitroStats-Core/install-id').read_text('ascii').strip()
+            with self.db.cursor() as cur:
+                cur.execute(f'SELECT install_id FROM `{self.id}`.zs_server_ids WHERE server_id = 7')
+                self.assertEqual(cur.fetchone()[0], mark)
 
     def test_legacy_shared_game_id(self):
         with self.db.cursor() as cur:

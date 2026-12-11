@@ -1585,6 +1585,7 @@ const
 var
   Count, Pages, First, Shown, k, Pos, Place, Idx: LongInt;
   Podium: array[1..3] of AnsiString;
+  Live: TClimbSeasonEntries;
 
   procedure SeasonLine(const Id: AnsiString; StartT, EndT: Double; Color: LongInt);
   begin
@@ -1613,10 +1614,18 @@ begin
   begin
     if (Pos >= First) and (Shown < PER_PAGE) then
     begin
+      { 7.7.0: a climb server's podium is the one of its climb season (!topseason shows it in detail) }
+      if E.ClimbOn then
+        Live := E.ClimbSeasonBoard;
       for Place := 1 to 3 do
       begin
         Podium[Place] := '-';
-        if Place <= E.DB.Ranks[RANK_SEASON].Count then
+        if E.ClimbOn then
+        begin
+          if Place <= Length(Live) then
+            Podium[Place] := Live[Place - 1].Name;
+        end
+        else if Place <= E.DB.Ranks[RANK_SEASON].Count then
         begin
           Idx := E.DB.Ranks[RANK_SEASON].At(Place);
           if E.DB.Valid(Idx) then
@@ -1633,7 +1642,16 @@ begin
     if (Pos >= First) and (Shown < PER_PAGE) then
     begin
       for Place := 1 to 3 do
-        if Place <= Length(E.DB.Seasons[k].Entries) then
+        if E.ClimbOn and (Length(E.DB.Seasons[k].Climb) > 0) then
+        begin
+          { 7.7.0: the climb board the season kept, as !topseason <ID> shows it (a season from before the
+            climb keeps its combat podium) }
+          if Place <= Length(E.DB.Seasons[k].Climb) then
+            Podium[Place] := E.DB.Seasons[k].Climb[Place - 1].Name
+          else
+            Podium[Place] := '-';
+        end
+        else if Place <= Length(E.DB.Seasons[k].Entries) then
           Podium[Place] := E.DB.Seasons[k].Entries[Place - 1].Name
         else
           Podium[Place] := '-';

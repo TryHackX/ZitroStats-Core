@@ -160,6 +160,20 @@ function webchat_log(int $sid, string $owner, string $name, string $text): void
     }
 }
 
+// 7.7.0 (audit WWW-07): the first time a line is too old for the moderation (WEBCHAT_KEEP_DAYS) ...
+function webchat_keep_from(): int
+{
+    return time() - WEBCHAT_KEEP_DAYS * 86400;
+}
+
+// ... and the lines older than that go also while nobody writes from the website or the chat is off (lib/community.php
+// community_gc, once an hour)
+function webchat_gc(): void
+{
+    if (!has_table('zs_web_chat_lines')) return;
+    for ($i = 0; $i < 10 && q('DELETE FROM zs_web_chat_lines WHERE at<? LIMIT 5000', [webchat_keep_from()])->rowCount() === 5000; $i++);
+}
+
 // The writing under the chat of the live map: a form for a signed-in player, the way to sign in for a guest, the mute
 // of a muted member.
 function webchat_form(int $sid): string
@@ -270,5 +284,7 @@ function webchat_post(int $sid): array
     if ($wait !== null) return [429, t('webchat_wait', $wait)];
     rotation_queue(rotation_dir($sid), ['action' => 'say', 'name' => $name, 'text' => $text, 'at' => time()]);
     if ($member !== null) webchat_log($sid, (string) $member['owner_hex'], $name, $text);
-    return [200, t('webchat_sent')];
+    // 7.7.0 (audit WWW-08): the line is handed to the exchange of the game host, nothing more is known here (its worker
+    // drops a line the game did not take within a minute, or when many wait): said as that, no promise of the game
+    return [200, t('webchat_queued')];
 }

@@ -71,6 +71,11 @@ const
   { the Steam keys: the website finds a player of every server by his Steam account (7.0) }
   PLAYER_KEYS = 'PRIMARY KEY (server_id, profile_id), KEY idx_points (server_id, points), KEY idx_steam (steam_id), ' +
     'KEY idx_site_steam (site_steam)';
+  { 7.7.0: the verified recovery addresses of the accounts, for the e-mails of the website (lib/mail.php): the
+    website reads them, the game writes them with the credentials }
+  CONTACT_COLS: array[0..3] of AnsiString = (
+    'server_id INT NOT NULL', 'profile_id INT NOT NULL', 'email VARCHAR(255) NOT NULL',
+    'updated DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP');
   CREDENTIAL_COLS: array[0..7] of AnsiString = (
     'server_id INT NOT NULL', 'profile_id INT NOT NULL', 'account_stamp CHAR(64) NOT NULL',
     'salt CHAR(32) NOT NULL', 'iterations INT NOT NULL', 'verifier CHAR(64) NOT NULL',
@@ -293,6 +298,8 @@ type
   TMirrorCredential = record
     ProfileId, Iterations: LongInt;
     Registration, Salt, Verifier: AnsiString;
+    { 7.7.0: the verified recovery address (zs_mail_contacts, the e-mails of the website), '' = none }
+    Email: AnsiString;
   end;
 
   TMirrorMap = record
@@ -717,6 +724,7 @@ begin
   FConn.Connect;
   MyPrepareTable(FConn, 'zs_players', PLAYER_COLS, PLAYER_KEYS);
   MyPrepareTable(FConn, 'zs_player_credentials', CREDENTIAL_COLS, 'PRIMARY KEY (server_id, profile_id)');
+  MyPrepareTable(FConn, 'zs_mail_contacts', CONTACT_COLS, 'PRIMARY KEY (server_id, profile_id), KEY by_email (email)');
   MyPrepareTable(FConn, 'zs_maps', MAP_COLS, MAP_KEYS);
   MyPrepareTable(FConn, 'zs_server', SERVER_COLS, SERVER_KEYS);
   MyPrepareTable(FConn, 'zs_server_live', LIVE_COLS, SERVER_KEYS);
@@ -912,6 +920,30 @@ begin
       SetLength(Ids, n);
       FConn.Exec('DELETE FROM zs_player_credentials WHERE server_id=' + Sid + ' AND profile_id NOT IN (' + Ids + ')');
     end;
+
+    { 7.7.0: the verified recovery addresses, for the e-mails of the website (lib/mail.php) - from the same
+      complete list: an address that was removed or changed goes in the same pass; updated: when it changed }
+    Rows := TMyBatch.Create(FConn, 'INSERT INTO zs_mail_contacts (server_id,profile_id,email,updated) VALUES',
+      'ON DUPLICATE KEY UPDATE updated=IF(email=VALUES(email),updated,VALUES(updated)),email=VALUES(email)', 256 * 1024);
+    Ids := '';
+    try
+      for k := 0 to High(B.Credentials) do
+        if B.Credentials[k].Email <> '' then
+        begin
+          Rows.Add('(' + Sid + ',' + MyInt(B.Credentials[k].ProfileId) + ',' + MyStr(B.Credentials[k].Email) + ',' +
+            Stamp + ')');
+          if Ids <> '' then
+            Ids := Ids + ',';
+          Ids := Ids + IntToStr(B.Credentials[k].ProfileId);
+        end;
+      Rows.Flush;
+    finally
+      Rows.Free;
+    end;
+    if Ids = '' then
+      FConn.Exec('DELETE FROM zs_mail_contacts WHERE server_id=' + Sid)
+    else
+      FConn.Exec('DELETE FROM zs_mail_contacts WHERE server_id=' + Sid + ' AND profile_id NOT IN (' + Ids + ')');
 
     { FullJson: the whole record of a map goes with the maps played since the last pass (every map in a
       whole pass); a row without it keeps the one it has }
@@ -2995,6 +3027,9 @@ begin
         Registration := IntToHex(PQWord(@P^.RegisterTime)^, 16)
       else
         Registration := Salt;
+      Email := '';
+      if P^.EmailVerified and IsValidEmail(P^.Email) then
+        Email := P^.Email;
     end;
     Inc(CredentialRows);
   end;
@@ -3196,6 +3231,28 @@ begin
     not E.Identity.IsPending(S) and not E.Identity.Slots[S].Locked and E.DB.Valid(E.Identity.ProfileIndex(S));
 end;
 
+{ 7.7.0 (G-18): the account whose messages the player of the slot may see now (0 = none) }
+function InboxAccount(E: TZSEngine; S: LongInt): LongInt;
+begin
+  if InboxPlayer(E, S) then
+    Result := E.DB.Profiles[E.Identity.ProfileIndex(S)]^.ID
+  else
+    Result := 0;
+end;
+
+{ what was read and told for the account that was in the slot goes }
+procedure InboxForget(E: TZSEngine; S: LongInt);
+begin
+  E.Extra[S].InboxGen := 0;
+  E.Extra[S].InboxState := IB_NONE;
+  E.Extra[S].InboxUnread := 0;
+  E.Extra[S].InboxSenders := 0;
+  E.Extra[S].InboxNewest := 0;
+  E.Extra[S].InboxTold := 0;
+  E.Extra[S].InboxNames := '';
+  E.Extra[S].InboxReadMs := 0;
+end;
+
 procedure SayLines(E: TZSEngine; S: LongInt; const Lines: TInboxLines; Color: LongInt);
 var
   k: LongInt;
@@ -3238,6 +3295,13 @@ begin
   if (S < 1) or (S > MAX_PLAYERS) or (N.Gen = 0) or not E.Live[S].Active or (E.Extra[S].InboxGen <> N.Gen) or
      (E.Extra[S].InboxProfile <> N.Profile) then
     Exit;
+  { 7.7.0 (G-18): the answer is for the account that is in the slot now - after a /login to another account (or a
+    lock) in the same connection, the senders and the number of the other account's messages are not told }
+  if InboxAccount(E, S) <> N.Profile then
+  begin
+    InboxForget(E, S);
+    Exit;
+  end;
   Waiting := E.Extra[S].InboxWaitMs > 0;
   if N.State = IB_DOWN then
   begin
@@ -3295,6 +3359,9 @@ begin
     if (E.Extra[S].InboxWaitMs > 0) and (NowMs - E.Extra[S].InboxWaitMs >= INBOX_WAIT_MS) then
     begin
       E.Extra[S].InboxWaitMs := 0;
+      { 7.7.0 (G-18): what was read for another account of the slot is not the answer }
+      if (E.Extra[S].InboxGen <> 0) and (E.Extra[S].InboxProfile <> InboxAccount(E, S)) then
+        InboxForget(E, S);
       if E.Live[S].Active then
         InboxAnswer(E, S);
     end;
@@ -3312,16 +3379,7 @@ begin
     Id := E.DB.Profiles[E.Identity.ProfileIndex(S)]^.ID;
     { another account in the slot (a /login): what was read and told was the other one's }
     if (E.Extra[S].InboxGen <> 0) and (E.Extra[S].InboxProfile <> Id) then
-    begin
-      E.Extra[S].InboxGen := 0;
-      E.Extra[S].InboxState := IB_NONE;
-      E.Extra[S].InboxUnread := 0;
-      E.Extra[S].InboxSenders := 0;
-      E.Extra[S].InboxNewest := 0;
-      E.Extra[S].InboxTold := 0;
-      E.Extra[S].InboxNames := '';
-      E.Extra[S].InboxReadMs := 0;
-    end;
+      InboxForget(E, S);
     if E.Extra[S].InboxGen = 0 then
     begin
       Inc(InboxGenNext);

@@ -344,20 +344,21 @@ function allmaps_rotation(int $sid): ?array
 // size and the time of the index, no file is looked at
 function allmaps_thumb_url(int $sid, string $name, int $size, int $mtime): string
 {
-    $key = thumb_key($name . '.pms', $size, $mtime);
+    $key = thumb_key($name . '.pms', $size, $mtime, thumb_scope($sid));
     if (thumb_failed($name, ['', $key])) return '';
     return url(['s' => $sid, 'p' => 'api', 'f' => 'thumb', 'map' => $name, 'w' => ALLMAPS_THUMB, 'v' => $key]);
 }
 
-// how many maps of the index have their card picture already: [drawn, all]
-function allmaps_thumb_progress(array $index): array
+// how many maps of the index of server $sid have their card picture already: [drawn, all]
+function allmaps_thumb_progress(array $index, ?int $sid = null): array
 {
     $dir = thumb_dir();
     if ($dir === '') return [0, count($index['names'])];
     $have = array_flip(array_map('strval', (array) @scandir($dir)));
     $done = 0;
+    $scope = thumb_scope($sid);
     foreach ($index['names'] as $i => $name) {
-        $base = thumb_base($name) . '-' . thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i]) . '-' . ALLMAPS_THUMB;
+        $base = thumb_base($name) . '-' . thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i], $scope) . '-' . ALLMAPS_THUMB;
         if (isset($have[$base . '.webp']) || isset($have[$base . '.png'])) ++$done;
     }
     return [$done, count($index['names'])];
@@ -386,6 +387,8 @@ function allmaps_pack_files(int $sid): array
             if (isset($seen[$key])) continue;
             $st = @stat($dir . '/' . $f);
             if ($st === false || ($st['mode'] & 0170000) !== 0100000 || $st['size'] > ZIP_FILE_MAX) continue;
+            // 7.7.0 (audit WWW-04): a link that leads out of the folder is no file of the collection
+            if (!zip_file_inside($dir . '/' . $f)) continue;
             $seen[$key] = true;
             $out[$f] = ['name' => $folder . '/' . $f, 'file' => $dir . '/' . $f, 'size' => (int) $st['size'], 'mtime' => (int) $st['mtime']];
         }

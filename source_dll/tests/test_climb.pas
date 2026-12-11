@@ -1777,12 +1777,21 @@ begin
       (T.Find(9, CLIMB_PURE, 'map1') >= 0) and (T.Find(9, CLIMB_SAVE, 'map1') >= 0));
     Check('renumber: the member of a squad too, and the points are worked out again', (T.Run(a)^.Squad[0].AccountId = 9) and
       (T.Run(a)^.Squad[1].AccountId = 3) and T.NeedRescore);
+    { a run of account 9 alone }
+    ClearClimbRun(CR);
+    CR.AccountId := 9;
+    CR.Mode := CLIMB_PURE;
+    CR.MapName := 'map1';
+    CR.Ticks := 700;
+    c := T.AddRun(CR);
     B1 := T.TakeRemovedRuns;
     T.RemoveAccount(9);
     Check('remove: the account''s records go', (T.Find(9, CLIMB_PURE, 'map1') < 0) and (T.Count = 2));
     B1 := T.TakeRemovedRuns;
-    Check('remove: its runs are told (their replays and website rows go)', (Length(B1) = 1) and (B1[0] = a) and
+    Check('remove: its own runs are told (their replays and website rows go)', (Length(B1) = 1) and (B1[0] = c) and
       (Length(T.TakeRemovedRuns) = 0));
+    { 7.7.0 (G-12): a coop run belongs to its squad - account 3 keeps it }
+    Check('remove: a coop run stays with the rest of its squad', (T.Run(a) <> nil) and (T.Run(a)^.AccountId = 3));
     Check('removals wait for the journal', T.PendingRemovals);
     a := T.Obtain(11, CLIMB_PURE, 'merge_tie');
     b := T.Obtain(12, CLIMB_PURE, 'merge_tie');

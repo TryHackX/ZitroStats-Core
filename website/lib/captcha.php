@@ -23,10 +23,14 @@ function captcha_provider_ready(): bool
 }
 
 // a role whose captcha is asked now although the settings do not ask it (an account with many wrong
-// passwords, login_account_strained); only when a provider is set up
+// passwords, login_account_strained); only when a provider is set up. 7.7.0 (audit WWW-05): the policy of the page
+// (lib/bootstrap.php send_csp) was set before the form asked for the captcha, without its provider, so the browser
+// would refuse the widget: the policy is set again with the provider's origins while the page has not started.
 function captcha_force(string $role): void
 {
     $GLOBALS['ZS_CAPTCHA_FORCED'][$role]=true;
+    $options=captcha_for($role);
+    if ($options!==null && function_exists('send_csp') && !headers_sent()) send_csp(' '.CAPTCHA_PROVIDERS[$options['provider']][5]);
 }
 
 function captcha_for(string $role): ?array

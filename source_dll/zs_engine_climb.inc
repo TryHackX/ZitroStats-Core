@@ -195,6 +195,9 @@ var
   n: LongInt;
 begin
   A := NewAction(ACT_CLIMB_SPAWNPOS, S, 0, '');
+  { 7.7.0: the map it is for (the tick of its start, as ACT_MAP_CHANGE): main.pas drops a place of the map
+    before by it, and takes a save made in the first seconds of a new map }
+  A.P4 := FClimbMapTick;
   n := FClimb[S].SaveCount;
   if (FClimb[S].Chosen = CLIMB_SAVE) and (n > 0) then
   begin
@@ -1084,7 +1087,7 @@ end;
 
 procedure TZSEngine.ClimbFinish(S, Ticks, FinishTick: LongInt);
 var
-  Idx, M, k, Old, WrOld, Rank, Mode, RunId, OldRun: LongInt;
+  Idx, M, k, j, Old, WrOld, Rank, Mode, RunId, OldRun: LongInt;
   P: PPlayerProfile;
   R: PClimbTime;
   Board: TIntArray;
@@ -1162,10 +1165,11 @@ begin
   NewWR := NewPB and ((WrOld = 0) or (Ticks < WrOld));
   if NewPB then Board := DB.Climb.Board(Map, Mode);
   Rank := 1;
-  for Idx := 0 to High(Board) do
+  { 7.7.0: its own counter (j) - Idx is the profile, AfterProfileChange(Idx) at the end needs it }
+  for j := 0 to High(Board) do
   begin
-    if DB.Climb[Board[Idx]]^.BestTicks > Ticks then Break;
-    if Board[Idx] <> k then Inc(Rank)
+    if DB.Climb[Board[j]]^.BestTicks > Ticks then Break;
+    if Board[j] <> k then Inc(Rank)
     else if NewPB then Break;
   end;
   { Every measured finish has its own run. Only a personal best replaces the board entry. }
@@ -1183,8 +1187,8 @@ begin
   CR.PrevTicks := R^.ApprovedTicks;
   CR.PrevDate := R^.ApprovedDate;
   SetLength(CR.Splits, Min(FClimb[S].NextCp, CLIMB_CP_MAX));
-  for Idx := 0 to High(CR.Splits) do
-    CR.Splits[Idx] := FClimb[S].Splits[Idx];
+  for j := 0 to High(CR.Splits) do
+    CR.Splits[j] := FClimb[S].Splits[j];
   { LinkServerDemos: the demo of this map, and where in it the run starts }
   if Cfg.ClimbDemos then
   begin
@@ -1454,6 +1458,9 @@ begin
       Job := NewJob(sjWriteFile);
       Job.Path := ClimbReplayFile(CR^.RunId);
       Job.Data := ZrepEncode(Info, F);
+      { 7.7.0: the IO thread answers this run (tag -RunId): a write that fails takes the replay back
+        (ClimbReplayNotWritten) - the run is not published with a replay nobody can play }
+      Job.Tag := -CR^.RunId;
       IO.Enqueue(Job);
       CR^.Replay := True;
     end;
@@ -1474,6 +1481,42 @@ begin
   DB.Climb.TouchRun(CR^.RunId);
   if CR^.Flags and CRF_NO_REPLAY = 0 then
     ClimbRaceOnTape(CR^, F);
+end;
+
+{ 7.7.0: the IO thread could not write the replay of run RunId (Why: the file and the reason). The run has no
+  replay after all: CRF_NO_REPLAY, the website hears it with the next copy of the run, and a record (or every
+  run of an explicit review policy) waits for a check, as a run whose tape never came does. }
+procedure TZSEngine.ClimbReplayNotWritten(RunId: LongInt; const Why: AnsiString);
+var
+  CR: PClimbRunRec;
+  Waits: Boolean;
+begin
+  WriteServer('[ZitroStats] storage: ' + Why);
+  CR := DB.Climb.Run(RunId);
+  if (CR = nil) or not CR^.Replay then
+    Exit;
+  CR^.Replay := False;
+  CR^.Flags := CR^.Flags or CRF_NO_REPLAY;
+  Waits := False;
+  if (CR^.DecidedBy = '') and (CR^.Status in [CLIMB_APPROVED, CLIMB_PENDING]) and
+     ((CR^.Flags and CRF_WR <> 0) or ((FReviewPolicy <> '') and (FReviewPolicy <> 'legacy'))) then
+  begin
+    Waits := True;
+    if CR^.Status = CLIMB_APPROVED then
+    begin
+      CR^.Status := CLIMB_PENDING;
+      ClimbRebuildRunTimes(CR);
+      DB.TouchServer;
+    end;
+  end;
+  if Waits then
+    NotifyAdmins(Format('[ZitroStats] climb: the replay of run #%d of %s on %s (%s) could not be written; the ' +
+      'run waits for a check - /climb_pending', [CR^.RunId, CR^.PlayerName, CR^.MapName,
+      FormatClimbTicks(CR^.Ticks)]), CLR_BAD)
+  else
+    NotifyAdmins(Format('[ZitroStats] climb: the replay of run #%d of %s on %s (%s) could not be written.',
+      [CR^.RunId, CR^.PlayerName, CR^.MapName, FormatClimbTicks(CR^.Ticks)]), CLR_BAD);
+  DB.Climb.TouchRun(RunId);
 end;
 
 { Moderation is infrequent. Read this map/mode's run list once, including season-only

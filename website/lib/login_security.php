@@ -20,6 +20,14 @@ function login_limit_key(string $ip): string
     return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8));
 }
 
+// 7.7.0: a penalty or a ban of this address now, looked up under the key it is kept with (login_limit_key: the /64
+// of an IPv6 address), so a session of the panel ends at its next page once its network is banned
+function login_address_blocked(string $remote): bool
+{
+    return (bool) val('SELECT 1 FROM zs_web_login_limits WHERE ip=INET6_ATON(?) AND (permanent=1 OR until_at>UNIX_TIMESTAMP())',
+        [login_limit_key(login_address($remote))]);
+}
+
 // An account with many wrong passwords is slowed, never locked: after LOGIN_ACCOUNT_FREE wrong passwords within
 // LOGIN_ACCOUNT_WINDOW seconds each next try of it waits 2, 4, 8 ... at most 300 s after the last one, and a
 // captcha is asked when a provider is set up (captcha_force). Addresses change freely, the name does not, so a

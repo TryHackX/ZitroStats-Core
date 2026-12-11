@@ -13,6 +13,12 @@ function cfg(string $key,$default=null) {
 }
 function registered_servers(): array {return [7777=>['name'=>'Test']];}
 function login_policy(): array {return ['window'=>300,'tries'=>5,'penalties'=>[60]];}
+// the lock files of the parallel password checks (lib/login_security.php login_slot) go to the test's folder
+function site_state_path(string $file): string {return getcwd().DIRECTORY_SEPARATOR.$file;}
+// 7.5.1: no account of the website links game accounts here (lib/profile_links.php is not part of this check)
+function profile_links_ready(): bool {return false;}
+// lib/bootstrap.php: the session is started here by the fixture itself
+function session_need(): bool {return session_status() === PHP_SESSION_ACTIVE || session_start();}
 $web=__DIR__.'/../../website';
 define('ZS_ROOT', realpath($web));
 require $web.'/lib/db.php';

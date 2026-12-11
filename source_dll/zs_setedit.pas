@@ -663,15 +663,18 @@ begin
       {$IFDEF UNIX}
       { the rights go on the new, still empty file before its text (the BaseUnix of FPC 3.2.2 has
         no fpFChmod and no fpFChown, only the calls on a path) }
+      { 7.7.0: rights that cannot be set stop the write - the new file would be more open than the old one
+        (or than a private file must be); nothing is replaced then }
       if (KeepOf <> '') and (fpStat(KeepOf, St) = 0) then
       begin
-        fpChmod(Tmp, St.st_mode and &7777);
+        if fpChmod(Tmp, St.st_mode and &7777) <> 0 then
+          raise EInOutError.Create('cannot set the rights of ' + Tmp);
         { the owner and the group of the old file (only possible for its owner or root: else the
           new file is the game's own, with the same rights) }
         fpChown(Tmp, St.st_uid, St.st_gid);
       end
-      else
-        fpChmod(Tmp, Mode);
+      else if fpChmod(Tmp, Mode) <> 0 then
+        raise EInOutError.Create('cannot set the rights of ' + Tmp);
       {$ENDIF}
       if Data <> '' then
         F.WriteBuffer(Data[1], Length(Data));

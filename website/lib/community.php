@@ -177,6 +177,13 @@ function community_gc(bool $force = false): void
             for ($i = 0; $i < 10 && q("DELETE FROM $table WHERE at_time<? LIMIT 5000", [time() - $days * 86400])->rowCount() === 5000; $i++);
         }
         requests_gc();
+        // 7.7.0 (audit WWW-06): the messages are off: what is left of the game's map of their recipients goes
+        if (function_exists('member_profiles_settle')) member_profiles_settle();
+        // 7.7.0 (audit WWW-07): the lines of the website's chat older than the moderation keeps them, also on a quiet chat
+        if (function_exists('webchat_gc')) webchat_gc();
+        // 7.7.0 (audit WWW-09, WWW-10): the merges the game finished are followed up also when nobody opens the account
+        // or the panel (lib/profile_links.php)
+        if (function_exists('profile_merge_followups')) profile_merge_followups();
         // 7.5.0: the scores kept on the lists, counted again from their ratings; the counters of the lists remember
         // a visitor for a day, their rows go after 2
         lists_rescore();
@@ -740,7 +747,8 @@ function community_map_heart(int $sid, string $map): string
     return '<span class="fav-box">' . community_heart($sid, $map, $on) . $counter . '</span>';
 }
 
-// Adds or removes a favourite of the signed-in player: ['on', 'count', 'notice'].
+// Adds or removes a favourite of the signed-in player: ['on', 'count', 'notice']. 7.7.0 (audit WWW-30): 'count' is
+// null when the admin hides the counter from this visitor (community_counter_visible), as the pages do.
 function community_fav(int $sid, string $map, bool $add): array
 {
     $viewer = community_viewer();
@@ -772,7 +780,7 @@ function community_fav(int $sid, string $map, bool $add): array
         }
         return $add ? community_take_notice($m) : null;
     });
-    return ['on'=>$add, 'count'=>community_fav_count($sid, $target), 'notice'=>$notice];
+    return ['on'=>$add, 'count'=>community_counter_visible() ? community_fav_count($sid, $target) : null, 'notice'=>$notice];
 }
 
 // ---------------- ratings ----------------

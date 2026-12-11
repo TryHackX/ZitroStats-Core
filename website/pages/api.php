@@ -78,6 +78,8 @@ function page_api(): void
         if ($scope !== '' && (!preg_match('/^[1-9][0-9]*(?:,[1-9][0-9]*)*$/D',$scope)
             || array_diff($ids,array_keys(registered_servers())) || !in_array(server_id(),$ids,true)))
             api_out(400,['error'=>'invalid scope']);
+        // 7.7.0 (audit WWW-21): a member who hides the activity is not told online here either (the profile draws no card)
+        if (function_exists('community_profile_hidden') && isset(community_profile_hidden(server_id(),get_int('id'))[0]['activity'])) api_out(200, ['html'=>'']);
         api_out(200, ['html'=>player_presence(server_id(),get_int('id'),$ids)]);
     } elseif ($f === 'motion' || $f === 'mapframe') {
         if (server_mode() !== 'climb') api_out(404, ['error'=>'unavailable']);

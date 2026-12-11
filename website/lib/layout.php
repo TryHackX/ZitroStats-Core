@@ -25,7 +25,7 @@ function site_icon(string $key): string
         'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
         'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
         // 7.5.1: the chat of the live map folded and shown, a game profile linked to an account and unlinked
-        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
+        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'chat_only'=>'eye-slash', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
         // 7.6.0: comments, messages, friends, reports and the editor (lib/lang_760.php)
         'messages'=>'envelope', 'comment'=>'comment', 'comments'=>'comments', 'reply'=>'reply', 'friends'=>'user-group',
         'friend_add'=>'user-plus', 'friend_remove'=>'user-minus', 'block'=>'user-slash', 'report'=>'flag', 'share'=>'share-nodes',

@@ -388,37 +388,47 @@ function tier_reviews(int $fs = 0): array
     $min = max(1, (int) community_set('tier_min_votes'));
     $sql = 'SELECT server_id, target, COUNT(*) n';
     for ($t = 1; $t <= 6; $t++) $sql .= ", SUM(tier=$t) c$t";
-    $groups = rows($sql . ' FROM zs_web_tier_votes' . ($fs ? ' WHERE server_id=?' : '') . ' GROUP BY server_id, target HAVING n>=? ORDER BY n DESC LIMIT 500',
-        $fs ? [$fs, $min] : [$min]);
-    if (!$groups) return $memo[$fs] = [];
+    // 7.7.0 (audit WWW-28): every map with enough votes is looked at, a part at a time in a fixed order (the 500 with
+    // the most votes alone could all be decided, or on a server without the requests, and hide the rest); the servers
+    // without the requests are left out before
+    $sids = [];
+    foreach (rows('SELECT DISTINCT server_id FROM zs_web_tier_votes' . ($fs ? ' WHERE server_id=?' : ''), $fs ? [$fs] : []) as $s) {
+        if (coop_requests_on((int) $s['server_id'])) $sids[] = (int) $s['server_id'];
+    }
+    if (!$sids) return $memo[$fs] = [];
     $reviews = [];
     foreach (rows('SELECT server_id, target, median, votes FROM zs_web_tier_reviews' . ($fs ? ' WHERE server_id=?' : ''), $fs ? [$fs] : []) as $r) {
         $reviews[$r['server_id'] . '|' . $r['target']] = $r;
     }
-    $bySid = [];
-    foreach ($groups as $g) $bySid[(int) $g['server_id']][] = $g;
     $out = [];
-    foreach ($bySid as $sid => $list) {
-        if (!coop_requests_on($sid)) continue;
-        $targets = array_column($list, 'target');
-        $marks = implode(',', array_fill(0, count($targets), '?'));
-        $maps = [];
-        foreach (rows("SELECT map_name, tier, tier_used, tier_suggested FROM zs_climb_maps WHERE server_id=? AND map_name IN ($marks)", array_merge([$sid], $targets)) as $m) {
-            $maps[mb_strtolower((string) $m['map_name'], 'UTF-8')] = $m;
+    $inSids = implode(',', $sids);
+    for ($from = 0, $part = 500; $from < 200 * $part; $from += $part) {
+        $groups = rows($sql . " FROM zs_web_tier_votes WHERE server_id IN ($inSids) GROUP BY server_id, target HAVING n>=? ORDER BY n DESC, server_id, target LIMIT ?, ?",
+            [$min, $from, $part]);
+        $bySid = [];
+        foreach ($groups as $g) $bySid[(int) $g['server_id']][] = $g;
+        foreach ($bySid as $sid => $list) {
+            $targets = array_column($list, 'target');
+            $marks = implode(',', array_fill(0, count($targets), '?'));
+            $maps = [];
+            foreach (rows("SELECT map_name, tier, tier_used, tier_suggested FROM zs_climb_maps WHERE server_id=? AND map_name IN ($marks)", array_merge([$sid], $targets)) as $m) {
+                $maps[mb_strtolower((string) $m['map_name'], 'UTF-8')] = $m;
+            }
+            foreach ($list as $g) {
+                $m = $maps[(string) $g['target']] ?? null;
+                if ($m === null) continue;
+                $counts = [];
+                for ($t = 1; $t <= 6; $t++) $counts[$t] = (int) $g['c' . $t];
+                $median = tier_median($counts);
+                $n = (int) $g['n'];
+                if ($median < 1 || $median === (int) $m['tier_used']) continue;
+                $r = $reviews[$sid . '|' . $g['target']] ?? null;
+                if ($r !== null && (int) $r['median'] === $median && $n < (int) $r['votes'] + TIER_REVIEW_AGAIN) continue;
+                $out[] = ['sid'=>$sid, 'target'=>(string) $g['target'], 'name'=>(string) $m['map_name'], 'counts'=>$counts, 'n'=>$n, 'median'=>$median,
+                    'tier'=>(int) $m['tier'], 'used'=>(int) $m['tier_used'], 'data'=>(int) $m['tier_suggested']];
+            }
         }
-        foreach ($list as $g) {
-            $m = $maps[(string) $g['target']] ?? null;
-            if ($m === null) continue;
-            $counts = [];
-            for ($t = 1; $t <= 6; $t++) $counts[$t] = (int) $g['c' . $t];
-            $median = tier_median($counts);
-            $n = (int) $g['n'];
-            if ($median < 1 || $median === (int) $m['tier_used']) continue;
-            $r = $reviews[$sid . '|' . $g['target']] ?? null;
-            if ($r !== null && (int) $r['median'] === $median && $n < (int) $r['votes'] + TIER_REVIEW_AGAIN) continue;
-            $out[] = ['sid'=>$sid, 'target'=>(string) $g['target'], 'name'=>(string) $m['map_name'], 'counts'=>$counts, 'n'=>$n, 'median'=>$median,
-                'tier'=>(int) $m['tier'], 'used'=>(int) $m['tier_used'], 'data'=>(int) $m['tier_suggested']];
-        }
+        if (count($groups) < $part) break;
     }
     usort($out, static fn($a, $b) => $b['n'] <=> $a['n'] ?: strcmp($a['name'], $b['name']));
     return $memo[$fs] = $out;
@@ -432,8 +442,10 @@ function tier_reviews_count(): int
 }
 
 // "Set" (the median goes to the game as Admin -> Maps sends a difficulty) or "Skip" a map of the list; Admin ->
-// Maps sets the median with it too. The review keeps the median and the votes it was decided at.
-function tier_review_decide(int $sid, string $map, bool $set, array $actor): string
+// Maps sets the median with it too. The review keeps the median and the votes it was decided at. $shown (7.7.0, audit
+// WWW-27): the median the page showed the deciding person (the form sends it); a median changed since is not decided,
+// the page is drawn again with it (null: a page of before, which sent none)
+function tier_review_decide(int $sid, string $map, bool $set, array $actor, ?int $shown = null): string
 {
     if (!tier_votes_on($sid)) throw new CommunityRefusal(404, t('tier_vote_off'));
     $m = row('SELECT map_name, tier, tier_used FROM zs_climb_maps WHERE server_id=? AND map_name=?', [$sid, $map]);
@@ -442,6 +454,7 @@ function tier_review_decide(int $sid, string $map, bool $set, array $actor): str
     $name = (string) $m['map_name'];
     $votes = tier_votes_of($sid, $name);
     if ($votes['median'] < 1) throw new CommunityRefusal(409, t('req_gone'));
+    if ($shown !== null && $shown !== (int) $votes['median']) throw new CommunityRefusal(409, t('tier_rev_changed', tier_name((int) $votes['median'])));
     // a moderator decides only a map of the list, at the median it shows (an admin sets any difficulty, as Admin ->
     // Maps does)
     if ($actor[0] !== 'admin') {
@@ -478,8 +491,12 @@ function tier_reviews_sync(int $sid): void
             q('DELETE FROM zs_web_tier_reviews WHERE server_id=? AND target=? AND job=?', [$sid, $r['target'], $r['job']]);
             continue;
         }
-        if (q('UPDATE zs_web_tier_reviews SET job=NULL WHERE server_id=? AND target=? AND job=?', [$sid, $r['target'], $r['job']])->rowCount() !== 1) continue;
-        $owners = array_column(rows('SELECT HEX(owner) AS h FROM zs_web_tier_votes WHERE server_id=? AND target=?', [$sid, $r['target']]), 'h');
-        notify($owners, 'tier_set', $sid, (string) $r['name'], (string) (int) $r['median']);
+        // 7.7.0 (audit WWW-29): the row loses its job and the voters hear of it in one transaction: a stop or a failed
+        // write between them leaves the job, and a later pass tells them all
+        community_atomic(static function () use ($sid, $r): void {
+            if (q('UPDATE zs_web_tier_reviews SET job=NULL WHERE server_id=? AND target=? AND job=?', [$sid, $r['target'], $r['job']])->rowCount() !== 1) return;
+            $owners = array_column(rows('SELECT HEX(owner) AS h FROM zs_web_tier_votes WHERE server_id=? AND target=?', [$sid, $r['target']]), 'h');
+            notify($owners, 'tier_set', $sid, (string) $r['name'], (string) (int) $r['median']);
+        });
     }
 }

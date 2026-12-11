@@ -259,7 +259,10 @@ type
 
     { mail }
     MailEnabled: Boolean;
-    MailMethod: AnsiString;      { curl | sendmail | command }
+    MailMethod: AnsiString;      { website (7.7.0, the default) | curl | sendmail | command }
+    MailMethodGiven: Boolean;    { settings.ini names the method (an older setup without the line sends by curl) }
+    { 7.7.0: the account's verified address hears of a changed password or e-mail address }
+    MailSecurityNotices: Boolean;
     MailCurlPath: AnsiString;
     MailSmtpUrl: AnsiString;
     MailSmtpUser: AnsiString;
@@ -693,6 +696,19 @@ begin
   Inc(C.SpreeLevelCount);
 end;
 
+{ 7.7.0: the seven built-in ranks - the defaults, and what comes back when no line of [Ranks] is valid }
+procedure DefaultRankTiers(var C: TZSConfig);
+begin
+  C.RankTierCount := 0;
+  AddTier(C, 'Grand Master', 2200, 75.0, 2100, 35, 2100, $FFD700);
+  AddTier(C, 'Master', 1800, 60.0, 1900, 30, 1900, $E040FB);
+  AddTier(C, 'Diamond', 1500, 48.0, 1750, 25, 1750, $00E5FF);
+  AddTier(C, 'Platinum', 1300, 38.0, 1600, 20, 1600, $00E676);
+  AddTier(C, 'Gold', 1150, 28.0, 1500, 15, 1500, $FFEA00);
+  AddTier(C, 'Silver', 1000, 18.0, 1350, 8, 1350, $CFD8DC);
+  AddTier(C, 'Bronze', 0, 0.0, -100000, -100000, -100000, $CD7F32);
+end;
+
 { the built-in levels, with the names of Unreal Tournament, Quake and DotA; the first one comes
   early, as a life of survival deathmatch holds few kills }
 procedure DefaultSpreeLevels(var C: TZSConfig);
@@ -924,7 +940,9 @@ begin
   C.LoginReminderSeconds := 30;
 
   C.MailEnabled := False;
-  C.MailMethod := 'curl';
+  C.MailMethod := 'website';
+  C.MailMethodGiven := False;
+  C.MailSecurityNotices := True;
   C.MailCurlPath := 'curl';
   C.MailSmtpUrl := 'smtps://smtp.example.com:465';
   C.MailSmtpUser := '';
@@ -1183,14 +1201,7 @@ begin
   C.LeaguePlacementMatches := 10;
   C.LeaguePercents := '2,8,20,40,65,85';
 
-  C.RankTierCount := 0;
-  AddTier(C, 'Grand Master', 2200, 75.0, 2100, 35, 2100, $FFD700);
-  AddTier(C, 'Master', 1800, 60.0, 1900, 30, 1900, $E040FB);
-  AddTier(C, 'Diamond', 1500, 48.0, 1750, 25, 1750, $00E5FF);
-  AddTier(C, 'Platinum', 1300, 38.0, 1600, 20, 1600, $00E676);
-  AddTier(C, 'Gold', 1150, 28.0, 1500, 15, 1500, $FFEA00);
-  AddTier(C, 'Silver', 1000, 18.0, 1350, 8, 1350, $CFD8DC);
-  AddTier(C, 'Bronze', 0, 0.0, -100000, -100000, -100000, $CD7F32);
+  DefaultRankTiers(C);
 end;
 
 function IsTrue(const V: AnsiString): Boolean;
@@ -2159,7 +2170,12 @@ begin
       else if Section = 'mail' then
       begin
         if Key = 'enabled' then C.MailEnabled := BoolVal
-        else if Key = 'method' then C.MailMethod := OneOf('curl', ['curl', 'sendmail', 'command'])
+        else if Key = 'method' then
+        begin
+          C.MailMethod := OneOf('website', ['website', 'curl', 'sendmail', 'command']);
+          C.MailMethodGiven := True;
+        end
+        else if Key = 'securitynotices' then C.MailSecurityNotices := BoolVal
         else if Key = 'curlpath' then C.MailCurlPath := Val
         else if Key = 'smtpurl' then C.MailSmtpUrl := Val
         else if Key = 'smtpuser' then C.MailSmtpUser := Val
@@ -2341,8 +2357,9 @@ begin
     SortSpreeLevels(C);
     if C.RankTierCount = 0 then
     begin
-      Warn('[Ranks] no valid tiers, defaults restored');
-      AddTier(C, 'Unranked', 0, 0, -100000, -100000, -100000, $FFFFFF);
+      { 7.7.0: the seven built-in ranks, as the warning says (before: one "Unranked") }
+      Warn('[Ranks] no valid tiers, the built-in ranks are used');
+      DefaultRankTiers(C);
     end;
     { a measure no tier line gives a limit for would put everybody in the last tier }
     if (C.TierBy = 'mmr') or (C.TierBy = 'glicko2') or (C.TierBy = 'openskill') then
@@ -2356,7 +2373,11 @@ begin
       if not FirstTier then
         Warn(Format('[Ranking] TierBy = %s, but no line of [Ranks] gives that limit: everybody gets the last tier', [C.TierBy]));
     end;
-    if C.MailEnabled and not IsValidEmail(C.MailFrom) then
+    { 7.7.0: the default method is website; a setup of an older version without the line Method that names its own
+      SMTP server or a login (it sent by curl, the old default) keeps curl }
+    if not C.MailMethodGiven and ((C.MailSmtpUser <> '') or (C.MailSmtpUrl <> 'smtps://smtp.example.com:465')) then
+      C.MailMethod := 'curl';
+    if C.MailEnabled and (C.MailMethod <> 'website') and not IsValidEmail(C.MailFrom) then
     begin
       Warn('[Mail] FromAddress is not a valid address, e-mail sending is disabled');
       C.MailEnabled := False;
@@ -2378,6 +2399,13 @@ begin
       C.MySQLShareMaps := False;
       C.MySQLShareWeapons := False;
       C.MySQLShareServer := False;
+    end;
+    { the website sends the e-mails of Method = website: its database is the one of the website tables }
+    if C.MailEnabled and (C.MailMethod = 'website') and not C.MySQLEnabled then
+    begin
+      Warn('[Mail] Method = website needs the website''s database ([MySQL] Engine = mirror, or mysql with ' +
+        'WebsiteTables = 1); e-mail sending is disabled - or choose Method = sendmail, curl or command');
+      C.MailEnabled := False;
     end;
     Result := True;
   finally

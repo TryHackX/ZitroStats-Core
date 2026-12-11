@@ -1583,6 +1583,8 @@
 
   // ---------------- a demo ----------------
 
+  // a script loaded once and shared by everyone who waits for it; one that failed (the network away for a while) is
+  // forgotten before its callers hear of it, so the next call (another file picked, a new viewer) tries again
   var scriptJobs = new Map();
   function loadScript(src) {
     if (scriptJobs.has(src)) return scriptJobs.get(src);
@@ -1590,10 +1592,11 @@
       var s = document.createElement('script');
       s.src = src;
       s.onload = function () { ok(); };
-      s.onerror = function () { bad(new Error(src)); };
+      s.onerror = function () { s.remove(); bad(new Error(src)); };
       document.head.appendChild(s);
     });
     scriptJobs.set(src, job);
+    job.catch(function () { if (scriptJobs.get(src) === job) scriptJobs.delete(src); });
     return job;
   }
 

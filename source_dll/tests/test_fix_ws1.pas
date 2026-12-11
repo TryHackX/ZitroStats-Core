@@ -180,7 +180,7 @@ begin
 end;
 
 var
-  MainPas, BuildSh, WhyBefore, Missing, NotDelayed, Ident, Down, Body, Lost, Long: AnsiString;
+  MainPas, BuildSh, WhyBefore, Missing, NotDelayed, Ident, Down, Body, Lost, Long, LibPath: AnsiString;
   Words: TStringList;
   R1, R2, R3, R4: Boolean;
   Names: TStringList;
@@ -194,8 +194,13 @@ begin
   { the release: main.pas and the library speak the same API and name the same version }
   Check('main.pas speaks the API of the library (' + IntToStr(ZS_API_VERSION) + ')',
     Pos('  ZS_API_VERSION = ' + IntToStr(ZS_API_VERSION) + ';', MainPas) > 0);
+  { 7.7.0: the start line names ZS_SCRIPT_VERSION, which main.pas compares with ZS_Get_Version of the library }
   Check('main.pas names the release of the library (' + ZS_VERSION_STR + ')',
-    Pos('''[ZitroStats] ' + ZS_VERSION_STR + ' started, loading data in the background.''', MainPas) > 0);
+    Pos('  ZS_SCRIPT_VERSION = ''' + ZS_VERSION_STR + ''';', MainPas) > 0);
+  Check('main.pas starts with that name',
+    Pos('''[ZitroStats] '' + ZS_SCRIPT_VERSION + '' started, loading data in the background.''', MainPas) > 0);
+  Check('main.pas compares it with the release of the library',
+    (Pos('LibVersion := ZS_Get_Version();', MainPas) > 0) and (Pos('ZS_Get_Version,', ReadText('zs_main.pas')) > 0));
   Check('the WS1 API 17 contract is still supported', (ZS_API_VERSION >= 17) and
     (Pos('ZS_API_Top_Player_Copy2', ReadText('zs_main.pas')) > 0));
 
@@ -235,7 +240,13 @@ begin
     never called, is no longer imported - the library keeps it for the test programs, which feed
     shots with it }
   Names := ImportedNames(MainPas);
-  Lib := LoadLibrary(ExpandFileName('..' + PathDelim + {$IFDEF WINDOWS}'zitrostats_dll.dll'{$ELSE}'zitrostats_dll.so'{$ENDIF}));
+  { 7.7.0: the library just built (build/win32, build/linux) first - the copy next to main.pas may be the one the
+    local server runs, of an older release }
+  LibPath := 'build' + PathDelim + {$IFDEF WINDOWS}'win32' + PathDelim + 'zitrostats_dll.dll'{$ELSE}'linux' + PathDelim + 'zitrostats_dll.so'{$ENDIF};
+  if not FileExists(LibPath) then
+    LibPath := '..' + PathDelim + {$IFDEF WINDOWS}'zitrostats_dll.dll'{$ELSE}'zitrostats_dll.so'{$ENDIF};
+  WriteLn('       library: ', LibPath);
+  Lib := LoadLibrary(ExpandFileName(LibPath));
   Check('the built library loads', Lib <> NilHandle);
   Missing := '';
   if Lib <> NilHandle then

@@ -475,11 +475,43 @@ function setupRotationRemovals() {
         return;
       }
       clearInterval(timer);
-      var done = document.createElement('span');
-      done.className = 'badge rotation-done';
-      done.textContent = T.removed || '';
-      undo.replaceWith(done);
-      if (row) row.classList.add('rotation-removed');
+      settle();
+    }
+    // 7.7.0 (audit WWW-25): the end of the undo window is no removal yet: the badge waits for the answer of the game host
+    // (lib/rotation.php rotation_job_state) - removed, refused with its words, or cancelled (a Restore that went
+    // through: the button comes back); without an answer for long it stays unconfirmed
+    function settle() {
+      var badge = document.createElement('span'), tries = 0;
+      badge.className = 'badge info rotation-pending-badge';
+      badge.textContent = T.pending || '';
+      badge.setAttribute('role', 'status');
+      undo.replaceWith(badge);
+      function ask() {
+        var address = new URL(target(form));
+        address.searchParams.set('job', answer.job);
+        address.searchParams.set('state', '1');
+        fetch(address.href, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'}).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (j) {
+          var status = j && j.status;
+          if (status === 'ok') {
+            badge.className = 'badge rotation-done';
+            badge.textContent = T.removed || '';
+            if (row) row.classList.add('rotation-removed');
+          } else if (status === 'error') {
+            badge.className = 'badge bad rotation-pending-badge';
+            badge.textContent = fill(T.refused, j.message || '');
+          } else if (status === 'gone') {
+            badge.replaceWith(button);
+            button.disabled = false;
+          } else later();
+        }).catch(later);
+      }
+      function later() {
+        if (++tries < 40) setTimeout(ask, 3000);
+        else badge.textContent = T.unconfirmed || '';
+      }
+      setTimeout(ask, 1500);
     }
     undo.addEventListener('click', function () {
       clearInterval(timer);
@@ -850,7 +882,8 @@ document.addEventListener('DOMContentLoaded', function () {
       var left = deadline - Date.now();
       if (left > 0) return;
       var current = liveCard.querySelector('[data-live-current]');
-      if (current) current.remove();
+      // 7.7.0 (audit WWW-26): what the visitor is typing in (the chat) stays, but the card says its data is not current
+      if (current && !liveCard.contains(document.activeElement)) current.remove();
       liveCard.querySelector('[data-live-stale]').hidden = false;
     }
     function scheduleExpiry(seconds) {
@@ -874,6 +907,9 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!next) return;
         var remaining = Math.max(0, Number(next.dataset.remaining) - (Date.now() - started) / 1000);
         var current = liveCard.querySelector('[data-live-current]');
+        // 7.7.0 (audit WWW-26): a new sample kept out by the visitor's focus (the chat) gives the card shown no more time:
+        // it expires as its own sample does (expireLive), and the card is drawn again once the focus leaves it
+        var kept = false;
         if (next.dataset.sample !== liveCard.dataset.sample || (!current && remaining > 0)) {
           if (current && current.isEqualNode(next.querySelector('[data-live-current]'))) {
             var time = liveCard.querySelector('time'), updated = next.querySelector('time');
@@ -887,9 +923,9 @@ document.addEventListener('DOMContentLoaded', function () {
             if (chat && nextChat) nextChat.open = chat.open;
             liveCard.replaceWith(next);
             liveCard = next;
-          }
+          } else kept = true;
         }
-        scheduleExpiry(remaining);
+        if (!kept) scheduleExpiry(remaining);
       } catch (err) {
         // The previous sample expires on its own when the network is unavailable.
       } finally {
@@ -900,6 +936,10 @@ document.addEventListener('DOMContentLoaded', function () {
     scheduleExpiry(Number(liveCard.dataset.remaining));
     setInterval(refreshLive, 7000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshLive(); });
+    // the focus leaves the card: a sample kept out meanwhile comes now (7.7.0)
+    document.addEventListener('focusout', function (e) {
+      if (liveCard.contains(e.target) && !(e.relatedTarget && liveCard.contains(e.relatedTarget))) setTimeout(refreshLive, 0);
+    });
   });
   // the menu's panel on a narrow screen (style.css): the button under the bar opens it, Escape or a click
   // elsewhere closes it, and a window grown past the width of the panel forgets it

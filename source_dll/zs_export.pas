@@ -531,10 +531,66 @@ begin
   Result := Text(W);
 end;
 
+{ 7.7.0: the maps of the export by their played time, longest first - a stable merge sort }
+procedure SortMapsByTime(E: TZSEngine; var Rows: array of LongInt);
+var
+  Tmp: array of LongInt;
+  n, Width, Lo, Mid, Hi, a, b, t, k: LongInt;
+begin
+  n := Length(Rows);
+  if n < 2 then
+    Exit;
+  SetLength(Tmp, n);
+  Width := 1;
+  while Width < n do
+  begin
+    Lo := 0;
+    while Lo < n do
+    begin
+      if Lo + Width < n then Mid := Lo + Width else Mid := n;
+      if Mid + Width < n then Hi := Mid + Width else Hi := n;
+      a := Lo;
+      b := Mid;
+      t := Lo;
+      while (a < Mid) and (b < Hi) do
+      begin
+        { the right one first only when it was played longer: equal times keep their order }
+        if E.DB.Maps[Rows[b]].ActiveTimePlays > E.DB.Maps[Rows[a]].ActiveTimePlays then
+        begin
+          Tmp[t] := Rows[b];
+          Inc(b);
+        end
+        else
+        begin
+          Tmp[t] := Rows[a];
+          Inc(a);
+        end;
+        Inc(t);
+      end;
+      while a < Mid do
+      begin
+        Tmp[t] := Rows[a];
+        Inc(a);
+        Inc(t);
+      end;
+      while b < Hi do
+      begin
+        Tmp[t] := Rows[b];
+        Inc(b);
+        Inc(t);
+      end;
+      Lo := Hi;
+    end;
+    for k := 0 to n - 1 do
+      Rows[k] := Tmp[k];
+    Width := Width * 2;
+  end;
+end;
+
 function StatsJson(E: TZSEngine): AnsiString;
 var
   W: TJson;
-  r, Idx, Count, k, n, S, T: LongInt;
+  r, Idx, Count, k, n, S: LongInt;
   Rows: array of LongInt;
   SE: ^TSeasonEntry;
 begin
@@ -568,21 +624,12 @@ begin
   end;
   Put(W, LineEnding + '  ],' + LineEnding);
 
-  { maps by played time }
+  { maps by played time. 7.7.0: a stable merge sort (n log n; the insertion before it moved up to n*n/2
+    rows on the engine's thread) - maps of the same time keep the order of their numbers, as before }
   SetLength(Rows, E.DB.MapCount);
   for k := 0 to E.DB.MapCount - 1 do
     Rows[k] := k;
-  for k := 1 to E.DB.MapCount - 1 do
-  begin
-    T := Rows[k];
-    n := k - 1;
-    while (n >= 0) and (E.DB.Maps[Rows[n]].ActiveTimePlays < E.DB.Maps[T].ActiveTimePlays) do
-    begin
-      Rows[n + 1] := Rows[n];
-      Dec(n);
-    end;
-    Rows[n + 1] := T;
-  end;
+  SortMapsByTime(E, Rows);
   Put(W, '  "maps": [');
   for k := 0 to E.DB.MapCount - 1 do
   begin
@@ -1380,6 +1427,7 @@ var
   k: LongInt;
   SA: ^TSeasonArchive;
   Sum: AnsiString;
+  Climb: Boolean;
 begin
   if not WebhookWanted(E, 'season') or (ArchiveIndex < 0) or (ArchiveIndex > High(E.DB.Seasons)) then
     Exit;
@@ -1390,6 +1438,7 @@ begin
   Put(W, '{' + KS('event', 'season') + ', ' + KI('id', SA^.Id) + ', ' + KT('start', SA^.StartDate) + ', ' + KT('end', SA^.EndDate) +
     ', "top": [');
   Sum := Format('**Season #%d finished** (%s - %s)', [SA^.Id, DayText(SA^.StartDate), DayText(SA^.EndDate)]);
+  Climb := E.Cfg.ClimbEnabled and (Length(SA^.Climb) > 0);
   for k := 0 to Min(9, High(SA^.Entries)) do
   begin
     if k > 0 then
@@ -1397,11 +1446,30 @@ begin
     Put(W, '{' + KI('place', SA^.Entries[k].Place) + ', ' + KS('name', SA^.Entries[k].Name) + ', ' +
       KI('season_points', SA^.Entries[k].SeasonPoints) + ', ' + KI('points', SA^.Entries[k].Points) + ', ' +
       KI('kills', SA^.Entries[k].Kills) + ', ' + KI('deaths', SA^.Entries[k].Deaths) + '}');
-    Sum := Sum + #10 + Format('%d. %s - %d season points, %d kills', [SA^.Entries[k].Place, DiscordName(SA^.Entries[k].Name),
-      SA^.Entries[k].SeasonPoints, SA^.Entries[k].Kills]);
+    if not Climb then
+      Sum := Sum + #10 + Format('%d. %s - %d season points, %d kills', [SA^.Entries[k].Place,
+        DiscordName(SA^.Entries[k].Name), SA^.Entries[k].SeasonPoints, SA^.Entries[k].Kills]);
+  end;
+  Put(W, ']');
+  { 7.7.0: a climb server - the climb board of the season too, and its podium in the summary, as the
+    game shows it (!seasons, !topseason) }
+  if Length(SA^.Climb) > 0 then
+  begin
+    Put(W, ', "climb": [');
+    for k := 0 to Min(9, High(SA^.Climb)) do
+    begin
+      if k > 0 then
+        Put(W, ', ');
+      Put(W, '{' + KI('place', k + 1) + ', ' + KS('name', SA^.Climb[k].Name) + ', ' +
+        KF('climb_points', SA^.Climb[k].Points, 1) + ', ' + KI('results', SA^.Climb[k].Results) + '}');
+      if Climb then
+        Sum := Sum + #10 + Format('%d. %s - %.1f climb points', [k + 1, DiscordName(SA^.Climb[k].Name),
+          SA^.Climb[k].Points]);
+    end;
+    Put(W, ']');
   end;
   Sum := Sum + #10 + Format('Full list in game: !topseason %d', [SA^.Id]);
-  Put(W, ']}');
+  Put(W, '}');
   PostWebhook(E, Text(W), Sum);
 end;
 

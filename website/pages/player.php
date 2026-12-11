@@ -41,7 +41,8 @@ function page_player(): void
         $details = json_decode($p['data'] ?? 'null',true);
         $lead = $p ? [t('time_climbed')=>isset($details['climb_sec']) ? fmt_hours($details['climb_sec']) : '–',
             t('last_seen')=>fmt_date($p['last_seen'] ?? null, false)] : [];
-        if (isset($hide['activity'])) unset($lead[t('last_seen')]);
+        // 7.7.0 (audit WWW-21): the time climbed is play time too (the activity)
+        if (isset($hide['activity'])) unset($lead[t('last_seen')], $lead[t('time_climbed')]);
         if (isset($hide['climb'])) {
             if ($lead && !isset($hide['activity'])) echo stat_tiles([t('last_seen')=>$lead[t('last_seen')]]);
         } elseif (climb_ready()) {
@@ -560,9 +561,10 @@ function player_stats(array $v, array $j, array $hide = []): void
         });
         echo '<section id="weapons" class="card flush"><h2 class="pad">' . site_icon('weapons') . h(t('weapons')) . '</h2><div class="scroll"><table class="list sortable wide"><thead><tr><th>'
             . h(t('weapon')) . '</th>';
+        // 7.7.0 (audit WWW-21): the time of each weapon adds up to the play time: it goes with the activity
         foreach (['st_kills', 'st_deaths', 'st_shots', 'st_hits', 'st_acc', 'st_headshots', 'w_hs_kills', 'damage', 'w_time', 'w_longest_kill',
             'st_longest_hit_m'] as $k) {
-            echo '<th class="r">' . h(t($k)) . '</th>';
+            if ($k !== 'w_time' || !$noActivity) echo '<th class="r">' . h(t($k)) . '</th>';
         }
         echo '</tr></thead><tbody>';
         foreach ($weapons as $key => $x) {
@@ -581,6 +583,7 @@ function player_stats(array $v, array $j, array $hide = []): void
                 [(int) ($x['time_sec'] ?? 0), (int) ($x['time_sec'] ?? 0) > 0 ? fmt_hours($x['time_sec']) : '-'],
                 [(float) ($x['longest_kill_m'] ?? 0), stat_fmt('longest_kill_m', $x['longest_kill_m'] ?? null)],
                 [(float) ($x['longest_hit_m'] ?? 0), stat_fmt('longest_hit_m', $x['longest_hit_m'] ?? null)]];
+            if ($noActivity) array_splice($cells, 8, 1);
             echo '<tr><td class="nowrap">' . h(WEAPON_NAMES[$key] ?? ucfirst((string) $key)) . '</td>';
             foreach ($cells as [$sortv, $text]) {
                 echo '<td class="r" data-v="' . h((string) $sortv) . '">' . h($text) . '</td>';
@@ -594,7 +597,8 @@ function player_stats(array $v, array $j, array $hide = []): void
     $sw = [
         'sw_knives' => [$j['knives'] ?? [], 'throws', 'throw_hits', 'throw_hits_friends', 'throw_hits_self', 'throw_hits_by_friends'],
         'sw_stabs' => [$j['knives'] ?? [], '', 'stabs', 'stabs_friendly', '', 'stabs_by_friendly'],
-        'sw_chainsaw' => [$j['chainsaw'] ?? [], 'time_sec', 'hurts', 'hurts_friendly', '', 'hurts_by_friendly'],
+        // (the time of the chainsaw goes with the activity, as the time of the weapons: 7.7.0, audit WWW-21)
+        'sw_chainsaw' => [$j['chainsaw'] ?? [], $noActivity ? '' : 'time_sec', 'hurts', 'hurts_friendly', '', 'hurts_by_friendly'],
         'sw_flamer' => [$j['flamer'] ?? [], 'shots', 'hurts', 'hurts_friendly', 'hurts_self', 'hurts_by_friendly'],
         'sw_fists' => [$j['fists'] ?? [], '', 'hurts', 'hurts_friendly', '', 'hurts_by_friendly'],
         'sw_grenades' => [$j['grenades'] ?? [], 'shots', 'hurts', 'hurts_friendly', 'hurts_self', 'hurts_by_friendly'],

@@ -1,8 +1,20 @@
-# ZitroStats 7.6.1 installation and upgrade guide
+# ZitroStats 7.7.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.6.1 to 7.7.0
+
+The library, `main.pas`, the website, the installer and the tools change, the map rotation worker too (it logs a chat line of the website it drops; restart it with the new file). The settings of the game work as they are.
+
+1. Apply the website grants as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). They create the tables of the e-mails (`tools/mail.sql`: the outbox `zs_web_mail`, the members' choices `zs_web_mail_prefs` and the verified addresses of the game accounts `zs_mail_contacts`) and give the website its rights on them; running them again changes nothing.
+2. Replace the website files as in [Updating just the website](#updating-just-the-website).
+3. Start the mail worker as the user of the website's PHP. On Linux copy `tools/zitrostats-mail.service` to `/etc/systemd/system/`, set its user and paths (`install.py web --mail-worker` fills them in for a new site), then `systemctl daemon-reload && systemctl enable --now zitrostats-mail`; without systemd run `php tools/mail-worker.php --once` every minute (Task Scheduler, cron). In **Admin → Mail** set the sender (an address of your domain with SPF, DKIM and DMARC), the way out (PHP's `mail()` through the machine's mail server, or an SMTP server whose password goes into `config.php` only: `'mail' => ['smtp_pass' => '...']`) and send a test e-mail.
+4. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.7.0 started`, and a library older than `main.pas` is named there.
+5. To let the website send the e-mails of a game, set `Method = website` in its `[Mail]` (`Enabled = 1`); `FromAddress` and the SMTP lines are not used then. A `[Mail]` without the line `Method` now means `website`, unless it names its own `SmtpUrl` or an `SmtpUser` (an older curl setup keeps curl). `Method = website` needs the website's database for the game (`[MySQL] Engine = mirror`, or `mysql` with `WebsiteTables = 1`); without it the console says so at the start and e-mail stays off.
+
+**What changes.** The e-mails of the game come from the website, in its language, as HTML with a plain text part: the codes of `/setemail` and `/forgotpass` (never sent once they expired while waiting), and security notices to the verified address of a game account when its password is changed, reset, set by an admin or removed, or when its address is changed (`[Mail] SecurityNotices`, on by default; the old address hears of the new one, hidden). Members choose in **Player account → Privacy → E-mail notifications** which notifications also come by e-mail (nothing until they do), each such e-mail has a one-click way out, and **Admin → Mail** sets the sender, the way out, the kinds on offer and the limits, sends a test e-mail and shows the log with hidden addresses. The game profiles in **Account** show the rating (Glicko, MMR), K/D, accuracy and play time on servers of fights, and the maps and records apart on Climb. The live map of a server shows only the chat at a click (the map hidden). In **Admin → Server data → Resets** the card of one player shows the accounts, the active ones and the players seen last before a search, and the card of the maps what its reset clears. The note of the moderation about bursts of equal ratings links an admin to their thresholds in **Admin → Community**. The installer copies the sounds of the notifications, reserves a ServerID in the database for one installation (a second installation with the same ServerID is refused), installs a `mixed` server as Climb with the fights counted, writes `[Mail] Method = website` for a game with a database and fills in the mail worker's unit (`--mail-worker`). With them come the fixes of an external audit: resets and merges, the queue of events under load, limits and privacy of the website, damaged demos in the replay viewer, the server monitor and the record webhook.
 
 ## Upgrade from 7.6.0 to 7.6.1
 
@@ -160,7 +172,7 @@ Back up the active document root and the private state directory. Extract the we
 
 Open the public player list, follow a personal-best timestamp and play its replay. Sign in to the panel over HTTPS and check the map rotation for each registered server. For TLS termination at a reverse proxy, configure the trusted web server to pass the verified HTTPS state to PHP. New panel passwords accept 10 to 72 UTF-8 bytes. The website-only package includes the `web` and `grants` installation inputs. Use the complete game release for a game server installation.
 
-Requirements: a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. APCu (`php-apcu`) is recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches need it. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
+Requirements ([REQUIREMENTS.md](REQUIREMENTS.md) lists them all, with commands that check a machine): a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. APCu (`php-apcu`) is recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches need it. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
 
 ### Let the installer prepare MariaDB
 
@@ -203,6 +215,8 @@ python3 install.py game /srv/soldat/climb --mode climb --server-id 1 --mysql-pri
 python3 install.py game /srv/soldat/rscs --mode rscs --server-id 2 --mysql-primary
 ~~~
 
+`--mode` names what the server plays: `climb` (the Climb module on, fights not counted), `mixed` (Climb with the kills, deaths and weapons counted as well: `[Climb] Enabled = 1` and `CountCombatStats = 1`), or a game mode - `dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`, `tw`, `ttw` or `rscs` - for statistics and rankings without Climb. With `--mysql-primary` or `--mirror` the installer also writes `[Mail] Enabled = 1` and `Method = website` (the website sends the e-mails); with `--db-setup` it reserves the ServerID for this installation, so a second installation with the same ServerID is refused.
+
 Set `[NETWORK] Scripting=1` and `[ScriptCore3] AllowDlls=1` in server.ini and start each game server. On first connection its native library creates or upgrades the game tables. Once these tables exist, generate the website SQL and apply it as the database owner:
 
 ~~~sh
@@ -216,6 +230,8 @@ Specify `--host`, `--port`, `--database` and `--user` on the game command for no
 Point the HTTPS virtual host at the installed website. On Linux give the PHP worker read access to config.php and admins.php and write access to the private web state directory. On Windows grant equivalent ACLs to the web service identity. Apache must honor the supplied .htaccess. With nginx expose only index.php and assets/. Do not expose game or exchange directories over HTTP. Add additional ServerIDs under **Admin → Servers** and configure server_asset_dirs per instance when they use different map revisions. The admin login is at index.php?p=login.
 
 **Archive server.** Add `--pack-server` to either `install.py web` command to let `tools/pack_server.py` send the archives of All maps instead of PHP (see [Upgrade from 7.1.0 to 7.2.0](#upgrade-from-710-to-720)). The installer then sets `pack_server` in `config.php`, points the site's `.htaccess` at its port (`--pack-port`, 8093 by default), writes `tools/zitrostats-pack.service` for this site with `--pack-user` (the user of the website's PHP, `www-data` by default) and prints the commands that enable it. Without the option PHP sends the archives and nothing else changes.
+
+**Mail worker.** Add `--mail-worker` to `install.py web` on Linux to fill in `tools/zitrostats-mail.service` for this site: the user of the website's PHP (`--php-user`, else `--pack-user`), the full path of PHP (`--php /usr/bin/php`), the site and its private data directory; the installer prints the commands that enable it. The worker sends the e-mails of the game servers (`[Mail] Method = website`, which `install.py game` writes for a game with a database) and the members' notification e-mails. Without the option run `php tools/mail-worker.php --once` every minute as the website's user. Set the sender in **Admin → Mail** either way.
 
 ## Map rotation and map packages
 

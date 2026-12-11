@@ -1,0 +1,131 @@
+# Requirements
+
+What each part of ZitroStats needs to run. Only the game server part is required; the database, the website, the e-mails and the tools are optional, and each section says what turns it on. The commands under [Checking a machine](#checking-a-machine) show what a machine already has.
+
+## Contents
+
+1. [Game server (required)](#game-server-required)
+2. [Database (optional)](#database-optional)
+3. [Website (optional)](#website-optional)
+4. [E-mail (optional)](#e-mail-optional)
+5. [Tools (optional)](#tools-optional)
+6. [Building from source (optional)](#building-from-source-optional)
+7. [Tests (developers)](#tests-developers)
+8. [Checking a machine](#checking-a-machine)
+
+## Game server (required)
+
+| Need | Version | Notes |
+| --- | --- | --- |
+| Soldat Dedicated Server | 2.8.2 (Soldat 1.7.1) | ScriptCore 3 on: `[NETWORK] Scripting=1` and `[ScriptCore3] AllowDlls=1` in `server.ini`. |
+| Windows | x86 or x64 Windows that runs the 32-bit server | `zitrostats_dll.dll` (32-bit) comes with the release and needs no runtime. |
+| Linux | i386 support with 32-bit glibc 2.34 or newer | `zitrostats_dll.so` (i386) comes with the release. Debian/Ubuntu: `dpkg --add-architecture i386 && apt-get update && apt-get install libc6:i386`. An older glibc needs a build from source against it. |
+| Disk | a few hundred MB per server | The data folder (statistics, journal, daily backups for `[Database] BackupDays` days) and the demos of Climb runs. |
+
+Nothing else is needed for statistics kept in files (`[MySQL] Engine = local`, the default).
+
+## Database (optional)
+
+Needed for the website and for statistics in SQL (`[MySQL] Engine = mirror`, `mysql` or `mysql-primary`).
+
+| Need | Version | Notes |
+| --- | --- | --- |
+| MariaDB | 10.6 or newer (tested with 11.4 and the MariaDB of Debian 13) | `utf8mb4`, InnoDB, JSON and window functions. |
+| or MySQL | 8.0.21 or newer (tested with 8.4) | |
+
+- The game speaks the MySQL protocol itself: no `libmysql.dll` or `libmysqlclient.so`. Login methods: `caching_sha2_password`, `mysql_native_password`, `sha256_password`. MariaDB's `ed25519`, PAM and LDAP are not supported.
+- The game connects without TLS: keep the database on the same machine, or reach it through a LAN, a VPN or an SSH tunnel. A user with `REQUIRE SSL` or a server with `require_secure_transport = ON` refuses the game's login.
+- One database for the game servers and the website, with an account for the game (all rights on its database) and one for the website (`install.py grants` prints its rights).
+
+## Website (optional)
+
+| Need | Version | Notes |
+| --- | --- | --- |
+| PHP | 8.1 or newer (tested with 8.4 and 8.5) | PHP-FPM or mod_php. |
+| PHP extensions | `pdo_mysql`, `mbstring`, `iconv`, `zlib`, `openssl`, `ctype`, `json`, `session` | Required. |
+| | `zip` (ZipArchive) | Downloads of maps and the archive of All maps. |
+| | `gd` (with PNG; WebP when available) | Map thumbnails and previews. |
+| | `apcu` | Recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches. Without it those limits are off. |
+| | `opcache` | Recommended for speed. |
+| | `posix` | Optional (Linux): the command-line tools refuse to run as root with it. |
+| Web server | Apache 2.4 (`mod_rewrite`, `mod_headers`; `mod_proxy` + `mod_proxy_http` for the archive server) or nginx with the same rules | The site's `.htaccess` holds the Apache rules. |
+| HTTPS | a certificate (for example Let's Encrypt) | Needed for Steam sign-in, the players' passwords and public reports. |
+| PHP settings | `allow_url_fopen = On` with the `https` wrapper | Steam sign-in checks its answer over HTTPS. |
+| | `upload_max_filesize` / `post_max_size` | At least the sizes allowed in Admin → Settings for uploads of maps and sounds. |
+
+The database above is required for the website. The game servers must write the website's tables: `[MySQL] Engine = mirror` (or `mysql` with `WebsiteTables = 1`).
+
+## E-mail (optional)
+
+E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices of game accounts (a password changed, reset or removed, a recovery address changed), and the notifications members choose in Player account → Privacy → E-mail notifications.
+
+**Through the website (`[Mail] Method = website`, the default since 7.7.0).** The game puts each e-mail into the website's outbox (the table `zs_web_mail`) and the website's mail worker sends it in the member's or the site's language (HTML and plain text). Needed:
+
+- the database and the website above, with `tools/mail.sql` applied (`install.py web` does it) and the game on `Engine = mirror` or `mysql` with `WebsiteTables = 1`;
+- the mail worker: `php tools/mail-worker.php --loop` as a service of the website's user (`tools/zitrostats-mail.service`, systemd), or `php tools/mail-worker.php --once` every minute from a scheduled task (Windows, shared hosting);
+- a way out for the e-mails, chosen in Admin → Mail:
+  - PHP's `mail()`: a mail server on the machine with a `sendmail` program (Postfix, Exim);
+  - or an SMTP server: STARTTLS (587) or TLS (465), `AUTH PLAIN` or `LOGIN`; its password goes into `config.php` only (`'mail' => ['smtp_pass' => '...']`). A login without TLS is refused except to the same machine;
+- a sender address of your own domain with SPF, DKIM (for example OpenDKIM) and DMARC, or the e-mails end in spam.
+
+**Straight from the game (`Method = curl`, `sendmail` or `command`).** No website needed:
+
+- `curl`: the `curl` program (7.68 or newer) and an SMTP server with its login in `[Mail]`;
+- `sendmail`: a local mail server with a `sendmail` program (Postfix, Exim);
+- `command`: any program that reads the message on its standard input.
+
+## Tools (optional)
+
+| Tool | Needs |
+| --- | --- |
+| `install.py` (installer) | Python 3.9 or newer, standard library. |
+| `install.py --db-setup` / `install.py database` | PyMySQL (`python3-pymysql`, or `py -3 -m pip install PyMySQL`) and an administrator login of MariaDB. |
+| Map rotation worker (`tools/map_rotation.py`, `map_assets.py`, `map_share.py`) | Python 3.9 or newer with Pillow (`python3-pil`, or `py -3 -m pip install Pillow`). |
+| Archive server (`website/tools/pack_server.py`) | Python 3.9 or newer, standard library; Apache `mod_proxy_http`. |
+| Climb record webhook (`tools/climb_wr_webhook.py`), server monitor (`tools/server_monitor.py`) | Python 3.9 or newer, standard library. |
+| Services | systemd on Linux (example units in `tools/` and `website/tools/`); Task Scheduler on Windows. |
+
+## Building from source (optional)
+
+| Need | Notes |
+| --- | --- |
+| Free Pascal 3.2.2 for i386 | Windows: the i386-win32 compiler (`source_dll/build.bat`). Linux: the official `fpc-3.2.2.i386-linux.tar` with every package the library uses (the i386 packages of Debian and Ubuntu lack some), `binutils` and `libc6-dev-i386` (`source_dll/build.sh`). |
+
+## Tests (developers)
+
+| Tests | Need |
+| --- | --- |
+| Library (`source_dll/tests`, `run_tests.bat`) | Free Pascal 3.2.2 i386. The SQL tests (`test_mysql`, `test_sqldb`, `test_climb_*`, `test_maplists_mysql`, `test_webops_mysql`, `test_account_directory`, `test_mail_outbox`) need a disposable MariaDB; `test_mysql` also takes a PHP executable. |
+| Website (`tests/website/*.php`) | PHP CLI with the extensions above (SQLite PDO for a few tests). |
+| Replay viewer (`tests/website/*.cjs`) | Node.js 18 or newer. |
+| Browser tests (`tests/website/*.py`) | Python with Playwright and a running copy of the site. |
+| Installer and tools (`tests/*.py`) | Python 3.9 or newer; the database cases of `installer_database.py` need a disposable MariaDB (`ZITRO_TEST_MYSQL_PORT`). |
+
+## Checking a machine
+
+Linux:
+
+```sh
+# the game: 32-bit glibc (2.34 or newer)
+/lib/i386-linux-gnu/libc.so.6 | head -n 1
+# the database
+mariadb --version
+# the website: PHP and its extensions
+php -v | head -n 1
+php -m | grep -Ei '^(pdo_mysql|mbstring|iconv|zlib|openssl|ctype|json|session|zip|gd|apcu|zend opcache|posix)$'
+# e-mail: a local mail server for mail() or Method = sendmail
+command -v sendmail && postconf -h myhostname
+# the tools
+python3 --version
+python3 -c "import pymysql; print('PyMySQL', pymysql.__version__)"
+python3 -c "import PIL; print('Pillow', PIL.__version__)"
+```
+
+Windows (PowerShell):
+
+```powershell
+php -v
+php -m
+py -3 --version
+py -3 -c "import pymysql, PIL; print('PyMySQL and Pillow present')"
+```

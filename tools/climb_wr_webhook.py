@@ -3,13 +3,16 @@
 
 A record is an approved run with the record flag (zs_climb_runs.flag_bits & 1). The records are read with the
 `mysql` client as the user that runs this script (root through the socket on a Debian server), so no password
-is stored here. The ids already announced are kept in a state file; the first run only remembers the records
-that exist (no flood of old ones). A run approved later than newer runs is still announced once. Without a URL
-the script does nothing, so its timer can stay installed but switched off until a URL is set.
+is stored here. The ids already announced are kept in a state file, written again after every message the
+webhook took (a run stopped in the middle of several records does not announce the sent ones again); the first run
+only remembers the records that exist (no flood of old ones). A run approved later than newer runs is still announced
+once. Without a URL the script does nothing, so its timer can stay installed but switched off until a URL is set.
 
 Config (JSON, --config, default /etc/soldat-dual/wr-webhook.json):
   {"url": "https://discord.com/api/webhooks/...", "database": "soldat_stats", "servers": [1],
    "site": "https://soldat.example.org", "names": {"1": "Climb"}}
+With "idempotency": true every message also carries the header Idempotency-Key: zitrostats-wr-<run>@<server>, for a
+service that drops a repeated key (Discord does not use it).
 
   python3 climb_wr_webhook.py [--config FILE] [--state FILE] [--dry-run]
 """
@@ -77,9 +80,11 @@ def message(r, cfg):
     return {'content': text, 'allowed_mentions': {'parse': []}}
 
 
-def post(url, payload):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST',
-                                 headers={'Content-Type': 'application/json', 'User-Agent': 'ZitroStats-WR-Webhook/7.0'})
+def post(url, payload, key=None):
+    headers = {'Content-Type': 'application/json', 'User-Agent': 'ZitroStats-WR-Webhook/7.0'}
+    if key:
+        headers['Idempotency-Key'] = key
+    req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return 200 <= resp.status < 300
@@ -91,6 +96,15 @@ def post(url, payload):
     except OSError as e:
         print('webhook unreachable: %s' % e, file=sys.stderr)
         return False
+
+
+def save(state_file, state, now):
+    """Puts the state in place at once (a new file renamed over the old one); ids older than KEEP_SECONDS are left out."""
+    kept = dict(state, announced={k: t for k, t in state.get('announced', {}).items() if now - t < KEEP_SECONDS})
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state_file.with_suffix('.tmp')
+    tmp.write_text(json.dumps(kept), encoding='utf-8')
+    tmp.replace(state_file)
 
 
 def main():
@@ -127,18 +141,16 @@ def main():
             if a.dry_run:
                 print(payload['content'])
                 continue
-            if not post(url, payload):
+            if not post(url, payload, 'zitrostats-wr-' + key if cfg.get('idempotency') else None):
                 break  # tried again at the next run
             seen[key] = now
+            # kept at once: a run stopped later in this batch (a timeout, a restart) does not send this record again
+            save(state_file, state, now)
             print('sent:', payload['content'].splitlines()[0])
             time.sleep(1)
     if a.dry_run:
         return 0
-    state['announced'] = {k: t for k, t in state['announced'].items() if now - t < KEEP_SECONDS}
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_file.with_suffix('.tmp')
-    tmp.write_text(json.dumps(state), encoding='utf-8')
-    tmp.replace(state_file)
+    save(state_file, state, now)
     return 0
 
 

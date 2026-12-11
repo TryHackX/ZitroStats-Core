@@ -92,12 +92,15 @@ function follow_state(string $json): array
         if (is_array($w) && count($w) === 2) $wait[(int) $w[0]] = (int) $w[1];
     }
     return ['from'=>(int) ($s['from'] ?? 0), 'band'=>(int) ($s['band'] ?? 0), 'up'=>(int) ($s['up'] ?? 0), 'wait'=>$wait,
-        'ach'=>is_array($s['ach'] ?? null) ? array_values(array_filter($s['ach'], 'is_string')) : null];
+        'ach'=>is_array($s['ach'] ?? null) ? array_values(array_filter($s['ach'], 'is_string')) : null, 'runs'=>!empty($s['runs'])];
 }
 
 function follow_state_text(array $s): string
 {
     $out = ['from'=>$s['from'], 'band'=>$s['band'], 'up'=>$s['up']];
+    // 7.7.0 (audit WWW-36): from was read from the runs of the server (follow_state_start): a start of 0 (no runs yet)
+    // is a start, not an unknown one
+    if (!empty($s['runs'])) $out['runs'] = 1;
     if ($s['ach'] !== null) $out['ach'] = array_slice($s['ach'], -80);
     // the newest runs that wait, as many as the column holds (2000 characters)
     $wait = $s['wait'];
@@ -119,7 +122,10 @@ function follow_state_start(int $sid, int $pid): array
 {
     $s = ['from'=>0, 'band'=>0, 'up'=>time(), 'wait'=>[], 'ach'=>null];
     if (follow_climb($sid)) {
-        if (has_table('zs_climb_runs')) $s['from'] = (int) val('SELECT COALESCE(MAX(run_id), 0) FROM zs_climb_runs WHERE server_id=?', [$sid]);
+        if (has_table('zs_climb_runs')) {
+            $s['from'] = (int) val('SELECT COALESCE(MAX(run_id), 0) FROM zs_climb_runs WHERE server_id=?', [$sid]);
+            $s['runs'] = true;
+        }
         return $s;
     }
     $p = follow_stats($sid, [$pid])[$pid] ?? null;
@@ -598,10 +604,12 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
     }
     $fresh = $mark === null;
     if ($fresh) {
-        // the first look at the server: from the start of the follows of it (none: from now on)
+        // the first look at the server: from the start of the follows of it (none: from now on). 7.7.0 (audit WWW-36):
+        // a follow begun before the server's first run starts at 0; a 0 not read from the runs (a follow of before
+        // 7.7.0, a server without the table of runs then) still means from now on
         $last = $max;
         foreach ($followed as $f) {
-            if ($f['st']['from'] > 0) $last = min($last, $f['st']['from']);
+            if ($f['st']['from'] > 0 || !empty($f['st']['runs'])) $last = min($last, $f['st']['from']);
         }
         $mark = ['last_run'=>$last, 'max_seen'=>$max, 'waiting'=>''];
     }

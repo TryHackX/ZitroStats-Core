@@ -369,14 +369,20 @@ begin
     if (Idx >= 0) and Cfg.SeasonBroadcast then
     begin
       Broadcast(Format('Season %d is over!', [DB.Seasons[Idx].Id]), CLR_HEADER);
-      for k := 0 to Min(2, High(DB.Seasons[Idx].Entries)) do
-      begin
-        { Format of FPC has no "+" flag: it printed the name again instead of the points }
-        Line := IntToStr(DB.Seasons[Idx].Entries[k].SeasonPoints);
-        if DB.Seasons[Idx].Entries[k].SeasonPoints >= 0 then
-          Line := '+' + Line;
-        Broadcast(Format('  %d. %s  %s pts', [k + 1, DB.Seasons[Idx].Entries[k].Name, Line]), CLR_TOP1);
-      end;
+      if Cfg.ClimbEnabled and (Length(DB.Seasons[Idx].Climb) > 0) then
+        { 7.7.0: a climb server announces the podium of its climb season, as !seasons and !topseason show it }
+        for k := 0 to Min(2, High(DB.Seasons[Idx].Climb)) do
+          Broadcast(Format('  %d. %s  %.1f climb points', [k + 1, DB.Seasons[Idx].Climb[k].Name,
+            DB.Seasons[Idx].Climb[k].Points]), CLR_TOP1)
+      else
+        for k := 0 to Min(2, High(DB.Seasons[Idx].Entries)) do
+        begin
+          { Format of FPC has no "+" flag: it printed the name again instead of the points }
+          Line := IntToStr(DB.Seasons[Idx].Entries[k].SeasonPoints);
+          if DB.Seasons[Idx].Entries[k].SeasonPoints >= 0 then
+            Line := '+' + Line;
+          Broadcast(Format('  %d. %s  %s pts', [k + 1, DB.Seasons[Idx].Entries[k].Name, Line]), CLR_TOP1);
+        end;
     end;
   end;
   { SeasonPointsReset = soft or hard changes the points of the players online too }

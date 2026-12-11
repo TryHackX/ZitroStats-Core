@@ -300,5 +300,28 @@ class PackServerTest(unittest.TestCase):
             self.assertEqual((small['size'], small['tail'].hex()), (php['small_size'], php['small_tail']))
 
 
+class InsideFolderTest(unittest.TestCase):
+    """7.7.0 (audit WWW-04): a file of an archive is read only from its own folder (no server needed)."""
+
+    def test_links_out_of_the_folder(self):
+        tmp = Path(tempfile.mkdtemp(prefix='zs-inside-'))
+        try:
+            (tmp / 'maps').mkdir()
+            (tmp / 'secret').mkdir()
+            (tmp / 'maps' / 'a.pms').write_bytes(b'a' * 10)
+            (tmp / 'secret' / 'b.pms').write_bytes(b'b' * 10)
+            self.assertTrue(ps.inside_folder(str(tmp / 'maps' / 'a.pms')))
+            self.assertFalse(ps.inside_folder(str(tmp / 'maps' / 'missing.pms')))
+            try:
+                os.symlink(tmp / 'secret' / 'b.pms', tmp / 'maps' / 'out.pms')
+                os.symlink(tmp / 'maps' / 'a.pms', tmp / 'maps' / 'same.pms')
+            except (OSError, NotImplementedError):
+                self.skipTest('no links can be made here')
+            self.assertFalse(ps.inside_folder(str(tmp / 'maps' / 'out.pms')))
+            self.assertTrue(ps.inside_folder(str(tmp / 'maps' / 'same.pms')))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

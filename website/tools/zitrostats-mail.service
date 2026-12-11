@@ -1,0 +1,59 @@
+# ZitroStats mail worker (tools/mail-worker.php): sends the e-mails of the game servers ([Mail] Method = website) and the
+# notifications of the website from the queue zs_web_mail.
+#
+# install.py web --mail-worker fills this in for its site. Otherwise set the user of the website's PHP (it reads
+# config.php and writes data_dir) and the paths, then:
+#   sudo cp tools/zitrostats-mail.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-mail
+#   journalctl -u zitrostats-mail -n 20
+# Admin -> Mail shows whether it runs.
+#
+# Sending: with Admin -> Mail -> Sending = SMTP server (for example the local postfix: 127.0.0.1, port 25, no
+# encryption) the sandbox below stays as it is. With PHP mail() the local sendmail drops the e-mail into the queue of
+# the mail server through a setgid program (postdrop of postfix): then remove NoNewPrivileges=true and set
+# ProtectSystem=full instead of strict (or add ReadWritePaths=/var/spool/postfix/maildrop and keep the rest).
+[Unit]
+Description=ZitroStats mail worker
+After=network.target mariadb.service mysql.service postfix.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=www-data
+# config.php outside the web root (as the PHP of the website is told): its path here too
+#Environment=ZS_WEB_CONFIG=/etc/zitrostats/config.php
+ExecStart=/usr/bin/php /var/www/zitrostats/tools/mail-worker.php --loop --quiet --max-seconds=3600
+# a pass ends every hour on purpose: a fresh PHP process; a database that went away ends it too
+Restart=always
+RestartSec=5
+Nice=5
+TasksMax=16
+MemoryMax=256M
+
+# Hardening: everything is read-only for the service but data_dir; no privileges, no capabilities.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/zitrostats
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

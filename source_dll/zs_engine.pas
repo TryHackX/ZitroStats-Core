@@ -440,6 +440,7 @@ type
 
   TCoopChain = record
     Active, Held, Thrown: Boolean;
+    Paused: Boolean;   { 7.7.0: the game was paused during the run (CRF_PAUSED, as a solo run) }
     StartTick, LastTick, DropTick, DropSlot, Count, MapSerial, Ended, LastTicks: LongInt;
     Route: LongWord;
     Links: array of TCoopLink;
@@ -475,6 +476,8 @@ type
     FEvents: TEventQueue;
     FInputClosed: LongInt;
     FEventsDropped: LongInt;
+    FEventsShed: LongInt;      { 7.7.0: dropped because the queue was over EVENTS_SOFT_LIMIT / EVENTS_HARD_LIMIT }
+    FShedReported: LongInt;    { the part of FEventsShed the console has already heard of }
     FActionLock: TRTLCriticalSection;
     FActions: TZSActionArray;
     FActionCount: LongInt;
@@ -529,6 +532,11 @@ type
     FWebDecisionId: Int64;
     FWebAnswers: TWebAnswers;
     FBackupWebId: Int64;
+    { 7.7.0: a restore of local files answers the website once its snapshot is on the disk (PollResults) }
+    FRestoreWebId: Int64;
+    FRestoreWhat: AnsiString;
+    FRestoreSaving: Boolean;
+    FRestoreUnsaved: Boolean;  { its snapshot failed: written again once a minute until it is on the disk }
     FBackupsJson: AnsiString;
     FBackupsListedMs: Int64;
     FExpireDay: LongInt;
@@ -687,6 +695,7 @@ type
     function GetEventsQueued: LongInt;
     procedure LoadData;
     function StopLoading: Boolean;
+    procedure ReportShedEvents;
     procedure ArchiveDamagedFiles;
     function AutoRestoreBackup: Boolean;
     function ApiTryLock: Boolean;
@@ -962,6 +971,7 @@ type
     { LinkServerDemos: the runs whose demo is not cut yet go to the thread that cuts them }
     procedure ClimbQueueDemoCuts;
     procedure ClimbOnTape(var E: TZSEvent);
+    procedure ClimbReplayNotWritten(RunId: LongInt; const Why: AnsiString);
     procedure ClimbSyncRunCounter;
     function ClimbAddRun(var Rec: TClimbRunRec): LongInt;
     function ClimbMode(S: LongInt): LongInt;
@@ -1688,6 +1698,23 @@ begin
   Result.SendmailPath := Cfg.MailSendmailPath;
   Result.CommandTemplate := Cfg.MailCommand;
   Result.TimeoutSeconds := Cfg.MailTimeoutSeconds;
+  { 7.7.0: Method = website - the outbox is in the database of the website tables }
+  Result.SqlHost := '';
+  Result.SqlDatabase := '';
+  Result.SqlUser := '';
+  Result.SqlPassword := '';
+  Result.SqlServerKey := '';
+  Result.SqlPort := 0;
+  Result.ServerId := Cfg.MySQLServerID;
+  if Cfg.MySQLEnabled then
+  begin
+    Result.SqlHost := Cfg.MySQLHost;
+    Result.SqlPort := Cfg.MySQLPort;
+    Result.SqlDatabase := Cfg.MySQLDatabase;
+    Result.SqlUser := Cfg.MySQLUser;
+    Result.SqlPassword := Cfg.MySQLPassword;
+    Result.SqlServerKey := Cfg.MySQLServerPublicKey;
+  end;
 end;
 
 { Limit this pass to the backlog at entry so new arrivals cannot starve the timers. }
@@ -1802,6 +1829,7 @@ begin
           ClimbRescoreAll;
         end;
         Timers;
+        ReportShedEvents;
       except
         on Ex: Exception do
           ReportError('timers', Ex);
@@ -1909,6 +1937,31 @@ begin
   end;
 end;
 
+const
+  { 7.7.0: the events wait in memory while the worker cannot take them (Engine = mysql-primary waits for its
+    database at the start; an operation that holds the state). A 32-bit game process must not run out of memory
+    for them: over the first limit the high-volume events (samples, shots) are dropped and counted, over the
+    second everything but what keeps the players, their teams, the map and the admins right. An event takes
+    about 180 bytes: the first limit is about 35 MB (a stall of minutes on a full server; the 100010 samples
+    of test_fix_ws2 ZSE1-09 all stay), a full queue about 90 MB. }
+  EVENTS_SOFT_LIMIT = 200000;
+  EVENTS_HARD_LIMIT = 500000;
+
+{ 7.7.0: the console hears of events PushEvent dropped over the limits of the queue (on the worker, never on
+  the game thread): once when it starts and again for every further 10000 }
+procedure TZSEngine.ReportShedEvents;
+var
+  Shed: LongInt;
+begin
+  Shed := InterlockedCompareExchange(FEventsShed, 0, 0);
+  if (Shed = 0) or ((FShedReported > 0) and (Shed - FShedReported < 10000)) then
+    Exit;
+  FShedReported := Shed;
+  WriteServer(Format('[ZitroStats] WARNING: %d events dropped so far: %d waited in memory while the statistics ' +
+    'could not take them (see the database messages above)', [Shed, FEvents.Pending]));
+  Audit(Format('events: %d dropped over the queue limit (%d / %d)', [Shed, EVENTS_SOFT_LIMIT, EVENTS_HARD_LIMIT]));
+end;
+
 procedure TZSEngine.LoadData;
 var
   St: TStoreState;
@@ -1955,6 +2008,7 @@ begin
         if FStopping then Break;
         Sleep(100);
       end; finally EnterCriticalSection(StateLock); end;
+      ReportShedEvents;
     until StopLoading;
     if StopLoading then begin ClearStoreState(St); Exit; end;
     DB.TakeState(St);
@@ -1969,6 +2023,7 @@ begin
       LeaveCriticalSection(StateLock);
       try for Retry:=1 to 30 do begin if FStopping then Break; Sleep(100); end;
       finally EnterCriticalSection(StateLock); end;
+      ReportShedEvents;
     until StopLoading;
     if StopLoading then Exit;
     Writer:=TStoreWriter.Create(IO,0);
@@ -2184,6 +2239,7 @@ var
   Maps: TMapProfileArray;
   Count, Version, NextId, Reassigned, NextMap, k: LongInt;
   Phantoms: Int64;
+  Imported: Boolean;
 begin
   Result := False;
   ClearStoreState(St);
@@ -2238,22 +2294,30 @@ begin
 
   Path := ResolvePath(Cfg.LegacyMapsBin);
   Count := 0;
+  { 7.7.0: a maps file that is there but cannot be read stops the import as the accounts file does. Before,
+    the maps started empty and the first snapshot ended the migration for good: the repaired file was never
+    read again. }
+  if not FileExists(Path) then
+    Path := ResolvePath(Cfg.LegacyMapsDb);
   if FileExists(Path) then
   begin
-    if LegacyLoadMapsBin(Path, Maps, Count, Version, Err) then
-    begin
-      if Err <> '' then
-        WriteServer('[ZitroStats] import: ' + Err);
-      WriteServer(Format('[ZitroStats] imported %d maps from %s', [Count, Path]));
-    end
+    if SameFileName(Path, ResolvePath(Cfg.LegacyMapsBin)) then
+      Imported := LegacyLoadMapsBin(Path, Maps, Count, Version, Err)
     else
-      WriteServer('[ZitroStats] import of ' + Path + ' failed: ' + Err + ' (maps start empty)');
-  end
-  else
-  begin
-    Path := ResolvePath(Cfg.LegacyMapsDb);
-    if FileExists(Path) and LegacyImportMapsDb(Path, Maps, Count, Err) then
-      WriteServer(Format('[ZitroStats] imported %d maps from %s', [Count, Path]));
+      Imported := LegacyImportMapsDb(Path, Maps, Count, Err);
+    if not Imported then
+    begin
+      FReadOnly := True;
+      LoadMessage := Err;
+      WriteServer('[ZitroStats] ERROR: import of ' + Path + ' failed: ' + Err +
+        '. Nothing was written; fix or remove the file and restart.');
+      ClearStoreState(St);
+      DB.TakeState(St);
+      Exit(False);
+    end;
+    if Err <> '' then
+      WriteServer('[ZitroStats] import: ' + Err);
+    WriteServer(Format('[ZitroStats] imported %d maps from %s', [Count, Path]));
   end;
   if Count > 0 then
   begin
@@ -2286,9 +2350,22 @@ end;
 procedure TZSEngine.PushEvent(const E: TZSEvent);
 var
   Event: TZSEvent;
+  Waiting: LongInt;
 begin
   if InterlockedCompareExchange(FInputClosed, 0, 0) <> 0 then begin
     InterlockedIncrement(FEventsDropped);
+    Exit;
+  end;
+  Waiting := FEvents.Pending;
+  if (Waiting >= EVENTS_SOFT_LIMIT) and
+     ((E.Kind in [zeSample, zeTick, zeShot, zeBullet, zeRay, zeAmmo, zeLife, zeHeal, zeDamage, zeGrenade,
+       zeKnifeThrow, zeWeapon, zeKit]) or
+      ((Waiting >= EVENTS_HARD_LIMIT) and not (E.Kind in [zeJoin, zeLeave, zeTeam, zeSteamAuth, zeTeamRequest,
+       zeMoveResult, zeMapBefore, zeMapAfter, zeCommand, zeAdmin, zeAuthResult, zeMailResult, zeReloadConfig,
+       zeShutdown, zeBridge]))) then
+  begin
+    InterlockedIncrement(FEventsDropped);
+    InterlockedIncrement(FEventsShed);
     Exit;
   end;
   Event := E;
@@ -2869,6 +2946,10 @@ begin
     FBackupInFlight := True;
     StartSnapshot(SNAP_BACKUP, BackupFileName('auto'));
   end
+  { 7.7.0: a restored state whose snapshot failed is written again (once a minute, FSnapRetryMs), also on a
+    quiet server whose journal stays empty }
+  else if FRestoreUnsaved then
+    StartSnapshot(SNAP_RESTORED, '')
   else if (Writer.JournalBytes >= Int64(Max(1, Cfg.CompactJournalMB)) * 1024 * 1024) or
           ((Writer.JournalBytes > 0) and (NowMs - FLastSnapshotMs >= Int64(Max(5, Cfg.CompactIntervalMinutes)) * 60000)) then
     StartSnapshot(SNAP_ROUTINE, '');
@@ -2922,13 +3003,33 @@ begin
                   RunPendingOpGuarded;
               end;
             SNAP_RESTORED:
-              NotifyAdmins('[ZitroStats] restored database saved.', CLR_GOOD);
+              begin
+                NotifyAdmins('[ZitroStats] restored database saved.', CLR_GOOD);
+                { 7.7.0: the website hears "done" only now }
+                WebAnswer(FRestoreWebId, 'done: ' + FRestoreWhat + ', saved');
+                FRestoreWebId := 0;
+                FRestoreSaving := False;
+                FRestoreUnsaved := False;
+              end;
           end;
         end
         else
         begin
           WriteServer('[ZitroStats] ERROR: snapshot failed: ' + R.Message);
           FSnapRetryMs := MonoMs + 60000;
+          if R.Tag = SNAP_RESTORED then
+          begin
+            { 7.7.0: the restored state is in memory, not on the disk: a restart now would start from the state
+              before the restore. The routine snapshot tries again; the website hears the truth meanwhile. }
+            if not FRestoreUnsaved then
+              NotifyAdmins('[ZitroStats] The restored database could not be saved (' + R.Message + '): it is used ' +
+                'until a restart, the next snapshot tries again.', CLR_BAD);
+            WebAnswer(FRestoreWebId, 'failed: ' + FRestoreWhat + ', but it could not be saved (' + R.Message +
+              '): the game uses it until a restart and tries to save it again');
+            FRestoreWebId := 0;
+            FRestoreSaving := False;
+            FRestoreUnsaved := True;
+          end;
           if (R.Tag = SNAP_MANUAL) and (BackupAsker >= 0) then
           begin
             if BackupAsker > 0 then
@@ -2988,6 +3089,12 @@ begin
               Say(SaveRequests[0].Asker, '[ZitroStats] All changes are written.', CLR_GOOD);
           Delete(SaveRequests, 0, 1);
         end;
+      end
+      { 7.7.0: the replay of a climb run (tag -RunId, ClimbOnTape): a write that failed takes the replay back }
+      else if (R.Kind = sjWriteFile) and (R.Tag < 0) then
+      begin
+        if not R.Ok then
+          ClimbReplayNotWritten(-R.Tag, R.Message);
       end
       else if not R.Ok then
       begin

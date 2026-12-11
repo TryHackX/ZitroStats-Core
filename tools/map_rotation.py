@@ -505,9 +505,15 @@ class Worker:
         name,text,at=job.get('name'),job.get('text'),job.get('at')
         require(isinstance(name,str) and isinstance(text,str) and 0<len(name)<=24 and 0<len(text)<=120,'Invalid chat line')
         require(not any(ord(c)<32 or 0x7f<=ord(c)<0xa0 or c in '\u2028\u2029' for c in name+text),'Invalid chat line')
-        if not isinstance(at,int) or isinstance(at,bool) or time.time()-at>WEBCHAT_FRESH: return
+        # 7.7.0 (audit WWW-08): a line dropped here leaves the reason in the worker's log (never its text): the website
+        # says only that it handed the line over
+        if not isinstance(at,int) or isinstance(at,bool) or time.time()-at>WEBCHAT_FRESH:
+            print('Website chat: a line older than %d s was dropped'%WEBCHAT_FRESH,file=sys.stderr,flush=True)
+            return
         # a game that reads no lines (stopped, or an older library) does not collect them without end
-        if sum(1 for _ in self.script.glob('webchat-*.txt'))>=WEBCHAT_PENDING: return
+        if sum(1 for _ in self.script.glob('webchat-*.txt'))>=WEBCHAT_PENDING:
+            print('Website chat: %d lines wait for the game, a new one was dropped'%WEBCHAT_PENDING,file=sys.stderr,flush=True)
+            return
         atomic(self.script/('webchat-%013d-%s.txt'%(time.time_ns()//1000000,job['id'][:8])),(name+'\n'+text+'\n').encode('utf-8'))
 
     def due(self):
@@ -541,7 +547,7 @@ class Worker:
                 if job.get('action')=='say':
                     # a chat line leaves no result: the website does not wait for one
                     try: self.say(job)
-                    except Exception: pass
+                    except Exception as exc: print('Website chat: a line was dropped: %s'%str(exc)[:120],file=sys.stderr,flush=True)
                 elif not result.exists():
                     note=self.apply(job)
                     extra={}

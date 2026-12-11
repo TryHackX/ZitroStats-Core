@@ -302,9 +302,11 @@ begin
   { 7.5.0: the columns the copy adds to an older table - not marked, gives points (RankedMaps = all) }
   Check('zs_climb_maps 7.5.0: ranked 0, scores 1', WaitFor('SELECT CONCAT(ranked, '' '', scores) ' +
     'FROM zs_climb_maps WHERE server_id = ' + IntToStr(SID) + ' AND map_name = ''climb_sql''', '0 1', 20));
-  S := Scalar('SELECT CONCAT(rank_pos, '' '', ROUND(points, 1), '' '', status, '' '', best_ms) FROM zs_climb_times t ' +
-    'WHERE server_id = ' + IntToStr(SID) + ' AND best_ticks = 3000');
-  Check('zs_climb_times: Alice first, 10 points, waits, 50000 ms (' + S + ')', S = '1 10.0 pending 50000');
+  { 7.7.0 (B-08): the points are compared as a number in SQL - CONCAT of ROUND(points, 1) gives "10.0" on MariaDB
+    and "10" on MySQL 8.4, which is the same value }
+  S := Scalar('SELECT CONCAT(rank_pos, '' '', IF(ABS(points - 10) < 0.05, ''10pts'', CONCAT(''points='', points)), '' '', ' +
+    'status, '' '', best_ms) FROM zs_climb_times t WHERE server_id = ' + IntToStr(SID) + ' AND best_ticks = 3000');
+  Check('zs_climb_times: Alice first, 10 points, waits, 50000 ms (' + S + ')', S = '1 10pts pending 50000');
   S := Scalar('SELECT CONCAT(status, '' '', flags, '' '', player_name) FROM zs_climb_runs WHERE server_id = ' +
     IntToStr(SID) + ' AND run_id = 1');
   Check('zs_climb_runs: Alice''s record waits (' + S + ')', Pos('pending record', S) = 1);

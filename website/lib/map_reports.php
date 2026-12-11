@@ -70,6 +70,20 @@ function map_report_form(string $map): void
     echo '</div><button class="primary" name="report" value="1">' . site_icon('flag') . h(t('report_send')) . '</button></div></form></details>';
 }
 
+// The reports of a sender (its account or its network) in the last five minutes, of runs and of maps together.
+// 7.7.0 (audit WWW-15): one count for both forms (a report of a run counted only the runs before), so the order of
+// the kinds changes nothing.
+function report_senders_recent(string $actor, string $network): int
+{
+    $n = 0;
+    foreach (['zs_web_map_reports', 'zs_web_run_reports'] as $table) {
+        if (!has_table($table)) continue;
+        $n += (int) val("SELECT COUNT(*) FROM $table WHERE created>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AND (actor=UNHEX(?) OR network=UNHEX(?))",
+            [$actor, $network]);
+    }
+    return $n;
+}
+
 function submit_map_report(string $map): void
 {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['map_report'])) return;
@@ -106,12 +120,7 @@ function submit_map_report(string $map): void
                 $blocked = (bool) val('SELECT banned FROM zs_web_report_senders WHERE sender=UNHEX(?) FOR UPDATE', [$key]) || $blocked;
             }
             // the limit counts the reports of runs and of maps together
-            $recent = (int) val('SELECT COUNT(*) FROM zs_web_map_reports WHERE created>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AND (actor=UNHEX(?) OR network=UNHEX(?))',
-                [$actor, $network]);
-            if (has_table('zs_web_run_reports')) {
-                $recent += (int) val('SELECT COUNT(*) FROM zs_web_run_reports WHERE created>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AND (actor=UNHEX(?) OR network=UNHEX(?))',
-                    [$actor, $network]);
-            }
+            $recent = report_senders_recent($actor, $network);
             $daily = (int) val('SELECT COUNT(*) FROM zs_web_map_reports WHERE created>=UTC_TIMESTAMP()-INTERVAL 1 DAY AND (actor=UNHEX(?) OR network=UNHEX(?))',
                 [$actor, $network]);
             if ($blocked) $message = 'report_blocked';

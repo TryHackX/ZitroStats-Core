@@ -83,10 +83,11 @@ function admin_op_answer(array $d): array
     switch ($kind) {
         case 'ok':
             // 7.5.0 says "ok" when it takes the operation, then "done" or "failed"; a library of 7.4.0 only "ok" (the resets
-            // of maps): an "ok" of another operation that never ended means the game stopped meanwhile
+            // of maps): an "ok" of another operation that never ended means the game stopped meanwhile. 7.7.0 (audit
+            // WWW-35): only "done" says that it ran; a reset of maps without it is unknown too (in its own words: the
+            // game may have stopped, or its library is older)
             if (server_op_since($d, 'applied_at') <= SERVER_OP_STUCK) return $answer('info', 'waiting', t('op_accepted', $at), $detail, true);
-            return in_array($d['action'] ?? '', ['mapreset', 'mapsreset'], true) ? $answer('ok', 'done', t('op_accepted_old', $at), $detail, false)
-                : $answer('warn', 'unknown', t('op_stuck', $at), $detail, false);
+            return $answer('warn', 'unknown', t(in_array($d['action'] ?? '', ['mapreset', 'mapsreset'], true) ? 'op_accepted_old' : 'op_stuck', $at), $detail, false);
         case 'done':
             return $answer('ok', 'done', t('op_done', $at), $detail, false, $at);
         case 'failed':
@@ -594,10 +595,40 @@ function data_resets(int $sid, string $server, bool $busy): void
             echo '</ul>';
             if (count($found) > 10) echo '<p class="small dim">' . h(t('rs_player_more', 10)) . '</p>';
         }
+    } else {
+        // 7.7.0: before a search, the accounts of the server and the players seen last (a click searches one; the
+        // button of the reset is only in the result, with its question)
+        $sum = row('SELECT COUNT(*) n, COALESCE(SUM(last_seen >= ?), 0) recent FROM zs_players WHERE server_id = ?',
+            [date('Y-m-d H:i:s', time() - 30 * 86400), $sid]) ?? [];
+        echo stat_tiles([t('accounts') => fmt_num($sum['n'] ?? 0), t('rs_active_30') => fmt_num($sum['recent'] ?? 0)]);
+        $recent = rows('SELECT profile_id, name, last_seen FROM zs_players WHERE server_id = ? ORDER BY last_seen DESC, profile_id DESC LIMIT 5', [$sid]);
+        if ($recent) {
+            echo '<h3>' . site_icon('clock') . h(t('rs_player_recent')) . '</h3><ul class="data-recent">';
+            foreach ($recent as $p) {
+                $id = (int) $p['profile_id'];
+                echo '<li><a href="' . h(url(['p' => 'admin', 'a' => 'data', 'tab' => 'resets', 'q' => '#' . $id]) . '#player-reset') . '">' . h($p['name'])
+                    . '</a> <span class="dim small">#' . $id . ' · ' . h(fmt_date($p['last_seen'], false)) . '</span></li>';
+            }
+            echo '</ul>';
+        }
     }
     echo '</section>';
     // every map
     echo '<section class="card data-card" id="maps-reset"><h2>' . site_icon('maps') . h(t('rs_maps_title')) . '</h2><p class="dim">' . h(t('rs_maps_help')) . '</p>';
+    // 7.7.0: what the reset of every map clears, as the cards of the players and of the server show theirs
+    $m = has_table('zs_maps') ? row('SELECT COUNT(*) n, COALESCE(SUM(plays), 0) plays, COALESCE(SUM(playtime_sec), 0) secs FROM zs_maps WHERE server_id = ?', [$sid]) : null;
+    echo stat_tiles([t('maps') => fmt_num($m['n'] ?? 0), t('plays') => fmt_num($m['plays'] ?? 0), t('st_playtime_sec') => fmt_hours($m['secs'] ?? 0)]);
+    // the maps played most, as the card of one player lists the players seen last (a click opens the map, where the
+    // button of the reset of one map is)
+    $most = has_table('zs_maps') ? rows('SELECT name, plays, playtime_sec FROM zs_maps WHERE server_id = ? AND plays > 0 ORDER BY plays DESC, playtime_sec DESC, name LIMIT 5', [$sid]) : [];
+    if ($most) {
+        echo '<h3>' . site_icon('chart') . h(t('most_played')) . '</h3><ul class="data-recent">';
+        foreach ($most as $mp) {
+            echo '<li><a href="' . h(url(['p' => 'map', 'map' => (string) $mp['name']])) . '">' . h((string) $mp['name']) . '</a> <span class="dim small">'
+                . h(count_label((int) $mp['plays'], 'match', 'matches', 'mecz', 'mecze', 'meczów')) . ' · ' . h(fmt_hours((int) $mp['playtime_sec'])) . '</span></li>';
+        }
+        echo '</ul>';
+    }
     $last = map_reset_last($sid);
     if ($last !== null) {
         $a = admin_op_answer($last);

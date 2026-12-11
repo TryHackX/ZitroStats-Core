@@ -6,6 +6,10 @@ that must run, the website answering, the archive server of the website answerin
 game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
 game runs). One mail per alarm at most every --repeat hours,
 and one when it clears; the mail goes to root through sendmail (/etc/aliases says where root's mail goes).
+A unit named in --units must be installed and running. Without --units the default set is checked, and a unit of it
+that is not installed is skipped. A unit that goes away while its alarm stands keeps the alarm until it runs again,
+and so do the data and archive alarms of a game or archive server that stopped or went away: what cannot be checked
+is never reported as cleared.
 
   python3 server_monitor.py [--units u1,u2] [--site URL] [--database soldat_stats] [--dry-run]
 """
@@ -20,7 +24,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,'
-                 'zitrostats-rotation-rscs,zitrostats-pack')
+                 'zitrostats-rotation-rscs,zitrostats-pack,zitrostats-mail')
 PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
 GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
 
@@ -50,10 +54,14 @@ def disks(limit):
     return found
 
 
-def stale(database, minutes):
+def stale(database, minutes, standing=()):
     found = {}
     for unit, sid in GAMES.items():
         if not exists(unit) or not active(unit):
+            # not measured while the game is down or gone: an alarm that stands is not over until fresh data comes
+            if 'data:%d' % sid in standing:
+                found['data:%d' % sid] = 'the statistics of server %d (%s) are not checked: its game is not running' % (
+                    sid, unit)
             continue
         sql = 'SELECT TIMESTAMPDIFF(MINUTE, updated_at, NOW()) FROM zs_server WHERE server_id = %d' % sid
         r = subprocess.run(['mysql', '--batch', '--skip-column-names', '-e', sql, database], capture_output=True, text=True)
@@ -80,9 +88,12 @@ def site_down(url):
         return {'site': '%s does not answer: %s' % (url, e)}
 
 
-def pack_down(url):
+def pack_down(url, standing=()):
     """The archive server answers its health check (only while its unit runs: a stopped one is a unit alarm)."""
     if not exists(PACK_UNIT) or not active(PACK_UNIT):
+        # an alarm from before the unit stopped or went away stays until the archive server answers again
+        if 'pack' in standing:
+            return {'pack': 'the archive server (%s) is not checked: %s is not running' % (url, PACK_UNIT)}
         return {}
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
@@ -105,7 +116,8 @@ def mail(subject, body, dry):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--disk', type=float, default=90)
-    ap.add_argument('--units', default=DEFAULT_UNITS)
+    ap.add_argument('--units', default=None, help='the units that must run (default: those of %s that are installed)'
+                    % DEFAULT_UNITS)
     ap.add_argument('--site', default='')
     ap.add_argument('--pack-url', default='http://127.0.0.1:8093/health')
     ap.add_argument('--database', default='soldat_stats')
@@ -115,16 +127,22 @@ def main():
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args()
     host = os.uname().nodename
-    problems = disks(a.disk)
-    for unit in [u.strip() for u in a.units.split(',') if u.strip()]:
-        if exists(unit) and not active(unit):
-            problems['unit:' + unit] = '%s is not running' % unit
-    if a.site:
-        problems.update(site_down(a.site))
-    problems.update(pack_down(a.pack_url))
-    problems.update(stale(a.database, a.stale))
     state_file = Path(a.state)
     state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}
+    problems = disks(a.disk)
+    required = a.units is not None
+    for unit in [u.strip() for u in (a.units if required else DEFAULT_UNITS).split(',') if u.strip()]:
+        key = 'unit:' + unit
+        if exists(unit):
+            if not active(unit):
+                problems[key] = '%s is not running' % unit
+        elif required or key in state:
+            # named in --units, or down before it went away: the alarm stays until the unit runs again
+            problems[key] = '%s is not installed' % unit
+    if a.site:
+        problems.update(site_down(a.site))
+    problems.update(pack_down(a.pack_url, state))
+    problems.update(stale(a.database, a.stale, state))
     now = int(time.time())
     due = {k: v for k, v in problems.items() if now - state.get(k, 0) >= a.repeat * 3600}
     cleared = [k for k in state if k not in problems]

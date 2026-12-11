@@ -55,6 +55,9 @@ type
       run goes on through its loads (its tape is never cut short) }
     RunEnd: LongInt;
     SaveRun: Boolean;
+    { 7.7.0: the SAVE attempt has moved since its start (a full restart and a capture end it): only such an
+      attempt keeps its tape through deaths and loads - a SAVE climber who stands idle keeps the short one }
+    SaveBegun: Boolean;
   end;
 
 
@@ -281,7 +284,8 @@ begin
   Max_ := ClimbTapeMax;
   if Max_ < 1 then
     Exit;
-  if (P.State <> ST_RUNNING) and not P.SaveRun and (Tick - P.RunEnd > OLD_TAPE_TICKS) and (Max_ > IDLE_TAPE_TICKS) then
+  if (P.State <> ST_RUNNING) and not (P.SaveRun and P.SaveBegun) and (Tick - P.RunEnd > OLD_TAPE_TICKS) and
+     (Max_ > IDLE_TAPE_TICKS) then
   begin
     Max_ := IDLE_TAPE_TICKS;
     { an array grown by a long run goes back to a small one }
@@ -521,6 +525,8 @@ begin
   if Asked then
     TrySave(Slot, Tick, S, Playing);
   P^.SaveRun := ClimbSlotSave[Slot] <> 0;
+  if not P^.SaveRun then
+    P^.SaveBegun := False;
   if Playing then
   begin
     TapeAdd(P^, Tick, S);
@@ -596,6 +602,7 @@ begin
     if P^.RLatched and not P^.HoldSent and (Tick - P^.RDownTick >= ClimbHoldTicks) then
     begin
       P^.HoldSent := True;
+      P^.SaveBegun := False;
       Send(CL_FULLRESET, Slot, Tick, 0, S.X, S.Y);
     end;
   end;
@@ -610,6 +617,8 @@ begin
   begin
     P^.State := ST_RUNNING;
     P^.RunStart := Tick;
+    if P^.SaveRun then
+      P^.SaveBegun := True;
     Send(CL_START, Slot, Tick, 0, S.X, S.Y);
     { the clock runs from this tick on, before the engine heard of it }
     ShowRunStarted(Slot, Tick, True);
@@ -628,6 +637,8 @@ begin
   if (L[Slot].State = ST_RUNNING) and (ActiveZones.Count = 0) then
     ShowRunCaptured(Slot, Tick, False);
   EndRun(L[Slot], Tick);
+  { the SAVE attempt is over with its capture (its tape stays OLD_TAPE_TICKS for the engine) }
+  L[Slot].SaveBegun := False;
 end;
 
 procedure ClimbLiveSpawn(Slot, Tick: LongInt);
@@ -680,6 +691,7 @@ begin
   L[Slot].InZones := 0;
   L[Slot].RunEnd := 0;
   L[Slot].SaveRun := False;
+  L[Slot].SaveBegun := False;
   if L[Slot].TCount > 0 then
   begin
     OldTape[Slot].Tape := L[Slot].Tape;

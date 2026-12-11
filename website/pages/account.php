@@ -128,7 +128,8 @@ function account_link_action(string $action): string
     $status = profile_move($me, $sid, post_str('link_profile', 64), is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $info);
     if ($status === 'ok') {
         unset($GLOBALS['ZS_LINK_OPEN']);
-        flash('ok', t('acc_move_sent', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
+        // 7.7.0 (audit WWW-09): the website's data of the old account follows once the game merged them
+        flash('ok', t('acc_move_sent_wait', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
         redirect(url(['p' => 'account']) . '#link-profile');
     }
     http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy' => 409, 'steam_only' => 403, default => 422 });
@@ -301,7 +302,11 @@ function account_numbers(array $profiles): array
     $players = [];
     $climb = [];
     if ($profiles) {
-        foreach (rows('SELECT server_id, profile_id, points, rank_pos, playtime_sec, last_seen FROM zs_players WHERE ' . $match('profile_id'), $args) as $r)
+        // 7.7.0: the fights (K/D, accuracy) and, from the profile's JSON, the ratings by families of modes and the time climbed
+        $json = has_column('zs_players', 'data') ? ", JSON_EXTRACT(IF(JSON_VALID(data), data, '{}'), '$.ratings') AS ratings,"
+            . " JSON_EXTRACT(IF(JSON_VALID(data), data, '{}'), '$.climb_sec') AS climb_sec" : '';
+        foreach (rows('SELECT server_id, profile_id, points, rank_pos, kills, deaths, shots, hits, playtime_sec, last_seen' . $json
+            . ' FROM zs_players WHERE ' . $match('profile_id'), $args) as $r)
             $players[(int) $r['server_id'] . ':' . (int) $r['profile_id']] = $r;
         if (climb_ready()) {
             // RankedMaps = marked (7.5.0) on a server: its maps without points count for no maps, records or place
@@ -316,15 +321,22 @@ function account_numbers(array $profiles): array
                 . $match('account_id') . ' GROUP BY server_id, account_id', $args) as $r)
                 $climb[(int) $r['server_id'] . ':' . (int) $r['account_id']] = $r;
             // the place on the PURE board of the climbers' page (its order: the points, the records, the number); the
-            // profile's own sum is compared in SQL (a sum sent back from PHP loses digits and would count itself)
-            foreach ($climb as $key => $r) {
-                if ((float) $r['pts'] <= 0) continue;
+            // profile's own sum is compared in SQL (a sum sent back from PHP loses digits and would count itself).
+            // 7.7.0 (audit WWW-31): one query a server for all the profiles of the account there (the board summed
+            // once, not once a profile)
+            $bySid = [];
+            foreach ($climb as $key => $r) if ((float) $r['pts'] > 0) $bySid[(int) $r['server_id']][(int) $r['account_id']] = $key;
+            foreach ($bySid as $sid => $accounts) {
                 $sum = "SELECT account_id, ROUND(SUM(points), 6) AS pts, SUM(rank_pos=1) AS recs FROM zs_climb_times
                     WHERE server_id=? AND climb_mode='pure' AND best_ticks>0"
-                    . (in_array((int) $r['server_id'], $marked, true) ? climb_counted_sql('zs_climb_times', true) : '');
-                $climb[$key]['place'] = 1 + (int) val("SELECT COUNT(*) FROM ($sum GROUP BY account_id) t, ($sum AND account_id=? GROUP BY account_id) m
-                    WHERE t.pts>m.pts OR (t.pts=m.pts AND (t.recs>m.recs OR (t.recs=m.recs AND t.account_id<m.account_id)))",
-                    [(int) $r['server_id'], (int) $r['server_id'], (int) $r['account_id']]);
+                    . (in_array($sid, $marked, true) ? climb_counted_sql('zs_climb_times', true) : '');
+                $ids = array_keys($accounts);
+                foreach (rows("SELECT m.account_id, 1 + COUNT(t.account_id) AS place FROM ($sum AND account_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")
+                    GROUP BY account_id) m LEFT JOIN ($sum GROUP BY account_id) t
+                    ON t.pts>m.pts OR (t.pts=m.pts AND (t.recs>m.recs OR (t.recs=m.recs AND t.account_id<m.account_id))) GROUP BY m.account_id",
+                    array_merge([$sid], $ids, [$sid])) as $p) {
+                    if (isset($accounts[(int) $p['account_id']])) $climb[$accounts[(int) $p['account_id']]]['place'] = (int) $p['place'];
+                }
             }
         }
     }
@@ -336,22 +348,65 @@ function account_numbers(array $profiles): array
         $r = $players[$key] ?? [];
         $c = $climb[$key] ?? null;
         $stats = [];
+        $played = (int) ($r['playtime_sec'] ?? 0);
         if ($mode === 'climb' || ($mode === 'mixed' && $c !== null)) {
             // the numbers of Climb: its points are not the points of the ranking of matches (those start at 1000)
             $stats[t('acc_climb_points')] = fmt_num((float) ($c['pts'] ?? 0), 1);
             $stats[t('acc_climb_place')] = isset($c['place']) ? '#' . fmt_num((int) $c['place']) : '–';
-            $stats[t('acc_maps_done')] = fmt_num((int) ($c['done'] ?? 0)) . ((int) ($c['wr'] ?? 0) > 0 ? ' · ' . t('acc_records_n', fmt_num((int) $c['wr'])) : '');
+            $stats[t('acc_maps_done')] = fmt_num((int) ($c['done'] ?? 0));
+            $stats[t('acc_records')] = fmt_num((int) ($c['wr'] ?? 0));
+            if ($mode === 'mixed') {
+                // 7.7.0: a mixed server counts the fights too: its rating and K/D
+                $fights = account_fight_numbers($r);
+                $stats['Glicko'] = $fights['Glicko'];
+                $stats[t('st_kd')] = $fights[t('st_kd')];
+                $stats[t('play_time')] = $played > 0 ? fmt_hours($played) : '–';
+            } else {
+                $climbed = (int) json_decode((string) ($r['climb_sec'] ?? '0'));
+                $stats[t('time_climbed')] = $climbed > 0 ? fmt_hours($climbed) : ($played > 0 ? fmt_hours($played) : '–');
+            }
             $line = t('acc_pts', fmt_num((float) ($c['pts'] ?? 0), 1)) . (isset($c['place']) ? ' · #' . fmt_num((int) $c['place']) : '');
         } else {
             $stats[t('points')] = fmt_num((int) ($r['points'] ?? 0));
-            if ((int) ($r['rank_pos'] ?? 0) > 0) $stats[t('rank')] = '#' . fmt_num((int) $r['rank_pos']);
-            if ((int) ($r['playtime_sec'] ?? 0) > 0) $stats[t('play_time')] = fmt_hours((int) $r['playtime_sec']);
+            $stats[t('rank')] = (int) ($r['rank_pos'] ?? 0) > 0 ? '#' . fmt_num((int) $r['rank_pos']) : '–';
+            // 7.7.0: the rating, K/D and accuracy of the fights (the profile has them all, by families of modes)
+            $stats += account_fight_numbers($r);
+            $stats[t('play_time')] = $played > 0 ? fmt_hours($played) : '–';
             $line = t('acc_pts', fmt_num((int) ($r['points'] ?? 0))) . ((int) ($r['rank_pos'] ?? 0) > 0 ? ' · #' . fmt_num((int) $r['rank_pos']) : '');
         }
-        $stats = array_slice($stats, 0, 3, true);
         $stats[t('last_seen')] = !empty($r['last_seen']) ? fmt_date($r['last_seen'], false) : '–';
         $out[$key] = ['mode' => $mode, 'stats' => $stats, 'line' => $line];
     }
+    return $out;
+}
+
+// 7.7.0: the numbers of the fights of a profile for its card: Glicko and MMR of the family of modes it played most
+// (the family in the title), K/D and accuracy. Each [value, title].
+function account_fight_numbers(array $r): array
+{
+    $out = [];
+    $best = null;
+    $fam = json_decode((string) ($r['ratings'] ?? ''), true);
+    foreach (is_array($fam) ? $fam : [] as $f => $x) {
+        if (!is_array($x)) continue;
+        $games = (int) ($x['glicko_games'] ?? 0) + (int) ($x['mmr_games'] ?? 0);
+        if ($games > 0 && ($best === null || $games > $best[0])) $best = [$games, (string) $f, $x];
+    }
+    if ($best !== null) {
+        [, $f, $x] = $best;
+        $family = t('rf_' . $f);
+        $out['Glicko'] = [(int) ($x['glicko_games'] ?? 0) > 0 ? fmt_num((float) ($x['glicko'] ?? 0)) . ' ±' . fmt_num((float) ($x['glicko_rd'] ?? 0)) : '–',
+            $family . ': ' . count_label((int) ($x['glicko_games'] ?? 0), 'game', 'games', 'gra', 'gry', 'gier')];
+        $out['MMR'] = [(int) ($x['mmr_games'] ?? 0) > 0 ? fmt_num((float) ($x['mmr'] ?? 0)) : '–', $family . ': ' . count_label((int) ($x['mmr_games'] ?? 0), 'game', 'games', 'gra', 'gry', 'gier')];
+    } else {
+        $out['Glicko'] = ['–', t('acc_no_rated')];
+        $out['MMR'] = ['–', t('acc_no_rated')];
+    }
+    $kills = (int) ($r['kills'] ?? 0);
+    $deaths = (int) ($r['deaths'] ?? 0);
+    $out[t('st_kd')] = [$kills + $deaths > 0 ? fmt_num($kills / max(1, $deaths), 2) : '–', fmt_num($kills) . ' / ' . fmt_num($deaths)];
+    $shots = (int) ($r['shots'] ?? 0);
+    $out[t('st_acc')] = [$shots > 0 ? fmt_num(100 * (int) ($r['hits'] ?? 0) / $shots, 1) . '%' : '–', $shots > 0 ? fmt_num((int) $r['hits']) . ' / ' . fmt_num($shots) : ''];
     return $out;
 }
 
@@ -370,7 +425,11 @@ function account_profile_cards(array $profiles, array $numbers, int $here = 0, s
             . h(t('acc_linked')) . '</span>' : '') . '<span class="mode" title="' . h(server_mode_label($mode)) . '">' . h(strtoupper($mode)) . '</span></div>'
             . '<div class="account-profile-meta">' . site_icon('server') . h($servers[$sid]['name'] ?? '#' . $sid) . ' · #' . (int) $p['profile_id']
             . ($sid === $here ? '<span class="account-here">' . h(t('acc_this_server')) . '</span>' : '') . '</div><dl class="account-profile-stats">';
-        foreach ($stats as $label => $value) echo '<div><dt>' . h($label) . '</dt><dd>' . h($value) . '</dd></div>';
+        foreach ($stats as $label => $value) {
+            // a value with its title (7.7.0: what a number is made of, the family of modes of a rating)
+            [$text, $title] = is_array($value) ? $value : [$value, ''];
+            echo '<div' . ($title !== '' ? ' title="' . h($title) . '"' : '') . '><dt>' . h($label) . '</dt><dd>' . h($text) . '</dd></div>';
+        }
         echo '</dl>';
         // 7.5.1: a linked profile leaves the account with a button (its password links it again)
         if (!empty($p['linked']) && $actionUrl !== '') {
@@ -556,6 +615,11 @@ function account_privacy(?array $member, string $owner = ''): void
     // 7.6.0: who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
     $viewer = community_viewer();
     if ($viewer !== null) social_privacy_card($viewer);
+    // 7.7.0: the notifications by e-mail (pages/mail.php)
+    if ($viewer !== null) {
+        require_once __DIR__ . '/mail.php';
+        echo mail_privacy_card($viewer);
+    }
     echo '<section class="card danger-zone"><h2>'.site_icon('delete').h(t('privacy_delete')).'</h2><p class="dim">'.h(t('privacy_keeps',COMMUNITY_EVENT_DAYS)).'</p><div class="mod-actions-row">';
     foreach (['delete_favs'=>['fav_delete_all','fav_delete_confirm'],'delete_ratings'=>['rated_delete_all','rated_delete_confirm'],'listdelall'=>['ml_delete_all','ml_delete_all_q']] as $op => [$label,$confirm]) {
         if ($op === 'delete_favs' && !$s['fav_enabled']) continue;

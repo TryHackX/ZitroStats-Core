@@ -21,6 +21,8 @@ library zitrostats_dll;
     ZS_Shutdown         writes pending data and stops the threads
     ZS_Is_Ready         1 once the data is loaded
     ZS_Get_Api_Version  the ZS_API_VERSION of this library
+    ZS_Get_Version      7.7.0: the release of this library ('7.7.0'), for main.pas to tell a library of
+                        another release (same API, other features and settings) at the start
     ZS_Reload_Config    reads settings.ini again, on the engine thread
 
   Event exports (Tick = Game.TickCount):
@@ -402,6 +404,14 @@ begin
   except
     Result := 0;
   end;
+end;
+
+var
+  VersionText: AnsiString = ZS_VERSION_STR;
+
+function ZS_Get_Version: PChar; cdecl;
+begin
+  Result := PChar(VersionText);
 end;
 
 function ZS_Get_Api_Version: LongInt; cdecl;
@@ -1583,6 +1593,7 @@ exports
   ZS_Shutdown,
   ZS_Is_Ready,
   ZS_Get_Api_Version,
+  ZS_Get_Version,
   ZS_Reload_Config,
   ZS_Claim_Token,
   ZS_Ev_Join,

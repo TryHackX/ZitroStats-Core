@@ -31,6 +31,7 @@ begin
   Chain.Active := False;
   Chain.Held := False;
   Chain.Thrown := False;
+  Chain.Paused := False;
   Chain.Count := 0;
   Chain.Links := nil;
 end;
@@ -105,10 +106,13 @@ begin
           Chain^.MapSerial := FMapSerial;
           Chain^.StartTick := Tick;
           Chain^.Route := FCheckpointRoute;
+          Chain^.Paused := False;
           if FClimb[S].Running and (FClimb[S].MapSerial = FMapSerial) and (FClimb[S].StartTick >= Chain^.Ended) then
           begin
             Chain^.StartTick := Min(Tick, FClimb[S].StartTick);
             Chain^.Route := FClimb[S].CheckpointRoute;
+            { 7.7.0: the time of the team began with this run - a pause in it is a pause of the team's }
+            Chain^.Paused := FClimb[S].Paused;
           end;
           Say(S, 'You have the flag: the coop run of your team is on. Carry it, throw it to a mate, cap it.', CLR_HINT);
           ClimbHudAll;
@@ -278,6 +282,9 @@ begin
   CR.Squad := Q;
   if NewWR then
     CR.Flags := CR.Flags or CRF_WR;
+  { 7.7.0 (G-10): a coop run with a pause waits for an admin as a solo one does }
+  if Chain.Paused then
+    CR.Flags := CR.Flags or CRF_PAUSED;
   ClimbClassifyFinish(CR, M, Place);
   Waits := CR.Status = CLIMB_PENDING;
   { the run belongs to the capper, or to the first member with an account; none: no run }

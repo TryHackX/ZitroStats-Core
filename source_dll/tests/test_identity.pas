@@ -16,6 +16,8 @@ type
     Audits: TStringList;
     Jobs: array of TServiceJob;
     LastMail: AnsiString;
+    { 7.7.0: every e-mail job: kind|to|data (Method = website) }
+    MailLog: TStringList;
     Spectated: LongInt;
     Kicked: LongInt;
     Changes: LongInt;
@@ -37,12 +39,14 @@ begin
   inherited Create;
   Messages := TStringList.Create;
   Audits := TStringList.Create;
+  MailLog := TStringList.Create;
 end;
 
 destructor TTestHost.Destroy;
 begin
   Messages.Free;
   Audits.Free;
+  MailLog.Free;
   inherited Destroy;
 end;
 
@@ -156,6 +160,7 @@ begin
       begin
         R.Ok := MailOk;
         Host.LastMail := J.Body;
+        Host.MailLog.Add(J.MailKind + '|' + J.MailTo + '|' + J.MailData);
       end;
     end;
     Id.HandleServiceResult(R);
@@ -165,6 +170,17 @@ end;
 procedure Cmd(Slot: LongInt; const Text: AnsiString; FromChat: Boolean = False);
 begin
   Id.HandleCommand(Slot, SplitWords(Text), FromChat);
+end;
+
+{ the lines of audit.log that hold Part }
+function AuditsWith(const Part: AnsiString): LongInt;
+var
+  i: LongInt;
+begin
+  Result := 0;
+  for i := 0 to Host.Audits.Count - 1 do
+    if Pos(Part, Host.Audits[i]) > 0 then
+      Inc(Result);
 end;
 
 function Said(Slot: LongInt; const Part: AnsiString): Boolean;
@@ -460,6 +476,10 @@ begin
   Check('the private verification instructions follow the transport result', Said(15, 'accepted the verification e-mail'));
   Code := ExtractCode(Host.LastMail);
   Check('verification mail with a code', (Length(Code) = 12) and (ById(BobId)^.EmailPending = 'bob@example.com'));
+  { 7.7.0: the website writes the e-mail from its kind and values }
+  Check('the verification e-mail carries its kind and values for the website',
+    (Host.MailLog.Count > 0) and (Host.MailLog[Host.MailLog.Count - 1] = 'verify|bob@example.com|{"account":' + IntToStr(BobId) +
+    ',"server":"Soldat server","code":"' + Code + '","minutes":15}'));
   Cmd(15, '/verifyemail WRONG123');
   Check('wrong code rejected', not ById(BobId)^.EmailVerified and Said(15, 'Wrong code'));
   Cmd(15, '/verifyemail ' + LowerCase(Code));
@@ -487,6 +507,39 @@ begin
   Hash0 := ById(BobId)^.PassHash;
   Cmd(16, '/resetpass ' + Code + ' again777 again777');
   Check('reset code works once', (Length(Host.Jobs) = 0) and (ById(BobId)^.PassHash = Hash0) and Said(16, '/forgotpass'));
+  { 7.7.0: the verified address hears of the reset, with the network it came from }
+  Check('the reset is told to the verified address', Host.MailLog.IndexOf('pass_reset|bob@example.com|{"account":' + IntToStr(BobId) +
+    ',"server":"Soldat server","net":"3.3.3.*","new":""}') >= 0);
+  { a new address: the old one hears that it no longer recovers the account (the e-mail of the day it takes and
+    the address are given back below, for the tests after this one) }
+  Advance(11 * 60);
+  k := ById(BobId)^.MailSentToday;
+  Host.MailLog.Clear;
+  Cmd(16, '/setemail bob.new@example.org');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(3);
+  Cmd(16, '/verifyemail ' + Code);
+  RunJobs;
+  Check('a new address: the old one is told, the new one only hidden', (ById(BobId)^.Email = 'bob.new@example.org') and
+    (Host.MailLog.Count = 2) and (Copy(Host.MailLog[1], 1, Length('mail_changed|bob@example.com|')) = 'mail_changed|bob@example.com|') and
+    (Pos('bob.new@example.org', Host.MailLog[1]) = 0) and (Pos('"new":"', Host.MailLog[1]) > 0));
+  { [Mail] SecurityNotices = 0: no notice }
+  Cfg.MailSecurityNotices := False;
+  Host.MailLog.Clear;
+  Advance(3);
+  Hash0 := ById(BobId)^.PassHash;
+  Cmd(16, '/changepass resetpw99 notice777 notice777');
+  RunJobs;
+  Check('SecurityNotices = 0: a changed password sends nothing', (ById(BobId)^.PassHash <> Hash0) and (Host.MailLog.Count = 0));
+  Cfg.MailSecurityNotices := True;
+  Advance(3);
+  Cmd(16, '/changepass notice777 resetpw99 resetpw99');
+  RunJobs;
+  Check('a changed password is told to the verified address', (Host.MailLog.Count = 1) and
+    (Copy(Host.MailLog[0], 1, Length('pass_changed|bob.new@example.org|')) = 'pass_changed|bob.new@example.org|'));
+  ById(BobId)^.MailSentToday := k;
+  ById(BobId)^.Email := 'bob@example.com';
   Id.Leave(16);
 
   { the owner can ask for the password on every computer }
@@ -724,6 +777,54 @@ begin
   Id.HandleServiceResult(WR);
   Check('a webhook that did not arrive is written to the console', Said(0, 'webhook not delivered') and
     Said(0, 'error: 404'));
+
+  { 7.7.0 review: the security notices have limits of their own - five a day for one account, the next ones only in
+    audit.log - and they leave the e-mails of the codes alone (a new day and a new account, after everything else) }
+  Advance(2 * 86400);
+  Id.Join(32, 'Hana', '', 'HW-H', '7.5.5.5', True);
+  Advance(9);
+  Cmd(32, '/register hanapass1 hanapass1');
+  RunJobs;
+  Prof(32)^.Email := 'hana@example.com';
+  Prof(32)^.EmailVerified := True;
+  Host.MailLog.Clear;
+  Host.Audits.Clear;
+  Cfg.MailMaxPerDayServer := 3;
+  for k := 1 to 7 do
+  begin
+    Advance(3);
+    if Odd(k) then
+      Cmd(32, '/changepass hanapass1 hanapass2 hanapass2')
+    else
+      Cmd(32, '/changepass hanapass2 hanapass1 hanapass1');
+    RunJobs;
+  end;
+  { the server's limit of notices (3 here) stops them before the account's five }
+  Check('the notices stop at the limit of the server, said once in audit.log', (Host.MailLog.Count = 3) and
+    (AuditsWith('security notices today') = 1) and (AuditsWith('MaxPerDayServer') = 1));
+  Cfg.MailMaxPerDayServer := 50;
+  for k := 8 to 11 do
+  begin
+    Advance(3);
+    if Odd(k) then
+      Cmd(32, '/changepass hanapass1 hanapass2 hanapass2')
+    else
+      Cmd(32, '/changepass hanapass2 hanapass1 hanapass1');
+    RunJobs;
+  end;
+  Check('five notices a day for one account, then only audit.log', (Host.MailLog.Count = 5) and
+    (AuditsWith('security notices today') = 2) and
+    (AuditsWith('account #' + IntToStr(Prof(32)^.ID) + ' had 5 security notices today') = 1));
+  Cfg.MailMaxPerDayServer := 3;
+  Host.MailLog.Clear;
+  Host.Messages.Clear;
+  Advance(3);
+  Cmd(32, '/forgotpass');
+  RunJobs;
+  Check('the notices use up no e-mail of the codes', (Host.MailLog.Count = 1) and
+    (Copy(Host.MailLog[0], 1, Length('reset|hana@example.com|')) = 'reset|hana@example.com|') and not Said(32, 'all its e-mails'));
+  Cfg.MailMaxPerDayServer := 50;
+  Id.Leave(32);
 
   Id.Free; DB.Free;
   TestSharedLogin;

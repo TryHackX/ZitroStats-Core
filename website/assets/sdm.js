@@ -282,15 +282,23 @@
   function move(m) {
     var id = m[0];
     if (id === ID.MOVE && m.length >= 27) {
-      return { num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), keys: u16(m, 20), stance: 0, tick: u32(m, 23), kind: 'delta' };
+      return sane({ num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), keys: u16(m, 20), stance: 0, tick: u32(m, 23), kind: 'delta' });
     }
     if (id === ID.SPRITE_MAJOR && m.length >= 32) {
-      return { num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), health: f32(m, 20), stance: m[25], keys: u16(m, 26), tick: u32(m, 28), kind: 'major' };
+      return sane({ num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), health: f32(m, 20), stance: m[25], keys: u16(m, 26), tick: u32(m, 28), kind: 'major' });
     }
     if (id === ID.SPRITE && m.length >= 41) {
-      return { num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), stance: m[21], keys: u16(m, 22), health: f32(m, 29), tick: u32(m, 37), kind: 'full' };
+      return sane({ num: m[3], x: f32(m, 4), y: f32(m, 8), vx: f32(m, 12), vy: f32(m, 16), stance: m[21], keys: u16(m, 22), health: f32(m, 29), tick: u32(m, 37), kind: 'full' });
     }
     return null;
+  }
+
+  // a damaged move is none: its place and speed held to the bounds of the shots (bullets below), finite, within a
+  // million pixels and at most 1000 a tick (the game's soldier goes at most 11 a side), so neither the physics nor
+  // the drawing gets a place or a speed no soldier has
+  function sane(mv) {
+    return [mv.x, mv.y, mv.vx, mv.vy].every(Number.isFinite) && Math.max(Math.abs(mv.x), Math.abs(mv.y)) <= 1e6 &&
+      Math.hypot(mv.vx, mv.vy) <= 1000 ? mv : null;
   }
 
   // the players of the list: [{num, name, team, shirt, pants, skin, hair, jet}] (colours 0xAARRGGBB)

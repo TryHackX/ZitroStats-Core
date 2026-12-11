@@ -337,7 +337,8 @@ begin
   Text := Decide(17, 'restore', '', '', Name);
   Check('a restore: a backup first', Text = 'ok: a backup first, then the statistics are replaced with backup ' + Name);
   Ans := AnswerOf(17, 20000);
-  Check('done: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name);
+  { 7.7.0 (B-04): "done" once the restored state is on the disk, and it says so }
+  Check('done: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name + ', saved');
   Locked;
   try
     Check('the removed account is back, the later one is gone',
@@ -371,7 +372,7 @@ begin
     Inc(Old);
   until Old > 50;
   Ans := AnswerOf(19, 20000);
-  Check('an older backup restored: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name);
+  Check('an older backup restored: ' + Ans, Ans = 'done: restored 2 accounts from ' + Name + ', saved');
   Sleep(300);
   Check('the replay came back from the trash of the newer backup', FileExists(ReplayPath));
   { a restart right after a restore starts with the restored state (the snapshot of it went to the disk

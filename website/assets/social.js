@@ -39,6 +39,8 @@
         var problem = new Error((j && j.error) || w('failed'));
         problem.status = r.status;
         problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
+        // 7.7.0: what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
+        problem.off = !!(j && j.off);
         throw problem;
       }
       return j;
@@ -1537,7 +1539,10 @@
         // what came is heard in the tab that asked (lib/sounds.php)
         sndObserve(j);
       }).catch(function (err) {
-        if ([401, 403, 404, 503].indexOf(err.status) >= 0) stopped = true;
+        // 7.7.0 (audit WWW-13): a 503 of a database away for a moment asks again later (four periods, at least what it
+        // asked for); only a sign-out or the community switched off end it
+        if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) stopped = true;
+        else if (err.status === 503) { clearTimeout(timer); timer = setTimeout(tick, Math.max(err.retry * 1000 || 0, period * 4)); }
         else if (err.retry > 0) { clearTimeout(timer); timer = setTimeout(tick, err.retry * 1000); }
       });
     }
@@ -2195,9 +2200,15 @@
       if (typing) typing.hidden = !j.typing;
       if (j.unread !== undefined) badge('messages', +j.unread || 0, 'pm_unread');
       if (j.stamp && +j.stamp !== pm.stamp) { pm.stamp = +j.stamp; pmList(); }
+      pm.fails = 0;
     }).catch(function (err) {
-      if ([401, 403, 404, 503].indexOf(err.status) >= 0) { pm.live = 0; clearTimeout(pm.timer); }
-      else if (err.retry > 0) pmPollSoon(err.retry * 1000);
+      // 7.7.0 (audit WWW-13): only a sign-out, a conversation gone or the messages switched off end the asking; a 503
+      // of a database away for a moment (its page, or busy) asks again later, longer after each failure in a row
+      if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) { pm.live = 0; clearTimeout(pm.timer); }
+      else if (err.status === 503) {
+        pm.fails = Math.min((pm.fails || 0) + 1, 6);
+        pmPollSoon(Math.min(300000, Math.max(err.retry * 1000 || 0, pm.live * 1000 * Math.pow(2, pm.fails))));
+      } else if (err.retry > 0) pmPollSoon(err.retry * 1000);
     }).then(function () { pm.polling = false; });
   }
   function pmTyping() {
@@ -2389,7 +2400,7 @@
     var box = document.querySelector('[data-pm]');
     if (!box) return;
     pm = {box: box, url: box.dataset.pmUrl, live: +box.dataset.pmLive || 0, stamp: +box.dataset.pmStamp || 0, timer: 0, polling: false,
-      typingAt: 0, readSent: 0, main: null, thread: 0, with: 0, part: 'live', undo: null};
+      typingAt: 0, readSent: 0, main: null, thread: 0, with: 0, part: 'live', undo: null, fails: 0};
     var q = box.querySelector('[data-pm-search]'), deep = box.querySelector('[data-pm-deep]'), searchTimer = 0;
     if (q) {
       q.addEventListener('input', function () {

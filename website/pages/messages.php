@@ -497,8 +497,14 @@ function messages_json(string $f): void
     // the background asks often: the session is closed at once (nothing here writes it)
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     $status = 200;
+    // 7.7.0 (audit WWW-13): the messages switched off say so ('off'): the script stops asking. Any other 503 (the
+    // database away a moment, too busy) passes, and the script asks again later.
+    $off = false;
     try {
-        if (!messages_on()) throw new CommunityRefusal(503, t('pm_off'));
+        if (!messages_on()) {
+            $off = true;
+            throw new CommunityRefusal(503, t('pm_off'));
+        }
         $mid = people_me_id();
         if ($mid <= 0 && community_viewer() === null) throw new CommunityRefusal(401, t('soc_signin'));
         $st = messages_state();
@@ -539,6 +545,7 @@ function messages_json(string $f): void
     } catch (CommunityRefusal $e) {
         $status = $e->status;
         $out = ['error'=>$e->getMessage(), 'retry'=>$e->retry];
+        if ($off) $out['off'] = true;
         if ($e->retry > 0) header('Retry-After: ' . $e->retry);
     }
     http_response_code($status);

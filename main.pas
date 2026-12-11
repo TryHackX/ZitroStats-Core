@@ -200,8 +200,15 @@ external {$IFDEF WIN32} 'ZS_Climb_GhostTrack@scripts/ZitroStats-Core/zitrostats_
 procedure ZS_Climb_BotResult(Request, Slot: Integer);
 external {$IFDEF WIN32} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
+{ 7.7.0: the release of the library ('7.7.0'); a library of before 7.7.0 has no such export (delayload: the call
+  fails, the start goes on) }
+function ZS_Get_Version(): PChar;
+external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
 const
   ZS_API_VERSION = 29;
+  { 7.7.0: the release of this script; the library tells its own (ZS_Get_Version) }
+  ZS_SCRIPT_VERSION = '7.7.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -580,6 +587,9 @@ var
   ClimbSaved: Boolean;
   ClimbOldScore: Integer;
   ClimbOldRespawn: Integer;
+  { 7.7.0: the limits the climb set last: a recompile gives back only these (an admin's own change stays) }
+  ClimbSetScore: Integer;
+  ClimbSetRespawn: Integer;
   { where every climber starts: the first spawn point of the climbers on this map (FixedStart) }
   ClimbStartX, ClimbStartY: array[1..4] of Single;
   ClimbStartFound: array[1..4] of Boolean;
@@ -841,9 +851,10 @@ var
   Fill: array of Integer;
   i, n, Pick, Slot: Integer;
   X, Y: Single;
-  Ok: Boolean;
+  Ok, Killed: Boolean;
 begin
   Result := 1;
+  Killed := False;
   if Team = TEAM_ALPHA then Flag := Map.RedFlag else Flag := Map.BlueFlag;
   if Flag = nil then Exit;
   if not Flag.Active then Exit;
@@ -903,19 +914,23 @@ begin
     Obj := nil;
     if Ok then
     begin
+      Killed := True;
       Flag.Kill;
       NewObj.Style := Team;
       Obj := Map.AddObject(NewObj);
     end;
   finally
     NewObj.Free;
+    { 7.7.0 (G-05): the parachutes go also when the server refused something on the way }
+    for i := 0 to n - 1 do
+      Map.Objects[Fill[i]].Kill;
   end;
-  for i := 0 to n - 1 do
-    Map.Objects[Fill[i]].Kill;
-  if Obj = nil then
+  { 3: nothing was touched (the slot could not be kept); 7.7.0: 4 - the old flag was taken away, and no new one
+    came or it stands in another object slot (the script cannot follow it there until the next map) }
+  if not Killed then
     Result := 3
-  else if Obj.ID <> Slot then
-    Result := 3
+  else if (Obj = nil) or (Obj.ID <> Slot) then
+    Result := 4
   else
     Result := 0;
 end;
@@ -934,6 +949,7 @@ begin
         0: Done := Done or Bit;
         2: Info := Info or (Bit * 4);
         3: Info := Info or (Bit * 16);
+        4: Info := Info or (Bit * 64);
       end;
   end;
   { the state of the flags goes again at the next tick }
@@ -1354,12 +1370,19 @@ begin
     SetClimbSpawnFor(i);
 end;
 
-{ ACT_CLIMB_SPAWNPOS; a place sent for the map before (a save just before the map changed) comes
-  within the first seconds of the new map and is not taken }
-procedure SetClimbOwnSpawn(ID, Has, X, Y: Integer);
+{ ACT_CLIMB_SPAWNPOS; a place sent for the map before (a save just before the map changed) is not
+  taken. 7.7.0: the library names the map it is for (Epoch: the tick of its start, as MapEpochTick), so
+  a save made in the first seconds of the new map counts; without it the first seconds are skipped. }
+procedure SetClimbOwnSpawn(ID, Has, X, Y, Epoch: Integer);
 begin
-  if (Has = 1) and (Game.TickCount - MapChangeTick < MAP_SETTLE_TICKS) then
-    Exit;
+  if Has = 1 then
+    if Epoch <> 0 then
+    begin
+      if Epoch <> MapEpochTick then
+        Exit;
+    end
+    else if Game.TickCount - MapChangeTick < MAP_SETTLE_TICKS then
+      Exit;
   ClimbOwnOn[ID] := Has = 1;
   ClimbOwnX[ID] := X;
   ClimbOwnY[ID] := Y;
@@ -1481,6 +1504,8 @@ begin
     if Respawn >= 0 then
       if Game.RespawnTime <> Respawn then
         Game.RespawnTime := Respawn;
+    ClimbSetScore := Game.ScoreLimit;
+    ClimbSetRespawn := Game.RespawnTime;
   end
   else if ClimbSaved then
   begin
@@ -1865,7 +1890,7 @@ begin
           ACT_CLIMB_RESPAWN:
             ClimbRespawn(Players[Slot], ZS_Action_Int(1));
           ACT_CLIMB_SPAWNPOS:
-            SetClimbOwnSpawn(Slot, ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3));
+            SetClimbOwnSpawn(Slot, ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3), ZS_Action_Int(6));
         end;
     end;
   end;
@@ -2863,8 +2888,10 @@ begin
   { survival: the server kills players itself when a round ends or somebody joins a team
     (HandleDamage), and kills again the player whose respawn it refuses (HandleRespawn) }
   ServerKill := False;
+  { 7.7.0: the refused respawn is survival's only - outside it a selfkill in the tick of the respawn is a
+    real one and counts }
   if KID = VID then
-    if (ServerKillTick[VID] = Tick) or (RespawnTick[VID] = Tick) then
+    if (ServerKillTick[VID] = Tick) or (Game.Survival and (RespawnTick[VID] = Tick)) then
       ServerKill := True;
   if not ServerKill then
     LastRealDeath := Tick;
@@ -3337,7 +3364,7 @@ end;
 procedure Startup();
 var
   i, Version: Integer;
-  Dir: string;
+  Dir, LibVersion: string;
 begin
   Started := False;
   ClockTicks := 0;
@@ -3443,6 +3470,21 @@ begin
     Exit;
   end;
   Started := True;
+  { 7.7.0 (G-01): a library of another release starts with the same API, but misses features of this script
+    and settings of settings.ini (it warns of them as unknown keys) - told once at the start }
+  LibVersion := '';
+  try
+    LibVersion := ZS_Get_Version();
+  except
+    LibVersion := '';
+  end;
+  if LibVersion <> ZS_SCRIPT_VERSION then
+  begin
+    if LibVersion = '' then
+      LibVersion := 'older than 7.7.0';
+    WriteLn('[ZitroStats] WARNING: the library (zitrostats_dll) is ' + LibVersion + ', main.pas is ' + ZS_SCRIPT_VERSION +
+      ' - copy both from the same release, or what the other one expects is missing.');
+  end;
   ClimbMarkAllCheck();
   SpawnScanSlot := 1;
   SpawnIndexReady := False;
@@ -3497,7 +3539,7 @@ begin
 
   Game.TickThreshold := 1;
   Game.OnClockTick := @HandleClock;
-  WriteLn('[ZitroStats] 7.6.0 started, loading data in the background.');
+  WriteLn('[ZitroStats] ' + ZS_SCRIPT_VERSION + ' started, loading data in the background.');
 end;
 
 initialization
@@ -3514,6 +3556,16 @@ begin
     if MvSavedPercent >= 0 then
       if Game.VotePercent = VOTE_PERCENT_NEVER then
         Game.VotePercent := MvSavedPercent;
+    { 7.7.0: the score limit and the respawn time the climb took over go back too - the next start saves
+      them again and takes them over again; a limit an admin changed meanwhile stays as it is }
+    if ClimbSaved then
+    begin
+      if Game.ScoreLimit = ClimbSetScore then
+        Game.ScoreLimit := ClimbOldScore;
+      if Game.RespawnTime = ClimbSetRespawn then
+        Game.RespawnTime := ClimbOldRespawn;
+      ClimbSaved := False;
+    end;
     ZS_Shutdown();
   end;
 end;

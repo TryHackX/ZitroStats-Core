@@ -94,7 +94,7 @@ if (!isset($opts['prune'])) {
         $ready = 0;
         foreach ($index['names'] as $i => $name) {
             if ($stop || $drawn >= $limit || time() >= $until) break 2;
-            $file = thumb_base($name) . '-' . thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i]) . '-' . ALLMAPS_THUMB;
+            $file = thumb_base($name) . '-' . thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i], thumb_scope($sid)) . '-' . ALLMAPS_THUMB;
             if (isset($have[$file . '.webp']) || isset($have[$file . '.png'])) {
                 ++$ready;
                 continue;
@@ -180,7 +180,8 @@ foreach ($registered as $sid) {
         exit(0);
     }
     foreach ($index['names'] as $i => $name) {
-        $live[thumb_base($name)][thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i])] = true;
+        // 7.7.0: with the folders of the textures and sceneries of the server (lib/thumb.php thumb_scope)
+        $live[thumb_base($name)][thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i], thumb_scope($sid))] = true;
     }
 }
 $removed = $bytes = 0;

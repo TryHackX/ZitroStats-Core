@@ -24,6 +24,19 @@ function route_numbers(string $map, string $mode, array $extra = []): array
     return $numbers;
 }
 
+// The records of a route in the order they were set: each run faster than every run before it ($where: " FROM
+// zs_climb_runs WHERE ..."). 7.7.0 (audit WWW-03): the database picks them with a window over the runs in their order,
+// so a page of the history no longer brings every approved run of the route to PHP, only its records.
+function climb_record_ids(string $where, array $args): array
+{
+    $runs = q('SELECT run_id FROM (SELECT run_id, ticks, run_date, MIN(ticks) OVER (ORDER BY run_date, run_id'
+        . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) best_before' . $where . ') h'
+        . ' WHERE best_before IS NULL OR ticks < best_before ORDER BY run_date, run_id', $args);
+    $records = [];
+    while ($r = $runs->fetch()) $records[] = (int) $r['run_id'];
+    return $records;
+}
+
 function map_climb_history(string $map, string $mode): void
 {
     $args = [server_id(), $map, $mode];
@@ -40,17 +53,8 @@ function map_climb_history(string $map, string $mode): void
     $runArgs = $args;
     if ($route === 'legacy') $where .= " AND (route_id IS NULL OR route_id='')";
     elseif ($route !== null) { $where .= ' AND route_id=?'; $runArgs[] = $route; }
-    // Keep only the record IDs during the ordered scan; names and dates are needed for one page.
-    $runs = q('SELECT run_id,ticks'.$where.' ORDER BY run_date,run_id',$runArgs);
-    $best = null;
-    $records = [];
-    while ($r = $runs->fetch()) {
-        $ticks = (int)$r['ticks'];
-        if ($best === null || $ticks < $best) {
-            $best = $ticks;
-            $records[] = (int)$r['run_id'];
-        }
-    }
+    // Only the record IDs come back; names and dates are needed for one page.
+    $records = climb_record_ids($where, $runArgs);
     [$off,$pages,$page,$per] = paging(count($records),get_int('wrpage',1),20);
     $end = count($records)-$off;
     $ids = array_slice($records,max(0,$end-$per),min($per,$end));

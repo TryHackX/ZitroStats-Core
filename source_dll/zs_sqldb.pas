@@ -64,6 +64,14 @@ implementation
 uses
   zs_fileio, DateUtils, md5, mysqlwire, zs_crash, zs_service, zs_matrix;
 
+var
+  { 7.7.0: the numbers the first join gave the accounts of this server (old number -> new number, the
+    objects), until SqlStart has moved the climb times and runs over to them }
+  JoinIdMap: TStringList = nil;
+  { 7.7.0: a list of changes that could neither be read nor moved aside at the start: no list is written
+    over it, or removed, until it can be moved (WritePending) }
+  PendingStuck: AnsiString = '';
+
 const
   SK_ACCOUNT = 1;
   SK_MAP = 2;
@@ -126,6 +134,9 @@ type
     Id: LongInt;            { account or season number }
     Key: AnsiString;        { map name }
     Snap, Base: AnsiString; { the record now, and as the database had it (a new one: as it began) }
+    { 7.7.0: what the push of before the last stop sent of it (HasLanded): its base when that push went in }
+    Landed: AnsiString;
+    HasLanded: Boolean;
     IsNew: Boolean;         { made here, the database does not know it yet }
     Steam, Name: AnsiString;
     Hwid: AnsiString;       { the key of an account without Steam: its computer (HwidKey) }
@@ -166,6 +177,10 @@ type
     Joined, NotJoined: Boolean;  { the answer to CheckJoin: this server's join mark is there, or not }
     SeqBack: Boolean;            { the seq of the database is below the one this server read last }
     CommitUnsure: Boolean;       { the push failed after its COMMIT was sent: it may be in }
+    UnsureSeq: Int64;            { 7.7.0: its seq (CommitUnsure) }
+    { 7.7.0: the push of before the last stop (Submit's UnsureSeq) was looked up in this push (UnsureDone),
+      and it had gone in (UnsureLanded) }
+    UnsureDone, UnsureLanded: Boolean;
     { the player-on-map records: where their reading got to, and what the database answered when
       their part of the exchange failed (the rest of it went on) }
     PMSeq: Int64;
@@ -190,6 +205,7 @@ type
     FCheckJoin: Boolean;
     FCheckpoint: AnsiString;
     FCommitSeq: Int64;      { the seq of a push whose COMMIT was sent and not answered yet }
+    FUnsureSeq: Int64;      { 7.7.0: a push of before the last stop that may be in (TSqlState.UnsureSeq) }
     FRes: TSyncResult;
     FOutCount: LongInt;
     procedure Connect;
@@ -203,14 +219,14 @@ type
     procedure PullPlayerMaps;
     procedure TakeIds;
     procedure ClaimJobs;
-    function Landed(Seq, OldConnection: Int64): Boolean;
+    function Landed(Seq, OldConnection: Int64; out Known: Boolean): Boolean;
   protected
     procedure Execute; override;
   public
     constructor Create(E: TZSEngine);
     destructor Destroy; override;
     procedure Submit(const Items: TSyncItems; const Jobs: TSyncJobs; PullSeq, PMPullSeq: Int64; NeedIds,
-      CheckJoin: Boolean; const Checkpoint: AnsiString);
+      CheckJoin: Boolean; const Checkpoint: AnsiString; UnsureSeq: Int64);
     function TakeResult(out R: TSyncResult): Boolean;
     procedure StopAndWait;
   end;
@@ -249,6 +265,11 @@ type
     Fails: LongInt;            { exchanges in a row that did not reach the database }
     SeqWarned, CfgWarned: Boolean;
     CfgKey: AnsiString;        { the [MySQL] settings the exchange runs with (SqlKey) }
+    { 7.7.0: a push whose COMMIT was not answered before the server stopped: its seq and what it sent of
+      each record (key as InFlight -> TSnapObj, Data) - the next push looks up whether it went in and goes
+      from what it sent when it did (zitrostats.shared.unsure beside the list of changes) }
+    UnsureSeq: Int64;
+    UnsureSent: TStringList;
     constructor Create(E: TZSEngine);
     destructor Destroy; override;
     function NextProfileId: LongInt;
@@ -638,6 +659,18 @@ begin
     begin
       FConn.Exec('COMMIT');
       Exit;
+    end;
+    { 7.7.0: a push of before the last stop whose COMMIT was not answered: its mark says whether it went in.
+      When it did, the records it carried go from what it sent, or their changes would count twice; when not,
+      from the bases they had. Only this server writes its mark, and this push writes it next. }
+    if FUnsureSeq > 0 then
+    begin
+      FRes.UnsureLanded := MetaValue(FConn, 'push_' + IntToStr(FServerId), False) = FUnsureSeq;
+      if FRes.UnsureLanded then
+        for i := 0 to High(FItems) do
+          if FItems[i].HasLanded then
+            FItems[i].Base := FItems[i].Landed;
+      FRes.UnsureDone := True;
     end;
     Inc(Seq);
     SeqText := MyInt(Seq);
@@ -1259,9 +1292,10 @@ end;
   it left open goes back, a COMMIT under way finishes, and the locked read of the mark waits for
   either - an unlocked read could see the mark from before a COMMIT that is still being written,
   and the push would then be sent and counted a second time }
-function TSqlThread.Landed(Seq, OldConnection: Int64): Boolean;
+function TSqlThread.Landed(Seq, OldConnection: Int64; out Known: Boolean): Boolean;
 begin
   Result := False;
+  Known := False;
   if FStop then
     Exit;
   try
@@ -1279,6 +1313,8 @@ begin
     FConn.Exec('START TRANSACTION');
     try
       Result := MetaValue(FConn, 'push_' + IntToStr(FServerId), True) = Seq;
+      { 7.7.0: the database answered - in or not in is known now }
+      Known := True;
     finally
       FConn.Exec('ROLLBACK');
     end;
@@ -1290,8 +1326,9 @@ end;
 
 procedure TSqlThread.Execute;
 var
-  Have, Pulled: Boolean;
+  Have, Pulled, InDb, Known: Boolean;
   OldConnection: Int64;
+  Tries: LongInt;
 begin
   GuardWorkerThread;
   CrashThread(CT_SQL);
@@ -1318,6 +1355,9 @@ begin
     FRes.NotJoined := False;
     FRes.SeqBack := False;
     FRes.CommitUnsure := False;
+    FRes.UnsureSeq := 0;
+    FRes.UnsureDone := False;
+    FRes.UnsureLanded := False;
     FRes.PMSeq := FPMPullSeq;
     FRes.PMError := '';
     FCommitSeq := 0;
@@ -1365,7 +1405,23 @@ begin
         if FConn <> nil then
           OldConnection := FConn.ConnectionId;
         Disconnect;
-        if (FCommitSeq > 0) and Landed(FCommitSeq, OldConnection) then
+        { 7.7.0: the answer to the COMMIT was lost - whether it went in is looked up until the database says
+          it (a lookup it does not answer is no "not in": the batch would go a second time and its counters
+          count twice), or until the server stops }
+        InDb := False;
+        Known := False;
+        if FCommitSeq > 0 then
+        begin
+          InDb := Landed(FCommitSeq, OldConnection, Known);
+          Tries := 0;
+          while not Known and not FStop do
+          begin
+            Inc(Tries);
+            Sleep(Min(5000, 250 * Tries));
+            InDb := Landed(FCommitSeq, 0, Known);
+          end;
+        end;
+        if (FCommitSeq > 0) and InDb then
         begin
           { only the answer to the COMMIT was lost: the push is in and its answers stand; nothing
             was read }
@@ -1375,7 +1431,9 @@ begin
         else
         begin
           FRes.Ok := False;
-          FRes.CommitUnsure := FCommitSeq > 0;
+          FRes.CommitUnsure := (FCommitSeq > 0) and not Known;
+          if FRes.CommitUnsure then
+            FRes.UnsureSeq := FCommitSeq;
           FOutCount := 0;
         end;
         FCommitSeq := 0;
@@ -1394,11 +1452,12 @@ begin
 end;
 
 procedure TSqlThread.Submit(const Items: TSyncItems; const Jobs: TSyncJobs; PullSeq, PMPullSeq: Int64; NeedIds,
-  CheckJoin: Boolean; const Checkpoint: AnsiString);
+  CheckJoin: Boolean; const Checkpoint: AnsiString; UnsureSeq: Int64);
 begin
   EnterCriticalSection(FLock);
   try
     FCheckpoint := Checkpoint;
+    FUnsureSeq := UnsureSeq;
     FItems := Items;
     FJobs := Copy(Jobs);
     FPullSeq := PullSeq;
@@ -1457,6 +1516,11 @@ begin
   Jobs := TStringList.Create;
   Jobs.Sorted := True;
   Jobs.Duplicates := dupIgnore;
+  UnsureSent := TStringList.Create;
+  UnsureSent.Sorted := True;
+  UnsureSent.Duplicates := dupIgnore;
+  UnsureSent.CaseSensitive := True;
+  UnsureSent.OwnsObjects := True;
 end;
 
 destructor TSqlState.Destroy;
@@ -1468,6 +1532,7 @@ begin
   end;
   InFlight.Free;
   Jobs.Free;
+  UnsureSent.Free;
   inherited Destroy;
 end;
 
@@ -1929,6 +1994,166 @@ begin
   Result := StorePath(E.DataDir, ChangeFileExt(E.Cfg.SnapshotFile, '.shared'));
 end;
 
+const
+  UNSURE_MAGIC = $5553535A;   { "ZSSU" }
+
+{ 7.7.0: the push whose COMMIT was not answered before the stop (TSqlState.UnsureSeq), beside the list of
+  changes: its seq and what it sent of each record }
+function UnsurePath(E: TZSEngine): AnsiString;
+begin
+  Result := PendingPath(E) + '.unsure';
+end;
+
+function WriteUnsure(E: TZSEngine; St: TSqlState): Boolean;
+var
+  FS: TFileStream;
+  k, L: LongInt;
+  V: Int64;
+
+  procedure PutStr(const S: AnsiString);
+  begin
+    L := Length(S);
+    FS.WriteBuffer(L, SizeOf(L));
+    if L > 0 then
+      FS.WriteBuffer(S[1], L);
+  end;
+
+begin
+  Result := False;
+  try
+    FS := TFileStream.Create(UnsurePath(E) + '.tmp', fmCreate);
+    try
+      L := LongInt(UNSURE_MAGIC);
+      FS.WriteBuffer(L, SizeOf(L));
+      L := E.Cfg.MySQLServerID;
+      FS.WriteBuffer(L, SizeOf(L));
+      V := St.UnsureSeq;
+      FS.WriteBuffer(V, SizeOf(V));
+      L := St.UnsureSent.Count;
+      FS.WriteBuffer(L, SizeOf(L));
+      for k := 0 to St.UnsureSent.Count - 1 do
+      begin
+        PutStr(St.UnsureSent[k]);
+        PutStr(TSnapObj(St.UnsureSent.Objects[k]).Data);
+      end;
+    finally
+      FS.Free;
+    end;
+    Result := ReplaceFile(UnsurePath(E) + '.tmp', UnsurePath(E));
+  except
+    on Ex: Exception do
+      E.WriteServer('[ZitroStats] shared database: could not write ' + UnsurePath(E) + ' (' + Ex.Message + ')');
+  end;
+end;
+
+procedure ReadUnsure(E: TZSEngine; St: TSqlState);
+var
+  FS: TFileStream;
+  k, n, L: LongInt;
+  V: Int64;
+  Key: AnsiString;
+  Snap: TSnapObj;
+
+  function GetStr(out S: AnsiString): Boolean;
+  begin
+    S := '';
+    Result := (FS.Read(L, SizeOf(L)) = SizeOf(L)) and (L >= 0) and (L <= 64 * 1024 * 1024);
+    if Result and (L > 0) then
+    begin
+      SetLength(S, L);
+      Result := FS.Read(S[1], L) = L;
+    end;
+  end;
+
+begin
+  St.UnsureSeq := 0;
+  St.UnsureSent.Clear;
+  if not FileExists(UnsurePath(E)) then
+    Exit;
+  try
+    FS := TFileStream.Create(UnsurePath(E), fmOpenRead or fmShareDenyWrite);
+    try
+      if (FS.Read(L, SizeOf(L)) <> SizeOf(L)) or (L <> LongInt(UNSURE_MAGIC)) then Exit;
+      if (FS.Read(L, SizeOf(L)) <> SizeOf(L)) or (L <> E.Cfg.MySQLServerID) then Exit;
+      if (FS.Read(V, SizeOf(V)) <> SizeOf(V)) or (V <= 0) then Exit;
+      if (FS.Read(n, SizeOf(n)) <> SizeOf(n)) or (n < 0) or (n > FS.Size) then Exit;
+      for k := 1 to n do
+      begin
+        Snap := TSnapObj.Create;
+        if not GetStr(Key) or not GetStr(Snap.Data) then
+        begin
+          Snap.Free;
+          St.UnsureSent.Clear;
+          Exit;
+        end;
+        St.UnsureSent.AddObject(Key, Snap);
+      end;
+      St.UnsureSeq := V;
+    finally
+      FS.Free;
+    end;
+  except
+    St.UnsureSeq := 0;
+    St.UnsureSent.Clear;
+  end;
+  if St.UnsureSeq = 0 then
+    E.WriteServer('[ZitroStats] shared database: ' + UnsurePath(E) + ' could not be read - the push it names is ' +
+      'taken as not gone in');
+end;
+
+{ 7.7.0: the push of before the last stop was looked up (R.UnsureDone): when it went in, the records it carried
+  that this push did not carry go from what it sent from now on; the file goes }
+procedure SettleUnsure(E: TZSEngine; St: TSqlState; Landed: Boolean);
+var
+  k, Idx, Bar: LongInt;
+  Key, Data: AnsiString;
+  PR: PPlayerMapStats;
+begin
+  if Landed then
+    for k := 0 to St.UnsureSent.Count - 1 do
+    begin
+      Key := St.UnsureSent[k];
+      if (Key = '') or (St.InFlight.IndexOf(Key) >= 0) then
+        Continue;
+      Data := TSnapObj(St.UnsureSent.Objects[k]).Data;
+      case Key[1] of
+        'A':
+          begin
+            Idx := E.DB.IndexOfId(StrToIntDef(Copy(Key, 2, MaxInt), 0));
+            if E.DB.Valid(Idx) then
+              E.DB.Profiles[Idx]^.SyncBase := Data;
+          end;
+        'M':
+          begin
+            Idx := E.DB.FindMap(Copy(Key, 2, MaxInt), False);
+            if Idx >= 0 then
+              E.DB.Maps[Idx].SyncBase := Data;
+          end;
+        'S':
+          E.DB.Server.SyncBase := Data;
+        'P':
+          begin
+            Bar := Pos('|', Key);
+            if Bar > 2 then
+            begin
+              PR := E.DB.PM.Find(StrToIntDef(Copy(Key, 2, Bar - 2), 0), Copy(Key, Bar + 1, MaxInt));
+              if PR <> nil then
+                PR^.SyncBase := Data;
+            end;
+          end;
+      end;
+    end;
+  if Landed then
+    E.WriteServer('[ZitroStats] shared database: the push that was not answered before the last stop had gone in')
+  else
+    E.WriteServer('[ZitroStats] shared database: the push that was not answered before the last stop had not gone ' +
+      'in - its changes went in now');
+  St.UnsureSeq := 0;
+  St.UnsureSent.Clear;
+  if FileExists(UnsurePath(E)) then
+    SysUtils.DeleteFile(UnsurePath(E));
+end;
+
 { Every record marked for the next exchange or on its way, with the state the database had
   before; nothing waiting removes the file. The engine thread calls it. }
 function WritePending(E: TZSEngine; St: TSqlState): Boolean;
@@ -1973,6 +2198,15 @@ begin
   Result := False;
   Path := PendingPath(E);
   St.PendingAt := MonoMs;
+  { 7.7.0: the list the start could neither read nor move aside stays as it is until it can be moved }
+  if PendingStuck <> '' then
+  begin
+    if FileExists(PendingStuck) and
+       not RenameFile(PendingStuck, PendingStuck + '.unreadable-' + FormatDateTime('yyyymmdd-hhnnss', Now)) then
+      Exit(False);
+    E.WriteServer('[ZitroStats] shared database: the unreadable list of changes was moved aside (*.unreadable-*)');
+    PendingStuck := '';
+  end;
   { a server that is not in the database by the numbers of its files keeps no list: its next start
     joins it with everything the files hold, and a list would go in by the wrong numbers }
   if St.Blocked <> '' then
@@ -2489,6 +2723,9 @@ begin
     if k >= 0 then
       St.Jobs.Objects[k] := TObject(PtrInt(R.Jobs[i].Granted));
   end;
+  { 7.7.0: the push of before the last stop was looked up in this one (it went in with it) }
+  if R.UnsureDone and (St.UnsureSeq > 0) then
+    SettleUnsure(E, St, R.UnsureLanded);
   St.InFlight.Clear;
   { what waited beside the files is in: the file says so }
   if St.PendingOnDisk then
@@ -2662,6 +2899,31 @@ begin
     Inc(m);
   end;
   SetLength(Items, n);
+  { 7.7.0: the records the push of before the last stop carried, with what it sent of them: the thread
+    looks up whether that push went in and goes from that when it did (removals are done twice harmlessly) }
+  if St.UnsureSeq > 0 then
+    for k := 0 to n - 1 do
+    begin
+      case Items[k].Kind of
+        SK_ACCOUNT: Key := 'A' + IntToStr(Items[k].Id);
+        SK_MAP: Key := 'M' + Items[k].Key;
+        SK_SERVER: Key := 'S';
+        SK_PLAYERMAP:
+          if Items[k].Snap <> '' then
+            Key := 'P' + PMKey(Items[k].Id, Items[k].Key)
+          else
+            Key := '';
+        else Key := '';
+      end;
+      j := -1;
+      if Key <> '' then
+        j := St.UnsureSent.IndexOf(Key);
+      if j >= 0 then
+      begin
+        Items[k].Landed := TSnapObj(St.UnsureSent.Objects[j]).Data;
+        Items[k].HasLanded := True;
+      end;
+    end;
   Jobs := nil;
   for k := 0 to St.Jobs.Count - 1 do
     if PtrInt(St.Jobs.Objects[k]) = 0 then
@@ -2692,11 +2954,12 @@ begin
   end;
   if St.NeedFull then
   begin
-    St.Thread.Submit(Items, Jobs, 0, 0, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt);
+    St.Thread.Submit(Items, Jobs, 0, 0, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt, St.UnsureSeq);
     St.NeedFull := False;
   end
   else
-    St.Thread.Submit(Items, Jobs, St.PullSeq, St.PMPullSeq, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt);
+    St.Thread.Submit(Items, Jobs, St.PullSeq, St.PMPullSeq, St.IdEnd - St.IdNext < ID_LOW, not St.Joined, Receipt,
+      St.UnsureSeq);
   St.Busy := True;
 end;
 
@@ -3099,9 +3362,12 @@ begin
       begin
         if (Ex is EMyError) and (EMyError(Ex).Code = 0) then
           raise;
-        C.Exec('ROLLBACK TO SAVEPOINT zs_join_pm');
+        { 7.7.0: the join is one whole - with the records of the maps left out, the mark "joined" below made
+          the next start skip them for good. Nothing goes in now; the files keep everything and the next start
+          tries the whole join again. }
         E.WriteServer('[ZitroStats] shared database: the player-on-map records of this server did not go in (' +
-          Ex.Message + ')');
+          Ex.Message + '), the join is tried again at the next start');
+        raise;
       end;
     end;
 
@@ -3111,6 +3377,10 @@ begin
     C.Exec('COMMIT');
     Note := Format('this server joined: %d accounts added, %d joined to accounts of other servers', [Added, Merged]);
     Result := True;
+    { 7.7.0: the new numbers of the accounts, for the climb times and runs of this server (SqlStart) }
+    FreeAndNil(JoinIdMap);
+    JoinIdMap := Numbers;
+    Numbers := nil;
   except
     on Ex: Exception do
     begin
@@ -3125,6 +3395,53 @@ begin
   ByHwid.Free;
   Taken.Free;
   Numbers.Free;
+end;
+
+{ 7.7.0: the list of changes at the start could not be read: it is moved aside and kept (its changes did not
+  go in - the console says where it is), or, when it cannot even be moved, left alone (PendingStuck) }
+procedure KeepUnreadablePending(E: TZSEngine);
+var
+  Aside: AnsiString;
+begin
+  Aside := PendingPath(E) + '.unreadable-' + FormatDateTime('yyyymmdd-hhnnss', Now);
+  if RenameFile(PendingPath(E), Aside) then
+    E.WriteServer('[ZitroStats] shared database: ' + PendingPath(E) + ' could not be read (damaged, of another ' +
+      'server or database, or held open): kept as ' + ExtractFileName(Aside) + ' - the changes in it did not go in')
+  else
+  begin
+    PendingStuck := PendingPath(E);
+    E.WriteServer('[ZitroStats] shared database: ' + PendingPath(E) + ' can neither be read nor moved (held open ' +
+      'by another program?): it is left as it is, and no new list of changes is written over it until it can be ' +
+      'moved aside');
+  end;
+end;
+
+{ 7.7.0: the climb times and runs of this server with the numbers the first join gave its accounts (Map: old
+  number -> new number, JoinDatabase) - owners and the members of coop squads }
+procedure RemapClimbIds(var S: TStoreState; Map: TStringList);
+
+  function NewId(Old: LongInt): LongInt;
+  var
+    i: LongInt;
+  begin
+    i := Map.IndexOf(IntToStr(Old));
+    if i >= 0 then
+      Result := LongInt(PtrInt(Map.Objects[i]))
+    else
+      Result := Old;
+  end;
+
+var
+  k, m: LongInt;
+begin
+  for k := 0 to S.ClimbCount - 1 do
+    S.ClimbTimes[k].AccountId := NewId(S.ClimbTimes[k].AccountId);
+  for k := 0 to S.ClimbRunCount - 1 do
+  begin
+    S.ClimbRuns[k].AccountId := NewId(S.ClimbRuns[k].AccountId);
+    for m := 0 to High(S.ClimbRuns[k].Squad) do
+      S.ClimbRuns[k].Squad[m].AccountId := NewId(S.ClimbRuns[k].Squad[m].AccountId);
+  end;
 end;
 
 { everything of the shared database, read in one consistent view }
@@ -3449,6 +3766,27 @@ begin
   E.SqlState := St;
   St.CfgKey := SqlKey(E);
   HavePend := ReadPending(E, Pend);
+  { 7.7.0: a list of the changes collected without the database that is there but cannot be read (held open
+    by another program, damaged, of another server or database) is never taken for "no list" - the start
+    would replace the state and the list would be written over or removed with what it holds. A second
+    for a lock to go, then the file is moved aside and kept (KeepUnreadablePending). }
+  if not HavePend and FileExists(PendingPath(E)) then
+  begin
+    for k := 1 to 10 do
+    begin
+      Sleep(100);
+      HavePend := ReadPending(E, Pend);
+      if HavePend or not FileExists(PendingPath(E)) then
+        Break;
+    end;
+    if not HavePend and FileExists(PendingPath(E)) then
+      KeepUnreadablePending(E);
+  end;
+  { 7.7.0: the push cut at the last stop (KeepUnsure) - only with the list of changes that holds its records }
+  if HavePend then
+    ReadUnsure(E, St)
+  else if FileExists(UnsurePath(E)) then
+    SysUtils.DeleteFile(UnsurePath(E));
   St.PendingOnDisk := HavePend;
   C := TMyConnection.Create;
   try
@@ -3461,6 +3799,7 @@ begin
     try
       C.Connect;
       PrepareTables(C);
+      FreeAndNil(JoinIdMap);
       JoinOk := JoinDatabase(E, C, JoinNote, JoinTried);
       if not JoinOk then
         raise Exception.Create(JoinNote);
@@ -3469,7 +3808,14 @@ begin
       { a server that has just joined brought everything along; one that was here before sends what
         it collected while the database could not be reached }
       if JoinNote <> '' then
-        HavePend := False
+      begin
+        HavePend := False;
+        { 7.7.0: a server that has just joined brought everything along: no push of before can count twice }
+        St.UnsureSeq := 0;
+        St.UnsureSent.Clear;
+        if FileExists(UnsurePath(E)) then
+          SysUtils.DeleteFile(UnsurePath(E));
+      end
       else if HavePend then
       begin
         if not PushPending(E, St, Pend, Why) then
@@ -3486,6 +3832,13 @@ begin
       C.Exec('COMMIT');
       St.IdEnd := St.IdNext + ID_BLOCK;
       CarryPlayerMaps(E, S, CarryKeys, CarryGone);
+      { 7.7.0: the climb times and runs are this server's own - the shared database holds none - so they
+        stay through the change of the state (before, a restart lost them all), with the numbers the
+        first join gave the accounts }
+      E.DB.Climb.CopyToState(S);
+      if JoinIdMap <> nil then
+        RemapClimbIds(S, JoinIdMap);
+      FreeAndNil(JoinIdMap);
       E.DB.TakeState(S);
       MarkCarried(E, CarryKeys, CarryGone);
       St.Joined := True;
@@ -3586,6 +3939,39 @@ begin
   SubmitBatch(E, St);
 end;
 
+{ 7.7.0: the push cut at the stop may have gone in (its COMMIT was not answered): its seq and what it sent go
+  beside the list of changes, and its records wait in the list with the bases they had (SubmitBatch, Push) }
+procedure KeepUnsure(E: TZSEngine; St: TSqlState; Seq: Int64);
+var
+  k: LongInt;
+  Key: AnsiString;
+  Snap: TSnapObj;
+begin
+  if Seq <= 0 then
+  begin
+    Requeue(E, St);
+    Exit;
+  end;
+  if St.UnsureSeq > 0 then
+    E.WriteServer('[ZitroStats] shared database: an earlier push that was not answered was not looked up yet - ' +
+      'the last one takes its place');
+  St.UnsureSent.Clear;
+  for k := 0 to St.InFlight.Count - 1 do
+  begin
+    Key := St.InFlight[k];
+    if (Key = '') or not (Key[1] in ['A', 'M', 'S', 'P']) then
+      Continue;
+    Snap := TSnapObj.Create;
+    Snap.Data := TSnapObj(St.InFlight.Objects[k]).Data;
+    St.UnsureSent.AddObject(Key, Snap);
+  end;
+  St.UnsureSeq := Seq;
+  WriteUnsure(E, St);
+  Requeue(E, St);
+  E.WriteServer('[ZitroStats] shared database: the last push was cut before the database answered whether it went ' +
+    'in - its changes wait, and the next start looks it up so nothing counts twice');
+end;
+
 procedure SqlShutdown(E: TZSEngine);
 var
   St: TSqlState;
@@ -3625,7 +4011,9 @@ begin
   end;
   { what could not go in waits beside the files for the next start. A batch still on its way is
     cut, and then it is known whether it went in (applied), did not (kept), or may have - its
-    COMMIT was sent and not answered: that one is left out rather than sent twice. }
+    COMMIT was sent and not answered. 7.7.0: that one is kept too (before, it was left out and its
+    changes were lost when it had not gone in), with its seq and what it sent: the next push looks up
+    whether it went in and goes from what it sent when it did, so nothing counts twice. }
   if St.Thread <> nil then
   begin
     if St.Busy then
@@ -3640,7 +4028,9 @@ begin
         { the thread stopped before it began the batch: nothing of it was sent }
         Requeue(E, St)
       else if R.Ok or not R.CommitUnsure then
-        ApplyResult(E, St, R);
+        ApplyResult(E, St, R)
+      else
+        KeepUnsure(E, St, R.UnsureSeq);
       St.InFlight.Clear;
     end;
     WritePending(E, St);

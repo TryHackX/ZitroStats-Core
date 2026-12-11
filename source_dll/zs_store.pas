@@ -1617,7 +1617,10 @@ procedure TStoreIO.Post(Kind: TStoreJobKind; Tag: LongInt; Ok: Boolean; const Ms
 begin
   EnterCriticalSection(FLock);
   try
-    if FResultCount >= 1000 then
+    { 7.7.0: an answer somebody waits for (a tag: a backup, a restore, an export, the end of a snapshot) is
+      never dropped - only untagged notes over 1000 (an engine that has not read them for a long time). The
+      end of a manual backup lost here kept the website waiting and refusing the next request. }
+    if ((FResultCount >= 1000) and (Tag = 0) and (Kind <> sjSnapshotCommit)) or (FResultCount >= 100000) then
       Exit;
     if FResultCount >= Length(FResults) then
       SetLength(FResults, Length(FResults) * 2 + 8);
