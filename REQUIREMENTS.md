@@ -66,7 +66,8 @@ E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices o
 - a way out for the e-mails, chosen in Admin → Mail:
   - PHP's `mail()`: a mail server on the machine with a `sendmail` program (Postfix, Exim);
   - or an SMTP server: STARTTLS (587) or TLS (465), `AUTH PLAIN` or `LOGIN`; its password goes into `config.php` only (`'mail' => ['smtp_pass' => '...']`). A login without TLS is refused except to the same machine;
-- a sender address of your own domain with SPF, DKIM (for example OpenDKIM) and DMARC, or the e-mails end in spam.
+- a sender address of your own domain with SPF, DKIM (for example OpenDKIM) and DMARC, or the e-mails end in spam;
+- optional, for the button of the `/setemail` e-mail that confirms the address on the website (without it the player types the code in the game): the website's address in Admin → Mail, the map rotation exchange of the server (`rotation_dirs` and `tools/map_rotation.py`), which takes the code to the game, and the library of 7.8.0 or newer.
 
 **Straight from the game (`Method = curl`, `sendmail` or `command`).** No website needed:
 
@@ -97,7 +98,7 @@ E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices o
 | --- | --- |
 | Library (`source_dll/tests`, `run_tests.bat`) | Free Pascal 3.2.2 i386. The SQL tests (`test_mysql`, `test_sqldb`, `test_climb_*`, `test_maplists_mysql`, `test_webops_mysql`, `test_account_directory`, `test_mail_outbox`) need a disposable MariaDB; `test_mysql` also takes a PHP executable. |
 | Website (`tests/website/*.php`) | PHP CLI with the extensions above (SQLite PDO for a few tests). |
-| Replay viewer (`tests/website/*.cjs`) | Node.js 18 or newer. |
+| Replay viewer and page scripts (`tests/website/*.cjs`) | Node.js 18 or newer. |
 | Browser tests (`tests/website/*.py`) | Python with Playwright and a running copy of the site. |
 | Installer and tools (`tests/*.py`) | Python 3.9 or newer; the database cases of `installer_database.py` need a disposable MariaDB (`ZITRO_TEST_MYSQL_PORT`). |
 
