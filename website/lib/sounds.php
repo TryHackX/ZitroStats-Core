@@ -25,14 +25,21 @@ const SOUNDS_LIMITS = ['max_kb'=>[512, 16, 2048], 'max_s'=>[15, 1, 30], 'max_cou
 const SOUNDS_PREROLL_MAX_MS = 3000;
 const SOUNDS_NAME_MIN = 2;
 const SOUNDS_NAME_MAX = 60;
-// the events, in the order one pulse picks its one sound by
-const SOUND_EVENTS = ['message_friend', 'message', 'comment_reply', 'comment_mention', 'comment', 'friend', 'notification'];
-// the site's defaults as shipped (the admin changes them)
-const SOUND_DEFAULTS = ['message_friend'=>'b:incoming-message', 'message'=>'b:message-ping', 'comment_reply'=>'b:notification-good',
-    'comment_mention'=>'b:notification-alert', 'comment'=>'b:notification-center', 'friend'=>'b:multi-pop', 'notification'=>'b:notification-7'];
-// the notifications (zs_web_notifications.kind) of an event of their own; any other kind is a 'notification'
-const SOUND_NOTIFY_KINDS = ['cmt_reply'=>'comment_reply', 'cmt_mention'=>'comment_mention', 'cmt_run'=>'comment', 'cmt_map'=>'comment',
-    'cmt_thread'=>'comment', 'fr_request'=>'friend', 'fr_accepted'=>'friend'];
+// the events, in the order one pulse picks its one sound by. 7.8.0: an event for every type of notification
+// (lib/notify_prefs.php NOTIFY_DEFAULTS has the same keys; the seven of 7.6.0 keep their names)
+const SOUND_EVENTS = ['message_friend', 'message', 'sanction', 'comment_reply', 'comment_mention', 'friend', 'run_no', 'run_ok',
+    'my_beaten', 'cmt_run', 'cmt_map', 'comment', 'req_ok', 'req_no', 'req_failed', 'up_done', 'up_removed', 'rot_added', 'rot_removed',
+    'rate_map', 'rate_run', 'rate_list', 'rate_player', 'fav_map', 'list_add', 'tier_set', 'fw_climb', 'fw_upload', 'fw_rank', 'fw_ach', 'moderation', 'reports',
+    'rot_new', 'notification'];
+// the site's defaults as shipped (the admin changes them): good news, bad news and the rest each sound alike
+const SOUND_DEFAULTS = ['message_friend'=>'b:incoming-message', 'message'=>'b:message-ping', 'sanction'=>'b:notification-alert',
+    'comment_reply'=>'b:notification-good', 'comment_mention'=>'b:notification-alert', 'friend'=>'b:multi-pop',
+    'run_no'=>'b:notification-beep', 'run_ok'=>'b:notification-good', 'my_beaten'=>'b:notification-effect', 'cmt_run'=>'b:notification-center',
+    'cmt_map'=>'b:notification-center', 'comment'=>'b:notification-center', 'req_ok'=>'b:notification-good', 'req_no'=>'b:notification-beep',
+    'req_failed'=>'b:notification-beep', 'up_done'=>'b:notification-good', 'up_removed'=>'b:notification-beep', 'rot_added'=>'b:notification-good',
+    'rot_removed'=>'b:notification-beep', 'rate_map'=>'b:ding', 'rate_run'=>'b:ding', 'rate_list'=>'b:ding', 'rate_player'=>'b:ding', 'fav_map'=>'b:ding', 'list_add'=>'b:ding',
+    'tier_set'=>'b:notification-7', 'fw_climb'=>'b:notify-8', 'fw_upload'=>'b:notify-8', 'fw_rank'=>'b:notify-8', 'fw_ach'=>'b:notify-8',
+    'moderation'=>'b:notification-7', 'reports'=>'b:notification-7', 'rot_new'=>'b:new-notification-12', 'notification'=>'b:notification-7'];
 const SOUND_TYPES = ['mp3'=>'audio/mpeg', 'ogg'=>'audio/ogg', 'wav'=>'audio/wav'];
 
 // ---------------- the library ----------------
@@ -549,7 +556,10 @@ function sound_prefs_of(?array $member, ?array $lib = null): array
 // The preferences of the signed-in member saved (its row made when it has none yet)
 function sound_prefs_save(array $viewer, array $prefs): void
 {
-    $json = json_encode(sound_prefs_validate($prefs, array_keys(sounds_library())), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    // 7.8.0: only the events the member chose (null follows the default): the column stays small with every type
+    $p = sound_prefs_validate($prefs, array_keys(sounds_library()));
+    $p['ev'] = (object) array_filter($p['ev'], static fn($v): bool => $v !== null);
+    $json = json_encode($p, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     community_atomic(static function () use ($viewer, $json): void {
         $m = social_lock_me($viewer);
         q('UPDATE zs_web_members SET sound_prefs=? WHERE id=?', [$json, (int) $m['id']]);
@@ -595,11 +605,11 @@ function sound_client_build(): ?array
 
 // For the pulse of a member who hears sounds: the newest unread message from a friend and from anyone else (by id: a
 // count stays the same when one message is read as the next one comes, and the open conversation tells the browser
-// the id it played, so the pulse does not play it again), and the unread notifications by event (the browser takes
-// them out of the total: one thing, one sound)
+// the id it played, so the pulse does not play it again), and the unread notifications by event ('n'; 7.8.0: every
+// event of its own, so one thing is one sound)
 function sound_pulse_counts(array $viewer): array
 {
-    $out = ['pm_top_friend'=>0, 'pm_top_other'=>0, 'comment_reply'=>0, 'comment_mention'=>0, 'comment'=>0, 'friend'=>0];
+    $out = ['pm_top_friend'=>0, 'pm_top_other'=>0, 'n'=>[]];
     $me = (int) ($viewer['member']['id'] ?? 0);
     try {
         if ($me > 0 && people_messages_on()) {
@@ -613,10 +623,11 @@ function sound_pulse_counts(array $viewer): array
             $out['pm_top_friend'] = (int) ($r['tf'] ?? 0);
             $out['pm_top_other'] = (int) ($r['tx'] ?? 0);
         }
+        // 7.8.0: every type counted under its own event (lib/notify_prefs.php notify_type), 'notification' the rest
         if (notifications_ready()) {
             foreach (rows('SELECT kind, COUNT(*) AS n FROM zs_web_notifications WHERE owner=UNHEX(?) AND seen=0 GROUP BY kind', [$viewer['owner']]) as $r) {
-                $event = SOUND_NOTIFY_KINDS[(string) $r['kind']] ?? null;
-                if ($event !== null) $out[$event] += (int) $r['n'];
+                $event = notify_type((string) $r['kind']);
+                $out['n'][$event] = ($out['n'][$event] ?? 0) + (int) $r['n'];
             }
         }
     } catch (Throwable $e) {

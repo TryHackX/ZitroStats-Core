@@ -23,6 +23,14 @@ GAME_WAIT = 600
 # does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
 WEBCHAT_FRESH = 60
 WEBCHAT_PENDING = 64
+# 7.8.0: a message of the website's chat is at most this many lines in the game (the website wraps it at its words),
+# each at most WEBCHAT_LINE characters
+WEBCHAT_LINES = 3
+WEBCHAT_LINE = 250
+# 7.8.0: the button of a verification e-mail: the game's answers, and how long the game has to give one (seconds)
+VERIFY_ANSWERS = ('verified', 'wrong', 'locked', 'expired', 'none', 'unknown', 'busy')
+VERIFY_WAIT = 60
+VERIFY_CODE = re.compile('[A-Za-z0-9]{4,64}')
 
 
 def digest(data):
@@ -308,6 +316,8 @@ class Worker:
 
     def apply(self,job):
         action=job['action']
+        if action=='verifymail':
+            return self.verifymail(job)
         if action=='share':
             return self.share.job(job)
         if action=='deduplicate':
@@ -501,10 +511,16 @@ class Worker:
 
     def say(self,job):
         """A line of the website's chat (7.3.0): a file webchat-<ms>-<id>.txt beside the library (the name, then the
-        text, UTF-8), which says it in the game as "[WWW] Name: text" and deletes the file."""
-        name,text,at=job.get('name'),job.get('text'),job.get('at')
-        require(isinstance(name,str) and isinstance(text,str) and 0<len(name)<=24 and 0<len(text)<=120,'Invalid chat line')
-        require(not any(ord(c)<32 or 0x7f<=ord(c)<0xa0 or c in '\u2028\u2029' for c in name+text),'Invalid chat line')
+        text, UTF-8), which says it in the game as "[WWW] Name: text" and deletes the file. 7.8.0: the text is up to
+        WEBCHAT_LINES lines ("lines": the website wrapped a longer message at its words), each said on its own; a job
+        of an older website has one "text"."""
+        name,at=job.get('name'),job.get('at')
+        lines=job.get('lines')
+        if lines is None and isinstance(job.get('text'),str): lines=[job['text']]
+        require(isinstance(name,str) and 0<len(name)<=24 and isinstance(lines,list) and 0<len(lines)<=WEBCHAT_LINES
+            and all(isinstance(l,str) and l.strip()!='' and len(l)<=WEBCHAT_LINE for l in lines),'Invalid chat line')
+        require(not any(ord(c)<32 or 0x7f<=ord(c)<0xa0 or c in '\u2028\u2029' for c in name+''.join(lines)),'Invalid chat line')
+        text='\n'.join(lines)
         # 7.7.0 (audit WWW-08): a line dropped here leaves the reason in the worker's log (never its text): the website
         # says only that it handed the line over
         if not isinstance(at,int) or isinstance(at,bool) or time.time()-at>WEBCHAT_FRESH:
@@ -515,6 +531,33 @@ class Worker:
             print('Website chat: %d lines wait for the game, a new one was dropped'%WEBCHAT_PENDING,file=sys.stderr,flush=True)
             return
         atomic(self.script/('webchat-%013d-%s.txt'%(time.time_ns()//1000000,job['id'][:8])),(name+'\n'+text+'\n').encode('utf-8'))
+
+    def verifymail(self,job):
+        """The button of a verification e-mail (7.8.0, the website's p=mail&op=verify): mailverify-<job>.txt beside the
+        library (the account, the code), which checks the code as /verifyemail does and answers one word of
+        VERIFY_ANSWERS in mailverify-<job>.ans. The job waits in the inbox (Later) until the answer comes and leaves
+        it as its result; a game that gives none within VERIFY_WAIT seconds (stopped, an older library) gets its
+        request taken back, and the answer is 'timeout'."""
+        account,code,at=job.get('account'),job.get('code'),job.get('at')
+        require(isinstance(account,int) and not isinstance(account,bool) and 0<account<2**31,'Invalid account')
+        require(isinstance(code,str) and VERIFY_CODE.fullmatch(code) is not None,'Invalid code')
+        require(isinstance(at,int) and not isinstance(at,bool),'Invalid request')
+        ask=self.script/('mailverify-%s.txt'%job['id'])
+        answer=self.script/('mailverify-%s.ans'%job['id'])
+        # an answer that came after its request was taken back (the game was late) does not stay for ever
+        for late in self.script.glob('mailverify-*.ans'):
+            try:
+                if late!=answer and time.time()-late.stat().st_mtime>600: late.unlink()
+            except OSError: pass
+        if answer.exists():
+            try: word=answer.read_bytes()[:64].decode('ascii','replace').strip()
+            finally: answer.unlink(missing_ok=True)
+            return dict(message=word if word in VERIFY_ANSWERS else 'busy',answer=word if word in VERIFY_ANSWERS else 'busy')
+        if time.time()-at>VERIFY_WAIT:
+            ask.unlink(missing_ok=True)
+            return dict(message='timeout',answer='timeout')
+        if not ask.exists(): atomic(ask,('%d\n%s\n'%(account,code)).encode('ascii'))
+        raise Later('Wait for the game to check the code')
 
     def due(self):
         """The requests of the website to do now, oldest first: a job claimed before a crash (.work), then the

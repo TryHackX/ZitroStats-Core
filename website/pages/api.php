@@ -95,7 +95,11 @@ function page_api(): void
         // shared by all of them (APCu); the answer itself is cut from it.
         $r = live_sample_row(server_id());
         if (!$r || $r['age'] < 0 || $r['age'] >= 7) api_out(200,['live'=>false]);
-        if (get_str('since',64) === $r['revision']) {
+        // 7.8.0: the messages written only for the website go with the game's chat (lib/webchat.php, kept in APCu); the
+        // newest of them is a part of the revision, so such a message alone makes the answer new
+        $web = webchat_recent(server_id());
+        $revision = $r['revision'] . ($web ? '.' . $web[array_key_last($web)]['id'] : '');
+        if (get_str('since',100) === $revision) {
             api_out(200,['live'=>true,'unchanged'=>true,'remaining'=>7-(int)$r['age']]);
         }
         $sample = json_decode((string)$r['data'],true);
@@ -138,9 +142,9 @@ function page_api(): void
             }
             $objects[]=[$frame[0],$items];
         }
-        $out = ['live'=>true,'revision'=>$r['revision'],'map'=>(string)$sample['map'],'players'=>$people,'objects'=>$objects,'remaining'=>7-(int)$r['age']];
+        $out = ['live'=>true,'revision'=>$revision,'map'=>(string)$sample['map'],'players'=>$people,'objects'=>$objects,'remaining'=>7-(int)$r['age']];
         $chat = live_chat_lines($sample);
-        if ($chat !== null) $out['chat'] = $chat;
+        if ($chat !== null) $out['chat'] = live_chat_merge($chat, $web);
         api_out(200,$out);
     } elseif ($f === 'replay') {
         api_replay();

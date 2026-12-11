@@ -350,6 +350,14 @@ function rotation_admin(bool $submissions=false): void
                     throw $e;
                 }
                 rotation_log($sid,rotation_log_entry($dir,$catalog,$job)+(!empty($copies) ? ['to'=>array_keys($copies)] : []));
+                // 7.8.0: the sender of a duplicate package hears that it goes (lib/notify_events.php; never fails the action)
+                if ($action==='deduplicate' && function_exists('upload_removed_tell')) {
+                    try {
+                        upload_removed_tell($sid,$job['ref'],'duplicate');
+                    } catch (Throwable $e) {
+                        error_log('ZitroStats website: the notice of a removed package: '.$e->getMessage());
+                    }
+                }
                 if (!empty($copies)) {
                     $names=array_intersect_key(rotation_other_servers($sid),$copies);
                     flash('ok',sprintf(rot_label('The chosen maps also go to: %s. Each game host checks and installs them on its own.',

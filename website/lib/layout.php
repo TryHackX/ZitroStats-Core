@@ -215,6 +215,8 @@ function page_foot(): void
 {
     // 7.5.0: what the followed players did is looked for after this page went out (lib/follows.php)
     follows_scan_later();
+    // 7.8.0: the maps that came into and went out of the rotations, at most once a minute (lib/notify_events.php)
+    if (function_exists('rotation_watch_later')) rotation_watch_later();
     $other = lang() === 'pl' ? 'en' : 'pl';
     $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
     $q['lang'] = $other;

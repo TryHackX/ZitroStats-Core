@@ -41,6 +41,9 @@ function rating_key(): string { return str_repeat('k', 32); }
 function all_servers_view(): bool { return false; }
 function server_scope_param(): string { return ''; }
 function notify_view(array $n): array { return ['bell', 'notified ' . $n['kind'], '/index.php?p=notifications']; }
+// 7.8.0: the exchange of a server (lib/rotation.php), which the button of the verification e-mail needs
+$GLOBALS['exchange'] = [];
+function rotation_dir(int $sid): ?string { return $GLOBALS['exchange'][$sid] ?? null; }
 
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
@@ -87,7 +90,10 @@ check(!str_contains($GLOBALS['files']['mail.json'], 'smtp_pass'), 'the SMTP pass
 
 // ---- the kinds of the notifications
 foreach (['pm' => 'pm', 'fr_request' => 'friends', 'cmt_reply' => 'comments', 'req_done' => 'requests', 'run_no' => 'runs', 'fw_record' => 'follows',
-          'my_beaten' => 'beaten', 'mod_rate' => 'moderation', 'crep_done' => 'moderation', 'warn' => 'moderation', 'chat_line' => null, 'xyz' => null] as $kind => $cat) {
+          'my_beaten' => 'beaten', 'mod_rate' => 'moderation', 'crep_done' => 'moderation', 'warn' => 'moderation', 'chat_line' => null, 'xyz' => null,
+          // 7.8.0: the reactions to a member's things, its maps in and out of the rotation; the new maps of a server never
+          'rate_map' => 'reactions', 'rate_player' => 'reactions', 'fav_list' => 'reactions', 'list_add' => 'reactions', 'list_hide' => 'moderation',
+          'rot_added' => 'requests', 'rot_removed' => 'requests', 'up_removed' => 'requests', 'rot_new' => null] as $kind => $cat) {
     check(mail_category($kind) === $cat, "the notification $kind is " . ($cat ?? 'never sent by e-mail'));
 }
 
@@ -109,6 +115,16 @@ check(isset(mail_render($bad)['skip']), 'a code of other characters is not sent'
 $reset = ['kind' => 'reset', 'lang' => 'en', 'data' => json_encode(['account' => 7, 'server' => '', 'code' => 'ZZ99ZZ99ZZ99', 'minutes' => 30])] + $verify;
 $m = mail_render($reset);
 check(str_contains($m[0], 'Climb <EU>') && str_contains($m[1], '/resetpass ZZ99ZZ99ZZ99 <new password> <new password>'), 'the reset code: the server from the registry, the command');
+check(!str_contains($m[1], 'op=verify') && !str_contains(mail_render(['lang' => 'en'] + $verify)[1], 'op=verify'), 'without the exchange of the server: no button');
+// 7.8.0: a server whose exchange reaches its game: the address is confirmed with a button too, the command stays
+$GLOBALS['exchange'][3] = '/srv/exchange';
+$m = mail_render(['lang' => 'en'] + $verify);
+check(str_contains($m[1], 'Confirm the address: https://www.stats.example.com/zs/index.php?p=mail&op=verify&s=3&a=42&c=AbC123xyZ789'),
+    'the button of the e-mail: the page of the site with the server, the account and the code');
+check(str_contains($m[2], 'href="https://www.stats.example.com/zs/index.php?p=mail&amp;op=verify&amp;s=3&amp;a=42&amp;c=AbC123xyZ789"'), 'the button in the HTML');
+check(str_contains($m[1], '/verifyemail AbC123xyZ789') && str_contains($m[1], 'the button or the code'), 'the command of the game stays beside the button');
+check(!str_contains(mail_render($reset)[1], 'op=verify'), 'a reset code has no button: a new password never goes through the website');
+$GLOBALS['exchange'] = [];
 
 // ---- the security notices
 $notice = ['kind' => 'pass_reset', 'lang' => 'en', 'data' => json_encode(['account' => 9, 'server' => 'RSCS', 'net' => '3.3.3.*', 'new' => ''])] + $verify;

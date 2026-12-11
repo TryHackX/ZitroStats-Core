@@ -10,12 +10,29 @@ function live_chat_lines($sample): ?array
     $out = [];
     foreach (array_slice($sample['chat'], -50) as $line) {
         if (!is_array($line) || !is_int($line['n'] ?? null) || !is_string($line['name'] ?? null) || !is_string($line['text'] ?? null)) continue;
-        $text = trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', mb_substr($line['text'], 0, 200)) ?? '');
+        // 7.8.0: a message of the website is up to three lines of the game
+        $text = trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', mb_substr($line['text'], 0, 600)) ?? '');
         if ($text === '') continue;
-        $out[] = ['n' => $line['n'], 't' => is_int($line['t'] ?? null) ? $line['t'] : 0,
+        $one = ['n' => $line['n'], 't' => is_int($line['t'] ?? null) ? $line['t'] : 0,
             'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1, 'web' => ($line['web'] ?? 0) === 1];
+        // 7.8.0 (audit WWW-08): the job of the website the game said it for, so the writer's page sees it arrive
+        if (is_string($line['wid'] ?? null) && preg_match('/^[0-9a-f]{8}$/D', $line['wid'])) $one['wid'] = $line['wid'];
+        $out[] = $one;
     }
     return $out;
+}
+
+// 7.8.0: the chat of the game with the messages written only for the website (lib/webchat.php webchat_recent), in the
+// order of their time, the newest 50. A line of the game has its number (n), a message of the website its id (id)
+// and "site".
+function live_chat_merge(array $chat, array $web): array
+{
+    if (!$web) return $chat;
+    foreach ($web as $w) {
+        $chat[] = ['id' => $w['id'], 't' => $w['at'], 'name' => mb_substr($w['name'], 0, 32), 'text' => $w['text'], 'spec' => false, 'web' => true, 'site' => true];
+    }
+    usort($chat, static fn(array $a, array $b): int => [$a['t'], isset($a['id']) ? 1 : 0, $a['n'] ?? $a['id']] <=> [$b['t'], isset($b['id']) ? 1 : 0, $b['n'] ?? $b['id']]);
+    return array_slice($chat, -50);
 }
 
 // The chat as a list for the server card (escaped here; the live map builds the same list in JS).
@@ -24,9 +41,11 @@ function live_chat_html(array $lines): string
     if (!$lines) return '<p class="dim live-chat-empty">' . h(t('live_chat_empty')) . '</p>';
     $html = '<ol class="live-chat-lines">';
     foreach ($lines as $l) {
-        $html .= '<li' . (!empty($l['web']) ? ' class="from-web"' : '') . '><span class="who">'
-            . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
+        $site = !empty($l['site']);
+        $html .= '<li' . (!empty($l['web']) ? ' class="from-web' . ($site ? ' web-only' : '') . '"' : '') . (isset($l['wid']) ? ' data-wid="' . h($l['wid']) . '"' : '')
+            . '><span class="who">' . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
             . h($l['name']) . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
+            . ($site ? ' <small class="dim">(' . h(t('webchat_site_mark')) . ')</small>' : '')
             . '</span> <span class="what">' . h($l['text']) . '</span></li>';
     }
     return $html . '</ol>';
@@ -57,6 +76,9 @@ function server_live_card(int $sid): string
     // The sample key changes with a new chat line too, so an open page refreshes the card for it.
     $lastChat = ($valid && is_array($sample['chat'] ?? null) && $sample['chat']) ? $sample['chat'][array_key_last($sample['chat'])] : null;
     $chatKey = is_array($lastChat) ? (int) ($lastChat['n'] ?? 0) : 0;
+    // 7.8.0: and with a new message written only for the website
+    $web = $valid && is_array($sample['chat'] ?? null) ? webchat_recent($sid) : [];
+    if ($web) $chatKey .= '.' . $web[array_key_last($web)]['id'];
     $html = '<section class="card server-live" data-live-url="' . h(url(['p'=>'api', 'f'=>'live', 's'=>$sid])) .
         '" data-remaining="' . $remaining . '" data-sample="' . h($at . '#' . $chatKey) . '"><header><h2>' . h(t('live_title')) . ' · ' . h(registered_servers()[$sid]['name']) .
         '</h2><small class="dim">' . h(t('live_updated')) . ' <time datetime="' . h(str_replace(' ', 'T', $at) . 'Z') . '">' .
@@ -83,6 +105,7 @@ function server_live_card(int $sid): string
         $html .= $members === '' ? '<p class="dim">' . h(t('live_empty')) . '</p>' : '<ul>' . $members . '</ul>';
         $chat = live_chat_lines($sample);
         if ($chat !== null) {
+            $chat = live_chat_merge($chat, $web);
             $html .= '<details class="live-chat"' . ($chat ? ' open' : '') . '><summary>' . h(t('live_chat'))
                 . ($chat ? ' <span class="count">' . count($chat) . '</span>' : '') . '</summary>' . live_chat_html(array_slice($chat, -10))
                 . webchat_form($sid) . '</details>';

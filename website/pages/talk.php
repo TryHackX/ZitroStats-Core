@@ -81,6 +81,12 @@ function talk_post(): void
             $out = $r + ['html'=>post_str('pick', 8) !== '' ? people_buttons((int) $other['id'], post_str('pick', 8), '', (string) ($_POST['back'] ?? '')) : ''];
         } elseif ($op === 'soc_prefs') {
             $out = ['message'=>talk_prefs($viewer)];
+        } elseif ($op === 'nt_prefs') {
+            // 7.8.0: Account -> Privacy -> Notifications (lib/notify_prefs.php)
+            if (!notify_prefs_ready()) throw new CommunityRefusal(503, t('community_off'));
+            if (!social_quick_ok('ntprefs', 30, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
+            notify_prefs_save($viewer);
+            $out = ['message'=>t('ntp_saved')];
         } elseif ($op === 'snd_prefs') {
             // 7.6.0: Account -> Sounds (pages/sounds.php)
             require_once __DIR__ . '/sounds.php';

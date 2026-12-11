@@ -39,9 +39,11 @@ function check(bool $ok, string $what): void
 $pdo = $GLOBALS['pdo'];
 $pdo->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, points INT, rank_pos INT, playtime_sec INT, last_seen TEXT,'
     . ' kills INT DEFAULT 0, deaths INT DEFAULT 0, shots INT DEFAULT 0, hits INT DEFAULT 0)');
-$pdo->exec('CREATE TABLE zs_climb_times (server_id INT, account_id INT, map_name TEXT, climb_mode TEXT, best_ticks INT, rank_pos INT, points REAL)');
+// 7.8.0: every time two finish-line crossings of three attempts (the Climb card sums them)
+$pdo->exec('CREATE TABLE zs_climb_times (server_id INT, account_id INT, map_name TEXT, climb_mode TEXT, best_ticks INT, rank_pos INT, points REAL,'
+    . ' finishes INT DEFAULT 2, runs INT DEFAULT 3)');
 mt_srand(770);
-$ins = $pdo->prepare('INSERT INTO zs_climb_times VALUES (?, ?, ?, ?, ?, ?, ?)');
+$ins = $pdo->prepare('INSERT INTO zs_climb_times (server_id, account_id, map_name, climb_mode, best_ticks, rank_pos, points) VALUES (?, ?, ?, ?, ?, ?, ?)');
 foreach ([1, 2] as $sid) {
     for ($a = 1; $a <= 300; $a++) {
         // ties: every tenth account has the points and the records of the one before
@@ -86,7 +88,11 @@ check($GLOBALS['boards'] === 1, 'one profile: one query');
 // 7.7.0: the cards - Climb: maps and records apart; mixed: its rating and K/D too; a server of fights: the rating of
 // the family played most, K/D and accuracy (each with what it is made of)
 $n = $numbers['1:5']['stats'];
-check(array_keys($n) === ['acc_climb_points', 'acc_climb_place', 'acc_maps_done', 'acc_records', 'time_climbed', 'last_seen'], 'a Climb card: ' . implode(', ', array_keys($n)));
+// 7.8.0: four rows as the card of the fights: the finish-line crossings and the attempts of every map and mode
+check(array_keys($n) === ['acc_climb_points', 'acc_climb_place', 'acc_maps_done', 'acc_records', 'acc_finishes', 'acc_attempts', 'time_climbed', 'last_seen'],
+    'a Climb card: ' . implode(', ', array_keys($n)));
+$times = (int) val('SELECT COUNT(*) FROM zs_climb_times WHERE server_id=1 AND account_id=5');
+check($n['acc_finishes'] === (string) (2 * $times) && $n['acc_attempts'] === (string) (3 * $times), 'the crossings and the attempts of all its times');
 $n = $numbers['2:1']['stats'];
 check(array_keys($n) === ['acc_climb_points', 'acc_climb_place', 'acc_maps_done', 'acc_records', 'Glicko', 'st_kd', 'play_time', 'last_seen'], 'a mixed card: ' . implode(', ', array_keys($n)));
 check($n['st_kd'] === ['2.50', '30 / 12'], 'K/D with its kills and deaths');

@@ -50,6 +50,11 @@ function page_notifications(): void
     $user = player_private_transport() ? player_current() : null;
     if ($user !== null) account_shell_open($user, 'notifications', h(player_signin_url()), csrf_field());
     echo '<h1>' . site_icon('notifications') . h($title) . '</h1>';
+    // 7.8.0: which notifications come and how they sound (Account -> Privacy, Account -> Sounds)
+    if ($notify && $user !== null && notify_prefs_ready()) {
+        echo '<p class="small notify-prefs-links"><a href="' . h(url(['p'=>'account', 'tab'=>'privacy'])) . '#notify-prefs">' . site_icon('settings') . h(t('ntp_settings_link')) . '</a>'
+            . (sounds_on() ? ' · <a href="' . h(url(['p'=>'account', 'tab'=>'sounds'])) . '">' . site_icon('volume') . h(t('ntp_sounds_link')) . '</a>' : '') . '</p>';
+    }
     if ($notify) notifications_list($items, $total, $page, $pages, $filter);
     if (requests_ready()) notifications_requests($owner, $notify);
     if ($user !== null) account_shell_close();

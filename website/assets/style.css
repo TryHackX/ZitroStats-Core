@@ -111,7 +111,8 @@ h2 { font-size: 17px; margin: 0 0 12px; }
 .hsearch input[type=search]::-webkit-search-cancel-button { filter: invert(.7); }
 .hsearch-key { position: absolute; right: .6rem; display: grid; place-items: center; min-width: 1.4rem; height: 1.4rem; padding: 0 .3rem;
   border: 1px solid #3a4254; border-bottom-width: 2px; border-radius: .3rem; color: #8b93a7; font: 600 .72rem/1 var(--mono); pointer-events: none; }
-.hsearch:focus-within .hsearch-key, .hsearch:has(input[type=search]:not(:placeholder-shown)) .hsearch-key { display: none; }
+/* 7.8.0: without :has() (Safari 15.0-15.3, Firefox ESR 115 dropped the whole rule): the hint after the field */
+.hsearch:focus-within .hsearch-key, .hsearch input[type=search]:not(:placeholder-shown) ~ .hsearch-key { display: none; }
 .top-tools { display: flex; align-items: center; gap: .5rem; flex: none; margin-inline-start: auto; }
 .srv { position: relative; display: flex; align-items: center; margin: 0; }
 .srv > .fa-solid { position: absolute; left: .75rem; color: #8b93a7; font-size: .8rem; pointer-events: none; }
@@ -128,6 +129,11 @@ h2 { font-size: 17px; margin: 0 0 12px; }
 .user-link .nav-label { display: none; }
 .user-link.user-account .nav-label { display: inline; }
 .user-link .nav-count { position: absolute; top: .05rem; right: 0; min-width: 1.05rem; height: 1.05rem; font-size: .62rem; box-shadow: 0 0 0 2px var(--head); }
+/* 7.8.0 (audit WWW-38): just above the width where the menu's panel takes the account's links (62rem) the name of the
+   account leaves the bar (its icon stays, the name is its title), so the search keeps its room */
+@media (max-width: 66rem) {
+  .user-link.user-account .nav-label { display: none; }
+}
 /* the second row: the pages in groups, the current one underlined in the accent */
 .top-nav { background: rgba(255, 255, 255, .025); }
 .menu { display: flex; align-items: stretch; gap: .1rem; min-height: 2.9rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -1207,7 +1213,7 @@ table.list.compact th, table.list.compact td { padding-block: 6px; }
 .motion-layout { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .motion-view.live-waiting:not(:fullscreen, .rp-pseudo-full) .motion-layout,
 .motion-view.live-waiting:not(:fullscreen, .rp-pseudo-full) header label { display:none; }
-.motion-layout:has(> .live-chat-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); }
+.motion-layout.has-chat { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); }
 .live-chat-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; max-height: clamp(320px, 72vh, 960px);
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 .live-chat-panel[hidden] { display: none; }
@@ -1219,14 +1225,17 @@ table.list.compact th, table.list.compact td { padding-block: 6px; }
 .live-chat-lines .what { color: var(--ink); }
 .live-chat-lines .live-chat-empty { border: 0; }
 @media (max-width: 64rem) {
-  .motion-layout:has(> .live-chat-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .motion-layout.has-chat { grid-template-columns: minmax(0, 1fr); }
   .live-chat-panel { max-height: 18rem; }
+  /* 7.8.0: the lines of the game under the field while a longer message is written (assets/app.js webchatUpdate) */
+  .live-chat-panel.chat-writing { max-height: 26rem; }
 }
 .motion-view:is(:fullscreen, .rp-pseudo-full) .motion-layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .motion-view:is(:fullscreen, .rp-pseudo-full) .live-chat-panel { max-height: none; }
 @media (max-width: 64rem) {
-  .motion-view:is(:fullscreen, .rp-pseudo-full) .motion-layout:has(> .live-chat-panel:not([hidden])) { grid-template-rows: minmax(0, 1fr) auto; }
+  .motion-view:is(:fullscreen, .rp-pseudo-full) .motion-layout.has-chat { grid-template-rows: minmax(0, 1fr) auto; }
   .motion-view:is(:fullscreen, .rp-pseudo-full) .live-chat-panel { max-height: min(22vh, 12rem); max-height: min(22dvh, 12rem); }
+  .motion-view:is(:fullscreen, .rp-pseudo-full) .live-chat-panel.chat-writing { max-height: min(55vh, 24rem); max-height: min(55dvh, 24rem); }
 }
 
 /* the chat in the server card of the home and server pages */
@@ -1839,10 +1848,27 @@ td.map-score .rating-wrap.compact { position:relative; top:-.1em; }
 .webchat-row button { flex:none; padding:0 .85rem; }
 .webchat-status { min-height:1.2em; color:var(--dim); font-size:.78rem; }
 .webchat-status.bad { color:var(--bad); }
+/* 7.8.0: "also to the game", the count of the lines in the game (or of the letters of a message only for the
+   website), and the lines as the game will say them once the message takes more than one */
+.webchat-opts { display:flex; align-items:center; gap:.5rem; min-height:1.3rem; font-size:.8rem; }
+.webchat-opts:empty { display:none; }
+.webchat-to-game { display:inline-flex; align-items:center; gap:.35rem; margin:0; color:var(--dim); cursor:pointer; user-select:none; }
+.webchat-to-game input { margin:0; width:auto; accent-color:var(--accent); }
+.webchat-count { margin-inline-start:auto; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.webchat-count.bad { color:var(--bad); font-weight:600; }
+.webchat-preview { margin:0; padding:.35rem .5rem; list-style:none; border:1px dashed var(--line); border-radius:6px;
+  background:color-mix(in srgb, var(--line) 22%, transparent); color:var(--dim); max-height:7.5rem; overflow:auto;
+  font:.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.webchat-preview[hidden] { display:none; }
+.webchat-preview li { white-space:pre-wrap; overflow-wrap:anywhere; }
+.webchat-preview li + li { margin-top:.2rem; padding-top:.2rem; border-top:1px dotted var(--line); }
+.webchat-preview li.over { color:var(--bad); text-decoration:line-through; }
 .webchat-signin { margin:0; border-top:1px solid var(--line); padding:.6rem .9rem; font-size:.88rem; display:flex; gap:.45rem; align-items:center; flex:none; }
 .server-live .webchat-form, .server-live .webchat-signin { padding-inline:0; }
 .live-chat-lines .chat-web { font-size:.62rem; padding:.05rem .35rem; vertical-align:1px; letter-spacing:.03em; }
 .live-chat-lines .from-web .who { color:var(--link); }
+/* 7.8.0: a message only for the website: its badge quieter (it did not go to the game) */
+.live-chat-lines .web-only .chat-web { background:transparent; border:1px solid currentColor; }
 /* the panel (admin_tabs): its menu as a column of groups at the left of every page of the panel, the page beside it
    at one width for all of them; on a narrower screen the menu folds under a button over the page (app.js) */
 main.wrap:has(.admin-shell) { max-width:100rem; }
@@ -1987,6 +2013,7 @@ main.wrap:has(.account-shell) { max-width:100rem; }
 /* 7.5.0: the parts of the public profile the others see (pages/account.php account_privacy) */
 .privacy-parts { border:1px solid var(--line); border-radius:.5rem; padding:.6rem .85rem .85rem; margin:.4rem 0 .9rem; min-width:0; }
 .privacy-parts legend { padding:0 .3rem; font-weight:600; }
+.privacy-parts legend > .fa-solid { margin-inline-end:.4rem; } /* 7.8.0: the sections of the notifications and their sounds */
 .privacy-parts > p { margin:0 0 .6rem; }
 .privacy-part-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap:.5rem .9rem; }
 .privacy-part-grid label.check { display:flex; align-items:flex-start; gap:.55rem; margin:0; }
@@ -2555,6 +2582,10 @@ h1 > .fa-solid { position:relative; top:-.055em; }
 .fw-chip:has(input:checked) { background:var(--accent-fill); border-color:var(--accent-fill); color:var(--accent-ink); }
 .fw-chip:has(input:checked)::before { content:"\f00c"; font-family:"Font Awesome 7 Free"; font-weight:900; font-size:.75em; }
 .fw-chip:has(input:focus-visible) { outline:2px solid var(--link); outline-offset:2px; }
+/* 7.8.0: a browser without :has() (Safari 15.0-15.3, Firefox ESR 115) shows the box itself, ticked or not */
+@supports not selector(:has(*)) {
+  .fw-chip input { position:static; width:auto; height:auto; opacity:1; accent-color:var(--accent-fill); }
+}
 .fw-what[aria-busy="true"] .fw-chip { opacity:.7; }
 .fw-empty { display:grid; justify-items:center; gap:.6rem; padding:1.4rem .5rem; color:var(--dim); text-align:center; }
 .fw-empty > .fa-solid { font-size:1.8rem; opacity:.6; }
@@ -2619,9 +2650,9 @@ form .op-guard[data-guard] { display:none; }
 
 /* 7.5.1: the chat beside the live map: its width from the handle between them and a button that folds it to a strip,
    both kept in the browser (assets/live-map.js, chatLayout); in the narrow layout (the chat under the map) the folding only */
-.motion-layout:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr) 1rem var(--chat-w, minmax(16rem, 22rem)); column-gap:0; }
+.motion-layout.has-chat { grid-template-columns:minmax(0, 1fr) 1rem var(--chat-w, minmax(16rem, 22rem)); column-gap:0; }
 .live-chat-resizer { display:none; }
-.motion-layout:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:block; position:relative; cursor:col-resize; touch-action:none; border-radius:4px; }
+.motion-layout.has-chat > .live-chat-resizer { display:block; position:relative; cursor:col-resize; touch-action:none; border-radius:4px; }
 .live-chat-resizer::after { content:""; position:absolute; top:2.5rem; bottom:2.5rem; left:calc(50% - 1px); width:2px; border-radius:2px; background:var(--line); transition:background-color .15s, width .15s, left .15s; }
 .live-chat-resizer:hover::after, .live-chat-resizer:focus-visible::after, .motion-layout.chat-resizing > .live-chat-resizer::after { left:calc(50% - 2px); width:4px; background:var(--accent); }
 .live-chat-resizer:focus-visible { outline:2px solid var(--link); outline-offset:-2px; }
@@ -2634,25 +2665,25 @@ form .op-guard[data-guard] { display:none; }
 .live-chat-unread { position:absolute; top:-.2rem; right:-.3rem; min-width:1.1rem; height:1.1rem; padding:0 .28rem; border-radius:999px;
   background:var(--accent); color:#fff; font:700 .62rem/1.1rem system-ui, sans-serif; text-align:center; }
 .live-chat-unread[hidden] { display:none; }
-.motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr) auto; column-gap:1rem; }
-.motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:none; }
+.motion-layout.chat-folded.has-chat { grid-template-columns:minmax(0, 1fr) auto; column-gap:1rem; }
+.motion-layout.chat-folded.has-chat > .live-chat-resizer { display:none; }
 .motion-layout.chat-folded > .live-chat-panel { align-self:start; }
 .motion-layout.chat-folded > .live-chat-panel > :not(.live-chat-head), .motion-layout.chat-folded .live-chat-head h2 { display:none; }
 .motion-layout.chat-folded .live-chat-head { border-bottom:0; }
 .motion-layout.chat-folded .live-chat-fold { margin:.3rem; }
 /* 7.7.0: only the chat - the map and the handle go, the chat takes the width and more of the height (the map stays
-   while the server publishes no chat) */
+   while the server publishes no chat). 7.8.0: .has-chat (assets/live-map.js) says the chat shows, not :has() */
 .live-chat-only { flex:none; display:inline-grid; place-items:center; width:2.25rem; height:2.25rem; min-height:0; padding:0;
   background:transparent; border:0; border-radius:6px; color:var(--dim); box-shadow:none; }
 .live-chat-only:hover { color:var(--ink); background:color-mix(in srgb, var(--line) 60%, transparent); }
 .live-chat-only[aria-pressed="true"] { color:var(--accent-text); background:color-mix(in srgb, var(--accent) 14%, transparent); }
-.motion-layout.chat-only:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
-.motion-layout.chat-only:has(> .live-chat-panel:not([hidden])) > :not(.live-chat-panel) { display:none; }
+.motion-layout.chat-only.has-chat { grid-template-columns:minmax(0, 1fr); }
+.motion-layout.chat-only.has-chat > :not(.live-chat-panel) { display:none; }
 .motion-layout.chat-only > .live-chat-panel { max-height:clamp(320px, 78vh, 1100px); }
 .motion-layout.chat-folded .live-chat-only { display:none; }
 @media (max-width: 64rem) {
-  .motion-layout:has(> .live-chat-panel:not([hidden])), .motion-layout.chat-folded:has(> .live-chat-panel:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
-  .motion-layout:has(> .live-chat-panel:not([hidden])) > .live-chat-resizer { display:none; }
+  .motion-layout.has-chat, .motion-layout.chat-folded.has-chat { grid-template-columns:minmax(0, 1fr); }
+  .motion-layout.has-chat > .live-chat-resizer { display:none; }
   .motion-layout.chat-folded .live-chat-head h2 { display:block; }
   .motion-layout.chat-folded > .live-chat-panel { align-self:stretch; }
   .live-chat-fold .fa-angles-right { transform:rotate(-90deg); }

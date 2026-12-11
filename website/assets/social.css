@@ -662,6 +662,14 @@ a.pm-report:hover, a.pm-report:focus-visible { color: var(--bad); text-decoratio
 .snd-row .btn { flex: none; min-height: 2.25rem; }
 .snd-row .btn[hidden] { display: none; }
 .snd-status { min-height: 1.3em; margin: 0; }
+/* 7.8.0: a type of notification the member does not receive (Account - Privacy) is dimmed among the sounds; a type
+   always received is ticked and locked there; the links between the notifications, their settings and their sounds */
+.snd-row-off label { color: var(--dim); }
+.snd-row-off label small { display: inline; white-space: nowrap; }
+.privacy-part-grid label.check.locked { opacity: .8; }
+.notify-prefs-links { margin: .2rem 0 .9rem; }
+.notify-prefs-links a { white-space: nowrap; }
+.notify-prefs-links a > .fa-solid { margin-inline-end: .3rem; }
 
 /* 7.6.1: Admin - Sounds. The fields of a form in equal columns with a short last row in the middle (the defaults of
    the events, the limits); the warning about the file of an upload; the library as small tiles: a round button that

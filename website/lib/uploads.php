@@ -151,6 +151,7 @@ function uploads_credit_sync(): int
     // the packages an admin decided, told once to their senders (uploads_tell)
     $tell = has_column('zs_web_uploads', 'told');
     $decided = [];
+    $invalid = [];
     foreach (array_keys(registered_servers()) as $sid) {
         $sid = (int) $sid;
         $dir = rotation_dir($sid);
@@ -163,6 +164,10 @@ function uploads_credit_sync(): int
             if (!preg_match('/^[a-f0-9]{32}$/D', $id) || (int) @filesize($file) > 4194304) continue;
             $review = read_json_file($file, [], 16);
             if ($tell && in_array($review['status'] ?? '', ['approved', 'rejected'], true)) $decided[$sid . "\0" . $id] = upload_review_maps($review);
+            // 7.8.0: a package the game host's check refused (and deleted) in the last two days: its sender hears why
+            if ($tell && ($review['status'] ?? '') === 'invalid' && (int) @filemtime($file) > time() - 2 * 86400) {
+                $invalid[] = [$sid, $id, is_string($review['error'] ?? null) ? $review['error'] : ''];
+            }
             $decisions = $review['decisions'] ?? null;
             if (($review['status'] ?? '') !== 'approved' || !is_array($decisions)) continue;
             $at = (int) @filemtime($file);
@@ -223,6 +228,9 @@ function uploads_credit_sync(): int
         return count($best);
     });
     if ($decided) uploads_tell($decided);
+    if (function_exists('upload_removed_tell')) {
+        foreach ($invalid as [$isid, $iid, $error]) upload_removed_tell($isid, $iid, 'invalid', $error);
+    }
     return $credited;
 }
 

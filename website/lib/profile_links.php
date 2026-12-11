@@ -279,6 +279,11 @@ function member_rekey_member(string $old, string $new): void
         if ($n['sound_prefs'] === null && $o['sound_prefs'] !== null) $set['sound_prefs'] = $o['sound_prefs'];
         if ((int) $o['pm_game'] === 0) $set['pm_game'] = 0;
     }
+    // 7.8.0: the notifications by type: the new member's choice, else the old one's (with its switches of comments)
+    if (array_key_exists('notify_prefs', $o) && $n['notify_prefs'] === null && $o['notify_prefs'] !== null) {
+        $set['notify_prefs'] = $o['notify_prefs'];
+        if (array_key_exists('cmt_notify', $o)) $set['cmt_notify'] = $o['cmt_notify'];
+    }
     q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
         array_merge(array_values($set), [$new]));
     // 7.6.0: comments, votes, friends, blocks, conversations and reports (lib/social_merge.php)

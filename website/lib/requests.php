@@ -432,6 +432,8 @@ function requests_sync(?int $only = null): void
         $sid = (int) $sid;
         if ($only !== null && $sid !== $only) continue;
         try {
+            // 7.8.0: the senders of the maps that came into or went out of the rotation (lib/notify_events.php)
+            if (function_exists('rotation_watch')) rotation_watch($sid);
             if (rotation_ready($sid)) {
                 foreach (rows("SELECT name FROM zs_web_requests WHERE server_id=? AND kind='rotation' AND state='open'", [$sid]) as $r) {
                     if (rotation_has($sid, (string) $r['name'])) requests_close_for($sid, 'rotation', (string) $r['name'], null, '', 'ok');
@@ -635,10 +637,46 @@ function request_form(int $sid, string $kind, string $name, int $votes, string $
 
 // ---------------- notifications ----------------
 
-// one notification for each of $owners (hex); inside the caller's transaction or alone
+// one notification for each of $owners (hex); inside the caller's transaction or alone. 7.8.0: only to the owners who
+// receive its type (lib/notify_prefs.php: Account -> Privacy -> Notifications)
 function notify(array $owners, string $kind, int $sid, string $target, string $detail = ''): void
 {
     if (!notifications_ready() || !$owners) return;
+    $owners = notify_filter($owners, $kind);
+    if ($owners) notify_insert($owners, $kind, $sid, $target, $detail);
+}
+
+// 7.8.0: a notification of a kind that comes often (a rating, a favourite, a map put on a list, a map of the rotation):
+// while its owner has not seen the one of the same thing yet, that one is changed and comes up as new instead of a
+// second row (no second sound, no second e-mail). $detail(string $old): the detail from the unread one's ('' for a new
+// one; lib/notify_events.php keeps a count at its start).
+function notify_count(array $owners, string $kind, int $sid, string $target, callable $detail): void
+{
+    if (!notifications_ready() || !$owners) return;
+    $owners = notify_filter($owners, $kind);
+    if (!$owners) return;
+    $target = mb_substr($target, 0, 200);
+    $unread = [];
+    foreach (array_chunk($owners, 200) as $chunk) {
+        foreach (rows('SELECT id, LOWER(HEX(owner)) AS o, detail FROM zs_web_notifications WHERE seen=0 AND kind=? AND server_id=? AND target=? AND owner IN ('
+            . implode(',', array_fill(0, count($chunk), 'UNHEX(?)')) . ') ORDER BY id', array_merge([$kind, $sid, $target], $chunk)) as $r) {
+            $unread[(string) $r['o']] = $r;
+        }
+    }
+    $fresh = [];
+    foreach ($owners as $owner) {
+        $r = $unread[strtolower($owner)] ?? null;
+        if ($r === null) {
+            $fresh[] = $owner;
+            continue;
+        }
+        q('UPDATE zs_web_notifications SET created=?, detail=? WHERE id=?', [time(), mb_substr((string) $detail((string) $r['detail']), 0, 400), (int) $r['id']]);
+    }
+    if ($fresh) notify_insert($fresh, $kind, $sid, $target, (string) $detail(''));
+}
+
+function notify_insert(array $owners, string $kind, int $sid, string $target, string $detail): void
+{
     $now = time();
     foreach (array_chunk(array_values(array_unique($owners)), 200) as $chunk) {
         $rows = $args = [];
@@ -729,6 +767,8 @@ function notify_view(array $n): array
     }
     // 7.6.0: comments, friends, reports of contents, warnings and mutes (lib/people.php social_notify_view)
     if (function_exists('social_notify_view') && ($view = social_notify_view($n)) !== null) return $view;
+    // 7.8.0: ratings, favourites, lists, packages and the rotation (lib/notify_events.php)
+    if (function_exists('notify_events_view') && ($view = notify_events_view($n)) !== null) return $view;
     return ['flag', (string) $n['kind'], $link];
 }
 
@@ -736,9 +776,13 @@ function notify_view(array $n): array
 // everything else (what the followed players did, a vote decided, a package installed) neutral
 function notify_tone(string $kind): string
 {
-    if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok',
-        'cmt_approved', 'fr_accepted', 'crep_removed', 'crep_handled'], true)) return 'ok';
-    if (str_starts_with($kind, 'req_failed') || $kind === 'cmt_edited') return 'warn';
-    if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no', 'cmt_removed', 'warn', 'pm_removed'], true)) return 'bad';
+    // 7.8.0: a rating, a favourite or a map put on a list is good news; a map out of the rotation a warning; a package
+    // removed bad news
+    if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || str_starts_with($kind, 'rate_') || str_starts_with($kind, 'fav_')
+        || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok', 'cmt_approved', 'fr_accepted', 'crep_removed', 'crep_handled', 'list_add',
+        'rot_added'], true)) return 'ok';
+    if (str_starts_with($kind, 'req_failed') || in_array($kind, ['cmt_edited', 'rot_removed'], true)) return 'warn';
+    if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no', 'cmt_removed', 'warn', 'pm_removed',
+        'up_removed'], true)) return 'bad';
     return 'info';
 }

@@ -296,36 +296,93 @@ begin
   MvAction(ACT_MAPLIST_LOAD, 0, 'mapslist');
 end;
 
-{ 7.3.0: the lines of the website's chat. tools/map_rotation.py writes each as webchat-<ms>-<id>.txt beside
-  the library (the name, a line feed, the text; UTF-8); the oldest five a second are said and deleted. A file
-  that is not two lines of at most 1 KiB is deleted unsaid. }
-procedure TZSEngine.PollWebChat;
+{ the start of the id of the website's job in the name of a chat file (webchat-<ms>-<id>.txt): up to 32 small hex
+  digits, else '' }
+function WebChatWid(const FileName: AnsiString): AnsiString;
+var
+  S: AnsiString;
+  k: LongInt;
+begin
+  Result := '';
+  S := ChangeFileExt(FileName, '');
+  k := Length(S);
+  while (k > 0) and (S[k] <> '-') do
+    Dec(k);
+  if k = 0 then
+    Exit;
+  S := Copy(S, k + 1, MaxInt);
+  if (S = '') or (Length(S) > 32) then
+    Exit;
+  for k := 1 to Length(S) do
+    if not (S[k] in ['0'..'9', 'a'..'f']) then
+      Exit;
+  Result := S;
+end;
+
+{ the files of Mask beside the library, sorted (the oldest first: their names start with the time or are the
+  job's own) }
+function ScriptFiles(const Dir, Mask: AnsiString): TStringList;
 var
   SR: TSearchRec;
-  Files: TStringList;
-  Raw: AnsiString;
-  K, P: LongInt;
 begin
-  Files := TStringList.Create;
+  Result := TStringList.Create;
+  if FindFirst(Dir + Mask, faAnyFile, SR) = 0 then
   try
-    if FindFirst(ScriptDir + 'webchat-*.txt', faAnyFile, SR) = 0 then
-    try
-      repeat
-        if (SR.Attr and faDirectory) = 0 then
-          Files.Add(SR.Name);
-      until FindNext(SR) <> 0;
-    finally
-      FindClose(SR);
-    end;
-    Files.Sort;
+    repeat
+      if (SR.Attr and faDirectory) = 0 then
+        Result.Add(SR.Name);
+    until FindNext(SR) <> 0;
+  finally
+    FindClose(SR);
+  end;
+  Result.Sort;
+end;
+
+{ 7.3.0: the lines of the website's chat. tools/map_rotation.py writes each as webchat-<ms>-<id>.txt beside
+  the library (the name, a line feed, the text; UTF-8); the oldest five a second are said and deleted. A file
+  that is not at least two lines is deleted unsaid.
+  7.8.0: the text is up to three lines (WebChatSay), a file up to 4 KiB; <id> goes with the line to the live
+  chat. And mailverify-<job>.txt (the account, a line feed, the code): the button of a verification e-mail
+  (TIdentityManager.WebVerifyEmail), five a second; its answer, one word, goes to mailverify-<job>.ans, which the
+  worker takes back to the website. }
+procedure TZSEngine.PollWebChat;
+var
+  Files: TStringList;
+  Raw, Answer: AnsiString;
+  K, P, Id: LongInt;
+begin
+  Files := ScriptFiles(ScriptDir, 'webchat-*.txt');
+  try
     for K := 0 to Min(Files.Count, 5) - 1 do
     begin
-      if ReadWholeFile(ScriptDir + Files[K], Raw, 1024) then
+      if ReadWholeFile(ScriptDir + Files[K], Raw, 4096) then
       begin
         P := Pos(#10, Raw);
         if P > 0 then
-          WebChatSay(Copy(Raw, 1, P - 1), StringReplace(Copy(Raw, P + 1, MaxInt), #10, ' ', [rfReplaceAll]));
+          WebChatSay(Copy(Raw, 1, P - 1), Copy(Raw, P + 1, MaxInt), WebChatWid(Files[K]));
       end;
+      DeleteFile(ScriptDir + Files[K]);
+    end;
+  finally
+    Files.Free;
+  end;
+  Files := ScriptFiles(ScriptDir, 'mailverify-*.txt');
+  try
+    for K := 0 to Min(Files.Count, 5) - 1 do
+    begin
+      Answer := 'unknown';
+      if ReadWholeFile(ScriptDir + Files[K], Raw, 256) then
+      begin
+        P := Pos(#10, Raw);
+        Id := 0;
+        if P > 0 then
+          Id := StrToIntDef(Trim(Copy(Raw, 1, P - 1)), 0);
+        if Id > 0 then
+          Answer := Identity.WebVerifyEmail(Id, Trim(Copy(Raw, P + 1, MaxInt)));
+        WipeString(Raw);
+      end;
+      { the answer before the request goes: the worker writes a request again while it sees neither }
+      WriteFileAtomic(ScriptDir + ChangeFileExt(Files[K], '.ans'), Answer + #10, False);
       DeleteFile(ScriptDir + Files[K]);
     end;
   finally

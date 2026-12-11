@@ -250,8 +250,13 @@ begin
     Code:=ExtractCode(Host.LastMail);
     Cmd(1,'/verifyemail '+Code);
     Check('shared recovery address was verified',Prof(1)^.EmailVerified);
+    { 7.8.0: the button of the e-mail on an account of the network: the new address reaches the other server too }
+    Advance(11*60); Cmd(1,'/setemail owner.two@example.com'); RunJobs;
+    Code:=ExtractCode(Host.LastMail);
+    Check('shared: the button of the e-mail verifies',(Id.WebVerifyEmail(Prof(1)^.ID,Code)='verified') and
+      (Prof(1)^.Email='owner.two@example.com'));
     Id:=Second; DB:=SecondDB; Id.Join(1,'SecondNick','S0','test-house','192.0.2.11',True); Id.SteamAuthFailed(1);
-    Check('second server locks imported registration',Id.Slots[1].Locked and (Prof(1)^.Email='owner@example.com'));
+    Check('second server locks imported registration',Id.Slots[1].Locked and (Prof(1)^.Email='owner.two@example.com'));
     Cmd(1,'/login Firstpass8'); RunJobs;
     Check('same game password unlocks second server',not Id.Slots[1].Locked);
     Check('server admin can request a reset by default',Id.AdminSetPassword(Id.ProfileIndex(1),'ServerPass9',Msg));
@@ -824,6 +829,61 @@ begin
   Check('the notices use up no e-mail of the codes', (Host.MailLog.Count = 1) and
     (Copy(Host.MailLog[0], 1, Length('reset|hana@example.com|')) = 'reset|hana@example.com|') and not Said(32, 'all its e-mails'));
   Cfg.MailMaxPerDayServer := 50;
+  Id.Leave(32);
+
+  { 7.8.0: the button of the verification e-mail (WebVerifyEmail, the website's p=mail&op=verify): the code of the
+    account without its player; a wrong code counts (the fifth ends the code, a new code counts from nothing), a
+    verified account answers 'none', an unknown one 'unknown', an old code 'expired'; a player of the account hears it }
+  Advance(2 * 86400);
+  Id.Join(32, 'Iga', '', 'HW-I', '7.6.6.6', True);
+  Advance(9);
+  Cmd(32, '/register igapass11 igapass11');
+  RunJobs;
+  Advance(3);
+  Cmd(32, '/setemail iga@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Live := Prof(32)^.ID;
+  Check('the button: an unknown account', (Id.WebVerifyEmail(999999, Code) = 'unknown') and (Id.WebVerifyEmail(0, Code) = 'unknown'));
+  Check('the button: a wrong code', (Id.WebVerifyEmail(Live, 'WRONG1234567') = 'wrong') and not ById(Live)^.EmailVerified);
+  Host.Messages.Clear;
+  Check('the button: the right code verifies, the player in the game hears it', (Id.WebVerifyEmail(Live, Code) = 'verified') and
+    ById(Live)^.EmailVerified and (ById(Live)^.Email = 'iga@example.com') and (ById(Live)^.EmailPending = '') and
+    Said(32, 'verified on the website'));
+  Check('the button again: no address waits', Id.WebVerifyEmail(Live, Code) = 'none');
+  Advance(11 * 60);
+  Cmd(32, '/setemail iga.two@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  for k := 1 to 4 do
+    Id.WebVerifyEmail(Live, 'WRONG1234567');
+  { anybody may open the website: its fifth wrong code locks the button for this code, not the code itself }
+  Check('the fifth wrong code from the website locks the button, even for the right code',
+    (Id.WebVerifyEmail(Live, 'WRONG1234567') = 'locked') and (Id.WebVerifyEmail(Live, Code) = 'locked') and
+    (ById(Live)^.EmailCodeHash <> '') and (ById(Live)^.Email = 'iga@example.com'));
+  Host.MailLog.Clear;
+  Cmd(32, '/verifyemail ' + Code);
+  Check('the owner still types the code in the game', ById(Live)^.EmailVerified and (ById(Live)^.Email = 'iga.two@example.com'));
+  RunJobs;
+  Check('the old address hears of the new one', (Host.MailLog.Count = 1) and
+    (Copy(Host.MailLog[0], 1, Length('mail_changed|iga@example.com|')) = 'mail_changed|iga@example.com|'));
+  Advance(11 * 60);
+  Cmd(32, '/setemail iga.three@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Host.MailLog.Clear;
+  Check('a new code: the wrong codes of the old one count no more', (Id.WebVerifyEmail(Live, 'WRONG1234567') = 'wrong') and
+    (Id.WebVerifyEmail(Live, Code) = 'verified') and (ById(Live)^.Email = 'iga.three@example.com'));
+  RunJobs;
+  Check('the old address hears of the new one, as with /verifyemail', (Host.MailLog.Count = 1) and
+    (Copy(Host.MailLog[0], 1, Length('mail_changed|iga.two@example.com|')) = 'mail_changed|iga.two@example.com|'));
+  Advance(86400);
+  Cmd(32, '/setemail iga.four@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(16 * 60);
+  Check('an old code', (Length(Code) = 12) and (Id.WebVerifyEmail(Live, Code) = 'expired') and
+    (ById(Live)^.EmailCodeHash = '') and (ById(Live)^.Email = 'iga.three@example.com'));
   Id.Leave(32);
 
   Id.Free; DB.Free;

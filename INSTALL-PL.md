@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.7.0
+## ZitroStats 7.8.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,16 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.7.0 do 7.8.0
+
+Zmieniają się biblioteka, `main.pas`, strona i proces rotacji map; ustawienia gry działają bez zmian.
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). `tools/community.sql` dodaje liniom czatu strony znacznik linii, które zostają na stronie, i miejsce na trzy linie w grze (`zs_web_chat_lines`), a członkom wybór powiadomień i miejsce na dźwięk każdego rodzaju (`zs_web_members`); ponowne uruchomienie niczego nie zmienia.
+2. Wymień pliki strony i `tools/map_rotation.py` każdego procesu rotacji, potem uruchom te procesy ponownie.
+3. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` i usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.8.0 started`. Gra z biblioteką 7.7.0 działa z nową stroną dalej: wiadomość ze strony mówi jako jedną linię, nie odpowiada na przycisk e-maila weryfikacyjnego (strona pisze, że serwer gry nie odpowiedział, i podaje `/verifyemail`) i nie eksportuje liczników stojących za średnimi sieci.
+
+**Co się zmienia.** Pod czatem na żywo na stronie **Serwer** członek wybiera przy każdej wiadomości, czy trafia ona też do gry, czy zostaje na stronie; wiadomość zajmuje w grze najwyżej trzy linie, dzielone na słowach już podczas pisania i ponownie przez stronę, limity przeciw zalewowi liczą jej linie, a strona pisze, gdy gra ją powiedziała. **Moderacja → Czat** usuwa linię, która została na stronie. Gdy adres strony jest ustawiony w **Admin → Poczta**, a serwer ma wymianę rotacji, e-mail `/setemail` ma przycisk, który potwierdza adres na stronie (jeszcze jedno kliknięcie tam; pięć błędnych kodów blokuje przycisk, nigdy kod). Członkowie dowiadują się też o ocenach swoich map, runów, list i gry (nigdy o tym, kto ocenił), o swoich mapach i listach w czyichś ulubionych, o swoich mapach na publicznych listach, o swoich paczkach map usuniętych jako duplikaty albo po nieudanym sprawdzeniu, o mapach ze swoich paczek, które weszły do rotacji albo z niej wypadły, a na życzenie o każdej nowej mapie w rotacji. **Konto gracza → Prywatność → Powiadomienia** wybiera, które powiadomienia przychodzą (te od moderacji zawsze), **Konto gracza → Dźwięki** daje każdemu rodzajowi własny dźwięk (**Admin → Dźwięki** ustawia domyślne), a powiadomienia e-mailem mają rodzaj **Oceny i ulubione Twoich rzeczy** (strona, która zapisała rodzaje w **Admin → Poczta**, włącza go tam). Karty profili z gry w **Koncie** mają jedną wysokość (karta Climb pokazuje też dotarcia do mety i próby). Do tego otwarte punkty audytu: potwierdzenie dotarcia wiadomości ze strony, średnie sieci ważone licznikami z gry, pole wyszukiwania w nagłówku między 992 a 1056 px i przeglądarki bez `:has()`.
 
 ## Aktualizacja z 7.6.1 do 7.7.0
 
@@ -176,7 +186,7 @@ Zmieniają się strona, proces rotacji map i biblioteka. `main.pas` podaje tylko
 
 Zmieniają się strona, proces rotacji map i biblioteka. `main.pas` podaje tylko nowe wydanie w wierszu startowym (API 29 bez zmian), a ustawienia gry i baza zostają takie same. Wymień pliki strony, a w każdym procesie rotacji `tools/map_rotation.py`, i uruchom te procesy ponownie. Nowa biblioteka jest potrzebna tylko do czatu ze strony: zatrzymaj grę, uruchom `install.py upgrade-game` (wymienia bibliotekę i `main.pas`; ręcznie wymień `zitrostats_dll.dll` albo `zitrostats_dll.so` oraz `main.pas` i usuń `main.psb`) i uruchom grę ponownie. Konsola pokaże wtedy `[ZitroStats] 7.3.0 started`. Serwer gry z biblioteką 7.2.0 działa z nową stroną dalej, tylko nie pokazuje wiadomości napisanych na stronie.
 
-**Admin → Ustawienia → Czat strony** pozwala zalogowanym graczom pisać na czacie gry ze strony **Serwer** (domyślnie wyłączony). Działa na serwerach, które publikują czat na żywo (`[MySQL] WebLiveChat = 1`) i mają wymianę rotacji (`rotation_dirs` w `config.php` i działający `tools/map_rotation.py`); karta pokazuje te serwery i ustawia limity przeciw zalewowi wiadomości. Rejestr serwerów w **Admin → Serwery** i `install.py --mode` znają wszystkie tryby gry Soldat (`dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`), mody `tw`, `ttw` i `rscs` oraz `climb` i `mixed`; istniejące wpisy nie wymagają zmian.
+**Admin → Ustawienia → Czat strony** pozwala zalogowanym graczom pisać na czacie gry ze strony **Serwer** (domyślnie wyłączony). Działa na serwerach, które publikują czat na żywo (`[MySQL] WebLiveChat = 1`) i mają wymianę rotacji (`rotation_dirs` w `config.php` i działający `tools/map_rotation.py`); karta pokazuje te serwery i ustawia limity przeciw zalewowi wiadomości oraz szerokość linii w grze (wiadomość zajmuje najwyżej trzy linie; członek może też pisać tylko na stronę). Rejestr serwerów w **Admin → Serwery** i `install.py --mode` znają wszystkie tryby gry Soldat (`dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`), mody `tw`, `ttw` i `rscs` oraz `climb` i `mixed`; istniejące wpisy nie wymagają zmian.
 
 ## Aktualizacja z 7.1.0 do 7.2.0
 

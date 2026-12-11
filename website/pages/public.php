@@ -1311,7 +1311,7 @@ function live_map_section(int $sid, int $player): string
         data-map-url="'.h(url(['s'=>$sid,'p'=>'map'])).'" data-profile-url="'.h(url(['s'=>$sid,'p'=>'player'])).'"
         data-tools-url="'.h(url(['s'=>$sid,'p'=>'maptools','only'=>'live'])).'"
         data-wait="'.h(t('motion_wait')).'" data-empty="'.h(t('motion_empty')).'" data-no-positions="'.h(t('motion_no_positions')).'" data-no-map="'.h(t('motion_terrain')).'"
-        data-chat-empty="'.h(t('live_chat_empty')).'" data-chat-spec="'.h(t('live_chat_spec')).'" data-chat-web="'.h(t('webchat_badge')).'"
+        data-chat-empty="'.h(t('live_chat_empty')).'" data-chat-spec="'.h(t('live_chat_spec')).'" data-chat-web="'.h(t('webchat_badge')).'" data-chat-site="'.h(t('webchat_site_mark')).'"
         data-chat-hide="'.h(t('live_chat_hide')).'" data-chat-show="'.h(t('live_chat_show')).'">
         <header><div class="live-head"><h2>'.site_icon('live').h(t('live_title')).'</h2><div class="live-map-line"><strong><a data-map-name></a></strong>'
         .'<span class="live-map-tools" data-live-tools></span><span class="live-state" role="status"></span></div>

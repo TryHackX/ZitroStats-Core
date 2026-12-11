@@ -313,9 +313,10 @@ function account_numbers(array $profiles): array
             $marked = array_keys(climb_marked_servers(array_column($profiles, 'server_id')));
             $markedCond = climb_counted_cond('zs_climb_times', true);
             $on = $marked && $markedCond !== '' ? '(server_id NOT IN (' . implode(',', $marked) . ') OR ' . $markedCond . ')' : '1';
-            // the maps finished, each once (a map finished in PURE and SAVE is one map, as on the profile)
+            // the maps finished, each once (a map finished in PURE and SAVE is one map, as on the profile); 7.8.0: the
+            // finish-line crossings and the attempts of every map and mode, for a card as full as the card of the fights
             foreach (rows("SELECT server_id, account_id, COUNT(DISTINCT CASE WHEN best_ticks>0 AND $on THEN map_name END) AS done,
-                SUM(best_ticks>0 AND rank_pos=1 AND $on) AS wr,
+                SUM(best_ticks>0 AND rank_pos=1 AND $on) AS wr, SUM(finishes) AS fin, SUM(runs) AS tries,
                 SUM(CASE WHEN climb_mode='pure' AND best_ticks>0 THEN points ELSE 0 END) AS pts,
                 SUM(climb_mode='pure' AND best_ticks>0 AND rank_pos=1 AND $on) AS pure_wr FROM zs_climb_times WHERE "
                 . $match('account_id') . ' GROUP BY server_id, account_id', $args) as $r)
@@ -362,6 +363,9 @@ function account_numbers(array $profiles): array
                 $stats[t('st_kd')] = $fights[t('st_kd')];
                 $stats[t('play_time')] = $played > 0 ? fmt_hours($played) : '–';
             } else {
+                // 7.8.0: the finish-line crossings and the attempts (the card has four rows, as the card of the fights)
+                $stats[t('acc_finishes')] = fmt_num((int) ($c['fin'] ?? 0));
+                $stats[t('acc_attempts')] = fmt_num((int) ($c['tries'] ?? 0));
                 $climbed = (int) json_decode((string) ($r['climb_sec'] ?? '0'));
                 $stats[t('time_climbed')] = $climbed > 0 ? fmt_hours($climbed) : ($played > 0 ? fmt_hours($played) : '–');
             }
@@ -615,6 +619,8 @@ function account_privacy(?array $member, string $owner = ''): void
     // 7.6.0: who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
     $viewer = community_viewer();
     if ($viewer !== null) social_privacy_card($viewer);
+    // 7.8.0: which notifications the member receives, by type (lib/notify_prefs.php)
+    if ($viewer !== null) echo notify_prefs_card($viewer);
     // 7.7.0: the notifications by e-mail (pages/mail.php)
     if ($viewer !== null) {
         require_once __DIR__ . '/mail.php';

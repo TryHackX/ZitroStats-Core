@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.7.0');
+define('ZS_WEB_VERSION', '7.8.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -95,6 +95,9 @@ require __DIR__ . '/member_profiles.php';
 require __DIR__ . '/sounds.php';
 // 7.7.0: the e-mails of the website and of the game (zs_web_mail, tools/mail-worker.php)
 require __DIR__ . '/mail.php';
+// 7.8.0: the types of notifications a member receives and hears; what happens to a member's things
+require __DIR__ . '/notify_prefs.php';
+require __DIR__ . '/notify_events.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
 // (7.4.0: a map's report and the package form of All maps)

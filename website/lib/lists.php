@@ -153,6 +153,8 @@ function list_create(array $viewer, string $title, bool $public, string $map = '
             q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES (?, ?, ?, ?)',
                 [$id, mb_strtolower($name, 'UTF-8'), mb_substr($name, 0, 120), time()]);
             list_recount($id, true);
+            // 7.8.0: a map put on a public list: its sender hears of it (lib/notify_events.php)
+            if ($public && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], $sid, $id, $title, [$name]);
         }
         community_event($viewer['owner'], $network, 'fav');
         return $id;
@@ -225,6 +227,8 @@ function list_toggle(array $viewer, int $id, string $map, bool $add): array
             q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES (?, ?, ?, ?)', [$id, $target, mb_substr($name, 0, 120), time()]);
             list_recount($id, true);
             community_event($viewer['owner'], $network, 'fav');
+            // 7.8.0: a map put on a public list: its sender hears of it (lib/notify_events.php)
+            if (list_public($l) && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], (int) $l['server_id'], $id, (string) $l['title'], [$name]);
         } elseif (!$add && $has) {
             q('DELETE FROM zs_web_list_items WHERE list_id=? AND target=?', [$id, $target]);
             list_recount($id, true);
@@ -296,8 +300,11 @@ function list_add_many(array $viewer, int $id, array $maps, string $title = '', 
         community_limits($viewer['owner'], $network, 'fav');
         if ($new) {
             $id = list_insert($viewer, $s, $sid, $title, $public);
+            $open = $public;
         } else {
-            $title = (string) list_lock_own($viewer, $id)['title'];
+            $l = list_lock_own($viewer, $id);
+            $title = (string) $l['title'];
+            $open = list_public($l);
         }
         $have = [];
         foreach (rows('SELECT target FROM zs_web_list_items WHERE list_id=?', [$id]) as $row) $have[(string) $row['target']] = true;
@@ -316,6 +323,8 @@ function list_add_many(array $viewer, int $id, array $maps, string $title = '', 
         }
         if ($add) list_recount($id, true);
         if ($add || $new) community_event($viewer['owner'], $network, 'fav');
+        // 7.8.0: maps put on a public list: their senders hear of it, one notification each (lib/notify_events.php)
+        if ($add && $open && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], $sid, $id, $title, array_values($add));
         return ['id'=>$id, 'title'=>$title, 'added'=>count($add), 'had'=>count($names) - count($fresh), 'over'=>count($fresh) - count($add),
             'items'=>(int) val('SELECT items FROM zs_web_lists WHERE id=?', [$id])];
     });
@@ -351,6 +360,8 @@ function list_pin(array $viewer, int $id, bool $on): array
                 }
                 q('INSERT IGNORE INTO zs_web_list_pins (owner, list_id, created) VALUES (UNHEX(?), ?, ?)', [$viewer['owner'], $id, time()]);
                 community_event($viewer['owner'], $network, 'fav');
+                // 7.8.0: another member's list among the favourites: its owner hears of it, not who (lib/notify_events.php)
+                if (!$own && function_exists('fav_list_tell')) fav_list_tell($viewer['owner'], $l);
             }
         } else {
             q('DELETE FROM zs_web_list_pins WHERE owner=UNHEX(?) AND list_id=?', [$viewer['owner'], $id]);

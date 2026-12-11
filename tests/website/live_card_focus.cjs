@@ -67,7 +67,9 @@ function run() {
   const context = {
     document, DOMParser, Date: { now: () => now }, Math, Number, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, AbortController: class { abort() {} get signal() { return null; } },
-    fetch: async () => ({ ok: true, json: async () => ({ html: 'x' }) })
+    fetch: async () => ({ ok: true, json: async () => ({ html: 'x' }) }),
+    // 7.8.0: a card drawn again sets up the form of its chat (a function of app.js outside the block)
+    webchatSetup: () => {}
   };
   return { clock, card, page, document, listeners, context };
 }

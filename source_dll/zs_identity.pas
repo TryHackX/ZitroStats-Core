@@ -121,6 +121,10 @@ type
     { 7.7.0: the security notices of the day, apart from the codes: on the server and for each account (Key = #id) }
     FNoticeToday: LongInt;
     FNoticeAccounts: array of TMailSourceRec;
+    { 7.8.0: the wrong codes the link of a verification e-mail brought (WebVerifyEmail), by account (Key = #id) }
+    FWebCodeTries: array of TMailSourceRec;
+    function WebCodeTries(ProfileId: LongInt; Add: Boolean): LongInt;
+    procedure ClearWebCodeTries(ProfileId: LongInt);
     procedure MailNewDay;
     function RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
     function SaveCredentials(Index,Slot:LongInt;const Auth:TAccountAuth;const Hash,Salt:AnsiString;
@@ -188,6 +192,12 @@ type
     procedure HandleServiceResult(const R: TServiceResult);
     function AdminSetPassword(Index: LongInt; const Password: AnsiString; out Msg: AnsiString): Boolean;
     function AdminUnregister(Index: LongInt):Boolean;
+    { 7.8.0: the link of a verification e-mail (the website's p=mail&op=verify, through tools/map_rotation.py):
+      the checks of /verifyemail for account ProfileId, without its player in the game. The answer is one word for
+      the website: verified, wrong, locked (too many wrong codes from the website: the game takes the code),
+      expired, none (no address waits for a code), unknown (no such registered account) or busy (the shared
+      accounts cannot be reached now) }
+    function WebVerifyEmail(ProfileId: LongInt; const Code: AnsiString): AnsiString;
   end;
 
 function NormalizeSteam(const S: AnsiString): AnsiString;
@@ -1812,6 +1822,7 @@ begin
     P^.EmailCodeHash := CodeHash(P^.ID, P^.PassSalt, Code);
     P^.EmailCodeExpire := SecNow + Max(1, FCfg^.MailCodeMinutes) / 1440;
     S^.CodeAttempts := 0;
+    ClearWebCodeTries(P^.ID);
   end;
   WipeString(Code);
   if Sent then
@@ -1884,6 +1895,107 @@ begin
   Tell(Slot, 'E-mail verified. You can recover your password with /forgotpass.', CLR_GOOD);
   if OldMail <> '' then
     SendNoticeMail(Idx, 'mail_changed', OldMail, S^.IP, P^.Email);
+end;
+
+{ 7.8.0: the wrong codes of the link of the verification e-mail, by account: Add counts one more. A short list (a
+  code lives minutes): the oldest goes when it is full }
+function TIdentityManager.WebCodeTries(ProfileId: LongInt; Add: Boolean): LongInt;
+var
+  k: LongInt;
+  Key: AnsiString;
+begin
+  Key := '#' + IntToStr(ProfileId);
+  for k := 0 to High(FWebCodeTries) do
+    if FWebCodeTries[k].Key = Key then
+    begin
+      if Add then
+        Inc(FWebCodeTries[k].Count);
+      Exit(FWebCodeTries[k].Count);
+    end;
+  if not Add then
+    Exit(0);
+  if Length(FWebCodeTries) >= 256 then
+  begin
+    for k := 1 to High(FWebCodeTries) do
+      FWebCodeTries[k - 1] := FWebCodeTries[k];
+    SetLength(FWebCodeTries, High(FWebCodeTries));
+  end;
+  SetLength(FWebCodeTries, Length(FWebCodeTries) + 1);
+  FWebCodeTries[High(FWebCodeTries)].Key := Key;
+  FWebCodeTries[High(FWebCodeTries)].Count := 1;
+  Result := 1;
+end;
+
+procedure TIdentityManager.ClearWebCodeTries(ProfileId: LongInt);
+var
+  k, n: LongInt;
+  Key: AnsiString;
+begin
+  Key := '#' + IntToStr(ProfileId);
+  n := 0;
+  for k := 0 to High(FWebCodeTries) do
+    if FWebCodeTries[k].Key <> Key then
+    begin
+      FWebCodeTries[n] := FWebCodeTries[k];
+      Inc(n);
+    end;
+  SetLength(FWebCodeTries, n);
+end;
+
+{ 7.8.0: the button of the verification e-mail. The same checks as /verifyemail (the code of the account, its
+  time) and the same saving; a player of the account in the game hears it. Anybody may open the website, so the
+  wrong codes from it are counted apart from a player's own: the MAX_CODE_ATTEMPTS-th locks the button for this
+  code ('locked', even with the right code), never the code itself, which the owner still types in the game }
+function TIdentityManager.WebVerifyEmail(ProfileId: LongInt; const Code: AnsiString): AnsiString;
+var
+  Idx, Slot: LongInt;
+  P: PPlayerProfile;
+  OldMail: AnsiString;
+  A: TAccountAuth;
+begin
+  Idx := FDB.IndexOfId(ProfileId);
+  if (ProfileId <= 0) or not FDB.Valid(Idx) or not IsRegistered(FDB.Profiles[Idx]^) then
+    Exit('unknown');
+  if not RefreshAccount(Idx, A) then
+    Exit('busy');
+  P := FDB.Profiles[Idx];
+  if (P^.EmailPending = '') or (P^.EmailCodeHash = '') then
+    Exit('none');
+  if (P^.EmailCodeExpire < SecNow) or not IsCodeHash(P^.EmailCodeHash) then
+  begin
+    P^.EmailCodeHash := '';
+    P^.EmailCodeExpire := 0;
+    FDB.Touch(Idx);
+    ClearWebCodeTries(P^.ID);
+    Exit('expired');
+  end;
+  if WebCodeTries(P^.ID, False) >= MAX_CODE_ATTEMPTS then
+    Exit('locked');
+  if not ConstantTimeEquals(CodeHash(P^.ID, P^.PassSalt, Code), P^.EmailCodeHash) then
+  begin
+    if WebCodeTries(P^.ID, True) >= MAX_CODE_ATTEMPTS then
+      Exit('locked');
+    Exit('wrong');
+  end;
+  if not SaveCredentials(Idx, 0, A, P^.PassHash, P^.PassSalt, P^.PassIter, P^.EmailPending) then
+    Exit('busy');
+  OldMail := '';
+  if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
+    OldMail := P^.Email;
+  P^.Email := P^.EmailPending;
+  P^.EmailVerified := True;
+  P^.EmailPending := '';
+  P^.EmailCodeHash := '';
+  P^.EmailCodeExpire := 0;
+  FDB.Touch(Idx);
+  ClearWebCodeTries(P^.ID);
+  FHost.Audit(Format('account #%d (%s): e-mail verified (the link of the e-mail)', [P^.ID, P^.ActiveName]));
+  for Slot := 1 to MAX_PLAYERS do
+    if Slots[Slot].InUse and (Slots[Slot].ProfileId = P^.ID) then
+      Tell(Slot, 'E-mail verified on the website. You can recover your password with /forgotpass.', CLR_GOOD);
+  if OldMail <> '' then
+    SendNoticeMail(Idx, 'mail_changed', OldMail, '', P^.Email);
+  Result := 'verified';
 end;
 
 procedure TIdentityManager.CmdForgotPass(Slot: LongInt; const W: TStringArray);

@@ -38,18 +38,29 @@ function account_sounds_tab(array $viewer): void
             . h($ms === 0 ? t('snd_pre_none') : t('snd_pre_s', number_format($ms / 1000, 1, '.', ''))) . '</option>';
     }
     // 7.6.1: the wake-up is silence; the audible hum of 7.6.0 is gone
-    echo '</select></label></div><small class="dim">' . h(t('snd_pre_help')) . '</small>'
-        . '<fieldset class="privacy-parts snd-events"><legend>' . h(t('snd_events')) . '</legend><div class="snd-grid">';
-    foreach (SOUND_EVENTS as $k) {
-        $v = $p['ev'][$k];
-        $cur = $v === null ? 'default' : ($v === '' ? 'off' : $v);
-        $def = $defaults[$k] !== '' ? $lib[$defaults[$k]]['name'] : t('snd_none');
-        echo '<div class="snd-row"><label>' . h(t('snd_ev_' . $k)) . '<select name="ev_' . $k . '">'
-            . '<option value="default"' . ($cur === 'default' ? ' selected' : '') . '>' . h(t('snd_default', $def)) . '</option>'
-            . '<option value="off"' . ($cur === 'off' ? ' selected' : '') . '>' . h(t('snd_silent')) . '</option>' . sound_options($lib, $cur)
-            . '</select></label><button type="button" class="btn small" data-snd-test="' . $k . '" hidden>' . site_icon('volume') . h(t('snd_test')) . '</button></div>';
+    echo '</select></label></div><small class="dim">' . h(t('snd_pre_help')) . '</small><p class="dim small">' . h(t('snd_events_help')) . '</p>';
+    // 7.8.0: a sound for every type of notification, in the sections of Account -> Privacy -> Notifications; a type the
+    // member does not receive says so (its sound is kept for when it comes back)
+    $member = $viewer['member'] ?? null;
+    foreach (NOTIFY_SECTIONS as $section => [$icon, $types]) {
+        $rows = '';
+        foreach ($types as $k) {
+            if (!notify_type_shown($k)) continue;
+            $v = $p['ev'][$k];
+            $cur = $v === null ? 'default' : ($v === '' ? 'off' : $v);
+            $def = $defaults[$k] !== '' ? $lib[$defaults[$k]]['name'] : t('snd_none');
+            $off = !notify_receives($member, $k);
+            $rows .= '<div class="snd-row' . ($off ? ' snd-row-off' : '') . '"><label>' . h(t('snd_ev_' . $k))
+                . ($off ? ' <small class="dim">' . h(t('snd_not_received')) . '</small>' : '') . '<select name="ev_' . $k . '">'
+                . '<option value="default"' . ($cur === 'default' ? ' selected' : '') . '>' . h(t('snd_default', $def)) . '</option>'
+                . '<option value="off"' . ($cur === 'off' ? ' selected' : '') . '>' . h(t('snd_silent')) . '</option>' . sound_options($lib, $cur)
+                . '</select></label><button type="button" class="btn small" data-snd-test="' . $k . '" hidden>' . site_icon('volume') . h(t('snd_test')) . '</button></div>';
+        }
+        if ($rows !== '') {
+            echo '<fieldset class="privacy-parts snd-events"><legend>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</legend><div class="snd-grid">' . $rows . '</div></fieldset>';
+        }
     }
-    echo '</div></fieldset><p class="snd-status dim small" data-snd-status aria-live="polite"></p>'
+    echo '<p class="snd-status dim small" data-snd-status aria-live="polite"></p>'
         . '<div><button class="primary" type="submit">' . site_icon('save') . h(t('snd_save')) . '</button></div></form></section>';
 }
 
@@ -59,7 +70,13 @@ function talk_sound_prefs(array $viewer): string
     if (!sounds_on()) throw new CommunityRefusal(503, t('snd_off_site'));
     if (!social_quick_ok('sndprefs', 30, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
     $ev = [];
+    // 7.8.0: an event the form did not show (a part of the site turned off) keeps the member's choice
+    $was = sound_prefs_of($viewer['member'] ?? null)['ev'];
     foreach (SOUND_EVENTS as $k) {
+        if (!isset($_POST['ev_' . $k])) {
+            $ev[$k] = $was[$k] ?? null;
+            continue;
+        }
         $v = post_str('ev_' . $k, 24);
         $ev[$k] = $v === 'default' || $v === '' ? null : ($v === 'off' ? '' : $v);
     }
@@ -135,12 +152,17 @@ function admin_sounds(): void
         . '<form method="post" class="form site-settings snd-settings">' . csrf_field() . '<input type="hidden" name="action" value="settings">'
         . '<label class="check"><input type="checkbox" name="on" value="1"' . ($st['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_admin_on'))
         . '</strong><small>' . h(t('snd_admin_on_help')) . '</small></span></label>'
-        . '<fieldset class="privacy-parts"><legend>' . h(t('snd_admin_defaults')) . '</legend><div class="even-grid">';
-    foreach (SOUND_EVENTS as $k) {
-        echo '<label>' . h(t('snd_ev_' . $k)) . '<select name="def_' . $k . '"><option value="">' . h(t('snd_silent')) . '</option>'
-            . sound_options($lib, $defaults[$k]) . '</select></label>';
+        . '<p class="dim small">' . h(t('snd_admin_defaults')) . '</p>';
+    // 7.8.0: the default of every type of notification, in the sections of the members' pages
+    foreach (NOTIFY_SECTIONS as $section => [$icon, $types]) {
+        echo '<fieldset class="privacy-parts"><legend>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</legend><div class="even-grid">';
+        foreach ($types as $k) {
+            echo '<label>' . h(t('snd_ev_' . $k)) . '<select name="def_' . $k . '"><option value="">' . h(t('snd_silent')) . '</option>'
+                . sound_options($lib, $defaults[$k]) . '</select></label>';
+        }
+        echo '</div></fieldset>';
     }
-    echo '</div></fieldset><div><button class="primary" type="submit">' . site_icon('save') . h(t('snd_save')) . '</button></div></form></section>';
+    echo '<div><button class="primary" type="submit">' . site_icon('save') . h(t('snd_save')) . '</button></div></form></section>';
     // the upload: the drop field shows the file (app.js), its length and the limits it breaks (social.js); the server
     // checks it all again
     $max = sounds_max_bytes();

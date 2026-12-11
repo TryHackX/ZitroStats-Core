@@ -187,11 +187,11 @@ function stat_sql(string $key): string
     return "CAST(JSON_EXTRACT(p.data, '$." . $key . "') AS DECIMAL(20,3))";
 }
 
-// 7.7.0 (audit WWW-12): an average over the servers counts each server by what its average was measured on - the
-// kills for the distance of the kills and the time to kill, the hits for the distance of the hits. The library writes
-// the average of a server, not how many it was made of, and the plain average of the servers' averages gave one kill
-// of one server the weight of a thousand of another (99 kills at 10 m and one at 100 m: 55 m instead of 10.9 m).
-const STAT_AVG_WEIGHT = ['avg_kill_dist_m' => 'kills', 'avg_ttk_sec' => 'kills', 'avg_hit_dist_m' => 'hits'];
+// 7.7.0 (audit WWW-12): an average over the servers counts each server by what its average was measured on: the plain
+// average of the servers' averages gave one kill of one server the weight of a thousand of another (99 kills at 10 m
+// and one at 100 m: 55 m instead of 10.9 m). 7.8.0: the library of 7.8.0 writes how many each average was measured on
+// (the first name); a record of an older library is counted by its kills or hits (the second)
+const STAT_AVG_WEIGHT = ['avg_kill_dist_m' => ['kill_dist_n', 'kills'], 'avg_ttk_sec' => ['ttk_n', 'kills'], 'avg_hit_dist_m' => ['hit_dist_n', 'hits']];
 
 // the SQL of a figure of the players of every server added up (grouped by the player)
 function stat_sql_all(string $key): string
@@ -211,7 +211,8 @@ function stat_sql_all(string $key): string
         case 'avg':
             // weighted by STAT_AVG_WEIGHT (a server without a measure, 0, counts for nothing); without any weight the
             // plain average of the servers (1.0: never a division of whole numbers, in any database)
-            $w = 'p.' . (STAT_AVG_WEIGHT[$key] ?? 'kills');
+            [$count, $column] = STAT_AVG_WEIGHT[$key] ?? ['', 'kills'];
+            $w = $count !== '' ? "COALESCE(CAST(JSON_EXTRACT(p.data, '$.$count') AS DECIMAL(20,0)), p.$column)" : "p.$column";
             return "COALESCE(SUM(CASE WHEN $one > 0 THEN 1.0 * $one * $w END) / NULLIF(SUM(CASE WHEN $one > 0 THEN $w END), 0), AVG(NULLIF($one, 0)))";
         case 'first':
             return "MIN($one)";

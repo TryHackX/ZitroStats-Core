@@ -977,9 +977,10 @@ begin
     (Pos('"heal_kits": 0, "kits": 4, ', ExportText) > 0) and
     (Pos('"kit_pickups": {"medical": 2, "grenade": 0, "cluster": 1, "vest": 1, "berserker": 0, ' +
       '"predator": 0, "flamer": 0}, "achievements": [', ExportText) > 0));
+  { 7.8.0 (audit WWW-12): each average with the count it is made of, for the website's averages of the network }
   Check('players.json: what the server''s memory and its bullets tell (5.6)',
     Pos('"collateral_kills": 3, "back_kills": 2, "back_deaths": 1, "longest_headshot_m": 87.5, ' +
-      '"longest_bullet_flight_sec": 1.50, "longest_hit_m": 80.5, "avg_hit_dist_m": 25.0, "avg_hit_flight_sec": 0.50, ' +
+      '"longest_bullet_flight_sec": 1.50, "longest_hit_m": 80.5, "avg_hit_dist_m": 25.0, "hit_dist_n": 4, "avg_hit_flight_sec": 0.50, ' +
       '"avg_kill_flight_sec": 0.50, "stance_shots": [10, 20, 0, 5], "stance_hits": [4, 5, 0, 1], ' +
       '"kit_pickups": {', ExportText) > 0);
   Check('!otherstats shows the kits picked up',

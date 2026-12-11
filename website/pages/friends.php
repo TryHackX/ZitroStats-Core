@@ -165,7 +165,8 @@ function social_privacy_card(array $viewer): void
             . '<div class="privacy-part-grid"><label class="check"><input type="checkbox" name="pm_game" value="1"' . ((int) ($m['pm_game'] ?? 1) === 1 ? ' checked' : '')
             . '> <span><strong>' . h(t('soc_pg_label')) . '</strong><small>' . h(t('soc_pg_help')) . '</small></span></label></div></fieldset>';
     }
-    if ($cmtOn && notifications_ready()) {
+    // 7.8.0: the notifications of comments are rows of the card Notifications (lib/notify_prefs.php) once it is there
+    if ($cmtOn && notifications_ready() && !notify_prefs_ready()) {
         $bits = $m['cmt_notify'] ?? null;
         $bits = $bits === null ? array_sum(CMT_BITS) : (int) $bits;
         echo '<input type="hidden" name="cn_form" value="1"><fieldset class="privacy-parts"><legend>' . h(t('soc_cn_title')) . '</legend><div class="privacy-part-grid">';

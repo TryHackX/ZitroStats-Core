@@ -366,11 +366,18 @@ CREATE TABLE IF NOT EXISTS zs_web_chat_lines (
   server_id INT NOT NULL,
   owner BINARY(32) NOT NULL,
   name VARCHAR(64) NOT NULL DEFAULT '',
-  text VARCHAR(255) NOT NULL DEFAULT '',
+  text VARCHAR(500) NOT NULL DEFAULT '',
   at INT UNSIGNED NOT NULL,
+  game TINYINT UNSIGNED NOT NULL DEFAULT 1,
   KEY by_server (server_id, at),
-  KEY by_owner (owner, at)
+  KEY by_owner (owner, at),
+  KEY by_web (server_id, game, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- 7.8.0: a message only for the website (game 0; 1: it went to the game too), which the live chat shows from here; a
+-- message of up to three lines of the game (lib/webchat.php WEBCHAT_MAX: 500 letters); by_web: the newest of a server
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_chat_lines' AND column_name='game'),
+  'DO 0','ALTER TABLE zs_web_chat_lines ADD COLUMN game TINYINT UNSIGNED NOT NULL DEFAULT 1, MODIFY text VARCHAR(500) NOT NULL DEFAULT '''', ADD KEY by_web (server_id, game, id)');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 7.6.0: comments under runs and maps, private messages, friends, blocks and reports of comments and messages
@@ -576,4 +583,10 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- The member: new messages told in the game (pm_game, 1 = yes) and its sounds (sound_prefs, JSON; NULL = off)
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_game'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_game TINYINT UNSIGNED NOT NULL DEFAULT 1, ADD COLUMN sound_prefs VARCHAR(600) NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+
+-- 7.8.0 (the notifications by type, lib/notify_prefs.php): the member's choice of the notifications it receives
+-- (notify_prefs, JSON of the types it changed; NULL = the defaults) and room in sound_prefs for a sound of every type
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='notify_prefs'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN notify_prefs VARCHAR(2000) NULL, MODIFY sound_prefs TEXT NULL');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;

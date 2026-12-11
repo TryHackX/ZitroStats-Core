@@ -905,6 +905,13 @@ document.addEventListener('DOMContentLoaded', function () {
         var payload = await response.json();
         var next = new DOMParser().parseFromString(payload.html, 'text/html').querySelector('[data-live-url]');
         if (!next) return;
+        // 7.8.0: the form of the chat in the new card as the visitor has it here (the words typed, "also to the game"),
+        // so a card drawn again keeps them and an unchanged one compares equal
+        var typed = liveCard.querySelector('form[data-webchat] input[name=text]'), nextTyped = next.querySelector('form[data-webchat] input[name=text]');
+        if (typed && nextTyped) nextTyped.value = typed.value;
+        webchatSetup(next);
+        var said = liveCard.querySelector('form[data-webchat] .webchat-status'), nextSaid = next.querySelector('form[data-webchat] .webchat-status');
+        if (said && nextSaid) { nextSaid.textContent = said.textContent; nextSaid.className = said.className; }
         var remaining = Math.max(0, Number(next.dataset.remaining) - (Date.now() - started) / 1000);
         var current = liveCard.querySelector('[data-live-current]');
         // 7.7.0 (audit WWW-26): a new sample kept out by the visitor's focus (the chat) gives the card shown no more time:
@@ -923,7 +930,13 @@ document.addEventListener('DOMContentLoaded', function () {
             if (chat && nextChat) nextChat.open = chat.open;
             liveCard.replaceWith(next);
             liveCard = next;
-          } else kept = true;
+          } else {
+            kept = true;
+            // 7.8.0: the lines of the chat come in also while the visitor writes (the field and its words stay)
+            var lines = liveCard.querySelector('details.live-chat > .live-chat-lines, details.live-chat > .live-chat-empty');
+            var nextLines = next.querySelector('details.live-chat > .live-chat-lines, details.live-chat > .live-chat-empty');
+            if (lines && nextLines && !lines.isEqualNode(nextLines)) lines.replaceWith(nextLines);
+          }
         }
         if (!kept) scheduleExpiry(remaining);
       } catch (err) {
@@ -935,6 +948,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     scheduleExpiry(Number(liveCard.dataset.remaining));
     setInterval(refreshLive, 7000);
+    // 7.8.0: the chat of the card asks for the card now (a message sent, or the game's line being waited for)
+    document.addEventListener('zs-live-refresh', function () { refreshLive(); });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshLive(); });
     // the focus leaves the card: a sample kept out meanwhile comes now (7.7.0)
     document.addEventListener('focusout', function (e) {
@@ -1186,6 +1201,116 @@ document.addEventListener('click', function (event) {
   dialog.showModal();
 });
 
+// 7.8.0: the message of the website's chat as lib/webchat.php takes it: no control characters, single spaces, no
+// command sign at the start (webchat_clean, webchat_post) ...
+function webchatClean(text) {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/gu, ' ').trim().replace(/^[\/!^ ]+/, '');
+}
+// ... and its lines in the game, each at most `room` letters, the words whole where they fit (webchat_wrap)
+function webchatWrap(text, room) {
+  const lines = [];
+  let line = '';
+  for (const piece of text.split(' ')) {
+    let word = Array.from(piece);
+    while (word.length > room) {
+      if (line) { lines.push(line); line = ''; }
+      lines.push(word.slice(0, room).join(''));
+      word = word.slice(room);
+    }
+    if (!word.length) continue;
+    if (!line) line = word.join('');
+    else if (Array.from(line).length + 1 + word.length <= room) line += ' ' + word.join('');
+    else { lines.push(line); line = word.join(''); }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+// The form of the chat (lib/webchat.php webchat_form): "also to the game" kept in the browser; while the player writes,
+// the count of the lines of the game (or of the letters of a message only for the website) and, once the message takes
+// more than one line, the lines as the game will say them. Returns the refusal of a message that does not fit, else ''.
+function webchatUpdate(form) {
+  const input = form.elements.text, toGame = form.querySelector('input[type=checkbox][name=to]'),
+    count = form.querySelector('.webchat-count'), preview = form.querySelector('.webchat-preview'), button = form.querySelector('button[type=submit]');
+  if (!input || !count || !preview || !button) return '';
+  const game = !toGame || toGame.checked, d = form.dataset, text = webchatClean(input.value);
+  const placeholder = game ? d.phGame : d.phWeb, label = game ? d.sendGame : d.sendWeb;
+  if (placeholder && input.placeholder !== placeholder) input.placeholder = placeholder;
+  if (label && button.title !== label) { button.title = label; button.setAttribute('aria-label', label); }
+  let shown = [], over = false, words = '';
+  if (game) {
+    const prefix = '[WWW] ' + d.name + ': ', most = Number(d.lines) || 3;
+    const lines = text ? webchatWrap(text, Math.max(10, (Number(d.width) || 160) - Array.from(prefix).length)) : [];
+    over = lines.length > most;
+    if (text) words = (d.countGame || '{n}/{max}').replace('{n}', lines.length).replace('{max}', most);
+    if (lines.length > 1) shown = lines.map((l, i) => [prefix + l, i >= most]);
+  } else {
+    const n = Array.from(text).length, most = Number(d.webMax) || 400;
+    over = n > most;
+    if (text) words = (d.countWeb || '{n}/{max}').replace('{n}', n).replace('{max}', most);
+  }
+  count.textContent = words;
+  count.classList.toggle('bad', over);
+  preview.hidden = !shown.length;
+  // the panel of the live map grows by the lines shown where it is short (a phone: style.css .chat-writing)
+  const panel = form.closest('.live-chat-panel');
+  if (panel) panel.classList.toggle('chat-writing', shown.length > 0);
+  preview.replaceChildren(...shown.map(([t, extra]) => {
+    const li = document.createElement('li');
+    li.textContent = t;
+    if (extra) li.className = 'over';
+    return li;
+  }));
+  return over ? (game ? d.tooLong : d.tooLongWeb) || d.error : '';
+}
+function webchatKept(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function webchatKeep(key, value) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* private mode */ } }
+// a form drawn (the page, or the card of the server drawn again): the player's choice of "also to the game"
+function webchatSetup(root) {
+  root.querySelectorAll('form[data-webchat]').forEach(form => {
+    const toGame = form.querySelector('input[type=checkbox][name=to]');
+    if (toGame && webchatKept('zs-webchat-to') === 'web') toGame.checked = false;
+    webchatUpdate(form);
+  });
+}
+webchatSetup(document);
+document.addEventListener('input', function (event) {
+  const form = event.target.form;
+  if (!form || !form.matches('form[data-webchat]') || event.target.name !== 'text') return;
+  // a refusal under the field goes once the message fits again
+  const status = form.querySelector('.webchat-status');
+  if (!webchatUpdate(form) && status && status.classList.contains('bad')) { status.textContent = ''; status.classList.remove('bad'); }
+});
+document.addEventListener('change', function (event) {
+  const form = event.target.form;
+  if (!form || !form.matches('form[data-webchat]') || event.target.name !== 'to') return;
+  webchatKeep('zs-webchat-to', event.target.checked ? null : 'web');
+  webchatUpdate(form);
+});
+// 7.8.0 (audit WWW-08): the game names the job of a message it said (data-wid on the line of the live chat): the form
+// says when the message is there, or that the game has not said it after 45 seconds. The card of the server is asked
+// again meanwhile (zs-live-refresh), the live map asks on its own.
+let webchatWatching = 0;
+function webchatWatch(wid) {
+  // the newest message is the one the status speaks of
+  clearInterval(webchatWatching);
+  if (!/^[0-9a-f]{8}$/.test(wid)) return;
+  const started = Date.now();
+  let tick = 0;
+  const timer = webchatWatching = setInterval(() => {
+    const form = document.querySelector('form[data-webchat]'), status = form && form.querySelector('.webchat-status');
+    const said = document.querySelector('li[data-wid="' + wid + '"]');
+    if (said || Date.now() - started > 45000) {
+      clearInterval(timer);
+      if (status) {
+        status.textContent = said ? form.dataset.delivered : form.dataset.undelivered;
+        status.classList.toggle('bad', !said);
+      }
+      return;
+    }
+    if (++tick % 3 === 0) document.dispatchEvent(new Event('zs-live-refresh'));
+  }, 1000);
+}
+
 // the website's chat (lib/webchat.php): a line goes without leaving the page, the answer under the field
 document.addEventListener('submit', function (event) {
   const form = event.target;
@@ -1193,6 +1318,14 @@ document.addEventListener('submit', function (event) {
   event.preventDefault();
   if (form.getAttribute('aria-busy') === 'true') return;
   const input = form.elements.text, status = form.querySelector('.webchat-status'), button = form.querySelector('button[type=submit]');
+  // 7.8.0: a message that does not fit (the lines of the game, or a message only for the website) stays in the field
+  const refusal = webchatUpdate(form);
+  if (refusal) {
+    status.textContent = refusal;
+    status.classList.add('bad');
+    input.focus();
+    return;
+  }
   form.setAttribute('aria-busy', 'true');
   button.disabled = true;
   fetch(form.action, {method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: {Accept: 'application/json'}})
@@ -1200,7 +1333,11 @@ document.addEventListener('submit', function (event) {
     .then(({ok, j}) => {
       status.textContent = (j && j.message) || form.dataset.error;
       status.classList.toggle('bad', !ok);
-      if (ok) input.value = '';
+      if (!ok) return;
+      input.value = '';
+      webchatUpdate(form);
+      if (typeof j.wid === 'string') webchatWatch(j.wid);
+      else { clearInterval(webchatWatching); document.dispatchEvent(new Event('zs-live-refresh')); }
     })
     .catch(() => { status.textContent = form.dataset.error; status.classList.add('bad'); })
     .finally(() => { form.removeAttribute('aria-busy'); button.disabled = false; input.focus(); });
@@ -2023,4 +2160,27 @@ document.querySelectorAll('.account-lines.turns').forEach(function (box) {
     at = (at + 1) % lines.length;
     lines[at].classList.add('on');
   }, 5000);
+});
+
+// 7.8.0: the answer of the game to the button of a verification e-mail (pages/mail.php mail_verify_answer): asked every
+// second and a half for a minute and a half at most; the page without the script has a link to look again
+document.querySelectorAll('[data-verify-job]').forEach(function (box) {
+  const started = Date.now();
+  function ask() {
+    fetch(box.dataset.url, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'})
+      .then(r => r.ok ? r.json() : null)
+      .catch(() => null)
+      .then(j => {
+        if (j && j.state === 'done' && typeof j.text === 'string') {
+          box.textContent = j.text;
+          box.className = 'note ' + (['ok', 'bad', 'warn'].includes(j.kind) ? j.kind : 'warn');
+        } else if (Date.now() - started < 90000) {
+          setTimeout(ask, 1500);
+        } else {
+          box.textContent = box.dataset.late;
+          box.className = 'note warn';
+        }
+      });
+  }
+  setTimeout(ask, 800);
 });

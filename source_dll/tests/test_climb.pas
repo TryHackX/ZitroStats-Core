@@ -2365,6 +2365,35 @@ begin
   Settle;
   Check('the next second says the rest', Seen('[WWW] Web8: line 8') and
     not FileExists(Root + PathDelim + 'script' + PathDelim + 'webchat-0000000000008-cccc.txt'));
+  { 7.8.0: a message the website wrapped at its words: each line said after "[WWW] Name: ", no more than three; the
+    live chat keeps one message with the start of the website's job (wid), which a name without one leaves out }
+  WebChatFile('webchat-0000000000009-abcdef12.txt', 'Ala'#10'Ala ma kota w'#10'duzym lesie'#10'trzecia'#10'czwarta'#10);
+  WebChatFile('webchat-0000000000010-XYZ.txt', 'Ola'#10'bez numeru'#10);
+  Console.Clear;
+  CurTick := CurTick + 60;
+  TickEv(False);
+  Settle;
+  ChatSample := Engine.PublicLiveJson;
+  Check('a message of lines: each said after the name', Seen('[WWW] Ala: Ala ma kota w') and Seen('[WWW] Ala: duzym lesie') and
+    Seen('[WWW] Ala: trzecia') and not Seen('czwarta'));
+  Check('the live chat keeps one message with its job (' + ChatSample + ')',
+    Pos('"name":"Ala","text":"Ala ma kota w duzym lesie trzecia","web":1,"wid":"abcdef12"}', ChatSample) > 0);
+  Check('a file name without the job: no wid', (Pos('"text":"bez numeru","web":1}', ChatSample) > 0) and Seen('[WWW] Ola: bez numeru'));
+  { 7.8.0: the button of a verification e-mail: the request beside the library is taken and answered in a file of the
+    job for the worker (no such account here: unknown; a request without an account: unknown too) }
+  WebChatFile('mailverify-0123456789abcdef0123456789abcdef.txt', '999999'#10'ABCDEF123456'#10);
+  WebChatFile('mailverify-fedcba9876543210fedcba9876543210.txt', 'nonsense');
+  CurTick := CurTick + 60;
+  TickEv(False);
+  Settle;
+  Check('a verification request is answered for the worker',
+    not FileExists(Engine.ScriptDir + 'mailverify-0123456789abcdef0123456789abcdef.txt') and
+    ReadWholeFile(Engine.ScriptDir + 'mailverify-0123456789abcdef0123456789abcdef.ans', ChatSample, 64) and (ChatSample = 'unknown'#10));
+  Check('a request without an account is answered too',
+    not FileExists(Engine.ScriptDir + 'mailverify-fedcba9876543210fedcba9876543210.txt') and
+    ReadWholeFile(Engine.ScriptDir + 'mailverify-fedcba9876543210fedcba9876543210.ans', ChatSample, 64) and (ChatSample = 'unknown'#10));
+  DeleteFile(Engine.ScriptDir + 'mailverify-0123456789abcdef0123456789abcdef.ans');
+  DeleteFile(Engine.ScriptDir + 'mailverify-fedcba9876543210fedcba9876543210.ans');
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.Cfg.WebLiveChat := False;

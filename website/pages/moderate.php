@@ -298,6 +298,16 @@ function moderate_apply(array $actor): string
             if (!webchat_moderated()) throw new CommunityRefusal(404, t('community_off'));
             webchat_mute($actor, $subject, -1, '');
             return t('mod_saved');
+        // 7.8.0: a message written only for the website leaves the live chat (a line the game said stays in the game)
+        case 'chat_remove':
+            if (!webchat_web_ready()) throw new CommunityRefusal(404, t('community_off'));
+            $line = row('SELECT id, server_id, text FROM zs_web_chat_lines WHERE id=? AND owner=UNHEX(?) AND game=0',
+                [(int) post_str('line', 20), (string) $subject['owner_hex']]);
+            if ($line === null) throw new CommunityRefusal(404, t('chat_remove_gone'));
+            q('DELETE FROM zs_web_chat_lines WHERE id=?', [(int) $line['id']]);
+            webchat_recent_forget((int) $line['server_id']);
+            community_log($actor, 'chat_remove', $subject, (int) $line['server_id'], '', '', mb_substr((string) $line['text'], 0, 200));
+            return t('mod_saved');
     }
     throw new CommunityRefusal(400, t('failed'));
 }
@@ -469,7 +479,8 @@ function moderate_chat(array $actor): void
     $from = webchat_keep_from();
     $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=? AND at>=?', [server_id(), $from]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-    $lines = $total ? rows('SELECT l.at, l.name, l.text, m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
+    // 7.8.0: a message only for the website (game 0) has its mark
+    $lines = $total ? rows('SELECT l.id AS line_id, l.at, l.name, l.text, ' . (webchat_web_ready() ? 'l.game' : '1 AS game') . ', m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
         FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? AND l.at>=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
         [server_id(), $from, $off, $per]) : [];
     echo '<section class="card"><h2>' . site_icon('chat') . h(t('chat_lines_title')) . '</h2><p class="dim small">' . h(t('chat_lines_help_sent', WEBCHAT_KEEP_DAYS)) . '</p>';
@@ -489,7 +500,9 @@ function moderate_chat(array $actor): void
         $who = $l['mid'] !== null ? moderate_account_link($l) : h((string) $l['name']);
         echo '<tr><td class="dim">' . h(community_date((int) $l['at'])) . '</td><td class="cell-main">' . $who
             . ((string) $l['name'] !== '' && (string) $l['name'] !== (string) ($l['display'] ?? '') ? ' <span class="dim small">(' . h((string) $l['name']) . ')</span>' : '')
-            . ($muted ? ' <span class="badge bad">' . h(t('chat_muted_badge')) . '</span>' : '') . '</td><td class="chat-text cell-wide">' . h((string) $l['text']) . '</td><td class="row-actions">';
+            . ($muted ? ' <span class="badge bad">' . h(t('chat_muted_badge')) . '</span>' : '')
+            . ((int) $l['game'] === 0 ? ' <span class="badge">' . h(t('chat_web_only_badge')) . '</span>' : '')
+            . '</td><td class="chat-text cell-wide">' . h((string) $l['text']) . '</td><td class="row-actions">';
         if (!$muted && $options !== '' && $may($l)) {
             echo '<form method="post" class="chat-mute-form" action="' . h(moderate_url()) . '" data-confirm="' . h(t('chat_mute_q', (string) ($l['display'] ?: $l['name']))) . '">'
                 . csrf_field() . '<input type="hidden" name="m" value="' . (int) $l['mid'] . '"><input type="hidden" name="back" value="' . h($here) . '">'
@@ -497,6 +510,14 @@ function moderate_chat(array $actor): void
                 . '<select name="len" id="mute-len-' . (int) $l['mid'] . '-' . (int) $l['at'] . '">' . $options . '</select>'
                 . '<input name="reason" maxlength="200" placeholder="' . h(t('chat_mute_reason')) . '" aria-label="' . h(t('chat_mute_reason')) . '">'
                 . '<button type="submit" name="op" value="chat_mute" class="bad">' . site_icon('ban') . h(t('chat_mute')) . '</button></form>';
+        }
+        // 7.8.0: a message only for the website can leave the live chat (an admin's, a member's for a moderator)
+        if ((int) $l['game'] === 0 && $l['mid'] !== null && ($actor[0] === 'admin' || ($l['role'] !== 'moderator'
+                && !hash_equals(strtolower((string) $actor[1]), strtolower((string) $l['owner_hex']))))) {
+            echo '<form method="post" class="chat-remove-form" action="' . h(moderate_url()) . '" data-confirm="' . h(t('chat_remove_q')) . '">'
+                . csrf_field() . '<input type="hidden" name="m" value="' . (int) $l['mid'] . '"><input type="hidden" name="line" value="' . (int) $l['line_id'] . '">'
+                . '<input type="hidden" name="back" value="' . h($here) . '"><button type="submit" name="op" value="chat_remove">' . site_icon('delete')
+                . h(t('chat_remove')) . '</button></form>';
         }
         echo '</td></tr>';
     }

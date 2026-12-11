@@ -1849,13 +1849,11 @@
   }
   // what a pulse says of the events (lib/sounds.php sound_pulse_counts): the messages by the id of the newest unread
   // one of each kind, which is news when it is above the highest id heard so far (sndTops); the notifications by
-  // counts, the parts with sounds of their own taken out of the total, so one thing is one sound
+  // counts by event (7.8.0: every type of notification an event of its own, s.n), so one thing is one sound
   var sndTops = ['message_friend', 'message'];
   function sndCounts(j) {
-    var s = j.snd || {}, nt = +j.nt || 0, out = {
-      message_friend: +s.pm_top_friend || 0, message: +s.pm_top_other || 0, comment_reply: +s.comment_reply || 0,
-      comment_mention: +s.comment_mention || 0, comment: +s.comment || 0, friend: +s.friend || 0};
-    out.notification = Math.max(0, nt - out.comment_reply - out.comment_mention - out.comment - out.friend);
+    var s = j.snd || {}, n = s.n || {}, out = {message_friend: +s.pm_top_friend || 0, message: +s.pm_top_other || 0};
+    Object.keys(n).forEach(function (k) { if (sndTops.indexOf(k) < 0) out[k] = +n[k] || 0; });
     return out;
   }
   // the storage of the browser works (once a page)
@@ -1878,7 +1876,7 @@
     var s = null;
     if (sndStorage()) {
       try { s = JSON.parse(load('snd') || 'null'); } catch (e) { s = null; }
-      return s && s.v === 2 && s.me === snd.cfg.me && s.c && at >= s.at && at - s.at < 300000 ? {c: s.c, at: s.at} : null;
+      return s && s.v === 3 && s.me === snd.cfg.me && s.c && at >= s.at && at - s.at < 300000 ? {c: s.c, at: s.at} : null;
     }
     // no storage (a locked-down private window): what this page saw last
     return snd.last && at - snd.lastAt < 300000 ? {c: snd.last, at: snd.lastAt} : null;
@@ -1886,7 +1884,7 @@
   function sndKeep(c, at) {
     snd.last = c;
     snd.lastAt = at;
-    keep('snd', JSON.stringify({v: 2, me: snd.cfg.me, at: at, c: c}));
+    keep('snd', JSON.stringify({v: 3, me: snd.cfg.me, at: at, c: c}));
   }
   function sndObserve(j) {
     if (!snd.cfg || !j || !j.signed || !j.snd) return;

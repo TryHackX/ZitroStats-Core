@@ -1138,7 +1138,7 @@ type
     { a line of the public chat of a player (main.pas sends the ones that are no command) }
     procedure WebChatLine(Slot: LongInt; const Text: AnsiString);
     procedure WebChatKeep(const Line: AnsiString);
-    procedure WebChatSay(const Name, Text: AnsiString);
+    procedure WebChatSay(const Name, Text: AnsiString; const Wid: AnsiString = '');
     procedure PollWebChat;
     function PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
     function TierName(Index: LongInt): AnsiString;
@@ -3899,21 +3899,47 @@ end;
 
 { 7.3.0: a line of the website's chat (lib/webchat.php: a signed-in player, the name of their profile, a
   flood guard): said to everybody as "[WWW] Name: text" in the server's code page and, with WebLiveChat,
-  kept for the live chat with the badge of the website ("web":1). Name and Text come in UTF-8. }
-procedure TZSEngine.WebChatSay(const Name, Text: AnsiString);
+  kept for the live chat with the badge of the website ("web":1). Name and Text come in UTF-8.
+  7.8.0: Text holds up to three lines (line feeds: the website wraps a longer message at its words), each said
+  as a line of its own after the same "[WWW] Name: "; the live chat keeps them as one message, with the start of
+  the id of the website's job ("wid": the website sees its message arrive, audit WWW-08) }
+procedure TZSEngine.WebChatSay(const Name, Text: AnsiString; const Wid: AnsiString = '');
+const
+  GAME_LINES = 3;
 var
-  N, T: AnsiString;
+  N, T, Rest, Prefix, Joined, Line: AnsiString;
+  P, Said: LongInt;
 begin
   N := Trim(CpToUtf8(Copy(Name, 1, 96), 65001));
-  T := Trim(CpToUtf8(Copy(Text, 1, 480), 65001));
-  if (N = '') or (T = '') then
+  if N = '' then
     Exit;
-  Broadcast('[WWW] ' + Utf8ToCp(N, Cfg.SourceCodepage) + ': ' + Utf8ToCp(T, Cfg.SourceCodepage), CLR_HINT);
-  if not Cfg.WebLiveChat then
+  Prefix := '[WWW] ' + Utf8ToCp(N, Cfg.SourceCodepage) + ': ';
+  Rest := Text;
+  Joined := '';
+  Said := 0;
+  while (Rest <> '') and (Said < GAME_LINES) do
+  begin
+    P := Pos(#10, Rest);
+    if P = 0 then
+      P := Length(Rest) + 1;
+    T := Trim(CpToUtf8(Copy(Rest, 1, Min(P - 1, 600)), 65001));
+    Delete(Rest, 1, P);
+    if T = '' then
+      Continue;
+    Broadcast(Prefix + Utf8ToCp(T, Cfg.SourceCodepage), CLR_HINT);
+    Inc(Said);
+    if Joined <> '' then
+      Joined := Joined + ' ';
+    Joined := Joined + T;
+  end;
+  if (Said = 0) or not Cfg.WebLiveChat then
     Exit;
   Inc(FWebChatSeq);
-  WebChatKeep('{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' + JsonStr(N) +
-    ',"text":' + JsonStr(T) + ',"web":1}');
+  Line := '{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' + JsonStr(N) +
+    ',"text":' + JsonStr(Joined) + ',"web":1';
+  if Wid <> '' then
+    Line := Line + ',"wid":' + JsonStr(Wid);
+  WebChatKeep(Line + '}');
 end;
 
 { Keep the payload compatible with older TEXT columns. Under load every active player still

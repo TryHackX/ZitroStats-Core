@@ -82,8 +82,12 @@ check($p['ev']['message'] === 'c:0123456789abcdef' && $p['ev']['comment'] === ''
 $p = sound_prefs_validate('{"on":0,"vol":-5,"pre":99999}', $ids);
 check($p['on'] === 0 && $p['vol'] === 0 && $p['pre'] === SOUNDS_PREROLL_MAX_MS, 'clamped both ways from JSON');
 check(sound_prefs_validate('not json', $ids) === sound_prefs_default(), 'broken JSON gives the defaults');
+// 7.8.0: a sound for every type of notification; the column is TEXT (tools/community.sql), and a member who chose
+// the longest name for every event still stays far below it
 check(strlen(json_encode(sound_prefs_validate(['on'=>1, 'vol'=>100, 'pre'=>3000, 'pre_kind'=>'silence',
-    'ev'=>array_fill_keys(SOUND_EVENTS, 'b:' . str_repeat('a', 49))], ['b:' . str_repeat('a', 49)]))) <= 600, 'the longest preferences fit their column');
+    'ev'=>array_fill_keys(SOUND_EVENTS, 'b:' . str_repeat('a', 49))], ['b:' . str_repeat('a', 49)]))) <= 8000, 'the longest preferences fit their column');
+check(count(SOUND_EVENTS) === count(array_unique(SOUND_EVENTS)) && SOUND_EVENTS[0] === 'message_friend' && SOUND_EVENTS[count(SOUND_EVENTS) - 1] === 'notification',
+    'every event once, a message from a friend first, any other notification last');
 $lib = ['b:ding'=>['id'=>'b:ding'], 'b:pop'=>['id'=>'b:pop']];
 $defaults = array_fill_keys(SOUND_EVENTS, 'b:pop');
 $p = sound_prefs_default();

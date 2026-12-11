@@ -774,6 +774,8 @@ function community_fav(int $sid, string $map, bool $add): array
                 q('INSERT INTO zs_web_favorites (owner, server_id, target, name, created) VALUES (UNHEX(?), ?, ?, ?, ?)',
                     [$viewer['owner'], $sid, $target, mb_substr($name, 0, 120), time()]);
                 community_event($viewer['owner'], $network, 'fav');
+                // 7.8.0: the map's sender hears of it, not who (lib/notify_events.php)
+                if (function_exists('fav_map_tell')) fav_map_tell($viewer['owner'], $sid, $target, $name);
             }
         } else {
             q('DELETE FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', [$viewer['owner'], $sid, $target]);
@@ -879,6 +881,10 @@ function community_rate(string $kind, string $target, ?int $score, string $name,
         if ($burst) $state = 'held';
         // a burst holds the member's other lists' ratings too: then every list is counted again
         if ($kind === 'list') lists_rescore($burst ? null : [(int) $target]);
+        // 7.8.0: a first rating that counts tells the owners of what it rates, never who rated (lib/notify_events.php)
+        if ($cur === null && $state === 'counted' && function_exists('rating_tell')) {
+            rating_tell($viewer['owner'], $sid, $kind, $target, $score, $kind === 'run' ? $map : $name);
+        }
         return ['state'=>$state, 'message'=>t($state === 'held' ? 'rate_held' : 'stars_saved'), 'notice'=>community_take_notice($m)];
     });
 }
@@ -943,7 +949,7 @@ function community_may_moderate(array $actor, array $subject): void
 function community_rating_state(array $subject, int $sid, string $kind, string $target, array $from, string $to, array $actor): bool
 {
     $key = [(string) $subject['owner_hex'], $sid, $kind, $target];
-    $r = row('SELECT HEX(voter) AS voter, score, state, hidden_by FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
+    $r = row('SELECT HEX(voter) AS voter, score, state, hidden_by, name, map FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
     if ($r === null || !in_array($r['state'], $from, true)) return false;
     if ($r['state'] === 'hidden' && $r['hidden_by'] === 'admin' && $actor[0] !== 'admin') throw new CommunityRefusal(403, t('mod_admin_hidden'));
     $by = $to === 'hidden' ? $actor[0] : null;
@@ -957,6 +963,10 @@ function community_rating_state(array $subject, int $sid, string $kind, string $
             [$sid, $kind, $target, $r['voter'], (int) $r['score']]);
     } else {
         q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', [$sid, $kind, $target, $r['voter']]);
+    }
+    // 7.8.0: a held rating the moderation approves counts for the first time: its subject's owners hear of it now
+    if ($r['state'] === 'held' && $to === 'counted' && function_exists('ratings_tell_approved')) {
+        ratings_tell_approved((string) $subject['owner_hex'], [['server_id'=>$sid, 'kind'=>$kind, 'target'=>$target, 'score'=>$r['score'], 'name'=>$r['name'], 'map'=>$r['map']]]);
     }
     return true;
 }
@@ -977,10 +987,14 @@ function community_bulk(array $subject, string $op, array $actor, int $since = 0
         return $n;
     }
     if ($op === 'approve') {
+        // 7.8.0: the ratings that count now for the first time, told to their subjects' owners (lib/notify_events.php)
+        $held = function_exists('ratings_tell_approved') ? rows("SELECT server_id, kind, target, score, name, map FROM zs_web_member_ratings
+            WHERE owner=UNHEX(?) AND state='held' ORDER BY updated DESC LIMIT 200", [$owner]) : [];
         q("INSERT INTO zs_web_ratings (server_id, kind, target, voter, score) SELECT m.server_id, m.kind, m.target, m.voter, m.score
             FROM zs_web_member_ratings m WHERE m.owner=UNHEX(?) AND m.kind IN ('map','run') AND m.state='held' ON DUPLICATE KEY UPDATE score=VALUES(score)", [$owner]);
         $n = q("UPDATE zs_web_member_ratings SET state='counted' WHERE owner=UNHEX(?) AND state='held'", [$owner])->rowCount();
         lists_rescore();
+        if ($held) ratings_tell_approved($owner, $held);
         return $n;
     }
     throw new InvalidArgumentException('bulk ' . $op);

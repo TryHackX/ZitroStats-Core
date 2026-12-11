@@ -8,8 +8,19 @@ declare(strict_types=1);
 // The name is the player's own on this server, taken from their sign-in, never typed. A flood guard keeps a
 // pause between two lines of a player, a number of lines a minute for a player and for the whole server, and
 // refuses the same line twice in a row.
+// 7.8.0: a message is up to WEBCHAT_GAME_LINES lines in the game: wrapped at its words (webchat_wrap, the same in
+// assets/app.js, which shows the lines while the player writes) into lines as wide as the admin sets ('width': the
+// whole line with "[WWW] Name: "). The writer can switch "also to the game" off: the message then shows only in the
+// live chat of the website (kept in zs_web_chat_lines, game = 0), at most WEBCHAT_WEB_MAX letters. The game names the
+// job of a message it said in the live chat ("wid"), so the page sees its message arrive (audit WWW-08).
 
-const WEBCHAT_MAX = 120;
+// what the field takes at all; a message only for the website; the lines of a message in the game
+const WEBCHAT_MAX = 500;
+const WEBCHAT_WEB_MAX = 400;
+const WEBCHAT_GAME_LINES = 3;
+// the messages only for the website the live chat shows with the game's: the newest, of the last day
+const WEBCHAT_WEB_SHOWN = 20;
+const WEBCHAT_WEB_HOURS = 24;
 // 7.5.3: the mutes the moderation can set (seconds, 0 = until further notice: admins only; a moderator up to the days of
 // the setting "mod_max_days"), the flood guard's own (a player who keeps writing into its refusals), and how long the
 // lines stay for the moderation
@@ -18,8 +29,9 @@ const WEBCHAT_FLOOD_MUTE = 600;
 const WEBCHAT_FLOOD_STRIKES = 6;
 const WEBCHAT_KEEP_DAYS = 14;
 // [default, smallest, largest]: the pause between two lines of a player (seconds), the lines of a player in a
-// minute, the lines of the whole server in a minute
-const WEBCHAT_LIMITS = ['gap' => [5, 2, 120], 'minute' => [4, 1, 20], 'server_minute' => [20, 1, 120]];
+// minute, the lines of the whole server in a minute (7.8.0: the lines the game says, a message of three counts three),
+// 7.8.0: the width of a line in the game (letters, with "[WWW] Name: ")
+const WEBCHAT_LIMITS = ['gap' => [5, 2, 120], 'minute' => [4, 1, 20], 'server_minute' => [20, 1, 120], 'width' => [160, 60, 250]];
 
 function webchat_settings(): array
 {
@@ -68,6 +80,96 @@ function webchat_clean(string $text, int $max): string
     $text = (string) preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $text);
     $text = trim((string) preg_replace('/\s+/u', ' ', $text));
     return mb_substr($text, 0, $max);
+}
+
+// 7.8.0: the lines of $text (cleaned: single spaces) in the game, each at most $room letters: the words stay whole on
+// the line where they fit, a word longer than a whole line is cut into pieces of a line. assets/app.js (webchatWrap)
+// wraps the same way.
+function webchat_wrap(string $text, int $room): array
+{
+    $room = max(1, $room);
+    $lines = [];
+    $line = '';
+    foreach (explode(' ', $text) as $word) {
+        while (mb_strlen($word) > $room) {
+            if ($line !== '') {
+                $lines[] = $line;
+                $line = '';
+            }
+            $lines[] = mb_substr($word, 0, $room);
+            $word = mb_substr($word, $room);
+        }
+        if ($word === '') continue;
+        if ($line === '') $line = $word;
+        elseif (mb_strlen($line) + 1 + mb_strlen($word) <= $room) $line .= ' ' . $word;
+        else {
+            $lines[] = $line;
+            $line = $word;
+        }
+    }
+    if ($line !== '') $lines[] = $line;
+    return $lines;
+}
+
+// the room for the text on a line of the game, after "[WWW] Name: " (never less than 10 letters)
+function webchat_line_room(string $name): int
+{
+    return max(10, webchat_settings()['width'] - mb_strlen('[WWW] ' . $name . ': '));
+}
+
+// 7.8.0: the messages only for the website: the moderation's table of the lines (webchat_moderated) with its column
+// "game" (tools/community.sql of 7.8.0)
+function webchat_web_ready(): bool
+{
+    static $on = null;
+    if ($on !== null) return $on;
+    try {
+        $on = webchat_moderated() && has_column('zs_web_chat_lines', 'game');
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: chat lines of the website: ' . $e->getMessage());
+        $on = false;
+    }
+    return $on;
+}
+
+// 7.8.0: the messages only for the website that the live chat shows with the game's (pages/api.php, the card of the
+// server, lib/server_live.php live_chat_merge): the newest WEBCHAT_WEB_SHOWN of the last WEBCHAT_WEB_HOURS hours, the
+// oldest first; [] while there are none. Every open live map asks four times a second, mostly without the database
+// (its sample comes from APCu): what a server has, or that it has none, is kept in APCu for a few seconds before any
+// check of the tables, and a new message forgets it (webchat_recent_forget).
+function webchat_recent(int $sid): array
+{
+    if (!webchat_settings()['on']) return [];
+    try {
+        $apcu = function_exists('apcu_enabled') && apcu_enabled();
+        $key = $apcu ? webchat_recent_key($sid) : '';
+        if ($apcu) {
+            $hit = apcu_fetch($key, $found);
+            if ($found && is_array($hit)) return $hit;
+        }
+        $lines = [];
+        if (webchat_web_ready()) {
+            $rows = rows('SELECT id, at, name, text FROM zs_web_chat_lines WHERE server_id=? AND game=0 AND at>=? ORDER BY id DESC LIMIT '
+                . WEBCHAT_WEB_SHOWN, [$sid, time() - WEBCHAT_WEB_HOURS * 3600]);
+            foreach (array_reverse($rows) as $r) $lines[] = ['id' => (int) $r['id'], 'at' => (int) $r['at'], 'name' => (string) $r['name'], 'text' => (string) $r['text']];
+        }
+        if ($apcu) apcu_store($key, $lines, 5);
+        return $lines;
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: chat lines of the website: ' . $e->getMessage());
+        return [];
+    }
+}
+
+function webchat_recent_key(int $sid): string
+{
+    $db = cfg('db', []);
+    return 'zitrostats.webchat.' . hash('sha256', serialize([ZS_ROOT, $db['host'] ?? '', $db['port'] ?? 3306, $db['name'] ?? '', $sid]));
+}
+
+function webchat_recent_forget(int $sid): void
+{
+    if (function_exists('apcu_enabled') && apcu_enabled()) apcu_delete(webchat_recent_key($sid));
 }
 
 // 7.5.3: the moderation of the chat (the columns chat_* of zs_web_members and the table of the lines, tools/community.sql)
@@ -148,15 +250,20 @@ function webchat_flood_mute(array $member): void
     notify([(string) $member['owner_hex']], 'block_chat', 0, '', $until . '|@flood');
 }
 
-// a line said in the game, kept for the moderation (two weeks; the old ones go now and then)
-function webchat_log(int $sid, string $owner, string $name, string $text): void
+// a line said in the game, kept for the moderation (two weeks; the old ones go now and then). 7.8.0: also a message only
+// for the website ($game false), which the live chat shows from here; its id, null when it could not be kept
+function webchat_log(int $sid, string $owner, string $name, string $text, bool $game = true): ?int
 {
     try {
-        q('INSERT INTO zs_web_chat_lines (server_id, owner, name, text, at) VALUES (?, UNHEX(?), ?, ?, ?)',
-            [$sid, $owner, mb_substr($name, 0, 64), mb_substr($text, 0, 255), time()]);
+        $web = webchat_web_ready();
+        q('INSERT INTO zs_web_chat_lines (server_id, owner, name, text, at' . ($web ? ', game' : '') . ') VALUES (?, UNHEX(?), ?, ?, ?' . ($web ? ', ?' : '') . ')',
+            array_merge([$sid, $owner, mb_substr($name, 0, 64), mb_substr($text, 0, $web ? WEBCHAT_MAX : 255), time()], $web ? [$game ? 1 : 0] : []));
+        $id = (int) db()->lastInsertId();
         if (random_int(1, 50) === 1) q('DELETE FROM zs_web_chat_lines WHERE at<? LIMIT 2000', [time() - WEBCHAT_KEEP_DAYS * 86400]);
+        return $id > 0 ? $id : null;
     } catch (Throwable $e) {
         error_log('ZitroStats website: chat lines: ' . $e->getMessage());
+        return null;
     }
 }
 
@@ -186,21 +293,39 @@ function webchat_form(int $sid): string
     if (($muted = webchat_muted()) !== null) {
         return '<p class="webchat-muted" role="status">' . site_icon('ban') . '<span>' . h(webchat_mute_text($muted)) . '</span></p>';
     }
-    return '<form class="webchat-form" method="post" action="' . h(url(['s' => $sid, 'p' => 'webchat'])) . '" data-webchat'
-        . ' data-error="' . h(t('failed')) . '">' . csrf_field()
-        . '<label class="sr-only" for="webchat-text-' . $sid . '">' . h(t('webchat_label')) . '</label>'
-        . '<div class="webchat-row"><input id="webchat-text-' . $sid . '" name="text" maxlength="' . WEBCHAT_MAX . '" required autocomplete="off"'
-        . ' enterkeyhint="send" placeholder="' . h(t('webchat_placeholder', $name)) . '">'
+    // 7.8.0: the width of the lines of the game and the words of the script (assets/app.js: the lines while writing,
+    // the switch "also to the game", the message the game said); the switch only where a message can stay on the
+    // website (a hidden "web" before it: a switch left off sends no value)
+    $id = 'webchat-text-' . $sid;
+    $data = ['error' => t('failed'), 'name' => $name, 'width' => (string) webchat_settings()['width'], 'lines' => (string) WEBCHAT_GAME_LINES,
+        'web-max' => (string) WEBCHAT_WEB_MAX, 'ph-game' => t('webchat_placeholder', $name), 'ph-web' => t('webchat_placeholder_web', $name),
+        'send-game' => t('webchat_send'), 'send-web' => t('webchat_send_web'), 'count-game' => t('webchat_count_game'), 'count-web' => t('webchat_count_web'),
+        'too-long' => t('webchat_too_long', WEBCHAT_GAME_LINES), 'too-long-web' => t('webchat_too_long_web', WEBCHAT_WEB_MAX),
+        'delivered' => t('webchat_delivered'), 'undelivered' => t('webchat_undelivered')];
+    $attrs = '';
+    foreach ($data as $k => $v) $attrs .= ' data-' . $k . '="' . h($v) . '"';
+    return '<form class="webchat-form" method="post" action="' . h(url(['s' => $sid, 'p' => 'webchat'])) . '" data-webchat' . $attrs . '>' . csrf_field()
+        . '<label class="sr-only" for="' . $id . '">' . h(t('webchat_label')) . '</label>'
+        . '<div class="webchat-row"><input id="' . $id . '" name="text" maxlength="' . WEBCHAT_MAX . '" required autocomplete="off"'
+        . ' enterkeyhint="send" placeholder="' . h(t('webchat_placeholder', $name)) . '" aria-describedby="' . $id . '-count">'
         . '<button class="primary" type="submit" aria-label="' . h(t('webchat_send')) . '" title="' . h(t('webchat_send')) . '">'
-        . site_icon('send') . '</button></div><small class="webchat-status" role="status"></small></form>';
+        . site_icon('send') . '</button></div>'
+        . '<div class="webchat-opts">' . (webchat_web_ready() ? '<input type="hidden" name="to" value="web"><label class="webchat-to-game">'
+            . '<input type="checkbox" name="to" value="game" checked> ' . h(t('webchat_to_game')) . '</label>' : '')
+        . '<small class="webchat-count" id="' . $id . '-count"></small></div>'
+        . '<ol class="webchat-preview" hidden aria-hidden="true"></ol>'
+        . '<small class="webchat-status" role="status"></small></form>';
 }
 
 // The flood guard of $sid for the player $key: null when the line may go (and then it is counted), else the
 // seconds to wait, -1 for the same line again, -2 for a player who kept writing into the refusals (7.5.3: muted for
-// a while by webchat_post). One file a server under a lock; a minute of history is kept.
-function webchat_admit(int $sid, string $key, string $text): ?int
+// a while by webchat_post). One file a server under a lock; a minute of history is kept. 7.8.0: $weight, the lines
+// the message takes in the game, counts against the lines of the whole server ('server_minute'); the pause and the
+// messages of a player count messages.
+function webchat_admit(int $sid, string $key, string $text, int $weight = 1): ?int
 {
     $limits = webchat_settings();
+    $weight = max(1, min($weight, $limits['server_minute']));
     $path = site_state_path('webchat-' . $sid . '.json');
     $lock = fopen($path . '.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX)) return 5;
@@ -209,6 +334,8 @@ function webchat_admit(int $sid, string $key, string $text): ?int
         $state = read_json_file($path, [], 4);
         $lines = array_values(array_filter(is_array($state['lines'] ?? null) ? $state['lines'] : [],
             static fn($l): bool => is_array($l) && is_int($l['t'] ?? null) && $l['t'] > $now - 60 && is_string($l['k'] ?? null)));
+        $total = 0;
+        foreach ($lines as $l) $total += max(1, (int) ($l['n'] ?? 1));
         $who = hash('sha256', $key);
         $mine = array_values(array_filter($lines, static fn(array $l): bool => $l['k'] === $who));
         $last = $mine ? end($mine) : null;
@@ -228,8 +355,16 @@ function webchat_admit(int $sid, string $key, string $text): ?int
         $own = true;
         if ($last !== null && $now - $last['t'] < $limits['gap']) $wait = $limits['gap'] - ($now - $last['t']);
         elseif (count($mine) >= $limits['minute']) $wait = max(1, 60 - ($now - $mine[count($mine) - $limits['minute']]['t']));
-        elseif (count($lines) >= $limits['server_minute']) {
-            $wait = max(1, 60 - ($now - $lines[count($lines) - $limits['server_minute']]['t']));
+        elseif ($total + $weight > $limits['server_minute']) {
+            // until enough of the oldest lines of the minute are gone to make room for this message
+            $free = $total + $weight - $limits['server_minute'];
+            $at = $now;
+            foreach ($lines as $l) {
+                $free -= max(1, (int) ($l['n'] ?? 1));
+                $at = $l['t'];
+                if ($free <= 0) break;
+            }
+            $wait = max(1, 60 - ($now - $at));
             $own = false;
         } elseif ($previous !== null && ($previous['h'] ?? '') === $said && $now - (int) ($previous['t'] ?? 0) < 120) $wait = -1;
         if ($wait !== null) {
@@ -243,7 +378,7 @@ function webchat_admit(int $sid, string $key, string $text): ?int
             write_site_file('webchat-' . $sid . '.json', json_encode(['lines' => $lines, 'said' => $kept, 'strikes' => $strikes], JSON_THROW_ON_ERROR));
             return $wait;
         }
-        $lines[] = ['k' => $who, 't' => $now];
+        $lines[] = ['k' => $who, 't' => $now, 'n' => $weight];
         $kept[$who] = ['h' => $said, 't' => $now];
         write_site_file('webchat-' . $sid . '.json', json_encode(['lines' => $lines, 'said' => $kept, 'strikes' => $strikes], JSON_THROW_ON_ERROR));
         return null;
@@ -253,7 +388,9 @@ function webchat_admit(int $sid, string $key, string $text): ?int
     }
 }
 
-// POST p=webchat: one line for the game, as JSON (assets/app.js) or a form without the script (back to the page)
+// POST p=webchat: one message for the game (7.8.0: or only for the website), as JSON (assets/app.js) or a form without
+// the script (back to the page). [the HTTP code, the words, what the script needs more: the start of the job's id
+// (wid) the game names in the live chat, or the id of a message of the website]
 function webchat_post(int $sid): array
 {
     if (!webchat_ready($sid)) return [404, t('webchat_off')];
@@ -267,12 +404,23 @@ function webchat_post(int $sid): array
         $member = community_atomic(static fn() => community_lock_member($viewer));
         if ((int) ($member['chat_until'] ?? 0) > time()) return [403, webchat_mute_text($member)];
     }
-    $text = webchat_clean(post_str('text', 2000), WEBCHAT_MAX);
+    // 7.8.0: "also to the game" switched off (the form sends "web"): kept in the member's lines, shown on the website
+    $toGame = post_str('to', 8) !== 'web';
+    if (!$toGame && ($member === null || !webchat_web_ready())) return [422, t('webchat_web_off')];
+    $text = webchat_clean(post_str('text', 4000), WEBCHAT_MAX);
     // a line of the game that starts with / or ! is a command: from the website it is only text
     $text = ltrim($text, '/!^ ');
     if (mb_strlen($text) < 1) return [422, t('webchat_empty')];
+    // 7.8.0: the lines of the game, checked here as the script showed them (a message of more lines is refused whole)
+    $lines = [];
+    if ($toGame) {
+        $lines = webchat_wrap($text, webchat_line_room($name));
+        if (count($lines) > WEBCHAT_GAME_LINES) return [422, t('webchat_too_long', WEBCHAT_GAME_LINES)];
+    } elseif (mb_strlen($text) > WEBCHAT_WEB_MAX) {
+        return [422, t('webchat_too_long_web', WEBCHAT_WEB_MAX)];
+    }
     if (!client_rate_ok('webchat', 30, 60)) return [429, t('rate_limited')];
-    $wait = webchat_admit($sid, $user['key'], $text);
+    $wait = webchat_admit($sid, $user['key'], $text, $toGame ? count($lines) : 1);
     if ($wait === -2) {
         if ($member !== null) {
             webchat_flood_mute($member);
@@ -282,9 +430,16 @@ function webchat_post(int $sid): array
     }
     if ($wait === -1) return [429, t('webchat_repeat')];
     if ($wait !== null) return [429, t('webchat_wait', $wait)];
-    rotation_queue(rotation_dir($sid), ['action' => 'say', 'name' => $name, 'text' => $text, 'at' => time()]);
+    if (!$toGame) {
+        $id = webchat_log($sid, (string) $member['owner_hex'], $name, $text, false);
+        if ($id === null) return [500, t('failed')];
+        webchat_recent_forget($sid);
+        return [200, t('webchat_posted_web'), ['id' => $id]];
+    }
+    $job = rotation_queue(rotation_dir($sid), ['action' => 'say', 'name' => $name, 'lines' => $lines, 'at' => time()]);
     if ($member !== null) webchat_log($sid, (string) $member['owner_hex'], $name, $text);
-    // 7.7.0 (audit WWW-08): the line is handed to the exchange of the game host, nothing more is known here (its worker
-    // drops a line the game did not take within a minute, or when many wait): said as that, no promise of the game
-    return [200, t('webchat_queued')];
+    // 7.7.0 (audit WWW-08): the line is handed to the exchange of the game host (its worker drops a line the game did not
+    // take within a minute, or when many wait). 7.8.0: the game names the job in the live chat; the script waits for it
+    // there and says when the game said the message, or that it did not
+    return [200, t('webchat_queued'), ['wid' => substr($job, 0, 8)]];
 }

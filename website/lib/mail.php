@@ -20,7 +20,7 @@ const MAIL_SENT = 2;
 const MAIL_FAILED = 3;
 const MAIL_SKIPPED = 4;
 // the kinds of notifications a member can get by e-mail (Account -> Privacy), in the order of the form
-const MAIL_CATEGORIES = ['pm', 'friends', 'comments', 'moderation', 'requests', 'runs', 'follows', 'beaten'];
+const MAIL_CATEGORIES = ['pm', 'friends', 'comments', 'moderation', 'requests', 'runs', 'follows', 'beaten', 'reactions'];
 // the kinds the game sends (zs_identity.pas: SendCodeMail, SendNoticeMail)
 const MAIL_GAME_KINDS = ['verify', 'reset', 'pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed', 'text'];
 // the waits before the next try of a failed send (seconds); after the last one the e-mail failed
@@ -270,8 +270,12 @@ function mail_category(string $kind): ?string
 {
     if ($kind === 'pm') return 'pm';
     if ($kind === 'fr_request' || $kind === 'fr_accepted') return 'friends';
+    // 7.8.0: the ratings and favourites of the member's maps, runs, lists and play are a category of their own; its maps
+    // in and out of the rotation go with its packages; the new maps of a server only on the website
     if (in_array($kind, ['cmt_reply', 'cmt_mention', 'cmt_quote', 'cmt_thread', 'cmt_map', 'cmt_run', 'cmt_under_map', 'cmt_under_run'], true)) return 'comments';
-    if (str_starts_with($kind, 'req_') || $kind === 'up_done' || $kind === 'tier_set') return 'requests';
+    if (in_array($kind, ['rate_map', 'rate_run', 'rate_list', 'rate_player', 'fav_map', 'fav_list', 'list_add'], true)) return 'reactions';
+    if ($kind === 'rot_new') return null;
+    if (str_starts_with($kind, 'req_') || in_array($kind, ['up_done', 'up_removed', 'rot_added', 'rot_removed', 'tier_set'], true)) return 'requests';
     if ($kind === 'run_ok' || $kind === 'run_no') return 'runs';
     if (str_starts_with($kind, 'fw_')) return 'follows';
     if ($kind === 'my_beaten') return 'beaten';
@@ -370,15 +374,27 @@ function mail_render(array $r): array
             $code = (string) ($data['code'] ?? '');
             if (!preg_match('/^[A-Za-z0-9]{4,64}$/D', $code)) return ['skip' => t('mail_skip_bad')];
             $verify = $kind === 'verify';
+            // 7.8.0: the address is confirmed with a button too (pages/mail.php mail_verify_page: a click on the page, the
+            // game checks the code), where the site has its address and the server the exchange that reaches its game;
+            // a reset stays a code typed in the game (a new password never goes through the website)
+            $sid = (int) $r['server_id'];
+            $button = $verify && $site !== '' && $account > 0 && rotation_dir($sid) !== null
+                ? $site . 'index.php?' . http_build_query(['p' => 'mail', 'op' => 'verify', 's' => $sid, 'a' => $account, 'c' => $code], '', '&') : '';
             $subject = t($verify ? 'mail_verify_subject' : 'mail_reset_subject', $server);
             $blocks[] = ['h', t($verify ? 'mail_verify_title' : 'mail_reset_title')];
-            $blocks[] = ['p', t($verify ? 'mail_verify_intro' : 'mail_reset_intro', $account, $server)];
-            $blocks[] = ['code', $code];
-            $blocks[] = ['p', t('mail_code_type')];
+            if ($button !== '') {
+                $blocks[] = ['p', t('mail_verify_intro_link', $account, $server)];
+                $blocks[] = ['button', t('mail_verify_button'), $button];
+                $blocks[] = ['p', t('mail_code_or_type')];
+            } else {
+                $blocks[] = ['p', t($verify ? 'mail_verify_intro' : 'mail_reset_intro', $account, $server)];
+                $blocks[] = ['code', $code];
+                $blocks[] = ['p', t('mail_code_type')];
+            }
             $blocks[] = ['cmd', $verify ? '/verifyemail ' . $code : t('mail_reset_command', $code)];
             $blocks[] = ['p', t('mail_code_valid', $minutes)];
             if ($verify) $blocks[] = ['p', t('mail_verify_after')];
-            $blocks[] = ['muted', t($verify ? 'mail_verify_ignore' : 'mail_reset_ignore')];
+            $blocks[] = ['muted', t($button !== '' ? 'mail_verify_ignore_link' : ($verify ? 'mail_verify_ignore' : 'mail_reset_ignore'))];
             $footer[] = t('mail_footer_security');
         } elseif (in_array($kind, ['pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed'], true)) {
             $subject = t('mail_notice_subject', $server, $account);

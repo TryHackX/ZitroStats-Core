@@ -880,7 +880,9 @@ begin
     KI('grabs', P^.FlagsGrab) + ', ' + KI('flag_hold_sec', P^.TimeHoldingFlags) + ', ' + KF('fastest_cap_sec', P^.FastestCapSeconds, 2) + ', ' +
     KI('best_streak', P^.MaxKillStreak) + ', ' + KF('longest_kill_m', P^.LongestKillDistance, 1) + ', ' +
     KF('avg_kill_dist_m', SafeDivD(P^.TotalKillDistance, P^.KillDistanceCount), 1) + ', ' +
-    KF('avg_ttk_sec', SafeDivD(P^.TTKSumTicks, P^.TTKCount) / TICKS_PER_SECOND, 2) + ', ' + KI('longest_life_sec', P^.LongestLifeSec) + ', ' +
+    KF('avg_ttk_sec', SafeDivD(P^.TTKSumTicks, P^.TTKCount) / TICKS_PER_SECOND, 2) + ', ' +
+    { 7.8.0 (audit WWW-12): how many kills each average was measured on, so the website can add the servers up }
+    KI('kill_dist_n', P^.KillDistanceCount) + ', ' + KI('ttk_n', P^.TTKCount) + ', ' + KI('longest_life_sec', P^.LongestLifeSec) + ', ' +
     KI('first_bloods', P^.FirstBloodCount) + ', ' + KI('round_first_bloods', P^.RoundFirstBloodCount) + ', ' +
     KI('multi_kills', P^.PointmatchMode.Multi.MULTI_KILL) + ', ' +
     KI('knife_kills', P^.Weapons[WEP_KNIFE].Kills) + ', ' + KI('grenade_kills', P^.GrenadeKills) + ', ' +
@@ -902,7 +904,7 @@ begin
   Put(W, KI('collateral_kills', P^.CollateralKills) + ', ' + KI('back_kills', P^.BackKills) + ', ' +
     KI('back_deaths', P^.BackDeaths) + ', ' + KF('longest_headshot_m', P^.LongestHeadshotM, 1) + ', ' +
     KF('longest_bullet_flight_sec', P^.LongestFlightKill, 2) + ', ' + KF('longest_hit_m', P^.LongestHitM, 1) + ', ' +
-    KF('avg_hit_dist_m', SafeDivD(P^.HitDistSum, P^.HitDistCount), 1) + ', ' +
+    KF('avg_hit_dist_m', SafeDivD(P^.HitDistSum, P^.HitDistCount), 1) + ', ' + KI('hit_dist_n', P^.HitDistCount) + ', ' +
     KF('avg_hit_flight_sec', SafeDivD(P^.HitAirTicks, P^.HitAirCount) / TICKS_PER_SECOND, 2) + ', ' +
     KF('avg_kill_flight_sec', SafeDivD(P^.KillAirTicks, P^.KillAirCount) / TICKS_PER_SECOND, 2) + ', "stance_shots": [');
   for k := 0 to 3 do

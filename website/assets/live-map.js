@@ -16,17 +16,28 @@ function framesOf(packet) {
 
 // The public chat of the server ([MySQL] WebLiveChat): lines are added once by their number, as text
 // only (never HTML), the newest at the bottom; the panel stays hidden while the server sends no chat.
-// Only the lines after those shown are added, so the live region reads out each new line once; the
+// Only the lines not shown yet are added, so the live region reads out each new line once; the
 // lines of another map (or of a server that counts from the start again) come in without being read.
+// 7.8.0: a message written only for the website comes with its id instead of a number (and "site"); a message of the
+// website the game said names the job it came from (wid: the form sees it arrive, assets/app.js)
 function chatView(panel) {
   const box=panel.querySelector('[data-live-chat]'), list=box && box.querySelector('ol');
-  let shownMap=null, last=-Infinity, quiet=0;
+  let shownMap=null, lastGame=-Infinity, quiet=0;
+  const shown=new Set();
+  // 7.8.0: the layout knows when the chat shows (style.css: "only the chat" without :has(), which Safari 15.0-15.3 and
+  // Firefox ESR 115 lack)
+  const layout=box && box.closest('.motion-layout');
+  const showing=on=>{ box.hidden=!on; if (layout) layout.classList.toggle('has-chat',on); };
+  const keyOf=l=>Number.isInteger(l.n) ? 'g'+l.n : Number.isInteger(l.id) ? 'w'+l.id : '';
   function line(l) {
     const li=document.createElement('li'), who=document.createElement('span'), what=document.createElement('span');
+    li.dataset.key=keyOf(l);
+    if (typeof l.wid==='string' && /^[0-9a-f]{8}$/.test(l.wid)) li.dataset.wid=l.wid;
     who.className='who'; who.textContent=l.name;
     // a line written on the website (lib/webchat.php): its badge before the name
     if (l.web) { const b=document.createElement('span'); b.className='badge info chat-web'; b.textContent=panel.dataset.chatWeb||'WWW'; li.classList.add('from-web'); who.prepend(b,' '); }
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }
+    if (l.site) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSite+')'; who.append(s); li.classList.add('web-only'); }
     what.className='what'; what.textContent=l.text;
     if (l.t) li.title=new Date(l.t*1000).toLocaleTimeString();
     li.append(who,' ',what);
@@ -34,22 +45,28 @@ function chatView(panel) {
   }
   return function show(lines, mapName) {
     if (!box) return;
-    if (!Array.isArray(lines)) { box.hidden=true; list.replaceChildren(); shownMap=null; last=-Infinity; return; }
-    box.hidden=false;
-    const fresh=lines.filter(l=>l && Number.isInteger(l.n) && typeof l.name==='string' && typeof l.text==='string');
-    const newest=fresh.reduce((n,l)=>Math.max(n,l.n),-Infinity);
+    if (!Array.isArray(lines)) { showing(false); list.replaceChildren(); shown.clear(); shownMap=null; lastGame=-Infinity; return; }
+    showing(true);
+    const fresh=lines.filter(l=>l && keyOf(l) && typeof l.name==='string' && typeof l.text==='string');
+    const newestGame=fresh.reduce((n,l)=>Number.isInteger(l.n) ? Math.max(n,l.n) : n,-Infinity);
     const stick=list.scrollHeight-list.scrollTop-list.clientHeight<24;
-    if (mapName!==shownMap || newest<last) {
+    if (mapName!==shownMap || newestGame<lastGame) {
       list.setAttribute('aria-live','off');
       clearTimeout(quiet);
       quiet=setTimeout(()=>list.setAttribute('aria-live','polite'),1000);
       list.replaceChildren(...fresh.map(line));
-      shownMap=mapName; last=newest;
-    } else if (newest>last) {
-      list.querySelector('.live-chat-empty')?.remove();
+      shown.clear();
+      for (const l of fresh) shown.add(keyOf(l));
+      shownMap=mapName; lastGame=newestGame;
+    } else {
       let added=0;
-      for (const l of fresh) if (l.n>last) { list.append(line(l)); added++; }
-      last=newest;
+      for (const l of fresh) {
+        const key=keyOf(l);
+        if (shown.has(key)) continue;
+        if (!added) list.querySelector('.live-chat-empty')?.remove();
+        list.append(line(l)); shown.add(key); added++;
+      }
+      lastGame=Math.max(lastGame,newestGame);
       // 7.5.1: a folded chat counts them (chatLayout)
       if (added) box.dispatchEvent(new CustomEvent('zs-chat-new',{detail:added}));
     }
@@ -57,7 +74,7 @@ function chatView(panel) {
       const empty=document.createElement('li');
       empty.className='live-chat-empty dim'; empty.textContent=panel.dataset.chatEmpty; list.append(empty);
     }
-    while (list.children.length>50) list.firstElementChild.remove();
+    while (list.children.length>50) { shown.delete(list.firstElementChild.dataset.key); list.firstElementChild.remove(); }
     if (stick) list.scrollTop=list.scrollHeight;
   };
 }

@@ -15,7 +15,7 @@ import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from map_assets import clean_pms, inspect_zip, pms
-from map_rotation import GAME_WAIT, WEBCHAT_PENDING, Worker, rotation
+from map_rotation import GAME_WAIT, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
 from map_share import PREFIX, Later, write_identity
 from PIL import Image
 
@@ -349,6 +349,72 @@ class RotationTests(unittest.TestCase):
         queue('e',name='Ann',text='one too many',at=now)
         self.worker.jobs()
         self.assertFalse(any('Ann' in f.read_text(encoding='utf-8') for f in script.glob('webchat-*.txt')))
+
+    def test_web_chat_message_of_three_lines(self):
+        """7.8.0: a message the website wrapped at its words is one file, a line of the game each; more than three
+        lines, an empty or an overlong line, or a line break inside a line is dropped without a result."""
+        script=self.root/'scripts/ZitroStats-Core'
+        def queue(token,**job):
+            job=dict(id=token*32,action='say',**job)
+            (self.state/'inbox'/(token*32+'.json')).write_text(json.dumps(job),encoding='utf8')
+        now=int(time.time())
+        queue('a',name='Ala',lines=['Ala ma kota w dużym','lesie'],at=now)
+        queue('b',name='Bad',lines=['one','two','three','four'],at=now)
+        queue('c',name='Bad',lines=['one','  '],at=now)
+        queue('d',name='Bad',lines=['x'*(WEBCHAT_LINE+1)],at=now)
+        queue('e',name='Bad',lines=['line\nbreak'],at=now)
+        queue('f',name='Bad',lines=[],at=now)
+        self.worker.jobs()
+        files=sorted(script.glob('webchat-*.txt'))
+        self.assertEqual([f.read_bytes().decode('utf-8') for f in files],['Ala\nAla ma kota w dużym\nlesie\n'])
+        self.assertEqual(list((self.state/'jobs').iterdir()),[])
+        self.assertEqual(list((self.state/'inbox').iterdir()),[])
+
+    def test_verify_mail_waits_for_the_answer_of_the_game(self):
+        """7.8.0: the button of a verification e-mail: the request beside the library, the job waits in the inbox until
+        the game answers and leaves the answer as its result; no answer within VERIFY_WAIT: 'timeout', the request
+        taken back; a bad account or code: an error and no request."""
+        script=self.root/'scripts/ZitroStats-Core'
+        def queue(token,**job):
+            (self.state/'inbox'/(token+'.json')).write_text(json.dumps(dict(id=token,action='verifymail',**job)),encoding='utf8')
+        now=int(time.time())
+        token='f'*32
+        ask=script/('mailverify-%s.txt'%token)
+        queue(token,account=69,code='ABCdef123456',at=now)
+        self.worker.jobs()
+        self.assertEqual(ask.read_text(encoding='ascii'),'69\nABCdef123456\n')
+        self.assertTrue((self.state/'inbox'/(token+'.json')).is_file())
+        self.assertFalse((self.state/'jobs'/(token+'.json')).exists())
+        # the next pass before the game answered: the same request, still waiting
+        self.worker.jobs()
+        self.assertTrue(ask.is_file() and (self.state/'inbox'/(token+'.json')).is_file())
+        # the game takes the request and answers
+        ask.unlink()
+        (script/('mailverify-%s.ans'%token)).write_text('verified\n')
+        self.worker.jobs()
+        result=json.loads((self.state/'jobs'/(token+'.json')).read_text(encoding='utf8'))
+        self.assertEqual((result['status'],result['action'],result['answer']),('ok','verifymail','verified'))
+        self.assertFalse((script/('mailverify-%s.ans'%token)).exists())
+        self.assertEqual(list((self.state/'inbox').iterdir()),[])
+        # a game that does not answer
+        late='e'*32
+        queue(late,account=5,code='abcd1234',at=now-VERIFY_WAIT-5)
+        (script/('mailverify-%s.txt'%late)).write_text('5\nabcd1234\n')
+        self.worker.jobs()
+        self.assertFalse((script/('mailverify-%s.txt'%late)).exists())
+        self.assertEqual(json.loads((self.state/'jobs'/(late+'.json')).read_text(encoding='utf8'))['answer'],'timeout')
+        # an answer the worker does not know is 'busy'; a bad account or code is an error without a request
+        odd='c'*32
+        queue(odd,account=7,code='abcd1234',at=now)
+        (script/('mailverify-%s.ans'%odd)).write_text('<b>\n')
+        self.worker.jobs()
+        self.assertEqual(json.loads((self.state/'jobs'/(odd+'.json')).read_text(encoding='utf8'))['answer'],'busy')
+        for bad,job in (('d'*32,dict(account=0,code='abcd1234',at=now)),('b'*32,dict(account=8,code='ab/12345',at=now)),
+                        ('a'*32,dict(account=True,code='abcd1234',at=now))):
+            queue(bad,**job)
+            self.worker.jobs()
+            self.assertEqual(json.loads((self.state/'jobs'/(bad+'.json')).read_text(encoding='utf8'))['status'],'error')
+            self.assertFalse((script/('mailverify-%s.txt'%bad)).exists())
 
     def test_validation(self):
         bmp=io.BytesIO()
