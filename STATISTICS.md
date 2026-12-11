@@ -1,6 +1,6 @@
-# ZitroStats 7.7.0 - Statistics reference
+# ZitroStats 7.8.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.7.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.8.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -1255,7 +1255,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.7.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.8.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1304,7 +1304,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.7.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.8.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -1930,13 +1930,13 @@ Written with the same timer when `FullExportEnabled` (0), to `FullExportPath`. I
 | Identity and ranking | `id`, `name`, `rank` (0 if hidden), `tier`, `points`, `rating`, `league`, `registered`, `first_seen` (account creation), `last_seen` |
 | Skill values | `skill_ffa`, `skill_team`, `skill_ctf`: value of `RankingSystem` for each family: Glicko-2 conservative value, OpenSkill ordinal, or MMR (with `mmr` and `elo`); start values when unrated. `mmr_ffa`, `mmr_team`, `mmr_ctf`: MMR of each family (the start value when unrated). |
 | Combat | `kills`, `deaths`, `assists`, `selfkills`, `teamkills`, `shots` (max of shots and hits), `hits`, `hits_head`, `hits_body`, `hits_legs`, `damage_dealt`, `damage_received`, `best_streak`, `first_bloods`, `round_first_bloods`, `multi_kills` (only the 4th-kill medal), `knife_kills` (Combat Knife slot), `grenade_kills` (frag + cluster) |
-| Distance and timing | `longest_kill_m`, `avg_kill_dist_m`, `avg_ttk_sec`, `longest_life_sec`, `traveled_km`, `best_life_distance_m` |
+| Distance and timing | `longest_kill_m`, `avg_kill_dist_m`, `avg_ttk_sec`, `kill_dist_n` and `ttk_n` (7.8.0: how many kills each of the two averages counts, so that a reader of several servers weighs them), `longest_life_sec`, `traveled_km`, `best_life_distance_m` |
 | Time and activity | `playtime_sec`, `alive_sec`, `spectator_sec`, `days_played`, `protection_days` |
 | Matches and objectives | `wins`, `loses`, `draws`, `rounds_won`, `rounds_lost`, `caps`, `returns`, `grabs`, `flag_hold_sec`, `fastest_cap_sec` |
 | Season | `season` (the season stored on the account, which can be an older one), `season_points` |
 | Cover, bases, balance | `through_cover_kills` (Cover (live)), `through_cover_shot_kills` (Cover (shot)), `base_defense_kills`, `base_attack_kills`, `forced_suicides`, `suicides_under_fire`, `balance_moves`, `balance_volunteers` |
 | Healing and kits | `healed_hp` (regen + kits), `regen_hp` (regenerating polygons only), `heal_kits` (kits that healed), `kits` (every kit picked up), `kit_pickups{}` (the kits picked up by kind: `medical`, `grenade`, `cluster`, `vest`, `berserker`, `predator`, `flamer`) |
-| Read from the server (5.6) | `collateral_kills`, `back_kills`, `back_deaths`, `longest_headshot_m`, `longest_bullet_flight_sec`, `longest_hit_m`, `avg_hit_dist_m`, `avg_hit_flight_sec`, `avg_kill_flight_sec` (0 = none), `stance_shots[]` and `stance_hits[]` (four numbers each: standing, crouching, prone, in the air) |
+| Read from the server (5.6) | `collateral_kills`, `back_kills`, `back_deaths`, `longest_headshot_m`, `longest_bullet_flight_sec`, `longest_hit_m`, `avg_hit_dist_m`, `hit_dist_n` (7.8.0: how many hits that average counts), `avg_hit_flight_sec`, `avg_kill_flight_sec` (0 = none), `stance_shots[]` and `stance_hits[]` (four numbers each: standing, crouching, prone, in the air) |
 | `achievements` | Names of the unlocked achievements. |
 | `badges[]` | `season`, `place`. |
 | `weapons{}` | Key = short weapon name in lower case (`socom`, `deagle`, `mp5`, `ak`, `aug`, `spas`, `ruger`, `m79`, `barrett`, `minimi`, `minigun`, `knife`, `saw`, `law`, `flamer`, `bow`, `flamebow`, `statgun`, `fists`, `nade`, `cluster`); includes weapons with time equipped, reload activity, damage dealt or damage received as well as weapons with shots, hits, kills or deaths. The boolean `accuracy_applicable` follows the same weapon rule as `!wep`. Values: `kills`, `deaths`, `shots` (at least hits), `hits`, `headshots` (head hits), `damage`, `time_sec`, `reloads` (reloads started), `reloads_finished`, `killed_reloading`, `avg_reload_sec` (as `Avg reload` of `!wep`, 0 without a timed reload), `longest_hit_m`, `avg_hit_dist_m`, `avg_hit_flight_sec`, `avg_kill_flight_sec` (5.6, 0 = none). The stored per-weapon values, without the 4.x larger-of rule. |
