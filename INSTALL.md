@@ -1,8 +1,17 @@
-# ZitroStats 7.8.0 installation and upgrade guide
+# ZitroStats 7.8.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.8.0 to 7.8.1
+
+The library, `main.pas` and the website change. The map rotation worker, the database and the settings of the game stay as in 7.8.0.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). There are no new grants to apply.
+2. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.8.1 started`. A game with the library of 7.8.0 keeps working with the new website, but the demo of a Climb run reaches the website only with the hourly whole pass of the SQL mirror.
+
+**What changes.** The demo of a Climb run, cut out of the server's demo once the map changes, reaches the website as soon as it is written (within seconds), not with the next hourly whole pass of the SQL mirror. The review of a waiting run (**Admin** → the run, and the card of a moderator of runs) warns while the server demo has not reached the website (until then the replay shows no grenades, kits, grenade boxes or flag movement) and when the server was not recording; the warning goes away by itself once the player has loaded the demo.
 
 ## Upgrade from 7.7.0 to 7.8.0
 

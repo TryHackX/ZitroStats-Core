@@ -408,6 +408,10 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display:none
 .decision-pending .btn, .run-decision button { display: inline-flex; gap: .45rem; align-items: center; justify-content: center;
   min-height: 2.75rem; max-width: 100%; line-height: 1.3; }
 .run-decision button .fa-solid, .decision-pending .btn .fa-solid { margin: 0; }
+/* 7.8.1: a waiting run whose replay has no grenades, kits or flags yet (lib/run_review.php run_demo_note) */
+.decision-pending.demo-wait { border-inline-start-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--card)); }
+.decision-pending.demo-wait [role="status"] > i { color: var(--warn); }
+.run-mod-card .decision-pending.demo-wait { margin-block: 0 .75rem; }
 .decision-body { display: grid; gap: 1rem; margin-block: 1.15rem; }
 .decision-body > section { min-width: 0; }
 .decision-verdict { padding-top: 1rem; border-top: 1px solid var(--line); }

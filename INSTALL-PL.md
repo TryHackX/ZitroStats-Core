@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.8.0
+## ZitroStats 7.8.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,15 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.8.0 do 7.8.1
+
+Zmieniają się biblioteka, `main.pas` i strona. Proces rotacji map, baza danych i ustawienia gry zostają jak w 7.8.0.
+
+1. Wymień pliki strony. Nie ma nowych uprawnień do nadania.
+2. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` i usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.8.1 started`. Gra z biblioteką 7.8.0 działa z nową stroną, ale demo runu z Climba trafia na stronę dopiero przy cogodzinnym pełnym przebiegu lustra SQL.
+
+**Co się zmienia.** Demo runu z Climba, wycięte z demka serwera po zmianie mapy, trafia na stronę zaraz po zapisaniu (w ciągu kilku sekund), a nie dopiero przy następnym cogodzinnym pełnym przebiegu lustra SQL. Sprawdzanie oczekującego runu (**Admin** → run i karta moderatora runów) ostrzega, dopóki demo serwera nie dotarło na stronę (do tego czasu replay nie pokazuje granatów, apteczek, skrzynek z granatami ani ruchu flag), oraz gdy serwer nie nagrywał; ostrzeżenie znika samo, gdy odtwarzacz wczyta demo.
 
 ## Aktualizacja z 7.7.0 do 7.8.0
 

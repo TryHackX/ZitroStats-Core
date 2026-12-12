@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo;
+  fpjson, jsonparser, base64, zs_geo, zs_demo;
 
 var
   Failures: Integer = 0;
@@ -1728,6 +1728,7 @@ procedure TestTable;
 var
   T: TClimbTable;
   a, b, c: LongInt;
+  Rev: QWord;
   B1: TIntArray;
   CR: TClimbRunRec;
 begin
@@ -1793,6 +1794,13 @@ begin
     { 7.7.0 (G-12): a coop run belongs to its squad - account 3 keeps it }
     Check('remove: a coop run stays with the rest of its squad', (T.Run(a) <> nil) and (T.Run(a)^.AccountId = 3));
     Check('removals wait for the journal', T.PendingRemovals);
+    { 7.8.1: a demo written after the run went to the mirror: a new revision, nothing else }
+    Rev := T.RunRevision;
+    T.RunFilesChanged(a);
+    Check('7.8.1: a demo written after the run gives it a new revision for the mirror', (T.RunRevision = Rev + 1) and
+      (T.Run(a)^.ChangedAt = T.RunRevision));
+    T.RunFilesChanged(999999);
+    Check('7.8.1: an unknown run changes nothing', T.RunRevision = Rev + 1);
     a := T.Obtain(11, CLIMB_PURE, 'merge_tie');
     b := T.Obtain(12, CLIMB_PURE, 'merge_tie');
     T[a]^.BestTicks := 600; T[a]^.BestRun := 17; T[a]^.Status := CLIMB_APPROVED;
@@ -2076,6 +2084,8 @@ var
   RkRec: PClimbTime;
   RkAcc, RkMaps, RkBoard: LongInt;
   RkPts, RkVal: Double;
+  DemoRev, DemoDeadline: QWord;
+  DemoMoved: Boolean;
 begin
   TestRecord;
   TestTable;
@@ -3314,9 +3324,35 @@ begin
     RunB := Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId - 1);
     Check('capture after reload keeps the original start and passed checkpoint',
       (RunB <> nil) and (RunB^.Ticks = 600) and (Length(RunB^.Splits) = 1) and (RunB^.Splits[0] = 60));
+    k := 0;
+    DemoRev := 0;
+    if RunB <> nil then
+    begin
+      k := RunB^.RunId;
+      DemoRev := RunB^.ChangedAt;
+    end;
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+  { 7.8.1: the cutter tells of the run's demo; the engine's timers give the run a new revision, so the SQL
+    mirror's next pass sends the run again, with its demo }
+  DemoMoved := False;
+  if k > 0 then
+  begin
+    DemoCutterDone(k);
+    DemoDeadline := GetTickCount64 + 10000;
+    repeat
+      Sleep(20);
+      EnterCriticalSection(Engine.StateLock);
+      try
+        RunB := Engine.DB.Climb.Run(k);
+        DemoMoved := (RunB <> nil) and (RunB^.ChangedAt > DemoRev);
+      finally
+        LeaveCriticalSection(Engine.StateLock);
+      end;
+    until DemoMoved or (GetTickCount64 > DemoDeadline);
+  end;
+  Check('7.8.1: a demo written after the run gives the run a new revision for the mirror', DemoMoved);
   Engine.Free;
   L := TStringList.Create;
   try

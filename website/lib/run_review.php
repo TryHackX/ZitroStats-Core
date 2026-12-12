@@ -18,6 +18,23 @@ function replay_approval(array $tracks): string
         .'<span role="status" aria-live="polite"></span></form>';
 }
 
+// 7.8.1: the review of a waiting run says when its replay cannot show grenades, kits, grenade boxes and flags: the
+// server's demo has not reached the website yet (the server cuts it out once the map changes, then sends it), or the
+// server was not recording. replay.js hides the first note once the viewer has loaded the demo.
+function run_demo_note(array $r, string $refresh): string
+{
+    $run = (int) ($r['run_id'] ?? 0);
+    if ($run < 1 || ($r['status'] ?? '') !== 'pending' || !has_table('zs_climb_demos') || !function_exists('has_demo')) return '';
+    if (has_demo($run)) return '';
+    if (empty($r['demo'])) {
+        return '<div class="decision-pending demo-wait"><div role="status">' . site_icon('warn') . '<div><strong>'
+            . h(t('demo_none_title')) . '</strong><span>' . h(t('demo_none_text')) . '</span></div></div></div>';
+    }
+    return '<div class="decision-pending demo-wait" data-demo-wait="' . $run . '"><div role="status">' . site_icon('warn')
+        . '<div><strong>' . h(t('demo_wait_title')) . '</strong><span>' . h(t('demo_wait_text')) . '</span></div></div>'
+        . '<a class="btn" href="' . h($refresh) . '">' . site_icon('reset') . h(t('demo_wait_refresh')) . '</a></div>';
+}
+
 // A single run can be open in several viewers and in the review panel at once.
 // $asMod (7.5.0): a moderator of runs (lib: run_mod_on) approves or rejects a waiting run, never one of their own.
 function queue_run_decision(int $id,string $action,string $reason,bool $onlyPending=false,bool $asMod=false): array
@@ -169,6 +186,8 @@ function run_mod_card(array $r): string
     $state = run_mod_state($r);
     if ($state === '' || $state === 'done') return '';
     $out = '<section class="card run-mod-card" id="run-decision"><h2>' . site_icon('review') . h(t('run_mod_title')) . '</h2>';
+    // 7.8.1: the replay without grenades, kits and flags (the server demo still on its way)
+    $out .= run_demo_note($r, url(['p'=>'run','run'=>(int) $r['run_id'],'check'=>get_int('check') === 1 ? 0 : 1]) . '#run-decision');
     $why = [];
     $bits = visible_run_flags((int) $r['flag_bits'], $r['status']);
     foreach ([CRF_TELEPORT => 'why_teleport', CRF_TOO_FAST => 'why_toofast', CRF_NO_REPLAY => 'why_noreplay', CRF_PAUSED => 'why_paused',

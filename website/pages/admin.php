@@ -481,6 +481,8 @@ function admin_run(): void
     echo '<section id="run-decision" class="card run-decision" aria-labelledby="decision-title"><header class="decision-header">'
         . '<h2 id="decision-title">' . site_icon('review') . h(t('adm_decide')) . '</h2>'
         . run_status_badge($r, false) . '</header>';
+    // 7.8.1: the replay without grenades, kits and flags (the server demo still on its way)
+    echo run_demo_note($r, url(['p'=>'admin','a'=>'run','run'=>$run,'check'=>get_int('check') === 1 ? 0 : 1]) . '#run-decision');
     if ($waiting) {
         $actionLabel = decision_label($waiting['action']);
         // Change the query on each check so the browser fetches the status before scrolling to the panel.

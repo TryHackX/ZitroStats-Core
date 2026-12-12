@@ -136,6 +136,9 @@ type
     { the run gets the next number (R.RunId) and is kept; the number is the result }
     function AddRun(var R: TClimbRunRec): LongInt;
     procedure TouchRun(RunId: LongInt);
+    { 7.8.1: a file of the run came after the run went to the SQL mirror (its demo, cut once the map changed):
+      a new revision only, so the mirror's next pass takes the run with the file }
+    procedure RunFilesChanged(RunId: LongInt);
     procedure RemoveRun(RunId: LongInt);
     { the numbers of the runs that wait for a check, the oldest first }
     function PendingRuns: TIntArray;
@@ -980,6 +983,18 @@ begin
     SetLength(FRunDirty, Length(FRunDirty) * 2 + 32);
   FRunDirty[FRunDirtyCount] := RunId;
   Inc(FRunDirtyCount);
+end;
+
+{ the record itself did not change: nothing to save, no rank to count again }
+procedure TClimbTable.RunFilesChanged(RunId: LongInt);
+var
+  P: PClimbRunRec;
+begin
+  P := Run(RunId);
+  if P = nil then
+    Exit;
+  Inc(FRunRevision);
+  P^.ChangedAt := FRunRevision;
 end;
 
 procedure TClimbTable.RemoveRun(RunId: LongInt);

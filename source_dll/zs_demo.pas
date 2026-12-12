@@ -48,6 +48,10 @@ procedure DemoCutterStart;
 procedure DemoCutterStop;
 procedure DemoCutterAdd(RunId: LongInt; const DemoPath, ZrepPath, OutPath: AnsiString);
 function DemoCutterTake(out Msg: AnsiString): Boolean;
+{ 7.8.1: the runs whose demo the thread wrote (DemoCutterDone, public for the tests), taken by the engine: it
+  gives such a run a new revision, so the SQL mirror's next pass sends the demo at once }
+procedure DemoCutterDone(RunId: LongInt);
+function DemoCutterTakeDone(out RunId: LongInt): Boolean;
 { True: the engine shuts down - a demo being read (a cut, a playback) stops at once and counts as not
   done, so ZS_Shutdown does not wait for it; False (the next start): the work goes on }
 procedure DemoWorkCancel(Cancel: Boolean);
@@ -924,6 +928,8 @@ var
   Jobs: array of TCutJob;
   NJobs: LongInt = 0;
   Messages: TStringList = nil;
+  CutDone: array of LongInt;  { 7.8.1: the runs whose demo was written, for the engine }
+  NCutDone: LongInt = 0;
   Given: TStringList = nil;   { the runs cut or given up (not asked again) }
   Cutter: TDemoCutter = nil;
   Wake: PRTLEvent = nil;
@@ -935,6 +941,14 @@ const
   MAX_TRIES = 360;
   { 7.7.0: a cut demo that cannot be written is tried again so often (5 minutes), then at the next map start }
   WRITE_TRIES = 15;
+
+procedure MakeLock;
+begin
+  if LockMade then
+    Exit;
+  InitCriticalSection(Lock);
+  LockMade := True;
+end;
 
 procedure Say(const Msg: AnsiString);
 begin
@@ -1020,7 +1034,10 @@ begin
         begin
           ForceDirectories(ExtractFileDir(Job.OutPath));
           if WriteFileAtomic(Job.OutPath, Cut) then
-            Say(Format('the demo of run #%d: %s (%d KB)', [Job.RunId, ExtractFileName(Job.OutPath), (Length(Cut) + 1023) div 1024]))
+          begin
+            Say(Format('the demo of run #%d: %s (%d KB)', [Job.RunId, ExtractFileName(Job.OutPath), (Length(Cut) + 1023) div 1024]));
+            DemoCutterDone(Job.RunId);
+          end
           else
           begin
             { 7.7.0: a write that failed (a full disk, a folder without rights) is no run given up: tried again
@@ -1069,11 +1086,7 @@ procedure DemoCutterStart;
 begin
   if Cutter <> nil then
     Exit;
-  if not LockMade then
-  begin
-    InitCriticalSection(Lock);
-    LockMade := True;
-  end;
+  MakeLock;
   if Messages = nil then
     Messages := TStringList.Create;
   if Given = nil then
@@ -1146,10 +1159,44 @@ begin
   end;
 end;
 
+procedure DemoCutterDone(RunId: LongInt);
+begin
+  MakeLock;
+  EnterCriticalSection(Lock);
+  try
+    if NCutDone >= Length(CutDone) then
+      SetLength(CutDone, NCutDone * 2 + 8);
+    CutDone[NCutDone] := RunId;
+    Inc(NCutDone);
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
+function DemoCutterTakeDone(out RunId: LongInt): Boolean;
+begin
+  RunId := 0;
+  Result := False;
+  if not LockMade then
+    Exit;
+  EnterCriticalSection(Lock);
+  try
+    Result := NCutDone > 0;
+    if Result then
+    begin
+      Dec(NCutDone);
+      RunId := CutDone[NCutDone];
+    end;
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
 finalization
   DemoCutterStop;
   FreeAndNil(Messages);
   FreeAndNil(Given);
+  CutDone := nil;
   if LockMade then
     DoneCriticalSection(Lock);
 end.

@@ -2131,11 +2131,16 @@ end;
 procedure TZSEngine.ClimbTimers(NowMs: Int64);
 var
   Msg: AnsiString;
+  RunId: LongInt;
 begin
   ClimbReadPump;
   { what the cutting of the runs' demos says }
   while DemoCutterTake(Msg) do
     WriteServer('[ZitroStats] climb: ' + Msg);
+  { 7.8.1: a run whose demo was just written goes to the SQL mirror again, with the demo (the run went at its
+    finish, before the cut, and only the hourly whole pass took the demo then) }
+  while DemoCutterTakeDone(RunId) do
+    DB.Climb.RunFilesChanged(RunId);
   if not ClimbOn or (NowMs - FClimbHudMs < 1000) then
     Exit;
   FClimbHudMs := NowMs;

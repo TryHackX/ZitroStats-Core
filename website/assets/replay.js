@@ -2022,6 +2022,15 @@
 
   Viewer.prototype.updateWorldNotice = function () {
     var self = this;
+    // 7.8.1: the review's note of a server demo on its way (lib/run_review.php) goes once the demo is in
+    if (typeof document !== 'undefined' && document.querySelectorAll) {
+      this.tracks.forEach(function (tr) {
+        var id = Number(tr.meta.run);
+        if (tr.world && id > 0) {
+          document.querySelectorAll('[data-demo-wait="' + id + '"]').forEach(function (n) { n.hidden = true; });
+        }
+      });
+    }
     var missing = this.tracks.filter(function (tr) { return tr.meta.run && !tr.world; });
     if (!missing.length) {
       if (this.worldNotice) this.worldNotice.remove();
