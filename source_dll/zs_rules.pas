@@ -86,9 +86,10 @@ procedure StartSeason(DB: TStatsDB; const Cfg: TZSConfig);
 function HasAchievement(const P: TPlayerProfile; Id: LongInt): Boolean;
 function CheckAchievements(DB: TStatsDB; Index, Rank: LongInt): TIntArray;
 function AchievementName(Id: LongInt): AnsiString;
-{ an achievement a server shows: the climb ones on a climb server only; their number there }
-function AchievementShown(Id: LongInt; Climb: Boolean): Boolean;
-function AchievementTotal(Climb: Boolean): LongInt;
+{ an achievement a server shows: the climb ones on a climb server only, and there (7.9.0) only those when it counts
+  no combat (Combat = False: CountCombatStats = 0); their number there }
+function AchievementShown(Id: LongInt; Climb: Boolean; Combat: Boolean = True): Boolean;
+function AchievementTotal(Climb: Boolean; Combat: Boolean = True): LongInt;
 { The achievements Rampage and Godlike are the kill streak levels of the same name in [Sprees]:
   reached at the kills of that level (10 and 25 when there is no such level), so a player who hears
   "RAMPAGE!" has the achievement of that name as well. Called whenever the settings are read. }
@@ -1167,14 +1168,17 @@ begin
   end;
 end;
 
-function AchievementShown(Id: LongInt; Climb: Boolean): Boolean;
+function AchievementShown(Id: LongInt; Climb: Boolean; Combat: Boolean = True): Boolean;
 begin
-  Result := (Id >= 1) and (Id <= ACH_COUNT) and (Climb or (Id < ACH_CLIMB_FIRST));
+  Result := (Id >= 1) and (Id <= ACH_COUNT) and (Climb or (Id < ACH_CLIMB_FIRST)) and
+    (Combat or not Climb or (Id >= ACH_CLIMB_FIRST));
 end;
 
-function AchievementTotal(Climb: Boolean): LongInt;
+function AchievementTotal(Climb: Boolean; Combat: Boolean = True): LongInt;
 begin
-  if Climb then
+  if Climb and not Combat then
+    Result := ACH_COUNT - ACH_CLIMB_FIRST + 1
+  else if Climb then
     Result := ACH_COUNT
   else
     Result := ACH_CLIMB_FIRST - 1;

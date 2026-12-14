@@ -145,7 +145,7 @@ function page_head(string $title, string $active = '', string $description = '',
     // 7.6.0: the editor, the comments, the messages, the friends and the pulse of the badges (after app.js: it uses its
     // dialogs and notes)
     if (talk_ready()) echo '<script src="' . h(asset('social.js')) . '" defer></script>';
-    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
+    echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"'.(sec_tips_on() ? ' data-sec-tip="1"' : '').'><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
     // 7.6.0: the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
     if (talk_ready()) echo '<script type="application/json" id="soc-data">' . json_encode(social_script_data(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . '</script>';
     // the live map is a part of the server's page: its menu entry is the server's

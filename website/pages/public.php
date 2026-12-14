@@ -128,7 +128,9 @@ function page_home(): void
         }
         echo '<p class="more"><a href="' . h(url(['p' => 'recent'])) . '">' . h(t('all_runs')) . ' &rarr;</a></p></section>';
         // RankedMaps = marked (7.5.0): the maps that give points only, as on the list of climbers
-        $top = rows("SELECT account_id, SUM(points) pts, SUM(rank_pos = 1) recs, COUNT(*) maps FROM zs_climb_times "
+        // 7.9.0: the sum rounded to 6 places, as in the game and on the account page (a DOUBLE sum depends on the order
+        // of the rows: equal points must tie and go by records, then account)
+        $top = rows("SELECT account_id, ROUND(SUM(points), 6) pts, SUM(rank_pos = 1) recs, COUNT(*) maps FROM zs_climb_times "
             . "WHERE server_id = ? AND climb_mode = 'pure' AND best_ticks > 0" . climb_counted_sql() . " GROUP BY account_id ORDER BY pts DESC, recs DESC, account_id LIMIT 10", [$sid]);
         $names = names_for(array_column($top, 'account_id'));
         echo '<section class="card"><h2>' . site_icon('seasons') . h(t('best_climbers')) . ' <span class="mode">PURE</span></h2>';
@@ -742,13 +744,14 @@ function page_climbers(): void
     // RankedMaps = marked: a map without points counts for no maps, records or places of the list either (as in the game)
     $base .= climb_counted_sql();
     $args = [$sid, $mode];
-    $agg = 'SELECT account_id, SUM(points) pts, SUM(rank_pos = 1) recs, SUM(rank_pos BETWEEN 1 AND 3) podium, COUNT(*) maps, '
+    // 7.9.0: the sum rounded to 6 places in every order of this list, as in the game and on the account page
+    $agg = 'SELECT account_id, ROUND(SUM(points), 6) pts, SUM(rank_pos = 1) recs, SUM(rank_pos BETWEEN 1 AND 3) podium, COUNT(*) maps, '
         . 'MAX(best_date) last ';
     $place = [];
     if ($find !== '') {
         // the places stay those of the whole list: numbered in SQL before the names are matched
         [$match, $matchArgs] = account_match_sql('ranked.account_id', $find);
-        $ranked = '(' . $agg . ', ROW_NUMBER() OVER (ORDER BY SUM(points) DESC, SUM(rank_pos = 1) DESC, account_id) place '
+        $ranked = '(' . $agg . ', ROW_NUMBER() OVER (ORDER BY ROUND(SUM(points), 6) DESC, SUM(rank_pos = 1) DESC, account_id) place '
             . "$base GROUP BY account_id) ranked WHERE $match";
         try {
             $total = (int) val("SELECT COUNT(*) FROM $ranked", array_merge($args, $matchArgs));
@@ -760,7 +763,7 @@ function page_climbers(): void
         } catch (PDOException $e) {
             // MySQL 5.7 has no window functions: the places from the whole list, the names matched in SQL
             if ((int) ($e->errorInfo[1] ?? 0) !== 1064) throw $e;
-            foreach (rows("SELECT account_id $base GROUP BY account_id ORDER BY SUM(points) DESC, SUM(rank_pos = 1) DESC, account_id", $args) as $i => $r) {
+            foreach (rows("SELECT account_id $base GROUP BY account_id ORDER BY ROUND(SUM(points), 6) DESC, SUM(rank_pos = 1) DESC, account_id", $args) as $i => $r) {
                 $place[(int) $r['account_id']] = $i + 1;
             }
             [$plain, $plainArgs] = account_match_sql('account_id', $find);

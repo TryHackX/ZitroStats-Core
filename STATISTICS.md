@@ -1,6 +1,6 @@
-# ZitroStats 7.8.1 - Statistics reference
+# ZitroStats 7.9.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.8.1 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.9.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -106,7 +106,7 @@ A few things are counted even while statistics are off: spectator time, the play
 
 ## Where to look
 
-`[p]` = nothing for yourself, a name or part of it, or `#id`: the players on the server are searched first (the closest name among them), the accounts only when nobody on the server matches. `<pos>` = position in the points ranking. `<pg>` = page. Player commands work with `!` in the chat and with `/`, except `info` and `pm`: ZitroStats answers them only in the chat (`!info`, `!pm`), because `/info` and `/pm` are Soldat's own commands.
+`[p]` = nothing for yourself, a name or part of it, or `#id`: the players on the server are searched first (the closest name among them), the accounts only when nobody on the server matches. `<pos>` = position in the points ranking - the ranking `!toppoints` and `!topi` show, on a climb server that does not count combat the PURE ranking of `!climbtop`. `<pg>` = page. Player commands work with `!` in the chat and with `/`, except `info` and `pm`: ZitroStats answers them only in the chat (`!info`, `!pm`), because `/info` and `/pm` are Soldat's own commands.
 
 | Command or output | What it shows | Game modes / mode-dependent parts |
 | :--- | :--- | :--- |
@@ -154,7 +154,7 @@ A few things are counted even while statistics are off: spectator time, the play
 | `!activity` | Play time by weekday and hour. | none |
 | `!hud` and the HUD line | Rank and points on screen with short event notes. | Hidden for spectators. |
 | `!contact` | The contact text from settings. | none |
-| `!bal`, `!teams`, a chat line that is only `bal` | Team balance: players, strength and chance of every team, what the balance does, your strength. | Team modes only (TM, CTF, INF, HTF). |
+| `!bal`, `!teams`, a chat line that is only `bal` | Team balance: players, strength and chance of every team, what the balance does, your strength. | Team modes only (TM, CTF, INF, HTF); on a climb server one line instead (no team balance there). |
 | `!switch`, `!join` | Change to the weaker team (not with a flag; in survival only while dead; once a minute, unless the balance asks for a volunteer); a spectator joins the team that needs a player. While another team change is on its way both say `[Balance] A team change is on its way, try again in a moment.` No statistic except `Volunteered`. | Team modes only. |
 | Chat messages | Welcome, achievement unlocked, round won, match over, season end and start. | Round messages only with Survival. |
 | `/zs_status` (no argument) | Library status. | admins |
@@ -170,7 +170,7 @@ A few things are counted even while statistics are off: spectator time, the play
 | Developer API | 40 StatIDs and helper functions for other scripts. | StatIDs 4, 35, 36 and 39 depend on the current mode. |
 | Logs | `balance.log` (daily balance), `suspicious.log`, `audit.log`, `teambalance.log` (decisions of the team balance), `teambalance-history.log` (matches recorded for tuning), `integrity.log` (what the score guard took back). | none |
 
-Lists that go through every account (`!topby`, `!top <metrics>`, `!topday`/`week`/`month`, `!zs_search`, `!server`, `!serverweapons`, `!serverweaponsby`, `!serverwep`, `!topweapons`, `!topweaponsby`, `!topmapsby`, and `!topskill` with `elo`), and `!maprivals`, `!mapweapstats` and `!mapwep`, which go through every record of a map, are limited to one per `[Commands] HeavyCooldownSeconds` (5) per player and three per second on the whole server; admins have no per-player limit, and the admins on the server have one more list a second that no player can take (the server console has no limit). A page of such a list (`/zs_next`, `/zs_prev`, `/zs_page`, `/zs_first`, `/zs_end`) and a name looked for in every account (a player not on the server, by a part of his name) wait `[Commands] SearchCooldownSeconds` (2) per player (`Please wait <n> s before the next search or page.`) and count toward the three a second; a name no account has is remembered for 10 seconds and answered at once. A player on the server, an exact account name and an `#id` cost nothing. `!topby`, `!topmapsby` and `!topweaponsby` without any metric show their help without counting. A player whose earlier answers still wait to be sent (300 lines or more) gets `Wait a moment - your last answers are still being sent.` instead of a new answer.
+Lists that go through every account (`!topby`, `!top <metrics>`, `!topday`/`week`/`month`, `!zs_search`, `!server`, `!serverweapons`, `!serverweaponsby`, `!serverwep`, `!topweapons`, `!topweaponsby`, `!topmapsby`, `!topskill` with `elo`, and `!topo` on a climb server that does not count combat), and `!maprivals`, `!mapweapstats` and `!mapwep`, which go through every record of a map, are limited to one per `[Commands] HeavyCooldownSeconds` (5) per player and three per second on the whole server; admins have no per-player limit, and the admins on the server have one more list a second that no player can take (the server console has no limit). A page of such a list (`/zs_next`, `/zs_prev`, `/zs_page`, `/zs_first`, `/zs_end`) and a name looked for in every account (a player not on the server, by a part of his name) wait `[Commands] SearchCooldownSeconds` (2) per player (`Please wait <n> s before the next search or page.`) and count toward the three a second; a name no account has is remembered for 10 seconds and answered at once. A player on the server, an exact account name and an `#id` cost nothing. `!topby`, `!topmapsby` and `!topweaponsby` without any metric show their help without counting. A player whose earlier answers still wait to be sent (300 lines or more) gets `Wait a moment - your last answers are still being sent.` instead of a new answer.
 
 ---
 
@@ -869,6 +869,8 @@ Header: `Top Today`, `Top This Week` or `Top This Month` `[Page p/P] (N players)
 | `Wins` | Match wins in the period. |
 | `Time` | Play time in the period. |
 
+On a Climb server that does not count combat (`[Climb] CountCombatStats = 0`, since 7.9.0) the three commands list the climbers instead: header `Top Climbers Today`, `Top Climbers This Week` or `Top Climbers This Month` `[Page p/P] (N players)`, the rows of `!topseason` on Climb with the points of the runs approved since the start of the day, of the week (Monday) or of the month, counted as a season counts them, then the line `The points of the approved runs of the <day|week|month>, counted as !topseason counts a season.`; `No approved climb run <today|this week|this month> yet: !mapday has the best times of the day, !recent the last bests.` when there is none.
+
 ### !topskill
 
 `!topskill [pg]` (`!toprating`) uses the family of the current mode.
@@ -920,6 +922,8 @@ When a season ends, the top 3 archived accounts get a badge (`S<id> #<place>`), 
 ### !toponline
 
 `!topo` (`!toponline`): header `Online Ranking (N Players)`. Every human on the server who has an account (also spectators and players not logged in), sorted by points.
+
+On a Climb server that does not count combat: header `Online Climb Ranking (N Players)`, the same players by their climb points (PURE) in the order of `!climbtop`, with the columns `#`, `Nick`, `Points`, `Place` (`#<n>` on `!climbtop`, `-` without PURE points), `Maps`, `Records` and `Top 3`, and the line `Sorted by climb points (PURE); Place is the place on !climbtop.`
 
 | Column | What it means |
 | :--- | :--- |
@@ -1078,7 +1082,7 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 
 ### !bal and /balinfo
 
-`!bal` (`!teams`, or a chat line that is only `bal`), team modes only. Header `Team Balance`.
+`!bal` (`!teams`, or a chat line that is only `bal`), team modes only. Header `Team Balance`. On a climb server (whatever `[Climb] CountCombatStats` says) `!bal`, `!teams`, `/bal`, `/mix`, `/swap` and `/balinfo` answer one line in the warning colour instead: `No team balance on a climb server: nobody is moved to even out the teams.` (`/bal`, `/mix` and `/swap` with `[Balance] ` before it, as their other answers).
 
 | Output | What it means |
 | :--- | :--- |
@@ -1123,6 +1127,8 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 | `Flags` | Flag captures (when the current mode is a team mode). |
 
 `!topmapsby <metrics> [pg]`: header `Top Maps by <metrics> [Page p/P]`, 10 per page, up to 5 [map metrics](#map-metrics-topmapsby), ties by played time. With one metric the columns are `#`, `Map Name`, the metric, `Kills`, `Matches`, `Playtime` (a column equal to the metric is left out). A date metric alone (`lastplayed`, `lastloaded`) shows the hour as well, `never` for a map without one.
+
+On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Caps`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most caps first` (`!topmaps`, `capsdesc`), `fewest caps first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
 
 ### Per-map views
 
@@ -1223,6 +1229,8 @@ Header: `Server Activity: Week by Hour`. The data is the same player-second coun
 
 `No activity recorded yet - it is counted while enough players are on the server.` when there is no data.
 
+A Climb server counts the activity too (since 7.9.0, also with `[Climb] CountCombatStats = 0`), while at least `MinHumansForStats` humans (and at least one) play. The record of the day (the table "The last days" of the website) counts the same seconds as its play time and the same players as its players: an account once a day, as new when it was made that day.
+
 ### HUD and messages
 
 The HUD line is sent by `RefreshHud` once per second for every human when the text changed, and otherwise every `[HUD] RefreshSeconds` (3). A note stays on it for `[HUD] EventSeconds` (2) from the second it first shows.
@@ -1255,7 +1263,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.8.1] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.9.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1304,7 +1312,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.8.1] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.9.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |

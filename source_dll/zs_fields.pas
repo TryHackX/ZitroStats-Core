@@ -409,6 +409,8 @@ begin
   P64(45, @DP.TimeOnSpectator);
   P32(46, @DP.DaysPlayed);
   P32(47, @DP.LastDayKey, mkMax, False);
+  { 7.9.0: the day a climb server counted the account among the players of the day - the later one, kept by a reset }
+  P32(48, @DP.ClimbDayKey, mkMax, False);
 
   { core combat, objectives, matches (100..199) }
   P32(100, @DP.Points, mkKeep);

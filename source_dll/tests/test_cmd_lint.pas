@@ -9,7 +9,7 @@ program test_cmd_lint;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, StrUtils, zs_types, zs_util, zs_db, zs_engine, zs_commands, zs_matrix;
+  SysUtils, Classes, Math, StrUtils, zs_types, zs_util, zs_db, zs_engine, zs_commands, zs_matrix, zs_climbrec;
 
 const
   LONG_NAME = 'LongNameLongNameLongName';
@@ -102,6 +102,17 @@ const
     '!randomlist 999', '!randomlist x', '!rankedmaps', '!rankedlist 2', '!randomranked');
   LINT_MAPS: array[0..5] of AnsiString = ('ctf_Ash.pms', 'ctf_Run.pms', 'rscs_lint.pms', 'inf_Moon.PMS', 'htf_Tower.Pms',
     LONG_NAME + '_Map.pms');
+  { 7.9.0 (the audit of the commands): a climb server that does not count combat - its lists and places of the climb
+    points, the answers of the commands of combat and of the balance, the climb lists with their marks }
+  CLIMB_LINT_CMDS: array[0..58] of AnsiString = ('!rank alice', '!rank', '!ranki 1', '!status alice', '!statusi 1',
+    '!statsi 1', '!topo', '!topskill', '!zs_search ali', '!topday', '!topweek', '!topmonth', '!topseason',
+    '!topseason -1', '!topseason 99', '!topby climbpoints', '!topby climbrecords', '!topby climbtime;climbpoints',
+    '!topby help', '!achievements alice', '!achlist alice', '!achi 1', '!rambo alice', '!ramboi 1', '!wep ak alice',
+    '!matchup', '!bal', '!climb alice', '!climb eve', '!climbtop', '!climbtop save', '!climbtop coop', '!toppoints',
+    '!topi 1', '!topme alice', '!topid abc', '!top 0', '!topmaps', '!topmaps -1', '!topmapsi 2', '!topmapsby pure desc',
+    '!topmapsby capsdesc 0', '!topmapsby help', '!rankedmaps', '!race', '!trail', '!coop 999', '!recent', '!times',
+    '!mytimes alice', '/zs_status alice', '/zs_statusi 1', '/bal', '/bal on', '/mix', '/swap alice bob',
+    '/move alice charlie', '/balinfo', '!activity');
 
 var
   Failures: Integer = 0;
@@ -938,6 +949,107 @@ begin
   Run(0, '/zs_maps', True);
   Check('/zs_maps: the maps folder of the test is "maps", whatever folder the test runs in',
     (Lines.Count > 0) and (Lines[0] = '[Maps] folder: maps'));
+
+  { 7.9.0: the same rules on a climb server that does not count combat, with a few climb times }
+  ModeName := 'Climb';
+  CurStyle := GS_CTF;
+  CurFlags := 0;
+  AddKnown(['climbtop', 'ctop', 'climb', 'cstats', 'mapday', 'daymap', 'recent', 'race', 'trail', 'coop', 'times',
+    'topruns', 'topmeall', 'mytimes', 'wr', 'pb', 'mapinfo', 'toppoints', 'cmaps', 'unbeaten', 'replay', 'ghost', 'watch',
+    'mode', 'prev', 's', 'l', 'r', 'save', 'load', 'reset', 'climb_approve', 'climb_cp', 'climb_delrun', 'climb_ghost',
+    'climb_hud', 'climb_mintime', 'climb_pending', 'climb_ranked', 'climb_reject', 'climb_run', 'climb_tier',
+    'climb_type']);
+  { 7.9.0 (review PP-07): an "i" command past the end of the climb ranking says its size - nobody in it yet, then one
+    place (Alice; Eve follows below) }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbEnabled := True;
+    Engine.Cfg.ClimbCountCombat := False;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Run(0, '!statsi 1', True);
+  Check('7.9.0 climb: an "i" command on an empty PURE ranking says that nobody is in it yet',
+    Pos('Nobody is in the PURE climb ranking yet.', Lines.Text) > 0);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    if A <> nil then
+    begin
+      w := Engine.DB.Climb.Obtain(A^.ID, CLIMB_PURE, 'ctf_lint');
+      Engine.DB.Climb[w]^.Attempts := 3;
+      Engine.DB.Climb[w]^.Finishes := 1;
+      Engine.DB.Climb[w]^.BestTicks := 1500;
+      Engine.DB.Climb[w]^.BestDate := Now;
+      Engine.DB.Climb[w]^.LastDate := Now;
+      Engine.DB.Climb[w]^.Status := CLIMB_APPROVED;
+      Engine.ClimbRescoreMap('ctf_lint');
+    end;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Run(0, '!statsi 2', True);
+  Check('7.9.0 climb: past the end of a ranking of one account, the singular',
+    Pos('The PURE climb ranking has 1 place.', Lines.Text) > 0);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbEnabled := True;
+    Engine.Cfg.ClimbCountCombat := False;
+    if (A <> nil) and (E <> nil) then
+    begin
+      w := Engine.DB.Climb.Obtain(A^.ID, CLIMB_PURE, 'ctf_lint');
+      Engine.DB.Climb[w]^.Attempts := 3;
+      Engine.DB.Climb[w]^.Finishes := 1;
+      Engine.DB.Climb[w]^.BestTicks := 1500;
+      Engine.DB.Climb[w]^.BestDate := Now;
+      Engine.DB.Climb[w]^.LastDate := Now;
+      Engine.DB.Climb[w]^.Status := CLIMB_APPROVED;
+      w := Engine.DB.Climb.Obtain(E^.ID, CLIMB_PURE, 'ctf_lint');
+      Engine.DB.Climb[w]^.Attempts := 2;
+      Engine.DB.Climb[w]^.Finishes := 1;
+      Engine.DB.Climb[w]^.BestTicks := 1800;
+      Engine.DB.Climb[w]^.BestDate := Now;
+      Engine.DB.Climb[w]^.LastDate := Now;
+      Engine.DB.Climb[w]^.Status := CLIMB_PENDING;
+      w := Engine.DB.Climb.Obtain(E^.ID, CLIMB_SAVE, 'ctf_lint2');
+      Engine.DB.Climb[w]^.Attempts := 1;
+      Engine.DB.Climb[w]^.Finishes := 1;
+      Engine.DB.Climb[w]^.BestTicks := 2400;
+      Engine.DB.Climb[w]^.BestDate := Now;
+      Engine.DB.Climb[w]^.LastDate := Now;
+      Engine.DB.Climb[w]^.Status := CLIMB_APPROVED;
+      Engine.ClimbRescoreMap('ctf_lint');
+      Engine.ClimbRescoreMap('ctf_lint2');
+    end;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  MapAfter('ctf_lint', CurStyle, CurFlags);
+  WaitProcessed;
+  for M := 0 to High(CLIMB_LINT_CMDS) do
+  begin
+    Run(0, CLIMB_LINT_CMDS[M], True);
+    Lint('console ' + CLIMB_LINT_CMDS[M], 0, False);
+    Run(2, CLIMB_LINT_CMDS[M], False);
+    Lint('player ' + CLIMB_LINT_CMDS[M], 2, False);
+  end;
+  Run(0, '!statsi 3', True);
+  Check('7.9.0 climb: past the end of a ranking of two accounts, the plural',
+    Pos('The PURE climb ranking has 2 places.', Lines.Text) > 0);
+  { review U-01: !topo goes through every account - an admin, past the second of the lists before }
+  Sleep(1100);
+  Run(2, '!topo', True);
+  Check('7.9.0 climb: !topo is the climb ranking of the players online', Pos('Online Climb Ranking', Lines.Text) > 0);
+  Run(2, '!rambo alice', False);
+  Check('7.9.0 climb: the commands of combat say that the server counts climbing',
+    Pos('This server counts climbing, not fights', Lines.Text) > 0);
+  Run(0, '/move alice charlie', True);
+  Check('7.9.0 climb: /move only to spec or to the climbers'' team', Pos('/move takes a player to spec', Lines.Text) > 0);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbEnabled := False;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
 
   Check(Format('no violations (%d found)', [Violations]), Violations = 0);
   Engine.Free;

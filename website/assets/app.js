@@ -2184,3 +2184,76 @@ document.querySelectorAll('[data-verify-job]').forEach(function (box) {
   }
   setTimeout(ask, 800);
 });
+
+// 7.9.0: a time of a run (5:00.322, 1:02:03.456, +0:01.234) tells its seconds in a tooltip, 300.322 s, when the admin
+// left that on (Admin -> Settings -> Times: data-sec-tip on the body); the browser shows a title after a moment. Each
+// time gets a span of its own, so a script that writes its element again takes the tooltip away with the old text
+// instead of leaving a wrong one. The replay (its clock and legend change all the time), drawings (svg) and the
+// fields of forms are left alone; what comes later (a dialog, a new live card, a message) is looked at when it comes.
+// [start, end, tooltip] of every time in a text
+function secTipParts(text) {
+  const out = [], re = /(\d+):(\d{2})(?::(\d{2}))?\.(\d{3})(?![\d:]|\.\d)/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    let start = m.index;
+    const before = text.charAt(start - 1);
+    // a part of a longer number, or a clock with seconds, is no time of a run
+    if (/[\d:.,]/.test(before)) continue;
+    const three = m[3] !== undefined, mid = +m[2], low = three ? +m[3] : 0;
+    if (mid > 59 || low > 59) continue;
+    const seconds = three ? (+m[1] * 60 + mid) * 60 + low : +m[1] * 60 + mid;
+    let sign = '';
+    // the sign of a difference: + and the minus of the pages (U+2212), or a hyphen that starts a word
+    if (before === '+' || before === '\u2212' || (before === '-' && !/[^\s([]/.test(text.charAt(start - 2)))) {
+      sign = before;
+      start--;
+    }
+    out.push([start, re.lastIndex, sign + seconds + '.' + m[4] + ' s']);
+  }
+  return out;
+}
+const SEC_SKIP = 'script,style,textarea,select,option,noscript,template,pre,svg,[contenteditable],.replay,.sec-tip,[data-no-sec-tip]';
+function secTipNode(node) {
+  const el = node.parentElement, text = node.nodeValue;
+  if (!el || el.closest(SEC_SKIP)) return;
+  const parts = secTipParts(text);
+  if (!parts.length) return;
+  const bits = document.createDocumentFragment();
+  let at = 0;
+  parts.forEach(function (p) {
+    if (p[0] > at) bits.append(text.slice(at, p[0]));
+    const span = document.createElement('span');
+    span.className = 'sec-tip';
+    span.title = p[2];
+    span.textContent = text.slice(p[0], p[1]);
+    bits.append(span);
+    at = p[1];
+  });
+  if (at < text.length) bits.append(text.slice(at));
+  node.replaceWith(bits);
+}
+function secTipsIn(root) {
+  if (root.nodeType === 3) return secTipNode(root);
+  if (root.nodeType !== 1 || root.closest(SEC_SKIP)) return;
+  const found = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: function (n) {
+      if (n.nodeType === 1) return n.matches(SEC_SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      return /\d:\d\d/.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    }
+  });
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n);
+  found.forEach(secTipNode);
+}
+if (document.body && document.body.dataset.secTip === '1') {
+  const secTipsStart = function () {
+    secTipsIn(document.body);
+    const watch = new MutationObserver(function (records) {
+      records.forEach(function (r) { r.addedNodes.forEach(function (n) { if (n.isConnected) secTipsIn(n); }); });
+      // the spans made just now come back as records of their own: nothing to do with them
+      watch.takeRecords();
+    });
+    watch.observe(document.body, {childList: true, subtree: true});
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', secTipsStart);
+  else secTipsStart();
+}

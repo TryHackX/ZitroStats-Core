@@ -332,6 +332,13 @@ var
   Line, Block, Method, Hint: AnsiString;
   AtDeath: Boolean;
 begin
+  { 7.9.0 (review PP-03): a climb server has no team balance, also when it counts combat - the line of /bal and
+    /balinfo, not a card of teams that are never balanced }
+  if E.ClimbOn then
+  begin
+    Out(E, Slot, CLIMB_NO_BALANCE, CLR_WARN);
+    Exit;
+  end;
   if not E.TeamGame then
   begin
     Out(E, Slot, 'This game mode has no teams, so there is nothing to balance.', CLR_WARN);
@@ -455,6 +462,18 @@ var
   Line, Line2, Line3, Note, State: AnsiString;
   Pred: Int64;
 begin
+  { 7.9.0 (audit CMD-07, CMD-26, review PP-03): the line of !bal and /bal there, not a card of teams that are never
+    balanced - without the [Balance] of /bal, as the other answers of /balinfo }
+  if E.ClimbOn then
+  begin
+    Out(E, Slot, CLIMB_NO_BALANCE, CLR_WARN);
+    Exit;
+  end;
+  if not E.TeamGame then
+  begin
+    Out(E, Slot, 'This game mode has no teams, so there is nothing to balance.', CLR_WARN);
+    Exit;
+  end;
   D := E.BalGather(Cands, TeamNo, N, P, Ch);
   BalTotals(Cands, N, Pow, Cnt);
   Spread := BalSpread(Cnt, N);

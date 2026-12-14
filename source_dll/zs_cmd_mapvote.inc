@@ -341,11 +341,12 @@ var
   Names, Items: TStringArray;
   n, k, M, Pages, First, Last, InList: LongInt;
   Name, Title: AnsiString;
-  CurShown: Boolean;
+  CurShown, Unrated: Boolean;
 begin
   if not E.ClimbOn then
   begin
-    Out(E, Slot, 'This command needs Climb.', CLR_WARN);
+    { 7.9.0 (audit CMD-27): the words of the other climb commands }
+    Out(E, Slot, 'This command needs Climb. Use !zitro for the commands on this server.', CLR_HINT);
     Exit;
   end;
   if not E.MV.ListKnown then
@@ -383,6 +384,7 @@ begin
   First := (Page - 1) * MAPS_PER_PAGE;
   Last := Min(n, First + MAPS_PER_PAGE) - 1;
   CurShown := False;
+  Unrated := False;
   Items := nil;
   SetLength(Items, Last - First + 1);
   for k := First to Last do
@@ -394,7 +396,15 @@ begin
       Name := '[' + Name + ']';
       CurShown := True;
     end;
-    Items[k - First] := Name + ' (' + IntToStr(E.ClimbTierOf(M)) + ')';
+    { 7.9.0 (audit CMD-24): a difficulty the admins did not give is marked, as !randomeasy and !randomhard go by
+      theirs only }
+    if (M >= 0) and (E.DB.Maps[M].ClimbTier >= 1) and (E.DB.Maps[M].ClimbTier <= 6) then
+      Items[k - First] := Name + ' (' + IntToStr(E.ClimbTierOf(M)) + ')'
+    else
+    begin
+      Items[k - First] := Name + ' (' + IntToStr(E.ClimbTierOf(M)) + '?)';
+      Unrated := True;
+    end;
   end;
   if E.Cfg.ClimbRankedMarked then
     Title := Format('Maps that give points: %d of %d in the list [Page %d/%d]', [n, InList, Page, Pages])
@@ -402,7 +412,8 @@ begin
     Title := Format('Maps that give points: %d of %d, all but broken ones [Page %d/%d]', [n, InList, Page, Pages]);
   Header(E, Slot, Title, LINE_W);
   CmdGrid(E, Slot, Items, MAPS_COLS, LINE_W div MAPS_COLS, WHITE);
-  OutParts(E, Slot, ['(n) = the difficulty of its points', IfText(CurShown, '[ ] = the map being played'),
+  OutParts(E, Slot, ['(n) = the difficulty of its points', IfText(Unrated, '? = no difficulty from the admins yet'),
+    IfText(CurShown, '[ ] = the map being played'),
     IfText(MvOn(E, MVC_RANDOMMAP), '!randomranked votes for one of them')], CLR_HINT);
   PageHint(E, Slot, Page, Pages, 'maps');
   Remember(E, Slot, QK_RANKEDMAPS, '', Page, Pages);

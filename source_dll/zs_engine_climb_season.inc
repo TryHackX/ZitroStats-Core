@@ -13,12 +13,19 @@ function CompareClimbScores(A,B: Pointer): LongInt;
 var X,Y: PClimbSeasonEntry;
 begin
   X := A; Y := B;
-  Result := CompareValue(Y^.Points,X^.Points);
+  { 7.9.0: the points to a millionth, as the climb rankings compare them (ClimbPointsKey). The website shows this board
+    as the game sends it (pages/seasons.php keeps its order and its places), so the order is the game's own: the
+    points, then the map / mode boards that gave points (Results), then the account number }
+  Result := CompareValue(ClimbPointsKey(Y^.Points),ClimbPointsKey(X^.Points));
   if Result=0 then Result := Y^.Results-X^.Results;
   if Result=0 then Result := CompareValue(X^.Id,Y^.Id);
 end;
 
-function TZSEngine.ClimbSeasonBoard: TClimbSeasonEntries;
+{ the board of the approved runs made since Since on the maps that give points: the best run of an account on a map
+  and mode, its place among those runs and its value as a time of the boards (ClimbValue) - the season's board, and
+  7.9.0 the boards of the day, the week and the month. KeepBest notes the best time of the season of every record
+  (ClimbSeasonImprovement). }
+function TZSEngine.ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
 type
   TPick = record Profile, Rank, Ticks, Share: LongInt end;
 var
@@ -37,7 +44,7 @@ var
     if not DB.Valid(Idx) or (Seen[Idx]=Marker) then Exit;
     Seen[Idx] := Marker;
     RecordIndex:=DB.Climb.Find(Account,R^.Mode,R^.MapName);
-    if (RecordIndex>=0) and (RecordIndex<Length(FSeasonBest)) then FSeasonBest[RecordIndex]:=R^.Ticks;
+    if KeepBest and (RecordIndex>=0) and (RecordIndex<Length(FSeasonBest)) then FSeasonBest[RecordIndex]:=R^.Ticks;
     if N=Length(Picks) then SetLength(Picks,2*N+16);
     Picks[N].Profile:=Idx; Picks[N].Rank:=Places+1;
     Picks[N].Ticks:=R^.Ticks; Picks[N].Share:=Share;
@@ -46,18 +53,16 @@ var
 
 begin
   Result := nil;
-  if not Cfg.SeasonsEnabled or (DB.Server.SeasonId<=0) then Exit;
-  if (FSeasonCacheId=DB.Server.SeasonId) and (FSeasonRevision=DB.Climb.RunRevision) then Exit(FSeasonBoard);
   Runs:=TList.Create; Ranking:=TList.Create;
   try
     for I:=0 to DB.Climb.RunPlaces-1 do begin
       R:=DB.Climb.RunItems[I];
       { [Climb] RankedMaps (7.5.0): a map without points is no part of the season }
       if (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0)
-        and (R^.Date>=DB.Server.SeasonStart) and ClimbMapScores(DB.FindMap(R^.MapName,False)) then Runs.Add(R);
+        and (R^.Date>=Since) and ClimbMapScores(DB.FindMap(R^.MapName,False)) then Runs.Add(R);
     end;
     Runs.Sort(@CompareSeasonRuns);
-    FSeasonBest:=nil; SetLength(FSeasonBest,DB.Climb.Places);
+    if KeepBest then begin FSeasonBest:=nil; SetLength(FSeasonBest,DB.Climb.Places); end;
     SetLength(Seen,DB.ProfileCount); SetLength(Scores,DB.ProfileCount);
     I:=0; Marker:=0;
     while I<Runs.Count do begin
@@ -89,8 +94,23 @@ begin
     Ranking.Sort(@CompareClimbScores);
     SetLength(Result,Ranking.Count);
     for I:=0 to High(Result) do Result[I]:=PClimbSeasonEntry(Ranking[I])^;
-    FSeasonBoard:=Result; FSeasonCacheId:=DB.Server.SeasonId; FSeasonRevision:=DB.Climb.RunRevision;
   finally Runs.Free; Ranking.Free end;
+end;
+
+{ the board of the running season, kept until a run changes (with the best time of the season of every record) }
+function TZSEngine.ClimbSeasonBoard: TClimbSeasonEntries;
+begin
+  Result := nil;
+  if not Cfg.SeasonsEnabled or (DB.Server.SeasonId<=0) then Exit;
+  if (FSeasonCacheId=DB.Server.SeasonId) and (FSeasonRevision=DB.Climb.RunRevision) then Exit(FSeasonBoard);
+  Result := ClimbBoardOf(DB.Server.SeasonStart, True);
+  FSeasonBoard:=Result; FSeasonCacheId:=DB.Server.SeasonId; FSeasonRevision:=DB.Climb.RunRevision;
+end;
+
+{ 7.9.0 (audit CMD-05): the board of the day, the week or the month on a climb server (!topday, !topweek, !topmonth) }
+function TZSEngine.ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
+begin
+  Result := ClimbBoardOf(Since, False);
 end;
 
 function TZSEngine.ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;

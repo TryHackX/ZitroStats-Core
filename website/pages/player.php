@@ -28,6 +28,11 @@ function page_player(): void
     if (rating_kind_open('player', $sid)) rating_post('player', (string) $id, ['s'=>$sid, 'p'=>'player', 'id'=>$id], (string) $name);
     // the whole list of favourites or ratings of the profile's account (lib/community.php)
     $list = get_str('list', 10);
+    // 7.9.0: every name the player played under, by pages
+    if ($list === 'names') {
+        player_names_page($sid, $id, (string) $name, $p);
+        return;
+    }
     if ($list !== '' && community_ready() && community_profile_list($sid, $id, $name, $list)) return;
     page_head($name, 'players', t('stats') . ' · ' . $name . ' · ' . server_name(), ['p'=>'player', 'id'=>$id]);
     // 7.5.0: the parts its member hides from the others (the member and the admins see them, with a note)
@@ -39,16 +44,21 @@ function page_player(): void
         // 7.5.0: the admin's reset of the player (lib/server_ops.php)
         if ($p !== null) echo player_reset_action($sid, $id, (string) $name);
         $details = json_decode($p['data'] ?? 'null',true);
+        // 7.9.0: the time on the server and the first visit too, as the profiles of the other servers show them
         $lead = $p ? [t('time_climbed')=>isset($details['climb_sec']) ? fmt_hours($details['climb_sec']) : '–',
+            t('play_time')=>isset($p['playtime_sec']) ? fmt_hours($p['playtime_sec']) : '–',
+            t('st_first_seen')=>is_array($details) && isset($details['first_seen']) ? stat_fmt('first_seen', $details['first_seen']) : '–',
             t('last_seen')=>fmt_date($p['last_seen'] ?? null, false)] : [];
         // 7.7.0 (audit WWW-21): the time climbed is play time too (the activity)
-        if (isset($hide['activity'])) unset($lead[t('last_seen')], $lead[t('time_climbed')]);
+        if (isset($hide['activity'])) $lead = [];
         if (isset($hide['climb'])) {
-            if ($lead && !isset($hide['activity'])) echo stat_tiles([t('last_seen')=>$lead[t('last_seen')]]);
+            unset($lead[t('time_climbed')]);
+            if ($lead) echo stat_tiles($lead);
         } elseif (climb_ready()) {
             player_climb($id, $lead);
             player_climb_maps($id,$name);
         } elseif ($lead) echo stat_tiles($lead);
+        if ($p !== null) player_profile_extras(is_array($details) ? $details : [], $hide, $sid, $id);
         if (!isset($hide['uploads'])) player_uploads($sid, $id);
         if (!isset($hide['lists'])) player_lists($sid, $id);
         community_profile_sections($sid, $id);
@@ -86,7 +96,7 @@ function page_player(): void
     if ($p !== null && isset($hide['stats'])) {
         // the statistics hidden: the parts the member shows stay (the weapons, the names, the achievements)
         if (!isset($hide['activity'])) echo stat_tiles([t('last_seen') => fmt_date($p['last_seen'] ?? null, false)]);
-        player_stats($v, $j, $hide);
+        player_stats($v, $j, $hide, $id);
     } elseif ($p !== null) {
         $tiles = [
             t('rank') => (int) ($p['rank_pos'] ?? 0) > 0 ? '#' . (int) $p['rank_pos'] : '–', t('points') => isset($p['points']) ? fmt_num($p['points']) : '–',
@@ -97,7 +107,7 @@ function page_player(): void
         echo stat_tiles($tiles);
         player_standing($sid, $id, isset($hide['activity']));
         echo '<div id="combat" tabindex="-1">';
-        player_stats($v, $j, $hide);
+        player_stats($v, $j, $hide, $id);
         echo '</div>';
     } elseif (has_table('zs_players')) {
         echo '<div class="note">' . h(t('player_none')) . '</div>';
@@ -371,7 +381,7 @@ function profile_stat_card(string $key, string $title, array $metrics): void
 // achievements and the badges of the seasons
 // $hide (7.5.0): the parts the profile's member hides from this visitor (community_profile_hidden); with the
 // statistics hidden only the weapons, the names and the achievements the member shows remain
-function player_stats(array $v, array $j, array $hide = []): void
+function player_stats(array $v, array $j, array $hide = [], int $id = 0): void
 {
     if (isset($hide['weapons'])) {
         foreach (['weapons', 'knives', 'chainsaw', 'flamer', 'fists', 'grenades', 'clusters', 'm79', 'law', 'bow', 'm2'] as $k) unset($j[$k]);
@@ -654,30 +664,105 @@ function player_stats(array $v, array $j, array $hide = []): void
         }
         echo '</tbody></table></div></section>';
     }
-    // the names played under
-    $names = is_array($j['names'] ?? null) ? $j['names'] : [];
-    if ($names) {
-        echo '<section class="card flush"><h2 class="pad">' . site_icon('players') . h(t('names_title')) . ' <span class="dim">(' . count($names) . ')</span></h2>'
-            . '<div class="scroll"><table class="list sortable"><thead><tr><th>' . h(t('name')) . '</th>'
-            . ($noActivity ? '<th class="r">' . h(t('joins')) . '</th>' : '<th class="r">' . h(t('st_playtime_sec')) . '</th><th class="r">' . h(t('joins'))
-                . '</th><th class="r">' . h(t('first_used')) . '</th><th class="r">' . h(t('last_used')) . '</th>')
-            . '</tr></thead><tbody>';
-        foreach ($names as $x) {
-            if (!is_array($x)) {
-                continue;
-            }
-            if ($noActivity) {
-                echo '<tr><td>' . h((string) ($x['name'] ?? '')) . '</td><td class="r">' . fmt_num($x['joins'] ?? 0) . '</td></tr>';
-                continue;
-            }
-            echo '<tr><td>' . h((string) ($x['name'] ?? '')) . '</td><td class="r" data-v="' . (int) ($x['time_sec'] ?? 0) . '">'
-                . h(fmt_hours($x['time_sec'] ?? 0)) . '</td><td class="r">' . fmt_num($x['joins'] ?? 0) . '</td><td class="r dim nowrap" data-v="'
-                . h((string) ($x['first'] ?? '')) . '">' . h(stat_fmt('first_seen', $x['first'] ?? null)) . '</td><td class="r dim nowrap" data-v="'
-                . h((string) ($x['last'] ?? '')) . '">' . h(stat_fmt('first_seen', $x['last'] ?? null)) . '</td></tr>';
-        }
-        echo '</tbody></table></div></section>';
+    // the names played under (7.9.0: the most played here, every name on a page of its own)
+    if (is_array($j['names'] ?? null) && $j['names']) player_names_card($j['names'], $noActivity, server_id(), $id);
+    player_achievement_cards($j);
+}
+
+// 7.9.0: the names of a profile's record (data.names) on the card of the profile and on the page of every name
+const PROFILE_NAMES_CARD = 10;
+const PROFILE_NAMES_PAGE = 25;
+const PLAYER_NAME_COLUMNS = ['name' => 'name', 'time' => 'time', 'joins' => 'joins', 'first' => 'first', 'last' => 'last'];
+
+// the names of the record, each with its time, joins and first and last use ('' when the record has none)
+function player_names_rows(array $names): array
+{
+    $out = [];
+    foreach ($names as $x) {
+        if (!is_array($x) || !is_string($x['name'] ?? null) || $x['name'] === '') continue;
+        $first = $x['first'] ?? '';
+        $last = $x['last'] ?? '';
+        $out[] = ['name' => $x['name'], 'time' => max(0, (int) ($x['time_sec'] ?? 0)), 'joins' => max(0, (int) ($x['joins'] ?? 0)),
+            'first' => is_string($first) ? $first : '', 'last' => is_string($last) ? $last : ''];
     }
-    // the achievements and the badges of the seasons
+    return $out;
+}
+
+// the order of the names when nobody chose one: the most played first, then the newest; without the activity
+// (hidden by the member) the most joined first, as the time would tell the activity
+function player_names_default_order(bool $noActivity): array
+{
+    return $noActivity ? ['joins' => 'desc', 'name' => 'asc'] : ['time' => 'desc', 'last' => 'desc'];
+}
+
+// $sort: [order, params] for the page of every name (its heads sort on the server); null = the card, sorted in the browser
+function player_names_table(array $rows, bool $noActivity, ?array $sort = null): string
+{
+    $head = static function (string $key, string $label, string $class = '') use ($sort): string {
+        return $sort === null ? '<th' . ($class !== '' ? ' class="' . $class . '"' : '') . '>' . h($label) . '</th>'
+            : order_header($key, $label, $sort[0], $sort[1], $class, 'names');
+    };
+    $html = '<div class="scroll"><table class="list' . ($sort === null ? ' sortable' : '') . '"><thead><tr>' . $head('name', t('name'))
+        . ($noActivity ? $head('joins', t('joins'), 'r') : $head('time', t('st_playtime_sec'), 'r') . $head('joins', t('joins'), 'r')
+            . $head('first', t('first_used'), 'r') . $head('last', t('last_used'), 'r'))
+        . '</tr></thead><tbody>';
+    foreach ($rows as $x) {
+        if ($noActivity) {
+            $html .= '<tr><td>' . h($x['name']) . '</td><td class="r">' . fmt_num($x['joins']) . '</td></tr>';
+            continue;
+        }
+        $html .= '<tr><td>' . h($x['name']) . '</td><td class="r" data-v="' . $x['time'] . '">' . h(fmt_hours($x['time'])) . '</td><td class="r">'
+            . fmt_num($x['joins']) . '</td><td class="r dim nowrap" data-v="' . h($x['first']) . '">'
+            . h(stat_fmt('first_seen', $x['first'] === '' ? null : $x['first'])) . '</td><td class="r dim nowrap" data-v="' . h($x['last']) . '">'
+            . h(stat_fmt('first_seen', $x['last'] === '' ? null : $x['last'])) . '</td></tr>';
+    }
+    return $html . '</tbody></table></div>';
+}
+
+// the card of the profile: the PROFILE_NAMES_CARD names played most, and a link to every name when there are more
+function player_names_card(array $names, bool $noActivity, int $sid, int $id): void
+{
+    $rows = player_names_rows($names);
+    if (!$rows) return;
+    $total = count($rows);
+    $rows = array_slice(array_values(ordered_records($rows, player_names_default_order($noActivity), PLAYER_NAME_COLUMNS)), 0, PROFILE_NAMES_CARD);
+    echo '<section class="card flush" id="names"><h2 class="pad">' . site_icon('players') . h(t('names_title')) . ' <span class="dim">('
+        . fmt_num($total) . ')</span></h2>' . player_names_table($rows, $noActivity)
+        . ($total > count($rows) && $id > 0 ? '<p class="small ml-more pad"><a href="' . h(url(['s' => $sid, 'p' => 'player', 'id' => $id, 'list' => 'names']))
+            . '">' . h(t('names_all', fmt_num($total))) . '</a></p>' : '')
+        . '</section>';
+}
+
+// ?p=player&id=N&list=names: every name, sorted by a head of the table and PROFILE_NAMES_PAGE to a page
+function player_names_page(int $sid, int $id, string $name, ?array $p): void
+{
+    header('X-Robots-Tag: noindex, nofollow');
+    page_head(t('names_title') . ' · ' . $name, 'players');
+    echo '<p class="crumbs"><a href="' . h(url(['s' => $sid, 'p' => 'player', 'id' => $id])) . '">' . site_icon('prev') . h($name) . '</a></p>'
+        . '<h1>' . site_icon('players') . h(t('names_title')) . ' <span class="dim">' . h($name) . '</span></h1>';
+    [$hide] = community_profile_hidden($sid, $id);
+    $j = json_decode((string) ($p['data'] ?? ''), true);
+    $rows = isset($hide['names']) || !is_array($j) || !is_array($j['names'] ?? null) ? [] : player_names_rows($j['names']);
+    if (!$rows) {
+        echo '<section class="card"><p class="dim">' . h(t(isset($hide['names']) ? 'list_hidden' : 'names_none')) . '</p></section>';
+        page_foot();
+        return;
+    }
+    $noActivity = isset($hide['activity']);
+    $columns = $noActivity ? ['name' => 'name', 'joins' => 'joins'] : PLAYER_NAME_COLUMNS;
+    $order = table_order($columns);
+    $params = ['s' => $sid, 'p' => 'player', 'id' => $id, 'list' => 'names'];
+    $rows = array_values(ordered_records($rows, $order ?: player_names_default_order($noActivity), $columns));
+    [$offset, $pages, $page] = paging(count($rows), get_int('page'), PROFILE_NAMES_PAGE);
+    echo '<section class="card flush" id="names"><h2 class="pad">' . h(t('names_title')) . ' <span class="dim">(' . fmt_num(count($rows)) . ')</span></h2>'
+        . player_names_table(array_slice($rows, $offset, PROFILE_NAMES_PAGE), $noActivity, [$order, $params])
+        . pager($page, $pages, $params + ($order ? ['order' => order_param($order)] : []), 'names') . '</section>';
+    page_foot();
+}
+
+// the achievements and the badges of the seasons
+function player_achievement_cards(array $j): void
+{
     $ach = array_filter(is_array($j['achievements'] ?? null) ? $j['achievements'] : [], 'is_string');
     $badges = is_array($j['badges'] ?? null) ? $j['badges'] : [];
     if ($ach || $badges) {
@@ -699,6 +784,14 @@ function player_stats(array $v, array $j, array $hide = []): void
         }
         echo '</div>';
     }
+}
+
+// 7.9.0: what a climb profile shows of the profiles of the other servers: the names played under and the
+// achievements, the parts the member hides left out (as player_stats leaves them out)
+function player_profile_extras(array $j, array $hide, int $sid, int $id): void
+{
+    if (!isset($hide['names']) && is_array($j['names'] ?? null) && $j['names']) player_names_card($j['names'], isset($hide['activity']), $sid, $id);
+    if (!isset($hide['achievements'])) player_achievement_cards($j);
 }
 
 function player_weapon_details(array $weapons): void

@@ -1046,6 +1046,22 @@ begin
   Result := True;
 end;
 
+{ 7.9.0 (audit CMD-07): the teams /move takes a climber to on a climb server - the spectators and the team the climbers
+  play in (Alpha and Bravo on a map with starts of both); anything else leaves him where no run starts }
+function ClimbMoveAllowed(Team: LongInt): Boolean;
+begin
+  Result := (Team = TEAM_SPEC) or (Team = ClimbTeamNo) or
+    ((ClimbTeamNo = 0) and ((Team = TEAM_ALPHA) or (Team = TEAM_BRAVO)));
+end;
+
+function ClimbMoveTeams: AnsiString;
+begin
+  if (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
+    Result := TeamTitle(ClimbTeamNo)
+  else
+    Result := 'Alpha or Bravo';
+end;
+
 function TZSEngine.AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
 var
   Cmd, Arg, Why, Who: AnsiString;
@@ -1285,6 +1301,15 @@ begin
     end;
   end
   { team balance: /bal [on|off], /mix, /swap, /move, /balexclude, /balinfo }
+  { 7.9.0 (audit CMD-07): a climb server has no team balance - [Climb] switches it off, whatever [Balance] Enabled says
+    - so /bal, /mix and /swap move nobody there; review PP-03: they say it as !bal and /balinfo do }
+  else if (((Cmd = 'bal') and (Source <> SRC_CHAT)) or (Cmd = 'mix') or (Cmd = 'swap')) and ClimbOn then
+  begin
+    if (Cmd = 'bal') and SameText(Arg, 'on') then
+      Say(Slot, '[Balance] Climb switches the team balance off, whatever [Balance] Enabled says.', CLR_WARN)
+    else
+      Say(Slot, '[Balance] ' + CLIMB_NO_BALANCE, CLR_WARN);
+  end
   else if (Cmd = 'bal') and (Source <> SRC_CHAT) then
   begin
     Audit(AdminCommandLine(Self, Slot, Source, W));
@@ -1327,6 +1352,9 @@ begin
       Say(Slot, 'Usage: /move <player> <alpha|bravo|charlie|delta|spec>', CLR_WARN)
     else if TeamFromText(W[High(W)]) <= 0 then
       Say(Slot, Format('[Balance] "%s" is no team: alpha, bravo, charlie, delta or spec (1-5).', [W[High(W)]]), CLR_WARN)
+    else if ClimbOn and not ClimbMoveAllowed(TeamFromText(W[High(W)])) then
+      Say(Slot, '[Balance] On a climb server /move takes a player to spec or to the climbers'' team: ' + ClimbMoveTeams +
+        '.', CLR_WARN)
     else
     begin
       Who := Trim(Copy(RestAfterWords(JoinWords(W), 1), 1, Length(RestAfterWords(JoinWords(W), 1)) - Length(W[High(W)])));
@@ -1464,14 +1492,22 @@ begin
   begin
     if ClimbOn then
     begin
-      Mode := ClimbModeOf(Slot);
-      if ClimbCoopMap then Mode := CLIMB_COOP;
-      Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, Mode, Points);
-      Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(Mode)]);
+      { 7.9.0 (audit CMD-29): the PURE place (!climbtop, the website) whatever the map or the mode; the mode the
+        player climbs in now adds its own place when it has points }
+      Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, CLIMB_PURE, Points);
+      Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(CLIMB_PURE)]);
       if Rank > 0 then
         Text := Text + Format('#%d, %s points.', [Rank, FloatStr(Points, 1)])
       else
         Text := Text + 'unranked.';
+      Mode := ClimbModeOf(Slot);
+      if ClimbCoopMap then Mode := CLIMB_COOP;
+      if Mode <> CLIMB_PURE then
+      begin
+        k := ClimbAccountRank(DB.Profiles[Idx]^.ID, Mode, Points);
+        if k > 0 then
+          Text := Text + Format(' %s: #%d, %s points.', [ClimbModeTitle(Mode), k, FloatStr(Points, 1)]);
+      end;
     end
     else
       Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,

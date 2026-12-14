@@ -147,6 +147,19 @@ const
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
     'topruns topmeall mytimes replay ghost watch mapday daymap ';
+  { 7.9.0 (audit CMD-12): the lists and the cards of combat - a climb server that does not count combat answers them
+    with one line instead of their zeros: every name of their branches in ExecuteCommand (review PP-02: test_climb
+    asks each of them); the team balance answers for itself (CmdBalance) }
+  COMBAT_ONLY_COMMANDS = ' rambo ramboi spree spreei pm pointmatch allweapons allweaponsi weapons weaponsi allweaponsby ' +
+    'allweaponsbyi weaponsby weaponsbyi wep wepi weapon weaponi serverweapons serverweaps serverweps serverweap ' +
+    'serverwep serverweapon serverweaponsby serverweapsby serverwepsby srvweapons srvweaps srvweps srvweap srvwep ' +
+    'srvweaponsby srvweapsby srvwepsby topweapons topweps topweaps topweaponsby topweapsby topwepsby matchup ' +
+    'matchups matrix mapmatchup mapmatrix mapweap mapweapon mapwep mapweapstats mapwepstats mapweapsstats ' +
+    'mapwepsstats mapplayerstats mapplayerstatsi mapplayerotherstats mapplayerotherstatsi mapplayerweapstats ' +
+    'mapplayerweapstatsi mapplayerwepstats mapplayerwepstatsi mapplayerrivals mapplayerrivalsi mapplayermatchup ' +
+    'mapplayermatchupi mapplayermatrix mapplayermatrixi maprivals playermaps playermapsi playermatchup ' +
+    'playermatchupi playermatrix playermatrixi rivals rivalsi versus versusi heatmap heat playerheatmap ' +
+    'playerheatmapi ';
   PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact checkmessages newmessages ' +
     'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
     'lastfight ' +
@@ -1009,10 +1022,24 @@ begin
       Exit(S);
 end;
 
+{ 7.9.0 (audit CMD-16, CMD-27): why the own account is not there - the console has none, a player who just joined is
+  still being identified; NotFound says so instead of "Player not found" }
+var
+  OwnRefusal: AnsiString = '';
+
 function TargetIndex(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt;
 begin
   if Trim(Arg) = '' then
-    Result := ViewerIndex(E, Slot)
+  begin
+    Result := ViewerIndex(E, Slot);
+    if not E.DB.Valid(Result) then
+    begin
+      if Slot <= 0 then
+        OwnRefusal := 'The console has no statistics of its own: name a player, e.g. !stats <player>.'
+      else if E.Identity.IsPending(Slot) then
+        OwnRefusal := 'Your account is still being identified - try again in a moment.';
+    end;
+  end
   else
     Result := FindProfileText(E, Trim(Arg), Slot);
 end;
@@ -1027,6 +1054,17 @@ var
   PoolRankPlace: LongInt;
   { why the last IndexAtRank gave nobody: no position, or one past the end; NotFound says it }
   RankRefusal: AnsiString = '';
+
+{ 7.9.0 (review PP-07): the size of a ranking an "i" command went past - nobody in it yet, 1 place, n places }
+function RankSizeText(const Ranking: AnsiString; Count: LongInt): AnsiString;
+begin
+  if Count <= 0 then
+    Result := Format('Nobody is in the %s yet.', [Ranking])
+  else if Count = 1 then
+    Result := Format('The %s has 1 place.', [Ranking])
+  else
+    Result := Format('The %s has %d places.', [Ranking, Count]);
+end;
 
 { Nothing is the first place. A text that is no position ("!statsi abc", 0) and a place past the
   end are nobody, with RankRefusal saying why: another place than the one asked for would show
@@ -1062,11 +1100,10 @@ begin
   end
   else
     Count := E.DB.Ranks[RANK_POINTS].Count;
-  if Count = 0 then
-    Exit(-1);
+  { 7.9.0 (audit CMD-27, review PP-07): a place past the end - of an empty ranking too - says its size }
   if Place > Count then
   begin
-    RankRefusal := Format('The ranking has %d places.', [Count]);
+    RankRefusal := RankSizeText('ranking', Count);
     Exit(-1);
   end;
   if Shared then
@@ -1092,6 +1129,141 @@ begin
     Result := IntToStr(R)
   else
     Result := '-';
+end;
+
+{ 7.9.0 (audit CMD-03, CMD-04): a climb server that does not count combat ranks its players by the climb points
+  (PURE, !climbtop), as its website does: the lists, the places and the "i" commands use that ranking there }
+function ClimbRanking(E: TZSEngine): Boolean;
+begin
+  Result := E.ClimbOn and not E.Cfg.ClimbCountCombat;
+end;
+
+{ the points and the place a list shows next to a player: those of the climb ranking where it is the ranking }
+function ListPointsText(E: TZSEngine; Idx: LongInt): AnsiString;
+var
+  Pts: Double;
+  Recs: LongInt;
+begin
+  if ClimbRanking(E) and E.DB.Valid(Idx) then
+  begin
+    E.ClimbScore(E.DB.Profiles[Idx]^.ID, CLIMB_PURE, Pts, Recs);
+    Result := FloatStr(Pts, 1);
+  end
+  else
+    Result := Num(RankingPoints(E, Idx));
+end;
+
+function ListPlaceText(E: TZSEngine; Idx: LongInt): AnsiString;
+var
+  Pts: Double;
+  Place: LongInt;
+begin
+  if not ClimbRanking(E) then
+    Exit(RankText(E, Idx));
+  Place := 0;
+  if E.DB.Valid(Idx) then
+    Place := E.ClimbAccountRank(E.DB.Profiles[Idx]^.ID, CLIMB_PURE, Pts);
+  if Place > 0 then
+    Result := IntToStr(Place)
+  else
+    Result := '-';
+end;
+
+{ 7.9.0 (review U-01): the places on !climbtop (PURE) of a few accounts - the players of !topo, the rows of a page of
+  !zs_search; 0 for one without points - by one pass over the accounts, each read once and compared with every account
+  asked for: the places ClimbAccountRank gives one by one, at the cost of one of them (sorting every account, as
+  ClimbRankOrder does, costs more than that for the few of a list) }
+procedure ClimbPlaces(E: TZSEngine; const Ids: array of LongInt; n: LongInt; var Places: array of LongInt);
+var
+  Keys: array of Int64;
+  Recs, Who: array of LongInt;
+  k, i, m, Id, R: LongInt;
+  Key: Int64;
+  V: Double;
+begin
+  Keys := nil;
+  Recs := nil;
+  Who := nil;
+  SetLength(Keys, n);
+  SetLength(Recs, n);
+  SetLength(Who, n);
+  m := 0;
+  for i := 0 to n - 1 do
+  begin
+    E.ClimbScore(Ids[i], CLIMB_PURE, V, Recs[i]);
+    Keys[i] := ClimbPointsKey(V);
+    Places[i] := 0;
+    if Keys[i] > 0 then
+    begin
+      Places[i] := 1;
+      Who[m] := i;
+      Inc(m);
+    end;
+  end;
+  if m = 0 then
+    Exit;
+  for k := 0 to E.DB.ProfileCount - 1 do
+    if E.DB.Valid(k) then
+    begin
+      Id := E.DB.Profiles[k]^.ID;
+      E.ClimbScore(Id, CLIMB_PURE, V, R);
+      Key := ClimbPointsKey(V);
+      if Key <= 0 then
+        Continue;
+      for i := 0 to m - 1 do
+        if (Id <> Ids[Who[i]]) and ClimbBefore(Key, R, Id, Keys[Who[i]], Recs[Who[i]], Ids[Who[i]]) then
+          Inc(Places[Who[i]]);
+    end;
+end;
+
+{ 7.9.0 (audit CMD-11): the achievements a server lists - those that can be earned there (on a climb server that does
+  not count combat the climb ones) and every one the account has anyway - and their number for an account (nil: the
+  ones that can be earned) }
+function AchListed(E: TZSEngine; Id: LongInt; P: PPlayerProfile): Boolean;
+begin
+  Result := AchievementShown(Id, E.ClimbOn, not ClimbRanking(E)) or ((P <> nil) and HasAchievement(P^, Id));
+end;
+
+function AchCount(E: TZSEngine; P: PPlayerProfile): LongInt;
+var
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 1 to ACH_COUNT do
+    if AchListed(E, k, P) then
+      Inc(Result);
+end;
+
+{ 7.9.0 (audit CMD-19): a whole number, also below 1 ("0", "-1"): a page or a place of a list, never a name }
+function IsWholeNumber(const S: AnsiString): Boolean;
+begin
+  if (S <> '') and (S[1] = '-') then
+    Result := (Length(S) > 1) and AllDigits(Copy(S, 2, MaxInt))
+  else
+    Result := (S <> '') and AllDigits(S);
+end;
+
+{ the page a word names: a whole number, 0 and below the first page and one too big for a number the last (the lists
+  clamp it to their pages); any other word the first }
+function PageNumber(const S: AnsiString): LongInt;
+begin
+  if not IsWholeNumber(S) or (S[1] = '-') then
+    Result := 1
+  else
+    Result := Max(1, StrToIntDef(S, MaxInt));
+end;
+
+function ProfileIndexAtRank(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt; forward;
+
+{ 7.9.0 (audit CMD-04, review U-02): the account at the place an "i" command names - every one of them - on the
+  ranking !toppoints and !topi show: the PURE climb ranking (!climbtop) on a climb server that does not count combat,
+  else the ranking of the points }
+function PositionIndex(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt;
+begin
+  if ClimbRanking(E) then
+    Result := ProfileIndexAtRank(E, Slot, Arg)
+  else
+    Result := IndexAtRank(E, Arg);
 end;
 
 { the places of the ranking the lists show; this server's ranking knows its size, so only the
@@ -1143,6 +1315,13 @@ begin
   if FindRefused then
   begin
     FindRefused := False;
+    Exit;
+  end;
+  { 7.9.0: the own account of the console, or of a player still being identified }
+  if OwnRefusal <> '' then
+  begin
+    Out(E, Slot, OwnRefusal, CLR_WARN);
+    OwnRefusal := '';
     Exit;
   end;
   { an "i" command without a place of the ranking }
@@ -1396,7 +1575,7 @@ begin
           Why := '!wepi takes a ranking position after the weapon, e.g. !wepi ak 3.';
           Exit(False);
         end;
-        Idx := IndexAtRank(E, Tail);
+        Idx := PositionIndex(E, Slot, Tail);
       end
       else if Tail = '' then
         Idx := ViewerIndex(E, Slot)
@@ -1605,6 +1784,7 @@ begin
   FindRefused := False;
   PoolRankValid := False;
   RankRefusal := '';
+  OwnRefusal := '';
   CallerAdmin := Admin;
   SearchPaid := False;
   Cmd := BareCommand(W[0]);
@@ -1613,6 +1793,14 @@ begin
     Arg := W[1]
   else
     Arg := '';
+
+  { 7.9.0 (audit CMD-12): a climb server that does not count combat has no fights to show - one line for the lists and
+    the cards of combat instead of their zeros (as !lastfight says it is off) }
+  if ClimbRanking(E) and (Pos(' ' + Cmd + ' ', COMBAT_ONLY_COMMANDS) > 0) then
+  begin
+    Out(E, Slot, 'This server counts climbing, not fights: !zitro lists the climb commands.', CLR_HINT);
+    Exit;
+  end;
 
   if Cmd = 'reginfo' then
   begin
@@ -1669,27 +1857,28 @@ begin
   else if E.ClimbOn and ((Cmd = 'stats') or (Cmd = 'statsi') or
        (not E.Cfg.ClimbCountCombat and ((Cmd = 'otherstats') or (Cmd = 'otherstatsi')))) then
   begin
+    { 7.9.0 (review U-02): the place of the ranking of !toppoints and !topi; the PURE one asked HeavyAllowed }
     if Cmd[Length(Cmd)] = 'i' then
-      CmdClimbProfile(E, Slot, ProfileIndexAtRank(E, Slot, Arg), Admin, True)
+      CmdClimbProfile(E, Slot, PositionIndex(E, Slot, Arg), Admin, ClimbRanking(E))
     else
       CmdClimbProfile(E, Slot, TargetIndex(E, Slot, Rest), Admin);
   end
   else if Cmd = 'stats' then
     CmdStats(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'statsi' then
-    CmdStats(E, Slot, IndexAtRank(E, Arg))
+    CmdStats(E, Slot, PositionIndex(E, Slot, Arg))
   else if Cmd = 'otherstats' then
     CmdOtherStats(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'otherstatsi' then
-    CmdOtherStats(E, Slot, IndexAtRank(E, Arg))
+    CmdOtherStats(E, Slot, PositionIndex(E, Slot, Arg))
   else if Cmd = 'status' then
     CmdStatus(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'statusi' then
-    CmdStatus(E, Slot, ProfileIndexAtRank(E, Slot, Arg))
+    CmdStatus(E, Slot, PositionIndex(E, Slot, Arg))
   else if Cmd = 'rank' then
     CmdRank(E, Slot, TargetIndex(E, Slot, Rest))
   else if (Cmd = 'ranki') or (Cmd = 'ranknum') then
-    CmdRank(E, Slot, ProfileIndexAtRank(E, Slot, Arg))
+    CmdRank(E, Slot, PositionIndex(E, Slot, Arg))
   else if (Cmd = 'session') or (Cmd = 'today') then
   begin
     { someone else's session: a player on the server, by name or #id }
@@ -1707,7 +1896,7 @@ begin
   begin
     { no account at that place is said as for the other "i" commands; an account that is not
       on the server has no session }
-    N := ProfileIndexAtRank(E, Slot, Arg);
+    N := PositionIndex(E, Slot, Arg);
     if not E.DB.Valid(N) then
       NotFound(E, Slot)
     else
@@ -1721,20 +1910,20 @@ begin
   else if Cmd = 'rambo' then
     CmdRambo(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'ramboi' then
-    CmdRambo(E, Slot, IndexAtRank(E, Arg))
+    CmdRambo(E, Slot, PositionIndex(E, Slot, Arg))
   else if (Cmd = 'spree') or (Cmd = 'pointmatch') or (Cmd = 'pm') then
     CmdSpree(E, Slot, TargetIndex(E, Slot, Rest))
   else if Cmd = 'spreei' then
-    CmdSpree(E, Slot, IndexAtRank(E, Arg))
+    CmdSpree(E, Slot, PositionIndex(E, Slot, Arg))
   else if (Cmd = 'achievements') or (Cmd = 'ach') or (Cmd = 'badges') then
     CmdAchievements(E, Slot, TargetIndex(E, Slot, Rest))
   else if (Cmd = 'achievementsi') or (Cmd = 'achi') or (Cmd = 'badgesi') then
-    CmdAchievements(E, Slot, IndexAtRank(E, Arg))
+    CmdAchievements(E, Slot, PositionIndex(E, Slot, Arg))
   { the list alone (no account) only when nobody was asked for }
   else if (Cmd = 'achlist') or (Cmd = 'achievementslist') or (Cmd = 'achlisti') or (Cmd = 'achievementslisti') then
   begin
     if (Cmd = 'achlisti') or (Cmd = 'achievementslisti') then
-      Idx := IndexAtRank(E, Arg)
+      Idx := PositionIndex(E, Slot, Arg)
     else
       Idx := TargetIndex(E, Slot, Rest);
     if not E.DB.Valid(Idx) and ((Rest <> '') or (Cmd = 'achlisti') or (Cmd = 'achievementslisti')) then
@@ -1746,6 +1935,9 @@ begin
   { climb (zs_cmd_climb.inc): on a climb server !top lists the times of the map }
   else if ClimbCommand(E, Slot, Cmd, W, Rest, Admin) then
     Result := True
+  { 7.9.0: the ranking of the points on a climb server that does not count combat is the climb ranking }
+  else if ClimbPointsCommand(E, Slot, Cmd, Arg, Rest, Admin) then
+    Result := True
 
   { rankings }
   else if (Cmd = 'top') or (Cmd = 'toppoints') then
@@ -1754,9 +1946,10 @@ begin
       ListTop(E, Slot, 1)
     else if StrToIntDef(Rest, -1) > 0 then
       ListTop(E, Slot, StrToIntDef(Rest, 1))
-    { a number that is no page (0, -2, one too big) is no weapon by its number either }
-    else if (StrToIntDef(Rest, 1) <= 0) or AllDigits(Rest) then
-      Out(E, Slot, 'Usage: !top [page]   !top <player>   !top <metrics> = !topby <metrics>', CLR_WARN)
+    { 7.9.0 (audit CMD-19): any other whole number is a page as well - 0 and below the first, one too big the last,
+      as with !topp; it is no weapon by its number either }
+    else if IsWholeNumber(Rest) then
+      ListTop(E, Slot, PageNumber(Rest))
     { a metric by its whole name; a player on the server called exactly so is the player }
     else if IsPlayerMetricList(Rest) and not OnlineNameIs(E, Rest) then
     begin
@@ -1784,24 +1977,36 @@ begin
     ListTopAround(E, Slot, StrToIntDef(Arg, 1))
   else if Cmd = 'topme' then
   begin
-    Idx := ViewerIndex(E, Slot);
+    { 7.9.0 (audit CMD-18): !topme <player> is the place of that player, as !top <player> }
+    Idx := TargetIndex(E, Slot, Rest);
     if E.DB.Valid(Idx) and (RankingPosition(E, Idx) > 0) then
       ListTopAround(E, Slot, RankingPosition(E, Idx))
+    else if E.DB.Valid(Idx) and (Rest <> '') then
+      Out(E, Slot, E.DB.Profiles[Idx]^.ActiveName + ' is not in the ranking yet.', CLR_WARN)
+    else if E.DB.Valid(Idx) or ((Rest = '') and (OwnRefusal = '')) then
+      Out(E, Slot, 'You are not in the ranking yet.', CLR_WARN)
     else
-      Out(E, Slot, 'You are not in the ranking yet.', CLR_WARN);
+      NotFound(E, Slot);
   end
   else if Cmd = 'topid' then
   begin
-    N := StrToIntDef(Arg, Slot);
+    { !topid [slot]: the player in that slot, else the caller; 7.9.0 (audit CMD-18): #id is an account, any other text
+      is no slot }
     Idx := -1;
-    if E.SlotValid(N) and E.Live[N].Human then
-      Idx := E.Identity.ProfileIndex(N);
+    if (Arg <> '') and (Arg[1] = '#') then
+      Idx := TargetIndex(E, Slot, Arg)
+    else if (Arg = '') or AllDigits(Arg) then
+    begin
+      N := StrToIntDef(Arg, Slot);
+      if E.SlotValid(N) and E.Live[N].Human then
+        Idx := E.Identity.ProfileIndex(N);
+    end;
     if E.DB.Valid(Idx) and (RankingPosition(E, Idx) > 0) then
       ListTopAround(E, Slot, RankingPosition(E, Idx))
     else if E.DB.Valid(Idx) then
-      Out(E, Slot, E.Live[N].Name + ' is not in the ranking yet.', CLR_WARN)
+      Out(E, Slot, E.DB.Profiles[Idx]^.ActiveName + ' is not in the ranking yet.', CLR_WARN)
     else
-      Out(E, Slot, 'Usage: !topid <player slot number>', CLR_WARN);
+      Out(E, Slot, 'Usage: !topid <player slot number>, or !topid #<account number>', CLR_WARN);
   end
   else if (Cmd = 'topo') or (Cmd = 'toponline') then
     ListTopOnline(E, Slot)
@@ -1853,8 +2058,9 @@ begin
     if E.ClimbOn then CmdClimbMapInfo(E, Slot, Rest) else CmdMapStats(E, Slot, Rest)
   else if Cmd = 'topmaps' then
   begin
-    if (Rest = '') or (StrToIntDef(Rest, -1) > 0) then
-      ListTopMaps(E, Slot, Max(1, StrToIntDef(Rest, 1)))
+    { 7.9.0 (audit CMD-19): a whole number is a page, 0 and below the first }
+    if (Rest = '') or IsWholeNumber(Rest) then
+      ListTopMaps(E, Slot, PageNumber(Rest))
     else
     begin
       Idx := FindMapText(E, Rest);
@@ -1925,7 +2131,7 @@ begin
   else if (Cmd = 'allweapons') or (Cmd = 'weapons') then
     CmdAllWeapons(E, Slot, TargetIndex(E, Slot, Rest))
   else if (Cmd = 'allweaponsi') or (Cmd = 'weaponsi') then
-    CmdAllWeapons(E, Slot, IndexAtRank(E, Arg))
+    CmdAllWeapons(E, Slot, PositionIndex(E, Slot, Arg))
   { the same table sorted by weapon metrics }
   else if (Cmd = 'allweaponsby') or (Cmd = 'weaponsby') then
     CmdAllWeaponsBy(E, Slot, Rest, False)
@@ -2006,7 +2212,7 @@ begin
     else if Cmd = 'zs_statusid' then
       CmdAudit(E, Slot, E.DB.IndexOfId(StrToIntDef(StringReplace(Arg, '#', '', []), -1)))
     else if Cmd = 'zs_statusi' then
-      CmdAudit(E, Slot, IndexAtRank(E, Arg))
+      CmdAudit(E, Slot, PositionIndex(E, Slot, Arg))
     else if Cmd = 'zs_suspects' then
       CmdSuspects(E, Slot)
     else if Cmd = 'zs_perf' then

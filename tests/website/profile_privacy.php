@@ -99,7 +99,9 @@ check(str_contains($hiddenTimes, 'sw_chainsaw') && str_contains($hiddenTimes, 'd
 
 // ---- the code of the time climbed and of the presence of the API (read from the files)
 $page = (string) file_get_contents(__DIR__ . '/../../website/pages/player.php');
-check(str_contains($page, "if (isset(\$hide['activity'])) unset(\$lead[t('last_seen')], \$lead[t('time_climbed')]);"), 'the Climb profile: the time climbed goes with the activity');
+// 7.9.0: the tiles of the activity are the time climbed, the play time, the first visit and the last one: all go
+check(str_contains($page, "if (isset(\$hide['activity'])) \$lead = [];") && str_contains($page, "t('play_time')=>isset(\$p['playtime_sec'])"),
+    'the Climb profile: the time climbed, the play time and the visits go with the activity');
 $api = (string) file_get_contents(__DIR__ . '/../../website/pages/api.php');
 $ask = strpos($api, "community_profile_hidden(server_id(),get_int('id'))[0]['activity']");
 check($ask !== false && $ask < strpos($api, "api_out(200, ['html'=>player_presence("), 'the presence of the API asks first');

@@ -1230,7 +1230,7 @@ var
   H, Mi, Se, Ms: Word;
   Dow, Today: LongInt;
   TeamFlag: array[0..5] of Boolean;
-  On, Survive: Boolean;
+  On, Survive, ClimbCount: Boolean;
   { [Matrix]: the counters of the player before the second counts }
   MxS: TMxSnap;
 begin
@@ -1263,6 +1263,13 @@ begin
       DB.Maps[M].LastPlayedTime := Now;
       DB.TouchMap(M);
     end;
+  end;
+  { 7.9.0 (audit CMD-06): the activity (!activity, the hours of the website) counts the players of a climb server too,
+    from as many players as the statistics need: it counts no combat, but its players are there all the same - and
+    (review PP-06) the record of the day counts them with their play time (below) }
+  ClimbCount := ClimbOn and (Humans >= Max(1, Cfg.MinHumansForStats));
+  if On or ClimbCount then
+  begin
     Inc(DB.Server.HourlyActivity[H], Humans);
     Inc(DB.Server.WeekdayHour[Dow, H], Humans);
     Inc(DB.Server.Daily[D].PlaySeconds, Humans);
@@ -1295,8 +1302,25 @@ begin
       Continue;
     end;
     if not On then
+    begin
+      { 7.9.0 (review PP-06): the players of the day of a climb server, counted with its activity (ClimbCount): an
+        account once a day by a mark of its own (ClimbDayKey) - the periods of combat are not touched there - and
+        not when the statistics of combat counted it that day already (CountCombatStats = 1) }
+      if ClimbCount and (P^.ClimbDayKey <> Today) then
+      begin
+        if P^.Period[PERIOD_DAY].Key <> Today then
+        begin
+          Inc(DB.Server.Daily[D].Uniques);
+          if P^.RegisterTime >= Trunc(Now) then
+            Inc(DB.Server.Daily[D].NewPlayers);
+        end;
+        P^.ClimbDayKey := Today;
+        DB.Touch(Idx);
+      end;
       Continue;
-    if P^.Period[PERIOD_DAY].Key <> Today then
+    end;
+    { ... and those of combat once, also when the climb counted them that day (ClimbDayKey: 0 without Climb) }
+    if (P^.Period[PERIOD_DAY].Key <> Today) and (P^.ClimbDayKey <> Today) then
     begin
       Inc(DB.Server.Daily[D].Uniques);
       if P^.RegisterTime >= Trunc(Now) then

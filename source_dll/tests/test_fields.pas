@@ -322,6 +322,8 @@ begin
     FieldIs(ProfileFields, 430, @P1, @P1.HealKits, fkDouble, mkSum, True) and
     FieldIs(ProfileFields, 431, @P1, @P1.HealKitCount, fkInt32, mkSum, True));
   Check('healing field of the map (245)', FieldIs(MapFields, 245, @M1, @M1.HealRegen, fkDouble, mkSum, True));
+  Check('the day a climb server counted the account among the players of the day (48): the later one, no statistic',
+    FieldIs(ProfileFields, 48, @P1, @P1.ClimbDayKey, fkInt32, mkMax, False));
   Check('the map gives points ([Climb] RankedMaps, 311): the admin''s, kept by a reset like the difficulty (301)',
     FieldIs(MapFields, 311, @M1, @M1.ClimbRanked, fkInt32, mkKeep, False) and
     FieldIs(MapFields, 301, @M1, @M1.ClimbTier, fkInt32, mkKeep, False));
@@ -580,6 +582,7 @@ begin
   P1.LoginFailCount := 2;
   P1.LastPlayedTime := 45100;
   P1.LastDayKey := 45100;
+  P1.ClimbDayKey := 45101;
   P1.SeasonId := 4;
   P1.HealRegen := 50;
   P1.HealKits := 150;
@@ -597,7 +600,8 @@ begin
   ResetProfileStats(P1);
   Check('reset keeps settings, the account and the lists', P1.DisplayHUD and P1.NoTrustedDevices and P1.EmailVerified and
     (P1.PassSalt = 'salt') and (P1.PassIter = 1234) and (P1.LoginFailCount = 2) and (P1.LastPlayedTime = 45100) and
-    (P1.LastDayKey = 45100) and (P1.SeasonId = 4) and (Length(P1.OtherNames) = Names) and
+    (P1.LastDayKey = 45100) and (P1.ClimbDayKey = 45101) and (P1.SeasonId = 4) and
+    (Length(P1.OtherNames) = Names) and
     (Length(P1.TrustedDevices) = Trusted) and (P1.TrustedDevices[0].HWID = 'HW1') and (Length(P1.Badges) = Badges) and
     (Length(P1.Achievements) = Ach));
   Check('reset clears the healing', (P1.HealRegen = 0) and (P1.HealKits = 0) and (P1.HealKitCount = 0));

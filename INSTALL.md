@@ -1,8 +1,17 @@
-# ZitroStats 7.8.1 installation and upgrade guide
+# ZitroStats 7.9.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.8.1 to 7.9.0
+
+The library, `main.pas` and the website change. The map rotation worker, the database and the settings of the game stay as in 7.8.1.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). There are no new grants to apply.
+2. Stop each game, run `upgrade-game` as below (by hand, replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.9.0 started`. A game with the library of 7.8.1 keeps working with the new website.
+
+**What changes.** On a Climb server that does not count fights (`[Climb] CountCombatStats = 0`) the commands of the points ranking show the climb ranking: `!toppoints`, `!topp`, `!topi`, `!topid`, `!topme`, `!topo` and `!zs_search` the PURE points and places of `!climbtop`; `!rank`, `!status` and the welcome line always the PURE place, with the place in the mode of the map next to it when it has one; `!topday`, `!topweek` and `!topmonth` the climbers of the day, week and month. The commands of fights and of the skill ranking say that the server counts climbing, `/bal`, `/mix` and `/swap` move nobody there and `/move` takes a player only to the spectators or to the climbers' team. Equal climb points are ordered as on the website everywhere (more PURE records first, then the older account, with the places 1, 2, 3), and the list of climbers on the website orders them the same way. `!activity` counts the play time of a Climb server too, and the `!climb` card counts the maps, records and top 3 places as the profile on the website. Answers are clearer on every server: `!topseason` with the number of the running season shows it, a page below 1 is the first page, `!matchup` and `!matrix` show the duels of a weapon against itself, `?` and `~` after a time have a legend, `!topmapsby pure desc` works like `puredesc`, and `!race` and `!trail` without a replay of the record answer in one line. On the website a time shows its seconds in a tooltip after a moment (5:00.322 is 300.322 s; **Admin → Settings → Times** switches it off), the profile of a player lists the ten names played the most with every name on a page of its own (sortable, 25 a page), and the profile on a Climb server shows the play time, the first and the last visit, the names and the achievements as on a server without Climb.
 
 ## Upgrade from 7.8.0 to 7.8.1
 

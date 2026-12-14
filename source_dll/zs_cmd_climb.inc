@@ -120,12 +120,24 @@ begin
   if Result <> '' then Result := ' [' + Result + ']';
 end;
 
+{ 7.9.0 (audit CMD-22): what the marks after a time mean, said under every list that showed one }
+procedure ClimbMarksLegend(E: TZSEngine; Slot: LongInt; Pending, Replaced: Boolean);
+begin
+  if Pending and Replaced then
+    Out(E, Slot, '? = waits for a check, ~ = replaced while waiting.', CLR_HINT)
+  else if Pending then
+    Out(E, Slot, '? = waits for a check.', CLR_HINT)
+  else if Replaced then
+    Out(E, Slot, '~ = replaced while waiting.', CLR_HINT);
+end;
+
 procedure ClimbCoopTop(E: TZSEngine; Slot: LongInt; const Map: AnsiString; Page: LongInt);
 var
   Board, Runs: TIntArray;
   PerPage, Pages, First, k, n, Lead, Color: LongInt;
   CR: PClimbRunRec;
   Mark: AnsiString;
+  Marked: Boolean;
 begin
   Board := E.DB.Climb.Board(Map, CLIMB_COOP);
   Runs := nil;
@@ -154,6 +166,7 @@ begin
     Exit;
   end;
   Lead := CR^.Ticks;
+  Marked := False;
   Header(E, Slot, Format('Top Squads: %s - COOP [Page %d/%d] (%d)', [Map, Page, Pages, n]), LINE_W);
   for k := First to Min(n, First + PerPage) - 1 do
   begin
@@ -162,7 +175,10 @@ begin
       Continue;
     Mark := '';
     if CR^.Status = CLIMB_PENDING then
+    begin
       Mark := ' ?';
+      Marked := True;
+    end;
     Mark := Mark + ClimbRouteNote(CR);
     if k = 0 then
       Color := CLR_TOP1
@@ -175,6 +191,7 @@ begin
       Out(E, Slot, Format('%d. %s%s  %s  %s  (run #%d, %s)', [k + 1, FormatClimbTicks(CR^.Ticks), Mark,
         FormatClimbDelta(CR^.Ticks - Lead), Clip(CR^.PlayerName, 50), CR^.RunId, DateText(CR^.Date, 'yyyy-mm-dd')]), Color);
   end;
+  ClimbMarksLegend(E, Slot, Marked, False);
   PageHint(E, Slot, Page, Pages, 'squads');
   Remember(E, Slot, QK_CLIMBTOP, IntToStr(CLIMB_COOP) + '|' + Map, Page, Pages);
   Out(E, Slot, '!coop <run> shows the part of every member.', CLR_HINT);
@@ -186,6 +203,7 @@ var
   PerPage, Count, Pages, First, k, Lead, Viewer, Color, Own: LongInt;
   R: PClimbTime;
   Gap, Mark: AnsiString;
+  Marked: Boolean;
 begin
   if Mode = CLIMB_COOP then
   begin
@@ -205,6 +223,7 @@ begin
   First := (Page - 1) * PerPage;
   Lead := E.DB.Climb[Board[0]]^.BestTicks;
   Viewer := ClimbViewerId(E, Slot);
+  Marked := False;
   Header(E, Slot, Format('Top Times: %s - %s [Page %d/%d] (%d finished)', [Map, ClimbModeName(Mode), Page, Pages, Count]),
     LINE_W);
   Row(E, Slot, ['#', 'Player', 'Time', 'Gap', 'Finished/Runs', 'Set on'], CLIMB_TOP_COLS, CLR_SUBHEADER);
@@ -217,7 +236,10 @@ begin
       Gap := FormatClimbDelta(R^.BestTicks - Lead);
     Mark := '';
     if R^.Status = CLIMB_PENDING then
+    begin
       Mark := ' ?';
+      Marked := True;
+    end;
     if R^.AccountId = Viewer then
       Color := CLR_YOU
     else if k = 0 then
@@ -237,6 +259,7 @@ begin
   if (k > 0) and ((k - 1 < First) or (k - 1 >= First + PerPage)) then
     Out(E, Slot, Format('You: #%d  %s  (%s)', [k, FormatClimbTicks(E.DB.Climb[Own]^.BestTicks),
       FormatClimbDelta(E.DB.Climb[Own]^.BestTicks - Lead)]), CLR_YOU);
+  ClimbMarksLegend(E, Slot, Marked, False);
   PageHint(E, Slot, Page, Pages, 'times');
   Remember(E, Slot, QK_CLIMBTOP, IntToStr(Mode) + '|' + Map, Page, Pages);
 end;
@@ -275,9 +298,10 @@ begin
       else
         Mode := CLIMB_PURE;
     end
-    else if (k = High(W)) and AllDigits(Low) and
+    { 7.9.0 (audit CMD-19): 0 and a number below it are the first page, as on the other lists, not a map }
+    else if (k = High(W)) and IsWholeNumber(Low) and
       ((Text <> '') or not PageMayBeMap or (E.DB.FindMap(W[k], False) < 0)) then
-      Page := Max(1, StrToIntDef(Low, 1))
+      Page := PageNumber(Low)
     else
       Text := Trim(Text + ' ' + W[k]);
   end;
@@ -472,6 +496,7 @@ var
   CR: PClimbRunRec;
   R: PClimbTime;
   Name, Note, Gap: AnsiString;
+  Pending, Replaced: Boolean;
 begin
   Name := E.ClimbAccountName(AccountId);
   Rec := E.DB.Climb.Find(AccountId, Mode, Map);
@@ -524,9 +549,13 @@ begin
   Page := EnsureRange(Page, 1, Pages);
   First := (Page - 1) * PerPage;
   Row(E, Slot, ['#', 'Time', 'vs best', 'Run', 'Set on'], CLIMB_ME_COLS, CLR_SUBHEADER);
+  Pending := False;
+  Replaced := False;
   for k := First to Min(n, First + PerPage) - 1 do
   begin
     CR := E.DB.Climb.Run(Runs[k]);
+    Pending := Pending or (CR^.Status = CLIMB_PENDING);
+    Replaced := Replaced or (CR^.Status = CLIMB_SUPERSEDED);
     if CR^.Ticks = Best then
       Gap := ''
     else
@@ -542,6 +571,7 @@ begin
     Row(E, Slot, [IntToStr(k + 1), FormatClimbTicks(CR^.Ticks) + ClimbRunMark(CR^), Gap, '#' + IntToStr(CR^.RunId), Note],
       CLIMB_ME_COLS, Color);
   end;
+  ClimbMarksLegend(E, Slot, Pending, Replaced);
   PageHint(E, Slot, Page, Pages, 'runs');
   Out(E, Slot, 'Every timed finish is saved. !topruns lists the runs of every player.', CLR_HINT);
   Remember(E, Slot, QK_CLIMBME, Format('%d|%d|%s', [Mode, AccountId, Map]), Page, Pages);
@@ -773,12 +803,13 @@ end;
 
 procedure CmdClimbProfile(E: TZSEngine; Slot, Idx: LongInt; Admin: Boolean; RankedLookup: Boolean = False);
 var
-  k, Id, Maps, Rank: LongInt;
+  k, Id, Maps, Rank, Finished, Firsts, Top3: LongInt;
   Points: Double;
   P: PPlayerProfile;
   R: PClimbTime;
   Account: TClimbAccount;
-  Place: AnsiString;
+  Place, Low: AnsiString;
+  Tried, Done: TStringList;
 begin
   if not E.DB.Valid(Idx) then
   begin
@@ -789,14 +820,43 @@ begin
     Exit;
   P := E.DB.Profiles[Idx];
   Id := P^.ID;
-  Maps := 0;
   Account := E.ClimbAccountOf(Id);
-  for k := 0 to E.DB.Climb.Places - 1 do
-  begin
-    R := E.DB.Climb[k];
-    { the maps tried that count, as the maps finished do (RankedMaps = marked: the ones that give points) }
-    if (R <> nil) and (R^.AccountId = Id) and (R^.Mode = CLIMB_PURE) and E.ClimbMapCounted(E.DB.FindMap(R^.MapName, False)) then
-      Inc(Maps);
+  { 7.9.0 (audit CMD-09): the counts of the profile on the website (pages/player.php) - the maps finished in any mode
+    of the maps tried, each map once, and the first places of every mode, of the maps that count (RankedMaps =
+    marked: the ones that give points); the places 1-3 of every map and mode, as its podium }
+  Firsts := 0;
+  Top3 := 0;
+  Tried := TStringList.Create;
+  Done := TStringList.Create;
+  try
+    Tried.Sorted := True;
+    Tried.Duplicates := dupIgnore;
+    Done.Sorted := True;
+    Done.Duplicates := dupIgnore;
+    for k := 0 to E.DB.Climb.Places - 1 do
+    begin
+      R := E.DB.Climb[k];
+      if (R = nil) or (R^.AccountId <> Id) then
+        Continue;
+      if (R^.BestTicks > 0) and (R^.Rank >= 1) and (R^.Rank <= 3) then
+        Inc(Top3);
+      if not E.ClimbMapCounted(E.DB.FindMap(R^.MapName, False)) then
+        Continue;
+      Low := LowerCase(R^.MapName);
+      if (R^.Attempts > 0) or (R^.BestTicks > 0) then
+        Tried.Add(Low);
+      if R^.BestTicks > 0 then
+      begin
+        Done.Add(Low);
+        if R^.Rank = 1 then
+          Inc(Firsts);
+      end;
+    end;
+    Maps := Tried.Count;
+    Finished := Done.Count;
+  finally
+    Tried.Free;
+    Done.Free;
   end;
   Header(E, Slot, 'Climb: ' + P^.ActiveName, LINE_W);
   Rank := E.ClimbAccountRank(Id, CLIMB_PURE, Points);
@@ -807,8 +867,8 @@ begin
   Row(E, Slot, ['Points: ' + FloatStr(Points, 1) + Place,
     'SAVE / coop points: ' + FloatStr(Account.Save, 1) + ' / ' + FloatStr(Account.Coop, 1),
     'Climbed: ' + FormatDuration(P^.ClimbSeconds)], COLS3, CLR_RANK_LINE);
-  Row(E, Slot, ['Maps finished: ' + Num(Account.Maps) + ' of ' + Num(Maps) + ' tried', 'Map records: ' + Num(Account.Records),
-    'Top 3 places: ' + Num(Account.Top3)], COLS3, CLR_TOP1);
+  Row(E, Slot, ['Maps finished: ' + Num(Finished) + ' of ' + Num(Max(Maps, Finished)) + ' tried', 'Map records: ' + Num(Firsts),
+    'Top 3 places: ' + Num(Top3)], COLS3, CLR_TOP1);
   Row(E, Slot, ['Attempts: ' + Num(P^.ClimbAttempts) + ', finished ' + Num(P^.ClimbFinishes), 'Resets (R): ' + Num(P^.ClimbResets),
     'Mode now: ' + ClimbModeName(ClimbModeNow(E, Id))], COLS3, CLR_ACTIVITY);
 end;
@@ -941,31 +1001,32 @@ begin
   E.DB.TouchMap(M);
 end;
 
-{ accounts by points, the most first (a shell sort: no quadratic time on many accounts) }
-procedure ClimbSortByPoints(var Ids: TIntArray; var Pts: array of Double; n: LongInt);
+{ accounts in the order of the climb rankings (7.9.0, audit CMD-02: ClimbBefore - the points to a millionth, the records
+  of the mode, the account number - the order of the website, so every list and place agrees; a shell sort: no
+  quadratic time on many accounts, and the order is total, so it does not matter that it is not stable) }
+procedure ClimbSortByPoints(var Ids: TIntArray; var Pts: array of Double; var Recs: TIntArray; n: LongInt);
 var
-  Gap, i, j, TI: LongInt;
-  TP: Double;
+  Keys: array of Int64;
+  Tag: TIntArray;
+  Old: array of Double;
+  i: LongInt;
 begin
-  Gap := n div 2;
-  while Gap > 0 do
+  { review PP-05: each key once (ClimbSortAccounts), not at every comparison; the points follow their accounts }
+  Keys := nil;
+  Tag := nil;
+  Old := nil;
+  SetLength(Keys, n);
+  SetLength(Tag, n);
+  SetLength(Old, n);
+  for i := 0 to n - 1 do
   begin
-    for i := Gap to n - 1 do
-    begin
-      TP := Pts[i];
-      TI := Ids[i];
-      j := i;
-      while (j >= Gap) and (Pts[j - Gap] < TP) do
-      begin
-        Pts[j] := Pts[j - Gap];
-        Ids[j] := Ids[j - Gap];
-        Dec(j, Gap);
-      end;
-      Pts[j] := TP;
-      Ids[j] := TI;
-    end;
-    Gap := Gap div 2;
+    Keys[i] := ClimbPointsKey(Pts[i]);
+    Tag[i] := i;
+    Old[i] := Pts[i];
   end;
+  ClimbSortAccounts(Keys, Recs, Ids, Tag, n);
+  for i := 0 to n - 1 do
+    Pts[i] := Old[Tag[i]];
 end;
 
 { the players by the points of their climb times }
@@ -973,32 +1034,30 @@ type TClimbScores = array of Double;
 
 function ClimbRankOrder(E: TZSEngine; Mode: LongInt; out Ids: TIntArray; out Pts: TClimbScores): LongInt;
 var
-  n, k: LongInt;
-  A: TClimbAccount;
+  n, k, R: LongInt;
+  Recs: TIntArray;
   V: Double;
 begin
   n := 0;
   Ids := nil;
   Pts := nil;
+  Recs := nil;
   SetLength(Ids, E.DB.ProfileCount);
   SetLength(Pts, E.DB.ProfileCount);
+  SetLength(Recs, E.DB.ProfileCount);
   for k := 0 to E.DB.ProfileCount - 1 do
     if E.DB.Valid(k) then
     begin
-      A := E.ClimbAccountOf(E.DB.Profiles[k]^.ID);
-      if Mode = CLIMB_SAVE then
-        V := A.Save
-      else if Mode = CLIMB_COOP then
-        V := A.Coop
-      else
-        V := A.Pure;
-      if V <= 0 then
+      E.ClimbScore(E.DB.Profiles[k]^.ID, Mode, V, R);
+      { the accounts ClimbAccountRank places (points to a millionth above 0) }
+      if ClimbPointsKey(V) <= 0 then
         Continue;
       Pts[n] := V;
       Ids[n] := E.DB.Profiles[k]^.ID;
+      Recs[n] := R;
       Inc(n);
     end;
-  ClimbSortByPoints(Ids, Pts, n);
+  ClimbSortByPoints(Ids, Pts, Recs, n);
   Result := n;
 end;
 
@@ -1023,28 +1082,40 @@ begin
   Count := ClimbRankOrder(E, CLIMB_PURE, Ids, Points);
   if Place > Count then
   begin
-    RankRefusal := Format('The PURE climb ranking has %d places.', [Count]);
+    RankRefusal := RankSizeText('PURE climb ranking', Count);
     Exit(-1);
   end;
   Result := E.DB.IndexOfId(Ids[Place - 1]);
 end;
 
-procedure ClimbRankList(E: TZSEngine; Slot, Mode, Page: LongInt);
+{ Mark (7.9.0): a place to show - its page when Page is 0 - and to mark with <*>; a place past the end is the last }
+procedure ClimbRankList(E: TZSEngine; Slot, Mode, Page: LongInt; Mark: LongInt = 0);
 var
   Ids: TIntArray;
   Pts: TClimbScores;
   n, k, PerPage, Pages, First, Viewer, Color, Id: LongInt;
   A: TClimbAccount;
   T: Double;
+  Suffix: AnsiString;
 begin
   n := ClimbRankOrder(E, Mode, Ids, Pts);
   if n = 0 then
   begin
-    Out(E, Slot, 'Nobody has climb points yet.', CLR_HEADER);
+    { 7.9.0 (audit CMD-25): the mode that has none, when it is not PURE }
+    if Mode = CLIMB_PURE then
+      Out(E, Slot, 'Nobody has climb points yet.', CLR_HEADER)
+    else
+      Out(E, Slot, Format('Nobody has %s points yet.', [ClimbModeTitle(Mode)]), CLR_HEADER);
     Exit;
   end;
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Pages := PageCount(n, PerPage);
+  if Mark > 0 then
+  begin
+    Mark := Min(Mark, n);
+    if Page <= 0 then
+      Page := (Mark - 1) div PerPage + 1;
+  end;
   Page := EnsureRange(Page, 1, Pages);
   First := (Page - 1) * PerPage;
   Viewer := ClimbViewerId(E, Slot);
@@ -1058,8 +1129,15 @@ begin
     Id := Ids[k];
     A := E.ClimbAccountOf(Id);
     T := Pts[k];
+    Suffix := '';
     if Id = Viewer then
       Color := CLR_YOU
+    else if k + 1 = Mark then
+    begin
+      { the place asked for, marked as !topi marks it on the ranking of other servers (the own row has its colour) }
+      Color := CLR_SUBHEADER;
+      Suffix := ' <*>';
+    end
     else if k = 0 then
       Color := CLR_TOP1
     else if k = 1 then
@@ -1070,12 +1148,109 @@ begin
       Color := CLR_OTHER_ROW;
     if Mode = CLIMB_PURE then
       Row(E, Slot, [IntToStr(k + 1), Clip(E.ClimbAccountName(Id), 24), FloatStr(T, 1), Num(A.Maps), Num(A.Records),
-        Num(A.Top3)], CLIMB_RANK_COLS, Color)
+        Num(A.Top3) + Suffix], CLIMB_RANK_COLS, Color)
     else
-      Row(E, Slot, [IntToStr(k + 1), Clip(E.ClimbAccountName(Id), 24), FloatStr(T, 1), '', '', ''], CLIMB_RANK_COLS, Color);
+      Row(E, Slot, [IntToStr(k + 1), Clip(E.ClimbAccountName(Id), 24), FloatStr(T, 1), '', '', Suffix], CLIMB_RANK_COLS, Color);
   end;
   PageHint(E, Slot, Page, Pages, 'players');
   Remember(E, Slot, QK_CLIMBRANK, IntToStr(Mode), Page, Pages);
+end;
+
+{ 7.9.0: on a climb server that does not count combat (CountCombatStats = 0) the ranking of the points is the climb
+  ranking (PURE), as on the website: !toppoints, !topp, !topi, !topid and !topme - and !top where TopCommand = points
+  leaves !top to the ranking - list and place the climb points. The points of combat do not move there, so their
+  ranking showed a player or two with numbers that meant nothing. With CountCombatStats = 1 they keep the ranking of
+  combat, and the climb ranking is !climbtop. A list of metrics (!toppoints kills) stays !topby, as everywhere. }
+function ClimbPointsCommand(E: TZSEngine; Slot: LongInt; const Cmd, Arg, Rest: AnsiString; Admin: Boolean): Boolean;
+var
+  Idx, N: LongInt;
+
+  { the place of a profile on the PURE ranking, as the list counts it (the order of ClimbAccountRank and of the
+    website: the points, the records, the account number); 0 = none }
+  function PlaceOf(Index: LongInt): LongInt;
+  var
+    Ids: TIntArray;
+    Pts: TClimbScores;
+    k, Count: LongInt;
+  begin
+    Result := 0;
+    Count := ClimbRankOrder(E, CLIMB_PURE, Ids, Pts);
+    for k := 0 to Count - 1 do
+      if Ids[k] = E.DB.Profiles[Index]^.ID then
+        Exit(k + 1);
+  end;
+
+  procedure Around(Index: LongInt; const Missing: AnsiString);
+  var
+    Place: LongInt;
+  begin
+    Place := PlaceOf(Index);
+    if Place > 0 then
+      ClimbRankList(E, Slot, CLIMB_PURE, 0, Place)
+    else
+      Out(E, Slot, Missing, CLR_WARN);
+  end;
+
+begin
+  Result := E.ClimbOn and not E.Cfg.ClimbCountCombat and ((Cmd = 'top') or (Cmd = 'toppoints') or (Cmd = 'topp') or
+    (Cmd = 'topi') or (Cmd = 'topid') or (Cmd = 'topme'));
+  if not Result then
+    Exit;
+  if ((Cmd = 'top') or (Cmd = 'toppoints')) and (Rest <> '') and (StrToIntDef(Rest, 1) > 0) and (StrToIntDef(Rest, -1) <= 0)
+    and not AllDigits(Rest) and IsPlayerMetricList(Rest) and not OnlineNameIs(E, Rest) then
+    Exit(False);
+  if not HeavyAllowed(E, Slot, Admin) then
+    Exit;
+  if (Cmd = 'top') or (Cmd = 'toppoints') then
+  begin
+    if Rest = '' then
+      ClimbRankList(E, Slot, CLIMB_PURE, 1)
+    { a whole number is a page: 0 and below the first, one too big the last (audit CMD-19) }
+    else if IsWholeNumber(Rest) then
+      ClimbRankList(E, Slot, CLIMB_PURE, PageNumber(Rest))
+    else
+    begin
+      Idx := FindProfileText(E, Rest, Slot);
+      if E.DB.Valid(Idx) then
+        Around(Idx, E.DB.Profiles[Idx]^.ActiveName + ' has no climb points yet.')
+      else
+        NotFound(E, Slot);
+    end;
+  end
+  else if Cmd = 'topp' then
+    ClimbRankList(E, Slot, CLIMB_PURE, PageNumber(Arg))
+  else if Cmd = 'topi' then
+    ClimbRankList(E, Slot, CLIMB_PURE, 0, PageNumber(Arg))
+  else if Cmd = 'topme' then
+  begin
+    { !topme <player> is the place of that player, as !top <player> (audit CMD-18) }
+    Idx := TargetIndex(E, Slot, Rest);
+    if E.DB.Valid(Idx) and (Rest <> '') then
+      Around(Idx, E.DB.Profiles[Idx]^.ActiveName + ' has no climb points yet.')
+    else if E.DB.Valid(Idx) then
+      Around(Idx, 'You have no climb points yet: a finish in PURE on a map that gives points brings them.')
+    else if (Rest = '') and (OwnRefusal = '') then
+      Out(E, Slot, 'You have no climb points yet.', CLR_WARN)
+    else
+      NotFound(E, Slot);
+  end
+  else
+  begin
+    { !topid [slot]: the player in that slot, else the caller; #id is an account, any other text no slot (CMD-18) }
+    Idx := -1;
+    if (Arg <> '') and (Arg[1] = '#') then
+      Idx := TargetIndex(E, Slot, Arg)
+    else if (Arg = '') or AllDigits(Arg) then
+    begin
+      N := StrToIntDef(Arg, Slot);
+      if E.SlotValid(N) and E.Live[N].Human then
+        Idx := E.Identity.ProfileIndex(N);
+    end;
+    if E.DB.Valid(Idx) then
+      Around(Idx, E.DB.Profiles[Idx]^.ActiveName + ' has no climb points yet.')
+    else
+      Out(E, Slot, 'Usage: !topid <player slot number>, or !topid #<account number>', CLR_WARN);
+  end;
 end;
 
 function ClimbMapSort(const Text: AnsiString; out Mode: LongInt; out Asc: Boolean): Boolean;
@@ -1094,14 +1269,18 @@ begin
   else Result := False;
 end;
 
-procedure ClimbTopMaps(E: TZSEngine; Slot: LongInt; const Order: AnsiString; Page: LongInt; NearMap: LongInt = -1);
+{ NearMap: the page of that map; Mark (7.9.0): the page of that place when Page is 0 (!topmapsi), a place past the end
+  the last; both marked <*>, the map being played <actual> (as the lists of maps of a server without Climb) }
+procedure ClimbTopMaps(E: TZSEngine; Slot: LongInt; const Order: AnsiString; Page: LongInt; NearMap: LongInt = -1;
+  Mark: LongInt = 0);
 const
   Widths: array[0..5] of LongInt = (6,30,10,15,15,18);
 var
   Maps, Sorted: TIntArray;
   Times: array of TClimbApprovedTimes;
-  k, m, n, i, Mode, Pages, PerPage: LongInt;
+  k, m, n, i, Mode, Pages, PerPage, MarkRow, Color: LongInt;
   Asc: Boolean;
+  Suffix, OrderText: AnsiString;
   function TimeText(Ticks: LongInt): AnsiString;
   begin
     if Ticks = 0 then Result := '-' else Result := FormatClimbTicks(Ticks);
@@ -1131,20 +1310,42 @@ begin
   Sorted := OrderedRows(n);
   PerPage := Max(5,E.Cfg.TopDisplayLinesCount);
   Pages := PageCount(n,PerPage);
+  MarkRow := 0;
   if NearMap >= 0 then begin
     k := 0;
     while (k < n) and (Maps[Sorted[k]] <> NearMap) do Inc(k);
     if k = n then begin Out(E,Slot,'No climb attempts on that map yet.',CLR_WARN); Exit; end;
     Page := 1 + k div PerPage;
+    MarkRow := k + 1;
+  end
+  else if Mark > 0 then begin
+    MarkRow := Min(Mark, n);
+    if Page <= 0 then Page := 1 + (MarkRow - 1) div PerPage;
   end;
   Page := EnsureRange(Page,1,Pages);
-  Header(E,Slot,Format('Top Climb Maps - %s [Page %d/%d]',[Order,Page,Pages]),LINE_W);
+  { 7.9.0 (review of CMD-20): the order in words, not the key it was asked by }
+  if (Mode < 0) and Asc then
+    OrderText := 'fewest caps first'
+  else if Mode < 0 then
+    OrderText := 'most caps first'
+  else if Asc then
+    OrderText := 'fastest ' + ClimbModeTitle(Mode) + ' WR first'
+  else
+    OrderText := 'slowest ' + ClimbModeTitle(Mode) + ' WR first';
+  Header(E,Slot,Format('Top Climb Maps - %s [Page %d/%d]',[OrderText,Page,Pages]),LINE_W);
   Row(E,Slot,['#','Map','Caps','PURE WR','SAVE WR','COOP WR'],Widths,CLR_SUBHEADER);
   for k := (Page-1)*PerPage to Min(Page*PerPage,n)-1 do begin
     i := Sorted[k]; m := Maps[i];
+    Suffix := '';
+    Color := RowColor(k+1,m=E.Match.MapIndex);
+    if m = E.Match.MapIndex then Suffix := ' <actual>';
+    if k + 1 = MarkRow then begin
+      Suffix := Suffix + ' <*>';
+      if m <> E.Match.MapIndex then Color := CLR_SUBHEADER;
+    end;
     Row(E,Slot,[IntToStr(k+1),Clip(E.DB.Maps[m].MapName,28),Num(E.DB.Maps[m].ClimbFinishes),
-      TimeText(Times[i][CLIMB_PURE]),TimeText(Times[i][CLIMB_SAVE]),TimeText(Times[i][CLIMB_COOP])],
-      Widths,RowColor(k+1,m=E.Match.MapIndex));
+      TimeText(Times[i][CLIMB_PURE]),TimeText(Times[i][CLIMB_SAVE]),TimeText(Times[i][CLIMB_COOP]) + Suffix],
+      Widths,Color);
   end;
   Out(E,Slot,'WR = approved time. !topmapsby capsasc | capsdesc | timeasc | timedesc',CLR_HINT);
   PageHint(E,Slot,Page,Pages,'maps');
@@ -1219,6 +1420,7 @@ var
   k, n, PerPage, Pages, First: LongInt;
   CR: PClimbRunRec;
   Note: AnsiString;
+  Pending, Replaced: Boolean;
 begin
   Ids := nil;
   SetLength(Ids, E.DB.Climb.RunPlaces);
@@ -1243,6 +1445,8 @@ begin
   First := (Page - 1) * PerPage;
   Header(E, Slot, Format('Recent climb bests [Page %d/%d] (%d)', [Page, Pages, n]), LINE_W);
   Row(E, Slot, ['Run', 'Map', 'Mode', 'Player', 'Time', 'When'], CLIMB_RECENT_COLS, CLR_SUBHEADER);
+  Pending := False;
+  Replaced := False;
   for k := First to Min(n, First + PerPage) - 1 do
   begin
     CR := E.DB.Climb.Run(Ids[k]);
@@ -1251,8 +1455,10 @@ begin
     Note := DateText(CR^.Date, 'yyyy-mm-dd hh:nn');
     if CR^.Flags and CRF_WR <> 0 then
       Note := Note + ' record';
-    if CR^.Status = CLIMB_PENDING then
-      Note := Note + ' ?';
+    { a run that waits (?) and one replaced while it waited (~), as !topruns marks them }
+    Note := Note + ClimbRunMark(CR^);
+    Pending := Pending or (CR^.Status = CLIMB_PENDING);
+    Replaced := Replaced or (CR^.Status = CLIMB_SUPERSEDED);
     if CR^.Flags and CRF_WR <> 0 then
       Row(E, Slot, ['#' + IntToStr(CR^.RunId), Clip(CR^.MapName, 20), ClimbModeName(CR^.Mode), Clip(CR^.PlayerName, 18),
         FormatClimbTicks(CR^.Ticks), Note + ClimbRouteNote(CR)], CLIMB_RECENT_COLS, CLR_TOP1)
@@ -1260,6 +1466,7 @@ begin
       Row(E, Slot, ['#' + IntToStr(CR^.RunId), Clip(CR^.MapName, 20), ClimbModeName(CR^.Mode), Clip(CR^.PlayerName, 18),
         FormatClimbTicks(CR^.Ticks), Note + ClimbRouteNote(CR)], CLIMB_RECENT_COLS, CLR_OTHER_ROW);
   end;
+  ClimbMarksLegend(E, Slot, Pending, Replaced);
   PageHint(E, Slot, Page, Pages, 'runs');
   Remember(E, Slot, QK_CLIMBRECENT, '', Page, Pages);
 end;
@@ -1370,6 +1577,8 @@ begin
   begin
     if RunId = 0 then
       Out(E, Slot, 'No coop run yet. On a coop map: carry the flag, throw it to a mate, cap it together.', CLR_HINT)
+    else if CR = nil then
+      Out(E, Slot, Format('No run #%d.', [RunId]), CLR_WARN)
     else
       Out(E, Slot, Format('Run #%d is no coop run.', [RunId]), CLR_WARN);
     Exit;
@@ -1394,6 +1603,12 @@ var
   Sub, What: AnsiString;
   Now, Kind: LongInt;
 begin
+  { 7.9.0 (audit CMD-23): the marker and the trail are drawn for a player in the game }
+  if not E.SlotValid(Slot) then
+  begin
+    Out(E, Slot, Format('!%s is for players on the server.', [Cmd]), CLR_WARN);
+    Exit;
+  end;
   if Cmd = 'race' then
     Now := E.ClimbRaceKind(Slot)
   else
@@ -1428,7 +1643,8 @@ begin
     E.ClimbRaceSet(Slot, Kind);
     if Kind = 0 then
       Out(E, Slot, 'Race marker off.', CLR_GOOD)
-    else
+    { in PURE mode without a replay the engine said that the marker shows once there is one: no second line }
+    else if (E.ClimbModeOf(Slot) <> CLIMB_PURE) or E.ClimbRaceHasReplay(Slot, Kind) then
     begin
       if Kind = RACE_PB then
         Sub := 'PB'
@@ -1443,6 +1659,9 @@ begin
     E.ClimbTrailSet(Slot, Kind);
     if Kind = 0 then
       Out(E, Slot, 'Trail off.', CLR_GOOD)
+    else if not E.ClimbRaceHasReplay(Slot, Kind) then
+      Out(E, Slot, Format('No replay of %s on this map yet: the trail shows once there is one (!trail off).', [What]),
+        CLR_HINT)
     else
       Out(E, Slot, Format('Trail on: dots along the way of %s. !trail off.', [What]), CLR_GOOD);
   end;
@@ -1884,7 +2103,11 @@ begin
     Section(E, Slot, 'Profiles and lists', LINE_W);
     CmdGrid(E, Slot, ['!status [p]', '!statsi n*', '!ranki n*', '!statusi n*', '!sessioni n*', '!zs_search t*',
       '!times [save|coop] [map] [pg]', '!mytimes [save|coop] [p] [pg]', '!topmapsi n*', '!activity'], 5, LINE_W div 5, WHITE);
-    Out(E, Slot, 'Profile commands ending in i take a position on the PURE !climbtop list.', CLR_HINT);
+    { 7.9.0 (review U-02): an "i" command takes a place of the ranking of !toppoints and !topi (PositionIndex) - the
+      PURE one here: the whole climb help is the one of a server that counts no combat (with CountCombatStats = 1
+      !zitro all is the help of combat) }
+    Out(E, Slot, 'Profile commands ending in i take a place on !toppoints and !topi: the PURE ranking of !climbtop.',
+      CLR_HINT);
     if Slot > 0 then AccountHelp(E, Slot);
   end;
 
@@ -1975,6 +2198,8 @@ end;
 
 function ClimbCommand(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; const W: TStringArray; const Rest: AnsiString;
   Admin: Boolean): Boolean;
+const
+  TOPMAPSBY_USAGE = 'Usage: !topmapsby caps|time|pure|save|coop [asc|desc] [page], e.g. !topmapsby capsdesc';
 var
   k, Mode, Page: LongInt;
   Asc: Boolean;
@@ -1988,29 +2213,35 @@ begin
   end;
   if E.ClimbOn and ((Cmd='topmaps') or (Cmd='topmapsp') or (Cmd='topmapsi')) then begin
     if not HeavyAllowed(E,Slot,Admin) then Exit;
-    Page := StrToIntDef(Rest,1);
-    if Cmd='topmapsi' then Page := 1+(Max(1,Page)-1) div Max(5,E.Cfg.TopDisplayLinesCount);
-    if (Cmd='topmaps') and (Rest<>'') and not AllDigits(Rest) then begin
+    { 7.9.0: a whole number is a page, 0 and below the first (audit CMD-19); !topmapsi <n> and !topmaps <map> mark
+      their row (CMD-21) }
+    if (Cmd='topmaps') and (Rest<>'') and not IsWholeNumber(Rest) then begin
       k := FindMapText(E,Rest);
       if k < 0 then Out(E,Slot,'Map not found: '+Clip(Rest,LINE_W-15),CLR_BAD)
       else ClimbTopMaps(E,Slot,'capsdesc',1,k);
-    end else ClimbTopMaps(E,Slot,'capsdesc',Page);
+    end else if Cmd='topmapsi' then ClimbTopMaps(E,Slot,'capsdesc',0,-1,PageNumber(Rest))
+    else ClimbTopMaps(E,Slot,'capsdesc',PageNumber(Rest));
   end else if E.ClimbOn and (Cmd='topmapsby') then begin
-    if (Rest='') or SameText(Rest,'help') then begin
+    { 7.9.0 (audit CMD-20): "pure desc" is "puredesc", as the help says; one usage; a page below 1 is the first }
+    Metric := '';
+    if Length(W) > 1 then Metric := LowerCase(W[1]);
+    k := 2;
+    if (Length(W) > 2) and ((LowerCase(W[2]) = 'asc') or (LowerCase(W[2]) = 'desc')) then begin
+      Metric := Metric + LowerCase(W[2]);
+      k := 3;
+    end;
+    if (Metric='') or (Metric='help') then begin
       Out(E,Slot,'!topmapsby capsasc | capsdesc | timeasc | timedesc [page]',CLR_HINT);
       Out(E,Slot,'time = approved PURE WR. Also: pure, save, coop with asc or desc.',CLR_HINT);
-    end else begin
-      Metric := LowerCase(W[1]);
-      if not ClimbMapSort(Metric,Mode,Asc) then
-      begin
-        if E.Cfg.ClimbCountCombat then Exit(False);
-        Out(E, Slot, 'Usage: !topmapsby caps|time|pure|save|coop with asc or desc, e.g. capsdesc', CLR_WARN);
-        Exit;
-      end;
+    end else if not ClimbMapSort(Metric,Mode,Asc) then begin
+      if E.Cfg.ClimbCountCombat then Exit(False);
+      Out(E, Slot, TOPMAPSBY_USAGE, CLR_WARN);
+    end else if (Length(W) > k + 1) or ((Length(W) > k) and not IsWholeNumber(W[k])) then
+      Out(E, Slot, TOPMAPSBY_USAGE, CLR_WARN)
+    else if HeavyAllowed(E,Slot,Admin) then begin
       Page := 1;
-      if Length(W)>2 then Page := StrToIntDef(W[2],0);
-      if (Page<1) or (Length(W)>3) then Out(E,Slot,'Usage: !topmapsby <metric> [page]',CLR_WARN)
-      else if HeavyAllowed(E,Slot,Admin) then ClimbTopMaps(E,Slot,Metric,Page);
+      if Length(W) > k then Page := PageNumber(W[k]);
+      ClimbTopMaps(E,Slot,Metric,Page);
     end;
   end else if (Cmd = 'top') and E.ClimbOn and E.Cfg.ClimbTopCommand then
     CmdClimbTop(E, Slot, W)

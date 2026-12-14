@@ -601,6 +601,137 @@ begin
   P^.Weapons[WSLOT_FISTS].Hits := 5;
 end;
 
+{ 7.9.0 (review PP-06): a second of a server without Climb counts as before - the activity and the play time of the day
+  by the players in the game while the statistics count, a player of the day by his day of combat (Period), nothing
+  without the statistics, and no account gets the mark of the climb (ClimbDayKey) }
+procedure CheckDayCounts;
+var
+  Act0, Act1: Int64;
+  D0, D1: TDailyStat;
+  Humans, Fresh, Joined, Keep, Day0, Marks: LongInt;
+  On: Boolean;
+
+  function Activity: Int64;
+  var
+    h: LongInt;
+  begin
+    Result := 0;
+    for h := 0 to 23 do
+      Inc(Result, Engine.DB.Server.HourlyActivity[h]);
+  end;
+
+  function Today: TDailyStat;
+  var
+    n: LongInt;
+  begin
+    FillChar(Result, SizeOf(Result), 0);
+    n := Length(Engine.DB.Server.Daily);
+    if (n > 0) and (Engine.DB.Server.Daily[n - 1].Day = DayKey(Now)) then
+      Result := Engine.DB.Server.Daily[n - 1];
+  end;
+
+  { the players in the game with an account: those their day of combat has not counted today (Fresh, the new accounts
+    among them Joined) and the marks of the climb; Age: the first of them as if he had not played today yet }
+  procedure Players(Age: Boolean);
+  var
+    S, Idx: LongInt;
+    P: PPlayerProfile;
+  begin
+    Fresh := 0;
+    Joined := 0;
+    Marks := 0;
+    for S := 1 to MAX_PLAYERS do
+      if Engine.Live[S].Active and Engine.Live[S].Human and (Engine.Live[S].Team <> TEAM_SPEC) then
+      begin
+        Idx := Engine.Identity.StatsIndex(S);
+        if not Engine.DB.Valid(Idx) then
+          Continue;
+        P := Engine.DB.Profiles[Idx];
+        if Age then
+        begin
+          P^.Period[0].Key := Day0 - 1;
+          Age := False;
+        end;
+        if P^.Period[0].Key <> Day0 then
+        begin
+          Inc(Fresh);
+          if P^.RegisterTime >= Trunc(Now) then
+            Inc(Joined);
+        end;
+        if P^.ClimbDayKey <> 0 then
+          Inc(Marks);
+      end;
+  end;
+
+  procedure Tick;
+  var
+    Ev: TZSEvent;
+    T: LongInt;
+  begin
+    Ev := NewEvent(zeTick);
+    EnterCriticalSection(Engine.StateLock);
+    try
+      for T := 1 to 4 do
+        Ev.I[T - 1] := Engine.Match.TeamScore[T];
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    Ev.I[4] := 600;
+    Push(Ev);
+    WaitProcessed;
+  end;
+
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Keep := Engine.Cfg.MinHumansForStats;
+    Engine.Cfg.MinHumansForStats := 1;
+    Day0 := DayKey(Now);
+    Humans := Engine.HumansPlaying;
+    On := Engine.StatsOn;
+    Players(True);
+    Act0 := Activity;
+    D0 := Today;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Tick;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act1 := Activity;
+    D1 := Today;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check(Format('7.9.0 PP-06: without Climb a second counts as before - activity and play time +%d (%d, %d), players ' +
+    'of the day +%d, new +%d (%d, %d)', [Humans, Act1 - Act0, D1.PlaySeconds - D0.PlaySeconds, Fresh, Joined,
+    D1.Uniques - D0.Uniques, D1.NewPlayers - D0.NewPlayers]), (DayKey(Now) <> Day0) or (On and (Humans > 0) and
+    (Fresh > 0) and (Act1 - Act0 = Humans) and (D1.PlaySeconds - D0.PlaySeconds = Humans) and
+    (D1.Uniques - D0.Uniques = Fresh) and (D1.NewPlayers - D0.NewPlayers = Joined)));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.MinHumansForStats := Humans + 1;
+    Players(True);
+    Act0 := Activity;
+    D0 := Today;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Tick;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act1 := Activity;
+    D1 := Today;
+    Players(False);
+    Engine.Cfg.MinHumansForStats := Keep;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('7.9.0 PP-06: without Climb and below MinHumansForStats a second counts nothing, and no account has a mark of ' +
+    'the climb', (DayKey(Now) <> Day0) or ((Act1 = Act0) and (D1.PlaySeconds = D0.PlaySeconds) and
+    (D1.Uniques = D0.Uniques) and (Marks = 0)));
+end;
+
 var
   Root, L, H: AnsiString;
   A, B, C: PPlayerProfile;
@@ -745,6 +876,25 @@ begin
   Check('!topseason fits', Has('Season 1') and Fits);
   Run('/topseason 7');
   Check('!topseason of a season that is not archived', Has('No archived season'));
+  { 7.9.0 (audit CMD-08): the number of the running season is that season, as !seasons lists it ("1*") }
+  Run('/topseason ' + IntToStr(Engine.DB.Server.SeasonId));
+  Check('!topseason <the running season>: that season', Has('Season ' + IntToStr(Engine.DB.Server.SeasonId) + ' - ends') and
+    not Has('No archived season') and Fits);
+  Run('/topseason -1');
+  Check('!topseason -1: what it takes', Has('Usage: !topseason [season id]') and Fits);
+  { CMD-14: the metrics of Climb are 0 without Climb - no list of them }
+  Run('/topby climbpoints');
+  Check('!topby climbpoints without Climb: said so, no list of zeros', Has('Climb metrics exist on a climb server only.') and
+    not Has('Top by'));
+  { CMD-19: a number is a page, below 1 the first - not a map }
+  Run('/topmaps 0');
+  Check('!topmaps 0: the first page of the maps', Has('[Page 1/') and not Has('Map not found') and Fits);
+  Run('/topmaps -1');
+  Check('!topmaps -1: the first page as well', Has('[Page 1/') and not Has('Map not found'));
+  { CMD-26: /balinfo where the mode has no teams answers as /bal and !bal }
+  RunBalanceInfo;
+  Check('/balinfo in deathmatch: no teams to balance, no card of empty teams',
+    Has('This game mode has no teams, so there is nothing to balance.') and not Has('Team Balance - details'));
   Run('/seasons');
   Check('!seasons fits', Has('1st place') and Fits and At(LineOf('1st place'), 31, '1st place'));
   Run('/zs_search ali');
@@ -2020,6 +2170,26 @@ begin
   Check('HTF advertises hold goals', Has('htfteamtime') and not Has('[Captures]') and not Has('bowtime') and Fits);
   Run('/session carl');
   Check('HTF session shows its hold points', Has('HTF Points:') and not Has('Caps:') and Fits);
+
+  { 7.9.0 (audit CMD-17): a weapon against itself is a row of its own, in both views of !matchup }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.DB.Server.Matchups[WEP_AK74, WEP_AK74] := 3;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Run('/matchup');
+  Check('!matchup: AK against AK is a row, without a winner', Has('AK vs AK') and Has('same weapon') and Fits);
+  Run('/matchup ak');
+  Check('!matchup ak: the AK-74 against itself is a row', Has('same weapon') and Fits);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.DB.Server.Matchups[WEP_AK74, WEP_AK74] := 0;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
+  CheckDayCounts;
 
   { ---- the whole run ---- }
   Ok := True;

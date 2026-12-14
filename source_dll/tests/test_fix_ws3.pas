@@ -421,12 +421,16 @@ begin
     PlayerAnswer('Frog') and not Has('!topby'));
   Run('/top Pika');
   Check('ZSC-03 !top Pika (one letter from "pila"): his place, no chainsaw kills', PlayerAnswer('Pika'));
+  { 7.9.0 (audit CMD-19): a number is a page - 0 and below the first, one too big the last - never a weapon }
   Run('/top 0');
-  Check('ZSC-03 !top 0: what !top takes, no USSOCOM kills', Has('Usage: !top [page]') and not Has('Top by ') and Fits);
+  Check('ZSC-03 !top 0: the first page, no USSOCOM kills', (Has('Top Ranking [Page 1/') or
+    Has('No players in the ranking yet.')) and not Has('Top by ') and not Has('Usage:') and Fits);
   Run('/top -3');
-  Check('ZSC-03 !top -3: what !top takes', Has('Usage: !top [page]') and not Has('Top by '));
+  Check('ZSC-03 !top -3: the first page', (Has('Top Ranking [Page 1/') or Has('No players in the ranking yet.')) and
+    not Has('Top by ') and not Has('Usage:'));
   Run('/top 99999999999');
-  Check('ZSC-03 !top with a number too big for a page: what !top takes', Has('Usage: !top [page]'));
+  Check('ZSC-03 !top with a number too big for a page: the last page', (Has('Top Ranking [Page ') or
+    Has('No players in the ranking yet.')) and not Has('Top by ') and not Has('Usage:'));
   Run('/top kills');
   Check('ZSC-03 !top kills: the list by the metric', Has('Top by Kills'));
   Run('/top frag');

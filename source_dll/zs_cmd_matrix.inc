@@ -662,7 +662,7 @@ end;
 function MxAccount(E: TZSEngine; Slot: LongInt; const Who: AnsiString; ByRank: Boolean; const Example: AnsiString): LongInt;
 begin
   if ByRank then
-    Result := IndexAtRank(E, Who)
+    Result := PositionIndex(E, Slot, Who)
   else
     Result := TargetIndex(E, Slot, Who);
   if E.DB.Valid(Result) then
@@ -692,7 +692,7 @@ begin
     Exit;
   end;
   if ByRank then
-    Idx := IndexAtRank(E, A.Who)
+    Idx := PositionIndex(E, Slot, A.Who)
   else
     Idx := TargetIndex(E, Slot, A.Who);
   if E.DB.Valid(Idx) then
@@ -2779,7 +2779,7 @@ begin
   end;
   if ByRank then
   begin
-    IA := IndexAtRank(E, A.Who);
+    IA := PositionIndex(E, Slot, A.Who);
     if not E.DB.Valid(IA) then
     begin
       NotFound(E, Slot);

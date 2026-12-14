@@ -117,3 +117,15 @@ function serve_icon_font(): void
     header('Content-Type: font/woff2');
     readfile($font);
 }
+
+// 7.9.0: the seconds of a time in a tooltip (assets/app.js, data-sec-tip on the body): on unless an admin switched it
+// off in Admin -> Settings -> Times
+function sec_tips_on(): bool
+{
+    return (read_json_file(site_state_path('times.json'), [], 4)['seconds_tip'] ?? true) !== false;
+}
+
+function sec_tips_save(bool $on): void
+{
+    write_site_file('times.json', json_encode(['seconds_tip' => $on], JSON_THROW_ON_ERROR));
+}

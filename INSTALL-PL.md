@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.8.1
+## ZitroStats 7.9.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,15 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.8.1 do 7.9.0
+
+Zmieniają się biblioteka, `main.pas` i strona. Proces rotacji map, baza danych i ustawienia gry zostają jak w 7.8.1.
+
+1. Wymień pliki strony. Nie ma nowych uprawnień do nadania.
+2. Zatrzymaj każdą grę, uruchom `upgrade-game` (albo ręcznie wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` i usuń `main.psb`) i uruchom ją ponownie; konsola pokaże `[ZitroStats] 7.9.0 started`. Gra z biblioteką 7.8.1 działa z nową stroną.
+
+**Co się zmienia.** Na serwerze Climb, który nie liczy walki (`[Climb] CountCombatStats = 0`), polecenia rankingu punktów pokazują ranking wspinaczki: `!toppoints`, `!topp`, `!topi`, `!topid`, `!topme`, `!topo` i `!zs_search` punkty i miejsca PURE z `!climbtop`; `!rank`, `!status` i powitanie zawsze miejsce PURE, a obok miejsce w trybie mapy, gdy je ma; `!topday`, `!topweek` i `!topmonth` wspinaczy dnia, tygodnia i miesiąca. Polecenia walki i rankingu umiejętności mówią, że serwer liczy wspinaczkę, `/bal`, `/mix` i `/swap` nikogo tam nie przenoszą, a `/move` przenosi gracza tylko do widzów albo do drużyny wspinaczy. Równe punkty wspinaczki są wszędzie ułożone jak na stronie (najpierw więcej rekordów PURE, potem starsze konto, z miejscami 1, 2, 3), a lista wspinaczy na stronie układa je tak samo. `!activity` liczy czas gry także na serwerze Climb, a karta `!climb` liczy mapy, rekordy i miejsca w top 3 jak profil na stronie. Odpowiedzi są jaśniejsze na każdym serwerze: `!topseason` z numerem trwającego sezonu go pokazuje, strona poniżej 1 to pierwsza strona, `!matchup` i `!matrix` pokazują pojedynki broni z tą samą bronią, `?` i `~` przy czasie mają objaśnienie, `!topmapsby pure desc` działa jak `puredesc`, a `!race` i `!trail` bez powtórki rekordu odpowiadają jedną linią. Na stronie czas po chwili pokazuje w dymku swoje sekundy (5:00.322 to 300.322 s; wyłącza to **Admin → Ustawienia → Czasy**), profil gracza wymienia dziesięć najczęściej używanych nicków, a wszystkie na osobnej stronie (z sortowaniem, po 25 na stronę), a profil na serwerze Climb pokazuje czas gry, pierwszą i ostatnią wizytę, nicki i osiągnięcia jak na serwerze bez Climba.
 
 ## Aktualizacja z 7.8.0 do 7.8.1
 

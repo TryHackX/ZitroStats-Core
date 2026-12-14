@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.8.1';
+  ZS_VERSION_STR = '7.9.0';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -536,6 +536,9 @@ type
     TimeOnSpectator: Int64;
     DaysPlayed: LongInt;
     LastDayKey: LongInt;
+    { 7.9.0 (review PP-06): the day a climb server last counted the account among the players of the day (Daily);
+      the periods of combat (Period) are not touched there }
+    ClimbDayKey: LongInt;
 
     { core combat }
     Points: LongInt;

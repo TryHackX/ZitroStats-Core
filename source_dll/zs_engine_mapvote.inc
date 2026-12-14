@@ -849,8 +849,8 @@ begin
       MVF_UNCAPPED_ALL: Why := 'Every map of the list has been finished';
       MVF_UNCAPPED_HERE: Why := 'Every map of the list has been finished by a player here';
       MVF_UNFINISHED: Why := 'You have no map you tried without a time';
-      MVF_EASY: Why := 'No map of the list is rated easy (difficulty 1-2)';
-      MVF_HARD: Why := 'No map of the list is rated hard (difficulty 3-6)';
+      MVF_EASY: Why := 'No map of the list is rated easy (difficulty 1-2) by the admins';
+      MVF_HARD: Why := 'No map of the list is rated hard (difficulty 3-6) by the admins';
       MVF_RATED: Why := 'No map of the list has 4 stars from the votes on the website yet';
       MVF_CHASE: Why := Format('None of your times is within %d%% of a record', [MV_CHASE_PERCENT]);
       MVF_RANKED: Why := 'No other map of the list gives points';

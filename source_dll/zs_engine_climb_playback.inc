@@ -251,7 +251,8 @@ begin
       Say(S, 'The race marker runs in PURE mode only.', CLR_HINT)
     else if (Length(Path.P) = 0) and not (((Kind = RACE_WR) and (FReadWr > 0)) or
              ((Kind = RACE_PB) and (FReadPb[S] > 0))) then
-      Say(S, Format('No replay of %s on this map yet: no race marker.', [RaceWhat(Kind)]), CLR_HINT);
+      Say(S, Format('No replay of %s on this map yet: the race marker shows once there is one (!race off).',
+        [RaceWhat(Kind)]), CLR_HINT);
   end;
   ClimbTrailSend(S);
 end;
@@ -502,7 +503,20 @@ begin
     Exit;
   FTrailKind[S] := Kind;
   ClimbRaceRetry(S, Kind);
-  ClimbRaceApply(S, False);
+  { 7.9.0 (review PP-04): quiet - !trail says what the trail shows (CmdClimbRace); the marker of !race is not its
+    matter }
+  ClimbRaceApply(S, True);
+end;
+
+{ 7.9.0 (audit CMD-23): what ClimbRaceApply tells the player when it is missing - a path of Kind, or its replay being
+  read - so !race and !trail say "on" only where there is something to show }
+function TZSEngine.ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
+begin
+  Result := False;
+  if not SlotValid(S) or (Kind = 0) then
+    Exit;
+  Result := (Length(ClimbRacePathFor(S, Kind).P) > 0) or ((Kind = RACE_WR) and (FReadWr > 0)) or
+    ((Kind = RACE_PB) and (FReadPb[S] > 0));
 end;
 
 function TZSEngine.ClimbRaceKind(S: LongInt): LongInt;

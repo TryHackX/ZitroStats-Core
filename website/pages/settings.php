@@ -1,6 +1,6 @@
 <?php
-// Admin: Settings - the features of the site an admin turns on and tunes: the tab "All maps" (lib/allmaps.php)
-// and the chat of the website (lib/webchat.php).
+// Admin: Settings - the features of the site an admin turns on and tunes: the tab "All maps" (lib/allmaps.php),
+// the chat of the website (lib/webchat.php) and, since 7.9.0, the seconds of a time in a tooltip (assets/app.js).
 declare(strict_types=1);
 
 function admin_settings(): void
@@ -32,6 +32,9 @@ function admin_settings(): void
                 }
                 webchat_save_settings(post_str('on', 1) === '1', $values);
                 flash('ok', t('webchat_saved'));
+            } elseif ($action === 'times') {
+                sec_tips_save(post_str('sec_tip', 1) === '1');
+                flash('ok', t('times_saved'));
             } elseif ($action === 'pack_build') {
                 // the archives of the whole collection of one server: in the background after the answer (PHP-FPM),
                 // else for a minute now (the next press goes on where this one stopped)
@@ -53,7 +56,7 @@ function admin_settings(): void
             error_log('ZitroStats website: settings: ' . $e->getMessage());
             flash('bad', t('failed'));
         }
-        redirect(url($target) . (in_array($action, ['allmaps', 'pack_build'], true) ? '#allmaps' : ($action === 'webchat' ? '#webchat' : '')));
+        redirect(url($target) . (in_array($action, ['allmaps', 'pack_build'], true) ? '#allmaps' : ($action === 'webchat' ? '#webchat' : ($action === 'times' ? '#times' : ''))));
     }
     page_head(t('settings_title'), 'admin');
     admin_tabs('settings');
@@ -131,6 +134,7 @@ function admin_settings(): void
     }
     echo '</section>';
     webchat_settings_card($target);
+    times_settings_card($target);
     page_foot();
 }
 
@@ -152,5 +156,16 @@ function webchat_settings_card(array $target): void
         echo '<label>' . h(t('webchat_' . $key)) . '<input type="number" name="' . $key . '" min="' . $low . '" max="' . $high . '" required value="' . (int) $w[$key] . '"></label>';
     }
     echo '</div><small class="dim">' . h($ready ? t('webchat_servers', implode(', ', $ready)) : t('webchat_no_exchange')) . '</small>'
+        . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
+}
+
+// 7.9.0: the times of runs and records: their seconds in a tooltip (assets/app.js), on by default
+function times_settings_card(array $target): void
+{
+    echo '<section class="card settings-card" id="times"><h2>' . site_icon('timer') . ' ' . h(t('times_title')) . '</h2>'
+        . '<p class="dim">' . h(t('times_help')) . '</p>'
+        . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field()
+        . '<input type="hidden" name="action" value="times">'
+        . '<label class="check"><input type="checkbox" name="sec_tip" value="1"' . (sec_tips_on() ? ' checked' : '') . '> ' . h(t('times_sec_tip')) . '</label>'
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }

@@ -324,7 +324,7 @@ begin
   CellRows(E, Slot, [Skill, IfText(Seasons, Format('Season: %s pts', [Signed(P^.SeasonPoints)])),
     IfText(Seasons, Format('Season K/D: %s (%s/%s)', [KD(P^.SeasonKills, P^.SeasonDeaths), Num(P^.SeasonKills),
       Num(P^.SeasonDeaths)])),
-    Format('Achievements: %d/%d', [Length(P^.Achievements), AchievementTotal(E.ClimbOn)]),
+    Format('Achievements: %d/%d', [Length(P^.Achievements), AchCount(E, P)]),
     IfText(Skill = '', Format('Protect: %d days', [P^.ProtectionDays]))], COLS3, CLR_MATCHES);
   Footer(E, Slot, LINE_W);
 end;
@@ -562,7 +562,7 @@ begin
   CellRows(E, Slot, [IfText(Seasons, Format('Season %d: %s pts', [P^.SeasonId, Signed(P^.SeasonPoints)])),
     IfText(Seasons, Format('Season K/D: %s (%s/%s)', [KD(P^.SeasonKills, P^.SeasonDeaths), Num(P^.SeasonKills),
       Num(P^.SeasonDeaths)])),
-    Format('Achievements: %d/%d', [Length(P^.Achievements), AchievementTotal(E.ClimbOn)])], COLS3, CLR_MATCHES);
+    Format('Achievements: %d/%d', [Length(P^.Achievements), AchCount(E, P)])], COLS3, CLR_MATCHES);
   { one badge a season: after many seasons the list goes on over more lines }
   Badges := nil;
   SetLength(Badges, Length(P^.Badges));
@@ -657,20 +657,30 @@ begin
   Out(E, Slot, 'Map: ' + E.Match.MapName + '  Mode: ' + ClimbModeTitle(Mode), CLR_HINT);
 end;
 
+{ 7.9.0 (audit CMD-01): the place and the points of PURE - the ranking of !climbtop, !climb and the website - whatever
+  the map or the mode; the mode the player climbs in now (COOP on a coop map) adds its own place when it has points }
 procedure ClimbRankRow(E: TZSEngine; Slot, Idx: LongInt);
 var
-  Rank, Mode, Target: LongInt;
-  Points: Double;
+  Rank, Mode, Target, ModeRank: LongInt;
+  Points, ModePoints: Double;
   Place: AnsiString;
 begin
+  Rank := E.ClimbAccountRank(E.DB.Profiles[Idx]^.ID, CLIMB_PURE, Points);
+  if Rank > 0 then Place := '#' + IntToStr(Rank) else Place := 'unranked';
   Target := SlotOfIndex(E, Idx);
   if E.ClimbCoopMap then Mode := CLIMB_COOP
   else if Target > 0 then Mode := E.ClimbModeOf(Target)
   else Mode := CLIMB_PURE;
-  Rank := E.ClimbAccountRank(E.DB.Profiles[Idx]^.ID, Mode, Points);
-  if Rank > 0 then Place := '#' + IntToStr(Rank) else Place := 'unranked';
-  Row(E, Slot, ['Climb ' + ClimbModeTitle(Mode) + ': ' + Place, 'Points: ' + FloatStr(Points, 1)],
-    COLS2, CLR_RANK_LINE);
+  ModeRank := 0;
+  ModePoints := 0;
+  if Mode <> CLIMB_PURE then
+    ModeRank := E.ClimbAccountRank(E.DB.Profiles[Idx]^.ID, Mode, ModePoints);
+  if ModeRank > 0 then
+    Row(E, Slot, ['Climb ' + ClimbModeTitle(CLIMB_PURE) + ': ' + Place, 'Points: ' + FloatStr(Points, 1),
+      Format('%s: #%d, %s points', [ClimbModeTitle(Mode), ModeRank, FloatStr(ModePoints, 1)])], COLS3, CLR_RANK_LINE)
+  else
+    Row(E, Slot, ['Climb ' + ClimbModeTitle(CLIMB_PURE) + ': ' + Place, 'Points: ' + FloatStr(Points, 1)],
+      COLS2, CLR_RANK_LINE);
 end;
 
 procedure CmdStatus(E: TZSEngine; Slot, Idx: LongInt);
@@ -689,8 +699,14 @@ begin
   if E.ClimbOn then ClimbRankRow(E, Slot, Idx)
   else Row(E, Slot, ['Rank: ' + RankText(E, Idx), 'Points: ' + Num(RankingPoints(E, Idx)),
     'Rating: ' + FloatStr(PerfRating(E, P^), 1)], COLS3, CLR_SUBHEADER);
-  Row(E, Slot, ['Play: ' + FormatDuration(P^.TimePlayed), 'Spec: ' + FormatDurationShort(P^.TimeOnSpectator),
-    Format('Protect: %d days', [P^.ProtectionDays])], COLS3, CLR_SHOOTING);
+  { 7.9.0 (audit CMD-10): a climb server that does not count combat counts no time of play and no protection: the
+    time climbed, as !climb shows it }
+  if ClimbRanking(E) then
+    Row(E, Slot, ['Climbed: ' + FormatDuration(P^.ClimbSeconds), 'Spec: ' + FormatDurationShort(P^.TimeOnSpectator)],
+      COLS2, CLR_SHOOTING)
+  else
+    Row(E, Slot, ['Play: ' + FormatDuration(P^.TimePlayed), 'Spec: ' + FormatDurationShort(P^.TimeOnSpectator),
+      Format('Protect: %d days', [P^.ProtectionDays])], COLS3, CLR_SHOOTING);
   Row(E, Slot, ['First Seen: ' + DateText(P^.RegisterTime, 'dd.mm.yyyy'), 'Last Seen: ' + DateText(P^.LastPlayedTime, 'dd.mm.yyyy'),
     'Seen At: ' + DateText(P^.LastPlayedTime, 'hh:nn')], COLS3, CLR_SHOOTING);
   if IsRealSteam(P^.ActiveSteam) then
@@ -781,7 +797,7 @@ procedure CmdAudit(E: TZSEngine; Slot, Idx: LongInt);
 var
   P: PPlayerProfile;
   S, Clr: LongInt;
-  SlotText, Steam, Mail, TK: AnsiString;
+  SlotText, Steam, Mail, TK, RankCell, PointsCell: AnsiString;
 begin
   if not E.DB.Valid(Idx) then
   begin
@@ -799,8 +815,20 @@ begin
   else
     Steam := 'none (computer account)';
   Header(E, Slot, '[ Admin Audit: ' + P^.ActiveName + ' ]', LINE_W);
-  Row(E, Slot, ['DB ID: ' + IntToStr(P^.ID), SlotText, 'Rank: ' + RankText(E, Idx)], COLS3, CLR_SUBHEADER);
-  Row(E, Slot, ['Points: ' + Num(P^.Points), 'Rating: ' + FloatStr(PerfRating(E, P^), 1),
+  { 7.9.0 (audit CMD-03): on a climb server that does not count combat the place and the points of the climb
+    ranking (PURE), as !rank }
+  if ClimbRanking(E) then
+  begin
+    RankCell := 'Climb place: ' + ListPlaceText(E, Idx);
+    PointsCell := 'Climb points: ' + ListPointsText(E, Idx);
+  end
+  else
+  begin
+    RankCell := 'Rank: ' + RankText(E, Idx);
+    PointsCell := 'Points: ' + Num(P^.Points);
+  end;
+  Row(E, Slot, ['DB ID: ' + IntToStr(P^.ID), SlotText, RankCell], COLS3, CLR_SUBHEADER);
+  Row(E, Slot, [PointsCell, 'Rating: ' + FloatStr(PerfRating(E, P^), 1),
     Format('Protect: %d days', [P^.ProtectionDays])], COLS3, CLR_SUBHEADER);
   Row(E, Slot, ['Steam: ' + Steam, 'IP: ' + P^.ActiveIP], COLS2, CLR_SHOOTING);
   Out(E, Slot, 'HWID:  ' + P^.ActiveHWID, CLR_SHOOTING);
@@ -1035,7 +1063,7 @@ begin
       Inc(n);
     end;
   SetLength(Names, n);
-  Header(E, Slot, Format('Achievements of %s: %d/%d', [P^.ActiveName, n, AchievementTotal(E.ClimbOn)]), LINE_W);
+  Header(E, Slot, Format('Achievements of %s: %d/%d', [P^.ActiveName, n, AchCount(E, P)]), LINE_W);
   if n = 0 then
     Out(E, Slot, 'None yet.', CLR_OTHER_ROW)
   else
@@ -1089,17 +1117,18 @@ begin
       Order[n] := k;
       Inc(n);
     end;
+  { 7.9.0 (audit CMD-11): on a climb server that does not count combat the climb ones (and those unlocked anyway) }
   for k := 1 to ACH_COUNT do
-    if not Has[k] and AchievementShown(k, E.ClimbOn) then
+    if not Has[k] and AchListed(E, k, nil) then
     begin
       Order[n] := k;
       Inc(n);
     end;
   Shown := n;
   if P <> nil then
-    Header(E, Slot, Format('Achievements of %s: %d/%d', [P^.ActiveName, Got, AchievementTotal(E.ClimbOn)]), LINE_W)
+    Header(E, Slot, Format('Achievements of %s: %d/%d', [P^.ActiveName, Got, AchCount(E, P)]), LINE_W)
   else
-    Header(E, Slot, Format('Achievements (%d)', [AchievementTotal(E.ClimbOn)]), LINE_W);
+    Header(E, Slot, Format('Achievements (%d)', [AchCount(E, nil)]), LINE_W);
   k := 0;
   while k < Shown do
   begin

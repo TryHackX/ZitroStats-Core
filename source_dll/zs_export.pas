@@ -396,26 +396,33 @@ end;
 function ClimbJson(E: TZSEngine): AnsiString;
 var
   W: TJson;
-  M, Mode, k, n, Top, Sug, Triers, Idx: LongInt;
+  M, Mode, k, n, Top, Sug, Triers, Idx, Place: LongInt;
   Board, Ids, Places: TIntArray;
   T: PClimbTime;
   CR: PClimbRunRec;
   First: Boolean;
   Per: Double;
   A: TClimbAccount;
-  Rows: array of LongInt;
-  Pts: array of Double;
+  Rows, Recs, AccIds: TIntArray;
+  Keys: array of Int64;
 begin
   W.Buf := '';
   W.Len := 0;
   Top := Max(1, E.Cfg.ClimbJsonTop);
   Put(W, '{' + KI('format', 1) + ', ' + KT('generated', Now) + ', ' +
     KI('tick_rate', TICKS_PER_SECOND) + ', "players": [');
-  { the players by the points of their PURE times (the best JsonTop x 10) }
+  { the players with climb points by the points of their PURE times (the best JsonTop x 10), in the order of the
+    climb rankings (7.9.0, audit CMD-02: ClimbBefore - the points to a millionth, the records, the account number;
+    review PP-05: the keys read once, ClimbSortAccounts). "rank" is the place on !climbtop and on the website, 0 for
+    an account with SAVE or COOP points only, which those rankings of PURE do not hold (review U-03) }
   Rows := nil;
-  Pts := nil;
+  Recs := nil;
+  AccIds := nil;
+  Keys := nil;
   SetLength(Rows, E.DB.ProfileCount);
-  SetLength(Pts, E.DB.ProfileCount);
+  SetLength(Recs, E.DB.ProfileCount);
+  SetLength(AccIds, E.DB.ProfileCount);
+  SetLength(Keys, E.DB.ProfileCount);
   n := 0;
   for Idx := 0 to E.DB.ProfileCount - 1 do
     if E.DB.Valid(Idx) then
@@ -423,23 +430,24 @@ begin
       A := E.ClimbAccountOf(E.DB.Profiles[Idx]^.ID);
       if (A.Pure <= 0) and (A.Save <= 0) and (A.Coop <= 0) then
         Continue;
-      k := n;
-      while (k > 0) and (Pts[k - 1] < A.Pure) do
-      begin
-        Pts[k] := Pts[k - 1];
-        Rows[k] := Rows[k - 1];
-        Dec(k);
-      end;
-      Pts[k] := A.Pure;
-      Rows[k] := Idx;
+      Rows[n] := Idx;
+      AccIds[n] := E.DB.Profiles[Idx]^.ID;
+      Keys[n] := ClimbPointsKey(A.Pure);
+      Recs[n] := A.Records;
       Inc(n);
     end;
+  ClimbSortAccounts(Keys, Recs, AccIds, Rows, n);
   for k := 0 to Min(n, Top * 10) - 1 do
   begin
-    A := E.ClimbAccountOf(E.DB.Profiles[Rows[k]]^.ID);
+    A := E.ClimbAccountOf(AccIds[k]);
+    { the accounts with PURE points come first, so their place here is their place on !climbtop }
+    if Keys[k] > 0 then
+      Place := k + 1
+    else
+      Place := 0;
     if k > 0 then
       Put(W, ',');
-    Put(W, '{' + KI('rank', k + 1) + ', ' + KI('id', E.DB.Profiles[Rows[k]]^.ID) + ', ' +
+    Put(W, '{' + KI('rank', Place) + ', ' + KI('id', AccIds[k]) + ', ' +
       KS('name', E.DB.Profiles[Rows[k]]^.ActiveName) + ', ' + KF('points', A.Pure, 1) + ', ' + KF('save_points', A.Save, 1) +
       ', ' + KF('coop_points', A.Coop, 1) +
       ', ' + KI('maps', A.Maps) + ', ' + KI('records', A.Records) + ', ' + KI('top3', A.Top3) + ', ' +

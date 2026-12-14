@@ -1718,7 +1718,7 @@ begin
     Exit;
   end;
   if ByRank then
-    Idx := IndexAtRank(E, Who)
+    Idx := PositionIndex(E, Slot, Who)
   else
     Idx := TargetIndex(E, Slot, Who);
   if not E.DB.Valid(Idx) then
@@ -2009,6 +2009,18 @@ begin
   end;
 end;
 
+{ 7.9.0 (audit CMD-17): a weapon against itself (AK vs AK: every such kill is a duel won and lost by the same weapon)
+  has no winner - sorted by the duels among the others, after all of them by wins, losses or the win rate }
+procedure MirrorSortKeys(Row, Duels, Sort: LongInt; Asc: Boolean);
+begin
+  if Sort = DUEL_BY_DUELS then
+    SetSortKeys(Row, Duels, 0, 0, Asc)
+  else if Asc then
+    SetSortKeys(Row, MaxDouble, MaxDouble, 0, True)
+  else
+    SetSortKeys(Row, -MaxDouble, -MaxDouble, 0, False);
+end;
+
 { The duels of a table of kills (MU[k, j]: kills with the weapon slot k against a player who held
   j) - of the whole server (!matchup) or of one map (!mapmatchup): S < 0 every pair of weapons, most
   duels first; else the weapon S against every other one it met. Where names the map in the titles
@@ -2038,9 +2050,10 @@ begin
     SetLength(A, WSLOT_COUNT * WSLOT_COUNT);
     SetLength(B, WSLOT_COUNT * WSLOT_COUNT);
     n := 0;
+    { 7.9.0 (audit CMD-17): a weapon against itself is a row of its own }
     for k := 0 to WSLOT_COUNT - 1 do
-      for j := k + 1 to WSLOT_COUNT - 1 do
-        if MU^[k, j] + MU^[j, k] > 0 then
+      for j := k to WSLOT_COUNT - 1 do
+        if ((j = k) and (MU^[k, k] > 0)) or ((j <> k) and (MU^[k, j] + MU^[j, k] > 0)) then
         begin
           A[n] := k;
           B[n] := j;
@@ -2060,11 +2073,20 @@ begin
     Rule(E, Slot, W);
     PrepareSort(n, 2);
     for k := 0 to n - 1 do
-      DuelSortKeys(k, MU^[A[k], B[k]], MU^[B[k], A[k]], Sort, Asc, 0);
+      if A[k] = B[k] then
+        MirrorSortKeys(k, MU^[A[k], A[k]], Sort, Asc)
+      else
+        DuelSortKeys(k, MU^[A[k], B[k]], MU^[B[k], A[k]], Sort, Asc, 0);
     Rows := OrderedRows(n);
     for k := First to Last do
     begin
       j := Rows[k];
+      if A[j] = B[j] then
+      begin
+        Row(E, Slot, [IntToStr(k + 1), SlotShortName(A[j]) + ' vs ' + SlotShortName(A[j]), Num(MU^[A[j], A[j]]), '-', '-',
+          'same weapon'], CR, CLR_SHOOTING);
+        Continue;
+      end;
       Won := MU^[A[j], B[j]];
       Lost := MU^[B[j], A[j]];
       Total := Won + Lost;
@@ -2092,7 +2114,7 @@ begin
   SetLength(A, WSLOT_COUNT);
   n := 0;
   for j := 0 to WSLOT_COUNT - 1 do
-    if (j <> S) and (MU^[S, j] + MU^[j, S] > 0) then
+    if ((j = S) and (MU^[S, S] > 0)) or ((j <> S) and (MU^[S, j] + MU^[j, S] > 0)) then
     begin
       A[n] := j;
       Inc(n);
@@ -2104,7 +2126,10 @@ begin
   end;
   PrepareSort(n, 2);
   for k := 0 to n - 1 do
-    DuelSortKeys(k, MU^[S, A[k]], MU^[A[k], S], Sort, Asc, 0);
+    if A[k] = S then
+      MirrorSortKeys(k, MU^[S, S], Sort, Asc)
+    else
+      DuelSortKeys(k, MU^[S, A[k]], MU^[A[k], S], Sort, Asc, 0);
   Rows := OrderedRows(n);
   Pages := PageCount(n, PerPage);
   Page := EnsureRange(Page, 1, Pages);
@@ -2116,6 +2141,12 @@ begin
   for k := First to Last do
   begin
     j := A[Rows[k]];
+    if j = S then
+    begin
+      { each kill of the weapon against itself is a kill and a death of it }
+      Row(E, Slot, [SlotName(j), Num(MU^[S, S]), Num(MU^[S, S]), '-', '-', '-', 'same weapon'], CW, CLR_OTHER_ROW);
+      Continue;
+    end;
     Won := MU^[S, j];
     Lost := MU^[j, S];
     Total := Won + Lost;

@@ -40,26 +40,109 @@ begin
     FillChar(Result, SizeOf(Result), 0);
 end;
 
+{ 7.9.0 (audit CMD-02, CMD-28): the points of the climb rankings compared to a millionth - the website sums them with
+  ROUND(SUM(points), 6), and a sum kept up to date over many runs (ClimbRescoreMap) carries the dust of its additions -
+  so two climbers with the same maps tie here when they tie there; 0 for no points }
+function ClimbPointsKey(Points: Double): Int64;
+begin
+  if Points <= 0 then
+    Exit(0);
+  Result := Round(Points * 1000000);
+end;
+
+{ A comes before B on a climb ranking: more points, then more records of the mode, then the lower account number -
+  the order of the website (pages/public.php, the climbers; pages/account.php, the place of an account) }
+function ClimbBefore(KeyA: Int64; RecsA, IdA: LongInt; KeyB: Int64; RecsB, IdB: LongInt): Boolean;
+begin
+  if KeyA <> KeyB then
+    Exit(KeyA > KeyB);
+  if RecsA <> RecsB then
+    Exit(RecsA > RecsB);
+  Result := IdA < IdB;
+end;
+
+{ 7.9.0 (review PP-05): a shell sort - no quadratic time on many accounts - of keys read once, not computed at every
+  comparison; ClimbBefore is a total order, so the result is the one of any sort }
+procedure ClimbSortAccounts(var Keys: array of Int64; var Recs, Ids, Tag: array of LongInt; n: LongInt);
+var
+  Gap, i, j, TR, TI, TT: LongInt;
+  TK: Int64;
+begin
+  Gap := n div 2;
+  while Gap > 0 do
+  begin
+    for i := Gap to n - 1 do
+    begin
+      TK := Keys[i];
+      TR := Recs[i];
+      TI := Ids[i];
+      TT := Tag[i];
+      j := i;
+      while (j >= Gap) and ClimbBefore(TK, TR, TI, Keys[j - Gap], Recs[j - Gap], Ids[j - Gap]) do
+      begin
+        Keys[j] := Keys[j - Gap];
+        Recs[j] := Recs[j - Gap];
+        Ids[j] := Ids[j - Gap];
+        Tag[j] := Tag[j - Gap];
+        Dec(j, Gap);
+      end;
+      Keys[j] := TK;
+      Recs[j] := TR;
+      Ids[j] := TI;
+      Tag[j] := TT;
+    end;
+    Gap := Gap div 2;
+  end;
+end;
+
+procedure TZSEngine.ClimbScore(AccountId, Mode: LongInt; out Points: Double; out Recs: LongInt);
+var
+  A: TClimbAccount;
+begin
+  A := ClimbAccountOf(AccountId);
+  case Mode of
+    CLIMB_SAVE:
+      begin
+        Points := A.Save;
+        Recs := A.SaveRecords;
+      end;
+    CLIMB_COOP:
+      begin
+        Points := A.Coop;
+        Recs := A.CoopRecords;
+      end;
+    else
+      begin
+        Points := A.Pure;
+        Recs := A.Records;
+      end;
+  end;
+end;
+
+{ the place of an account on the ranking of a mode, 0 without points; 7.9.0: the place of the list - 1, 2, 3, a tie
+  in the order of ClimbBefore - so !climb, !rank, the welcome and !climbtop (ClimbRankOrder) say the same as the
+  website }
 function TZSEngine.ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
 var
-  k: LongInt;
-  function Score(Id: LongInt): Double;
-  var
-    A: TClimbAccount;
-  begin
-    A := ClimbAccountOf(Id);
-    case Mode of
-      CLIMB_SAVE: Result := A.Save;
-      CLIMB_COOP: Result := A.Coop;
-      else Result := A.Pure;
-    end;
-  end;
+  k, Id, Recs, OtherRecs: LongInt;
+  Key: Int64;
+  Other: Double;
 begin
-  Points := Score(AccountId);
-  if Points <= 0 then Exit(0);
+  ClimbScore(AccountId, Mode, Points, Recs);
+  Key := ClimbPointsKey(Points);
+  if Key <= 0 then
+    Exit(0);
   Result := 1;
   for k := 0 to DB.ProfileCount - 1 do
-    if DB.Valid(k) and (Score(DB.Profiles[k]^.ID) > Points) then Inc(Result);
+    if DB.Valid(k) then
+    begin
+      Id := DB.Profiles[k]^.ID;
+      if Id = AccountId then
+        Continue;
+      ClimbScore(Id, Mode, Other, OtherRecs);
+      if ClimbBefore(ClimbPointsKey(Other), OtherRecs, Id, Key, Recs, AccountId) then
+        Inc(Result);
+    end;
 end;
 
 { AutoTier: the attempts per finish of the accounts on the map, from their records (7.5.0: an attempt of a
@@ -407,9 +490,18 @@ begin
           end;
         end
         else if Mode = CLIMB_COOP then
-          A^.Coop := A^.Coop + V - T^.Points
+        begin
+          A^.Coop := A^.Coop + V - T^.Points;
+          { 7.9.0: the records of the SAVE and the COOP boards, the second key of their rankings (as the website's) }
+          if Counted then
+            A^.CoopRecords := A^.CoopRecords + Ord(Rank = 1) - Ord(T^.Rank = 1);
+        end
         else
+        begin
           A^.Save := A^.Save + V - T^.Points;
+          if Counted then
+            A^.SaveRecords := A^.SaveRecords + Ord(Rank = 1) - Ord(T^.Rank = 1);
+        end;
       end;
       T^.Points := V;
       T^.Rank := Rank;

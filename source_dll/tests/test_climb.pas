@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo, zs_demo;
+  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands;
 
 var
   Failures: Integer = 0;
@@ -27,6 +27,8 @@ var
   WtCount, WtMaxLayer: LongInt;
   { the notes in the middle of the screen: slot|line (0 the big one, 1 below)|text }
   Notes: TStringList = nil;
+  { 7.9.0: the answers to the players with their colour: slot|colour|text }
+  Colored: TStringList = nil;
 
 procedure Check(const Name: string; Ok: Boolean);
 var
@@ -133,6 +135,8 @@ begin
         if (A.P1 = Engine.Cfg.ClimbNoteLayer) or (A.P1 = Engine.Cfg.ClimbNoteLayer + 1) then
           Notes.Add(Format('%d|%d|%s', [A.Slot, A.P1 - Engine.Cfg.ClimbNoteLayer, A.Text]));
     end;
+    if (Colored <> nil) and (A.Kind = ACT_CONSOLE) then
+      Colored.Add(Format('%d|%d|%s', [A.Slot, A.Color, A.Text]));
     Console.Add(Format('%d|%d|%s', [A.Kind, A.Slot, A.Text]));
   end;
 end;
@@ -2062,6 +2066,772 @@ begin
   Check('return to settings.ini policy',Decide(0,'policy','legacy:0') and (Engine.ClimbReviewPolicy='legacy'));
 end;
 
+{ 7.9.0, the review of the fixes of the audit of the commands: the record of today in the daily history of the server
+  (zero when there is none yet) and the activity of all hours }
+function TodayStat: TDailyStat;
+var
+  n: LongInt;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  n := Length(Engine.DB.Server.Daily);
+  if (n > 0) and (Engine.DB.Server.Daily[n - 1].Day = DayKey(Now)) then
+    Result := Engine.DB.Server.Daily[n - 1];
+end;
+
+function ActivitySum: Int64;
+var
+  h: LongInt;
+begin
+  Result := 0;
+  for h := 0 to 23 do
+    Inc(Result, Engine.DB.Server.HourlyActivity[h]);
+end;
+
+{ the events pushed are handled and their answers drained (the answers of a command are out before it counts as
+  handled), without the pause of Settle }
+procedure Answered;
+var
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  while (Engine.Processed < Pushed) and (MonoMs - T0 < 20000) do
+    Sleep(1);
+  DrainActions;
+end;
+
+{ an admin's / command from the game console (SRC_COMMAND), as /bal, /mix and /balinfo come }
+procedure AdminCmd(Slot: LongInt; const Text: AnsiString);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeCommand);
+  Ev.Slot := Slot;
+  Ev.S1 := Text;
+  Ev.I[0] := SRC_COMMAND;
+  Ev.I[1] := 1;
+  Push(Ev);
+end;
+
+{ the only answer to Slot since Colored was cleared, as colour|text; '' when there was not exactly one }
+function OneLine(Slot: LongInt): AnsiString;
+var
+  j, n: LongInt;
+  Prefix: AnsiString;
+begin
+  Result := '';
+  n := 0;
+  Prefix := IntToStr(Slot) + '|';
+  for j := 0 to Colored.Count - 1 do
+    if Pos(Prefix, Colored[j]) = 1 then
+    begin
+      Inc(n);
+      Result := Copy(Colored[j], Length(Prefix) + 1, MaxInt);
+    end;
+  if n <> 1 then
+    Result := '';
+end;
+
+{ 7.9.0 (audit CMD-06, review PP-06): a second of a climb server that does not count combat - the activity and the play
+  time of the day grow by the players in the game, each of them is a player of the day once (the new accounts new
+  players), their periods of combat stay as they are, and below MinHumansForStats nothing counts }
+procedure CheckClimbSeconds;
+var
+  Humans, Fresh, Joined, F0, N0, Day0, Keep, Marked, Periods0, Periods1: LongInt;
+  Act0, Act1: Int64;
+  D0, D1: TDailyStat;
+
+  { the players in the game with an account: how many the climb counted today (ClimbDayKey), how many its combat
+    did not (Fresh, the new accounts among them Joined), the sum of the days of their periods of combat (Period[0], the
+    day); Clear: as at the first second of the day, none counted by the climb yet }
+  procedure Players(Clear: Boolean; out Counted, Periods: LongInt);
+  var
+    S, Idx: LongInt;
+    P: PPlayerProfile;
+  begin
+    Counted := 0;
+    Periods := 0;
+    Fresh := 0;
+    Joined := 0;
+    for S := 1 to MAX_PLAYERS do
+      if Engine.Live[S].Active and Engine.Live[S].Human and (Engine.Live[S].Team <> TEAM_SPEC) then
+      begin
+        Idx := Engine.Identity.StatsIndex(S);
+        if not Engine.DB.Valid(Idx) then
+          Continue;
+        P := Engine.DB.Profiles[Idx];
+        if Clear then
+          P^.ClimbDayKey := 0;
+        if P^.ClimbDayKey = Day0 then
+          Inc(Counted);
+        if P^.Period[0].Key <> Day0 then
+        begin
+          Inc(Fresh);
+          if P^.RegisterTime >= Trunc(Now) then
+            Inc(Joined);
+        end;
+        Inc(Periods, P^.Period[0].Key);
+      end;
+  end;
+
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Day0 := DayKey(Now);
+    Humans := Engine.HumansPlaying;
+    Players(True, Marked, Periods0);
+    F0 := Fresh;
+    N0 := Joined;
+    Act0 := ActivitySum;
+    D0 := TodayStat;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  TickEv(False);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act1 := ActivitySum;
+    D1 := TodayStat;
+    Players(False, Marked, Periods1);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check(Format('7.9.0 CMD-06: a second of %d climbers - the activity and the play time of the day grow by them (%d, %d)',
+    [Humans, Act1 - Act0, D1.PlaySeconds - D0.PlaySeconds]), (DayKey(Now) <> Day0) or ((Humans >= 2) and
+    (Act1 - Act0 = Humans) and (D1.PlaySeconds - D0.PlaySeconds = Humans)));
+  Check(Format('7.9.0 PP-06: and they are the players of the day, %d of them new (%d, %d), counted by the climb (%d), ' +
+    'their periods of combat untouched', [F0, N0, D1.Uniques - D0.Uniques, D1.NewPlayers - D0.NewPlayers, Marked]),
+    (DayKey(Now) <> Day0) or ((F0 > 0) and (N0 > 0) and (D1.Uniques - D0.Uniques = F0) and
+    (D1.NewPlayers - D0.NewPlayers = N0) and (Marked = Humans) and (Periods1 = Periods0)));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act0 := ActivitySum;
+    D0 := TodayStat;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  TickEv(False);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act1 := ActivitySum;
+    D1 := TodayStat;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('7.9.0 PP-06: the next second counts its play time again, not its players', (DayKey(Now) <> Day0) or
+    ((Act1 - Act0 = Humans) and (D1.PlaySeconds - D0.PlaySeconds = Humans) and (D1.Uniques = D0.Uniques) and
+    (D1.NewPlayers = D0.NewPlayers)));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Keep := Engine.Cfg.MinHumansForStats;
+    Engine.Cfg.MinHumansForStats := Humans + 1;
+    Players(True, Marked, Periods0);
+    Act0 := ActivitySum;
+    D0 := TodayStat;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  TickEv(False);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Act1 := ActivitySum;
+    D1 := TodayStat;
+    Players(False, Marked, Periods1);
+    Engine.Cfg.MinHumansForStats := Keep;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('7.9.0 CMD-06: below MinHumansForStats a second counts nothing - no activity, no play time, no player of the day',
+    (DayKey(Now) <> Day0) or ((Act1 = Act0) and (D1.PlaySeconds = D0.PlaySeconds) and (D1.Uniques = D0.Uniques) and
+    (Marked = 0)));
+end;
+
+{ 7.9.0 (audit CMD-12, review PP-02): on a climb server that does not count combat every name of the lists and the cards
+  of combat answers one line - one missing from COMBAT_ONLY_COMMANDS shows its card of zeros instead; (audit CMD-07,
+  CMD-26, review PP-03) every command of the team balance says one line in the same words and colour, also with
+  CountCombatStats = 1 (the admin commands /bal, /mix and /swap with the [Balance] of their other answers) }
+procedure TestAudit790Combat;
+const
+  COMBAT_NAMES: array[0..83] of AnsiString = (
+    'rambo', 'ramboi', 'spree', 'spreei', 'pointmatch', 'pm', 'heatmap', 'heat', 'playerheatmap', 'playerheatmapi',
+    'mapplayerstats', 'mapplayerstatsi', 'mapplayerotherstats', 'mapplayerotherstatsi', 'mapplayerweapstats',
+    'mapplayerweapstatsi', 'mapplayerwepstats', 'mapplayerwepstatsi', 'mapplayerrivals', 'mapplayerrivalsi',
+    'mapplayermatchup', 'mapplayermatchupi', 'mapplayermatrix', 'mapplayermatrixi', 'playermaps', 'playermapsi',
+    'rivals', 'rivalsi', 'versus', 'versusi', 'playermatchup', 'playermatchupi', 'playermatrix', 'playermatrixi',
+    'maprivals', 'mapmatchup', 'mapmatrix', 'mapweapstats', 'mapweapsstats', 'mapwepstats', 'mapwepsstats', 'mapwep',
+    'mapweapon', 'mapweap', 'allweapons', 'weapons', 'allweaponsi', 'weaponsi', 'allweaponsby', 'weaponsby',
+    'allweaponsbyi', 'weaponsbyi', 'wep', 'weap', 'weapon', 'wepi', 'weapi', 'weaponi', 'serverweapons',
+    'serverweps', 'serverweaps', 'srvweapons', 'srvweps', 'srvweaps', 'serverweaponsby', 'serverwepsby',
+    'serverweapsby', 'srvweaponsby', 'srvwepsby', 'srvweapsby', 'serverwep', 'serverweapon', 'serverweap', 'srvwep',
+    'srvweap', 'matchup', 'matchups', 'matrix', 'topweapons', 'topweps', 'topweaps', 'topweaponsby', 'topwepsby',
+    'topweapsby');
+  BALANCE_CMDS: array[0..5] of AnsiString = ('!bal', '!teams', '/bal', '/mix', '/swap Alice Bob', '/balinfo');
+  REFUSAL = 'This server counts climbing, not fights: !zitro lists the climb commands.';
+var
+  k, Pass, Slot: LongInt;
+  Wrong, Unknown, Want: AnsiString;
+begin
+  Wrong := '';
+  Unknown := '';
+  for k := 0 to High(COMBAT_NAMES) do
+  begin
+    if not IsZitroCommandFrom('!' + COMBAT_NAMES[k], SRC_CHAT) then
+      Unknown := Unknown + ' ' + COMBAT_NAMES[k];
+    Colored.Clear;
+    Cmd(2, '!' + COMBAT_NAMES[k]);
+    Answered;
+    if OneLine(2) <> Format('%d|%s', [CLR_HINT, REFUSAL]) then
+      Wrong := Wrong + ' ' + COMBAT_NAMES[k];
+    { [Commands] CommandsPerSecond = 50 here }
+    Sleep(25);
+  end;
+  Check(Format('7.9.0 CMD-12: each of the %d names of the cards of combat answers one line%s',
+    [Length(COMBAT_NAMES), Wrong]), Wrong = '');
+  Check('7.9.0 CMD-12: and each of them is a command of the players' + Unknown, Unknown = '');
+  for Pass := 0 to 1 do
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    Engine.Cfg.ClimbCountCombat := Pass = 1;
+    LeaveCriticalSection(Engine.StateLock);
+    Wrong := '';
+    for k := 0 to High(BALANCE_CMDS) do
+    begin
+      Colored.Clear;
+      Want := CLIMB_NO_BALANCE;
+      if BALANCE_CMDS[k][1] = '!' then
+      begin
+        Slot := 2;
+        Cmd(Slot, BALANCE_CMDS[k]);
+      end
+      else
+      begin
+        Slot := 1;
+        if BALANCE_CMDS[k] <> '/balinfo' then
+          Want := '[Balance] ' + Want;
+        AdminCmd(Slot, BALANCE_CMDS[k]);
+      end;
+      Answered;
+      if OneLine(Slot) <> Format('%d|%s', [CLR_WARN, Want]) then
+        Wrong := Wrong + ' ' + BALANCE_CMDS[k];
+      Sleep(25);
+    end;
+    Check(Format('7.9.0 CMD-07/26 (CountCombatStats = %d): every command of the team balance says one line, the ' +
+      'same%s', [Pass, Wrong]), Wrong = '');
+  end;
+  Console.Clear;
+  Colored.Clear;
+  Cmd(2, '!rambo');
+  Answered;
+  Check('7.9.0 CMD-12: with CountCombatStats = 1 the cards of combat are back',
+    (Colored.Count > 0) and not Seen('This server counts climbing'));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.ClimbCountCombat := False;
+  LeaveCriticalSection(Engine.StateLock);
+end;
+
+{ 7.9.0 (review U-02): every "i" command takes the place of the ranking !toppoints and !topi show - the PURE climb ranking
+  (Bob first) with CountCombatStats = 0, the ranking of the points of combat (Dave first here) with 1; past its end that
+  ranking says its size }
+procedure TestAudit790Positions;
+const
+  POS_CMDS: array[0..4] of AnsiString = ('!statsi 1', '!statusi 1', '!ranki 1', '!sessioni 1', '!achi 1');
+  HEADS: array[0..4] of AnsiString = ('Climb: ', '[ Status: ', 'Climb rank: ', 'Session Stats: ', 'Achievements of ');
+var
+  k, Pass, DIdx, Keep, PureFirst, CombatFirst: LongInt;
+  Names: array[0..1] of AnsiString;
+  Wrong: AnsiString;
+  V: Double;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    DIdx := Engine.DB.IndexOfSteam('S2004');
+    Keep := Engine.DB.Profiles[DIdx]^.Points;
+    Engine.DB.Profiles[DIdx]^.Points := 1000000;
+    Engine.DB.RefreshRanks(DIdx);
+    CombatFirst := Engine.DB.Ranks[RANK_POINTS].At(1);
+    PureFirst := -1;
+    for k := 0 to Engine.DB.ProfileCount - 1 do
+      if Engine.DB.Valid(k) and (Engine.ClimbAccountRank(Engine.DB.Profiles[k]^.ID, CLIMB_PURE, V) = 1) then
+        PureFirst := k;
+    Names[0] := '?';
+    Names[1] := '?';
+    if Engine.DB.Valid(PureFirst) then
+      Names[0] := Engine.DB.Profiles[PureFirst]^.ActiveName;
+    if Engine.DB.Valid(CombatFirst) then
+      Names[1] := Engine.DB.Profiles[CombatFirst]^.ActiveName;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  for Pass := 0 to 1 do
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    Engine.Cfg.ClimbCountCombat := Pass = 1;
+    LeaveCriticalSection(Engine.StateLock);
+    Wrong := '';
+    Sleep(1100);
+    for k := 0 to High(POS_CMDS) do
+    begin
+      { an admin opens four lists a second }
+      if k = 3 then
+        Sleep(1100);
+      Console.Clear;
+      Cmd(3, POS_CMDS[k], 1);
+      Settle;
+      if not Seen(HEADS[k] + Names[Pass]) then
+        Wrong := Wrong + ' ' + POS_CMDS[k];
+    end;
+    Check(Format('7.9.0 U-02 (CountCombatStats = %d): every "i" command takes place 1 of the ranking of !toppoints: %s%s',
+      [Pass, Names[Pass], Wrong]), (Names[0] <> Names[1]) and (Wrong = ''));
+  end;
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!statusi 999', 1);
+  Settle;
+  Check('7.9.0 PP-07: past the end with CountCombatStats = 1, the size of the ranking of the points',
+    Seen('The ranking has ') and Seen(' places.') and not Seen('PURE'));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbCountCombat := False;
+    Engine.DB.Profiles[DIdx]^.Points := Keep;
+    Engine.DB.RefreshRanks(DIdx);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Console.Clear;
+  Cmd(3, '!statusi 999', 1);
+  Settle;
+  Check('7.9.0 PP-07: and with CountCombatStats = 0 the size of the PURE ranking',
+    Seen('The PURE climb ranking has ') and Seen(' places.'));
+end;
+
+{ 7.9.0, the audit of the commands: a climb server that does not count combat answers with the climb ranking and the
+  numbers of climbing (Alice, Bob, Carl and Dave are on the server; Dave has a SAVE record only) }
+procedure TestAudit790Commands;
+begin
+  Console.Clear;
+  Cmd(4, '!mode save');
+  Cmd(4, '!rank');
+  Settle;
+  Check('7.9.0 CMD-01: !rank is the place of PURE, the place of the mode climbed in beside it',
+    Seen('Climb PURE: unranked') and Seen('SAVE: #1, 3.0 points') and not Seen('Climb SAVE:'));
+  Console.Clear;
+  Cmd(4, '!mode');
+  Cmd(4, '!rank');
+  Settle;
+  Check('7.9.0 CMD-01: in PURE mode the PURE place alone', Seen('Climb PURE: unranked') and not Seen('SAVE: #'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(4, '!climb', 1);
+  Settle;
+  Check('7.9.0 CMD-09: !climb counts the maps and the records of every mode, as the profile on the website',
+    Seen('Maps finished: 1 of 1 tried') and Seen('Map records: 1') and Seen('Top 3 places: 1'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(4, '!status', 1);
+  Settle;
+  Check('7.9.0 CMD-10: !status shows the time climbed, no play time and no protection',
+    Seen('Climbed: ') and not Seen('Play: ') and not Seen('Protect:'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(2, '!achlist', 1);
+  Settle;
+  Check('7.9.0 CMD-11: !achlist lists the climb achievements, not 57 with 50 out of reach',
+    Seen('Summit') and not Seen('First Blood') and not Seen('/57'));
+  Console.Clear;
+  Cmd(2, '!rambo');
+  Cmd(2, '!matchup');
+  Cmd(2, '!bal');
+  Settle;
+  Check('7.9.0 CMD-12: the cards of combat say that the server counts climbing',
+    Seen('This server counts climbing, not fights') and Seen('No team balance on a climb server') and
+    not Seen('Rambomatch Stats') and not Seen('Weapon Matchups'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topo', 1);
+  Settle;
+  Sleep(1100);
+  Cmd(3, '!topskill', 1);
+  Settle;
+  Check('7.9.0 CMD-03: !topo by the climb points with the place on !climbtop, no skill ranking',
+    Seen('Online Climb Ranking') and Seen('Sorted by climb points (PURE)') and
+    Seen('No skill ranking on a climb server'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby climbpoints', 1);
+  Settle;
+  Check('7.9.0 CMD-13: !topby climbpoints - the columns of !climbtop, nobody without climb points',
+    Seen('Maps    Records') and not Seen('Rating') and not Seen('Dave'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topday', 1);
+  Settle;
+  Check('7.9.0 CMD-05: !topday on a climb server: the climbers of the day',
+    (Seen('Top Climbers Today') or Seen('No approved climb run today yet')) and not Seen('Nobody has played today'));
+  CheckClimbSeconds;
+  TestAudit790Combat;
+  TestAudit790Positions;
+end;
+
+{ 7.9.0, the audit of the commands (CMD-02, CMD-28): one order of the climb rankings, the website's - the points to a
+  millionth, then the records, then the lower account number - and the places 1, 2, 3 in it everywhere }
+procedure TestAudit790Order;
+var
+  PF, PG: PPlayerProfile;
+  RF, RG, k, n, R: LongInt;
+  VF, VG, V: Double;
+  Used: array of Boolean;
+  Places, Ok: Boolean;
+  Seq, SeqG: AnsiString;
+
+  procedure PutPure(Id: LongInt; const Map: AnsiString; Ticks: LongInt);
+  var
+    j: LongInt;
+  begin
+    j := Engine.DB.Climb.Obtain(Id, CLIMB_PURE, Map);
+    Engine.DB.Climb[j]^.Attempts := 1;
+    Engine.DB.Climb[j]^.Finishes := 1;
+    Engine.DB.Climb[j]^.BestTicks := Ticks;
+    Engine.DB.Climb[j]^.Status := CLIMB_APPROVED;
+    Engine.DB.Climb.Touch(j, True);
+  end;
+
+  { the row !topi marks <*> holds Name }
+  function MarkedRow(const Name: AnsiString): Boolean;
+  var
+    j: LongInt;
+  begin
+    Result := False;
+    for j := 0 to Console.Count - 1 do
+      if Pos('<*>', Console[j]) > 0 then
+        Exit(Pos(Name, Console[j]) > 0);
+  end;
+
+  { the places of the rows of !topo to slot 8 in their order ("#n", "-" for none): rising, the rows without one last,
+    Frank at RF and Gina at RG, in the order of these places }
+  function TopoOrder(out Cells: AnsiString): Boolean;
+  var
+    j, Row, Place, Last, RowF, RowG: LongInt;
+    W: TStringArray;
+    Prefix: AnsiString;
+    NoPlace: Boolean;
+  begin
+    Result := True;
+    Cells := '';
+    Prefix := Format('%d|8|', [ACT_CONSOLE]);
+    Row := 0;
+    Last := 0;
+    RowF := 0;
+    RowG := 0;
+    NoPlace := False;
+    for j := 0 to Console.Count - 1 do
+    begin
+      if Pos(Prefix, Console[j]) <> 1 then
+        Continue;
+      W := SplitWords(Copy(Console[j], Length(Prefix) + 1, MaxInt));
+      if (Length(W) < 7) or (W[0] <> IntToStr(Row + 1)) then
+        Continue;
+      Inc(Row);
+      Cells := Cells + W[3] + ' ';
+      if W[3] = '-' then
+        Place := 0
+      else if Copy(W[3], 1, 1) = '#' then
+        Place := StrToIntDef(Copy(W[3], 2, MaxInt), -1)
+      else
+        Place := -1;
+      if (Place < 0) or ((Place > 0) and (NoPlace or (Place <= Last))) then
+        Result := False;
+      if Place = 0 then
+        NoPlace := True
+      else
+        Last := Place;
+      if W[1] = 'Frank' then
+      begin
+        RowF := Row;
+        Result := Result and (Place = RF);
+      end;
+      if W[1] = 'Gina' then
+      begin
+        RowG := Row;
+        Result := Result and (Place = RG);
+      end;
+    end;
+    Cells := Trim(Cells);
+    Result := Result and (RowF > 0) and (RowG > 0) and ((RowF < RowG) = (RF < RG));
+  end;
+
+  { the Place of the first row of !zs_search to slot 8 when it is Name's }
+  function SearchPlace(const Name: AnsiString): AnsiString;
+  var
+    j: LongInt;
+    W: TStringArray;
+    Prefix: AnsiString;
+  begin
+    Result := '?';
+    Prefix := Format('%d|8|', [ACT_CONSOLE]);
+    for j := 0 to Console.Count - 1 do
+      if Pos(Prefix, Console[j]) = 1 then
+      begin
+        W := SplitWords(Copy(Console[j], Length(Prefix) + 1, MaxInt));
+        if (Length(W) >= 4) and (W[0] = '1') and (W[1] = Name) then
+          Exit(W[3]);
+      end;
+  end;
+
+begin
+  Check('7.9.0 CMD-28: climb points compared to a millionth, as the website''s ROUND(SUM(points), 6)',
+    (ClimbPointsKey(10.0) = ClimbPointsKey(10.0 + 1E-9)) and (ClimbPointsKey(10.0) < ClimbPointsKey(10.00001)) and
+    (ClimbPointsKey(0) = 0) and (ClimbPointsKey(-2.5) = 0));
+  Check('7.9.0 CMD-02: the order of the climb rankings - the points, the records, the lower account number',
+    ClimbBefore(ClimbPointsKey(10.1), 0, 9, ClimbPointsKey(10.0), 5, 1) and
+    ClimbBefore(ClimbPointsKey(10.0), 2, 9, ClimbPointsKey(10.0), 1, 1) and
+    ClimbBefore(ClimbPointsKey(10.0), 1, 1, ClimbPointsKey(10.0 + 1E-9), 1, 4) and
+    not ClimbBefore(ClimbPointsKey(10.0), 1, 4, ClimbPointsKey(10.0), 1, 1));
+  { a real tie: Frank and Gina, each the only finisher of a map of the same difficulty - its base, a record each }
+  Join(8, 'Frank', 'S2008', TEAM_ALPHA);
+  Join(9, 'Gina', 'S2009', TEAM_ALPHA);
+  Settle;
+  PF := nil;
+  PG := nil;
+  for k := 1 to 40 do
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try
+      PF := Prof('S2008');
+      PG := Prof('S2009');
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    if (PF <> nil) and (PG <> nil) then
+      Break;
+    Sleep(50);
+  end;
+  if (PF = nil) or (PG = nil) then
+  begin
+    Check('7.9.0 CMD-02: the two accounts of the tie', False);
+    Exit;
+  end;
+  n := 0;
+  Places := True;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    PutPure(PF^.ID, 'tie_one', 2000);
+    PutPure(PG^.ID, 'tie_two', 3000);
+    Engine.ClimbRescoreMap('tie_one');
+    Engine.ClimbRescoreMap('tie_two');
+    RF := Engine.ClimbAccountRank(PF^.ID, CLIMB_PURE, VF);
+    RG := Engine.ClimbAccountRank(PG^.ID, CLIMB_PURE, VG);
+    { every account with points has a place of its own: 1 .. n, none twice }
+    Used := nil;
+    SetLength(Used, Engine.DB.ProfileCount + 1);
+    for k := 0 to Engine.DB.ProfileCount - 1 do
+      if Engine.DB.Valid(k) then
+      begin
+        R := Engine.ClimbAccountRank(Engine.DB.Profiles[k]^.ID, CLIMB_PURE, V);
+        if R = 0 then
+          Continue;
+        Inc(n);
+        if (R > High(Used)) or Used[R] then
+          Places := False
+        else
+          Used[R] := True;
+      end;
+    for k := 1 to Min(n, High(Used)) do
+      Places := Places and Used[k];
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('7.9.0 CMD-02: a tie of the points and the records - the lower account first, the next place for the other (' +
+    IntToStr(RF) + ', ' + IntToStr(RG) + ')', (VF > 0) and (ClimbPointsKey(VF) = ClimbPointsKey(VG)) and
+    (Abs(RF - RG) = 1) and ((RF < RG) = (PF^.ID < PG^.ID)));
+  Check('7.9.0 CMD-02: the places of the climb ranking are 1, 2, 3 ... (' + IntToStr(n) + ' accounts)', Places and (n >= 2));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(8, '!climb', 1);
+  Settle;
+  Check('7.9.0 CMD-02: !climb says that place', Seen(Format('(#%d)', [RF])));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(9, '!topi ' + IntToStr(RF), 1);
+  Settle;
+  Check('7.9.0 CMD-02: !climbtop holds that account at that place', MarkedRow('Frank'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(8, '!topi ' + IntToStr(RG), 1);
+  Settle;
+  Check('7.9.0 CMD-02: and the other at the next', MarkedRow('Gina'));
+  { review section 5 (CMD-03): !topo lists the players online in the order of the climb ranking with their places on
+    !climbtop, and !zs_search shows those places }
+  Console.Clear;
+  Sleep(1100);
+  Cmd(8, '!topo', 1);
+  Settle;
+  Ok := TopoOrder(Seq);
+  Check('7.9.0 CMD-03: !topo in the order of !climbtop, with its places (' + Seq + ')', Ok);
+  Console.Clear;
+  Sleep(1100);
+  Cmd(8, '!zs_search Frank', 1);
+  Settle;
+  Seq := SearchPlace('Frank');
+  Console.Clear;
+  Sleep(1100);
+  Cmd(8, '!zs_search Gina', 1);
+  Settle;
+  SeqG := SearchPlace('Gina');
+  Check('7.9.0 CMD-03: !zs_search shows the places on !climbtop (' + Seq + ', ' + SeqG + ')',
+    (Seq = IntToStr(RF)) and (SeqG = IntToStr(RG)));
+end;
+
+{ 7.9.0 (audit CMD-05, review section 5): !topday, !topweek and !topmonth count the approved runs from midnight, from
+  Monday 00:00 and from the first of the month (local time): a run a second before each start is out, a second after it
+  in (six accounts of their own, one run each on a map that gives points, taken away again) }
+procedure TestAudit790Periods;
+const
+  WHO: array[0..5] of AnsiString = ('DayOut', 'DayIn', 'WeekOut', 'WeekIn', 'MonthOut', 'MonthIn');
+var
+  Runs: array[0..5] of LongInt;
+  Starts: array[0..2] of TDateTime;
+  Map: AnsiString;
+  k, M, Dow, Keep: LongInt;
+  Y, Mo, D: Word;
+  R: TClimbRunRec;
+  DayOk, WeekOk, MonthOk: Boolean;
+begin
+  Starts[0] := Trunc(Now);
+  Dow := DayOfWeek(Now); { 1 = Sunday }
+  if Dow = 1 then
+    Dow := 7
+  else
+    Dec(Dow);
+  Starts[1] := Trunc(Now) - (Dow - 1);
+  DecodeDate(Now, Y, Mo, D);
+  Starts[2] := EncodeDate(Y, Mo, 1);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Keep := Engine.Cfg.TopDisplayLinesCount;
+    Engine.Cfg.TopDisplayLinesCount := 50;
+    Map := '';
+    for M := 0 to Engine.DB.MapCount - 1 do
+      if Engine.ClimbMapScores(M) then
+      begin
+        Map := Engine.DB.Maps[M].MapName;
+        Break;
+      end;
+    for k := 0 to 5 do
+    begin
+      ClearClimbRun(R);
+      R.AccountId := Engine.DB.Profiles[Engine.DB.CreateProfile(WHO[k], '', 'HWP' + IntToStr(k), '10.9.9.' + IntToStr(k),
+        0)]^.ID;
+      R.PlayerName := WHO[k];
+      R.Mode := CLIMB_PURE;
+      R.MapName := Map;
+      R.Ticks := 3000 + k;
+      if Odd(k) then
+        R.Date := Starts[k div 2] + 1 / SecsPerDay
+      else
+        R.Date := Starts[k div 2] - 1 / SecsPerDay;
+      R.Status := CLIMB_APPROVED;
+      Runs[k] := Engine.DB.Climb.AddRun(R);
+    end;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Console.Clear;
+  Sleep(1100);
+  Cmd(1, '!topday', 1);
+  Settle;
+  DayOk := Seen('Top Climbers Today') and Seen('DayIn') and not Seen('DayOut');
+  Console.Clear;
+  Cmd(1, '!topweek', 1);
+  Settle;
+  WeekOk := Seen('WeekIn') and not Seen('WeekOut') and Seen('DayIn');
+  Console.Clear;
+  Cmd(1, '!topmonth', 1);
+  Settle;
+  MonthOk := Seen('MonthIn') and not Seen('MonthOut') and Seen('DayIn');
+  EnterCriticalSection(Engine.StateLock);
+  try
+    for k := 0 to 5 do
+      Engine.DB.Climb.RemoveRun(Runs[k]);
+    Engine.Cfg.TopDisplayLinesCount := Keep;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('7.9.0 CMD-05: !topday counts from midnight (' + Map + ')', (Map <> '') and DayOk);
+  Check('7.9.0 CMD-05: !topweek counts from Monday 00:00', WeekOk);
+  Check('7.9.0 CMD-05: !topmonth counts from the first of the month', MonthOk);
+end;
+
+{ 7.9.0 (review U-03): "rank" of the players of climb.json is the place on !climbtop - the place ClimbAccountRank gives
+  every account with PURE points, 0 for one with SAVE points only (an account of its own with a SAVE record on a map of
+  its own) }
+procedure TestAudit790ClimbJson(const Root: AnsiString);
+var
+  Id, k, Ranked, Zero: LongInt;
+  Text: AnsiString;
+  A: TClimbAccount;
+  V: Double;
+  Data: TJSONObject;
+  Players: TJSONArray;
+  Ok, SaveOnly: Boolean;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Id := Engine.DB.Profiles[Engine.DB.CreateProfile('SaveOnly', '', 'HWSAVE', '10.9.8.7', 0)]^.ID;
+    k := Engine.DB.Climb.Obtain(Id, CLIMB_SAVE, 'save_only_map');
+    Engine.DB.Climb[k]^.Attempts := 1;
+    Engine.DB.Climb[k]^.Finishes := 1;
+    Engine.DB.Climb[k]^.BestTicks := 2400;
+    Engine.DB.Climb[k]^.BestDate := Now;
+    Engine.DB.Climb[k]^.LastDate := Now;
+    Engine.DB.Climb[k]^.Status := CLIMB_APPROVED;
+    Engine.DB.Climb.Touch(k, True);
+    Engine.ClimbRescoreMap('save_only_map');
+    A := Engine.ClimbAccountOf(Id);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Cmd(1, '/zs_export', 1);
+  Settle;
+  Sleep(800);
+  Text := FileText(Root + PathDelim + 'nickreg' + PathDelim + 'climb.json');
+  Ok := Text <> '';
+  SaveOnly := False;
+  Ranked := 0;
+  Zero := 0;
+  if Ok then
+  begin
+    Data := TJSONObject(GetJSON(Text));
+    try
+      Players := Data.Arrays['players'];
+      EnterCriticalSection(Engine.StateLock);
+      try
+        for k := 0 to Players.Count - 1 do
+        begin
+          if Players.Objects[k].Integers['rank'] <> Engine.ClimbAccountRank(Players.Objects[k].Integers['id'], CLIMB_PURE,
+            V) then
+            Ok := False;
+          if Players.Objects[k].Integers['rank'] > 0 then
+            Inc(Ranked)
+          else
+            Inc(Zero);
+          if Players.Objects[k].Integers['id'] = Id then
+            SaveOnly := Players.Objects[k].Integers['rank'] = 0;
+        end;
+      finally
+        LeaveCriticalSection(Engine.StateLock);
+      end;
+    finally
+      Data.Free;
+    end;
+  end;
+  Check(Format('7.9.0 U-03: "rank" of climb.json is the place on !climbtop (%d places, %d without one)', [Ranked, Zero]),
+    Ok and (Ranked >= 2));
+  Check('7.9.0 U-03: an account with SAVE points only has none ("rank": 0)', SaveOnly and (A.Save > 0) and
+    (ClimbPointsKey(A.Pure) = 0));
+end;
+
 var
   Root, SettingsText: AnsiString;
   A, B: PClimbTime;
@@ -2138,6 +2908,7 @@ begin
   SetCurrentDir(Root);
   Console := TStringList.Create;
   Notes := TStringList.Create;
+  Colored := TStringList.Create;
 
   Engine := TZSEngine.Create(Root + PathDelim + 'script');
   Engine.Start;
@@ -2277,7 +3048,8 @@ begin
   Console.Clear;
   Cmd(1, '!toppoints');
   Settle;
-  Check('!toppoints: the ranking of the points', Seen('Ranking'));
+  Check('!toppoints: the ranking of the points, here the climb ranking (CountCombatStats = 0)',
+    Seen('Climb Ranking - PURE') and not Seen('Top Ranking'));
   Console.Clear;
   Cmd(1, '!wr');
   Settle;
@@ -2658,6 +3430,40 @@ begin
   Cmd(3, '!topby climbpoints', 1);
   Settle;
   Check('!topby climbpoints: the climb metric', Seen('ClimbPts') and Seen('Bob'));
+  { 7.9.0: CountCombatStats = 0 - the ranking of the points is the climb ranking: !toppoints showed the points of
+    combat, which do not move here (Carl asks; Bob is first, Alice second, Carl has no climb points) }
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!toppoints', 1);
+  Settle;
+  Check('!toppoints on a climb server without combat: the climb ranking', Seen('Climb Ranking - PURE') and Seen('Bob') and
+    not Seen('Top Ranking'));
+  Console.Clear;
+  Cmd(3, '!topi 2', 1);
+  Settle;
+  Check('!topi 2: the climb ranking, the second place marked', Seen('Climb Ranking - PURE') and Seen('<*>'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!toppoints Bob', 1);
+  Settle;
+  Check('!toppoints <player>: the climb ranking with Bob marked', Seen('Climb Ranking - PURE') and Seen('<*>'));
+  Console.Clear;
+  Cmd(3, '!topid 3', 1);
+  Settle;
+  Check('!topid: a player without climb points is told so', Seen('Carl has no climb points yet.'));
+  Console.Clear;
+  Sleep(1100);
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.ClimbCountCombat := True;
+  LeaveCriticalSection(Engine.StateLock);
+  Cmd(3, '!toppoints', 1);
+  Settle;
+  Check('!toppoints with CountCombatStats = 1: the ranking of combat', not Seen('Climb Ranking') and
+    (Seen('Top Ranking') or Seen('No players in the ranking yet.')));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.ClimbCountCombat := False;
+  LeaveCriticalSection(Engine.StateLock);
+  TestAudit790Commands;
   Console.Clear;
   Sleep(1100);  { a few lists a second for the whole server }
   Cmd(3, '!cmaps', 1);
@@ -2781,8 +3587,19 @@ begin
   Console.Clear;
   Cmd(3, '!race');
   Settle;
-  Check('!race: on, but the record has no replay yet', Seen('Race marker on') and
-    Seen('No replay of the record on this map yet'));
+  { 7.9.0 (audit CMD-23): one line, no "on" beside it }
+  Check('!race without a replay of the record: the marker shows once there is one',
+    Seen('No replay of the record on this map yet: the race marker shows once there is one') and not Seen('Race marker on'));
+  { 7.9.0 (review PP-04): !trail and !trail off beside that marker - one line each, of the trail }
+  Colored.Clear;
+  Cmd(3, '!trail');
+  Settle;
+  Check('!trail beside !race without a replay: one line, of the trail (' + OneLine(3) + ')',
+    Pos('|No replay of the record on this map yet: the trail shows once there is one (!trail off).', OneLine(3)) > 0);
+  Colored.Clear;
+  Cmd(3, '!trail off');
+  Settle;
+  Check('!trail off beside !race: one line, of the trail (' + OneLine(3) + ')', Pos('|Trail off.', OneLine(3)) > 0);
   TapeEv := NewEvent(zeClimb);
   TapeEv.I[0] := CL_TAPE;
   TapeEv.I[1] := 7;
@@ -3497,11 +4314,11 @@ begin
   finally LeaveCriticalSection(Engine.StateLock) end;
   Console.Clear; Cmd(1,'!topmaps',1); Settle;
   Check('topmaps on Climb includes caps and verified WR by mode',
-    Seen('Top Climb Maps - capsdesc') and Seen('COOP WR') and Seen('0:33.350'));
+    Seen('Top Climb Maps - most caps first') and Seen('COOP WR') and Seen('0:33.350'));
   Console.Clear; Cmd(1,'!topmapsby capsasc',1); Settle;
-  Check('topmapsby accepts ascending caps',Seen('Top Climb Maps - capsasc'));
+  Check('topmapsby accepts ascending caps',Seen('Top Climb Maps - fewest caps first'));
   Console.Clear; Cmd(1,'!topmapsby timedesc',1); Settle;
-  Check('topmapsby accepts descending times',Seen('Top Climb Maps - timedesc') and Seen('0:33.350'));
+  Check('topmapsby accepts descending times',Seen('Top Climb Maps - slowest PURE WR first') and Seen('0:33.350'));
   Join(2,'Bob','S2002',TEAM_ALPHA); Spawn(2); Settle;
   CurTick:=128100; Climb(2,CL_START); CurTick:=130200; Cap(2); Settle;
   Check('a clean slower PB behind a verified record can still be accepted automatically',
@@ -3633,6 +4450,9 @@ begin
   Check('personal run table displays route warnings',Seen('exploited, extended velocity'));
   Console.Clear; Cmd(1,'!top',1); Settle;
   Check('map leaderboard displays route warnings',Seen('exploited, extended velocity'));
+  TestAudit790Order;
+  TestAudit790Periods;
+  TestAudit790ClimbJson(Root);
   CheckLargeLiveSample;
   TestWebReviewPolicy(Root);
   Engine.Free;

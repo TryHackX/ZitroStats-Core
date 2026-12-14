@@ -103,6 +103,10 @@ const
   OP_SEASON_END = 14;
   { [Climb] SAVE: the most saves a player keeps ([Climb] SaveSlots) }
   CLIMB_SAVE_MAX = 50;
+  { 7.9.0 (review PP-03, PP-07): what every command of the team balance answers on a climb server - [Climb] switches
+    the balance off, whatever [Balance] Enabled and [Climb] CountCombatStats say; the admin commands put the
+    [Balance] of their other answers before it }
+  CLIMB_NO_BALANCE = 'No team balance on a climb server: nobody is moved to even out the teams.';
 
 type
   TZSEngine = class;
@@ -450,6 +454,7 @@ type
   TClimbAccount = record
     Pure, Save, Coop: Double;   { points of the PURE and the SAVE times, and the parts of coop runs }
     Maps, Records, Top3: LongInt;   { PURE: maps finished, records held, places 1-3 }
+    SaveRecords, CoopRecords: LongInt;   { 7.9.0: the records of the SAVE and the COOP boards (their rankings' order) }
   end;
 
   { [MapVote] ListCommands (7.5.0): a public map list of the website (zs_web_lists), read by the
@@ -1205,6 +1210,13 @@ type
     function ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;
     function ClimbAccountOf(AccountId: LongInt): TClimbAccount;
     function ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
+    { 7.9.0: the points and the records of an account on the board of a mode, what the climb rankings order by }
+    procedure ClimbScore(AccountId, Mode: LongInt; out Points: Double; out Recs: LongInt);
+    { 7.9.0: the board of the approved runs made since a time (!topday, !topweek, !topmonth), counted as a season's }
+    function ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
+    function ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
+    { 7.9.0: a replay the race marker or the trail of S can show for Kind is there, or is being read }
+    function ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
     { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
     function ClimbTierOf(M: LongInt): LongInt;
     { [Climb] RankedMaps (7.5.0): the map (its index, -1 = no record of it) gives points }
@@ -1335,6 +1347,13 @@ type
 
 function NewEvent(Kind: TZSEventKind): TZSEvent;
 function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSAction;
+{ 7.9.0: the order of the climb rankings, as on the website: the points to a millionth (the website rounds their sum
+  so), then the records of the mode, then the account number - one order and one place in every list }
+function ClimbPointsKey(Points: Double): Int64;
+function ClimbBefore(KeyA: Int64; RecsA, IdA: LongInt; KeyB: Int64; RecsB, IdB: LongInt): Boolean;
+{ 7.9.0 (review PP-05): the first n accounts sorted into that order by their keys (ClimbPointsKey), records and
+  numbers, each computed once by the caller; Tag moves with its account }
+procedure ClimbSortAccounts(var Keys: array of Int64; var Recs, Ids, Tag: array of LongInt; n: LongInt);
 
 implementation
 

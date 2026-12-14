@@ -1095,6 +1095,88 @@ begin
   Remember(E, Slot, QK_TOP, '', (First - 1) div PerPage + 1, PageCount(Count, PerPage));
 end;
 
+{ 7.9.0 (audit CMD-03): !topo on a climb server that does not count combat - the players online by their climb points
+  (PURE) in the order of the climb rankings, with their place on !climbtop, as the website ranks them; review U-01:
+  the places of all of them from one pass over the accounts (ClimbPlaces), a list that goes through every account and
+  counts as one (HeavyAllowed) }
+procedure ClimbTopOnline(E: TZSEngine; Slot: LongInt);
+const
+  { place, nick, points, place on !climbtop, maps, records, top 3: 90 of LINE_W }
+  C: array[0..6] of LongInt = (5, 26, 12, 12, 12, 12, 11);
+var
+  List, Recs, Ids, Places: array[0..MAX_PLAYERS - 1] of LongInt;
+  Keys: array[0..MAX_PLAYERS - 1] of Int64;
+  Pts: array[0..MAX_PLAYERS - 1] of Double;
+  n, S, Idx, i, j, T, R, Id: LongInt;
+  K: Int64;
+  V: Double;
+  A: TClimbAccount;
+  P: PPlayerProfile;
+  PlaceCell: AnsiString;
+begin
+  n := 0;
+  for S := 1 to MAX_PLAYERS do
+    if E.Live[S].Active and E.Live[S].Human then
+    begin
+      Idx := E.Identity.ProfileIndex(S);
+      if E.DB.Valid(Idx) then
+      begin
+        List[n] := Idx;
+        Ids[n] := E.DB.Profiles[Idx]^.ID;
+        E.ClimbScore(Ids[n], CLIMB_PURE, Pts[n], Recs[n]);
+        Keys[n] := ClimbPointsKey(Pts[n]);
+        Inc(n);
+      end;
+    end;
+  if n = 0 then
+  begin
+    Out(E, Slot, 'No players online.', CLR_HEADER);
+    Exit;
+  end;
+  if not HeavyAllowed(E, Slot, CallerAdmin) then
+    Exit;
+  for i := 1 to n - 1 do
+  begin
+    T := List[i];
+    K := Keys[i];
+    R := Recs[i];
+    Id := Ids[i];
+    V := Pts[i];
+    j := i - 1;
+    while (j >= 0) and ClimbBefore(K, R, Id, Keys[j], Recs[j], Ids[j]) do
+    begin
+      List[j + 1] := List[j];
+      Keys[j + 1] := Keys[j];
+      Recs[j + 1] := Recs[j];
+      Ids[j + 1] := Ids[j];
+      Pts[j + 1] := Pts[j];
+      Dec(j);
+    end;
+    List[j + 1] := T;
+    Keys[j + 1] := K;
+    Recs[j + 1] := R;
+    Ids[j + 1] := Id;
+    Pts[j + 1] := V;
+  end;
+  { their places on !climbtop, all from one pass over the accounts }
+  ClimbPlaces(E, Ids, n, Places);
+  Header(E, Slot, Format('Online Climb Ranking (%d Players)', [n]), LINE_W);
+  Row(E, Slot, ['#', 'Nick', 'Points', 'Place', 'Maps', 'Records', 'Top 3'], C, CLR_SUBHEADER);
+  Rule(E, Slot, LINE_W);
+  for i := 0 to n - 1 do
+  begin
+    P := E.DB.Profiles[List[i]];
+    A := E.ClimbAccountOf(Ids[i]);
+    if Places[i] > 0 then
+      PlaceCell := '#' + IntToStr(Places[i])
+    else
+      PlaceCell := '-';
+    Row(E, Slot, [IntToStr(i + 1), Copy(P^.ActiveName, 1, C[1] - 1), FloatStr(Pts[i], 1), PlaceCell, Num(A.Maps),
+      Num(A.Records), Num(A.Top3)], C, RowColor(i + 1, List[i] = ViewerIndex(E, Slot)));
+  end;
+  Out(E, Slot, 'Sorted by climb points (PURE); Place is the place on !climbtop.', CLR_HINT);
+end;
+
 procedure ListTopOnline(E: TZSEngine; Slot: LongInt);
 const
   { place, nick, tier, points, rank, rating, K/D, kills: 88 of LINE_W }
@@ -1105,6 +1187,11 @@ var
   P: PPlayerProfile;
   RankCell: AnsiString;
 begin
+  if ClimbRanking(E) then
+  begin
+    ClimbTopOnline(E, Slot);
+    Exit;
+  end;
   n := 0;
   for S := 1 to MAX_PLAYERS do
     if E.Live[S].Active and E.Live[S].Human then
@@ -1165,6 +1252,9 @@ begin
   Out(E, Slot, 'Usage: !topby <metric1;metric2;...> [page]  (up to 5, separated by , ; or space)', CLR_HINT);
   Out(E, Slot, 'Sorted by the first metric, ties broken by the next ones.', CLR_SUBHEADER);
   Rule(E, Slot, LINE_W);
+  { 7.9.0 (audit CMD-13): the metrics of Climb, on a climb server (elsewhere they are all 0) }
+  if E.ClimbOn then
+    Out(E, Slot, '[Climb] climbpoints, climbmaps, climbrecords, climbruns, climbfinishes, climbtime', CLR_HEADER);
   Out(E, Slot, '[Core & Rating] points, rating, tier, skill, kills, deaths, kdr, assists, selfkills, forced,', CLR_HEADER);
   Out(E, Slot, '  underfire, mmr, glicko, openskill, cover, covershot, favvictim, nemesis', CLR_HEADER);
   Out(E, Slot, '[Accuracy & Damage] shots, hits, acc, hs, hsacc, body, bodyacc, legs, legacc, dmg, dmgtaken,', CLR_COMBAT);
@@ -1232,12 +1322,31 @@ var
   Widths: array[0..4] of LongInt;
   Needs: array[0..4] of Double;
   Short: array[0..4] of Boolean;
-  k, f, n, Pages, First, Last, NameW, Me, Idx: LongInt;
+  k, f, n, Pages, First, Last, NameW, Me, Idx, j: LongInt;
   Ignored, Canon, Title, Line, What: AnsiString;
   P: PPlayerProfile;
   Tmp: TPlayerProfile;
   Entries: TRankEntryArray;
-  ShowTier, ShowPoints, ShowRating, ShowKD, ShowKills: Boolean;
+  ShowTier, ShowPoints, ShowRating, ShowKD, ShowKills, Climb, ShowCPts, ShowCMaps, ShowCRecs: Boolean;
+  A: TClimbAccount;
+  { 7.9.0 (review PP-01): the ids of the climb metrics, looked up once a list (not twice an account and metric),
+    and which of the metrics asked for are of Climb }
+  ClimbPtsId, ClimbTimeId: LongInt;
+  IsClimb: array[0..4] of Boolean;
+
+  { 7.9.0: the metrics of Climb (climbpoints .. climbtime, zs_engine_climb.inc) }
+  function IsClimbMetric(Id: LongInt): Boolean;
+  begin
+    Result := (Id >= ClimbPtsId) and (Id <= ClimbTimeId);
+  end;
+
+  { the value a climb list sorts by: the points to a millionth, as the climb rankings compare them }
+  function ClimbSortValue(Id: LongInt; const Pr: TPlayerProfile): Double;
+  begin
+    Result := PlayerMetricValue(E, Pr, Id);
+    if Id = ClimbPtsId then
+      Result := ClimbPointsKey(Result);
+  end;
 
   { the cell of a metric: "-" for an account below its need (Short says the page has one) }
   function Cell(f: LongInt): AnsiString;
@@ -1252,6 +1361,8 @@ var
   end;
 
 begin
+  ClimbPtsId := PlayerMetricId('climbpoints');
+  ClimbTimeId := PlayerMetricId('climbtime');
   Tokens := MetricTokens(Query, Page);
   Ids := nil;
   Ignored := '';
@@ -1282,6 +1393,16 @@ begin
     TopByHelp(E, Slot);
     Exit;
   end;
+  for f := 0 to High(Ids) do
+    IsClimb[f] := IsClimbMetric(Ids[f]);
+  { 7.9.0 (audit CMD-14): without Climb every climb metric is 0 - no list of zeros }
+  for f := 0 to High(Ids) do
+    if IsClimb[f] and not E.ClimbOn then
+    begin
+      Out(E, Slot, 'Climb metrics exist on a climb server only.', CLR_WARN);
+      Exit;
+    end;
+  Climb := IsClimb[0];
 
   { a share or an average of too few: "-", after every account ranked by it }
   for f := 0 to High(Ids) do
@@ -1293,6 +1414,28 @@ begin
   { the accounts of this server, and with SharedRankings of every server }
   Entries := RankingEntries(E);
   n := Length(Entries);
+  { 7.9.0 (audit CMD-13): a list by a climb metric holds the climbers who have it, as !climbtop holds those with
+    points - no rows of 0 }
+  if Climb and (n > 0) then
+  begin
+    j := 0;
+    for k := 0 to n - 1 do
+    begin
+      P := RankingView(E, Entries[k], Tmp);
+      if (P <> nil) and (ClimbSortValue(Ids[0], P^) > 0) then
+      begin
+        Entries[j] := Entries[k];
+        Inc(j);
+      end;
+    end;
+    SetLength(Entries, j);
+    n := j;
+    if n = 0 then
+    begin
+      Out(E, Slot, 'Nobody has climbed yet.', CLR_HEADER);
+      Exit;
+    end;
+  end;
   if n = 0 then
   begin
     Out(E, Slot, 'No players yet.', CLR_HEADER);
@@ -1307,9 +1450,16 @@ begin
         SortKeys[k * SortCols + f] := -MaxDouble
       else if PlayerMetricShort(P^, Ids[f], Needs[f]) then
         SortKeys[k * SortCols + f] := -MaxDouble
+      else if IsClimb[f] then
+        SortKeys[k * SortCols + f] := SortValue(ClimbSortValue(Ids[f], P^), PlayerMetricAsc(Ids[f]))
       else
         SortKeys[k * SortCols + f] := SortValue(PlayerMetricValue(E, P^, Ids[f]), PlayerMetricAsc(Ids[f]));
-    SortTie[k] := Entries[k].Points;
+    { 7.9.0 (audit CMD-02): a tie of a climb list goes by the climb records, then the lower account number - the order
+      of the climb rankings - not by the points of combat }
+    if Climb and (P <> nil) then
+      SortTie[k] := E.ClimbAccountOf(P^.ID).Records * 1.0e9 - P^.ID
+    else
+      SortTie[k] := Entries[k].Points;
   end;
   Pages := PageCount(n, PER_PAGE);
   Page := EnsureRange(Page, 1, Pages);
@@ -1331,6 +1481,18 @@ begin
     ShowRating := Ids[0] <> PlayerMetricId('rating');
     ShowKD := Ids[0] <> PlayerMetricId('kdr');
     ShowKills := Ids[0] <> PlayerMetricId('kills');
+    { 7.9.0 (audit CMD-13): next to a climb metric the columns of !climbtop, not those of combat }
+    ShowCPts := Climb and (Ids[0] <> ClimbPtsId);
+    ShowCMaps := Climb and (Ids[0] <> PlayerMetricId('climbmaps'));
+    ShowCRecs := Climb and (Ids[0] <> PlayerMetricId('climbrecords'));
+    if Climb then
+    begin
+      ShowTier := False;
+      ShowPoints := False;
+      ShowRating := False;
+      ShowKD := False;
+      ShowKills := False;
+    end;
     Line := PadR('#', 5) + PadR('Nick', NICK_W);
     if ShowTier then
       Line := Line + PadR('Tier', TIER_W);
@@ -1343,6 +1505,12 @@ begin
       Line := Line + PadR('K/D', 8);
     if ShowKills then
       Line := Line + 'Kills';
+    if ShowCPts then
+      Line := Line + PadR('ClimbPts', 10);
+    if ShowCMaps then
+      Line := Line + PadR('Maps', 8);
+    if ShowCRecs then
+      Line := Line + 'Records';
     Out(E, Slot, TrimRight(Line), CLR_SUBHEADER);
     Rule(E, Slot, LINE_W);
     for k := First to Last do
@@ -1364,6 +1532,16 @@ begin
         Line := Line + PadR(KD(P^.Kills, P^.Deaths), 8);
       if ShowKills then
         Line := Line + Num(P^.Kills);
+      if Climb then
+      begin
+        A := E.ClimbAccountOf(P^.ID);
+        if ShowCPts then
+          Line := Line + PadR(FloatStr(A.Pure, 1), 10);
+        if ShowCMaps then
+          Line := Line + PadR(Num(A.Maps), 8);
+        if ShowCRecs then
+          Line := Line + Num(A.Records);
+      end;
       Out(E, Slot, TrimRight(Line), RowColor(k + 1, (Idx >= 0) and (Idx = Me)));
     end;
   end
@@ -1411,6 +1589,12 @@ var
   F, L, Count, PerPage, Pages, First, r, Idx, Me, Games, Decimals: LongInt;
   P: PPlayerProfile;
 begin
+  { 7.9.0 (audit CMD-03): no fights are rated there }
+  if ClimbRanking(E) then
+  begin
+    Out(E, Slot, 'No skill ranking on a climb server: !climbtop lists the climbers.', CLR_HINT);
+    Exit;
+  end;
   if E.RatingSystem = RS_ELO then
   begin
     Out(E, Slot, Format('The ranking uses points (RankingSystem = elo); this is the MMR list of %s modes.',
@@ -1457,27 +1641,87 @@ begin
   Remember(E, Slot, QK_TOPSKILL, '', Page, Pages);
 end;
 
-procedure ListClimbSeason(E: TZSEngine; Slot, Id, Page: LongInt);
-const Col: array[0..3] of LongInt=(8,36,18,18);
-var Entries: TClimbSeasonEntries; I, Per, First, Pages: LongInt;
+const
+  CLIMB_BOARD_COLS: array[0..3] of LongInt = (8, 36, 18, 18);
+
+{ the rows of a climb board (a season, a day, a week, a month): its order is ClimbBoardOf's; the viewer's row marked }
+procedure ClimbBoardRows(E: TZSEngine; Slot: LongInt; const Entries: TClimbSeasonEntries; First, Last: LongInt);
+var
+  I, Me, MeId: LongInt;
 begin
+  Me := ViewerIndex(E, Slot);
+  if E.DB.Valid(Me) then
+    MeId := E.DB.Profiles[Me]^.ID
+  else
+    MeId := 0;
+  Row(E, Slot, ['#', 'Nick', 'Climb points', 'Map / mode results'], CLIMB_BOARD_COLS, CLR_SUBHEADER);
+  for I := First to Last do
+    Row(E, Slot, [IntToStr(I + 1), Entries[I].Name, FloatStr(Entries[I].Points, 1), IntToStr(Entries[I].Results)],
+      CLIMB_BOARD_COLS, RowColor(I + 1, (MeId <> 0) and (Entries[I].Id = MeId)));
+end;
+
+{ 7.9.0 (audit CMD-15): the points as every other climb list writes them (FloatStr: a dot whatever the locale), a
+  number that is no season said so, the pages and the own row as on the other lists }
+procedure ListClimbSeason(E: TZSEngine; Slot, Id, Page: LongInt);
+var Entries: TClimbSeasonEntries; I, Per, First, Pages: LongInt; Found: Boolean;
+begin
+  Entries := nil;
   if (Id=0) or (Id=E.DB.Server.SeasonId) then begin
     Id:=E.DB.Server.SeasonId; Entries:=E.ClimbSeasonBoard;
   end else begin
-    for I:=0 to High(E.DB.Seasons) do if E.DB.Seasons[I].Id=Id then Entries:=E.DB.Seasons[I].Climb;
+    Found := False;
+    for I:=0 to High(E.DB.Seasons) do if E.DB.Seasons[I].Id=Id then begin Entries:=E.DB.Seasons[I].Climb; Found:=True; end;
+    if not Found then begin Out(E,Slot,Format('No season %d: !seasons lists them.',[Id]),CLR_BAD); Exit end;
   end;
   if Id<=0 then begin Out(E,Slot,'No season is running.',CLR_HINT); Exit end;
   Per:=Max(5,E.Cfg.TopDisplayLinesCount); Pages:=PageCount(Length(Entries),Per);
   Page:=EnsureRange(Page,1,Pages); First:=(Page-1)*Per;
   Header(E,Slot,Format('Climb season %d [Page %d/%d]',[Id,Page,Pages]),LINE_W);
   if Length(Entries)=0 then Out(E,Slot,'No ranked climb times in this season.',CLR_HINT)
-  else begin
-    Row(E,Slot,['#','Nick','Climb points','Map / mode results'],Col,CLR_SUBHEADER);
-    for I:=First to Min(High(Entries),First+Per-1) do
-      Row(E,Slot,[IntToStr(I+1),Entries[I].Name,Format('%.1f',[Entries[I].Points]),
-        IntToStr(Entries[I].Results)],Col,CLR_HINT);
-  end;
+  else ClimbBoardRows(E,Slot,Entries,First,Min(High(Entries),First+Per-1));
+  PageHint(E,Slot,Page,Pages,'players');
   Remember(E,Slot,QK_TOPSEASON,IntToStr(Id),Page,Pages);
+end;
+
+{ 7.9.0 (audit CMD-05): !topday, !topweek and !topmonth on a climb server that does not count combat (its periods
+  hold no fights): the climbers of the day, the week (from Monday) or the month - the points of their approved runs
+  since its start on the maps that give points, counted as a season's }
+procedure ListClimbPeriod(E: TZSEngine; Slot: LongInt; const Which, Title: AnsiString; Page: LongInt);
+var
+  Entries: TClimbSeasonEntries;
+  Since: TDateTime;
+  Per, First, Pages, Dow: LongInt;
+  Y, M, D: Word;
+begin
+  if Which = 'day' then
+    Since := Trunc(Now)
+  else if Which = 'week' then
+  begin
+    Dow := DayOfWeek(Now); { 1 = Sunday }
+    if Dow = 1 then Dow := 7 else Dec(Dow);
+    Since := Trunc(Now) - (Dow - 1);
+  end
+  else
+  begin
+    DecodeDate(Now, Y, M, D);
+    Since := EncodeDate(Y, M, 1);
+  end;
+  Entries := E.ClimbBoardSince(Since);
+  if Length(Entries) = 0 then
+  begin
+    Out(E, Slot, Format('No approved climb run %s yet: !mapday has the best times of the day, !recent the last bests.',
+      [LowerCase(Title)]), CLR_HEADER);
+    Exit;
+  end;
+  Per := Max(5, E.Cfg.TopDisplayLinesCount);
+  Pages := PageCount(Length(Entries), Per);
+  Page := EnsureRange(Page, 1, Pages);
+  First := (Page - 1) * Per;
+  Header(E, Slot, Format('Top Climbers %s [Page %d/%d] (%d players)', [Title, Page, Pages, Length(Entries)]), LINE_W);
+  ClimbBoardRows(E, Slot, Entries, First, Min(High(Entries), First + Per - 1));
+  Out(E, Slot, 'The points of the approved runs of the ' + Which + ', counted as !topseason counts a season.', CLR_HINT);
+  PageHint(E, Slot, Page, Pages, 'players');
+  Remember(E, Slot, QK_TOPPERIOD, Which, Page, Pages);
 end;
 
 procedure ListTopSeason(E: TZSEngine; Slot: LongInt; const Arg: AnsiString; Page: LongInt);
@@ -1492,7 +1736,16 @@ var
 begin
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Id := StrToIntDef(Trim(Arg), 0);
+  { 7.9.0 (audit CMD-08, CMD-15): a number below 0 is no season; the number of the running season is that season,
+    as !seasons lists it ("1*") }
+  if Id < 0 then
+  begin
+    Out(E, Slot, 'Usage: !topseason [season id]   (!seasons lists them)', CLR_WARN);
+    Exit;
+  end;
   if E.ClimbOn then begin ListClimbSeason(E,Slot,Id,Page); Exit end;
+  if Id = E.DB.Server.SeasonId then
+    Id := 0;
   if Id > 0 then
   begin
     S := -1;
@@ -1701,6 +1954,11 @@ begin
     Key := MonthKey(Now);
     Title := 'This Month';
   end;
+  if ClimbRanking(E) then
+  begin
+    ListClimbPeriod(E, Slot, Which, Title, Page);
+    Exit;
+  end;
   { the accounts of this server, and with SharedRankings of every server: their period is kept
     with the name, so the view is built once }
   Entries := RankingEntries(E);
@@ -1788,11 +2046,14 @@ const
   { place, account, nick, points, rank, found by, last seen: 97 of LINE_W }
   CA: array[0..6] of LongInt = (5, 9, 29, 11, 10, 15, 18);
 var
-  Low, How, Shown: AnsiString;
+  Low, How, Shown, PtsHead, RankHead: AnsiString;
   Found, Rows, Rank: TIntArray;
   Why: TStringArray;
-  k, n, Pages, First, Idx, Me, R: LongInt;
+  k, n, Pages, First, Last, Idx, Me, R: LongInt;
   P: PPlayerProfile;
+  { review U-01: the accounts of the page and their places on !climbtop }
+  PageIds, PagePlaces: array[0..PER_PAGE - 1] of LongInt;
+  Place: AnsiString;
 begin
   Low := LowerCase(Trim(Phrase));
   if Low = '' then
@@ -1855,28 +2116,54 @@ begin
   Me := ViewerIndex(E, Slot);
   { a long text would push the title out of the frame }
   Shown := Copy(Trim(Phrase), 1, 40);
+  { 7.9.0 (audit CMD-03): on a climb server that does not count combat the climb points (PURE) and the place on
+    !climbtop }
+  if ClimbRanking(E) then
+  begin
+    PtsHead := 'ClimbPts';
+    RankHead := 'Place';
+  end
+  else
+  begin
+    PtsHead := 'Points';
+    RankHead := 'Rank';
+  end;
   if AdminView then
   begin
     Header(E, Slot, Format('Admin Search: "%s" (%d matches) [Page %d/%d]', [Shown, n, Page, Pages]), LINE_W);
-    Row(E, Slot, ['#', 'ID', 'Nick', 'Points', 'Rank', 'Found by', 'Last seen'], CA, CLR_SUBHEADER);
+    Row(E, Slot, ['#', 'ID', 'Nick', PtsHead, RankHead, 'Found by', 'Last seen'], CA, CLR_SUBHEADER);
     Rule(E, Slot, LINE_W);
   end
   else
   begin
     Header(E, Slot, Format('Search: "%s" (%d matches) [Page %d/%d]', [Shown, n, Page, Pages]), LINE_W);
-    Row(E, Slot, ['#', 'Nick', 'Points', 'Rank', 'Last seen'], CP, CLR_SUBHEADER);
+    Row(E, Slot, ['#', 'Nick', PtsHead, RankHead, 'Last seen'], CP, CLR_SUBHEADER);
     Rule(E, Slot, LINE_W);
   end;
-  for k := First to Min(n - 1, First + PER_PAGE - 1) do
+  Last := Min(n - 1, First + PER_PAGE - 1);
+  { review U-01: the places of the page on !climbtop from one pass over the accounts, not one a row }
+  if ClimbRanking(E) then
+  begin
+    for k := First to Last do
+      PageIds[k - First] := E.DB.Profiles[Found[Rows[k]]]^.ID;
+    ClimbPlaces(E, PageIds, Last - First + 1, PagePlaces);
+  end;
+  for k := First to Last do
   begin
     Idx := Found[Rows[k]];
     P := E.DB.Profiles[Idx];
+    if not ClimbRanking(E) then
+      Place := ListPlaceText(E, Idx)
+    else if PagePlaces[k - First] > 0 then
+      Place := IntToStr(PagePlaces[k - First])
+    else
+      Place := '-';
     { the points of the ranking whose place is shown next to them }
     if AdminView then
-      Row(E, Slot, [IntToStr(k + 1), IntToStr(P^.ID), Copy(P^.ActiveName, 1, CA[2] - 1), Num(RankingPoints(E, Idx)),
-        RankText(E, Idx), Why[Rows[k]], DateText(P^.LastPlayedTime, 'dd.mm.yyyy hh:nn')], CA, RowColor(0, Idx = Me))
+      Row(E, Slot, [IntToStr(k + 1), IntToStr(P^.ID), Copy(P^.ActiveName, 1, CA[2] - 1), ListPointsText(E, Idx),
+        Place, Why[Rows[k]], DateText(P^.LastPlayedTime, 'dd.mm.yyyy hh:nn')], CA, RowColor(0, Idx = Me))
     else
-      Row(E, Slot, [IntToStr(k + 1), Copy(P^.ActiveName, 1, CP[1] - 1), Num(RankingPoints(E, Idx)), RankText(E, Idx),
+      Row(E, Slot, [IntToStr(k + 1), Copy(P^.ActiveName, 1, CP[1] - 1), ListPointsText(E, Idx), Place,
         DateText(P^.LastPlayedTime, 'dd.mm.yyyy hh:nn')], CP, RowColor(0, Idx = Me));
   end;
   PageHint(E, Slot, Page, Pages, 'matches');
