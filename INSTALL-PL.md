@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.10.0
+## ZitroStats 7.10.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,14 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.10.0 do 7.10.1
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, proces rotacji map, proces w tle AntiFake i jego ustawienia, baza danych i ustawienia gry zostają jak w 7.10.0 (konsola dalej pokazuje `[ZitroStats] 7.9.0 started`).
+
+1. Wymień pliki strony. Nie ma SQL do uruchomienia ani nowych uprawnień do nadania; procesu w tle AntiFake (`zitrostats-antifake`) nie trzeba uruchamiać ponownie.
+
+**Co się zmienia.** Strony AntiFake w panelu. Ramka ostrzeżeń (Przegląd, System) ma pod sobą taki sam odstęp jak każda inna ramka, zamiast stykać się z blokiem pod nią. Powód, dla którego serwer wstrzymuje przycinanie danych, jest podany w języku strony: AntiFake publikuje go po angielsku, **System → Połączenie** pokazuje dodatkowo oryginalne słowa AntiFake, a powód nieznany panelowi jest nazwany wprost. **Gracze** dostają kolumnę **Komputer** obok **Steam**: obie zamaskowane, dopóki pełny widok jest wyłączony, każda wartość to przycisk, który pokazuje konta używające tego samego konta Steam albo komputera (przez POST i token sesji, wartość nigdy nie trafia do adresu; filtry listy zostają; wpis w dzienniku jak przy szukaniu po adresie), a wyszukiwanie „wszędzie”, które znajdzie komputer, trafia do dziennika jako szukanie po komputerze. Wizyty i ostatnio odwiedzający pokazują komputer każdej wizyty, a lista Graczy w pełnym widoku zapisuje się w dzienniku (**gracze z pełnymi danymi**). Dwuliterowy kod kraju pokazuje w podpowiedzi nazwę kraju po polsku albo po angielsku, a listy krajów w filtrach podają nazwy.
 
 ## Aktualizacja z 7.9.0 do 7.10.0
 

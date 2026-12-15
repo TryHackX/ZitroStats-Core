@@ -9,6 +9,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/antifake_query.php';
+// 7.10.1: the names of the countries for the codes of the pages (a tooltip)
+require_once __DIR__ . '/../lib/countries.php';
 
 const AF_TABS = ['afmulti' => ['watch', 'all', 'judged', 'computers', 'addresses', 'places', 'stats'],
     'afactivity' => ['visits', 'visitors', 'days', 'places'], 'afsystem' => ['link', 'index', 'players', 'privacy', 'log']];
@@ -16,6 +18,7 @@ const AF_REAUTH_PAGES = ['af', 'afsettings', 'afsystem'];   // the only pages wi
 const AF_ICON = ['af' => 'af_overview', 'afplayers' => 'af_players', 'afaccount' => 'af_players', 'afmulti' => 'af_multi', 'afactivity' => 'af_activity',
     'afsettings' => 'filters', 'afsystem' => 'af_system'];
 const AF_SPANS = [1, 7, 30, 0];
+const AF_PLAYER_FILTERS = ['country', 'last', 'steam', 'bans', 'link', 'links'];   // the filters of Players (GET; a search and "who else" keep them)
 
 function admin_antifake(string $a): void
 {
@@ -207,14 +210,22 @@ function af_conf(int $c): string
 function af_place(?array $g, bool $full = false): string
 {
     if ($g === null) return '<span class="dim">—</span>';
-    $parts = array_filter([(string) ($g['country_code'] ?? ''), (string) ($g['region'] ?? ''), (string) ($g['city'] ?? ''), (string) ($g['isp'] ?? '')], 'strlen');
     $kind = (int) ($g['proxy'] ?? 0) ? t('af_conn_proxy') : ((int) ($g['hosting'] ?? 0) ? t('af_conn_hosting') : ((int) ($g['mobile'] ?? 0) ? t('af_conn_mobile') : ''));
-    $out = h(implode(' · ', $parts));
+    $out = af_place_text((string) ($g['country_code'] ?? ''), (string) ($g['region'] ?? ''), (string) ($g['city'] ?? ''), (string) ($g['isp'] ?? ''));
     if ($kind !== '') $out .= ' <span class="badge warn">' . h($kind) . '</span>';
     if ($full && (($g['reverse_dns'] ?? '') !== '' || ($g['zip'] ?? '') !== '')) {
         $out .= '<br><span class="dim small">' . h(trim((string) ($g['reverse_dns'] ?? '') . ' ' . (string) ($g['zip'] ?? ''))) . '</span>';
     }
     return $out;
+}
+
+// "PL · Mazowieckie · Warszawa · provider" as HTML: the code of the country with its name in a tooltip (7.10.1), the
+// empty parts left out
+function af_place_text(string $country, string ...$rest): string
+{
+    $parts = array_map('h', array_values(array_filter($rest, 'strlen')));
+    if ($country !== '') array_unshift($parts, country_abbr($country));
+    return implode(' · ', $parts);
 }
 
 // what ties a pair: computer, Steam, address (n), network, the name
@@ -296,7 +307,8 @@ function af_countries_options(): array
 {
     $out = ['' => t('af_any')];
     foreach (afq_rows('SELECT DISTINCT last_country FROM afx_accounts WHERE state = 0 AND last_country IS NOT NULL AND last_country <> \'\' ORDER BY last_country') as $r) {
-        $out[(string) $r['last_country']] = (string) $r['last_country'];
+        // a list opens no tooltip: the name stands beside the code ("PL · Polska", 7.10.1)
+        $out[(string) $r['last_country']] = country_label((string) $r['last_country']);
     }
     return $out;
 }
@@ -346,6 +358,58 @@ function af_search_field(?array $search, bool $full): array
     return ['', af_show($in, $q, false)];
 }
 
+// What a search of Players looks among, for the journal and the limit of searches (7.10.1): 'steam', 'computer' or
+// 'address', '' for a name or a number. "Everything" with a phrase shaped like no Steam id, address or number looks
+// among the computers too (af_search_ids): when one starts with the phrase it is a search by computer, journaled like
+// a search by address.
+function af_search_audit_kind(string $q, string $in): string
+{
+    $kind = $in === 'all' ? af_search_kind($q) : $in;
+    if ($in === 'all' && $kind === 'name' && trim($q) !== '' && af_search_ids($q, 'computer', 75)) $kind = 'computer';
+    return in_array($kind, ['steam', 'computer', 'address'], true) ? $kind : '';
+}
+
+// the filters of Players a POST carries back (a search, a "who else" of the list): their values are in the address of
+// the list already, none of them an address, a computer or a Steam id
+function af_player_filters_posted(): array
+{
+    $keep = [];
+    foreach (AF_PLAYER_FILTERS as $k) {
+        $v = $_POST[$k] ?? '';
+        if (is_string($v) && $v !== '' && $v !== '0') $keep[$k] = mb_substr($v, 0, 8);
+    }
+    return $keep;
+}
+
+// "Who else" of one value of an account: a button showing the value as the panel may show it now ($label, HTML), its
+// form naming the entry by its reference of this session, never by its value (af_entry_ref); af_post finds the value
+// again among the entries of the account, writes the journal and opens Players with the phrase in the session. $keep:
+// the filters of Players to keep.
+function af_whoelse_form(int $id, string $k, string $value, string $label, string $tip = '', array $keep = []): string
+{
+    $out = '<form method="post" action="' . h(af_url('afaccount')) . '" class="inline">' . csrf_field() . '<input type="hidden" name="do" value="whoelse">'
+        . '<input type="hidden" name="n" value="' . af_no($id) . '"><input type="hidden" name="kind" value="' . h($k) . '"><input type="hidden" name="ref" value="'
+        . h(af_entry_ref($k, $value)) . '">';
+    foreach ($keep as $f => $v) {
+        if (in_array($f, AF_PLAYER_FILTERS, true)) $out .= '<input type="hidden" name="' . h((string) $f) . '" value="' . h((string) $v) . '">';
+    }
+    return $out . '<button class="link" type="submit"' . ($tip !== '' ? ' title="' . h($tip) . '"' : '') . '>' . $label . '</button></form>';
+}
+
+// the Steam account or the computer of a row of Players (7.10.1): masked unless the full view is on, a button listing
+// the accounts that used it too (the filters of the list kept); a dash when the account has none
+function af_key_cell(int $id, string $k, string $value, array $keep): string
+{
+    if ($value === '') return '<span class="dim">—</span>';
+    return af_whoelse_form($id, $k, $value, '<code>' . h(af_show($k, $value)) . '</code>', $k === 'steam' ? t('af_whoelse_steam') : t('af_whoelse_computer'), $keep);
+}
+
+// a computer of a visit: masked unless the full view is on, a dash for none (7.10.1)
+function af_computer_code(string $value, bool $full): string
+{
+    return $value === '' ? '<span class="dim">—</span>' : '<code>' . h(af_show('computer', $value, $full)) . '</code>';
+}
+
 // ---------------- the actions (POST) ----------------
 
 function af_post(string $a): void
@@ -376,12 +440,14 @@ function af_post(string $a): void
         af_audit('reveal_off', null);
         redirect(af_back_url($back));
     }
-    // "who else" of an entry of an account (af_card_entries): the value found again by its reference
+    // "who else" of an entry of an account (af_card_entries, and the Steam account and the computer of a row of Players,
+    // 7.10.1): the value found again by its reference; from Players the filters of the list stay
     if ($a === 'afaccount' && $do === 'whoelse') {
         $kinds = ['names' => AF_KIND_NAME, 'steam' => AF_KIND_STEAM, 'computer' => AF_KIND_COMPUTER, 'address' => AF_KIND_ADDRESS];
         $k = post_str('kind', 10);
         $no = post_str('n', 10);
         $ref = post_str('ref', 16);
+        $keep = af_player_filters_posted();
         $value = null;
         if (isset($kinds[$k]) && ctype_digit($no) && $ref !== '') {
             foreach (af_account_entries(af_id((int) $no), $kinds[$k]) as $r) {
@@ -402,15 +468,14 @@ function af_post(string $a): void
             }
             af_audit('search', af_id((int) $no), $k, $value, t('af_in_' . $k));
         }
-        redirect(af_url('afplayers', ['q' => af_search_put($value, $k, 75, true)]));
+        redirect(af_url('afplayers', ['q' => af_search_put($value, $k, 75, true)] + $keep));
     }
     if ($a === 'afplayers' && $do === 'search') {
         $q = post_str('q', 64);
         $in = post_str('in', 10);
         if (!in_array($in, ['all', 'names', 'similar', 'steam', 'computer', 'address', 'number'], true)) $in = 'all';
-        $kind = $in === 'all' ? af_search_kind($q) : $in;
-        $keep = array_intersect_key($_POST, array_flip(['country', 'last', 'steam', 'bans', 'link', 'links']));
-        $keep = array_map(static fn($v): string => is_string($v) ? mb_substr($v, 0, 8) : '', $keep);
+        $kind = af_search_audit_kind($q, $in);
+        $keep = af_player_filters_posted();
         if ($q === '') redirect(af_url('afplayers', $keep));
         if (in_array($kind, ['steam', 'computer', 'address'], true)) {
             if (!af_rate_ok('search', AF_SEARCH_PER_MINUTE, 60)) {
@@ -502,7 +567,7 @@ function af_page_overview(): void
             . h(t('af_col_country')) . '</th></tr></thead><tbody>';
         foreach ($vis['rows'] as $r) {
             echo '<tr><td class="cell-main">' . af_acc((int) $r['account_id'], (string) $r['account_name']) . '</td><td>' . af_when((string) $r['last_start'])
-                . '</td><td>' . h((string) ($r['last']['country'] ?? '')) . '</td></tr>';
+                . '</td><td>' . country_abbr((string) ($r['last']['country'] ?? '')) . '</td></tr>';
         }
         echo '</tbody></table></div>';
     }
@@ -543,23 +608,39 @@ function af_page_overview(): void
 }
 
 // the warnings of af_state(), one sentence each and where to look
-// the words of a warning's values: the reasons of a paused archive in words, not as the keys of afa_state (audit AM1-10)
+// the words of a warning's values: the reasons of a paused archive in words, not as the keys of afa_state (audit AM1-10);
+// why a server holds the trimming in the page's language, not in AntiFake's English (7.10.1)
 function af_warning_args(string $code, array $values): array
 {
     if ($code === 'archive_paused') {
         return [implode('; ', array_map(static fn(string $p): string => t('af_archive_' . $p), explode(',', (string) ($values[0] ?? ''))))];
     }
+    if ($code === 'retention_paused') return [(string) ($values[0] ?? ''), af_hold_reason((string) ($values[1] ?? ''))];
     return array_map('strval', $values);
 }
 
-function af_warnings(array $st): void
+// Why a server of AntiFake holds the trimming of data, in the page's language (7.10.1). AntiFake 2.2.0 publishes the
+// reason in English ("retention"."hold" of its status in af_web_servers, RetHoldText of af_settings.inc): each sentence
+// it can write becomes its translation with its numbers; any other text (a later AntiFake) a sentence of the panel - the
+// original stays a detail of System -> Connection (af_warnings with $raw).
+function af_hold_reason(string $raw): string
+{
+    $raw = trim($raw);
+    if (preg_match('/^trimming paused: server (\d{1,9}) has not published its limits\b/', $raw, $m)) return t('af_hold_peer', $m[1]);
+    if (str_starts_with($raw, 'trimming waits for the first exchange with the shared database')) return t('af_hold_first_exchange');
+    return t('af_hold_unknown');
+}
+
+function af_warnings(array $st, bool $raw = false): void
 {
     if ($st['code'] !== 'ok') echo '<p class="note warn">' . site_icon('warning') . h(t('af_state_' . $st['code'], (string) intdiv((int) ($st['beat_age'] ?? 0), 60))) . '</p>';
     $out = [];
     foreach ($st['warnings'] as $w) {
         $code = (string) array_shift($w);
         if (in_array($code, ['worker_down', 'index_stale'], true) && $st['code'] !== 'ok') continue;
-        $out[] = '<li>' . h(t('af_warn_' . $code, ...af_warning_args($code, $w))) . '</li>';
+        $words = trim((string) ($w[1] ?? ''));
+        $out[] = '<li>' . h(t('af_warn_' . $code, ...af_warning_args($code, $w)))
+            . ($raw && $code === 'retention_paused' && $words !== '' ? ' <span class="dim small">' . h(t('af_hold_words')) . ' <q lang="en">' . h($words) . '</q></span>' : '') . '</li>';
     }
     if ($out) {
         echo '<div class="note warn af-warnings"><ul>' . implode('', $out) . '</ul><a href="' . h(af_url('afsystem')) . '">' . site_icon('af_system') . h(t('af_menu_afsystem')) . '</a></div>';
@@ -664,7 +745,7 @@ function af_country_table(array $rows, bool $full): void
         . '</tr></thead><tbody>';
     foreach ($rows as $r) {
         $c = (string) $r['country'] !== '' ? (string) $r['country'] : '—';
-        $link = $full && $c !== '—' ? '<a href="' . h(af_url('afactivity', ['tab' => 'places', 'country' => $c, 'span' => get_str('span', 3)])) . '">' . h($c) . '</a>' : h($c);
+        $link = $full && $c !== '—' ? '<a href="' . h(af_url('afactivity', ['tab' => 'places', 'country' => $c, 'span' => get_str('span', 3)])) . '">' . country_abbr($c) . '</a>' : country_abbr($c);
         echo '<tr><td class="cell-main">' . $link . '</td><td class="r">' . fmt_num((int) $r['accounts']) . '</td><td class="r">' . fmt_num((int) $r['visits']) . '</td>'
             . ($full ? '<td class="r">' . h(fmt_hours((int) $r['seconds'])) . '</td>' : '') . '<td class="af-share">' . bar_svg((int) $r['visits'], $max)
             . ' <span class="small">' . fmt_num(100 * (int) $r['visits'] / $total, 1) . ' %</span></td>'
@@ -720,9 +801,11 @@ function af_page_players(): void
     if (!$res['rows']) {
         echo af_empty($search !== null ? 'af_none_found' : 'af_none_players');
     } else {
+        // the full view shows the whole Steam accounts and computers of the list: the journal says so (7.10.1)
+        if (af_reveal_active() && !empty(af_site_settings()['mask_default'])) af_audit('players_full', null);
         $th = static fn(string $k, string $label, string $class = ''): string => order_header($k, $label, $order, $params, $class);
         echo '<div class="scroll"><table class="list stack-sm af-table af-players"><thead><tr>' . $th('no', t('af_col_account')) . $th('name', t('af_col_name'))
-            . '<th>' . h(t('af_col_steam')) . '</th>' . $th('computers', t('af_col_computers'), 'r') . $th('addresses', t('af_col_addresses'), 'r')
+            . '<th>' . h(t('af_col_steam')) . '</th><th>' . h(t('af_col_computer')) . '</th>' . $th('computers', t('af_col_computers'), 'r') . $th('addresses', t('af_col_addresses'), 'r')
             . '<th>' . h(t('af_col_country')) . '</th>' . $th('time', t('af_col_time'), 'r') . $th('logins', t('af_col_logins'), 'r') . $th('last', t('af_col_last'))
             . '<th title="' . h(t('af_col_links_tip')) . '">' . h(t('af_col_links')) . '</th></tr></thead><tbody>';
         foreach ($res['rows'] as $r) {
@@ -737,8 +820,8 @@ function af_page_players(): void
             echo '<tr><td>' . af_num($id) . '</td><td class="cell-main"><a href="' . h(af_url('afaccount', ['n' => af_no($id)])) . '">' . h((string) $r['name']) . '</a>'
                 . ((int) $r['names'] > 1 ? ' <span class="dim small">' . h(t('af_more_names', (int) $r['names'] - 1)) . '</span>' : '')
                 . ((int) $r['state'] !== 0 ? ' <span class="badge warn">' . h(t('af_acc_state_' . (int) $r['state'])) . '</span>' : '') . $matched . '</td>'
-                . '<td>' . ((string) $r['steam'] !== '' ? h(af_show('steam', (string) $r['steam'])) : '<span class="dim">—</span>') . '</td>'
-                . '<td class="r">' . (int) $r['computers'] . '</td><td class="r">' . (int) $r['addresses'] . '</td><td>' . h((string) $r['last_country']) . '</td>'
+                . '<td>' . af_key_cell($id, 'steam', (string) $r['steam'], $keep) . '</td><td>' . af_key_cell($id, 'computer', (string) ($r['computer'] ?? ''), $keep) . '</td>'
+                . '<td class="r">' . (int) $r['computers'] . '</td><td class="r">' . (int) $r['addresses'] . '</td><td>' . country_abbr((string) $r['last_country']) . '</td>'
                 . '<td class="r">' . h(fmt_hours((int) $r['time_played'])) . '</td><td class="r">' . fmt_num((int) $r['logins']) . '</td><td>' . af_when($r['last_played']) . '</td>'
                 . '<td>' . ((int) $r['links'] > 0 ? (int) $r['links'] . ' · ' . af_score((int) $r['top']) : '<span class="dim">—</span>') . '</td></tr>';
         }
@@ -1004,10 +1087,7 @@ function af_card_entries(int $id, int $kind, string $title, bool $full): void
         $used = $r['last_used'] !== null && $now - (int) af_unix(substr((string) $r['last_used'], 0, 19)) <= $active * 86400;
         $others = (int) $r['others'];
         // "who else": the form names the entry by a reference of this session, never by its value
-        $who = $others > 0 ? '<form method="post" action="' . h(af_url('afaccount')) . '" class="inline">' . csrf_field() . '<input type="hidden" name="do" value="whoelse">'
-            . '<input type="hidden" name="n" value="' . af_no($id) . '"><input type="hidden" name="kind" value="' . h($k) . '"><input type="hidden" name="ref" value="'
-            . h(af_entry_ref($k, $value)) . '"><button class="link" type="submit">'
-            . h(t('af_n_accounts', $others)) . '</button></form>' : '<span class="dim">—</span>';
+        $who = $others > 0 ? af_whoelse_form($id, $k, $value, h(t('af_n_accounts', $others))) : '<span class="dim">—</span>';
         echo '<tr><td class="cell-main"><code>' . h($shown) . '</code>' . ((int) $r['is_current'] === 1 ? ' <span class="badge ok">' . h(t('af_now')) . '</span>' : '')
             . ($used && (int) $r['is_current'] !== 1 ? ' <span class="badge info">' . h(t('af_used')) . '</span>' : '') . '</td>'
             . ($kind === AF_KIND_ADDRESS ? '<td>' . af_place($r['geo'], $full) . '</td>' : '')
@@ -1032,7 +1112,8 @@ function af_card_steam(array $acc, int $id, bool $full): void
         [t('af_steam_public'), (int) $acc['steam_visible'] === 1 ? t('yes') : t('no')], [t('af_steam_vac'), (string) (int) $acc['vac_bans']],
         [t('af_steam_game'), (string) (int) $acc['game_bans']], [t('af_steam_days_ban'), (int) $acc['vac_bans'] + (int) $acc['game_bans'] > 0 ? (string) (int) $acc['days_since_ban'] : '—'],
         [t('af_steam_checked'), substr((string) $acc['steam_fetched'], 0, 16)]];
-    foreach ($rows as [$k, $v]) echo '<dt>' . h($k) . '</dt><dd>' . h($v !== '' ? $v : '—') . '</dd>';
+    // the country of the Steam profile with its name in a tooltip (7.10.1)
+    foreach ($rows as [$k, $v]) echo '<dt>' . h($k) . '</dt><dd>' . ($v === '' ? '—' : ($k === t('af_col_country') ? country_abbr($v) : h($v))) . '</dd>';
     echo '</dl>';
     if ((string) $acc['steam_id'] !== '' && $full) {
         echo '<p><a href="https://steamcommunity.com/profiles/' . h(rawurlencode((string) $acc['steam_id'])) . '" rel="noopener noreferrer" target="_blank">' . h(t('af_steam_profile')) . '</a></p>';
@@ -1054,7 +1135,7 @@ function af_card_visits(int $id, bool $full, bool $held): void
         $c = afq_rows('SELECT country, COUNT(*) AS visits, SUM(seconds) AS seconds FROM ' . ($res['archive'] ? 'afa_visits' : 'afx_visits') . ' WHERE account_id = ? GROUP BY country ORDER BY visits DESC LIMIT 20', [$id]);
         $sum = max(1, array_sum(array_map(static fn(array $r): int => (int) $r['visits'], $c)));
         echo '<h3>' . h(t('af_card_places')) . '</h3><ul class="af-values">';
-        foreach ($c as $r) echo '<li>' . h((string) $r['country'] !== '' ? (string) $r['country'] : '—') . ' <span class="dim small">' . h(t('af_place_share', (int) $r['visits'], fmt_hours((int) $r['seconds']), fmt_num(100 * (int) $r['visits'] / $sum, 0))) . '</span></li>';
+        foreach ($c as $r) echo '<li>' . ((string) $r['country'] !== '' ? country_abbr((string) $r['country']) : '—') . ' <span class="dim small">' . h(t('af_place_share', (int) $r['visits'], fmt_hours((int) $r['seconds']), fmt_num(100 * (int) $r['visits'] / $sum, 0))) . '</span></li>';
         echo '</ul>';
     }
     echo '</section>';
@@ -1069,14 +1150,16 @@ function af_visit_table(array $rows, bool $full, bool $withAccount): void
     }
     echo '<div class="scroll"><table class="list stack-sm af-table af-visits"><thead><tr><th>' . h(t('af_col_when')) . '</th><th class="r">' . h(t('af_col_length')) . '</th>'
         . ($withAccount ? '<th>' . h(t('af_col_account')) . '</th>' : '') . '<th>' . h(t('af_col_name')) . '</th><th>' . h(t('af_col_address')) . '</th><th>'
-        . h(t('af_col_country')) . '</th><th>' . h(t('af_confidence')) . '</th><th>' . h(t('af_col_flags')) . '</th><th>' . h(t('af_col_server')) . '</th></tr></thead><tbody>';
+        . h(t('af_col_computer')) . '</th><th>' . h(t('af_col_country')) . '</th><th>' . h(t('af_confidence')) . '</th><th>' . h(t('af_col_flags')) . '</th><th>'
+        . h(t('af_col_server')) . '</th></tr></thead><tbody>';
     foreach ($rows as $r) {
         $conf = (int) $r['confidence'];
         echo '<tr class="af-conf-' . ($conf >= 80 ? 'hi' : ($conf >= 50 ? 'mid' : 'lo')) . '"><td class="cell-main">' . af_when((string) $r['started'])
             . ((int) $r['live'] === 0 ? ' <span class="badge info" title="' . h(t('af_archive_only_tip')) . '">' . h(t('af_archive_only')) . '</span>' : '') . '</td>'
             . '<td class="r">' . h(fmt_hours((int) $r['seconds'])) . '</td>'
             . ($withAccount ? '<td>' . af_acc((int) $r['account_id'], (string) $r['account_name']) . '</td>' : '')
-            . '<td>' . h((string) $r['name']) . '</td><td><code>' . h(af_show('address', (string) $r['address'], $full)) . '</code></td><td>' . h((string) $r['country']) . '</td>'
+            . '<td>' . h((string) $r['name']) . '</td><td><code>' . h(af_show('address', (string) $r['address'], $full)) . '</code></td>'
+            . '<td>' . af_computer_code((string) ($r['computer'] ?? ''), $full) . '</td><td>' . country_abbr((string) $r['country']) . '</td>'
             . '<td>' . af_conf($conf) . '</td><td>' . af_flags((int) $r['flags']) . '</td><td>' . af_servers_of((int) $r['servers']) . '</td></tr>';
     }
     echo '</tbody></table></div>';
@@ -1199,7 +1282,7 @@ function af_multi_places(): void
         if ($pp === null) echo '<p class="note warn">' . h(t('af_place_too_big', (int) af_site_set('place_group_max'))) . '</p>';
         else {
             $p = $pp['place'];
-            echo '<p>' . h(implode(' · ', array_filter([(string) $p['country_code'], (string) $p['region'], (string) $p['city'], (string) $p['isp']], 'strlen'))) . ' · '
+            echo '<p>' . af_place_text((string) $p['country_code'], (string) $p['region'], (string) $p['city'], (string) $p['isp']) . ' · '
                 . h(t('af_n_accounts', $pp['accounts'])) . ' · <a href="' . h(url($params + ['place' => $place, 'judged' => $judged ? '' : '1']) . '#af-place') . '">'
                 . h(t($judged ? 'af_hide_judged' : 'af_show_judged')) . '</a></p>';
             af_pairs_hint_table($pp['pairs']);
@@ -1214,7 +1297,7 @@ function af_multi_places(): void
     echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_place')) . '</th><th>' . h(t('af_col_isp')) . '</th><th class="r">'
         . h(t('af_col_accounts')) . '</th><th>' . h(t('af_col_last')) . '</th><th></th></tr></thead><tbody>';
     foreach ($res['rows'] as $r) {
-        echo '<tr><td class="cell-main">' . h(implode(' · ', array_filter([(string) $r['country_code'], (string) $r['city']], 'strlen'))) . '</td><td>' . h((string) $r['isp']) . '</td>'
+        echo '<tr><td class="cell-main">' . af_place_text((string) $r['country_code'], (string) $r['city']) . '</td><td>' . h((string) $r['isp']) . '</td>'
             . '<td class="r">' . (int) $r['accounts'] . '</td><td>' . af_when($r['last_used']) . '</td><td>'
             . ($r['big'] ? '<span class="dim">' . h(t('af_place_big')) . '</span>' : '<a class="btn small" href="' . h(url($params + ['place' => (int) $r['place_id']]) . '#af-place') . '">' . h(t('af_show')) . '</a>')
             . '</td></tr>';
@@ -1312,12 +1395,14 @@ function af_activity_visits(bool $visitors): void
         else {
             $th = static fn(string $k, string $label, string $class = ''): string => order_header($k, $label, $order, $params, $class);
             echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr>' . $th('when', t('af_col_last')) . $th('visits', t('af_col_visits'), 'r') . '<th class="r">' . h(t('af_col_time'))
-                . '</th>' . $th('account', t('af_col_account')) . '<th>' . h(t('af_col_name')) . '</th><th>' . h(t('af_col_address')) . '</th><th>' . h(t('af_col_country')) . '</th></tr></thead><tbody>';
+                . '</th>' . $th('account', t('af_col_account')) . '<th>' . h(t('af_col_name')) . '</th><th>' . h(t('af_col_address')) . '</th><th>' . h(t('af_col_computer'))
+                . '</th><th>' . h(t('af_col_country')) . '</th></tr></thead><tbody>';
             foreach ($res['rows'] as $r) {
                 $l = $r['last'] ?? [];
                 echo '<tr><td class="cell-main">' . af_when((string) $r['last_start']) . '</td><td class="r">' . fmt_num((int) $r['n']) . '</td><td class="r">' . h(fmt_hours((int) $r['seconds']))
                     . '</td><td>' . af_acc((int) $r['account_id'], (string) $r['account_name']) . '</td><td>' . h((string) ($l['name'] ?? '')) . '</td><td><code>'
-                    . h(af_show('address', (string) ($l['address'] ?? ''), $full)) . '</code></td><td>' . h((string) ($l['country'] ?? '')) . '</td></tr>';
+                    . h(af_show('address', (string) ($l['address'] ?? ''), $full)) . '</code></td><td>' . af_computer_code((string) ($l['computer'] ?? ''), $full) . '</td><td>'
+                    . country_abbr((string) ($l['country'] ?? '')) . '</td></tr>';
             }
             echo '</tbody></table></div>' . pager($res['page'], $res['pages'], $params + ['order' => order_param($order)]);
         }
@@ -1429,7 +1514,8 @@ function af_activity_places(): void
     echo '</section></div>';
     if ($country !== '') {
         $cities = af_places($span, $country, 'city', 100);
-        echo '<section class="card"><h2>' . site_icon('map_pin') . h(t('af_card_cities', $country)) . '</h2>';
+        // the code in the title with its name in a tooltip: the text with a mark where the code goes (7.10.1)
+        echo '<section class="card"><h2>' . site_icon('map_pin') . str_replace("\x01", country_abbr($country), h(t('af_card_cities', "\x01"))) . '</h2>';
         if (!$cities) echo af_empty('af_none_visits');
         else {
             echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_region')) . '</th><th>' . h(t('af_col_city')) . '</th><th class="r">' . h(t('af_col_accounts'))
@@ -1569,7 +1655,7 @@ function af_page_system(): void
 function af_system_link(array $st): void
 {
     echo af_lead('af_link_lead');
-    af_warnings($st);
+    af_warnings($st, true);
     $cfg = af_cfg();
     $db = (array) ($cfg['db'] ?? []);
     echo '<div class="admin-pair"><section class="card"><h2>' . site_icon('database') . h(t('af_link_db')) . '</h2><dl class="af-dl">'
@@ -1710,7 +1796,7 @@ function af_system_log(): void
     if ($token !== '' && $saved === null) echo '<p class="note warn">' . h(t('af_search_expired')) . '</p>';
     $res = af_audit_rows($f, get_int('page', 1));
     $actions = ['' => t('af_any')];
-    foreach (['search', 'account_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map', 'site', 'rebuild', 'verify',
+    foreach (['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map', 'site', 'rebuild', 'verify',
         'own_view', 'archive_remove', 'archive_pause', 'archive_accept'] as $k) $actions[$k] = t('af_act_' . $k);
     $who = ['' => t('af_any')];
     foreach ($res['actors'] as $n) $who[(string) $n] = (string) $n;

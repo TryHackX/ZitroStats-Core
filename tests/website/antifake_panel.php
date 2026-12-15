@@ -211,7 +211,7 @@ $prefixes = [
     'af_hint_*' => ['place', 'net16', 'handovers'], 'af_multi_lead_*' => ['watch', 'all', 'judged', 'computers', 'addresses', 'places', 'stats'],
     'af_geo_*' => array_keys(AF_GEO_FIELDS), 'af_flag_*' => ['proxy', 'hosting', 'mobile', 'new_ip', 'new_hwid', 'unknown'],
     'af_site_*' => ['sent', 'not_connected', 'failed'], 'af_archive_*' => AF_ARCHIVE_PAUSES, 'af_game_scope_*' => [0, 1, 2],
-    'af_act_*' => ['search', 'account_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
+    'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
         'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept'],
 ];
 // the warnings the library raises

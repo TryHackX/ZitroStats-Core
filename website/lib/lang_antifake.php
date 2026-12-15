@@ -99,7 +99,7 @@ function lang_words_antifake(): array
         'af_search' => 'Search', 'af_search_ph' => 'name, #number, Steam, address or computer', 'af_search_in' => 'Search in', 'af_similar_min' => 'Similarity at least (%)',
         'af_search_slow' => 'The search took too long: the results are not complete.', 'af_search_cut' => 'Only the first results are shown: narrow the search.',
         'af_search_expired' => 'The search has expired: search again.', 'af_search_limit' => 'Too many searches for computers, addresses or Steam: at most %s a minute.',
-        'af_search_entry' => 'Looking for %s from the card of an account (the full view shows the whole value).',
+        'af_search_entry' => 'Looking for %s, picked from the list or the card of an account (the full view shows the whole value).',
         'af_in_all' => 'everything', 'af_in_names' => 'names', 'af_in_similar' => 'similar names', 'af_in_steam' => 'Steam', 'af_in_computer' => 'computer',
         'af_in_address' => 'address', 'af_in_number' => 'account number',
         'af_f_last' => 'Last visit', 'af_f_steam' => 'Steam', 'af_f_steam_yes' => 'with Steam', 'af_f_steam_no' => 'without Steam', 'af_f_bans' => 'Steam bans',
@@ -294,6 +294,12 @@ function lang_words_antifake(): array
         'af_privacy_contact_none' => 'To see your data or to have it removed, contact the administration of the servers.',
         'af_privacy_forget' => 'On request the administration removes the data of an account from the game servers and from the archive of the website; only the totals of the periods stay.',
         'af_privacy_backups' => 'Removal does not cover the backups: they expire on their own after their keeping period.',
+        // 7.10.1: the computer of Players and of the visits, why a server holds the trimming in words, the journal of the list
+        'af_col_computer' => 'Computer', 'af_whoelse_steam' => 'Show the accounts that used this Steam account',
+        'af_whoelse_computer' => 'Show the accounts that used this computer', 'af_act_players_full' => 'players with full data',
+        'af_hold_peer' => 'server %s has not published its limits (AntiFake older than 2.2.0, or not started since) - nothing is cut until it does or is retired',
+        'af_hold_first_exchange' => 'it waits for its first exchange with the shared database since it started',
+        'af_hold_unknown' => 'AntiFake gives a reason this panel does not know (its own words: System → Connection)', 'af_hold_words' => 'AntiFake\'s words:',
     ];
     $pl = [
         'af_state_ok' => 'AntiFake jest podłączony, indeks jest aktualny.',
@@ -381,7 +387,7 @@ function lang_words_antifake(): array
         'af_search' => 'Szukaj', 'af_search_ph' => 'nazwa, #numer, Steam, adres lub komputer', 'af_search_in' => 'Szukaj w', 'af_similar_min' => 'Podobieństwo co najmniej (%)',
         'af_search_slow' => 'Wyszukiwanie trwało zbyt długo: wyniki są niepełne.', 'af_search_cut' => 'Widać tylko pierwsze wyniki: zawęź wyszukiwanie.',
         'af_search_expired' => 'Wyszukiwanie wygasło: wyszukaj ponownie.', 'af_search_limit' => 'Zbyt wiele wyszukiwań komputerów, adresów lub Steama: najwyżej %s na minutę.',
-        'af_search_entry' => 'Szukane: %s z karty konta (pełny widok pokazuje całą wartość).',
+        'af_search_entry' => 'Szukane: %s, wybrane z listy albo z karty konta (pełny widok pokazuje całą wartość).',
         'af_in_all' => 'wszędzie', 'af_in_names' => 'nazwy', 'af_in_similar' => 'podobne nazwy', 'af_in_steam' => 'Steam', 'af_in_computer' => 'komputer',
         'af_in_address' => 'adres', 'af_in_number' => 'numer konta',
         'af_f_last' => 'Ostatnia wizyta', 'af_f_steam' => 'Steam', 'af_f_steam_yes' => 'ze Steamem', 'af_f_steam_no' => 'bez Steama', 'af_f_bans' => 'Bany Steam',
@@ -569,6 +575,12 @@ function lang_words_antifake(): array
         'af_privacy_contact_none' => 'O wgląd w swoje dane albo ich usunięcie poproś administrację serwerów.',
         'af_privacy_forget' => 'Na prośbę administracja usuwa dane konta z serwerów gry i z archiwum strony; zostają tylko zbiorcze liczby okresów.',
         'af_privacy_backups' => 'Usunięcie nie obejmuje kopii zapasowych – wygasają same po okresie ich przechowywania.',
+        // 7.10.1: komputer w Graczach i w wizytach, powód wstrzymania przycinania słowami, dziennik listy
+        'af_col_computer' => 'Komputer', 'af_whoelse_steam' => 'Pokaż konta, które używały tego konta Steam',
+        'af_whoelse_computer' => 'Pokaż konta, które używały tego komputera', 'af_act_players_full' => 'gracze z pełnymi danymi',
+        'af_hold_peer' => 'serwer %s nie opublikował swoich limitów (AntiFake starszy niż 2.2.0 albo nieuruchomiony od tamtej pory) – nic nie zostanie przycięte, dopóki ich nie opublikuje albo nie zostanie wycofany',
+        'af_hold_first_exchange' => 'czeka na pierwszą wymianę danych ze wspólną bazą od swojego uruchomienia',
+        'af_hold_unknown' => 'AntiFake podaje powód, którego ten panel nie zna (jego słowa: System → Połączenie)', 'af_hold_words' => 'Słowa AntiFake:',
     ];
     return ['en' => $en, 'pl' => $pl];
 }

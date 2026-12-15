@@ -1,8 +1,16 @@
-# ZitroStats 7.10.0 installation and upgrade guide
+# ZitroStats 7.10.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.10.0 to 7.10.1
+
+Only the website changes. The library, `main.pas`, the map rotation worker, the AntiFake worker and its settings, the database and the settings of the game stay as in 7.10.0 (the console still shows `[ZitroStats] 7.9.0 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). There is no SQL to run and there are no new grants to apply; the AntiFake worker (`zitrostats-antifake`) needs no restart.
+
+**What changes.** The AntiFake pages of the panel. The box of warnings (Overview, System) keeps the same space below it as every other box instead of touching the block under it. Why a server holds the trimming of data is said in the language of the page: AntiFake publishes the reason in English, **System → Connection** also shows AntiFake's own words, and a reason the panel does not know is named as such. **Players** gets the column **Computer** beside **Steam**: both masked unless the full view is on, each a button that lists the accounts that used the same Steam account or computer (by POST and a token of the session, never the value in an address; the filters of the list stay; written to the journal like a search by address), and a search of "everything" that finds a computer is journaled as a search by computer. The visits and the last visitors show the computer of each visit, and the list of Players in the full view is written to the journal (**players with full data**). A two-letter country code shows the name of the country in a tooltip, in Polish or English, and the lists of countries in the filters name them.
 
 ## Upgrade from 7.9.0 to 7.10.0
 

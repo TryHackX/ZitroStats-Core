@@ -304,7 +304,7 @@ function af_find_accounts(array $f, array $order, int $page, int $per = AF_PER_P
     $total = (int) afq_val('SELECT COUNT(*)' . $sql, $args);
     [$off, $pages, $page, $per] = paging($total, $page, $per);
     $cols = 'a.id, a.state, a.name, a.name_plain, a.steam, a.registered, a.last_played, a.time_played, a.time_spectator, a.logins, a.names, a.steams, '
-        . 'a.computers, a.addresses, a.last_country, a.visit_flags, a.vac_bans, a.game_bans';
+        . 'a.computer, a.computers, a.addresses, a.last_country, a.visit_flags, a.vac_bans, a.game_bans';
     if ($match !== null && !$order) {
         // the order of the game: how well the phrase fits, then the last seen
         $rows = afq_rows('SELECT ' . $cols . $sql, $args);
@@ -491,7 +491,7 @@ function af_last_visitors(array $f, array $order, int $page, int $per = AF_PER_P
         . ' GROUP BY v.account_id ORDER BY ' . table_order_sql($order, AF_VISITOR_ORDER, 'last_start DESC, account_id ASC') . ' LIMIT ' . (int) $per
         . ' OFFSET ' . (int) $off, $args);
     foreach ($rows as &$r) {
-        $r['last'] = afq_row('SELECT started, seconds, name, address, country, confidence, flags, servers FROM ' . $table . ' WHERE account_id = ? AND started = ? ORDER BY seconds DESC',
+        $r['last'] = afq_row('SELECT started, seconds, name, address, computer, country, confidence, flags, servers FROM ' . $table . ' WHERE account_id = ? AND started = ? ORDER BY seconds DESC',
             [(int) $r['account_id'], (string) $r['last_start']]);
     }
     unset($r);

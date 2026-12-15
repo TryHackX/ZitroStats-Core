@@ -2840,7 +2840,10 @@ table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7
 .af-match { display: inline-block; margin-top: .15rem; }
 .af-score { min-width: 2.2rem; text-align: center; }
 .af-index-line { font-size: 12px; color: var(--dim); }
-.af-warnings { margin: .25rem 0 0; padding-left: 1.2rem; }
+/* 7.10.1: the list of warnings inside its box; the box keeps the space of every .note below it (it was glued to the next block) */
+.af-warnings > ul { margin: 0 0 .35rem; padding-left: 1.2rem; }
+/* a code of a country with its name in a tooltip (lib/countries.php) */
+abbr.cc[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
 .af-narrow { max-width: 46rem; }
 .af-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .af-verdict-buttons { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
