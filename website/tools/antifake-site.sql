@@ -1,0 +1,28 @@
+-- 7.10.0: what the public pages may know of AntiFake (PLAN.md 3.5), in the database of the website (soldat_stats).
+-- Apply as the owner of the database (install.py web and install.py antifake do it). Only the background worker of
+-- AntiFake (tools/antifake-worker.php, account zs_af_worker) writes these tables; the website's account only reads
+-- them. No address, place, computer, Steam account or name of a visit is here, and no account that is empty,
+-- unreadable or a server's demo recorder. The archive of visits sends nothing here but two numbers (zs_afpub_state).
+
+-- an account: the name it uses now
+CREATE TABLE IF NOT EXISTS zs_afpub_accounts (
+  account_id INT NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', last_visit DATETIME NULL, updated_at DATETIME NOT NULL,
+  KEY idx_last (last_visit)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- its visits: when, how long, on which servers (mask of MysqlServerId, 0 unknown)
+CREATE TABLE IF NOT EXISTS zs_afpub_visits (
+  account_id INT NOT NULL, pos SMALLINT UNSIGNED NOT NULL, started DATETIME NOT NULL, seconds INT NOT NULL DEFAULT 0,
+  servers SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (account_id, pos), KEY idx_started (started, account_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- the ZitroStats profiles of an account: a link only with how = 1 (Steam); 2 (computer) and 3 (name) only hide
+CREATE TABLE IF NOT EXISTS zs_afpub_profiles (
+  account_id INT NOT NULL, server_id INT NOT NULL, profile_id INT NOT NULL, how TINYINT NOT NULL,
+  PRIMARY KEY (account_id, server_id, profile_id), KEY idx_profile (server_id, profile_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ready, visitors, rows, server_masks, updated, arch_days, day_days
+CREATE TABLE IF NOT EXISTS zs_afpub_state (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL DEFAULT 0, note VARCHAR(255) NULL)
+  ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

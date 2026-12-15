@@ -2813,3 +2813,85 @@ table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7
 .account-moves { list-style:none; margin:.9rem 0 0; padding:.75rem 0 0; border-top:1px solid var(--line); display:grid; gap:.45rem; font-size:.875rem; }
 .account-moves li { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
 .chat-mute-form input[name=reason] { width:auto; flex:1 1 9rem; min-width:7rem; }
+
+/* 7.10.0: AntiFake in the panel (pages/antifake.php) and the last visitors for everybody (lib/antifake_public.php) */
+.af-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; }
+.af-head h1 { margin-bottom: .25rem; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.af-head .af-reveal-link { margin-left: auto; }
+.af-shared { font-size: 13px; overflow-wrap: anywhere; }
+.af-reveal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.af-reveal-bar form { margin: 0; }
+.af-countdown { font-variant-numeric: tabular-nums; }
+.af-tabs { margin-bottom: 1rem; }
+.af-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem .9rem; margin-bottom: .9rem; }
+.af-field { display: grid; gap: .2rem; font-size: 13px; color: var(--dim); min-width: 0; }
+.af-field :is(input, select) { min-width: 0; max-width: 100%; }
+.af-grow { flex: 1 1 14rem; }
+.af-grow input { width: 100%; }
+.af-filters .chip { display: inline-flex; align-items: center; gap: .35rem; }
+.af-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: 0; }
+.af-dl dt { color: var(--dim); }
+.af-dl dd { margin: 0; overflow-wrap: anywhere; }
+.af-values { list-style: none; margin: .35rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem .8rem; }
+.af-values code, .af-visits code, .af-acc { overflow-wrap: anywhere; }
+.af-no { font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }
+.af-badges { display: inline-flex; flex-wrap: wrap; gap: .25rem; vertical-align: middle; }
+.af-summary { margin: .2rem 0 .6rem; }
+.af-match { display: inline-block; margin-top: .15rem; }
+.af-score { min-width: 2.2rem; text-align: center; }
+.af-index-line { font-size: 12px; color: var(--dim); }
+.af-warnings { margin: .25rem 0 0; padding-left: 1.2rem; }
+.af-narrow { max-width: 46rem; }
+.af-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.af-verdict-buttons { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+.af-isps { margin: .25rem 0 0; padding-left: 1.4rem; }
+.af-isps li { margin: .15rem 0; overflow-wrap: anywhere; }
+.af-more summary { cursor: pointer; color: var(--link); font-size: 13px; margin-top: .2rem; }
+tr.af-conf-hi td { background: rgba(193, 18, 31, .05); }
+tr.af-suspect td, tr.af-conf-mid td { background: rgba(199, 125, 0, .06); }
+.af-strip { display: grid; gap: 3px; margin-top: .35rem; max-width: 40rem; }
+.af-strip-row { display: grid; grid-template-columns: minmax(3.5rem, 8rem) minmax(0, 1fr); align-items: center; gap: .5rem; }
+.af-strip-name { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-strip-days { display: grid; grid-template-columns: repeat(90, minmax(0, 1fr)); gap: 1px; }
+.af-strip-days i { display: block; height: .7rem; border-radius: 1px; background: rgba(127, 127, 127, .16); }
+.af-strip-days i.on { background: var(--accent); }
+.af-strip-days i.both { background: var(--info); }
+.af-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; color: var(--dim); }
+.af-legend i { display: inline-block; width: 1rem; height: 1rem; border-radius: 3px; }
+.af-calendar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem 1.25rem; margin-top: .5rem; }
+.af-older > summary { cursor: pointer; color: var(--link); margin: .5rem 0; }
+.af-month { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; }
+.af-month caption { text-align: left; font-weight: 600; padding-bottom: .2rem; }
+.af-month th { font-size: 11px; font-weight: 600; color: var(--dim); text-align: center; }
+.af-month td { padding: 0; text-align: center; font-size: 12px; border-radius: 3px; }
+.af-month td :is(a, span) { display: block; min-height: 1.6rem; line-height: 1.6rem; color: inherit; }
+.af-month td a { color: var(--ink); text-decoration: none; font-weight: 600; }
+.af-month td:is(.h6, .h9) a { color: #fff; }
+.af-nodata { background: repeating-linear-gradient(135deg, rgba(127, 127, 127, .22) 0 2px, transparent 2px 6px); color: var(--dim); }
+.af-days-chart rect.af-new { opacity: .45; }
+.af-privacy p { max-width: 72ch; }
+.afpub-list td { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .af-calendar-grid { grid-template-columns: minmax(0, 1fr); }
+  .af-month td :is(a, span) { min-height: 2rem; line-height: 2rem; }
+  .af-dl { grid-template-columns: minmax(0, 1fr); }
+  .af-dl dd { margin-bottom: .35rem; }
+  .af-head .af-reveal-link { margin-left: 0; }
+  .af-filters > * { flex: 1 1 100%; }
+  .af-field :is(input, select) { width: 100%; }
+}
+/* the tables of AntiFake as cards on a phone: a long name or address breaks instead of widening the page */
+@media (max-width: 36rem) {
+  table.af-table td, table.afpub-list td { overflow-wrap: anywhere; }
+}
+/* the tiles of the overview in even rows (two on a phone, four from a tablet up), never one tile stretched alone;
+   the bars of a chart whose words sit in its links: every link as tall as the others, so the bars share one base line */
+.af-tiles > .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 48rem) { .af-tiles > .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.af-days-chart a { display: grid; align-content: end; height: 100%; text-decoration: none; }
+/* a row as a card on a phone: its colour on the whole card, not on each of its fields */
+@media (max-width: 36rem) {
+  tr.af-conf-hi td, tr.af-suspect td, tr.af-conf-mid td { background: none; }
+  tr.af-conf-hi { background: rgba(193, 18, 31, .05); }
+  tr.af-suspect, tr.af-conf-mid { background: rgba(199, 125, 0, .06); }
+}

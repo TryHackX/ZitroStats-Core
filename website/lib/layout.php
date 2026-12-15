@@ -39,6 +39,9 @@ function site_icon(string $key): string
         'help'=>'circle-question', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
         // 7.6.1: the library of the sounds plays a sound with a click
         'play'=>'play', 'stop'=>'stop',
+        // 7.10.0: AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)
+        'af_overview'=>'fingerprint', 'af_players'=>'id-card', 'af_multi'=>'user-secret', 'af_activity'=>'route', 'af_system'=>'plug',
+        'map_pin'=>'location-dot', 'globe'=>'globe',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -226,8 +229,9 @@ function page_foot(): void
     $repo = 'https://github.com/TryHackX/ZitroStats-Core';
     echo '<span class="foot-credits"><strong>ZitroStats v'.h(ZS_WEB_VERSION).'</strong> · © 2026 <a href="'.$repo.'">TryHackX</a>'
         .' · <a href="'.$repo.'">GitHub</a> · <a href="'.$repo.'/blob/HEAD/LICENSE">'.h(t('mit_license')).'</a></span>';
-    echo '<span class="foot-links"><a href="' . h(base_path() . 'index.php?' . http_build_query($q)) . '">'
-        . ($other === 'pl' ? 'Polski' : 'English') . '</a>';
+    // 7.10.0: what the game servers and the website keep about the players (pages/privacy.php)
+    echo '<span class="foot-links"><a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_privacy_title')) . '</a> &middot; <a href="'
+        . h(base_path() . 'index.php?' . http_build_query($q)) . '">' . ($other === 'pl' ? 'Polski' : 'English') . '</a>';
     if (is_admin()) {
         echo ' &middot; ' . h(admin_name()) . ' <form method="post" action="' . h(url(['p' => 'logout'])) . '" class="inline">'
             . csrf_field() . '<button class="link" type="submit">' . h(t('logout')) . '</button></form>';

@@ -1,0 +1,9 @@
+{
+  "file": "geo-cp1250.bin", "about": "Łódzkie, Łódź and a dash that 1250 has, from UTF-8 into code page 1250", "codepage": 1250, "size": 515,
+  "ip": {"hex": "3139322E302E322E3131", "utf8": "192.0.2.11"}, "continent": {"hex": "", "utf8": ""}, "continent_code": {"hex": "", "utf8": ""},
+  "country": {"hex": "506F6C736B61", "utf8": "Polska"}, "country_code": {"hex": "504C", "utf8": "PL"},
+  "region": {"hex": "A3F3647A6B6965", "utf8": "Łódzkie"}, "city": {"hex": "A3F3649F", "utf8": "Łódź"},
+  "isp": {"hex": "536965E62096204578616D706C65", "utf8": "Sieć – Example"}, "reverse_dns": {"hex": "", "utf8": ""},
+  "zip": {"hex": "", "utf8": ""}, "timezone": {"hex": "", "utf8": ""},
+  "is_mobile": 0, "is_proxy": 0, "is_hosting": 0, "last_updated": {"bits": "12FB8ECDA680E640", "value": "46085.212592592594"}
+}

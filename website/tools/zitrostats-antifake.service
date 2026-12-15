@@ -1,0 +1,58 @@
+# ZitroStats - the background worker of AntiFake Extended (tools/antifake-worker.php): reads the shared database of
+# the game servers (af_db_*) and keeps the website's index of it (afx_*), the archive of visits and days (afa_*) and
+# the public set (zs_afpub_*).
+#
+# install.py web --antifake-worker fills this in for its site and writes the worker's own file (two MySQL accounts:
+# zs_af_reader only reads the source, zs_af_worker only writes the website's tables). Otherwise: a system user of its
+# own (soldataf by default) in no group of the website - it never reads the website's data_dir, the switches of the
+# panel reach it as jobs in the database -, its file readable by that user alone (0600), the paths below, then:
+#   sudo cp tools/zitrostats-antifake.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-antifake
+#   journalctl -u zitrostats-antifake -n 20
+# The panel (AntiFake -> System) shows whether it runs; a consent of the archive goes through the same user:
+#   sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php /var/www/zitrostats/tools/antifake-worker.php --archive-accept
+[Unit]
+Description=ZitroStats AntiFake worker
+After=network.target mariadb.service mysql.service time-sync.target
+Wants=network.target time-sync.target
+
+[Service]
+Type=simple
+User=soldataf
+Environment=ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json
+ExecStart=/usr/bin/php /var/www/zitrostats/tools/antifake-worker.php --loop --quiet --max-seconds=3600
+# a pass ends every hour on purpose: a fresh PHP process; a database that went away ends it too
+Restart=always
+RestartSec=5
+Nice=5
+TasksMax=16
+MemoryMax=256M
+
+# Hardening: everything is read-only for the service; no privileges, no capabilities, no network but this machine.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+UMask=0077
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

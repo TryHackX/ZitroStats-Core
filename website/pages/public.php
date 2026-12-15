@@ -2435,6 +2435,21 @@ function server_records(int $sid): array
     return $out;
 }
 
+// 7.10.0: the card "Last visitors" of the server page (lib/antifake_public.php, PLAN.md 8.1): nothing while AntiFake's
+// public set is not there or the list is off; an error of it never takes the page down
+function server_visitors_card(): string
+{
+    try {
+        if (!has_table('zs_afpub_state')) return '';
+        require_once __DIR__ . '/../lib/antifake_public.php';
+        if (!client_rate_ok('afpub', AFPUB_RATE, 60)) return '';
+        return afpub_card();
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: last visitors: ' . get_class($e));
+        return '';
+    }
+}
+
 // ?p=server: the server in figures - when it is played (the hours, the week, the days), its records, the
 // seasons, how well the team balance foretells the winner
 function page_server(): void
@@ -2445,6 +2460,8 @@ function page_server(): void
     if (server_mode() === 'climb') {
         // the live map with its chat where the server sends the players' positions, else the card of who plays
         echo server_live_motion($sid) ? live_map_section($sid, get_int('id')) : server_live_card($sid);
+        // 7.10.0: the last visitors of the game servers (AntiFake, PLAN.md 8.1), when the panel switched the list on
+        echo server_visitors_card();
         if (climb_ready()) {
             $counts=climb_activity_totals($sid);
             echo stat_tiles([t('maps')=>fmt_num($counts['maps']),t('saved_runs')=>fmt_num($counts['saved']),
@@ -2464,6 +2481,7 @@ function page_server(): void
     }
     // who plays now first, then the figures, as on the start page and the page of a Climb server
     echo server_live_card($sid);
+    echo server_visitors_card();
     echo server_tiles();
     $s = server_json();
     if (!$s) {

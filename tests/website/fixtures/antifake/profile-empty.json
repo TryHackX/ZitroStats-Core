@@ -1,0 +1,13 @@
+{
+  "file": "profile-empty.bin",
+  "about": "nothing in it: SharedEmptyData, 341 bytes (an account emptied by the cleanup or by afforget)",
+  "codepage": 1250,
+  "size": 341,
+  "head": {"name": {"hex": "", "utf8": ""}, "name_len": 0, "steam": {"hex": "", "utf8": ""}, "steam_len": 0, "hwid": {"hex": "", "utf8": ""}, "hwid_len": 0, "ip": {"hex": "", "utf8": ""}, "ip_len": 0, "register_time": {"bits": "0000000000000000", "value": "0"}, "last_played": {"bits": "0000000000000000", "value": "0"}, "time_played": 0, "time_spectator": 0, "counts": [0, 0, 0, 0]},
+  "names": [],
+  "steams": [],
+  "hwids": [],
+  "ips": [],
+  "visits": [],
+  "steam_info": {"steam_id": {"hex": "", "utf8": ""}, "persona": {"hex": "", "utf8": ""}, "persona_field_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "0000000000000000", "value": "0"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}

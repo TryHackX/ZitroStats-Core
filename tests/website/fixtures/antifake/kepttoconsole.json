@@ -1,0 +1,22 @@
+{"function": "KeptToConsole", "cases": [
+  {"codepage": 1250, "in": "706C61696E", "out": "706C61696E"},
+  {"codepage": 1250, "in": "C5BBC3B3C58277", "out": "AFF3B377"},
+  {"codepage": 1250, "in": "57CAAF", "out": "57CAAF"},
+  {"codepage": 1250, "in": "47D3A3", "out": "47D3A3"},
+  {"codepage": 1250, "in": "C18A", "out": "C18A"},
+  {"codepage": 1250, "in": "61C328", "out": "61C328"},
+  {"codepage": 1250, "in": "E2809378", "out": "9678"},
+  {"codepage": 1250, "in": "F09F9880", "out": "F09F9880"},
+  {"codepage": 1250, "in": "C3A974C3A9", "out": "E974E9"},
+  {"codepage": 1250, "in": "E282", "out": "E282"},
+  {"codepage": 1252, "in": "706C61696E", "out": "706C61696E"},
+  {"codepage": 1252, "in": "C5BBC3B3C58277", "out": "5AF36C77"},
+  {"codepage": 1252, "in": "57CAAF", "out": "57CAAF"},
+  {"codepage": 1252, "in": "47D3A3", "out": "47D3A3"},
+  {"codepage": 1252, "in": "C18A", "out": "C18A"},
+  {"codepage": 1252, "in": "61C328", "out": "61C328"},
+  {"codepage": 1252, "in": "E2809378", "out": "9678"},
+  {"codepage": 1252, "in": "F09F9880", "out": "F09F9880"},
+  {"codepage": 1252, "in": "C3A974C3A9", "out": "E974E9"},
+  {"codepage": 1252, "in": "E282", "out": "E282"}
+]}

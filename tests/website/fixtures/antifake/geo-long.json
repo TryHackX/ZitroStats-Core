@@ -1,0 +1,9 @@
+{
+  "file": "geo-long.bin", "about": "texts longer than their fields (cut to the field less one), a line break (a space), a date that is NaN", "codepage": 1250, "size": 515,
+  "ip": {"hex": "3235352E3235352E3235352E323535", "utf8": "255.255.255.255"}, "continent": {"hex": "", "utf8": ""}, "continent_code": {"hex": "", "utf8": ""},
+  "country": {"hex": "434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343", "utf8": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"}, "country_code": {"hex": "", "utf8": ""},
+  "region": {"hex": "", "utf8": ""}, "city": {"hex": "6C696E6520627265616B", "utf8": "line break"},
+  "isp": {"hex": "", "utf8": ""}, "reverse_dns": {"hex": "72727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272727272", "utf8": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+  "zip": {"hex": "", "utf8": ""}, "timezone": {"hex": "", "utf8": ""},
+  "is_mobile": 0, "is_proxy": 0, "is_hosting": 0, "last_updated": {"bits": "000000000000F8FF", "value": "NaN"}
+}

@@ -1,0 +1,9 @@
+{
+  "file": "geo-flags.bin", "about": "an IPv6 address, every flag, never looked up (0)", "codepage": 1250, "size": 515,
+  "ip": {"hex": "323030313A6462383A3A31", "utf8": "2001:db8::1"}, "continent": {"hex": "", "utf8": ""}, "continent_code": {"hex": "", "utf8": ""},
+  "country": {"hex": "", "utf8": ""}, "country_code": {"hex": "4E4C", "utf8": "NL"},
+  "region": {"hex": "", "utf8": ""}, "city": {"hex": "", "utf8": ""},
+  "isp": {"hex": "", "utf8": ""}, "reverse_dns": {"hex": "", "utf8": ""},
+  "zip": {"hex": "", "utf8": ""}, "timezone": {"hex": "", "utf8": ""},
+  "is_mobile": 1, "is_proxy": 1, "is_hosting": 1, "last_updated": {"bits": "0000000000000000", "value": "0"}
+}

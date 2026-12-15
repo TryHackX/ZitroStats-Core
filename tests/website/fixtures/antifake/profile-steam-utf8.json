@@ -1,0 +1,17 @@
+{
+  "file": "profile-steam-utf8.bin",
+  "about": "the name on Steam kept as raw UTF-8 (Żółw) by a version before 2.1.1",
+  "codepage": 1250,
+  "size": 559,
+  "head": {"name": {"hex": "4F6C64", "utf8": "Old"}, "name_len": 3, "steam": {"hex": "533132333430303031", "utf8": "S12340001"}, "steam_len": 9, "hwid": {"hex": "", "utf8": ""}, "hwid_len": 0, "ip": {"hex": "", "utf8": ""}, "ip_len": 0, "register_time": {"bits": "0000000000000000", "value": "0"}, "last_played": {"bits": "0000000000000000", "value": "0"}, "time_played": 0, "time_spectator": 0, "counts": [1, 1, 0, 0]},
+  "names": [
+    {"text": {"hex": "4F6C64", "utf8": "Old"}, "len": 3, "field_hex": "4F6C6400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}}
+  ],
+  "steams": [
+    {"text": {"hex": "533132333430303031", "utf8": "S12340001"}, "len": 9, "field_hex": "53313233343030303100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}}
+  ],
+  "hwids": [],
+  "ips": [],
+  "visits": [],
+  "steam_info": {"steam_id": {"hex": "533132333430303031", "utf8": "S12340001"}, "persona": {"hex": "C5BBC3B3C58277", "utf8": "Ĺ»ĂłĹ‚w"}, "persona_field_hex": "C5BBC3B3C58277000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}

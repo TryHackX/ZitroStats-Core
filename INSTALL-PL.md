@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.9.0
+## ZitroStats 7.10.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,17 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.9.0 do 7.10.0
+
+Zmieniają się strona, instalator i monitor serwera. Biblioteka, `main.pas`, proces rotacji map i ustawienia gry zostają jak w 7.9.0 (konsola nadal pokazuje `[ZitroStats] 7.9.0 started`).
+
+1. Nadaj uprawnienia strony kontem właściciela bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). `tools/antifake-site.sql` zakłada w bazie strony zbiór publiczny AntiFake (`zs_afpub_*`, pusty, dopóki nie napełni go proces w tle AntiFake), a konto strony dostaje do niego `SELECT`; ponowne uruchomienie niczego nie zmienia.
+2. Wymień pliki strony. Bez AntiFake nic więcej się nie zmienia: grupa **AntiFake** panelu mówi, że AntiFake nie jest podłączony.
+3. Aby podłączyć AntiFake Extended (gry na `[MySQL] Engine = mysql`, jedna wspólna baza), wykonaj kroki z [AntiFake w panelu administratora](#antifake-w-panelu-administratora): tabele i trzy konta (`install.py antifake`), plik panelu i `antifake_file` w `config.php`, plik procesu w tle i jego usługa. Zainstaluj 7.10.0 przed AntiFake 2.2.0: panel czyta 2.1.1 i 2.2.0 tak samo, a gdy AntiFake 2.2.0 wystartuje na grach, uruchom `install.py antifake` (albo SQL z `install.py antifake-grants`) jeszcze raz – konta dostaną wtedy prawa do tabel, które dodaje 2.2.0 (`af_web_*`).
+4. `tools/server_monitor.py`, tam gdzie działa, ostrzega także, gdy indeks AntiFake stoi dłużej niż 10 minut i gdy archiwum wizyt jest wstrzymane; wymień plik, jednostka zostaje.
+
+**Co się zmienia.** Panel administratora dostaje grupę **AntiFake**: przegląd; graczy z wyszukiwaniem po nazwie, dawnej nazwie, podobnej nazwie, Steamie, komputerze, adresie albo numerze konta; kartę konta (nazwy, konta Steam, komputery i adresy z datami, wizyty, kalendarz dni gry i konta z nim powiązane); multikonta (pary ze wspólnym komputerem, kontem Steam albo adresem, to, jak układają się ich czasy gry i dni, kandydaci według miejsca); aktywność (ostatnie wizyty, odwiedzający, dni, lokalizacje) i system (połączenie, indeks, archiwum, przełączniki, dziennik). Konto ma numer, który pokazuje gra (`/statusa`). Adresy, komputery i konta Steam są zamaskowane, dopóki administrator nie poprosi o pełny widok ponownym hasłem, a każdy taki wgląd, każde szukanie po wartości i każda zmiana przełącznika trafia do dziennika, którego panel nie może zmienić. Proces w tle prowadzi indeks danych AntiFake, kopię każdej wizyty przez 12 miesięcy (AntiFake trzyma 200 najnowszych) i dni aktywności przez 400 dni. Publiczna strona **Prywatność** (`?p=privacy`, odnośnik w stopce) mówi graczom, co jest przechowywane, po co, jak długo i do kogo pisać; lista **Ostatnio odwiedzający** pozostaje wyłączona, dopóki administrator nie włączy jej w **AntiFake → System → Dla graczy**, i pomija graczy, którzy ukrywają swoją aktywność. Zmiana ustawień AntiFake i rozstrzyganie par z panelu przyjdą w kolejnej wersji.
 
 ## Aktualizacja z 7.8.1 do 7.9.0
 
@@ -311,6 +322,83 @@ Opcja `--pack-server` sprawia, że archiwa zakładki „Wszystkie mapy” wysył
 5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.
 
 Panel pozwala prowadzić dziennik nieudanych logowań, zakładać trwałe blokady i zdejmować kary. Kluczem blokady jest adres widziany przez PHP jako `REMOTE_ADDR`. Jeżeli strona pracuje za reverse proxy, przywracaj rzeczywisty adres na serwerze WWW wyłącznie od zaufanego proxy.
+
+## AntiFake w panelu administratora
+
+Grupa **AntiFake** panelu czyta wspólną bazę AntiFake Extended (2.1.1 lub nowszy z `[MySQL] Engine = mysql` na każdej grze; niżej `soldat_antifake`) na serwerze MariaDB strony ([REQUIREMENTS.md](REQUIREMENTS.md#antifake-optional)). Proces w tle (`tools/antifake-worker.php`) prowadzi indeks tej bazy dla strony, archiwum wizyt i dni aktywności; panel i strony publiczne czytają tylko to, co zapisał proces w tle. Potrzebne są trzy osobne konta bazy:
+
+| Konto | Co może |
+| --- | --- |
+| `zs_www_af` (panel) | czytać indeks i archiwum (`afx_*`, `afa_*`), `af_web_servers` i `af_web_shared`; dodawać prośby, wpisy dziennika i zadania; nic na własnych tabelach AntiFake (`af_db_*`); zapytanie kończy się po 10 s |
+| `zs_af_worker` (proces w tle) | zapisywać indeks, archiwum i zbiór publiczny (`afx_*`, `afa_*`, `zs_afpub_*`) i czytać pięć kolumn `zs_players`; nic na `af_db_*` i `af_web_*` |
+| `zs_af_reader` (odczyt procesu w tle) | tylko czytać `af_db_*` i `af_web_servers`; zapytanie kończy się po 30 s |
+
+1. **Tabele, konta i prawa.** Jako właściciel bazy uruchom `python3 install.py antifake --db-setup existing --af-database soldat_antifake --database soldat_stats` (`--panel-user`, `--worker-user` i `--reader-user` wybierają inne nazwy). Polecenie pyta o hasło każdego konta – nowe konto je dostaje, istniejące musi je już mieć – i o hasło administratora, zakłada `afx_*` i `afa_*` w bazie AntiFake oraz `zs_afpub_*` w bazie strony i nadaje prawa tabela po tabeli. Ręcznie: załóż trzy konta (`CREATE USER 'zs_www_af'@'localhost' IDENTIFIED BY '...';` i tak samo dwa pozostałe), potem zastosuj kontem właściciela SQL z `python3 install.py antifake-grants --af-database soldat_antifake --database soldat_stats > antifake-grants.sql`. Gdy AntiFake 2.2.0 wystartuje na grach, uruchom to ponownie: jego tabele `af_web_*` dostaną wtedy prawa.
+2. **Plik panelu.** `install.py web ... --antifake-file /etc/zitrostats/antifake.php` zapisuje go (gdy go nie ma) z kontem panelu i losowym kluczem dziennika; można też skopiować `antifake.sample.php` poza katalog WWW i uzupełnić (plik JSON z tymi samymi kluczami też działa). Czyta go tylko PHP strony (tryb 0640, grupa jego puli). Wskaż go w `config.php`: `'antifake_file' => '/etc/zitrostats/antifake.php'`.
+3. **Proces w tle.** Działa jako osobny użytkownik systemowy, w żadnej grupie strony, i nigdy nie czyta plików strony: przełączniki panelu docierają do niego przez bazę. `install.py web ... --antifake-worker` zapisuje jego plik (`--antifake-worker-config`, domyślnie `/etc/zitrostats/af-worker.json`: oba konta procesu w tle, baza strony, mapowanie serwerów i okresy archiwum) i uzupełnia `tools/zitrostats-antifake.service` (`--antifake-user`, domyślnie `soldataf`); wypisuje polecenia, które zakładają użytkownika, oddają mu plik (tryb 0600) i włączają usługę. Pierwszy przebieg buduje indeks i wypełnia archiwum tym, co AntiFake jeszcze trzyma. Bez systemd (Windows) niech Harmonogram zadań uruchamia co godzinę `php tools/antifake-worker.php --loop --quiet --max-seconds=3600` jako osobny użytkownik, z `ZS_AF_WORKER_CONFIG` wskazującym jego plik; druga kopia czeka na pierwszą. Przebieg `--once` uruchamiany co minutę nigdy nie sprzątałby archiwum, bo sprzątanie czeka pierwsze 10 minut pracy procesu.
+4. **Sprawdzenie.** **AntiFake → System** pokazuje bazę, każdą tabelę z jej prawami, serwery i ich mapowanie, indeks i proces w tle. Jako użytkownik procesu w tle (`ZS_AF_WORKER_CONFIG` albo `--config` wskazuje jego plik): `php tools/antifake-worker.php --status` pokazuje stan źródła, indeksu i archiwum; `--verify` porównuje indeks i archiwum z tabelami AntiFake i niczego nie zmienia; `--rebuild` buduje indeks od nowa (nigdy archiwum); `--check-source` odczytuje i sprawdza każdy rekord AntiFake.
+
+**AntiFake → System → Dla graczy** włącza publiczną listę **Ostatnio odwiedzający** (domyślnie wyłączoną), a **AntiFake → System → Prywatność** ustawia maskę, czas pełnego widoku, okres dziennika i kontakt podawany na stronie **Prywatność**.
+
+### Archiwum wizyt
+
+AntiFake trzyma najwyżej 200 najnowszych wizyt konta (`VisitKeepCount`). Proces w tle kopiuje każdą wizytę do `afa_visits` i liczy dni aktywności w `afa_days`, więc panel pokazuje rok gry także wtedy, gdy AntiFake przyciął już swoją listę. Okresy są w pliku procesu w tle:
+
+| Klucz | Domyślnie | Zakres |
+| --- | --- | --- |
+| `archive_visit_days` | 365 | 0 (bez archiwum) albo 30–1095 |
+| `archive_day_days` | 400 | 90–1825, nie mniej niż wizyty |
+
+Dłuższy okres działa, gdy proces w tle ponownie przeczyta swój plik (usługa startuje od nowa co godzinę); krótszy czeka na zgodę (niżej), bo sprzątanie od razu usunęłoby dane. Starsze wiersze znikają raz na dobę, na granicy dnia; nigdy w pierwszych 10 minutach pracy procesu w tle i nigdy, gdy zegary procesu, bazy i gier różnią się o więcej niż dobę. `archive_visit_days = 0` zatrzymuje nowe kopie: to, co zebrano, zostaje, jest nadal pokazywane (z notą) i znika według ostatnio zastosowanych okresów; `--archive-reset` opróżnia je od razu.
+
+**Wstrzymanie.** Archiwum niczego nie zapisuje albo nie usuwa, a panel mówi dlaczego, gdy dane AntiFake wyglądają na odtworzone, podmienione albo cofnięte (`pause_source`: liczniki AntiFake się cofnęły albo gra dołączyła do bazy na nowo), gdy w ciągu 24 godzin wizyty znikają ze środka list 3 lub więcej kont (`pause_holes`), gdy w ciągu 24 godzin archiwum miałoby stracić więcej niż 2 % kont (co najmniej 10; `pause_accounts`), gdy okres w pliku jest krótszy niż zastosowany (`pause_retention`) i gdy zegary się nie zgadzają (`pause_clock`). Aby wznowić, uruchom jako użytkownik procesu w tle – panel pokazuje to polecenie ze ścieżkami twojej strony:
+
+~~~sh
+sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php /var/www/zitrostats/tools/antifake-worker.php --archive-accept
+~~~
+
+Polecenie wypisuje powody, konta i wiersze do usunięcia oraz znacznik; to samo polecenie z `--token=<znacznik>` zapisuje zgodę, a działająca usługa wykonuje ją przy najbliższym przebiegu. `--archive-reset` (tak samo z własnym znacznikiem) opróżnia archiwum – gdy bazę AntiFake założono od nowa albo przy rezygnacji z archiwum; sumy okresów zostają. `--archive-import=old.json` dopisuje wizyty ze starszej kopii bazy AntiFake wczytanej do jednorazowej MariaDB (`old.json`: host, port, name, user i pass tej kopii); najpierw zatrzymaj usługę.
+
+**Kopie i odtwarzanie.** Archiwum nie da się odbudować z AntiFake: zrzut bazy AntiFake musi zawierać `afa_*` z danymi. Indeks (`afx_*` poza dziennikiem `afx_audit`) może być zrzucany jako sam schemat: `--rebuild` zbuduje go ponownie. Po odtworzeniu nadaj ponownie prawa AntiFake (`install.py antifake`), potem uruchom `--rebuild`. Odtwarzać można na dwa sposoby:
+
+- **Po awarii** (nie ma czego ratować): wszystko ze zrzutu, razem z `afa_*`. Archiwum cofa się razem z AntiFake i się nie wstrzymuje; wizyty z czasu między zrzutem a awarią przepadają.
+- **Cofnięcie danych AntiFake przy sprawnym archiwum:** najpierw osobno zrzuć sześć tabel `afa_visits`, `afa_days`, `afa_totals`, `afa_accounts`, `afa_gaps` i `afa_state`, odtwórz bazę, wczytaj te sześć z powrotem i uruchom proces w tle: archiwum zachowuje wizyty sprzed cofnięcia, wstrzymuje się (`pause_source`) i sprawdza numery kont, zanim poprosi o `--archive-accept`.
+
+Po każdym odtworzeniu powtórz [Zapomnienie konta](#zapomnienie-konta) dla każdego konta z rejestru próśb: starsza kopia przywraca jego dane.
+
+### Zapomnienie konta
+
+Dla gracza, który prosi o usunięcie swoich danych. AntiFake 2.2.0 ma narzędzie do kroku 4 (`afforget`, zob. jego README); poniższe kroki robią to ręcznie i działają z AntiFake 2.1.1 i 2.2.0.
+
+1. Ustal konto: jego numer w grze `#N` (**AntiFake → Gracze** albo `/statusa <nazwa>`); w bazie to `N + 1`. Sprawdź, że proces w tle działa, a archiwum nie jest wstrzymane przez `pause_source` ani `pause_holes` (**AntiFake → System**), i że prosi właściciel konta (np. wiadomością z konta strony powiązanego z nim przez Steam).
+2. Zrzuć bazę AntiFake.
+3. Zatrzymaj obie gry przy 0 graczach, zwykłym zatrzymaniem i przy działającej bazie: gra przy zatrzymaniu wysyła ostatnie zmiany. Gra zatrzymana z niewysłanymi zmianami tego konta dopisałaby je z powrotem po starcie (wtedy powtórz krok 4).
+4. Jako właściciel bazy, w bazie AntiFake, z `:id` = numer w grze + 1:
+
+~~~sql
+START TRANSACTION;
+SELECT value INTO @seq FROM af_db_meta WHERE name = 'seq' FOR UPDATE;
+UPDATE af_db_profiles
+   SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
+       last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
+       updated_by = 0, updated_at = NOW()
+ WHERE id = :id;
+UPDATE af_db_verdicts
+   SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
+       decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
+ WHERE a = :id OR b = :id;
+UPDATE af_db_meta SET value = @seq + 1 WHERE name = 'seq';
+COMMIT;
+~~~
+
+   Wiersz staje się pustym kontem AntiFake (341 zerowych bajtów; wspólna baza nie nadaje jego numeru nowemu graczowi), a każdy werdykt o tym koncie jest cofany jako decyzja z chwili wykonania: cofnięty ze starym czasem wróciłby, gdy gra przy starcie ponownie wyśle swoje werdykty.
+5. Uruchom gry. `/statusa #N` pokazuje puste konto, a `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` – wszędzie `verdict = 0` i `decided_by = 'forget'`. Archiwum pustego konta proces w tle usuwa sam: po jednym przebiegu (**AntiFake → System → Indeks** aktualny) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` i to samo dla `afa_days` dają 0, a dziennik panelu pokazuje usunięcie. Jeśli nie dają 0, gra dopisała konto z powrotem: powtórz krok 4 przy działającym procesie w tle.
+6. Lokalne kopie gier (`nickreg/backup/antifake-*.dat`) trzymają dane do czasu rotacji; w razie potrzeby usuń je ręcznie – kosztem tych kopii awaryjnych.
+7. Kopie zapasowe trzymają dane, dopóki nie wygasną: zapisz datę, po której żadna kopia ich nie zawiera. Odtworzenie starszej kopii przywraca dane (zob. [Kopie i odtwarzanie](#archiwum-wizyt)).
+8. Jeśli prośba obejmuje statystyki, zresetuj albo usuń gracza w **Admin → Dane serwera**.
+9. Zapisz datę i numer konta – nic więcej – w rejestrze próśb (to lista do powtórzenia po każdym odtworzeniu) i odpowiedz graczowi: co usunięto i kiedy wygasną kopie.
+
+Procedura nie usuwa lokalizacji adresów (`af_db_geo`: same nie wskazują osoby; AntiFake usuwa je według `GeoKeepDays`), dziennika panelu (numery kont i wartości w masce) ani zbiorczych liczb okresów (`afa_totals`: liczby bez kont).
 
 ## Aktualizacja
 

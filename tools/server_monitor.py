@@ -4,14 +4,16 @@
 Checks: the free space of the file systems (alarm at --disk percent used, 90 by default), the systemd units
 that must run, the website answering, the archive server of the website answering while its unit runs, and the
 game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
-game runs). One mail per alarm at most every --repeat hours,
+game runs), and - while the website's AntiFake worker (zitrostats-antifake, 7.10.0) runs - its index moving
+(afx_state.beat not older than --af-stale minutes: while it stands the archive of visits copies nothing either) and
+the archive of visits not paused (a key pause_* of afa_state). One mail per alarm at most every --repeat hours,
 and one when it clears; the mail goes to root through sendmail (/etc/aliases says where root's mail goes).
 A unit named in --units must be installed and running. Without --units the default set is checked, and a unit of it
 that is not installed is skipped. A unit that goes away while its alarm stands keeps the alarm until it runs again,
 and so do the data and archive alarms of a game or archive server that stopped or went away: what cannot be checked
 is never reported as cleared.
 
-  python3 server_monitor.py [--units u1,u2] [--site URL] [--database soldat_stats] [--dry-run]
+  python3 server_monitor.py [--units u1,u2] [--site URL] [--database soldat_stats] [--af-database soldat_antifake] [--dry-run]
 """
 import argparse
 import json
@@ -24,8 +26,9 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,'
-                 'zitrostats-rotation-rscs,zitrostats-pack,zitrostats-mail')
+                 'zitrostats-rotation-rscs,zitrostats-pack,zitrostats-mail,zitrostats-antifake')
 PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
+AF_UNIT = 'zitrostats-antifake'  # the website's AntiFake worker (7.10.0): its index and the archive of visits
 GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
 
 
@@ -77,6 +80,35 @@ def stale(database, minutes, standing=()):
     return found
 
 
+def antifake(database, minutes, standing=()):
+    """The AntiFake worker's index moves (every pass writes afx_state.beat) and the archive of visits is not paused.
+    Measured only while the worker's unit is installed and runs; an alarm that stands stays until it can be checked."""
+    found = {}
+    if not exists(AF_UNIT) or not active(AF_UNIT):
+        for key in ('antifake:index', 'antifake:archive'):
+            if key in standing:
+                found[key] = 'the AntiFake index and archive are not checked: %s is not running' % AF_UNIT
+        return found
+    sql = ("SELECT IFNULL((SELECT UNIX_TIMESTAMP() - value FROM afx_state WHERE name = 'beat'), -1), "
+           "IFNULL((SELECT GROUP_CONCAT(name ORDER BY name) FROM afa_state WHERE name LIKE 'pause!_%' ESCAPE '!' AND value = 1), '')")
+    r = subprocess.run(['mysql', '--batch', '--skip-column-names', '-e', sql, database], capture_output=True, text=True)
+    row = r.stdout.rstrip('\r\n').split('\t')
+    if r.returncode != 0 or len(row) != 2 or not row[0].lstrip('-').isdigit():
+        found['antifake:index'] = 'the AntiFake index cannot be read: %s' % (
+            r.stderr.strip() or 'mysql exit %d' % r.returncode)[:120]
+        return found
+    age = int(row[0])
+    if age < 0:
+        found['antifake:index'] = 'the AntiFake index was never built (no pass of %s yet)' % AF_UNIT
+    elif age > minutes * 60:
+        found['antifake:index'] = ('the AntiFake index has not moved for %d min: the archive of visits copies nothing '
+                                   'either' % (age // 60))
+    if row[1]:
+        found['antifake:archive'] = ('the archive of visits is paused (%s): AntiFake -> System says why; '
+                                     'antifake-worker.php --archive-accept as its user lets it go on' % row[1])
+    return found
+
+
 def site_down(url):
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'ZitroStats-Monitor/7.0'})
@@ -122,6 +154,8 @@ def main():
     ap.add_argument('--pack-url', default='http://127.0.0.1:8093/health')
     ap.add_argument('--database', default='soldat_stats')
     ap.add_argument('--stale', type=int, default=15)
+    ap.add_argument('--af-database', default='soldat_antifake')
+    ap.add_argument('--af-stale', type=int, default=10)
     ap.add_argument('--repeat', type=float, default=12)
     ap.add_argument('--state', default='/var/lib/zitrostats-monitor/state.json')
     ap.add_argument('--dry-run', action='store_true')
@@ -143,6 +177,7 @@ def main():
         problems.update(site_down(a.site))
     problems.update(pack_down(a.pack_url, state))
     problems.update(stale(a.database, a.stale, state))
+    problems.update(antifake(a.af_database, a.af_stale, state))
     now = int(time.time())
     due = {k: v for k, v in problems.items() if now - state.get(k, 0) >= a.repeat * 3600}
     cleared = [k for k in state if k not in problems]

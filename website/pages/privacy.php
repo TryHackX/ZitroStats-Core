@@ -1,0 +1,42 @@
+<?php
+// 7.10.0: ?p=privacy - what the game servers (AntiFake) and the website keep about the players, why, how long, who
+// sees it and whom to write to (PLAN.md 8.6, WWW-35). No connection to AntiFake: the periods come from the switches
+// of the panel (System -> Privacy of the panel) and the archive's periods from the public state the background worker
+// writes (zs_afpub_state arch_days, day_days).
+declare(strict_types=1);
+
+require_once __DIR__ . '/../lib/antifake_public.php';
+
+function page_privacy(): void
+{
+    $site = afpub_site();
+    $state = afpub_state();
+    $arch = (int) ($state['arch_days'] ?? 0);
+    $days = (int) ($state['day_days'] ?? 0);
+    page_head(t('af_privacy_title'), 'privacy', t('af_privacy_lead'));
+    echo '<h1>' . site_icon('lock') . h(t('af_privacy_title')) . '</h1><p class="dim data-lead">' . h(t('af_privacy_lead')) . '</p>';
+    $section = static function (string $icon, string $title, array $paragraphs): void {
+        echo '<section class="card af-privacy"><h2>' . site_icon($icon) . h($title) . '</h2>';
+        foreach ($paragraphs as $p) echo '<p>' . h($p) . '</p>';
+        echo '</section>';
+    };
+    $section('database', t('af_privacy_what_h'), [t('af_privacy_what'), t('af_privacy_geo')]);
+    $section('search', t('af_privacy_why_h'), [t('af_privacy_why')]);
+    // how long: the periods of the game servers as the panel states them, the longer of the game's and the archive's
+    $long = [];
+    $visitDays = max($site['visit_days'], $arch);
+    if ($site['address_days'] > 0 || $visitDays > 0) {
+        if ($site['address_days'] > 0) $long[] = t('af_privacy_keep_addresses', $site['address_days']);
+        if ($visitDays > 0) $long[] = t('af_privacy_keep_visits', $visitDays);
+    } else {
+        $long[] = t('af_privacy_keep_unknown');
+    }
+    $long[] = t('af_privacy_keep_why');
+    if ($arch > 0) $long[] = t('af_privacy_archive', $arch, max($days, $arch));
+    $section('clock', t('af_privacy_long_h'), $long);
+    $section('admin', t('af_privacy_who_h'), [t('af_privacy_who')]);
+    $section('community', t('af_privacy_others_h'), [t('af_privacy_others')]);
+    $contact = $site['contact'] !== '' ? t('af_privacy_contact_text', $site['contact']) : t('af_privacy_contact_none');
+    $section('messages', t('af_privacy_ask_h'), [$contact, t('af_privacy_forget'), t('af_privacy_backups')]);
+    page_foot();
+}

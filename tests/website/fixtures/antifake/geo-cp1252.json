@@ -1,0 +1,9 @@
+{
+  "file": "geo-cp1252.bin", "about": "Łódź kept with MysqlCodepage 1252: the letters 1252 lacks are plain ones", "codepage": 1252, "size": 515,
+  "ip": {"hex": "3139322E302E322E3132", "utf8": "192.0.2.12"}, "continent": {"hex": "", "utf8": ""}, "continent_code": {"hex": "", "utf8": ""},
+  "country": {"hex": "", "utf8": ""}, "country_code": {"hex": "", "utf8": ""},
+  "region": {"hex": "", "utf8": ""}, "city": {"hex": "4CF3647A", "utf8": "Lódz"},
+  "isp": {"hex": "", "utf8": ""}, "reverse_dns": {"hex": "", "utf8": ""},
+  "zip": {"hex": "", "utf8": ""}, "timezone": {"hex": "", "utf8": ""},
+  "is_mobile": 0, "is_proxy": 0, "is_hosting": 0, "last_updated": {"bits": "DA40A7CDA680E640", "value": "46085.212604166663"}
+}

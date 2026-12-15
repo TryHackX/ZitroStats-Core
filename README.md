@@ -29,11 +29,12 @@ ZitroStats is a native library for Windows (x86) and Linux (i386), driven by the
 17. [Seasons, achievements and the HUD](#seasons-achievements-and-the-hud)
 18. [Exports, webhook and MySQL](#exports-webhook-and-mysql)
 19. [Statistics website](#statistics-website)
-20. [Files, backups and admin safety](#files-backups-and-admin-safety)
-21. [Colours](#colours)
-22. [Building from source](#building-from-source)
-23. [Troubleshooting](#troubleshooting)
-24. [License](#license)
+20. [AntiFake on the website](#antifake-on-the-website)
+21. [Files, backups and admin safety](#files-backups-and-admin-safety)
+22. [Colours](#colours)
+23. [Building from source](#building-from-source)
+24. [Troubleshooting](#troubleshooting)
+25. [License](#license)
 
 ---
 
@@ -771,7 +772,7 @@ A mail program still running `TimeoutSeconds` + 5 seconds after it started is st
 
 **Security notices** (`[Mail] SecurityNotices = 1`, the default): the verified address of an account hears when its password is changed (`/changepass`), reset with a code (`/resetpass`), set by an admin (`/zs_setpass`) or removed (`/removemypass`, `/zs_unregister`), and the old address hears when the recovery address is changed to another one (the new one hidden). Each notice names the account by its number, the server, the time and the network it came from (the first part of the address), and tells how to get the account back (`/forgotpass #id`). They are counted apart from the codes, so they never use up the e-mails `/setemail` and `/forgotpass` need: at most 5 a day for one account and `MaxPerDayServer` a day on the server; a notice a limit stops is written to `audit.log`.
 
-**Privacy.** Public commands never show IP addresses, HWIDs, SteamIDs or e-mail addresses, and exports never contain them. Admins see them in `/zs_status <p>` (the e-mail address masked) and can search by them with `/zs_search`. Passwords and e-mail codes are stored only as hashes; `audit.log` holds the IP address of logins, registrations and password changes.
+**Privacy.** Public commands never show IP addresses, HWIDs, SteamIDs or e-mail addresses, and exports never contain them. Admins see them in `/zs_status <p>` (the e-mail address masked) and can search by them with `/zs_search`. Passwords and e-mail codes are stored only as hashes; `audit.log` holds the IP address of logins, registrations and password changes. The website's AntiFake panel shows the addresses, computers and Steam accounts AntiFake keeps to admins alone, masked until an admin asks for the full view, through database accounts of its own ([AntiFake on the website](#antifake-on-the-website)).
 
 ---
 
@@ -911,7 +912,22 @@ The folder `website/` holds the website: PHP that reads the tables the game serv
 - **Moderators:** the admin makes players moderators. They approve or hide ratings, one by one or all at once, block accounts from rating or favourites for a time, and mute accounts in the chat of the website (from 30 minutes to a month; until further notice by an admin), where they see the lines written from the website; a member who keeps writing too fast is muted for 10 minutes by itself. They decide the reports of comments (and of messages, when the admin lets them): close them with an answer, remove the words, warn the author or mute its comments or messages; they approve, remove and restore comments. Every action goes to the moderation log.
 - **Admin panel:** the review of Climb runs and its rules, map uploads (who may upload to each server is set in the list of servers), the map rotation of each server (removing a map can be undone for 30 seconds, and the history records who changed what and when), music, the sounds of the notifications, appearance, seasons, servers, network limits and the community settings. **Server data** resets a player, all maps, all players or the sums of a server, removes inactive accounts, removes or numbers again the archives of seasons, ends a season, merges two accounts and makes or restores backups; **Game settings** changes the settings of `settings.ini` a website may change (messages, HUD, map vote, team balance, seasons, ranking, matches, Climb) after a review of the changes. Both ask for the admin's password again, and the game server saves a backup (or the old `settings.ini`) first. The tab All maps (off by default) lists every map file of a server's map folders; `tools/thumbs.php` draws its pictures ahead of the visitors and `--pack` prepares the archive of the whole collection. Requests of the players (a map for the rotation, a coop mark) are decided in the moderation.
 - **E-mails:** the website sends the e-mails of the game servers (`[Mail] Method = website`, the default since 7.7.0: the codes of `/setemail` and `/forgotpass` and the security notices) and of its own members: in **Player account → Privacy → E-mail notifications** a member chooses which notifications also come by e-mail (private messages, friends, replies, moderation, requests, runs, followed players, a beaten time), to the verified address of one of its game accounts; nothing is sent to a member who chose nothing, every such e-mail has a one-click way out, and a member gets at most a set number a day. The mail worker (`tools/mail-worker.php`, a service or a scheduled task) sends them in the member's language through PHP's `mail()` or an SMTP server; **Admin → Mail** sets the sender, the way out, the kinds the members may choose and the limits, sends a test e-mail and shows the log with hidden addresses ([E-mail recovery](#accounts-and-identity)).
+- **AntiFake:** with AntiFake Extended on a shared database the panel shows what AntiFake keeps about the accounts of the players, masked, to the admins alone, and the website keeps an archive of the visits; see [AntiFake on the website](#antifake-on-the-website).
 - **Setup:** `install.py web` creates the site and `install.py grants` the rights of its database account, as [INSTALL.md](INSTALL.md) describes; [website/README.md](website/README.md) covers the configuration, several servers and security.
+
+---
+
+## AntiFake on the website
+
+With AntiFake Extended on the game servers keeping one shared database (`[MySQL] Engine = mysql`, AntiFake 2.1.1 or newer), the admin panel has a group **AntiFake** (7.10.0): what AntiFake keeps about the accounts of the players, to read.
+
+- **What the admins see.** **Overview** (accounts, new accounts, the days played, the state of the data), **Players** (a search by name, former name, similar name, Steam, computer, address or account number), **Account** (names, Steam accounts, computers and addresses with their dates and who else used them, the visits, a calendar of the days played, the linked accounts), **Multi-accounts** (pairs that share a computer, a Steam account or an address, how their play times and days fit together, candidates by place), **Activity** (the last visits and visitors, the days, the places) and **System** (the connection, the index, the archive, what the players see, the privacy of the panel, the journal). An account has the number the game shows (`/statusa`). Changing the settings of AntiFake and deciding pairs from the panel come in a later version.
+- **Masked by default.** Addresses, computers and Steam accounts are masked until an admin asks for the full view with the password again (30 minutes by default). Every full view, every search by a value and every change of a switch goes to a journal in AntiFake's database that the panel cannot change or remove; a searched value never stands in the address of a page.
+- **What the players see.** The public page **Privacy** (`?p=privacy`, linked in the footer) says what is kept, why, for how long, who sees it and whom to ask for a removal. The list **Last visitors** (names and times, no addresses or places) is off until an admin turns it on, shows only while the games let it (`PlayerLastVisitors = all`, public commands on) and leaves out the players who hide their activity.
+- **The archive of visits and the days of activity.** AntiFake keeps the 200 newest visits of an account at most. The background worker (`tools/antifake-worker.php`, the service `zitrostats-antifake`) copies every visit into the website's archive (when, how long, the name, the address and the computer) for 12 months, and the days of activity (the date, the time played and the number of visits, without the address or the computer) for 400 days; the totals of days, weeks and months stay. The periods are set in the worker's file, and `archive_visit_days = 0` turns the archive off: what was collected stays until it ages out, or `--archive-reset` empties it at once. The archive cannot be rebuilt from AntiFake, so the backups of AntiFake's database keep it with its data; when the data of AntiFake look restored or replaced, the archive pauses until the owner of the server lets it go on.
+- **Threat model.** Only the admins see the data: the panel reads through a database account of its own that has no right on the tables of the games and writes only requests, journal entries and jobs; the worker reads the games' tables with an account that cannot write and writes the website's tables with one that cannot read the games', as a system user of its own outside the website's files; the website's public account has no right in AntiFake's database, and the public pages read only a public set without addresses, places, computers or Steam ids.
+
+Requirements: [REQUIREMENTS.md](REQUIREMENTS.md#antifake-optional); connecting it, the archive and a player's request to forget its account: [INSTALL.md](INSTALL.md#antifake-in-the-admin-panel); the pages: [website/README.md](website/README.md#antifake).
 
 ---
 

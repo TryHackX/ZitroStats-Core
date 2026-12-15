@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -46,8 +47,28 @@ WEB_RIGHTS = {
     'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
     # 7.7.0: the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
-    'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE'
+    'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE',
+    # 7.10.0: the public set of AntiFake (website/tools/antifake-site.sql); the AntiFake worker writes it (INS-01)
+    'zs_afpub_accounts':'SELECT', 'zs_afpub_visits':'SELECT', 'zs_afpub_profiles':'SELECT', 'zs_afpub_state':'SELECT'
 }
+# 7.10.0, AntiFake (PLAN.md 5.7). Its shared database (soldat_antifake) holds what the games exchange (af_db_*, and
+# af_web_* of AntiFake 2.2.0, made at its first start) and the website's index (afx_*) and archive of visits (afa_*);
+# the website's database holds the public set (zs_afpub_*). The public account has no right in AntiFake's database.
+# Three accounts of their own: the panel's, and the worker's two - its reader alone reads af_db_* and writes nothing,
+# its writer has no right on af_db_* and af_web_*, so no query that writes can hold a lock of the games' exchange.
+AF_SOURCE_TABLES = ('af_db_profiles', 'af_db_geo', 'af_db_verdicts', 'af_db_meta')
+AF_WEB_TABLES = ('af_web_servers', 'af_web_shared', 'af_web_requests')
+AF_PANEL_RIGHTS = {'afx_*': 'SELECT', 'afa_*': 'SELECT', 'af_web_servers': 'SELECT', 'af_web_shared': 'SELECT',
+                   'af_web_requests': 'SELECT,INSERT', 'afx_audit': 'SELECT,INSERT', 'afx_jobs': 'SELECT,INSERT'}
+AF_WORKER_RIGHTS = {'afx_*': 'SELECT,INSERT,UPDATE,DELETE', 'afa_*': 'SELECT,INSERT,UPDATE,DELETE',
+                    'afx_audit': 'SELECT,INSERT,DELETE'}
+# the worker in the website's database: the public set, and the columns of zs_players the links to profiles need
+AF_PLAYER_COLUMNS = ('server_id', 'profile_id', 'name', 'site_steam', 'steam_id')
+AF_WORKER_SITE_RIGHTS = {'zs_afpub_*': 'SELECT,INSERT,UPDATE,DELETE', 'zs_players': f"SELECT ({','.join(AF_PLAYER_COLUMNS)})"}
+AF_READER_RIGHTS = {table: 'SELECT' for table in (*AF_SOURCE_TABLES, 'af_web_servers')}
+# the time limit of one query in the definition of the account, in seconds (the reader's limits of locks and idle
+# transactions are set by the worker on its connection: an account cannot hold them)
+AF_STATEMENT_SECONDS = {'panel': 10, 'reader': 30}
 
 
 def secret(prompt):
@@ -136,7 +157,7 @@ def validate_sql_names(args):
 def website_grants(args, mariadb=False):
     validate_sql_names(args)
     yield f'USE `{args.database}`;'
-    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql'):
+    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql', 'antifake-site.sql'):
         source = (ROOT / 'website/tools' / name).read_text(encoding='utf-8')
         if mariadb and name in ('player-auth.sql', 'shared-accounts.sql'):
             tables, procedure = source.split('DROP PROCEDURE IF EXISTS zs_web_check_player;', 1)
@@ -267,14 +288,9 @@ def reserve_server_id(cur, args):
                     (args.install_id, args.server_id))
 
 
-def prepare_database(args, role, app_password):
-    validate_sql_names(args)
-    if args.database.lower() in {'mysql', 'sys', 'performance_schema', 'information_schema', 'test'}:
-        raise ValueError('Choose a dedicated ZitroStats database.')
-    if args.user.casefold() in {'root', 'mysql', 'mariadb.sys', args.db_admin.casefold()}:
-        raise ValueError('Choose a dedicated application user distinct from the database administrator.')
-    if role == 'web' and args.db_setup == 'create':
-        raise ValueError('First prepare and start the game writer, then install the web role with --db-setup existing.')
+def setup_driver(args):
+    """PyMySQL for a database setup: the module, its CLIENT flags, a connection class that refuses a server without
+    the TLS asked for, and the settings of the connection by --host, --db-socket and --db-ca."""
     try:
         import pymysql
         from pymysql.constants import CLIENT
@@ -297,21 +313,39 @@ def prepare_database(args, role, app_password):
         connection['ssl'] = ssl.create_default_context(cafile=args.db_ca)
     else:
         connection['ssl_disabled'] = True
+    return pymysql, CLIENT, SetupConnection, connection
+
+
+def check_admin_session(cur, connection, manual):
+    """The administrator's session: verified TLS where it was asked for, and MariaDB; its CURRENT_USER()."""
+    if connection.get('ssl'):
+        cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+        cipher = cur.fetchone()
+        if not cipher or not cipher[1]:
+            raise ValueError('The remote database connection must use verified TLS.')
+    cur.execute('SELECT VERSION(), CURRENT_USER()')
+    version, administrator = cur.fetchone()
+    if 'mariadb' not in version.lower():
+        raise ValueError(f'Automatic database setup requires MariaDB. Use {manual} for MySQL.')
+    return administrator
+
+
+def prepare_database(args, role, app_password):
+    validate_sql_names(args)
+    if args.database.lower() in {'mysql', 'sys', 'performance_schema', 'information_schema', 'test'}:
+        raise ValueError('Choose a dedicated ZitroStats database.')
+    if args.user.casefold() in {'root', 'mysql', 'mariadb.sys', args.db_admin.casefold()}:
+        raise ValueError('Choose a dedicated application user distinct from the database administrator.')
+    if role == 'web' and args.db_setup == 'create':
+        raise ValueError('First prepare and start the game writer, then install the web role with --db-setup existing.')
+    pymysql, CLIENT, SetupConnection, connection = setup_driver(args)
     admin_password = getpass.getpass('Database administrator password (Enter for socket/passwordless login): ')
     step = 'connecting as database administrator'
     try:
         # Multi-statements are used solely for the release's bundled SQL migrations.
         with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
                              client_flag=CLIENT.MULTI_STATEMENTS) as db, db.cursor() as cur:
-            if connection.get('ssl'):
-                cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
-                cipher = cur.fetchone()
-                if not cipher or not cipher[1]:
-                    raise ValueError('The remote database connection must use verified TLS.')
-            cur.execute('SELECT VERSION(), CURRENT_USER()')
-            version, administrator = cur.fetchone()
-            if 'mariadb' not in version.lower():
-                raise ValueError('Automatic database setup requires MariaDB. Use install.py grants for MySQL.')
+            administrator = check_admin_session(cur, connection, 'install.py grants')
             if administrator.split('@', 1)[0].casefold() == args.user.casefold():
                 raise ValueError('The application account must differ from the database administrator.')
             # Serialize setup in this schema; MariaDB releases the lock on disconnect.
@@ -398,6 +432,211 @@ def prepare_database(args, role, app_password):
 def database(args):
     password = secret('Application database password (existing or chosen new password): ')
     prepare_database(args, args.role, password)
+
+
+def sql_tables(name):
+    """The tables a bundled SQL file makes, in its order."""
+    return re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', (ROOT / 'website/tools' / name).read_text(encoding='utf-8'))
+
+
+def af_spread(rights, tables):
+    """{table: rights}: a pattern (afx_*) for each table it covers, a table by its name over the pattern."""
+    out = {t: r for p, r in rights.items() if p.endswith('*') for t in tables if t.startswith(p[:-1])}
+    out.update((t, r) for t, r in rights.items() if not t.endswith('*'))
+    return out
+
+
+def af_roles(args):
+    """role => (account, {(database, table): rights}) of the AntiFake branch (PLAN.md 5.7)."""
+    index, public = sql_tables('antifake.sql'), sql_tables('antifake-site.sql')
+    def on(database, rights, tables):
+        return {(database, t): r for t, r in af_spread(rights, tables).items()}
+    return {'panel': (args.panel_user, on(args.af_database, AF_PANEL_RIGHTS, index)),
+            'worker': (args.worker_user, {**on(args.af_database, AF_WORKER_RIGHTS, index),
+                                          **on(args.database, AF_WORKER_SITE_RIGHTS, public)}),
+            'reader': (args.reader_user, on(args.af_database, AF_READER_RIGHTS, ()))}
+
+
+def validate_af_names(args):
+    names = (args.af_database, args.database, args.panel_user, args.worker_user, args.reader_user)
+    if not all(re.fullmatch(r'[A-Za-z0-9_]{1,64}', value) for value in names):
+        raise ValueError('For the AntiFake grants use databases and users containing letters, digits or underscores.')
+    if not re.fullmatch(r'[A-Za-z0-9_.:%-]{1,255}', args.account_host):
+        raise ValueError('Invalid SQL account host.')
+    if args.af_database.casefold() == args.database.casefold():
+        raise ValueError("AntiFake's database and the website's are two databases (--af-database, --database).")
+    users = {u.casefold() for u in names[2:]}
+    if len(users) != 3:
+        raise ValueError('The panel, the worker and its reader need three separate accounts.')
+    if users & {'root', 'mysql', 'mariadb.sys', 'af_writer', getattr(args, 'db_admin', 'root').casefold()}:
+        raise ValueError("Choose AntiFake accounts of their own, apart from the administrator and the games' af_writer.")
+
+
+def antifake_grants(args):
+    """The SQL of the AntiFake branch: the tables of the index and the archive (antifake.sql), the public set
+    (antifake-site.sql), the rights of the three accounts table by table and the time limit of the queries of the
+    panel and the reader. Rights on af_web_* only where the table is: AntiFake 2.2.0 makes them at its first start,
+    so this runs again then (DEP-08)."""
+    validate_af_names(args)
+    yield f'USE `{args.af_database}`;'
+    yield (ROOT / 'website/tools/antifake.sql').read_text(encoding='utf-8')
+    yield f'USE `{args.database}`;'
+    yield (ROOT / 'website/tools/antifake-site.sql').read_text(encoding='utf-8')
+    for role, (name, rights) in af_roles(args).items():
+        user = f"'{name}'@'{args.account_host}'"
+        for (database, table), right in rights.items():
+            grant = f'GRANT {right} ON `{database}`.`{table}` TO {user}'
+            if table not in AF_WEB_TABLES:
+                yield grant + ';'
+                continue
+            grant = grant.replace("'", "''")
+            yield (f"SET @zgrant=IF(EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY "
+                   f"'{database}' AND table_name='{table}'),'{grant}','DO 0');")
+            yield 'PREPARE zstmt FROM @zgrant; EXECUTE zstmt; DEALLOCATE PREPARE zstmt;'
+        if role in AF_STATEMENT_SECONDS:
+            yield f'ALTER USER {user} WITH MAX_STATEMENT_TIME {AF_STATEMENT_SECONDS[role]};'
+
+
+def print_antifake_grants(args):
+    print('\n'.join(antifake_grants(args)))
+
+
+def af_privileges(text):
+    """The rights of a GRANT line: (right, None) on the table, (right, frozenset of columns) on columns; in capitals."""
+    return {(m[1], None if m[2] is None else frozenset(c.strip() for c in m[2].split(',')))
+            for m in re.finditer(r'([A-Z]+(?: [A-Z]+)*)(?:\s*\(([^)]*)\))?', text.replace('`', '').upper())}
+
+
+def check_antifake_grants(rows, args, role):
+    """Refuse an existing account with any right beyond its AntiFake role (PLAN.md 5.7): an administrator, the games'
+    af_writer, the website's public account as the panel, a reader that may write."""
+    allowed = {(d.casefold(), t.casefold()): r for (d, t), r in af_roles(args)[role][1].items()}
+    for (line,) in rows:
+        match = re.match(r'^GRANT (.+?) ON (.+?) TO ', line)
+        if not match or ' WITH GRANT OPTION' in line:
+            break
+        rights, obj = match.groups()
+        obj = obj.replace('`', '')
+        if obj == '*.*' and rights == 'USAGE':
+            continue
+        database, _, table = obj.partition('.')
+        want = af_privileges(allowed.get((database.casefold(), table.casefold()), ''))
+        tables = {name for name, columns in want if columns is None}
+        columns = {name: cols for name, cols in want if cols is not None}
+        if not all(name in tables or (cols is not None and cols <= columns.get(name, frozenset()))
+                   for name, cols in af_privileges(rights)):
+            break
+    else:
+        return
+    raise ValueError(f'The existing SQL account has privileges outside the AntiFake {role} role. '
+                     'Use a separate account. Its current privileges were left intact.')
+
+
+def antifake(args):
+    """7.10.0 (INS-02): the AntiFake branch on AntiFake's existing database (known by af_db_meta) and the website's:
+    the tables of the index, the archive and the public set, the three accounts and their rights."""
+    validate_af_names(args)
+    accounts = (('panel', args.panel_user), ('worker', args.worker_user), ('reader', args.reader_user))
+    passwords = {role: secret(f'Password of the AntiFake {role} account {user} (existing or chosen new password): ')
+                 for role, user in accounts}
+    pymysql, CLIENT, SetupConnection, connection = setup_driver(args)
+    admin_password = getpass.getpass('Database administrator password (Enter for socket/passwordless login): ')
+    step = 'connecting as database administrator'
+    try:
+        with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
+                             client_flag=CLIENT.MULTI_STATEMENTS) as db, db.cursor() as cur:
+            administrator = check_admin_session(cur, connection, 'install.py antifake-grants')
+            if administrator.split('@', 1)[0].casefold() in {user.casefold() for _, user in accounts}:
+                raise ValueError('The AntiFake accounts must differ from the database administrator.')
+            lock = 'zitrostats.install.' + sha256(args.af_database.casefold().encode()).hexdigest()[:40]
+            cur.execute('SELECT GET_LOCK(%s,10)', (lock,))
+            if cur.fetchone()[0] != 1:
+                raise ValueError('Another database setup is running. Retry after it completes.')
+            step = 'checking the databases'
+            for attr in ('af_database', 'database'):
+                cur.execute('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME=BINARY %s '
+                            'OR (@@lower_case_table_names<>0 AND BINARY LOWER(SCHEMA_NAME)=BINARY LOWER(%s))',
+                            (getattr(args, attr),) * 2)
+                schema = cur.fetchone()
+                if not schema:
+                    raise ValueError(f'The database {getattr(args, attr)} does not exist. Check --af-database and --database.')
+                setattr(args, attr, schema[0])
+            cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (args.af_database,))
+            missing = set(AF_SOURCE_TABLES) - {r[0] for r in cur.fetchall()}
+            if missing:
+                raise ValueError(f'This is no database of AntiFake ({", ".join(sorted(missing))} missing). '
+                                 'Start a game with AntiFake [MySQL] Engine = mysql on it first.')
+            cur.execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE BINARY TABLE_SCHEMA=BINARY %s '
+                        "AND TABLE_NAME='zs_players'", (args.database,))
+            if not set(AF_PLAYER_COLUMNS) <= {r[0] for r in cur.fetchall()}:
+                raise ValueError('Start the game with website tables enabled before connecting AntiFake.')
+            for role, user in accounts:
+                step = f'checking the AntiFake {role} account'
+                account = (user, args.account_host)
+                cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', account)
+                if cur.fetchone():
+                    cur.execute('SHOW GRANTS FOR %s@%s', account)
+                    check_antifake_grants(cur.fetchall(), args, role)
+                else:
+                    step = f'creating the AntiFake {role} account'
+                    cur.execute('CREATE USER %s@%s IDENTIFIED BY %s', (*account, passwords[role]))
+            for role, user in accounts:
+                step = f'verifying the password of the AntiFake {role} account and its account host'
+                with SetupConnection(**connection, user=user, password=passwords[role].encode('utf-8')) as app, app.cursor() as check:
+                    check.execute('SELECT CURRENT_USER()')
+                    if check.fetchone()[0] != f'{user}@{args.account_host}':
+                        raise ValueError('Credentials matched a different SQL account host. Check --account-host '
+                                         'and run setup from the application host.')
+            step = 'applying the AntiFake tables and privileges'
+            for statement in antifake_grants(args):
+                cur.execute(statement)
+                while cur.nextset():
+                    pass
+        print(f'MariaDB AntiFake setup completed for {args.af_database} and {args.database}: '
+              f'{args.panel_user}, {args.worker_user} and {args.reader_user} @{args.account_host}.')
+        print('After the first start of AntiFake 2.2.0 run it again: its af_web_* tables get their rights then.')
+    except pymysql.MySQLError as exc:
+        # Some server diagnostics include part of the SQL; never print passwords or verifier hashes.
+        number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
+        raise ValueError(f'MariaDB error {number} while {step}. Check credentials, host, TLS and '
+                         'administrator privileges. Existing application passwords are never reset.') from None
+
+
+def antifake_files(args, panel, worker, passwords):
+    """7.10.0: the panel's connection file (0640, for the group of the website's PHP) and the worker's settings (0600,
+    for its own user), each only when it is not there yet: an existing one is never overwritten. The worker needs no
+    path of the website: the switches of the panel reach it as jobs in the database (PLAN.md 4.1)."""
+    db = {'host': args.host, 'port': args.port, 'name': args.af_database}
+    servers = {str(args.server_id): args.server_id}
+    if panel and 'panel' in passwords:
+        panel.parent.mkdir(parents=True, exist_ok=True)
+        write_private(panel, json.dumps({'db': {**db, 'user': args.panel_user, 'pass': passwords['panel']},
+                                         'servers': servers, 'codepage': 1250, 'audit_key': secrets.token_hex(32)},
+                                        indent=2) + '\n')
+    if worker and 'worker' in passwords:
+        worker.parent.mkdir(parents=True, exist_ok=True)
+        data = {'reader': {**db, 'user': args.reader_user, 'pass': passwords['reader']},
+                'writer': {**db, 'user': args.worker_user, 'pass': passwords['worker']},
+                'stats_db': args.database, 'codepage': 1250,
+                'servers': servers, 'archive_visit_days': 365, 'archive_day_days': 400}
+        with worker.open('x', encoding='utf-8', newline='\n') as f:
+            os.chmod(worker, 0o600)
+            f.write(json.dumps(data, indent=2) + '\n')
+
+
+def antifake_setup(stage, user, target, php, worker):
+    """7.10.0: point the staged unit of the AntiFake worker (tools/antifake-worker.php) at this site and its settings."""
+    path = stage / 'tools/zitrostats-antifake.service'
+    text = path.read_bytes().decode('utf-8')
+    for old, new in [('User=soldataf', 'User=' + user),
+                     ('Environment=ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json',
+                      'Environment=ZS_AF_WORKER_CONFIG=' + unit_path(worker)),
+                     ('ExecStart=/usr/bin/php /var/www/zitrostats/tools/antifake-worker.php',
+                      f'ExecStart={unit_path(Path(php))} {unit_path(target)}/tools/antifake-worker.php')]:
+        if text.count(old) != 1:
+            raise ValueError(f'Unexpected tools/zitrostats-antifake.service in this release: {old}')
+        text = text.replace(old, new)
+    path.write_bytes(text.encode('utf-8'))
 
 
 def upgrade_game(args):
@@ -503,6 +742,26 @@ def website(args):
             raise ValueError('--mail-worker needs PHP by its full path on this machine (--php /usr/bin/php).')
         for path in (target, state, Path(php)):
             unit_path(path)
+    # 7.10.0 (INS-02): AntiFake in the panel - the panel's connection file and the worker's settings, outside the site
+    af_panel = args.antifake_file.resolve() if args.antifake_file else None
+    af_worker = args.antifake_worker_config.resolve() if args.antifake_worker else None
+    for path in filter(None, (af_panel, af_worker)):
+        if path in (target, state) or target in path.parents or state in path.parents:
+            raise ValueError('Keep the AntiFake files outside the website and its private data directory.')
+    if af_panel or af_worker:
+        validate_af_names(args)
+    if af_worker:
+        if os.name != 'posix':
+            raise ValueError('--antifake-worker writes a systemd service (Linux). On Windows let the Task Scheduler start "php '
+                             'tools/antifake-worker.php --loop --quiet --max-seconds=3600" every hour as a user of its own, '
+                             'with ZS_AF_WORKER_CONFIG naming its settings (tools/zitrostats-antifake.service).')
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,31}', args.antifake_user) or args.antifake_user == args.php_user:
+            raise ValueError("Give --antifake-user a system user of the AntiFake worker's own, not the website's PHP.")
+        php = php or shutil.which(args.php) or ''
+        if not php.startswith('/'):
+            raise ValueError('--antifake-worker needs PHP by its full path on this machine (--php /usr/bin/php).')
+        for path in (target, Path(php), af_worker):
+            unit_path(path)
     if pack:
         if not 1024 <= args.pack_port <= 65535:
             raise ValueError('Give the archive server a port from 1024 to 65535.')
@@ -522,14 +781,22 @@ def website(args):
         raise ValueError('Enter an admin name of 1 to 64 bytes.')
     if not 10 <= len(password.encode('utf-8')) <= 72 or '\0' in password or password != secret('Confirm panel password: '):
         raise ValueError('Panel passwords must match and contain 10 to 72 UTF-8 bytes.')
+    af_passwords = {}
+    if af_panel and not af_panel.exists():
+        af_passwords['panel'] = secret(f'Password of the AntiFake panel account {args.panel_user}: ')
+    if af_worker and not af_worker.exists():
+        af_passwords['reader'] = secret(f'Password of the AntiFake reader account {args.reader_user}: ')
+        af_passwords['worker'] = secret(f'Password of the AntiFake worker account {args.worker_user}: ')
     conf = {'db': {'host':args.host, 'port':args.port, 'name':args.database, 'user':args.user, 'pass':dbpass},
             'servers':{args.server_id:args.server_name}, 'server_modes':{args.server_id:args.mode},
             'language':args.language, 'timezone':args.timezone, 'data_dir':str(state), 'public_base_url':public_url,
             'asset_dirs':list(map(str,assets)), 'pack_server':pack, 'admins':{}}
+    if af_panel:
+        conf['antifake_file'] = str(af_panel)
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','config.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
+        for path in [src / n for n in ('index.php','.htaccess','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
@@ -554,8 +821,11 @@ def website(args):
             shutil.copytree(sounds,stage/'assets'/'sounds')
         if args.mail_worker:
             mail_setup(stage, args.php_user, target, state, php)
+        if af_worker:
+            antifake_setup(stage, args.antifake_user, target, php, af_worker)
         if args.db_setup:
             prepare_database(args, 'web', dbpass)
+        antifake_files(args, af_panel, af_worker, af_passwords)
         subprocess.run([args.php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
@@ -569,6 +839,18 @@ def website(args):
     else:
         print(f'E-mails: run "{args.php} {target / "tools" / "mail-worker.php"} --once" every minute as the user of the website '
               '(or install.py web --mail-worker on Linux), then set the sender in Admin -> Mail.')
+    # 7.10.0: AntiFake in the panel and its worker
+    if af_panel:
+        print(f"The panel reads AntiFake with {af_panel}: give it to the group of the website's PHP (chgrp, mode 0640). "
+              'Its database accounts and rights: install.py antifake --db-setup existing (or antifake-grants).')
+    if af_worker:
+        print(f'The AntiFake worker runs as {args.antifake_user}, a system user of its own in no group of the website: '
+              f"it alone reads {af_worker}, never the website's data directory (the panel's switches reach it through "
+              'the database). Enable it:')
+        print(f'  sudo useradd --system --no-create-home --shell /usr/sbin/nologin {args.antifake_user}')
+        print(f'  sudo chown {args.antifake_user}: {af_worker}')
+        print(f'  sudo cp {target}/tools/zitrostats-antifake.service /etc/systemd/system/')
+        print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-antifake')
     if not pack:
         print('PHP sends the archives of All maps. tools/pack_server.py can send them instead (INSTALL.md).')
     elif os.name == 'posix':
@@ -581,6 +863,14 @@ def website(args):
         print(f'Run "{target / "tools" / "pack_server.py"}" --data "{state}" --listen 127.0.0.1:{args.pack_port} '
               f"with Python 3.9+ as a service of {args.pack_user}, the account of the website's PHP; "
               'Apache needs mod_proxy and mod_proxy_http.')
+
+
+def af_arguments(p):
+    """The databases and accounts of the AntiFake branch (PLAN.md 5.7)."""
+    p.add_argument('--af-database', default='soldat_antifake', help="AntiFake's shared database (its [MySQL])")
+    p.add_argument('--panel-user', default='zs_www_af', help="the panel's account in it")
+    p.add_argument('--worker-user', default='zs_af_worker', help="the worker's account that writes the website's tables")
+    p.add_argument('--reader-user', default='zs_af_reader', help="the worker's account that only reads the games' tables")
 
 
 def main():
@@ -631,12 +921,37 @@ def main():
             p.add_argument('--mail-worker',action='store_true',
                            help='fill in tools/zitrostats-mail.service, the service that sends the e-mails (systemd)')
             p.add_argument('--php-user',default=None,help="the system user of the website's PHP for the services (default: --pack-user)")
+            # 7.10.0: AntiFake in the panel and its worker (INS-02)
+            p.add_argument('--antifake-file', type=Path,
+                           help="the panel's connection file of AntiFake, outside the site (written when missing, JSON)")
+            p.add_argument('--antifake-worker', action='store_true',
+                           help="fill in tools/zitrostats-antifake.service and write the worker's settings when missing (systemd)")
+            p.add_argument('--antifake-worker-config', type=Path, default=Path('/etc/zitrostats/af-worker.json'),
+                           help="the worker's settings, readable by its user alone (default /etc/zitrostats/af-worker.json)")
+            p.add_argument('--antifake-user', default='soldataf', help='the system user of the AntiFake worker (default soldataf)')
+            af_arguments(p)
+    for name, desc in [('antifake-grants', 'print the SQL of the AntiFake accounts: panel, worker and its reader'),
+                       ('antifake', "prepare AntiFake's existing database and the accounts of the panel and the worker")]:
+        p = sub.add_parser(name, help=desc)
+        p.add_argument('--database', default='soldat_stats', help="the website's database")
+        p.add_argument('--account-host', default='localhost', help='host part of the MariaDB accounts')
+        af_arguments(p)
+        if name == 'antifake':
+            p.add_argument('--host', default='127.0.0.1')
+            p.add_argument('--port', type=int, default=3306)
+            p.add_argument('--db-setup', choices=('existing',), required=True,
+                           help="AntiFake's database must be there already (a game with [MySQL] Engine = mysql made it)")
+            p.add_argument('--db-admin', default='root', help='database administrator for the provisioning')
+            transport = p.add_mutually_exclusive_group()
+            transport.add_argument('--db-socket', type=Path, help='local MariaDB Unix socket for installer authentication')
+            transport.add_argument('--db-ca', type=Path, help='CA bundle for a verified TLS connection')
     args=cli.parse_args()
     if args.command=='database' and args.user is None:
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'
     if not (1<=getattr(args,'server_id',1)<=65535 and 1<=getattr(args,'port',3306)<=65535):
         cli.error('Server ID and database port must be between 1 and 65535.')
-    {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game}[args.command](args)
+    {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game,
+     'antifake-grants':print_antifake_grants,'antifake':antifake}[args.command](args)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,17 @@
+{
+  "file": "profile-broken-utf8.bin",
+  "about": "a name that ends in half a letter, and a name on Steam with broken, cut, overlong and 4-byte UTF-8",
+  "codepage": 1250,
+  "size": 559,
+  "head": {"name": {"hex": "42726F6B656EC3", "utf8": "BrokenĂ"}, "name_len": 7, "steam": {"hex": "533132333430303032", "utf8": "S12340002"}, "steam_len": 9, "hwid": {"hex": "", "utf8": ""}, "hwid_len": 0, "ip": {"hex": "", "utf8": ""}, "ip_len": 0, "register_time": {"bits": "0000000000000000", "value": "0"}, "last_played": {"bits": "0000000000000000", "value": "0"}, "time_played": 0, "time_spectator": 0, "counts": [1, 1, 0, 0]},
+  "names": [
+    {"text": {"hex": "42726F6B656EC3", "utf8": "BrokenĂ"}, "len": 7, "field_hex": "42726F6B656EC3000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}}
+  ],
+  "steams": [
+    {"text": {"hex": "533132333430303032", "utf8": "S12340002"}, "len": 9, "field_hex": "53313233343030303200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}}
+  ],
+  "hwids": [],
+  "ips": [],
+  "visits": [],
+  "steam_info": {"steam_id": {"hex": "533132333430303032", "utf8": "S12340002"}, "persona": {"hex": "61C32862E28263C18A64F09F9880", "utf8": "aĂ(bâ‚cÁŠdđź€"}, "persona_field_hex": "61C32862E28263C18A64F09F98800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "0000000000000000", "value": "0"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}

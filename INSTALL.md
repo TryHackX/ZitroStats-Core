@@ -1,8 +1,19 @@
-# ZitroStats 7.9.0 installation and upgrade guide
+# ZitroStats 7.10.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.9.0 to 7.10.0
+
+The website, the installer and the server monitor change. The library, `main.pas`, the map rotation worker and the settings of the game stay as in 7.9.0 (the console still shows `[ZitroStats] 7.9.0 started`).
+
+1. Apply the website grants as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). `tools/antifake-site.sql` creates the public set of AntiFake in the website's database (`zs_afpub_*`, empty until the AntiFake worker fills it) and the website's account gets `SELECT` on it; running it again changes nothing.
+2. Replace the website files as in [Updating just the website](#updating-just-the-website). Without AntiFake nothing else changes: the group **AntiFake** of the panel says that AntiFake is not connected.
+3. To connect AntiFake Extended (its games on `[MySQL] Engine = mysql`, one shared database), follow [AntiFake in the admin panel](#antifake-in-the-admin-panel): the tables and the three accounts (`install.py antifake`), the panel's file and `antifake_file` in `config.php`, the worker's file and its service. Install 7.10.0 before AntiFake 2.2.0: the panel reads 2.1.1 and 2.2.0 alike, and once AntiFake 2.2.0 has started on the games, run `install.py antifake` (or the SQL of `install.py antifake-grants`) once more, so that the accounts get their rights on the tables 2.2.0 adds (`af_web_*`).
+4. `tools/server_monitor.py`, where it runs, also warns when the AntiFake index has not moved for 10 minutes and when the archive of visits is paused; replace the file, its unit stays.
+
+**What changes.** The admin panel gets the group **AntiFake**: an overview; the players, with a search by name, former name, similar name, Steam, computer, address or account number; the card of an account (its names, Steam accounts, computers and addresses with their dates, its visits, a calendar of the days played and the accounts linked to it); the multi-accounts (pairs that share a computer, a Steam account or an address, how their play times and days fit together, candidates by place); the activity (last visits, visitors, days, places) and the system (connection, index, archive, switches, journal). An account has the number the game shows (`/statusa`). Addresses, computers and Steam accounts are masked until an admin asks for the full view with the password again, and every such look, every search by a value and every change of a switch goes to a journal the panel cannot change. The background worker keeps the index of AntiFake's data, a copy of every visit for 12 months (AntiFake keeps the newest 200) and the days of activity for 400 days. The public page **Privacy** (`?p=privacy`, linked in the footer) tells the players what is kept, why, for how long and whom to ask; the list **Last visitors** stays off until an admin turns it on in **AntiFake → System → For players**, and leaves out the players who hide their activity. Changing the settings of AntiFake and deciding pairs from the panel come in a later version.
 
 ## Upgrade from 7.8.1 to 7.9.0
 
@@ -323,9 +334,87 @@ With [Climb] Review = wr the first result and each time faster than the approved
 
 The in-game lists !top, !topruns, !topmeall and !recent show available route warnings. Open a historical run under Admin to recalculate wall and velocity flags from its stored replay and matching map. This explicit action replaces those two classifications and keeps the existing moderation decision. Use the same map revision that was played.
 
+## AntiFake in the admin panel
+
+The group **AntiFake** of the panel reads the shared database of AntiFake Extended (2.1.1 or newer with `[MySQL] Engine = mysql` on every game; `soldat_antifake` below) on the MariaDB of the website ([REQUIREMENTS.md](REQUIREMENTS.md#antifake-optional)). A background worker (`tools/antifake-worker.php`) keeps the website's index of it, the archive of visits and the days of activity; the panel and the public pages read only what the worker wrote. It takes three database accounts of their own:
+
+| Account | What it may do |
+| --- | --- |
+| `zs_www_af` (the panel) | read the index and the archive (`afx_*`, `afa_*`), `af_web_servers` and `af_web_shared`; add requests, journal entries and jobs; nothing on AntiFake's own tables (`af_db_*`); a query ends after 10 s |
+| `zs_af_worker` (the worker) | write the index, the archive and the public set (`afx_*`, `afa_*`, `zs_afpub_*`) and read five columns of `zs_players`; nothing on `af_db_*` and `af_web_*` |
+| `zs_af_reader` (the worker's reader) | only read `af_db_*` and `af_web_servers`; a query ends after 30 s |
+
+1. **Tables, accounts and rights.** As the database owner run `python3 install.py antifake --db-setup existing --af-database soldat_antifake --database soldat_stats` (`--panel-user`, `--worker-user` and `--reader-user` choose other names). It asks for the password of each account - a new account gets it, an existing one must already have it - and for the administrator's, creates `afx_*` and `afa_*` in AntiFake's database and `zs_afpub_*` in the website's, and grants the rights table by table. By hand: create the three accounts (`CREATE USER 'zs_www_af'@'localhost' IDENTIFIED BY '...';` and the same for the other two), then apply the SQL of `python3 install.py antifake-grants --af-database soldat_antifake --database soldat_stats > antifake-grants.sql` as the database owner. Once AntiFake 2.2.0 has started on the games, run it again: its tables `af_web_*` get their rights then.
+2. **The panel's file.** `install.py web ... --antifake-file /etc/zitrostats/antifake.php` writes it (when it is missing) with the panel's account and a random key of the journal; or copy `antifake.sample.php` outside the web root and fill it in (a JSON file with the same keys works too). Only the website's PHP reads it (mode 0640, the group of its pool). Point `config.php` at it: `'antifake_file' => '/etc/zitrostats/antifake.php'`.
+3. **The worker.** It runs as a system user of its own, in no group of the website, and never reads the website's files: the switches of the panel reach it through the database. `install.py web ... --antifake-worker` writes its file (`--antifake-worker-config`, `/etc/zitrostats/af-worker.json` by default: both accounts of the worker, the website's database, the mapping of the servers and the periods of the archive) and fills in `tools/zitrostats-antifake.service` (`--antifake-user`, `soldataf` by default); it prints the commands that create the user, give it the file (mode 0600) and enable the service. The first pass builds the index and fills the archive with what AntiFake still keeps. Without systemd (Windows) let the Task Scheduler start `php tools/antifake-worker.php --loop --quiet --max-seconds=3600` every hour as a user of its own, with `ZS_AF_WORKER_CONFIG` naming its file; a second copy waits for the first. A pass started every minute with `--once` would never clean the archive up, because the clean-up waits out the first 10 minutes of a process.
+4. **Check.** **AntiFake → System** shows the database, every table with its rights, the servers and their mapping, the index and the worker. As the worker's user (`ZS_AF_WORKER_CONFIG` or `--config` naming its file): `php tools/antifake-worker.php --status` shows the state of the source, the index and the archive; `--verify` compares the index and the archive with AntiFake's tables and changes nothing; `--rebuild` builds the index anew (never the archive); `--check-source` reads and checks every record of AntiFake.
+
+**AntiFake → System → For players** turns the public list **Last visitors** on (it is off by default) and **AntiFake → System → Privacy** sets the mask, the length of the full view, the period of the journal and the contact the page **Privacy** gives.
+
+### The archive of visits
+
+AntiFake keeps at most the newest 200 visits of an account (`VisitKeepCount`). The worker copies every visit into `afa_visits` and counts the days of activity into `afa_days`, so the panel shows a year of play after AntiFake trimmed its list. The periods are in the worker's file:
+
+| Key | Default | Range |
+| --- | --- | --- |
+| `archive_visit_days` | 365 | 0 (no archive) or 30-1095 |
+| `archive_day_days` | 400 | 90-1825, not less than the visits |
+
+A longer period applies when the worker reads its file again (the service starts anew every hour); a shorter one waits for a consent (below), because the clean-up would remove data at once. Older rows go once a day, at the boundary of a day; never in the first 10 minutes of the worker and never while the clocks of the worker, the database and the games are more than a day apart. `archive_visit_days = 0` stops new copies: what was collected stays, is still shown (with a note) and ages out by the last periods applied; `--archive-reset` empties it at once.
+
+**Paused.** The archive writes or removes nothing, and the panel says why, when the data of AntiFake look restored, replaced or rewound (`pause_source`: AntiFake's counters went back or a game joined the database anew), when visits vanish from the middle of the lists of 3 or more accounts within 24 hours (`pause_holes`), when more than 2 % of the accounts (at least 10) would lose their archive within 24 hours (`pause_accounts`), when a period in the file is shorter than the one applied (`pause_retention`) and when the clocks disagree (`pause_clock`). To go on, run this as the worker's user - the panel shows it with the paths of your site:
+
+~~~sh
+sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php /var/www/zitrostats/tools/antifake-worker.php --archive-accept
+~~~
+
+It prints the reasons, the accounts and rows that would go and a token; the same command with `--token=<token>` stores the consent, and the running service carries it out at its next pass. `--archive-reset` (with its own token the same way) empties the archive - after AntiFake's database was made anew, or to give up the archive; the totals of the periods stay. `--archive-import=old.json` adds the visits of an older copy of AntiFake's database loaded into a throwaway MariaDB (`old.json`: host, port, name, user and pass of that copy); stop the service first.
+
+**Backups and restores.** The archive cannot be rebuilt from AntiFake: a dump of AntiFake's database must keep `afa_*` with their data. The index (`afx_*` but its journal `afx_audit`) may be dumped as its schema only: `--rebuild` makes it again. After a restore apply the AntiFake grants again (`install.py antifake`), then run `--rebuild`. There are two ways to restore:
+
+- **After a failure** (nothing to save): restore everything from the dump, `afa_*` included. The archive goes back with AntiFake and does not pause; the visits between the dump and the failure are lost.
+- **To roll back AntiFake's data while the archive is sound:** first dump the six tables `afa_visits`, `afa_days`, `afa_totals`, `afa_accounts`, `afa_gaps` and `afa_state` on their own, restore the database, load those six back and start the worker: the archive keeps the visits from before the rollback, pauses (`pause_source`) and checks the numbers of the accounts before it asks for `--archive-accept`.
+
+After any restore repeat [Forgetting an account](#forgetting-an-account) for every account of your register of requests: an older copy brings their data back.
+
+### Forgetting an account
+
+For a player who asks for its data to be removed. AntiFake 2.2.0 brings a tool for step 4 (`afforget`, see its README); the steps below do it by hand and work with AntiFake 2.1.1 and 2.2.0.
+
+1. Find the account: its number in the game `#N` (**AntiFake → Players**, or `/statusa <name>`); in the database it is `N + 1`. Make sure the worker runs and the archive is not paused by `pause_source` or `pause_holes` (**AntiFake → System**), and that the owner of the account asks (for example in a message from the website account linked to it through Steam).
+2. Dump AntiFake's database.
+3. Stop both games at 0 players, the usual way and with the database running: a game sends its last changes as it stops. A game that stopped with changes of this account not sent would write them back after its start (then repeat step 4).
+4. As the database owner, in AntiFake's database, with `:id` = the number in the game + 1:
+
+~~~sql
+START TRANSACTION;
+SELECT value INTO @seq FROM af_db_meta WHERE name = 'seq' FOR UPDATE;
+UPDATE af_db_profiles
+   SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
+       last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
+       updated_by = 0, updated_at = NOW()
+ WHERE id = :id;
+UPDATE af_db_verdicts
+   SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
+       decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
+ WHERE a = :id OR b = :id;
+UPDATE af_db_meta SET value = @seq + 1 WHERE name = 'seq';
+COMMIT;
+~~~
+
+   The row becomes AntiFake's empty account (341 zero bytes; a shared database never gives its number to a new player), and every decision about the account is undone as a decision made now: an undone decision with its old time would come back when a game starts and sends its own again.
+5. Start the games. `/statusa #N` shows an empty account, and `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` shows `verdict = 0` and `decided_by = 'forget'` everywhere. The worker removes the archive of an empty account by itself: after one pass (**AntiFake → System → Index** up to date) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` and the same for `afa_days` give 0, and the journal of the panel shows the removal. If they do not, a game wrote the account back: repeat step 4 while the worker runs.
+6. The local copies of the games (`nickreg/backup/antifake-*.dat`) keep the data until they rotate; remove them by hand if you need to, at the cost of those emergency copies.
+7. The backups keep the data until they expire: write down the date after which no backup holds it. A restore of an older copy brings it back (see [Backups and restores](#the-archive-of-visits)).
+8. If the request covers the statistics, reset or remove the player in **Admin → Server data**.
+9. Write the date and the account number - nothing else - into your register of requests (the list to repeat after every restore), and answer the player: what was removed and when the copies expire.
+
+It does not remove the places of the addresses (`af_db_geo`: no person in them; AntiFake drops them by its `GeoKeepDays`), the journal of the panel (account numbers and masked values) and the totals of the periods (`afa_totals`: numbers without accounts).
+
 ## Checks after upgrading
 
 - Open a known map, a run, the run list and the admin review queue. Click a pending time and its comparison record. The two links identify different runs when a previous approved record exists.
 - Play a replay and check the view counter. Web playback is deduplicated for 30 minutes per viewer and run. Offline playback of a downloaded demo cannot be counted. Run reports are managed in **Admin → Reports**.
 - Test the rotation with a small copy first. Check the ZIP manifest, confirm a known map loads and verify that the panel reports the edit as loaded. Preserve game files, configuration, SQL data, private web state and pending submissions in backups.
 - With two player accounts, write a comment under a run and answer it from the other account (the first one gets a notification), send a message to the other account and report it: the report waits in **Moderation → Content reports**.
+- With AntiFake connected: **AntiFake → System** shows the database, every table with its rights and the worker running; the card of a known account has the number and the names `/statusa` shows in the game; the archive is not paused.

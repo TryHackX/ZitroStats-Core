@@ -45,9 +45,10 @@ function site_translations(): array
     require_once __DIR__ . '/lang_780.php';
     require_once __DIR__ . '/lang_781.php';
     require_once __DIR__ . '/lang_790.php';
+    require_once __DIR__ . '/lang_antifake.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
         lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760(),
-        lang_words_761(), lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790());
+        lang_words_761(), lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790(), lang_words_antifake());
 }
 
 function lang_words(): array
@@ -1472,7 +1473,7 @@ function lang_words_730(): array
         'up_count_rotation' => 'In the rotation', 'up_count_files' => 'Installed (files)', 'up_count_pending' => 'Waiting', 'up_count_rejected' => 'Rejected',
         'privacy_who' => 'Who sees your lists and your profile', 'privacy_parts' => 'What the others see on your public profile',
         'privacy_parts_help' => 'A ticked part is shown to everyone (all are, until you change it). You and the admins always see everything. This hides parts of your profile page only: your results stay in the rankings, on the boards of the maps and in the lists of runs.',
-        'part_activity' => 'Activity', 'part_activity_help' => 'online now, last seen, the play time (in the tables too), this day, week and month',
+        'part_activity' => 'Activity', 'part_activity_help' => 'online now, last seen, the play time (in the tables too), this day, week and month, and the list of the last visitors',
         'part_stats' => 'Statistics', 'part_stats_help' => 'rank, points, the cards and tables of figures, the modes',
         'part_weapons' => 'Weapons', 'part_weapons_help' => 'the weapons and the special weapons',
         'part_maps' => 'Maps', 'part_maps_help' => 'the results on the maps',
@@ -1635,7 +1636,7 @@ function lang_words_730(): array
         'up_count_rotation' => 'Na mapliście', 'up_count_files' => 'Zainstalowane (pliki)', 'up_count_pending' => 'Czekają', 'up_count_rejected' => 'Odrzucone',
         'privacy_who' => 'Kto widzi Twoje listy i profil', 'privacy_parts' => 'Co inni widzą na Twoim profilu publicznym',
         'privacy_parts_help' => 'Zaznaczona część jest widoczna dla wszystkich (domyślnie wszystkie). Ty i administratorzy zawsze widzicie wszystko. To ukrywa tylko części strony Twojego profilu: wyniki zostają w rankingach, na tablicach map i na listach runów.',
-        'part_activity' => 'Aktywność', 'part_activity_help' => 'teraz w grze, ostatnia wizyta, czas gry (także w tabelach), dzień, tydzień i miesiąc',
+        'part_activity' => 'Aktywność', 'part_activity_help' => 'teraz w grze, ostatnia wizyta, czas gry (także w tabelach), dzień, tydzień i miesiąc oraz lista ostatnio odwiedzających',
         'part_stats' => 'Statystyki', 'part_stats_help' => 'ranking, punkty, karty i tabele liczb, tryby',
         'part_weapons' => 'Bronie', 'part_weapons_help' => 'bronie i bronie specjalne',
         'part_maps' => 'Mapy', 'part_maps_help' => 'wyniki na mapach',

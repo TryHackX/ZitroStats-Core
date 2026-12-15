@@ -1,0 +1,19 @@
+{
+  "file": "profile-bad-dates.bin",
+  "about": "dates that are NaN, infinite, negative or absurd, and a visit of -5 seconds",
+  "codepage": 1250,
+  "size": 651,
+  "head": {"name": {"hex": "436C6F636B", "utf8": "Clock"}, "name_len": 5, "steam": {"hex": "", "utf8": ""}, "steam_len": 0, "hwid": {"hex": "", "utf8": ""}, "hwid_len": 0, "ip": {"hex": "3139322E302E322E3939", "utf8": "192.0.2.99"}, "ip_len": 10, "register_time": {"bits": "000000000000F8FF", "value": "NaN"}, "last_played": {"bits": "9C7500883CE437FE", "value": "-1.0000000000000001E300"}, "time_played": 0, "time_spectator": 0, "counts": [1, 0, 0, 1]},
+  "names": [
+    {"text": {"hex": "436C6F636B", "utf8": "Clock"}, "len": 5, "field_hex": "436C6F636B0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 0, "first_date": {"bits": "000000000000F8FF", "value": "NaN"}, "last_date": {"bits": "000000000000F07F", "value": "Infinity"}}
+  ],
+  "steams": [],
+  "hwids": [],
+  "ips": [
+    {"text": {"hex": "3139322E302E322E3939", "utf8": "192.0.2.99"}, "len": 10, "field_hex": "3139322E302E322E3939000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 1, "spectator": 0, "played": 0, "first_date": {"bits": "000000000000F0BF", "value": "-1"}, "last_date": {"bits": "9C7500883CE4377E", "value": "1.0000000000000001E300"}}
+  ],
+  "visits": [
+    {"started": {"bits": "000000000000F8FF", "value": "NaN"}, "seconds": -5, "ip": {"hex": "3139322E302E322E3939", "utf8": "192.0.2.99"}, "name": {"hex": "436C6F636B", "utf8": "Clock"}, "hwid": {"hex": "", "utf8": ""}, "country": {"hex": "", "utf8": ""}, "confidence": 0, "flags": 0, "servers": 0}
+  ],
+  "steam_info": {"steam_id": {"hex": "", "utf8": ""}, "persona": {"hex": "", "utf8": ""}, "persona_field_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "0000000000000000", "value": "0"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}

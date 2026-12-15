@@ -70,7 +70,7 @@ class UpgradeTest(unittest.TestCase):
 class WebFilesTest(unittest.TestCase):
     """The website's files and the optional archive server, without a database (setup.php is not run)."""
 
-    def web(self, root, *options):
+    def web(self, root, *options, more=()):
         site, state = root / 'site', root / 'state'
         setups, out = [], io.StringIO()
         def setup(command, **kw):
@@ -79,7 +79,7 @@ class WebFilesTest(unittest.TestCase):
         with patch.object(install.subprocess, 'run', side_effect=setup), \
                 patch('builtins.input', return_value='admin'), redirect_stdout(out):
             cli('web', site, '--server-id', 7, '--server-name', 'Test', '--mode', 'climb', '--data-dir', state,
-                *options, passwords=['database secret', 'panel secret', 'panel secret'])
+                *options, passwords=['database secret', 'panel secret', 'panel secret', *more])
         self.assertEqual(len(setups), 1)
         return site, state, setups[0]['config'], out.getvalue()
 
@@ -146,6 +146,168 @@ class WebFilesTest(unittest.TestCase):
             self.assertIn('enable --now zitrostats-mail', out)
             with patch.object(install.shutil, 'which', return_value='php'), self.assertRaises(ValueError):
                 self.web(root / 'relative', '--mail-worker')
+
+    def test_antifake_files(self):
+        """7.10.0 (INS-01, INS-02): the AntiFake files are copied as they are; --antifake-file writes the panel's
+        connection file only when it is missing (JSON, a random audit key) and points config.php at it; the files
+        stay outside the site; --antifake-worker fills in its unit (Linux) or is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site, state, config, out = self.web(root / 'plain')
+            for name in ('antifake.sample.php', 'lib/antifake.php', 'lib/antifake_codec.php', 'lib/antifake_index.php',
+                         'lib/antifake_archive.php', 'lib/antifake_similarity.php', 'lib/lang_antifake.php',
+                         'tools/antifake.sql', 'tools/antifake-site.sql', 'tools/antifake-worker.php',
+                         'tools/zitrostats-antifake.service'):
+                self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
+            self.assertNotIn('antifake_file', config)
+            self.assertNotIn('AntiFake', out)
+            panel = root / 'etc' / 'web-af.json'
+            site, state, config, out = self.web(root / 'one', '--antifake-file', panel, more=['af panel secret'])
+            self.assertEqual(config['antifake_file'], str(panel.resolve()))
+            written = json.loads(panel.read_text('utf-8'))
+            self.assertEqual(written['db'], {'host': '127.0.0.1', 'port': 3306, 'name': 'soldat_antifake',
+                                             'user': 'zs_www_af', 'pass': 'af panel secret'})
+            self.assertEqual((written['servers'], written['codepage']), ({'7': 7}, 1250))
+            self.assertRegex(written['audit_key'], r'^[0-9a-f]{64}$')
+            self.assertIn('install.py antifake --db-setup existing', out)
+            # an existing file is kept as it is, and nothing is asked for it
+            before = panel.read_bytes()
+            site, state, config, out = self.web(root / 'two', '--antifake-file', panel)
+            self.assertEqual((panel.read_bytes(), config['antifake_file']), (before, str(panel.resolve())))
+            for where, options in ((root / 'in', ('--antifake-file', root / 'in' / 'site' / 'af.json')),
+                                   (root / 'data', ('--antifake-file', root / 'data' / 'state' / 'af.json')),
+                                   (root / 'names', ('--antifake-file', panel, '--panel-user', 'root')),
+                                   (root / 'same', ('--antifake-file', panel, '--reader-user', 'zs_af_worker')),
+                                   (root / 'db', ('--antifake-file', panel, '--af-database', 'soldat_stats'))):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    self.web(where, *options, more=['af panel secret'])
+                self.assertFalse((where / 'site').exists())
+            if os.name != 'posix':
+                with self.assertRaises(ValueError):
+                    self.web(root / 'worker', '--antifake-worker', '--antifake-worker-config', root / 'etc' / 'af-worker.json')
+                self.assertFalse((root / 'worker').exists())
+                self.assertFalse((root / 'etc' / 'af-worker.json').exists())
+                return
+            worker = root / 'etc' / 'af-worker.json'
+            with patch.object(install.shutil, 'which', return_value='/usr/bin/php8.5'):
+                site, state, config, out = self.web(root / 'worker', '--antifake-worker', '--antifake-worker-config', worker,
+                                                    more=['reader secret', 'worker secret'])
+                with self.assertRaises(ValueError):
+                    self.web(root / 'pool', '--antifake-worker', '--antifake-user', 'www-data')
+            unit = (site / 'tools/zitrostats-antifake.service').read_text('utf-8')
+            self.assertIn('\nUser=soldataf\n', unit)
+            self.assertIn(f'\nEnvironment=ZS_AF_WORKER_CONFIG={worker.resolve().as_posix()}\n', unit)
+            self.assertIn(f'\nExecStart=/usr/bin/php8.5 {site.as_posix()}/tools/antifake-worker.php --loop', unit)
+            self.assertEqual(worker.stat().st_mode & 0o777, 0o600)
+            self.assertIn('enable --now zitrostats-antifake', out)
+
+    def test_antifake_worker_settings(self):
+        """7.10.0 (INS-02): the worker's settings - both accounts, the periods of the archive (365 and 400 days), the
+        switches of the site - written once (0600) and never over an existing file; its unit filled in."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = install.argparse.Namespace(host='127.0.0.1', port=3307, af_database='soldat_antifake', database='soldat_stats',
+                                              panel_user='zs_www_af', worker_user='zs_af_worker', reader_user='zs_af_reader',
+                                              server_id=2)
+            worker = root / 'etc' / 'af-worker.json'
+            install.antifake_files(args, None, worker, {'reader': 'r secret', 'worker': 'w secret'})
+            data = json.loads(worker.read_text('utf-8'))
+            self.assertEqual(data['reader'], {'host': '127.0.0.1', 'port': 3307, 'name': 'soldat_antifake', 'user': 'zs_af_reader', 'pass': 'r secret'})
+            self.assertEqual(data['writer']['user'], 'zs_af_worker')
+            self.assertEqual((data['archive_visit_days'], data['archive_day_days'], data['stats_db'], data['servers']),
+                             (365, 400, 'soldat_stats', {'2': 2}))
+            # E2, decision 0: the worker gets the panel's switches through the database, no path of the website
+            self.assertEqual(set(data), {'reader', 'writer', 'stats_db', 'codepage', 'servers', 'archive_visit_days', 'archive_day_days'})
+            with self.assertRaises(FileExistsError):
+                install.antifake_files(args, None, worker, {'reader': 'x', 'worker': 'y'})
+            self.assertEqual(json.loads(worker.read_text('utf-8'))['writer']['pass'], 'w secret')
+            stage = root / 'stage'
+            (stage / 'tools').mkdir(parents=True)
+            (stage / 'tools/zitrostats-antifake.service').write_bytes(
+                (install.ROOT / 'website/tools/zitrostats-antifake.service').read_bytes())
+            install.antifake_setup(stage, 'afworker', Path('/srv/site'), '/usr/bin/php8.5', Path('/etc/zs/af.json'))
+            unit = (stage / 'tools/zitrostats-antifake.service').read_text('utf-8')
+            for line in ('User=afworker', 'Environment=ZS_AF_WORKER_CONFIG=/etc/zs/af.json',
+                         'ExecStart=/usr/bin/php8.5 /srv/site/tools/antifake-worker.php --loop --quiet --max-seconds=3600'):
+                self.assertIn('\n' + line + '\n', unit)
+            self.assertNotIn('\nUser=soldataf\n', unit)
+            # no group of the website for the worker (it never reads data_dir), in the unit and in the hints
+            self.assertNotIn('Group=', unit)
+            self.assertNotIn('usermod', (install.ROOT / 'install.py').read_text('utf-8'))
+
+
+class AntiFakeGrantsTest(unittest.TestCase):
+    """7.10.0 (INS-02, SEC-01): the grants of the AntiFake branch and the check of an existing account's rights."""
+
+    def args(self, **kw):
+        values = dict(af_database='soldat_antifake', database='soldat_stats', panel_user='zs_www_af',
+                      worker_user='zs_af_worker', reader_user='zs_af_reader', account_host='localhost')
+        values.update(kw)
+        return install.argparse.Namespace(**values)
+
+    def test_printed_grants(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli('antifake-grants')
+        sql = out.getvalue()
+        self.assertIn('CREATE TABLE IF NOT EXISTS afa_visits', sql)
+        self.assertIn('CREATE TABLE IF NOT EXISTS zs_afpub_accounts', sql)
+        for table in install.AF_SOURCE_TABLES:
+            self.assertIn(f"GRANT SELECT ON `soldat_antifake`.`{table}` TO 'zs_af_reader'@'localhost';", sql)
+        self.assertIn("GRANT SELECT,INSERT,DELETE ON `soldat_antifake`.`afx_audit` TO 'zs_af_worker'@'localhost';", sql)
+        self.assertIn("GRANT SELECT,INSERT ON `soldat_antifake`.`afx_audit` TO 'zs_www_af'@'localhost';", sql)
+        self.assertIn("GRANT SELECT ON `soldat_antifake`.`afa_visits` TO 'zs_www_af'@'localhost';", sql)
+        self.assertIn("GRANT SELECT (server_id,profile_id,name,site_steam,steam_id) ON `soldat_stats`.`zs_players` "
+                      "TO 'zs_af_worker'@'localhost';", sql)
+        self.assertIn("ALTER USER 'zs_www_af'@'localhost' WITH MAX_STATEMENT_TIME 10;", sql)
+        self.assertIn("ALTER USER 'zs_af_reader'@'localhost' WITH MAX_STATEMENT_TIME 30;", sql)
+        for line in sql.splitlines():
+            if "'zs_www_af'@" in line or "'zs_af_worker'@" in line:
+                self.assertNotIn('af_db_', line)
+            if "'zs_af_reader'@" in line and line.startswith('GRANT'):
+                self.assertTrue(line.startswith('GRANT SELECT ON `soldat_antifake`.`af_'), line)
+            if line.startswith('GRANT') and 'af_web_' in line:
+                self.fail('af_web_* only where the table is: ' + line)
+        self.assertEqual(sql.count("table_name='af_web_requests'"), 1)
+        for bad in (dict(panel_user='zs_af_worker'), dict(af_database='soldat_stats'), dict(reader_user='root'),
+                    dict(worker_user='x;DROP'), dict(account_host="local'host")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                list(install.antifake_grants(self.args(**bad)))
+
+    def test_existing_account_rights(self):
+        args = self.args()
+        usage = ("GRANT USAGE ON *.* TO `u`@`localhost` IDENTIFIED BY PASSWORD '*0' WITH MAX_STATEMENT_TIME 10.000000",)
+        good = {
+            'worker': [usage, ('GRANT SELECT, INSERT, UPDATE, DELETE ON `soldat_antifake`.`afx_accounts` TO `u`@`localhost`',),
+                       ('GRANT SELECT, INSERT, DELETE ON `soldat_antifake`.`afx_audit` TO `u`@`localhost`',),
+                       ('GRANT SELECT (`server_id`, `profile_id`, `name`, `site_steam`, `steam_id`) ON `soldat_stats`.`zs_players` '
+                        'TO `u`@`localhost`',),
+                       ('GRANT SELECT, INSERT, UPDATE, DELETE ON `soldat_stats`.`zs_afpub_state` TO `u`@`localhost`',)],
+            'panel': [usage, ('GRANT SELECT ON `soldat_antifake`.`afa_days` TO `u`@`localhost`',),
+                      ('GRANT SELECT, INSERT ON `soldat_antifake`.`af_web_requests` TO `u`@`localhost`',)],
+            'reader': [usage, ('GRANT SELECT ON `soldat_antifake`.`af_db_profiles` TO `u`@`localhost`',)]}
+        for role, rows in good.items():
+            install.check_antifake_grants(rows, args, role)
+        bad = {
+            'worker': ['GRANT SELECT (`points`) ON `soldat_stats`.`zs_players` TO `u`@`localhost`',
+                       'GRANT SELECT ON `soldat_stats`.`zs_players` TO `u`@`localhost`',
+                       'GRANT UPDATE ON `soldat_antifake`.`afx_audit` TO `u`@`localhost`',
+                       'GRANT SELECT ON `soldat_antifake`.`af_db_meta` TO `u`@`localhost`',
+                       'GRANT SELECT ON `soldat_antifake`.`af_web_servers` TO `u`@`localhost`'],
+            'panel': ['GRANT SELECT ON `soldat\\_antifake`.* TO `u`@`localhost`',
+                      'GRANT UPDATE ON `soldat_antifake`.`afx_jobs` TO `u`@`localhost`',
+                      'GRANT INSERT ON `soldat_antifake`.`afa_state` TO `u`@`localhost`',
+                      'GRANT SELECT ON `soldat_antifake`.`af_db_profiles` TO `u`@`localhost`',
+                      'GRANT SELECT ON `soldat_stats`.`zs_afpub_accounts` TO `u`@`localhost`',
+                      'GRANT SELECT ON `soldat_antifake`.`afx_accounts` TO `u`@`localhost` WITH GRANT OPTION',
+                      'GRANT `af_role` TO `u`@`localhost`'],
+            'reader': ['GRANT SELECT, INSERT ON `soldat_antifake`.`af_db_meta` TO `u`@`localhost`',
+                       'GRANT SELECT ON `soldat_antifake`.`afx_state` TO `u`@`localhost`',
+                       'GRANT SELECT ON `soldat_antifake`.`af_web_shared` TO `u`@`localhost`']}
+        for role, lines in bad.items():
+            for line in lines:
+                with self.subTest(role=role, line=line), self.assertRaisesRegex(ValueError, f'outside the AntiFake {role} role'):
+                    install.check_antifake_grants([usage, (line,)], args, role)
 
 
 @unittest.skipUnless(os.environ.get('ZITRO_TEST_MYSQL_PORT'), 'requires an isolated MariaDB instance')
@@ -316,6 +478,117 @@ class DatabaseTest(unittest.TestCase):
             cur.execute(f'CREATE TABLE `{self.id}`.zs_players (server_id INT)')
         with self.assertRaisesRegex(ValueError, 'also contains unrelated'):
             self.setup_db('game', 'existing')
+
+    def test_antifake_accounts(self):
+        """7.10.0 (INS-02, INS-03, SEC-01, SEC-03): the AntiFake branch on AntiFake's database. The panel reads the index
+        and the archive, adds requests, journal entries and jobs, and nothing else; the reader reads af_db_* and writes
+        nothing; the writer writes afx_*, afa_* and zs_afpub_* and has no right on af_db_* (a query that mixes them is
+        refused); the public account has none in AntiFake's database and is refused as the panel; an account with a
+        right too many is refused; af_web_* get their rights once AntiFake 2.2.0 has made them."""
+        af = self.id + '_af'
+        panel, worker, reader = self.id + 'p', self.id + 'k', self.id + 'r'
+        secret = {panel: self.pw + 'p', worker: self.pw + 'k', reader: self.pw + 'r', self.web: self.pw}
+        def drop():
+            # after tearDown, which closes self.db
+            with self.connect('root', self.owner) as db, db.cursor() as cur:
+                for user in (panel, worker, reader):
+                    cur.execute("DROP USER IF EXISTS %s@'localhost'", (user,))
+                cur.execute(f'DROP DATABASE IF EXISTS `{af}`')
+        self.addCleanup(drop)
+        with self.db.cursor() as cur:
+            cur.execute(f'CREATE DATABASE `{self.id}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            cur.execute(f'CREATE TABLE `{self.id}`.zs_players (server_id INT NOT NULL, profile_id INT NOT NULL, '
+                        'name VARCHAR(64) NOT NULL, points INT NOT NULL DEFAULT 0, steam_id VARCHAR(40) NULL, '
+                        'site_steam VARCHAR(40) NULL, PRIMARY KEY (server_id, profile_id))')
+            cur.execute(f"INSERT INTO `{self.id}`.zs_players VALUES (1, 34, 'Player', 878, 'H:0a', '76561190000000001')")
+            for table in ('zs_maps', 'zs_server'):
+                cur.execute(f'CREATE TABLE `{self.id}`.{table} (server_id INT)')
+            cur.execute(f'CREATE DATABASE `{af}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        self.setup_db('web', 'existing')
+        def setup(panel_user=panel, reader_user=reader):
+            cli('antifake', '--port', self.port, '--database', self.id, '--af-database', af, '--panel-user', panel_user,
+                '--worker-user', worker, '--reader-user', reader_user, '--db-setup', 'existing',
+                passwords=[secret[panel_user], secret[worker], secret[reader_user], self.owner])
+        with self.assertRaisesRegex(ValueError, 'no database of AntiFake'):
+            setup()
+        with self.db.cursor() as cur:
+            cur.execute('SELECT COUNT(*) FROM mysql.user WHERE User IN (%s, %s, %s)', (panel, worker, reader))
+            self.assertEqual(cur.fetchone()[0], 0)
+            # AntiFake 2.1.1: the four tables of its exchange, no af_web_* yet
+            cur.execute(f'USE `{af}`')
+            cur.execute('CREATE TABLE af_db_profiles (id INT NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL, '
+                        'data MEDIUMBLOB NULL, seq BIGINT NOT NULL DEFAULT 0)')
+            cur.execute('CREATE TABLE af_db_geo (address VARCHAR(64) NOT NULL PRIMARY KEY, data BLOB NULL)')
+            cur.execute('CREATE TABLE af_db_verdicts (a INT NOT NULL, b INT NOT NULL, verdict INT NOT NULL, PRIMARY KEY (a, b))')
+            cur.execute('CREATE TABLE af_db_meta (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL)')
+            cur.execute("INSERT INTO af_db_meta VALUES ('seq', 5)")
+            cur.execute("INSERT INTO af_db_profiles VALUES (1, 'Player', NULL, 5)")
+        setup()
+        setup()
+        def may(user, *statements):
+            with self.connect(user, secret[user]) as conn, conn.cursor() as cur:
+                for statement in statements:
+                    with self.subTest(user=user, may=statement):
+                        cur.execute(statement)
+        def may_not(user, *statements):
+            with self.connect(user, secret[user]) as conn, conn.cursor() as cur:
+                for statement in statements:
+                    with self.subTest(user=user, may_not=statement), self.assertRaises(self.driver.MySQLError):
+                        cur.execute(statement)
+        a, s = f'`{af}`', f'`{self.id}`'
+        may(panel, f'SELECT COUNT(*) FROM {a}.afx_accounts', f'SELECT COUNT(*) FROM {a}.afa_visits',
+            f'SELECT COUNT(*) FROM {a}.afa_state',
+            f"INSERT INTO {a}.afx_audit (at_time, actor_type, actor_name, action) VALUES (1, 'admin', 'a', 'look')",
+            f"INSERT INTO {a}.afx_jobs (kind, admin, created_at) VALUES ('verify', 'a', NOW())")
+        may_not(panel, f'SELECT COUNT(*) FROM {a}.af_db_profiles', f'SELECT value FROM {a}.af_db_meta',
+                f"UPDATE {a}.afx_audit SET detail = 'x'", f'DELETE FROM {a}.afx_audit', f'DELETE FROM {a}.afx_jobs',
+                f"UPDATE {a}.afx_state SET value = 0", f"INSERT INTO {a}.afa_state (name, value) VALUES ('x', 1)",
+                f'UPDATE {a}.afa_visits SET seconds = 0', f'DELETE FROM {a}.afa_days', f'CREATE TABLE {a}.x (id INT)',
+                f'SELECT COUNT(*) FROM {s}.zs_players', f'SELECT COUNT(*) FROM {s}.zs_afpub_accounts')
+        may(reader, *(f'SELECT COUNT(*) FROM {a}.{t}' for t in install.AF_SOURCE_TABLES))
+        may_not(reader, f"INSERT INTO {a}.af_db_meta VALUES ('x', 1)", f'UPDATE {a}.af_db_profiles SET seq = 6',
+                f'DELETE FROM {a}.af_db_geo', f'SELECT COUNT(*) FROM {a}.afx_accounts', f'SELECT COUNT(*) FROM {a}.afa_visits',
+                f'SELECT COUNT(*) FROM {s}.zs_players', f'CREATE TABLE {a}.x (id INT)')
+        may(worker, f"INSERT INTO {a}.afx_state (name, value) VALUES ('t', 1)", f'UPDATE {a}.afx_state SET value = 2',
+            f'DELETE FROM {a}.afx_state', f"INSERT INTO {a}.afa_state (name, value) VALUES ('t', 1)",
+            f'UPDATE {a}.afa_state SET value = 2', f'DELETE FROM {a}.afa_state',
+            f"INSERT INTO {a}.afx_audit (at_time, actor_type, actor_name, action) VALUES (2, 'worker', 'w', 'archive_remove')",
+            f'DELETE FROM {a}.afx_audit WHERE at_time = 2',
+            f"INSERT INTO {s}.zs_afpub_state (name, value) VALUES ('t', 1)", f'UPDATE {s}.zs_afpub_state SET value = 2',
+            f'DELETE FROM {s}.zs_afpub_state', f'SELECT server_id, profile_id, name, site_steam, steam_id FROM {s}.zs_players')
+        may_not(worker, f'SELECT COUNT(*) FROM {a}.af_db_profiles', f'SELECT value FROM {a}.af_db_meta',
+                f"INSERT INTO {a}.afx_state (name, value) SELECT name, value FROM {a}.af_db_meta",
+                f"UPDATE {a}.afx_audit SET detail = 'x'", f'SELECT points FROM {s}.zs_players',
+                f"INSERT INTO {a}.af_db_meta VALUES ('x', 1)", f'CREATE TABLE {a}.x (id INT)')
+        may(self.web, f'SELECT COUNT(*) FROM {s}.zs_afpub_accounts', f'SELECT COUNT(*) FROM {s}.zs_afpub_state')
+        may_not(self.web, f"INSERT INTO {s}.zs_afpub_state (name, value) VALUES ('t', 1)",
+                f'SELECT COUNT(*) FROM {a}.afx_accounts', f'SELECT COUNT(*) FROM {a}.afa_visits', f'SELECT value FROM {a}.af_db_meta')
+        with self.db.cursor() as cur:
+            cur.execute('SELECT User, max_statement_time FROM mysql.user WHERE User IN (%s, %s, %s)', (panel, worker, reader))
+            self.assertEqual({u: float(t) for u, t in cur.fetchall()}, {panel: 10.0, worker: 0.0, reader: 30.0})
+            # AntiFake 2.2.0 started: its af_web_* are there, and a second run of the branch gives them their rights
+            cur.execute(f'USE `{af}`')
+            cur.execute('CREATE TABLE af_web_servers (server_id INT NOT NULL PRIMARY KEY, settings MEDIUMTEXT NULL)')
+            cur.execute('CREATE TABLE af_web_shared (name VARCHAR(64) NOT NULL PRIMARY KEY, value VARCHAR(255) NOT NULL)')
+            cur.execute('CREATE TABLE af_web_requests (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(16) NOT NULL)')
+        may_not(panel, f'SELECT COUNT(*) FROM {a}.af_web_servers')
+        setup()
+        may(panel, f'SELECT COUNT(*) FROM {a}.af_web_servers', f'SELECT COUNT(*) FROM {a}.af_web_shared',
+            f"INSERT INTO {a}.af_web_requests (kind) VALUES ('settings')")
+        may_not(panel, f"UPDATE {a}.af_web_requests SET kind = 'x'", f'DELETE FROM {a}.af_web_requests',
+                f"INSERT INTO {a}.af_web_shared VALUES ('x', '1')")
+        may(reader, f'SELECT COUNT(*) FROM {a}.af_web_servers')
+        may_not(reader, f'SELECT COUNT(*) FROM {a}.af_web_shared', f'SELECT COUNT(*) FROM {a}.af_web_requests')
+        may_not(worker, f'SELECT COUNT(*) FROM {a}.af_web_servers', f'SELECT COUNT(*) FROM {a}.af_web_requests')
+        # refusals: the public account as the panel, a right too many, one account for two roles
+        with self.assertRaisesRegex(ValueError, 'outside the AntiFake panel role'):
+            setup(panel_user=self.web)
+        with self.db.cursor() as cur:
+            cur.execute(f"GRANT INSERT ON {a}.af_db_meta TO %s@'localhost'", (reader,))
+        with self.assertRaisesRegex(ValueError, 'outside the AntiFake reader role'):
+            setup()
+        with self.assertRaisesRegex(ValueError, 'three separate accounts'):
+            setup(reader_user=panel)
 
     @unittest.skipUnless(os.environ.get('ZITRO_TEST_GAME_DRIVER'), 'optional native DLL host')
     def test_native_migration_and_restart(self):

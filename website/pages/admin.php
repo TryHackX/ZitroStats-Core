@@ -6,6 +6,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/public.php';
 
+// 7.10.0: the pages of AntiFake (pages/antifake.php, PLAN.md 7.1)
+const AF_ADMIN_PAGES = ['af', 'afplayers', 'afaccount', 'afmulti', 'afactivity', 'afsettings', 'afsystem'];
+
 function page_login(): void
 {
     if (!player_private_transport()) {
@@ -79,6 +82,7 @@ function page_admin(): void
         redirect(url(['p'=>'run','run'=>$id]));
     }
     require_admin();
+    if (in_array(get_str('a', 12), AF_ADMIN_PAGES, true)) { require_once __DIR__ . '/antifake.php'; admin_antifake(get_str('a', 12)); return; }
     if (get_str('a',12)==='maplist') { require_once __DIR__.'/maplist.php'; rotation_admin(); return; }
     // 7.5.0: the map packages of the players on a page of their own (the same decisions as on the rotation's page)
     if (get_str('a',12)==='submissions') { require_once __DIR__.'/maplist.php'; rotation_admin(true); return; }
@@ -290,12 +294,23 @@ function admin_tabs(string $on): void
     $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
         'servers' => 'server', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
         'sounds' => 'volume', 'community' => 'community', 'mail' => 'messages', 'settings' => 'settings'];
+    // 7.10.0: AntiFake (PLAN.md 7.1): six pages, or only the card of its instructions while no connection file is set;
+    // an account's page lights Players
+    $antifake = (string) cfg('antifake_file', '') === '' ? ['af'] : ['af', 'afplayers', 'afmulti', 'afactivity', 'afsettings', 'afsystem'];
+    $tabs += ['af' => t(count($antifake) === 1 ? 'af_menu_antifake' : 'af_menu_af'), 'afplayers' => t('af_menu_afplayers'), 'afmulti' => t('af_menu_afmulti'),
+        'afactivity' => t('af_menu_afactivity'), 'afsettings' => t('af_menu_afsettings'), 'afsystem' => t('af_menu_afsystem')];
+    $icons += ['af' => 'af_overview', 'afplayers' => 'af_players', 'afmulti' => 'af_multi', 'afactivity' => 'af_activity', 'afsettings' => 'filters', 'afsystem' => 'af_system'];
+    if ($on === 'afaccount') $on = 'afplayers';
     // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
     // the map packages of the players only where a rotation folder takes them (rotation_dirs)
     $subs = rotation_dir(server_id()) ? ['submissions'] : [];
     $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
         t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
-        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'mail', 'settings']];
+        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_antifake') => $antifake,
+        t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'mail', 'settings']];
+    // the pairs worth a look beside Multi-accounts: counted by the AntiFake pages (once a minute, APCu); elsewhere only
+    // what APCu holds - no connection to AntiFake for a counter
+    $watch = $GLOBALS['ZS_AF_WATCH'] ?? (function_exists('apcu_enabled') && apcu_enabled() ? apcu_fetch('zitrostats.af.watch.' . hash('sha256', ZS_ROOT)) : false);
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     // on a narrow screen the list folds under a button that names the open page (app.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
@@ -310,7 +325,8 @@ function admin_tabs(string $on): void
         foreach ($keys as $k) {
             $count = $k === '' && $pending > 0 ? '<span class="tab-count" title="' . h(t('adm_pending')) . '">' . $pending . '</span>'
                 : ($k === 'reports' && $reports > 0 ? '<span class="tab-count warn" title="' . h(t('report_open')) . '">' . $reports . '</span>'
-                : ($k === 'submissions' && $waiting > 0 ? '<span class="tab-count warn" title="' . h(rot_label('Awaiting a decision', 'Do decyzji')) . '">' . $waiting . '</span>' : ''));
+                : ($k === 'submissions' && $waiting > 0 ? '<span class="tab-count warn" title="' . h(rot_label('Awaiting a decision', 'Do decyzji')) . '">' . $waiting . '</span>'
+                : ($k === 'afmulti' && is_int($watch) && $watch > 0 ? '<span class="tab-count warn" title="' . h(t('af_tab_watch')) . '">' . $watch . '</span>' : '')));
             echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">'
                 . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($tabs[$k]) . '</span>' . $count . '</a>';
         }

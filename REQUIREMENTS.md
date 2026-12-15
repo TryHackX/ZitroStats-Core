@@ -8,10 +8,11 @@ What each part of ZitroStats needs to run. Only the game server part is required
 2. [Database (optional)](#database-optional)
 3. [Website (optional)](#website-optional)
 4. [E-mail (optional)](#e-mail-optional)
-5. [Tools (optional)](#tools-optional)
-6. [Building from source (optional)](#building-from-source-optional)
-7. [Tests (developers)](#tests-developers)
-8. [Checking a machine](#checking-a-machine)
+5. [AntiFake (optional)](#antifake-optional)
+6. [Tools (optional)](#tools-optional)
+7. [Building from source (optional)](#building-from-source-optional)
+8. [Tests (developers)](#tests-developers)
+9. [Checking a machine](#checking-a-machine)
 
 ## Game server (required)
 
@@ -75,6 +76,19 @@ E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices o
 - `sendmail`: a local mail server with a `sendmail` program (Postfix, Exim);
 - `command`: any program that reads the message on its standard input.
 
+## AntiFake (optional)
+
+For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-in-the-admin-panel)). Needs the database and the website above.
+
+| Need | Version | Notes |
+| --- | --- | --- |
+| AntiFake Extended | 2.1.1 or newer with `[MySQL] Engine = mysql` | The game servers share one database of AntiFake; the panel reads it. 2.2.0 or newer also marks the server of each visit and is needed for the settings and decisions of later versions of the panel. |
+| MariaDB | as above, the same server as the website | The collation `utf8mb4_nopad_bin` (MariaDB 10.6 or newer; MySQL lacks it). |
+| PHP | 64-bit | The decoder reads 64-bit numbers of AntiFake's records. It has its own code pages and does not use `iconv`. `apcu` is recommended (the counter of the menu, the public list). |
+| Background worker | PHP CLI; systemd, or a scheduled task on Windows | `tools/antifake-worker.php` as a system user of its own; its unit starts after the clock is synchronised (`time-sync.target`). |
+| Time | the same time zone for the database and the game servers | The archive counts the days of the games by the database's clock. |
+| AntiFake settings | `VisitCooldownMinutes` from 1 to 60 | At 0 or above 60 the days of activity are distorted. |
+
 ## Tools (optional)
 
 | Tool | Needs |
@@ -114,6 +128,9 @@ mariadb --version
 # the website: PHP and its extensions
 php -v | head -n 1
 php -m | grep -Ei '^(pdo_mysql|mbstring|iconv|zlib|openssl|ctype|json|session|zip|gd|apcu|zend opcache|posix)$'
+# AntiFake in the panel: 64-bit PHP and the collation of MariaDB
+php -r 'echo PHP_INT_SIZE * 8, " bit\n";'
+mariadb -N -e "SHOW COLLATION LIKE 'utf8mb4_nopad_bin'"
 # e-mail: a local mail server for mail() or Method = sendmail
 command -v sendmail && postconf -h myhostname
 # the tools

@@ -1,0 +1,9 @@
+{
+  "file": "geo-full.bin", "about": "every field of a place", "codepage": 1250, "size": 515,
+  "ip": {"hex": "3139322E302E322E3130", "utf8": "192.0.2.10"}, "continent": {"hex": "4575726F7065", "utf8": "Europe"}, "continent_code": {"hex": "4555", "utf8": "EU"},
+  "country": {"hex": "506F6C616E64", "utf8": "Poland"}, "country_code": {"hex": "504C", "utf8": "PL"},
+  "region": {"hex": "4D617A6F776965636B6965", "utf8": "Mazowieckie"}, "city": {"hex": "576172737A617761", "utf8": "Warszawa"},
+  "isp": {"hex": "4578616D706C65204E6574776F726B", "utf8": "Example Network"}, "reverse_dns": {"hex": "686F73742D3139322D302D322D31302E6578616D706C652E6E6574", "utf8": "host-192-0-2-10.example.net"},
+  "zip": {"hex": "30302D303031", "utf8": "00-001"}, "timezone": {"hex": "4575726F70652F576172736177", "utf8": "Europe/Warsaw"},
+  "is_mobile": 0, "is_proxy": 0, "is_hosting": 0, "last_updated": {"bits": "49B576CDA680E640", "value": "46085.212581018517"}
+}

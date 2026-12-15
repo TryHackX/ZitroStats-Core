@@ -44,4 +44,13 @@ foreach (lang_words_770() as $language => $new) {
         if (isset($older[$language][$key])) throw new RuntimeException("7.7.0 overwrites the older $language word $key");
     }
 }
+// 7.10.0: the words of AntiFake (lib/lang_antifake.php) add, never replace, and each starts with af_
+$older = array_replace_recursive($older, lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790());
+foreach (lang_words_antifake() as $language => $new) {
+    foreach (array_keys($new) as $key) {
+        if (isset($older[$language][$key])) throw new RuntimeException("AntiFake overwrites the older $language word $key");
+        // the one exception is the label of the menu group, named in PLAN.md 7.1
+        if (strncmp($key, 'af_', 3) !== 0 && $key !== 'adm_group_antifake') throw new RuntimeException("The AntiFake word $key does not start with af_");
+    }
+}
 echo count($keys), " translation keys and format arguments matched in English and Polish.\n";

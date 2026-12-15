@@ -1,0 +1,20 @@
+{
+  "file": "profile-pairs.bin",
+  "about": "names that differ only in a capital, a space at the end, a Polish letter or a no-break space",
+  "codepage": 1250,
+  "size": 995,
+  "head": {"name": {"hex": "4B6F77616CA0", "utf8": "Kowal "}, "name_len": 6, "steam": {"hex": "", "utf8": ""}, "steam_len": 0, "hwid": {"hex": "", "utf8": ""}, "hwid_len": 0, "ip": {"hex": "", "utf8": ""}, "ip_len": 0, "register_time": {"bits": "0000000000000000", "value": "0"}, "last_played": {"bits": "0000000000000000", "value": "0"}, "time_played": 0, "time_spectator": 0, "counts": [6, 0, 0, 0]},
+  "names": [
+    {"text": {"hex": "4B6F77616C", "utf8": "Kowal"}, "len": 5, "field_hex": "4B6F77616C0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 0, "first_used": 1, "last_used": 0, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}},
+    {"text": {"hex": "6B6F77616C", "utf8": "kowal"}, "len": 5, "field_hex": "6B6F77616C0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 0, "first_used": 0, "last_used": 0, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}, "last_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}},
+    {"text": {"hex": "4B6F77616C20", "utf8": "Kowal "}, "len": 6, "field_hex": "4B6F77616C2000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 0, "first_used": 0, "last_used": 0, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A174479E640", "value": "46026.127835648149"}, "last_date": {"bits": "02C93A174479E640", "value": "46026.127835648149"}},
+    {"text": {"hex": "5A6F6C77", "utf8": "Zolw"}, "len": 4, "field_hex": "5A6F6C77000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 0, "first_used": 0, "last_used": 0, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A176479E640", "value": "46027.127835648149"}, "last_date": {"bits": "02C93A176479E640", "value": "46027.127835648149"}},
+    {"text": {"hex": "AFF3B377", "utf8": "Żółw"}, "len": 4, "field_hex": "AFF3B377000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 0, "first_used": 0, "last_used": 0, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A178479E640", "value": "46028.127835648149"}, "last_date": {"bits": "02C93A178479E640", "value": "46028.127835648149"}},
+    {"text": {"hex": "4B6F77616CA0", "utf8": "Kowal "}, "len": 6, "field_hex": "4B6F77616CA000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 0, "last_used": 1, "logins": 1, "spectator": 0, "played": 60, "first_date": {"bits": "02C93A17A479E640", "value": "46029.127835648149"}, "last_date": {"bits": "02C93A17A479E640", "value": "46029.127835648149"}}
+  ],
+  "steams": [],
+  "hwids": [],
+  "ips": [],
+  "visits": [],
+  "steam_info": {"steam_id": {"hex": "", "utf8": ""}, "persona": {"hex": "", "utf8": ""}, "persona_field_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "0000000000000000", "value": "0"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}

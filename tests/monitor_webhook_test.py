@@ -115,6 +115,7 @@ class MonitorTests(unittest.TestCase):
         self.state=Path(tmp.name)/'state.json'
         self.units={}  # an installed unit: 'active' or 'stopped'; one that is not here is not installed
         self.age='1'   # minutes since the game data last reached the database
+        self.af='5\t'  # the AntiFake worker: seconds since its last pass, the paused keys of the archive
         self.mails=[]
         for p in (patch.object(monitor,'exists',lambda unit:unit in self.units),
                   patch.object(monitor,'active',lambda unit:self.units.get(unit)=='active'),
@@ -131,7 +132,8 @@ class MonitorTests(unittest.TestCase):
 
     def mysql(self,args,**kw):
         self.assertEqual(args[0],'mysql')
-        return type('Done',(),{'returncode':0,'stdout':self.age+'\n','stderr':''})()
+        out=self.af if 'afx_state' in args[4] else self.age
+        return type('Done',(),{'returncode':0,'stdout':out+'\n','stderr':''})()
 
     def run_monitor(self,*args):
         argv=['server_monitor.py','--state',str(self.state),'--pack-url','http://127.0.0.1:1/health']+list(args)
@@ -191,6 +193,42 @@ class MonitorTests(unittest.TestCase):
         self.age='1'
         self.assertEqual(self.run_monitor('--units','apache2'),{})
         self.assertEqual(self.mails[1:],['[test] cleared: data:1'])
+
+    def test_antifake_index_standing_and_archive_paused(self):
+        # 7.10.0: measured only while the worker's unit is installed and runs
+        self.units={'apache2':'active'}
+        self.af='4000\tpause_source'
+        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        self.units={'apache2':'active','zitrostats-antifake':'active'}
+        self.af='5\t'
+        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        # no pass for 12 minutes, and the archive waits for a consent
+        self.af='720\tpause_retention,pause_source'
+        state=self.run_monitor('--units','apache2')
+        self.assertIn('antifake:index',state)
+        self.assertIn('antifake:archive',state)
+        self.assertEqual(len(self.mails),1)
+        self.assertTrue(self.mails[0].startswith('[test] alarm: the AntiFake index has not moved for 12 min'),self.mails[0])
+        # the unit stops: the alarms stand until it can be checked again
+        self.units={'apache2':'active','zitrostats-antifake':'stopped'}
+        state=self.run_monitor('--units','apache2')
+        self.assertIn('antifake:index',state)
+        self.assertIn('antifake:archive',state)
+        self.assertEqual(len(self.mails),1)
+        self.units={'apache2':'active','zitrostats-antifake':'active'}
+        self.af='3\t'
+        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        self.assertEqual(self.mails[1:],['[test] cleared: antifake:index, antifake:archive'])
+
+    def test_antifake_index_never_built_or_unreadable(self):
+        self.units={'zitrostats-antifake':'active'}
+        self.af='-1\t'
+        self.assertIn('antifake:index',self.run_monitor('--units','zitrostats-antifake'))
+        self.assertEqual(self.mails,['[test] alarm: the AntiFake index was never built (no pass of zitrostats-antifake yet)'])
+        self.af='garbage'
+        self.older('antifake:index')
+        self.run_monitor('--units','zitrostats-antifake')
+        self.assertTrue(self.mails[1].startswith('[test] alarm: the AntiFake index cannot be read'),self.mails[1])
 
 
 if __name__=='__main__':

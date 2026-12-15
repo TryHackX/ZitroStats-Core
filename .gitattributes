@@ -4,3 +4,5 @@
 *.dll binary
 *.so binary
 *.woff2 binary
+# 7.10.0: AntiFake's fixtures of its record format, byte for byte as AntiFake writes them (TEST-03)
+tests/website/fixtures/antifake/** -text

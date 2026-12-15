@@ -150,6 +150,20 @@ Signed-in players write comments and private messages, keep friends and block pl
 
 **Merged accounts.** When two accounts of one person join (a profile moved into a Steam account, a merge of the game), comments, votes, friends, blocks, conversations and reports follow the new account once the game has merged them - also when nobody opens the page then; a merge the game refuses changes nothing on the website. Two conversations with the same player become one.
 
+### AntiFake
+
+With AntiFake Extended on a shared database and `antifake_file` in `config.php` ([INSTALL.md](../INSTALL.md#antifake-in-the-admin-panel)) the panel has the group **AntiFake**, for admins only. The data is read-only: the background worker (`tools/antifake-worker.php`) keeps the website's index of AntiFake's tables and the archive of visits, and the pages read what it wrote.
+
+- **Overview** (`a=af`): the accounts and the new ones, the tiles of the days played, the state of the source, the worker and the archive.
+- **Players** (`a=afplayers`): a search by everything, a name now or before, similar names (60-100 %), Steam, computer, an address or its beginning, or the account number; filters by country, last visit, Steam, bans, the kind of connection and links.
+- **Account** (`a=afaccount&n=N`): `N` is the number the game shows (`/statusa`); the names, Steam accounts, computers and addresses with their dates and how many other accounts used them, the visits, a calendar of the days played (a day opens its visits), the gaps before the archive, the linked accounts and, under a button, similar accounts.
+- **Multi-accounts** (`a=afmulti`): pairs that share a computer, a Steam account, an address or its network, with their score, how their play times fit (one after the other, at the same time) and on how many days both played; candidates by place.
+- **Activity** (`a=afactivity`): the last visits and visitors, the days (accounts and new accounts a day, week and month), the places.
+- **System** (`a=afsystem`): the connection (every table with its rights, the clocks), the servers and their mapping to the ServerIDs of the site, the index and the archive of visits with their counters, rebuilding and checking the index, what the players see, the privacy of the panel and the journal.
+- **Settings** (`a=afsettings`) says where the settings of AntiFake are set until a later version of the panel shows them.
+
+The public pages **Privacy** (`?p=privacy`) and, once an admin turns it on in **System → For players**, **Last visitors** (`?p=visitors`) read only the public set in the website's database (`zs_afpub_*`): names, times and numbers, never an address, a place, a computer or a Steam id.
+
 ## Setting it up
 
 ### Several servers on one site
@@ -230,6 +244,8 @@ Demo links of the runs: set `demo_url` to the address the server's `demos` folde
 - An admin session ends after 2 hours without a page and 12 hours after the login; a new password (`tools/set-admin.php`) ends every session of the old one. An unknown admin name or player account takes as long to refuse as a wrong password, so the answer time does not tell which names exist.
 - Over HTTPS the site sends `Strict-Transport-Security`; every page also sends `Cross-Origin-Opener-Policy` and a `Permissions-Policy` without camera, microphone or location.
 - The website's database user cannot change a record: a decision is a request the game server checks and answers (`refused: ...` when it cannot be done - a run that is no longer waiting, a map that is not there, `ReviewSource = game`).
+- **AntiFake.** The panel reads AntiFake's data through a database account of its own (`antifake_file`, outside the web root) that has no right on the tables of the game servers and cannot change the index; the website's public account has no right in AntiFake's database, and no public page opens it. Addresses, computers and Steam accounts are masked until an admin asks for the full view with the password again (`reveal_minutes`, 30 by default); every full view, search by a value and change of a switch is written to `afx_audit` in AntiFake's database with the value masked and a keyed hash, and the panel can neither change nor remove an entry. A searched value goes in the body of a POST: the address of the result page holds only a token of the session. Every page of the group is sent with `Cache-Control: private, no-store`.
+- **The archive of visits** (`afa_*`, in AntiFake's database): the worker alone writes it, as a system user of its own with an account that has no right on AntiFake's tables; the panel reads it. It holds addresses and computers for `archive_visit_days` (365), so its dumps hold personal data like AntiFake's own. It cannot be rebuilt: backups dump it with its data. It pauses by itself when its source looks restored or replaced, and only the owner of the server lets it go on (`--archive-accept`).
 
 ## Files
 
@@ -244,6 +260,11 @@ Demo links of the runs: set `demo_url` to the address the server's `demos` folde
 | `tools/upload-credits.php` | reads at once who sent the maps of the approved packages (command line only, as the website's user, never as root) |
 | `tools/mail-worker.php` | sends the e-mails of the outbox (`--loop`, `--once`, `--test <address>`; as the website's user, never as root) |
 | `tools/mail.sql`, `tools/zitrostats-mail.service` | the tables of the e-mails; the service of the mail worker |
+| `antifake.sample.php` | the panel's connection to AntiFake (copy it outside the web root and name it in `antifake_file`) |
+| `lib/antifake*.php`, `pages/antifake.php`, `assets/antifake.js` | the AntiFake panel: the connection, the masks and the journal (`antifake.php`), the decoder of AntiFake's records (`antifake_codec.php`, `antifake_similarity.php`), the worker's index and archive (`antifake_index.php`, `antifake_archive.php`), the queries of the panel (`antifake_query.php`), the public set (`antifake_public.php`), the words (`lang_antifake.php`) |
+| `pages/visitors.php`, `pages/privacy.php`, `lib/profile_hide.php` | the public pages Last visitors and Privacy; the profiles that hide their activity |
+| `tools/antifake-worker.php`, `tools/zitrostats-antifake.service` | the AntiFake worker (`--loop`, `--once`, `--status`, `--verify`, `--rebuild`, `--check-source`, `--archive-accept`, `--archive-reset`, `--archive-import`; as its own user, never as root) and its service |
+| `tools/antifake.sql`, `tools/antifake-site.sql` | the index and the archive in AntiFake's database; the public set in the website's |
 
 
 ### Odtworzenia i zgłoszenia runów

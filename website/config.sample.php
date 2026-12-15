@@ -92,4 +92,8 @@ return [
     // and the music tracks; '' = the folder data next to index.php, closed only by .htaccess: better a
     // folder outside the web root, e.g. '/var/lib/zitrostats' (writable by the web server's user)
     'data_dir' => '',
+    // AntiFake Extended in the admin panel (7.10.0): the file with the panel's own connection to the shared database of
+    // AntiFake, outside the web root (antifake.sample.php shows it; install.py web --antifake-file writes it). Only the
+    // panel's code reads it; without it the panel says AntiFake is not connected.
+    // 'antifake_file' => '/etc/zitrostats/antifake.php',
 ];

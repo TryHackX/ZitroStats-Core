@@ -1,0 +1,21 @@
+{
+  "file": "profile-minimal.bin",
+  "about": "one name, Steam account, computer and address",
+  "codepage": 1250,
+  "size": 777,
+  "head": {"name": {"hex": "477261637A", "utf8": "Gracz"}, "name_len": 5, "steam": {"hex": "533132333435363738", "utf8": "S12345678"}, "steam_len": 9, "hwid": {"hex": "41314232433344344535463630373138", "utf8": "A1B2C3D4E5F60718"}, "hwid_len": 16, "ip": {"hex": "3139322E302E322E3130", "utf8": "192.0.2.10"}, "ip_len": 10, "register_time": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_played": {"bits": "02C93A172479E640", "value": "46025.127835648149"}, "time_played": 3600, "time_spectator": 60, "counts": [1, 1, 1, 1]},
+  "names": [
+    {"text": {"hex": "477261637A", "utf8": "Gracz"}, "len": 5, "field_hex": "477261637A0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 3, "spectator": 60, "played": 3600, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}}
+  ],
+  "steams": [
+    {"text": {"hex": "533132333435363738", "utf8": "S12345678"}, "len": 9, "field_hex": "53313233343536373800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 3, "spectator": 60, "played": 3600, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}}
+  ],
+  "hwids": [
+    {"text": {"hex": "41314232433344344535463630373138", "utf8": "A1B2C3D4E5F60718"}, "len": 16, "field_hex": "41314232433344344535463630373138000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 3, "spectator": 60, "played": 3600, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}}
+  ],
+  "ips": [
+    {"text": {"hex": "3139322E302E322E3130", "utf8": "192.0.2.10"}, "len": 10, "field_hex": "3139322E302E322E3130000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "is_active": 1, "first_used": 1, "last_used": 1, "logins": 3, "spectator": 60, "played": 3600, "first_date": {"bits": "02C93A170479E640", "value": "46024.127835648149"}, "last_date": {"bits": "02C93A172479E640", "value": "46025.127835648149"}}
+  ],
+  "visits": [],
+  "steam_info": {"steam_id": {"hex": "", "utf8": ""}, "persona": {"hex": "", "utf8": ""}, "persona_field_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "country": {"hex": "", "utf8": ""}, "created": {"bits": "0000000000000000", "value": "0"}, "fetched": {"bits": "0000000000000000", "value": "0"}, "visible": 0, "vac_bans": 0, "game_bans": 0, "community_ban": 0, "trade_ban": 0, "days_since_last_ban": 0}
+}
