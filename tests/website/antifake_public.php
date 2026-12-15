@@ -38,8 +38,10 @@ check(str_contains($card, "require_once __DIR__ . '/../lib/antifake_public.php'"
 // the columns of the public set
 preg_match_all('/CREATE TABLE IF NOT EXISTS (zs_afpub_\w+) \((.*?)\)\s*ENGINE/s', $src('tools/antifake-site.sql'), $tables, PREG_SET_ORDER);
 $allowed = ['zs_afpub_accounts' => ['account_id', 'name', 'last_visit', 'updated_at'], 'zs_afpub_visits' => ['account_id', 'pos', 'started', 'seconds', 'servers'],
-    'zs_afpub_profiles' => ['account_id', 'server_id', 'profile_id', 'how'], 'zs_afpub_state' => ['name', 'value', 'note']];
-check(count($tables) === 4, 'four public tables');
+    'zs_afpub_profiles' => ['account_id', 'server_id', 'profile_id', 'how'], 'zs_afpub_state' => ['name', 'value', 'note'],
+    // 7.11.0 (WWW-32): "My AntiFake data" - an ask of a signed-in person and the answer for that person alone (10 minutes)
+    'zs_afpub_own_asks' => ['id', 'owner', 'profiles', 'created_at', 'done_at', 'result'], 'zs_afpub_own' => ['ask_id', 'owner', 'made_at', 'expires_at', 'data']];
+check(count($tables) === 6, 'six public tables (two of them for My AntiFake data)');
 foreach ($tables as [, $table, $body]) {
     preg_match_all('/^\s*(?!PRIMARY|KEY|UNIQUE)(\w+)\s/m', str_replace(', ', ",\n  ", $body), $cols);
     check(array_diff($cols[1], $allowed[$table]) === [], "$table has only " . implode(', ', $allowed[$table]));
@@ -173,5 +175,12 @@ foreach (array_merge($public, ['lib/layout.php']) as $f) {
 check($n > 40, "$n words of the public pages in both languages");
 check(str_contains($words['pl']['part_activity_help'], 'odwiedzających') && str_contains($words['en']['part_activity_help'], 'last visitors'),
     'the part "activity" of the privacy of an account names the list');
+// audit M2 (AM2-06): the profiles of an ask of "My AntiFake data" are whole entries within the 255 characters of the
+// column (a value cut there would name another profile), 20 at most, no doubles
+$long = afpub_own_profiles(['profiles' => array_map(static fn(int $i): array => ['server_id' => 999999, 'profile_id' => 100000000 + $i], range(1, 30))]);
+check(strlen($long) <= 255 && count(explode(',', $long)) === 15 && preg_match('/^(?:999999:1000000\d\d,)*999999:1000000\d\d$/D', $long) === 1, "a long list keeps whole entries: $long");
+same('1:5,2:7', afpub_own_profiles(['profiles' => [['server_id' => 1, 'profile_id' => 5], ['server_id' => 1, 'profile_id' => 5], ['server_id' => 2, 'profile_id' => 7], ['x']]]),
+    'no doubles, no broken entry');
+same(20, count(explode(',', afpub_own_profiles(['profiles' => array_map(static fn(int $i): array => ['server_id' => 1, 'profile_id' => $i], range(1, 25))]))), '20 profiles at most');
 @unlink(site_state_path('community-gc.stamp'));
 echo "antifake public: the public pages read the public set only, the list leaves out the hidden activity for everybody, no lock or write of the games' tables\n";

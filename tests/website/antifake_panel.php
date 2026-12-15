@@ -213,6 +213,12 @@ $prefixes = [
     'af_site_*' => ['sent', 'not_connected', 'failed'], 'af_archive_*' => AF_ARCHIVE_PAUSES, 'af_game_scope_*' => [0, 1, 2],
     'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
         'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept'],
+    // 7.11.0 (M2): the settings, the requests, the decisions, the words of the background service
+    'af_set_why_*' => ['retired', 'unpublished', 'old', 'offline', 'web_off', 'web_restart', 'no_file', 'none'], 'af_set_group_*' => AF_SET_GROUPS,
+    'af_req_state_*' => ['waiting', 'running', 'expired', 'done', 'refused', 'failed', 'unknown'], 'af_set_kind_*' => ['settings', 'shared', 'retire'],
+    'af_verdict_btn_*' => [1, 2, 3], 'af_scope_*' => AF_SET_SCOPES, 'af_job_kind_*' => ['site', 'rebuild', 'verify', 'links'],
+    'af_set_k_*' => array_map(static fn(string $n): string => strtolower(str_replace('.', '_', $n)), array_keys(AF_SET)),
+    'af_set_d_*' => array_map(static fn(string $n): string => strtolower(str_replace('.', '_', $n)), array_keys(AF_SET)),
 ];
 // the warnings the library raises
 preg_match_all("/\\\$w\[\] = \['([a-z_0-9]+)'/", (string) file_get_contents(AFT_ROOT . '/website/lib/antifake.php'), $wm);
@@ -221,7 +227,7 @@ check(in_array('site_pending', $prefixes['af_warn_*'], true), 'the warnings incl
 // a text that keeps its placeholder for a script (the countdown)
 $template = ['af_reveal_left'];
 $keys = 0;
-foreach (['pages/antifake.php', 'pages/admin.php', 'lib/layout.php'] as $file) {
+foreach (['pages/antifake.php', 'pages/admin.php', 'lib/layout.php', 'pages/antifake_settings.php', 'lib/antifake_requests.php'] as $file) {
     foreach ($calls(AFT_ROOT . '/website/' . $file) as [$key, $argc, $spread]) {
         $expanded = str_ends_with($key, '*') ? array_map(static fn($s): string => substr($key, 0, -1) . $s, $prefixes[$key] ?? throw new RuntimeException("$file: no known set for $key")) : [$key];
         foreach ($expanded as $k) {

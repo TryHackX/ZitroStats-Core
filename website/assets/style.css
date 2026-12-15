@@ -1516,6 +1516,8 @@ img.thumb.thumb-failed { opacity:.3; }
 .settings-servers { display:flex; flex-wrap:wrap; gap:.5rem 1.2rem; margin:0; border:1px solid var(--line); border-radius:.5rem; padding:.5rem .8rem .7rem; }
 .settings-servers legend { padding:0 .3rem; color:var(--dim); font-size:.8125rem; }
 .form label.check { display:inline-flex; align-items:center; gap:.4rem; color:var(--ink); font-size:.9375rem; }
+/* 7.11.0 (audit M1 Q-A4): a label of two lines no longer squeezes its checkbox */
+.form label.check input { flex: none; }
 .settings-progress { margin:.8rem 0 0; font-size:.875rem; }
 
 /* 7.1.0: favourite maps, the lists of an account and the moderation (lib/community.php) */
@@ -2898,3 +2900,22 @@ tr.af-suspect td, tr.af-conf-mid td { background: rgba(199, 125, 0, .06); }
   tr.af-conf-hi { background: rgba(193, 18, 31, .05); }
   tr.af-suspect, tr.af-conf-mid { background: rgba(199, 125, 0, .06); }
 }
+
+/* 7.11.0 (M2): AntiFake settings, decisions, groups, "My AntiFake data" */
+.af-set-states { margin: .25rem 0 .6rem; padding-left: 1.1rem; }
+.af-set-states li { margin: .15rem 0; }
+.af-set-line { margin: .25rem 0 0; color: var(--dim); }
+.af-set-card .gs-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.af-set-card .gs-fields[disabled] { opacity: .65; }
+.af-set-review tr.af-less td { background: rgba(193, 18, 31, .06); }
+.af-set-review .bad-text { color: var(--bad); margin: .25rem 0 0; }
+.af-set-review .check { display: flex; align-items: flex-start; gap: .4rem; margin: .5rem 0; }
+.af-set-review .check input { flex: none; margin-top: .2rem; }
+.af-set-state { margin: .1rem 0; }
+.af-words q { font-style: italic; }
+.af-verdict-buttons { display: inline-flex; flex-wrap: wrap; gap: .25rem; margin: .25rem 0 0 .35rem; vertical-align: middle; }
+.af-verdict-buttons button { padding: .1rem .45rem; }
+.af-srv-chips { display: inline-flex; flex-wrap: wrap; gap: .35rem; margin-left: .5rem; }
+.af-retire { border-top: 1px solid var(--line); padding-top: .6rem; margin-top: .6rem; }
+.afpub-own .af-dl { margin: .5rem 0 1rem; }
+.afpub-own code { white-space: nowrap; }

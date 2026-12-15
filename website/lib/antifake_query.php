@@ -1055,6 +1055,97 @@ function af_days_series(int $span): array
 
 
 
+// 7.11.0 (WWW-50): the servers the Days tab may show one by one - the mapped servers of AntiFake 2.2.0 that mark the
+// visits of the archive (af_state()['features']['masks']): AntiFake number => name
+function af_days_servers(): array
+{
+    af_guard();
+    $out = [];
+    foreach (af_state()['servers'] as $id => $s) {
+        if ($s['joined'] && !$s['retired'] && $s['modern'] && $id >= 1 && $id <= 15) $out[(int) $id] = $s['name'] !== '' ? $s['name'] : '#' . $id;
+    }
+    return $out;
+}
+
+// The chart of one server, live from afa_days (servers: the bit of each server a visit of that day was on): the accounts,
+// the new ones, the visits and the time of each day of the last $span days (92 at most), and the first day a visit
+// named its server ("since")
+function af_days_series_server(int $span, int $server): array
+{
+    af_guard();
+    $span = max(1, min(92, $span));
+    $bit = 1 << (max(1, min(15, $server)) - 1);
+    $today = af_today();
+    $first = af_day_add($today, -($span - 1));
+    $out = [];
+    for ($d = $first; $d <= $today; $d = af_day_add($d, 1)) $out[$d] = ['accounts' => 0, 'new' => 0, 'visits' => 0, 'seconds' => 0];
+    foreach (afq_rows('SELECT day, COUNT(*) AS accounts, SUM(is_first) AS new_accounts, SUM(visits) AS visits, SUM(seconds) AS seconds FROM afa_days '
+        . 'WHERE day >= ? AND (servers & ?) <> 0 GROUP BY day', [$first, $bit]) as $r) {
+        $d = substr((string) $r['day'], 0, 10);
+        if (isset($out[$d])) $out[$d] = ['accounts' => (int) $r['accounts'], 'new' => (int) $r['new_accounts'], 'visits' => (int) $r['visits'], 'seconds' => (int) $r['seconds']];
+    }
+    $since = afq_val('SELECT MIN(day) FROM afa_days WHERE (servers & ?) <> 0', [$bit]);
+    return ['kind' => 1, 'rows' => $out, 'since' => $since === null ? '' : substr((string) $since, 0, 10)];
+}
+
+// ---------------- groups (7.11.0, WWW-24, PLAN.md 7.7) ----------------
+
+const AF_GROUP_PAIRS = 20000;   // the pairs worth a look read at most (the newest index; MAX_VERDICTS of the library)
+const AF_GROUP_PAGE = 25;
+
+// The groups of accounts: the connected parts of the graph of the pairs worth a look (the tab "Worth a look": the rules
+// of the report, no decision "ignore" or "family"), the biggest first: [rows => [[accounts => [id => name], pairs,
+// score (the highest)], ...], page, pages, cut (more pairs than were read)]
+function af_groups(int $page = 1): array
+{
+    af_guard();
+    $parent = [];
+    $find = static function (int $x) use (&$parent): int {
+        while ($parent[$x] !== $x) {
+            $parent[$x] = $parent[$parent[$x]];
+            $x = $parent[$x];
+        }
+        return $x;
+    };
+    [$sql, $args] = af_pairs_where('watch', []);
+    $pairs = afq_rows('SELECT l.a, l.b, l.score' . $sql . ' ORDER BY l.score DESC LIMIT ' . (AF_GROUP_PAIRS + 1), $args);
+    $cut = count($pairs) > AF_GROUP_PAIRS;
+    $pairs = array_slice($pairs, 0, AF_GROUP_PAIRS);
+    foreach ($pairs as $p) {
+        foreach ([(int) $p['a'], (int) $p['b']] as $x) $parent[$x] ??= $x;
+        $ra = $find((int) $p['a']);
+        $rb = $find((int) $p['b']);
+        if ($ra !== $rb) $parent[max($ra, $rb)] = min($ra, $rb);
+    }
+    $groups = [];
+    foreach ($pairs as $p) {
+        $r = $find((int) $p['a']);
+        $groups[$r] ??= ['ids' => [], 'pairs' => 0, 'score' => 0];
+        $groups[$r]['ids'][(int) $p['a']] = true;
+        $groups[$r]['ids'][(int) $p['b']] = true;
+        $groups[$r]['pairs']++;
+        $groups[$r]['score'] = max($groups[$r]['score'], (int) $p['score']);
+    }
+    $groups = array_values(array_filter($groups, static fn(array $g): bool => count($g['ids']) >= 3));
+    usort($groups, static fn(array $x, array $y): int => [count($y['ids']), $y['score']] <=> [count($x['ids']), $x['score']]);
+    [$off, $pages, $page, $per] = paging(count($groups), $page, AF_GROUP_PAGE);
+    $rows = array_slice($groups, $off, $per);
+    $ids = [];
+    foreach ($rows as $g) $ids = array_merge($ids, array_keys($g['ids']));
+    $names = [];
+    if ($ids) {
+        foreach (afq_rows('SELECT id, name FROM afx_accounts WHERE id IN (' . afq_in($ids) . ')', $ids) as $r) $names[(int) $r['id']] = (string) $r['name'];
+    }
+    foreach ($rows as &$g) {
+        $acc = [];
+        foreach (array_keys($g['ids']) as $id) $acc[$id] = $names[$id] ?? '';
+        ksort($acc);
+        $g = ['accounts' => $acc, 'pairs' => $g['pairs'], 'score' => $g['score']];
+    }
+    unset($g);
+    return ['rows' => $rows, 'page' => $page, 'pages' => $pages, 'cut' => $cut];
+}
+
 const AF_PERIOD_ORDER = ['period' => 'first_day', 'accounts' => 'accounts', 'new' => 'new_accounts', 'back' => 'back', 'visits' => 'visits', 'seconds' => 'seconds'];
 
 // the table of periods (months, weeks, days) from afa_totals, newest first, 24 a page

@@ -789,18 +789,32 @@ function af_archive_accept_do(AfWork $w, array $plan): void
     foreach (AF_ARCHIVE_PAUSES as $k) {
         if (af_astate($w, $k) === 1) af_astate_set($w, $k, 0);
     }
-    if (isset($plan['reasons']['pause_retention'])) {
-        $cv = af_worker_archive_value($w->cfg, 'archive_visit_days');
-        $cd = af_worker_archive_value($w->cfg, 'archive_day_days');
-        if ($cv !== null && $cd !== null && $cv > 0) {
-            af_astate_set($w, 'keep_visits', $cv);
-            af_astate_set($w, 'keep_days', $cd);
-        }
+    // the second consent of a shorter period and the one of the clocks first, a period applied now last (audit M2, AM2-03):
+    // a shorter period accepted with them (or before the clean-up the second consent allowed ran) must not take their
+    // clean_once - its first clean-up asks again (pause_shorten) when it would remove too much at once
+    if (isset($plan['reasons']['pause_shorten'])) {
+        af_astate_set($w, 'clean_once', 1);
+        af_astate_drop($w, 'shortened');
     }
     if (isset($plan['reasons']['pause_clock'])) {
         af_astate_drop($w, 'clean_upto');
         af_astate_drop($w, 'cleaned_at');
         af_astate_set($w, 'clean_once', 1);
+    }
+    if (isset($plan['reasons']['pause_retention'])) {
+        $cv = af_worker_archive_value($w->cfg, 'archive_visit_days');
+        $cd = af_worker_archive_value($w->cfg, 'archive_day_days');
+        if ($cv !== null && $cd !== null && $cv > 0) {
+            $kv = af_astate($w, 'keep_visits');
+            $kd = af_astate($w, 'keep_days');
+            af_astate_set($w, 'keep_visits', $cv);
+            af_astate_set($w, 'keep_days', $cd);
+            // the first clean-up after a shorter period waits once more, as pause_shorten (Q-A1)
+            if ($cv < $kv || $cd < $kd) {
+                af_astate_set($w, 'shortened', 1, "$kv/$kd -> $cv/$cd");
+                af_astate_drop($w, 'clean_once');
+            }
+        }
     }
     af_astate_set($w, 'accounts_window', $w->now());
     af_astate_drop($w, 'holes_recent');
@@ -959,7 +973,7 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
 {
     $p = af_archive_p($w);
     if ($p['visits'] <= 0) return ['done' => false, 'why' => 'nothing applied'];
-    if (af_archive_paused($w, 'pause_retention', 'pause_clock')) return ['done' => false, 'why' => 'paused'];
+    if (af_archive_paused($w, 'pause_retention', 'pause_clock', 'pause_shorten')) return ['done' => false, 'why' => 'paused'];
     if ($starting && $w->now() - $w->started < AFA_QUIET_START) return ['done' => false, 'why' => 'the service has just started'];
     $w->gameNow = null;
     [$dbNow, $dbEpoch] = $w->dbNow();
@@ -970,6 +984,7 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
     if ($newest !== null && af_unix((string) $newest) !== null && af_unix((string) $newest) > (int) af_unix($dbNow) + AFA_CLOCK_MAX) {
         $why[] = 'the newest row of the source was written ' . (af_unix((string) $newest) - (int) af_unix($dbNow)) . ' s after the clock of the database';
     }
+    $clock = count($why);
     $visits = af_archive_bound($w, $p['visits']);
     $days = af_archive_bound($w, $p['days']);
     $once = af_astate($w, 'clean_once') === 1;
@@ -988,8 +1003,12 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
         }
     }
     if ($why) {
-        af_archive_pause($w, 'pause_clock', implode('; ', $why));
-        return ['done' => false, 'why' => implode('; ', $why)];
+        // 7.11.0 (audit M1, Q-A1): too much at once right after the owner accepted a shorter period is that period, not
+        // the clock - its own hold, saying what the clean-up removes; the second consent stays (PLAN.md 3.9)
+        $key = $clock === 0 && af_astate($w, 'shortened') === 1 ? 'pause_shorten' : 'pause_clock';
+        $note = $key === 'pause_shorten' ? af_archive_shorten_note($count['visits'], gmdate('Y-m-d', $visits), $count['days'], $dayFrom) : implode('; ', $why);
+        af_archive_pause($w, $key, $note);
+        return ['done' => false, 'why' => $note];
     }
     $gone = ['visits' => 0, 'days' => 0, 'gaps' => 0];
     while (true) {
@@ -1010,7 +1029,27 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
     af_astate_set($w, 'clean_upto', $visits, gmdate('Y-m-d', $visits));
     af_astate_set($w, 'cleaned_at', $w->now());
     if ($once) af_astate_drop($w, 'clean_once');
+    af_astate_drop($w, 'shortened');
     return ['done' => true] + $gone;
+}
+
+// what the first clean-up after a shorter period removes, in the note of pause_shorten (the panel reads its numbers):
+// "visits 120 before 2026-06-18, days 300 before 2025-11-11"
+function af_archive_shorten_note(int $visits, string $before, int $days, string $dayBefore): string
+{
+    return "visits $visits before $before, days $days before $dayBefore";
+}
+
+// what the archive's periods in the worker's file would remove at once: [visits, days, visits before, days before]
+function af_archive_shorten_counts(AfWork $w): ?array
+{
+    $cv = af_worker_archive_value($w->cfg, 'archive_visit_days');
+    $cd = af_worker_archive_value($w->cfg, 'archive_day_days');
+    if ($cv === null || $cd === null || $cv <= 0) return null;
+    $from = gmdate('Y-m-d H:i:s', af_archive_bound($w, $cv));
+    $dayFrom = gmdate('Y-m-d', af_archive_bound($w, $cd));
+    return [(int) afw_val($w->dst, 'SELECT COUNT(*) FROM afa_visits WHERE started < ?', [$from]), (int) afw_val($w->dst, 'SELECT COUNT(*) FROM afa_days WHERE day < ?', [$dayFrom]),
+        substr($from, 0, 10), $dayFrom];
 }
 
 // the counters the panel shows (PLAN.md 3.9 "afa_state"), from the tables

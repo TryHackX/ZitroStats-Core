@@ -283,7 +283,14 @@ function af_print_consent(AfWork $w, string $kind, string $opt): void
         foreach ($p['held'] as $id => $h) {
             echo "  id $id: held - oldest archived visit {$h['first_visit']}, registered now " . ($h['registered'] ?? '?') . "\n";
         }
-        if (isset($p['reasons']['pause_retention'])) echo "periods after the consent: visits {$p['periods']['visits']}, days {$p['periods']['days']}\n";
+        if (isset($p['reasons']['pause_retention'])) {
+            echo "periods after the consent: visits {$p['periods']['visits']}, days {$p['periods']['days']}\n";
+            // 7.11.0 (Q-A1): what the shorter period removes; the clean-up asks once more before it does (pause_shorten)
+            $cut = af_archive_shorten_counts($w);
+            if ($cut !== null) echo "the first clean-up after it removes: visits {$cut[0]} started before {$cut[2]}, days {$cut[1]} before {$cut[3]}"
+                . " - when that is more than the clean-up's limit for one go, it waits for a second consent (pause_shorten) first\n";
+        }
+        if (isset($p['reasons']['pause_shorten'])) echo "the consent lets the clean-up remove what the shorter period leaves out (above); it cannot be undone\n";
     }
     echo "To agree: php tools/antifake-worker.php --$opt --token={$p['token']}\n";
 }

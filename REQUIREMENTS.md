@@ -82,7 +82,7 @@ For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-
 
 | Need | Version | Notes |
 | --- | --- | --- |
-| AntiFake Extended | 2.1.1 or newer with `[MySQL] Engine = mysql` | The game servers share one database of AntiFake; the panel reads it. 2.2.0 or newer also marks the server of each visit and is needed for the settings and decisions of later versions of the panel. |
+| AntiFake Extended | 2.1.1 or newer with `[MySQL] Engine = mysql` | The game servers share one database of AntiFake; the panel reads it. 2.2.0 or newer also marks the server of each visit and is needed for the settings and the decisions of the panel (7.11.0), with `[Website] WebSettings = 1` and `WebVerdicts = 1` in `settings.ini`. |
 | MariaDB | as above, the same server as the website | The collation `utf8mb4_nopad_bin` (MariaDB 10.6 or newer; MySQL lacks it). |
 | PHP | 64-bit | The decoder reads 64-bit numbers of AntiFake's records. It has its own code pages and does not use `iconv`. `apcu` is recommended (the counter of the menu, the public list). |
 | Background worker | PHP CLI; systemd, or a scheduled task on Windows | `tools/antifake-worker.php` as a system user of its own; its unit starts after the clock is synchronised (`time-sync.target`). |

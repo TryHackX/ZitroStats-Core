@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.10.1
+## ZitroStats 7.11.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,17 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.10.1 do 7.11.0
+
+Zmieniają się strona i instalator. Biblioteka, `main.pas`, proces rotacji map i ustawienia gry zostają jak w 7.10.1 (konsola dalej pokazuje `[ZitroStats] 7.9.0 started`).
+
+1. Nadaj uprawnienia strony jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`). `tools/antifake-site.sql` dodaje w bazie strony dwie tabele **Moich danych AntiFake** (`zs_afpub_own_asks`, `zs_afpub_own`); konto strony może tylko wstawić prośbę i czytać odpowiedzi; ponowne uruchomienie niczego nie zmienia.
+2. Tam, gdzie AntiFake jest podłączony, nadaj jego uprawnienia jeszcze raz (`install.py antifake` albo SQL z `install.py antifake-grants`): konto procesu w tle dostaje prawa do dwóch nowych tabel. Uprawnienia konta panelu się nie zmieniają.
+3. Wymień pliki strony i uruchom ponownie proces w tle AntiFake (`systemctl restart zitrostats-antifake`; przy cogodzinnym zadaniu Windows nowe pliki weźmie następne uruchomienie).
+4. Ustawienia i decyzje z panelu wymagają AntiFake Extended 2.2.0 na serwerach gry z `[Website] WebSettings = 1` (ustawienia) i `WebVerdicts = 1` (decyzje) w ich `settings.ini`, czytanymi przy starcie serwera gry; bez nich panel mówi, dlaczego przyciski są wyłączone. Od 7.11.0 limity przechowywania (dni i liczniki `Retention`, `Visits` i `Geo` w AntiFake) zmienia się w **AntiFake → Ustawienia AntiFake**: przed pierwszym skróceniem zrób świeży zrzut bazy AntiFake.
+
+**Co się zmienia.** **AntiFake → Ustawienia AntiFake** zmienia ustawienia AntiFake z panelu przez prośby AntiFake 2.2.0: siedem limitów przechowywania wspólnych dla wszystkich serwerów bazy (po jednej wartości, którą każdy serwer gry wpisuje do swojego `settings.ini` przy najbliższej wymianie; dostępne tylko wtedy, gdy każdy serwer gry ma 2.2.0, odpowiada i ma w użyciu `WebSettings = 1`; wartość, która trzyma mniej, wymaga „Rozumiem” i mówi, co zachowa archiwum strony), ustawienia jednego albo wszystkich serwerów naraz, krok sprawdzenia, ponowne hasło, historię z odpowiedzią serwera gry w języku strony i „Cofnij”, ustawienia, których panel nie zmienia (sekrety tylko jako ustawione albo nie), i usunięcie z listy serwera, którego już nie ma. Każda zmiana to prośba, którą serwer gry sprawdza własną listą, zakresami i progiem; zostawia stary plik jako kopię i odpowiada. **Multikonta** dostają przyciski decyzji (ta sama osoba, rodzina, ignoruj, wyczyść; bez hasła, z wpisem w dzienniku, najwyżej 120 na administratora na godzinę), widocznej na każdym serwerze gry i w indeksie, oraz zakładkę **Grupy** (konta połączone parami wartymi uwagi). **Aktywność → Dni** pokazuje też wykres jednego serwera. **System → Dla graczy** włącza **Moje dane AntiFake** (domyślnie wyłączone): zalogowany gracz prosi, a proces w tle przygotowuje na 10 minut to, co gra pozwala graczowi widzieć o jego własnych kontach powiązanych przez Steam, z adresami w masce. Publiczna lista ostatnio odwiedzających nazywa serwery według mapowania z panelu, własne słowa procesu w tle w **System → Indeks** są pokazywane w języku strony, skrócone archiwum prosi o drugą zgodę z własnym powodem (co usunie pierwsze sprzątanie), a pole wyboru obok dwuwierszowego opisu zachowuje swój rozmiar.
 
 ## Aktualizacja z 7.10.0 do 7.10.1
 
@@ -346,7 +357,9 @@ Grupa **AntiFake** panelu czyta wspólną bazę AntiFake Extended (2.1.1 lub now
 3. **Proces w tle.** Działa jako osobny użytkownik systemowy, w żadnej grupie strony, i nigdy nie czyta plików strony: przełączniki panelu docierają do niego przez bazę. `install.py web ... --antifake-worker` zapisuje jego plik (`--antifake-worker-config`, domyślnie `/etc/zitrostats/af-worker.json`: oba konta procesu w tle, baza strony, mapowanie serwerów i okresy archiwum) i uzupełnia `tools/zitrostats-antifake.service` (`--antifake-user`, domyślnie `soldataf`); wypisuje polecenia, które zakładają użytkownika, oddają mu plik (tryb 0600) i włączają usługę. Pierwszy przebieg buduje indeks i wypełnia archiwum tym, co AntiFake jeszcze trzyma. Bez systemd (Windows) niech Harmonogram zadań uruchamia co godzinę `php tools/antifake-worker.php --loop --quiet --max-seconds=3600` jako osobny użytkownik, z `ZS_AF_WORKER_CONFIG` wskazującym jego plik; druga kopia czeka na pierwszą. Przebieg `--once` uruchamiany co minutę nigdy nie sprzątałby archiwum, bo sprzątanie czeka pierwsze 10 minut pracy procesu.
 4. **Sprawdzenie.** **AntiFake → System** pokazuje bazę, każdą tabelę z jej prawami, serwery i ich mapowanie, indeks i proces w tle. Jako użytkownik procesu w tle (`ZS_AF_WORKER_CONFIG` albo `--config` wskazuje jego plik): `php tools/antifake-worker.php --status` pokazuje stan źródła, indeksu i archiwum; `--verify` porównuje indeks i archiwum z tabelami AntiFake i niczego nie zmienia; `--rebuild` buduje indeks od nowa (nigdy archiwum); `--check-source` odczytuje i sprawdza każdy rekord AntiFake.
 
-**AntiFake → System → Dla graczy** włącza publiczną listę **Ostatnio odwiedzający** (domyślnie wyłączoną), a **AntiFake → System → Prywatność** ustawia maskę, czas pełnego widoku, okres dziennika i kontakt podawany na stronie **Prywatność**.
+**AntiFake → Ustawienia AntiFake** (7.11.0, AntiFake 2.2.0 z `[Website] WebSettings = 1`) zmienia ustawienia serwerów gry i wspólne dla nich limity przechowywania; decyzje o parach wymagają `WebVerdicts = 1`. Każda zmiana to prośba, którą serwer gry sprawdza i na którą odpowiada; historia strony pokazuje odpowiedzi. Od 7.11.0 limity przechowywania zmienia się tam, nie w plikach: przed pierwszym skróceniem zrób świeży zrzut `soldat_antifake`.
+
+**AntiFake → System → Dla graczy** włącza publiczną listę **Ostatnio odwiedzający** (domyślnie wyłączoną) i **Moje dane AntiFake** dla zalogowanych graczy (7.11.0, domyślnie wyłączone), a **AntiFake → System → Prywatność** ustawia maskę, czas pełnego widoku, okres dziennika i kontakt podawany na stronie **Prywatność**.
 
 ### Archiwum wizyt
 

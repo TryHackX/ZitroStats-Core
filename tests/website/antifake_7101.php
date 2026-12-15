@@ -233,11 +233,13 @@ foreach (['lib/antifake_public.php', 'pages/visitors.php', 'pages/privacy.php'] 
 }
 
 // ---------------- the version ----------------
-check(str_contains((string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php'), "define('ZS_WEB_VERSION', '7.10.1');"), 'the website is 7.10.1');
+// 7.11.0: a later version keeps the section of 7.10.1
+preg_match("/define\\('ZS_WEB_VERSION', '([0-9.]+)'\\);/", (string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php'), $vm);
+check(version_compare($vm[1] ?? '0', '7.10.1', '>='), 'the website is 7.10.1 or later');
 $en = (string) file_get_contents(AFT_ROOT . '/INSTALL.md');
 $plText = (string) file_get_contents(AFT_ROOT . '/INSTALL-PL.md');
-check(str_starts_with($en, "# ZitroStats 7.10.1 installation and upgrade guide\n") && str_contains($en, "\n## Upgrade from 7.10.0 to 7.10.1\n"), 'INSTALL.md: 7.10.1 and its upgrade');
-check(str_contains($plText, "\r\n## ZitroStats 7.10.1\r\n") && str_contains($plText, "\r\n## Aktualizacja z 7.10.0 do 7.10.1\r\n")
+check(str_starts_with($en, "# ZitroStats {$vm[1]} installation and upgrade guide\n") && str_contains($en, "\n## Upgrade from 7.10.0 to 7.10.1\n"), 'INSTALL.md: 7.10.1 and its upgrade');
+check(str_contains($plText, "\r\n## ZitroStats {$vm[1]}\r\n") && str_contains($plText, "\r\n## Aktualizacja z 7.10.0 do 7.10.1\r\n")
     && substr_count($plText, "\r\n") === substr_count($plText, "\n"), 'INSTALL-PL.md: 7.10.1 and its upgrade, CRLF throughout');
 
 echo "antifake 7.10.1: the boxes keep their space, the reasons of AntiFake in the page's language, the computer of Players masked and by reference, the countries named\n";

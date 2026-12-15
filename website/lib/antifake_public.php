@@ -43,7 +43,7 @@ function afpub_site(): array
     return $site = ['pub_visitors' => ($j['pub_visitors'] ?? false) === true, 'rows' => is_int($rows) && $rows >= 10 && $rows <= 500 ? $rows : 100,
         'span' => in_array($span, AFPUB_SPANS, true) ? $span : '7', 'contact' => is_string($j['privacy_contact'] ?? null) ? mb_substr(trim($j['privacy_contact']), 0, 200) : '',
         'address_days' => is_int($j['privacy_address_days'] ?? null) ? max(0, $j['privacy_address_days']) : 0,
-        'visit_days' => is_int($j['privacy_visit_days'] ?? null) ? max(0, $j['privacy_visit_days']) : 0];
+        'visit_days' => is_int($j['privacy_visit_days'] ?? null) ? max(0, $j['privacy_visit_days']) : 0, 'own_view' => ($j['own_view'] ?? false) === true];
 }
 
 function afpub_visible(): bool
@@ -166,16 +166,37 @@ function afpub_unix(string $dt): ?int
     return gmmktime((int) $m[4], (int) $m[5], (int) $m[6], (int) $m[2], (int) $m[3], (int) $m[1]);
 }
 
-// the servers of a visit as their names (AntiFake 2.2.0 marks visits; MysqlServerId = the bit), from the mapping the
-// public state cannot know: the names of the ZitroStats servers whose number is the bit
+// The servers of a visit as their names (AntiFake 2.2.0 marks visits; MysqlServerId = the bit): the ZitroStats servers
+// the map of the panel gives that AntiFake server - the worker publishes the map (zs_afpub_state 'map', 7.11.0, audit M1
+// Q-A3); before it, the ZitroStats server whose number is the bit. An AntiFake server no ZitroStats server maps: #N.
 function afpub_server_names(int $mask): array
 {
     $names = [];
     $servers = cfg('servers', []);
+    $map = afpub_map();
     for ($bit = 1; $bit <= 16; $bit++) {
-        if ($mask & (1 << ($bit - 1))) $names[] = (string) ($servers[$bit] ?? ('#' . $bit));
+        if (!($mask & (1 << ($bit - 1)))) continue;
+        $zs = $map === null ? [$bit] : array_keys($map, $bit, true);
+        if (!$zs) $names[] = '#' . $bit;
+        foreach ($zs as $z) $names[] = (string) ($servers[$z] ?? ('#' . $z));
     }
-    return $names;
+    return array_values(array_unique($names));
+}
+
+// the map the worker published: ZitroStats server => AntiFake server, null before a worker of 7.11.0
+function afpub_map(): ?array
+{
+    static $map = false;
+    if ($map !== false) return $map;
+    $map = null;
+    if (!afpub_ready()) return $map;
+    $note = val('SELECT note FROM zs_afpub_state WHERE name = ?', ['map']);
+    if ($note === null) return $map;
+    $map = [];
+    foreach (explode(',', (string) $note) as $p) {
+        if (preg_match('/^(\d{1,6}):(\d{1,6})$/D', $p, $m)) $map[(int) $m[1]] = (int) $m[2];
+    }
+    return $map;
 }
 
 // the table of the list (the card of the server page and the page of its own)
@@ -206,4 +227,57 @@ function afpub_card(): string
     return '<section class="card afpub-card"><h2>' . site_icon('recent') . h($title) . '</h2>'
         . ($rows ? afpub_table($rows) : '<p class="dim">' . h(t('af_pub_empty')) . '</p>')
         . '<p class="dim small">' . h(t('af_pub_note')) . ' <a href="' . h(url(['p' => 'visitors'])) . '">' . h(t('af_pub_all')) . '</a></p></section>';
+}
+
+// ---------------- "My AntiFake data" (7.11.0, WWW-32, PLAN.md 8.3) ----------------
+// Off by default. The page never opens a connection of AntiFake: it inserts an ask (the person's key and the profiles
+// of the sign-in) and shows the answer the worker prepares for 10 minutes - only the accounts linked to those profiles
+// by Steam, only the parts the game lets the player see of himself, the addresses masked.
+
+const AFPUB_OWN_SITE_MINUTE = 30;   // asks of the whole site a minute
+const AFPUB_OWN_PERSON_HOUR = 3;    // asks of one person an hour
+const AFPUB_OWN_ROWS = 200;         // visits shown of an account
+
+function afpub_own_ready(): bool
+{
+    return afpub_ready() && has_table('zs_afpub_own_asks') && has_table('zs_afpub_own');
+}
+
+// the switch of the panel, the tables, and the worker answering asks (zs_afpub_state own)
+function afpub_own_on(): bool
+{
+    return afpub_site()['own_view'] && afpub_own_ready() && (afpub_state()['own'] ?? 0) === 1;
+}
+
+// The ask of the signed-in person ($user: player_current(), $viewer: community_viewer()): '' when it went in, else why
+// not. The profiles come from the session only, never from the request.
+function afpub_own_ask(?array $user, ?array $viewer): string
+{
+    if ($user === null || $viewer === null || !afpub_own_on()) return t('af_own_off');
+    $profiles = afpub_own_profiles($user);
+    if ($profiles === '') return t('af_own_none');
+    $owner = (string) $viewer['owner'];
+    if ((int) val('SELECT COUNT(*) FROM zs_afpub_own_asks WHERE created_at > NOW() - INTERVAL 1 MINUTE') >= AFPUB_OWN_SITE_MINUTE) return t('af_own_busy');
+    if ((int) val('SELECT COUNT(*) FROM zs_afpub_own_asks WHERE owner = UNHEX(?) AND created_at > NOW() - INTERVAL 1 HOUR', [$owner]) >= AFPUB_OWN_PERSON_HOUR) {
+        return t('af_own_limit', AFPUB_OWN_PERSON_HOUR);
+    }
+    q('INSERT INTO zs_afpub_own_asks (owner, profiles, created_at) VALUES (UNHEX(?), ?, NOW())', [$owner, $profiles]);
+    return '';
+}
+
+// The profiles of the sign-in for an ask: "server:profile,...", 20 at most and whole entries only within the 255
+// characters of zs_afpub_own_asks.profiles - a value cut by the column would name another profile (audit M2, AM2-06)
+function afpub_own_profiles(array $user): string
+{
+    $out = [];
+    $len = 0;
+    foreach ((array) ($user['profiles'] ?? []) as $p) {
+        if (!is_array($p) || !isset($p['server_id'], $p['profile_id'])) continue;
+        $one = (int) $p['server_id'] . ':' . (int) $p['profile_id'];
+        if (isset($out[$one])) continue;
+        if (count($out) >= 20 || $len + strlen($one) + ($out ? 1 : 0) > 255) break;
+        $len += strlen($one) + ($out ? 1 : 0);
+        $out[$one] = true;
+    }
+    return implode(',', array_keys($out));
 }

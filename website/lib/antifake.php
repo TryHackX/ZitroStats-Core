@@ -16,7 +16,7 @@ const AF_STALE_AFTER = 120;          // the index behind the source for longer t
 const AF_CLOCK_WARN = 300;           // the clocks of the game and of the database further apart: clock_offset
 const AF_REWOUND_SHOW = 86400;       // source_rewound is shown for a day
 const AF_SCOPE = ['off' => 0, 'self' => 1, 'all' => 2];
-const AF_ARCHIVE_PAUSES = ['pause_source', 'pause_holes', 'pause_accounts', 'pause_retention', 'pause_clock'];
+const AF_ARCHIVE_PAUSES = ['pause_source', 'pause_holes', 'pause_accounts', 'pause_retention', 'pause_clock', 'pause_shorten'];
 
 // A refused look into the data (no admin, AntiFake not connected): the status for the page.
 final class AfRefusal extends RuntimeException
@@ -208,11 +208,18 @@ function af_site_save(array $values, ?PDO $db = null): string
 // reads data_dir - its user has no access there (PLAN.md 3.6).
 const AF_WORKER_SITE_KEYS = ['pub_visitors', 'pub_unknown_ok', 'visitors_rows', 'audit_days', 'index_seconds', 'links_minutes', 'map'];
 
+// 7.11.0: "My AntiFake data" (own_view, WWW-32) goes with them only while it is on - the part of a site without it, and
+// its fingerprint, stay those of 7.10 (no "send again" after the upgrade)
+const AF_WORKER_SITE_OPTIONAL = ['own_view'];
+
 function af_site_worker_part(array $site): array
 {
     $clean = af_site_clean($site);
     $out = [];
     foreach (AF_WORKER_SITE_KEYS as $k) $out[$k] = $clean[$k];
+    foreach (AF_WORKER_SITE_OPTIONAL as $k) {
+        if ($clean[$k] === true) $out[$k] = true;
+    }
     return $out;
 }
 
@@ -262,7 +269,7 @@ function af_site_job_check(?string $payload, ?string &$why = null): ?array
         return null;
     }
     foreach (array_keys($v) as $k) {
-        if (!in_array($k, AF_WORKER_SITE_KEYS, true)) {
+        if (!in_array($k, AF_WORKER_SITE_KEYS, true) && !in_array($k, AF_WORKER_SITE_OPTIONAL, true)) {
             $why = 'unknown key ' . preg_replace('/[^A-Za-z0-9_]/', '?', substr((string) $k, 0, 24));
             return null;
         }
@@ -285,6 +292,14 @@ function af_site_job_check(?string $payload, ?string &$why = null): ?array
         }
         $out[$k] = $x;
     }
+    foreach (AF_WORKER_SITE_OPTIONAL as $k) {
+        if (!array_key_exists($k, $v)) continue;
+        if ($v[$k] !== true) {
+            $why = 'bad value of ' . $k;
+            return null;
+        }
+        $out[$k] = true;
+    }
     return $out;
 }
 
@@ -306,6 +321,7 @@ function af_map_from_note(string $note): array
 // ---------------- the mask, the full view, the journal (PLAN.md 7.2, WWW-11, WWW-12, WWW-37) ----------------
 
 const AF_AUDIT_MERGE = 600;          // the same admin, action and target within this: one entry
+const AF_AUDIT_EACH = ['reveal_on', 'settings', 'shared', 'retire', 'verdict', 'site', 'map'];   // never merged
 const AF_REVEAL_PER_HOUR = 10;       // the full view switched on, counted from the journal
 const AF_SEARCH_PER_MINUTE = 60;     // searches by address, computer or Steam of one admin (APCu)
 
@@ -365,8 +381,10 @@ function af_audit(string $action, ?int $accountId, string $kind = '', string $va
         $hash = $value === '' ? '' : af_audit_hash($value);
         $show = $value === '' ? '' : ($kind === 'address' ? af_mask_address($value) : ($kind === '' ? '' : af_mask_secret($value)));
         $now = time();
-        // every full view switched on is an entry of its own: the limit of AF_REVEAL_PER_HOUR counts them (audit AM1-04)
-        if ($action !== 'reveal_on') {
+        // every full view switched on is an entry of its own: the limit of AF_REVEAL_PER_HOUR counts them (audit AM1-04);
+        // so is every change - a request to the game servers, a decision, a switch or the map of the site (SEC-05: the
+        // second server of a batch or a second decision within AF_AUDIT_MERGE was lost, audit AM2-02). Views merge.
+        if (!in_array($action, AF_AUDIT_EACH, true)) {
             $st = $db->prepare('SELECT COUNT(*) FROM afx_audit WHERE actor_name = ? AND at_time >= ? AND action = ? AND target_hash = ? AND '
                 . ($accountId === null ? 'account_id IS NULL' : 'account_id = ?'));
             $st->execute(array_merge([$name, $now - AF_AUDIT_MERGE, $action, $hash], $accountId === null ? [] : [$accountId]));

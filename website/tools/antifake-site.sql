@@ -23,6 +23,22 @@ CREATE TABLE IF NOT EXISTS zs_afpub_profiles (
   PRIMARY KEY (account_id, server_id, profile_id), KEY idx_profile (server_id, profile_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ready, visitors, rows, server_masks, updated, arch_days, day_days
+-- 7.11.0 (WWW-32): "My AntiFake data" on request, off by default. The website's account inserts an ask (the key of the
+-- signed-in person, the profiles of the sign-in as "server:profile,...") and reads the answer; the worker answers in
+-- zs_afpub_own (JSON of the person's own accounts linked by Steam, masked addresses, valid 10 minutes) and removes
+-- both later. The only right of the website's account here beyond SELECT: INSERT on zs_afpub_own_asks (INS-01).
+CREATE TABLE IF NOT EXISTS zs_afpub_own_asks (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, owner BINARY(32) NOT NULL, profiles VARCHAR(255) NOT NULL,
+  created_at DATETIME NOT NULL, done_at DATETIME NULL, result VARCHAR(16) NULL,
+  KEY idx_owner (owner, created_at), KEY idx_open (done_at), KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS zs_afpub_own (
+  ask_id BIGINT NOT NULL PRIMARY KEY, owner BINARY(32) NOT NULL, made_at DATETIME NOT NULL, expires_at DATETIME NOT NULL,
+  data MEDIUMTEXT NOT NULL,
+  KEY idx_owner (owner, expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ready, visitors, rows, server_masks, updated, arch_days, day_days, own (7.11.0), map (7.11.0: "zs:af,..." in note)
 CREATE TABLE IF NOT EXISTS zs_afpub_state (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL DEFAULT 0, note VARCHAR(255) NULL)
   ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

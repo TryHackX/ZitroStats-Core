@@ -12,6 +12,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/antifake_codec.php';
 require_once __DIR__ . '/antifake.php';
 require_once __DIR__ . '/antifake_archive.php';
+// 7.11.0: "My AntiFake data" on request (WWW-32)
+require_once __DIR__ . '/antifake_own.php';
 
 const AF_PAGE = 200;                 // accounts read from the source at a time
 const AF_GEO_PAGE = 500;
@@ -939,6 +941,7 @@ function af_index_pass(AfWork $w, array $opt = []): array
     if (af_xstate($w, 'full_at', 0) === 0 && $caught) af_xstate_set($w, 'full_at', $w->now());
     af_archive_after_pass($w, $caught);
     af_public_state($w);
+    af_own_asks($w);
     // ---- what is due
     if (empty($opt['no_extras'])) af_index_due($w, $opt, $rewound);
     $out['writes'] = $w->writes - $before;
@@ -1055,8 +1058,18 @@ function af_public_state(AfWork $w): void
         if (!isset($w->servers[$af]) || version_compare((string) $w->servers[$af]['version'], '2.2.0', '<')) $masks = 0;
     }
     [$keepVisits, $keepDays] = af_archive_public_days($w);
+    // 7.11.0: "My AntiFake data" answered (the switch and the tables of WWW-32), and the map of the servers the public list
+    // names its servers by (audit M1 Q-A3: the panel's map, not the numbers alone)
+    $own = !empty($site['own_view']) ? 1 : 0;
+    if ($own === 1) {
+        try {
+            afw_val($w->dst, 'SELECT 1 FROM ' . afw_t($w, 'zs_afpub_own') . ' LIMIT 1');
+        } catch (PDOException $e) {
+            $own = 0;
+        }
+    }
     $want = ['ready' => af_xstate($w, 'full_at', 0) > 0 ? 1 : 0, 'visitors' => $visitors, 'rows' => $rows, 'server_masks' => $masks,
-        'arch_days' => $keepVisits, 'day_days' => $keepVisits > 0 ? $keepDays : 0];
+        'arch_days' => $keepVisits, 'day_days' => $keepVisits > 0 ? $keepDays : 0, 'own' => $own];
     $table = afw_t($w, 'zs_afpub_state');
     $have = [];
     foreach (afw_rows($w->dst, 'SELECT name, value FROM ' . $table) as $r) $have[(string) $r['name']] = (int) $r['value'];
@@ -1067,6 +1080,12 @@ function af_public_state(AfWork $w): void
         else continue;
         $changed = true;
     }
+    $pairs = [];
+    foreach ($map as $zs => $af) $pairs[] = [(int) $zs, (int) $af];
+    $note = af_map_note($pairs);
+    $had = afw_row($w->dst, 'SELECT value, note FROM ' . $table . ' WHERE name = ?', ['map']);
+    if ($had === null) afw_q($w->dst, 'INSERT INTO ' . $table . ' (name, value, note) VALUES (?, ?, ?)', ['map', count($pairs), $note]);
+    elseif ((string) $had['note'] !== $note || (int) $had['value'] !== count($pairs)) afw_q($w->dst, 'UPDATE ' . $table . ' SET value = ?, note = ? WHERE name = ?', [count($pairs), $note, 'map']);
     // "updated" says how fresh the set is: written at most once a minute
     if ($changed || !isset($have['updated']) || $w->now() - $have['updated'] >= 60) {
         if (!isset($have['updated'])) afw_q($w->dst, 'INSERT INTO ' . $table . ' (name, value) VALUES (?, ?)', ['updated', $w->now()]);
@@ -1118,6 +1137,7 @@ function af_site_apply(AfWork $w, array $part, int $job): void
     foreach (['pub_visitors', 'pub_unknown_ok'] as $k) af_xstate_set($w, 'site_' . $k, $part[$k] ? 1 : 0);
     foreach (['visitors_rows', 'audit_days', 'index_seconds', 'links_minutes'] as $k) af_xstate_set($w, 'site_' . $k, (int) $part[$k]);
     af_xstate_set($w, 'site_map', count($part['map']), af_map_note($part['map']));
+    af_xstate_set($w, 'site_own_view', empty($part['own_view']) ? 0 : 1);
     af_xstate_set($w, 'site_job', $job, af_site_worker_hash($part));
     // another map: the profiles of ZitroStats are read again
     $w->players = null;
@@ -1132,6 +1152,7 @@ function af_site_applied(AfWork $w): array
     foreach (['pub_visitors', 'pub_unknown_ok'] as $k) $in[$k] = af_xstate($w, 'site_' . $k, 0) === 1;
     foreach (['visitors_rows', 'audit_days', 'index_seconds', 'links_minutes'] as $k) $in[$k] = af_xstate($w, 'site_' . $k, $part[$k]);
     $in['map'] = af_map_from_note((string) af_xstate_note($w, 'site_map'));
+    $in['own_view'] = af_xstate($w, 'site_own_view', 0) === 1;
     return af_site_worker_part($in);
 }
 

@@ -11,8 +11,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/antifake_query.php';
 // 7.10.1: the names of the countries for the codes of the pages (a tooltip)
 require_once __DIR__ . '/../lib/countries.php';
+// 7.11.0 (M2): AntiFake settings, decisions about pairs, groups, the words of the background service
+require_once __DIR__ . '/antifake_settings.php';
 
-const AF_TABS = ['afmulti' => ['watch', 'all', 'judged', 'computers', 'addresses', 'places', 'stats'],
+const AF_TABS = ['afmulti' => ['watch', 'all', 'judged', 'groups', 'computers', 'addresses', 'places', 'stats'],
     'afactivity' => ['visits', 'visitors', 'days', 'places'], 'afsystem' => ['link', 'index', 'players', 'privacy', 'log']];
 const AF_REAUTH_PAGES = ['af', 'afsettings', 'afsystem'];   // the only pages with the password form (PLAN.md 7.1)
 const AF_ICON = ['af' => 'af_overview', 'afplayers' => 'af_players', 'afaccount' => 'af_players', 'afmulti' => 'af_multi', 'afactivity' => 'af_activity',
@@ -420,6 +422,12 @@ function af_post(string $a): void
         flash('bad', t('form_expired'));
         redirect($back !== '' ? af_back_url($back) : af_url($a));
     }
+    // 7.11.0: the settings of the game servers and the decisions about pairs (pages/antifake_settings.php)
+    if ($a === 'afsettings') {
+        af_settings_post();
+        return;
+    }
+    if ($do === 'verdict' && in_array($a, ['afmulti', 'afaccount'], true)) af_verdict_post($back);
     if ($a === 'af' && $do === 'reveal') {
         if (($why = admin_reauth()) !== '') {
             flash('bad', $why);
@@ -928,7 +936,8 @@ function af_card_links(int $id, string $name, array $links): void
             . af_shared_values($id, (int) $other, $full) . (isset($l['strip']) ? af_strip($l['strip'], $name, (string) $l['name']) : '') . '</details></td>'
             . '<td>' . af_score((int) $l['score']) . '</td><td>' . af_why((int) $l['bits'], (int) $l['name_sim'], (int) $l['shared_computers'], (int) $l['shared_addresses']) . '</td>'
             . '<td class="r">' . ($p ? (int) $p['handovers'] : '…') . '</td><td class="r">' . ($p ? (int) $p['overlaps'] : '…') . '</td>'
-            . '<td>' . ($p ? af_days_cell($p, $name, (string) $l['name']) : '…') . '</td><td>' . af_verdict((int) $l['verdict'], $l['decided_by']) . '</td></tr>';
+            . '<td>' . ($p ? af_days_cell($p, $name, (string) $l['name']) : '…') . '</td><td>' . af_verdict_cell((int) $l['verdict'], $l['decided_by'], $id, (int) $other,
+            af_back_key('afaccount', '', af_no($id)), isset($l['decided']) ? (string) $l['decided'] : null) . '</td></tr>';
     }
     echo '</tbody></table></div><p class="dim small">' . h(t('af_days_note')) . '</p></section>';
 }
@@ -1189,6 +1198,7 @@ function af_page_multi(): void
     echo '<p class="dim">' . h(t('af_multi_head', $at ? date('H:i', (int) $at) : '—', $rules['report'], $rules['signals'])) . '</p>';
     af_tabs('afmulti', $tab, ['watch' => af_watch_count(), 'all' => af_pairs_count('all'), 'judged' => af_pairs_count('judged')]);
     if (in_array($tab, ['watch', 'all', 'judged'], true)) af_multi_pairs($tab);
+    elseif ($tab === 'groups') af_multi_groups();
     elseif ($tab === 'computers' || $tab === 'addresses') af_multi_keys($tab);
     elseif ($tab === 'places') af_multi_places();
     else af_multi_stats();
@@ -1226,7 +1236,8 @@ function af_multi_pairs(string $tab): void
                 . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses']) . '</td>'
                 . '<td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['handovers'] . '</td><td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['overlaps'] . '</td>'
                 . '<td>' . af_days_cell($r, (string) $r['a_name'], (string) $r['b_name']) . '</td><td>' . af_when($r['a_last']) . ' / ' . af_when($r['b_last']) . '</td>'
-                . '<td>' . af_verdict((int) ($r['verdict'] ?? 0), $r['decided_by'] ?? null) . '</td></tr>';
+                . '<td>' . af_verdict_cell((int) ($r['verdict'] ?? 0), $r['decided_by'] ?? null, (int) $r['a'], (int) $r['b'], af_back_key('afmulti', $tab),
+                isset($r['decided']) ? (string) $r['decided'] : null) . '</td></tr>';
         }
         echo '</tbody></table></div>' . pager($res['page'], $res['pages'], $params + ['order' => order_param($order)]);
     }
@@ -1420,6 +1431,11 @@ function af_activity_visits(bool $visitors): void
 function af_activity_days(): void
 {
     $span = in_array(get_int('span', 30), [30, 90, 365], true) ? get_int('span', 30) : 30;
+    // 7.11.0 (WWW-50): one server's chart while every mapped server marks its visits (AntiFake 2.2.0), 92 days at most
+    $servers = af_feature('masks') ? af_days_servers() : [];
+    $srv = get_int('srv');
+    if (!isset($servers[$srv])) $srv = 0;
+    if ($srv > 0 && $span > 90) $span = 90;
     $kind = in_array(get_int('table', 3), [1, 2, 3], true) ? get_int('table', 3) : 3;
     echo af_lead('af_days_lead');
     if (!af_archive_on()) {
@@ -1440,12 +1456,19 @@ function af_activity_days(): void
     }
     if ($stretch) echo '<p class="note warn">' . h(t('af_days_stretched')) . '</p>';
     echo '<div class="filters">';
-    foreach ([30, 90, 365] as $s) echo '<a class="chip' . ($s === $span ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => $s, 'table' => $kind])) . '">'
-        . h($s === 365 ? t('af_span_12m') : t('af_span_days', $s)) . '</a>';
+    foreach ($srv > 0 ? [30, 90] : [30, 90, 365] as $s) echo '<a class="chip' . ($s === $span ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => $s, 'table' => $kind]
+        + ($srv > 0 ? ['srv' => $srv] : []))) . '">' . h($s === 365 ? t('af_span_12m') : t('af_span_days', $s)) . '</a>';
+    if ($servers) {
+        echo '<span class="af-srv-chips"><a class="chip' . ($srv === 0 ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => $span, 'table' => $kind])) . '">'
+            . h(t('af_days_all_servers')) . '</a>';
+        foreach ($servers as $id => $label) echo ' <a class="chip' . ($srv === $id ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => min($span, 90), 'table' => $kind, 'srv' => $id]))
+            . '">' . h($label) . '</a>';
+        echo '</span>';
+    }
     echo '<span class="dim small af-since" title="' . h($meta['cut'] > 0 ? t('af_days_cut_tip', $meta['full_from'], $meta['cut']) : '') . '">' . h(t('af_data_since_full', $meta['since'],
         $meta['full_from'] !== '' ? $meta['full_from'] : $meta['since'])) . '</span></div>';
     $tiles = af_days_tiles();
-    $series = af_days_series($span);
+    $series = $srv > 0 ? af_days_series_server($span, $srv) : af_days_series($span);
     $rows = $series['rows'];
     $sumNew = array_sum(array_column($rows, 'new'));
     $best = ['accounts' => 0, 'day' => ''];
@@ -1459,7 +1482,9 @@ function af_activity_days(): void
         t('af_tile_avg') => $avg === null ? '—' : fmt_num($avg, 1),
         t('af_tile_new_period') => fmt_num($sumNew),
         t('af_tile_best') => ['value' => fmt_num($best['accounts']), 'detail' => $best['day'] !== '' ? af_day_text($best['day']) : '']]);
-    echo '<section class="card"><h2>' . site_icon('chart') . h(t($series['kind'] === 2 ? 'af_chart_weeks' : 'af_chart_days')) . '</h2>' . af_lead('af_chart_lead') . af_days_chart($series) . '</section>';
+    echo '<section class="card"><h2>' . site_icon('chart') . h(t($series['kind'] === 2 ? 'af_chart_weeks' : 'af_chart_days')) . ($srv > 0 ? ' · ' . h($servers[$srv]) : '') . '</h2>'
+        . af_lead('af_chart_lead') . af_days_chart($series)
+        . ($srv > 0 ? '<p class="dim small">' . h(t('af_days_srv_since', $series['since'] !== '' ? $series['since'] : '—')) . '</p>' : '') . '</section>';
     $order = table_order(AF_PERIOD_ORDER);
     $per = af_days_periods($kind, $order, get_int('page', 1));
     $params = ['p' => 'admin', 'a' => 'afactivity', 'tab' => 'days', 'span' => $span, 'table' => $kind];
@@ -1564,18 +1589,6 @@ function af_activity_places(): void
 
 // ---------------- AntiFake settings (PLAN.md 7.10: M2; in M1 a card) ----------------
 
-function af_page_settings(): void
-{
-    af_shell('afsettings', t('af_menu_afsettings'), AF_ICON['afsettings'], af_back_key('afsettings'));
-    echo '<section class="card"><h2>' . site_icon('filters') . h(t('af_settings_m1_title')) . '</h2><p>' . h(t('af_settings_m1')) . '</p>';
-    $site = af_site_settings();
-    if ((int) $site['privacy_address_days'] > 0 || (int) $site['privacy_visit_days'] > 0) {
-        echo '<p class="dim">' . h(t('af_ret_manual', (int) $site['privacy_address_days'], (int) $site['privacy_visit_days'])) . '</p>';
-    }
-    echo '<p class="dim small">' . h(t('af_settings_note')) . '</p></section>';
-    page_foot();
-}
-
 // ---------------- System (PLAN.md 7.11, 7.12) ----------------
 
 function af_system_post(string $do): void
@@ -1623,7 +1636,13 @@ function af_system_post(string $do): void
             flash('bad', t('af_confirm_needed'));
             redirect($back);
         }
-        $detail = 'pub_visitors=' . ($site['pub_visitors'] ? 1 : 0) . ' pub_unknown_ok=' . ($site['pub_unknown_ok'] ? 1 : 0) . ' rows=' . $site['visitors_rows'];
+        $site['own_view'] = post_str('own_view', 1) === '1';
+        if ($site['own_view'] && empty($was['own_view']) && post_str('confirm_own', 1) !== '1') {
+            flash('bad', t('af_confirm_needed'));
+            redirect($back);
+        }
+        $detail = 'pub_visitors=' . ($site['pub_visitors'] ? 1 : 0) . ' pub_unknown_ok=' . ($site['pub_unknown_ok'] ? 1 : 0) . ' rows=' . $site['visitors_rows']
+            . ' own_view=' . ($site['own_view'] ? 1 : 0);
     } elseif ($do === 'privacy') {
         $site['mask_default'] = post_str('mask_default', 1) === '1';
         foreach (['reveal_minutes', 'audit_days', 'privacy_address_days', 'privacy_visit_days'] as $k) $site[$k] = (int) post_str($k, 5);
@@ -1700,7 +1719,7 @@ function af_system_index(array $st): void
         $rows = af_accounts_in_state($state);
         if (!$rows) continue;
         echo '<h3>' . h(t($label)) . '</h3><ul class="af-values">';
-        foreach ($rows as $r) echo '<li><a href="' . h(af_url('afaccount', ['n' => af_no((int) $r['id'])])) . '">#' . af_no((int) $r['id']) . '</a> <span class="dim small">' . h((string) ($r['note'] ?? '')) . '</span></li>';
+        foreach ($rows as $r) echo '<li><a href="' . h(af_url('afaccount', ['n' => af_no((int) $r['id'])])) . '">#' . af_no((int) $r['id']) . '</a> <span class="dim small">' . af_note_text((string) ($r['note'] ?? '')) . '</span></li>';
         echo '</ul>';
         if ($state === 4) echo '<p class="dim small">' . h(t('af_idx_technical_note')) . '</p>';
     }
@@ -1713,8 +1732,10 @@ function af_system_index(array $st): void
         echo '<h3>' . h(t('af_idx_jobs')) . '</h3><div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>#</th><th>' . h(t('af_col_kind')) . '</th><th>' . h(t('af_col_who'))
             . '</th><th>' . h(t('af_col_when')) . '</th><th>' . h(t('af_col_result')) . '</th></tr></thead><tbody>';
         foreach ($jobs as $j) {
-            echo '<tr><td>' . (int) $j['id'] . '</td><td class="cell-main">' . h((string) $j['kind']) . '</td><td>' . h((string) $j['admin']) . '</td><td>' . h(substr((string) $j['created_at'], 0, 16))
-                . '</td><td>' . ($j['done_at'] === null ? '<span class="badge info">' . h(t('af_job_open')) . '</span>' : h((string) $j['result'])) . '</td></tr>';
+            $jk = (string) $j['kind'];
+            echo '<tr><td>' . (int) $j['id'] . '</td><td class="cell-main">' . h(in_array($jk, ['site', 'rebuild', 'verify', 'links'], true) ? t('af_job_kind_' . $jk) : $jk) . '</td><td>'
+                . h((string) $j['admin']) . '</td><td>' . h(substr((string) $j['created_at'], 0, 16))
+                . '</td><td>' . ($j['done_at'] === null ? '<span class="badge info">' . h(t('af_job_open')) . '</span>' : af_job_text((string) $j['result'])) . '</td></tr>';
         }
         echo '</tbody></table></div>';
     }
@@ -1735,7 +1756,11 @@ function af_system_index(array $st): void
             . '<dt>' . h(t('af_archive_cleaned')) . '</dt><dd>' . ($av('cleaned_at') ? h(soc_ago($av('cleaned_at'))) : '—') . '</dd>'
             . '<dt>' . h(t('af_link_offset_l')) . '</dt><dd>' . h(t('af_link_offset', $av('clock_offset'))) . '</dd>'
             . '<dt>' . h(t('af_archive_counts')) . '</dt><dd>' . h(t('af_archive_counts_v', $av('cut_accounts'), $av('holes'), $av('held'), $av('stretched'), $av('bad_visits'), $av('future_visits'))) . '</dd></dl>';
-        foreach ($arch['pauses'] as $p => $note) echo '<p class="note warn">' . h(t('af_archive_' . $p)) . ($note !== '' ? ' <span class="dim small">(' . h($note) . ')</span>' : '') . '</p>';
+        foreach ($arch['pauses'] as $p => $note) {
+            // 7.11.0 (Q-A1): the hold after a shorter period says what the clean-up removes, in the page's language
+            echo '<p class="note warn">' . h(t('af_archive_' . $p)) . ($p === 'pause_shorten' ? ' ' . h(af_shorten_text($note)) : ($note !== '' ? ' <span class="dim small">(' . h($note) . ')</span>' : ''))
+                . '</p>';
+        }
         // the command of the unit's comment and of INSTALL.md (audit AM1-05): sudo resets the environment, so the file is
         // named in it; the panel knows its own folder, not the worker's file
         if ($arch['pauses']) echo '<p class="small">' . h(t('af_archive_accept_hint', 'sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php '
@@ -1764,7 +1789,11 @@ function af_system_players(array $st): void
         . '<label class="check"><input type="checkbox" name="confirm_unknown" value="1"> ' . h(t('af_pub_unknown_confirm')) . '</label>'
         . '<label>' . h(t('af_pub_rows')) . ' <input type="number" name="visitors_rows" min="10" max="500" value="' . (int) $site['visitors_rows'] . '"></label>'
         . af_select('visitors_span', t('af_pub_span'), ['1' => t('af_span_24h'), '7' => t('af_span_days', 7), '30' => t('af_span_days', 30), '0' => t('af_span_all')], (string) $site['visitors_span'])
-        . '<p class="dim small">' . h(t('af_pub_note')) . '</p>' . admin_reauth_guard(true, 'switches') . '<button class="primary" name="do" value="switches">' . site_icon('save') . h(t('af_save')) . '</button></form></section>';
+        . '<p class="dim small">' . h(t('af_pub_note')) . '</p>'
+        // 7.11.0 (WWW-32): "My AntiFake data", off by default
+        . '<h3>' . h(t('af_own_title')) . '</h3><label class="check"><input type="checkbox" name="own_view" value="1"' . ($site['own_view'] ? ' checked' : '') . '> ' . h(t('af_own_switch')) . '</label>'
+        . '<label class="check"><input type="checkbox" name="confirm_own" value="1"> ' . h(t('af_own_confirm')) . '</label><p class="dim small">' . h(t('af_own_switch_note')) . '</p>'
+        . admin_reauth_guard(true, 'switches') . '<button class="primary" name="do" value="switches">' . site_icon('save') . h(t('af_save')) . '</button></form></section>';
 }
 
 function af_system_privacy(): void

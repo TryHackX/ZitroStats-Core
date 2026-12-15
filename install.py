@@ -49,7 +49,10 @@ WEB_RIGHTS = {
     # 7.7.0: the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
     'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE',
     # 7.10.0: the public set of AntiFake (website/tools/antifake-site.sql); the AntiFake worker writes it (INS-01)
-    'zs_afpub_accounts':'SELECT', 'zs_afpub_visits':'SELECT', 'zs_afpub_profiles':'SELECT', 'zs_afpub_state':'SELECT'
+    'zs_afpub_accounts':'SELECT', 'zs_afpub_visits':'SELECT', 'zs_afpub_profiles':'SELECT', 'zs_afpub_state':'SELECT',
+    # 7.11.0: "My AntiFake data" (WWW-32, off by default): the page inserts an ask and reads the worker's answer - the only
+    # right beyond SELECT on the public set (INS-01)
+    'zs_afpub_own_asks':'SELECT,INSERT', 'zs_afpub_own':'SELECT'
 }
 # 7.10.0, AntiFake (PLAN.md 5.7). Its shared database (soldat_antifake) holds what the games exchange (af_db_*, and
 # af_web_* of AntiFake 2.2.0, made at its first start) and the website's index (afx_*) and archive of visits (afa_*);

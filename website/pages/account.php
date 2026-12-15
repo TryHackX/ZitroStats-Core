@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 // 7.6.0: the friends tab and the social choices of Privacy
 require_once __DIR__ . '/friends.php';
+// 7.11.0: "My AntiFake data" (WWW-32), off by default
+require_once __DIR__ . '/account_antifake.php';
 
 function page_account(): void
 {
@@ -42,6 +44,9 @@ function page_account(): void
                 if ($action === 'logout') {
                     player_set_session(null);
                     redirect(player_return_url(player_destination()));
+                } elseif ($action === 'afdata') {
+                    $error = afpub_own_ask(player_current(), community_viewer());
+                    if ($error === '') redirect(url(['p' => 'account', 'tab' => 'afdata']));
                 } elseif (in_array($action,['steam','password','move'],true) && !captcha_valid('player')) {
                     http_response_code(403);
                     $error=t('captcha_failed');
@@ -165,6 +170,7 @@ function account_tab_list(?array $viewer): array
         // 7.6.0: the sounds of the notifications (pages/sounds.php), while the site has them on
         if (sounds_on()) $tabs['sounds'] = [t('snd_title'), 'volume', null];
         $tabs['privacy'] = [t('privacy_title'), 'unlock', null];
+        if (afpub_own_on()) $tabs['afdata'] = [t('af_own_title'), 'af_overview', null];
         // 7.6.0: the blocks and mutes of the account and the warnings of the moderation, only while there is any
         [$active, $warns] = reports_standing($viewer['member'] ?? null);
         if ($active || $warns) $tabs['standing'] = [t('acst_title'), 'standing', null, count($active)];
@@ -501,6 +507,10 @@ function account_community(string $tab): void
     if ($tab === 'sounds') {
         require_once __DIR__ . '/sounds.php';
         account_sounds_tab($viewer);
+        return;
+    }
+    if ($tab === 'afdata') {
+        afpub_own_tab($viewer);
         return;
     }
     $list = $tab === 'favorites' ? 'fav' : 'rated';
