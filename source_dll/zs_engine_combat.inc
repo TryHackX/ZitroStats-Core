@@ -430,6 +430,8 @@ begin
       Lost := 0;
       if Cfg.TeamkillPenalty > 0 then
         Lost := -AddPoints(DB, KIdx, -Cfg.TeamkillPenalty, Cfg.MinimumPoints);
+      { 7.12.0: the killer's penalty into the record of the fight log (the victim loses nothing) }
+      FightPoints(Self, V, 0, -Lost);
       { at MinimumPoints the penalty takes nothing: no "-0 pts" }
       if Lost > 0 then
         HudEvent(K, Format('-%d pts teamkill', [Lost]))
@@ -619,6 +621,8 @@ begin
     Inc(Live[K].Pair[V].InactiveKills);
   Loss := -AddPoints(DB, VIdx, -Pts, Cfg.MinimumPoints);
   Gain := AddPoints(DB, KIdx, Pts, Cfg.MinimumPoints);
+  { 7.12.0: the points of the death into the record of the fight log }
+  FightPoints(Self, V, Loss, Gain);
   { no "+0 pts": a victim who stood still too often is worth nothing (InactiveVictimMultipliers),
     and so is any kill with MinPointGive = 0 }
   if Gain > 0 then

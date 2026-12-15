@@ -19,6 +19,8 @@ $routes = [
     'mail' => 'mail.php',
     // 7.10.0: the last visitors of the game servers and what is kept about the players (PLAN.md 8.1, 8.6)
     'visitors' => 'visitors.php', 'privacy' => 'privacy.php',
+    // 7.12.0: the fight log of a server and one fight (PLAN.md 9.10)
+    'fights' => 'fights.php', 'fight' => 'fights.php',
 ];
 $p = get_str('p', 20);
 if (isset($_GET['choose_servers'])) {

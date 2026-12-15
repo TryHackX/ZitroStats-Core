@@ -1,0 +1,362 @@
+1|1|Welcome Alice! Rank 1/4, 1002 points.
+1|2|Welcome Bob! Rank 4/4, 998 points.
+1|3|Welcome Carl! Rank 2/4, 1000 points.
+1|1|Killed by Bob (AK-74, 35 m, head): 1 hit, 15 dmg (head); also hurt by Carl 45, Bot Boogie 5; -22 pts
+1|1|You dealt 65 dmg: Bob 65; killed Bob after your death; +24 pts - details: !lastfight
+1|2|Killed by Alice (M79) after his death: 2 hits, 65 dmg (body); -24 pts
+1|2|You dealt 15 dmg: Alice 15; killed Alice; +22 pts - details: !lastfight
+1|1|==================================== [ Last Fight 1/1: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on rscs_fight, 9s into the life
+1|1|Killed by Bob with AK-74
+1|1|The hit that killed you: 15 dmg to the head from 35 m, you had 15 HP
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1| -7.53 you hit         Bob           AK          23  65 body    35 m   0.37 s  0 m/s  hard (still)
+1|1| -6.00 hit you x2      Carl          Deagle      45  65 1b1?    21 m   0.27 s  0 m/s  hard (still)
+1|1| -2.87 hit you         Bot Boogie    Minimi       5  20 ?       ~36 m  ~0.34 s 6 m/s  hard
+1|1|  0.00 killed you      Bob           AK          15  15 head    35 m   0.37 s  11 m/s hard
+1|1|  0.00 points          -22 pts
+1|1| +0.30 you hit         Bob           M79         42  42 -                      0 m/s  blast
+1|1| +0.30 you killed      Bob           M79                -                      0 m/s  after death
+1|1| +0.30 points          +24 pts
+1|1| +0.30 feat            Revenge!
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Carl               assist   Deagle             2     45    69%  1b 1?       -6.00 s
+1|1|Bob                killer   AK                 1     15    23%  head        0.00 s
+1|1|Bot Boogie         bot      Minimi             1      5     8%  ?           -2.87 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|Player            Weapon          Hits    Dmg  Zones       Result
+1|1|Bob               AK, M79            2     65  body        killed +0.30 s after your death
+1|1|Points: -22 for the death, +24 won (+24 after it)
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|Only your last death is recorded so far: !lastfight 1.
+1|1|Usage: !lastfight [1-3]  (1 = your last death, 3 = the oldest one kept)
+1|1|Usage: !lastfight [1-3]  (1 = your last death, 3 = the oldest one kept)
+1|4|No death of yours is recorded yet: !lastfight shows your last 3 deaths since you joined.
+1|1|=================================== ZitroStats 7.9.0 - commands ====================================
+1|1|Survival: !stats for rounds and combat, !session for this visit, !top for points.
+1|1|--------------------------------------------- Profile ----------------------------------------------
+1|1|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
+1|1|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p]
+1|1|!sessioni n*
+1|1|--------------------------------------------- Rankings ---------------------------------------------
+1|1|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme
+1|1|!topo               !topby m* [pg]      !topskill [pg]      !zs_search t*       !seasons [pg]
+1|1|!topday [pg]        !topweek [pg]       !topmonth [pg]      !topseason [season]
+1|1|---------------------------------------- Weapons and feats -----------------------------------------
+1|1|!allweapons [p]     !allweaponsi n*     !wep w* [p]         !wepi w* n*         !matchup [w] [pg]
+1|1|!allweaponsby m* [p]                    !allweaponsbyi m* n*                    !serverweapons
+1|1|!serverweaponsby m*                     !serverwep w*       !topweapons [w] [pg]
+1|1|!topwepsby m* [pg]  !spree [p]          !spreei n*          !achievements [p]   !achievementsi n*
+1|1|!achlist [p]        !achlisti n*        !lastfight [1-3]
+1|1|----------------------------------------- Maps and server ------------------------------------------
+1|1|!mapstats [map]     !heatmap [map]      !topmaps [pg|map]   !topmapsp [pg]      !topmapsi n*
+1|1|!topmapsby m* [pg]  !server             !activity           !contact
+1|1|-------------------------------------- A player over all maps --------------------------------------
+1|1|!playermaps[i] [flag] [pg] [p]          !rivals[i] [flag] [pg] [p]
+1|1|!versus[i] [flag] [pg] p* [p2]          !playermatchup[i] [w] [flag] [pg] [p]
+1|1|--------------------------------------- A player on one map ----------------------------------------
+1|1|!mapplayerstats[i] [map] [p]            !mapplayerotherstats[i] [map] [p]
+1|1|!mapplayerweapstats[i] [map] [p]        !mapplayerrivals[i] [map] [flag] [pg] [p]
+1|1|!mapplayermatchup[i] [map] [flag] [pg] [p]                  !playerheatmap[i] [map] [p]
+1|1|------------------------------------- One map, all its players -------------------------------------
+1|1|!maprivals [map] [flag] [pg]            !mapmatchup [map] [w] [flag] [pg]
+1|1|!mapweapstats [map] [flag] [pg]         !mapwep w* [map]
+1|1|--------------------------------------------- Map vote ---------------------------------------------
+1|1|!v                  !nextmap            !lastmap            !randommap          !map [map]
+1|1|!votemap map*       /votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]
+1|1|!maplist [pg|map]
+1|1|-------------------------------------- Pages of the last list --------------------------------------
+1|1|/zs_next            /zs_prev            /zs_page n*         /zs_first           /zs_end
+1|1|The same without the underscore works too: /zsnext, /zsprev, /zspage n ...
+1|1|------------------------------------------ Player account ------------------------------------------
+1|1|Steam signs you in automatically. Use /account to see your account status.
+1|1|----------------------------------------------------------------------------------------------------
+1|1|* required  [ ] optional  a|b = one of them  p = nick, part of it or #id
+1|1|n = ranking position  pg = page  map = map name or part of it  t = text  s = player slot
+1|1|m = metrics (!topby help, weapon metrics: !topwepsby help)  w = weapon (!wep help)
+1|1|wep or weap, either works in a command: !weap = !wep, !mapweap = !mapwep, !topweaps = !topweps
+1|1|!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m
+1|1|commands ending in "i" take a ranking position: !statsi 3  !wepi ak 3  !achi 3
+1|1|a nick that is a number: use its #id (!stats #12) or the "i" command
+1|1|per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2
+1|1|flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p
+1|1|matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep
+1|1|!lastfight [1-3] = your last deaths (1 = the last): the hits both ways, points, a dodge estimate
+1|1|!v or F12 = yes to the running map vote  !map alone = the current, next and last map
+1|1|!reginfo = account and sign-in instructions for this session
+1|1|=================================== ZitroStats 7.9.0 by TryHackX ===================================
+1|1|You killed yourself (M79): 1 hit, 40 dmg; -2 pts
+1|1|You hit nobody in the last 10 s - details: !lastfight
+1|1|You died without a weapon hit (a fall, the map, the kill command or a script); -2 pts
+1|1|You hit nobody in the last 10 s - details: !lastfight
+1|1|==================================== [ Last Fight 1/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on ctf_fight, 0s into the life
+1|1|Killed by your teammate Carl with M79
+1|1|The hit that killed you: 150 dmg, you had 150 HP
+1|1|The seconds after this death are still being recorded (a bullet may still hit).
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1|  0.00 killed you      Carl (mate)   M79        150 150 -                      0 m/s  blast
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Carl               killer   M79                1    150   100%  -           0.00 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|You hit nobody in these seconds.
+1|1|Points: nothing lost for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air  (mate) = a teammate
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|==================================== [ Last Fight 3/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on ctf_fight, 1s into the life
+1|1|You killed yourself with M79
+1|1|The hit that killed you: 40 dmg, you had 150 HP
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1|  0.00 own hit         Alice         M79         40 150 -                      0 m/s  self
+1|1|  0.00 points          -2 pts selfkill
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Alice              yourself M79                1     40   100%  -           0.00 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|You hit nobody in these seconds.
+1|1|Points: -2 for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|==================================== [ Last Fight 2/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on ctf_fight, 0s into the life
+1|1|You died without a weapon hit: a fall, a deadly part of the map, the kill command or a script
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1|  0.00 points          -2 pts selfkill
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Nobody hit you in these seconds.
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|You hit nobody in these seconds.
+1|1|Points: -2 for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|Killed by your teammate Carl (M79): 1 hit, 150 dmg
+1|1|You hit nobody in the last 10 s - details: !lastfight
+1|3|Killed by Bob (AK-74, ~5 m), who left: 1 hit, 30 dmg
+1|3|You dealt 150 dmg: Alice 150; killed Alice - details: !lastfight
+1|3|===================================== [ Last Fight 1/1: Carl ] =====================================
+1|3|Died just now (hh:nn:ss) on ctf_fight, 5s into the life
+1|3|Killed by Bob, who left the server, with AK-74
+1|3|The hit that killed you: 30 dmg from ~5 m, you had 150 HP
+1|3|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|3|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|3| -1.00 you hit         Alice (mate)  M79        150 150 -                      0 m/s  blast
+1|3| -1.00 you killed      Alice (mate)  M79                -                      0 m/s
+1|3| -1.00 feat            Teamkill - no points
+1|3|  0.00 killed you      Bob           AK          30 150 ?       ~5 m   ~0.05 s 0 m/s  no
+1|3|------------------------------------------- Who hurt you -------------------------------------------
+1|3|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|3|Bob                killer   AK                 1     30   100%  ?           0.00 s
+1|3|------------------------------------------ What you dealt ------------------------------------------
+1|3|Player            Weapon          Hits    Dmg  Zones       Result
+1|3|Alice             M79                1    150  -           killed at -1.00 s, teammate
+1|3|Points: nothing lost for the death
+1|3|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|3|Dist: from where the shot was fired to the hit  Flight: time in the air  (mate) = a teammate
+1|3|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|3|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|3|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|3|====================================================================================================
+1|2|Welcome LongNameLongNameLongName! Rank 1/5, 1022 points.
+1|3|===================================== [ Last Fight 1/2: Carl ] =====================================
+1|3|Died just now (hh:nn:ss) on dm_fight, 2s into the life
+1|3|Killed by LongNameLongNameLongName with Barrett M82A1
+1|3|The hit that killed you: 137 dmg from 96 m, you had 137 HP
+1|3|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|3|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|3|  0.00 hit you         Bot LongNameL Minigun     13 150 body    ~1 m   ~0.01 s 0 m/s  no
+1|3|  0.00 killed you      LongNameLongN Barrett    137 137 ?       96 m   0.46 s  0 m/s  maybe (still)
+1|3|  0.00 points          -22 pts
+1|3|------------------------------------------- Who hurt you -------------------------------------------
+1|3|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|3|LongNameLongNameLo killer   Barrett            1    137    91%  ?           0.00 s
+1|3|Bot LongNameLongNa bot      Minigun            1     13     9%  body        0.00 s
+1|3|------------------------------------------ What you dealt ------------------------------------------
+1|3|You hit nobody in these seconds.
+1|3|Points: -22 for the death
+1|3|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|3|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|3|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|3|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|3|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|3|====================================================================================================
+1|3|!lastfight is switched off on this server.
+1|3|=================================== ZitroStats 7.9.0 - commands ====================================
+1|3|Deathmatch: !stats for combat, !session for this visit, !top for points.
+1|3|--------------------------------------------- Profile ----------------------------------------------
+1|3|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
+1|3|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p]
+1|3|!sessioni n*
+1|3|--------------------------------------------- Rankings ---------------------------------------------
+1|3|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme
+1|3|!topo               !topby m* [pg]      !topskill [pg]      !zs_search t*       !seasons [pg]
+1|3|!topday [pg]        !topweek [pg]       !topmonth [pg]      !topseason [season]
+1|3|---------------------------------------- Weapons and feats -----------------------------------------
+1|3|!allweapons [p]     !allweaponsi n*     !wep w* [p]         !wepi w* n*         !matchup [w] [pg]
+1|3|!allweaponsby m* [p]                    !allweaponsbyi m* n*                    !serverweapons
+1|3|!serverweaponsby m*                     !serverwep w*       !topweapons [w] [pg]
+1|3|!topwepsby m* [pg]  !spree [p]          !spreei n*          !achievements [p]   !achievementsi n*
+1|3|!achlist [p]        !achlisti n*
+1|3|----------------------------------------- Maps and server ------------------------------------------
+1|3|!mapstats [map]     !heatmap [map]      !topmaps [pg|map]   !topmapsp [pg]      !topmapsi n*
+1|3|!topmapsby m* [pg]  !server             !activity           !contact
+1|3|-------------------------------------- A player over all maps --------------------------------------
+1|3|!playermaps[i] [flag] [pg] [p]          !rivals[i] [flag] [pg] [p]
+1|3|!versus[i] [flag] [pg] p* [p2]          !playermatchup[i] [w] [flag] [pg] [p]
+1|3|--------------------------------------- A player on one map ----------------------------------------
+1|3|!mapplayerstats[i] [map] [p]            !mapplayerotherstats[i] [map] [p]
+1|3|!mapplayerweapstats[i] [map] [p]        !mapplayerrivals[i] [map] [flag] [pg] [p]
+1|3|!mapplayermatchup[i] [map] [flag] [pg] [p]                  !playerheatmap[i] [map] [p]
+1|3|------------------------------------- One map, all its players -------------------------------------
+1|3|!maprivals [map] [flag] [pg]            !mapmatchup [map] [w] [flag] [pg]
+1|3|!mapweapstats [map] [flag] [pg]         !mapwep w* [map]
+1|3|--------------------------------------------- Map vote ---------------------------------------------
+1|3|!v                  !nextmap            !lastmap            !randommap          !map [map]
+1|3|!votemap map*       /votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]
+1|3|!maplist [pg|map]
+1|3|-------------------------------------- Pages of the last list --------------------------------------
+1|3|/zs_next            /zs_prev            /zs_page n*         /zs_first           /zs_end
+1|3|The same without the underscore works too: /zsnext, /zsprev, /zspage n ...
+1|3|------------------------------------------ Player account ------------------------------------------
+1|3|Steam signs you in automatically. Use /account to see your account status.
+1|3|----------------------------------------------------------------------------------------------------
+1|3|* required  [ ] optional  a|b = one of them  p = nick, part of it or #id
+1|3|n = ranking position  pg = page  map = map name or part of it  t = text  s = player slot
+1|3|m = metrics (!topby help, weapon metrics: !topwepsby help)  w = weapon (!wep help)
+1|3|wep or weap, either works in a command: !weap = !wep, !mapweap = !mapwep, !topweaps = !topweps
+1|3|!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m
+1|3|commands ending in "i" take a ranking position: !statsi 3  !wepi ak 3  !achi 3
+1|3|a nick that is a number: use its #id (!stats #12) or the "i" command
+1|3|per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2
+1|3|flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p
+1|3|matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep
+1|3|!v or F12 = yes to the running map vote  !map alone = the current, next and last map
+1|3|!reginfo = account and sign-in instructions for this session
+1|3|=================================== ZitroStats 7.9.0 by TryHackX ===================================
+1|1|Killed by Carl (Combat Knife): 47 hits, 123 dmg; -24 pts
+1|1|You hit nobody in the last 10 s - details: !lastfight
+1|1|==================================== [ Last Fight 1/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on dm_fight, 24s into the life
+1|1|Killed by Carl with Combat Knife
+1|1|The hit that killed you: 100 dmg, you had 100 HP
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1|... 85 earlier events of these seconds are not shown
+1|1| -0.67 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.60 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.53 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.47 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.40 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.33 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.27 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.20 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.13 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1| -0.07 hit you         Carl          Minigun      1 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|1|  0.00 killed you      Carl          Knife      100 100 -                      0 m/s  melee
+1|1|  0.00 points          -24 pts
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Carl               killer   Minigun, Knife    47    123   100%  46?         -3.1 to 0.0 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|You hit nobody in these seconds.
+1|1|Points: -24 for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|==================================== [ Last Fight 1/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on dm_fight, 0s into the life
+1|1|Killed by Carl with Spas-12
+1|1|The shot that killed you: 3 hits, 60 dmg (3?) from 3 m, you had 60 HP
+1|1|The seconds after this death are still being recorded (a bullet may still hit).
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1|  0.00 killed you x3   Carl          Spas        60  60 3?      3 m    0.05 s  0 m/s  no
+1|1|  0.00 points          -22 pts
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Carl               killer   Spas               3     60   100%  3?          0.00 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|You hit nobody in these seconds.
+1|1|Points: -22 for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|Killed by Carl (Spas-12, 3 m): 3 hits, 60 dmg; -22 pts
+1|1|You hit nobody in the last 10 s - details: !lastfight
+1|4|===================================== [ Last Fight 1/1: Dave ] =====================================
+1|4|Died just now (hh:nn:ss) on dm_fight, 0s into the life
+1|4|Killed by Carl with XM214 Minigun
+1|4|The hit that killed you: 150 dmg from ~1 m, you had 150 HP
+1|4|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|4|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|4|  0.00 killed you      Carl          Minigun    150 150 ?       ~1 m   ~0.01 s 0 m/s  no
+1|4|  0.00 points          -22 pts
+1|4|------------------------------------------- Who hurt you -------------------------------------------
+1|4|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|4|Carl               killer   Minigun            1    150   100%  ?           0.00 s
+1|4|------------------------------------------ What you dealt ------------------------------------------
+1|4|You hit nobody in these seconds.
+1|4|Points: -22 for the death
+1|4|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|4|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|4|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|4|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|4|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|4|====================================================================================================
+1|1|Killed by Carl (Barrett M82A1, 71 m): 1 hit, 110 dmg; also hurt by Bot Boogie 20; -21 pts
+1|1|You dealt 20 dmg: Bot Boogie 20 - details: !lastfight
+1|1|==================================== [ Last Fight 1/3: Alice ] =====================================
+1|1|Died just now (hh:nn:ss) on dm_both, 5s into the life
+1|1|Killed by Carl with Barrett M82A1
+1|1|The hit that killed you: 110 dmg from 71 m, you had 110 HP
+1|1|------------------- Timeline (seconds from the death, 10 s before to 4 s after) --------------------
+1|1|  Time Event           Player        Weapon     Dmg  HP Zone    Dist   Flight  Speed  Dodge (est.)
+1|1| -3.42 you hit         Bot Boogie    AK          20 150 body    25 m   0.25 s  21 m/s hard
+1|1| -2.00 hit you         Bot Boogie    Minimi      10 130 ?       ~38 m  ~0.34 s 17 m/s hard
+1|1| -1.50 hit you         Bot Boogie    Minimi      10 120 ?       ~23 m  ~0.21 s 0 m/s  no
+1|1|  0.00 killed you      Carl          Barrett    110 110 ?       71 m   0.33 s  0 m/s  hard (still)
+1|1|  0.00 points          -21 pts
+1|1|------------------------------------------- Who hurt you -------------------------------------------
+1|1|Player             Role     Weapon          Hits    Dmg  Share  Zones       When
+1|1|Carl               killer   Barrett            1    110    85%  ?           0.00 s
+1|1|Bot Boogie         bot      Minimi             2     20    15%  2?          -2.0 to -1.5 s
+1|1|------------------------------------------ What you dealt ------------------------------------------
+1|1|Player            Weapon          Hits    Dmg  Zones       Result
+1|1|Bot Boogie        AK                 1     20  body
+1|1|Points: -21 for the death
+1|1|Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told
+1|1|Dist: from where the shot was fired to the hit  Flight: time in the air
+1|1|~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m
+1|1|Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe
+1|1|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
+1|1|====================================================================================================
+1|1|No death of yours is recorded yet: !lastfight shows your last 3 deaths since you joined.

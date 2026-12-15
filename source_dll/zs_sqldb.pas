@@ -62,7 +62,7 @@ function SqlStatusText(E: TZSEngine): AnsiString;
 implementation
 
 uses
-  zs_fileio, DateUtils, md5, mysqlwire, zs_crash, zs_service, zs_matrix;
+  zs_fileio, DateUtils, md5, mysqlwire, zs_crash, zs_service, zs_matrix, zs_fightlog;
 
 var
   { 7.7.0: the numbers the first join gave the accounts of this server (old number -> new number, the
@@ -1557,6 +1557,17 @@ begin
   Result := E.DB.IndexOfId(Id);
 end;
 
+{ 7.12.0 (KL-14, KL-17): the fight log follows an account to its new number - a number the database had
+  confirmed may be in the written fights (a merge for them as well), a new account's fights are still in
+  memory and waiting for it }
+procedure FightFollow(E: TZSEngine; OldId, NewId: LongInt; Confirmed: Boolean);
+begin
+  if Confirmed then
+    E.FightLogOp(FLOP_MERGE, OldId, NewId)
+  else
+    E.FightLogRenumber(OldId, NewId);
+end;
+
 { the players on the server follow their account to its new number }
 procedure FollowSlots(E: TZSEngine; OldId, NewId: LongInt);
 var
@@ -1598,6 +1609,7 @@ var
   Snap: TSnapObj;
   X, T, B, M, OB: TPlayerProfile;
   P: PPlayerProfile;
+  WasConfirmed: Boolean;
 begin
   if O.Pushed then
   begin
@@ -1610,6 +1622,7 @@ begin
       Exit;
     if (O.NewId > 0) and (O.NewId <> O.Id) then
     begin
+      WasConfirmed := E.DB.Profiles[Idx]^.SyncBase <> '';
       Other := FindById(E, O.NewId);
       if E.DB.Valid(Other) and (Other <> Idx) then
       begin
@@ -1642,6 +1655,7 @@ begin
         E.DB.RefreshRanks(Other);
         E.DB.Touch(Other);
         FollowSlots(E, O.Id, O.NewId);
+        FightFollow(E, O.Id, O.NewId, WasConfirmed);
         E.DB.DeleteProfile(Idx);
         { what this server added on top still has to go in }
         if AgainCount >= Length(Again) then
@@ -1657,6 +1671,7 @@ begin
         E.DB.PM.MergeAccount(O.Id, O.NewId, True);
       E.DB.ChangeProfileId(Idx, O.NewId);
       FollowSlots(E, O.Id, O.NewId);
+      FightFollow(E, O.Id, O.NewId, WasConfirmed);
       { another account may have had the number this one had: read everything again once }
       St.NeedFull := True;
     end;
@@ -1694,6 +1709,8 @@ begin
       E.DB.PM.MergeAccount(O.Id, O.MergedInto, True);
       { its climb times and runs go into that account as well ([Climb]); this server keeps them }
       E.DB.Climb.MergeAccount(O.Id, O.MergedInto);
+      { 7.12.0: and its fights in the fight log of this server }
+      E.FightLogOp(FLOP_MERGE, O.Id, O.MergedInto);
     end
     else
       E.DB.PM.RemoveAccount(O.Id, True, False);

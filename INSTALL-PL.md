@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.11.0
+## ZitroStats 7.12.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,21 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.11.0 do 7.12.0
+
+Zmieniają się biblioteka, `main.pas`, strona i instalator; ustawienia gry dostają sekcję `[FightLog]` (domyślnie wyłączoną). Proces rotacji map zostaje jak w 7.11.0.
+
+1. Wymień pliki strony. Strona pokazuje dziennik walk dopiero tam, gdzie gra założyła jego tabele, a jej konto może je czytać, więc może iść pierwsza.
+2. Zatrzymaj każdą grę, uruchom `upgrade-game` (ręcznie: wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; konsola pokazuje `[ZitroStats] 7.12.0 started`. Nic więcej się nie zmienia, dopóki dziennik walk jest wyłączony.
+3. Aby zachować walki serwera dla strony, dodaj `[FightLog]` do jego `settings.ini` jak w `settings.example.ini`: `Enabled = 1`, `KeepDays` (1-365, domyślnie 90), `MaxSizeMB` (64-16384, domyślnie 256), `TeamKills` i `OnlyCounted`, i uruchom tę grę ponownie. Wymaga kopii do SQL (`[MySQL] Engine = mirror` albo `mysql` / `mysql-primary` z `WebsiteTables = 1`); na serwerze `[Climb]` z `CountCombatStats = 0` zostaje wyłączony, a konsola mówi dlaczego. Pierwsze przejście kopii zakłada `zs_fights`, `zs_fight_state` i `zs_fight_accounts` kontem gry, które ma już do tego prawa (`CREATE`, `ALTER`, `INDEX`, `DELETE`).
+4. Zaplanuj miejsce na dysku: dziennik mieści się w `MaxSizeMB` razem z indeksami i wolnym miejscem tabeli (najstarsze walki odchodzą, gdy liczony rozmiar dojdzie do 70% tej wartości). Mniejsze `MaxSizeMB` albo `KeepDays` usuwa najstarsze walki na zawsze przy następnym przejściu, więc przed zmniejszeniem zrób świeży zrzut bazy strony. Plik tabeli sam się nie zmniejsza: miejsce usuniętych walk zajmują następne (`OPTIMIZE TABLE zs_fights`, ręcznie, oddaje je i potrzebuje tyle wolnego miejsca, ile zajmuje tabela).
+5. Po pierwszym przejściu z włączonym dziennikiem nadaj uprawnienia strony jeszcze raz jako właściciel bazy (`install.py grants` albo `install.py database --db-setup existing --role web`): konto strony dostaje `SELECT` do `zs_fights`, `zs_fight_state` i `zs_fight_accounts` i nic więcej na nich. Uprawnienia obejmują tylko istniejące tabele, więc uruchomienie przed tym przejściem nic nie daje, a do tego czasu strona nie pokazuje dziennika walk.
+6. Kopie: zrzut bazy strony może pominąć wiersze `zs_fights` (`mariadb-dump --ignore-table=<baza>.zs_fights <baza>`, a po nim do tego samego pliku `mariadb-dump --no-data <baza> zs_fights` dla pustej tabeli); `zs_fight_state` i `zs_fight_accounts` są małe i idą w całości. Po odtworzeniu z takiego zrzutu dziennik zaczyna od zera: biblioteka widzi pustą tabelę i liczy go od nowa, a numery walk rosną dalej. Odtworzenie kopii statystyk (`/zs_restore`) nie cofa tego, co dziennik już zrobił ze swoimi walkami: walki usunięte resetem wszystkich graczy albo serwera zostają usunięte, a scalone albo zresetowane konta zostają z tym, co dostały.
+
+**Co się zmienia.** Z `[FightLog] Enabled = 1` każda śmierć gracza z ręki gracza - przeciwnika, członka drużyny (`TeamKills = 1`) albo zabójcy, który wyszedł, gdy trafienie mówi, kim był - trafia do bazy strony z tym, co pokazuje o niej `!lastfight`: trafienia w obie strony ze strefą, odległością, czasem lotu i oceną uniku, zabójstwa i notatki, asysty, boty biorące udział i punkty; śmierci od bota, od świata i z własnej ręki nie są zapisywane. Zapis powstaje, gdy rekord się zamyka (po `[LastFight] AfterSeconds`, przy odrodzeniu, gdy gracz wychodzi, gdy licznik ticków serwera zaczyna od nowa, przy zatrzymaniu); wątek gry nigdy nie czeka na bazę: kopia do SQL zapisuje do 200 walk na przejście, a gdy bazy nie ma, trzyma do 2000 oczekujących (ponad to najstarsza liczy się jako utracona). Przy `Engine = mysql` walka czeka do 10 minut na numer nowego konta ze wspólnej bazy. Scalenia kont i resety gracza, wszystkich graczy albo serwera obejmują już zapisane walki, porcjami, także po ponownym uruchomieniu. `/zs_status` pokazuje liczbę walk w dzienniku, jego rozmiar, najstarszą i utracone. `!lastfight` i wiersze po śmierci są jak dotąd; z `[LastFight] Enabled = 0` śmierci są dalej rejestrowane dla dziennika. `!fixflag` i `!fixflags` to dwie inne nazwy `!resflag`: to samo głosowanie, ten sam przełącznik (`[MapVote] FlagResetCommand`) i zasady; `!zitro` pokazuje je obok niej na mapach Capture the Flag i Infiltration.
+
+**Na stronie.** Gdzie serwer zachowuje walki, jego strona ma kartę **Ostatnie walki** i ich listę (`?p=fights`): od najnowszej, po 30 na stronę, bez zabójstw drużynowych, chyba że się o nie poprosi, z filtrem broni. Strona walki (`?p=fight&id=N`) pokazuje to, co `!lastfight` w grze: ofiarę, zabójcę, broń, strefę, odległość, lot pocisku i unik, punkty, asysty i czas życia, a pod nimi trafienia sekunda po sekundzie w obie strony ze strefami, obrażeniami, zdrowiem, odległością, lotem, prędkością i unikiem, zabójstwa i notatki HUD oraz to, kto trafił ofiarę i kogo trafiła ofiara. Profil gracza ma kartę **Walki** (jego śmierci i zabójstwa, z filtrami przeciwnika i broni). Gracz, który w prywatności ukrywa statystyki albo aktywność, jest w każdej walce ukrytym graczem dla wszystkich, także dla administracji; strona **Prywatność** mówi, co dziennik trzyma i jak długo. **Admin → Dane serwera** pokazuje, co dziennik zawiera (walki, liczony rozmiar wobec `MaxSizeMB`, najstarszą, utracone), a **Admin → Ustawienia gry** ma sekcję `[FightLog]` i ostrzega przed mniejszym `KeepDays` albo `MaxSizeMB` (najstarsze walki odchodzą na zawsze) i przed wyłączeniem dziennika. Strony wysyłają `noindex` i odpowiadają jednemu adresowi najwyżej 120 razy na minutę.
 
 ## Aktualizacja z 7.10.1 do 7.11.0
 
@@ -417,6 +432,19 @@ COMMIT;
 6. Lokalne kopie gier (`nickreg/backup/antifake-*.dat`) trzymają dane do czasu rotacji; w razie potrzeby usuń je ręcznie – kosztem tych kopii awaryjnych.
 7. Kopie zapasowe trzymają dane, dopóki nie wygasną: zapisz datę, po której żadna kopia ich nie zawiera. Odtworzenie starszej kopii przywraca dane (zob. [Kopie i odtwarzanie](#archiwum-wizyt)).
 8. Jeśli prośba obejmuje statystyki, zresetuj albo usuń gracza w **Admin → Dane serwera**.
+9. Tam, gdzie gra prowadzi dziennik walk (`[FightLog]`, 7.12.0), usuń także walki konta, na każdym serwerze, na którym konto ma profil (`:sid` to ServerID, `:pid` numer profilu, jak pokazuje go **Admin → Dane serwera**), przy zatrzymanych grach, jako właściciel bazy, w bazie strony:
+
+~~~sql
+DELETE FROM zs_fights WHERE server_id = :sid AND victim_id = :pid;
+UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id = :pid;
+INSERT INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, done, at_time)
+  SELECT server_id, :pid, :pid, newest_id, 0, 1, 1, NOW() FROM zs_fight_state WHERE server_id = :sid
+  ON DUPLICATE KEY UPDATE new_id = 0, hide_name = 1, done = 1;
+UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_id = :sid),
+       bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
+~~~
+
+   Jego śmierci znikają; w walkach, które wygrał, zabójca staje się usuniętym graczem, a wiersz `zs_fight_accounts` (`hide_name = 1`) sprawia, że strona pokazuje go tak również wewnątrz cudzych walk, których zapisy trzymają jego nazwę, dopóki nie wygasną (`KeepDays`). Walki nowsze niż najnowsza w tej chwili nie są objęte. Zrzut bez wierszy `zs_fights` nie trzyma walk; zrobiony z nimi trzyma jego walki, dopóki nie wygaśnie (krok 7).
 9. Zapisz datę i numer konta – nic więcej – w rejestrze próśb (to lista do powtórzenia po każdym odtworzeniu) i odpowiedz graczowi: co usunięto i kiedy wygasną kopie.
 
 Procedura nie usuwa lokalizacji adresów (`af_db_geo`: same nie wskazują osoby; AntiFake usuwa je według `GeoKeepDays`), dziennika panelu (numery kont i wartości w masce) ani zbiorczych liczb okresów (`afa_totals`: liczby bez kont).

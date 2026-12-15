@@ -1,6 +1,6 @@
-# ZitroStats 7.9.0 - Statistics reference
+# ZitroStats 7.12.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.9.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.12.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -16,9 +16,10 @@ Climb attempts (`[Climb] AttemptMinSeconds` (3), `AttemptMinDistance` (120), `At
 6. [Ratings, points and leagues](#ratings-points-and-leagues)
 7. [Team balance](#team-balance)
 8. [Exports](#exports)
-9. [Counted but only in exports or the API](#counted-but-only-in-exports-or-the-api)
-10. [Changed in 5.6: the server read directly](#changed-in-56-the-server-read-directly)
-11. [Changed in 5.7](#changed-in-57)
+9. [Fight log](#fight-log)
+10. [Counted but only in exports or the API](#counted-but-only-in-exports-or-the-api)
+11. [Changed in 5.6: the server read directly](#changed-in-56-the-server-read-directly)
+12. [Changed in 5.7](#changed-in-57)
 
 ---
 
@@ -1263,7 +1264,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.9.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.12.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1312,7 +1313,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.9.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.12.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -2023,6 +2024,18 @@ What the Shared switches change in the headers: a profile with numbers of other 
 | 39 | MMR, family of the current mode (start value when unrated) |
 
 Other functions: `ZS_Is_Ready` (1 after loading), `ZS_Get_Api_Version` (29 since 7.0.0; a reader of the statistics needs 14 or later), `ZS_Get_Version` (7.7.0: the release, for example `7.7.0`), `ZS_API_Get_Player_Name(Slot)`, `ZS_API_Get_Player_Rank(Slot)` (points ranking position; 0 for a player not logged in to his registered account), `ZS_API_Get_Player_HUD(Slot)` (1 when `!hud` is on), `ZS_API_Get_Profile_Count` (accounts), `ZS_API_Get_Top_Player(Rank)` (name at that points ranking position), `ZS_API_Top_Player_Copy(Rank, Buf, Size)` (the same with the SteamID, for another library), `ZS_API_Top_Player_Copy2(Rank, Buf, Size)` (API 17: the same with the SteamID and the computer of the account), `ZS_API_Get_Server_Peak` (online record).
+
+---
+
+## Fight log
+
+`[FightLog] Enabled` (0; 7.12.0): every death of a player by a player goes to the website's database (the copy to SQL: `[MySQL] Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`) with what `!lastfight` shows of it. It counts nothing new: the points, kills and deaths are the statistics' as before; the log keeps them fight by fight.
+
+- **Which deaths.** By an enemy, by a teammate (`TeamKills` (1)) or by a killer who left, when the hit tells who he was. Not kept: deaths by a bot, by the world or by the player himself. `OnlyCounted` (0) = only the deaths the statistics counted (both players with an account, enough players, a counted round). A `[Climb]` server with `CountCombatStats = 0` keeps the log off.
+- **A row** (`zs_fights`, one a death, numbered per server; the numbers only grow): `at_time`, `map_name`, `victim_id` / `victim_name` and `killer_id` / `killer_name` (the account, 0 = none; the name at the death), `kind` (1 enemy, 2 teammate, 5 the killer left), `weapon` (the game's number, 255 fists, -1 none), `flags` (1 counted by the statistics, 2 a hit after the killer's death, 4 distance estimated, 8 zone estimated, 16 vest, 32 bots took part), `zone` of the hit that killed (0 head, 1 body, 2 legs, 3 not told, -1 none), `dist_px` (14 px = 1 m) and `flight_ms` (65535 = not known), `dodge` (its class, 0 = none), `lost` / `gained` (the points of the victim and of the killer), `assists`, `life_ms`, `events` and `missed` (of the record), `bytes` and `detail`.
+- **The record** (`detail`, format 1): who took part (account, name; bot, teammate, killer, assist), then the events from `[LastFight] BeforeSeconds` (10) before the death to `AfterSeconds` (4) after it: every hit and kill with its time, who, the weapon, the zones, damage and health, distance, flight, speed and dodge, and the notes of the HUD with their points - what `!lastfight` shows, for every death and not only the last one.
+- **Limits.** `KeepDays` (90; 1-365) and `MaxSizeMB` (256; 64-16384): the log counts what it wrote (`SUM(bytes)` + 400 bytes a fight) and deletes the oldest fights while that passes 70% of `MaxSizeMB` or they are older than `KeepDays`, a few hundred at each pass of the copy. `/zs_status` shows the fights, the size, the oldest and the lost ones (refused by the database, or past the 2000 that wait while it is away).
+- **Accounts.** A merge, a reset of a player (his fights keep his name without the account) and a reset of all players or of the server (the fights before it are deleted) reach the fights already written (`zs_fight_accounts`); the website reads from it the account a fight names now.
 
 ---
 

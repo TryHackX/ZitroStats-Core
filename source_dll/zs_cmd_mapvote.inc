@@ -9,7 +9,7 @@ const
     'searchmap zs_mapvote zs_maps randomizemaplist shufflemaplist ' +
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
     'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
-    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag ';
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag fixflag fixflags ';
   { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
@@ -59,6 +59,12 @@ begin
   Result := (Cmd = 'rankedmaps') or (Cmd = 'maprankedlist') or (Cmd = 'rankedlist');
 end;
 
+{ !resflag and its other names (7.12.0): the same vote, switch, rules and answers }
+function IsFlagResetCommand(const Cmd: AnsiString): Boolean;
+begin
+  Result := (Cmd = 'resflag') or (Cmd = 'fixflag') or (Cmd = 'fixflags');
+end;
+
 function IsMapVoteCommand(const Cmd: AnsiString): Boolean;
 begin
   Result := (Cmd <> '') and (Pos(' ' + Cmd + ' ', MAPVOTE_COMMANDS) > 0);
@@ -90,7 +96,7 @@ begin
     Result := MVC_ALLMAPS
   else if Cmd = 'searchmap' then
     Result := MVC_SEARCHMAP
-  else if Cmd = 'resflag' then
+  else if IsFlagResetCommand(Cmd) then
     Result := MVC_RESFLAG
   else
     Result := 0;
@@ -147,7 +153,12 @@ begin
   Add(MVC_MAPS, '!maplist [pg|map]');
   { the flag reset where the mode has team flags }
   if (E.Match.GameStyle = GS_CTF) or (E.Match.GameStyle = GS_INF) then
+  begin
     Add(MVC_RESFLAG, '!resflag');
+    { 7.12.0: its two other names }
+    Add(MVC_RESFLAG, '!fixflag');
+    Add(MVC_RESFLAG, '!fixflags');
+  end;
   { the map lists of the website (zs_cmd_maplists.inc) }
   if ListsOn(E) then
   begin
@@ -922,7 +933,7 @@ begin
     Out(E, Slot, 'The map vote is for players on the server.', CLR_WARN)
   else if (Cmd = 'v') or (Cmd = 'vote') then
     E.MapVoteYes(Slot)
-  else if Cmd = 'resflag' then
+  else if IsFlagResetCommand(Cmd) then
     E.FlagVoteRequest(Slot)
   else if Cmd = 'nextmap' then
   begin

@@ -36,6 +36,9 @@ function page_privacy(): void
     $section('clock', t('af_privacy_long_h'), $long);
     $section('admin', t('af_privacy_who_h'), [t('af_privacy_who')]);
     $section('community', t('af_privacy_others_h'), [t('af_privacy_others')]);
+    // 7.12.0: the fight log, where a server keeps fights (lib/fightlog.php)
+    $fights = fl_privacy_paragraphs();
+    if ($fights) $section('target', t('fl_privacy_h'), $fights);
     $contact = $site['contact'] !== '' ? t('af_privacy_contact_text', $site['contact']) : t('af_privacy_contact_none');
     $section('messages', t('af_privacy_ask_h'), [$contact, t('af_privacy_forget'), t('af_privacy_backups')]);
     page_foot();

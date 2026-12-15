@@ -2450,6 +2450,21 @@ function server_visitors_card(): string
     }
 }
 
+// 7.12.0: the card "Last fights" of the server page (pages/fights.php, PLAN.md 9.10): nothing without a fight log; an
+// error of it never takes the page down
+function server_fights_card(): string
+{
+    try {
+        if (!fl_on(server_id())) return '';
+        require_once __DIR__ . '/fights.php';
+        if (!client_rate_ok('fights', FL_RATE, 60)) return '';
+        return fl_server_card(server_id());
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: last fights: ' . get_class($e));
+        return '';
+    }
+}
+
 // ?p=server: the server in figures - when it is played (the hours, the week, the days), its records, the
 // seasons, how well the team balance foretells the winner
 function page_server(): void
@@ -2482,6 +2497,7 @@ function page_server(): void
     // who plays now first, then the figures, as on the start page and the page of a Climb server
     echo server_live_card($sid);
     echo server_visitors_card();
+    echo server_fights_card();
     echo server_tiles();
     $s = server_json();
     if (!$s) {

@@ -6,13 +6,22 @@ program test_lastfight;
   command, every line within LINE_W, the kinds of deaths, the rotation of the records, a ring that
   overflows, the same cells for the hits both ways (a bot's shot worked out from its bullet, the
   speed of whoever was hit) - and nothing for bots, spectators, the server's own kills, the server
-  console or with the settings off. }
+  console or with the settings off.
+  7.12.0 (KL-22): the fights run three times - as they were, with the copy to SQL (at a port nobody
+  listens on), and with the copy and [FightLog] on. Every line the players see, without the clock,
+  must be the same in the first run as in tests/fixtures/lastfight_transcript.txt, which 7.11.0 wrote
+  (build this test with -dZS_PRISTINE against the sources of 7.11.0 and give the file as the first
+  parameter; the name of the version in the headers aside), and the same in the third as in the
+  second. The third run also follows the deaths to the list of the fight log: a victim who leaves a second after his
+  death, [LastFight] off with the log on, the tick counter that starts again, an account that takes
+  another number. }
 
 {$mode objfpc}{$H+}
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_engine, zs_commands, zs_fight, zs_weapons;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_engine, zs_commands, zs_fight, zs_weapons
+  {$IFNDEF ZS_PRISTINE}, zs_fightlog{$ENDIF};
 
 const
   LONG_NAME = 'LongNameLongNameLongName';
@@ -711,8 +720,237 @@ begin
     WriteLn('       | ', Src[k]);
 end;
 
+{ 7.12.0: a line without the clock - the time of a death and how long ago it was }
+function NoClock(const S: AnsiString): AnsiString;
 var
-  Root, S1, S2, Lr: AnsiString;
+  p, q: LongInt;
+begin
+  Result := S;
+  for p := 1 to Length(Result) - 9 do
+    if (Result[p] = '(') and (Result[p + 3] = ':') and (Result[p + 6] = ':') and (Result[p + 9] = ')') and
+       (Result[p + 1] in ['0'..'9']) and (Result[p + 2] in ['0'..'9']) and (Result[p + 4] in ['0'..'9']) and
+       (Result[p + 5] in ['0'..'9']) and (Result[p + 7] in ['0'..'9']) and (Result[p + 8] in ['0'..'9']) then
+      Result := Copy(Result, 1, p) + 'hh:nn:ss' + Copy(Result, p + 9, MaxInt);
+  p := Pos('Died ', Result);
+  if p > 0 then
+  begin
+    q := Pos(' ago', Copy(Result, p, MaxInt));
+    if q > 0 then
+      Result := Copy(Result, 1, p + 4) + '#' + Copy(Result, p + q - 1, MaxInt);
+  end;
+end;
+
+{ what the players saw (the actions for a slot), without the clock }
+procedure TranscriptOf(Src, Dest: TStringList);
+var
+  k, a, b: LongInt;
+  T: AnsiString;
+begin
+  Dest.Clear;
+  for k := 0 to Src.Count - 1 do
+  begin
+    T := Src[k];
+    a := Pos('|', T);
+    b := Pos('|', Copy(T, a + 1, MaxInt));
+    if StrToIntDef(Copy(T, a + 1, b - 1), 0) > 0 then
+      Dest.Add(NoClock(T));
+  end;
+end;
+
+{ a transcript of another version: the name of the version in the headers, and the = that centre it, left out }
+procedure NoVersion(L: TStringList);
+var
+  k, p, q: LongInt;
+  T: AnsiString;
+begin
+  for k := 0 to L.Count - 1 do
+  begin
+    T := L[k];
+    p := Pos('ZitroStats ', T);
+    if (p = 0) or (Pos('=====', T) = 0) then
+      Continue;
+    q := p + Length('ZitroStats ');
+    while (q <= Length(T)) and (T[q] in ['0'..'9', '.']) do
+      Inc(q);
+    T := StringReplace(Copy(T, 1, p + Length('ZitroStats ') - 1) + 'V' + Copy(T, q, MaxInt), '=', '', [rfReplaceAll]);
+    L[k] := Trim(T);
+  end;
+end;
+
+{ no error of the engine; the copy to SQL of the second run cannot connect, on purpose }
+function NoErrors(Src: TStringList): Boolean;
+var
+  k: LongInt;
+begin
+  Result := True;
+  for k := 0 to Src.Count - 1 do
+    if ((Pos('internal error', Src[k]) > 0) or (Pos('ERROR', Src[k]) > 0)) and (Pos('MySQL', Src[k]) = 0) then
+      Exit(False);
+end;
+
+{$IFNDEF ZS_PRISTINE}
+function LastRow(out Row: TFightRow): Boolean;
+var
+  Rows: TFightRows;
+begin
+  Rows := Engine.FightQueue.Snapshot;
+  Result := Length(Rows) > 0;
+  if Result then
+    Row := Rows[High(Rows)]
+  else
+    Row := Default(TFightRow);
+end;
+
+function PlayerNamed(const D: TFlDetail; const Name: AnsiString; Flag: LongInt): Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  for k := 0 to High(D.Players) do
+    if (D.Players[k].Name = Name) and (D.Players[k].Flags and Flag = Flag) then
+      Exit(True);
+end;
+
+{ 7.12.0 (KL-22): the deaths reach the list of the fight log however their records close; the copy to
+  SQL cannot connect, so they stay on it }
+procedure FightLogScenarios;
+const
+  BIG = 1100000000;
+var
+  Row: TFightRow;
+  Rows: TFightRows;
+  D: TFlDetail;
+  Base, N0, k, P10, P11, P10b, P11b, EwaId, HaniaId: LongInt;
+  Ok: Boolean;
+begin
+  Rows := Engine.FightQueue.Snapshot;
+  for k := 0 to High(Rows) do
+    WriteLn(Format('  fight log: #%d %s killed by %s, kind %d, flags %d, weapon %d, events %d, assists %d, ' +
+      'lost %d, gained %d, %d bytes', [Rows[k].Seq, Rows[k].VictimName, Rows[k].KillerName, Rows[k].Kind,
+      Rows[k].Flags, Rows[k].Weapon, Rows[k].Events, Rows[k].Assists, Rows[k].Lost, Rows[k].Gained,
+      Length(Rows[k].Detail)]));
+  Ok := Length(Rows) >= 2;
+  for k := 0 to High(Rows) do
+    Ok := Ok and (FlUnpack(Rows[k].Detail, D) = FLU_OK) and (Rows[k].KillerName <> 'Bot Boogie');
+  Check('fight log: the deaths of the fights are on the list, every detail reads back, none by the bot', Ok);
+  Ok := (Length(Rows) > 0) and (FlUnpack(Rows[0].Detail, D) = FLU_OK);
+  Check('fight log: Alice''s death - killed by Bob, Carl''s assist, the bot''s hits', Ok and
+    (Rows[0].VictimName = 'Alice') and (Rows[0].KillerName = 'Bob') and (Rows[0].Kind = LFD_ENEMY) and
+    (Rows[0].Flags and FLF_BOTS <> 0) and (Rows[0].Assists >= 1) and (D.Players[0].Name = 'Alice') and
+    (D.Players[1].Name = 'Bob') and (D.Players[1].Flags and FLP_KILLER <> 0) and
+    PlayerNamed(D, 'Carl', FLP_ASSIST) and PlayerNamed(D, 'Bot Boogie', FLP_BOT));
+
+  { a victim who leaves a second after his death: his record closes at the leave }
+  Base := 200000;
+  SecondAt(Base);
+  Join(10, 'Ewa', 'S4010', TEAM_NONE);
+  Join(11, 'Fryderyk', 'S4011', TEAM_NONE);
+  CurTick := Base + 10;
+  Spawn(10, WEP_AK74, 100, 100);
+  Spawn(11, WEP_AK74, 400, 100);
+  CurTick := Base + 100;
+  Damage(11, 10, WEP_AK74, 40, 110, 100, -24, 0, 100, 100, 100, ALIVE);
+  Fresh;
+  P10 := Points(10);
+  P11 := Points(11);
+  N0 := Engine.FightQueue.Count;
+  CurTick := Base + 130;
+  Kill(11, 10, WEP_AK74, 400, 100, 100, 100, ALIVE);
+  Fresh;
+  P10b := Points(10);
+  P11b := Points(11);
+  Check('fight log: the record stays open for the seconds after the death', Engine.FightQueue.Count = N0);
+  CurTick := Base + 190;
+  LeaveEv(10);
+  Fresh;
+  Ok := LastRow(Row) and (Engine.FightQueue.Count = N0 + 1);
+  Check('fight log: the victim leaves a second after his death - the fight goes to the list at the leave',
+    Ok and (Row.VictimName = 'Ewa') and (Row.KillerName = 'Fryderyk') and (Row.Kind = LFD_ENEMY));
+  Check('fight log: the record ends at the leave, 60 ticks after the death',
+    (FlUnpack(Row.Detail, D) = FLU_OK) and (D.EndDt = 60) and (Length(D.Events) >= 1) and
+    (D.Events[0].Kind = FLE_TAKEN) and (D.Events[0].Who = 1));
+  Check('fight log: the points of the death - what Ewa lost, what Fryderyk won',
+    (Row.Lost = P10 - P10b) and (Row.Gained = P11b - P11) and ((Row.Flags and FLF_COUNTED <> 0) = (Row.Gained > 0)));
+  EwaId := Row.VictimId;
+  Check('fight log: both named by their accounts', (EwaId > 0) and (Row.KillerId > 0) and
+    (FlRowAccount(Row, 0) = EwaId) and (FlRowAccount(Row, 1) = Row.KillerId));
+
+  { [LastFight] off, the fight log on: the recorder still runs, the player sees nothing of it }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.LastFightEnabled := False;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  CurTick := Base + 400;
+  Join(10, 'Hania', 'S4013', TEAM_NONE);
+  CurTick := Base + 410;
+  Spawn(10, WEP_AK74, 100, 100);
+  Spawn(11, WEP_AK74, 400, 100);
+  CurTick := Base + 500;
+  Damage(10, 11, WEP_AK74, 40, 390, 100, 24, 0, 400, 100, 100, ALIVE);
+  CurTick := Base + 520;
+  Kill(10, 11, WEP_AK74, 100, 100, 400, 100, ALIVE);
+  Fresh;
+  N0 := Engine.FightQueue.Count;
+  SecondAt(Base + 900);
+  Sleep(200);
+  DrainActions;
+  Ok := LastRow(Row) and (Engine.FightQueue.Count = N0 + 1);
+  Check('fight log with [LastFight] Enabled = 0: the death is recorded and goes to the list after its seconds',
+    Ok and (Row.VictimName = 'Fryderyk') and (Row.KillerName = 'Hania'));
+  Check('fight log with [LastFight] Enabled = 0: the victim gets no lines about it',
+    CountOf(Console, '|11|Killed by') + CountOf(Console, '|11|You ') = 0);
+  HaniaId := Row.KillerId;
+  Check('fight log: the next player in the slot is named by his own account', (HaniaId > 0) and (HaniaId <> EwaId));
+  RunCmd(11, '!lastfight', L);
+  Check('fight log with [LastFight] Enabled = 0: !lastfight still says it is off', Has(L, 'switched off'));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.LastFightEnabled := True;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
+  { the tick counter starts again: the open record closes at the last tick of the old counter }
+  SecondAt(BIG);
+  CurTick := BIG + 10;
+  Spawn(10, WEP_AK74, 100, 100);
+  Spawn(11, WEP_AK74, 400, 100);
+  CurTick := BIG + 100;
+  Damage(11, 10, WEP_AK74, 40, 110, 100, -24, 0, 100, 100, 100, ALIVE);
+  CurTick := BIG + 120;
+  Kill(11, 10, WEP_AK74, 400, 100, 100, 100, ALIVE);
+  SecondAt(BIG + 180);
+  N0 := Engine.FightQueue.Count;
+  SecondAt(100);
+  Ok := LastRow(Row) and (Engine.FightQueue.Count = N0 + 1);
+  Check('fight log: the tick counter starts again - the open record goes to the list', Ok and
+    (Row.VictimName = 'Hania') and (Row.VictimId = HaniaId));
+  Check('fight log: ... ending at the last tick of the old counter', (FlUnpack(Row.Detail, D) = FLU_OK) and
+    (D.EndDt = 60));
+
+  { an account takes another number while its fight waits: the fight follows it, in the summary and the
+    detail; a merge also waits as an operation for the fights in the database }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.FightLogRenumber(HaniaId, 990001);
+    Engine.FightLogOp(FLOP_MERGE, 990001, 990002);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Ok := LastRow(Row);
+  Check('fight log: an account that takes another number - the fight waiting names the new one',
+    Ok and (Row.VictimId = 990002) and (FlRowAccount(Row, 0) = 990002));
+  Check('fight log: the merge waits for the database as an operation', Engine.FightQueue.HasOps);
+  Fresh;
+end;
+{$ENDIF}
+
+var
+  Root, S1, S2, Lr, Fixture: AnsiString;
+  Pass: LongInt;
+  Tr1, Tr2, Tr3: TStringList;
   R, RB: TLfRecord;
   k, i, Lost, Won, AlicePts0, AlicePts1, Deaths0, Count0: LongInt;
   BotHX, BotHY, BotVX, BotVY, HX1, HY1, VX1, VY1, HX2, HY2, VX2, VY2: Double;
@@ -721,6 +959,7 @@ var
 begin
   UnitTests;
 
+  Fixture := ExpandFileName('tests' + PathDelim + 'fixtures' + PathDelim + 'lastfight_transcript.txt');
   Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'lastfight_tmp');
   DeleteTree(Root);
   ForceDirectories(Root + PathDelim + 'script');
@@ -745,10 +984,34 @@ begin
     (WeaponDefs[WSLOT_FISTS].Inherit = 0) and (WeaponDefs[WSLOT_FRAG].Inherit = 1) and
     (WeaponDefs[WSLOT_CLUSTER].Inherit = 1));
   DeleteFile(Root + PathDelim + 'weapons.ini');
+  Tr1 := TStringList.Create;
+  Tr2 := TStringList.Create;
+  Tr3 := TStringList.Create;
+  for Pass := 1 to {$IFDEF ZS_PRISTINE}1{$ELSE}3{$ENDIF} do
+  begin
+  if Pass >= 2 then
+  begin
+    { 7.12.0: the same fights with the copy to SQL (to a port nobody listens on), then also with [FightLog]
+      on: the copy alone adds its commands to !help, the fight log nothing }
+    ForceDirectories(Root + PathDelim + 'script');
+    SetCurrentDir(Root);
+    WepIni := TStringList.Create;
+    try
+      WepIni.Text := '[MySQL]' + LineEnding + 'Enabled = 1' + LineEnding + 'Host = 127.0.0.1' + LineEnding +
+        'Port = 1' + LineEnding + 'Database = zs_none' + LineEnding + 'User = zs_none' + LineEnding +
+        'Password = none' + LineEnding + 'ServerID = 1' + LineEnding + '[FightLog]' + LineEnding + 'Enabled = ' +
+        IntToStr(Ord(Pass = 3));
+      WepIni.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
+    finally
+      WepIni.Free;
+    end;
+  end;
   Console := TStringList.Create;
   AllOut := TStringList.Create;
   L := TStringList.Create;
   L2 := TStringList.Create;
+  { a new engine counts its events from 0 }
+  Pushed := 0;
   Engine := TZSEngine.Create(Root + PathDelim + 'script');
   Engine.Start;
   Check('engine ready and writable', WaitReady and not Engine.IsReadOnly);
@@ -1133,7 +1396,11 @@ begin
   WaitProcessed;
   EnterCriticalSection(Engine.StateLock);
   try
-    Check('Enabled = 0: nothing is recorded', (FightOf(3)^.Deaths = Deaths0) and (FightOf(3)^.Count = Count0));
+    if Pass < 3 then
+      Check('Enabled = 0: nothing is recorded', (FightOf(3)^.Deaths = Deaths0) and (FightOf(3)^.Count = Count0))
+    else
+      { 7.12.0 (KL-11): the fight log keeps the recorder running }
+      Check('Enabled = 0 with [FightLog] on: the death is still recorded, for the log', FightOf(3)^.Deaths = Deaths0 + 1);
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
@@ -1287,7 +1554,22 @@ begin
   RunCmd(1, '!lastfight', L);
   Check('the next player in the slot has no deaths', Has(L, 'No death of yours is recorded yet'));
   Fresh;
-  Check('no engine errors', (Pos('internal error', AllOut.Text) = 0) and (Pos('ERROR', AllOut.Text) = 0));
+  Check('no engine errors', NoErrors(AllOut));
+  if Pass = 1 then
+    TranscriptOf(AllOut, Tr1)
+  else if Pass = 2 then
+    TranscriptOf(AllOut, Tr2)
+  else
+    TranscriptOf(AllOut, Tr3);
+  {$IFNDEF ZS_PRISTINE}
+  if Pass = 2 then
+    Check('the second run: the copy to SQL alone, [FightLog] off', not Engine.FightLogActive);
+  if Pass = 3 then
+  begin
+    Check('[FightLog] on in the third run', Engine.FightLogActive);
+    FightLogScenarios;
+  end;
+  {$ENDIF}
 
   Engine.Free;
   L.Free;
@@ -1296,6 +1578,35 @@ begin
   Console.Free;
   SetCurrentDir(ExtractFilePath(ParamStr(0)));
   DeleteTree(Root);
+  end;
+
+  { 7.12.0 (KL-22): what the players saw is the same with the fight log and the same as in 7.11.0 }
+  WriteLn('  the players saw ', Tr1.Count, ' line(s)');
+  if ParamStr(1) <> '' then
+  begin
+    Tr1.SaveToFile(ParamStr(1));
+    {$IFNDEF ZS_PRISTINE}
+    Tr2.SaveToFile(ParamStr(1) + '.sql');
+    Tr3.SaveToFile(ParamStr(1) + '.fightlog');
+    {$ENDIF}
+  end;
+  {$IFNDEF ZS_PRISTINE}
+  Check('[FightLog] on: the players see the same lines as with the copy to SQL alone', (Tr3.Count > 0) and
+    (Tr2.Text = Tr3.Text));
+  if FileExists(Fixture) then
+  begin
+    Tr2.LoadFromFile(Fixture);
+    NoVersion(Tr1);
+    NoVersion(Tr2);
+    Check('the players see what 7.11.0 showed them (tests/fixtures/lastfight_transcript.txt; the version aside)',
+      Tr1.Text = Tr2.Text);
+  end
+  else
+    Check('the transcript of 7.11.0 is there: ' + Fixture, False);
+  {$ENDIF}
+  Tr1.Free;
+  Tr2.Free;
+  Tr3.Free;
   if Failures = 0 then
     WriteLn('ALL TESTS PASSED')
   else

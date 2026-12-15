@@ -1,0 +1,20 @@
+{
+  "name": "dodge",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 501, "victim_name": "Marta", "killer_id": 502, "killer_name": "Norbert", "kind": 1, "weapon": 3, "flags": 1, "zone": 1, "dist_px": 1500, "flight_ms": 2500, "dodge": 19, "lost": 12, "gained": 12, "assists": 0, "life_ms": 30000, "events": 10, "missed": 0, "bytes": 294},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 501, "flags": 0, "name": "Marta"},
+      {"account": 502, "flags": 4, "name": "Norbert"}],
+    "events": [
+      {"kind": 1, "who": 0, "dt": -590, "span": 0, "count": 1, "weapon": 50, "flags": 1, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 4},
+      {"kind": 1, "who": 1, "dt": -570, "span": 0, "count": 1, "weapon": 11, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 5},
+      {"kind": 1, "who": 1, "dt": -550, "span": 0, "count": 1, "weapon": 13, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 6},
+      {"kind": 1, "who": 1, "dt": -530, "span": 0, "count": 1, "weapon": 14, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 7},
+      {"kind": 1, "who": 1, "dt": -510, "span": 0, "count": 1, "weapon": 53, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 8},
+      {"kind": 1, "who": 1, "dt": -490, "span": 0, "count": 1, "weapon": 3, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 9},
+      {"kind": 1, "who": 1, "dt": -470, "span": 0, "count": 1, "weapon": 3, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 500, "dist": 30, "flight": 20, "speed": 30, "dodge": 1},
+      {"kind": 1, "who": 1, "dt": -450, "span": 0, "count": 1, "weapon": 6, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 400, "dist": 600, "flight": 300, "speed": 30, "dodge": 2},
+      {"kind": 2, "who": 1, "dt": -430, "span": 0, "count": 1, "weapon": 8, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 1000, "dist": 1500, "flight": 2500, "speed": 0, "dodge": 19},
+      {"kind": 1, "who": 1, "dt": 0, "span": 0, "count": 1, "weapon": 8, "flags": 4, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 100, "health": 300, "dist": 1500, "flight": 2500, "speed": 0, "dodge": 19}]}
+}

@@ -548,7 +548,8 @@ $css = (string) file_get_contents(AFT_ROOT . '/website/assets/style.css');
 check(str_contains($css, ".form label.check input { flex: none; }"), 'a checkbox keeps its size beside a label of two lines (Q-A4)');
 
 // ---------------- (11) the version ----------------
-check(str_contains((string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php'), "define('ZS_WEB_VERSION', '7.11.0');"), 'the website is 7.11.0');
-check(str_contains((string) file_get_contents(AFT_ROOT . '/main.pas'), "7.9.0"), 'main.pas stays 7.9.0 (no change of the library)');
+// 7.12.0: a later version keeps the checks of 7.11.0; 7.12.0 changes the library (the fight log)
+preg_match("/define\\('ZS_WEB_VERSION', '([0-9.]+)'\\);/", (string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php'), $vm);
+check(version_compare($vm[1] ?? '0', '7.11.0', '>='), 'the website is 7.11.0 or later');
 
 echo "antifake 7.11.0 (M2): the settings, the shared values, decisions, groups, the Days of one server, My AntiFake data, the map, the second consent, the words\n";

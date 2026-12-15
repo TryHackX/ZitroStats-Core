@@ -30,6 +30,9 @@ uses
 procedure MirrorTick(E: TZSEngine; NowMs: Int64);
 function MirrorPreparing(E: TZSEngine): Boolean;
 procedure MirrorShutdown(E: TZSEngine);
+{ 7.12.0 (KL-14): the stop - one last try to write the fights of the fight log waiting (FL_FINAL_MS at most);
+  what is left is said on the console }
+procedure MirrorFinalFights(E: TZSEngine);
 { the whole record of an account (SharedProfiles, SharedRankings) or of a map (SharedMaps) goes
   along in this pass: in every whole pass (the first one, then one an hour) - so a change made
   without a game, such as the daily balance or a reset, reaches the other servers within the hour,
@@ -51,7 +54,7 @@ implementation
 
 uses
   base64, md5, mysqlwire, zs_config, zs_fields, zs_service, zs_crash, zs_export, zs_shared, zs_matrix, zs_fileio, zs_climbrec,
-  zs_climb, zs_commands, zs_climb_histogram, zs_inbox;
+  zs_climb, zs_commands, zs_climb_histogram, zs_inbox, zs_fightlog;
 
 const
   ERROR_REPEAT_MS = 10 * 60 * 1000;
@@ -364,6 +367,10 @@ type
       ListsEpoch counts the /zs_reload of the engine: lists that could not be read are tried again }
     ReadLists: Boolean;
     ListsEpoch: LongInt;
+    { 7.12.0 [FightLog]: the log works (FightOn: write, clean), or the server may have fights in the database
+      (FightOps: the operations on accounts reach them); KeepDays and MaxSizeMB as they are now }
+    FightOn, FightOps: Boolean;
+    FightKeepDays, FightMaxMB: LongInt;
   end;
 
   { Owned by the engine until Submit. Only plain records and strings cross to the SQL thread. }
@@ -480,6 +487,15 @@ type
     FDemosRead: Boolean;
     FGeoUp: TStringList;               { the maps zs_climb_mapgeo has (lower case), read once a connection }
     FGeoRead: Boolean;
+    { 7.12.0 [FightLog]: the list of the engine (it outlives the thread), the SQL of the log, the settings of the
+      last batch, and the last try of the stop (FlushFights) }
+    FFightQ: TFightQueue;
+    FFights: TFightWriter;
+    FFightOn: Boolean;
+    FFightKeep, FFightMax: LongInt;
+    FFightFinal: Boolean;
+    FFinalDone: PRTLEvent;
+    procedure FightPass(Final: Boolean);
     procedure WriteRunMembers(const B: TMirrorBatch; const Sid: AnsiString);
     procedure WriteClimb(const B: TMirrorBatch; const Sid, Stamp: AnsiString);
     procedure WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
@@ -532,6 +548,8 @@ type
       connection: the passes open it), and the answers read since the last call }
     procedure SubmitInbox(const Ask: TInboxAsks; Epoch: LongInt);
     function TakeInbox(out L: TInboxNewsList): Boolean;
+    { 7.12.0: the stop - the fights waiting are written now, waiting TimeoutMs at most }
+    procedure FlushFights(TimeoutMs: LongInt);
     procedure StopAndWait;
   end;
 
@@ -654,6 +672,12 @@ begin
   FRawPlayers := NewRawList;
   FRawMaps := NewRawList;
   FRawServers := NewRawList;
+  FFightQ := E.FightQueue;
+  FFights := TFightWriter.Create(FFightQ, FServerId);
+  FFightOn := E.FightLogActive;
+  FFightKeep := E.Cfg.FightLogKeepDays;
+  FFightMax := E.Cfg.FightLogMaxSizeMB;
+  FFinalDone := RTLEventCreate;
   FreeOnTerminate := False;
   inherited Create(False);
 end;
@@ -670,6 +694,8 @@ begin
   FReplayBad.Free;
   FDemosUp.Free;
   FDemoBad.Free;
+  FFights.Free;
+  RTLEventDestroy(FFinalDone);
   RTLEventDestroy(FWake);
   DoneCriticalSection(FLock);
   WipeString(FPassword);
@@ -782,12 +808,15 @@ begin
     FReplaysRead := False;
     FDemosRead := False;
     FGeoRead := False;
-    FMaxPacket := 4 * 1024 * 1024;
-    try
-      FMaxPacket := StrToInt64Def(Scalar1('SELECT @@max_allowed_packet'), FMaxPacket);
-    except
-    end;
   end;
+  { the largest statement the server takes: the replays of [Climb], the fights of [FightLog] (7.12.0) }
+  FMaxPacket := 4 * 1024 * 1024;
+  try
+    FMaxPacket := StrToInt64Def(Scalar1('SELECT @@max_allowed_packet'), FMaxPacket);
+  except
+  end;
+  { 7.12.0: the fight log reads its table again on a new connection (a lost answer, the numbers) }
+  FFights.Reset;
   { the other servers read what changed since they last looked; the index is there after the
     first run (a second try fails, which is fine) }
   if FReadPlayers then
@@ -2370,12 +2399,39 @@ begin
     'ttl_seconds=VALUES(ttl_seconds), data=VALUES(data)');
 end;
 
+{ 7.12.0 [FightLog]: a pass of the fight log on the connection of the copy (after the statistics), or the last try
+  of the stop; a failure is said and costs only this pass (the fights stay on the list) }
+procedure TMirrorThread.FightPass(Final: Boolean);
+var
+  k: LongInt;
+begin
+  try
+    Connect;
+    if Final then
+    begin
+      if FFightOn then
+        FFights.Final(FConn, FFightKeep, FFightMax, FMaxPacket, MonoMs + FL_FINAL_MS);
+    end
+    else
+      FFights.Pass(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket);
+  except
+    on Ex: Exception do
+    begin
+      Report('fight log: ' + Ex.Message, True);
+      Disconnect;
+    end;
+  end;
+  for k := 0 to FFights.Messages.Count - 1 do
+    Report(FFights.Messages[k], False);
+  FFights.Messages.Clear;
+end;
+
 procedure TMirrorThread.Execute;
 var
   B: TMirrorBatch;
   Motion: AnsiString;
   SampleMs: Int64;
-  Have, Wrote, HaveAsk: Boolean;
+  Have, Wrote, HaveAsk, Final: Boolean;
   k, AskEpoch: LongInt;
   Ask: TInboxAsks;
 begin
@@ -2387,6 +2443,8 @@ begin
     RTLEventWaitFor(FWake, 1000);
     EnterCriticalSection(FLock);
     try
+      Final := FFightFinal;
+      FFightFinal := False;
       Have := FHasBatch;
       Motion := FMotion;
       SampleMs := FMotionMs;
@@ -2409,6 +2467,12 @@ begin
       LeaveCriticalSection(FLock);
     end;
     if FStop then Break;
+    { 7.12.0: the stop asks for the last try of the fight log (MirrorFinalFights) }
+    if Final then
+    begin
+      FightPass(True);
+      RTLEventSetEvent(FFinalDone);
+    end;
     { 7.6.0: the messages of the website of the players online, before a pass that may take a while }
     if HaveAsk then
     begin
@@ -2458,6 +2522,14 @@ begin
           FRetryDecided[High(FRetryDecided)] := B.Decided[k];
         end;
       end;
+    end;
+    { 7.12.0 [FightLog]: the fights after the statistics, with the settings of this batch }
+    if Wrote and not FStop and (B.FightOn or B.FightOps) then
+    begin
+      FFightOn := B.FightOn;
+      FFightKeep := B.FightKeepDays;
+      FFightMax := B.FightMaxMB;
+      FightPass(False);
     end;
     { [Climb]: the replays, then the decisions of the website }
     if Wrote and not FStop and B.ReadDecisions and FDecisionsOk then
@@ -2640,6 +2712,19 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+end;
+
+procedure TMirrorThread.FlushFights(TimeoutMs: LongInt);
+begin
+  RTLEventResetEvent(FFinalDone);
+  EnterCriticalSection(FLock);
+  try
+    FFightFinal := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  RTLEventSetEvent(FWake);
+  RTLEventWaitFor(FFinalDone, TimeoutMs);
 end;
 
 { the server stops: a pass that waits for the database is cut at once instead of waiting out
@@ -3199,6 +3284,10 @@ begin
   Batch.Decided := Decided;
   Batch.BackupsJson := E.BackupsJson;
   Batch.SettingsJson := E.SettingsJsonNow;
+  Batch.FightOn := E.FightLogActive;
+  Batch.FightOps := FlOpsOn(E.Cfg);
+  Batch.FightKeepDays := E.Cfg.FightLogKeepDays;
+  Batch.FightMaxMB := E.Cfg.FightLogMaxSizeMB;
   Mirror.Submit(Batch);
   Decided := nil;
   LastRanks := Ranks;
@@ -3534,6 +3623,24 @@ end;
 function MirrorPreparing(E: TZSEngine): Boolean;
 begin
   Result := (Owner = E) and (Building <> nil);
+end;
+
+procedure MirrorFinalFights(E: TZSEngine);
+var
+  n: LongInt;
+  Msg: AnsiString;
+begin
+  if (Mirror = nil) or (Owner <> E) or (E.FightQueue = nil) or (E.FightQueue.Count = 0) then
+    Exit;
+  Mirror.FlushFights(FL_FINAL_MS);
+  while Mirror.TakeMessage(Msg) do
+    E.WriteServer('[ZitroStats] MySQL: ' + Msg);
+  n := E.FightQueue.Count;
+  if n > 0 then
+  begin
+    E.FightQueue.AddLost(n);
+    E.WriteServer(Format('[ZitroStats] fight log: %d fight(s) could not be written before the stop and are lost', [n]));
+  end;
 end;
 
 procedure MirrorShutdown(E: TZSEngine);

@@ -2817,8 +2817,8 @@ table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7
 .chat-mute-form input[name=reason] { width:auto; flex:1 1 9rem; min-width:7rem; }
 
 /* 7.10.0: AntiFake in the panel (pages/antifake.php) and the last visitors for everybody (lib/antifake_public.php) */
-.af-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; }
-.af-head h1 { margin-bottom: .25rem; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.af-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-bottom: 14px; }
+.af-head h1 { margin-bottom: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .af-head .af-reveal-link { margin-left: auto; }
 .af-shared { font-size: 13px; overflow-wrap: anywhere; }
 .af-reveal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
@@ -2919,3 +2919,31 @@ tr.af-suspect td, tr.af-conf-mid td { background: rgba(199, 125, 0, .06); }
 .af-retire { border-top: 1px solid var(--line); padding-top: .6rem; margin-top: .6rem; }
 .afpub-own .af-dl { margin: .5rem 0 1rem; }
 .afpub-own code { white-space: nowrap; }
+
+/* 7.12.0: the fight log (pages/fights.php): the head and the facts of a fight, its timeline, the lists and the cards */
+.fl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-bottom: 14px; }
+.fl-head h1 { margin-bottom: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.fl-head .btn { margin-left: auto; }
+.fl-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem 1.2rem; margin: 0; }
+.fl-dl > div { min-width: 0; }
+.fl-dl dt { color: var(--dim); font-size: .75rem; }
+.fl-dl dd { margin: .1rem 0 0; overflow-wrap: anywhere; }
+.fl-notes { margin: .6rem 0 0; }
+.fl-hidden { color: var(--dim); font-style: italic; }
+.fl-list td, .fl-timeline td, .fl-foes td { overflow-wrap: anywhere; }
+.fl-timeline td { vertical-align: top; }
+.fl-filters select { max-width: 14rem; }
+.fl-hl-nav { align-items: center; }
+.fl-more { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+tr.fl-after td { color: var(--dim); }
+tr.fl-lethal td { background: rgba(193, 18, 31, .07); }
+tr.fl-hl td { background: rgba(29, 95, 209, .09); }
+tr.fl-lethal.fl-hl td { background: rgba(193, 18, 31, .13); }
+.gs-warn { margin: .35rem 0 0; }
+/* a row as a card on a phone: its colour on the whole card; the facts of a fight in two columns */
+@media (max-width: 36rem) {
+  .fl-dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  tr.fl-lethal td, tr.fl-hl td { background: none; }
+  tr.fl-lethal { background: rgba(193, 18, 31, .07); }
+  tr.fl-hl { background: rgba(29, 95, 209, .09); }
+}

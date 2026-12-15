@@ -333,6 +333,13 @@ type
     LastFightSummary: Boolean;         { DeathSummary }
     LastFightBeforeSeconds: LongInt;   { what a record holds before the death }
     LastFightAfterSeconds: LongInt;    { and after it: bullets still flying, the points of the death }
+    { 7.12.0 [FightLog]: every death of a human by a human into the website's database (zs_fightlog); it needs
+      the copy to SQL (MySQLEnabled) and is off on a climb server that does not count fights }
+    FightLogEnabled: Boolean;
+    FightLogKeepDays: LongInt;         { older fights are deleted }
+    FightLogMaxSizeMB: LongInt;        { above it the oldest fights go }
+    FightLogTeamKills: Boolean;        { the kills by a teammate as well }
+    FightLogOnlyCounted: Boolean;      { only the fights the statistics counted }
 
     { seasons & achievements }
     SeasonsEnabled: Boolean;
@@ -1004,6 +1011,12 @@ begin
   C.LastFightSummary := True;
   C.LastFightBeforeSeconds := 10;
   C.LastFightAfterSeconds := 4;
+
+  C.FightLogEnabled := False;
+  C.FightLogKeepDays := 90;
+  C.FightLogMaxSizeMB := 256;
+  C.FightLogTeamKills := True;
+  C.FightLogOnlyCounted := False;
 
   C.SeasonsEnabled := True;
   C.SeasonLength := 'monthly';
@@ -2256,6 +2269,15 @@ begin
         else if Key = 'deathsummary' then C.LastFightSummary := BoolVal
         else if Key = 'beforeseconds' then C.LastFightBeforeSeconds := IntVal(10, 3, 20)
         else if Key = 'afterseconds' then C.LastFightAfterSeconds := IntVal(4, 1, 8)
+        else Unknown;
+      end
+      else if Section = 'fightlog' then
+      begin
+        if Key = 'enabled' then C.FightLogEnabled := BoolVal
+        else if Key = 'keepdays' then C.FightLogKeepDays := IntVal(90, 1, 365)
+        else if Key = 'maxsizemb' then C.FightLogMaxSizeMB := IntVal(256, 64, 16384)
+        else if Key = 'teamkills' then C.FightLogTeamKills := BoolVal
+        else if Key = 'onlycounted' then C.FightLogOnlyCounted := BoolVal
         else Unknown;
       end
       else if Section = 'seasons' then

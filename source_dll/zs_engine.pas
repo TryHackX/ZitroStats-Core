@@ -18,7 +18,7 @@ unit zs_engine;
 interface
 
 uses
-  zs_fight, zs_primary, zs_eventqueue,
+  zs_fight, zs_fightlog, zs_primary, zs_eventqueue,
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_fileio, zs_store, zs_legacy,
   zs_db, zs_rank, zs_rating, zs_weapons, zs_live, zs_rules, zs_service, zs_identity, zs_balance, zs_maps, zs_geo,
   zs_climbrec, zs_climb, zs_climb_replay, zs_climb_live, zs_climb_show, zs_replay_reader, zs_climb_histogram;
@@ -1032,6 +1032,9 @@ type
     Identity: TIdentityManager;
     Live: TLiveTable;
     Extra: array[1..MAX_PLAYERS] of TSlotExtra;
+    { 7.12.0 [FightLog]: the fights waiting for the website's database and the operations on accounts
+      (zs_fightlog; the engine adds, the mirror thread writes) }
+    FightQueue: TFightQueue;
     WeaponsIniOverride: AnsiString;   { /loadwep <name>: that file until the game starts again }
     Match: TMatchState;
     Pending: TPendingOp;
@@ -1131,6 +1134,12 @@ type
     function SnapshotBusy: Boolean;
     function BackupFileName(const Reason: AnsiString): AnsiString;
     function StatsOn: Boolean;
+    { 7.12.0 [FightLog] (zs_engine_fight.inc): the log works on this server; an account took another number
+      (the shared database's ChangeProfileId) - the fights in memory follow it; an operation on accounts
+      (FLOP_MERGE A into B, FLOP_DETACH the accounts A to B, FLOP_RESET) for the fights in the database }
+    function FightLogActive: Boolean;
+    procedure FightLogRenumber(OldId, NewId: LongInt);
+    procedure FightLogOp(Kind, A, B: LongInt);
     function SurvivalOn: Boolean;
     function TeamGame: Boolean;
     function TeamsFilled: Boolean;
@@ -1461,6 +1470,7 @@ begin
   FMapRatings.Duplicates := dupIgnore;
   FGeoResult := GEO_NO_FILE;
   FBrState := -1;
+  FightQueue := TFightQueue.Create;
   for i := 1 to MAX_PLAYERS do
     LiveResetSlot(Live, i);
   Pending.Kind := OP_NONE;
@@ -1484,6 +1494,8 @@ begin
   FreeAndNil(FClimbGeoFiles);
   FreeAndNil(FMapRatings);
   FreeAndNil(FDemoCaps);
+  { the mirror thread that wrote from it stopped with Shutdown }
+  FreeAndNil(FightQueue);
   Identity.Free;
   DB.Free;
   Suspects.Free;
@@ -1510,6 +1522,9 @@ begin
   ApplyConfig;
   for k := 0 to Warnings.Count - 1 do
     WriteServer('[ZitroStats] settings.ini: ' + Warnings[k]);
+  { 7.12.0: [FightLog] Enabled = 1 in the file, but the gate keeps the log off - one line why, at every load }
+  if Cfg.FightLogEnabled and not FightLogActive then
+    WriteServer('[ZitroStats] settings.ini: ' + FlOffReason(Cfg));
   SettingsLoaded;
   BalCheckOthers;
   FThread := TEngineThread.Create(Self);
@@ -1890,9 +1905,14 @@ begin
         for S := 1 to MAX_PLAYERS do
           if Live[S].Active and Live[S].Human then
             NoteNameTime(S);
+      { 7.12.0 (KL-12): the records of deaths still open are complete up to now and go to the fight log }
+      FightCloseAll(Self);
       { the last changes into the shared database (Engine = mysql), a few seconds at most }
       if SqlState <> nil then
         SqlShutdown(Self);
+      { the fights still waiting for an account of the shared database go without it: nobody waits now }
+      if SqlState <> nil then
+        FightQueue.Settle(MonoMs + FL_HOLD_MS, @FightConfirmed, Self);
       if (Writer <> nil) and not FReadOnly then
       begin
         { The game thread waits for this (the script is unloaded), so only what is not on disk
@@ -1928,6 +1948,8 @@ begin
   { a demo cut or a playback being read stops now: the game thread waits for this shutdown }
   DemoWorkCancel(True);
   DemoCutterStop;
+  { 7.12.0 (KL-14): one last try to write the fights waiting, FL_FINAL_MS at most; the rest is counted }
+  MirrorFinalFights(Self);
   MirrorShutdown(Self);
   ErrorSummary;
   if IO <> nil then

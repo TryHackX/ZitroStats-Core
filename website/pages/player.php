@@ -87,6 +87,9 @@ function page_player(): void
     if (!isset($hide['achievements']) && array_filter((array) ($j['achievements'] ?? []), 'is_string')) $sections['achievements'] = t('achievements');
     if (!isset($hide['maps'])) $sections['player-maps'] = t('player_map_results');
     $showClimb = server_mode() === 'mixed' && climb_ready() && !isset($hide['climb']);
+    // 7.12.0: the card of the fight log, gone for the others when he hides his statistics or his activity (PLAN.md 9.10)
+    $showFights = !isset($hide['stats']) && !isset($hide['activity']) && fl_on($sid);
+    if ($showFights) $sections['fights'] = t('fl_card_title');
     if ($showClimb) $sections['climb'] = t('climb');
     echo '<nav class="filters" aria-label="' . h(t('profile_sections')) . '">';
     foreach ($sections as $anchor => $label) {
@@ -113,6 +116,10 @@ function page_player(): void
         echo '<div class="note">' . h(t('player_none')) . '</div>';
     }
     if (!isset($hide['maps'])) player_map_results($id, isset($hide['activity']));
+    if ($showFights) {
+        require_once __DIR__ . '/fights.php';
+        fl_profile_card($sid, $id);
+    }
     if ($showClimb) {
         echo '<section id="climb"><h2>' . h(t('climb')) . '</h2>';
         player_climb($id);

@@ -858,6 +858,16 @@ begin
     What := OpDescription(Pending.Kind) + ': target not found';
     Failed := True;
   end;
+  { 7.12.0 (KL-17): what the operation means for the fights of the fight log - a merged account's fights name
+    the account it went into, a reset player is detached from his fights so far, a reset of every player or of
+    the server deletes them. A restored backup changes nothing there: RestoreBackup keeps the larger counter of
+    account numbers, so no number is given out again; removing inactive accounts or a registration neither. }
+  if not Failed then
+    case Pending.Kind of
+      OP_MERGE: FightLogOp(FLOP_MERGE, Pending.IntArg, Pending.IntArg2);
+      OP_RESET_PLAYER: FightLogOp(FLOP_DETACH, Pending.IntArg, Pending.IntArg);
+      OP_RESET_ALL_PLAYERS, OP_RESET_SERVER: FightLogOp(FLOP_RESET, 0, 0);
+    end;
   Audit('admin ' + Pending.AdminName + ': ' + What);
   if Failed then
     NotifyAdmins('[ZitroStats] ' + What + '.', CLR_BAD)
@@ -1396,6 +1406,9 @@ begin
       Say(Slot, 'load: ' + LoadMessage, CLR_WARN);
     if SqlState <> nil then
       Say(Slot, SqlStatusText(Self), CLR_HINT);
+    { 7.12.0: the fight log, when [FightLog] is on in the file }
+    if Cfg.FightLogEnabled then
+      Say(Slot, FightLogStatusText(Self), CLR_HINT);
   end
   else
     Result := False;

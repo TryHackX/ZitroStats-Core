@@ -116,6 +116,8 @@ class MonitorTests(unittest.TestCase):
         self.units={}  # an installed unit: 'active' or 'stopped'; one that is not here is not installed
         self.age='1'   # minutes since the game data last reached the database
         self.af='5\t'  # the AntiFake worker: seconds since its last pass, the paused keys of the archive
+        self.fl='x\t0\t-1'  # the fight log (7.12.0): the data directory, whether zs_fight_state exists, the table's count
+        self.fl_limit='0'  # the sum of MaxSizeMB of the servers that have the log on or fights in it
         self.mails=[]
         for p in (patch.object(monitor,'exists',lambda unit:unit in self.units),
                   patch.object(monitor,'active',lambda unit:self.units.get(unit)=='active'),
@@ -132,7 +134,8 @@ class MonitorTests(unittest.TestCase):
 
     def mysql(self,args,**kw):
         self.assertEqual(args[0],'mysql')
-        out=self.af if 'afx_state' in args[4] else self.age
+        out=(self.af if 'afx_state' in args[4] else self.fl if '@@datadir' in args[4]
+             else self.fl_limit if 'zs_fight_state WHERE' in args[4] else self.age)
         return type('Done',(),{'returncode':0,'stdout':out+'\n','stderr':''})()
 
     def run_monitor(self,*args):
@@ -229,6 +232,38 @@ class MonitorTests(unittest.TestCase):
         self.older('antifake:index')
         self.run_monitor('--units','zitrostats-antifake')
         self.assertTrue(self.mails[1].startswith('[test] alarm: the AntiFake index cannot be read'),self.mails[1])
+
+    def test_fight_log_file_above_one_and_a_half_limits(self):
+        self.units={'apache2':'active'}
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        table=Path(tmp.name)/'soldat_stats'/'zs_fights.ibd'
+        table.parent.mkdir()
+        table.write_bytes(b'\0'*(3*1048576+1))
+        self.fl=tmp.name+'\t1\t1000'  # the database counts 1000 bytes: the file is what is measured
+        self.fl_limit='2'
+        self.assertIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.assertEqual(len(self.mails),1)
+        self.assertTrue(self.mails[0].startswith('[test] alarm: the fight log takes 3 MB (its file), more than 1.5 x its limit of 2 MB '
+                                                 '(MaxSizeMB): is the trimming working'),self.mails[0])
+        self.fl_limit='3'  # MaxSizeMB raised: below 4.5 MB
+        self.assertNotIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.assertEqual(self.mails[1],'[test] cleared: fightlog:size')
+        table.unlink()  # no file to read (not root, or no file per table): the database's count
+        self.fl=tmp.name+'\t1\t%d'%(5*1048576)
+        self.assertIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.assertIn('takes 5 MB (the count of the database)',self.mails[2])
+
+    def test_fight_log_off_absent_or_unreadable(self):
+        self.units={'apache2':'active'}
+        self.fl='x\t1\t%d'%(900*1048576)
+        self.fl_limit='0'  # every server off and empty: nothing measured
+        self.assertNotIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.fl='x\t0\t-1'  # no fight log in the database
+        self.assertNotIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.fl='garbage'
+        self.assertIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.assertEqual(self.mails,['[test] alarm: the size of the fight log cannot be read: no answer'])
 
 
 if __name__=='__main__':

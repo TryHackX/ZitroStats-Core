@@ -1,0 +1,18 @@
+{
+  "name": "bots_assists",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 201, "victim_name": "Ewa", "killer_id": 202, "killer_name": "Fryderyk", "kind": 1, "weapon": 8, "flags": 49, "zone": 0, "dist_px": 900, "flight_ms": 210, "dodge": 1, "lost": 12, "gained": 12, "assists": 2, "life_ms": 30000, "events": 5, "missed": 0, "bytes": 202},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 201, "flags": 0, "name": "Ewa"},
+      {"account": 202, "flags": 4, "name": "Fryderyk"},
+      {"account": 203, "flags": 8, "name": "Gosia"},
+      {"account": 204, "flags": 8, "name": "Henryk"},
+      {"account": 0, "flags": 1, "name": "Bot Boogie"}],
+    "events": [
+      {"kind": 1, "who": 4, "dt": -400, "span": 0, "count": 1, "weapon": 9, "flags": 144, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 120, "health": 1000, "dist": 530, "flight": 340, "speed": 12, "dodge": 18},
+      {"kind": 1, "who": 2, "dt": -300, "span": 0, "count": 1, "weapon": 1, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 280, "health": 880, "dist": 290, "flight": 250, "speed": 12, "dodge": 18},
+      {"kind": 1, "who": 3, "dt": -150, "span": 0, "count": 1, "weapon": 5, "flags": 64, "last_zone": 3, "zones": [0, 0, 0, 1], "damage": 300, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 9},
+      {"kind": 2, "who": 4, "dt": -120, "span": 0, "count": 1, "weapon": 3, "flags": 128, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 229, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 9},
+      {"kind": 1, "who": 1, "dt": 0, "span": 0, "count": 1, "weapon": 8, "flags": 36, "last_zone": 0, "zones": [1, 0, 0, 0], "damage": 300, "health": 300, "dist": 900, "flight": 210, "speed": 45, "dodge": 1}]}
+}

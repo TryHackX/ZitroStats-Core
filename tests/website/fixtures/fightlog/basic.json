@@ -1,0 +1,12 @@
+{
+  "name": "basic",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 101, "victim_name": "Alice", "killer_id": 102, "killer_name": "Bob", "kind": 1, "weapon": 3, "flags": 1, "zone": 1, "dist_px": 490, "flight_ms": 330, "dodge": 18, "lost": 12, "gained": 12, "assists": 0, "life_ms": 30000, "events": 2, "missed": 0, "bytes": 82},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 101, "flags": 0, "name": "Alice"},
+      {"account": 102, "flags": 4, "name": "Bob"}],
+    "events": [
+      {"kind": 2, "who": 1, "dt": -200, "span": 30, "count": 3, "weapon": 3, "flags": 0, "last_zone": 0, "zones": [1, 2, 0, 0], "damage": 555, "health": 1000, "dist": 420, "flight": 290, "speed": 31, "dodge": 2},
+      {"kind": 1, "who": 1, "dt": -100, "span": 90, "count": 4, "weapon": 3, "flags": 4, "last_zone": 1, "zones": [0, 3, 1, 0], "damage": 1000, "health": 1000, "dist": 490, "flight": 330, "speed": 0, "dodge": 18}]}
+}

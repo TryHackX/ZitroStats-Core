@@ -1,0 +1,11 @@
+{
+  "name": "teamkill",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 601, "victim_name": "Iga", "killer_id": 602, "killer_name": "Jan", "kind": 2, "weapon": 50, "flags": 1, "zone": 1, "dist_px": 80, "flight_ms": 1100, "dodge": 6, "lost": 0, "gained": -50, "assists": 0, "life_ms": 30000, "events": 1, "missed": 0, "bytes": 54},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 601, "flags": 0, "name": "Iga"},
+      {"account": 602, "flags": 6, "name": "Jan"}],
+    "events": [
+      {"kind": 1, "who": 1, "dt": 0, "span": 0, "count": 1, "weapon": 50, "flags": 6, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 1000, "health": 1000, "dist": 80, "flight": 1100, "speed": 4, "dodge": 6}]}
+}

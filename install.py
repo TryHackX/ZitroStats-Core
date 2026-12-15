@@ -24,7 +24,9 @@ PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stat
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
                  'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions zs_settings_requests '
                  # 7.7.0: the verified recovery addresses, for the e-mails the members choose (website/lib/mail.php)
-                 'zs_mail_contacts').split()
+                 'zs_mail_contacts '
+                 # 7.12.0: the fight log (website/lib/fightlog.php): read only; the game's account writes and trims it
+                 'zs_fights zs_fight_state zs_fight_accounts').split()
 # the library's tables the website also writes to: its requests (resets, seasons, backups, settings)
 WEB_REQUEST_TABLES = ('zs_climb_decisions', 'zs_settings_requests')
 GAME_FILES = ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so')

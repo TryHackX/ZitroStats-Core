@@ -1,8 +1,23 @@
-# ZitroStats 7.11.0 installation and upgrade guide
+# ZitroStats 7.12.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.11.0 to 7.12.0
+
+The library, `main.pas`, the website and the installer change; the settings of the game get the section `[FightLog]` (off by default). The map rotation worker stays as in 7.11.0.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). The website shows the fight log only where a game made its tables and its own account may read them, so it can go first.
+2. Stop each game, run `upgrade-game` (by hand: replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the console shows `[ZitroStats] 7.12.0 started`. Nothing else changes until the fight log is switched on.
+3. To keep the fights of a server for the website, add `[FightLog]` to its `settings.ini` as in `settings.example.ini`: `Enabled = 1`, `KeepDays` (1-365, default 90), `MaxSizeMB` (64-16384, default 256), `TeamKills` and `OnlyCounted`, and restart that game. It needs the copy to SQL (`[MySQL] Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`); on a `[Climb]` server with `CountCombatStats = 0` it stays off and the console says why. The first pass of the copy creates `zs_fights`, `zs_fight_state` and `zs_fight_accounts` with the game's account, which has the rights for it already (`CREATE`, `ALTER`, `INDEX`, `DELETE`).
+4. Plan the disk: the log stays under `MaxSizeMB`, its indexes and the free space of the table included (the oldest fights go when the size it counts reaches 70% of it). A smaller `MaxSizeMB` or `KeepDays` deletes the oldest fights for good at the next pass, so make a fresh dump of the website's database before lowering them. The file of the table does not shrink by itself: the space of deleted fights is used by the next ones (`OPTIMIZE TABLE zs_fights`, by hand, gives it back and needs as much free disk as the table takes).
+5. After the first pass with the log on, apply the website grants again as the database owner (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`): the website's account gets `SELECT` on `zs_fights`, `zs_fight_state` and `zs_fight_accounts` and nothing else on them. The grants cover only the tables that exist, so a run before that pass gives nothing, and until then the website shows no fight log.
+6. Backups: a dump of the website's database may leave out the rows of `zs_fights` (`mariadb-dump --ignore-table=<database>.zs_fights <database>`, then `mariadb-dump --no-data <database> zs_fights` into the same file for its empty table); `zs_fight_state` and `zs_fight_accounts` are small and go whole. Restored from such a dump, the log starts again from zero: the library sees the empty table and counts it anew, and the numbers of the fights go on. A restore of a backup of the statistics (`/zs_restore`) does not undo what the log already did to its fights: the fights deleted by a reset of all players or of the server stay deleted, and merged or reset accounts keep what they got.
+
+**What changes.** With `[FightLog] Enabled = 1` every death of a player by a player - by an enemy, by a teammate (`TeamKills = 1`) or by a killer who left, when the hit tells who he was - goes to the website's database with what `!lastfight` shows of it: the hits both ways with their zone, distance, flight and dodge estimate, the kills and notes, the assists, the bots that took part and the points; deaths by a bot, by the world or by the player himself are not logged. A record is written when it closes (after `[LastFight] AfterSeconds`, at the respawn, when the player leaves, when the server's tick counter starts again, at the stop); the game thread never waits for the database: the copy to SQL writes up to 200 fights a pass and, while the database is away, keeps up to 2000 waiting (past that the oldest is counted as lost). With `Engine = mysql` a fight waits up to 10 minutes for a new account's number from the shared database. Merges of accounts and resets of a player, of all players or of the server reach the fights already written, in portions, also across a restart. `/zs_status` shows the fights of the log, its size, the oldest and the lost ones. `!lastfight` and the lines after a death are as before; with `[LastFight] Enabled = 0` the deaths are still recorded for the log. `!fixflag` and `!fixflags` are two more names of `!resflag`: the same vote, the same switch (`[MapVote] FlagResetCommand`) and rules; `!zitro` lists them beside it on Capture the Flag and Infiltration maps.
+
+**On the website.** Where a server keeps its fights, its page has the card **Last fights** and the list of them (`?p=fights`): newest first, 30 a page, without the team kills unless asked, filtered by weapon. The page of a fight (`?p=fight&id=N`) shows what `!lastfight` shows in the game: the victim, the killer, the weapon, the zone, the distance, the flight of the bullet and the dodge, the points, the assists and the life, then the hits second by second both ways with their zones, damage, health, distance, flight, speed and dodge, the kills and the notes of the HUD, and who hit the victim and whom the victim hit. A player's profile has the card **Fights** (his deaths and his kills, by opponent and weapon). A player who hides his statistics or his activity in his privacy is a hidden player in every fight, for everybody, admins included; the page **Privacy** says what the log keeps and for how long. **Admin → Server data** shows what the log holds (the fights, the size it counts against `MaxSizeMB`, the oldest, the lost ones), and **Admin → Game settings** has the section `[FightLog]` and warns before a smaller `KeepDays` or `MaxSizeMB` (the oldest fights go for good) and before the log is switched off. The pages send `noindex` and answer an address at most 120 times a minute.
 
 ## Upgrade from 7.10.1 to 7.11.0
 
@@ -428,6 +443,19 @@ COMMIT;
 6. The local copies of the games (`nickreg/backup/antifake-*.dat`) keep the data until they rotate; remove them by hand if you need to, at the cost of those emergency copies.
 7. The backups keep the data until they expire: write down the date after which no backup holds it. A restore of an older copy brings it back (see [Backups and restores](#the-archive-of-visits)).
 8. If the request covers the statistics, reset or remove the player in **Admin → Server data**.
+9. Where a game keeps a fight log (`[FightLog]`, 7.12.0), remove the account's fights too, on each server where the account has a profile (`:sid` the ServerID, `:pid` the number of the profile, as **Admin → Server data** shows it), while the games are stopped, as the database owner in the website's database:
+
+~~~sql
+DELETE FROM zs_fights WHERE server_id = :sid AND victim_id = :pid;
+UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id = :pid;
+INSERT INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, done, at_time)
+  SELECT server_id, :pid, :pid, newest_id, 0, 1, 1, NOW() FROM zs_fight_state WHERE server_id = :sid
+  ON DUPLICATE KEY UPDATE new_id = 0, hide_name = 1, done = 1;
+UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_id = :sid),
+       bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
+~~~
+
+   His deaths go; in the fights he won the killer becomes a removed player, and the row of `zs_fight_accounts` (`hide_name = 1`) makes the website show him so inside the other fights too, whose records keep his name until they expire (`KeepDays`). Fights after the newest one of that moment are not covered. A dump made without the rows of `zs_fights` holds no fights; one made with them keeps his until it expires (step 7).
 9. Write the date and the account number - nothing else - into your register of requests (the list to repeat after every restore), and answer the player: what was removed and when the copies expire.
 
 It does not remove the places of the addresses (`af_db_geo`: no person in them; AntiFake drops them by its `GeoKeepDays`), the journal of the panel (account numbers and masked values) and the totals of the periods (`afa_totals`: numbers without accounts).

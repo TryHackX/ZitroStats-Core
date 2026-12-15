@@ -1,0 +1,5 @@
+{
+  "name": "future_version",
+  "result": 2,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 101, "victim_name": "Alice", "killer_id": 102, "killer_name": "Bob", "kind": 1, "weapon": 3, "flags": 1, "zone": 1, "dist_px": 490, "flight_ms": 330, "dodge": 18, "lost": 12, "gained": 12, "assists": 0, "life_ms": 30000, "events": 2, "missed": 0, "bytes": 82}
+}

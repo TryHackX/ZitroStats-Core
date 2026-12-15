@@ -4,7 +4,10 @@ unit zs_setedit;
 
   Only the keys of SETTINGS_ALLOWED (gameplay, messages and limits) are shown to the website and
   changed: never paths, commands, passwords, accounts, code pages, bridges, the database, the keeping of
-  data or the keys that reset data. The table is the one source of what a key is (type, limits,
+  data or the keys that reset data - with one deliberate exception (7.12.0, the owner's decision): the
+  five keys of [FightLog], whose KeepDays and MaxSizeMB keep and delete fights; the website warns in its
+  review step that a smaller value deletes the oldest fights at once and for good. The table is the one
+  source of what a key is (type, limits,
   choices, default); the website only shows it. A change is checked by the parser of the library itself
   (a trial load of the new file), the old file is copied to BackupDir first, then the file is replaced
   at once (a temporary file, then a rename) with its rights, owner and line endings, and the comments
@@ -34,7 +37,7 @@ const
   { settings.ini is read up to this size for the website (the file of the library has about 80 KB) }
   SETTINGS_MAX_BYTES = 1024 * 1024;
 
-  SETTINGS_ALLOWED: array[0..54] of TSetMeta = (
+  SETTINGS_ALLOWED: array[0..59] of TSetMeta = (
     (Section: 'Messages'; Key: 'WelcomeEnabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'WelcomeBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 0),
     (Section: 'Messages'; Key: 'InfoBroadcastMinutes'; Kind: stFloat; Lo: 0; Hi: 1440; Choices: ''; Def: '7.5'; Scope: 0),
@@ -93,7 +96,13 @@ const
     (Section: 'Climb'; Key: 'AttemptsPerMinute'; Kind: stInt; Lo: 0; Hi: 60; Choices: ''; Def: '6'; Scope: 1),
     (Section: 'Climb'; Key: 'SaveSlots'; Kind: stInt; Lo: 1; Hi: 50; Choices: ''; Def: '10'; Scope: 1),
     (Section: 'Climb'; Key: 'TopCommand'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'map|points'; Def: 'map'; Scope: 1),
-    (Section: 'Climb'; Key: 'SpawnHint'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1));
+    (Section: 'Climb'; Key: 'SpawnHint'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1),
+    { 7.12.0: the fight log (zs_fightlog) - servers without [Climb], as [LastFight] }
+    (Section: 'FightLog'; Key: 'Enabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
+    (Section: 'FightLog'; Key: 'KeepDays'; Kind: stInt; Lo: 1; Hi: 365; Choices: ''; Def: '90'; Scope: 2),
+    (Section: 'FightLog'; Key: 'MaxSizeMB'; Kind: stInt; Lo: 64; Hi: 16384; Choices: ''; Def: '256'; Scope: 2),
+    (Section: 'FightLog'; Key: 'TeamKills'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 2),
+    (Section: 'FightLog'; Key: 'OnlyCounted'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2));
 
   { a change asked by the website }
 type
@@ -252,6 +261,11 @@ begin
     52: Result := IntToStr(C.ClimbSaveSlots);
     53: if C.ClimbTopCommand then Result := 'map' else Result := 'points';
     54: Result := B01(C.ClimbSpawnHint);
+    55: Result := B01(C.FightLogEnabled);
+    56: Result := IntToStr(C.FightLogKeepDays);
+    57: Result := IntToStr(C.FightLogMaxSizeMB);
+    58: Result := B01(C.FightLogTeamKills);
+    59: Result := B01(C.FightLogOnlyCounted);
   else
     Result := '';
   end;

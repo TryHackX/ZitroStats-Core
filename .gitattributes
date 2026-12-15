@@ -6,3 +6,5 @@
 *.woff2 binary
 # 7.10.0: AntiFake's fixtures of its record format, byte for byte as AntiFake writes them (TEST-03)
 tests/website/fixtures/antifake/** -text
+# 7.12.0: the golden records of the fight log, byte for byte as the library packs them (KL-22)
+tests/website/fixtures/fightlog/** -text

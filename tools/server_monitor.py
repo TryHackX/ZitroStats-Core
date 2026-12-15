@@ -6,7 +6,9 @@ that must run, the website answering, the archive server of the website answerin
 game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
 game runs), and - while the website's AntiFake worker (zitrostats-antifake, 7.10.0) runs - its index moving
 (afx_state.beat not older than --af-stale minutes: while it stands the archive of visits copies nothing either) and
-the archive of visits not paused (a key pause_* of afa_state). One mail per alarm at most every --repeat hours,
+the archive of visits not paused (a key pause_* of afa_state), and - while the fight log of the library (7.12.0)
+holds fights or is on - the file of its table (zs_fights.ibd) not above --fight-share (1.5) times the sum of the
+servers' [FightLog] MaxSizeMB (zs_fight_state.limit_mb). One mail per alarm at most every --repeat hours,
 and one when it clears; the mail goes to root through sendmail (/etc/aliases says where root's mail goes).
 A unit named in --units must be installed and running. Without --units the default set is checked, and a unit of it
 that is not installed is skipped. A unit that goes away while its alarm stands keeps the alarm until it runs again,
@@ -109,6 +111,39 @@ def antifake(database, minutes, standing=()):
     return found
 
 
+def fightlog(database, share):
+    """The file of the fight log's table (7.12.0) against share x the sum of the servers' MaxSizeMB. The library keeps
+    its own count of the log under 70% of the limit and InnoDB reuses the space of the fights it deletes, so a file
+    above 1.5 x the limit means the trimming does not work, or the free space of the file needs OPTIMIZE TABLE. The
+    file itself (root reads the data directory), else the database's own count of the table. Nothing is measured
+    while no server has the log on or any fight in it (no zs_fight_state, or every row Enabled 0 and no fights)."""
+    def ask(sql):
+        r = subprocess.run(['mysql', '--batch', '--skip-column-names', '-e', sql, database], capture_output=True, text=True)
+        row = r.stdout.rstrip('\r\n').split('\t')
+        return row if r.returncode == 0 else (r.stderr.strip() or 'mysql exit %d' % r.returncode)[:120]
+    first = ask("SELECT @@datadir, (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
+                "AND table_name = 'zs_fight_state'), IFNULL((SELECT data_length + index_length + data_free FROM "
+                "information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'zs_fights'), -1)")
+    if isinstance(first, str) or len(first) != 3 or not first[1].isdigit() or not first[2].lstrip('-').isdigit():
+        return {'fightlog:size': 'the size of the fight log cannot be read: %s' % (first if isinstance(first, str) else 'no answer')}
+    if first[1] == '0' or first[2] == '-1':
+        return {}  # no fight log in this database
+    limit = ask('SELECT IFNULL(SUM(limit_mb), 0) FROM zs_fight_state WHERE enabled = 1 OR fights > 0')
+    if isinstance(limit, str) or len(limit) != 1 or not limit[0].isdigit():
+        return {'fightlog:size': 'the limit of the fight log cannot be read: %s' % (limit if isinstance(limit, str) else 'no answer')}
+    if limit[0] == '0':
+        return {}  # off on every server and empty
+    try:
+        size, how = os.stat(os.path.join(first[0], database, 'zs_fights.ibd')).st_size, 'its file'
+    except OSError:
+        size, how = int(first[2]), 'the count of the database'
+    if size > share * int(limit[0]) * 1048576:
+        return {'fightlog:size': ('the fight log takes %d MB (%s), more than %g x its limit of %s MB (MaxSizeMB): '
+                                  'is the trimming working (/zs_status)? OPTIMIZE TABLE zs_fights gives the free space '
+                                  'back and needs as much free disk as the table' % (size // 1048576, how, share, limit[0]))}
+    return {}
+
+
 def site_down(url):
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'ZitroStats-Monitor/7.0'})
@@ -156,6 +191,7 @@ def main():
     ap.add_argument('--stale', type=int, default=15)
     ap.add_argument('--af-database', default='soldat_antifake')
     ap.add_argument('--af-stale', type=int, default=10)
+    ap.add_argument('--fight-share', type=float, default=1.5)
     ap.add_argument('--repeat', type=float, default=12)
     ap.add_argument('--state', default='/var/lib/zitrostats-monitor/state.json')
     ap.add_argument('--dry-run', action='store_true')
@@ -178,6 +214,7 @@ def main():
     problems.update(pack_down(a.pack_url, state))
     problems.update(stale(a.database, a.stale, state))
     problems.update(antifake(a.af_database, a.af_stale, state))
+    problems.update(fightlog(a.database, a.fight_share))
     now = int(time.time())
     due = {k: v for k, v in problems.items() if now - state.get(k, 0) >= a.repeat * 3600}
     cleared = [k for k in state if k not in problems]

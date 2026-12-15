@@ -677,6 +677,8 @@ begin
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
     'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync', 'resflag']);
+  { 7.12.0: the other names of !resflag }
+  AddKnown(['fixflag', 'fixflags']);
   { the map lists of the website (zs_cmd_maplists.inc); the maps that give points of a climb server }
   AddKnown(['lists', 'list', 'maplistid', 'randomlist', 'rankedmaps', 'maprankedlist', 'rankedlist', 'randomranked',
     'maprandomranked', 'climb_ranked']);
@@ -706,6 +708,12 @@ begin
        (Pos(' ' + Known[M] + ' ', ' adminlog password antifake af_search kills enemy unrated ') = 0) then
       Unreached := Unreached + ' !' + Known[M];
   Check('every command the test knows reaches the engine from the chat (not:' + Unreached + ')', Unreached = '');
+  Check('7.12.0: !fixflag and !fixflags reach the engine from the chat like !resflag',
+    IsZitroCommandFrom('!resflag', SRC_CHAT) and IsZitroCommandFrom('!fixflag', SRC_CHAT) and
+    IsZitroCommandFrom('!fixflags', SRC_CHAT) and
+    (IsZitroCommandFrom('!FixFlags', SRC_CHAT) = IsZitroCommandFrom('!ResFlag', SRC_CHAT)) and
+    (IsZitroCommandFrom('!fixflag 2', SRC_CHAT) = IsZitroCommandFrom('!resflag 2', SRC_CHAT)) and
+    (IsZitroCommandFrom('/fixflag', SRC_CONSOLE) = IsZitroCommandFrom('/resflag', SRC_CONSOLE)));
   Check('!checkmessages and !newmessages from the chat, /checkmessages from the console',
     IsZitroCommandFrom('!checkmessages', SRC_CHAT) and IsZitroCommandFrom('!newmessages', SRC_CHAT) and
     IsZitroCommandFrom('/checkmessages', SRC_CONSOLE) and IsZitroCommandFrom('/NewMessages', SRC_CONSOLE));

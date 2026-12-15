@@ -356,6 +356,11 @@ class DatabaseTest(unittest.TestCase):
             cur.execute('ALTER TABLE zs_players ADD COLUMN kills INT DEFAULT 0')
             for table in ('zs_maps','zs_server','zs_climb_decisions','zs_settings_requests'):
                 cur.execute(f'CREATE TABLE {table} (server_id INT)')
+            # 7.12.0: the fight log, made by the game's account (the library's first pass with [FightLog] Enabled = 1)
+            cur.execute('CREATE TABLE zs_fights (server_id INT, fight_id BIGINT, detail VARBINARY(4096))')
+            cur.execute('CREATE TABLE zs_fight_state (server_id INT, fights BIGINT)')
+            cur.execute('CREATE TABLE zs_fight_accounts (server_id INT, first_id INT)')
+            cur.execute('INSERT INTO zs_fights VALUES (7, 1, 0x0102)')
         with self.assertRaisesRegex(ValueError, 'already exists'):
             self.setup_db('game', 'create')
         with self.assertRaisesRegex(ValueError, 'verifying the application password'):
@@ -397,6 +402,15 @@ class DatabaseTest(unittest.TestCase):
             for statement in ('SELECT verifier FROM zs_player_credentials LIMIT 0',
                               'SELECT hash_value FROM zs_accounts LIMIT 0',
                               'UPDATE zs_players SET points=0 WHERE 1=0'):
+                with self.assertRaises(self.driver.MySQLError):
+                    cur.execute(statement)
+            # the fight log: the website reads it and changes nothing of it
+            cur.execute('SELECT server_id, fight_id, detail FROM zs_fights')
+            self.assertEqual(cur.fetchall(), ((7, 1, b'\x01\x02'),))
+            cur.execute('SELECT fights FROM zs_fight_state LIMIT 0')
+            cur.execute('SELECT first_id FROM zs_fight_accounts LIMIT 0')
+            for statement in ('DELETE FROM zs_fights WHERE 1=0', 'UPDATE zs_fight_state SET fights=0 WHERE 1=0',
+                              'INSERT INTO zs_fight_accounts VALUES (7, 1)'):
                 with self.assertRaises(self.driver.MySQLError):
                     cur.execute(statement)
         with self.assertRaisesRegex(ValueError, 'outside the web role'):

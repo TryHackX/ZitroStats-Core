@@ -33,7 +33,14 @@ unit zs_fight;
     the hit, which main.pas sends with it;
   - dodge: an estimate from the flight time and that speed: under LF_REACT_SECONDS nobody reacts,
     up to LF_HARD_SECONDS it is hard, a longer flight gave a chance; standing still is said. Blades,
-    explosions, flames and thrown knives get none. }
+    explosions, flames and thrown knives get none.
+
+  7.12.0 (the fight log, zs_fightlog): an entry also keeps the account of the other player as it was
+  when the entry was made (OtherId), so a player who left or whose slot somebody else took is still
+  known; a record keeps the accounts of the victim, the killer and the players who got an assist, the
+  points the death cost and won, and whether it counted. A closed record goes to the fight log when
+  [FightLog] wants it - also when the victim leaves, the tick counter starts again or the server
+  stops. !lastfight shows what it showed before. }
 
 {$mode objfpc}{$H+}
 
@@ -47,6 +54,7 @@ const
   LF_EVENTS = 48;        { events of one death }
   LF_DEATHS = 3;         { deaths kept of a player }
   LF_FOES = 8;           { players the tables of one death name }
+  LF_ASSISTS = 8;        { players with an assist a record names by account (7.12.0) }
 
   { kinds of events }
   LFE_TAKEN = 1;         { a hit on the player }
@@ -76,6 +84,8 @@ const
   LF_HARD_SECONDS = 0.40;
   { slower than this (m/s) is standing still }
   LF_STILL_MS = 2.0;
+  { LfDodgeClass: added when the one who was hit stood still }
+  LF_DODGE_STILL = 16;
   { the share of its speed a bullet loses every tick (Soldat's BulletParts.EDamping = 0.99) }
   LF_DRAG = 0.01;
   { what gravity adds to a bullet's velocity every tick, in pixels a tick (BulletParts.Gravity =
@@ -101,6 +111,7 @@ type
     Flight: Single;            { seconds the bullet flew (estimated), < 0 = unknown }
     Speed: Single;             { m/s of the one who was hit (he or the one he hit), < 0 = unknown }
     Points: LongInt;           { a note: the points it gives or takes }
+    OtherId: LongInt;          { 7.12.0: the other player's account when the entry was made, 0 = none (a bot) }
     Text: string[31];          { the other player's name, or the text of a note }
   end;
   PLfEvent = ^TLfEvent;
@@ -123,6 +134,24 @@ type
     MapName: string[40];
     Count: LongInt;
     Missed: LongInt;           { events of the window that were not kept }
+    { 7.12.0, for the fight log: the accounts (0 = none) of the victim and the killer (of the hit that
+      killed him when the killer left), the victim's name, whether the killer is a bot, whether the
+      death counted (StatsOn and two humans with accounts), the points the victim lost and the killer
+      won (a teamkill: the killer's penalty, negative), who got an assist - all of them counted, the
+      first LF_ASSISTS by account and name -, the last tick the closed record holds, and whether it
+      went to the log }
+    VictimId, KillerId: LongInt;
+    VictimName: string[24];
+    KillerBot: Boolean;
+    Counted: Boolean;
+    Lost, Gained: LongInt;
+    AssistCount: LongInt;
+    AssistIds: array[0..LF_ASSISTS - 1] of LongInt;
+    AssistNames: array[0..LF_ASSISTS - 1] of string[24];
+    CloseTick: LongInt;
+    Logged: Boolean;
+    { made while [LastFight] was off, for the fight log only: no lines after the death when it closes }
+    Silent: Boolean;
     Events: array[0..LF_EVENTS - 1] of TLfEvent;
   end;
   PLfRecord = ^TLfRecord;
@@ -197,6 +226,12 @@ function LfFoes(const R: TLfRecord; Dealt: Boolean; out Foes: TLfFoes): LongInt;
 { could the one who was hit have dodged it (he, or the one he hit): no, hard, maybe (still), melee,
   blast, flame, thrown, self, ? }
 function LfDodge(const Ev: TLfEvent): AnsiString;
+{ 7.12.0: LfDodge as the number the fight log keeps: 1 no, 2 hard, 3 maybe, 4 self, 5 melee, 6 blast,
+  7 flame, 8 thrown, 9 ?; + LF_DODGE_STILL when the one who was hit stood still (hard or maybe) }
+function LfDodgeClass(const Ev: TLfEvent): LongInt;
+{ 7.12.0: the accounts FirstId to LastId become NewId (0 = none) in the entries of the ring and in
+  the records: an account took another number, was merged or reset }
+procedure LfRenumber(var F: TLfSlot; FirstId, LastId, NewId: LongInt);
 { hits by zone: "head" for one hit, "2h1b" for more (Sep between the parts), "-" for none }
 function LfZones(Head, Body, Legs, Unknown: LongInt; Est: Boolean; const Sep: AnsiString): AnsiString;
 function LfEventZones(const Ev: TLfEvent; const Sep: AnsiString): AnsiString;
@@ -571,6 +606,59 @@ begin
   { standing still, nothing moved him out of the line }
   if (Ev.Speed >= 0) and (Ev.Speed < LF_STILL_MS) then
     Result := Result + ' (still)';
+end;
+
+function LfDodgeClass(const Ev: TLfEvent): LongInt;
+begin
+  { the same steps as LfDodge, as numbers }
+  if Ev.Flags and LFF_SELF <> 0 then
+    Exit(4);
+  if IsMeleeWeapon(Ev.Weapon) then
+    Exit(5);
+  if IsExplosiveWeapon(Ev.Weapon) then
+    Exit(6);
+  if Ev.Weapon = WEP_FLAMER then
+    Exit(7);
+  if Ev.Weapon = WEP_THROWNKNIFE then
+    Exit(8);
+  if Ev.Flight < 0 then
+    Exit(9);
+  if Ev.Flight < LF_REACT_SECONDS then
+    Exit(1);
+  if Ev.Flight < LF_HARD_SECONDS then
+    Result := 2
+  else
+    Result := 3;
+  if (Ev.Speed >= 0) and (Ev.Speed < LF_STILL_MS) then
+    Result := Result + LF_DODGE_STILL;
+end;
+
+procedure LfRenumber(var F: TLfSlot; FirstId, LastId, NewId: LongInt);
+
+  function Moved(var Id: LongInt): Boolean;
+  begin
+    Result := (Id > 0) and (Id >= FirstId) and (Id <= LastId);
+    if Result then
+      Id := NewId;
+  end;
+
+var
+  k, a: LongInt;
+begin
+  if FirstId > LastId then
+    Exit;
+  for k := 0 to F.Count - 1 do
+    Moved(F.Ring[RingIndex(F, k)].OtherId);
+  for k := 0 to LF_DEATHS - 1 do
+    if F.Recs[k].Used then
+    begin
+      Moved(F.Recs[k].VictimId);
+      Moved(F.Recs[k].KillerId);
+      for a := 0 to Min(F.Recs[k].AssistCount, LF_ASSISTS) - 1 do
+        Moved(F.Recs[k].AssistIds[a]);
+      for a := 0 to F.Recs[k].Count - 1 do
+        Moved(F.Recs[k].Events[a].OtherId);
+    end;
 end;
 
 function LfZones(Head, Body, Legs, Unknown: LongInt; Est: Boolean; const Sep: AnsiString): AnsiString;

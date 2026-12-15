@@ -1102,6 +1102,12 @@ var
 begin
   if Delta = 0 then
     Exit;
+  { 7.12.0 (KL-12): the counter starts again - the records of deaths still open are complete up to the last
+    tick of the old counter (GameTick - Delta) and go to the fight log, before the ticks move and the rings
+    are cleared below }
+  if Wrap then
+    for S := 1 to MAX_PLAYERS do
+      FightCloseAt(Self, S, GameTick - Delta, True);
   LiveShiftTicks(Live, Delta, GameTick);
   { [Climb]: a run does not count the pause }
   for S := 1 to MAX_PLAYERS do

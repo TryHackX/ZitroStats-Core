@@ -1,0 +1,14 @@
+{
+  "name": "notes",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 301, "victim_name": "Łukasz", "killer_id": 302, "killer_name": "Ola", "kind": 1, "weapon": 7, "flags": 3, "zone": 1, "dist_px": 300, "flight_ms": 500, "dodge": 6, "lost": 12, "gained": 12, "assists": 0, "life_ms": 30000, "events": 4, "missed": 0, "bytes": 132},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 301, "flags": 0, "name": "Łukasz"},
+      {"account": 302, "flags": 4, "name": "Ola"}],
+    "events": [
+      {"kind": 4, "dt": -500, "points": 20, "text": "Flag captured"},
+      {"kind": 4, "dt": -250, "points": -5, "text": "Zażółć gęślą"},
+      {"kind": 3, "who": 1, "dt": -50, "span": 0, "count": 1, "weapon": 3, "flags": 0, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 0, "health": 0, "dist": 65535, "flight": 65535, "speed": 65535, "dodge": 0},
+      {"kind": 1, "who": 1, "dt": 0, "span": 0, "count": 1, "weapon": 7, "flags": 12, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 1500, "health": 700, "dist": 300, "flight": 500, "speed": 20, "dodge": 6}]}
+}

@@ -1,7 +1,9 @@
 <?php
 // 7.5.0: Admin → Game settings (p=admin&a=gamesettings): the keys of settings.ini of a game server the website may
 // change - gameplay, messages and limits; the list is the library's (source_dll/zs_setedit.pas), never paths,
-// passwords, commands, the database or the keeping of data. The library sends the keys with their values, types,
+// passwords, commands, the database or the keeping of data - with one deliberate exception since 7.12.0, the fight log
+// ([FightLog], PLAN.md 9.7): its review step says in red that a smaller KeepDays or MaxSizeMB removes the oldest fights
+// for good, and what switching it off keeps (game_setting_warning). The library sends the keys with their values, types,
 // limits and defaults (zs_server.settings, with the hash of the file). A change is a row of zs_settings_requests: one
 // line per key, "Section.Key=value", or "Section.Key" alone = back to the default. The library takes it at its next
 // pass, checks it with its own parser, refuses it when the file changed since the page read it, keeps the old file
@@ -119,6 +121,21 @@ function game_setting_valid(array $k, string $v, ?string &$norm, ?string &$why):
             else $norm = $v;
     }
     return $norm !== null;
+}
+
+// 7.12.0 (PLAN.md 9.7): what a change does beyond its value, for the review step ('' for nothing): the fight log - a
+// smaller KeepDays or MaxSizeMB removes the oldest fights at the next pass and cannot be undone; switched off, the
+// fights written stay and are shown, and the disk gets no space back
+function game_setting_warning(array $c): string
+{
+    $k = $c['key'];
+    if (strcasecmp((string) $k['section'], 'FightLog') !== 0) return '';
+    $key = strtolower((string) $k['key']);
+    if (in_array($key, ['keepdays', 'maxsizemb'], true) && is_numeric($c['old']) && is_numeric($c['new']) && (float) $c['new'] < (float) $c['old']) {
+        return '<p class="note bad gs-warn">' . site_icon('warning') . ' ' . h(t('gs_warn_fightlog_less')) . '</p>';
+    }
+    if ($key === 'enabled' && (string) $c['old'] === '1' && (string) $c['new'] === '0') return '<p class="note info gs-warn">' . h(t('gs_warn_fightlog_off')) . '</p>';
+    return '';
 }
 
 function game_setting_same(array $k, string $a, string $b): bool
@@ -286,7 +303,8 @@ function admin_game_settings(): void
             foreach ($review as $c) {
                 $k = $c['key'];
                 echo '<tr><td><strong>' . h(game_setting_label($k)) . '</strong> <code>' . h($c['name']) . '</code><div class="gs-diff"><del>' . h(game_setting_show($k, $c['old']))
-                    . '</del> → <ins>' . h($c['remove'] ? t('gs_val_default', game_setting_show($k, $c['new'])) : game_setting_show($k, $c['new'])) . '</ins></div></td><td>'
+                    . '</del> → <ins>' . h($c['remove'] ? t('gs_val_default', game_setting_show($k, $c['new'])) : game_setting_show($k, $c['new'])) . '</ins></div>'
+                    . game_setting_warning($c) . '</td><td>'
                     . h(game_setting_show($k, (string) $k['def'])) . '</td></tr>';
             }
             echo '</tbody></table></div><input type="hidden" name="reviewed" value="' . h(game_settings_digest($review)) . '">' . admin_reauth_guard(false, 'save')

@@ -1,0 +1,11 @@
+{
+  "name": "left",
+  "result": 0,
+  "row": {"at_time": "2026-12-15 20:30:00", "map_name": "ctf_Ash", "victim_id": 701, "victim_name": "Kasia", "killer_id": 702, "killer_name": "Quitter", "kind": 5, "weapon": 6, "flags": 0, "zone": 1, "dist_px": 700, "flight_ms": 250, "dodge": 2, "lost": 0, "gained": 0, "assists": 0, "life_ms": 30000, "events": 1, "missed": 0, "bytes": 60},
+  "detail": {"ver": 1, "flags": 0, "before_s": 10, "after_s": 4, "from_dt": -600, "end_dt": 240,
+    "players": [
+      {"account": 701, "flags": 0, "name": "Kasia"},
+      {"account": 702, "flags": 4, "name": "Quitter"}],
+    "events": [
+      {"kind": 1, "who": 1, "dt": -3, "span": 0, "count": 1, "weapon": 6, "flags": 4, "last_zone": 1, "zones": [0, 1, 0, 0], "damage": 900, "health": 900, "dist": 700, "flight": 250, "speed": 60, "dodge": 2}]}
+}

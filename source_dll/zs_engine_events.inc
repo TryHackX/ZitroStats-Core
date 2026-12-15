@@ -90,6 +90,9 @@ begin
   S := E.Slot;
   if not SlotValid(S) then
     Exit;
+  { 7.12.0 (KL-12): the record of a death a moment ago is complete now and goes to the fight log before the
+    slot is cleared }
+  FightCloseAt(Self, S, GameTick, True);
   BalOnLeave(S);
   ReloadForget(S);
   ClimbForget(S);

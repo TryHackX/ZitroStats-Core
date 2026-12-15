@@ -1688,6 +1688,37 @@ begin
   Step;
   Check('a map change ends the flag reset like a map vote', Told('The map is changing: the vote for the flag reset is over.') and
     not VoteActive and (Count(Acts, ACT_VOTE_END, -1, '') = 0));
+  { 7.12.0: !fixflag and !fixflags are other names of !resflag - the same vote, switch and rules }
+  CurTick := CurTick + 60;
+  MapAfter('ctf_Ash', GS_CTF);
+  CurTick := CurTick + 60 * 50;
+  TickEv(380);
+  FlagEv(0, FLAG_INBASE, 0, 3 or FLAG_INFO_EXISTS);
+  Step;
+  SetCfg(3, MVC_ALL and not MVC_RESFLAG);
+  Acts.Clear;
+  Chat(6, '!fixflag');
+  Chat(6, '!fixflags');
+  Step;
+  Check('7.12.0: FlagResetCommand = 0 silences !fixflag and !fixflags as well',
+    (Count(Acts, ACT_CONSOLE, 6, 'reset') = 0) and (Count(Acts, ACT_BROADCAST, -1, '') = 0) and not VoteActive);
+  SetCfg(3, MVC_ALL);
+  Acts.Clear;
+  Chat(6, '!zitro');
+  Step;
+  Check('7.12.0: !zitro names !fixflag and !fixflags beside !resflag', Said(6, '!resflag') and Said(6, '!fixflag') and
+    Said(6, '!fixflags'));
+  Acts.Clear;
+  Chat(6, '!FixFlag');
+  Step;
+  Check('7.12.0: !fixflag starts the flag reset like !resflag', Told('Finn wants the flags back in the base: !v or !resflag') and
+    VoteActive);
+  Acts.Clear;
+  Chat(7, '!fixflags');
+  Step;
+  k := IndexOfAct(Acts, ACT_FLAG_RESET, '');
+  Check('7.12.0: !fixflags of a second player is a yes: the reset passes, both flags asked for', (k >= 0) and
+    (P1Of(Acts[k]) = 3) and not VoteActive);
 
   Check('every line fits LINE_W', AllFit(Worst));
   if Worst <> '' then
