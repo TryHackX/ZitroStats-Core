@@ -220,7 +220,7 @@ function account_shell_open(array $user, string $active, string $actionUrl, stri
         [$label, $icon, $count] = $tab;
         // 7.6.0: a number that waits for the member (the invitations to friends, the blocks of now) instead of the plain one
         $warn = (int) ($tab[3] ?? 0);
-        $on = !in_array($active, ['notifications', 'messages'], true) && (string) $k === $active;
+        $on = !in_array($active, ['notifications', 'messages', 'requests'], true) && (string) $k === $active;
         echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'account', 'tab'=>$k])) . '">'
             . site_icon($icon) . '<span class="account-link-text">' . h($label) . '</span>'
             . ($warn > 0 ? '<span class="tab-count warn" title="' . h(t($k === 'standing' ? 'acst_active_n' : 'fr_waiting', $warn)) . '">' . h(fmt_num($warn)) . '</span>'
@@ -234,14 +234,19 @@ function account_shell_open(array $user, string $active, string $actionUrl, stri
             . site_icon('messages') . '<span class="account-link-text">' . h(t('pm_title')) . '</span>'
             . ($unread ? '<span class="tab-count warn">' . $unread . '</span>' : '') . '</a>';
     }
-    // the other pages of a player: the notifications (without them, his requests while the players may ask for maps:
-    // as the menu of the page, lib/layout.php) and, for a moderator, the moderation
-    if (notifications_ready() || requests_offered()) {
-        $unread = notifications_ready() ? notify_unread() : 0;
+    // the other pages of a player: the notifications, his requests (7.12.2: a page of their own, pages/my-requests.php,
+    // while the players may ask for maps and afterwards while he has one) and, for a moderator, the moderation
+    if (notifications_ready()) {
+        $unread = notify_unread();
         $on = $active === 'notifications';
         echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'notifications'])) . '">'
-            . site_icon('notifications') . '<span class="account-link-text">' . h(t(notifications_ready() ? 'nt_title' : 'req_mine')) . '</span>'
+            . site_icon('notifications') . '<span class="account-link-text">' . h(t('nt_title')) . '</span>'
             . ($unread ? '<span class="tab-count warn">' . $unread . '</span>' : '') . '</a>';
+    }
+    if ($viewer !== null && (requests_offered() || requests_mine_any((string) $viewer['owner']))) {
+        $on = $active === 'requests';
+        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'requests'])) . '">'
+            . site_icon('send') . '<span class="account-link-text">' . h(t('req_mine')) . '</span></a>';
     }
     if (community_can_moderate()) echo '<a class="account-link" href="' . h(url(['s'=>server_id(), 'p'=>'moderate'])) . '">' . site_icon('moderate')
         . '<span class="account-link-text">' . h(t('mod_title')) . '</span></a>';

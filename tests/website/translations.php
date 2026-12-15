@@ -53,4 +53,11 @@ foreach (lang_words_antifake() as $language => $new) {
         if (strncmp($key, 'af_', 3) !== 0 && $key !== 'adm_group_antifake') throw new RuntimeException("The AntiFake word $key does not start with af_");
     }
 }
+// 7.12.2: the words of 7.12.2 (lib/lang_7122.php) add, never replace
+$older = array_replace_recursive($older, lang_words_antifake(), lang_words_fightlog(), lang_words_7121());
+foreach (lang_words_7122() as $language => $new) {
+    foreach (array_keys($new) as $key) {
+        if (isset($older[$language][$key])) throw new RuntimeException("7.12.2 overwrites the older $language word $key");
+    }
+}
 echo count($keys), " translation keys and format arguments matched in English and Polish.\n";

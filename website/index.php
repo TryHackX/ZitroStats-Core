@@ -11,6 +11,8 @@ $routes = [
     'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
     'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
+    // 7.12.2: a member's requests of maps, out of the page of notifications
+    'requests' => 'my-requests.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
     'lists' => 'lists.php', 'list' => 'lists.php',
     // 7.6.0: comments, friends, blocks and reports (POST, and the JSON of the scripts)
@@ -66,7 +68,7 @@ $html = $p !== 'api';
 if ($html) ob_start();
 try {
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
-    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications','lists','list','talk','messages','mail','visitors','privacy'], true)) {
+    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);

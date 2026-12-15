@@ -550,8 +550,10 @@ function af_multi_groups(): void
 {
     echo af_lead('af_multi_lead_groups');
     $res = af_groups(get_int('page', 1));
+    // 7.12.2: the list in a card, as the other lists of the panel
+    echo '<section class="card"><h2>' . site_icon('af_multi') . h(t('af_tab_groups')) . '</h2>';
     if (!$res['rows']) {
-        echo af_empty('af_none_groups', af_rules()['report']);
+        echo af_empty('af_none_groups', af_rules()['report']) . '</section>';
         return;
     }
     echo '<div class="scroll"><table class="list stack-sm af-table af-groups"><thead><tr><th>' . h(t('af_col_group')) . '</th><th>' . h(t('af_col_accounts')) . '</th><th class="r">'
@@ -564,7 +566,7 @@ function af_multi_groups(): void
     }
     echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afmulti', 'tab' => 'groups']);
     if ($res['cut']) echo '<p class="note warn">' . h(t('af_groups_cut', AF_GROUP_PAIRS)) . '</p>';
-    echo '<p class="dim small">' . h(t('af_groups_note')) . '</p>' . af_index_line();
+    echo '<p class="dim small">' . h(t('af_groups_note')) . '</p>' . af_index_line() . '</section>';
 }
 
 // ---------------- the words of the background service (System -> Index, 7.10.1 notes) ----------------

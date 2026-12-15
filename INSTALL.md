@@ -1,8 +1,16 @@
-# ZitroStats 7.12.1 installation and upgrade guide
+# ZitroStats 7.12.2 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.12.1 to 7.12.2
+
+Only the website changes. The library, `main.pas`, the map rotation worker, the AntiFake worker and its settings, the database and the settings of the game stay as in 7.12.0 (the console still shows `[ZitroStats] 7.12.0 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `pages/my-requests.php` and `lib/lang_7122.php` are new. There is no SQL to run and there are no new grants to apply; the map rotation worker and the AntiFake worker (`zitrostats-antifake`) need no restart.
+
+**What changes.** The column **Last record** of the Climb maps goes by the record an admin chooses in **Admin → Settings → Times**: PURE, or SAVE when the map has no PURE record (the default); PURE only; SAVE only; SAVE, or PURE when the map has no SAVE record; the newer of the two (as in 7.12.1); or the better time of the two, PURE on equal times - the only choice that compares the times. The date has PURE or SAVE beside it, the default order follows the choice, and maps without that record stay last. A member's requests of maps leave the page of notifications for their own page, **My requests**, beside Notifications in the account's menu: every request the account sent or supports, the newest first, in every state, 20 a page, with a filter of the state; an open one can be withdrawn, a decided one stays as history (the 7.12.1 buttons **Remove** and **Remove the decided ones** are gone). The notification of a decision leads there and can be deleted like any other. The marks those buttons wrote (rows of `zs_web_notifications` of the kind `req_hide`) are left out of the notifications at once and removed by the website's hourly clean-up. In the AntiFake panel the lists of **Multikonta** sit in a card like the other lists, a tinted row keeps 8 px between its tint and its text, and the dates of the lists no longer break inside.
 
 ## Upgrade from 7.12.0 to 7.12.1
 

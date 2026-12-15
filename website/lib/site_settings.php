@@ -127,5 +127,36 @@ function sec_tips_on(): bool
 
 function sec_tips_save(bool $on): void
 {
-    write_site_file('times.json', json_encode(['seconds_tip' => $on], JSON_THROW_ON_ERROR));
+    times_settings_put(['seconds_tip' => $on]);
+}
+
+// 7.12.2: which record the column "Last record" of the list of climb maps and its default order go by (pages/public.php
+// climb_record_at_sql), chosen by an admin in Admin -> Settings -> Times: 'pure' - the PURE record, the SAVE one when the
+// map has no PURE record (the default); 'pure_only', 'save_only' - that record only (a map without it has no date);
+// 'save' - the SAVE record, the PURE one when the map has no SAVE record; 'newer' - the newer of the two (7.12.1);
+// 'better' - the one with the lower time (both are server ticks from the first move to the capture, a SAVE run through
+// its loads), PURE on equal times. Only 'better' compares the times: in the others the other record stands in only
+// when the preferred one is missing.
+const LAST_RECORD_MODES = ['pure', 'pure_only', 'save_only', 'save', 'newer', 'better'];
+
+function last_record_mode(): string
+{
+    $mode = read_json_file(site_state_path('times.json'), [], 4)['last_record'] ?? null;
+    return in_array($mode, LAST_RECORD_MODES, true) ? $mode : 'pure';
+}
+
+function last_record_mode_save(string $mode): void
+{
+    if (!in_array($mode, LAST_RECORD_MODES, true)) throw new InvalidArgumentException(t('adm_bad_action'));
+    times_settings_put(['last_record' => $mode]);
+}
+
+// times.json holds both settings of the card Times: a save of one keeps the other (a damaged value is dropped)
+function times_settings_put(array $change): void
+{
+    $now = read_json_file(site_state_path('times.json'), [], 4);
+    $keep = [];
+    if (is_bool($now['seconds_tip'] ?? null)) $keep['seconds_tip'] = $now['seconds_tip'];
+    if (in_array($now['last_record'] ?? null, LAST_RECORD_MODES, true)) $keep['last_record'] = $now['last_record'];
+    write_site_file('times.json', json_encode(array_replace($keep, $change), JSON_THROW_ON_ERROR));
 }

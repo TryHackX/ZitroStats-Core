@@ -93,12 +93,14 @@ function page_head(string $title, string $active = '', string $description = '',
     // 7.5.0: the players' lists of maps (lib/lists.php); the groups of the menu put it after "All maps"
     if (lists_on()) $nav['lists'] = [t('ml_nav'), url(['p'=>'lists'])];
     $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
-    // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them the
-    // page keeps his requests while the players may ask for maps
+    // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them his requests
+    // while the players may ask for maps (7.12.2: their own page, pages/my-requests.php)
     $counts = [];
-    if (community_viewer() !== null && (notifications_ready() || requests_offered())) {
-        $nav['notifications'] = [t(notifications_ready() ? 'nt_title' : 'req_mine'), url(['p'=>'notifications'])];
-        if (notifications_ready()) $counts['notifications'] = [notify_unread(), 'nt_unread'];
+    if (community_viewer() !== null && notifications_ready()) {
+        $nav['notifications'] = [t('nt_title'), url(['p'=>'notifications'])];
+        $counts['notifications'] = [notify_unread(), 'nt_unread'];
+    } elseif (community_viewer() !== null && requests_offered()) {
+        $nav['notifications'] = [t('req_mine'), url(['p'=>'requests'])];
     }
     // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide; 7.6.0: and
     // the open reports of comments and messages (the link opens the queue that waits)

@@ -555,7 +555,28 @@ function requests_gc(): void
     if (community_ready() && has_table('zs_web_notifications')) {
         for ($i = 0; $i < 10 && q('DELETE FROM zs_web_notifications WHERE (seen>0 AND seen<?) OR created<? LIMIT 5000',
             [$now - NOTIFY_KEEP_SEEN_DAYS * 86400, $now - NOTIFY_KEEP_DAYS * 86400])->rowCount() === 5000; $i++);
+        // 7.12.2: the marks of 7.12.1's "Remove from the list" (rows of kind req_hide, written since 2026-12-15) go at the
+        // first clean-up after the upgrade: "My requests" keeps every request as history; until then the page of
+        // notifications leaves them out (pages/notifications.php NOTIFY_SKIP)
+        q("DELETE FROM zs_web_notifications WHERE kind='req_hide' LIMIT 5000");
     }
+}
+
+// 7.12.2: a request of his that waits for the game host or for a decision made another way is looked at now (the pages
+// of notifications and of "My requests")
+function requests_look_mine(string $owner): void
+{
+    if (requests_ready() && val("SELECT 1 FROM zs_web_requests r JOIN zs_web_request_votes v ON v.request_id=r.id AND v.owner=UNHEX(?)
+        WHERE r.state='open' OR (r.state='approved' AND r.result='') LIMIT 1", [$owner]) !== null) {
+        requests_sync();
+    }
+}
+
+// 7.12.2: whether the member's account sent or supports a request (the menu of the account keeps "My requests" after
+// the players may no longer ask for maps, while he has one)
+function requests_mine_any(string $owner): bool
+{
+    return requests_ready() && val('SELECT 1 FROM zs_web_request_votes WHERE owner=UNHEX(?) LIMIT 1', [$owner]) !== null;
 }
 
 // The note of the admin's tabs (Map rotation, Maps): the open requests of $kind for $sid, a link to decide them.
@@ -714,17 +735,19 @@ function notify_view(array $n): array
     $detail = trim((string) $n['detail']);
     $link = $map !== '' && $sid > 0 ? url(['s'=>$sid, 'p'=>'map', 'map'=>$map]) : '';
     $reason = $detail !== '' ? ' ' . t('blocked_reason', $detail) : '';
+    // 7.12.2: a decision of a request leads to "My requests" (pages/my-requests.php), where the request stays as history
+    $req = url(['p' => 'requests']);
     switch ((string) $n['kind']) {
-        case 'req_ok_rotation': return ['check', t('nt_rot_ok', $map, $server), $link];
-        case 'req_no_rotation': return ['reject', t('nt_rot_no', $map, $server) . $reason, $link];
-        case 'req_failed_rotation': return ['ban', t('nt_rot_failed', $map, $server), $link];
-        case 'req_ok_coop': return ['teams', t('nt_coop_ok', $map, $server), $link];
-        case 'req_no_coop': return ['reject', t('nt_coop_no', $map, $server) . $reason, $link];
-        case 'req_failed_coop': return ['ban', t('nt_coop_failed', $map, $server), $link];
+        case 'req_ok_rotation': return ['check', t('nt_rot_ok', $map, $server), $req];
+        case 'req_no_rotation': return ['reject', t('nt_rot_no', $map, $server) . $reason, $req];
+        case 'req_failed_rotation': return ['ban', t('nt_rot_failed', $map, $server), $req];
+        case 'req_ok_coop': return ['teams', t('nt_coop_ok', $map, $server), $req];
+        case 'req_no_coop': return ['reject', t('nt_coop_no', $map, $server) . $reason, $req];
+        case 'req_failed_coop': return ['ban', t('nt_coop_failed', $map, $server), $req];
         // 7.5.0: a map out of the rotation (approved: told once the game host removed it)
-        case 'req_ok_unrotate': return ['check', t('nt_unrot_ok', $map, $server), $link];
-        case 'req_no_unrotate': return ['reject', t('nt_unrot_no', $map, $server) . $reason, $link];
-        case 'req_failed_unrotate': return ['ban', t('nt_unrot_failed', $map, $server), $link];
+        case 'req_ok_unrotate': return ['check', t('nt_unrot_ok', $map, $server), $req];
+        case 'req_no_unrotate': return ['reject', t('nt_unrot_no', $map, $server) . $reason, $req];
+        case 'req_failed_unrotate': return ['ban', t('nt_unrot_failed', $map, $server), $req];
         // what the moderation did to the player's ratings: one rating by its name, several by their number
         case 'mod_hide': case 'mod_restore': case 'mod_approve':
             $many = (int) $detail > 1 || $map === '';

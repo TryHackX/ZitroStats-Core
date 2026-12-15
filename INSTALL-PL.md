@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.12.1
+## ZitroStats 7.12.2
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,14 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.12.1 do 7.12.2
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, proces rotacji map, proces w tle AntiFake i jego ustawienia, baza danych i ustawienia gry zostają jak w 7.12.0 (konsola dalej pokazuje `[ZitroStats] 7.12.0 started`).
+
+1. Wymień pliki strony; `pages/my-requests.php` i `lib/lang_7122.php` są nowe. Nie ma SQL do uruchomienia ani nowych uprawnień do nadania; procesu rotacji map ani procesu w tle AntiFake (`zitrostats-antifake`) nie trzeba uruchamiać ponownie.
+
+**Co się zmienia.** Kolumna **Ostatni rekord** na liście map Climb idzie za rekordem, który admin wybiera w **Admin → Ustawienia → Czasy**: PURE, a gdy go brak – SAVE (domyślnie); tylko PURE; tylko SAVE; SAVE, a gdy go brak – PURE; nowszy z PURE i SAVE (jak w 7.12.1) albo lepszy czas z PURE i SAVE, przy równych PURE – jedyna opcja, która porównuje czasy. Przy dacie jest dopisek PURE albo SAVE, domyślne sortowanie idzie za wyborem, a mapy bez tego rekordu są na końcu. Prośby o mapy przechodzą ze strony powiadomień na własną stronę **Moje prośby**, obok Powiadomień w menu konta: każda prośba wysłana albo poparta z konta, najnowsze najpierw, w każdym stanie, po 20 na stronę, z filtrem stanu; otwartą można wycofać, rozpatrzone zostają jako historia (przyciski **Usuń** i **Usuń rozpatrzone** z 7.12.1 znikają). Powiadomienie o decyzji prowadzi na tę stronę i można je usunąć jak każde inne. Znaczniki zapisane przez te przyciski (wiersze `zs_web_notifications` rodzaju `req_hide`) od razu znikają z powiadomień, a usuwa je cogodzinne sprzątanie strony. W panelu AntiFake listy **Multikont** są w karcie jak pozostałe listy, zabarwiony wiersz ma 8 px odstępu między krawędzią koloru a tekstem, a daty na listach nie łamią się w środku.
 
 ## Aktualizacja z 7.12.0 do 7.12.1
 

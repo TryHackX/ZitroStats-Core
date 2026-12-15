@@ -181,7 +181,8 @@ function af_when(?string $dt): string
     $age = max(0, af_game_now() - $t);
     $text = $age < 60 ? t('soc_now') : ($age < 3600 ? t('soc_ago_min', intdiv($age, 60)) : ($age < 86400 ? t('soc_ago_h', intdiv($age, 3600))
         : ($age < 2 * 86400 ? t('soc_ago_day') : ($age < 30 * 86400 ? t('soc_ago_days', intdiv($age, 86400)) : substr($dt, 0, 10)))));
-    return '<time datetime="' . h(str_replace(' ', 'T', substr($dt, 0, 19))) . '" title="' . h(substr($dt, 0, 16)) . '">' . h($text) . '</time>';
+    // 7.12.2: a date or "2 hours ago" in one piece (the cells of a table on a phone may break a word anywhere)
+    return '<time class="nowrap" datetime="' . h(str_replace(' ', 'T', substr($dt, 0, 19))) . '" title="' . h(substr($dt, 0, 16)) . '">' . h($text) . '</time>';
 }
 
 function af_day_text(string $day): string
@@ -261,8 +262,9 @@ function af_days_cell(array $p, string $nameA = '', string $nameB = ''): string
     $out = '<span class="af-days nowrap" title="' . h($title) . '">' . (int) $p['days_both'] . ' · ' . (int) $p['days_a'] . ' · ' . (int) $p['days_b'] . '</span>';
     foreach ($labels as $l) $out .= ' <span class="badge ' . ($l === 'never' ? 'warn' : 'info') . '">' . h(t('af_label_' . $l)) . '</span>';
     // 7.12.1: the first day of the pair's window, not of the archive: a year back, or the first whole day of the data of
-    // both accounts (af_pattern_from); the tooltip says so
-    return $out . '<br><span class="dim small" title="' . h(t('af_days_since_tip')) . '">' . h(t('af_days_since', $from)) . '</span>';
+    // both accounts (af_pattern_from); the tooltip says so. 7.12.2: the date never breaks ("2025-12-" / "16")
+    return $out . '<br><span class="dim small" title="' . h(t('af_days_since_tip')) . '">'
+        . str_replace("\x01", '<span class="nowrap">' . h($from) . '</span>', h(t('af_days_since', "\x01"))) . '</span>';
 }
 
 // 7.12.1: what a column means, in the tooltip of its sortable heading (order_header), before how to sort by it
@@ -1245,6 +1247,8 @@ function af_multi_pairs(string $tab): void
         . ($keep ? '<a class="clear" href="' . h(af_url('afmulti', ['tab' => $tab])) . '">' . h(t('af_clear_filters')) . '</a>' : '') . '</form>';
     $order = table_order(AF_PAIR_ORDER);
     $res = af_pairs($tab, $f + ['undone' => $f['undone'] === '1'], $order, get_int('page', 1));
+    // 7.12.2: the list in a card under the filters, as Players and Activity (it lay on the background of the page)
+    echo '<section class="card"><h2>' . site_icon('af_multi') . h(t('af_pairs_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
         echo af_empty($tab === 'watch' ? 'af_none_watch' : 'af_none_pairs', af_rules()['report']);
     } else {
@@ -1267,7 +1271,7 @@ function af_multi_pairs(string $tab): void
         $never = af_pairs_count('all', ['days' => 'never']);
         if ($never > 0) echo '<p class="small"><a href="' . h(af_url('afmulti', ['tab' => 'all', 'days' => 'never'])) . '">' . h(t('af_never_pairs', $never)) . '</a></p>';
     }
-    echo '<p class="dim small">' . h(t('af_days_note')) . '</p><p class="dim small">' . h(t('af_score_note')) . '</p>' . af_index_line();
+    echo '<p class="dim small">' . h(t('af_days_note')) . '</p><p class="dim small">' . h(t('af_score_note')) . '</p>' . af_index_line() . '</section>';
 }
 
 function af_multi_keys(string $tab): void
@@ -1275,12 +1279,14 @@ function af_multi_keys(string $tab): void
     $kind = $tab === 'computers' ? AF_KIND_COMPUTER : AF_KIND_ADDRESS;
     echo af_lead('af_multi_lead_' . $tab);
     $res = af_top_keys($kind, get_int('page', 1));
+    // 7.12.2: the list in a card, as the other lists of the panel
+    $k = $kind === AF_KIND_ADDRESS ? 'address' : 'computer';
+    echo '<section class="card"><h2>' . site_icon($kind === AF_KIND_ADDRESS ? 'map_pin' : 'database') . h(t($k === 'address' ? 'af_addresses_found' : 'af_computers_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
-        echo af_empty('af_none_keys');
+        echo af_empty('af_none_keys') . '</section>';
         return;
     }
     $full = af_reveal_active();
-    $k = $kind === AF_KIND_ADDRESS ? 'address' : 'computer';
     echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_value')) . '</th><th class="r">' . h(t('af_col_accounts')) . '</th><th>'
         . h(t('af_col_names')) . '</th><th>' . h(t('af_col_last')) . '</th>' . ($kind === AF_KIND_ADDRESS ? '<th>' . h(t('af_col_place')) . '</th>' : '') . '</tr></thead><tbody>';
     foreach ($res['rows'] as $r) {
@@ -1291,7 +1297,7 @@ function af_multi_keys(string $tab): void
             . '<td class="r">' . (int) $r['accounts'] . '</td><td>' . implode(', ', $names) . ($more > 0 ? ' ' . h(t('af_and_more', $more)) : '') . '</td><td>' . af_when($r['last_used']) . '</td>'
             . ($kind === AF_KIND_ADDRESS ? '<td>' . af_place($r['geo'], $full) . '</td>' : '') . '</tr>';
     }
-    echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afmulti', 'tab' => $tab]);
+    echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afmulti', 'tab' => $tab]) . '</section>';
 }
 
 function af_multi_places(): void
@@ -1322,8 +1328,10 @@ function af_multi_places(): void
         echo '</section>';
     }
     $res = af_place_groups($days, $country, $min, get_int('page', 1));
+    // 7.12.2: the list in a card, as the other lists of the panel
+    echo '<section class="card"><h2>' . site_icon('map_pin') . h(t('af_places_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
-        echo af_empty('af_none_places');
+        echo af_empty('af_none_places') . '</section>';
         return;
     }
     echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_place')) . '</th><th>' . h(t('af_col_isp')) . '</th><th class="r">'
@@ -1334,7 +1342,7 @@ function af_multi_places(): void
             . ($r['big'] ? '<span class="dim">' . h(t('af_place_big')) . '</span>' : '<a class="btn small" href="' . h(url($params + ['place' => (int) $r['place_id']]) . '#af-place') . '">' . h(t('af_show')) . '</a>')
             . '</td></tr>';
     }
-    echo '</tbody></table></div>' . pager($res['page'], $res['pages'], $params);
+    echo '</tbody></table></div>' . pager($res['page'], $res['pages'], $params) . '</section>';
 }
 
 // the pairs of a place (or any few accounts) with their hints
@@ -1879,6 +1887,7 @@ function af_system_log(): void
         . af_select('days', t('af_f_period'), ['0' => t('af_span_all'), '1' => t('af_span_24h'), '7' => t('af_span_days', 7), '30' => t('af_span_days', 30)], $f['days'])
         . '<label class="af-field">' . h(t('af_log_value')) . ' <input type="search" name="value" maxlength="64" value="' . h($f['value']) . '" autocomplete="off"></label>'
         . '<button type="submit">' . site_icon('filters') . h(t('af_filter')) . '</button></form>';
+    echo '<section class="card"><h2>' . site_icon('af_system') . h(t('af_log_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) echo af_empty('af_log_empty');
     else {
         echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_when')) . '</th><th>' . h(t('af_col_who')) . '</th><th>' . h(t('af_col_action')) . '</th><th>'
@@ -1892,5 +1901,5 @@ function af_system_log(): void
         $keep = array_filter(['who' => $f['who'], 'action' => $f['action'], 'days' => $f['days'], 'v' => $saved !== null ? $token : ''], static fn(string $v): bool => $v !== '' && $v !== '0');
         echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afsystem', 'tab' => 'log'] + $keep);
     }
-    echo '<p class="dim small">' . h(t('af_log_note', (int) af_site_set('audit_days'))) . '</p>';
+    echo '<p class="dim small">' . h(t('af_log_note', (int) af_site_set('audit_days'))) . '</p></section>';
 }

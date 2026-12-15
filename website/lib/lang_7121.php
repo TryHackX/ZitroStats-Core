@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 // 7.12.1: map packages of servers with shared map files (pages/map-packages.php), the date of the last record of the
-// climb maps (pages/public.php), one notification and a decided request off the list (pages/notifications.php), the
+// climb maps (pages/public.php), one notification deleted (pages/notifications.php; the decided requests off the list
+// went in 7.12.2, the page "My requests" keeps them as history), the
 // time and the pages of "My AntiFake data" (pages/account_antifake.php), the days and the last plays of a pair and the
 // journal in words (pages/antifake.php)
 function lang_words_7121(): array
@@ -21,13 +22,6 @@ function lang_words_7121(): array
         'nt_delete_one' => 'Delete this notification',
         'nt_deleted' => 'Notification deleted.',
         'nt_gone' => 'This notification is gone already.',
-        'req_hide' => 'Remove',
-        'req_hide_title' => 'Remove %s from your list (your support stays counted)',
-        'req_hidden' => 'Removed from your list.',
-        'req_hide_all' => 'Remove the decided ones',
-        'req_hide_all_q' => 'Remove every decided request from your list? The open ones stay.',
-        'req_hidden_all' => 'Decided requests removed from your list: %s.',
-        'req_mine_help_hide' => 'The open ones and the ones decided in the last 60 days. A decided one can be removed from the list.',
         'af_own_made' => 'Prepared %1$s (%2$s); kept until %3$s.',
         'af_own_refresh' => 'Ask again',
         'af_own_left' => 'Requests left this hour: %1$s of %2$s.',
@@ -61,13 +55,6 @@ function lang_words_7121(): array
         'nt_delete_one' => 'Usuń to powiadomienie',
         'nt_deleted' => 'Usunięto powiadomienie.',
         'nt_gone' => 'Tego powiadomienia już nie ma.',
-        'req_hide' => 'Usuń',
-        'req_hide_title' => 'Usuń %s ze swojej listy (Twój głos zostaje policzony)',
-        'req_hidden' => 'Usunięto z Twojej listy.',
-        'req_hide_all' => 'Usuń rozpatrzone',
-        'req_hide_all_q' => 'Usunąć ze swojej listy wszystkie rozpatrzone prośby? Otwarte zostaną.',
-        'req_hidden_all' => 'Usunięto z listy rozpatrzone prośby: %s.',
-        'req_mine_help_hide' => 'Otwarte i rozpatrzone w ciągu ostatnich 60 dni. Rozpatrzoną możesz usunąć z listy.',
         'af_own_made' => 'Przygotowane %1$s (%2$s); ważne do %3$s.',
         'af_own_refresh' => 'Pobierz ponownie',
         'af_own_left' => 'Pozostałe prośby w tej godzinie: %1$s z %2$s.',

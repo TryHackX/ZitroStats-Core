@@ -1,6 +1,7 @@
 <?php
 // Admin: Settings - the features of the site an admin turns on and tunes: the tab "All maps" (lib/allmaps.php),
-// the chat of the website (lib/webchat.php) and, since 7.9.0, the seconds of a time in a tooltip (assets/app.js).
+// the chat of the website (lib/webchat.php) and, since 7.9.0, the seconds of a time in a tooltip (assets/app.js); since
+// 7.12.2 also the record of the column "Last record" of the climb maps (pages/public.php).
 declare(strict_types=1);
 
 function admin_settings(): void
@@ -33,6 +34,8 @@ function admin_settings(): void
                 webchat_save_settings(post_str('on', 1) === '1', $values);
                 flash('ok', t('webchat_saved'));
             } elseif ($action === 'times') {
+                // 7.12.2: the record of the column "Last record" of the climb maps, checked before anything is saved
+                last_record_mode_save(post_str('last_record', 12));
                 sec_tips_save(post_str('sec_tip', 1) === '1');
                 flash('ok', t('times_saved'));
             } elseif ($action === 'pack_build') {
@@ -159,13 +162,21 @@ function webchat_settings_card(array $target): void
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }
 
-// 7.9.0: the times of runs and records: their seconds in a tooltip (assets/app.js), on by default
+// 7.9.0: the times of runs and records: their seconds in a tooltip (assets/app.js), on by default. 7.12.2: which record
+// the column "Last record" of the list of climb maps and its default order go by (lib/site_settings.php last_record_mode)
 function times_settings_card(array $target): void
 {
+    $mode = last_record_mode();
     echo '<section class="card settings-card" id="times"><h2>' . site_icon('timer') . ' ' . h(t('times_title')) . '</h2>'
         . '<p class="dim">' . h(t('times_help')) . '</p>'
         . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field()
         . '<input type="hidden" name="action" value="times">'
-        . '<label class="check"><input type="checkbox" name="sec_tip" value="1"' . (sec_tips_on() ? ' checked' : '') . '> ' . h(t('times_sec_tip')) . '</label>'
+        . '<label class="check"><input type="checkbox" name="sec_tip" value="1"' . (sec_tips_on() ? ' checked' : '') . '> <span>' . h(t('times_sec_tip')) . '</span></label>'
+        . '<fieldset class="settings-choice"><legend>' . h(t('times_last_record')) . '</legend>';
+    foreach (LAST_RECORD_MODES as $m) {
+        echo '<label class="check"><input type="radio" name="last_record" value="' . $m . '"' . ($m === $mode ? ' checked' : '') . '> '
+            . h(t('times_last_record_' . $m)) . '</label>';
+    }
+    echo '<small class="dim">' . h(t('times_last_record_help')) . '</small></fieldset>'
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }

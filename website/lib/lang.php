@@ -48,10 +48,11 @@ function site_translations(): array
     require_once __DIR__ . '/lang_antifake.php';
     require_once __DIR__ . '/lang_fightlog.php';
     require_once __DIR__ . '/lang_7121.php';
+    require_once __DIR__ . '/lang_7122.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
         lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760(),
         lang_words_761(), lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790(), lang_words_antifake(), lang_words_fightlog(),
-        lang_words_7121());
+        lang_words_7121(), lang_words_7122());
 }
 
 function lang_words(): array
@@ -1300,7 +1301,7 @@ function lang_words_720(): array
         'req_confirm_reject'=>'Reject the request for %s? The players who asked get a notification with the reason.',
         'req_reason'=>'Reason (optional)', 'req_state_open'=>'Open', 'req_state_approved'=>'Approved', 'req_state_rejected'=>'Rejected',
         'req_state_failed'=>'Failed', 'req_waits_server'=>'waiting for the game server', 'req_result_ok'=>'done', 'req_failed_note'=>'The game server could not do it; the moderators see why.',
-        'req_mine'=>'Your requests', 'req_mine_help'=>'The open ones and the ones decided in the last 60 days.',
+        'req_mine'=>'My requests', 'req_mine_help'=>'Every request your account sent or supports, the newest first. An open one can be withdrawn; a decided one stays here as history for a year.',
         'req_mine_empty'=>'No requests yet. Request a map from its page or from All maps.',
         'req_withdraw'=>'Withdraw', 'req_withdraw_question'=>'Withdraw your request for %s?', 'req_withdrawn'=>'Withdrawn: %s.',
         'req_coop_asked'=>'coop requested · %d', 'req_coop_asked_hint'=>'Players asked to mark this map as coop: choose coop and save, they get a notification.',
@@ -1403,7 +1404,7 @@ function lang_words_720(): array
         'req_confirm_reject'=>'Odrzucić prośbę o mapę %s? Proszący dostaną powiadomienie z powodem.',
         'req_reason'=>'Powód (opcjonalnie)', 'req_state_open'=>'Otwarte', 'req_state_approved'=>'Zatwierdzone', 'req_state_rejected'=>'Odrzucone',
         'req_state_failed'=>'Nieudane', 'req_waits_server'=>'czeka na serwer gry', 'req_result_ok'=>'gotowe', 'req_failed_note'=>'Serwer gry nie mógł tego zrobić; moderatorzy widzą powód.',
-        'req_mine'=>'Twoje prośby', 'req_mine_help'=>'Otwarte i rozpatrzone w ciągu ostatnich 60 dni.',
+        'req_mine'=>'Moje prośby', 'req_mine_help'=>'Każda prośba wysłana albo poparta z Twojego konta, najnowsze najpierw. Otwartą można wycofać; rozpatrzona zostaje tu jako historia przez rok.',
         'req_mine_empty'=>'Brak próśb. O mapę poprosisz z jej strony albo ze Wszystkich map.',
         'req_withdraw'=>'Wycofaj', 'req_withdraw_question'=>'Wycofać prośbę o mapę %s?', 'req_withdrawn'=>'Wycofano: %s.',
         'req_coop_asked'=>'prośba o coop · %d', 'req_coop_asked_hint'=>'Gracze proszą o oznaczenie tej mapy jako coop: wybierz coop i zapisz, dostaną powiadomienie.',

@@ -14,7 +14,7 @@ function h($s): string { return htmlspecialchars((string) $s, ENT_QUOTES); }
 function af_game_now(): int { return (int) af_unix('2026-12-15 20:00:00'); }
 function af_today(): string { return '2026-12-15'; }
 $src = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
-foreach (['af_log_detail', 'af_th_tip', 'af_when_day', 'af_days_cell'] as $fn) {
+foreach (['af_log_detail', 'af_th_tip', 'af_when_day', 'af_when', 'af_days_cell'] as $fn) {
     check(preg_match('/\nfunction ' . $fn . '\(.*?\n}\n/s', $src, $m) === 1, "$fn is in pages/antifake.php");
     eval($m[0]);
 }
@@ -46,6 +46,9 @@ $GLOBALS['ZS_LANG'] = 'pl';
 $cell = af_days_cell(['days_from' => '2025-12-16', 'days_both' => 0, 'days_a' => 1, 'days_b' => 0, 'day_turns' => 0, 'days_skipped' => 0], 'Ola', 'Ala');
 ok(str_contains($plain($cell), '0 · 1 · 0') && str_contains($plain($cell), 'liczone od 2025-12-16'), 'the days: 0 · 1 · 0, "liczone od" the window\'s first day');
 ok(str_contains($cell, 'title="Okno pary: ostatnie 12 miesięcy'), 'the window explained in the tooltip of the date');
+// 7.12.2: the date in one piece (it broke into "2025-12-" / "16" in a narrow cell); a time of the lists too
+ok(str_contains($cell, 'liczone od <span class="nowrap">2025-12-16</span>'), 'the first day of the window never breaks');
+ok(str_starts_with(af_when('2026-12-08 18:45:10'), '<time class="nowrap" '), 'a time of a list ("2 godz. temu", a date) never breaks');
 $th = af_th_tip('<th scope="col"><a class="order-link" href="?x" title="Sort">Dni (razem · A · B)</a></th>', t('af_col_days_tip'));
 ok(str_contains($th, 'title="Dni z grą w oknie: oba konta tego samego dnia · tylko konto A · tylko konto B · Sort"'), 'the heading of the days says what the three numbers are');
 ok(t('af_col_days_abc') === 'Dni (razem · A · B)', 'and names them');

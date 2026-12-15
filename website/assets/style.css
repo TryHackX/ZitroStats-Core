@@ -2966,3 +2966,28 @@ tr.fl-lethal.fl-hl td { background: rgba(193, 18, 31, .13); }
 .afpub-own-pages .pager { margin: 0; }
 .af-set-bar { margin-bottom: 18px; }
 td.map-record-at { font-variant-numeric: tabular-nums; }
+/* 7.12.2: the record the date comes from (PURE or SAVE) beside it; the choice of Admin -> Settings -> Times in a frame */
+td.map-record-at .mode { margin-inline-start: .3rem; }
+.settings-choice { display: grid; gap: .55rem; margin: 0; border: 1px solid var(--line); border-radius: .5rem; padding: .55rem .8rem .8rem; min-width: 0; }
+.settings-choice legend { padding: 0 .3rem; color: var(--dim); font-size: .8125rem; }
+.settings-choice small { line-height: 1.4; }
+/* 7.12.2: a table with tinted rows (a record, the current or the picked entry, the confidence of a visit, a suspect pair,
+   a looser setting, a lethal or a marked fight, the entry edited) keeps 8 px between the tint's edge and the text of its
+   first and last column. In a card the cells at the sides have no padding (table.list above), so the tint touched the
+   text ("2 godz. temu" on the edge of the red, Activity -> Visits). Every row of such a table, so its columns stay in
+   line; a table of cards on a phone (stack-sm) has the padding of its rows already. */
+.card:not(.flush) table.list:not(.stack-sm):has(> tbody > tr:is(.best, .editing, .data-current, .data-picked, .af-conf-hi, .af-conf-mid, .af-suspect, .af-less, .fl-lethal, .fl-hl)) tr > :first-child { padding-left: 8px; }
+.card:not(.flush) table.list:not(.stack-sm):has(> tbody > tr:is(.best, .editing, .data-current, .data-picked, .af-conf-hi, .af-conf-mid, .af-suspect, .af-less, .fl-lethal, .fl-hl)) tr > :last-child { padding-right: 8px; }
+@media not all and (max-width: 36rem) {
+  .card:not(.flush) table.list.stack-sm:has(> tbody > tr:is(.best, .editing, .data-current, .data-picked, .af-conf-hi, .af-conf-mid, .af-suspect, .af-less, .fl-lethal, .fl-hl)) tr > :first-child { padding-left: 8px; }
+  .card:not(.flush) table.list.stack-sm:has(> tbody > tr:is(.best, .editing, .data-current, .data-picked, .af-conf-hi, .af-conf-mid, .af-suspect, .af-less, .fl-lethal, .fl-hl)) tr > :last-child { padding-right: 8px; }
+}
+/* a looser setting as a card on a phone: its colour on the whole card, not on each of its fields (as the rows above) */
+@media (max-width: 36rem) {
+  .af-set-review tr.af-less td { background: none; }
+  .af-set-review tr.af-less { background: rgba(193, 18, 31, .06); }
+}
+/* 7.12.2: My requests: the filter of the states above the list; the count of the chosen state in the chip's own colour
+   (grey on the filled chip could hardly be read) */
+.req-filters { margin: .25rem 0 .75rem; }
+.req-filters .chip.on .dim { color: inherit; }
