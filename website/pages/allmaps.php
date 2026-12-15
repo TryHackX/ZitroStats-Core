@@ -51,15 +51,17 @@ function page_allmaps(): void
     $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort];
 
     // the rotation's package form, as on the map rotation page (7.4.0): it posts there, its receipt comes back here
-    $dir = rotation_dir($sid);
+    // (7.12.1: the package of a server with shared map files goes to their lead, which holds its receipt)
     $receipt = get_str('receipt', 64);
-    if ($receipt !== '' && (!$dir || !rotation_owns_receipt($sid, $receipt))) {
+    $receiptSid = $receipt !== '' ? rotation_receipt_server([$sid], $receipt) : null;
+    $dir = $receiptSid !== null ? rotation_dir($receiptSid) : null;
+    if ($receipt !== '' && !$dir) {
         page_error(404, t('not_found'));
         return;
     }
     // creating the one-use challenge requires the open session: page_head releases it
     ob_start();
-    if ($dir) rotation_upload_form($sid, rotation_policy($sid), 'allmaps');
+    rotation_upload_form([$sid], 'allmaps');
     $uploadForm = ob_get_clean();
 
     // thousands of pages of filters and orders are no pages for a search engine
@@ -68,7 +70,7 @@ function page_allmaps(): void
     page_head($title, 'allmaps');
     echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . ' <small>' . h(server_name()) . '</small></h1>';
     echo '<p class="dim allmaps-intro">' . h(t('allmaps_intro')) . '</p>';
-    if ($receipt !== '') rotation_receipt_card($dir, $sid, $receipt);
+    if ($receipt !== '') rotation_receipt_card($dir, $receiptSid, $receipt);
     echo $uploadForm;
     if ($uploadForm !== '' || $receipt !== '') echo '<script defer src="' . h(asset('map-packages.js')) . '"></script>';
     allmaps_pack_bar($sid);

@@ -1,8 +1,16 @@
-# ZitroStats 7.12.0 installation and upgrade guide
+# ZitroStats 7.12.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.12.0 to 7.12.1
+
+Only the website changes. The library, `main.pas`, the map rotation worker, the AntiFake worker and its settings, the database and the settings of the game stay as in 7.12.0 (the console still shows `[ZitroStats] 7.12.0 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website). There is no SQL to run and there are no new grants to apply; the map rotation worker and the AntiFake worker (`zitrostats-antifake`) need no restart.
+
+**What changes.** Map packages of servers with shared map files (**Admin → Servers → Map files**): the page of every shared server and the view of all servers take a package. It goes for review to the lead of the shared servers (the lowest ID, which holds every file), and the lead's upload policy decides who may send one; a view of several servers whose packages go to different servers asks where to send it. When the lead approves a package, the other shared servers are ticked already and get its maps as hard links to the lead's files. The upload policy and the map submissions of another shared server say so and link to the lead's. The list of Climb maps shows when each map's last record was set (the newer of PURE and SAVE) and lists the newest first by default; every other order stays. Each notification can be deleted on its own, and a decided request (approved, rejected or failed) can be removed from **Your requests**, one or all of them; the support it counted stays. **My AntiFake data** says when the answer was made and until when it is kept, can be asked for again within the 3 requests an hour (it says how many are left, or when the next one is possible), and shows the names and the visits of an account in pages. In the AntiFake panel the search of **Settings** keeps its distance from the card below it; **Multi-accounts → Worth a look** names the three numbers of **Days** (both · A · B), says that the date under them is the first day of the pair's window (not of the archive), and shows the last plays of A and B as days with the time in a tooltip; **System → Journal** shows the switches of the site and the players' requests for their own data in words.
 
 ## Upgrade from 7.11.0 to 7.12.0
 

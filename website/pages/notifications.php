@@ -14,6 +14,47 @@ function notifications_url(array $params = []): string
     return url(['p' => 'notifications'] + $params);
 }
 
+// 7.12.1: a decided request a member took off his list ("Remove from the list" in Your requests) is a row of
+// zs_web_notifications of this kind (detail: the request's id, seen at once): the website may only add and delete
+// votes, and his vote stays (its count, the notice of the game host's answer). The rows of this kind are never shown,
+// counted or deleted as notifications; community_gc removes them 90 days after (the list shows 60 days).
+const NOTIFY_HIDE_KIND = 'req_hide';
+const NOTIFY_SKIP = " AND kind<>'req_hide'";
+
+function notifications_hide_ready(): bool
+{
+    return requests_ready() && has_table('zs_web_notifications');
+}
+
+// the IDs of the requests the member took off his list, as " AND r.id NOT IN (...)" ('' for none): integers read first,
+// so no text column is compared with a number turned into text (whose collation is the connection's, not the table's)
+function notifications_hidden_sql(string $owner): string
+{
+    $ids = [];
+    foreach (rows('SELECT detail FROM zs_web_notifications WHERE owner=UNHEX(?) AND kind=?', [$owner, NOTIFY_HIDE_KIND]) as $r) {
+        if (preg_match('/^[1-9][0-9]{0,18}$/D', (string) $r['detail'])) $ids[(int) $r['detail']] = true;
+    }
+    return $ids ? ' AND r.id NOT IN (' . implode(',', array_keys($ids)) . ')' : '';
+}
+
+// takes the decided requests $ids the member supports off his list ([] = every decided one he still sees); the number
+function notifications_hide_requests(string $owner, array $ids = []): int
+{
+    $where = "v.owner=UNHEX(?) AND r.state<>'open' AND r.decided_at>?" . notifications_hidden_sql($owner);
+    $args = [$owner, time() - 60 * 86400];
+    if ($ids) {
+        $where .= ' AND r.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';
+        $args = array_merge($args, array_map('intval', $ids));
+    }
+    $found = array_map('intval', array_column(rows("SELECT r.id FROM zs_web_requests r JOIN zs_web_request_votes v ON v.request_id=r.id WHERE $where LIMIT 200", $args), 'id'));
+    $now = time();
+    foreach ($found as $id) {
+        q('INSERT INTO zs_web_notifications (owner, created, seen, kind, server_id, target, detail) VALUES (UNHEX(?), ?, ?, ?, 0, ?, ?)',
+            [$owner, $now, $now, NOTIFY_HIDE_KIND, '', (string) $id]);
+    }
+    return count($found);
+}
+
 function page_notifications(): void
 {
     header('Cache-Control: private, no-store');
@@ -36,7 +77,7 @@ function page_notifications(): void
     // 7.6.0: comments and friends too
     $filter = get_str('f', 8);
     if (!in_array($filter, array_merge([''], array_keys(notifications_filters())), true)) $filter = '';
-    $where = notifications_where($filter);
+    $where = NOTIFY_SKIP . notifications_where($filter);
     $total = $notify ? (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]) : 0;
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), NOTIFY_PER_PAGE);
     $items = $total ? rows('SELECT * FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' ORDER BY id DESC LIMIT ?, ?', [$owner, $off, $per]) : [];
@@ -142,7 +183,11 @@ function notifications_list(array $items, int $total, int $page, int $pages, str
             echo '<li class="notify-item ' . $tone . ((int) $n['seen'] === 0 ? ' unread' : '') . '"><span class="notify-icon" aria-hidden="true">' . site_icon($icon) . '</span>'
                 . '<div class="notify-body"><p>' . h($text) . '</p>' . notify_more($view) . '<small class="dim">' . h(community_date((int) $n['created']))
                 . ((int) $n['seen'] === 0 ? ' · <strong class="notify-new">' . h(t('nt_new')) . '</strong>' : '') . '</small></div>'
-                . ($link !== '' ? '<a class="btn small" href="' . h($link) . '">' . h(t('nt_open')) . '</a>' : '') . '</li>';
+                . ($link !== '' ? '<a class="btn small" href="' . h($link) . '">' . h(t('nt_open')) . '</a>' : '')
+                // 7.12.1: every notification can go on its own (before, only "Delete all" of the list)
+                . '<form method="post" class="notify-del" action="' . h(notifications_url(($filter !== '' ? ['f' => $filter] : []) + ($page > 1 ? ['page' => $page] : []))) . '">'
+                . csrf_field() . '<input type="hidden" name="op" value="delete"><input type="hidden" name="id" value="' . (int) $n['id'] . '">'
+                . '<button type="submit" class="small" title="' . h(t('nt_delete_one')) . '" aria-label="' . h(t('nt_delete_one')) . '">' . site_icon('reject') . '</button></form></li>';
         }
         echo '</ul>' . pager($page, $pages, ['p' => 'notifications'] + ($filter !== '' ? ['f' => $filter] : []));
     }
@@ -162,8 +207,26 @@ function notifications_post(array $viewer): void
             $where = notifications_clear_where($filter);
             if ($where === null) throw new CommunityRefusal(400, t('failed'));
             if (isset(notifications_filters()[$filter])) $back = ['f' => $filter];
-            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
+            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . NOTIFY_SKIP . $where, [$owner]);
             flash('ok', t('nt_cleared'));
+        } elseif ($op === 'delete' && notifications_ready()) {
+            // 7.12.1: one notification of his, of any kind; the list goes back to the filter and the page it was on
+            $id = post_str('id', 20);
+            $filter = get_str('f', 8);
+            if (isset(notifications_filters()[$filter])) $back['f'] = $filter;
+            if (get_int('page', 1) > 1) $back['page'] = get_int('page', 1);
+            if (!preg_match('/^[1-9][0-9]{0,19}$/D', $id)
+                || !q('DELETE FROM zs_web_notifications WHERE id=? AND owner=UNHEX(?)' . NOTIFY_SKIP, [$id, $owner])->rowCount()) {
+                throw new CommunityRefusal(404, t('nt_gone'));
+            }
+            flash('ok', t('nt_deleted'));
+        } elseif (($op === 'reqhide' || $op === 'reqall') && notifications_hide_ready()) {
+            // 7.12.1: a decided request off his list (his vote and its count stay), or every decided one he sees
+            $id = post_str('rid', 10);
+            if ($op === 'reqhide' && !preg_match('/^[1-9][0-9]{0,9}$/D', $id)) throw new CommunityRefusal(404, t('req_gone'));
+            $n = notifications_hide_requests($owner, $op === 'reqhide' ? [(int) $id] : []);
+            if ($op === 'reqhide' && $n === 0) throw new CommunityRefusal(409, t('req_gone'));
+            flash('ok', $op === 'reqhide' ? t('req_hidden') : t('req_hidden_all', $n));
         } elseif ($op === 'withdraw' && requests_ready()) {
             $id = post_str('rid', 10);
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $id)) throw new CommunityRefusal(404, t('req_gone'));
@@ -190,10 +253,17 @@ function notifications_post(array $viewer): void
 // ($titled: under the notifications, with a title of their own; alone the page's title names them).
 function notifications_requests(string $owner, bool $titled = true): void
 {
+    // 7.12.1: without the decided ones he took off his list (NOTIFY_HIDE_KIND)
+    $hide = notifications_hide_ready();
     $items = rows("SELECT r.*, (SELECT COUNT(*) FROM zs_web_request_votes x WHERE x.request_id=r.id) AS votes FROM zs_web_requests r
-        JOIN zs_web_request_votes v ON v.request_id=r.id AND v.owner=UNHEX(?) WHERE r.state='open' OR r.decided_at>?
-        ORDER BY r.state='open' DESC, GREATEST(r.created, r.decided_at) DESC LIMIT 100", [$owner, time() - 60 * 86400]);
-    echo '<section class="card my-requests">' . ($titled ? '<h2>' . h(t('req_mine')) . '</h2>' : '') . '<p class="dim small">' . h(t('req_mine_help')) . '</p>';
+        JOIN zs_web_request_votes v ON v.request_id=r.id AND v.owner=UNHEX(?) WHERE (r.state='open' OR r.decided_at>?)"
+        . ($hide ? notifications_hidden_sql($owner) : '')
+        . " ORDER BY r.state='open' DESC, GREATEST(r.created, r.decided_at) DESC LIMIT 100", [$owner, time() - 60 * 86400]);
+    $decided = $hide ? count(array_filter($items, static fn(array $r): bool => (string) $r['state'] !== 'open')) : 0;
+    $all = $decided > 1 ? '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t('req_hide_all_q')) . '">' . csrf_field()
+        . '<input type="hidden" name="op" value="reqall"><button type="submit" class="small">' . site_icon('delete') . h(t('req_hide_all')) . '</button></form>' : '';
+    echo '<section class="card my-requests">' . ($titled || $all !== '' ? '<div class="card-head">' . ($titled ? '<h2>' . h(t('req_mine')) . '</h2>' : '<span></span>') . $all . '</div>' : '')
+        . '<p class="dim small">' . h(t($hide ? 'req_mine_help_hide' : 'req_mine_help')) . '</p>';
     if (!$items) {
         echo '<p class="dim">' . h(t('req_mine_empty')) . '</p></section>';
         return;
@@ -212,6 +282,12 @@ function notifications_requests(string $owner, bool $titled = true): void
             $action = '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t('req_withdraw_question', (string) $r['name'])) . '">' . csrf_field()
                 . '<input type="hidden" name="op" value="withdraw"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">'
                 . '<button type="submit" class="small">' . site_icon('reject') . h(t('req_withdraw')) . '</button></form>';
+        } elseif ($hide) {
+            // 7.12.1: a decided request off his list
+            $action = '<form method="post" action="' . h(notifications_url()) . '">' . csrf_field()
+                . '<input type="hidden" name="op" value="reqhide"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">'
+                . '<button type="submit" class="small" title="' . h(t('req_hide_title', (string) $r['name'])) . '" aria-label="' . h(t('req_hide_title', (string) $r['name'])) . '">'
+                . site_icon('delete') . h(t('req_hide')) . '</button></form>';
         }
         echo '<tr><td><a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => (string) $r['name']])) . '">' . h((string) $r['name']) . '</a></td>'
             . '<td>' . request_kind_badge($k) . '</td>'

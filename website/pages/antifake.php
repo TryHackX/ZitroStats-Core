@@ -260,7 +260,28 @@ function af_days_cell(array $p, string $nameA = '', string $nameB = ''): string
         (int) $p['day_turns']) . ((int) $p['days_skipped'] > 0 ? ' ' . t('af_days_skipped', (int) $p['days_skipped']) : '');
     $out = '<span class="af-days nowrap" title="' . h($title) . '">' . (int) $p['days_both'] . ' · ' . (int) $p['days_a'] . ' · ' . (int) $p['days_b'] . '</span>';
     foreach ($labels as $l) $out .= ' <span class="badge ' . ($l === 'never' ? 'warn' : 'info') . '">' . h(t('af_label_' . $l)) . '</span>';
-    return $out . '<br><span class="dim small">' . h(t('af_days_since', $from)) . '</span>';
+    // 7.12.1: the first day of the pair's window, not of the archive: a year back, or the first whole day of the data of
+    // both accounts (af_pattern_from); the tooltip says so
+    return $out . '<br><span class="dim small" title="' . h(t('af_days_since_tip')) . '">' . h(t('af_days_since', $from)) . '</span>';
+}
+
+// 7.12.1: what a column means, in the tooltip of its sortable heading (order_header), before how to sort by it
+function af_th_tip(string $th, string $tip): string
+{
+    return (string) preg_replace_callback('/ title="([^"]*)"/', static fn(array $m): string => ' title="' . h($tip) . ' · ' . $m[1] . '"', $th, 1);
+}
+
+// 7.12.1: a date of the column "Last (A / B)": the day always (a column of the same kind of values), the time and how
+// long ago in the tooltip
+function af_when_day(?string $dt): string
+{
+    if ($dt === null || $dt === '' || strpos($dt, '0000') === 0) return '<span class="dim">—</span>';
+    $t = af_unix(substr($dt, 0, 19));
+    if ($t === null) return '<span class="dim">—</span>';
+    $age = max(0, af_game_now() - $t);
+    $ago = $age < 60 ? t('soc_now') : ($age < 3600 ? t('soc_ago_min', intdiv($age, 60)) : ($age < 86400 ? t('soc_ago_h', intdiv($age, 3600))
+        : ($age < 2 * 86400 ? t('soc_ago_day') : t('soc_ago_days', intdiv($age, 86400)))));
+    return '<time class="nowrap" datetime="' . h(str_replace(' ', 'T', substr($dt, 0, 19))) . '" title="' . h(substr($dt, 0, 16) . ' · ' . $ago) . '">' . h(substr($dt, 0, 10)) . '</time>';
 }
 
 // the verdict of a pair and the buttons of M2 (inactive until AntiFake 2.2.0 takes verdicts from the website)
@@ -1230,12 +1251,12 @@ function af_multi_pairs(string $tab): void
         $th = static fn(string $k, string $label, string $class = ''): string => order_header($k, $label, $order, $params, $class);
         echo '<div class="scroll"><table class="list stack-sm af-table af-pairs"><thead><tr><th>' . h(t('af_col_a')) . '</th><th>' . h(t('af_col_b')) . '</th>'
             . $th('score', t('af_col_score')) . '<th>' . h(t('af_col_why')) . '</th>' . $th('handovers', t('af_col_handovers'), 'r') . $th('overlaps', t('af_col_overlaps'), 'r')
-            . $th('days', t('af_col_days')) . $th('last', t('af_col_last_ab')) . '<th>' . h(t('af_col_verdict')) . '</th></tr></thead><tbody>';
+            . af_th_tip($th('days', t('af_col_days_abc')), t('af_col_days_tip')) . af_th_tip($th('last', t('af_col_last_ab')), t('af_col_last_ab_tip')) . '<th>' . h(t('af_col_verdict')) . '</th></tr></thead><tbody>';
         foreach ($res['rows'] as $r) {
             echo '<tr><td class="cell-main">' . af_acc((int) $r['a'], (string) $r['a_name']) . '</td><td>' . af_acc((int) $r['b'], (string) $r['b_name']) . '</td><td>'
                 . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses']) . '</td>'
                 . '<td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['handovers'] . '</td><td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['overlaps'] . '</td>'
-                . '<td>' . af_days_cell($r, (string) $r['a_name'], (string) $r['b_name']) . '</td><td>' . af_when($r['a_last']) . ' / ' . af_when($r['b_last']) . '</td>'
+                . '<td>' . af_days_cell($r, (string) $r['a_name'], (string) $r['b_name']) . '</td><td>' . af_when_day($r['a_last']) . ' / ' . af_when_day($r['b_last']) . '</td>'
                 . '<td>' . af_verdict_cell((int) ($r['verdict'] ?? 0), $r['decided_by'] ?? null, (int) $r['a'], (int) $r['b'], af_back_key('afmulti', $tab),
                 isset($r['decided']) ? (string) $r['decided'] : null) . '</td></tr>';
         }
@@ -1814,6 +1835,30 @@ function af_system_privacy(): void
         . admin_reauth_guard(true, 'privacy') . '<button class="primary" name="do" value="privacy">' . site_icon('save') . h(t('af_save')) . '</button></form></section>';
 }
 
+// 7.12.1: the detail of a journal entry in words of the page's language where the panel wrote keys: the switches of the
+// panel ("pub_visitors=1 pub_unknown_ok=0 rows=100 own_view=1"), its privacy ("mask=1 reveal=10 audit=90"), a resend,
+// and the worker's "ask 12" of My AntiFake data. The stored text stays in the tooltip; any other detail is shown as it is.
+function af_log_detail(string $action, string $detail): string
+{
+    $words = [];
+    $onoff = static fn(string $v): string => t($v === '1' ? 'af_logd_on' : 'af_logd_off');
+    if ($action === 'own_view' && preg_match('/^ask (\d{1,12})$/D', $detail, $m)) {
+        $words[] = t('af_logd_ask', $m[1]);
+    } elseif ($action === 'site' && $detail === 'resend') {
+        $words[] = t('af_logd_resend');
+    } elseif ($action === 'site' && preg_match('/^[a-z_]+=\d{1,6}(?: [a-z_]+=\d{1,6})*$/D', $detail)) {
+        preg_match_all('/([a-z_]+)=(\d{1,6})/', $detail, $all, PREG_SET_ORDER);
+        $names = ['pub_visitors' => ['af_logd_visitors', true], 'pub_unknown_ok' => ['af_logd_unknown', true], 'rows' => ['af_pub_rows', false],
+            'own_view' => ['af_own_title', true], 'mask' => ['af_logd_mask', true], 'reveal' => ['af_reveal_minutes', false], 'audit' => ['af_audit_days', false]];
+        foreach ($all as [, $key, $value]) {
+            if (!isset($names[$key])) return h($detail);
+            [$label, $switch] = $names[$key];
+            $words[] = t($label) . ': ' . ($switch ? $onoff($value) : $value);
+        }
+    }
+    return $words ? '<span title="' . h($detail) . '">' . h(implode(' · ', $words)) . '</span>' : h($detail);
+}
+
 function af_system_log(): void
 {
     echo af_lead('af_log_lead');
@@ -1842,7 +1887,7 @@ function af_system_log(): void
             $target = ($r['account_id'] !== null ? af_num((int) $r['account_id']) . ' ' : '') . ((string) $r['target_show'] !== '' ? '<code>' . h((string) $r['target_show']) . '</code>' : '');
             echo '<tr><td class="cell-main">' . h(date('Y-m-d H:i', (int) $r['at_time'])) . '</td><td>' . h((string) $r['actor_name']) . ((string) $r['actor_type'] !== 'admin' ? ' <span class="dim small">('
                 . h((string) $r['actor_type']) . ')</span>' : '') . '</td><td>' . h(t('af_act_' . (string) $r['action'])) . '</td><td>' . ($target !== '' ? $target : '<span class="dim">—</span>') . '</td><td>'
-                . h((string) $r['detail']) . '</td></tr>';
+                . af_log_detail((string) $r['action'], (string) $r['detail']) . '</td></tr>';
         }
         $keep = array_filter(['who' => $f['who'], 'action' => $f['action'], 'days' => $f['days'], 'v' => $saved !== null ? $token : ''], static fn(string $v): bool => $v !== '' && $v !== '0');
         echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afsystem', 'tab' => 'log'] + $keep);

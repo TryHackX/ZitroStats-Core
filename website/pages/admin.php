@@ -246,9 +246,12 @@ function admin_servers(): void
         $save = t('srv_row_save', $server['name']);
         $files = map_files_cell((int)$id, (string)$server['name'], $form);
         $filesValue = map_files_worker_ok((int)$id) ? t(in_array((int)$id, map_files_shared(), true) ? 'mf_shared' : 'mf_own') : '-';
+        // 7.12.1: a shared server that is not the lead sends its packages to the lead, under the lead's policy
+        $lead = map_files_upload_target((int)$id);
         echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><div class="registry-uploads">'
             .'<select name="group" form="'.$form.'" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
-            .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></div></td>'
+            .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></div>'
+            .($lead !== (int)$id ? '<small class="dim registry-uploads-lead">'.site_icon('link').' '.h(t('srv_uploads_lead', (string)($registry[$lead]['name'] ?? '#'.$lead))).'</small>' : '').'</td>'
             .'<td class="registry-files-cell" data-label="'.h(t('mf_col')).'" data-v="'.h($filesValue).'"><form method="post" class="registry-uploads registry-row-form" id="'.$form.'" action="'.h(url($target)).'">'.csrf_field()
             .'<input type="hidden" name="action" value="uploads"><input type="hidden" name="sid" value="'.(int)$id.'">'.$files
             .'<button type="submit" class="small" title="'.h($save).'" aria-label="'.h($save).'">'.site_icon('save').'</button></form></td></tr>';

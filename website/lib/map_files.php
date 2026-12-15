@@ -25,6 +25,37 @@ function map_files_server_ok(int $sid): bool
     return $sid > 0 && rotation_dir($sid) !== null;
 }
 
+// 7.12.1: the server whose rotation takes the map packages sent on the pages of $sid: the lead of the shared map files
+// (the lowest ID of the shared servers) while $sid shares them, else $sid itself. The lead's folders hold every shared
+// file; its approval installs the chosen maps on the other shared servers too, where they become links to its files.
+function map_files_upload_target(int $sid): int
+{
+    $shared = map_files_shared();
+    return count($shared) > 1 && in_array($sid, $shared, true) ? $shared[0] : $sid;
+}
+
+// 7.12.1: where the map packages sent on the pages of the servers $sids go: [target server => the servers of $sids that
+// send there], targets with a folder of their rotation only, by their IDs. A server that shares its map files sends to
+// the lead of the shared ones, so the page of every shared server and the view of several servers take packages;
+// whether this visitor may send one is the target's upload policy (pages/map-packages.php rotation_upload_form).
+function map_files_upload_targets(array $sids): array
+{
+    $out = [];
+    foreach ($sids as $sid) {
+        $to = map_files_upload_target((int) $sid);
+        if (rotation_dir($to) !== null) $out[$to][] = (int) $sid;
+    }
+    ksort($out);
+    return $out;
+}
+
+// 7.12.1: the other shared servers of a lead (its approval of a package ticks them at once); [] for any other server
+function map_files_members(int $sid): array
+{
+    $shared = map_files_shared();
+    return count($shared) > 1 && $shared[0] === $sid ? array_slice($shared, 1) : [];
+}
+
 // the time of a job in milliseconds: the setting's revision, and when a job was queued (a check or a linking queued
 // before a Stop does not start after it)
 function map_files_ms(): int

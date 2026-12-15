@@ -2947,3 +2947,22 @@ tr.fl-lethal.fl-hl td { background: rgba(193, 18, 31, .13); }
   tr.fl-lethal { background: rgba(193, 18, 31, .07); }
   tr.fl-hl { background: rgba(29, 95, 209, .09); }
 }
+
+/* 7.12.1: the package form of a page of several servers or of a shared server (where it goes, the shared files), the
+   delete of one notification and of a decided request, the time and the pages of "My AntiFake data", the gap under the
+   search bar of AntiFake -> Settings, the column of the last record of the climb maps */
+.package-form > .package-target, .package-form > .package-shared { grid-column: 1 / -1; margin: 0; }
+.package-target { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; color: var(--dim); font-size: .85rem; }
+.package-target select { min-width: 12rem; max-width: 100%; }
+.package-shared .fa-solid { margin-inline-end: .2rem; }
+.registry-uploads-lead { display: block; margin-top: .3rem; }
+.notify-item > .notify-del { flex: none; margin: 0; }
+.notify-item > .notify-del button { padding: 3px 8px; }
+@media (max-width: 480px) { .notify-item > .notify-del { margin-inline-start: auto; } }
+.afpub-own-made { margin: .25rem 0 .6rem; }
+.afpub-own-ask { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin: 0 0 1rem; }
+.afpub-own-limit { margin: 0 0 1rem; }
+.afpub-own-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; margin: .5rem 0 1rem; }
+.afpub-own-pages .pager { margin: 0; }
+.af-set-bar { margin-bottom: 18px; }
+td.map-record-at { font-variant-numeric: tabular-nums; }

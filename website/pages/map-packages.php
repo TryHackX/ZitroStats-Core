@@ -25,24 +25,27 @@ function rotation_challenge(int $sid): array
     return ['nonce'=>$nonce, 'image'=>url(['s'=>$sid,'p'=>'api','f'=>'reportimg','nonce'=>$nonce])];
 }
 
-function rotation_submit_package(string $dir, int $sid): void
+// $dir and $sid: the server that takes the package (7.12.1: the lead of shared map files, map_files_upload_targets);
+// $challenge: the server the page's image code was made for. The errors and the receipt go back to the page it was
+// sent from (the scope of the request: one server, several or all).
+function rotation_submit_package(string $dir, int $sid, ?int $challenge = null): void
 {
     // the form also sits on All maps (7.4.0): its errors and the receipt come back to the page it was sent from
-    $back = ($_POST['back'] ?? '') === 'allmaps' && allmaps_visible($sid) ? 'allmaps' : 'maplist';
-    $target = ['s'=>$sid, 'p'=>$back];
+    $back = ($_POST['back'] ?? '') === 'allmaps' && !all_servers_view() && allmaps_visible(server_id()) ? 'allmaps' : 'maplist';
+    $target = ['s'=>server_scope_param(), 'p'=>$back];
     $policy = rotation_policy($sid);
     try {
         if (!$_POST && !$_FILES && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
             rotation_input_error(rot_label('The server could not receive this ZIP. Check the file size.','Serwer nie odebrał paczki ZIP. Sprawdź rozmiar pliku.'));
         }
-        $id = rotation_upload($dir, $sid, $policy);
+        $id = rotation_upload($dir, $sid, $policy, $challenge);
         // 7.5.0: the package goes on the signed-in member's page (lib/uploads.php)
         uploads_record($sid, $id);
     } catch (DomainException $e) {
         if (rotation_wants_json()) {
             $payload = ['error'=>$e->getMessage()];
             if (csrf_ok() && rotation_can_upload($policy) && !captcha_for('upload') && function_exists('imagepng')) {
-                $payload['challenge'] = rotation_challenge($sid);
+                $payload['challenge'] = rotation_challenge($challenge ?? $sid);
             }
             rotation_json($payload, 422);
         } else {
@@ -68,6 +71,27 @@ function rotation_owns_receipt(int $sid, string $id): bool
     if (!preg_match('/^[a-f0-9]{32}$/D', $id)) return false;
     $entry = $_SESSION['map_receipts'][$id] ?? null;
     return $entry && $entry['server'] === $sid && $entry['until'] >= time();
+}
+
+// 7.12.1: the note of the admin's pages of a shared server that is not the lead (Map rotation -> Upload policy, Map
+// submissions): its packages go to the lead, under the lead's upload policy; $tab and $anchor: the lead's page linked
+function rotation_lead_note(int $sid, string $tab, string $anchor = ''): string
+{
+    $lead = map_files_upload_target($sid);
+    if ($lead === $sid) return '';
+    $name = (string) (registered_servers()[$lead]['name'] ?? '#'.$lead);
+    return '<p class="note info rotation-lead-note">'.site_icon('link').' '.h(t($tab === 'submissions' ? 'up_lead_queue' : 'up_lead_policy', $name))
+        .' <a href="'.h(url(['p'=>'admin','a'=>$tab,'s'=>$lead]).$anchor).'">'.h(t('up_lead_open', $name)).'</a></p>';
+}
+
+// 7.12.1: the server that holds the package of a receipt of this browser, when the servers $sids of the page send their
+// packages there (map_files_upload_targets); null: none of them
+function rotation_receipt_server(array $sids, string $id): ?int
+{
+    foreach (array_keys(map_files_upload_targets($sids)) as $to) {
+        if (rotation_owns_receipt((int) $to, $id)) return (int) $to;
+    }
+    return null;
 }
 
 function rotation_status_label(string $status): string
@@ -147,19 +171,49 @@ function rotation_upload_byte_limit(array $policy): int
     return $limit;
 }
 
-function rotation_upload_form(int $sid, array $policy, string $page = 'maplist'): void
+// The form "Submit a map package" of the pages of the servers $sids (7.12.1: one server, several or all of them). The
+// package goes to the target of their packages (map_files_upload_targets) whose upload policy lets this visitor send:
+// the lead of shared map files from the page of any shared server too. Several such targets: a select names them (the
+// shared servers as one, by all their names). It posts to the page's own address (its scope of servers).
+function rotation_upload_form(array $sids, string $page = 'maplist'): void
 {
-    if (!rotation_can_upload($policy)) return;
+    $targets = [];
+    foreach (map_files_upload_targets($sids) as $to => $from) {
+        if (rotation_can_upload(rotation_policy((int) $to))) $targets[(int) $to] = $from;
+    }
+    if (!$targets) return;
     $provider = captcha_for('upload');
     if (!$provider && !function_exists('imagepng')) return;
-    $limit = rotation_upload_byte_limit($policy);
+    $first = (int) array_key_first($targets);
+    $limit = max(array_map(static fn(int $to): int => rotation_upload_byte_limit(rotation_policy($to)), array_keys($targets)));
     $size = $limit % 1048576 === 0 ? ($limit / 1048576).' MiB' : rotation_size($limit);
     $prompt = rot_label('Drop a ZIP here or choose a file','Upuść ZIP tutaj lub wybierz plik');
+    $servers = registered_servers();
+    $shared = map_files_shared();
+    $label = static function (int $to) use ($servers, $shared): string {
+        $ids = count($shared) > 1 && $shared[0] === $to ? $shared : [$to];
+        return implode(' + ', array_map(static fn(int $id): string => (string) ($servers[$id]['name'] ?? '#'.$id), $ids));
+    };
+    $where = '';
+    if (count($targets) > 1) {
+        $where = '<label class="package-target">'.h(t('up_to_label')).'<select name="to" required>';
+        foreach (array_keys($targets) as $to) $where .= '<option value="'.(int) $to.'">'.h($label((int) $to)).'</option>';
+        $where .= '</select></label>';
+    } else {
+        $where = '<input type="hidden" name="to" value="'.$first.'">';
+    }
+    // the page of a shared server, or a view with one: where the package goes and that the others get its maps too
+    $note = '';
+    foreach (array_keys($targets) as $to) {
+        if (map_files_members((int) $to)) {
+            $note .= '<p class="package-help package-shared">'.site_icon('link').' '.h(t('up_shared_note', $label((int) $to), (string) ($servers[$to]['name'] ?? '#'.$to))).'</p>';
+        }
+    }
     echo '<details id="map-upload" class="card package-upload"'.(get_int('upload')===1?' open':'').'><summary>'
         .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Wyślij paczkę map')).'</strong><span>ZIP · '.h($size).'</span></summary>'
-        .'<form class="package-form" method="post" action="'.h(url(['s'=>$sid,'p'=>'maplist'])).'" enctype="multipart/form-data"'
+        .'<form class="package-form" method="post" action="'.h(url(['p'=>'maplist'])).'" enctype="multipart/form-data"'
         .' data-max="'.$limit.'" data-provider="'.h($provider['provider'] ?? '').'">'.csrf_field()
-        .($page === 'allmaps' ? '<input type="hidden" name="back" value="allmaps">' : '')
+        .($page === 'allmaps' ? '<input type="hidden" name="back" value="allmaps">' : '').$where.$note
         .'<div class="package-file"><label class="package-drop">'.site_icon('upload')
         .'<strong data-file-name>'.h($prompt).'</strong><span data-file-size>'.h(rot_label('One ZIP up to','Jedno archiwum ZIP do')).' '.h($size).'</span>'
         .'<input type="file" name="package" accept=".zip,application/zip" required aria-label="'.h($prompt).'"></label>'
@@ -169,7 +223,7 @@ function rotation_upload_form(int $sid, array $policy, string $page = 'maplist')
     if ($provider) {
         echo captcha_widget('upload',true).'<noscript>'.h(rot_label('Enable JavaScript to complete the verification.','Włącz JavaScript, aby ukończyć weryfikację.')).'</noscript>';
     } else {
-        $challenge = rotation_challenge($sid);
+        $challenge = rotation_challenge($first);
         echo '<label class="package-code">'.h(t('report_code')).'<span><img width="166" height="48" alt="'.h(t('report_code')).'" src="'.h($challenge['image']).'">'
             .'<input type="text" name="code" minlength="6" maxlength="6" size="7" autocomplete="off" autocapitalize="characters" spellcheck="false" required></span></label>'
             .'<input type="hidden" name="nonce" value="'.h($challenge['nonce']).'">';
@@ -283,7 +337,15 @@ function rotation_review_card(array $review, string $fields, array $registered, 
             if ($updates) echo '<label><input type="checkbox" name="confirm_updates" required> '.h(rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';
             if ($others && !$installing) {
                 echo '<fieldset class="package-servers"><legend>'.h(rot_label('Also install the chosen maps on (without their rotation)','Zainstaluj wybrane mapy także na serwerach (bez maplisty)')).'</legend>';
-                foreach ($others as $id=>$name) echo '<label><input type="checkbox" name="servers[]" value="'.(int)$id.'"> '.h($name).'</label>';
+                // 7.12.1: the lead of shared map files ticks the other shared servers: their workers link the installed
+                // files to the lead's (tools/map_share.py twin_temp), so every shared server has the maps
+                $mates = map_files_members(server_id());
+                foreach ($others as $id=>$name) {
+                    $mate = in_array((int)$id, $mates, true);
+                    echo '<label><input type="checkbox" name="servers[]" value="'.(int)$id.'"'.($mate ? ' checked' : '').'> '.h($name)
+                        .($mate ? ' <span class="dim small">('.h(t('up_shared_mate')).')</span>' : '').'</label>';
+                }
+                if (array_intersect($mates, array_map('intval', array_keys($others)))) echo '<small class="dim">'.h(t('up_shared_tick')).'</small>';
                 echo '</fieldset>';
             }
         }

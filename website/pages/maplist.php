@@ -73,13 +73,24 @@ function page_maplist(): void
     $servers=$multi?selected_servers():[$sid=>registered_servers()[$sid]];
     $dir=$multi?null:rotation_dir($sid);
     if ($_SERVER['REQUEST_METHOD']==='POST') {
-        if (!$dir) { page_error(403,t('not_found')); return; }
-        rotation_submit_package($dir,$sid);
+        // 7.12.1: a package goes to the server that takes the packages of the page's servers (map_files_upload_targets):
+        // the lead of shared map files from the page of every shared server, and from the view of several servers ("to":
+        // the target chosen in the form, needed only when there are several)
+        $targets=map_files_upload_targets(array_keys($servers));
+        $to=(int)post_str('to',10);
+        // (a form of 7.12.0 sends no "to"; a ZIP above post_max_size leaves $_POST empty: its error comes from the first)
+        if (!isset($targets[$to])) $to=!isset($_POST['to']) && (count($targets)===1 || !$_POST) ? (int)array_key_first($targets) : 0;
+        $toDir=$to>0 ? rotation_dir($to) : null;
+        if (!$toDir) { page_error(403,t('not_found')); return; }
+        rotation_submit_package($toDir,$to,(int)array_key_first($targets));
         return;
     }
     $receipt=get_str('receipt',64);
-    if ($receipt!=='' && (!$dir || !rotation_owns_receipt($sid,$receipt))) { page_error(404,t('not_found')); return; }
-    if ($receipt!=='' && rotation_wants_json()) { rotation_json(rotation_receipt_status($dir,$receipt)); return; }
+    // the receipt of a package this browser sent from a page of these servers (7.12.1: held by their target)
+    $receiptSid=$receipt!=='' ? rotation_receipt_server(array_keys($servers),$receipt) : null;
+    $receiptDir=$receiptSid!==null ? rotation_dir($receiptSid) : null;
+    if ($receipt!=='' && !$receiptDir) { page_error(404,t('not_found')); return; }
+    if ($receipt!=='' && rotation_wants_json()) { rotation_json(rotation_receipt_status($receiptDir,$receipt)); return; }
     $thumb=get_str('image',64);
     if ($thumb!=='') {
         if (!$dir || !preg_match('/^[a-f0-9]{64}$/D',$thumb) || !is_file($dir.'/thumbs/'.$thumb.'.png')) { page_error(404,t('not_found')); return; }
@@ -133,12 +144,13 @@ function page_maplist(): void
     $title=rot_label('Map rotation','Maplista');
     // Creating the one-use challenge requires the open session. page_head releases it.
     ob_start();
-    if ($dir) rotation_upload_form($sid,rotation_policy($sid));
+    // 7.12.1: on the view of several servers too, and on the page of a server whose packages go to its lead
+    rotation_upload_form(array_keys($servers));
     $uploadForm=ob_get_clean();
     if ($uploadForm!=='' || $receipt!=='') header('Cache-Control: private, no-store');
     page_head($title,'maplist');
     echo '<h1>'.site_icon('maplist').h($title).'</h1>';
-    if ($receipt!=='') rotation_receipt_card($dir,$sid,$receipt);
+    if ($receipt!=='') rotation_receipt_card($receiptDir,$receiptSid,$receipt);
     echo $uploadForm;
     if ($uploadForm!=='' || $receipt!=='') echo '<script defer src="'.h(asset('map-packages.js')).'"></script>';
     $q=get_str('q',100);
@@ -456,7 +468,8 @@ function rotation_admin(bool $submissions=false): void
         .'<small class="dim">'.h(rot_label('Shared by all visitors to this rotation. The daily count resets at 00:00 UTC. Set 0 for unlimited downloads per day.','Wspólne dla wszystkich pobierających z tej rotacji. Licznik odnawia się o 00:00 UTC. Ustaw 0, aby wyłączyć limit dzienny.')).'</small>'
         .'<button class="primary" name="action" value="downloads">'.site_icon('save').h(rot_label('Save limits','Zapisz limity')).'</button></form></section>';
     $policy=rotation_policy($sid);
-    echo '<section class="card" id="upload-policy"><h2>'.site_icon('upload').h(rot_label('Upload policy','Zasady wysyłania')).'</h2><form method="post" class="rotation-policy">'.csrf_field()
+    echo '<section class="card" id="upload-policy"><h2>'.site_icon('upload').h(rot_label('Upload policy','Zasady wysyłania')).'</h2>'.rotation_lead_note($sid,'maplist','#upload-policy')
+        .'<form method="post" class="rotation-policy">'.csrf_field()
         .'<label>'.h(rot_label('Who may submit','Kto może wysyłać')).'<select name="group">';
     foreach (rotation_upload_groups() as $k=>$label)
         echo '<option value="'.$k.'"'.($k===$policy['group']?' selected':'').'>'.h($label).'</option>';
@@ -495,6 +508,7 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
         .'potem wybierasz dla każdej jej mapy: Do maplisty, Tylko pliki albo Odrzuć, i zatwierdzasz wybór. Mapę, która zastąpi zainstalowaną, trzeba potwierdzić, '
         .'a wybrane mapy mogą trafić też na inne serwery. Zainstalowanymi mapami zarządzasz potem w Mapliście.'))
         .' <a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid]).'#upload-policy').'">'.h(rot_label('Upload policy','Zasady wysyłania')).'</a></p>';
+    echo rotation_lead_note($sid,'submissions');
     if (!$dir || !$catalog) {
         echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-PL.md.')).'</p>';
         page_foot();

@@ -16,16 +16,53 @@ function afpub_own_tab(?array $viewer): void
         return;
     }
     $owner = (string) $viewer['owner'];
-    $answer = row('SELECT data FROM zs_afpub_own WHERE owner = UNHEX(?) AND expires_at > NOW() ORDER BY ask_id DESC LIMIT 1', [$owner]);
+    // 7.12.1: when the answer was made and until when it is kept (seconds from the database's own clock)
+    $answer = row('SELECT data, made_at, expires_at, TIMESTAMPDIFF(SECOND, made_at, NOW()) AS age FROM zs_afpub_own WHERE owner = UNHEX(?) AND expires_at > NOW() ORDER BY ask_id DESC LIMIT 1', [$owner]);
     $waiting = (int) val('SELECT COUNT(*) FROM zs_afpub_own_asks WHERE owner = UNHEX(?) AND done_at IS NULL', [$owner]) > 0;
     $data = $answer !== null ? json_decode((string) $answer['data'], true, 16) : null;
     if ($waiting) echo '<p class="note info" role="status" data-refresh-wait="5">' . site_icon('pending') . ' ' . h(t('af_own_waiting')) . '</p>';
-    if (is_array($data)) afpub_own_show($data);
-    elseif (!$waiting) {
-        echo '<form method="post" action="' . h(url(['p' => 'account', 'tab' => 'afdata'])) . '">' . csrf_field() . '<button class="primary" name="action" value="afdata">'
-            . site_icon('preview') . h(t('af_own_button')) . '</button></form>';
+    if (is_array($data)) {
+        echo '<p class="small afpub-own-made">' . site_icon('clock') . ' ' . h(t('af_own_made', substr((string) $answer['made_at'], 0, 16), afpub_own_ago((int) $answer['age']),
+            substr((string) $answer['expires_at'], 11, 5))) . '</p>';
     }
+    // 7.12.1: a new ask while an answer is shown too (it was only possible after the 10 minutes of the answer), within the
+    // limit of asks a person an hour; how many are left, or when the next one is possible
+    if (!$waiting) echo afpub_own_ask_form($owner, is_array($data));
+    if (is_array($data)) afpub_own_show($data);
     echo '<p class="dim small">' . h(t('af_own_note')) . ' <a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_own_privacy')) . '</a></p></section>';
+}
+
+// "3 min ago" of an answer's age in seconds
+function afpub_own_ago(int $age): string
+{
+    $age = max(0, $age);
+    return $age < 60 ? t('soc_now') : t('soc_ago_min', intdiv($age, 60));
+}
+
+// 7.12.1: the button that asks (again, when $again: an answer is shown), with the asks left this hour; at the limit no
+// button, the time of the next possible ask instead
+function afpub_own_ask_form(string $owner, bool $again): string
+{
+    $asks = row('SELECT COUNT(*) AS n, TIMESTAMPDIFF(SECOND, NOW(), MIN(created_at) + INTERVAL 1 HOUR) AS wait FROM zs_afpub_own_asks WHERE owner = UNHEX(?) AND created_at > NOW() - INTERVAL 1 HOUR', [$owner]) ?? [];
+    $left = max(0, AFPUB_OWN_PERSON_HOUR - (int) ($asks['n'] ?? 0));
+    if ($left === 0) {
+        return '<p class="note afpub-own-limit">' . h(t('af_own_next', date('H:i', time() + max(60, (int) ($asks['wait'] ?? 0) + 59)))) . '</p>';
+    }
+    return '<form method="post" class="afpub-own-ask" action="' . h(url(['p' => 'account', 'tab' => 'afdata'])) . '">' . csrf_field()
+        . '<button type="submit"' . ($again ? '' : ' class="primary"') . ' name="action" value="afdata">' . site_icon($again ? 'reset' : 'preview') . h(t($again ? 'af_own_refresh' : 'af_own_button')) . '</button>'
+        . ' <span class="dim small">' . h(t('af_own_left', $left, AFPUB_OWN_PERSON_HOUR)) . '</span></form>';
+}
+
+const AFPUB_OWN_VISITS_PAGE = 50;   // 7.12.1: visits of an account a page (an answer holds 1000 at most)
+const AFPUB_OWN_NAMES_PAGE = 20;    // ... and names (100 at most)
+
+// 7.12.1: "51–100 of 1000" and the pages of one list of the answer ($key: its page parameter, $anchor: its heading)
+function afpub_own_pager(int $page, int $pages, int $off, int $per, int $total, array $params, string $key, string $anchor): string
+{
+    if ($pages <= 1) return '';
+    unset($params[$key]);
+    return '<div class="afpub-own-pages"><span class="dim small">' . h(t('af_own_range', fmt_num($off + 1), fmt_num(min($total, $off + $per)), fmt_num($total))) . '</span>'
+        . pager($page, $pages, $params, $anchor, $key) . '</div>';
 }
 
 // the answer: each account with the parts the game allowed, then how long the data is kept
@@ -36,7 +73,14 @@ function afpub_own_show(array $data): void
     // accounts also used with another Steam account are not shown (audit M2, AM2-01): only how many
     if ((int) ($data['shared'] ?? 0) > 0) echo '<p class="note info">' . h(t('af_own_shared', (int) $data['shared'])) . '</p>';
     $when = static fn($dt): string => is_string($dt) && $dt !== '' ? h(substr($dt, 0, 16)) : '—';
-    foreach ($accounts as $a) {
+    // 7.12.1: the names and the visits of each account in pages (v<i>, n<i>: the page of the visits and of the names of
+    // the account i; every list keeps its page while another one turns)
+    $keep = [];
+    foreach ($_GET as $k => $v) {
+        if (is_string($k) && preg_match('/^[vn][0-9]$/D', $k) && is_string($v) && preg_match('/^[1-9][0-9]{0,3}$/D', $v)) $keep[$k] = (int) $v;
+    }
+    $params = ['p' => 'account', 'tab' => 'afdata'] + $keep;
+    foreach ($accounts as $i => $a) {
         echo '<h2>' . h((string) ($a['name'] ?? '')) . ' <span class="dim">#' . (int) ($a['no'] ?? 0) . '</span></h2>';
         $facts = [];
         if (is_array($a['summary'] ?? null)) {
@@ -58,26 +102,28 @@ function afpub_own_show(array $data): void
             foreach ($facts as $k => $v) echo '<dt>' . h($k) . '</dt><dd>' . $v . '</dd>';
             echo '</dl>';
         }
-        if (is_array($a['names'] ?? null) && $a['names']) {
-            echo '<h3>' . h(t('af_own_names')) . '</h3><div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('af_own_name')) . '</th><th>' . h(t('af_own_first'))
+        $names = is_array($a['names'] ?? null) ? array_values(array_filter($a['names'], 'is_array')) : [];
+        if ($names) {
+            [$off, $pages, $page, $per] = paging(count($names), get_int('n' . $i, 1), AFPUB_OWN_NAMES_PAGE);
+            echo '<h3 id="af-own-' . $i . '-names">' . h(t('af_own_names_n', count($names))) . '</h3><div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('af_own_name')) . '</th><th>' . h(t('af_own_first'))
                 . '</th><th>' . h(t('af_own_last')) . '</th></tr></thead><tbody>';
-            foreach ($a['names'] as $n) {
-                if (is_array($n)) echo '<tr><td class="cell-main">' . h((string) ($n[0] ?? '')) . '</td><td>' . $when($n[1] ?? null) . '</td><td>' . $when($n[2] ?? null) . '</td></tr>';
+            foreach (array_slice($names, $off, $per) as $n) {
+                echo '<tr><td class="cell-main">' . h((string) ($n[0] ?? '')) . '</td><td>' . $when($n[1] ?? null) . '</td><td>' . $when($n[2] ?? null) . '</td></tr>';
             }
-            echo '</tbody></table></div>';
+            echo '</tbody></table></div>' . afpub_own_pager($page, $pages, $off, $per, count($names), $params, 'n' . $i, 'af-own-' . $i . '-names');
         }
         if (is_array($a['visits'] ?? null)) {
             $visits = array_values(array_filter($a['visits'], 'is_array'));
-            echo '<h3>' . h(t('af_own_visits', count($visits))) . '</h3>';
+            echo '<h3 id="af-own-' . $i . '-visits">' . h(t('af_own_visits', count($visits))) . '</h3>';
             if ($visits) {
+                [$off, $pages, $page, $per] = paging(count($visits), get_int('v' . $i, 1), AFPUB_OWN_VISITS_PAGE);
                 echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('af_own_when')) . '</th><th>' . h(t('af_own_length')) . '</th><th>' . h(t('af_own_country'))
                     . '</th><th>' . h(t('af_own_address')) . '</th></tr></thead><tbody>';
-                foreach (array_slice($visits, 0, AFPUB_OWN_ROWS) as $v) {
+                foreach (array_slice($visits, $off, $per) as $v) {
                     echo '<tr><td class="cell-main">' . $when($v[0] ?? null) . '</td><td>' . h(fmt_hours((int) ($v[1] ?? 0))) . '</td><td>' . h((string) ($v[2] ?? '')) . '</td><td><code>'
                         . h((string) ($v[3] ?? '')) . '</code></td></tr>';
                 }
-                echo '</tbody></table></div>';
-                if (count($visits) > AFPUB_OWN_ROWS) echo '<p class="dim small">' . h(t('af_own_more', count($visits) - AFPUB_OWN_ROWS)) . '</p>';
+                echo '</tbody></table></div>' . afpub_own_pager($page, $pages, $off, $per, count($visits), $params, 'v' . $i, 'af-own-' . $i . '-visits');
             }
             if (!empty($a['from_archive'])) echo '<p class="dim small">' . h(t('af_own_archive')) . '</p>';
         }

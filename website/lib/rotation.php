@@ -483,7 +483,9 @@ function rotation_upload_archive(string $path,int $bytes): void
     } finally { $zip->close(); }
 }
 
-function rotation_upload(string $dir,int $sid,array $policy): string
+// $challenge (7.12.1): the server the page's own image code was made for (the first target of the page's servers), when
+// the package goes to another one of its targets
+function rotation_upload(string $dir,int $sid,array $policy,?int $challenge=null): string
 {
     if (!rotation_can_upload($policy) || !csrf_ok()) rotation_input_error(t('form_expired'));
     if (captcha_for('upload')) { $valid=captcha_valid('upload'); }
@@ -491,7 +493,7 @@ function rotation_upload(string $dir,int $sid,array $policy): string
         $nonce=post_str('nonce',24);
         $entry=$_SESSION['report_challenges'][$nonce] ?? [];
         unset($_SESSION['report_challenges'][$nonce]);
-        $valid=($entry['until'] ?? 0)>=time() && $entry['run']==='upload:'.$sid && hash_equals($entry['answer'],strtoupper(post_str('code',8)));
+        $valid=($entry['until'] ?? 0)>=time() && ($entry['run'] ?? '')==='upload:'.($challenge ?? $sid) && hash_equals((string) ($entry['answer'] ?? ''),strtoupper(post_str('code',8)));
     }
     if (!$valid) rotation_input_error(t('captcha_failed'));
     $f=$_FILES['package'] ?? [];

@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.12.0
+## ZitroStats 7.12.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,14 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.12.0 do 7.12.1
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, proces rotacji map, proces w tle AntiFake i jego ustawienia, baza danych i ustawienia gry zostają jak w 7.12.0 (konsola dalej pokazuje `[ZitroStats] 7.12.0 started`).
+
+1. Wymień pliki strony. Nie ma SQL do uruchomienia ani nowych uprawnień do nadania; procesu rotacji map ani procesu w tle AntiFake (`zitrostats-antifake`) nie trzeba uruchamiać ponownie.
+
+**Co się zmienia.** Paczki map serwerów ze wspólnymi plikami map (**Admin → Serwery → Pliki map**): strona każdego wspólnego serwera i widok wszystkich serwerów przyjmują paczkę. Trafia ona do sprawdzenia na serwer prowadzący wspólnych plików (najniższe ID, ten, który trzyma wszystkie pliki), a o tym, kto może ją wysłać, decydują zasady wysyłania tego serwera; widok kilku serwerów, których paczki trafiają na różne serwery, pyta, dokąd ją wysłać. Gdy serwer prowadzący zatwierdza paczkę, pozostałe wspólne serwery są już zaznaczone i dostają jej mapy jako twarde dowiązania do jego plików. Zasady wysyłania i nadesłane mapy innego wspólnego serwera mówią o tym i prowadzą do tych serwera prowadzącego. Lista map Climb pokazuje, kiedy padł ostatni rekord każdej mapy (nowszy z PURE i SAVE), i domyślnie zaczyna od najnowszych; pozostałe sortowania zostają. Każde powiadomienie można usunąć osobno, a rozpatrzoną prośbę (zatwierdzoną, odrzuconą albo nieudaną) można usunąć z listy **Twoje prośby**, jedną albo wszystkie naraz; poparcie, które policzyła, zostaje. **Moje dane AntiFake** podają, kiedy przygotowano odpowiedź i do kiedy jest ważna, pozwalają poprosić ponownie w ramach 3 próśb na godzinę (z liczbą pozostałych albo godziną następnej) i pokazują nazwy i wizyty konta stronami. W panelu AntiFake wyszukiwarka w **Ustawieniach** ma odstęp od karty pod nią; **Multikonta → Do sprawdzenia** nazywają trzy liczby kolumny **Dni** (razem · A · B), mówią, że data pod nimi to pierwszy dzień okna pary (nie archiwum), i pokazują ostatnią grę A i B jako dni z godziną w podpowiedzi; **System → Dziennik** opisuje słowami przełączniki strony i prośby graczy o ich własne dane.
 
 ## Aktualizacja z 7.11.0 do 7.12.0
 

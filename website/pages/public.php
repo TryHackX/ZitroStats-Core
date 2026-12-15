@@ -1645,14 +1645,12 @@ function maps_climb_list(): void
         echo no_climb_note();
         return;
     }
-    $sorts = ['name' => 'map_name ASC', 'tier' => 'tier_used DESC, map_name ASC', 'runs' => 'runs DESC',
-        'finishers' => 'pure_finishers DESC, map_name ASC', 'wr' => 'pure_wr_ticks = 0, pure_wr_ticks ASC', 'first' => 'first_date DESC'];
+    // 7.12.1: the date of the map's last record (record_at) is a column and the first order: the newest records first
+    [$sorts, $columns] = maps_climb_orders();
     $sort = get_str('sort', 12);
     if (!isset($sorts[$sort])) {
-        $sort = 'name';
+        $sort = 'record';
     }
-    $columns = ['name'=>'map_name','kind'=>'kind','tier'=>'tier_used','runs'=>'runs','finishers'=>'pure_finishers',
-        'wr'=>'(pure_wr_ticks=0), pure_wr_ticks','save'=>'(save_wr_ticks=0), save_wr_ticks','first'=>'first_date'];
     $rated = has_table('zs_web_ratings');
     if ($rated) $columns['rating']='(rating_steps IS NULL), rating_steps';
     $order = table_order($columns);
@@ -1685,7 +1683,7 @@ function maps_climb_list(): void
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
     $join = isset($order['rating']) ? map_rating_sort_join('cm','map_name',[$sid]) : '';
     $ratingField = $join ? ', score_sum / vote_count AS rating_steps' : '';
-    $maps = rows("SELECT cm.*$ratingField FROM $cm cm $join WHERE $where ORDER BY $by LIMIT ?, ?", array_merge($args, [$off, $per]));
+    $maps = rows("SELECT cm.*$ratingField, " . climb_record_at_sql('cm') . " AS record_at FROM $cm cm $join WHERE $where ORDER BY $by LIMIT ?, ?", array_merge($args, [$off, $per]));
     $names = names_for(array_merge(array_column($maps, 'pure_wr_id'), array_column($maps, 'save_wr_id')));
     $records = map_record_runs($maps);
     echo '<div class="toolbar">' . list_search('maps', $find, t('find_map'), ['t' => 'climb', 'kind' => $kind, 'pts' => $pts] + $sorting) . '<div class="filters">';
@@ -1712,7 +1710,7 @@ function maps_climb_list(): void
     echo '<section class="card flush"><div class="scroll"><table class="list maps stack-sm"><thead><tr><th class="thumbcell"></th>' . $head('name', t('map'))
         . ($rated ? $head('rating',t('stars_map')) : '')
         . $head('kind',t('kind')) . $head('tier', t('difficulty')) . $head('wr', t('record') . ' PURE', 'r')
-        . $head('save', t('record') . ' SAVE','r') . $head('finishers', t('finishers'), 'r') . $head('runs', t('runs'), 'r') . $head('first',
+        . $head('save', t('record') . ' SAVE','r') . maps_record_head($head('record', t('maps_last_record'), 'r')) . $head('finishers', t('finishers'), 'r') . $head('runs', t('runs'), 'r') . $head('first',
         t('first_finish'), 'r') . '</tr></thead><tbody>';
     foreach ($maps as $m) {
         $tier = (int) $m['tier_used'];
@@ -1723,7 +1721,8 @@ function maps_climb_list(): void
             . '<td>' . h($m['kind']) . '</td><td><span class="tier t' . $tier . '">'
             . h(tier_name($tier)) . '</span>' . ((int) $m['tier'] === 0 && $tier > 0 ? ' <span class="dim" title="' . h(t('auto_tier'))
             . '">*</span>' : '') . '</td><td class="r">' . wr_cell((int) $m['pure_wr_ticks'], (int) $m['pure_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0)
-            . '</td><td class="r">' . wr_cell((int) $m['save_wr_ticks'], (int) $m['save_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['save'] ?? 0) . '</td><td class="r">'
+            . '</td><td class="r">' . wr_cell((int) $m['save_wr_ticks'], (int) $m['save_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['save'] ?? 0) . '</td>'
+            . '<td class="r nowrap map-record-at">' . ($m['record_at'] !== null ? h(fmt_date($m['record_at'])) : '<span class="dim">-</span>') . '</td><td class="r">'
             . (int) $m['pure_finishers'] . ((int) $m['save_finishers'] > 0 ? ' <span class="dim">+' . (int) $m['save_finishers']
             . '</span>' : '') . '</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r dim">' . h(fmt_date($m['first_date'],
             false)) . '</td></tr>';
@@ -2669,6 +2668,33 @@ function climb_day_card(int $sid, string $map, string $date): string
         $html .= '<p class="dim">' . h(t('day_map_none')) . '</p>';
     }
     return $html . '<p class="small dim">' . h(t('day_map_hint')) . '</p></div></div></section>';
+}
+
+// The orders of the list of climb maps: [the sort= words of the older links => ORDER BY, the sortable headings =>
+// their expression]. 7.12.1: 'record', the date of the map's last record (record_at, climb_record_at_sql), first: the
+// newest records first, maps without a record last (in both directions of its heading).
+function maps_climb_orders(): array
+{
+    $sorts = ['record' => '(record_at IS NULL), record_at DESC', 'name' => 'map_name ASC', 'tier' => 'tier_used DESC, map_name ASC', 'runs' => 'runs DESC',
+        'finishers' => 'pure_finishers DESC, map_name ASC', 'wr' => 'pure_wr_ticks = 0, pure_wr_ticks ASC', 'first' => 'first_date DESC'];
+    $columns = ['name'=>'map_name','kind'=>'kind','tier'=>'tier_used','runs'=>'runs','finishers'=>'pure_finishers',
+        'wr'=>'(pure_wr_ticks=0), pure_wr_ticks','save'=>'(save_wr_ticks=0), save_wr_ticks','record'=>'(record_at IS NULL), record_at','first'=>'first_date'];
+    return [$sorts, $columns];
+}
+
+// 7.12.1: when the map's last record was set: the newer of the dates of the best times of the holders of its PURE and
+// SAVE records ($m: the alias of zs_climb_maps or climb_maps_sql; two lookups of the key of zs_climb_times a map)
+function climb_record_at_sql(string $m): string
+{
+    return "(SELECT MAX(t.best_date) FROM zs_climb_times t WHERE t.server_id = $m.server_id AND t.map_name = $m.map_name AND ("
+        . "(t.climb_mode = 'pure' AND t.account_id = $m.pure_wr_id AND $m.pure_wr_ticks > 0) OR "
+        . "(t.climb_mode = 'save' AND t.account_id = $m.save_wr_id AND $m.save_wr_ticks > 0)))";
+}
+
+// 7.12.1: the heading of the column of the last record with what it means in its tooltip (before how to sort)
+function maps_record_head(string $th): string
+{
+    return (string) preg_replace_callback('/ title="([^"]*)"/', static fn(array $x): string => ' title="' . h(t('maps_last_record_tip')) . ' · ' . $x[1] . '"', $th, 1);
 }
 
 function climb_maps_sql(): string
