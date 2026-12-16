@@ -21,7 +21,9 @@ function network_page(string $page): void
     $titles = ['home'=>'network_all', 'maps'=>'nav_maps', 'recent'=>'nav_recent', 'search'=>'search'];
     if (!isset($titles[$page])) { page_error(404,t('not_found')); return; }
     page_head(t($titles[$page]),$page);
-    echo '<h1>'.h($page === 'home' && server_scope_param() !== 'all' ? t('select_servers') : t($titles[$page])).'</h1>';
+    // 7.12.4: the link to the map rotation in the title row (it stood glued to the switch of the seconds)
+    echo page_title('<h1>'.h($page === 'home' && server_scope_param() !== 'all' ? t('select_servers') : t($titles[$page])).'</h1>',
+        $page === 'home' ? rotation_link() : '');
     $find = get_str('q',64);
     if ($page === 'maps' && climb_ready()) {
         $tab = get_str('t',8) === 'activity' ? 'activity' : 'all';
@@ -33,7 +35,6 @@ function network_page(string $page): void
         }
     }
     if ($page === 'home') {
-        echo rotation_link();
         echo '<form method="get" class="card toolbar"><input type="hidden" name="choose_servers" value="1">';
         echo '<fieldset class="filters"><legend>'.h(t('select_servers')).'</legend>';
         $selected = selected_servers();

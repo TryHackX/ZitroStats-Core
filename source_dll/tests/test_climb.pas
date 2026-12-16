@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands;
+  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele;
 
 var
   Failures: Integer = 0;
@@ -29,6 +29,8 @@ var
   Notes: TStringList = nil;
   { 7.9.0: the answers to the players with their colour: slot|colour|text }
   Colored: TStringList = nil;
+  { 7.13.0: the WorldTexts of !showtele (the layers below the trail's): layer|x|y|scale x 100|text }
+  TeleWt: TStringList = nil;
 
 procedure Check(const Name: string; Ok: Boolean);
 var
@@ -129,6 +131,8 @@ begin
           Inc(WtCount);
           if A.P1 > WtMaxLayer then
             WtMaxLayer := A.P1;
+          if (TeleWt <> nil) and (A.P1 >= Engine.Cfg.ClimbTeleTextLayer) and (A.P1 < Engine.Cfg.ClimbWtLayer) then
+            TeleWt.Add(Format('%d|%d|%d|%d|%s', [A.P1, A.P2, A.P3, Round(A.F1 * 100), A.Text]));
         end;
       { the notes in the middle of the screen ([Climb] Notes): the layer and the text, to look for }
       ACT_BIGTEXT:
@@ -1723,6 +1727,16 @@ begin
   Check('run: version 3 keeps the squad of a coop run', DecodeClimbRun(EncodeClimbRun(CR), D) and (Length(D.Squad) = 2) and
     (D.Squad[0].Name = 'Ann') and (D.Squad[0].Passes = 2) and (D.Squad[1].Share = 700) and D.Squad[1].Capped and
     (D.Squad[1].Height = 1234));
+  CR.Teles := 2;
+  CR.Pads := 1;
+  CR.TeleSet := 14;
+  CR.TeleEvents := '5,t,A,14,0,30,3;40,p,P1,14,1,30,-1';
+  Data := EncodeClimbRun(CR);
+  Check('run: version 7 keeps the teleports, the pads, the set and the events', DecodeClimbRun(Data, D) and
+    (D.Teles = 2) and (D.Pads = 1) and (D.TeleSet = 14) and (D.TeleEvents = CR.TeleEvents) and (Length(D.Squad) = 2));
+  Data[1] := #6;
+  Check('run: an older reader takes version 7 as 6 and leaves the tail', DecodeClimbRun(Data, D) and (D.Teles = 0) and
+    (D.TeleEvents = '') and (D.GameViews = 19));
   D.Mode := CLIMB_COOP;
   Check('a previous coop time belongs to its owner and squad only', ClimbRunIncludes(D, 9) and
     ClimbRunIncludes(D, 4) and not ClimbRunIncludes(D, 9009) and not ClimbRunIncludes(D, 0));
@@ -4406,6 +4420,75 @@ begin
   Check('late tape warning restores the previous verified time and keeps the provisional PB',
     (A <> nil) and (A^.BestTicks = 1995) and (A^.ApprovedTicks = 2100) and
     (Engine.DB.Climb.Run(k)^.Flags and CRF_TELEPORT <> 0) and (Engine.DB.Climb.Run(k)^.Status = CLIMB_PENDING));
+  { 7.13.0: tunnel A of set #5 takes Bob from 2600,-700 to 3000,-700; the step of the tape it explains is no jump,
+    the run keeps its event; an event of a set the file does not hold explains nothing }
+  MapAfter('tele_one'); Spawn(2); Settle;
+  with TStringList.Create do
+  try
+    Add('set'#9'tele_one'#9'5'#9#9'v2;5;;T,A,a,a,10,10,c,2600,-700,20,3000,-700');
+    SaveToFile(Engine.TeleFile);
+  finally
+    Free;
+  end;
+  Console.Clear; Cmd(1,'/tele_reload',1); Settle;
+  Check('/tele_reload reads the file and puts the set on the map',
+    Seen('climb-teles.txt read again: 1 sets') and Seen('[Tele] tele_one: set #5, 1 tunnels, 0 pads'));
+  Console.Clear; Cmd(2,'!tplist'); Settle;
+  Check('!tplist: the tunnel of the map', Seen('Tele on tele_one, set #5: 1 tunnel, 0 pads') and Seen('A:IN'));
+  { 7.13.0 (the owner's trial): a point takes two layers - its dot (scale 0.3, its middle on the point, as the
+    trail's) and its words (0.07, 6 px to the right, in the middle of the dot's height); two layers for two points:
+    the nearest to Bob (0,0), and a note; !showtele again clears both layers }
+  Engine.Cfg.ClimbTeleTextLayers := 2;
+  Engine.Cfg.ClimbTeleCmdSeconds := 0;
+  TeleWt := TStringList.Create;
+  Console.Clear; Cmd(2,'!showtele'); Settle;
+  T := Engine.Cfg.ClimbTeleTextLayer;
+  Check('!showtele on two layers: the nearest point as a dot and its words',
+    Seen('Showing 1 of 2 points (nearest)') and (TeleWt.Count = 2) and
+    (TeleWt[0] = Format('%d|2595|-728|30|.', [T])) and (TeleWt[1] = Format('%d|2606|-707|7|A:IN', [T + 1])));
+  TeleWt.Clear; Cmd(2,'!showtele'); Settle;
+  Check('!showtele again clears both layers of the point', Seen('The tele points are hidden.') and (TeleWt.Count = 2) and
+    (Pos(Format('%d|', [T]), TeleWt[0]) = 1) and (Pos(Format('%d|', [T + 1]), TeleWt[1]) = 1));
+  FreeAndNil(TeleWt);
+  Engine.Cfg.ClimbTeleTextLayers := 156;
+  for T := 0 to 1 do
+  begin
+    CurTick := 160000 + T * 5000; Climb(2, CL_START);
+    CurTick := 160999 + T * 5000;
+    TapeEv := NewEvent(zeClimb); TapeEv.Slot := 2;
+    TapeEv.I[0] := CL_TELE; TapeEv.I[1] := 1; TapeEv.I[2] := 5 + T; TapeEv.I[3] := 30;
+    Push(TapeEv);
+    CurTick := 161003 + T * 5000;
+    TapeEv := NewEvent(zeClimb); TapeEv.Slot := 2;
+    TapeEv.I[0] := CL_TELE_DONE; TapeEv.I[1] := 1; TapeEv.I[3] := TE_CONFIRMED; TapeEv.I[4] := 3;
+    TapeEv.I[6] := 5 + T; TapeEv.I[7] := 160999 + T * 5000;
+    Push(TapeEv);
+    CurTick := 162050 - T * 50 + T * 5000; Cap(2); Settle;
+    k := Engine.DB.Climb.NextRunId - 1;
+    TapeEv := NewEvent(zeClimb);
+    TapeEv.I[0] := CL_TAPE;
+    TapeEv.I[1] := k;
+    TapeEv.S1 := FramesText(2050 - T * 50, 160000 + T * 5000, 1000, 400);
+    Push(TapeEv); Settle;
+    Sleep(300);
+    EnterCriticalSection(Engine.StateLock);
+    try
+      RunA := Engine.DB.Climb.Run(k);
+      if RunA = nil then
+        Check('the run of the teleport is there', False)
+      else if T = 0 then
+        Check('a teleport of the set: the run keeps it, the step is no jump (' + IntToStr(RunA^.MaxStep) + ', ' +
+          RunA^.TeleEvents + ')', (RunA <> nil) and (RunA^.Teles = 1) and (RunA^.Pads = 0) and (RunA^.TeleSet = 5) and
+          (RunA^.TeleEvents = '999,t,A,5,0,30,3') and (RunA^.Flags and CRF_TELEPORT = 0) and (RunA^.MaxStep < 30))
+      else
+        Check('an event of a set the file does not hold: the step is a jump', (RunA <> nil) and (RunA^.Teles = 1) and
+          (RunA^.Flags and CRF_TELEPORT <> 0));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+  Check('the server data counts the teleports', Pos('"tunnels": {"events": 2, "confirmed": 2, "confirm_sum": 6',
+    Engine.TeleJson) > 0);
   MapAfter('all_finishes');
   Engine.Cfg.TopDisplayLinesCount := 10;
   Engine.Cfg.ClimbReview := 0;

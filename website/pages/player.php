@@ -182,7 +182,8 @@ function player_name_row(string $h1, int $sid, int $id, string $name): string
 {
     // 7.6.0: beside it the friendship, the message and the block (lib/people.php)
     $follow = follow_button($sid, $id, $name) . people_profile_buttons($sid, $id);
-    return $follow === '' ? $h1 : '<div class="player-name-row">' . $h1 . $follow . '</div>';
+    // 7.12.4: the group of buttons of the title row at its end (app.js puts the switch of the seconds there)
+    return $follow === '' ? page_title($h1) : '<div class="player-name-row">' . $h1 . $follow . head_tools() . '</div>';
 }
 
 // 7.5.0: the stars of a player (lib/social.php): on the servers of Admin -> Community, for a member who takes them

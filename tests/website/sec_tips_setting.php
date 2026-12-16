@@ -53,3 +53,25 @@ check(str_contains($settings, "sec_tips_save(post_str('sec_tip', 1) === '1')") &
     'the card of the settings saves it');
 $app = (string) file_get_contents(__DIR__ . '/../../website/assets/app.js');
 check(str_contains($app, "document.body.dataset.secTip === '1'"), 'the script waits for the switch');
+
+// 7.12.4: the switch in the title row (lib/layout.php page_title/head_tools; app.js secSlot), the stopwatch and its words
+// at every width, not red (no ghost), one state for the page's switch and a dialog's (secSet)
+$button = substr($app, strpos($app, 'function secButton()'), 1000);
+check(str_contains($button, "b.className = 'btn small sec-toggle';") && !str_contains($button, 'ghost') && str_contains($button, "icon.className = 'fa-solid fa-stopwatch';")
+    && str_contains($button, 'b.append(icon, words);') && str_contains($button, 'words.textContent = label;'), 'the switch: a small button with the stopwatch and its words, not a red ghost');
+check(str_contains($button, 'secSet(!secView)') && substr_count($app, 'secButton()') >= 3, 'every switch goes through secSet (the page and the dialog of runs)');
+check(str_contains($layout, "function head_tools(string \$inner = ''): string") && str_contains($layout, '<span class="head-tools" data-head-tools>')
+    && str_contains($layout, "function page_title(string \$h1, string \$tools = ''): string"), 'the title row and its slot');
+$css = (string) file_get_contents(__DIR__ . '/../../website/assets/style.css');
+check(str_contains($css, '.head-tools:empty, [data-head-tools]:empty { display: none; }') && !str_contains($css, '.sec-toggle { margin: -.35rem'),
+    'an empty slot takes no room; the old place under the title is gone');
+// the slot is written without spaces or line breaks inside (:empty), on every page with buttons beside its title
+$pages = __DIR__ . '/../../website/pages/';
+foreach (['public.php' => 4, 'maplist.php' => 4, 'admin.php' => 2, 'community_admin.php' => 1, 'fights.php' => 1, 'antifake.php' => 1, 'player.php' => 1, 'network.php' => 1] as $file => $min) {
+    $src = (string) file_get_contents($pages . $file);
+    check(substr_count($src, 'head_tools(') + substr_count($src, 'page_title(') + substr_count($src, 'data-head-tools') >= $min, "$file: the title rows have their slot");
+}
+check(preg_match('~<span class="head-tools" data-head-tools>\s~', $layout) === 0, 'nothing between the tags of an empty slot');
+// the map list searches like the other lists (pages/public.php list_search: form.search, s and order kept)
+check(str_contains((string) file_get_contents($pages . 'maplist.php'), "echo '<div class=\"toolbar\">'.list_search('maplist',\$q,t('find_map'),['order'=>\$params['order']]).'</div>';"),
+    'the map list has the shared search in a toolbar, the order kept');

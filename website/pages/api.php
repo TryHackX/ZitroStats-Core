@@ -150,6 +150,8 @@ function page_api(): void
         api_replay();
     } elseif ($f === 'geo') {
         api_geo();
+    } elseif ($f === 'teles') {
+        api_teles();
     } elseif ($f === 'asset') {
         api_asset();
     } elseif ($f === 'demo') {
@@ -236,11 +238,13 @@ function api_replay(): void
         api_out(404, ['error' => 'no replays']);
     }
     $args = [server_id(), $run];
-    $from = ', u.map_name, u.climb_mode, u.player_name, u.ticks, u.splits FROM zs_climb_replays r '
+    // 7.13.0: the run's tele events (tick,kind,object,...;...), marks of the timeline
+    $teles = has_column('zs_climb_runs', 'tele_events');
+    $from = ', u.map_name, u.climb_mode, u.player_name, u.ticks, u.splits' . ($teles ? ', u.tele_events' : '') . ' FROM zs_climb_replays r '
         . 'JOIN zs_climb_runs u ON u.server_id = r.server_id AND u.run_id = r.run_id WHERE r.server_id = ? AND r.run_id = ?';
     $tag = static function (array $meta, string $digest) use ($args, $raw): string {
         return 'replay-v3-' . hash('sha256', serialize([$args, $raw, $digest, $meta['map_name'], $meta['climb_mode'],
-            $meta['player_name'], (int) $meta['ticks'], $meta['splits']]));
+            $meta['player_name'], (int) $meta['ticks'], $meta['splits'], (string) ($meta['tele_events'] ?? '')]));
     };
     if (!empty($_SERVER['HTTP_IF_NONE_MATCH'])) {
         $meta = row('SELECT SHA2(r.data, 256) digest' . $from, $args);
@@ -266,6 +270,7 @@ function api_replay(): void
         'splits' => array_values(array_filter(array_map('intval', explode(',', (string) $r['splits'])))),
         'smoothed' => !$raw, 'start_tick' => $t0,
     ];
+    if ((string) ($r['tele_events'] ?? '') !== '') $meta['teles'] = (string) $r['tele_events'];
     $prefix = json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     api_json_headers(200, $etag);
     echo substr($prefix,0,-1), ',"frames":[';
@@ -299,6 +304,29 @@ function api_geo(): void
         api_out(404, ['error' => 'no geometry']);
     }
     api_out(200, (string) $geometry, $etag);
+}
+
+// 7.13.0: the published teleports and launch pads of a climb map (lib/tele.php): its JSON v2 with its id; the key is
+// the version, so a browser asks again only after a publication
+function api_teles(): void
+{
+    $p = tele_server_on(server_id()) ? tele_published(server_id(), get_str('map', 64)) : null;
+    // a new version, or none, shows at once: the browser asks each time and its ETag gets a 304
+    header('Cache-Control: public, no-cache');
+    if ($p === null) {
+        api_out(404, ['error' => 'no objects']);
+    }
+    $etag = '"tl' . server_id() . '-' . (int) $p['id'] . '"';
+    header('ETag: ' . $etag);
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        http_response_code(304);
+        exit;
+    }
+    $data = json_decode((string) $p['data'], true);
+    if (!is_array($data)) {
+        api_out(404, ['error' => 'no objects']);
+    }
+    api_out(200, ['id' => (int) $p['id'], 'published' => community_date((int) $p['published'])] + $data);
 }
 
 // the picture of a map (lib/thumb.php): ?p=api&f=thumb&map=<name>&w=96|160|320|640; with &v=<its key> (thumb_url

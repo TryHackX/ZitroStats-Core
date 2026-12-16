@@ -16,7 +16,8 @@ unit zs_climb_replay;
     keys (u16: left 1, right 2, up 4, crouch 8, fire 16, jets 32, grenade 64, change 128, throw 256,
     reload 512, prone 1024, flag throw 2048), aim x (i16), aim y (i16), state (u8: TF_*), and from
     version 2 the soldier's speed as the server had it (vx i16, vy i16, in 1/256 pixel a tick)
-  A frame that jumped (a respawn of a load in SAVE mode) has TF_SPAWN. }
+  A frame that jumped (a respawn of a load in SAVE mode) has TF_SPAWN, the first frame after a teleport or a
+  launch pad of the map (7.13.0, zs_tele) TF_TELE. }
 
 {$mode objfpc}{$H+}
 {$Q-}{$R-}
@@ -34,6 +35,9 @@ const
   TF_FLAG = 16;
   TF_SPAWN = 32;     { the first frame after a respawn: its jump is no move }
   TF_VEL = 64;       { VX, VY hold the soldier's speed (a replay of version 1 has none) }
+  TF_TELE = 128;     { 7.13.0: the first frame after a move or a velocity of a tele object (the run's events say which) }
+  { a frame after which the way is no move of the soldier (a replay bot is put there, nothing is averaged over it) }
+  TF_JUMPS = TF_SPAWN or TF_TELE;
   { Runtime only, in TTapeFrame.Pad. The demo player applies the last snapshot of a
     tick and lets Soldat advance the soldier until the next recorded update. }
   TF_SDM_STANCE = 128;  { runtime only: a full or major snapshot supplied the stance this tick }
@@ -50,6 +54,8 @@ type
   TTapeFrame = zs_types.TTapeFrame;
   PTapeFrame = ^TTapeFrame;
   TTapeFrameArray = zs_types.TTapeFrameArray;
+  { Skip[k]: the step from frame k - 1 to frame k is an official teleport (zs_tele.TeleOfficialSteps) }
+  TTapeSkip = array of Boolean;
 
   TZrepInfo = record
     RunId, AccountId, Mode, Ticks, StartTick, Loads, Saves: LongInt;
@@ -63,8 +69,8 @@ function RecordedFrames(const E: TZSEvent): TTapeFrameArray;
 function ZrepEncode(const Info: TZrepInfo; const F: TTapeFrameArray): AnsiString;
 function ZrepDecode(const Data: AnsiString; out Info: TZrepInfo; out F: TTapeFrameArray): Boolean;
 { the longest move between two ticks that follow each other, in pixels (respawns left out) }
-function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap = nil): Single;
-function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap): LongInt;
+function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap = nil; const Skip: TTapeSkip = nil): Single;
+function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap; const Skip: TTapeSkip = nil): LongInt;
 { the way of a run without the server's corrections: the server moves a human between the packets
   of his game and puts him where his game says when one comes, so a packet a tick early or late is
   a step of nothing or two steps in the server's memory (checked against a demo of the player's
@@ -143,7 +149,7 @@ begin
   end;
 end;
 
-function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap): LongInt;
+function TapeRouteFlags(const F: TTapeFrameArray; Geo: TGeoMap; const Skip: TTapeSkip): LongInt;
 var K, Fast, Inside, Samples, Contact, ClearTicks, ContactTicks: LongInt;
     X,Y,DX,DY,WallX,WallY,SpeedX,SpeedY: Single;
     HasGeo: Boolean;
@@ -155,7 +161,7 @@ begin
   for K := 1 to High(F) do begin
     X := F[K].X; Y := F[K].Y;
     DX := X-F[K-1].X; DY := Y-F[K-1].Y;
-    if (F[K].Tick-F[K-1].Tick <> 1) or (F[K].State and TF_SPAWN <> 0) or
+    if (F[K].Tick-F[K-1].Tick <> 1) or (F[K].State and TF_SPAWN <> 0) or ((K < Length(Skip)) and Skip[K]) or
        OpeningCorrection(F,K,Geo) or (Max(Abs(DX),Abs(DY))>40) then begin
       Fast := 0; Inside := 0; Contact := -1; Continue;
     end;
@@ -209,14 +215,15 @@ begin
   Result := Copy(E.Tape, E.I[2], E.I[3]);
 end;
 
-function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap): Single;
+function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap; const Skip: TTapeSkip): Single;
 var
   k: LongInt;
   D: Single;
 begin
   Result := 0;
   for k := 1 to High(F) do
-    if (F[k].Tick - F[k - 1].Tick = 1) and (F[k].State and TF_SPAWN = 0) and not OpeningCorrection(F,k,Geo) then
+    if (F[k].Tick - F[k - 1].Tick = 1) and (F[k].State and TF_SPAWN = 0) and not ((k < Length(Skip)) and Skip[k]) and
+       not OpeningCorrection(F,k,Geo) then
     begin
       D := Sqrt(Sqr(F[k].X - F[k - 1].X) + Sqr(F[k].Y - F[k - 1].Y));
       if D > Result then
@@ -242,7 +249,7 @@ begin
   SetLength(Cut, n);
   Cut[0] := True;
   for k := 1 to n - 1 do
-    Cut[k] := (F[k].Tick - F[k - 1].Tick <> 1) or (F[k].State and TF_SPAWN <> 0) or
+    Cut[k] := (F[k].Tick - F[k - 1].Tick <> 1) or (F[k].State and TF_JUMPS <> 0) or
       (Abs(F[k].X - F[k - 1].X) > JUMP) or (Abs(F[k].Y - F[k - 1].Y) > JUMP);
   for k := 1 to n - 2 do
   begin

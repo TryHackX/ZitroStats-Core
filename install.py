@@ -50,6 +50,8 @@ WEB_RIGHTS = {
     'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
     # 7.7.0: the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
     'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE',
+    # 7.13.0: the tele sets of the maps (website/tools/tele.sql)
+    'zs_web_tele_sets':'SELECT,INSERT,UPDATE,DELETE',
     # 7.10.0: the public set of AntiFake (website/tools/antifake-site.sql); the AntiFake worker writes it (INS-01)
     'zs_afpub_accounts':'SELECT', 'zs_afpub_visits':'SELECT', 'zs_afpub_profiles':'SELECT', 'zs_afpub_state':'SELECT',
     # 7.11.0: "My AntiFake data" (WWW-32, off by default): the page inserts an ask and reads the worker's answer - the only
@@ -162,7 +164,7 @@ def validate_sql_names(args):
 def website_grants(args, mariadb=False):
     validate_sql_names(args)
     yield f'USE `{args.database}`;'
-    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql', 'antifake-site.sql'):
+    for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql', 'antifake-site.sql', 'tele.sql'):
         source = (ROOT / 'website/tools' / name).read_text(encoding='utf-8')
         if mariadb and name in ('player-auth.sql', 'shared-accounts.sql'):
             tables, procedure = source.split('DROP PROCEDURE IF EXISTS zs_web_check_player;', 1)
@@ -801,7 +803,7 @@ def website(args):
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
+        for path in [src / n for n in ('index.php','.htaccess','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/tele.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)

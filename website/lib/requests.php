@@ -70,13 +70,15 @@ function requests_offered(): bool
 // 7.5.0: the kinds of requests the database takes ('unrotate': to take a map out of the rotation, tools/community.sql)
 function request_kinds(): array
 {
-    return social_ready('unrotate') ? ['rotation', 'unrotate', 'coop'] : REQUEST_KINDS;
+    $kinds = social_ready('unrotate') ? ['rotation', 'unrotate', 'coop'] : REQUEST_KINDS;
+    // 7.13.0: the teleports of a map (lib/tele.php): made by the editor, decided by an admin there
+    return function_exists('tele_requests_ready') && tele_requests_ready() ? array_merge($kinds, ['tele', 'telefix']) : $kinds;
 }
 
 function request_can_decide(string $kind): bool
 {
     // 7.5.0: taking a map out of the rotation is an admin's decision (moderators see that)
-    if ($kind === 'unrotate') return is_admin();
+    if ($kind === 'unrotate' || $kind === 'tele' || $kind === 'telefix') return is_admin();
     return $kind === 'rotation' ? rotation_can_add() : coop_can_decide();
 }
 
@@ -219,7 +221,8 @@ function request_make(int $sid, string $kind, string $map): array
     $viewer = community_viewer();
     if ($viewer === null) throw new CommunityRefusal(401, t('req_signin'));
     if (!requests_ready()) throw new CommunityRefusal(503, t('community_off'));
-    if (!in_array($kind, request_kinds(), true)) throw new CommunityRefusal(400, t('failed'));
+    // 7.13.0: a request of teleports comes with its proposal from the editor (tele_propose)
+    if (!in_array($kind, request_kinds(), true) || $kind === 'tele' || $kind === 'telefix') throw new CommunityRefusal(400, t('failed'));
     $s = community_settings();
     if (!$s[['rotation'=>'req_rotation', 'unrotate'=>'req_unrotate', 'coop'=>'req_coop'][$kind]]) throw new CommunityRefusal(403, t('req_off'));
     $name = request_map($sid, $kind, $map);
@@ -311,9 +314,13 @@ function request_decide(int $id, bool $approve, string $reason, array $actor): s
             q("UPDATE zs_web_requests SET state='rejected', open_key=NULL, decided_at=?, decided_by=?, decided_type=?, reason=? WHERE id=?",
                 [time(), mb_substr($actor[2], 0, 64), $type, $reason, $id]);
             notify($voters, 'req_no_' . $kind, $sid, $name, $reason);
+            // 7.13.0: the proposals of the request are rejected with it (lib/tele.php)
+            if ($kind === 'tele' || $kind === 'telefix') tele_request_closed($id, 'rejected', $reason);
             community_log($actor, 'request_no', null, $sid, $kind, (string) $r['target'], $name . ($reason !== '' ? ' · ' . $reason : ''));
             return t('req_rejected_one', $name);
         }
+        // 7.13.0: teleports are approved by publishing them in the editor of the map
+        if ($kind === 'tele' || $kind === 'telefix') throw new CommunityRefusal(409, t('tl_approve_in_editor'));
         if ($kind === 'unrotate') {
             if (!rotation_has($sid, $name)) {
                 requests_close_for($sid, 'unrotate', $name, $actor, '', 'ok');
@@ -644,7 +651,7 @@ function map_unrotate_action(int $sid, string $name, string $class = ''): string
 // the badge of a request's kind in the tables (Moderation, the player's requests)
 function request_kind_badge(string $kind): string
 {
-    return '<span class="badge ' . (['coop'=>'warn', 'unrotate'=>'bad'][$kind] ?? 'info') . '">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload')
+    return '<span class="badge ' . (['coop'=>'warn', 'unrotate'=>'bad'][$kind] ?? 'info') . '">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete', 'tele'=>'tele', 'telefix'=>'tele'][$kind] ?? 'upload')
         . ' ' . h(t('req_kind_' . $kind)) . '</span>';
 }
 
@@ -757,6 +764,9 @@ function notify_view(array $n): array
         case 'req_ok_unrotate': return ['check', t('nt_unrot_ok', $map, $server), $req];
         case 'req_no_unrotate': return ['reject', t('nt_unrot_no', $map, $server) . $reason, $req];
         case 'req_failed_unrotate': return ['ban', t('nt_unrot_failed', $map, $server), $req];
+        // 7.13.0: teleports (approved: a version published in the editor; detail: the reason of a rejection)
+        case 'req_ok_tele': case 'req_ok_telefix': return ['tele', t('nt_tele_ok', $map, $server), $link !== '' ? $link : $req];
+        case 'req_no_tele': case 'req_no_telefix': return ['reject', t('nt_tele_no', $map, $server) . $reason, $req];
         // what the moderation did to the player's ratings: one rating by its name, several by their number
         case 'mod_hide': case 'mod_restore': case 'mod_approve':
             $many = (int) $detail > 1 || $map === '';

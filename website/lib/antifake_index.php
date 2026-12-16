@@ -1435,7 +1435,7 @@ function af_jobs_run(AfWork $w): void
     if ($w->inJobs) return;
     $w->inJobs = true;
     try {
-        foreach (afw_rows($w->dst, "SELECT id, kind FROM afx_jobs WHERE done_at IS NULL AND kind <> 'site' ORDER BY id LIMIT 5") as $job) {
+        foreach (afw_rows($w->dst, "SELECT id, kind, payload FROM afx_jobs WHERE done_at IS NULL AND kind <> 'site' ORDER BY id LIMIT 5") as $job) {
             $kind = (string) $job['kind'];
             try {
                 if ($kind === 'rebuild') {
@@ -1447,6 +1447,12 @@ function af_jobs_run(AfWork $w): void
                 } elseif ($kind === 'links') {
                     $r = af_links_rebuild($w);
                     $result = 'done: ' . $r['pairs'] . ' pairs';
+                } elseif ($kind === 'gaps_ack') {
+                    // 7.12.4: the known gaps of the archive accepted by an admin (antifake_archive.php)
+                    $result = af_archive_gaps_ack($w, (string) ($job['payload'] ?? ''));
+                } elseif ($kind === 'gaps_unack') {
+                    af_astate_drop($w, 'gaps_ack');
+                    $result = 'done: applied';
                 } else {
                     $result = 'refused: unknown job';
                     $w->log('job #' . (int) $job['id'] . ' (' . preg_replace('/[^A-Za-z0-9_]/', '?', substr($kind, 0, 16)) . ') refused: unknown job');

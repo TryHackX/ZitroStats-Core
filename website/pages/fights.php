@@ -213,8 +213,8 @@ function page_fight(): void
     $killer = $f['killer'];
     $title = t('fl_fight_no', fmt_num($id));
     page_head($title, 'server', t('fl_fight_lead'));
-    echo '<header class="fl-head"><h1>' . site_icon('target') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1><a class="btn" href="'
-        . h(url(['p' => 'fights'])) . '">' . site_icon('prev') . h(t('fl_back')) . '</a></header>';
+    echo '<header class="fl-head"><h1>' . site_icon('target') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1>' . head_tools('<a class="btn" href="'
+        . h(url(['p' => 'fights'])) . '">' . site_icon('prev') . h(t('fl_back')) . '</a>') . '</header>';
     // the summary of the columns: who, with what, where, the hit that killed
     $facts = [t('fl_victim') => fl_who($victim), t('fl_killer') => fl_who($killer) . ($kind === FLK_LEFT ? ' <span class="dim small">' . h(t('fl_left_short')) . '</span>' : '')
         . ($kind === FLK_TEAM ? ' <span class="badge warn">' . h(t('fl_team_short')) . '</span>' : ''),

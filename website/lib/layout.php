@@ -42,6 +42,8 @@ function site_icon(string $key): string
         // 7.10.0: AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)
         'af_overview'=>'fingerprint', 'af_players'=>'id-card', 'af_multi'=>'user-secret', 'af_activity'=>'route', 'af_system'=>'plug',
         'map_pin'=>'location-dot', 'globe'=>'globe',
+        // 7.13.0: the teleports and launch pads (lib/tele.php)
+        'tele'=>'route',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
@@ -249,6 +251,19 @@ function page_error(int $code, string $text): void
     page_foot();
 }
 
+// 7.12.4: the group of buttons at the right end of a page's title row (secondary links of the page; app.js adds the
+// switch "Times in seconds" last). Written without blanks: an empty group is hidden by :empty.
+function head_tools(string $inner = ''): string
+{
+    return '<span class="head-tools" data-head-tools>' . $inner . '</span>';
+}
+
+// 7.12.4: a title row: the page's <h1> (whole markup) and its group of buttons
+function page_title(string $h1, string $tools = ''): string
+{
+    return '<div class="page-title">' . $h1 . head_tools($tools) . '</div>';
+}
+
 // A tile can carry a second line, for example the date belonging to a name.
 function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): string
 {
@@ -307,6 +322,11 @@ function replay_labels(): array
         // 7.5.4: the map's weather (lang_754w.php), by the number of the map file (1 rain, 2 sandstorm, 3 snow)
         'weather' => t('rp_weather'), 'weather_1' => t('rp_weather_rain'), 'weather_2' => t('rp_weather_sandstorm'),
         'weather_3' => t('rp_weather_snow'),
+        // 7.13.0: the teleports and launch pads (lang_7130.php): the group of "Objects" and the hint over an object
+        'obj_teles' => t('obj_teles'), 'tele_tunnel' => t('tle_tip_tunnel'), 'tele_pad' => t('tle_tip_pad'), 'tele_key' => t('tle_tip_key'),
+        'tele_auto' => t('tle_tip_auto'), 'tele_arm' => t('tle_tip_arm'), 'tele_k' => t('tle_tip_k'), 'tele_set' => t('tle_tip_set'),
+        'tele_mul' => t('tle_tip_mul'), 'tele_flag_any' => t('tle_flag_any'), 'tele_flag_noflag' => t('tle_flag_noflag'),
+        'tele_flag_flag' => t('tle_flag_flag'), 'tele_event_t' => t('tle_event_t'), 'tele_event_p' => t('tle_event_p'),
     ];
 }
 
@@ -324,6 +344,10 @@ function replay_markup(string $map, array $attributes, array $reviewTracks = [],
         'data-tracks'=>'[]', 'data-cps'=>'', 'data-labels'=>json_encode(replay_labels()),
         'data-codepage'=>(string) (int) cfg('demo_codepage', 1250),
     ];
+    // 7.13.0: the teleports and launch pads of a map that has a published set (lib/tele.php)
+    if ($map !== '' && $previewSources === null && !isset($attributes['data-teles']) && !all_servers_view() && tele_published(server_id(), $map) !== null) {
+        $attributes['data-teles'] = url(['p'=>'api', 'f'=>'teles', 'map'=>$map]);
+    }
     $html = '<div';
     foreach ($attributes as $name=>$value) $html .= ' ' . $name . '="' . h($value) . '"';
     return $html . '><canvas class="rp-gl"></canvas><canvas class="rp-ov"></canvas><div class="rp-msg">'

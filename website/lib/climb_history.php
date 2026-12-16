@@ -272,3 +272,123 @@ function my_map_times(string $map, string $mode): string
         'q'=>get_str('q',40), 'order'=>get_str('order',320), 'page'=>get_int('page',1)];
     return $html . '</tbody></table></div>' . pager($page, $pages, $params, 'my-times', 'mypg') . '</section>';
 }
+
+// 7.12.4: the gap of a run to the player's best of its mode as fmt_gap prints it, and below the best too (a faster run
+// that waits or was rejected): "−0.337"; nothing for the best itself
+function player_run_gap(int $ms): string
+{
+    return $ms < 0 ? '−' . substr(fmt_gap(-$ms), 1) : fmt_gap($ms);
+}
+
+// 7.12.4: the orders of the list of a player's runs on a map (map_player_runs)
+const PLAYER_RUNS_SORTS = ['time' => 'ticks, run_id', 'date' => 'run_date DESC, run_id DESC', 'run' => 'run_id DESC'];
+const PLAYER_RUNS_PER_PAGE = 25;
+
+// 7.12.4: every run of one player on a map, for the dialog of the board "Personal records" (?p=map&runs=<account>; the
+// dialog's fetch adds &fmt=json): its filters (the mode of the board's tab by default, or all of them; a state) and
+// orders (rmode, rstatus, rsort) and its pages (rpage) are links of the page, so they work without JavaScript too. A COOP
+// run belongs to every member of its team (run_member_filter). Runs are public as on the page Runs (?p=recent&player=
+// &map=): no sums of the profile. ['found' => the player has a run here, 'title' => ..., 'html' => the inside]
+function map_player_runs(int $sid, string $map, string $mode, int $account): array
+{
+    $rmode = get_str('rmode', 8);
+    if ($rmode !== 'all' && !in_array($rmode, MODES, true)) $rmode = $mode;
+    $status = get_str('rstatus', 12);
+    if (!in_array($status, ['approved', 'pending', 'rejected', 'superseded'], true)) $status = '';
+    $sort = get_str('rsort', 8);
+    if (!isset(PLAYER_RUNS_SORTS[$sort])) $sort = 'time';
+    $name = names_for([$account])[$account] ?? ('#' . $account);
+    $title = t('pr_title', $name, $map);
+    $args = [$sid, $map];
+    $where = 'server_id = ? AND map_name = ? AND ticks > 0 AND ' . run_member_filter($account, $args, $sid);
+    if ((int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE $where", $args) === 0) {
+        return ['found' => false, 'title' => $title, 'html' => '<p class="note">' . h(t('pr_none')) . '</p>'];
+    }
+    if ($rmode !== 'all') {
+        $where .= ' AND climb_mode = ?';
+        $args[] = $rmode;
+    }
+    if ($status !== '') {
+        $where .= ' AND status = ?';
+        $args[] = $status;
+    }
+    $total = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE $where", $args);
+    [$off, $pages, $page, $per] = paging($total, get_int('rpage', 1), PLAYER_RUNS_PER_PAGE);
+    // 7.13.0: the set of teleports of a run, for the mark of another set (lib/tele.php)
+    $teleCol = tele_server_on($sid) && has_column('zs_climb_runs', 'tele_set');
+    $runs = rows("SELECT run_id, climb_mode, ms, ticks, run_date, status, flag_bits" . ($teleCol ? ', tele_set' : '') . " FROM zs_climb_runs WHERE $where ORDER BY " . PLAYER_RUNS_SORTS[$sort]
+        . " LIMIT $per OFFSET $off", $args);
+    // the links of the dialog: the page with the dialog open and the filters chosen; the anchor keeps the board in view
+    $base = ['p' => 'map', 'map' => $map, 'mode' => $mode, 'runs' => $account, 'rmode' => $rmode === $mode ? null : $rmode,
+        'rstatus' => $status, 'rsort' => $sort === 'time' ? null : $sort];
+    $chip = static function (array $change, bool $on, string $label) use ($base): string {
+        return '<a class="chip' . ($on ? ' on' : '') . '" href="' . h(url(array_merge($base, $change, ['rpage' => null])) . '#map-pbs') . '"'
+            . ($on ? ' aria-current="true"' : '') . ' data-runs-nav>' . h($label) . '</a>';
+    };
+    // each group of chips under its word (two chips "all" side by side: the mode's and the state's); the group's
+    // aria-label names it for a screen reader, so the visible word is hidden from it
+    $group = static fn(string $word): string => '<div class="filters" role="group" aria-label="' . h($word) . '"><span class="pr-filter-label" aria-hidden="true">'
+        . h($word) . '</span>';
+    $html = '<div class="pr-filters">' . $group(t('mode'));
+    foreach (array_merge(['all'], MODES) as $md) $html .= $chip(['rmode' => $md === $mode ? null : $md], $rmode === $md, $md === 'all' ? first_upper(t('all')) : mode_name($md));
+    $html .= '</div>' . $group(t('status'));
+    foreach (['', 'approved', 'pending', 'rejected', 'superseded'] as $st) $html .= $chip(['rstatus' => $st], $status === $st, first_upper(t($st === '' ? 'all' : 'st_' . $st)));
+    $html .= '</div>' . $group(t('pr_sort'));
+    foreach (['time' => 'order_fastest', 'date' => 'order_newest', 'run' => 'pr_sort_run'] as $key => $label) {
+        $html .= $chip(['rsort' => $key === 'time' ? null : $key], $sort === $key, t($label));
+    }
+    $html .= '</div></div>';
+    if (!$runs) {
+        return ['found' => true, 'title' => $title, 'html' => $html . '<p class="dim">' . h(t('pr_none_filter')) . '</p>'];
+    }
+    // the player's best run of each mode (the board's: the PB mark and the gap) and the runs that can be watched (a
+    // replay or a demo), one query each instead of one a run
+    $ids = array_map('intval', array_column($runs, 'run_id'));
+    $slots = implode(',', array_fill(0, count($ids), '?'));
+    $best = [];
+    foreach (rows('SELECT climb_mode, best_run, best_ms FROM zs_climb_times WHERE server_id = ? AND map_name = ? AND account_id = ? AND best_ticks > 0',
+        [$sid, $map, $account]) as $b) {
+        $best[(string) $b['climb_mode']] = [(int) $b['best_run'], (int) $b['best_ms']];
+    }
+    $teleMarks = $teleCol ? tele_other_marks($sid, $map, array_column($runs, 'tele_set', 'run_id')) : [];
+    $watch = [];
+    foreach (['zs_climb_replays', 'zs_climb_demos'] as $table) {
+        if (!has_table($table)) continue;
+        foreach (rows("SELECT run_id FROM $table WHERE server_id = ? AND run_id IN ($slots) AND bytes > 0", array_merge([$sid], $ids)) as $w) $watch[(int) $w['run_id']] = true;
+    }
+    $html .= '<div class="scroll"><table class="list stack-sm compact pr-table"><caption class="sr-only">' . h($title) . '</caption><thead><tr>'
+        . '<th scope="col">' . h(t('run')) . '</th><th scope="col" class="r">' . h(t('time')) . '</th><th scope="col" class="r">' . h(t('gap')) . '</th>'
+        . '<th scope="col">' . h(t('mode')) . '</th><th scope="col">' . h(t('status')) . '</th><th scope="col">' . h(t('marks')) . '</th>'
+        . '<th scope="col" class="r">' . h(t('date')) . '</th><th scope="col">' . h(t('replay')) . '</th></tr></thead><tbody>';
+    foreach ($runs as $r) {
+        $run = (int) $r['run_id'];
+        $md = (string) $r['climb_mode'];
+        $gap = isset($best[$md]) ? player_run_gap((int) $r['ms'] - $best[$md][1]) : '';
+        $pb = isset($best[$md]) && $best[$md][0] === $run ? ' <span class="badge ok" title="' . h(t('pr_pb_title')) . '">' . h(t('pr_pb')) . '</span>' : '';
+        $media = isset($watch[$run]) ? '<a href="' . h(url(['p' => 'run', 'run' => $run]) . '#run-replay') . '" title="' . h(t('replay')) . '" aria-label="'
+            . h(t('replay') . ' #' . $run) . '">' . site_icon('demo') . '</a>' : '';
+        // the words of the columns on the cells themselves: a phone shows the rows as cards (table.stack-sm), and app.js
+        // writes them only into the tables of the page as it loads, not into this one fetched later
+        $html .= '<tr><td class="cell-main"><a href="' . h(url(['p' => 'run', 'run' => $run])) . '">#' . $run . '</a></td><td class="r mono" data-label="' . h(t('time')) . '">'
+            . run_link($run, fmt_ms($r['ms'])) . $pb . '</td><td class="r mono dim" data-label="' . h(t('gap')) . '">' . h($gap) . '</td><td data-label="' . h(t('mode')) . '"><span class="mode">'
+            . h(mode_name($md)) . '</span></td><td data-label="' . h(t('status')) . '">' . status_badge((string) $r['status']) . '</td><td data-label="' . h(t('marks')) . '">'
+            . flag_badges((int) $r['flag_bits'], (string) $r['status'], run_record_now($sid, $r + ['map_name' => $map])) . ($teleMarks[$run] ?? '') . '</td><td class="r dim nowrap" data-label="' . h(t('date')) . '">'
+            . h(fmt_date($r['run_date'])) . '</td><td class="pr-media" data-label="' . h(t('replay')) . '">' . ($media !== '' ? $media : '<span class="dim">–</span>') . '</td></tr>';
+    }
+    $html .= '</tbody></table></div>' . pager($page, $pages, $base, 'map-pbs', 'rpage')
+        . '<p class="pr-more small"><a href="' . h(url(['p' => 'recent', 'player' => $account, 'map' => $map])) . '">' . site_icon('recent') . h(t('pr_all_runs')) . '</a> · '
+        . h(t('pr_count', fmt_num($total))) . '</p>';
+    return ['found' => true, 'title' => $title, 'html' => $html];
+}
+
+// 7.12.4: the dialog of a shared link (?p=map&runs=<account>): written open into the board, so without JavaScript it is a
+// part of the page (its X a link to the page without it); app.js shows it as a dialog over the page and fetches nothing
+// for it. $page: the parameters of the board under it
+function map_player_runs_dialog(int $sid, string $map, string $mode, int $account, array $page): string
+{
+    $pr = map_player_runs($sid, $map, $mode, $account);
+    return '<dialog class="ml-dialog player-runs-dialog" id="player-runs" open aria-labelledby="player-runs-title" data-player-runs-open="' . $account . '">'
+        . '<header><h2 id="player-runs-title" tabindex="-1">' . h($pr['title']) . '</h2><a class="btn ml-dialog-close" href="' . h(url($page) . '#map-pbs')
+        . '" aria-label="' . h(t('pr_close')) . '" title="' . h(t('pr_close')) . '">' . site_icon('reject') . '</a></header>'
+        . '<div class="ml-dialog-body">' . $pr['html'] . '</div></dialog>';
+}

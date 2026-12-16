@@ -2218,28 +2218,60 @@ function secTipParts(text) {
 }
 const SEC_SKIP = 'script,style,textarea,select,option,noscript,template,pre,svg,[contenteditable],.replay,.sec-tip,[data-no-sec-tip]';
 // The seconds of every time of the page in place of the times (and back), for the keyboard and touch too (a tooltip
-// needs a mouse): one button under the heading (data-sec-label on the body); the choice is kept for the next pages
-let secView = false;
+// needs a mouse): a switch (data-sec-label on the body) as the last button of the page's title row; the choice is kept
+// for the next pages
+let secView = false, secPageButton = null;
 try { secView = window.localStorage.getItem('zs_sec_view') === '1'; } catch (e) { /* the times as they are */ }
 function secShow(span) {
   span.textContent = secView ? span.dataset.sec : span.dataset.time;
   span.title = secView ? span.dataset.time : span.dataset.sec;
 }
-function secToggle() {
-  const label = document.body.dataset.secLabel, head = document.querySelector('#content h1');
-  if (!label || !head || document.querySelector('.sec-toggle')) return;
-  const b = document.createElement('button');
+// 7.12.4: one state for every switch of the page (the title row's and a dialog's)
+function secSet(on) {
+  secView = !!on;
+  try { window.localStorage.setItem('zs_sec_view', secView ? '1' : '0'); } catch (e) { /* this page only */ }
+  document.querySelectorAll('.sec-toggle').forEach(function (b) { b.setAttribute('aria-pressed', String(secView)); });
+  document.querySelectorAll('.sec-tip').forEach(secShow);
+}
+// a switch: the stopwatch and the words of data-sec-label; null while the times have no seconds to show
+function secButton() {
+  const label = document.body.dataset.secLabel;
+  if (!label) return null;
+  const b = document.createElement('button'), icon = document.createElement('i'), words = document.createElement('span');
   b.type = 'button';
-  b.className = 'btn small ghost sec-toggle';
-  b.textContent = label;
+  b.className = 'btn small sec-toggle';
+  icon.className = 'fa-solid fa-stopwatch';
+  icon.setAttribute('aria-hidden', 'true');
+  // the words in their own span: a narrow dialog header shows the stopwatch alone (style.css .player-runs-dialog)
+  words.className = 'sec-words';
+  words.textContent = label;
+  b.append(icon, words);
   b.setAttribute('aria-pressed', String(secView));
-  b.addEventListener('click', function () {
-    secView = !secView;
-    b.setAttribute('aria-pressed', String(secView));
-    try { window.localStorage.setItem('zs_sec_view', secView ? '1' : '0'); } catch (e) { /* this page only */ }
-    document.querySelectorAll('.sec-tip').forEach(secShow);
-  });
-  head.after(b);
+  b.addEventListener('click', function () { secSet(!secView); });
+  return b;
+}
+// the place of the page's switch: the group of buttons of the title row beside the page's first heading (head_tools of
+// lib/layout.php), else a title row made around that heading alone
+function secSlot(head) {
+  for (let box = head.parentElement, up = 0; box && up < 3; box = box.parentElement, up++) {
+    const slot = box.querySelector(':scope > [data-head-tools]');
+    if (slot) return slot;
+    if (box.id === 'content') break;
+  }
+  const row = document.createElement('div'), slot = document.createElement('span');
+  row.className = 'page-title';
+  slot.className = 'head-tools';
+  slot.setAttribute('data-head-tools', '');
+  head.before(row);
+  row.append(head, slot);
+  return slot;
+}
+function secToggle() {
+  if (secPageButton || !document.body.dataset.secLabel) return;
+  const head = document.querySelector('#content h1');
+  if (!head) return;
+  secPageButton = secButton();
+  secSlot(head).append(secPageButton);
 }
 function secTipNode(node) {
   const el = node.parentElement, text = node.nodeValue;
@@ -2287,3 +2319,221 @@ if (document.body && document.body.dataset.secTip === '1') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', secTipsStart);
   else secTipsStart();
 }
+
+// 7.12.4: every run of a player on a map, from the board "Personal records" of the map's page (pages/public.php,
+// lib/climb_history.php map_player_runs). The button of a row opens them in a dialog and the address gets &runs=<the
+// account>: a shared address opens the page with the dialog (the server writes the list into it, nothing is fetched
+// again). The dialog's filters and pages change the address in place; closed (its X, Escape, a click beside it, Back)
+// the address is the page's again and the page stays where it was. Without JavaScript the links open the page with the
+// list in the board.
+function setupPlayerRuns() {
+  const board = document.getElementById('map-pbs');
+  if (!board || typeof HTMLDialogElement !== 'function' || !window.fetch || !window.history.pushState) return;
+  const PARAMS = ['runs', 'rmode', 'rstatus', 'rsort', 'rpage'];
+  let dlg = null, opener = null, pushed = false, byHistory = false, token = 0, keepY = null;
+  function runsOf(href) {
+    const n = parseInt(new URL(href, location.href).searchParams.get('runs') || '', 10);
+    return n > 0 ? n : 0;
+  }
+  function plainAddress() {
+    const u = new URL(location.href);
+    PARAMS.forEach(function (k) { u.searchParams.delete(k); });
+    return u.pathname + u.search + u.hash;
+  }
+  // the page keeps its place while the address changes under the dialog: the entries the dialog adds keep no place of
+  // their own ("manual"), and back on the page's entry the place it had (the browser restores a place after popstate,
+  // so it is put back once more after it, and "auto" comes back only then)
+  function holdScroll(on) {
+    if (!('scrollRestoration' in history)) return;
+    if (on) history.scrollRestoration = 'manual';
+    else setTimeout(function () { if (!dlg) history.scrollRestoration = 'auto'; }, 0);
+  }
+  function settle() {
+    const y = keepY;
+    keepY = null;
+    const put = function () { if (y !== null && Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y); };
+    put();
+    setTimeout(put, 0);
+    holdScroll(false);
+  }
+  function fail(body, text) {
+    const p = document.createElement('p');
+    p.className = 'note bad';
+    p.setAttribute('role', 'alert');
+    p.textContent = text || board.dataset.prFailed || 'Error';
+    body.replaceChildren(p);
+    body.removeAttribute('aria-busy');
+  }
+  function load(href) {
+    const mine = ++token, body = dlg.querySelector('.ml-dialog-body'), title = dlg.querySelector('h2');
+    const u = new URL(href, location.href);
+    u.searchParams.set('fmt', 'json');
+    u.hash = '';
+    body.setAttribute('aria-busy', 'true');
+    fetch(u.href, {headers: {Accept: 'application/json'}, credentials: 'same-origin'})
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          if (r.ok && j && typeof j.html === 'string') return j;
+          // the words of the site's answer ("no runs here"); a network error or another page: the dialog's own words
+          const problem = new Error('player runs');
+          problem.words = j && typeof j.error === 'string' ? j.error : '';
+          throw problem;
+        });
+      })
+      .then(function (j) {
+        if (mine !== token || !dlg) return;
+        if (j.title) title.textContent = j.title;
+        body.innerHTML = j.html;
+        body.removeAttribute('aria-busy');
+      })
+      .catch(function (problem) {
+        if (mine === token && dlg) fail(body, problem && problem.words);
+      });
+  }
+  // the dialog, with the switch of the seconds beside its title (the same state as the page's). $ready: the one the
+  // server wrote into the board for a shared address; its title and list move into this one (an open dialog that is
+  // not modal cannot become modal, and closing it would fire a close of its own)
+  function open(ready) {
+    const coarse = window.matchMedia('(pointer:coarse)').matches;
+    const d = document.createElement('dialog');
+    const head = document.createElement('header'), title = document.createElement('h2'), close = document.createElement('button'), body = document.createElement('div');
+    d.id = 'player-runs';
+    d.className = 'ml-dialog player-runs-dialog' + (coarse ? ' sheet' : '');
+    d.setAttribute('aria-labelledby', 'player-runs-title');
+    title.tabIndex = -1;
+    close.type = 'button';
+    close.className = 'btn ml-dialog-close';
+    close.setAttribute('aria-label', board.dataset.prClose || 'Close');
+    close.title = close.getAttribute('aria-label');
+    close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+    body.className = 'ml-dialog-body';
+    if (ready) {
+      const had = ready.querySelector('h2'), list = ready.querySelector('.ml-dialog-body');
+      title.textContent = had ? had.textContent : '';
+      if (list) body.append(...list.childNodes);
+      ready.remove();
+    } else {
+      body.setAttribute('aria-busy', 'true');
+    }
+    title.id = 'player-runs-title';
+    head.append(title);
+    const sec = secButton();
+    if (sec) {
+      // its words stay its name and tooltip where a narrow header shows the stopwatch alone
+      sec.setAttribute('aria-label', document.body.dataset.secLabel);
+      sec.title = document.body.dataset.secLabel;
+      head.append(sec);
+    }
+    head.append(close);
+    d.append(head, body);
+    document.body.append(d);
+    d.addEventListener('click', function (e) {
+      if (!(e.target instanceof Element)) return;
+      if (e.target === d || e.target.closest('.ml-dialog-close')) {
+        e.preventDefault();
+        d.close();
+        return;
+      }
+      // a filter or a page of the list: loaded in place, the address changed in place
+      const nav = e.target.closest('.pr-filters a[href], .pager a[href]');
+      if (!nav || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || runsOf(nav.href) !== runsOf(location.href)) return;
+      e.preventDefault();
+      const u = new URL(nav.href, location.href);
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+      load(u.href);
+    });
+    d.addEventListener('close', function () {
+      const back = pushed && !byHistory, y = window.scrollY, id = runsOf(location.href);
+      d.remove();
+      dlg = null;
+      token++;
+      if (back) {
+        keepY = y;
+        history.back();
+      } else {
+        if (!byHistory) history.replaceState(history.state, '', plainAddress());
+        holdScroll(false);
+      }
+      pushed = byHistory = false;
+      const to = opener && opener.isConnected ? opener : board.querySelector('a[data-player-runs="' + id + '"]');
+      if (to) to.focus({preventScroll: true});
+      opener = null;
+    }, {once: true});
+    d.showModal();
+    (coarse ? d.querySelector('h2') : d.querySelector('.ml-dialog-close')).focus({preventScroll: true});
+    return d;
+  }
+  document.addEventListener('click', function (e) {
+    if (!(e.target instanceof Element) || dlg) return;
+    const link = e.target.closest('a[data-player-runs]');
+    if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !runsOf(link.href)) return;
+    e.preventDefault();
+    const u = new URL(link.href, location.href);
+    opener = link;
+    holdScroll(true);
+    history.pushState({zsRuns: runsOf(link.href)}, '', u.pathname + u.search + u.hash);
+    pushed = true;
+    dlg = open(null);
+    load(u.href);
+  });
+  window.addEventListener('popstate', function () {
+    const id = runsOf(location.href);
+    if (dlg && !id) {
+      // Back while the dialog is open (the page's entry keeps no place of its own: nothing moves)
+      byHistory = true;
+      dlg.close();
+    } else if (!dlg && id) {
+      // Forward to the dialog again
+      opener = board.querySelector('a[data-player-runs="' + id + '"]');
+      holdScroll(true);
+      pushed = true;
+      dlg = open(null);
+      load(location.href);
+    } else if (!dlg) {
+      // the Back the dialog's own closing asked for
+      settle();
+    }
+  });
+  // a shared address: the list is in the page already
+  const shared = document.getElementById('player-runs');
+  if (shared && shared.hasAttribute('data-player-runs-open') && runsOf(location.href)) {
+    if (location.hash !== '#map-pbs') board.scrollIntoView({block: 'start'});
+    opener = board.querySelector('a[data-player-runs="' + runsOf(location.href) + '"]');
+    dlg = open(shared);
+  }
+}
+setupPlayerRuns();
+
+// 7.13.0: the editor of the teleports and launch pads of a climb map (lib/tele.php tele_map_button): a module loaded
+// at the first click, working in the viewer of the map's card; an admin who came from a request (data-tele-request)
+// gets it open with the request's proposal, and an editor left open (a reload, the other language) opens again with
+// the copy it keeps in the browser (unsaved work whenever, the bare mark "open" for half an hour)
+function teleLeftOpen(button) {
+  try {
+    const c = JSON.parse(localStorage.getItem(button.dataset.teleKey || '') || 'null');
+    return !!c && c.v === 1 && c.open === true && (c.dirty === true || Date.now() - (+c.time || 0) < 30 * 60 * 1000);
+  } catch (e) {
+    return false;
+  }
+}
+function setupTeleEditor() {
+  const button = document.querySelector('[data-tele-edit]');
+  if (!button) return;
+  const start = () => {
+    const box = document.querySelector('.map-overview .replay');
+    if (!box) return;
+    // the viewer is made when its script ran (replay.js): wait for it a moment
+    const go = (tries) => {
+      if (!box.zsViewer) { if (tries > 0) setTimeout(() => go(tries - 1), 150); return; }
+      button.disabled = true;
+      import(new URL(button.dataset.teleJs, document.baseURI).href)
+        .then((m) => m.startTeleEditor(button, box))
+        .catch(() => {})
+        .finally(() => { button.disabled = false; });
+    };
+    go(40);
+  };
+  button.addEventListener('click', start);
+  if (button.dataset.teleRequest || teleLeftOpen(button)) start();
+}
+setupTeleEditor();

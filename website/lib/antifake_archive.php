@@ -720,6 +720,19 @@ function af_archive_remove_account(AfWork $w, int $id, string $why): bool
     }
 }
 
+// 7.12.4: an admin accepted the known gaps of the accounts whose history was cut before the archive began (the panel's
+// warning archive_gap; job gaps_ack): the newest found_at the admin saw is kept as the note of afa_state gaps_ack (its
+// value: when), so a gap found later brings the warning back. No data changes; gaps_unack drops the row.
+function af_archive_gaps_ack(AfWork $w, string $payload): string
+{
+    $p = json_decode($payload, true);
+    $upto = is_array($p) && is_string($p['upto'] ?? null) ? $p['upto'] : '';
+    if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $upto)) return 'refused: no date of the gaps';
+    $n = (int) afw_val($w->dst, 'SELECT COUNT(DISTINCT account_id) FROM afa_gaps WHERE kind = 1 AND found_at <= ?', [$upto]);
+    af_astate_set($w, 'gaps_ack', $w->now(), $upto);
+    return 'done: ' . $n . ' accounts';
+}
+
 // ---------------- consent: --archive-accept and --archive-reset ----------------
 
 // The source's account numbers (reading connection); the archive's accounts that are not among them.

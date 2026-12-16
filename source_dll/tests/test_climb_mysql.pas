@@ -223,6 +223,7 @@ var
   L: TStringList;
   CR: PClimbRunRec;
   W: AnsiString;
+  k: LongInt;
 begin
   if ParamCount < 5 then
   begin
@@ -374,6 +375,33 @@ begin
   Check('running game applied policy to the correct server',
     (Engine.ClimbReviewPolicy='top3') and (Engine.ClimbProtectionTicks=180) and
     (Scalar('SELECT COUNT(*) FROM zs_climb_decisions WHERE server_id=8888 AND action=''policy'' AND applied_at IS NULL')='1'));
+  { 7.13.0: a tele set of the website comes with its text in payload, goes into the game's file and names itself in
+    the row of its map; a set whose number differs from its text is refused }
+  C.Exec('INSERT INTO zs_climb_decisions (server_id,run_id,action,admin,map_name,value,payload) VALUES (' +
+    IntToStr(SID) + ',0,''tele_set'',''webadmin'',''climb_sql'',''7'',''v2;7;;T,A,a,a,10,10,c,0,0,20,500,0''),(' +
+    IntToStr(SID) + ',0,''tele_set'',''webadmin'',''climb_sql'',''8'',''v2;9;;T,A,a,a,10,10,c,0,0,20,500,0'')');
+  Check('a tele set of the website is applied', WaitFor('SELECT LEFT(result,3) FROM zs_climb_decisions WHERE ' +
+    'action=''tele_set'' AND value=''7'' AND applied_at IS NOT NULL', 'ok:', 30));
+  Check('a tele set with another number in its text is refused', WaitFor('SELECT LEFT(result,8) FROM zs_climb_decisions ' +
+    'WHERE action=''tele_set'' AND value=''8'' AND applied_at IS NOT NULL', 'refused:', 30));
+  Check('the row of the map names the set', WaitFor('SELECT CONCAT(tele_set,''/'',tele_state) FROM zs_climb_maps ' +
+    'WHERE server_id=' + IntToStr(SID) + ' AND map_name=''climb_sql''', '7/on', 30));
+  W := '';
+  for k := 1 to 50 do
+  begin
+    if FileExists(Engine.TeleFile) then
+      with TStringList.Create do
+      try
+        LoadFromFile(Engine.TeleFile);
+        W := Text;
+      finally
+        Free;
+      end;
+    if Pos('v2;7;;', W) > 0 then
+      Break;
+    Sleep(100);
+  end;
+  Check('the set is in data/climb-teles.txt (' + Engine.TeleFile + ')', Pos('climb_sql'#9'7'#9#9'v2;7;;', W) > 0);
   C.Exec('INSERT INTO zs_climb_run_members VALUES (8888, 44, 2)');
   EnterCriticalSection(Engine.StateLock);
   try

@@ -380,8 +380,15 @@ button.ghost { color: var(--bad); }
 .upload-item.bad { border-color: var(--bad); }
 .upload-item.bad .upload-status { color: var(--bad); }
 .upload-item.warn { border-color: var(--warn); }
-/* the button that shows the times of a page in seconds (app.js) */
-.sec-toggle { margin: -.35rem 0 .75rem; }
+/* 7.12.4: a page's title row (page_title, head_tools of lib/layout.php): the title, then the group of its buttons at the
+   right end, centred on the title's line; on a phone the group goes under the title, at its left edge. The switch of the
+   seconds (app.js) is the group's last button, also where app.js makes the row around a heading alone */
+.page-title { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: 4px 0 14px; min-width: 0; }
+.page-title > h1 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-inline-start: auto; }
+.head-tools:empty, [data-head-tools]:empty { display: none; }
+@media (max-width: 40rem) { .head-tools { margin-inline-start: 0; flex-basis: 100%; } }
+/* the button that shows the times of a page in seconds (app.js): pressed, it has the accent's fill */
 .sec-toggle[aria-pressed="true"] { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .limit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 12px; }
 .player-account { max-width:54rem; margin:0 auto; }
@@ -511,6 +518,8 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display:none
 .climb-directory { max-width:86rem; margin:auto; }
 .climb-directory>header { display:flex; align-items:center; justify-content:space-between; gap:.8rem; flex-wrap:wrap; margin-bottom:1rem; }
 .climb-directory h1 small { font-size:.65em; color:var(--dim); }
+/* 7.12.4: the title without its own margins, so the buttons of the row (head-tools) share its middle */
+.climb-directory>header>h1 { margin:0; }
 .runner-grid,.recent-runners { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,21rem),1fr)); gap:1rem; }
 .runner-grid .runner { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:1rem; border-top:2px solid var(--accent); margin:0; }
 .runner:only-child { grid-column:1/-1; }
@@ -661,7 +670,6 @@ button.undo { border-color:var(--warn); color:var(--warn); font-variant-numeric:
 .rotation-pending li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
 .rotation-pending form { margin-inline-start:auto; }
 .rotation-log td { vertical-align:top; }
-.history-links { margin:0 0 12px; }
 .map-preview-dialog header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.6rem 1rem; }
 .map-preview-dialog h2 { margin:0; overflow-wrap:anywhere; }
 .map-preview-dialog iframe { width:100%; height:100%; display:block; border:0; }
@@ -1599,8 +1607,8 @@ main.wrap:has(.allmaps-grid), main.wrap:has(section.notifications, .my-requests)
 .map-title-fav .fav-btn, .run-map-tools .fav-btn { width:2.35rem; height:2.35rem; }
 .run-title { flex-wrap:wrap; margin-bottom:.5rem; }
 .run-map-tools { display:inline-flex; align-items:center; gap:.45rem; }
-/* an admin's way to the run's decision panel: at the end of the title row, under it when the row wraps (7.4.0) */
-.run-title .run-manage { margin-inline-start:auto; align-self:center; }
+/* an admin's way to the run's decision panel: in the buttons of the title row (head-tools, 7.12.4), which keep it at the
+   end of the row and at the left edge under the title on a phone */
 /* 7.5.2: the tile "Favourite" reads like the other tiles (stat_tiles): the number at the top left, the heart in the place
    of their icon (top right) as the button that adds the map, the words under them. The button reaches into the tile's
    padding, so the first row is not taller than the other tiles' */
@@ -1762,6 +1770,12 @@ th.row-actions, td.row-actions { width:1%; white-space:nowrap; }
 .pack-status { list-style:none; margin:.35rem 0 .6rem; padding:0; display:grid; gap:.5rem; }
 .pack-status li { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; }
 .inline-form { display:inline-flex; margin:0; }
+/* 7.12.4: Admin > Mail, the test e-mail: the address field and its button on one line, the same height, bottoms level */
+.form.mail-test-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px 12px; }
+.mail-test-form label { flex:1 1 20rem; max-width:32rem; min-width:0; }
+.mail-test-form input, .mail-test-form button { height:2.4rem; }
+.mail-test-form input { width:100%; }
+@media (max-width: 30rem) { .mail-test-form label, .mail-test-form button { flex:1 1 100%; max-width:none; } }
 
 /* 7.3.0: the small stars of a list's row (rating_list_widget): a signed-in player rates there; on a touch screen a tap
    opens them large in a sheet at the bottom of the screen (app.js) */
@@ -2152,6 +2166,29 @@ p code, small code, li code { overflow-wrap:anywhere; }
   border-radius:1rem 1rem 0 0; box-shadow:0 -12px 32px rgba(0,0,0,.4); }
 .ml-dialog.sheet .ml-dialog-body { padding-bottom:calc(1.1rem + env(safe-area-inset-bottom)); }
 @media (max-height: 34rem) { .ml-dialog:not(.sheet) { inset-block:0; max-height:calc(100vh - 2em); } }
+/* 7.12.4: every run of a player on a map (the board "Personal records", app.js setupPlayerRuns): a wider dialog for its
+   table; its title, then the switch of the seconds and the X at the right. A shared address without JavaScript has it as
+   a part of the board (open, not modal) */
+.player-runs-dialog { width:min(94vw,60rem); max-height:min(88vh,48rem); }
+.player-runs-dialog.sheet { max-width:48rem; }
+.player-runs-dialog > header { gap:.6rem; }
+.player-runs-dialog > header h2 { flex:1 1 auto; min-width:0; }
+/* the hidden caption of its table (.sr-only, absolute) stays inside the box that scrolls */
+.player-runs-dialog .ml-dialog-body { position:relative; }
+.player-runs-dialog[open]:not(:modal) { position:static; display:block; width:auto; max-width:none; max-height:none; margin:0 0 1rem; overflow:visible;
+  border:1px solid var(--line); border-radius:8px; }
+.pr-filters { display:flex; flex-wrap:wrap; gap:.4rem 1.25rem; margin:0 0 .75rem; }
+.pr-filters .filters { margin:0; align-items:center; }
+/* the word of each group of chips (mode, state, order), muted; above its chips on a phone */
+.pr-filter-label { color:var(--dim); font-size:.8rem; margin-inline-end:.1rem; }
+@media (max-width: 30rem) {
+  .pr-filter-label { flex-basis:100%; margin:0; }
+  /* the switch of the seconds beside the dialog's title: the stopwatch alone (aria-label and title keep its words) */
+  .player-runs-dialog > header .sec-words { display:none; }
+}
+.pr-table .pr-media a { display:inline-flex; padding:.15rem .25rem; }
+.pr-more { margin:.75rem 0 0; color:var(--dim); }
+.pr-col, .pr-cell { width:1%; white-space:nowrap; text-align:end; }
 
 .ml-pick { display:grid; gap:.8rem; }
 .ml-search { display:flex; align-items:center; gap:.5rem; padding:0 .65rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--dim); }
@@ -2760,6 +2797,9 @@ form .op-guard[data-guard] { display:none; }
 @container (min-width:65rem) { .runner-grid > * { flex-basis:calc((100% - 2rem) / 3); } }
 @container (min-width:87rem) { .runner-grid > * { flex-basis:calc((100% - 3rem) / 4); } }
 .runner-grid > .runner:only-child { flex-basis:100%; }
+/* 7.12.4: the players of a Climb server (public.php page_players) start at the left edge, under the title, as the cards of
+   the other lists; a short last row is not moved to the middle there */
+.climb-directory .runner-grid { justify-content:flex-start; }
 .recent-runners { display:flex; flex-wrap:wrap; justify-content:center; }
 .recent-runners > * { flex:0 0 100%; min-width:0; }
 @container (min-width:40rem) { .directory-history .recent-runners > * { flex-basis:calc((100% - 1rem) / 2); } }
@@ -2826,7 +2866,6 @@ table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7
 /* 7.10.0: AntiFake in the panel (pages/antifake.php) and the last visitors for everybody (lib/antifake_public.php) */
 .af-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-bottom: 14px; }
 .af-head h1 { margin-bottom: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.af-head .af-reveal-link { margin-left: auto; }
 .af-shared { font-size: 13px; overflow-wrap: anywhere; }
 .af-reveal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .af-reveal-bar form { margin: 0; }
@@ -2851,6 +2890,13 @@ table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7
 .af-index-line { font-size: 12px; color: var(--dim); }
 /* 7.10.1: the list of warnings inside its box; the box keeps the space of every .note below it (it was glued to the next block) */
 .af-warnings > ul { margin: 0 0 .35rem; padding-left: 1.2rem; }
+/* 7.12.4: the acceptance of the known gaps of the archive: its button under its warning; in the card Archive the note of
+   an acceptance with the button that withdraws it */
+.af-warnings .af-gaps-form { margin: .35rem 0 .15rem; }
+.af-gaps-ok { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; margin: .5rem 0; }
+.af-gaps-ok p { margin: 0; }
+.af-gaps-ok .fa-solid { color: var(--ok); margin-inline-end: .35rem; }
+.af-gaps-ok .af-gaps-form { margin: 0; }
 /* a code of a country with its name in a tooltip (lib/countries.php) */
 abbr.cc[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
 .af-narrow { max-width: 46rem; }
@@ -2930,7 +2976,6 @@ tr.af-suspect td, tr.af-conf-mid td { background: rgba(199, 125, 0, .06); }
 /* 7.12.0: the fight log (pages/fights.php): the head and the facts of a fight, its timeline, the lists and the cards */
 .fl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-bottom: 14px; }
 .fl-head h1 { margin-bottom: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.fl-head .btn { margin-left: auto; }
 .fl-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem 1.2rem; margin: 0; }
 .fl-dl > div { min-width: 0; }
 .fl-dl dt { color: var(--dim); font-size: .75rem; }
@@ -2998,3 +3043,109 @@ td.map-record-at .mode { margin-inline-start: .3rem; }
    (grey on the filled chip could hardly be read) */
 .req-filters { margin: .25rem 0 .75rem; }
 .req-filters .chip.on .dim { color: inherit; }
+/* 7.13.0: the teleports and launch pads (lib/tele.php): the hint over an object of the viewer, the marks of the
+   timeline, the badge of the lists, the editor beside the viewer of a map (assets/tele-editor.js) and its dialogs */
+.rp-tele-tip { position: absolute; z-index: 6; max-width: 22rem; padding: .3rem .55rem; border-radius: 6px; background: rgba(10, 14, 22, .92);
+  color: #fff; font-size: .8rem; line-height: 1.35; pointer-events: none; }
+.rp-bar .rp-play > .rp-range { flex: 1 1 12rem; min-width: min(12rem, 100%); position: relative; display: flex; align-items: center; }
+.rp-range > input[type=range] { flex: 1; min-width: 0; }
+.rp-tele-marks { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none; }
+.rp-bar button.rp-tele-mark, .rp-layout .rp-bar button.rp-tele-mark { position: absolute; top: -15px; width: 6px; height: 10px; min-width: 0; min-height: 0;
+  margin-left: -3px; padding: 0; border: 1px solid rgba(0, 0, 0, .7); border-radius: 1px; background: var(--accent); cursor: pointer; pointer-events: auto; }
+.rp-bar button.rp-tele-mark.pad, .rp-layout .rp-bar button.rp-tele-mark.pad { width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; }
+.rp-bar button.rp-tele-mark:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.tele-mark { margin-left: .3rem; color: var(--info); white-space: nowrap; }
+.tele-other { white-space: nowrap; }
+@media (min-width: 60rem) {
+  .map-overview.tele-editing:not(.facts-only) { grid-template-columns: minmax(0, 1fr) clamp(23rem, 24vw, 26rem); }
+  .map-overview.tele-editing .map-stage .replay:not(:fullscreen, .rp-pseudo-full) { height: clamp(28rem, 72vh, 60rem); }
+}
+.map-overview.tele-editing > .map-facts { display: none; }
+/* the panel measures itself (two columns of fields from 21rem inside); its top - the title, the tools and the message -
+   stays in sight while the rest scrolls */
+.tele-panel { container: tele / inline-size; margin: 0; padding: .75rem; display: flex; flex-direction: column; gap: .5rem; max-height: calc(100vh - 2rem);
+  overflow: auto; overscroll-behavior: contain; }
+.tele-panel h2 { margin: 0; font-size: 1.05rem; }
+.tele-panel h3 { margin: .2rem 0 0; font-size: .95rem; }
+.tele-top { position: sticky; top: 0; z-index: 3; margin: -.75rem -.75rem 0; padding: .65rem .75rem .5rem; background: var(--card);
+  border-bottom: 1px solid var(--line); }
+.tele-head { display: flex; align-items: center; gap: .4rem; }
+.tele-head h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tele-tools { display: grid; gap: .4rem; margin-top: .5rem; }
+.tele-add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+.tele-add > button { width: 100%; }
+.tele-shapes, .tele-row, .tele-undo, .tele-grid { display: flex; align-items: center; gap: .3rem; }
+.tele-shapes > span { margin-right: auto; font-size: .85rem; }
+.tele-row { justify-content: space-between; }
+.tele-grid { font-size: .85rem; }
+.tele-panel .tele-icon { display: inline-grid; place-items: center; flex: none; width: 2.1rem; height: 2.1rem; min-width: 0; min-height: 0; padding: 0; }
+.tele-icon svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; }
+.tele-panel .tele-icon[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: rgba(232, 93, 4, .12); }
+.tele-fold[hidden] { display: none; }
+.tele-status:empty, .tele-fields:empty, .tele-checks:empty { display: none; }
+.tele-status p, .tele-status .note { margin: 0 0 .3rem; }
+.tele-status > :last-child { margin-bottom: 0; }
+.tele-restored { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.tele-panel .tele-link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.tele-game.ok { color: var(--ok); }
+.tele-game.bad { color: var(--bad); }
+.tele-game.warn { color: var(--warn); }
+.tele-msg { margin: 0; font-size: .85rem; }
+.tele-msg:not(:empty) { margin-top: .4rem; }
+.tele-msg.bad { color: var(--bad); }
+.tele-actions, .tele-buttons { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.tele-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
+/* a card of the list: the name and the value, below them the places in grey (figures of one width) */
+.tele-item { display: flex; flex-direction: column; align-items: stretch; gap: .1rem; width: 100%; padding: .3rem .5rem; border: 1px solid var(--line);
+  border-radius: 6px; background: none; color: inherit; font: inherit; font-size: .85rem; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+.tele-item.on { border-color: var(--accent); background: rgba(232, 93, 4, .08); }
+.tele-card-1 { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.tele-card-1 > strong { min-width: 1.1em; }
+.tele-sign { color: var(--dim); }
+.tele-extra { margin-left: auto; font-size: .75rem; white-space: nowrap; }
+.tele-card-2 { padding-left: 1.2rem; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tele-swatch { flex: none; width: .8rem; height: .8rem; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); }
+/* the short fields in pairs; the headings, hints, the angle and the shapes across both columns */
+.tele-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .6rem; align-items: end; }
+.tele-fields > h3, .tele-fields > .tele-hint, .tele-fields > .tele-angle, .tele-fields > .tele-shape, .tele-fields > .tele-buttons { grid-column: 1 / -1; }
+@container tele (max-width: 21rem) { .tele-fields { grid-template-columns: minmax(0, 1fr); } }
+.tele-field { display: grid; gap: .15rem; min-width: 0; font-size: .85rem; }
+.tele-field > input, .tele-field > select, .tele-field > textarea { width: 100%; min-width: 0; }
+.tele-panel .tele-hint { display: block; margin-top: -.2rem; font-size: .72rem; line-height: 1.3; }
+.tele-color { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: .35rem; }
+.tele-angle { grid-template-columns: 5rem minmax(0, 1fr); align-items: center; column-gap: .5rem; }
+.tele-angle > span { grid-column: 1 / -1; }
+.tele-color > span { grid-column: 1 / -1; }
+.tele-color > input[type=color] { width: 2.4rem; height: 2.1rem; padding: 2px; }
+.tele-shape { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .5rem; margin: .1rem 0 0; padding: .4rem .55rem .5rem;
+  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--line) 14%, transparent); }
+.tele-shape > legend { padding: 0 .25rem; font-size: .75rem; font-weight: 600; color: var(--dim); }
+.tele-shape > .tele-field:first-of-type, .tele-shape > .tele-pts { grid-column: 1 / -1; }
+.tele-shape.tele-point > .tele-field:first-of-type { grid-column: auto; }
+.tele-pts textarea { font-family: ui-monospace, monospace; font-size: .8rem; }
+/* the viewer's full screen: the same panel at the right of the map (the map narrower: replay.js measures its canvas),
+   folded to a strip by its button; on a narrow screen it lies over the map */
+.replay.tele-full { --tele-w: clamp(20rem, 26vw, 26rem); }
+.replay.tele-full.tele-folded { --tele-w: 2.9rem; }
+.replay > .tele-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 8; width: var(--tele-w); max-height: none; border-radius: 0;
+  border-width: 0 0 0 1px; user-select: text; touch-action: auto; }
+@media (min-width: 45rem) {
+  /* a canvas keeps its own width unless told (a replaced element): the width, not the right edge */
+  .replay.tele-full > canvas { width: calc(100% - var(--tele-w)); }
+  .replay.tele-full > .rp-stage, .replay.tele-full > .rp-msg { right: var(--tele-w); }
+  .replay.tele-full .rp-bar { right: var(--tele-w); }
+  .replay.tele-full .rp-objects, .replay.tele-full .rp-review { right: calc(var(--tele-w) + 8px); }
+}
+@media (max-width: 45rem) { .replay.tele-full:not(.tele-folded) { --tele-w: min(22rem, 92%); } }
+.tele-panel.folded { padding: .4rem; overflow: hidden; }
+.tele-panel.folded > :not(.tele-top), .tele-panel.folded .tele-top > :not(.tele-head), .tele-panel.folded .tele-head > :not(.tele-fold) { display: none; }
+.tele-panel.folded .tele-top { margin: 0; padding: 0; border: 0; background: none; }
+.tele-checks .note { margin: 0; }
+.tele-checks ul { margin: .25rem 0 0; padding-left: 1.1rem; }
+.tele-versions { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .35rem; font-size: .8rem; }
+.tele-dialog { max-width: min(32rem, 94vw); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); }
+.tele-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.tele-dialog form { display: grid; gap: .6rem; }
+.tele-dialog h2 { margin: 0; font-size: 1.1rem; }
+.tele-dialog ul { margin: 0; padding-left: 1.1rem; }
+.tele-data h3 { margin: .75rem 0 .35rem; font-size: 1rem; }

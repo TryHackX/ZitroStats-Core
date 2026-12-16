@@ -318,8 +318,8 @@ function admin_mail(): void
     mail_admin_settings($s, $target);
     // a test e-mail
     echo '<section class="card"><h2>' . site_icon('send') . ' ' . h(t('mail_adm_test')) . '</h2><p class="dim">' . h(t('mail_adm_test_help')) . '</p>'
-        . '<form method="post" class="form inline-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="test">'
-        . '<label>' . h(t('mail_adm_test_to')) . '<input type="email" name="to" required maxlength="190" autocomplete="email"></label>'
+        . '<form method="post" class="form mail-test-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="test">'
+        . '<label>' . h(t('mail_adm_test_to')) . '<input type="email" name="to" required maxlength="190" autocomplete="email" placeholder="' . h(t('mail_adm_test_ph')) . '"></label>'
         . '<button type="submit" class="btn">' . site_icon('send') . h(t('mail_adm_test_btn')) . '</button></form></section>';
     mail_admin_log();
     mail_admin_how();

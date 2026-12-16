@@ -77,7 +77,10 @@ function game_setting_show(array $k, string $v): string
 {
     if ($k['type'] === 'bool') return t($v === '1' ? 'gs_on' : 'gs_off');
     if ($k['type'] === 'choice') {
-        $hint = t('gs_c_' . strtolower($v));
+        // 7.13.0: a key's own words first (Climb.Review "all" is not RankedMaps' "all maps")
+        $own = 'gs_c_' . strtolower($k['section'] . '_' . $k['key'] . '_' . $v);
+        $hint = t($own);
+        if ($hint === $own) $hint = t('gs_c_' . strtolower($v));
         return $hint === 'gs_c_' . strtolower($v) ? $v : $v . ' (' . $hint . ')';
     }
     if ($k['type'] === 'text' && $v === '') return t('gs_empty');

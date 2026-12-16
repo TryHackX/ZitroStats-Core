@@ -318,6 +318,8 @@ begin
   ClimbQueueDemoCuts;
   SendClimbConfig;
   ClimbLoadZones;
+  { 7.13.0: the tunnels and launch pads of this map }
+  TeleMapStart;
   { the markers, the trails and the ghost follow the record of this map }
   for S := 1 to MAX_PLAYERS do
     if (FRaceKind[S] <> 0) or (FTrailKind[S] <> 0) then
@@ -820,8 +822,11 @@ begin
       ClimbStoreSave(S, E.F[0], E.F[1]);
     CL_ZONE:
       ClimbOnZone(S, E.I[1], E.Tick);
+    CL_TELE, CL_TELE_DONE:
+      TeleOnEvent(S, E);
     CL_SAVEFAIL:
       case E.I[1] of
+        CSF_TELE: Say(S, 'Not during a teleport or a launch: a moment later.', CLR_WARN);
         CSF_DEAD: Say(S, 'You can save only while you play.', CLR_WARN);
         CSF_AIR: Say(S, 'Stand on the ground to save.', CLR_WARN);
         CSF_MOVING: Say(S, 'Stand still to save.', CLR_WARN);
@@ -1226,6 +1231,8 @@ begin
   CR.Date := R^.LastDate;
   CR.Loads := FClimb[S].Loads;
   CR.Saves := FClimb[S].SavesMade;
+  { 7.13.0: its official teleports and launches }
+  TeleRunFill(S, CR);
   CR.PlayerName := Who;
   CR.PrevTicks := R^.ApprovedTicks;
   CR.PrevDate := R^.ApprovedDate;
@@ -1461,6 +1468,7 @@ procedure TZSEngine.ClimbOnTape(var E: TZSEvent);
 var
   CR: PClimbRunRec;
   F: TTapeFrameArray;
+  Skip: TTapeSkip;
   Info: TZrepInfo;
   Step: Single;
   Geo: TGeoMap;
@@ -1481,8 +1489,10 @@ begin
   begin
     Geo := nil;
     if Assigned(FGeo) and SameText(FGeo.Name, CR^.MapName) then Geo := FGeo;
-    Step := TapeMaxStep(F, Geo);
-    CR^.Flags := CR^.Flags or TapeRouteFlags(F, Geo);
+    { 7.13.0: the steps of its official teleports are no jumps }
+    Skip := TeleSkip(F, CR^);
+    Step := TapeMaxStep(F, Geo, Skip);
+    CR^.Flags := CR^.Flags or TapeRouteFlags(F, Geo, Skip);
     Ask := CR^.Flags and (CRF_EXPLOITED or CRF_EXTENDED) <> 0;
     CR^.MaxStep := Round(Step * 10);
     if (Cfg.ClimbMaxStep > 0) and (Step > Cfg.ClimbMaxStep) then

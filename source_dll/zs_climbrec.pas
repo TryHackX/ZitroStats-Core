@@ -49,7 +49,7 @@ const
   CRF_CLASSIFIED = 256;   { geometry and the recorded movement were available }
   CRF_PB = 512;           { the best time of the player (map and mode) when it was set }
   CLIMB_REC_VERSION = 3;
-  CLIMB_RUN_VERSION = 6;
+  CLIMB_RUN_VERSION = 7;
   { the checkpoints a map may have (/climb_cp) }
   CLIMB_CP_MAX = 16;
 
@@ -131,6 +131,10 @@ type
     DemoAt: LongInt;
     { COOP: the squad (version 3) }
     Squad: TCoopMembers;
+    { version 7 (7.13.0): the official teleports and launch pads of the run, the tele set of the map at the finish
+      and the events (zs_tele.TeleEventsText); an older library reads the record without them }
+    Teles, Pads, TeleSet: LongInt;
+    TeleEvents: AnsiString;
     ChangedAt: QWord;            { runtime revision for the SQL mirror }
     Dirty: Boolean;
   end;
@@ -483,6 +487,10 @@ begin
   R.RouteId := '';
   R.RouteZones := '';
   R.GameViews := 0;
+  R.Teles := 0;
+  R.Pads := 0;
+  R.TeleSet := 0;
+  R.TeleEvents := '';
   R.PlayerName := '';
   R.DecidedBy := '';
   R.DecidedDate := 0;
@@ -584,6 +592,11 @@ begin
   PutText(B, R.RouteId, 25);
   PutText(B, R.RouteZones, 1024);
   PutInt(B, R.GameViews);
+  { version 7 }
+  PutInt(B, R.Teles);
+  PutInt(B, R.Pads);
+  PutInt(B, R.TeleSet);
+  PutText(B, R.TeleEvents, 65535);
   Result := Done(B);
 end;
 
@@ -632,7 +645,14 @@ begin
     R.RouteZones := TakeText(C);
   end;
   if Version >= 6 then R.GameViews := TakeInt(C);
-  Result := not C.Bad and (R.GameViews >= 0) and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
+  if Version >= 7 then
+  begin
+    R.Teles := TakeInt(C);
+    R.Pads := TakeInt(C);
+    R.TeleSet := TakeInt(C);
+    R.TeleEvents := TakeText(C);
+  end;
+  Result := not C.Bad and (R.GameViews >= 0) and (R.Teles >= 0) and (R.Pads >= 0) and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
 end;
 
 end.

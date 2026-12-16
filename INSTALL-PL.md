@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.12.3
+## ZitroStats 7.13.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,40 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.12.4 do 7.13.0
+
+Zmieniają się biblioteka, `main.pas`, strona i instalator (konsola pokazuje `[ZitroStats] 7.13.0 started`); baza strony dostaje tabelę `zs_web_tele_sets`, a konto strony uprawnienia do niej. Procesy rotacji map i serwer archiwów zostają jak w 7.12.3.
+
+1. Wymień pliki strony; `lib/tele.php`, `lib/lang_7130.php`, `pages/tele.php`, `assets/tele-editor.js` i `tools/tele.sql` są nowe. Do kroków 2 i 3 strona nie pokazuje nic z teleportów.
+2. Jako właściciel bazy nadaj jeszcze raz SQL i uprawnienia strony (`install.py grants`, jak w części o ręcznym przygotowaniu SQL w instrukcji angielskiej, albo `install.py database --db-setup existing --role web`). `tools/tele.sql` tworzy `zs_web_tele_sets` (wersje obiektów każdej mapy), dodaje `payload` do `zs_climb_decisions`, gdy go brakuje, oraz rodzaje `tele` i `telefix` do `zs_web_requests.kind` (`ALTER TABLE`, więc potrzebny jest właściciel); konto strony dostaje `SELECT`, `INSERT`, `UPDATE` i `DELETE` na `zs_web_tele_sets`. Plik można uruchomić ponownie.
+3. Zatrzymaj każdą grę strony - Climb i pozostałe - gdy nie ma na niej graczy, uruchom `upgrade-game` (ręcznie: wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; biblioteka i `main.pas` działają tylko razem (API skryptu 30). Pierwszy start serwera Climb dodaje kontem gry `tele_set` i `tele_state` do `zs_climb_maps`, `teles`, `pads`, `tele_set` i `tele_events` do `zs_climb_runs` oraz `payload` do `zs_climb_decisions`, jeśli nie zrobił tego krok 2.
+4. Uruchom ponownie proces poczty (`zitrostats-mail`) i proces w tle AntiFake (`zitrostats-antifake`), które wczytują kod strony, a potem przeładuj PHP-FPM.
+5. Nowe klucze `[Climb]` mogą nie być wpisane w `settings.ini`: działają wartości domyślne z tabeli (opisuje je `settings.example.ini`). Teleporty wymagają `[Bridges] MemoryReads = 1`, ustawienia domyślnego.
+
+| Klucz | Domyślnie | Zakres | Co robi |
+|---|---|---|---|
+| `Tele` | `1` | `0`-`1` | teleporty i wyrzuty map |
+| `TeleKey` | `changeweapon` | `throw`, `changeweapon`, `flagthrow` | klawisz obiektów uruchamianych klawiszem; nie ten sam co `SaveKey` |
+| `TeleWindowTicks` | `30` | 5-120 | najkrótsze czekanie na potwierdzenie ruchu |
+| `TeleRetryTicks` | `8` | 2-40 | po tylu tickach (i pingu gracza) gracz wciąż przy źródle dostaje ruch jeszcze raz |
+| `TeleRetries` | `2` | 0-2 | najwyżej tyle razy |
+| `TeleConfirmTicks` | `3` | 1-20 | ticki przy wyjściu, które potwierdzają ruch |
+| `TeleTolerance` | `16` | 4-64 | piksele, które jeszcze liczą się jako „na miejscu” |
+| `TeleTextLayer` | `40` | 1-254 | pierwsza warstwa WorldText `!showtele` |
+| `TeleTextLayers` | `156` | 2-156 | ile warstw używa, dwie na punkt - kropka i napis (domyślnie 40-195: 78 punktów naraz, przy większej liczbie najbliższe); inne skrypty też mogą używać warstw |
+| `TeleCmdSeconds` | `5` | 0-60 | odstęp między dwoma `!showtele` albo `!tplist` jednego gracza |
+
+**Co się zmienia.** Teleporty (tunele) i wyrzuty na mapach Climb. Admin rysuje je na stronie mapy (**Edytuj teleporty**): tunel prowadzi od wejścia (koło, kwadrat, prostokąt albo wielokąt) do wyjścia, w jedną stronę albo w obie (`A1`/`A2`), zachowując prędkość albo ją mnożąc (0-4); wyrzut nadaje prędkość wzdłuż swojego kąta (0,5-11 pikseli na tick) albo ją mnoży (0-4). Każdy obiekt działa po wejściu albo klawiszem `TeleKey`, dla każdego gracza, tylko z flagą albo tylko bez flagi, i ma **ochronę po wyjściu** (0-5 s, domyślnie 1 s): działa znowu dla gracza, gdy ten wyjdzie z jego kształtu i minie tyle sekund; lądowanie w drugim końcu tunelu dwukierunkowego liczy się jako bycie w nim. Członkowie strony zgłaszają zestaw albo poprawkę (**Zaproponuj teleporty**, **Zgłoś poprawkę**; jeden dzienny limit dla obu, ustawiany w **Admin → Społeczność**); admin otwiera zgłoszenie w edytorze i publikuje je - jeśli chce, z resetem rekordów mapy i nowym czasem minimalnym - albo odrzuca z powodem. Gra dostaje opublikowaną wersję jako decyzję `tele_set` (obiekty w `payload`; `tele_off` je wyłącza), trzyma ją w `climb-teles.txt` w `DataPath` i wykonuje ruchy w `main.pas` przez `Move` i `SetVelocity`: czeka na potwierdzenie tak długo, jak wymaga ping gracza, i ponawia ruch, który nie dotarł; potwierdzony ruch nie jest skokiem dla `MaxStepPixels`. `!showtele` pokazuje graczowi obiekty przez 30 s, a `!tplist` ich miejsca; `/tele_off`, `/tele_on` i `/tele_reload` są dla adminów. Strona rysuje obiekty w podglądzie mapy, w powtórkach i na mapie na żywo (z ustawieniami w dymku), zaznacza ruchy na osi czasu powtórki, oznacza mapy z obiektami (filtr **Tele** na listach) i runy z inną wersją, a w **Admin → Dane serwera** liczy ruchy każdej gry.
+
+## Aktualizacja z 7.12.3 do 7.12.4
+
+Zmienia się tylko strona. Biblioteka, `main.pas`, procesy rotacji map, baza danych i jej uprawnienia oraz ustawienia gry zostają jak w 7.12.3 (konsola dalej pokazuje `[ZitroStats] 7.12.3 started`).
+
+1. Wymień pliki strony; `lib/lang_7124.php` jest nowy. Nie ma SQL do uruchomienia ani nowych uprawnień do nadania.
+2. Uruchom ponownie proces w tle AntiFake (`zitrostats-antifake`), który wykonuje nowe zadanie archiwum, a potem przeładuj PHP-FPM. Serwerów gry nie trzeba uruchamiać ponownie.
+
+**Co się zmienia.** Przełącznik **Czasy w sekundach** stoi w wierszu tytułu strony, po prawej stronie tytułu (na telefonie pod nim), ze stoperem i napisem przy każdej szerokości; ten sam wiersz dzielą przyciski przy tytułach innych stron (zarządzanie runem, historia rotacji, rejestr, moderacja, walki, panel AntiFake). W **Admin → Poczta** pole adresu testowego i jego przycisk są w jednym wierszu i mają tę samą wysokość, a pole pokazuje przykładowy adres. Maplista używa wyszukiwarki innych list, a karty graczy Climb zaczynają się od lewej jak inne listy kart. Na stronie mapy każdy wiersz tablicy PURE i SAVE ma przycisk, który otwiera w oknie wszystkie runy tego gracza na mapie: domyślnie w trybie tablicy albo we wszystkich trybach (z runami COOP drużyn, w których gracz był), domyślnie we wszystkich stanach (odrzucone z plakietką), od najszybszego, od najnowszego albo wg numeru, po 25 na stronę, z PB gracza i stratą do niego oraz linkiem do powtórki. Adres dostaje `&runs=<konto>`: Wstecz zamyka okno, Dalej otwiera je ponownie, udostępniony adres otwiera stronę z oknem, a bez JavaScriptu link pokazuje listę w tablicy. W panelu AntiFake ostrzeżenie o kontach z historią przyciętą przed początkiem archiwum ma przycisk **Akceptuj znane luki** (pyta ponownie o hasło admina); ostrzeżenie nie wraca, dopóki nie znajdzie się nowa luka, a **System → Indeks** pokazuje, kto i kiedy je zaakceptował, z przyciskiem **Cofnij akceptację**.
 
 ## Aktualizacja z 7.12.2 do 7.12.3
 

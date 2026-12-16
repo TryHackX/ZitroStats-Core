@@ -23,6 +23,8 @@ $routes = [
     'visitors' => 'visitors.php', 'privacy' => 'privacy.php',
     // 7.12.0: the fight log of a server and one fight (PLAN.md 9.10)
     'fights' => 'fights.php', 'fight' => 'fights.php',
+    // 7.13.0: the editor of the teleports and launch pads of a climb map (JSON; lib/tele.php)
+    'tele' => 'tele.php',
 ];
 $p = get_str('p', 20);
 if (isset($_GET['choose_servers'])) {

@@ -128,7 +128,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   {$IFDEF WINDOWS}Windows,{$ENDIF}
   SysUtils, zs_types, zs_util, zs_identity, zs_engine, zs_commands, zs_crash, zs_maps, zs_bridge, zs_hook, zs_climb_live, zs_climb_show, zs_climb_kits,
-  zs_mem;
+  zs_mem, zs_tele;
 
 const
   { the names of the maps list (ZS_Ev_Map_List) are read up to this length }
@@ -274,6 +274,7 @@ begin
     PinModule;
     BridgePush := @Queue;
     ClimbPush := @Queue;
+    TelePush := @Queue;
     BridgeReset;
     if Engine = nil then
     begin
@@ -1131,6 +1132,37 @@ begin
   end;
 end;
 
+{ 7.13.0 (API 30), zs_tele: the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1),
+  read by main.pas right after the resets of ZS_Climb_Tick; for each ZS_Tele_Value(Slot, Field): 0 what to do
+  (1 Move to x, y then SetVelocity, 2 SetVelocity only), 1 x, 2 y, 3 vx, 4 vy (hundredths); then
+  ZS_Tele_Done(Slot, Tick, Ok, Ping) with Ok = 0 when the player was gone and his ping in milliseconds }
+function ZS_Tele_Tick(Tick: LongInt): LongInt; cdecl;
+begin
+  try
+    Result := TeleTakeMask;
+  except
+    Result := 0;
+  end;
+end;
+
+function ZS_Tele_Value(Slot, Field: LongInt): LongInt; cdecl;
+begin
+  try
+    Result := TeleValue(Slot, Field);
+  except
+    Result := 0;
+  end;
+end;
+
+function ZS_Tele_Done(Slot, Tick, Ok, Ping: LongInt): LongInt; cdecl;
+begin
+  Result := 0;
+  try
+    TeleDone(Slot, Tick, Ok, Ping);
+  except
+  end;
+end;
+
 { [Climb] (API 19): the marks of this tick, read by main.pas right after ZS_Climb_Tick - the race
   markers (WorldText for one player) and the place of the ghost; then ZS_Climb_Mark(k, Field) for
   k = 0 .. count - 1: 0 the slot (0 = the ghost), 1 x, 2 y, 3 the kind (1 record, 2 best, 3 ghost),
@@ -1646,6 +1678,9 @@ exports
   ZS_API_Get_Player_HUD,
   ZS_Frame,
   ZS_Climb_Tick,
+  ZS_Tele_Tick,
+  ZS_Tele_Value,
+  ZS_Tele_Done,
   ZS_Climb_LiveFlags,
   ZS_Web_Object,
   ZS_Climb_Marks,

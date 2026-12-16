@@ -220,6 +220,7 @@ begin
   else
     ClimbRescoreAll;
   ClimbLoadZones;
+  TeleApply(False);
   DB.RebuildRanks;
   if Service <> nil then
     Service.SetMailSettings(MailSettingsOf(Cfg));

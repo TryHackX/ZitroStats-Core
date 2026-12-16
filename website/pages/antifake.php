@@ -97,9 +97,8 @@ function af_shell(string $menu, string $title, string $icon, string $back = ''):
     admin_tabs($menu);
     $site = af_site_settings();
     echo '<div class="af-head"><h1>' . site_icon($icon) . h($title) . '</h1><span class="dim af-shared">' . h(t('af_shared_db', af_db_names())) . '</span>';
-    if (!empty($site['mask_default']) && !af_reveal_active() && $back !== '') {
-        echo '<a class="btn af-reveal-link" href="' . h(af_url('af', ['do' => 'reveal', 'back' => $back])) . '">' . site_icon('preview') . h(t('af_reveal_button')) . '</a>';
-    }
+    echo head_tools(!empty($site['mask_default']) && !af_reveal_active() && $back !== ''
+        ? '<a class="btn af-reveal-link" href="' . h(af_url('af', ['do' => 'reveal', 'back' => $back])) . '">' . site_icon('preview') . h(t('af_reveal_button')) . '</a>' : '');
     echo '</div>';
     if (!empty($site['mask_default']) && af_reveal_active()) {
         $until = af_reveal_until();
@@ -650,6 +649,20 @@ function af_warning_args(string $code, array $values): array
     return array_map('strval', $values);
 }
 
+// 7.12.4: under the warning of the cut histories, the admin accepts the known gaps (a job of the worker, afa_state
+// gaps_ack): the newest gap the admin sees goes with it ($gaps of af_state_read), so a gap found later brings the
+// warning back. $values: the warning's (count, full from)
+function af_gaps_ack_form(array $gaps, array $values): string
+{
+    $upto = (string) ($gaps['upto'] ?? '');
+    if ((int) ($gaps['open'] ?? 0) > 0) return ' <span class="badge info">' . h(t('af_gaps_ack_waiting')) . '</span>';
+    if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $upto)) return '';
+    return '<form class="af-gaps-form" method="post" action="' . h(af_url('afsystem')) . '" data-confirm="' . h(t('af_gaps_ack_confirm', (string) ($values[1] ?? '')))
+        . '" data-title="' . h(t('af_gaps_ack_title')) . '" data-safe>' . csrf_field() . '<input type="hidden" name="tab" value="index"><input type="hidden" name="do" value="job">'
+        . '<input type="hidden" name="kind" value="gaps_ack"><input type="hidden" name="upto" value="' . h($upto) . '">' . admin_reauth_guard()
+        . '<button type="submit" class="btn small">' . site_icon('check') . h(t('af_gaps_ack_button')) . '</button></form>';
+}
+
 // Why a server of AntiFake holds the trimming of data, in the page's language (7.10.1). AntiFake 2.2.0 publishes the
 // reason in English ("retention"."hold" of its status in af_web_servers, RetHoldText of af_settings.inc): each sentence
 // it can write becomes its translation with its numbers; any other text (a later AntiFake) a sentence of the panel - the
@@ -671,7 +684,8 @@ function af_warnings(array $st, bool $raw = false): void
         if (in_array($code, ['worker_down', 'index_stale'], true) && $st['code'] !== 'ok') continue;
         $words = trim((string) ($w[1] ?? ''));
         $out[] = '<li>' . h(t('af_warn_' . $code, ...af_warning_args($code, $w)))
-            . ($raw && $code === 'retention_paused' && $words !== '' ? ' <span class="dim small">' . h(t('af_hold_words')) . ' <q lang="en">' . h($words) . '</q></span>' : '') . '</li>';
+            . ($raw && $code === 'retention_paused' && $words !== '' ? ' <span class="dim small">' . h(t('af_hold_words')) . ' <q lang="en">' . h($words) . '</q></span>' : '')
+            . ($code === 'archive_gap' ? af_gaps_ack_form($st['gaps'] ?? [], $w) : '') . '</li>';
     }
     if ($out) {
         echo '<div class="note warn af-warnings"><ul>' . implode('', $out) . '</ul><a href="' . h(af_url('afsystem')) . '">' . site_icon('af_system') . h(t('af_menu_afsystem')) . '</a></div>';
@@ -1633,8 +1647,18 @@ function af_system_post(string $do): void
     $site = af_site_settings();
     if ($do === 'job') {
         $kind = post_str('kind', 10);
-        if (af_job_add($kind)) {
-            af_audit($kind === 'rebuild' ? 'rebuild' : 'verify', null);
+        // 7.12.4: the known gaps accepted up to the newest one the admin saw (af_gaps_ack_form)
+        $payload = null;
+        if ($kind === 'gaps_ack') {
+            $upto = post_str('upto', 19);
+            if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $upto)) {
+                flash('bad', t('adm_bad_action'));
+                redirect($back);
+            }
+            $payload = json_encode(['upto' => $upto], JSON_THROW_ON_ERROR);
+        }
+        if (af_job_add($kind, $payload)) {
+            af_audit(in_array($kind, ['rebuild', 'gaps_ack', 'gaps_unack'], true) ? $kind : 'verify', null);
             flash('ok', t('af_job_added'));
         } else {
             flash('warn', t('af_job_waiting'));
@@ -1761,7 +1785,7 @@ function af_system_index(array $st): void
             . '</th><th>' . h(t('af_col_when')) . '</th><th>' . h(t('af_col_result')) . '</th></tr></thead><tbody>';
         foreach ($jobs as $j) {
             $jk = (string) $j['kind'];
-            echo '<tr><td>' . (int) $j['id'] . '</td><td class="cell-main">' . h(in_array($jk, ['site', 'rebuild', 'verify', 'links'], true) ? t('af_job_kind_' . $jk) : $jk) . '</td><td>'
+            echo '<tr><td>' . (int) $j['id'] . '</td><td class="cell-main">' . h(in_array($jk, ['site', 'rebuild', 'verify', 'links', 'gaps_ack', 'gaps_unack'], true) ? t('af_job_kind_' . $jk) : $jk) . '</td><td>'
                 . h((string) $j['admin']) . '</td><td>' . h(substr((string) $j['created_at'], 0, 16))
                 . '</td><td>' . ($j['done_at'] === null ? '<span class="badge info">' . h(t('af_job_open')) . '</span>' : af_job_text((string) $j['result'])) . '</td></tr>';
         }
@@ -1784,6 +1808,16 @@ function af_system_index(array $st): void
             . '<dt>' . h(t('af_archive_cleaned')) . '</dt><dd>' . ($av('cleaned_at') ? h(soc_ago($av('cleaned_at'))) : '—') . '</dd>'
             . '<dt>' . h(t('af_link_offset_l')) . '</dt><dd>' . h(t('af_link_offset', $av('clock_offset'))) . '</dd>'
             . '<dt>' . h(t('af_archive_counts')) . '</dt><dd>' . h(t('af_archive_counts_v', $av('cut_accounts'), $av('holes'), $av('held'), $av('stretched'), $av('bad_visits'), $av('future_visits'))) . '</dd></dl>';
+        // 7.12.4: the known gaps an admin accepted (the warning is gone until a new one is found), and the way back
+        $ack = $av('cut_accounts') > 0 ? af_gaps_ack_state($a) : null;
+        if ($ack !== null) {
+            echo '<div class="af-gaps-ok"><p class="small">' . site_icon('check') . h(t('af_gaps_ack_done', $ack['at'] > 0 ? gmdate('Y-m-d', $ack['at']) : '—',
+                $ack['admin'] !== '' ? $ack['admin'] : '—', (string) ($a['full_from']['note'] ?? '—'))) . '</p>'
+                . '<form class="af-gaps-form" method="post" action="' . h(af_url('afsystem')) . '" data-confirm="' . h(t('af_gaps_unack_confirm')) . '" data-title="'
+                . h(t('af_gaps_unack_button')) . '" data-safe>' . csrf_field() . '<input type="hidden" name="tab" value="index"><input type="hidden" name="do" value="job">'
+                . '<input type="hidden" name="kind" value="gaps_unack">' . admin_reauth_guard()
+                . '<button type="submit" class="btn small">' . site_icon('undo') . h(t('af_gaps_unack_button')) . '</button></form></div>';
+        }
         foreach ($arch['pauses'] as $p => $note) {
             // 7.11.0 (Q-A1): the hold after a shorter period says what the clean-up removes, in the page's language
             echo '<p class="note warn">' . h(t('af_archive_' . $p)) . ($p === 'pause_shorten' ? ' ' . h(af_shorten_text($note)) : ($note !== '' ? ' <span class="dim small">(' . h($note) . ')</span>' : ''))
@@ -1878,7 +1912,7 @@ function af_system_log(): void
     $res = af_audit_rows($f, get_int('page', 1));
     $actions = ['' => t('af_any')];
     foreach (['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map', 'site', 'rebuild', 'verify',
-        'own_view', 'archive_remove', 'archive_pause', 'archive_accept'] as $k) $actions[$k] = t('af_act_' . $k);
+        'own_view', 'archive_remove', 'archive_pause', 'archive_accept', 'gaps_ack', 'gaps_unack'] as $k) $actions[$k] = t('af_act_' . $k);
     $who = ['' => t('af_any')];
     foreach ($res['actors'] as $n) $who[(string) $n] = (string) $n;
     echo '<form class="toolbar af-filters" method="post" action="' . h(af_url('afsystem')) . '">' . csrf_field() . '<input type="hidden" name="do" value="logsearch">'

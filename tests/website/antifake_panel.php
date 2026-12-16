@@ -130,7 +130,9 @@ foreach ($tokens as $i => $tk) {
     if (is_array($tk) && $tk[0] === T_STRING && in_array($tk[1], ['admin_reauth_fields', 'admin_reauth_guard', 'admin_reauth'], true)) $where[(string) $current] = true;
 }
 $allowed = ['af_post' => 'POST of af (the full view) and afsystem', 'af_page_reveal' => 'af', 'af_system_post' => 'afsystem', 'af_system_link' => 'afsystem',
-    'af_system_index' => 'afsystem', 'af_system_players' => 'afsystem', 'af_system_privacy' => 'afsystem'];
+    'af_system_index' => 'afsystem', 'af_system_players' => 'afsystem', 'af_system_privacy' => 'afsystem',
+    // 7.12.4: the acceptance of the known gaps, in the warnings of af (the overview) and afsystem (the connection)
+    'af_gaps_ack_form' => 'af and afsystem'];
 foreach (array_keys($where) as $fn) check(isset($allowed[$fn]), "the password is asked in $fn, a function of " . ($allowed[$fn] ?? '?'));
 check(AF_REAUTH_PAGES === ['af', 'afsettings', 'afsystem'], 'the list of the pages with the password: af, afsettings, afsystem');
 $boot = (string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php');
@@ -216,11 +218,11 @@ $prefixes = [
     'af_geo_*' => array_keys(AF_GEO_FIELDS), 'af_flag_*' => ['proxy', 'hosting', 'mobile', 'new_ip', 'new_hwid', 'unknown'],
     'af_site_*' => ['sent', 'not_connected', 'failed'], 'af_archive_*' => AF_ARCHIVE_PAUSES, 'af_game_scope_*' => [0, 1, 2],
     'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
-        'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept'],
+        'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept', 'gaps_ack', 'gaps_unack'],
     // 7.11.0 (M2): the settings, the requests, the decisions, the words of the background service
     'af_set_why_*' => ['retired', 'unpublished', 'old', 'offline', 'web_off', 'web_restart', 'no_file', 'none'], 'af_set_group_*' => AF_SET_GROUPS,
     'af_req_state_*' => ['waiting', 'running', 'expired', 'done', 'refused', 'failed', 'unknown'], 'af_set_kind_*' => ['settings', 'shared', 'retire'],
-    'af_verdict_btn_*' => [1, 2, 3], 'af_scope_*' => AF_SET_SCOPES, 'af_job_kind_*' => ['site', 'rebuild', 'verify', 'links'],
+    'af_verdict_btn_*' => [1, 2, 3], 'af_scope_*' => AF_SET_SCOPES, 'af_job_kind_*' => ['site', 'rebuild', 'verify', 'links', 'gaps_ack', 'gaps_unack'],
     'af_set_k_*' => array_map(static fn(string $n): string => strtolower(str_replace('.', '_', $n)), array_keys(AF_SET)),
     'af_set_d_*' => array_map(static fn(string $n): string => strtolower(str_replace('.', '_', $n)), array_keys(AF_SET)),
 ];
@@ -272,7 +274,9 @@ check(count($fm[1]) > 60, count(array_unique($fm[1])) . ' functions of AntiFake 
 // no hidden field of the panel carries an address, a computer or a Steam id (a masked page would hold it in full):
 // every computed hidden value is one of these; "who else" names its entry by a keyed reference of the session
 const AFT_HIDDEN = ['back' => 'h($back)', 'span' => '$span', 's' => 'h((string) server_scope_param())', 'n' => 'af_no($id)', 'kind' => 'h($k)',
-    'country' => 'h($country)', 'ref' => 'h(af_entry_ref($k, $value))'];
+    'country' => 'h($country)', 'ref' => 'h(af_entry_ref($k, $value))',
+    // 7.12.4: the newest known gap the admin accepts (a time of afa_gaps.found_at, checked by the page and the worker)
+    'upto' => 'h($upto)'];
 preg_match_all('/hidden" name="([a-z_]+)" value="\'\s*\.\s*(.+?)\s*\.\s*\'"/s', $page, $hm, PREG_SET_ORDER);
 check(count($hm) >= 7, count($hm) . ' computed hidden fields');
 foreach ($hm as [, $hname, $hexpr]) {

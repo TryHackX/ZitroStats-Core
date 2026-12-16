@@ -81,7 +81,7 @@ begin
     if E.ClimbOn then
       CmdGrid(E, Slot, ['/climb_type map* kind*', '/climb_tier map* 0-6*', '/climb_mintime map* s*',
         '/climb_pending [pg]', '/climb_run id*', '/climb_approve id*', '/climb_reject id* [why]', '/climb_delrun id*',
-        '/climb_cp add|del n|list|clear', '/climb_ghost [on|off]'],
+        '/climb_cp add|del n|list|clear', '/climb_ghost [on|off]', '/tele_off', '/tele_on', '/tele_reload'],
         COLS, COLW, CLR_OBJECTIVE);
   end;
   { a climb server: the times first }
@@ -91,7 +91,7 @@ begin
     CmdGrid(E, Slot, ['!top|!times [save|coop] [map] [pg]', '!topruns [save|coop] [map] [pg]',
       '!topmeall [save|coop] [p] [pg]', '!wr [map]', '!pb [save|coop] [p]', '!mapinfo [map]', '!climb [p]',
       '!climbtop [save|coop] [pg]', '!cmaps [pg]', '!unbeaten [pg]', '!recent [pg]', '!coop [run]', '!race [wr|pb|off]',
-      '!trail [wr|pb|off]', '!r', '!mode [pure|save]', '!s', '!l', '!prev'], COLS, COLW, WHITE);
+      '!trail [wr|pb|off]', '!r', '!mode [pure|save]', '!s', '!l', '!prev', '!showtele', '!tplist'], COLS, COLW, WHITE);
   end;
   Section(E, Slot, 'Profile', LINE_W);
   CmdGrid(E, Slot, ['!stats [p]', '!statsi n*', '!otherstats [p]', '!otherstatsi n*', '!hud',

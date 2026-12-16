@@ -21,7 +21,7 @@ uses
   zs_fight, zs_fightlog, zs_primary, zs_eventqueue,
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_fileio, zs_store, zs_legacy,
   zs_db, zs_rank, zs_rating, zs_weapons, zs_live, zs_rules, zs_service, zs_identity, zs_balance, zs_maps, zs_geo,
-  zs_climbrec, zs_climb, zs_climb_replay, zs_climb_live, zs_climb_show, zs_replay_reader, zs_climb_histogram;
+  zs_climbrec, zs_climb, zs_climb_replay, zs_climb_live, zs_climb_show, zs_replay_reader, zs_climb_histogram, zs_tele;
 
 const
   MF_SURVIVAL = 1;
@@ -426,6 +426,21 @@ type
     Counted: Boolean;
   end;
 
+  { 7.13.0 (zs_engine_tele.inc): the tele events of a player's run - apart from TClimbRun, which CL_RESUME copies as
+    bytes }
+  TTeleRun = record
+    Ev: TTeleEventArray;
+    Teles, Pads, RawStart, Serial: LongInt;
+  end;
+  { what became of the events: tunnels or pads, since the start, of a map, of a day }
+  TTeleCount = record
+    Events, Confirmed, ConfirmSum, ConfirmMax, Rollbacks, Retries, Unconfirmed, Aborted: LongInt;
+  end;
+  TTeleDay = record
+    Day: AnsiString;
+    Count: array[0..1] of TTeleCount;
+  end;
+
   { [Climb] AttemptsPerMinute (7.5.0): the attempts a player may still have counted - tokens, one back
     every 60 / AttemptsPerMinute seconds of the game - kept by account (a guest by his slot: -slot) }
   TClimbAttemptBucket = record
@@ -675,6 +690,20 @@ type
     FClimbDirty: TStringList;
     FClimbRankedLater: Boolean;   { 7.5.0: ClimbRankedLater asked for a recount (ClimbRankedFlush) }
     FClimbGeoName, FClimbGeoHash, FClimbGeoJson: AnsiString;
+    { 7.13.0: the tele sets (data/climb-teles.txt), the set of the map that runs and its state ('' none, on, off,
+      stale), the events of the runs, /showtele, the counters, the payload of the website's decision }
+    FTeleStore: TTeleStore;
+    FTeleLoaded, FTeleRebuild: Boolean;
+    FTeleSet: TTeleSet;
+    FTeleState, FTeleMap, FTeleLayerWhy: AnsiString;
+    FTeleRun: array[1..MAX_PLAYERS] of TTeleRun;
+    FTeleShown: array[1..MAX_PLAYERS] of LongInt;
+    FTeleShowEnd: array[1..MAX_PLAYERS] of LongInt;
+    FTeleCmdMs: array[1..MAX_PLAYERS] of Int64;
+    FTeleCount, FTeleMapCount: array[0..1] of TTeleCount;
+    FTeleDays: array of TTeleDay;
+    FTeleSince: TDateTime;
+    FWebDecisionPayload: AnsiString;
     FClimbGeoTaken: Boolean;
     FMassFlagWarned: Boolean;     { [Climb]: the console heard about server.ini AntiMassFlag }
     FClimbGeoFiles: TStringList;
@@ -1295,6 +1324,30 @@ type
     function CoopPlaces(const Board: TIntArray): TIntArray;
     function ClimbCoopChain(S: LongInt): TStringArray;
     function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
+    { 7.13.0 (zs_engine_tele.inc) }
+    function TeleFile: AnsiString;
+    procedure TeleLoad;
+    procedure TeleSave;
+    procedure TeleSettings;
+    procedure TeleLayers;
+    procedure TeleMapStart;
+    procedure TeleApply(Announce: Boolean);
+    function TeleDecision(const Action, MapName, Value: AnsiString; out Handled: Boolean): AnsiString;
+    procedure TeleRebuild(const Rows: TStringArray);
+    function TeleTakeRebuild: Boolean;
+    procedure TeleMapInfo(const MapName: AnsiString; out SetId: LongInt; out State: AnsiString);
+    function TeleToday: LongInt;
+    procedure TeleOnEvent(S: LongInt; var E: TZSEvent);
+    procedure TeleRunFill(S: LongInt; var CR: TClimbRunRec);
+    function TeleSkip(const F: TTapeFrameArray; const CR: TClimbRunRec): TTapeSkip;
+    function TeleNothing: AnsiString;
+    function TeleWait(S: LongInt; Admin: Boolean; out Msg: AnsiString): Boolean;
+    function TeleShow(S: LongInt; Admin: Boolean; out Color: LongInt): AnsiString;
+    function TeleList(S: LongInt; Admin: Boolean; out Lines: TStringArray): Boolean;
+    function TeleAdmin(S: LongInt; const Cmd: AnsiString): AnsiString;
+    function TeleJson: AnsiString;
+    { the text of the set of a tele_set decision (set by the copy around ClimbWebDecision) }
+    property WebDecisionPayload: AnsiString read FWebDecisionPayload write FWebDecisionPayload;
     { 7.4.0: the website resets the statistics of a map, or of all maps (a backup first) }
     function WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
     { 7.5.0: the actions of the website's tab "Server data" (Handled = False: not one of them) }
@@ -1474,6 +1527,8 @@ begin
   FClimbDirty := TStringList.Create;
   FClimbDirty.Sorted := True;
   FClimbDirty.Duplicates := dupIgnore;
+  FTeleStore := TTeleStore.Create;
+  FTeleSince := Now;
   FClimbGeoFiles := TStringList.Create;
   FClimbGeoFiles.Sorted := True;
   FClimbGeoFiles.Duplicates := dupIgnore;
@@ -1504,6 +1559,7 @@ begin
   FreeAndNil(FGeo);
   FreeAndNil(FClimbDirty);
   FreeAndNil(FClimbGeoFiles);
+  FreeAndNil(FTeleStore);
   FreeAndNil(FMapRatings);
   FreeAndNil(FDemoCaps);
   { the mirror thread that wrote from it stopped with Shutdown }
@@ -1715,6 +1771,7 @@ begin
     ClimbSaveKey := MK_FLAGTHROW
   else
     ClimbSaveKey := 0;
+  TeleSettings;
   ClimbWant := Ord(Cfg.ClimbEnabled);
   { MapGeometry switched off: no map; switched on in the middle of a map: the map of now }
   if not Cfg.BridgeGeometry then
@@ -4154,5 +4211,6 @@ end;
 {$I zs_engine_mapvote.inc}
 {$I zs_engine_climb.inc}
 {$I zs_engine_climb_season.inc}
+{$I zs_engine_tele.inc}
 
 end.

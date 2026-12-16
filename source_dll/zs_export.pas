@@ -1323,7 +1323,9 @@ begin
     Put(W, '[' + IntToStr(S^.BalBinCount[k]) + ',' + IntToStr(S^.BalBinWins[k]) + ']');
   end;
   { [Climb] the map of the day ('' = none) and the server's date it is of }
-  Put(W, ']}, ' + KS('day_map', E.ClimbDayMap) + ', ' + KS('day_map_date', FormatDateTime('yyyy"-"mm"-"dd', Now)) + '}');
+  Put(W, ']}, ' + KS('day_map', E.ClimbDayMap) + ', ' + KS('day_map_date', FormatDateTime('yyyy"-"mm"-"dd', Now)) +
+    { 7.13.0: what became of the teleports and launch pads (zs_engine_tele.inc) }
+    ', "tele": ' + E.TeleJson + '}');
   Result := Text(W);
 end;
 

@@ -966,7 +966,7 @@ begin
     'topruns', 'topmeall', 'mytimes', 'wr', 'pb', 'mapinfo', 'toppoints', 'cmaps', 'unbeaten', 'replay', 'ghost', 'watch',
     'mode', 'prev', 's', 'l', 'r', 'save', 'load', 'reset', 'climb_approve', 'climb_cp', 'climb_delrun', 'climb_ghost',
     'climb_hud', 'climb_mintime', 'climb_pending', 'climb_ranked', 'climb_reject', 'climb_run', 'climb_tier',
-    'climb_type']);
+    'climb_type', 'showtele', 'tplist', 'tele_on', 'tele_off', 'tele_reload']);
   { 7.9.0 (review PP-07): an "i" command past the end of the climb ranking says its size - nobody in it yet, then one
     place (Alice; Eve follows below) }
   EnterCriticalSection(Engine.StateLock);

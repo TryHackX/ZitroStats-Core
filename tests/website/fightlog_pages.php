@@ -130,6 +130,7 @@ function client_rate_ok(string $what, int $limit, int $seconds): bool { return t
 function client_rate_refuse(int $seconds, bool $json = false): void { throw new RuntimeException('refused'); }
 function page_head(string $title, string $active = '', string $description = '', array $canonical = []): void { echo "<title>$title</title>"; }
 function page_foot(): void {}
+function head_tools(string $inner = ''): string { return '<span class="head-tools" data-head-tools>' . $inner . '</span>'; }
 function page_error(int $code, string $text): void { $GLOBALS['errors'][] = [$code, $text]; }
 $GLOBALS['db'] = $db;
 $GLOBALS['ZS_LANG'] = 'en';

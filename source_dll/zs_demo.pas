@@ -803,7 +803,7 @@ begin
       while (TapeIndex < High(Tape)) and (Int64(Tape[TapeIndex + 1].Tick) - Tape[0].Tick <= T) do Inc(TapeIndex);
       A.State := A.State or (Tape[TapeIndex].State and TF_FLAG);
       if Int64(Tape[TapeIndex].Tick) - Tape[0].Tick = T then
-        A.State := A.State or (Tape[TapeIndex].State and TF_SPAWN);
+        A.State := A.State or (Tape[TapeIndex].State and TF_JUMPS);
     end;
     Frames[T] := A;
   end;

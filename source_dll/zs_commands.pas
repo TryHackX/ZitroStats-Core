@@ -146,7 +146,7 @@ const
 
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
-    'topruns topmeall mytimes replay ghost watch mapday daymap ';
+    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist ';
   { 7.9.0 (audit CMD-12): the lists and the cards of combat - a climb server that does not count combat answers them
     with one line instead of their zeros: every name of their branches in ExecuteCommand (review PP-02: test_climb
     asks each of them); the team balance answers for itself (CmdBalance) }
@@ -196,7 +196,7 @@ const
     'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf searcha ' +
     'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier climb_ranked ' +
     'climb_mintime climb_pending ' +
-    'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud ';
+    'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud tele_on tele_off tele_reload ';
   { Soldat's own admin commands: the server runs them, audit.log records who did }
   SOLDAT_ADMIN_COMMANDS = ' addbot addbot1 addbot2 addbot3 addbot4 addbot5 nextmap map restart kick ban banip banhw ' +
     'unban unbanip unbanhw unbanlast tempban pkill timelimit maxplayers password bonus loadwep loadcon loadlist ' +

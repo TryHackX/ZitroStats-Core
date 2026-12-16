@@ -8,8 +8,8 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.12.3';
-  ZS_API_VERSION = 29;
+  ZS_VERSION_STR = '7.13.0';
+  ZS_API_VERSION = 30;
   ZS_DB_FORMAT = 9;
 
   MAX_PLAYERS = 32;
@@ -214,6 +214,8 @@ const
   CL_RESUME = 10;         { process-local handoff of a live run across script recompilation }
   CL_APPEARANCE = 12;
   CL_WEB_OBJECTS = 13;
+  CL_TELE = 14;           { 7.13.0, zs_tele: a tunnel or a pad worked (main.pas carried it out), Tick = its tick }
+  CL_TELE_DONE = 15;      { the event of CL_TELE is over: confirmed, not confirmed or broken off }
   CL_WEB_FRAMES = 11;     { up to one second of public replay frames from a human climber }
   CL_ZONE = 8;            { the player entered checkpoint I[1] (0 = the first) }
 

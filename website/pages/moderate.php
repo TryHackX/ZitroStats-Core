@@ -423,9 +423,12 @@ function moderate_requests(array $actor): void
             continue;
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">';
-        echo '<td class="mod-actions req-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('req_approve_title')) . '" data-confirm="'
+        // 7.13.0: teleports are decided in the editor of the map, with the proposals of the request (lib/tele.php)
+        $tele = $k === 'tele' || $k === 'telefix';
+        echo '<td class="mod-actions req-actions">' . ($tele ? '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name, 'tele' => (int) $r['id']]))
+            . '">' . site_icon('tele') . h(t('tl_open_editor')) . '</a>' : '<form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('req_approve_title')) . '" data-confirm="'
             . h(t('req_confirm_' . $k, $name, $server, ROTATION_UNDO_SECONDS)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
-            . '<button type="submit" class="small">' . site_icon('check') . h(t('req_approve')) . '</button></form>'
+            . '<button type="submit" class="small">' . site_icon('check') . h(t('req_approve')) . '</button></form>')
             // 7.5.0: the reason is asked in the dialog of the rejection (not a field in the row)
             . '<form method="post" class="req-reject" action="' . h(moderate_url()) . '" data-title="' . h(t('req_reject_title')) . '" data-confirm="' . h(t('req_confirm_reject', $name)) . '"'
             . ' data-reason="' . h(t('req_reason')) . '">' . $hidden . '<input type="hidden" name="op" value="req_reject"><input type="hidden" name="reason" value="" data-max="200">'

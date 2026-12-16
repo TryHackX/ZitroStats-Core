@@ -59,6 +59,9 @@ function community_defaults(): array
         'pm_net_hour'=>240, 'pm_live'=>'10', 'pm_typing'=>true, 'pm_archive_returns'=>true, 'pm_trash_days'=>30, 'live_seconds'=>'60',
         'fr_enabled'=>true, 'fr_max'=>500, 'fr_day'=>50,
         'crep_comments'=>true, 'crep_messages'=>true, 'crep_hour'=>20, 'crep_mod_messages'=>false,
+        // 7.13.0: the members' proposals of teleports and launch pads (lib/tele.php): one daily and one open limit for
+        // the kinds tele and telefix together, and the drafts a member keeps
+        'tele_on'=>true, 'tele_day'=>5, 'tele_open'=>20, 'tele_drafts'=>10,
     ];
 }
 
@@ -77,6 +80,7 @@ function community_ranges(): array
         'cmt_per_page'=>[5, 100], 'cmt_edit_min'=>[0, 1440], 'cmt_delete_min'=>[0, 1440], 'cmt_hour'=>[1, 1000], 'cmt_new_days'=>[0, 90],
         'pm_day'=>[1, 1000], 'pm_max'=>[200, 20000], 'pm_links'=>[0, 50], 'pm_new_hour'=>[0, 1000], 'pm_new_day'=>[0, 10000],
         'pm_net_hour'=>[1, 100000], 'pm_trash_days'=>[0, 365], 'fr_max'=>[10, 1000], 'fr_day'=>[1, 1000], 'crep_hour'=>[1, 1000],
+        'tele_day'=>[1, 1000], 'tele_open'=>[1, 1000], 'tele_drafts'=>[1, 100],
     ];
 }
 

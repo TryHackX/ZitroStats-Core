@@ -524,6 +524,14 @@ type
     ClimbTrailPoints: LongInt;         { the dots of a trail }
     ClimbTrailSeconds: LongInt;        { a trail stays this long, then it is sent again }
     ClimbWtLayer: LongInt;             { the layer of the race marker; the trail takes the ones above it }
+    { 7.13.0: the tunnels and launch pads of the maps (zs_tele): on, the key of the objects with a key, the ticks of
+      an event in progress (the window, the base of a move again, how often, the ticks at the exit that confirm, how
+      far from the exit counts as there), the first WorldText layer of /showtele and the wait between two
+      !showtele / !tplist of a player }
+    ClimbTele: Boolean;
+    ClimbTeleKey: AnsiString;
+    ClimbTeleWindow, ClimbTeleRetryTicks, ClimbTeleRetries, ClimbTeleConfirm, ClimbTeleTolerance: LongInt;
+    ClimbTeleTextLayer, ClimbTeleTextLayers, ClimbTeleCmdSeconds: LongInt;
     ClimbReplayBots, ClimbReplayIdleSeconds: LongInt;
     ClimbGhost: Boolean;               { a dummy bot runs the record of the map over and over }
     ClimbMySQL: Boolean;               { the climb tables of the MySQL copy ([MySQL] on) }
@@ -1212,6 +1220,16 @@ begin
   C.ClimbTrailPoints := 40;
   C.ClimbTrailSeconds := 60;
   C.ClimbWtLayer := 200;
+  C.ClimbTele := True;
+  C.ClimbTeleKey := 'changeweapon';
+  C.ClimbTeleWindow := 30;
+  C.ClimbTeleRetryTicks := 8;
+  C.ClimbTeleRetries := 2;
+  C.ClimbTeleConfirm := 3;
+  C.ClimbTeleTolerance := 16;
+  C.ClimbTeleTextLayer := 40;
+  C.ClimbTeleTextLayers := 156;
+  C.ClimbTeleCmdSeconds := 5;
   C.ClimbReplayBots := 2;
   C.ClimbReplayIdleSeconds := 600;
   C.ClimbGhost := False;
@@ -1905,6 +1923,16 @@ begin
         else if Key = 'trailpoints' then C.ClimbTrailPoints := IntVal(40, 4, 60)
         else if Key = 'trailseconds' then C.ClimbTrailSeconds := IntVal(60, 10, 600)
         else if Key = 'worldtextlayer' then C.ClimbWtLayer := IntVal(200, 1, 200)
+        else if Key = 'tele' then C.ClimbTele := BoolVal
+        else if Key = 'telekey' then C.ClimbTeleKey := OneOf('changeweapon', ['throw', 'changeweapon', 'flagthrow'])
+        else if Key = 'telewindowticks' then C.ClimbTeleWindow := IntVal(30, 5, 120)
+        else if Key = 'teleretryticks' then C.ClimbTeleRetryTicks := IntVal(8, 2, 40)
+        else if Key = 'teleretries' then C.ClimbTeleRetries := IntVal(2, 0, 2)
+        else if Key = 'teleconfirmticks' then C.ClimbTeleConfirm := IntVal(3, 1, 20)
+        else if Key = 'teletolerance' then C.ClimbTeleTolerance := IntVal(16, 4, 64)
+        else if Key = 'teletextlayer' then C.ClimbTeleTextLayer := IntVal(40, 1, 254)
+        else if Key = 'teletextlayers' then C.ClimbTeleTextLayers := IntVal(156, 2, 156)
+        else if Key = 'telecmdseconds' then C.ClimbTeleCmdSeconds := IntVal(5, 0, 60)
         else if Key = 'replaybots' then C.ClimbReplayBots := IntVal(2, 0, 2)
         else if Key = 'replayidleseconds' then C.ClimbReplayIdleSeconds := IntVal(600, 10, 86400)
         else if Key = 'ghost' then C.ClimbGhost := BoolVal

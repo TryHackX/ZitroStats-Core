@@ -174,6 +174,15 @@ external {$IFDEF WIN32} 'ZS_Web_Object@scripts/ZitroStats-Core/zitrostats_dll.dl
 
 function ZS_Climb_Tick(Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ 7.13.0 (API 30): the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1); for each
+  ZS_Tele_Value(Slot, Field): 0 what (1 Move, then SetVelocity; 2 SetVelocity only), 1 x, 2 y, 3 vx, 4 vy
+  (hundredths); then ZS_Tele_Done(Slot, Tick, Ok, Ping) }
+function ZS_Tele_Tick(Tick: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Tele_Tick@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Tele_Tick@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+function ZS_Tele_Value(Slot, Field: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Tele_Value@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Tele_Value@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+function ZS_Tele_Done(Slot, Tick, Ok, Ping: Integer): Integer;
+external {$IFDEF WIN32} 'ZS_Tele_Done@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Tele_Done@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 { [Climb] (API 19): the marks of this tick - the race markers of !race and the place of the ghost - and
   their fields (0 slot, 0 = the ghost; 1 x; 2 y; 3 kind: 1 record, 2 best, 3 ghost; 4, 5 speed x 100) }
 function ZS_Climb_Marks(): Integer;
@@ -206,9 +215,9 @@ function ZS_Get_Version(): PChar;
 external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
-  ZS_API_VERSION = 29;
+  ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.12.3';
+  ZS_SCRIPT_VERSION = '7.13.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -1822,6 +1831,31 @@ begin
   end;
 end;
 
+{ 7.13.0: a tunnel moves the soldier to its exit and gives him back his velocity (worked out by the library, the
+  same value for a move again); a launch pad only sets his velocity. Always Move first: a late packet of the
+  player's game may have eaten his speed. }
+procedure ClimbTeles(Mask, Tick: Integer);
+var
+  k, i, Ok: Integer;
+begin
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if (Mask shr (i - 1)) and 1 <> 0 then
+    begin
+      Ok := 0;
+      if Players[i].Active and Players[i].Alive then
+      begin
+        if ZS_Tele_Value(i, 0) = 1 then
+          Players[i].Move(ZS_Tele_Value(i, 1) / 100.0, ZS_Tele_Value(i, 2) / 100.0);
+        Players[i].SetVelocity(ZS_Tele_Value(i, 3) / 100.0, ZS_Tele_Value(i, 4) / 100.0);
+        Ok := 1;
+      end;
+      ZS_Tele_Done(i, Tick, Ok, Players[i].Ping);
+    end;
+  end;
+end;
+
 procedure SnapScores();
 var
   t: Integer;
@@ -2568,6 +2602,10 @@ begin
     Resets := ZS_Climb_Tick(Tick);
     if Resets <> 0 then
       ClimbResets(Resets);
+    { the tunnels and launch pads of the map (after R: a reset of this tick wins) }
+    Resets := ZS_Tele_Tick(Tick);
+    if Resets <> 0 then
+      ClimbTeles(Resets, Tick);
     ClimbMarks();
     if not KitPointsRead then
       if (ClimbFlags and CF_BOOST_KITS) <> 0 then

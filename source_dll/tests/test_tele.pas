@@ -1,0 +1,457 @@
+program test_tele;
+
+{ zs_tele (7.13.0): the text of a set, the shapes and their label points, !tplist, the events of a run and the
+  steps they excuse, the store, and the game thread - an event, its confirmation with the ping, a move again
+  after a late packet, the protection after leaving an object, a two-way tunnel landing in its other end, pads,
+  the key and the flag. }
+
+{$mode objfpc}{$H+}
+
+uses
+  SysUtils, Classes, Math, zs_types, zs_mem, zs_climb_replay, zs_tele;
+
+var
+  Failures: LongInt = 0;
+  Checks: LongInt = 0;
+  Got: array of TZSEvent;
+
+procedure Check(Cond: Boolean; const What: AnsiString);
+begin
+  Inc(Checks);
+  if Cond then
+    WriteLn('[ OK ] ', What)
+  else
+  begin
+    WriteLn('[FAIL] ', What);
+    Inc(Failures);
+  end;
+end;
+
+procedure Capture(var E: TZSEvent);
+begin
+  SetLength(Got, Length(Got) + 1);
+  Got[High(Got)] := E;
+end;
+
+function LastOf(Kind: LongInt; out E: TZSEvent): Boolean;
+var
+  k: LongInt;
+begin
+  for k := High(Got) downto 0 do
+    if Got[k].I[0] = Kind then
+    begin
+      E := Got[k];
+      Exit(True);
+    end;
+  E := Default(TZSEvent);
+  Result := False;
+end;
+
+const
+  RUINS = 'v2;14;1a2b3c4d;' +
+    'T,A,a,a,10,10,c,120.5,-340,40,900,-120;' +
+    'T,B1,k,n,10,15,r,10,20,64,32,420,-40;' +
+    'T,B2,k,n,10,15,p,3,400,0,440,0,420,30,42,70;' +
+    'T,C,a,f,10,20,p,6,1000,-500,1080,-500,1080,-480,1020,-480,1020,-420,1000,-420,1500,-900;' +
+    'P,P1,a,a,10,s,45,80,c,300,-50,24;' +
+    'P,P2,k,f,10,m,90,15,r,500,-80,48,16;' +
+    'P,P3,a,n,10,s,180,110,p,3,-200,100,-160,100,-180,60';
+  PLAY = 'v2;7;;' +
+    'T,A,a,a,10,10,c,0,0,20,1000,0;' +
+    'T,B1,a,a,5,10,r,2000,-20,40,40,3000,0;' +
+    'T,B2,a,a,5,10,r,2980,-20,40,40,2020,0;' +
+    'T,K,k,a,0,10,c,-500,0,20,-1000,0;' +
+    'T,N,a,n,0,10,c,0,500,20,0,1500;' +
+    'P,P1,a,a,0,s,90,60,c,500,500,20;' +
+    'P,P2,a,a,0,m,0,20,c,800,800,20';
+
+var
+  S: TTeleSet;
+  Sets: TTeleSetArray;
+  Why: AnsiString;
+  Lines: TStringArray;
+  Ev, Ev2: TTeleEventArray;
+  F: TTapeFrameArray;
+  Skip: TTapeSkip;
+  E: TZSEvent;
+  Store: TTeleStore;
+  Item: TTeleStored;
+  k, Mask, n: LongInt;
+  VX, VY, X, Y: Single;
+  Txt: AnsiString;
+
+function Soldier(PX, PY, PVX, PVY: Single; Keys: LongInt = 0; Holded: LongInt = 0): TMemSoldier;
+begin
+  Result := Default(TMemSoldier);
+  Result.Active := True;
+  Result.Alive := True;
+  Result.Human := True;
+  Result.Team := 1;
+  Result.X := PX;
+  Result.Y := PY;
+  Result.VX := PVX;
+  Result.VY := PVY;
+  Result.Keys := Keys;
+  Result.Holded := Holded;
+end;
+
+{ one tick of a player: the frame, then what main.pas does with the mask }
+function Tick(Slot, T: LongInt; PX, PY: Single; PVX: Single = 0; PVY: Single = 0; Keys: LongInt = 0;
+  Holded: LongInt = 0; Ping: LongInt = 0): Boolean;
+var
+  M: LongInt;
+begin
+  Result := TeleFrame(Slot, T, Soldier(PX, PY, PVX, PVY, Keys, Holded), True);
+  M := TeleTakeMask;
+  Mask := M;
+  if M and LongInt(LongWord(1) shl (Slot - 1)) <> 0 then
+    TeleDone(Slot, T, 1, Ping);
+end;
+
+function TeleParseOk(const Txt: AnsiString): TTeleSet;
+var
+  W: AnsiString;
+begin
+  if not TeleParse(Txt, Result, W) then
+  begin
+    WriteLn('[FAIL] the set ', Txt, ': ', W);
+    Inc(Failures);
+  end;
+end;
+
+procedure Frames(out A: TTapeFrameArray; const Xs: array of Single);
+var
+  k: LongInt;
+begin
+  SetLength(A, Length(Xs));
+  for k := 0 to High(Xs) do
+  begin
+    A[k] := Default(TTapeFrame);
+    A[k].Tick := 500 + k;
+    A[k].X := Xs[k];
+    A[k].Y := 0;
+    A[k].State := TF_VEL;
+    A[k].VX := 3;
+  end;
+end;
+
+begin
+  { ---------------- the text ---------------- }
+  Check(TeleParse(RUINS, S, Why), 'the set of the plan parses (' + Why + ')');
+  Check((S.Id = 14) and (S.Geo = '1a2b3c4d') and (S.Tunnels = 3) and (S.Pads = 3) and (Length(S.Objects) = 7),
+    'set 14: 3 tunnels (4 directions), 3 pads');
+  k := TeleObjectByName(S, 'B2');
+  Check((k >= 0) and S.Objects[k].Key and (S.Objects[k].FlagRule = TFR_NOFLAG) and (S.Objects[k].K10 = 15) and
+    (S.Objects[k].Arm10 = 10), 'B2: key, without the flag, x1.5, 1.0 s');
+  k := TeleObjectByName(S, 'P2');
+  Check((k >= 0) and not S.Objects[k].PadSet and (S.Objects[k].Angle = 90) and (S.Objects[k].Value10 = 15),
+    'P2 multiplies x1.5 at 90 degrees');
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,c,0,0,20,5,5;T,B1,a,a,10,10,c,100,0,20,5,5', S, Why), 'B1 without B2: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,51,10,c,0,0,20,5,5', S, Why), 'protection over 5.0 s: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,41,c,0,0,20,5,5', S, Why), 'speed over x4.0: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,p,4,0,0,10,10,10,0,0,10,5,5', S, Why), 'a polygon that crosses itself: ' + Why);
+  Check(not TeleParse('v2;1;;P,P1,a,a,10,s,45,4,c,0,0,20', S, Why), 'a pad under 0.5 px/tick: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,c,0,0,20,5,5;T,A,a,a,10,10,c,90,0,20,5,5', S, Why), 'a name twice: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,c,0,0,20,5,5;x', S, Why), 'a broken object: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,c,0,0,20,5,5 ', S, Why), 'a character outside the format: ' + Why);
+  Check(not TeleParse('v2;1;;T,A,a,a,10,10,c,1e3,0,20,5,5', S, Why), 'no exponents: ' + Why);
+
+  { ---------------- the shapes ---------------- }
+  TeleParse(RUINS, S, Why);
+  k := TeleObjectByName(S, 'C');
+  Check(not TeleInShape(S.Objects[k].Shape, S.Objects[k].Shape.CX, S.Objects[k].Shape.CY),
+    'the centroid of the L lies outside it');
+  Check(SameValue(S.Objects[k].Shape.LX, 1010, 0.01) and SameValue(S.Objects[k].Shape.LY, S.Objects[k].Shape.CY, 0.01),
+    'its label: the middle of the widest piece at the centroid''s height (v2.1 #6)');
+  Check(TeleInShape(S.Objects[k].Shape, 1000, -450) and TeleInShape(S.Objects[k].Shape, 1050, -490) and
+    not TeleInShape(S.Objects[k].Shape, 1050, -450), 'inside the L, outside its corner');
+  Check(SameValue(TeleShapeDistance(S.Objects[k].Shape, 1050, -450), 30, 0.01), 'the distance to the L');
+  k := TeleObjectByName(S, 'B1');
+  Check(TeleInShape(S.Objects[k].Shape, 10, 20) and TeleInShape(S.Objects[k].Shape, 74, 52) and
+    not TeleInShape(S.Objects[k].Shape, 75, 30), 'a rectangle with its edges');
+  Check(TeleFind(S, 120.5, -305) = TeleObjectByName(S, 'A'), 'the circle of A with its edge');
+
+  { ---------------- !tplist ---------------- }
+  Lines := TeleListLines(S, 'climb_Ruins', 'weapon-change key');
+  Check(Length(Lines) = 5, 'five lines');
+  if Length(Lines) = 5 then
+  begin
+    Check(Lines[0] = 'Tele on climb_Ruins, set #14: 3 tunnels, 3 pads. K = weapon-change key, F = with the flag only, ' +
+      'N = without the flag only, x = speed multiplier', 'the header');
+    Check(Lines[1] = 'A:IN       120.5   -340.0               A:OUT      900.0   -120.0               ' +
+      'B1:IN       42.0     36.0 K N x1.5      B1:OUT     420.0    -40.0', 'tunnels, line 1: ' + Lines[1]);
+    Check(Lines[2] = 'B2:IN      420.0     10.0 K N x1.5      B2:OUT      42.0     70.0               ' +
+      'C:IN      1010.0   -472.9 F x2.0        C:OUT     1500.0   -900.0', 'tunnels, line 2: ' + Lines[2]);
+    Check(Lines[3] = 'Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle', 'the pads');
+    Check(Lines[4] = 'P1         300.0    -50.0  45  8.0      P2         524.0    -72.0  90 x1.5 K F  ' +
+      'P3        -180.0     86.7 180 11.0 N', 'pads: ' + Lines[4]);
+  end;
+  Check(TelePointCount(S) = 14, 'fourteen points for /showtele');
+  TelePoint(S, 2 * TeleObjectByName(S, 'B1'), X, Y, Txt);
+  Check((Txt = '. B1:IN K N x1.5') and SameValue(X, 42, 0.01), 'the point of B1:IN');
+  TelePoint(S, 2 * TeleObjectByName(S, 'P1') + 1, X, Y, Txt);
+  Check((Txt = '.') and SameValue(X, 300 + 32 * Cos(Pi / 4), 0.01) and SameValue(Y, -50 - 32 * Sin(Pi / 4), 0.01),
+    'the head of P1''s arrow');
+
+  { ---------------- velocities ---------------- }
+  TeleVelocity(S.Objects[TeleObjectByName(S, 'C')], 8, -2, VX, VY);
+  Check(SameValue(VX, 11, 0.001) and SameValue(VY, -2.75, 0.001), 'x2.0 of (8, -2) is held to 11 a side, its way kept');
+  TeleVelocity(S.Objects[TeleObjectByName(S, 'P1')], 3, 3, VX, VY);
+  Check(SameValue(VX, 8 * Cos(Pi / 4), 0.001) and SameValue(VY, -8 * Sin(Pi / 4), 0.001), 'P1 gives 8 at 45 degrees');
+  Check(not TeleVelocity(S.Objects[TeleObjectByName(S, 'P2')], 2, 3, VX, VY), 'P2 flown down does nothing');
+  Check(TeleVelocity(S.Objects[TeleObjectByName(S, 'P2')], 2, -4, VX, VY) and SameValue(VX, 2, 0.001) and
+    SameValue(VY, -6, 0.001), 'P2 makes the part along it x1.5, the rest stays');
+  Check((TeleCodeName(TeleCode(S.Objects[TeleObjectByName(S, 'B2')])) = 'B2') and
+    (TeleCodeName(TeleCode(S.Objects[TeleObjectByName(S, 'P3')])) = 'P3') and
+    (TeleCodeName(TeleCode(S.Objects[TeleObjectByName(S, 'A')])) = 'A'), 'object numbers there and back');
+
+  { ---------------- the events of a run ---------------- }
+  SetLength(Ev, 2);
+  Ev[0] := Default(TTeleEvent);
+  Ev[0].Tick := 5; Ev[0].Name := 'A'; Ev[0].SetId := 7; Ev[0].Window := 30; Ev[0].Confirm := 3;
+  Ev[1] := Default(TTeleEvent);
+  Ev[1].Tick := 40; Ev[1].Pad := True; Ev[1].Name := 'P1'; Ev[1].SetId := 7; Ev[1].Retries := 1; Ev[1].Window := 30;
+  Ev[1].Confirm := -1;
+  Txt := TeleEventsText(Ev);
+  Check(Txt = '5,t,A,7,0,30,3;40,p,P1,7,1,30,-1', 'the events as text: ' + Txt);
+  Check(TeleEventsParse(Txt, Ev2) and (Length(Ev2) = 2) and Ev2[1].Pad and (Ev2[1].Confirm = -1) and
+    (Ev2[0].Window = 30), 'and back');
+  Check(not TeleEventsParse('5,t,A,7,0,30', Ev2) and not TeleEventsParse('5,x,A,7,0,30,3', Ev2), 'broken events');
+
+  Check(TeleParse(PLAY, S, Why), 'the test set parses (' + Why + ')');
+  SetLength(Sets, 1);
+  Sets[0] := S;
+  { moving right at 3 a tick; the tunnel A takes him from x = 15 to its exit at 1000; a late packet puts him back
+    once; much later another jump }
+  Frames(F, [0, 3, 6, 9, 12, 15, 1003, 1006, 18, 1009, 1012, 1015, 1018, 1021, 1024, 1027, 1030, 1033, 1036, 1039,
+    1042, 1045, 1048, 1051, 1054, 1057, 1060, 1063, 1066, 1069, 1072, 1075, 1078, 1081, 1084, 1087, 1090, 1093, 1096,
+    1099, 1102, 1105, 1108, 1111, 1500]);
+  F[6].State := F[6].State or TF_TELE;
+  SetLength(Ev, 1);
+  Skip := TeleOfficialSteps(F, Ev, Sets, 16);
+  Check(Skip[6] and Skip[8] and Skip[9] and not Skip[5] and not Skip[44], 'the jump, the late packet and its repair');
+  Check(SameValue(TapeMaxStep(F, nil, Skip), 389, 0.01), 'the longest step left is the jump after the window');
+  Check(TapeMaxStep(F) > 980, 'without the events the jump counts');
+  Ev[0].SetId := 8;
+  Skip := TeleOfficialSteps(F, Ev, Sets, 16);
+  Check(not Skip[6], 'an event of a set not known excuses nothing');
+  Ev[0].SetId := 7;
+  Ev[0].Name := 'B1';
+  Skip := TeleOfficialSteps(F, Ev, Sets, 16);
+  Check(not Skip[6], 'another tunnel''s event excuses nothing');
+
+  { ---------------- the store ---------------- }
+  Store := TTeleStore.Create;
+  try
+    Store.Put('Climb_X', 3, 'AB', 'v2;3;ab;T,A,a,a,10,10,c,0,0,20,5,5');
+    Store.Put('climb_x', 5, 'ab', 'v2;5;ab;T,A,a,a,10,10,c,0,0,30,5,5');
+    Store.SetOff('climb_y', True);
+    Txt := Store.SaveText;
+    Store.Clear;
+    Check(Store.LoadText(Txt + 'set'#9'climb_z'#9'9'#9'x'#9'broken'#10) = 3, 'the file back, the broken line left out');
+    Check(Store.Current('CLIMB_X', Item) and (Item.Id = 5) and Store.Find('climb_x', 3, Item) and
+      Store.IsOff('Climb_Y') and not Store.IsOff('climb_x'), 'the newest version, an old one, a map switched off');
+    for k := 1 to TELE_KEEP_VERSIONS + 5 do
+      Store.Put('climb_w', k, '', Format('v2;%d;;T,A,a,a,10,10,c,0,0,20,5,5', [k]));
+    Check(not Store.Find('climb_w', 5, Item) and Store.Find('climb_w', 6, Item) and Store.Current('climb_w', Item) and
+      (Item.Id = TELE_KEEP_VERSIONS + 5), 'the oldest versions of a map go');
+  finally
+    Store.Free;
+  end;
+
+  { ---------------- the game thread ---------------- }
+  TelePush := @Capture;
+  TeleOn := 1;
+  TelePublish(S);
+  Check(not Tick(1, 100, -100, 0, 3, 0), 'outside: nothing');
+  Check(Tick(1, 101, -10, 0, 3, 0) and (Mask = 1), 'into A: an event, slot 1 in the mask');
+  Check(LastOf(CL_TELE, E) and (E.I[1] = TeleCode(S.Objects[0])) and (E.I[2] = 7) and (E.I[3] = 30) and
+    (E.Tick = 101) and SameValue(E.F[0], -10, 0.01) and SameValue(E.F[2], 1000, 0.01) and SameValue(E.F[6], 3, 0.01),
+    'CL_TELE: A, set 7, window 30, from -10 to 1000 at 3 a tick');
+  Check(TeleBusy(1) and TeleTakeMark(1) and not TeleTakeMark(1), 'in progress; the next tape frame is marked once');
+  Tick(1, 102, 1003, 0, 3, 0);
+  Tick(1, 103, 1006, 0, 3, 0);
+  Check(TeleBusy(1), 'not confirmed before ping + 3 ticks');
+  Tick(1, 104, 1009, 0, 3, 0);
+  Check(not TeleBusy(1) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[4] = 3) and (E.I[2] = 0),
+    'confirmed after 3 ticks, no move again');
+  { A worked: it waits until he left it and 1.0 s went by (and at least to the end of its window) }
+  Check(not Tick(1, 150, 0, 0, 3, 0), 'back in A within its protection: nothing');
+  Tick(1, 151, -100, 0);
+  Check(not Tick(1, 205, 0, 0, 3, 0), 'back in A 0.9 s after leaving it: nothing, it waits again');
+  Tick(1, 206, -100, 0);
+  Check(not Tick(1, 265, 0, 0, 3, 0), '59 ticks after leaving: still nothing');
+  Tick(1, 266, -100, 0);
+  Check(Tick(1, 327, 0, 0, 3, 0), 'a full second after leaving it: A works again');
+  TeleCancel(1, 328);
+  Check(not TeleBusy(1) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_ABORTED), 'R: the event ends');
+
+  { a two-way tunnel: B1 lands him in B2, which waits until he left it and 0.5 s went by }
+  Tick(2, 99, 1900, 0, 2, 0);
+  Check(Tick(2, 100, 2010, 0, 2, 0), 'into B1');
+  for k := 101 to 110 do
+    Check(not Tick(2, k, 3000 + (k - 100) * 2, 0, 2, 0), 'in B2 after landing, tick ' + IntToStr(k));
+  Check(not TeleBusy(2), 'B1 confirmed');
+  Tick(2, 120, 3100, 0);
+  Check(not Tick(2, 140, 3000, 0), 'back in B2 0.33 s after leaving it: nothing');
+  Tick(2, 141, 3100, 0);
+  Check(not Tick(2, 170, 3000, 0), 'and again 29 ticks after leaving it');
+  Tick(2, 171, 3100, 0);
+  Check(Tick(2, 202, 3000, 0), 'B2 works 31 ticks after leaving it');
+  TeleCancel(2, 203);
+
+  { a late packet with 40 ms of ping: K = 8 + 4, the window 39, a move again after 12 ticks at the source }
+  Got := nil;
+  Tick(3, 999, -100, 0, 3, 0);
+  Check(Tick(3, 1000, -5, 0, 3, 0, 0, 0, 40), 'into A with 40 ms');
+  Check(LastOf(CL_TELE, E) and (E.I[3] = 39) and (E.I[4] = 40), 'the window follows the ping');
+  Tick(3, 1001, 1003, 0, 3, 0, 0, 0, 40);
+  n := 0;
+  for k := 1002 to 1012 do
+  begin
+    Tick(3, k, -4, 0, 0, 0, 0, 0, 40);
+    if Mask <> 0 then
+      Inc(n);
+  end;
+  Check((n = 1) and (Mask = 4), 'one move again, 12 ticks after the event');
+  Check(TeleValue(3, 0) = 0, 'carried out');
+  for k := 1013 to 1015 do
+    Tick(3, k, 1004 + 3 * (k - 1013), 0, 3, 0, 0, 0, 40);
+  Check(LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[2] = 1) and (E.I[4] = 15) and (E.I[5] = 11) and
+    (E.I[7] = 1000), 'confirmed after 15 ticks, 1 move again, 11 ticks back at the source');
+  k := 0;
+  for n := 0 to High(Got) do
+    if Got[n].I[0] = CL_TELE then
+      Inc(k);
+  Check(k = 1, 'one CL_TELE for the event and its move again');
+
+  { seen far from both ends: the event ends without a move again }
+  Tick(4, 10, -100, 0, 3, 0);
+  Tick(4, 11, -5, 0, 3, 0);
+  Tick(4, 12, 1003, 0, 3, 0);
+  Tick(4, 13, 700, -900, 3, 0);
+  Check(not TeleBusy(4) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_ABORTED), 'elsewhere: the event is over');
+
+  { pads }
+  Tick(5, 10, 500, 560, 0, 0);
+  Check(Tick(5, 11, 500, 515, 0, -1) and (Mask = 16) and (TeleValue(5, 0) = 0), 'P1: an event, carried out');
+  Check(LastOf(CL_TELE, E) and SameValue(E.F[7], -6, 0.01) and (Abs(E.F[6]) < 0.01), 'P1 gives 6 upwards');
+  Tick(5, 12, 500, 509, 0, -5.9);
+  Tick(5, 13, 500, 503, 0, -5.8);
+  Tick(5, 14, 500, 497, 0, -5.8);
+  Check(not TeleBusy(5) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED), 'P1 confirmed by the velocity');
+  Tick(6, 10, 900, 800, -3, 0);
+  Check(not Tick(6, 11, 815, 800, -3, 0), 'P2 flown against: nothing');
+  Check(not Tick(6, 12, 805, 800, 3, 0), 'turned round inside it: still nothing');
+  Tick(6, 13, 700, 800, 3, 0);
+  Check(Tick(6, 14, 785, 800, 3, 0) and (TeleValue(6, 3) = 600), 'entered again its way: an event');
+  Check(LastOf(CL_TELE, E) and SameValue(E.F[6], 6, 0.01), 'x2.0 of 3');
+  TeleCancel(6, 15);
+
+  { the key, the flag }
+  Tick(7, 10, -600, 0);
+  Check(not Tick(7, 11, -500, 0), 'K without the key: nothing');
+  Check(Tick(7, 12, -500, 0, 0, 0, MK_CHANGE), 'the key in K: an event');
+  TeleCancel(7, 13);
+  Tick(8, 10, 0, 600);
+  Check(not Tick(8, 11, 0, 505, 0, 0, 0, 1), 'N with the flag: nothing');
+  Tick(8, 12, 0, 600);
+  Check(Tick(8, 13, 0, 505), 'N again without it: an event');
+  TeleCancel(8, 14);
+  TeleKeyMask := 0;
+  Tick(9, 10, -600, 0);
+  Check(not Tick(9, 12, -500, 0, 0, 0, MK_CHANGE), 'the key objects do nothing with TeleKey = SaveKey');
+  TeleKeyMask := MK_CHANGE;
+
+  { a spawn in a shape, bots, Tele = 0 }
+  TeleSpawn(10, 10);
+  Check(not Tick(10, 11, 0, 0), 'appearing in A: nothing');
+  Tick(10, 12, -100, 0);
+  Check(not Tick(10, 40, 0, 0), 'back in it before its protection went by');
+  Check(not TeleFrame(11, 10, Soldier(-100, 0, 3, 0), True) and not TeleFrame(11, 11, Soldier(0, 0, 3, 0), False),
+    'the dead set nothing off');
+  TeleOn := 0;
+  Tick(12, 10, -100, 0);
+  Check(not Tick(12, 11, 0, 0), 'Tele = 0: nothing');
+  TeleOn := 1;
+
+  { audit B1, 140 ms: P1 (6 up) into a ceiling 11 px above him - he flew one tick, then stood under it and fell back
+    into the pad; K = 21, ConfirmFrom = T0 + 12: one SetVelocity, confirmed from ConfirmFrom }
+  Got := nil;
+  Tick(13, 10, 500, 560, 0, 0);
+  Check(Tick(13, 11, 500, 515, 0, -1, 0, 0, 140), 'P1 with 140 ms');
+  n := 0;
+  Tick(13, 12, 500, 509, 0, -5.9, 0, 0, 140);
+  if Mask <> 0 then
+    Inc(n);
+  for k := 13 to 80 do
+  begin
+    if TeleBusy(13) then
+      Tick(13, k, 500, 504 + Min(k - 13, 10), 0, Min(k - 13, 10) * 0.1, 0, 0, 140);
+    if Mask <> 0 then
+      Inc(n);
+  end;
+  Check((n = 0) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[2] = 0) and (E.I[4] = 12),
+    'a low ceiling: no second launch, confirmed after 12 ticks (' + IntToStr(n) + ', ' + IntToStr(E.I[3]) + ', ' +
+    IntToStr(E.I[4]) + ')');
+  { 110 ms, the launch never reached him (no flight, he stays on the pad): again at K = 18 (ConfirmFrom T0 + 10) }
+  Got := nil;
+  Tick(15, 10, 500, 560, 0, 0);
+  Tick(15, 11, 500, 515, 0, -1, 0, 0, 110);
+  n := -1;
+  for k := 12 to 40 do
+  begin
+    Tick(15, k, 500, 515, 0, 0, 0, 0, 110);
+    if (Mask <> 0) and (n < 0) then
+      n := k;
+  end;
+  Check(n = 29, 'a launch that never reached him: once more at K = 18 ticks (' + IntToStr(n) + ')');
+  TeleCancel(15, 41);
+
+  { audit B1, 120 ms: a short tunnel (out 60 px from its edge), entered at 1 a tick; he turns back at 8 a tick and
+    stands 10 px from the entry: K = 19 - no move again, confirmed from ConfirmFrom (T0 + 11) }
+  TelePublish(TeleParseOk('v2;8;;T,A,a,a,10,10,c,0,0,20,80,0'));
+  Got := nil;
+  Tick(14, 10, -100, 0, 1, 0);
+  Check(Tick(14, 11, -15, 0, 1, 0, 0, 0, 120), 'a short tunnel with 120 ms');
+  n := 0;
+  for k := 12 to 80 do
+  begin
+    if TeleBusy(14) then
+      Tick(14, k, Max(80 - 8 * (k - 12), 30), 0, -8 * Ord(k < 19), 0, 0, 0, 120);
+    if Mask <> 0 then
+      Inc(n);
+  end;
+  Check((n = 0) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[2] = 0) and (E.I[5] = 0) and
+    (E.I[4] = 11), 'a quick turn back: no move again, confirmed after 11 ticks (' + IntToStr(n) + ', ' +
+    IntToStr(E.I[3]) + ', ' + IntToStr(E.I[4]) + ')');
+  { the same tunnel, a late snapshot puts him back at the entry: that is a jump - he gets the move again at K }
+  Got := nil;
+  Tick(16, 10, -100, 0, 1, 0);
+  Tick(16, 11, -15, 0, 1, 0, 0, 0, 120);
+  Tick(16, 12, 80, 0, 1, 0, 0, 0, 120);
+  n := -1;
+  for k := 13 to 40 do
+  begin
+    Tick(16, k, -14, 0, 1, 0, 0, 0, 120);
+    if (Mask <> 0) and (n < 0) then
+      n := k;
+  end;
+  Check(n = 30, 'jumped back to the entry: moved again at K = 19 ticks (' + IntToStr(n) + ')');
+  TeleCancel(16, 41);
+
+  { a one-way tunnel P beside the pads P1 and P2 (their names are no directions of it); a two-way P would repeat them }
+  Check(TeleParse('v2;9;;T,P,a,a,10,10,c,0,0,20,80,0;P,P1,a,a,10,s,90,60,c,300,0,20;P,P2,a,a,10,s,90,60,c,400,0,20', S, Why) and
+    (S.Tunnels = 1) and (S.Pads = 2), 'tunnel P with the pads P1 and P2 is read (' + Why + ')');
+  Check(not TeleParse('v2;9;;T,P1,a,a,10,10,c,0,0,20,80,0;T,P2,a,a,10,10,c,600,0,20,80,0;P,P1,a,a,10,s,90,60,c,300,0,20', S, Why),
+    'a two-way tunnel P beside the pad P1 is refused (' + Why + ')');
+
+  WriteLn;
+  if Failures = 0 then
+    WriteLn('ALL TESTS PASSED (', Checks, ' checks)')
+  else
+  begin
+    WriteLn(Failures, ' TEST(S) FAILED');
+    Halt(1);
+  end;
+end.

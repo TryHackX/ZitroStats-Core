@@ -7,6 +7,12 @@
 'use strict';
 (function () {
   var TF_GROUND = 1, TF_CROUCH = 2, TF_PRONE = 4, TF_RIGHT = 8, TF_FLAG = 16, TF_SPAWN = 32;
+  // 7.13.0: the first frame after a teleport or a launch pad (zs_climb_replay.pas); a move of more than 40 px there
+  // breaks the way, the motion and the speed as a respawn does (a launch keeps the way: it moves no soldier)
+  var TF_TELE = 128;
+  function jumpBreak(a, b) {
+    return !!(b[6] & TF_SPAWN) || (!!(b[6] & TF_TELE) && (Math.abs(b[1] - a[1]) > 40 || Math.abs(b[2] - a[2]) > 40));
+  }
   // the keys of a tick (Net.pas EncodeKeys: B1 left ... B12 flag throw)
   var K_LEFT = 1, K_RIGHT = 2, K_UP = 4, K_CROUCH = 8, K_FIRE = 16, K_JET = 32, K_NADE = 64, K_CHANGE = 128,
     K_RELOAD = 512, K_PRONE = 1024;
@@ -770,7 +776,9 @@
     {key: 'bow', spawn: [15], styles: [15]},
     {key: 'statguns', spawn: [16], styles: [27]},
     // the circles of the map file a soldier and the bullets bump into: off until switched on (optIn)
-    {key: 'colliders', spawn: [], styles: [], optIn: true}
+    {key: 'colliders', spawn: [], styles: [], optIn: true},
+    // 7.13.0: the teleports and launch pads of the map (lib/tele.php), shown at first
+    {key: 'teles', spawn: [], styles: []}
   ];
   var SPAWN_GROUP = {}, STYLE_GROUP = {};
   OBJECT_GROUPS.forEach(function (g) {
@@ -1221,7 +1229,7 @@
       // the skeleton is the one of the tick before (ControlSprite runs before the pose)
       var p = this.pose(frames, tl, i > 0 ? i - 1 : i), cur = frames[i], nx = frames[i + 1];
       var vx = 0, vy = 0, t = cur[0];
-      if (nx && nx[0] - t === 1 && !(nx[6] & TF_SPAWN)) { vx = nx[1] - cur[1]; vy = nx[2] - cur[2]; }
+      if (nx && nx[0] - t === 1 && !jumpBreak(cur, nx)) { vx = nx[1] - cur[1]; vy = nx[2] - cur[2]; }
       [[1, 5, 4], [2, 6, 3]].forEach(function (f, n) {
         var x = p[f[0]][0] - 1, y = p[f[0]][1] + 3;
         if (chance(t, n * 2) < 1 / 8) out.push({ t: t, smoke: true, x: x, y: y, vx: vx, vy: vy, life: 75 });
@@ -1520,6 +1528,9 @@
     this.canvas.setAttribute('role', 'application');
     if (this.L.canvas) this.canvas.setAttribute('aria-label', this.L.canvas);
     this.loads = newLoads();
+    // 7.13.0: the published teleports and launch pads of the map (?p=api&f=teles)
+    this.teles = null;
+    if (box.getAttribute('data-teles')) this.loadTeles(box.getAttribute('data-teles'));
     this.load();
   }
 
@@ -2003,10 +2014,10 @@
       if (!d || !d.frames || d.frames.length < 2) return null;
       var f = d.frames, path = new Path2D();
       for (var i = 0; i < f.length; i++) {
-        var jump = i === 0 || (f[i][6] & TF_SPAWN) || f[i][0] - f[i - 1][0] > 3;
+        var jump = i === 0 || f[i][0] - f[i - 1][0] > 3 || jumpBreak(f[i - 1], f[i]);
         if (jump) path.moveTo(f[i][1], f[i][2]); else path.lineTo(f[i][1], f[i][2]);
       }
-      var tr = { meta: m, frames: f, len: f[f.length - 1][0], path: path, splits: d.splits || [] };
+      var tr = { meta: m, frames: f, len: f[f.length - 1][0], path: path, splits: d.splits || [], teles: teleEvents(d.teles) };
       if (m.worldDemo) {
         // CutRunDemo clips to the last tape frame, including when the official
         // finish time and the recorded movement span differ.
@@ -2148,6 +2159,7 @@
       speed.setAttribute('aria-label', L.speed);
       speed.addEventListener('change', function () { self.speed = +speed.value; });
       [this.btnPlay, this.slider, this.timeEl, speed].forEach(function (e) { playGroup.appendChild(e); });
+      this.teleMarks();
       var query = new URLSearchParams(location.search), page = query.get('p');
       if (page === 'run' || (page === 'admin' && query.get('a') === 'run') || (page === 'demo' && this.demoUrl)) {
         var resetLabel, manual = el('input'), feedback = el('span', 'sr-only');
@@ -2567,7 +2579,7 @@
       if (f[mid][0] <= t) lo = mid; else hi = mid;
     }
     var a = f[lo], b = f[hi];
-    if (b[0] - a[0] > 3 || (b[6] & TF_SPAWN)) return [lo, 0];
+    if (b[0] - a[0] > 3 || jumpBreak(a, b)) return [lo, 0];
     return [lo, (t - a[0]) / (b[0] - a[0])];
   };
 
@@ -2601,7 +2613,9 @@
   Viewer.prototype.overlayHeight = function () { return this.barH || 0; };
   Viewer.prototype.resize = function () {
     this.measure();
-    var r = (this.stage || this.box).getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    // 7.13.0: the canvas's own size (the same as the box's, unless the teleport editor's panel stands beside the map
+    // in the full screen: tele-editor.js, style.css .tele-full)
+    var r = (this.stage || this.canvas).getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (this.W === r.width && this.H === r.height && this.dpr === dpr) return;
     this.W = Math.max(50, r.width);
     this.H = Math.max(50, r.height);
@@ -2758,6 +2772,9 @@
     this.hasFlagSnapshot = !!this.drawnFlags;
     this.drawSpawns(ctx, z, !!recorded || !!this.live);
     this.drawColliders(ctx, z);
+    // 7.13.0: the editor draws its own set (assets/tele-editor.js), else the published one
+    if (this.teleEditor) this.teleEditor.draw(ctx, z);
+    else if (this.teles && this.shows('teles')) this.drawTeleSet(ctx, this.teles, z, null);
     // the whole ways: of every run side by side; of a demo's players only the one followed (fifteen players'
     // ways over a whole match hide the map) - all of them with the button of the ways
     var whole = this.allPaths || this.live || this.lines === false ? [] : this.tracks.filter(function (tr) {
@@ -2798,7 +2815,7 @@
       // the last second of the way: only the life it is in (no line from where it died or capped to where it
       // came back), nothing while it is dead
       ctx.beginPath();
-      var life = self.lives(tr), from = Math.max(0, self.t - 60), pen = false, was = -1;
+      var life = self.pieces(tr), from = Math.max(0, self.t - 60), pen = false, was = -1;
       for (var s = from; s <= self.t + 1e-6; s += 2) {
         if (!self.alive(tr, s)) { pen = false; continue; }
         var ix = self.index(tr, s), q = self.at(tr, s), l = life[ix[0]];
@@ -3067,6 +3084,18 @@
       out[i] = n;
     }
     return (tr.life = out);
+  };
+
+  // 7.13.0: the pieces of the way, by frame: a new one where a life starts and where a teleport or a pad moved the
+  // soldier (the trail of the last second draws no line over such a jump)
+  Viewer.prototype.pieces = function (tr) {
+    if (tr.pieces) return tr.pieces;
+    var f = tr.frames, out = new Array(f.length), n = 0;
+    for (var i = 0; i < f.length; i++) {
+      if (i > 0 && ((f[i][6] & TF_SPAWN) || f[i][0] - f[i - 1][0] > 3 || jumpBreak(f[i - 1], f[i]))) n++;
+      out[i] = n;
+    }
+    return (tr.pieces = out);
   };
 
   // the soldier of a run is there at tick t: from its first frame on, not while dead (a gap of the frames),
@@ -3603,7 +3632,7 @@
       if (on) {
         // counted at every opening: the live map changes maps
         rows.forEach(function (r) {
-          var n = r.key === 'colliders' ? self.colliderList().length
+          var n = r.key === 'colliders' ? self.colliderList().length : r.key === 'teles' ? teleObjects(self.teleEditor ? self.teleEditor.set : self.teles).length
             : (self.spawns || []).filter(function (s) { return SPAWN_GROUP[s[2]] === r.key; }).length;
           r.count.textContent = String(n);
           r.row.classList.toggle('none', !n);
@@ -3685,6 +3714,302 @@
       ctx.stroke();
     });
     ctx.restore();
+  };
+
+  // ---------------- the teleports and launch pads (7.13.0, lib/tele.php) ----------------
+
+  // the corners of a rectangle or a polygon
+  function telePts(s) {
+    if (s.type === 'rect') return [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]];
+    return s.type === 'poly' ? s.pts : [];
+  }
+  function teleBox(s) {
+    if (s.type === 'circle') return [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
+    var p = telePts(s), b = [Infinity, Infinity, -Infinity, -Infinity];
+    p.forEach(function (q) { b[0] = Math.min(b[0], q[0]); b[1] = Math.min(b[1], q[1]); b[2] = Math.max(b[2], q[0]); b[3] = Math.max(b[3], q[1]); });
+    return b;
+  }
+  function telePolyInside(p, x, y) {
+    var inside = false;
+    for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+      if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+    }
+    return inside;
+  }
+  function teleInside(s, x, y) {
+    if (s.type === 'circle') return Math.hypot(x - s.x, y - s.y) <= s.r;
+    if (s.type === 'rect') return x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h;
+    return telePolyInside(s.pts, x, y);
+  }
+  function teleSegDist(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+    return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+  }
+  function teleCross(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+  // two edges that cross or touch (SegsMeet of zs_tele.pas, tele_segs_meet of lib/tele.php)
+  function teleSegsMeet(a, b, c, d) {
+    var d1 = teleCross(c, d, a), d2 = teleCross(c, d, b), d3 = teleCross(a, b, c), d4 = teleCross(a, b, d);
+    if ((d1 > 0) !== (d2 > 0) && d1 !== 0 && d2 !== 0 && (d3 > 0) !== (d4 > 0) && d3 !== 0 && d4 !== 0) return true;
+    return (d1 === 0 && teleSegDist(a[0], a[1], c[0], c[1], d[0], d[1]) < 1e-6) || (d2 === 0 && teleSegDist(b[0], b[1], c[0], c[1], d[0], d[1]) < 1e-6)
+      || (d3 === 0 && teleSegDist(c[0], c[1], a[0], a[1], b[0], b[1]) < 1e-6) || (d4 === 0 && teleSegDist(d[0], d[1], a[0], a[1], b[0], b[1]) < 1e-6);
+  }
+  function telePolyArea(p) {
+    var a = 0;
+    for (var i = 0, j = p.length - 1; i < p.length; j = i++) a += p[j][0] * p[i][1] - p[i][0] * p[j][1];
+    return a / 2;
+  }
+  function telePolySimple(p) {
+    var n = p.length;
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+        if (teleSegsMeet(p[i], p[(i + 1) % n], p[j], p[(j + 1) % n])) return false;
+      }
+    }
+    return true;
+  }
+  // two shapes that overlap or touch (tele_shapes_meet of lib/tele.php)
+  function teleShapesMeet(a, b) {
+    var ba = teleBox(a), bb = teleBox(b);
+    if (ba[2] < bb[0] || bb[2] < ba[0] || ba[3] < bb[1] || bb[3] < ba[1]) return false;
+    if (a.type === 'circle' && b.type === 'circle') return Math.hypot(a.x - b.x, a.y - b.y) <= a.r + b.r;
+    if (b.type === 'circle') { var t = a; a = b; b = t; }
+    var pb = telePts(b), n = pb.length, i;
+    if (a.type === 'circle') {
+      if (telePolyInside(pb, a.x, a.y)) return true;
+      for (i = 0; i < n; i++) if (teleSegDist(a.x, a.y, pb[i][0], pb[i][1], pb[(i + 1) % n][0], pb[(i + 1) % n][1]) <= a.r) return true;
+      return false;
+    }
+    var pa = telePts(a), m = pa.length;
+    for (i = 0; i < m; i++) for (var j = 0; j < n; j++) if (teleSegsMeet(pa[i], pa[(i + 1) % m], pb[j], pb[(j + 1) % n])) return true;
+    return telePolyInside(pb, pa[0][0], pa[0][1]) || telePolyInside(pa, pb[0][0], pb[0][1]);
+  }
+  // The middle of a shape (PLAN-TELE.md 3.2): a circle's centre, a rectangle's middle, a polygon's centroid; a concave
+  // polygon whose centroid lies outside: the middle of its widest piece at that height (as zs_tele.pas)
+  function teleCentre(s) {
+    if (s.type === 'circle') return {x: s.x, y: s.y};
+    if (s.type === 'rect') return {x: s.x + s.w / 2, y: s.y + s.h / 2};
+    var p = s.pts, a = 0, cx = 0, cy = 0;
+    for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+      var f = p[j][0] * p[i][1] - p[i][0] * p[j][1];
+      a += f; cx += (p[j][0] + p[i][0]) * f; cy += (p[j][1] + p[i][1]) * f;
+    }
+    if (Math.abs(a) < 1e-9) return {x: p[0][0], y: p[0][1]};
+    var c = {x: cx / (3 * a), y: cy / (3 * a)};
+    if (telePolyInside(p, c.x, c.y)) return c;
+    var xs = [];
+    for (i = 0, j = p.length - 1; i < p.length; j = i++) {
+      if ((p[i][1] <= c.y && c.y < p[j][1]) || (p[j][1] <= c.y && c.y < p[i][1])) xs.push(p[i][0] + (c.y - p[i][1]) * (p[j][0] - p[i][0]) / (p[j][1] - p[i][1]));
+    }
+    xs.sort(function (u, v) { return u - v; });
+    var best = -1;
+    for (i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > best) { best = xs[i + 1] - xs[i]; c.x = (xs[i] + xs[i + 1]) / 2; }
+    return c;
+  }
+  // every shape of a set: a direction of a tunnel (A, or B1 and B2 of a two-way tunnel) or a pad
+  function teleObjects(set) {
+    var out = [];
+    if (!set) return out;
+    (set.tunnels || []).forEach(function (t, i) {
+      var two = t.way === 2;
+      if (t.in && t.out) out.push({kind: 't', o: t, i: i, part: 'in', name: t.id + (two ? '1' : ''), shape: t.in, out: t.out, color: t.color});
+      if (two && t.in2 && t.out2) out.push({kind: 't', o: t, i: i, part: 'in2', name: t.id + '2', shape: t.in2, out: t.out2, color: t.color});
+    });
+    (set.pads || []).forEach(function (p, i) {
+      if (p.shape) out.push({kind: 'p', o: p, i: i, part: 'shape', name: p.id, shape: p.shape, color: p.color});
+    });
+    return out;
+  }
+  // the object under a point of the map (a pad or an entry, else an exit within tol)
+  function teleHit(set, x, y, tol) {
+    var list = teleObjects(set);
+    for (var i = list.length - 1; i >= 0; i--) if (teleInside(list[i].shape, x, y)) return list[i];
+    for (i = list.length - 1; i >= 0; i--) if (list[i].out && Math.hypot(list[i].out.x - x, list[i].out.y - y) <= tol) return list[i];
+    return null;
+  }
+  // the events of a run (tick,t|p,object,set,retries,window,confirm;...: zs_climb_runs.tele_events)
+  function teleEvents(text) {
+    var out = [];
+    String(text || '').split(';').forEach(function (e) {
+      var f = e.split(',');
+      if (f.length >= 3 && /^\d+$/.test(f[0]) && (f[1] === 't' || f[1] === 'p')) out.push({t: +f[0], kind: f[1], name: f[2]});
+    });
+    return out;
+  }
+  function teleFormat(text) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return String(text || '').replace(/%[sd]/g, function () { return args.length ? String(args.shift()) : ''; });
+  }
+  function teleNum(v) {
+    var s = (Math.round(v * 10) / 10).toFixed(1);
+    return document.documentElement.lang === 'pl' ? s.replace('.', ',') : s;
+  }
+  window.ZsTele = {pts: telePts, box: teleBox, inside: teleInside, polyInside: telePolyInside, segDist: teleSegDist, segsMeet: teleSegsMeet,
+    polyArea: telePolyArea, polySimple: telePolySimple, shapesMeet: teleShapesMeet, centre: teleCentre, objects: teleObjects, hit: teleHit,
+    format: teleFormat, num: teleNum};
+
+  Viewer.prototype.loadTeles = function (url) {
+    var self = this;
+    this.teles = null;
+    this.teleTip();
+    if (!url) return;
+    fetch(url, {signal: this.loadSignal()}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || j.v !== 2) return;
+      self.teles = j;
+      self.invalidate();
+    }).catch(function () {});
+  };
+
+  function teleShapePath(ctx, s) {
+    ctx.beginPath();
+    if (s.type === 'circle') ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    else {
+      var p = telePts(s);
+      ctx.moveTo(p[0][0], p[0][1]);
+      for (var i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+      ctx.closePath();
+    }
+  }
+  function teleArrow(ctx, x0, y0, x1, y1, color, px, dashed) {
+    var a = Math.atan2(y1 - y0, x1 - x0), head = 9 * px;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.setLineDash(dashed ? [7 * px, 5 * px] : []);
+    ctx.lineWidth = 2 * px;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - head * Math.cos(a - 0.45), y1 - head * Math.sin(a - 0.45));
+    ctx.lineTo(x1 - head * Math.cos(a + 0.45), y1 - head * Math.sin(a + 0.45));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  // the words on a dark plate (as the hint has): readable on light ground and over the outlines. placed: the plates
+  // drawn so far; one that would cover another moves by its height, down then up, to the nearest free place
+  function teleLabel(ctx, text, x, y, px, placed) {
+    ctx.font = 'bold ' + (11 * px) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var w = ctx.measureText(text).width + 8 * px, h = 15 * px;
+    if (placed) {
+      var free = function (yy) {
+        return placed.every(function (r) { return x + w / 2 <= r[0] || x - w / 2 >= r[2] || yy + h / 2 <= r[1] || yy - h / 2 >= r[3]; });
+      };
+      for (var k = 1, y0 = y; k <= 8 && !free(y); k++) y = y0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (h + px);
+      placed.push([x - w / 2, y - h / 2, x + w / 2, y + h / 2]);
+    }
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, 3 * px); else ctx.rect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, x, y);
+  }
+
+  // A set of objects (JSON v2) in the map's coordinates: each shape lightly filled in its colour (a dashed edge: the
+  // key triggers it), a tunnel's dashed arrow to its exit ring with "A:IN" / "A:OUT", a pad's arrow along its angle
+  // (longer with more power; a multiplying pad "×1.5") and "P1 45° 8.0". on(item): the editor's selection.
+  Viewer.prototype.drawTeleSet = function (ctx, set, z, on) {
+    var px = 1 / z, labels = [], placed = [];
+    ctx.save();
+    ctx.lineJoin = 'round';
+    teleObjects(set).forEach(function (it) {
+      var c = it.color || '#e4572e', hot = !!(on && on(it));
+      teleShapePath(ctx, it.shape);
+      ctx.globalAlpha = hot ? 0.4 : 0.24;
+      ctx.fillStyle = c;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = (hot ? 3 : 2) * px;
+      ctx.strokeStyle = c;
+      if (it.o.trigger === 'key') ctx.setLineDash([6 * px, 4 * px]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      var m = teleCentre(it.shape);
+      if (it.kind === 't') {
+        teleArrow(ctx, m.x, m.y, it.out.x, it.out.y, c, px, true);
+        ctx.beginPath();
+        ctx.arc(it.out.x, it.out.y, 6 * px, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fill();
+        ctx.lineWidth = 2 * px;
+        ctx.strokeStyle = c;
+        ctx.stroke();
+        labels.push([it.name + ':IN', m.x, m.y], [it.name + ':OUT', it.out.x, it.out.y - 14 * px]);
+      } else {
+        var a = it.o.angle * Math.PI / 180, mul = it.o.mode === 'mul';
+        var len = Math.max(28 * px, mul ? 48 : 16 + (+it.o.power || 0) * 8);
+        teleArrow(ctx, m.x, m.y, m.x + Math.cos(a) * len, m.y - Math.sin(a) * len, c, px, false);
+        labels.push([it.name + ' ' + it.o.angle + '\u00b0 ' + (mul ? '\u00d7' + teleNum(+it.o.k || 0) : teleNum(+it.o.power || 0)), m.x, m.y + 14 * px]);
+      }
+    });
+    // the words after every shape, over them, none covering another
+    labels.forEach(function (l) { teleLabel(ctx, l[0], l[1], l[2], px, placed); });
+    ctx.restore();
+  };
+
+  // the words of the hint over an object: its kind, how it fires, for whom, what it does and its protection
+  Viewer.prototype.teleText = function (it) {
+    var L = this.L, o = it.o, parts = [it.name + ': ' + (it.kind === 't' ? L.tele_tunnel : L.tele_pad)];
+    if (it.kind === 'p') parts.push(o.mode === 'mul' ? teleFormat(L.tele_mul, o.angle, teleNum(+o.k || 0)) : teleFormat(L.tele_set, o.angle, teleNum(+o.power || 0)));
+    else parts.push(teleFormat(L.tele_k, teleNum(+o.k || 0)));
+    parts.push(o.trigger === 'key' ? L.tele_key : L.tele_auto, L['tele_flag_' + (o.flag || 'any')] || '', teleFormat(L.tele_arm, teleNum(o.arm === undefined ? 1 : +o.arm)));
+    return parts.filter(Boolean).join(' \u00b7 ');
+  };
+
+  // the hint follows the mouse over the objects of the published set (none in the editor, whose panel has them)
+  Viewer.prototype.teleTip = function () {
+    if (this.teleTipEl) return;
+    var self = this, tip = el('div', 'rp-tele-tip');
+    tip.hidden = true;
+    tip.setAttribute('role', 'tooltip');
+    this.teleTipEl = tip;
+    this.box.appendChild(tip);
+    this.canvas.addEventListener('pointermove', function (e) {
+      var set = self.teleEditor ? null : self.teles;
+      if (e.pointerType !== 'mouse' || e.buttons || !set || !self.shows('teles')) { tip.hidden = true; return; }
+      var r = self.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var it = teleHit(set, (mx - self.W / 2) / self.cam.z + self.cam.x, (my - self.H / 2) / self.cam.z + self.cam.y, 8 / self.cam.z);
+      if (!it) { tip.hidden = true; return; }
+      tip.textContent = self.teleText(it);
+      tip.hidden = false;
+      var b = self.box.getBoundingClientRect();
+      tip.style.left = Math.max(4, Math.min(e.clientX - b.left + 14, b.width - tip.offsetWidth - 4)) + 'px';
+      tip.style.top = Math.max(4, Math.min(e.clientY - b.top + 16, b.height - tip.offsetHeight - 4)) + 'px';
+    });
+    this.canvas.addEventListener('pointerleave', function () { tip.hidden = true; });
+  };
+
+  // the marks of the run's teleports and launch pads over the timeline (a click goes there)
+  Viewer.prototype.teleMarks = function () {
+    var self = this, L = this.L, list = [];
+    if (!this.slider || !this.len) return;
+    this.tracks.forEach(function (tr) { (tr.teles || []).forEach(function (e) { list.push({e: e, tr: tr}); }); });
+    if (!list.length) return;
+    var wrap = this.slider.parentNode;
+    if (!wrap.classList.contains('rp-range')) {
+      wrap = el('span', 'rp-range');
+      this.slider.parentNode.insertBefore(wrap, this.slider);
+      wrap.appendChild(this.slider);
+    }
+    var old = wrap.querySelector('.rp-tele-marks');
+    if (old) old.remove();
+    var marks = el('span', 'rp-tele-marks');
+    list.forEach(function (item) {
+      var e = item.e, mark = el('button', 'rp-tele-mark' + (e.kind === 'p' ? ' pad' : '')), text = teleFormat(L[e.kind === 'p' ? 'tele_event_p' : 'tele_event_t'] || '%s', e.name) + ' \u00b7 ' + fmt(e.t);
+      mark.type = 'button';
+      mark.style.left = (Math.max(0, Math.min(1, e.t / self.len)) * 100) + '%';
+      if (item.tr.meta && item.tr.meta.color) mark.style.backgroundColor = item.tr.meta.color;
+      mark.title = text;
+      mark.setAttribute('aria-label', text);
+      mark.addEventListener('click', function () { self.t = e.t; self.slider.value = e.t; self.invalidate(); });
+      marks.appendChild(mark);
+    });
+    wrap.appendChild(marks);
   };
 
   // A kit, the bow or the stationary gun where the map spawns it, drawn as the game draws the object.

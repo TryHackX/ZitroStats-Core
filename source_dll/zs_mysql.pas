@@ -151,7 +151,7 @@ const
     'first_played = VALUES(first_played), last_played = VALUES(last_played), updated_at = VALUES(updated_at)';
 
   { [Climb] MySQLTables }
-  CM_COLS: array[0..24] of AnsiString = (
+  CM_COLS: array[0..26] of AnsiString = (
     'server_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL', 'kind VARCHAR(8) NOT NULL DEFAULT ''normal''',
     'review_percent INT NULL', 'tier INT NOT NULL DEFAULT 0', 'tier_used INT NOT NULL DEFAULT 1', 'tier_suggested INT NOT NULL DEFAULT 0',
     'runs INT NOT NULL DEFAULT 0', 'finishes INT NOT NULL DEFAULT 0', 'resets INT NOT NULL DEFAULT 0',
@@ -161,11 +161,13 @@ const
     'save_wr_ticks INT NOT NULL DEFAULT 0', 'save_wr_id INT NOT NULL DEFAULT 0', 'save_finishers INT NOT NULL DEFAULT 0',
     'updated_at DATETIME NULL', 'finish_histogram MEDIUMTEXT NULL',
     { 7.5.0: marked /climb_ranked, gives points ([Climb] RankedMaps) }
-    'ranked TINYINT NOT NULL DEFAULT 0', 'scores TINYINT NOT NULL DEFAULT 1');
+    'ranked TINYINT NOT NULL DEFAULT 0', 'scores TINYINT NOT NULL DEFAULT 1',
+    { 7.13.0: the tele set of the map and its state ('' none, on, off, stale: drawn on another revision) }
+    'tele_set INT NOT NULL DEFAULT 0', 'tele_state VARCHAR(16) NOT NULL DEFAULT ''''');
   CM_KEYS = 'PRIMARY KEY (server_id, map_name)';
   SQL_CM_COLS = 'server_id, map_name, kind, tier, tier_used, tier_suggested, runs, finishes, resets, seconds, first_id, ' +
     'first_date, min_ticks, checkpoints, pure_wr_ticks, pure_wr_id, pure_finishers, save_wr_ticks, save_wr_id, ' +
-    'save_finishers, updated_at, review_percent, finish_histogram, ranked, scores';
+    'save_finishers, updated_at, review_percent, finish_histogram, ranked, scores, tele_set, tele_state';
   SQL_CM_TAIL = 'ON DUPLICATE KEY UPDATE kind = VALUES(kind), tier = VALUES(tier), tier_used = VALUES(tier_used), ' +
     'tier_suggested = VALUES(tier_suggested), runs = VALUES(runs), finishes = VALUES(finishes), resets = VALUES(resets), ' +
     'seconds = VALUES(seconds), first_id = VALUES(first_id), first_date = VALUES(first_date), ' +
@@ -173,7 +175,7 @@ const
     'pure_wr_id = VALUES(pure_wr_id), pure_finishers = VALUES(pure_finishers), save_wr_ticks = VALUES(save_wr_ticks), ' +
     'save_wr_id = VALUES(save_wr_id), save_finishers = VALUES(save_finishers), updated_at = VALUES(updated_at), ' +
     'review_percent = VALUES(review_percent), finish_histogram = VALUES(finish_histogram), ranked = VALUES(ranked), ' +
-    'scores = VALUES(scores)';
+    'scores = VALUES(scores), tele_set = VALUES(tele_set), tele_state = VALUES(tele_state)';
   CT_COLS: array[0..16] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'best_ticks INT NOT NULL DEFAULT 0', 'best_ms BIGINT NOT NULL DEFAULT 0',
@@ -188,7 +190,7 @@ const
     'best_date = VALUES(best_date), finishes = VALUES(finishes), runs = VALUES(runs), last_date = VALUES(last_date), ' +
     'status = VALUES(status), approved_ticks = VALUES(approved_ticks), rank_pos = VALUES(rank_pos), ' +
     'points = VALUES(points), best_run = VALUES(best_run), splits = VALUES(splits), updated_at = VALUES(updated_at)';
-  CR_COLS: array[0..27] of AnsiString = (
+  CR_COLS: array[0..31] of AnsiString = (
     'server_id INT NOT NULL', 'run_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'player_name VARCHAR(64) NOT NULL DEFAULT ''''', 'ticks INT NOT NULL DEFAULT 0',
     'ms BIGINT NOT NULL DEFAULT 0', 'run_date DATETIME NULL', 'status VARCHAR(12) NOT NULL DEFAULT ''approved''',
@@ -196,19 +198,23 @@ const
     'saves INT NOT NULL DEFAULT 0', 'max_step_px DOUBLE NOT NULL DEFAULT 0', 'prev_ticks INT NOT NULL DEFAULT 0',
     'splits VARCHAR(255) NOT NULL DEFAULT ''''', 'replay TINYINT NOT NULL DEFAULT 0', 'demo VARCHAR(128) NULL',
     'demo_at INT NOT NULL DEFAULT 0', 'decided_by VARCHAR(64) NULL', 'decided_at DATETIME NULL', 'reason VARCHAR(255) NULL',
-    'updated_at DATETIME NULL', 'squad TEXT NULL', 'route_id VARCHAR(25) NULL', 'route_zones VARCHAR(1024) NULL', 'game_views INT NOT NULL DEFAULT 0');
+    'updated_at DATETIME NULL', 'squad TEXT NULL', 'route_id VARCHAR(25) NULL', 'route_zones VARCHAR(1024) NULL', 'game_views INT NOT NULL DEFAULT 0',
+    { 7.13.0: the official teleports and launch pads of the run, the tele set at its finish, its events (zs_tele) }
+    'teles SMALLINT NOT NULL DEFAULT 0', 'pads SMALLINT NOT NULL DEFAULT 0', 'tele_set INT NOT NULL DEFAULT 0',
+    'tele_events TEXT NULL');
   { the website's lists by date: all runs, a player's, a map's in a mode (7.0) }
   CR_KEYS = 'PRIMARY KEY (server_id, run_id), KEY idx_map (server_id, map_name), KEY idx_status (server_id, status), ' +
     'KEY idx_map_time (server_id, map_name, climb_mode, ticks, run_id), KEY idx_date (server_id, run_date, run_id), ' +
     'KEY idx_account (server_id, account_id, run_date), KEY idx_map_date (server_id, map_name, climb_mode, run_date, run_id)';
   SQL_CR_COLS = 'server_id, run_id, account_id, map_name, climb_mode, player_name, ticks, ms, run_date, status, flags, ' +
     'flag_bits, loads, saves, max_step_px, prev_ticks, splits, replay, demo, demo_at, decided_by, decided_at, reason, updated_at, ' +
-    'squad, route_id, route_zones, game_views';
+    'squad, route_id, route_zones, game_views, teles, pads, tele_set, tele_events';
   SQL_CR_TAIL = 'ON DUPLICATE KEY UPDATE account_id = VALUES(account_id), player_name = VALUES(player_name), ' +
     'status = VALUES(status), flags = VALUES(flags), flag_bits = VALUES(flag_bits), max_step_px = VALUES(max_step_px), ' +
     'replay = VALUES(replay), demo = VALUES(demo), demo_at = VALUES(demo_at), decided_by = VALUES(decided_by), ' +
     'decided_at = VALUES(decided_at), reason = VALUES(reason), updated_at = VALUES(updated_at), squad = VALUES(squad), ' +
-    'route_id = VALUES(route_id), route_zones = VALUES(route_zones), game_views = VALUES(game_views)';
+    'route_id = VALUES(route_id), route_zones = VALUES(route_zones), game_views = VALUES(game_views), ' +
+    'teles = VALUES(teles), pads = VALUES(pads), tele_set = VALUES(tele_set), tele_events = VALUES(tele_events)';
   MEMBER_COLS: array[0..2] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'run_id INT NOT NULL');
   MEMBER_KEYS = 'PRIMARY KEY (server_id, account_id, run_id), KEY idx_run (server_id, run_id)';
@@ -220,10 +226,12 @@ const
     'server_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL', 'geo_hash VARCHAR(16) NOT NULL DEFAULT ''''',
     'geometry MEDIUMTEXT NULL', 'updated_at DATETIME NULL');
   CG_KEYS = 'PRIMARY KEY (server_id, map_name)';
-  CD_COLS: array[0..10] of AnsiString = (
+  CD_COLS: array[0..11] of AnsiString = (
     'id BIGINT NOT NULL AUTO_INCREMENT', 'server_id INT NOT NULL', 'run_id INT NOT NULL', 'action VARCHAR(16) NOT NULL',
     'reason VARCHAR(255) NULL', 'admin VARCHAR(64) NULL', 'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    'applied_at DATETIME NULL', 'result VARCHAR(255) NULL', 'map_name VARCHAR(64) NULL', 'value VARCHAR(32) NULL');
+    'applied_at DATETIME NULL', 'result VARCHAR(255) NULL', 'map_name VARCHAR(64) NULL', 'value VARCHAR(32) NULL',
+    { 7.13.0: the text of a tele set (tele_set) }
+    'payload MEDIUMTEXT NULL');
   CD_KEYS = 'PRIMARY KEY (id), KEY idx_open (server_id, applied_at)';
   { 7.5.0: the changes of settings.ini the website asks for (the tab "Game settings"): one line per key,
     "Section.Key=value" or "Section.Key" (back to the default); the website may SELECT and INSERT }
@@ -243,6 +251,8 @@ type
     Tier, TierUsed, TierSug, Runs, Finishes, Resets, FirstId, MinTicks, ReviewPercent: LongInt;
     PureWr, PureWrId, PureN, SaveWr, SaveWrId, SaveN: LongInt;
     Ranked, Scores: LongInt;
+    TeleSet: LongInt;
+    TeleState: AnsiString;
     Seconds: Int64;
     FirstDate: TDateTime;
   end;
@@ -257,6 +267,8 @@ type
   TMirrorClimbRun = record
     RunId, AccountId, Mode, Ticks, Status, Flags, Loads, Saves, MaxStep, PrevTicks, DemoAt: LongInt;
     GameViews: LongInt;
+    Teles, Pads, TeleSet: LongInt;
+    TeleEvents: AnsiString;
     MapName, PlayerName, Splits, DecidedBy, Reason, Demo, RouteId, RouteZones: AnsiString;
     Members: TIntArray;
     WriteMembers: Boolean;
@@ -454,6 +466,9 @@ type
     FReplaysUp: TStringList;
     FReplaysRead: Boolean;
     FDecisions: TMirrorDecisions;
+    { 7.13.0: the engine lost data/climb-teles.txt: the set decisions of this server, read once and waiting for it }
+    FTeleAsk, FTeleNew: Boolean;
+    FTeleRows: TStringArray;
     { [Climb]: the website's map votes (zs_web_ratings, for !randomrated), read every 10 minutes and
       waiting for the engine: the names, the sums of the scores and the numbers of votes }
     FRatingNames: TStringArray;
@@ -507,6 +522,7 @@ type
     procedure ExpireOld(const Table, Only: AnsiString);
     procedure ClaimRows(const Table: AnsiString; const Cand: TMirrorDecisions);
     procedure ReadDecisions;
+    procedure ReadTeleRows;
     procedure ReadSettingsRequests;
     procedure ReadRatings;
     procedure ReadLists;
@@ -539,6 +555,9 @@ type
     function TakeMessage(out Msg: AnsiString): Boolean;
     { [Climb]: the decisions of the website read since the last call }
     function TakeDecisions(out D: TMirrorDecisions): Boolean;
+    { 7.13.0: read the tele set decisions of this server again (AskTeleRows), the rows when they came }
+    procedure AskTeleRows;
+    function TakeTeleRows(out Rows: TStringArray): Boolean;
     { [Climb]: the map votes of the website when they were read again since the last call }
     function TakeRatings(out Names: TStringArray; out Sums, Counts: TIntArray): Boolean;
     { [MapVote] ListCommands: the map lists of the website when they were read again since the last
@@ -1230,7 +1249,7 @@ begin
           MyStrMax(Zones, 1024) + ', ' + MyInt(PureWr) + ', ' + MyInt(PureWrId) + ', ' + MyInt(PureN) + ', ' +
           MyInt(SaveWr) + ', ' + MyInt(SaveWrId) + ', ' + MyInt(SaveN) + ', ' + Stamp + ', ' +
           MyInt(ReviewPercent) + ', ' + MyStr(FinishHistoryJSON(FinishHistory, FServerId)) + ', ' + MyInt(Ranked) + ', ' +
-          MyInt(Scores) + ')');
+          MyInt(Scores) + ', ' + MyInt(TeleSet) + ', ' + MyStrMax(TeleState, 16) + ')');
     Rows.Flush;
   finally
     Rows.Free;
@@ -1268,7 +1287,9 @@ begin
           NullOr(CpToUtf8(Demo, FCodepage), 128) + ', ' + MyInt(DemoAt) + ', ' +
           NullOr(CpToUtf8(DecidedBy, FCodepage), 64) + ', ' + MyDate(DecidedDate) + ', ' +
           NullOr(CpToUtf8(Reason, FCodepage), 255) + ', ' + Stamp + ', ' + NullOr(CpToUtf8(Squad, FCodepage), 60000) + ', ' +
-          NullOr(RouteId, 25) + ', ' + MyStrMax(RouteZones, 1024) + ', ' + MyInt(GameViews) + ')');
+          NullOr(RouteId, 25) + ', ' + MyStrMax(RouteZones, 1024) + ', ' + MyInt(GameViews) + ', ' +
+          MyInt(Min(Teles, 32767)) + ', ' + MyInt(Min(Pads, 32767)) + ', ' + MyInt(TeleSet) + ', ' +
+          NullOr(TeleEvents, 65000) + ')');
     end;
     Rows.Flush;
   finally
@@ -1580,6 +1601,58 @@ begin
   end;
 end;
 
+{ 7.13.0: the tele set decisions this server applied ("action<TAB>map<TAB>value<TAB>payload", the oldest first) }
+procedure TMirrorThread.ReadTeleRows;
+var
+  C: TMyCursor;
+  Rows: TStringArray;
+begin
+  Rows := nil;
+  C := FConn.Open('SELECT action, map_name, value, payload FROM zs_climb_decisions WHERE server_id = ' +
+    MyInt(FServerId) + ' AND action IN (''tele_set'', ''tele_off'', ''tele_on'') AND result LIKE ''ok%'' ORDER BY id');
+  try
+    while C.Next do
+    begin
+      SetLength(Rows, Length(Rows) + 1);
+      Rows[High(Rows)] := C.Str(0) + #9 + Utf8ToCodepage(C.Str(1), FCodepage) + #9 + C.Str(2) + #9 +
+        StringReplace(StringReplace(C.Str(3), #9, '', [rfReplaceAll]), #10, '', [rfReplaceAll]);
+    end;
+  finally
+    C.Free;
+  end;
+  EnterCriticalSection(FLock);
+  try
+    FTeleRows := Rows;
+    FTeleNew := True;
+    FTeleAsk := False;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TMirrorThread.AskTeleRows;
+begin
+  EnterCriticalSection(FLock);
+  try
+    FTeleAsk := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMirrorThread.TakeTeleRows(out Rows: TStringArray): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := FTeleNew;
+    Rows := FTeleRows;
+    FTeleRows := nil;
+    FTeleNew := False;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
 { [Climb]: the decisions of the website not taken yet, the oldest first; each one goes to the engine
   once (ClaimRows). The operations of the website older than an hour expire first (ExpireOld). }
 procedure TMirrorThread.ReadDecisions;
@@ -1597,7 +1670,7 @@ begin
   ExpireOld('zs_climb_decisions', ' AND run_id = 0 AND action IN (' + WEB_SERVER_OPS + ')');
   { every decision not taken yet: two admins saving at once can commit a higher id first, so the newest
     id read is no mark to go on from }
-  C := FConn.Open('SELECT id, run_id, action, reason, admin, map_name, value FROM zs_climb_decisions WHERE server_id = ' +
+  C := FConn.Open('SELECT id, run_id, action, reason, admin, map_name, value, payload FROM zs_climb_decisions WHERE server_id = ' +
     MyInt(FServerId) + ' AND applied_at IS NULL AND result IS NULL ORDER BY id LIMIT 100');
   try
     while C.Next do
@@ -1610,6 +1683,9 @@ begin
       D.Admin := Utf8ToCodepage(C.Str(4), FCodepage);
       D.MapName := Utf8ToCodepage(C.Str(5), FCodepage);
       D.Value := C.Str(6);
+      { 7.13.0: the text of a tele set (ASCII) }
+      if D.Action = 'tele_set' then
+        D.Payload := C.Str(7);
       SetLength(Cand, Length(Cand) + 1);
       Cand[High(Cand)] := D;
     end;
@@ -2539,6 +2615,16 @@ begin
           Disconnect;
         end;
       end;
+    if Wrote and not FStop and B.ReadDecisions and FDecisionsOk and FTeleAsk then
+      try
+        ReadTeleRows;
+      except
+        on Ex: Exception do
+        begin
+          Report('reading the tele sets of zs_climb_decisions: ' + Ex.Message, True);
+          Disconnect;
+        end;
+      end;
     if Wrote and not FStop and B.ReadDecisions and FSettingsOk then
       try
         ReadSettingsRequests;
@@ -2803,6 +2889,7 @@ begin
   begin
     Name := ClimbNames[NextClimbMap];
     Kind := 'normal';
+    E.TeleMapInfo(Name, TeleSet, TeleState);
     M := E.DB.FindMap(Name, False);
     Scores := Ord(E.ClimbMapScores(M));
     if M >= 0 then
@@ -2914,6 +3001,10 @@ begin
   Batch.ClimbRuns[RunRows].Splits := SplitsText(CR^.Splits);
   Batch.ClimbRuns[RunRows].RouteId := CR^.RouteId;
   Batch.ClimbRuns[RunRows].GameViews := CR^.GameViews;
+  Batch.ClimbRuns[RunRows].Teles := CR^.Teles;
+  Batch.ClimbRuns[RunRows].Pads := CR^.Pads;
+  Batch.ClimbRuns[RunRows].TeleSet := CR^.TeleSet;
+  Batch.ClimbRuns[RunRows].TeleEvents := CR^.TeleEvents;
   Batch.ClimbRuns[RunRows].RouteZones := CR^.RouteZones;
   Batch.ClimbRuns[RunRows].Replay := CR^.Replay;
   Batch.ClimbRuns[RunRows].Demo := CR^.Demo;
@@ -3002,6 +3093,11 @@ begin
     E.WebListsState := State;
     E.WebListsTime := Now;
   end;
+  { 7.13.0: data/climb-teles.txt was lost: the set decisions again }
+  if (Mirror <> nil) and E.TeleTakeRebuild then
+    Mirror.AskTeleRows;
+  if (Mirror <> nil) and Mirror.TakeTeleRows(Names) then
+    E.TeleRebuild(Names);
   if (Mirror <> nil) and Mirror.TakeDecisions(D) then
     for k := 0 to High(D) do
     begin
@@ -3013,11 +3109,13 @@ begin
         begin
           { 7.5.0: an operation of the website remembers its row: "done:"/"failed:" come later (WebAnswer) }
           E.WebDecisionId := D[k].Id;
+          E.WebDecisionPayload := D[k].Payload;
           try
             D[k].Answer := E.ClimbWebDecision(D[k].RunId, D[k].Action, D[k].Admin, D[k].Reason, D[k].MapName,
               D[k].Value);
           finally
             E.WebDecisionId := 0;
+            E.WebDecisionPayload := '';
           end;
         end;
       except

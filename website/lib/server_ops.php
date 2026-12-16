@@ -547,6 +547,8 @@ function admin_data(): void
     profile_merge_followups();
     // 7.12.0: the state of the fight log of the server (lib/fightlog.php)
     echo fl_admin_line($sid);
+    // 7.13.0: what became of the teleports and launch pads (lib/tele.php)
+    echo tele_admin_card($sid);
     echo '<p class="dim data-lead">' . h(t('data_lead')) . '</p><nav class="tabs data-tabs" aria-label="' . h(t('data_title')) . '">';
     foreach (DATA_TABS as $key => $icon) {
         echo '<a class="tab' . ($key === $tab ? ' on' : '') . '"' . ($key === $tab ? ' aria-current="page"' : '') . ' href="'

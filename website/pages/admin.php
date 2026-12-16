@@ -221,9 +221,7 @@ function admin_servers(): void
     admin_tabs('servers');
     echo '<div class="registry-page">';
     echo '<header class="registry-heading"><h1>'.site_icon('server').h(t('network_servers')).' <small>'.count($registry).'</small></h1>';
-    if (!$showForm || $entry) {
-        echo '<a class="btn registry-add" href="'.h(url($target+['add'=>1]).'#registry-editor').'">'.site_icon('add').h(t('server_add')).'</a>';
-    }
+    echo head_tools(!$showForm || $entry ? '<a class="btn registry-add" href="'.h(url($target+['add'=>1]).'#registry-editor').'">'.site_icon('add').h(t('server_add')).'</a>' : '');
     echo '</header><section class="card registry" id="server-form"><div class="scroll"><table class="list sortable" aria-label="'.h(t('registered_list')).'"><thead><tr><th scope="col">ID</th><th scope="col">'.h(t('name')).'</th><th scope="col" class="registry-mode-col">'.h(t('mode')).'</th>'
         .'<th scope="col" class="registry-uploads-col">'.h(t('srv_uploads')).'</th><th scope="col" class="registry-files-col" title="'.h(t('mf_col_help')).'">'.h(t('mf_col')).'</th></tr></thead><tbody>';
     $groups = rotation_upload_groups();
@@ -780,10 +778,11 @@ function admin_history(): void
     $sid = server_id();
     page_head(t('adm_history'), 'admin');
     admin_tabs('history');
-    echo '<h1>' . site_icon('history') . h(t('adm_history')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
-    // the changes of the map rotation (who added or removed what, and when) have a history of their own
-    if (rotation_dir($sid)) echo '<p class="history-links"><a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid,'history'=>1])).'">'
-        .site_icon('maps').' '.h(rot_label('Rotation history','Historia rotacji')).'</a></p>';
+    // the changes of the map rotation (who added or removed what, and when) have a history of their own: its link in the
+    // title row (7.12.4)
+    echo page_title('<h1>' . site_icon('history') . h(t('adm_history')) . ' <span class="dim">' . h(server_name()) . '</span></h1>',
+        rotation_dir($sid) ? '<a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid,'history'=>1])).'">'
+        .site_icon('maps').' '.h(rot_label('Rotation history','Historia rotacji')).'</a>' : '');
     $total = (int) val('SELECT COUNT(*) FROM zs_climb_decisions WHERE server_id = ?', [$sid]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
     $columns=['date'=>'created_at','admin'=>"CASE WHEN admin LIKE 'web:%' THEN SUBSTR(admin,5) ELSE admin END",'action'=>'action',

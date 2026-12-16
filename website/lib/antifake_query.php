@@ -1277,14 +1277,31 @@ function af_jobs_recent(int $n = 10): array
     return afq_rows('SELECT id, kind, admin, created_at, done_at, result FROM afx_jobs ORDER BY id DESC LIMIT ' . (int) $n);
 }
 
-// A job for the worker (rebuild, verify): one open job of a kind at a time; the panel account may only add jobs
-function af_job_add(string $kind): bool
+// A job for the worker (rebuild, verify; 7.12.4: gaps_ack with its payload, gaps_unack): one open job of a kind at a
+// time; the panel account may only add jobs
+function af_job_add(string $kind, ?string $payload = null): bool
 {
     af_guard();
-    if (!in_array($kind, ['rebuild', 'verify'], true)) return false;
+    if (!in_array($kind, ['rebuild', 'verify', 'gaps_ack', 'gaps_unack'], true)) return false;
     if ((int) afq_val('SELECT COUNT(*) FROM afx_jobs WHERE kind = ? AND done_at IS NULL', [$kind]) > 0) return false;
-    af_db()->prepare('INSERT INTO afx_jobs (kind, admin, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)')->execute([$kind, substr(admin_name(), 0, 64)]);
+    af_db()->prepare('INSERT INTO afx_jobs (kind, admin, created_at, payload) VALUES (?, ?, CURRENT_TIMESTAMP, ?)')
+        ->execute([$kind, substr(admin_name(), 0, 64), $payload]);
     return true;
+}
+
+// 7.12.4: the acceptance of the known gaps of the archive (afa_state gaps_ack, written by the worker) and who sent the
+// job of it: ['upto' => the newest found_at accepted, 'at' => when (unix), 'admin' => ...]; null without one
+function af_gaps_ack_state(array $a): ?array
+{
+    af_guard();
+    if (!isset($a['gaps_ack'])) return null;
+    $admin = '';
+    try {
+        $admin = (string) afq_val("SELECT admin FROM afx_jobs WHERE kind = 'gaps_ack' AND done_at IS NOT NULL AND result LIKE 'done:%' ORDER BY id DESC LIMIT 1");
+    } catch (Throwable $e) {
+        // the name is only a detail
+    }
+    return ['upto' => (string) $a['gaps_ack']['note'], 'at' => (int) $a['gaps_ack']['value'], 'admin' => $admin];
 }
 
 // accounts the index could not read (2) or write (3), and the demo recorders (4)

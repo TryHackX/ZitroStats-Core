@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/map-packages.php';
+// 7.12.4: list_search() of the other lists
+require_once __DIR__.'/public.php';
 
 // Copy compressed members from the worker's immutable ZIP. The response needs
 // memory for one compressed image and the central directory, even on a large map.
@@ -149,7 +151,7 @@ function page_maplist(): void
     $uploadForm=ob_get_clean();
     if ($uploadForm!=='' || $receipt!=='') header('Cache-Control: private, no-store');
     page_head($title,'maplist');
-    echo '<h1>'.site_icon('maplist').h($title).'</h1>';
+    echo page_title('<h1>'.site_icon('maplist').h($title).'</h1>');
     if ($receipt!=='') rotation_receipt_card($receiptDir,$receiptSid,$receipt);
     echo $uploadForm;
     if ($uploadForm!=='' || $receipt!=='') echo '<script defer src="'.h(asset('map-packages.js')).'"></script>';
@@ -160,10 +162,13 @@ function page_maplist(): void
     $columns = ['pos'=>'pos','name'=>'name','pms'=>'bytes','size'=>'area','polygons'=>'polygons','assets'=>'assets'];
     if ($rated) $columns['rating'] = 'rating';
     $order = table_order($columns);
-    $params = ['p'=>'maplist','q'=>$q,'order'=>order_param($order)];
-    echo '<form method="get" class="filters"><input type="hidden" name="p" value="maplist"><input type="hidden" name="s" value="'.h(server_scope_param()).'">'
-        .($params['order'] !== '' ? '<input type="hidden" name="order" value="'.h($params['order']).'">' : '')
-        .'<input type="search" name="q" value="'.h($q).'" aria-label="'.h(t('find_map')).'" placeholder="'.h(t('find_map')).'"><button>'.h(t('search')).'</button></form>';
+    // 7.13.0: only the maps with published teleports or launch pads (lib/tele.php)
+    $teleOn = tele_ready();
+    $tele = $teleOn && get_str('tele',1)==='1' ? '1' : '';
+    $params = ['p'=>'maplist','q'=>$q,'order'=>order_param($order),'tele'=>$tele];
+    // 7.12.4: the search of the other lists (pages/public.php), not a narrower one of its own
+    echo '<div class="toolbar">'.list_search('maplist',$q,t('find_map'),['order'=>$params['order'],'tele'=>$tele])
+        .($teleOn ? '<div class="filters">'.tele_filter_chip(['p'=>'maplist','q'=>$q,'order'=>$params['order'],'tele'=>$tele===''?'1':''],$tele!=='').'</div>' : '').'</div>';
     foreach ($servers as $id=>$server) {
         $catalog=rotation_catalog((int)$id);
         // the server's rotation: its size and the downloads of all of it, and the admin's way to its management
@@ -179,6 +184,13 @@ function page_maplist(): void
         echo '</section>';
     }
     $records = array_values(ordered_records(rotation_rows($servers,$q,isset($order['rating'])),$order,$columns));
+    $teleMaps = [];
+    if ($teleOn) {
+        $all = [];
+        foreach ($records as $v) $all[$v['id']][] = $v['name'];
+        foreach ($all as $id=>$names) $teleMaps[$id] = tele_published_for((int)$id,$names);
+        if ($tele!=='') $records = array_values(array_filter($records,static fn($v)=>isset($teleMaps[$v['id']][mb_strtolower($v['name'],'UTF-8')])));
+    }
     $matched = count($records);
     [$off,$pages,$page,$per]=paging($matched,get_int('page',1),30);
     $visible = array_slice($records,$off,$per);
@@ -203,6 +215,7 @@ function page_maplist(): void
         $caption = '<strong>'.h($r['name']).'</strong>';
         if ($name !== null) $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name])).'">'.$caption.'</a>';
         $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption
+            .tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
             .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).list_add_button((int)$id,$r['name']).'</span>';
         echo '<tr><td class="cell-rank">'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td class="cell-main">'.$cell;
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
@@ -403,7 +416,7 @@ function rotation_admin(bool $submissions=false): void
         [$off,$pages,$page,$per]=paging(count($entries),get_int('page',1));
         page_head(rot_label('Rotation history','Historia rotacji'),'admin'); admin_tabs('maplist');
         echo '<header class="rotation-heading"><h1>'.site_icon('history').h(rot_label('Rotation history','Historia rotacji')).' <span class="dim">'.h(server_name()).'</span></h1>'
-            .'<a class="btn small" href="'.h(url($target)).'">'.site_icon('maps').' '.h($title).'</a></header>'
+            .head_tools('<a class="btn small" href="'.h(url($target)).'">'.site_icon('maps').' '.h($title).'</a>').'</header>'
             // 7.5.1: without changes the note has the card's padding (a flush card has none: its table reaches the edges)
             .'<section class="card'.($entries ? ' flush' : '').'">'.rotation_log_table(array_slice($entries,$off,$per)).pager($page,$pages,$target+['history'=>1]).'</section>';
         page_foot();
@@ -414,7 +427,7 @@ function rotation_admin(bool $submissions=false): void
         return;
     }
     page_head($title,'admin'); admin_tabs('maplist');
-    echo '<header class="rotation-heading"><h1>'.site_icon('maplist').h($title).' <span class="dim">'.h(server_name()).'</span></h1>'.rotation_link().'</header>';
+    echo '<header class="rotation-heading"><h1>'.site_icon('maplist').h($title).' <span class="dim">'.h(server_name()).'</span></h1>'.head_tools(rotation_link()).'</header>';
     echo requests_admin_note($sid,'rotation').requests_admin_note($sid,'unrotate');
     // 7.5.0: the packages of the players have a page of their own; here only how many wait
     $subs=$dir?rotation_submissions_waiting($dir):0;
@@ -500,7 +513,7 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
     try { uploads_credit_sync(); } catch (Throwable $e) { error_log('ZitroStats website: upload credits: '.$e->getMessage()); }
     page_head($title,'admin'); admin_tabs('submissions');
     echo '<header class="rotation-heading"><h1>'.site_icon('submissions').h($title).' <span class="dim">'.h(server_name()).'</span></h1>'
-        .'<a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid])).'">'.site_icon('maplist').' '.h(rot_label('Map rotation','Maplista')).'</a></header>';
+        .head_tools('<a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid])).'">'.site_icon('maplist').' '.h(rot_label('Map rotation','Maplista')).'</a>').'</header>';
     echo '<p class="dim data-lead">'.h(rot_label('Map packages the players sent with "Submit a map package" (Map rotation, All maps). The game host checks each package first; '
         .'then choose for each of its maps: Rotation, Files only or Reject, and approve the choices. A map that replaces an installed one needs a confirmation, '
         .'and the chosen maps can go to other servers too. The installed maps are managed in Map rotation afterwards.',

@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.12.3');
+define('ZS_WEB_VERSION', '7.13.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -100,6 +100,8 @@ require __DIR__ . '/notify_prefs.php';
 require __DIR__ . '/notify_events.php';
 // 7.12.0: the fight log (zs_fights of the library; PLAN.md 9.10)
 require __DIR__ . '/fightlog.php';
+// 7.13.0: the teleports and launch pads of the climb maps (tools/tele.sql)
+require __DIR__ . '/tele.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
 // (7.4.0: a map's report and the package form of All maps)

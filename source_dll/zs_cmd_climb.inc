@@ -1904,6 +1904,30 @@ begin
     Out(E, Slot, 'The notes in the middle are off ([Climb] Notes = 0).', CLR_HINT);
 end;
 
+{ 7.13.0: !showtele (the points of the tele objects for 30 s, again: hidden) and !tplist (their places, 160 letters
+  a line: zs_tele.TeleListLines) }
+procedure CmdTele(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; Admin: Boolean);
+var
+  Lines: TStringArray;
+  k, Color: LongInt;
+  T: AnsiString;
+begin
+  if Cmd = 'showtele' then
+  begin
+    T := E.TeleShow(Slot, Admin, Color);
+    Out(E, Slot, T, Color);
+    Exit;
+  end;
+  if not E.TeleList(Slot, Admin, Lines) then
+  begin
+    Out(E, Slot, Lines[0], CLR_WARN);
+    Exit;
+  end;
+  Out(E, Slot, Lines[0], CLR_HINT);
+  for k := 1 to High(Lines) do
+    Out(E, Slot, Lines[k], WHITE);
+end;
+
 procedure CmdClimbCp(E: TZSEngine; Slot: LongInt; const W: TStringArray);
 var
   Sub, Msg: AnsiString;
@@ -2088,6 +2112,11 @@ begin
   if MvOn(E, MVC_MAPS) then
     Item('!rankedmaps [pg]', 'the maps of the list that give points, with their difficulty', WHITE);
   Item('!mapday [vote]', 'the map of the day: the best PURE times of today', WHITE);
+  if E.Cfg.ClimbTele then
+  begin
+    Item('!showtele', 'the teleports and launch pads of this map for 30 s (again: off)', WHITE);
+    Item('!tplist', 'their places and settings in the console', WHITE);
+  end;
   { the random map votes with a filter (zs_cmd_mapvote.inc), from the maps list }
   if MvOn(E, MVC_RANDOMMAP) then
   begin
@@ -2144,6 +2173,8 @@ begin
     Item('/climb_cp add|del n|list|clear', 'the checkpoints of this map (the splits)', CLR_OBJECTIVE);
     Item('/climb_ghost [on|off]', 'a bot that runs the record of the map', CLR_OBJECTIVE);
     Item('/climb_hud [preview]', 'the layers and places of the HUD texts (a sample on screen)', CLR_OBJECTIVE);
+    Item('/tele_off, /tele_on', 'the teleports and launch pads of this map off or on', CLR_OBJECTIVE);
+    Item('/tele_reload', 'data/climb-teles.txt read again', CLR_OBJECTIVE);
     if Full then CommonAdminHelp(E, Slot);
   end;
 
@@ -2225,7 +2256,8 @@ var
   Metric: AnsiString;
 begin
   Result := True;
-  if not E.ClimbOn and ((Pos(' ' + Cmd + ' ', CLIMB_COMMANDS) > 0) or (Copy(Cmd, 1, 6) = 'climb_')) then
+  if not E.ClimbOn and ((Pos(' ' + Cmd + ' ', CLIMB_COMMANDS) > 0) or (Copy(Cmd, 1, 6) = 'climb_') or
+     (Copy(Cmd, 1, 5) = 'tele_')) then
   begin
     Out(E, Slot, 'This command needs Climb. Use !zitro for the commands on this server.', CLR_HINT);
     Exit;
@@ -2392,6 +2424,15 @@ begin
       Out(E, Slot, 'This command is for admins.', CLR_BAD)
     else
       CmdClimbCp(E, Slot, W);
+  end
+  else if (Cmd = 'showtele') or (Cmd = 'tplist') then
+    CmdTele(E, Slot, Cmd, Admin)
+  else if (Cmd = 'tele_on') or (Cmd = 'tele_off') or (Cmd = 'tele_reload') then
+  begin
+    if Admin then
+      Out(E, Slot, E.TeleAdmin(Slot, Cmd), CLR_HINT)
+    else
+      Out(E, Slot, 'This command is for admins.', CLR_BAD);
   end
   else if (Cmd = 'climb_pending') or (Cmd = 'climb_run') or (Cmd = 'climb_approve') or (Cmd = 'climb_reject') or
     (Cmd = 'climb_delrun') or (Cmd = 'climb_mintime') then

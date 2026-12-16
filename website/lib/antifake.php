@@ -321,7 +321,7 @@ function af_map_from_note(string $note): array
 // ---------------- the mask, the full view, the journal (PLAN.md 7.2, WWW-11, WWW-12, WWW-37) ----------------
 
 const AF_AUDIT_MERGE = 600;          // the same admin, action and target within this: one entry
-const AF_AUDIT_EACH = ['reveal_on', 'settings', 'shared', 'retire', 'verdict', 'site', 'map'];   // never merged
+const AF_AUDIT_EACH = ['reveal_on', 'settings', 'shared', 'retire', 'verdict', 'site', 'map', 'gaps_ack', 'gaps_unack'];   // never merged
 const AF_REVEAL_PER_HOUR = 10;       // the full view switched on, counted from the journal
 const AF_SEARCH_PER_MINUTE = 60;     // searches by address, computer or Steam of one admin (APCu)
 
@@ -709,7 +709,21 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
         if ($av($p) === 1) $pauses[] = $p;
     }
     if ($pauses) $w[] = ['archive_paused', implode(',', $pauses)];
-    if ($av('cut_accounts') > 0) $w[] = ['archive_gap', $av('cut_accounts'), (string) ($a['full_from']['note'] ?? '')];
+    if ($av('cut_accounts') > 0) {
+        // 7.12.4: once an admin accepted the known gaps, only those found later; the form of the acceptance (pages/
+        // antifake.php af_gaps_ack_form) takes the newest gap and whether an acceptance already waits
+        [$cut, $upto] = af_archive_gaps_new($db, $a);
+        if ($cut > 0) {
+            $open = 0;
+            try {
+                $open = (int) $db->query("SELECT COUNT(*) FROM afx_jobs WHERE kind = 'gaps_ack' AND done_at IS NULL")->fetchColumn();
+            } catch (PDOException $e) {
+                // no table of jobs: the form says nothing of a waiting one
+            }
+            $w[] = ['archive_gap', $cut, (string) ($a['full_from']['note'] ?? '')];
+            $st['gaps'] = ['upto' => $upto, 'open' => $open];
+        }
+    }
     if ($av('holes') > 0) $w[] = ['archive_holes', $av('holes')];
     if ($av('held') > 0) $w[] = ['archive_held', $av('held')];
     if ($av('stretched') > 0) $w[] = ['archive_stretched', $av('stretched')];
@@ -729,6 +743,25 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
     if (isset($a['clock_offset']) && abs($av('clock_offset')) > AF_CLOCK_WARN) $w[] = ['clock_offset', $av('clock_offset')];
     $st['warnings'] = $w;
     return $st;
+}
+
+// 7.12.4: the accounts whose history was cut before the archive began (afa_gaps kind 1) that no admin accepted yet:
+// without an acceptance the worker's count (cut_accounts) of all of them; after one only those found later than the note
+// of afa_state gaps_ack (a DATETIME as text, compared in SQL as it is, so no time zone matters). [their number, the
+// newest found_at among them ('' when unknown)]. A connection that cannot read afa_gaps keeps the worker's count, and
+// after an acceptance says none.
+function af_archive_gaps_new(PDO $db, array $a): array
+{
+    $acked = isset($a['gaps_ack']);
+    $all = (int) ($a['cut_accounts']['value'] ?? 0);
+    try {
+        $q = $db->prepare('SELECT COUNT(DISTINCT account_id), MAX(found_at) FROM afa_gaps WHERE kind = 1' . ($acked ? ' AND found_at > ?' : ''));
+        $q->execute($acked ? [(string) $a['gaps_ack']['note']] : []);
+        $r = $q->fetch(PDO::FETCH_NUM) ?: [0, null];
+        return [$acked ? (int) $r[0] : $all, (string) ($r[1] ?? '')];
+    } catch (PDOException $e) {
+        return [$acked ? 0 : $all, ''];
+    }
 }
 
 // a table (or a database) that is not there, MariaDB or SQLite

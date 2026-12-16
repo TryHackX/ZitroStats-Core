@@ -47,8 +47,15 @@ function page_allmaps(): void
     foreach ($measures as $i => [$w, $h, $polys]) $keys[$i] = str_starts_with($sort, 'area') ? $w * $h : $polys;
     if (in_array($sort, ALLMAPS_RATING_SORTS, true)) $keys = allmaps_rating_keys($sid, $index, $sort);
     $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort, $keys);
+    // 7.13.0: only the maps with published teleports or launch pads (lib/tele.php)
+    $teleOn = tele_server_on($sid);
+    $tele = $teleOn && get_str('tele', 1) === '1' ? '1' : '';
+    if ($tele !== '') {
+        $marked = tele_published_for($sid, array_map(static fn(int $i): string => $index['names'][$i], $found));
+        $found = array_values(array_filter($found, static fn(int $i): bool => isset($marked[mb_strtolower($index['names'][$i], 'UTF-8')])));
+    }
     [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), $settings['per_page']);
-    $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort];
+    $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort, 'tele' => $tele];
 
     // the rotation's package form, as on the map rotation page (7.4.0): it posts there, its receipt comes back here
     // (7.12.1: the package of a server with shared map files goes to their lead, which holds its receipt)
@@ -95,10 +102,11 @@ function page_allmaps(): void
     if ($rotation !== null) {
         echo $select('rot', t('allmaps_rot'), ['' => t('allmaps_rot_any'), 'in' => t('allmaps_rot_in'), 'out' => t('allmaps_rot_out')], $rot);
     }
+    if ($teleOn) echo $select('tele', t('tl_badge'), ['' => t('tl_filter_any'), '1' => t('tl_filter_only')], $tele);
     echo $select('rec', t('allmaps_rec'), ['' => t('allmaps_rec_any'), 'yes' => t('allmaps_rec_yes'), 'no' => t('allmaps_rec_no')], $rec)
         . $select('sort', t('allmaps_sort'), array_combine(ALLMAPS_SORTS, array_map(static fn(string $s): string => t('allmaps_sort_' . $s), ALLMAPS_SORTS)), $sort)
         . '<div class="allmaps-buttons"><button class="primary">' . site_icon('search') . ' ' . h(t('search')) . '</button>';
-    if ($q !== '' || $kind !== '' || $rot !== '' || $rec !== '' || $sort !== 'az') {
+    if ($q !== '' || $kind !== '' || $rot !== '' || $rec !== '' || $sort !== 'az' || $tele !== '') {
         echo '<a class="btn" href="' . h(url(['p' => 'allmaps'])) . '">' . site_icon('reset') . ' ' . h(t('allmaps_clear')) . '</a>';
     }
     echo '</div></form>';
@@ -132,6 +140,7 @@ function page_allmaps(): void
     $decides = rotation_can_add();
     // 7.5.0: who sent the maps of the page (lib/uploads.php)
     $credits = upload_credits($sid, $names);
+    $teles = $teleOn ? tele_published_for($sid, $names) : [];
     // the grid shows 1, 2, 3, 4 or 6 columns (by the width it has): every page size (ALLMAPS_PER_PAGE) fills its rows
     echo '<div class="allmaps-shelf"><ul class="allmaps-grid">';
     foreach ($shown as $i) {
@@ -151,6 +160,7 @@ function page_allmaps(): void
         $badges = '';
         if ($in) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
         if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
+        $badges .= ltrim(tele_badge($teles[mb_strtolower($name, 'UTF-8')] ?? null));
         if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
         echo '<li class="allmap"><div class="allmap-media">' . map_preview_link($name, $sid, $picture)
             . ($badges !== '' ? '<span class="allmap-badges">' . $badges . '</span>' : '')

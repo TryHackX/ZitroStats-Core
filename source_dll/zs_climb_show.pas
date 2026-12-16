@@ -443,8 +443,8 @@ begin
   for k := 1 to High(Path.P) do
   begin
     D := Sqrt(Sqr(Path.P[k].X - Path.P[k - 1].X) + Sqr(Path.P[k].Y - Path.P[k - 1].Y));
-    { a jump of the recording (a respawn) is no way }
-    if D > 200 then
+    { a jump of the recording (a respawn, a teleport: more than a soldier flies in Step ticks) is no way }
+    if (D > 200) or ((Path.Step > 0) and (D > Path.Step * 16 + 8)) then
     begin
       Walked := 0;
       Next := Spacing;
@@ -1067,9 +1067,9 @@ var
   Next: TTapeFrame;
 begin
   Result := Frames[Index];
-  if (Result.Pad = 0) or (Index >= Last) or (Result.State and TF_SPAWN <> 0) then Exit;
+  if (Result.Pad = 0) or (Index >= Last) or (Result.State and TF_JUMPS <> 0) then Exit;
   Next := Frames[Index + 1];
-  if (Next.Pad <> SDM_UPDATE) or (Next.State and TF_SPAWN <> 0) or
+  if (Next.Pad <> SDM_UPDATE) or (Next.State and TF_JUMPS <> 0) or
      (Int64(Next.Tick) <> Int64(Result.Tick) + 1) then Exit;
   Result.Keys := Next.Keys;
   Result.AimX := Next.AimX;
@@ -1178,7 +1178,7 @@ begin
   end;
   A := DemoBotFrame(RpFrames, RpIdx, RpEnd);
   Exact := Int64(A.Tick) - RpFrames[0].Tick = Elapsed;
-  if (A.Pad = SDM_PREDICT) and (RpIdx > 0) and (RpIdx < RpEnd) and (A.State and TF_SPAWN = 0) then
+  if (A.Pad = SDM_PREDICT) and (RpIdx > 0) and (RpIdx < RpEnd) and (A.State and TF_JUMPS = 0) then
   begin
     HoldDemoControls(ClimbReplaySlot, Tick, A);
     if RpMode = REPLAY_LOOP then ReplayLine(Tick, Elapsed, RpFrames[RpIdx].Keys, False);
@@ -1192,7 +1192,7 @@ begin
     Keys := A.Keys and GHOST_KEYS;
     FrameSpeed(A, RpFrames, RpIdx, VX, VY);
   end;
-  BotMark(TRACK_REPLAY, A, Keys, VX, VY, not Exact or (RpIdx = 0) or (A.State and TF_SPAWN <> 0), Tick);
+  BotMark(TRACK_REPLAY, A, Keys, VX, VY, not Exact or (RpIdx = 0) or (A.State and TF_JUMPS <> 0), Tick);
   if RpMode = REPLAY_LOOP then
   begin
     if Exact and (RpIdx < RpEnd) then Keys := RpFrames[RpIdx].Keys and GHOST_KEYS;
@@ -1347,7 +1347,7 @@ begin
     Exit;
   end;
   A := DemoBotFrame(Ghost, GhostIdx, n - 1);
-  if (A.Pad = SDM_PREDICT) and (GhostIdx > 0) and (GhostIdx < n - 1) and (A.State and TF_SPAWN = 0) then
+  if (A.Pad = SDM_PREDICT) and (GhostIdx > 0) and (GhostIdx < n - 1) and (A.State and TF_JUMPS = 0) then
   begin
     HoldDemoControls(ClimbGhostSlot, Tick, A);
     Inc(GhostIdx);
@@ -1358,7 +1358,7 @@ begin
   else
   begin
     FrameSpeed(A, Ghost, GhostIdx, VX, VY);
-    GhostMark(A, A.Keys and GHOST_KEYS, VX, VY, (GhostIdx = 0) or (A.State and TF_SPAWN <> 0), Tick);
+    GhostMark(A, A.Keys and GHOST_KEYS, VX, VY, (GhostIdx = 0) or (A.State and TF_JUMPS <> 0), Tick);
   end;
   Inc(GhostIdx);
 end;

@@ -37,7 +37,7 @@ const
   { settings.ini is read up to this size for the website (the file of the library has about 80 KB) }
   SETTINGS_MAX_BYTES = 1024 * 1024;
 
-  SETTINGS_ALLOWED: array[0..59] of TSetMeta = (
+  SETTINGS_ALLOWED: array[0..68] of TSetMeta = (
     (Section: 'Messages'; Key: 'WelcomeEnabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'WelcomeBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 0),
     (Section: 'Messages'; Key: 'InfoBroadcastMinutes'; Kind: stFloat; Lo: 0; Hi: 1440; Choices: ''; Def: '7.5'; Scope: 0),
@@ -102,7 +102,18 @@ const
     (Section: 'FightLog'; Key: 'KeepDays'; Kind: stInt; Lo: 1; Hi: 365; Choices: ''; Def: '90'; Scope: 2),
     (Section: 'FightLog'; Key: 'MaxSizeMB'; Kind: stInt; Lo: 64; Hi: 16384; Choices: ''; Def: '256'; Scope: 2),
     (Section: 'FightLog'; Key: 'TeamKills'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 2),
-    (Section: 'FightLog'; Key: 'OnlyCounted'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2));
+    (Section: 'FightLog'; Key: 'OnlyCounted'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
+    { 7.13.0: the review of climb runs, and the tunnels and launch pads of the maps (zs_tele) }
+    (Section: 'Climb'; Key: 'Review'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'off|wr|top3|all'; Def: 'wr'; Scope: 1),
+    (Section: 'Climb'; Key: 'ReviewImprovePercent'; Kind: stInt; Lo: 0; Hi: 90; Choices: ''; Def: '10'; Scope: 1),
+    (Section: 'Climb'; Key: 'MaxStepPixels'; Kind: stInt; Lo: 0; Hi: 10000; Choices: ''; Def: '60'; Scope: 1),
+    (Section: 'Climb'; Key: 'Tele'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1),
+    (Section: 'Climb'; Key: 'TeleKey'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'throw|changeweapon|flagthrow';
+      Def: 'changeweapon'; Scope: 1),
+    (Section: 'Climb'; Key: 'TeleWindowTicks'; Kind: stInt; Lo: 5; Hi: 120; Choices: ''; Def: '30'; Scope: 1),
+    (Section: 'Climb'; Key: 'TeleRetryTicks'; Kind: stInt; Lo: 2; Hi: 40; Choices: ''; Def: '8'; Scope: 1),
+    (Section: 'Climb'; Key: 'TeleCmdSeconds'; Kind: stInt; Lo: 0; Hi: 60; Choices: ''; Def: '5'; Scope: 1),
+    (Section: 'Climb'; Key: 'TeleTextLayers'; Kind: stInt; Lo: 2; Hi: 156; Choices: ''; Def: '156'; Scope: 1));
 
   { a change asked by the website }
 type
@@ -266,6 +277,21 @@ begin
     57: Result := IntToStr(C.FightLogMaxSizeMB);
     58: Result := B01(C.FightLogTeamKills);
     59: Result := B01(C.FightLogOnlyCounted);
+    60: case C.ClimbReview of
+          0: Result := 'off';
+          2: Result := 'top3';
+          3: Result := 'all';
+        else
+          Result := 'wr';
+        end;
+    61: Result := IntToStr(C.ClimbReviewImprove);
+    62: Result := IntToStr(C.ClimbMaxStep);
+    63: Result := B01(C.ClimbTele);
+    64: Result := C.ClimbTeleKey;
+    65: Result := IntToStr(C.ClimbTeleWindow);
+    66: Result := IntToStr(C.ClimbTeleRetryTicks);
+    67: Result := IntToStr(C.ClimbTeleCmdSeconds);
+    68: Result := IntToStr(C.ClimbTeleTextLayers);
   else
     Result := '';
   end;

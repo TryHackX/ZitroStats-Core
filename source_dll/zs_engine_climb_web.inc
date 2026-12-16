@@ -260,6 +260,7 @@ var
   ReviewGeo: TGeoMap;
   MapFile, PolicyMode: AnsiString;
   PolicyTicks: LongInt;
+  Skip: TTapeSkip;
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
@@ -270,6 +271,10 @@ begin
     Exit(Msg);
   if not Cfg.ClimbEnabled then
     Exit('refused: [Climb] is off');
+  { 7.13.0: the tele sets of the website, whoever decides the runs }
+  Msg := TeleDecision(A, MapName, Value, Ok);
+  if Ok then
+    Exit(Msg);
   if Cfg.ClimbReviewSource = 0 then
     Exit('refused: [Climb] ReviewSource = game');
   if A = 'policy' then
@@ -298,6 +303,7 @@ begin
       SameText(Info.MapName,CR^.MapName);
     if Ok then begin
       ReviewGeo := nil;
+      Skip := TeleSkip(Frames, CR^);
       try
         if Assigned(FGeo) and SameText(FGeo.Name,CR^.MapName) then ReviewGeo := FGeo
         else begin
@@ -310,7 +316,7 @@ begin
             Exit('refused: map revision differs from the recorded route');
         if (A='routecheck') or (A='wallcheck') then begin
           if not ReviewGeo.Loaded then Exit('refused: map geometry unavailable');
-          Bit := TapeRouteFlags(Frames,ReviewGeo);
+          Bit := TapeRouteFlags(Frames,ReviewGeo,Skip);
           if Bit and CRF_CLASSIFIED = 0 then Exit('refused: too few usable replay frames');
           if A='wallcheck' then
             CR^.Flags := (CR^.Flags and not (CRF_CLASSIFIED or CRF_EXPLOITED)) or (Bit and (CRF_CLASSIFIED or CRF_EXPLOITED))
@@ -321,7 +327,7 @@ begin
           Audit('climb: '+Msg+' by '+By);
           Exit('ok: '+Msg);
         end;
-        Step := TapeMaxStep(Frames,ReviewGeo);
+        Step := TapeMaxStep(Frames,ReviewGeo,Skip);
       finally
         if ReviewGeo <> FGeo then ReviewGeo.Free;
       end;

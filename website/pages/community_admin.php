@@ -29,6 +29,8 @@ function community_form_fields(): array
             'pm_trash_days'=>'int'],
         'cm_group_friends'=>['fr_enabled'=>'bool', 'fr_max'=>'int', 'fr_day'=>'int'],
         'cm_group_reports'=>['crep_comments'=>'bool', 'crep_messages'=>'bool', 'crep_mod_messages'=>'bool', 'crep_hour'=>'int'],
+        // 7.13.0: the members' proposals of teleports (lib/tele.php)
+        'cm_group_tele'=>['tele_on'=>'bool', 'tele_day'=>'int', 'tele_open'=>'int', 'tele_drafts'=>'int'],
     ];
 }
 
@@ -100,8 +102,8 @@ function admin_community(): void
         talk_ready() ? [$now, $now, $now, $now] : [$now, $now]);
     $held = (int) $n['held'];
     $moderate = ['s'=>server_id(), 'p'=>'moderate'];
-    echo '<header class="cm-heading"><h1>' . site_icon('community') . h(t('community_title')) . '</h1><a class="btn' . ($held ? ' primary' : '') . '" href="' . h(url($moderate)) . '">'
-        . site_icon('moderate') . h(t('mod_title')) . ($held ? '<span class="tab-count">' . $held . '</span>' : '') . '</a></header>';
+    echo '<header class="cm-heading"><h1>' . site_icon('community') . h(t('community_title')) . '</h1>' . head_tools('<a class="btn' . ($held ? ' primary' : '') . '" href="' . h(url($moderate)) . '">'
+        . site_icon('moderate') . h(t('mod_title')) . ($held ? '<span class="tab-count">' . $held . '</span>' : '') . '</a>') . '</header>';
     // the overview: every number leads to its list in the moderation
     $stats = [['players', 'cm_members', (int) $n['members'], null], ['heart', 'fav_title', (int) $n['favs'], null],
         ['check', 'state_counted', (int) $n['counted'], ['t'=>'recent', 'st'=>'counted']], ['warning', 'mod_tab_held', $held, ['t'=>'held']],
@@ -149,7 +151,8 @@ function admin_community(): void
     $choices = community_choices();
     $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
         'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
-        'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report'];
+        'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report',
+        'cm_group_tele'=>'tele'];
     // 7.7.0 (audit WWW-06): the messages are off, but the game still has whom to tell of them (an emptying failed)
     try { $pmLeft = member_profiles_left(); } catch (Throwable $e) { $pmLeft = false; }
     echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'

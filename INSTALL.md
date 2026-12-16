@@ -1,8 +1,42 @@
-# ZitroStats 7.12.3 installation and upgrade guide
+# ZitroStats 7.13.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.12.4 to 7.13.0
+
+The library, `main.pas`, the website and the installer change (the console shows `[ZitroStats] 7.13.0 started`); the website's database gets the table `zs_web_tele_sets` and the website's account a grant on it. The map rotation workers and the archive server stay as in 7.12.3.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `lib/tele.php`, `lib/lang_7130.php`, `pages/tele.php`, `assets/tele-editor.js` and `tools/tele.sql` are new. Until steps 2 and 3 are done the website shows nothing of the teleports.
+2. As the database owner apply the website's SQL and grants again (`install.py grants` as in [Prepare SQL manually](#prepare-sql-manually), or `install.py database --db-setup existing --role web`). `tools/tele.sql` creates `zs_web_tele_sets` (the versions of the objects of each map), adds `payload` to `zs_climb_decisions` when it is missing and the kinds `tele` and `telefix` to `zs_web_requests.kind` (an `ALTER TABLE`, which needs the owner); the website's account gets `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `zs_web_tele_sets`. The file may run again.
+3. Stop every game of the site - Climb and the others - while it has no players, run `upgrade-game` (by hand: replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the library and `main.pas` only work together (script API 30). The first start of a Climb server adds, with the game's account, `tele_set` and `tele_state` to `zs_climb_maps`, `teles`, `pads`, `tele_set` and `tele_events` to `zs_climb_runs` and `payload` to `zs_climb_decisions` when step 2 did not.
+4. Restart the mail worker (`zitrostats-mail`) and the AntiFake worker (`zitrostats-antifake`), which load the website's code, and reload PHP-FPM.
+5. The new keys of `[Climb]` may stay out of `settings.ini`: the defaults below apply (`settings.example.ini` describes them). The teleports need `[Bridges] MemoryReads = 1`, the default.
+
+| Key | Default | Range | What it does |
+|---|---|---|---|
+| `Tele` | `1` | `0`-`1` | the teleports and launch pads of the maps |
+| `TeleKey` | `changeweapon` | `throw`, `changeweapon`, `flagthrow` | the key of the objects set off by a key; not the same as `SaveKey` |
+| `TeleWindowTicks` | `30` | 5-120 | the least wait for the confirmation of a move |
+| `TeleRetryTicks` | `8` | 2-40 | the ticks (and the player's ping) after which a player still at the source gets the move again |
+| `TeleRetries` | `2` | 0-2 | how many times at most |
+| `TeleConfirmTicks` | `3` | 1-20 | the ticks near the exit that confirm a move |
+| `TeleTolerance` | `16` | 4-64 | the pixels that still count as there |
+| `TeleTextLayer` | `40` | 1-254 | the first WorldText layer of `!showtele` |
+| `TeleTextLayers` | `156` | 2-156 | how many layers it uses, two a point - its dot and its words (40-195 by default: 78 points at once, the nearest ones when a map has more); other scripts may use layers too |
+| `TeleCmdSeconds` | `5` | 0-60 | the wait between two `!showtele` or `!tplist` of a player |
+
+**What changes.** Teleports and launch pads on Climb maps. An admin draws them on the map's page (**Edit teleports**): a tunnel goes from its entry (a circle, a square, a rectangle or a polygon) to its exit, one way or both ways (`A1`/`A2`), keeping the speed or multiplying it (0-4); a launch pad sets a speed along its angle (0.5-11 pixels a tick) or multiplies it (0-4). Each object works on entering or with `TeleKey`, for every player, the flagger only or only without the flag, and has its **protection after leaving** (0-5 s, 1 s by default): it works again for a player once he left its shape and that many seconds passed; landing in the other end of a two-way tunnel counts as being in it. Members of the website propose a set or a fix (**Propose teleports**, **Propose a fix**; one daily limit for both, set in **Admin → Community**); the admin opens the request in the editor and publishes it - with a reset of the map's records and a new minimum time if wanted - or rejects it with a reason. The game gets a published version as the decision `tele_set` (the objects in `payload`; `tele_off` switches them off), keeps it in `climb-teles.txt` of `DataPath` and carries the moves out in `main.pas` with `Move` and `SetVelocity`: it waits for the confirmation as long as the player's ping needs and repeats a move that did not arrive; a confirmed move is no jump for `MaxStepPixels`. `!showtele` shows a player the objects for 30 s and `!tplist` their places; `/tele_off`, `/tele_on` and `/tele_reload` are for admins. The website draws the objects in the map's view, the replays and the live map (with their settings in a hint), marks the moves on a replay's time line, marks the maps with objects (the filter **Tele** of the lists) and the runs made with another version, and counts the moves of each game in **Admin → Server data**.
+
+## Upgrade from 7.12.3 to 7.12.4
+
+Only the website changes. The library, `main.pas`, the map rotation workers, the database and its grants and the settings of the game stay as in 7.12.3 (the console still shows `[ZitroStats] 7.12.3 started`).
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `lib/lang_7124.php` is new. There is no SQL to run and there are no new grants to apply.
+2. Restart the AntiFake worker (`zitrostats-antifake`), which runs the new job of the archive, and reload PHP-FPM. The game servers need no restart.
+
+**What changes.** The switch **Times in seconds** sits in the title row of a page, at the right of the title (under it on a phone), with its stopwatch and its words at every width; the buttons beside the titles of the other pages (run management, rotation history, the registry, moderation, fights, the AntiFake panel) share that row. In **Admin → Mail** the test address and its button are one row of one height, with an example address. The map list uses the search of the other lists, and the cards of the Climb players start at the left like the other card lists. On a map's page every row of the PURE and SAVE board has a button that opens all the runs of that player on the map in a window: the board's mode by default or every mode (with the COOP runs of the teams the player was in), every state by default (rejected runs with their badge), the fastest, the newest or by number, 25 a page, the player's PB and the gap to it, a link to the replay. The address gets `&runs=<account>`: Back closes the window, Forward opens it again, a shared address opens the page with the window, and without JavaScript the link shows the list in the board. In the AntiFake panel the warning about accounts whose history was cut before the archive began has the button **Accept the known gaps** (it asks the admin's password again); the warning stays away until a new gap is found, and **System → Index** shows who accepted them and when, with **Undo**.
 
 ## Upgrade from 7.12.2 to 7.12.3
 

@@ -1,6 +1,6 @@
-# ZitroStats 7.12.3 - Statistics reference
+# ZitroStats 7.13.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.12.3 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.13.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -144,6 +144,8 @@ A few things are counted even while statistics are off: spectator time, the play
 | `!lists [t] [pg]`, `!list <number> [pg]` (`!maplistid`), `!randomlist <number>` | The public map lists of the website for this server; the maps of one list; a vote for a random map of it. | `[MapVote] Enabled` and `ListCommands`, the website's tables (`[MySQL]`); `!randomlist` also `RandomMapCommand` |
 | `/zs_mapvote [cancel]`, `/zs_maps [rescan]` | The map vote's settings and state; the maps folder (named from the server folder) and its problem files. | admins |
 | `!mapstats [map]` | Climb attempts, finishes, completion rate, resets, climbing time and the PURE record. Combat modes show play time, the last game and map load, team balance and hit distances. | Additional combat sections depend on the mode, including survival rounds and leaders of the current match. |
+| `!showtele` | Climb: the teleports and launch pads of the map as text in the world for 30 s - a tunnel its entry and its exit, a pad its arrow; again hides them. | `[Climb] Tele = 1`. With more points than half of `TeleTextLayers` (two layers a point), the ones nearest to the player. One per `TeleCmdSeconds` (5) of a player, with `!tplist`. |
+| `!tplist` | Climb: the places of the map's objects with their marks, four to a line. | Same limit as `!showtele`. |
 | `!heatmap [map]`, `!heat` | Picture of where kills and deaths happen. | Flag bases are only known in CTF and INF. |
 | `!topmaps [pg or map]`, `!topmapsp <pg>`, `!topmapsi <pos>`, `!topmapsby <metrics>` | Climb ranks maps by finishes or approved record times, for example `capsdesc` or `pureasc`. | In combat modes the last column of `!topmaps` is `Selfs` in DM/PM/RM and `Flags` in team modes. |
 | `!mapplayerstats [map] [p]`, `!mapplayerotherstats [map] [p]`, `!mapplayerweapstats [map] [p]` (`!mapplayerwepstats`); the `i` forms `!mapplayerstatsi [map] <pos>` ... | One player on one map: the rows of `!stats` and the sections of `!otherstats` with what a per-map record keeps, and the weapon table of `!allweapons`. | Rows and sections of a mode (flags, rounds, teams, teamkills, draws, Rambo) in that mode or with such counters; `[Matrix] Enabled`. |
@@ -1131,6 +1133,12 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 
 On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Caps`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most caps first` (`!topmaps`, `capsdesc`), `fewest caps first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
 
+### !showtele and !tplist
+
+`!tplist` (Climb, 7.13.0) starts with `Tele on <map>, set #<n>: <t> tunnels, <p> pads. K = <key>, F = with the flag only, N = without the flag only, x = speed multiplier`, then the tunnels four cells a line (at most 160 characters): `A:IN` and `A:OUT` with X and Y (the middle of the entry, the exit; a two-way tunnel has `B1` and `B2`), and the marks `K` (set off by the key), `F` or `N` and `x<k>` (a speed multiplier other than 1). Then `Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle` and the pads: the name, X and Y of the middle, the angle, the power or `x<k>`, the marks. Without objects: `No tele objects on this map.`
+
+`!showtele` answers `The tele objects of <map> for 30 s (!tplist: their places); !showtele again hides them.` and writes each point in the world in the colour of its object - a dot and small words beside it, on two of the layers `TeleTextLayer`.. `TeleTextLayer + TeleTextLayers - 1` (78 points with the default 156 layers); when a map has more points it shows the nearest ones and adds `Showing <n> of <m> points (nearest).`
+
 ### Per-map views
 
 What every player did on every map (`[Matrix]`): one record per account and map, made at the first event counted for the account on the map (humans only, while statistics are on, with `[Matrix] Enabled = 1`). A record keeps what `!mapplayerstats` and the others show below; the lists inside it (weapons, rivals, weapon matchups, heat cells) hold only what happened. The records exist since 5.5.
@@ -1264,7 +1272,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.12.3] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.13.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1313,7 +1321,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.12.3] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.13.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |

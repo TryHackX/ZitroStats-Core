@@ -271,6 +271,8 @@ export function startLive(v) {
     clear(); const old=v.gl;
     if(old) old.gl.getExtension('WEBGL_lose_context')?.loseContext();
     map=name; v.bounds=null; v.layers=null; v.pms=null; v.gl=null; v.spawns=[];
+    // 7.13.0: the teleports and launch pads of the map (none: the API answers 404)
+    if (panel.dataset.teles && v.loadTeles) { const tu=new URL(panel.dataset.teles,document.baseURI); tu.searchParams.set('map',name); v.loadTeles(tu.href); }
     const canvas=v.glCanvas.cloneNode(false); v.glCanvas.replaceWith(canvas); v.glCanvas=canvas;
     const scene=Object.create(v), geo=new URL(panel.dataset.geo,document.baseURI);
     geo.searchParams.set('map',name); scene.geoUrl=geo.href; scene.pmsUrl='';

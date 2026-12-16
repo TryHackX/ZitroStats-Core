@@ -68,6 +68,7 @@ const
   CSF_AIR = 2;
   CSF_MOVING = 3;
   CSF_FLAG = 4;
+  CSF_TELE = 5;     { 7.13.0: a teleport or a launch pad is still in progress }
 
 var
   { 1 = a climb server ([Climb] Enabled), published by the engine whenever it reads settings.ini }
@@ -118,7 +119,7 @@ procedure ClimbLiveSetZones(const X, Y, R: array of LongInt; Count: LongInt);
 implementation
 
 uses
-  zs_climb_show;
+  zs_climb_show, zs_tele;
 
 const
   { the keys that start a run: moving, and a grenade (its blast boosts after the fuse) }
@@ -271,7 +272,7 @@ begin
     P.RunEnd := Tick;
 end;
 
-procedure TapeAdd(var P: TLiveClimb; Tick: LongInt; const S: TMemSoldier);
+procedure TapeAdd(var P: TLiveClimb; Tick: LongInt; const S: TMemSoldier; Extra: LongInt);
 var
   k, Max_: LongInt;
   F: PTapeFrame;
@@ -327,6 +328,7 @@ begin
     F^.State := F^.State or TF_FLAG;
   if P.SpawnMark then
     F^.State := F^.State or TF_SPAWN;
+  F^.State := F^.State or Extra;
   F^.Pad := 0;
   P.SpawnMark := False;
   Inc(P.TCount);
@@ -362,7 +364,7 @@ begin
   Last := P.THead + P.TCount - 1;
   if (P.TCount = 0) or (P.Tape[Last].Tick <> Tick) then Exit;
   First := Last;
-  while (First > P.THead) and (Last-First < 59) and (P.Tape[First].State and TF_SPAWN = 0)
+  while (First > P.THead) and (Last-First < 59) and (P.Tape[First].State and TF_JUMPS = 0)
     and (P.Tape[First-1].Tick = P.Tape[First].Tick-1) do Dec(First);
   SetLength(Data,(Last-First+1)*SizeOf(W));
   SetLength(Weapons,(Last-First+1)*SizeOf(TWebLoadout));
@@ -431,6 +433,9 @@ var
 begin
   if not Playing then
     Send(CL_SAVEFAIL, Slot, Tick, CSF_DEAD, S.X, S.Y)
+  else if TeleBusy(Slot) then
+    { the place of a soldier just moved may still be the one of his game's late packets }
+    Send(CL_SAVEFAIL, Slot, Tick, CSF_TELE, S.X, S.Y)
   else if (S.Holded > 0) and (S.Holded < 4) then
     Send(CL_SAVEFAIL, Slot, Tick, CSF_FLAG, S.X, S.Y)
   else if not S.OnGround or (L[Slot].GroundTicks < ClimbSaveGround) then
@@ -504,8 +509,8 @@ end;
 procedure ClimbLiveFrame(Slot, Tick: LongInt; const S: TMemSoldier);
 var
   P: ^TLiveClimb;
-  Playing, Asked: Boolean;
-  Keys: LongInt;
+  Playing, Asked, Tele: Boolean;
+  Keys, Mark: LongInt;
 begin
   if (ClimbWant = 0) or (Slot < 1) or (Slot > 32) then
     Exit;
@@ -527,9 +532,13 @@ begin
   P^.SaveRun := ClimbSlotSave[Slot] <> 0;
   if not P^.SaveRun then
     P^.SaveBegun := False;
+  { the first frame after a move or a velocity of zs_tele }
+  Mark := 0;
+  if TeleTakeMark(Slot) then
+    Mark := TF_TELE;
   if Playing then
   begin
-    TapeAdd(P^, Tick, S);
+    TapeAdd(P^, Tick, S, Mark);
     if (ClimbWebFrames <> 0) and S.Human then begin
       with WebLoadout[Slot,LongWord(Tick) mod 60] do begin
         Weapon:=Byte(S.W); Secondary:=Byte(S.SW); Ammo:=Byte(S.A);
@@ -546,6 +555,7 @@ begin
     P^.InZones := 0;
   if not Playing then
   begin
+    TeleFrame(Slot, Tick, S, False);
     if P^.LastAlive and (P^.State = ST_RUNNING) then
     begin
       Send(CL_DEATH, Slot, Tick, 0, S.X, S.Y);
@@ -582,6 +592,8 @@ begin
     if not P^.RLatched and (P^.LastKeys and MK_RELOAD = 0) and (Tick - P^.ResetTick >= RESET_GAP_TICKS) then
     begin
       Resets := Resets or LongInt(LongWord(1) shl (Slot - 1));
+      { R wins over a teleport of this tick }
+      TeleCancel(Slot, Tick);
       Send(CL_RESET, Slot, Tick, 0, S.X, S.Y);
       ShowRunStopped(Slot, Tick, True);
       EndRun(P^, Tick);
@@ -612,7 +624,10 @@ begin
     P^.ArmY := S.Y;
     P^.ArmSet := True;
   end;
-  if (P^.State = ST_ARMED) and ((Keys and MOVE_KEYS <> 0) or
+  { a tunnel or a pad: main.pas carries it out after this frame, so an armed run starts here, where he stands
+    before the move (the start of a run is checked against the start of the map) }
+  Tele := TeleFrame(Slot, Tick, S, True);
+  if (P^.State = ST_ARMED) and (Tele or (Keys and MOVE_KEYS <> 0) or
      (Sqr(S.X - P^.ArmX) + Sqr(S.Y - P^.ArmY) > Sqr(START_PUSH_PIXELS))) then
   begin
     P^.State := ST_RUNNING;
@@ -654,6 +669,7 @@ begin
   L[Slot].GroundTicks := 0;
   L[Slot].SpawnMark := True;
   L[Slot].InZones := 0;
+  TeleSpawn(Slot, Tick);
 end;
 
 function ClimbLiveTakeForReload(Slot: LongInt; out Saved: TLiveClimb): Boolean;
@@ -705,6 +721,7 @@ begin
   ShowForget(Slot);
   InterLockedExchange(SaveAsked[Slot], 0);
   Resets := Resets and not LongInt(LongWord(1) shl (Slot - 1));
+  TeleForget(Slot);
 end;
 
 procedure ClimbLiveForgetAll;
@@ -723,6 +740,8 @@ begin
   finally
     LeaveCriticalSection(ZoneLock);
   end;
+  { the objects were the old map's: the engine publishes the new ones }
+  TeleClearAll;
   ShowForgetAll;
 end;
 

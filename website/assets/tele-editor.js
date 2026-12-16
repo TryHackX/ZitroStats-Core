@@ -1,0 +1,1110 @@
+// 7.13.0: the editor of the teleports and launch pads of a climb map (PLAN-TELE.md 3.9). The button of the map page
+// (lib/tele.php tele_map_button) imports this module through app.js; it works in the page's viewer (box.zsViewer: its
+// camera, its drawing and the map's walls) and keeps a set of its own, which the viewer draws instead of the published
+// one. The site checks every set again (lib/tele.php tele_clean); the checks here only show the problems at once.
+const G = window.ZsTele;
+const LETTERS = 'ABCDEFGHIJKLMNOQRSTUVWXYZP';
+const COLORS = ['#e4572e', '#17bebb', '#ffc914', '#76b041', '#9b5de5', '#f15bb5', '#00bbf9', '#fb8500', '#c0c0c0', '#ff595e', '#8ac926', '#4361ee'];
+// the names of the palette's colours (labels col_<name>)
+const COLOR_NAMES = ['red', 'teal', 'yellow', 'green', 'purple', 'pink', 'sky', 'orange', 'silver', 'coral', 'lime', 'blue'];
+// the kinds of polygons a soldier passes (PolyMap: only bullets, none, the teams' bullets and walls, the flaggers')
+const PASS = new Set([1, 3, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25]);
+const MARGIN = 512;
+const UNDO_STEPS = 100;
+
+const r1 = (n) => Math.round(n * 10) / 10;
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const copy = (o) => JSON.parse(JSON.stringify(o));
+
+function node(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) e.append(kid);
+  return e;
+}
+const icon = (name) => node('i', {class: 'fa-solid fa-' + name, 'aria-hidden': 'true'});
+// the shapes of the toolbar as small drawings (the icon font has no rectangle)
+function shapeIcon(kind) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('aria-hidden', 'true');
+  const add = (tag, attrs) => {
+    const e = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    svg.append(e);
+  };
+  if (kind === 'circle') add('circle', {cx: 10, cy: 10, r: 7});
+  else if (kind === 'square') add('rect', {x: 3, y: 3, width: 14, height: 14, rx: 1});
+  else if (kind === 'rect') add('rect', {x: 1.5, y: 5.5, width: 17, height: 9, rx: 1});
+  else add('polygon', {points: '10,2.5 17.5,8 14.5,17 5.5,17 2.5,8'});
+  return svg;
+}
+// hh:mm of a time (with its day when it is not today)
+function clock(t) {
+  const d = new Date(t), p = (n) => String(n).padStart(2, '0'), hm = p(d.getHours()) + ':' + p(d.getMinutes());
+  return d.toDateString() === new Date().toDateString() ? hm : d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + hm;
+}
+
+export function startTeleEditor(button, box) {
+  if (box.zsTeleEditor) { box.zsTeleEditor.focus(); return; }
+  const v = box.zsViewer;
+  if (!v || !G) return;
+  const L = JSON.parse(button.dataset.teleLabels || '{}');
+  const f = (key, ...args) => G.format(L[key] || key, ...args);
+  const num = (n) => G.num(n);
+  const api = button.dataset.teleApi, csrf = button.dataset.csrf, map = button.dataset.teleMap, admin = button.dataset.teleRole === 'admin';
+  const coarse = matchMedia('(pointer: coarse)').matches, HANDLE = coarse ? 14 : 6;
+  const st = {set: {v: 2, tunnels: [], pads: []}, sel: null, vertex: -1, undo: [], redo: [], grid: 8, info: null, draftId: 0, from: 0,
+    basedOn: 0, origin: 0, setGeo: '', saved: '', drag: null, click: null, checks: {err: [], warn: [], info: []}, busy: false, shape: 'square',
+    ready: false, closed: false, restored: null};
+  const overview = box.closest('.map-overview') || box.parentElement;
+  const media = box.closest('.map-media') || box;
+  // the viewer's full screen (replay.js toggleFull): the panel goes into it while it lasts
+  const full = v.fullTarget || box;
+
+  // ---------------- the panel: the title, the tools and the message stay at its top ----------------
+  const msg = node('p', {class: 'tele-msg', role: 'status', 'aria-live': 'polite'});
+  const status = node('div', {class: 'tele-status'});
+  const shapeBtns = ['square', 'circle', 'rect', 'poly'].map((k) => node('button', {type: 'button', class: 'tele-icon', 'data-shape': k,
+    title: L['sh_' + k], 'aria-label': L['sh_' + k], 'aria-pressed': k === st.shape ? 'true' : 'false', onclick: () => pickShape(k)}, shapeIcon(k)));
+  const gridSel = node('select', {'aria-label': L.grid, onchange: () => { st.grid = +gridSel.value; }},
+    [0, 1, 4, 8, 16].map((g) => node('option', {value: g, text: g ? g + ' px' : L.grid_off})));
+  gridSel.value = '8';
+  const undoBtn = node('button', {type: 'button', class: 'tele-icon', 'data-tele-undo': true, title: L.undo + ' (Ctrl+Z)', 'aria-label': L.undo,
+    onclick: () => undo()}, icon('rotate-left'));
+  const redoBtn = node('button', {type: 'button', class: 'tele-icon', 'data-tele-redo': true, title: L.redo + ' (Ctrl+Y)', 'aria-label': L.redo,
+    onclick: () => redo()}, icon('rotate-right'));
+  const foldBtn = node('button', {type: 'button', class: 'tele-icon tele-fold', hidden: true, title: L.fold, 'aria-label': L.fold, 'aria-expanded': 'true',
+    onclick: () => fold(!panel.classList.contains('folded'))}, icon('angles-right'));
+  const list = node('ul', {class: 'tele-list'});
+  const fields = node('div', {class: 'tele-fields'});
+  const checks = node('div', {class: 'tele-checks'});
+  const actions = node('div', {class: 'tele-actions'});
+  const history = node('ul', {class: 'tele-versions'});
+  const panel = node('aside', {class: 'card tele-panel', 'aria-label': L.title},
+    node('div', {class: 'tele-top'},
+      node('div', {class: 'tele-head'}, foldBtn, node('h2', {text: L.title}),
+        node('button', {type: 'button', class: 'tele-icon tele-close', title: L.close, 'aria-label': L.close, onclick: () => close()}, icon('xmark'))),
+      node('div', {class: 'tele-tools'},
+        node('div', {class: 'tele-add'},
+          node('button', {type: 'button', class: 'small', 'data-tele-add': 'tunnel', title: L.add_tunnel, onclick: () => addTunnel()}, '+ ' + L.add_tunnel_short),
+          node('button', {type: 'button', class: 'small', 'data-tele-add': 'pad', title: L.add_pad, onclick: () => addPad()}, '+ ' + L.add_pad_short)),
+        node('div', {class: 'tele-shapes', role: 'group', 'aria-label': L.shape}, node('span', {class: 'dim', text: L.shape}), shapeBtns),
+        node('div', {class: 'tele-row'}, node('span', {class: 'tele-undo'}, undoBtn, redoBtn),
+          node('label', {class: 'tele-grid'}, node('span', {text: L.grid}), gridSel))),
+      msg),
+    status, node('h3', {text: L.objects}), list, fields, checks, actions,
+    node('details', {class: 'tele-history'}, node('summary', {text: L.history}), history),
+    node('p', {class: 'small dim tele-help', text: L.help + (admin ? '' : ' ' + (L.limitsLine || ''))}));
+  media.after(panel);
+  overview.classList.add('tele-editing');
+  function pickShape(k) {
+    st.shape = k;
+    for (const b of shapeBtns) b.setAttribute('aria-pressed', b.dataset.shape === k ? 'true' : 'false');
+  }
+
+  const editor = {
+    get set() { return st.set; },
+    draw: (ctx, z) => draw(ctx, z),
+    focus: () => panel.scrollIntoView({block: 'nearest'}),
+  };
+  box.zsTeleEditor = editor;
+  v.teleEditor = editor;
+  if (v.setFollow) v.setFollow(false);
+  v.playing = false;
+  // the viewer is larger now (or smaller, the panel beside the map in the full screen): it measures itself again
+  const relayout = () => requestAnimationFrame(() => { v.W = 0; if (v.resize) v.resize(); v.invalidate(); });
+  relayout();
+
+  // ---------------- the full screen: the same panel at the right of the map, folded to a strip on request ----------------
+  const inFull = () => (document.fullscreenElement || document.webkitFullscreenElement) === full || full.classList.contains('rp-pseudo-full');
+  function syncFull() {
+    const on = inFull();
+    if (st.closed || on === (panel.parentNode === full)) return;
+    if (on) full.append(panel);
+    else media.after(panel);
+    full.classList.toggle('tele-full', on);
+    if (!on) fold(false);
+    foldBtn.hidden = !on;
+    relayout();
+  }
+  function fold(on) {
+    panel.classList.toggle('folded', on);
+    full.classList.toggle('tele-folded', on);
+    foldBtn.setAttribute('aria-expanded', String(!on));
+    foldBtn.setAttribute('aria-label', on ? L.unfold : L.fold);
+    foldBtn.title = on ? L.unfold : L.fold;
+    foldBtn.firstChild.className = 'fa-solid fa-angles-' + (on ? 'left' : 'right');
+    relayout();
+  }
+  const fullWatch = new MutationObserver(syncFull);
+  fullWatch.observe(full, {attributes: true, attributeFilter: ['class']});
+  document.addEventListener('fullscreenchange', syncFull);
+  document.addEventListener('webkitfullscreenchange', syncFull);
+
+  // ---------------- the copy in the browser: the work survives a reload (another language) ----------------
+  const KEY = button.dataset.teleKey || '', MAX = +(button.dataset.teleMax || 65536);
+  let keepTimer = 0;
+  function readCopy() {
+    try {
+      const j = KEY ? JSON.parse(localStorage.getItem(KEY) || 'null') : null;
+      return j && j.v === 1 ? j : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  // the set only while it differs from the one last saved, published or loaded; the mark "open" always
+  function keepNow() {
+    clearTimeout(keepTimer);
+    keepTimer = 0;
+    if (!KEY || !st.ready || st.closed) return;
+    const dirty = st.saved !== data();
+    const o = {v: 1, open: true, time: Date.now(), dirty, draftId: st.draftId, basedOn: st.origin, from: st.from || 0, request: st.request || 0,
+      sel: st.sel, geo: st.setGeo};
+    if (dirty) o.set = st.set;
+    try {
+      const text = JSON.stringify(o);
+      if (text.length <= MAX) localStorage.setItem(KEY, text);
+    } catch (e) { /* no room or no storage: the work stays on the page */ }
+  }
+  function keep() {
+    if (!KEY || !st.ready || st.closed) return;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(keepNow, 300);
+  }
+  addEventListener('pagehide', keepNow);
+
+  // ---------------- the set ----------------
+  const tunnel = (i) => st.set.tunnels[i];
+  const pad = (i) => st.set.pads[i];
+  const selObj = () => !st.sel ? null : st.sel.kind === 't' ? tunnel(st.sel.i) : pad(st.sel.i);
+  const selShape = () => {
+    const o = selObj();
+    if (!o) return null;
+    return st.sel.kind === 'p' ? o.shape : (st.sel.part === 'in2' || st.sel.part === 'out2') ? o.in2 : o.in;
+  };
+  const viewSize = () => clamp(Math.round((v.W || 600) / v.cam.z / 6), 16, 512);
+  const snap = (n, free) => (st.grid > 0 && !free ? Math.round(n / st.grid) * st.grid : r1(n));
+
+  function newShape(type, cx, cy, size) {
+    if (type === 'circle') return {type: 'circle', x: snap(cx), y: snap(cy), r: Math.max(8, Math.round(size / 2))};
+    if (type === 'square' || type === 'rect') {
+      const w = Math.max(8, size), h = type === 'square' ? w : Math.max(8, Math.round(size / 2));
+      return {type: 'rect', x: snap(cx - w / 2), y: snap(cy - h / 2), w, h, square: type === 'square'};
+    }
+    const r = size / 2;
+    return {type: 'poly', pts: [[snap(cx - r), snap(cy + r * 0.6)], [snap(cx + r), snap(cy + r * 0.6)], [snap(cx), snap(cy - r)]]};
+  }
+  function shapeType(s) { return s.type === 'rect' ? (s.square ? 'square' : 'rect') : s.type; }
+  function shapeSize(s) { const b = G.box(s); return Math.max(16, Math.round(Math.max(b[2] - b[0], b[3] - b[1]))); }
+  function moveShape(s, dx, dy) {
+    if (s.type === 'poly') s.pts = s.pts.map((p) => [r1(p[0] + dx), r1(p[1] + dy)]);
+    else { s.x = r1(s.x + dx); s.y = r1(s.y + dy); }
+  }
+  function scaleShape(s, k) {
+    const c = G.centre(s);
+    if (s.type === 'circle') s.r = clamp(Math.round(s.r * k), 8, 1024);
+    else if (s.type === 'rect') {
+      const w = clamp(Math.round(s.w * k), 8, 4096), h = s.square ? w : clamp(Math.round(s.h * k), 8, 4096);
+      s.x = r1(c.x - w / 2); s.y = r1(c.y - h / 2); s.w = w; s.h = h;
+    } else s.pts = s.pts.map((p) => [r1(c.x + (p[0] - c.x) * k), r1(c.y + (p[1] - c.y) * k)]);
+  }
+
+  function snapshot() {
+    st.undo.push(JSON.stringify(st.set));
+    if (st.undo.length > UNDO_STEPS) st.undo.shift();
+    st.redo = [];
+  }
+  function undo() {
+    if (!st.undo.length) return;
+    st.redo.push(JSON.stringify(st.set));
+    st.set = JSON.parse(st.undo.pop());
+    after(true);
+  }
+  function redo() {
+    if (!st.redo.length) return;
+    st.undo.push(JSON.stringify(st.set));
+    st.set = JSON.parse(st.redo.pop());
+    after(true);
+  }
+  function change(fn) {
+    snapshot();
+    fn();
+    after(true);
+  }
+  // the panel and the map after a change (fields: the fields are made again)
+  function after(remakeFields) {
+    if (st.sel && !selObj()) { st.sel = null; st.vertex = -1; }
+    st.checks = check();
+    renderList();
+    if (remakeFields) renderFields();
+    renderChecks();
+    renderActions();
+    undoBtn.disabled = !st.undo.length;
+    redoBtn.disabled = !st.redo.length;
+    v.invalidate();
+    keep();
+  }
+
+  function addTunnel() {
+    const used = new Set(st.set.tunnels.map((t) => t.id));
+    const id = [...LETTERS].find((c) => !used.has(c));
+    if (!id) { say(L.e_count); return; }
+    const size = viewSize(), x = v.cam.x, y = v.cam.y;
+    change(() => {
+      st.set.tunnels.push({id, color: COLORS[st.set.tunnels.length % COLORS.length], way: 1, trigger: 'auto', flag: 'any', k: 1, arm: 1,
+        in: newShape(st.shape, x, y, size), out: {x: snap(x + size * 1.5), y: snap(y)}});
+      st.set.tunnels.sort((a, b) => LETTERS.indexOf(a.id) - LETTERS.indexOf(b.id));
+      st.sel = {kind: 't', i: st.set.tunnels.findIndex((t) => t.id === id), part: 'in'};
+    });
+  }
+  function addPad() {
+    const used = new Set(st.set.pads.map((p) => p.id));
+    let n = 1;
+    while (n <= 26 && used.has('P' + n)) n++;
+    if (n > 26) { say(L.e_count); return; }
+    const size = viewSize();
+    change(() => {
+      st.set.pads.push({id: 'P' + n, color: COLORS[(st.set.pads.length + 6) % COLORS.length], trigger: 'auto', flag: 'any', mode: 'set', angle: 90,
+        power: 6, arm: 1, shape: newShape(st.shape, v.cam.x, v.cam.y, size)});
+      st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
+      st.sel = {kind: 'p', i: st.set.pads.findIndex((p) => p.id === 'P' + n), part: 'shape'};
+    });
+  }
+  function setWay(t, two) {
+    if (two) {
+      const size = shapeSize(t.in), c = G.centre(t.in);
+      t.way = 2;
+      t.in2 = newShape(shapeType(t.in), t.out.x, t.out.y, size);
+      t.out2 = {x: snap(c.x - size * 1.5), y: snap(c.y)};
+    } else {
+      t.way = 1;
+      delete t.in2;
+      delete t.out2;
+    }
+  }
+  function duplicate() {
+    const o = selObj();
+    if (!o) return;
+    const d = shapeSize(st.sel.kind === 'p' ? o.shape : o.in);
+    if (st.sel.kind === 't') {
+      const used = new Set(st.set.tunnels.map((t) => t.id)), id = [...LETTERS].find((c) => !used.has(c));
+      if (!id) { say(L.e_count); return; }
+      change(() => {
+        const t = copy(o);
+        t.id = id;
+        t.color = COLORS[st.set.tunnels.length % COLORS.length];
+        for (const s of [t.in, t.in2]) if (s) moveShape(s, d, d);
+        for (const p of [t.out, t.out2]) if (p) { p.x = r1(p.x + d); p.y = r1(p.y + d); }
+        st.set.tunnels.push(t);
+        st.set.tunnels.sort((a, b) => LETTERS.indexOf(a.id) - LETTERS.indexOf(b.id));
+        st.sel = {kind: 't', i: st.set.tunnels.indexOf(t), part: 'in'};
+      });
+    } else {
+      const used = new Set(st.set.pads.map((p) => p.id));
+      let n = 1;
+      while (n <= 26 && used.has('P' + n)) n++;
+      if (n > 26) { say(L.e_count); return; }
+      change(() => {
+        const p = copy(o);
+        p.id = 'P' + n;
+        moveShape(p.shape, d, d);
+        st.set.pads.push(p);
+        st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
+        st.sel = {kind: 'p', i: st.set.pads.indexOf(p), part: 'shape'};
+      });
+    }
+  }
+  async function removeSel() {
+    const o = selObj();
+    if (!o) return;
+    if (!(await ask(f('delete_q', o.id), L.delete))) return;
+    change(() => {
+      (st.sel.kind === 't' ? st.set.tunnels : st.set.pads).splice(st.sel.i, 1);
+      st.sel = null;
+    });
+  }
+
+  // ---------------- the checks (as lib/tele.php; walls and loops only warn) ----------------
+  function wallPolys() {
+    const polys = (v.pms && v.pms.polys) || (v.chuteMap && v.chuteMap.polys) || [];
+    return polys.filter((p) => !PASS.has(p.t) && p.v && p.v.length === 3);
+  }
+  function inWall(walls, x, y) {
+    for (const p of walls) {
+      const [a, b, c] = p.v;
+      const d1 = (x - b.x) * (a.y - b.y) - (a.x - b.x) * (y - b.y), d2 = (x - c.x) * (b.y - c.y) - (b.x - c.x) * (y - c.y),
+        d3 = (x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y);
+      if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) return true;
+    }
+    return false;
+  }
+  function mapBounds() {
+    const polys = v.pms && v.pms.polys;
+    if (polys && polys.length) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of polys) {
+        if (p.t === 24 || p.t === 25) continue;
+        for (const q of p.v) {
+          if (Math.abs(q.x) > 1e6 || Math.abs(q.y) > 1e6) continue;
+          b[0] = Math.min(b[0], q.x); b[1] = Math.min(b[1], q.y); b[2] = Math.max(b[2], q.x); b[3] = Math.max(b[3], q.y);
+        }
+      }
+      if (isFinite(b[0])) return b;
+    }
+    return v.bounds ? [v.bounds.x0, v.bounds.y0, v.bounds.x1, v.bounds.y1] : null;
+  }
+  function check() {
+    const err = [], warn = [], info = [], shapes = [], exits = [];
+    const {tunnels, pads} = st.set;
+    if (tunnels.length > 26 || pads.length > 26) err.push(L.e_count);
+    for (const t of tunnels) {
+      const two = t.way === 2;
+      if (two && t.id === 'P') err.push(L.e_p_two);
+      shapes.push([t.id + (two ? '1' : ''), t.in, t]);
+      exits.push([t.id + (two ? '1' : ''), t.out, t, 'in2']);
+      if (two) { shapes.push([t.id + '2', t.in2, t]); exits.push([t.id + '2', t.out2, t, 'in']); }
+    }
+    for (const p of pads) shapes.push([p.id, p.shape, p]);
+    for (const [name, s] of shapes) {
+      if (s.type === 'poly' && (s.pts.length < 3 || s.pts.length > 32 || Math.abs(G.polyArea(s.pts)) < 1 || !G.polySimple(s.pts))) err.push(f('e_poly', name));
+    }
+    for (let i = 0; i < shapes.length; i++) {
+      for (let j = i + 1; j < shapes.length; j++) if (G.shapesMeet(shapes[i][1], shapes[j][1])) err.push(f('e_meet', shapes[i][0], shapes[j][0]));
+    }
+    const b = mapBounds();
+    if (b) {
+      const out = (x0, y0, x1, y1) => x0 < b[0] - MARGIN || y0 < b[1] - MARGIN || x1 > b[2] + MARGIN || y1 > b[3] + MARGIN;
+      for (const [name, s] of shapes) { const q = G.box(s); if (out(q[0], q[1], q[2], q[3])) err.push(f('e_outside', name)); }
+      for (const [name, p] of exits) if (out(p.x, p.y, p.x, p.y)) err.push(f('e_outside', name + ':OUT'));
+    }
+    const walls = wallPolys();
+    for (const [name, p, t, own] of exits) {
+      if (walls.length && inWall(walls, p.x, p.y)) warn.push(f('w_wall', name));
+      // landing in another entry that fires on entering moves the player on at once (not the own other end)
+      for (const [other, s, o] of shapes) {
+        if (o === t && (t[own] === s)) continue;
+        if (o === t && s === (own === 'in2' ? t.in : t.in2)) continue;
+        if ((o.trigger || 'auto') === 'auto' && G.inside(s, p.x, p.y)) warn.push(f('w_loop', name, other));
+      }
+    }
+    if (walls.length) {
+      for (const p of pads) {
+        const c = G.centre(p.shape), a = p.angle * Math.PI / 180, dx = Math.cos(a), dy = -Math.sin(a);
+        let d = 0;
+        while (d < 4096 && G.inside(p.shape, c.x + dx * d, c.y + dy * d)) d += 2;
+        for (let k = 4; k <= 32; k += 4) if (inWall(walls, c.x + dx * (d + k), c.y + dy * (d + k))) { warn.push(f('w_pad_wall', p.id)); break; }
+      }
+    }
+    for (const [name, s] of shapes) {
+      if (s.type !== 'poly' || s.pts.length < 3) continue;
+      let a = 0, cx = 0, cy = 0;
+      for (let i = 0, j = s.pts.length - 1; i < s.pts.length; j = i++) {
+        const k = s.pts[j][0] * s.pts[i][1] - s.pts[i][0] * s.pts[j][1];
+        a += k; cx += (s.pts[j][0] + s.pts[i][0]) * k; cy += (s.pts[j][1] + s.pts[i][1]) * k;
+      }
+      if (Math.abs(a) > 1e-9 && !G.polyInside(s.pts, cx / (3 * a), cy / (3 * a))) info.push(f('i_centroid', name));
+    }
+    return {err, warn, info};
+  }
+
+  // ---------------- the panel's parts ----------------
+  function say(text, bad) {
+    msg.textContent = text || '';
+    msg.classList.toggle('bad', !!bad);
+  }
+  // a card of the list in two lines: the colour, the name, → (one way), ⇄ (both ways) or ↗ (a pad) and its value
+  // ("×1,5", "125° 11,0"), the key and the flag when they are not the default; below it the places and the protection
+  function card(kind, o) {
+    const xy = (p) => Math.round(p.x) + ',' + Math.round(p.y), at = (s) => xy(G.centre(s));
+    let sign, value, where;
+    if (kind === 'p') {
+      sign = '↗';
+      value = o.angle + '° ' + (o.mode === 'mul' ? '×' + num(o.k) : num(o.power));
+      where = at(o.shape);
+    } else {
+      sign = o.way === 2 ? '⇄' : '→';
+      value = '×' + num(o.k);
+      where = o.way === 2 ? 'IN ' + at(o.in) + ' ⇄ IN ' + at(o.in2) : 'IN ' + at(o.in) + ' → OUT ' + xy(o.out);
+    }
+    const extra = [o.trigger === 'key' ? L.tip_key : '', o.flag === 'noflag' ? L.flag_noflag : o.flag === 'flag' ? L.flag_flag : ''].filter(Boolean).join(' · ');
+    const line2 = where + ' · ' + f('tip_arm', num(o.arm));
+    const swatch = node('span', {class: 'tele-swatch'});
+    swatch.style.backgroundColor = o.color;
+    return [node('span', {class: 'tele-card-1'}, swatch, node('strong', {text: o.id}), node('span', {class: 'tele-sign', text: sign}),
+      node('span', {text: value}), extra ? node('span', {class: 'dim tele-extra', text: extra}) : null),
+    node('span', {class: 'tele-card-2 dim', title: line2, text: line2})];
+  }
+  function renderList() {
+    list.replaceChildren();
+    const items = [...st.set.tunnels.map((o, i) => ['t', o, i]), ...st.set.pads.map((o, i) => ['p', o, i])];
+    if (!items.length) list.append(node('li', {class: 'dim', text: L.none}));
+    for (const [kind, o, i] of items) {
+      const on = st.sel && st.sel.kind === kind && st.sel.i === i;
+      list.append(node('li', {}, node('button', {type: 'button', class: 'tele-item' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
+        onclick: () => { select(kind, i, kind === 'p' ? 'shape' : 'in', true); }}, card(kind, o))));
+    }
+  }
+  function select(kind, i, part, centre) {
+    st.sel = kind ? {kind, i, part} : null;
+    st.vertex = -1;
+    if (centre && st.sel) {
+      const s = selShape(), c = G.centre(s);
+      v.cam.x = c.x;
+      v.cam.y = c.y;
+      v.fitted = false;
+    }
+    renderList();
+    renderFields();
+    v.invalidate();
+    keep();
+  }
+
+  // a number field: its value goes through set(value) in one step of undo
+  function numField(label, value, lo, hi, step, set) {
+    const input = node('input', {type: 'number', min: lo, max: hi, step, value: String(value)});
+    input.addEventListener('change', () => {
+      const n = parseFloat(input.value.replace(',', '.'));
+      if (!isFinite(n)) { input.value = String(value); return; }
+      change(() => set(clamp(step >= 1 ? Math.round(n) : r1(n), lo, hi)));
+    });
+    return node('label', {class: 'tele-field'}, node('span', {text: label}), input);
+  }
+  // the hint of the pair of fields above it, across both columns
+  const hint = (text) => node('small', {class: 'dim tele-hint', text});
+  function choiceField(label, value, options, set) {
+    const sel = node('select', {}, options.map(([k, text]) => node('option', {value: k, text})));
+    sel.value = String(value);
+    sel.addEventListener('change', () => set(sel.value));
+    return node('label', {class: 'tele-field'}, node('span', {text: label}), sel);
+  }
+  // the angle: its number and its slider in one row
+  function angleField(field, dial) {
+    field.classList.add('tele-angle');
+    field.append(dial);
+    return field;
+  }
+  // the palette by name, a colour of one's own as "own (#hex)"; the picker beside it shows the colour
+  function colorField(o) {
+    const sel = node('select', {'aria-label': L.color}, COLORS.map((c, i) => node('option', {value: c, text: L['col_' + COLOR_NAMES[i]] || c})));
+    const pick = node('input', {type: 'color', value: o.color, 'aria-label': L.color});
+    if (COLORS.includes(o.color)) sel.value = o.color; else sel.prepend(node('option', {value: o.color, text: f('col_custom', o.color)})), sel.value = o.color;
+    sel.addEventListener('change', () => change(() => { o.color = sel.value; }));
+    pick.addEventListener('change', () => change(() => { o.color = pick.value.toLowerCase(); }));
+    return node('div', {class: 'tele-field tele-color'}, node('span', {text: L.color}), sel, pick);
+  }
+  // title: the legend of the fields (none for a pad: its heading names it) and the name in the messages
+  function shapeFields(title, s, legend = true) {
+    const box = node('fieldset', {class: 'tele-shape'}, legend ? node('legend', {text: title}) : null);
+    box.append(choiceField(L.shape, shapeType(s), ['circle', 'square', 'rect', 'poly'].map((k) => [k, L['sh_' + k]]), (k) => change(() => {
+      const c = G.centre(s), size = shapeSize(s), n = newShape(k, c.x, c.y, size);
+      for (const key of Object.keys(s)) delete s[key];
+      Object.assign(s, n);
+    })));
+    if (s.type === 'circle') {
+      box.append(numField(L.x, s.x, -1e6, 1e6, 0.1, (n) => { s.x = n; }), numField(L.y, s.y, -1e6, 1e6, 0.1, (n) => { s.y = n; }),
+        numField(L.r, s.r, 8, 1024, 0.1, (n) => { s.r = n; }));
+    } else if (s.type === 'rect') {
+      box.append(numField(L.x, s.x, -1e6, 1e6, 0.1, (n) => { s.x = n; }), numField(L.y, s.y, -1e6, 1e6, 0.1, (n) => { s.y = n; }),
+        numField(L.w, s.w, 8, 4096, 0.1, (n) => { s.w = n; if (s.square) s.h = n; }),
+        numField(L.h, s.h, 8, 4096, 0.1, (n) => { s.h = n; if (s.square) s.w = n; }));
+    } else {
+      const area = node('textarea', {rows: Math.min(8, s.pts.length + 1), spellcheck: 'false'});
+      area.value = s.pts.map((p) => num(p[0]).replace(',', '.') + ' ' + num(p[1]).replace(',', '.')).join('\n');
+      area.addEventListener('change', () => {
+        const pts = area.value.split(/\n+/).map((l) => l.trim().split(/[\s;]+/).map((x) => parseFloat(x.replace(',', '.')))).filter((p) => p.length === 2 && p.every(isFinite));
+        if (pts.length < 3 || pts.length > 32) { say(f('e_poly', title), true); renderFields(); return; }
+        change(() => { s.pts = pts.map((p) => [r1(p[0]), r1(p[1])]); });
+      });
+      box.append(node('label', {class: 'tele-field tele-pts'}, node('span', {text: L.pts}), area, hint(L.pts_hint)));
+    }
+    return box;
+  }
+  function pointFields(title, p) {
+    return node('fieldset', {class: 'tele-shape tele-point'}, node('legend', {text: title}),
+      numField(L.x, p.x, -1e6, 1e6, 0.1, (n) => { p.x = n; }), numField(L.y, p.y, -1e6, 1e6, 0.1, (n) => { p.y = n; }));
+  }
+  // the fields are made again after each change: the control that had the focus gets it back (the same place)
+  function renderFields() {
+    const controls = () => [...fields.querySelectorAll('input, select, textarea, button')];
+    const had = controls().indexOf(document.activeElement);
+    fields.replaceChildren();
+    const o = selObj();
+    if (!o) return;
+    fillFields(o);
+    const now = controls();
+    if (had >= 0 && now[had]) now[had].focus({preventScroll: true});
+  }
+  // the short fields in pairs (two columns while the panel is wide enough, style.css): direction and speed (a pad: its
+  // mode and its value), trigger and flag, protection and colour; a pair's hint below it
+  function fillFields(o) {
+    const common = [
+      choiceField(L.trigger, o.trigger, [['auto', L.trig_auto], ['key', L.trig_key]], (k) => change(() => { o.trigger = k; })),
+      choiceField(L.flag, o.flag, [['any', L.flag_any], ['noflag', L.flag_noflag], ['flag', L.flag_flag]], (k) => change(() => { o.flag = k; })),
+      numField(L.arm, o.arm, 0, 5, 0.1, (n) => { o.arm = n; }), colorField(o), hint(L.arm_hint)];
+    const buttons = node('div', {class: 'tele-buttons'}, node('button', {type: 'button', class: 'small', onclick: () => duplicate()}, L.duplicate),
+      node('button', {type: 'button', class: 'small bad', onclick: () => removeSel()}, L.delete));
+    if (st.sel.kind === 't') {
+      fields.append(node('h3', {text: f('tunnel', o.id)}),
+        choiceField(L.way, o.way, [['1', L.way1], ['2', L.way2]], async (k) => {
+          if (k === '1' && o.way === 2 && !(await ask(L.way_off_q, L.way1))) { renderFields(); return; }
+          change(() => setWay(o, k === '2'));
+        }),
+        numField(L.speed, o.k, 0, 4, 0.1, (n) => { o.k = n; }), hint(L.speed_hint), ...common,
+        shapeFields(L.entry + (o.way === 2 ? ' (' + o.id + '1)' : ''), o.in), pointFields(L.exit + (o.way === 2 ? ' (' + o.id + '1)' : ''), o.out));
+      if (o.way === 2) fields.append(shapeFields(L.entry2 + ' (' + o.id + '2)', o.in2), pointFields(L.exit2 + ' (' + o.id + '2)', o.out2));
+    } else {
+      // the angle as a slider too: its keys turn it by 1 degree, with Shift by 15 (the dial of the map for the mouse)
+      const dial = node('input', {type: 'range', min: 0, max: 359, step: 1, value: String(o.angle), 'aria-label': L.angle});
+      dial.addEventListener('keydown', (e) => {
+        const d = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key];
+        if (!d || !e.shiftKey) return;
+        e.preventDefault();
+        change(() => { o.angle = ((Math.round(o.angle / 15) * 15 + d * 15) % 360 + 360) % 360; });
+      });
+      dial.addEventListener('change', () => change(() => { o.angle = +dial.value; }));
+      fields.append(...[node('h3', {text: f('pad', o.id)}),
+        choiceField(L.mode, o.mode, [['set', L.mode_set], ['mul', L.mode_mul]], (k) => change(() => {
+          o.mode = k;
+          if (k === 'mul') { o.k = o.k === undefined ? 1.5 : o.k; delete o.power; } else { o.power = o.power === undefined ? 6 : o.power; delete o.k; }
+        })),
+        o.mode === 'mul' ? numField(L.mul, o.k, 0, 4, 0.1, (n) => { o.k = n; }) : numField(L.power, o.power, 0.5, 11, 0.1, (n) => { o.power = n; }),
+        o.mode === 'mul' ? hint(L.mul_hint) : null,
+        angleField(numField(L.angle, o.angle, 0, 359, 1, (n) => { o.angle = n; }), dial),
+        ...common, shapeFields(o.id, o.shape, false)].filter(Boolean));
+    }
+    fields.append(buttons);
+  }
+  function renderChecks() {
+    const {err, warn, info} = st.checks;
+    checks.replaceChildren();
+    if (err.length) checks.append(node('div', {class: 'note bad small'}, node('strong', {text: L.errors}), node('ul', {}, err.map((t) => node('li', {text: t})))));
+    if (warn.length || info.length) {
+      checks.append(node('div', {class: 'note warn small'}, node('strong', {text: L.warnings}),
+        node('ul', {}, [...warn, ...info].map((t) => node('li', {text: t})))));
+    }
+  }
+  function renderStatus() {
+    status.replaceChildren();
+    const i = st.info;
+    if (!i) return;
+    // the copy of the browser put back: when, a way to drop it, and a version published since
+    const r = st.restored;
+    if (r) {
+      status.append(node('div', {class: 'note info small tele-restored'}, f('restored', clock(r.time)) + ' · ',
+        node('button', {type: 'button', class: 'tele-link', onclick: () => discard()}, L.discard)));
+      if (r.newer) status.append(node('p', {class: 'note warn small tele-newer', text: f('restored_newer', r.newer.id, r.newer.date)}));
+    }
+    status.append(node('p', {class: 'small', text: i.published ? f('published_n', i.published.id, i.published.date) : L.published_none}));
+    if (i.game && i.game.text) status.append(node('p', {class: 'small tele-game ' + (i.game.class || ''), text: i.game.text}));
+    if (st.setGeo && i.geo && st.setGeo !== i.geo) status.append(node('p', {class: 'note warn small tele-geo', text: L.geo_bar}));
+    if (st.from) status.append(node('p', {class: 'note info small', text: f('from_proposal', st.request || st.from)}));
+  }
+  function renderActions() {
+    actions.replaceChildren();
+    const bad = st.checks.err.length > 0 || st.busy;
+    actions.append(node('button', {type: 'button', class: 'small', disabled: bad, onclick: () => save()}, L.save));
+    if (st.info && st.info.canPropose) actions.append(node('button', {type: 'button', class: 'small', disabled: bad, onclick: () => propose()}, L.propose));
+    if (admin) {
+      const empty = !st.set.tunnels.length && !st.set.pads.length;
+      actions.append(node('button', {type: 'button', class: 'small primary', disabled: bad || empty || !(st.info && st.info.canPublish), onclick: () => publish()}, L.publish));
+      if (st.from) actions.append(node('button', {type: 'button', class: 'small bad', disabled: st.busy, onclick: () => reject()}, L.reject));
+      if (st.info && st.info.published) actions.append(node('button', {type: 'button', class: 'small', disabled: st.busy, onclick: () => switchOff()}, L.switch_off));
+    }
+  }
+  function renderHistory() {
+    history.replaceChildren();
+    for (const r of (st.info && st.info.versions) || []) {
+      const li = node('li', {}, node('span', {class: 'badge ' + ({published: 'ok', proposed: 'info', rejected: 'bad', draft: 'warn'}[r.state] || ''), text: L['st_' + r.state] || r.state}),
+        ' #' + r.id + ' · ' + r.date + ' · ' + f('by', r.by) + ' · ' + r.tunnels + ' / ' + r.pads + ' ',
+        node('button', {type: 'button', class: 'small', onclick: () => loadVersion(r)}, L.load));
+      if (r.state === 'draft' && (r.mine || admin)) li.append(' ', node('button', {type: 'button', class: 'small bad', onclick: () => deleteDraft(r)}, L.del_draft));
+      if (r.note) li.append(node('div', {class: 'small dim', text: r.note}));
+      history.append(li);
+    }
+  }
+
+  // ---------------- the server ----------------
+  async function get(params) {
+    const u = new URL(api, document.baseURI);
+    for (const [k, val] of Object.entries(params)) u.searchParams.set(k, String(val));
+    const r = await fetch(u, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || L.failed);
+    return j;
+  }
+  async function post(op, extra) {
+    const body = new FormData();
+    body.set('csrf', csrf);
+    body.set('op', op);
+    body.set('map', map);
+    for (const [k, val] of Object.entries(extra || {})) body.set(k, String(val));
+    const r = await fetch(api, {method: 'POST', body, headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || L.failed);
+    return j;
+  }
+  async function run(work) {
+    if (st.busy) return;
+    st.busy = true;
+    renderActions();
+    say(L.busy);
+    try {
+      say(await work());
+    } catch (e) {
+      say(e.message || L.failed, true);
+    } finally {
+      st.busy = false;
+      renderActions();
+    }
+  }
+  const data = () => JSON.stringify({v: 2, tunnels: st.set.tunnels, pads: st.set.pads});
+  async function refresh() {
+    st.info = await get({op: 'state'});
+    renderStatus();
+    renderHistory();
+    renderActions();
+  }
+  function useSet(d, geo) {
+    st.set = {v: 2, tunnels: copy((d && d.tunnels) || []), pads: copy((d && d.pads) || [])};
+    st.setGeo = geo || (d && d.geo) || '';
+    st.sel = null;
+    st.vertex = -1;
+  }
+  // the copy of the browser after the server took the work (a draft, a request, a version): the mark "open" alone
+  function settled() {
+    st.restored = null;
+    keepNow();
+  }
+  function save() {
+    run(async () => {
+      const j = await post('save', {data: data(), id: st.draftId});
+      st.draftId = j.id;
+      st.saved = data();
+      settled();
+      await refresh();
+      return j.message;
+    });
+  }
+  async function propose() {
+    const kind = node('select', {}, node('option', {value: 'tele', text: L.kind_tele}), node('option', {value: 'telefix', text: L.kind_telefix}));
+    kind.value = st.info && st.info.published ? 'telefix' : 'tele';
+    const note = node('textarea', {maxlength: 500, rows: 4});
+    const ok = await ask(null, L.send, [node('label', {class: 'tele-field'}, node('span', {text: L.kind}), kind),
+      node('label', {class: 'tele-field'}, node('span', {text: L.note}), note, node('small', {class: 'dim', text: L.note_hint}))], L.propose);
+    if (!ok) return;
+    if (!st.set.tunnels.length && !st.set.pads.length && !(await ask(L.empty_q, L.send))) return;
+    run(async () => {
+      const j = await post('propose', {data: data(), kind: kind.value, note: note.value});
+      st.saved = data();
+      settled();
+      await refresh();
+      return j.message;
+    });
+  }
+  // the differences against the published version, by the objects' names
+  function differences() {
+    const was = (st.info && st.info.published && st.info.published.data) || {tunnels: [], pads: []};
+    const before = new Map([...(was.tunnels || []), ...(was.pads || [])].map((o) => [o.id, JSON.stringify(o)]));
+    const now = new Map([...st.set.tunnels, ...st.set.pads].map((o) => [o.id, JSON.stringify(o)]));
+    const added = [...now.keys()].filter((k) => !before.has(k)), removed = [...before.keys()].filter((k) => !now.has(k));
+    const changed = [...now.keys()].filter((k) => before.has(k) && before.get(k) !== now.get(k));
+    const out = [];
+    if (added.length) out.push(f('pub_added', added.join(', ')));
+    if (changed.length) out.push(f('pub_changed', changed.join(', ')));
+    if (removed.length) out.push(f('pub_removed', removed.join(', ')));
+    return out.length ? out : [L.pub_same];
+  }
+  async function publish() {
+    const reset = node('input', {type: 'checkbox'});
+    const min = node('input', {type: 'text', inputmode: 'decimal', value: (st.info && st.info.minTime) || '', size: 8});
+    const parts = [node('ul', {}, differences().map((t) => node('li', {text: t})))];
+    if (st.info && st.info.resetReady) parts.push(node('label', {class: 'check'}, reset, node('span', {text: L.pub_reset})), node('small', {class: 'dim', text: L.pub_reset_hint}));
+    // a map without its row of Climb has no minimum time yet (pages/tele.php: null)
+    const withMin = !!st.info && st.info.minTime !== null && st.info.minTime !== undefined;
+    if (withMin) parts.push(node('label', {class: 'tele-field'}, node('span', {text: L.pub_min}), min, node('small', {class: 'dim', text: L.pub_min_hint})));
+    if (!(await ask(null, L.pub_go, parts, L.pub_title))) return;
+    run(async () => {
+      const j = await post('publish', {data: data(), based_on: st.basedOn, reset: reset.checked ? 1 : 0, min: withMin ? min.value.trim().replace(',', '.') : ''});
+      st.basedOn = st.origin = j.id;
+      st.from = 0;
+      st.request = 0;
+      st.saved = data();
+      settled();
+      await refresh();
+      st.setGeo = st.info.published ? st.info.published.geo : st.setGeo;
+      renderStatus();
+      return j.message;
+    });
+  }
+  async function reject() {
+    const reason = node('input', {type: 'text', maxlength: 200});
+    if (!(await ask(null, L.reject, [node('label', {class: 'tele-field'}, node('span', {text: L.reject_reason}), reason)], L.reject))) return;
+    run(async () => {
+      const j = await post('reject', {id: st.from, reason: reason.value});
+      st.from = 0;
+      st.request = 0;
+      await refresh();
+      useSet(st.info.published && st.info.published.data, st.info.published && st.info.published.geo);
+      st.saved = data();
+      st.restored = null;
+      after(true);
+      renderStatus();
+      return j.message;
+    });
+  }
+  async function switchOff() {
+    if (!(await ask(L.switch_off_q, L.switch_off))) return;
+    run(async () => {
+      const j = await post('off');
+      st.basedOn = st.origin = 0;
+      await refresh();
+      return j.message;
+    });
+  }
+  function loadVersion(r) {
+    run(async () => {
+      const j = await get({op: 'version', id: r.id});
+      snapshot();
+      useSet(j.data, j.geo);
+      st.draftId = j.state === 'draft' && (r.mine || admin) ? j.id : 0;
+      if (admin && j.state === 'proposed') { st.from = j.id; st.request = j.request || 0; }
+      after(true);
+      renderStatus();
+      return f('loaded', j.id);
+    });
+  }
+  async function deleteDraft(r) {
+    if (!(await ask(f('delete_q', '#' + r.id), L.del_draft))) return;
+    run(async () => {
+      const j = await post('delete', {id: r.id});
+      if (st.draftId === r.id) st.draftId = 0;
+      await refresh();
+      return j.message;
+    });
+  }
+
+  // a question in a dialog (text, or fields); true when it was confirmed
+  function ask(text, okLabel, parts, title) {
+    return new Promise((done) => {
+      const dlg = node('dialog', {class: 'tele-dialog'});
+      const form = node('form', {method: 'dialog'},
+        title ? node('h2', {text: title}) : null, text ? node('p', {text}) : null, ...(parts || []),
+        node('div', {class: 'tele-buttons'}, node('button', {value: 'ok', class: 'primary'}, okLabel || 'OK'), node('button', {value: 'no', type: 'submit'}, L.cancel)));
+      dlg.append(form);
+      // in the full screen inside it, over the map
+      (document.fullscreenElement || document.webkitFullscreenElement || document.body).append(dlg);
+      dlg.addEventListener('close', () => { done(dlg.returnValue === 'ok'); dlg.remove(); });
+      dlg.showModal();
+    });
+  }
+
+  // closed: the copy of the browser goes with it (the question first when there is unsaved work); the full screen stays
+  async function close() {
+    if (st.saved !== data() && (st.set.tunnels.length || st.set.pads.length) && !(await ask(L.unsaved_q, L.close))) return;
+    st.closed = true;
+    clearTimeout(keepTimer);
+    try {
+      if (KEY) localStorage.removeItem(KEY);
+    } catch (e) { /* no storage */ }
+    removeEventListener('pagehide', keepNow);
+    fullWatch.disconnect();
+    document.removeEventListener('fullscreenchange', syncFull);
+    document.removeEventListener('webkitfullscreenchange', syncFull);
+    unbind();
+    panel.remove();
+    full.classList.remove('tele-full', 'tele-folded');
+    overview.classList.remove('tele-editing');
+    delete box.zsTeleEditor;
+    v.teleEditor = null;
+    relayout();
+  }
+
+  // ---------------- the map: drawing, handles, the mouse and the keys ----------------
+  const world = (e) => {
+    const r = v.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    return {x: (mx - v.W / 2) / v.cam.z + v.cam.x, y: (my - v.H / 2) / v.cam.z + v.cam.y};
+  };
+  // the handles of the selection: [kind, x, y, index]
+  function handles() {
+    const out = [], o = selObj(), s = selShape();
+    if (!o || !s) return out;
+    const px = 1 / v.cam.z;
+    if (s.type === 'circle') out.push(['radius', s.x + s.r, s.y, 0]);
+    else if (s.type === 'rect') {
+      const xs = [s.x, s.x + s.w / 2, s.x + s.w], ys = [s.y, s.y + s.h / 2, s.y + s.h];
+      [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]].forEach(([a, b], k) => out.push(['rect', xs[a], ys[b], k]));
+    } else {
+      s.pts.forEach((p, k) => out.push(['vertex', p[0], p[1], k]));
+      if (s.pts.length < 32) s.pts.forEach((p, k) => { const q = s.pts[(k + 1) % s.pts.length]; out.push(['insert', (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, k]); });
+    }
+    if (st.sel.kind === 'p') {
+      const c = G.centre(s), a = o.angle * Math.PI / 180;
+      out.push(['dial', c.x + Math.cos(a) * 48 * px, c.y - Math.sin(a) * 48 * px, 0]);
+    }
+    return out;
+  }
+  function draw(ctx, z) {
+    v.drawTeleSet(ctx, st.set, z, (it) => !!st.sel && it.kind === st.sel.kind && it.i === st.sel.i);
+    const o = selObj();
+    if (!o) return;
+    const px = 1 / z, s = selShape();
+    ctx.save();
+    if (st.sel.kind === 'p') {
+      const c = G.centre(s);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 48 * px, 0, Math.PI * 2);
+      ctx.setLineDash([4 * px, 4 * px]);
+      ctx.lineWidth = 1.5 * px;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    for (const [kind, x, y, k] of handles()) {
+      const r = (kind === 'insert' ? 3.5 : 5) * px;
+      ctx.beginPath();
+      if (kind === 'dial' || kind === 'radius') ctx.arc(x, y, r + px, 0, Math.PI * 2); else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+      ctx.fillStyle = kind === 'vertex' && k === st.vertex ? o.color : kind === 'insert' ? 'rgba(255, 255, 255, 0.55)' : '#fff';
+      ctx.fill();
+      ctx.lineWidth = 1.5 * px;
+      ctx.strokeStyle = '#111';
+      ctx.stroke();
+      if (kind === 'dial') {
+        ctx.font = 'bold ' + (11 * px) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3 * px;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.strokeText(o.angle + '°', x + 9 * px, y);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(o.angle + '°', x + 9 * px, y);
+      }
+    }
+    ctx.restore();
+  }
+  // what a press at a point takes: a handle of the selection, an exit, a shape
+  function grab(p) {
+    const tol = (HANDLE + 2) / v.cam.z;
+    for (const h of handles()) if (Math.hypot(h[1] - p.x, h[2] - p.y) <= tol) return {kind: h[0], index: h[3]};
+    const hit = G.hit(st.set, p.x, p.y, (HANDLE + 4) / v.cam.z);
+    if (!hit) return null;
+    const exit = hit.out && !G.inside(hit.shape, p.x, p.y);
+    st.sel = {kind: hit.kind, i: hit.i, part: exit ? (hit.part === 'in2' ? 'out2' : 'out') : hit.part};
+    st.vertex = -1;
+    return {kind: exit ? 'exit' : 'move'};
+  }
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const p = world(e), g = grab(p);
+    if (!g) { st.click = {x: e.clientX, y: e.clientY}; return; }
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    v.canvas.setPointerCapture(e.pointerId);
+    v.canvas.focus({preventScroll: true});
+    const s = selShape();
+    st.drag = {id: e.pointerId, kind: g.kind, index: g.index, start: p, moved: false, shape: s ? copy(s) : null};
+    if (g.kind === 'vertex') st.vertex = g.index;
+    renderList();
+    renderFields();
+    v.invalidate();
+  }
+  function onMove(e) {
+    const d = st.drag;
+    if (!d || d.id !== e.pointerId) return;
+    e.stopImmediatePropagation();
+    const p = world(e), free = e.altKey, o = selObj(), s = selShape();
+    if (!o) return;
+    if (!d.moved) {
+      if (Math.hypot(p.x - d.start.x, p.y - d.start.y) * v.cam.z < 2) return;
+      d.moved = true;
+      snapshot();
+      if (d.kind === 'insert') {
+        s.pts.splice(d.index + 1, 0, [r1(p.x), r1(p.y)]);
+        d.kind = 'vertex';
+        d.index += 1;
+        st.vertex = d.index;
+      }
+    }
+    const b = d.shape;
+    if (d.kind === 'move') {
+      // the shape's anchor (a circle's centre, a rectangle's corner, the first corner) lands on the grid
+      const ax = b.type === 'poly' ? b.pts[0][0] : b.x, ay = b.type === 'poly' ? b.pts[0][1] : b.y;
+      const nx = snap(ax + p.x - d.start.x, free), ny = snap(ay + p.y - d.start.y, free);
+      const cur = s.type === 'poly' ? s.pts[0] : [s.x, s.y];
+      moveShape(s, nx - cur[0], ny - cur[1]);
+    } else if (d.kind === 'exit') {
+      const q = st.sel.part === 'out2' ? o.out2 : o.out;
+      q.x = snap(p.x, free);
+      q.y = snap(p.y, free);
+    } else if (d.kind === 'radius') s.r = clamp(snap(Math.hypot(p.x - s.x, p.y - s.y), free), 8, 1024);
+    else if (d.kind === 'vertex') s.pts[d.index] = [snap(p.x, free), snap(p.y, free)];
+    else if (d.kind === 'dial') {
+      const c = G.centre(s);
+      let a = Math.round(Math.atan2(-(p.y - c.y), p.x - c.x) * 180 / Math.PI);
+      if (e.shiftKey) a = Math.round(a / 15) * 15;
+      o.angle = ((a % 360) + 360) % 360;
+    } else if (d.kind === 'rect') {
+      // the handles 0..7 round the rectangle from its top left corner; the other side stays
+      let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+      const k = d.index, sx = snap(p.x, free), sy = snap(p.y, free);
+      if (k === 0 || k === 6 || k === 7) x0 = Math.min(sx, x1 - 8);
+      if (k === 2 || k === 3 || k === 4) x1 = Math.max(sx, x0 + 8);
+      if (k === 0 || k === 1 || k === 2) y0 = Math.min(sy, y1 - 8);
+      if (k === 4 || k === 5 || k === 6) y1 = Math.max(sy, y0 + 8);
+      let w = clamp(x1 - x0, 8, 4096), h = clamp(y1 - y0, 8, 4096);
+      if (s.square) {
+        const side = Math.max(k === 1 || k === 5 ? 0 : w, k === 3 || k === 7 ? 0 : h);
+        w = h = clamp(side, 8, 4096);
+        if (k === 0 || k === 6 || k === 7) x0 = b.x + b.w - w;
+        if (k === 0 || k === 1 || k === 2) y0 = b.y + b.h - h;
+      }
+      Object.assign(s, {x: r1(x0), y: r1(y0), w: r1(w), h: r1(h)});
+    }
+    renderList();
+    v.invalidate();
+  }
+  function onUp(e) {
+    const d = st.drag;
+    if (d && d.id === e.pointerId) {
+      e.stopImmediatePropagation();
+      st.drag = null;
+      after(d.moved || true);
+      return;
+    }
+    if (st.click && Math.hypot(e.clientX - st.click.x, e.clientY - st.click.y) < 4 && st.sel) select(null);
+    st.click = null;
+  }
+  function onWheel(e) {
+    if (!e.altKey || !selShape()) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    change(() => scaleShape(selShape(), e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  }
+  function onKey(e) {
+    const typing = e.target.closest && e.target.closest('input, textarea, select');
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !typing && (key === 'z' || key === 'y')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (key === 'y' || e.shiftKey) redo(); else undo();
+      return;
+    }
+    if (typing || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Escape') {
+      if (st.drag) { st.drag = null; undo(); } else if (st.sel) select(null); else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.target !== v.canvas) return;
+    const s = selShape(), o = selObj();
+    if (!o) return;
+    const step = e.shiftKey ? 10 : 1, d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
+    if (d) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (st.sel.part === 'out' || st.sel.part === 'out2') change(() => { const q = o[st.sel.part]; q.x = r1(q.x + d[0]); q.y = r1(q.y + d[1]); });
+      else if (s.type === 'poly' && st.vertex >= 0) change(() => { const q = s.pts[st.vertex]; s.pts[st.vertex] = [r1(q[0] + d[0]), r1(q[1] + d[1])]; });
+      else change(() => moveShape(s, d[0], d[1]));
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (s.type === 'poly' && st.vertex >= 0) {
+        if (s.pts.length > 3) change(() => { s.pts.splice(st.vertex, 1); st.vertex = -1; });
+      } else removeSel();
+    }
+  }
+  const c = v.canvas;
+  c.addEventListener('pointerdown', onDown, true);
+  c.addEventListener('pointermove', onMove, true);
+  c.addEventListener('pointerup', onUp, true);
+  c.addEventListener('pointercancel', onUp, true);
+  c.addEventListener('wheel', onWheel, {capture: true, passive: false});
+  c.addEventListener('keydown', onKey, true);
+  panel.addEventListener('keydown', onKey);
+  function unbind() {
+    c.removeEventListener('pointerdown', onDown, true);
+    c.removeEventListener('pointermove', onMove, true);
+    c.removeEventListener('pointerup', onUp, true);
+    c.removeEventListener('pointercancel', onUp, true);
+    c.removeEventListener('wheel', onWheel, {capture: true});
+    c.removeEventListener('keydown', onKey, true);
+  }
+
+  // ---------------- the start: the published set, or the proposal of a request the admin opened ----------------
+  async function begin() {
+    await refresh();
+    const p = st.info.published;
+    useSet(p && p.data, p && p.geo);
+    st.basedOn = st.origin = p ? p.id : 0;
+    st.draftId = 0;
+    st.from = 0;
+    st.request = 0;
+    st.saved = data();
+    let text = '';
+    const request = +(button.dataset.teleRequest || 0);
+    if (admin && request > 0) {
+      const r = st.info.versions.find((x) => x.state === 'proposed' && x.request === request);
+      if (r) {
+        const j = await get({op: 'version', id: r.id});
+        useSet(j.data, j.geo);
+        st.from = j.id;
+        st.request = request;
+        text = f('loaded', j.id);
+      }
+    }
+    return text;
+  }
+  // "Discard" of the restored copy: the start again (Ctrl+Z brings the copy back)
+  function discard() {
+    run(async () => {
+      snapshot();
+      st.restored = null;
+      await begin();
+      after(true);
+      renderStatus();
+      keepNow();
+      return '';
+    });
+  }
+  // the copy of the browser back after a reload: its set while it was unsaved (the version it started from may be
+  // superseded since: a warning), its selection
+  function restore(copy) {
+    if (!copy) return false;
+    let back = false;
+    if (copy.dirty && copy.set && Array.isArray(copy.set.tunnels) && Array.isArray(copy.set.pads)) {
+      const p = st.info.published;
+      useSet(copy.set, copy.geo);
+      st.draftId = Math.max(0, +copy.draftId || 0);
+      if (admin && copy.from > 0) { st.from = +copy.from; st.request = +copy.request || 0; }
+      // the copy's work started from copy.basedOn; a publication now goes over the version in force (the warning)
+      st.origin = +copy.basedOn || 0;
+      st.restored = {time: +copy.time || Date.now(), newer: p && p.id !== st.origin ? p : null};
+      back = true;
+    }
+    const s = copy.sel;
+    if (s && typeof s === 'object') {
+      const o = s.kind === 'p' ? st.set.pads[+s.i] : st.set.tunnels[+s.i];
+      const parts = s.kind === 'p' ? ['shape'] : o && o.way === 2 ? ['in', 'out', 'in2', 'out2'] : ['in', 'out'];
+      if (o && parts.includes(s.part)) st.sel = {kind: s.kind === 'p' ? 'p' : 't', i: +s.i, part: s.part};
+    }
+    return back;
+  }
+  after(true);
+  run(async () => {
+    let text = await begin();
+    if (restore(readCopy())) text = '';
+    st.ready = true;
+    after(true);
+    renderStatus();
+    keepNow();
+    panel.scrollIntoView({block: 'nearest'});
+    return text;
+  });
+}
