@@ -675,7 +675,7 @@ begin
   FFightQ := E.FightQueue;
   FFights := TFightWriter.Create(FFightQ, FServerId);
   FFightOn := E.FightLogActive;
-  FFightKeep := E.Cfg.FightLogKeepDays;
+  FFightKeep := FlKeepDays(E.Cfg);
   FFightMax := E.Cfg.FightLogMaxSizeMB;
   FFinalDone := RTLEventCreate;
   FreeOnTerminate := False;
@@ -2408,10 +2408,7 @@ begin
   try
     Connect;
     if Final then
-    begin
-      if FFightOn then
-        FFights.Final(FConn, FFightKeep, FFightMax, FMaxPacket, MonoMs + FL_FINAL_MS);
-    end
+      FFights.Final(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket, MonoMs + FL_FINAL_MS)
     else
       FFights.Pass(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket);
   except
@@ -3286,7 +3283,7 @@ begin
   Batch.SettingsJson := E.SettingsJsonNow;
   Batch.FightOn := E.FightLogActive;
   Batch.FightOps := FlOpsOn(E.Cfg);
-  Batch.FightKeepDays := E.Cfg.FightLogKeepDays;
+  Batch.FightKeepDays := FlKeepDays(E.Cfg);
   Batch.FightMaxMB := E.Cfg.FightLogMaxSizeMB;
   Mirror.Submit(Batch);
   Decided := nil;
@@ -3630,7 +3627,9 @@ var
   n: LongInt;
   Msg: AnsiString;
 begin
-  if (Mirror = nil) or (Owner <> E) or (E.FightQueue = nil) or (E.FightQueue.Count = 0) then
+  { an operation on accounts (a merge, a reset) waits with no fight before it as well }
+  if (Mirror = nil) or (Owner <> E) or (E.FightQueue = nil) or
+     ((E.FightQueue.Count = 0) and not E.FightQueue.HasOps) then
     Exit;
   Mirror.FlushFights(FL_FINAL_MS);
   while Mirror.TakeMessage(Msg) do
@@ -3641,6 +3640,9 @@ begin
     E.FightQueue.AddLost(n);
     E.WriteServer(Format('[ZitroStats] fight log: %d fight(s) could not be written before the stop and are lost', [n]));
   end;
+  if E.FightQueue.HasOps then
+    E.WriteServer('[ZitroStats] fight log: an operation on accounts (a merge or a reset) could not be written before ' +
+      'the stop: its fights in the database stay as they were');
 end;
 
 procedure MirrorShutdown(E: TZSEngine);

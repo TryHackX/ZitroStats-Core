@@ -592,8 +592,6 @@ function setupFavorites() {
           button.setAttribute('aria-label', label + ': ' + f.querySelector('[name=map]').value);
           var row = f.closest('.community-list tr');
           if (row) row.classList.toggle('fav-gone', !j.on);
-          var count = f.closest('.fav-box') && f.closest('.fav-box').querySelector('[data-fav-count]');
-          if (count && typeof j.count === 'number') { count.textContent = favNumber(j.count); count.title = j.count_text || ''; }
         });
         if (typeof j.count === 'number') {
           document.querySelectorAll('[data-fav-count][data-fav-map]').forEach(function (count) {
@@ -802,30 +800,37 @@ document.addEventListener('DOMContentLoaded', function () {
       if (asked) return;
       e.preventDefault();
       var button = e.submitter;
-      // 7.5.0: data-reason names a line to fill in the dialog; it goes in the form's hidden reason
+      // data-reason names a line to fill in the dialog; it goes in the form's hidden reason
       var reason = f.dataset.reason ? f.querySelector('input[type=hidden][name=reason]') : null;
       var opts = {title: f.dataset.title, text: f.getAttribute('data-confirm'), ok: (button ? button.textContent.trim() : '') || f.dataset.ok,
         danger: !f.hasAttribute('data-safe'), field: reason ? {label: f.dataset.reason, max: +(reason.dataset.max || 200)} : null};
-      // 7.5.1: a confirmation of the panel (its guard: the server's name, the password, the captcha) asks in its window
+      // a confirmation of the panel (its guard: the server's name, the password, the captcha) asks in its window
       var guard = f.querySelector('.op-guard[data-guard]');
       (guard ? guardConfirm(f, guard, opts) : askDialog(opts)).then(function (yes) {
         if (!yes) return;
         if (reason) reason.value = opts.value || '';
-        asked = true;
-        if (f.requestSubmit) f.requestSubmit(button || undefined);
-        else {
-          // the button's name and value go with the form as a click would send them
-          if (button && button.name) {
-            var kept = document.createElement('input');
-            kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
-            f.append(kept);
-          }
-          f.submit();
-        }
-        asked = false;
+        submitAccepted(f, button, function (on) { asked = on; });
       });
     });
   });
+  // Sends a form already said yes to: its submit handler lets it through while pass(true) holds (given back also when
+  // the sending throws); the button's name and value go with the form as a click would send them
+  function submitAccepted(f, button, pass) {
+    pass(true);
+    try {
+      if (f.requestSubmit) f.requestSubmit(button || undefined);
+      else {
+        if (button && button.name) {
+          var kept = document.createElement('input');
+          kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
+          f.append(kept);
+        }
+        f.submit();
+      }
+    } finally {
+      pass(false);
+    }
+  }
   // 7.5.1: a form of the panel without a question of its own (Login protection, the changes of Game settings) asks its
   // guard in the window too; data-guard-for names the one button that needs it (the review of the changes does not)
   document.querySelectorAll('form:not([data-confirm])').forEach(function (f) {
@@ -839,17 +844,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var label = button ? button.textContent.trim() : '';
       guardConfirm(f, guard, {title: label, text: guard.dataset.guardText, ok: label, danger: !!button && button.classList.contains('bad')}).then(function (yes) {
         if (!yes) return;
-        asked = true;
-        if (f.requestSubmit) f.requestSubmit(button || undefined);
-        else {
-          if (button && button.name) {
-            var kept = document.createElement('input');
-            kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
-            f.append(kept);
-          }
-          f.submit();
-        }
-        asked = false;
+        submitAccepted(f, button, function (on) { asked = on; });
       });
     });
   });
@@ -863,15 +858,7 @@ document.addEventListener('DOMContentLoaded', function () {
       e.preventDefault();
       askDialog({text: button.getAttribute('data-confirm'), ok: button.textContent.trim(), danger: true}).then(function (yes) {
         if (!yes) return;
-        asked = true;
-        if (f.requestSubmit) f.requestSubmit(button);
-        else {
-          var kept = document.createElement('input');
-          kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
-          f.append(kept);
-          f.submit();
-        }
-        asked = false;
+        submitAccepted(f, button, function (on) { asked = on; });
       });
     });
   });
@@ -1570,18 +1557,21 @@ function setupLists() {
       row.hidden = words !== '' && row.dataset.mlTitle.indexOf(words) < 0;
     });
   }
-  function open(link) {
+  // The frame of a dialog of the lists (of one map, or of the maps chosen): the header with the title and the close
+  // button, a busy body, the search of the lists; closed by its button, a click beside it or Escape, then removed and
+  // back() gives the focus back
+  function frame(extra, text, closeLabel, back) {
     var coarse = window.matchMedia('(pointer:coarse)').matches;
     var dialog = document.createElement('dialog'), head = document.createElement('header'), title = document.createElement('h2');
     var close = document.createElement('button'), body = document.createElement('div');
-    dialog.className = 'ml-dialog' + (coarse ? ' sheet' : '');
+    dialog.className = 'ml-dialog' + extra + (coarse ? ' sheet' : '');
     dialog.setAttribute('aria-labelledby', 'ml-dialog-title');
     title.id = 'ml-dialog-title';
     title.tabIndex = -1;
-    title.textContent = link.getAttribute('title') || '';
+    title.textContent = text;
     close.type = 'button';
     close.className = 'ml-dialog-close';
-    close.setAttribute('aria-label', document.body.dataset.askCancel || 'Close');
+    close.setAttribute('aria-label', closeLabel || 'Close');
     close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
     body.className = 'ml-dialog-body';
     body.setAttribute('aria-busy', 'true');
@@ -1590,10 +1580,15 @@ function setupLists() {
     close.addEventListener('click', function () { dialog.close(); });
     dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
     dialog.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-ml-filter]')) filter(body); });
-    dialog.addEventListener('close', function () { dialog.remove(); if (link.isConnected) link.focus(); }, {once: true});
+    dialog.addEventListener('close', function () { dialog.remove(); back(); }, {once: true});
     document.body.append(dialog);
     dialog.showModal();
     (coarse ? title : close).focus();
+    return {dialog: dialog, title: title, body: body, coarse: coarse};
+  }
+  function open(link) {
+    var fr = frame('', link.getAttribute('title') || '', document.body.dataset.askCancel, function () { if (link.isConnected) link.focus(); });
+    var dialog = fr.dialog, title = fr.title, body = fr.body, coarse = fr.coarse;
     fetch(new URL(link.dataset.lists, location.href).href, {headers: {Accept: 'application/json'}, credentials: 'same-origin'})
       .then(function (r) { return answer(r, 'html'); })
       .then(function (j) {
@@ -1677,7 +1672,7 @@ function setupLists() {
           pin.setAttribute('aria-pressed', j.on ? 'true' : 'false');
           var label = pin.querySelector('span');
           if (label && words2) label.textContent = words2;
-          // 7.5.0: the hearts of the list's page
+          // the hearts of the list's page
           if (typeof j.hearts_text === 'string') document.querySelectorAll('[data-ml-hearts]').forEach(function (n) { n.textContent = j.hearts_text; });
         } else if (form.hasAttribute('data-ml-remove')) {
           // a map taken off a list's page: its row stays faded until the page is opened again
@@ -1704,7 +1699,7 @@ function setupLists() {
   });
   // 7.5.0: following players (lib/follows.php). The button "Follow" of a profile follows the answers of its dialog;
   // the boxes of the account's tab "Followed" are saved as soon as they change (their button stays for no JavaScript)
-  // 7.5.3: only the buttons of that player (a list of players has one on every card)
+  // only the buttons of that player (a list of players has one on every card)
   function followButtons(on, pid) {
     document.querySelectorAll('a.follow-btn[data-follow]').forEach(function (b) {
       if (pid && b.dataset.pid && b.dataset.pid !== String(pid)) return;
@@ -1871,33 +1866,11 @@ function setupLists() {
     function openMany() {
       if (!chosen.size || typeof HTMLDialogElement === 'undefined') return;
       var names = Array.from(chosen.values());
-      var coarse = window.matchMedia('(pointer:coarse)').matches;
-      var dialog = document.createElement('dialog'), head = document.createElement('header'), title = document.createElement('h2');
-      var close = document.createElement('button'), body = document.createElement('div');
-      dialog.className = 'ml-dialog ml-many-dialog' + (coarse ? ' sheet' : '');
-      dialog.setAttribute('aria-labelledby', 'ml-dialog-title');
-      title.id = 'ml-dialog-title';
-      title.tabIndex = -1;
-      title.textContent = bar.dataset.titleText.replace('%s', number(names.length));
-      close.type = 'button';
-      close.className = 'ml-dialog-close';
-      close.setAttribute('aria-label', bar.dataset.closeText || 'Close');
-      close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
-      body.className = 'ml-dialog-body';
-      body.setAttribute('aria-busy', 'true');
-      head.append(title, close);
-      dialog.append(head, body);
-      close.addEventListener('click', function () { dialog.close(); });
-      dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
-      dialog.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-ml-filter]')) filter(body); });
-      dialog.addEventListener('close', function () {
-        dialog.remove();
+      var fr = frame(' ml-many-dialog', bar.dataset.titleText.replace('%s', number(names.length)), bar.dataset.closeText, function () {
         var back = bar.hidden ? toggle : bar.querySelector('[data-ml-add]');
         if (back && back.isConnected && !back.disabled) back.focus(); else toggle.focus();
-      }, {once: true});
-      document.body.append(dialog);
-      dialog.showModal();
-      (coarse ? title : close).focus();
+      });
+      var dialog = fr.dialog, title = fr.title, body = fr.body, coarse = fr.coarse;
       fetch(new URL(bar.dataset.mlBulk, location.href).href, {headers: {Accept: 'application/json'}, credentials: 'same-origin'})
         .then(function (r) { return answer(r, 'html'); })
         .then(function (j) {
@@ -2165,24 +2138,55 @@ document.querySelectorAll('.account-lines.turns').forEach(function (box) {
 // 7.8.0: the answer of the game to the button of a verification e-mail (pages/mail.php mail_verify_answer): asked every
 // second and a half for a minute and a half at most; the page without the script has a link to look again
 document.querySelectorAll('[data-verify-job]').forEach(function (box) {
-  const started = Date.now();
+  // one deadline for the whole wait: reached, the help shows even while a question still hangs, and an answer that
+  // comes after it changes nothing (each question also gives up after 10 s)
+  const deadline = Date.now() + 90000;
+  let over = false;
+  const late = setTimeout(function () {
+    over = true;
+    box.textContent = box.dataset.late;
+    box.className = 'note warn';
+  }, 90000);
   function ask() {
-    fetch(box.dataset.url, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'})
+    if (over) return;
+    const abort = new AbortController(), limit = setTimeout(() => abort.abort(), 10000);
+    fetch(box.dataset.url, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store', signal: abort.signal})
       .then(r => r.ok ? r.json() : null)
       .catch(() => null)
       .then(j => {
+        clearTimeout(limit);
+        if (over) return;
         if (j && j.state === 'done' && typeof j.text === 'string') {
+          over = true;
+          clearTimeout(late);
           box.textContent = j.text;
           box.className = 'note ' + (['ok', 'bad', 'warn'].includes(j.kind) ? j.kind : 'warn');
-        } else if (Date.now() - started < 90000) {
+        } else if (Date.now() < deadline) {
           setTimeout(ask, 1500);
-        } else {
-          box.textContent = box.dataset.late;
-          box.className = 'note warn';
         }
       });
   }
   setTimeout(ask, 800);
+});
+
+// A line of tabs wider than the screen scrolls sideways without a scrollbar: the side with more tabs fades out
+// (style.css .tabs.more-left/.more-right) and the current tab is brought into view. Tab still reaches every tab
+// (the browser scrolls a focused one into view, the fades follow).
+document.querySelectorAll('.tabs').forEach(function (bar) {
+  function edges() {
+    const max = bar.scrollWidth - bar.clientWidth;
+    bar.classList.toggle('more-left', max > 2 && bar.scrollLeft > 2);
+    bar.classList.toggle('more-right', max > 2 && bar.scrollLeft < max - 2);
+  }
+  const on = bar.querySelector('.tab.on, .tab[aria-current]');
+  if (on && bar.scrollWidth > bar.clientWidth) {
+    const r = on.getBoundingClientRect(), b = bar.getBoundingClientRect();
+    if (r.right > b.right) bar.scrollLeft += r.right - b.right + 32;
+    else if (r.left < b.left) bar.scrollLeft -= b.left - r.left + 32;
+  }
+  bar.addEventListener('scroll', edges, {passive: true});
+  window.addEventListener('resize', edges);
+  edges();
 });
 
 // 7.9.0: a time of a run (5:00.322, 1:02:03.456, +0:01.234) tells its seconds in a tooltip, 300.322 s, when the admin
@@ -2213,6 +2217,30 @@ function secTipParts(text) {
   return out;
 }
 const SEC_SKIP = 'script,style,textarea,select,option,noscript,template,pre,svg,[contenteditable],.replay,.sec-tip,[data-no-sec-tip]';
+// The seconds of every time of the page in place of the times (and back), for the keyboard and touch too (a tooltip
+// needs a mouse): one button under the heading (data-sec-label on the body); the choice is kept for the next pages
+let secView = false;
+try { secView = window.localStorage.getItem('zs_sec_view') === '1'; } catch (e) { /* the times as they are */ }
+function secShow(span) {
+  span.textContent = secView ? span.dataset.sec : span.dataset.time;
+  span.title = secView ? span.dataset.time : span.dataset.sec;
+}
+function secToggle() {
+  const label = document.body.dataset.secLabel, head = document.querySelector('#content h1');
+  if (!label || !head || document.querySelector('.sec-toggle')) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn small ghost sec-toggle';
+  b.textContent = label;
+  b.setAttribute('aria-pressed', String(secView));
+  b.addEventListener('click', function () {
+    secView = !secView;
+    b.setAttribute('aria-pressed', String(secView));
+    try { window.localStorage.setItem('zs_sec_view', secView ? '1' : '0'); } catch (e) { /* this page only */ }
+    document.querySelectorAll('.sec-tip').forEach(secShow);
+  });
+  head.after(b);
+}
 function secTipNode(node) {
   const el = node.parentElement, text = node.nodeValue;
   if (!el || el.closest(SEC_SKIP)) return;
@@ -2224,13 +2252,15 @@ function secTipNode(node) {
     if (p[0] > at) bits.append(text.slice(at, p[0]));
     const span = document.createElement('span');
     span.className = 'sec-tip';
-    span.title = p[2];
-    span.textContent = text.slice(p[0], p[1]);
+    span.dataset.time = text.slice(p[0], p[1]);
+    span.dataset.sec = p[2];
+    secShow(span);
     bits.append(span);
     at = p[1];
   });
   if (at < text.length) bits.append(text.slice(at));
   node.replaceWith(bits);
+  secToggle();
 }
 function secTipsIn(root) {
   if (root.nodeType === 3) return secTipNode(root);

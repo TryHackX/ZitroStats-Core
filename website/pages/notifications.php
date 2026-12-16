@@ -44,10 +44,18 @@ function page_notifications(): void
     $where = NOTIFY_SKIP . notifications_where($filter);
     $total = (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), NOTIFY_PER_PAGE);
-    $items = $total ? rows('SELECT * FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' ORDER BY id DESC LIMIT ?, ?', [$owner, $off, $per]) : [];
-    $unseen = array_map('intval', array_column(array_filter($items, static fn(array $n): bool => (int) $n['seen'] === 0), 'id'));
+    // newest first by the time: a grouped notification that came up again (notify_count) is at the top of the first page
+    $items = $total ? rows('SELECT * FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' ORDER BY created DESC, id DESC LIMIT ?, ?', [$owner, $off, $per]) : [];
+    // seen: only the version of a row this page shows (its time and detail) - one grouped meanwhile stays unread
+    $unseen = array_filter($items, static fn(array $n): bool => (int) $n['seen'] === 0);
     if ($unseen) {
-        q('UPDATE zs_web_notifications SET seen=? WHERE owner=UNHEX(?) AND seen=0 AND id IN (' . implode(',', $unseen) . ')', [time(), $owner]);
+        $cond = [];
+        $args = [time(), $owner];
+        foreach ($unseen as $n) {
+            $cond[] = '(id=? AND created=? AND detail=?)';
+            array_push($args, (int) $n['id'], (int) $n['created'], (string) $n['detail']);
+        }
+        q('UPDATE zs_web_notifications SET seen=? WHERE owner=UNHEX(?) AND seen=0 AND (' . implode(' OR ', $cond) . ')', $args);
     }
     $title = t('nt_title');
     page_head($title, 'notifications');

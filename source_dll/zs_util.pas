@@ -108,8 +108,6 @@ function UtcToLocal(const T: TDateTime): TDateTime;
 function SafeDivD(A, B: Double): Double;
 function Ratio(A, B: Double): Double;
 procedure WilsonInterval(Success, Total: Int64; out Lo, Hi: Double);
-function ClampI(V, Lo, Hi: LongInt): LongInt;
-function ClampD(V, Lo, Hi: Double): Double;
 
 implementation
 
@@ -1023,16 +1021,6 @@ begin
   Margin := Z * Sqrt(P * (1 - P) / Total + Z * Z / (4.0 * Total * Total));
   Lo := Max(0, (Centre - Margin) / Den);
   Hi := Min(1, (Centre + Margin) / Den);
-end;
-
-function ClampI(V, Lo, Hi: LongInt): LongInt;
-begin
-  if V < Lo then Result := Lo else if V > Hi then Result := Hi else Result := V;
-end;
-
-function ClampD(V, Lo, Hi: Double): Double;
-begin
-  if V < Lo then Result := Lo else if V > Hi then Result := Hi else Result := V;
 end;
 
 { ---------------- TStrIndex ---------------- }

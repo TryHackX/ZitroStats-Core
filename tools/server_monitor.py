@@ -98,6 +98,9 @@ def antifake(database, minutes, standing=()):
     if r.returncode != 0 or len(row) != 2 or not row[0].lstrip('-').isdigit():
         found['antifake:index'] = 'the AntiFake index cannot be read: %s' % (
             r.stderr.strip() or 'mysql exit %d' % r.returncode)[:120]
+        # a paused archive is not known to be over until it is read: its alarm stays, never a false "cleared"
+        if 'antifake:archive' in standing:
+            found['antifake:archive'] = 'the archive of visits is not checked: the AntiFake index cannot be read'
         return found
     age = int(row[0])
     if age < 0:
@@ -180,6 +183,27 @@ def mail(subject, body, dry):
     return r.returncode == 0
 
 
+def read_state(path, dry_run):
+    """The alarms that stand ({key: time of the last mail}) and '' - or {} and why the file could not be used. A file
+    that is not whole (a restore cut short) or not of that shape is kept aside as <name>.broken-<time>."""
+    if not path.is_file():
+        return {}, ''
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, int) for k, v in data.items()):
+            raise ValueError('not a map of alarms to times')
+        return data, ''
+    except (OSError, ValueError) as e:
+        kept = path.with_name('%s.broken-%d' % (path.name, int(time.time())))
+        if not dry_run:
+            try:
+                path.replace(kept)
+            except OSError:
+                kept = path
+        return {}, ('the state of the monitor (%s) could not be read (%s): the alarms that stood are not known, '
+                    'the file is kept as %s' % (path, str(e)[:80], kept.name))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--disk', type=float, default=90)
@@ -198,8 +222,11 @@ def main():
     a = ap.parse_args()
     host = os.uname().nodename
     state_file = Path(a.state)
-    state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}
+    state, broken = read_state(state_file, a.dry_run)
     problems = disks(a.disk)
+    if broken:
+        # the alarms that stood are not known: none is said to be over, the checks still run and the file is kept
+        problems['monitor:state'] = broken
     required = a.units is not None
     for unit in [u.strip() for u in (a.units if required else DEFAULT_UNITS).split(',') if u.strip()]:
         key = 'unit:' + unit

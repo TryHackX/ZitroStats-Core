@@ -80,13 +80,14 @@ foreach ($functions as $fn) {
         $refused++;
     }
     // the guard comes first: nothing of the function runs before it
-    $body = substr($src, strpos($src, "function $fn("));
+    // AF-14: the source as text, whatever line ends the checkout gave it
+    $body = str_replace("\r\n", "\n", substr($src, strpos($src, "function $fn(")));
     $open = strpos($body, "{\n");
     check(str_starts_with(ltrim(substr($body, $open + 2)), 'af_guard();'), "$fn starts with af_guard()");
 }
 check($refused === count($functions) - count(array_intersect($functions, AFT_PURE)), "all $refused functions that read refuse without an admin");
 foreach (AFT_PURE as $fn) {
-    $body = substr($src, strpos($src, "function $fn("));
+    $body = str_replace("\r\n", "\n", substr($src, strpos($src, "function $fn(")));
     $body = substr($body, (int) strpos($body, "{\n"));
     $body = substr($body, 0, (int) strpos($body, "\n}\n"));
     check(!preg_match('/afq_|af_db\(|\$_SESSION|apcu_/', $body), "$fn reads nothing (a pure helper)");
@@ -183,7 +184,10 @@ $calls = static function (string $file): array {
             $stack[] = ['name' => $tk === '[' ? '[' : ($prev ?? '('), 'arg' => 0, 'key' => null, 'tokens' => 0, 'spread' => false, 'prefix' => false];
         } elseif ($tk === ')' || $tk === ']') {
             $f = array_pop($stack);
-            if ($f !== null && in_array($f['name'], ['t', 'af_lead', 'af_empty'], true) && $f['key'] !== null && (str_starts_with($f['key'], 'af_') || $f['key'] === 'adm_group_antifake')) {
+            // every constant key (a shared one like confirm_cancel too: a missing one shows its name), and the af_ keys
+            // built from a known set
+            if ($f !== null && in_array($f['name'], ['t', 'af_lead', 'af_empty'], true) && $f['key'] !== null
+                && (str_starts_with($f['key'], 'af_') || $f['key'] === 'adm_group_antifake' || !$f['prefix'])) {
                 $out[] = [$f['key'] . ($f['prefix'] ? '*' : ''), $f['arg'], $f['spread']];
             }
         } elseif ($tk === ',' && $stack) {

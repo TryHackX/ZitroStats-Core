@@ -335,6 +335,28 @@ begin
     (DB.Profiles[a]^.Points < 1500));
   Cfg.InactivityMode := 'protection';
 
+  { the places are the ones before the day: inactive accounts at places 1 and 2 pay 220 and 210 in either order }
+  for k := 0 to 1 do
+  begin
+    FreshDB(T0);
+    Cfg.CheckPointsEnabled := False;
+    for i := 1 to 100 do
+      MkPlayer('Rec' + IntToStr(i), 1000, 0);
+    if k = 0 then
+    begin
+      a := Mk('Lead', 3000, 40);
+      c := Mk('Next', 2990, 40);
+    end
+    else
+    begin
+      c := Mk('Next', 2990, 40);
+      a := Mk('Lead', 3000, 40);
+    end;
+    DailyMaintenance(DB, Cfg, Rep);
+    Check(Format('places 1 and 2 pay 220 and 210 whatever the order of the accounts (%d)', [k]),
+      (DB.Profiles[a]^.Points = 3000 - 220) and (DB.Profiles[c]^.Points = 2990 - 210));
+  end;
+
   { a protection day is used only when it spares points: an inactive account at the floor would
     pay nothing anyway, and it keeps its days }
   FreshDB(T0);

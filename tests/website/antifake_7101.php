@@ -194,7 +194,7 @@ foreach ($cm[0] as [$m, $at]) {
     check((bool) preg_match('/af_key_cell\(|af_computer_code\(/', $line), 'a computer printed without its mask near: ' . trim(substr($line, 0, 120)));
 }
 $sql = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake_query.php');
-check(str_contains($sql, "'a.computer, a.computers, a.addresses,") && str_contains($sql, 'SELECT started, seconds, name, address, computer, country,'), 'the queries read the computer');
+check(str_contains($sql, "'a.computer, a.computers, a.addresses,") && str_contains($sql, 'SELECT account_id, started, seconds, name, address, computer, country,'), 'the queries read the computer');
 
 // ---------------- (4) the names of the countries ----------------
 check(count(ZS_COUNTRIES) === 250, 'every code of ISO 3166-1 alpha-2 (249) and XK: ' . count(ZS_COUNTRIES));
@@ -236,7 +236,9 @@ foreach (['lib/antifake_public.php', 'pages/visitors.php', 'pages/privacy.php'] 
 // 7.11.0: a later version keeps the section of 7.10.1
 preg_match("/define\\('ZS_WEB_VERSION', '([0-9.]+)'\\);/", (string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php'), $vm);
 check(version_compare($vm[1] ?? '0', '7.10.1', '>='), 'the website is 7.10.1 or later');
-$en = (string) file_get_contents(AFT_ROOT . '/INSTALL.md');
+// AF-14: INSTALL.md is read as text, whatever line ends the checkout gave it; INSTALL-PL.md and
+// install.py keep CRLF in the package (.gitattributes says so for both)
+$en = str_replace("\r\n", "\n", (string) file_get_contents(AFT_ROOT . '/INSTALL.md'));
 $plText = (string) file_get_contents(AFT_ROOT . '/INSTALL-PL.md');
 check(str_starts_with($en, "# ZitroStats {$vm[1]} installation and upgrade guide\n") && str_contains($en, "\n## Upgrade from 7.10.0 to 7.10.1\n"), 'INSTALL.md: 7.10.1 and its upgrade');
 check(str_contains($plText, "\r\n## ZitroStats {$vm[1]}\r\n") && str_contains($plText, "\r\n## Aktualizacja z 7.10.0 do 7.10.1\r\n")

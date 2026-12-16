@@ -499,21 +499,7 @@ function list_download_zip(array $l): void
     if (!$head && !($slot = download_slot($sid, 'list-transfer-' . $sid, 2, 100, 'list-' . $sid, true, 'list', 1800))) return;
     // 7.5.0: a download from its first byte (not a resumed one) counts once a day for a visitor
     if (!$head && $part[0] === 0) list_hit($l, 'download');
-    session_write_close();
-    while (ob_get_level()) ob_end_clean();
-    @set_time_limit(0);
-    header('Content-Type: application/zip');
-    header('Content-Disposition: attachment; filename="list-' . (int) $l['id'] . '.zip"; filename*=UTF-8\'\'' . rawurlencode(list_file_name($l, 'zip')));
-    header('Accept-Ranges: bytes');
-    header('ETag: ' . $etag);
-    header('Cache-Control: private, no-store');
-    header('X-Robots-Tag: noindex, nofollow');
-    header('X-Accel-Buffering: no');
-    if ($part[0] > 0 || $part[1] < $size - 1) {
-        http_response_code(206);
-        header('Content-Range: bytes ' . $part[0] . '-' . $part[1] . '/' . $size);
-    }
-    header('Content-Length: ' . ($part[1] - $part[0] + 1));
+    zip_download_headers('attachment; filename="list-' . (int) $l['id'] . '.zip"; filename*=UTF-8\'\'' . rawurlencode(list_file_name($l, 'zip')), $etag, $size, $part);
     if ($head) return;
     $sent = 0;
     zip_stored_send($layout, $part[0], $part[1], 1200, 32768, $sent);

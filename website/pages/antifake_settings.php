@@ -550,7 +550,6 @@ function af_multi_groups(): void
 {
     echo af_lead('af_multi_lead_groups');
     $res = af_groups(get_int('page', 1));
-    // 7.12.2: the list in a card, as the other lists of the panel
     echo '<section class="card"><h2>' . site_icon('af_multi') . h(t('af_tab_groups')) . '</h2>';
     if (!$res['rows']) {
         echo af_empty('af_none_groups', af_rules()['report']) . '</section>';

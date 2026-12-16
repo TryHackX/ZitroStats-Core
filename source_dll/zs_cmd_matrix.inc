@@ -1895,27 +1895,20 @@ var
     MaxR := Max(MaxR, Rr);
   end;
 
+  { the same cells and parts as !heatmap (zs_cmd_maps.inc) }
   function ColOfCell(Cc: LongInt): LongInt;
   begin
-    Result := EnsureRange(Round((Cc - MinC) * (COLS - 1) / Max(1, MaxC - MinC)), 0, COLS - 1);
+    Result := HeatSlot(Cc, MinC, MaxC, COLS);
   end;
 
   function RowOfCell(Rr: LongInt): LongInt;
   begin
-    Result := EnsureRange(Round((Rr - MinR) * (ROWS - 1) / Max(1, MaxR - MinR)), 0, ROWS - 1);
+    Result := HeatSlot(Rr, MinR, MaxR, ROWS);
   end;
 
   function Where(Cell: LongInt): AnsiString;
-  const
-    HORIZ: array[0..2] of AnsiString = ('left', 'middle', 'right');
-    VERT: array[0..2] of AnsiString = ('upper', 'central', 'lower');
-  var
-    Cc, Rr: LongInt;
   begin
-    Cc := (Cell mod 4096) - 2048;
-    Rr := (Cell div 4096) - 2048;
-    Result := VERT[EnsureRange((Rr - MinR) * 3 div Max(1, MaxR - MinR + 1), 0, 2)] + ' ' +
-      HORIZ[EnsureRange((Cc - MinC) * 3 div Max(1, MaxC - MinC + 1), 0, 2)] + ' part';
+    Result := HeatPart(Cell, MinC, MaxC, MinR, MaxR);
   end;
 
 begin

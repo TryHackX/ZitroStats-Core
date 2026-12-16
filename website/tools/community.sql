@@ -1,6 +1,7 @@
 -- ZitroStats 7.1.0: favourites, ratings tied to the player's account, limits and moderation.
 -- 7.2.0 adds the players' requests and their notifications (the last three tables).
--- The owner of the database runs this (install.py grants / deploy.py web); the website account gets
+-- The owner of the database runs this (install.py installs it; deploy.py is the operator's own tool, not part of
+-- this package); the website account gets
 -- per-table rights. All times are unix seconds. A map's target is its name in lower case; a run's is
 -- run_id@run_date, as in zs_web_ratings.
 

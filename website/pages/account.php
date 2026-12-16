@@ -546,8 +546,14 @@ function account_lists(array $viewer): void
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
     $page = max(1, get_int('page', 1));
-    [$list, $total] = lists_find(['servers'=>$fs ? [$fs] : array_keys($servers), 'mine'=>$viewer['owner'], 'sort'=>'changed', 'page'=>$page, 'per'=>LISTS_PER_PAGE]);
+    $o = ['servers'=>$fs ? [$fs] : array_keys($servers), 'mine'=>$viewer['owner'], 'sort'=>'changed', 'page'=>$page, 'per'=>LISTS_PER_PAGE];
+    [$list, $total] = lists_find($o);
     $pages = max(1, (int) ceil($total / LISTS_PER_PAGE));
+    // a page past the end (a list was deleted in another tab): the last page, as the directory does (pages/lists.php)
+    if ($page > $pages && $total > 0) {
+        $o['page'] = $page = $pages;
+        [$list] = lists_find($o);
+    }
     $here = h(community_here());
     echo '<h1>' . site_icon('lists') . h(t('ml_mine')) . '</h1><section class="card account-list"><p class="dim small">' . lists_game_hint('ml_account_help', $fs ? [$fs] : array_keys($servers))
         . ' <a href="' . h(url(['p'=>'lists'])) . '">' . h(t('ml_directory')) . '</a></p>';

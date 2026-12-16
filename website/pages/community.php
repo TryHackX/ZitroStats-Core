@@ -82,6 +82,11 @@ function page_community(): void
                         ON DUPLICATE KEY UPDATE hidden=VALUES(hidden), updated=VALUES(updated)', [$viewer['owner'], $hidden, time()]);
                 }
             });
+            // the shared lists made before (fight log, last visitors) are not served again
+            if ($hidden !== null) {
+                require_once __DIR__ . '/../lib/profile_hide.php';
+                profile_hide_bump();
+            }
             $out = ['message'=>t('privacy_saved')];
         } elseif ($op === 'rate_me') {
             // 7.5.0: the switch of the own profile: the others may rate the member's play (off hides the ratings, keeps them)

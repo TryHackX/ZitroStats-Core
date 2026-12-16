@@ -303,19 +303,6 @@ begin
   Result[Length(Result)] := '''';
 end;
 
-function IdList(const Ids: array of LongInt; First, Last: LongInt): AnsiString;
-var
-  k: LongInt;
-begin
-  Result := '';
-  for k := First to Last do
-  begin
-    if Result <> '' then
-      Result := Result + ', ';
-    Result := Result + IntToStr(Ids[k]);
-  end;
-end;
-
 function DecodeP(const Data: AnsiString; var P: TPlayerProfile): Boolean;
 begin
   ClearProfile(P);

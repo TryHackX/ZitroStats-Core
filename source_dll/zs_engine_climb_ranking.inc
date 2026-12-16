@@ -256,6 +256,7 @@ begin
       if ClimbMapListed(k) then
         FClimbDirty.Add(LowerCase(DB.Maps[k].MapName));
   FSeasonCacheId := 0;
+  Inc(FClimbScoreGen);
 end;
 
 procedure TZSEngine.ClimbRankedLater;
@@ -329,6 +330,22 @@ end;
 { the times of one map are worth something else now (a new time, a decision, a difficulty): every
   account keeps the sum of its times, each moved by what its time gained or lost. The place of every
   record of the map on its board is looked up once (PlaceOf: record of the map -> its place) }
+{ [Climb] AutoTier: the points of a map without a tier of its own are worked out again when the attempts or the
+  finishes moved the tier they were worked out with }
+procedure TZSEngine.ClimbAutoTierCheck(const MapName: AnsiString);
+var
+  M: LongInt;
+begin
+  if not Cfg.ClimbAutoTier then
+    Exit;
+  M := DB.FindMap(MapName, False);
+  if (M < 0) or ((DB.Maps[M].ClimbTier >= 1) and (DB.Maps[M].ClimbTier <= 6)) then
+    Exit;
+  if (M <= High(FClimbTierScored)) and (FClimbTierScored[M] = ClimbTierOf(M)) then
+    Exit;
+  ClimbRescoreMap(MapName);
+end;
+
 procedure TZSEngine.ClimbRescoreMap(const MapName: AnsiString);
 var
   Places: TIntArray;
@@ -420,7 +437,15 @@ var
 begin
   M := DB.FindMap(MapName, False);
   FSeasonCacheId:=0;
+  Inc(FClimbScoreGen);
   Tier := ClimbTierOf(M);
+  { the tier these points are worked out with (ClimbAutoTierCheck) }
+  if M >= 0 then
+  begin
+    if M > High(FClimbTierScored) then
+      SetLength(FClimbTierScored, M + 1);
+    FClimbTierScored[M] := Tier;
+  end;
   { [Climb] RankedMaps (7.5.0): a map without points keeps its places and records on its own boards;
     with marked it counts for no maps, records or top 3 places of an account either (with all a map
     marked broken still does, as before). Which maps count changes only through ClimbRankedChanged,

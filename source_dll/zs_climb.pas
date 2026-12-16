@@ -105,7 +105,8 @@ type
       changed, so the boards change too }
     procedure Touch(Place: LongInt; Ranking: Boolean = False);
     procedure Remove(Place: LongInt);
-    procedure RemoveAccount(AccountId: LongInt);
+    { Exists: an heir of a coop run must still have an account (an inactive squad removed one by one) }
+    procedure RemoveAccount(AccountId: LongInt; Exists: TClimbAccountFunc = nil);
     { the account finished a climb map or has a run (an account that only climbs is no short visit) }
     function HasAccount(AccountId: LongInt): Boolean;
     procedure RemoveMap(const MapName: AnsiString);
@@ -166,8 +167,6 @@ function ClimbRunIncludes(const R: TClimbRunRec; AccountId: LongInt): Boolean;
 function FormatClimbTicks(Ticks: LongInt): AnsiString;
 { the difference of two times with its sign: -0.512, +1.034 }
 function FormatClimbDelta(Ticks: LongInt): AnsiString;
-{ a run that goes on, for the HUD: m:ss, or m:ss.d with Tenths }
-function FormatClimbClock(Ticks: LongInt; Tenths: Boolean): AnsiString;
 
 implementation
 
@@ -251,20 +250,6 @@ begin
     Result := Result + Format('%d.%.3d', [Ms div 1000, Ms mod 1000]);
 end;
 
-function FormatClimbClock(Ticks: LongInt; Tenths: Boolean): AnsiString;
-var
-  Sec: LongInt;
-begin
-  if Ticks < 0 then
-    Ticks := 0;
-  Sec := Ticks div TICKS_PER_SECOND;
-  if Sec >= 3600 then
-    Result := Format('%d:%.2d:%.2d', [Sec div 3600, (Sec div 60) mod 60, Sec mod 60])
-  else
-    Result := Format('%d:%.2d', [Sec div 60, Sec mod 60]);
-  if Tenths then
-    Result := Result + '.' + IntToStr((Ticks mod TICKS_PER_SECOND) div 6);
-end;
 
 { ---------------- TClimbMapList ---------------- }
 
@@ -568,7 +553,7 @@ begin
   Release(Place, True);
 end;
 
-procedure TClimbTable.RemoveAccount(AccountId: LongInt);
+procedure TClimbTable.RemoveAccount(AccountId: LongInt; Exists: TClimbAccountFunc);
 var
   i, k, Heir, Place: LongInt;
 begin
@@ -586,7 +571,8 @@ begin
       Heir := -1;
       if FRuns[i].Mode = CLIMB_COOP then
         for k := 0 to High(FRuns[i].Squad) do
-          if (FRuns[i].Squad[k].AccountId > 0) and (FRuns[i].Squad[k].AccountId <> AccountId) then
+          if (FRuns[i].Squad[k].AccountId > 0) and (FRuns[i].Squad[k].AccountId <> AccountId) and
+             (not Assigned(Exists) or (Exists(FRuns[i].Squad[k].AccountId) > 0)) then
           begin
             if Heir < 0 then
               Heir := k;

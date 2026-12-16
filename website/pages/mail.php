@@ -31,8 +31,11 @@ function page_mail(): void
     $posted = array_values(array_filter((array) ($_POST['cats'] ?? []), 'is_string'));
     $kept = array_diff(mail_prefs($viewer['owner'])['cats'], $shown);
     try {
-        mail_prefs_save($viewer, array_merge($kept, array_intersect($posted, $shown)), post_str('account', 24), post_str('paused', 1) === '1');
-        flash('ok', t('mail_pref_saved'));
+        if (mail_prefs_save($viewer, array_merge($kept, array_intersect($posted, $shown)), post_str('account', 24), post_str('paused', 1) === '1')) {
+            flash('ok', t('mail_pref_saved'));
+        } else {
+            flash('bad', t('mail_pref_account_gone'));
+        }
     } catch (Throwable $e) {
         error_log('ZitroStats website: e-mail settings: ' . $e->getMessage());
         flash('bad', t('failed'));

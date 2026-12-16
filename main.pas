@@ -200,15 +200,15 @@ external {$IFDEF WIN32} 'ZS_Climb_GhostTrack@scripts/ZitroStats-Core/zitrostats_
 procedure ZS_Climb_BotResult(Request, Slot: Integer);
 external {$IFDEF WIN32} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_BotResult@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
-{ 7.7.0: the release of the library ('7.7.0'); a library of before 7.7.0 has no such export (delayload: the call
+{ the release of the library (its ZS_VERSION_STR); a library of before 7.7.0 has no such export (delayload: the call
   fails, the start goes on) }
 function ZS_Get_Version(): PChar;
 external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
   ZS_API_VERSION = 29;
-  { 7.7.0: the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.12.0';
+  { the release of this script; the library tells its own (ZS_Get_Version) }
+  ZS_SCRIPT_VERSION = '7.12.3';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -572,6 +572,9 @@ var
   ListCurrent: Integer;
   ListCheckPos: Integer;
   ListReadPos, ListReadReason: Integer;
+  { the copy read is compared with the list once more (-1 = still reading); a list that changed under it is read
+    again, a few times at most }
+  ListVerifyPos, ListRetries: Integer;
   { an admin changed the list (/addmap, /delmap, /loadlist): it is sent at this tick, 0 = no }
   ListResendTick: Integer;
   { ---- [Climb] ---- }
@@ -975,6 +978,15 @@ begin
   HealKits[ID] := 0;
 end;
 
+{ the healing counted since the last sending, for every slot (a reload of the script sends no leave) }
+procedure SendAllHeal(Tick: Integer);
+var
+  i: Integer;
+begin
+  for i := 1 to 32 do
+    SendHeal(i, Tick);
+end;
+
 { Shots, reloads and grenades are read from the ammunition, together with the position the player
   had at that moment. The library uses it for the kill distance, so boosting towards the victim
   after firing does not make a kill look longer. A change of the ammunition goes to the library
@@ -1171,6 +1183,8 @@ procedure RequestMapList(Reason: Integer);
 begin
   if ListReadReason <> MAPLIST_START then ListReadReason := Reason;
   ListReadPos := 0;
+  ListVerifyPos := -1;
+  ListRetries := 0;
 end;
 
 procedure CopyMapListBatch();
@@ -1179,20 +1193,52 @@ var
 begin
   n := Game.MapsList.MapsCount;
   if n < 0 then n := 0;
-  if ListCount <> n then ListReadPos := 0;
+  if ListCount <> n then
+  begin
+    ListReadPos := 0;
+    ListVerifyPos := -1;
+  end;
   if ListReadPos = 0 then
   begin
     ListNames.Clear;
     ListCount := n;
   end;
-  Stop := ListReadPos + MAPLIST_BATCH;
-  if Stop > n then Stop := n;
-  while ListReadPos < Stop do
+  if ListVerifyPos < 0 then
   begin
-    ListNames.Add(Game.MapsList.Map[ListReadPos]);
-    ListReadPos := ListReadPos + 1;
+    Stop := ListReadPos + MAPLIST_BATCH;
+    if Stop > n then Stop := n;
+    while ListReadPos < Stop do
+    begin
+      ListNames.Add(Game.MapsList.Map[ListReadPos]);
+      ListReadPos := ListReadPos + 1;
+    end;
+    if ListReadPos < n then Exit;
+    ListVerifyPos := 0;
   end;
-  if ListReadPos < n then Exit;
+  { read over several ticks: another script may have moved the maps meanwhile, so the copy is compared once more
+    before the library gets it (a mixed copy would hold one map twice and lack another) }
+  Stop := ListVerifyPos + MAPLIST_BATCH;
+  if Stop > n then Stop := n;
+  while ListVerifyPos < Stop do
+  begin
+    if Game.MapsList.Map[ListVerifyPos] <> ListNames.Strings[ListVerifyPos] then
+    begin
+      ListRetries := ListRetries + 1;
+      if ListRetries <= 3 then
+      begin
+        ListReadPos := 0;
+        ListVerifyPos := -1;
+        Exit;
+      end;
+      WriteLn('[ZitroStats_Core] the map list keeps changing while it is read: the copy sent may be mixed');
+      ListVerifyPos := n;
+      Break;
+    end;
+    ListVerifyPos := ListVerifyPos + 1;
+  end;
+  if ListVerifyPos < n then Exit;
+  ListVerifyPos := -1;
+  ListRetries := 0;
   ListCurrent := Game.MapsList.CurrentMapId;
   ListCheckPos := 0;
   ZS_Ev_Map_List(n, ListCurrent, ListReadReason, Game.TickCount, PChar(ListNames.Text));
@@ -3434,6 +3480,8 @@ begin
   ListCurrent := -1;
   ListCheckPos := 0;
   ListReadReason := 0;
+  ListVerifyPos := -1;
+  ListRetries := 0;
   ListResendTick := 0;
   KitPointsRead := False; KitMapActive := False;
   ClimbFlags := 0;
@@ -3565,6 +3613,10 @@ begin
       if Game.RespawnTime = ClimbSetRespawn then
         Game.RespawnTime := ClimbOldRespawn;
       ClimbSaved := False;
+    end;
+    try
+      SendAllHeal(Game.TickCount);
+    except
     end;
     ZS_Shutdown();
   end;

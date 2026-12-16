@@ -44,7 +44,8 @@ function admin_music(): void
     $free = music_disk_free();
     $labels = ['waiting'=>t('music_js_waiting'), 'sending'=>t('music_js_sending'), 'done'=>t('music_js_done'),
         'failed'=>t('music_js_failed'), 'type'=>t('music_js_type'), 'big'=>t('music_too_big_limit', music_size(music_max_bytes())),
-        'remove'=>t('music_js_remove'), 'none'=>t('music_js_none'), 'network'=>t('music_js_network')];
+        'remove'=>t('music_js_remove'), 'none'=>t('music_js_none'), 'network'=>t('music_js_network'),
+        'skipped'=>t('music_js_skipped'), 'again'=>t('music_js_add_again'), 'replace'=>t('music_js_replace')];
     echo '<div class="settings-page"><h1>' . site_icon('music') . h(t('music_title')) . '</h1>'
         . '<p class="dim">' . h(t('music_help')) . '</p>'
         . '<section class="card"><h2>' . site_icon('upload') . h(t('music_upload')) . '</h2>'

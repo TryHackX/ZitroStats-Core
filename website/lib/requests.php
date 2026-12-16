@@ -87,10 +87,14 @@ function request_actor(): array
     return community_actor();
 }
 
-// $sid has a rotation the website changes (its folder and its catalog)
+// $sid has a rotation the website changes (its folder and its catalog with its list of maps). A catalog without the
+// list or with an empty one (a file of another version, one cut short) decides nothing - as the watcher of the rotation
+// takes it (lib/notify_events.php): a request to take a map out is never closed as done by an empty set
 function rotation_ready(int $sid): bool
 {
-    return rotation_dir($sid) !== null && (bool) rotation_catalog($sid);
+    if (rotation_dir($sid) === null) return false;
+    $rows = rotation_catalog($sid)['rows'] ?? null;
+    return is_array($rows) && $rows !== [];
 }
 
 // the rotation of $sid has $map (the letter case aside)
@@ -691,7 +695,12 @@ function notify_count(array $owners, string $kind, int $sid, string $target, cal
             $fresh[] = $owner;
             continue;
         }
-        q('UPDATE zs_web_notifications SET created=?, detail=? WHERE id=?', [time(), mb_substr((string) $detail((string) $r['detail']), 0, 400), (int) $r['id']]);
+        // only while it is still unread: seen meanwhile (the inbox was open), the news gets a row of its own
+        if (q('UPDATE zs_web_notifications SET created=?, detail=? WHERE id=? AND seen=0',
+            [time(), mb_substr((string) $detail((string) $r['detail']), 0, 400), (int) $r['id']])->rowCount() === 0
+            && (int) (val('SELECT seen FROM zs_web_notifications WHERE id=?', [(int) $r['id']]) ?? 1) !== 0) {
+            $fresh[] = $owner;
+        }
     }
     if ($fresh) notify_insert($fresh, $kind, $sid, $target, (string) $detail(''));
 }

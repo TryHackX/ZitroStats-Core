@@ -99,6 +99,29 @@ function zip_stored_layout(array $entries, int $wide = 0xFFFFFFFF, int $many = 0
     return ['entries'=>$entries, 'tail'=>$tail, 'size'=>$offset + strlen($tail)];
 }
 
+// The answer to a download of an archive (pages/allmaps.php, pages/lists.php) up to its data: the session closed,
+// the buffers emptied, the headers of a ZIP of $size with $etag, the byte range $part (download_range) as 206 or the
+// whole file, and Content-Length. $disposition: the Content-Disposition, with the file name each page chooses.
+function zip_download_headers(string $disposition, string $etag, int $size, array $part): void
+{
+    session_write_close();
+    while (ob_get_level()) ob_end_clean();
+    @set_time_limit(0);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: ' . $disposition);
+    header('Accept-Ranges: bytes');
+    header('ETag: ' . $etag);
+    header('Cache-Control: private, no-store');
+    header('X-Robots-Tag: noindex, nofollow');
+    // nginx passes it on as it comes (no copy of gigabytes on its disk), and a slot lasts as long as the transfer
+    header('X-Accel-Buffering: no');
+    if ($part[0] > 0 || $part[1] < $size - 1) {
+        http_response_code(206);
+        header('Content-Range: bytes ' . $part[0] . '-' . $part[1] . '/' . $size);
+    }
+    header('Content-Length: ' . ($part[1] - $part[0] + 1));
+}
+
 // Sends the bytes $first..$last of a stored archive laid out by zip_stored_layout(), for at most $seconds (the
 // time limit of PHP does not count the waiting for the network); a client that takes less than $minRate bytes a
 // second over a minute is let go. $sent: the bytes sent, also when it stops. 'ok', 'changed' when a file changed

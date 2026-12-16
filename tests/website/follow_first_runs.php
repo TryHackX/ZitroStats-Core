@@ -6,9 +6,11 @@
 // state says so: runs), and a 0 not read from them (a follow of before 7.7.0) still starts from now on. SQLite in
 // memory; the owner is kept as text (UNHEX stands in).
 declare(strict_types=1);
-// the flags of the runs as lib/util.php has them (its other functions are not needed)
-preg_match_all('/^const CRF_[A-Z_]+ = \d+;$/m', (string) file_get_contents(__DIR__ . '/../../website/lib/util.php'), $flags);
-eval(implode("\n", $flags[0]));
+// the flags of the runs as lib/util.php has them (its other functions are not needed); read with either line ending,
+// defined without eval
+$util = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/lib/util.php'));
+preg_match_all('/^const (CRF_[A-Z_]+) = (\d+);$/m', $util, $flags, PREG_SET_ORDER);
+foreach ($flags as $f) define($f[1], (int) $f[2]);
 require __DIR__ . '/../../website/lib/follows.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);

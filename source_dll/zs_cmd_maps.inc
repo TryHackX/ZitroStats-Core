@@ -547,6 +547,27 @@ begin
   Out(E, Slot, TrimRight(Line), WHITE);
 end;
 
+{ the heat maps (!heatmap, !playerheatmap): the column or the row of the drawing (N of them) for a cell V of the
+  cells Lo..Hi }
+function HeatSlot(V, Lo, Hi, N: LongInt): LongInt;
+begin
+  Result := EnsureRange(Round((V - Lo) * (N - 1) / Max(1, Hi - Lo)), 0, N - 1);
+end;
+
+{ the part of the map a heat cell (row and column + 2048, row * 4096 + column) lies in: 'upper left part' ... }
+function HeatPart(Cell, MinC, MaxC, MinR, MaxR: LongInt): AnsiString;
+const
+  HORIZ: array[0..2] of AnsiString = ('left', 'middle', 'right');
+  VERT: array[0..2] of AnsiString = ('upper', 'central', 'lower');
+var
+  Cc, Rr: LongInt;
+begin
+  Cc := (Cell mod 4096) - 2048;
+  Rr := (Cell div 4096) - 2048;
+  Result := VERT[EnsureRange((Rr - MinR) * 3 div Max(1, MaxR - MinR + 1), 0, 2)] + ' ' +
+    HORIZ[EnsureRange((Cc - MinC) * 3 div Max(1, MaxC - MinC + 1), 0, 2)] + ' part';
+end;
+
 { Where people die on a map, shrunk to the console. Every character stands for a patch of the map:
   the more kills and deaths happened there, the denser the sign. A and B mark the flag bases once
   main.pas has reported them. }
@@ -578,25 +599,17 @@ var
 
   function ColOfCell(Cc: LongInt): LongInt;
   begin
-    Result := EnsureRange(Round((Cc - MinC) * (COLS - 1) / Max(1, MaxC - MinC)), 0, COLS - 1);
+    Result := HeatSlot(Cc, MinC, MaxC, COLS);
   end;
 
   function RowOfCell(Rr: LongInt): LongInt;
   begin
-    Result := EnsureRange(Round((Rr - MinR) * (ROWS - 1) / Max(1, MaxR - MinR)), 0, ROWS - 1);
+    Result := HeatSlot(Rr, MinR, MaxR, ROWS);
   end;
 
   function Where(Cell: LongInt): AnsiString;
-  const
-    HORIZ: array[0..2] of AnsiString = ('left', 'middle', 'right');
-    VERT: array[0..2] of AnsiString = ('upper', 'central', 'lower');
-  var
-    Cc, Rr: LongInt;
   begin
-    Cc := (Cell mod 4096) - 2048;
-    Rr := (Cell div 4096) - 2048;
-    Result := VERT[EnsureRange((Rr - MinR) * 3 div Max(1, MaxR - MinR + 1), 0, 2)] + ' ' +
-      HORIZ[EnsureRange((Cc - MinC) * 3 div Max(1, MaxC - MinC + 1), 0, 2)] + ' part';
+    Result := HeatPart(Cell, MinC, MaxC, MinR, MaxR);
   end;
 
 begin

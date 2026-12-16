@@ -610,7 +610,8 @@ begin
     if Who <> '' then
       NotFound(E, Slot)
     else if Slot > 0 then
-      Out(E, Slot, 'You have no account here yet. !topme <player> shows the times of another player.', CLR_WARN)
+      { !mytimes opens the times with any TopCommand (!topme is the ranking with TopCommand = points) }
+      Out(E, Slot, 'You have no account here yet. !mytimes <player> shows the times of another player.', CLR_WARN)
     else
       Out(E, Slot, 'Usage: !topmeall [pure|save|coop] <player> [page]', CLR_WARN);
     Exit;
@@ -736,7 +737,7 @@ end;
 
 procedure CmdClimbMapInfo(E: TZSEngine; Slot: LongInt; const Rest: AnsiString);
 var
-  Map, First: AnsiString;
+  Map, First, Line: AnsiString;
   M, Sug, Triers, TriedN, k: LongInt;
   Per: Double;
   Board: TIntArray;
@@ -772,8 +773,14 @@ begin
   Row(E, Slot, ['PURE players: ' + Num(TriedN) + ' tried, ' + Num(Length(Board)) + ' finished',
     'Climbed: ' + FormatDuration(E.DB.Maps[M].ClimbSeconds), 'Loads: ' + Num(E.DB.Maps[M].LoadCount)], COLS3, CLR_ACTIVITY);
   if Length(Board) > 0 then
-    Out(E, Slot, Format('Record: %s by %s', [FormatClimbTicks(E.DB.Climb[Board[0]]^.BestTicks),
-      E.ClimbAccountName(E.DB.Climb[Board[0]]^.AccountId)]), CLR_TOP1);
+  begin
+    Line := Format('Record: %s by %s', [FormatClimbTicks(E.DB.Climb[Board[0]]^.BestTicks),
+      E.ClimbAccountName(E.DB.Climb[Board[0]]^.AccountId)]);
+    { as !wr: a record that waits for a check may still be rejected }
+    if E.DB.Climb[Board[0]]^.Status = CLIMB_PENDING then
+      Line := Line + ' - waits for a check';
+    Out(E, Slot, Line, CLR_TOP1);
+  end;
   Sug := E.ClimbSuggestTier(M, Per, Triers);
   if Sug > 0 then
     Out(E, Slot, Format('Suggested difficulty: %s (%s runs to one finish, %d players tried); the points use %s.',
@@ -998,7 +1005,8 @@ begin
     E.ClimbRescoreMap(E.DB.Maps[M].MapName);
     Out(E, Slot, Format('%s: difficulty %s.', [E.DB.Maps[M].MapName, ClimbTierName(V)]), CLR_GOOD);
   end;
-  E.DB.TouchMap(M);
+  { as a decision of the website: also a map that does not run reaches the next part of the copy }
+  E.ClimbMapChanged(M);
 end;
 
 { accounts in the order of the climb rankings (7.9.0, audit CMD-02: ClimbBefore - the points to a millionth, the records
@@ -1503,7 +1511,12 @@ begin
     Row(E, Slot, ['#' + IntToStr(CR^.RunId), Clip(CR^.MapName, 20), ClimbModeName(CR^.Mode), Clip(CR^.PlayerName, 16),
       FormatClimbTicks(CR^.Ticks), Clip(ClimbFlagsText(CR^.Flags and not CRF_REVIEW), 20), Rep], CLIMB_PENDING_COLS, CLR_WARN);
   end;
-  Out(E, Slot, '/climb_run <id> for the details, /climb_approve <id>, /climb_reject <id> [reason].', CLR_HINT);
+  { as the help says it: with ReviewSource = web the runs are decided on the website }
+  if E.Cfg.ClimbReviewSource = 1 then
+    Out(E, Slot, '/climb_run <id> for the details; the runs are decided on the website here ([Climb] ReviewSource = web).',
+      CLR_HINT)
+  else
+    Out(E, Slot, '/climb_run <id> for the details, /climb_approve <id>, /climb_reject <id> [reason].', CLR_HINT);
   PageHint(E, Slot, Page, Pages, 'runs');
   Remember(E, Slot, QK_CLIMBPENDING, '', Page, Pages);
 end;
@@ -2152,6 +2165,7 @@ var
   Items: TStringArray;
   k, M: LongInt;
   R: PClimbRunRec;
+  Pending: Boolean;
 begin
   Map := E.ClimbDayMap;
   if Map = '' then
@@ -2187,13 +2201,18 @@ begin
     Exit;
   end;
   Items := nil;
+  Pending := False;
   SetLength(Items, Length(Board));
   for k := 0 to High(Board) do
   begin
     R := E.DB.Climb.Run(Board[k]);
-    Items[k] := Format('%d. %s %s', [k + 1, Clip(E.ClimbAccountName(R^.AccountId), 16), FormatClimbTicks(R^.Ticks)]);
+    { a run that waits for a check counts, as in the rankings, but is marked: it may still be rejected }
+    Items[k] := Format('%d. %s %s%s', [k + 1, Clip(E.ClimbAccountName(R^.AccountId), 16), FormatClimbTicks(R^.Ticks),
+      ClimbRunMark(R^)]);
+    Pending := Pending or (R^.Status = CLIMB_PENDING);
   end;
   WrapList(E, Slot, 'Today (PURE): ', Items, CLR_GOOD);
+  ClimbMarksLegend(E, Slot, Pending, False);
 end;
 
 function ClimbCommand(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; const W: TStringArray; const Rest: AnsiString;

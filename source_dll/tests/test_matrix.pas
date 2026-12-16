@@ -1513,7 +1513,9 @@ begin
     L.SaveToFile(Path);
     SetConfigDefaults(C);
     LoadConfigFile(Path, C, Warn);
-    Check('[Matrix] read, the numbers kept in their ranges', not C.MatrixEnabled and (C.MatrixPruneDays = 3650) and
+    { a limit of deleting out of its range deletes nothing until it is fixed (GAME-01); MaxRivals is kept in range }
+    Check('[Matrix] read, MaxRivals kept in its range, a wrong MatrixPruneDays pauses the pruning',
+      not C.MatrixEnabled and (C.MatrixPruneDays = 0) and (zlMatrixPrune in C.LimitBad) and
       not C.MatrixPlayerHeatmap and (C.MatrixMaxRivals = 1) and (Warn.Count = 2));
     Warn.Clear;
     SetConfigDefaults(C);

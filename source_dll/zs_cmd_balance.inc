@@ -106,14 +106,6 @@ begin
     Why := Format('"%s" fits %d players: %s - use the slot number.', [T, Count, Names]);
 end;
 
-{ a player on the server: slot number, #id, exact name, then a unique part of a name }
-function FindPlayerSlot(E: TZSEngine; const Text: AnsiString): LongInt;
-var
-  Why: AnsiString;
-begin
-  Result := ResolvePlayerSlot(E, Text, Why);
-end;
-
 { one line per team: players, average strength, power, chance and score }
 procedure BalTeamLines(E: TZSEngine; Slot: LongInt; const Cands: TBalCandArray; const TeamNo: TBalTeamNos;
   TeamCount: LongInt; const Ch: TBalTeamValues);

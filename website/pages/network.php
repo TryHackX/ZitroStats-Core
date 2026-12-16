@@ -232,7 +232,8 @@ function network_player(): void
     }
     if ($tiles) echo stat_tiles($tiles);
     // one figure over the servers: a part of the statistics (a figure of the activity goes with the activity too)
-    if (isset($hide['stats']) || (isset($hide['activity']) && in_array($metric,ACTIVITY_KEYS,true))) $metric='';
+    if (isset($hide['stats']) || (isset($hide['activity']) && in_array($metric,ACTIVITY_KEYS,true))
+        || (isset($hide['climb']) && in_array($metric,STAT_CARDS['climb'],true))) $metric='';
     if ($metric !== '') {
         $value = val('SELECT '.stat_sql_all($metric).$where,[$source['identity_key']]);
         echo '<section class="card" id="network-stat" tabindex="-1"><h2>'.h(t('st_'.$metric)).' · '.h(stat_fmt($metric,$value)).'</h2>'

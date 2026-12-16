@@ -87,6 +87,15 @@ end;
 { a decision of the website about a map, as /climb_tier, /climb_type, /climb_ranked and /climb_mintime:
   the difficulty 0-6, the kind normal|nade|coop|broken, 1|0 the map gives points, the seconds under
   which a run waits for a check }
+procedure TZSEngine.ClimbMapChanged(M: LongInt);
+begin
+  if (M < 0) or (M >= DB.MapCount) then
+    Exit;
+  DB.TouchMap(M);
+  if FClimbDirty <> nil then
+    FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
+end;
+
 function TZSEngine.ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
 var
   M, V, Old: LongInt;
@@ -489,35 +498,58 @@ end;
 function TZSEngine.ClimbDemoNow: AnsiString;
 var
   SR: TSearchRec;
-  Dir: AnsiString;
-  Best: TDateTime;
+  Dir, Maybe: AnsiString;
+  Best, MaybeAt: TDateTime;
   Age: TDateTime;
 begin
   Result := FDemoFile;
   if (Result <> '') or ((FDemoLookMs <> 0) and (MonoMs - FDemoLookMs < 30000)) then
+  begin
+    if Result = '' then
+      Result := FDemoMaybe;
     Exit;
+  end;
   FDemoLookMs := MonoMs;
   Dir := IncludeTrailingPathDelimiter(ResolvePath(Cfg.ClimbDemoPath));
   Best := 0;
+  Maybe := '';
+  MaybeAt := 0;
   if FindFirst(Dir + '*.sdm', faAnyFile, SR) = 0 then
   try
     repeat
-      { 7.7.0: the demo of this map by its whole name (AutoRecord: yyyy-mm-dd_hh-nn-ss_<map>.sdm), not any
-        name that holds it: climb_one must not take the demo of climb_one_extra recorded a moment before }
+      { the demo of this map by its whole name (AutoRecord: yyyy-mm-dd_hh-nn-ss_<map>.sdm), not any name that holds
+        it: climb_one must not take the demo of climb_one_extra recorded a moment before }
       if (SR.Attr and faDirectory <> 0) or not IsAutoDemoName(SR.Name) or
          not SameText(Copy(SR.Name, 21, Length(SR.Name) - 24), Match.MapName) then
         Continue;
-      Age := FileDateToDateTime(SR.Time);
-      if (Age >= FDemoMapTime - 2 / 1440) and (Age >= Best) then
+      { begun with this map, by the time in its name: the demo of the same map played before may have been
+        closed (and so written) a moment ago }
+      Age := AutoDemoTime(SR.Name);
+      if (Age >= FDemoMapTime - 30 / 86400) and (Age >= Best) then
       begin
         Best := Age;
         Result := SR.Name;
-      end;
+      end
+      else if FileDateToDateTime(SR.Time) >= FDemoMapTime - 2 / 1440 then
+        { written lately but begun before: the demo of this map after a reload of the script in its middle, or the
+          one of the play before; taken only while there is no other, and looked for again }
+        if AutoDemoTime(SR.Name) >= MaybeAt then
+        begin
+          MaybeAt := AutoDemoTime(SR.Name);
+          Maybe := SR.Name;
+        end;
     until FindNext(SR) <> 0;
   finally
     FindClose(SR);
   end;
-  FDemoFile := Result;
+  FDemoMaybe := '';
+  if Result <> '' then
+    FDemoFile := Result
+  else
+  begin
+    FDemoMaybe := Maybe;
+    Result := Maybe;
+  end;
 end;
 
 { <DataPath>climb/demo_caps.txt: the demos of the server seen from their start and the captures made in each }
@@ -606,6 +638,9 @@ begin
   DemoCapsLoad;
   Changed := False;
   Dir := IncludeTrailingPathDelimiter(ResolvePath(Cfg.ClimbDemoPath));
+  { a directory that cannot be read now is not an empty one: nothing is deleted and the counts of captures stay }
+  if not DirectoryExists(Dir) then
+    Exit;
   Keep := TStringList.Create;
   Present := TStringList.Create;
   try
@@ -644,12 +679,14 @@ begin
     finally
       FindClose(SR);
     end;
-    for k := FDemoCaps.Count - 1 downto 0 do
-      if Present.IndexOf(FDemoCaps.Names[k]) < 0 then
-      begin
-        FDemoCaps.Delete(k);
-        Changed := True;
-      end;
+    { a scan that saw no demo at all (a directory that came back empty for a while) forgets nothing }
+    if Present.Count > 0 then
+      for k := FDemoCaps.Count - 1 downto 0 do
+        if Present.IndexOf(FDemoCaps.Names[k]) < 0 then
+        begin
+          FDemoCaps.Delete(k);
+          Changed := True;
+        end;
   finally
     Present.Free;
     Keep.Free;

@@ -146,6 +146,9 @@ if (!isset($opts['prune'])) {
             if ($src === null || (int) @filesize($src[0]) !== (int) $index['sizes'][$i] || (int) @filemtime($src[0]) !== (int) $index['times'][$i]) continue;
             $fact = [(int) $index['sizes'][$i], (int) $index['times'][$i], 0, 0, -1];
             $bytes = $index['sizes'][$i] <= PMS_MAX_BYTES ? @file_get_contents($src[0]) : false;
+            // a file that could not be read now (a disk error) is no broken map: no measure is kept, it is read again
+            // at the next run (and the view may take the rotation's meanwhile)
+            if ($bytes === false && $index['sizes'][$i] <= PMS_MAX_BYTES) continue;
             if (is_string($bytes)) {
                 try {
                     $d = pms_details($bytes);

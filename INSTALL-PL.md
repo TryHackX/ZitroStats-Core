@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.12.2
+## ZitroStats 7.12.3
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,16 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.12.2 do 7.12.3
+
+Zmieniają się biblioteka, `main.pas`, strona i narzędzia (konsola pokazuje `[ZitroStats] 7.12.3 started`). Baza danych i jej uprawnienia zostają jak w 7.12.0.
+
+1. Zatrzymaj każdą grę, gdy nie ma na niej graczy (albo przy restarcie), uruchom `upgrade-game` (ręcznie: wymień `zitrostats_dll.dll` / `zitrostats_dll.so` i `main.pas` oraz usuń `main.psb`) i uruchom ją ponownie; biblioteka i `main.pas` działają tylko razem.
+2. Wymień pliki strony; `lib/lang_7123.php` jest nowy. Nie ma SQL do uruchomienia ani nowych uprawnień do nadania.
+3. Uruchom ponownie proces w tle AntiFake (`zitrostats-antifake`), proces poczty (`zitrostats-mail`), procesy rotacji map i serwer archiwów (`zitrostats-pack`), a potem przeładuj PHP-FPM.
+
+**Co się zmienia.** Poprawki z audytu całego kodu. Limit przechowywania, który jest błędny, pusty albo spoza zakresu (`[FightLog] KeepDays` i `MaxSizeMB`, nieznany klucz w `[FightLog]`, `BackupKeep`, `BackupDays`, `MatrixPruneDays`, `MatrixMapPruneDays`, `[Climb] DemoKeepDays`), nie jest już przycinany do granicy: nic nie jest usuwane do czasu poprawki, konsola podaje klucz, a `/zs_status` pokazuje wstrzymanie. `/zs_reload` zostawia poprzednie poprawne limity i odmawia zmiany `[MySQL] ServerID`, `Host`, `Port` albo `Database`, która wymaga restartu (użytkownik i hasło mogą się zmienić). Zalecany jest AntiFake 2.2.1; jego nowy `antifake.pas` wymaga jego nowej biblioteki, więc wymień oba razem.
 
 ## Aktualizacja z 7.12.1 do 7.12.2
 
@@ -411,7 +421,17 @@ sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php /var
 
 Polecenie wypisuje powody, konta i wiersze do usunięcia oraz znacznik; to samo polecenie z `--token=<znacznik>` zapisuje zgodę, a działająca usługa wykonuje ją przy najbliższym przebiegu. `--archive-reset` (tak samo z własnym znacznikiem) opróżnia archiwum – gdy bazę AntiFake założono od nowa albo przy rezygnacji z archiwum; sumy okresów zostają. `--archive-import=old.json` dopisuje wizyty ze starszej kopii bazy AntiFake wczytanej do jednorazowej MariaDB (`old.json`: host, port, name, user i pass tej kopii); najpierw zatrzymaj usługę.
 
-**Kopie i odtwarzanie.** Archiwum nie da się odbudować z AntiFake: zrzut bazy AntiFake musi zawierać `afa_*` z danymi. Indeks (`afx_*` poza dziennikiem `afx_audit`) może być zrzucany jako sam schemat: `--rebuild` zbuduje go ponownie. Po odtworzeniu nadaj ponownie prawa AntiFake (`install.py antifake`), potem uruchom `--rebuild`. Odtwarzać można na dwa sposoby:
+**Kopie i odtwarzanie.** Archiwum nie da się odbudować z AntiFake: zrzut bazy AntiFake musi zawierać `afa_*` z danymi. Tabele indeksu (`afx_*` poza `afx_audit`, `afx_state` i `afx_jobs`) mogą być zrzucane jako sam schemat: `--rebuild` zbuduje je ponownie. `afx_audit` (dziennik wglądów), `afx_state` (przełączniki zastosowane przez proces w tle: „Ostatni goście”, „Moje dane”, mapowanie serwerów) i `afx_jobs` (kolejka zleceń panelu) zrzucaj z danymi: `--rebuild` ich nie tworzy, a bez nich obie funkcje publiczne są wyłączone do ponownego wysłania ustawień, a czekające zlecenia przepadają.
+
+Odtwarzanie krok po kroku:
+
+1. Przedtem zatrzymaj proces w tle (`systemctl stop zitrostats-antifake`), żeby nie brał zleceń; zanotuj w **AntiFake → System** przełączniki, mapowanie serwerów i czekające zlecenia (przełączniki, których chce panel, są w `antifake.json` w katalogu danych strony, poza bazą).
+2. Odtwórz bazę (niżej), potem nadaj ponownie prawa AntiFake (`install.py antifake`).
+3. Uruchom `--rebuild` przy zatrzymanym procesie w tle, potem go uruchom.
+4. Gdy panel pokazuje ustawienia jako niezastosowane, naciśnij **Wyślij ponownie**; potem sprawdź mapowanie serwerów i czy „Ostatni goście” i „Moje dane” są włączone jak wcześniej.
+5. Zlecenia czekające przed odtworzeniem: porównaj z listą zleceń po treści i wyniku i zleć ponownie tylko te, których efektu brak – nigdy nie powtarzaj zlecenia na ślepo (wykonane sprawdzenie czy usunięcie zostaje wykonane).
+
+Odtwarzać można na dwa sposoby:
 
 - **Po awarii** (nie ma czego ratować): wszystko ze zrzutu, razem z `afa_*`. Archiwum cofa się razem z AntiFake i się nie wstrzymuje; wizyty z czasu między zrzutem a awarią przepadają.
 - **Cofnięcie danych AntiFake przy sprawnym archiwum:** najpierw osobno zrzuć sześć tabel `afa_visits`, `afa_days`, `afa_totals`, `afa_accounts`, `afa_gaps` i `afa_state`, odtwórz bazę, wczytaj te sześć z powrotem i uruchom proces w tle: archiwum zachowuje wizyty sprzed cofnięcia, wstrzymuje się (`pause_source`) i sprawdza numery kont, zanim poprosi o `--archive-accept`.
@@ -447,12 +467,11 @@ COMMIT;
 5. Uruchom gry. `/statusa #N` pokazuje puste konto, a `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` – wszędzie `verdict = 0` i `decided_by = 'forget'`. Archiwum pustego konta proces w tle usuwa sam: po jednym przebiegu (**AntiFake → System → Indeks** aktualny) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` i to samo dla `afa_days` dają 0, a dziennik panelu pokazuje usunięcie. Jeśli nie dają 0, gra dopisała konto z powrotem: powtórz krok 4 przy działającym procesie w tle.
 6. Lokalne kopie gier (`nickreg/backup/antifake-*.dat`) trzymają dane do czasu rotacji; w razie potrzeby usuń je ręcznie – kosztem tych kopii awaryjnych.
 7. Kopie zapasowe trzymają dane, dopóki nie wygasną: zapisz datę, po której żadna kopia ich nie zawiera. Odtworzenie starszej kopii przywraca dane (zob. [Kopie i odtwarzanie](#archiwum-wizyt)).
-8. Jeśli prośba obejmuje statystyki, zresetuj albo usuń gracza w **Admin → Dane serwera**.
-9. Tam, gdzie gra prowadzi dziennik walk (`[FightLog]`, 7.12.0), usuń także walki konta, na każdym serwerze, na którym konto ma profil (`:sid` to ServerID, `:pid` numer profilu, jak pokazuje go **Admin → Dane serwera**), przy zatrzymanych grach, jako właściciel bazy, w bazie strony:
+8. Tam, gdzie gra prowadzi dziennik walk (`[FightLog]`, 7.12.0), usuń walki konta **przed** resetem z kroku 9, na każdym serwerze, na którym konto ma profil (`:sid` to ServerID, `:pid` numer profilu, jak pokazuje go **Admin → Dane serwera**), przy zatrzymanych grach, jako właściciel bazy, w bazie strony:
 
 ~~~sql
-DELETE FROM zs_fights WHERE server_id = :sid AND victim_id = :pid;
-UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id = :pid;
+DELETE FROM zs_fights WHERE server_id = :sid AND victim_id IN (:pid, -:pid);
+UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id IN (:pid, -:pid);
 INSERT INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, done, at_time)
   SELECT server_id, :pid, :pid, newest_id, 0, 1, 1, NOW() FROM zs_fight_state WHERE server_id = :sid
   ON DUPLICATE KEY UPDATE new_id = 0, hide_name = 1, done = 1;
@@ -460,8 +479,9 @@ UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_
        bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
 ~~~
 
-   Jego śmierci znikają; w walkach, które wygrał, zabójca staje się usuniętym graczem, a wiersz `zs_fight_accounts` (`hide_name = 1`) sprawia, że strona pokazuje go tak również wewnątrz cudzych walk, których zapisy trzymają jego nazwę, dopóki nie wygasną (`KeepDays`). Walki nowsze niż najnowsza w tej chwili nie są objęte. Zrzut bez wierszy `zs_fights` nie trzyma walk; zrobiony z nimi trzyma jego walki, dopóki nie wygaśnie (krok 7).
-9. Zapisz datę i numer konta – nic więcej – w rejestrze próśb (to lista do powtórzenia po każdym odtworzeniu) i odpowiedz graczowi: co usunięto i kiedy wygasną kopie.
+   Jego śmierci znikają; w walkach, które wygrał, zabójca staje się usuniętym graczem, a wiersz `zs_fight_accounts` (`hide_name = 1`) sprawia, że strona pokazuje go tak również wewnątrz cudzych walk, których zapisy trzymają jego nazwę, dopóki nie wygasną (`KeepDays`); ten wiersz ma pierwszeństwo przed wcześniejszym resetem tego konta. Walki nowsze niż najnowsza w tej chwili nie są objęte. Reset trzyma numer konta w walkach jako liczbę ujemną (stąd `-:pid`); reset wykonany biblioteką 7.12.0–7.12.2 zostawił tam 0, więc takich walk zapytanie nie znajdzie, a listy walk pokazują w nich zapisaną nazwę, dopóki nie wygasną (`KeepDays`). Zrzut bez wierszy `zs_fights` nie trzyma walk; zrobiony z nimi trzyma jego walki, dopóki nie wygaśnie (krok 7).
+9. Jeśli prośba obejmuje statystyki, zresetuj albo usuń gracza w **Admin → Dane serwera** (dopiero po kroku 8).
+10. Zapisz datę i numer konta – nic więcej – w rejestrze próśb (to lista do powtórzenia po każdym odtworzeniu) i odpowiedz graczowi: co usunięto i kiedy wygasną kopie.
 
 Procedura nie usuwa lokalizacji adresów (`af_db_geo`: same nie wskazują osoby; AntiFake usuwa je według `GeoKeepDays`), dziennika panelu (numery kont i wartości w masce) ani zbiorczych liczb okresów (`afa_totals`: liczby bez kont).
 

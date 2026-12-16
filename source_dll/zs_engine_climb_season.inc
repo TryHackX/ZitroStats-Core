@@ -109,8 +109,22 @@ end;
 
 { 7.9.0 (audit CMD-05): the board of the day, the week or the month on a climb server (!topday, !topweek, !topmonth) }
 function TZSEngine.ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
+var
+  k: LongInt;
 begin
+  { the next page of the same board does not read the whole history of runs again }
+  for k := 0 to High(FBoardCache) do
+    if (FBoardCache[k].AtMs <> 0) and (FBoardCache[k].Since = Since) and (FBoardCache[k].Rev = DB.Climb.RunRevision) and
+       (FBoardCache[k].Gen = FClimbScoreGen) and (MonoMs - FBoardCache[k].AtMs < 60000) then
+      Exit(FBoardCache[k].Board);
   Result := ClimbBoardOf(Since, False);
+  k := FBoardNext;
+  FBoardNext := (FBoardNext + 1) mod Length(FBoardCache);
+  FBoardCache[k].Since := Since;
+  FBoardCache[k].Rev := DB.Climb.RunRevision;
+  FBoardCache[k].Gen := FClimbScoreGen;
+  FBoardCache[k].AtMs := MonoMs;
+  FBoardCache[k].Board := Result;
 end;
 
 function TZSEngine.ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;

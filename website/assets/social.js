@@ -1269,7 +1269,9 @@
     if (!list || a.getAttribute('aria-busy') === 'true') return;
     var shown = Array.prototype.map.call(list.querySelectorAll(':scope > article.cmt'), function (x) { return x.dataset.cmt; });
     a.setAttribute('aria-busy', 'true');
-    ask(talkUrl({f: 'cmt_more', kind: sec.dataset.cmtKind, target: sec.dataset.cmtTarget, sort: sec.dataset.cmtSort || '', exclude: shown.join(',')}))
+    // the last thread shown is where the next ones start (in the order of the list); the list itself for an older server
+    ask(talkUrl({f: 'cmt_more', kind: sec.dataset.cmtKind, target: sec.dataset.cmtTarget, sort: sec.dataset.cmtSort || '',
+      after: shown.length ? shown[shown.length - 1] : '', exclude: shown.join(',')}))
       .then(function (j) {
         var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
         list.append(frag);
@@ -1510,6 +1512,7 @@
   function pulse() {
     if (!D.signed || !(+D.live > 0)) return;
     var me = Math.random().toString(36).slice(2), period = Math.max(15, +D.live) * 1000, timer = 0, stopped = false, first = period;
+    var asked = 0, busy = 0, shownAt = 0;
     function rank() {
       var ua = navigator.userActivation;
       return (document.hidden ? 0 : 2) + (!ua || ua.hasBeenActive ? 1 : 0);
@@ -1528,17 +1531,33 @@
         if (l && l.id === me) forget('pulse');
       } catch (e) { /* nothing to give back */ }
     }
+    // the counts of the newest question shown so far (its time of asking, also for the other tabs): an answer that
+    // comes late never puts older counts back
+    function show(j, at) {
+      if (at < shownAt) return false;
+      shownAt = at;
+      applyPulse(j);
+      return true;
+    }
     function tick() {
       clearTimeout(timer);
       timer = setTimeout(tick, period);
       if (stopped || (document.hidden && !snd.cfg) || !lease()) return;
+      // one question at a time (one that hangs for two periods is given up)
+      if (busy && Date.now() - busy < period * 2) return;
+      var seq = ++asked, at = Date.now();
+      busy = at;
       ask(talkUrl({f: 'pulse'})).then(function (j) {
-        applyPulse(j);
-        keep('pulse_data', JSON.stringify({at: Date.now(), d: j}));
+        if (seq !== asked) return;
+        busy = 0;
+        if (!show(j, at)) return;
+        keep('pulse_data', JSON.stringify({at: at, d: j}));
         if (!j.signed) stopped = true;
         // what came is heard in the tab that asked (lib/sounds.php)
         sndObserve(j);
       }).catch(function (err) {
+        if (seq !== asked) return;
+        busy = 0;
         // 7.7.0 (audit WWW-13): a 503 of a database away for a moment asks again later (four periods, at least what it
         // asked for); only a sign-out or the community switched off end it
         if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) stopped = true;
@@ -1548,7 +1567,10 @@
     }
     window.addEventListener('storage', function (e) {
       if (e.key !== 'zs_pulse_data' || !e.newValue) return;
-      try { applyPulse(JSON.parse(e.newValue).d); } catch (x) { /* a broken entry: the next one comes */ }
+      try {
+        var p = JSON.parse(e.newValue);
+        show(p.d, +p.at || 0);
+      } catch (x) { /* a broken entry: the next one comes */ }
     });
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) { release(); return; }

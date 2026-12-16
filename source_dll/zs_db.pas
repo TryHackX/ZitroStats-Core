@@ -999,7 +999,7 @@ begin
   { its records on the maps go, and so do the rival entries that name it (at EndBulkDelete when
     many accounts go at once) }
   PM.RemoveAccount(Profiles[Index]^.ID, FSyncQuiet > 0, FBulkDelete);
-  Climb.RemoveAccount(Profiles[Index]^.ID);
+  Climb.RemoveAccount(Profiles[Index]^.ID, @AccountExists);
   Inc(FKeyVersion);
   FreeProfile(Profiles[Index]);
   Inc(FHoles);

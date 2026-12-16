@@ -485,6 +485,7 @@ var
   Excess, Take, Part: Int64;
   UsedDay: array of Boolean;
   Taken: array of Int64;
+  Plan: array of LongInt;
 begin
   FillChar(Rep, SizeOf(Rep), 0);
   NowT := DB.NowValue;
@@ -527,8 +528,12 @@ begin
   if ((Mode = 'protection') or (Mode = 'decay')) and (Rep.Accounts >= Cfg.BalanceMinAccounts) and
      (Gate >= Cfg.BalanceMinRecipients) then
   begin
+    { every loss is worked out from the places before the day: one taken first would move the next account up a
+      place and change its loss with the order of the accounts }
+    SetLength(Plan, DB.ProfileCount);
     for i := 0 to DB.ProfileCount - 1 do
     begin
+      Plan[i] := 0;
       P := DB.Profiles[i];
       if (P = nil) or (P^.LastPlayedTime <= 0) or IsActiveAccount(P^, NowT, Cfg.InactivityDays) then
         Continue;
@@ -552,10 +557,11 @@ begin
       end
       else
         Loss := Max(1, (P^.Points - Cfg.BalanceFloorPoints) * 2 div 100);
-      Loss := Min(Loss, P^.Points - Cfg.BalanceFloorPoints);
-      if Loss > 0 then
-        Inc(Rep.Collected, -AddPoints(DB, i, -Loss, Cfg.BalanceFloorPoints));
+      Plan[i] := Min(Loss, P^.Points - Cfg.BalanceFloorPoints);
     end;
+    for i := 0 to DB.ProfileCount - 1 do
+      if (Plan[i] > 0) and (DB.Profiles[i] <> nil) then
+        Inc(Rep.Collected, -AddPoints(DB, i, -Plan[i], Cfg.BalanceFloorPoints));
     Rep.Paid := Distribute(DB, Recipients, Rep.Collected, Cfg.BalanceMaxPayout);
   end;
 

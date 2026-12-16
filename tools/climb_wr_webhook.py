@@ -17,6 +17,7 @@ service that drops a repeated key (Discord does not use it).
   python3 climb_wr_webhook.py [--config FILE] [--state FILE] [--dry-run]
 """
 import argparse
+import email.utils
 import json
 import subprocess
 import sys
@@ -80,6 +81,22 @@ def message(r, cfg):
     return {'content': text, 'allowed_mentions': {'parse': []}}
 
 
+def retry_after(value):
+    """The wait a 429 asks for, 0..10 s: Retry-After as seconds or as an HTTP date; anything else waits 2 s."""
+    value = (value or '').strip()
+    try:
+        wait = float(value)
+    except ValueError:
+        try:
+            when = email.utils.parsedate_to_datetime(value)
+            wait = when.timestamp() - time.time()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            wait = 2.0
+    if wait != wait:  # NaN
+        wait = 2.0
+    return max(0.0, min(10.0, wait))
+
+
 def post(url, payload, key=None):
     headers = {'Content-Type': 'application/json', 'User-Agent': 'ZitroStats-WR-Webhook/7.0'}
     if key:
@@ -90,7 +107,7 @@ def post(url, payload, key=None):
             return 200 <= resp.status < 300
     except urllib.error.HTTPError as e:
         if e.code == 429:
-            time.sleep(min(10.0, float(e.headers.get('Retry-After') or 2)))
+            time.sleep(retry_after(e.headers.get('Retry-After')))
         print('webhook answered %d' % e.code, file=sys.stderr)
         return False
     except OSError as e:

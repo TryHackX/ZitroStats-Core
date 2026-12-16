@@ -4,6 +4,9 @@
 *.dll binary
 *.so binary
 *.woff2 binary
+# the package keeps CRLF in these two whatever the checkout does (AF-14; tests/website/antifake_m2.php, antifake_7101.php)
+install.py text eol=crlf
+INSTALL-PL.md text eol=crlf
 # 7.10.0: AntiFake's fixtures of its record format, byte for byte as AntiFake writes them (TEST-03)
 tests/website/fixtures/antifake/** -text
 # 7.12.0: the golden records of the fight log, byte for byte as the library packs them (KL-22)

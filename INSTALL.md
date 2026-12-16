@@ -1,8 +1,18 @@
-# ZitroStats 7.12.2 installation and upgrade guide
+# ZitroStats 7.12.3 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.12.2 to 7.12.3
+
+The library, `main.pas`, the website and the tools change (the console shows `[ZitroStats] 7.12.3 started`). The database and its grants stay as in 7.12.0.
+
+1. Stop each game while it has no players (or at a restart), run `upgrade-game` (by hand: replace `zitrostats_dll.dll` / `zitrostats_dll.so` and `main.pas` and delete `main.psb`) and start it again; the library and `main.pas` only work together.
+2. Replace the website files as in [Updating just the website](#updating-just-the-website); `lib/lang_7123.php` is new. There is no SQL to run and there are no new grants to apply.
+3. Restart the AntiFake worker (`zitrostats-antifake`), the mail worker (`zitrostats-mail`), the map rotation workers and the archive server (`zitrostats-pack`), and reload PHP-FPM.
+
+**What changes.** The fixes of an audit of the whole code. A retention limit that is wrong, empty or out of its range (`[FightLog] KeepDays` and `MaxSizeMB`, an unknown key of `[FightLog]`, `BackupKeep`, `BackupDays`, `MatrixPruneDays`, `MatrixMapPruneDays`, `[Climb] DemoKeepDays`) no longer falls back to a bound: nothing is trimmed until it is fixed, the console names the key and `/zs_status` shows the pause. `/zs_reload` keeps the previous valid limits and refuses a change of `[MySQL] ServerID`, `Host`, `Port` or `Database`, which needs a restart (the user and the password may change). AntiFake 2.2.1 is recommended; its new `antifake.pas` needs its new library, so replace the two together.
 
 ## Upgrade from 7.12.1 to 7.12.2
 
@@ -422,7 +432,17 @@ sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php /var
 
 It prints the reasons, the accounts and rows that would go and a token; the same command with `--token=<token>` stores the consent, and the running service carries it out at its next pass. `--archive-reset` (with its own token the same way) empties the archive - after AntiFake's database was made anew, or to give up the archive; the totals of the periods stay. `--archive-import=old.json` adds the visits of an older copy of AntiFake's database loaded into a throwaway MariaDB (`old.json`: host, port, name, user and pass of that copy); stop the service first.
 
-**Backups and restores.** The archive cannot be rebuilt from AntiFake: a dump of AntiFake's database must keep `afa_*` with their data. The index (`afx_*` but its journal `afx_audit`) may be dumped as its schema only: `--rebuild` makes it again. After a restore apply the AntiFake grants again (`install.py antifake`), then run `--rebuild`. There are two ways to restore:
+**Backups and restores.** The archive cannot be rebuilt from AntiFake: a dump of AntiFake's database must keep `afa_*` with their data. The index tables (`afx_*` but `afx_audit`, `afx_state` and `afx_jobs`) may be dumped as their schema only: `--rebuild` makes them again. Dump `afx_audit` (the journal of looks), `afx_state` (the switches the worker applied: "Last visitors", "My data", the mapping of the servers) and `afx_jobs` (the queue of the panel) with their data: `--rebuild` does not make them, and without them both public functions stay off until the settings are sent again, and the jobs that waited are lost.
+
+A restore, step by step:
+
+1. Before it: stop the worker (`systemctl stop zitrostats-antifake`), so it takes no job; note in **AntiFake → System** the switches, the mapping of the servers and the jobs that wait (the switches the panel wants are kept in `antifake.json` in the data folder of the website, outside the database).
+2. Restore the database (below), then apply the AntiFake grants again (`install.py antifake`).
+3. Run `--rebuild` with the worker stopped, then start it.
+4. When the panel shows the settings as not applied, press **Send again**; then check the mapping of the servers and whether "Last visitors" and "My data" are on as before.
+5. The jobs that waited before the restore: compare them with the list of jobs by what they do and by their result, and order again only those whose effect is missing - never repeat a job blindly (a check or a removal that was done stays done).
+
+There are two ways to restore:
 
 - **After a failure** (nothing to save): restore everything from the dump, `afa_*` included. The archive goes back with AntiFake and does not pause; the visits between the dump and the failure are lost.
 - **To roll back AntiFake's data while the archive is sound:** first dump the six tables `afa_visits`, `afa_days`, `afa_totals`, `afa_accounts`, `afa_gaps` and `afa_state` on their own, restore the database, load those six back and start the worker: the archive keeps the visits from before the rollback, pauses (`pause_source`) and checks the numbers of the accounts before it asks for `--archive-accept`.
@@ -458,12 +478,11 @@ COMMIT;
 5. Start the games. `/statusa #N` shows an empty account, and `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` shows `verdict = 0` and `decided_by = 'forget'` everywhere. The worker removes the archive of an empty account by itself: after one pass (**AntiFake → System → Index** up to date) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` and the same for `afa_days` give 0, and the journal of the panel shows the removal. If they do not, a game wrote the account back: repeat step 4 while the worker runs.
 6. The local copies of the games (`nickreg/backup/antifake-*.dat`) keep the data until they rotate; remove them by hand if you need to, at the cost of those emergency copies.
 7. The backups keep the data until they expire: write down the date after which no backup holds it. A restore of an older copy brings it back (see [Backups and restores](#the-archive-of-visits)).
-8. If the request covers the statistics, reset or remove the player in **Admin → Server data**.
-9. Where a game keeps a fight log (`[FightLog]`, 7.12.0), remove the account's fights too, on each server where the account has a profile (`:sid` the ServerID, `:pid` the number of the profile, as **Admin → Server data** shows it), while the games are stopped, as the database owner in the website's database:
+8. Where a game keeps a fight log (`[FightLog]`, 7.12.0), remove the account's fights **before** the reset of step 9, on each server where the account has a profile (`:sid` the ServerID, `:pid` the number of the profile, as **Admin → Server data** shows it), while the games are stopped, as the database owner in the website's database:
 
 ~~~sql
-DELETE FROM zs_fights WHERE server_id = :sid AND victim_id = :pid;
-UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id = :pid;
+DELETE FROM zs_fights WHERE server_id = :sid AND victim_id IN (:pid, -:pid);
+UPDATE zs_fights SET killer_id = 0, killer_name = '' WHERE server_id = :sid AND killer_id IN (:pid, -:pid);
 INSERT INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, done, at_time)
   SELECT server_id, :pid, :pid, newest_id, 0, 1, 1, NOW() FROM zs_fight_state WHERE server_id = :sid
   ON DUPLICATE KEY UPDATE new_id = 0, hide_name = 1, done = 1;
@@ -471,8 +490,9 @@ UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_
        bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
 ~~~
 
-   His deaths go; in the fights he won the killer becomes a removed player, and the row of `zs_fight_accounts` (`hide_name = 1`) makes the website show him so inside the other fights too, whose records keep his name until they expire (`KeepDays`). Fights after the newest one of that moment are not covered. A dump made without the rows of `zs_fights` holds no fights; one made with them keeps his until it expires (step 7).
-9. Write the date and the account number - nothing else - into your register of requests (the list to repeat after every restore), and answer the player: what was removed and when the copies expire.
+   His deaths go; in the fights he won the killer becomes a removed player, and the row of `zs_fight_accounts` (`hide_name = 1`) makes the website show him so inside the other fights too, whose records keep his name until they expire (`KeepDays`); that row wins over an earlier reset of the account. Fights after the newest one of that moment are not covered. A reset keeps the account's number in its fights as a negative number (hence `-:pid`); a reset made by the library 7.12.0-7.12.2 left 0 there, so the query does not find those fights, and the lists of fights show the stored name in them until they expire (`KeepDays`). A dump made without the rows of `zs_fights` holds no fights; one made with them keeps his until it expires (step 7).
+9. If the request covers the statistics, reset or remove the player in **Admin → Server data** (only after step 8).
+10. Write the date and the account number - nothing else - into your register of requests (the list to repeat after every restore), and answer the player: what was removed and when the copies expire.
 
 It does not remove the places of the addresses (`af_db_geo`: no person in them; AntiFake drops them by its `GeoKeepDays`), the journal of the panel (account numbers and masked values) and the totals of the periods (`afa_totals`: numbers without accounts).
 

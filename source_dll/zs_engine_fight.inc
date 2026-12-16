@@ -59,7 +59,8 @@ begin
   E.FightQueue.Add(Row, E.SqlState <> nil, MonoMs);
 end;
 
-{ the accounts FirstId to LastId become NewId in the rings, the records and the list of the fight log }
+{ the accounts FirstId to LastId become NewId in the rings, the records and the list of the fight log (NewId -1: each
+  keeps its number, negative) }
 procedure FightRenumberAll(E: TZSEngine; FirstId, LastId, NewId: LongInt);
 var
   S: LongInt;
@@ -76,6 +77,8 @@ begin
   FightRenumberAll(Self, OldId, OldId, Max(0, NewId));
 end;
 
+procedure FightCloseAll(E: TZSEngine); forward;
+
 procedure TZSEngine.FightLogOp(Kind, A, B: LongInt);
 begin
   case Kind of
@@ -91,13 +94,19 @@ begin
       begin
         if (A <= 0) or (B < A) then
           Exit;
-        FightRenumberAll(Self, A, B, 0);
+        { -1: the numbers stay, negative, in the open records and the list (RunAccounts keeps them so in the table) }
+        FightRenumberAll(Self, A, B, -1);
         if FlOpsOn(Cfg) then
           FightQueue.AddOp(FLOP_DETACH, A, B, 0);
       end;
     FLOP_RESET:
       if FlOpsOn(Cfg) then
+      begin
+        { the deaths still open belong to the time before the reset: closed now, they take numbers below it and go
+          with it }
+        FightCloseAll(Self);
         FightQueue.AddOp(FLOP_RESET, 0, 0, 0);
+      end;
   end;
 end;
 

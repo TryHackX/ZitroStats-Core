@@ -123,7 +123,9 @@ function comments_count(array $place): int
 
 // The roots of a page in the order asked for: [ids, is there more]. The reader sees the visible ones, its own waiting
 // ones (the moderation all of them, and the removed ones) and the deleted ones with a reply shown under them.
-function comments_roots(array $place, string $sort, int $offset, int $limit, array $exclude, array $ctx): array
+// $after: the last thread the page shows (the button "more"): the next ones by the order of the list from it, so no
+// thread comes twice and none is passed over, also on a page entered further on (cp)
+function comments_roots(array $place, string $sort, int $offset, int $limit, array $exclude, array $ctx, int $after = 0): array
 {
     $order = ['best'=>'c.score DESC, c.id DESC', 'new'=>'c.id DESC', 'old'=>'c.id ASC'][$sort] ?? 'c.score DESC, c.id DESC';
     $args = [$place['sid'], $place['kind'], $place['target']];
@@ -135,8 +137,23 @@ function comments_roots(array $place, string $sort, int $offset, int $limit, arr
         $args[] = $ctx['me'];
     }
     $skip = $exclude ? ' AND c.id NOT IN (' . implode(',', array_map('intval', array_slice($exclude, 0, 500))) . ')' : '';
+    $from = [];
+    if ($after > 0) {
+        $score = $sort === 'old' || $sort === 'new' ? null : val('SELECT score FROM zs_web_comments WHERE id=?', [$after]);
+        if ($sort === 'old') {
+            $skip = ' AND c.id > ?';
+            $from = [$after];
+        } elseif ($sort === 'new') {
+            $skip = ' AND c.id < ?';
+            $from = [$after];
+        } elseif ($score !== null) {
+            $skip = ' AND (c.score < ? OR (c.score = ? AND c.id < ?))';
+            $from = [(int) $score, (int) $score, $after];
+        }
+        if ($from) $offset = 0;
+    }
     $ids = array_map('intval', array_column(rows("SELECT c.id FROM zs_web_comments c WHERE c.server_id=? AND c.kind=? AND c.target=? AND c.root_id IS NULL
-        AND ($seen)$skip ORDER BY $order LIMIT ? OFFSET ?", array_merge($args, [$limit + 1, $offset])), 'id'));
+        AND ($seen)$skip ORDER BY $order LIMIT ? OFFSET ?", array_merge($args, $from, [$limit + 1, $offset])), 'id'));
     return [array_slice($ids, 0, $limit), count($ids) > $limit];
 }
 

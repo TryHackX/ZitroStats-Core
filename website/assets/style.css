@@ -249,6 +249,13 @@ table.list td > :is(.tier, .badge, .mode) { position: relative; top: -.12em; }
 .tabs { display: flex; gap: .25rem; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
   margin: 0 0 1rem; border-bottom: 1px solid var(--line); }
 .tabs::-webkit-scrollbar { display: none; }
+/* more tabs past an edge (app.js): that edge fades out */
+.tabs.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+.tabs.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+.tabs.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); }
 .card.flush .tabs { padding: 10px 16px 0; }
 .tab { display: inline-flex; align-items: center; gap: .45rem; flex: none; padding: .6rem .9rem; border-radius: .45rem .45rem 0 0; color: var(--dim);
   font-weight: 500; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -258,7 +265,8 @@ table.list td > :is(.tier, .badge, .mode) { position: relative; top: -.12em; }
 .tab.on .fa-solid { color: var(--accent); opacity: 1; }
 .tab-count { display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.3rem; padding: 0 .45rem; border-radius: 999px;
   background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--dim); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tab.on .tab-count { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }
+/* the count of the current tab: white on the AA fill of the accent (5.2:1 or more in every accent, light and dark) */
+.tab.on .tab-count { background: var(--accent-fill); color: var(--accent-ink); }
 .tabs.has-help { margin-bottom: .55rem; }
 .tab-help { margin: 0 0 1rem; color: var(--dim); font-size: .875rem; max-width: 80ch; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -371,6 +379,10 @@ button.ghost { color: var(--bad); }
 .upload-item.ok .upload-status { color: var(--ok); }
 .upload-item.bad { border-color: var(--bad); }
 .upload-item.bad .upload-status { color: var(--bad); }
+.upload-item.warn { border-color: var(--warn); }
+/* the button that shows the times of a page in seconds (app.js) */
+.sec-toggle { margin: -.35rem 0 .75rem; }
+.sec-toggle[aria-pressed="true"] { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .limit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 12px; }
 .player-account { max-width:54rem; margin:0 auto; }
 .player-account h1 .fa-solid { margin-inline-end:.5rem; }
@@ -1541,8 +1553,6 @@ td.mapname-cell > .fav-form { float:right; margin-left:.6rem; }
 /* the heart and the "+" of the lists together at the right end, in the order of every other place (7.5.0) */
 td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:center; margin-left:.3rem; }
 .mapname-cell .fav-btn, .mapname .fav-btn { width:1.6rem; height:1.6rem; }
-.fav-box { display:inline-flex; align-items:center; gap:.3rem; padding:.1rem .6rem .1rem .15rem; border:1px solid var(--line); border-radius:999px; background:var(--card); }
-.fav-box .fav-count { font-variant-numeric:tabular-nums; color:var(--dim); font-size:.9rem; }
 .community-section h2 .dim { font-weight:400; font-size:.9em; }
 .community-chips { list-style:none; margin:0 0 .5rem; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(12rem, 1fr)); gap:.5rem; }
 .community-chips a { display:flex; align-items:center; gap:.5rem; padding:.35rem .5rem; border:1px solid var(--line); border-radius:.5rem; color:inherit; min-width:0; }
@@ -1555,7 +1565,6 @@ td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:cen
 .community-filters .count { margin-left:auto; color:var(--dim); }
 .community-list td.fav-cell { width:2.5rem; text-align:center; }
 .community-list tr.fav-gone td { opacity:.45; }
-.account-tabs { margin-bottom:1rem; }
 .rating-held { margin-left:.35rem; }
 .mod-table button.small, .cm-mods button.small { padding:.2rem .55rem; font-size:.85rem; }
 .mod-table td.mod-actions { white-space:nowrap; }
@@ -1893,7 +1902,7 @@ main.wrap:has(.admin-shell) { max-width:100rem; }
 .admin-side-link:hover { text-decoration:none; background:color-mix(in srgb, var(--ink) 5%, transparent); }
 .admin-side-link.on { background:color-mix(in srgb, var(--accent) 11%, transparent); box-shadow:inset 3px 0 0 var(--accent); font-weight:600; }
 .admin-side-link.on > .fa-solid { color:var(--accent); }
-.admin-side-link.on .tab-count { background:color-mix(in srgb, var(--accent) 16%, transparent); color:var(--accent-text); }
+.admin-side-link.on .tab-count { background:var(--accent-fill); color:var(--accent-ink); }
 .admin-side-toggle { display:none; }
 /* every heading of the panel: its icon, its words and the server, spaced alike */
 .admin-body h1 { display:flex; align-items:center; flex-wrap:wrap; gap:.15rem .6rem; }
@@ -2079,8 +2088,6 @@ p code, small code, li code { overflow-wrap:anywhere; }
 .map-reset-note .fa-solid { flex:none; }
 .note.ok.map-reset-note .fa-solid { color:var(--ok); }
 .note.warn.map-reset-note .fa-solid { color:var(--warn); }
-.map-reset-form input[name=word] { font-family:var(--mono); letter-spacing:.08em; text-transform:uppercase; }
-.map-reset-form input[name=word]::placeholder { text-transform:none; letter-spacing:.08em; }
 
 /* 7.4.0: a climber's finished maps by difficulty: each bar in the colour of its difficulty */
 .tier-bars { max-width:46rem; grid-template-columns:max-content minmax(0,1fr) max-content; column-gap:.75rem; row-gap:.45rem; }

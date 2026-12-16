@@ -72,7 +72,6 @@ function MemBound(Slot: LongInt): Boolean;
 { the reading is on: the tables are known, the soldiers bound and no check failed }
 function MemReady: Boolean;
 procedure MemSetWanted(On: Boolean);
-function MemWanted: Boolean;
 { one soldier as his record has it now (False: not readable - the script reads the properties) }
 function MemRead(Slot: LongInt; out S: TMemSoldier): Boolean;
 { a few fields alone, for the hot paths }
@@ -117,9 +116,7 @@ function MemSpriteBase: PtrUInt;
   ground, 2 prone, 3 flagger; Keys as above): 1 = the same, 0 = a difference (the reading is off),
   -1 = not checked }
 function MemCheck(Slot, State, W, A, SW, SA, Gren, Jets, Team, Keys: LongInt; X, Y, Health, Vest: Single): LongInt;
-function MemChecks: LongInt;
 procedure MemOff(const Why: AnsiString);
-function MemOffWhy: AnsiString;
 
 { ---- the binary itself, for zs_hook ---- }
 { the only place in the server's code where Sig begins (with $100 bytes in Mask = any byte): 0 when
@@ -579,11 +576,6 @@ begin
   Wanted := On;
 end;
 
-function MemWanted: Boolean;
-begin
-  Result := Wanted;
-end;
-
 function MemReady: Boolean;
 begin
   Result := Wanted and Tables and not Dead and (SpriteBase <> 0);
@@ -595,16 +587,6 @@ begin
     Exit;
   Dead := True;
   DeadWhy := Why;
-end;
-
-function MemOffWhy: AnsiString;
-begin
-  Result := DeadWhy;
-end;
-
-function MemChecks: LongInt;
-begin
-  Result := Checks;
 end;
 
 { ---------------- the soldiers ---------------- }

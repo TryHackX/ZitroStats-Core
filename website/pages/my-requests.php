@@ -83,8 +83,9 @@ function my_requests_list(string $owner, string $state, int $page): void
     [$off, $pages, $page, $per] = paging($total, $page, MY_REQUESTS_PER_PAGE);
     $where = 'v.owner=UNHEX(?)' . ($state !== '' ? ' AND r.state=?' : '');
     $args = $state !== '' ? [$owner, $state] : [$owner];
-    $items = $total ? rows("SELECT r.*, (SELECT COUNT(*) FROM zs_web_request_votes x WHERE x.request_id=r.id) AS votes FROM zs_web_requests r
-        JOIN zs_web_request_votes v ON v.request_id=r.id WHERE $where ORDER BY GREATEST(r.created, r.decided_at) DESC, r.id DESC LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
+    // the date of the member's own request or support (v.created), not of the request a first player opened
+    $items = $total ? rows("SELECT r.*, v.created AS mine_at, (SELECT COUNT(*) FROM zs_web_request_votes x WHERE x.request_id=r.id) AS votes FROM zs_web_requests r
+        JOIN zs_web_request_votes v ON v.request_id=r.id WHERE $where ORDER BY GREATEST(v.created, r.decided_at) DESC, r.id DESC LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
     echo '<section class="card my-requests"><p class="dim small">' . h(t('req_mine_help')) . '</p>';
     if ($counts) {
         echo '<div class="filters req-filters" role="group" aria-label="' . h(t('mod_state')) . '">';
@@ -112,7 +113,7 @@ function my_requests_list(string $owner, string $state, int $page): void
         $note = $st === 'rejected' ? (string) $r['reason'] : ($st === 'failed' ? t('req_failed_note')
             : ($st === 'approved' ? t((string) $r['result'] === '' ? 'req_waits_server' : 'req_result_ok') : t($k === 'unrotate' ? 'req_wait_hint_admin' : 'req_wait_hint')));
         $decided = $st !== 'open' && (int) $r['decided_at'] > 0;
-        $when = t('req_my_sent', community_date((int) $r['created'])) . ($decided ? ' · ' . t('req_my_decided', community_date((int) $r['decided_at'])) : '');
+        $when = t('req_my_sent', community_date((int) ($r['mine_at'] ?? $r['created']))) . ($decided ? ' · ' . t('req_my_decided', community_date((int) $r['decided_at'])) : '');
         // an open one can be withdrawn; a decided one is history (no delete, no hide)
         $action = $st === 'open' ? '<form method="post" action="' . h($back) . '" data-confirm="' . h(t('req_withdraw_question', (string) $r['name'])) . '">' . csrf_field()
             . '<input type="hidden" name="op" value="withdraw"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">'

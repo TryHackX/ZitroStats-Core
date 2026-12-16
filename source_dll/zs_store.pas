@@ -210,7 +210,6 @@ type
     procedure JournalServer(const S: TServerRecords);
     procedure JournalSeason(const A: TSeasonArchive);
     procedure JournalDeleteProfile(Id: LongInt);
-    procedure JournalDeleteMap(Id: LongInt);
     procedure JournalPlayerMap(const R: TPlayerMapStats);
     procedure JournalDeletePlayerMap(AccountId: LongInt; const MapName: AnsiString);
     procedure JournalClimbTime(const R: TClimbTime);
@@ -772,9 +771,45 @@ var
     RemoveDir(Dir);
   end;
 
+  { S[p - 15..p] = '.yyyymmdd-hhnnss' }
+  function StampAt(const S: AnsiString; p: LongInt): Boolean;
+  var
+    k: LongInt;
+  begin
+    Result := False;
+    if (p < 16) or (S[p - 15] <> '.') then
+      Exit;
+    for k := p - 14 to p do
+      if k = p - 6 then
+      begin
+        if S[k] <> '-' then
+          Exit;
+      end
+      else if not (S[k] in ['0'..'9']) then
+        Exit;
+    Result := True;
+  end;
+
+  { a journal the store moved aside (<journal>.yyyymmdd-hhnnss[-n].old), never another *.old of the folder }
+  function JournalAside(const Name: AnsiString): Boolean;
+  var
+    S: AnsiString;
+    k: LongInt;
+  begin
+    S := Copy(Name, 1, Length(Name) - 4);
+    Result := StampAt(S, Length(S));
+    if Result then
+      Exit;
+    k := Length(S);
+    while (k > 0) and (S[k] in ['0'..'9']) do
+      Dec(k);
+    Result := (k > 0) and (k < Length(S)) and (S[k] = '-') and StampAt(S, k - 1);
+  end;
+
 var
   SR: TSearchRec;
   Path: AnsiString;
+  T: TDateTime;
 begin
   Result := '';
   if (Days <= 0) or (BackupDir = '') then
@@ -789,7 +824,9 @@ begin
     try
       repeat
         Path := StorePath(BackupDir, SR.Name);
-        if (SR.Attr and faDirectory <> 0) and (NowT - TimeOf(SR) >= Days) and
+        { only a folder named by the store (trash-zitrostats-<time>...), dated by its name: one of the operator's
+          own with the same start stays }
+        if (SR.Attr and faDirectory <> 0) and BackupNameTime(SR.Name, T) and (NowT - T >= Days) and
            not FileExists(StorePath(BackupDir, Copy(SR.Name, 7, MaxInt) + '.zsdb')) then
         begin
           RemoveTree(Path);
@@ -804,7 +841,7 @@ begin
     if (DataDir <> '') and (FindFirst(StorePath(DataDir, '*.old'), faAnyFile, SR) = 0) then
     try
       repeat
-        if (SR.Attr and faDirectory = 0) and (SR.Size <= STORE_HEADER_SIZE) and
+        if (SR.Attr and faDirectory = 0) and (SR.Size <= STORE_HEADER_SIZE) and JournalAside(SR.Name) and
            (NowT - FileDateToDateTime(SR.Time) >= Days) and SysUtils.DeleteFile(StorePath(DataDir, SR.Name)) then
           Gone.Add(SR.Name);
       until FindNext(SR) <> 0;
@@ -2094,15 +2131,6 @@ begin
   SetLength(S, 4);
   Move(Id, S[1], 4);
   JournalFrame(REC_DEL_PROFILE, S);
-end;
-
-procedure TStoreWriter.JournalDeleteMap(Id: LongInt);
-var
-  S: AnsiString;
-begin
-  SetLength(S, 4);
-  Move(Id, S[1], 4);
-  JournalFrame(REC_DEL_MAP, S);
 end;
 
 procedure TStoreWriter.JournalDeleteSeason(Id: LongInt);

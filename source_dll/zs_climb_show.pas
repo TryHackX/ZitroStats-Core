@@ -67,7 +67,6 @@ const
   { what a race marker or a trail follows }
   RACE_WR = 1;
   RACE_PB = 2;
-  RACE_GHOST = MARK_GHOST;
   { what the game thread may foretell of the clock of a slot (ShowSetHudPredict): nothing (a coop map:
     the clock is the team's), only a capture (SAVE: a load goes on with the run), everything (PURE) }
   HUD_PRED_NONE = 0;
@@ -150,8 +149,6 @@ procedure ShowSetBotSlot(Track, Slot: LongInt);
 procedure ShowSetReplay(Owner, Mode: LongInt; const Frames: TTapeFrameArray; const Title: AnsiString);
 { !replay pause: the replay bot holds where it is }
 procedure ShowSetReplayPause(On: Boolean);
-{ how often the replay bot ran its replay to the end since ShowSetReplay (REPLAY_LOOP) }
-function ShowReplayLoops: LongInt;
 { the places the ghost must not come near (the flag it could take), each until a tick (0 = always) }
 procedure ShowSetGuards(const X, Y: array of Single; const Expire: array of LongInt; Count: LongInt);
 
@@ -308,7 +305,6 @@ var
   RpEnd: LongInt = 0;
   RpPaused: LongInt = 0;
   RpWasPaused: Boolean = False;
-  RpLoops: LongInt = 0;
   { REPLAY_RACE: the run of the owner as the game thread saw it (ShowOwner) }
   RpOwnerRunning: Boolean = False;
   RpOwnerStart: LongInt = 0;
@@ -643,11 +639,6 @@ end;
 procedure ShowSetReplayPause(On: Boolean);
 begin
   InterLockedExchange(RpPaused, Ord(On));
-end;
-
-function ShowReplayLoops: LongInt;
-begin
-  Result := RpLoops;
 end;
 
 procedure ShowSetGuards(const X, Y: array of Single; const Expire: array of LongInt; Count: LongInt);
@@ -1180,7 +1171,6 @@ begin
   begin
     RpIdx := 0;
     RpGuarded := RpMode = REPLAY_RACE;
-    if RpMode = REPLAY_LOOP then Inc(RpLoops);
     RpElapsed := -GHOST_WAIT_TICKS;
     BotMark(TRACK_REPLAY, RpFrames[0], 0, 0, 0, True, Tick);
     if RpMode = REPLAY_LOOP then ReplayLine(Tick, 0, 0, False);
@@ -1236,7 +1226,6 @@ begin
     RpElapsed := -GHOST_WAIT_TICKS;
     RpLastTick := Tick;
     RpWasPaused := False;
-    RpLoops := 0;
     RpGuarded := False;
     RpOwnerRunning := False;
     RpLineShown := RpLineShown and (RpMode <> REPLAY_OFF);
@@ -1277,7 +1266,6 @@ begin
   Inc(RpElapsed, Delta);
   if RpElapsed > Int64(RpFrames[RpEnd].Tick) - RpFrames[0].Tick then
   begin
-    Inc(RpLoops);
     RpIdx := 0;
     RpElapsed := -GHOST_WAIT_TICKS;
   end;

@@ -110,6 +110,9 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
     $done = q('DELETE FROM zs_web_profile_links WHERE linked=UNHEX(?) AND owner=UNHEX(?)',
         [community_owner($identity), community_owner((string) $user['key'])])->rowCount() > 0;
     profile_links_forget();
+    // the profile now hides by its own account's choices: the shared lists made before are not served again
+    require_once __DIR__ . '/profile_hide.php';
+    if ($done) profile_hide_bump();
     return $done;
 }
 
@@ -119,8 +122,9 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
 // an admin's /zs_merge does, with a backup before it: kills, points, climb times and runs add up in the Steam profile
 // and the old account is gone (a later game without Steam on that computer starts a new, empty one: the game never
 // joins a computer to a Steam account by itself). The password of the old account proves it is the player's. What the
-// old account kept on the website (favourites, ratings, lists, follows, notifications) moves to the Steam account at
-// once, and its sign-in leads to the Steam account. An admin merges any two accounts in Admin -> Server data.
+// old account kept on the website (favourites, ratings, lists, follows, notifications) moves to the Steam account once
+// the game has confirmed the merge (its job done), and then its sign-in leads to the Steam account. An admin merges any
+// two accounts in Admin -> Server data.
 
 // Steam profiles only: a profile without Steam is an account of a computer
 function profile_is_steam(?array $p): bool
@@ -390,6 +394,8 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
             [$oldOwner, $movedTo, $sid, $from, max(0, $account), time()]);
     });
     profile_links_forget();
+    require_once __DIR__ . '/profile_hide.php';
+    profile_hide_bump();
 }
 
 // The card of the account's page: a Steam account moves an account of the game into it (the server, a profile of the

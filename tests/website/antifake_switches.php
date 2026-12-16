@@ -150,7 +150,7 @@ same(false, $e->w->site['pub_visitors'], 'the public list off');
 same([0, 0, 0], $pub($e), 'the list off: the public set holds no account, visit or profile - also none an older worker left');
 same(0, $shown($e), 'and the state says the list is not shown');
 check((bool) preg_grep('/^the list of last visitors is off: 5 row\(s\) of the public set removed$/', $log), 'the clean-up is logged');
-same(['arch_days', 'day_days', 'map', 'own', 'ready', 'rows', 'server_masks', 'updated', 'visitors'], array_column($e->rows('SELECT name FROM zs_afpub_state ORDER BY name'), 'name'),
+same(['arch_days', 'clock_known', 'clock_offset', 'day_days', 'map', 'own', 'ready', 'rows', 'server_masks', 'updated', 'visitors'], array_column($e->rows('SELECT name FROM zs_afpub_state ORDER BY name'), 'name'),
     'what the public database still holds: the numbers of zs_afpub_state');
 same(0, $e->pass()['writes'], 'a second pass writes nothing');
 $v = af_index_verify($e->w);

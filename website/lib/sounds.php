@@ -658,27 +658,8 @@ function sound_send(string $id): void
     }
     header('Content-Type: ' . SOUND_TYPES[$found['kind']]);
     header('Content-Disposition: inline; filename="sound-' . $found['id'] . '.' . $found['kind'] . '"');
-    // one byte range, as music_send (Safari's <audio> in Admin -> Sounds asks for them); several ranges or another
-    // unit get the whole file, as HTTP allows
-    $from = 0;
-    $to = $size - 1;
-    if ($size > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim((string) ($_SERVER['HTTP_RANGE'] ?? '')), $m) && ($m[1] !== '' || $m[2] !== '')) {
-        if ($m[1] === '') {
-            $from = max(0, $size - (int) $m[2]);
-        } else {
-            $from = (int) $m[1];
-            if ($m[2] !== '') $to = min($to, (int) $m[2]);
-        }
-        if ($from > $to || $from >= $size) {
-            http_response_code(416);
-            header('Content-Range: bytes */' . $size);
-            exit;
-        }
-        http_response_code(206);
-        header('Content-Range: bytes ' . $from . '-' . $to . '/' . $size);
-    }
-    header('Content-Length: ' . ($to - $from + 1));
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') exit;
+    // one byte range, as music_send (Safari's <audio> in Admin -> Sounds asks for them)
+    [$from, $to] = http_byte_range((int) $size);
     echo (string) file_get_contents($file, false, null, $from, $to - $from + 1);
     exit;
 }

@@ -74,6 +74,33 @@ function get_str(string $k, int $max = 64): string
     return is_string($v) && mb_check_encoding($v, 'UTF-8') ? mb_substr(trim($v), 0, $max) : '';
 }
 
+// The bytes of a file of $size to send for the request's Range (lib/music.php, lib/sounds.php): [from, to]. One byte
+// range answers 206 with its Content-Range, one past the end 416 (and ends the request); several ranges or another
+// unit get the whole file, as HTTP allows. Sends Content-Length; a HEAD request ends here.
+function http_byte_range(int $size): array
+{
+    $from = 0;
+    $to = $size - 1;
+    if ($size > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim((string) ($_SERVER['HTTP_RANGE'] ?? '')), $m) && ($m[1] !== '' || $m[2] !== '')) {
+        if ($m[1] === '') {
+            $from = max(0, $size - (int) $m[2]);
+        } else {
+            $from = (int) $m[1];
+            if ($m[2] !== '') $to = min($to, (int) $m[2]);
+        }
+        if ($from > $to || $from >= $size) {
+            http_response_code(416);
+            header('Content-Range: bytes */' . $size);
+            exit;
+        }
+        http_response_code(206);
+        header('Content-Range: bytes ' . $from . '-' . $to . '/' . $size);
+    }
+    header('Content-Length: ' . ($to - $from + 1));
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') exit;
+    return [$from, $to];
+}
+
 function get_int(string $k, int $default = 0): int
 {
     $v = $_GET[$k] ?? null;

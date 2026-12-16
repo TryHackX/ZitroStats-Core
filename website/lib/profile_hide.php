@@ -67,3 +67,21 @@ function community_hidden_batch(int $sid, array $pids): array
     foreach ($owner as $pid => $o) $out[$pid] = $hidden[$o] ?? [];
     return $out;
 }
+
+// The generation of what the shared caches of the public lists (APCu: the fight log, the last visitors) may hold:
+// raised when a member changes the privacy of its profiles or a link of accounts is made or undone, so a list made
+// before is never served again (the caches put it in their keys). Without APCu there is no shared cache: 0.
+function profile_hide_gen(): int
+{
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return 0;
+    $g = apcu_fetch('zitrostats.hidegen.' . hash('sha256', ZS_ROOT));
+    return is_int($g) ? $g : 0;
+}
+
+function profile_hide_bump(): void
+{
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return;
+    $k = 'zitrostats.hidegen.' . hash('sha256', ZS_ROOT);
+    apcu_add($k, 0);
+    apcu_inc($k);
+}

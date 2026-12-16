@@ -57,8 +57,18 @@ function af_own_asks(AfWork $w): int
     $parts = af_own_parts($w);
     $done = 0;
     foreach ($open as $ask) {
-        $result = empty($w->site['own_view']) ? 'off' : af_own_answer($w, $ask, $parts, $now);
-        afw_q($w->dst, "UPDATE $asks SET done_at = ?, result = ? WHERE id = ?", [$now, $result, (int) $ask['id']]);
+        // the answer, its journal and done_at together: a pass cut short leaves no answer without its ask closed
+        $w->dst->beginTransaction();
+        try {
+            $result = empty($w->site['own_view']) ? 'off' : af_own_answer($w, $ask, $parts, $now);
+            afw_q($w->dst, "UPDATE $asks SET done_at = ?, result = ? WHERE id = ?", [$now, $result, (int) $ask['id']]);
+            $w->dst->commit();
+        } catch (Throwable $e) {
+            $w->dst->rollBack();
+            // one ask that fails holds neither the others nor the worker: it is closed as 'bad'
+            $w->log('own data: ask ' . (int) $ask['id'] . ' failed: ' . af_error_text($e));
+            afw_q($w->dst, "UPDATE $asks SET done_at = ?, result = 'bad' WHERE id = ?", [$now, (int) $ask['id']]);
+        }
         $done++;
     }
     return $done;
@@ -74,18 +84,37 @@ function af_own_answer(AfWork $w, array $ask, array $parts, string $now): string
     }
     if (!$profiles || count($profiles) > 40) return 'bad';
     $where = implode(' OR ', array_fill(0, intdiv(count($profiles), 2), '(p.server_id = ? AND p.profile_id = ?)'));
-    $ids = array_map('intval', array_column(afw_rows($w->dst, 'SELECT DISTINCT p.account_id FROM afx_profiles p JOIN afx_accounts a ON a.id = p.account_id '
-        . "WHERE p.how = 1 AND a.state = 0 AND ($where) ORDER BY p.account_id LIMIT " . AF_OWN_ACCOUNTS, $profiles), 'account_id'));
     // audit M2 (AM2-01): an account linked by Steam may have been used with another Steam account too - its names, visits
     // and Steam card are then partly another person's. Like an account of a computer (AP-14) it is left out: every Steam
-    // account the AntiFake account knows must be one of the profiles of the ask.
+    // account the AntiFake account knows must be one of the profiles of the ask. The candidates come in ordered portions
+    // until AF_OWN_ACCOUNTS of the player's own are found (a shared one does not take the place of one of them); the
+    // shared ones are counted only among the candidates looked at ('shared_more': more may follow)
     $mine = af_own_steams($w, $profiles);
-    $alone = array_values(array_filter($ids, static fn(int $id): bool => af_own_alone($w, $id, $mine)));
-    $shared = count($ids) - count($alone);
-    $ids = $alone;
-    $data = ['made' => substr($now, 0, 19), 'parts' => $parts, 'keep' => af_own_keep($w), 'accounts' => [], 'shared' => $shared];
+    $ids = [];
+    $shared = 0;
+    $more = false;
+    $last = 0;
+    for ($round = 0; $round < 10; $round++) {
+        $batch = array_map('intval', array_column(afw_rows($w->dst, 'SELECT DISTINCT p.account_id FROM afx_profiles p JOIN afx_accounts a ON a.id = p.account_id '
+            . "WHERE p.how = 1 AND a.state = 0 AND p.account_id > ? AND ($where) ORDER BY p.account_id LIMIT " . AF_OWN_ACCOUNTS, array_merge([$last], $profiles)), 'account_id'));
+        foreach ($batch as $id) {
+            $last = $id;
+            if (count($ids) >= AF_OWN_ACCOUNTS) {
+                $more = true;
+                break 2;
+            }
+            if (af_own_alone($w, $id, $mine)) $ids[] = $id;
+            else $shared++;
+        }
+        if (count($batch) < AF_OWN_ACCOUNTS) break;
+        if ($round === 9) $more = true;
+    }
+    $data = ['made' => substr($now, 0, 19), 'parts' => $parts, 'keep' => af_own_keep($w), 'accounts' => [], 'shared' => $shared,
+        'shared_more' => $more];
     foreach ($ids as $id) $data['accounts'][] = af_own_account($w, $id, $parts);
     $t = (int) af_unix($now);
+    // an answer an older pass left without closing its ask (before the transaction above) gives way to this one
+    afw_q($w->dst, 'DELETE FROM ' . afw_t($w, 'zs_afpub_own') . ' WHERE ask_id = ?', [(int) $ask['id']]);
     afw_q($w->dst, 'INSERT INTO ' . afw_t($w, 'zs_afpub_own') . ' (ask_id, owner, made_at, expires_at, data) VALUES (?, ?, ?, ?, ?)',
         [(int) $ask['id'], $ask['owner'], $now, gmdate('Y-m-d H:i:s', $t + AF_OWN_TTL), json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
     foreach ($ids as $id) af_archive_audit($w, 'own_view', $id, 'ask ' . (int) $ask['id']);
@@ -149,12 +178,15 @@ function af_own_account(AfWork $w, int $id, array $parts): array
             afw_rows($w->dst, 'SELECT value, first_used, last_used FROM afx_entries WHERE account_id = ? AND kind = ? ORDER BY last_used DESC LIMIT 100', [$id, AF_KIND_NAME]));
     }
     $held = (int) (afw_val($w->dst, 'SELECT hold FROM afa_accounts WHERE account_id = ?', [$id]) ?? 0) === 1;
-    $table = !$held && afw_val($w->dst, 'SELECT 1 FROM afa_visits WHERE account_id = ? LIMIT 1', [$id]) ? 'afa_visits' : 'afx_visits';
+    // the archive only while it runs, as the panel takes it (af_last_visitors): switched off it keeps old rows only, so
+    // the index's visits are shown and the days, which only the archive counts, are left out
+    $arch = !$held && af_archive_p($w)['on'];
+    $table = $arch && afw_val($w->dst, 'SELECT 1 FROM afa_visits WHERE account_id = ? LIMIT 1', [$id]) ? 'afa_visits' : 'afx_visits';
     if ($parts['visits']) {
         $out['visits'] = array_map(static fn(array $r): array => [$r['started'], (int) $r['seconds'], (string) $r['country'], af_mask_address((string) $r['address'])],
             afw_rows($w->dst, "SELECT started, seconds, country, address FROM $table WHERE account_id = ? ORDER BY started DESC LIMIT " . AF_OWN_VISITS, [$id]));
         $out['from_archive'] = $table === 'afa_visits';
-        if (!$held) {
+        if ($arch) {
             $today = af_archive_today($w);
             $days = static fn(int $n): int => (int) afw_val($w->dst, 'SELECT COUNT(*) FROM afa_days WHERE account_id = ? AND day >= ?', [$id, gmdate('Y-m-d', (int) af_unix($today . ' 00:00:00') - ($n - 1) * 86400)]);
             $out['days'] = ['d30' => $days(30), 'd365' => $days(365)];

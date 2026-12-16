@@ -43,7 +43,9 @@ function afpub_site(): array
     return $site = ['pub_visitors' => ($j['pub_visitors'] ?? false) === true, 'rows' => is_int($rows) && $rows >= 10 && $rows <= 500 ? $rows : 100,
         'span' => in_array($span, AFPUB_SPANS, true) ? $span : '7', 'contact' => is_string($j['privacy_contact'] ?? null) ? mb_substr(trim($j['privacy_contact']), 0, 200) : '',
         'address_days' => is_int($j['privacy_address_days'] ?? null) ? max(0, $j['privacy_address_days']) : 0,
-        'visit_days' => is_int($j['privacy_visit_days'] ?? null) ? max(0, $j['privacy_visit_days']) : 0, 'own_view' => ($j['own_view'] ?? false) === true];
+        'visit_days' => is_int($j['privacy_visit_days'] ?? null) ? max(0, $j['privacy_visit_days']) : 0, 'own_view' => ($j['own_view'] ?? false) === true,
+        // the panel masks by default unless it was switched off (lib/antifake.php af_site_settings)
+        'mask' => ($j['mask_default'] ?? true) !== false];
 }
 
 function afpub_visible(): bool
@@ -63,7 +65,8 @@ function afpub_limit(): int
 function afpub_cache(string $key, ?array $set = null): ?array
 {
     static $mem = [];
-    $full = 'zitrostats.afpub.' . hash('sha256', ZS_ROOT) . '.' . $key;
+    // with the generation of the hiding (lib/profile_hide.php): a profile hidden now is left out of the next answer
+    $full = 'zitrostats.afpub.' . hash('sha256', ZS_ROOT) . '.' . profile_hide_gen() . '.' . $key;
     if ($set !== null) {
         $mem[$full] = $set;
         if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store($full, $set, AFPUB_CACHE);
@@ -93,11 +96,20 @@ function afpub_list(string $span): array
         $args[] = gmdate('Y-m-d H:i:s', afpub_now() - (int) $span * 86400);
     }
     $limit = afpub_limit();
-    // a few more than shown: the hidden ones leave room for the next
-    $rows = rows('SELECT v.account_id, MAX(v.started) AS last_start, COUNT(*) AS visits, SUM(v.seconds) AS seconds FROM zs_afpub_visits v' . $where
-        . ' GROUP BY v.account_id ORDER BY last_start DESC, v.account_id ASC LIMIT ' . (int) ($limit * 2 + 50), $args);
+    // portions of a few more than shown, the hidden ones left out, until the list is full or the period has no more
+    // accounts (at most 20 portions): many hidden ones at the top never empty the list
+    $step = (int) ($limit * 2 + 50);
+    $rows = [];
+    for ($round = 0; $round < 20; $round++) {
+        $part = rows('SELECT v.account_id, MAX(v.started) AS last_start, COUNT(*) AS visits, SUM(v.seconds) AS seconds FROM zs_afpub_visits v' . $where
+            . ' GROUP BY v.account_id ORDER BY last_start DESC, v.account_id ASC LIMIT ' . $step . ' OFFSET ' . ($round * $step), $args);
+        $hidden = afpub_hidden_accounts(array_map(static fn(array $r): int => (int) $r['account_id'], $part));
+        foreach ($part as $r) {
+            if (!isset($hidden[(int) $r['account_id']])) $rows[] = $r;
+        }
+        if (count($rows) >= $limit || count($part) < $step) break;
+    }
     $ids = array_map(static fn(array $r): int => (int) $r['account_id'], $rows);
-    $hide = afpub_hidden_accounts($ids);
     $names = [];
     $ends = [];
     $masks = [];
@@ -120,8 +132,8 @@ function afpub_list(string $span): array
     $out = [];
     foreach ($rows as $r) {
         $id = (int) $r['account_id'];
-        if (isset($hide[$id]) || !isset($names[$id])) continue;
-        $out[] = ['name' => $names[$id], 'last' => (string) $r['last_start'], 'now' => ($ends[$id] ?? 0) >= $now - AFPUB_NOW, 'visits' => (int) $r['visits'],
+        if (!isset($names[$id])) continue;
+        $out[] = ['name' => $names[$id], 'last' => (string) $r['last_start'], 'now' => afpub_clock_known() && ($ends[$id] ?? 0) >= $now - AFPUB_NOW, 'visits' => (int) $r['visits'],
             'seconds' => (int) $r['seconds'], 'servers' => $masks[$id] ?? 0, 'profile' => $links[$id] ?? null];
         if (count($out) >= $limit) break;
     }
@@ -148,16 +160,23 @@ function afpub_hidden_accounts(array $ids): array
     return $hide;
 }
 
-// the clock of the game's dates of the set: the database's own (the dates are the game's clock, the worker writes
-// them as they are); a date as seconds the same way
+// the clock of the game's dates of the set (the worker writes them as the game did): the database's clock with the
+// offset of the game's clock the worker measured and published (clock_offset; 0 while it is not known)
 function afpub_now(): int
 {
     static $now = null;
     if ($now === null) {
         $t = afpub_unix((string) val('SELECT NOW()'));
-        $now = $t ?? time();
+        $now = ($t ?? time()) + (int) (afpub_state()['clock_offset'] ?? 0);
     }
     return $now;
+}
+
+// "playing now" only on a measured clock: without it a visit ended minutes ago could look current, or a current one
+// gone
+function afpub_clock_known(): bool
+{
+    return !empty(afpub_state()['clock_known']);
 }
 
 function afpub_unix(string $dt): ?int
@@ -236,7 +255,6 @@ function afpub_card(): string
 
 const AFPUB_OWN_SITE_MINUTE = 30;   // asks of the whole site a minute
 const AFPUB_OWN_PERSON_HOUR = 3;    // asks of one person an hour
-const AFPUB_OWN_ROWS = 200;         // visits shown of an account
 
 function afpub_own_ready(): bool
 {

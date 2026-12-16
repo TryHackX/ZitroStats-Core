@@ -285,7 +285,8 @@ function talk_more(): array
     $sort = get_str('sort', 4);
     if (!in_array($sort, CMT_SORTS, true)) $sort = (string) community_set('cmt_sort');
     $exclude = array_slice(array_values(array_filter(array_map('intval', explode(',', get_str('exclude', 6000))))), 0, 500);
-    [$roots, $more] = comments_roots($place, $sort, 0, (int) community_set('cmt_per_page'), $exclude, $ctx);
+    // the last thread shown: the next ones go on from it (an older page sends only the list it shows)
+    [$roots, $more] = comments_roots($place, $sort, 0, (int) community_set('cmt_per_page'), $exclude, $ctx, max(0, get_int('after', 0)));
     return ['html'=>comments_roots_html($place, $roots, $ctx), 'more'=>$more];
 }
 
@@ -295,7 +296,6 @@ function talk_names(): array
     $q = trim(get_str('who', 40));
     if (mb_strlen($q) < 2) return [];
     $me = people_me_id();
-    $like = people_like($q);
     $ids = [];
     // in a conversation its other member first
     $with = get_int('with');

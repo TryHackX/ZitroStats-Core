@@ -616,9 +616,18 @@ type
     FClimbRunDemoDir: AnsiString;
     { [Climb]: the points of every account by its number, worked out once after the load }
     FClimbAcc: array of TClimbAccount;
+    { [Climb] AutoTier: the tier the points of each map (by its index) were worked out with, and the map whose
+      attempts may have moved it (checked once a second) }
+    FClimbTierScored: TIntArray;
+    FClimbTierMap: AnsiString;
     FSeasonCacheId: LongInt;
     FSeasonRevision: QWord;
     FSeasonBoard: TClimbSeasonEntries;
+    { !topday, !topweek, !topmonth: the boards worked out lately, by the start of the period, the revision of the runs
+      and FClimbScoreGen (raised where the points change without a run: tiers, ranked maps, seasons), a minute at most }
+    FBoardCache: array[0..2] of TClimbBoardCache;
+    FBoardNext: LongInt;
+    FClimbScoreGen: LongWord;
     FSeasonBest: TIntArray;
     FClimbScored: Boolean;
     { the checkpoints of the map that runs }
@@ -679,6 +688,7 @@ type
     { LinkServerDemos: the demo of the map that runs (found once it is needed), the tick and the time
       the map started, the last look into the demos folder and the last clean-up }
     FDemoFile: AnsiString;
+    FDemoMaybe: AnsiString;   { a demo written lately but begun before the map: used until a sure one is found }
     FDemoMapTick: LongInt;
     FDemoMapTime: TDateTime;
     FDemoLookMs, FDemoCleanMs: Int64;
@@ -1159,7 +1169,6 @@ type
     function PlainTierName(Index: LongInt): AnsiString;
     function LeagueName(Index: LongInt): AnsiString;
     function LeagueLabel(Index: LongInt): AnsiString;
-    function TierColor(Index: LongInt): LongInt;
     function RatingSystem: LongInt;
     function CurrentFamily: LongInt;
 
@@ -1245,6 +1254,9 @@ type
     { 1-6 from the attempts it takes the accounts to finish the map (0 = fewer than 5 players tried it) }
     function ClimbSuggestTier(M: LongInt; out RunsPerFinish: Double; out Triers: LongInt): LongInt;
     procedure ClimbRescoreMap(const MapName: AnsiString);
+    procedure ClimbAutoTierCheck(const MapName: AnsiString);
+    { a climb map's own data changed (its kind, a mark): written, and in the next part of the copy to SQL }
+    procedure ClimbMapChanged(M: LongInt);
     procedure ClimbRescoreAll;
     { the checkpoints of the map that runs (/climb_cp) }
     function ClimbZoneCount: LongInt;
@@ -3032,11 +3044,15 @@ begin
                 begin
                   DB.Server.LastAutoBackup := Now;
                   DB.TouchServer;
-                  { only automatic backups rotate; manual and pre-operation backups stay }
-                  Job := NewJob(sjPruneBackups);
-                  Job.Path := BackupDir;
-                  Job.Keep := Max(1, Cfg.BackupKeep);
-                  IO.Enqueue(Job);
+                  { only automatic backups rotate; manual and pre-operation backups stay. BackupKeep 0: the
+                    setting is wrong and nothing rotates until it is fixed }
+                  if Cfg.BackupKeep > 0 then
+                  begin
+                    Job := NewJob(sjPruneBackups);
+                    Job.Path := BackupDir;
+                    Job.Keep := Cfg.BackupKeep;
+                    IO.Enqueue(Job);
+                  end;
                 end;
                 { the backup of the operation that waits: a late one of an operation given up is not it }
                 if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup and
@@ -4125,22 +4141,6 @@ begin
     Match.FriendlyFire, Cfg.RatingMode), CurrentFamily, RatingSystem);
   if (T >= 0) and (T < Cfg.RankTierCount) then
     Result := Cfg.RankTiers[T].Name;
-end;
-
-function TZSEngine.TierColor(Index: LongInt): LongInt;
-var
-  T: LongInt;
-begin
-  Result := WHITE;
-  if not DB.Valid(Index) or (Cfg.RankTierCount <= 0) then
-    Exit;
-  if Cfg.LeaguesEnabled and (DB.Profiles[Index]^.LeagueTier > 0) and
-     (DB.Profiles[Index]^.LeagueTier <= Cfg.RankTierCount) then
-    Exit(Cfg.RankTiers[DB.Profiles[Index]^.LeagueTier - 1].Color);
-  T := TierIndex(Cfg, DB.Profiles[Index]^, PerformanceRating(DB.Profiles[Index]^, Match.GameStyle, Match.Survival,
-    Match.FriendlyFire, Cfg.RatingMode), CurrentFamily, RatingSystem);
-  if (T >= 0) and (T < Cfg.RankTierCount) then
-    Result := Cfg.RankTiers[T].Color;
 end;
 
 {$I zs_engine_matrix.inc}

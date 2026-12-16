@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import sys
@@ -269,14 +270,23 @@ class Day:
         self.lock = threading.Lock()
         self.mine = {}
 
+    @staticmethod
+    def usage(row, day):
+        """The count of the day in a file of counts: (used, broken). Another day or no file: (0.0, False); a value
+        that is not a finite number of 0 or more (a file restored or cut short): (0.0, True)."""
+        if not isinstance(row, dict) or row.get('day') != day:
+            return 0.0, False
+        value = row.get('used', 0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return 0.0, True
+        value = float(value)
+        if value != value or value < 0 or value == float('inf'):
+            return 0.0, True
+        return value, False
+
     def used(self, sid):
         row = read_json(self.data / ('pack-transfer-%d-count.json' % sid), 4096)
-        if not isinstance(row, dict) or row.get('day') != today():
-            return 0.0
-        try:
-            return float(row.get('used', 0))
-        except (TypeError, ValueError):
-            return 0.0
+        return self.usage(row, today())[0]
 
     def network(self, sid, net):
         with self.lock:
@@ -293,7 +303,15 @@ class Day:
             lock(gate)
             try:
                 row = read_json(path, 4096)
-                used = float(row.get('used', 0)) if isinstance(row, dict) and row.get('day') == day else 0.0
+                used, broken = self.usage(row, day)
+                if broken:
+                    # kept for a look, then counted from 0 again
+                    try:
+                        shutil.copyfile(path, path.with_name(path.name + '.broken'))
+                    except OSError:
+                        pass
+                    log('server %d: the count of archive downloads of today could not be read; it starts again '
+                        '(the file is kept as %s.broken)' % (sid, path.name))
                 write_atomic(path, json.dumps({'day': day, 'used': round(used + share, 6)}))
             finally:
                 unlock(gate)
@@ -441,13 +459,14 @@ class Handler(BaseHTTPRequestHandler):
                 log('server %d: a file of the archive "%s" changed during a download; it is prepared again' % (sid, variant))
         finally:
             if not head:
-                # counted first, then the slot is free
+                # counted first, then the slot is free - whatever the count does (its own finally)
                 try:
                     if sent[0] > 0:
                         self.server.day.charge(sid, net, min(1.0, sent[0] / size))
-                except OSError as exc:
+                except Exception as exc:
                     log('server %d: the count of archive downloads: %s' % (sid, exc))
-                self.server.gate.leave(sid, net)
+                finally:
+                    self.server.gate.leave(sid, net)
                 log('server %d: archive "%s" bytes %d-%d of %d: %d sent in %.0f s, %s'
                     % (sid, variant, first, last, size, sent[0], time.monotonic() - began, result))
 

@@ -78,8 +78,8 @@ function DuplicateAlias: AnsiString;
 function AvgMatchSeconds(const M: TMapProfile): Double;
 { team balance: /balinfo, a player on the server by slot, #id or name, a team by name or number }
 procedure CmdBalanceInfo(E: TZSEngine; Slot: LongInt);
-function FindPlayerSlot(E: TZSEngine; const Text: AnsiString): LongInt;
-{ the same, with Why when there is no such player or the text fits several }
+{ a player on the server: slot number, #id, exact name, then a unique part of a name; Why when there is no such
+  player or the text fits several }
 function ResolvePlayerSlot(E: TZSEngine; const Text: AnsiString; out Why: AnsiString): LongInt;
 function TeamFromText(const Text: AnsiString): LongInt;
 

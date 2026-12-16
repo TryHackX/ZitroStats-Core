@@ -138,6 +138,23 @@ function uploads_summary(array $counts): string
 
 // ---------------- 7.5.0: who sent a map ----------------
 
+// The SHA-256 of an installed map file, kept (APCu, a day) for its version - its path, size and time - so a refresh of
+// the credits reads only the files that changed
+function uploads_file_hash(string $file): string
+{
+    $st = @stat($file);
+    if ($st === false) return '';
+    $apcu = function_exists('apcu_enabled') && apcu_enabled();
+    $key = 'zitrostats.pmshash.' . hash('sha256', $file . "\0" . $st['size'] . "\0" . $st['mtime']);
+    if ($apcu) {
+        $hit = apcu_fetch($key);
+        if (is_string($hit) && $hit !== '') return $hit;
+    }
+    $sha = (string) @hash_file('sha256', $file);
+    if ($apcu && $sha !== '') apcu_store($key, $sha, 86400);
+    return $sha;
+}
+
 // Who sent each map of the approved packages (zs_web_upload_maps), from the reviews of the rotation folders of every
 // server: a package copied to another server (7.4.0) has its review there too, so each server a map went to credits
 // it. The latest approved package of a map wins; a map left out ("skip") gets nothing, nor does a package of a guest
@@ -158,11 +175,17 @@ function uploads_credit_sync(): int
         if (!$dir || !is_dir($dir . '/reviews')) continue;
         $files = glob($dir . '/reviews/*.json');
         if ($files === false) continue;
-        $scanned[] = $sid;
+        $unread = 0;
         foreach ($files as $file) {
             $id = basename($file, '.json');
             if (!preg_match('/^[a-f0-9]{32}$/D', $id) || (int) @filesize($file) > 4194304) continue;
             $review = read_json_file($file, [], 16);
+            // a review that cannot be read now (written at this moment, a disk error): the server is not taken as read
+            // whole, so the credits it had stay until a later pass reads every review
+            if (!$review) {
+                $unread++;
+                continue;
+            }
             if ($tell && in_array($review['status'] ?? '', ['approved', 'rejected'], true)) $decided[$sid . "\0" . $id] = upload_review_maps($review);
             // 7.8.0: a package the game host's check refused (and deleted) in the last two days: its sender hears why
             if ($tell && ($review['status'] ?? '') === 'invalid' && (int) @filemtime($file) > time() - 2 * 86400) {
@@ -180,8 +203,10 @@ function uploads_credit_sync(): int
                     'sha'=>preg_match('/^[a-f0-9]{64}$/D', $sha) ? $sha : '', 'at'=>$at];
             }
         }
+        if ($unread === 0) $scanned[] = $sid;
+        else error_log('ZitroStats website: uploads: ' . $unread . ' review file(s) of server ' . $sid . ' could not be read; its credits are kept until they can');
     }
-    if (!$scanned) return 0;
+    if (!$scanned && !$found) return 0;
     $owners = [];
     foreach (array_chunk(array_values(array_unique(array_column($found, 'id'))), 500) as $chunk) {
         foreach (rows('SELECT id, HEX(owner) AS o FROM zs_web_uploads WHERE id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
@@ -203,7 +228,7 @@ function uploads_credit_sync(): int
         if ($f['sha'] !== '') {
             if (!array_key_exists($key, $installed)) {
                 $file = asset_name_ok($f['name'] . '.pms') ? asset_find('pms', $f['name'] . '.pms', $f['sid']) : null;
-                $installed[$key] = $file === null ? null : (string) @hash_file('sha256', $file);
+                $installed[$key] = $file === null ? null : uploads_file_hash($file);
             }
             if ($installed[$key] !== null && !hash_equals($f['sha'], $installed[$key])) continue;
         }

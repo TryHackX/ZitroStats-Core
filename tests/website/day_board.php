@@ -24,6 +24,7 @@ function fmt_date($d, bool $time = true): string { return (string) $d; }
 function player_link(int $id, $name): string { return '<p' . $id . '>'; }
 function run_link(int $id, string $text): string { return '<r' . $id . '>'; }
 function fmt_ms($ms): string { return (string) $ms; }
+function status_badge(string $st, ?bool $manual = null): string { return '<b' . $st . '>'; }
 function check(bool $ok, string $what): void
 {
     if (!$ok) throw new RuntimeException($what);
@@ -49,7 +50,9 @@ $ins->execute([++$id, 'pure', 'rejected', 700, 11200, '2026-12-10 11:00:00', 8, 
 $ins->execute([++$id, 'pure', 'approved', 1900, 30400, '2026-12-10 17:00:00', 9, 'Sixth']);
 
 $html = climb_day_card(1, 'climb_A', '2026-12-10');
-preg_match_all('/<li><p(\d+)> <r(\d+)><\/li>/', $html, $m);
+// a run that waits for a check counts, marked as such (GAME-29)
+preg_match_all('/<li><p(\d+)> <r(\d+)>(?: <bpending>)?<\/li>/', $html, $m);
+check(str_contains($html, '<p3> <r' . $tieOld . '> <bpending></li>'), 'the run waiting for a check carries its mark');
 check(count($m[1]) === 5, 'five players on the board (before: one)');
 check($m[1] === ['1', '2', '3', '4', '5'], 'the fastest first, each player once');
 check((int) $m[2][0] === 1 && (int) $m[2][2] === $tieOld, 'each with the best run; on a tie its oldest');

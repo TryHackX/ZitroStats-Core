@@ -392,13 +392,6 @@ function af_account_entries(int $id, int $kind): array
     return $rows;
 }
 
-// the accounts that have one value of a list (the link "who else" of the account page goes through a search token)
-function af_value_kind(string $in): int
-{
-    af_guard();
-    return ['names' => AF_KIND_NAME, 'steam' => AF_KIND_STEAM, 'computer' => AF_KIND_COMPUTER, 'address' => AF_KIND_ADDRESS][$in] ?? -1;
-}
-
 // ---------------- visits: one source for every screen (WWW-47) ----------------
 
 const AF_VISIT_ORDER = ['when' => 'v.started', 'length' => 'v.seconds', 'account' => 'v.account_id'];
@@ -490,9 +483,22 @@ function af_last_visitors(array $f, array $order, int $page, int $per = AF_PER_P
     $rows = afq_rows('SELECT v.account_id, MAX(v.started) AS last_start, COUNT(*) AS n, SUM(v.seconds) AS seconds, MIN(a.name) AS account_name' . $sql
         . ' GROUP BY v.account_id ORDER BY ' . table_order_sql($order, AF_VISITOR_ORDER, 'last_start DESC, account_id ASC') . ' LIMIT ' . (int) $per
         . ' OFFSET ' . (int) $off, $args);
+    // the last visit of every row in one read (not a read a row); of two visits with the same start the longest, then
+    // the first address - always the same one
+    $last = [];
+    if ($rows) {
+        $cond = implode(' OR ', array_fill(0, count($rows), '(account_id = ? AND started = ?)'));
+        $keys = [];
+        foreach ($rows as $r) array_push($keys, (int) $r['account_id'], (string) $r['last_start']);
+        foreach (afq_rows('SELECT account_id, started, seconds, name, address, computer, country, confidence, flags, servers FROM ' . $table
+            . ' WHERE ' . $cond . ' ORDER BY account_id, seconds DESC, address ASC', $keys) as $v) {
+            $last[(int) $v['account_id']] ??= $v;
+        }
+    }
     foreach ($rows as &$r) {
-        $r['last'] = afq_row('SELECT started, seconds, name, address, computer, country, confidence, flags, servers FROM ' . $table . ' WHERE account_id = ? AND started = ? ORDER BY seconds DESC',
-            [(int) $r['account_id'], (string) $r['last_start']]);
+        $v = $last[(int) $r['account_id']] ?? null;
+        if ($v !== null) unset($v['account_id']);
+        $r['last'] = $v;
     }
     unset($r);
     return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'per' => $per, 'archive' => $arch];

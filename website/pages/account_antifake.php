@@ -71,7 +71,11 @@ function afpub_own_show(array $data): void
     $accounts = array_values(array_filter((array) ($data['accounts'] ?? []), 'is_array'));
     if (!$accounts && (int) ($data['shared'] ?? 0) === 0) echo '<p class="note info">' . h(t('af_own_none')) . '</p>';
     // accounts also used with another Steam account are not shown (audit M2, AM2-01): only how many
-    if ((int) ($data['shared'] ?? 0) > 0) echo '<p class="note info">' . h(t('af_own_shared', (int) $data['shared'])) . '</p>';
+    // with shared_more the count is of the accounts looked at only (more of them may follow): "at least"
+    if ((int) ($data['shared'] ?? 0) > 0) {
+        $n = (int) $data['shared'];
+        echo '<p class="note info">' . h(t('af_own_shared', !empty($data['shared_more']) ? t('af_own_shared_least', $n) : (string) $n)) . '</p>';
+    }
     $when = static fn($dt): string => is_string($dt) && $dt !== '' ? h(substr($dt, 0, 16)) : '—';
     // 7.12.1: the names and the visits of each account in pages (v<i>, n<i>: the page of the visits and of the names of
     // the account i; every list keeps its page while another one turns)

@@ -555,7 +555,7 @@ function af_page_reveal(): void
     echo '<section class="card af-narrow"><h2>' . site_icon('lock') . h(t('af_reveal_button')) . '</h2>' . af_lead('af_reveal_lead', $minutes)
         . '<form class="form site-settings" method="post" action="' . h(af_url('af')) . '">' . csrf_field() . '<input type="hidden" name="back" value="' . h($back) . '">'
         . admin_reauth_fields() . '<div class="af-actions"><button class="primary" name="do" value="reveal">' . site_icon('preview') . h(t('af_reveal_confirm')) . '</button>'
-        . '<a class="btn" href="' . h(af_back_url($back)) . '">' . h(t('cancel')) . '</a></div></form></section>';
+        . '<a class="btn" href="' . h(af_back_url($back)) . '">' . h(t('confirm_cancel')) . '</a></div></form></section>';
     page_foot();
 }
 
@@ -878,7 +878,9 @@ function af_page_account(): void
         return;
     }
     $full = af_reveal_active();
-    if ($full && !empty(af_site_settings()['mask_default'])) af_audit('account_full', $id);
+    // every look at the full data of an account goes to the journal, also with the mask switched off for good (the
+    // page Privacy promises it); one person's looks at one account within AF_AUDIT_MERGE are one entry
+    if ($full) af_audit('account_full', $id);
     $state = (int) $acc['state'];
     $links = $state === 0 ? af_links_of($id) : [];
     // the badges of the header
@@ -1247,7 +1249,6 @@ function af_multi_pairs(string $tab): void
         . ($keep ? '<a class="clear" href="' . h(af_url('afmulti', ['tab' => $tab])) . '">' . h(t('af_clear_filters')) . '</a>' : '') . '</form>';
     $order = table_order(AF_PAIR_ORDER);
     $res = af_pairs($tab, $f + ['undone' => $f['undone'] === '1'], $order, get_int('page', 1));
-    // 7.12.2: the list in a card under the filters, as Players and Activity (it lay on the background of the page)
     echo '<section class="card"><h2>' . site_icon('af_multi') . h(t('af_pairs_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
         echo af_empty($tab === 'watch' ? 'af_none_watch' : 'af_none_pairs', af_rules()['report']);
@@ -1279,7 +1280,6 @@ function af_multi_keys(string $tab): void
     $kind = $tab === 'computers' ? AF_KIND_COMPUTER : AF_KIND_ADDRESS;
     echo af_lead('af_multi_lead_' . $tab);
     $res = af_top_keys($kind, get_int('page', 1));
-    // 7.12.2: the list in a card, as the other lists of the panel
     $k = $kind === AF_KIND_ADDRESS ? 'address' : 'computer';
     echo '<section class="card"><h2>' . site_icon($kind === AF_KIND_ADDRESS ? 'map_pin' : 'database') . h(t($k === 'address' ? 'af_addresses_found' : 'af_computers_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
@@ -1328,7 +1328,6 @@ function af_multi_places(): void
         echo '</section>';
     }
     $res = af_place_groups($days, $country, $min, get_int('page', 1));
-    // 7.12.2: the list in a card, as the other lists of the panel
     echo '<section class="card"><h2>' . site_icon('map_pin') . h(t('af_places_found', fmt_num($res['total']))) . '</h2>';
     if (!$res['rows']) {
         echo af_empty('af_none_places') . '</section>';

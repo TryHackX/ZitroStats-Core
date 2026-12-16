@@ -93,7 +93,17 @@ function page_fights(): void
     echo '</select></label><label class="check"><input type="checkbox" name="team" value="1"' . ($team ? ' checked' : '') . '> ' . h(t('fl_with_team')) . '</label>'
         . '<button type="submit">' . site_icon('filters') . h(t('fl_filter')) . '</button></form>';
     echo '<section class="card flush">';
-    echo $rows ? fl_rows_table($rows, 'list') : '<p class="dim pad">' . h(t($before > 0 || $weapon >= 0 ? 'fl_none_range' : 'fl_none')) . '</p>';
+    // nothing to show: an empty log, a part of it with older fights below, or filters (by default the kills by
+    // teammates are left out) that fit none of the fights - then with a link that shows them all
+    if ($rows) {
+        echo fl_rows_table($rows, 'list');
+    } elseif ($next > 0) {
+        echo '<p class="dim pad">' . h(t('fl_none_range')) . '</p>';
+    } elseif ((int) (fl_state($sid)['fights'] ?? 0) > 0 && ($weapon >= 0 || !$team)) {
+        echo '<p class="dim pad">' . h(t('fl_none_filter')) . ' <a href="' . h(url(['p' => 'fights', 'team' => 1])) . '">' . h(t('fl_show_all')) . '</a></p>';
+    } else {
+        echo '<p class="dim pad">' . h(t('fl_none')) . '</p>';
+    }
     $nav = [];
     if ($before > 0) $nav[] = '<a href="' . h(url(['p' => 'fights', 'w' => $weapon >= 0 ? $weapon : null, 'team' => $team ? 1 : null])) . '">' . site_icon('prev') . h(t('fl_newest')) . '</a>';
     if ($next > 0) $nav[] = '<a rel="next" href="' . h(url(['p' => 'fights', 'w' => $weapon >= 0 ? $weapon : null, 'team' => $team ? 1 : null, 'before' => $next])) . '">'

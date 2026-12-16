@@ -652,7 +652,8 @@ var
           P^.Period[0].Key := Day0 - 1;
           Age := False;
         end;
-        if P^.Period[0].Key <> Day0 then
+        { a day of the periods with no second of play yet (points paid or a kill before it) counts too (GAME-16) }
+        if ((P^.Period[0].Key <> Day0) or (P^.Period[0].TimePlayed = 0)) and (P^.ClimbDayKey <> Day0) then
         begin
           Inc(Fresh);
           if P^.RegisterTime >= Trunc(Now) then

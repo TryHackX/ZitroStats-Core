@@ -112,17 +112,6 @@ function music_ini_bytes(string $v): int
     return $unit === 'g' ? $n << 30 : ($unit === 'm' ? $n << 20 : ($unit === 'k' ? $n << 10 : $n));
 }
 
-// the largest file the form takes without the script (one request): the smaller of PHP's two limits and ours
-function music_upload_limit(): int
-{
-    $limit = music_max_bytes();
-    foreach (['upload_max_filesize', 'post_max_size'] as $key) {
-        $v = music_ini_bytes((string) ini_get($key));
-        if ($v > 0) $limit = min($limit, $v);
-    }
-    return $limit;
-}
-
 // the bytes one piece of a file may carry: MUSIC_PIECE, or less where post_max_size is smaller
 function music_piece_bytes(): int
 {
@@ -370,25 +359,7 @@ function music_send(array $t): void
         http_response_code(304);
         exit;
     }
-    $from = 0;
-    $to = $size - 1;
-    if ($size > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', trim((string) ($_SERVER['HTTP_RANGE'] ?? '')), $m) && ($m[1] !== '' || $m[2] !== '')) {
-        if ($m[1] === '') {
-            $from = max(0, $size - (int) $m[2]);
-        } else {
-            $from = (int) $m[1];
-            if ($m[2] !== '') $to = min($to, (int) $m[2]);
-        }
-        if ($from > $to || $from >= $size) {
-            http_response_code(416);
-            header('Content-Range: bytes */' . $size);
-            exit;
-        }
-        http_response_code(206);
-        header('Content-Range: bytes ' . $from . '-' . $to . '/' . $size);
-    }
-    header('Content-Length: ' . ($to - $from + 1));
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') exit;
+    [$from, $to] = http_byte_range((int) $size);
     $h = fopen($file, 'rb');
     if ($h === false) exit;
     fseek($h, $from);

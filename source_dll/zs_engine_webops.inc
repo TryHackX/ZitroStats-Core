@@ -300,6 +300,7 @@ begin
   DB.RebuildRanks;
   { the climb board of the season is worked out again under its new number }
   FSeasonCacheId := 0;
+  Inc(FClimbScoreGen);
   What := What + Format('; %d account(s) updated', [Touched]);
   if Badges > 0 then
     What := What + Format(', %d badge(s) of removed seasons taken away', [Badges]);
@@ -420,6 +421,14 @@ begin
     Job.Path := ClimbReplayFile(Gone[k]);
     Job.Data := StorePath(Dir, ExtractFileName(Job.Path));
     IO.Enqueue(Job);
+    { the demo cut for the run goes along (<run>.sdm beside <run>.zrep in the trash folder) }
+    if (FClimbRunDemoDir <> '') and FileExists(ClimbRunDemoFile(Gone[k])) then
+    begin
+      Job := NewJob(sjMoveFile);
+      Job.Path := ClimbRunDemoFile(Gone[k]);
+      Job.Data := StorePath(Dir, ExtractFileName(Job.Path));
+      IO.Enqueue(Job);
+    end;
     SetLength(FClimbGoneRuns, Length(FClimbGoneRuns) + 1);
     FClimbGoneRuns[High(FClimbGoneRuns)] := Gone[k];
   end;
@@ -465,6 +474,14 @@ begin
           Job.Path := StorePath(Dir, L[k]);
           Job.Data := FClimbReplayDir + L[k];
           IO.Enqueue(Job);
+          { and its cut demo, when it went along }
+          if (FClimbRunDemoDir <> '') and FileExists(StorePath(Dir, IntToStr(RunId) + '.sdm')) then
+          begin
+            Job := NewJob(sjMoveFile);
+            Job.Path := StorePath(Dir, IntToStr(RunId) + '.sdm');
+            Job.Data := ClimbRunDemoFile(RunId);
+            IO.Enqueue(Job);
+          end;
         end;
       finally
         L.Free;

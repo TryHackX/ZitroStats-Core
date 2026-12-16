@@ -237,9 +237,10 @@ function player_fav_lists(int $sid, int $id): void
 const STANDING_KEYS = ['kd', 'acc', 'hs', 'kills_hour', 'win_pct'];
 const STANDING_MIN_PLAYERS = 10;
 // 7.5.0: the figures of the statistics that tell when and how long the member plays, left out while the member
-// hides the activity from the others (the rates per hour with the totals give the play time back)
+// hides the activity from the others (the rates per hour with the totals give the play time back; the time of the
+// climb and of the season are play time too)
 const ACTIVITY_KEYS = ['days_played', 'playtime_sec', 'alive_sec', 'dead_sec', 'spectator_sec', 'first_seen', 'last_seen',
-    'kills_hour', 'assists_hour'];
+    'kills_hour', 'assists_hour', 'climb_sec', 'season_time_sec'];
 
 function player_standing(int $sid, int $id, bool $noActivity = false): void
 {
@@ -417,6 +418,8 @@ function player_stats(array $v, array $j, array $hide = [], int $id = 0): void
             . '<h2>' . h(t('profile_stats')) . '</h2><a class="stat-show-all" href="#stats-all">' . h(t('profile_all')) . '</a>'
             . '<a class="stat-show-overview" href="#combat">' . h(t('profile_back')) . '</a></div><div class="profile-stat-grid">';
         foreach (STAT_CARDS as $group => $keys) {
+            // a member who hides the climb hides its card as well (as the section of the climb)
+            if ($group === 'climb' && isset($hide['climb'])) continue;
             $metrics = [];
             foreach ($keys as $key) {
                 if ($noActivity && in_array($key, ACTIVITY_KEYS, true)) continue;

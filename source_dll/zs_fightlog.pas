@@ -9,8 +9,9 @@ unit zs_fightlog;
     to the log, FlPack makes its row - the summary in columns, the details in a binary block (below) -
     and TFightQueue.Add gives it the next number and puts it on the list of fights to write (at most
     FL_QUEUE_MAX: when it is full, the oldest fight not sent yet goes and is counted as lost);
-  - mirror thread (zs_mysql, after every pass of the statistics): TFightWriter.Pass takes up to
-    FL_SEND_MAX fights that are ready, writes them with one INSERT and corrects the counters of the server
+  - mirror thread (zs_mysql, after every pass of the statistics): TFightWriter.Pass takes portions of up to
+    FL_SEND_MAX fights that are ready (more of them within a second while fights wait), writes each with one
+    INSERT and corrects the counters of the server
     in zs_fight_state in the same transaction; after the COMMIT they leave the list. A row the database
     refuses (its content) is left out, counted as lost and said once, so one fight never holds the others
     back. Then the oldest fights go while the log is over its budget or older than KeepDays, and the
@@ -232,6 +233,8 @@ type
     procedure CheckCounters(C: TMyConnection);
     procedure MarkState(C: TMyConnection; Active: Boolean; KeepDays, MaxSizeMB: LongInt);
     function WriteFights(C: TMyConnection; MaxPacket: Int64; KeepDays, MaxSizeMB: LongInt; Active: Boolean): LongInt;
+    procedure ReadOldest(C: TMyConnection; var NextId: Int64; var NextAt: AnsiString);
+    procedure StoredLimits(C: TMyConnection; out KeepDays, MaxSizeMB: LongInt);
     procedure Clean(C: TMyConnection; KeepDays: LongInt; Budget: Int64);
     procedure SaveOps(C: TMyConnection);
     function RunReset(C: TMyConnection; UntilMs: Int64): Boolean;
@@ -250,11 +253,12 @@ type
     destructor Destroy; override;
     { a new connection: the next pass reads the table again }
     procedure Reset;
-    { one pass: Active = [FightLog] on (writes and cleans); without it only the fights still waiting from before
-      (AFL-02) and what the operations on accounts need, when the tables are there }
+    { one pass: Active = [FightLog] on (writes and cleans); without it the fights still waiting from before (AFL-02),
+      what the operations on accounts need and the limits the log last recorded with, when the tables are there.
+      KeepDays 0: nothing is deleted by age or size }
     procedure Pass(C: TMyConnection; Active: Boolean; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64);
-    { the stop: what is ready, until UntilMs (MonoMs) }
-    procedure Final(C: TMyConnection; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64; UntilMs: Int64);
+    { the stop: what is ready, until UntilMs (MonoMs), then the rows of the operations waiting }
+    procedure Final(C: TMyConnection; Active: Boolean; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64; UntilMs: Int64);
   end;
 
 const
@@ -290,6 +294,8 @@ function FlServerOn(const C: TZSConfig): Boolean;
 function FlOffReason(const C: TZSConfig): AnsiString;
 { the server may have fights in the database: the operations on accounts reach them (also with the log off) }
 function FlOpsOn(const C: TZSConfig): Boolean;
+{ the KeepDays the mirror thread deletes by: 0 = deleting paused (a value of [FightLog] is wrong) }
+function FlKeepDays(const C: TZSConfig): LongInt;
 { the record of a closed death goes to the log (the gate of 9.4, points 3-5): a death by an enemy, by a
   killer who left when the hit that killed tells who it was, by a teammate with TeamKills; never his own,
   the world's or the server's; a human killer; with OnlyCounted only a death the statistics counted }
@@ -332,6 +338,14 @@ end;
 function FlOpsOn(const C: TZSConfig): Boolean;
 begin
   Result := C.MySQLEnabled and not (C.ClimbEnabled and not C.ClimbCountCombat);
+end;
+
+function FlKeepDays(const C: TZSConfig): LongInt;
+begin
+  if C.FightLogPaused then
+    Result := 0
+  else
+    Result := C.FightLogKeepDays;
 end;
 
 function FlWanted(const R: TLfRecord; TeamKills, OnlyCounted: Boolean): Boolean;
@@ -828,11 +842,20 @@ end;
 procedure RenumberRow(P: PFightRow; FirstId, LastId, NewId: LongInt);
 var
   p2, Id: LongInt;
+  { NewId < 0: detached by a reset, the number kept negative (as RunAccounts keeps it in the table) }
+  function Moved(V: LongInt): LongInt;
+  begin
+    if NewId < 0 then
+      Result := -V
+    else
+      Result := NewId;
+  end;
+
 begin
   if (P^.VictimId > 0) and (P^.VictimId >= FirstId) and (P^.VictimId <= LastId) then
-    P^.VictimId := NewId;
+    P^.VictimId := Moved(P^.VictimId);
   if (P^.KillerId > 0) and (P^.KillerId >= FirstId) and (P^.KillerId <= LastId) then
-    P^.KillerId := NewId;
+    P^.KillerId := Moved(P^.KillerId);
   for p2 := 0 to P^.NPart - 1 do
   begin
     Id := FlRowAccount(P^, p2);
@@ -840,7 +863,7 @@ begin
     begin
       { a copy the mirror thread holds keeps its bytes }
       UniqueString(P^.Detail);
-      SetI32At(P^.Detail, P^.PartAt[p2], NewId);
+      SetI32At(P^.Detail, P^.PartAt[p2], Moved(Id));
     end;
   end;
 end;
@@ -1238,7 +1261,9 @@ begin
     Exit;
   C.Exec('INSERT IGNORE INTO zs_fight_state (server_id, updated_at) VALUES (' + FSid + ', NOW())');
   MaxId := ScalarInt(C, 'SELECT COALESCE(MAX(fight_id), 0) FROM zs_fights WHERE server_id = ' + FSid);
-  Newest := ScalarInt(C, 'SELECT newest_id FROM zs_fight_state WHERE server_id = ' + FSid);
+  { every number given: fights, and operations (a library before this one did not count those in newest_id) }
+  Newest := ScalarInt(C, 'SELECT GREATEST(s.newest_id, s.reset_upto, COALESCE((SELECT MAX(a.upto_fight) FROM ' +
+    'zs_fight_accounts a WHERE a.server_id = s.server_id), 0)) FROM zs_fight_state s WHERE s.server_id = ' + FSid);
   FQ.Reconcile(MaxId, Newest, Removed, Rebased);
   if Removed > 0 then
     Say(Format('%d fight(s) sent before the connection broke were in the table already', [Removed]));
@@ -1298,10 +1323,11 @@ begin
   { the ends of the primary key: at once, whatever the size of the table }
   MinId := ScalarInt(C, 'SELECT COALESCE(MIN(fight_id), 0) FROM zs_fights WHERE server_id = ' + FSid);
   MaxId := ScalarInt(C, 'SELECT COALESCE(MAX(fight_id), 0) FROM zs_fights WHERE server_id = ' + FSid);
+  { newest_id may be above the newest fight: an operation took a number, or the newest fights went }
   if MaxId = 0 then
     Bad := (Fights <> 0) or (OldestId <> 0)
   else
-    Bad := (Fights <= 0) or (MinId <> OldestId) or (MaxId <> NewestId);
+    Bad := (Fights <= 0) or (MinId <> OldestId) or (MaxId > NewestId);
   if Bad then
     Recount(C);
 end;
@@ -1310,11 +1336,13 @@ procedure TFightWriter.MarkState(C: TMyConnection; Active: Boolean; KeepDays, Ma
 begin
   if (FLastActive = Ord(Active)) and (not Active or ((FLastKeep = KeepDays) and (FLastLimit = MaxSizeMB))) then
     Exit;
-  if Active then
+  { KeepDays 0: deleting is paused (a value of [FightLog] is wrong), the limits said stay the last good ones }
+  if Active and (KeepDays > 0) then
     C.Exec('UPDATE zs_fight_state SET enabled = 1, keep_days = ' + IntToStr(KeepDays) + ', limit_mb = ' +
       IntToStr(MaxSizeMB) + ', updated_at = NOW() WHERE server_id = ' + FSid)
   else
-    C.Exec('UPDATE zs_fight_state SET enabled = 0, updated_at = NOW() WHERE server_id = ' + FSid);
+    C.Exec('UPDATE zs_fight_state SET enabled = ' + IntToStr(Ord(Active)) + ', updated_at = NOW() WHERE server_id = ' +
+      FSid);
   FLastActive := Ord(Active);
   FLastKeep := KeepDays;
   FLastLimit := MaxSizeMB;
@@ -1340,7 +1368,13 @@ begin
   Head := 'INSERT INTO zs_fights (' + FL_INSERT_COLS + ') VALUES ';
   SetLength(Ok, n);
   Bad := 0;
-  C.Exec('START TRANSACTION');
+  try
+    C.Exec('START TRANSACTION');
+  except
+    { nothing was sent: the lost ones are counted at the next try }
+    FQ.ReturnLost(Lost);
+    raise;
+  end;
   try
     if n > 0 then
     begin
@@ -1409,7 +1443,9 @@ begin
         ', bytes = bytes + ' + IntToStr(Bytes) + ', newest_id = GREATEST(newest_id, ' + IntToStr(LastId) +
         '), newest_at = ' + MyDate(LastAt) + ', lost = lost + ' + IntToStr(Lost + Bad);
       if Active then
-        SQL := SQL + ', enabled = 1, keep_days = ' + IntToStr(KeepDays) + ', limit_mb = ' + IntToStr(MaxSizeMB);
+        SQL := SQL + ', enabled = 1';
+      if Active and (KeepDays > 0) then
+        SQL := SQL + ', keep_days = ' + IntToStr(KeepDays) + ', limit_mb = ' + IntToStr(MaxSizeMB);
       C.Exec(SQL + ', updated_at = NOW() WHERE server_id = ' + FSid);
     end
     else
@@ -1435,6 +1471,41 @@ begin
   if n > 0 then
     FQ.Written(Rows[n - 1].Seq);
   Result := Ins;
+end;
+
+{ the oldest fight of the server now (inside the transaction of the caller); none: the values stay }
+procedure TFightWriter.ReadOldest(C: TMyConnection; var NextId: Int64; var NextAt: AnsiString);
+var
+  R: TMyResult;
+begin
+  R := C.Query('SELECT fight_id, at_time FROM zs_fights WHERE server_id = ' + FSid + ' ORDER BY fight_id LIMIT 1');
+  try
+    if R.RowCount > 0 then
+    begin
+      NextId := R.Int(0, 0);
+      NextAt := MyDate(R.Date(0, 1));
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TFightWriter.StoredLimits(C: TMyConnection; out KeepDays, MaxSizeMB: LongInt);
+var
+  R: TMyResult;
+begin
+  KeepDays := 0;
+  MaxSizeMB := 0;
+  R := C.Query('SELECT keep_days, limit_mb FROM zs_fight_state WHERE server_id = ' + FSid);
+  try
+    if R.RowCount > 0 then
+    begin
+      KeepDays := R.Int(0, 0);
+      MaxSizeMB := R.Int(0, 1);
+    end;
+  finally
+    R.Free;
+  end;
 end;
 
 procedure TFightWriter.Clean(C: TMyConnection; KeepDays: LongInt; Budget: Int64);
@@ -1493,18 +1564,7 @@ begin
     C.Exec('DELETE FROM zs_fights WHERE server_id = ' + FSid + ' AND fight_id <= ' + IntToStr(LastId));
     Gone := C.AffectedRows;
     if k >= Rows then
-    begin
-      R := C.Query('SELECT fight_id, at_time FROM zs_fights WHERE server_id = ' + FSid + ' ORDER BY fight_id LIMIT 1');
-      try
-        if R.RowCount > 0 then
-        begin
-          NextId := R.Int(0, 0);
-          NextAt := MyDate(R.Date(0, 1));
-        end;
-      finally
-        R.Free;
-      end;
-    end;
+      ReadOldest(C, NextId, NextAt);
     if Gone <> n then
     begin
       C.Exec('ROLLBACK');
@@ -1531,14 +1591,30 @@ begin
   while FQ.NextOp(Op) do
   begin
     U := FQ.Base + Op.Seq;
+    { the number of the operation counts as given (newest_id), in the same transaction: after a restart the next fight
+      takes a number above it, never one the operation covers }
     case Op.Kind of
       FLOP_MERGE, FLOP_DETACH:
-        C.Exec('INSERT IGNORE INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, ' +
-          'done, at_time) VALUES (' + FSid + ', ' + IntToStr(Op.FirstId) + ', ' + IntToStr(Op.LastId) + ', ' +
-          IntToStr(U) + ', ' + IntToStr(Op.NewId) + ', 0, 0, NOW())');
+        begin
+          C.Exec('START TRANSACTION');
+          try
+            C.Exec('INSERT IGNORE INTO zs_fight_accounts (server_id, first_id, last_id, upto_fight, new_id, hide_name, ' +
+              'done, at_time) VALUES (' + FSid + ', ' + IntToStr(Op.FirstId) + ', ' + IntToStr(Op.LastId) + ', ' +
+              IntToStr(U) + ', ' + IntToStr(Op.NewId) + ', 0, 0, NOW())');
+            C.Exec('UPDATE zs_fight_state SET newest_id = GREATEST(newest_id, ' + IntToStr(U) + ') WHERE server_id = ' +
+              FSid);
+            C.Exec('COMMIT');
+          except
+            try
+              C.Exec('ROLLBACK');
+            except
+            end;
+            raise;
+          end;
+        end;
       FLOP_RESET:
-        C.Exec('UPDATE zs_fight_state SET reset_upto = GREATEST(reset_upto, ' + IntToStr(U) + '), updated_at = NOW() ' +
-          'WHERE server_id = ' + FSid);
+        C.Exec('UPDATE zs_fight_state SET reset_upto = GREATEST(reset_upto, ' + IntToStr(U) + '), newest_id = ' +
+          'GREATEST(newest_id, ' + IntToStr(U) + '), updated_at = NOW() WHERE server_id = ' + FSid);
     end;
     FQ.OpDone;
     FJobs := True;
@@ -1592,16 +1668,7 @@ begin
       end;
       NextId := 0;
       NextAt := 'NULL';
-      R := C.Query('SELECT fight_id, at_time FROM zs_fights WHERE server_id = ' + FSid + ' ORDER BY fight_id LIMIT 1');
-      try
-        if R.RowCount > 0 then
-        begin
-          NextId := R.Int(0, 0);
-          NextAt := MyDate(R.Date(0, 1));
-        end;
-      finally
-        R.Free;
-      end;
+      ReadOldest(C, NextId, NextAt);
       if Lo > 0 then
         C.Exec('UPDATE zs_fight_state SET fights = fights - ' + IntToStr(n) + ', bytes = bytes - ' + IntToStr(Bytes) +
           ', oldest_id = ' + IntToStr(NextId) + ', oldest_at = ' + NextAt + ', updated_at = NOW() WHERE server_id = ' +
@@ -1634,6 +1701,7 @@ var
   Upto: Int64;
   k, k0: LongInt;
   Found: Boolean;
+  SetTo: AnsiString;
 begin
   Result := True;
   FirstId := 0;
@@ -1671,7 +1739,13 @@ begin
           Exit(False);
         end;
         Inc(FPortions);
-        C.Exec('UPDATE zs_fights SET ' + COLS[k] + ' = ' + IntToStr(NewId) + ' WHERE server_id = ' + FSid + ' AND ' +
+        { detached: the number stays, negative - no page links it, and a request to forget the account still finds
+          the fights by it }
+        if NewId > 0 then
+          SetTo := IntToStr(NewId)
+        else
+          SetTo := '-' + COLS[k];
+        C.Exec('UPDATE zs_fights SET ' + COLS[k] + ' = ' + SetTo + ' WHERE server_id = ' + FSid + ' AND ' +
           COLS[k] + ' BETWEEN ' + IntToStr(FirstId) + ' AND ' + IntToStr(LastId) + ' AND fight_id <= ' +
           IntToStr(Upto) + ' LIMIT ' + IntToStr(FL_JOB_ROWS));
       until C.AffectedRows < FL_JOB_ROWS;
@@ -1727,9 +1801,19 @@ begin
     were recorded while it was on, and an operation on accounts waits for every fight before it (NextOp), so without
     them a merge or a reset would never reach the fights in the database (O-E9-10) }
   if Active or (FQ.Count > 0) then
-    WriteFights(C, MaxPacket, KeepDays, MaxSizeMB, Active);
+  begin
+    { more portions while fights wait, within a second: more than FL_SEND_MAX fights between two passes would fill
+      the list (FL_QUEUE_MAX) and lose the oldest with a working database }
+    UntilMs := MonoMs + 1000;
+    while (WriteFights(C, MaxPacket, KeepDays, MaxSizeMB, Active) > 0) and (FQ.Count > 0) and (MonoMs < UntilMs) do ;
+  end;
   SaveOps(C);
-  if Active then
+  { the limits: those of [FightLog] while it records; switched off, the ones it last recorded with (the page Privacy
+    says them), so its fights still go when they reach them; KeepDays 0 = deleting paused (a value of [FightLog] is
+    wrong) }
+  if not Active and (KeepDays > 0) then
+    StoredLimits(C, KeepDays, MaxSizeMB);
+  if (KeepDays > 0) and (MaxSizeMB > 0) then
   begin
     Budget := BudgetBytes;
     if Budget <= 0 then
@@ -1746,11 +1830,16 @@ begin
   ReadStatus(C);
 end;
 
-procedure TFightWriter.Final(C: TMyConnection; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64; UntilMs: Int64);
+procedure TFightWriter.Final(C: TMyConnection; Active: Boolean; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64;
+  UntilMs: Int64);
 begin
-  if not FStarted or not FTable then
-    Start(C, True);
-  while (MonoMs < UntilMs) and (WriteFights(C, MaxPacket, KeepDays, MaxSizeMB, True) > 0) do ;
+  if not FStarted or (Active and not FTable) then
+    Start(C, Active);
+  if not FTable then
+    Exit;
+  while (MonoMs < UntilMs) and (WriteFights(C, MaxPacket, KeepDays, MaxSizeMB, Active) > 0) do ;
+  { the operations whose fights are all in get their rows: the work on the fights is left to the next run }
+  SaveOps(C);
 end;
 
 end.

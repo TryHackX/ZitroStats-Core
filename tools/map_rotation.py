@@ -101,6 +101,8 @@ class Worker:
             (state/d).mkdir(parents=True,exist_ok=True)
         self.files={}
         self.lookup={}
+        # the inbox as due() read it: name -> ((time, size, inode), not_before, urgent); a restart reads it again
+        self.inbox_seen={}
         self.folder_stamps=None
         self.share=Share(self)
 
@@ -564,16 +566,33 @@ class Worker:
         new ones (.json). A removal waits out its undo window (not_before, a UNIX time); the website cancels it
         by renaming its file, and this worker claims a job by renaming it to .work - only one of the two wins."""
         found=[]
+        seen={}
         for path in (self.state/'inbox').iterdir():
             if path.suffix not in ('.json','.work') or not TOKEN.fullmatch(path.stem): continue
             try: info=path.stat()
             except OSError: continue
+            urgent=False
             if path.suffix=='.json' and info.st_size<=2097152 and not path.is_symlink():
-                try: wait=(doc(path,{}) or {}).get('not_before')
-                except (OSError,ValueError,AttributeError): wait=None
+                # the time and the kind of a job are read once for this version of its file (time, size, inode): a pass
+                # reads only the new or changed files; a cancelled job (renamed) leaves the list. jobs() reads and checks
+                # the file again when it claims it
+                mark=(info.st_mtime_ns,info.st_size,getattr(info,'st_ino',0))
+                hit=self.inbox_seen.get(path.name)
+                if hit and hit[0]==mark: wait,urgent=hit[1],hit[2]
+                else:
+                    try: job=doc(path,{}) or {}
+                    except (OSError,ValueError): job={}
+                    wait=job.get('not_before') if isinstance(job,dict) else None
+                    urgent=isinstance(job,dict) and job.get('action') in ('say','verifymail')
+                seen[path.name]=(mark,wait,urgent)
                 if isinstance(wait,(int,float)) and not isinstance(wait,bool) and wait>time.time(): continue
-            found.append((path.suffix!='.work',info.st_mtime_ns,path))
-        return [path for _,_,path in sorted(found)[:32]]
+            found.append((path.suffix!='.work',info.st_mtime_ns,path,urgent))
+        self.inbox_seen=seen
+        # the oldest 32 in their turn (the edits of the list keep their order); the chat lines and the answers to
+        # e-mail checks, which go stale within a minute, get their own share behind edits that wait for the game
+        found.sort()
+        picked=found[:32]+[f for f in found[32:] if f[3]][:32]
+        return [f[2] for f in picked]
 
     def jobs(self):
         changed=False

@@ -119,8 +119,16 @@ function notify_opted_in(string $type): array
 {
     if ((NOTIFY_DEFAULTS[$type] ?? 2) !== 0 || !notify_prefs_ready()) return [];
     $out = [];
-    foreach (rows("SELECT HEX(owner) AS o, notify_prefs FROM zs_web_members WHERE notify_prefs LIKE ? LIMIT 5000", ['%"' . $type . '":1%']) as $r) {
-        if (notify_receives(['notify_prefs' => $r['notify_prefs']], $type)) $out[] = (string) $r['o'];
+    // portions of 5000 by the number of the member (a stable order) until the last one: nobody past the first portion
+    // is left out
+    $after = 0;
+    for ($round = 0; $round < 1000; $round++) {
+        $part = rows("SELECT id, HEX(owner) AS o, notify_prefs FROM zs_web_members WHERE notify_prefs LIKE ? AND id > ? ORDER BY id LIMIT 5000", ['%"' . $type . '":1%', $after]);
+        foreach ($part as $r) {
+            if (notify_receives(['notify_prefs' => $r['notify_prefs']], $type)) $out[] = (string) $r['o'];
+        }
+        if (count($part) < 5000) break;
+        $after = (int) $part[count($part) - 1]['id'];
     }
     return $out;
 }

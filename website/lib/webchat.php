@@ -259,12 +259,20 @@ function webchat_log(int $sid, string $owner, string $name, string $text, bool $
         q('INSERT INTO zs_web_chat_lines (server_id, owner, name, text, at' . ($web ? ', game' : '') . ') VALUES (?, UNHEX(?), ?, ?, ?' . ($web ? ', ?' : '') . ')',
             array_merge([$sid, $owner, mb_substr($name, 0, 64), mb_substr($text, 0, $web ? WEBCHAT_MAX : 255), time()], $web ? [$game ? 1 : 0] : []));
         $id = (int) db()->lastInsertId();
-        if (random_int(1, 50) === 1) q('DELETE FROM zs_web_chat_lines WHERE at<? LIMIT 2000', [time() - WEBCHAT_KEEP_DAYS * 86400]);
-        return $id > 0 ? $id : null;
     } catch (Throwable $e) {
         error_log('ZitroStats website: chat lines: ' . $e->getMessage());
         return null;
     }
+    // now and then the old lines go; a failed clean-up (a lock that waited too long) never turns the kept line into a
+    // failure
+    if (random_int(1, 50) === 1) {
+        try {
+            q('DELETE FROM zs_web_chat_lines WHERE at<? LIMIT 2000', [time() - WEBCHAT_KEEP_DAYS * 86400]);
+        } catch (Throwable $e) {
+            error_log('ZitroStats website: chat lines clean-up: ' . $e->getMessage());
+        }
+    }
+    return $id > 0 ? $id : null;
 }
 
 // 7.7.0 (audit WWW-07): the first time a line is too old for the moderation (WEBCHAT_KEEP_DAYS) ...

@@ -216,27 +216,33 @@ function mail_member_addresses(array $viewer): array
     return $out;
 }
 
-function mail_prefs_save(array $viewer, array $cats, string $account, bool $paused): void
+// False: the account chosen in the form is no longer one with an address of the member (nothing is saved, no other
+// account is put in its place)
+function mail_prefs_save(array $viewer, array $cats, string $account, bool $paused): bool
 {
     $sid = $pid = 0;
     $mine = mail_member_addresses($viewer);
     if (isset($mine[$account])) [$sid, $pid] = $mine[$account];
+    elseif ($mine && $account !== '') return false;
     elseif ($mine) [$sid, $pid] = reset($mine);
     $cats = array_values(array_intersect(MAIL_CATEGORIES, $cats));
     q('INSERT INTO zs_web_mail_prefs (owner, cats, server_id, profile_id, paused, lang, updated) VALUES (UNHEX(?), ?, ?, ?, ?, ?, ?)'
         . ' ON DUPLICATE KEY UPDATE cats = VALUES(cats), server_id = VALUES(server_id), profile_id = VALUES(profile_id), paused = VALUES(paused),'
         . ' lang = VALUES(lang), updated = VALUES(updated)', [$viewer['owner'], implode(',', $cats), $sid, $pid, $paused ? 1 : 0, lang(), time()]);
+    return true;
 }
 
 // The address the notifications of a member go to: the chosen game account's, while that account is still the
 // member's own (the owner the rest of the site gives it: its Steam or password account, or the account of the website
 // it is linked to - lib/community.php community_profile_owner); else ''
-function mail_member_address(string $ownerHex, int $sid, int $pid): string
+// $known: the address already read for many members at once (mail_notify); an account without one is not looked up
+function mail_member_address(string $ownerHex, int $sid, int $pid, ?string $known = null): string
 {
     if ($sid <= 0 || $pid <= 0 || !function_exists('community_profile_owner')) return '';
+    if ($known !== null && !mail_address_ok($known)) return '';
     $owner = community_profile_owner($sid, $pid);
     if ($owner === null || strcasecmp($owner, $ownerHex) !== 0) return '';
-    $email = val('SELECT email FROM zs_mail_contacts WHERE server_id = ? AND profile_id = ?', [$sid, $pid]);
+    $email = $known ?? val('SELECT email FROM zs_mail_contacts WHERE server_id = ? AND profile_id = ?', [$sid, $pid]);
     return is_string($email) && mail_address_ok($email) ? $email : '';
 }
 
@@ -301,16 +307,27 @@ function mail_notify(array $owners, string $kind, int $sid, string $target, stri
         $now = time();
         foreach (array_chunk($owners, 200) as $chunk) {
             $in = implode(',', array_fill(0, count($chunk), 'UNHEX(?)'));
-            $prefs = rows("SELECT HEX(owner) AS o, cats, server_id, profile_id, lang FROM zs_web_mail_prefs WHERE paused = 0 AND owner IN ($in)", $chunk);
+            $prefs = array_values(array_filter(rows("SELECT HEX(owner) AS o, cats, server_id, profile_id, lang FROM zs_web_mail_prefs WHERE paused = 0 AND owner IN ($in)", $chunk),
+                static fn(array $p): bool => in_array($cat, explode(',', (string) $p['cats']), true)));
+            if (!$prefs) continue;
+            // the mails of the last day and the addresses of the chosen accounts of the whole chunk in two reads (not
+            // two a member); who owns an account is asked only for the members left
+            $in = implode(',', array_fill(0, count($prefs), 'UNHEX(?)'));
+            $sent = [];
+            foreach (rows("SELECT HEX(owner) AS o, kind, created FROM zs_web_mail WHERE owner IN ($in) AND source = 'web' AND created > ? AND state <> ?",
+                array_merge(array_column($prefs, 'o'), [$now - 86400, MAIL_FAILED])) as $r) $sent[strtoupper((string) $r['o'])][] = $r;
+            $pairs = [];
+            foreach ($prefs as $p) $pairs[(int) $p['server_id'] . ':' . (int) $p['profile_id']] = [(int) $p['server_id'], (int) $p['profile_id']];
+            $known = [];
+            foreach (rows('SELECT server_id, profile_id, email FROM zs_mail_contacts WHERE ' . implode(' OR ', array_fill(0, count($pairs), '(server_id = ? AND profile_id = ?)')),
+                array_merge(...array_values($pairs))) as $c) $known[(int) $c['server_id'] . ':' . (int) $c['profile_id']] = (string) $c['email'];
             foreach ($prefs as $p) {
-                if (!in_array($cat, explode(',', (string) $p['cats']), true)) continue;
                 $owner = (string) $p['o'];
                 // one of a kind every gap_minutes, member_day a day (the rest waits on the page of notifications)
-                $recent = rows('SELECT kind, created FROM zs_web_mail WHERE owner = UNHEX(?) AND source = \'web\' AND created > ? AND state <> ?',
-                    [$owner, $now - 86400, MAIL_FAILED]);
+                $recent = $sent[strtoupper($owner)] ?? [];
                 if (count($recent) >= $s['member_day']) continue;
                 foreach ($recent as $r) if ($r['kind'] === 'n:' . $cat && (int) $r['created'] > $now - $s['gap_minutes'] * 60) continue 2;
-                $to = mail_member_address($owner, (int) $p['server_id'], (int) $p['profile_id']);
+                $to = mail_member_address($owner, (int) $p['server_id'], (int) $p['profile_id'], $known[(int) $p['server_id'] . ':' . (int) $p['profile_id']] ?? '');
                 if ($to === '') continue;
                 $lang = in_array($p['lang'], ['en', 'pl'], true) ? (string) $p['lang'] : mail_lang();
                 [$text, $link] = mail_in_lang($lang, static function () use ($view, $kind, $sid, $target, $detail): array {
@@ -418,7 +435,9 @@ function mail_render(array $r): array
             // the member switched the kind off (or everything) after the notification was queued
             $p = mail_prefs($owner);
             if ($p['paused'] || !in_array($cat, $p['cats'], true) || !in_array($cat, mail_settings()['cats'], true)) return ['skip' => t('mail_skip_optout')];
-            // the address is still the member's (the account may have left it, or the game changed the address)
+            // the address is still the member's (the account may have left it, or the game changed the address); the
+            // links of the accounts are read afresh: the worker lives an hour and a link may have gone meanwhile
+            if (function_exists('profile_links_forget')) profile_links_forget();
             if (strcasecmp(mail_member_address($owner, $p['server_id'], $p['profile_id']), (string) $r['recipient']) !== 0) return ['skip' => t('mail_skip_address')];
             if ($site === '') return ['skip' => t('mail_skip_site')];
             $text = trim((string) ($data['text'] ?? ''));
@@ -711,8 +730,9 @@ function mail_worker_pass(int $limit = 20): array
     q('UPDATE zs_web_mail SET state = ? WHERE state = ?', [MAIL_WAIT, MAIL_SENDING]);
     // what the admin changed in Admin -> Mail counts from the next pass of a running worker
     $s = mail_settings(true);
+    // never a message that waited more than two days (after a long stop of the worker): mail_worker_gc marks those
     $rows = rows('SELECT id, created, server_id, source, kind, HEX(owner) AS owner_hex, recipient, lang, data, tries FROM zs_web_mail'
-        . ' WHERE state = ? AND next_try <= ? ORDER BY id LIMIT ' . max(1, min(200, $limit)), [MAIL_WAIT, $now]);
+        . ' WHERE state = ? AND next_try <= ? AND created >= ? ORDER BY id LIMIT ' . max(1, min(200, $limit)), [MAIL_WAIT, $now, $now - 2 * 86400]);
     foreach ($rows as $r) {
         if (q('UPDATE zs_web_mail SET state = ?, tries = tries + 1 WHERE id = ? AND state = ?', [MAIL_SENDING, (int) $r['id'], MAIL_WAIT])->rowCount() !== 1) continue;
         $tries = (int) $r['tries'] + 1;

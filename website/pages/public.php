@@ -180,18 +180,6 @@ function page_home(): void
     page_foot();
 }
 
-function home_players(): void
-{
-    if (!has_table('zs_players')) {
-        echo '<section class="card"><p>' . h(t('no_tables')) . '</p></section>';
-        return;
-    }
-    $cols = stats_cols('general');
-    [$list] = stats_list($cols, 'points', false, '', false, server_id(), 1);
-    echo '<section class="card flush">' . stats_table($cols, array_slice($list, 0, 15), 0, 'points', false, ['p' => 'players'])
-        . '<p class="more pad"><a href="' . h(url(['p' => 'players'])) . '">' . h(t('nav_players')) . ' &rarr;</a></p></section>';
-}
-
 // ---------------- the climb maps ----------------
 
 function page_maps(): void
@@ -2651,7 +2639,7 @@ function climb_day_card(int $sid, string $map, string $date): string
     // 7.7.0 (audit WWW-32): the best run of each account first (on a tie its oldest, as the game's !today takes it), then
     // the five fastest of them: the 200 fastest runs alone could all be one player's and hide the others
     $best = [];
-    foreach (rows("SELECT run_id, account_id, player_name, ms FROM (SELECT run_id, account_id, player_name, ms, ticks, run_date, "
+    foreach (rows("SELECT run_id, account_id, player_name, ms, status FROM (SELECT run_id, account_id, player_name, ms, ticks, run_date, status, "
         . 'ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY ticks, run_date, run_id) AS k '
         . "FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = 'pure' "
         . "AND status IN ('approved', 'pending') AND ticks > 0 AND run_date >= ? AND run_date < ? + INTERVAL 1 DAY) r "
@@ -2664,7 +2652,9 @@ function climb_day_card(int $sid, string $map, string $date): string
     if ($best) {
         $html .= '<ol class="day-board">';
         foreach ($best as $r) {
-            $html .= '<li>' . player_link((int) $r['account_id'], $r['player_name']) . ' ' . run_link((int) $r['run_id'], fmt_ms($r['ms'])) . '</li>';
+            // a run that waits for a check counts, as in the game, but is marked: it may still be rejected
+            $html .= '<li>' . player_link((int) $r['account_id'], $r['player_name']) . ' ' . run_link((int) $r['run_id'], fmt_ms($r['ms']))
+                . ($r['status'] === 'pending' ? ' ' . status_badge('pending') : '') . '</li>';
         }
         $html .= '</ol>';
     } else {

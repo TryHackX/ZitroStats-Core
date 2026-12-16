@@ -268,17 +268,30 @@ function af_archive_clock(AfWork $w, array $row, int $top): void
     }
 }
 
-// the limits of the visit lists the servers published (VisitKeepCount, VisitKeepDays), else the ones in production
+// the limits of the visit lists the servers that are not retired published (VisitKeepCount, VisitKeepDays): the
+// largest, since a record holds what the server that keeps most wrote - a list at a smaller limit is not yet proof of
+// a cut. 0 as AntiFake reads it: VisitKeepCount 0 = the most a record holds, VisitKeepDays 0 = no age limit (days 0
+// here). Nothing published: the ones in production.
 function af_visit_limits(AfWork $w): array
 {
     $count = 0;
     $days = 0;
-    foreach ($w->servers as $s) {
+    $any = $anyDays = false;
+    $noAge = false;
+    foreach (af_live_servers($w) as $s) {
         $set = af_settings_values($s['settings'] ?? null);
-        if (isset($set['VisitKeepCount']) && (int) $set['VisitKeepCount'] > 0) $count = $count === 0 ? (int) $set['VisitKeepCount'] : min($count, (int) $set['VisitKeepCount']);
-        if (isset($set['VisitKeepDays']) && (int) $set['VisitKeepDays'] > 0) $days = $days === 0 ? (int) $set['VisitKeepDays'] : min($days, (int) $set['VisitKeepDays']);
+        if (isset($set['VisitKeepCount'])) {
+            $any = true;
+            $n = (int) $set['VisitKeepCount'];
+            $count = max($count, $n <= 0 ? AF_MAX_VISITS : $n);
+        }
+        if (isset($set['VisitKeepDays'])) {
+            $anyDays = true;
+            if ((int) $set['VisitKeepDays'] <= 0) $noAge = true;
+            else $days = max($days, (int) $set['VisitKeepDays']);
+        }
     }
-    return ['count' => $count > 0 ? min($count, AF_MAX_VISITS) : AF_MAX_VISITS, 'days' => $days > 0 ? $days : 365];
+    return ['count' => $any ? min($count, AF_MAX_VISITS) : AF_MAX_VISITS, 'days' => $noAge ? 0 : ($anyDays ? $days : 365)];
 }
 
 // ---------------- one account ----------------
@@ -334,7 +347,8 @@ function af_archive_gap_first(array $rec, array $visits, int $now, array $limits
         }
         $full = $before >= $old;
     }
-    $young = $registered !== null && $registered > $now - $limits['days'] * 86400;
+    // days 0: no visit ages out, so every account is young enough for its time to show a gap
+    $young = $registered !== null && ($limits['days'] <= 0 || $registered > $now - $limits['days'] * 86400);
     if (!$full && !($young && $total - $sum > AFA_GAP1_SLACK)) return null;
     $from = $registered === null ? $oldest : min($registered, $oldest);
     $fromDay = gmdate('Y-m-d', $from);
@@ -950,16 +964,29 @@ function af_archive_live_check(AfWork $w, bool $extra): array
     $limit = af_archive_too_old($w);
     $from = $limit === null ? '1900-01-01 00:00:00' : gmdate('Y-m-d H:i:s', $limit);
     $out = [];
-    $accounts = afw_rows($w->dst, 'SELECT x.id, x.visits FROM afx_accounts x JOIN afa_accounts a ON a.account_id = x.id WHERE x.state = 0 AND a.hold = 0');
-    foreach ($accounts as $acc) {
-        $id = (int) $acc['id'];
-        $mirror = [];
-        foreach (afw_rows($w->dst, 'SELECT started, address FROM afx_visits WHERE account_id = ? AND started >= ?', [$id, $from]) as $r) $mirror[$r['started'] . "\0" . $r['address']] = true;
-        $live = [];
-        foreach (afw_rows($w->dst, 'SELECT started, address FROM afa_visits WHERE account_id = ? AND live = 1 AND started >= ?', [$id, $from]) as $r) $live[$r['started'] . "\0" . $r['address']] = true;
-        $wrong = (bool) array_diff_key($mirror, $live);
-        if ($extra && (int) $acc['visits'] <= AF_MAX_VISITS && array_diff_key($live, $mirror)) $wrong = true;
-        if ($wrong) $out[] = $id;
+    // also the accounts the archive has no row of yet (indexed while it was off): their visits of the period come in
+    // through the daily reconcile (af_archive_account skips the held, af_archive_daily the technical ones)
+    $accounts = afw_rows($w->dst, 'SELECT x.id, x.visits FROM afx_accounts x LEFT JOIN afa_accounts a ON a.account_id = x.id'
+        . ' WHERE x.state = 0 AND (a.account_id IS NULL OR a.hold = 0)');
+    $count = [];
+    foreach ($accounts as $acc) $count[(int) $acc['id']] = (int) $acc['visits'];
+    // the visits read for 500 accounts at a time (two reads a portion, not two an account)
+    foreach (array_chunk(array_keys($count), 500) as $chunk) {
+        $in = implode(',', $chunk);
+        $mirror = $live = [];
+        foreach (afw_rows($w->dst, "SELECT account_id, started, address FROM afx_visits WHERE account_id IN ($in) AND started >= ?", [$from]) as $r) {
+            $mirror[(int) $r['account_id']][$r['started'] . "\0" . $r['address']] = true;
+        }
+        foreach (afw_rows($w->dst, "SELECT account_id, started, address FROM afa_visits WHERE account_id IN ($in) AND live = 1 AND started >= ?", [$from]) as $r) {
+            $live[(int) $r['account_id']][$r['started'] . "\0" . $r['address']] = true;
+        }
+        foreach ($chunk as $id) {
+            $m = $mirror[$id] ?? [];
+            $l = $live[$id] ?? [];
+            $wrong = (bool) array_diff_key($m, $l);
+            if ($extra && $count[$id] <= AF_MAX_VISITS && array_diff_key($l, $m)) $wrong = true;
+            if ($wrong) $out[] = $id;
+        }
     }
     return $out;
 }

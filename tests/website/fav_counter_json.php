@@ -30,6 +30,7 @@ check(preg_match("/if \\(community_counter_visible\\(\\)\\) \\{\\s*\\\$hearts = 
     && !str_contains($pin, "\$out = ['on'=>\$on, 'hearts'=>"), 'a list\'s heart: the number of hearts only when the counter is shown');
 $stats = body('lib/lists.php', 'list_stats');
 check(str_contains($stats, "['heart', 'hearts', (int) \$l['pins'], t('ml_stat_hearts'), t('ml_hearts_word'), community_counter_visible()]"), 'the same rule as the pages');
-$js = (string) file_get_contents(__DIR__ . '/../../website/assets/app.js');
-check(str_contains($js, "if (count && typeof j.count === 'number')") && str_contains($js, "if (typeof j.hearts_text === 'string')"), 'the scripts change a number only when one comes');
+$js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/assets/app.js'));
+check(str_contains($js, "if (typeof j.count === 'number') {\n          document.querySelectorAll('[data-fav-count][data-fav-map]')")
+    && str_contains($js, "if (typeof j.hearts_text === 'string')"), 'the scripts change a number only when one comes');
 echo "Fav counter JSON OK\n";

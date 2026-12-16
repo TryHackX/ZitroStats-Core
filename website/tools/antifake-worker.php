@@ -107,6 +107,13 @@ if (isset($opts['status'])) {
     exit(0);
 }
 if (isset($opts['verify'])) {
+    // the check works out the periods of the archive and may store them (af_archive_p): never beside the running
+    // service - it gets the check as a job
+    if (!$lock()) {
+        afw_q($dst, 'INSERT INTO afx_jobs (kind, admin, created_at) VALUES (?, ?, NOW())', ['verify', 'cli']);
+        echo "The service runs: the check is left to it as a job (System in the panel shows the result).\n";
+        exit(0);
+    }
     try {
         $r = af_index_verify($w);
     } catch (Throwable $e) {
@@ -199,7 +206,9 @@ do {
         exit(1);
     }
     if ($r['status'] !== 'ok') {
-        $say('the source cannot be read: ' . $r['status']);
+        // a single pass (--once, a timer) tells it on the error output whatever --quiet says, and ends with 3 below
+        if ($loop) $say('the source cannot be read: ' . $r['status']);
+        else fwrite(STDERR, '[' . gmdate('Y-m-d H:i:s') . ' UTC] the source cannot be read: ' . $r['status'] . "\n");
     } elseif ($r['accounts'] + $r['failed'] + $r['geo'] + $r['verdicts'] > 0 || !$loop) {
         $say(sprintf('accounts %d, failed %d, places %d, decisions %d, rows written %d', $r['accounts'], $r['failed'], $r['geo'], $r['verdicts'], $r['writes']));
     }
@@ -207,7 +216,7 @@ do {
     $wait = max(3, min(60, (int) ($w->site['index_seconds'] ?? 5)));
     for ($i = 0; $i < $wait && !$stop; $i++) sleep(1);
 } while (!$stop && time() - $started < $max);
-exit($loop || $r['failed'] === 0 ? 0 : 3);
+exit($loop || ($r['failed'] === 0 && $r['status'] === 'ok') ? 0 : 3);
 
 // ---------------- output ----------------
 

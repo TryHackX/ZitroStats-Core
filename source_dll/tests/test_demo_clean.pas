@@ -281,6 +281,13 @@ begin
   Cap(1);
   Settle;
   Check('a capture at once after the map start: the demo is found and has it', Pos(D5 + #9'1', ListText) > 0);
+
+  { the demos folder cannot be read for a while: a map start in that time forgets no capture (GAME-07) }
+  Check('the demos folder moved away', RenameFile(ExcludeTrailingPathDelimiter(Demos), Root + PathDelim + 'demos_away'));
+  MapWithDemo('climb_six', '');
+  RenameFile(Root + PathDelim + 'demos_away', ExcludeTrailingPathDelimiter(Demos));
+  Check('a demos folder gone for a while: the list kept the captures', (Pos(D1 + #9'1', ListText) > 0) and
+    (Pos(D5 + #9'1', ListText) > 0) and Has(D1));
   Engine.Free;
 
   if Failures > 0 then

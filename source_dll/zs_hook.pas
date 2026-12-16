@@ -89,7 +89,6 @@ function HookTakeHit(V: LongInt; out H: THitRec): Boolean;
 function HookInfo: AnsiString;
 { the two hooks in a line: in place, or why not }
 function HookWhy: AnsiString;
-function HookShots: LongInt;
 { the soldiers' table for the shooter's stance (0 = not known, or the reading is off) }
 procedure HookSoldiers(Rec0: PtrUInt);
 
@@ -866,11 +865,6 @@ begin
   H := Hits[V];
   Hits[V].Seq := 0;
   Result := H.Seq <> 0;
-end;
-
-function HookShots: LongInt;
-begin
-  Result := CntShots;
 end;
 
 procedure HookSoldiers(Rec0: PtrUInt);

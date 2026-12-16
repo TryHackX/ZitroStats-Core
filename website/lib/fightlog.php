@@ -25,7 +25,8 @@ const FL_SERVER_CARD_ROWS = 5;     // the card of the server page
 const FL_WINDOW = 5000;            // fight numbers one filtered page of the server's list looks through at most (KL-23: < 30 ms at 2 million)
 const FL_CARD_SCAN = 300;          // fights of a player one filtered page of his card looks through at most
 const FL_CHOICES = 200;            // his newest fights the choices of the filters of his card come from
-const FL_CHAIN = 5;                // steps of a chain of merges followed
+const FL_CHAIN = 64;               // steps of a chain of merges followed (each one later than the one before)
+const FL_OPS_MAX = 50000;          // operations on accounts read at most (those that still cover a fight)
 const FL_NOTE_CHARS = 31;          // characters of a note of the HUD the game keeps (TLfEvent.Text of zs_fight.pas)
 const FL_TICKS = 60;               // ticks a second
 const FL_PX_PER_M = 14.0;          // pixels a metre, as Soldat shows the distance of a kill
@@ -158,42 +159,75 @@ function fl_used_mb(array $s): float
 
 // ---------------- accounts, names and privacy ----------------
 
-// The operations on accounts of a server, once a request, the oldest first: [first, last, upto, new, hide]
+// The operations on accounts of a server that still cover a fight of the table (upto_fight >= its oldest fight), once
+// a request, the oldest first, by account: ['one' => [account => [[first, last, upto, new, hide], ...]], 'range' =>
+// the rows of more than one account, 'hide' => every row of a name removed on request (few; read whole), 'more' =>
+// the list stops at FL_OPS_MAX rows: a search that finds nothing in it is no answer]
 function fl_account_ops(int $sid): array
 {
     static $memo = [];
     if (!isset($memo[$sid])) {
-        $memo[$sid] = [];
-        foreach (rows('SELECT first_id, last_id, upto_fight, new_id, hide_name FROM zs_fight_accounts WHERE server_id = ? ORDER BY upto_fight, first_id LIMIT 50000', [$sid]) as $r) {
-            $memo[$sid][] = [(int) $r['first_id'], (int) $r['last_id'], (int) $r['upto_fight'], (int) $r['new_id'], (int) $r['hide_name'] === 1];
+        $ops = ['one' => [], 'range' => [], 'hide' => [], 'more' => false];
+        $from = (int) (fl_state($sid)['oldest_id'] ?? 0);
+        $n = 0;
+        foreach (rows('SELECT first_id, last_id, upto_fight, new_id, hide_name FROM zs_fight_accounts WHERE server_id = ? AND upto_fight >= ? ORDER BY upto_fight, first_id LIMIT ' . (FL_OPS_MAX + 1), [$sid, $from]) as $r) {
+            if (++$n > FL_OPS_MAX) {
+                $ops['more'] = true;
+                break;
+            }
+            $op = [(int) $r['first_id'], (int) $r['last_id'], (int) $r['upto_fight'], (int) $r['new_id'], (int) $r['hide_name'] === 1];
+            if ($op[0] === $op[1]) $ops['one'][$op[0]][] = $op;
+            else $ops['range'][] = $op;
         }
+        if ($ops['more']) {
+            foreach (rows('SELECT first_id, last_id, upto_fight, new_id, hide_name FROM zs_fight_accounts WHERE server_id = ? AND hide_name = 1 AND upto_fight >= ?', [$sid, $from]) as $r) {
+                $ops['hide'][] = [(int) $r['first_id'], (int) $r['last_id'], (int) $r['upto_fight'], 0, true];
+            }
+        } else {
+            foreach (array_merge(array_merge([], ...array_values($ops['one'])), $ops['range']) as $op) {
+                if ($op[4]) $ops['hide'][] = $op;
+            }
+        }
+        $memo[$sid] = $ops;
     }
     return $memo[$sid];
 }
 
 // The account an account of fight $fight is today (FL-E9 3.4): [account, how] - 'ok' (the account, maybe merged
-// into another one), 'none' (written without an account or a bot), 'gone' (detached by a reset: the stored name, no
-// link), 'removed' (the name removed on request: "deleted player"). The first row: first_id <= A <= last_id and
-// upto_fight >= the fight; the next ones after the one followed; the smallest upto_fight; at most FL_CHAIN steps.
+// into another one), 'none' (written without an account or a bot; a negative number is an account detached by a
+// reset), 'gone' (detached by a reset: the stored name, no link), 'removed' (the name removed on request: "deleted
+// player"), 'unresolved' (the chain is longer than FL_CHAIN or the list of operations stops short: no link). A row
+// that removed the name wins over any other row of the same fights; else the first row: first_id <= A <= last_id
+// and upto_fight >= the fight, the next ones after the one followed.
 function fl_resolve(int $sid, int $account, int $fight): array
 {
     if ($account <= 0) return [0, 'none'];
+    $ops = fl_account_ops($sid);
     $after = $fight - 1;
     for ($step = 0; $step < FL_CHAIN; $step++) {
+        foreach ($ops['hide'] as $op) {
+            if ($op[2] > $after && $op[0] <= $account && $account <= $op[1]) return [0, 'removed'];
+        }
         $hit = null;
-        foreach (fl_account_ops($sid) as $op) {
+        foreach ($ops['one'][$account] ?? [] as $op) {
+            if ($op[2] > $after) {
+                $hit = $op;
+                break;
+            }
+        }
+        foreach ($ops['range'] as $op) {
+            if ($hit !== null && $op[2] >= $hit[2]) break;
             if ($op[2] > $after && $op[0] <= $account && $account <= $op[1]) {
                 $hit = $op;
                 break;
             }
         }
-        if ($hit === null) break;
-        if ($hit[4]) return [0, 'removed'];
+        if ($hit === null) return $ops['more'] ? [0, 'unresolved'] : [$account, 'ok'];
         if ($hit[3] <= 0) return [0, 'gone'];
         $account = $hit[3];
         $after = $hit[2];
     }
-    return [$account, 'ok'];
+    return [0, 'unresolved'];
 }
 
 // The accounts of the server among $ids that exist, as [id => 'link' | 'hidden']; a hidden one belongs to someone who
@@ -276,7 +310,8 @@ function fl_people_of_rows(int $sid, array $rows): array
 function fl_cache(string $key, ?array $set = null): ?array
 {
     static $mem = [];
-    $full = 'zitrostats.fl.' . hash('sha256', ZS_ROOT) . '.' . $key;
+    // with the generation of the hiding (lib/profile_hide.php): a profile hidden now is left out of the next answer
+    $full = 'zitrostats.fl.' . hash('sha256', ZS_ROOT) . '.' . profile_hide_gen() . '.' . $key;
     if ($set !== null) {
         $mem[$full] = $set;
         if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store($full, $set, FL_CACHE);
@@ -353,20 +388,20 @@ function fl_card(int $sid, int $id, string $tab, int $opp, int $weapon, int $bef
             $next = (int) end($found)['fight_id'];
         }
     } else {
-        // his newest FL_CARD_SCAN fights from the index of his side alone (no row read); the other side the same way
-        // from its own index, the two lists crossed; only the weapon needs the rows, at most FL_CARD_SCAN of them
+        // his newest FL_CARD_SCAN fights from the index of his side alone (no row read); the other side and the weapon
+        // are checked on those rows only, at most FL_CARD_SCAN of them by their key (never all fights of the other side)
         $scan = array_map('intval', array_column(rows("SELECT fight_id FROM zs_fights WHERE server_id = ? AND $self = ?$below ORDER BY fight_id DESC LIMIT " . FL_CARD_SCAN,
             [$sid, $id]), 'fight_id'));
-        $ids = $scan;
-        if ($ids && $opp > 0) {
-            $theirs = array_map('intval', array_column(rows("SELECT fight_id FROM zs_fights WHERE server_id = ? AND $other = ? AND fight_id BETWEEN ? AND ?",
-                [$sid, $opp, (int) end($scan), (int) $scan[0]]), 'fight_id'));
-            $ids = array_values(array_intersect($scan, $theirs));
-        }
         $found = [];
-        if ($ids) {
-            $found = rows('SELECT ' . FL_LIST_COLS . ' FROM zs_fights WHERE server_id = ? AND fight_id IN (' . implode(',', $ids) . ')' . fl_weapon_cond($weapon)
-                . ' ORDER BY fight_id DESC LIMIT ' . ($limit + 1), [$sid]);
+        if ($scan) {
+            $args = [$sid];
+            $cond = '';
+            if ($opp > 0) {
+                $cond = " AND $other = ?";
+                $args[] = $opp;
+            }
+            $found = rows('SELECT ' . FL_LIST_COLS . ' FROM zs_fights WHERE server_id = ? AND fight_id IN (' . implode(',', $scan) . ')' . $cond . fl_weapon_cond($weapon)
+                . ' ORDER BY fight_id DESC LIMIT ' . ($limit + 1), $args);
         }
         if (count($found) > $limit) {
             $found = array_slice($found, 0, $limit);
@@ -556,7 +591,8 @@ function fl_privacy_paragraphs(): array
 {
     try {
         if (!has_table('zs_fight_state') || !has_table('zs_fights')) return [];
-        $r = row('SELECT COUNT(*) AS n, MAX(CASE WHEN enabled = 1 THEN keep_days ELSE 0 END) AS days FROM zs_fight_state WHERE enabled = 1 OR fights > 0');
+        // a log switched off deletes by the limits it last recorded with, so its fights count as well
+        $r = row('SELECT COUNT(*) AS n, MAX(keep_days) AS days FROM zs_fight_state WHERE enabled = 1 OR fights > 0');
     } catch (Throwable $e) {
         return [];
     }

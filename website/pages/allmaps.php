@@ -334,22 +334,7 @@ function allmaps_download_pack(int $sid, string $variant): void
     $head = $_SERVER['REQUEST_METHOD'] === 'HEAD';
     // the day's limit (it counts the data sent: allmaps_pack_charge below), then a slot
     if (!$head && (!allmaps_pack_budget_ok($sid) || !($slot = allmaps_pack_slot($sid)))) return;
-    session_write_close();
-    while (ob_get_level()) ob_end_clean();
-    @set_time_limit(0);
-    header('Content-Type: application/zip');
-    header('Content-Disposition: attachment; filename="soldat-' . ($variant === 'full' ? 'maps-full' : 'maps') . '-' . $sid . '.zip"');
-    header('Accept-Ranges: bytes');
-    header('ETag: ' . $etag);
-    header('Cache-Control: private, no-store');
-    header('X-Robots-Tag: noindex, nofollow');
-    // nginx passes it on as it comes (no copy of gigabytes on its disk), and the slot lasts as long as the transfer
-    header('X-Accel-Buffering: no');
-    if ($part[0] > 0 || $part[1] < $size - 1) {
-        http_response_code(206);
-        header('Content-Range: bytes ' . $part[0] . '-' . $part[1] . '/' . $size);
-    }
-    header('Content-Length: ' . ($part[1] - $part[0] + 1));
+    zip_download_headers('attachment; filename="soldat-' . ($variant === 'full' ? 'maps-full' : 'maps') . '-' . $sid . '.zip"', $etag, $size, $part);
     if ($head) return;
     // what the download sent counts when its request ends: whole, broken off or let go for being too slow
     $sent = 0;

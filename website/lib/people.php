@@ -186,12 +186,6 @@ function people_blocks_between(int $a, int $b): array
     return [in_array($a, $ids, true), in_array($b, $ids, true)];
 }
 
-function people_blocked_any(int $a, int $b): bool
-{
-    [$x, $y] = people_blocks_between($a, $b);
-    return $x || $y;
-}
-
 // The members $me blocks (for the folded comments) and, with $both, also those who block $me (for notifications)
 function people_block_ids(int $me, bool $both = false): array
 {

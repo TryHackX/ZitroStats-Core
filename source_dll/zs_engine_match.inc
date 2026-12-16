@@ -1314,7 +1314,9 @@ begin
         not when the statistics of combat counted it that day already (CountCombatStats = 1) }
       if ClimbCount and (P^.ClimbDayKey <> Today) then
       begin
-        if P^.Period[PERIOD_DAY].Key <> Today then
+        { combat counted him today when the day has seconds of play: points paid or a kill before the first second
+          move the day of the periods as well }
+        if (P^.Period[PERIOD_DAY].Key <> Today) or (P^.Period[PERIOD_DAY].TimePlayed = 0) then
         begin
           Inc(DB.Server.Daily[D].Uniques);
           if P^.RegisterTime >= Trunc(Now) then
@@ -1325,8 +1327,11 @@ begin
       end;
       Continue;
     end;
-    { ... and those of combat once, also when the climb counted them that day (ClimbDayKey: 0 without Climb) }
-    if (P^.Period[PERIOD_DAY].Key <> Today) and (P^.ClimbDayKey <> Today) then
+    { ... and those of combat once - at the first second of play of the day, not at points paid or a kill before it,
+      which move the day of the periods too -, also when the climb counted them that day (ClimbDayKey: 0 without
+      Climb) }
+    if ((P^.Period[PERIOD_DAY].Key <> Today) or (P^.Period[PERIOD_DAY].TimePlayed = 0)) and
+       (P^.ClimbDayKey <> Today) then
     begin
       Inc(DB.Server.Daily[D].Uniques);
       if P^.RegisterTime >= Trunc(Now) then

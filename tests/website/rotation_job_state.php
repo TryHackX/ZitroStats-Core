@@ -49,7 +49,8 @@ try {
 }
 
 // the script: the end of the countdown waits for the answer; "Removed" only for ok
-$js = (string) file_get_contents(__DIR__ . '/../../website/assets/app.js');
+// read with either line ending (a Windows checkout has CRLF)
+$js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/assets/app.js'));
 $countdown = substr($js, (int) strpos($js, 'function countdown(form, button, answer)'), 4000);
 check(str_contains($countdown, "clearInterval(timer);\n      settle();"), 'the end of the countdown waits for the game host');
 check(str_contains($countdown, "address.searchParams.set('state', '1')") && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');

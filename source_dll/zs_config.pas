@@ -56,6 +56,11 @@ type
     Text: AnsiString;         { %s = the player, %d = the kills }
   end;
 
+  { the limits after which data is deleted for good; one with a wrong or empty value deletes nothing (0) until it is
+    fixed, and /zs_reload keeps the one in effect before (KeepLimits) }
+  TZSLimit = (zlFightLog, zlMatrixPrune, zlMatrixMapPrune, zlBackupKeep, zlBackupDays, zlDemoKeep);
+  TZSLimits = set of TZSLimit;
+
   TZSConfig = record
     { paths }
     ScriptDir: AnsiString;
@@ -340,6 +345,10 @@ type
     FightLogMaxSizeMB: LongInt;        { above it the oldest fights go }
     FightLogTeamKills: Boolean;        { the kills by a teammate as well }
     FightLogOnlyCounted: Boolean;      { only the fights the statistics counted }
+    { a limit of [FightLog] is wrong or a key of it unknown: no fight is deleted by age or size (recording goes on) }
+    FightLogPaused: Boolean;
+    LimitBad: TZSLimits;               { the limits of this file with a wrong value }
+    LimitErrors: AnsiString;           { their keys, for the console and /zs_status }
 
     { seasons & achievements }
     SeasonsEnabled: Boolean;
@@ -587,6 +596,8 @@ function CLR_RANK_LINE: LongInt;
 procedure ApplyPalette(const C: TZSConfig);
 
 function LoadConfigFile(const Path: AnsiString; var C: TZSConfig; Warnings: TStrings): Boolean;
+{ /zs_reload: a limit the new file has wrong keeps the value in effect before }
+procedure KeepLimits(const Old: TZSConfig; var New: TZSConfig);
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
 { a number of the server's own soldat.ini (in the server's folder, any section), Default when it is
   not there or not a number, else kept within Lo..Hi }
@@ -603,6 +614,26 @@ function SpreeText(const Template: AnsiString; const Names: array of AnsiString;
 function SpreeLevelOf(const C: TZSConfig; Kills: LongInt): LongInt;
 
 implementation
+
+procedure KeepLimits(const Old: TZSConfig; var New: TZSConfig);
+begin
+  if zlFightLog in New.LimitBad then
+  begin
+    New.FightLogKeepDays := Old.FightLogKeepDays;
+    New.FightLogMaxSizeMB := Old.FightLogMaxSizeMB;
+    New.FightLogPaused := Old.FightLogPaused;
+  end;
+  if zlMatrixPrune in New.LimitBad then
+    New.MatrixPruneDays := Old.MatrixPruneDays;
+  if zlMatrixMapPrune in New.LimitBad then
+    New.MatrixMapPruneDays := Old.MatrixMapPruneDays;
+  if zlBackupKeep in New.LimitBad then
+    New.BackupKeep := Old.BackupKeep;
+  if zlBackupDays in New.LimitBad then
+    New.BackupDays := Old.BackupDays;
+  if zlDemoKeep in New.LimitBad then
+    New.ClimbDemoKeepDays := Old.ClimbDemoKeepDays;
+end;
 
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
 begin
@@ -1015,6 +1046,9 @@ begin
   C.FightLogEnabled := False;
   C.FightLogKeepDays := 90;
   C.FightLogMaxSizeMB := 256;
+  C.FightLogPaused := False;
+  C.LimitBad := [];
+  C.LimitErrors := '';
   C.FightLogTeamKills := True;
   C.FightLogOnlyCounted := False;
 
@@ -1499,6 +1533,28 @@ var
       Warn(Format('[%s] %s is not a known setting and is ignored', [Section, Key]));
   end;
 
+  procedure LimitWrong(Which: TZSLimit);
+  begin
+    Include(C.LimitBad, Which);
+    if C.LimitErrors <> '' then
+      C.LimitErrors := C.LimitErrors + ', ';
+    C.LimitErrors := C.LimitErrors + '[' + Section + '] ' + Key;
+    if Which = zlFightLog then
+      C.FightLogPaused := True;
+  end;
+
+  { a limit after which data is deleted for good: a wrong or empty value deletes nothing (0) until it is fixed,
+    instead of a default or a clamped value that may delete more than the file asked for }
+  function LimitVal(Lo, Hi: LongInt; Which: TZSLimit): LongInt;
+  begin
+    if TryStrToInt(Trim(Val), Result) and (Result >= Lo) and (Result <= Hi) then
+      Exit;
+    Warn(Format('[%s] %s=%s is not a whole number %d..%d: nothing is deleted by it until it is fixed ' +
+      '(/zs_reload keeps the value in effect before)', [Section, Key, Val, Lo, Hi]));
+    LimitWrong(Which);
+    Result := 0;
+  end;
+
   { [Sprees] LevelN = <kills>, <name>, <style>, <message>: the message is the rest of the line, commas
     and all; the style and the message may be left out (both, and "<player>: <NAME>!"). The first
     level of the file replaces the built-in levels. }
@@ -1608,6 +1664,9 @@ var
 
 begin
   Result := False;
+  C.FightLogPaused := False;
+  C.LimitBad := [];
+  C.LimitErrors := '';
   DotFS := DefaultFormatSettings;
   DotFS.DecimalSeparator := '.';
   if not FileExists(Path) then
@@ -1667,8 +1726,8 @@ begin
         else if Key = 'compactintervalminutes' then C.CompactIntervalMinutes := IntVal(360, 10, 10080)
         else if Key = 'compactjournalmb' then C.CompactJournalMB := IntVal(32, 1, 1024)
         else if Key = 'autobackupdays' then C.AutoBackupDays := IntVal(14, 0, 365)
-        else if Key = 'backupkeep' then C.BackupKeep := IntVal(12, 1, 1000)
-        else if Key = 'backupdays' then C.BackupDays := IntVal(30, 0, 3650)
+        else if Key = 'backupkeep' then C.BackupKeep := LimitVal(1, 1000, zlBackupKeep)
+        else if Key = 'backupdays' then C.BackupDays := LimitVal(0, 3650, zlBackupDays)
         else if Key = 'restoreondamage' then C.RestoreOnDamage := BoolVal
         else if Key = 'type' then
         begin
@@ -1865,7 +1924,7 @@ begin
         end
         else if Key = 'linkserverdemos' then C.ClimbDemos := BoolVal
         else if Key = 'demopath' then C.ClimbDemoPath := Val
-        else if Key = 'demokeepdays' then C.ClimbDemoKeepDays := IntVal(0, 0, 3650)
+        else if Key = 'demokeepdays' then C.ClimbDemoKeepDays := LimitVal(0, 3650, zlDemoKeep)
         else if Key = 'rundemopath' then C.ClimbRunDemoPath := Val
         else if Key = 'deletedemoswithoutruns' then C.ClimbDemoDropUnused := BoolVal
         else if Key = 'announcefinishes' then
@@ -1971,8 +2030,8 @@ begin
       else if Section = 'matrix' then
       begin
         if Key = 'enabled' then C.MatrixEnabled := BoolVal
-        else if Key = 'matrixprunedays' then C.MatrixPruneDays := IntVal(90, 0, 3650)
-        else if Key = 'matrixmapprunedays' then C.MatrixMapPruneDays := IntVal(0, 0, 3650)
+        else if Key = 'matrixprunedays' then C.MatrixPruneDays := LimitVal(0, 3650, zlMatrixPrune)
+        else if Key = 'matrixmapprunedays' then C.MatrixMapPruneDays := LimitVal(0, 3650, zlMatrixMapPrune)
         else if Key = 'playerheatmap' then C.MatrixPlayerHeatmap := BoolVal
         else if Key = 'maxrivals' then C.MatrixMaxRivals := IntVal(200, 1, 10000)
         else Unknown;
@@ -2274,11 +2333,16 @@ begin
       else if Section = 'fightlog' then
       begin
         if Key = 'enabled' then C.FightLogEnabled := BoolVal
-        else if Key = 'keepdays' then C.FightLogKeepDays := IntVal(90, 1, 365)
-        else if Key = 'maxsizemb' then C.FightLogMaxSizeMB := IntVal(256, 64, 16384)
+        else if Key = 'keepdays' then C.FightLogKeepDays := LimitVal(1, 365, zlFightLog)
+        else if Key = 'maxsizemb' then C.FightLogMaxSizeMB := LimitVal(64, 16384, zlFightLog)
         else if Key = 'teamkills' then C.FightLogTeamKills := BoolVal
         else if Key = 'onlycounted' then C.FightLogOnlyCounted := BoolVal
-        else Unknown;
+        else
+        begin
+          { a misspelt KeepDays or MaxSizeMB would leave the default limit deleting }
+          Unknown;
+          LimitWrong(zlFightLog);
+        end;
       end
       else if Section = 'seasons' then
       begin

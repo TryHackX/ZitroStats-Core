@@ -17,7 +17,6 @@ require_once __DIR__ . '/antifake_own.php';
 
 const AF_PAGE = 200;                 // accounts read from the source at a time
 const AF_GEO_PAGE = 500;
-const AF_BEAT_STALE = 120;           // seconds without a pass after which the panel says the worker is down
 const AF_PROFILES_EVERY = 600;       // the links to ZitroStats profiles of the accounts of the last 30 days (WWW-09)
 const AF_PROFILES_DAYS = 30;
 const AF_DAILY = 86400;
@@ -867,6 +866,8 @@ function af_index_pass(AfWork $w, array $opt = []): array
         af_xstate_set($w, 'geo_cursor', 0, '');
         af_xstate_set($w, 'verdicts_seq', 0);
         if ($rewound) {
+            // the decisions are read again from the start below: one the restored source no longer has must not stay
+            afw_exec($w, 'DELETE FROM afx_verdicts');
             af_xstate_set($w, 'source_rewound', $w->now());
             $w->log("the seq of the source went back from " . af_xstate($w, 'src_seq') . " to $top: the index is built anew");
         }
@@ -954,7 +955,12 @@ function af_index_due(AfWork $w, array $opt, bool $rewound): void
     $now = $w->now();
     $minutes = (int) ($w->site['links_minutes'] ?? 5);
     $took = af_xstate($w, 'links_ms', 0);
-    if (af_xstate($w, 'links_dirty', 0) && ($now - af_xstate($w, 'links_at', 0) >= max($minutes * 60, (int) ceil($took * 20 / 1000)) || !empty($opt['links']))) {
+    $print = af_link_rules_print($w);
+    if (af_xstate_note($w, 'links_rules') !== $print) {
+        af_xstate_set($w, 'links_dirty', 1);
+        af_xstate_set($w, 'links_rules', 0, $print);
+    }
+    if (af_xstate($w, 'links_dirty', 0) &&($now - af_xstate($w, 'links_at', 0) >= max($minutes * 60, (int) ceil($took * 20 / 1000)) || !empty($opt['links']))) {
         af_links_rebuild($w);
     }
     af_patterns_due($w);
@@ -1069,7 +1075,9 @@ function af_public_state(AfWork $w): void
         }
     }
     $want = ['ready' => af_xstate($w, 'full_at', 0) > 0 ? 1 : 0, 'visitors' => $visitors, 'rows' => $rows, 'server_masks' => $masks,
-        'arch_days' => $keepVisits, 'day_days' => $keepVisits > 0 ? $keepDays : 0, 'own' => $own];
+        'arch_days' => $keepVisits, 'day_days' => $keepVisits > 0 ? $keepDays : 0, 'own' => $own,
+        // the game's clock against the database's, for "playing now" of the public list (lib/antifake_public.php)
+        'clock_known' => af_astate_has($w, 'clock_offset') ? 1 : 0, 'clock_offset' => af_astate($w, 'clock_offset')];
     $table = afw_t($w, 'zs_afpub_state');
     $have = [];
     foreach (afw_rows($w->dst, 'SELECT name, value FROM ' . $table) as $r) $have[(string) $r['name']] = (int) $r['value'];
@@ -1248,7 +1256,21 @@ function af_public_fill(AfWork $w): void
 // the limits of CollectLinks: the strictest the servers published, else the defaults of AntiFake (af_link_rules)
 function af_link_limits(AfWork $w): array
 {
-    return af_link_rules(array_map(static fn(array $s): array => af_settings_values($s['settings'] ?? null), array_values($w->servers)));
+    return af_link_rules(array_map(static fn(array $s): array => af_settings_values($s['settings'] ?? null), array_values(af_live_servers($w))));
+}
+
+// the servers of the source but the retired ones, as the panel counts them (af_settings_list)
+function af_live_servers(AfWork $w): array
+{
+    $retired = array_flip(array_map('intval', array_filter(explode(',', (string) af_xstate_note($w, 'retired')), 'strlen')));
+    return array_filter($w->servers, static fn($sid): bool => !isset($retired[(int) $sid]), ARRAY_FILTER_USE_KEY);
+}
+
+// the limits of the links as a short print: when they change (a rule switched, a server retired), the links are
+// counted again at the next turn of af_index_due, though no account changed
+function af_link_rules_print(AfWork $w): string
+{
+    return hash('crc32b', json_encode(af_link_limits($w)));
 }
 
 // Every pair of good accounts with a computer, a Steam account, an address or a /24 network in common, scored like
@@ -1444,6 +1466,13 @@ function af_jobs_run(AfWork $w): void
 // archive afa_* is never emptied here (each account goes through it again and nothing changes).
 function af_index_rebuild(AfWork $w): array
 {
+    // a source that cannot be read now leaves the index as it is (emptied, it would wait for a source that is down)
+    $why = null;
+    $meta = af_source_meta($w, $why);
+    if ($meta === null || (($meta['format'] ?? null) !== null && $meta['format'] !== AF_DATA_FORMAT)) {
+        throw new RuntimeException('the source of AntiFake cannot be read (' . ($meta === null ? (string) $why : 'format_unknown')
+            . '): the index is left as it is');
+    }
     $w->dst->beginTransaction();
     try {
         foreach (['afx_accounts', 'afx_entries', 'afx_visits', 'afx_geo', 'afx_places', 'afx_account_places', 'afx_links', 'afx_verdicts',
@@ -1452,6 +1481,10 @@ function af_index_rebuild(AfWork $w): array
         }
         // the public list waits for the set to be whole again: the end of the pass below says visitors = 1 (audit AM1-07)
         afw_q($w->dst, 'UPDATE ' . afw_t($w, 'zs_afpub_state') . " SET value = 0 WHERE name = 'visitors' AND value <> 0");
+        // with the rows go the cursors: a pass cut short (the source went down) reads the whole source the next time,
+        // and the index is marked whole (full_at) only once it caught up from the start
+        foreach (['cursor_seq', 'cursor_id', 'geo_seq', 'verdicts_seq', 'full_at'] as $k) af_xstate_set($w, $k, 0);
+        af_xstate_set($w, 'geo_cursor', 0, '');
         $w->dst->commit();
     } catch (Throwable $e) {
         $w->dst->rollBack();
@@ -1534,6 +1567,15 @@ function af_index_verify(AfWork $w, int $show = 50): array
         $old = afw_row($w->dst, 'SELECT * FROM afx_geo WHERE address = ?', [$g['address']]);
         unset($g['place_id']);
         if ($old === null || afw_changed($g, $old)) { $out['differences']++; $out['tables']['afx_geo'] = ($out['tables']['afx_geo'] ?? 0) + 1; }
+    }
+    $pairs = [];
+    foreach (afw_rows($w->src, 'SELECT a, b FROM af_db_verdicts', []) as $r) $pairs[(int) $r['a'] . ':' . (int) $r['b']] = true;
+    // a decision of the index the source does not have (a restored source): a difference too
+    foreach (afw_rows($w->dst, 'SELECT a, b FROM afx_verdicts', []) as $r) {
+        if (!isset($pairs[(int) $r['a'] . ':' . (int) $r['b']])) {
+            $out['differences']++;
+            $out['tables']['afx_verdicts'] = ($out['tables']['afx_verdicts'] ?? 0) + 1;
+        }
     }
     foreach (afw_rows($w->src, 'SELECT a, b, verdict, decided, seq FROM af_db_verdicts WHERE seq <= ?', [$top]) as $r) {
         $old = afw_row($w->dst, 'SELECT verdict, decided FROM afx_verdicts WHERE a = ? AND b = ?', [(int) $r['a'], (int) $r['b']]);

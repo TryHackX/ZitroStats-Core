@@ -49,10 +49,11 @@ function site_translations(): array
     require_once __DIR__ . '/lang_fightlog.php';
     require_once __DIR__ . '/lang_7121.php';
     require_once __DIR__ . '/lang_7122.php';
+    require_once __DIR__ . '/lang_7123.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
         lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760(),
         lang_words_761(), lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790(), lang_words_antifake(), lang_words_fightlog(),
-        lang_words_7121(), lang_words_7122());
+        lang_words_7121(), lang_words_7122(), lang_words_7123());
 }
 
 function lang_words(): array
@@ -72,7 +73,7 @@ function lang_words(): array
             'server_collision'=>'Check the ID. To edit an existing server, select its name in the table.', 'invalid_server'=>'Enter a server ID from 1 to 65535, a name and a supported mode.','server_saved'=>'Server saved.','save_server'=>'Save server','server_awaiting'=>'Waiting for first statistics',
             'server_setup'=>'Use a unique ServerID on each game server. For independent scores, set Engine = mirror and publish to the website database. Enable MySQLTables for Climb. Select its name in the table to edit an existing server.',
             'admin_login' => 'Admin login', 'logout' => 'log out', 'log_in' => 'Log in', 'name' => 'Name', 'password' => 'Password',
-            'login_bad' => 'Wrong name or password.', 'login_locked' => 'Too many failed logins. Try again in 15 minutes.',
+            'login_bad' => 'Wrong name or password.',
             'no_admins' => 'No admin is set in config.php yet (tools/hash-password.php makes the hash).',
             'form_expired' => 'The form expired. Please try again.',
             'error' => 'Error', 'not_found' => 'This page does not exist.', 'failed' => 'Something went wrong. The details are in the web server\'s log.',
@@ -168,7 +169,7 @@ function lang_words(): array
             'server_collision'=>'Sprawdź ID. Aby edytować istniejący serwer, wybierz jego nazwę w tabeli.', 'invalid_server'=>'Podaj identyfikator od 1 do 65535, nazwę i tryb serwera.','server_saved'=>'Zapisano serwer.','save_server'=>'Zapisz serwer','server_awaiting'=>'Oczekuje na pierwsze statystyki',
             'server_setup'=>'Nadaj każdemu serwerowi osobny ServerID. Aby zbierać osobne wyniki, ustaw Engine = mirror i wpisz dane wspólnej bazy WWW w konfiguracji gry. Dla Climb włącz MySQLTables. Aby edytować istniejący serwer, wybierz jego nazwę w tabeli.',
             'admin_login' => 'Logowanie admina', 'logout' => 'wyloguj', 'log_in' => 'Zaloguj', 'name' => 'Nazwa', 'password' => 'Hasło',
-            'login_bad' => 'Zła nazwa albo hasło.', 'login_locked' => 'Za dużo nieudanych prób. Spróbuj za 15 minut.',
+            'login_bad' => 'Zła nazwa albo hasło.',
             'no_admins' => 'W config.php nie ma jeszcze żadnego admina (hash robi tools/hash-password.php).',
             'form_expired' => 'Formularz wygasł. Spróbuj jeszcze raz.',
             'error' => 'Błąd', 'not_found' => 'Nie ma takiej strony.', 'failed' => 'Coś poszło nie tak. Szczegóły są w logu serwera WWW.',
@@ -667,8 +668,6 @@ function lang_words_maps58(): array
         'maps_reset_confirm_title'=>'Reset the statistics of all maps?',
         'maps_reset_question_on'=>'The server %s saves a backup of its database first, then clears the numbers of every map and the statistics of the players on the maps. The website cannot undo it.',
         'maps_reset_question'=>'The chosen server saves a backup first, then clears the numbers of every map and the statistics of the players on the maps. The website cannot undo it.',
-        'maps_reset_word'=>'Type %s to confirm',
-        'maps_reset_word_wrong'=>'Type %s to confirm the reset of all maps.',
         'maps_reset_btn'=>'Reset all maps',
         'maps_reset_target'=>'all maps',
         'adm_mapreset'=>'Map statistics reset',
@@ -931,8 +930,6 @@ function lang_words_maps58(): array
         'maps_reset_confirm_title'=>'Zresetować statystyki wszystkich map?',
         'maps_reset_question_on'=>'Serwer %s najpierw zapisze kopię zapasową bazy, potem wyzeruje liczby wszystkich map i statystyki graczy na mapach. Strona nie może tego cofnąć.',
         'maps_reset_question'=>'Wybrany serwer najpierw zapisze kopię zapasową, potem wyzeruje liczby wszystkich map i statystyki graczy na mapach. Strona nie może tego cofnąć.',
-        'maps_reset_word'=>'Wpisz %s, aby potwierdzić',
-        'maps_reset_word_wrong'=>'Wpisz %s, aby potwierdzić reset wszystkich map.',
         'maps_reset_btn'=>'Resetuj wszystkie mapy',
         'maps_reset_target'=>'wszystkie mapy',
         'adm_mapreset'=>'Reset statystyk mapy',

@@ -46,7 +46,8 @@ try {
 
 // the body of every page and the card of the settings
 $layout = (string) file_get_contents(__DIR__ . '/../../website/lib/layout.php');
-check(str_contains($layout, "(sec_tips_on() ? ' data-sec-tip=\"1\"' : '')"), 'the body carries the switch');
+check(str_contains($layout, "(sec_tips_on() ? ' data-sec-tip=\"1\" data-sec-label=\"'.h(t('sec_view_toggle')).'\"' : '')"), 'the body carries the switch and the label of the button');
+check(str_contains((string) file_get_contents(__DIR__ . '/../../website/assets/app.js'), "b.setAttribute('aria-pressed', String(secView));"), 'the button of the seconds tells its state');
 $settings = (string) file_get_contents(__DIR__ . '/../../website/pages/settings.php');
 check(str_contains($settings, "sec_tips_save(post_str('sec_tip', 1) === '1')") && str_contains($settings, 'times_settings_card($target);'),
     'the card of the settings saves it');

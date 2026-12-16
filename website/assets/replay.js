@@ -2086,11 +2086,6 @@
       b.addEventListener('click', fn);
       return b;
     }
-    function toggleButton(text, title, on, fn) {
-      var b = button(text, title, on, fn);
-      b.setAttribute('aria-pressed', String(!!on));
-      return b;
-    }
     function iconButton(icon, title, fn) {
       var b = button('', title, false, fn);
       b.classList.add('rp-icon-button');

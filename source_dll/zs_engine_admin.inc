@@ -187,8 +187,27 @@ begin
     NewCfg.SnapshotFile := Cfg.SnapshotFile;
     NewCfg.JournalFile := Cfg.JournalFile;
   end;
+  { the fights and operations waiting for the fight log are numbered for this server in this database: another
+    server number or database takes a restart (the user and the password may change) }
+  if Cfg.MySQLEnabled and NewCfg.MySQLEnabled and ((NewCfg.MySQLServerID <> Cfg.MySQLServerID) or
+     (NewCfg.MySQLHost <> Cfg.MySQLHost) or (NewCfg.MySQLPort <> Cfg.MySQLPort) or
+     (NewCfg.MySQLDatabase <> Cfg.MySQLDatabase)) then
+  begin
+    NotifyAdmins('[ZitroStats] [MySQL] ServerID, Host, Port or Database changed: restart the server to use them.',
+      CLR_WARN);
+    NewCfg.MySQLServerID := Cfg.MySQLServerID;
+    NewCfg.MySQLHost := Cfg.MySQLHost;
+    NewCfg.MySQLPort := Cfg.MySQLPort;
+    NewCfg.MySQLDatabase := Cfg.MySQLDatabase;
+  end;
+  KeepLimits(Cfg, NewCfg);
+  if NewCfg.LimitErrors <> '' then
+    NotifyAdmins('[ZitroStats] settings.ini: a limit of deleting is wrong (' + NewCfg.LimitErrors + '): it deletes ' +
+      'nothing more, the value before stays until it is fixed.', CLR_WARN);
   WasMarked := Cfg.ClimbRankedMarked;
   Cfg := NewCfg;
+  { the boards of the day, week and month may count otherwise now ([Climb] AutoTier, RankedMaps) }
+  Inc(FClimbScoreGen);
   Inc(ConfigReloads);
   SettingsLoaded;
   ApplyPalette(Cfg);
@@ -1406,9 +1425,14 @@ begin
       Say(Slot, 'load: ' + LoadMessage, CLR_WARN);
     if SqlState <> nil then
       Say(Slot, SqlStatusText(Self), CLR_HINT);
-    { 7.12.0: the fight log, when [FightLog] is on in the file }
+    { the fight log, when [FightLog] is on in the file }
     if Cfg.FightLogEnabled then
       Say(Slot, FightLogStatusText(Self), CLR_HINT);
+    if Cfg.FightLogPaused then
+      Say(Slot, 'deleting old fights is paused: a value or key of [FightLog] is wrong (' + Cfg.LimitErrors + ')', CLR_WARN)
+    else if Cfg.LimitErrors <> '' then
+      Say(Slot, 'limits of deleting with a wrong value (nothing more is deleted by them; after /zs_reload the value ' +
+        'before stays): ' + Cfg.LimitErrors, CLR_WARN);
   end
   else
     Result := False;

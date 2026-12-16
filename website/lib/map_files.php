@@ -178,7 +178,6 @@ function map_files_set(int $sid, bool $shared): bool
 // the cell "Map files" of a server's row in the list of servers ($form: the id of the row's form)
 function map_files_cell(int $sid, string $name, string $form): string
 {
-    $label = h(t('mf_col'));
     $info = map_files_worker($sid);
     if (!map_files_worker_ok($sid, $info)) {
         // a worker before 7.5.2 writes no worker.json, but its catalog shows it ran

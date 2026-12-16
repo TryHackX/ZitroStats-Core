@@ -431,11 +431,16 @@ export function startLive(v) {
     try {
       const url=new URL(panel.dataset.source,document.baseURI);
       if (revision) url.searchParams.set('since',revision);
-      // AbortSignal.timeout is missing before Safari 16
+      // AbortSignal.timeout is missing before Safari 16; the limit holds until the body is read too (a reply that
+      // stops after its headers would leave pending set for good)
       const abort=new AbortController(), limit=setTimeout(()=>abort.abort(),4000);
-      const r=await fetch(url,{cache:'no-store',signal:abort.signal}).finally(()=>clearTimeout(limit));
-      if(!r.ok) throw Error();
-      const s=await r.json(),left=s.remaining*1000-(performance.now()-start);
+      let s;
+      try {
+        const r=await fetch(url,{cache:'no-store',signal:abort.signal});
+        if(!r.ok) throw Error();
+        s=await r.json();
+      } finally { clearTimeout(limit); }
+      const left=s.remaining*1000-(performance.now()-start);
       clearTimeout(expiry);
       if(!s.live || !(left>0)) stale();
       else {

@@ -635,11 +635,15 @@ end;
 
 procedure LfRenumber(var F: TLfSlot; FirstId, LastId, NewId: LongInt);
 
+  { NewId < 0: detached by a reset, the number kept negative (no account, but a request to forget finds it) }
   function Moved(var Id: LongInt): Boolean;
   begin
     Result := (Id > 0) and (Id >= FirstId) and (Id <= LastId);
     if Result then
-      Id := NewId;
+      if NewId < 0 then
+        Id := -Id
+      else
+        Id := NewId;
   end;
 
 var

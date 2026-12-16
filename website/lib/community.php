@@ -605,12 +605,6 @@ function community_fav_marks(int $sid, array $names): array
     return $marks;
 }
 
-// Hearts on the lists of maps: a signed-in player on one server.
-function community_hearts(): bool
-{
-    return community_ready() && !all_servers_view() && community_set('fav_enabled') && community_set('fav_lists') && community_viewer() !== null;
-}
-
 // What a heart is for this visitor: 'toggle' (a signed-in player), 'signin' (a guest or an admin of the panel,
 // who is no player: a link to the sign-in, when the admin lets guests see it) or '' (no heart). $list: a list
 // of maps (the setting fav_lists), else the map's own page; $guests: guests see the link here.
@@ -728,23 +722,6 @@ function community_heart(int $sid, string $map, bool $on, string $class = '', st
 function community_count_text(int $n): string
 {
     return $n === 1 ? t('fav_count_one') : t('fav_count', fmt_num($n));
-}
-
-// The heart of the map page with the number of players who keep the map (when it may be shown).
-function community_map_heart(int $sid, string $map): string
-{
-    if (!community_ready() || all_servers_view() || !community_set('fav_enabled')) return '';
-    $count = community_counter_visible() ? community_fav_count($sid, $map) : null;
-    $counter = $count === null ? '' : '<span class="fav-count" data-fav-count data-fav-map="' . h(mb_strtolower($map, 'UTF-8')) . '" title="'
-        . h(community_count_text($count)) . '">' . h(fmt_num($count)) . '</span>';
-    $viewer = community_viewer();
-    if ($viewer === null) {
-        if (!community_set('fav_guest_login')) return $counter === '' ? '' : '<span class="fav-box">' . $counter . '</span>';
-        return '<span class="fav-box"><a class="fav-btn" href="' . h(player_signin_url()) . '" title="' . h(t('fav_signin')) . '" aria-label="'
-            . h(t('fav_signin')) . '">' . community_heart_icon() . '</a>' . $counter . '</span>';
-    }
-    $on = isset(community_fav_marks($sid, [$map])[mb_strtolower($map, 'UTF-8')]);
-    return '<span class="fav-box">' . community_heart($sid, $map, $on) . $counter . '</span>';
 }
 
 // Adds or removes a favourite of the signed-in player: ['on', 'count', 'notice']. 7.7.0 (audit WWW-30): 'count' is

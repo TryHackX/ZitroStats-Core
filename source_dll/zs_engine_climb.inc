@@ -309,6 +309,7 @@ begin
   for S := 1 to MAX_PLAYERS do
     FClimb[S].LastTicks := 0;
   FDemoFile := '';
+  FDemoMaybe := '';
   FDemoMapTick := GameTick;
   FDemoMapTime := Now;
   FDemoLookMs := 0;
@@ -336,6 +337,23 @@ var
   Names: TStringList;
   k, M, Day: LongInt;
   H: LongWord;
+
+  { the map chosen still fits: in the list, neither broken nor a squad map, with a PURE time }
+  function StillFits(const Name: AnsiString): Boolean;
+  var
+    i, Mi: LongInt;
+  begin
+    Result := False;
+    for i := 0 to High(MV.List) do
+      if SameText(MV.List[i], Name) then
+      begin
+        Mi := DB.FindMap(Name, False);
+        Result := not ((Mi >= 0) and ((DB.Maps[Mi].ClimbType = CLIMB_TYPE_BROKEN) or
+          (DB.Maps[Mi].ClimbType = CLIMB_TYPE_COOP))) and (Length(DB.Climb.Board(Name, CLIMB_PURE)) > 0);
+        Exit;
+      end;
+  end;
+
 begin
   Result := '';
   if not ClimbOn or not MV.ListKnown then
@@ -343,8 +361,11 @@ begin
   Day := Trunc(Now);
   if Day = FDayMapDay then
   begin
-    if (FDayMap <> '') or (MonoMs - FDayMapTried < 10 * 60 * 1000) then
+    { the same map all day while it fits; one marked broken or taken out of the list is chosen again }
+    if (FDayMap <> '') and StillFits(FDayMap) then
       Exit(FDayMap);
+    if (FDayMap = '') and (MonoMs - FDayMapTried < 10 * 60 * 1000) then
+      Exit('');
   end;
   FDayMapDay := Day;
   FDayMapTried := MonoMs;
@@ -377,59 +398,74 @@ begin
   end;
 end;
 
+{ the order of the website's card of the day: the time, then the date (to the second, as SQL keeps it), then the number }
+function CompareDayRuns(A, B: Pointer): LongInt;
+var
+  X, Y: PClimbRunRec;
+begin
+  X := A;
+  Y := B;
+  Result := CompareValue(X^.Ticks, Y^.Ticks);
+  if Result = 0 then
+    Result := CompareValue(Round(X^.Date * 86400000.0) div 1000, Round(Y^.Date * 86400000.0) div 1000);
+  if Result = 0 then
+    Result := CompareValue(X^.RunId, Y^.RunId);
+end;
+
 { the PURE runs of today (the server's date) on a map that count (approved or waiting for a check): the
   best of each account, the best first, at most Limit run numbers }
 function TZSEngine.ClimbTodayBoard(const Map: AnsiString; Limit: LongInt): TIntArray;
 var
-  Ids, Best: TIntArray;
-  Who: TIntArray;
-  k, j, n, t: LongInt;
+  Ids, Who: TIntArray;
+  Runs: TList;
+  k, j, n: LongInt;
   Today: Double;
   R: PClimbRunRec;
 begin
   Result := nil;
+  if Limit <= 0 then
+    Exit;
   Today := Trunc(Now);
   Ids := DB.Climb.RunsOfMap(Map, CLIMB_PURE);
-  Best := nil;
-  Who := nil;
-  SetLength(Best, Length(Ids));
-  SetLength(Who, Length(Ids));
-  n := 0;
-  { every run of the map: runs merged from another account need not lie in the order of their dates }
-  for k := 0 to High(Ids) do
-  begin
-    R := DB.Climb.Run(Ids[k]);
-    if R = nil then
-      Continue;
-    if R^.Date < Today then
-      Continue;
-    if (R^.Status <> CLIMB_APPROVED) and (R^.Status <> CLIMB_PENDING) then
-      Continue;
-    j := 0;
-    while (j < n) and (Who[j] <> R^.AccountId) do
-      Inc(j);
-    if j = n then
+  Runs := TList.Create;
+  try
+    { every run of the map: runs merged from another account need not lie in the order of their dates }
+    for k := 0 to High(Ids) do
     begin
-      Who[n] := R^.AccountId;
-      Best[n] := R^.RunId;
-      Inc(n);
-    end
-    else if R^.Ticks <= DB.Climb.Run(Best[j])^.Ticks then
-      Best[j] := R^.RunId;
-  end;
-  { the fastest first (a few runs a day: an insertion sort) }
-  for k := 1 to n - 1 do
-  begin
-    t := Best[k];
-    j := k - 1;
-    while (j >= 0) and (DB.Climb.Run(Best[j])^.Ticks > DB.Climb.Run(t)^.Ticks) do
-    begin
-      Best[j + 1] := Best[j];
-      Dec(j);
+      R := DB.Climb.Run(Ids[k]);
+      if R = nil then
+        Continue;
+      { today only: from its midnight up to (not with) the next one; a run dated later (a clock set back) stays out }
+      if (R^.Date < Today) or (R^.Date >= Today + 1) or (R^.Ticks <= 0) then
+        Continue;
+      if (R^.Status <> CLIMB_APPROVED) and (R^.Status <> CLIMB_PENDING) then
+        Continue;
+      Runs.Add(R);
     end;
-    Best[j + 1] := t;
+    { sorted once: the first run of an account is its best, and the accounts come in the order of their bests, so
+      the first Limit accounts are the board (no search through every account) }
+    Runs.Sort(@CompareDayRuns);
+    SetLength(Result, Limit);
+    SetLength(Who, Limit);
+    n := 0;
+    for k := 0 to Runs.Count - 1 do
+    begin
+      R := Runs[k];
+      j := 0;
+      while (j < n) and (Who[j] <> R^.AccountId) do
+        Inc(j);
+      if j < n then
+        Continue;
+      Who[n] := R^.AccountId;
+      Result[n] := R^.RunId;
+      Inc(n);
+      if n = Limit then
+        Break;
+    end;
+    SetLength(Result, n);
+  finally
+    Runs.Free;
   end;
-  Result := Copy(Best, 0, Min(n, Limit));
 end;
 
 function TZSEngine.ClimbMode(S: LongInt): LongInt;
@@ -588,6 +624,13 @@ begin
   begin
     Inc(DB.Maps[M].ClimbAttempts);
     DB.TouchMap(M);
+  end;
+  { [Climb] AutoTier: the attempts move the tier of the map; ClimbSecond checks it }
+  if Cfg.ClimbAutoTier then
+  begin
+    if (FClimbTierMap <> '') and (FClimbTierMap <> Match.MapName) then
+      ClimbAutoTierCheck(FClimbTierMap);
+    FClimbTierMap := Match.MapName;
   end;
   Idx := Identity.StatsIndex(S);
   if not DB.Valid(Idx) then
@@ -1218,7 +1261,11 @@ begin
   { the replay: the tape of the game thread, from the first move to the capture }
   if ClimbTapeMax > 0 then
     ClimbLiveRequestTape(S, RunId, FClimb[S].RawStart, FinishTick);
-  if NewPB then ClimbRescoreMap(Map);
+  if NewPB then
+    ClimbRescoreMap(Map)
+  else if Cfg.ClimbAutoTier then
+    { a finish moves the tier of AutoTier as well }
+    ClimbAutoTierCheck(Map);
   PersistResult;
   Wait := '';
   if Waits then
@@ -1874,10 +1921,16 @@ begin
   { the demo of this map, once the server writes it: in the list of the demos seen (DeleteDemosWithoutRuns) }
   if Cfg.ClimbDemos and (FDemoFile = '') and (Now - FDemoMapTime > 2 / 86400) then
     DemoCapsNote(False);
-  if (FClimbAdvanceTick > 0) and (GameTick >= FClimbAdvanceTick) then
-    ClimbAdvanceNow;
+  if FClimbTierMap <> '' then
+  begin
+    ClimbAutoTierCheck(FClimbTierMap);
+    FClimbTierMap := '';
+  end;
   if Paused then
     Exit;
+  { the change of map planned after a PURE finish: not during a pause (its time moves on with the pause, ShiftTicks) }
+  if (FClimbAdvanceTick > 0) and (GameTick >= FClimbAdvanceTick) then
+    ClimbAdvanceNow;
   ClimbReplaySecond;
   { a run that went on AttemptMinSeconds is an attempt (or is, once the player has a token again) }
   for S := 1 to MAX_PLAYERS do

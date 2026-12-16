@@ -413,7 +413,8 @@ foreach (['en', 'pl'] as $l) {
 }
 $lang('en');
 // the page: never a connection of AntiFake, the profiles only from the sign-in, limits, the switch off by default
-$pub = $code('lib/antifake_public.php');
+// AF-14: the source as text, whatever line ends the checkout gave it
+$pub = str_replace("\r\n", "\n", $code('lib/antifake_public.php'));
 check(!str_contains($pub, 'af_db(') && !str_contains($pub, 'afq_'), 'the public page never opens AntiFake');
 preg_match('/function afpub_own_ask\(.*?\n}\n/s', $pub, $fm);
 preg_match('/function afpub_own_profiles\(.*?\n}\n/s', $pub, $fp);

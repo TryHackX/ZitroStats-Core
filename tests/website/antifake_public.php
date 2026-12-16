@@ -68,6 +68,8 @@ $e->record(2, aft_player('Kowal', '', 'A1B2C3D4E5F60702', '198.18.2.10', [aft_vi
 $e->record(3, aft_player('Ola', '', 'A1B2C3D4E5F60703', '198.18.3.10', [aft_visit('2026-12-14 19:58:30', 1200, '198.18.3.10', 'A1B2C3D4E5F60703')]));
 $e->record(4, aft_player('DEMO', '', '', '0.0.0.0', [aft_visit('2026-12-14 10:00:00', 30000, '0.0.0.0', '')], ['time_played' => 0]));
 $e->site(['pub_visitors' => true, 'pub_unknown_ok' => true]);
+// the archive has measured the game's clock (the same as the database's): "plays now" may be said
+af_astate_set($e->w, 'clock_offset', 0);
 $e->pass();
 $ids = array_map('intval', array_column($e->rows('SELECT account_id FROM zs_afpub_accounts ORDER BY account_id'), 'account_id'));
 same([1, 2, 3], $ids, 'the public set: the three players, not the recorder');
@@ -151,6 +153,7 @@ foreach ([false, true] as $admin) {
     same(['Ola'], array_column($list, 'name'), 'the list for ' . ($admin ? 'an admin' : 'a guest') . ': Zenek (Steam) and Kowal (the name only) hide the activity');
 }
 same(true, $list[0]['now'], 'Ola still plays (a visit that went on 2 minutes ago)');
+same(1, (int) $e->val("SELECT value FROM zs_afpub_state WHERE name = 'clock_known'"), 'the public set says the clock is known');
 same(null, $list[0]['profile'], 'a profile matched by the name only is no link');
 $before = $GLOBALS['aft_queries'];
 afpub_list('0');

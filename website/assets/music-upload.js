@@ -15,7 +15,9 @@
   const endpoint = form.dataset.endpoint;
   const token = form.elements.csrf.value;
   const audio = /\.(mp3|ogg|oga|opus|m4a|mp4|aac|webm|wav|flac)$/i;
-  let entries = [], busy = false;
+  // an entry keeps its own state (done, failed: the reason) so a redraw shows it again; skipped: the files of the
+  // last pick that have the name and size of one in the list (added or put in its place only when asked)
+  let entries = [], skipped = [], busy = false;
 
   picker.multiple = true;
   picker.required = false;
@@ -23,27 +25,56 @@
   const size = bytes => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
   const fill = (text, value) => String(text || '').replace(/%d|%s/, value);
 
+  const entryOf = file => ({file, problem: !audio.test(file.name) ? L.type : (max && file.size > max ? L.big : ''), row: null, done: false, failed: ''});
+  const same = (a, b) => a.name === b.name && a.size === b.size;
+
   function add(files) {
     if (busy) return;
+    skipped = [];
     for (const file of files) {
-      if (entries.some(e => e.file.name === file.name && e.file.size === file.size)) continue;
-      const problem = !audio.test(file.name) ? L.type : (max && file.size > max ? L.big : '');
-      entries.push({file, problem, row: null});
+      if (entries.some(e => same(e.file, file))) skipped.push(file);
+      else entries.push(entryOf(file));
     }
     draw();
   }
 
+  // the files left out by the last pick: their count and names, and the two ways to take them after all
+  function drawSkipped() {
+    const row = document.createElement('li'), text = document.createElement('span');
+    row.className = 'upload-item warn';
+    const names = skipped.slice(0, 5).map(f => f.name).join(', ') + (skipped.length > 5 ? ', …' : '');
+    text.textContent = fill(L.skipped, skipped.length) + ' ' + names;
+    const again = document.createElement('button'), swap = document.createElement('button');
+    again.type = swap.type = 'button';
+    again.className = swap.className = 'btn small';
+    again.textContent = L.again || '';
+    swap.textContent = L.replace || '';
+    again.addEventListener('click', () => { entries.push(...skipped.map(entryOf)); skipped = []; draw(); });
+    swap.addEventListener('click', () => {
+      for (const file of skipped) {
+        const at = entries.findIndex(e => !e.done && same(e.file, file));
+        if (at >= 0) entries[at] = entryOf(file);
+        else entries.push(entryOf(file));
+      }
+      skipped = [];
+      draw();
+    });
+    row.append(text, again, swap);
+    queue.append(row);
+  }
+
   function draw() {
     queue.replaceChildren();
-    queue.hidden = !entries.length;
+    queue.hidden = !entries.length && !skipped.length;
+    if (skipped.length && !busy) drawSkipped();
     for (const entry of entries) {
       const row = document.createElement('li'), name = document.createElement('span');
       const status = document.createElement('span'), bar = document.createElement('progress');
-      row.className = 'upload-item' + (entry.problem ? ' bad' : '');
+      row.className = 'upload-item' + (entry.problem || entry.failed ? ' bad' : entry.done ? ' ok' : '');
       name.className = 'upload-name';
       name.textContent = entry.file.name + ' · ' + size(entry.file.size);
       status.className = 'upload-status';
-      status.textContent = entry.problem || L.waiting || '';
+      status.textContent = entry.problem || (entry.done ? L.done : entry.failed ? fill(L.failed, entry.failed) : L.waiting) || '';
       bar.max = entry.file.size || 1;
       bar.value = 0;
       bar.hidden = true;
@@ -149,6 +180,9 @@
     }
     busy = true;
     send.disabled = picker.disabled = true;
+    // only the files sent again lose their old result; the skipped ones were not taken
+    for (const entry of ready) entry.failed = '';
+    skipped = [];
     draw();
     // one file takes the title of the form; several keep their own names
     const title = ready.length === 1 ? form.elements.title.value.trim() : '';
@@ -161,8 +195,9 @@
         entry.row.row.classList.add('ok');
         entry.row.status.textContent = L.done || '';
       } catch (problem) {
+        entry.failed = problem.message || '?';
         entry.row.row.classList.add('bad');
-        entry.row.status.textContent = fill(L.failed, problem.message);
+        entry.row.status.textContent = fill(L.failed, entry.failed);
       }
     }
     busy = false;

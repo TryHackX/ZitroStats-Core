@@ -22,19 +22,20 @@ function page_privacy(): void
     };
     $section('database', t('af_privacy_what_h'), [t('af_privacy_what'), t('af_privacy_geo')]);
     $section('search', t('af_privacy_why_h'), [t('af_privacy_why')]);
-    // how long: the periods of the game servers as the panel states them, the longer of the game's and the archive's
+    // how long: the periods of the game servers as the panel states them (none stated: said so, no period guessed),
+    // and apart from them the website's archive (its own periods, or that it keeps no copy)
     $long = [];
-    $visitDays = max($site['visit_days'], $arch);
-    if ($site['address_days'] > 0 || $visitDays > 0) {
+    if ($site['address_days'] > 0 || $site['visit_days'] > 0) {
         if ($site['address_days'] > 0) $long[] = t('af_privacy_keep_addresses', $site['address_days']);
-        if ($visitDays > 0) $long[] = t('af_privacy_keep_visits', $visitDays);
+        if ($site['visit_days'] > 0) $long[] = t('af_privacy_keep_visits', $site['visit_days']);
     } else {
         $long[] = t('af_privacy_keep_unknown');
     }
     $long[] = t('af_privacy_keep_why');
     if ($arch > 0) $long[] = t('af_privacy_archive', $arch, max($days, $arch));
+    elseif (array_key_exists('arch_days', $state)) $long[] = t('af_privacy_archive_none');
     $section('clock', t('af_privacy_long_h'), $long);
-    $section('admin', t('af_privacy_who_h'), [t('af_privacy_who')]);
+    $section('admin', t('af_privacy_who_h'), [t($site['mask'] ? 'af_privacy_who' : 'af_privacy_who_open')]);
     $section('community', t('af_privacy_others_h'), [t('af_privacy_others')]);
     // 7.12.0: the fight log, where a server keeps fights (lib/fightlog.php)
     $fights = fl_privacy_paragraphs();

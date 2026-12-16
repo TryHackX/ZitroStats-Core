@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.12.0';
+  ZS_VERSION_STR = '7.12.3';
   ZS_API_VERSION = 29;
   ZS_DB_FORMAT = 9;
 
@@ -1207,6 +1207,14 @@ type
   end;
   PClimbSeasonEntry = ^TClimbSeasonEntry;
   TClimbSeasonEntries = array of TClimbSeasonEntry;
+  { a board of the day, the week or the month kept for its next pages (TZSEngine.ClimbBoardSince) }
+  TClimbBoardCache = record
+    Since: TDateTime;
+    Rev: QWord;
+    Gen: LongWord;
+    AtMs: Int64;
+    Board: TClimbSeasonEntries;
+  end;
 
   TSeasonArchive = record
     Id: LongInt;
@@ -1263,17 +1271,6 @@ type
     Text: AnsiString;
   end;
   TZSActionArray = array of TZSAction;
-
-  TCommandLine = record
-    Text: AnsiString;
-    Color: LongInt;
-  end;
-
-  TCommandResult = record
-    Lines: array of TCommandLine;
-    TotalPages: LongInt;
-    CurrentPage: LongInt;
-  end;
 
 function OtherDataToString(const OD: TOtherData): AnsiString;
 procedure SetOtherDataString(var OD: TOtherData; const S: AnsiString);

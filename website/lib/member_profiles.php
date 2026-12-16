@@ -132,7 +132,12 @@ function member_profiles_note(?array $viewer = null): void
         foreach ($pairs as [$sid, $pid]) array_push($args, $sid, $pid, $id, $now);
         q("INSERT INTO zs_web_member_profiles (server_id, profile_id, member_id, seen) VALUES $values
             ON DUPLICATE KEY UPDATE member_id=VALUES(member_id), seen=VALUES(seen)", $args);
-        q('DELETE FROM zs_web_member_profiles WHERE member_id=? AND seen<?', [$id, $now]);
+        // the member's rows that are not its profiles now go by their keys, not by the second they were written: a
+        // write of the same second from before an unlinking must not keep the profile that left
+        $keys = implode(',', array_fill(0, count($pairs), '(?, ?)'));
+        $args = [$id];
+        foreach ($pairs as [$sid, $pid]) array_push($args, $sid, $pid);
+        q("DELETE FROM zs_web_member_profiles WHERE member_id=? AND (server_id, profile_id) NOT IN ($keys)", $args);
         if ($cache !== null) apcu_store($cache, $print, MEMBER_PROFILES_EVERY);
     } catch (Throwable $e) {
         error_log('ZitroStats website: member profiles: ' . $e->getMessage());
