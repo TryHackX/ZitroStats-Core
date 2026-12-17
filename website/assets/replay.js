@@ -3940,6 +3940,10 @@
         ctx.strokeStyle = c;
         ctx.stroke();
         labels.push([it.name + ':IN', m.x, m.y], [it.name + ':OUT', it.out.x, it.out.y - 14 * px]);
+      } else if (it.o.mode === 'boost') {
+        // 7.16.0: a boost zone has no way: its name and multipliers ("P3 boost x1,5", "x1,5/x1,2" when they differ)
+        var kx = +it.o.kx || 0, ky = +it.o.ky || 0;
+        labels.push([it.name + ' boost \u00d7' + teleNum(kx) + (ky !== kx ? '/\u00d7' + teleNum(ky) : ''), m.x, m.y + 14 * px]);
       } else {
         var a = it.o.angle * Math.PI / 180, mul = it.o.mode === 'mul';
         var len = Math.max(28 * px, mul ? 48 : 16 + (+it.o.power || 0) * 8);
@@ -3955,7 +3959,8 @@
   // the words of the hint over an object: its kind, how it fires, for whom, what it does and its protection
   Viewer.prototype.teleText = function (it) {
     var L = this.L, o = it.o, parts = [it.name + ': ' + (it.kind === 't' ? L.tele_tunnel : L.tele_pad)];
-    if (it.kind === 'p') parts.push(o.mode === 'mul' ? teleFormat(L.tele_mul, o.angle, teleNum(+o.k || 0)) : teleFormat(L.tele_set, o.angle, teleNum(+o.power || 0)));
+    if (it.kind === 'p' && o.mode === 'boost') parts.push(teleFormat(L.tele_boost, teleNum(+o.kx || 0), teleNum(+o.ky || 0)));
+    else if (it.kind === 'p') parts.push(o.mode === 'mul' ? teleFormat(L.tele_mul, o.angle, teleNum(+o.k || 0)) : teleFormat(L.tele_set, o.angle, teleNum(+o.power || 0)));
     else parts.push(teleFormat(L.tele_k, teleNum(+o.k || 0)));
     parts.push(o.trigger === 'key' ? L.tele_key : L.tele_auto, L['tele_flag_' + (o.flag || 'any')] || '', teleFormat(L.tele_arm, teleNum(o.arm === undefined ? 1 : +o.arm)));
     return parts.filter(Boolean).join(' \u00b7 ');

@@ -3072,7 +3072,7 @@ td.map-record-at .mode { margin-inline-start: .3rem; }
 .tele-head { display: flex; align-items: center; gap: .4rem; }
 .tele-head h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tele-tools { display: grid; gap: .4rem; margin-top: .5rem; }
-.tele-add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+.tele-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
 .tele-add > button { width: 100%; }
 .tele-shapes, .tele-row, .tele-undo, .tele-grid { display: flex; align-items: center; gap: .3rem; }
 .tele-shapes > span { margin-right: auto; font-size: .85rem; }

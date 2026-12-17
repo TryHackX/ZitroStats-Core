@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.15.1
+## ZitroStats 7.16.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,23 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.16.0 do 7.16.1
+
+Zmieniają się tylko biblioteka gry i `main.pas` (konsola pokazuje `[ZitroStats] 7.16.1 started`); strona zostaje 7.16.0, API skryptu 30, bez SQL. Zatrzymaj serwer gry, wymień `main.pas` i bibliotekę z tego samego wydania, uruchom go.
+
+**Co się zmienia.** Strefa boost potwierdza zdarzenie wzdłuż kierunku prędkości, którą nadała (7.16.0 brało kąt wyrzutu, 0 stopni, w prawo): boost zjedzony przez lag gracza idzie ponownie jak przy wyrzucie, także w lewo i w górę, a powolny boost w górę nie jest ponawiany przez to, że grawitacja go hamuje.
+
+## Aktualizacja z 7.15.1 do 7.16.0
+
+Zmieniają się biblioteka gry, `main.pas` i strona (konsola pokazuje `[ZitroStats] 7.16.0 started`); API skryptu zostaje 30, baza i `settings.ini` bez zmian. Procesy rotacji map zostają jak w 7.13.0, AntiFake zostaje 2.3.0. Z 7.15.0 najpierw wykonaj **Aktualizację z 7.15.0 do 7.15.1** (jej SQL); z 7.13.0 lub 7.14.0 jeszcze wcześniej aktualizację do 7.15.0.
+
+1. Zatrzymaj serwer gry, wymień `main.pas` i bibliotekę (`zitrostats_dll.dll` na Windows, `zitrostats_dll.so` na Linuxie) z tego samego wydania, uruchom go i sprawdź linię `[ZitroStats] 7.16.0 started` (linia `WARNING: the library` znaczy, że pochodzą z różnych wydań).
+2. Wymień pliki strony; nowy jest `tests/website/tele_boost_7160.php`. Przeładuj PHP-FPM.
+
+Najpierw gra: biblioteka starsza niż 7.16.0 odrzuca cały zestaw ze strefą boost, więc publikuj strefy boost dopiero, gdy każdy serwer Climb ma 7.16.0.
+
+**Co się zmienia.** Strefy boost na mapach Climb. Edytor teleportów ma **+ Boost**: wyrzut w trybie **boost**, który mnoży całą prędkość gracza wchodzącego w strefę, w którąkolwiek stronę leci - w poziomie jednym mnożnikiem, w pionie drugim (każdy x0,0-x4,0; x1,0 zostawia tę część bez zmian, poniżej x1,0 ją hamuje) - raz przy wejściu albo klawiszem tele, z zasadą flagi i ochroną jak każdy wyrzut i z limitem 11 px/tick na oś jak one. Gracz, który prawie stoi (poniżej 0,5 px/tick), nie dostaje nic. `!tplist` pokazuje strefę boost z `B` zamiast kąta (`x1.5/1.2`, gdy mnożniki się różnią), `/showtele` i podgląd mapy opisują ją słowem `boost`, a jej zdarzenie w runie liczy się jako oficjalny skok jak u wyrzutu.
 
 ## Aktualizacja z 7.15.0 do 7.15.1
 

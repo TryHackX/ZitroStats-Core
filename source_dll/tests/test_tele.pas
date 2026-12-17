@@ -205,6 +205,32 @@ begin
     (TeleCodeName(TeleCode(S.Objects[TeleObjectByName(S, 'P3')])) = 'P3') and
     (TeleCodeName(TeleCode(S.Objects[TeleObjectByName(S, 'A')])) = 'A'), 'object numbers there and back');
 
+  { ---------------- the boost zone (7.16.0) ---------------- }
+  Check(TeleParse('v2;15;;P,P1,a,a,10,b,15,12,r,0,0,40,40;P,P2,k,a,0,b,20,20,c,200,0,30', S, Why),
+    'boost zones parse (' + Why + ')');
+  k := TeleObjectByName(S, 'P1');
+  Check((k >= 0) and S.Objects[k].PadBoost and not S.Objects[k].PadSet and (S.Objects[k].Value10 = 15) and
+    (S.Objects[k].ValueY10 = 12) and (S.Pads = 2), 'P1: a boost x1.5 across, x1.2 up and down');
+  Check(not TeleParse('v2;15;;P,P1,a,a,10,b,41,10,r,0,0,40,40', S, Why), 'a boost over x4.0: ' + Why);
+  Check(not TeleParse('v2;15;;P,P1,a,a,10,x,15,12,r,0,0,40,40', S, Why), 'an unknown mode: ' + Why);
+  Check(TeleParse('v2;15;;P,P1,a,a,10,b,15,12,r,0,0,40,40;P,P2,k,a,0,b,20,20,c,200,0,30', S, Why), 'parse again');
+  Check(TeleVelocity(S.Objects[TeleObjectByName(S, 'P1')], -4, -2, VX, VY) and SameValue(VX, -6, 0.001) and
+    SameValue(VY, -2.4, 0.001), 'P1 makes (-4, -2) (-6, -2.4): its way kept');
+  Check(TeleVelocity(S.Objects[TeleObjectByName(S, 'P2')], 3, 8, VX, VY) and SameValue(VX, 4.125, 0.001) and
+    SameValue(VY, 11, 0.001), 'P2 x2.0 of (3, 8) is held to 11 a side');
+  Check(not TeleVelocity(S.Objects[TeleObjectByName(S, 'P1')], 0.3, 0.2, VX, VY) and SameValue(VX, 0.3, 0.001),
+    'a boost does nothing when he hardly moves');
+  Lines := TeleListLines(S, 'climb_Boost', 'weapon-change key');
+  Check((Length(Lines) = 3) and (Lines[1] = 'Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier ' +
+    'along the angle, B = boost: the whole speed times x (across/up and down)'), 'the boost legend');
+  if Length(Lines) = 3 then
+    Check(Lines[2] = 'P1          20.0     20.0   B x1.5/1.2  P2         200.0      0.0   B x2.0 K', 'boosts: ' + Lines[2]);
+  TelePoint(S, 2 * TeleObjectByName(S, 'P1'), X, Y, Txt);
+  Check(Txt = '. P1 B x1.5/1.2', 'the label of a boost: ' + Txt);
+  TelePoint(S, 2 * TeleObjectByName(S, 'P1') + 1, X, Y, Txt);
+  Check((Txt = '.') and SameValue(X, 20, 0.01) and SameValue(Y, 20, 0.01), 'a boost''s second dot on its label');
+  Check(TeleParse(RUINS, S, Why), 'the set of the plan again');
+
   { ---------------- the events of a run ---------------- }
   SetLength(Ev, 2);
   Ev[0] := Default(TTeleEvent);
@@ -407,6 +433,38 @@ begin
   end;
   Check(n = 29, 'a launch that never reached him: once more at K = 18 ticks (' + IntToStr(n) + ')');
   TeleCancel(15, 41);
+
+  { 7.16.1: a boost zone is confirmed along the way of the speed it gave (7.16.0 took 0 degrees, to the right): x3.0
+    to the left, 110 ms, the boost never reached him (he keeps -2 a tick inside the zone) - once more at K = 18 }
+  TelePublish(TeleParseOk('v2;16;;P,P1,a,a,10,b,30,10,r,0,0,400,100'));
+  Got := nil;
+  Tick(16, 10, 500, 50, -2, 0);
+  Check(Tick(16, 11, 398, 50, -2, 0, 0, 0, 110), 'a boost to the left starts');
+  n := -1;
+  for k := 12 to 40 do
+  begin
+    Tick(16, k, 398 - 2 * (k - 11), 50, -2, 0, 0, 0, 110);
+    if (Mask <> 0) and (n < 0) then
+      n := k;
+  end;
+  Check(n = 29, 'a boost to the left that never reached him: once more at K = 18 ticks (' + IntToStr(n) + ')');
+  TeleCancel(16, 41);
+  { a slow boost upwards (x2.5 of -1) that reached him: the gravity takes 0.12 a tick and he stays in the tall zone -
+    confirmed, never sent again }
+  TelePublish(TeleParseOk('v2;17;;P,P1,a,a,10,b,10,25,r,0,-400,100,500'));
+  Got := nil;
+  Tick(17, 10, 50, 150, 0, -1);
+  Check(Tick(17, 11, 50, 99, 0, -1, 0, 0, 110), 'a slow boost upwards starts');
+  n := 0;
+  for k := 12 to 60 do
+  begin
+    if TeleBusy(17) then
+      Tick(17, k, 50, 99 - 2 * (k - 11), 0, -2.5 + 0.12 * (k - 11), 0, 0, 110);
+    if Mask <> 0 then
+      Inc(n);
+  end;
+  Check((n = 0) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[2] = 0),
+    'a slow boost upwards: confirmed, not sent again (' + IntToStr(n) + ')');
 
   { audit B1, 120 ms: a short tunnel (out 60 px from its edge), entered at 1 a tick; he turns back at 8 a tick and
     stands 10 px from the entry: K = 19 - no move again, confirmed from ConfirmFrom (T0 + 11) }

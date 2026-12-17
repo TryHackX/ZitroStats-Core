@@ -329,7 +329,8 @@ function replay_labels(): array
         // 7.13.0: the teleports and launch pads (lang_7130.php): the group of "Objects" and the hint over an object
         'obj_teles' => t('obj_teles'), 'tele_tunnel' => t('tle_tip_tunnel'), 'tele_pad' => t('tle_tip_pad'), 'tele_key' => t('tle_tip_key'),
         'tele_auto' => t('tle_tip_auto'), 'tele_arm' => t('tle_tip_arm'), 'tele_k' => t('tle_tip_k'), 'tele_set' => t('tle_tip_set'),
-        'tele_mul' => t('tle_tip_mul'), 'tele_flag_any' => t('tle_flag_any'), 'tele_flag_noflag' => t('tle_flag_noflag'),
+        'tele_mul' => t('tle_tip_mul'), 'tele_boost' => t('tle_tip_boost'),
+        'tele_flag_any' => t('tle_flag_any'), 'tele_flag_noflag' => t('tle_flag_noflag'),
         'tele_flag_flag' => t('tle_flag_flag'), 'tele_event_t' => t('tle_event_t'), 'tele_event_p' => t('tle_event_p'),
     ];
 }

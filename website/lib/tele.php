@@ -319,17 +319,22 @@ function tele_clean($in, array &$err, ?array $bounds = null): ?array
             continue;
         }
         $seen[$id] = true;
-        $mul = ($p['mode'] ?? 'set') === 'mul';
-        $angle = tele_num($p['angle'] ?? null, 0, 359, 0);
-        $value = $mul ? tele_num($p['k'] ?? null, 0, 4) : tele_num($p['power'] ?? null, 0.5, 11);
+        $mode = in_array($p['mode'] ?? 'set', ['set', 'mul', 'boost'], true) ? ($p['mode'] ?? 'set') : 'set';
+        $mul = $mode === 'mul';
+        // 7.16.0: a boost zone multiplies the whole speed, across (kx) and up and down (ky); it has no angle
+        $boost = $mode === 'boost';
+        $angle = $boost ? 0 : tele_num($p['angle'] ?? null, 0, 359, 0);
+        $value = $boost ? tele_num($p['kx'] ?? null, 0, 4) : ($mul ? tele_num($p['k'] ?? null, 0, 4) : tele_num($p['power'] ?? null, 0.5, 11));
+        $valueY = $boost ? tele_num($p['ky'] ?? null, 0, 4) : 0;
         $arm = array_key_exists('arm', $p) ? tele_num($p['arm'], 0, 5) : 1.0;
-        if ($angle === null || $value === null || $arm === null) {
+        if ($angle === null || $value === null || $valueY === null || $arm === null) {
             $err[] = t('tl_err_value', $id);
             continue;
         }
         $row = ['id' => $id, 'color' => $color($p['color'] ?? null, $i + 6), 'trigger' => $pick($p['trigger'] ?? null, ['auto', 'key']),
-            'flag' => $pick($p['flag'] ?? null, ['any', 'noflag', 'flag']), 'mode' => $mul ? 'mul' : 'set', 'angle' => (int) $angle,
-            ($mul ? 'k' : 'power') => $value, 'arm' => $arm, 'shape' => tele_shape($p['shape'] ?? null, $id, $err)];
+            'flag' => $pick($p['flag'] ?? null, ['any', 'noflag', 'flag']), 'mode' => $mode]
+            + ($boost ? ['kx' => $value, 'ky' => $valueY] : ['angle' => (int) $angle, ($mul ? 'k' : 'power') => $value])
+            + ['arm' => $arm, 'shape' => tele_shape($p['shape'] ?? null, $id, $err)];
         if ($row['shape'] === null) continue;
         $out['pads'][] = $row;
         $shapes[$id] = $row['shape'];
@@ -391,6 +396,12 @@ function tele_game_text(array $set, int $id, string $geo): string
         }
     }
     foreach ($set['pads'] as $p) {
+        if ($p['mode'] === 'boost') {
+            // b: the multipliers across and up and down in tenths, in the places of the angle and the value
+            $seg[] = implode(',', array_merge(['P', $p['id']], $code($p), ['b', (string) (int) round($p['kx'] * 10),
+                (string) (int) round($p['ky'] * 10), tele_shape_text($p['shape'])]));
+            continue;
+        }
         $mul = $p['mode'] === 'mul';
         $seg[] = implode(',', array_merge(['P', $p['id']], $code($p), [$mul ? 'm' : 's', (string) $p['angle'],
             (string) (int) round(($mul ? $p['k'] : $p['power']) * 10), tele_shape_text($p['shape'])]));
@@ -861,7 +872,7 @@ function tele_editor_labels(): array
         'w_wall', 'w_loop', 'w_pad_wall', 'i_centroid', 'e_meet', 'e_outside', 'e_count', 'e_poly', 'e_p_two', 'tip_tunnel', 'tip_pad', 'tip_key', 'tip_auto',
         'tip_arm', 'tip_k', 'tip_set', 'tip_mul', 'busy', 'failed', 'loaded', 'from_proposal', 'help', 'unsaved_q', 'limits', 'empty_q', 'by',
         'col_red', 'col_teal', 'col_yellow', 'col_green', 'col_purple', 'col_pink', 'col_sky', 'col_orange', 'col_silver', 'col_coral', 'col_lime',
-        'col_blue', 'col_custom', 'add_tunnel_short', 'add_pad_short', 'fold', 'unfold', 'restored', 'discard', 'restored_newer'];
+        'col_blue', 'col_custom', 'add_tunnel_short', 'add_pad_short', 'add_boost', 'add_boost_short', 'mode_boost', 'boost_x', 'boost_y', 'boost_hint', 'fold', 'unfold', 'restored', 'discard', 'restored_newer'];
     $out = [];
     foreach ($keys as $k) $out[$k] = t('tle_' . $k);
     $out['limitsLine'] = t('tle_limits_line', tele_limits()['day'], tele_limits()['open'], tele_limits()['drafts']);

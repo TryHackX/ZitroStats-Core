@@ -48,6 +48,7 @@ const
   { Soldat holds a soldier to 11 pixels a tick on each axis: a velocity given is made smaller as a whole, so
     its larger part is no more and its direction stays }
   TELE_SPEED_CAP = 11.0;
+  TELE_BOOST_DRIFT = 0.12;    { 7.16.1: what the gravity of the game takes from a speed upwards in a tick (trial of 7.13.0) }
   { !tplist: cells of TPLIST_CELL_W letters, TPLIST_CELLS of them in a line (160 letters, the width of a game line
     of 7.8.0) - one number to change for 3 }
   TPLIST_CELLS = 4;
@@ -89,8 +90,10 @@ type
     FlagRule: LongInt;          { TFR_* }
     Arm10: LongInt;             { works again this long (tenths of a second) after the player left its shape }
     K10: LongInt;               { a tunnel: the speed multiplier in tenths }
-    PadSet: Boolean;            { a pad: "stała" (else "mnożenie") }
+    PadSet: Boolean;            { a pad: "stała" (else "mnożenie" or "boost") }
+    PadBoost: Boolean;          { a pad: "boost" (7.16.0), the whole speed times Value10 across and ValueY10 up and down }
     Angle, Value10: LongInt;    { a pad: degrees (0 right, 90 up), the power or the multiplier in tenths }
+    ValueY10: LongInt;          { a boost: the multiplier of the vertical speed in tenths }
     Shape: TTeleShape;
     OutX, OutY: Single;         { a tunnel: the exit }
   end;
@@ -224,6 +227,7 @@ type
     SX, SY, V0X, V0Y, Speed0: Single;
     TX, TY, VX, VY: Single;     { the target (a pad: where it started) and the velocity given }
     UX, UY, Along: Single;      { a pad: its way and the speed along it that it gave }
+    Boost: Boolean;             { 7.16.1: a boost zone - its way is the way of the speed it gave }
     Pending: LongInt;           { TK_* for main.pas in this tick, 0 none }
     Mark: Boolean;              { the next tape frame follows a move }
   end;
@@ -725,20 +729,38 @@ begin
       end
       else
       begin
-        if (Length(P) < 9) or ((P[5] <> 's') and (P[5] <> 'm')) or not Whole(P[6], 0, 359, O.Angle) then
+        if (Length(P) < 9) or ((P[5] <> 's') and (P[5] <> 'm') and (P[5] <> 'b')) then
         begin
           Why := Why + 'mode or angle';
           Exit;
         end;
         O.PadSet := P[5] = 's';
-        if O.PadSet then
-          v := 110
-        else
-          v := 40;
-        if not Whole(P[7], Ord(O.PadSet) * 5, v, O.Value10) then
+        O.PadBoost := P[5] = 'b';
+        if O.PadBoost then
         begin
-          Why := Why + 'power or multiplier';
-          Exit;
+          { a boost: the multipliers across and up and down, in tenths, in the places of the angle and the value }
+          if not Whole(P[6], 0, 40, O.Value10) or not Whole(P[7], 0, 40, O.ValueY10) then
+          begin
+            Why := Why + 'multiplier';
+            Exit;
+          end;
+        end
+        else
+        begin
+          if not Whole(P[6], 0, 359, O.Angle) then
+          begin
+            Why := Why + 'mode or angle';
+            Exit;
+          end;
+          if O.PadSet then
+            v := 110
+          else
+            v := 40;
+          if not Whole(P[7], Ord(O.PadSet) * 5, v, O.Value10) then
+          begin
+            Why := Why + 'power or multiplier';
+            Exit;
+          end;
         end;
         i := 8;
         if not ShapeParse(P, i, O.Shape, Why) or (i <> Length(P)) then
@@ -835,7 +857,20 @@ begin
   if O.PadSet then
     Result := TeleFmt1(O.Value10 / 10)
   else
+  begin
     Result := 'x' + TeleFmt1(O.Value10 / 10);
+    if O.PadBoost and (O.ValueY10 <> O.Value10) then
+      Result := Result + '/' + TeleFmt1(O.ValueY10 / 10);
+  end;
+end;
+
+{ the way of a pad: its angle, B for a boost }
+function PadWay(const O: TTeleObject): AnsiString;
+begin
+  if O.PadBoost then
+    Result := 'B'
+  else
+    Result := IntToStr(O.Angle);
 end;
 
 function TeleVelocity(const O: TTeleObject; VX, VY: Single; out NX, NY: Single): Boolean;
@@ -847,6 +882,18 @@ begin
   begin
     NX := VX * O.K10 / 10;
     NY := VY * O.K10 / 10;
+  end
+  else if O.PadBoost then
+  begin
+    { a boost: the whole speed times its multipliers, whatever its way; nothing when he hardly moves }
+    if Sqr(VX) + Sqr(VY) < 0.25 then
+    begin
+      NX := VX;
+      NY := VY;
+      Exit(False);
+    end;
+    NX := VX * O.Value10 / 10;
+    NY := VY * O.ValueY10 / 10;
   end
   else
   begin
@@ -925,14 +972,20 @@ begin
     X := O.Shape.LX;
     Y := O.Shape.LY;
     if O.Kind = TO_PAD then
-      Text := '. ' + O.Name + ' ' + IntToStr(O.Angle) + ' ' + PadValue(O) + Codes(O)
+      Text := '. ' + O.Name + ' ' + PadWay(O) + ' ' + PadValue(O) + Codes(O)
     else
       Text := '. ' + InLabel(O) + Codes(O);
   end
   else if O.Kind = TO_PAD then
   begin
-    X := O.Shape.LX + 32 * Cos(DegToRad(O.Angle));
-    Y := O.Shape.LY - 32 * Sin(DegToRad(O.Angle));
+    { the head of a pad's arrow; a boost has no way: its second dot sits on the first }
+    X := O.Shape.LX;
+    Y := O.Shape.LY;
+    if not O.PadBoost then
+    begin
+      X := X + 32 * Cos(DegToRad(O.Angle));
+      Y := Y - 32 * Sin(DegToRad(O.Angle));
+    end;
     Text := '.';
   end
   else
@@ -994,10 +1047,12 @@ var
   k: LongInt;
   O: TTeleObject;
   V: AnsiString;
+  Boost: Boolean;
 begin
   Result := nil;
   T := nil;
   P := nil;
+  Boost := False;
   SetLength(Result, 1);
   Result[0] := Format('Tele on %s, set #%d: %s, %s. K = %s, F = with the flag only, N = without the flag only, ' +
     'x = speed multiplier', [MapName, S.Id, Plural(S.Tunnels, 'tunnel'), Plural(S.Pads, 'pad'), KeyText]);
@@ -1012,7 +1067,8 @@ begin
     end
     else
     begin
-      V := IntToStr(O.Angle);
+      V := PadWay(O);
+      Boost := Boost or O.PadBoost;
       SetLength(P, Length(P) + 1);
       P[High(P)] := Cell(O.Name, O.Shape.LX, O.Shape.LY, StringOfChar(' ', Max(1, 4 - Length(V))) + V +
         StringOfChar(' ', Max(1, 5 - Length(PadValue(O)))) + PadValue(O) + Codes(O));
@@ -1023,6 +1079,8 @@ begin
   begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := 'Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle';
+    if Boost then
+      Result[High(Result)] := Result[High(Result)] + ', B = boost: the whole speed times x (across/up and down)';
     Rows(P, Result);
   end;
 end;
@@ -1483,8 +1541,11 @@ begin
   if T^.Kind = TO_TUNNEL then
     Near := Sqrt(Sqr(S.X - T^.TX) + Sqr(S.Y - T^.TY)) <= TeleTolerance + n * Max(Sqrt(Sqr(T^.VX) + Sqr(T^.VY)), 1)
   else
-    { a pad: flying its way with at least half the speed it gave along it }
-    Near := (T^.Along < 1) or (S.VX * T^.UX + S.VY * T^.UY >= T^.Along / 2);
+    { a pad: flying its way with at least half the speed it gave along it (a boost: less what the gravity of the game,
+      about 0.12 px/tick a tick, took since from the upward part of its way, so a slow boost upwards is not sent again
+      for slowing down; across or downwards nothing is taken) }
+    Near := (T^.Along < 1) or (S.VX * T^.UX + S.VY * T^.UY >= T^.Along / 2 -
+      Ord(T^.Boost) * TELE_BOOST_DRIFT * n * Max(Single(0), -T^.UY));
   if Near then
   begin
     Inc(T^.Near);
@@ -1540,7 +1601,7 @@ function Start(Slot, Tick, Index: LongInt; const S: TMemSoldier): Boolean;
 var
   T: ^TTeleSlot;
   O: ^TTeleObject;
-  VX, VY: Single;
+  VX, VY, L: Single;
 begin
   T := @TS[Slot];
   O := @ActiveSet.Objects[Index];
@@ -1582,6 +1643,14 @@ begin
     T^.TY := S.Y;
     T^.UX := Cos(DegToRad(O^.Angle));
     T^.UY := -Sin(DegToRad(O^.Angle));
+    T^.Boost := O^.PadBoost;
+    L := Sqrt(Sqr(VX) + Sqr(VY));
+    if T^.Boost and (L > 0) then
+    begin
+      { 7.16.1: a boost has no angle - the way of the speed it gave (7.16.0 took 0 degrees, to the right) }
+      T^.UX := VX / L;
+      T^.UY := VY / L;
+    end;
     T^.Along := VX * T^.UX + VY * T^.UY;
     T^.Exec := TK_VELOCITY;
   end;

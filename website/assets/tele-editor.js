@@ -94,7 +94,8 @@ export function startTeleEditor(button, box) {
       node('div', {class: 'tele-tools'},
         node('div', {class: 'tele-add'},
           node('button', {type: 'button', class: 'small', 'data-tele-add': 'tunnel', title: L.add_tunnel, onclick: () => addTunnel()}, '+ ' + L.add_tunnel_short),
-          node('button', {type: 'button', class: 'small', 'data-tele-add': 'pad', title: L.add_pad, onclick: () => addPad()}, '+ ' + L.add_pad_short)),
+          node('button', {type: 'button', class: 'small', 'data-tele-add': 'pad', title: L.add_pad, onclick: () => addPad()}, '+ ' + L.add_pad_short),
+          node('button', {type: 'button', class: 'small', 'data-tele-add': 'boost', title: L.add_boost, onclick: () => addPad(true)}, '+ ' + L.add_boost_short)),
         node('div', {class: 'tele-shapes', role: 'group', 'aria-label': L.shape}, node('span', {class: 'dim', text: L.shape}), shapeBtns),
         node('div', {class: 'tele-row'}, node('span', {class: 'tele-undo'}, undoBtn, redoBtn),
           node('label', {class: 'tele-grid'}, node('span', {text: L.grid}), gridSel))),
@@ -264,15 +265,19 @@ export function startTeleEditor(button, box) {
       st.sel = {kind: 't', i: st.set.tunnels.findIndex((t) => t.id === id), part: 'in'};
     });
   }
-  function addPad() {
+  // a launch pad, or (7.16.0) a boost zone: a pad of the mode boost, which multiplies the whole speed
+  function addPad(boost) {
     const used = new Set(st.set.pads.map((p) => p.id));
     let n = 1;
     while (n <= 26 && used.has('P' + n)) n++;
     if (n > 26) { say(L.e_count); return; }
     const size = viewSize();
     change(() => {
-      st.set.pads.push({id: 'P' + n, color: COLORS[(st.set.pads.length + 6) % COLORS.length], trigger: 'auto', flag: 'any', mode: 'set', angle: 90,
-        power: 6, arm: 1, shape: newShape(st.shape, v.cam.x, v.cam.y, size)});
+      const pad = {id: 'P' + n, color: COLORS[(st.set.pads.length + 6) % COLORS.length], trigger: 'auto', flag: 'any', mode: 'set', angle: 90,
+        power: 6, arm: 1, shape: newShape(st.shape, v.cam.x, v.cam.y, size)};
+      if (boost) Object.assign(pad, {mode: 'boost', kx: 1.5, ky: 1.5});
+      if (boost) delete pad.power;
+      st.set.pads.push(pad);
       st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
       st.sel = {kind: 'p', i: st.set.pads.findIndex((p) => p.id === 'P' + n), part: 'shape'};
     });
@@ -396,6 +401,7 @@ export function startTeleEditor(button, box) {
     }
     if (walls.length) {
       for (const p of pads) {
+        if (p.mode === 'boost') continue;
         const c = G.centre(p.shape), a = p.angle * Math.PI / 180, dx = Math.cos(a), dy = -Math.sin(a);
         let d = 0;
         while (d < 4096 && G.inside(p.shape, c.x + dx * d, c.y + dy * d)) d += 2;
@@ -424,7 +430,12 @@ export function startTeleEditor(button, box) {
   function card(kind, o) {
     const xy = (p) => Math.round(p.x) + ',' + Math.round(p.y), at = (s) => xy(G.centre(s));
     let sign, value, where;
-    if (kind === 'p') {
+    if (kind === 'p' && o.mode === 'boost') {
+      // 7.16.0: a boost zone has no way, only its multipliers ("×1,5", "×1,5/×1,2")
+      sign = '»';
+      value = '×' + num(o.kx) + (o.ky !== o.kx ? '/×' + num(o.ky) : '');
+      where = at(o.shape);
+    } else if (kind === 'p') {
       sign = '↗';
       value = o.angle + '° ' + (o.mode === 'mul' ? '×' + num(o.k) : num(o.power));
       where = at(o.shape);
@@ -570,13 +581,25 @@ export function startTeleEditor(button, box) {
       });
       dial.addEventListener('change', () => change(() => { o.angle = +dial.value; }));
       fields.append(...[node('h3', {text: f('pad', o.id)}),
-        choiceField(L.mode, o.mode, [['set', L.mode_set], ['mul', L.mode_mul]], (k) => change(() => {
+        choiceField(L.mode, o.mode, [['set', L.mode_set], ['mul', L.mode_mul], ['boost', L.mode_boost]], (k) => change(() => {
           o.mode = k;
+          if (o.angle === undefined) o.angle = 90;
+          if (k === 'boost') {
+            o.kx = o.kx === undefined ? 1.5 : o.kx;
+            o.ky = o.ky === undefined ? o.kx : o.ky;
+            delete o.k;
+            delete o.power;
+            return;
+          }
+          delete o.kx;
+          delete o.ky;
           if (k === 'mul') { o.k = o.k === undefined ? 1.5 : o.k; delete o.power; } else { o.power = o.power === undefined ? 6 : o.power; delete o.k; }
         })),
-        o.mode === 'mul' ? numField(L.mul, o.k, 0, 4, 0.1, (n) => { o.k = n; }) : numField(L.power, o.power, 0.5, 11, 0.1, (n) => { o.power = n; }),
-        o.mode === 'mul' ? hint(L.mul_hint) : null,
-        angleField(numField(L.angle, o.angle, 0, 359, 1, (n) => { o.angle = n; }), dial),
+        ...(o.mode === 'boost' ? [numField(L.boost_x, o.kx, 0, 4, 0.1, (n) => { o.kx = n; }), numField(L.boost_y, o.ky, 0, 4, 0.1, (n) => { o.ky = n; }),
+          hint(L.boost_hint)] : [
+          o.mode === 'mul' ? numField(L.mul, o.k, 0, 4, 0.1, (n) => { o.k = n; }) : numField(L.power, o.power, 0.5, 11, 0.1, (n) => { o.power = n; }),
+          o.mode === 'mul' ? hint(L.mul_hint) : null,
+          angleField(numField(L.angle, o.angle, 0, 359, 1, (n) => { o.angle = n; }), dial)]),
         ...common, shapeFields(o.id, o.shape, false)].filter(Boolean));
     }
     fields.append(buttons);
@@ -844,7 +867,7 @@ export function startTeleEditor(button, box) {
       s.pts.forEach((p, k) => out.push(['vertex', p[0], p[1], k]));
       if (s.pts.length < 32) s.pts.forEach((p, k) => { const q = s.pts[(k + 1) % s.pts.length]; out.push(['insert', (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, k]); });
     }
-    if (st.sel.kind === 'p') {
+    if (st.sel.kind === 'p' && o.mode !== 'boost') {
       const c = G.centre(s), a = o.angle * Math.PI / 180;
       out.push(['dial', c.x + Math.cos(a) * 48 * px, c.y - Math.sin(a) * 48 * px, 0]);
     }
@@ -856,7 +879,7 @@ export function startTeleEditor(button, box) {
     if (!o) return;
     const px = 1 / z, s = selShape();
     ctx.save();
-    if (st.sel.kind === 'p') {
+    if (st.sel.kind === 'p' && o.mode !== 'boost') {
       const c = G.centre(s);
       ctx.beginPath();
       ctx.arc(c.x, c.y, 48 * px, 0, Math.PI * 2);

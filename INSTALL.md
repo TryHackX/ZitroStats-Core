@@ -1,8 +1,25 @@
-# ZitroStats 7.15.1 installation and upgrade guide
+# ZitroStats 7.16.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.16.0 to 7.16.1
+
+Only the game library and `main.pas` change (the console shows `[ZitroStats] 7.16.1 started`); the website stays 7.16.0, the script API stays 30, no SQL. Stop the game server, replace `main.pas` and the library from the same release, start it.
+
+**What changes.** A boost zone confirms its event along the way of the speed it gave (7.16.0 took the angle of a launch pad, 0 degrees, to the right): a boost the player's lag swallowed is sent again like a launch pad's, also to the left and upwards, and a slow boost upwards is not sent again because the gravity slows it down.
+
+## Upgrade from 7.15.1 to 7.16.0
+
+The game library, `main.pas` and the website change (the console shows `[ZitroStats] 7.16.0 started`); the script API stays 30, the database and `settings.ini` stay as they are. The map rotation workers stay as in 7.13.0 and AntiFake stays 2.3.0. From 7.15.0, follow **Upgrade from 7.15.0 to 7.15.1** first (its SQL); from 7.13.0 or 7.14.0, the upgrade to 7.15.0 before that.
+
+1. Stop the game server, replace `main.pas` and the library (`zitrostats_dll.dll` on Windows, `zitrostats_dll.so` on Linux) from the same release, start it and check the line `[ZitroStats] 7.16.0 started` (a `WARNING: the library` line means the two come from different releases).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website); `tests/website/tele_boost_7160.php` is new. Reload PHP-FPM.
+
+Upgrade the game first: a library older than 7.16.0 refuses a whole set that has a boost zone, so publish boost zones only once every Climb server runs 7.16.0.
+
+**What changes.** Boost zones on Climb maps. The teleport editor has **+ Boost**: a pad of the mode **boost** that multiplies the whole speed of a player who enters it, whichever way they fly - across by one multiplier and up and down by another (x0.0-x4.0 each; x1.0 keeps that part, below x1.0 slows it down) - once on entry or with the tele key, with the flag rule and the protection of every pad and held to 11 px/tick on an axis like them. A player who hardly moves (under 0.5 px/tick) gets nothing. `!tplist` lists a boost zone with `B` in place of the angle (`x1.5/1.2` when its multipliers differ), `/showtele` and the map's viewer mark it `boost`, and its event in a run counts as an official jump like a pad's.
 
 ## Upgrade from 7.15.0 to 7.15.1
 
