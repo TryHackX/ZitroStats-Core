@@ -94,6 +94,8 @@ type
     PadBoost: Boolean;          { a pad: "boost" (7.16.0), the whole speed times Value10 across and ValueY10 up and down }
     Angle, Value10: LongInt;    { a pad: degrees (0 right, 90 up), the power or the multiplier in tenths }
     ValueY10: LongInt;          { a boost: the multiplier of the vertical speed in tenths }
+    BoostX, BoostY: Char;       { 7.17.0: a boost's way across (a any, l left only, r right only) and up and down
+                                  (a any, u up only, d down only); a part going another way stays as it is }
     Shape: TTeleShape;
     OutX, OutY: Single;         { a tunnel: the exit }
   end;
@@ -729,13 +731,22 @@ begin
       end
       else
       begin
-        if (Length(P) < 9) or ((P[5] <> 's') and (P[5] <> 'm') and (P[5] <> 'b')) then
+        { 7.17.0: a boost may name its ways after the b: across a/l/r, up and down a/u/d ("bau"; "b" = "baa") }
+        if (Length(P) < 9) or ((P[5] <> 's') and (P[5] <> 'm') and (P[5] <> 'b') and not ((Length(P[5]) = 3) and
+          (P[5][1] = 'b') and (P[5][2] in ['a', 'l', 'r']) and (P[5][3] in ['a', 'u', 'd']))) then
         begin
           Why := Why + 'mode or angle';
           Exit;
         end;
         O.PadSet := P[5] = 's';
-        O.PadBoost := P[5] = 'b';
+        O.PadBoost := P[5][1] = 'b';
+        O.BoostX := 'a';
+        O.BoostY := 'a';
+        if Length(P[5]) = 3 then
+        begin
+          O.BoostX := P[5][2];
+          O.BoostY := P[5][3];
+        end;
         if O.PadBoost then
         begin
           { a boost: the multipliers across and up and down, in tenths, in the places of the angle and the value }
@@ -864,13 +875,34 @@ begin
   end;
 end;
 
-{ the way of a pad: its angle, B for a boost }
+{ the way of a pad: its angle, B for a boost (7.17.0: with < > ^ v for a part that works one way only) }
 function PadWay(const O: TTeleObject): AnsiString;
 begin
   if O.PadBoost then
-    Result := 'B'
+  begin
+    Result := 'B';
+    case O.BoostX of
+      'l': Result := Result + '<';
+      'r': Result := Result + '>';
+    end;
+    case O.BoostY of
+      'u': Result := Result + '^';
+      'd': Result := Result + 'v';
+    end;
+  end
   else
     Result := IntToStr(O.Angle);
+end;
+
+{ 7.17.0: does this part of a boost work for a part of the speed S (a way of its own: 0.5 px/tick or more that way) }
+function BoostPart(Way: Char; S: Single): Boolean;
+begin
+  case Way of
+    'l', 'u': Result := S <= -0.5;
+    'r', 'd': Result := S >= 0.5;
+  else
+    Result := True;
+  end;
 end;
 
 function TeleVelocity(const O: TTeleObject; VX, VY: Single; out NX, NY: Single): Boolean;
@@ -885,15 +917,22 @@ begin
   end
   else if O.PadBoost then
   begin
-    { a boost: the whole speed times its multipliers, whatever its way; nothing when he hardly moves }
+    { a boost: the whole speed times its multipliers, whatever its way (7.17.0: a part with a way of its own only when
+      it goes that way, else that part stays); nothing when he hardly moves or when no part changes }
+    NX := VX;
+    NY := VY;
     if Sqr(VX) + Sqr(VY) < 0.25 then
+      Exit(False);
+    if BoostPart(O.BoostX, VX) then
+      NX := VX * O.Value10 / 10;
+    if BoostPart(O.BoostY, VY) then
+      NY := VY * O.ValueY10 / 10;
+    if (Abs(NX - VX) < 0.05) and (Abs(NY - VY) < 0.05) then
     begin
       NX := VX;
       NY := VY;
       Exit(False);
     end;
-    NX := VX * O.Value10 / 10;
-    NY := VY * O.ValueY10 / 10;
   end
   else
   begin
@@ -1047,12 +1086,13 @@ var
   k: LongInt;
   O: TTeleObject;
   V: AnsiString;
-  Boost: Boolean;
+  Boost, Ways: Boolean;
 begin
   Result := nil;
   T := nil;
   P := nil;
   Boost := False;
+  Ways := False;
   SetLength(Result, 1);
   Result[0] := Format('Tele on %s, set #%d: %s, %s. K = %s, F = with the flag only, N = without the flag only, ' +
     'x = speed multiplier', [MapName, S.Id, Plural(S.Tunnels, 'tunnel'), Plural(S.Pads, 'pad'), KeyText]);
@@ -1069,6 +1109,7 @@ begin
     begin
       V := PadWay(O);
       Boost := Boost or O.PadBoost;
+      Ways := Ways or (O.PadBoost and (Length(V) > 1));
       SetLength(P, Length(P) + 1);
       P[High(P)] := Cell(O.Name, O.Shape.LX, O.Shape.LY, StringOfChar(' ', Max(1, 4 - Length(V))) + V +
         StringOfChar(' ', Max(1, 5 - Length(PadValue(O)))) + PadValue(O) + Codes(O));
@@ -1079,7 +1120,10 @@ begin
   begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := 'Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle';
-    if Boost then
+    { 7.17.0: with ways, a shorter boost text so the line stays within the 160 letters of a game line }
+    if Ways then
+      Result[High(Result)] := Result[High(Result)] + ', B = boost: speed times x (across/up+down; < > ^ v = that way only)'
+    else if Boost then
       Result[High(Result)] := Result[High(Result)] + ', B = boost: the whole speed times x (across/up and down)';
     Rows(P, Result);
   end;

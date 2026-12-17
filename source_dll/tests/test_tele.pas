@@ -229,6 +229,40 @@ begin
   Check(Txt = '. P1 B x1.5/1.2', 'the label of a boost: ' + Txt);
   TelePoint(S, 2 * TeleObjectByName(S, 'P1') + 1, X, Y, Txt);
   Check((Txt = '.') and SameValue(X, 20, 0.01) and SameValue(Y, 20, 0.01), 'a boost''s second dot on its label');
+
+  { 7.17.0: a way of its own for each part of a boost - across a/l/r, up and down a/u/d ("b" = "baa") }
+  Check(not TeleParse('v2;16;;P,P1,a,a,10,bxu,20,25,r,0,0,40,40', S, Why) and
+    not TeleParse('v2;16;;P,P1,a,a,10,bau1,20,25,r,0,0,40,40', S, Why) and
+    not TeleParse('v2;16;;P,P1,a,a,10,bu,20,25,r,0,0,40,40', S, Why) and
+    not TeleParse('v2;16;;P,P1,a,a,10,sau,90,25,r,0,0,40,40', S, Why), 'a boost with a wrong way: ' + Why);
+  Check(TeleParse('v2;16;;P,P1,a,a,10,bau,20,25,r,0,0,40,40;P,P2,a,a,10,bra,20,10,r,100,0,40,40;' +
+    'P,P3,a,a,10,bld,10,20,r,200,0,40,40;P,P4,a,a,10,baa,15,15,r,300,0,40,40', S, Why), 'boosts with ways parse (' + Why + ')');
+  k := TeleObjectByName(S, 'P1');
+  Check((k >= 0) and S.Objects[k].PadBoost and (S.Objects[k].BoostX = 'a') and (S.Objects[k].BoostY = 'u'), 'P1: up only');
+  Check(TeleVelocity(S.Objects[k], -3, -2, VX, VY) and SameValue(VX, -6, 0.001) and SameValue(VY, -5, 0.001),
+    'up only, going up: both parts');
+  Check(TeleVelocity(S.Objects[k], -3, 2, VX, VY) and SameValue(VX, -6, 0.001) and SameValue(VY, 2, 0.001),
+    'up only, falling: across only, the fall stays');
+  k := TeleObjectByName(S, 'P2');
+  Check(not TeleVelocity(S.Objects[k], -3, 1, VX, VY) and SameValue(VX, -3, 0.001) and SameValue(VY, 1, 0.001),
+    'right only (x1.0 up and down), going left: nothing');
+  Check(TeleVelocity(S.Objects[k], 3, 1, VX, VY) and SameValue(VX, 6, 0.001) and SameValue(VY, 1, 0.001),
+    'right only, going right');
+  Check(not TeleVelocity(S.Objects[k], 0.4, 1, VX, VY), 'right only, 0.4 to the right is not going right');
+  k := TeleObjectByName(S, 'P3');
+  Check(TeleVelocity(S.Objects[k], 0, 3, VX, VY) and SameValue(VX, 0, 0.001) and SameValue(VY, 6, 0.001),
+    'left and down only, falling');
+  Check(not TeleVelocity(S.Objects[k], 0, -3, VX, VY), 'left and down only, going up: nothing');
+  Check(TeleVelocity(S.Objects[TeleObjectByName(S, 'P4')], 2, -2, VX, VY) and SameValue(VX, 3, 0.001) and
+    SameValue(VY, -3, 0.001), 'baa as b');
+  Lines := TeleListLines(S, 'climb_Boost', 'weapon-change key');
+  Check((Length(Lines) = 3) and (Pos(', B = boost: speed times x (across/up+down; < > ^ v = that way only)', Lines[1]) > 0)
+    and (Length(Lines[1]) <= 160), 'the legend of the ways');
+  if Length(Lines) = 3 then
+    Check((Pos('  B^ x2.0/2.5', Lines[2]) > 0) and (Pos('  B> x2.0/1.0', Lines[2]) > 0) and
+      (Pos(' B<v x1.0/2.0', Lines[2]) > 0) and (Pos('   B x1.5', Lines[2]) > 0), 'ways in the list: ' + Lines[2]);
+  TelePoint(S, 2 * TeleObjectByName(S, 'P1'), X, Y, Txt);
+  Check(Txt = '. P1 B^ x2.0/2.5', 'the label of a boost up only: ' + Txt);
   Check(TeleParse(RUINS, S, Why), 'the set of the plan again');
 
   { ---------------- the events of a run ---------------- }

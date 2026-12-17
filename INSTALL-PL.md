@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.16.1
+## ZitroStats 7.17.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,17 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.16.1 do 7.17.0
+
+Zmieniają się biblioteka gry, `main.pas` i strona (konsola pokazuje `[ZitroStats] 7.17.0 started`); API skryptu 30, bez SQL, baza i `settings.ini` bez zmian. Z 7.15.1 i 7.16.0 kroki są te same; z 7.15.0 lub starszej najpierw wcześniejsze sekcje.
+
+1. Zatrzymaj serwer gry, wymień `main.pas` i bibliotekę (`zitrostats_dll.dll` w Windows, `zitrostats_dll.so` w Linuksie) z tego samego wydania, uruchom go i sprawdź linię `[ZitroStats] 7.17.0 started`.
+2. Wymień pliki strony; `tests/website/tele_boost_7170.php` jest nowy. Przeładuj PHP-FPM.
+
+Najpierw gry: biblioteka starsza niż 7.17.0 odrzuca cały zestaw ze strefą boost z kierunkiem, więc kierunki ustawiaj dopiero, gdy wszystkie serwery Climb mają 7.17.0.
+
+**Co się zmienia.** Każda część strefy boost może działać tylko w jedną stronę: poziom **w obie strony**, **tylko w lewo** albo **tylko w prawo**, pion **w obie strony**, **tylko w górę** albo **tylko w dół**. Część z jednym kierunkiem mnoży się tylko, gdy gracz leci w tę stronę (co najmniej 0,5 px/tick); inaczej zostaje bez zmian, więc strefa **tylko w górę** wzmacnia skok, a nie dociska spadania. Gdy żadna część się nie zmienia, nic się nie dzieje. `!tplist` i `/showtele` dopisują do `B` znak `<`, `>`, `^` lub `v`, a karta edytora i podgląd mapy pokazują strzałkę.
 
 ## Aktualizacja z 7.16.0 do 7.16.1
 

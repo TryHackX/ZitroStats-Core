@@ -3943,7 +3943,10 @@
       } else if (it.o.mode === 'boost') {
         // 7.16.0: a boost zone has no way: its name and multipliers ("P3 boost x1,5", "x1,5/x1,2" when they differ)
         var kx = +it.o.kx || 0, ky = +it.o.ky || 0;
-        labels.push([it.name + ' boost \u00d7' + teleNum(kx) + (ky !== kx ? '/\u00d7' + teleNum(ky) : ''), m.x, m.y + 14 * px]);
+        // 7.17.0: a part that works one way only gets its arrow ("P3 boost x2,0/x2,5 \u2191")
+        var ways = ({left: '\u2190', right: '\u2192'}[it.o.dx] || '') + ({up: '\u2191', down: '\u2193'}[it.o.dy] || '');
+        labels.push([it.name + ' boost \u00d7' + teleNum(kx) + (ky !== kx ? '/\u00d7' + teleNum(ky) : '') + (ways ? ' ' + ways : ''),
+          m.x, m.y + 14 * px]);
       } else {
         var a = it.o.angle * Math.PI / 180, mul = it.o.mode === 'mul';
         var len = Math.max(28 * px, mul ? 48 : 16 + (+it.o.power || 0) * 8);

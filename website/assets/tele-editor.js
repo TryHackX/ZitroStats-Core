@@ -425,6 +425,9 @@ export function startTeleEditor(button, box) {
     msg.textContent = text || '';
     msg.classList.toggle('bad', !!bad);
   }
+  // 7.17.0: the ways of a boost's parts as arrows (" ←↑"), nothing when both parts work both ways
+  const boostWays = (o) => { const w = ({left: '←', right: '→'}[o.dx] || '') + ({up: '↑', down: '↓'}[o.dy] || ''); return w ? ' ' + w : ''; };
+
   // a card of the list in two lines: the colour, the name, → (one way), ⇄ (both ways) or ↗ (a pad) and its value
   // ("×1,5", "125° 11,0"), the key and the flag when they are not the default; below it the places and the protection
   function card(kind, o) {
@@ -433,7 +436,7 @@ export function startTeleEditor(button, box) {
     if (kind === 'p' && o.mode === 'boost') {
       // 7.16.0: a boost zone has no way, only its multipliers ("×1,5", "×1,5/×1,2")
       sign = '»';
-      value = '×' + num(o.kx) + (o.ky !== o.kx ? '/×' + num(o.ky) : '');
+      value = '×' + num(o.kx) + (o.ky !== o.kx ? '/×' + num(o.ky) : '') + boostWays(o);
       where = at(o.shape);
     } else if (kind === 'p') {
       sign = '↗';
@@ -593,9 +596,16 @@ export function startTeleEditor(button, box) {
           }
           delete o.kx;
           delete o.ky;
+          delete o.dx;
+          delete o.dy;
           if (k === 'mul') { o.k = o.k === undefined ? 1.5 : o.k; delete o.power; } else { o.power = o.power === undefined ? 6 : o.power; delete o.k; }
         })),
         ...(o.mode === 'boost' ? [numField(L.boost_x, o.kx, 0, 4, 0.1, (n) => { o.kx = n; }), numField(L.boost_y, o.ky, 0, 4, 0.1, (n) => { o.ky = n; }),
+          // 7.17.0: each part may work one way only; "any" is not kept in the set
+          choiceField(L.boost_dx, o.dx || 'any', [['any', L.dir_any], ['left', L.dir_left], ['right', L.dir_right]],
+            (k) => change(() => { if (k === 'any') delete o.dx; else o.dx = k; })),
+          choiceField(L.boost_dy, o.dy || 'any', [['any', L.dir_any], ['up', L.dir_up], ['down', L.dir_down]],
+            (k) => change(() => { if (k === 'any') delete o.dy; else o.dy = k; })),
           hint(L.boost_hint)] : [
           o.mode === 'mul' ? numField(L.mul, o.k, 0, 4, 0.1, (n) => { o.k = n; }) : numField(L.power, o.power, 0.5, 11, 0.1, (n) => { o.power = n; }),
           o.mode === 'mul' ? hint(L.mul_hint) : null,

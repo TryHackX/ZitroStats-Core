@@ -1,8 +1,19 @@
-# ZitroStats 7.16.1 installation and upgrade guide
+# ZitroStats 7.17.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.16.1 to 7.17.0
+
+The game library, `main.pas` and the website change (the console shows `[ZitroStats] 7.17.0 started`); the script API stays 30, no SQL, the database and `settings.ini` stay as they are. From 7.15.1 or 7.16.0 the steps are the same; from 7.15.0 or older, follow the earlier sections first.
+
+1. Stop the game server, replace `main.pas` and the library (`zitrostats_dll.dll` on Windows, `zitrostats_dll.so` on Linux) from the same release, start it and check the line `[ZitroStats] 7.17.0 started` (a `WARNING: the library` line means the two come from different releases).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website); `tests/website/tele_boost_7170.php` is new. Reload PHP-FPM.
+
+Upgrade the game first: a library older than 7.17.0 refuses a whole set that has a boost zone with a way, so give boost zones a way only once every Climb server runs 7.17.0.
+
+**What changes.** Each part of a boost zone may work one way only: across **both ways**, **left only** or **right only**, up and down **both ways**, **up only** or **down only**. A part set to one way is multiplied only when the player goes that way (0.5 px/tick or more); otherwise it stays as it is, so a zone with **up only** strengthens a jump without pushing a fall down. Nothing happens when no part changes. `!tplist` and `/showtele` add `<`, `>`, `^` or `v` to the `B`; the editor's card and the map viewer show an arrow.
 
 ## Upgrade from 7.16.0 to 7.16.1
 
