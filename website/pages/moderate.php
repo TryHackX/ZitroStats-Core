@@ -140,8 +140,8 @@ function moderate_post(): void
             // 7.6.0: the reports of comments and messages (lib/content_reports.php), each in its own transaction
             if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
             flash('ok', reports_moderate_post($op));
-        } elseif (in_array($op, ['cmt_approve', 'cmt_remove', 'cmt_restore'], true)) {
-            // 7.6.0: the tab Comments (lib/comments.php)
+        } elseif (in_array($op, ['cmt_approve', 'cmt_remove', 'cmt_restore', 'cmt_linkok'], true)) {
+            // 7.6.0: the tab Comments (lib/comments.php); 7.15.1: the look at the links of one
             if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
             flash('ok', comments_moderate($op, (int) post_str('id', 20), post_str('reason', 255))['message']);
         } elseif ($op === 'req_approve' || $op === 'req_reject') {
@@ -979,6 +979,5 @@ function moderate_runs(): void
 // the runs waiting for a decision on the climb servers (the count of the tab)
 function moderate_runs_count(): int
 {
-    $climb = array_values(array_filter(array_map('intval', array_keys(registered_servers())), 'coop_requests_on'));
-    return $climb ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE status='pending' AND server_id IN (" . implode(',', $climb) . ')') : 0;
+    return run_mod_count();
 }

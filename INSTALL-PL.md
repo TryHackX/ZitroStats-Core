@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.15.0
+## ZitroStats 7.15.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,16 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.15.0 do 7.15.1
+
+Zmienia się tylko strona (`ZS_WEB_VERSION` w `lib/bootstrap.php` to `7.15.1`); biblioteka gry, `main.pas` i procesy rotacji map zostają jak w 7.15.0.
+
+1. Wymień pliki strony; nowy jest `tests/website/comments_links_7151.php`.
+2. Jako właściciel bazy nałóż ponownie SQL strony (`install.py database --db-setup existing --role web` albo ręcznie `tools/community.sql`): dodaje `zs_web_comments.link_check`. Do tego czasu strona nie pokazuje nic z nowego sprawdzania.
+3. Zrestartuj proces poczty (`zitrostats-mail`) i proces AntiFake (`zitrostats-antifake`), które wczytują kod strony, i przeładuj PHP-FPM.
+
+**Co się zmienia.** Ikona moderacji w menu liczy każdą kolejkę, która czeka na decyzję: oceny wstrzymane przez wykrywanie (Podejrzane), prośby, zgłoszenia komentarzy i wiadomości, runy, gdy decydują o nich moderatorzy (`mod_runs`), oraz komentarze z linkami do innych stron; kliknięcie otwiera pierwszą kolejkę, w której coś czeka. Komentarz z linkiem do innej strony (to, co edytor rysuje jako link, nie link do adresu samej strony) pokazuje się od razu i czeka na sprawdzenie: Moderacja → Komentarze → **Z linkami** wymienia takie komentarze, czekające najpierw, każdy z przyciskiem **Link w porządku**; zatwierdzenie albo usunięcie komentarza też liczy się jako sprawdzenie. Poprawka autora, która dodaje adres, czeka ponownie; komentarze moderatorów nie wymagają sprawdzenia. Admin → Społeczność → Komentarze wyłącza sprawdzanie (`cmt_link_check`). Komentarze wstrzymane przez moderację wstępną dalej liczą się tylko w menu moderacji.
 
 ## Aktualizacja z 7.13.0 lub 7.14.0 do 7.15.0
 

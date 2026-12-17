@@ -394,7 +394,8 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- A comment: a root (parent_id and root_id NULL) or a reply (root_id: the root of its thread, depth: 1 under a root).
 -- state: visible, pending (waiting for the moderation) or deleted (a tombstone while a reply under it is visible; the
 -- words of one its author deleted are wiped, one the moderation removed keeps them for a restore). plain_links: its
--- author's account was new when it was written, its links are drawn as text. score = ups - downs.
+-- author's account was new when it was written, its links are drawn as text. score = ups - downs. link_check (7.15.1):
+-- 0 no link to another site, 1 such a link waits for a look of the moderation, 2 the moderation saw it.
 CREATE TABLE IF NOT EXISTS zs_web_comments (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   server_id INT NOT NULL,
@@ -407,6 +408,7 @@ CREATE TABLE IF NOT EXISTS zs_web_comments (
   body TEXT NOT NULL,
   format ENUM('bbcode','markdown') NOT NULL DEFAULT 'bbcode',
   plain_links TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  link_check TINYINT UNSIGNED NOT NULL DEFAULT 0,
   state ENUM('visible','pending','deleted') NOT NULL DEFAULT 'visible',
   created INT UNSIGNED NOT NULL,
   edited INT UNSIGNED NOT NULL DEFAULT 0,
@@ -422,6 +424,10 @@ CREATE TABLE IF NOT EXISTS zs_web_comments (
   KEY by_author (author_id, created),
   KEY by_state (server_id, state, created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- 7.15.1: the comments with links to other sites wait for a look of the moderation (a table of 7.6.0 to 7.15.0 lacks it)
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_comments' AND column_name='link_check'),
+  'DO 0','ALTER TABLE zs_web_comments ADD COLUMN link_check TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER plain_links');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 CREATE TABLE IF NOT EXISTS zs_web_comment_votes (
   comment_id BIGINT UNSIGNED NOT NULL,

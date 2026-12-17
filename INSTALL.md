@@ -1,8 +1,18 @@
-# ZitroStats 7.15.0 installation and upgrade guide
+# ZitroStats 7.15.1 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.15.0 to 7.15.1
+
+Only the website changes (`ZS_WEB_VERSION` in `lib/bootstrap.php` is `7.15.1`); the game library, `main.pas` and the map rotation workers stay as in 7.15.0.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `tests/website/comments_links_7151.php` is new.
+2. As the database owner apply the website's SQL again (`install.py database --db-setup existing --role web`, or `tools/community.sql` by hand): it adds `zs_web_comments.link_check`. Until then the website shows nothing of the new check.
+3. Restart the mail worker (`zitrostats-mail`) and the AntiFake worker (`zitrostats-antifake`), which load the website's code, and reload PHP-FPM.
+
+**What changes.** The moderation icon of the menu counts every queue that waits for a decision: the ratings the detection held (Suspicious), the requests, the reports of comments and messages, the runs while the moderators decide them (`mod_runs`) and the comments with links to other sites; a click opens the first queue with something in it. A comment with a link to another site (what the editor draws as a link, not one to the site's own address) shows at once and waits for a look: Moderation → Comments → **With links** lists such comments, the waiting ones first, each with **Link is fine**; approving or removing the comment counts as a look too. An author's edit that adds an address waits again; the comments of a moderator need no look. Admin → Community → Comments turns the check off (`cmt_link_check`). The comments held by the pre-moderation stay counted in the moderation's menu only.
 
 ## Upgrade from 7.13.0 or 7.14.0 to 7.15.0
 

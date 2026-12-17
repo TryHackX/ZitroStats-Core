@@ -34,6 +34,30 @@ function comments_moderator(): bool
     return $role === 'admin' || ($role === 'moderator' && (bool) community_set('cmt_mod'));
 }
 
+// 7.15.1: the comments with links to other sites wait for a look of the moderation (they show at once). The state is
+// kept whatever the setting (tools/community.sql link_check); the setting decides whether the moderation is asked.
+function comments_links_on(): bool
+{
+    return (bool) community_set('cmt_link_check') && has_column('zs_web_comments', 'link_check');
+}
+
+// The link_check of a text: 0 no link off the site, 2 seen (written or changed by the moderation, or an author's edit
+// that adds no address to what the moderation saw), else 1
+function comments_link_state(string $body, string $format, bool $seen, string $oldBody = '', string $oldFormat = '', int $old = 0): int
+{
+    $urls = rt_external_urls($body, $format);
+    if (!$urls) return 0;
+    if ($seen || ($old === 2 && !array_diff($urls, rt_external_urls($oldBody, $oldFormat)))) return 2;
+    return 1;
+}
+
+// The comments of this server whose links wait for a look (for the moderation's icon and menu)
+function comments_links_waiting(): int
+{
+    if (!comments_moderator() || !comments_links_on()) return 0;
+    return (int) val("SELECT COUNT(*) FROM zs_web_comments WHERE server_id=? AND link_check=1 AND state<>'deleted'", [server_id()]);
+}
+
 // May the moderation act on the comments of member $authorId? A moderator never on its own ones nor on another
 // moderator's (an admin does that)
 function comments_mod_over(int $authorId, array $ctx): bool
@@ -572,9 +596,10 @@ function comments_post(array $viewer, array $place, int $parentId, string $body,
         $state = (bool) community_set('cmt_premod') && !$mod ? 'pending' : 'visible';
         $plain = people_is_new($me) && !$mod ? 1 : 0;
         $root = $parent === null ? null : ((int) ($parent['root_id'] ?? 0) ?: (int) $parent['id']);
-        q('INSERT INTO zs_web_comments (server_id, kind, target, parent_id, root_id, depth, author_id, body, format, plain_links, state, created)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [$place['sid'], $place['kind'], $place['target'], $parent === null ? null : (int) $parent['id'], $root,
-            $parent === null ? 0 : (int) $parent['depth'] + 1, (int) $me['id'], $body, $format, $plain, $state, time()]);
+        $link = has_column('zs_web_comments', 'link_check');
+        q('INSERT INTO zs_web_comments (server_id, kind, target, parent_id, root_id, depth, author_id, body, format, plain_links, state, created' . ($link ? ', link_check' : '') . ')
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?' . ($link ? ', ?' : '') . ')', array_merge([$place['sid'], $place['kind'], $place['target'], $parent === null ? null : (int) $parent['id'], $root,
+            $parent === null ? 0 : (int) $parent['depth'] + 1, (int) $me['id'], $body, $format, $plain, $state, time()], $link ? [comments_link_state($body, $format, $mod)] : []));
         $id = (int) db()->lastInsertId();
         social_event($me, 'comment');
         $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
@@ -605,7 +630,10 @@ function comments_edit(array $viewer, int $id, string $body, string $format, str
         }
         $before = rt_mention_ids((string) $c['body'], (string) $c['format']);
         $by = $asMod ? (is_admin() ? 'admin' : 'mod') : 'author';
-        q('UPDATE zs_web_comments SET body=?, format=?, edited=?, edited_by=? WHERE id=?', [$body, $format, time(), $by, $id]);
+        // 7.15.1: an edit adding an address off the site waits for a look again (one by the moderation counts as seen)
+        $link = has_column('zs_web_comments', 'link_check') ? ', link_check=' . comments_link_state($body, $format, comments_moderator(),
+            (string) $c['body'], (string) $c['format'], (int) $c['link_check']) : '';
+        q('UPDATE zs_web_comments SET body=?, format=?, edited=?, edited_by=?' . $link . ' WHERE id=?', [$body, $format, time(), $by, $id]);
         social_event($me, 'cedit');
         $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
         if ($place !== null && $c['state'] === 'visible') comments_tell($c, $place, $before, true);
@@ -694,7 +722,8 @@ function comments_vote(array $viewer, int $id, int $vote): array
     });
 }
 
-// The moderation: approve a waiting comment, remove one (its words kept, the author told the reason), restore one
+// The moderation: approve a waiting comment, remove one (its words kept, the author told the reason), restore one,
+// mark the links of one as seen (7.15.1)
 function comments_moderate(string $op, int $id, string $reason): array
 {
     $ctx = comments_ctx();
@@ -708,9 +737,17 @@ function comments_moderate(string $op, int $id, string $reason): array
         $author = people_card((int) $c['author_id']);
         $subject = community_member_by_id((int) $c['author_id']);
         $by = is_admin() ? 'admin' : 'mod';
+        // 7.15.1: approving or removing a comment is a look at its links too
+        $seen = has_column('zs_web_comments', 'link_check') ? ', link_check=IF(link_check=1, 2, link_check)' : '';
+        if ($op === 'cmt_linkok') {
+            if ($seen === '' || (int) $c['link_check'] !== 1) return ['message'=>t('cmt_link_seen_already'), 'place'=>$place];
+            q('UPDATE zs_web_comments SET link_check=2 WHERE id=?', [$id]);
+            community_log($actor, 'cmt_linkok', $subject, (int) $c['server_id'], 'comment', (string) $id);
+            return ['message'=>t('cmt_link_seen_now'), 'place'=>$place];
+        }
         if ($op === 'cmt_approve') {
             if ($c['state'] !== 'pending') return ['message'=>t('cmt_approved_already'), 'place'=>$place];
-            q("UPDATE zs_web_comments SET state='visible' WHERE id=?", [$id]);
+            q("UPDATE zs_web_comments SET state='visible'$seen WHERE id=?", [$id]);
             $c['state'] = 'visible';
             if ($place !== null) {
                 notify([$author['owner_hex']], 'cmt_approved', $place['sid'], comments_notify_target($place), (string) $id);
@@ -723,7 +760,7 @@ function comments_moderate(string $op, int $id, string $reason): array
             $reason = mb_substr(trim($reason), 0, 255);
             if ($reason === '') throw new CommunityRefusal(422, t('cmt_reason_needed'));
             if ($c['state'] === 'deleted') return ['message'=>t('cmt_gone'), 'place'=>$place];
-            q("UPDATE zs_web_comments SET state='deleted', deleted=?, deleted_by=?, delete_reason=? WHERE id=?", [time(), $by, $reason, $id]);
+            q("UPDATE zs_web_comments SET state='deleted', deleted=?, deleted_by=?, delete_reason=?$seen WHERE id=?", [time(), $by, $reason, $id]);
             if ($place !== null) notify([$author['owner_hex']], 'cmt_removed', $place['sid'], comments_notify_target($place), $id . '|' . $reason);
             community_log($actor, 'cmt_remove', $subject, (int) $c['server_id'], 'comment', (string) $id, $reason);
             return ['message'=>t('cmt_removed_now'), 'place'=>$place];

@@ -55,6 +55,8 @@ function community_defaults(): array
         'cmt_maps'=>true, 'cmt_runs'=>true, 'cmt_guests_read'=>true, 'cmt_max'=>1000, 'cmt_lines'=>20, 'cmt_links'=>3, 'cmt_depth'=>3,
         'cmt_per_page'=>20, 'cmt_edit_min'=>15, 'cmt_delete_min'=>60, 'cmt_hour'=>30, 'cmt_votes'=>true, 'cmt_sort'=>'best',
         'cmt_premod'=>false, 'cmt_new_days'=>3, 'cmt_mod'=>true,
+        // 7.15.1: a comment with a link to another site waits for a look of the moderation (it shows at once)
+        'cmt_link_check'=>true,
         'pm_enabled'=>true, 'pm_who'=>'friends', 'pm_day'=>50, 'pm_max'=>4000, 'pm_links'=>10, 'pm_new_hour'=>8, 'pm_new_day'=>20,
         'pm_net_hour'=>240, 'pm_live'=>'10', 'pm_typing'=>true, 'pm_archive_returns'=>true, 'pm_trash_days'=>30, 'live_seconds'=>'60',
         'fr_enabled'=>true, 'fr_max'=>500, 'fr_day'=>50,

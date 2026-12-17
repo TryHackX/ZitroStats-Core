@@ -87,6 +87,13 @@ function run_mod_on(): bool
     return community_ready() && (bool) community_set('mod_runs') && has_table('zs_climb_decisions') && has_table('zs_climb_runs');
 }
 
+// The runs of the Climb servers that wait for a decision (the tab Runs of the moderation; 7.15.1: its icon too)
+function run_mod_count(): int
+{
+    $climb = array_values(array_filter(array_map('intval', array_keys(registered_servers())), 'coop_requests_on'));
+    return $climb ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE status='pending' AND server_id IN (" . implode(',', $climb) . ')') : 0;
+}
+
 // the signed-in moderator ran $r or was in its squad: no decision on it
 function run_is_own(array $r): bool
 {

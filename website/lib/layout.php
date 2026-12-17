@@ -105,12 +105,16 @@ function page_head(string $title, string $active = '', string $description = '',
         $nav['notifications'] = [t('req_mine'), url(['p'=>'requests'])];
     }
     // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide; 7.6.0: and
-    // the open reports of comments and messages (the link opens the queue that waits)
+    // the open reports of comments and messages (the link opens the queue that waits). 7.15.1: every queue that waits for
+    // a decision, in the order of the moderation's menu: the ratings the detection held, the requests, the reports, the
+    // runs while the moderators decide them, the comments with links to other sites (not the comments of the
+    // pre-moderation: their count stays in the menu)
     if (community_can_moderate()) {
-        $reqs = requests_open_count();
-        $reps = reports_open_count();
-        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + ($reqs ? ['t'=>'requests'] : ($reps ? ['t'=>'creports'] : [])))];
-        $counts['moderate'] = [$reqs + $reps, 'mod_open_count'];
+        $queues = ['held'=>(int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held'"), 'requests'=>requests_open_count(),
+            'creports'=>reports_open_count(), 'runs'=>run_mod_on() ? run_mod_count() : 0, 'comments'=>comments_links_waiting()];
+        $first = array_key_first(array_filter($queues));
+        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + ($first === null ? [] : ['t'=>$first] + ($first === 'comments' ? ['cf'=>'links'] : [])))];
+        $counts['moderate'] = [array_sum($queues), 'mod_open_count'];
     }
     if (is_admin()) {
         $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];

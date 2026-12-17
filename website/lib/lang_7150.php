@@ -37,6 +37,10 @@ function lang_words_7150(): array
         'sys_lp_fights' => 'Fights: %s would go (%s), the oldest kept from %s.', 'sys_lp_passes' => 'First pass %s, all in %s passes.',
         'sys_lp_now' => 'Now: %s fights, %s counted of %s allowed (70%% of the size).', 'sys_lp_paused' => 'Fights: deleting paused (0 days or 0 MB).',
         'sys_lp_more' => 'Stopped after %s fights: there are more.', 'sys_lp_visits' => 'AntiFake visits: %s would go, the oldest kept from %s.',
+        // 7.15.1: the comments with links to other sites
+        'set_cmt_link_check' => 'Comments with links to other sites wait for a look of the moderation', 'cmtm_links' => 'With links',
+        'cmt_link_wait' => 'Link to check', 'cmt_link_ok' => 'Link is fine', 'cmt_link_seen_now' => 'The links of the comment are marked as checked.',
+        'cmt_link_seen_already' => 'This comment has no link waiting for a look.', 'log_cmt_linkok' => 'checked the links of a comment',
     ];
     $pl = [
         'prog_title' => 'Postęp', 'prog_vs' => 'Względem poprzedniego rekordu: %s (%s)', 'prog_gain' => 'szybciej o %s', 'prog_loss' => 'wolniej o %s',
@@ -64,6 +68,10 @@ function lang_words_7150(): array
         'sys_lp_fights' => 'Walki: zniknęłoby %s (%s), najstarsza zostaje z %s.', 'sys_lp_passes' => 'Pierwszy przebieg %s, całość w %s przebiegach.',
         'sys_lp_now' => 'Teraz: %s walk, liczone %s z dozwolonych %s (70%% rozmiaru).', 'sys_lp_paused' => 'Walki: usuwanie wstrzymane (0 dni lub 0 MB).',
         'sys_lp_more' => 'Zatrzymano po %s walkach: jest ich więcej.', 'sys_lp_visits' => 'Wizyty AntiFake: zniknęłoby %s, najstarsza zostaje z %s.',
+        // 7.15.1: komentarze z linkami do innych stron
+        'set_cmt_link_check' => 'Komentarze z linkami do innych stron trafiają do sprawdzenia', 'cmtm_links' => 'Z linkami',
+        'cmt_link_wait' => 'Link do sprawdzenia', 'cmt_link_ok' => 'Link w porządku', 'cmt_link_seen_now' => 'Linki komentarza oznaczono jako sprawdzone.',
+        'cmt_link_seen_already' => 'Ten komentarz nie ma linku do sprawdzenia.', 'log_cmt_linkok' => 'sprawdzono linki komentarza',
     ];
     return ['en' => $en, 'pl' => $pl];
 }

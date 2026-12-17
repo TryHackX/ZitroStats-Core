@@ -556,19 +556,24 @@ function reports_comments_tab(array $actor): void
         return;
     }
     $sid = server_id();
+    // 7.15.1: "links", the comments with links to other sites (those waiting for a look first)
+    $links = comments_links_on();
+    $filters = array_merge(['all', 'pending', 'removed', 'reported'], $links ? ['links'] : []);
     $f = get_str('cf', 8);
-    if (!in_array($f, ['all', 'pending', 'removed', 'reported'], true)) $f = 'all';
+    if (!in_array($f, $filters, true)) $f = 'all';
     // "reported": only the reports this moderation may know of (inside EXISTS kind and author_id are the report's)
     [$seen, $seenArgs] = $f === 'reported' ? reports_seen_sql() : ['', []];
     $where = ['all'=>"c.server_id=? AND c.state<>'deleted'", 'pending'=>"c.server_id=? AND c.state='pending'",
         'removed'=>"c.server_id=? AND c.state='deleted' AND c.deleted_by IN ('mod','admin')",
-        'reported'=>"c.server_id=? AND EXISTS (SELECT 1 FROM zs_web_content_reports r WHERE r.kind='comment' AND r.target_id=c.id$seen)"][$f];
+        'reported'=>"c.server_id=? AND EXISTS (SELECT 1 FROM zs_web_content_reports r WHERE r.kind='comment' AND r.target_id=c.id$seen)",
+        'links'=>"c.server_id=? AND c.state<>'deleted' AND c.link_check>0"][$f];
     $args = array_merge([$sid], $seenArgs);
     $total = (int) val("SELECT COUNT(*) FROM zs_web_comments c WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-    $items = $total ? rows("SELECT c.* FROM zs_web_comments c WHERE $where ORDER BY c.id DESC LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
+    $order = $f === 'links' ? '(c.link_check=1) DESC, c.id DESC' : 'c.id DESC';
+    $items = $total ? rows("SELECT c.* FROM zs_web_comments c WHERE $where ORDER BY $order LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
     echo '<section class="card cmt-mod"><h2>' . site_icon('comments') . h(t('mod_tab_comments')) . '</h2><nav class="filters" aria-label="' . h(t('crep_filters')) . '">';
-    foreach (['all', 'pending', 'removed', 'reported'] as $k) {
+    foreach ($filters as $k) {
         echo '<a class="chip' . ($k === $f ? ' on' : '') . '"' . ($k === $f ? ' aria-current="page"' : '') . ' href="' . h(moderate_url(['t'=>'comments', 'cf'=>$k])) . '">'
             . h(t('cmtm_' . $k)) . '</a>';
     }
@@ -586,6 +591,8 @@ function reports_comments_tab(array $actor): void
         $place = comments_place_of($c);
         $state = $c['state'] === 'pending' ? '<span class="badge warn">' . h(t('cmt_pending')) . '</span>'
             : ($c['state'] === 'deleted' ? '<span class="badge bad">' . h(t('cmt_removed_mod')) . '</span>' : '');
+        $linkWait = $links && $c['state'] !== 'deleted' && (int) ($c['link_check'] ?? 0) === 1;
+        if ($linkWait) $state .= '<span class="badge warn">' . h(t('cmt_link_wait')) . '</span>';
         echo '<li class="cmtm-item" id="cm-' . $id . '"><div class="cmtm-head">' . people_avatar($a) . '<a class="soc-who" href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $a['id']])) . '">'
             . h($a['name']) . '</a>' . $state . ($place !== null ? '<a class="dim small" href="' . h(comments_place_url($place, ['c'=>$id], 'c' . $id)) . '">'
             . h(reports_place_words($place)) . '</a>' : '') . soc_time((int) $c['created'], 'dim small') . '</div>'
@@ -597,6 +604,7 @@ function reports_comments_tab(array $actor): void
                 . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="back" value="' . $back . '">' . $extra . $inner . '</form>';
             echo '<div class="mod-actions-row">';
             if ($c['state'] === 'pending') echo $form('cmt_approve', '<button type="submit" class="small">' . site_icon('check') . h(t('cmt_approve')) . '</button>');
+            elseif ($linkWait) echo $form('cmt_linkok', '<button type="submit" class="small">' . site_icon('check') . h(t('cmt_link_ok')) . '</button>');
             if ($c['state'] !== 'deleted') {
                 echo $form('cmt_remove', '<input name="reason" maxlength="255" required placeholder="' . h(t('cmt_remove_reason')) . '" aria-label="' . h(t('cmt_remove_reason')) . '">'
                     . '<button type="submit" class="small bad">' . site_icon('delete') . h(t('cmt_remove')) . '</button>');
@@ -613,7 +621,9 @@ function reports_comments_tab(array $actor): void
 function reports_comments_count(): int
 {
     if (!comments_moderator()) return 0;
-    return (int) val("SELECT COUNT(*) FROM zs_web_comments WHERE server_id=? AND state='pending'", [server_id()]);
+    // 7.15.1: and the comments whose links to other sites wait for a look
+    return (int) val("SELECT COUNT(*) FROM zs_web_comments WHERE server_id=? AND (state='pending'"
+        . (comments_links_on() ? " OR (link_check=1 AND state<>'deleted')" : '') . ')', [server_id()]);
 }
 
 // ---------------- Moderation -> one account ----------------

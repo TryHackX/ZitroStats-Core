@@ -21,7 +21,7 @@ function community_form_fields(): array
         // 7.6.0 (lib/richtext.php, comments.php, messages.php, people.php, content_reports.php): always in the form, so a save
         // never turns the switches of a missing group off
         'cm_group_editor'=>['rt_formats'=>'rt_formats', 'rt_default'=>'rt_default', 'rt_preview_min'=>'int'],
-        'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_mod'=>'bool',
+        'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_link_check'=>'bool', 'cmt_mod'=>'bool',
             'cmt_sort'=>'cmt_sort', 'cmt_max'=>'int', 'cmt_lines'=>'int', 'cmt_links'=>'int', 'cmt_depth'=>'int', 'cmt_per_page'=>'int', 'cmt_edit_min'=>'int',
             'cmt_delete_min'=>'int', 'cmt_hour'=>'int', 'cmt_new_days'=>'int'],
         'cm_group_messages'=>['pm_enabled'=>'bool', 'pm_typing'=>'bool', 'pm_archive_returns'=>'bool', 'pm_who'=>'pm_who', 'pm_live'=>'pm_live',

@@ -885,6 +885,15 @@ function rt_link_count(string $html): int
     return substr_count($html, '<a class="rt-link"');
 }
 
+// 7.15.1: the addresses a text links to off the site, each once, read from what the renderer draws as a link (so no way
+// of writing one is missed); a link to the site's own hosts (rt_trusted) is not one of them
+function rt_external_urls(string $body, string $format): array
+{
+    $html = rt_html($body, $format, false, static fn(array $ids): array => []);
+    if (!preg_match_all('/<a class="rt-link" href="([^"]*)"[^>]*\sdata-external="1"/', $html, $m)) return [];
+    return array_values(array_unique(array_map(static fn(string $u): string => html_entity_decode($u, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $m[1])));
+}
+
 // The limits of a place: [characters, bytes, lines (0 = any), links]
 function rt_limits(string $place): array
 {
