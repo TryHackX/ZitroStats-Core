@@ -9,6 +9,8 @@ var
   Failures: Integer = 0;
   Cfg, Cfg2: TZSConfig;
   DB: TStatsDB;
+  RecRun: TClimbRunRec;
+  RecA, RecB: LongInt;
 
 procedure Check(const Name: string; Ok: Boolean);
 begin
@@ -220,6 +222,37 @@ begin
   DB.Profiles[a]^.Points := High(LongInt) - 5;
   Check('points stop at the end of the range instead of wrapping round', (AddPoints(DB, a, 20, 1000) = 5) and
     (DB.Profiles[a]^.Points = High(LongInt)) and (DB.Ranks[RANK_POINTS].At(1) = a));
+  { 7.14.0 (GAME-14): a loss of the daily balance stops the points of the season at 0 }
+  DB.Profiles[a]^.Points := 3000;
+  DB.Profiles[a]^.SeasonPoints := 4;
+  Check('balance loss: season points stop at 0', (AddPoints(DB, a, -10, 1000, True) = -10) and
+    (DB.Profiles[a]^.Points = 2990) and (DB.Profiles[a]^.SeasonPoints = 0));
+  Check('balance loss on a season at 0 leaves it at 0', (AddPoints(DB, a, -10, 1000, True) = -10) and
+    (DB.Profiles[a]^.SeasonPoints = 0));
+  DB.Profiles[a]^.SeasonPoints := -7;
+  Check('balance loss below 0 takes nothing more of the season', (AddPoints(DB, a, -10, 1000, True) = -10) and
+    (DB.Profiles[a]^.SeasonPoints = -7));
+  Check('other losses still count in the season', (AddPoints(DB, a, -10, 1000) = -10) and
+    (DB.Profiles[a]^.SeasonPoints = -17));
+  { 7.14.0: Record Breaker goes with the last approved record of the account, not before }
+  RecRun := Default(TClimbRunRec);
+  RecRun.AccountId := DB.Profiles[a]^.ID;
+  RecRun.MapName := 'climb_rb';
+  RecRun.Status := CLIMB_APPROVED;
+  RecRun.Flags := CRF_WR;
+  RecA := DB.Climb.AddRun(RecRun);
+  RecRun.RunId := 0;
+  RecB := DB.Climb.AddRun(RecRun);
+  SetLength(DB.Profiles[a]^.Achievements, 1);
+  DB.Profiles[a]^.Achievements[0].Id := ACH_RECORD_BREAKER;
+  Check('Record Breaker stays while an approved record is there', not RecheckRecordBreaker(DB, a) and
+    HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER));
+  DB.Climb.Run(RecA)^.Status := CLIMB_REJECTED;
+  Check('one record rejected, the other one keeps Record Breaker', not RecheckRecordBreaker(DB, a) and
+    HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER));
+  DB.Climb.RemoveRun(RecB);
+  Check('no approved record left: Record Breaker is taken back', RecheckRecordBreaker(DB, a) and
+    not HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER) and not RecheckRecordBreaker(DB, a));
 
   Check('elo kill points', KillPoints(Cfg, 1000, 1000, False, 0) = 22);
   Check('inactive victim: 100/50/25/0', (KillPoints(Cfg, 1000, 1000, True, 0) = 22) and

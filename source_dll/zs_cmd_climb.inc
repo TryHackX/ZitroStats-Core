@@ -593,6 +593,118 @@ begin
     StrToIntDef(Copy(Query, 1, p - 1), CLIMB_PURE), Page);
 end;
 
+{ 7.15.0 (CMD-ZS-02, IDEA-06): !mytimes recent [pure|save|coop] - the typical time of the player on the map that runs:
+  the median of the newest RECENT_RUNS approved finishes on the route of now (a coop run counts for its squad; ties of date:
+  the higher run number first), next to the best; with twice as many, how the ones before compare }
+const
+  RECENT_RUNS = 10;
+
+function ClimbMedian(const A: TIntArray; From, Count: LongInt): LongInt;
+var
+  B: TIntArray;
+  i, j, t: LongInt;
+begin
+  SetLength(B, Count);
+  for i := 0 to Count - 1 do
+    B[i] := A[From + i];
+  for i := 1 to Count - 1 do
+  begin
+    t := B[i];
+    j := i - 1;
+    while (j >= 0) and (B[j] > t) do
+    begin
+      B[j + 1] := B[j];
+      Dec(j);
+    end;
+    B[j + 1] := t;
+  end;
+  if Count mod 2 = 1 then
+    Result := B[Count div 2]
+  else
+    Result := (B[Count div 2 - 1] + B[Count div 2]) div 2;
+end;
+
+procedure CmdClimbRecent(E: TZSEngine; Slot: LongInt; const W: TStringArray);
+var
+  Mode, Idx, Acc, k, j, n, Best, Med, Before: LongInt;
+  Map, Route, Line: AnsiString;
+  All, Pick, Ticks: TIntArray;
+  CR, Other: PClimbRunRec;
+  Newer: Boolean;
+begin
+  Mode := -1;
+  if Length(W) > 2 then
+    if SameText(W[2], 'pure') then Mode := CLIMB_PURE
+    else if SameText(W[2], 'save') then Mode := CLIMB_SAVE
+    else if SameText(W[2], 'coop') then Mode := CLIMB_COOP;
+  Idx := ViewerIndex(E, Slot);
+  if not E.DB.Valid(Idx) then
+  begin
+    Out(E, Slot, 'You have no account here yet: !mytimes recent shows your own finishes.', CLR_WARN);
+    Exit;
+  end;
+  if not ClimbMapOf(E, Slot, '', Map) then
+    Exit;
+  if Mode < 0 then
+    Mode := ClimbDefaultMode(E, Map);
+  Acc := E.DB.Profiles[Idx]^.ID;
+  Route := E.ClimbRouteNow;
+  { the newest 2 x RECENT_RUNS approved finishes of the route, newest first }
+  All := E.DB.Climb.RunsOfMap(Map, Mode);
+  Pick := nil;
+  for k := 0 to High(All) do
+  begin
+    CR := E.DB.Climb.Run(All[k]);
+    if (CR = nil) or (CR^.Status <> CLIMB_APPROVED) or (CR^.Ticks <= 0) or not ClimbRunIncludes(CR^, Acc) then
+      Continue;
+    { only the runs known to be of another route stay out (an older run has none, a mixed one is unknown) }
+    if (Route <> 'mixed') and (CR^.RouteId <> '') and (CR^.RouteId <> 'mixed') and (CR^.RouteId <> Route) then
+      Continue;
+    n := Length(Pick);
+    SetLength(Pick, n + 1);
+    Pick[n] := All[k];
+    { keep them newest first: the date, then the run number }
+    j := n;
+    while j > 0 do
+    begin
+      Other := E.DB.Climb.Run(Pick[j - 1]);
+      Newer := (CR^.Date > Other^.Date) or ((CR^.Date = Other^.Date) and (CR^.RunId > Other^.RunId));
+      if not Newer then
+        Break;
+      Pick[j] := Pick[j - 1];
+      Dec(j);
+    end;
+    Pick[j] := All[k];
+    if Length(Pick) > 2 * RECENT_RUNS then
+      SetLength(Pick, 2 * RECENT_RUNS);
+  end;
+  if Length(Pick) = 0 then
+  begin
+    Out(E, Slot, Format('%s %s: no approved finish of yours on this route yet.', [ClimbModeTitle(Mode), Map]), CLR_HINT);
+    Exit;
+  end;
+  SetLength(Ticks, Length(Pick));
+  Best := MaxInt;
+  for k := 0 to High(Pick) do
+  begin
+    Ticks[k] := E.DB.Climb.Run(Pick[k])^.Ticks;
+    if Ticks[k] < Best then
+      Best := Ticks[k];
+  end;
+  n := Min(RECENT_RUNS, Length(Pick));
+  Med := ClimbMedian(Ticks, 0, n);
+  Line := Format('%s %s | last %d | median %s | best of them %s', [ClimbModeTitle(Mode), Map, n, FormatClimbTicks(Med),
+    FormatClimbTicks(Best)]);
+  if Length(Pick) = 2 * RECENT_RUNS then
+  begin
+    Before := ClimbMedian(Ticks, RECENT_RUNS, RECENT_RUNS);
+    Line := Line + Format(' | the %d before %s', [RECENT_RUNS, FormatClimbDelta(Before - Med)]);
+  end;
+  Out(E, Slot, Line, CLR_OBJECTIVE);
+  if Length(Pick) < 2 * RECENT_RUNS then
+    Out(E, Slot, Format('With %d finishes the median of the %d before is compared too.', [2 * RECENT_RUNS, RECENT_RUNS]), CLR_HINT);
+end;
+
 procedure CmdClimbMe(E: TZSEngine; Slot: LongInt; const W: TStringArray);
 var
   Mode, Page, Idx: LongInt;
@@ -1968,6 +2080,209 @@ begin
     Result := 'console';
 end;
 
+{ 7.14.0 (CMD-ZS-07): /climb_pending age - how long the runs wait (the oldest first) and how many have a replay }
+procedure ClimbPendingAge(E: TZSEngine; Slot: LongInt);
+var
+  Ids: TIntArray;
+  k, Day, Older, Rep: LongInt;
+  CR: PClimbRunRec;
+  Age, Oldest: Double;
+  Clr: LongInt;
+  First: AnsiString;
+begin
+  Ids := E.DB.Climb.PendingRuns;
+  if Length(Ids) = 0 then
+  begin
+    Out(E, Slot, 'No climb run waits for a check.', CLR_GOOD);
+    Exit;
+  end;
+  Day := 0;
+  Older := 0;
+  Rep := 0;
+  Oldest := -1;
+  First := '';
+  for k := 0 to High(Ids) do
+  begin
+    CR := E.DB.Climb.Run(Ids[k]);
+    if CR = nil then
+      Continue;
+    Age := Max(0.0, Now - CR^.Date);
+    if Age <= 1 then
+      Inc(Day)
+    else
+      Inc(Older);
+    if CR^.Replay then
+      Inc(Rep);
+    if Age > Oldest then
+    begin
+      Oldest := Age;
+      First := Format('#%d %s', [CR^.RunId, Clip(CR^.MapName, 20)]);
+    end;
+  end;
+  if Older > 0 then
+    Clr := CLR_WARN
+  else
+    Clr := CLR_GOOD;
+  Out(E, Slot, Format('Waiting %d | up to 24 h %d | older %d | oldest %s (%s) | replay %d/%d',
+    [Length(Ids), Day, Older, FormatDurationShort(Round(Max(0.0, Oldest) * 86400)), First, Rep, Length(Ids)]),
+    Clr);
+  Out(E, Slot, 'Replay = its file was written, not checked. /climb_pending lists the runs.', CLR_HINT);
+end;
+
+{ 7.14.0 (CMD-ZS-06): !mapinfo attempts [map] - what an attempt is, and why there are fewer of them than restarts }
+procedure CmdClimbMapAttempts(E: TZSEngine; Slot: LongInt; const Rest: AnsiString);
+var
+  Map, PerMin, Dist: AnsiString;
+  M: LongInt;
+begin
+  if not ClimbMapOf(E, Slot, Rest, Map) then
+    Exit;
+  M := E.DB.FindMap(Map, False);
+  Header(E, Slot, 'Climb attempts: ' + Map, LINE_W);
+  if M >= 0 then
+    Out(E, Slot, Format('Attempts %d | finishes %d | restarts (R) %d', [E.DB.Maps[M].ClimbAttempts,
+      E.DB.Maps[M].ClimbFinishes, E.DB.Maps[M].ClimbResets]), WHITE);
+  if E.Cfg.ClimbAttemptsPerMinute > 0 then
+    PerMin := Format('at most %d a minute', [E.Cfg.ClimbAttemptsPerMinute])
+  else
+    PerMin := 'no limit a minute';
+  if E.Cfg.ClimbAttemptMinDistance > 0 then
+    Dist := Format(' or %d px from the start', [E.Cfg.ClimbAttemptMinDistance])
+  else
+    Dist := '';
+  Out(E, Slot, Format('An attempt: after %d s%s | %s | a finish always counts', [E.Cfg.ClimbAttemptMinSeconds, Dist,
+    PerMin]), CLR_HINT);
+  Out(E, Slot, 'A quick R adds a restart, not an attempt.', CLR_HINT);
+end;
+
+{ 7.14.0 (CMD-ZS-04): !routeinfo - the checkpoints and the tele set of this map now, and whether your best PURE (or
+  SAVE) time was made on them, so whether the times compare }
+procedure CmdRouteInfo(E: TZSEngine; Slot: LongInt);
+var
+  Map, State, Tele, Route, Diff: AnsiString;
+  SetId, Idx, Place, Mode: LongInt;
+  T: PClimbTime;
+  R: PClimbRunRec;
+begin
+  Map := E.Match.MapName;
+  if Map = '' then
+  begin
+    Out(E, Slot, 'No map.', CLR_WARN);
+    Exit;
+  end;
+  E.TeleMapInfo(Map, SetId, State);
+  if SetId > 0 then
+    Tele := Format('tele set #%d (%s)', [SetId, State])
+  else
+    Tele := 'no tele set';
+  Route := E.ClimbRouteNow;
+  Out(E, Slot, Format('%s: %d checkpoint(s) | %s', [Map, E.ClimbZoneCount, Tele]), WHITE);
+  Idx := E.Identity.ProfileIndex(Slot);
+  if not E.DB.Valid(Idx) then
+    Exit;
+  R := nil;
+  Mode := CLIMB_PURE;
+  repeat
+    Place := E.DB.Climb.Find(E.DB.Profiles[Idx]^.ID, Mode, Map);
+    if Place >= 0 then
+    begin
+      T := E.DB.Climb[Place];
+      if (T <> nil) and (T^.BestRun > 0) then
+        R := E.DB.Climb.Run(T^.BestRun);
+    end;
+    if (R <> nil) or (Mode = CLIMB_SAVE) then
+      Break;
+    Mode := CLIMB_SAVE;
+  until False;
+  if R = nil then
+  begin
+    Out(E, Slot, 'You have no time here yet.', CLR_HINT);
+    Exit;
+  end;
+  Diff := '';
+  if (R^.RouteId = '') or (R^.RouteId = 'mixed') or (R^.RouteId <> Route) then
+    Diff := 'checkpoints';
+  if R^.TeleSet <> SetId then
+  begin
+    if Diff <> '' then
+      Diff := Diff + ' and ';
+    Diff := Diff + 'tele set';
+  end;
+  if Diff = '' then
+    Out(E, Slot, Format('Your %s best (run #%d): same route - the times compare.', [ClimbModeTitle(Mode), R^.RunId]),
+      CLR_GOOD)
+  else
+    Out(E, Slot, Format('Your %s best (run #%d) had other %s - compare with care.', [ClimbModeTitle(Mode), R^.RunId,
+      Diff]), CLR_WARN);
+end;
+
+{ 7.14.0 (CMD-ZS-05): !coopme <run> <run> - your part of two approved COOP runs of one map }
+procedure CmdCoopMe(E: TZSEngine; Slot: LongInt; const W: TStringArray);
+
+  function RunArg(const S: AnsiString): PClimbRunRec;
+  begin
+    Result := E.DB.Climb.Run(StrToIntDef(StringReplace(S, '#', '', [rfReplaceAll]), 0));
+  end;
+
+  function MemberOf(R: PClimbRunRec; Id: LongInt): LongInt;
+  var
+    k: LongInt;
+  begin
+    Result := -1;
+    for k := 0 to High(R^.Squad) do
+      if R^.Squad[k].AccountId = Id then
+        Exit(k);
+  end;
+
+var
+  Idx, Me, A, B: LongInt;
+  R1, R2: PClimbRunRec;
+begin
+  if Length(W) < 3 then
+  begin
+    Out(E, Slot, 'Usage: !coopme <run> <run>  (two approved COOP runs of one map, from !coop or the website)', CLR_WARN);
+    Exit;
+  end;
+  Idx := E.Identity.ProfileIndex(Slot);
+  if not E.DB.Valid(Idx) then
+  begin
+    Out(E, Slot, 'Statistics are off for this session.', CLR_WARN);
+    Exit;
+  end;
+  Me := E.DB.Profiles[Idx]^.ID;
+  R1 := RunArg(W[1]);
+  R2 := RunArg(W[2]);
+  if (R1 = nil) or (R2 = nil) then
+  begin
+    Out(E, Slot, 'There is no such run.', CLR_WARN);
+    Exit;
+  end;
+  if (R1^.Mode <> CLIMB_COOP) or (R2^.Mode <> CLIMB_COOP) or (R1^.Status <> CLIMB_APPROVED) or
+     (R2^.Status <> CLIMB_APPROVED) then
+  begin
+    Out(E, Slot, 'Both must be approved COOP runs.', CLR_WARN);
+    Exit;
+  end;
+  if not SameText(R1^.MapName, R2^.MapName) then
+  begin
+    Out(E, Slot, 'The runs are on different maps.', CLR_WARN);
+    Exit;
+  end;
+  A := MemberOf(R1, Me);
+  B := MemberOf(R2, Me);
+  if (A < 0) or (B < 0) then
+  begin
+    Out(E, Slot, 'You are not in both squads.', CLR_WARN);
+    Exit;
+  end;
+  Out(E, Slot, Format('COOP %s | #%d -> #%d | part %s%% -> %s%% | flag %s -> %s s | passes %d -> %d | time %s -> %s',
+    [R1^.MapName, R1^.RunId, R2^.RunId, FloatStr(R1^.Squad[A].Share / 10, 1), FloatStr(R2^.Squad[B].Share / 10, 1),
+     FloatStr(R1^.Squad[A].Holds / TICKS_PER_SECOND, 1), FloatStr(R2^.Squad[B].Holds / TICKS_PER_SECOND, 1),
+     R1^.Squad[A].Passes, R2^.Squad[B].Passes, FormatClimbTicks(R1^.Ticks), FormatClimbTicks(R2^.Ticks)]), WHITE);
+  if R1^.RouteId <> R2^.RouteId then
+    Out(E, Slot, 'The checkpoints differ between the runs - compare with care.', CLR_HINT);
+end;
+
 procedure CmdClimbAdmin(E: TZSEngine; Slot: LongInt; const Cmd: AnsiString; const W: TStringArray);
 var
   Id, M, k: LongInt;
@@ -1975,7 +2290,9 @@ var
 begin
   if Cmd = 'climb_pending' then
   begin
-    if Length(W) > 1 then
+    if (Length(W) > 1) and SameText(W[1], 'age') then
+      ClimbPendingAge(E, Slot)
+    else if Length(W) > 1 then
       ClimbPendingList(E, Slot, StrToIntDef(W[1], 1))
     else
       ClimbPendingList(E, Slot, 1);
@@ -2096,11 +2413,15 @@ begin
     Item('!topme [save|coop] [p] [pg]', 'your (or p''s) saved runs on this map, best and place', WHITE)
   else
     Item('!mytimes [save|coop] [p] [pg]', 'your (or p''s) saved runs on this map, best and place', WHITE);
+    Item('!mytimes recent [save|coop]', 'your typical time: the median of your last 10 finishes', WHITE);
   Item('!wr [map]', 'the record of a map and the second best', WHITE);
   Item('!pb [save|coop] [p]', 'a best time on this map: place, gap to the record, runs', WHITE);
   Item('!recent [pg]', 'the last personal bests on the server', WHITE);
   Item('!mapinfo [map]', 'kind, difficulty, runs, finishes, first finish, checkpoints', WHITE);
+  Item('!mapinfo attempts', 'what counts as an attempt, and the restarts', WHITE);
+  Item('!routeinfo', 'is your best made on today''s route and teleports', WHITE);
   Item('!coop [run]', 'coop map: who carried the flag so far, or the parts of a run', WHITE);
+  Item('!coopme <run> <run>', 'your part of two COOP runs side by side', WHITE);
 
   Section(E, Slot, 'Players and maps', LINE_W);
   Item('!climb [p]', 'a climber: points, place, maps finished, records, runs', WHITE);
@@ -2157,6 +2478,7 @@ begin
   begin
     Section(E, Slot, 'Admin', LINE_W);
     Item('/climb_pending [pg]', 'the runs that wait for a decision', CLR_OBJECTIVE);
+    Item('/climb_pending age', 'how long they wait, with replays', CLR_OBJECTIVE);
     Item('/climb_run run*', 'one run: its marks, replay, demo and decision', CLR_OBJECTIVE);
     if E.Cfg.ClimbReviewSource = 1 then
       Out(E, Slot, 'The runs are decided on the website here ([Climb] ReviewSource = web).', CLR_HINT)
@@ -2303,6 +2625,9 @@ begin
     if HeavyAllowed(E, Slot, Admin) then
       CmdClimbRuns(E, Slot, W);
   end
+  { 7.15.0 (CMD-ZS-02): !mytimes recent - the typical time (a player named recent: !mytimes #id) }
+  else if E.ClimbOn and (Cmd = 'mytimes') and (Length(W) > 1) and SameText(W[1], 'recent') then
+    CmdClimbRecent(E, Slot, W)
   else if E.ClimbOn and ((Cmd = 'topmeall') or (Cmd = 'mytimes') or ((Cmd = 'topme') and E.Cfg.ClimbTopCommand)) then
   begin
     if HeavyAllowed(E, Slot, Admin) then CmdClimbMe(E, Slot, W);
@@ -2314,7 +2639,16 @@ begin
   else if Cmd = 'pb' then
     CmdClimbPb(E, Slot, W)
   else if Cmd = 'mapinfo' then
-    CmdClimbMapInfo(E, Slot, Rest)
+  begin
+    if (Length(W) > 1) and SameText(W[1], 'attempts') then
+      CmdClimbMapAttempts(E, Slot, Trim(Copy(Trim(Rest), 9, MaxInt)))
+    else
+      CmdClimbMapInfo(E, Slot, Rest);
+  end
+  else if Cmd = 'routeinfo' then
+    CmdRouteInfo(E, Slot)
+  else if Cmd = 'coopme' then
+    CmdCoopMe(E, Slot, W)
   else if (Cmd = 'climb') or (Cmd = 'cstats') then
     CmdClimbProfile(E, Slot, TargetIndex(E, Slot, Rest), Admin)
   else if (Cmd = 'climbtop') or (Cmd = 'ctop') then

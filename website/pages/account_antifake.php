@@ -28,7 +28,12 @@ function afpub_own_tab(?array $viewer): void
     // 7.12.1: a new ask while an answer is shown too (it was only possible after the 10 minutes of the answer), within the
     // limit of asks a person an hour; how many are left, or when the next one is possible
     if (!$waiting) echo afpub_own_ask_form($owner, is_array($data));
-    if (is_array($data)) afpub_own_show($data);
+    if (is_array($data)) {
+        // 7.15.0 (IDEA-25): "My week" first, as the member set it in Privacy (0: not shown)
+        $weekMode = has_column('zs_web_members', 'af_week') ? (int) ($viewer['member']['af_week'] ?? 1) : 1;
+        if ($weekMode > 0) echo afpub_own_week($data, $weekMode);
+        afpub_own_show($data);
+    }
     echo '<p class="dim small">' . h(t('af_own_note')) . ' <a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_own_privacy')) . '</a></p></section>';
 }
 
@@ -63,6 +68,45 @@ function afpub_own_pager(int $page, int $pages, int $off, int $per, int $total, 
     unset($params[$key]);
     return '<div class="afpub-own-pages"><span class="dim small">' . h(t('af_own_range', fmt_num($off + 1), fmt_num(min($total, $off + $per)), fmt_num($total))) . '</span>'
         . pager($page, $pages, $params, $anchor, $key) . '</div>';
+}
+
+// 7.15.0 (IDEA-25): "My week" - the visits of the answer by the day they began, for the last 7 days ($mode 1) or this
+// week from Monday ($mode 2): how many began and how long they were, where the list comes from and how far back it goes
+function afpub_own_week(array $data, int $mode): string
+{
+    $visits = [];
+    $archive = false;
+    foreach ((array) ($data['accounts'] ?? []) as $a) {
+        if (!is_array($a) || !is_array($a['visits'] ?? null)) continue;
+        $archive = $archive || !empty($a['from_archive']);
+        foreach ($a['visits'] as $v) if (is_array($v) && is_string($v[0] ?? null) && strlen($v[0]) >= 10) $visits[] = [substr($v[0], 0, 10), (int) ($v[1] ?? 0)];
+    }
+    if (!$visits) return '';
+    $today = strtotime(date('Y-m-d') . ' 00:00:00');
+    $first = $mode === 2 ? $today - 86400 * ((int) date('N', $today) - 1) : $today - 6 * 86400;
+    $days = [];
+    for ($i = 0; $i < 7; $i++) $days[date('Y-m-d', $first + 86400 * $i)] = [0, 0];
+    $oldest = '';
+    foreach ($visits as [$d, $s]) {
+        if ($oldest === '' || $d < $oldest) $oldest = $d;
+        if (isset($days[$d])) {
+            $days[$d][0]++;
+            $days[$d][1] += max(0, $s);
+        }
+    }
+    $peak = max(1, max(array_column($days, 0)));
+    $out = '<section class="af-week" id="af-week"><h2>' . site_icon('calendar') . h(t('afw_title')) . ' <span class="dim small">' . h(t($mode === 2 ? 'afw_this_week' : 'afw_last7')) . '</span></h2><ol class="af-week-days">';
+    foreach ($days as $d => [$n, $s]) {
+        $t = strtotime($d . ' 00:00:00');
+        $future = $t > $today;
+        $out .= '<li class="' . ($t === $today ? 'today' : '') . ($future ? ' later' : '') . '" title="' . h(t('afw_day_tip', $d, $n, fmt_hours($s))) . '"><span class="wd">' . h(t('wd_' . date('w', $t)))
+            . ' ' . (int) date('j', $t) . '</span><svg class="bar" viewBox="0 0 10 48" preserveAspectRatio="none" aria-hidden="true"><rect y="' . (48 - ($future ? 0 : round(48 * $n / $peak))) . '" width="10" height="'
+            . ($future ? 0 : round(48 * $n / $peak)) . '"/></svg><strong>' . ($future ? '' : fmt_num($n)) . '</strong>'
+            . '<span class="dim small">' . ($n > 0 ? h(fmt_hours($s)) : '') . '</span></li>';
+    }
+    $out .= '</ol><p class="dim small">' . h(t($archive ? 'afw_src_archive' : 'afw_src_game')) . ' · ' . h(t('afw_range', $oldest));
+    if ($oldest > date('Y-m-d', $first)) $out .= ' · ' . h(t('afw_part'));
+    return $out . '</p></section>';
 }
 
 // the answer: each account with the parts the game allowed, then how long the data is kept

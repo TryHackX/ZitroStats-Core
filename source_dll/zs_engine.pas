@@ -490,6 +490,13 @@ type
     Present: array[1..MAX_PLAYERS] of Boolean;
   end;
 
+  { 7.14.0 (CMD-ZS-16): the counters of /zs_perf once a second }
+  TPerfSample = record
+    Ms, Events, Micros: Int64;
+    Dropped: LongInt;
+    Deferred: LongWord;
+  end;
+
   TZSEngine = class(TIdentityHost)
   private
     FThread: TEngineThread;
@@ -824,6 +831,7 @@ type
     procedure AfterProfileChange(Index: LongInt);
     { the achievements of the accounts of a run after a decision about it (zs_engine_climb.inc) }
     procedure ClimbRunAchievements(CR: PClimbRunRec);
+    procedure ClimbRecheckRecords(CR: PClimbRunRec);
     procedure AskRay(ProfileId: LongInt; X1, Y1, X2, Y2: Single);
     procedure EvRay(var E: TZSEvent);
 
@@ -1109,6 +1117,9 @@ type
     PerfTimerRuns: Int64;
     PerfTimerMicros: Int64;
     PerfTimerMaxMicros: Int64;
+    { 7.14.0 (CMD-ZS-16): the last 61 samples, one a second, for /zs_perf delta }
+    PerfRing: array[0..60] of TPerfSample;
+    PerfRingCount, PerfRingNext: LongInt;
     PerfMirrorSlices, PerfMirrorMaxMicros: Int64;
     PerfBatchMax: LongInt;
     Bal: TBalState;                 { team balance state (zs_engine_balance.inc) }
@@ -1336,6 +1347,8 @@ type
     procedure TeleRebuild(const Rows: TStringArray);
     function TeleTakeRebuild: Boolean;
     procedure TeleMapInfo(const MapName: AnsiString; out SetId: LongInt; out State: AnsiString);
+    { 7.14.0 (!routeinfo): the route of the splits of this map now (as a run keeps it in RouteId) }
+    function ClimbRouteNow: AnsiString;
     function TeleToday: LongInt;
     procedure TeleOnEvent(S: LongInt; var E: TZSEvent);
     procedure TeleRunFill(S: LongInt; var CR: TClimbRunRec);
@@ -1942,6 +1955,18 @@ begin
       Inc(PerfTimerMicros, T0);
       if T0 > PerfTimerMaxMicros then
         PerfTimerMaxMicros := T0;
+      { 7.14.0: a sample of the counters a second, for /zs_perf delta }
+      if (PerfRingCount = 0) or (MonoMs - PerfRing[(PerfRingNext + Length(PerfRing) - 1) mod Length(PerfRing)].Ms >= 1000) then
+      begin
+        PerfRing[PerfRingNext].Ms := MonoMs;
+        PerfRing[PerfRingNext].Events := PerfEvents;
+        PerfRing[PerfRingNext].Micros := PerfEventMicros;
+        PerfRing[PerfRingNext].Dropped := FEventsDropped;
+        PerfRing[PerfRingNext].Deferred := FDeferredOutputPolls;
+        PerfRingNext := (PerfRingNext + 1) mod Length(PerfRing);
+        if PerfRingCount < Length(PerfRing) then
+          Inc(PerfRingCount);
+      end;
     finally
       LeaveCriticalSection(StateLock);
     end;
@@ -2919,6 +2944,11 @@ begin
   { 7.5.0: a backup before an operation that never finished; the backups that expire, their list }
   WatchPendingBackup;
   BackupTimers(Today);
+  { the archive and the next season (7.5.0: also the website's "end the season now", RollSeasonNow).
+    7.14.0 (GAME-14): before the daily balance, so a balance due on the first day of the season (BalanceHour 0,
+    or a start after a break) charges the new season and leaves the archived one as it ended }
+  if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
+    RollSeasonNow;
   { with one database for several servers only one of them does it (zs_sqldb) }
   if (DB.Server.LastBalanceDay <> Today) and (H >= Cfg.BalanceHour) and FReady and not FReadOnly and
      ((SqlState = nil) or SqlJob(Self, 'balance', Today)) then
@@ -2951,10 +2981,6 @@ begin
     if DB.HideAfterDays > 0 then
       DB.RebuildRanks;
   end;
-
-  { the archive and the next season (7.5.0: also the website's "end the season now", RollSeasonNow) }
-  if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
-    RollSeasonNow;
 
   if (Cfg.InfoBroadcastSeconds > 0) and (Trim(Cfg.InfoBroadcastText) <> '') and
      (NowMs - FLastInfoMs >= Int64(Cfg.InfoBroadcastSeconds) * 1000) then

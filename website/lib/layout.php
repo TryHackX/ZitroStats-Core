@@ -7,7 +7,7 @@ function site_icon(string $key): string
     static $icons = [
         'home'=>'house', 'maps'=>'map', 'maplist'=>'list', 'allmaps'=>'folder-open', 'climbers'=>'mountain', 'recent'=>'person-running',
         'players'=>'user-group', 'weapons'=>'bullseye', 'seasons'=>'trophy', 'server'=>'server',
-        'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'search'=>'magnifying-glass',
+        'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'system'=>'heart-pulse', 'search'=>'magnifying-glass',
         'menu'=>'bars', 'prev'=>'chevron-left', 'next'=>'chevron-right', 'pending'=>'hourglass-half',
         'history'=>'clock-rotate-left', 'icons'=>'icons', 'account'=>'user', 'finish'=>'flag-checkered',
         'clock'=>'clock', 'timer'=>'stopwatch', 'percent'=>'percent', 'medal'=>'medal', 'target'=>'bullseye',

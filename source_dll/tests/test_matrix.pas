@@ -1298,6 +1298,59 @@ begin
   Result := Listed = Live;
 end;
 
+{ 7.15.0 (CMD-ZS-18): the preview of the pruning counts what Prune takes and changes nothing: 0/0, 90/0, 90/30 and
+  0/30 with the days on the border (30 days ago stays, 31 goes); no rival is counted inside a record that goes }
+function PMRivalSum(T: TPlayerMapTable): LongInt;
+var
+  i: LongInt;
+begin
+  Result := 0;
+  for i := 0 to T.Places - 1 do
+    if T.Items[i] <> nil then
+      Inc(Result, Length(T.Items[i]^.Rivals));
+end;
+
+procedure TestPrunePreview;
+const
+  CASES: array[0..3, 0..1] of LongInt = ((0, 0), (90, 0), (90, 30), (0, 30));
+  PLAYED: array[0..2] of Double = (1000, 970, 969);
+  FOUGHT: array[0..3] of Double = (1000, 970, 969, 0);
+var
+  LP: TLastPlayed;
+  T: TPlayerMapTable;
+  c, i, j, Place, Recs, Rivals, n, SumBefore, Got: LongInt;
+begin
+  LP := TLastPlayed.Create;
+  try
+    for c := 0 to High(CASES) do
+    begin
+      T := TPlayerMapTable.Create;
+      try
+        { accounts 1..9 (odd: last played at 1, even: at 1000), each on the map it last played at 1000, 970 or 969,
+          with four rivals met at 1000, 970, 969 and never }
+        for i := 1 to 9 do
+        begin
+          Place := T.Obtain(i, T.MapNumber('map' + IntToStr(i mod 3), True), PLAYED[i mod 3]);
+          for j := 0 to High(FOUGHT) do
+            PMRivalOf(T.Items[Place]^, 100 + j, 10)^.LastFight := FOUGHT[j];
+        end;
+        n := T.Count;
+        SumBefore := PMRivalSum(T);
+        Recs := T.PrunePreview(CASES[c, 0], CASES[c, 1], 1000, @LP.LastPlayed, Rivals);
+        Check(Format('7.15.0: the preview %d/%d changes nothing', [CASES[c, 0], CASES[c, 1]]),
+          (T.Count = n) and (PMRivalSum(T) = SumBefore));
+        Got := T.Prune(CASES[c, 0], CASES[c, 1], 1000, @LP.LastPlayed);
+        Check(Format('7.15.0: the preview %d/%d counts what Prune takes (%d records, %d rivals)', [CASES[c, 0], CASES[c, 1], Recs, Rivals]),
+          (Recs = Got) and (Rivals = 4 * T.Count - PMRivalSum(T)) and TableConsistent(T));
+      finally
+        T.Free;
+      end;
+    end;
+  finally
+    LP.Free;
+  end;
+end;
+
 procedure TestTableStress;
 var
   T: TPlayerMapTable;
@@ -2961,6 +3014,7 @@ begin
   TestStore(Base + PathDelim + 'matrix_store');
   TestDatabase(Base + PathDelim + 'matrix_db');
   TestTableStress;
+  TestPrunePreview;
   TestSync;
   TestConfig(ExpandFileName('..' + PathDelim + 'settings.example.ini'), Tmp);
   TestEngine(Base + PathDelim + 'matrix_engine');

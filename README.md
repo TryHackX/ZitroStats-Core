@@ -225,6 +225,7 @@ Commands work with `!` in the chat and with `/` as a command.
 | `!stats [p]`, `!statsi <pos>` | On Climb, points, maps, records and finishes. In combat modes, rank, tier, points, rating, K/D, accuracy, distances, matches and season. On Climb the position is a place of the PURE `!climbtop` list where the server does not count combat, of the points ranking where it does (as for every `i` command). |
 | `!otherstats [p]`, `!otherstatsi <pos>` | Detailed combat statistics include damage, healing, kits, rivals, movement, feats and objectives. On Climb with combat recording off, opens the climb profile. |
 | `!status [p]`, `!statusi <pos>` | Play time, protection days, account status and, for any player on the server, the statistics since joining; about a player who is not here it says so. On a climb server that does not count combat the time climbed in place of the play time and the protection |
+| `!session rate` | 7.14.0: the balance of this visit per hour of it (points, kills, deaths, rounds won; the time counts from joining, spectating too). Not on a climb server |
 | `!session [p]`, `!sessioni <pos>` | Statistics for the current visit. Climb shows timed attempts and finishes since joining with the current profile, time online, map and mode. Combat modes show kills, headshots, points, caps, wins and rounds. |
 | `!lastfight [1-3]` | Your own last deaths since you joined, 1 = the last of the 3 kept: who killed you with what, a timeline of the hits you took and dealt - the same cells both ways: zone, the distance from where the shot was fired, the flight time of the bullet, the speed of the one who was hit and a dodge estimate -, who hurt you, what you dealt and whether it killed - also after your death -, points and assists. See **The last fight** below |
 | `!rank [p]`, `!ranki <pos>` | Ranking position. On Climb the place and the points of PURE - the ranking of `!climbtop` and of the website - and next to them the place of the mode the player climbs in (SAVE, or COOP on a coop map) when it has points; the welcome line says the same |
@@ -372,8 +373,13 @@ Admin commands that take an account accept `#id`, an account number or the exact
 | `/zs_fixpoints`, `/zs_fixpoints apply` | The one-time repair of the points the daily balance and check points paid before 5.8 to accounts that only joined (see [Repairing the points paid before 5.8](#repairing-the-points-paid-before-58-zs_fixpoints)). Alone it only shows what would change: the accounts and points of each of the three rules and the 10 biggest changes. `apply` makes a `before-fix-points` backup, then lowers the points, lists every change in `logs/zitrostats/fixpoints-<date>.csv` and writes one line to `audit.log`. No `/yes`; it runs once: afterwards both forms only say when it ran (a second run would take back the check points paid out since) |
 | `/yes <password>`, `/no` | Confirm or cancel a pending operation |
 | `/zs_backup`, `/zs_backups`, `/zs_restore <file>` | Make a backup, list the 10 newest, restore one |
+| `/zs_backups plan` | 7.14.0: when the next automatic backup is due and the rules that keep them (a plan, not a check of the files) |
+| `/zs_fightbudget` | 7.14.0: the fight log against both limits - size (70% of `MaxSizeMB`) and age (`KeepDays`) -, which one trims first and whether trimming works |
 | `/zs_save` (`/zs_sync`), `/zs_reload`, `/zs_export` | Write changes now, reload `settings.ini`, write the JSON export now |
 | `/zs_suspects`, `/zs_perf` | Suspicious kill series; timing of the library |
+| `/zs_mirror` | 7.15.0: the copy to the website - building or writing a batch, the last good one, failures in a row, the next try, the live sample; no error text, address or query (the website copy only, not the game's own store) |
+| `/zs_matrixpreview [days] [map days]` | 7.15.0: what the pruning of the matrix would take today with these limits (`MatrixPruneDays` and `MatrixMapPruneDays` unless given): records, and the rivals of the records that stay. Counted only, once in 10 s |
+| `/zs_perf delta` | 7.14.0: the last minute of the library - events, average time, dropped events, deferred polls |
 | `/bal`, `/bal off`, `/bal on` | Team balance: the best change now (protected players only to even the numbers); pause or resume the automatic changes and the placing of joins |
 | `/mix` | New teams: a random line-up evened out for the best chances, different every time (see [Team balance](#team-balance)) |
 | `/swap <p> <p>`, `/move <p> <team>` | Swap two players, or move one to `alpha`, `bravo`, `charlie`, `delta` or `spec` (or `1`-`5`); `p` = slot number, `#id` or a part of the name (`/swap` takes one word per player, so a name with a space is given by its slot). A slot that does not exist or is empty, a name that fits nobody or several players, two players of the same team, a spectator - each is said in so many words |
@@ -602,7 +608,10 @@ Enable Climb in the `[Climb]` section of `settings.ini` to time runs on each map
 | `!topruns [save\|coop] [map] [page]` | Every saved run of a map, the fastest first: each timed finish with an account has its own entry, including repeats slower than the personal best, with the gap to the fastest run, the run number and the date; `?` waits for a check, `~` was replaced while waiting, rejected runs never show |
 | `!topmeall [save\|coop] [p] [page]`, `!mytimes` | The saved runs of a player (you without `p`) on the map that runs, the fastest first, below the best time, the place on the board and the gap to the record. `!topme` is this on a climb server with `TopCommand = map` (elsewhere it stays your place in the points ranking); `!mytimes` always |
 | `!wr [map]` | The record of a map and the second best |
+| `!mytimes recent [save\|coop]` | 7.15.0: your typical time on the map that runs: the median of your last 10 approved finishes on its route (a COOP run counts for its squad), the best of them, and once 20 are there how the 10 before compare. Only to you |
 | `!pb [save\|coop] [p]` | A player's best time on the map that runs: place, gap to the record, runs (COOP: a squad is one place) |
+| `!mapinfo attempts [map]` | 7.14.0: what counts as an attempt (`AttemptMinSeconds`, `AttemptMinDistance`, `AttemptsPerMinute`), with the attempts, finishes and restarts of the map |
+| `!routeinfo` | 7.14.0: the checkpoints and the tele set of the map now, and whether your best time (PURE, else SAVE) was made on them - whether the times compare |
 | `!mapinfo [map]` | Kind and difficulty (and the suggested one), attempts, finishes, resets, the players who tried and finished it in PURE, the time climbed, the first finish, the checkpoints |
 | `!climb [p]`, `!cstats [p]` | A player's climb: points and place, SAVE and coop points, the maps finished in any mode of those tried (each map once) and the records of every mode (with `RankedMaps = marked` of the maps that give points), the places 1-3 of every map and mode, attempts, resets, time climbed - the numbers of the profile on the website |
 | `!climbtop [save\|coop] [page]`, `!ctop` | The players by the points of their climb times |
@@ -612,6 +621,7 @@ Enable Climb in the `[Climb]` section of `settings.ini` to time runs on each map
 | `!randommapunplayed`, `!randomuncaped`, `!randomuncapedall`, `!randomuncapedhere`, `!randomunfinished`, `!randomeasy`, `!randomhard`, `!randomrated`, `!randomchase`, `!randomranked` (`!maprandomranked`) | A vote for a random map of the list that fits: you have no attempt there; you never finished it; nobody finished it; nobody of the players here finished it; you tried and never finished; difficulty 1-2; difficulty 3-6; 4 stars or more on the website; your best within 10% of the record; it gives points (`!rankedmaps`). The chat says why it was picked. Broken and coop maps and the current map are left out |
 | `!mapday [vote]`, `!daymap` | The map of the day and its board of today (PURE, the best time of every player); `vote` starts a vote for it |
 | `!coop [run]` | On a coop map the chain of the flag now; else the parts of the last coop run, or of a run |
+| `!coopme <run> <run>` | 7.14.0: your part of two approved COOP runs of one map side by side: share, time with the flag, passes, time |
 | `!race [wr\|pb\|off]`, `!trail [wr\|pb\|off]` | The race marker; the dots along the way of the record (or your best). Without its replay on the map they say so and show once there is one |
 | `!topby climbpoints` (`climbmaps`, `climbrecords`, `climbruns`, `climbfinishes`, `climbtime`) | The climb metrics of `!topby` (on a climb server only): the climbers who have it, a tie by the records and then the account number, with the columns of `!climbtop` |
 | `!r`, `!reset` | Start over (the saves go) |
@@ -625,6 +635,7 @@ Enable Climb in the `[Climb]` section of `settings.ini` to time runs on each map
 | `/climb_mintime <map> <seconds>` | Admin: a faster run of the map waits for a check |
 | `/climb_cp add [r]\|del <n>\|list\|clear` | Admin: the checkpoints of the map that runs |
 | `/climb_pending [page]`, `/climb_run <run>` | Admin: the runs that wait; one run with its marks, replay, demo and decision |
+| `/climb_pending age` | Admin, 7.14.0: how long the runs wait (up to 24 hours, older, the oldest) and how many have a replay |
 | `/climb_approve <run>`, `/climb_reject <run> [reason]`, `/climb_delrun <run>` | Admin: decide a run (not with `ReviewSource = web`) |
 | `/climb_ghost [on\|off]` | Admin: the ghost of the record |
 

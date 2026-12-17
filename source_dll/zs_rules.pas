@@ -25,6 +25,8 @@ const
   CHECKPOINTS_MAX_DAILY = 25;
   CHECKPOINTS_TAKE_DAILY = 50;
   ACH_COUNT = 57;
+  { 7.14.0: "an approved record", taken back when the last approved record of the account goes }
+  ACH_RECORD_BREAKER = 57;
   { the achievements of a climb server, ACH_CLIMB_FIRST .. ACH_COUNT (7.0): the other servers leave them out of
     their lists }
   ACH_CLIMB_FIRST = 51;
@@ -62,7 +64,7 @@ function FamilyFor(const Cfg: TZSConfig; GameStyle: LongInt): LongInt;
 
 procedure RollPeriods(var P: TPlayerProfile; T: TDateTime);
 procedure RollSeason(var P: TPlayerProfile; SeasonId: LongInt);
-function AddPoints(DB: TStatsDB; Index, Delta, Floor: LongInt): LongInt;
+function AddPoints(DB: TStatsDB; Index, Delta, Floor: LongInt; SeasonFloor: Boolean = False): LongInt;
 procedure AddActivity(DB: TStatsDB; Index, GameStyle, Kills, Deaths, Caps, Wins, Loses, Draws, Headshots: LongInt;
   Seconds: Int64);
 procedure NoteProtectionActivity(DB: TStatsDB; Index: LongInt; const Cfg: TZSConfig);
@@ -85,6 +87,9 @@ procedure StartSeason(DB: TStatsDB; const Cfg: TZSConfig);
 
 function HasAchievement(const P: TPlayerProfile; Id: LongInt): Boolean;
 function CheckAchievements(DB: TStatsDB; Index, Rank: LongInt): TIntArray;
+{ 7.14.0: takes Record Breaker back from an account none of whose approved runs holds a record any more (a run
+  of it rejected or deleted); True when it did }
+function RecheckRecordBreaker(DB: TStatsDB; Index: LongInt): Boolean;
 function AchievementName(Id: LongInt): AnsiString;
 { an achievement a server shows: the climb ones on a climb server only, and there (7.9.0) only those when it counts
   no combat (Combat = False: CountCombatStats = 0); their number there }
@@ -180,7 +185,7 @@ begin
   P.SeasonTime := 0;
 end;
 
-function AddPoints(DB: TStatsDB; Index, Delta, Floor: LongInt): LongInt;
+function AddPoints(DB: TStatsDB; Index, Delta, Floor: LongInt; SeasonFloor: Boolean): LongInt;
 var
   P: PPlayerProfile;
   Old, New: Int64;
@@ -206,7 +211,12 @@ begin
   RollSeason(P^, DB.Server.SeasonId);
   for k := 0 to 2 do
     Inc(P^.Period[k].PointsDelta, Result);
-  Inc(P^.SeasonPoints, Result);
+  { 7.14.0 (GAME-14): the daily balance never takes the points of the season below 0 (an account already
+    below 0 loses nothing more of them) }
+  if SeasonFloor and (Result < 0) then
+    P^.SeasonPoints := Max(Min(P^.SeasonPoints, 0), P^.SeasonPoints + Result)
+  else
+    Inc(P^.SeasonPoints, Result);
   DB.Touch(Index);
   DB.RefreshRanks(Index);
 end;
@@ -561,7 +571,7 @@ begin
     end;
     for i := 0 to DB.ProfileCount - 1 do
       if (Plan[i] > 0) and (DB.Profiles[i] <> nil) then
-        Inc(Rep.Collected, -AddPoints(DB, i, -Plan[i], Cfg.BalanceFloorPoints));
+        Inc(Rep.Collected, -AddPoints(DB, i, -Plan[i], Cfg.BalanceFloorPoints, True));
     Rep.Paid := Distribute(DB, Recipients, Rep.Collected, Cfg.BalanceMaxPayout);
   end;
 
@@ -620,7 +630,7 @@ begin
           Part := Min((Int64(DB.Profiles[i]^.Points - Cfg.BalanceFloorPoints) * Take) div Excess, CHECKPOINTS_TAKE_DAILY);
           if Part > 0 then
           begin
-            Taken[i] := -AddPoints(DB, i, -Part, Cfg.BalanceFloorPoints);
+            Taken[i] := -AddPoints(DB, i, -Part, Cfg.BalanceFloorPoints, True);
             Inc(Rep.CheckTaken, Taken[i]);
           end;
         end;
@@ -636,7 +646,7 @@ begin
             i := Recipients[k];
             if (Taken[i] < CHECKPOINTS_TAKE_DAILY) and (DB.Profiles[i]^.Points > Cfg.BalanceFloorPoints) then
             begin
-              Part := -AddPoints(DB, i, -1, Cfg.BalanceFloorPoints);
+              Part := -AddPoints(DB, i, -1, Cfg.BalanceFloorPoints, True);
               Inc(Taken[i], Part);
               Inc(Rep.CheckTaken, Part);
             end;
@@ -683,7 +693,7 @@ begin
               Rep.CheckWaiting);
             if Part <= 0 then
               Continue;
-            Part := -AddPoints(DB, i, -Part, Cfg.BalanceFloorPoints);
+            Part := -AddPoints(DB, i, -Part, Cfg.BalanceFloorPoints, True);
             Inc(Taken[i], Part);
             Inc(Rep.CheckForced, Part);
             Dec(Rep.CheckWaiting, Part);
@@ -1296,6 +1306,29 @@ begin
     end;
   if Length(Result) > 0 then
     DB.Touch(Index);
+end;
+
+function RecheckRecordBreaker(DB: TStatsDB; Index: LongInt): Boolean;
+var
+  P: PPlayerProfile;
+  k, n: LongInt;
+begin
+  Result := False;
+  if not DB.Valid(Index) then
+    Exit;
+  P := DB.Profiles[Index];
+  if not HasAchievement(P^, ACH_RECORD_BREAKER) or (ClimbAchOf(DB, P^.ID).Records > 0) then
+    Exit;
+  n := 0;
+  for k := 0 to High(P^.Achievements) do
+    if P^.Achievements[k].Id <> ACH_RECORD_BREAKER then
+    begin
+      P^.Achievements[n] := P^.Achievements[k];
+      Inc(n);
+    end;
+  SetLength(P^.Achievements, n);
+  DB.Touch(Index);
+  Result := True;
 end;
 
 { ---------------- match ratings ---------------- }

@@ -602,7 +602,8 @@ function af_page_overview(): void
         echo '</tbody></table></div>';
     }
     echo '</section>';
-    $countries = af_countries(30, 10);
+    // 7.15.0 (IDEA-16): the small countries together, so no small group stands alone
+    $countries = array_slice(af_country_groups(af_countries(30)), 0, 12);
     echo '<section class="card"><h2>' . site_icon('map_pin') . '<a href="' . h(af_url('afactivity', ['tab' => 'places'])) . '">' . h(t('af_card_countries')) . '</a></h2>'
         . af_lead('af_card_countries_lead');
     af_country_table($countries, false);
@@ -791,6 +792,9 @@ function af_country_table(array $rows, bool $full): void
     foreach ($rows as $r) {
         $c = (string) $r['country'] !== '' ? (string) $r['country'] : '—';
         $link = $full && $c !== '—' ? '<a href="' . h(af_url('afactivity', ['tab' => 'places', 'country' => $c, 'span' => get_str('span', 3)])) . '">' . country_abbr($c) . '</a>' : country_abbr($c);
+        // 7.15.0 (IDEA-16): the group of the small countries, the visits without a place
+        if ($c === '*') $link = '<span title="' . h(t('af_cg_other_tip', AF_COUNTRY_MIN)) . '">' . h(t('af_cg_other', (int) $r['groups'])) . '</span>';
+        elseif ($c === '—' && !$full) $link = h(t('af_cg_unknown'));
         echo '<tr><td class="cell-main">' . $link . '</td><td class="r">' . fmt_num((int) $r['accounts']) . '</td><td class="r">' . fmt_num((int) $r['visits']) . '</td>'
             . ($full ? '<td class="r">' . h(fmt_hours((int) $r['seconds'])) . '</td>' : '') . '<td class="af-share">' . bar_svg((int) $r['visits'], $max)
             . ' <span class="small">' . fmt_num(100 * (int) $r['visits'] / $total, 1) . ' %</span></td>'
@@ -1556,6 +1560,49 @@ function af_activity_days(): void
     if ($meta['cut'] > 0) echo '<p class="dim small">' . h(t('af_days_cut_note', $meta['full_from'], $meta['cut'])) . '</p>';
     if ((int) ($meta['gap2']['accounts'] ?? 0) > 0) echo '<p class="dim small">' . h(t('af_days_gap2_note', (int) $meta['gap2']['accounts'], (string) $meta['gap2']['from_day'], (string) $meta['gap2']['to_day'])) . '</p>';
     echo '<p class="dim small">' . h(t('af_days_server_note')) . '</p></section>';
+    // 7.15.0 (IDEA-13, IDEA-14)
+    echo af_returns_card($meta) . af_visit_length_card($meta);
+}
+
+// 7.15.0 (IDEA-13): the returns of the new accounts by the week of their first day
+function af_returns_card(array $meta): string
+{
+    $rows = af_cohorts($meta['full_from'] !== '' ? $meta['full_from'] : $meta['since']);
+    $out = '<section class="card" id="af-returns"><h2>' . site_icon('players') . h(t('af_ret_title')) . '</h2>' . af_lead('af_ret_lead');
+    if (!$rows) return $out . af_empty('af_ret_none') . '</section>';
+    $out .= '<div class="scroll"><table class="list compact af-table af-cohorts"><thead><tr><th>' . h(t('af_ret_week')) . '</th><th class="r">' . h(t('af_ret_new'))
+        . '</th><th class="r">' . h(t('af_ret_d', 1)) . '</th><th class="r">' . h(t('af_ret_d', 7)) . '</th><th class="r">' . h(t('af_ret_d', 30)) . '</th></tr></thead><tbody>';
+    foreach ($rows as $r) {
+        $out .= '<tr><td class="nowrap mono">' . h($r['week']) . '</td><td class="r">' . fmt_num($r['n']) . '</td>';
+        foreach ([1, 7, 30] as $d) {
+            $s = $r['share'][$d];
+            $out .= $s === null ? '<td class="r dim" title="' . h($r['n'] < AF_COHORT_MIN ? t('af_ret_small', AF_COHORT_MIN) : t('af_ret_young')) . '">—</td>'
+                : '<td class="r cohort-cell s' . min(9, (int) floor(10 * $s)) . '"><strong>' . fmt_num(100 * $s, 0) . '%</strong><span class="dim small">' . fmt_num($r['back'][$d]) . '/' . fmt_num($r['n']) . '</span></td>';
+        }
+        $out .= '</tr>';
+    }
+    return $out . '</tbody></table></div></section>';
+}
+
+// 7.15.0 (IDEA-14): more visits or longer visits - the weeks with the quartiles of a visit and the change of the time split
+function af_visit_length_card(array $meta): string
+{
+    $rows = af_visit_weeks();
+    $out = '<section class="card" id="af-visit-length"><h2>' . site_icon('clock') . h(t('af_vl_title')) . '</h2>' . af_lead('af_vl_lead');
+    if (!$rows) return $out . af_empty('af_none_visits') . '</section>';
+    $gap = $meta['gap2'] ?? [];
+    $hours = static fn(?float $s): string => $s === null ? '—' : ($s >= 0 ? '+' : '−') . fmt_num(abs($s) / 3600, 1) . ' h';
+    $out .= '<div class="scroll"><table class="list compact af-table"><thead><tr><th>' . h(t('af_ret_week')) . '</th><th class="r">' . h(t('af_col_visits')) . '</th><th class="r">'
+        . h(t('af_vl_median')) . '</th><th class="r">' . h(t('af_vl_quart')) . '</th><th class="r">' . h(t('af_col_time')) . '</th><th class="r">' . h(t('af_vl_by_count'))
+        . '</th><th class="r">' . h(t('af_vl_by_length')) . '</th></tr></thead><tbody>';
+    foreach ($rows as $r) {
+        $end = date('Y-m-d', strtotime($r['week'] . ' 00:00:00') + 6 * 86400);
+        $broken = !empty($gap['from_day']) && (string) $gap['from_day'] <= $end && (string) ($gap['to_day'] ?? '') >= $r['week'];
+        $out .= '<tr><td class="nowrap mono">' . h($r['week']) . ($broken ? ' <span class="badge warn" title="' . h(t('af_vl_gap_tip')) . '">!</span>' : '') . '</td><td class="r">'
+            . fmt_num($r['visits']) . '</td><td class="r mono">' . h(fmt_hours($r['med'])) . '</td><td class="r mono dim">' . h(fmt_hours($r['q1']) . '–' . fmt_hours($r['q3']))
+            . '</td><td class="r">' . h(fmt_hours($r['seconds'])) . '</td><td class="r mono">' . h($hours($r['by_count'])) . '</td><td class="r mono">' . h($hours($r['by_length'])) . '</td></tr>';
+    }
+    return $out . '</tbody></table></div><p class="dim small">' . h(t('af_vl_note')) . '</p></section>';
 }
 
 function af_activity_places(): void

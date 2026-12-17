@@ -1092,6 +1092,69 @@ begin
     Result := 'Alpha or Bravo';
 end;
 
+{ 7.14.0 (CMD-ZS-17): /zs_backups plan - when the next automatic backup is due and which rules keep the backups;
+  a plan only, it does not say a file is there (/zs_backups lists them) }
+procedure BackupPlanLines(E: TZSEngine; Slot: LongInt);
+var
+  Next: Double;
+  Line, Keep, Days: AnsiString;
+begin
+  if E.Cfg.AutoBackupDays <= 0 then
+    Line := 'Automatic backups: off (AutoBackupDays = 0)'
+  else
+  begin
+    Next := E.DB.Server.LastAutoBackup + E.Cfg.AutoBackupDays - Now;
+    if E.FBackupInFlight then
+      Line := Format('Auto every %d day(s) | being written now', [E.Cfg.AutoBackupDays])
+    else if (E.DB.Server.LastAutoBackup <= 0) or (Next <= 0) or (E.DB.Server.LastAutoBackup > Now + 1) then
+      Line := Format('Auto every %d day(s) | the next one is due now', [E.Cfg.AutoBackupDays])
+    else
+      Line := Format('Auto every %d day(s) | next in %s', [E.Cfg.AutoBackupDays,
+        FormatDurationShort(Round(Next * 86400))]);
+  end;
+  E.Say(Slot, Line, CLR_HINT);
+  Keep := Format('keep the newest %d automatic', [E.Cfg.BackupKeep]);
+  if E.Cfg.BackupDays > 0 then
+    Days := Format('others go after %d days (the newest 5 stay)', [E.Cfg.BackupDays])
+  else
+    Days := 'others stay';
+  E.Say(Slot, Keep + ' | ' + Days, CLR_HINT);
+  if (zlBackupKeep in E.Cfg.LimitBad) or (zlBackupDays in E.Cfg.LimitBad) then
+    E.Say(Slot, 'Deleting is paused: a value is wrong (' + E.Cfg.LimitErrors + ').', CLR_WARN);
+end;
+
+{ 7.15.0 (CMD-ZS-18) /zs_matrixpreview [days] [map days]: the settings MatrixPruneDays and MatrixMapPruneDays unless given }
+var
+  MatrixPreviewAt: Int64 = 0;
+
+procedure MatrixPreviewLine(E: TZSEngine; Slot: LongInt; const W: TStringArray);
+var
+  Days, MapDays, Recs, Rivals: LongInt;
+begin
+  Days := E.Cfg.MatrixPruneDays;
+  MapDays := E.Cfg.MatrixMapPruneDays;
+  if (Length(W) > 1) and not TryStrToInt(W[1], Days) or (Length(W) > 2) and not TryStrToInt(W[2], MapDays) or
+    (Days < 0) or (MapDays < 0) or (Days > 36500) or (MapDays > 36500) then
+  begin
+    E.Say(Slot, 'Usage: /zs_matrixpreview [days] [map days] (0 = that limit off)', CLR_WARN);
+    Exit;
+  end;
+  if not E.Cfg.MatrixEnabled then
+  begin
+    E.Say(Slot, 'The matrix is off here ([Matrix] Enabled).', CLR_WARN);
+    Exit;
+  end;
+  if (MatrixPreviewAt > 0) and (MonoMs - MatrixPreviewAt < 10000) then
+  begin
+    E.Say(Slot, 'Once in 10 s: try again in a moment.', CLR_WARN);
+    Exit;
+  end;
+  MatrixPreviewAt := MonoMs;
+  Recs := E.DB.PreviewPlayerMaps(Days, MapDays, Rivals);
+  E.Say(Slot, Format('Matrix preview %d/%d days | records %d of %d | of the rest %d rivals | nothing removed',
+    [Days, MapDays, Recs, E.DB.PM.Count, Rivals]), CLR_OBJECTIVE);
+end;
+
 function TZSEngine.AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
 var
   Cmd, Arg, Why, Who: AnsiString;
@@ -1139,6 +1202,8 @@ begin
       Say(Slot, '[ZitroStats] Writing a backup; you hear when it is done.', CLR_HINT);
     end;
   end
+  else if (Cmd = 'zs_backups') and SameText(Arg, 'plan') then
+    BackupPlanLines(Self, Slot)
   else if Cmd = 'zs_backups' then
   begin
     L := ListBackups(BackupDir);
@@ -1435,6 +1500,15 @@ begin
       Say(Slot, 'limits of deleting with a wrong value (nothing more is deleted by them; after /zs_reload the value ' +
         'before stays): ' + Cfg.LimitErrors, CLR_WARN);
   end
+  { 7.14.0 (CMD-ZS-15) }
+  else if Cmd = 'zs_fightbudget' then
+    FightBudgetLines(Self, Slot)
+  { 7.15.0 (CMD-ZS-19): the copy to the website, without waiting for the database }
+  else if Cmd = 'zs_mirror' then
+    Say(Slot, MirrorStatusLine(Self, MonoMs), CLR_OBJECTIVE)
+  { 7.15.0 (CMD-ZS-18): what the pruning of the matrix would take today, counted only (once in 10 s) }
+  else if Cmd = 'zs_matrixpreview' then
+    MatrixPreviewLine(Self, Slot, W)
   else
     Result := False;
 end;

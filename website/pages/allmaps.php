@@ -151,10 +151,9 @@ function page_allmaps(): void
             ? '<img class="thumb card-thumb" src="' . h($thumb) . '" width="' . ALLMAPS_THUMB . '" height="' . (int) round(ALLMAPS_THUMB * THUMB_RATIO)
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
-        // 7.5.0: a link only to the page of a map with statistics, as on the map rotation; the others are plain names
-        $caption = isset($profiles[$lower])
-            ? '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower]])) . '" title="' . h($name . ' · ' . t('allmaps_stats')) . '">' . h($name) . '</a>'
-            : h($name);
+        // 7.13.0: every map links to its page, as on the map rotation (one without statistics opens its file's page)
+        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
+            . (isset($profiles[$lower]) ? ' title="' . h($name . ' · ' . t('allmaps_stats')) . '"' : '') . '>' . h($name) . '</a>';
         $in = $rotation !== null && isset($rotation[$lower]);
         $request = $requests[$lower] ?? null;
         $badges = '';

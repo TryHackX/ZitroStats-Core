@@ -1,6 +1,6 @@
-# ZitroStats 7.13.0 - Statistics reference
+# ZitroStats 7.15.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.13.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.15.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -893,7 +893,7 @@ On a Climb server that does not count combat (`[Climb] CountCombatStats = 0`, si
 
 ### Seasons: !topseason and !seasons
 
-Seasons run when `[Seasons] Enabled = 1`: a calendar month (`Length = monthly`) or `Days` days (`Length = days`). When a new season starts, the season counters of every account start again from 0 at once.
+Seasons run when `[Seasons] Enabled = 1`: a calendar month (`Length = monthly`) or `Days` days (`Length = days`). When a new season starts, the season counters of every account start again from 0 at once. 7.14.0: on the first day of a month the new season starts before the daily balance of `[Inactivity]`, so that balance is charged to the new season, and a loss of the daily balance never takes the points of a season below 0.
 
 `!topseason` (running season): header `Season <id> - ends <date> [Page p/P]`. Candidates: accounts with activity in this season (season play time above 0), sorted by season points (equal: older account first). `Nobody has played in this season yet.` if empty.
 
@@ -1113,6 +1113,8 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 - `Hot spot 1..3: <upper|central|lower> <left|middle|right> part of the map - <k> kills made there, <d> deaths`: the three busiest single cells.
 - `Nobody has died on <map> yet.` when the map has no cells.
 
+On the website (7.15.0) the map page draws the same cells over the picture of the map: kills and deaths on one scale, so the two pictures compare, the eight busiest squares numbered, and under them a table of those squares (kills, deaths, their shares) with the totals.
+
 ### !topmaps and !topmapsby
 
 `!topmapsby help` suggests metrics for the current game mode. Use `!topmapsby help all` to see every historical map metric.
@@ -1133,7 +1135,13 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 
 On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Caps`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most caps first` (`!topmaps`, `capsdesc`), `fewest caps first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
 
+`!mytimes recent [save|coop]` (Climb, 7.15.0) says `<MODE> <map> | last <n> | median <t> | best of them <t>` for the newest 10 approved finishes of the player on the route of now (a run of another known route is left out; a COOP run counts for each of its squad; ties of date: the higher run number first), and with 20 ` | the 10 before <+/-t>` (the median of the 10 before minus this one: + means the 10 before were slower). Until then a hint says when the comparison comes. The website shows the median of the newest 10 approved finishes of the mode (every route) as the typical time next to the best (own times of a map, the runs of a player).
+
+A run that beats the player's best (7.15.0) keeps for good the run and the time it beat (`prev_run`, `prev_best`) and the splits of that run (`prev_splits`): the run's page shows the gain on each part. A map without checkpoints is cut into five parts of the way: the time the run first got 20, 40, 60, 80% of the way from its start to its finish in a straight line (`auto_splits`, from the frames of the run; none when the way is under 100 px). A later best does not change what an earlier one keeps.
+
 ### !showtele and !tplist
+
+`!mapinfo attempts [map]` (Climb, 7.14.0) says `Climb attempts: <map>` with `Attempts <a> | finishes <f> | restarts (R) <r>`, what makes an attempt (`An attempt: after <s> s` and `or <d> px from the start` with `[Climb] AttemptMinDistance`, `at most <n> a minute` or `no limit a minute`, `a finish always counts`) and `A quick R adds a restart, not an attempt.` `!routeinfo` names the checkpoints and the tele set of the map now (`<map>: <n> checkpoint(s) | tele set #<id> (<state>)` or `no tele set`) and whether the player's best time (PURE, else SAVE) was made on them: `same route - the times compare` or `had other <checkpoints, tele set or both> - compare with care`. `!coopme <run> <run>` puts the player's part of two approved COOP runs of one map side by side: share, time with the flag, passes and time. `!session rate` (not on a climb server) divides the balance of this visit by its hours: points, kills, deaths, rounds won. `/climb_pending age` counts the waiting runs up to 24 hours and older, names the oldest and how many have a replay file. `/zs_perf delta` gives the last minute of the engine (one sample a second): events, the average time of one, dropped events, deferred polls. `/zs_backups plan` says when the next automatic backup is due and which rules keep them. `/zs_fightbudget` sets the fight log against both limits (size from 70% of `[FightLog] MaxSizeMB`, age from `KeepDays`), names the one that trims first and whether trimming works.
 
 `!tplist` (Climb, 7.13.0) starts with `Tele on <map>, set #<n>: <t> tunnels, <p> pads. K = <key>, F = with the flag only, N = without the flag only, x = speed multiplier`, then the tunnels four cells a line (at most 160 characters): `A:IN` and `A:OUT` with X and Y (the middle of the entry, the exit; a two-way tunnel has `B1` and `B2`), and the marks `K` (set off by the key), `F` or `N` and `x<k>` (a speed multiplier other than 1). Then `Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle` and the pads: the name, X and Y of the middle, the angle, the power or `x<k>`, the marks. Without objects: `No tele objects on this map.`
 
@@ -1272,7 +1280,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.13.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.15.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1321,7 +1329,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.13.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.15.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -1747,7 +1755,7 @@ Achievements need `[Achievements] Enabled = 1`. The code checks them for an acco
 | 54 | Hundred Summits | 100 maps finished | Climb maps with a time on the board >= 100 |
 | 55 | Purist | 10 maps in PURE | Climb maps with a PURE time >= 10 |
 | 56 | Pioneer | first ever on a map | The account made the first finish of a climb map |
-| 57 | Record Breaker | an approved record | Approved runs that set a record >= 1 |
+| 57 | Record Breaker | an approved record | Approved runs that set a record >= 1; 7.14.0: taken back when a run is rejected or deleted and no approved record is left |
 
 51-57 are climb goals: they are checked after a finish and after a run is approved, and they show and count only on a climb server (there the total is 57).
 
@@ -2043,6 +2051,7 @@ Other functions: `ZS_Is_Ready` (1 after loading), `ZS_Get_Api_Version` (29 since
 - **A row** (`zs_fights`, one a death, numbered per server; the numbers only grow): `at_time`, `map_name`, `victim_id` / `victim_name` and `killer_id` / `killer_name` (the account, 0 = none; the name at the death), `kind` (1 enemy, 2 teammate, 5 the killer left), `weapon` (the game's number, 255 fists, -1 none), `flags` (1 counted by the statistics, 2 a hit after the killer's death, 4 distance estimated, 8 zone estimated, 16 vest, 32 bots took part), `zone` of the hit that killed (0 head, 1 body, 2 legs, 3 not told, -1 none), `dist_px` (14 px = 1 m) and `flight_ms` (65535 = not known), `dodge` (its class, 0 = none), `lost` / `gained` (the points of the victim and of the killer), `assists`, `life_ms`, `events` and `missed` (of the record), `bytes` and `detail`.
 - **The record** (`detail`, format 1): who took part (account, name; bot, teammate, killer, assist), then the events from `[LastFight] BeforeSeconds` (10) before the death to `AfterSeconds` (4) after it: every hit and kill with its time, who, the weapon, the zones, damage and health, distance, flight, speed and dodge, and the notes of the HUD with their points - what `!lastfight` shows, for every death and not only the last one.
 - **Limits.** `KeepDays` (90; 1-365) and `MaxSizeMB` (256; 64-16384): the log counts what it wrote (`SUM(bytes)` + 400 bytes a fight) and deletes the oldest fights while that passes 70% of `MaxSizeMB` or they are older than `KeepDays`, a few hundred at each pass of the copy. `/zs_status` shows the fights, the size, the oldest and the lost ones (refused by the database, or past the 2000 that wait while it is away).
+- **On the map page (7.15.0).** Of the newest 50 000 fights of the server, those of the map: how far they ended (0-5, 5-10, 10-20, 20-30, 30-50, 50-75, 75-100 and 100+ m; measured and estimated apart, unknown counted aside) and the zone of the hit that ended them (head, body, legs on a figure; estimated apart, not told aside). Shown from 20 fights, the zones from 20 told.
 - **Accounts.** A merge, a reset of a player (his fights keep his name without the account) and a reset of all players or of the server (the fights before it are deleted) reach the fights already written (`zs_fight_accounts`); the website reads from it the account a fight names now.
 
 ---

@@ -213,7 +213,8 @@ function page_maplist(): void
     foreach ($visible as ['id'=>$id,'pos'=>$rank,'row'=>$r,'rev'=>$rev]) {
         $name = $registered[$id][mb_strtolower($r['name'])] ?? null;
         $caption = '<strong>'.h($r['name']).'</strong>';
-        if ($name !== null) $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name])).'">'.$caption.'</a>';
+        // 7.13.0: every map of the rotation links to its page (one without statistics opens its file's page)
+        $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name ?? $r['name']])).'">'.$caption.'</a>';
         $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption
             .tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
             .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).list_add_button((int)$id,$r['name']).'</span>';

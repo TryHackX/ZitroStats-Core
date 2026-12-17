@@ -43,7 +43,7 @@
 1|1|Survival: !stats for rounds and combat, !session for this visit, !top for points.
 1|1|--------------------------------------------- Profile ----------------------------------------------
 1|1|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
-1|1|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p]
+1|1|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p|rate]
 1|1|!sessioni n*
 1|1|--------------------------------------------- Rankings ---------------------------------------------
 1|1|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme
@@ -208,7 +208,7 @@
 1|3|Deathmatch: !stats for combat, !session for this visit, !top for points.
 1|3|--------------------------------------------- Profile ----------------------------------------------
 1|3|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
-1|3|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p]
+1|3|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p|rate]
 1|3|!sessioni n*
 1|3|--------------------------------------------- Rankings ---------------------------------------------
 1|3|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme

@@ -205,6 +205,8 @@ type
       for MapDays days, and the rival entries not fought for MapDays days of the records that stay;
       returns how many records }
     function Prune(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc): LongInt;
+    { 7.15.0 (CMD-ZS-18): what Prune would take, counted only: the records, and the rivals of the records that stay }
+    function PrunePreview(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc; out Rivals: LongInt): LongInt;
     { what the records take in memory, roughly: the records with their lists and texts, not the
       indexes of the table (/zs_status) }
     function ApproxBytes: Int64;
@@ -1441,6 +1443,41 @@ begin
   end;
 end;
 
+{ 7.15.0 (CMD-ZS-18): the conditions of Prune, apart, so a preview counts by the same ones }
+function PMRecordGoes(const R: TPlayerMapStats; AccountLast, NowT: Double; Days, MapDays: LongInt): Boolean;
+begin
+  Result := ((Days > 0) and ((AccountLast <= 0) or (NowT - AccountLast > Days))) or
+    ((MapDays > 0) and (R.LastPlayed > 0) and (NowT - R.LastPlayed > MapDays));
+end;
+
+function PMRivalGoes(LastFight, NowT: Double; MapDays: LongInt): Boolean;
+begin
+  Result := (MapDays > 0) and (LastFight > 0) and (NowT - LastFight > MapDays);
+end;
+
+function TPlayerMapTable.PrunePreview(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc;
+  out Rivals: LongInt): LongInt;
+var
+  i, k: LongInt;
+  R: PPlayerMapStats;
+begin
+  Result := 0;
+  Rivals := 0;
+  if ((Days <= 0) and (MapDays <= 0)) or not Assigned(LastPlayed) then
+    Exit;
+  for i := 0 to FCount - 1 do
+    if FRecs[i] <> nil then
+    begin
+      R := FRecs[i];
+      if PMRecordGoes(R^, LastPlayed(R^.AccountId), NowT, Days, MapDays) then
+        Inc(Result)
+      else if MapDays > 0 then
+        for k := 0 to High(R^.Rivals) do
+          if PMRivalGoes(R^.Rivals[k].LastFight, NowT, MapDays) then
+            Inc(Rivals);
+    end;
+end;
+
 function TPlayerMapTable.Prune(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc): LongInt;
 var
   i, k, n: LongInt;
@@ -1459,8 +1496,7 @@ begin
       T := LastPlayed(R^.AccountId);
       { a player who stays keeps a record per map he ever played on, and every rival he ever met,
         unless MapDays > 0: then the maps he left and the rivals he no longer meets go as well }
-      if ((Days > 0) and ((T <= 0) or (NowT - T > Days))) or
-        ((MapDays > 0) and (R^.LastPlayed > 0) and (NowT - R^.LastPlayed > MapDays)) then
+      if PMRecordGoes(R^, T, NowT, Days, MapDays) then
       begin
         if Result >= Length(L) then
           SetLength(L, Result * 2 + 64);
@@ -1471,7 +1507,7 @@ begin
       begin
         n := 0;
         for k := 0 to High(R^.Rivals) do
-          if (R^.Rivals[k].LastFight <= 0) or (NowT - R^.Rivals[k].LastFight <= MapDays) then
+          if not PMRivalGoes(R^.Rivals[k].LastFight, NowT, MapDays) then
           begin
             if n <> k then
               R^.Rivals[n] := R^.Rivals[k];

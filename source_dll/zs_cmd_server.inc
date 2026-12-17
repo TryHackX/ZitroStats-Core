@@ -509,6 +509,34 @@ begin
     Out(E, Slot, Format('... and %d older ones in logs/zitrostats/suspicious.log.', [E.Suspects.Count - SHOWN]), CLR_HINT);
 end;
 
+{ 7.14.0 (CMD-ZS-16): /zs_perf delta - the last minute of the engine (its samples once a second) }
+procedure CmdPerfDelta(E: TZSEngine; Slot: LongInt);
+var
+  NewI, OldI: LongInt;
+  Ev, Us: Int64;
+  Dropped, Deferred: Int64;
+  Clr: LongInt;
+begin
+  if E.PerfRingCount < 2 then
+  begin
+    Out(E, Slot, 'No samples yet: try again in a minute.', CLR_HINT);
+    Exit;
+  end;
+  NewI := (E.PerfRingNext + Length(E.PerfRing) - 1) mod Length(E.PerfRing);
+  OldI := (E.PerfRingNext + Length(E.PerfRing) - E.PerfRingCount) mod Length(E.PerfRing);
+  Ev := E.PerfRing[NewI].Events - E.PerfRing[OldI].Events;
+  Us := E.PerfRing[NewI].Micros - E.PerfRing[OldI].Micros;
+  Dropped := Int64(E.PerfRing[NewI].Dropped) - E.PerfRing[OldI].Dropped;
+  Deferred := Int64(E.PerfRing[NewI].Deferred) - Int64(E.PerfRing[OldI].Deferred);
+  if Dropped > 0 then
+    Clr := CLR_WARN
+  else
+    Clr := CLR_GOOD;
+  Out(E, Slot, Format('%d s | %d events | avg %s ms | dropped +%d | deferred polls +%d',
+    [Round((E.PerfRing[NewI].Ms - E.PerfRing[OldI].Ms) / 1000), Ev, FloatStr(SafeDivD(Us, Ev) / 1000, 3), Dropped,
+     Deferred]), Clr);
+end;
+
 procedure CmdPerf(E: TZSEngine; Slot: LongInt);
 var
   L: AnsiString;

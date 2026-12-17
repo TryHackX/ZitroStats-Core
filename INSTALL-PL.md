@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.13.0
+## ZitroStats 7.15.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,23 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.13.0 lub 7.14.0 do 7.15.0
+
+Zmieniają się biblioteka, `main.pas` i strona (konsola pokazuje `[ZitroStats] 7.15.0 started`); API skryptu zostaje 30. Z 7.13.0 obejmuje to zmiany 7.14.0 (niżej), które nie zmieniały bazy. Procesy rotacji map i serwer archiwów zostają jak w 7.13.0; AntiFake 2.3.0 to osobne wydanie i działa tak samo z 7.14.0 i 7.15.0.
+
+1. Wymień pliki strony; `lib/lang_7150.php` jest nowy. Strona runu pokazuje postęp względem pobitego rekordu (po checkpointach albo po pięciu częściach drogi na mapie bez nich), własne czasy mapy i runy gracza pokazują typowy czas (medianę 10 ostatnich zatwierdzonych ukończeń), mapa cieplna ma jedną skalę i ponumerowane najgorętsze pola, mapa z dziennikiem walk pokazuje odległości i strefy ostatniego trafienia, aktywność AntiFake pokazuje powroty nowych kont i to, czy czas rośnie przez więcej wizyt, czy dłuższe, przegląd łączy małe kraje, Moje dane AntiFake zaczynają się od Mojego tygodnia, a Admin → Stan systemu ma podgląd limitów.
+2. Jako właściciel bazy zastosuj ponownie SQL strony (`install.py database --db-setup existing --role web` albo ręcznie `tools/community.sql`): dodaje `zs_web_members.af_week`, wybór Mojego tygodnia w Prywatności. Do tego czasu Mój tydzień pokazuje ostatnie 7 dni, a Prywatność nie ma tego wyboru.
+3. Tylko z 7.13.0: uruchom ponownie proces indeksu AntiFake (`systemctl restart zitrostats-antifake`), jak przy 7.14.0.
+4. Zatrzymaj serwer gry, wymień razem `zitrostats_dll.dll` lub `zitrostats_dll.so` i `main.pas`, uruchom go. Przy włączonym `[MySQL]` pierwsza kopia na stronę dodaje do `zs_climb_runs` cztery kolumny (`prev_run`, `prev_best`, `prev_splits`, `auto_splits`), tak jak wcześniejsze wersje dodawały swoje. Run zapisuje postęp od następnego rekordu osobistego; wcześniejsze runy go nie mają. Nowe komendy: `!mytimes recent [save|coop]`, `/zs_mirror`, `/zs_matrixpreview [dni] [dni mapy]`.
+
+## Aktualizacja z 7.13.0 do 7.14.0
+
+Zmieniają się biblioteka, `main.pas` i strona (konsola pokazuje `[ZitroStats] 7.14.0 started`); baza nie (bez nowych tabel i kolumn), API skryptu zostaje 30. Procesy rotacji map, serwer archiwów i AntiFake zostają jak w 7.13.0.
+
+1. Wymień pliki strony; `lib/lang_7140.php` i `pages/system.php` są nowe. Admin → Stan systemu pokazuje na jednej stronie dziennik walk, AntiFake (serwery i archiwum), decyzje wykonane przez grę, kolejki, powtórki i dema runów, pocztę i wspólne pliki map. Admin → Mapy pokazuje trudność sugerowaną przez grę (progi: gracze i próby) z przyciskiem „Zastosuj zaznaczone”; historia rekordów mapy podaje, jak długo każdy rekord się utrzymał.
+2. Uruchom ponownie proces indeksu AntiFake (`systemctl restart zitrostats-antifake`): po zmianie reguł powiązań panel pokazuje, że pary się przeliczają, dopóki proces tego nie zrobi.
+3. Zatrzymaj serwer gry, wymień razem `zitrostats_dll.dll` lub `zitrostats_dll.so` i `main.pas`, uruchom go. Nowe komendy: `!mapinfo attempts`, `!routeinfo`, `!coopme <run> <run>`, `!session rate`, `/climb_pending age`, `/zs_perf delta`, `/zs_backups plan` i `/zs_fightbudget`. Pierwszego dnia miesiąca nowy sezon zaczyna się przed dziennym bilansem, a bilans nigdy nie sprowadza punktów sezonu poniżej 0; odrzucony lub usunięty run zabiera „Record Breaker”, gdy gracz nie ma innego zatwierdzonego rekordu.
 
 ## Aktualizacja z 7.12.4 do 7.13.0
 

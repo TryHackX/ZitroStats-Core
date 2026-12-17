@@ -52,10 +52,12 @@ function site_translations(): array
     require_once __DIR__ . '/lang_7123.php';
     require_once __DIR__ . '/lang_7124.php';
     require_once __DIR__ . '/lang_7130.php';
+    require_once __DIR__ . '/lang_7140.php';
+    require_once __DIR__ . '/lang_7150.php';
     return array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(), lang_words_730(),
         lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w(), lang_words_760(),
         lang_words_761(), lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790(), lang_words_antifake(), lang_words_fightlog(),
-        lang_words_7121(), lang_words_7122(), lang_words_7123(), lang_words_7124(), lang_words_7130());
+        lang_words_7121(), lang_words_7122(), lang_words_7123(), lang_words_7124(), lang_words_7130(), lang_words_7140(), lang_words_7150());
 }
 
 function lang_words(): array
@@ -131,7 +133,7 @@ function lang_words(): array
             'watch_sdm' => 'Play original demo (.sdm)', 'watch_timed' => 'Play timed run',
             'rp_world_pending' => 'Waiting for the server demo. Grenades, kits and flag movement will appear when it is available.',
             'rp_world_unavailable' => 'Showing the runner’s track. Synchronized demo data for grenades, kits and flag movement is unavailable.',
-            'demo_download' => 'Download the demo (.sdm)', 'demo_download_hint' => 'only this run: it plays in the game (Demos menu, or soldat.exe -demo <name>).',
+            'demo_download' => 'Demo (.sdm)', 'demo_download_hint' => 'only this run: it plays in the game (Demos menu, or soldat.exe -demo <name>).',
             'adm_pending' => 'Waiting runs', 'adm_maps' => 'Maps', 'adm_history' => 'History', 'adm_none_pending' => 'No run waits for a decision.',
             'adm_sent' => 'sent', 'adm_review' => 'Review', 'adm_last_decisions' => 'Last decisions', 'adm_decide' => 'Decision', 'adm_manage_run' => 'Manage run', 'adm_flags_anytime' => 'Marks can be changed after the decision too: the run keeps its status.',
             'adm_waiting' => 'Waiting for the server', 'adm_refresh_status' => 'Check status',
@@ -234,7 +236,7 @@ function lang_words(): array
             'watch_sdm' => 'Odtwórz oryginalne demo (.sdm)', 'watch_timed' => 'Odtwórz mierzony run',
             'rp_world_pending' => 'Oczekiwanie na demo serwera. Granaty, apteczki, skrzynki z granatami i ruch flag pojawią się po jego wczytaniu.',
             'rp_world_unavailable' => 'Widoczna jest trasa gracza. Brakuje zsynchronizowanych danych dema o granatach, skrzynkach i ruchu flag.',
-            'demo_download' => 'Pobierz demo (.sdm)', 'demo_download_hint' => 'tylko ten run: odtworzysz je w grze (menu Dema albo soldat.exe -demo <nazwa>).',
+            'demo_download' => 'Demo (.sdm)', 'demo_download_hint' => 'tylko ten run: odtworzysz je w grze (menu Dema albo soldat.exe -demo <nazwa>).',
             'adm_pending' => 'Czekające runy', 'adm_maps' => 'Mapy', 'adm_history' => 'Historia', 'adm_none_pending' => 'Żaden run nie czeka na decyzję.',
             'adm_sent' => 'wysłano', 'adm_review' => 'Sprawdź', 'adm_last_decisions' => 'Ostatnie decyzje', 'adm_decide' => 'Decyzja', 'adm_manage_run' => 'Zarządzaj runem', 'adm_flags_anytime' => 'Oznaczenia możesz zmieniać także po decyzji: run zachowuje swój status.',
             'adm_waiting' => 'Oczekuje na serwer', 'adm_refresh_status' => 'Sprawdź status',
@@ -279,7 +281,7 @@ function lang_words_more(): array
             'search_short' => 'Type at least 2 characters.', 'search_none' => 'Nothing found.', 'show_all_n' => 'All %d',
             'players' => 'Players', 'find_map' => 'Find a map', 'find_run' => 'Player or map', 'shown_of' => '%d of %d',
             'runs_of' => 'Runs of %s', 'runs_on' => 'Runs on %s', 'clear' => 'clear', 'all_runs_player' => 'All runs of this player',
-            'all_runs_map' => 'All runs on this map', 'run_n' => 'Run #%d', 'id_n' => 'Account #%d',
+            'all_runs_map' => 'All runs', 'run_n' => 'Run #%d', 'id_n' => 'Account #%d',
             'stats' => 'Statistics', 'grp_general' => 'General', 'grp_combat' => 'Combat', 'grp_aim' => 'Aim', 'grp_team' => 'Matches & flags',
             'grp_activity' => 'Activity', 'grp_rating' => 'Ranking', 'scope_server' => 'This server', 'scope_all' => 'All servers',
             'stats_nojson' => 'Detailed player statistics have not been published yet.',
@@ -317,7 +319,7 @@ function lang_words_more(): array
             'search_short' => 'Wpisz co najmniej 2 znaki.', 'search_none' => 'Nic nie znaleziono.', 'show_all_n' => 'Wszystkie (%d)',
             'players' => 'Gracze', 'find_map' => 'Szukaj mapy', 'find_run' => 'Gracz albo mapa', 'shown_of' => '%d z %d',
             'runs_of' => 'Runy gracza %s', 'runs_on' => 'Runy na %s', 'clear' => 'wyczyść', 'all_runs_player' => 'Wszystkie runy gracza',
-            'all_runs_map' => 'Wszystkie runy na tej mapie', 'run_n' => 'Run #%d', 'id_n' => 'Konto #%d',
+            'all_runs_map' => 'Wszystkie runy', 'run_n' => 'Run #%d', 'id_n' => 'Konto #%d',
             'stats' => 'Statystyki', 'grp_general' => 'Ogólne', 'grp_combat' => 'Walka', 'grp_aim' => 'Celność', 'grp_team' => 'Mecze i flagi',
             'grp_activity' => 'Aktywność', 'grp_rating' => 'Ranking', 'scope_server' => 'Ten serwer', 'scope_all' => 'Wszystkie serwery',
             'stats_nojson' => 'Szczegółowe statystyki graczy czekają na publikację.',
@@ -470,7 +472,7 @@ function lang_words_maps58(): array
     $en = [
         'st_through_cover_shot_kills' => 'Kills with a shot through cover', 'st_balance_moves' => 'Team balance moves',
         'st_balance_volunteers' => 'Voluntary team switches', 'st_regen_hp' => 'Health regenerated (HP)', 'st_longest_bullet_flight_sec' => 'Longest flight of a killing shot',
-        'climb_history' => 'Record history and personal bests', 'wr_history' => 'Latest record improvements from approved runs (%s)',
+        'climb_history' => 'Record history', 'wr_history' => 'Latest record improvements from approved runs (%s)',
         'compare_route_changed' => 'These runs used different routes or the checkpoints changed during a run.',
         'compare_route_unknown' => 'An older recording has no route version. Both tracks are aligned at their starts.',
         'split_route_gap' => 'A checkpoint gap requires both runs to have the same recorded route.',
@@ -732,7 +734,7 @@ function lang_words_maps58(): array
     $pl = [
         'st_through_cover_shot_kills' => 'Zabicia strzałem przez osłonę', 'st_balance_moves' => 'Przeniesienia przy wyrównywaniu drużyn',
         'st_balance_volunteers' => 'Dobrowolne zmiany drużyny', 'st_regen_hp' => 'Zregenerowane zdrowie (HP)', 'st_longest_bullet_flight_sec' => 'Najdłuższy lot pocisku zakończony zabiciem',
-        'climb_history' => 'Historia rekordu i rekordy osobiste', 'wr_history' => 'Ostatnie poprawy rekordu w zatwierdzonych runach (%s)',
+        'climb_history' => 'Historia rekordów', 'wr_history' => 'Ostatnie poprawy rekordu w zatwierdzonych runach (%s)',
         'compare_route_changed' => 'Runy mają różne trasy lub podczas runu zmieniły się checkpointy.',
         'compare_route_unknown' => 'Starsze nagranie nie zawiera wersji trasy. Oba przebiegi są wyrównane do chwili startu.',
         'split_route_gap' => 'Porównanie międzyczasów wymaga tej samej zapisanej trasy obu runów.',
@@ -1251,7 +1253,7 @@ function lang_words_720(): array
         'sp_vest'=>'Vest', 'sp_flamer'=>'Flamer', 'sp_berserker'=>'Berserker', 'sp_predator'=>'Predator', 'sp_yellow_flag'=>'Yellow flag',
         'sp_bow'=>'Bow', 'sp_stat_gun'=>'Stationary gun',
         // All maps: downloads and the archive of the collection
-        'allmaps_zip'=>'Download map (ZIP)', 'allmaps_zip_help'=>'The map with its texture and sceneries',
+        'allmaps_zip'=>'Map (ZIP)', 'allmaps_zip_help'=>'The map with its texture and sceneries',
         'allmaps_zip_big'=>'This map with its files is too large for one download.',
         'allmaps_pack'=>'All maps in one archive', 'allmaps_pack_maps'=>'Maps only', 'allmaps_pack_full'=>'Maps with textures and sceneries',
         'allmaps_pack_files'=>'%s files', 'allmaps_pack_help'=>'One ZIP without compression: a broken download continues where it stopped.',
@@ -1356,7 +1358,7 @@ function lang_words_720(): array
         'sp_alpha_flag'=>'Flaga Alfy', 'sp_bravo_flag'=>'Flaga Bravo', 'sp_grenades'=>'Granaty', 'sp_medkits'=>'Apteczki', 'sp_clusters'=>'Granaty kasetowe',
         'sp_vest'=>'Kamizelka', 'sp_flamer'=>'Miotacz ognia', 'sp_berserker'=>'Berserker', 'sp_predator'=>'Predator', 'sp_yellow_flag'=>'Żółta flaga',
         'sp_bow'=>'Łuk', 'sp_stat_gun'=>'Działko stacjonarne',
-        'allmaps_zip'=>'Pobierz mapę (ZIP)', 'allmaps_zip_help'=>'Mapa z teksturą i sceneriami',
+        'allmaps_zip'=>'Mapa (ZIP)', 'allmaps_zip_help'=>'Mapa z teksturą i sceneriami',
         'allmaps_zip_big'=>'Ta mapa razem z plikami jest za duża na jedno pobranie.',
         'allmaps_pack'=>'Wszystkie mapy w jednym archiwum', 'allmaps_pack_maps'=>'Same mapy', 'allmaps_pack_full'=>'Mapy z teksturami i sceneriami',
         'allmaps_pack_files'=>'plików: %s', 'allmaps_pack_help'=>'Jeden ZIP bez kompresji: przerwane pobieranie wznowi się od miejsca przerwania.',

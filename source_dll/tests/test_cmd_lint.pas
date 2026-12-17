@@ -35,13 +35,13 @@ const
     (Name: 'CTF survival'; Map: 'ctf_lint2'; Style: GS_CTF; Flags: 1 or 2));
 
   { every command of the help, the aliases, the arguments of each form }
-  PLAYER_CMDS: array[0..205] of AnsiString = (
+  PLAYER_CMDS: array[0..206] of AnsiString = (
     '!zitro', '!help', '!contact', '!hud',
     '!stats', '!stats alice', '!stats eve', '!stats bob', '!stats nobodyhere', '!stats ' + LONG_NAME, '!stats #1',
     '!statsi 1', '!statsi 999', '!statsi abc',
     '!otherstats alice', '!otherstats eve', '!otherstats bob', '!otherstatsi 1',
     '!status alice', '!status eve', '!statusi 2', '!rank alice', '!rank bob', '!ranki 1',
-    '!session', '!session alice', '!session eve', '!sessioni 1',
+    '!session', '!session alice', '!session eve', '!sessioni 1', '!session rate',
     '!top', '!top 2', '!top alice', '!top kills', '!topp', '!topi 1', '!topid 1', '!topid', '!topme', '!topo',
     '!topby', '!topby help', '!topby kills', '!topby kills 2', '!topby dmgperkill', '!topskill', '!zs_search ali',
     '!zs_search zzzz', '!seasons', '!topday', '!topweek', '!topmonth', '!topseason', '!topseason 1',
@@ -84,12 +84,13 @@ const
   PAGE_CMDS: array[0..5] of AnsiString = ('!top', '/zs_next', '/zs_prev', '/zs_page 3', '/zs_end', '/zs_first');
   { !lastfight: the death of Bob in the setup (FightForLint), the forms without one }
   FIGHT_CMDS: array[0..3] of AnsiString = ('!lastfight', '!lastfight 1', '!lastfight 2', '!lastfight x');
-  ADMIN_CMDS: array[0..30] of AnsiString = (
+  ADMIN_CMDS: array[0..37] of AnsiString = (
     '/zs_status alice', '/zs_status eve', '/zs_status', '/zs_statusid 1', '/zs_statusi 1', '/searcha ali',
     '/searcha 11.22', '/zs_suspects', '/zs_perf', '/zs_backups', '/zs_restore', '/no', '/yes', '/zs_merge',
     '/zs_merge 1 2', '/no', '/zs_unregister', '/zs_setpass', '/removeolderthan', '/resetplayerstats',
     '/resetmapstats', '/balinfo', '/bal', '/mix', '/swap', '/move', '/balexclude', '/zs_status nobodyhere',
-    '/zs_statusid 99999', '/move alice', '/swap alice');
+    '/zs_statusid 99999', '/move alice', '/swap alice', '/zs_perf delta', '/zs_backups plan', '/zs_fightbudget',
+    '/zs_mirror', '/zs_matrixpreview', '/zs_matrixpreview 90 30', '/zs_matrixpreview x');
   { the map vote: every command of it, with the maps folder and the maps list of the setup }
   MAPVOTE_CMDS: array[0..29] of AnsiString = ('!map', '!maps', '!maps 2', '!maps ash', '!maps zzz', '!maps longname',
     '!allmaps', '!allmaps ctf', '!allmaps zzz', '!allmaps 3', '!allmaps longname', '!v', '!vote', '!nextmap',
@@ -104,7 +105,7 @@ const
     LONG_NAME + '_Map.pms');
   { 7.9.0 (the audit of the commands): a climb server that does not count combat - its lists and places of the climb
     points, the answers of the commands of combat and of the balance, the climb lists with their marks }
-  CLIMB_LINT_CMDS: array[0..58] of AnsiString = ('!rank alice', '!rank', '!ranki 1', '!status alice', '!statusi 1',
+  CLIMB_LINT_CMDS: array[0..66] of AnsiString = ('!rank alice', '!rank', '!ranki 1', '!status alice', '!statusi 1',
     '!statsi 1', '!topo', '!topskill', '!zs_search ali', '!topday', '!topweek', '!topmonth', '!topseason',
     '!topseason -1', '!topseason 99', '!topby climbpoints', '!topby climbrecords', '!topby climbtime;climbpoints',
     '!topby help', '!achievements alice', '!achlist alice', '!achi 1', '!rambo alice', '!ramboi 1', '!wep ak alice',
@@ -112,7 +113,8 @@ const
     '!topi 1', '!topme alice', '!topid abc', '!top 0', '!topmaps', '!topmaps -1', '!topmapsi 2', '!topmapsby pure desc',
     '!topmapsby capsdesc 0', '!topmapsby help', '!rankedmaps', '!race', '!trail', '!coop 999', '!recent', '!times',
     '!mytimes alice', '/zs_status alice', '/zs_statusi 1', '/bal', '/bal on', '/mix', '/swap alice bob',
-    '/move alice charlie', '/balinfo', '!activity');
+    '/move alice charlie', '/balinfo', '!activity', '!mapinfo attempts', '!routeinfo', '!coopme', '!coopme 1 2',
+    '/climb_pending age', '!session rate', '!mytimes recent', '!mytimes recent save');
 
 var
   Failures: Integer = 0;
@@ -665,7 +667,8 @@ begin
     'topmapsi', 'topmapsby', 'server', 'activity', 'zs_next', 'zs_prev', 'zs_page', 'zs_first', 'zs_end', 'zsnext',
     'zsprev', 'zspage', 'zsfirst', 'zsend', 'register', 'login', 'changepass', 'setemail', 'verifyemail', 'account',
     'forgotpass', 'resetpass', 'removemypass', 'zs_status', 'zs_statusid', 'zs_statusi', 'searcha', 'zs_suspects',
-    'zs_perf', 'zs_save', 'zs_reload', 'zs_export', 'zs_backup', 'zs_backups', 'zs_restore', 'yes', 'no', 'zs_merge',
+    'zs_perf', 'zs_fightbudget', 'zs_mirror', 'zs_matrixpreview', 'zs_save', 'zs_reload', 'zs_export', 'zs_backup', 'zs_backups', 'zs_restore', 'yes',
+    'no', 'zs_merge',
     'zs_unregister', 'zs_setpass', 'removeolderthan', 'resetplayerstats', 'resetallplayersstats', 'resetserverstats',
     'resetallmapsstats', 'resetmapstats', 'balinfo', 'mix', 'swap', 'move', 'balexclude', 'badges', 'badgesi',
     'topweps', 'toprating', 'toponline', 'serverstats', 'weapons', 'weaponsi', 'weapon', 'weaponi', 'srvwep',
@@ -966,7 +969,7 @@ begin
     'topruns', 'topmeall', 'mytimes', 'wr', 'pb', 'mapinfo', 'toppoints', 'cmaps', 'unbeaten', 'replay', 'ghost', 'watch',
     'mode', 'prev', 's', 'l', 'r', 'save', 'load', 'reset', 'climb_approve', 'climb_cp', 'climb_delrun', 'climb_ghost',
     'climb_hud', 'climb_mintime', 'climb_pending', 'climb_ranked', 'climb_reject', 'climb_run', 'climb_tier',
-    'climb_type', 'showtele', 'tplist', 'tele_on', 'tele_off', 'tele_reload']);
+    'climb_type', 'showtele', 'tplist', 'tele_on', 'tele_off', 'tele_reload', 'routeinfo', 'coopme']);
   { 7.9.0 (review PP-07): an "i" command past the end of the climb ranking says its size - nobody in it yet, then one
     place (Alice; Eve follows below) }
   EnterCriticalSection(Engine.StateLock);
@@ -1052,6 +1055,33 @@ begin
     Pos('This server counts climbing, not fights', Lines.Text) > 0);
   Run(0, '/move alice charlie', True);
   Check('7.9.0 climb: /move only to spec or to the climbers'' team', Pos('/move takes a player to spec', Lines.Text) > 0);
+  { 7.14.0: the new commands answer with their lines }
+  Run(2, '!mapinfo attempts', False);
+  Check('7.14.0 climb: !mapinfo attempts says what an attempt is', (Pos('Climb attempts:', Lines.Text) > 0) and
+    (Pos('An attempt: after', Lines.Text) > 0));
+  Run(2, '!routeinfo', False);
+  Check('7.14.0 climb: !routeinfo names the checkpoints and the tele set', (Pos('checkpoint(s)', Lines.Text) > 0) and
+    (Pos('tele set', Lines.Text) > 0));
+  Run(2, '!coopme 1 2', False);
+  Check('7.14.0 climb: !coopme wants two approved COOP runs', (Pos('no such run', Lines.Text) > 0) or
+    (Pos('approved COOP runs', Lines.Text) > 0));
+  Run(0, '/climb_pending age', True);
+  Check('7.14.0 climb: /climb_pending age', (Pos('No climb run waits', Lines.Text) > 0) or (Pos('Waiting ', Lines.Text) > 0));
+  Run(2, '!session rate', False);
+  Check('7.14.0 climb: !session rate is for the servers that count fights', Pos('The rate is for', Lines.Text) > 0);
+  Run(0, '/zs_backups plan', True);
+  Check('7.14.0: /zs_backups plan', (Pos('Auto every', Lines.Text) > 0) or (Pos('Automatic backups: off', Lines.Text) > 0));
+  Run(0, '/zs_fightbudget', True);
+  Check('7.14.0: /zs_fightbudget on a server without the fight log', Pos('The fight log is off here', Lines.Text) > 0);
+  Run(0, '/zs_mirror', True);
+  Check('7.15.0: /zs_mirror without [MySQL]', Pos('Mirror (website copy) | off', Lines.Text) > 0);
+  Run(0, '/zs_matrixpreview x', True);
+  Check('7.15.0: /zs_matrixpreview with a wrong number', Pos('Usage: /zs_matrixpreview', Lines.Text) > 0);
+  Run(0, '/zs_perf delta', True);
+  Check('7.14.0: /zs_perf delta', (Pos(' events | avg ', Lines.Text) > 0) or (Pos('No samples yet', Lines.Text) > 0));
+  Run(2, '!mytimes recent', False);
+  Check('7.15.0 climb: !mytimes recent, the typical time', (Pos('| median ', Lines.Text) > 0) or
+    (Pos('no approved finish of yours on this route yet', Lines.Text) > 0) or (Pos('no account here yet', Lines.Text) > 0));
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.Cfg.ClimbEnabled := False;

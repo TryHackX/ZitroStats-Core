@@ -68,6 +68,11 @@ function page_community(): void
                 $sets[] = 'follow_me=?';
                 $values[] = isset($_POST['follow_me']) ? 1 : 0;
             }
+            // 7.15.0 (IDEA-25): how "My week" shows in the own AntiFake data, when the form showed it
+            if (post_str('afweek_form', 1) === '1' && has_column('zs_web_members', 'af_week')) {
+                $sets[] = 'af_week=?';
+                $values[] = min(2, max(0, (int) post_str('af_week', 1)));
+            }
             // 7.5.0: the parts of the public profile the form showed (a box ticked: shown); the others stay hidden
             $hidden = null;
             if (post_str('parts_form', 1) === '1' && has_table('zs_web_member_privacy')) {

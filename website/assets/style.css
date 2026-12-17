@@ -3149,3 +3149,91 @@ td.map-record-at .mode { margin-inline-start: .3rem; }
 .tele-dialog h2 { margin: 0; font-size: 1.1rem; }
 .tele-dialog ul { margin: 0; padding-left: 1.1rem; }
 .tele-data h3 { margin: .75rem 0 .35rem; font-size: 1rem; }
+
+/* 7.14.0: Admin -> System status (pages/system.php) */
+.sys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; align-items: start; }
+.sys-card { margin: 0; border-top: 3px solid var(--line); }
+.sys-card.sys-ok { border-top-color: var(--ok); }
+.sys-card.sys-warn { border-top-color: var(--warn); }
+.sys-card.sys-bad { border-top-color: var(--bad); }
+.sys-card h2 { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.sys-card h2 > span:first-of-type { flex: 1 1 auto; }
+.badge.off { background: rgba(128, 128, 140, .16); color: var(--dim); }
+.sys-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem 1rem; margin: .4rem 0 .6rem; }
+.sys-nums div { min-width: 0; }
+.sys-nums dt { font-size: 12px; color: var(--dim); }
+.sys-nums dd { margin: 0; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sys-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.sys-lines li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; padding: .3rem 0; border-top: 1px solid var(--line); }
+.sys-lines li > span:not(.badge) { flex: 1 1 12rem; color: var(--dim); font-size: 13px; }
+.sys-hint { display: flex; gap: .5rem; align-items: baseline; margin: .6rem 0 0; color: var(--warn); font-size: 13px; }
+.sys-link { margin: .5rem 0 0; font-size: 13px; }
+
+/* 7.14.0: the difficulty hints of Admin -> Maps and the record that stood longest */
+.tier-hints-limits { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin: 0 0 .75rem; }
+.tier-hints-limits input { width: 6.5rem; }
+.tier-hints .actions { margin-top: .6rem; }
+.wr-longest { display: flex; gap: .5rem; align-items: baseline; margin: .25rem 0 .6rem; }
+.wr-held { white-space: nowrap; }
+
+/* 7.15.0 (IDEA-04): the progress of a personal best */
+.run-progress .prog-total td { font-weight: 700; border-top: 1px solid var(--line); }
+.prog-minis { display: inline-flex; gap: 2px; margin-left: .4rem; vertical-align: middle; }
+.prog-mini { display: inline-block; width: 1.4rem; }
+.prog-mini svg { display: block; width: 100%; height: 10px; }
+.prog-mini path { fill: none; stroke: var(--dim); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.prog-mini .fast { fill: var(--ok); }
+.prog-mini .slow { fill: var(--bad); }
+
+/* 7.15.0 (IDEA-06): the typical time beside the best */
+.typical-time { display: flex; gap: .5rem; align-items: baseline; margin: .2rem 0 .6rem; }
+
+/* 7.15.0 (IDEA-21, IDEA-09, IDEA-10): the heat under one scale, the fights of a map in sum */
+.heat-legend { display: flex; align-items: center; gap: .5rem; margin: .6rem 0 .4rem; flex-wrap: wrap; }
+.heat-legend i { flex: 0 1 12rem; height: 10px; border-radius: 5px; background: linear-gradient(90deg, rgba(255,225,40,.6), rgba(230,30,0,.95)); }
+.heat-cells td.pos { width: 2rem; }
+.fl-sum-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem 2rem; align-items: start; }
+.fl-sum figure { margin: 0; }
+.fl-sum figcaption { font-weight: 600; margin-bottom: .4rem; }
+.fl-dist-row { grid-template-columns: 5.5rem 1fr 3.5rem; }
+.fl-dist-bar { display: block; height: 12px; background: var(--line); border-radius: 6px; overflow: hidden; }
+.fl-dist-bar svg { display: block; width: 100%; height: 12px; }
+.fl-dist-bar .m { fill: var(--accent, #e8590c); }
+.fl-dist-bar .e { fill: var(--accent, #e8590c); fill-opacity: .45; }
+.fl-key.m { background: var(--accent, #e8590c); }
+.fl-key.e { background: var(--accent, #e8590c); opacity: .45; }
+.fl-key { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin: 0 .25rem 0 .5rem; vertical-align: -1px; }
+.fl-zones-body { display: flex; gap: 1.2rem; align-items: center; }
+.fl-zones-body svg { width: 72px; flex: 0 0 72px; }
+.fl-zones-body .z { fill: var(--accent, #e8590c); stroke: var(--dim); stroke-width: 1; }
+.fl-zones-body table { flex: 1 1 auto; }
+
+/* 7.15.0 (IDEA-13): the returns of new accounts */
+.af-cohorts .cohort-cell.s0 { background: color-mix(in srgb, var(--accent, #e8590c) 4%, transparent); }
+.af-cohorts .cohort-cell.s1 { background: color-mix(in srgb, var(--accent, #e8590c) 9%, transparent); }
+.af-cohorts .cohort-cell.s2 { background: color-mix(in srgb, var(--accent, #e8590c) 14%, transparent); }
+.af-cohorts .cohort-cell.s3 { background: color-mix(in srgb, var(--accent, #e8590c) 19%, transparent); }
+.af-cohorts .cohort-cell.s4 { background: color-mix(in srgb, var(--accent, #e8590c) 24%, transparent); }
+.af-cohorts .cohort-cell.s5 { background: color-mix(in srgb, var(--accent, #e8590c) 29%, transparent); }
+.af-cohorts .cohort-cell.s6 { background: color-mix(in srgb, var(--accent, #e8590c) 34%, transparent); }
+.af-cohorts .cohort-cell.s7 { background: color-mix(in srgb, var(--accent, #e8590c) 39%, transparent); }
+.af-cohorts .cohort-cell.s8 { background: color-mix(in srgb, var(--accent, #e8590c) 44%, transparent); }
+.af-cohorts .cohort-cell.s9 { background: color-mix(in srgb, var(--accent, #e8590c) 49%, transparent); }
+.af-cohorts .cohort-cell strong { display: block; }
+.af-cohorts .cohort-cell span { display: block; }
+
+/* 7.15.0 (IDEA-25): My week in the own AntiFake data */
+.af-week { margin: .4rem 0 1rem; }
+.af-week-days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .4rem; }
+.af-week-days li { display: flex; flex-direction: column; align-items: center; gap: .15rem; padding: .35rem .2rem; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.af-week-days li.today { border-color: var(--accent, #e8590c); }
+.af-week-days li.later { opacity: .45; }
+.af-week-days .wd { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.af-week-days .bar { display: block; width: 60%; height: 48px; background: var(--line); border-radius: 4px; }
+.af-week-days .bar rect { fill: var(--accent, #e8590c); }
+
+/* 7.15.0 (IDEA-19): the limits preview */
+.sys-preview { margin-top: 1rem; }
+.sys-lp-results { margin: .8rem 0 0; padding-left: 1.2rem; display: grid; gap: .5rem; }
+.af-cohorts td, .af-cohorts th { white-space: nowrap; }
+.heat-cells td, .heat-cells th { white-space: nowrap; }

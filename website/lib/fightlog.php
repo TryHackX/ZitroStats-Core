@@ -157,6 +157,92 @@ function fl_used_mb(array $s): float
     return ((int) $s['bytes'] + (int) $s['fights'] * FL_ROW_COST) / 1048576;
 }
 
+// ---------------- 7.15.0: the fights of a map, in sum (IDEA-09, IDEA-10) ----------------
+
+const FL_SUM_WINDOW = 50000;        // the newest fights of the server a sum reads (the primary key, no scan of all)
+const FL_SUM_MIN = 20;              // fewer fights than this show no distribution
+const FL_DIST_EDGES = [0, 5, 10, 20, 30, 50, 75, 100];   // metres
+
+// how far and where the fights of a map ended (null: the whole server) among the newest FL_SUM_WINDOW of the server:
+// the distances in FL_DIST_EDGES (measured and estimated apart, none = unknown) and the zone of the last hit (head,
+// body, legs; estimated apart; not told and none together). Null without the log or its fights
+function fl_map_sum(int $sid, ?string $map): ?array
+{
+    $s = fl_state($sid);
+    if ($s === null || (int) $s['fights'] <= 0) return null;
+    $newest = (int) ($s['newest_id'] ?? 0);
+    $key = 'sum-' . $sid . '-' . md5((string) $map) . '-' . $newest;
+    if (($hit = fl_cache($key)) !== null) return $hit;
+    $args = [$sid, max(0, $newest - FL_SUM_WINDOW)];
+    $where = 'server_id = ? AND fight_id > ?';
+    if ($map !== null) {
+        $where .= ' AND map_name = ?';
+        $args[] = $map;
+    }
+    $dist = array_fill(0, count(FL_DIST_EDGES), [0, 0]);
+    $zones = ['m' => [0, 0, 0], 'e' => [0, 0, 0], 'unknown' => 0];
+    $n = 0;
+    $unknownDist = 0;
+    foreach (rows("SELECT dist_px, zone, flags FROM zs_fights WHERE $where", $args) as $r) {
+        $n++;
+        $px = (int) $r['dist_px'];
+        $flags = (int) $r['flags'];
+        if ($px < 0 || $px >= 65535) {
+            $unknownDist++;
+        } else {
+            $m = $px / FL_PX_PER_M;
+            $b = 0;
+            foreach (FL_DIST_EDGES as $i => $edge) if ($m >= $edge) $b = $i;
+            $dist[$b][($flags & FLF_DIST_EST) !== 0 ? 1 : 0]++;
+        }
+        $z = (int) $r['zone'];
+        if ($z >= 0 && $z <= 2) $zones[($flags & FLF_ZONE_EST) !== 0 ? 'e' : 'm'][$z]++;
+        else $zones['unknown']++;
+    }
+    return fl_cache($key, ['n' => $n, 'dist' => $dist, 'dist_unknown' => $unknownDist, 'zones' => $zones]);
+}
+
+// the card of the sum: the distances as bars (the estimated part lighter) and the zones of the last hit on a figure
+function fl_map_sum_card(array $s): string
+{
+    if ($s['n'] < FL_SUM_MIN) return '';
+    $out = '<section class="card fl-sum" id="fight-sum"><h2>' . site_icon('target') . h(t('fls_title')) . ' <span class="dim small">' . h(t('fls_count', fmt_num($s['n']))) . '</span></h2><div class="fl-sum-grid">';
+    // the distances
+    $peak = 1;
+    foreach ($s['dist'] as [$m, $e]) $peak = max($peak, $m + $e);
+    $out .= '<figure class="fl-dist"><figcaption>' . h(t('fls_dist')) . '</figcaption><div class="bars">';
+    $edges = FL_DIST_EDGES;
+    foreach ($s['dist'] as $i => [$m, $e]) {
+        $label = isset($edges[$i + 1]) ? $edges[$i] . '–' . $edges[$i + 1] . ' m' : $edges[$i] . '+ m';
+        $out .= '<div class="bar-row fl-dist-row"><span>' . h($label) . '</span><span class="fl-dist-bar" role="img" aria-label="' . h(t('fls_dist_aria', $m + $e, $e)) . '">'
+            . '<svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect class="m" width="' . round(100 * $m / $peak, 1) . '" height="12"/>'
+            . '<rect class="e" x="' . round(100 * $m / $peak, 1) . '" width="' . round(100 * $e / $peak, 1) . '" height="12"/></svg></span><span>' . fmt_num($m + $e) . '</span></div>';
+    }
+    $out .= '</div><p class="dim small"><i class="fl-key m"></i>' . h(t('fls_measured')) . ' <i class="fl-key e"></i>' . h(t('fls_estimated'))
+        . ($s['dist_unknown'] > 0 ? ' · ' . h(t('fls_dist_unknown', fmt_num($s['dist_unknown']))) : '') . '</p></figure>';
+    // the zones of the last hit
+    $z = $s['zones'];
+    $told = array_sum($z['m']) + array_sum($z['e']);
+    if ($told >= FL_SUM_MIN) {
+        $share = static fn(int $i): float => ($z['m'][$i] + $z['e'][$i]) / max(1, $told);
+        $alpha = static fn(int $i): string => (string) round(0.18 + 0.82 * $share($i), 2);
+        $pct = static fn(int $i): string => fmt_num(100 * $share($i), 1) . '%';
+        $out .= '<figure class="fl-zones"><figcaption>' . h(t('fls_zones')) . '</figcaption><div class="fl-zones-body">'
+            . '<svg viewBox="0 0 80 180" role="img" aria-label="' . h(t('fls_zones_aria', $pct(0), $pct(1), $pct(2))) . '">'
+            . '<circle cx="40" cy="22" r="16" class="z" fill-opacity="' . $alpha(0) . '"/>'
+            . '<rect x="22" y="42" width="36" height="58" rx="9" class="z" fill-opacity="' . $alpha(1) . '"/>'
+            . '<rect x="8" y="46" width="11" height="48" rx="5" class="z arm" fill-opacity="' . $alpha(1) . '"/><rect x="61" y="46" width="11" height="48" rx="5" class="z arm" fill-opacity="' . $alpha(1) . '"/>'
+            . '<rect x="24" y="104" width="14" height="70" rx="6" class="z" fill-opacity="' . $alpha(2) . '"/><rect x="42" y="104" width="14" height="70" rx="6" class="z" fill-opacity="' . $alpha(2) . '"/>'
+            . '</svg><table class="list compact"><tbody>';
+        foreach ([0, 1, 2] as $i) {
+            $out .= '<tr><td>' . h(first_upper(t('fl_zone_' . $i))) . '</td><td class="r mono">' . h($pct($i)) . '</td><td class="r dim">' . fmt_num($z['m'][$i] + $z['e'][$i])
+                . ($z['e'][$i] > 0 ? ' <span title="' . h(t('fls_estimated')) . '">(~' . fmt_num($z['e'][$i]) . ')</span>' : '') . '</td></tr>';
+        }
+        $out .= '</tbody></table></div><p class="dim small">' . h(t('fls_zones_note')) . ($z['unknown'] > 0 ? ' · ' . h(t('fls_zone_unknown', fmt_num($z['unknown']))) : '') . '</p></figure>';
+    }
+    return $out . '</div></section>';
+}
+
 // ---------------- accounts, names and privacy ----------------
 
 // The operations on accounts of a server that still cover a fight of the table (upto_fight >= its oldest fight), once

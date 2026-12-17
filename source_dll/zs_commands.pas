@@ -146,7 +146,7 @@ const
 
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
-    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist ';
+    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist routeinfo coopme ';
   { 7.9.0 (audit CMD-12): the lists and the cards of combat - a climb server that does not count combat answers them
     with one line instead of their zeros: every name of their branches in ExecuteCommand (review PP-02: test_climb
     asks each of them); the team balance answers for itself (CmdBalance) }
@@ -193,7 +193,7 @@ const
   SOLDAT_COMMANDS = ' info pm map nextmap votemap ';
   ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
     'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
-    'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf searcha ' +
+    'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf zs_fightbudget zs_mirror zs_matrixpreview searcha ' +
     'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier climb_ranked ' +
     'climb_mintime climb_pending ' +
     'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud tele_on tele_off tele_reload ';
@@ -1882,7 +1882,9 @@ begin
   else if (Cmd = 'session') or (Cmd = 'today') then
   begin
     { someone else's session: a player on the server, by name or #id }
-    if Trim(Rest) = '' then
+    if SameText(Trim(Rest), 'rate') then
+      CmdSessionRate(E, Slot)
+    else if Trim(Rest) = '' then
       CmdSession(E, Slot, Slot)
     else
     begin
@@ -2215,6 +2217,8 @@ begin
       CmdAudit(E, Slot, PositionIndex(E, Slot, Arg))
     else if Cmd = 'zs_suspects' then
       CmdSuspects(E, Slot)
+    else if (Cmd = 'zs_perf') and SameText(Arg, 'delta') then
+      CmdPerfDelta(E, Slot)
     else if Cmd = 'zs_perf' then
       CmdPerf(E, Slot)
     else if E.IsReadOnly then

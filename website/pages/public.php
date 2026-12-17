@@ -723,6 +723,8 @@ function run_view(array $r, bool $admin): void
 
     echo '<div class="grid2">';
     run_split_chart($r, $wr, $sameRecordRoute);
+    // 7.15.0 (IDEA-04): what this best gained on the one before, part by part
+    run_progress_card($r);
     // the squad of a coop run
     $squad = json_decode((string) ($r['squad'] ?? ''), true);
     if (is_array($squad) && $squad) {
@@ -2276,9 +2278,40 @@ function map_details(string $map, array $j): void
                 $image = '<img class="thumb lg" src="'.h($href).'" width="640" height="480" alt="" loading="lazy">';
                 echo '<figure>'.map_preview_anchor($map.' · '.$label,$href,$image,true).'<figcaption>'.h($label).'</figcaption></figure>';
             }
-            echo '</div></section>';
+            echo '</div>' . heat_table($cells) . '</section>';
         }
     }
+    // 7.15.0 (IDEA-09, IDEA-10): how far and where the fights of this map ended (the fight log)
+    try {
+        $sum = fl_on(server_id()) ? fl_map_sum(server_id(), $map) : null;
+        if ($sum !== null) echo fl_map_sum_card($sum);
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: fight sum: ' . $e->getMessage());
+    }
+}
+
+// 7.15.0 (IDEA-21): under the heat pictures: the scale (one for both) and the busiest cells with their shares
+function heat_table(array $cells): string
+{
+    $top = heat_top_cells($cells);
+    if (!$top) return '';
+    $kills = $deaths = 0;
+    $max = 1;
+    foreach ($cells as $c) {
+        if (!is_array($c) || count($c) < 4) continue;
+        $kills += (int) $c[2];
+        $deaths += (int) $c[3];
+        $max = max($max, (int) $c[2], (int) $c[3]);
+    }
+    $out = '<div class="heat-legend"><span>1</span><i aria-hidden="true"></i><span>' . fmt_num($max) . '</span><span class="dim small">' . h(t('heat_one_scale')) . '</span></div>'
+        . '<div class="scroll"><table class="list compact heat-cells"><thead><tr><th>#</th><th>' . h(t('heat_cell')) . '</th><th class="r">' . h(t('heat_kills_col'))
+        . '</th><th class="r">' . h(t('heat_deaths_col')) . '</th><th class="r">' . h(t('heat_share')) . '</th></tr></thead><tbody>';
+    foreach ($top as $i => $c) {
+        $out .= '<tr><td class="pos">' . ($i + 1) . '</td><td class="mono">' . h(((int) $c[0] * 64) . ', ' . ((int) $c[1] * 64)) . '</td><td class="r">' . fmt_num((int) $c[2])
+            . ' <span class="dim">(' . fmt_num(100 * (int) $c[2] / max(1, $kills), 1) . '%)</span></td><td class="r">' . fmt_num((int) $c[3]) . ' <span class="dim">('
+            . fmt_num(100 * (int) $c[3] / max(1, $deaths), 1) . '%)</span></td><td class="r">' . fmt_num(100 * ((int) $c[2] + (int) $c[3]) / max(1, $kills + $deaths), 1) . '%</td></tr>';
+    }
+    return $out . '</tbody></table></div><p class="dim small">' . h(t('heat_totals', fmt_num($kills), fmt_num($deaths))) . '</p>';
 }
 
 // the cells of a table of heat: the class of a value (h0 none ... h9 the most)

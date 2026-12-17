@@ -46,7 +46,8 @@ define('AF_ADMIN_PAGES', $pl[1]);
 require_once AFT_ROOT . '/website/pages/antifake.php';
 
 // ---------------- every query function refuses without an admin ----------------
-const AFT_PURE = ['af_no', 'af_id', 'afq_in', 'afq_like', 'af_day_add', 'af_search_kind', 'af_pair_strip'];
+// 7.15.0: af_week_of, af_quantile and af_country_groups work on what they are given (no database)
+const AFT_PURE = ['af_no', 'af_id', 'afq_in', 'afq_like', 'af_day_add', 'af_search_kind', 'af_pair_strip', 'af_week_of', 'af_quantile', 'af_country_groups'];
 $src = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake_query.php');
 preg_match_all('/^function (\w+)\(/m', $src, $m);
 $functions = $m[1];

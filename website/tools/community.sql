@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS zs_web_members (
   last_seen INT UNSIGNED NOT NULL,
   follow_checked INT UNSIGNED NOT NULL DEFAULT 0,
   follow_me TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  af_week TINYINT UNSIGNED NOT NULL DEFAULT 1,
   beaten_on TINYINT UNSIGNED NOT NULL DEFAULT 1,
   rate_me TINYINT UNSIGNED NOT NULL DEFAULT 0,
   UNIQUE KEY by_owner (owner),
@@ -229,6 +230,10 @@ SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY tabl
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='follow_me'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN follow_me TINYINT UNSIGNED NOT NULL DEFAULT 1');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+-- 7.15.0 (IDEA-25): "My week" in the own AntiFake data: 0 off, 1 the last 7 days, 2 this week
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='af_week'),
+  'DO 0','ALTER TABLE zs_web_members ADD COLUMN af_week TINYINT UNSIGNED NOT NULL DEFAULT 1');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='beaten_on'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN beaten_on TINYINT UNSIGNED NOT NULL DEFAULT 1');

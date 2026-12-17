@@ -959,6 +959,9 @@ function af_index_due(AfWork $w, array $opt, bool $rewound): void
     if (af_xstate_note($w, 'links_rules') !== $print) {
         af_xstate_set($w, 'links_dirty', 1);
         af_xstate_set($w, 'links_rules', 0, $print);
+        // 7.14.0 (AF-09): when the rules changed - the panel says the pairs are worked out again until the next run
+        // of the links (af_state_read, warning links_pending)
+        af_xstate_set($w, 'links_rules_at', $now);
     }
     if (af_xstate($w, 'links_dirty', 0) &&($now - af_xstate($w, 'links_at', 0) >= max($minutes * 60, (int) ceil($took * 20 / 1000)) || !empty($opt['links']))) {
         af_links_rebuild($w);

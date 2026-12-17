@@ -92,6 +92,8 @@ function page_admin(): void
     if (get_str('a',12) === 'settings') { require_once __DIR__.'/settings.php'; admin_settings(); return; }
     // 7.7.0: the e-mails of the website and of the game (pages/mail.php)
     if (get_str('a',12) === 'mail') { require_once __DIR__.'/mail.php'; admin_mail(); return; }
+    // 7.14.0: the state of the parts of the system on one page (pages/system.php)
+    if (get_str('a',12) === 'system') { require_once __DIR__.'/system.php'; admin_system(); return; }
     if (get_str('a',12) === 'community') { require_once __DIR__.'/community_admin.php'; admin_community(); return; }
     if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
@@ -289,11 +291,11 @@ function admin_tabs(string $on): void
     $pending = $moderate ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]) : 0;
     $tabs = ['' => t('adm_pending'), 'rules' => t('review_rules'), 'reports' => t('report_queue'), 'history' => t('adm_history'),
         'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'submissions' => rot_label('Map submissions', 'Nadesłane mapy'),
-        'servers' => t('network_servers'), 'data' => t('data_title'),
+        'servers' => t('network_servers'), 'system' => t('sys_title'), 'data' => t('data_title'),
         'gamesettings' => t('gs_title'), 'security' => t('auth_title'),
         'icons' => t('icons_title'), 'music' => t('music_title'), 'sounds' => t('snd_admin_title'), 'community' => t('community_title'), 'mail' => t('mail_admin_title'), 'settings' => t('settings_title')];
     $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
-        'servers' => 'server', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
+        'servers' => 'server', 'system' => 'system', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
         'sounds' => 'volume', 'community' => 'community', 'mail' => 'messages', 'settings' => 'settings'];
     // 7.10.0: AntiFake (PLAN.md 7.1): six pages, or only the card of its instructions while no connection file is set;
     // an account's page lights Players
@@ -307,7 +309,7 @@ function admin_tabs(string $on): void
     $subs = rotation_dir(server_id()) ? ['submissions'] : [];
     $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
         t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
-        t('adm_group_server') => ['servers', 'data', 'gamesettings', 'security'], t('adm_group_antifake') => $antifake,
+        t('adm_group_server') => ['servers', 'system', 'data', 'gamesettings', 'security'], t('adm_group_antifake') => $antifake,
         t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'mail', 'settings']];
     // the pairs worth a look beside Multi-accounts: counted by the AntiFake pages (once a minute, APCu); elsewhere only
     // what APCu holds - no connection to AntiFake for a counter
@@ -630,6 +632,8 @@ function admin_maps(): void
             array_merge([$sid],array_column($maps,'map_name'))) as $ref)
             $refs[mb_strtolower($ref['map_name'])][$ref['climb_mode']]=(int)$ref['best'];
     }
+    // 7.14.0 (IDEA-05): the difficulty the game suggests, where enough players tried
+    echo tier_hints_card($sid, $params);
     echo '<div class="toolbar">' . list_search('admin', $find, t('find_map'), ['a'=>'maps','order'=>order_param($order)]) . '</div>';
     // 7.5.0: "Set" of the players' difficulty is a form of its own (its buttons sit in the table, form="tier-now"): Enter in a
     // field of the table still saves the table
@@ -711,8 +715,80 @@ function admin_tier_cell(array $m, array $votes, bool $busy): string
     return $out . '</td>';
 }
 
+// 7.14.0 (IDEA-05): the maps whose difficulty the game suggests otherwise (zs_climb_maps.tier_suggested, the library's
+// ClimbSuggestTier from the attempts per finish of the accounts), once enough players tried them in PURE and the attempts
+// are enough: the thresholds in the address (tp, ta: 5 and 30 by default). The ticked ones go as the decision 'tier'.
+function tier_hints_limits(): array
+{
+    return [max(1, min(1000, get_int('tp', 5))), max(1, min(1000000, get_int('ta', 30)))];
+}
+
+function tier_hints_card(int $sid, array $params): string
+{
+    if (!has_column('zs_climb_maps', 'tier_suggested') || !has_table('zs_climb_times')) return '';
+    [$players, $attempts] = tier_hints_limits();
+    // the players who tried a map in PURE: their rows of zs_climb_times with attempts (as the library's Triers counts them)
+    $maps = rows('SELECT m.map_name, m.tier, m.tier_suggested, m.runs, m.finishes, (SELECT COUNT(*) FROM zs_climb_times t WHERE t.server_id = m.server_id
+        AND t.map_name = m.map_name AND t.climb_mode = 0 AND t.runs > 0) AS pure_tried FROM zs_climb_maps m WHERE m.server_id = ? AND m.tier_suggested > 0
+        AND m.tier_suggested <> m.tier AND m.runs >= ? HAVING pure_tried >= ? ORDER BY m.runs DESC, m.map_name LIMIT 50', [$sid, $attempts, $players]);
+    $waiting = array_flip(array_map('strtolower', array_column(rows("SELECT map_name FROM zs_climb_decisions WHERE server_id = ? AND run_id = 0
+        AND action = 'tier' AND applied_at IS NULL", [$sid]), 'map_name')));
+    $base = ['p' => 'admin', 'a' => 'maps'];
+    $out = '<section class="card tier-hints" id="tier-hints"><h2>' . site_icon('difficulty') . h(t('th_title'))
+        . ($maps ? ' <span class="badge info">' . count($maps) . '</span>' : '') . '</h2>'
+        . '<form method="get" class="tier-hints-limits" action="' . h(url($base)) . '#tier-hints">';
+    foreach ($base + ['s' => $sid] as $k => $v) $out .= '<input type="hidden" name="' . h($k) . '" value="' . h((string) $v) . '">';
+    $out .= '<label>' . h(t('th_players')) . ' <input type="number" name="tp" min="1" max="1000" value="' . $players . '"></label>'
+        . '<label>' . h(t('th_attempts')) . ' <input type="number" name="ta" min="1" max="1000000" value="' . $attempts . '"></label>'
+        . '<button type="submit" class="btn small">' . site_icon('search') . h(t('th_show')) . '</button></form>';
+    if (!$maps) return $out . '<p class="dim">' . h(t('th_none')) . '</p></section>';
+    $out .= '<form method="post" action="' . h(url($base + ['tp' => $players, 'ta' => $attempts])) . '#tier-hints">' . csrf_field()
+        . '<input type="hidden" name="hint_apply" value="1"><div class="scroll"><table class="list stack-sm tier-hints-table"><thead><tr><th></th><th>'
+        . h(t('map')) . '</th><th>' . h(t('th_now')) . '</th><th>' . h(t('th_hint')) . '</th><th class="num">' . h(t('th_players_col'))
+        . '</th><th class="num">' . h(t('th_attempts_col')) . '</th><th class="num">' . h(t('th_finished')) . '</th></tr></thead><tbody>';
+    foreach ($maps as $m) {
+        $name = (string) $m['map_name'];
+        $busy = isset($waiting[strtolower($name)]);
+        $share = (int) $m['runs'] > 0 ? fmt_num(100 * (int) $m['finishes'] / (int) $m['runs'], 1) . '%' : '-';
+        $out .= '<tr><td>' . ($busy ? '<span class="badge info">' . h(t('th_waiting')) . '</span>'
+                : '<input type="checkbox" name="hint[]" value="' . h($name) . '" aria-label="' . h(t('th_pick', $name)) . '">')
+            . '</td><td data-label="' . h(t('map')) . '"><a href="' . h(url(['p' => 'map', 'map' => $name])) . '">' . h($name) . '</a></td>'
+            . '<td data-label="' . h(t('th_now')) . '">' . (int) $m['tier'] . ' ' . h(tier_name((int) $m['tier'])) . '</td>'
+            . '<td data-label="' . h(t('th_hint')) . '"><strong>' . (int) $m['tier_suggested'] . ' ' . h(tier_name((int) $m['tier_suggested'])) . '</strong></td>'
+            . '<td class="num" data-label="' . h(t('th_players_col')) . '">' . fmt_num((int) $m['pure_tried']) . '</td>'
+            . '<td class="num" data-label="' . h(t('th_attempts_col')) . '">' . fmt_num((int) $m['runs']) . '</td>'
+            . '<td class="num" data-label="' . h(t('th_finished')) . '">' . h($share) . '</td></tr>';
+    }
+    return $out . '</tbody></table></div><div class="actions"><button type="submit" class="btn primary small">' . site_icon('check') . h(t('th_apply'))
+        . '</button></div></form></section>';
+}
+
+// the ticked maps of the card: each at the difficulty the game suggests now (read again here, never from the form),
+// unless a decision of its difficulty already waits
+function tier_hints_apply(int $sid): void
+{
+    [$players, $attempts] = tier_hints_limits();
+    $names = array_values(array_unique(array_filter((array) ($_POST['hint'] ?? []), static fn($m): bool => is_string($m) && $m !== '' && mb_strlen($m) <= 64)));
+    $sent = 0;
+    if ($names) {
+        $marks = implode(',', array_fill(0, count($names), '?'));
+        $waiting = array_flip(array_map('strtolower', array_column(rows("SELECT map_name FROM zs_climb_decisions WHERE server_id = ? AND run_id = 0
+            AND action = 'tier' AND applied_at IS NULL", [$sid]), 'map_name')));
+        foreach (rows("SELECT map_name, tier, tier_suggested FROM zs_climb_maps WHERE server_id = ? AND map_name IN ($marks) AND tier_suggested > 0
+            AND tier_suggested <> tier", array_merge([$sid], $names)) as $m) {
+            if (isset($waiting[strtolower((string) $m['map_name'])])) continue;
+            insert_decision(0, 'tier', '', (string) $m['map_name'], (string) (int) $m['tier_suggested']);
+            $sent++;
+        }
+    }
+    flash($sent > 0 ? 'ok' : 'warn', t('th_applied', $sent));
+    redirect(url(['p' => 'admin', 'a' => 'maps', 'tp' => $players, 'ta' => $attempts]) . '#tier-hints');
+}
+
 function admin_save_maps(): void
 {
+    // 7.14.0 (IDEA-05): "Apply selected" of the difficulty hints
+    if (post_str('hint_apply', 1) === '1') tier_hints_apply(server_id());
     // 7.5.0: "Set" of the players' difficulty (the form tier-now): that one decision (lib/social.php)
     $tierNow = post_str('tier_now', 124);
     if ($tierNow !== '') {

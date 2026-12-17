@@ -1,8 +1,25 @@
-# ZitroStats 7.13.0 installation and upgrade guide
+# ZitroStats 7.15.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.13.0 or 7.14.0 to 7.15.0
+
+The library, `main.pas` and the website change (the console shows `[ZitroStats] 7.15.0 started`); the script API stays 30. From 7.13.0 this includes the changes of 7.14.0 (below), which needed no change of the database. The map rotation workers and the archive server stay as in 7.13.0; AntiFake 2.3.0 is a release of its own and works with 7.14.0 and 7.15.0 alike.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `lib/lang_7150.php` is new. A run's page shows its progress against the best it beat (by checkpoints, or by five parts of the way on a map without them), the own times of a map and a player's runs show the typical time (the median of the last 10 approved finishes), the heat of a map uses one scale with its busiest squares numbered, a map with the fight log shows the distances and the zones of the last hit of its fights, the AntiFake activity shows the returns of new accounts and whether more or longer visits made the time, the overview groups small countries, My data of AntiFake starts with My week, and Admin → System status has a preview of the limits.
+2. As the database owner apply the website's SQL again (`install.py database --db-setup existing --role web`, or `tools/community.sql` by hand): it adds `zs_web_members.af_week`, the choice of My week in Privacy. Until then My week shows the last 7 days and Privacy has no choice of it.
+3. From 7.13.0 only: restart the AntiFake index worker (`systemctl restart zitrostats-antifake`), as for 7.14.0.
+4. Stop the game server, replace `zitrostats_dll.dll` or `zitrostats_dll.so` and `main.pas` together, and start it. With `[MySQL]` on, the first copy to the website adds four columns to `zs_climb_runs` (`prev_run`, `prev_best`, `prev_splits`, `auto_splits`) the way earlier versions added theirs. A run keeps its progress from the next personal best on; runs saved before have none. New commands: `!mytimes recent [save|coop]`, `/zs_mirror`, `/zs_matrixpreview [days] [map days]`.
+
+## Upgrade from 7.13.0 to 7.14.0
+
+The library, `main.pas` and the website change (the console shows `[ZitroStats] 7.14.0 started`); the database does not (no new tables or columns) and the script API stays 30. The map rotation workers, the archive server and AntiFake stay as in 7.13.0.
+
+1. Replace the website files as in [Updating just the website](#updating-just-the-website); `lib/lang_7140.php` and `pages/system.php` are new. Admin → System status shows on one page the fight log, AntiFake (servers and archive), the decisions the game took, the queues, the replays and demos of the runs, the mail and the shared map files. Admin → Maps lists the difficulty the game suggests (players and attempts as thresholds) with "Apply selected"; the record history of a map says how long each record stood.
+2. Restart the AntiFake index worker (`systemctl restart zitrostats-antifake`): after a change of the link rules the panel says the pairs are being worked out again until the worker has done it.
+3. Stop the game server, replace `zitrostats_dll.dll` or `zitrostats_dll.so` and `main.pas` together, and start it. New commands: `!mapinfo attempts`, `!routeinfo`, `!coopme <run> <run>`, `!session rate`, `/climb_pending age`, `/zs_perf delta`, `/zs_backups plan` and `/zs_fightbudget`. On the first day of a month the new season starts before the daily balance, and the balance never takes the points of a season below 0; a rejected or deleted run takes "Record Breaker" back when the player has no other approved record.
 
 ## Upgrade from 7.12.4 to 7.13.0
 

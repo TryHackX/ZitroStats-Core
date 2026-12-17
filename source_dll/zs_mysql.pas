@@ -28,6 +28,9 @@ uses
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_rules, zs_engine;
 
 procedure MirrorTick(E: TZSEngine; NowMs: Int64);
+{ 7.15.0 (CMD-ZS-19): the state of the copy to the website in one line, at once (no wait for the database), with no
+  error text, address or query: building or writing a batch, the last good one, failures in a row, the next try }
+function MirrorStatusLine(E: TZSEngine; NowMs: Int64): AnsiString;
 function MirrorPreparing(E: TZSEngine): Boolean;
 procedure MirrorShutdown(E: TZSEngine);
 { 7.12.0 (KL-14): the stop - one last try to write the fights of the fight log waiting (FL_FINAL_MS at most);
@@ -190,7 +193,7 @@ const
     'best_date = VALUES(best_date), finishes = VALUES(finishes), runs = VALUES(runs), last_date = VALUES(last_date), ' +
     'status = VALUES(status), approved_ticks = VALUES(approved_ticks), rank_pos = VALUES(rank_pos), ' +
     'points = VALUES(points), best_run = VALUES(best_run), splits = VALUES(splits), updated_at = VALUES(updated_at)';
-  CR_COLS: array[0..31] of AnsiString = (
+  CR_COLS: array[0..35] of AnsiString = (
     'server_id INT NOT NULL', 'run_id INT NOT NULL', 'account_id INT NOT NULL', 'map_name VARCHAR(64) NOT NULL',
     'climb_mode VARCHAR(8) NOT NULL', 'player_name VARCHAR(64) NOT NULL DEFAULT ''''', 'ticks INT NOT NULL DEFAULT 0',
     'ms BIGINT NOT NULL DEFAULT 0', 'run_date DATETIME NULL', 'status VARCHAR(12) NOT NULL DEFAULT ''approved''',
@@ -201,20 +204,24 @@ const
     'updated_at DATETIME NULL', 'squad TEXT NULL', 'route_id VARCHAR(25) NULL', 'route_zones VARCHAR(1024) NULL', 'game_views INT NOT NULL DEFAULT 0',
     { 7.13.0: the official teleports and launch pads of the run, the tele set at its finish, its events (zs_tele) }
     'teles SMALLINT NOT NULL DEFAULT 0', 'pads SMALLINT NOT NULL DEFAULT 0', 'tele_set INT NOT NULL DEFAULT 0',
-    'tele_events TEXT NULL');
+    'tele_events TEXT NULL',
+    { 7.15.0 (IDEA-04): the best the player raced against and the parts of the way (zs_climbrec version 8) }
+    'prev_run INT NOT NULL DEFAULT 0', 'prev_best INT NOT NULL DEFAULT 0', 'prev_splits VARCHAR(255) NOT NULL DEFAULT ''''',
+    'auto_splits VARCHAR(255) NOT NULL DEFAULT ''''');
   { the website's lists by date: all runs, a player's, a map's in a mode (7.0) }
   CR_KEYS = 'PRIMARY KEY (server_id, run_id), KEY idx_map (server_id, map_name), KEY idx_status (server_id, status), ' +
     'KEY idx_map_time (server_id, map_name, climb_mode, ticks, run_id), KEY idx_date (server_id, run_date, run_id), ' +
     'KEY idx_account (server_id, account_id, run_date), KEY idx_map_date (server_id, map_name, climb_mode, run_date, run_id)';
   SQL_CR_COLS = 'server_id, run_id, account_id, map_name, climb_mode, player_name, ticks, ms, run_date, status, flags, ' +
     'flag_bits, loads, saves, max_step_px, prev_ticks, splits, replay, demo, demo_at, decided_by, decided_at, reason, updated_at, ' +
-    'squad, route_id, route_zones, game_views, teles, pads, tele_set, tele_events';
+    'squad, route_id, route_zones, game_views, teles, pads, tele_set, tele_events, prev_run, prev_best, prev_splits, auto_splits';
   SQL_CR_TAIL = 'ON DUPLICATE KEY UPDATE account_id = VALUES(account_id), player_name = VALUES(player_name), ' +
     'status = VALUES(status), flags = VALUES(flags), flag_bits = VALUES(flag_bits), max_step_px = VALUES(max_step_px), ' +
     'replay = VALUES(replay), demo = VALUES(demo), demo_at = VALUES(demo_at), decided_by = VALUES(decided_by), ' +
     'decided_at = VALUES(decided_at), reason = VALUES(reason), updated_at = VALUES(updated_at), squad = VALUES(squad), ' +
     'route_id = VALUES(route_id), route_zones = VALUES(route_zones), game_views = VALUES(game_views), ' +
-    'teles = VALUES(teles), pads = VALUES(pads), tele_set = VALUES(tele_set), tele_events = VALUES(tele_events)';
+    'teles = VALUES(teles), pads = VALUES(pads), tele_set = VALUES(tele_set), tele_events = VALUES(tele_events), ' +
+    'prev_run = VALUES(prev_run), prev_best = VALUES(prev_best), prev_splits = VALUES(prev_splits), auto_splits = VALUES(auto_splits)';
   MEMBER_COLS: array[0..2] of AnsiString = (
     'server_id INT NOT NULL', 'account_id INT NOT NULL', 'run_id INT NOT NULL');
   MEMBER_KEYS = 'PRIMARY KEY (server_id, account_id, run_id), KEY idx_run (server_id, run_id)';
@@ -269,6 +276,8 @@ type
     GameViews: LongInt;
     Teles, Pads, TeleSet: LongInt;
     TeleEvents: AnsiString;
+    PrevRun, PrevBest: LongInt;
+    PrevSplits, AutoSplits: AnsiString;
     MapName, PlayerName, Splits, DecidedBy, Reason, Demo, RouteId, RouteZones: AnsiString;
     Members: TIntArray;
     WriteMembers: Boolean;
@@ -1289,7 +1298,8 @@ begin
           NullOr(CpToUtf8(Reason, FCodepage), 255) + ', ' + Stamp + ', ' + NullOr(CpToUtf8(Squad, FCodepage), 60000) + ', ' +
           NullOr(RouteId, 25) + ', ' + MyStrMax(RouteZones, 1024) + ', ' + MyInt(GameViews) + ', ' +
           MyInt(Min(Teles, 32767)) + ', ' + MyInt(Min(Pads, 32767)) + ', ' + MyInt(TeleSet) + ', ' +
-          NullOr(TeleEvents, 65000) + ')');
+          NullOr(TeleEvents, 65000) + ', ' + MyInt(PrevRun) + ', ' + MyInt(PrevBest) + ', ' + MyStrMax(PrevSplits, 255) + ', ' +
+          MyStrMax(AutoSplits, 255) + ')');
     end;
     Rows.Flush;
   finally
@@ -3005,6 +3015,10 @@ begin
   Batch.ClimbRuns[RunRows].Pads := CR^.Pads;
   Batch.ClimbRuns[RunRows].TeleSet := CR^.TeleSet;
   Batch.ClimbRuns[RunRows].TeleEvents := CR^.TeleEvents;
+  Batch.ClimbRuns[RunRows].PrevRun := CR^.PrevRun;
+  Batch.ClimbRuns[RunRows].PrevBest := CR^.PrevBest;
+  Batch.ClimbRuns[RunRows].PrevSplits := SplitsText(CR^.PrevSplits);
+  Batch.ClimbRuns[RunRows].AutoSplits := SplitsText(CR^.AutoSplits);
   Batch.ClimbRuns[RunRows].RouteZones := CR^.RouteZones;
   Batch.ClimbRuns[RunRows].Replay := CR^.Replay;
   Batch.ClimbRuns[RunRows].Demo := CR^.Demo;
@@ -3614,6 +3628,15 @@ begin
   end;
 end;
 
+{ 7.15.0 (CMD-ZS-19): the wait between two batches - the setting (5 s at least), longer after failures in a row
+  (doubled with each, 15 min at most) }
+function MirrorWaitMs(E: TZSEngine; Failures: LongInt): Int64;
+begin
+  Result := Int64(Max(5, E.Cfg.MySQLMirrorSeconds)) * 1000;
+  if Failures > 0 then
+    Result := Max(Result, Min(Int64(15 * 60 * 1000), Result shl Min(Failures, 8)));
+end;
+
 procedure MirrorTick(E: TZSEngine; NowMs: Int64);
 var
   Msg: AnsiString;
@@ -3671,9 +3694,7 @@ begin
     if Mirror.Busy then
       Exit;
     Failures := Mirror.Failures;
-    Wait := Int64(Max(5, E.Cfg.MySQLMirrorSeconds)) * 1000;
-    if Failures > 0 then
-      Wait := Max(Wait, Min(Int64(15 * 60 * 1000), Wait shl Min(Failures, 8)));
+    Wait := MirrorWaitMs(E, Failures);
     if NowMs - LastRunMs < Wait then
       Exit;
     Since := Mirror.DoneStamp;
@@ -3741,6 +3762,43 @@ begin
   if E.FightQueue.HasOps then
     E.WriteServer('[ZitroStats] fight log: an operation on accounts (a merge or a reset) could not be written before ' +
       'the stop: its fights in the database stay as they were');
+end;
+
+function MirrorStatusLine(E: TZSEngine; NowMs: Int64): AnsiString;
+var
+  Failures: LongInt;
+  Done: TDateTime;
+  Next: Int64;
+begin
+  Result := 'Mirror (website copy) | ';
+  if not MirrorOn(E) then
+    Exit(Result + 'off');
+  if (Mirror = nil) or (Owner <> E) then
+    Exit(Result + 'not started yet');
+  Failures := Mirror.Failures;
+  Done := Mirror.DoneStamp;
+  if Building <> nil then
+    Result := Result + 'building a batch'
+  else if Mirror.Busy then
+    Result := Result + 'writing to the database'
+  else
+    Result := Result + 'idle';
+  if Done > 0 then
+    Result := Result + Format(' | last good batch %d s ago', [Max(0, Round((E.DB.NowValue - Done) * 86400))])
+  else
+    Result := Result + ' | no good batch yet';
+  if Failures > 0 then
+    Result := Result + Format(' | %d failed in a row', [Failures]);
+  if (Building = nil) and not Mirror.Busy then
+  begin
+    Next := LastRunMs + MirrorWaitMs(E, Failures) - NowMs;
+    if Next > 0 then
+      Result := Result + Format(' | next in %d s at the earliest', [(Next + 999) div 1000])
+    else
+      Result := Result + ' | next now';
+  end;
+  if LastMotionSent > 0 then
+    Result := Result + Format(' | live sample %d s ago', [Max(Int64(0), (NowMs - LastMotionSent) div 1000)]);
 end;
 
 procedure MirrorShutdown(E: TZSEngine);

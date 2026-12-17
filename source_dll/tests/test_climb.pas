@@ -1560,7 +1560,8 @@ end;
 
 procedure TestReplay;
 var
-  F, G, F2: TTapeFrameArray;
+  F, G, F2, Tape: TTapeFrameArray;
+  Parts: TClimbSplits;
   Info, Back: TZrepInfo;
   Data: AnsiString;
   k: LongInt;
@@ -1714,6 +1715,37 @@ begin
   CR.GameViews := 19;
   Check('run keeps the route and original checkpoint positions', DecodeClimbRun(EncodeClimbRun(CR), D) and
     (D.GameViews = 19) and (D.RouteId = CR.RouteId) and (D.RouteZones = CR.RouteZones));
+  { 7.15.0 (IDEA-04): version 8 keeps the best the run raced against and the parts of the way }
+  CR.PrevRun := 41;
+  CR.PrevBest := 6000;
+  SetLength(CR.PrevSplits, 2);
+  CR.PrevSplits[0] := 1000;
+  CR.PrevSplits[1] := 2500;
+  SetLength(CR.AutoSplits, 4);
+  for k := 0 to 3 do
+    CR.AutoSplits[k] := (k + 1) * 11;
+  Check('7.15.0: version 8 keeps the best before and the parts of the way', DecodeClimbRun(EncodeClimbRun(CR), D) and
+    (D.PrevRun = 41) and (D.PrevBest = 6000) and (Length(D.PrevSplits) = 2) and (D.PrevSplits[1] = 2500) and
+    (Length(D.AutoSplits) = 4) and (D.AutoSplits[3] = 44));
+  { the parts of the way from a tape: straight up 1000 px in 100 ticks - 20, 40, 60 and 80% at 20, 40, 60 and 80 ticks }
+  SetLength(Tape, 101);
+  for k := 0 to 100 do
+  begin
+    FillChar(Tape[k], SizeOf(Tape[k]), 0);
+    Tape[k].Tick := 5000 + k;
+    Tape[k].X := 300;
+    Tape[k].Y := 2000 - 10 * k;
+  end;
+  Parts := TapeAutoSplits(Tape, 100);
+  Check('7.15.0: the parts of the way of a straight climb', (Length(Parts) = 4) and (Parts[0] = 20) and (Parts[1] = 40) and
+    (Parts[2] = 60) and (Parts[3] = 80));
+  { a step back counts the first time a part is reached; a way shorter than 100 px has no parts }
+  Tape[30].Y := 2000;
+  Parts := TapeAutoSplits(Tape, 100);
+  Check('7.15.0: a part counts when it is first reached', (Length(Parts) = 4) and (Parts[0] = 20) and (Parts[1] = 40));
+  for k := 0 to 100 do
+    Tape[k].Y := 2000 - k / 2;
+  Check('7.15.0: no parts on a way shorter than 100 px', Length(TapeAutoSplits(Tape, 100)) = 0);
   SetLength(CR.Squad, 2);
   CR.Squad[0].AccountId := 4;
   CR.Squad[0].Name := 'Ann';
@@ -3012,6 +3044,19 @@ begin
   B := TimeOf('S2002', 'climb_one');
   Check('Bob: 0:40.000 is his best and the record', (B <> nil) and (B^.BestTicks = 2400) and (B^.Finishes = 2) and
     Seen('new personal best (-20.000)') and Seen('NEW MAP RECORD: Bob - 0:40.000 (old record 0:50.000 by Alice, -10.000)'));
+  { 7.15.0 (IDEA-04): the new best keeps the one it beat - its run and its time - for good }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('7.15.0: the new best keeps the best it beat (run and time)', (B <> nil) and (Engine.DB.Climb.Run(B^.BestRun) <> nil) and
+      (Engine.DB.Climb.Run(B^.BestRun)^.PrevBest = 3600) and (Engine.DB.Climb.Run(B^.BestRun)^.PrevRun > 0) and
+      (Engine.DB.Climb.Run(B^.BestRun)^.PrevRun <> B^.BestRun) and
+      (Engine.DB.Climb.Run(Engine.DB.Climb.Run(B^.BestRun)^.PrevRun)^.Ticks = 3600));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Cmd(2, '!mytimes recent');
+  Settle;
+  Check('7.15.0: !mytimes recent counts approved finishes only (both of Bob wait)', Seen('PURE climb_one: no approved finish of yours on this route yet.'));
   Check('the HUD of the finisher: his time stands, with the new record (' + Engine.ClimbHudText(2) + ')',
     (Pos('|2400|PURE| | PB 0:40.000 (#1) | WR 0:40.000 Bob', Engine.ClimbHudText(2)) > 0) and (Copy(Engine.ClimbHudText(2), 1, 2) = '0|'));
 
@@ -3754,6 +3799,20 @@ begin
   Check('Carl: 1050 ticks, a new best approved at once (run 11)', (A <> nil) and (A^.BestTicks = 1050) and
     (A^.BestRun = 11) and (Engine.DB.Climb.Run(11) <> nil) and (Engine.DB.Climb.Run(11)^.Status = CLIMB_APPROVED) and
     (Engine.DB.Climb.Run(11)^.PrevTicks = 1100));
+  Console.Clear;
+  { 7.15.0 (IDEA-04): on a map with checkpoints the best keeps the splits of the best it beat; !mytimes recent }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('7.15.0: a best on a map with checkpoints keeps the splits of the best it beat (' +
+      IntToStr(Engine.DB.Climb.Run(11)^.PrevBest) + ', ' + IntToStr(Length(Engine.DB.Climb.Run(11)^.PrevSplits)) + ')',
+      (Engine.DB.Climb.Run(11)^.PrevBest = 1100) and (Engine.DB.Climb.Run(11)^.PrevRun > 0) and
+      (Length(Engine.DB.Climb.Run(11)^.PrevSplits) = Length(Engine.DB.Climb.Run(11)^.Splits)) and (Length(Engine.DB.Climb.Run(11)^.Splits) > 0));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Cmd(3, '!mytimes recent');
+  Settle;
+  Check('7.15.0: !mytimes recent of Carl, his approved finishes', Seen('PURE climb_cp | last ') and Seen('| median '));
   Console.Clear;
   Cmd(1, '/climb_reject 11 test', 1);
   Settle;

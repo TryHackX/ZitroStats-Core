@@ -910,6 +910,121 @@ function af_account_hints(int $id): array
     return ['rows' => $out, 'cut' => $cut];
 }
 
+// ---------------- 7.15.0: returns, visit length, countries in groups (IDEA-13, IDEA-14, IDEA-16) ----------------
+
+const AF_COHORT_WEEKS = 12;         // the weeks of new accounts in the table of returns
+const AF_COHORT_MIN = 5;            // a smaller week shows its size, no shares
+const AF_COUNTRY_MIN = 10;          // a country of fewer accounts goes to "other" (IDEA-16)
+
+// the Monday of the week of a day (Y-m-d)
+function af_week_of(string $day): string
+{
+    $t = strtotime($day . ' 00:00:00');
+    return date('Y-m-d', $t - 86400 * ((int) date('N', $t) - 1));
+}
+
+// IDEA-13: the new accounts of the last AF_COHORT_WEEKS weeks by the week of their first day, and how many came back
+// within 1, 7 and 30 days. Only accounts with their whole history (no cut before the archive, not held) whose first day is
+// on or after the day the archive is full from. A share is null while the week is too young for it
+function af_cohorts(string $fullFrom): array
+{
+    af_guard();
+    $today = date('Y-m-d');
+    $from = af_week_of(date('Y-m-d', strtotime($today . ' 00:00:00') - 86400 * 7 * (AF_COHORT_WEEKS - 1)));
+    if ($fullFrom !== '' && $fullFrom > $from) $from = $fullFrom;
+    $rows = afq_rows('SELECT f.account_id, f.day, MIN(DATEDIFF(x.day, f.day)) AS back FROM afa_days f '
+        . 'LEFT JOIN afa_accounts a ON a.account_id = f.account_id '
+        . 'LEFT JOIN afa_days x ON x.account_id = f.account_id AND x.day > f.day AND x.day <= f.day + INTERVAL 30 DAY '
+        . 'WHERE f.is_first = 1 AND f.day >= ? AND COALESCE(a.hold, 0) = 0 '
+        . 'AND NOT EXISTS (SELECT 1 FROM afa_gaps g WHERE g.account_id = f.account_id AND g.kind = 1) GROUP BY f.account_id, f.day', [$from]);
+    $weeks = [];
+    foreach ($rows as $r) {
+        $day = substr((string) $r['day'], 0, 10);
+        $w = af_week_of($day);
+        $weeks[$w] ??= ['n' => 0, 'last' => $day, 'back' => [1 => 0, 7 => 0, 30 => 0]];
+        $weeks[$w]['n']++;
+        if ($day > $weeks[$w]['last']) $weeks[$w]['last'] = $day;
+        $b = $r['back'] === null ? 0 : (int) $r['back'];
+        foreach ([1, 7, 30] as $d) if ($b > 0 && $b <= $d) $weeks[$w]['back'][$d]++;
+    }
+    krsort($weeks);
+    $out = [];
+    foreach ($weeks as $w => $c) {
+        $share = [];
+        // a week counts for D only when its newest first day is D whole days ago (today is not over)
+        foreach ([1, 7, 30] as $d) {
+            $ripe = strtotime($c['last'] . ' 00:00:00') + 86400 * ($d + 1) <= strtotime($today . ' 00:00:00');
+            $share[$d] = $ripe && $c['n'] >= AF_COHORT_MIN ? $c['back'][$d] / $c['n'] : null;
+        }
+        $out[] = ['week' => $w, 'n' => $c['n'], 'share' => $share, 'back' => $c['back']];
+    }
+    return $out;
+}
+
+// a quantile of sorted numbers (the nearest rank)
+function af_quantile(array $sorted, float $q): int
+{
+    $n = count($sorted);
+    return $n ? (int) $sorted[min($n - 1, max(0, (int) ceil($q * $n) - 1))] : 0;
+}
+
+// IDEA-14: the visits of the last 12 weeks by week: how many, the quartiles and the average of their length, the time,
+// and the change of the time against the week before split into its two parts: more (or fewer) visits at the old
+// average, and longer (or shorter) visits: T2 - T1 = (V2 - V1) * A1 + V2 * (A2 - A1). Newest first
+function af_visit_weeks(int $weeks = 12): array
+{
+    af_guard();
+    $from = af_week_of(date('Y-m-d', time() - 86400 * 7 * $weeks));
+    $by = [];
+    foreach (afq_rows('SELECT DATE(started) AS day, seconds FROM afa_visits WHERE started >= ? AND seconds > 0 ORDER BY seconds', [$from . ' 00:00:00']) as $r) {
+        $by[af_week_of(substr((string) $r['day'], 0, 10))][] = (int) $r['seconds'];
+    }
+    ksort($by);
+    $out = [];
+    $prev = null;
+    foreach ($by as $w => $s) {
+        $v = count($s);
+        $t = array_sum($s);
+        $avg = $t / $v;
+        $row = ['week' => $w, 'visits' => $v, 'seconds' => $t, 'avg' => $avg, 'q1' => af_quantile($s, .25), 'med' => af_quantile($s, .5), 'q3' => af_quantile($s, .75),
+            'by_count' => null, 'by_length' => null];
+        if ($prev !== null) {
+            $row['by_count'] = ($v - $prev['visits']) * $prev['avg'];
+            $row['by_length'] = $v * ($avg - $prev['avg']);
+        }
+        $out[] = $prev = $row;
+    }
+    return array_reverse($out);
+}
+
+// IDEA-16: the countries of af_countries() with the small ones together: a country of fewer than $min accounts goes to
+// "other" (country '*'), the visits without a place stay apart (country ''); when "other" would still be small, the next
+// smallest countries join it, so no single small group can be worked out from the total
+function af_country_groups(array $rows, int $min = AF_COUNTRY_MIN): array
+{
+    $keep = [];
+    $other = ['country' => '*', 'accounts' => 0, 'visits' => 0, 'seconds' => 0, 'proxy' => 0, 'hosting' => 0, 'mobile' => 0, 'groups' => 0];
+    $unknown = null;
+    foreach ($rows as $r) {
+        if ((string) $r['country'] === '') $unknown = $r;
+        elseif ((int) $r['accounts'] >= $min) $keep[] = $r;
+        else {
+            foreach (['accounts', 'visits', 'seconds', 'proxy', 'hosting', 'mobile'] as $k) $other[$k] += (int) $r[$k];
+            $other['groups']++;
+        }
+    }
+    usort($keep, static fn(array $a, array $b): int => [(int) $a['accounts'], (int) $a['visits']] <=> [(int) $b['accounts'], (int) $b['visits']]);
+    while ($other['groups'] > 0 && ($other['groups'] < 2 || $other['accounts'] < $min) && $keep) {
+        $r = array_shift($keep);
+        foreach (['accounts', 'visits', 'seconds', 'proxy', 'hosting', 'mobile'] as $k) $other[$k] += (int) $r[$k];
+        $other['groups']++;
+    }
+    usort($keep, static fn(array $a, array $b): int => [(int) $b['visits'], (string) $a['country']] <=> [(int) $a['visits'], (string) $b['country']]);
+    if ($other['groups'] > 0) $keep[] = $other;
+    if ($unknown !== null) $keep[] = $unknown;
+    return $keep;
+}
+
 // ---------------- places (PLAN.md 7.8) ----------------
 
 // The countries of the visits of the period: accounts, visits, time, proxy/VPN, server rooms, mobile networks

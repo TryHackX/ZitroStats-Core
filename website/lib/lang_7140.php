@@ -1,0 +1,91 @@
+<?php
+declare(strict_types=1);
+
+// 7.14.0: Admin → System status, the difficulty suggestions of Admin → Maps, the lifetime of the records
+// of a map and the "being worked out" state of the AntiFake links
+function lang_words_7140(): array
+{
+    $en = [
+        // AF-09
+        'af_warn_links_pending' => 'The link rules changed %s min ago: pairs are being worked out again (ready in about %s min).',
+        // Admin → System status
+        'sys_title' => 'System status', 'sys_unreadable' => 'Cannot be read.',
+        'sys_fights_title' => 'Fight log', 'sys_af_servers_title' => 'AntiFake: servers', 'sys_af_archive_title' => 'AntiFake: archive',
+        'sys_decisions_title' => 'Decisions in game', 'sys_queues_title' => 'Queues', 'sys_media_title' => 'Run media', 'sys_mail_title' => 'Mail',
+        'sys_shared_title' => 'Shared maps',
+        'sys_age_s' => '%s s', 'sys_age_min' => '%s min', 'sys_age_h' => '%s h', 'sys_age_d' => '%s days',
+        'sys_off' => 'off', 'sys_on' => 'on', 'sys_ok' => 'OK', 'sys_check' => 'check', 'sys_problem' => 'problem', 'sys_none' => 'none',
+        'sys_never' => 'never', 'sys_ago' => '%s ago', 'sys_behind' => 'behind', 'sys_waiting' => 'Waiting', 'sys_oldest' => 'Oldest',
+        'sys_fights_size' => '%s of %s MB', 'sys_fights_age' => 'age %s of %s days', 'sys_fights_by_size' => 'size', 'sys_fights_by_age' => 'age',
+        'sys_fights_empty' => 'no fights', 'sys_fights_no_guess' => 'too little data', 'sys_fights_trims' => 'trimming: %s',
+        'sys_fights_left' => 'about %s days left (%s)', 'sys_fights_on' => 'On', 'sys_fights_lost' => 'Lost',
+        'sys_fights_lost_hint' => 'Some fights never reached the database: /zs_fightbudget shows why.',
+        'sys_af_running' => 'Running', 'sys_af_worker' => 'Index', 'sys_af_behind_hint' => 'A server is not exchanging visits: check that it runs and reaches the database.',
+        'sys_af_full_from' => 'Whole since', 'sys_af_held' => 'Accounts held', 'sys_af_gap_cut' => 'Cut history', 'sys_af_gap_break' => 'Worker break',
+        'sys_af_gap_days' => '%s gaps · %s – %s', 'sys_af_paused_hint' => 'The archive is paused: details in AntiFake → System.',
+        'sys_af_gaps_hint' => 'Treat analyses of the days with gaps with care.',
+        'sys_dec_climb' => 'Runs and maps', 'sys_dec_settings' => 'Game settings', 'sys_dec_af' => 'AntiFake',
+        'sys_dec_line' => '%s in 30 days · waiting %s · refused %s', 'sys_dec_median' => 'usually %s', 'sys_dec_refused' => 'Refused',
+        'sys_dec_hint' => 'The game has not taken the decisions: check that the server runs and reaches the database.',
+        'sys_q_runs' => 'Runs to decide', 'sys_q_run_reports' => 'Run reports', 'sys_q_map_reports' => 'Map reports', 'sys_q_content' => 'Content reports',
+        'sys_q_requests' => 'Map requests', 'sys_q_tele' => 'Teleport proposals', 'sys_q_line' => '%s · oldest %s', 'sys_q_empty' => 'empty',
+        'sys_q_hint' => 'Something has waited over 3 days.',
+        'sys_media_runs' => 'Approved (%s days)', 'sys_media_both' => 'Replay + demo', 'sys_media_replay' => 'With replay', 'sys_media_demo' => 'With demo',
+        'sys_media_unrecorded' => 'Not recorded by the server', 'sys_media_no_both' => 'neither', 'sys_media_no_replay' => 'no replay', 'sys_media_no_demo' => 'no demo',
+        'sys_media_hint' => 'Without a replay or a demo a run is harder to check.',
+        'sys_mail_failed' => 'Failed (24 h)', 'sys_mail_time' => 'Handover (median / 90%)',
+        'sys_mail_hint' => 'Mail is stuck: check the zitrostats-mail service and SMTP.', 'sys_mail_failed_hint' => 'Some mail failed: reasons in Admin → Mail.',
+        'sys_shared_no_worker' => 'no 7.5.2+ worker', 'sys_shared_in_step' => 'has the last change', 'sys_shared_waiting' => 'waits for the change',
+        'sys_shared_issues' => 'problems: %s', 'sys_shared_servers' => 'Servers', 'sys_shared_behind' => 'Behind',
+        'sys_shared_hint' => 'A server lacks the last change: check its worker in Admin → Servers.',
+        'sys_shared_issues_hint' => 'The last check found problems: details in Admin → Servers.',
+        // IDEA-05: Admin → Maps
+        'th_title' => 'Difficulty hints', 'th_players' => 'Players ≥', 'th_attempts' => 'Attempts ≥', 'th_show' => 'Show',
+        'th_none' => 'No map to change.', 'th_now' => 'Now', 'th_hint' => 'Hint', 'th_players_col' => 'Players', 'th_attempts_col' => 'Attempts',
+        'th_finished' => 'Finished', 'th_waiting' => 'waiting', 'th_pick' => 'Change the difficulty of %s', 'th_apply' => 'Apply selected',
+        'th_applied' => 'Changes sent: %s.',
+        // IDEA-07: the record history of a map
+        'wr_held' => 'held %s', 'wr_holds' => 'standing %s', 'wr_longest' => 'Held longest', 'wr_still' => 'still standing',
+        'wr_span_min' => '%s min', 'wr_span_h' => '%s h', 'wr_span_d' => '%s days',
+    ];
+    $pl = [
+        'af_warn_links_pending' => 'Reguły powiązań zmieniły się %s min temu: pary przeliczają się (gotowe za ok. %s min).',
+        'sys_title' => 'Stan systemu', 'sys_unreadable' => 'Nie da się odczytać.',
+        'sys_fights_title' => 'Dziennik walk', 'sys_af_servers_title' => 'AntiFake: serwery', 'sys_af_archive_title' => 'AntiFake: archiwum',
+        'sys_decisions_title' => 'Decyzje w grze', 'sys_queues_title' => 'Kolejki', 'sys_media_title' => 'Materiały runów', 'sys_mail_title' => 'Poczta',
+        'sys_shared_title' => 'Wspólne mapy',
+        'sys_age_s' => '%s s', 'sys_age_min' => '%s min', 'sys_age_h' => '%s godz.', 'sys_age_d' => '%s dni',
+        'sys_off' => 'wyłączone', 'sys_on' => 'włączony', 'sys_ok' => 'OK', 'sys_check' => 'sprawdź', 'sys_problem' => 'problem', 'sys_none' => 'brak',
+        'sys_never' => 'nigdy', 'sys_ago' => '%s temu', 'sys_behind' => 'nie nadąża', 'sys_waiting' => 'Czeka', 'sys_oldest' => 'Najstarsze',
+        'sys_fights_size' => '%s z %s MB', 'sys_fights_age' => 'wiek %s z %s dni', 'sys_fights_by_size' => 'rozmiar', 'sys_fights_by_age' => 'wiek',
+        'sys_fights_empty' => 'brak walk', 'sys_fights_no_guess' => 'za mało danych', 'sys_fights_trims' => 'przycina: %s',
+        'sys_fights_left' => 'zostało ok. %s dni (%s)', 'sys_fights_on' => 'Włączone', 'sys_fights_lost' => 'Utracone',
+        'sys_fights_lost_hint' => 'Część walk nie trafiła do bazy: /zs_fightbudget pokaże przyczynę.',
+        'sys_af_running' => 'Działa', 'sys_af_worker' => 'Indeks', 'sys_af_behind_hint' => 'Serwer nie wymienia wizyt: sprawdź, czy działa i ma połączenie z bazą.',
+        'sys_af_full_from' => 'Pełne od', 'sys_af_held' => 'Wstrzymane konta', 'sys_af_gap_cut' => 'Ucięta historia', 'sys_af_gap_break' => 'Przerwa procesu',
+        'sys_af_gap_days' => '%s luk · %s – %s', 'sys_af_paused_hint' => 'Archiwum jest wstrzymane: szczegóły w AntiFake → System.',
+        'sys_af_gaps_hint' => 'Analizy z dni z lukami traktuj ostrożnie.',
+        'sys_dec_climb' => 'Runy i mapy', 'sys_dec_settings' => 'Ustawienia gry', 'sys_dec_af' => 'AntiFake',
+        'sys_dec_line' => '%s w 30 dni · czeka %s · odrzucone %s', 'sys_dec_median' => 'zwykle %s', 'sys_dec_refused' => 'Odrzucone',
+        'sys_dec_hint' => 'Gra nie odebrała decyzji: sprawdź, czy serwer działa i ma połączenie z bazą.',
+        'sys_q_runs' => 'Runy do decyzji', 'sys_q_run_reports' => 'Zgłoszenia runów', 'sys_q_map_reports' => 'Zgłoszenia map', 'sys_q_content' => 'Zgłoszenia treści',
+        'sys_q_requests' => 'Prośby o mapy', 'sys_q_tele' => 'Propozycje teleportów', 'sys_q_line' => '%s · najstarsze %s', 'sys_q_empty' => 'pusto',
+        'sys_q_hint' => 'Coś czeka ponad 3 dni.',
+        'sys_media_runs' => 'Zatwierdzone (%s dni)', 'sys_media_both' => 'Powtórka + demo', 'sys_media_replay' => 'Z powtórką', 'sys_media_demo' => 'Z demem',
+        'sys_media_unrecorded' => 'Serwer nie nagrał', 'sys_media_no_both' => 'brak obu', 'sys_media_no_replay' => 'brak powtórki', 'sys_media_no_demo' => 'brak dema',
+        'sys_media_hint' => 'Bez powtórki lub dema run trudniej sprawdzić.',
+        'sys_mail_failed' => 'Błędy (24 godz.)', 'sys_mail_time' => 'Przekazanie (mediana / 90%)',
+        'sys_mail_hint' => 'Poczta stoi: sprawdź usługę zitrostats-mail i SMTP.', 'sys_mail_failed_hint' => 'Część poczty nie wyszła: powody w Admin → Poczta.',
+        'sys_shared_no_worker' => 'brak workera 7.5.2+', 'sys_shared_in_step' => 'ma ostatnią zmianę', 'sys_shared_waiting' => 'czeka na zmianę',
+        'sys_shared_issues' => 'problemy: %s', 'sys_shared_servers' => 'Serwery', 'sys_shared_behind' => 'Bez zmiany',
+        'sys_shared_hint' => 'Serwer nie ma ostatniej zmiany: sprawdź jego workera w Admin → Serwery.',
+        'sys_shared_issues_hint' => 'Ostatnie sprawdzenie znalazło problemy: szczegóły w Admin → Serwery.',
+        'th_title' => 'Sugestie trudności', 'th_players' => 'Gracze ≥', 'th_attempts' => 'Próby ≥', 'th_show' => 'Pokaż',
+        'th_none' => 'Brak map do zmiany.', 'th_now' => 'Teraz', 'th_hint' => 'Sugestia', 'th_players_col' => 'Gracze', 'th_attempts_col' => 'Próby',
+        'th_finished' => 'Ukończone', 'th_waiting' => 'czeka', 'th_pick' => 'Zmień trudność %s', 'th_apply' => 'Zastosuj zaznaczone',
+        'th_applied' => 'Wysłane zmiany: %s.',
+        'wr_held' => 'utrzymany %s', 'wr_holds' => 'trwa %s', 'wr_longest' => 'Najdłużej utrzymany', 'wr_still' => 'nadal trwa',
+        'wr_span_min' => '%s min', 'wr_span_h' => '%s godz.', 'wr_span_d' => '%s dni',
+    ];
+    return ['en' => $en, 'pl' => $pl];
+}

@@ -1078,6 +1078,11 @@ begin
   Result := IntToHex(ClimbRouteGeometry, 16) + '-' + IntToHex(Route, 8);
 end;
 
+function TZSEngine.ClimbRouteNow: AnsiString;
+begin
+  Result := ClimbSplitRoute(FCheckpointRoute);
+end;
+
 procedure TZSEngine.ClimbCountFinish(M, Mode, Ticks: LongInt; Route: LongWord);
 var
   Key: TFinishSeries;
@@ -1142,6 +1147,7 @@ var
   Map, Line, Who, Holder, Title, Saves, Wait, Note2: AnsiString;
   NewPB, NewWR, First, Waits: Boolean;
   CR: TClimbRunRec;
+  PR: PClimbRunRec;
   PtsBefore: Double;
 begin
   PtsBefore := 0;
@@ -1236,6 +1242,24 @@ begin
   CR.PlayerName := Who;
   CR.PrevTicks := R^.ApprovedTicks;
   CR.PrevDate := R^.ApprovedDate;
+  { 7.15.0 (IDEA-04): the best the player raced against (R^ still holds it: the new best comes below), with its parts of
+    the way - the checkpoints of the same route, else its own parts on a map without checkpoints }
+  if (Old > 0) and (R^.BestRun > 0) then
+  begin
+    CR.PrevRun := R^.BestRun;
+    CR.PrevBest := Old;
+    PR := DB.Climb.Run(R^.BestRun);
+    if PR <> nil then
+    begin
+      if Length(PR^.Splits) > 0 then
+      begin
+        if PR^.RouteId = CR.RouteId then
+          CR.PrevSplits := Copy(PR^.Splits);
+      end
+      else
+        CR.PrevSplits := Copy(PR^.AutoSplits);
+    end;
+  end;
   SetLength(CR.Splits, Min(FClimb[S].NextCp, CLIMB_CP_MAX));
   for j := 0 to High(CR.Splits) do
     CR.Splits[j] := FClimb[S].Splits[j];
@@ -1492,6 +1516,9 @@ begin
     { 7.13.0: the steps of its official teleports are no jumps }
     Skip := TeleSkip(F, CR^);
     Step := TapeMaxStep(F, Geo, Skip);
+    { 7.15.0 (IDEA-04): without checkpoints, its parts of the way from the tape }
+    if Length(CR^.Splits) = 0 then
+      CR^.AutoSplits := TapeAutoSplits(F, CR^.Ticks);
     CR^.Flags := CR^.Flags or TapeRouteFlags(F, Geo, Skip);
     Ask := CR^.Flags and (CRF_EXPLOITED or CRF_EXTENDED) <> 0;
     CR^.MaxStep := Round(Step * 10);
@@ -1746,6 +1773,31 @@ begin
     end;
 end;
 
+{ 7.14.0: a run that no longer counts (rejected or deleted) takes Record Breaker back from its runner and every member
+  of its squad whose other approved runs hold no record }
+procedure TZSEngine.ClimbRecheckRecords(CR: PClimbRunRec);
+
+  procedure One(Id: LongInt);
+  var
+    Idx: LongInt;
+  begin
+    Idx := DB.IndexOfId(Id);
+    if RecheckRecordBreaker(DB, Idx) then
+      Audit(Format('climb: Record Breaker taken back from %s (account #%d): no approved record left',
+        [DB.Profiles[Idx]^.ActiveName, Id]));
+  end;
+
+var
+  k: LongInt;
+begin
+  if CR = nil then
+    Exit;
+  One(CR^.AccountId);
+  for k := 0 to High(CR^.Squad) do
+    if (CR^.Squad[k].AccountId > 0) and (CR^.Squad[k].AccountId <> CR^.AccountId) then
+      One(CR^.Squad[k].AccountId);
+end;
+
 function TZSEngine.ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString): Boolean;
 var
   CR: PClimbRunRec;
@@ -1812,7 +1864,9 @@ begin
   ClimbRaceRefresh;
   { an approved record is the Record Breaker achievement of the runner (of every member of a squad) }
   if Approve then
-    ClimbRunAchievements(CR);
+    ClimbRunAchievements(CR)
+  else
+    ClimbRecheckRecords(CR);
   if Reason <> '' then
     Audit(Format('climb: %s by %s (%s)', [Msg, By, Reason]))
   else
@@ -1834,7 +1888,9 @@ begin
   end;
   { a time of the run that counts goes back as a rejection would take it }
   if CR^.Status <> CLIMB_REJECTED then
-    ClimbDecide(RunId, False, By, 'deleted', Text);
+    ClimbDecide(RunId, False, By, 'deleted', Text)
+  else
+    ClimbRecheckRecords(CR); { 7.14.0: rejected before, perhaps by an older version that left the achievement }
   if CR^.Replay then
     ClimbDeleteFile(Self, ClimbReplayFile(RunId));
   ClimbDeleteFile(Self, ClimbRunDemoFile(RunId));

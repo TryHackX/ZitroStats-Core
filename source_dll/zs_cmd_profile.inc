@@ -32,11 +32,12 @@ end;
 procedure CommonAdminHelp(E: TZSEngine; Slot: LongInt);
 begin
   CmdGrid(E, Slot, ['/zs_status [p]', '/zs_statusid id*', '/zs_statusi n*', '/searcha t*', '/zs_suspects',
-    '/zs_perf', '/zs_save', '/zs_reload', '/zs_export', '/zs_backup', '/zs_backups', '/zs_restore f*',
+    '/zs_perf [delta]', '/zs_save', '/zs_reload', '/zs_export', '/zs_backup', '/zs_backups [plan]',
+    '/zs_restore f*',
     '/yes cpw*', '/no', '/zs_merge id* id*', '/zs_unregister id*', '/zs_setpass id* npw*',
     '/removeolderthan d*', '/resetplayerstats p*', '/resetallplayersstats', '/resetserverstats', '/resetallmapsstats',
     '/resetmapstats [map]', '/zs_sync', '/zs_fixpoints [apply]', '/zs_mapvote [cancel]', '/zs_maps [rescan]',
-    '/randomizemaplist'], 5, LINE_W div 5, CLR_OBJECTIVE);
+    '/randomizemaplist', '/zs_fightbudget', '/zs_mirror', '/zs_matrixpreview [d] [md]'], 5, LINE_W div 5, CLR_OBJECTIVE);
 end;
 
 { Every command with its arguments: name* must be given, [name] may be left out, a|b takes either;
@@ -80,7 +81,7 @@ begin
       CmdGrid(E, Slot, ['/balinfo', '/bal [on|off]', '/mix', '/swap p* p*', '/move p* team*', '/balexclude p*'], COLS, COLW, CLR_OBJECTIVE);
     if E.ClimbOn then
       CmdGrid(E, Slot, ['/climb_type map* kind*', '/climb_tier map* 0-6*', '/climb_mintime map* s*',
-        '/climb_pending [pg]', '/climb_run id*', '/climb_approve id*', '/climb_reject id* [why]', '/climb_delrun id*',
+        '/climb_pending [pg|age]', '/climb_run id*', '/climb_approve id*', '/climb_reject id* [why]', '/climb_delrun id*',
         '/climb_cp add|del n|list|clear', '/climb_ghost [on|off]', '/tele_off', '/tele_on', '/tele_reload'],
         COLS, COLW, CLR_OBJECTIVE);
   end;
@@ -89,13 +90,14 @@ begin
   begin
     Section(E, Slot, 'Climb (R = start again)', LINE_W);
     CmdGrid(E, Slot, ['!top|!times [save|coop] [map] [pg]', '!topruns [save|coop] [map] [pg]',
-      '!topmeall [save|coop] [p] [pg]', '!wr [map]', '!pb [save|coop] [p]', '!mapinfo [map]', '!climb [p]',
-      '!climbtop [save|coop] [pg]', '!cmaps [pg]', '!unbeaten [pg]', '!recent [pg]', '!coop [run]', '!race [wr|pb|off]',
-      '!trail [wr|pb|off]', '!r', '!mode [pure|save]', '!s', '!l', '!prev', '!showtele', '!tplist'], COLS, COLW, WHITE);
+      '!topmeall [save|coop] [p] [pg]', '!wr [map]', '!pb [save|coop] [p]', '!mapinfo [map|attempts]', '!climb [p]',
+      '!climbtop [save|coop] [pg]', '!cmaps [pg]', '!unbeaten [pg]', '!recent [pg]', '!coop [run]', '!coopme r* r*',
+      '!race [wr|pb|off]', '!trail [wr|pb|off]', '!r', '!mode [pure|save]', '!s', '!l', '!prev', '!showtele', '!tplist',
+      '!routeinfo'], COLS, COLW, WHITE);
   end;
   Section(E, Slot, 'Profile', LINE_W);
   CmdGrid(E, Slot, ['!stats [p]', '!statsi n*', '!otherstats [p]', '!otherstatsi n*', '!hud',
-    '!status [p]', '!statusi n*', '!rank [p]', '!ranki n*', '!session [p]',
+    '!status [p]', '!statusi n*', '!rank [p]', '!ranki n*', '!session [p|rate]',
     '!sessioni n*'], COLS, COLW, WHITE);
   Section(E, Slot, 'Rankings', LINE_W);
   if E.ClimbOn and E.Cfg.ClimbTopCommand then
@@ -869,6 +871,51 @@ end;
 
 { the session of the player on server slot T (!session, !session <p>, !sessioni <n>): only a
   player in the game has one; T = -1 when nobody on the server matched }
+{ 7.14.0 (CMD-ZS-11): !session rate - the balance of this visit per hour of it (the time counts from joining,
+  spectating too) }
+procedure CmdSessionRate(E: TZSEngine; Slot: LongInt);
+
+  function PerHour(V: Double): AnsiString;
+  begin
+    Result := FloatStr(V, 1);
+    if V > 0 then
+      Result := '+' + Result;
+  end;
+
+var
+  Idx, Dur: LongInt;
+  Per: Double;
+begin
+  if not E.SlotValid(Slot) or not E.Live[Slot].Active or not E.Live[Slot].Human then
+  begin
+    Out(E, Slot, 'Session statistics are for players in the game.', CLR_WARN);
+    Exit;
+  end;
+  if E.ClimbOn then
+  begin
+    Out(E, Slot, 'The rate is for the servers that count fights; !session shows this visit.', CLR_HINT);
+    Exit;
+  end;
+  Idx := E.Identity.ProfileIndex(Slot);
+  if not E.DB.Valid(Idx) then
+  begin
+    Out(E, Slot, 'Statistics are off for this session.', CLR_WARN);
+    Exit;
+  end;
+  Dur := Max(0, E.GameTick - E.Live[Slot].JoinTick) div TICKS_PER_SECOND;
+  if Dur < 60 then
+  begin
+    Out(E, Slot, 'Too early: try after the first minute.', CLR_HINT);
+    Exit;
+  end;
+  Per := 3600 / Dur;
+  Out(E, Slot, Format('Since you came %s | per hour: points %s | kills %s | deaths %s | rounds won %s',
+    [FormatDurationShort(Dur), PerHour((Int64(E.DB.Profiles[Idx]^.Points) - E.Live[Slot].SessionStartPoints) * Per),
+     FloatStr(E.Live[Slot].SessionKills * Per, 1), FloatStr(E.Live[Slot].SessionDeaths * Per, 1),
+     FloatStr(E.Live[Slot].SessionRoundWins * Per, 1)]), CLR_SHOOTING);
+  Out(E, Slot, 'The time counts from joining, spectating too.', CLR_HINT);
+end;
+
 procedure CmdSession(E: TZSEngine; Slot, T: LongInt);
 var
   Idx, Dur: LongInt;

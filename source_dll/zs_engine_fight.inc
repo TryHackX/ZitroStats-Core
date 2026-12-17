@@ -137,6 +137,43 @@ begin
     Result := Result + Format('; lost in this run: %d', [S.LostRun]);
 end;
 
+{ 7.14.0 (CMD-ZS-15): /zs_fightbudget - the fights against both limits (by size from 70% of MaxSizeMB, by age after
+  KeepDays): the one nearer to its end trims first; and whether trimming works }
+procedure FightBudgetLines(E: TZSEngine; Slot: LongInt);
+var
+  S: TFightStatus;
+  Size, Budget: Double;
+  Age: LongInt;
+  Bound: AnsiString;
+begin
+  if not E.Cfg.FightLogEnabled or not E.Cfg.MySQLEnabled or not E.FightLogActive then
+  begin
+    E.Say(Slot, 'The fight log is off here ([FightLog] Enabled, the website''s database, fights counted).', CLR_WARN);
+    Exit;
+  end;
+  S := E.FightQueue.Status;
+  if not S.Known then
+  begin
+    E.Say(Slot, Format('Fight log: %d waiting, the database not read yet - try again in a minute.', [S.Waiting]), CLR_HINT);
+    Exit;
+  end;
+  Size := (S.Bytes + S.Fights * FL_ROW_COST) / 1048576;
+  Budget := E.Cfg.FightLogMaxSizeMB * FL_BUDGET_SHARE;
+  Age := 0;
+  if S.OldestAt > 0 then
+    Age := Max(0, Trunc(Now - S.OldestAt));
+  if SafeDivD(Size, Budget) >= SafeDivD(Age, E.Cfg.FightLogKeepDays) then
+    Bound := 'size'
+  else
+    Bound := 'age';
+  E.Say(Slot, Format('Fights %d | size %s of %s MB | age %d of %d days | trims first: %s', [S.Fights, FloatStr(Size, 1),
+    FloatStr(Budget, 1), Age, E.Cfg.FightLogKeepDays, Bound]), CLR_HINT);
+  if E.Cfg.FightLogPaused then
+    E.Say(Slot, 'Trimming is paused: a value of [FightLog] is wrong (' + E.Cfg.LimitErrors + ').', CLR_WARN)
+  else
+    E.Say(Slot, Format('Trimming works | waiting %d | lost %d (this run %d)', [S.Waiting, S.Lost, S.LostRun]), CLR_GOOD);
+end;
+
 { a weapon number as the events keep it: -1 for anything that is none }
 function FightWeapon(W: LongInt): LongInt;
 begin

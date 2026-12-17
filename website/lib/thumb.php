@@ -733,8 +733,19 @@ function heat_url(string $map, array $cells, string $kind): string
 
 function heat_key(array $src, array $cells, string $kind): string
 {
-    return substr(md5($src[1] . '|' . $kind . '|' . json_encode($cells)), 0, 10);
+    // 7.15.0: v2 - one scale for kills and deaths, the busiest cells numbered
+    return substr(md5('v2|' . $src[1] . '|' . $kind . '|' . json_encode($cells)), 0, 10);
 }
+
+// 7.15.0 (IDEA-21): the busiest cells of the heat (kills and deaths together; ties: higher up, then further left), the
+// numbers on the pictures and the rows of the table under them
+function heat_top_cells(array $cells, int $n = 8): array
+{
+    $ok = array_values(array_filter($cells, static fn($c): bool => is_array($c) && count($c) >= 4 && (int) $c[2] + (int) $c[3] > 0));
+    usort($ok, static fn(array $a, array $b): int => [(int) $b[2] + (int) $b[3], (int) $a[1], (int) $a[0]] <=> [(int) $a[2] + (int) $a[3], (int) $b[1], (int) $b[0]]);
+    return array_slice($ok, 0, $n);
+}
+
 
 // the picture of the map (640 wide) with the cells of 64 x 64 pixels of the map where its kills (or its
 // deaths) happened over it: few in yellow, many in red (a logarithmic scale), the map a little darker.
@@ -769,10 +780,11 @@ function heat_file(string $map, array $cells, string $kind, array $src): ?string
     imagealphablending($im, true);
     imagefilledrectangle($im, 0, 0, $w - 1, $h - 1, imagecolorallocatealpha($im, 0, 0, 0, 70));
     $i = $kind === 'deaths' ? 3 : 2;
+    // 7.15.0 (IDEA-21): one scale for the kills and the deaths, so the two pictures compare
     $max = 1;
     foreach ($cells as $c) {
-        if (is_array($c) && isset($c[$i])) {
-            $max = max($max, (int) $c[$i]);
+        if (is_array($c) && isset($c[2], $c[3])) {
+            $max = max($max, (int) $c[2], (int) $c[3]);
         }
     }
     $px = 64 * $k;
@@ -789,6 +801,15 @@ function heat_file(string $map, array $cells, string $kind, array $src): ?string
         $y0 = (int) floor((float) $c[1] * $px + $oy);
         imagefilledrectangle($im, $x0, $y0, max($x0, (int) ceil($x0 + $px) - 1), max($y0, (int) ceil($y0 + $px) - 1),
             imagecolorallocatealpha($im, $r, $g, $b, $a));
+    }
+    // 7.15.0 (IDEA-21): the numbers of the busiest cells, as in the table under the pictures
+    foreach (heat_top_cells($cells) as $rank => $c) {
+        $cx = (int) round(((float) $c[0] + 0.5) * $px + $ox);
+        $cy = (int) round(((float) $c[1] + 0.5) * $px + $oy);
+        imagefilledellipse($im, $cx, $cy, 17, 17, imagecolorallocatealpha($im, 15, 18, 26, 20));
+        imageellipse($im, $cx, $cy, 17, 17, imagecolorallocate($im, 255, 255, 255));
+        $label = (string) ($rank + 1);
+        imagestring($im, 3, $cx - (int) (imagefontwidth(3) * strlen($label) / 2), $cy - (int) (imagefontheight(3) / 2), $label, imagecolorallocate($im, 255, 255, 255));
     }
     $tmp = $file . '.' . getmypid() . '.tmp';
     $ok = $ext === 'webp' ? imagewebp($im, $tmp, 88) : imagepng($im, $tmp, 9);

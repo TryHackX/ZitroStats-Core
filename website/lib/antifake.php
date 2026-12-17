@@ -741,6 +741,13 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
         if ($open === 0) $w[] = ['site_pending'];
     }
     if (isset($a['clock_offset']) && abs($av('clock_offset')) > AF_CLOCK_WARN) $w[] = ['clock_offset', $av('clock_offset')];
+    // 7.14.0 (AF-09): the link rules changed after the last run of the links - the pairs shown are of the rules before
+    // until the worker works them out again (at its next run of the links: minutes since the change, minutes to it)
+    $rulesAt = $xv('links_rules_at');
+    if ($rulesAt > 0 && $xv('links_dirty') === 1 && $rulesAt >= $xv('links_at')) {
+        $due = $xv('links_at') + max(max(1, (int) ($site['links_minutes'] ?? 5)) * 60, (int) ceil($xv('links_ms') * 20 / 1000));
+        $w[] = ['links_pending', max(0, intdiv($now - $rulesAt, 60)), max(1, (int) ceil(max(0, $due - $now) / 60))];
+    }
     $st['warnings'] = $w;
     return $st;
 }

@@ -636,6 +636,14 @@ function account_privacy(?array $member, string $owner = ''): void
             .'<label class="check"><input type="checkbox" name="follow_me" value="1"'.((int) ($member['follow_me'] ?? 1) === 1 ? ' checked' : '').'> <span><strong>'
             .h(t('fw_me_label')).'</strong><small>'.h(t('fw_me_help')).'</small></span></label></fieldset>';
     }
+    // 7.15.0 (IDEA-25): "My week" in the own AntiFake data
+    if (afpub_own_on() && has_column('zs_web_members', 'af_week') && $member !== null) {
+        $wk = (int) ($member['af_week'] ?? 1);
+        echo '<input type="hidden" name="afweek_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('afw_title')).'</legend><label>'.h(t('afw_pref'))
+            .'<select name="af_week">';
+        foreach ([1 => 'afw_last7', 2 => 'afw_this_week', 0 => 'afw_off'] as $v => $label) echo '<option value="'.$v.'"'.($wk === $v ? ' selected' : '').'>'.h(t($label)).'</option>';
+        echo '</select></label><small class="dim">'.h(t('afw_pref_help')).'</small></fieldset>';
+    }
     echo '<button class="primary" type="submit">'.site_icon('save').h(t('privacy_save')).'</button></form></section>';
     // 7.6.0: who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
     $viewer = community_viewer();

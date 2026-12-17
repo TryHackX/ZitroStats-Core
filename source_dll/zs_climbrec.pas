@@ -18,7 +18,7 @@ unit zs_climbrec;
 interface
 
 uses
-  SysUtils;
+  SysUtils, zs_types;
 
 const
   { the modes of a time; PURE needs no save, SAVE may load positions, COOP is a time of the whole
@@ -49,7 +49,9 @@ const
   CRF_CLASSIFIED = 256;   { geometry and the recorded movement were available }
   CRF_PB = 512;           { the best time of the player (map and mode) when it was set }
   CLIMB_REC_VERSION = 3;
-  CLIMB_RUN_VERSION = 7;
+  CLIMB_RUN_VERSION = 8;
+  { 7.15.0 (IDEA-04): the parts of the way of a run on a map without checkpoints }
+  CLIMB_AUTO_PARTS = 5;
   { the checkpoints a map may have (/climb_cp) }
   CLIMB_CP_MAX = 16;
 
@@ -135,6 +137,11 @@ type
       and the events (zs_tele.TeleEventsText); an older library reads the record without them }
     Teles, Pads, TeleSet: LongInt;
     TeleEvents: AnsiString;
+    { version 8 (7.15.0, IDEA-04): the best the player raced against - its run, its time and its parts of the way (its
+      checkpoints of the same route, else its AutoSplits) - kept with this run for good: the next best brings its own;
+      and on a map without checkpoints the run's own parts of the way (TapeAutoSplits) }
+    PrevRun, PrevBest: LongInt;
+    PrevSplits, AutoSplits: TClimbSplits;
     ChangedAt: QWord;            { runtime revision for the SQL mirror }
     Dirty: Boolean;
   end;
@@ -149,6 +156,8 @@ procedure ClearClimbTime(out R: TClimbTime);
 function EncodeClimbRun(const R: TClimbRunRec): AnsiString;
 function DecodeClimbRun(const Data: AnsiString; out R: TClimbRunRec): Boolean;
 procedure ClearClimbRun(out R: TClimbRunRec);
+{ 7.15.0 (IDEA-04): the parts of the way of a run on a map without checkpoints, from its tape }
+function TapeAutoSplits(const F: TTapeFrameArray; Ticks: LongInt): TClimbSplits;
 { PURE, SAVE, COOP }
 function ClimbModeTitle(Mode: LongInt): AnsiString;
 { approved, pending, rejected, superseded }
@@ -158,6 +167,9 @@ function ClimbDisplayFlags(Flags, Status: LongInt): LongInt;
 function ClimbFlagsText(Flags: LongInt): AnsiString;
 
 implementation
+
+uses
+  Math;
 
 const
   NAME_MAX = 255;
@@ -491,6 +503,10 @@ begin
   R.Pads := 0;
   R.TeleSet := 0;
   R.TeleEvents := '';
+  R.PrevRun := 0;
+  R.PrevBest := 0;
+  R.PrevSplits := nil;
+  R.AutoSplits := nil;
   R.PlayerName := '';
   R.DecidedBy := '';
   R.DecidedDate := 0;
@@ -558,6 +574,41 @@ begin
     Result := nil;
 end;
 
+{ 7.15.0 (IDEA-04): on a map without checkpoints, the parts of the way of a run: the ticks from its start to the first
+  frame that is 20, 40, 60 and 80% of the way along the straight line from where the run started to where it finished
+  (CLIMB_AUTO_PARTS parts); none when that line is shorter than 100 px or the tape never gets that far }
+function TapeAutoSplits(const F: TTapeFrameArray; Ticks: LongInt): TClimbSplits;
+var
+  AX, AY, L2, P: Double;
+  i, k, T: LongInt;
+begin
+  Result := nil;
+  if (Length(F) < 2) or (Ticks < CLIMB_AUTO_PARTS) then
+    Exit;
+  AX := F[High(F)].X - F[0].X;
+  AY := F[High(F)].Y - F[0].Y;
+  L2 := AX * AX + AY * AY;
+  if L2 < 100 * 100 then
+    Exit;
+  SetLength(Result, CLIMB_AUTO_PARTS - 1);
+  k := 0;
+  for i := 0 to High(F) do
+  begin
+    P := ((F[i].X - F[0].X) * AX + (F[i].Y - F[0].Y) * AY) / L2;
+    { the share is a Double, the part an Extended on i386: 1e-9 keeps 0.6 = 3/5 }
+    while (k < Length(Result)) and (P + 1e-9 >= (k + 1) / CLIMB_AUTO_PARTS) do
+    begin
+      T := Max(1, Min(Ticks - 1, F[i].Tick - F[0].Tick));
+      if (k > 0) and (T < Result[k - 1]) then
+        T := Result[k - 1];
+      Result[k] := T;
+      Inc(k);
+    end;
+  end;
+  if k < Length(Result) then
+    Result := nil;
+end;
+
 function EncodeClimbRun(const R: TClimbRunRec): AnsiString;
 var
   B: TBlock;
@@ -597,6 +648,11 @@ begin
   PutInt(B, R.Pads);
   PutInt(B, R.TeleSet);
   PutText(B, R.TeleEvents, 65535);
+  { version 8 }
+  PutInt(B, R.PrevRun);
+  PutInt(B, R.PrevBest);
+  PutSplits(B, R.PrevSplits);
+  PutSplits(B, R.AutoSplits);
   Result := Done(B);
 end;
 
@@ -652,7 +708,14 @@ begin
     R.TeleSet := TakeInt(C);
     R.TeleEvents := TakeText(C);
   end;
-  Result := not C.Bad and (R.GameViews >= 0) and (R.Teles >= 0) and (R.Pads >= 0) and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
+  if Version >= 8 then
+  begin
+    R.PrevRun := TakeInt(C);
+    R.PrevBest := TakeInt(C);
+    R.PrevSplits := TakeSplits(C);
+    R.AutoSplits := TakeSplits(C);
+  end;
+  Result := not C.Bad and (R.PrevRun >= 0) and (R.PrevBest >= 0) and (R.GameViews >= 0) and (R.Teles >= 0) and (R.Pads >= 0) and (R.RunId > 0) and (R.Mode >= 0) and (R.Mode < CLIMB_MODES) and (R.MapName <> '');
 end;
 
 end.

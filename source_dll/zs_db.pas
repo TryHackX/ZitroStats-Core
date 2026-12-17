@@ -146,6 +146,8 @@ type
       days go (0 = none); MatrixMapPruneDays: also the records of a map not played on for MapDays days
       and the rivals not fought for so long (0 = none); returns how many records }
     function PrunePlayerMaps(Days, MapDays: LongInt): LongInt;
+    { 7.15.0 (CMD-ZS-18) }
+    function PreviewPlayerMaps(Days, MapDays: LongInt; out Rivals: LongInt): LongInt;
 
     { the exchange with the shared database: what changed since the last one (the lists are
       emptied), changes of the database that must not be sent back, accounts and maps it brought }
@@ -549,6 +551,11 @@ end;
 function TStatsDB.PrunePlayerMaps(Days, MapDays: LongInt): LongInt;
 begin
   Result := PM.Prune(Days, MapDays, FNow, @AccountLastPlayed);
+end;
+
+function TStatsDB.PreviewPlayerMaps(Days, MapDays: LongInt; out Rivals: LongInt): LongInt;
+begin
+  Result := PM.PrunePreview(Days, MapDays, FNow, @AccountLastPlayed, Rivals);
 end;
 
 { ---------------- changes ---------------- }

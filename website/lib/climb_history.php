@@ -83,10 +83,33 @@ function map_climb_history(string $map, string $mode): void
         } else {
             echo wr_trend_chart($changes);
         }
+        // 7.14.0 (IDEA-07): how long each record stood (until the next one; the last one until now), and the one that
+        // stood longest of the records of this list (its route when one is chosen; no recognition of routes beyond it)
+        $held = [];
+        $longest = null;
+        $dates = [];
+        foreach (array_chunk($records, 500) as $chunk) {
+            foreach (rows('SELECT run_id, run_date FROM zs_climb_runs WHERE server_id=? AND run_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')',
+                array_merge([server_id()], $chunk)) as $d) $dates[(int) $d['run_id']] = (int) strtotime((string) $d['run_date']);
+        }
+        $seq = [];
+        foreach ($records as $id) if (isset($dates[(int) $id])) $seq[] = [(int) $id, $dates[(int) $id]];
+        usort($seq, static fn(array $a, array $b): int => [$a[1], $a[0]] <=> [$b[1], $b[0]]);
+        foreach ($seq as $i => [$id, $at]) {
+            $held[$id] = [max(0, ($seq[$i + 1][1] ?? time()) - $at), !isset($seq[$i + 1])];
+            if ($longest === null || $held[$id][0] > $held[$longest][0]) $longest = $id;
+        }
+        if ($longest !== null && count($seq) > 1 && ($l = row('SELECT run_id, ticks, account_id, player_name FROM zs_climb_runs WHERE server_id=? AND run_id=?', [server_id(), $longest]))) {
+            $who = (int) $l['account_id'] > 0 ? player_link((int) $l['account_id'], $l['player_name']) : h($l['player_name']);
+            echo '<p class="wr-longest">' . site_icon('clock') . '<span>' . h(t('wr_longest')) . ': ' . run_link((int) $l['run_id'], fmt_ticks($l['ticks'])) . ' · ' . $who
+                . ' · <strong>' . h(wr_span($held[$longest][0])) . '</strong>' . ($held[$longest][1] ? ' <span class="badge ok">' . h(t('wr_still')) . '</span>' : '') . '</span></p>';
+        }
         echo '<ol>';
         foreach (array_reverse($changes) as $r) {
             $runner = (int)$r['account_id'] > 0 ? player_link((int)$r['account_id'],$r['player_name']) : h($r['player_name']);
-            echo '<li>' . run_link((int) $r['run_id'], fmt_ticks($r['ticks'])) . ' · ' . $runner . ' · ' . h(fmt_date($r['run_date'])) . '</li>';
+            $life = $held[(int) $r['run_id']] ?? null;
+            echo '<li>' . run_link((int) $r['run_id'], fmt_ticks($r['ticks'])) . ' · ' . $runner . ' · ' . h(fmt_date($r['run_date']))
+                . ($life !== null ? ' · <span class="dim wr-held">' . h(t($life[1] ? 'wr_holds' : 'wr_held', wr_span($life[0]))) . '</span>' : '') . '</li>';
         }
         echo '</ol>'.pager($page,$pages,['p'=>'map','map'=>$map,'mode'=>$mode,'history'=>1,
             'wrroute'=>$route,'route'=>get_str('route',32)],'history','wrpage');
@@ -114,6 +137,14 @@ function map_climb_history(string $map, string $mode): void
     echo '</section>';
 }
 
+// 7.14.0 (IDEA-07): a time a record stood, in a few words
+function wr_span(int $seconds): string
+{
+    if ($seconds < 3600) return t('wr_span_min', intdiv($seconds, 60));
+    if ($seconds < 2 * 86400) return t('wr_span_h', intdiv($seconds, 3600));
+    return t('wr_span_d', intdiv($seconds, 86400));
+}
+
 // Horizontal spacing represents successive records. The accessible list below links to each run.
 function wr_trend_chart(array $changes): string
 {
@@ -133,6 +164,93 @@ function wr_trend_chart(array $changes): string
         .'<svg viewBox="0 0 480 106" preserveAspectRatio="none" role="img" aria-label="'.h(t('wr_points',$count)).'">'
         .'<path class="guide" d="M8 8H472 M8 98H472"/><polyline points="'.implode(' ',$points).'"/>'.implode('',$dots).'</svg></div>'
         .'<div class="wr-dates"><span>'.h(fmt_date($changes[0]['run_date'],false)).'</span><span>'.h(fmt_date($changes[$count-1]['run_date'],false)).'</span></div></figure>';
+}
+
+// 7.15.0 (IDEA-04): the progress of a personal best against the best it beat, as the game kept it with the run for good
+// (zs_climb_runs.prev_run, prev_best, prev_splits and auto_splits, library 7.15.0): the parts are the checkpoints of the
+// same route, else the parts of the way of a map without checkpoints (every 20% of the straight line from the start to
+// the finish, from the tape). null for a run that beat nothing (a first finish, a slower one, an older library)
+function run_progress(array $r): ?array
+{
+    if (!has_column('zs_climb_runs', 'prev_best')) return null;
+    $prev = (int) ($r['prev_best'] ?? 0);
+    $ticks = (int) ($r['ticks'] ?? 0);
+    if ($prev <= 0 || $ticks <= 0 || $ticks >= $prev) return null;
+    // the splits keep their places (0: a checkpoint the run missed), as run_split_chart reads them
+    $nums = static fn(string $s): array => trim($s) === '' ? [] : array_map('intval', explode(',', $s));
+    $cps = $nums((string) ($r['splits'] ?? ''));
+    $auto = !array_filter($cps, static fn(int $v): bool => $v > 0);
+    $mine = $auto ? $nums((string) ($r['auto_splits'] ?? '')) : $cps;
+    $theirs = $nums((string) ($r['prev_splits'] ?? ''));
+    $parts = [];
+    if ($mine && count($mine) === count($theirs)) {
+        $mine[] = $ticks;
+        $theirs[] = $prev;
+        $n = count($mine);
+        // a part runs from the last point both runs reached: a checkpoint one of them missed joins the next part
+        $a = $b = 0;
+        foreach ($mine as $i => $at) {
+            $was = $theirs[$i];
+            if ($at <= 0 || $was <= 0) continue;
+            $label = $auto ? t('prog_part', (string) (100 * $i / $n), (string) (100 * ($i + 1) / $n)) : ($i === $n - 1 ? t('prog_finish') : t('prog_cp', $i + 1));
+            $parts[] = [$label, ($at - $a) - ($was - $b)];
+            $a = $at;
+            $b = $was;
+        }
+    }
+    return ['prev_run' => (int) ($r['prev_run'] ?? 0), 'prev' => $prev, 'total' => $ticks - $prev, 'parts' => $parts, 'auto' => $auto];
+}
+
+// a difference of ticks as seconds with its sign (minus: faster)
+function prog_secs(int $delta): string
+{
+    return ($delta < 0 ? '−' : ($delta > 0 ? '+' : '')) . number_format(ticks_ms(abs($delta)) / 1000, 3, '.', '');
+}
+
+// a bar of a difference around the middle (left and green: faster), as the bars of the splits
+function prog_bar(int $delta, int $peak): string
+{
+    $width = $delta ? max(1, (int) round(49 * abs($delta) / max(1, $peak))) : 0;
+    $style = $delta < 0 ? 'fast' : ($delta > 0 ? 'slow' : '');
+    return '<svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0V12"/><rect class="' . $style . '" x="'
+        . ($delta < 0 ? 50 - $width : 50) . '" y="3" width="' . $width . '" height="6"/></svg>';
+}
+
+// the card of the run page
+function run_progress_card(array $r): void
+{
+    $p = run_progress($r);
+    if ($p === null) return;
+    $vs = $p['prev_run'] > 0 ? run_link($p['prev_run'], '#' . $p['prev_run']) : '–';
+    echo '<section class="card run-progress" id="run-progress"><h2>' . site_icon('chart') . h(t('prog_title')) . ' <span class="badge ok">'
+        . h(t('prog_gain', number_format(ticks_ms(-$p['total']) / 1000, 3, '.', '') . ' s')) . '</span></h2><p>'
+        . sprintf(h(t('prog_vs', '%s', '%s')), $vs, h(fmt_ticks($p['prev']))) . '</p>';
+    if (!$p['parts']) {
+        echo '<p class="dim">' . h(t('prog_none')) . '</p></section>';
+        return;
+    }
+    if ($p['auto']) echo '<p class="dim small">' . h(t('prog_auto')) . '</p>';
+    $peak = 1;
+    foreach ($p['parts'] as [, $d]) $peak = max($peak, abs($d));
+    echo '<table class="list compact"><tbody>';
+    foreach ($p['parts'] as [$label, $d]) {
+        $style = $d < 0 ? 'fast' : ($d > 0 ? 'slow' : '');
+        echo '<tr><td>' . h($label) . '</td><td class="gap-plot">' . prog_bar($d, $peak) . '</td><td class="r mono ' . $style . '">' . h(prog_secs($d)) . '</td></tr>';
+    }
+    echo '<tr class="prog-total"><td>' . h(t('prog_total')) . '</td><td></td><td class="r mono fast">' . h(prog_secs($p['total'])) . '</td></tr></tbody></table></section>';
+}
+
+// the cell of a run in the player's runs on a map: the gain and a bar of each part
+function run_progress_cell(array $r): string
+{
+    $p = run_progress($r);
+    if ($p === null) return '<span class="dim">–</span>';
+    $peak = 1;
+    foreach ($p['parts'] as [, $d]) $peak = max($peak, abs($d));
+    $bars = '';
+    foreach ($p['parts'] as [$label, $d]) $bars .= '<span class="prog-mini" title="' . h($label . ': ' . prog_secs($d)) . '">' . prog_bar($d, $peak) . '</span>';
+    return '<span class="mono fast" title="' . h(t('prog_vs', '#' . $p['prev_run'], fmt_ticks($p['prev']))) . '">' . h(prog_secs($p['total'])) . '</span>'
+        . ($bars !== '' ? '<span class="prog-minis" aria-hidden="true">' . $bars . '</span>' : '');
 }
 
 function run_split_chart(array $run, array $record, bool $sameRoute): void
@@ -241,6 +359,25 @@ function map_finish_histogram(string $map, string $mode, ?string $json): void
 
 // The saved runs of the signed-in player (player account) on a map in a mode, the fastest first, like
 // !topmeall in the game; '' for a visitor or a player without a profile on this server.
+// 7.15.0 (IDEA-06): the typical time - the median of the newest $n approved finishes (the date, then the run number) of
+// the runs $from selects (" FROM zs_climb_runs WHERE ...") - and how many it took; null without any
+function climb_typical(string $from, array $args, int $n = 10): ?array
+{
+    $ms = array_map('intval', array_column(rows('SELECT ms' . $from . " AND status = 'approved' ORDER BY run_date DESC, run_id DESC LIMIT " . max(1, $n), $args), 'ms'));
+    if (!$ms) return null;
+    sort($ms, SORT_NUMERIC);
+    $c = count($ms);
+    return ['ms' => $c % 2 ? $ms[intdiv($c, 2)] : intdiv($ms[intdiv($c, 2) - 1] + $ms[intdiv($c, 2)], 2), 'n' => $c];
+}
+
+// the line of it beside the best
+function climb_typical_line(?array $typ, int $bestMs): string
+{
+    if ($typ === null) return '';
+    return '<p class="typical-time">' . site_icon('clock') . '<span>' . h(t('typ_best', fmt_ms($bestMs))) . ' · <strong>'
+        . h(t('typ_typical', fmt_ms($typ['ms']))) . '</strong> <span class="dim">' . h(t('typ_of', $typ['n'])) . '</span></span></p>';
+}
+
 function my_map_times(string $map, string $mode): string
 {
     $user = player_current();
@@ -257,6 +394,8 @@ function my_map_times(string $map, string $mode): string
     $summary = row('SELECT COUNT(*) AS total, MIN(ms) AS best' . $from, $args);
     $html = '<section class="card my-times" id="my-times"><h2>' . site_icon('account') . h(t('my_times')) . ' <span class="mode">' . h(mode_name($mode)) . '</span></h2>';
     if (!$summary['total']) return $html . '<p class="dim">' . h(t('my_times_none')) . '</p></section>';
+    // 7.15.0 (IDEA-06): the typical time beside the best
+    $html .= climb_typical_line(climb_typical($from, $args), (int) $summary['best']);
     [$off, $pages, $page, $per] = paging((int) $summary['total'], get_int('mypg', 1));
     $runs = rows('SELECT run_id, ms, run_date, status, flag_bits' . $from . " ORDER BY ticks, run_id LIMIT $per OFFSET $off", $args);
     $best = (int) $summary['best'];
@@ -316,7 +455,9 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
     [$off, $pages, $page, $per] = paging($total, get_int('rpage', 1), PLAYER_RUNS_PER_PAGE);
     // 7.13.0: the set of teleports of a run, for the mark of another set (lib/tele.php)
     $teleCol = tele_server_on($sid) && has_column('zs_climb_runs', 'tele_set');
-    $runs = rows("SELECT run_id, climb_mode, ms, ticks, run_date, status, flag_bits" . ($teleCol ? ', tele_set' : '') . " FROM zs_climb_runs WHERE $where ORDER BY " . PLAYER_RUNS_SORTS[$sort]
+    // 7.15.0 (IDEA-04): with what a best gained on the one before (run_progress)
+    $progCols = has_column('zs_climb_runs', 'prev_best') ? ', splits, prev_run, prev_best, prev_splits, auto_splits' : '';
+    $runs = rows("SELECT run_id, climb_mode, ms, ticks, run_date, status, flag_bits" . ($teleCol ? ', tele_set' : '') . $progCols . " FROM zs_climb_runs WHERE $where ORDER BY " . PLAYER_RUNS_SORTS[$sort]
         . " LIMIT $per OFFSET $off", $args);
     // the links of the dialog: the page with the dialog open and the filters chosen; the anchor keeps the board in view
     $base = ['p' => 'map', 'map' => $map, 'mode' => $mode, 'runs' => $account, 'rmode' => $rmode === $mode ? null : $rmode,
@@ -351,6 +492,10 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
         $best[(string) $b['climb_mode']] = [(int) $b['best_run'], (int) $b['best_ms']];
     }
     $teleMarks = $teleCol ? tele_other_marks($sid, $map, array_column($runs, 'tele_set', 'run_id')) : [];
+    // 7.15.0 (IDEA-06): the typical time of the player in the mode of the board, beside the best
+    $typArgs = [$sid, $map, $mode];
+    $typFrom = ' FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? AND ticks > 0 AND ' . run_member_filter($account, $typArgs, $sid);
+    $html .= isset($best[$mode]) ? climb_typical_line(climb_typical($typFrom, $typArgs), $best[$mode][1]) : '';
     $watch = [];
     foreach (['zs_climb_replays', 'zs_climb_demos'] as $table) {
         if (!has_table($table)) continue;
@@ -359,7 +504,7 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
     $html .= '<div class="scroll"><table class="list stack-sm compact pr-table"><caption class="sr-only">' . h($title) . '</caption><thead><tr>'
         . '<th scope="col">' . h(t('run')) . '</th><th scope="col" class="r">' . h(t('time')) . '</th><th scope="col" class="r">' . h(t('gap')) . '</th>'
         . '<th scope="col">' . h(t('mode')) . '</th><th scope="col">' . h(t('status')) . '</th><th scope="col">' . h(t('marks')) . '</th>'
-        . '<th scope="col" class="r">' . h(t('date')) . '</th><th scope="col">' . h(t('replay')) . '</th></tr></thead><tbody>';
+        . '<th scope="col" class="r">' . h(t('date')) . '</th><th scope="col">' . h(t('prog_col')) . '</th><th scope="col">' . h(t('replay')) . '</th></tr></thead><tbody>';
     foreach ($runs as $r) {
         $run = (int) $r['run_id'];
         $md = (string) $r['climb_mode'];
@@ -373,7 +518,7 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
             . run_link($run, fmt_ms($r['ms'])) . $pb . '</td><td class="r mono dim" data-label="' . h(t('gap')) . '">' . h($gap) . '</td><td data-label="' . h(t('mode')) . '"><span class="mode">'
             . h(mode_name($md)) . '</span></td><td data-label="' . h(t('status')) . '">' . status_badge((string) $r['status']) . '</td><td data-label="' . h(t('marks')) . '">'
             . flag_badges((int) $r['flag_bits'], (string) $r['status'], run_record_now($sid, $r + ['map_name' => $map])) . ($teleMarks[$run] ?? '') . '</td><td class="r dim nowrap" data-label="' . h(t('date')) . '">'
-            . h(fmt_date($r['run_date'])) . '</td><td class="pr-media" data-label="' . h(t('replay')) . '">' . ($media !== '' ? $media : '<span class="dim">–</span>') . '</td></tr>';
+            . h(fmt_date($r['run_date'])) . '</td><td class="pr-prog nowrap" data-label="' . h(t('prog_col')) . '">' . run_progress_cell($r) . '</td><td class="pr-media" data-label="' . h(t('replay')) . '">' . ($media !== '' ? $media : '<span class="dim">–</span>') . '</td></tr>';
     }
     $html .= '</tbody></table></div>' . pager($page, $pages, $base, 'map-pbs', 'rpage')
         . '<p class="pr-more small"><a href="' . h(url(['p' => 'recent', 'player' => $account, 'map' => $map])) . '">' . site_icon('recent') . h(t('pr_all_runs')) . '</a> · '
