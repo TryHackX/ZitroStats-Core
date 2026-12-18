@@ -281,7 +281,10 @@ function notify_events_view(array $n): ?array
                 ctype_digit($target) ? url(['s'=>$sid, 'p'=>'list', 'id'=>(int) $target]) : ''];
         case 'up_removed':
             $why = (string) ($parts[0] ?? '');
-            return ['delete', t($why === 'duplicate' ? 'nt_up_removed_dup' : 'nt_up_removed_bad', $server, (string) ($parts[1] ?? '')),
+            // 7.17.1: the reason of the check in the reader's language (lib/rotation.php)
+            $reason = (string) ($parts[1] ?? '');
+            if ($why !== 'duplicate' && function_exists('map_check_error_text')) $reason = map_check_error_text($reason);
+            return ['delete', t($why === 'duplicate' ? 'nt_up_removed_dup' : 'nt_up_removed_bad', $server, $reason),
                 url(['p'=>'account', 'tab'=>'uploads'])];
         case 'rot_added': case 'rot_removed': case 'rot_new':
             $names = ($parts[1] ?? '') === '' ? [] : explode("\t", (string) $parts[1]);

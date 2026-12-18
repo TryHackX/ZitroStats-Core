@@ -196,6 +196,9 @@ function rotation_log_entry(string $dir,array $catalog,array $job): array
     }
     $review=preg_match('/^[a-f0-9]{32}$/D',(string)($job['ref']??'')) ? read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16) : [];
     $maps=array_slice(array_values(array_filter(array_column((array)($review['maps']??[]),'name'),'is_string')),0,40);
+    // 7.17.1: a package the check refused has the names of its maps apart (found) and is removed like a duplicate
+    if (!$maps) $maps=array_slice(array_values(array_filter((array)($review['found']??[]),'is_string')),0,40);
+    if ($action==='deduplicate' && ($review['status']??'')==='invalid') return ['what'=>$action,'ref'=>(string)$job['ref'],'maps'=>$maps,'refused'=>1];
     // an approval of 7.4.0 names what went where: the rotation, the files only, left out
     if ($action==='approve' && isset($job['maps']) && is_array($job['maps'])) {
         $choices=$job['maps'];
@@ -262,7 +265,9 @@ function rotation_log_text(array $e): string
             return sprintf(rot_label('a package approved on %s, to install: %s','paczka zatwierdzona na serwerze %s, do instalacji: %s'),$from,
                 $list((array)($e['maps']??[]),count((array)($e['maps']??[])))).' · '.$outcome;
         case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
-        case 'deduplicate': return rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
+        case 'deduplicate': return !empty($e['refused'])
+            ? sprintf(rot_label('removed a package the check refused: %s','usunięto paczkę odrzuconą przez sprawdzenie: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))))
+            : rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
         case 'policy': return rot_label('changed the upload policy','zmieniono zasady wysyłania');
         // 7.5.2: the shared map files (lib/map_files.php)
         case 'files': return !empty($e['shared']) ? rot_label('made the map files shared','ustawiono wspólne pliki map') : rot_label('made the map files own','ustawiono własne pliki map');
@@ -436,6 +441,54 @@ function download_slot(int $sid,string $prefix,int $parallel,int $daily,string $
 
 function rotation_input_error(string $text): void { throw new DomainException($text); }
 
+// 7.17.1: the reasons the game host's check of a package gives (tools/map_assets.py, English) in Polish; a reason that
+// comes from one file of the package starts with its path ("Pack/maps/x.pms: Incomplete PMS")
+const MAP_CHECK_ERRORS_PL = [
+    'Invalid ZIP directory' => 'uszkodzony spis plików ZIP',
+    'Missing ZIP directory' => 'brak spisu plików ZIP (plik nie jest całym ZIP-em)',
+    'ZIP exceeds 64 MiB' => 'ZIP ma ponad 64 MiB',
+    'Maximum 768 entries' => 'ZIP ma ponad 768 pozycji',
+    'No maps/*.pms in this ZIP' => 'w paczce nie ma żadnej mapy (.pms)',
+    'Invalid ZIP path' => 'nieprawidłowa ścieżka w ZIP',
+    'Invalid file name' => 'niedozwolona nazwa pliku',
+    'Links and encrypted entries are unsupported' => 'dowiązania i pliki zaszyfrowane nie są obsługiwane',
+    'Unsupported ZIP compression' => 'nieobsługiwana metoda kompresji (spakuj zwykłym ZIP-em)',
+    'Empty or oversized file' => 'pusty plik albo większy niż 16 MiB',
+    'Expanded package exceeds 128 MiB' => 'po rozpakowaniu paczka ma ponad 128 MiB',
+    'Invalid decompressed length' => 'uszkodzony plik w ZIP',
+    'Maximum 16 maps per submission' => 'więcej niż 16 map w jednej paczce',
+    'Expected a version 11 PMS' => 'to nie jest mapa Soldata 1.7 (wersja PMS inna niż 11)',
+    'Invalid PMS length' => 'plik mapy ma złą długość',
+    'Incomplete PMS' => 'plik mapy jest niepełny',
+    'PMS section exceeds its limit' => 'część mapy przekracza limit gry',
+    'Empty geometry' => 'mapa nie ma polygonów',
+    'Invalid PMS string' => 'uszkodzony tekst w pliku mapy',
+    'Invalid image reference in PMS' => 'mapa wskazuje obraz o niedozwolonej nazwie',
+    'Scenery cleanup changed the map assets' => 'czyszczenie scenerii zmieniłoby zasoby mapy',
+    'Invalid image format or dimensions' => 'obraz ma zły format albo wymiary',
+    'Decoded images exceed the package limit' => 'obrazy paczki są za duże po rozpakowaniu',
+    // the reasons of a check before 7.17.1 (packages refused then)
+    'Unexpected PMS trailer' => 'zbędne dane na końcu pliku mapy (od 7.17.1 są obcinane)',
+    'Only maps and game images are accepted' => 'plik inny niż mapa i obraz gry (od 7.17.1 jest pomijany)',
+    'Unexpected folder' => 'nieznany folder (od 7.17.1 jest pomijany)',
+    'Duplicate or oversized entry' => 'powtórzony albo za duży plik',
+    'Unsupported ZIP entry' => 'nieobsługiwana pozycja ZIP',
+    'Invalid ZIP name' => 'niedozwolona nazwa w ZIP',
+];
+
+function map_check_error_text(string $error): string
+{
+    $error = trim($error);
+    if ($error === '' || lang() !== 'pl') return $error;
+    foreach (MAP_CHECK_ERRORS_PL as $en => $pl) {
+        if ($error === $en) return mb_strtoupper(mb_substr($pl, 0, 1)) . mb_substr($pl, 1);
+        if (str_ends_with($error, ': ' . $en)) return substr($error, 0, -strlen($en) - 2) . ': ' . $pl;
+    }
+    if (preg_match('/^(.+): Another file of the package goes to (.+)$/sD', $error, $m)) return $m[1] . ': inny plik paczki trafia do ' . $m[2];
+    if (preg_match('/^(.+): Invalid ([a-z ]+)$/sD', $error, $m)) return $m[1] . ': uszkodzona mapa (' . $m[2] . ')';
+    return $error;
+}
+
 function rotation_write(string $path,array $value): void
 {
     $tmp=tempnam(dirname($path),'.pending-');
@@ -474,12 +527,14 @@ function rotation_upload_archive(string $path,int $bytes): void
     if ($zip->open($path,ZipArchive::RDONLY)!==true) rotation_input_error($invalid);
     try {
         if ($zip->numFiles!==$entry['total']) rotation_input_error($invalid);
+        // 7.17.1: a map is any PMS file of the package, in any folder and letter case (Soldat_MapPack/Maps/X.PMS), as the
+        // game host reads it (tools/map_assets.py package_path)
         $maps=0;
         for ($i=0;$i<$zip->numFiles;++$i) {
             $name=$zip->getNameIndex($i);
-            if (is_string($name) && preg_match('~^maps/[^/\\\\]+\.[pP][mM][sS]$~D',$name)) ++$maps;
+            if (is_string($name) && preg_match('~(?:^|[/\\\\])[^/\\\\]+\.pms$~iD',$name)) ++$maps;
         }
-        if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 PMS files in maps/.','Umieść od 1 do 16 plików PMS w katalogu maps/.'));
+        if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 map files (.pms).','Paczka musi zawierać od 1 do 16 plików map (.pms).'));
     } finally { $zip->close(); }
 }
 

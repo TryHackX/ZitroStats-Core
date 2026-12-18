@@ -186,10 +186,13 @@ class Worker:
         require(review and review.get('id') == ref, 'Unknown submission')
         duplicate = review['status'] == 'duplicate' or (
             review['status'] == 'pending' and review.get('blocked_reason') in ('installed','pending'))
-        require(duplicate and not review.get('installing'), 'Only duplicate submissions can be removed')
+        # 7.17.1: a package the check refused goes the same way (the admin's "Remove from the list", or after a week:
+        # expire_reviews)
+        refused = review['status'] == 'invalid'
+        require((duplicate or refused) and not review.get('installing'), 'Only duplicate or refused submissions can be removed')
 
         # Thumbnails are content-addressed and shared with the public catalog and other reviews.
-        unused = {m['thumb'] for m in review['maps'] if re.fullmatch('[a-f0-9]{64}', m.get('thumb',''))}
+        unused = {m['thumb'] for m in review.get('maps', []) if re.fullmatch('[a-f0-9]{64}', m.get('thumb',''))}
         if unused:
             unused.difference_update(m.get('thumb') for m in doc(self.state/'catalog.json', {}).get('rows', []))
         for other in record.parent.glob('*.json'):
@@ -207,8 +210,20 @@ class Worker:
         (self.state/'inbox'/(ref+'.zip')).unlink(missing_ok=True)
         # Keep the existing submitter receipt valid. Remove the manifest last so an
         # interrupted cleanup can resume, including after the receipt has been written.
-        save(receipt, dict(status='ok', action='inspect', outcome='duplicate_removed'))
+        save(receipt, dict(status='ok', action='inspect', outcome='duplicate_removed' if duplicate else 'invalid_removed'))
         record.unlink()
+
+    def expire_reviews(self, days=7):
+        """7.17.1: a package the check refused leaves the list of packages after a week (its sender heard why within
+        two days: website lib/uploads.php); the website's "Remove from the list" takes one at once"""
+        limit = time.time() - days * 86400
+        for record in (self.state/'reviews').glob('*.json'):
+            if not TOKEN.fullmatch(record.stem): continue
+            try:
+                if record.stat().st_mtime > limit or doc(record, {}).get('status') != 'invalid': continue
+                self.remove_duplicate(record.stem)
+            except Exception as exc:
+                print('An old refused package %s stays: %s' % (record.stem, str(exc)[:120]), file=sys.stderr, flush=True)
 
     def catalog(self):
         data_list=(self.root/'mapslist.txt').read_bytes()
@@ -353,7 +368,8 @@ class Worker:
                     for m in result['maps']:
                         name=next(k for k in result['files'] if k.casefold()==('maps/'+m['name']+'.pms').casefold())
                         preview=io.BytesIO()
-                        pms(z.read(name),True,preview)
+                        # 7.17.1: a file read from its own place in the ZIP (map_assets.package_path)
+                        pms(z.read(result['files'][name].get('zip',name)),True,preview)
                         m['thumb']=result['files'][name]['sha256']
                         atomic(self.state/'thumbs'/(m['thumb']+'.png'),preview.getvalue())
                 status='duplicate' if reason in ('installed','pending') else ('invalid' if reason else 'pending')
@@ -363,7 +379,9 @@ class Worker:
                 if reason: archive.unlink(missing_ok=True)
             except Exception as exc:
                 reason='export_warning' if isinstance(exc,ExportWarning) else 'invalid'
-                save(record,dict(id=ref,status='invalid',reason=reason,error=str(exc)[:240],maps=[],files={},bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
+                # 7.17.1: the names of the maps it holds (the list of packages names it by them)
+                found=[n for n in getattr(exc,'maps',[]) if isinstance(n,str)][:16]
+                save(record,dict(id=ref,status='invalid',reason=reason,error=str(exc)[:240],maps=[],found=found,files={},bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
                 archive.unlink(missing_ok=True)
                 raise
             return
@@ -440,10 +458,12 @@ class Worker:
                 try:
                     if fd is not None:
                         with os.fdopen(fd,'wb') as dst:
+                            # 7.17.1: read from the file's own place in the ZIP (map_assets.package_path)
+                            member=item.get('zip',name)
                             if 'clean_sha256' in item:
-                                dst.write(clean_pms(z.read(name))[0])
+                                dst.write(clean_pms(z.read(member))[0])
                             else:
-                                with z.open(name) as src: shutil.copyfileobj(src,dst)
+                                with z.open(member) as src: shutil.copyfileobj(src,dst)
                             dst.flush()
                             os.fsync(dst.fileno())
                     require(file_hash(Path(tmp))==expected,'File contents changed')
@@ -669,6 +689,7 @@ def main():
             if refresh:
                 worker.scan()
                 if indexed_stamp is None: worker.restore_reviews()
+                worker.expire_reviews()
             changed=worker.jobs()
             # a problem of the shared map files never stops the rotation (Share.step ends its task on errors itself)
             try: worker.share.step()

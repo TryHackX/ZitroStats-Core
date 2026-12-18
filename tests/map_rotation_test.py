@@ -426,12 +426,14 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(pms(map_bytes()+bytes(8),True)[0]['width'],50)
         cases=[
             [('maps/test.pms',b'Incomplete')],
-            [('maps/test.pms',map_bytes()),('src/readme.txt',b'x')],
             [('maps/test.pms',map_bytes()),('maps/Test.pms',map_bytes())],
             [('maps/test.pms',map_bytes()),('textures/a.png',b'not an image')]]
         for items in cases:
             with self.subTest(items=items[0][0]), self.assertRaises((ValueError,OSError)):
                 inspect_zip(self.package(items),self.worker.files)
+        # 7.17.1: a file that is no map and no game image is left out and listed, not a reason to refuse the package
+        checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('src/readme.txt',b'x')]),self.worker.files)
+        self.assertEqual((checked['skipped'],checked['skipped_total'],checked['changes']),(['src/readme.txt'],1,['maps/test.pms']))
         # 7.4.0: a file no map uses is listed and left out, not a reason to refuse the package
         checked=inspect_zip(self.package([('maps/test.pms',map_bytes()),('scenery-gfx/unused.png',self.png.getvalue())]),self.worker.files)
         self.assertEqual(checked['unused'],['scenery-gfx/unused.png'])
@@ -470,6 +472,67 @@ class RotationTests(unittest.TestCase):
         # the same package again: its map is installed (cleaned or not, it is the same map)
         again=self.package([('maps/clean.pms',original),('scenery-gfx/tree.png',self.png.getvalue())],'5')
         self.assertEqual(self.inspect(again)['reason'],'installed')
+
+    def test_a_pack_of_map_packer_goes_in_as_it_is(self):
+        # 7.17.1: Soldat_MapPack.zip of Map Packer: its lists, README and missing/ report are left out, folders count in
+        # any letter case and under the pack's own folder, a map's extension becomes .pms, and the bytes after the
+        # waypoints (which the game never reads) are cut at installation
+        own=map_bytes().replace(b'a.png',b'b.png')
+        tail=bytes(10)+struct.pack('<iii',8,112,5)+bytes(655)
+        items=[('maps_crc32_Soldat_MapPack.txt',b'crc'),('mapslist_Soldat_MapPack.txt',b'Hydro\r\n'),
+               ('missing/Hydro.txt',b'textures/b.png'),('README_PACK.txt',b'read me'),
+               ('Soldat_MapPack/Maps/Hydro.PMS',own+tail),('Soldat_MapPack/Textures/b.png',self.png.getvalue())]
+        archive=self.package(items)
+        review=self.inspect(archive)
+        self.assertEqual(review['status'],'pending')
+        self.assertEqual([m['name'] for m in review['maps']],['Hydro'])
+        self.assertEqual(review['maps'][0]['trailer'],len(tail))
+        self.assertEqual(review['maps'][0]['files'],['maps/Hydro.pms','textures/b.png'])
+        self.assertEqual(review['files']['maps/Hydro.pms']['zip'],'Soldat_MapPack/Maps/Hydro.PMS')
+        self.assertEqual(review['files']['maps/Hydro.pms']['clean_bytes'],len(own))
+        self.assertEqual(review['skipped'],['maps_crc32_Soldat_MapPack.txt','mapslist_Soldat_MapPack.txt','missing/Hydro.txt','README_PACK.txt'])
+        self.worker.apply(dict(action='approve',id='2'*32,ref=archive.stem,maps={'Hydro':'rotation'},revision=rotation(self.root)[1]))
+        self.assertEqual((self.root/'maps/Hydro.pms').read_bytes(),own)
+        self.assertEqual((self.root/'textures/b.png').read_bytes(),self.png.getvalue())
+        self.assertFalse((self.root/'Soldat_MapPack').exists())
+        self.assertEqual(self.review(archive)['status'],'approved')
+        # a short run of zeros after the waypoints stays as before; a name with backslashes and a PMS beside no folder go in
+        self.assertEqual(clean_pms(map_bytes()+bytes(8))[0],map_bytes()+bytes(8))
+        checked=inspect_zip(self.package([('Pack\\maps\\Back.pms',map_bytes()),('Solo.PMS',map_bytes())],'3'),self.worker.files)
+        self.assertEqual(sorted(checked['files']),['maps/Back.pms','maps/Solo.pms'])
+        # two files that would go to one place refuse the package and name it
+        with self.assertRaisesRegex(ValueError,'Other/TWO.pms: Another file of the package goes to maps/TWO.pms'):
+            inspect_zip(self.package([('maps/Two.pms',map_bytes()),('Other/TWO.pms',map_bytes())],'4'),self.worker.files)
+
+    def test_a_refused_package_names_its_file_and_maps_and_leaves_the_list(self):
+        # 7.17.1: the reason names the file, the review keeps the maps it found; the admin removes it (deduplicate) or
+        # it goes by itself after a week (expire_reviews), and the receipt tells the sender it was refused
+        first=self.package([('maps/good.pms',map_bytes()),('maps/broken.pms',b'Incomplete')])
+        with self.assertRaises(ValueError):
+            self.worker.apply(dict(action='inspect',id=first.stem))
+        review=self.review(first)
+        self.assertEqual(review['status'],'invalid')
+        self.assertTrue(review['error'].startswith('maps/broken.pms: '),review['error'])
+        self.assertEqual(review['found'],['broken','good'])
+        self.worker.apply(dict(action='deduplicate',id='6'*32,ref=first.stem))
+        self.assertFalse((self.state/'reviews'/(first.stem+'.json')).exists())
+        self.assertEqual(json.loads((self.state/'jobs'/(first.stem+'.json')).read_text())['outcome'],'invalid_removed')
+        second=self.package([('maps/x.pms',b'Incomplete')],'7')
+        with self.assertRaises(ValueError):
+            self.worker.apply(dict(action='inspect',id=second.stem))
+        record=self.state/'reviews'/(second.stem+'.json')
+        self.worker.expire_reviews()
+        self.assertTrue(record.exists())
+        old=time.time()-8*86400
+        os.utime(record,(old,old))
+        self.worker.expire_reviews()
+        self.assertFalse(record.exists())
+        # a package waiting for a decision never goes by itself
+        third=self.package([('maps/third.pms',map_bytes())],'8')
+        self.assertEqual(self.inspect(third)['status'],'pending')
+        os.utime(self.state/'reviews'/(third.stem+'.json'),(old,old))
+        self.worker.expire_reviews()
+        self.assertTrue((self.state/'reviews'/(third.stem+'.json')).exists())
 
     def test_each_map_of_a_package_has_its_own_decision(self):
         broken=map_bytes().replace(b'a.png',b'b.png')

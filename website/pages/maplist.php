@@ -379,7 +379,10 @@ function rotation_admin(bool $submissions=false): void
                 // 7.8.0: the sender of a duplicate package hears that it goes (lib/notify_events.php; never fails the action)
                 if ($action==='deduplicate' && function_exists('upload_removed_tell')) {
                     try {
-                        upload_removed_tell($sid,$job['ref'],'duplicate');
+                        // 7.17.1: a package the check refused, removed from the list: its sender hears why (once)
+                        $removed=read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16);
+                        if (($removed['status']??'')==='invalid') upload_removed_tell($sid,$job['ref'],'invalid',(string)($removed['error']??''));
+                        else upload_removed_tell($sid,$job['ref'],'duplicate');
                     } catch (Throwable $e) {
                         error_log('ZitroStats website: the notice of a removed package: '.$e->getMessage());
                     }

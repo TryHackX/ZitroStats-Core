@@ -131,6 +131,8 @@ function rotation_receipt_status(string $dir, string $id): array
         $job = json_decode(file_get_contents($dir.'/jobs/'.$id.'.json'), true, 8);
         if (($job['status'] ?? '') === 'error') $status = 'failed';
         elseif (($job['outcome'] ?? '') === 'duplicate_removed') $status = 'duplicate_removed';
+        // 7.17.1: a package the check refused, removed from the list later (tools/map_rotation.py expire_reviews)
+        elseif (($job['outcome'] ?? '') === 'invalid_removed') $status = 'invalid';
     }
     $message = match ($status) {
         'waiting'=>rot_label('The game host will check the maps, assets and installed versions.','Serwer gry sprawdzi mapy, pliki zasobów i zainstalowane wersje.'),
@@ -141,7 +143,9 @@ function rotation_receipt_status(string $dir, string $id): array
         'rejected'=>rot_label('A moderator declined this submission.','Moderator odrzucił zgłoszenie.'),
         'duplicate_removed'=>rot_label('A moderator removed this duplicate submission.','Moderator usunął to powtórzone zgłoszenie.'),
         'failed'=>rot_label('The host could not inspect the submission. Give its number to a moderator.','Serwer nie ukończył weryfikacji. Przekaż numer zgłoszenia moderatorowi.'),
-        default=>rotation_issue_label($record['reason'] ?? ''),
+        // 7.17.1: the sender reads the reason of the check too (with the file it comes from)
+        default=>trim(rotation_issue_label($record['reason'] ?? '').(($record['reason'] ?? '') === 'invalid' && is_string($record['error'] ?? null)
+            ? ' '.map_check_error_text($record['error']) : '')),
     };
     return ['status'=>$status, 'label'=>rotation_status_label($status), 'message'=>$message];
 }
@@ -218,7 +222,10 @@ function rotation_upload_form(array $sids, string $page = 'maplist'): void
         .'<strong data-file-name>'.h($prompt).'</strong><span data-file-size>'.h(rot_label('One ZIP up to','Jedno archiwum ZIP do')).' '.h($size).'</span>'
         .'<input type="file" name="package" accept=".zip,application/zip" required aria-label="'.h($prompt).'"></label>'
         .'<p class="package-help">'.h(rot_label('Include maps in','Umieść mapy w')).' <code>maps/*.pms</code>'
-        .h(rot_label(' and their assets in ',' oraz używane przez nie zasoby w ')).'<code>scenery-gfx/</code>, <code>textures/</code>, <code>textures/edges/</code>.</p></div>'
+        .h(rot_label(' and their assets in ',' oraz używane przez nie zasoby w ')).'<code>scenery-gfx/</code>, <code>textures/</code>, <code>textures/edges/</code>.'
+        // 7.17.1: what the game host accepts besides (tools/map_assets.py package_path)
+        .' '.h(rot_label('A pack of Map Packer goes as it is: folders in any letter case or inside a folder of the pack are fine, and other files (README, lists) are left out.',
+            'Paczka z Map Packera przejdzie bez zmian: foldery mogą mieć dowolną wielkość liter albo leżeć w folderze paczki, a inne pliki (README, listy) zostaną pominięte.')).'</p></div>'
         .'<div class="package-verification">';
     if ($provider) {
         echo captcha_widget('upload',true).'<noscript>'.h(rot_label('Enable JavaScript to complete the verification.','Włącz JavaScript, aby ukończyć weryfikację.')).'</noscript>';
@@ -243,14 +250,20 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     $duplicate = $status==='duplicate' || ($status==='pending' && in_array($review['blocked_reason'] ?? '', ['installed','pending'], true));
     if ($duplicate) $status='duplicate';
     $tone = match ($status) { 'approved'=>'ok', 'invalid','rejected'=>'bad', 'pending'=>'info', default=>'warn' };
-    $title = $maps[0]['name'] ?? '#'.substr($review['id'], 0, 8);
-    if (count($maps)>1) $title .= ' +'.(count($maps)-1);
+    // 7.17.1: a package is named by its maps (a package the check refused by the maps it found), and its number tells
+    // packages of the same maps apart (every package is kept under its own number, whatever the name of its ZIP)
+    $names = $maps ? array_values(array_filter(array_column($maps, 'name'), 'is_string'))
+        : array_values(array_filter((array)($review['found'] ?? []), 'is_string'));
+    $number = '#'.substr($review['id'], 0, 8);
+    $title = $names[0] ?? $number;
+    if (count($names)>1) $title .= ' +'.(count($names)-1);
     $zipSize = isset($review['zip_bytes']) ? '<small class="dim">'.h(rotation_size($review['zip_bytes'])).'</small>' : '';
     // a package a moderator approved on another server of the site (7.4.0)
     $origin = registered_servers()[(int)($review['origin'] ?? 0)]['name'] ?? '';
     if ($origin !== '') $zipSize .= '<small class="dim">'.h(sprintf(rot_label('from %s','z serwera %s'), $origin)).'</small>';
     // the maps it holds, who sent it and when (a guest's or an older package has no sender)
-    $meta = '<small class="dim">'.h(count_label(count($maps), 'map', 'maps', 'mapa', 'mapy', 'map')).'</small>';
+    $meta = ($names ? '<small class="dim package-number">'.h($number).'</small>' : '')
+        .'<small class="dim">'.h(count_label(count($names), 'map', 'maps', 'mapa', 'mapy', 'map')).'</small>';
     if ($sender !== null) {
         $who = $sender['link'] !== '' ? '<a href="'.h($sender['link']).'">'.h($sender['name']).'</a>' : h($sender['name']);
         $meta .= '<small class="dim">'.sprintf(h(rot_label('sent by %s','nadawca: %s')), $who).'</small>';
@@ -269,7 +282,8 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     }
     if ($blocked || in_array($status, ['invalid','duplicate'], true)) {
         echo '<p class="note warn">'.h(rotation_issue_label($blocked ?: ($review['reason'] ?? ''))).'</p>';
-        if (!$duplicate && !empty($review['error'])) echo '<p class="small dim">'.h($review['error']).'</p>';
+        // 7.17.1: the reason in the page's language, with the file it comes from
+        if (!$duplicate && !empty($review['error'])) echo '<p class="small dim package-error">'.h(map_check_error_text((string)$review['error'])).'</p>';
     }
     $installing = !empty($review['installing']);
     $deciding = $status==='pending' && !$blocked;
@@ -308,6 +322,12 @@ function rotation_review_card(array $review, string $fields, array $registered, 
                 .h(sprintf(rot_label('Installed without %d unused scenery entries (%s smaller)','Instalacja bez %d nieużywanych wpisów scenerii (mniejsza o %s)'),
                     count($removed), rotation_size(55*count($removed)))).'</p>';
         }
+        // 7.17.1: bytes after the waypoints, which the game never reads, are cut at installation (tools/map_assets.py)
+        $trailer = (int)($map['trailer'] ?? 0);
+        if ($trailer > 0) {
+            echo '<p class="package-clean">'.site_icon('clean').h(sprintf(rot_label('Installed without %s of extra data at the end of the file, which the game does not read',
+                'Instalacja bez %s zbędnych danych na końcu pliku, których gra nie czyta'), $trailer < 1024 ? $trailer.' B' : rotation_size($trailer))).'</p>';
+        }
         echo '</div>';
         if ($deciding) {
             // the map's choice belongs to the decision form below (form=)
@@ -326,11 +346,21 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     }
     if (!$perMap && !empty($review['conflicts'])) rotation_review_paths(rot_label('Conflicting files','Konflikty plików'), $review['conflicts']);
     if (!empty($review['unused'])) rotation_review_paths(rot_label('Files no map uses (left out)','Pliki nieużywane przez mapy (pominięte)'), $review['unused']);
+    // 7.17.1: files that are no map and no game image (the lists and README of Map Packer) are left out
+    if (!empty($review['skipped'])) {
+        $skipped = array_values(array_filter((array)$review['skipped'], 'is_string'));
+        $more = max(0, (int)($review['skipped_total'] ?? 0) - count($skipped));
+        rotation_review_paths(rot_label('Other files of the ZIP (left out)','Inne pliki ZIP-a (pominięte)'), $more ? array_merge($skipped, ['… +'.$more]) : $skipped);
+    }
     if (!empty($review['updates'])) rotation_review_paths(rot_label('Maps to replace','Mapy do zastąpienia'), $review['updates'], true);
     if (!empty($review['files'])) rotation_review_manifest($review);
-    if ($duplicate && !$installing) {
+    if (($duplicate || $status==='invalid') && !$installing) {
+        // 7.17.1: a package the check refused goes from the list the same way (by itself after a week)
         echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
-            .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete').h(rot_label('Remove duplicate','Usuń duplikat')).'</button></div></form>';
+            .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete')
+            .h($duplicate ? rot_label('Remove duplicate','Usuń duplikat') : rot_label('Remove from the list','Usuń z listy')).'</button>'
+            .($duplicate ? '' : ' <small class="dim">'.h(rot_label('A refused package leaves the list by itself after a week.','Odrzucona paczka sama zniknie z listy po tygodniu.')).'</small>')
+            .'</div></form>';
     } elseif ($status==='pending') {
         echo '<form method="post" class="package-decision" id="'.h($form).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if ($deciding) {

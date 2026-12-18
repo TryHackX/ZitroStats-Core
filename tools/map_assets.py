@@ -10,6 +10,8 @@ import zipfile
 
 MIB = 1024 * 1024
 FOLDERS = ('maps', 'textures', 'textures/edges', 'scenery-gfx')
+# 7.17.1: the ways of packing a file of a package that are read (7-Zip and other packers may use bzip2 or LZMA)
+COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA)
 FORMATS = {'.png': 'PNG', '.bmp': 'BMP', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.gif': 'GIF', '.tga': 'TGA'}
 RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', re.I)
 
@@ -26,6 +28,28 @@ def require(ok, message):
 def component(name):
     return (0 < len(name) <= 120 and name.strip(' .') == name and '..' not in name
             and not RESERVED.match(name) and not re.search(r'[\x00-\x1f\x7f/\\:"<>|?*]', name))
+
+
+def package_path(raw):
+    """7.17.1: where a file of a package goes (its folder and name as installed), or None for a file that is no map
+    and no game image (the lists and README of Map Packer, a missing/ report): a folder counts in any letter case and
+    under folders of the pack's own (Soldat_MapPack/Maps/X.PMS goes to maps/X.pms), a PMS anywhere is a map, a map's
+    extension becomes .pms; an image keeps its name and goes in only from textures/, textures/edges/ or scenery-gfx/."""
+    parts = [p for p in raw.replace('\\', '/').split('/') if p]
+    if not parts:
+        return None
+    name = parts[-1]
+    ext = PurePosixPath(name).suffix.lower()
+    folders = [p.lower() for p in parts[:-1]]
+    if ext == '.pms':
+        return 'maps/' + name[:-4] + '.pms'
+    if ext not in FORMATS:
+        return None
+    if folders[-2:] == ['textures', 'edges']:
+        return 'textures/edges/' + name
+    if folders and folders[-1] in ('textures', 'scenery-gfx'):
+        return folders[-1] + '/' + name
+    return None
 
 
 def pms(data, strict=False, preview=None):
@@ -116,7 +140,9 @@ def pms(data, strict=False, preview=None):
         if strict and key=='colliders':
             for j in range(n):
                 require(all(math.isfinite(v) and abs(v)<2000000 for v in struct.unpack_from('<3f',data,at+j*16+4)), 'Invalid collider')
-    require(not strict or (len(data)-pos<=4096 and not any(data[pos:])), 'Unexpected PMS trailer')
+    # 7.17.1: bytes after the waypoints, which the game never reads (some editors leave them), no longer refuse a
+    # map: clean_pms() cuts them; a run of up to 4096 zeros stays as before
+    trailer = len(data)-pos if strict and (len(data)-pos > 4096 or any(data[pos:])) else 0
     if preview is not None:
         from PIL import Image, ImageDraw
         left,right,top,bottom=min(xs),max(xs),min(ys),max(ys)
@@ -128,7 +154,7 @@ def pms(data, strict=False, preview=None):
             draw.polygon([(x*scale+ox,y*scale+oy) for x,y in points],fill=color)
         image.save(preview,format='PNG')
     return dict(width=math.ceil(max(xs)-min(xs)),height=math.ceil(max(ys)-min(ys)),polygons=polys,
-                props=props,texture=texture,invalid_references=bad_refs,**counts), sorted(set(deps))
+                props=props,texture=texture,invalid_references=bad_refs,trailer=trailer,**counts), sorted(set(deps))
 
 
 def clean_pms(data):
@@ -136,7 +162,8 @@ def clean_pms(data):
     entry counts when an active prop of the layers 0 to 2 points at it; the kept entries keep their order and
     bytes, the props point at their new places (a prop whose entry went points at none), every other byte stays.
     Returns the bytes (the same object when nothing goes), the number of entries before and the removed names.
-    Call it on a map pms() accepted."""
+    7.17.1: bytes after the waypoints go too (pms() 'trailer': the game never reads them), unless they are a run of
+    up to 4096 zeros, which stays as before. Call it on a map pms() accepted."""
     pos = 88
     polys = struct.unpack_from('<i', data, pos)[0]
     pos += 4 + polys * 121 + 4
@@ -151,6 +178,15 @@ def clean_pms(data):
     entries = [data[table + 4 + i * 55:table + 4 + (i + 1) * 55] for i in range(count)]
     rest = table + 4 + count * 55
     require(rest <= len(data), 'Incomplete PMS')
+    # where the waypoints end (colliders and spawns of 16 bytes, waypoints of 112), as pms() reads them
+    end = rest
+    for size in (16, 16, 112):
+        if end + 4 > len(data):
+            end = len(data)
+            break
+        end += 4 + size * max(0, struct.unpack_from('<i', data, end)[0])
+    end = min(end, len(data))
+    stop = end if len(data) - end > 4096 or any(data[end:]) else len(data)
     used = set()
     for i in range(props):
         at = first + i * 44
@@ -158,7 +194,7 @@ def clean_pms(data):
         if data[at] and data[at + 40] <= 2 and 1 <= style <= count:
             used.add(style)
     if len(used) == count:
-        return data, count, []
+        return (data[:stop] if stop < len(data) else data), count, []
     place = {old: new for new, old in enumerate(sorted(used), 1)}
     out = bytearray(data[:first])
     for i in range(props):
@@ -168,7 +204,7 @@ def clean_pms(data):
     out += struct.pack('<i', len(used))
     for old in sorted(used):
         out += entries[old - 1]
-    out += data[rest:]
+    out += data[rest:stop]
     removed = [e[1:1 + min(e[0], 50)].split(b'\0')[0].decode('cp1252', errors='replace')
                for i, e in enumerate(entries, 1) if i not in used]
     return bytes(out), count, removed
@@ -231,58 +267,78 @@ def inspect_zip(path, installed):
     require(disk==start_disk==0 and 1<=local==total<=768 and central<=1048576
             and end+22+comment==len(tail) and tail[max(0,end-20):end-16]!=b'PK\x06\x07'
             and offset+central==path.stat().st_size-(len(tail)-end),'Invalid ZIP directory')
+    skipped=[]
     with zipfile.ZipFile(path) as archive:
         infos=archive.infolist()
         require(1<=len(infos)<=768,'Maximum 768 entries')
         if any(entry.orig_filename=='missing-assets.txt' for entry in infos):
             raise ExportWarning('This ZIP contains a missing-assets report. Add its missing files, remove missing-assets.txt and resubmit.')
+        # 7.17.1: where each entry goes (package_path: any letter case, under folders of the pack's own; None: a folder or
+        # a file that is no map and no game image, left out and listed instead of refusing the package), and the maps
+        # the package holds, which the list of packages shows even when the check refuses it (ValueError.maps)
+        places=[]
         for entry in infos:
+            kind=stat.S_IFMT(entry.external_attr>>16)
+            places.append(None if entry.is_dir() or kind==stat.S_IFDIR else package_path(entry.orig_filename))
+        found=sorted({p[5:-4][:120] for p in places if p and p.startswith('maps/')},key=str.casefold)[:16]
+        for entry,dest in zip(infos,places):
             raw=entry.orig_filename
-            require(raw==entry.filename and '\\' not in raw and not raw.startswith('/'),'Invalid ZIP path')
-            parts=raw.rstrip('/').split('/')
-            require(all(component(p) for p in parts),'Invalid ZIP name')
-            mode=stat.S_IFMT(entry.external_attr>>16)
-            require(mode in (0,stat.S_IFREG,stat.S_IFDIR) and not entry.flag_bits & 1,'Links and encrypted entries are unsupported')
-            if entry.is_dir():
-                require(raw.rstrip('/') in FOLDERS and entry.file_size==0,'Unexpected folder')
+            if dest is None:
+                if not entry.is_dir() and stat.S_IFMT(entry.external_attr>>16)!=stat.S_IFDIR: skipped.append(raw[:160])
                 continue
-            require(mode!=stat.S_IFDIR and entry.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED),'Unsupported ZIP entry')
-            folder='/'.join(parts[:-1])
-            ext=PurePosixPath(raw).suffix.lower()
-            require(folder in FOLDERS and (ext=='.pms' if folder=='maps' else ext in FORMATS),'Only maps and game images are accepted')
-            require(raw.casefold() not in package and 0<entry.file_size<=16*MIB,'Duplicate or oversized entry')
-            expanded+=entry.file_size
-            require(expanded<=128*MIB,'Expanded package exceeds 128 MiB')
-            with archive.open(entry) as src:
-                data=src.read(entry.file_size+1)
-            require(len(data)==entry.file_size,'Invalid decompressed length')
-            clean=None
-            if folder=='maps':
-                require(len(maps)<16,'Maximum 16 maps per submission')
-                meta,deps=pms(data,True)
-                # the map as it is installed: without the scenery entries none of its props shows (7.4.0)
-                clean,total,removed=clean_pms(data)
-                if removed:
-                    require(pms(clean,True)[1]==deps,'Scenery cleanup changed the map assets')
-                meta.update(scenery=total,scenery_removed=removed)
-                maps[raw]=(meta,deps)
-            else:
-                with Image.open(io.BytesIO(data)) as img:
-                    require(img.format==FORMATS[ext] and img.width*img.height<=16_777_216 and max(img.size)<=8192
-                            and getattr(img,'n_frames',1)<=64,'Invalid image format or dimensions')
-                    img.verify()
-                # Some formats validate the header before decoding their pixel data.
-                with Image.open(io.BytesIO(data)) as img:
-                    for frame in range(getattr(img,'n_frames',1)):
-                        img.seek(frame)
-                        decoded_pixels+=img.width*img.height
-                        require(decoded_pixels<=128*1024*1024, 'Decoded images exceed the package limit')
-                        img.load()
-            package[raw.casefold()]=raw
-            entries[raw]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+            mode=stat.S_IFMT(entry.external_attr>>16)
+            folder,_,name=dest.rpartition('/')
+            try:
+                require(raw==entry.filename and len(raw)<=400,'Invalid ZIP path')
+                require(component(name),'Invalid file name')
+                require(mode in (0,stat.S_IFREG) and not entry.flag_bits & 1,'Links and encrypted entries are unsupported')
+                require(entry.compress_type in COMPRESSION,'Unsupported ZIP compression')
+                require(dest.casefold() not in package,'Another file of the package goes to '+dest)
+                require(0<entry.file_size<=16*MIB,'Empty or oversized file')
+                expanded+=entry.file_size
+                require(expanded<=128*MIB,'Expanded package exceeds 128 MiB')
+                with archive.open(entry) as src:
+                    data=src.read(entry.file_size+1)
+                require(len(data)==entry.file_size,'Invalid decompressed length')
+                clean=None
+                if folder=='maps':
+                    require(len(maps)<16,'Maximum 16 maps per submission')
+                    meta,deps=pms(data,True)
+                    # the map as it is installed: without the scenery entries none of its props shows (7.4.0) and
+                    # without the bytes after its waypoints (7.17.1)
+                    clean,total,removed=clean_pms(data)
+                    if clean is not data:
+                        require(pms(clean,True)[1]==deps,'Scenery cleanup changed the map assets')
+                    meta.update(scenery=total,scenery_removed=removed)
+                    maps[dest]=(meta,deps)
+                else:
+                    ext=PurePosixPath(name).suffix.lower()
+                    with Image.open(io.BytesIO(data)) as img:
+                        require(img.format==FORMATS[ext] and img.width*img.height<=16_777_216 and max(img.size)<=8192
+                                and getattr(img,'n_frames',1)<=64,'Invalid image format or dimensions')
+                        img.verify()
+                    # Some formats validate the header before decoding their pixel data.
+                    with Image.open(io.BytesIO(data)) as img:
+                        for frame in range(getattr(img,'n_frames',1)):
+                            img.seek(frame)
+                            decoded_pixels+=img.width*img.height
+                            require(decoded_pixels<=128*1024*1024, 'Decoded images exceed the package limit')
+                            img.load()
+            except Exception as exc:
+                # 7.17.1: the reason names the file it comes from (the website words the reasons it knows)
+                error=ValueError(raw[:160]+': '+(str(exc) or type(exc).__name__)[:200])
+                error.maps=found
+                raise error from None
+            package[dest.casefold()]=dest
+            entries[dest]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+            # 7.17.1: the file's own place in the ZIP when it goes elsewhere (the installation and the preview read it)
+            if dest!=raw: entries[dest]['zip']=raw
             if clean is not None and clean is not data:
-                entries[raw].update(clean_bytes=len(clean),clean_sha256=hashlib.sha256(clean).hexdigest())
-    require(maps,'No maps/*.pms in this ZIP')
+                entries[dest].update(clean_bytes=len(clean),clean_sha256=hashlib.sha256(clean).hexdigest())
+    if not maps:
+        error=ValueError('No maps/*.pms in this ZIP')
+        error.maps=found
+        raise error
     lookup={name.casefold():name for name in installed}
     available=lookup|package
     used=set(maps)
@@ -321,4 +377,5 @@ def inspect_zip(path, installed):
         m['conflicts']=[f for f in m['files'] if f in conflicts]
         m['update']=m['files'][0] in updates
     return dict(maps=details,files=entries,bytes=expanded,zip_bytes=path.stat().st_size,unused=unused,
-                changes=sorted(changes),updates=sorted(updates),previous=updates,conflicts=sorted(conflicts))
+                changes=sorted(changes),updates=sorted(updates),previous=updates,conflicts=sorted(conflicts),
+                skipped=skipped[:100],skipped_total=len(skipped))

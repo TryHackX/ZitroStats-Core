@@ -80,7 +80,9 @@ function preview_asset(string $kind, string $map, array $members, array $hashes,
             if ($zip->open($archive,ZipArchive::RDONLY) === true) {
                 try {
                     if ($revision !== null && $zip->getArchiveComment() !== $revision) { preview_missing(503); return; }
-                    $stat = $zip->statName($entry);
+                    // 7.17.1: a file of a package under review is read from its own place in the ZIP (its review keeps
+                    // it as 'zip' when the game host installs it elsewhere: tools/map_assets.py package_path)
+                    $stat = $zip->statName(is_string($hashes[$entry]['zip'] ?? null) ? $hashes[$entry]['zip'] : $entry);
                     $limit = $kind === 'pms' ? 8*1048576 : 16*1048576;
                     if ($stat && $stat['size'] > 0 && $stat['size'] <= $limit) {
                         $data = $zip->getFromIndex($stat['index'],$stat['size']);
@@ -213,7 +215,8 @@ function page_preview(): void
         echo '<img class="preview-poster" src="'.h($fallback).'" alt="'.h($map).'">';
         if (!$archived) echo '</noscript>';
     }
-    echo preview_tech($sid,$map,$private,isset($params['rotation']),$members,$archive,$private ? $pms : null);
+    echo preview_tech($sid,$map,$private,isset($params['rotation']),$members,$archive,
+        $private ? (is_string($hashes[$pms]['zip'] ?? null) ? $hashes[$pms]['zip'] : $pms) : null);
     echo '</main></body></html>';
 }
 

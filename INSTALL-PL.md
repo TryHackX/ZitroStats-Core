@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.17.0
+## ZitroStats 7.17.1
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,15 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.17.0 do 7.17.1
+
+Zmieniają się strona i worker rotacji map; biblioteka gry i `main.pas` zostają 7.17.0 (konsola dalej pokazuje `[ZitroStats] 7.17.0 started`), bez SQL, baza i `settings.ini` bez zmian.
+
+1. Wymień `tools/map_rotation.py` i `tools/map_assets.py` każdego workera rotacji (z `tools/map_share.py`, bez zmian) i uruchom workery ponownie.
+2. Wymień pliki strony; `tests/website/map_check_7171.php` jest nowy. Przeładuj PHP-FPM.
+
+**Co się zmienia.** Paczka map z Map Packera (`Soldat_MapPack.zip`) albo spakowana razem z własnym folderem przechodzi: foldery liczą się bez względu na wielkość liter i wewnątrz folderu paczki (`Soldat_MapPack/Maps/X.PMS` trafia do `maps/X.pms`), rozszerzenie mapy zmienia się na `.pms`, a pliki, które nie są mapą ani obrazem gry (README, listy packera, raport `missing/`), są pomijane i wypisane, zamiast odrzucać paczkę. Bajty za waypointami mapy, których gra nie czyta, już jej nie odrzucają: są obcinane przy instalacji. Paczka odrzucona przez sprawdzenie podaje plik, którego dotyczy powód (po polsku na polskiej stronie), nosi nazwy swoich map i można ją usunąć przyciskiem **Usuń z listy**; sama znika z listy po tygodniu. Każda paczka ma własny numer, więc wiele paczek o nazwie `Soldat_MapPack.zip` nigdy się nie miesza.
 
 ## Aktualizacja z 7.16.1 do 7.17.0
 

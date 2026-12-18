@@ -35,7 +35,8 @@ function upload_maps(string $dir, string $id): array
     $review = read_json_file($dir . '/reviews/' . $id . '.json', [], 16);
     if (!$review) {
         $job = read_json_file($dir . '/jobs/' . $id . '.json', [], 8);
-        if (($job['outcome'] ?? '') === 'duplicate_removed') return [['', 'rejected']];
+        // 7.17.1: a package the check refused leaves the list too (invalid_removed)
+        if (in_array($job['outcome'] ?? '', ['duplicate_removed', 'invalid_removed'], true)) return [['', 'rejected']];
         return [['', ($job['status'] ?? '') === 'error' ? 'failed' : 'waiting']];
     }
     return upload_review_maps($review);
