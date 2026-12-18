@@ -282,18 +282,27 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     }
     if ($blocked || in_array($status, ['invalid','duplicate'], true)) {
         echo '<p class="note warn">'.h(rotation_issue_label($blocked ?: ($review['reason'] ?? ''))).'</p>';
-        // 7.17.1: the reason in the page's language, with the file it comes from
-        if (!$duplicate && !empty($review['error'])) echo '<p class="small dim package-error">'.h(map_check_error_text((string)$review['error'])).'</p>';
+        // 7.17.1: the reason in the page's language, with the file it comes from. 7.17.2: a reason the line above words
+        // already (a conflict, missing files of an older worker's review) is not said again in English
+        $worded = in_array($blocked ?: ($review['reason'] ?? ''), ['conflict','missing','installed','pending'], true);
+        if (!$duplicate && !$worded && !empty($review['error'])) echo '<p class="small dim package-error">'.h(map_check_error_text((string)$review['error'])).'</p>';
     }
     $installing = !empty($review['installing']);
     $deciding = $status==='pending' && !$blocked;
     $form = 'package-'.$review['id'];
     $decided = (array)($review['decisions'] ?? []);
     $updates = false;
+    $missingAny = false;
     foreach ($maps as $i=>$map) {
-        $problem = !empty($map['missing']) || !empty($map['conflicts']);
-        $updates = $updates || (!$problem && !empty($map['update']));
-        echo '<div class="package-map'.($problem ? ' has-problem' : '').'">';
+        // 7.17.2: a map with missing files can go in without them after a look (confirm_missing under the maps,
+        // tools/map_rotation.py); a conflicting file still keeps a map out
+        $conflict = !empty($map['conflicts']);
+        $missing = !$conflict && !empty($map['missing']);
+        $problem = $conflict || !empty($map['missing']);
+        $missingAny = $missingAny || $missing;
+        $updates = $updates || (!$conflict && !empty($map['update']));
+        // 7.17.2: only a map that cannot go in is dimmed (one with missing files can, after a look)
+        echo '<div class="package-map'.($conflict ? ' has-problem' : ($missing ? ' has-missing' : '')).'">';
         if (!empty($map['thumb'])) {
             $thumb = '<img class="thumb" loading="lazy" decoding="async" width="104" height="78" alt="" src="'
                 .h(url(['p'=>'maplist','s'=>server_id(),'image'=>$map['thumb']])).'">';
@@ -328,14 +337,19 @@ function rotation_review_card(array $review, string $fields, array $registered, 
             echo '<p class="package-clean">'.site_icon('clean').h(sprintf(rot_label('Installed without %s of extra data at the end of the file, which the game does not read',
                 'Instalacja bez %s zbędnych danych na końcu pliku, których gra nie czyta'), $trailer < 1024 ? $trailer.' B' : rotation_size($trailer))).'</p>';
         }
+        if ($missing && $deciding) {
+            echo '<p class="package-missing-note">'.site_icon('flag').h(rot_label('Files are missing (listed below). You can install the map without them: choose it and confirm under the maps. The preview shows the default texture of the game in place of a missing one.',
+                'Brakuje plików (lista niżej). Możesz zainstalować mapę bez nich: wybierz ją i potwierdź pod mapami. Podgląd pokazuje w miejscu brakującej tekstury domyślną teksturę gry.')).'</p>';
+        }
         echo '</div>';
         if ($deciding) {
-            // the map's choice belongs to the decision form below (form=)
+            // the map's choice belongs to the decision form below (form=); a map with missing files starts as left out
             echo '<fieldset class="package-choice"><legend class="sr-only">'.h(sprintf(rot_label('Decision: %s','Decyzja: %s'), $map['name'])).'</legend>';
             foreach (['rotation'=>rot_label('Rotation','Do maplisty'), 'files'=>rot_label('Files only','Tylko pliki'), 'skip'=>rot_label('Reject','Odrzuć')] as $value=>$label) {
-                $off = $problem && $value!=='skip';
+                $off = $conflict && $value!=='skip';
                 $on = $problem ? $value==='skip' : $value==='rotation';
-                echo '<label><input type="radio" form="'.h($form).'" name="map['.$i.']" value="'.$value.'"'.($on ? ' checked' : '').($off ? ' disabled' : '').'>'
+                echo '<label><input type="radio" form="'.h($form).'" name="map['.$i.']" value="'.$value.'"'.($on ? ' checked' : '').($off ? ' disabled' : '')
+                    .($missing && $value!=='skip' ? ' data-missing' : '').'>'
                     .'<span>'.h($label).'</span></label>';
             }
             echo '</fieldset>';
@@ -365,6 +379,8 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         echo '<form method="post" class="package-decision" id="'.h($form).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if ($deciding) {
             if ($updates) echo '<label><input type="checkbox" name="confirm_updates" required> '.h(rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';
+            // 7.17.2: required while a map with missing files is chosen (assets/app.js; the approval checks it too)
+            if ($missingAny) echo '<label><input type="checkbox" name="confirm_missing" data-missing-confirm> '.h(rot_label('Install the chosen maps without their missing files','Zainstaluj wybrane mapy bez brakujących plików')).'</label>';
             if ($others && !$installing) {
                 echo '<fieldset class="package-servers"><legend>'.h(rot_label('Also install the chosen maps on (without their rotation)','Zainstaluj wybrane mapy także na serwerach (bez maplisty)')).'</legend>';
                 // 7.12.1: the lead of shared map files ticks the other shared servers: their workers link the installed
@@ -409,13 +425,19 @@ function rotation_package_choices(string $dir, string $ref): array
     }
     $posted = is_array($_POST['map'] ?? null) ? $_POST['map'] : [];
     $choices = [];
+    $missing = false;
     foreach ($maps as $i=>$map) {
         $choice = $posted[$i] ?? 'skip';
         if (!is_string($choice) || !in_array($choice, ['rotation','files','skip'], true)) rotation_input_error(t('adm_bad_action'));
         $choices[(string)$map['name']] = $choice;
+        // 7.17.2: a map with missing files goes in only with the confirmation under the maps
+        if ($choice !== 'skip' && !empty($map['missing'])) $missing = true;
     }
     if (!array_diff($choices, ['skip'])) {
         rotation_input_error(rot_label('Choose at least one map to install, or reject the package.','Wybierz co najmniej jedną mapę do instalacji albo odrzuć paczkę.'));
+    }
+    if ($missing && !isset($_POST['confirm_missing'])) {
+        rotation_input_error(rot_label('Confirm installing the chosen maps without their missing files.','Potwierdź instalację wybranych map bez brakujących plików.'));
     }
     return $choices;
 }
@@ -467,7 +489,9 @@ function rotation_package_copies(string $dir, int $sid, string $ref, array $choi
             $staged[$other] = [$target, $id, $made];
         }
         foreach ($staged as $other => [$target, $id]) {
-            rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'maps'=>$maps, 'origin'=>$sid], $id);
+            // 7.17.2: the moderator's confirmation of missing files goes with the copy (its maps go in without them there too)
+            rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'maps'=>$maps, 'origin'=>$sid]
+                + (isset($_POST['confirm_missing']) ? ['confirm_missing'=>true] : []), $id);
             $sent[$other] = $id;
         }
     } catch (Throwable $e) {

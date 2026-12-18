@@ -106,6 +106,15 @@ function preview_asset(string $kind, string $map, array $members, array $hashes,
             return;
         }
     }
+    // 7.17.2: the default texture and edge of the game, which the viewer shows in place of a missing one
+    // (assets/replay.js), come from the server: the game's own files, the same for every map
+    if (in_array($kind,['texture','edge'],true) && strcasecmp($name,'default.bmp') === 0) {
+        $installed = asset_find($kind,'default.bmp');
+        if ($installed !== null) {
+            asset_send($installed,get_str('png',1)==='1',$private);
+            return;
+        }
+    }
     preview_missing(404);
 }
 

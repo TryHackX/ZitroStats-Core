@@ -2537,3 +2537,20 @@ function setupTeleEditor() {
   if (button.dataset.teleRequest || teleLeftOpen(button)) start();
 }
 setupTeleEditor();
+
+// 7.17.2: a map of a submitted package with missing files goes in only with the confirmation under the maps
+// (pages/map-packages.php): the box is required while such a map is chosen for the rotation or its files. The
+// choices sit outside their form (form=), so their changes come to the document.
+document.querySelectorAll('input[data-missing-confirm]').forEach(function (box) {
+  var form = box.form;
+  if (!form) return;
+  var sync = function () {
+    box.required = Array.prototype.some.call(form.elements, function (el) {
+      return el.type === 'radio' && el.checked && el.hasAttribute('data-missing');
+    });
+  };
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.form === form) sync();
+  });
+  sync();
+});

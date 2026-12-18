@@ -1,8 +1,17 @@
-# ZitroStats 7.17.1 installation and upgrade guide
+# ZitroStats 7.17.2 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.17.1 to 7.17.2
+
+The website and the map rotation worker change; the game library and `main.pas` stay 7.17.0 (the console keeps showing `[ZitroStats] 7.17.0 started`), no SQL, the database and `settings.ini` stay as they are. From 7.17.0, follow the next section first.
+
+1. Replace `tools/map_rotation.py` of each rotation worker (`tools/map_assets.py` and `tools/map_share.py` are the same as in 7.17.1) and restart the workers.
+2. Replace the website files as in [Updating just the website](#updating-just-the-website); `website/lib/lang_7172.php` and `tests/website/map_check_7172.php` are new. Reload PHP-FPM.
+
+**What changes.** A map whose package lacks a file the map uses (a texture, an edge or a scenery image the server does not have either) no longer gets the package refused: the package waits for a decision, the map's card lists the missing files, and a moderator can choose the map for the rotation or its files only and confirm **Install the chosen maps without their missing files**; the map goes in without them, also on the other servers ticked for the package (a file that conflicts with an installed one still keeps a map out). The preview of a map under review draws the default texture of the game (`textures/default.bmp` and `textures/edges/default.bmp` of the server) in place of a missing texture or edge. The list of the Climb maps has a column **Last finish**: the date and time of the newest run of the map by anyone (PURE, SAVE and coop; every run of a logged-in player except rejected ones), sortable. A package a 7.17.1 worker refused for missing files lost its ZIP with the refusal: it has to be sent again.
 
 ## Upgrade from 7.17.0 to 7.17.1
 
@@ -480,7 +489,7 @@ In **Admin → Map rotation → Download limits**, each game server has its own 
 
 Uploads start disabled. Choose a group (administrators, signed-in players or everyone), packages per window, window in minutes/hours/days, maximum compressed size and daily per-sender allowance. Configure PHP upload_max_filesize, post_max_size and the reverse proxy request-body limit to cover the selected size. Configure a CAPTCHA provider in login protection or enable PHP GD for the single-use image challenge. The effective limit is the lowest applicable limit. There is also a per-server cap of 512 MiB of staged ZIPs and 1 GiB of accepted upload traffic per rolling day.
 
-A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Since 7.17.1 these folders count in any letter case and inside a folder of the pack (a pack of Map Packer goes as it is), any PMS file is a map and gets the extension `.pms`, other files are left out and listed, and bytes after a map's waypoints are cut at installation. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Missing dependencies and conflicts with shared images block installation.
+A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Since 7.17.1 these folders count in any letter case and inside a folder of the pack (a pack of Map Packer goes as it is), any PMS file is a map and gets the extension `.pms`, other files are left out and listed, and bytes after a map's waypoints are cut at installation. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Conflicts with shared images block installation; since 7.17.2 a map with missing dependencies waits for a moderator, who can install it without them after a confirmation.
 
 Open **Admin → Map rotation** to review the maps, preview and file manifest. You can approve a package, add its maps to rotation, or reject it. Replacing an existing PMS requires explicit confirmation. Check whether older replays still need the old geometry before replacing a map. To keep both versions playable, give the revised map a new filename. Before replacement, the worker verifies the installed version again and saves its original bytes in the private exchange under `cache/map-backups/<previous SHA-256>.pms`. The review record's `previous` field identifies the backup for each replaced map. For a manual rollback, restore that file under its original map name during maintenance. The installer publishes referenced assets before their maps and can resume an interrupted approval.
 

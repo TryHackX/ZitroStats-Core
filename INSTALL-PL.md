@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.17.1
+## ZitroStats 7.17.2
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,15 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.17.1 do 7.17.2
+
+Zmieniają się strona i worker rotacji map; biblioteka gry i `main.pas` zostają 7.17.0 (konsola dalej pokazuje `[ZitroStats] 7.17.0 started`), bez SQL, baza i `settings.ini` bez zmian. Z 7.17.0 najpierw następna sekcja.
+
+1. Wymień `tools/map_rotation.py` każdego workera rotacji (`tools/map_assets.py` i `tools/map_share.py` są takie jak w 7.17.1) i uruchom workery ponownie.
+2. Wymień pliki strony; `website/lib/lang_7172.php` i `tests/website/map_check_7172.php` są nowe. Przeładuj PHP-FPM.
+
+**Co się zmienia.** Mapa, której paczce brakuje używanego przez nią pliku (tekstury, krawędzi albo obrazu scenerii, którego nie ma też serwer), nie powoduje już odrzucenia paczki: paczka czeka na decyzję, karta mapy wymienia brakujące pliki, a moderator może wybrać mapę do maplisty albo tylko jej pliki i potwierdzić **Zainstaluj wybrane mapy bez brakujących plików**; mapa trafia na serwer bez nich, także na inne serwery zaznaczone przy paczce (plik kolidujący z zainstalowanym dalej zatrzymuje mapę). Podgląd mapy z paczki pokazuje w miejscu brakującej tekstury albo krawędzi domyślną teksturę gry (`textures/default.bmp` i `textures/edges/default.bmp` serwera). Lista map Climb ma kolumnę **Ostatnie ukończenie**: datę i godzinę najnowszego runa mapy (PURE, SAVE i coop; każdy run zalogowanego gracza oprócz odrzuconych), z sortowaniem. Paczka, którą worker 7.17.1 odrzucił z powodu braków, straciła ZIP razem z odrzuceniem: trzeba ją wysłać ponownie.
 
 ## Aktualizacja z 7.17.0 do 7.17.1
 

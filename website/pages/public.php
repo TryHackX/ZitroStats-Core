@@ -1727,7 +1727,7 @@ function maps_climb_list(): void
     // 7.12.2: the record of the column (PURE, else SAVE; the newer one; SAVE, else PURE) is the admins' choice
     $recordMode = last_record_mode();
     $maps = rows("SELECT cm.*$ratingField, " . climb_record_at_sql('cm', $recordMode) . ' AS record_at, ' . climb_record_at_sql('cm', $recordMode, 'kind')
-        . " AS record_kind FROM $cm cm $join WHERE $where ORDER BY $by LIMIT ?, ?", array_merge($args, [$off, $per]));
+        . ' AS record_kind, ' . climb_last_finish_sql('cm') . " AS last_finish FROM $cm cm $join WHERE $where ORDER BY $by LIMIT ?, ?", array_merge($args, [$off, $per]));
     $names = names_for(array_merge(array_column($maps, 'pure_wr_id'), array_column($maps, 'save_wr_id')));
     $records = map_record_runs($maps);
     echo '<div class="toolbar">' . list_search('maps', $find, t('find_map'), ['t' => 'climb', 'kind' => $kind, 'pts' => $pts, 'tele' => $tele] + $sorting) . '<div class="filters">';
@@ -1756,8 +1756,9 @@ function maps_climb_list(): void
     echo '<section class="card flush"><div class="scroll"><table class="list maps stack-sm"><thead><tr><th class="thumbcell"></th>' . $head('name', t('map'))
         . ($rated ? $head('rating',t('stars_map')) : '')
         . $head('kind',t('kind')) . $head('tier', t('difficulty')) . $head('wr', t('record') . ' PURE', 'r')
-        . $head('save', t('record') . ' SAVE','r') . maps_record_head($head('record', t('maps_last_record'), 'r'), $recordMode) . $head('finishers', t('finishers'), 'r') . $head('runs', t('runs'), 'r') . $head('first',
-        t('first_finish'), 'r') . '</tr></thead><tbody>';
+        . $head('save', t('record') . ' SAVE','r') . maps_record_head($head('record', t('maps_last_record'), 'r wrap'), $recordMode)
+        . maps_last_finish_head($head('last', t('maps_last_finish'), 'r wrap')) . $head('finishers', t('finishers'), 'r') . $head('runs', t('runs'), 'r') . $head('first',
+        t('first_finish'), 'r wrap') . '</tr></thead><tbody>';
     foreach ($maps as $m) {
         $tier = (int) $m['tier_used'];
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['map_name'], 'sm', $sid)
@@ -1769,7 +1770,8 @@ function maps_climb_list(): void
             . h(tier_name($tier)) . '</span>' . ((int) $m['tier'] === 0 && $tier > 0 ? ' <span class="dim" title="' . h(t('auto_tier'))
             . '">*</span>' : '') . '</td><td class="r">' . wr_cell((int) $m['pure_wr_ticks'], (int) $m['pure_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0)
             . '</td><td class="r">' . wr_cell((int) $m['save_wr_ticks'], (int) $m['save_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['save'] ?? 0) . '</td>'
-            . '<td class="r nowrap map-record-at">' . maps_record_cell($m['record_at'], $m['record_kind']) . '</td><td class="r">'
+            . '<td class="r map-record-at">' . maps_record_cell($m['record_at'], $m['record_kind']) . '</td>'
+            . '<td class="r map-last-finish">' . ($m['last_finish'] === null ? '<span class="dim">-</span>' : maps_date_text($m['last_finish'])) . '</td><td class="r">'
             . (int) $m['pure_finishers'] . ((int) $m['save_finishers'] > 0 ? ' <span class="dim">+' . (int) $m['save_finishers']
             . '</span>' : '') . '</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r dim">' . h(fmt_date($m['first_date'],
             false)) . '</td></tr>';
@@ -2758,10 +2760,26 @@ function climb_day_card(int $sid, string $map, string $date): string
 function maps_climb_orders(): array
 {
     $sorts = ['record' => '(record_at IS NULL), record_at DESC', 'name' => 'map_name ASC', 'tier' => 'tier_used DESC, map_name ASC', 'runs' => 'runs DESC',
-        'finishers' => 'pure_finishers DESC, map_name ASC', 'wr' => 'pure_wr_ticks = 0, pure_wr_ticks ASC', 'first' => 'first_date DESC'];
+        'finishers' => 'pure_finishers DESC, map_name ASC', 'wr' => 'pure_wr_ticks = 0, pure_wr_ticks ASC', 'first' => 'first_date DESC',
+        'last' => '(last_finish IS NULL), last_finish DESC'];
     $columns = ['name'=>'map_name','kind'=>'kind','tier'=>'tier_used','runs'=>'runs','finishers'=>'pure_finishers',
-        'wr'=>'(pure_wr_ticks=0), pure_wr_ticks','save'=>'(save_wr_ticks=0), save_wr_ticks','record'=>'(record_at IS NULL), record_at','first'=>'first_date'];
+        'wr'=>'(pure_wr_ticks=0), pure_wr_ticks','save'=>'(save_wr_ticks=0), save_wr_ticks','record'=>'(record_at IS NULL), record_at','first'=>'first_date',
+        'last'=>'(last_finish IS NULL), last_finish'];
     return [$sorts, $columns];
+}
+
+// 7.17.2: when anyone last finished the map. Every finish of a logged-in player is a run (a slower one too); a run that
+// waited for review counts, so does one a faster run of the same player replaced while it waited (superseded); a
+// rejected one does not. PURE, SAVE and coop.
+function climb_last_finish_sql(string $m): string
+{
+    return "(SELECT MAX(r.run_date) FROM zs_climb_runs r WHERE r.server_id = $m.server_id AND r.map_name = $m.map_name AND r.status <> 'rejected')";
+}
+
+// 7.17.2: the heading of the column of the last finish with what it means in its tooltip (before how to sort)
+function maps_last_finish_head(string $th): string
+{
+    return (string) preg_replace_callback('/ title="([^"]*)"/', static fn(array $x): string => ' title="' . h(t('maps_last_finish_tip')) . ' · ' . $x[1] . '"', $th, 1);
 }
 
 // 7.12.1: when the map's last record was set: the date of the best time of the holder of its PURE or SAVE record
@@ -2798,7 +2816,17 @@ function maps_record_cell(?string $at, ?string $kind): string
 {
     if ($at === null) return '<span class="dim">-</span>';
     $mode = strtoupper((string) $kind);
-    return h(fmt_date($at)) . (in_array($mode, ['PURE', 'SAVE'], true) ? ' <span class="mode" title="' . h(t('maps_record_of', $mode)) . '">' . $mode . '</span>' : '');
+    return maps_date_text($at, in_array($mode, ['PURE', 'SAVE'], true) ? ' <span class="mode" title="' . h(t('maps_record_of', $mode)) . '">' . $mode . '</span>' : '');
+}
+
+// 7.17.2: a date and time of the Climb maps list that may break between the day and the time (with what follows the
+// time: the mark of a record), so the list keeps all its columns in a narrower window without scrolling
+function maps_date_text(string $at, string $after = ''): string
+{
+    $text = fmt_date($at);
+    $cut = strrpos($text, ' ');
+    if ($cut === false) return '<span class="nowrap">' . h($text) . $after . '</span>';
+    return '<span class="nowrap">' . h(substr($text, 0, $cut)) . '</span> <span class="nowrap">' . h(substr($text, $cut + 1)) . $after . '</span>';
 }
 
 function climb_maps_sql(): string

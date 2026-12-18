@@ -474,6 +474,10 @@ const MAP_CHECK_ERRORS_PL = [
     'Duplicate or oversized entry' => 'powtórzony albo za duży plik',
     'Unsupported ZIP entry' => 'nieobsługiwana pozycja ZIP',
     'Invalid ZIP name' => 'niedozwolona nazwa w ZIP',
+    // 7.17.2: the answers of an approval the game host refused
+    'Confirm installing maps with missing assets' => 'potwierdź instalację map bez brakujących plików',
+    'Unresolved dependency or conflicting file' => 'plik paczki koliduje z zainstalowanym plikiem',
+    'Choose at least one map to install' => 'wybierz co najmniej jedną mapę do instalacji',
 ];
 
 function map_check_error_text(string $error): string

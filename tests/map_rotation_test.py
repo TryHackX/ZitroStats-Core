@@ -194,13 +194,16 @@ class RotationTests(unittest.TestCase):
         previous=review['previous']['maps/base.pms']
         self.assertEqual((self.state/'cache/map-backups'/(previous+'.pms')).read_bytes(),original)
 
-    def test_missing_and_conflicting_assets_do_not_enter_the_queue(self):
+    def test_conflicting_assets_do_not_enter_the_queue_and_missing_ones_wait_for_a_look(self):
         incomplete=self.package([('maps/new.pms',map_bytes()),('missing-assets.txt',b'textures/b.png')],'3')
         with self.assertRaisesRegex(ValueError,'missing-assets report'):
             self.inspect(incomplete)
         self.assertEqual(self.review(incomplete)['reason'],'export_warning')
+        # 7.17.2: a map with a missing asset waits for a moderator, who can install it without the file after a look
         path=self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'b.png'))])
-        self.assertEqual(self.inspect(path)['reason'],'missing')
+        review=self.inspect(path)
+        self.assertEqual((review['status'],review.get('reason'),review['maps'][0]['missing']),('pending',None,['textures/b.png']))
+        self.assertTrue(path.exists())
         changed=io.BytesIO()
         Image.new('RGB',(3,3),'green').save(changed,format='PNG')
         path=self.package([('maps/new.pms',map_bytes()),('textures/a.png',changed.getvalue())],'2')
@@ -538,12 +541,12 @@ class RotationTests(unittest.TestCase):
         broken=map_bytes().replace(b'a.png',b'b.png')
         archive=self.package([('maps/one.pms',map_bytes()),('maps/two.pms',map_bytes()),('maps/three.pms',broken)])
         review=self.inspect(archive)
-        # the map with a missing texture stays out, the others can go in
+        # the map with a missing texture goes in only after the moderator confirms it (7.17.2), the others can go in
         self.assertEqual(review['status'],'pending')
         self.assertNotIn('blocked_reason',review)
         self.assertEqual({m['name']:bool(m['missing']) for m in review['maps']},{'one':False,'two':False,'three':True})
         _,rev,_=rotation(self.root)
-        with self.assertRaisesRegex(ValueError,'Unresolved'):
+        with self.assertRaisesRegex(ValueError,'Confirm installing maps with missing assets'):
             self.worker.apply(dict(action='approve',id='2'*32,ref=archive.stem,revision=rev,maps={'one':'rotation','three':'files'}))
         with self.assertRaisesRegex(ValueError,'at least one'):
             self.worker.apply(dict(action='approve',id='3'*32,ref=archive.stem,revision=rev,maps={'one':'skip'}))
@@ -575,6 +578,31 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(rotation(other_root)[0],['base'])
         # a retry says the same and changes nothing
         self.assertEqual(other.apply(dict(action='install',id=ref,ref=ref,maps={'one':'files'}))['installed'],['one'])
+        # 7.17.2: when the moderator confirmed the missing assets, the map goes in here too, without the file
+        ref='7'*32
+        with zipfile.ZipFile(other_state/'inbox'/(ref+'.zip'),'w') as z:
+            z.writestr(*items[1])
+        note=other.apply(dict(action='install',id=ref,ref=ref,maps={'two':'files'},confirm_missing=True))
+        self.assertEqual((note['installed'],note['left'],note['kept']),(['two'],[],[]))
+        self.assertTrue((other_root/'maps/two.pms').is_file())
+        self.assertFalse((other_root/'textures/c.png').exists())
+        self.assertEqual(rotation(other_root)[0],['base'])
+
+    def test_a_map_with_a_missing_asset_goes_in_after_a_look(self):
+        # 7.17.2: the moderator saw the missing texture and chose the map all the same: it goes in without the file
+        archive=self.package([('maps/lone.pms',map_bytes().replace(b'a.png',b'b.png'))])
+        review=self.inspect(archive)
+        self.assertEqual((review['status'],review['maps'][0]['missing'],review['maps'][0]['files']),('pending',['textures/b.png'],['maps/lone.pms']))
+        _,rev,_=rotation(self.root)
+        with self.assertRaisesRegex(ValueError,'Confirm installing maps with missing assets'):
+            self.worker.apply(dict(action='approve',id='2'*32,ref=archive.stem,revision=rev,maps={'lone':'rotation'}))
+        self.assertNotIn('installing',self.review(archive))
+        self.worker.apply(dict(action='approve',id='3'*32,ref=archive.stem,revision=rev,maps={'lone':'rotation'},confirm_missing=True))
+        self.assertTrue((self.root/'maps/lone.pms').is_file())
+        self.assertFalse((self.root/'textures/b.png').exists())
+        self.assertEqual(rotation(self.root)[0],['base','lone'])
+        self.assertEqual((self.review(archive)['status'],self.review(archive)['decisions']),('approved',{'lone':'rotation'}))
+        self.assertFalse(archive.exists())
 
 
     def test_a_review_of_7_3_gets_the_maps_of_7_4_and_keeps_its_pictures(self):

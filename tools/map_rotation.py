@@ -120,11 +120,13 @@ class Worker:
         self.lookup={name.casefold():name for name in self.files}
 
     def comparison(self,ref,result):
-        # 7.4.0: a map with a missing asset or a conflicting file stays out, the other maps of the package go on
-        usable=[m for m in result['maps'] if not m['missing'] and not m['conflicts']]
-        if not usable: return 'conflict' if result['conflicts'] else 'missing'
+        # 7.4.0: a map with a conflicting file stays out, the other maps of the package go on. 7.17.2: a map with a
+        # missing asset waits for a moderator like the others: it goes in without the file only when the moderator saw
+        # the list and chose so (confirm_missing of the approval); 'missing' stays for the reviews of older workers
+        usable=[m for m in result['maps'] if not m['conflicts']]
+        if not usable: return 'conflict'
         if not {f for m in usable for f in m['files']}.intersection(result['changes']):
-            return 'installed' if len(usable)==len(result['maps']) else ('conflict' if result['conflicts'] else 'missing')
+            return 'installed' if len(usable)==len(result['maps']) else 'conflict'
         other=doc(self.state/'cache'/('pending-'+change_fingerprint(result)+'.json'))
         if other and other!=ref and (self.state/'inbox'/(other+'.zip')).is_file():
             record=doc(self.state/'reviews'/(other+'.json'),{})
@@ -412,7 +414,9 @@ class Worker:
             decisions={m['name']:('rotation' if job.get('append') else 'files') for m in current['maps']}
         chosen=[m for m in current['maps'] if decisions.get(m['name'],'skip')!='skip']
         require(chosen,'Choose at least one map to install')
-        require(not any(m['missing'] or m['conflicts'] for m in chosen),'Unresolved dependency or conflicting file')
+        require(not any(m['conflicts'] for m in chosen),'Unresolved dependency or conflicting file')
+        # 7.17.2: a map goes in without its missing assets only when the moderator saw them and confirmed it
+        require(not any(m['missing'] for m in chosen) or job.get('confirm_missing') is True,'Confirm installing maps with missing assets')
         append=any(decisions.get(m['name'])=='rotation' for m in chosen)
         # A retry after publishing files but before ACK must use the original
         # reload ticket if that edit is already in progress.
@@ -520,7 +524,8 @@ class Worker:
         for name,choice in wanted.items():
             m=here.get(name)
             if choice=='skip' or m is None: continue
-            if m['missing'] or m['conflicts']: left.append(name)
+            # 7.17.2: a map with a missing asset goes in when the moderator confirmed it for the package
+            if m['conflicts'] or (m['missing'] and job.get('confirm_missing') is not True): left.append(name)
             # a map of the same name with other contents stays: a moderator of this server decides that one
             elif m.get('update') and job.get('confirm_updates') is not True: kept.append(name)
             else: decisions[name]='files'

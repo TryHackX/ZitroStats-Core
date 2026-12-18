@@ -361,6 +361,8 @@ function rotation_admin(bool $submissions=false): void
                     $job['ref']=post_str('ref',32);
                     if (!preg_match('/^[a-f0-9]{32}$/D',$job['ref'])) rotation_input_error(t('adm_bad_action'));
                     $job['confirm_updates']=isset($_POST['confirm_updates']);
+                    // 7.17.2: the maps chosen with missing files go in without them (rotation_package_choices checks it)
+                    $job['confirm_missing']=isset($_POST['confirm_missing']);
                     if ($action==='approve') {
                         // a choice for each map, and the other servers that get the chosen maps too (7.4.0)
                         $job['maps']=rotation_package_choices($dir,$job['ref']);
@@ -441,7 +443,7 @@ function rotation_admin(bool $submissions=false): void
         echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-PL.md.')).'</p>'; page_foot(); return;
     }
     if ($jobFile) {
-        echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
+        echo '<p class="note">'.h(isset($result['message']) ? map_check_error_text((string)$result['message']) : ($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
         if ($cleanup && !$result) echo ' <a data-rotation-cleanup href="'.h(url($target+['job'=>$job,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)])).'">'.h(rot_label('Refresh submissions','Odśwież nadesłane mapy')).'</a>';
         echo '</p>';
     }
@@ -532,7 +534,7 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
         return;
     }
     if ($job!=='') {
-        echo '<p class="note">'.h($result['message']??($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
+        echo '<p class="note">'.h(isset($result['message']) ? map_check_error_text((string)$result['message']) : ($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
         if ($cleanup && !$result) echo ' <a data-rotation-cleanup href="'.h(url($target+['job'=>$job,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)])).'">'.h(rot_label('Refresh submissions','Odśwież nadesłane mapy')).'</a>';
         echo '</p>';
     }

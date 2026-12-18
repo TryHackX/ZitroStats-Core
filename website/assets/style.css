@@ -598,6 +598,9 @@ td > .mapname { display: flex; width: 100%; }
 .mapname .mapname-tail .fav-form { margin: 0; }
 table.list td.thumbcell, table.list th.thumbcell { width: 1%; padding-right: 0; }
 table.maps td { padding-top: 6px; padding-bottom: 6px; }
+/* 7.17.2: a long heading of a date column may take two lines, and its dates break before the time (pages/public.php
+   maps_date_text), so the Climb maps keep all their columns in a narrower window */
+table.list th.wrap { white-space: normal; }
 td.mapname-cell { font-weight: 600; }
 main.wrap:has(.map-overview) { max-width: 100rem; }
 .map-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem; }
@@ -1454,6 +1457,9 @@ button:disabled { opacity: .6; cursor: default; }
 .package-map.has-problem .thumb { opacity:.55; }
 .package-map-info .badge { margin-inline-start:.3rem; }
 .package-clean { display:flex; align-items:center; gap:.4rem; margin:.4rem 0 0; color:var(--ok); font-size:.8rem; }
+/* 7.17.2: a map with missing files, which a moderator can install without them */
+.package-missing-note { display:flex; align-items:flex-start; gap:.4rem; margin:.4rem 0 0; color:var(--warn); font-size:.8rem; max-width:68ch; }
+.package-missing-note > :first-child { flex:none; margin-top:.15rem; }
 .package-servers { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin:0; padding:.55rem .75rem .65rem; border:1px solid var(--line); border-radius:8px; }
 .package-servers legend { padding:0 .3rem; font-size:.85rem; color:var(--dim); }
 .package-review > summary small + small::before { content:"· "; }
