@@ -184,6 +184,13 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.run_monitor(),{})
         self.assertEqual(self.mails[1:],['[test] cleared: unit:zitrostats-rotation-rscs'])
 
+    def test_default_set_watches_the_installed_php(self):
+        for unit in ('php8.5-fpm','php8.6-fpm'):
+            self.units={'apache2':'active',unit:'stopped'}
+            self.assertEqual(list(self.run_monitor()),['unit:'+unit])
+            self.units={'apache2':'active',unit:'active'}
+            self.assertEqual(self.run_monitor(),{})
+
     def test_data_alarm_is_not_over_while_its_game_is_gone(self):
         self.units={'apache2':'active','soldat-climb':'active'}
         self.age='40'

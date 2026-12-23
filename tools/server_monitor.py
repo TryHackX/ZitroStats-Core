@@ -27,7 +27,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,'
+DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,php8.6-fpm,soldatserver,soldat-climb,zitrostats-rotation-climb,'
                  'zitrostats-rotation-rscs,zitrostats-pack,zitrostats-mail,zitrostats-antifake')
 PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
 AF_UNIT = 'zitrostats-antifake'  # the website's AntiFake worker (7.10.0): its index and the archive of visits
