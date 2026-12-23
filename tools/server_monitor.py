@@ -32,10 +32,16 @@ DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,php8.6-fpm,soldatserver,soldat-clim
 PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
 AF_UNIT = 'zitrostats-antifake'  # the website's AntiFake worker (7.10.0): its index and the archive of visits
 GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
+RESTART_WAIT = 10
 
 
 def active(unit):
-    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+    for wait in (RESTART_WAIT, 0):
+        r = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True)
+        if r.returncode == 0 or r.stdout.strip() not in ('activating', 'deactivating'):
+            return r.returncode == 0
+        time.sleep(wait)
+    return False
 
 
 def exists(unit):

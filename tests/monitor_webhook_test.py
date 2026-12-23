@@ -104,6 +104,31 @@ class WebhookTests(unittest.TestCase):
         self.assertIsNone(seen[1].get_header('Idempotency-key'))
 
 
+class ActiveTests(unittest.TestCase):
+    def ask(self,*states):
+        states,slept=list(states),[]
+        def run(args,**kw):
+            state=states.pop(0)
+            return type('Done',(),{'returncode':0 if state=='active' else 3,'stdout':state+'\n'})()
+        with patch.object(monitor.subprocess,'run',run),patch.object(monitor.time,'sleep',slept.append):
+            return monitor.active('zitrostats-mail'),slept,states
+
+    def test_running_unit_is_asked_once(self):
+        self.assertEqual(self.ask('active'),(True,[],[]))
+
+    def test_unit_between_two_runs_is_asked_again(self):
+        self.assertEqual(self.ask('activating','active'),(True,[monitor.RESTART_WAIT],[]))
+        self.assertEqual(self.ask('deactivating','active'),(True,[monitor.RESTART_WAIT],[]))
+
+    def test_unit_that_does_not_come_back_is_down(self):
+        self.assertFalse(self.ask('activating','activating')[0])
+        self.assertFalse(self.ask('activating','failed')[0])
+
+    def test_stopped_unit_is_down_at_once(self):
+        self.assertEqual(self.ask('inactive','active'),(False,[],['active']))
+        self.assertEqual(self.ask('failed','active'),(False,[],['active']))
+
+
 class Uname:
     nodename='test'
 
