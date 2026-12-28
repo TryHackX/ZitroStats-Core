@@ -51,6 +51,9 @@ begin
   end;
 end;
 
+const
+  FIX_NO_DATE = 'A server repaired before 6.2 has no date of it: do not run apply there again.';
+
 { one audit.log line per admin command: who, from which address and what; passwords never }
 function AdminCommandLine(E: TZSEngine; Slot, Src: LongInt; const W: TStringArray): AnsiString;
 const
@@ -352,7 +355,7 @@ end;
 
 { Note: a line after "This will ...", what else the admin should know before /yes ('' = none) }
 procedure TZSEngine.AskConfirmation(Slot, Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt; const What: AnsiString;
-  const Note: AnsiString);
+  const Note: AnsiString; const Note2: AnsiString);
 begin
   { after a damaged database only the restore is allowed, it is the way back to saving }
   if (FReadOnly or (Writer = nil)) and
@@ -403,6 +406,8 @@ begin
   Say(Slot, 'This will ' + What + '.', CLR_WARN);
   if Note <> '' then
     Say(Slot, Note, CLR_WARN);
+  if Note2 <> '' then
+    Say(Slot, Note2, CLR_WARN);
   Say(Slot, Format('Confirm with /yes <confirm password> within %d s, or /no.', [Max(5, Cfg.AdminConfirmSeconds)]), CLR_WARN);
 end;
 
@@ -544,6 +549,29 @@ begin
     Result := 1;
 end;
 
+{ /removeolderthan: the climb runs and records that go with the accounts, '' when there are none }
+function InactiveClimbNote(E: TZSEngine; Cutoff: Double): AnsiString;
+var
+  Goes: array of Boolean;
+  k, Id, Runs, Records: LongInt;
+begin
+  Result := '';
+  if not E.ClimbOn then
+    Exit;
+  Goes := nil;
+  for k := 0 to E.DB.ProfileCount - 1 do
+    if InactiveVerdict(E, E.DB.Profiles[k], Cutoff) = 1 then
+    begin
+      Id := E.DB.Profiles[k]^.ID;
+      if Id >= Length(Goes) then
+        SetLength(Goes, Id * 2);
+      Goes[Id] := True;
+    end;
+  E.DB.Climb.CountLoss(Goes, @E.DB.AccountExists, Runs, Records);
+  if Runs + Records > 0 then
+    Result := Format('Their climb times go with them: %d runs with their replays, %d records of maps.', [Runs, Records]);
+end;
+
 { /zs_merge: the merged account keeps the identity of #into (MergeProfileInto). When only #from has a
   password, it goes along with its trusted computers: else whoever plays on the computer of #into
   would play on an account its owner had locked. 7.7.0: its recovery e-mail goes with it - the address
@@ -566,14 +594,17 @@ begin
   Dst.ResetCodeExpire := 0;
 end;
 
-{ what the confirmation of /zs_merge tells about the identities }
-function MergeNote(const Src, Dst: TPlayerProfile): AnsiString;
+{ what the confirmation of /zs_merge tells about the identities. SharedAccounts: the passwords are in the directory of
+  the database (mysql-primary), where a merge moves none (RunPendingOp) }
+function MergeNote(const Src, Dst: TPlayerProfile; SharedAccounts: Boolean): AnsiString;
 begin
   if IsRealSteam(Dst.ActiveSteam) then
     Result := Format('#%d keeps its Steam ID', [Dst.ID])
   else
     Result := Format('#%d keeps its computer', [Dst.ID]);
-  if IsRegistered(Src) and not IsRegistered(Dst) then
+  if IsRegistered(Src) and not IsRegistered(Dst) and SharedAccounts then
+    Result := Result + Format('; the password of #%d is not carried over, set one with /zs_setpass', [Src.ID])
+  else if IsRegistered(Src) and not IsRegistered(Dst) then
   begin
     Result := Result + Format(' and gets the password of #%d', [Src.ID]);
     if (Src.Email <> '') and Src.EmailVerified then
@@ -940,8 +971,8 @@ begin
   end;
 end;
 
-{ the backup becomes the statistics. Local: the state in memory, then a snapshot of it. mysql-primary
-  (7.5.0): the whole state of this server in zs_game_records is replaced in one transaction of the SQL
+{ the backup becomes the statistics. Local: the state in memory, then a snapshot of it. mysql-primary:
+  the whole state of this server in zs_game_records is replaced in one transaction of the SQL
   queue (REC_REPLACE_ALL), after the changes made before it, then the state in memory. The numbers given
   out since the backup are never given out again: accounts (the shared account directory knows them),
   maps and climb runs (their replays and the rows of the website). mysql-shared: refused, the shared
@@ -975,6 +1006,12 @@ begin
     St.Server.NextProfileID := Max(St.Server.NextProfileID, DB.Server.NextProfileID);
     St.Server.NextMapID := Max(St.Server.NextMapID, DB.Server.NextMapID);
     St.Server.ClimbNextRun := Max(St.Server.ClimbNextRun, Max(DB.Server.ClimbNextRun, DB.Climb.NextRunId));
+    { a snapshot of the state before the restore is dropped (an automatic backup comes again) }
+    if (Writer <> nil) and DB.SnapshotActive then
+    begin
+      DB.AbortSnapshot(Writer);
+      SnapshotFailed(FSnapTag, 'a restore stopped it');
+    end;
     if FPrimary <> nil then
     begin
       if Info.BadRecords > 0 then
@@ -1005,22 +1042,7 @@ begin
     end
     else if (Writer <> nil) and not FReadOnly then
     begin
-      { 7.5.0, local: what is not on the disk yet goes there first, as changes of the state before the
-        restore; a snapshot of that state being written is dropped (an automatic backup comes again) }
-      if DB.SnapshotActive then
-      begin
-        if FSnapTag = SNAP_BACKUP then
-          FBackupInFlight := False;
-        if FSnapTag = SNAP_MANUAL then
-        begin
-          if BackupAsker > 0 then
-            Say(BackupAsker, '[ZitroStats] The backup was stopped by a restore.', CLR_BAD);
-          BackupAsker := -1;
-          WebAnswer(FBackupWebId, 'failed: a restore stopped the backup');
-          FBackupWebId := 0;
-        end;
-        DB.AbortSnapshot(Writer);
-      end;
+      { local: what is not on the disk yet goes there first, as changes of the state before the restore }
       DB.FlushJournal(Writer, True);
     end;
     for S := 1 to MAX_PLAYERS do
@@ -1046,7 +1068,7 @@ begin
     FLoadFailed := False;
     LoadMessage := 'restored from backup ' + ExtractFileName(Path);
   end;
-  { 7.5.0, local: the restored state goes to the IO thread whole, as one snapshot, before anything else of
+  { local: the restored state goes to the IO thread whole, as one snapshot, before anything else of
     it is written (the players online are counted on it below, their changes go into the journal after
     it): a crash or a shutdown before the snapshot is on the disk starts with the state before the
     restore, never with a mix of both. The snapshot of the local files says when it is saved. }
@@ -1157,7 +1179,7 @@ end;
 
 function TZSEngine.AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
 var
-  Cmd, Arg, Why, Who: AnsiString;
+  Cmd, Arg, Why, Who, Website: AnsiString;
   Idx, Days, k, Src, Dst, Gone, GoneSteam, Stay: LongInt;
   L: TStringList;
   Fix: TFixPlan;
@@ -1284,7 +1306,7 @@ begin
         AskConfirmation(Slot, OP_REMOVE_OLDER, '', Days, 0,
           Format('delete %d accounts not seen for %d days', [Gone, Days]),
           Format('%d of them are Steam accounts; %d as old stay (a password, protection days or online).',
-            [GoneSteam, Stay]));
+            [GoneSteam, Stay]), InactiveClimbNote(Self, Now - Days));
     end;
   end
   else if Cmd = 'zs_merge' then
@@ -1306,9 +1328,18 @@ begin
       Say(Slot, Format('#%d is a Steam account, #%d is not: the merge would lose it. Use /zs_merge #%d #%d.',
         [DB.Profiles[Src]^.ID, DB.Profiles[Dst]^.ID, DB.Profiles[Dst]^.ID, DB.Profiles[Src]^.ID]), CLR_WARN)
     else if DB.Valid(Src) and DB.Valid(Dst) and (Src <> Dst) then
+    begin
+      { favourites, lists, friends and messages follow a merge of the panel only }
+      if Cfg.MySQLEnabled then
+        Website := Format('On a website the data of #%d stays behind; a merge in Admin -> Server data takes it along.',
+          [DB.Profiles[Src]^.ID])
+      else
+        Website := '';
       AskConfirmation(Slot, OP_MERGE, '', DB.Profiles[Src]^.ID, DB.Profiles[Dst]^.ID,
         Format('merge #%d %s into #%d %s', [DB.Profiles[Src]^.ID, DB.Profiles[Src]^.ActiveName,
-          DB.Profiles[Dst]^.ID, DB.Profiles[Dst]^.ActiveName]), MergeNote(DB.Profiles[Src]^, DB.Profiles[Dst]^))
+          DB.Profiles[Dst]^.ID, DB.Profiles[Dst]^.ActiveName]),
+        MergeNote(DB.Profiles[Src]^, DB.Profiles[Dst]^, Cfg.MySQLEngine = MYSQL_PRIMARY), Website);
+    end
     else
       Say(Slot, 'Usage: /zs_merge <#from> <#into>', CLR_WARN);
   end
@@ -1365,6 +1396,7 @@ begin
         FixPointsReport(Self, Slot, Fix);
         Say(Slot, 'It runs once: the check points pay the points taken back out to the active players', CLR_HINT);
         Say(Slot, 'over the next days, and a second run would take those payouts back again.', CLR_HINT);
+        Say(Slot, FIX_NO_DATE, CLR_WARN);
         if Cfg.MySQLEngine = MYSQL_SHARED then
           Say(Slot, 'Engine = mysql: run it on one server of the database only, the others get the points from it.',
             CLR_WARN);
@@ -1392,12 +1424,13 @@ begin
         StartSnapshot(SNAP_PREOP, Pending.BackupName);
         Say(Slot, Format('[ZitroStats] Points repair of %d accounts: making a backup first...', [Length(Fix.Changes)]),
           CLR_GOOD);
+        Say(Slot, FIX_NO_DATE, CLR_WARN);
       end;
     end;
   end
   { team balance: /bal [on|off], /mix, /swap, /move, /balexclude, /balinfo }
-  { 7.9.0 (audit CMD-07): a climb server has no team balance - [Climb] switches it off, whatever [Balance] Enabled says
-    - so /bal, /mix and /swap move nobody there; review PP-03: they say it as !bal and /balinfo do }
+  { a climb server has no team balance - [Climb] switches it off, whatever [Balance] Enabled says - so /bal, /mix and
+    /swap move nobody there; they say it as !bal and /balinfo do }
   else if (((Cmd = 'bal') and (Source <> SRC_CHAT)) or (Cmd = 'mix') or (Cmd = 'swap')) and ClimbOn then
   begin
     if (Cmd = 'bal') and SameText(Arg, 'on') then
@@ -1491,6 +1524,8 @@ begin
       Say(Slot, 'load: ' + LoadMessage, CLR_WARN);
     if SqlState <> nil then
       Say(Slot, SqlStatusText(Self), CLR_HINT);
+    if Identity.DirectoryError <> '' then
+      Say(Slot, 'the shared accounts do not answer: ' + Identity.DirectoryError, CLR_WARN);
     { the fight log, when [FightLog] is on in the file }
     if Cfg.FightLogEnabled then
       Say(Slot, FightLogStatusText(Self), CLR_HINT);
@@ -1500,13 +1535,12 @@ begin
       Say(Slot, 'limits of deleting with a wrong value (nothing more is deleted by them; after /zs_reload the value ' +
         'before stays): ' + Cfg.LimitErrors, CLR_WARN);
   end
-  { 7.14.0 (CMD-ZS-15) }
   else if Cmd = 'zs_fightbudget' then
     FightBudgetLines(Self, Slot)
-  { 7.15.0 (CMD-ZS-19): the copy to the website, without waiting for the database }
+  { the copy to the website, without waiting for the database }
   else if Cmd = 'zs_mirror' then
     Say(Slot, MirrorStatusLine(Self, MonoMs), CLR_OBJECTIVE)
-  { 7.15.0 (CMD-ZS-18): what the pruning of the matrix would take today, counted only (once in 10 s) }
+  { what the pruning of the matrix would take today, counted only (once in 10 s) }
   else if Cmd = 'zs_matrixpreview' then
     MatrixPreviewLine(Self, Slot, W)
   else

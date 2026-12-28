@@ -12,11 +12,11 @@
   !r (!reset)                     start again, as R does
   /climb_type map* normal|nade|coop, /climb_tier map* 0-6, /climb_mintime map* seconds*   (admins)
   /climb_pending [page], /climb_run id*, /climb_approve id*, /climb_reject id* [reason],
-  /climb_delrun id*                                         (admins: the runs that wait for a check)
+  /climb_delrun id* [yes]                                   (admins: the runs that wait for a check)
   !climbtop [save] [page|p] (!ctop) the players by the points of their climb times, or the place of a player
   !cmaps [page], !unbeaten [page]  the climb maps played here; those nobody finished in PURE mode
   !recent [page]                   the last runs that set a personal best
-  /climb_cp add [radius] | del <n> | list | clear   (admins: the checkpoints of the map that runs)
+  /climb_cp add [radius] | del <n> | list | clear [yes]   (admins: the checkpoints of the map that runs)
   !coop [run]                      the chain of the flag on a coop map now, or the parts of a coop run
   !race [wr|pb|off]                a marker where the record (or your best) was at this moment of your run
   !trail [wr|pb|off]               dots along the way of the record (or your best)
@@ -1051,12 +1051,9 @@ begin
   MapText := '';
   for k := 1 to High(W) - 1 do
     MapText := Trim(MapText + ' ' + W[k]);
-  M := FindMapText(E, MapText);
+  M := ExactMapOrSay(E, Slot, MapText);
   if M < 0 then
-  begin
-    Out(E, Slot, Format('No map "%s" in the statistics yet (it gets there when it is played).', [Clip(MapText, 40)]), CLR_WARN);
     Exit;
-  end;
   Low := LowerCase(W[High(W)]);
   if Cmd = 'climb_type' then
   begin
@@ -1075,7 +1072,7 @@ begin
     end;
     Old := E.DB.Maps[M].ClimbType;
     E.DB.Maps[M].ClimbType := V;
-    { a broken map gives no points (7.5.0) }
+    { a broken map gives no points }
     if (Old = CLIMB_TYPE_BROKEN) <> (V = CLIMB_TYPE_BROKEN) then
       E.ClimbRankedChanged;
     Out(E, Slot, Format('%s is a %s map now.', [E.DB.Maps[M].MapName, ClimbTypeName(V)]), CLR_GOOD);
@@ -1992,7 +1989,9 @@ begin
     Out(E, Slot, 'Usage: /climb_ghost [on|off]', CLR_WARN);
     Exit;
   end;
-  if E.ClimbGhostWanted then
+  if E.ClimbGhostWanted and (E.ClimbGhostWaits <> '') then
+    Out(E, Slot, 'The ghost is on, but ' + E.ClimbGhostWaits, CLR_WARN)
+  else if E.ClimbGhostWanted then
     Out(E, Slot, 'The ghost is on: a dummy bot runs the PURE record of every map that has its replay (not on nade maps). ' +
       'Until settings.ini is read again ([Climb] Ghost).', CLR_GOOD)
   else
@@ -2078,17 +2077,23 @@ procedure CmdClimbCp(E: TZSEngine; Slot: LongInt; const W: TStringArray);
 var
   Sub, Msg: AnsiString;
   k: LongInt;
+  Ask: Boolean;
 begin
   Sub := '';
   if Length(W) > 1 then
     Sub := LowerCase(W[1]);
-  if (Sub = '') or (Sub = 'list') then
+  { a checkpoint is placed by standing there: all of them do not go by one word }
+  Ask := (Sub = 'clear') and (E.ClimbZoneCount > 0) and ((Length(W) < 3) or not SameText(W[2], 'yes'));
+  if (Sub = '') or (Sub = 'list') or Ask then
   begin
     Header(E, Slot, Format('Checkpoints of %s (%d)', [E.Match.MapName, E.ClimbZoneCount]), LINE_W);
     for k := 0 to E.ClimbZoneCount - 1 do
       Out(E, Slot, E.ClimbZoneText(k), CLR_ACTIVITY);
-    Out(E, Slot, '/climb_cp add [radius] where you stand, /climb_cp del <n>, /climb_cp clear. A run passes them in this order.',
-      CLR_HINT);
+    if Ask then
+      Out(E, Slot, '/climb_cp clear yes takes them all away.', CLR_WARN)
+    else
+      Out(E, Slot, '/climb_cp add [radius] where you stand, /climb_cp del <n>, /climb_cp clear. A run passes them in this order.',
+        CLR_HINT);
     Exit;
   end;
   if (Sub <> 'add') and (Sub <> 'del') and (Sub <> 'clear') then
@@ -2342,12 +2347,9 @@ begin
     MapText := '';
     for k := 1 to High(W) - 1 do
       MapText := Trim(MapText + ' ' + W[k]);
-    M := FindMapText(E, MapText);
+    M := ExactMapOrSay(E, Slot, MapText);
     if M < 0 then
-    begin
-      Out(E, Slot, 'Usage: /climb_mintime <map> <seconds>  (a map of the statistics; 0 = none)', CLR_WARN);
       Exit;
-    end;
     if E.ClimbWebMapDecision('mintime', E.DB.Maps[M].MapName, W[High(W)], Msg) then
       Out(E, Slot, Msg, CLR_GOOD)
     else
@@ -2370,7 +2372,14 @@ begin
     CmdClimbRun(E, Slot, Id)
   else if Cmd = 'climb_delrun' then
   begin
-    if E.ClimbDeleteRun(Id, ClimbAdminName(E, Slot), Msg) then
+    { a wrong number would take the run of somebody else with its replay: the run is shown first }
+    if (Length(W) < 3) or not SameText(W[2], 'yes') then
+    begin
+      CmdClimbRun(E, Slot, Id);
+      if E.DB.Climb.Run(Id) <> nil then
+        Out(E, Slot, Format('/climb_delrun %d yes deletes it, its replay and its demo.', [Id]), CLR_WARN);
+    end
+    else if E.ClimbDeleteRun(Id, ClimbAdminName(E, Slot), Msg) then
       Out(E, Slot, Msg, CLR_GOOD)
     else
       Out(E, Slot, Msg, CLR_WARN);

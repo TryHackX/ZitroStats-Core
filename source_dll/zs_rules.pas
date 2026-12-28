@@ -25,7 +25,8 @@ const
   CHECKPOINTS_MAX_DAILY = 25;
   CHECKPOINTS_TAKE_DAILY = 50;
   ACH_COUNT = 57;
-  { 7.14.0: "an approved record", taken back when the last approved record of the account goes }
+  { "first ever on a map" and "an approved record": taken back when the last one of the account goes }
+  ACH_PIONEER = 56;
   ACH_RECORD_BREAKER = 57;
   { the achievements of a climb server, ACH_CLIMB_FIRST .. ACH_COUNT (7.0): the other servers leave them out of
     their lists }
@@ -87,9 +88,9 @@ procedure StartSeason(DB: TStatsDB; const Cfg: TZSConfig);
 
 function HasAchievement(const P: TPlayerProfile; Id: LongInt): Boolean;
 function CheckAchievements(DB: TStatsDB; Index, Rank: LongInt): TIntArray;
-{ 7.14.0: takes Record Breaker back from an account none of whose approved runs holds a record any more (a run
-  of it rejected or deleted); True when it did }
-function RecheckRecordBreaker(DB: TStatsDB; Index: LongInt): Boolean;
+{ takes a climb achievement (ACH_PIONEER, ACH_RECORD_BREAKER) back from an account that does not meet it any more (a
+  run of it rejected or deleted); True when it did }
+function RecheckClimbAch(DB: TStatsDB; Index, Id: LongInt): Boolean;
 function AchievementName(Id: LongInt): AnsiString;
 { an achievement a server shows: the climb ones on a climb server only, and there (7.9.0) only those when it counts
   no combat (Combat = False: CountCombatStats = 0); their number there }
@@ -1308,7 +1309,7 @@ begin
     DB.Touch(Index);
 end;
 
-function RecheckRecordBreaker(DB: TStatsDB; Index: LongInt): Boolean;
+function RecheckClimbAch(DB: TStatsDB; Index, Id: LongInt): Boolean;
 var
   P: PPlayerProfile;
   k, n: LongInt;
@@ -1317,11 +1318,11 @@ begin
   if not DB.Valid(Index) then
     Exit;
   P := DB.Profiles[Index];
-  if not HasAchievement(P^, ACH_RECORD_BREAKER) or (ClimbAchOf(DB, P^.ID).Records > 0) then
+  if not HasAchievement(P^, Id) or AchievementEarned(Id, P^, 0, ClimbAchOf(DB, P^.ID)) then
     Exit;
   n := 0;
   for k := 0 to High(P^.Achievements) do
-    if P^.Achievements[k].Id <> ACH_RECORD_BREAKER then
+    if P^.Achievements[k].Id <> Id then
     begin
       P^.Achievements[n] := P^.Achievements[k];
       Inc(n);

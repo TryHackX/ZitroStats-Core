@@ -110,7 +110,7 @@ For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-
 
 | Tests | Need |
 | --- | --- |
-| Library (`source_dll/tests`, `run_tests.bat`) | Free Pascal 3.2.2 i386. The SQL tests (`test_mysql`, `test_sqldb`, `test_climb_*`, `test_maplists_mysql`, `test_webops_mysql`, `test_account_directory`, `test_mail_outbox`) need a disposable MariaDB; `test_mysql` also takes a PHP executable. |
+| Library (`source_dll/tests`, `run_tests.bat`) | Free Pascal 3.2.2 i386. The SQL tests (`test_mysql`, `test_sqldb`, `test_climb_mysql`, `test_climb_shared`, `test_maplists_mysql`, `test_webops_mysql`, `test_fightlog_mysql`, `test_account_directory`, `test_mail_outbox`, `tests/primary_store.py`, a part of `test_inbox` and `test_identity`) need a disposable MariaDB: `python tests/run_all.py sql --mariadb FOLDER` starts one from the programs in FOLDER and removes it at the end. `test_mysql` also takes a PHP executable. `test_demo` and `test_demo_run` need a demo recorded by the server. |
 | Website (`tests/website/*.php`) | PHP CLI with the extensions above (SQLite PDO for a few tests). |
 | Replay viewer and page scripts (`tests/website/*.cjs`) | Node.js 18 or newer. |
 | Browser tests (`tests/website/*.py`) | Python with Playwright and a running copy of the site. |

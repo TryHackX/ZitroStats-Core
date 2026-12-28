@@ -17,6 +17,7 @@ function val(string $sql, array $args = [])
 function t(string $k): string { return $k; }
 require __DIR__ . '/../../website/lib/auth.php';                    // also loads login_security.php
 session_start();
+register_shutdown_function('session_destroy');
 
 $fail = 0;
 function check(string $name, bool $ok): void { global $fail; echo ($ok ? '[ OK ] ' : '[FAIL] ') . $name . "\n"; if (!$ok) $fail++; }

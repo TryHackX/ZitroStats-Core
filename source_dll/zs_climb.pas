@@ -107,6 +107,8 @@ type
     procedure Remove(Place: LongInt);
     { Exists: an heir of a coop run must still have an account (an inactive squad removed one by one) }
     procedure RemoveAccount(AccountId: LongInt; Exists: TClimbAccountFunc = nil);
+    { what goes with the accounts of Goes (by their numbers): the runs and the records of the maps, whatever the mode }
+    procedure CountLoss(const Goes: array of Boolean; Exists: TClimbAccountFunc; out Runs, Records: LongInt);
     { the account finished a climb map or has a run (an account that only climbs is no short visit) }
     function HasAccount(AccountId: LongInt): Boolean;
     procedure RemoveMap(const MapName: AnsiString);
@@ -141,14 +143,19 @@ type
       a new revision only, so the mirror's next pass takes the run with the file }
     procedure RunFilesChanged(RunId: LongInt);
     procedure RemoveRun(RunId: LongInt);
+    { before a run is deleted: the later runs that keep its time as the one before them (PrevTicks) keep what was
+      before it instead - else its time came back, without a run, when such a later run goes as well }
+    procedure ForgetRunTime(RunId: LongInt);
     { the numbers of the runs that wait for a check, the oldest first }
     function PendingRuns: TIntArray;
     { the runs of a map in a mode, the newest first }
     function RunsOfMap(const MapName: AnsiString; Mode: LongInt): TIntArray;
+    { the first finish of a map that counts (a PURE or a COOP run, whatever the map is now), nil = none }
+    function FirstRun(const MapName: AnsiString): PClimbRunRec;
     { the runs removed since the last call (a deleted run, a removed or merged account): the engine
       deletes their replays and the website's rows }
     function TakeRemovedRuns: TIntArray;
-    { True after an account got another number or was merged: the points are worked out again }
+    { True after an account got another number, was merged or removed: the points are worked out again }
     property NeedRescore: Boolean read FNeedRescore write FNeedRescore;
 
     procedure FlushJournal(W: TStoreWriter);
@@ -561,11 +568,14 @@ begin
     Exit;
   for i := 0 to FCount - 1 do
     if FRecs[i].AccountId = AccountId then
+    begin
       Release(i, True);
+      FNeedRescore := True;
+    end;
   for i := 0 to FRunCount - 1 do
     if (FRuns[i].RunId <> 0) and (FRuns[i].AccountId = AccountId) then
     begin
-      { 7.7.0: a coop run belongs to its squad - the other members keep it as their time (BestRun). It goes to
+      { a coop run belongs to its squad - the other members keep it as their time (BestRun). It goes to
         one of them (the first whose best it is, else the first other member) instead of leaving their times
         pointing at a run that is gone. A run of one account goes with it, as before. }
       Heir := -1;
@@ -592,6 +602,46 @@ begin
       end
       else
         RemoveRun(FRuns[i].RunId);
+    end;
+end;
+
+procedure TClimbTable.CountLoss(const Goes: array of Boolean; Exists: TClimbAccountFunc; out Runs, Records: LongInt);
+
+  function Leaves(AccountId: LongInt): Boolean;
+  begin
+    Result := (AccountId > 0) and (AccountId <= High(Goes)) and Goes[AccountId];
+  end;
+
+  { a member of the squad who stays keeps a coop run (RemoveAccount) }
+  function Stays(const R: TClimbRunRec): Boolean;
+  var
+    k: LongInt;
+  begin
+    Result := False;
+    if R.Mode = CLIMB_COOP then
+      for k := 0 to High(R.Squad) do
+        if not Leaves(R.Squad[k].AccountId) and (Exists(R.Squad[k].AccountId) > 0) then
+          Exit(True);
+  end;
+
+var
+  i: LongInt;
+  R: PClimbRunRec;
+begin
+  Runs := 0;
+  Records := 0;
+  for i := 0 to FRunCount - 1 do
+    if (FRuns[i].RunId <> 0) and Leaves(FRuns[i].AccountId) and not Stays(FRuns[i]) then
+      Inc(Runs);
+  for i := 0 to FCount - 1 do
+    if (FRecs[i].Rank = 1) and Leaves(FRecs[i].AccountId) then
+    begin
+      { the record of a squad is one, whoever of it goes }
+      R := nil;
+      if FRecs[i].Mode = CLIMB_COOP then
+        R := Run(FRecs[i].BestRun);
+      if (R = nil) or ((R^.AccountId = FRecs[i].AccountId) and not Stays(R^)) then
+        Inc(Records);
     end;
 end;
 
@@ -1005,6 +1055,40 @@ begin
   Inc(FVersion);
 end;
 
+procedure TClimbTable.ForgetRunTime(RunId: LongInt);
+var
+  Gone, R: PClimbRunRec;
+  Runs: TIntArray;
+  i, k, g: LongInt;
+begin
+  Gone := Run(RunId);
+  if Gone = nil then
+    Exit;
+  Runs := RunsOfMap(Gone^.MapName, Gone^.Mode);
+  for i := 0 to High(Runs) do
+  begin
+    R := Run(Runs[i]);
+    if (R^.AccountId = Gone^.AccountId) and (R^.PrevTicks = Gone^.Ticks) then
+    begin
+      R^.PrevTicks := Gone^.PrevTicks;
+      R^.PrevDate := Gone^.PrevDate;
+      TouchRun(R^.RunId);
+    end;
+    { a coop run keeps it member by member }
+    for k := 0 to High(R^.Squad) do
+      for g := 0 to High(Gone^.Squad) do
+        if (R^.Squad[k].AccountId > 0) and (R^.Squad[k].AccountId = Gone^.Squad[g].AccountId) and
+           (R^.Squad[k].PrevTicks = Gone^.Ticks) then
+        begin
+          R^.Squad[k].PrevTicks := Gone^.Squad[g].PrevTicks;
+          R^.Squad[k].PrevRun := Gone^.Squad[g].PrevRun;
+          R^.Squad[k].PrevDate := Gone^.Squad[g].PrevDate;
+          TouchRun(R^.RunId);
+          Break;
+        end;
+  end;
+end;
+
 { a member of a coop squad got another account number }
 procedure TClimbTable.SquadIds(OldId, NewId: LongInt);
 var
@@ -1041,6 +1125,26 @@ function TClimbTable.TakeRemovedRuns: TIntArray;
 begin
   Result := FRemoved;
   FRemoved := nil;
+end;
+
+function TClimbTable.FirstRun(const MapName: AnsiString): PClimbRunRec;
+var
+  L: TClimbMapList;
+  R: PClimbRunRec;
+  i: LongInt;
+begin
+  Result := nil;
+  L := MapList(MapName, False);
+  if L = nil then Exit;
+  for i := 0 to L.RunCount - 1 do
+  begin
+    R := @FRuns[L.RunPlaces[i]];
+    { by the numbers: the clock of the machine may have been set back in between }
+    if (R^.RunId <> 0) and (R^.Mode in [CLIMB_PURE, CLIMB_COOP]) and (R^.Ticks > 0) and
+       (R^.Status <> CLIMB_REJECTED) and SameText(R^.MapName, MapName) and
+       ((Result = nil) or (R^.RunId < Result^.RunId)) then
+      Result := R;
+  end;
 end;
 
 function TClimbTable.RunsOfMap(const MapName: AnsiString; Mode: LongInt): TIntArray;

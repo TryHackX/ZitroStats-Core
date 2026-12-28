@@ -1373,8 +1373,11 @@ function af_audit_rows(array $f, int $page, int $per = AF_PER_PAGE): array
         $args[] = time() - (int) $f['days'] * 86400;
     }
     if (($f['value'] ?? '') !== '') {
-        $where[] = 'target_hash = ?';
-        $args[] = af_audit_hash((string) $f['value']);
+        // every way the value may be written; as it was typed: entries older than the one digest of af_audit
+        $value = (string) $f['value'];
+        $ways = array_values(array_unique([$value, strtoupper($value), ...af_steam_forms($value)]));
+        $where[] = 'target_hash IN (' . afq_in($ways) . ')';
+        array_push($args, ...array_map('af_audit_hash', $ways));
     }
     $sql = ' FROM afx_audit' . ($where ? ' WHERE ' . implode(' AND ', $where) : '');
     $total = (int) afq_val('SELECT COUNT(*)' . $sql, $args);

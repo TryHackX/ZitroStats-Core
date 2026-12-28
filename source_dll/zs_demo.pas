@@ -523,6 +523,10 @@ begin
   end;
 end;
 
+const
+  { the kits a player picks up by touching them; the styles below are flags and weapons, which the cut leaves out }
+  KIT_STYLES = [16..22];
+
 function CutDemo(const Src: TDemo; Num, From, ToTick: LongInt; out Outp: TDemo): Boolean;
 var
   i, Id, PB, T, N, CamTick, At: LongInt;
@@ -582,7 +586,7 @@ begin
         ID_HEARTBEAT: PreBeat := i;
         ID_THING, ID_THING_MUST: Things[B(M, 3)] := i;
         ID_THING_TAKEN:
-          if (Length(M) >= 7) and (B(M, 5) in [16, 17]) then
+          if (Length(M) >= 7) and (B(M, 5) in KIT_STYLES) then
           begin
             N := Things[B(M, 3)];
             if (N >= 0) and (B(Src.Items[N].Msg, 5) = B(M, 5)) then Things[B(M, 3)] := -1;
@@ -622,7 +626,7 @@ begin
       Continue;
     end;
     if (Id = ID_CHAT) or (Id = ID_FLAG_INFO) or
-       ((Id = ID_THING_TAKEN) and ((Length(M) < 7) or not (B(M, 5) in [16, 17]))) then
+       ((Id = ID_THING_TAKEN) and ((Length(M) < 7) or not (B(M, 5) in KIT_STYLES))) then
       Continue;
     if (Id = ID_BULLET) and (B(M, 3) <> Num) then
       Continue;
@@ -797,7 +801,7 @@ begin
     A.State := TF_VEL;
     if Stance in [1, 2, 4] then
     begin
-      A.State := A.State or TF_SDM_STANCE;
+      A.Pad := A.Pad or SDM_STANCE;
       if Stance = 4 then A.State := A.State or TF_PRONE;
       if Stance = 2 then A.State := A.State or TF_CROUCH;
     end;

@@ -309,6 +309,34 @@ begin
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 end;
 
+{ a settings.ini made of a short example and the few lines an installation has }
+procedure TestShortFile;
+var
+  Ch: TSetChanges;
+  Dir, Src, Got: AnsiString;
+  C: TZSConfig;
+  W: TStringList;
+begin
+  Dir := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + '..' + PathDelim + '..' + PathDelim);
+  Src := GetFile(Dir + 'Example-configs' + PathDelim + 'ctf.ini') + #10'[MySQL]'#10'ServerID = 7'#10;
+  SetLength(Ch, 3);
+  Ch[0] := Change('Balance', 'Enabled', '0', False);
+  Ch[1] := Change('MapVote', 'VotePercent', '70', False);
+  Ch[2] := Change('HUD', 'RefreshSeconds', '9', False);
+  Got := SettingsApplyText(Src, Ch);
+  Check('a short file: each change goes into its section, the comments and the other lines stay', (Got =
+    StringReplace(StringReplace(Src, #10'Enabled = 1'#10, #10'Enabled = 0'#10, []),
+    #10'FilterByGameStyle = 1'#10, #10'FilterByGameStyle = 1'#10'VotePercent = 70'#10, []) +
+    #10'[HUD]'#10'RefreshSeconds = 9'#10) and (Pos('; ZitroStats - example settings', Got) = 1));
+  W := TStringList.Create;
+  try
+    Check('... and reads as asked', Parse(Got, C, W) and (W.Count = 0) and not C.BalanceEnabled and
+      (C.MapVotePercent = 70) and C.MapVoteFilterByStyle and (C.HudRefreshSeconds = 9) and (C.MySQLServerID = 7));
+  finally
+    W.Free;
+  end;
+end;
+
 function Count(const Sub, S: AnsiString): LongInt;
 var
   p: LongInt;
@@ -525,6 +553,7 @@ begin
   TestKeys;
   TestValues;
   TestWriter;
+  TestShortFile;
   TestJson;
   TestModes;
   SetCurrentDir(Root);

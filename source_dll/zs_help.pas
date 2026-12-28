@@ -235,14 +235,14 @@ begin
   Cmd(ctTop, '!topweek [pg|m]', 'the best players of this week; with m: sorted by it', [], 'weekly tydzien');
   Cmd(ctTop, '!topmonth [pg|m]', 'the best players of this month; with m: sorted by it', [], 'monthly miesiac');
   Cmd(ctTop, '!topseason [season] [m]', 'the best of this season, or of an older one by its number', [cnSeasons],
-    'sezon');
+    'sezon', 'topseasons topseazons');
   Cmd(ctTop, '!topby m* [pg]', 'the best players by what you choose, e.g. kills or accuracy', [],
     'sort metric deaths kdr acc headshots caps flags time');
   Elsewhere([cnNoFights], '', 'the best players by what you choose, e.g. climbmaps');
   Cmd(ctTop, '!topo', 'the players on the server now, the best first', [], 'online teraz', 'toponline');
   Cmd(ctTop, '!topme [p]', 'the ranking around you, or around a player', [], 'my place miejsce');
   Elsewhere([cnMapTop], '!topme [save|coop] [p] [pg]', 'your finishes on this map, the same as !mytimes', ctTime);
-  Cmd(ctTop, '!toppoints [pg|p|m]', 'the same as !top', [], 'punkty topall topplayers', 'topp');
+  Cmd(ctTop, '!toppoints [pg|p|m]', 'the same as !top', [], 'punkty', 'topp ranking topplayers topall');
   Elsewhere([cnMapTop], '', 'the best players by points; with a name: around that player');
   Cmd(ctTop, '!topdayby m* [pg]', 'the best of today by what you choose, e.g. kdr', [], 'daily sort metric dzis');
   Elsewhere([cnNoFights], '', 'the best of today by what you choose, e.g. finishes');
@@ -316,10 +316,10 @@ begin
 
   { ---- votes ---- }
   Cmd(ctVote, '!v', 'yes to the vote that runs; the F12 key does it too', [cnVote], 'tak', 'vote');
-  Cmd(ctVote, '!nextmap', 'vote for the next map of the list', [cnNextMap], 'nm skip change nastepna zmien');
+  Cmd(ctVote, '!nextmap', 'vote for the next map of the list', [cnNextMap], 'skip change nastepna zmien', 'nm');
   Cmd(ctVote, '!randommap', 'vote for a random map', [cnRandomMap], 'losowa');
   Cmd(ctVote, '!resflag', 'vote to put the flags back where they belong', [cnFlagReset],
-    'reset resetflag flagfix lost stuck flaga flagi', 'fixflag fixflags');
+    'reset resetflag lost stuck flaga flagi', 'fixflag fixflags flagfix resflags resetflags');
   Cmd(ctVote, '!lastmap', 'vote for the map played before this one', [cnLastMap], 'previous back poprzednia',
     'votelast votelastmap');
   Cmd(ctVote, '!votemap map*', 'vote for a map by its name or a part of it', [cnVoteMap]);
@@ -472,9 +472,10 @@ begin
   Cmd(ctReview, '/climb_pending [pg|age]', 'the runs that wait for a check; age = how long', [cnClimb, cnAdmin]);
   Cmd(ctReview, '/climb_run run*', 'one run: its marks, replay, demo and decision', [cnClimb, cnAdmin]);
   Cmd(ctReview, '/climb_approve run*', 'approve a run, also one rejected by mistake', [cnClimb, cnReview, cnAdmin]);
-  Cmd(ctReview, '/climb_reject run* [why]', 'reject a run: the player keeps the best before it',
+  Cmd(ctReview, '/climb_reject run* [why]', 'reject a run: the player reads why and keeps the old best',
     [cnClimb, cnReview, cnAdmin]);
-  Cmd(ctReview, '/climb_delrun run*', 'delete a run', [cnClimb, cnReview, cnAdmin]);
+  Cmd(ctReview, '/climb_delrun run* [yes]', 'delete a run with its replay; without yes it is shown first',
+    [cnClimb, cnReview, cnAdmin]);
   Cmd(ctReview, '/climb_tier map* 0-6*', 'the difficulty of a map: 0 not rated, 1 Easy ... 6 Godlike',
     [cnClimb, cnAdmin]);
   Cmd(ctReview, '/climb_type map* kind*', 'the kind of a map; broken = no points, no random pick', [cnClimb, cnAdmin]);

@@ -304,6 +304,10 @@ begin
   end;
 end;
 
+const
+  { of the admin commands of Soldat's server, some and all that say who is an admin }
+  SOLDAT_ADMIN: array[0..17] of AnsiString = ('kick', 'ban', 'unban', 'addmap', 'adm', 'admip', 'unadm', 'kicklast',
+    'banlast', 'kill', 'pause', 'unpause', 'balance', 'bandwidth', 'welcome', 'recordstart', 'recordstop', 'recordstatus');
 var
   Root, Worst, L: AnsiString;
   A, B, D: PPlayerProfile;
@@ -594,9 +598,38 @@ begin
 
   WeapAliases;
 
+  { what the server runs itself and audit.log records: every command of Soldat's admins }
+  Worst := '';
+  for M := 0 to High(SOLDAT_ADMIN) do
+    if not IsSoldatAdminCommand('/' + SOLDAT_ADMIN[M]) or not IsSoldatAdminCommand(UpperCase(SOLDAT_ADMIN[M])) or
+       not IsSoldatAdminLine('/' + SOLDAT_ADMIN[M] + ' Bob') or IsZitroCommand('/' + SOLDAT_ADMIN[M]) then
+      Worst := Worst + ' ' + SOLDAT_ADMIN[M];
+  Check('Soldat''s admin commands go to audit.log' + Worst, Worst = '');
+  Check('... /kill with a name, not the death of who types it alone', IsSoldatAdminLine('/kill Bob') and
+    not IsSoldatAdminLine('/kill') and not IsSoldatAdminLine('  /KILL ') and IsSoldatAdminLine('/pause') and
+    not IsSoldatAdminLine('/kills Bob') and not IsSoldatAdminLine(''));
+  Check('other names people type: !nm, !ranking, !topseasons, !flagfix', (NormalizeCommand('!nm') = '!nextmap') and
+    (NormalizeCommand('!Ranking') = '!toppoints') and (NormalizeCommand('!topplayers') = '!toppoints') and
+    (NormalizeCommand('!topall') = '!toppoints') and (NormalizeCommand('!topseasons') = '!topseason') and
+    (NormalizeCommand('!topseazons') = '!topseason') and (NormalizeCommand('!resflags') = '!resflag') and
+    (NormalizeCommand('!resetflags') = '!resflag') and (NormalizeCommand('!flagfix') = '!resflag') and
+    IsZitroCommandFrom('!nm', SRC_CHAT));
+  Check('... the server''s own /restart and /nextmap are left to it, and /nm is none of its commands',
+    (NormalizeCommand('/restart') = '/restart') and IsSoldatAdminLine('/restart') and IsSoldatAdminLine('/nextmap') and
+    not IsZitroCommandFrom('/nm', SRC_COMMAND) and not IsSoldatAdminLine('/nm'));
+
   { capture the flag: the flags and the team rows come back }
   Console.Clear;
   MapAfter('ctf_test', GS_CTF, 0);
+  Cmd(1, '!bal off', SRC_CHAT, 1);
+  Cmd(1, '!bal ON', SRC_CHAT, 1);
+  Cmd(4, '!bal off', SRC_CHAT, 0);
+  Check('!bal off processed', WaitProcessed);
+  DrainActions;
+  Check('!bal off on the chat: the admin reads that only /bal switches, a player that it is for admins',
+    Seen('Nothing changed. Use /bal off (with a slash)') and Seen('Nothing changed. Use /bal on (with a slash)') and
+    Seen('|4|This command is for admins.') and not Seen('|4|Nothing changed') and not Seen('Team Balance'));
+  Console.Clear;
   Run('/stats alice');
   Run('/server');
   Run('/otherstats bob');

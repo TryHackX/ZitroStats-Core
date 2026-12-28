@@ -24,7 +24,7 @@ const
     (Aliases: ' rating rate '; Header: 'Rating'; Fmt: mfDec1; Asc: False),
     (Aliases: ' tier division '; Header: 'Tier'; Fmt: mfTier; Asc: False),
     (Aliases: ' skill '; Header: 'Skill'; Fmt: mfDec1; Asc: False),
-    (Aliases: ' kills kill k '; Header: 'Kills'; Fmt: mfInt; Asc: False),
+    (Aliases: ' kills kill k frags fragi '; Header: 'Kills'; Fmt: mfInt; Asc: False),
     (Aliases: ' deaths death d '; Header: 'Deaths'; Fmt: mfInt; Asc: False),                        { 5 }
     (Aliases: ' kdr kd ratio '; Header: 'K/D'; Fmt: mfDec2; Asc: False),
     (Aliases: ' selfkills self selfs suicide suicides '; Header: 'Selfs'; Fmt: mfInt; Asc: False),
@@ -483,8 +483,8 @@ begin
   Items[High(Items)] := Item;
 end;
 
-{ metric names separated by space, comma or semicolon; a trailing number is the page }
-function MetricTokens(const Query: AnsiString; var Page: LongInt): TStringArray;
+{ words separated by space, comma or semicolon, in lower case }
+function MetricWords(const Query: AnsiString): TStringArray;
 var
   Tokens: TStringArray;
   k, n: LongInt;
@@ -505,12 +505,88 @@ begin
     end
     else
       Cur := Cur + LowerCase(Query[k]);
-  if (Length(Tokens) > 1) and (StrToIntDef(Tokens[High(Tokens)], -1) > 0) then
-  begin
-    Page := StrToIntDef(Tokens[High(Tokens)], Page);
-    SetLength(Tokens, Length(Tokens) - 1);
-  end;
   Result := Tokens;
+end;
+
+{ metric names; a whole number after them is the page }
+function MetricTokens(const Query: AnsiString; var Page: LongInt): TStringArray;
+begin
+  Result := MetricWords(Query);
+  if (Length(Result) > 1) and IsWholeNumber(Result[High(Result)]) then
+  begin
+    Page := PageNumber(Result[High(Result)]);
+    SetLength(Result, Length(Result) - 1);
+  end;
+end;
+
+{ a weapon somebody names by two words ("ak 47"), last or before the page ("ak 47 2"), as one word: its number is no
+  page. Not for a text the program wrote: there "spas 12" is page 12. }
+function JoinWeaponName(const Text: AnsiString): AnsiString;
+var
+  Words: TStringArray;
+  k, j: LongInt;
+begin
+  Result := Text;
+  Words := MetricWords(Text);
+  for k := High(Words) downto Max(1, High(Words) - 1) do
+    if ((k = High(Words)) or IsWholeNumber(Words[k + 1])) and
+       (ResolveWeaponExact(Words[k - 1] + ' ' + Words[k]) >= 0) and (ResolveWeaponExact(Words[k - 1] + Words[k]) >= 0) then
+    begin
+      Words[k - 1] := Words[k - 1] + Words[k];
+      Result := '';
+      for j := 0 to High(Words) do
+        if j <> k then
+          Result := Result + Words[j] + ' ';
+      Exit(Trim(Result));
+    end;
+end;
+
+type
+  { the metrics of a list as somebody asked for them }
+  TMetricAsk = record
+    Ids: TIntArray;       { each once, up to five }
+    Words: AnsiString;    { their names as typed, for the next pages }
+    Unknown: AnsiString;  { the words that name none }
+    LeftOut: AnsiString;  { the metrics after the fifth }
+  end;
+
+{ the next word of a list by metrics; Id: the metric it names, below 0 = none }
+procedure TakeMetric(var A: TMetricAsk; const Name: AnsiString; Id: LongInt);
+
+  procedure Join(var List: AnsiString; const Sep: AnsiString);
+  begin
+    if List <> '' then
+      List := List + Sep;
+    List := List + Name;
+  end;
+
+var
+  k: LongInt;
+begin
+  for k := 0 to High(A.Ids) do
+    if A.Ids[k] = Id then
+      Exit;
+  if Id < 0 then
+    Join(A.Unknown, ', ')
+  else if Length(A.Ids) >= 5 then
+    Join(A.LeftOut, ', ')
+  else
+  begin
+    SetLength(A.Ids, Length(A.Ids) + 1);
+    A.Ids[High(A.Ids)] := Id;
+    Join(A.Words, ';');
+  end;
+end;
+
+{ under the list: the words it did not take }
+procedure MetricNotes(E: TZSEngine; Slot: LongInt; const A: TMetricAsk);
+begin
+  if (A.Unknown <> '') and (Length(A.Ids) = 0) then
+    Out(E, Slot, '[Note] Unknown: ' + Clip(A.Unknown, LINE_W - 16), CLR_HINT)
+  else if A.Unknown <> '' then
+    Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(A.Unknown, LINE_W - 34), CLR_HINT);
+  if A.LeftOut <> '' then
+    Out(E, Slot, '[Note] Only 5 metrics: left out ' + Clip(A.LeftOut, LINE_W - 32), CLR_HINT);
 end;
 
 function WeaponSuffixId(const T, Sfx: AnsiString; Base: LongInt; Exact: Boolean = False): LongInt;
@@ -854,7 +930,8 @@ begin
 end;
 
 { A share or an average of an account is ranked only when made of enough (SampleNeed): the count it
-  needs of PlayerMetricCount, What names it; 0 for the metrics that are no share or average. }
+  needs of PlayerMetricCount, What names it; 0 for the metrics that are no share or average (a rating
+  needs one rated match, however MinSamplePercent scales: RatedMatches). }
 function PlayerMetricNeed(Id: LongInt; out What: AnsiString): LongInt;
 begin
   What := '';
@@ -865,6 +942,7 @@ begin
     Exit(SAMPLE_SHOTS);
   end;
   case Id of
+    3, 148..150: What := 'rated match';
     6, 14: begin What := 'kills+deaths'; Result := SAMPLE_EVENTS; end;
     11, 119, 173..176: begin What := 'shots'; Result := SAMPLE_SHOTS; end;
     21: begin What := 'measured kills'; Result := SAMPLE_EVENTS; end;
@@ -924,10 +1002,31 @@ begin
     Result := MetricText(PlayerMetricFmt(Id), V);
 end;
 
-{ an account below the need of a share or an average (Need from SampleNeed, 0 = none) }
-function PlayerMetricShort(const P: TPlayerProfile; Id: LongInt; Need: Double): Boolean;
+{ the rated matches behind a rating of the current family, -1 for a metric that is no rating }
+function RatedMatches(E: TZSEngine; const P: TPlayerProfile; Id: LongInt): LongInt;
+var
+  System: LongInt;
 begin
-  Result := (Need > 0) and (PlayerMetricCount(P, Id) < Need);
+  case Id of
+    3: System := E.RatingSystem;
+    148: System := RS_MMR;
+    149: System := RS_GLICKO2;
+    150: System := RS_OPENSKILL;
+    else Exit(-1);
+  end;
+  case System of
+    RS_GLICKO2: Result := P.Glicko[E.CurrentFamily].Games;
+    RS_OPENSKILL: Result := P.OpenSkill[E.CurrentFamily].Games;
+    { with elo the skill is the MMR (SkillValue) }
+    else Result := P.Mmr[E.CurrentFamily].Games;
+  end;
+end;
+
+{ an account without a value yet: below the need of a share or an average (Need from SampleNeed, 0 = none), or without
+  a rated match for a rating (it may be below 0, so no rating is no 0) }
+function PlayerMetricShort(E: TZSEngine; const P: TPlayerProfile; Id: LongInt; Need: Double): Boolean;
+begin
+  Result := ((Need > 0) and (PlayerMetricCount(P, Id) < Need)) or (RatedMatches(E, P, Id) = 0);
 end;
 
 { a text that names at least one metric: only a list of such a text costs a turn of the list limits }
@@ -1246,6 +1345,13 @@ end;
 
 { ---------------- custom metric leaderboards ---------------- }
 
+{ a climb server where no account has fights, not even those of other servers: a list by a metric of combat would be
+  rows of 0 }
+function ClimbsOnly(E: TZSEngine): Boolean;
+begin
+  Result := ClimbRanking(E) and not RankingShared(E);
+end;
+
 procedure TopByHelp(E: TZSEngine; Slot: LongInt; AllModes: Boolean = False);
 begin
   Header(E, Slot, 'ZitroStats Custom Leaderboards - !topby Help', LINE_W);
@@ -1255,6 +1361,13 @@ begin
   { the metrics of Climb, on a climb server (elsewhere they are all 0) }
   if E.ClimbOn then
     Out(E, Slot, '[Climb] climbpoints, climbmaps, climbrecords, climbruns (attempts), climbfinishes, climbtime', CLR_HEADER);
+  if ClimbsOnly(E) then
+  begin
+    Out(E, Slot, '[Activity] spec (time as a spectator), achievements, badges', CLR_ACTIVITY);
+    Footer(E, Slot, LINE_W);
+    Out(E, Slot, 'Example: !topby climbmaps;climbrecords  or  !topby achievements 2', CLR_HINT);
+    Exit;
+  end;
   Out(E, Slot, '[Core & Rating] points, rating, tier, skill, kills, deaths, kdr, assists, selfkills, forced,', CLR_HEADER);
   Out(E, Slot, '  underfire, mmr, glicko, openskill, cover, covershot, favvictim, nemesis', CLR_HEADER);
   Out(E, Slot, '[Accuracy & Damage] shots, hits, acc, hs, hsacc, body, bodyacc, legs, legacc, dmg, dmgtaken,', CLR_COMBAT);
@@ -1318,23 +1431,24 @@ const
   METRIC_W = 14;
 var
   Tokens, Heads, Needed: TStringArray;
+  Asked: TMetricAsk;
   Ids, Rows: TIntArray;
   Widths: array[0..4] of LongInt;
   Needs: array[0..4] of Double;
   Short: array[0..4] of Boolean;
   k, f, n, Pages, First, Last, NameW, Me, Idx, j: LongInt;
-  Ignored, Canon, Title, Line, What: AnsiString;
+  Title, Line, What: AnsiString;
   P: PPlayerProfile;
   Tmp: TPlayerProfile;
   Entries: TRankEntryArray;
   ShowTier, ShowPoints, ShowRating, ShowKD, ShowKills, Climb, ShowCPts, ShowCMaps, ShowCRecs: Boolean;
   A: TClimbAccount;
-  { 7.9.0 (review PP-01): the ids of the climb metrics, looked up once a list (not twice an account and metric),
-    and which of the metrics asked for are of Climb }
+  { the ids of the climb metrics, looked up once a list (not twice an account and metric), and which of the metrics
+    asked for are of Climb }
   ClimbPtsId, ClimbTimeId: LongInt;
   IsClimb: array[0..4] of Boolean;
 
-  { 7.9.0: the metrics of Climb (climbpoints .. climbtime, zs_engine_climb.inc) }
+  { the metrics of Climb (climbpoints .. climbtime, zs_engine_climb.inc) }
   function IsClimbMetric(Id: LongInt): Boolean;
   begin
     Result := (Id >= ClimbPtsId) and (Id <= ClimbTimeId);
@@ -1351,7 +1465,7 @@ var
   { the cell of a metric: "-" for an account below its need (Short says the page has one) }
   function Cell(f: LongInt): AnsiString;
   begin
-    if PlayerMetricShort(P^, Ids[f], Needs[f]) then
+    if PlayerMetricShort(E, P^, Ids[f], Needs[f]) then
     begin
       Short[f] := True;
       Result := '-';
@@ -1364,38 +1478,20 @@ begin
   ClimbPtsId := PlayerMetricId('climbpoints');
   ClimbTimeId := PlayerMetricId('climbtime');
   Tokens := MetricTokens(Query, Page);
-  Ids := nil;
-  Ignored := '';
-  Canon := '';
+  Asked := Default(TMetricAsk);
   for k := 0 to High(Tokens) do
-  begin
-    f := PlayerMetricId(Tokens[k]);
-    if f < 0 then
-    begin
-      if Ignored <> '' then
-        Ignored := Ignored + ', ';
-      Ignored := Ignored + Tokens[k];
-    end
-    else if Length(Ids) < 5 then
-    begin
-      SetLength(Ids, Length(Ids) + 1);
-      Ids[High(Ids)] := f;
-      if Canon <> '' then
-        Canon := Canon + ';';
-      Canon := Canon + Tokens[k];
-    end;
-  end;
+    TakeMetric(Asked, Tokens[k], PlayerMetricId(Tokens[k]));
+  Ids := Asked.Ids;
   if Length(Ids) = 0 then
   begin
     Out(E, Slot, 'No valid metric given.', CLR_BAD);
-    if Ignored <> '' then
-      Out(E, Slot, '[Note] Unknown: ' + Clip(Ignored, LINE_W - 16), CLR_HINT);
+    MetricNotes(E, Slot, Asked);
     TopByHelp(E, Slot);
     Exit;
   end;
   for f := 0 to High(Ids) do
     IsClimb[f] := IsClimbMetric(Ids[f]);
-  { 7.9.0 (audit CMD-14): without Climb every climb metric is 0 - no list of zeros }
+  { without Climb every climb metric is 0 - no list of zeros }
   for f := 0 to High(Ids) do
     if IsClimb[f] and not E.ClimbOn then
     begin
@@ -1403,6 +1499,17 @@ begin
       Exit;
     end;
   Climb := IsClimb[0];
+  if not Climb and ClimbsOnly(E) then
+  begin
+    { what an account has there without a fight is listed as the metrics of Climb are }
+    Climb := (Ids[0] = PlayerMetricId('achievements')) or (Ids[0] = PlayerMetricId('badges')) or
+      (Ids[0] = PlayerMetricId('spec'));
+    if not Climb then
+    begin
+      Out(E, Slot, 'This server counts climbing: !topby climbpoints, !climbtop.', CLR_HINT);
+      Exit;
+    end;
+  end;
 
   { a share or an average of too few: "-", after every account ranked by it }
   for f := 0 to High(Ids) do
@@ -1414,8 +1521,7 @@ begin
   { the accounts of this server, and with SharedRankings of every server }
   Entries := RankingEntries(E);
   n := Length(Entries);
-  { 7.9.0 (audit CMD-13): a list by a climb metric holds the climbers who have it, as !climbtop holds those with
-    points - no rows of 0 }
+  { a list by a climb metric holds the climbers who have it, as !climbtop holds those with points - no rows of 0 }
   if Climb and (n > 0) then
   begin
     j := 0;
@@ -1432,7 +1538,7 @@ begin
     n := j;
     if n = 0 then
     begin
-      Out(E, Slot, 'Nobody has climbed yet.', CLR_HEADER);
+      Out(E, Slot, BoolToStr(IsClimb[0], 'Nobody has climbed yet.', 'Nobody has any yet.'), CLR_HEADER);
       Exit;
     end;
   end;
@@ -1448,14 +1554,14 @@ begin
     for f := 0 to High(Ids) do
       if P = nil then
         SortKeys[k * SortCols + f] := -MaxDouble
-      else if PlayerMetricShort(P^, Ids[f], Needs[f]) then
+      else if PlayerMetricShort(E, P^, Ids[f], Needs[f]) then
         SortKeys[k * SortCols + f] := -MaxDouble
       else if IsClimb[f] then
         SortKeys[k * SortCols + f] := SortValue(ClimbSortValue(Ids[f], P^), PlayerMetricAsc(Ids[f]))
       else
         SortKeys[k * SortCols + f] := SortValue(PlayerMetricValue(E, P^, Ids[f]), PlayerMetricAsc(Ids[f]));
-    { 7.9.0 (audit CMD-02): a tie of a climb list goes by the climb records, then the lower account number - the order
-      of the climb rankings - not by the points of combat }
+    { a tie of a climb list goes by the climb records, then the lower account number - the order of the climb rankings
+      - not by the points of combat }
     if Climb and (P <> nil) then
       SortTie[k] := E.ClimbAccountOf(P^.ID).Records * 1.0e9 - P^.ID
     else
@@ -1481,7 +1587,7 @@ begin
     ShowRating := Ids[0] <> PlayerMetricId('rating');
     ShowKD := Ids[0] <> PlayerMetricId('kdr');
     ShowKills := Ids[0] <> PlayerMetricId('kills');
-    { 7.9.0 (audit CMD-13): next to a climb metric the columns of !climbtop, not those of combat }
+    { next to a climb metric the columns of !climbtop, not those of combat }
     ShowCPts := Climb and (Ids[0] <> ClimbPtsId);
     ShowCMaps := Climb and (Ids[0] <> PlayerMetricId('climbmaps'));
     ShowCRecs := Climb and (Ids[0] <> PlayerMetricId('climbrecords'));
@@ -1570,13 +1676,12 @@ begin
     if Short[f] then
     begin
       PlayerMetricNeed(Ids[f], What);
-      PushNeed(Needed, NeedItem(PlayerMetricHeader(Ids[f]), What, Needs[f]));
+      PushNeed(Needed, NeedItem(PlayerMetricHeader(Ids[f]), What, Max(1, Needs[f])));
     end;
   NeedNote(E, Slot, Needed);
-  if Ignored <> '' then
-    Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(Ignored, LINE_W - 34), CLR_HINT);
+  MetricNotes(E, Slot, Asked);
   PageHint(E, Slot, Page, Pages, 'players');
-  Remember(E, Slot, QK_TOPBY, Canon, Page, Pages);
+  Remember(E, Slot, QK_TOPBY, Asked.Words, Page, Pages);
 end;
 
 { ---------------- skill ratings, seasons, periods ---------------- }
@@ -1938,10 +2043,9 @@ type
     Climb: Boolean;          { the climbers by their approved runs, as the plain list has them; else the fights }
     Season: LongInt;         { the number of an archived season, 0 = the one that runs }
     Place: LongInt;          { its place in DB.Seasons, -1 = the one that runs, -2 = there is none }
-    Metrics: array of TPeriodMetric;
-    Words: AnsiString;       { the metrics as typed, for the next pages }
+    Asked: TMetricAsk;
+    Metrics: array of TPeriodMetric;   { those of Asked }
     LeftOut: AnsiString;     { metrics this list does not have, each with the reason }
-    Unknown: AnsiString;
   end;
 
 const
@@ -2200,14 +2304,6 @@ var
   Number, Why: AnsiString;
   M: TPeriodMetric;
   k, First: LongInt;
-
-  procedure Join(var List: AnsiString; const Item, Sep: AnsiString);
-  begin
-    if List <> '' then
-      List := List + Sep;
-    List := List + Item;
-  end;
-
 begin
   Result := Default(TPeriodAsk);
   Result.Which := Which;
@@ -2241,17 +2337,14 @@ begin
   end;
   for k := First to High(Tokens) do
     if PeriodMetricOf(Result, Tokens[k], M, Why) then
-    begin
-      if Length(Result.Metrics) >= 5 then
-        Continue;
-      SetLength(Result.Metrics, Length(Result.Metrics) + 1);
-      Result.Metrics[High(Result.Metrics)] := M;
-      Join(Result.Words, Tokens[k], ';');
-    end
+      TakeMetric(Result.Asked, Tokens[k], Ord(M))
     else if Why <> '' then
-      Join(Result.LeftOut, Format('%s (%s)', [Tokens[k], Why]), ', ')
+      Result.LeftOut := Result.LeftOut + IfText(Result.LeftOut <> '', ', ') + Format('%s (%s)', [Tokens[k], Why])
     else
-      Join(Result.Unknown, Tokens[k], ', ');
+      TakeMetric(Result.Asked, Tokens[k], -1);
+  SetLength(Result.Metrics, Length(Result.Asked.Ids));
+  for k := 0 to High(Result.Metrics) do
+    Result.Metrics[k] := TPeriodMetric(Result.Asked.Ids[k]);
 end;
 
 { a text that names a metric of the list: only that costs a turn of the list limits }
@@ -2527,10 +2620,7 @@ var
   begin
     if A.LeftOut <> '' then
       Out(E, Slot, Clip('[Note] Left out: ' + A.LeftOut, LINE_W), CLR_HINT);
-    if (A.Unknown <> '') and (Length(A.Metrics) = 0) then
-      Out(E, Slot, '[Note] Unknown: ' + Clip(A.Unknown, LINE_W - 16), CLR_HINT)
-    else if A.Unknown <> '' then
-      Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(A.Unknown, LINE_W - 34), CLR_HINT);
+    MetricNotes(E, Slot, A.Asked);
   end;
 
 begin
@@ -2707,8 +2797,6 @@ begin
       else
         Title := 'kills+deaths';
       PushNeed(Needed, NeedItem(PERIOD_METRICS[A.Metrics[c]].Header, Title, Need(A.Metrics[c])));
-      { a metric given twice is explained once }
-      Short[A.Metrics[c]] := False;
     end;
   NeedNote(E, Slot, Needed);
   if A.Climb and (A.Season = 0) then
@@ -2717,11 +2805,11 @@ begin
   Notes;
   PageHint(E, Slot, Page, Pages, 'players');
   if not Season then
-    Remember(E, Slot, QK_TOPPERIODBY, Which + '|' + A.Words, Page, Pages)
+    Remember(E, Slot, QK_TOPPERIODBY, Which + '|' + A.Asked.Words, Page, Pages)
   else if A.Season > 0 then
-    Remember(E, Slot, QK_TOPSEASONBY, Format('#%d %s', [A.Season, A.Words]), Page, Pages)
+    Remember(E, Slot, QK_TOPSEASONBY, Format('#%d %s', [A.Season, A.Asked.Words]), Page, Pages)
   else
-    Remember(E, Slot, QK_TOPSEASONBY, A.Words, Page, Pages);
+    Remember(E, Slot, QK_TOPSEASONBY, A.Asked.Words, Page, Pages);
 end;
 
 { !topdayby, !topweekby, !topmonthby, !topseasonby, and !topday, !topweek, !topmonth, !topseason with a metric }

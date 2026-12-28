@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Posts new Climb records to a webhook (Discord or any service that takes {"content": "..."}).
 
-A record is an approved run with the record flag (zs_climb_runs.flag_bits & 1). The records are read with the
-`mysql` client as the user that runs this script (root through the socket on a Debian server), so no password
-is stored here. The ids already announced are kept in a state file, written again after every message the
-webhook took (a run stopped in the middle of several records does not announce the sent ones again); the first run
-only remembers the records that exist (no flood of old ones). A run approved later than newer runs is still announced
+A record is an approved run with the record flag (zs_climb_runs.flag_bits & 1). The records are read with the command
+line client of the database (mariadb, else mysql) as the user that runs this script (root through the socket on a Debian
+server), so no password is stored here. The ids already announced are kept in a state file, written before every message
+(when it cannot be written, nothing is sent) and again after every message the webhook took (a run stopped in the middle
+of several records does not announce the sent ones again); the first run only remembers the records that exist (no flood
+of old ones), and so does the run after the file was damaged. A run approved later than newer runs is still announced
 once. Without a URL the script does nothing, so its timer can stay installed but switched off until a URL is set.
 
 Config (JSON, --config, default /etc/soldat-dual/wr-webhook.json):
@@ -19,6 +20,8 @@ service that drops a repeated key (Discord does not use it).
 import argparse
 import email.utils
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -51,10 +54,15 @@ def records(database, servers):
            "FROM zs_climb_runs WHERE server_id IN (%s) AND status = 'approved' AND (flag_bits & 1) <> 0 "
            "AND COALESCE(decided_at, run_date) >= NOW() - INTERVAL %d DAY ORDER BY COALESCE(decided_at, run_date), run_id"
            % (ids, RECENT_DAYS))
-    out = subprocess.run(['mysql', '--batch', '--skip-column-names', '-e', sql, database],
-                         check=True, capture_output=True, text=True, encoding='utf-8', errors='replace').stdout
+    client = 'mariadb' if shutil.which('mariadb') else 'mysql'
+    done = subprocess.run([client, '--batch', '--skip-column-names', '-e', sql, database],
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+    if done.returncode != 0:
+        # the clients print warnings before the error
+        said = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+        raise SystemExit('the records cannot be read: %s' % (said[-1] if said else '%s exit %d' % (client, done.returncode)))
     rows = []
-    for line in out.splitlines():
+    for line in done.stdout.splitlines():
         f = [unescape(v) for v in line.split('\t')]
         if len(f) != 8:
             continue
@@ -115,12 +123,33 @@ def post(url, payload, key=None):
         return False
 
 
+def load(state_file, dry_run):
+    """The state, None before the first run. A damaged file is kept aside as <name>.broken-<time> and counts as none."""
+    if not state_file.is_file():
+        return None
+    try:
+        state = json.loads(state_file.read_text(encoding='utf-8'))
+        if not isinstance(state, dict) or not isinstance(state.get('announced', {}), dict):
+            raise ValueError('not a list of announced records')
+        return state
+    except ValueError as e:
+        kept = state_file.with_name('%s.broken-%d' % (state_file.name, int(time.time())))
+        if not dry_run:
+            state_file.replace(kept)
+        print('%s is damaged (%s), kept as %s: the records of now count as announced' % (state_file, e, kept.name), file=sys.stderr)
+        return None
+
+
 def save(state_file, state, now):
     """Puts the state in place at once (a new file renamed over the old one); ids older than KEEP_SECONDS are left out."""
     kept = dict(state, announced={k: t for k, t in state.get('announced', {}).items() if now - t < KEEP_SECONDS})
     state_file.parent.mkdir(parents=True, exist_ok=True)
     tmp = state_file.with_suffix('.tmp')
-    tmp.write_text(json.dumps(kept), encoding='utf-8')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(kept))
+        # on the disk before the rename: else a power cut can leave the name with an empty file
+        f.flush()
+        os.fsync(f.fileno())
     tmp.replace(state_file)
 
 
@@ -136,7 +165,7 @@ def main():
         print('no webhook URL in %s: nothing to do' % a.config)
         return 0
     state_file = Path(a.state)
-    state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else None
+    state = load(state_file, a.dry_run)
     now = int(time.time())
     rows = records(cfg.get('database', 'soldat_stats'), cfg.get('servers', [1]))
     if state is None:
@@ -158,6 +187,12 @@ def main():
             if a.dry_run:
                 print(payload['content'])
                 continue
+            try:
+                save(state_file, state, now)
+            except OSError as e:
+                # it could not be remembered either: the same message would go out at every run
+                print('nothing sent, the state cannot be written: %s' % e, file=sys.stderr)
+                return 1
             if not post(url, payload, 'zitrostats-wr-' + key if cfg.get('idempotency') else None):
                 break  # tried again at the next run
             seen[key] = now

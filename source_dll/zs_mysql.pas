@@ -33,9 +33,9 @@ procedure MirrorTick(E: TZSEngine; NowMs: Int64);
 function MirrorStatusLine(E: TZSEngine; NowMs: Int64): AnsiString;
 function MirrorPreparing(E: TZSEngine): Boolean;
 procedure MirrorShutdown(E: TZSEngine);
-{ 7.12.0 (KL-14): the stop - one last try to write the fights of the fight log waiting (FL_FINAL_MS at most);
-  what is left is said on the console }
-procedure MirrorFinalFights(E: TZSEngine);
+{ the stop of the game: the answers to the requests of the website and the fights of the fight log still waiting are
+  written now, within FL_FINAL_MS, and the copy stops. What could not be written is said in errors.log }
+procedure MirrorLastStep(E: TZSEngine);
 { the whole record of an account (SharedProfiles, SharedRankings) or of a map (SharedMaps) goes
   along in this pass: in every whole pass (the first one, then one an hour) - so a change made
   without a game, such as the daily balance or a reset, reaches the other servers within the hour,
@@ -453,6 +453,10 @@ type
     FHasBatch: Boolean;
     FMotion: AnsiString;               { newest sample only, handed to the worker under FLock }
     FMotionMs: Int64;
+    { [MySQL] WebLiveChat: the sample of the last run is still to be read, before the first one of this run takes its
+      place; its text, waiting for the engine (under FLock) }
+    FChatAsk: Boolean;
+    FChatOld: AnsiString;
     FBusy: Boolean;
     FStop: Boolean;
     FDoneStamp: TDateTime;
@@ -479,6 +483,8 @@ type
     FReplaysUp: TStringList;
     FReplaysRead: Boolean;
     FDecisions: TMirrorDecisions;
+    { a stop waits for them (AnswersWait): rows are being taken now; a batch with answers is not written yet }
+    FClaiming, FAnswersOut: Boolean;
     { 7.13.0: the engine lost data/climb-teles.txt: the set decisions of this server, read once and waiting for it }
     FTeleAsk, FTeleNew: Boolean;
     FTeleRows: TStringArray;
@@ -518,18 +524,20 @@ type
     FReplaysLeft, FDemosLeft: TMirrorReplays;
     FGeoUp: TStringList;               { the maps zs_climb_mapgeo has (lower case), read once a connection }
     FGeoRead: Boolean;
-    { 7.12.0 [FightLog]: the list of the engine (it outlives the thread), the SQL of the log, the settings of the
-      last batch, and the last try of the stop (FlushFights) }
+    { [FightLog]: the list of the engine (it outlives the thread), the SQL of the log, the settings of the last batch }
     FFightQ: TFightQueue;
     FFights: TFightWriter;
     FFightOn: Boolean;
     FFightKeep, FFightMax: LongInt;
-    FFightFinal: Boolean;
+    { the last step of a stop (LastStep): until when (MonoMs, 0 = not asked for), the last answers of the engine }
+    FFinalUntil: Int64;
+    FFinalAnswers: TMirrorDecisions;
     FFinalDone: PRTLEvent;
-    procedure FightPass(Final: Boolean);
+    procedure FightPass(FinalUntil: Int64);
+    function WriteLastAnswers(const Fresh: TMirrorDecisions): Boolean;
     procedure WriteRunMembers(const B: TMirrorBatch; const Sid: AnsiString);
     procedure WriteClimb(const B: TMirrorBatch; const Sid, Stamp: AnsiString);
-    procedure WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
+    procedure WriteAnswers(const Fresh: TMirrorDecisions; const Sid: AnsiString);
     procedure QueueRunFiles(var Left: TMirrorReplays; const Items: TMirrorReplays; const B: TMirrorBatch);
     procedure SendReplays(const B: TMirrorBatch);
     procedure SendRunFiles(const Table, What: AnsiString; const Items: TMirrorReplays; Full: Boolean;
@@ -571,6 +579,8 @@ type
     procedure Submit(var B: TMirrorBatch);
     procedure SubmitMotion(const Data: AnsiString; SampleMs: Int64);
     function TakeMessage(out Msg: AnsiString): Boolean;
+    { [MySQL] WebLiveChat: the sample this server had in the database when the copy started, once }
+    function TakeOldSample(out Data: AnsiString): Boolean;
     { [Climb]: the decisions of the website read since the last call }
     function TakeDecisions(out D: TMirrorDecisions): Boolean;
     { 7.13.0: read the tele set decisions of this server again (AskTeleRows), the rows when they came }
@@ -585,9 +595,13 @@ type
       connection: the passes open it), and the answers read since the last call }
     procedure SubmitInbox(const Ask: TInboxAsks; Epoch: LongInt);
     function TakeInbox(out L: TInboxNewsList): Boolean;
-    { 7.12.0: the stop - the fights waiting are written now, waiting TimeoutMs at most }
-    procedure FlushFights(TimeoutMs: LongInt);
+    { the stop: Answers (the last ones of the engine) and the fights waiting are written now, waiting TimeoutMs at most }
+    procedure LastStep(const Answers: TMirrorDecisions; TimeoutMs: LongInt);
+    { answers on their way to the database, or requests taken that the engine has not got yet }
+    function AnswersWait: Boolean;
     procedure StopAndWait;
+    { after StopAndWait: the answers no pass has written, the oldest first }
+    function AnswersLeft: TMirrorDecisions;
   end;
 
 var
@@ -690,6 +704,7 @@ begin
   FReadServer := E.Cfg.MySQLShareWeapons or E.Cfg.MySQLShareServer;
   FWritePM := E.Cfg.MatrixEnabled;
   FWriteClimb := E.Cfg.ClimbEnabled and E.Cfg.ClimbMySQL;
+  FChatAsk := E.Cfg.WebLiveChat;
   FReplaysUp := TStringList.Create;
   FReplaysUp.Sorted := True;
   FReplaysUp.Duplicates := dupIgnore;
@@ -1117,7 +1132,7 @@ begin
 
     if B.SendClimb and FWriteClimb then
       WriteClimb(B, Sid, Stamp);
-    WriteAnswers(B, Sid);
+    WriteAnswers(B.Decided, Sid);
 
     { this pass wrote every account and map of this server, so older rows are accounts that were
       deleted or merged in the meantime }
@@ -1344,20 +1359,14 @@ begin
     FGeoUp.Add(LowerCase(B.ClimbGeo[k].Name));
 end;
 
-{ the answers to the website's decisions: the ones of this pass and the ones a failed pass left (7.4.0: on
-  every server, not only with [Climb]) }
-procedure TMirrorThread.WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
+{ the answers to the website's decisions: the ones a failed pass left and the ones of this pass (Fresh) }
+procedure TMirrorThread.WriteAnswers(const Fresh: TMirrorDecisions; const Sid: AnsiString);
 var
   D: TMirrorDecisions;
   k: LongInt;
   Changes: AnsiString;
 begin
-  D := Copy(FRetryDecided);
-  for k := 0 to High(B.Decided) do
-  begin
-    SetLength(D, Length(D) + 1);
-    D[High(D)] := B.Decided[k];
-  end;
+  D := Concat(FRetryDecided, Fresh);
   for k := 0 to High(D) do
     if D[k].Table = 1 then
     begin
@@ -1650,7 +1659,7 @@ begin
       'not applied', [n, Table]), False);
 end;
 
-{ 7.5.0: each row is taken before the engine applies it (result 'running'; the website still sees it
+{ each row is taken before the engine applies it (result 'running'; the website still sees it
   waiting, applied_at stays empty until the answer): a game that stops before the answer is written
   never applies it a second time after its restart, and a row taken is not read again. The rows taken
   go to the engine, also when taking the next one fails (a row not taken is read again next pass). }
@@ -1659,7 +1668,12 @@ var
   Got: TMirrorDecisions;
   k: LongInt;
 begin
+  if Cand = nil then
+    Exit;
   Got := nil;
+  EnterCriticalSection(FLock);
+  FClaiming := True;
+  LeaveCriticalSection(FLock);
   try
     for k := 0 to High(Cand) do
     begin
@@ -1672,18 +1686,12 @@ begin
       end;
     end;
   finally
-    if Length(Got) > 0 then
-    begin
-      EnterCriticalSection(FLock);
-      try
-        for k := 0 to High(Got) do
-        begin
-          SetLength(FDecisions, Length(FDecisions) + 1);
-          FDecisions[High(FDecisions)] := Got[k];
-        end;
-      finally
-        LeaveCriticalSection(FLock);
-      end;
+    EnterCriticalSection(FLock);
+    try
+      FDecisions := Concat(FDecisions, Got);
+      FClaiming := False;
+    finally
+      LeaveCriticalSection(FLock);
     end;
   end;
 end;
@@ -2555,23 +2563,33 @@ begin
 end;
 
 procedure TMirrorThread.WriteLive(const Data: AnsiString; SampleMs: Int64; TTL: LongInt);
+var
+  Old: AnsiString;
 begin
+  if FChatAsk then
+  begin
+    FChatAsk := False;
+    Old := Scalar1('SELECT data FROM zs_server_live WHERE server_id = ' + MyInt(FServerId));
+    EnterCriticalSection(FLock);
+    FChatOld := Old;
+    LeaveCriticalSection(FLock);
+  end;
   FConn.Exec('INSERT INTO zs_server_live (server_id, sampled_at, ttl_seconds, data) VALUES (' + MyInt(FServerId) +
     ', DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' + MyInt(Max(Int64(0), MonoMs - SampleMs) div 1000) + ' SECOND), ' +
     MyInt(TTL) + ', ' + MyStr(Data) + ') ON DUPLICATE KEY UPDATE sampled_at=VALUES(sampled_at), ' +
     'ttl_seconds=VALUES(ttl_seconds), data=VALUES(data)');
 end;
 
-{ 7.12.0 [FightLog]: a pass of the fight log on the connection of the copy (after the statistics), or the last try
-  of the stop; a failure is said and costs only this pass (the fights stay on the list) }
-procedure TMirrorThread.FightPass(Final: Boolean);
+{ [FightLog]: a pass of the fight log on the connection of the copy (after the statistics), or the last try of the
+  stop (FinalUntil <> 0); a failure is said and costs only this pass (the fights stay on the list) }
+procedure TMirrorThread.FightPass(FinalUntil: Int64);
 var
   k: LongInt;
 begin
   try
     Connect;
-    if Final then
-      FFights.Final(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket, MonoMs + FL_FINAL_MS)
+    if FinalUntil <> 0 then
+      FFights.Final(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket, FinalUntil)
     else
       FFights.Pass(FConn, FFightOn, FFightKeep, FFightMax, FMaxPacket);
   except
@@ -2586,13 +2604,45 @@ begin
   FFights.Messages.Clear;
 end;
 
+{ the last step of a stop: the answers no pass has written, then the requests that were taken and never reached the
+  engine go back to the ones waiting, for the next start. False: the database does not take them, so the fights need
+  not try it either }
+function TMirrorThread.WriteLastAnswers(const Fresh: TMirrorDecisions): Boolean;
+const
+  TABLES: array[0..1] of AnsiString = ('zs_climb_decisions', 'zs_settings_requests');
+var
+  Back: TMirrorDecisions;
+  k: LongInt;
+begin
+  Result := True;
+  FRetryDecided := Concat(FRetryDecided, Fresh);
+  if not TakeDecisions(Back) and (FRetryDecided = nil) then
+    Exit;
+  try
+    Connect;
+    WriteAnswers(nil, MyInt(FServerId));
+    FRetryDecided := nil;
+    for k := 0 to High(Back) do
+      FConn.Exec('UPDATE ' + TABLES[Back[k].Table] + ' SET result = NULL WHERE id = ' + MyInt(Back[k].Id) +
+        ' AND server_id = ' + MyInt(FServerId) + ' AND applied_at IS NULL AND result = ''running''');
+  except
+    on Ex: Exception do
+    begin
+      Report('the last answers to the website: ' + Ex.Message, True);
+      Disconnect;
+      Result := False;
+    end;
+  end;
+end;
+
 procedure TMirrorThread.Execute;
 var
   B: TMirrorBatch;
   Motion: AnsiString;
-  SampleMs: Int64;
-  Have, Wrote, HaveAsk, Final: Boolean;
-  k, AskEpoch: LongInt;
+  SampleMs, Final: Int64;
+  Have, Wrote, HaveAsk: Boolean;
+  Last: TMirrorDecisions;
+  AskEpoch: LongInt;
   Ask: TInboxAsks;
 
   { the connection for the next step of a pass that wrote its batch: a step that failed has closed it. When it
@@ -2623,8 +2673,10 @@ begin
     RTLEventWaitFor(FWake, 1000);
     EnterCriticalSection(FLock);
     try
-      Final := FFightFinal;
-      FFightFinal := False;
+      Final := FFinalUntil;
+      FFinalUntil := 0;
+      Last := FFinalAnswers;
+      FFinalAnswers := nil;
       Have := FHasBatch;
       Motion := FMotion;
       SampleMs := FMotionMs;
@@ -2647,11 +2699,16 @@ begin
       LeaveCriticalSection(FLock);
     end;
     if FStop then Break;
-    { the stop asks for the last try of the fight log (MirrorFinalFights) }
-    if Final then
+    { the last step of a stop: the answers first, also those of a batch that waits now; they are few and short }
+    if Final <> 0 then
     begin
-      FightPass(True);
+      if Have then
+        Last := Concat(B.Decided, Last);
+      if WriteLastAnswers(Last) and ((FFightQ.Count > 0) or FFightQ.HasOps) then
+        FightPass(Final);
       RTLEventSetEvent(FFinalDone);
+      { a request taken after this would reach nobody }
+      Break;
     end;
     { the messages of the website of the players online, before a pass that may take a while }
     if HaveAsk then
@@ -2680,6 +2737,7 @@ begin
       EnterCriticalSection(FLock);
       FDoneStamp := B.Stamp;
       FFailures := 0;
+      FAnswersOut := False;
       LeaveCriticalSection(FLock);
     except
       on Ex: Exception do
@@ -2696,11 +2754,7 @@ begin
         LeaveCriticalSection(FLock);
         FRetryGone := B.ClimbGone;
         { the answers to the decisions go with the next pass }
-        for k := 0 to High(B.Decided) do
-        begin
-          SetLength(FRetryDecided, Length(FRetryDecided) + 1);
-          FRetryDecided[High(FRetryDecided)] := B.Decided[k];
-        end;
+        FRetryDecided := Concat(FRetryDecided, B.Decided);
       end;
     end;
     { the runs of a batch that went in are not named again: their files are kept until they are sent }
@@ -2715,7 +2769,7 @@ begin
       FFightOn := B.FightOn;
       FFightKeep := B.FightKeepDays;
       FFightMax := B.FightMaxMB;
-      FightPass(False);
+      FightPass(0);
     end;
     { the decisions of the website }
     if B.ReadDecisions and FDecisionsOk and Ready then
@@ -2883,10 +2937,20 @@ begin
     FBatch := B;
     FHasBatch := True;
     FBusy := True;
+    FAnswersOut := FAnswersOut or (B.Decided <> nil);
   finally
     LeaveCriticalSection(FLock);
   end;
   RTLEventSetEvent(FWake);
+end;
+
+function TMirrorThread.TakeOldSample(out Data: AnsiString): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  Data := FChatOld;
+  FChatOld := '';
+  LeaveCriticalSection(FLock);
+  Result := Data <> '';
 end;
 
 function TMirrorThread.TakeMessage(out Msg: AnsiString): Boolean;
@@ -2906,17 +2970,33 @@ begin
   end;
 end;
 
-procedure TMirrorThread.FlushFights(TimeoutMs: LongInt);
+procedure TMirrorThread.LastStep(const Answers: TMirrorDecisions; TimeoutMs: LongInt);
 begin
   RTLEventResetEvent(FFinalDone);
   EnterCriticalSection(FLock);
   try
-    FFightFinal := True;
+    FFinalUntil := MonoMs + TimeoutMs;
+    FFinalAnswers := Answers;
   finally
     LeaveCriticalSection(FLock);
   end;
   RTLEventSetEvent(FWake);
   RTLEventWaitFor(FFinalDone, TimeoutMs);
+end;
+
+function TMirrorThread.AnswersWait: Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := FAnswersOut or FClaiming or (FDecisions <> nil);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMirrorThread.AnswersLeft: TMirrorDecisions;
+begin
+  Result := Concat(FRetryDecided, FBatch.Decided, FFinalAnswers);
 end;
 
 { the server stops: a pass that waits for the database is cut at once instead of waiting out
@@ -3184,14 +3264,32 @@ begin
   inherited Destroy;
 end;
 
-{ [Climb]: the decisions of the website the thread read are applied at once; their answers go with
-  the next pass }
-procedure ApplyDecisions(E: TZSEngine);
+{ the answers of the engine that come after the first one ("done: ...", "failed: ...") go after it, in the same or a
+  later pass }
+procedure TakeLaterAnswers(E: TZSEngine);
 var
-  D: TMirrorDecisions;
   Later: TWebAnswers;
   W: TMirrorDecision;
-  k, State: LongInt;
+  k: LongInt;
+begin
+  if E.TakeWebAnswers(Later) then
+    for k := 0 to High(Later) do
+    begin
+      W := Default(TMirrorDecision);
+      W.Id := Later[k].Id;
+      W.Answer := Later[k].Answer;
+      SetLength(Decided, Length(Decided) + 1);
+      Decided[High(Decided)] := W;
+    end;
+end;
+
+procedure ApplyRequests(E: TZSEngine); forward;
+
+{ what the thread read for the engine; the requests of the website are applied at once, their answers go with the
+  next pass }
+procedure ApplyDecisions(E: TZSEngine);
+var
+  State: LongInt;
   Names: TStringArray;
   Sums, Counts: TIntArray;
   Lists: TWebMapLists;
@@ -3206,11 +3304,19 @@ begin
     E.WebListsState := State;
     E.WebListsTime := Now;
   end;
-  { 7.13.0: data/climb-teles.txt was lost: the set decisions again }
+  { data/climb-teles.txt was lost: the set decisions again }
   if (Mirror <> nil) and E.TeleTakeRebuild then
     Mirror.AskTeleRows;
   if (Mirror <> nil) and Mirror.TakeTeleRows(Names) then
     E.TeleRebuild(Names);
+  ApplyRequests(E);
+end;
+
+procedure ApplyRequests(E: TZSEngine);
+var
+  D: TMirrorDecisions;
+  k: LongInt;
+begin
   if (Mirror <> nil) and Mirror.TakeDecisions(D) then
     for k := 0 to High(D) do
     begin
@@ -3220,7 +3326,7 @@ begin
           D[k].Answer := E.WebSettingsRequest(D[k].Admin, D[k].Value, D[k].Payload, D[k].Changes)
         else
         begin
-          { 7.5.0: an operation of the website remembers its row: "done:"/"failed:" come later (WebAnswer) }
+          { an operation of the website remembers its row: "done:"/"failed:" come later (WebAnswer) }
           E.WebDecisionId := D[k].Id;
           E.WebDecisionPayload := D[k].Payload;
           try
@@ -3244,16 +3350,7 @@ begin
     end;
   { the maps that give points changed with them (Admin - Maps): every account counted again, once }
   E.ClimbRankedFlush;
-  { the answers that come after the first one go after it, in the same or a later pass }
-  if E.TakeWebAnswers(Later) then
-    for k := 0 to High(Later) do
-    begin
-      W := Default(TMirrorDecision);
-      W.Id := Later[k].Id;
-      W.Answer := Later[k].Answer;
-      SetLength(Decided, Length(Decided) + 1);
-      Decided[High(Decided)] := W;
-    end;
+  TakeLaterAnswers(E);
 end;
 
 constructor TMirrorBuild.Create(E: TZSEngine; AFull: Boolean; ASince: TDateTime);
@@ -3751,6 +3848,9 @@ begin
   begin
     while Mirror.TakeMessage(Msg) do
       E.WriteServer('[ZitroStats] MySQL: ' + Msg);
+    { the requests it took are applied all the same: their rows say 'running', and nobody would take them again }
+    Mirror.StopAndWait;
+    ApplyRequests(E);
     MirrorShutdown(E);
     PoolReset;
   end;
@@ -3770,6 +3870,8 @@ begin
   end;
   while Mirror.TakeMessage(Msg) do
     E.WriteServer('[ZitroStats] MySQL: ' + Msg);
+  if Mirror.TakeOldSample(Msg) then
+    E.WebChatRestore(Msg);
   ApplyDecisions(E);
   { 7.6.0: the new messages of the website of the players (zs_inbox) }
   InboxTick(E, NowMs);
@@ -3802,7 +3904,7 @@ begin
       one comes at once, not within the hour, so a map's page shows no player rows of before }
     Full := (Since <= 0) or (Failures > 0) or (LastKeyVersion <> E.DB.KeyVersion) or
       (E.Cfg.MatrixEnabled and (LastPMKeyVersion <> E.DB.PM.KeyVersion)) or
-      { climb records gone (7.5.0: a reset of a map takes the ones with attempts only) }
+      { climb records gone (a reset of a map takes the ones with attempts only) }
       (E.Cfg.ClimbEnabled and E.Cfg.ClimbMySQL and (LastClimbKeyVersion <> E.DB.Climb.KeyVersion)) or
       (NowMs - LastFullMs >= FULL_MIRROR_MS);
     Building := TMirrorBuild.Create(E, Full, Since);
@@ -3840,27 +3942,43 @@ begin
   Result := (Owner = E) and (Building <> nil);
 end;
 
-procedure MirrorFinalFights(E: TZSEngine);
+procedure MirrorLastStep(E: TZSEngine);
 var
   n: LongInt;
   Msg: AnsiString;
+
+  { nobody reads the console queue any more while the game stops }
+  procedure Note(const S: AnsiString);
+  begin
+    E.WriteServer('[ZitroStats] ' + S);
+    E.AppendLog('errors.log', S);
+  end;
+
 begin
-  { an operation on accounts (a merge, a reset) waits with no fight before it as well }
-  if (Mirror = nil) or (Owner <> E) or (E.FightQueue = nil) or
-     ((E.FightQueue.Count = 0) and not E.FightQueue.HasOps) then
+  if (Mirror = nil) or (Owner <> E) then
     Exit;
-  Mirror.FlushFights(FL_FINAL_MS);
+  E.WebOperationStop;
+  TakeLaterAnswers(E);
+  { an operation on accounts (a merge, a reset) waits with no fight before it as well }
+  if (Decided = nil) and not Mirror.AnswersWait and (E.FightQueue.Count = 0) and not E.FightQueue.HasOps then
+    Exit;
+  Mirror.LastStep(Decided, FL_FINAL_MS);
+  Decided := nil;
   while Mirror.TakeMessage(Msg) do
-    E.WriteServer('[ZitroStats] MySQL: ' + Msg);
+    Note('MySQL: ' + Msg);
+  MirrorShutdown(E);
+  for n := 0 to High(Decided) do
+    Note(Format('the answer to request %d of the website could not be written before the stop: %s',
+      [Decided[n].Id, Decided[n].Answer]));
   n := E.FightQueue.Count;
   if n > 0 then
   begin
     E.FightQueue.AddLost(n);
-    E.WriteServer(Format('[ZitroStats] fight log: %d fight(s) could not be written before the stop and are lost', [n]));
+    Note(Format('fight log: %d fight(s) could not be written before the stop and are lost', [n]));
   end;
   if E.FightQueue.HasOps then
-    E.WriteServer('[ZitroStats] fight log: an operation on accounts (a merge or a reset) could not be written before ' +
-      'the stop: its fights in the database stay as they were');
+    Note('fight log: could not be written before the stop, the fights in the database stay as they were: ' +
+      E.FightQueue.OpsText);
 end;
 
 function MirrorStatusLine(E: TZSEngine; NowMs: Int64): AnsiString;
@@ -3907,6 +4025,8 @@ begin
   FreeAndNil(Building);
   LastRanks := nil;
   Mirror.StopAndWait;
+  { the library stays loaded over a /recompile: the next thread sends them with its first pass }
+  Decided := Concat(Mirror.AnswersLeft, Decided);
   FreeAndNil(Mirror);
   Owner := nil;
 end;

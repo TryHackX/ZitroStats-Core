@@ -7,7 +7,8 @@ program test_climb_shared;
     added in 5.8 as well, valid JSON), zs_climb_times and zs_climb_runs;
   - a decision of the website reaches the climb server;
   - an account merged on server B (/zs_merge) takes its climb times and runs along on server A
-    (before 5.8 they were removed with the account);
+    (before 5.8 they were removed with the account), and the first finishes that name it;
+  - an account deleted on server B: on server A the others get its places, and the files of its runs go;
   - WebsiteTables = 0 on B writes no rows of the website.
   Needs a MySQL or MariaDB server and a user that may create tables:
 
@@ -297,10 +298,45 @@ begin
   until GetTickCount64 - T0 > QWord(Seconds) * 1000;
 end;
 
+{ the first finish of climb_sql on engine E, and the place of an account there (0 = none) }
+function FirstOf(E: TZSEngine): LongInt;
+begin
+  EnterCriticalSection(E.StateLock);
+  try
+    Result := E.DB.Maps[E.DB.FindMap('climb_sql', False)].ClimbFirstId;
+  finally
+    LeaveCriticalSection(E.StateLock);
+  end;
+end;
+
+function RankOf(E: TZSEngine; Account: LongInt): LongInt;
 var
-  RootA, RootB, S: AnsiString;
+  R: PClimbTime;
+begin
+  EnterCriticalSection(E.StateLock);
+  try
+    Result := 0;
+    R := E.DB.Climb[E.DB.Climb.Find(Account, CLIMB_PURE, 'climb_sql')];
+    if R <> nil then
+      Result := R^.Rank;
+  finally
+    LeaveCriticalSection(E.StateLock);
+  end;
+end;
+
+procedure MakeFile(const Path: AnsiString);
+var
+  F: TFileStream;
+begin
+  ForceDirectories(ExtractFileDir(Path));
+  F := TFileStream.Create(Path, fmCreate);
+  F.Free;
+end;
+
+var
+  RootA, RootB, S, Replay, Demo: AnsiString;
   A, B: TZSEngine;
-  Alice, Bob, k, Src, Dst, BobTimes, AliceFinishes, RunOwner: LongInt;
+  Alice, Bob, Carl, Dora, k, Src, Dst, BobTimes, AliceFinishes, RunOwner: LongInt;
   Pts: Double;
   T0: QWord;
   R: PClimbTime;
@@ -465,6 +501,70 @@ begin
     end;
   until (Pts > 0) or (GetTickCount64 - T0 > 30000);
   Check(Format('A takes the mark of B from the shared database and counts the points again (%.1f)', [Pts]), Pts > 0);
+
+  { Carl takes the record, Dora is named as the first of the map (a finish from before the runs were kept); B merges
+    Dora into Carl, then deletes Carl }
+  Join(A, 1, 'Carl', 'S3003');
+  Join(A, 2, 'Dora', 'S3004');
+  Spawn(A, 1);
+  Spawn(A, 2);
+  CurTick := 9000;
+  ClimbStart(A, 1);
+  CurTick := 9500;
+  Cap(A, 1);
+  ClimbStart(A, 2);
+  CurTick := 13000;
+  Cap(A, 2);
+  Settle(A);
+  Carl := IdOf(A, 'S3003');
+  Dora := IdOf(A, 'S3004');
+  Leave(A, 1);
+  Leave(A, 2);
+  Settle(A);
+  Check(Format('B learns of Carl #%d and Dora #%d', [Carl, Dora]), (WaitAccount(B, 'S3003', 30) > 0) and
+    (WaitAccount(B, 'S3004', 30) > 0));
+  Carl := IdOf(A, 'S3003');
+  Dora := IdOf(A, 'S3004');
+  Check(Format('A: Carl holds the record (%d), Alice is second (%d)', [RankOf(A, Carl), RankOf(A, Alice)]),
+    (RankOf(A, Carl) = 1) and (RankOf(A, Alice) = 2));
+  EnterCriticalSection(A.StateLock);
+  try
+    k := A.DB.FindMap('climb_sql', False);
+    A.DB.Maps[k].ClimbFirstId := Dora;
+    A.DB.TouchMap(k);
+    Replay := A.ClimbReplayFile(3);
+    Demo := A.ClimbRunDemoFile(3);
+    Check('A: run #3 is Carl''s', A.DB.Climb.Run(3)^.AccountId = Carl);
+  finally
+    LeaveCriticalSection(A.StateLock);
+  end;
+  MakeFile(Replay);
+  MakeFile(Demo);
+  EnterCriticalSection(B.StateLock);
+  try
+    B.DB.MergeProfile(B.DB.IndexOfId(Carl), B.DB.IndexOfId(Dora), 1000);
+  finally
+    LeaveCriticalSection(B.StateLock);
+  end;
+  T0 := GetTickCount64;
+  repeat
+    Sleep(250);
+  until (IdOf(A, 'S3004') = 0) or (GetTickCount64 - T0 > 30000);
+  Sleep(2500);
+  Check(Format('A: Dora merged into Carl, who is the first now (%d)', [FirstOf(A)]), FirstOf(A) = Carl);
+  EnterCriticalSection(B.StateLock);
+  try
+    B.DB.DeleteProfile(B.DB.IndexOfId(Carl));
+  finally
+    LeaveCriticalSection(B.StateLock);
+  end;
+  T0 := GetTickCount64;
+  repeat
+    Sleep(250);
+  until ((IdOf(A, 'S3003') = 0) and not FileExists(Demo)) or (GetTickCount64 - T0 > 30000);
+  Check(Format('A: Carl deleted on B: Alice has the record (%d) and the first finish (%d)', [RankOf(A, Alice), FirstOf(A)]),
+    (IdOf(A, 'S3003') = 0) and (RankOf(A, Alice) = 1) and (FirstOf(A) = Alice));
+  Check('A: the replay and the demo of his run are gone', not FileExists(Replay) and not FileExists(Demo));
 
   B.Free;
   A.Free;

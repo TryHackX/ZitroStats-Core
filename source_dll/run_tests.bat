@@ -4,12 +4,14 @@ rem   run_tests.bat            every test that needs no database
 rem   run_tests.bat climb dll  only tests\test_climb.pas and tests\test_dll.pas
 rem The output of every test goes to build\test\logs\<test>.log; the summary to build\test\logs\summary.txt.
 rem The SQL tests (test_mysql, test_sqldb, test_climb_mysql, test_climb_shared, test_maplists_mysql,
-rem test_webops_mysql, test_fightlog_mysql), including the account directory and primary storage fixtures, need a separate database and
-rem its address as arguments: run them by hand (each says what it needs when started without them). test_demo and
-rem test_demo_run a demo of the server: run them by hand (README). test_dll loads the library built by
-rem build.bat (..\zitrostats_dll.dll); test_fuzz and bench_db are tools.
+rem test_webops_mysql, test_fightlog_mysql, test_mail_outbox, test_account_directory, test_primary,
+rem test_primary_import) need a database: ..\tests\run_all.py sql runs them on a throwaway MariaDB. test_demo and
+rem test_demo_run need a demo of the server: run them by hand (the head of each says how). test_dll, test_fix_ws1
+rem and test_fix_ws2 load the library built by build.bat (..\zitrostats_dll.dll): build it first.
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+
+if not exist ..\zitrostats_dll.dll echo No ..\zitrostats_dll.dll: test_dll, test_fix_ws1 and test_fix_ws2 fail without it. Run build.bat first.
 
 set "FPC=fpc"
 if exist "C:\FPC\3.2.2\bin\i386-win32\fpc.exe" set "FPC=C:\FPC\3.2.2\bin\i386-win32\fpc.exe"
@@ -22,7 +24,7 @@ if "%~1"=="" (
   for %%F in (tests\test_*.pas) do (
     set "N=%%~nF"
     set "SKIP="
-    for %%S in (test_mysql test_sqldb test_climb_mysql test_climb_shared test_maplists_mysql test_webops_mysql test_fightlog_mysql test_account_directory test_mail_outbox test_primary test_primary_import test_fuzz test_demo test_demo_run) do if /i "!N!"=="%%S" set "SKIP=1"
+    for %%S in (test_mysql test_sqldb test_climb_mysql test_climb_shared test_maplists_mysql test_webops_mysql test_fightlog_mysql test_account_directory test_mail_outbox test_primary test_primary_import test_demo test_demo_run) do if /i "!N!"=="%%S" set "SKIP=1"
     if not defined SKIP set "LIST=!LIST! !N!"
   )
 ) else (
@@ -40,9 +42,9 @@ for %%T in (%LIST%) do (
     set "FAILED=!FAILED! %%T(build)"
     >> build\test\logs\summary.txt echo BUILD FAIL %%T
   ) else (
-    rem the tests run from source_dll: they read ..\settings.ini, ..\main.pas, the example configs, build.sh
+    rem the tests run from source_dll: they read ..\settings.example.ini, ..\main.pas, the example configs, build.sh
     set "ARGS="
-    if /i "%%T"=="test_dll" set "ARGS=%~dp0..\zitrostats_dll.dll"
+    if /i "%%T"=="test_dll" set ARGS="%~dp0..\zitrostats_dll.dll"
     build\test\%%T.exe !ARGS! > build\test\logs\%%T.log 2>&1
     set "RC=!errorlevel!"
     if "!RC!"=="0" (

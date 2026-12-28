@@ -359,7 +359,8 @@ function af_set_card_readonly(array $servers): void
                 ? ' <span class="badge warn">' . h(t('af_set_file_says', (string) $file)) . '</span>' : '') . '</dd>';
         }
         foreach ($s['readonly'] as $name => $v) {
-            echo '<dt><code>' . h($name) . '</code></dt><dd>' . ($v['secret'] ? h(t($v['set'] ? 'af_set_secret_set' : 'af_set_secret_none')) : h($v['value'] !== '' ? $v['value'] : '—')) . '</dd>';
+            echo '<dt><code>' . h($name) . '</code></dt><dd>' . ($v['secret'] ? h(t($v['set'] ? 'af_set_secret_set' : 'af_set_secret_none')) : h($v['value'] !== '' ? $v['value'] : '—'))
+                . ($name === 'Diagnostics.LogKeepDays' ? ' <span class="dim small">' . h(t('af_set_log_keep')) . '</span>' : '') . '</dd>';
         }
         echo '</dl></details>';
     }

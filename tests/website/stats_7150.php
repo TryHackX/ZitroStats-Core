@@ -64,4 +64,13 @@ check(strpos($html, 'the week may be incomplete') !== false, 'my week: a list ne
 check(afpub_own_week(['accounts' => [['name' => 'x']]], 1) === '', 'my week: nothing without the visits');
 $html = afpub_own_week($data, 2);
 check(substr_count($html, '<li') === 7 && strpos($html, 'this week') !== false, 'my week: this week from Monday');
+// around the change of the clocks (a day of 23 or 25 hours) the week still has its seven days
+date_default_timezone_set('Europe/Warsaw');
+foreach ([['2027-03-28', '22 23 24 25 26 27 28', '22 23 24 25 26 27 28'], ['2027-03-29', '23 24 25 26 27 28 29', '29 30 31 1 2 3 4'],
+    ['2027-04-02', '27 28 29 30 31 1 2', '29 30 31 1 2 3 4'], ['2027-11-06', '31 1 2 3 4 5 6', '1 2 3 4 5 6 7']] as [$today, $last7, $monday]) {
+    foreach ([1 => $last7, 2 => $monday] as $mode => $want) {
+        preg_match_all('/<span class="wd">\S+ (\d+)</', afpub_own_week($data, $mode, (int) strtotime($today)), $m);
+        check(implode(' ', $m[1]) === $want, "my week on $today, " . ($mode === 1 ? 'the last seven days' : 'from Monday') . ': ' . implode(' ', $m[1]));
+    }
+}
 echo "7.15.0 views OK\n";

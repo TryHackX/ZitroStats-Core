@@ -118,9 +118,9 @@ type
     MatchKills: LongInt;
     MatchDeaths: LongInt;
     MatchScore: LongInt;
-    { 7.7.0: the deaths of the game's own final scoreboard (EvPlayerScore before the map change, when
-      MatchBoardSent): they decide a tie of a free-for-all, also when the script started in the middle of
-      the map }
+    { MatchBoardSent: MatchScore and MatchBoardDeaths are those of the game's own final scoreboard
+      (EvPlayerScore before the map change); they decide a free-for-all, also when the script started in
+      the middle of the map }
     MatchBoardDeaths: LongInt;
     MatchBoardSent: Boolean;
     MatchCaps: LongInt;
@@ -158,6 +158,9 @@ function LiveNoteSample(var S: TLiveSlot; Tick: LongInt; X, Y: Single; Weapon, A
   CampRadius: Single): Single;
 function LiveInactiveTicks(const S: TLiveSlot; Tick: LongInt): LongInt;
 function LiveCampTicks(const S: TLiveSlot; Tick: LongInt): LongInt;
+{ the score of a player without a team: the game's scoreboard (in Rambomatch only the kills with the bow
+  are points there), the counted kills when it was not sent }
+function LiveScore(const S: TLiveSlot): LongInt;
 function LiveIsEnemy(const L: TLiveTable; A, B: LongInt; TeamGame: Boolean): Boolean;
 function LiveIsTeammate(const L: TLiveTable; A, B: LongInt; TeamGame: Boolean): Boolean;
 function LiveHumansPlaying(const L: TLiveTable): LongInt;
@@ -476,6 +479,14 @@ begin
   Result := Tick - Max(S.AnchorTick, S.SpawnTick);
   if Result < 0 then
     Result := 0;
+end;
+
+function LiveScore(const S: TLiveSlot): LongInt;
+begin
+  if S.MatchBoardSent then
+    Result := S.MatchScore
+  else
+    Result := S.MatchKills;
 end;
 
 function LiveIsEnemy(const L: TLiveTable; A, B: LongInt; TeamGame: Boolean): Boolean;

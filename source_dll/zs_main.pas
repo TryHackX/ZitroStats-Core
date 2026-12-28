@@ -63,7 +63,8 @@ library zitrostats_dll;
     ZS_Ev_Map_Before    next map, final team scores, time left, score limit
     ZS_Ev_Map_After     map, game style, score limit, time limit, MF_* flags (MF_RUNNING = 16 only
                         from the script's start: the map already runs, its score is not new)
-    ZS_Ev_Player_Score  slot, scoreboard kills, deaths (sent right before ZS_Ev_Map_Before)
+    ZS_Ev_Player_Score  slot, scoreboard kills, deaths (sent right before ZS_Ev_Map_Before); slot 0: the places
+                        of the server instead of the kills, at the start and when they change
     ZS_Ev_Vote          slot, kind (1 map vote started, 2 kick vote started, 3 a vote cast for the
                         map vote that runs), target. With [MapVote] Enabled the map vote is the
                         library's: kind 1 (the vote menu, the server's /votemap; OnVoteMapStart
@@ -1068,7 +1069,7 @@ begin
     if not Mine then
     begin
       { Soldat's own admin commands stay the server's; audit.log still records who ran them }
-      if AdminOk and (Source <> SRC_CHAT) and IsSoldatAdminCommand(First) then
+      if AdminOk and (Source <> SRC_CHAT) and IsSoldatAdminLine(S) then
       begin
         Ev := NewEvent(zeCommand);
         Ev.Tick := Tick;

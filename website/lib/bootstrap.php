@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.18.0');
+define('ZS_WEB_VERSION', '7.19.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -17,7 +17,8 @@ $GLOBALS['ZS_CFG'] = require $cfgFile;
 // the admins tools/set-admin.php keeps next to config.php join the ones of config.php
 $adminsFile = dirname($cfgFile) . '/admins.php';
 if (is_file($adminsFile)) {
-    $GLOBALS['ZS_CFG']['admins'] = array_merge((array) ($GLOBALS['ZS_CFG']['admins'] ?? []), (array) (require $adminsFile));
+    // not array_merge: it gives a name of digits only another key
+    $GLOBALS['ZS_CFG']['admins'] = array_replace((array) ($GLOBALS['ZS_CFG']['admins'] ?? []), (array) (require $adminsFile));
 }
 
 // A JSON file the site keeps (a list, a setting) read for display: a damaged or unreadable one is logged
@@ -146,6 +147,9 @@ if ($publicAsset || in_array($api,['geo','replay','demo','thumb','heat','motion'
     lang_init(false);
     return;
 }
+// A player stays signed in for a day (player_set_session), so the file of a session must not go after PHP's 24 minutes;
+// how long an admin stays is up to is_admin.
+ini_set('session.gc_maxlifetime','86400');
 ini_set('session.use_strict_mode','1');
 ini_set('session.use_only_cookies','1');
 session_name('zsweb');

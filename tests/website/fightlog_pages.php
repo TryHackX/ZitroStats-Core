@@ -135,6 +135,7 @@ function page_error(int $code, string $text): void { $GLOBALS['errors'][] = [$co
 $GLOBALS['db'] = $db;
 $GLOBALS['ZS_LANG'] = 'en';
 touch(site_state_path('community-gc.stamp'));
+register_shutdown_function(static fn() => @unlink(site_state_path('community-gc.stamp')));
 require_once W . 'lib/lang.php';
 require_once W . 'lib/player_auth.php';
 require_once W . 'lib/community.php';

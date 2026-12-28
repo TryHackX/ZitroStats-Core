@@ -877,6 +877,22 @@ begin
   Merge3Server(S1, SB, SR);
   Check('three-way server: a higher season of this server goes in with its dates', (S1.SeasonId = 5) and
     (S1.SeasonStart = 46200) and (S1.SeasonEnd = 46230));
+  { dates years ahead (a wrong clock), put right here; the database has them as they were }
+  SB := SR;
+  SB.SeasonStart := 49000;
+  SB.SeasonEnd := 49030;
+  SR := SB;
+  S1 := SB;
+  S1.SeasonStart := 46300;
+  S1.SeasonEnd := 46330;
+  Merge3Server(S1, SB, SR);
+  Check('three-way server: the dates of the season put right here go in', (S1.SeasonId = 4) and
+    (S1.SeasonStart = 46300) and (S1.SeasonEnd = 46330));
+  SR.SeasonStart := 46290;
+  SR.SeasonEnd := 46320;
+  Merge3Server(S1, SB, SR);
+  Check('three-way server: put right on another server too, those of the database stay', (S1.SeasonId = 4) and
+    (S1.SeasonStart = 46290) and (S1.SeasonEnd = 46320));
 
   { strings with zero bytes and at the 16-bit limit, and floats that are no numbers }
   ClearProfile(P1);

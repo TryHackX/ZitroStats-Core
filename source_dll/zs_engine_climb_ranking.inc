@@ -540,6 +540,9 @@ var
   T: PClimbTime;
   Names: TStringArray;
 begin
+  DB.Climb.NeedRescore := False;
+  if Cfg.ClimbEnabled and not FReadOnly then
+    ClimbRepairFirsts;
   FClimbAcc := nil;
   for k := 0 to DB.Climb.Places - 1 do
   begin

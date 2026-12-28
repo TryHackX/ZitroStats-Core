@@ -4,13 +4,15 @@ program test_mirror;
   statement with OK and no rows, except the ones the test lets it refuse. A step that failed leaves no connection to
   the next one, which has to make its own; a database that is gone is tried once a pass; the replays and demos not
   sent go with a later pass. The passes are driven here (MirrorTick with a clock that runs ahead), so nothing waits
-  for MirrorIntervalSeconds. No database is needed. Run from source_dll. }
+  for MirrorIntervalSeconds. The end of the game: the answers to the website and the requests nobody carried out. No
+  database is needed. Run from source_dll. }
 
 {$mode objfpc}{$H+}
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, sockets, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_fileio, zs_mysql;
+  SysUtils, Classes, sockets, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_fileio, zs_fightlog,
+  zs_mysql;
 
 const
   SEND_FLAGS = {$IFDEF UNIX}$4000{$ELSE}0{$ENDIF};   { MSG_NOSIGNAL: a closed connection is no signal }
@@ -21,29 +23,39 @@ type
     Code, Times: LongInt;   { the error, how often (-1: always) }
   end;
 
+  TOneRow = record
+    Part, Packets: AnsiString;   { the first statement that holds Part gets this row }
+  end;
+
   TFakeDatabase = class(TThread)
   private
     FListen: LongInt;
     FLock: TRTLCriticalSection;
     FSeen: TStringList;
     FRefusals: array of TRefusal;
+    FRows: array of TOneRow;
     FLogins: LongInt;
     procedure Serve(C: LongInt);
     function Verdict(const SQL: AnsiString): LongInt;
+    function RowFor(const SQL: AnsiString; out Packets: AnsiString): Boolean;
   protected
     procedure Execute; override;
   public
     Port: Word;
     Ready: Boolean;
     Down: Boolean;          { every login is refused }
+    Mute: Boolean;          { no statement is answered any more }
     constructor Create;
     destructor Destroy; override;
     procedure Refuse(const Part: AnsiString; Code: LongInt; Times: LongInt = 1);
+    procedure GiveRow(const Part: AnsiString; const Fields: array of AnsiString);
     { the statements and logins are counted from here on }
     procedure Forget;
     function Seen(const Part: AnsiString): LongInt;
     { the first of them that holds Part }
     function Statement(const Part: AnsiString): AnsiString;
+    { the text the last answer to request Id of a table gave, '' = none }
+    function AnswerTo(const Table: AnsiString; Id: LongInt): AnsiString;
     function Logins: LongInt;
     procedure Cut;
   end;
@@ -115,6 +127,26 @@ begin
   Result := (Payload = '') or All(@Payload[1], Length(Payload));
 end;
 
+{ an answer of one row: the number of columns, the columns, their end, the row, the end }
+function RowPackets(const Fields: array of AnsiString): AnsiString;
+const
+  END_MARK = #$FE#0#0#2#0;
+var
+  k, Seq: LongInt;
+  Row: AnsiString;
+begin
+  Result := WirePacket(1, AnsiChar(Length(Fields)));
+  Seq := 2;
+  Row := '';
+  for k := 0 to High(Fields) do
+  begin
+    Result := Result + WirePacket(Seq, #3'def'#0#0#0#1'c');
+    Row := Row + AnsiChar(Length(Fields[k])) + Fields[k];
+    Inc(Seq);
+  end;
+  Result := Result + WirePacket(Seq, END_MARK) + WirePacket(Seq + 1, Row) + WirePacket(Seq + 2, END_MARK);
+end;
+
 constructor TFakeDatabase.Create;
 var
   A: TInetSockAddr;
@@ -160,8 +192,9 @@ const
   GREETING = #10'8.0.99-fake'#0#7#0#0#0'12345678'#0#$09#$A2#45#2#0#$08#$00#21#0#0#0#0#0#0#0#0#0#0 +
     'abcdefghijkl'#0'mysql_native_password'#0;
   OK = #0#0#0#2#0#0#0;
+  OK_ONE = #0#1#0#2#0#0#0;      { one row changed: a request was taken }
 var
-  Packet: AnsiString;
+  Packet, Reply: AnsiString;
   Code: LongInt;
 begin
   InterlockedIncrement(FLogins);
@@ -177,7 +210,13 @@ begin
   while RecvPacket(C, Packet) and (Packet <> '') and (Packet[1] = #3) do
   begin
     Code := Verdict(Copy(Packet, 2, MaxInt));
-    if Code = 0 then
+    if Mute then
+      Continue;
+    if RowFor(Packet, Reply) then
+      SendText(C, Reply)
+    else if (Code = 0) and (Pos('SET result = ''running''', Packet) > 0) then
+      SendText(C, WirePacket(1, OK_ONE))
+    else if Code = 0 then
       SendText(C, WirePacket(1, OK))
     else
       SendText(C, ErrorPacket(1, Code));
@@ -202,6 +241,37 @@ begin
           Dec(FRefusals[k].Times);
         Exit(FRefusals[k].Code);
       end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TFakeDatabase.RowFor(const SQL: AnsiString; out Packets: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  EnterCriticalSection(FLock);
+  try
+    for k := 0 to High(FRows) do
+      if (FRows[k].Part <> '') and (Pos(FRows[k].Part, SQL) > 0) then
+      begin
+        Packets := FRows[k].Packets;
+        FRows[k].Part := '';
+        Exit(True);
+      end;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TFakeDatabase.GiveRow(const Part: AnsiString; const Fields: array of AnsiString);
+begin
+  EnterCriticalSection(FLock);
+  try
+    SetLength(FRows, Length(FRows) + 1);
+    FRows[High(FRows)].Part := Part;
+    FRows[High(FRows)].Packets := RowPackets(Fields);
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -256,6 +326,29 @@ begin
     for k := 0 to FSeen.Count - 1 do
       if Pos(Part, FSeen[k]) > 0 then
         Exit(FSeen[k]);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TFakeDatabase.AnswerTo(const Table: AnsiString; Id: LongInt): AnsiString;
+const
+  MARK = 'SET applied_at = NOW(), result = _utf8mb4 X''';
+var
+  k, p: LongInt;
+begin
+  Result := '';
+  EnterCriticalSection(FLock);
+  try
+    for k := FSeen.Count - 1 downto 0 do
+    begin
+      p := Pos(MARK, FSeen[k]);
+      if (p = 0) or (Pos('UPDATE ' + Table + ' ', FSeen[k]) = 0) or
+         (Pos(' WHERE id = ' + IntToStr(Id) + ' AND', FSeen[k]) = 0) then
+        Continue;
+      Inc(p, Length(MARK));
+      Exit(HexToBytes(Copy(FSeen[k], p, Pos('''', FSeen[k], p) - p)));
+    end;
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -420,6 +513,130 @@ begin
   Pass;
   Check('and the next pass goes on by itself', (Fake.Logins = 1) and (Fake.Seen(DECISIONS) = 1) and
     (Fake.Seen(SETTINGS_ASKED) = 1) and not Said('MySQL error'));
+  FreeAndNil(Engine);
+end;
+
+{ a pass while the engine stands still (the caller holds its lock): what the thread takes stays with the thread }
+procedure PassUnseen;
+var
+  T0: Int64;
+begin
+  Fake.Forget;
+  Inc(Ahead, 20000);
+  repeat
+    MirrorTick(Engine, MonoMs + Ahead);
+  until not MirrorPreparing(Engine);
+  T0 := MonoMs;
+  while (Pos('| idle', MirrorStatusLine(Engine, MonoMs)) = 0) and (MonoMs - T0 < 20000) do
+    Sleep(5);
+end;
+
+{ the end of the game: the answers no pass has written yet, the requests taken and not carried out, a backup that
+  an operation waits for, a database that does not answer }
+procedure StopTests;
+var
+  T0: Int64;
+  Log: AnsiString;
+begin
+  { an answer that waits for the next pass }
+  StartServer('stop', []);
+  Fake.GiveRow(DECISIONS, ['31', '0', 'playerreset', '', 'QA', '', '4711', '']);
+  Pass;
+  Check('a request of the website: carried out, its answer waits for the next pass',
+    (Fake.Seen('SET result = ''running'' WHERE id = 31') = 1) and (Fake.AnswerTo('zs_climb_decisions', 31) = ''));
+  FreeAndNil(Engine);
+  Check('the game stops: the answer is written', Fake.AnswerTo('zs_climb_decisions', 31) = 'refused: no account #4711');
+
+  { requests the thread took and the engine never got }
+  StartServer('stop', []);
+  Fake.GiveRow(DECISIONS, ['32', '0', 'playerreset', '', 'QA', '', '4711', '']);
+  Fake.GiveRow(SETTINGS_ASKED, ['7', 'QA', '00000000', '']);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    PassUnseen;
+    MirrorLastStep(Engine);
+    Check('requests taken that nobody carried out go back to the ones waiting, in both tables',
+      (Fake.Seen('SET result = ''running''') = 2) and
+      (Fake.Seen('UPDATE zs_climb_decisions SET result = NULL WHERE id = 32 AND server_id = 1 AND applied_at IS NULL ' +
+        'AND result = ''running''') = 1) and
+      (Fake.Seen('UPDATE zs_settings_requests SET result = NULL WHERE id = 7 AND server_id = 1 AND applied_at IS NULL ' +
+        'AND result = ''running''') = 1) and
+      (Fake.AnswerTo('zs_climb_decisions', 32) = '') and (Fake.AnswerTo('zs_settings_requests', 7) = ''));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  FreeAndNil(Engine);
+
+  { an operation that waits for the backup before it }
+  StartServer('stop', []);
+  Fake.GiveRow(DECISIONS, ['33', '0', 'serverreset', '', 'QA', '', '', '']);
+  { the first snapshot of the start would hold the operation off }
+  T0 := MonoMs;
+  while Engine.DB.SnapshotActive and (MonoMs - T0 < 10000) do
+    Sleep(20);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    PassUnseen;
+    MirrorTick(Engine, MonoMs);
+    MirrorLastStep(Engine);
+    Check('an operation that still waits for its backup: it was accepted, then failed, nothing was changed',
+      (Fake.Seen(' WHERE id = 33 AND server_id = 1') = 3) and
+      (Fake.AnswerTo('zs_climb_decisions', 33) = 'failed: the game stopped, nothing was changed'));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  FreeAndNil(Engine);
+
+  { [MySQL] changed by /zs_reload: another thread }
+  StartServer('stop', []);
+  Fake.GiveRow(DECISIONS, ['34', '0', 'playerreset', '', 'QA', '', '4712', '']);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    PassUnseen;
+    Engine.Cfg.MySQLUser := 'other';
+    MirrorTick(Engine, MonoMs);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Pass;
+  Check('a reload that starts the copy again: a request taken before it is carried out, the new thread answers it',
+    Fake.AnswerTo('zs_climb_decisions', 34) = 'refused: no account #4712');
+
+  { the pass that carries the answer has just begun: it is waited for, or the last step writes it }
+  Fake.GiveRow(DECISIONS, ['36', '0', 'playerreset', '', 'QA', '', '4714', '']);
+  Pass;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Inc(Ahead, 20000);
+    repeat
+      MirrorTick(Engine, MonoMs + Ahead);
+    until not MirrorPreparing(Engine);
+    MirrorLastStep(Engine);
+    Check('an answer on its way when the game stops', Fake.AnswerTo('zs_climb_decisions', 36) = 'refused: no account #4714');
+    MirrorTick(Engine, MonoMs);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
+  { the database stops answering: an answer and a merge of the fight log cannot be written }
+  Fake.GiveRow(DECISIONS, ['35', '0', 'playerreset', '', 'QA', '', '4713', '']);
+  Pass;
+  Fake.Mute := True;
+  Engine.FightQueue.AddOp(FLOP_MERGE, 12, 12, 5);
+  T0 := MonoMs;
+  FreeAndNil(Engine);
+  T0 := MonoMs - T0;
+  Fake.Mute := False;
+  Check(Format('the database does not answer: the game waits 3 seconds, not more (%d ms)', [T0]),
+    (T0 >= 2900) and (T0 < 4500));
+  if not ReadWholeFile('logs' + PathDelim + 'zitrostats' + PathDelim + 'errors.log', Log) then
+    Log := '';
+  Check('errors.log says what was not written: the answer, the merge with its accounts',
+    (Pos('the answer to request 35 of the website could not be written before the stop: refused: no account #4713', Log) > 0) and
+    (Pos('stay as they were: merge of #12 into #5', Log) > 0));
+  StartServer('stop', []);
+  Check('after a /recompile the first pass writes the answer', Fake.AnswerTo('zs_climb_decisions', 35) =
+    'refused: no account #4713');
   FreeAndNil(Engine);
 end;
 
@@ -599,6 +816,7 @@ begin
   begin
     Fake.Start;
     StepTests;
+    StopTests;
     ReplayTests;
     LoadedRunsTest;
   end;

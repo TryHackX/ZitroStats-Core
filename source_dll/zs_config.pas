@@ -58,7 +58,7 @@ type
 
   { the limits after which data is deleted for good; one with a wrong or empty value deletes nothing (0) until it is
     fixed, and /zs_reload keeps the one in effect before (KeepLimits) }
-  TZSLimit = (zlFightLog, zlMatrixPrune, zlMatrixMapPrune, zlBackupKeep, zlBackupDays, zlDemoKeep);
+  TZSLimit = (zlFightLog, zlMatrixPrune, zlMatrixMapPrune, zlBackupKeep, zlBackupDays, zlDemoKeep, zlReplayKeep);
   TZSLimits = set of TZSLimit;
 
   TZSConfig = record
@@ -507,8 +507,9 @@ type
     ClimbReviewImprove: LongInt;       { a record this many percent better than the old one waits as well (0 = off) }
     ClimbMaxStep: LongInt;             { a jump between two ticks longer than this (pixels) waits as well (0 = off) }
     ClimbBoostGrenadeKits: Boolean;
-    ClimbRecordReplays: Boolean;       { the replay of every new best is written (.zrep) }
+    ClimbRecordReplays: Boolean;       { the replay of every finished run is written (.zrep) }
     ClimbReplayPath: AnsiString;
+    ClimbReplayKeepDays: LongInt;      { the files of runs nobody needs go after this many days, 0 = never }
     ClimbReplayMinutes: LongInt;       { the tape of a climber keeps this many minutes }
     ClimbJsonExport: Boolean;          { climb.json with the export of the statistics }
     ClimbWebMotion: Boolean;           { publish positions for the public climb map }
@@ -653,6 +654,8 @@ begin
     New.BackupDays := Old.BackupDays;
   if zlDemoKeep in New.LimitBad then
     New.ClimbDemoKeepDays := Old.ClimbDemoKeepDays;
+  if zlReplayKeep in New.LimitBad then
+    New.ClimbReplayKeepDays := Old.ClimbReplayKeepDays;
 end;
 
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
@@ -1211,6 +1214,7 @@ begin
   C.ClimbBoostGrenadeKits := True;
   C.ClimbRecordReplays := True;
   C.ClimbReplayPath := 'nickreg/climb/replays/';
+  C.ClimbReplayKeepDays := 0;
   C.ClimbReplayMinutes := 30;
   C.ClimbJsonExport := True;
   C.ClimbWebMotion := False;
@@ -1928,6 +1932,7 @@ begin
         else if Key = 'boostgrenadekits' then C.ClimbBoostGrenadeKits := BoolVal
         else if Key = 'recordreplays' then C.ClimbRecordReplays := BoolVal
         else if Key = 'replaypath' then C.ClimbReplayPath := Val
+        else if Key = 'replaykeepdays' then C.ClimbReplayKeepDays := LimitVal(0, 3650, zlReplayKeep)
         else if Key = 'replaymaxminutes' then C.ClimbReplayMinutes := IntVal(30, 1, 180)
         else if Key = 'jsonexport' then C.ClimbJsonExport := BoolVal
         else if Key = 'weblivemotion' then C.ClimbWebMotion := BoolVal

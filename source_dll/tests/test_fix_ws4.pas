@@ -18,7 +18,7 @@ program test_fix_ws4;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_weapons, zs_engine, zs_commands, zs_balance, zs_matrix;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_db, zs_weapons, zs_engine, zs_commands, zs_balance, zs_matrix;
 
 var
   Failures: Integer = 0;
@@ -972,7 +972,8 @@ begin
   Check('ZSE2-09: the confirmation counts the accounts that go',
     SaidTo(0, 'This will delete 2 accounts not seen for 90 days.'));
   Check('ZSE2-09: ... says how many of them are Steam accounts, and how many as old stay',
-    SaidTo(0, '1 of them are Steam accounts; 2 as old stay (a password, protection days or online).'));
+    SaidTo(0, '1 of them are Steam accounts; 2 as old stay (a password, protection days or online).') and
+    not Seen('climb'));
   Check('ZSE2-09: the count holds', ConfirmAndWait);
   EnterCriticalSection(Engine.StateLock);
   try
@@ -989,6 +990,154 @@ begin
     SaidTo(0, 'Nothing to delete (2 accounts not seen for 90 days, all registered, protected or online).') and
     (PendingKind = OP_NONE));
   StopEngine;
+end;
+
+{ the daily report of accounts with one computer, one address or a high share of headshots: each once, twelve of a kind
+  a day, those seen last first }
+procedure TestDailyReport;
+const
+  PAIRS = 30;
+  SHOOTERS = 14;
+var
+  k, Day1Groups: LongInt;
+  Notes: TStringList;
+  Again: Boolean;
+
+  procedure Add(const Name, Hwid, IP: AnsiString; DaysAgo: Double);
+  var
+    Idx: LongInt;
+  begin
+    Idx := Engine.DB.CreateProfile(Name, '', Hwid, IP, 1000);
+    Engine.DB.Profiles[Idx]^.LastPlayedTime := Now - DaysAgo;
+  end;
+
+  { the daily work once more: the notes it leaves }
+  procedure NextDay;
+  var
+    i: LongInt;
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.Suspects.Add('a day');
+      Engine.Cfg.BalanceHour := 0;
+      Engine.DB.Server.LastBalanceDay := 0;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    for i := 1 to 100 do
+    begin
+      Sleep(100);
+      if Engine.DB.Server.LastBalanceDay <> 0 then
+        Break;
+    end;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Notes.Assign(Engine.Suspects);
+      Engine.Suspects.Delete(Engine.Suspects.IndexOf('a day'));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    while Notes[0] <> 'a day' do
+      Notes.Delete(0);
+    Notes.Delete(0);
+  end;
+
+  function Have(const Part: AnsiString): LongInt;
+  var
+    i: LongInt;
+  begin
+    Result := 0;
+    for i := 0 to Notes.Count - 1 do
+      Inc(Result, Ord(Pos(Part, Notes[i]) > 0));
+  end;
+
+  { the pairs First to Last, each once }
+  function HavePairs(First, Last: LongInt): Boolean;
+  var
+    i: LongInt;
+  begin
+    Result := True;
+    for i := First to Last do
+      Result := Result and (Have(Format(' Ann%d, #', [i])) = 1);
+  end;
+
+begin
+  Notes := TStringList.Create;
+  StartEngine('dailyreport', ADMIN_INI);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    { the first pair has the numbers seen longest ago }
+    for k := PAIRS downto 1 do
+    begin
+      Add(Format('Ann%d', [k]), Format('HW%d', [k]), Format('1.0.0.%d', [k]), 40);
+      Add(Format('Bob%d', [k]), Format('hw%d', [k]), Format('2.0.0.%d', [k]), k);
+      if k <= SHOOTERS then
+        with ProfNamed(Format('Ann%d', [k]))^ do
+        begin
+          Shots := 400;
+          ShotsHits := 300;
+          ShotsHitsHead := 290;
+        end;
+    end;
+    Add('Cat', 'HWC', '3.3.3.3', 40);
+    Add('Dan', 'HWC', '3.3.3.3', 0.5);
+    { a computer of two and an address of three: two notes }
+    Add('Eve', 'HWE', '4.4.4.4', 40);
+    Add('Fay', 'HWE', '4.4.4.4', 0.2);
+    Add('Gus', 'HWG', '4.4.4.4', 0.1);
+    { more accounts than a note names }
+    for k := 1 to 5 do
+      Add(Format('Crowd%d', [k]), Format('HWCROWD%d', [k]), '8.8.8.8', 50);
+    Add('Everybody', 'HWX', '9.9.9.9', 3);
+    ProfNamed('Everybody')^.Shots := 900000;
+    ProfNamed('Everybody')^.ShotsHits := 300000;
+    ProfNamed('Everybody')^.ShotsHitsHead := 30000;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  NextDay;
+  Day1Groups := Have(' accounts last ');
+  Check('the first day: twelve groups, those seen last first, and how many wait', (Day1Groups = 12) and HavePairs(1, 9) and
+    (Have(' Ann10, #') = 0) and (Have('22 more groups of accounts with one computer or address: 12 new notes a day') = 1));
+  Check('... one note of a computer and an address of the same accounts', (Have(' Cat, #') = 1) and
+    (Have('2 accounts last used the same computer and address: #') = 1));
+  Check('... two when more accounts share the address', (Have('2 accounts last used the same computer: #') = 10) and
+    (Have('3 accounts last came from the same address: #') = 1));
+  Check('... and twelve players of a kind of their own', (Have('headshots at least') = 12) and
+    (Have('2 more accounts with a high share of headshots or hits') = 1) and (Notes.Count = 26));
+  { the names and the shares of today are others }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    ProfNamed('Bob3')^.ActiveName := 'Rob';
+    ProfNamed('Ann2')^.ShotsHitsHead := 280;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  NextDay;
+  Check('the second day: the next twelve, nothing twice', (Have(' accounts last ') = 12) and HavePairs(10, 21) and
+    (Have('10 more groups') = 1) and (Have('headshots at least') = 2) and (Notes.Count = 15));
+  { a restart }
+  Engine.Free;
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Pushed := 0;
+  Engine.Start;
+  Again := WaitReady;
+  NextDay;
+  Check('after a restart the rest, nothing again', Again and (Have('2 accounts last ') = 9) and HavePairs(22, 30) and
+    (Have('5 accounts last came from the same address: #') = 1) and (Have(' Crowd4 and 1 more') = 1) and (Notes.Count = 10));
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Add('Zed', 'HW5', '5.5.5.5', 0.1);
+    Add('Crowd6', 'HWCROWD6', '8.8.8.8', 0.2);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  NextDay;
+  Check('one more account on a computer or an address makes a new note of it', (Notes.Count = 2) and
+    (Have('3 accounts last used the same computer: #') = 1) and (Have(' Zed') = 1) and
+    (Have('6 accounts last came from the same address: #') = 1) and (Have(' Crowd4 and 2 more') = 1));
+  StopEngine;
+  Notes.Free;
 end;
 
 function IdNamed(const Name: AnsiString): LongInt;
@@ -1057,6 +1206,26 @@ begin
   Step;
   Check('ZSI-07: a registered account into one without a password: the password goes along, and the admin hears so',
     SaidTo(0, Format('#%d keeps its computer and gets the password of #%d.', [Eve, Dee])));
+  Check('a server without MySQL says nothing of a website', not SaidTo(0, Format('On a website the data of #%d stays behind; a merge in Admin -> Server data takes it along.', [Dee])));
+  Cmd(0, '/no', SRC_CONSOLE, 1);
+  Engine.Cfg.MySQLEnabled := True;
+  Engine.Cfg.MySQLEngine := MYSQL_PRIMARY;
+  Console.Clear;
+  Cmd(0, Format('/zs_merge #%d #%d', [Dee, Eve]), SRC_CONSOLE, 1);
+  Step;
+  Check('with MySQL the merge says what stays behind on the website', SaidTo(0, Format('On a website the data of #%d stays behind; a merge in Admin -> Server data takes it along.', [Dee])));
+  Check('mysql-primary: the password is not promised, it does not go along',
+    SaidTo(0, Format('#%d keeps its computer; the password of #%d is not carried over, set one with /zs_setpass.', [Eve, Dee])));
+  Cmd(0, '/no', SRC_CONSOLE, 1);
+  Console.Clear;
+  Cmd(0, Format('/zs_merge #%d #%d', [Eve, Ben]), SRC_CONSOLE, 1);
+  Step;
+  Check('mysql-primary: nothing of a password when #from has none', SaidTo(0, Format('#%d keeps its Steam ID.', [Ben])));
+  Cmd(0, '/no', SRC_CONSOLE, 1);
+  Engine.Cfg.MySQLEnabled := False;
+  Engine.Cfg.MySQLEngine := MYSQL_LOCAL;
+  Cmd(0, Format('/zs_merge #%d #%d', [Dee, Eve]), SRC_CONSOLE, 1);
+  Step;
   Check('ZSI-07: the merge is done', ConfirmAndWait);
   EnterCriticalSection(Engine.StateLock);
   try
@@ -1206,6 +1375,7 @@ begin
   TestPendingTakeover;
   TestSessionPoints;
   TestRemoveOlder;
+  TestDailyReport;
   TestMergeIdentity;
   TestMatrixPrune;
   TestTopPlayerHwid;

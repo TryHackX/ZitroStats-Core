@@ -14,7 +14,16 @@ function all_servers_view(): bool { return false; }
 function t(string $k, ...$a): string { return $a ? $k . '(' . implode('|', $a) . ')' : $k; }
 function site_icon(string $k): string { return '<i ' . $k . '></i>'; }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="x">'; }
-function row(string $sql, array $args = []): ?array { return str_contains($sql, 'zs_afpub_own_asks') ? $GLOBALS['ask'] : null; }
+function row(string $sql, array $args = []): ?array { return str_contains($sql, 'zs_afpub_own_asks') ? $GLOBALS['ask'] : $GLOBALS['answer']; }
+function rows(string $sql, array $args = []): array
+{
+    return array_map(static fn(string $k, int $v): array => ['name' => $k, 'value' => $v], array_keys($GLOBALS['state']), $GLOBALS['state']);
+}
+function val(string $sql, array $args = []) { return $GLOBALS['open']; }
+function has_table(string $t): bool { return true; }
+function has_column(string $t, string $c): bool { return false; }
+function site_state_path(string $f): string { return $f; }
+function read_json_file(string $p): array { return ['own_view' => true]; }
 function check(bool $ok, string $what): void
 {
     if (!$ok) throw new RuntimeException('FAILED: ' . $what);
@@ -72,4 +81,24 @@ $t0 = time();
 $form = afpub_own_ask_form(str_repeat('a', 64), true);
 check(!str_contains($form, '<button') && (str_contains($form, 'af_own_next(' . date('H:i', $t0 + 1259) . ')') || str_contains($form, 'af_own_next(' . date('H:i', time() + 1259) . ')')), 'the limit reached: no button, the time of the next ask');
 check(afpub_own_ago(30) === 'soc_now' && afpub_own_ago(185) === 'soc_ago_min(3)', 'the age of an answer in words');
+
+// the whole tab: a worker that stands still or an ask it does not get to must not refresh the page for ever
+$tab = static function (int $stateAge, ?int $askAge, bool $answer): string {
+    $GLOBALS['state'] = ['own' => 1, 'updated' => time() - $stateAge];
+    $GLOBALS['open'] = $askAge;
+    $GLOBALS['answer'] = $answer ? ['data' => json_encode(['accounts' => [['no' => 7, 'name' => 'Ola']], 'keep' => []]), 'made_at' => '2026-12-15 20:00:00',
+        'expires_at' => '2026-12-15 20:10:00', 'age' => 120] : null;
+    $GLOBALS['ask'] = ['n' => 1, 'wait' => 3000];
+    afpub_state(true);
+    ob_start();
+    afpub_own_tab(['owner' => str_repeat('a', 64), 'member' => []]);
+    return (string) ob_get_clean();
+};
+$sees = static fn(string $html): array => array_values(array_filter(['data-refresh-wait', 'af_own_waiting', 'af_own_down', 'value="afdata"', '>Ola '], static fn(string $w): bool => str_contains($html, $w)));
+check($sees($tab(30, 5, false)) === ['data-refresh-wait', 'af_own_waiting'], 'a fresh ask: the page waits and refreshes itself');
+check($sees($tab(30, 200, false)) === ['af_own_waiting'], 'an ask of more than three minutes: it still waits, the page no longer refreshes itself');
+check($sees($tab(30, null, true)) === ['value="afdata"', '>Ola '], 'an answer, and the button to ask again');
+check($sees($tab(700, 5, false)) === ['af_own_down'], 'no sign of the worker for ten minutes: said so, no button, no refresh');
+check($sees($tab(700, null, true)) === ['af_own_down', '>Ola '], 'an answer that is still valid is shown all the same');
+check(str_contains(afpub_own_ask(['profiles' => []], ['owner' => 'x']), 'af_own_down'), 'and no ask goes in');
 echo "AntiFake own pages OK\n";

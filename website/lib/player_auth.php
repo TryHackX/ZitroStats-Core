@@ -14,28 +14,45 @@ function player_private_transport(): bool
         preg_match('/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/Di',$_SERVER['HTTP_HOST'] ?? '') === 1;
 }
 
+// The pages a sign-in leads back to, each with the parameter it needs. Nothing else of an address is taken over.
+const PLAYER_BACK = ['home'=>'','server'=>'','players'=>'','player'=>'id','lists'=>'','list'=>'id','maps'=>'','maplist'=>'','allmaps'=>'',
+    'map'=>'map','preview'=>'map','run'=>'run','messages'=>'','notifications'=>'','requests'=>'','moderate'=>'','account'=>'tab'];
+// those only for somebody signed in: a sign-out leads to the account instead
+const PLAYER_BACK_SIGNED = ['messages','notifications','requests','moderate','account'];
+// the tabs of the account by name: for a guest account_tab_list has none of them yet
+const PLAYER_BACK_TABS = ['favorites','ratings','lists','uploads','follows','friends','sounds','privacy','afdata','standing'];
+
+// where the visitor is, or was before the sign-in page: ['back'=>page] with its parameter, [] for the account itself
 function player_destination(): array
 {
-    $page = get_str('p',20);
-    $target = $page === 'account' ? get_str('back',12) : $page;
-    if ($target === 'run' && ($id = get_str('run',12)) !== '' && ctype_digit($id) && (int)$id > 0)
-        return ['back'=>'run','run'=>(int)$id];
-    if ($target === 'map' && ($map = get_str('map',64)) !== '') return ['back'=>'map','map'=>$map];
-    if ($target === 'moderate') return ['back'=>'moderate'];
-    return [];
+    $page = get_str('p',20) ?: 'home';
+    // maptools: the window over a map; a link of an e-mail opens a tab of the account
+    $target = $page === 'account' ? (get_str('back',20) ?: 'account') : ($page === 'maptools' ? 'map' : $page);
+    $param = PLAYER_BACK[$target] ?? null;
+    if ($param === null) return [];
+    if ($param === '') return ['back'=>$target];
+    $value = get_str($param,$param === 'map' ? 64 : 12);
+    if ($param === 'map') return $value !== '' ? ['back'=>$target,'map'=>$value] : [];
+    if ($param === 'tab') return in_array($value,PLAYER_BACK_TABS,true) ? ['back'=>$target,'tab'=>$value] : [];
+    return ctype_digit($value) && (int)$value > 0 ? ['back'=>$target,$param=>(int)$value] : [];
 }
 
 function player_signin_url(): string
 {
-    return url(['s'=>server_id(),'p'=>'account'] + player_destination());
+    return url(['s'=>server_scope_param(),'p'=>'account'] + player_destination());
 }
 
 function player_return_url(array $dest): string
 {
-    if (($dest['back'] ?? '') === 'run') return url(['s'=>server_id(),'p'=>'run','run'=>(int)$dest['run']]);
-    if (($dest['back'] ?? '') === 'map') return url(['s'=>server_id(),'p'=>'map','map'=>$dest['map']]);
-    if (($dest['back'] ?? '') === 'moderate') return url(['s'=>server_id(),'p'=>'moderate']);
-    return url(['s'=>server_id(),'p'=>'account']);
+    $page = $dest['back'] ?? 'account';
+    unset($dest['back']);
+    return url(['s'=>server_scope_param(),'p'=>$page] + $dest);
+}
+
+function player_signout_url(): string
+{
+    $dest = player_destination();
+    return player_return_url(in_array($dest['back'] ?? '',PLAYER_BACK_SIGNED,true) ? [] : $dest);
 }
 
 // The game canonicalises a personal SteamID64 as S + unsigned 32-bit account ID.
@@ -117,9 +134,18 @@ function player_password_bytes(string $pass, int $codepage): ?string
     return $bytes !== false && @iconv($encoding,'UTF-8',$bytes) === $pass ? $bytes : null;
 }
 
-// The check of a password of the game, without a session (7.5.1: also the link of a profile, lib/profile_links.php):
-// 'ok' with the profile in $candidate, else the answer of limited_login ('bad', 'locked', 'wait', 'busy').
-function player_password_check(int $sid, string $login, string $pass, ?array &$candidate): string
+// The count of wrong passwords of an account (login_account_key). Several spellings lead to one account ("#15", "#1:15",
+// other accents of the name): they share its count. A name without an account counts as it was typed.
+function player_login_key(int $sid, string $login): string
+{
+    $c = player_password_candidate($sid,$login);
+    return login_account_key('player',$c === null ? $sid.'|'.$login
+        : ((int)$c['account_id'] > 0 ? 'account:'.$c['account_id'] : 'profile:'.$c['server_id'].':'.$c['profile_id']));
+}
+
+// The check of a password of the game, without a session (also for the link of a profile, lib/profile_links.php):
+// 'ok' with the profile in $candidate, else the answer of limited_login ('bad', 'locked' until $blockedUntil, 'wait', 'busy').
+function player_password_check(int $sid, string $login, string $pass, ?array &$candidate, ?int &$blockedUntil = null): string
 {
     $candidate = null;
     $found = null;
@@ -138,17 +164,17 @@ function player_password_check(int $sid, string $login, string $pass, ?array &$c
         $ok = (bool)$check->fetchColumn();
         $check->closeCursor();
         return $ok;
-    },'player',login_account_key('player',$sid.'|'.$login));
+    },'player',player_login_key($sid,$login),null,$blockedUntil);
     if ($status === 'ok') $candidate = $found;
     return $status;
 }
 
-function player_password_login(int $sid, string $login, string $pass): string
+function player_password_login(int $sid, string $login, string $pass, ?int &$blockedUntil = null): string
 {
     $candidate = null;
-    $status = player_password_check($sid,$login,$pass,$candidate);
+    $status = player_password_check($sid,$login,$pass,$candidate,$blockedUntil);
     if ($status === 'ok') {
-        // 7.5.1: an account of the game linked to an account of the website signs in with that account only
+        // an account of the game linked to an account of the website signs in with that account only
         // (lib/profile_links.php); its identity is the one player_current gives it
         $key = (string)($candidate['vote_key'] ?? '') !== '' ? (string)$candidate['vote_key']
             : 'game:'.(int)$candidate['server_id'].':'.(int)$candidate['profile_id'].':'.$candidate['account_stamp'];
@@ -163,7 +189,7 @@ function player_set_session(?array $account): void
 {
     session_need();
     session_regenerate_id(true);
-    unset($_SESSION['player'],$_SESSION['steam_auth']);
+    unset($_SESSION['player'],$_SESSION['steam_auth'],$_SESSION['captcha_due']['player']);
     if ($account !== null) $_SESSION['player'] = $account + ['expires'=>time()+86400];
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }
@@ -232,7 +258,7 @@ function player_steam_base_url(): ?string
 function player_steam_begin(string $base): string
 {
     $state = bin2hex(random_bytes(32));
-    $return = $base.'/index.php?'.http_build_query(['s'=>server_id(),'p'=>'account','steam'=>'return','state'=>$state]);
+    $return = $base.'/index.php?'.http_build_query(['s'=>server_scope_param(),'p'=>'account','steam'=>'return','state'=>$state]);
     session_need();
     $_SESSION['steam_auth'] = ['expires'=>time()+600,'return'=>$return,'state'=>$state,'dest'=>player_destination()];
     $select = PLAYER_OPENID_NS.'/identifier_select';

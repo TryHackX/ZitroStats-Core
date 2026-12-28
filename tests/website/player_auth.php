@@ -1,14 +1,20 @@
 <?php
 // Run from the project: php tests/website/player_auth.php (pdo_sqlite, mbstring, iconv).
 declare(strict_types=1);
-require __DIR__.'/../../website/lib/player_auth.php';
+define('ZS_ROOT',dirname(__DIR__,2).'/website');
+require ZS_ROOT.'/lib/player_auth.php';
+require ZS_ROOT.'/lib/login_security.php';
 
+function get_str(string $k,int $max=64): string { return mb_substr(trim((string)($_GET[$k] ?? '')),0,$max); }
+function url(array $p): string { return '?'.http_build_query($p); }
+function server_scope_param(): string { return (string)($_GET['s'] ?? 1); }
+function session_need(): void {}
 function check(bool $ok,string $reason): void
 {
     if (!$ok) throw new RuntimeException($reason);
 }
 function registered_servers(): array { return [1=>['name'=>'A'],2=>['name'=>'B']]; }
-// 7.5.1: no linked accounts of the game here (lib/profile_links.php has its own checks)
+// no linked accounts of the game here (lib/profile_links.php has its own checks)
 function profile_links_ready(): bool { return false; }
 function has_table(string $name): bool { global $pdo; return (bool)$pdo->query("SELECT 1 FROM sqlite_master WHERE name=".$pdo->quote($name))->fetchColumn(); }
 function rows(string $sql,array $args): array
@@ -67,8 +73,39 @@ $pdo->exec("INSERT INTO zs_players VALUES (1,21,'Shared',NULL),(2,41,'Shared',NU
     INSERT INTO zs_web_login_directory VALUES (1,21,'one','salt',10000,1250,123,'existing-owner'),
     (2,41,'two','salt',10000,1250,123,'existing-owner');");
 check((int)player_password_candidate(0,'Shared')['account_id']===123,'same login resolves across linked servers');
+// every spelling of an account counts its wrong passwords together; names without an account each for itself
+$shared=player_login_key(0,'Shared');
+foreach ([[0,'#1:21'],[0,'#2:41'],[1,'#21'],[2,'Shared'],[2,'#41']] as [$sid,$login])
+    check(player_login_key($sid,$login)===$shared,"one count for $sid $login");
+check(player_login_key(0,'Nobody')===login_account_key('player','0|Nobody') && player_login_key(0,'Nobody')!==player_login_key(0,'Nobody2'),'an unknown name counts as typed');
+$pdo->exec("UPDATE zs_web_login_directory SET account_id=0");
+check(player_login_key(1,'Shared')===player_login_key(0,'#1:21') && player_login_key(1,'Shared')!==player_login_key(2,'Shared'),'without a shared account each profile has its count');
+$pdo->exec("UPDATE zs_web_login_directory SET account_id=123");
 $_SESSION['player']=['type'=>'game','sid'=>2,'id'=>41,'stamp'=>'two','salt'=>'salt','expires'=>time()+60];
 check(count(player_current()['profiles'])===2 && player_rating_identity()==='existing-owner','both profiles and original vote identity');
 $pdo->exec("UPDATE zs_web_login_directory SET account_id=124 WHERE server_id=2");
 check(player_password_candidate(0,'Shared')===null,'identical names with distinct registrations require a qualified login');
+// a sign-in leads back to the page the visitor came from, also over Steam; a sign-out only to one that is open to all
+$pages=[['home',[]],['server',[]],['players',[]],['player',['id'=>'7']],['lists',[]],['list',['id'=>'7']],['maps',[]],['maplist',[]],['allmaps',[]],
+    ['map',['map'=>'ctf_Ash & co']],['preview',['map'=>'ctf_Ash']],['run',['run'=>'12']],['messages',[]],['notifications',[]],['requests',[]],['moderate',[]],['account',['tab'=>'privacy']]];
+foreach ($pages as [$p,$with]) {
+    $_GET=['s'=>'2','p'=>$p]+$with+['x'=>'1'];
+    parse_str(substr(player_signin_url(),1),$_GET);
+    check($_GET['p']==='account' && !isset($_GET['x']),"$p: the sign-in page");
+    $back='?'.http_build_query(['s'=>'2','p'=>$p]+$with);
+    check(player_return_url(player_destination())===$back,"$p: back to the page");
+    player_steam_begin('https://example.com');
+    check(player_return_url($_SESSION['steam_auth']['dest'])===$back,"$p: the same way over Steam");
+    $signed=in_array($p,['messages','notifications','requests','moderate','account'],true);
+    check(player_signout_url()===($signed ? '?s=2&p=account' : $back),"$p: a sign-out");
+}
+$_GET=['s'=>'all'];
+check(player_signin_url()==='?s=all&p=account&back=home','the start page of all servers');
+$_GET=['s'=>'1','p'=>'maptools','map'=>'ctf_Ash'];
+check(player_return_url(player_destination())==='?s=1&p=map&map=ctf_Ash','the window over a map leads to the map');
+foreach ([['p'=>'player','id'=>'-1'],['p'=>'player','id'=>'x'],['p'=>'run','run'=>'0'],['p'=>'list'],['p'=>'map'],['p'=>'account'],['p'=>'account','tab'=>'strange'],
+    ['p'=>'account','back'=>'admin'],['p'=>'account','back'=>'https://example.com'],['p'=>'account','back'=>'player','id'=>'7x'],['p'=>'community']] as $bad) {
+    $_GET=['s'=>'1']+$bad;
+    check(player_return_url(player_destination())==='?s=1&p=account','no such target: '.json_encode($bad));
+}
 echo "Player authentication checks passed.\n";

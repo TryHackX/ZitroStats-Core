@@ -7,7 +7,8 @@ program test_webops;
   restore (the accounts made after the backup go, the numbers given out stay given out, the trashed
   replays come back), the season tools (empty archives removed and the seasons numbered from 1, one
   archive removed, the running season ended) kept after a restart, the expiry of old backups (never the
-  newest ones) and the list of the backups for the website. Run from source_dll. }
+  newest ones), the list of the backups for the website, a backup written while the game goes on and one that
+  fails. Run from source_dll. }
 
 {$mode objfpc}{$H+}
 
@@ -227,6 +228,188 @@ begin
   Check('the list: the newest never expire, a file that is no snapshot cannot be restored',
     (Pos('"expires": null, "ok": false, "trash": 1}', Json) > 0));
   Check('the list: the copies of settings.ini apart', Pos('"settings": [{"name": "settings-20250101-000006.ini", "kind": "settings"', Json) > 0);
+end;
+
+type
+  { mysql-primary: the journal goes to the queue of the database, on a disk that can be full }
+  TSqlQueue = class
+    Full: Boolean;
+    Refused: LongInt;
+    procedure Take(const Frames: AnsiString);
+  end;
+
+var
+  Queue: TSqlQueue;
+
+procedure TSqlQueue.Take(const Frames: AnsiString);
+begin
+  if not Full then
+    Exit;
+  Inc(Refused);
+  raise Exception.Create('the disk is full');
+end;
+
+procedure SumUp(const Profiles: TProfilePtrArray; Count: LongInt; out Accounts, Kills, Deaths: Int64);
+var
+  k: LongInt;
+begin
+  Accounts := 0;
+  Kills := 0;
+  Deaths := 0;
+  for k := 0 to Count - 1 do
+    if Profiles[k] <> nil then
+    begin
+      Inc(Accounts);
+      Inc(Kills, Profiles[k]^.Kills);
+      Inc(Deaths, Profiles[k]^.Deaths);
+    end;
+end;
+
+{ a backup of many accounts, written in portions while the first one kills the last one and two are merged: it holds the
+  statistics of the moment it was closed, with every kill and its death, and no account twice }
+procedure TestBackupMoment(Id: LongInt; const Where: string);
+var
+  Ans: AnsiString;
+  St: TStoreState;
+  Info: TStoreLoadInfo;
+  A, K, D, A2, K2, D2: Int64;
+  Moves, First, Last: LongInt;
+  Busy: Boolean;
+begin
+  First := 0;
+  Moves := 0;
+  Decide(Id, 'backupnow', '', '', '');
+  repeat
+    Locked;
+    try
+      Busy := Engine.DB.SnapshotActive;
+      Last := Engine.DB.ProfileCount - 1;
+      if Busy then
+      begin
+        Inc(Moves);
+        Inc(Engine.DB.Profiles[First]^.Kills);
+        Engine.DB.Touch(First);
+        Inc(Engine.DB.Profiles[Last]^.Deaths);
+        Engine.DB.Touch(Last);
+        { an account of the first portion goes into one of the last }
+        if Moves = 3 then
+          Engine.DB.MergeProfile(Last, First + 10, 1000);
+      end
+      else
+        SumUp(Engine.DB.Profiles, Engine.DB.ProfileCount, A, K, D);
+    finally
+      Unlock;
+    end;
+    Sleep(5);
+  until not Busy;
+  Ans := AnswerOf(Id, 20000);
+  ClearStoreState(St);
+  Check(Format('%s: a backup while the game goes on (%d kills): %s', [Where, Moves, Ans]), (Moves > 3) and (Pos('done: backup saved: ', Ans) = 1) and
+    StoreLoadFile(Root + PathDelim + 'backup' + PathDelim + Copy(Ans, 21, MaxInt), St, Info));
+  SumUp(St.Profiles, St.ProfileCount, A2, K2, D2);
+  Check(Format('... holds one moment: %d accounts, %d kills, %d deaths (%d, %d, %d in it)', [A, K, D, A2, K2, D2]),
+    (A = A2) and (K = K2) and (D = D2));
+  ClearStoreState(St);
+end;
+
+{ what a console command answers }
+function Told(const Command, Part: AnsiString): Boolean;
+var
+  Ev: TZSEvent;
+  T0: Int64;
+begin
+  Drain;
+  Console.Clear;
+  Ev := NewEvent(zeCommand);
+  Ev.S1 := Command;
+  Ev.I[0] := SRC_CONSOLE;
+  Ev.I[1] := 1;
+  Engine.PushEvent(Ev);
+  T0 := MonoMs;
+  repeat
+    Sleep(20);
+    Drain;
+    Result := Pos(Part, Console.Text) > 0;
+  until Result or (MonoMs - T0 > 3000);
+end;
+
+function DecideFails(Id: Int64; const Action, Value: AnsiString): Boolean;
+begin
+  Result := False;
+  try
+    Decide(Id, Action, '', Value, '');
+  except
+    Result := True;
+  end;
+end;
+
+procedure SetQueue(Full: Boolean);
+begin
+  Locked;
+  try
+    { something waits for the queue }
+    Engine.DB.TouchServer;
+    Queue.Full := Full;
+  finally
+    Unlock;
+  end;
+end;
+
+{ an automatic backup becomes due while a restore waits for the backup before it: it starts just before the restore }
+procedure TestRestoreMeetsBackup;
+var
+  Ans, Name, Said: AnsiString;
+begin
+  Decide(935, 'backupnow', '', '', '');
+  Name := Copy(AnswerOf(935, 20000), 21, MaxInt);
+  Said := Decide(936, 'restore', '', '', Name);
+  Locked;
+  try
+    Engine.Cfg.AutoBackupDays := 1;
+    Engine.DB.Server.LastAutoBackup := Now - 3;
+  finally
+    Unlock;
+  end;
+  Ans := AnswerOf(936, 20000);
+  Check('a restore while an automatic backup starts: ' + Said + ' / ' + Ans, (Pos('ok: a backup first', Said) = 1) and
+    (Pos('done: restored ', Ans) = 1));
+  Check('... which is not taken for one being written ever after', not Told('/zs_backups plan', 'being written now'));
+end;
+
+procedure TestBackupFails;
+var
+  Ans: AnsiString;
+begin
+  Locked;
+  try
+    Engine.DB.TouchServer;
+    Queue.Full := True;
+    Queue.Refused := 0;
+    Engine.Cfg.AutoBackupDays := 1;
+    Engine.DB.Server.LastAutoBackup := Now - 3;
+  finally
+    Unlock;
+  end;
+  Sleep(1500);
+  Check(Format('an automatic backup that cannot start is not tried all the time (%d refused)', [Queue.Refused]),
+    (Queue.Refused >= 1) and (Queue.Refused <= 3));
+  Check('... and is still due, not being written', Told('/zs_backups plan', 'the next one is due now'));
+  Check('a backup of the website that cannot start', DecideFails(940, 'backupnow', '') and
+    (AnswerOf(940, 3000) = 'failed: the backup failed: the disk is full'));
+  Check('... holds back no other one', DecideFails(941, 'backupnow', ''));
+  Check('an operation whose backup cannot start', DecideFails(942, 'playerreset', '1') and
+    (AnswerOf(942, 3000) = 'failed: the backup failed (the disk is full), nothing was changed'));
+  SetQueue(False);
+  Check('there is room again: the next backup is written', Decide(943, 'backupnow', '', '', '') = 'ok: a backup is being written');
+  { the disk is full again before it is closed }
+  SetQueue(True);
+  Ans := AnswerOf(943, 20000);
+  Check('... which the disk stops at its end: ' + Ans, (Ans = 'failed: the backup failed: the disk is full') and
+    not Engine.Writer.SnapshotActive);
+  SetQueue(False);
+  Check('... and the one after it', Decide(944, 'backupnow', '', '', '') = 'ok: a backup is being written');
+  Ans := AnswerOf(944, 20000);
+  Check('... is saved: ' + Ans, Pos('done: backup saved: ', Ans) = 1);
 end;
 
 var
@@ -532,6 +715,30 @@ begin
     Unlock;
   end;
   Check('merge: a backup before it', FindFile(Root + PathDelim + 'backup', '*-before-merge.zsdb') <> '');
+
+  Locked;
+  try
+    for Idx := 1 to 4000 do
+      Engine.DB.CreateProfile('Extra' + IntToStr(Idx), '', 'HW-Extra' + IntToStr(Idx), '6.6.6.6', 1000);
+  finally
+    Unlock;
+  end;
+  TestBackupMoment(930, 'files');
+  TestRestoreMeetsBackup;
+  { a failed or dropped snapshot holds the next one off for a minute: a new start for the next scenes }
+  Engine.Free;
+  Engine := nil;
+  StartEngine;
+  Queue := TSqlQueue.Create;
+  Locked;
+  try
+    Engine.DB.FlushJournal(Engine.Writer, True);
+    Engine.Writer.JournalSink := @Queue.Take;
+  finally
+    Unlock;
+  end;
+  TestBackupMoment(931, 'SQL journal');
+  TestBackupFails;
 
   Engine.Free;
   Engine := nil;

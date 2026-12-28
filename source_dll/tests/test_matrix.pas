@@ -2533,6 +2533,385 @@ begin
   end;
 end;
 
+{ ---------------- survival: who leaves, sits out or comes late ---------------- }
+
+procedure TestRoundLeavers;
+var
+  Won, Lost, Stands: array[1..3] of LongInt;
+  i, M: LongInt;
+
+  procedure TeamEv(Slot, Team: LongInt);
+  var
+    Ev: TZSEvent;
+  begin
+    Ev := NewEvent(zeTeam);
+    Ev.Slot := Slot;
+    Ev.I[0] := Team;
+    Push(Ev);
+  end;
+
+  { what ZS_Frame tells: bit 2 = the soldiers are read from the server's memory }
+  procedure BridgeEv(State: LongInt);
+  var
+    Ev: TZSEvent;
+  begin
+    Ev := NewEvent(zeBridge);
+    Ev.I[0] := State;
+    Push(Ev);
+  end;
+
+  { a bot came to life or died, read from its record }
+  procedure LifeEv(Slot, Alive: LongInt);
+  var
+    Ev: TZSEvent;
+  begin
+    Ev := NewEvent(zeLife);
+    Ev.Slot := Slot;
+    Ev.I[0] := Alive;
+    Push(Ev);
+  end;
+
+  { slot V dies by the hand of slot K }
+  procedure Dies(V: LongInt; K: LongInt = 1);
+  begin
+    KillEv(K, V, WEP_AK74, WEP_AK74, 100 + 200 * K, 100, 100 + 200 * V, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND, 0);
+  end;
+
+  { a spawn in a round that runs: the server kills the player in the same tick }
+  procedure Refused(S: LongInt);
+  begin
+    SpawnWith(S, WEP_AK74, WEP_SOCOM, 100 + 200 * S, 100);
+    KillEv(S, S, WEP_AK74, WEP_AK74, 100, 100, 100, 100, 0, 0, EF_A_ALIVE or EF_SERVER_KILL, 0);
+  end;
+
+  { the rounds since the last look: won and lost by Alice, Bob and Carl, the last stands of Alice }
+  procedure Rounds(const Name: string; W1, L1, Stand, W2, L2, W3, L3: LongInt);
+  var
+    S: LongInt;
+    Ok: Boolean;
+  begin
+    Ok := WaitProcessed;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      if Name <> '' then
+        Check(Name, Ok and (Prof(1)^.RoundsWins - Won[1] = W1) and (Prof(1)^.RoundsLose - Lost[1] = L1) and
+          (Prof(1)^.LastStand - Stands[1] = Stand) and (Prof(2)^.RoundsWins - Won[2] = W2) and
+          (Prof(2)^.RoundsLose - Lost[2] = L2) and (Prof(3)^.RoundsWins - Won[3] = W3) and
+          (Prof(3)^.RoundsLose - Lost[3] = L3));
+      for S := 1 to 3 do
+      begin
+        Won[S] := Prof(S)^.RoundsWins;
+        Lost[S] := Prof(S)^.RoundsLose;
+        Stands[S] := Prof(S)^.LastStand;
+      end;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+begin
+  CurTick := 7000;
+  for i := 1 to 2 do
+    LeaveEv(i);
+  MapAfter('dm_Left', GS_DM, 30, MF_SURVIVAL);
+  for i := 1 to 3 do
+    Join(i, TEAM_NONE);
+  CurTick := 7010;
+  SpawnAll(3);
+  CurTick := 7070;
+  TickEv(0, 0, 600);
+  Rounds('', 0, 0, 0, 0, 0, 0, 0);
+  CurTick := 7100;
+  Dies(2);
+  CurTick := 7200;
+  LeaveEv(3);
+  CurTick := 7260;
+  TickEv(0, 0, 599);
+  Rounds('a survival round: the last but one leaves the server - who still stands won it, who died before lost it',
+    1, 0, 0, 0, 1, 0, 0);
+  CurTick := 7300;
+  Dies(1);
+  CurTick := 7360;
+  TickEv(0, 0, 598);
+  Rounds('... a selfkill after it is no round', 0, 0, 0, 0, 0, 0, 0);
+
+  Join(3, TEAM_NONE);
+  CurTick := 7410;
+  SpawnAll(3);
+  CurTick := 7470;
+  TickEv(0, 0, 597);
+  CurTick := 7500;
+  Dies(2);
+  CurTick := 7600;
+  TeamEv(3, TEAM_SPEC);
+  CurTick := 7660;
+  TickEv(0, 0, 596);
+  CurTick := 7700;
+  Dies(1);
+  CurTick := 7760;
+  TickEv(0, 0, 595);
+  Rounds('... he goes to the spectators: he lost it too, and three in the round make a last stand', 1, 0, 1, 0, 1, 0, 1);
+
+  TeamEv(3, TEAM_NONE);
+  CurTick := 7810;
+  SpawnAll(3);
+  CurTick := 7870;
+  TickEv(0, 0, 594);
+  CurTick := 7900;
+  Dies(2);
+  CurTick := 8000;
+  Refused(2);
+  CurTick := 8100;
+  Dies(3);
+  CurTick := 8160;
+  TickEv(0, 0, 593);
+  Rounds('a respawn the server refuses: the player stays in the round he lost', 1, 0, 1, 0, 1, 0, 1);
+
+  LeaveEv(3);
+  CurTick := 8210;
+  SpawnAll(2);
+  CurTick := 8270;
+  TickEv(0, 0, 592);
+  Join(3, TEAM_NONE);
+  CurTick := 8310;
+  Refused(3);
+  CurTick := 8400;
+  Dies(2);
+  CurTick := 8460;
+  TickEv(0, 0, 591);
+  Rounds('who joins a round that runs takes no part in it', 1, 0, 0, 0, 1, 0, 0);
+
+  { a map starts, one stands alone: whoever leaves before the others spawn ends no round }
+  TeamEv(2, TEAM_SPEC);
+  CurTick := 8500;
+  MapBefore(0, 0, 0, 30);
+  MapAfter('dm_Left2', GS_DM, 30, MF_SURVIVAL);
+  CurTick := 8520;
+  SpawnAll(1);
+  CurTick := 8530;
+  LeaveEv(2);
+  CurTick := 8540;
+  SpawnWith(3, WEP_AK74, WEP_SOCOM, 700, 100);
+  CurTick := 8640;
+  Dies(3);
+  CurTick := 8700;
+  TickEv(0, 0, 600);
+  Rounds('a map starts: a spectator leaves while one stands alone, the round of the two who play counts',
+    1, 0, 0, 0, 0, 0, 1);
+  Join(2, TEAM_NONE);
+  CurTick := 8800;
+  MapBefore(0, 0, 0, 30);
+  MapAfter('dm_Left3', GS_DM, 30, MF_SURVIVAL);
+  CurTick := 8820;
+  SpawnAll(1);
+  CurTick := 8830;
+  TeamEv(2, TEAM_SPEC);
+  CurTick := 8840;
+  SpawnWith(3, WEP_AK74, WEP_SOCOM, 700, 100);
+  CurTick := 8940;
+  Dies(3);
+  CurTick := 9000;
+  TickEv(0, 0, 600);
+  Rounds('... the same when somebody goes to the spectators before his spawn', 1, 0, 0, 0, 0, 0, 1);
+
+  { teams, a bot against two humans, its life read from the server's memory: dead it does not stand }
+  CurTick := 9100;
+  MapBefore(0, 0, 0, 30);
+  LeaveEv(3);
+  MapAfter('tm_Bot', GS_TM, 30, MF_SURVIVAL);
+  TeamEv(1, TEAM_ALPHA);
+  TeamEv(2, TEAM_ALPHA);
+  JoinBot(7, 'Bot', TEAM_BRAVO);
+  BridgeEv(2);
+  for i := 0 to 1 do
+  begin
+    CurTick := 9110 + 200 * i;
+    SpawnAll(2);
+    LifeEv(7, 1);
+    CurTick := 9170 + 200 * i;
+    TickEv(0, 0, 600);
+    CurTick := 9200 + 200 * i;
+    Dies(7);
+    LifeEv(7, 0);
+    if i = 0 then
+    begin
+      Dies(1, 7);
+      Dies(2, 7);
+      CurTick := 9230;
+      TickEv(0, 0, 599);
+    end;
+  end;
+  MapBefore(0, 0, 0, 30);
+  BridgeEv(0);
+  for i := 1 to 2 do
+    LeaveEv(i);
+  LeaveEv(7);
+  Check('tm_Bot: played', WaitProcessed);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    M := Engine.DB.FindMap('tm_Bot', False);
+    Check('team survival, the life of a bot read from memory: a round nobody survived, and none cut by the map ' +
+      'change once its team lies dead', (M >= 0) and (Engine.DB.Maps[M].RoundsNoSurvivor = 1) and
+      (Engine.DB.Maps[M].RoundsMapChange = 0));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+end;
+
+{ ---------------- a /recompile in the middle of a match ---------------- }
+
+{ who is there came in long ago and plays the match that was counted; Engine is made again }
+procedure TestReloadCounts(const Root: AnsiString);
+var
+  Was, Is_: array[1..4] of LongInt;   { the map's joins, leaves and kicks, the sessions of the day }
+  Ev: TZSEvent;
+  i, Season: LongInt;
+  T0: Int64;
+  Done: Boolean;
+
+  procedure Seconds(Count: LongInt);
+  var
+    k: LongInt;
+  begin
+    for k := 1 to Count do
+    begin
+      Inc(CurTick, 60);
+      TickEv(0, 0, 500);
+    end;
+  end;
+
+  { the counters now; Added: how many of each since the last look }
+  function Added(J, L, K, S: LongInt): Boolean;
+  var
+    M: LongInt;
+  begin
+    Result := WaitProcessed;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      M := Engine.DB.FindMap('dm_Reload', False);
+      Is_[1] := Engine.DB.Maps[M].JoinGameCount;
+      Is_[2] := Engine.DB.Maps[M].LeaveGameCount;
+      Is_[3] := Engine.DB.Maps[M].KickedCount;
+      Is_[4] := Engine.DB.Server.Daily[High(Engine.DB.Server.Daily)].Sessions;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    Result := Result and (Is_[1] - Was[1] = J) and (Is_[2] - Was[2] = L) and (Is_[3] - Was[3] = K) and
+      (Is_[4] - Was[4] = S);
+    Was := Is_;
+  end;
+
+  function Matches(Slot: LongInt): LongInt;
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Result := 0;
+      if RecOf(Slot, 'dm_Reload') <> nil then
+        Result := RecOf(Slot, 'dm_Reload')^.Matches;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+begin
+  CurTick := 10000;
+  MapAfter('dm_Reload', GS_DM, 10, 0);
+  CurTick := 10010;
+  WaitProcessed;
+  Added(0, 0, 0, 0);
+  for i := 1 to 3 do
+    Join(i, TEAM_NONE);
+  SpawnAll(3);
+  Seconds(3);
+  Check('three come in: three joins of the map, three sessions of the day', Added(3, 0, 0, 3));
+  Check('... and one match each', (Matches(1) = 1) and (Matches(2) = 1) and (Matches(3) = 1));
+
+  Engine.Free;
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Pushed := 0;
+  Engine.Start;
+  Check('a /recompile', WaitReady);
+  CurTick := 10300;
+  MapAfter('dm_Reload', GS_DM, 10, MF_RUNNING);
+  for i := 1 to 3 do
+    Join(i, TEAM_NONE);
+  SpawnAll(3);
+  Seconds(3);
+  Check('... who is there does not come in again', Added(0, 0, 0, 0));
+  Check('... and plays the match that was counted', (Matches(1) = 1) and (Matches(2) = 1) and (Matches(3) = 1));
+  LeaveEv(2);
+  Check('... a leave counts for one who came before it', Added(0, 1, 0, 0));
+  Inc(CurTick, 60);
+  Join(4, TEAM_NONE);
+  Seconds(2);
+  Check('... a new player comes in, for the first time in this match', Added(1, 0, 0, 1) and (Matches(4) = 1));
+
+  { the same computer as a player on the server: kicked at once }
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.DuplicateHWID := 'kick';
+  LeaveCriticalSection(Engine.StateLock);
+  Ev := NewEvent(zeJoin);
+  Ev.Slot := 2;
+  Ev.S1 := 'Bob';
+  Ev.S2 := STEAMS[2];
+  Ev.S3 := 'HWMX1';
+  Ev.S4 := '10.9.0.2';
+  Ev.I[1] := 1;
+  Push(Ev);
+  Ev := NewEvent(zeLeave);
+  Ev.Slot := 2;
+  Ev.I[0] := 1;
+  Push(Ev);
+  Check('kicked at once for the same computer: no join and no leave of the map', Added(0, 0, 0, 0));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.DuplicateHWID := 'allow';
+  LeaveCriticalSection(Engine.StateLock);
+
+  Inc(CurTick, 60);
+  MapBefore(0, 0, 300, 10);
+  MapAfter('dm_Reload', GS_DM, 10, 0);
+  SpawnAll(1);
+  Seconds(3);
+  WaitProcessed;
+  Check('the next match counts again', (Matches(1) = 2) and (Matches(3) = 2));
+
+  { the season began while the clock of the computer was years ahead }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Season := Engine.DB.Server.SeasonId;
+    i := Length(Engine.DB.Seasons);
+    Engine.DB.Server.SeasonStart := Now + 0.5;
+    Engine.DB.Server.SeasonEnd := Now + 20;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Sleep(1500);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('a season that began a few hours ahead (another time zone) stays', (Season > 0) and
+      (Engine.DB.Server.SeasonStart > Now + 0.4));
+    Engine.DB.Server.SeasonStart := Now + 3400;
+    Engine.DB.Server.SeasonEnd := Now + 3430;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  T0 := MonoMs;
+  repeat
+    Sleep(50);
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Done := (Engine.DB.Server.SeasonStart <= Now) and (Engine.DB.Server.SeasonStart > Now - 1);
+      if Done then
+        Check('a season that began years ahead begins now and ends as one that begins today; its number stays, nothing ' +
+          'is archived', (Engine.DB.Server.SeasonEnd > Now) and (Engine.DB.Server.SeasonEnd < Now + 32) and
+          (Engine.DB.Server.SeasonId = Season) and (Length(Engine.DB.Seasons) = i));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  until Done or (MonoMs - T0 > 5000);
+  Check('... within seconds', Done);
+end;
+
 procedure TestEngine(const Root: AnsiString);
 var
   i, M, p, k: LongInt;
@@ -2948,6 +3327,7 @@ begin
   end;
 
   TestEngineFeats;
+  TestRoundLeavers;
 
   EnterCriticalSection(Engine.StateLock);
   try
@@ -2996,6 +3376,7 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+  TestReloadCounts(Root);
   Engine.Free;
 end;
 

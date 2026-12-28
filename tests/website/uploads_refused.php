@@ -5,10 +5,11 @@
 declare(strict_types=1);
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
 
+// a PHP without SQLite ends here: only then the folders, which the end of the test takes away
+$GLOBALS['db'] = new PDO('sqlite::memory:');
 $GLOBALS['dir'] = sys_get_temp_dir() . '/zs-uploads-' . bin2hex(random_bytes(6));
 mkdir($GLOBALS['dir'] . '/reviews', 0777, true);
 mkdir($GLOBALS['dir'] . '/jobs', 0777, true);
-$GLOBALS['db'] = new PDO('sqlite::memory:');
 $GLOBALS['db']->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $GLOBALS['db']->sqliteCreateFunction('UNHEX', static fn($v) => hex2bin((string) $v), 1);
 $GLOBALS['hidden_column'] = true;

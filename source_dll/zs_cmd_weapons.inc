@@ -2,7 +2,7 @@
 
 const
   WEAPON_METRICS: array[0..37] of TMetricDef = (
-    (Aliases: ' kills kill k '; Header: 'Kills'; Fmt: mfInt; Asc: False),                           { 0 }
+    (Aliases: ' kills kill k frags fragi '; Header: 'Kills'; Fmt: mfInt; Asc: False),               { 0 }
     (Aliases: ' deaths death d '; Header: 'Deaths'; Fmt: mfInt; Asc: False),
     (Aliases: ' kd kdr '; Header: 'K/D'; Fmt: mfDec2; Asc: False),
     (Aliases: ' shots shot '; Header: 'Shots'; Fmt: mfInt; Asc: False),
@@ -647,12 +647,13 @@ const
   C1: array[0..7] of LongInt = (5, 18, 14, 9, 9, 9, 10, 9);
 var
   Tokens, Heads: TStringArray;
+  Asked: TMetricAsk;
   Ids, Cand, Rows, PageRows: TIntArray;
   Widths: array[0..4] of LongInt;
   Totals: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
   k, f, n, Pages, First, NameW, WS: LongInt;
   AllKills: Int64;
-  Ignored, Canon, Title, Line: AnsiString;
+  Title, Line: AnsiString;
   SV: PServerRecords;
   Show: array[0..7] of Boolean;
 
@@ -682,32 +683,14 @@ begin
     Exit;
   end;
   Tokens := MetricTokens(Query, Page);
-  Ids := nil;
-  Ignored := '';
-  Canon := '';
+  Asked := Default(TMetricAsk);
   for k := 0 to High(Tokens) do
-  begin
-    f := MetricIndex(WEAPON_METRICS, Tokens[k]);
-    if f < 0 then
-    begin
-      if Ignored <> '' then
-        Ignored := Ignored + ', ';
-      Ignored := Ignored + Tokens[k];
-    end
-    else if Length(Ids) < 5 then
-    begin
-      SetLength(Ids, Length(Ids) + 1);
-      Ids[High(Ids)] := f;
-      if Canon <> '' then
-        Canon := Canon + ';';
-      Canon := Canon + Tokens[k];
-    end;
-  end;
+    TakeMetric(Asked, Tokens[k], MetricIndex(WEAPON_METRICS, Tokens[k]));
+  Ids := Asked.Ids;
   if Length(Ids) = 0 then
   begin
     Out(E, Slot, 'No valid weapon metric given.', CLR_BAD);
-    if Ignored <> '' then
-      Out(E, Slot, '[Note] Unknown: ' + Clip(Ignored, LINE_W - 16), CLR_HINT);
+    MetricNotes(E, Slot, Asked);
     TopWeaponsByHelp(E, Slot);
     Exit;
   end;
@@ -790,14 +773,14 @@ begin
     PageRows[High(PageRows)] := Cand[Rows[k]];
   end;
   WeaponNeedNote(E, Slot, SV, Totals, PageRows, Ids);
-  if Ignored <> '' then
-    Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(Ignored, LINE_W - 34), CLR_HINT);
+  MetricNotes(E, Slot, Asked);
   PageHint(E, Slot, Page, Pages, 'weapons');
-  Remember(E, Slot, QK_TOPWEAPONS, Canon, Page, Pages);
+  Remember(E, Slot, QK_TOPWEAPONS, Asked.Words, Page, Pages);
 end;
 
 { !topweapons [page]: the weapons by their kills; !topweapons <weapon> [page]: the players with
-  that weapon; a metric of the weapons (!topweapons acc) sorts them as !topweaponsby does. Only a
+  that weapon; a metric of the weapons (!topweapons acc) sorts them as !topweaponsby does. A whole name
+  of a weapon comes first, then a metric, then a weapon named roughly ("dist" is no fist). Only a
   real list counts toward the list limits. }
 procedure CmdTopWeapons(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; Admin: Boolean);
 var
@@ -820,19 +803,21 @@ begin
     Page := Max(1, StrToIntDef(Copy(T, p + 1, MaxInt), 1));
     T := Trim(Copy(T, 1, p - 1));
   end;
-  W := ResolveWeapon(T);
+  W := ResolveWeaponExact(T);
+  MetricPage := 1;
+  Tokens := MetricTokens(Rest, MetricPage);
+  if (W < 0) and (Length(Tokens) > 0) and (MetricIndex(WEAPON_METRICS, Tokens[0]) >= 0) then
+  begin
+    if HeavyAllowed(E, Slot, Admin) then
+      ListTopWeapons(E, Slot, Rest, 1);
+    Exit;
+  end;
+  if W < 0 then
+    W := ResolveWeapon(T);
   if W >= 0 then
   begin
     if HeavyAllowed(E, Slot, Admin) then
       ListWeaponPlayers(E, Slot, WepSlot(W), Page);
-    Exit;
-  end;
-  MetricPage := 1;
-  Tokens := MetricTokens(Rest, MetricPage);
-  if (W <> -3) and (Length(Tokens) > 0) and (MetricIndex(WEAPON_METRICS, Tokens[0]) >= 0) then
-  begin
-    if HeavyAllowed(E, Slot, Admin) then
-      ListTopWeapons(E, Slot, Rest, 1);
     Exit;
   end;
   Out(E, Slot, WeaponProblem(T, '!wep'), CLR_BAD);
@@ -1482,61 +1467,36 @@ begin
   Rest := Trim(Copy(S, i, MaxInt));
 end;
 
-{ the weapon metrics of a text, separated by space, comma or semicolon, each once and up to five as
-  !topweaponsby takes them; Unknown gets the words that are none, and with PlayerView ServerOnly the
+{ the weapon metrics of a text, as !topweaponsby takes them; with PlayerView ServerOnly gets the
   metrics an account does not have (ServerOnlyWeaponMetric) }
-function WeaponMetricIds(const Text: AnsiString; PlayerView: Boolean; out Unknown, ServerOnly: AnsiString): TIntArray;
+function ReadWeaponMetrics(const Text: AnsiString; PlayerView: Boolean; out ServerOnly: AnsiString): TMetricAsk;
 var
-  k, f, j: LongInt;
-  Cur: AnsiString;
-  Seen: Boolean;
+  Words: TStringArray;
+  k, f: LongInt;
 begin
-  Result := nil;
-  Unknown := '';
+  Result := Default(TMetricAsk);
   ServerOnly := '';
-  Cur := '';
-  for k := 1 to Length(Text) + 1 do
-    if (k > Length(Text)) or (Text[k] in [' ', ',', ';', #9]) then
+  Words := MetricWords(Text);
+  for k := 0 to High(Words) do
+  begin
+    f := MetricIndex(WEAPON_METRICS, Words[k]);
+    if PlayerView and (f >= 0) and ServerOnlyWeaponMetric(f) then
     begin
-      if Cur = '' then
-        Continue;
-      f := MetricIndex(WEAPON_METRICS, Cur);
-      if f < 0 then
-      begin
-        if Unknown <> '' then
-          Unknown := Unknown + ', ';
-        Unknown := Unknown + Cur;
-      end
-      else if PlayerView and ServerOnlyWeaponMetric(f) then
-      begin
-        if ServerOnly <> '' then
-          ServerOnly := ServerOnly + ', ';
-        ServerOnly := ServerOnly + Cur;
-      end
-      else if Length(Result) < 5 then
-      begin
-        Seen := False;
-        for j := 0 to High(Result) do
-          if Result[j] = f then
-            Seen := True;
-        if not Seen then
-        begin
-          SetLength(Result, Length(Result) + 1);
-          Result[High(Result)] := f;
-        end;
-      end;
-      Cur := '';
+      if ServerOnly <> '' then
+        ServerOnly := ServerOnly + ', ';
+      ServerOnly := ServerOnly + Words[k];
     end
     else
-      Cur := Cur + LowerCase(Text[k]);
+      TakeMetric(Result, Words[k], f);
+  end;
 end;
 
 { a text that names at least one weapon metric (of the server with not PlayerView) }
 function HasWeaponMetric(const Text: AnsiString; PlayerView: Boolean): Boolean;
 var
-  Unknown, ServerOnly: AnsiString;
+  ServerOnly: AnsiString;
 begin
-  Result := Length(WeaponMetricIds(Text, PlayerView, Unknown, ServerOnly)) > 0;
+  Result := Length(ReadWeaponMetrics(Text, PlayerView, ServerOnly).Ids) > 0;
 end;
 
 { !allweaponsby help and !serverweaponsby help: the metrics each of them takes }
@@ -1581,10 +1541,9 @@ begin
 end;
 
 { the metrics a weapon table by metrics left out, and why }
-procedure WeaponsByNotes(E: TZSEngine; Slot: LongInt; const Unknown, ServerOnly: AnsiString);
+procedure WeaponsByNotes(E: TZSEngine; Slot: LongInt; const Asked: TMetricAsk; const ServerOnly: AnsiString);
 begin
-  if Unknown <> '' then
-    Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(Unknown, LINE_W - 34), CLR_HINT);
+  MetricNotes(E, Slot, Asked);
   if ServerOnly <> '' then
     Out(E, Slot, '[Note] Counted for the whole server only (!serverweaponsby): ' + Clip(ServerOnly, LINE_W - 61), CLR_HINT);
 end;
@@ -1696,8 +1655,9 @@ end;
   !allweapons of one account, sorted by weapon metrics }
 procedure CmdAllWeaponsBy(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; ByRank: Boolean);
 var
-  Metrics, Who, Unknown, ServerOnly, Note: AnsiString;
-  Ids, Shown: TIntArray;
+  Metrics, Who, ServerOnly, Note: AnsiString;
+  Asked: TMetricAsk;
+  Shown: TIntArray;
   Idx, S: LongInt;
   P: PPlayerProfile;
   Shared: TPlayerProfile;
@@ -1709,11 +1669,11 @@ begin
     Exit;
   end;
   SplitMetricsWord(Rest, Metrics, Who);
-  Ids := WeaponMetricIds(Metrics, True, Unknown, ServerOnly);
-  if Length(Ids) = 0 then
+  Asked := ReadWeaponMetrics(Metrics, True, ServerOnly);
+  if Length(Asked.Ids) = 0 then
   begin
     Out(E, Slot, 'No valid weapon metric given.', CLR_BAD);
-    WeaponsByNotes(E, Slot, Unknown, ServerOnly);
+    WeaponsByNotes(E, Slot, Asked, ServerOnly);
     WeaponsByHelp(E, Slot, False);
     Exit;
   end;
@@ -1752,8 +1712,9 @@ begin
       Shown[High(Shown)] := S;
     end;
   end;
-  WeaponsByTable(E, Slot, 'All Weapons by ', ': ' + P^.ActiveName, Totals, Shown, Ids, WeaponServer(E), PLAYER_WCOLS, 0);
-  WeaponsByNotes(E, Slot, Unknown, ServerOnly);
+  WeaponsByTable(E, Slot, 'All Weapons by ', ': ' + P^.ActiveName, Totals, Shown, Asked.Ids, WeaponServer(E), PLAYER_WCOLS,
+    0);
+  WeaponsByNotes(E, Slot, Asked, ServerOnly);
   Out(E, Slot, 'Best first, "-" (no such value for the weapon) last. !allweaponsby help lists the metrics.', CLR_HINT);
   Footer(E, Slot, LINE_W);
 end;
@@ -1762,17 +1723,18 @@ end;
   metrics }
 procedure CmdServerWeaponsBy(E: TZSEngine; Slot: LongInt; const Rest: AnsiString);
 var
-  Unknown, ServerOnly: AnsiString;
-  Ids, Shown: TIntArray;
+  ServerOnly: AnsiString;
+  Asked: TMetricAsk;
+  Shown: TIntArray;
   Totals: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
   S: LongInt;
   AllKills: Int64;
 begin
-  Ids := WeaponMetricIds(Rest, False, Unknown, ServerOnly);
-  if Length(Ids) = 0 then
+  Asked := ReadWeaponMetrics(Rest, False, ServerOnly);
+  if Length(Asked.Ids) = 0 then
   begin
     Out(E, Slot, 'No valid weapon metric given.', CLR_BAD);
-    WeaponsByNotes(E, Slot, Unknown, ServerOnly);
+    WeaponsByNotes(E, Slot, Asked, ServerOnly);
     WeaponsByHelp(E, Slot, True);
     Exit;
   end;
@@ -1789,11 +1751,12 @@ begin
       Shown[High(Shown)] := S;
     end;
   if WeaponsAll(E) <> '' then
-    WeaponsByTable(E, Slot, 'All Weapons by ', ': all servers', Totals, Shown, Ids, WeaponServer(E), SERVER_WCOLS, AllKills)
+    WeaponsByTable(E, Slot, 'All Weapons by ', ': all servers', Totals, Shown, Asked.Ids, WeaponServer(E), SERVER_WCOLS,
+      AllKills)
   else
-    WeaponsByTable(E, Slot, 'All Weapons by ', ': the whole server', Totals, Shown, Ids, WeaponServer(E), SERVER_WCOLS,
+    WeaponsByTable(E, Slot, 'All Weapons by ', ': the whole server', Totals, Shown, Asked.Ids, WeaponServer(E), SERVER_WCOLS,
       AllKills);
-  WeaponsByNotes(E, Slot, Unknown, ServerOnly);
+  WeaponsByNotes(E, Slot, Asked, ServerOnly);
   Out(E, Slot, 'Best first, "-" (no such value for the weapon) last. !serverweaponsby help lists the metrics.', CLR_HINT);
   Footer(E, Slot, LINE_W);
 end;

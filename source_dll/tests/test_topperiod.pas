@@ -448,6 +448,13 @@ begin
   Run(0, '/topdayby foo;kills;bar');
   Check('unknown metrics beside a known one: the list and the note of !topby', Starts('Dave Bob Alice') and
     Has('[Note] Ignored unknown metric(s): foo, bar'));
+  Run(0, '/topdayby frags;kill;deaths;kd;hs;wins;time;fragi;foo 0');
+  Check('each metric once, the ones after the fifth named, 0 is the first page', Starts('Dave Bob Alice') and
+    Has('Top Today by Kills, Deaths, K/D, HS, Wins [Page 1/2]') and Has('[Note] Only 5 metrics: left out time') and
+    Has('[Note] Ignored unknown metric(s): foo') and Fits);
+  Run(0, '/zs_next');
+  Check('... and the next page has them all', Has('Top Today by Kills, Deaths, K/D, HS, Wins [Page 2/2]') and
+    not Has('[Note] Ignored') and Fits);
   Run(0, '/topdayby acc;finishes;kills');
   Check('a metric of !topby and one of climb servers: left out by name, with the reason', Starts('Dave Bob Alice') and
     Has('[Note] Left out: acc (all time only: !topby), finishes (climb servers only)') and Fits);

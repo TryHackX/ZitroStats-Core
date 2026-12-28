@@ -77,7 +77,7 @@ require_once __DIR__ . '/login_security.php';
 function login(string $name, string $pass): string
 {
     try {
-        $result = login_attempt(login_address($_SERVER['REMOTE_ADDR'] ?? ''),$name,$pass);
+        $result = login_attempt(login_address($_SERVER['REMOTE_ADDR'] ?? ''),$name,$pass,'',$blockedUntil);
     } catch (Throwable $e) {
         error_log('ZitroStats: login protection unavailable ('.get_class($e).')');
         http_response_code(503);
@@ -86,10 +86,11 @@ function login(string $name, string $pass): string
     if ($result !== 'ok') {
         if ($result === 'busy') { http_response_code(503); return t('auth_unavailable'); }
         if ($result === 'wait') { http_response_code(429); return t('login_wait'); }
-        if ($result === 'locked') http_response_code(429);
-        return t($result === 'locked' ? 'auth_blocked' : 'login_bad');
+        if ($result === 'locked') { http_response_code(429); return login_blocked_text($blockedUntil); }
+        return t('login_bad');
     }
     session_regenerate_id(true);
+    unset($_SESSION['captcha_due']['admin']);
     $_SESSION['admin'] = $name;
     $_SESSION['admin_since'] = $_SESSION['admin_seen'] = time();
     $_SESSION['admin_tag'] = admin_hash_tag($name);
@@ -106,7 +107,7 @@ function logout(): void
 // 7.5.3: the logout of the panel (its menu): the admin goes, a player signed in on the same browser stays
 function admin_logout(): void
 {
-    unset($_SESSION['admin'], $_SESSION['admin_since'], $_SESSION['admin_seen'], $_SESSION['admin_tag'], $_SESSION['reauth_fails']);
+    unset($_SESSION['admin'], $_SESSION['admin_since'], $_SESSION['admin_seen'], $_SESSION['admin_tag'], $_SESSION['reauth_fails'], $_SESSION['af_search']);
     session_regenerate_id(true);
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }

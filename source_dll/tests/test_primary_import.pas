@@ -1,7 +1,65 @@
 program test_primary_import;
+
+{ The files of a server that changes to Engine = mysql-primary arrive whole in the database, and the game starts
+  from it (with a settings.ini in the folder). tests/primary_store.py runs it: ZS_TEST_DIR is the folder of the
+  files, ZS_TEST_DB (zs_check_...), ZS_TEST_USER (the same name), ZS_TEST_PASSWORD and ZS_TEST_PORT the database.
+    test_primary_import make          files of a made-up server in the folder
+    test_primary_import <ServerID> }
+
 {$mode objfpc}{$H+}
 uses {$ifdef unix}cthreads,{$endif} Classes, SysUtils, zs_config, zs_types, zs_fields,
   zs_climbrec, zs_store, zs_primary, zs_util, zs_engine;
+
+{ a record of every kind and more, one part in the snapshot, the rest in the journal behind it }
+procedure MakeFiles(const Dir: AnsiString);
+var IO:TStoreIO; W:TStoreWriter; R:TStoreResult; P:PPlayerProfile; M:TMapProfile; S:TServerRecords;
+    A:TSeasonArchive; PM:PPlayerMapStats; CT:TClimbTime; CR:TClimbRunRec; I:LongInt;
+begin
+  IO:=TStoreIO.Create(Dir,'zitrostats.zsdb','zitrostats.journal');
+  W:=TStoreWriter.Create(IO,0);
+  W.BeginSnapshot(30,4,1);
+  ClearServer(S);
+  S.NextProfileID:=61; S.PeakOnlineCount:=9; S.Matchups[3,2]:=5;
+  W.SnapshotServer(S);
+  A:=Default(TSeasonArchive);
+  A.Id:=1; A.StartDate:=46000; A.EndDate:=46030;
+  SetLength(A.Entries,1);
+  A.Entries[0].Place:=1; A.Entries[0].ProfileId:=3; A.Entries[0].Name:='Player 3';
+  W.SnapshotSeason(A);
+  for I:=1 to 8 do begin
+    ClearMap(M);
+    M.ID:=I; M.MapName:='test_map_'+IntToStr(I); M.Kills:=I*10;
+    SetLength(M.Heat,1); M.Heat[0].Cell:=I; M.Heat[0].Kills:=I;
+    if I<=4 then W.SnapshotMap(M);
+  end;
+  for I:=1 to 60 do begin
+    if I=31 then begin
+      W.CommitSnapshot(1,'');
+      repeat Sleep(5) until IO.PollResult(R) and (R.Kind=sjSnapshotCommit);
+      if not R.Ok then raise Exception.Create(R.Message);
+      W.JournalMap(M);
+    end;
+    P:=NewProfile;
+    P^.ID:=I; P^.ActiveName:='Player '+IntToStr(I); P^.Kills:=I*3; P^.Points:=1000+I;
+    P^.Weapons[I mod WSLOT_COUNT].Kills:=I;
+    if I<=30 then W.SnapshotProfile(P^) else W.JournalProfile(P^);
+    FreeProfile(P);
+  end;
+  W.JournalDeleteProfile(5);
+  PM:=NewPlayerMap;
+  PM^.AccountId:=3; PM^.MapName:='test_map_1'; PM^.Kills:=9; PM^.TimePlayed:=600;
+  W.JournalPlayerMap(PM^);
+  Dispose(PM);
+  ClearClimbTime(CT);
+  CT.AccountId:=3; CT.MapName:='test_map_2'; CT.BestTicks:=2400; CT.BestRun:=1; CT.Finishes:=1; CT.Attempts:=4;
+  W.JournalClimbTime(CT);
+  ClearClimbRun(CR);
+  CR.RunId:=1; CR.AccountId:=3; CR.MapName:='test_map_2'; CR.Ticks:=2400; CR.PlayerName:='Player 3';
+  W.JournalClimbRun(CR);
+  W.Flush;
+  while not IO.Idle do Sleep(5);
+  W.Free; IO.Free;
+end;
 
 function Manifest(const St: TStoreState): TStringList;
 var I: LongInt;
@@ -25,6 +83,7 @@ var Cfg:TZSConfig; Dir:AnsiString; Store:TPrimaryStore; St:TStoreState; Info:TSt
     Before,After:TStringList; Engine:TZSEngine; Deadline:Int64; Profiles,Maps:LongInt;
 begin
   Dir:=GetEnvironmentVariable('ZS_TEST_DIR');
+  if (Dir<>'') and (ParamStr(1)='make') then begin MakeFiles(Dir); Exit; end;
   Cfg.MySQLHost:='127.0.0.1'; Cfg.MySQLPort:=StrToIntDef(GetEnvironmentVariable('ZS_TEST_PORT'),3306);
   Cfg.MySQLDatabase:=GetEnvironmentVariable('ZS_TEST_DB');
   Cfg.MySQLUser:=GetEnvironmentVariable('ZS_TEST_USER');

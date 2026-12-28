@@ -17,7 +17,8 @@ require_once __DIR__ . '/antifake_own.php';
 
 const AF_PAGE = 200;                 // accounts read from the source at a time
 const AF_GEO_PAGE = 500;
-const AF_PROFILES_EVERY = 600;       // the links to ZitroStats profiles of the accounts of the last 30 days (WWW-09)
+const AF_PROFILES_EVERY = 600;       // the links to ZitroStats profiles of the accounts of the last 30 days
+const AF_PROFILES_RETRY = 60;        // ... when they could not be read
 const AF_PROFILES_DAYS = 30;
 const AF_DAILY = 86400;
 const AF_TOTALS_EVERY = 60;
@@ -538,7 +539,7 @@ function af_index_write(AfWork $w, int $id, array $built, ?array $old, string $n
     foreach (afw_rows($w->dst, 'SELECT * FROM afx_visits WHERE account_id = ?', [$id]) as $r) $have[(int) $r['pos']] = $r;
     afw_sync($w, 'afx_visits', ['account_id', 'pos'], $built['visits'], $have);
     af_places_write($w, $id, $built['places']);
-    af_profiles_write($w, $id, $built['profiles']);
+    if ($built['profiles'] !== null) af_profiles_write($w, $id, $built['profiles']);
     if ($w->pubOn) af_public_write($w, $id, $built['public'], $now);
 }
 
@@ -613,32 +614,34 @@ function af_index_drop(AfWork $w, int $id): void
 
 // The profiles of the mapped ZitroStats servers, read once and kept for AF_PROFILES_EVERY seconds: by Steam account
 // (site_steam), by the key of a computer (steam_id 'H:' + md5 of the computer in capitals) and by name (any case).
+// 'failed': they could not be read. The links are then left as they are, and the state players_failed hides the list of
+// the last visitors: who hides the activity is known only by the links (af_public_state). It outlives a restart and goes
+// only when the links were made again (af_profiles_refresh).
 function af_players_snapshot(AfWork $w, bool $fresh = false): array
 {
-    if (!$fresh && $w->players !== null && $w->now() - $w->playersAt < AF_PROFILES_EVERY) return $w->players;
-    $snap = ['steam' => [], 'hkey' => [], 'name' => [], 'ok' => false];
+    if (!$fresh && $w->players !== null && $w->now() - $w->playersAt < ($w->players['failed'] ? AF_PROFILES_RETRY : AF_PROFILES_EVERY)) return $w->players;
+    $snap = ['steam' => [], 'hkey' => [], 'name' => [], 'failed' => false];
     try {
         $known = array_map('intval', array_column(afw_rows($w->dst, 'SELECT DISTINCT server_id FROM ' . afw_t($w, 'zs_players')), 'server_id'));
+        $w->map = af_server_map($w->cfg, $w->site, $known);
+        $servers = array_keys($w->map);
+        $rows = $servers ? afw_rows($w->dst, 'SELECT server_id, profile_id, name, site_steam, steam_id FROM ' . afw_t($w, 'zs_players')
+            . ' WHERE server_id IN (' . implode(', ', array_map('intval', $servers)) . ')') : [];
+        foreach ($rows as $r) {
+            $p = [(int) $r['server_id'], (int) $r['profile_id']];
+            $steam = trim((string) ($r['site_steam'] ?? ''));
+            if ($steam !== '' && $steam !== '0' && $steam !== 'S0') $snap['steam'][$steam][] = $p;
+            $key = (string) ($r['steam_id'] ?? '');
+            if (strncmp($key, 'H:', 2) === 0) $snap['hkey'][$key][] = $p;
+            $snap['name'][af_name_key((string) $r['name'])][] = $p;
+        }
     } catch (PDOException $e) {
-        $known = [];
-    }
-    $w->map = af_server_map($w->cfg, $w->site, $known);
-    $servers = array_keys($w->map);
-    if ($servers) {
-        try {
-            $rows = afw_rows($w->dst, 'SELECT server_id, profile_id, name, site_steam, steam_id FROM ' . afw_t($w, 'zs_players')
-                . ' WHERE server_id IN (' . implode(', ', array_map('intval', $servers)) . ')');
-            foreach ($rows as $r) {
-                $p = [(int) $r['server_id'], (int) $r['profile_id']];
-                $steam = trim((string) ($r['site_steam'] ?? ''));
-                if ($steam !== '' && $steam !== '0' && $steam !== 'S0') $snap['steam'][$steam][] = $p;
-                $key = (string) ($r['steam_id'] ?? '');
-                if (strncmp($key, 'H:', 2) === 0) $snap['hkey'][$key][] = $p;
-                $snap['name'][af_name_key((string) $r['name'])][] = $p;
-            }
-            $snap['ok'] = true;
-        } catch (PDOException $e) {
-            $w->log('the profiles of ZitroStats cannot be read (' . af_error_text($e) . '): no links to profiles');
+        $snap['failed'] = true;
+        // the servers known until now
+        $w->map = af_server_map($w->cfg, $w->site, array_keys($w->map));
+        if (af_xstate($w, 'players_failed', 0) === 0) {
+            $w->log('the profiles of ZitroStats cannot be read (' . af_error_text($e) . '): the links to them stay, the list of last visitors is hidden until they can');
+            af_xstate_set($w, 'players_failed', 1);
         }
     }
     $w->players = $snap;
@@ -652,11 +655,12 @@ function af_name_key(string $name): string
 }
 
 // The profiles of one account, server by server the surest way there is: 1 by its Steam accounts; for an account
-// without Steam 2 by its computers; else 3 by the name it uses now (only to hide, never shown as a link).
-function af_profiles_for(AfWork $w, int $id, array $rec, string $name): array
+// without Steam 2 by its computers; else 3 by the name it uses now (only to hide, never shown as a link). null: the
+// profiles cannot be read now.
+function af_profiles_for(AfWork $w, int $id, array $rec, string $name): ?array
 {
     $snap = af_players_snapshot($w);
-    if (!$snap['ok']) return [];
+    if ($snap['failed']) return null;
     $found = [];
     $add = static function (array $list, int $how) use (&$found): void {
         foreach ($list as [$sid, $pid]) {
@@ -688,13 +692,15 @@ function af_profiles_for(AfWork $w, int $id, array $rec, string $name): array
     return $out;
 }
 
-// WWW-09: every AF_PROFILES_EVERY seconds the links of the accounts of the last 30 days are made again (a profile made
-// after the account, a Steam account linked later)
-function af_profiles_refresh(AfWork $w, bool $all = false): int
+// Every AF_PROFILES_EVERY seconds the links of the accounts of the last 30 days are made again (a profile made
+// after the account, a Steam account linked later) - of all accounts after the profiles could not be read, the accounts
+// indexed meanwhile have none. null: they still cannot be read.
+function af_profiles_refresh(AfWork $w): ?int
 {
     [$now, $epoch] = $w->dbNow();
     $since = gmdate('Y-m-d H:i:s', (int) af_unix($now) - AF_PROFILES_DAYS * 86400);
-    af_players_snapshot($w, true);
+    $all = af_xstate($w, 'players_failed', 0) > 0;
+    if (af_players_snapshot($w, true)['failed']) return null;
     $ids = array_map('intval', array_column(afw_rows($w->dst, 'SELECT id FROM afx_accounts WHERE state = 0'
         . ($all ? '' : ' AND last_played >= ?'), $all ? [] : [$since]), 'id'));
     $changed = 0;
@@ -707,6 +713,7 @@ function af_profiles_refresh(AfWork $w, bool $all = false): int
             if (!$rec['ok'] || af_profile_empty($rec) || af_is_technical($rec)) continue;
             $cp = af_codepage_of($w, (int) $row['updated_by']);
             $want = af_profiles_for($w, (int) $row['id'], $rec, af_shown(af_db_text($rec['head']['name'], $cp, 64)));
+            if ($want === null) return null;
             $before = $w->writes;
             $w->dst->beginTransaction();
             try {
@@ -719,6 +726,7 @@ function af_profiles_refresh(AfWork $w, bool $all = false): int
             if ($w->writes > $before) $changed++;
         }
     }
+    af_xstate_set($w, 'players_failed', 0);
     return $changed;
 }
 
@@ -972,9 +980,9 @@ function af_index_due(AfWork $w, array $opt, bool $rewound): void
         af_xstate_set($w, 'totals_at', $now);
     }
     af_jobs_run($w);
-    if ($now - af_xstate($w, 'profiles_at', 0) >= AF_PROFILES_EVERY) {
-        af_profiles_refresh($w);
-        af_xstate_set($w, 'profiles_at', $now);
+    // after a failed reading as soon as the profiles can be read (af_players_snapshot tries every minute)
+    if (af_xstate($w, 'players_failed', 0) > 0 ? !af_players_snapshot($w)['failed'] : $now - af_xstate($w, 'profiles_at', 0) >= AF_PROFILES_EVERY) {
+        if (af_profiles_refresh($w) !== null) af_xstate_set($w, 'profiles_at', $now);
     }
     if ($rewound || $now - af_xstate($w, 'daily_at', 0) >= AF_DAILY || !empty($opt['daily'])) {
         af_index_daily($w);
@@ -1056,8 +1064,8 @@ function af_public_state(AfWork $w): void
     $map = $w->map;
     $settings = [];
     foreach ($map as $af) $settings[] = isset($w->servers[$af]) ? af_settings_values($w->servers[$af]['settings'] ?? null) : [];
-    // shown only once the set is whole (af_public_fill)
-    $visitors = $w->pubOn && af_xstate($w, 'pub_filled', 0) === 1 ? 1 : 0;
+    // shown only once the set is whole (af_public_fill) and while the links to the profiles are known
+    $visitors = $w->pubOn && af_xstate($w, 'pub_filled', 0) === 1 && af_xstate($w, 'players_failed', 0) === 0 ? 1 : 0;
     $rows = (int) ($site['visitors_rows'] ?? 100);
     foreach ($settings as $s) {
         if (isset($s['LastVisitsRows']) && (int) $s['LastVisitsRows'] > 0) $rows = min($rows, (int) $s['LastVisitsRows']);

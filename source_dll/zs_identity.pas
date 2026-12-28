@@ -47,6 +47,8 @@ type
     Name, Steam, Hwid, IP: AnsiString;
     JoinTime: Double;
     SteamDeadline: Double;   { > 0 while waiting for Steam: no account yet }
+    RetryAt: Double;         { > 0: the account was busy, it is asked for again then }
+    OffWhy: AnsiString;      { why the session has no account, as the player read it ('' = none of these reasons) }
     ProfileId: LongInt;      { 0 = no account in this session }
     CreatedId: LongInt;      { account created for this session }
     StatsEnabled: Boolean;
@@ -91,6 +93,7 @@ type
   public
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt); virtual; abstract;
     procedure Audit(const Text: AnsiString); virtual; abstract;
+    procedure WriteServer(const Text: AnsiString); virtual; abstract;
     procedure ForceSpectator(Slot: LongInt); virtual; abstract;
     { put a player we moved to the spectators back into the game (the balance picks the team) }
     procedure ReturnToGame(Slot: LongInt); virtual; abstract;
@@ -108,8 +111,12 @@ type
   end;
 
   TIdentityManager = class
-  private
+  protected
     FDirectory:TAccountDirectory;
+  private
+    { why the shared accounts did not answer last and when that was; the reasons the console heard of, one a line }
+    FDirectoryError, FDirectorySaid: AnsiString;
+    FDirectoryErrorAt: Double;
     FDB: TStatsDB;
     FCfg: PZSConfig;
     FHost: TIdentityHost;
@@ -128,6 +135,7 @@ type
     function WebCodeTries(ProfileId: LongInt; Add: Boolean): LongInt;
     procedure ClearWebCodeTries(ProfileId: LongInt);
     procedure MailNewDay;
+    procedure DirectoryFailed(const Why: AnsiString);
     function RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
     function SaveCredentials(Index,Slot:LongInt;const Auth:TAccountAuth;const Hash,Salt:AnsiString;
       Iterations:LongInt;const Email:AnsiString; Administrator:Boolean=False):Boolean;
@@ -180,6 +188,8 @@ type
     constructor Create(DB: TStatsDB; Cfg: PZSConfig; Host: TIdentityHost);
     destructor Destroy; override;
     procedure OpenDirectory(const Epoch:AnsiString);
+    { why the shared accounts do not answer now, '' = they do, or nobody asked them for a minute }
+    function DirectoryError: AnsiString;
     procedure Join(Slot: LongInt; const Name, Steam, Hwid, IP: AnsiString; Human: Boolean);
     procedure SteamAuth(Slot: LongInt; const Steam: AnsiString);
     procedure SteamAuthFailed(Slot: LongInt);
@@ -338,6 +348,29 @@ begin
   FDirectory.Bootstrap(FDB,Epoch);
 end;
 
+{ a waiting player asks again every 5 seconds: the console hears every reason once, again after an hour without any }
+procedure TIdentityManager.DirectoryFailed(const Why: AnsiString);
+begin
+  if NowT - FDirectoryErrorAt > 1 / 24 then
+    FDirectorySaid := '';
+  FDirectoryErrorAt := NowT;
+  { the reason of the try before still holds }
+  if Why = DIRECTORY_WAITS then
+    Exit;
+  FDirectoryError := Why;
+  if Pos(#10 + Why + #10, #10 + FDirectorySaid) > 0 then
+    Exit;
+  FDirectorySaid := FDirectorySaid + Why + #10;
+  FHost.WriteServer('[ZitroStats] the shared accounts do not answer: ' + Why);
+end;
+
+function TIdentityManager.DirectoryError: AnsiString;
+begin
+  Result := '';
+  if NowT - FDirectoryErrorAt < 1 / 1440 then
+    Result := FDirectoryError;
+end;
+
 function TIdentityManager.RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
 var P:PPlayerProfile; Changed:Boolean; Slot:LongInt;
 begin
@@ -346,7 +379,7 @@ begin
   P:=FDB.Profiles[Index];
   if (FDirectory=nil) or IsRealSteam(P^.ActiveSteam) then Exit(True);
   try Auth:=FDirectory.Resolve(P^);
-  except on E:Exception do Exit(False); end;
+  except on E:Exception do begin DirectoryFailed(E.Message); Exit(False); end; end;
   Changed:=(not SameText(P^.PassHash,Auth.Hash)) or (not SameText(P^.PassSalt,Auth.Salt))
     or ((Auth.Hash<>'') and (P^.PassIter<>Auth.Iterations));
   if Changed or (P^.Email<>Auth.Email) or (P^.EmailVerified<>(Auth.Email<>'')) then begin
@@ -375,7 +408,7 @@ function TIdentityManager.SaveCredentials(Index,Slot:LongInt;const Auth:TAccount
 begin
   if FDirectory=nil then Exit(True);
   try Result:=FDirectory.Change(FDB.Profiles[Index]^,Auth,Hash,Salt,Iterations,Email,Administrator);
-  except on E:Exception do Result:=False; end;
+  except on E:Exception do begin DirectoryFailed(E.Message); Result:=False; end; end;
   if not Result then begin
     if Slot>0 then Tell(Slot,'Account update unavailable or changed elsewhere. Please retry.',CLR_BAD)
     else FHost.Audit('Shared account update refused (network policy, changed account or SQL unavailable).');
@@ -567,13 +600,15 @@ var
 begin
   S := @Slots[Slot];
   S^.SteamDeadline := 0;
+  S^.RetryAt := 0;
   if IsRealSteam(S^.Steam) then
   begin
     Ghost := FDB.IndexOfId(S^.CreatedId);
     Target := FDB.IndexOfSteam(S^.Steam);
     if FDB.Valid(Target) and InUseByOther(Target, Slot) then
     begin
-      Unbind(Slot, 'This Steam account is already playing here - statistics are off for this session.');
+      Unbind(Slot, 'This Steam account is already playing here - statistics are off until it leaves.');
+      S^.RetryAt := NowT + 5 / DAY_SECONDS;
       Exit;
     end;
     if not FDB.Valid(Target) then
@@ -605,7 +640,8 @@ begin
   Target := HwidAccount(Slot, Busy, Hint);
   if Busy then
   begin
-    Unbind(Slot, 'The account of this computer is already playing here - statistics are off for this session.');
+    Unbind(Slot, 'The account of this computer is already playing here - statistics are off until it leaves.');
+    S^.RetryAt := NowT + 5 / DAY_SECONDS;
     Exit;
   end;
   if not FDB.Valid(Target) then
@@ -617,7 +653,7 @@ begin
   end;
   P := FDB.Profiles[Target];
   if not RefreshAccount(Target,A) then begin
-    Unbind(Slot,'Waiting for the shared account database.');
+    Unbind(Slot,'The account database does not answer: your statistics are off now and start by themselves.');
     S^.SteamDeadline:=NowT+5/DAY_SECONDS;
     Exit;
   end;
@@ -638,8 +674,10 @@ begin
   S^.Locked := False;
   if OldId <> 0 then
     FHost.SessionProfileChanged(Slot, OldId, 0);
-  if Why <> '' then
+  { said once, not at every new try }
+  if (Why <> '') and (Why <> S^.OffWhy) then
     Tell(Slot, Why, CLR_WARN);
+  S^.OffWhy := Why;
 end;
 
 procedure TIdentityManager.Bind(Slot, Index: LongInt; Authenticated: Boolean);
@@ -667,6 +705,11 @@ begin
     UpdateIdentity(Slot, Index);
   if OldId <> S^.ProfileId then
     FHost.SessionProfileChanged(Slot, OldId, S^.ProfileId);
+  { a locked account reads the request to log in instead (Tick) }
+  if (S^.OffWhy <> '') and S^.StatsEnabled then
+    Tell(Slot, 'Your statistics are on again.', CLR_GOOD);
+  S^.OffWhy := '';
+  S^.RetryAt := 0;
 end;
 
 procedure TIdentityManager.UpdateIdentity(Slot, Index: LongInt);
@@ -781,8 +824,8 @@ begin
         Continue;
       FinalizeSlot(Slot);
     end
-    else if (S^.ProfileId > 0) and (ProfileIndex(Slot) < 0) then
-      FinalizeSlot(Slot); { the account was removed while the player was online }
+    else if ((S^.ProfileId > 0) and (ProfileIndex(Slot) < 0)) or ((S^.RetryAt > 0) and (NowT >= S^.RetryAt)) then
+      FinalizeSlot(Slot); { the account was removed while the player was online, or a busy one may be free by now }
     if (FDirectory<>nil) and (S^.ProfileId>0) and not IsRealSteam(S^.Steam) and
       (MonoMs>=S^.NextDirectoryCheck) then begin
       S^.NextDirectoryCheck:=MonoMs+10000;
@@ -2047,7 +2090,13 @@ begin
     Target := Cur
   else
     Target := -1;
-  if not RefreshAccount(Target,A) or not IsRegistered(FDB.Profiles[Target]^) or IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) then
+  if FDB.Valid(Target) and not RefreshAccount(Target,A) then
+  begin
+    Tell(Slot,'Shared account database unavailable. Retry in a moment.',CLR_WARN);
+    Exit;
+  end;
+  if not FDB.Valid(Target) or not IsRegistered(FDB.Profiles[Target]^) or
+     IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) then
   begin
     Tell(Slot, 'No registered account found. Usage: /forgotpass <#id>', CLR_BAD);
     Exit;

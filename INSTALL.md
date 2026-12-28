@@ -1,8 +1,22 @@
-# ZitroStats 7.18.0 installation and upgrade guide
+# ZitroStats 7.19.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.18.0 to 7.19.0
+
+The game library, `main.pas`, the website and two of the server's tools change (the console shows `[ZitroStats] 7.19.0 started`). The script API stays 30, there are no new tables or columns, and an old `settings.ini` works as it is. From 7.17.2 or older, follow the earlier sections first.
+
+1. Stop the game server. Replace `main.pas` and the library (`zitrostats_dll.dll` on Windows, `zitrostats_dll.so` on Linux) from the same release, delete `main.psb` if there is one, start the server and check the line `[ZitroStats] 7.19.0 started` (a `WARNING: the library` line means the two come from different releases).
+2. Replace the website files as in [Updating just the website](#updating-just-the-website). Restart the mail worker (`zitrostats-mail`) and the AntiFake worker (`zitrostats-antifake`), which load the website's code, and reload PHP-FPM. Signing in lasts a day now: set `session.gc_maxlifetime = 86400` in `php.ini` too, or give the website a `session.save_path` of its own, because Debian empties the default folder by the value in `php.ini`.
+3. If you use them, replace `tools/server_monitor.py` and `tools/climb_wr_webhook.py`; the unit of the monitor needs `TimeoutStartSec=240`.
+4. With `Engine = mysql-primary` make a new backup (`/zs_backup`): the ones made by older releases may lack what changed while they were written.
+5. If you like, add `ReplayKeepDays` to `[Climb]` (0-3650 days, 0 = always, the default): once a day the replays and the cut demos of older runs go, except the best times, the records of a map, runs that wait for a check and rejected runs.
+
+**What changes for players.** The replay of every finished Climb run is kept, so when a better run is rejected the one before it is there again. Who is on the server reads what became of their run, with the reason and the time that counts now, and after a slower finish the place they keep. When the account is still held by a lost connection, the statistics start by themselves a few seconds after it is gone. In survival rounds without teams the last one standing wins also when the others left. The live chat of the website keeps its last lines over map changes and restarts, for seven days at most.
+
+**What changes for admins.** `/climb_delrun <run>` and `/climb_cp clear` show first what would go and act with `yes` at the end. `/climb_type`, `/climb_tier`, `/climb_ranked` and `/climb_mintime` take the whole name of a map only. `/climb_ghost` says what the ghost waits for. The daily report names a group of accounts once and not every day; the first report after the update lists the groups it had left out until now. **Admin → Server data → Merge accounts** shows both accounts before anything is merged. The files of `Example-configs/` hold only what a kind of server needs: write their lines into your `settings.ini` instead of replacing it.
 
 ## Upgrade from 7.17.2 to 7.18.0
 
@@ -462,6 +476,8 @@ Specify `--host`, `--port`, `--database` and `--user` on the game command for no
 
 Point the HTTPS virtual host at the installed website. On Linux give the PHP worker read access to config.php and admins.php and write access to the private web state directory. On Windows grant equivalent ACLs to the web service identity. Apache must honor the supplied .htaccess. With nginx expose only index.php and assets/. Do not expose game or exchange directories over HTTP. Add additional ServerIDs under **Admin → Servers** and configure server_asset_dirs per instance when they use different map revisions. The admin login is at index.php?p=login.
 
+The website keeps the file of a session for a day (`session.gc_maxlifetime`), so a player stays signed in as long. Debian empties PHP's default session folder by the value in `php.ini` (its task `sessionclean`): set `session.gc_maxlifetime = 86400` there too, or give the website a `session.save_path` of its own.
+
 **Archive server.** Add `--pack-server` to either `install.py web` command to let `tools/pack_server.py` send the archives of All maps instead of PHP (see [Upgrade from 7.1.0 to 7.2.0](#upgrade-from-710-to-720)). The installer then sets `pack_server` in `config.php`, points the site's `.htaccess` at its port (`--pack-port`, 8093 by default), writes `tools/zitrostats-pack.service` for this site with `--pack-user` (the user of the website's PHP, `www-data` by default) and prints the commands that enable it. Without the option PHP sends the archives and nothing else changes.
 
 **Mail worker.** Add `--mail-worker` to `install.py web` on Linux to fill in `tools/zitrostats-mail.service` for this site: the user of the website's PHP (`--php-user`, else `--pack-user`), the full path of PHP (`--php /usr/bin/php`), the site and its private data directory; the installer prints the commands that enable it. The worker sends the e-mails of the game servers (`[Mail] Method = website`, which `install.py game` writes for a game with a database) and the members' notification e-mails. Without the option run `php tools/mail-worker.php --once` every minute as the website's user. Set the sender in **Admin → Mail** either way.
@@ -628,6 +644,7 @@ It does not remove the places of the addresses (`af_db_geo`: no person in them; 
 
 - Open a known map, a run, the run list and the admin review queue. Click a pending time and its comparison record. The two links identify different runs when a previous approved record exists.
 - Play a replay and check the view counter. Web playback is deduplicated for 30 minutes per viewer and run. Offline playback of a downloaded demo cannot be counted. Run reports are managed in **Admin → Reports**.
+- On Linux, restart the game server when the clocks change to summer or winter time (in Europe the last Sunday of March and of October, the next time in the night of 27 to 28 March 2027): the library reads the difference to UTC at its start. A weekly restart on Sunday morning does it by itself.
 - Test the rotation with a small copy first. Check the ZIP manifest, confirm a known map loads and verify that the panel reports the edit as loaded. Preserve game files, configuration, SQL data, private web state and pending submissions in backups.
 - With two player accounts, write a comment under a run and answer it from the other account (the first one gets a notification), send a message to the other account and report it: the report waits in **Moderation → Content reports**.
 - With AntiFake connected: **AntiFake → System** shows the database, every table with its rights and the worker running; the card of a known account has the number and the names `/statusa` shows in the game; the archive is not paused.

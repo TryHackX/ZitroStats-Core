@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.18.0
+## ZitroStats 7.19.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,20 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.18.0 do 7.19.0
+
+Zmieniają się biblioteka gry, `main.pas`, strona i dwa narzędzia serwera (konsola pokazuje `[ZitroStats] 7.19.0 started`). API skryptu zostaje 30, nie ma nowych tabel ani kolumn, a stary `settings.ini` działa bez zmian. Z 7.17.2 lub starszej najpierw wcześniejsze sekcje.
+
+1. Zatrzymaj serwer gry. Wymień `main.pas` i bibliotekę (`zitrostats_dll.dll` w Windows, `zitrostats_dll.so` w Linuksie) z tego samego wydania, usuń `main.psb`, jeśli jest, uruchom serwer i sprawdź linię `[ZitroStats] 7.19.0 started` (linia `WARNING: the library` oznacza, że pliki są z różnych wydań).
+2. Wymień pliki strony. Uruchom ponownie proces poczty (`zitrostats-mail`) i proces AntiFake (`zitrostats-antifake`), bo wczytują kod strony, i przeładuj PHP-FPM. Zalogowanie trwa teraz dobę: ustaw `session.gc_maxlifetime = 86400` także w `php.ini` albo daj stronie własny `session.save_path`, bo Debian czyści domyślny katalog według wartości z `php.ini`.
+3. Jeśli ich używasz, wymień `tools/server_monitor.py` i `tools/climb_wr_webhook.py`; jednostka monitora potrzebuje `TimeoutStartSec=240`.
+4. Przy `Engine = mysql-primary` zrób nową kopię (`/zs_backup`): kopiom ze starszych wydań może brakować tego, co zmieniło się w trakcie ich zapisu.
+5. Jeśli chcesz, dopisz do `[Climb]` klucz `ReplayKeepDays` (0-3650 dni, 0 = zawsze, tak jest domyślnie): raz dziennie znikają powtórki i wycięte dema starszych runów, oprócz najlepszych czasów, rekordów mapy, runów czekających na decyzję i odrzuconych.
+
+**Co się zmienia dla graczy.** Powtórka każdego ukończonego runu na Climbie zostaje, więc gdy lepszy run zostanie odrzucony, wraca poprzedni. Kto jest na serwerze, czyta, co stało się z jego runem, z powodem i czasem, który teraz się liczy, a po wolniejszym ukończeniu miejsce, które zachowuje. Gdy konto trzyma jeszcze zerwane połączenie, statystyki włączają się same kilka sekund po jego zniknięciu. W rundach survival bez drużyn ostatni żywy gracz wygrywa także wtedy, gdy reszta wyszła. Czat na żywo na stronie zachowuje ostatnie linie po zmianie mapy i po restarcie, najwyżej przez siedem dni.
+
+**Co się zmienia dla administracji.** `/climb_delrun <run>` i `/climb_cp clear` najpierw pokazują, co zniknie, a działają z `yes` na końcu. `/climb_type`, `/climb_tier`, `/climb_ranked` i `/climb_mintime` przyjmują tylko całą nazwę mapy. `/climb_ghost` mówi, na co czeka duch. Raport dzienny wymienia grupę kont raz, a nie codziennie; pierwszy raport po aktualizacji pokaże grupy, które dotąd pomijał. **Admin → Dane serwera → Połącz konta** pokazuje oba konta, zanim cokolwiek połączy. Pliki w `Example-configs/` zawierają tylko to, czego potrzebuje dany rodzaj serwera: przepisz ich linie do swojego `settings.ini` zamiast go zastępować.
 
 ## Aktualizacja z 7.17.2 do 7.18.0
 
@@ -510,7 +524,7 @@ Opcja `--pack-server` sprawia, że archiwa zakładki „Wszystkie mapy” wysył
 
 **Robot poczty.** Opcja `--mail-worker` w `install.py web` na Linuxie uzupełnia dla tej strony `tools/zitrostats-mail.service`: użytkownika PHP strony (`--php-user`, inaczej `--pack-user`), pełną ścieżkę PHP (`--php /usr/bin/php`), stronę i jej prywatny katalog danych; instalator wypisze polecenia, które go włączają. Robot wysyła e-maile serwerów gry (`[Mail] Method = website`, które `install.py game` zapisuje dla gry z bazą) i powiadomienia e-mail członków. Bez tej opcji uruchamiaj `php tools/mail-worker.php --once` co minutę jako użytkownik strony. W obu przypadkach ustaw nadawcę w **Admin → Poczta**. Pełna lista wymagań jest w [REQUIREMENTS.md](REQUIREMENTS.md).
 
-4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij.
+4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij. Strona trzyma plik sesji przez dobę (`session.gc_maxlifetime`), więc tyle trwa zalogowanie gracza. Debian czyści domyślny folder sesji PHP według wartości z `php.ini` (zadanie `sessionclean`): ustaw tam też `session.gc_maxlifetime = 86400` albo daj stronie własny `session.save_path`.
 5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.
 
 **Pierwsze ustawienia w panelu**

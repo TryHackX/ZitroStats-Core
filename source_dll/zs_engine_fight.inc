@@ -189,8 +189,8 @@ end;
   distance, and the flight follows from it. A shot nobody saw (bots report no shots, the stationary
   gun is not followed) is worked out from the bullet (Est, LfBulletFlight): its velocity at the hit
   and the shooter's own velocity, which went into it at the shot - a dead shooter's body says
-  nothing of that. Nothing for a blade, a hit of his own or no weapon; no flight for what does not
-  fly straight (explosions, flames, a thrown knife). }
+  nothing of that; no flight then for what does not fly straight (explosions, a thrown knife).
+  Nothing for a blade, a hit of his own or no weapon, and never a flight for a flame. }
 procedure FightShot(E: TZSEngine; var Ev: TZSEvent; S, W, Tick: LongInt; out Dist, Flight: Single; out Est: Boolean);
 var
   HX, HY, BVX, BVY, SX, SY, SVX, SVY, Ticks: Single;

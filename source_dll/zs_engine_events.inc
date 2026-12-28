@@ -59,6 +59,8 @@ begin
   Extra[S].VisitOld := E.Tick = FScriptTick;
   if Extra[S].VisitOld then
     FPlayersTold := True;
+  { their way in was counted when they came }
+  Extra[S].JoinCounted := Extra[S].VisitOld;
   if E.I[0] <> TEAM_SPEC then
     VisitStage(S, VST_TEAM);
 
@@ -75,18 +77,22 @@ begin
     Live[S].SessionStartPoints := DB.Profiles[Idx]^.Points;
     Live[S].MatchStartPoints := DB.Profiles[Idx]^.Points;
   end;
-  M := Match.MapIndex;
-  if (M >= 0) and (M < DB.MapCount) then
+  if not Extra[S].JoinCounted then
   begin
-    { Spec Joins counts switches to the spectators, not the way a player arrives }
-    Inc(DB.Maps[M].JoinGameCount);
-    DB.TouchMap(M);
-  end;
-  D := DailyEntry;
-  if D >= 0 then
-  begin
-    Inc(DB.Server.Daily[D].Sessions);
-    DB.TouchServer;
+    Extra[S].JoinCounted := True;
+    M := Match.MapIndex;
+    if (M >= 0) and (M < DB.MapCount) then
+    begin
+      { Spec Joins counts switches to the spectators, not the way a player arrives }
+      Inc(DB.Maps[M].JoinGameCount);
+      DB.TouchMap(M);
+    end;
+    D := DailyEntry;
+    if D >= 0 then
+    begin
+      Inc(DB.Server.Daily[D].Sessions);
+      DB.TouchServer;
+    end;
   end;
   UpdatePeakOnline;
 end;
@@ -135,7 +141,8 @@ begin
       DB.NoteName(Idx, Live[S].Name, False, Extra[S].PlaySeconds, Extra[S].SpecSeconds, Cfg.NameHistoryLimit);
     end;
     M := Match.MapIndex;
-    if (M >= 0) and (M < DB.MapCount) then
+    { nobody leaves who never came in: kicked at once for a computer or an address already here (CheckDuplicate) }
+    if Extra[S].JoinCounted and (M >= 0) and (M < DB.MapCount) then
     begin
       Inc(DB.Maps[M].LeaveGameCount);
       if E.I[0] <> 0 then
@@ -150,6 +157,7 @@ begin
   ClearExtra(Extra[S]);
   { whoever takes the slot next did not play this survival round }
   Match.RoundIn[S] := False;
+  RoundLeft;
   UpdatePeakOnline;
 end;
 
@@ -197,6 +205,7 @@ begin
       { every try pushes the window, so switching in a loop never counts again }
       Live[S].SwitchCountTick := GameTick;
     end;
+    RoundLeft;
   end;
   Extra[S].HudText := '';
 end;

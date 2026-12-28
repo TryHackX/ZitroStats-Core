@@ -9,8 +9,10 @@ set "FPC=fpc"
 if exist "C:\FPC\3.2.2\bin\i386-win32\fpc.exe" set "FPC=C:\FPC\3.2.2\bin\i386-win32\fpc.exe"
 
 rem The MySQL mirror is always part of the library and needs nothing else on the server.
-rem "build.bat debug" builds with range, overflow and object checks plus line numbers in the crash log;
-rem the library is slower and larger, so use it only while hunting a bug.
+rem "build.bat debug" builds with range, overflow and object checks and keeps the line numbers in the library;
+rem it is slower and larger, so use it only while hunting a bug. crash.log names a place as module+offset
+rem (zitrostats_dll.dll+0002A628). Its line, from this very library: 10000000 and the offset together, with the
+rem gdb.exe of Free Pascal: gdb -batch -ex "info line *0x1002A628" zitrostats_dll.dll
 set "OPTS=-O2 -Xs -XX -CX"
 if /i "%~1"=="debug" set "OPTS=-O1 -gl -gw -Cr -Co -Ci -CX"
 

@@ -232,11 +232,13 @@ begin
   Match.FriendlyFire := Flags and MF_FRIENDLYFIRE <> 0;
   Match.StartTick := GameTick;
   Match.StartTime := Now;
+  Match.Resumed := Running;
   FillChar(Match.TeamScore, SizeOf(Match.TeamScore), 0);
   Match.ScoreKnown := not Running;
   Match.ScoreTick := GameTick;
   FillChar(Match.MaxDeficit, SizeOf(Match.MaxDeficit), 0);
   Match.TimeLeft := 0;
+  Match.EndsAt := 0;
   Match.FirstBlood := Running;
   Match.RoundFirstBlood := Running;
   Match.FirstDamage := False;
@@ -303,8 +305,6 @@ procedure TZSEngine.EvMapAfter(var E: TZSEvent);
 var I:LongInt;
 begin
   for I:=Low(FWebObjects) to High(FWebObjects) do FWebObjects[I]:='';
-  { the chat of the last map is no news on the next one }
-  FWebChat := nil;
   FClimbMapTick := E.Tick;
   if E.I[3] and MF_RUNNING <> 0 then
     FScriptTick := E.Tick
@@ -316,10 +316,12 @@ end;
 
 procedure TZSEngine.EvPlayerScore(var E: TZSEvent);
 begin
-  if SlotValid(E.Slot) then
+  if E.Slot = 0 then
+    FPlaces := EnsureRange(E.I[0], 0, MAX_PLAYERS)
+  else if SlotValid(E.Slot) then
   begin
     Live[E.Slot].MatchScore := E.I[0];
-    { 7.7.0: the deaths of the scoreboard too - a tie of a free-for-all is decided by them }
+    { the deaths of the scoreboard too - a tie of a free-for-all is decided by them }
     Live[E.Slot].MatchBoardDeaths := E.I[1];
     Live[E.Slot].MatchBoardSent := True;
   end;
@@ -380,7 +382,7 @@ begin
   else
     for S := 1 to MAX_PLAYERS do
       if Live[S].Active then
-        Best := Max(Best, Max(Live[S].MatchScore, Live[S].MatchKills));
+        Best := Max(Best, LiveScore(Live[S]));
   { a map left before the time or the score limit was reached is not a finished match }
   Completed := (Match.TimeLeft <= 2) or ((Match.ScoreLimit > 0) and (Best >= Match.ScoreLimit));
   EndMatch(Completed);
@@ -600,7 +602,7 @@ begin
         Inc(PlayTicks, Live[S].TeamTicks[T]);
       if not DB.Valid(Idx) or (PlayTicks < Need) then
         Continue;
-      Score := Max(Live[S].MatchScore, Live[S].MatchKills);
+      Score := LiveScore(Live[S]);
       { Pointmatch pays bonus points for special kills; the scoreboard shows them, the kill
         counter does not, so the difference is the bonus this player earned }
       if (Match.GameStyle = GS_PM) and (Live[S].MatchScore > Live[S].MatchKills) then
@@ -615,7 +617,7 @@ begin
       Players[n] := Idx;
       Scores[n] := Score;
       Teams[n] := S;
-      { 7.7.0: the deaths of the game's scoreboard when it was sent (a script that started in the middle of
+      { the deaths of the game's scoreboard when it was sent (a script that started in the middle of
         the map counted only its own part), else the engine's own count }
       Deaths := Live[S].MatchDeaths;
       if Live[S].MatchBoardSent then
@@ -802,7 +804,28 @@ begin
     Match.RoundOver := False;
     FillChar(Match.RoundIn, SizeOf(Match.RoundIn), 0);
   end;
+  if not Match.RoundIn[S] then
+    Match.RoundJoinTick[S] := GameTick;
   Match.RoundIn[S] := True;
+end;
+
+{ the humans of the running free-for-all round who are still on the server }
+function TZSEngine.RoundHumans: LongInt;
+var
+  S: LongInt;
+begin
+  Result := 0;
+  for S := 1 to MAX_PLAYERS do
+    if Match.RoundIn[S] and Live[S].Active and Live[S].Human then
+      Inc(Result);
+end;
+
+{ somebody left the server or went to the spectators: one of the others may be the last one standing. Not with fewer
+  than two in the round: when a map starts the first one waits alone until the others spawn }
+procedure TZSEngine.RoundLeft;
+begin
+  if RoundHumans >= 2 then
+    RoundCheck(0);
 end;
 
 { Free-for-all survival (Deathmatch, Pointmatch, Rambomatch): after every death the server ends the
@@ -908,10 +931,7 @@ var
   S, Idx, Players: LongInt;
   P: PPlayerProfile;
 begin
-  Players := 0;
-  for S := 1 to MAX_PLAYERS do
-    if Match.RoundIn[S] and Live[S].Active and Live[S].Human then
-      Inc(Players);
+  Players := RoundHumans;
   if (Players >= 2) and SurvivalOn then
   begin
     for S := 1 to MAX_PLAYERS do
@@ -957,7 +977,6 @@ procedure TZSEngine.EvTick(var E: TZSEvent);
 var
   T, S, MaxLead, Delta, Holder, Idx, k: LongInt;
   NewScore: array[1..4] of LongInt;
-  AliveTeam: array[0..5] of LongInt;
   P: PPlayerProfile;
   Paused: Boolean;
 begin
@@ -986,7 +1005,14 @@ begin
   { Game.TimeLeft is 60 * minutes + seconds, so the whole match lasts the time left plus the time
     already played }
   if Match.Active and (E.I[4] > 0) and not Paused then
+  begin
     Match.TotalSeconds := E.I[4] + Max(0, GameTick - Match.StartTick) div TICKS_PER_SECOND;
+    { the seconds of the game and of the clock do not step together: the end stays as found until it is off }
+    if Abs(UnixNow + E.I[4] - Match.EndsAt) > 2 then
+      Match.EndsAt := UnixNow + E.I[4];
+  end
+  else
+    Match.EndsAt := 0;
   if (FStay.MapIndex >= 0) and (GameTick - FStay.EndTick >= STAY_CHECK_TICKS) then
     FinishStayCheck;
 
@@ -1005,24 +1031,11 @@ begin
       else
       begin
         { Infiltration and Hold the Flag score by time, Teammatch by kills, so the score says
-          nothing about the rounds: the round is over when only one team is still standing. A bot
-          sends no spawn and no position, so without [Bridges] MemoryReads a team with a bot may
-          still stand; a round such a team loses ends with the server's kill of the winners
-          (RoundCheck), and a capture in Infiltration ends one at once (EvFlag). With the reading
-          the bots' lives are known (EvLife) and count like the humans'. }
-        FillChar(AliveTeam, SizeOf(AliveTeam), 0);
-        for S := 1 to MAX_PLAYERS do
-          if Live[S].Active and (Live[S].Alive or (not Live[S].Human and not FBrMem)) and
-             (Live[S].Team >= TEAM_ALPHA) and (Live[S].Team <= TEAM_DELTA) then
-            Inc(AliveTeam[Live[S].Team]);
-        k := 0;
-        Holder := 0;
-        for T := TEAM_ALPHA to TEAM_DELTA do
-          if AliveTeam[T] > 0 then
-          begin
-            Inc(k);
-            Holder := T;
-          end;
+          nothing about the rounds: the round is over when only one team is still standing. Without
+          [Bridges] MemoryReads a team with a bot may still stand (MxTeamsStanding); a round such a
+          team loses ends with the server's kill of the winners (RoundCheck), and a capture in
+          Infiltration ends one at once (EvFlag). }
+        k := MxTeamsStanding(Self, Holder);
         if k >= 2 then
           Match.RoundOver := False
         else if (k = 1) and not Match.RoundOver then
@@ -1112,9 +1125,8 @@ var
 begin
   if Delta = 0 then
     Exit;
-  { 7.12.0 (KL-12): the counter starts again - the records of deaths still open are complete up to the last
-    tick of the old counter (GameTick - Delta) and go to the fight log, before the ticks move and the rings
-    are cleared below }
+  { the counter starts again: the records of deaths still open are complete up to the last tick of the old
+    counter (GameTick - Delta) and go to the fight log, before the ticks move and the rings are cleared below }
   if Wrap then
     for S := 1 to MAX_PLAYERS do
       FightCloseAt(Self, S, GameTick - Delta, True);
@@ -1138,7 +1150,7 @@ begin
         Ended := ShiftTick(Ended, Delta, GameTick);
         LastTick := ShiftTick(LastTick, Delta, GameTick);
         DropTick := ShiftTick(DropTick, Delta, GameTick);
-        { 7.7.0: the carriers' times of the chain move with the counter of the server too }
+        { the carriers' times of the chain move with the counter of the server too }
         for S := 0 to Count - 1 do
         begin
           Links[S].GrabTick := ShiftTick(Links[S].GrabTick, Delta, GameTick);
@@ -1147,9 +1159,8 @@ begin
       end
       else if Active then
       begin
-        { 7.7.0 (G-10): a pause is no time with the flag and no time of a throw - the carrier holding it now and
-          the window of a pass go on after it as before it (the shares of the squad were the pause's), and
-          the run is marked as paused, as a solo run }
+        { a pause is no time with the flag and no time of a throw: the carrier holding it now and the window of a
+          pass go on after it as before it, and the run is marked as paused, as a solo run }
         Paused := True;
         if Held and (Count > 0) and not Links[Count - 1].Ended then
           Links[Count - 1].GrabTick := ShiftTick(Links[Count - 1].GrabTick, Delta, GameTick);
@@ -1176,6 +1187,8 @@ begin
   Match.StartTick := ShiftTick(Match.StartTick, Delta, GameTick);
   Match.ScoreTick := ShiftTick(Match.ScoreTick, Delta, GameTick);
   Match.RoundTick := ShiftTick(Match.RoundTick, Delta, GameTick);
+  for S := 1 to MAX_PLAYERS do
+    Match.RoundJoinTick[S] := ShiftTick(Match.RoundJoinTick[S], Delta, GameTick);
   Match.CaptureTick := ShiftTick(Match.CaptureTick, Delta, GameTick);
   for k := TEAM_ALPHA to TEAM_BRAVO do
     if Match.FlagOutTick[k] > 0 then

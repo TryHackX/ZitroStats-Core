@@ -1315,7 +1315,7 @@ procedure TSqlThread.Execute;
 var
   Have, Pulled, InDb, Known: Boolean;
   OldConnection: Int64;
-  Tries: LongInt;
+  Tries, k: LongInt;
 begin
   GuardWorkerThread;
   CrashThread(CT_SQL);
@@ -1392,7 +1392,7 @@ begin
         if FConn <> nil then
           OldConnection := FConn.ConnectionId;
         Disconnect;
-        { 7.7.0: the answer to the COMMIT was lost - whether it went in is looked up until the database says
+        { the answer to the COMMIT was lost - whether it went in is looked up until the database says
           it (a lookup it does not answer is no "not in": the batch would go a second time and its counters
           count twice), or until the server stops }
         InDb := False;
@@ -1404,7 +1404,10 @@ begin
           while not Known and not FStop do
           begin
             Inc(Tries);
-            Sleep(Min(5000, 250 * Tries));
+            { in short pieces: a stop of the server does not wait for the end of it }
+            for k := 1 to Min(5000, 250 * Tries) div 50 do
+              if not FStop then
+                Sleep(50);
             InDb := Landed(FCommitSeq, 0, Known);
           end;
         end;
@@ -1624,6 +1627,7 @@ begin
         E.DB.Climb.MergeAccount(O.Id, O.NewId);
         { and the victim and nemesis entries of the others that name it }
         E.DB.RenameRival(O.Id, O.NewId);
+        E.DB.RenameFirst(O.Id, O.NewId);
         T := E.DB.Profiles[Other]^;
         UniqueProfileLists(T);
         Merge3Profile(T, OB, M, E.Cfg.NameHistoryLimit);
@@ -1696,7 +1700,8 @@ begin
       E.DB.PM.MergeAccount(O.Id, O.MergedInto, True);
       { its climb times and runs go into that account as well ([Climb]); this server keeps them }
       E.DB.Climb.MergeAccount(O.Id, O.MergedInto);
-      { 7.12.0: and its fights in the fight log of this server }
+      E.DB.RenameFirst(O.Id, O.MergedInto);
+      { and its fights in the fight log of this server }
       E.FightLogOp(FLOP_MERGE, O.Id, O.MergedInto);
     end
     else

@@ -590,6 +590,7 @@ begin
     (Pos('2296 ->   1000  start   0 kills, 4 deaths', Text) > 0));
   Check('preview: how to apply it', Pos('Do it: /zs_fixpoints apply (a backup first; the changes go to logs' + PathDelim +
     'fixpoints-<date>.csv)', Text) > 0);
+  Check('preview: not on a server repaired before the date was kept', Pos('A server repaired before 6.2', Text) > 0);
   Ok := True;
   for k := 0 to Console.Count - 1 do
     if Length(Console[k]) - 2 > 100 then
@@ -615,6 +616,7 @@ begin
   Console.Clear;
   Cmd(0, '/zs_fixpoints apply', SRC_CONSOLE, 1);
   Check('apply: a backup first', Pos('Points repair of 3 accounts: making a backup first...', Console.Text) > 0);
+  Check('apply: the same warning', Pos('A server repaired before 6.2', Console.Text) > 0);
   Check('apply: the admins hear what changed', WaitFor('points repaired (/zs_fixpoints): 3 accounts lost 4877 points ' +
     '(start 1, matrix 1, model 1), every change in logs' + PathDelim + 'fixpoints-', 30000));
   Check('apply: the backup is saved before', (Pos('backup saved', Console.Text) > 0) and

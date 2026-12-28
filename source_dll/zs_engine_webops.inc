@@ -350,6 +350,23 @@ begin
   Result := WebOperation(OP_SEASON_DELETE, Trim(Reason), Id, 0, By, Msg);
 end;
 
+{ a season that began in the future: the clock of the computer was years ahead when it did (a start with a wrong date).
+  It would not end for years, and the climb season would be empty until then. A day is left for servers of one
+  database in different time zones }
+procedure TZSEngine.SeasonStartCheck;
+begin
+  if not Cfg.SeasonsEnabled or (DB.Server.SeasonId <= 0) or (DB.Server.SeasonStart <= DB.NowValue + 1) or
+     not ((SqlState = nil) or SqlJob(Self, 'season-start', DB.Server.SeasonId)) then
+    Exit;
+  WriteServer(Format('[ZitroStats] season %d was to begin on %s: the clock of this computer was wrong then. It begins ' +
+    'today and ends on %s.', [DB.Server.SeasonId, FormatDateTime('yyyy-mm-dd', DB.Server.SeasonStart),
+    FormatDateTime('yyyy-mm-dd', SeasonEndFor(Cfg, DB.NowValue))]));
+  DB.Server.SeasonStart := DB.NowValue;
+  DB.Server.SeasonEnd := SeasonEndFor(Cfg, DB.NowValue);
+  DB.TouchServer;
+  FSeasonCacheId := 0;
+end;
+
 { ends the running season now, as its end date would: the archive, its climb board, the webhook and the
   broadcast, then the next season (SeasonPointsReset changes the points of the players online too) }
 procedure TZSEngine.RollSeasonNow;
@@ -549,6 +566,15 @@ begin
   Audit('admin ' + Pending.AdminName + ': ' + OpDescription(Pending.Kind) +
     ' cancelled, the backup before it did not finish');
   WebAnswer(Pending.WebId, 'failed: the backup before the operation did not finish, nothing was changed');
+  ClearPending;
+end;
+
+{ the game stops: an operation of the website still waiting for the backup before it does not run }
+procedure TZSEngine.WebOperationStop;
+begin
+  if (Pending.WebId <= 0) or not Pending.WaitingBackup then
+    Exit;
+  WebAnswer(Pending.WebId, 'failed: the game stopped, nothing was changed');
   ClearPending;
 end;
 

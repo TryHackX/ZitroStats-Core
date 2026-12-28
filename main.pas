@@ -124,6 +124,9 @@ external {$IFDEF WIN32} 'ZS_Team_Join@scripts/ZitroStats-Core/zitrostats_dll.dll
 function ZS_Team_Spawn(Op, ID, Team: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Team_Spawn@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Team_Spawn@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
+function ZS_Is_Ready(): Integer;
+external {$IFDEF WIN32} 'ZS_Is_Ready@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Is_Ready@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+
 function ZS_Command(Slot: Integer; Text: PChar; Source, AdminToken, Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Command@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl' {$ELSE} 'ZS_Command@scripts/ZitroStats-Core/zitrostats_dll.so cdecl' {$ENDIF};
 
@@ -217,7 +220,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.18.0';
+  ZS_SCRIPT_VERSION = '7.19.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -457,6 +460,8 @@ const
     /zs_setpass) are still taken, so that a password never reaches the server's log }
   DOWN_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass zs_setpass ';
   DOWN_NOTE = '[ZitroStats] The statistics are off on this server now: the account commands do not work.';
+  LOADING_NOTE = 'The statistics are still loading. Your command is answered as soon as they are ready.';
+  LOADING_NOTE_TICKS = 900;
 
 var
   Started: Boolean;
@@ -480,12 +485,14 @@ var
   LastRealistic: Integer;
   { commands of admins arrive through OnCommand and then OnAdminCommand: the copy in the other
     handler (same tick, same text by its hash) gets the answer of the first }
+  LoadingNoteTick: array[1..32] of Integer;
   CmdTick: array[1..32] of Integer;
   CmdHash: array[1..32] of Integer;
   CmdVia: array[1..32] of Integer;
   CmdHandled: array[1..32] of Boolean;
   { a knife left the hand of a living player: it counts as a throw once a thrown knife flies }
   PendingThrows: Integer; { one bit per player slot }
+  PlacesSent: Integer; { Game.MaxPlayers as the library knows it, 0 = not told yet }
   ThrowTick: array[1..32] of Integer;
   ThrowX: array[1..32] of Single;
   ThrowY: array[1..32] of Single;
@@ -789,6 +796,7 @@ begin
   end;
   LastWeapon[ID] := -1;
   CmdTick[ID] := -1;
+  LoadingNoteTick[ID] := -LOADING_NOTE_TICKS;
   PendingThrows := PendingThrows and not (1 shl (ID - 1));
   NoteHuman(ID, IsHuman);
   InGame[ID] := True;
@@ -2110,6 +2118,17 @@ begin
   end;
 end;
 
+{ the library keeps a command until its data is loaded (or its database answers): the player hears why nothing
+  comes back, once in 15 seconds }
+procedure NoteLoading(Slot: Integer);
+begin
+  if (Slot < 1) or (Slot > 32) then Exit;
+  if ZS_Is_Ready() <> 0 then Exit;
+  if Game.TickCount - LoadingNoteTick[Slot] < LOADING_NOTE_TICKS then Exit;
+  LoadingNoteTick[Slot] := Game.TickCount;
+  Players[Slot].WriteConsole(LOADING_NOTE, CLR_GUARD);
+end;
+
 function RunCommand(Slot: Integer; Command: string; Source, Admin: Integer): Boolean;
 var
   S, L: string;
@@ -2122,6 +2141,7 @@ begin
       WatchRequest[Slot] := ReplayBotRequest;
   end;
   Result := ZS_Command(Slot, PChar(S), Source, AdminToken(Admin = 1), Game.TickCount) = 1;
+  if Result then NoteLoading(Slot);
 end;
 
 { a command told from another without keeping its text (a password maybe); H stays below
@@ -2805,6 +2825,13 @@ begin
     Style := Game.GameStyle;
     ZS_Ev_Tick(Tick, Game.Teams[1].Score, Game.Teams[2].Score, Game.Teams[3].Score, Game.Teams[4].Score,
       Game.TimeLeft, Style, BoolInt(Game.Paused));
+    { the places of the server, which an admin may change at any time }
+    k := Game.MaxPlayers;
+    if k <> PlacesSent then
+    begin
+      PlacesSent := k;
+      ZS_Ev_Player_Score(0, k, 0, Tick);
+    end;
     NoteStyle(Style);
     CheckRealistic(Tick);
     for k := 1 to HumanCount do
@@ -3412,7 +3439,8 @@ begin
     Exit;
   if L = '!watch' then
     WatchRequest[Player.ID] := ReplayBotRequest;
-  ZS_Command(Player.ID, PChar(S), SRC_CHAT, AdminToken(Player.IsAdmin), Game.TickCount);
+  if ZS_Command(Player.ID, PChar(S), SRC_CHAT, AdminToken(Player.IsAdmin), Game.TickCount) = 1 then
+    NoteLoading(Player.ID);
 end;
 
 function HandleCommand(Player: TActivePlayer; Command: string): Boolean;
@@ -3600,6 +3628,7 @@ begin
   Started := False;
   ClockTicks := 0;
   PendingThrows := 0;
+  PlacesSent := 0;
   ScriptErrors := 0;
   for i := 1 to 32 do
   begin

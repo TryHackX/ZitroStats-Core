@@ -502,7 +502,9 @@ function community_event(string $owner, string $network, string $action): void
 
 function community_wait(int $seconds): string
 {
-    return $seconds < 90 ? t('n_seconds', $seconds) : ($seconds < 5400 ? t('n_minutes', (int) ceil($seconds / 60)) : t('n_hours', (int) ceil($seconds / 3600)));
+    if ($seconds < 90) return t('n_seconds', $seconds);
+    if ($seconds < 5400) return t('n_minutes', (int) ceil($seconds / 60));
+    return $seconds < 172800 ? t('n_hours', (int) ceil($seconds / 3600)) : t('wait_days', (int) ceil($seconds / 86400));
 }
 
 function community_date(int $t, bool $time = true): string

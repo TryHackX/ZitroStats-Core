@@ -358,11 +358,11 @@ begin
   if Mates then
     S := S + '  (mate) = a teammate';
   Out(E, Slot, S, CLR_HINT);
-  Out(E, Slot, '~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot''s): within a few m',
+  Out(E, Slot, '~ = worked out from the bullet at the hit (nobody saw the shot; not for the Spas): within a few m',
     CLR_HINT);
   Out(E, Slot, Format('Speed: of the one who was hit  Dodge (est.): under %s s of flight no, to %s s hard, then maybe',
     [FloatStr(LF_REACT_SECONDS, 2), FloatStr(LF_HARD_SECONDS, 1)]), CLR_HINT);
-  Out(E, Slot, 'No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still',
+  Out(E, Slot, 'No flight: flames, blades; no dodge: blasts, flames, blades, thrown knives  (still) = stood still',
     CLR_HINT);
   Footer(E, Slot, LINE_W);
 end;

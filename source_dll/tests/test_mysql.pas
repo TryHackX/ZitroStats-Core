@@ -148,7 +148,7 @@ begin
   end;
 end;
 
-procedure WriteSettings(const Root: AnsiString; ServerId: LongInt);
+procedure WriteSettings(const Root: AnsiString; ServerId: LongInt; Chat: Boolean = False);
 var
   L: TStringList;
 begin
@@ -177,6 +177,8 @@ begin
     L.Add('SharedMaps = 1');
     L.Add('SharedWeapons = 1');
     L.Add('SharedServer = 1');
+    if Chat then
+      L.Add('WebLiveChat = 1');
     L.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
   finally
     L.Free;
@@ -319,6 +321,40 @@ begin
   finally
     R.Free;
   end;
+end;
+
+{ a start of the server number 7790 on Map, which ends with its shutdown: a line of the chat (when there is one)
+  and the live sample in the database once it has Want }
+function LiveAfterStart(C: TMyConnection; const Root, Map: AnsiString; Chat: Boolean; const Text, Want: AnsiString): AnsiString;
+var
+  Ev: TZSEvent;
+  T0: Int64;
+  Said: Boolean;
+begin
+  WriteSettings(Root, 7790, Chat);
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Engine.Start;
+  WaitReady;
+  MapAfter(Map, GS_CTF, 10);
+  Join(1, 'Ola', 'S2009', 'HW9', '9.9.9.9', TEAM_ALPHA);
+  T0 := MonoMs;
+  Said := Text = '';
+  repeat
+    Sleep(100);
+    Result := Scalar(C, 'SELECT data FROM zs_server_live WHERE server_id = 7790');
+    { the first sample of this start is there: the chat of the last one has come back }
+    if not Said and (Pos('"map":"' + Map + '"', Result) > 0) and (Pos('"text":', Result) > 0) then
+    begin
+      Said := True;
+      Ev := NewEvent(zeCommand);
+      Ev.Slot := 1;
+      Ev.I[0] := SRC_SAY;
+      Ev.S1 := Text;
+      Push(Ev);
+    end;
+  until ((Pos('"map":"' + Map + '"', Result) > 0) and (Pos(Want, Result) > 0)) or (MonoMs - T0 > 20000);
+  Engine.Shutdown;
+  Engine.Free;
 end;
 
 { the files in Dir whose name has Part }
@@ -1046,6 +1082,21 @@ begin
   C := Conn;
   try
     C.Connect;
+    { [MySQL] WebLiveChat: the chat in the last sample of the server goes on after a start }
+    Mem := Format('{"n":41,"t":%d,"name":"Ela","text":"gg \u003C3"}', [UnixNow - 60]);
+    C.Exec('REPLACE INTO zs_server_live (server_id, sampled_at, ttl_seconds, data) VALUES (7790, UTC_TIMESTAMP(), 12, ' +
+      MyStr('{"map":"ctf_Before","players":[],"chat":[' + Mem + ']}') + '), (8888, UTC_TIMESTAMP(), 12, ' +
+      MyStr('{"map":"ctf_Far","players":[],"chat":[' + StringReplace(Mem, 'Ela', 'Far', []) + ']}') + ')');
+    Got := LiveAfterStart(C, Root, 'ctf_First', True, 'hello', '"text":"hello"');
+    Check('the live chat goes on after a start, a new line with the next number', (Pos('"chat":[' + Mem + ',{"n":42,', Got) > 0) and
+      (Pos('"name":"Ola","text":"hello"}]}', Got) > 0));
+    Row := LiveAfterStart(C, Root, 'ctf_Second', True, '', '"text":"hello"');
+    Check('... and once more, as this library wrote it itself', (Got <> '') and
+      (Copy(Row, Pos('"chat":', Row), MaxInt) = Copy(Got, Pos('"chat":', Got), MaxInt)));
+    Row := LiveAfterStart(C, Root, 'ctf_Third', False, '', '"players":[{');
+    Check('no chat comes back with WebLiveChat = 0', (Pos('"map":"ctf_Third"', Row) > 0) and (Pos('"chat"', Row) = 0));
+    WriteLn('       ', Got);
+
     C.Exec('DROP TABLE IF EXISTS zs_players');
     C.Exec('DROP TABLE IF EXISTS zs_maps');
     C.Exec('DROP TABLE IF EXISTS zs_server');

@@ -460,7 +460,7 @@ function af_post(string $a): void
             redirect(af_back_url($back));
         }
         $minutes = (int) af_site_set('reveal_minutes');
-        $_SESSION['af_reveal_until'] = time() + $minutes * 60;
+        af_reveal_on($minutes);
         af_audit('reveal_on', null, '', '', t('af_audit_minutes', $minutes));
         flash('ok', t('af_reveal_on', $minutes));
         redirect(af_back_url($back));
@@ -1305,6 +1305,7 @@ function af_multi_keys(string $tab): void
         return;
     }
     $full = af_reveal_active();
+    if ($full && !empty(af_site_settings()['mask_default'])) af_audit('keys_full', null, '', '', t('af_audit_list', $tab));
     echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_value')) . '</th><th class="r">' . h(t('af_col_accounts')) . '</th><th>'
         . h(t('af_col_names')) . '</th><th>' . h(t('af_col_last')) . '</th>' . ($kind === AF_KIND_ADDRESS ? '<th>' . h(t('af_col_place')) . '</th>' : '') . '</tr></thead><tbody>';
     foreach ($res['rows'] as $r) {
@@ -1958,7 +1959,7 @@ function af_system_log(): void
     if ($token !== '' && $saved === null) echo '<p class="note warn">' . h(t('af_search_expired')) . '</p>';
     $res = af_audit_rows($f, get_int('page', 1));
     $actions = ['' => t('af_any')];
-    foreach (['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map', 'site', 'rebuild', 'verify',
+    foreach (['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'keys_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map', 'site', 'rebuild', 'verify',
         'own_view', 'archive_remove', 'archive_pause', 'archive_accept', 'gaps_ack', 'gaps_unack'] as $k) $actions[$k] = t('af_act_' . $k);
     $who = ['' => t('af_any')];
     foreach ($res['actors'] as $n) $who[(string) $n] = (string) $n;

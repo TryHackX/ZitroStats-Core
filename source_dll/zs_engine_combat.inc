@@ -179,7 +179,7 @@ begin
     VId := DB.Profiles[VI]^.ID;
   Line := Format('%s (#%d) killed %s (#%d) %d times within %d min, the victim killed %d; %d players on the server',
     [Live[K].Name, KId, Live[V].Name, VId, Live[K].Pair[V].WinKills, Cfg.SuspiciousWindowMinutes,
-     Live[V].MatchKills - Live[K].Pair[V].WinVictimKills0, HumansPlaying]);
+     Live[V].SessionKills - Live[K].Pair[V].WinVictimKills0, HumansPlaying]);
   AppendLog('suspicious.log', Line + Format(' [hwid %s / %s, ip %s / %s]',
     [Identity.Slots[K].Hwid, Identity.Slots[V].Hwid, Identity.Slots[K].IP, Identity.Slots[V].IP]));
   Suspects.Add(FormatDateTime('yyyy-mm-dd hh:nn', Now) + '  ' + Line);
@@ -312,10 +312,11 @@ begin
   if ServerKill then
   begin
     { A team change kills the player right after the spawn it causes: that player takes no part
-      in the round. Any other kill of the server ends a round, and nobody beat the one it hits.
-      No last stand either: after a capture the server kills both teams in the order of the
-      slots, which leaves somebody alone against the others for a moment. }
-    Joined := (Live[V].SpawnTick = GameTick) or (Live[V].TeamSinceTick = E.Tick);
+      in the round. A respawn the server refuses looks the same, but its player was in the round
+      before and stays in it. Any other kill of the server ends a round, and nobody beat the one
+      it hits. No last stand either: after a capture the server kills both teams in the order of
+      the slots, which leaves somebody alone against the others for a moment. }
+    Joined := (Match.RoundJoinTick[V] = GameTick) or (Live[V].TeamSinceTick = E.Tick);
     if Joined then
       Match.RoundIn[V] := False;
     LiveLifeEnded(Live, V, GameTick, True);
@@ -621,7 +622,7 @@ begin
     Inc(Live[K].Pair[V].InactiveKills);
   Loss := -AddPoints(DB, VIdx, -Pts, Cfg.MinimumPoints);
   Gain := AddPoints(DB, KIdx, Pts, Cfg.MinimumPoints);
-  { 7.12.0: the points of the death into the record of the fight log }
+  { the points of the death into the record of the fight log }
   FightPoints(Self, V, Loss, Gain);
   { no "+0 pts": a victim who stood still too often is worth nothing (InactiveVictimMultipliers),
     and so is any kill with MinPointGive = 0 }
@@ -1042,7 +1043,8 @@ begin
     end;
   end;
 
-  if SuspiciousKill(Live[K].Pair[V], Tk, Live[V].MatchKills, HumansPlaying, Cfg) then
+  { the kills of the visit: the window goes on over a map change, where those of the match start from 0 }
+  if SuspiciousKill(Live[K].Pair[V], Tk, Live[V].SessionKills, HumansPlaying, Cfg) then
     LogSuspicious(K, V);
 
   MxKill(Self, E, KIdx, VIdx, WS, DistOk, DistM, Gain, Loss, MxFB, MxRFB);

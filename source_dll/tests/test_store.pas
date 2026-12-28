@@ -242,6 +242,133 @@ begin
       WriteLn('       io: ', R.Message);
 end;
 
+type
+  { mysql-primary: the journal goes to the queue of the database }
+  TSqlQueue = class
+    Bytes: Int64;
+    procedure Take(const Frames: AnsiString);
+  end;
+
+procedure TSqlQueue.Take(const Frames: AnsiString);
+begin
+  Inc(Bytes, Length(Frames));
+end;
+
+{ a folder that ran on files (its numbers reach 40) goes on with the journal in the database: a backup holds everything
+  up to the moment it is closed, and the files are the last backup, whatever was journaled, given up or started again }
+procedure TestSqlJournal(const Dir: AnsiString; var St: TStoreState);
+var
+  IO: TStoreIO;
+  W: TStoreWriter;
+  Q: TSqlQueue;
+  Saved, L: TStoreState;
+  Info: TStoreLoadInfo;
+  R: TStoreResult;
+  Why: string;
+  Run, k: LongInt;
+
+  procedure Open(LastGen: LongWord);
+  begin
+    IO := TStoreIO.Create(Dir, SNAP, JOUR);
+    W := TStoreWriter.Create(IO, LastGen);
+    if LastGen >= 40 then
+      W.JournalSink := @Q.Take;
+  end;
+
+  procedure Close;
+  begin
+    WaitIdle(IO);
+    DrainResults(IO);
+    W.Free;
+    IO.Free;
+  end;
+
+  procedure Play(Account: LongInt);
+  begin
+    Inc(St.Profiles[Account]^.Kills);
+    W.JournalProfile(St.Profiles[Account]^);
+    W.Flush;
+  end;
+
+  { the game goes on while it is written: an account that is in it already changes, another one is merged into one that
+    is not in it yet }
+  procedure Backup(Number: LongInt; ToTheEnd: Boolean);
+  var
+    i, Into: LongInt;
+  begin
+    Into := St.ProfileCount - 1 - Number;
+    W.BeginSnapshot(St.ProfileCount, St.MapCount, Length(St.Seasons));
+    W.SnapshotServer(St.Server);
+    for i := 0 to High(St.Seasons) do
+      W.SnapshotSeason(St.Seasons[i]);
+    for i := 0 to St.MapCount - 1 do
+      W.SnapshotMap(St.Maps[i]);
+    for i := 0 to St.ProfileCount div 2 do
+      if St.Profiles[i] <> nil then
+        W.SnapshotProfile(St.Profiles[i]^);
+    Play(100 + Number);
+    Inc(St.Profiles[Into]^.Kills, St.Profiles[200 + Number]^.Kills);
+    W.JournalProfile(St.Profiles[Into]^);
+    W.JournalDeleteProfile(St.Profiles[200 + Number]^.ID);
+    FreeProfile(St.Profiles[200 + Number]);
+    W.Flush;
+    if not ToTheEnd then
+    begin
+      W.AbortSnapshot;
+      Exit;
+    end;
+    for i := St.ProfileCount div 2 + 1 to St.ProfileCount - 1 do
+      if St.Profiles[i] <> nil then
+        W.SnapshotProfile(St.Profiles[i]^);
+    W.CommitSnapshot(50, StorePath(Dir, 'zitrostats-' + IntToStr(Number) + '.zsdb'));
+    Check(Format('SQL journal: backup %d is written', [Number]), WaitCommit(IO, 50, R) and R.Ok);
+    Check('... and holds everything up to its end', StoreLoadFile(R.Message, Saved, Info) and SameState(St, Saved, Why));
+    Report(Why);
+  end;
+
+  function FilesAreTheBackup: Boolean;
+  begin
+    Result := (StoreLoad(Dir, SNAP, JOUR, L, Info) = slLoaded) and SameState(Saved, L, Why);
+    Report(Why);
+  end;
+
+begin
+  CleanDir(Dir);
+  Q := TSqlQueue.Create;
+  Check('an empty folder has no numbers', StoreHighestGen(Dir, SNAP, JOUR) = 0);
+  Open(38);
+  WriteFullSnapshot(W, St, 50, '');
+  Check('SQL journal: the files from before', WaitCommit(IO, 50, R) and R.Ok);
+  Play(1);
+  Close;
+  Check('the highest number: the snapshot''s and its journal''s', StoreHighestGen(Dir, SNAP, JOUR) = 40);
+  for Run := 1 to 2 do
+  begin
+    Open(StoreHighestGen(Dir, SNAP, JOUR));
+    for k := 1 to 2 do
+    begin
+      Play(k);
+      Backup(2 * Run + k, True);
+      Check('... the files are this backup', FilesAreTheBackup);
+    end;
+    Play(5);
+    Close;
+    Check('... what came after it is in the database, not in the files', (Q.Bytes > 0) and FilesAreTheBackup);
+  end;
+  Check('no journal was moved aside', CountFiles(Dir, '*.old') = 0);
+  Check('the journal from before went with the second backup', not FileExists(JournalFileName(Dir, JOUR, 40)));
+  Open(StoreHighestGen(Dir, SNAP, JOUR));
+  Backup(9, False);
+  Close;
+  Check('a backup given up half way: the files are the one before it', FilesAreTheBackup);
+  for k := 40 to 60 do
+    DeleteFile(JournalFileName(Dir, JOUR, k));
+  Check('the highest number of the snapshots, without a journal', StoreHighestGen(Dir, SNAP, JOUR) > 40);
+  ClearStoreState(Saved);
+  ClearStoreState(L);
+  Q.Free;
+end;
+
 var
   Dir, BackupDir, LegacyDir, Main, Backup, Data, Err, Dir2, Path1, Path2, Stamp1, Stamp2: AnsiString;
   N, i, Cnt, Ver, NextId, Reassigned: LongInt;
@@ -550,6 +677,8 @@ begin
   IO.Free;
   Check('a journal moved aside takes a name no other file has', FileHolds(Dir2, 'moved aside before') and
     FileHolds(Dir2, 'moved aside before, too') and FileHolds(Dir2, 'records of an earlier run') and IsJournal(Path1));
+
+  TestSqlJournal(Dir2, St);
 
   { what 4.x kept only per weapon }
   ClearProfile(Lp);

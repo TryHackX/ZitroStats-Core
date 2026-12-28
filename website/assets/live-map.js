@@ -39,7 +39,8 @@ function chatView(panel) {
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }
     if (l.site) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSite+')'; who.append(s); li.classList.add('web-only'); }
     what.className='what'; what.textContent=l.text;
-    if (l.t) li.title=new Date(l.t*1000).toLocaleTimeString();
+    // the lines stay over the maps, so one may be some days old
+    if (l.t) li.title=new Date(l.t*1000).toLocaleString();
     li.append(who,' ',what);
     return li;
   }

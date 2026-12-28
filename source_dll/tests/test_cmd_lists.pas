@@ -601,6 +601,111 @@ begin
   P^.Weapons[WSLOT_FISTS].Hits := 5;
 end;
 
+{ the words of a list by metrics as people write them: what is the page and what a weapon, a metric twice, one too many,
+  a rating of nobody }
+procedure CheckMetricWords;
+var
+  k, Family: LongInt;
+  A: PPlayerProfile;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    for k := 1 to 200 do
+      Engine.DB.CreateProfile('Page' + IntToStr(k), '', 'HW-Page' + IntToStr(k), '7.7.7.7', 1000);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Run('/topby kills 0');
+  Check('!topby kills 0: the first page of the kills, no weapon', Has('Top by Kills [Page 1/1'));
+  Run('/topby kills -3');
+  Check('... and below 0', Has('Top by Kills [Page 1/1') and not Has('[Note] Ignored'));
+  Run('/topby ak 47');
+  Check('!topby ak 47: the AK, not its page 47', Has('Top by AK [Page 1/1'));
+  Run('/topby ak 47 2');
+  Check('!topby ak 47 2: the second page of it', Has('Top by AK [Page 2/1') and not Has('[Note] Ignored'));
+  Run('/topby kd;ak 47');
+  Check('... after another metric', Has('Top by K/D > AK [Page 1/1'));
+  Run('/top spas 12');
+  Check('!top spas 12: the weapon', Has('Top by Spas [Page 1/1'));
+  Run('/topby spas');
+  Run('/zs_page 12');
+  Check('page 12 of !topby spas is no SPAS-12', Has('Top by Spas [Page 12/1'));
+  Run('/topby kills 8 2');
+  Check('!topby kills 8 2: a weapon by its number, then the page', Has('Top by Kills > Barrett [Page 2/1'));
+  Run('/zs_next');
+  Check('... and /zs_next keeps both metrics', Has('Top by Kills > Barrett [Page 3/1'));
+  Run('/topby kd;kdr;ratio;acc');
+  Check('a metric asked for twice has one column', Has('Top by K/D > Acc% [Page 1/1'));
+  Run('/topby kills;deaths;acc;hs;dmg;shots;zzz;hits');
+  Check('the metrics after the fifth are named', Has('Top by Kills > Deaths > Acc% > HS > Damage [Page 1/1') and
+    Has('[Note] Only 5 metrics: left out shots, hits') and Has('[Note] Ignored unknown metric(s): zzz') and Fits);
+  Run('/topby fragi');
+  Check('!topby fragi: the kills', Has('Top by Kills [Page 1/1'));
+  Run('/topby frag');
+  Check('!topby frag: the grenade', Has('Top by Nade') and not Has('Top by Kills'));
+
+  Run('/topmapsby kills;frag;kill;time 0');
+  Check('!topmapsby: a metric once, 0 is the first page', Has('Top Maps by Kills > ') and Has('[Page 1/') and
+    Has('[Note] Ignored unknown metric(s): frag') and not Has('Kills > Kills'));
+  Run('/topmapsby kills;time;joins;leaves;quitrate;matches');
+  Check('... and the sixth named', Has('[Note] Only 5 metrics: left out matches') and Fits);
+  Run('/topweaponsby kd;kdr;shots;hits;acc;hs;dmg');
+  Check('!topweaponsby: the same', Has('Top Weapons by K/D > Shots > Hits > Acc% > Headshots') and
+    Has('[Note] Only 5 metrics: left out dmg') and Fits);
+  Run('/serverweaponsby kd;kdr;shots;hits;acc;hs;dmg;zzz');
+  Check('!serverweaponsby: the same', Has('[Note] Only 5 metrics: left out dmg') and
+    Has('[Note] Ignored unknown metric(s): zzz') and Fits);
+  Run('/allweaponsby picks;kills;kill;zzz alice');
+  Check('!allweaponsby: the metrics of the server apart', Has('(!serverweaponsby): picks') and
+    not Has('Only 5 metrics') and Fits);
+
+  Run('/topweapons dist');
+  Check('!topweapons dist: a metric before a weapon named roughly (the fists)', Has('Top Weapons by AvgDist'));
+  Run('/topweapons k');
+  Check('!topweapons k: the kills', Has('Top Weapons by Kills'));
+  Run('/topweapons frags');
+  Check('!topweapons frags: the kills', Has('Top Weapons by Kills'));
+  Run('/topweapons de');
+  Check('!topweapons de: a whole name of a weapon', Has('Desert Eagles') and not Has('Top Weapons by'));
+  Run('/topweapons barr');
+  Check('!topweapons barr: a weapon named roughly', Has('Barrett') and not Has('Top Weapons by'));
+
+  { Alice lost her rated matches: her OpenSkill is below 0; nobody else has one }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    A := Prof('S1001');
+    Family := Engine.CurrentFamily;
+    A^.OpenSkill[Family].Mu := 5;
+    A^.OpenSkill[Family].Sigma := 4;
+    A^.OpenSkill[Family].Games := 3;
+    Engine.Cfg.MinSamplePercent := 0;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Run('/topby openskill');
+  Check('!topby openskill: a rating below 0 before the accounts without one', (Pos('1    Alice', LineOf('Alice')) = 1) and
+    At(LineOf('Alice'), Pos('OpenSkill', Lines[HeaderLine('#    Nick')]), '-7.0') and
+    At(LineOf('2    '), Pos('OpenSkill', Lines[HeaderLine('#    Nick')]), '- ') and
+    Has('[Note] "-" = too few yet, listed last. Needed: OpenSkill 1 rated match'));
+  Check('... the ranking goes by the points here', Engine.DB.RatingSystem = RS_ELO);
+  EnterCriticalSection(Engine.StateLock);
+  Engine.DB.RatingSystem := RS_OPENSKILL;
+  LeaveCriticalSection(Engine.StateLock);
+  Run('/topby skill;kills');
+  Check('!topby skill: the rating of the ranking the same way', (Pos('1    Alice', LineOf('Alice')) = 1) and
+    At(LineOf('Alice'), Pos('Skill', Lines[HeaderLine('#    Nick')]), '-7') and Has('Needed: Skill 1 rated match') and Fits);
+  EnterCriticalSection(Engine.StateLock);
+  Engine.DB.RatingSystem := RS_MMR;
+  LeaveCriticalSection(Engine.StateLock);
+  Run('/topby skill;kills');
+  Check('... by the rating the ranking has now', At(LineOf('Alice'), Pos('Skill', Lines[HeaderLine('#    Nick')]), '- ') and
+    Fits);
+  EnterCriticalSection(Engine.StateLock);
+  Engine.DB.RatingSystem := RS_ELO;
+  Engine.Cfg.MinSamplePercent := 100;
+  LeaveCriticalSection(Engine.StateLock);
+end;
+
 { 7.9.0 (review PP-06): a second of a server without Climb counts as before - the activity and the play time of the day
   by the players in the game while the statistics count, a player of the day by his day of combat (Period), nothing
   without the statistics, and no account gets the mark of the climb (ClimbDayKey) }
@@ -2207,6 +2312,8 @@ begin
   Check('no NaN or Inf anywhere', Ok);
   Check('every metric name belongs to one metric only: ' + DuplicateAlias, DuplicateAlias = '');
   All.SaveToFile(Root + PathDelim + 'console_dump.txt');
+
+  CheckMetricWords;
 
   Engine.Free;
   Lines.Free;

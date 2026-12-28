@@ -7,13 +7,15 @@ program test_identity;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_identity, mysqlwire;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_identity, zs_account_directory,
+  mysqlwire;
 
 type
   TTestHost = class(TIdentityHost)
   public
     Messages: TStringList;
     Audits: TStringList;
+    Console: TStringList;
     Jobs: array of TServiceJob;
     LastMail: AnsiString;
     { 7.7.0: every e-mail job: kind|to|data (Method = website) }
@@ -27,6 +29,7 @@ type
     destructor Destroy; override;
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt); override;
     procedure Audit(const Text: AnsiString); override;
+    procedure WriteServer(const Text: AnsiString); override;
     procedure ForceSpectator(Slot: LongInt); override;
     procedure ReturnToGame(Slot: LongInt); override;
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); override;
@@ -34,11 +37,41 @@ type
     procedure SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt); override;
   end;
 
+  { the shared accounts without a database: they answer what the profile holds, or fail with Why }
+  TTestDirectory = class(TAccountDirectory)
+  public
+    Why: AnsiString;
+    function Resolve(const P: TPlayerProfile): TAccountAuth; override;
+  end;
+
+  TDirectoryManager = class(TIdentityManager)
+  public
+    procedure Use(Directory: TAccountDirectory);
+  end;
+
+function TTestDirectory.Resolve(const P: TPlayerProfile): TAccountAuth;
+begin
+  if Why <> '' then
+    raise Exception.Create(Why);
+  Result := Default(TAccountAuth);
+  Result.Hash := P.PassHash;
+  Result.Salt := P.PassSalt;
+  Result.Iterations := P.PassIter;
+  if P.EmailVerified then
+    Result.Email := P.Email;
+end;
+
+procedure TDirectoryManager.Use(Directory: TAccountDirectory);
+begin
+  FDirectory := Directory;
+end;
+
 constructor TTestHost.Create;
 begin
   inherited Create;
   Messages := TStringList.Create;
   Audits := TStringList.Create;
+  Console := TStringList.Create;
   MailLog := TStringList.Create;
 end;
 
@@ -46,6 +79,7 @@ destructor TTestHost.Destroy;
 begin
   Messages.Free;
   Audits.Free;
+  Console.Free;
   MailLog.Free;
   inherited Destroy;
 end;
@@ -58,6 +92,11 @@ end;
 procedure TTestHost.Audit(const Text: AnsiString);
 begin
   Audits.Add(Text);
+end;
+
+procedure TTestHost.WriteServer(const Text: AnsiString);
+begin
+  Console.Add(Text);
 end;
 
 procedure TTestHost.ForceSpectator(Slot: LongInt);
@@ -248,6 +287,124 @@ begin
     Inc(Result, ById(ProfileId)^.OtherNames[k].LoginCount);
 end;
 
+{ how often the player read a line with Part }
+function Heard(Slot: LongInt; const Part: AnsiString): LongInt;
+var
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 0 to Host.Messages.Count - 1 do
+    if (Pos(IntToStr(Slot) + ':', Host.Messages[k]) = 1) and (Pos(Part, Host.Messages[k]) > 0) then
+      Inc(Result);
+end;
+
+{ an account that somebody plays already, and shared accounts that do not answer: the reason once, the statistics
+  as soon as it is over }
+procedure TestPausedAccount;
+const
+  AGAIN = 'Your statistics are on again.';
+  NO_BASE = 'The account database does not answer: your statistics are off now and start by themselves.';
+var
+  MainDB: TStatsDB;
+  MainId: TIdentityManager;
+  Directory: TTestDirectory;
+  First, k: LongInt;
+begin
+  MainDB := DB;
+  MainId := Id;
+  DB := TStatsDB.Create;
+  DB.SetNow(T);
+  Id := TDirectoryManager.Create(DB, @Cfg, Host);
+  Host.Messages.Clear;
+  Host.Console.Clear;
+
+  { a lost connection: the old one still stands on the server when the player is back }
+  Id.Join(1, 'Ann', 'S701', 'HW-1', '10.0.0.1', True);
+  First := Id.Slots[1].ProfileId;
+  Prof(1)^.Kills := 3;
+  Id.Join(2, 'Ann', 'S701', 'HW-1', '10.0.0.1', True);
+  for k := 1 to 10 do
+    Advance(3);
+  Check('the Steam account plays already: said once', (Id.Slots[2].ProfileId = 0) and
+    (Heard(2, 'already playing here - statistics are off until it leaves') = 1) and (Heard(2, AGAIN) = 0));
+  Cmd(2, '/login x');
+  Check('... and the account is not "being checked"', Heard(2, 'still being checked') = 0);
+  Id.Leave(1);
+  Advance(6);
+  Check('... it is free: the player has it within 5 seconds, told once', (Id.Slots[2].ProfileId = First) and
+    (Id.StatsIndex(2) >= 0) and (Heard(2, AGAIN) = 1));
+  Advance(20);
+  Check('... and nothing more is said', (Heard(2, AGAIN) = 1) and (Heard(2, 'already playing') = 1));
+  Id.Leave(2);
+
+  Id.Join(3, 'Bob', '', 'HW-3', '10.0.0.3', True);
+  Id.SteamAuthFailed(3);
+  First := Id.Slots[3].ProfileId;
+  Prof(3)^.Kills := 3;
+  Id.Join(4, 'Bob', '', 'HW-3', '10.0.0.3', True);
+  Id.SteamAuthFailed(4);
+  Advance(12);
+  Check('the account of the computer plays already: said once', (Id.Slots[4].ProfileId = 0) and
+    (Heard(4, 'already playing here - statistics are off until it leaves') = 1));
+  Id.Leave(3);
+  Advance(6);
+  Check('... and it comes back too', (Id.Slots[4].ProfileId = First) and (Id.StatsIndex(4) >= 0) and
+    (Heard(4, AGAIN) = 1));
+
+  { a registered account; its owner sits at a computer it does not know }
+  Cmd(4, '/register Password8 Password8');
+  RunJobs;
+  Id.Leave(4);
+  Directory := TTestDirectory.Create(Cfg);
+  TDirectoryManager(Id).Use(Directory);
+  Directory.Why := 'missing shared account';
+  Host.Messages.Clear;
+  Id.Join(5, 'Cid', '', 'HW-5', '10.0.0.5', True);
+  Id.SteamAuthFailed(5);
+  Id.Join(6, 'Bob', '', 'HW-3', '192.0.2.6', True);
+  Id.SteamAuthFailed(6);
+  for k := 1 to 20 do
+    Advance(3);
+  Check('the shared accounts do not answer: said once', (Id.Slots[5].ProfileId = 0) and (Heard(5, NO_BASE) = 1) and
+    (Heard(6, NO_BASE) = 1));
+  Check('... the console and /zs_status know why, the console once', (Host.Console.Count = 1) and
+    (Host.Console[0] = '[ZitroStats] the shared accounts do not answer: missing shared account') and
+    (Id.DirectoryError = 'missing shared account'));
+  Directory.Why := DIRECTORY_WAITS;
+  Advance(6);
+  Check('... the pause between two tries hides no reason', (Host.Console.Count = 1) and
+    (Id.DirectoryError = 'missing shared account'));
+  Directory.Why := 'connection refused';
+  Advance(6);
+  Directory.Why := 'missing shared account';
+  Advance(6);
+  Check('... another reason is said too, the first not again', (Host.Console.Count = 2) and
+    (Pos('connection refused', Host.Console[1]) > 0));
+
+  { a session without an account of its own asks for a code }
+  Id.Join(7, 'Dee', '', '', '10.0.0.7', True);
+  Id.SteamAuthFailed(7);
+  Cmd(7, Format('/forgotpass #%d', [First]));
+  Cmd(7, '/forgotpass #9999');
+  Check('/forgotpass: an account that is there, and one that is not', (Heard(7, 'database unavailable') = 1) and
+    (Heard(7, 'No registered account found') = 1));
+
+  Directory.Why := '';
+  Advance(6);
+  Check('the shared accounts answer again: the statistics are on, said once', (Id.StatsIndex(5) >= 0) and
+    (Heard(5, AGAIN) = 1));
+  Check('... a protected account asks for the password instead', Id.Slots[6].Locked and (Heard(6, AGAIN) = 0) and
+    (Heard(6, 'Log in: /login <password>') = 1));
+  Id.Leave(6);
+  Advance(70);
+  Check('... and /zs_status is quiet again', Id.DirectoryError = '');
+
+  Id.Free;
+  DB.Free;
+  DB := MainDB;
+  Id := MainId;
+end;
+
 procedure TestSharedLogin;
 var
   FirstDB,SecondDB:TStatsDB; First,Second:TIdentityManager;
@@ -327,6 +484,7 @@ begin
     (NormalizeSteam('[U:1:123]') = 'S123') and (NormalizeSteam('76561197960265851') = 'S123') and
     (NormalizeSteam('0') = '') and (NormalizeSteam('abc') = '') and (NormalizeSteam('S0') = ''));
   Check('ip ranges', (IpPrefix('1.2.3.4') = '1.2.3') and (IpPrefix('2001:db8:1:2:3::1') = '2001:db8:1:2'));
+  TestPausedAccount;
 
   { no SteamID at the join: no account and no statistics until Steam answers }
   Id.Join(1, 'Alice', '', 'HW-A', '1.2.3.4', True);

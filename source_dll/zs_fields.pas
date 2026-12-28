@@ -3266,9 +3266,12 @@ begin
   if Saved.NextSeasonId <> Base.NextSeasonId then Cur.NextSeasonId := Max(Saved.NextSeasonId, Remote.NextSeasonId);
   { the running season is one: its number and its dates come from the same server - this one's
     when it began a season with a higher number than the database's (of two seasons, begun at the
-    same time or brought along at the first start with the database, the higher number goes on) }
+    same time or brought along at the first start with the database, the higher number goes on), or
+    put right the dates of the season the database still has as it was (SeasonStartCheck) }
   if ((Saved.SeasonId <> Base.SeasonId) or (Saved.SeasonStart <> Base.SeasonStart) or
-     (Saved.SeasonEnd <> Base.SeasonEnd)) and (Saved.SeasonId > Remote.SeasonId) then
+     (Saved.SeasonEnd <> Base.SeasonEnd)) and ((Saved.SeasonId > Remote.SeasonId) or
+     ((Saved.SeasonId = Remote.SeasonId) and (Remote.SeasonId = Base.SeasonId) and
+     (Remote.SeasonStart = Base.SeasonStart))) then
   begin
     Cur.SeasonId := Saved.SeasonId;
     Cur.SeasonStart := Saved.SeasonStart;

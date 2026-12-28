@@ -6,6 +6,10 @@ unit zs_account_directory;
 {$mode objfpc}{$H+}
 interface
 uses SysUtils, zs_types, zs_db, zs_config, mysqlwire;
+const
+  { between two tries to connect: no reason of its own }
+  DIRECTORY_WAITS = 'account directory is reconnecting';
+
 type
   TAccountAuth = record
     Id, Revision: Int64;
@@ -29,9 +33,9 @@ type
     constructor Create(const C:TZSConfig);
     destructor Destroy; override;
     procedure Bootstrap(DB:TStatsDB; const Epoch:AnsiString);
-    function Resolve(const P:TPlayerProfile):TAccountAuth;
+    function Resolve(const P:TPlayerProfile):TAccountAuth; virtual;
     function Change(const P:TPlayerProfile; const Expected:TAccountAuth; const Hash,Salt:AnsiString;
-      Iterations:LongInt; const Email:AnsiString; Administrator:Boolean=False):Boolean;
+      Iterations:LongInt; const Email:AnsiString; Administrator:Boolean=False):Boolean; virtual;
   end;
 
 implementation
@@ -55,7 +59,7 @@ end;
 procedure TAccountDirectory.Connect;
 begin
   if Conn.Usable then Exit;
-  if MonoMs<RetryAt then raise Exception.Create('account directory is reconnecting');
+  if MonoMs<RetryAt then raise Exception.Create(DIRECTORY_WAITS);
   { the engine waits for this connection: while the database is away, the attempts thin out
     (2 s, 4 s ... about a minute) instead of costing up to 0.8 s of every 2 s }
   RetryAt:=MonoMs+(Int64(2000) shl Fails);

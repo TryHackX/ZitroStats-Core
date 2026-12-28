@@ -167,7 +167,7 @@ function profile_moves_of(string $ownerHex, int $limit = 5): array
 // signed-in account on that server: 'ok' ($info: from, into, the names), 'steam_only' (not signed in with Steam),
 // 'none_here' (the Steam account has no profile there yet), 'is_steam' (that profile plays with Steam), 'mine',
 // 'op_busy' (an operation of that server waits), or the answer of the check of the password.
-function profile_move(array $user, int $sid, string $login, string $pass, ?array &$info = null): string
+function profile_move(array $user, int $sid, string $login, string $pass, ?array &$info = null, ?int &$blockedUntil = null): string
 {
     $info = null;
     if (!profile_links_ready() || !server_ops_ready() || !isset(registered_servers()[$sid])) return 'bad';
@@ -182,7 +182,7 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     }
     if ($into === null) return 'none_here';
     $candidate = null;
-    $status = player_password_check($sid, trim($login), $pass, $candidate);
+    $status = player_password_check($sid, trim($login), $pass, $candidate, $blockedUntil);
     if ($status !== 'ok') return $status;
     if (!is_array($candidate) || (int) $candidate['server_id'] !== $sid) return 'bad';
     $from = (int) $candidate['profile_id'];

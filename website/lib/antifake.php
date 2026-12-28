@@ -342,13 +342,20 @@ function af_mask_secret(string $v): string
 }
 
 // The full view: switched on by the password asked again for reveal_minutes, or for good when the site says so
-// (mask_default off). $site and $now: the tests.
+// (mask_default off). It belongs to one sign-in: the session outlives the sign-out of the admin. $site: the tests.
+function af_reveal_on(int $minutes): void
+{
+    $_SESSION['af_reveal_until'] = time() + $minutes * 60;
+    $_SESSION['af_reveal_by'] = [admin_name(), (int) ($_SESSION['admin_since'] ?? 0)];
+}
+
 function af_reveal_until(?array $site = null): int
 {
     $site = $site ?? af_site_settings();
     if (empty($site['mask_default'])) return PHP_INT_MAX;
     $until = (int) ($_SESSION['af_reveal_until'] ?? 0);
-    return $until > time() ? $until : 0;
+    if ($until <= time()) return 0;
+    return ($_SESSION['af_reveal_by'] ?? null) === [admin_name(), (int) ($_SESSION['admin_since'] ?? 0)] ? $until : 0;
 }
 
 function af_reveal_active(?array $site = null): bool
@@ -378,7 +385,12 @@ function af_audit(string $action, ?int $accountId, string $kind = '', string $va
     try {
         $db = af_db();
         $name = substr(admin_name(), 0, 64);
-        $hash = $value === '' ? '' : af_audit_hash($value);
+        // one digest however the value was written (af_audit_rows)
+        $hash = $value === '' ? '' : af_audit_hash(match ($kind) {
+            'steam' => af_steam_forms($value)[0] ?? $value,
+            'computer' => strtoupper($value),
+            default => $value,
+        });
         $show = $value === '' ? '' : ($kind === 'address' ? af_mask_address($value) : ($kind === '' ? '' : af_mask_secret($value)));
         $now = time();
         // every full view switched on is an entry of its own: the limit of AF_REVEAL_PER_HOUR counts them (audit AM1-04);
@@ -704,6 +716,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
         if (!isset($map[(int) $zs])) $w[] = ['map_missing', (int) $zs, 0];
     }
     if ($xv('failed') > 0) $w[] = ['failed_accounts', $xv('failed')];
+    if ($xv('players_failed') > 0) $w[] = ['players_failed'];
     $pauses = [];
     foreach (AF_ARCHIVE_PAUSES as $p) {
         if ($av($p) === 1) $pauses[] = $p;

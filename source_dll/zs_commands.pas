@@ -101,6 +101,8 @@ function IsZitroCommandFrom(const Word: AnsiString; Source: LongInt): Boolean;
 function IsAdminCommand(const Word: AnsiString): Boolean;
 { True for Soldat's own admin commands: the server runs them, ZitroStats only writes them to audit.log }
 function IsSoldatAdminCommand(const Word: AnsiString): Boolean;
+{ the whole line typed is one of them: /kill alone is the player's own death, with a name an admin's command }
+function IsSoldatAdminLine(const Text: AnsiString): Boolean;
 { index of the first argument audit.log hides (a password or a private message), MaxInt = none }
 function AuditHiddenFrom(const Word: AnsiString): LongInt;
 function NormalizeCommand(const Word: AnsiString): AnsiString;
@@ -210,7 +212,8 @@ const
     'unban unbanip unbanhw unbanlast tempban pkill timelimit maxplayers password bonus loadwep loadcon loadlist ' +
     'gamemode setteam1 setteam2 setteam3 setteam4 setteam5 say pm respawntime minrespawntime maxrespawntime ' +
     'maxgrenades friendlyfire survival realistic advance weaponon weaponoff limit vote% lobby scripting recompile ' +
-    'gmute ungmute addmap delmap adminlog ';
+    'gmute ungmute addmap delmap adminlog adm admip unadm kicklast banlast kill pause unpause balance bandwidth ' +
+    'welcome recordstart recordstop recordstatus ';
 
 var
   ConsoleState: TSlotExtra;
@@ -248,6 +251,14 @@ begin
     C := 'zs_end'
   else if C = 'maplist' then
     C := 'maps'
+  else if C = 'nm' then
+    C := 'nextmap'
+  else if (C = 'ranking') or (C = 'topplayers') or (C = 'topall') then
+    C := 'toppoints'
+  else if (C = 'topseasons') or (C = 'topseazons') then
+    C := 'topseason'
+  else if (C = 'resflags') or (C = 'resetflags') or (C = 'flagfix') then
+    C := 'resflag'
   else if C = 'weap' then
     C := 'wep'
   else if C = 'weapi' then
@@ -291,8 +302,19 @@ function IsSoldatAdminCommand(const Word: AnsiString): Boolean;
 var
   C: AnsiString;
 begin
-  C := BareCommand(Word);
+  { as the server reads it: another name of ours (/nm) is no command of the server }
+  C := LowerCase(Trim(Word));
+  if (C <> '') and (C[1] in ['/', '!']) then
+    Delete(C, 1, 1);
   Result := (C <> '') and (Pos(' ', C) = 0) and (Pos(' ' + C + ' ', SOLDAT_ADMIN_COMMANDS) > 0);
+end;
+
+function IsSoldatAdminLine(const Text: AnsiString): Boolean;
+var
+  W: TStringArray;
+begin
+  W := SplitWords(Text);
+  Result := (Length(W) > 0) and IsSoldatAdminCommand(W[0]) and ((Length(W) > 1) or (BareCommand(W[0]) <> 'kill'));
 end;
 
 function AuditHiddenFrom(const Word: AnsiString): LongInt;
@@ -1622,6 +1644,36 @@ begin
   Result := Best;
 end;
 
+{ the map an admin is about to change, by its whole name only: a part of one could be another map. Without it the
+  names the text fits are said }
+function ExactMapOrSay(E: TZSEngine; Slot: LongInt; const Text: AnsiString): LongInt;
+var
+  Names, Near: TStringArray;
+  F: TMapSearch;
+  k: LongInt;
+begin
+  Result := E.DB.FindMap(Trim(Text), False);
+  if Result >= 0 then
+    Exit;
+  Names := nil;
+  SetLength(Names, E.DB.MapCount);
+  for k := 0 to High(Names) do
+    Names[k] := E.DB.Maps[k].MapName;
+  F := SearchNames(Names, LowerCase(Trim(Text)), 4);
+  if F.Best < 0 then
+  begin
+    Out(E, Slot, Format('No map "%s" in the statistics yet (it gets there when it is played).', [Clip(Text, 40)]), CLR_WARN);
+    Exit;
+  end;
+  Out(E, Slot, Format('No map "%s" in the statistics: nothing changed. Type the whole name.', [Clip(Text, 40)]), CLR_WARN);
+  Near := nil;
+  SetLength(Near, Length(F.Others) + 1);
+  Near[0] := Names[F.Best];
+  for k := 0 to High(F.Others) do
+    Near[k + 1] := Names[F.Others[k]];
+  WrapList(E, Slot, 'Did you mean: ', Near, CLR_HINT);
+end;
+
 {$I zs_cmd_mapvote.inc}
 {$I zs_cmd_maplists.inc}
 {$I zs_cmd_profile.inc}
@@ -1641,7 +1693,8 @@ procedure RunQuery(E: TZSEngine; Slot, Kind: LongInt; const Query: AnsiString; P
 begin
   case Kind of
     QK_TOP: ListTop(E, Slot, Page);
-    QK_TOPBY: ListTopBy(E, Slot, Query, Page);
+    { with the page: a weapon named by its number, last of the metrics, would be taken for it }
+    QK_TOPBY: ListTopBy(E, Slot, Query + ' ' + IntToStr(Page), Page);
     QK_SEARCH: ListSearch(E, Slot, Query, Page, False);
     QK_SEARCH_ADMIN: ListSearch(E, Slot, Query, Page, True);
     QK_TOPMAPS: ListTopMaps(E, Slot, Page);
@@ -1790,8 +1843,8 @@ begin
   else
     Arg := '';
 
-  { 7.9.0 (audit CMD-12): a climb server that does not count combat has no fights to show - one line for the lists and
-    the cards of combat instead of their zeros (as !lastfight says it is off) }
+  { a climb server that does not count combat has no fights to show - one line for the lists and the cards of combat
+    instead of their zeros (as !lastfight says it is off) }
   if ClimbRanking(E) and (Pos(' ' + Cmd + ' ', COMBAT_ONLY_COMMANDS) > 0) then
   begin
     Out(E, Slot, 'This server counts climbing, not fights: !zitro lists the climb commands.', CLR_HINT);
@@ -1826,6 +1879,15 @@ begin
       InboxCommand(E, Slot);
   end
   { team balance }
+  else if (Cmd = 'bal') and (SameText(Arg, 'on') or SameText(Arg, 'off')) and not E.ClimbOn then
+  begin
+    { the switch is /bal (AdminCommand): on the chat the word would be passed over in silence }
+    if Admin then
+      Out(E, Slot, Format('Nothing changed. Use /bal %s (with a slash): !bal only shows the teams.', [LowerCase(Arg)]),
+        CLR_WARN)
+    else
+      Out(E, Slot, 'This command is for admins.', CLR_BAD);
+  end
   else if (Cmd = 'bal') or (Cmd = 'teams') then
     CmdBalance(E, Slot)
   else if (Cmd = 'switch') or (Cmd = 'join') then
@@ -1847,7 +1909,7 @@ begin
   else if E.ClimbOn and ((Cmd = 'stats') or (Cmd = 'statsi') or
        (not E.Cfg.ClimbCountCombat and ((Cmd = 'otherstats') or (Cmd = 'otherstatsi')))) then
   begin
-    { 7.9.0 (review U-02): the place of the ranking of !toppoints and !topi; the PURE one asked HeavyAllowed }
+    { the place of the ranking of !toppoints and !topi; the PURE one asked HeavyAllowed }
     if Cmd[Length(Cmd)] = 'i' then
       CmdClimbProfile(E, Slot, PositionIndex(E, Slot, Arg), Admin, ClimbRanking(E))
     else
@@ -1927,7 +1989,7 @@ begin
   { climb (zs_cmd_climb.inc): on a climb server !top lists the times of the map }
   else if ClimbCommand(E, Slot, Cmd, W, Rest, Admin) then
     Result := True
-  { 7.9.0: the ranking of the points on a climb server that does not count combat is the climb ranking }
+  { the ranking of the points on a climb server that does not count combat is the climb ranking }
   else if ClimbPointsCommand(E, Slot, Cmd, Arg, Rest, Admin) then
     Result := True
 
@@ -1938,15 +2000,15 @@ begin
       ListTop(E, Slot, 1)
     else if StrToIntDef(Rest, -1) > 0 then
       ListTop(E, Slot, StrToIntDef(Rest, 1))
-    { 7.9.0 (audit CMD-19): any other whole number is a page as well - 0 and below the first, one too big the last,
-      as with !topp; it is no weapon by its number either }
+    { any other whole number is a page as well - 0 and below the first, one too big the last, as with !topp; it is no
+      weapon by its number either }
     else if IsWholeNumber(Rest) then
       ListTop(E, Slot, PageNumber(Rest))
     { a metric by its whole name; a player on the server called exactly so is the player }
     else if IsPlayerMetricList(Rest) and not OnlineNameIs(E, Rest) then
     begin
       if HeavyAllowed(E, Slot, Admin) then
-        ListTopBy(E, Slot, Rest, 1);
+        ListTopBy(E, Slot, JoinWeaponName(Rest), 1);
     end
     else
     begin
@@ -1969,7 +2031,7 @@ begin
     ListTopAround(E, Slot, StrToIntDef(Arg, 1))
   else if Cmd = 'topme' then
   begin
-    { 7.9.0 (audit CMD-18): !topme <player> is the place of that player, as !top <player> }
+    { !topme <player> is the place of that player, as !top <player> }
     Idx := TargetIndex(E, Slot, Rest);
     if E.DB.Valid(Idx) and (RankingPosition(E, Idx) > 0) then
       ListTopAround(E, Slot, RankingPosition(E, Idx))
@@ -1982,8 +2044,7 @@ begin
   end
   else if Cmd = 'topid' then
   begin
-    { !topid [slot]: the player in that slot, else the caller; 7.9.0 (audit CMD-18): #id is an account, any other text
-      is no slot }
+    { !topid [slot]: the player in that slot, else the caller; #id is an account, any other text is no slot }
     Idx := -1;
     if (Arg <> '') and (Arg[1] = '#') then
       Idx := TargetIndex(E, Slot, Arg)
@@ -2008,7 +2069,7 @@ begin
       TopByHelp(E, Slot, SameText(Rest, 'help all'))
     { a text without a metric gets the help without a turn of the list limits }
     else if not HasPlayerMetric(Rest) or HeavyAllowed(E, Slot, Admin) then
-      ListTopBy(E, Slot, Rest, 1);
+      ListTopBy(E, Slot, JoinWeaponName(Rest), 1);
   end
   else if (Cmd = 'topskill') or (Cmd = 'toprating') then
   begin
@@ -2064,7 +2125,7 @@ begin
     if E.ClimbOn then CmdClimbMapInfo(E, Slot, Rest) else CmdMapStats(E, Slot, Rest)
   else if Cmd = 'topmaps' then
   begin
-    { 7.9.0 (audit CMD-19): a whole number is a page, 0 and below the first }
+    { a whole number is a page, 0 and below the first }
     if (Rest = '') or IsWholeNumber(Rest) then
       ListTopMaps(E, Slot, PageNumber(Rest))
     else

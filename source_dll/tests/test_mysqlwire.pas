@@ -1,10 +1,10 @@
-program mwtest;
+program test_mysqlwire;
 
-{ Tests of mysqlwire: the pieces on their own, RSA against openssl, and the whole client
-  against real servers.
-    mwtest unit
-    mwtest rsa <public key file> <message> <cipher out>
-    mwtest live <port> [mariadb]
+{ Tests of mysqlwire: the pieces on their own (also without an argument), RSA against openssl, and the
+  whole client against real servers.
+    test_mysqlwire [unit]
+    test_mysqlwire rsa <public key file> <message> <cipher out>
+    test_mysqlwire live <port> [mariadb]
 
   "live" runs against a server of its own on 127.0.0.1, never one with data that matters: it logs
   in as root without a password, sets the passwords of its test users again and creates and drops
@@ -15,11 +15,12 @@ program mwtest;
     MariaDB: nativeuser 'Nat1ve-pw'
   Such a server is started from the MySQL or MariaDB binaries with --no-defaults, a --datadir and
   a port of its own, and stopped with SHUTDOWN afterwards.
-  Built from source_dll: fpc -Mobjfpc -Sh -O2 -Fu. -FUbuild\test -FEbuild\test tests\mwtest.pas }
+  Built from source_dll: fpc -Mobjfpc -Sh -O2 -Fu. -FUbuild\test -FEbuild\test tests\test_mysqlwire.pas }
 
 {$mode objfpc}{$H+}
 
 uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, DateUtils, sockets, mysqlwire;
 
 var
@@ -637,14 +638,14 @@ begin
   end;
 end;
 
-{ 7.7.0 (T-02): a call without a known mode, or "live" without a valid port, says how to call it and ends with 2
-  before a socket or a file is opened - it ended with "ALL 0 CHECKS PASSED" and 0 before }
+{ a call with an unknown mode, or "live" without a valid port, says how to call it and ends with 2 before a
+  socket or a file is opened }
 procedure Usage(const Why: AnsiString);
 begin
-  WriteLn('mwtest: ', Why);
-  WriteLn('  mwtest unit');
-  WriteLn('  mwtest rsa <public key file> <message> <cipher out>');
-  WriteLn('  mwtest live <port> [mariadb]');
+  WriteLn('test_mysqlwire: ', Why);
+  WriteLn('  test_mysqlwire [unit]');
+  WriteLn('  test_mysqlwire rsa <public key file> <message> <cipher out>');
+  WriteLn('  test_mysqlwire live <port> [mariadb]');
   Halt(2);
 end;
 
@@ -653,7 +654,7 @@ var
 begin
   Fails := 0;
   Checks := 0;
-  if ParamStr(1) = 'unit' then
+  if (ParamCount = 0) or (ParamStr(1) = 'unit') then
   begin
     UnitTests;
     FakeServerTests;

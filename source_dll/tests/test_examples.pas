@@ -1,9 +1,10 @@
 program test_examples;
 
-{ Every file of Example-configs is a complete settings.ini: the library reads each one without a
-  single warning, each has the values its kind of server needs, and everything no example changes
-  stays what settings.ini says. Run from source_dll/build/test like the other tests (the script
-  folder is three levels up), or give the folder that holds settings.ini and Example-configs:
+{ Every file of Example-configs holds the settings its kind of server changes: the library reads each
+  one without a single warning, each has the values that server needs, and everything else stays as
+  built in. The settings that settings.example.ini only shows (;Key = value) say the built-in values.
+  Run from source_dll/build/test like the other tests (the script folder is three levels up), or give
+  the folder that holds settings.example.ini and Example-configs:
     test_examples [<script folder>] }
 
 {$mode objfpc}{$H+}
@@ -65,7 +66,74 @@ begin
         Exit(False);
 end;
 
-{ what no example changes is what settings.ini says; nothing an admin has to fill in is filled }
+{ every setting settings.example.ini only shows, ";Key = value" without a blank after the ;, alone on
+  top of the built-in values changes none of them }
+procedure TestShown;
+var
+  L, One, W: TStringList;
+  Built, C: TZSConfig;
+  Tmp, Section, Key, S, Off: AnsiString;
+  k, n, Eq: LongInt;
+
+  { a copy has the same strings, one the line sets gets another address: with the same text it goes back }
+  procedure Same(var A: AnsiString; const B: AnsiString);
+  begin
+    if A = B then
+      A := B;
+  end;
+
+begin
+  Tmp := ExtractFilePath(ParamStr(0)) + 'shown.ini';
+  L := TStringList.Create;
+  One := TStringList.Create;
+  W := TStringList.Create;
+  try
+    L.LoadFromFile(Root + 'settings.example.ini');
+    Section := '';
+    Off := '';
+    n := 0;
+    for k := 0 to L.Count - 1 do
+    begin
+      S := Trim(L[k]);
+      if (S <> '') and (S[1] = '[') then
+        Section := S;
+      Eq := Pos('=', S);
+      if (Length(S) < 3) or (S[1] <> ';') or not (S[2] in ['A'..'Z']) or (Eq = 0) then
+        Continue;
+      Inc(n);
+      Key := Trim(Copy(S, 2, Eq - 2));
+      Built := Default(TZSConfig);
+      SetConfigDefaults(Built);
+      One.Text := Section;
+      One.SaveToFile(Tmp);
+      LoadConfigFile(Tmp, Built, W);
+      C := Built;
+      One.Add(Copy(S, 2, MaxInt));
+      One.SaveToFile(Tmp);
+      LoadConfigFile(Tmp, C, W);
+      Same(C.ClimbWelcomeMaps, Built.ClimbWelcomeMaps);
+      Same(C.ClimbSaveKey, Built.ClimbSaveKey);
+      Same(C.ClimbTeleKey, Built.ClimbTeleKey);
+      Same(C.ClimbReplayPath, Built.ClimbReplayPath);
+      Same(C.ClimbJsonPath, Built.ClimbJsonPath);
+      Same(C.ClimbDemoPath, Built.ClimbDemoPath);
+      Same(C.ClimbRunDemoPath, Built.ClimbRunDemoPath);
+      if CompareByte(C, Built, SizeOf(TZSConfig)) <> 0 then
+        Off := Off + ' ' + Key;
+    end;
+    for k := 0 to W.Count - 1 do
+      WriteLn('       ', W[k]);
+    Check(Format('settings.example.ini shows %d settings with the values built in, no warning%s', [n,
+      BoolToStr(Off <> '', ', not those:' + Off, '')]), (n >= 92) and (Off = '') and (W.Count = 0));
+  finally
+    DeleteFile(Tmp);
+    W.Free;
+    One.Free;
+    L.Free;
+  end;
+end;
+
+{ what no example changes stays as built in; nothing an admin has to fill in is filled }
 function SameRest(const A, B: TZSConfig): Boolean;
 begin
   Result := (A.StartingPoints = B.StartingPoints) and (A.MaxPointGive = B.MaxPointGive) and
@@ -97,16 +165,17 @@ begin
     Root := ExpandFileName(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + '..' + PathDelim + '..' + PathDelim);
   Dir := Root + 'Example-configs' + PathDelim;
 
-  Check('settings.ini loads without warnings', LoadClean(Root + 'settings.example.ini', Base));
+  Check('settings.example.ini loads without warnings', LoadClean(Root + 'settings.example.ini', Base));
   { these settings are in the file, with the values the library uses without them }
-  Check('settings.ini: [HUD] EventSeconds 2, [Mechanics] LastStandMinPlayers 3, [MapVote] CountSpectators 1',
+  Check('settings.example.ini: [HUD] EventSeconds 2, [Mechanics] LastStandMinPlayers 3, [MapVote] CountSpectators 1',
     (Base.HudEventSeconds = 2) and (Base.LastStandMinPlayers = 3) and Base.MapVoteCountSpectators);
   C := Default(TZSConfig);
   SetConfigDefaults(C);
   Check('... the same as the built-in values', (C.HudEventSeconds = Base.HudEventSeconds) and
     (C.LastStandMinPlayers = Base.LastStandMinPlayers) and (C.MapVoteCountSpectators = Base.MapVoteCountSpectators));
 
-  { The active installation can be configured for Climb. Examples use the factory baseline. }
+  TestShown;
+
   Base := C;
   { every file of the folder, also one this program does not know }
   n := 0;
@@ -170,18 +239,18 @@ begin
     C.MapVoteFilterByStyle and LevelsAre(C, FAST) and (C.MySQLEngine = MYSQL_LOCAL) and SameRest(C, Base));
 
   LoadClean(Dir + 'several-servers-mysql.ini', C);
-  Check('several-servers-mysql.ini: Engine = mysql with a placeholder password, the game as settings.ini',
+  Check('several-servers-mysql.ini: Engine = mysql with a placeholder password, the game as built in',
     { the website's tables go beside the shared database (WebsiteTables, on by default) }
     (C.MySQLEngine = MYSQL_SHARED) and C.MySQLEnabled and C.MySQLWebsiteTables and (C.MySQLPassword = 'CHANGE_ME') and
     (C.MySQLHost = '127.0.0.1') and (C.MySQLServerID = 1) and not C.MySQLShareProfiles and
-    not C.MySQLShareRankings and C.BalanceEnabled and
+    not C.MySQLShareRankings and (C.BalanceEnabled = Base.BalanceEnabled) and
     (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and LevelsAre(C, BUILT_IN) and SameRest(C, Base));
 
   LoadClean(Dir + 'website-mirror.ini', C);
-  Check('website-mirror.ini: Engine = mirror with a placeholder password, the game as settings.ini',
+  Check('website-mirror.ini: Engine = mirror with a placeholder password and whole records, the game as built in',
     (C.MySQLEngine = MYSQL_MIRROR) and C.MySQLEnabled and (C.MySQLPassword = 'CHANGE_ME') and
-    not C.MySQLFullJson and not C.MySQLShareProfiles and (C.MySQLMirrorSeconds = Base.MySQLMirrorSeconds) and
-    C.BalanceEnabled and (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and
+    C.MySQLFullJson and not C.MySQLShareProfiles and (C.MySQLMirrorSeconds = Base.MySQLMirrorSeconds) and
+    (C.BalanceEnabled = Base.BalanceEnabled) and (C.MapVoteFilterByStyle = Base.MapVoteFilterByStyle) and
     LevelsAre(C, BUILT_IN) and SameRest(C, Base));
 
   if Failures = 0 then

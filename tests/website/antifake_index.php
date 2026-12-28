@@ -195,6 +195,41 @@ $e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, site_steam, 
 $e->t += 601;
 af_profiles_refresh($e->w);
 same('2', (string) $e->val('SELECT COUNT(*) FROM afx_profiles WHERE account_id = 3'), 'a later profile is linked by the refresh');
+// The profiles cannot be read for a while (the whole table, then only its columns): no link is taken away, the list of
+// the last visitors is hidden until the links were made again - also of accounts new since then, also by a new worker.
+$said = [];
+$e->w->say = static function (string $line) use (&$said): void {
+    if (str_contains($line, 'the profiles of ZitroStats')) $said[] = $line;
+};
+$public = static fn(int $below = 9): array => $e->rows("SELECT account_id, server_id, profile_id, how FROM zs_afpub_profiles WHERE account_id < $below ORDER BY 1, 2, 3");
+$shown = static fn(): string => (string) $e->val("SELECT value FROM zs_afpub_state WHERE name = 'visitors'");
+$warned = static fn(): bool => in_array('players_failed', array_column(af_state_read($e->dst, [], [], [], $e->t, gmdate('Y-m-d H:i:s', $e->t), $e->src)['warnings'], 0), true);
+$e->pass();
+$links = $public();
+same(['1', false], [$shown(), $warned()], 'the list is shown while the profiles can be read');
+$e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, site_steam, steam_id) VALUES (1, 13, 'Late', 'S7654321', NULL)");
+$e->dst->exec('ALTER TABLE zs_players RENAME TO zs_players_away');
+$e->t += 601;
+$e->record(2, aft_player('Nosteam', '', 'abcdef0000000001', '192.0.2.44', []));
+$e->record(4, aft_player('Late', 'S7654321', 'AB00000000000004', '192.0.2.45', []));
+$e->pass();
+same([$links, '0', true], [$public(4), $shown(), $warned()], 'no table of profiles: the links stay, the list is hidden, the panel says why');
+$e->dst->exec('CREATE TABLE zs_players (server_id INTEGER, profile_id INTEGER, name TEXT)');
+$e->dst->exec("INSERT INTO zs_players VALUES (1, 10, 'Kowal'), (2, 20, 'kowal')");
+$e->t += 61;
+$e->pass();
+$e->w->players = null;      // a worker started now
+$e->t += 601;
+$e->pass();
+same([$links, '0'], [$public(4), $shown()], 'a table without the columns, a new worker: the same');
+same(1, count($said), 'one line in the log for all of it');
+$e->dst->exec('DROP TABLE zs_players');
+$e->dst->exec('ALTER TABLE zs_players_away RENAME TO zs_players');
+$e->w->players = null;
+$e->pass();
+same([1, '0'], [count($e->rows('SELECT * FROM zs_afpub_profiles WHERE account_id = 4 AND how = 1')), $shown()], 'the profiles are back: first the links, also of the new account');
+$e->pass();
+same([$links, '1', false], [$public(4), $shown(), $warned()], 'then the list');
 
 // ---------------- places and decisions (WWW-43) ----------------
 $e = new AftEnv();

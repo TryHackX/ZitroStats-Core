@@ -287,7 +287,7 @@ var
   Ghost: TTapeFrameArray;
   GhostIdx: LongInt = 0;
   GhostWait: LongInt = 0;
-  { Last safe frame when native protection is unavailable. }
+  { the last frame it plays (BotEnd) }
   GhostEnd: LongInt = 0;
   { the replay bot: as the engine set it (under ShowLock), and the game thread's copy }
   PubRpVer: LongInt = 0;
@@ -1022,7 +1022,7 @@ begin
   begin
     { Network keys bit 10 is flag throw; prone is synchronized using snapshot stance. }
     Keys := Keys and not MK_PRONE;
-    if (A.Pad = SDM_UPDATE) and (A.State and TF_SDM_STANCE <> 0) then
+    if A.Pad and SDM_STANCE <> 0 then
       if A.State and TF_PRONE <> 0 then Target := 2 else Target := 1;
   end;
   if Slot > 0 then
@@ -1071,7 +1071,7 @@ begin
   Result := Frames[Index];
   if (Result.Pad = 0) or (Index >= Last) or (Result.State and TF_JUMPS <> 0) then Exit;
   Next := Frames[Index + 1];
-  if (Next.Pad <> SDM_UPDATE) or (Next.State and TF_JUMPS <> 0) or
+  if (Next.Pad and SDM_UPDATE = 0) or (Next.State and TF_JUMPS <> 0) or
      (Int64(Next.Tick) <> Int64(Result.Tick) + 1) then Exit;
   Result.Keys := Next.Keys;
   Result.AimX := Next.AimX;

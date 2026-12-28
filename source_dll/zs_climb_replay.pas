@@ -40,9 +40,9 @@ const
   TF_JUMPS = TF_SPAWN or TF_TELE;
   { Runtime only, in TTapeFrame.Pad. The demo player applies the last snapshot of a
     tick and lets Soldat advance the soldier until the next recorded update. }
-  TF_SDM_STANCE = 128;  { runtime only: a full or major snapshot supplied the stance this tick }
   SDM_UPDATE = 1;
   SDM_PREDICT = 2;
+  SDM_STANCE = 4;    { beside SDM_UPDATE: a full or major snapshot supplied the stance this tick }
 
   ZREP_VERSION = 2;
   ZREP_MAX_BYTES = 64 * 1024 * 1024;

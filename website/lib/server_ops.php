@@ -185,7 +185,7 @@ function admin_reauth(bool $saved = false): string
     $fails = (int) ($_SESSION['reauth_fails'] ?? 0);
     try {
         $ip = login_address($_SERVER['REMOTE_ADDR'] ?? '');
-        $result = login_attempt($ip, $name, $pass, $name);
+        $result = login_attempt($ip, $name, $pass, $name, $blockedUntil);
     } catch (Throwable $e) {
         error_log('ZitroStats website: password check: ' . get_class($e));
         return t('auth_unavailable');
@@ -202,7 +202,7 @@ function admin_reauth(bool $saved = false): string
     }
     return match ($result) {
         'wait' => t('login_wait'),
-        'locked' => t('auth_blocked'),
+        'locked' => login_blocked_text($blockedUntil),
         'busy' => t('auth_unavailable'),
         default => t($saved ? 'reauth_bad_save' : 'reauth_bad') . ' ' . t('reauth_left', max(1, ADMIN_REAUTH_TRIES - $fails)),
     };
@@ -217,7 +217,7 @@ function admin_reauth_out(string $ip, string $name): void
     } catch (Throwable $e) {
         error_log('ZitroStats website: login event: ' . get_class($e));
     }
-    unset($_SESSION['admin'], $_SESSION['admin_since'], $_SESSION['admin_seen'], $_SESSION['admin_tag'], $_SESSION['reauth_fails']);
+    unset($_SESSION['admin'], $_SESSION['admin_since'], $_SESSION['admin_seen'], $_SESSION['admin_tag'], $_SESSION['reauth_fails'], $_SESSION['af_search']);
     session_regenerate_id(true);
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
     flash('bad', t('reauth_out', ADMIN_REAUTH_TRIES));
@@ -391,10 +391,12 @@ function admin_server_op(): void
     $op = post_str('op', 16);
     $tab = post_str('tab', 10);
     if (!isset(DATA_TABS[$tab])) $tab = 'resets';
-    $back = url(['p' => 'admin', 'a' => 'data', 'tab' => $tab]) . '#ops';
+    $done = $back = url(['p' => 'admin', 'a' => 'data', 'tab' => $tab]) . '#ops';
     if ($op === 'playerreset' && post_str('from', 8) === 'player') {
-        $back = url(['p' => 'player', 'id' => (int) post_str('value', 12)]);
+        $done = $back = url(['p' => 'player', 'id' => (int) post_str('value', 12)]);
     }
+    // a merge that is refused keeps its two numbers
+    if ($op === 'merge') $back = url(['p' => 'admin', 'a' => 'data', 'tab' => $tab, 'from' => account_number(post_str('from', 12)), 'into' => account_number(post_str('into', 12))]) . '#merge';
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         header('Allow: POST');
         page_error(405, t('adm_bad_action'));
@@ -471,22 +473,13 @@ function admin_server_op(): void
             }
             break;
         case 'merge':
-            // 7.5.3: two accounts of this server in one (/zs_merge): a Steam account never goes into one without Steam
-            $from = (int) ltrim(trim(post_str('from', 12)), '#');
-            $into = (int) ltrim(trim(post_str('into', 12)), '#');
-            $steam = has_column('zs_players', 'site_steam') ? ', site_steam' : '';
-            $a = $from > 0 ? row('SELECT name' . $steam . ' FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $from]) : null;
-            $b = $into > 0 ? row('SELECT name' . $steam . ' FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $into]) : null;
-            if ($a === null || $b === null) {
-                flash('bad', t('op_why_noaccount'));
-                redirect($back);
-            }
-            if ($from === $into) {
-                flash('bad', t('rs_merge_same'));
-                redirect($back);
-            }
-            if (profile_is_steam($a) && !profile_is_steam($b)) {
-                flash('bad', t('rs_merge_steam', $from, $into));
+            $from = account_number(post_str('from', 12));
+            $into = account_number(post_str('into', 12));
+            [, , $why, $seen] = server_merge_pair($sid, $from, $into);
+            // the card showed other accounts, or one has another name by now
+            if ($why === '' && !hash_equals($seen, post_str('seen', 64))) $why = t('rs_merge_changed');
+            if ($why !== '') {
+                flash('bad', $why);
                 redirect($back);
             }
             $value = $from . '>' . $into;
@@ -513,11 +506,66 @@ function admin_server_op(): void
         q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, ?, ?, NULL, ?)',
             [$sid, $op, $reason, admin_name(), $value]);
         flash('ok', t('op_sent', t('op_name_' . $op), $server));
+        $back = $done;
     } catch (Throwable $e) {
         error_log('ZitroStats website: server operation: ' . $e->getMessage());
         flash('bad', t('failed'));
     }
     redirect($back);
+}
+
+// "#12" or "12" as typed into a field for the number of an account
+function account_number(string $text): int
+{
+    return (int) ltrim($text, '#');
+}
+
+// The accounts of a merge: [#from, #into (null: there is none), why they cannot be merged or '', the mark of the two
+// numbers and names]. The form carries the mark, so only what the admin saw is merged.
+function server_merge_pair(int $sid, int $from, int $into): array
+{
+    $steam = has_column('zs_players', 'site_steam') ? ', site_steam' : '';
+    $find = static fn(int $id): ?array => $id > 0 ? row('SELECT profile_id, name, points, playtime_sec, last_seen' . $steam
+        . ' FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $id]) : null;
+    $a = $find($from);
+    $b = $find($into);
+    $why = match (true) {
+        $a === null || $b === null => t('rs_merge_none', $a === null ? $from : $into),
+        $from === $into => t('rs_merge_same'),
+        profile_is_steam($a) && !profile_is_steam($b) => t('rs_merge_steam', $from, $into),
+        default => '',
+    };
+    return [$a, $b, $why, hash('sha256', implode("\0", [$sid, $from, $a['name'] ?? '', $into, $b['name'] ?? '']))];
+}
+
+// Two accounts in one (/zs_merge, with the backup before it): two numbers show both accounts, and only there is the button.
+function data_merge_card(int $sid, string $server, bool $busy): string
+{
+    $from = account_number(get_str('from', 12));
+    $into = account_number(get_str('into', 12));
+    $field = static fn(string $name, int $value): string => '<label>' . h(t('rs_merge_' . $name)) . '<input name="' . $name . '" required maxlength="10" inputmode="numeric"'
+        . ' pattern="#?[0-9]{1,9}" autocomplete="off" placeholder="#" value="' . ($value > 0 ? $value : '') . '"></label>';
+    $html = '<section class="card data-card" id="merge"><h2>' . site_icon('link') . h(t('rs_merge_title')) . '</h2><p class="dim">' . h(t('rs_merge_help')) . '</p>'
+        . '<form method="get" class="op-form" action="' . h(url()) . '#merge"><input type="hidden" name="p" value="admin"><input type="hidden" name="a" value="data">'
+        . '<input type="hidden" name="tab" value="resets"><input type="hidden" name="s" value="' . $sid . '">'
+        . '<div class="limit-grid">' . $field('from', $from) . $field('into', $into) . '</div><div class="op-submit"><button type="submit">' . site_icon('search')
+        . ' ' . h(t('rs_merge_show')) . '</button></div></form>';
+    if ($from <= 0 && $into <= 0) return $html . '</section>';
+    [$a, $b, $why, $seen] = server_merge_pair($sid, $from, $into);
+    $html .= '<ul class="data-players">';
+    foreach ([[$a, 'bad', 'rs_merge_goes'], [$b, 'ok', 'rs_merge_stays']] as [$p, $class, $fate]) {
+        if ($p === null) continue;
+        $id = (int) $p['profile_id'];
+        $html .= '<li><div class="data-player"><a href="' . h(url(['p' => 'player', 'id' => $id])) . '">' . h($p['name']) . '</a> <span class="dim">#' . $id . '</span>'
+            . (profile_is_steam($p) ? ' <span class="badge">Steam</span>' : '') . ' <span class="badge ' . $class . '">' . h(t($fate)) . '</span>'
+            . '<span class="small dim">' . h(t('points')) . ' ' . h(fmt_num($p['points'])) . ' · ' . h(fmt_hours($p['playtime_sec'])) . ' · '
+            . h(fmt_date($p['last_seen'], false)) . '</span></div></li>';
+    }
+    $html .= '</ul>';
+    if ($why !== '') return $html . '<p class="note warn">' . h($why) . '</p></section>';
+    $fields = '<input type="hidden" name="from" value="' . $from . '"><input type="hidden" name="into" value="' . $into . '"><input type="hidden" name="seen" value="' . $seen . '">';
+    return $html . server_op_form('merge', 'resets', $server, t('rs_merge_btn'), t('rs_merge_q', (string) $a['name'], $from, (string) $b['name'], $into, $server), $fields, true, $busy, 'link')
+        . '</section>';
 }
 
 // Admin → Server data
@@ -658,13 +706,7 @@ function data_resets(int $sid, string $server, bool $busy): void
     echo '<section class="card data-card"><h2>' . site_icon('clean') . h(t('rs_inactive_title')) . '</h2><p class="dim">' . h(t('rs_inactive_help')) . '</p>'
         . server_op_form('removeolder', 'resets', $server, t('rs_inactive_btn'), t('rs_q_all', t('op_name_removeolder'), $server), $select, true, $busy)
         . '</section>';
-    // 7.5.3: two accounts in one (/zs_merge, with the backup before it)
-    $fields = '<div class="limit-grid"><label>' . h(t('rs_merge_from')) . '<input name="from" required maxlength="10" inputmode="numeric" pattern="#?[0-9]{1,9}"'
-        . ' autocomplete="off" placeholder="#"></label><label>' . h(t('rs_merge_into')) . '<input name="into" required maxlength="10" inputmode="numeric"'
-        . ' pattern="#?[0-9]{1,9}" autocomplete="off" placeholder="#"></label></div>';
-    echo '<section class="card data-card" id="merge"><h2>' . site_icon('link') . h(t('rs_merge_title')) . '</h2><p class="dim">' . h(t('rs_merge_help')) . '</p>'
-        . server_op_form('merge', 'resets', $server, t('rs_merge_btn'), t('rs_merge_q', $server), $fields, true, $busy, 'link') . '</section>';
-    echo '</div>';
+    echo data_merge_card($sid, $server, $busy) . '</div>';
 }
 
 // 7.6.1: what a reset of every player or of the server's statistics clears, as tiles in its card, then the last such

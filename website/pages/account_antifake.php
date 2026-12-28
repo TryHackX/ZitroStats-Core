@@ -16,20 +16,24 @@ function afpub_own_tab(?array $viewer): void
         return;
     }
     $owner = (string) $viewer['owner'];
-    // 7.12.1: when the answer was made and until when it is kept (seconds from the database's own clock)
+    // when the answer was made and until when it is kept (seconds from the database's own clock)
     $answer = row('SELECT data, made_at, expires_at, TIMESTAMPDIFF(SECOND, made_at, NOW()) AS age FROM zs_afpub_own WHERE owner = UNHEX(?) AND expires_at > NOW() ORDER BY ask_id DESC LIMIT 1', [$owner]);
-    $waiting = (int) val('SELECT COUNT(*) FROM zs_afpub_own_asks WHERE owner = UNHEX(?) AND done_at IS NULL', [$owner]) > 0;
+    // seconds since the oldest open ask, null when there is none
+    $waiting = val('SELECT TIMESTAMPDIFF(SECOND, MIN(created_at), NOW()) FROM zs_afpub_own_asks WHERE owner = UNHEX(?) AND done_at IS NULL', [$owner]);
+    $down = afpub_own_down();
     $data = $answer !== null ? json_decode((string) $answer['data'], true, 16) : null;
-    if ($waiting) echo '<p class="note info" role="status" data-refresh-wait="5">' . site_icon('pending') . ' ' . h(t('af_own_waiting')) . '</p>';
+    if ($down) echo '<p class="note warn">' . site_icon('warning') . ' ' . h(t('af_own_down')) . '</p>';
+    elseif ($waiting !== null) echo '<p class="note info" role="status"' . ((int) $waiting <= AFPUB_OWN_PATIENCE ? ' data-refresh-wait="5"' : '') . '>' . site_icon('pending')
+        . ' ' . h(t((int) $waiting <= AFPUB_OWN_PATIENCE ? 'af_own_waiting' : 'af_own_waiting_long')) . '</p>';
     if (is_array($data)) {
         echo '<p class="small afpub-own-made">' . site_icon('clock') . ' ' . h(t('af_own_made', substr((string) $answer['made_at'], 0, 16), afpub_own_ago((int) $answer['age']),
             substr((string) $answer['expires_at'], 11, 5))) . '</p>';
     }
-    // 7.12.1: a new ask while an answer is shown too (it was only possible after the 10 minutes of the answer), within the
-    // limit of asks a person an hour; how many are left, or when the next one is possible
-    if (!$waiting) echo afpub_own_ask_form($owner, is_array($data));
+    // a new ask while an answer is shown too, within the limit of asks a person an hour; how many are left, or when the
+    // next one is possible
+    if ($waiting === null && !$down) echo afpub_own_ask_form($owner, is_array($data));
     if (is_array($data)) {
-        // 7.15.0 (IDEA-25): "My week" first, as the member set it in Privacy (0: not shown)
+        // "My week" first, as the member set it in Privacy (0: not shown)
         $weekMode = has_column('zs_web_members', 'af_week') ? (int) ($viewer['member']['af_week'] ?? 1) : 1;
         if ($weekMode > 0) echo afpub_own_week($data, $weekMode);
         afpub_own_show($data);
@@ -70,9 +74,10 @@ function afpub_own_pager(int $page, int $pages, int $off, int $per, int $total, 
         . pager($page, $pages, $params, $anchor, $key) . '</div>';
 }
 
-// 7.15.0 (IDEA-25): "My week" - the visits of the answer by the day they began, for the last 7 days ($mode 1) or this
-// week from Monday ($mode 2): how many began and how long they were, where the list comes from and how far back it goes
-function afpub_own_week(array $data, int $mode): string
+// "My week" - the visits of the answer by the day they began, for the last 7 days ($mode 1) or this
+// week from Monday ($mode 2): how many began and how long they were, where the list comes from and how far back it goes.
+// $now: the tests.
+function afpub_own_week(array $data, int $mode, ?int $now = null): string
 {
     $visits = [];
     $archive = false;
@@ -82,10 +87,11 @@ function afpub_own_week(array $data, int $mode): string
         foreach ($a['visits'] as $v) if (is_array($v) && is_string($v[0] ?? null) && strlen($v[0]) >= 10) $visits[] = [substr($v[0], 0, 10), (int) ($v[1] ?? 0)];
     }
     if (!$visits) return '';
-    $today = strtotime(date('Y-m-d') . ' 00:00:00');
-    $first = $mode === 2 ? $today - 86400 * ((int) date('N', $today) - 1) : $today - 6 * 86400;
+    // by the calendar: a day has 23 or 25 hours when the clocks change
+    $today = strtotime('today', $now ?? time());
+    $first = strtotime('-' . ($mode === 2 ? (int) date('N', $today) - 1 : 6) . ' days', $today);
     $days = [];
-    for ($i = 0; $i < 7; $i++) $days[date('Y-m-d', $first + 86400 * $i)] = [0, 0];
+    for ($i = 0; $i < 7; $i++) $days[date('Y-m-d', strtotime("+$i days", $first))] = [0, 0];
     $oldest = '';
     foreach ($visits as [$d, $s]) {
         if ($oldest === '' || $d < $oldest) $oldest = $d;

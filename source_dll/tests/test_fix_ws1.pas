@@ -113,6 +113,50 @@ begin
     Result := Copy(Src, p, q - p);
 end;
 
+{ a routine of main.pas from Head to its end, without comments and with one blank between the words }
+function Routine(const Src, Head: AnsiString): AnsiString;
+var
+  T: AnsiString;
+  k: LongInt;
+  Quoted, Comment: Boolean;
+begin
+  Result := '';
+  T := Between(StringReplace(Src, #13, '', [rfReplaceAll]), Head, #10'end;'#10) + #10'end;';
+  Quoted := False;
+  Comment := False;
+  for k := 1 to Length(T) do
+  begin
+    if (T[k] = '''') and not Comment then
+      Quoted := not Quoted;
+    if (T[k] = '{') and not Quoted then
+      Comment := True;
+    if not Comment then
+      if T[k] > ' ' then
+        Result := Result + T[k]
+      else if (Result <> '') and (Result[Length(Result)] <> ' ') then
+        Result := Result + ' ';
+    if (T[k] = '}') and not Quoted then
+      Comment := False;
+  end;
+end;
+
+const
+  { the routines of main.pas the copies below are made of. One of them changed: its copy and its text here change too }
+  COPIED: array[0..2] of AnsiString = (
+    'function HandleCommandDown(Player: TActivePlayer; Command: string): Boolean; var S: string; Sp, ID: Integer; ' +
+    'begin Result := False; S := LowerCase(Trim(Command)); Sp := Pos('' '', S); if Sp > 0 then S := Copy(S, 1, Sp - 1); ' +
+    'if Length(S) > 0 then if (S[1] = ''/'') or (S[1] = ''!'') then Delete(S, 1, 1); if Length(S) = 0 then Exit; ' +
+    'if Pos('' '' + S + '' '', DOWN_COMMANDS) = 0 then Exit; Result := True; ID := Player.ID; ' +
+    'if (ID >= 1) and (ID <= 32) then if not DownNote[ID] then begin DownNote[ID] := True; ' +
+    'DownNotes := DownNotes + 1; end; end;',
+    'function CommandHash(S: string): Integer; var i, H: Integer; begin H := Length(S); for i := 1 to Length(S) do ' +
+    'H := (H mod 1000003) * 31 + Ord(S[i]); Result := H; end;',
+    'function PlayerCommand(Player: TActivePlayer; Command: string; Admin, Via: Integer): Boolean; ' +
+    'var ID, Tick, Hash: Integer; begin ID := Player.ID; Tick := Game.TickCount; Hash := CommandHash(Command); ' +
+    'if CmdTick[ID] = Tick then if CmdVia[ID] <> Via then if CmdHash[ID] = Hash then begin CmdTick[ID] := -1; ' +
+    'Result := CmdHandled[ID]; Exit; end; Result := RunCommand(ID, Command, SRC_COMMAND, Admin); CmdTick[ID] := Tick; ' +
+    'CmdHash[ID] := Hash; CmdVia[ID] := Via; CmdHandled[ID] := Result; end;');
+
 { HandleCommandDown of main.pas, word for word: True = the command is taken }
 function TakenWhileDown(const Command, Words: AnsiString): Boolean;
 var
@@ -201,6 +245,12 @@ begin
     Pos('''[ZitroStats] '' + ZS_SCRIPT_VERSION + '' started, loading data in the background.''', MainPas) > 0);
   Check('main.pas compares it with the release of the library',
     (Pos('LibVersion := ZS_Get_Version();', MainPas) > 0) and (Pos('ZS_Get_Version,', ReadText('zs_main.pas')) > 0));
+  for k := 0 to High(COPIED) do
+  begin
+    Ident := Copy(COPIED[k], 1, Pos('(', COPIED[k]));
+    Check(Ident + ') of main.pas is the one this test has a copy of (else change the copy in the test as well)',
+      Routine(MainPas, Ident) = COPIED[k]);
+  end;
   Check('the WS1 API 17 contract is still supported', (ZS_API_VERSION >= 17) and
     (Pos('ZS_API_Top_Player_Copy2', ReadText('zs_main.pas')) > 0));
 
@@ -228,6 +278,14 @@ begin
   BridgeFrame(101);
   Check('ServerHook = 0: the frames install no hook and keep its reason: ' + HookWhy,
     not HookInstalled and (HookWhy = 'CreateBullet not installed, HealthHit not installed'));
+  { a try that failed is not made again in the same run, but after a /recompile (HookRemove) }
+  HookInstall;
+  WhyBefore := HookWhy;
+  HookRemove;
+  HookInstall;
+  Check('the hook that could not be placed is tried again after a /recompile and says why: ' + HookWhy,
+    not HookInstalled and (HookWhy = WhyBefore) and (Pos('not installed', HookWhy) = 0));
+  HookRemove;
 
   { ZSE1-03: ZS_Shutdown hands the bullets of the last tick to the engine before the hook goes;
     without a hook there are none, and nothing else is sent }
@@ -311,7 +369,6 @@ begin
 
   { ZSS-05: only the second copy of an admin's command (OnCommand, then OnAdminCommand) is answered
     from the first; two commands of the same length in one tick both reach the library }
-  Check('main.pas: CommandHash as tested here', Pos('    H := (H mod 1000003) * 31 + Ord(S[i]);', MainPas) > 0);
   Check('main.pas: no command is told by its length any more', Pos('CmdLength', MainPas) = 0);
   Check('main.pas: OnCommand and OnAdminCommand say where a command came from',
     (Pos('PlayerCommand(Player, Command, BoolInt(Player.IsAdmin), CMD_VIA_COMMAND)', MainPas) > 0) and

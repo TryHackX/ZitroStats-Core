@@ -1,13 +1,13 @@
 <?php
 // ZitroStats website: copy this file to config.php and fill it in.
-// The library writes the tables ([MySQL] Engine = mirror, [Climb] MySQLTables = 1); the website only
-// reads them and inserts the decisions of its admins into zs_climb_decisions (see README.md).
+// The library writes the statistics ([MySQL] Engine = mirror, [Climb] MySQLTables = 1); the website reads them, keeps
+// tables of its own (zs_web_*) and writes there what its admins and players ask the game for (see README.md).
 return [
     // the name in the title bar and the header
     'title' => 'ZitroStats',
 
-    // the database the server mirrors into; use install.py grants for the read-only statistics and security tables; admins insert into
-    // zs_climb_decisions only (README.md has the GRANT lines)
+    // the database the game writes into, and in it a user of the website's own: install.py database --role web gives it
+    // its rights, install.py grants prints them
     'db' => [
         'host' => '127.0.0.1',
         'port' => 3306,

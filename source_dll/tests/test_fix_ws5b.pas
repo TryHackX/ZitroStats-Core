@@ -24,6 +24,7 @@ type
     destructor Destroy; override;
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt); override;
     procedure Audit(const Text: AnsiString); override;
+    procedure WriteServer(const Text: AnsiString); override;
     procedure ForceSpectator(Slot: LongInt); override;
     procedure ReturnToGame(Slot: LongInt); override;
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); override;
@@ -53,6 +54,10 @@ end;
 procedure TTestHost.Audit(const Text: AnsiString);
 begin
   Audits.Add(Text);
+end;
+
+procedure TTestHost.WriteServer(const Text: AnsiString);
+begin
 end;
 
 procedure TTestHost.ForceSpectator(Slot: LongInt);

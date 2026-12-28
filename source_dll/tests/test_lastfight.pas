@@ -7,15 +7,14 @@ program test_lastfight;
   overflows, the same cells for the hits both ways (a bot's shot worked out from its bullet, the
   speed of whoever was hit) - and nothing for bots, spectators, the server's own kills, the server
   console or with the settings off.
-  7.12.0 (KL-22): the fights run three times - as they were, with the copy to SQL (at a port nobody
-  listens on), and with the copy and [FightLog] on. Every line the players see, without the clock,
-  must be the same in the first run as in tests/fixtures/lastfight_transcript.txt, which 7.11.0 wrote
-  (without the lines of !zitro, which tests/test_help.pas looks at)
-  (build this test with -dZS_PRISTINE against the sources of 7.11.0 and give the file as the first
-  parameter; the name of the version in the headers aside), and the same in the third as in the
-  second. The third run also follows the deaths to the list of the fight log: a victim who leaves a second after his
-  death, [LastFight] off with the log on, the tick counter that starts again, an account that takes
-  another number. }
+  The fights run three times - as they were, with the copy to SQL (at a port nobody listens on), and
+  with the copy and [FightLog] on. Every line the players see, without the clock, must be the same in
+  the first run as in tests/fixtures/lastfight_transcript.txt (the name of the version in the headers
+  aside, without the lines of !zitro, which tests/test_help.pas looks at), and the same in the third as
+  in the second. After a wanted change of a text give this test a file as the first parameter, compare
+  it with the fixture and put it there. The third run also follows the deaths to the list of the fight
+  log: a victim who leaves a second after his death, [LastFight] off with the log on, the tick counter
+  that starts again, an account that takes another number. }
 
 {$mode objfpc}{$H+}
 
@@ -264,6 +263,8 @@ begin
       (LfBurst(F^, LFE_DEALT, 3, WEP_MINIGUN, 231, 0) = nil));
     Check('the newest entry of a kind and player', (LfLatest(F^, LFE_TAKEN, 2, 90) = @F^.Ring[0]) and
       (LfLatest(F^, LFE_TAKEN, 2, 150) = nil));
+    F^.Ring[0].LastTick := 210;
+    Check('... an entry that began earlier and had its last hit later', LfLatest(F^, LFE_TAKEN, 2, 205) = @F^.Ring[0]);
 
     { the ring keeps LF_RING entries; a record that reaches back further says so }
     F^ := Default(TLfSlot);
@@ -1208,9 +1209,9 @@ begin
   Check('report: the legend says what every column is and what is estimated',
     Has(L, 'Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told') and
     (LineOf(L, 'Dist: ') = 'Dist: from where the shot was fired to the hit  Flight: time in the air') and
-    Has(L, '~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot''s): within a few m') and
+    Has(L, '~ = worked out from the bullet at the hit (nobody saw the shot; not for the Spas): within a few m') and
     Has(L, 'Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe') and
-    Has(L, 'No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still'));
+    Has(L, 'No flight: flames, blades; no dodge: blasts, flames, blades, thrown knives  (still) = stood still'));
   Check('report: every line within LINE_W, tidy', Tidy(L));
   RunCmd(1, '!lastfight 2', L);
   Check('only one death so far', Has(L, 'Only your last death is recorded so far: !lastfight 1.'));
@@ -1553,6 +1554,38 @@ begin
     (Copy(Lr, 87, MaxInt) = 'hard (still)'));
   Check('report: no teammates in a deathmatch, every line tidy', not Has(L, '(mate)') and Tidy(L));
 
+  { a burst of hits is one line; a hit of the other one comes between its first and its last bullet }
+  CurTick := 5800;
+  MapAfter('dm_burst', GS_DM, 0);
+  CurTick := 5810;
+  Spawn(1, WEP_MINIGUN, 100, 100);
+  Spawn(3, WEP_AK74, 380, 100);
+  CurTick := 5900;
+  Shot(1, WEP_MINIGUN, 100, 100);
+  CurTick := 5910;
+  Damage(1, 3, WEP_MINIGUN, 20, 380, 100, 29, 0, 380, 100, 150, ALIVE);
+  CurTick := 5912;
+  Damage(3, 1, WEP_AK74, 10, 100, 100, -24, 0, 100, 100, 150, ALIVE);
+  CurTick := 5916;
+  Damage(1, 3, WEP_MINIGUN, 130, 380, 100, 29, 0, 380, 100, 130, ALIVE);
+  Kill(1, 3, WEP_MINIGUN, 100, 100, 380, 100, EF_BULLET or ALIVE);
+  CurTick := 6000;
+  Damage(3, 1, WEP_KNIFE, 140, 100, 100, 0, 0, 100, 100, 140, ALIVE);
+  Kill(3, 1, WEP_KNIFE, 100, 100, 100, 100, ALIVE);
+  WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Pk := LfLatest(FightOf(1)^, LFE_KILL, 3, 5900);
+    Check('the kill at the end of a burst knows its distance and zone, whatever hit in between', (Pk <> nil) and
+      Near(Pk^.Dist, 280, 0.5) and (Pk^.Flight > 0) and (Pk^.LastZone >= 0));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  RunCmd(1, '!lastfight', L);
+  Lr := LineOf2(L, 'you killed', 'Carl');
+  Check('report: you killed - the distance and the flight of the last bullet', (Copy(Lr, 65, 5) = '20 m ') and
+    (Trim(Copy(Lr, 72, 7)) <> '') and Tidy(L));
+
   { a player who leaves takes his deaths with him; the next one in the slot has none }
   LeaveEv(1);
   Join(1, 'Newcomer', 'S3009', TEAM_NONE);
@@ -1585,7 +1618,7 @@ begin
   DeleteTree(Root);
   end;
 
-  { 7.12.0 (KL-22): what the players saw is the same with the fight log and the same as in 7.11.0 }
+  { what the players saw is the same with the fight log and the same as in the fixture }
   WriteLn('  the players saw ', Tr1.Count, ' line(s)');
   if ParamStr(1) <> '' then
   begin
@@ -1603,11 +1636,11 @@ begin
     Tr2.LoadFromFile(Fixture);
     NoVersion(Tr1);
     NoVersion(Tr2);
-    Check('the players see what 7.11.0 showed them (tests/fixtures/lastfight_transcript.txt; the version aside)',
+    Check('the players see the lines of tests/fixtures/lastfight_transcript.txt (the version aside)',
       Tr1.Text = Tr2.Text);
   end
   else
-    Check('the transcript of 7.11.0 is there: ' + Fixture, False);
+    Check('the lines the players saw are there: ' + Fixture, False);
   {$ENDIF}
   Tr1.Free;
   Tr2.Free;

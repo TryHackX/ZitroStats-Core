@@ -1232,7 +1232,8 @@ begin
   inherited Create;
   InitCriticalSection(FLock);
   Port := 3306;
-  ConnectTimeoutMs := 5000;
+  { Abort does not reach a connection that is being made: a stop of the game waits this long at most }
+  ConnectTimeoutMs := 2500;
   IOTimeoutMs := 30000;
 end;
 

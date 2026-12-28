@@ -644,7 +644,7 @@ begin
   Check('... the one a player has', Has('ZitroStats - !bal ') and not Lists('/bal [on|off]'));
 
   { ---- what players really typed (the logs of a month) ---- }
-  for k := 1 to 8 do
+  for k := 1 to 9 do
   begin
     case k of
       1: Ask(1, '!zitro topseasons');
@@ -655,17 +655,19 @@ begin
       6: Ask(1, '!zitro nm');
       7: Ask(1, '!zitro topplayers');
       8: Ask(1, '!zitro topall');
+      9: Ask(1, '!zitro topsaeson');
     end;
     case k of
       1: Check('topseasons finds !topseason', Has('ZitroStats - !topseason '));
-      2: Check('topseazons: no command, close to !topseason', Has('No command here for "topseazons".') and
-        Has('Close to it: !topseason') and Has('Topics: top, stats, map, ') and Has('!zitro all') and Fits);
+      2: Check('topseazons as well', Has('ZitroStats - !topseason '));
       3: Check('resflags is !resflag', Has('ZitroStats - !resflag ') and Has('!fixflag, !fixflags'));
       4: Check('resetflags finds !resflag', Lists('!resflag'));
       5: Check('flagfix finds !resflag', Lists('!resflag'));
       6: Check('nm finds !nextmap', Lists('!nextmap'));
-      7: Check('topplayers finds !top', Lists('!top [pg|p|m]'));
-      8: Check('topall finds !top', Lists('!top [pg|p|m]'));
+      7: Check('topplayers is !toppoints', Has('ZitroStats - !toppoints ') and Has('the same as !top'));
+      8: Check('topall as well', Has('ZitroStats - !toppoints '));
+      9: Check('topsaeson: no command, close to !topseason', Has('No command here for "topsaeson".') and
+        Has('Close to it: !topseason') and Has('Topics: top, stats, map, ') and Has('!zitro all') and Fits);
     end;
   end;
   Ask(1, '!zitro rules');
@@ -673,8 +675,8 @@ begin
     Has('Topics: ') and not Has('Close to it') and Fits);
   Ask(1, '!zitro ' + StringOfChar('w', 90));
   Check('a long word does not widen the line', Has('No command here for "www') and Fits);
-  Check('no word typed alone in the chat is taken from another script', not IsZitroCommandFrom('!topseasons', SRC_CHAT) and
-    not IsZitroCommandFrom('!resetflags', SRC_CHAT) and not IsZitroCommandFrom('!topall', SRC_CHAT) and
+  Check('a word of nobody''s command is left to the other scripts', not IsZitroCommandFrom('!topsaeson', SRC_CHAT) and
+    not IsZitroCommandFrom('!restart', SRC_CHAT) and not IsZitroCommandFrom('!next', SRC_CHAT) and
     not IsZitroCommandFrom('!rules', SRC_CHAT) and not IsZitroCommandFrom('!commands', SRC_CHAT) and
     not IsZitroCommandFrom('!cmds', SRC_CHAT));
 
@@ -774,7 +776,8 @@ begin
   Check('climb: punkty is the ranking, not the times of !top', (LineOf('!climbtop [save|coop] [pg|p]') = 1) and
     Lists('!toppoints [pg|p|m]') and not Lists('!top [save|coop] [map] [pg]'));
   Ask(1, '!zitro topplayers');
-  Check('... so are the names players tried', Lists('!climbtop [save|coop] [pg|p]') and Lists('!toppoints [pg|p|m]'));
+  Check('... one of the names players tried', Lists('!toppoints [pg|p|m]') and
+    Has('the best players by points; with a name: around that player'));
   Ask(1, '!zitro wep');
   Check('climb without fights: no weapon commands', Has('No command here for "wep".'));
   Ask(1, '!zitro restart');

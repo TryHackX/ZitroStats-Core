@@ -32,7 +32,9 @@ type
   public
     constructor Create(const Dir: AnsiString; const Cfg: TZSConfig);
     destructor Destroy; override;
-    procedure Open(var St: TStoreState; const Dir: AnsiString; const Cfg: TZSConfig);
+    { Stop^: the engine is stopping - the start ends with an exception instead of going on; the batches not sent
+      yet stay for the next one }
+    procedure Open(var St: TStoreState; const Dir: AnsiString; const Cfg: TZSConfig; Stop: PBoolean = nil);
     procedure Queue(const Data: AnsiString);
     function Status: AnsiString;
     property StoreEpoch:AnsiString read Epoch;
@@ -321,9 +323,15 @@ begin
   except Conn.Close; raise; end;
 end;
 
-procedure TPrimaryStore.Open(var St:TStoreState; const Dir:AnsiString; const Cfg:TZSConfig);
+procedure TPrimaryStore.Open(var St:TStoreState; const Dir:AnsiString; const Cfg:TZSConfig; Stop:PBoolean);
 var R:TMyResult; Rows:TMyCursor; Files:TStringList; Ctx:TApplyCtx; Origin,Data:AnsiString;
   Ack,N:Int64; K:LongInt;
+
+  procedure CheckStop;
+  begin
+    if (Stop<>nil) and Stop^ then raise EAbort.Create('the server stops');
+  end;
+
 begin
   ClearStoreState(St);
   if not EnsureDir(Root) then raise EInOutError.Create('cannot create SQL queue directory');
@@ -352,6 +360,7 @@ begin
   try
     Files.Sort;
     for K:=0 to Files.Count-1 do begin
+      CheckStop;
       N:=StrToInt64Def(ChangeFileExt(Files[K],''),-1);
       if (N<1) or (ExtractFileName(QueuePath(N))<>Files[K]) or not ReadWholeFile(QueuePath(N),Data) or (Data='') then
         raise Exception.Create('invalid SQL queue file');
@@ -363,8 +372,13 @@ begin
   Ctx:=Default(TApplyCtx);
   Rows:=Conn.Open('SELECT kind,payload FROM zs_game_records WHERE server_id='+Sid+' ORDER BY kind,entity,mode_id,map_key');
   try
-    while Rows.Next do
+    K:=0;
+    while Rows.Next do begin
       if not ApplyRecord(St,Ctx,Rows.Int(0),Rows.Str(1)) then raise Exception.Create('unreadable authoritative SQL record');
+      Inc(K);
+      { the rest of the rows is not read either (Rows.Free would) }
+      if (K mod 500=0) and (Stop<>nil) and Stop^ then begin Conn.Close; CheckStop; end;
+    end;
   finally Rows.Free; end;
   LastSent:=Ack; LastPublished:=Ack; LastQueued:=Ack;
   Start; Started:=True;

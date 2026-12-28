@@ -450,6 +450,7 @@ end;
 procedure PackTests;
 var
   R: TLfRecord;
+  F: PLfSlot;
   Row, Row2: TFightRow;
   D: TFlDetail;
   E: TLfEvent;
@@ -546,6 +547,32 @@ begin
       Check('dodge: the class of event ' + IntToStr(k), False);
   end;
   Fixture('dodge', Row, Row.Detail);
+
+  { a reset of players while their record is open: detached, their numbers kept below 0 }
+  New(F);
+  try
+    F^ := Default(TLfSlot);
+    F^.Recs[0] := RecBasic;
+    LfRenumber(F^, 101, 102, -1);
+    FlPack(F^.Recs[0], CP, 10, 4, Row);
+    Check('a reset with the record open: the numbers below 0, in the columns and in the details',
+      (Row.VictimId = -101) and (Row.KillerId = -102) and (FlUnpack(Row.Detail, D) = FLU_OK) and (Length(D.Players) = 2) and
+      (D.Players[0].Account = -101) and (D.Players[1].Account = -102));
+  finally
+    Dispose(F);
+  end;
+  R := RecBasic;
+  R.Events[0].OtherId := -7;
+  R.Events[0].Text := 'Twin';
+  R.Events[1].OtherId := -8;
+  R.Events[1].Text := 'Twin';
+  FlPack(R, CP, 10, 4, Row);
+  Check('two detached players of one name are two', (FlUnpack(Row.Detail, D) = FLU_OK) and (Length(D.Players) = 4) and
+    (D.Players[2].Account = -7) and (D.Players[3].Account = -8));
+  R.Events[1].OtherId := -7;
+  R.Events[1].Text := 'Renamed';
+  FlPack(R, CP, 10, 4, Row);
+  Check('... and one who changed his name is one', (FlUnpack(Row.Detail, D) = FLU_OK) and (Length(D.Players) = 3));
 
   R := RecTeam;
   FlPack(R, CP, 10, 4, Row);

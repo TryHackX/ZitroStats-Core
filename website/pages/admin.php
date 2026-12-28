@@ -24,14 +24,17 @@ function page_login(): void
             $err = t('form_expired');
         } else {
             $pass = $_POST['pass'] ?? '';
+            $account = login_account_key('admin', post_str('name', 64));
             // an account with many wrong passwords asks a captcha (when a provider is set up)
-            if (login_account_strained(login_account_key('admin', post_str('name', 64)))) captcha_force('admin');
+            if (login_account_strained($account)) captcha_force('admin');
             $err = captcha_valid('admin') ? login(post_str('name', 64), is_string($pass) ? $pass : '') : t('captcha_failed');
             if ($err === '') {
                 redirect(url(['p' => 'admin']));
             }
+            login_captcha_mark('admin', $account);
         }
     }
+    login_captcha_draw('admin');
     page_head(t('admin_login'));
     echo '<section class="card narrow auth-card"><h1>' . site_icon('admin') . h(t('admin_login')) . '</h1>';
     if (!cfg('admins', [])) {

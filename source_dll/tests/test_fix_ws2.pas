@@ -1100,6 +1100,63 @@ begin
   StopEngine;
 end;
 
+{ the live view of the website while the worker stalls: its frames are the first that are not kept, nothing else goes }
+procedure TestFrameLimit;
+const
+  WEB = 2000;   { zs_engine: EVENTS_WEB_LIMIT }
+
+  procedure PushSome(Kind: TZSEventKind; What, Number: LongInt);
+  var
+    i: LongInt;
+    Ev: TZSEvent;
+  begin
+    for i := 1 to Number do
+    begin
+      Ev := NewEvent(Kind);
+      Ev.Slot := 1;
+      Ev.I[0] := What;
+      Ev.S1 := '!rank';
+      Ev.Tick := 1100;
+      Engine.PushEvent(Ev);
+    end;
+  end;
+
+var
+  Dropped0, Queued0, Full: LongInt;
+begin
+  StartEngine('framelimit', False);
+  Check('frames: engine ready', WaitReady and not Engine.IsReadOnly);
+  CurTick := 1000;
+  MapAfterFlags('ctf_Queue', GS_CTF, 10, 0);
+  JoinFour;
+  Check('frames: players processed', WaitProcessed);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Sleep(100);
+    Dropped0 := Engine.EventsDropped;
+    Queued0 := Engine.EventsQueued;
+    PushSome(zeClimb, CL_WEB_FRAMES, 10);
+    PushSome(zeClimb, CL_WEB_OBJECTS, 10);
+    { the worker holds up to one event it could not finish }
+    Check('frames: a short queue takes them', Engine.EventsQueued - Queued0 >= 19);
+    PushSome(zeSample, EF_A_ALIVE, WEB);
+    Full := Engine.EventsQueued;
+    PushSome(zeClimb, CL_WEB_FRAMES, 10);
+    PushSome(zeClimb, CL_WEB_OBJECTS, 10);
+    Check('frames: a long queue does not, and counts no loss', (Engine.EventsQueued = Full) and
+      (Engine.EventsDropped = Dropped0));
+    PushSome(zeClimb, CL_START, 1);
+    PushSome(zeCommand, SRC_CHAT, 1);
+    PushSome(zeSample, EF_A_ALIVE, 1);
+    Check('frames: a run, a command and a sample are kept', Engine.EventsQueued = Full + 3);
+    Inc(Pushed, 20 + WEB + 3);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('frames: what was taken is worked off', WaitProcessed);
+  StopEngine;
+end;
+
 { ---- X-04: a script's bullet made at the victim (a finishing bullet of Basic-Extended) has no
   kill distance ---- }
 
@@ -1453,6 +1510,7 @@ begin
   TestInputOrder;
   TestQueueBacklog;
   TestQueueLimit;
+  TestFrameLimit;
   TestScriptBulletDistance;
   TestAdminChange;
   TestStopDuringLoad;

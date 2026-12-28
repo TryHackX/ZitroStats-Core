@@ -354,8 +354,6 @@ end;
   climber dropped it (until it goes back by itself) }
 procedure TZSEngine.ClimbGhostGuards;
 var
-  X, Y: array[0..2] of Single;
-  U: array[0..2] of LongInt;
   n, M, k: LongInt;
   BX, BY: Single;
 begin
@@ -385,21 +383,22 @@ begin
         end;
     if (BX <> 0) or (BY <> 0) then
     begin
-      X[n] := BX;
-      Y[n] := BY;
-      U[n] := 0;
+      FGuardX[n] := BX;
+      FGuardY[n] := BY;
+      FGuardUntil[n] := 0;
       Inc(n);
     end;
   end;
   for k := TEAM_ALPHA to TEAM_BRAVO do
     if FLooseOn[k] then
     begin
-      X[n] := FLooseX[k];
-      Y[n] := FLooseY[k];
-      U[n] := FLooseUntil[k];
+      FGuardX[n] := FLooseX[k];
+      FGuardY[n] := FLooseY[k];
+      FGuardUntil[n] := FLooseUntil[k];
       Inc(n);
     end;
-  ShowSetGuards(X, Y, U, n);
+  FGuardCount := n;
+  ShowSetGuards(FGuardX, FGuardY, FGuardUntil, n);
 end;
 
 { a flag event of a climber: where the flag the ghost could take lies loose }
@@ -476,6 +475,58 @@ begin
     ShowSetGhost(nil);
 end;
 
+{ a flag the ghost could take lies near its start: its bot would be taken away again at once }
+function TZSEngine.ClimbGhostGuarded: Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  if Length(FWrFrames) = 0 then
+    Exit;
+  for k := 0 to FGuardCount - 1 do
+    if ((FGuardUntil[k] = 0) or (GameTick < FGuardUntil[k])) and
+       (Sqr(FWrFrames[0].X - FGuardX[k]) + Sqr(FWrFrames[0].Y - FGuardY[k]) < Sqr(1.0 * Cfg.ClimbGhostGuard)) then
+      Exit(True);
+end;
+
+const
+  GHOST_AGAIN_SECONDS = 30;
+  GHOST_TRIES = 5;
+
+{ once a second: the bot of the record that is gone (a flag lay at its start, somebody kicked it, no slot was free)
+  joins again, GHOST_TRIES times in a row at most; the script tells the library of a bot that left (ShowSetBotSlot) }
+procedure TZSEngine.ClimbGhostSecond;
+begin
+  if not FGhostShown or (ClimbGhostSlot > 0) then
+  begin
+    FGhostGone := 0;
+    Inc(FGhostStood);
+    if FGhostStood >= GHOST_AGAIN_SECONDS then
+      FGhostTries := 0;
+    Exit;
+  end;
+  FGhostStood := 0;
+  Inc(FGhostGone);
+  if (FGhostGone < GHOST_AGAIN_SECONDS) or (FGhostTries >= GHOST_TRIES) or ClimbGhostGuarded then
+    Exit;
+  FGhostGone := 0;
+  Inc(FGhostTries);
+  ClimbGhostApply(True);
+end;
+
+function TZSEngine.ClimbGhostWaits: AnsiString;
+begin
+  Result := '';
+  if not FGhostShown or (ClimbGhostSlot > 0) then
+    Exit;
+  if ClimbGhostGuarded then
+    Result := 'waits: a flag lies at the start of the record.'
+  else if FGhostTries >= GHOST_TRIES then
+    Result := 'its bot cannot join (no free slot?). /climb_ghost on tries again.'
+  else if (FGhostTries > 0) or (FGhostGone > 1) then
+    Result := 'its bot is missing (kicked, or no free slot). It joins again by itself.';
+end;
+
 { An explicit selection retries a file that may now be available. }
 procedure TZSEngine.ClimbRaceRetry(S, Kind: LongInt);
 begin
@@ -537,7 +588,10 @@ procedure TZSEngine.ClimbGhostSet(On: Boolean);
 begin
   FGhostOn := On;
   if On and (FReadWr = 0) and (Length(FWrFrames) = 0) then FWrRun := -1;
-  ClimbGhostApply(False);
+  FGhostGone := 0;
+  FGhostTries := 0;
+  { on: asked for again, whatever became of the bot }
+  ClimbGhostApply(On);
 end;
 
 function TZSEngine.ClimbGhostWanted: Boolean;
@@ -734,6 +788,12 @@ var
   A: TZSAction;
   Msg: AnsiString;
 begin
+  { the console: 0 is also the slot of nobody's replay }
+  if S <= 0 then
+  begin
+    Say(S, 'Only a player in the game watches a replay.', CLR_WARN);
+    Exit;
+  end;
   if FReadViewer.Slot = S then
   begin
     Say(S, 'Your replay is loading. You can cancel it with !replay stop.', CLR_HINT);

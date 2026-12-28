@@ -210,6 +210,8 @@ type
     procedure OpDone;
     procedure DropOps;
     function HasOps: Boolean;
+    { the operations waiting, with their accounts, for a log }
+    function OpsText: AnsiString;
     procedure Publish(const S: TFightStatus);
     { True once in a run: the counters are compared with the table }
     function TakeCheck: Boolean;
@@ -460,22 +462,21 @@ var
   More, Bots: Boolean;
   Head, Body, E, Txt, Name: AnsiString;
 
-  { the player of an event, added the first time; an account names him, else his name and whether he is
-    a bot }
+  { the player of an event, added the first time; an account names him (below 0: the one it was before a
+    reset of the player), else his name and whether he is a bot }
   function PartOf(Id: LongInt; const Raw: AnsiString; Bot: Boolean): LongInt;
   var
     p: LongInt;
   begin
     for p := 0 to NPart - 1 do
-      if ((Id > 0) and (Parts[p].Id = Id)) or
-         ((Id <= 0) and (Parts[p].Id <= 0) and (Parts[p].Bot = Bot) and (Parts[p].Raw = Raw)) then
+      if (Parts[p].Id = Id) and ((Id <> 0) or ((Parts[p].Bot = Bot) and (Parts[p].Raw = Raw))) then
         Exit(p);
     if NPart >= FL_MAX_PART then
     begin
       More := True;
       Exit(FL_WHO_OTHER);
     end;
-    Parts[NPart].Id := Max(0, Id);
+    Parts[NPart].Id := Id;
     Parts[NPart].Raw := Raw;
     Parts[NPart].Bot := Bot;
     Parts[NPart].Flags := 0;
@@ -489,11 +490,11 @@ begin
   Row := Default(TFightRow);
   NPart := 2;
   More := False;
-  Parts[0].Id := Max(0, R.VictimId);
+  Parts[0].Id := R.VictimId;
   Parts[0].Raw := R.VictimName;
   Parts[0].Bot := False;
   Parts[0].Flags := 0;
-  Parts[1].Id := Max(0, R.KillerId);
+  Parts[1].Id := R.KillerId;
   Parts[1].Raw := R.KillerName;
   Parts[1].Bot := R.KillerBot or (R.KillerFlags and LFF_BOT <> 0);
   Parts[1].Flags := FLP_KILLER;
@@ -1130,6 +1131,35 @@ begin
   EnterCriticalSection(FLock);
   try
     Result := Length(FOps) > 0;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TFightQueue.OpsText: AnsiString;
+var
+  k: LongInt;
+  S: AnsiString;
+begin
+  Result := '';
+  EnterCriticalSection(FLock);
+  try
+    for k := 0 to High(FOps) do
+    begin
+      case FOps[k].Kind of
+        FLOP_MERGE: S := Format('merge of #%d into #%d', [FOps[k].FirstId, FOps[k].NewId]);
+        FLOP_DETACH:
+          if FOps[k].FirstId = FOps[k].LastId then
+            S := Format('reset of #%d', [FOps[k].FirstId])
+          else
+            S := Format('reset of #%d to #%d', [FOps[k].FirstId, FOps[k].LastId]);
+      else
+        S := 'reset of every player';
+      end;
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + S;
+    end;
   finally
     LeaveCriticalSection(FLock);
   end;

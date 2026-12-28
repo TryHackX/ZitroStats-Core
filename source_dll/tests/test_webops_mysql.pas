@@ -124,6 +124,28 @@ begin
     Sleep(10);
 end;
 
+{ what a console command answers }
+function Told(const Command, Part: AnsiString): Boolean;
+var
+  Ev: TZSEvent;
+  A: TZSAction;
+  T0: QWord;
+begin
+  while Engine.PopAction(A) do ;
+  Ev := NewEvent(zeCommand);
+  Ev.S1 := Command;
+  Ev.I[0] := SRC_CONSOLE;
+  Ev.I[1] := 1;
+  Engine.PushEvent(Ev);
+  Result := False;
+  T0 := GetTickCount64;
+  repeat
+    Sleep(20);
+    while Engine.PopAction(A) do
+      Result := Result or (Pos(Part, A.Text) > 0);
+  until Result or (GetTickCount64 - T0 > 3000);
+end;
+
 procedure StopEngine;
 begin
   Engine.Free;
@@ -149,7 +171,7 @@ var
   P: PPlayerProfile;
   A: TSeasonArchive;
   SR: TSearchRec;
-  HasAuto: Boolean;
+  HasAuto, Restored: Boolean;
 begin
   if (ParamCount < 5) or (ParamStr(3) <> 'zs_webops_test') then
   begin
@@ -312,6 +334,32 @@ begin
   end;
   Check('in SQL: two accounts again', WaitFor('SELECT COUNT(*) FROM zs_game_records WHERE server_id = ' +
     IntToStr(SID) + ' AND kind = 2', '2', 30));
+
+  { an automatic backup becomes due while a restore waits for the backup before it: it starts just before the restore }
+  EnterCriticalSection(Engine.StateLock);
+  try
+    for k := 1 to 1500 do
+      Engine.DB.CreateProfile('Extra' + IntToStr(k), '', 'HW-Extra' + IntToStr(k), '4.4.4.4', 1000);
+    Engine.WebDecisionId := 900001;
+    Ans := Engine.ClimbWebDecision(0, 'restore', 'Admin', Name, '', '');
+    Engine.WebDecisionId := 0;
+    Engine.DB.Server.LastAutoBackup := Now - 3;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('another restore: ' + Ans, Pos('ok: a backup first', Ans) = 1);
+  k := 0;
+  repeat
+    Sleep(100);
+    Inc(k);
+    EnterCriticalSection(Engine.StateLock);
+    Restored := Engine.DB.LiveProfiles = 2;
+    LeaveCriticalSection(Engine.StateLock);
+  until Restored or (k > 600);
+  Check('... the accounts made after the backup are gone, in SQL as well', Restored and
+    WaitFor('SELECT COUNT(*) FROM zs_game_records WHERE server_id = ' + IntToStr(SID) + ' AND kind = 2', '2', 30));
+  Check('the automatic backup it met is not taken for one being written ever after',
+    not Told('/zs_backups plan', 'being written now') and Told('/zs_backups plan', 'Auto every 1 day(s)'));
 
   { an empty archive and season 4: the season tools remove it through the SQL queue }
   EnterCriticalSection(Engine.StateLock);

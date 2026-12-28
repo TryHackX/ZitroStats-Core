@@ -341,11 +341,12 @@ const
   METRIC_W = 12;
 var
   Tokens, Heads, Needed: TStringArray;
+  Asked: TMetricAsk;
   Ids, Rows: TIntArray;
   Needs: array[0..4] of Double;
   Short: array[0..4] of Boolean;
   k, f, n, Pages, First, NameW, Color: LongInt;
-  Ignored, Canon, Title, Line, What: AnsiString;
+  Title, Line, What: AnsiString;
   M: PMapProfile;
   Tmp: TMapProfile;
   ShowKills, ShowMatches, ShowTime: Boolean;
@@ -364,32 +365,14 @@ var
 
 begin
   Tokens := MetricTokens(Query, Page);
-  Ids := nil;
-  Ignored := '';
-  Canon := '';
+  Asked := Default(TMetricAsk);
   for k := 0 to High(Tokens) do
-  begin
-    f := MetricIndex(MAP_METRICS, Tokens[k]);
-    if f < 0 then
-    begin
-      if Ignored <> '' then
-        Ignored := Ignored + ', ';
-      Ignored := Ignored + Tokens[k];
-    end
-    else if Length(Ids) < 5 then
-    begin
-      SetLength(Ids, Length(Ids) + 1);
-      Ids[High(Ids)] := f;
-      if Canon <> '' then
-        Canon := Canon + ';';
-      Canon := Canon + Tokens[k];
-    end;
-  end;
+    TakeMetric(Asked, Tokens[k], MetricIndex(MAP_METRICS, Tokens[k]));
+  Ids := Asked.Ids;
   if Length(Ids) = 0 then
   begin
     Out(E, Slot, 'No valid map metric given.', CLR_BAD);
-    if Ignored <> '' then
-      Out(E, Slot, '[Note] Unknown: ' + Clip(Ignored, LINE_W - 16), CLR_HINT);
+    MetricNotes(E, Slot, Asked);
     TopMapsByHelp(E, Slot);
     Exit;
   end;
@@ -489,10 +472,9 @@ begin
       PushNeed(Needed, NeedItem(MAP_METRICS[Ids[f]].Header, What, Needs[f]));
     end;
   NeedNote(E, Slot, Needed);
-  if Ignored <> '' then
-    Out(E, Slot, '[Note] Ignored unknown metric(s): ' + Clip(Ignored, LINE_W - 34), CLR_HINT);
+  MetricNotes(E, Slot, Asked);
   PageHint(E, Slot, Page, Pages, 'maps');
-  Remember(E, Slot, QK_TOPMAPSBY, Canon, Page, Pages);
+  Remember(E, Slot, QK_TOPMAPSBY, Asked.Words, Page, Pages);
 end;
 
 function BiasBar(A, B: LongInt): AnsiString;

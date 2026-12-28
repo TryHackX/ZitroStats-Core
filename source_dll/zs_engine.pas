@@ -171,6 +171,8 @@ type
     RlDeathTick: LongInt;       { the change that follows a death is the gun that falls }
     RlSaved: array[0..WSLOT_COUNT - 1] of LongInt;   { per mille + 1 of a reload left by a change }
     RlSavedTicks: array[0..WSLOT_COUNT - 1] of LongInt;   { the ticks it had run by then }
+    { his way in counts for the map and the day (EvJoin), so his way out does (EvLeave) }
+    JoinCounted: Boolean;
     { the visit (zs_engine_visits.inc): in the game before the script started, how far it got (VST_*), in a team since
       (0 = not), whether the past visits were looked through for him, and whether he is back after a map change }
     VisitOld: Boolean;
@@ -245,11 +247,13 @@ type
     FriendlyFire: Boolean;
     StartTick: LongInt;
     StartTime: Double;
+    Resumed: Boolean;           { the script started in the middle of it (MF_RUNNING) }
     TeamScore: array[1..4] of LongInt;
     ScoreTick: LongInt;         { tick of the last look at the team scores (EvTick): a point seen now came after it }
     ScoreKnown: Boolean;        { False in a match the script started in (MF_RUNNING) until EvTick read the scores }
     MaxDeficit: array[1..4] of LongInt;
     TimeLeft: LongInt;
+    EndsAt: Int64;              { when the time of the map runs out (UnixNow), 0 = no limit, a pause or not known }
     FirstBlood: Boolean;
     RoundFirstBlood: Boolean;   { survival: the first kill of the running round was made }
     FirstDamage: Boolean;
@@ -260,6 +264,7 @@ type
     { free-for-all survival: the humans who spawned in the running round (RoundCheck); a round
       decided in RoundTick is settled with the first event of a later tick (RoundSettle) }
     RoundIn: array[1..MAX_PLAYERS] of Boolean;
+    RoundJoinTick: array[1..MAX_PLAYERS] of LongInt;   { the tick somebody came into it }
     RoundPending: Boolean;
     RoundTick: LongInt;
     { how survival rounds end (zs_engine_matrix.inc): the tick of the last capture, and whether a
@@ -639,10 +644,11 @@ type
     FWebColors: array[1..MAX_PLAYERS] of AnsiString;
     FWebFrameAt: array[1..MAX_PLAYERS] of Int64;
     FWebObjects: array[0..9] of AnsiString;
-    { [MySQL] WebLiveChat: the last public chat lines as JSON objects, oldest first, and the number of
-      the next one (the website shows a line once by its number) }
-    FWebChat: array of AnsiString;
+    { [MySQL] WebLiveChat: the last public chat lines as JSON objects, oldest first, when each was written (UnixNow),
+      and the number of the next one (the website shows a line once by its number) }
+    FWebChat: array of record Line: AnsiString; At: Int64; end;
     FWebChatSeq: Int64;
+    FPlaces: LongInt;                  { Game.MaxPlayers, 0 = not known yet }
     FClimbAdvanceTick, FClimbMapTick: LongInt;
     { who may take that map change back with R: the only player, 0 = nobody }
     FClimbStaySlot: LongInt;
@@ -661,6 +667,8 @@ type
     FScriptTick: LongInt;
     FPast: array of TPastVisit;
     FVisitDay: LongInt;
+    { the day ClimbReplaysTrim looked at the replays last }
+    FReplayDay: LongInt;
     FVisitLogBad: Boolean;
     FPlayersTold: Boolean;
     FPlayersAt: Int64;
@@ -717,13 +725,19 @@ type
     FLooseOn: array[TEAM_ALPHA..TEAM_BRAVO] of Boolean;
     FLooseX, FLooseY: array[TEAM_ALPHA..TEAM_BRAVO] of Single;
     FLooseUntil: array[TEAM_ALPHA..TEAM_BRAVO] of LongInt;
+    { the places the bots stay away from as ClimbGhostGuards sent them (until a tick, 0 = always) }
+    FGuardX, FGuardY: array[0..2] of Single;
+    FGuardUntil: array[0..2] of LongInt;
+    FGuardCount: LongInt;
     { the HUD lines published to the game thread (what was sent, by slot), the last refresh of all }
     FClimbHudKey: array[1..MAX_PLAYERS] of AnsiString;
     FClimbHudMs: Int64;
     FRacePb: array[1..MAX_PLAYERS] of TRacePath;
-    { the ghost: wanted (/climb_ghost, [Climb] Ghost), shown, and the run it runs }
+    { the ghost: wanted (/climb_ghost, [Climb] Ghost), shown, and the run it runs; the seconds its bot is missing or
+      there, how often in a row it was asked to join again }
     FGhostOn, FGhostShown: Boolean;
     FGhostRun: LongInt;
+    FGhostGone, FGhostStood, FGhostTries: LongInt;
     { the replay bot (!replay, !ghost): the player it runs for (0 = none), the run, how (REPLAY_*), when it
       goes by itself (GameTick), whether the bot is in the game; the frames of the last run read (a cache) }
     FRpCountPending: Boolean;
@@ -799,6 +813,7 @@ type
     procedure WallSecond;
     procedure PersistenceTimers(NowMs: Int64);
     procedure PollResults;
+    procedure SnapshotFailed(Tag: LongInt; const Why: AnsiString);
     procedure FinishShutdown;
     function EmitAction(const A: TZSAction): Boolean;
     function TryOutputPoll: Boolean;
@@ -873,6 +888,13 @@ type
     { the achievements of the accounts of a run after a decision about it (zs_engine_climb.inc) }
     procedure ClimbRunAchievements(CR: PClimbRunRec);
     procedure ClimbRecheckRecords(CR: PClimbRunRec);
+    procedure ClimbTakeBack(Account, Ach: LongInt; const Why: AnsiString);
+    { the first finish of the map after a decision about a run of it }
+    procedure ClimbRecheckFirst(CR: PClimbRunRec);
+    procedure ClimbRepairFirsts;
+    function ClimbHasTime(Account: LongInt; const MapName: AnsiString): Boolean;
+    procedure ClimbSetFirst(M: LongInt; CR: PClimbRunRec);
+    procedure ClimbTellRunners(CR: PClimbRunRec; const What: AnsiString; Color: LongInt; const Reason: AnsiString = '');
     procedure AskRay(ProfileId: LongInt; X1, Y1, X2, Y2: Single);
     procedure EvRay(var E: TZSEvent);
 
@@ -900,6 +922,8 @@ type
     procedure RoundReset;
     procedure RoundEndFfa(WinSlot: LongInt);
     procedure RoundJoin(S: LongInt);
+    function RoundHumans: LongInt;
+    procedure RoundLeft;
     procedure RoundCheck(ServerWinner: LongInt);
     procedure RoundSettle;
     procedure SecondAccounting;
@@ -972,7 +996,7 @@ type
     function AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
     procedure Confirm(Slot: LongInt; const W: TStringArray; Source: LongInt);
     procedure AskConfirmation(Slot, Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt; const What: AnsiString;
-      const Note: AnsiString = '');
+      const Note: AnsiString = ''; const Note2: AnsiString = '');
     procedure RunPendingOp;
     { 7.5.0: RunPendingOp that stops with an exception still ends the operation (failed: for the website) }
     procedure RunPendingOpGuarded;
@@ -992,6 +1016,7 @@ type
     { 7.5.3: /zs_merge from the website - Value "<#from>><#into>" }
     function WebMerge(const Value, By: AnsiString): AnsiString;
     procedure RollSeasonNow;
+    procedure SeasonStartCheck;
     function TrashDirOf(const BackupName: AnsiString): AnsiString;
     procedure TrashRemovedReplays(const BackupName: AnsiString);
     procedure RestoreTrash;
@@ -1060,6 +1085,8 @@ type
     procedure ClimbRaceOnTape(const CR: TClimbRunRec; const F: TTapeFrameArray);
     procedure ClimbRaceRefresh;
     procedure ClimbGhostApply(Force: Boolean);
+    function ClimbGhostGuarded: Boolean;
+    procedure ClimbGhostSecond;
     procedure ClimbGeoExport(const MapName: AnsiString);
     function ClimbCoopSide(S: LongInt): LongInt;
     procedure ClimbReleaseCarrier(S: LongInt);
@@ -1077,6 +1104,7 @@ type
     procedure ClimbQueueDemoCuts;
     procedure ClimbOnTape(var E: TZSEvent);
     procedure ClimbReplayNotWritten(RunId: LongInt; const Why: AnsiString);
+    procedure ClimbReplaysTrim(Today: LongInt);
     procedure ClimbSyncRunCounter;
     function ClimbAddRun(var Rec: TClimbRunRec): LongInt;
     function ClimbMode(S: LongInt): LongInt;
@@ -1232,7 +1260,7 @@ type
 
     procedure Say(Slot: LongInt; const Text: AnsiString; Color: LongInt);
     procedure Broadcast(const Text: AnsiString; Color: LongInt);
-    procedure WriteServer(const Text: AnsiString);
+    procedure WriteServer(const Text: AnsiString); override;
     procedure NotifyAdmins(const Text: AnsiString; Color: LongInt);
     procedure HudEvent(Slot: LongInt; const Text: AnsiString);
     procedure AppendLog(const FileName, Line: AnsiString; Tag: LongInt = 0);
@@ -1258,8 +1286,9 @@ type
     function PublicLiveJson: AnsiString;
     { a line of the public chat of a player (main.pas sends the ones that are no command) }
     procedure WebChatLine(Slot: LongInt; const Text: AnsiString);
-    procedure WebChatKeep(const Line: AnsiString);
+    procedure WebChatKeep(const Line: AnsiString; At: Int64);
     procedure WebChatSay(const Name, Text: AnsiString; const Wid: AnsiString = '');
+    procedure WebChatRestore(const Data: AnsiString);
     procedure PollWebChat;
     function PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
     function TierName(Index: LongInt): AnsiString;
@@ -1371,6 +1400,8 @@ type
     function ClimbTrailKind(S: LongInt): LongInt;
     procedure ClimbGhostSet(On: Boolean);
     function ClimbGhostWanted: Boolean;
+    { why the ghost is on and yet not in the game, '' = it is, or there is nothing to run }
+    function ClimbGhostWaits: AnsiString;
     { /climb_hud preview: a sample of every HUD text of a climber on the screen of player S }
     procedure ClimbHudPreview(S: LongInt);
     { !replay, !ghost: the replay bot for player S - run RunId over and over (REPLAY_LOOP) or along his
@@ -1432,6 +1463,7 @@ type
     property WebDecisionId: Int64 read FWebDecisionId write FWebDecisionId;
     procedure WebAnswer(Id: Int64; const Answer: AnsiString);
     function TakeWebAnswers(out A: TWebAnswers): Boolean;
+    procedure WebOperationStop;
     { the list of the backups for the website (JSON, '' = not listed yet): zs_server.backups }
     property BackupsJson: AnsiString read FBackupsJson;
     { 7.5.0: the keys of settings.ini the website may change, as the parser reads the file now (JSON,
@@ -1452,8 +1484,10 @@ type
     function ClimbReplayFile(RunId: LongInt): AnsiString;
     { the file of a run's demo (cut out of the server's) }
     function ClimbRunDemoFile(RunId: LongInt): AnsiString;
-    { an admin (or the website) decides a run that waits: Msg says what happened }
-    function ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString): Boolean;
+    { an admin (or the website) decides a run that waits: Msg says what happened. Deleting = the run goes right after:
+      ClimbDeleteRun tells its runners }
+    function ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString;
+      Deleting: Boolean = False): Boolean;
     function ClimbDeleteRun(RunId: LongInt; const By: AnsiString; out Msg: AnsiString): Boolean;
     function ClimbAccountName(AccountId: LongInt): AnsiString;
     { the board of the map that runs in a mode (zs_climb Board), kept while nothing changes }
@@ -2052,6 +2086,17 @@ end;
 procedure TZSEngine.FinishShutdown;
 var
   S: LongInt;
+
+  { an error in one step of the end must not keep the ones after it from running: a thread that goes on or a folder
+    that stays locked would be in the way of the next engine of this process (/recompile) }
+  procedure StepFailed(const Step: AnsiString; Ex: Exception);
+  begin
+    try
+      ReportError('shutdown: ' + Step, Ex);
+    except
+    end;
+  end;
+
 begin
   EnterCriticalSection(StateLock);
   try
@@ -2063,7 +2108,7 @@ begin
         for S := 1 to MAX_PLAYERS do
           if Live[S].Active and Live[S].Human then
             NoteNameTime(S);
-      { 7.12.0 (KL-12): the records of deaths still open are complete up to now and go to the fight log }
+      { the records of deaths still open are complete up to now and go to the fight log }
       FightCloseAll(Self);
       { the last changes into the shared database (Engine = mysql), a few seconds at most }
       if SqlState <> nil then
@@ -2082,6 +2127,12 @@ begin
           if FSnapTag = SNAP_BACKUP then
             FBackupInFlight := False;
           DB.AbortSnapshot(Writer);
+          { a backup the website asked for, a restore that was not saved yet }
+          if FSnapTag = SNAP_MANUAL then
+            WebAnswer(FBackupWebId, 'failed: the game stopped before the backup was written');
+          if FSnapTag = SNAP_RESTORED then
+            WebAnswer(FRestoreWebId, 'failed: ' + FRestoreWhat + ', but the game stopped before it was saved: ' +
+              'it starts with the statistics of before the restore');
         end;
         DB.FlushJournal(Writer, True);
       end;
@@ -2104,20 +2155,56 @@ begin
     LeaveCriticalSection(StateLock);
   end;
   { a demo cut or a playback being read stops now: the game thread waits for this shutdown }
-  DemoWorkCancel(True);
-  DemoCutterStop;
-  { 7.12.0 (KL-14): one last try to write the fights waiting, FL_FINAL_MS at most; the rest is counted }
-  MirrorFinalFights(Self);
-  MirrorShutdown(Self);
-  ErrorSummary;
-  if IO <> nil then
-    IO.StopAndWait;
-  FreeAndNil(Writer);
-  FreeAndNil(FPrimary);
-  FreeAndNil(IO);
-  if Service <> nil then
-    Service.StopAndWait;
-  FreeAndNil(Service);
+  try
+    DemoWorkCancel(True);
+    DemoCutterStop;
+  except
+    on Ex: Exception do
+      StepFailed('demos', Ex);
+  end;
+  { the answers to the website and the fights still waiting, FL_FINAL_MS at most }
+  try
+    MirrorLastStep(Self);
+  except
+    on Ex: Exception do
+      StepFailed('the last step of the copy to MySQL', Ex);
+  end;
+  { its thread writes from FightQueue: it has to end whatever happened before }
+  try
+    MirrorShutdown(Self);
+    ErrorSummary;
+  except
+    on Ex: Exception do
+      StepFailed('the copy to MySQL', Ex);
+  end;
+  try
+    if IO <> nil then
+      IO.StopAndWait;
+  except
+    on Ex: Exception do
+      StepFailed('the disk', Ex);
+  end;
+  try
+    FreeAndNil(Writer);
+    FreeAndNil(FPrimary);
+  except
+    on Ex: Exception do
+      StepFailed('the store', Ex);
+  end;
+  try
+    FreeAndNil(IO);
+  except
+    on Ex: Exception do
+      StepFailed('the data folder', Ex);
+  end;
+  try
+    if Service <> nil then
+      Service.StopAndWait;
+    FreeAndNil(Service);
+  except
+    on Ex: Exception do
+      StepFailed('mail and webhooks', Ex);
+  end;
 end;
 
 { ---------------- loading ---------------- }
@@ -2137,12 +2224,14 @@ begin
 end;
 
 const
-  { 7.7.0: the events wait in memory while the worker cannot take them (Engine = mysql-primary waits for its
+  { the events wait in memory while the worker cannot take them (Engine = mysql-primary waits for its
     database at the start; an operation that holds the state). A 32-bit game process must not run out of memory
     for them: over the first limit the high-volume events (samples, shots) are dropped and counted, over the
     second everything but what keeps the players, their teams, the map and the admins right. An event takes
     about 180 bytes: the first limit is about 35 MB (a stall of minutes on a full server; the 100010 samples
-    of test_fix_ws2 ZSE1-09 all stay), a full queue about 90 MB. }
+    of test_fix_ws2 ZSE1-09 all stay), a full queue about 90 MB. What the website shows live is about 1.5 KB an
+    event and worth nothing a second later: it goes first, over EVENTS_WEB_LIMIT, and is no loss to count. }
+  EVENTS_WEB_LIMIT = 2000;
   EVENTS_SOFT_LIMIT = 200000;
   EVENTS_HARD_LIMIT = 500000;
 
@@ -2193,11 +2282,11 @@ begin
     repeat
       FPrimary:=TPrimaryStore.Create(DataDir,Cfg);
       try
-        FPrimary.Open(St,DataDir,Cfg);
+        FPrimary.Open(St,DataDir,Cfg,@FStopping);
         Break;
       except on Ex:Exception do begin
         ClearStoreState(St); FreeAndNil(FPrimary);
-        if LastError<>Ex.Message then begin
+        if not FStopping and (LastError<>Ex.Message) then begin
           LastError:=Ex.Message;
           WriteServer('[ZitroStats] Waiting for authoritative SQL: '+LastError);
         end;
@@ -2225,7 +2314,7 @@ begin
       ReportShedEvents;
     until StopLoading;
     if StopLoading then Exit;
-    Writer:=TStoreWriter.Create(IO,0);
+    Writer:=TStoreWriter.Create(IO,StoreHighestGen(DataDir,Cfg.SnapshotFile,Cfg.JournalFile));
     Writer.JournalSink:=@FPrimary.Queue;
     WriteServer(Format('[ZitroStats] SQL ServerID %d loaded %d profiles and %d maps',[Cfg.MySQLServerID,DB.LiveProfiles,DB.MapCount]));
   end else begin
@@ -2286,8 +2375,8 @@ begin
     WriteServer('[ZitroStats] ERROR: the database in ' + DataDir + ' was written by a newer ZitroStats. ' +
       'Statistics are NOT saved: use main.pas and zitrostats_dll of that release.');
   end;
-  { A data folder that ran with Engine = mysql-primary keeps its statistics in SQL, and no
-    snapshots are written then: the files here are from before, and what would be saved on top of
+  { A data folder that ran with Engine = mysql-primary keeps its statistics in SQL: the files here
+    are the last backup made then (without one, they are from before), and what would be saved on top of
     them now would be lost again on the way back to SQL. The statistics stay off until Engine is
     mysql-primary again, or the queue folder is renamed to go back to these files on purpose. }
   if not FReadOnly then
@@ -2308,8 +2397,8 @@ begin
       FReadOnly := True;
       LoadMessage := 'this data folder ran with Engine = mysql-primary';
       WriteServer('[ZitroStats] ERROR: ' + QueueDir + ' shows that this server ran with Engine = ' +
-        'mysql-primary: its statistics are in SQL and the files here are older. Statistics are NOT ' +
-        'saved. Set Engine = mysql-primary again, or rename that folder to go back to these files on purpose.');
+        'mysql-primary: its statistics are in SQL and the files here are as old as its last backup. Statistics are ' +
+        'NOT saved. Set Engine = mysql-primary again, or rename that folder to go back to these files on purpose.');
     end;
   end;
 
@@ -2556,6 +2645,9 @@ begin
     Exit;
   end;
   Waiting := FEvents.Pending;
+  if (Waiting >= EVENTS_WEB_LIMIT) and (E.Kind = zeClimb) and
+     ((E.I[0] = CL_WEB_FRAMES) or (E.I[0] = CL_WEB_OBJECTS)) then
+    Exit;
   if (Waiting >= EVENTS_SOFT_LIMIT) and
      ((E.Kind in [zeSample, zeTick, zeShot, zeBullet, zeRay, zeAmmo, zeLife, zeHeal, zeDamage, zeGrenade,
        zeKnifeThrow, zeWeapon, zeKit]) or
@@ -3009,9 +3101,11 @@ begin
   WatchPendingBackup;
   BackupTimers(Today);
   VisitsTrim(Today);
+  ClimbReplaysTrim(Today);
   { the archive and the next season (also the website's "end the season now", RollSeasonNow), before the daily
     balance: a balance due on the first day of the season (BalanceHour 0, or a start after a break) charges the new
     season and leaves the archived one as it ended }
+  SeasonStartCheck;
   if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
     RollSeasonNow;
   { with one database for several servers only one of them does it (zs_sqldb) }
@@ -3067,7 +3161,17 @@ begin
     Exit;
   FSnapTag := Tag;
   FSnapBackupPath := BackupPath;
-  DB.BeginSnapshot(Writer);
+  try
+    DB.BeginSnapshot(Writer);
+  except
+    on Ex: Exception do
+    begin
+      { the SQL queue did not take what goes before it (a full disk) }
+      DB.AbortSnapshot(Writer);
+      SnapshotFailed(Tag, Ex.Message);
+      raise;
+    end;
+  end;
   FLastSnapshotMs := MonoMs;
   FSnapshotAgeMs := 0;
 end;
@@ -3106,7 +3210,20 @@ begin
   begin
     if IO.PendingBytes < SNAPSHOT_IO_HIGH_WATER then
       if DB.ContinueSnapshot(Writer, SNAPSHOT_BUDGET) then
+      begin
+        { the accounts written first have changed since: the changes go in before it is closed }
+        try
+          DB.FlushJournal(Writer, True);
+        except
+          on Ex: Exception do
+          begin
+            Writer.AbortSnapshot;
+            SnapshotFailed(FSnapTag, Ex.Message);
+            raise;
+          end;
+        end;
         Writer.CommitSnapshot(FSnapTag, FSnapBackupPath);
+      end;
   end;
 
   if NowMs - FLastFlushMs >= Int64(Max(1, Cfg.JournalFlushSeconds)) * 1000 then
@@ -3128,8 +3245,8 @@ begin
       if FPrimaryError<>'' then WriteServer('[ZitroStats] SQL queue pending: '+FPrimaryError)
       else WriteServer('[ZitroStats] SQL queue synchronized');
     end;
-    { 7.5.0: the automatic backups are written in mysql-primary too (a file of this server, as the
-      backups before an operation): without them a quiet month would leave no backup at all }
+    { the automatic backups are written in mysql-primary too (a file of this server, as the backups before an
+      operation): without them a quiet month would leave no backup at all }
     if (Cfg.AutoBackupDays > 0) and not FBackupInFlight and ((Now - DB.Server.LastAutoBackup >= Cfg.AutoBackupDays) or
        (DB.Server.LastAutoBackup > Now + 1)) then
     begin
@@ -3147,13 +3264,49 @@ begin
     FBackupInFlight := True;
     StartSnapshot(SNAP_BACKUP, BackupFileName('auto'));
   end
-  { 7.7.0: a restored state whose snapshot failed is written again (once a minute, FSnapRetryMs), also on a
-    quiet server whose journal stays empty }
+  { a restored state whose snapshot failed is written again (once a minute, FSnapRetryMs), also on a quiet server
+    whose journal stays empty }
   else if FRestoreUnsaved then
     StartSnapshot(SNAP_RESTORED, '')
   else if (Writer.JournalBytes >= Int64(Max(1, Cfg.CompactJournalMB)) * 1024 * 1024) or
           ((Writer.JournalBytes > 0) and (NowMs - FLastSnapshotMs >= Int64(Max(5, Cfg.CompactIntervalMinutes)) * 60000)) then
     StartSnapshot(SNAP_ROUTINE, '');
+end;
+
+{ a snapshot that is not on the disk and will not be: who waits for it hears why, the next one is tried in a minute }
+procedure TZSEngine.SnapshotFailed(Tag: LongInt; const Why: AnsiString);
+begin
+  FSnapRetryMs := MonoMs + 60000;
+  if Tag = SNAP_BACKUP then
+    FBackupInFlight := False;
+  if Tag = SNAP_RESTORED then
+  begin
+    { the restored state is in memory, not on the disk: a restart now would start from the state
+      before the restore. The routine snapshot tries again; the website hears the truth meanwhile. }
+    if not FRestoreUnsaved then
+      NotifyAdmins('[ZitroStats] The restored database could not be saved (' + Why + '): it is used ' +
+        'until a restart, the next snapshot tries again.', CLR_BAD);
+    WebAnswer(FRestoreWebId, 'failed: ' + FRestoreWhat + ', but it could not be saved (' + Why +
+      '): the game uses it until a restart and tries to save it again');
+    FRestoreWebId := 0;
+    FRestoreSaving := False;
+    FRestoreUnsaved := True;
+  end;
+  if (Tag = SNAP_MANUAL) and (BackupAsker >= 0) then
+  begin
+    if BackupAsker > 0 then
+      Say(BackupAsker, '[ZitroStats] The backup failed: ' + Why, CLR_BAD);
+    BackupAsker := -1;
+    WebAnswer(FBackupWebId, 'failed: the backup failed: ' + Why);
+    FBackupWebId := 0;
+  end;
+  if (Tag = SNAP_PREOP) and Pending.WaitingBackup then
+  begin
+    NotifyAdmins('[ZitroStats] The backup failed, the operation was cancelled.', CLR_BAD);
+    Audit('admin ' + Pending.AdminName + ': ' + OpDescription(Pending.Kind) + ' cancelled, the backup failed: ' + Why);
+    WebAnswer(Pending.WebId, 'failed: the backup failed (' + Why + '), nothing was changed');
+    ClearPending;
+  end;
 end;
 
 procedure TZSEngine.PollResults;
@@ -3221,36 +3374,7 @@ begin
         else
         begin
           WriteServer('[ZitroStats] ERROR: snapshot failed: ' + R.Message);
-          FSnapRetryMs := MonoMs + 60000;
-          if R.Tag = SNAP_RESTORED then
-          begin
-            { the restored state is in memory, not on the disk: a restart now would start from the state
-              before the restore. The routine snapshot tries again; the website hears the truth meanwhile. }
-            if not FRestoreUnsaved then
-              NotifyAdmins('[ZitroStats] The restored database could not be saved (' + R.Message + '): it is used ' +
-                'until a restart, the next snapshot tries again.', CLR_BAD);
-            WebAnswer(FRestoreWebId, 'failed: ' + FRestoreWhat + ', but it could not be saved (' + R.Message +
-              '): the game uses it until a restart and tries to save it again');
-            FRestoreWebId := 0;
-            FRestoreSaving := False;
-            FRestoreUnsaved := True;
-          end;
-          if (R.Tag = SNAP_MANUAL) and (BackupAsker >= 0) then
-          begin
-            if BackupAsker > 0 then
-              Say(BackupAsker, '[ZitroStats] The backup failed: ' + R.Message, CLR_BAD);
-            BackupAsker := -1;
-            WebAnswer(FBackupWebId, 'failed: the backup failed: ' + R.Message);
-            FBackupWebId := 0;
-          end;
-          if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup then
-          begin
-            NotifyAdmins('[ZitroStats] The backup failed, the operation was cancelled.', CLR_BAD);
-            Audit('admin ' + Pending.AdminName + ': ' + OpDescription(Pending.Kind) + ' cancelled, the backup failed: ' +
-              R.Message);
-            WebAnswer(Pending.WebId, 'failed: the backup failed (' + R.Message + '), nothing was changed');
-            ClearPending;
-          end;
+          SnapshotFailed(R.Tag, R.Message);
         end;
       end
       else if (R.Kind = sjWriteFile) and (R.Tag = TAG_EXPORT) then
@@ -3583,14 +3707,18 @@ begin
     NotifyAdmins('[ZitroStats] ' + Text, CLR_WARN);
 end;
 
-{ the newest lines of suspicious.log, so /zs_suspects is not empty after a restart }
+{ the newest lines of suspicious.log: /zs_suspects is not empty after a restart, and the daily report knows what it
+  has said (SuspectKeys) }
 procedure TZSEngine.LoadSuspects;
+const
+  TAIL = 128 * 1024;
 var
   F: TFileStream;
   L: TStringList;
   Data: AnsiString;
   Path: AnsiString;
   k: LongInt;
+  Cut: Boolean;
 begin
   if LogDir = '' then
     Exit;
@@ -3601,8 +3729,9 @@ begin
   try
     F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
     try
-      if F.Size > 64 * 1024 then
-        F.Position := F.Size - 64 * 1024;
+      Cut := F.Size > TAIL;
+      if Cut then
+        F.Position := F.Size - TAIL;
       SetLength(Data, F.Size - F.Position);
       if Length(Data) > 0 then
         F.ReadBuffer(Data[1], Length(Data));
@@ -3615,7 +3744,9 @@ begin
   L := TStringList.Create;
   try
     L.Text := Data;
-    for k := Max(0, L.Count - 30) to L.Count - 1 do
+    if Cut and (L.Count > 0) then
+      L.Delete(0);
+    for k := Max(0, L.Count - SUSPECTS_MAX) to L.Count - 1 do
       if Trim(L[k]) <> '' then
         Suspects.Add(L[k]);
   finally
@@ -3623,25 +3754,93 @@ begin
   end;
 end;
 
+const
+  { the notes of the daily report, as SuspectKeys finds them }
+  NOTE_COMPUTER = ' accounts last used the same computer';
+  NOTE_ADDRESS = ' accounts last came from the same address';
+  NOTE_BOTH = ' and address';
+  NOTE_HEADSHOTS = ': headshots at least ';
+  NOTE_ACCURACY = ': accuracy at least ';
+
+{ what a line of the daily report is about, whatever the names and the shares in it are today: its kind, how many
+  accounts and the numbers written - two for a group that shares the computer and the address; none for another line }
+function SuspectKeys(const Line: AnsiString): TStringArray;
+
+  function DigitsFrom(k: LongInt): AnsiString;
+  begin
+    Result := '';
+    while (k <= Length(Line)) and (Line[k] in ['0'..'9']) do
+    begin
+      Result := Result + Line[k];
+      Inc(k);
+    end;
+  end;
+
+  procedure Add(const Kind, Rest: AnsiString);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Kind + ' ' + Rest;
+  end;
+
+var
+  p, k: LongInt;
+  Rest: AnsiString;
+  Address: Boolean;
+begin
+  Result := nil;
+  Address := False;
+  p := Pos(NOTE_COMPUTER, Line);
+  if p = 0 then
+  begin
+    p := Pos(NOTE_ADDRESS, Line);
+    Address := p > 0;
+  end;
+  if p > 0 then
+  begin
+    k := p;
+    while (k > 1) and (Line[k - 1] in ['0'..'9']) do
+      Dec(k);
+    Rest := DigitsFrom(k) + ':';
+    for k := p + 1 to Length(Line) do
+      if (Line[k] = '#') and (Line[k - 1] = ' ') then
+        Rest := Rest + ' ' + DigitsFrom(k + 1);
+    if not Address then
+      Add('computer', Rest);
+    if Address or (Copy(Line, p + Length(NOTE_COMPUTER), Length(NOTE_BOTH)) = NOTE_BOTH) then
+      Add('address', Rest);
+    Exit;
+  end;
+  { "#12 name: headshots at least 41% of ..." }
+  Address := Pos(NOTE_HEADSHOTS, Line) = 0;
+  p := Max(Pos(NOTE_HEADSHOTS, Line), Pos(NOTE_ACCURACY, Line));
+  k := Pos('#', Line);
+  if (p > 0) and (k > 0) and (k < p) then
+    if Address then
+      Add('accuracy', DigitsFrom(k + 1))
+    else
+      Add('headshots', DigitsFrom(k + 1));
+end;
+
 { Once a day: accounts that share a computer or an address, and accounts whose headshot share or
   accuracy stands far above the server. Both are hints for an admin, never an automatic penalty;
   the share is judged by the lower end of its confidence interval, so a short lucky series of a
-  new account does not land here. }
+  new account does not land here. What /zs_suspects holds already is not said again. }
 procedure TZSEngine.ScanForSuspects;
 const
   MIN_HITS = 200;
   MIN_SHOTS = 500;
-  GROUP_REPORT_MAX = 12;
-
-  function LowestOf(const A: TIntArray): LongInt;
-  var
-    k: LongInt;
-  begin
-    Result := A[0];
-    for k := 1 to High(A) do
-      if A[k] < Result then
-        Result := A[k];
+  REPORT_MAX = 12;             { new notes of a kind a day }
+  BY_COMPUTER = 1;
+  BY_ADDRESS = 2;
+type
+  TNote = record
+    Text: AnsiString;
+    Last: Double;              { when one of its accounts was seen last }
   end;
+var
+  Known: TStringArray;         { the SuspectKeys of the notes /zs_suspects holds }
+  Notes: array of TNote;
+  NoteCount: LongInt;
 
   function NamesOf(const A: TIntArray): AnsiString;
   var
@@ -3658,17 +3857,86 @@ const
     end;
   end;
 
+  function IsKnown(const Key: AnsiString): Boolean;
+  var
+    k: LongInt;
+  begin
+    Result := True;
+    for k := 0 to High(Known) do
+      if Known[k] = Key then
+        Exit;
+    Result := False;
+  end;
+
+  procedure Collect(const Text: AnsiString; const Accounts: TIntArray);
+  var
+    Keys: TStringArray;
+    k: LongInt;
+    IsNew: Boolean;
+  begin
+    Keys := SuspectKeys(Text);
+    IsNew := False;
+    for k := 0 to High(Keys) do
+      IsNew := IsNew or not IsKnown(Keys[k]);
+    if not IsNew then
+      Exit;
+    if NoteCount >= Length(Notes) then
+      SetLength(Notes, NoteCount * 2 + 16);
+    Notes[NoteCount].Text := Text;
+    Notes[NoteCount].Last := 0;
+    for k := 0 to High(Accounts) do
+      Notes[NoteCount].Last := Max(Notes[NoteCount].Last, DB.Profiles[Accounts[k]]^.LastPlayedTime);
+    Inc(NoteCount);
+  end;
+
+  { the notes of the accounts seen last first; What the others are, that wait for the next days }
+  procedure Report(const What: AnsiString);
+  var
+    k, j, Best: LongInt;
+    T: TNote;
+  begin
+    for k := 0 to Min(REPORT_MAX, NoteCount) - 1 do
+    begin
+      Best := k;
+      for j := k + 1 to NoteCount - 1 do
+        if Notes[j].Last > Notes[Best].Last then
+          Best := j;
+      T := Notes[k];
+      Notes[k] := Notes[Best];
+      Notes[Best] := T;
+      NoteSuspect(Notes[k].Text, k < 3);
+    end;
+    if NoteCount > REPORT_MAX then
+      NoteSuspect(Format('%d more %s: %d new notes a day, the players seen last first', [NoteCount - REPORT_MAX, What,
+        REPORT_MAX]), False);
+    NoteCount := 0;
+  end;
+
 var
   ByHwid, ByIp: TStrIndex;
-  Group: TIntArray;
-  i, Reported: LongInt;
+  Group, One: TIntArray;
+  Done: array of Byte;         { the groups of an account looked at }
+  Keys: TStringArray;
+  i, k: LongInt;
   P: PPlayerProfile;
   Hits, Head, Shots, SumHits, SumHead, SumShots: Int64;
   HsAvg, AccAvg, Bound: Double;
+  Both: Boolean;
 begin
   if not Cfg.SuspiciousEnabled then
     Exit;
-  Reported := 0;
+  Notes := nil;
+  NoteCount := 0;
+  Known := nil;
+  for i := 0 to Suspects.Count - 1 do
+  begin
+    Keys := SuspectKeys(Suspects[i]);
+    for k := 0 to High(Keys) do
+    begin
+      SetLength(Known, Length(Known) + 1);
+      Known[High(Known)] := Keys[k];
+    end;
+  end;
   if Cfg.SuspiciousSharedDevices then
   begin
     ByHwid := TStrIndex.Create(4096);
@@ -3684,34 +3952,46 @@ begin
         if P^.ActiveIP <> '' then
           ByIp.Add(P^.ActiveIP, i);
       end;
+      Done := nil;
+      SetLength(Done, DB.ProfileCount);
       for i := 0 to DB.ProfileCount - 1 do
       begin
         P := DB.Profiles[i];
-        if (P = nil) or (Reported >= GROUP_REPORT_MAX) then
+        if P = nil then
           Continue;
-        if P^.ActiveHWID <> '' then
+        if (P^.ActiveHWID <> '') and (Done[i] and BY_COMPUTER = 0) then
         begin
           Group := ByHwid.Find(LowerCase(P^.ActiveHWID));
-          if (Length(Group) > 1) and (LowestOf(Group) = i) then
+          { the very same accounts by the address: one note says both }
+          Both := (P^.ActiveIP <> '') and (Length(Group) > 1) and (Length(ByIp.Find(P^.ActiveIP)) = Length(Group));
+          for k := 0 to High(Group) do
           begin
-            NoteSuspect(Format('%d accounts last used the same computer: %s', [Length(Group), NamesOf(Group)]), Reported < 3);
-            Inc(Reported);
+            Done[Group[k]] := Done[Group[k]] or BY_COMPUTER;
+            Both := Both and (DB.Profiles[Group[k]]^.ActiveIP = P^.ActiveIP);
           end;
+          if Both then
+          begin
+            for k := 0 to High(Group) do
+              Done[Group[k]] := Done[Group[k]] or BY_ADDRESS;
+            Collect(Format('%d%s: %s', [Length(Group), NOTE_COMPUTER + NOTE_BOTH, NamesOf(Group)]), Group);
+          end
+          else if Length(Group) > 1 then
+            Collect(Format('%d%s: %s', [Length(Group), NOTE_COMPUTER, NamesOf(Group)]), Group);
         end;
-        if P^.ActiveIP <> '' then
+        if (P^.ActiveIP <> '') and (Done[i] and BY_ADDRESS = 0) then
         begin
           Group := ByIp.Find(P^.ActiveIP);
-          if (Length(Group) > 1) and (LowestOf(Group) = i) then
-          begin
-            NoteSuspect(Format('%d accounts last came from the same address: %s', [Length(Group), NamesOf(Group)]), Reported < 3);
-            Inc(Reported);
-          end;
+          for k := 0 to High(Group) do
+            Done[Group[k]] := Done[Group[k]] or BY_ADDRESS;
+          if Length(Group) > 1 then
+            Collect(Format('%d%s: %s', [Length(Group), NOTE_ADDRESS, NamesOf(Group)]), Group);
         end;
       end;
     finally
       ByHwid.Free;
       ByIp.Free;
     end;
+    Report('groups of accounts with one computer or address');
   end;
 
   if not Cfg.SuspiciousOutliers then
@@ -3732,12 +4012,14 @@ begin
     Exit;
   HsAvg := SumHead / SumHits;
   AccAvg := SumHits / SumShots;
-  Reported := 0;
+  One := nil;
+  SetLength(One, 1);
   for i := 0 to DB.ProfileCount - 1 do
   begin
     P := DB.Profiles[i];
-    if (P = nil) or (Reported >= GROUP_REPORT_MAX) then
+    if P = nil then
       Continue;
+    One[0] := i;
     Hits := P^.ShotsHits;
     Head := P^.ShotsHitsHead;
     Shots := Max(P^.Shots, P^.ShotsHits);
@@ -3746,9 +4028,8 @@ begin
       Bound := WilsonLower(Head, Hits);
       if (HsAvg > 0) and (Bound > HsAvg * 2.0) and (Bound > 0.35) then
       begin
-        NoteSuspect(Format('#%d %s: headshots at least %.0f%% of %d hits (server %.0f%%)',
-          [P^.ID, P^.ActiveName, Bound * 100, Hits, HsAvg * 100]), Reported < 3);
-        Inc(Reported);
+        Collect(Format('#%d %s%s%.0f%% of %d hits (server %.0f%%)',
+          [P^.ID, P^.ActiveName, NOTE_HEADSHOTS, Bound * 100, Hits, HsAvg * 100]), One);
         Continue;
       end;
     end;
@@ -3757,12 +4038,12 @@ begin
       Bound := WilsonLower(Hits, Shots);
       if (AccAvg > 0) and (Bound > AccAvg * 1.8) and (Bound > 0.6) then
       begin
-        NoteSuspect(Format('#%d %s: accuracy at least %.0f%% of %d shots (server %.0f%%)',
-          [P^.ID, P^.ActiveName, Bound * 100, Shots, AccAvg * 100]), Reported < 3);
-        Inc(Reported);
+        Collect(Format('#%d %s%s%.0f%% of %d shots (server %.0f%%)',
+          [P^.ID, P^.ActiveName, NOTE_ACCURACY, Bound * 100, Shots, AccAvg * 100]), One);
       end;
     end;
   end;
+  Report('accounts with a high share of headshots or hits');
 end;
 
 procedure TZSEngine.ReportError(const Where: AnsiString; E: Exception);
@@ -4089,11 +4370,15 @@ begin
   if Live[Slot].Team = TEAM_SPEC then
     Line := Line + ',"spec":1';
   Line := Line + '}';
-  WebChatKeep(Line);
+  WebChatKeep(Line, UnixNow);
 end;
 
+const
+  { a line of the live chat stays this many seconds at most, over the maps and a restart of the server }
+  WEB_CHAT_SECONDS = 7 * SecsPerDay;
+
 { the newest line of the live chat (a JSON object); the oldest go past [MySQL] WebLiveChatLines }
-procedure TZSEngine.WebChatKeep(const Line: AnsiString);
+procedure TZSEngine.WebChatKeep(const Line: AnsiString; At: Int64);
 var
   k, Keep: LongInt;
 begin
@@ -4105,7 +4390,8 @@ begin
     SetLength(FWebChat, Keep - 1);
   end;
   SetLength(FWebChat, Length(FWebChat) + 1);
-  FWebChat[High(FWebChat)] := Line;
+  FWebChat[High(FWebChat)].Line := Line;
+  FWebChat[High(FWebChat)].At := At;
 end;
 
 { 7.3.0: a line of the website's chat (lib/webchat.php: a signed-in player, the name of their profile, a
@@ -4150,7 +4436,82 @@ begin
     ',"text":' + JsonStr(Joined) + ',"web":1';
   if Wid <> '' then
     Line := Line + ',"wid":' + JsonStr(Wid);
-  WebChatKeep(Line + '}');
+  WebChatKeep(Line + '}', UnixNow);
+end;
+
+{ [MySQL] WebLiveChat: the chat of the last sample this server published before it was started again (Data) goes
+  on, unless a line came in already. A line is taken only as WebChatLine and WebChatSay write it and not too old;
+  the numbers go on after the largest one, as the website shows a line once by its number }
+procedure TZSEngine.WebChatRestore(const Data: AnsiString);
+const
+  HEAD = ',"chat":[';
+var
+  P, From: LongInt;
+  N, T: Int64;
+
+  function Take(const S: AnsiString): Boolean;
+  begin
+    Result := Copy(Data, P, Length(S)) = S;
+    if Result then
+      Inc(P, Length(S));
+  end;
+
+  function Number(out V: Int64): Boolean;
+  var
+    At: LongInt;
+  begin
+    At := P;
+    while (P <= Length(Data)) and (Data[P] in ['0'..'9']) do
+      Inc(P);
+    Result := (P - At <= 15) and TryStrToInt64(Copy(Data, At, P - At), V);
+  end;
+
+  { a text in quotes as JsonStr writes it }
+  function Quoted: Boolean;
+  var
+    k: LongInt;
+  begin
+    Result := False;
+    if not Take('"') then
+      Exit;
+    while (P <= Length(Data)) and (Data[P] >= ' ') and (Data[P] <> '"') do
+    begin
+      if Take('\u') then
+      begin
+        for k := P to P + 3 do
+          if (k > Length(Data)) or not (Data[k] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+            Exit;
+        Inc(P, 4);
+      end
+      else if not Take('\') then
+        Inc(P)
+      else if (P <= Length(Data)) and (Data[P] in ['"', '\', 'b', 'f', 'n', 'r', 't']) then
+        Inc(P)
+      else
+        Exit;
+    end;
+    Result := Take('"');
+  end;
+
+begin
+  P := Pos(HEAD, Data);
+  if (P = 0) or (FWebChatSeq > 0) or not Cfg.WebLiveChat then
+    Exit;
+  Inc(P, Length(HEAD));
+  repeat
+    From := P;
+    if not (Take('{"n":') and Number(N) and Take(',"t":') and Number(T) and Take(',"name":') and Quoted and
+      Take(',"text":') and Quoted) then
+      Break;
+    if not Take(',"spec":1') then
+      if Take(',"web":1') and Take(',"wid":') and not Quoted then
+        Break;
+    if not Take('}') or (N <= FWebChatSeq) then
+      Break;
+    FWebChatSeq := N;
+    if (T > UnixNow - WEB_CHAT_SECONDS) and (T < UnixNow + 300) then
+      WebChatKeep(Copy(Data, From, P - From), T);
+  until not Take(',');
 end;
 
 { Keep the payload compatible with older TEXT columns. Under load every active player still
@@ -4161,6 +4522,8 @@ const
 var
   Detail, Chat: LongInt;
 begin
+  while (FWebChat <> nil) and (FWebChat[0].At <= UnixNow - WEB_CHAT_SECONDS) do
+    Delete(FWebChat, 0, 1);
   Chat := Length(FWebChat);
   for Detail := 2 downto 0 do
   begin
@@ -4179,7 +4542,7 @@ end;
 function TZSEngine.PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
 var
   S, Idx, Id: LongInt;
-  Status: AnsiString;
+  Status, Next: AnsiString;
   First, Motion: Boolean;
 
   function TailFrames(const Encoded: AnsiString; FrameBytes: LongInt): AnsiString;
@@ -4192,6 +4555,14 @@ var
 begin
   Motion := ClimbOn and Cfg.ClimbMySQL and Cfg.ClimbWebMotion;
   Result := '{"map":' + JsonStr(CpToUtf8(Match.MapName, Cfg.SourceCodepage));
+  if Match.MapName <> '' then Result := Result + ',"mode":' + IntToStr(Match.GameStyle);
+  if FPlaces > 0 then Result := Result + ',"max":' + IntToStr(FPlaces);
+  if Match.EndsAt > 0 then Result := Result + ',"ends":' + IntToStr(Match.EndsAt);
+  Next := MapVoteNextMap;
+  if Next <> '' then Result := Result + ',"next":' + JsonStr(CpToUtf8(Next, Cfg.SourceCodepage));
+  if TeamGame then
+    Result := Result + Format(',"score":[%d,%d,%d,%d]', [Match.TeamScore[1], Match.TeamScore[2], Match.TeamScore[3],
+      Match.TeamScore[4]]);
   if Motion then begin
     Result := Result + ',"motion":1,"objects":[';
     First := True;
@@ -4216,6 +4587,12 @@ begin
     else Status := 'playing';
     Result := Result + '{"id":' + IntToStr(Id) + ',"name":' + JsonStr(CpToUtf8(Live[S].Name, Cfg.SourceCodepage)) +
       ',"status":' + JsonStr(Status);
+    if not ClimbOn then
+    begin
+      if TeamGame and (Live[S].Team in [TEAM_ALPHA..TEAM_SPEC]) then
+        Result := Result + ',"team":' + IntToStr(Live[S].Team);
+      Result := Result + ',"kills":' + IntToStr(Live[S].MatchKills) + ',"deaths":' + IntToStr(Live[S].MatchDeaths);
+    end;
     if Motion and (Id > 0) and Live[S].Alive and (Live[S].Team <> TEAM_SPEC) and
        (Live[S].SampleTick > 0) and (GameTick >= Live[S].SampleTick) and (GameTick - Live[S].SampleTick <= 120) and
        (Abs(Live[S].X) <= 1000000) and (Abs(Live[S].Y) <= 1000000) then
@@ -4238,7 +4615,7 @@ begin
     begin
       if S > Max(0, Length(FWebChat) - Chat) then
         Result := Result + ',';
-      Result := Result + FWebChat[S];
+      Result := Result + FWebChat[S].Line;
     end;
     Result := Result + ']';
   end;

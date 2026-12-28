@@ -21,11 +21,11 @@ function afpub_ready(): bool
     return has_table('zs_afpub_state') && has_table('zs_afpub_accounts') && has_table('zs_afpub_visits') && has_table('zs_afpub_profiles');
 }
 
-// zs_afpub_state as name => value (ready, visitors, rows, server_masks, arch_days, day_days, updated)
-function afpub_state(): array
+// zs_afpub_state as name => value (ready, visitors, rows, server_masks, arch_days, day_days, updated). $fresh: the tests.
+function afpub_state(bool $fresh = false): array
 {
     static $state = null;
-    if ($state !== null) return $state;
+    if ($state !== null && !$fresh) return $state;
     $state = [];
     if (!afpub_ready()) return $state;
     foreach (rows('SELECT name, value FROM zs_afpub_state') as $r) $state[(string) $r['name']] = (int) $r['value'];
@@ -255,6 +255,8 @@ function afpub_card(): string
 
 const AFPUB_OWN_SITE_MINUTE = 30;   // asks of the whole site a minute
 const AFPUB_OWN_PERSON_HOUR = 3;    // asks of one person an hour
+const AFPUB_OWN_DOWN = 600;         // seconds without a sign of the worker (it writes "updated" every minute): it stands still
+const AFPUB_OWN_PATIENCE = 180;     // seconds an open ask refreshes the page
 
 function afpub_own_ready(): bool
 {
@@ -267,11 +269,18 @@ function afpub_own_on(): bool
     return afpub_site()['own_view'] && afpub_own_ready() && (afpub_state()['own'] ?? 0) === 1;
 }
 
+// nobody answers an ask: the worker stands still
+function afpub_own_down(): bool
+{
+    return time() - (afpub_state()['updated'] ?? 0) > AFPUB_OWN_DOWN;
+}
+
 // The ask of the signed-in person ($user: player_current(), $viewer: community_viewer()): '' when it went in, else why
 // not. The profiles come from the session only, never from the request.
 function afpub_own_ask(?array $user, ?array $viewer): string
 {
     if ($user === null || $viewer === null || !afpub_own_on()) return t('af_own_off');
+    if (afpub_own_down()) return t('af_own_down');
     $profiles = afpub_own_profiles($user);
     if ($profiles === '') return t('af_own_none');
     $owner = (string) $viewer['owner'];

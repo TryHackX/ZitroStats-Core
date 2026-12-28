@@ -339,12 +339,14 @@ begin
   ClimbQueueDemoCuts;
   SendClimbConfig;
   ClimbLoadZones;
-  { 7.13.0: the tunnels and launch pads of this map }
+  { the tunnels and launch pads of this map }
   TeleMapStart;
   { the markers, the trails and the ghost follow the record of this map }
   for S := 1 to MAX_PLAYERS do
     if (FRaceKind[S] <> 0) or (FTrailKind[S] <> 0) then
       ClimbRaceApply(S, False);
+  FGhostGone := 0;
+  FGhostTries := 0;
   ClimbGhostApply(True);
   { a replay was the old map's; a race with the ghost (!ghost) takes the best of the player on this one }
   ClimbReplayOnMap;
@@ -1278,7 +1280,7 @@ end;
 
 procedure TZSEngine.ClimbFinish(S, Ticks, FinishTick: LongInt);
 var
-  Idx, M, k, j, Old, WrOld, Rank, Mode, RunId, OldRun: LongInt;
+  Idx, M, k, j, Old, WrOld, Rank, Place, Mode, RunId, OldRun: LongInt;
   P: PPlayerProfile;
   R: PClimbTime;
   Board: TIntArray;
@@ -1357,13 +1359,19 @@ begin
   NewWR := NewPB and ((WrOld = 0) or (Ticks < WrOld));
   if NewPB then Board := DB.Climb.Board(Map, Mode);
   Rank := 1;
-  { 7.7.0: its own counter (j) - Idx is the profile, AfterProfileChange(Idx) at the end needs it }
+  { its own counter (j) - Idx is the profile, AfterProfileChange(Idx) at the end needs it }
   for j := 0 to High(Board) do
   begin
     if DB.Climb[Board[j]]^.BestTicks > Ticks then Break;
     if Board[j] <> k then Inc(Rank)
     else if NewPB then Break;
   end;
+  { what the texts say: after a slower run the place of the best, which stays }
+  Place := Rank;
+  if not NewPB then
+    for j := 0 to High(Board) do
+      if Board[j] = k then
+        Place := j + 1;
   { Every measured finish has its own run. Only a personal best replaces the board entry. }
   ClearClimbRun(CR);
   CR.AccountId := P^.ID;
@@ -1375,12 +1383,12 @@ begin
   CR.Date := R^.LastDate;
   CR.Loads := FClimb[S].Loads;
   CR.Saves := FClimb[S].SavesMade;
-  { 7.13.0: its official teleports and launches }
+  { its official teleports and launches }
   TeleRunFill(S, CR);
   CR.PlayerName := Who;
   CR.PrevTicks := R^.ApprovedTicks;
   CR.PrevDate := R^.ApprovedDate;
-  { 7.15.0 (IDEA-04): the best the player raced against (R^ still holds it: the new best comes below), with its parts of
+  { the best the player raced against (R^ still holds it: the new best comes below), with its parts of
     the way - the checkpoints of the same route, else its own parts on a map without checkpoints }
   if (Old > 0) and (R^.BestRun > 0) then
   begin
@@ -1448,7 +1456,10 @@ begin
   else
     Line := Line + Format(' - your best is %s (%s)', [FormatClimbTicks(Old), FormatClimbDelta(Ticks - Old)]);
   Line := Line + Format(' - run #%d', [RunId]);
-  Line := Line + Format(', #%d of %d.', [Rank, Length(Board)]);
+  if NewPB then
+    Line := Line + Format(', #%d of %d.', [Place, Length(Board)])
+  else
+    Line := Line + Format(', you stay #%d of %d.', [Place, Length(Board)]);
   Say(S, Line, CLR_GOOD);
   { the note in the middle: the time big, the best, the place and the points below }
   if NewPB and (Old > 0) then
@@ -1457,7 +1468,7 @@ begin
     Note2 := 'first finish'
   else
     Note2 := 'PB ' + FormatClimbTicks(Old) + ' (' + FormatClimbDelta(Ticks - Old) + ')';
-  Note2 := Note2 + Format('  #%d/%d', [Rank, Length(Board)]);
+  Note2 := Note2 + Format('  #%d/%d', [Place, Length(Board)]);
   if Mode = CLIMB_SAVE then
     PtsBefore := ClimbAccountOf(P^.ID).Save - PtsBefore
   else
@@ -1497,10 +1508,14 @@ begin
   end
   else
   begin
+    Line := Format('%s finished in %s%s', [Who, FormatClimbTicks(Ticks), Saves]);
     if NewPB then
+    begin
       HudEvent(S, 'PB!');
+      Line := Line + Format(' (#%d)', [Place]);
+    end;
     if Cfg.ClimbAnnounce >= 2 then
-      Broadcast(Format('%s finished in %s%s (#%d)', [Who, FormatClimbTicks(Ticks), Saves, Rank]), CLR_GOOD);
+      Broadcast(Line, CLR_GOOD);
   end;
   if First and (Cfg.ClimbAnnounce >= 1) then
     Broadcast(Format('%s is the first ever to finish %s!', [Who, Map]), CLR_TOP1);
@@ -1595,33 +1610,96 @@ begin
   E.IO.Enqueue(Job);
 end;
 
-{ a better run of the same player came: a run that waited needs no check any more, and the replay
-  goes unless the run was a record of the map (the history of the records keeps theirs) or was
-  rejected (the proof) }
+{ a better run of the same player came: a run that waited needs no check any more. Its files stay, as those of every
+  run: a rejection of the better one brings it back }
 procedure TZSEngine.ClimbRetireRun(RunId: LongInt);
 var
   CR: PClimbRunRec;
 begin
   CR := DB.Climb.Run(RunId);
-  if CR = nil then
+  if (CR = nil) or (CR^.Status <> CLIMB_PENDING) then
     Exit;
-  if CR^.Status = CLIMB_PENDING then
-  begin
-    { Explicit web policies review each qualifying finish, even after a later PB. }
-    if (FReviewPolicy <> '') and (FReviewPolicy <> 'legacy') then Exit;
-    { This run may need its evidence again if the faster run is rejected. }
-    CR^.Status := CLIMB_SUPERSEDED;
-    DB.Climb.TouchRun(RunId);
-    Exit;
-  end;
-  if CR^.Status = CLIMB_SUPERSEDED then Exit;
-  if CR^.Replay and (not Cfg.SeasonsEnabled or (CR^.Date>=DB.Server.SeasonStart)) and (CR^.Flags and CRF_WR = 0) and (CR^.Status <> CLIMB_REJECTED) then
-  begin
-    ClimbDeleteFile(Self, ClimbReplayFile(RunId));
-    ClimbDeleteFile(Self, ClimbRunDemoFile(RunId));
-    CR^.Replay := False;
-  end;
+  { Explicit web policies review each qualifying finish, even after a later PB. }
+  if (FReviewPolicy <> '') and (FReviewPolicy <> 'legacy') then Exit;
+  CR^.Status := CLIMB_SUPERSEDED;
   DB.Climb.TouchRun(RunId);
+end;
+
+{ [Climb] ReplayKeepDays, after the start and once a day: the replays and the cut demos of older runs go. Those of a
+  record of the map, of a run that waits or was rejected stay, and those a player (of a squad: every member) needs:
+  his best, his approved time, his best of the season, and all of them while his best waits - a rejection takes him
+  back to one of them }
+procedure TZSEngine.ClimbReplaysTrim(Today: LongInt);
+var
+  k, i: LongInt;
+  R: PClimbRunRec;
+  Keep: Boolean;
+
+  function Needs(Account: LongInt): Boolean;
+  var
+    Place: LongInt;
+    T: PClimbTime;
+  begin
+    Place := DB.Climb.Find(Account, R^.Mode, R^.MapName);
+    T := DB.Climb[Place];
+    Result := (T <> nil) and ((T^.BestRun = R^.RunId) or (T^.ApprovedTicks = R^.Ticks) or
+      (T^.Status = CLIMB_PENDING) or ((Place <= High(FSeasonBest)) and (FSeasonBest[Place] = R^.Ticks)));
+  end;
+
+begin
+  if (Cfg.ClimbReplayKeepDays <= 0) or (FReplayDay = Today) or not ClimbOn or FReadOnly or (IO = nil) then
+    Exit;
+  FReplayDay := Today;
+  { works FSeasonBest out }
+  ClimbSeasonBoard;
+  for k := 0 to DB.Climb.RunPlaces - 1 do
+  begin
+    R := DB.Climb.RunItems[k];
+    if (R = nil) or not R^.Replay or (R^.Date > Now - Cfg.ClimbReplayKeepDays) or (R^.Flags and CRF_WR <> 0) or
+       not (R^.Status in [CLIMB_APPROVED, CLIMB_SUPERSEDED]) then
+      Continue;
+    Keep := Needs(R^.AccountId);
+    for i := 0 to High(R^.Squad) do
+      Keep := Keep or Needs(R^.Squad[i].AccountId);
+    if Keep then
+      Continue;
+    ClimbDeleteFile(Self, ClimbReplayFile(R^.RunId));
+    ClimbDeleteFile(Self, ClimbRunDemoFile(R^.RunId));
+    R^.Replay := False;
+    DB.Climb.TouchRun(R^.RunId);
+  end;
+end;
+
+const
+  RUN_WAITS = 'waits for a check: it counts, marked ?, until then';
+
+{ a line about a run to its runner, to every member of a squad, who is on the server; a run that was rejected or
+  deleted: with the time that counts for the player now, and the reason below it }
+procedure TZSEngine.ClimbTellRunners(CR: PClimbRunRec; const What: AnsiString; Color: LongInt;
+  const Reason: AnsiString);
+var
+  S, Idx: LongInt;
+  T: PClimbTime;
+  Line: AnsiString;
+begin
+  for S := 1 to MAX_PLAYERS do
+  begin
+    Idx := Identity.StatsIndex(S);
+    if not Live[S].Active or not DB.Valid(Idx) or not ClimbRunIncludes(CR^, DB.Profiles[Idx]^.ID) then
+      Continue;
+    Line := Format('Your run #%d on %s (%s) %s', [CR^.RunId, CR^.MapName, FormatClimbTicks(CR^.Ticks), What]);
+    if CR^.Status = CLIMB_REJECTED then
+    begin
+      T := DB.Climb[DB.Climb.Find(DB.Profiles[Idx]^.ID, CR^.Mode, CR^.MapName)];
+      if (T <> nil) and ClimbCounts(T^) then
+        Line := Line + Format(' - your %s best is %s now', [ClimbModeTitle(CR^.Mode), FormatClimbTicks(T^.BestTicks)])
+      else
+        Line := Line + Format(' - you have no %s time there now', [ClimbModeTitle(CR^.Mode)]);
+    end;
+    Say(S, Line + '.', Color);
+    if Reason <> '' then
+      Say(S, 'Reason: ' + SanitizeText(Reason, 82), Color);
+  end;
 end;
 
 { CL_TAPE: the frames of a run. The replay is written; a jump between two ticks longer than
@@ -1651,10 +1729,10 @@ begin
   begin
     Geo := nil;
     if Assigned(FGeo) and SameText(FGeo.Name, CR^.MapName) then Geo := FGeo;
-    { 7.13.0: the steps of its official teleports are no jumps }
+    { the steps of its official teleports are no jumps }
     Skip := TeleSkip(F, CR^);
     Step := TapeMaxStep(F, Geo, Skip);
-    { 7.15.0 (IDEA-04): without checkpoints, its parts of the way from the tape }
+    { without checkpoints, its parts of the way from the tape }
     if Length(CR^.Splits) = 0 then
       CR^.AutoSplits := TapeAutoSplits(F, CR^.Ticks);
     CR^.Flags := CR^.Flags or TapeRouteFlags(F, Geo, Skip);
@@ -1680,7 +1758,7 @@ begin
       Job := NewJob(sjWriteFile);
       Job.Path := ClimbReplayFile(CR^.RunId);
       Job.Data := ZrepEncode(Info, F);
-      { 7.7.0: the IO thread answers this run (tag -RunId): a write that fails takes the replay back
+      { the IO thread answers this run (tag -RunId): a write that fails takes the replay back
         (ClimbReplayNotWritten) - the run is not published with a replay nobody can play }
       Job.Tag := -CR^.RunId;
       IO.Enqueue(Job);
@@ -1696,6 +1774,7 @@ begin
       CR^.Status := CLIMB_PENDING;
       ClimbRebuildRunTimes(CR);
       DB.TouchServer;
+      ClimbTellRunners(CR, RUN_WAITS, CLR_HINT);
     end;
     NotifyAdmins(Format('[ZitroStats] climb: run #%d of %s on %s (%s) waits for a check: %s - /climb_pending',
       [CR^.RunId, CR^.PlayerName, CR^.MapName, FormatClimbTicks(CR^.Ticks), ClimbFlagsText(CR^.Flags)]), CLR_WARN);
@@ -1705,7 +1784,7 @@ begin
     ClimbRaceOnTape(CR^, F);
 end;
 
-{ 7.7.0: the IO thread could not write the replay of run RunId (Why: the file and the reason). The run has no
+{ the IO thread could not write the replay of run RunId (Why: the file and the reason). The run has no
   replay after all: CRF_NO_REPLAY, the website hears it with the next copy of the run, and a record (or every
   run of an explicit review policy) waits for a check, as a run whose tape never came does. }
 procedure TZSEngine.ClimbReplayNotWritten(RunId: LongInt; const Why: AnsiString);
@@ -1729,6 +1808,7 @@ begin
       CR^.Status := CLIMB_PENDING;
       ClimbRebuildRunTimes(CR);
       DB.TouchServer;
+      ClimbTellRunners(CR, RUN_WAITS, CLR_HINT);
     end;
   end;
   if Waits then
@@ -1887,6 +1967,7 @@ begin
   DB.TouchServer;
   ClimbRescoreMap(R^.MapName);
   ClimbRaceRefresh;
+  ClimbTellRunners(R, RUN_WAITS, CLR_HINT);
   Msg := Format('Run #%d | %s | %s | %s returned to review', [RunId, R^.PlayerName, R^.MapName, FormatClimbTicks(R^.Ticks)]);
   Audit('climb: '+Msg+' by '+By);
 end;
@@ -1911,38 +1992,114 @@ begin
     end;
 end;
 
-{ 7.14.0: a run that no longer counts (rejected or deleted) takes Record Breaker back from its runner and every member
+procedure TZSEngine.ClimbTakeBack(Account, Ach: LongInt; const Why: AnsiString);
+var
+  Idx: LongInt;
+begin
+  Idx := DB.IndexOfId(Account);
+  if RecheckClimbAch(DB, Idx, Ach) then
+    Audit(Format('climb: %s taken back from %s (account #%d): %s', [AchievementName(Ach), DB.Profiles[Idx]^.ActiveName,
+      Account, Why]));
+end;
+
+{ a run that no longer counts (rejected or deleted) takes Record Breaker back from its runner and every member
   of its squad whose other approved runs hold no record }
 procedure TZSEngine.ClimbRecheckRecords(CR: PClimbRunRec);
-
-  procedure One(Id: LongInt);
-  var
-    Idx: LongInt;
-  begin
-    Idx := DB.IndexOfId(Id);
-    if RecheckRecordBreaker(DB, Idx) then
-      Audit(Format('climb: Record Breaker taken back from %s (account #%d): no approved record left',
-        [DB.Profiles[Idx]^.ActiveName, Id]));
-  end;
-
+const
+  WHY = 'no approved record left';
 var
   k: LongInt;
 begin
   if CR = nil then
     Exit;
-  One(CR^.AccountId);
+  ClimbTakeBack(CR^.AccountId, ACH_RECORD_BREAKER, WHY);
   for k := 0 to High(CR^.Squad) do
     if (CR^.Squad[k].AccountId > 0) and (CR^.Squad[k].AccountId <> CR^.AccountId) then
-      One(CR^.Squad[k].AccountId);
+      ClimbTakeBack(CR^.Squad[k].AccountId, ACH_RECORD_BREAKER, WHY);
 end;
 
-function TZSEngine.ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString): Boolean;
+{ the account has a time that counts in PURE or COOP, the modes that make a first finish }
+function TZSEngine.ClimbHasTime(Account: LongInt; const MapName: AnsiString): Boolean;
+
+  function Counts(Mode: LongInt): Boolean;
+  var
+    T: PClimbTime;
+  begin
+    T := DB.Climb[DB.Climb.Find(Account, Mode, MapName)];
+    Result := (T <> nil) and ClimbCounts(T^);
+  end;
+
+begin
+  Result := Counts(CLIMB_PURE) or Counts(CLIMB_COOP);
+end;
+
+procedure TZSEngine.ClimbSetFirst(M: LongInt; CR: PClimbRunRec);
+begin
+  DB.Maps[M].ClimbFirstId := 0;
+  DB.Maps[M].ClimbFirstTime := 0;
+  if CR <> nil then
+  begin
+    DB.Maps[M].ClimbFirstId := CR^.AccountId;
+    DB.Maps[M].ClimbFirstTime := CR^.Date;
+  end;
+  ClimbMapChanged(M);
+end;
+
+{ The runner of a rejected (or deleted) run stays the first of the map as long as another time of the account counts
+  there - it may be an old time without a run -, else the oldest run that counts takes its place. A run approved
+  again takes the place back from a later one. }
+procedure TZSEngine.ClimbRecheckFirst(CR: PClimbRunRec);
+var
+  M, Old: LongInt;
+  First: PClimbRunRec;
+begin
+  M := DB.FindMap(CR^.MapName, False);
+  if M < 0 then
+    Exit;
+  Old := DB.Maps[M].ClimbFirstId;
+  First := DB.Climb.FirstRun(CR^.MapName);
+  if CR^.Status = CLIMB_REJECTED then
+  begin
+    if (CR^.AccountId <> Old) or ClimbHasTime(Old, CR^.MapName) then
+      Exit;
+  end
+  else if (First <> CR) or ((Old <> 0) and (CR^.Date >= DB.Maps[M].ClimbFirstTime)) then
+    Exit;
+  ClimbSetFirst(M, First);
+  if First = nil then
+    Audit(Format('climb: nobody is the first on %s any more', [CR^.MapName]))
+  else
+    Audit(Format('climb: the first finish of %s is now run #%d of %s', [CR^.MapName, First^.RunId, First^.PlayerName]));
+  ClimbTakeBack(Old, ACH_PIONEER, 'no first finish left');
+  AfterProfileChange(DB.IndexOfId(DB.Maps[M].ClimbFirstId));
+end;
+
+{ the maps whose first finish names an account that is gone (deleted, perhaps on another server of a shared
+  database); a map without a run that counts keeps the number, nothing says who came after it }
+procedure TZSEngine.ClimbRepairFirsts;
+var
+  M: LongInt;
+  First: PClimbRunRec;
+begin
+  for M := 0 to DB.MapCount - 1 do
+  begin
+    if (DB.Maps[M].ClimbFirstId <= 0) or DB.Valid(DB.IndexOfId(DB.Maps[M].ClimbFirstId)) or
+       ClimbHasTime(DB.Maps[M].ClimbFirstId, DB.Maps[M].MapName) then
+      Continue;
+    First := DB.Climb.FirstRun(DB.Maps[M].MapName);
+    if First <> nil then
+      ClimbSetFirst(M, First);
+  end;
+end;
+
+function TZSEngine.ClimbDecide(RunId: LongInt; Approve: Boolean; const By, Reason: AnsiString; out Msg: AnsiString;
+  Deleting: Boolean): Boolean;
 var
   CR: PClimbRunRec;
   NewLeader: PClimbRunRec;
   ReviewMsg: AnsiString;
   Board: TIntArray;
-  RemovedLeader: Boolean;
+  RemovedLeader, WR: Boolean;
 begin
   Result := False;
   CR := DB.Climb.Run(RunId);
@@ -1989,17 +2146,23 @@ begin
   begin
     Msg := Format('Approved #%d | %s | %s | %s | %s', [RunId,ClimbModeTitle(CR^.Mode),FormatClimbTicks(CR^.Ticks),CR^.PlayerName,CR^.MapName]);
     Board := DB.Climb.Board(CR^.MapName, CR^.Mode);
-    if (Length(Board)>0) and (DB.Climb[Board[0]]^.BestRun=RunId) then begin
-      Msg:=Msg+' | WR';
-      if Cfg.ClimbAnnounce>=1 then Broadcast(Msg,CLR_TOP1);
-    end else if Cfg.ClimbAnnounce>=2 then Broadcast(Msg,CLR_GOOD);
+    WR := (Length(Board)>0) and (DB.Climb[Board[0]]^.BestRun=RunId);
+    if WR then Msg:=Msg+' | WR';
+    if WR and (Cfg.ClimbAnnounce>=1) then Broadcast(Msg,CLR_TOP1)
+    else if Cfg.ClimbAnnounce>=2 then Broadcast(Msg,CLR_GOOD)
+    else ClimbTellRunners(CR, 'was approved', CLR_GOOD);
   end
   else
+  begin
     Msg := Format('Rejected #%d | %s | %s | %s | %s', [RunId,ClimbModeTitle(CR^.Mode),FormatClimbTicks(CR^.Ticks),CR^.PlayerName,CR^.MapName]);
+    if not Deleting then
+      ClimbTellRunners(CR, 'was rejected', CLR_WARN, Reason);
+  end;
   DB.TouchServer; { the published season board also changes after moderation }
   DB.Climb.TouchRun(RunId);
   ClimbRescoreMap(CR^.MapName);
   ClimbRaceRefresh;
+  ClimbRecheckFirst(CR);
   { an approved record is the Record Breaker achievement of the runner (of every member of a squad) }
   if Approve then
     ClimbRunAchievements(CR)
@@ -2026,14 +2189,20 @@ begin
   end;
   { a time of the run that counts goes back as a rejection would take it }
   if CR^.Status <> CLIMB_REJECTED then
-    ClimbDecide(RunId, False, By, 'deleted', Text)
+    ClimbDecide(RunId, False, By, 'deleted', Text, True)
   else
-    ClimbRecheckRecords(CR); { 7.14.0: rejected before, perhaps by an older version that left the achievement }
+  begin
+    { rejected before, perhaps by an older version that left the achievement and the first finish }
+    ClimbRecheckRecords(CR);
+    ClimbRecheckFirst(CR);
+  end;
+  ClimbTellRunners(CR, 'was deleted by an admin', CLR_WARN);
   if CR^.Replay then
     ClimbDeleteFile(Self, ClimbReplayFile(RunId));
   ClimbDeleteFile(Self, ClimbRunDemoFile(RunId));
   Msg := Format('Run #%d of %s on %s is deleted.', [RunId, CR^.PlayerName, CR^.MapName]);
   Text := CR^.MapName;
+  DB.Climb.ForgetRunTime(RunId);
   DB.Climb.RemoveRun(RunId);
   ClimbRescoreMap(Text);
   ClimbRaceRefresh;
@@ -2137,6 +2306,7 @@ begin
     ClimbAdvanceNow;
   ClimbWelcomeSecond;
   ClimbReplaySecond;
+  ClimbGhostSecond;
   { a run that went on AttemptMinSeconds is an attempt (or is, once the player has a token again) }
   for S := 1 to MAX_PLAYERS do
     if FClimb[S].Running and not FClimb[S].Counted and Live[S].Active then
@@ -2248,7 +2418,8 @@ begin
     Result := '';
 end;
 
-{ /climb_cp add [radius] (where the admin stands), del <n>, clear: the checkpoints of the map that runs }
+{ /climb_cp add [radius] (where the admin stands), del <n>, clear: the checkpoints of the map that runs. What del and
+  clear take away is in audit.log: "x,y,radius" each }
 function TZSEngine.ClimbZoneEdit(Slot: LongInt; const What: AnsiString; Arg: LongInt; out Msg: AnsiString): Boolean;
 var
   M, k: LongInt;
@@ -2288,6 +2459,7 @@ begin
       Msg := Format('The map has checkpoints 1-%d.', [FClimbZoneN]);
       Exit;
     end;
+    Audit(Format('climb: the checkpoints of %s were %s', [DB.Maps[M].MapName, DB.Maps[M].ClimbZones]));
     for k := Arg - 1 to FClimbZoneN - 2 do
     begin
       FClimbZoneX[k] := FClimbZoneX[k + 1];
@@ -2299,6 +2471,8 @@ begin
   end
   else
   begin
+    if FClimbZoneN > 0 then
+      Audit(Format('climb: the checkpoints of %s were %s', [DB.Maps[M].MapName, DB.Maps[M].ClimbZones]));
     FClimbZoneN := 0;
     Msg := Format('%s has no checkpoints now.', [DB.Maps[M].MapName]);
   end;
@@ -2541,28 +2715,23 @@ begin
   end;
 end;
 
-{ an account got another number or was merged: the points again; removed runs: their replays go, and
-  their rows on the website }
+{ an account got another number, was merged or removed: the points again; removed runs: their replays and demos go,
+  and their rows on the website }
 procedure TZSEngine.ClimbHousekeeping;
 var
   Gone: TIntArray;
   k: LongInt;
 begin
-  { the maps that give points changed (a shared database, 7.5.0): everything counted again, once }
+  { the maps that give points changed (a shared database): everything counted again, once }
   if FReady and FClimbRankedLater then
-  begin
-    DB.Climb.NeedRescore := False;
     ClimbRankedFlush;
-  end;
   if FReady and DB.Climb.NeedRescore then
-  begin
-    DB.Climb.NeedRescore := False;
     ClimbRescoreAll;
-  end;
   Gone := DB.Climb.TakeRemovedRuns;
   for k := 0 to High(Gone) do
   begin
     ClimbDeleteFile(Self, ClimbReplayFile(Gone[k]));
+    ClimbDeleteFile(Self, ClimbRunDemoFile(Gone[k]));
     SetLength(FClimbGoneRuns, Length(FClimbGoneRuns) + 1);
     FClimbGoneRuns[High(FClimbGoneRuns)] := Gone[k];
   end;

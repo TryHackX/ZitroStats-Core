@@ -795,6 +795,9 @@ begin
   HhInstalled := False;
   Why := 'not installed';
   HhWhy := 'not installed';
+  { the next HookInstall tries again: what was in the way may be gone }
+  Failed := False;
+  HhFailed := False;
   Head := 0;
   Tail := 0;
   for k := 1 to 32 do

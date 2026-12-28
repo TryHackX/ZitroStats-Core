@@ -130,6 +130,17 @@ same(['', 'retired', 'old', 'offline', 'no_file'], [af_set_server_why($srv(1)), 
     af_set_server_why($srv(1, ['running' => false])), af_set_server_why($srv(1, ['hash' => '']))], 'why a server takes no change of its own settings');
 same(60, af_set_floor([1 => $srv(1, ['floor' => 60]), 2 => $srv(2)]), 'the floor of the shared values: the highest of the servers');
 
+// a key only the file can change, with words where its name alone says too little
+foreach (['en' => 'after the month ended', 'pl' => 'od końca miesiąca'] as $l => $words) {
+    $lang($l);
+    ob_start();
+    af_set_card_readonly([1 => $srv(1, ['readonly' => ['Diagnostics.LogKeepDays' => ['secret' => false, 'value' => '90'], 'Engine.Engine' => ['secret' => false, 'value' => 'mysql']]])]);
+    $card = (string) ob_get_clean();
+    check(str_contains($card, '<code>Diagnostics.LogKeepDays</code></dt><dd>90 ') && str_contains($card, $words) && str_contains($card, '<code>Engine.Engine</code></dt><dd>mysql</dd>'),
+        "LogKeepDays is explained ($l), a key without words is shown as before");
+}
+$lang('en');
+
 // ---------------- (3) the changes, the lines of a request, the cross rules ----------------
 $posted = static fn(array $values = [], array $defaults = [], array $forget = [], array $shown = []): array => ['values' => $values, 'defaults' => array_fill_keys($defaults, true),
     'forget' => array_fill_keys($forget, true), 'shown' => $shown];

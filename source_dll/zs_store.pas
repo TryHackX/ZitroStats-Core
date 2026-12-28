@@ -203,6 +203,8 @@ type
     procedure JournalFrame(RecType: Byte; const Payload: AnsiString);
     procedure PushJournal;
   public
+    { mysql-primary: the journal goes to the queue of the database, not into a file; what changes while a snapshot is
+      written goes into the snapshot as well }
     JournalSink: TJournalSink;
     { JournalBytes: the journal bytes on disk since the snapshot that was read (earlier runs); they
       count towards CompactJournalMB as if this run had written them }
@@ -241,6 +243,9 @@ procedure ClearStoreState(var St: TStoreState);
 function StoreLoad(const Dir, SnapshotName, JournalName: AnsiString; var St: TStoreState;
   out Info: TStoreLoadInfo): TStoreLoadResult;
 function StoreLoadFile(const Path: AnsiString; var St: TStoreState; out Info: TStoreLoadInfo): Boolean;
+{ the highest number of the snapshots and journals in Dir, 0 = none: a writer that starts without reading them goes on
+  above it, or StoreLoad would take an older journal for one of its own }
+function StoreHighestGen(const Dir, SnapshotName, JournalName: AnsiString): LongWord;
 function StorePath(const Dir, Name: AnsiString): AnsiString;
 function JournalFileName(const Dir, JournalName: AnsiString; Gen: LongWord): AnsiString;
 function FrameRecord(RecType: Byte; const Payload: AnsiString): AnsiString;
@@ -1564,6 +1569,24 @@ end;
 
 { ---------------- IO thread ---------------- }
 
+function StoreHighestGen(const Dir, SnapshotName, JournalName: AnsiString): LongWord;
+const
+  ENDINGS: array[0..2] of AnsiString = ('', '.tmp', '.prev');
+var
+  Gens: TGenArray;
+  Gen: LongWord;
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 0 to High(ENDINGS) do
+    if ReadHeaderGen(StorePath(Dir, SnapshotName) + ENDINGS[k], SNAPSHOT_MAGIC, Gen) and (Gen > Result) then
+      Result := Gen;
+  Gens := ListJournalGens(Dir, JournalName);
+  for k := 0 to High(Gens) do
+    if Gens[k] > Result then
+      Result := Gens[k];
+end;
+
 constructor TStoreIO.Create(const Dir, SnapshotName, JournalName: AnsiString);
 begin
   inherited Create(True);
@@ -2222,7 +2245,18 @@ begin
   Job.Data := Copy(FJBuf, 1, FJLen);
   { the records leave the buffer only once the IO thread has them: a hand-over that fails (no
     memory) keeps them for the next try }
-  if Assigned(JournalSink) then JournalSink(Job.Data) else FIO.Enqueue(Job);
+  if Assigned(JournalSink) then
+  begin
+    JournalSink(Job.Data);
+    if FSnapActive then
+    begin
+      PushSnapshotChunk;
+      Job.Kind := sjSnapshotData;
+      FIO.Enqueue(Job);
+    end;
+  end
+  else
+    FIO.Enqueue(Job);
   Inc(FJournalBytes, FJLen);
   FJLen := 0;
 end;

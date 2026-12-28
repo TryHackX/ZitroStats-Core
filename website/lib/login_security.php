@@ -91,6 +91,19 @@ function login_slot()
     return $opened ? false : null;
 }
 
+// The captcha of a sign-in shows before the password is typed again: from the wrong password that made it necessary
+// (login_account_strained) until the count of wrong ones is over. Only what the form shows; whether an answer is needed
+// is decided when the form comes.
+function login_captcha_mark(string $role, string $account): void
+{
+    if (login_account_strained($account)) $_SESSION['captcha_due'][$role] = time();
+}
+
+function login_captcha_draw(string $role): void
+{
+    if (time() - (int) ($_SESSION['captcha_due'][$role] ?? 0) < LOGIN_ACCOUNT_WINDOW) captcha_force($role);
+}
+
 function login_event(string $ip, string $event, string $actor = ''): void
 {
     q('INSERT INTO zs_web_login_events (at_time,ip,event,actor) VALUES (UNIX_TIMESTAMP(),INET6_ATON(?),?,?)',[$ip,$event,$actor]);
@@ -104,17 +117,25 @@ function admin_password_matches(array $admins, string $name, string $password): 
     return is_string($hash) && password_verify($password,$hash) && $known;
 }
 
-// $actor: the name the history shows (7.5.0: the admin whose password the panel asked again)
-function login_attempt(string $ip, string $name, string $pass, string $actor = ''): string
+// $actor: the name the history shows (the admin whose password the panel asked again)
+function login_attempt(string $ip, string $name, string $pass, string $actor = '', ?int &$blockedUntil = null): string
 {
     return limited_login($ip, static fn(): bool => admin_password_matches(cfg('admins',[]),$name,$pass), $actor,
-        login_account_key('admin', $name), true);
+        login_account_key('admin', $name), true, $blockedUntil);
 }
 
-// 'ok', 'bad', 'locked' (this address), 'wait' (this account, Retry-After sent) or 'busy'. $clear: a right password
-// clears the limit of the address (an admin's always; by default only a try without $actor, so not a player's)
-function limited_login(string $ip, callable $verify, string $actor = '', string $account = '', ?bool $clear = null): string
+// the words for 'locked': how long still, or for good (0)
+function login_blocked_text(?int $blockedUntil): string
 {
+    return $blockedUntil ? t('auth_blocked_wait', community_wait(max(1, $blockedUntil - time()))) : t('auth_blocked');
+}
+
+// 'ok', 'bad', 'locked' (this address, until $blockedUntil; 0: for good), 'wait' (this account) or 'busy'; Retry-After is
+// sent with a wait that ends. $clear: a right password clears the limit of the address (an admin's always; by default
+// only a try without $actor, so not a player's)
+function limited_login(string $ip, callable $verify, string $actor = '', string $account = '', ?bool $clear = null, ?int &$blockedUntil = null): string
+{
+    $blockedUntil = null;
     if ($account !== '' && ($wait = login_account_wait($account)) > 0) {
         header('Retry-After: ' . $wait);
         return 'wait';
@@ -135,6 +156,7 @@ function limited_login(string $ip, callable $verify, string $actor = '', string 
                 q('UPDATE zs_web_login_limits SET blocked_log_at=? WHERE ip=INET6_ATON(?)',[$now,$key]);
             }
             $result = 'locked';
+            $blockedUntil = $r['permanent'] ? 0 : (int)$r['until_at'];
         } else {
             if ($verify()) {
                 if ($clear ?? $actor === '') q('DELETE FROM zs_web_login_limits WHERE ip=INET6_ATON(?)',[$key]);
@@ -155,9 +177,11 @@ function limited_login(string $ip, callable $verify, string $actor = '', string 
                     [$fails,$start,$strikes,$until,$now,$key]);
                 login_event($ip,$until ? 'penalty' : 'failed',$actor);
                 $result = $until ? 'locked' : 'bad';
+                if ($until) $blockedUntil = $until;
             }
         }
         $pdo->commit();
+        if ($blockedUntil) header('Retry-After: ' . ($blockedUntil - $now));
     } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
     finally { if ($slot) { flock($slot, LOCK_UN); fclose($slot); } }
     if (random_int(1,64) === 1) {

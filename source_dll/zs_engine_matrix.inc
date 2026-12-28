@@ -545,7 +545,9 @@ begin
   if R^.MatchKey <> E.Match.StartTime then
   begin
     R^.MatchKey := E.Match.StartTime;
-    Inc(R^.Matches);
+    { the match goes on after a /recompile: it was counted for who was here before }
+    if not (E.Match.Resumed and E.Extra[S].VisitOld) then
+      Inc(R^.Matches);
   end;
   if E.Live[S].Alive and (E.Live[S].Weapon <> WEP_NONE) then
   begin
@@ -639,22 +641,27 @@ begin
     Inc(R^.LastStands);
 end;
 
-{ the teams that still have somebody standing; a bot sends no spawn and no position, so a team with
-  a bot counts as standing (as in EvTick) }
-function MxTeamsStanding(E: TZSEngine): LongInt;
+{ the teams that still have somebody standing, Last = one of them (0 = none). A bot sends no spawn and
+  no position, so a team with a bot counts as standing - unless the bots' lives are read from the
+  server's memory (EvLife): then they count like the humans' }
+function MxTeamsStanding(E: TZSEngine; out Last: LongInt): LongInt;
 var
   S: LongInt;
   Standing: array[TEAM_ALPHA..TEAM_DELTA] of Boolean;
 begin
   FillChar(Standing, SizeOf(Standing), 0);
   for S := 1 to MAX_PLAYERS do
-    if E.Live[S].Active and (E.Live[S].Alive or not E.Live[S].Human) and (E.Live[S].Team >= TEAM_ALPHA) and
-       (E.Live[S].Team <= TEAM_DELTA) then
+    if E.Live[S].Active and (E.Live[S].Alive or (not E.Live[S].Human and not E.FBrMem)) and
+       (E.Live[S].Team >= TEAM_ALPHA) and (E.Live[S].Team <= TEAM_DELTA) then
       Standing[E.Live[S].Team] := True;
   Result := 0;
+  Last := 0;
   for S := TEAM_ALPHA to TEAM_DELTA do
     if Standing[S] then
+    begin
       Inc(Result);
+      Last := S;
+    end;
 end;
 
 { RoundEnd (team survival): how the round was won - by a capture (Capture the Flag, Infiltration: a
@@ -703,9 +710,9 @@ end;
   left standing, the round ended without a winner }
 procedure MxSurvivalTick(E: TZSEngine);
 var
-  k, M: LongInt;
+  k, M, Last: LongInt;
 begin
-  k := MxTeamsStanding(E);
+  k := MxTeamsStanding(E, Last);
   if k >= 2 then
     E.Match.RoundLive := True
   else if (k = 0) and E.Match.RoundLive then
@@ -724,7 +731,7 @@ end;
   map ended was cut short by the map change - not one the last point or death of the map decided }
 procedure MxMapBefore(E: TZSEngine; const Ev: TZSEvent);
 var
-  S, T, M, Players: LongInt;
+  T, M, Last: LongInt;
   Scored: Boolean;
 begin
   M := E.Match.MapIndex;
@@ -732,7 +739,7 @@ begin
     Exit;
   if E.TeamGame then
   begin
-    if not E.Match.RoundLive or (MxTeamsStanding(E) < 2) then
+    if not E.Match.RoundLive or (MxTeamsStanding(E, Last) < 2) then
       Exit;
     { Capture the Flag scores only when a round ends: a point more than at the last look ended it }
     Scored := False;
@@ -747,11 +754,7 @@ begin
     { the rounds of a free-for-all count with two humans in them and the survival statistics on }
     if E.Match.RoundOver or E.Match.RoundPending or not E.SurvivalOn then
       Exit;
-    Players := 0;
-    for S := 1 to MAX_PLAYERS do
-      if E.Match.RoundIn[S] and E.Live[S].Active and E.Live[S].Human then
-        Inc(Players);
-    if Players < 2 then
+    if E.RoundHumans < 2 then
       Exit;
   end;
   Inc(E.DB.Maps[M].RoundsMapChange);

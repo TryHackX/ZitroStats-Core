@@ -14,7 +14,6 @@ function page_account(): void
     $error = '';
     $steamBase = player_steam_base_url();
     $secure = player_private_transport();
-    $sid = server_id();
     try {
         if (!$secure && (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' || get_str('steam',10) === 'return')) {
             http_response_code(403);
@@ -35,15 +34,18 @@ function page_account(): void
                 $error = t('form_expired');
             } else {
                 $action = post_str('action',16);
-                // an account with many wrong passwords asks a captcha (when a provider is set up)
-                if ($action === 'password' && login_account_strained(login_account_key('player','0|'.post_str('account',128)))) captcha_force('player');
-                // 7.5.3: the move of an account of the game into the Steam account checks its password as a sign-in does
-                // (lib/profile_links.php)
-                if ($action === 'move' && login_account_strained(login_account_key('player',(int)post_str('link_sid',10).'|'.trim(post_str('link_profile',64))))) captcha_force('player');
+                // an account with many wrong passwords asks a captcha (when a provider is set up); the move of an account of
+                // the game into the Steam account checks its password as a sign-in does (lib/profile_links.php)
+                $tried = match ($action) {
+                    'password' => player_login_key(0,post_str('account',128)),
+                    'move' => player_login_key((int)post_str('link_sid',10),trim(post_str('link_profile',64))),
+                    default => '',
+                };
+                if ($tried !== '' && login_account_strained($tried)) captcha_force('player');
                 if ($action === 'move') $GLOBALS['ZS_LINK_OPEN'] = true;
                 if ($action === 'logout') {
                     player_set_session(null);
-                    redirect(player_return_url(player_destination()));
+                    redirect(player_signout_url());
                 } elseif ($action === 'uploadhide') {
                     $viewer = community_viewer();
                     if ($viewer !== null && uploads_hide((string) $viewer['owner'], post_str('package', 32)) > 0) flash('ok', t('up_hidden'));
@@ -59,14 +61,19 @@ function page_account(): void
                 } elseif ($action === 'steam' && $steamBase !== null) {
                     redirect(player_steam_begin($steamBase));
                 } elseif ($action === 'password') {
-                    $status = player_password_login(0,post_str('account',128),is_string($_POST['password'] ?? null) ? $_POST['password'] : '');
+                    $status = player_password_login(0,post_str('account',128),is_string($_POST['password'] ?? null) ? $_POST['password'] : '',$blockedUntil);
                     if ($status === 'ok') redirect(player_return_url(player_destination()));
                     if ($status === 'locked' || $status === 'wait') http_response_code(429);
                     if ($status === 'busy') http_response_code(503);
                     if ($status === 'linked') http_response_code(409);
-                    $error = $status === 'locked' ? t('auth_blocked') : ($status === 'wait' ? t('login_wait') :
-                        ($status === 'busy' ? t('auth_unavailable') : ($status === 'linked' ? t('acc_link_signin') : t('player_login_help'))));
+                    // the way over Steam does not go through the limit of the address
+                    $error = match ($status) {
+                        'locked' => login_blocked_text($blockedUntil).($steamBase !== null ? ' '.t('auth_steam_works') : ''),
+                        'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'linked' => t('acc_link_signin'),
+                        default => t('player_login_help'),
+                    };
                 }
+                if ($tried !== '') login_captcha_mark('player',$tried);
             }
         }
     } catch (Throwable $e) {
@@ -77,8 +84,9 @@ function page_account(): void
     $user = player_current();
     $csrf = csrf_field();
     $actionUrl = h(player_signin_url());
+    login_captcha_draw('player');
     page_head($title,'account');
-    // signed in (7.3.0): the account's card and menu at the left, the open part beside it (account_page)
+    // signed in: the account's card and menu at the left, the open part beside it (account_page)
     if ($secure && $user !== null) {
         if ($error !== '') echo '<div role="alert" class="note bad">'.h($error).'</div>';
         account_page($user,$actionUrl,$csrf);
@@ -90,7 +98,7 @@ function page_account(): void
     if ($error !== '') echo '<div role="alert" class="note bad">'.h($error).'</div>';
     if (!$secure) {
         echo '<p class="note">'.h(t('login_https_required')).'</p>';
-        if ($steamBase !== null) echo '<a class="btn" href="'.h($steamBase.'/index.php?'.http_build_query(['s'=>$sid,'p'=>'account'] + player_destination())).'">'.
+        if ($steamBase !== null) echo '<a class="btn" href="'.h($steamBase.'/index.php?'.http_build_query(['s'=>server_scope_param(),'p'=>'account'] + player_destination())).'">'.
             h(t('login_https_link')).'</a>';
     } else {
         // One form for both ways in: the Steam button sends the captcha's answer too (when one is asked) and
@@ -114,8 +122,8 @@ function page_account(): void
     page_foot();
 }
 
-// 7.5.3: moves an account of the game into the signed-in Steam account (a merge of the game), or unlinks an account linked
-// in 7.5.1 (lib/profile_links.php). A move asked for goes back to the page with a note; a refusal comes back as the error
+// Moves an account of the game into the signed-in Steam account (a merge of the game), or unlinks an account linked
+// to it (lib/profile_links.php). A move asked for goes back to the page with a note; a refusal comes back as the error
 // of the page, its card open.
 function account_link_action(string $action): string
 {
@@ -134,16 +142,16 @@ function account_link_action(string $action): string
     }
     $info = null;
     $sid = (int) post_str('link_sid', 10);
-    $status = profile_move($me, $sid, post_str('link_profile', 64), is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $info);
+    $status = profile_move($me, $sid, post_str('link_profile', 64), is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $info, $blockedUntil);
     if ($status === 'ok') {
         unset($GLOBALS['ZS_LINK_OPEN']);
-        // 7.7.0 (audit WWW-09): the website's data of the old account follows once the game merged them
+        // the website's data of the old account follows once the game merged them
         flash('ok', t('acc_move_sent_wait', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
         redirect(url(['p' => 'account']) . '#link-profile');
     }
     http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy' => 409, 'steam_only' => 403, default => 422 });
     return match ($status) {
-        'locked' => t('auth_blocked'), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_move_mine'),
+        'locked' => login_blocked_text($blockedUntil), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_move_mine'),
         'steam_only' => t('acc_move_steam_only'), 'none_here' => t('acc_move_none_here', registered_servers()[$sid]['name'] ?? '#' . $sid),
         'is_steam' => t('acc_move_is_steam'), 'op_busy' => t('acc_move_busy'), default => t('acc_link_bad'),
     };

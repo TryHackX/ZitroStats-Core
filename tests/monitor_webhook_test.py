@@ -7,7 +7,7 @@ import socket
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 import climb_wr_webhook as webhook
@@ -84,6 +84,30 @@ class WebhookTests(unittest.TestCase):
         self.run_hook()
         self.assertEqual(self.sent,['map1','map2','map3'])
 
+    def test_state_that_cannot_be_written_sends_nothing(self):
+        self.run_hook()
+        self.rows=[record(1),record(2)]
+        with patch.object(webhook.os,'fsync',side_effect=OSError(28,'No space left on device')):
+            for _ in range(3):
+                self.assertEqual(self.run_hook(),1)
+        self.assertEqual(self.sent,[])
+        self.run_hook()
+        self.assertEqual(self.sent,['map1','map2'])
+
+    def test_damaged_state_starts_anew(self):
+        self.run_hook()
+        self.rows=[record(1),record(2)]
+        for broken in ('','{"announced": [1]}'):
+            self.state.write_text(broken,encoding='utf-8')
+            self.assertEqual(self.run_hook(),0)
+            self.assertEqual((self.sent,self.announced()),([],['1@1','2@1']))
+            kept=list(self.state.parent.glob('announced.json.broken-*'))
+            self.assertEqual([p.read_text(encoding='utf-8') for p in kept],[broken])
+            kept[0].unlink()
+        self.rows.append(record(3))
+        self.run_hook()
+        self.assertEqual(self.sent,['map3'])
+
     def test_idempotency_key_only_when_asked(self):
         self.run_hook()
         self.rows=[record(4)]
@@ -105,29 +129,49 @@ class WebhookTests(unittest.TestCase):
         self.assertIsNone(seen[1].get_header('Idempotency-key'))
 
 
-class ActiveTests(unittest.TestCase):
-    def ask(self,*states):
-        states,slept=list(states),[]
+class UnitStatesTests(unittest.TestCase):
+    """What systemctl says of several units at once: every answer is {unit: its state}, a unit that is missing is not installed."""
+    def ask(self,units,*answers):
+        answers,slept=list(answers),[]
         def run(args,**kw):
-            state=states.pop(0)
-            return type('Done',(),{'returncode':0 if state=='active' else 3,'stdout':state+'\n'})()
+            self.assertEqual(args[:3],['systemctl','show','--property=LoadState,ActiveState'])
+            state=answers.pop(0)
+            return type('Done',(),{'returncode':0,'stderr':'','stdout':'\n'.join('LoadState=%s\nActiveState=%s\n'%(
+                ('loaded',state[u]) if u in state else ('not-found','inactive')) for u in args[3:])})()
         with patch.object(monitor.subprocess,'run',run),patch.object(monitor.time,'sleep',slept.append):
-            return monitor.active('zitrostats-mail'),slept,states
+            return monitor.unit_states(units),slept
 
-    def test_running_unit_is_asked_once(self):
-        self.assertEqual(self.ask('active'),(True,[],[]))
+    def test_one_question_for_all(self):
+        self.assertEqual(self.ask(['a','b','c','gone','d'],{'a':'active','b':'inactive','c':'failed','d':'reloading'}),
+                         ({'a':True,'b':False,'c':False,'d':True},[]))
+        self.assertEqual(self.ask([]),({},[]))
 
-    def test_unit_between_two_runs_is_asked_again(self):
-        self.assertEqual(self.ask('activating','active'),(True,[monitor.RESTART_WAIT],[]))
-        self.assertEqual(self.ask('deactivating','active'),(True,[monitor.RESTART_WAIT],[]))
+    def test_units_between_two_runs_share_one_wait(self):
+        self.assertEqual(self.ask(['a','b','c'],{'a':'activating','b':'deactivating','c':'active'},{'a':'active','b':'failed'}),
+                         ({'a':True,'b':False,'c':True},[monitor.RETRY_WAIT]))
+        self.assertEqual(self.ask(['a'],{'a':'activating'},{'a':'activating'})[0],{'a':False})
 
-    def test_unit_that_does_not_come_back_is_down(self):
-        self.assertFalse(self.ask('activating','activating')[0])
-        self.assertFalse(self.ask('activating','failed')[0])
+    def test_an_answer_that_is_not_whole(self):
+        done=type('Done',(),{'returncode':1,'stderr':'Failed to connect to bus\n','stdout':''})()
+        with patch.object(monitor.subprocess,'run',lambda args,**kw:done):
+            with self.assertRaisesRegex(monitor.Trouble,'Failed to connect to bus'):
+                monitor.unit_states(['a'])
 
-    def test_stopped_unit_is_down_at_once(self):
-        self.assertEqual(self.ask('inactive','active'),(False,[],['active']))
-        self.assertEqual(self.ask('failed','active'),(False,[],['active']))
+
+class DiskTests(unittest.TestCase):
+    def test_a_mount_point_with_a_space_and_one_that_cannot_be_read(self):
+        asked=[]
+        def usage(mount):
+            asked.append(mount)
+            if mount=='/gone':
+                raise OSError('Transport endpoint is not connected')
+            return type('Usage',(),{'total':100,'free':4 if mount=='/media/My backup' else 50})()
+        mounts='/dev/sda1 / ext4 rw 0 0\n/dev/sdc1 /gone ext4 rw 0 0\n/dev/sdb1 /media/My\\040backup ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n'
+        with patch.object(monitor,'open',mock_open(read_data=mounts),create=True),patch.object(monitor.shutil,'disk_usage',usage):
+            self.assertEqual(list(monitor.disks(90)),['disk:/media/My backup'])
+            self.assertEqual(asked,['/','/gone','/media/My backup'])
+            # an alarm that stands is not over because the disk cannot be read
+            self.assertIn('is not checked',monitor.disks(90,['disk:/gone'])['disk:/gone'])
 
 
 class FilePortTests(unittest.TestCase):
@@ -141,7 +185,7 @@ class FilePortTests(unittest.TestCase):
         real=Path
         for p in (patch.object(monitor,'Path',lambda first,*rest:real(self.game if first=='/proc' else first,*rest)),
                   patch.object(monitor.subprocess,'run',lambda args,**kw:type('Done',(),{
-                      'stdout':'MainPID=7\nWorkingDirectory=%s\n'%self.game})())):
+                      'returncode':0,'stdout':'MainPID=7\nWorkingDirectory=%s\n'%self.game})())):
             p.start()
             self.addCleanup(p.stop)
 
@@ -176,39 +220,63 @@ class MonitorTests(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.state=Path(tmp.name)/'state.json'
+        self.spare=Path(tmp.name)/'run'/'state.json'
+        self.full={}  # the alarms of the disks
+        self.clients=['mariadb']  # the installed clients of the database
+        self.fails=''  # what the client of the database says instead of an answer
+        self.sent=True  # sendmail takes the mail
         self.units={}  # an installed unit: 'active' or 'stopped'; one that is not here is not installed
         self.age='1'   # minutes since the game data last reached the database
         self.af='5\t'  # the AntiFake worker: seconds since its last pass, the paused keys of the archive
         self.fl='x\t0\t-1'  # the fight log (7.12.0): the data directory, whether zs_fight_state exists, the table's count
         self.fl_limit='0'  # the sum of MaxSizeMB of the servers that have the log on or fights in it
         self.ports={}  # a game that sends its maps: (address, port)
-        self.mails=[]
-        for p in (patch.object(monitor,'exists',lambda unit:unit in self.units),
-                  patch.object(monitor,'active',lambda unit:self.units.get(unit)=='active'),
-                  patch.object(monitor,'disks',lambda limit:{}),
+        self.asked=[]  # the questions to the database
+        self.mails,self.bodies=[],[]
+        for p in (patch.object(monitor,'unit_states',lambda units:{u:self.units[u]=='active' for u in units if u in self.units}),
+                  patch.object(monitor,'disks',lambda limit,standing:dict(self.full)),
                   patch.object(monitor,'file_port',lambda unit:self.ports.get(unit)),
                   patch.object(monitor.time,'sleep',lambda s:None),
-                  patch.object(monitor,'mail',self.mail),
-                  patch.object(monitor.subprocess,'run',self.mysql),
+                  patch.object(monitor.shutil,'which',lambda name:name if name in self.clients else None),
+                  patch.object(monitor.subprocess,'run',self.program),
+                  patch.object(monitor,'SPARE_STATE',self.spare),
                   patch.object(monitor.os,'uname',Uname,create=True)):
             p.start()
             self.addCleanup(p.stop)
 
-    def mail(self,subject,body,dry):
-        self.mails.append(subject)
-        return True
-
-    def mysql(self,args,**kw):
-        self.assertEqual(args[0],'mysql')
+    def program(self,args,**kw):
+        self.assertEqual(kw['timeout'],15)
+        if args[0].endswith('sendmail'):
+            head,body=kw['input'].split('\n\n',1)
+            lines=head.splitlines()
+            self.assertEqual((len(lines),lines[0]),(3,'To: root'),'a line break in the subject')
+            if self.sent:
+                self.mails.append(lines[1][len('Subject: '):])
+                self.bodies.append(body)
+            return type('Done',(),{'returncode':0 if self.sent else 75})()
+        self.assertIn(args[0],self.clients)
+        self.asked.append(args[4])
+        if self.fails:
+            return type('Done',(),{'returncode':1,'stdout':'','stderr':self.fails})()
         out=(self.af if 'afx_state' in args[4] else self.fl if '@@datadir' in args[4]
              else self.fl_limit if 'zs_fight_state WHERE' in args[4] else self.age)
         return type('Done',(),{'returncode':0,'stdout':out+'\n','stderr':''})()
 
-    def run_monitor(self,*args):
+    def main(self,*args):
         argv=['server_monitor.py','--state',str(self.state),'--pack-url','http://127.0.0.1:1/health']+list(args)
         with patch.object(sys,'argv',argv):
-            self.assertEqual(monitor.main(),0)
+            return monitor.main()
+
+    def run_monitor(self,*args):
+        self.assertEqual(self.main(*args),0)
         return json.loads(self.state.read_text(encoding='utf-8'))
+
+    def over(self,*args):
+        """The second good run in a row: only now is an alarm over."""
+        mails=list(self.mails)
+        self.run_monitor(*args)
+        self.assertEqual(self.mails,mails)
+        return self.run_monitor(*args)
 
     def older(self,key):
         """The last mail of an alarm longer ago than --repeat."""
@@ -229,7 +297,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.mails[1:],['[test] alarm: soldat-climb is not installed'])
         # it runs again: now it is over
         self.units={'soldat-climb':'active'}
-        self.assertNotIn('unit:soldat-climb',self.run_monitor('--units','soldat-climb'))
+        self.assertEqual(self.over('--units','soldat-climb'),{})
         self.assertEqual(self.mails[2:],['[test] cleared: unit:soldat-climb'])
 
     def test_named_unit_never_installed_is_an_alarm(self):
@@ -247,7 +315,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('unit:zitrostats-rotation-rscs',self.run_monitor())
         self.assertEqual(self.mails,['[test] alarm: zitrostats-rotation-rscs is not running'])
         self.units={'apache2':'active','zitrostats-rotation-rscs':'active'}
-        self.assertEqual(self.run_monitor(),{})
+        self.assertEqual(self.over(),{})
         self.assertEqual(self.mails[1:],['[test] cleared: unit:zitrostats-rotation-rscs'])
 
     def test_default_set_watches_the_installed_php(self):
@@ -255,7 +323,166 @@ class MonitorTests(unittest.TestCase):
             self.units={'apache2':'active',unit:'stopped'}
             self.assertEqual(list(self.run_monitor()),['unit:'+unit])
             self.units={'apache2':'active',unit:'active'}
-            self.assertEqual(self.run_monitor(),{})
+            self.assertEqual(self.over(),{})
+
+    def test_php_that_was_replaced(self):
+        self.units={'php8.5-fpm':'stopped','php8.6-fpm':'active'}
+        self.assertIn('unit:php8.5-fpm',self.run_monitor())
+        # removed: the other PHP of the default set does its work, so the alarm is over
+        del self.units['php8.5-fpm']
+        self.assertEqual(self.over(),{})
+        self.assertEqual(self.mails[1:],['[test] cleared: unit:php8.5-fpm'])
+        # but not when that PHP does not run, and not for a unit named in --units
+        self.units={'php8.5-fpm':'stopped'}
+        self.run_monitor()
+        self.units={'php8.6-fpm':'stopped'}
+        self.assertIn('unit:php8.5-fpm',self.run_monitor())
+        self.units={'php8.6-fpm':'active'}
+        self.assertIn('unit:php8.5-fpm',self.run_monitor('--units','php8.5-fpm,php8.6-fpm'))
+
+    def test_forget_an_alarm(self):
+        self.units={'zitrostats-pack':'stopped'}
+        self.run_monitor()
+        self.units={}
+        self.older('unit:zitrostats-pack')
+        self.run_monitor()
+        self.assertIn('server_monitor.py --forget unit:zitrostats-pack)',self.bodies[-1])
+        self.assertEqual(self.main('--forget','unit:nothing'),1)
+        self.assertEqual(self.run_monitor('--forget','unit:zitrostats-pack'),{})
+        self.assertEqual(self.run_monitor(),{})
+        self.assertEqual(len(self.mails),2)
+
+    def test_what_comes_and_goes_sends_one_mail(self):
+        for run in range(12):
+            self.units={'apache2':'active' if run%2 else 'stopped'}
+            self.run_monitor('--units','apache2')
+        self.assertEqual(self.mails,['[test] alarm: apache2 is not running'])
+        # the last of them was good: with one more it is over
+        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        self.assertEqual(self.mails[1:],['[test] cleared: unit:apache2'])
+        self.assertNotIn('ok:',''.join(self.bodies))
+
+    def test_full_disk_one_mail_in_twelve_hours(self):
+        self.full={'disk:/':'/ is 97% full (2.0 GB free)'}
+        for _ in range(5):
+            self.run_monitor()
+        self.assertEqual(self.mails,['[test] alarm: / is 97% full (2.0 GB free)'])
+        self.older('disk:/')
+        self.run_monitor()
+        self.assertEqual(len(self.mails),2)
+
+    def test_a_check_that_fails_keeps_no_mail_back(self):
+        self.units={u:'active' for u in ('soldatserver','soldat-climb','zitrostats-antifake')}
+        slow=monitor.Trouble('mariadb did not answer in 15 s')
+        for check,name,key in (('unit_states','services','unit:soldat-climb'),('stale','statistics','data:1'),('fightlog','fight log','fightlog:size'),
+                               ('antifake','AntiFake index','antifake:index'),('site_down','website','site'),
+                               ('pack_down','archive server','pack'),('files_down','file ports','files:soldat-climb')):
+            for error,words in ((slow,'mariadb did not answer in 15 s'),(ValueError(),'ValueError')):
+                with self.subTest(check=check,error=words),patch.object(monitor,check,side_effect=error):
+                    self.full={'disk:/':'/ is 97% full (2.0 GB free)'}
+                    self.mails,self.bodies=[],[]
+                    # an old alarm of this check stands
+                    self.state.write_text(json.dumps({key:0}),encoding='utf-8')
+                    state=self.run_monitor(*(['--site','https://site.invalid/'] if check=='site_down' else []))
+                    self.assertEqual(sorted(state),sorted(['disk:/','check:'+name,key]))
+                    self.assertEqual(len(self.mails),1)
+                    self.assertIn('- / is 97% full',self.bodies[0])
+                    self.assertIn('- the check of the %s does not work: %s\n'%(name,words),self.bodies[0])
+        # the disks themselves
+        self.full={}
+        self.state.unlink()
+        with patch.object(monitor,'disks',side_effect=PermissionError('no')):
+            self.units={'apache2':'stopped'}
+            self.assertEqual(sorted(self.run_monitor()),['check:disks','unit:apache2'])
+
+    def test_slow_machine_still_sends_the_mail(self):
+        self.units={u:'active' for u in ('soldatserver','soldat-climb','zitrostats-pack','zitrostats-antifake')}
+        self.age,self.af='40','720\t'
+        clock=[0.0]
+        def wait(seconds):
+            clock[0]+=seconds
+        def silent(address,timeout):
+            wait(timeout)
+            raise OSError('timed out')
+        with patch.object(monitor.time,'monotonic',lambda:clock[0]),patch.object(monitor.time,'sleep',wait),\
+                patch.object(monitor.urllib.request,'urlopen',silent),patch.object(monitor.socket,'create_connection',silent):
+            self.ports={'soldatserver':('127.0.0.1',1),'soldat-climb':('127.0.0.1',2)}
+            # website, archive server and both games silent at once: every check still has its turn
+            state=self.run_monitor('--site','https://site.invalid/')
+            self.assertEqual(sorted(state),['antifake:index','data:1','data:2','files:soldat-climb','files:soldatserver','pack','site'])
+            self.assertLess(clock[0],monitor.TIME_FOR_CHECKS)
+            # nothing is started after the time for the checks, and the mail goes out all the same
+            self.mails.clear()
+            self.state.unlink()
+            with patch.object(monitor,'stale',lambda *a:wait(200) or {'data:1':'old'}):
+                state=self.run_monitor('--site','https://site.invalid/')
+            self.assertEqual(sorted(state),['check:AntiFake index','check:archive server','check:fight log','check:file ports','check:website','data:1'])
+            self.assertEqual(len(self.mails),1)
+
+    def test_a_program_that_hangs(self):
+        def hangs(args,timeout,**kw):
+            raise monitor.subprocess.TimeoutExpired(args,timeout)
+        with patch.object(monitor.subprocess,'run',hangs):
+            with self.assertRaisesRegex(monitor.Trouble,'mariadb did not answer in 15 s'):
+                monitor.ask('soldat_stats','SELECT 1')
+            # sendmail too: the program ends with an error, and the next run tries again
+            self.full={'disk:/':'full'}
+            self.assertEqual(self.main('--database','','--af-database',''),1)
+        self.assertGreater(self.run_monitor()['disk:/'],0)
+        self.assertEqual(self.mails,['[test] alarm: full'])
+
+    def test_mail_that_does_not_go_out(self):
+        self.units,self.sent={'apache2':'stopped'},False
+        self.assertEqual(self.main('--units','apache2'),1)
+        self.assertEqual(json.loads(self.state.read_text(encoding='utf-8')),{})
+        self.sent=True
+        self.assertIn('unit:apache2',self.run_monitor('--units','apache2'))
+
+    def test_state_that_cannot_be_written(self):
+        self.full={'disk:/':'/ is 100% full (0.0 GB free)'}
+        place=self.state
+        self.state=place.parent/'no folder'/'state.json'
+        self.state.parent.write_text('a file where the folder should be',encoding='utf-8')
+        for _ in range(3):
+            self.assertEqual(self.main(),1)
+        self.assertEqual(len(self.mails),1)
+        self.assertIn('disk:/',json.loads(self.spare.read_text(encoding='utf-8')))
+        # the place can be written again: what the spare file knew stays, the file goes
+        self.state=place
+        self.assertIn('disk:/',self.run_monitor())
+        self.assertFalse(self.spare.exists())
+        self.assertEqual(len(self.mails),1)
+        with patch.object(Path,'replace',side_effect=OSError('full')):
+            self.assertEqual(self.main(),1)
+        self.assertEqual(list(place.parent.glob('**/*.tmp')),[])
+
+    def test_games_of_another_server(self):
+        self.units={'apache2':'active','soldat':'active','soldatserver':'active'}
+        self.age='40'
+        self.assertEqual(list(self.run_monitor('--games','soldat=1')),['data:1'])
+        self.assertEqual([q for q in self.asked if 'zs_server ' in q],['SELECT TIMESTAMPDIFF(MINUTE, updated_at, NOW()) FROM zs_server WHERE server_id = 1'])
+        # a unit named there belongs to the default set
+        self.units['soldat']='stopped'
+        self.assertEqual(sorted(self.run_monitor('--games','soldat=1')),['data:1','unit:soldat'])
+        for wrong in ('soldat','soldat=one','=1'):
+            with self.subTest(wrong),self.assertRaises(SystemExit),patch('sys.stderr'):
+                self.main('--games',wrong)
+
+    def test_without_a_database(self):
+        self.units={u:'active' for u in ('soldatserver','soldat-climb','zitrostats-antifake')}
+        self.clients=[]
+        self.assertEqual(self.run_monitor('--database','','--af-database',''),{})
+        self.assertEqual(self.asked,[])
+
+    def test_client_of_the_database_and_its_error(self):
+        self.units={'soldat-climb':'active'}
+        self.fails='mysql: Deprecated program name.\nIt will be removed.\n\nERROR 2002 (HY000): Can\'t connect to local server through socket\n'
+        for clients in (['mysql'],['mariadb'],['mysql','mariadb']):
+            self.clients=clients
+            self.mails.clear()
+            self.state.unlink(missing_ok=True)
+            self.run_monitor()
+            self.assertIn('(soldat-climb) cannot be read: ERROR 2002 (HY000): Can\'t connect',self.mails[0])
 
     def test_data_alarm_is_not_over_while_its_game_is_gone(self):
         self.units={'apache2':'active','soldat-climb':'active'}
@@ -267,7 +494,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.mails),1)
         self.units={'apache2':'active','soldat-climb':'active'}
         self.age='1'
-        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        self.assertEqual(self.over('--units','apache2'),{})
         self.assertEqual(self.mails[1:],['[test] cleared: data:1'])
 
     def test_file_port_of_a_game_answers_or_not(self):
@@ -288,11 +515,11 @@ class MonitorTests(unittest.TestCase):
             game.listen(4)
             self.ports['soldat-climb']=game.getsockname()
             self.units['soldat-climb']='active'
-            self.assertEqual(self.run_monitor(),{})
+            self.assertEqual(self.over(),{})
         self.assertIn('cleared',self.mails[-1])
 
     def test_antifake_index_standing_and_archive_paused(self):
-        # 7.10.0: measured only while the worker's unit is installed and runs
+        # measured only while the worker's unit is installed and runs
         self.units={'apache2':'active'}
         self.af='4000\tpause_source'
         self.assertEqual(self.run_monitor('--units','apache2'),{})
@@ -314,7 +541,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.mails),1)
         self.units={'apache2':'active','zitrostats-antifake':'active'}
         self.af='3\t'
-        self.assertEqual(self.run_monitor('--units','apache2'),{})
+        self.assertEqual(self.over('--units','apache2'),{})
         self.assertEqual(self.mails[1:],['[test] cleared: antifake:index, antifake:archive'])
 
     def test_antifake_index_never_built_or_unreadable(self):
@@ -341,7 +568,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(self.mails[0].startswith('[test] alarm: the fight log takes 3 MB (its file), more than 1.5 x its limit of 2 MB '
                                                  '(MaxSizeMB): is the trimming working'),self.mails[0])
         self.fl_limit='3'  # MaxSizeMB raised: below 4.5 MB
-        self.assertNotIn('fightlog:size',self.run_monitor('--units','apache2'))
+        self.assertNotIn('fightlog:size',self.over('--units','apache2'))
         self.assertEqual(self.mails[1],'[test] cleared: fightlog:size')
         table.unlink()  # no file to read (not root, or no file per table): the database's count
         self.fl=tmp.name+'\t1\t%d'%(5*1048576)

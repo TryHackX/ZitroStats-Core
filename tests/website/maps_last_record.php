@@ -13,9 +13,9 @@ require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/pages/public.php';
 require __DIR__ . '/../../website/pages/settings.php';
 
+$GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $GLOBALS['zsDataDir'] = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-last-record-' . getmypid();
 if (!is_dir($GLOBALS['zsDataDir']) && !mkdir($GLOBALS['zsDataDir'])) throw new RuntimeException('cannot make ' . $GLOBALS['zsDataDir']);
-$GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 function cfg(string $k, $d = null) { return $k === 'data_dir' ? $GLOBALS['zsDataDir'] : $d; }
 function t(string $k, ...$a): string { return $k; }
 // as lib/bootstrap.php

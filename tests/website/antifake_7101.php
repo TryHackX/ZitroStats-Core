@@ -148,7 +148,7 @@ check(str_contains($s, '<code>765***</code>') && !str_contains($s, $steam) && st
 same('<code>A1B***</code>', af_computer_code($pc, false), 'the computer of a visit, masked');
 same('<code>' . $pc . '</code>', af_computer_code($pc, true), 'the computer of a visit in the full view');
 same('<span class="dim">—</span>', af_computer_code('', false), 'a visit without a computer');
-$_SESSION['af_reveal_until'] = time() + 600;
+af_reveal_on(10);
 $full = af_key_cell(5, 'computer', $pc, []);
 check(str_contains($full, '<code>' . $pc . '</code>') && substr_count($full, $pc) === 1, 'full view: the whole computer, only as the text of the button');
 unset($_SESSION['af_reveal_until']);
@@ -178,6 +178,27 @@ same('', af_search_audit_kind('A1B2', 'names'), 'in names: no search by a value'
 af_audit('search', null, 'computer', $pc, t('af_in_all'));
 same('A1B***', (string) $db->query("SELECT target_show FROM afx_audit WHERE action = 'search'")->fetchColumn(), 'the journal keeps a computer masked');
 check(strlen((string) $db->query("SELECT target_hash FROM afx_audit WHERE action = 'search'")->fetchColumn()) === 64, 'and as its keyed hash');
+// one entry is found by every way its value is written, also an entry with the digest of the text as it was typed
+foreach ([['steam', $steam, af_steam_forms($steam)], ['computer', strtolower($pc), [$pc, strtolower($pc)]]] as [$kind, $typed, $ways]) {
+    foreach (['now', 'typed'] as $when) {
+        $db->exec('DELETE FROM afx_audit');
+        af_audit('search', null, $kind, $typed);
+        if ($when === 'typed') $db->prepare('UPDATE afx_audit SET target_hash = ?')->execute([af_audit_hash($kind === 'steam' ? $ways[1] : $pc)]);
+        foreach ($ways as $n => $way) same(1, af_audit_rows(['value' => $way], 1)['total'], "the journal finds a $kind ($when) by its writing " . ($n + 1));
+        same(0, af_audit_rows(['value' => 'S100099999'], 1)['total'], 'and not by another one');
+    }
+}
+// shared computers in the full view are a list like the others: an entry, but none for the masked list
+$keys = static function () use ($db): int {
+    ob_start();
+    af_multi_keys('computers');
+    ob_end_clean();
+    return (int) $db->query("SELECT COUNT(*) FROM afx_audit WHERE action = 'keys_full'")->fetchColumn();
+};
+same(0, $keys(), 'shared computers, masked: no entry');
+af_reveal_on(10);
+same(1, $keys(), 'shared computers in the full view: an entry in the journal');
+unset($_SESSION['af_reveal_until']);
 $GLOBALS['aft_admin'] = false;
 // the page: the column, the visits, the handlers
 check(str_contains($code, "'<th>' . h(t('af_col_steam')) . '</th><th>' . h(t('af_col_computer')) . '</th>'"), 'Players: the column Computer beside Steam');

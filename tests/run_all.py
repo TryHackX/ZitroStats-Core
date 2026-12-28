@@ -42,8 +42,8 @@ SQL_TESTS = {
 DRIVEN = {
     'test_demo': 'needs a demo of the server (its head says how)',
     'test_demo_run': 'needs a demo of the server (its head says how)',
-    'test_primary': 'needs its driver and a database',
-    'test_primary_import': 'needs its driver and a database',
+    'test_primary': 'driven by primary_store (sql)',
+    'test_primary_import': 'driven by primary_store (sql)',
 }
 ALSO_WITHOUT_SQL = {'test_inbox', 'test_identity'}
 
@@ -190,6 +190,9 @@ class Runner:
         log = self.logs / ('%s-%s.log' % (group, name))
         begun = time.monotonic()
         code = run(command, cwd, log, self.args.timeout, env)
+        # the Pascal tests end with the number of their failed checks, which may be 2 as well
+        if code == 2 and 'FAIL' in log.read_text(encoding='utf-8', errors='replace'):
+            code = 'two failed checks'
         return group, name, code, log, time.monotonic() - begun, command, cwd, env
 
     def judge(self, outcome):
@@ -360,10 +363,16 @@ class Runner:
                 base.sql('DROP DATABASE zs_directory_fixture')
                 base.sql('CREATE DATABASE zs_directory_fixture CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
                 self.judge(self.test(*job))
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1', ZITRO_TEST_MYSQL_PORT=str(base.port),
+                       ZITRO_TEST_MYSQL_PASSWORD=PASSWORD, ZITRO_TEST_PHP=shutil.which(self.args.php) or '',
+                       PATH=str(base.bin) + os.pathsep + os.environ.get('PATH', ''))
+            if ready and self.chosen('primary_store') and len(self.programs(['test_primary', 'test_primary_import'])) == 2:
+                self.judge(self.test('sql', 'primary_store', [sys.executable, '-B', self.tree / 'tests' / 'primary_store.py'],
+                                     self.tree, dict(env, ZS_TEST_PROGRAMS=str(self.source / 'build' / 'test'))))
             if self.chosen('installer_database'):
-                env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1', ZITRO_TEST_MYSQL_PORT=str(base.port),
-                           ZITRO_TEST_MYSQL_PASSWORD=PASSWORD, ZITRO_TEST_PHP=shutil.which(self.args.php) or '',
-                           PATH=str(base.bin) + os.pathsep + os.environ.get('PATH', ''))
+                if ready and self.compile('db_smoke', ['-O1', '-FUbuild/test', '-FEbuild/test'] + self.args.fpc_options,
+                                          '../tests/db_smoke.pas')[0]:
+                    env['ZITRO_TEST_GAME_DRIVER'] = str(self.exe('db_smoke'))
                 self.judge(self.test('sql', 'installer_database',
                                      [sys.executable, '-B', self.tree / 'tests' / 'installer_database.py'], self.tree, env))
         finally:

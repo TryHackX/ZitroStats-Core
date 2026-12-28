@@ -422,6 +422,18 @@ begin
   Push(Ev);
 end;
 
+{ the game's scoreboard of a player, sent before a map change }
+procedure Board(Slot, Score, Deaths: LongInt);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zePlayerScore);
+  Ev.Slot := Slot;
+  Ev.I[0] := Score;
+  Ev.I[1] := Deaths;
+  Push(Ev);
+end;
+
 procedure Join(Slot: LongInt; const Name, Steam, Hwid, IP: AnsiString; Team, Admin: LongInt);
 var
   Ev: TZSEvent;
@@ -659,7 +671,7 @@ begin
       Exit(TextOf(Console[k]));
 end;
 
-procedure TickEv(A, B, TimeLeft: LongInt);
+procedure TickEv(A, B, TimeLeft: LongInt; Paused: LongInt = 0);
 var
   Ev: TZSEvent;
 begin
@@ -667,7 +679,43 @@ begin
   Ev.I[0] := A;
   Ev.I[1] := B;
   Ev.I[4] := TimeLeft;
+  Ev.I[6] := Paused;
   Push(Ev);
+end;
+
+{ the sample of the website (zs_server_live) as the copy would send it now }
+function LiveSample: AnsiString;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  Result := Engine.PublicLiveJson;
+  LeaveCriticalSection(Engine.StateLock);
+end;
+
+{ the end of the map in a sample, 0 when it has none }
+function EndsOf(const Sample: AnsiString): Int64;
+const
+  KEY = ',"ends":';
+var
+  P: LongInt;
+begin
+  Result := 0;
+  P := Pos(KEY, Sample);
+  if P > 0 then
+    Result := StrToInt64Def(Copy(Sample, P + Length(KEY), 10), 0);
+end;
+
+{ a line of the chat in a sample, Age seconds old }
+function ChatLine(N, Age: LongInt; const Rest: AnsiString = ''): AnsiString;
+begin
+  Result := Format('{"n":%d,"t":%d,"name":"Ola","text":"line %d"%s}', [N, UnixNow - Age, N, Rest]);
+end;
+
+{ the chat of a sample as the last run of the server left it, given back to the engine }
+procedure RestoreChat(const Lines: AnsiString);
+begin
+  EnterCriticalSection(Engine.StateLock);
+  Engine.WebChatRestore('{"map":"ctf_Ash","players":[],"chat":[' + Lines + ']}');
+  LeaveCriticalSection(Engine.StateLock);
 end;
 
 procedure Cmd(Slot: LongInt; const Text: AnsiString; Source, Admin: LongInt);
@@ -741,10 +789,24 @@ begin
 end;
 {$ENDIF}
 
+const
+  { lines of a chat as this library never writes them; ? stands for the time }
+  BAD_CHAT: array[0..9] of AnsiString = (
+    '{"n":7,"t":?,"name":"Ola","text":"cut',
+    '{"n":7,"t":?,"name":"Ola","text":"gg","more":1}',
+    '{"n":7,"t":?,"name":"Ola","text":"a"b"}',
+    '{"n":7,"t":?,"name":"Ola","text":"a\x"}',
+    '{"n":7,"t":?,"name":"Ola","text":"a\u12zz"}',
+    '{"n":7,"t":?,"name":"Ola","text":"a'#10'b"}',
+    '{"n":7,"t":?,"name":"Ola","text":"gg","web":1,"wid":5}',
+    '{"n":-7,"t":?,"name":"Ola","text":"gg"}',
+    '{"n":7,"t":,"name":"Ola","text":"gg"}',
+    '{"t":?,"name":"Ola","text":"gg"}');
 var
-  Root, ExportText: AnsiString;
+  Root, ExportText, Got: AnsiString;
+  Ends: Int64;
   A, B, C: PPlayerProfile;
-  i, SavedPoints, BobPoints, M, HeadLines, Kills: LongInt;
+  i, k, SavedPoints, BobPoints, M, HeadLines, Kills: LongInt;
   T0: Int64;
   Done, Ok: Boolean;
   { the survival tests: the accounts before, by slot, and the weapon picks of the server before }
@@ -2498,6 +2560,225 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+
+  { Rambomatch: only the kills with the bow are points on the game's scoreboard. Five kills with a rifle
+    reach no score limit and win no match against two with the bow. Without the scoreboard (an older
+    main.pas) the counted kills decide }
+  CurTick := 54200;
+  TeamSwitch(2, TEAM_NONE);
+  TeamSwitch(3, TEAM_NONE);
+  for k := 1 to 3 do
+  begin
+    CurTick := 45000 + k * 10000;
+    MapAfter('rm_Bow', GS_RM, 5);
+    for i := 1 to 7 do
+    begin
+      Inc(CurTick, 300);
+      Spawn(2, WEP_AK74, 100, 100);
+      Spawn(3, WEP_BOW, 500, 100);
+      Inc(CurTick, 300);
+      TickEv(0, 0, 400 - 10 * i);
+      if i <= 5 then
+        Kill(2, 3, WEP_AK74, WEP_BOW, 100, 100, 500, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND)
+      else
+        Kill(3, 2, WEP_BOW, WEP_AK74, 500, 100, 100, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND);
+    end;
+    Ok := WaitProcessed;
+    EnterCriticalSection(Engine.StateLock);
+    Snap[2] := PS(2)^;
+    Snap[3] := PS(3)^;
+    LeaveCriticalSection(Engine.StateLock);
+    if k < 3 then
+    begin
+      Inc(CurTick, 60);
+      Board(2, 0, 2);
+      Board(3, 2, 5);
+    end
+    else
+      { more deaths than the other: a tie of the kills would go to him }
+      for i := 1 to 4 do
+      begin
+        Inc(CurTick, 60);
+        Spawn(2, WEP_AK74, 100, 100);
+        Inc(CurTick, 60);
+        Kill(2, 2, WEP_AK74, WEP_AK74, 100, 100, 100, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND);
+      end;
+    if k = 1 then
+      MapBefore(0, 0, 300, 5)
+    else
+      MapBefore(0, 0, 0, 5);
+    Ok := WaitProcessed and Ok;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      if k = 1 then
+        Check('Rambomatch: five kills with a rifle do not reach the score limit of five', Ok and
+          (PS(2)^.Wins = Snap[2].Wins) and (PS(3)^.Loses = Snap[3].Loses) and (PS(3)^.Wins = Snap[3].Wins))
+      else if k = 3 then
+        Check('... without the scoreboard the counted kills decide', Ok and
+          (PS(2)^.Wins = Snap[2].Wins + 1) and (PS(3)^.Loses = Snap[3].Loses + 1))
+      else
+        Check('... two with the bow win against them, as on the scoreboard of the game', Ok and
+          (PS(3)^.Wins = Snap[3].Wins + 1) and (PS(2)^.Loses = Snap[2].Loses + 1) and (PS(2)^.Wins = Snap[2].Wins));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+  { two who kill each other over the change of the map are no farmers; one who only kills is, over it as well }
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Suspects.Clear;
+  Engine.Cfg.SuspiciousMaxHumans := 32;
+  Engine.Cfg.SuspiciousKills := 6;
+  LeaveCriticalSection(Engine.StateLock);
+  for k := 0 to 1 do
+  begin
+    { another window }
+    Inc(CurTick, 40000);
+    for i := 0 to 1 do
+    begin
+      Inc(CurTick, 300);
+      MapAfter('dm_Even' + IntToStr(k * 2 + i), GS_DM, 30);
+      { the first two maps: Carl and Bob in turn, Carl once more at the start; then Bob alone }
+      for M := 1 to 8 do
+      begin
+        Inc(CurTick, 120);
+        Spawn(2, WEP_AK74, 100, 100);
+        Spawn(3, WEP_AK74, 500, 100);
+        Inc(CurTick, 240);
+        if (k = 0) and (Odd(M) or ((i = 0) and (M = 2))) then
+          Kill(3, 2, WEP_AK74, WEP_AK74, 500, 100, 100, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND)
+        else if (k = 0) or (M <= 4) then
+          Kill(2, 3, WEP_AK74, WEP_AK74, 100, 100, 500, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND);
+      end;
+    end;
+    Ok := WaitProcessed;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      if k = 0 then
+        Check('an even fight over a map change is not suspicious', Ok and (Engine.Suspects.Count = 0) and
+          (Engine.Live[2].Pair[3].WinKills >= 6))
+      else
+        Check('... kills of one victim who does not kill back are, over a map change too', Ok and
+          (Engine.Suspects.Count = 1) and (Pos('the victim killed 0;', Engine.Suspects[0]) > 0));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+  { [MySQL] zs_server_live: what the sample for the website says of the match }
+  Inc(CurTick, 300);
+  MapAfter('ctf_Card', GS_CTF, 10);
+  TeamSwitch(2, TEAM_ALPHA);
+  TeamSwitch(3, TEAM_BRAVO);
+  Inc(CurTick, 120);
+  Spawn(2, WEP_AK74, 100, 100);
+  Spawn(3, WEP_AK74, 500, 100);
+  Inc(CurTick, 240);
+  Kill(2, 3, WEP_AK74, WEP_AK74, 100, 100, 500, 100, 0, 0, EF_A_ALIVE or EF_A_ONGROUND);
+  TeamSwitch(3, TEAM_SPEC);
+  Ok := WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  Engine.MV.ListKnown := False;
+  LeaveCriticalSection(Engine.StateLock);
+  Got := LiveSample;
+  Check('what is not known is not in the sample', Ok and (Pos('{"map":"ctf_Card","mode":3,"score":[0,0,0,0],"players":[', Got) = 1));
+  Board(0, 16, 0);
+  TickEv(2, 1, 600);
+  Ok := WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  SetLength(Engine.MV.List, 2);
+  Engine.MV.List[0] := 'ctf_Card';
+  Engine.MV.List[1] := 'ctf_Zu'#$BF'e';
+  Engine.MV.ListCurrent := 0;
+  Engine.MV.ListKnown := True;
+  LeaveCriticalSection(Engine.StateLock);
+  Got := LiveSample;
+  Ends := EndsOf(Got);
+  WriteLn('       ', Got);
+  Check('the sample of a team mode: mode, places, end, next map, score', Ok and (Abs(Ends - UnixNow - 600) <= 2) and
+    (Pos(Format('{"map":"ctf_Card","mode":3,"max":16,"ends":%d,"next":"ctf_Zu'#$C5#$BC'e","score":[2,1,0,0],"players":[',
+      [Ends]), Got) = 1));
+  Check('... team, kills and deaths of a player', (Pos('"name":"Bob","status":"playing","team":1,"kills":1,"deaths":0}', Got) > 0) and
+    (Pos('"name":"Carl","status":"spectating","team":5,"kills":0,"deaths":1}', Got) > 0));
+  { the seconds of the game run a little apart from those of the clock, and every change of the sample is written }
+  TickEv(2, 1, 599);
+  TickEv(2, 1, 598);
+  Check('the end of the map stays the same number', WaitProcessed and (EndsOf(LiveSample) = Ends));
+  TickEv(2, 1, 500);
+  Check('... until the time left is another', WaitProcessed and (Abs(EndsOf(LiveSample) - Ends + 100) <= 2));
+  TickEv(2, 1, 500, 1);
+  Ok := WaitProcessed and (EndsOf(LiveSample) = 0);
+  TickEv(2, 1, 500);
+  Ok := WaitProcessed and Ok and (EndsOf(LiveSample) > 0);
+  TickEv(2, 1, 0);
+  Check('no end in a pause and without a time limit', WaitProcessed and Ok and (EndsOf(LiveSample) = 0));
+  TickEv(2, 1, 300);
+  Inc(CurTick, 300);
+  MapAfter('dm_Card', GS_DM, 30);
+  TeamSwitch(2, TEAM_NONE);
+  Ok := WaitProcessed;
+  Got := LiveSample;
+  Check('the sample of a deathmatch: no score, no teams, no end of the map before, the kills of this map', Ok and
+    (Pos('{"map":"dm_Card","mode":0,"max":16,"next":', Got) = 1) and (Pos('"score"', Got) = 0) and (Pos('"team"', Got) = 0) and
+    (Pos('"name":"Bob","status":"playing","kills":0,"deaths":0}', Got) > 0));
+
+  { [MySQL] WebLiveChat: the chat goes on after a restart, from the last sample of the server }
+  RestoreChat(ChatLine(7, 60));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.WebLiveChat := True;
+  Engine.Cfg.WebLiveChatLines := 3;
+  LeaveCriticalSection(Engine.StateLock);
+  Ok := Pos('"chat":[]', LiveSample) > 0;
+  Check('no chat comes back while the live chat is off', Ok);
+  for k := 0 to High(BAD_CHAT) do
+  begin
+    RestoreChat(StringReplace(BAD_CHAT[k], '?', IntToStr(UnixNow - 60), []));
+    if Pos('"chat":[]', LiveSample) = 0 then
+    begin
+      Ok := False;
+      WriteLn('       taken: ', BAD_CHAT[k]);
+    end;
+  end;
+  Check('a line of another form does not come back', Ok);
+  Got := ChatLine(8, 7 * 86400 - 5, ',"spec":1') + ',' + ChatLine(9, 40, ',"web":1') + ',' + ChatLine(10, 30, ',"web":1,"wid":"abcdef12"');
+  RestoreChat('{"n":7,"t":' + IntToStr(UnixNow) + ',"name":"\u003Cb\u003E \"x\"","text":"a\\b"},' + Got + ',' +
+    ChatLine(11, 8 * 86400) + ',' + ChatLine(12, -3600) + ',' + ChatLine(12, 20) + ',' + ChatLine(20, 10));
+  Check('the newest lines come back as they were, none older than a week or of the future',
+    Pos('"chat":[' + Got + ']}', LiveSample) > 0);
+  T0 := MonoMs;
+  while (Pos('{"n":8,', LiveSample) > 0) and (MonoMs - T0 < 20000) do
+    Sleep(100);
+  Check('a line goes when it is a week old, the others stay', Pos('"chat":[' + Copy(Got, Pos('{"n":9,', Got), MaxInt) + ']}',
+    LiveSample) > 0);
+  Cmd(2, 'hello', SRC_SAY, 0);
+  Ok := WaitProcessed;
+  RestoreChat(ChatLine(30, 60));
+  Got := LiveSample;
+  Check('a new line has the number after the largest one, and nothing comes back any more', Ok and (Pos('"n":13,', Got) > 0) and
+    (Pos('"text":"hello"}]}', Got) > 0));
+  { the map changes: the lines stay, each with its number and its job of the website, by which the page that sent it
+    sees it arrive; a message that waits meanwhile is said after the change, once }
+  WriteFileText(Engine.ScriptDir + 'webchat-0000000000001-0123abcd.txt', 'Ela'#10'before'#10);
+  TickEv(0, 0, 300);
+  Ok := WaitProcessed;
+  Got := LiveSample;
+  Check('a message of the website is in the chat with its job', Ok and
+    (Pos('"name":"Ela","text":"before","web":1,"wid":"0123abcd"}]}', Got) > 0));
+  WriteFileText(Engine.ScriptDir + 'webchat-0000000000002-4567cdef.txt', 'Ela'#10'after'#10);
+  Inc(CurTick, 300);
+  MapAfter('dm_Next', GS_DM, 30);
+  Ok := WaitProcessed;
+  Check('the chat stays as it is over a change of the map', Ok and (Pos('{"map":"dm_Next",', LiveSample) = 1) and
+    (Copy(LiveSample, Pos(',"chat":', LiveSample), MaxInt) = Copy(Got, Pos(',"chat":', Got), MaxInt)));
+  DrainActions;
+  Console.Clear;
+  TickEv(0, 0, 300);
+  TickEv(0, 0, 299);
+  Ok := WaitProcessed;
+  DrainActions;
+  Got := LiveSample;
+  Check('... and a message that waited comes after it, once', Ok and (SeenCount('[WWW] Ela: after') = 1) and not Seen('Ela: before') and
+    (Pos('"wid":"0123abcd"},{"n":15,', Got) > 0) and (Pos('"text":"after","web":1,"wid":"4567cdef"}]}', Got) > 0));
   Engine.Free;
 
   { A database that cannot be read is replaced by the newest backup. The damaged files are renamed

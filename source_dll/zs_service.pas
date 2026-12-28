@@ -738,7 +738,6 @@ begin
     C.User := M.SqlUser;
     C.Password := M.SqlPassword;
     C.ServerPublicKey := M.SqlServerKey;
-    C.ConnectTimeoutMs := 5000;
     C.IOTimeoutMs := M.TimeoutSeconds * 1000;
     EnterCriticalSection(FLock);
     Stopping := FAbort;

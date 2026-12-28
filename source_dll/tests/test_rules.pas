@@ -234,7 +234,7 @@ begin
     (DB.Profiles[a]^.SeasonPoints = -7));
   Check('other losses still count in the season', (AddPoints(DB, a, -10, 1000) = -10) and
     (DB.Profiles[a]^.SeasonPoints = -17));
-  { 7.14.0: Record Breaker goes with the last approved record of the account, not before }
+  { Record Breaker goes with the last approved record of the account, not before }
   RecRun := Default(TClimbRunRec);
   RecRun.AccountId := DB.Profiles[a]^.ID;
   RecRun.MapName := 'climb_rb';
@@ -245,14 +245,24 @@ begin
   RecB := DB.Climb.AddRun(RecRun);
   SetLength(DB.Profiles[a]^.Achievements, 1);
   DB.Profiles[a]^.Achievements[0].Id := ACH_RECORD_BREAKER;
-  Check('Record Breaker stays while an approved record is there', not RecheckRecordBreaker(DB, a) and
+  Check('Record Breaker stays while an approved record is there', not RecheckClimbAch(DB, a, ACH_RECORD_BREAKER) and
     HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER));
   DB.Climb.Run(RecA)^.Status := CLIMB_REJECTED;
-  Check('one record rejected, the other one keeps Record Breaker', not RecheckRecordBreaker(DB, a) and
+  Check('one record rejected, the other one keeps Record Breaker', not RecheckClimbAch(DB, a, ACH_RECORD_BREAKER) and
     HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER));
   DB.Climb.RemoveRun(RecB);
-  Check('no approved record left: Record Breaker is taken back', RecheckRecordBreaker(DB, a) and
-    not HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER) and not RecheckRecordBreaker(DB, a));
+  Check('no approved record left: Record Breaker is taken back', RecheckClimbAch(DB, a, ACH_RECORD_BREAKER) and
+    not HasAchievement(DB.Profiles[a]^, ACH_RECORD_BREAKER) and not RecheckClimbAch(DB, a, ACH_RECORD_BREAKER));
+  { and Pioneer with the last first finish }
+  SetLength(DB.Profiles[a]^.Achievements, 1);
+  DB.Profiles[a]^.Achievements[0].Id := ACH_PIONEER;
+  k := DB.FindMap('climb_rb', True);
+  DB.Maps[k].ClimbFirstId := DB.Profiles[a]^.ID;
+  Check('Pioneer stays with a first finish, whatever happens to the records', not RecheckClimbAch(DB, a, ACH_PIONEER) and
+    not RecheckClimbAch(DB, a, ACH_RECORD_BREAKER) and HasAchievement(DB.Profiles[a]^, ACH_PIONEER));
+  DB.Maps[k].ClimbFirstId := 0;
+  Check('no first finish left: Pioneer is taken back', RecheckClimbAch(DB, a, ACH_PIONEER) and
+    not HasAchievement(DB.Profiles[a]^, ACH_PIONEER));
 
   Check('elo kill points', KillPoints(Cfg, 1000, 1000, False, 0) = 22);
   Check('inactive victim: 100/50/25/0', (KillPoints(Cfg, 1000, 1000, True, 0) = 22) and

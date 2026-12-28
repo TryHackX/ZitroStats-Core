@@ -41,13 +41,33 @@ begin
   Result := Packet(M);
 end;
 
+{ a thing appears; Who takes it (255: somebody the demo does not show) }
+function Thing(Num, Style: Byte): AnsiString;
+begin
+  Result := StringOfChar(#0, 24);
+  Result[1] := #$09;
+  Result[4] := AnsiChar(Num);
+  Result[6] := AnsiChar(Style);
+  Result := Packet(Result);
+end;
+
+function Taken(Num, Who, Style: Byte): AnsiString;
+begin
+  Result := StringOfChar(#0, 7);
+  Result[1] := #$0C;
+  Result[4] := AnsiChar(Num);
+  Result[5] := AnsiChar(Who);
+  Result[6] := AnsiChar(Style);
+  Result := Packet(Result);
+end;
+
 procedure Check(Ok: Boolean; const What: string);
 begin
   if not Ok then begin WriteLn('FAIL ', What); Halt(1); end;
 end;
 
 var
-  Source, List: AnsiString;
+  Source, List, Cut, Why: AnsiString;
   F: TTapeFrameArray;
   T: Integer;
 begin
@@ -67,11 +87,33 @@ begin
   Check((F[0].Pad = SDM_UPDATE) and (F[0].X = 10) and (F[0].VX = 2.5) and
     (F[0].Keys = 2) and (F[0].AimX = 110), 'first recorded state and selected runner');
   Check((F[1].Pad = SDM_PREDICT) and (F[1].Tick = 1), 'no synthetic update');
-  Check((F[2].Pad = SDM_UPDATE) and (F[2].X = 21), 'order within a tick');
-  Check((F[2].State and (TF_SDM_STANCE or TF_PRONE)) = (TF_SDM_STANCE or TF_PRONE), 'prone snapshot before delta in the same tick');
-  Check((F[3].State and TF_SDM_STANCE = 0) and (F[4].State and TF_SDM_STANCE <> 0) and (F[4].State and TF_PRONE = 0), 'only a new stance snapshot reconciles posture');
+  Check((F[2].Pad and SDM_UPDATE <> 0) and (F[2].X = 21), 'order within a tick');
+  Check((F[2].Pad and SDM_STANCE <> 0) and (F[2].State and TF_PRONE <> 0), 'prone snapshot before delta in the same tick');
+  Check((F[0].Pad and SDM_STANCE = 0) and (F[3].Pad = SDM_PREDICT) and (F[4].Pad and SDM_STANCE <> 0) and
+    (F[4].State and TF_PRONE = 0), 'only a new stance snapshot reconciles posture');
+  for T := 0 to High(F) do
+    Check(F[T].State and TF_JUMPS = 0, 'a snapshot is no jump of the runner');
   Check((F[4].Tick = 4) and (F[4].X = 30), 'last original sample');
   Check(not DemoRunMotion(Source, 'ctf_other', 4, nil, F), 'wrong map');
   Check(not DemoRunMotion(Source + Packet(#$2B#0#0#1), 'ctf_test', 4, nil, F), 'ambiguous camera');
+  { the kits of a cut that starts at tick 20: 20 is a vest, 5 a weapon }
+  Source := #0#0#0 + Packet(List) + Thing(1, 20) + Thing(2, 20) + Thing(3, 20) + Thing(4, 5);
+  for T := 0 to 60 do
+  begin
+    case T of
+      10: Source := Source + Taken(1, 1, 20);
+      15: Source := Source + Delta(2, 10);
+      30: Source := Source + Taken(2, 2, 20);
+      40: Source := Source + Taken(3, 1, 20);
+      45: Source := Source + Taken(4, 1, 5);
+    end;
+    if T < 60 then Source := Source + #1#0;
+  end;
+  Check(CutDemoPlayer(Source, 2, 20, 60, Cut, Why), 'the kits: ' + Why);
+  Check((Pos(Thing(1, 20), Cut) = 0) and (Pos(Thing(2, 20), Cut) > 0) and (Pos(Thing(3, 20), Cut) > 0) and
+    (Pos(Thing(4, 5), Cut) > 0), 'a kit taken before the start does not lie there');
+  Check(Pos(Taken(2, 2, 20), Cut) > 0, 'the runner takes a kit');
+  Check((Pos(Taken(3, 255, 20), Cut) > 0) and (Pos(Taken(3, 1, 20), Cut) = 0), 'somebody else takes one: it goes');
+  Check((Pos(Taken(4, 1, 5), Cut) = 0) and (Pos(Taken(4, 255, 5), Cut) = 0), 'a weapon somebody else takes is left out');
   WriteLn('OK native demo motion');
 end.

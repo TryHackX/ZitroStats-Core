@@ -70,7 +70,6 @@ type
     function RankKey(List: LongInt; const P: TPlayerProfile; out Include: Boolean): Int64;
     function PMSyncState: LongInt;
     function AccountLastPlayed(AccountId: LongInt): Double;
-    function AccountExists(AccountId: LongInt): Double;
   public
     Server: TServerRecords;
     Profiles: TProfilePtrArray;
@@ -108,6 +107,8 @@ type
 
     function Valid(Index: LongInt): Boolean; inline;
     function IndexOfId(Id: LongInt): LongInt;
+    { 1 = there is an account of that number, 0 = none (a TClimbAccountFunc) }
+    function AccountExists(AccountId: LongInt): Double;
     function IndexOfSteam(const Steam: AnsiString): LongInt;
     function IndexesOfHwid(const Hwid: AnsiString): TIntArray;
     function IndexesOfName(const Name: AnsiString): TIntArray;
@@ -163,6 +164,8 @@ type
     procedure ChangeProfileId(Index, NewId: LongInt);
     { the victim and nemesis entries of every account that name OldId name NewId from now on }
     procedure RenameRival(OldId, NewId: LongInt);
+    { the maps whose first finish is OldId's name NewId from now on }
+    procedure RenameFirst(OldId, NewId: LongInt);
     procedure ChangeMapId(Index, NewId: LongInt);
     procedure RequeueDeleted(const D: TSyncDeletedArray);
     { what is marked for the next exchange, without taking it }
@@ -730,6 +733,7 @@ begin
     PM.RenumberAccount(Profiles[Index]^.ID, NewId);
     Climb.RenumberAccount(Profiles[Index]^.ID, NewId);
     RenameRival(Profiles[Index]^.ID, NewId);
+    RenameFirst(Profiles[Index]^.ID, NewId);
   end;
   Inc(FKeyVersion);
   Profiles[Index]^.ID := NewId;
@@ -777,6 +781,20 @@ begin
       B := Follow(Profiles[i]^.TopNemeses);
       if A or B then
         Touch(i);
+    end;
+end;
+
+procedure TStatsDB.RenameFirst(OldId, NewId: LongInt);
+var
+  M: LongInt;
+begin
+  if (OldId <= 0) or (NewId <= 0) then
+    Exit;
+  for M := 0 to MapCount - 1 do
+    if Maps[M].ClimbFirstId = OldId then
+    begin
+      Maps[M].ClimbFirstId := NewId;
+      TouchMap(M);
     end;
 end;
 
@@ -1025,13 +1043,14 @@ begin
   { the account keeps its own first-seen stamp: it names the account in the shared account directory
     (zs_account_members.born) and in the website's login data, and a merge must not cut it off there }
   Born := Profiles[DstIndex]^.RegisterTime;
-  { 7.7.0: the account merged in may have played this season, this week, while the other one last played an
+  { the account merged in may have played this season, this week, while the other one last played an
     older one: its newer season and periods are kept, not dropped }
   AdoptNewerPeriods(Profiles[DstIndex]^, Profiles[SrcIndex]^);
   MergeProfileInto(Profiles[DstIndex]^, Profiles[SrcIndex]^, StartingPoints);
   Profiles[DstIndex]^.RegisterTime := Born;
   IndexProfile(DstIndex);
   RenameRival(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID);
+  RenameFirst(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID);
   Profiles[SrcIndex]^.MergedInto := Profiles[DstIndex]^.ID;
   Touch(DstIndex);
   RefreshRanks(DstIndex);

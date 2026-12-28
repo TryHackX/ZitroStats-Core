@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele;
+  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele, zs_rules;
 
 var
   Failures: Integer = 0;
@@ -427,6 +427,24 @@ begin
   end;
 end;
 
+{ climb.json of a new export, once it is on the disk (a busy computer takes its time) }
+function NewClimbJson(const Root: AnsiString): AnsiString;
+var
+  Path: AnsiString;
+  k: LongInt;
+begin
+  Path := Root + PathDelim + 'nickreg' + PathDelim + 'climb.json';
+  DeleteFile(Path);
+  Cmd(1, '/zs_export', 1);
+  Settle;
+  for k := 1 to 100 do
+    if FileExists(Path) then
+      Break
+    else
+      Sleep(100);
+  Result := FileText(Path);
+end;
+
 function Prof(const Steam: AnsiString): PPlayerProfile;
 var
   Idx: LongInt;
@@ -634,7 +652,7 @@ procedure TestReplayBot;
 var
   F, Demo: TTapeFrameArray;
   S: TMemSoldier;
-  k, T, m: LongInt;
+  k, T, m, Forced, Led, Standing, Lying: LongInt;
 begin
   F := nil;
   SetLength(F, 601);
@@ -671,6 +689,34 @@ begin
     (m >= 0) and (ShowMark(m, 6) = (MK_LEFT or MK_JET)));
   ShowTick(69000 + GHOST_WAIT_TICKS + 6);
   Check('SDM: respawn stays on the recorded tick', ShowMark(ReplayMark, 9) = 1);
+  { as a server sends it: a snapshot with the stance every third tick, prone from tick 99 on }
+  Demo := Copy(F, 0, 200);
+  for k := 0 to High(Demo) do
+  begin
+    Demo[k].Pad := SDM_PREDICT;
+    if k mod 3 = 0 then Demo[k].Pad := SDM_UPDATE or SDM_STANCE;
+    if k >= 99 then Demo[k].State := Demo[k].State or TF_PRONE;
+  end;
+  ShowSetReplay(9, REPLAY_LOOP, Demo, 'SDM');
+  ShowTick(69500);
+  Forced := 0;
+  Led := 0;
+  Standing := 0;
+  Lying := 0;
+  for T := 1 to 198 do
+  begin
+    ShowTick(69500 + GHOST_WAIT_TICKS + T);
+    m := ReplayMark;
+    if m < 0 then Continue;
+    Inc(Forced, ShowMark(m, 9));
+    if T mod 3 = 2 then Inc(Led);
+    if (T mod 3 = 0) and (ShowMark(m, 11) = 1) and (T < 99) then Inc(Standing);
+    if (T mod 3 = 0) and (ShowMark(m, 11) = 2) and (T >= 99) then Inc(Lying);
+  end;
+  Check(Format('SDM: 66 snapshots, none puts the bot by force (%d), each is led into a tick before (%d)', [Forced, Led]),
+    (Forced = 0) and (Led = 66));
+  Check(Format('SDM: every snapshot sets the posture, standing (%d) and prone (%d)', [Standing, Lying]),
+    (Standing = 32) and (Lying = 34));
   { REPLAY_LOOP: at the start for a while, then tick by tick, with the line of the replay for player 9 }
   ShowSetReplay(9, REPLAY_LOOP, F, 'REPLAY Bob 0:10.000');
   ShowTick(70000);
@@ -2165,6 +2211,81 @@ begin
   end;
 end;
 
+type
+  { the accounts that are there: 1-5 }
+  TAccounts = class
+    function Exists(AccountId: LongInt): Double;
+  end;
+
+function TAccounts.Exists(AccountId: LongInt): Double;
+begin
+  Result := Ord((AccountId >= 1) and (AccountId <= 5));
+end;
+
+{ the runs and records /removeolderthan announces are those RemoveAccount takes }
+procedure TestLoss;
+var
+  T: TClimbTable;
+  A: TAccounts;
+  Runs, Records, Kept: LongInt;
+
+  { a run, the best time of everybody in it; Rank its place }
+  function Add(Mode: LongInt; const Map: AnsiString; Ticks, Rank: LongInt; const Squad: array of LongInt): LongInt;
+  var
+    CR: TClimbRunRec;
+    k, Place: LongInt;
+  begin
+    ClearClimbRun(CR);
+    CR.AccountId := Squad[0];
+    CR.Mode := Mode;
+    CR.MapName := Map;
+    CR.Ticks := Ticks;
+    if Mode = CLIMB_COOP then
+      SetLength(CR.Squad, Length(Squad));
+    for k := 0 to High(CR.Squad) do
+      CR.Squad[k].AccountId := Squad[k];
+    Result := T.AddRun(CR);
+    for k := 0 to High(Squad) do
+    begin
+      Place := T.Obtain(Squad[k], Mode, Map);
+      T[Place]^.BestTicks := Ticks;
+      T[Place]^.BestRun := Result;
+      T[Place]^.Rank := Rank;
+    end;
+  end;
+
+begin
+  T := TClimbTable.Create;
+  A := TAccounts.Create;
+  try
+    Add(CLIMB_PURE, 'one', 500, 1, [1]);
+    Add(CLIMB_PURE, 'one', 600, 2, [2]);
+    Add(CLIMB_PURE, 'two', 700, 2, [1]);
+    { an old record without a run }
+    T[T.Obtain(1, CLIMB_SAVE, 'one')]^.BestTicks := 900;
+    T[T.Obtain(1, CLIMB_SAVE, 'one')]^.Rank := 1;
+    { squads: of 1 and 2, of 1 and an account that is gone, of 3 and 1 }
+    Add(CLIMB_COOP, 'team', 400, 1, [1, 2]);
+    Add(CLIMB_COOP, 'alone', 400, 1, [1, 9]);
+    Kept := Add(CLIMB_COOP, 'third', 400, 1, [3, 1]);
+    T.TakeRemovedRuns;
+    T.CountLoss([False, True], @A.Exists, Runs, Records);
+    Check('what goes with one account: a run of a squad stays with the others', (Runs = 3) and (Records = 3));
+    T.CountLoss([False, True, True], @A.Exists, Runs, Records);
+    Check('... with two: the run and the record of their squad go once', (Runs = 5) and (Records = 4));
+    T.CountLoss([False, False, False, False, True], @A.Exists, Runs, Records);
+    Check('... nothing with an account that never climbed', (Runs = 0) and (Records = 0));
+    T.RemoveAccount(1, @A.Exists);
+    Check('RemoveAccount takes those of the first', Length(T.TakeRemovedRuns) = 3);
+    T.RemoveAccount(2, @A.Exists);
+    { 1 and 2 one after the other: the run of their squad has no heir any more }
+    Check('... and of the second', T.Run(Kept) <> nil);
+  finally
+    A.Free;
+    T.Free;
+  end;
+end;
+
 procedure TestFinishDistribution;
 var
   Key: TFinishSeries;
@@ -2678,6 +2799,655 @@ begin
   LeaveCriticalSection(Engine.StateLock);
 end;
 
+{ the replays of the runs (ReplayKeepDays) and the ghost whose bot is gone }
+procedure TestReplayFiles;
+var
+  k, R1, R2, W1, W2, W3, W4, W5, W6, X1, X2, X3: LongInt;
+  Ev: TZSEvent;
+  F: TFileStream;
+
+  procedure Leave(Slot: LongInt);
+  begin
+    ClimbLiveForget(Slot);
+    Ev := NewEvent(zeLeave);
+    Ev.Slot := Slot;
+    Push(Ev);
+  end;
+
+  procedure Seconds(n: LongInt);
+  var
+    i: LongInt;
+  begin
+    for i := 1 to n do
+    begin
+      Inc(CurTick, 60);
+      TickEv(False);
+    end;
+    Settle;
+  end;
+
+  { a run with its replay and its demo, Days old; Status -1 = as the review left it }
+  function Finish(Slot, Ticks, Days: LongInt; Status: LongInt = -1): LongInt;
+  var
+    R: PClimbRunRec;
+  begin
+    Result := Engine.DB.Climb.NextRunId;
+    Inc(CurTick, 120);
+    Climb(Slot, CL_START);
+    Inc(CurTick, Ticks);
+    Cap(Slot);
+    Settle;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      R := Engine.DB.Climb.Run(Result);
+      R^.Replay := True;
+      R^.Date := Now - Days;
+      if Status >= 0 then
+        R^.Status := Status;
+      ForceDirectories(ExtractFileDir(Engine.ClimbReplayFile(Result)));
+      F := TFileStream.Create(Engine.ClimbReplayFile(Result), fmCreate);
+      F.Free;
+      ForceDirectories(ExtractFileDir(Engine.ClimbRunDemoFile(Result)));
+      F := TFileStream.Create(Engine.ClimbRunDemoFile(Result), fmCreate);
+      F.Free;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+  function Kept(Id: LongInt): Boolean;
+  begin
+    Result := Engine.DB.Climb.Run(Id)^.Replay and FileExists(Engine.ClimbReplayFile(Id)) and
+      FileExists(Engine.ClimbRunDemoFile(Id));
+  end;
+
+  function Gone(Id: LongInt): Boolean;
+  begin
+    Result := not Engine.DB.Climb.Run(Id)^.Replay and not FileExists(Engine.ClimbReplayFile(Id)) and
+      not FileExists(Engine.ClimbRunDemoFile(Id));
+  end;
+
+  function Web(Id: LongInt; const Action: AnsiString): Boolean;
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Result := Pos('ok:', Engine.ClimbWebDecision(Id, Action, 'QA', '', '', '')) = 1;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    DrainActions;
+  end;
+
+  { how often the bot of the record was asked to join since the last look }
+  function Asked: LongInt;
+  var
+    i: LongInt;
+  begin
+    Result := 0;
+    for i := 0 to Console.Count - 1 do
+      if Pos(Format('%d|0|[WR] ', [ACT_CLIMB_GHOST]), Console[i]) = 1 then
+        Inc(Result);
+    Console.Clear;
+  end;
+
+begin
+  for k := 1 to MAX_PLAYERS do
+    if Engine.Live[k].Active then
+      Leave(k);
+  Settle;
+  Inc(CurTick, 300);
+  MapAfter('keep_files');
+  Join(1, 'Vera', 'S3201', TEAM_ALPHA);
+  Join(2, 'Walt', 'S3202', TEAM_ALPHA);
+  Join(3, 'Xena', 'S3203', TEAM_ALPHA);
+  for k := 1 to 3 do
+    Spawn(k);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.SeasonsEnabled := True;
+    Engine.DB.Server.SeasonId := 700;
+    Engine.DB.Server.SeasonStart := Now - 100;
+    Engine.DB.Server.SeasonEnd := Now + 10;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  R1 := Finish(1, 1000, 40);
+  R2 := Finish(1, 900, 40);
+  W1 := Finish(2, 1200, 200);
+  W2 := Finish(2, 1100, 40);
+  EnterCriticalSection(Engine.StateLock);
+  Engine.DB.Climb.Run(W2)^.DecidedBy := '';
+  LeaveCriticalSection(Engine.StateLock);
+  Check('a better run came and is rejected: the best before it still has its replay and its demo', Web(W2, 'reject') and
+    (TimeOf('S3202', 'keep_files')^.BestRun = W1) and Kept(W1));
+  W3 := Finish(2, 1300, 40);
+  W4 := Finish(2, 1250, 40, CLIMB_PENDING);
+  W5 := Finish(2, 1310, 20);
+  W6 := Finish(2, 1280, 40);
+  X1 := Finish(3, 1500, 40);
+  X2 := Finish(3, 1450, 40, CLIMB_SUPERSEDED);
+  X3 := Finish(3, 1400, 40);
+  Check('the best of Xena waits', Web(X3, 'recheck') and (TimeOf('S3203', 'keep_files')^.Status = CLIMB_PENDING));
+  Seconds(3);
+  Check('ReplayKeepDays = 0: every run keeps its files', Kept(R1) and Kept(R2) and Kept(W1) and Kept(W2) and Kept(W3) and
+    Kept(W4) and Kept(W5) and Kept(W6) and Kept(X1) and Kept(X2) and Kept(X3));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.ClimbReplayKeepDays := 30;
+  LeaveCriticalSection(Engine.StateLock);
+  for k := 1 to 100 do
+  begin
+    Seconds(1);
+    if Gone(W3) then
+      Break;
+    Sleep(50);
+  end;
+  Check('ReplayKeepDays = 30: a run of 40 days nobody needs loses them, one of 20 days not', Gone(W3) and Kept(W5));
+  Check('... the records of the map keep them, also a beaten one', Kept(R1) and Kept(R2));
+  Check('... a best from before the season and the best of the season', Kept(W1) and Kept(W6));
+  Check('... a run that waits and a rejected one', Kept(W4) and Kept(W2));
+  Check('... and everything under a best that waits', Kept(X1) and Kept(X2) and Kept(X3));
+  Engine.Cfg.ClimbReplayKeepDays := 0;
+  Engine.Cfg.SeasonsEnabled := False;
+
+  { ---- the bot of the record: the script says where it is (ZS_Climb_GhostTrack), 0 = it left ---- }
+  Ev := NewEvent(zeClimb);
+  Ev.I[0] := CL_TAPE;
+  Ev.I[1] := R2;
+  Ev.S1 := FramesText(900, 5000, -1, 0);
+  Push(Ev);
+  Settle;
+  Seconds(2);
+  ShowSetBotSlot(TRACK_WR, 0);
+  Console.Clear;
+  Cmd(1, '/climb_ghost on', 1);
+  Seconds(1);
+  Check('/climb_ghost on: the bot of the record is asked for', Seen('The ghost is on: a dummy bot') and (Asked = 1));
+  ShowSetBotSlot(TRACK_WR, 9);
+  Seconds(40);
+  Check('it stands there: nothing more', Asked = 0);
+  Cmd(1, '/climb_ghost on', 1);
+  Seconds(1);
+  Check('/climb_ghost on asks again, whatever became of the bot', Asked = 1);
+  ShowSetBotSlot(TRACK_WR, 0);
+  Seconds(28);
+  k := Asked;
+  Cmd(1, '/climb_ghost', 1);
+  Settle;
+  Check('kicked: not at once, and /climb_ghost says it is missing', (k = 0) and
+    Seen('The ghost is on, but its bot is missing (kicked, or no free slot). It joins again by itself.'));
+  Seconds(3);
+  Check('... after 30 seconds it joins again', Asked = 1);
+  Seconds(600);
+  k := Asked;
+  Cmd(1, '/climb_ghost', 1);
+  Settle;
+  Check(Format('no free slot for ten minutes: 5 tries in all (%d more)', [k]), (k = 4) and
+    Seen('its bot cannot join (no free slot?). /climb_ghost on tries again.'));
+  Console.Clear;
+  Cmd(1, '/climb_ghost on', 1);
+  Seconds(31);
+  Check('/climb_ghost on: at once, and the tries start over', Asked = 2);
+  { a while in the game: the next time it goes it has all its tries again }
+  ShowSetBotSlot(TRACK_WR, 9);
+  Seconds(31);
+  ShowSetBotSlot(TRACK_WR, 0);
+  Seconds(600);
+  Check('it stood there for 30 seconds: 5 tries again', Asked = 5);
+  { a flag at its start }
+  Cmd(1, '/climb_ghost on', 1);
+  Settle;
+  FlagEv(1, FLAG_DROP, TEAM_BRAVO, 110, 310);
+  FlagEv(1, FLAG_DROP, TEAM_ALPHA, 110, 310);
+  Console.Clear;
+  Cmd(1, '/climb_ghost', 1);
+  Settle;
+  Check('a flag at its start: /climb_ghost says so', Seen('The ghost is on, but waits: a flag lies at the start of the record.'));
+  FlagEv(1, FLAG_DROP, TEAM_BRAVO, 110, 310);
+  FlagEv(1, FLAG_DROP, TEAM_ALPHA, 110, 310);
+  Console.Clear;
+  Seconds(25);
+  FlagEv(1, FLAG_DROP, TEAM_BRAVO, 110, 310);
+  FlagEv(1, FLAG_DROP, TEAM_ALPHA, 110, 310);
+  Seconds(20);
+  Check('... no try while it lies there', Asked = 0);
+  FlagEv(1, FLAG_RETURN, TEAM_BRAVO, 5000, 5000);
+  FlagEv(1, FLAG_RETURN, TEAM_ALPHA, 5000, 5000);
+  Seconds(2);
+  Check('... then it joins again', Asked = 1);
+  Cmd(1, '/climb_ghost off', 1);
+  Seconds(60);
+  Check('/climb_ghost off: it stays away', Asked = 0);
+  Console.Clear;
+  Ev := NewEvent(zeCommand);
+  Ev.S1 := '/watch';
+  Ev.I[0] := SRC_CONSOLE;
+  Ev.I[1] := 1;
+  Push(Ev);
+  Settle;
+  Check('/watch in the console', Seen('Only a player in the game watches a replay.') and not Seen('loading'));
+end;
+
+{ runs that are rejected, deleted or approved again, accounts that go: the time that counts then, the first finish of
+  the map, the places, and what the runner reads }
+procedure TestDecidedRuns;
+var
+  k, M, X, Y, Z, Rita, Sven, Timo: LongInt;
+  Ev: TZSEvent;
+  T, U: PClimbTime;
+  R: PClimbRunRec;
+  When: Double;
+  F: TFileStream;
+  Name: AnsiString;
+
+  procedure Leave(Slot: LongInt);
+  begin
+    ClimbLiveForget(Slot);
+    Ev := NewEvent(zeLeave);
+    Ev.Slot := Slot;
+    Push(Ev);
+  end;
+
+  procedure Later(Ticks: LongInt);
+  begin
+    Inc(CurTick, Ticks);
+    TickEv(False);
+    Settle;
+  end;
+
+  procedure Change(const Name: AnsiString);
+  var
+    S: LongInt;
+  begin
+    Inc(CurTick, 300);
+    MapAfter(Name);
+    for S := 1 to MAX_PLAYERS do
+      if Engine.Live[S].Active then
+        Spawn(S);
+    Later(60);
+  end;
+
+  { the number of the run }
+  function Finish(Slot, Ticks: LongInt): LongInt;
+  begin
+    Result := Engine.DB.Climb.NextRunId;
+    Console.Clear;
+    Notes.Clear;
+    Inc(CurTick, 120);
+    Climb(Slot, CL_START);
+    Inc(CurTick, Ticks);
+    Cap(Slot);
+    Settle;
+  end;
+
+  { Rita throws the flag to Sven, who captures it - or captures it herself }
+  function Together(Ticks: LongInt; Alone: Boolean = False): LongInt;
+  begin
+    Result := Engine.DB.Climb.NextRunId;
+    Console.Clear;
+    Inc(CurTick, 600);
+    FlagEv(0, FLAG_BASE, TEAM_BRAVO, 500, 100);
+    Climb(1, CL_START);
+    FlagEv(1, FLAG_GRAB, TEAM_BRAVO, 500, 100);
+    Inc(CurTick, Ticks - 100);
+    if not Alone then
+    begin
+      FlagEv(1, FLAG_THROWN, TEAM_BRAVO, 520, 60);
+      Inc(CurTick, 10);
+      FlagEv(2, FLAG_GRAB, TEAM_BRAVO, 530, 50);
+      Dec(CurTick, 10);
+    end;
+    Inc(CurTick, 100);
+    FlagEv(2 - Ord(Alone), FLAG_SCORE, TEAM_BRAVO, 800, -400);
+    Settle;
+  end;
+
+  function Web(Id: LongInt; const Action: AnsiString; const Reason: AnsiString = ''): Boolean;
+  begin
+    Console.Clear;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Result := Pos('ok:', Engine.ClimbWebDecision(Id, Action, 'QA', Reason, '', '')) = 1;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    DrainActions;
+  end;
+
+  function NoTime(T: PClimbTime): Boolean;
+  begin
+    Result := (T <> nil) and (T^.BestTicks = 0) and (T^.ApprovedTicks = 0) and (T^.BestRun = 0);
+  end;
+
+  function FirstOf(const Map: AnsiString): LongInt;
+  begin
+    Result := Engine.DB.Maps[Engine.DB.FindMap(Map, False)].ClimbFirstId;
+  end;
+
+  function FirstDate(const Map: AnsiString): Double;
+  begin
+    Result := Engine.DB.Maps[Engine.DB.FindMap(Map, False)].ClimbFirstTime;
+  end;
+
+  function Pioneer(const Steam: AnsiString): Boolean;
+  begin
+    Result := HasAchievement(Prof(Steam)^, ACH_PIONEER);
+  end;
+
+  procedure Touch(const Path: AnsiString);
+  begin
+    ForceDirectories(ExtractFileDir(Path));
+    F := TFileStream.Create(Path, fmCreate);
+    F.Free;
+  end;
+
+  procedure Announce(Level: LongInt);
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    Engine.Cfg.ClimbAnnounce := Level;
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
+  function SeenCount(const Part: AnsiString): LongInt;
+  var
+    i: LongInt;
+  begin
+    Result := 0;
+    for i := 0 to Console.Count - 1 do
+      Inc(Result, Ord(Pos(Part, Console[i]) > 0));
+  end;
+
+  { audit.log is written by another thread }
+  function InAudit(const Text: AnsiString): Boolean;
+  var
+    i: LongInt;
+  begin
+    for i := 1 to 60 do
+    begin
+      try
+        if Pos(Text, FileText(IncludeTrailingPathDelimiter(Engine.LogDir) + 'audit.log')) > 0 then
+          Exit(True);
+      except
+        on Exception do ;
+      end;
+      Sleep(50);
+    end;
+    Result := False;
+  end;
+
+begin
+  for k := 1 to MAX_PLAYERS do
+    if Engine.Live[k].Active then
+      Leave(k);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.ClimbAdvanceOnCap := False;
+    Engine.Cfg.ClimbReview := 0;
+    Engine.Cfg.ClimbReviewSource := 2;
+    Engine.Cfg.ClimbReviewImprove := 0;
+    Engine.Cfg.ClimbMaxStep := 100;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Join(1, 'Rita', 'S3101', TEAM_ALPHA);
+  Join(2, 'Sven', 'S3102', TEAM_ALPHA);
+  Change('gone_solo');
+  Rita := Prof('S3101')^.ID;
+  Sven := Prof('S3102')^.ID;
+
+  { ---- the time of a deleted run stays away ---- }
+  X := Finish(1, 1000);
+  Y := Finish(1, 900);
+  Check('two runs, the faster one keeps the time before it', (Engine.DB.Climb.Run(X)^.Status = CLIMB_APPROVED) and
+    (Engine.DB.Climb.Run(Y)^.PrevTicks = 1000));
+  Check('both deleted, the oldest first: no time comes back', Web(X, 'delete') and Web(Y, 'delete') and
+    NoTime(TimeOf('S3101', 'gone_solo')) and (Length(Engine.DB.Climb.Board('gone_solo', CLIMB_PURE)) = 0));
+  X := Finish(1, 1000);
+  Y := Finish(1, 900);
+  Check('the same with the oldest rejected before', Web(X, 'reject') and Web(X, 'delete') and Web(Y, 'delete') and
+    NoTime(TimeOf('S3101', 'gone_solo')));
+  { a time from before the runs were kept }
+  When := Now - 30;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    T := TimeOf('S3101', 'gone_solo');
+    T^.BestTicks := 1200;
+    T^.BestDate := When;
+    T^.Status := CLIMB_APPROVED;
+    T^.ApprovedTicks := 1200;
+    T^.ApprovedDate := When;
+    Engine.DB.Climb.Touch(Engine.DB.Climb.Find(Rita, CLIMB_PURE, 'gone_solo'), True);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  X := Finish(1, 1000);
+  Y := Finish(1, 900);
+  Check('an old time without a run under them does come back', (Engine.DB.Climb.Run(X)^.PrevTicks = 1200) and
+    (Engine.DB.Climb.Run(Y)^.PrevTicks = 1000) and Web(X, 'delete') and
+    (TimeOf('S3101', 'gone_solo')^.BestTicks = 900) and Web(Y, 'delete') and
+    (TimeOf('S3101', 'gone_solo')^.BestTicks = 1200) and (TimeOf('S3101', 'gone_solo')^.ApprovedTicks = 1200) and
+    SameValue(TimeOf('S3101', 'gone_solo')^.ApprovedDate, When, 1e-6) and (TimeOf('S3101', 'gone_solo')^.BestRun = 0));
+
+  { ---- the commands of the admins that take something away ask first ---- }
+  Join(3, 'Uma', 'S3109', TEAM_ALPHA);
+  X := Finish(1, 1100);
+  Console.Clear;
+  Cmd(3, Format('/climb_delrun #%d', [X]), 1);
+  Settle;
+  Check('/climb_delrun without yes shows the run and deletes nothing', Seen(Format('Climb run #%d', [X])) and
+    Seen('Player: Rita') and Seen(Format('/climb_delrun %d yes deletes it', [X])) and (Engine.DB.Climb.Run(X) <> nil));
+  Console.Clear;
+  Cmd(3, '/climb_delrun 987654', 1);
+  Settle;
+  Check('... no question about a run that does not exist', Seen('There is no run #987654.') and not Seen('deletes it'));
+  Cmd(3, Format('/climb_delrun %d yes', [X]), 1);
+  Settle;
+  Check('... and with yes it goes', Seen(Format('Run #%d of Rita on gone_solo is deleted.', [X])) and
+    (Engine.DB.Climb.Run(X) = nil));
+  SpawnXY(3, 500, 100);
+  Cmd(3, '/climb_cp add', 1);
+  Cmd(3, '/climb_cp add 60', 1);
+  Settle;
+  Console.Clear;
+  Cmd(3, '/climb_cp clear', 1);
+  Settle;
+  Check('/climb_cp clear without yes lists the checkpoints and keeps them', (Engine.ClimbZoneCount = 2) and
+    Seen('Checkpoints of gone_solo (2)') and Seen('2: x 500, y 100, radius 60') and Seen('/climb_cp clear yes takes'));
+  Cmd(3, '/climb_cp del 1', 1);
+  Cmd(3, '/climb_cp clear yes', 1);
+  Settle;
+  Check('... with yes they go, and audit.log keeps where they were', (Engine.ClimbZoneCount = 0) and
+    Seen('gone_solo has no checkpoints now.') and InAudit('checkpoints of gone_solo were 500,100,48;500,100,60') and
+    InAudit('checkpoints of gone_solo were 500,100,60'));
+  Console.Clear;
+  Cmd(3, '/climb_cp clear', 1);
+  Settle;
+  Check('... none are left to ask about', Seen('gone_solo has no checkpoints now.') and not Seen('clear yes'));
+
+  { ---- and those that change a map take its whole name ---- }
+  Console.Clear;
+  Cmd(3, '/climb_type gone_so broken', 1);
+  Cmd(3, '/climb_tier solo 5', 1);
+  Cmd(3, '/climb_ranked Gone_S on', 1);
+  Cmd(3, '/climb_mintime one_so 3', 1);
+  Settle;
+  M := Engine.DB.FindMap('gone_solo', False);
+  Check('a part of the name of a map changes none and names those it fits', (Engine.DB.Maps[M].ClimbType = 0) and
+    (Engine.DB.Maps[M].ClimbTier = 0) and (Engine.DB.Maps[M].ClimbRanked = 0) and (Engine.DB.Maps[M].ClimbMinTicks = 0) and
+    (SeenCount('nothing changed. Type the whole name.') = 4) and (SeenCount('Did you mean: gone_solo') = 4));
+  Console.Clear;
+  Cmd(3, '/climb_type gone_nowhere broken', 1);
+  Cmd(3, '/climb_mintime gone_nowhere 3', 1);
+  Cmd(3, '/climb_tier GONE_SOLO 5', 1);
+  Cmd(3, '/climb_mintime Gone_Solo 3', 1);
+  Settle;
+  Check('... one that fits none is no map yet, small and big letters are the same',
+    (SeenCount('No map "gone_nowhere" in the statistics yet') = 2) and (Engine.DB.Maps[M].ClimbTier = 5) and
+    (Engine.DB.Maps[M].ClimbMinTicks = 180));
+  Cmd(3, '/climb_tier gone_solo 0', 1);
+  Cmd(3, '/climb_mintime gone_solo 0', 1);
+  Settle;
+  Leave(3);
+
+  Change('gone_team');
+  Cmd(1, '/climb_type gone_team coop', 1);
+  Settle;
+  X := Together(1000);
+  Y := Together(900);
+  Z := Together(800);
+  Check('a squad: the middle run deleted, the last one keeps what was before it', Web(Y, 'delete') and
+    (Engine.DB.Climb.Run(Z)^.Squad[0].PrevTicks = 1000) and (Engine.DB.Climb.Run(Z)^.Squad[0].PrevRun = X) and
+    (Engine.DB.Climb.Run(Z)^.Squad[1].PrevTicks = 1000) and (Engine.DB.Climb.Run(Z)^.Squad[1].PrevRun = X));
+  Check('every member reads of it', Seen(Format('1|1|Your run #%d on gone_team (0:15.000) was deleted by an admin - ' +
+    'your COOP best is 0:13.333 now.', [Y])) and Seen(Format('1|2|Your run #%d on gone_team (0:15.000) was deleted', [Y])));
+  Check('the first finish of a coop map is its capper''s', FirstOf('gone_team') = Sven);
+  Y := Together(700, True);
+  When := FirstDate('gone_team');
+  Check('a squad: the oldest deleted, then the last: no time of it comes back', Web(X, 'delete') and
+    (FirstOf('gone_team') = Sven) and (FirstDate('gone_team') = When) and Web(Z, 'delete') and
+    NoTime(CoopOf('S3102', 'gone_team')) and (CoopOf('S3101', 'gone_team')^.BestTicks = 700));
+  Check('... and Rita, who captured alone later, is the first', (FirstOf('gone_team') = Rita) and
+    (FirstDate('gone_team') = Engine.DB.Climb.Run(Y)^.Date));
+  Check('her run deleted as well: nothing is left', Web(Y, 'delete') and NoTime(CoopOf('S3101', 'gone_team')) and
+    (FirstOf('gone_team') = 0));
+
+  { ---- the first finish of a map ---- }
+  Change('first_one');
+  X := Finish(1, 1000);
+  Y := Finish(2, 1100);
+  Check('Rita is the first', (FirstOf('first_one') = Rita) and Pioneer('S3101') and not Pioneer('S3102'));
+  Check('her run rejected: the next one that counts is the first', Web(X, 'reject', 'through' + #10 + ' the wall') and
+    (FirstOf('first_one') = Sven) and (FirstDate('first_one') = Engine.DB.Climb.Run(Y)^.Date) and
+    not Pioneer('S3101') and Pioneer('S3102'));
+  Check('... she reads it with the reason, nobody else does', Seen(Format('1|1|Your run #%d on first_one (0:16.667) was ' +
+    'rejected - you have no PURE time there now.', [X])) and Seen('1|1|Reason: through the wall') and not Seen('1|2|'));
+  Announce(1);
+  Check('approved again: she is the first again', Web(X, 'approve') and (FirstOf('first_one') = Rita) and
+    (FirstDate('first_one') = Engine.DB.Climb.Run(X)^.Date) and Pioneer('S3101') and not Pioneer('S3102'));
+  Check('... a record everybody hears of needs no line of its own', Seen(Format('%d|0|Approved #%d', [ACT_BROADCAST, X])) and
+    not Seen('Your run'));
+  Check('the second run rejected and approved again changes nothing', Web(Y, 'reject') and (FirstOf('first_one') = Rita) and
+    Web(Y, 'approve') and (FirstOf('first_one') = Rita));
+  Check('... an approval nobody else hears of is told to the runner', not Seen(Format('%d|0|Approved', [ACT_BROADCAST])) and
+    Seen(Format('1|2|Your run #%d on first_one (0:18.333) was approved.', [Y])));
+  Announce(2);
+  Check('... and one everybody hears of is not told twice', Web(Y, 'reject') and Web(Y, 'approve') and
+    Seen(Format('%d|0|Approved #%d', [ACT_BROADCAST, Y])) and not Seen('Your run'));
+  Check('deleted: the runner reads of the deletion', Web(X, 'delete') and (FirstOf('first_one') = Sven) and
+    Seen(Format('1|1|Your run #%d on first_one (0:16.667) was deleted by an admin - you have no PURE time there now.', [X])) and
+    not Seen('Reason') and not Seen('was rejected'));
+  Check('no run left: nobody is the first', Web(Y, 'delete') and (FirstOf('first_one') = 0) and
+    (FirstDate('first_one') = 0) and not Pioneer('S3102'));
+  X := Finish(1, 1050);
+  Check('... and the next finish is it', (FirstOf('first_one') = Rita) and Seen('Rita is the first ever to finish first_one!'));
+  Y := Finish(2, 1100);
+  When := FirstDate('first_one');
+  Z := Finish(1, 1000);
+  Check('the first with another time that counts stays the first', Web(X, 'reject') and (FirstOf('first_one') = Rita) and
+    (FirstDate('first_one') = When) and Pioneer('S3101'));
+
+  { ---- a slower finish ---- }
+  Z := Finish(1, 1300);
+  Check('slower than the best and than the second: the place that stays', Seen(Format('- your best is 0:16.667 (+5.000) - ' +
+    'run #%d, you stay #1 of 2.', [Z])) and (Pos('PB 0:16.667 (+5.000)  #1/2', Notes.Text) > 0));
+  Check('... and the others read no place', Seen('Rita finished in 0:21.667') and not Seen('0:21.667 (#'));
+  Finish(2, 1080);
+  Check('a personal best with its place as before', Seen(', #2 of 2.') and Seen('Sven finished in 0:18.000 (#2)'));
+
+  { ---- an approved run that has to wait after all ---- }
+  Y := Finish(2, 1070);
+  Check('returned to review: its runner reads it', Web(Y, 'recheck') and
+    Seen(Format('1|2|Your run #%d on first_one (0:17.833) waits for a check: it counts, marked ?, until then.', [Y])) and
+    not Seen('1|1|Your run'));
+  Y := Finish(2, 1060);
+  Console.Clear;
+  Ev := NewEvent(zeClimb);
+  Ev.I[0] := CL_TAPE;
+  Ev.I[1] := Y;
+  Ev.S1 := FramesText(1060, 5000, 600, 400);
+  Push(Ev);
+  Settle;
+  Check('a jump on the tape: so does this one', (Engine.DB.Climb.Run(Y)^.Status = CLIMB_PENDING) and
+    Seen(Format('1|2|Your run #%d on first_one (0:17.667) waits for a check', [Y])));
+  { a folder in the place of the replay: it cannot be written, and a record without a replay waits }
+  X := Finish(1, 900);
+  ForceDirectories(Engine.ClimbReplayFile(X));
+  Console.Clear;
+  Ev.I[1] := X;
+  Ev.S1 := FramesText(900, 5000, -1, 0);
+  Push(Ev);
+  for k := 1 to 100 do
+  begin
+    Later(6);
+    if Engine.DB.Climb.Run(X)^.Status = CLIMB_PENDING then
+      Break;
+    Sleep(50);
+  end;
+  Check('a record whose replay cannot be written: and this one', (Engine.DB.Climb.Run(X)^.Status = CLIMB_PENDING) and
+    Seen(Format('1|1|Your run #%d on first_one (0:15.000) waits for a check', [X])));
+  RemoveDir(Engine.ClimbReplayFile(X));
+
+  { ---- accounts that are merged, get another number or go ---- }
+  Leave(1);
+  Settle;
+  Join(1, 'Timo', 'S3103', TEAM_ALPHA);
+  Change('first_two');
+  Timo := Prof('S3103')^.ID;
+  Finish(1, 1000);
+  Leave(1);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('the first of a map is merged into another account', FirstOf('first_two') = Timo);
+    Engine.DB.MergeProfile(Engine.DB.IndexOfId(Rita), Engine.DB.IndexOfId(Timo), 1000);
+    Check('... which is the first now', FirstOf('first_two') = Rita);
+    Engine.DB.ChangeProfileId(Engine.DB.IndexOfId(Rita), 90001);
+    Check('another number of the account: the first finishes follow', (FirstOf('first_two') = 90001) and
+      (FirstOf('first_one') = 90001) and (Prof('S3101')^.ID = 90001));
+    { a first finish from before the runs were kept, of an account that is gone }
+    M := Engine.DB.FindMap('first_old', True);
+    Engine.DB.Maps[M].ClimbFirstId := 90002;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Join(1, 'Ulla', 'S3104', TEAM_ALPHA);
+  Change('first_three');
+  X := Finish(1, 900);
+  Finish(2, 1000);
+  Leave(1);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    T := TimeOf('S3104', 'first_three');
+    U := TimeOf('S3102', 'first_three');
+    Check('Ulla holds the record, Sven the second place', (T^.Rank = 1) and (U^.Rank = 2) and
+      (FirstOf('first_three') = Prof('S3104')^.ID));
+    When := U^.Points;
+    Name := Engine.ClimbRunDemoFile(X);
+    Touch(Engine.ClimbReplayFile(X));
+    Touch(Name);
+    { as the exchange with a shared database removes an account another server deleted }
+    Engine.DB.DeleteProfile(Engine.DB.IndexOfSteam('S3104'));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  for k := 1 to 40 do
+  begin
+    Later(60);
+    if not FileExists(Name) then
+      Break;
+    Sleep(50);
+  end;
+  U := TimeOf('S3102', 'first_three');
+  R := Engine.DB.Climb.Run(U^.BestRun);
+  Check('her account goes: Sven has the record, its points and the first finish', (U^.Rank = 1) and (U^.Points > When) and
+    (FirstOf('first_three') = Sven) and (FirstDate('first_three') = R^.Date));
+  Check('... all counted again once', not Engine.DB.Climb.NeedRescore);
+  Check('... and her replay and demo are deleted', not FileExists(Engine.ClimbReplayFile(X)) and not FileExists(Name));
+  Check('a map without a run keeps the number', FirstOf('first_old') = 90002);
+end;
+
 procedure TestWebReviewPolicy(const Root: AnsiString);
 var
   I, First, Second, Anchor, M: LongInt;
@@ -3105,8 +3875,8 @@ begin
     Seen('The PURE climb ranking has ') and Seen(' places.'));
 end;
 
-{ 7.9.0, the audit of the commands: a climb server that does not count combat answers with the climb ranking and the
-  numbers of climbing (Alice, Bob, Carl and Dave are on the server; Dave has a SAVE record only) }
+{ the commands of a climb server that does not count combat: the climb ranking and the numbers of climbing (Alice, Bob,
+  Carl and Dave are on the server; Dave has a SAVE record only) }
 procedure TestAudit790Commands;
 begin
   Console.Clear;
@@ -3162,6 +3932,33 @@ begin
   Settle;
   Check('7.9.0 CMD-13: !topby climbpoints - the columns of !climbtop, nobody without climb points',
     Seen('Maps    Records') and not Seen('Rating') and not Seen('Dave'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby kills', 1);
+  Settle;
+  Check('!topby kills where only climbing counts: no list of zeros',
+    Seen('This server counts climbing: !topby climbpoints, !climbtop.') and not Seen('Top by'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby achievements;kills', 1);
+  Settle;
+  Check('... what an account has there without a fight is listed', Seen('Top by Achiev > Kills') and Seen('1    Bob'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby badges', 1);
+  Settle;
+  Check('... without the accounts that have none of it', Seen('Nobody has any yet.'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby ach', 1);
+  Settle;
+  Check('... next to the columns of !climbtop', Seen('ClimbPts') and Seen('Maps    Records') and not Seen('Rating'));
+  Console.Clear;
+  Sleep(1100);
+  Cmd(3, '!topby help', 1);
+  Settle;
+  Check('... and the help names what there is', Seen('[Climb] climbpoints') and Seen('achievements, badges') and
+    not Seen('[Core & Rating]') and not Seen('[Weapons]'));
   Console.Clear;
   Sleep(1100);
   Cmd(3, '!topday', 1);
@@ -3462,7 +4259,106 @@ begin
   Check('7.9.0 CMD-05: !topmonth counts from the first of the month', MonthOk);
 end;
 
-{ 7.9.0 (review U-03): "rank" of the players of climb.json is the place on !climbtop - the place ClimbAccountRank gives
+{ /removeolderthan says before /yes how many runs and records of maps go with the accounts }
+procedure TestRemovedClimbers;
+var
+  Before, After: TStringList;
+  k, RunsBefore, RunsAfter, Lost: LongInt;
+  Ev: TZSEvent;
+  Said: AnsiString;
+
+  { the runs, and the record of every map with a time in every mode }
+  function Count(Into: TStringList): LongInt;
+  var
+    i: LongInt;
+    T: PClimbTime;
+    Board: TIntArray;
+  begin
+    Into.Clear;
+    Into.Sorted := True;
+    Into.Duplicates := dupIgnore;
+    Result := 0;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      for i := 1 to Engine.DB.Climb.NextRunId - 1 do
+        Inc(Result, Ord(Engine.DB.Climb.Run(i) <> nil));
+      for i := 0 to Engine.DB.Climb.Places - 1 do
+      begin
+        T := Engine.DB.Climb[i];
+        if (T = nil) or (T^.AccountId = 0) then
+          Continue;
+        Board := Engine.DB.Climb.Board(T^.MapName, T^.Mode);
+        if Length(Board) > 0 then
+          Into.Add(Format('%s|%d|%d|%d', [LowerCase(T^.MapName), T^.Mode, Engine.DB.Climb[Board[0]]^.BestTicks,
+            Engine.DB.Climb[Board[0]]^.BestRun]));
+      end;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+  procedure Command(const Text: AnsiString);
+  begin
+    Console.Clear;
+    Ev := NewEvent(zeCommand);
+    Ev.S1 := Text;
+    Ev.I[0] := SRC_CONSOLE;
+    Ev.I[1] := 1;
+    Push(Ev);
+    Settle;
+  end;
+
+begin
+  for k := 1 to MAX_PLAYERS do
+    if Engine.Live[k].Active then
+    begin
+      ClimbLiveForget(k);
+      Ev := NewEvent(zeLeave);
+      Ev.Slot := k;
+      Push(Ev);
+    end;
+  Settle;
+  Before := TStringList.Create;
+  After := TStringList.Create;
+  try
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.Cfg.AdminConfirmPassword := 'secret';
+      { every account but those of three climbers with the fewest numbers }
+      for k := 3 to Engine.DB.ProfileCount - 1 do
+        if Engine.DB.Valid(k) then
+        begin
+          Engine.DB.Profiles[k]^.LastPlayedTime := Now - 400;
+          Engine.DB.Profiles[k]^.ProtectionDays := 0;
+        end;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+    RunsBefore := Count(Before);
+    Command('/removeolderthan 365');
+    Said := Console.Text;
+    Command('/yes secret');
+    for k := 1 to 200 do
+    begin
+      if Engine.Pending.Kind = 0 then
+        Break;
+      Sleep(50);
+    end;
+    Settle;
+    RunsAfter := Count(After);
+    Lost := 0;
+    for k := 0 to Before.Count - 1 do
+      Inc(Lost, Ord(After.IndexOf(Before[k]) < 0));
+    Check('/removeolderthan on a climb server: the runs and the records that go are said before', (RunsAfter > 0) and
+      (RunsBefore > RunsAfter) and (Lost > 0) and (Pos(Format('Their climb times go with them: %d runs with their ' +
+      'replays, %d records of maps.', [RunsBefore - RunsAfter, Lost]), Said) > 0));
+  finally
+    Before.Free;
+    After.Free;
+  end;
+end;
+
+{ "rank" of the players of climb.json is the place on !climbtop - the place ClimbAccountRank gives
   every account with PURE points, 0 for one with SAVE points only (an account of its own with a SAVE record on a map of
   its own) }
 procedure TestAudit790ClimbJson(const Root: AnsiString);
@@ -3491,10 +4387,7 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
-  Cmd(1, '/zs_export', 1);
-  Settle;
-  Sleep(800);
-  Text := FileText(Root + PathDelim + 'nickreg' + PathDelim + 'climb.json');
+  Text := NewClimbJson(Root);
   Ok := Text <> '';
   SaveOnly := False;
   Ranked := 0;
@@ -3558,6 +4451,7 @@ var
 begin
   TestRecord;
   TestTable;
+  TestLoss;
   TestWebFrameCadence;
   TestTrailLookup;
   TestLive;
@@ -3810,6 +4704,9 @@ begin
   { [MySQL] WebLiveChat: the public chat goes to the live sample, team chat and commands never }
   ChatSample := Engine.PublicLiveJson;
   Check('the live sample has no chat while WebLiveChat is off', Pos('"chat"', ChatSample) = 0);
+  Check('the live sample of a climb server: no teams, kills and deaths', (Pos(',"mode":3,', ChatSample) > 0) and
+    (Pos('"players":[{', ChatSample) > 0) and (Pos('"team"', ChatSample) = 0) and (Pos('"kills"', ChatSample) = 0) and
+    (Pos('"deaths"', ChatSample) = 0));
   Say(1, 'hello <b>world</b>');
   Settle;
   Check('a chat line with WebLiveChat off is not kept', Pos('hello', Engine.PublicLiveJson) = 0);
@@ -4750,10 +5647,7 @@ begin
   end;
 
   { climb.json with the export }
-  Cmd(1, '/zs_export', 1);
-  Settle;
-  Sleep(800);
-  JsonText := FileText(Root + PathDelim + 'nickreg' + PathDelim + 'climb.json');
+  JsonText := NewClimbJson(Root);
   Check('climb.json: the maps, the times, the runs that wait', (Pos('"name": "climb_one"', JsonText) > 0) and
     (Pos('"time": "0:40.000"', JsonText) > 0) and (Pos('"pending": [', JsonText) > 0) and (Pos('"mode": "save"', JsonText) > 0));
   { the geometry of a map the server has, for the website: nickreg/climb/maps/<map>.json and the copy }
@@ -5308,6 +6202,9 @@ begin
   TestWebReviewPolicy(Root);
   TestClimbWords;
   TestNewcomer;
+  TestDecidedRuns;
+  TestReplayFiles;
+  TestRemovedClimbers;
   Engine.Free;
   Console.Free;
 

@@ -26,21 +26,23 @@ unit zs_fight;
     and a bullet slowed by a body it went through or a wall it glanced off reads as a longer shot.
     None for bullets too slow for their gravity (the Spas-12), explosions, flames, blades and a
     thrown knife;
-  - flight time: from the distance and the bullet speed of the weapon, with the drag of Soldat's
-    bullets, or the ticks the estimate above counted; none for what does not fly straight
-    (explosions, flames, a thrown knife);
+  - flight time: with the reading of the bullets ([Bridges] MemoryReads) the ticks since the bullet
+    was made - for a grenade from the throw to the blast; without it from the distance and the
+    bullet speed of the weapon, with the drag of Soldat's bullets, or the ticks the estimate above
+    counted, and none for what does not fly straight (explosions, a thrown knife). Never for flames
+    and blades;
   - speed: of the one who was hit - the player himself or the one he hit -, from his velocity at
     the hit, which main.pas sends with it;
   - dodge: an estimate from the flight time and that speed: under LF_REACT_SECONDS nobody reacts,
     up to LF_HARD_SECONDS it is hard, a longer flight gave a chance; standing still is said. Blades,
     explosions, flames and thrown knives get none.
 
-  7.12.0 (the fight log, zs_fightlog): an entry also keeps the account of the other player as it was
+  For the fight log (zs_fightlog) an entry also keeps the account of the other player as it was
   when the entry was made (OtherId), so a player who left or whose slot somebody else took is still
   known; a record keeps the accounts of the victim, the killer and the players who got an assist, the
   points the death cost and won, and whether it counted. A closed record goes to the fight log when
   [FightLog] wants it - also when the victim leaves, the tick counter starts again or the server
-  stops. !lastfight shows what it showed before. }
+  stops. }
 
 {$mode objfpc}{$H+}
 
@@ -409,9 +411,8 @@ begin
   for k := 0 to F.Count - 1 do
   begin
     P := @F.Ring[RingIndex(F, k)];
-    if P^.LastTick < SinceTick then
-      Exit;
-    if (P^.Kind = Kind) and (P^.Other = Other) then
+    { the ring is in the order the entries began: an older one may have had its last hit later }
+    if (P^.LastTick >= SinceTick) and (P^.Kind = Kind) and (P^.Other = Other) then
       Exit(P);
   end;
 end;
