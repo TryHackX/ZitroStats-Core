@@ -5,7 +5,7 @@ program test_mysql;
 
     test_mysql <host> <port> <database> <user> <password>
 
-  It works in its own server id (7777, and 7778 after a reload of the settings) and removes its
+  It works in its own server ids (7777, and 7778 to 7780 after a change of the number) and removes its
   tables at the end. The player-on-map records ([Matrix]) go to zs_player_map_stats: written,
   written again after a game, and a whole pass deletes the rows of records that are gone. A reset of a
   map's statistics from the website (a row of zs_climb_decisions, without [Climb]) is answered, and the
@@ -180,6 +180,21 @@ begin
     L.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
   finally
     L.Free;
+  end;
+end;
+
+{ The number of the server changes only with a restart (the fights that wait are numbered for it), so a reload alone
+  keeps the old one. For the copy the restart is this: the settings are read while the engine already has the new
+  number, the thread made with the old one stops and one with the new one starts. }
+procedure StartAs(const Root: AnsiString; ServerId: LongInt);
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    WriteSettings(Root, ServerId);
+    Engine.Cfg.MySQLServerID := ServerId;
+    Push(NewEvent(zeReloadConfig));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
   end;
 end;
 
@@ -764,17 +779,34 @@ begin
     until (Got = '1') or (MonoMs - T0 > 20000);
     Check('a SteamID longer than its column does not stop the copy', Got = '1');
 
-    { a reload of settings.ini with other [MySQL] settings moves the copy to them: the thread made
-      with the old ones stops and one with the new ones starts }
+    { a reload of settings.ini with another number of the server: the console says that it takes a restart, the copy
+      stays where it is }
+    while Engine.PopAction(Act) do ;
     WriteSettings(Root, 7778);
     Push(NewEvent(zeReloadConfig));
+    T0 := MonoMs;
+    SawFailure := False;
+    repeat
+      Sleep(100);
+      while Engine.PopAction(Act) do
+        if Pos('ServerID, Host, Port or Database changed', Act.Text) > 0 then
+          SawFailure := True;
+    until SawFailure or (MonoMs - T0 > 20000);
+    Sleep(1500);
+    Check('a reload with another ServerID: the console asks for a restart, the copy keeps the old number', SawFailure and
+      (Engine.Cfg.MySQLServerID = 7777) and
+      (Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id = 7778') = '0'));
+
+    { a start with other [MySQL] settings moves the copy to them: the thread made with the old ones stops and one with
+      the new ones starts }
+    StartAs(Root, 7778);
     T0 := MonoMs;
     Rows := 0;
     repeat
       Sleep(250);
       Rows := StrToIntDef(Scalar(C, 'SELECT COUNT(*) FROM zs_players WHERE server_id = 7778'), 0);
     until (Rows >= 3) or (MonoMs - T0 > 20000);
-    Check('a reload with another ServerID moves the copy to it', Rows >= 3);
+    Check('a start with another ServerID moves the copy to it', Rows >= 3);
 
     { [Matrix]: the records went along; then Bob's records go here (a reset of his statistics), and
       the whole pass of the copy that starts again under 7777 deletes the rows of the records that
@@ -792,8 +824,7 @@ begin
       LeaveCriticalSection(Engine.StateLock);
     end;
     Check('Bob had a row before', RowText(C, 7777, BobNo, 'ctf_Ash') <> '');
-    WriteSettings(Root, 7777);
-    Push(NewEvent(zeReloadConfig));
+    StartAs(Root, 7777);
     T0 := MonoMs;
     repeat
       Sleep(250);
@@ -882,8 +913,7 @@ begin
     finally
       LeaveCriticalSection(Engine.StateLock);
     end;
-    WriteSettings(Root, 7779);
-    Push(NewEvent(zeReloadConfig));
+    StartAs(Root, 7779);
     T0 := MonoMs;
     repeat
       Sleep(200);
@@ -968,8 +998,7 @@ begin
         Engine.DB.CreateProfile('Load' + IntToStr(k), '', '', '', 1000);
       Engine.PerfMirrorSlices := 0;
       Engine.PerfMirrorMaxMicros := 0;
-      WriteSettings(Root, 7780);
-      Push(NewEvent(zeReloadConfig));
+      StartAs(Root, 7780);
     finally
       LeaveCriticalSection(Engine.StateLock);
     end;

@@ -20,8 +20,8 @@ function network_page(string $page): void
     if ($page === 'weapons') { network_weapons(); return; }
     $titles = ['home'=>'network_all', 'maps'=>'nav_maps', 'recent'=>'nav_recent', 'search'=>'search'];
     if (!isset($titles[$page])) { page_error(404,t('not_found')); return; }
-    page_head(t($titles[$page]),$page);
-    // 7.12.4: the link to the map rotation in the title row (it stood glued to the switch of the seconds)
+    page_head(t($titles[$page]),$page,$page === 'home' ? servers_description(array_column(selected_servers(),'name')) : '');
+    // the link to the map rotation in the title row
     echo page_title('<h1>'.h($page === 'home' && server_scope_param() !== 'all' ? t('select_servers') : t($titles[$page])).'</h1>',
         $page === 'home' ? rotation_link() : '');
     $find = get_str('q',64);
@@ -68,7 +68,7 @@ function network_page(string $page): void
         }
         echo '</div></section>';
         echo '<div class="live-servers">';
-        foreach (array_keys(selected_servers()) as $id) echo server_live_card((int)$id);
+        foreach (array_keys(selected_servers()) as $id) echo server_now_html((int)$id);
         echo '</div>';
     } else {
         echo list_search($page,$find,t($page==='maps' ? 'map' : 'search'),['order'=>order_param(table_order(network_map_columns()))]);

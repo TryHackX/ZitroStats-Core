@@ -5,7 +5,7 @@ unit zs_weapons;
 interface
 
 uses
-  SysUtils, Classes, Math, zs_types, zs_util;
+  SysUtils, Classes, zs_types, zs_util;
 
 type
   TWeaponDef = record
@@ -305,30 +305,6 @@ const
   WEAPON_WORD_IDS: array[0..20] of LongInt = (WEP_SOCOM, WEP_DEAGLES, WEP_MP5, WEP_AK74, WEP_AUG,
     WEP_SPAS, WEP_RUGER, WEP_M79, WEP_BARRETT, WEP_MINIMI, WEP_MINIGUN, WEP_KNIFE, WEP_CHAINSAW,
     WEP_LAW, WEP_FLAMER, WEP_BOW, WEP_BOW2, WEP_M2, WEP_FRAG, WEP_CLUSTERNADE, WEP_NONE);
-
-function EditDistance(const A, B: AnsiString): LongInt;
-var
-  Prev, Cur: array of LongInt;
-  i, j, Cost: LongInt;
-begin
-  Prev := nil;
-  Cur := nil;
-  SetLength(Prev, Length(B) + 1);
-  SetLength(Cur, Length(B) + 1);
-  for j := 0 to Length(B) do
-    Prev[j] := j;
-  for i := 1 to Length(A) do
-  begin
-    Cur[0] := i;
-    for j := 1 to Length(B) do
-    begin
-      if A[i] = B[j] then Cost := 0 else Cost := 1;
-      Cur[j] := Min(Min(Prev[j] + 1, Cur[j - 1] + 1), Prev[j - 1] + Cost);
-    end;
-    Prev := Copy(Cur);
-  end;
-  Result := Prev[Length(B)];
-end;
 
 { The weapons a query can mean, as places in WEAPON_WORDS, the strongest way that finds any:
   a whole word, the start of the short name, the start of any word, a part of a word (3 letters

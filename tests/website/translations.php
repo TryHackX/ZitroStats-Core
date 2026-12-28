@@ -1,5 +1,8 @@
 <?php
+// php tests/website/translations.php: every word of the website in English and Polish with the same arguments; a file of
+// words that comes later never replaces a word silently; every constant key the pages ask t() for is a word.
 declare(strict_types=1);
+require __DIR__.'/common.inc';
 require __DIR__.'/../../website/lib/lang.php';
 
 // A translation may reorder positional arguments. Each argument must still have the same type.
@@ -29,35 +32,61 @@ foreach ($keys as $key) {
         throw new RuntimeException("Different format arguments for $key");
     }
 }
-// 7.6.0: array_replace_recursive overwrites an older word without a sound; the words of 7.6.0 add, never replace
-$older = array_replace_recursive(lang_words(), lang_words_more(), lang_words_full(), lang_words_maps58(), lang_words_community(), lang_words_720(),
-    lang_words_730(), lang_words_750(), lang_words_social(), lang_words_751(), lang_words_752(), lang_words_753(), lang_words_754(), lang_words_754w());
-foreach (lang_words_760() as $language => $new) {
-    foreach (array_keys($new) as $key) {
-        if (isset($older[$language][$key])) throw new RuntimeException("7.6.0 overwrites the older $language word $key");
+// array_replace_recursive replaces an older word without a sound, so the text on another page changes unnoticed. The
+// functions in the order of site_translations(); the known second versions, each with the function that has it:
+const WORDS_TWICE = [
+    'lang_words_full' => ['nav_maps'],
+    'lang_words_720' => ['help_cm_group_mods'],
+    'lang_words_730' => ['search_ph'],
+    'lang_words_752' => ['acc_link_help', 'acc_link_bad'],
+    'lang_words_754' => ['mf_col_help', 'mf_help', 'mf_effects', 'mf_lead', 'mf_check_hint', 'mf_link_hint', 'mf_link_q', 'mf_n_only'],
+    'lang_words_761' => ['snd_pre_help'],
+    'lang_words_780' => ['webchat_queued', 'webchat_help', 'chat_lines_help_sent', 'webchat_gap', 'webchat_minute', 'webchat_server_minute', 'webchat_repeat',
+        'snd_ev_comment', 'snd_admin_defaults', 'mail_cat_requests_help'],
+    'lang_words_7121' => ['af_days_since'],
+];
+$web = __DIR__ . '/../../website/';
+check(preg_match('/return array_replace_recursive\((.*?)\);\n/s', aft_source($web . 'lib/lang.php'), $list) === 1, 'the list of site_translations()');
+preg_match_all('/lang_words\w*(?=\(\))/', $list[1], $functions);
+$defined = [];
+foreach (glob($web . 'lib/lang*.php') as $file) {
+    preg_match_all('/^function (lang_words\w*)\(/m', aft_source($file), $found);
+    $defined = array_merge($defined, $found[1]);
+}
+same([], array_diff($defined, $functions[0]), 'every function of words is in the list of site_translations()');
+$older = ['en' => [], 'pl' => []];
+foreach ($functions[0] as $function) {
+    foreach ($function() as $language => $new) {
+        foreach (array_keys(array_intersect_key($new, $older[$language])) as $key) {
+            check(in_array($key, WORDS_TWICE[$function] ?? [], true), "$function replaces the older $language word $key");
+        }
+        $older[$language] += $new;
     }
 }
-// 7.7.0: the same for the words of 7.7.0 (lib/lang_770.php)
-$older = array_replace_recursive($older, lang_words_760(), lang_words_761());
-foreach (lang_words_770() as $language => $new) {
-    foreach (array_keys($new) as $key) {
-        if (isset($older[$language][$key])) throw new RuntimeException("7.7.0 overwrites the older $language word $key");
+// the words of AntiFake start with af_, but for the name of its group in the menu
+foreach (lang_words_antifake() as $new) {
+    foreach (array_keys($new) as $key) check(str_starts_with($key, 'af_') || $key === 'adm_group_antifake', "The AntiFake word $key does not start with af_");
+}
+
+// t('key') and both sides of t($x ? 'a' : 'b'); a key put together in the code ('af_tab_' . $x) is not constant
+$asked = [];
+foreach (array_merge([$web . 'index.php'], glob($web . 'lib/*.php'), glob($web . 'pages/*.php'), glob($web . 'tools/*.php')) as $file) {
+    $tokens = array_values(array_filter(token_get_all(aft_source($file)),
+        static fn($tk): bool => !is_array($tk) || !in_array($tk[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+    foreach ($tokens as $i => $tk) {
+        if (!is_array($tk) || $tk[0] !== T_STRING || $tk[1] !== 't' || $tokens[$i + 1] !== '('
+            || in_array($tokens[$i - 1][0], [T_FUNCTION, T_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) continue;
+        for ($j = $i + 2, $depth = 1; $depth > 0 && !($depth === 1 && $tokens[$j] === ','); $j++) {
+            $part = $tokens[$j];
+            if ($part === '(' || $part === '[') $depth++;
+            elseif ($part === ')' || $part === ']') $depth--;
+            elseif ($depth === 1 && is_array($part) && $part[0] === T_CONSTANT_ENCAPSED_STRING && in_array($tokens[$j - 1], ['(', '?', ':'], true)
+                && in_array($tokens[$j + 1], [')', ',', ':'], true)) $asked[substr($part[1], 1, -1)] = basename($file) . ':' . $part[2];
+        }
     }
 }
-// 7.10.0: the words of AntiFake (lib/lang_antifake.php) add, never replace, and each starts with af_
-$older = array_replace_recursive($older, lang_words_770(), lang_words_mail(), lang_words_780(), lang_words_781(), lang_words_790());
-foreach (lang_words_antifake() as $language => $new) {
-    foreach (array_keys($new) as $key) {
-        if (isset($older[$language][$key])) throw new RuntimeException("AntiFake overwrites the older $language word $key");
-        // the one exception is the label of the menu group, named in PLAN.md 7.1
-        if (strncmp($key, 'af_', 3) !== 0 && $key !== 'adm_group_antifake') throw new RuntimeException("The AntiFake word $key does not start with af_");
-    }
+foreach ($asked as $key => $where) {
+    foreach (['en', 'pl'] as $language) check(isset($words[$language][$key]), "$where asks for $key, which is no $language word");
 }
-// 7.12.2: the words of 7.12.2 (lib/lang_7122.php) add, never replace
-$older = array_replace_recursive($older, lang_words_antifake(), lang_words_fightlog(), lang_words_7121());
-foreach (lang_words_7122() as $language => $new) {
-    foreach (array_keys($new) as $key) {
-        if (isset($older[$language][$key])) throw new RuntimeException("7.12.2 overwrites the older $language word $key");
-    }
-}
-echo count($keys), " translation keys and format arguments matched in English and Polish.\n";
+check(count($asked) > 2000, count($asked) . ' constant keys found in the pages');
+echo count($keys), " translation keys and format arguments matched in English and Polish, ", count($asked), " of them asked for by name.\n";

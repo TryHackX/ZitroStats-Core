@@ -21,6 +21,14 @@ begin
   if Result=0 then Result := CompareValue(X^.Id,Y^.Id);
 end;
 
+{ a run the board of a season or of a period counts: approved, made since Since, on a map that gives points
+  ([Climb] RankedMaps, 7.5.0: a map without points is no part of the season) }
+function TZSEngine.ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
+begin
+  Result := (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0) and (R^.Date>=Since) and
+    ClimbMapScores(DB.FindMap(R^.MapName,False));
+end;
+
 { the board of the approved runs made since Since on the maps that give points: the best run of an account on a map
   and mode, its place among those runs and its value as a time of the boards (ClimbValue) - the season's board, and
   7.9.0 the boards of the day, the week and the month. KeepBest notes the best time of the season of every record
@@ -57,9 +65,7 @@ begin
   try
     for I:=0 to DB.Climb.RunPlaces-1 do begin
       R:=DB.Climb.RunItems[I];
-      { [Climb] RankedMaps (7.5.0): a map without points is no part of the season }
-      if (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0)
-        and (R^.Date>=Since) and ClimbMapScores(DB.FindMap(R^.MapName,False)) then Runs.Add(R);
+      if ClimbRunInPeriod(R,Since) then Runs.Add(R);
     end;
     Runs.Sort(@CompareSeasonRuns);
     if KeepBest then begin FSeasonBest:=nil; SetLength(FSeasonBest,DB.Climb.Places); end;
@@ -125,6 +131,80 @@ begin
   FBoardCache[k].Gen := FClimbScoreGen;
   FBoardCache[k].AtMs := MonoMs;
   FBoardCache[k].Board := Result;
+end;
+
+{ a run counts for its player, a coop run whole for every member of its squad (as the achievement of the records does);
+  a record is a run that was one when it was made (CRF_WR) }
+function TZSEngine.ClimbTotalsSince(Since: TDateTime; Season: Boolean): TClimbTotals;
+var
+  Board: TClimbSeasonEntries;
+  R: PClimbRunRec;
+  { by the index of the account: its row + 1, and the last run counted for it + 1 }
+  Row, Last: TIntArray;
+  k, j, Idx: LongInt;
+
+  procedure Count(Account: LongInt);
+  begin
+    Idx := DB.IndexOfId(Account);
+    if not DB.Valid(Idx) or (Row[Idx] = 0) or (Last[Idx] = k + 1) then
+      Exit;
+    Last[Idx] := k + 1;
+    with Result[Row[Idx] - 1] do
+    begin
+      Inc(Runs);
+      Inc(Ticks, R^.Ticks);
+      if R^.Flags and CRF_WR <> 0 then
+        Inc(Records);
+    end;
+  end;
+
+begin
+  { no season runs: ClimbSeasonBoard has none either, while a month may be kept with the same start }
+  if Season and (not Cfg.SeasonsEnabled or (DB.Server.SeasonId <= 0)) then
+    Exit(nil);
+  for k := 0 to High(FTotalsCache) do
+    if (FTotalsCache[k].AtMs <> 0) and (FTotalsCache[k].Since = Since) and
+       (FTotalsCache[k].Rev = DB.Climb.RunRevision) and (FTotalsCache[k].Gen = FClimbScoreGen) and
+       (MonoMs - FTotalsCache[k].AtMs < 60000) then
+      Exit(FTotalsCache[k].Totals);
+  if Season then
+    Board := ClimbSeasonBoard
+  else
+    Board := ClimbBoardSince(Since);
+  Result := nil;
+  Row := nil;
+  Last := nil;
+  SetLength(Result, Length(Board));
+  SetLength(Row, DB.ProfileCount);
+  SetLength(Last, DB.ProfileCount);
+  for k := 0 to High(Board) do
+  begin
+    Result[k].Id := Board[k].Id;
+    Result[k].Name := Board[k].Name;
+    Result[k].Points := Board[k].Points;
+    Result[k].Results := Board[k].Results;
+    Idx := DB.IndexOfId(Board[k].Id);
+    if DB.Valid(Idx) then
+      Row[Idx] := k + 1;
+  end;
+  for k := 0 to DB.Climb.RunPlaces - 1 do
+  begin
+    R := DB.Climb.RunItems[k];
+    if not ClimbRunInPeriod(R, Since) then
+      Continue;
+    if (R^.Mode = CLIMB_COOP) and (Length(R^.Squad) > 0) then
+      for j := 0 to High(R^.Squad) do
+        Count(R^.Squad[j].AccountId)
+    else
+      Count(R^.AccountId);
+  end;
+  k := FTotalsNext;
+  FTotalsNext := (FTotalsNext + 1) mod Length(FTotalsCache);
+  FTotalsCache[k].Since := Since;
+  FTotalsCache[k].Rev := DB.Climb.RunRevision;
+  FTotalsCache[k].Gen := FClimbScoreGen;
+  FTotalsCache[k].AtMs := MonoMs;
+  FTotalsCache[k].Totals := Result;
 end;
 
 function TZSEngine.ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;

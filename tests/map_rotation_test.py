@@ -9,9 +9,11 @@ import struct
 import sys
 import tempfile
 import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from map_assets import clean_pms, inspect_zip, pms
@@ -50,6 +52,10 @@ def scenery_map(used, unused=(), texture=b'a.png'):
     table=b''.join(bytes([len(n)])+n+bytes(54-len(n)) for n in names)
     return (bytes(data)+struct.pack('<i',1)+bytes(tri)+struct.pack('<iiH',100,0,0)+struct.pack('<i',len(names))+props
             +struct.pack('<i',len(names))+table+struct.pack('<iii',0,0,0))
+
+
+class Killed(BaseException):
+    """The worker ends in the middle of a job: no handler of the worker sees it."""
 
 
 class RotationTests(unittest.TestCase):
@@ -327,6 +333,64 @@ class RotationTests(unittest.TestCase):
         self.worker.jobs()
         self.assertFalse(work.exists())
         self.assertTrue((self.state/'jobs'/('7'*32+'.json')).is_file())
+        self.assertEqual(list((self.state/'cache').glob('again-*')),[])
+
+    def kill_twice(self,**job):
+        """The job stops the worker at its first and at its second try; the next start of the worker follows."""
+        (self.state/'inbox'/(job['id']+'.json')).write_text(json.dumps(job))
+        for _ in range(2):
+            with patch.object(Worker,'apply',side_effect=Killed), self.assertRaises(Killed):
+                Worker(self.root,self.state).jobs()
+            self.assertTrue((self.state/'inbox'/(job['id']+'.work')).is_file())
+        self.worker.jobs()
+        self.assertEqual([p.name for p in (self.state/'inbox').iterdir() if p.suffix!='.zip']+list((self.state/'cache').glob('again-*')),[])
+        return json.loads((self.state/'jobs'/(job['id']+'.json')).read_text())
+
+    def test_a_job_that_stops_the_worker_twice_is_given_up(self):
+        for number,action in (('1','inspect'),('2','install')):
+            with self.subTest(action=action):
+                path=self.package([('maps/new.pms',map_bytes())],number)
+                result=self.kill_twice(id=path.stem,action=action,ref=path.stem,maps={'new':'files'})
+                self.assertEqual((result['status'],result['message']),('error','The worker was stopped twice while doing this'))
+                self.assertFalse(path.exists())
+                review=self.review(path)
+                self.assertEqual((review['status'],review['error'],review['maps']),('invalid','The check was stopped twice',[]))
+        self.assertFalse((self.root/'maps/new.pms').exists())
+        # an approval keeps the package and its review: a moderator resumes a started installation
+        path=self.package([('maps/new.pms',map_bytes())],'3')
+        self.inspect(path)
+        record=self.state/'reviews'/(path.stem+'.json')
+        record.write_text(json.dumps(dict(self.review(path),installing='4'*32)))
+        self.assertEqual(self.kill_twice(id='4'*32,action='approve',ref=path.stem)['status'],'error')
+        self.assertEqual((self.review(path)['status'],self.review(path)['installing']),('pending','4'*32))
+        self.worker.apply(dict(action='approve',id='5'*32,ref=path.stem))
+        self.assertEqual(self.review(path)['status'],'approved')
+
+    def test_a_file_longer_than_its_header_says_takes_no_memory(self):
+        """The first bytes are the map the header promises, 100 MB of zeros follow: nobody unpacks them."""
+        data,name=map_bytes(),b'maps/new.pms'
+        packer=zlib.compressobj(9,zlib.DEFLATED,-15)
+        packed=packer.compress(data)+b''.join(packer.compress(bytes(1<<20)) for _ in range(100))+packer.flush()
+        sizes=struct.pack('<3I2H',zlib.crc32(data),len(packed),len(data),len(name),0)
+        local=struct.pack('<4s5H',b'PK\3\4',20,0,8,0,33)+sizes+name+packed
+        central=struct.pack('<4s6H',b'PK\1\2',20,20,0,8,0,33)+sizes+struct.pack('<3H2I',0,0,0,0,0)+name
+        path=self.state/'inbox'/('1'*32+'.zip')
+        path.write_bytes(local+central+struct.pack('<4s4H2IH',b'PK\5\6',0,0,1,1,len(central),len(local),0))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(self.inspect(path)['status'],'pending')
+        self.worker.apply(dict(action='approve',id='2'*32,ref=path.stem))
+        self.assertLess(tracemalloc.get_traced_memory()[1],10<<20)
+        self.assertEqual((self.root/'maps/new.pms').read_bytes(),data)
+
+    def test_only_the_usual_ways_of_packing_are_read(self):
+        # zipfile unpacks bzip2 and LZMA without a limit, whatever the header says
+        self.assertEqual(self.inspect(self.package([('maps/stored.pms',map_bytes())],'1',zipfile.ZIP_STORED))['status'],'pending')
+        for number,method in (('2',zipfile.ZIP_BZIP2),('3',zipfile.ZIP_LZMA)):
+            path=self.package([('maps/new.pms',map_bytes())],number,method)
+            with self.assertRaisesRegex(ValueError,'Unsupported ZIP compression'):
+                self.worker.apply(dict(action='inspect',id=path.stem))
+            self.assertEqual(self.review(path)['status'],'invalid')
 
     def test_web_chat_lines_reach_the_game_folder_and_leave_no_result(self):
         """7.3.0: a line of the website's chat becomes webchat-<ms>-<id>.txt beside the library (name, text, UTF-8);

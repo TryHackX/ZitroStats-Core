@@ -50,6 +50,19 @@ check($ok($zipOf('none.zip', ['README.txt' => 'x', 'maps/' => ''])) !== '', 'a Z
 $many = [];
 for ($i = 0; $i < 17; $i++) $many["maps/m$i.pms"] = 'pms';
 check($ok($zipOf('many.zip', $many)) !== '', 'more than 16 maps are refused');
+$path = $dir . '/bzip2.zip';
+$zip = new ZipArchive();
+$zip->open($path, ZipArchive::CREATE);
+$zip->addFromString('maps/a.pms', str_repeat('pms', 100));
+if (ZipArchive::isCompressionMethodSupported(ZipArchive::CM_BZIP2) && $zip->setCompressionName('maps/a.pms', ZipArchive::CM_BZIP2) && $zip->close()) {
+    check(str_contains($ok($path), 'ordinary ZIP'), 'a ZIP packed another way is refused at once, the reason says how to pack it');
+} else {
+    echo "skipped: this PHP packs no bzip2\n";
+}
+$GLOBALS['ZS_LANG'] = 'pl';
+foreach (['Unsupported ZIP compression', 'The check was stopped twice', 'The worker was stopped twice while doing this'] as $error) {
+    check(map_check_error_text($error) !== $error, "in Polish: $error");
+}
 array_map('unlink', glob($dir . '/*'));
 rmdir($dir);
 

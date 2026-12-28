@@ -41,27 +41,29 @@ function community_defaults(): array
         'detect'=>true, 'detect_short_min'=>15, 'detect_short_count'=>20, 'detect_long_hours'=>24, 'detect_long_count'=>60,
         'detect_share'=>85, 'detect_action'=>'hold', 'hold_hours'=>24,
         'mod_block'=>true, 'mod_max_days'=>7,
-        // 7.2.0: the players' requests (lib/requests.php), who decides them and the notifications
+        // the players' requests (lib/requests.php), who decides them and the notifications
         'req_rotation'=>true, 'req_unrotate'=>true, 'req_coop'=>true, 'req_day'=>10, 'req_open'=>20, 'mod_rotation'=>true, 'mod_coop'=>false, 'notify'=>true,
-        // 7.5.0: the members' lists of maps (lib/lists.php); the game reads the public ones with [MapVote] ListCommands
+        // the members' lists of maps (lib/lists.php); the game reads the public ones with [MapVote] ListCommands
         'lists_enabled'=>true, 'lists_max'=>30, 'list_items_max'=>300, 'lists_day'=>20, 'list_pins_max'=>200, 'list_zip'=>true,
-        // 7.5.0, second part (lib/social.php): following players, the ratings of lists and of players (on the chosen
-        // servers, after minutes of play there), the difficulty voted by the players and what the moderators decide
+        // the number of the list with the easy maps of the page "Start here" (0 = none)
+        'start_list'=>0,
+        // lib/social.php: following players, the ratings of lists and of players (on the chosen servers, after minutes
+        // of play there), the difficulty voted by the players and what the moderators decide
         'follow'=>true, 'list_rate'=>true, 'player_rate_servers'=>[], 'player_rate_minutes'=>60,
         'tier_votes'=>true, 'tier_min_votes'=>5, 'mod_tier'=>false, 'mod_runs'=>false,
-        // 7.6.0: the editor (lib/richtext.php), comments (lib/comments.php), private messages (lib/messages.php), friends
+        // the editor (lib/richtext.php), comments (lib/comments.php), private messages (lib/messages.php), friends
         // (lib/people.php), reports of comments and messages (lib/content_reports.php) and the pulse of the signed-in pages
         'rt_formats'=>'both', 'rt_default'=>'bbcode', 'rt_preview_min'=>30,
         'cmt_maps'=>true, 'cmt_runs'=>true, 'cmt_guests_read'=>true, 'cmt_max'=>1000, 'cmt_lines'=>20, 'cmt_links'=>3, 'cmt_depth'=>3,
         'cmt_per_page'=>20, 'cmt_edit_min'=>15, 'cmt_delete_min'=>60, 'cmt_hour'=>30, 'cmt_votes'=>true, 'cmt_sort'=>'best',
         'cmt_premod'=>false, 'cmt_new_days'=>3, 'cmt_mod'=>true,
-        // 7.15.1: a comment with a link to another site waits for a look of the moderation (it shows at once)
+        // a comment with a link to another site waits for a look of the moderation (it shows at once)
         'cmt_link_check'=>true,
         'pm_enabled'=>true, 'pm_who'=>'friends', 'pm_day'=>50, 'pm_max'=>4000, 'pm_links'=>10, 'pm_new_hour'=>8, 'pm_new_day'=>20,
         'pm_net_hour'=>240, 'pm_live'=>'10', 'pm_typing'=>true, 'pm_archive_returns'=>true, 'pm_trash_days'=>30, 'live_seconds'=>'60',
         'fr_enabled'=>true, 'fr_max'=>500, 'fr_day'=>50,
         'crep_comments'=>true, 'crep_messages'=>true, 'crep_hour'=>20, 'crep_mod_messages'=>false,
-        // 7.13.0: the members' proposals of teleports and launch pads (lib/tele.php): one daily and one open limit for
+        // the members' proposals of teleports and launch pads (lib/tele.php): one daily and one open limit for
         // the kinds tele and telefix together, and the drafts a member keeps
         'tele_on'=>true, 'tele_day'=>5, 'tele_open'=>20, 'tele_drafts'=>10,
     ];
@@ -76,7 +78,7 @@ function community_ranges(): array
         'detect_short_min'=>[1, 240], 'detect_short_count'=>[3, 1000], 'detect_long_hours'=>[1, 168], 'detect_long_count'=>[3, 10000],
         'detect_share'=>[50, 100], 'hold_hours'=>[1, 720], 'mod_max_days'=>[1, 365],
         'req_day'=>[1, 1000], 'req_open'=>[1, 1000],
-        'lists_max'=>[1, 500], 'list_items_max'=>[10, 2000], 'lists_day'=>[1, 1000], 'list_pins_max'=>[10, 5000],
+        'lists_max'=>[1, 500], 'list_items_max'=>[10, 2000], 'lists_day'=>[1, 1000], 'list_pins_max'=>[10, 5000], 'start_list'=>[0, 999999999],
         'player_rate_minutes'=>[0, 6000], 'tier_min_votes'=>[2, 100],
         'rt_preview_min'=>[5, 300], 'cmt_max'=>[50, 10000], 'cmt_lines'=>[3, 200], 'cmt_links'=>[0, 20], 'cmt_depth'=>[0, 8],
         'cmt_per_page'=>[5, 100], 'cmt_edit_min'=>[0, 1440], 'cmt_delete_min'=>[0, 1440], 'cmt_hour'=>[1, 1000], 'cmt_new_days'=>[0, 90],
@@ -574,9 +576,8 @@ function community_map_name(int $sid, string $map): ?string
     $known = registered_map_names($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null;
     if ($known !== null) return (string) $known;
     try {
-        foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
-            if (is_array($row) && is_string($row['name'] ?? null) && strcasecmp($row['name'], $map) === 0) return $row['name'];
-        }
+        $listed = rotation_map_name($sid, $map);
+        if ($listed !== null) return $listed;
         $file = asset_name_ok($map . '.pms') && allmaps_visible($sid) ? asset_find('pms', $map . '.pms', $sid) : null;
         if ($file !== null) return pathinfo($file, PATHINFO_FILENAME);
     } catch (Throwable $e) {

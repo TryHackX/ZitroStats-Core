@@ -85,15 +85,16 @@ def check_ratings(pwctl,p,url,sql,dbname,out):
         user2=other.new_page();login_player(user2,url,2);user2.goto(run)
         with user2.expect_navigation():user2.locator('.rating-halves button[value="4"]').click()
         assert user2.locator('#rating').get_attribute('data-mean')=='5'
-        assert user2.locator('.rating-halves [aria-pressed=true]').get_attribute('value')=='4'
+        assert user2.locator('.rating-halves [aria-pressed=true]').get_attribute('data-step')=='4'
     finally:other.close()
     user.reload()
-    assert widget.locator('[aria-pressed=true]').get_attribute('value')=='7'
+    assert widget.locator('.rating-halves [aria-pressed=true]').get_attribute('data-step')=='7'
     assert 'Oceny: 3' in widget.inner_text()
     halves.locator('button[value="9"]').click()
-    user.locator('#rating .rating-halves button[value="9"][aria-pressed=true]').wait_for()
+    user.locator('#rating .rating-halves button[data-step="9"][aria-pressed=true]').wait_for()
     assert 'Oceny: 3' in widget.inner_text()
-    widget.locator('button.rating-remove').click()
+    # the step already given removes the rating
+    halves.locator('button[data-step="9"]').click()
     user.locator('#rating[data-mean="4"]').wait_for()
     assert 'Oceny: 2' in widget.inner_text()
 
@@ -146,7 +147,7 @@ def check_ratings(pwctl,p,url,sql,dbname,out):
     submit_password(user,1,'RatingTest!2026')
     assert user.locator('.note.bad').count()==1
     submit_password(user,1,password)
-    assert user.locator('#rating [aria-pressed=true]').get_attribute('value')=='1'
+    assert user.locator('#rating .rating-halves [aria-pressed=true]').get_attribute('data-step')=='1'
     context.close()
     browser=pwctl.webkit.launch()
     try:
@@ -169,3 +170,8 @@ def check_ratings(pwctl,p,url,sql,dbname,out):
         phone.locator('.rating-wrap').wait_for()
     finally:browser.close()
     print('Ratings: historical vote, verified guest gate, two game accounts on one IP, direct half-stars, average, tooltip, changes, removal, keyboard, native POST, iPhone touch passed.',flush=True)
+
+
+if __name__ == '__main__':
+    print('skipped: a module; a program that sets up a throwaway website and database calls its check_ratings (needs Playwright)')
+    raise SystemExit(2)

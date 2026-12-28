@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.17.0';
+  ZS_VERSION_STR = '7.18.0';
   ZS_API_VERSION = 30;
   ZS_DB_FORMAT = 9;
 
@@ -203,7 +203,8 @@ const
                             is back in its base where he stands ([Climb] RespawnOnCapture) }
 
   { what the climb module of the game thread tells the engine (zeClimb, I[0]) }
-  CL_START = 1;           { the first move after a spawn: the run starts; F[0], F[1] = where }
+  CL_START = 1;           { the first move after a spawn: the run starts; I[1] = the ticks before it that count
+                            as well (the fall from the start), F[0], F[1] = where he was after the spawn }
   CL_RESET = 2;           { R: the run is over, the player starts again }
   CL_DEATH = 3;           { the player died: the run is over (in SAVE mode he goes on from his save) }
   CL_FULLRESET = 4;       { R held: start over, the saves go }
@@ -1217,6 +1218,22 @@ type
     AtMs: Int64;
     Board: TClimbSeasonEntries;
   end;
+  { a climber of such a board with what his approved runs of the period add up to: how many, the records among them and
+    their time in ticks (TZSEngine.ClimbTotalsSince) }
+  TClimbTotal = record
+    Id, Results, Runs, Records: LongInt;
+    Points: Double;
+    Ticks: Int64;
+    Name: AnsiString;
+  end;
+  TClimbTotals = array of TClimbTotal;
+  TClimbTotalsCache = record
+    Since: TDateTime;
+    Rev: QWord;
+    Gen: LongWord;
+    AtMs: Int64;
+    Totals: TClimbTotals;
+  end;
 
   TSeasonArchive = record
     Id: LongInt;
@@ -1238,6 +1255,7 @@ const
   TAG_EXPORT = 7001;
   TAG_SAVE = 7002;
   TAG_EXPORT_DONE = 7003;
+  TAG_VISITS = 7004;      { short-visits.log: only a failure is told }
 
 type
   TTapeFrame = packed record

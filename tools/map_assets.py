@@ -10,8 +10,8 @@ import zipfile
 
 MIB = 1024 * 1024
 FOLDERS = ('maps', 'textures', 'textures/edges', 'scenery-gfx')
-# 7.17.1: the ways of packing a file of a package that are read (7-Zip and other packers may use bzip2 or LZMA)
-COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA)
+# the ways of packing a file of a package that are read: zipfile unpacks bzip2 and LZMA without a limit of memory
+COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 FORMATS = {'.png': 'PNG', '.bmp': 'BMP', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.gif': 'GIF', '.tga': 'TGA'}
 RESERVED = re.compile(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', re.I)
 
@@ -50,6 +50,18 @@ def package_path(raw):
     if folders and folders[-1] in ('textures', 'scenery-gfx'):
         return folders[-1] + '/' + name
     return None
+
+
+def read_entry(archive, name):
+    """The contents of a file of a package (its name or ZipInfo). Never archive.read: it unpacks whatever follows the
+    size the header gives, gigabytes from a small file."""
+    info = archive.getinfo(name) if isinstance(name, str) else name
+    require(info.compress_type in COMPRESSION, 'Unsupported ZIP compression')
+    require(0 < info.file_size <= 16*MIB, 'Empty or oversized file')
+    with archive.open(info) as src:
+        data = src.read(info.file_size+1)
+    require(len(data) == info.file_size, 'Invalid decompressed length')
+    return data
 
 
 def pms(data, strict=False, preview=None):
@@ -273,7 +285,7 @@ def inspect_zip(path, installed):
         require(1<=len(infos)<=768,'Maximum 768 entries')
         if any(entry.orig_filename=='missing-assets.txt' for entry in infos):
             raise ExportWarning('This ZIP contains a missing-assets report. Add its missing files, remove missing-assets.txt and resubmit.')
-        # 7.17.1: where each entry goes (package_path: any letter case, under folders of the pack's own; None: a folder or
+        # where each entry goes (package_path: any letter case, under folders of the pack's own; None: a folder or
         # a file that is no map and no game image, left out and listed instead of refusing the package), and the maps
         # the package holds, which the list of packages shows even when the check refuses it (ValueError.maps)
         places=[]
@@ -292,20 +304,16 @@ def inspect_zip(path, installed):
                 require(raw==entry.filename and len(raw)<=400,'Invalid ZIP path')
                 require(component(name),'Invalid file name')
                 require(mode in (0,stat.S_IFREG) and not entry.flag_bits & 1,'Links and encrypted entries are unsupported')
-                require(entry.compress_type in COMPRESSION,'Unsupported ZIP compression')
                 require(dest.casefold() not in package,'Another file of the package goes to '+dest)
-                require(0<entry.file_size<=16*MIB,'Empty or oversized file')
-                expanded+=entry.file_size
+                data=read_entry(archive,entry)
+                expanded+=len(data)
                 require(expanded<=128*MIB,'Expanded package exceeds 128 MiB')
-                with archive.open(entry) as src:
-                    data=src.read(entry.file_size+1)
-                require(len(data)==entry.file_size,'Invalid decompressed length')
                 clean=None
                 if folder=='maps':
                     require(len(maps)<16,'Maximum 16 maps per submission')
                     meta,deps=pms(data,True)
-                    # the map as it is installed: without the scenery entries none of its props shows (7.4.0) and
-                    # without the bytes after its waypoints (7.17.1)
+                    # the map as it is installed: without the scenery entries none of its props shows and
+                    # without the bytes after its waypoints
                     clean,total,removed=clean_pms(data)
                     if clean is not data:
                         require(pms(clean,True)[1]==deps,'Scenery cleanup changed the map assets')
@@ -325,13 +333,13 @@ def inspect_zip(path, installed):
                             require(decoded_pixels<=128*1024*1024, 'Decoded images exceed the package limit')
                             img.load()
             except Exception as exc:
-                # 7.17.1: the reason names the file it comes from (the website words the reasons it knows)
+                # the reason names the file it comes from (the website words the reasons it knows)
                 error=ValueError(raw[:160]+': '+(str(exc) or type(exc).__name__)[:200])
                 error.maps=found
                 raise error from None
             package[dest.casefold()]=dest
             entries[dest]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
-            # 7.17.1: the file's own place in the ZIP when it goes elsewhere (the installation and the preview read it)
+            # the file's own place in the ZIP when it goes elsewhere (the installation and the preview read it)
             if dest!=raw: entries[dest]['zip']=raw
             if clean is not None and clean is not data:
                 entries[dest].update(clean_bytes=len(clean),clean_sha256=hashlib.sha256(clean).hexdigest())
@@ -348,7 +356,7 @@ def inspect_zip(path, installed):
         used.update(assets)
         # the files of the package the map needs: what installing it alone copies
         details.append(dict(name=name[5:-4],assets=assets,missing=missing,files=[name]+[a for a in assets if a in entries],**meta))
-    # a file no map of the package uses is not installed (7.4.0: listed, no longer a reason to refuse the package)
+    # a file no map of the package uses is not installed (listed, not a reason to refuse the package)
     unused=sorted(set(entries)-used)
     conflicts, changes, updates = [], [], {}
     for name,item in entries.items():
@@ -363,9 +371,9 @@ def inspect_zip(path, installed):
         # maps and must keep their contents. Ignore casing on equivalent files.
         bounded = size <= (8 if name.startswith('maps/') else 16) * MIB
         sha = file_hash(previous) if bounded and (size == item['bytes'] or name.startswith('maps/')) else None
-        # an installed map is the same with or without its unused scenery entries (7.5.2: a file of another size has no
-        # digest here, and an image has no clean one: None matched None, so another image of the same name went in as
-        # the same and kept the installed one without a conflict)
+        # an installed map is the same with or without its unused scenery entries (a file of another size has no
+        # digest here and an image has no clean one: None would match None, and another image of the same name would
+        # pass for the installed one)
         if sha is not None and sha in (item['sha256'], item.get('clean_sha256')):
             continue
         changes.append(name)

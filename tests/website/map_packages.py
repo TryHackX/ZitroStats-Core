@@ -189,3 +189,8 @@ def check_packages(page, url, state, browser):
     assert not errors, errors
     js_off.close()
     guest.close()
+
+
+if __name__ == '__main__':
+    print('skipped: a module; a program that sets up a throwaway website and map rotation calls its check_packages and check_preview (needs Playwright)')
+    raise SystemExit(2)

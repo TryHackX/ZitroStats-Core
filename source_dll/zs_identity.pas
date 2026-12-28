@@ -8,15 +8,17 @@ unit zs_identity;
       password: it then records statistics only after /login, or on a computer trusted after a
       login (its HWID and, with TrustDeviceSameIP, the same network).
   Names are free: anybody can play under any name, the account follows the SteamID or the HWID
-  and keeps the names used. Steam accounts and computer accounts are never merged
-  automatically; admins merge accounts with /zs_merge.
+  and keeps the names used. Steam accounts and computer accounts are not merged automatically,
+  admins merge accounts with /zs_merge; the one exception is a late Steam answer (below).
 
   Soldat confirms a SteamID a moment after the join: usually within milliseconds, sometimes after
   seconds, never for a player without Steam. Until then the player has no account and records no
   statistics (a kill between such a player and anybody else is not counted). With the SteamID the
   Steam account is used. When the confirmation fails, or does not come within
   SteamAuthWaitSeconds, the account of the computer is used; a confirmation that comes later
-  still moves the player to the Steam account.
+  still moves the player to the Steam account. An account made for the computer in the meantime
+  goes when nothing was played on it, its climbing without a finish goes to the Steam account, and
+  with a fight or a climb time on it, it stays.
 
   Passwords are hashed with PBKDF2-SHA256 on the service thread and compared in constant time. }
 
@@ -290,10 +292,18 @@ begin
   Result := (Length(H) > Length(CODE_HASH_TAG)) and (Copy(H, 1, Length(CODE_HASH_TAG)) = CODE_HASH_TAG);
 end;
 
-function IsDisposableProfile(const P: TPlayerProfile): Boolean;
+{ no password, no fight, no time played with the statistics on }
+function NeverFought(const P: TPlayerProfile): Boolean;
 begin
   Result := (P.PassHash = '') and (P.Kills = 0) and (P.Deaths = 0) and (P.Shots = 0) and
     (P.FlagsScore = 0) and (P.FlagsGrab = 0) and (P.Wins + P.Loses + P.Draws = 0) and (P.TimePlayed < 60);
+end;
+
+{ a climb server counts neither fights nor TimePlayed: there the attempts and the seconds climbed tell that
+  somebody played }
+function IsDisposableProfile(const P: TPlayerProfile): Boolean;
+begin
+  Result := NeverFought(P) and (P.ClimbAttempts = 0) and (P.ClimbFinishes = 0) and (P.ClimbSeconds < 60);
 end;
 
 { ---------------- manager basics ---------------- }
@@ -550,7 +560,7 @@ end;
 procedure TIdentityManager.FinalizeSlot(Slot: LongInt);
 var
   S: ^TSlotIdentity;
-  Target, Hint, Ghost: LongInt;
+  Target, Hint, Ghost, k: LongInt;
   Busy: Boolean;
   P: PPlayerProfile;
   A:TAccountAuth;
@@ -569,10 +579,22 @@ begin
     if not FDB.Valid(Target) then
       Target := CreateFor(Slot);
     Bind(Slot, Target, True);
-    { a computer account made while Steam was late is kept only when something was played on it }
-    if FDB.Valid(Ghost) and (FDB.Profiles[Ghost]^.ID <> S^.ProfileId) and IsDisposableProfile(FDB.Profiles[Ghost]^) and
+    { a computer account made while Steam was late: nothing played on it, it goes; only climbed on it, that goes to
+      the Steam account; with a fight or a climb time it stays }
+    if FDB.Valid(Ghost) and (FDB.Profiles[Ghost]^.ID <> S^.ProfileId) and
        not FDB.Climb.HasAccount(FDB.Profiles[Ghost]^.ID) then
-      FDB.DeleteProfile(Ghost);
+    begin
+      P := FDB.Profiles[Ghost];
+      if IsDisposableProfile(P^) then
+        FDB.DeleteProfile(Ghost)
+      else if NeverFought(P^) then
+      begin
+        { the visit counts once: Bind (or the new account) has it }
+        for k := 0 to High(P^.OtherNames) do
+          P^.OtherNames[k].LoginCount := 0;
+        FDB.MergeProfile(Target, Ghost, FCfg^.StartingPoints);
+      end;
+    end;
     Exit;
   end;
   if S^.Hwid = '' then
@@ -731,8 +753,8 @@ begin
     FDB.Profiles[Idx]^.LastPlayedTime := NowT;
     FDB.Touch(Idx);
   end;
-  { nothing worth keeping from an account created for this short visit (a climb finished is something:
-    a climb server has no kills, no shots and no flags of the game to keep an account by) }
+  { nothing worth keeping from an account created for this short visit: neither a fight nor an attempt at a climb
+    map (IsDisposableProfile), no time and no run there (HasAccount) }
   Ghost := FDB.IndexOfId(Slots[Slot].CreatedId);
   if FDB.Valid(Ghost) and IsDisposableProfile(FDB.Profiles[Ghost]^) and not FDB.Climb.HasAccount(FDB.Profiles[Ghost]^.ID) then
     FDB.DeleteProfile(Ghost);

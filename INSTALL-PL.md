@@ -2,7 +2,7 @@
 
 [English installation and upgrade guide](INSTALL.md)
 
-## ZitroStats 7.17.2
+## ZitroStats 7.18.0
 
 Na Windows użyj dołączonej biblioteki `zitrostats_dll.dll`, na Linuxie i386
 `zitrostats_dll.so`. Instalator kopiuje obie do katalogu skryptu.
@@ -58,6 +58,29 @@ py -3 install.py game "C:\SoldatServer" --server-id 1 --mode climb --mysql-prima
 ```
 
 Paczka zawiera skrypt Soldat Script Core 3, bibliotekę dla serwerów 32-bit Windows i Linux, źródła oraz stronę WWW z panelem. Instalator wymaga Pythona 3.9 lub nowszego. Oba komponenty można zainstalować na różnych komputerach. W Windows użyj polecenia `py -3` zamiast `python3`.
+
+## Aktualizacja z 7.17.2 do 7.18.0
+
+Zmieniają się biblioteka gry, `main.pas`, strona i proces rotacji map (konsola pokazuje `[ZitroStats] 7.18.0 started`). API skryptu zostaje 30, strona dostaje jedną nową kolumnę, a stary `settings.ini` działa bez zmian. Z 7.17.0 i 7.17.1 kroki są te same; z 7.16.1 lub starszej najpierw wcześniejsze sekcje.
+
+1. Zatrzymaj serwer gry. Wymień `main.pas` i bibliotekę (`zitrostats_dll.dll` w Windows, `zitrostats_dll.so` w Linuksie) z tego samego wydania, usuń `main.psb`, jeśli jest, uruchom serwer i sprawdź linię `[ZitroStats] 7.18.0 started` (linia `WARNING: the library` oznacza, że pliki są z różnych wydań).
+2. Jako właściciel bazy wykonaj jeszcze raz SQL strony (`install.py database --db-setup existing --role web` albo ręcznie `tools/community.sql`): dodaje `zs_web_uploads.hidden`, dzięki czemu można usunąć odrzucone paczki map ze swojej listy.
+3. Wymień pliki strony; `robots.txt`, `assets/icon.svg` i `pages/start.php` są nowe. Przeładuj PHP-FPM.
+4. Wymień `tools/map_rotation.py` i `tools/map_assets.py` każdego procesu rotacji, dopisz do części `[Service]` jego jednostki `LimitAS=640M`, `MemoryMax=768M` i `MemorySwapMax=0`, wykonaj `systemctl daemon-reload` i uruchom procesy ponownie.
+5. Przejdź przez **Pierwsze ustawienia w panelu** (niżej): adres dla graczy, łatwe mapy strony **Zacznij tutaj**, język i roboty, gdy strona stoi w podkatalogu.
+6. Jeśli chcesz, dopisz do `settings.ini` nowe klucze. Każdy można pominąć:
+
+| Sekcja | Klucz | Domyślnie | Co robi |
+| :--- | :--- | :--- | :--- |
+| `[Climb]` | `WelcomeMaps` | puste (wyłączone) | łatwe mapy rozdzielone przecinkami albo spacjami: gdy nikt nie gra, serwer czeka na jednej z nich |
+| `[Climb]` | `WelcomeAfterMinutes` | `5` | po tylu minutach bez gracza w drużynie (0 = wyłączone) |
+| `[Messages]` | `StarterMapsUrl` | puste | adres paczki ZIP z mapami na początek; widzi go gracz, którego gra rozłączyła się, żeby pobrać mapę |
+| `[General]` | `ShortVisitDays` | `0` (wyłączone) | `short-visits.log` przechowuje przez tyle dni wiersz o każdej wizycie krótszej niż 3 minuty |
+| `[Webhook]` | `Events` z `players` | wyłączone | wiadomość, gdy ktoś gra na serwerze, na którym nikogo nie było; razem z `PlayersAfterSeconds`, `PlayersPauseMinutes`, `PlayersIgnore`, `PlayersNames` i `ServerAddress` |
+
+**Co się zmienia dla graczy.** Bieg na Climbie zaczyna się od pierwszego klawisza: stanie na starcie nie kosztuje czasu, spadanie ze startu dalej się liczy, a stare rekordy zostają. Pierwszy bieg po zmianie mapy i po wejściu na serwer zaczyna się we właściwym miejscu i jest mierzony. Nowe osoby nie tracą konta, gdy wyjdą po kilku próbach. `!topdayby`, `!topweekby`, `!topmonthby` i `!topseasonby` układają ranking okresu według wybranych metryk. `!zitro` pokazuje tematy, `!zitro map` znajduje komendy o mapach, a `!zitro all` pokazuje wszystkie komendy strona po stronie. Jedyny gracz na mapie może na niej zostać po ukończeniu: R, zanim mapa się zmieni. Strona otwiera się w języku przeglądarki i ma osobną stronę dla nowych osób.
+
+**Co się zmienia dla administracji.** Samo `!mode` nie kończy już biegu i nie kasuje zapisów. `!climbtop` przyjmuje tryb, stronę i gracza. Paczka map spakowana w nietypowy sposób jest od razu odrzucana z powodem, a paczka, która dwa razy przerwie sprawdzanie, odpada na stałe. W Linuksie baza, która zniknie w połowie operacji, nie zatrzyma już serwera gry.
 
 ## Aktualizacja z 7.17.1 do 7.17.2
 
@@ -432,6 +455,8 @@ python3 install.py game /srv/soldat/climb --server-id 1 --mode climb --mirror --
 
 Druga instancja może użyć np. `--server-id 2 --mode rscs --mirror`. `--mode` określa, w co gra serwer: `climb` (moduł Climb włączony, walki nieliczone), `mixed` (Climb, a do tego liczone zabójstwa, śmierci i bronie: `[Climb] Enabled = 1` i `CountCombatStats = 1`) albo tryb gry - `dm`, `pm`, `tm`, `ctf`, `rm`, `inf`, `htf`, `tw`, `ttw` lub `rscs` - dla statystyk i rankingów bez Climb. Z `--mysql-primary` lub `--mirror` instalator zapisuje też `[Mail] Enabled = 1` i `Method = website` (e-maile wysyła strona); z `--db-setup` rezerwuje ServerID dla tej instalacji, więc druga instalacja z tym samym ServerID zostanie odrzucona. Do gry z zapisem wyłącznie lokalnym pomiń opcje SQL i `--live`. Tryb strony opisuje serwer. GameStyle, rotację map i ustawienia gameplay ustawia operator Soldata.
 
+Gracz, który nie ma mapy, pobiera ją z samego serwera gry: przy `Allow_Download=1` w sekcji `[NETWORK]` pliku `soldat.ini`, po TCP, na porcie gry + 10. Serwer na UDP 23073 wysyła mapy przez TCP 23083. Otwórz oba porty w zaporze maszyny i u dostawcy; gdy otwarty jest tylko port UDP, serwer jest na liście i odpowiada, ale osoba bez mapy nie wejdzie. Sprawdź to z innej sieci: `nc -vz <adres> 23083` musi się połączyć. Każda mapa z listy potrzebuje na serwerze swoich tekstur i scenerii, inaczej gracz dostanie niepełny komplet; dla map, które sam dodaje, pilnuje tego proces rotacji map. `tools/server_monitor.py` łączy się z tym portem przy każdym przebiegu i wysyła e-mail, gdy port nie odpowiada; pyta z samego serwera, więc nie zobaczy zapory przed nim.
+
 Opcja `--mysql-primary` ustawia `[MySQL] Engine = mysql-primary`. W tym trybie MariaDB przechowuje stan gry osobno dla każdego ServerID. Pierwszy start importuje dotychczasową migawkę i dzienniki instancji. Przed przełączeniem zrób kopię katalogu danych przy zatrzymanym serwerze oraz kopię bazy. Dane starszego formatu najpierw zaimportuj jednokrotnie w trybie lokalnym.
 
 Serwery w trybie `mysql-primary` podłączone do tego samego schematu współdzielą rejestrację HWID i zweryfikowany adres odzyskiwania. Gracz używa komend `/register`, `/login` i `/changepass` na dowolnej z tych instancji. Numery profili, rankingi i historia gry należą do poszczególnych serwerów. Steam identyfikuje gracza swoim potwierdzonym SteamID. Dwa istniejące, niezależnie chronione hasłem profile zachowują osobne rejestracje przy migracji.
@@ -487,6 +512,14 @@ Opcja `--pack-server` sprawia, że archiwa zakładki „Wszystkie mapy” wysył
 
 4. Skieruj wirtualny host HTTPS na katalog WWW. Proces PHP potrzebuje odczytu plików strony i zapisu w prywatnym katalogu danych. Na Debianie przy instalacji przez root przypisz pliki `config.php`, `admins.php` do grupy procesu PHP (np. `www-data`, tryb 640), a prywatnemu katalogowi nadaj tę grupę i tryb 2770. Na Windows nadaj odpowiednie prawa kontu usługi przez ACL. Apache musi honorować dostarczony `.htaccess`. Dla nginx udostępnij wyłącznie `index.php` i `assets/`, a resztę ścieżek zamknij.
 5. Otwórz `index.php?p=login`. W zakładce **Serwery** dodaj pozostałe instancje z numerami i trybami zgodnymi z konfiguracją gry. We wszystkich instancjach ustaw tę samą bazę docelową. Podgląd ruchu jest dostępny dla trybu Climb po włączeniu `WebLiveMotion`.
+
+**Pierwsze ustawienia w panelu**
+
+- **Adres dla graczy** (**Admin → Serwery**, `host:port`, na przykład `203.0.113.5:23073`). Strona pokazuje go z przyciskiem Kopiuj: na stronie startowej, na stronie serwera i na stronach map i runów. Przy serwerze z hasłem zostaw pole puste.
+- **Zacznij tutaj.** Strona `index.php?p=start` mówi osobie, która nie zna Climba, skąd wziąć grę, jak wejść na serwer i jak dotrzeć do flagi. Niżej pokazuje pierwszych dwanaście map z publicznej listy. Zrób taką listę jako zalogowany gracz (**Listy**) i wybierz ją w **Admin → Społeczność → Listy map**. Bez listy widać sam tekst.
+- **Język.** Strona otwiera się w języku przeglądarki, po polsku albo po angielsku. `language` w `config.php` dotyczy osób, których przeglądarka nie podaje języka, oraz e-maili; dla e-maili gry można wybrać inny język w **Admin → Poczta**.
+- **Roboty.** `robots.txt` działa tylko w głównym katalogu domeny. Gdy strona stoi w podkatalogu, skopiuj go tam i dopisz podkatalog na początku ścieżek.
+- **Limit pamięci procesu map.** Do jednostki systemd procesu rotacji dopisz `LimitAS=640M`, `MemoryMax=768M` i `MemorySwapMax=0` (przykład jest w [instrukcji angielskiej](INSTALL.md#map-rotation-and-map-packages)). `LimitAS` musi być mniejszy niż `MemoryMax`: wtedy za duża paczka map zostaje odrzucona z powodem, a nie kończy pracy całego procesu.
 
 Panel pozwala prowadzić dziennik nieudanych logowań, zakładać trwałe blokady i zdejmować kary. Kluczem blokady jest adres widziany przez PHP jako `REMOTE_ADDR`. Jeżeli strona pracuje za reverse proxy, przywracaj rzeczywisty adres na serwerze WWW wyłącznie od zaufanego proxy.
 

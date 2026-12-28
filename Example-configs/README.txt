@@ -119,7 +119,8 @@ What you still fill in
 
 [Webhook]
     Only for posts to a website or to Discord: Enabled = 1, Url, Events and Format (discord for
-    a Discord webhook).
+    a Discord webhook). With the event players also ServerAddress, and the number of your own
+    account in PlayersIgnore.
 
 [MySQL] of several-servers-mysql.ini and website-mirror.ini
     Host (the machine of the database; 127.0.0.1 is this machine), Port, Database, User,

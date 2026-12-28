@@ -81,6 +81,8 @@ function RandomCode(Len: Integer): AnsiString;
 function LowerAscii(const S: AnsiString): AnsiString;
 function SplitWords(const S: AnsiString; MaxParts: Integer = 0): TStringArray;
 function RestAfterWords(const S: AnsiString; WordCount: Integer): AnsiString;
+{ the letters to change, add or take away to make A of B: a typo is 1 }
+function EditDistance(const A, B: AnsiString): LongInt;
 function IsValidEmail(const S: AnsiString): Boolean;
 function IsPrintableNoSpace(const S: AnsiString): Boolean;
 function SanitizeText(const S: AnsiString; MaxLen: Integer): AnsiString;
@@ -501,6 +503,30 @@ begin
   for i := 1 to Length(Result) do
     if (Result[i] >= 'A') and (Result[i] <= 'Z') then
       Result[i] := Chr(Ord(Result[i]) + 32);
+end;
+
+function EditDistance(const A, B: AnsiString): LongInt;
+var
+  Prev, Cur: array of LongInt;
+  i, j, Cost: LongInt;
+begin
+  Prev := nil;
+  Cur := nil;
+  SetLength(Prev, Length(B) + 1);
+  SetLength(Cur, Length(B) + 1);
+  for j := 0 to Length(B) do
+    Prev[j] := j;
+  for i := 1 to Length(A) do
+  begin
+    Cur[0] := i;
+    for j := 1 to Length(B) do
+    begin
+      if A[i] = B[j] then Cost := 0 else Cost := 1;
+      Cur[j] := Min(Min(Prev[j] + 1, Cur[j - 1] + 1), Prev[j - 1] + Cost);
+    end;
+    Prev := Copy(Cur);
+  end;
+  Result := Prev[Length(B)];
 end;
 
 function SplitWords(const S: AnsiString; MaxParts: Integer): TStringArray;

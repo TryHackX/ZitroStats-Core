@@ -1589,6 +1589,10 @@ begin
   end;
 end;
 
+const
+  { R is the key of a restart whatever [Climb] ResetMethod says }
+  CLIMB_FIRST_HINT = 'Reach the flag at the end of the map. R = start again.';
+
 procedure TZSEngine.WelcomePlayer(Slot: LongInt);
 var
   Idx, Mode, Rank, k: LongInt;
@@ -1604,8 +1608,8 @@ begin
   begin
     if ClimbOn then
     begin
-      { 7.9.0 (audit CMD-29): the PURE place (!climbtop, the website) whatever the map or the mode; the mode the
-        player climbs in now adds its own place when it has points }
+      { the PURE place (!climbtop, the website) whatever the map or the mode; the mode the player climbs in now adds
+        its own place when it has points }
       Rank := ClimbAccountRank(DB.Profiles[Idx]^.ID, CLIMB_PURE, Points);
       Text := Format('Welcome %s! Climb %s: ', [Live[Slot].Name, ClimbModeTitle(CLIMB_PURE)]);
       if Rank > 0 then
@@ -1624,7 +1628,16 @@ begin
     else
       Text := Format('Welcome %s! Rank %d/%d, %d points.', [Live[Slot].Name, PlayerRank(Idx), DB.Ranks[RANK_POINTS].Count,
         DB.Profiles[Idx]^.Points]);
-    if Cfg.WelcomeBroadcast then
+    { who never finished a climb map has no rank to read about: he hears what to do }
+    if ClimbOn and (DB.Profiles[Idx]^.ClimbFinishes = 0) then
+    begin
+      if Cfg.WelcomeBroadcast then
+        for k := 1 to MAX_PLAYERS do
+          if k <> Slot then
+            Say(k, Text, CLR_GOOD);
+      Say(Slot, Format('Welcome %s! ', [Live[Slot].Name]) + CLIMB_FIRST_HINT, CLR_GOOD);
+    end
+    else if Cfg.WelcomeBroadcast then
       Broadcast(Text, CLR_GOOD)
     else
       Say(Slot, Text, CLR_GOOD);
@@ -1632,7 +1645,11 @@ begin
     if not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
       Say(Slot, 'Your stats belong to this computer. Protect them with a password: /register', CLR_HINT);
   end;
-  { 7.6.0: the line about the website ([Messages] SiteWelcome), to the player only and also without the welcome;
+  VisitTell(Slot);
+  { he spawned before his account was known }
+  if Live[Slot].Alive then
+    ClimbFirstNote(Slot);
+  { the line about the website ([Messages] SiteWelcome), to the player only and also without the welcome;
     the new messages of the website follow when the mirror thread has read them (zs_mysql: InboxTick) }
   Lines := SiteWelcomeLines(Cfg.SiteWelcome, Cfg.SiteWelcomeText, Cfg.WebsiteUrl);
   for k := 0 to High(Lines) do

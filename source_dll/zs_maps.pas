@@ -161,6 +161,7 @@ type
     SoldatUntil: LongInt;          { Soldat's own vote (the clients' dialog, F12) lasts until this tick }
     { a vote that passed and waits for its map change }
     ChangeTarget: AnsiString;
+    ChangeOwn: Boolean;            { [Climb]: no vote - a finish, or an empty server on its way to a welcome map }
     { 7.7.0: the map the vote passed for, kept from the announced change to the new map: another map than
       this one tells the admins the vote was not carried out }
     ChangeExpect: AnsiString;
@@ -169,6 +170,7 @@ type
     MapStartTick: LongInt;         { the last real map change }
     CurMap: AnsiString;
     PrevMap: AnsiString;           { the map played before CurMap }
+    CurPlayed: Boolean;            { [Climb]: somebody was in a team on CurMap }
     KickVoteUntil: LongInt;        { Soldat's kick vote may run until this tick }
     Starters: array of TMapVoteStarter;
     { 7.5.3, !resflag: the flags of the map (bit 0 Alpha's, bit 1 Bravo's), as main.pas 7.5.3 reports them with

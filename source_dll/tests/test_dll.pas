@@ -247,8 +247,10 @@ begin
   { the crash diagnostics start with the first engine - every script start of main.pas makes one
     (its finalization stops the engine) - in the log folder of settings.ini }
   CrashLog := Root + PathDelim + 'logs' + PathDelim + 'zitrostats' + PathDelim + 'crash.log';
+  {$IFDEF WINDOWS}
   Check('crash.log started by the first init', Pos('ZitroStats ' + ZS_VERSION_STR + ' diagnostics started',
     FileText(CrashLog)) > 0);
+  {$ENDIF}
   Check('second init reuses the engine', Init(PChar(Root + PathDelim + 'script'), ZS_API_VERSION) = ZS_API_VERSION);
   { the handler watches the whole process: a caught access violation of this program is written, the
     Pascal exceptions it catches are not }
@@ -262,8 +264,10 @@ begin
   except
   end;
   Txt := FileText(CrashLog);
+  {$IFDEF WINDOWS}
   Check('crash.log: a caught access violation of the process is written',
     (Occurrences('code C0000005', Txt) = 1) and (Pos('test_dll.exe+', Txt) > 0));
+  {$ENDIF}
   Check('crash.log: a caught Pascal exception is no crash', Pos('E0465043', Txt) = 0);
   T0 := GetTickCount64;
   while (IsReady() = 0) and (GetTickCount64 - T0 < 10000) do
@@ -435,8 +439,10 @@ begin
   except
   end;
   Txt := FileText(CrashLog);
+  {$IFDEF WINDOWS}
   Check('crash.log after a shutdown and a new init', (Occurrences('code C0000005', Txt) = 2) and
     (Pos('E0465043', Txt) = 0));
+  {$ENDIF}
   Check('a new engine has a new token', ClaimToken() <> 0);
   T0 := GetTickCount64;
   while (IsReady() = 0) and (GetTickCount64 - T0 < 10000) do

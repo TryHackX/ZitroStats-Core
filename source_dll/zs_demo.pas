@@ -52,6 +52,9 @@ function DemoCutterTake(out Msg: AnsiString): Boolean;
   gives such a run a new revision, so the SQL mirror's next pass sends the demo at once }
 procedure DemoCutterDone(RunId: LongInt);
 function DemoCutterTakeDone(out RunId: LongInt): Boolean;
+var
+  { the pause before a run that could not be cut is tried again (public for the tests) }
+  DemoRetryMs: LongInt = 20000;
 { True: the engine shuts down - a demo being read (a cut, a playback) stops at once and counts as not
   done, so ZS_Shutdown does not wait for it; False (the next start): the work goes on }
 procedure DemoWorkCancel(Cancel: Boolean);
@@ -936,9 +939,10 @@ var
   LockMade: Boolean = False;
 
 const
-  RETRY_MS = 20000;
-  { a demo that cannot be read for so long (the map runs on, or it is gone): given up }
+  { a demo that cannot be read for so long (the map runs on): the next map start tries again }
   MAX_TRIES = 360;
+  { a replay that is not there may still wait for the store's thread: looked for so often again }
+  ZREP_TRIES = 3;
   { 7.7.0: a cut demo that cannot be written is tried again so often (5 minutes), then at the next map start }
   WRITE_TRIES = 15;
 
@@ -967,6 +971,7 @@ var
   i: LongInt;
   Demo, Zrep, Cut, Why: AnsiString;
 begin
+  GuardWorkerThread;
   while not Terminated do
   begin
     RTLEventWaitFor(Wake, 5000);
@@ -989,20 +994,29 @@ begin
         LeaveCriticalSection(Lock);
       end;
       if not Found then
+      begin
+        { a demo of a long map takes megabytes: none is held until the next cut }
+        Demo := '';
+        Zrep := '';
+        Cut := '';
         Break;
+      end;
       if FileExists(Job.OutPath) then
         Continue;
-      { the demo of the map that runs is the server's: read once it let it go }
-      if not ReadWholeFile(Job.DemoPath, Demo, MAX_CUT_BYTES) or
-         not ReadWholeFile(Job.ZrepPath, Zrep, ZREP_MAX_BYTES) then
+      { the replay first: without it the demo, a big file, is read for nothing. The demo of the map that runs is the
+        server's: read once it let it go }
+      if not ReadWholeFile(Job.ZrepPath, Zrep, ZREP_MAX_BYTES) or
+         not ReadWholeFile(Job.DemoPath, Demo, MAX_CUT_BYTES) then
       begin
         Inc(Job.Tries);
         Why := '';
         if (FileSizeOf(Job.DemoPath) > MAX_CUT_BYTES) or (FileSizeOf(Job.ZrepPath) > ZREP_MAX_BYTES) then
           Why := 'recording exceeds the input size limit'
         else if not FileExists(Job.DemoPath) then
-          Why := 'file not found';
-        { the demo is gone: never again; still the server's after so long (a long map): the next map
+          Why := 'file not found'
+        else if not FileExists(Job.ZrepPath) and (Job.Tries > ZREP_TRIES) then
+          Why := 'no replay file';
+        { the demo or the replay is gone: never again; still the server's after so long (a long map): the next map
           start asks again }
         if Why <> '' then
         begin
@@ -1016,8 +1030,12 @@ begin
           Continue;
         end;
         if Job.Tries >= MAX_TRIES then
+        begin
+          Say(Format('the demo of run #%d: %s cannot be read, the next map start tries again',
+            [Job.RunId, ExtractFileName(Job.DemoPath)]));
           Continue;
-        Job.NextMs := MonoMs + RETRY_MS;
+        end;
+        Job.NextMs := MonoMs + DemoRetryMs;
         EnterCriticalSection(Lock);
         try
           if NJobs >= Length(Jobs) then
@@ -1040,14 +1058,14 @@ begin
           end
           else
           begin
-            { 7.7.0: a write that failed (a full disk, a folder without rights) is no run given up: tried again
+            { a write that failed (a full disk, a folder without rights) is no run given up: tried again
               every 20 s for 5 minutes, then at the next map start (not in Given) }
             Inc(Job.WriteTries);
             if Job.WriteTries < WRITE_TRIES then
             begin
               if Job.WriteTries = 1 then
                 Say(Format('the demo of run #%d: %s cannot be written, trying again', [Job.RunId, Job.OutPath]));
-              Job.NextMs := MonoMs + RETRY_MS;
+              Job.NextMs := MonoMs + DemoRetryMs;
               EnterCriticalSection(Lock);
               try
                 if NJobs >= Length(Jobs) then

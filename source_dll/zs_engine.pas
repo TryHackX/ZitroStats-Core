@@ -171,6 +171,24 @@ type
     RlDeathTick: LongInt;       { the change that follows a death is the gun that falls }
     RlSaved: array[0..WSLOT_COUNT - 1] of LongInt;   { per mille + 1 of a reload left by a change }
     RlSavedTicks: array[0..WSLOT_COUNT - 1] of LongInt;   { the ticks it had run by then }
+    { the visit (zs_engine_visits.inc): in the game before the script started, how far it got (VST_*), in a team since
+      (0 = not), whether the past visits were looked through for him, and whether he is back after a map change }
+    VisitOld: Boolean;
+    Stage: LongInt;
+    TeamSince: Int64;
+    VisitLooked: Boolean;
+    Refetched: Boolean;
+  end;
+
+  { a visit that ended (zs_engine_visits.inc): who it was (0, '' = not known), when he left, whether a map change was
+    the likely reason, whether short-visits.log waits for his return, and whether he read why he dropped out }
+  TPastVisit = record
+    Account: LongInt;
+    Hwid: AnsiString;
+    Left: Int64;
+    AtMapChange: Boolean;
+    Short: Boolean;
+    Told: Boolean;
   end;
 
   TPendingOp = record
@@ -401,13 +419,13 @@ type
   { [Climb] (zs_engine_climb.inc): the run of a slot }
   TClimbRun = record
     Running: Boolean;
-    StartTick: LongInt;         { the tick of the first move; a /pause moves it on (ShiftTicks) }
+    StartTick: LongInt;         { the tick the time counts from; a /pause moves it on (ShiftTicks) }
     MapSerial: LongInt;
     Mode: LongInt;              { the mode of the run that goes on: CLIMB_PURE, CLIMB_SAVE }
     Chosen: LongInt;            { the mode the player climbs in (!mode) }
     Paused: Boolean;            { the game was paused during the run }
     HudShown: LongInt;          { the seconds (or tenths) of the run last on the HUD }
-    RawStart: LongInt;          { the tick of the first move as the server counts it (the tape) }
+    RawStart: LongInt;          { the same as the server counts its ticks (the tape) }
     SavesMade: LongInt;         { SAVE: the saves made in the run }
     { SAVE: the places saved in this run, the newest last, and how often the player went back }
     SaveX, SaveY: array[0..CLIMB_SAVE_MAX - 1] of Single;
@@ -626,6 +644,26 @@ type
     FWebChat: array of AnsiString;
     FWebChatSeq: Int64;
     FClimbAdvanceTick, FClimbMapTick: LongInt;
+    { who may take that map change back with R: the only player, 0 = nobody }
+    FClimbStaySlot: LongInt;
+    { [Climb] WelcomeMaps: the maps whose files are there and the one picked last; since when nobody has been in a team
+      (0 = somebody is), when somebody joined last, no new try before; a vote or an admin chose the map that runs }
+    FWelcomeMaps: TStringArray;
+    FWelcomeLast: AnsiString;
+    FEmptySince, FJoinedAt, FWelcomeWait: Int64;
+    FWelcomeHold: Boolean;
+    { zs_engine_visits.inc: the clock of the visits and GameTick at its last look, the last map change (0 = none), the
+      tick the script started in, the visits that ended, the day short-visits.log was cut last and whether it failed,
+      the webhook's event "players": sent for the players of now, and when }
+    FVisitClock: Int64;
+    FVisitTick: LongInt;
+    FMapChangeAt: Int64;
+    FScriptTick: LongInt;
+    FPast: array of TPastVisit;
+    FVisitDay: LongInt;
+    FVisitLogBad: Boolean;
+    FPlayersTold: Boolean;
+    FPlayersAt: Int64;
     FClimbSent: Boolean;
     FClimbBoards: array[0..CLIMB_MODES - 1] of TIntArray;
     FClimbBoardVers: array[0..CLIMB_MODES - 1] of LongWord;
@@ -649,6 +687,9 @@ type
       and FClimbScoreGen (raised where the points change without a run: tiers, ranked maps, seasons), a minute at most }
     FBoardCache: array[0..2] of TClimbBoardCache;
     FBoardNext: LongInt;
+    { !topdayby, !topweekby, !topmonthby, !topseasonby: the same boards with the runs, the records and the time }
+    FTotalsCache: array[0..3] of TClimbTotalsCache;
+    FTotalsNext: LongInt;
     FClimbScoreGen: LongWord;
     FSeasonBest: TIntArray;
     FClimbScored: Boolean;
@@ -841,6 +882,17 @@ type
     procedure EvMapBefore(var E: TZSEvent);
     procedure EvMapAfter(var E: TZSEvent);
     procedure EvPlayerScore(var E: TZSEvent);
+
+    { the visits of the players: zs_engine_visits.inc }
+    function VisitNow: Int64;
+    procedure VisitStage(S, Stage: LongInt);
+    function VisitAccount(S: LongInt): LongInt;
+    function VisitFind(Account: LongInt; const Hwid: AnsiString): LongInt;
+    procedure VisitEnd(S: LongInt; Kicked: Boolean);
+    procedure VisitLook(S: LongInt);
+    procedure VisitTell(S: LongInt);
+    procedure VisitsSecond(Paused: Boolean);
+    procedure VisitsTrim(Today: LongInt);
     procedure BeginMatch(const MapName: AnsiString; GameStyle, ScoreLimit, TimeLimit, Flags: LongInt);
     procedure EndMatch(Completed: Boolean);
     procedure PersistResult;
@@ -973,6 +1025,7 @@ type
     procedure ClimbClearSaves(S: LongInt);
     procedure ClimbRespawnNow(S: LongInt);
     procedure ClimbStoreSave(S: LongInt; X, Y: Single);
+    procedure ClimbFirstNote(S: LongInt);
     procedure ClimbOnSpawn(S: LongInt);
     function ClimbEstTick: LongInt;
     procedure ClimbRetireRun(RunId: LongInt);
@@ -1034,7 +1087,11 @@ type
     procedure ClimbTryAttempt(S, Tick: LongInt; X, Y: Single; HasPos, Finish: Boolean);
     procedure EvClimb(var E: TZSEvent);
     procedure ClimbScheduleAdvance(S: LongInt);
+    procedure ClimbStay(S: LongInt);
+    procedure ClimbChangeMap(const Map: AnsiString);
     procedure ClimbAdvanceNow;
+    procedure ClimbReadWelcomeMaps;
+    procedure ClimbWelcomeSecond;
     procedure ClimbFinish(S, Ticks, FinishTick: LongInt);
     procedure ClimbOnFlag(S, Kind, FlagTeam, Tick: LongInt; X, Y: Single);
     procedure ClimbSecond(Paused: Boolean);
@@ -1178,7 +1235,7 @@ type
     procedure WriteServer(const Text: AnsiString);
     procedure NotifyAdmins(const Text: AnsiString; Color: LongInt);
     procedure HudEvent(Slot: LongInt; const Text: AnsiString);
-    procedure AppendLog(const FileName, Line: AnsiString);
+    procedure AppendLog(const FileName, Line: AnsiString; Tag: LongInt = 0);
     procedure NoteLibrary(const Path: AnsiString);
     procedure StartSnapshot(Tag: LongInt; const BackupPath: AnsiString);
     function SnapshotBusy: Boolean;
@@ -1263,6 +1320,7 @@ type
     procedure ClimbLoad(S: LongInt);
     procedure ClimbPrev(S: LongInt);
     function ClimbModeOf(S: LongInt): LongInt;
+    function ClimbAtStake(S: LongInt): AnsiString;
     { the points of an account, its maps, records and top 3 places }
     function ClimbSeasonBoard: TClimbSeasonEntries;
     function ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;
@@ -1273,6 +1331,10 @@ type
     { 7.9.0: the board of the approved runs made since a time (!topday, !topweek, !topmonth), counted as a season's }
     function ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
     function ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
+    { the climbers of that board (Season: of the running season's, since its start) in its order, each with the runs, the
+      records and the time his approved runs add up to: the lists of a period by a metric (!topdayby, !topseasonby) }
+    function ClimbTotalsSince(Since: TDateTime; Season: Boolean): TClimbTotals;
+    function ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
     { 7.9.0: a replay the race marker or the trail of S can show for Kind is there, or is being read }
     function ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
     { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
@@ -1550,6 +1612,7 @@ begin
   FMapRatings.Duplicates := dupIgnore;
   FGeoResult := GEO_NO_FILE;
   FBrState := -1;
+  FScriptTick := -1;
   FightQueue := TFightQueue.Create;
   for i := 1 to MAX_PLAYERS do
     LiveResetSlot(Live, i);
@@ -1785,6 +1848,7 @@ begin
   else
     ClimbSaveKey := 0;
   TeleSettings;
+  ClimbReadWelcomeMaps;
   ClimbWant := Ord(Cfg.ClimbEnabled);
   { MapGeometry switched off: no map; switched on in the middle of a map: the map of now }
   if not Cfg.BridgeGeometry then
@@ -2941,12 +3005,13 @@ begin
     end
     else
       ConfirmCountdown(Format('Confirm: /yes <password> or /no  (%d s)', [Max(1, (Pending.Expires - MonoMs + 999) div 1000)]));
-  { 7.5.0: a backup before an operation that never finished; the backups that expire, their list }
+  { a backup before an operation that never finished; the backups that expire, their list }
   WatchPendingBackup;
   BackupTimers(Today);
-  { the archive and the next season (7.5.0: also the website's "end the season now", RollSeasonNow).
-    7.14.0 (GAME-14): before the daily balance, so a balance due on the first day of the season (BalanceHour 0,
-    or a start after a break) charges the new season and leaves the archived one as it ended }
+  VisitsTrim(Today);
+  { the archive and the next season (also the website's "end the season now", RollSeasonNow), before the daily
+    balance: a balance due on the first day of the season (BalanceHour 0, or a start after a break) charges the new
+    season and leaves the archived one as it ended }
   if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
     RollSeasonNow;
   { with one database for several servers only one of them does it (zs_sqldb) }
@@ -3118,7 +3183,7 @@ begin
                 if R.Tag = SNAP_MANUAL then
                 begin
                   BackupAsker := -1;
-                  { 7.5.0: the website asked for it }
+                  { the website asked for it }
                   WebAnswer(FBackupWebId, 'done: backup saved: ' + ExtractFileName(R.Message));
                   FBackupWebId := 0;
                 end;
@@ -3145,7 +3210,7 @@ begin
             SNAP_RESTORED:
               begin
                 NotifyAdmins('[ZitroStats] restored database saved.', CLR_GOOD);
-                { 7.7.0: the website hears "done" only now }
+                { the website hears "done" only now }
                 WebAnswer(FRestoreWebId, 'done: ' + FRestoreWhat + ', saved');
                 FRestoreWebId := 0;
                 FRestoreSaving := False;
@@ -3159,7 +3224,7 @@ begin
           FSnapRetryMs := MonoMs + 60000;
           if R.Tag = SNAP_RESTORED then
           begin
-            { 7.7.0: the restored state is in memory, not on the disk: a restart now would start from the state
+            { the restored state is in memory, not on the disk: a restart now would start from the state
               before the restore. The routine snapshot tries again; the website hears the truth meanwhile. }
             if not FRestoreUnsaved then
               NotifyAdmins('[ZitroStats] The restored database could not be saved (' + R.Message + '): it is used ' +
@@ -3206,7 +3271,7 @@ begin
       end
       else if (R.Kind = sjNotify) and (R.Tag = TAG_EXPORT_DONE) then
         ExportAsker := -1
-      { 7.5.0: the backups that expired ([Database] BackupDays), the list of the backups for the website }
+      { the backups that expired ([Database] BackupDays), the list of the backups for the website }
       else if (R.Kind = sjExpireBackups) and R.Ok then
       begin
         if R.Message <> '' then
@@ -3230,11 +3295,17 @@ begin
           Delete(SaveRequests, 0, 1);
         end;
       end
-      { 7.7.0: the replay of a climb run (tag -RunId, ClimbOnTape): a write that failed takes the replay back }
+      { the replay of a climb run (tag -RunId, ClimbOnTape): a write that failed takes the replay back }
       else if (R.Kind = sjWriteFile) and (R.Tag < 0) then
       begin
         if not R.Ok then
           ClimbReplayNotWritten(-R.Tag, R.Message);
+      end
+      else if R.Tag = TAG_VISITS then
+      begin
+        if not FVisitLogBad then
+          WriteServer('[ZitroStats] short visits: ' + R.Message);
+        FVisitLogBad := True;
       end
       else if not R.Ok then
       begin
@@ -3385,7 +3456,7 @@ begin
   Extra[Slot].HudUntil[n] := 0;
 end;
 
-procedure TZSEngine.AppendLog(const FileName, Line: AnsiString);
+procedure TZSEngine.AppendLog(const FileName, Line: AnsiString; Tag: LongInt);
 var
   Job: TStoreJob;
   Text: AnsiString;
@@ -3399,7 +3470,7 @@ begin
   for k := 1 to Length(Text) do
     if (Text[k] < ' ') or (Text[k] = #127) then
       Text[k] := '?';
-  Job := NewJob(sjAppendText);
+  Job := NewJob(sjAppendText, 0, Tag);
   Job.Path := StorePath(LogDir, FileName);
   Job.Data := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  ' + Text + LineEnding;
   IO.Enqueue(Job);
@@ -4227,6 +4298,7 @@ begin
 end;
 
 {$I zs_engine_matrix.inc}
+{$I zs_engine_visits.inc}
 {$I zs_engine_events.inc}
 {$I zs_engine_reload.inc}
 {$I zs_engine_combat.inc}

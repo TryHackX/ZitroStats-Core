@@ -90,6 +90,26 @@ function list_author(array $r): array
     return [$name !== '' ? $name : t('ml_someone'), $link];
 }
 
+// the public list of a climb server the page "Start here" takes its maps from (Admin -> Community), null without one
+function start_list(): ?array
+{
+    $l = lists_on() ? list_row((int) community_set('start_list')) : null;
+    $mode = registered_servers()[(int) ($l['server_id'] ?? 0)]['mode'] ?? '';
+    return $l !== null && list_public($l) && in_array($mode, SERVER_MODE_GROUPS['climb'], true) ? $l : null;
+}
+
+// the lists the admin may choose for it: [id => title and number of maps]
+function start_lists(): array
+{
+    $sids = array_keys(array_filter(registered_servers(), static fn(array $s): bool => in_array($s['mode'], SERVER_MODE_GROUPS['climb'], true)));
+    if (!lists_ready() || !$sids) return [];
+    $out = [];
+    foreach (rows("SELECT id, title, items FROM zs_web_lists WHERE visibility='public' AND state='ok' AND server_id IN (" . implode(',', $sids) . ') ORDER BY title, id LIMIT 500') as $l) {
+        $out[(int) $l['id']] = $l['title'] . ' (' . lists_count_text('maps', (int) $l['items']) . ')';
+    }
+    return $out;
+}
+
 function list_url(array $l, array $more = []): string
 {
     return url(['s'=>(int) $l['server_id'], 'p'=>'list', 'id'=>(int) $l['id']] + $more);

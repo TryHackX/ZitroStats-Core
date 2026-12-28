@@ -7,6 +7,7 @@
 // buttons wrote (rows of kind req_hide) are never listed and go at the next clean-up; a decision is still a notification
 // and leads to the new page. pages/notifications.php and pages/my-requests.php on SQLite in memory.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/pages/notifications.php';
 
 final class CommunityRefusal extends RuntimeException
@@ -138,10 +139,22 @@ foreach (['reqhide', 'reqall'] as $op) {
 }
 // the marks of 7.12.1: never listed or counted; "Delete all" takes them with the rest; the clean-up removes them all
 check((int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=?' . NOTIFY_SKIP . notifications_where(''), ['aa']) === 1, 'the list counts the one notification left, not the two marks');
-$lib = (string) file_get_contents(__DIR__ . '/../../website/lib/requests.php');
+$lib = aft_source(__DIR__ . '/../../website/lib/requests.php');
 check(str_contains($lib, "q(\"DELETE FROM zs_web_notifications WHERE kind='req_hide' LIMIT 5000\");"), 'requests_gc removes the marks at the first clean-up after the upgrade (no SQL to run)');
-check(substr_count($lib, "\$server), \$req];") + substr_count($lib, ". \$reason, \$req];") === 9 && str_contains($lib, "\$req = url(['p' => 'requests']);"),
-    'the nine notifications of a decision lead to My requests');
+// the real notify_view, beside the stub the pages use here: where the notification of a decision leads
+check(preg_match('/\nfunction notify_view\(.*?\n}\n/s', $lib, $m) === 1, 'notify_view is in lib/requests.php');
+eval(str_replace('function notify_view(', 'function real_notify_view(', $m[0]));
+$leads = [];
+foreach (['rotation', 'coop', 'unrotate', 'tele', 'telefix'] as $kind) {
+    foreach (['req_ok_', 'req_no_', 'req_failed_'] as $answer) {
+        $view = real_notify_view(['kind' => $answer . $kind, 'server_id' => 1, 'target' => 'ctf_X', 'detail' => '']);
+        // the flag is the view of a kind it does not know (teleports never fail: the editor publishes them)
+        if ($view[0] !== 'flag') $leads[$view[2]][] = $answer . $kind;
+    }
+}
+check($leads['?p=requests'] === ['req_ok_rotation', 'req_no_rotation', 'req_failed_rotation', 'req_ok_coop', 'req_no_coop', 'req_failed_coop',
+    'req_ok_unrotate', 'req_no_unrotate', 'req_failed_unrotate', 'req_no_tele', 'req_no_telefix'], 'the decision of a request leads to My requests');
+check($leads['?s=1&p=map&map=ctf_X'] === ['req_ok_tele', 'req_ok_telefix'], 'published teleports lead to their map');
 act(['op' => 'clear', 'f' => '']);
 check((int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='aa'") === 0 && (int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='bb'") === 1,
     'Delete all: every notification of his, the marks too; another member\'s stay');

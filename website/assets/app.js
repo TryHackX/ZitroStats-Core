@@ -1617,10 +1617,11 @@ function setupLists() {
       open(link);
       return;
     }
-    var copy = e.target.closest('[data-copy-link]');
+    var copy = e.target.closest('[data-copy-link], [data-copy-text]');
     if (copy) {
-      copyText(new URL(copy.dataset.copyLink, location.href).href).then(function () { toast(copy.dataset.copied, false, copy); },
-        function () { toast(new URL(copy.dataset.copyLink, location.href).href, false, copy); });
+      // a link is copied with its whole address, a text as it stands
+      var text = copy.dataset.copyText || new URL(copy.dataset.copyLink, location.href).href;
+      copyText(text).then(function () { toast(copy.dataset.copied, false, copy); }, function () { toast(text, false, copy); });
     }
   });
   document.addEventListener('submit', function (e) {
@@ -1631,7 +1632,7 @@ function setupLists() {
     var button = e.submitter || (form._fwLast && form._fwLast.closest('label')) || form.querySelector('button');
     var pick = form.closest('.ml-pick');
     var toggle = form.querySelector('.ml-toggle');
-    // 7.5.0: the boxes of a follow saved at once (data-fw-auto) as this save sends them: once it is saved they are what
+    // the boxes of a follow saved at once (data-fw-auto) as this save sends them: once it is saved they are what
     // the server has (form._fwSaved), and a refusal puts every box back to that
     var auto = form.hasAttribute('data-fw-auto') ? fwBoxes(form) : null;
     var flip = function () { if (toggle) toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); };
@@ -1685,7 +1686,7 @@ function setupLists() {
       })
       .catch(function (problem) {
         flip();
-        // 7.5.0: the boxes of a follow saved at once go back to what the server has, and nothing goes once more
+        // the boxes of a follow saved at once go back to what the server has, and nothing goes once more
         if (auto && form._fwSaved) { fwBoxes(form, form._fwSaved); form._fwAgain = false; }
         if (problem.signin) { location.href = problem.signin; return; }
         toast(problem.message, true, button);
@@ -1697,7 +1698,7 @@ function setupLists() {
         if (form._fwAgain) { form._fwAgain = false; form.requestSubmit(); }
       });
   });
-  // 7.5.0: following players (lib/follows.php). The button "Follow" of a profile follows the answers of its dialog;
+  // following players (lib/follows.php). The button "Follow" of a profile follows the answers of its dialog;
   // the boxes of the account's tab "Followed" are saved as soon as they change (their button stays for no JavaScript)
   // only the buttons of that player (a list of players has one on every card)
   function followButtons(on, pid) {

@@ -466,15 +466,28 @@ function client_network(): string
     return strlen($bin) === 16 ? inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) : inet_ntop($bin);
 }
 
-// at most $limit uses of $what by one network in a window of $seconds (counted in APCu, shared by the PHP
-// workers); always true without APCu
-function client_rate_ok(string $what, int $limit, int $seconds): bool
+// at most $limit uses of $what by one network ($who: by this name, from any network) in a window of $seconds (counted in
+// APCu, shared by the PHP workers); always true without APCu
+function client_rate_ok(string $what, int $limit, int $seconds, string $who = ''): bool
 {
     if (!function_exists('apcu_enabled') || !apcu_enabled()) return true;
-    $key = 'zitrostats.rate.' . $what . '.' . hash('sha256', ZS_ROOT . '|' . client_network()) . '.' . intdiv(time(), $seconds);
+    $key = 'zitrostats.rate.' . $what . '.' . hash('sha256', ZS_ROOT . '|' . ($who !== '' ? $who : client_network())) . '.' . intdiv(time(), $seconds);
     apcu_add($key, 0, $seconds + 5);
     $n = apcu_inc($key);
     return $n === false || $n <= $limit;
+}
+
+// The robot of a request by its User-Agent: [its family, how many requests a minute the whole family gets], null for a
+// browser. A family comes from many addresses, so it is counted as one; all the unknown robots are one family, so that a
+// made-up name gets no share of its own.
+function robot_family(string $agent): ?array
+{
+    // the telephones of CUBOT are no robots
+    if (!preg_match('~meta-external|facebookexternalhit|spider|crawl|slurp|(?<!cu)bot\b~i', $agent)) return null;
+    // search engines and the previews of links
+    if (preg_match('~google|bing|facebookexternalhit|discordbot|twitterbot|telegrambot|slackbot~i', $agent, $m)) return [strtolower($m[0]), 30];
+    if (preg_match('~meta-external|baidu|gptbot|claudebot|ccbot|bytespider|amazonbot|reflectionbot|semrush|ahrefs|petalbot~i', $agent, $m)) return [strtolower($m[0]), 6];
+    return ['other', 10];
 }
 
 // the answer to a network that asked too often: 429 with Retry-After, a page or JSON

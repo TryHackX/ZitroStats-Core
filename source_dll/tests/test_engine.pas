@@ -380,7 +380,7 @@ begin
       WriteLn('  too wide (', Length(T), '): ', T);
       Result := False;
     end;
-    Closed := Pos(' by TryHackX ', T) > 0;
+    Closed := Pos('!zitro all = every command', T) > 0;
     Inc(k);
   end;
   Result := Result and Closed;
@@ -826,6 +826,7 @@ begin
   Cmd(0, '/zs-status alice', SRC_CONSOLE, 1);
   Cmd(0, '/zs_perf', SRC_CONSOLE, 1);
   Cmd(0, '/zs_suspects', SRC_CONSOLE, 1);
+  Cmd(0, '/help stats', SRC_CONSOLE, 1);
   Cmd(0, '/help', SRC_CONSOLE, 1);
   Cmd(1, '!zssearch ali', SRC_CHAT, 0);
   Cmd(1, '/server', SRC_COMMAND, 0);
@@ -882,11 +883,12 @@ begin
     Seen('Records: Alice') and Seen('Rambomatch Stats: Alice') and Seen('Achievements of Alice: 1/50'));
   Check('achievement list two per line, unlocked first', Seen('[x] First Blood') and Seen('[ ] Soldier'));
   Check('seasons with the podium', Seen('1st place') or Seen('No seasons yet'));
-  Check('help shows the arguments and the legend', Seen('!statsi n*') and Seen('!stats [p]') and
-    Seen('* required  [ ] optional'));
+  Check('help shows the arguments, what they mean and the form for a ranking place', Seen('!stats [p]') and
+    Seen('By place in the ranking: !statsi 3') and Seen('p = player name or #id') and Seen('[ ] optional'));
   Check('session needs a player slot', Seen('Session statistics are for players in the game.'));
   Check('account audit with the old spelling', Seen('[ Admin Audit: Alice ]'));
-  Check('perf, suspects, admin help', Seen('engine timing since') and Seen('No suspicious kill series') and Seen('Admin commands'));
+  Check('perf, suspects, admin help', Seen('engine timing since') and Seen('No suspicious kill series') and
+    Seen('Admin: the library'));
   Check('every line of the command overview fits its LINE_W columns', HelpLinesFit);
   Check('heavy lists have a cooldown for players', Seen('Please wait'));
   Check('admin commands are refused for players', Seen('This command is for admins.'));
@@ -1137,14 +1139,10 @@ begin
   Check('the server weapons show the share of kills, not deaths',
     Seen('Share  Pick%') and Seen('of kills') and (Pos('Deaths', LineWith('Share  Pick%')) = 0) and
     (Pos('Deaths', LineWith('of kills')) = 0));
-  { one grid of equal columns for every section, whatever its width }
-  ExportText := LineWith('/zs_unregister id*');
-  WriteLn('       admin row: ', ExportText);
-  i := Pos('!statsi', LineWith('!stats [p]'));
-  { a command too long for its column takes two, so the one after it starts two columns on }
-  Check('the admin commands start their columns where the other sections do', (i > 1) and
-    (Pos('/zs_setpass', ExportText) = i) and (Pos('/removeolderthan', ExportText) = 3 * i - 2) and
-    (Pos('/zs_merge', LineWith('/zs_restore f*')) = 4 * i - 3));
+  { the topics of !zitro: the commands of each start in one column, those of the admins too }
+  i := Pos('!stats', LineWith('You and others'));
+  Check('the commands of every topic start in the same column', (i > 1) and (Pos('!top', LineWith('Rankings')) = i) and
+    (Pos('/zs_status', LineWith('Admin: the library')) = i) and (Pos('/searcha', LineWith('Admin: accounts')) = i));
 
   { Bob hits Alice, Alice kills herself a moment later: no kill and no death, Bob earns half of the
     kill points from Alice }

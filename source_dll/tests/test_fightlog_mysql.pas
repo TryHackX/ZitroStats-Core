@@ -386,8 +386,9 @@ begin
       (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = 3101') = 5) and
       (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = 3001') = 2) and
       (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = 3001 AND fight_id <= ' + IntToStr(U)) = 0));
-    Check('the detached account: its fights name none', (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND ' +
-      'victim_id = 0') = 3) and (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = 3003') = 0));
+    Check('the detached account: its fights keep its number, negative (no page links it, forgetting still finds them)',
+      (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = -3003') = 3) and
+      (Q1('SELECT COUNT(*) FROM zs_fights WHERE server_id = 3 AND victim_id = 3003') = 0));
 
     { a reset of the server: every fight before it goes, the later ones stay }
     W.PortionLimit := 1;

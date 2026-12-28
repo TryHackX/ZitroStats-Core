@@ -713,7 +713,7 @@ begin
   Check('replay: first sample after a gap on its original tick', ShowMark(ReplayMark, 1) = 1063);
   { REPLAY_RACE: the bot stands at the start until the player's first move, then runs along his run }
   ShowSetReplay(9, REPLAY_RACE, F, '');
-  ClimbLiveSpawn(9, 71000);
+  ClimbLiveSpawn(9, 71000, 100, 200);
   Soldier(S, 0, True);
   ShowTick(71000);
   ClimbLiveFrame(9, 71000, S);
@@ -795,7 +795,7 @@ begin
   ShowSetHud(7, True, False, 0, 0, 'PURE', ' | PB - | WR -');
   ShowTick(20000);
   Check('HUD foretold: a standing line before the run', HudTextOf(7) = 'PURE 0:00.000 | PB - | WR -');
-  ClimbLiveSpawn(7, 20000);
+  ClimbLiveSpawn(7, 20000, 100, 200);
   Soldier(S, 0, True);
   ShowTick(20001);
   ClimbLiveFrame(7, 20001, S);
@@ -847,7 +847,7 @@ begin
   ClimbLiveForget(7);
   ShowSetHud(7, True, True, 21000, 0, 'PURE', ' | PB - | WR -');
   ShowHudAck(7, 21000);
-  ClimbLiveSpawn(7, 21000);
+  ClimbLiveSpawn(7, 21000, 100, 200);
   ShowTick(21000);
   Soldier(S, 0, True);
   ClimbLiveFrame(7, 21000, S);
@@ -865,7 +865,7 @@ begin
   ShowSetHudPredict(7, HUD_PRED_CAPTURE);
   ShowSetHud(7, True, True, 22000, 0, 'SAVE (1)', ' | PB - | WR -');
   ShowHudAck(7, 22000);
-  ClimbLiveSpawn(7, 22000);
+  ClimbLiveSpawn(7, 22000, 100, 200);
   Soldier(S, 0, True);
   ShowTick(22000);
   ClimbLiveFrame(7, 22000, S);
@@ -876,6 +876,30 @@ begin
   Soldier(S, MK_RELOAD, True);
   ClimbLiveFrame(7, 22060, S);
   Check('HUD foretold: in SAVE mode R is a load, the clock goes on', Pos('SAVE (1) 0:01.0', HudTextOf(7)) = 1);
+  { a fall from the start before the first move: the clock starts with its ticks }
+  ClimbLiveForget(7);
+  ShowSetHudPredict(7, HUD_PRED_ALL);
+  ShowHudAck(7, 0);
+  ShowSetHud(7, True, False, 0, 0, 'PURE', ' | PB - | WR -');
+  ClimbLiveSpawn(7, 23000, 100, 200);
+  Soldier(S, 0, False);
+  for k := 1 to 100 do
+  begin
+    ShowTick(23000 + k);
+    S.Y := Min(200 + 0.03 * k * (k + 1), 246);
+    S.OnGround := S.Y = 246;
+    ClimbLiveFrame(7, 23000 + k, S);
+  end;
+  Check('HUD foretold: standing at the start after the fall, the clock stands', HudTextOf(7) = '');
+  Soldier(S, MK_RIGHT, True);
+  S.Y := 246;
+  ShowTick(23101);
+  ClimbLiveFrame(7, 23101, S);
+  Txt := HudTextOf(7);
+  ShowTick(23108);
+  ClimbLiveFrame(7, 23108, S);
+  Check('HUD foretold: the first move starts it with the 29 ticks of the fall (' + Txt + ', ' + HudTextOf(7) + ')',
+    (Txt = 'PURE 0:00.4 | PB - | WR -') and (HudTextOf(7) = 'PURE 0:00.6 | PB - | WR -'));
   ClimbLiveForget(7);
   ShowSetHud(7, False, False, 0, 0, '', '');
   ShowTick(22100);
@@ -920,7 +944,7 @@ begin
   ClimbLiveForget(8);
   ClimbTapeMax := 30 * 60 * 60;
   LiveEv := nil;
-  ClimbLiveSpawn(8, 30000);
+  ClimbLiveSpawn(8, 30000, 100, 200);
   Soldier(S, 0, True);
   for k := 0 to 3000 do
     ClimbLiveFrame(8, 30000 + k, S);
@@ -1009,7 +1033,7 @@ begin
   ClimbSaveSpeedMilli := 500;
   ClimbSaveKey := MK_THROW;
   ClimbLiveForget(1);
-  ClimbLiveSpawn(1, 1000);
+  ClimbLiveSpawn(1, 1000, 100, 200);
   LiveEv := nil;
   T := 1000;
   Soldier(S, 0, True);
@@ -1027,7 +1051,7 @@ begin
   Check('live: R resets at once', (LiveCount(CL_RESET) = 1) and (Resets = 1) and (ClimbLiveTakeResets = 0));
   { the respawn clears the keys, the client sends the R it still holds: no second reset, ever, while
     R is held - and held long enough it is a full restart, once }
-  ClimbLiveSpawn(1, T);
+  ClimbLiveSpawn(1, T, 100, 200);
   for k := 1 to 60 do
   begin
     Inc(T);
@@ -1063,7 +1087,7 @@ begin
   Check('live: a second reset needs a quarter of a second', LiveCount(CL_RESET) = 2);
   { saves: the key only for a SAVE climber, on the ground, still, without a flag }
   ClimbLiveForget(1);
-  ClimbLiveSpawn(1, T);
+  ClimbLiveSpawn(1, T, 100, 200);
   LiveEv := nil;
   ClimbSlotSave[1] := 0;
   Inc(T);
@@ -1102,7 +1126,7 @@ begin
   { the tape: every tick of a climber; the engine gets the ticks of a run with the next frame }
   ClimbLiveForget(1);
   ClimbTapeMax := 1000;
-  ClimbLiveSpawn(1, 5000);
+  ClimbLiveSpawn(1, 5000, 10, 200);
   LiveEv := nil;
   for k := 0 to 10 do
   begin
@@ -1149,7 +1173,7 @@ begin
   ClimbLiveTick(5802);
   Check('live: expired tape is no longer returned', (LiveLast(CL_TAPE).I[1] = 13) and (Length(RecordedFrames(LiveLast(CL_TAPE))) = 0));
   ClimbLiveForget(7);
-  ClimbLiveSpawn(7, 7000);
+  ClimbLiveSpawn(7, 7000, 100, 200);
   for k := 1 to 50 do ClimbLiveFrame(7, 7000 + k, S);
   ClimbLiveRequestTape(7, 21, 7003, 7020);
   ClimbLiveTick(7051);
@@ -1162,7 +1186,7 @@ begin
   Check('live: restored tape has a single append cursor', Reloaded.TCount = 0);
   for k := 51 to 3000 do ClimbLiveFrame(7, 7000 + k, S);
   ClimbLiveForget(7);
-  ClimbLiveSpawn(7, 10001);
+  ClimbLiveSpawn(7, 10001, 100, 200);
   ClimbLiveFrame(7, 10002, S);
   F := RecordedFrames(HeldTape);
   Check('live: queued recording survives compaction and slot reuse',
@@ -1249,7 +1273,7 @@ begin
   { the race marker: where the record was as many ticks into its run }
   ClimbLiveForget(2);
   ShowSetRace(2, RACE_WR, Path);
-  ClimbLiveSpawn(2, 7000);
+  ClimbLiveSpawn(2, 7000, 100, 200);
   ShowTick(7000);
   Soldier(S, 0, True);
   ClimbLiveFrame(2, 7000, S);
@@ -1274,15 +1298,17 @@ begin
   Check('race: off, no marker', ShowMarkCount = 0);
   { a run starts without a key too: pushed off the place the soldier stood }
   LiveEv := nil;
-  ClimbLiveSpawn(2, 7200);
+  ClimbLiveSpawn(2, 7200, 100, 200);
   Soldier(S, 0, True);
-  ClimbLiveFrame(2, 7200, S);
+  for k := 0 to 40 do
+    ClimbLiveFrame(2, 7200 + k, S);
   S.X := 106;
-  ClimbLiveFrame(2, 7201, S);
+  S.VX := 6;
+  ClimbLiveFrame(2, 7241, S);
   Check('live: a soldier blown off his place (a grenade at his feet) starts the run', (LiveCount(CL_START) = 1) and
-    (LiveLast(CL_START).Tick = 7201));
+    (LiveLast(CL_START).Tick = 7241) and (LiveLast(CL_START).I[1] = 0));
   LiveEv := nil;
-  ClimbLiveSpawn(2, 7300);
+  ClimbLiveSpawn(2, 7300, 100, 200);
   Soldier(S, 0, True);
   ClimbLiveFrame(2, 7300, S);
   Soldier(S, MK_NADE, True);
@@ -1397,6 +1423,278 @@ begin
   ClimbLiveForget(1);
   ClimbSlotSave[1] := 0;
   ClimbSaveKey := 0;
+  ClimbWant := 0;
+  ClimbPush := nil;
+end;
+
+{ the start of a run: what happens to a soldier between his respawn and his first move }
+procedure TestLiveStart;
+var
+  S: TMemSoldier;
+  T, SpawnT, k: LongInt;
+  Air: Single;
+
+  procedure Step(Keys: LongInt);
+  begin
+    Inc(T);
+    S.Keys := Keys;
+    ClimbLiveFrame(1, T, S);
+  end;
+
+  { the respawn at 100, 200 the script tells of }
+  procedure Respawn;
+  begin
+    Inc(T, 1000);
+    ClimbLiveForget(1);
+    Soldier(S, 0, False);
+    ClimbLiveSpawn(1, T, S.X, S.Y);
+    SpawnT := T;
+    LiveEv := nil;
+  end;
+
+  { he falls as the game lets him, until he lands so many pixels lower or the ticks are over }
+  procedure Fall(Pixels: Single; Keys: LongInt = 0; Ticks: LongInt = MaxLongInt);
+  var
+    Ground: Single;
+  begin
+    Ground := S.Y + Pixels;
+    S.OnGround := False;
+    while (Ticks > 0) and not S.OnGround do
+    begin
+      S.VY := S.VY + 0.06;
+      S.Y := S.Y + S.VY;
+      S.OnGround := S.Y >= Ground;
+      if S.OnGround then
+      begin
+        S.Y := Ground;
+        S.VY := 0;
+      end;
+      Step(Keys);
+      Dec(Ticks);
+    end;
+  end;
+
+  procedure Stand(Ticks: LongInt; Keys: LongInt = 0);
+  var
+    k: LongInt;
+  begin
+    S.VX := 0;
+    S.VY := 0;
+    S.OnGround := True;
+    for k := 1 to Ticks do
+      Step(Keys);
+  end;
+
+  { a packet of his game puts him there }
+  procedure Packet(X, Y, VX, VY: Single; Keys: LongInt = 0; Ground: Boolean = False);
+  begin
+    S.X := X;
+    S.Y := Y;
+    S.VX := VX;
+    S.VY := VY;
+    S.OnGround := Ground;
+    Step(Keys);
+  end;
+
+  { one start, sent in this tick, with so many ticks before it }
+  function Started(Back: LongInt): Boolean;
+  begin
+    Result := (LiveCount(CL_START) = 1) and (LiveLast(CL_START).Tick = T) and (LiveLast(CL_START).I[1] = Back);
+  end;
+
+  function None: Boolean;
+  begin
+    Result := LiveCount(CL_START) = 0;
+  end;
+
+  { one start at that place, whose time counts from that tick }
+  function StartedAt(ClockFrom: LongInt; X, Y: Single): Boolean;
+  begin
+    Result := (LiveCount(CL_START) = 1) and (LiveLast(CL_START).Tick - LiveLast(CL_START).I[1] = ClockFrom) and
+      SameValue(LiveLast(CL_START).F[0], X, 1) and SameValue(LiveLast(CL_START).F[1], Y, 1);
+  end;
+
+begin
+  ClimbPush := @CollectLive;
+  ClimbWant := 1;
+  ClimbHoldTicks := 45;
+  ClimbTapeMax := 0;
+  ClimbLiveSetZones([0], [0], [0], 0);
+  T := 300000;
+  { the fall leaves 4 pixels behind in its tick 12; 8 pixels take 16 ticks, 46 pixels 39, and he rests with the
+    third tick on the ground }
+  Respawn;
+  Fall(8);
+  Stand(300);
+  Check('start: a fall of 8 pixels and 5 seconds of standing start nothing', None);
+  Stand(1, MK_RIGHT);
+  Check('start: the first key does, and the run has the 6 ticks of the fall, not the standing', Started(6));
+  Check('start: its place is the one of the respawn', StartedAt(T - 6, 100, 200));
+  Respawn;
+  Fall(46);
+  Stand(1000);
+  Stand(1, MK_JET);
+  Check('start: a fall of 46 pixels: its 29 ticks', Started(29));
+  Respawn;
+  Stand(1000);
+  Stand(1, MK_LEFT);
+  Check('start: a start on the ground: standing costs nothing', Started(0));
+  Respawn;
+  Fall(46, 0, 11);
+  Fall(46, MK_RIGHT, 1);
+  Check('start: a key in the air starts at once, from the tick he left the start', Started(0));
+  Respawn;
+  Fall(46, 0, 20);
+  Fall(46, MK_RIGHT, 1);
+  Check('start: a later key in the air: the fall before it counts', Started(21 - 12));
+  Respawn;
+  Fall(1000, 0, 57);
+  Check('start: a long flight waits up to 100 pixels', None);
+  Fall(1000, 0, 1);
+  Check('start: then the run goes on since he left the start', Started(58 - 12));
+  Respawn;
+  for k := 1 to 4 do
+  begin
+    { the ground of the place he was before is still told for some ticks }
+    S.VY := 0.06 * k;
+    S.Y := S.Y + S.VY;
+    S.OnGround := True;
+    Step(0);
+  end;
+  Fall(200 + 8 - S.Y);
+  Stand(100);
+  Stand(1, MK_RIGHT);
+  Check('start: ground told while he falls is no rest', Started(6));
+  { without a key: pushed after he rested, sliding before }
+  Respawn;
+  Fall(8);
+  Stand(100);
+  Packet(S.X + 6, S.Y - 1, 6, -1);
+  Check('start: a push after he rested starts the run, with the fall', Started(6));
+  Respawn;
+  Stand(5);
+  for k := 1 to 40 do
+    Packet(S.X + 5, S.Y - 1, 5, -1);
+  Check('start: blown away right after the respawn: the run counts from that tick', StartedAt(SpawnT + 6, 100, 200));
+  Respawn;
+  for k := 1 to 30 do
+    Packet(S.X + 1, S.Y + 0.3, 1, 0.3, 0, True);
+  Stand(300);
+  Check('start: a slide of 30 pixels to a place where he rests starts nothing', None);
+  Stand(1, MK_RIGHT);
+  Check('start: its ticks are in the run', Started(26));
+  { the packets his game sent before it heard of the respawn }
+  Respawn;
+  Fall(8, 0, 1);
+  for k := 1 to 4 do
+    Packet(1600 + 5 * k, 500, 5, 0, MK_RIGHT, True);
+  Check('start: a late packet from far away with a key held starts nothing', None);
+  Packet(100.1, 200.1, 0.1, 0.1, MK_RIGHT);
+  Check('start: back at the start the run begins', Started(0) and StartedAt(T, 100, 200));
+  Respawn;
+  for k := 1 to 4 do
+    Packet(100, -5000, 0, 3, MK_JET);
+  Packet(100, 200.1, 0, 0.1, MK_RIGHT);
+  Check('start: the same when he was never seen at the start before', Started(0) and StartedAt(T, 100, 200));
+  Respawn;
+  Stand(4);
+  for k := 1 to 6 do
+    Packet(130 + 5 * k, 190 + 2 * k, 5, 2);
+  Packet(100, 200, 0, 0.06, 0, True);
+  Stand(300);
+  Check('start: a late packet from beside the start, no key: standing starts nothing', None);
+  Stand(1, MK_RIGHT);
+  Check('start: and nothing of it is in the run', Started(0) and StartedAt(T, 100, 200));
+  Respawn;
+  Fall(8);
+  Stand(6);
+  { a slow connection: the server has let him land already }
+  Packet(100, 200.1, 0, 0.1);
+  Fall(7.9);
+  Stand(300);
+  Check('start: his game has him fall once more: nothing starts', None);
+  Stand(1, MK_RIGHT);
+  Check('start: the run has falls, no standing', (LiveCount(CL_START) = 1) and (LiveLast(CL_START).I[1] in [6..40]));
+  Respawn;
+  Fall(8);
+  Stand(400);
+  { a new map his game took long to load }
+  Packet(98, 198, 0, 0.1);
+  Fall(10);
+  Stand(300);
+  Check('start: the same long after the respawn', None);
+  Stand(1, MK_RIGHT);
+  Check('start: and the run has the falls only', (LiveCount(CL_START) = 1) and (LiveLast(CL_START).I[1] in [6..40]));
+  { moved without a respawn the script told of }
+  Respawn;
+  Stand(2);
+  for k := 0 to 60 do
+    Packet(1000 + 3 * k, 200, 3, 0, MK_RIGHT, True);
+  Check('start: put elsewhere with a key held: the run counts from his first tick there', StartedAt(SpawnT + 3, 1000, 200));
+  Respawn;
+  Stand(100);
+  Packet(160, 200, 0, 0, 0, True);
+  Stand(100);
+  Check('start: put elsewhere without a key: armed there', None);
+  Stand(1, MK_RIGHT);
+  Check('start: the run starts there', Started(0) and StartedAt(T, 160, 200));
+  { a checkpoint around the start }
+  ClimbLiveSetZones([100], [200], [50], 1);
+  Respawn;
+  Stand(100);
+  Check('start: a checkpoint around the start is told before the run', None and (LiveCount(CL_ZONE) = 1));
+  Stand(2, MK_RIGHT);
+  Check('start: and once more after its start, so it counts', (LiveCount(CL_START) = 1) and (LiveCount(CL_ZONE) = 2) and
+    (LiveLast(CL_ZONE).Tick = LiveLast(CL_START).Tick + 1));
+  Stand(20, MK_RIGHT);
+  Check('start: only once', LiveCount(CL_ZONE) = 2);
+  ClimbLiveSetZones([0], [0], [0], 0);
+  { ResetMethod = kill: R kills him, and he holds it through his death }
+  Respawn;
+  Stand(60, MK_RIGHT);
+  for k := 1 to 2 do
+  begin
+    LiveEv := nil;
+    Stand(1, MK_RELOAD);
+    Check('kill: R is a reset', LiveCount(CL_RESET) = 1);
+    S.Alive := False;
+    Stand(200, MK_RELOAD);
+    S.Alive := True;
+    ClimbLiveSpawn(1, T, S.X, S.Y);
+    SpawnT := T;
+    Stand(6);
+    if k = 1 then
+    begin
+      Stand(300, MK_RELOAD);
+      Check('kill: held on, it starts over once, counted from the respawn', (LiveCount(CL_RESET) = 1) and
+        (LiveCount(CL_FULLRESET) = 1) and (LiveLast(CL_FULLRESET).Tick = SpawnT + 45));
+      Stand(60);
+    end
+    else
+    begin
+      Stand(300);
+      Check('kill: let go, it is a reset only', (LiveCount(CL_RESET) = 1) and (LiveCount(CL_FULLRESET) = 0));
+    end;
+  end;
+  { no fall of the game is lost or counted twice: whatever the height and however long he stands, a run with a rest
+    has the time of one whose key came with the landing }
+  Air := 0;
+  for k := 5 to 95 do
+  begin
+    Respawn;
+    Fall(k);
+    Stand(2 + k * 3 mod 40);
+    Stand(1, MK_RIGHT);
+    if not Started(LiveLast(CL_START).I[1]) or (LiveLast(CL_START).I[1] < Air) or
+       (Abs(LiveLast(CL_START).I[1] - (Sqrt(k / 0.03) - 12 + 2)) > 1.5) then
+    begin
+      Check(Format('start: a fall of %d pixels: %d ticks', [k, LiveLast(CL_START).I[1]]), False);
+      Break;
+    end;
+    Air := LiveLast(CL_START).I[1];
+  end;
+  Check('start: the falls of 5 to 95 pixels are counted as long as they take', Air > 40);
+  ClimbLiveForget(1);
   ClimbWant := 0;
   ClimbPush := nil;
 end;
@@ -1693,6 +1991,9 @@ begin
     ClimbDisplayFlags(CRF_WR or CRF_TOO_FAST or CRF_REVIEW or CRF_EXPLOITED or CRF_EXTENDED, CLIMB_APPROVED) = CRF_WR or CRF_EXPLOITED or CRF_EXTENDED);
   Check('run: rejected and superseded times have left the review queue',
     (ClimbDisplayFlags(CRF_TOO_FAST, CLIMB_REJECTED) = 0) and (ClimbDisplayFlags(CRF_TOO_FAST, CLIMB_SUPERSEDED) = 0));
+  D.ChangedAt := 999;
+  Check('run: a record that is read is no change for the copy to SQL', DecodeClimbRun(EncodeClimbRun(CR), D) and
+    (D.ChangedAt = 0));
   CR.Demo := '2026-11-01_18-00-00_climb_x.sdm';
   CR.DemoAt := 754;
   Check('run: version 2 keeps the demo of the server and the second in it', DecodeClimbRun(EncodeClimbRun(CR), D) and
@@ -1715,7 +2016,7 @@ begin
   CR.GameViews := 19;
   Check('run keeps the route and original checkpoint positions', DecodeClimbRun(EncodeClimbRun(CR), D) and
     (D.GameViews = 19) and (D.RouteId = CR.RouteId) and (D.RouteZones = CR.RouteZones));
-  { 7.15.0 (IDEA-04): version 8 keeps the best the run raced against and the parts of the way }
+  { version 8 keeps the best the run raced against and the parts of the way }
   CR.PrevRun := 41;
   CR.PrevBest := 6000;
   SetLength(CR.PrevSplits, 2);
@@ -2010,8 +2311,8 @@ begin
   until MonoMs >= Deadline;
   Check('a cold record starts the global ghost', (LastGhost.P3 = TRACK_WR) and (LastGhost.P1 = 1));
   Soldier(SoldierState, 0, True);
-  ClimbLiveSpawn(1, 90000);
-  ClimbLiveSpawn(2, 90000);
+  ClimbLiveSpawn(1, 90000, 100, 200);
+  ClimbLiveSpawn(2, 90000, 100, 200);
   Marks := 0;
   Markers := 0;
   for k := 0 to 5 do
@@ -2023,6 +2324,358 @@ begin
     if FindMark(MARK_PB, 2) >= 0 then Inc(Markers);
   end;
   Check('a cold PB and WR trail both reach the game thread', (Markers > 0) and (Marks > 0));
+end;
+
+{ the words of the climb commands: "attempts" are the tries and "finishes" the runs that got there, a word that is left
+  out is said, and a command that only asks takes nothing away }
+procedure TestClimbWords;
+const
+  WHO: array[0..5] of AnsiString = ('Wanda', 'Wanja', 'Warda', 'Wasyl', 'Wedel', 'Wilga');
+  HUD_HINT = 'Type !hud to see the running clock, your best and the record.';
+var
+  k, j, Id: LongInt;
+  Shown: Boolean;
+
+  procedure Ask(const Line: AnsiString);
+  begin
+    Settle;
+    Engine.HeavyWindowMs := MonoMs - 1000;
+    Console.Clear;
+    Cmd(1, Line, 1);
+    Settle;
+  end;
+
+  { the marked row of a list holds Name }
+  function Marked(const Name: AnsiString): Boolean;
+  var
+    i: LongInt;
+  begin
+    Result := False;
+    for i := 0 to Console.Count - 1 do
+      if Pos('<*>', Console[i]) > 0 then
+        Exit(Pos(Name, Console[i]) > 0);
+  end;
+
+  { the clock of slot 10 in this tick }
+  function Clock(Tick: LongInt): Boolean;
+  begin
+    ShowTick(Tick);
+    Result := (FindMark(MARK_HUD, 10) >= 0) or (FindMark(MARK_TIMER, 10) >= 0);
+  end;
+
+  procedure Leave(Slot: LongInt);
+  var
+    Ev: TZSEvent;
+  begin
+    ClimbLiveForget(Slot);
+    Ev := NewEvent(zeLeave);
+    Ev.Slot := Slot;
+    Push(Ev);
+  end;
+
+begin
+  Join(1, 'Alice', 'S2001', TEAM_ALPHA);
+  Spawn(1);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    k := Engine.DB.FindMap('words_map', True);
+    Engine.DB.Maps[k].ClimbAttempts := 24;
+    Engine.DB.Maps[k].ClimbFinishes := 6;
+    for k := 0 to High(WHO) do
+    begin
+      Id := Engine.DB.Profiles[Engine.DB.CreateProfile(WHO[k], '', 'HWW' + IntToStr(k), '10.9.8.' + IntToStr(k), 0)]^.ID;
+      j := Engine.DB.Climb.Obtain(Id, CLIMB_PURE, 'words_map');
+      Engine.DB.Climb[j]^.Attempts := 4;
+      Engine.DB.Climb[j]^.Finishes := 1;
+      Engine.DB.Climb[j]^.BestTicks := 2000 + 100 * k;
+      Engine.DB.Climb[j]^.Status := CLIMB_APPROVED;
+      Engine.DB.Climb.Touch(j, True);
+    end;
+    Engine.ClimbRescoreMap('words_map');
+    Engine.Cfg.TopDisplayLinesCount := 5;
+    Engine.Cfg.HudDefaultOn := False;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Ask('!climbtop pure 2');
+  Check('!climbtop pure 2: the second page, as !top pure 2', Seen('Climb Ranking - PURE [Page 2/'));
+  Ask('!climbtop Wilga');
+  Check('!climbtop <player>: the page with the player, marked', Seen('Climb Ranking - PURE') and Marked('Wilga'));
+  Ask('!climbtop save Wilga');
+  Check('!climbtop save <player>: said when there are no points of that mode', Seen('Wilga has no SAVE points yet.'));
+  Ask('!climbtop nobodyhere');
+  Check('!climbtop with a name nobody has: no list', not Seen('Climb Ranking'));
+  Ask('!cmaps Wilga');
+  Check('!cmaps with a word that is no page', Seen('Usage: !cmaps [page]') and not Seen('Climb maps'));
+  Ask('!unbeaten Wilga');
+  Check('!unbeaten too', Seen('Usage: !unbeaten [page]'));
+  Ask('!recent Wilga');
+  Check('!recent too', Seen('Usage: !recent [page]') and not Seen('Recent climb bests'));
+  Ask('!recent 0');
+  Check('... a number is a page, 0 the first', Seen('Recent climb bests [Page 1/'));
+  Ask('!coop Wilga');
+  Check('!coop with a word that is no run', Seen('Usage: !coop [run number], e.g. !coop 12') and not Seen('No coop run'));
+  Ask('!mytimes recent Wilga');
+  Check('!mytimes recent <player>: it shows the own finishes only', Seen('(your own finishes only)'));
+  Ask('!top words_map');
+  Check('!top: finishes and attempts', Seen('Finished/Attempts') and Seen('1/4'));
+  Ask('!mapinfo words_map');
+  Check('!mapinfo: attempts to one finish', Seen('attempts to one finish, 6 players); the points use'));
+  Ask('!topby climbruns');
+  Check('!topby climbruns: the attempts', Seen('Attempts') and not Seen('ClimbRuns'));
+
+  { !mode alone }
+  CurTick := CurTick + 100000;
+  MapAfter('words_mode');
+  Spawn(1);
+  Cmd(1, '!mode pure');
+  Settle;
+  Inc(CurTick, 1000);
+  Climb(1, CL_START);
+  Inc(CurTick, 200);
+  Ask('!mode');
+  Check('!mode alone in the first seconds of a run: the other mode', Seen('SAVE mode: !s') and
+    (Engine.ClimbModeOf(1) = CLIMB_SAVE));
+  Spawn(1);
+  Inc(CurTick, 1000);
+  Climb(1, CL_START);
+  Inc(CurTick, 400);
+  Ask('!mode');
+  Check('... on a longer run: only what it would cost', (Engine.ClimbModeOf(1) = CLIMB_SAVE) and
+    Seen('You climb in SAVE mode (your run: 0:06.667). !mode pure switches and starts over.'));
+  ClimbAt(1, CL_SAVE, 640, 480);
+  ClimbAt(1, CL_SAVE, 700, 480);
+  Ask('!mode');
+  Check('... and with saves', (Engine.ClimbModeOf(1) = CLIMB_SAVE) and
+    Seen('You climb in SAVE mode (2 saves). !mode pure switches and starts over.'));
+  Ask('!mode pure');
+  Check('the name of the mode switches at once', Seen('PURE mode: no saves') and (Engine.ClimbModeOf(1) = CLIMB_PURE));
+
+  { the HUD is off for a new account: the first spawn says how to see the clock }
+  Console.Clear;
+  Join(10, 'Newby', 'S2010', TEAM_ALPHA);
+  Spawn(10);
+  Settle;
+  Check('the first spawn of an account without the HUD: !hud is named', Seen(HUD_HINT));
+  Console.Clear;
+  Spawn(10);
+  Settle;
+  Check('... once a visit', not Seen(HUD_HINT));
+  Cmd(10, '!hud');
+  Settle;
+  Inc(CurTick, 1000);
+  Climb(10, CL_START);
+  Inc(CurTick, 400);
+  Cmd(10, '!pb');
+  Settle;
+  Shown := Clock(CurTick);
+  { the clock of a player who left does not go on for whoever gets the slot }
+  Leave(10);
+  Settle;
+  Check('a player who left takes the clock of the run with him', Shown and not Clock(CurTick + 60));
+  EnterCriticalSection(Engine.StateLock);
+  Prof('S2010')^.DisplayHUD := False;
+  Prof('S2010')^.ClimbFinishes := 1;
+  LeaveCriticalSection(Engine.StateLock);
+  Console.Clear;
+  Join(10, 'Newby', 'S2010', TEAM_ALPHA);
+  Spawn(10);
+  Settle;
+  Check('an account with a finish that has the HUD off knows of it', not Seen(HUD_HINT));
+end;
+
+{ the first minutes: an account without a finish reads what to do, everybody else what they read before; and whoever
+  plays alone may stay on the map of his finish with R }
+procedure TestNewcomer;
+const
+  HINT = 'Reach the flag at the end of the map. R = start again.';
+var
+  k, n: LongInt;
+  Ev: TZSEvent;
+
+  procedure Leave(Slot: LongInt);
+  begin
+    ClimbLiveForget(Slot);
+    Ev := NewEvent(zeLeave);
+    Ev.Slot := Slot;
+    Push(Ev);
+  end;
+
+  procedure Finish(Slot, Ticks: LongInt);
+  begin
+    Console.Clear;
+    LastMapChange.Kind := 0;
+    Inc(CurTick, 120);
+    Climb(Slot, CL_START);
+    Inc(CurTick, Ticks);
+    Cap(Slot);
+    Settle;
+  end;
+
+  procedure Later(Ticks: LongInt);
+  begin
+    Inc(CurTick, Ticks);
+    TickEv(False);
+    Settle;
+  end;
+
+  procedure Change(const Name: AnsiString);
+  var
+    S: LongInt;
+  begin
+    Ev := NewEvent(zeMapBefore);
+    Ev.S1 := Name;
+    Ev.I[4] := 500;
+    Push(Ev);
+    Inc(CurTick, 240);
+    MapAfter(Name);
+    for S := 1 to MAX_PLAYERS do
+      if Engine.Live[S].Active then
+        Spawn(S);
+    Later(60);
+  end;
+
+begin
+  for k := 1 to MAX_PLAYERS do
+    if Engine.Live[k].Active then
+      Leave(k);
+  Settle;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.WelcomeBroadcast := False;
+    Engine.Cfg.ClimbSpawnHint := True;
+    Engine.Cfg.ClimbAdvanceOnCap := True;
+    Engine.Cfg.ClimbAdvanceDelay := 5;
+    Engine.Cfg.ClimbAdvanceMinMap := 0;
+    Engine.Cfg.MapVoteEnabled := True;
+    Engine.Cfg.MapVoteBlockAfterChange := 0;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  MapList('stay_one' + #10 + 'stay_two' + #10 + 'stay_voted' + #10, 0);
+  Change('stay_one');
+  Console.Clear;
+  Notes.Clear;
+  Join(1, 'Newby', 'S2901', TEAM_ALPHA);
+  Spawn(1);
+  Later(60);
+  Check('no finish yet: the welcome says what to do instead of the rank', Seen('1|1|Welcome Newby! ' + HINT) and
+    not Seen('Climb PURE'));
+  Check('no finish yet: and so does the first spawn', (Notes.IndexOf('1|1|' + HINT) >= 0) and
+    (Pos('move = the clock runs', Notes.Text) = 0));
+  { without Steam the account is known only after some seconds }
+  Notes.Clear;
+  Join(4, 'Late', '', TEAM_ALPHA);
+  Spawn(4);
+  Later(60);
+  Check('an account not known at the first spawn: nothing yet', Notes.Count = 0);
+  Ev := NewEvent(zeSteamAuth);
+  Ev.Slot := 4;
+  Ev.I[0] := 1;
+  Push(Ev);
+  Later(60);
+  Spawn(4);
+  Later(60);
+  Check('... it comes with the welcome, once', Seen('1|4|Welcome Late! ' + HINT) and (Notes.Count = 1) and
+    (Notes[0] = '4|1|' + HINT) and Seen('1|4|Type !hud to see the running clock'));
+  Leave(4);
+  Settle;
+
+  Finish(1, 1500);
+  Check('alone in a team: the change after a finish says how to stay', Seen('Next map in 5 s: stay_two - press R to stay'));
+  { the start of the map is his again at once: a key he still holds starts the next run by itself }
+  Inc(CurTick, 60);
+  Climb(1, CL_START);
+  Settle;
+  Check('the next run alone takes no change back', not Seen('You stay on this map.'));
+  Inc(CurTick, 60);
+  Climb(1, CL_RESET);
+  Inc(CurTick, 30);
+  Climb(1, CL_RESET);
+  Settle;
+  n := 0;
+  for k := 0 to Console.Count - 1 do
+    if Pos('You stay on this map.', Console[k]) > 0 then
+      Inc(n);
+  Later(600);
+  Check('R before the change: the player stays and reads it once', (n = 1) and (LastMapChange.Kind = 0));
+  Finish(1, 1400);
+  Later(300);
+  Check('without R the next map comes', Seen('press R to stay') and (LastMapChange.Kind = ACT_MAP_CHANGE) and
+    (LastMapChange.Text = 'stay_two') and (LastMapChange.P1 = 1));
+  Climb(1, CL_RESET);
+  Settle;
+  Check('a change that is under way is not taken back', not Seen('You stay on this map.') and
+    (Engine.MV.ChangeTarget = 'stay_two'));
+  Change('stay_two');
+
+  { a vote the only player wins during the countdown }
+  Finish(1, 1300);
+  Cmd(1, '!map stay_voted');
+  Settle;
+  Climb(1, CL_RESET);
+  Later(60);
+  Check('R does not take back a map that was voted for', Seen('press R to stay') and not Seen('You stay on this map.') and
+    (LastMapChange.Kind = ACT_MAP_CHANGE) and (LastMapChange.Text = 'stay_voted'));
+  Change('stay_voted');
+
+  { a second player comes while the change is counted down: it is no longer his alone }
+  Finish(1, 1290);
+  Join(2, 'Other', 'S2902', TEAM_ALPHA);
+  Spawn(2);
+  Climb(1, CL_RESET);
+  Settle;
+  Check('with a second player R takes no change back', Seen('press R to stay') and not Seen('You stay on this map.'));
+  Later(300);
+  Check('and the next map comes', LastMapChange.Kind = ACT_MAP_CHANGE);
+  Change('stay_one');
+  Finish(1, 1280);
+  Check('two in teams: the announcement as before', Seen('Next map in 5 s: ') and not Seen('press R'));
+  Climb(1, CL_RESET);
+  Later(300);
+  Check('two in teams: R only starts again', not Seen('You stay on this map.') and (LastMapChange.Kind = ACT_MAP_CHANGE));
+  Change('stay_two');
+
+  { the maps list did not reach the library }
+  EnterCriticalSection(Engine.StateLock);
+  Engine.MV.ListKnown := False;
+  LeaveCriticalSection(Engine.StateLock);
+  Finish(1, 1270);
+  Check('no next map known, two in teams: the announcement as before', Seen('The map changes in 5 s.'));
+  Leave(2);
+  Later(400);
+  Finish(1, 1260);
+  Check('no next map known, alone: how to stay', Seen('The map changes in 5 s - press R to stay'));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.MV.ListKnown := True;
+  LeaveCriticalSection(Engine.StateLock);
+  Climb(1, CL_RESET);
+  Join(2, 'Other', 'S2902', TEAM_ALPHA);
+  Later(60);
+
+  { the next visit of somebody with a finish, and WelcomeBroadcast }
+  Leave(1);
+  Settle;
+  Console.Clear;
+  Notes.Clear;
+  Join(1, 'Newby', 'S2901', TEAM_ALPHA);
+  Spawn(1);
+  Later(60);
+  Check('with a finish: the rank and the short hint as before', Seen('1|1|Welcome Newby! Climb PURE: #') and
+    (Notes.IndexOf('1|1|move = the clock runs   R = start again') >= 0) and not Seen(HINT));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.WelcomeBroadcast := True;
+  LeaveCriticalSection(Engine.StateLock);
+  Console.Clear;
+  Join(3, 'Rookie', 'S2903', TEAM_ALPHA);
+  Later(60);
+  Check('WelcomeBroadcast: the others read what they read before, the new one what to do',
+    Seen('1|1|Welcome Rookie! Climb PURE: unranked.') and Seen('1|2|Welcome Rookie! Climb PURE: unranked.') and
+    Seen('1|3|Welcome Rookie! ' + HINT) and not Seen('1|3|Welcome Rookie! Climb'));
+  EnterCriticalSection(Engine.StateLock);
+  Engine.Cfg.WelcomeBroadcast := False;
+  LeaveCriticalSection(Engine.StateLock);
 end;
 
 procedure TestWebReviewPolicy(const Root: AnsiString);
@@ -2908,6 +3561,7 @@ begin
   TestWebFrameCadence;
   TestTrailLookup;
   TestLive;
+  TestLiveStart;
   TestReplay;
   TestDelayedSpawn;
   TestFinishDistribution;
@@ -2976,8 +3630,8 @@ begin
   CurTick := 60;
   TickEv(False);
   Settle;
-  Check('a new climber sees the PURE welcome', Seen('Welcome Alice! Climb PURE: unranked.') and
-    not Seen('Welcome Alice! Rank'));
+  Check('a new climber reads what to do instead of a rank', Seen('Welcome Alice! Reach the flag at the end of the map. R = start again.') and
+    not Seen('Welcome Alice! Rank') and not Seen('unranked'));
   Check('main.pas got the climb settings: on, fixed start, score limit 99',
     (LastClimbMap.Kind = ACT_CLIMB_MAP) and (LastClimbMap.P1 and CF_ACTIVE <> 0) and
     (LastClimbMap.P1 and CF_FIXED_START <> 0) and (LastClimbMap.P2 = 99) and (LastClimbMap.P4 = TEAM_ALPHA));
@@ -3262,19 +3916,25 @@ begin
   Console.Clear;
   Cmd(1, '!help', 1);
   Settle;
-  Check('!help on a climb server: the commands of a climber with what they do, the admin ones for an admin',
-    Seen('- climb commands') and Seen('Your run') and Seen('!race [wr|pb|off]') and
-    Seen('the times of a map: place, time, gap to the record, date') and Seen('/climb_pending [pg]') and
-    Seen('!zitro all') and not Seen('Weapons and feats'));
+  Check('!help on a climb server: the topics of a climber first, the admin ones for an admin',
+    Seen(' - commands ') and Seen('run      Your run') and Seen('time     Times and records') and
+    Seen('A run starts with your first move') and Seen('/climb_pending') and Seen('!zitro all') and
+    not Seen('Weapons'));
   Console.Clear;
   Cmd(2, '!zitro');
   Settle;
-  Check('!zitro for a player: no admin commands', Seen('- climb commands') and not Seen('/climb_pending'));
+  Check('!zitro for a player: no admin commands', Seen(' - commands ') and not Seen('/climb_pending'));
+  Console.Clear;
+  Cmd(1, '!zitro run', 1);
+  Cmd(1, '!zitro review', 1);
+  Settle;
+  Check('!zitro run and !zitro review: the commands with what they do', Seen('!race [wr|pb|off]') and
+    Seen('PURE = no saves, SAVE = with saves') and Seen('/climb_pending [pg|age]') and Seen('/climb_approve run*'));
   Console.Clear;
   Cmd(1, '!zitro all', 1);
   Settle;
-  Check('!zitro all: extended climb help and server admin, without inactive combat commands',
-    Seen('Profiles and lists') and Seen('/climb_pending') and Seen('/zs_sync') and not Seen('Weapons and feats'));
+  Check('!zitro all: every command in pages, without inactive combat commands',
+    Seen('Every command (') and Seen('Your run: !zitro run') and Seen('/zs_next or /zs_page 2') and not Seen('Weapons'));
   Console.Clear;
   Cmd(2, '!reginfo');
   Settle;
@@ -3666,7 +4326,7 @@ begin
   Push(TapeEv);
   Settle;
   Sleep(300);
-  ClimbLiveSpawn(3, 60000);
+  ClimbLiveSpawn(3, 60000, 100, 300);
   ClimbLiveTick(60000);
   Soldier(LS, 0, True);
   LS.X := 100;
@@ -3774,7 +4434,7 @@ begin
   Console.Clear;
   Cmd(2, '!race pb');
   Settle;
-  ClimbLiveSpawn(2, 60020);
+  ClimbLiveSpawn(2, 60020, 100, 200);
   ClimbLiveTick(60020);
   Soldier(LS, 0, True);
   ClimbLiveFrame(2, 60020, LS);
@@ -4386,10 +5046,10 @@ begin
       Pos('refused:',Engine.ClimbWebDecision(k+2,'recheck','QA','','',''))=1);
   finally LeaveCriticalSection(Engine.StateLock) end;
   Console.Clear; Cmd(1,'!topmaps',1); Settle;
-  Check('topmaps on Climb includes caps and verified WR by mode',
-    Seen('Top Climb Maps - most caps first') and Seen('COOP WR') and Seen('0:33.350'));
+  Check('topmaps on Climb includes the finishes and the verified WR by mode',
+    Seen('Top Climb Maps - most finishes first') and Seen('Finishes') and Seen('COOP WR') and Seen('0:33.350'));
   Console.Clear; Cmd(1,'!topmapsby capsasc',1); Settle;
-  Check('topmapsby accepts ascending caps',Seen('Top Climb Maps - fewest caps first'));
+  Check('topmapsby accepts ascending caps',Seen('Top Climb Maps - fewest finishes first'));
   Console.Clear; Cmd(1,'!topmapsby timedesc',1); Settle;
   Check('topmapsby accepts descending times',Seen('Top Climb Maps - slowest PURE WR first') and Seen('0:33.350'));
   Join(2,'Bob','S2002',TEAM_ALPHA); Spawn(2); Settle;
@@ -4548,6 +5208,55 @@ begin
   end;
   Check('the server data counts the teleports', Pos('"tunnels": {"events": 2, "confirmed": 2, "confirm_sum": 6',
     Engine.TeleJson) > 0);
+  { a start above the ground: the ticks of the fall are in the time of the run, and its replay begins with them.
+    Here he falls a pixel a tick and presses a key 40 ticks after he was 5 pixels off his place }
+  MapAfter('start_fall'); Spawn(1); Settle;
+  ClimbPush := @CollectLive;
+  LiveEv := nil;
+  ClimbLiveForget(1);
+  ClimbLiveSpawn(1, 179955, 100, 200);
+  for k := 0 to 645 do
+  begin
+    Soldier(LS, MK_RIGHT * Ord(k >= 45), False);
+    LS.X := 100 + 5 * Max(0, k - 45);
+    LS.Y := 200 + Min(k, 45);
+    ClimbLiveFrame(1, 179955 + k, LS);
+  end;
+  CurTick := 180000; ClimbAtInfo(1, CL_START, LiveLast(CL_START).I[1]);
+  CurTick := 180600; Cap(1); Settle;
+  ClimbLiveTick(180601);
+  A := TimeOf('S2001', 'start_fall');
+  Check('a run with a fall of 40 ticks before its first move: they are in its time', (LiveCount(CL_START) = 1) and
+    (LiveLast(CL_START).I[1] = 40) and (A <> nil) and (A^.BestTicks = 640));
+  Check('and its replay begins 40 ticks before the move (' + IntToStr(Length(RecordedFrames(LiveLast(CL_TAPE)))) + ')',
+    (Length(RecordedFrames(LiveLast(CL_TAPE))) = 641) and (RecordedFrames(LiveLast(CL_TAPE))[0].Tick = 179960));
+  ClimbLiveForget(1);
+  ClimbPush := nil;
+  { a respawn of the script (the start after a map change) ends a SAVE run as well, unless a save brings it back:
+    started, respawned after 600 ticks, started again, finished 600 ticks later }
+  Cmd(1, '!mode save');
+  for k := 0 to 1 do
+  begin
+    CurTick := 182000 + 10000 * k;
+    MapAfter('save_again_' + IntToStr(k)); Spawn(1);
+    Climb(1, CL_START);
+    if k = 1 then
+      ClimbAt(1, CL_SAVE, 640, 480);
+    Inc(CurTick, 600);
+    Spawn(1); Climb(1, CL_START);
+    Inc(CurTick, 600);
+    Cap(1); Settle;
+    EnterCriticalSection(Engine.StateLock);
+    M := Engine.DB.Climb.Find(Prof('S2001')^.ID, CLIMB_SAVE, 'save_again_' + IntToStr(k));
+    if k = 0 then
+      Check('SAVE: respawned by the script without a save, the time counts from the second start',
+        (M >= 0) and (Engine.DB.Climb[M]^.BestTicks = 600))
+    else
+      Check('SAVE: with a save the run goes on', (M >= 0) and (Engine.DB.Climb[M]^.BestTicks = 1200));
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Cmd(1, '!mode pure');
+  Settle;
   MapAfter('all_finishes');
   Engine.Cfg.TopDisplayLinesCount := 10;
   Engine.Cfg.ClimbReview := 0;
@@ -4597,6 +5306,8 @@ begin
   TestAudit790ClimbJson(Root);
   CheckLargeLiveSample;
   TestWebReviewPolicy(Root);
+  TestClimbWords;
+  TestNewcomer;
   Engine.Free;
   Console.Free;
 

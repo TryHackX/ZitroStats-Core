@@ -446,7 +446,8 @@ begin
   Run('/sessioni 99999999999');
   Run('/achlisti 999');
   Cmd(2, '/mix', SRC_COMMAND, 0);
-  Cmd(3, '!zitro', SRC_CHAT, 0);
+  Cmd(3, '!zitro account', SRC_CHAT, 0);
+  Cmd(3, '!reginfo', SRC_CHAT, 0);
   Check('commands processed', WaitProcessed);
   DrainActions;
 
@@ -558,49 +559,17 @@ begin
   Check('!server: the busiest hour and the matches', Seen('Busiest hour: Wed 20:00-21:00 (!activity) | Matches played: 10'));
   Check('/zs_status: the audit', Seen('[ Admin Audit: Alice ]'));
 
-  { the command overview }
+  { the command overview (tests/test_help.pas goes through all of it) }
   Check('!zitro: the frame is LINE_W wide', Length(LineWith(' - commands ')) = LINE_W);
-  L := LineWith('/zs_unregister id*');
-  Check('!zitro: the admin commands start their columns where the other sections do',
-    (Pos('/zs_setpass', L) = 21) and (Pos('/removeolderthan', L) = 61) and
-    (Pos('!statsi', LineWith('!stats [p]')) = 21) and (Pos('!hud', LineWith('!stats [p]')) = 81));
-  { a command that would touch the next column takes two columns instead }
-  Check('!zitro: a long command takes two columns and touches nothing',
-    (Pos('/resetallplayersstats', LineWith('/resetplayerstats p*')) = 41) and
-    (Pos('/resetserverstats', LineWith('/resetplayerstats p*')) = 81) and
-    (Pos('/zs_sync', LineWith('/resetmapstats [map]')) = 61));
-  Check('!zitro: the page commands in one row', Pos('/zs_end', LineWith('/zs_next')) = 81);
-  L := LineWith('!allweaponsby m* [p]');
-  Check('!zitro: the weapon tables by metrics take two columns each and fill their rows',
-    (Pos('!allweaponsbyi m* n*', L) = 41) and (Pos('!serverweapons', L) = 81) and
-    (Pos('!serverwep w*', LineWith('!serverweaponsby m*')) = 41) and
-    (Pos('!topweapons [w] [pg]', LineWith('!serverweaponsby m*')) = 61));
-  Check('!zitro: the legend says where the weapon metrics are listed',
-    Seen('m = metrics (!topby help, weapon metrics: !topwepsby help)  w = weapon (!wep help)'));
-  Check('!zitro: the legend says that wep and weap are the same in every command',
-    Seen('wep or weap, either works in a command: !weap = !wep, !mapweap = !mapwep, !topweaps = !topweps'));
-  { the per-map commands ([Matrix]): three sections, two columns each (the longest three), in the
-    columns of the others; x[i] is the command and its "i" form }
-  L := LineWith('!playermaps[i] [flag] [pg] [p]');
-  Check('!zitro: a player over all maps, in the columns of the other sections',
-    (Pos('!rivals[i] [flag] [pg] [p]', L) = 41) and
-    (Pos('!playermatchup[i] [w] [flag] [pg] [p]', LineWith('!versus[i] [flag] [pg] p* [p2]')) = 41));
-  Check('!zitro: a player on one map, two commands to a row',
-    (Pos('!mapplayerotherstats[i] [map] [p]', LineWith('!mapplayerstats[i] [map] [p]')) = 41) and
-    (Pos('!mapplayerrivals[i] [map] [flag] [pg] [p]', LineWith('!mapplayerweapstats[i] [map] [p]')) = 41) and
-    (Pos('!playerheatmap[i] [map] [p]', LineWith('!mapplayermatchup[i] [map] [flag] [pg] [p]')) = 61));
-  Check('!zitro: one map, all its players',
-    (Pos('!mapmatchup [map] [w] [flag] [pg]', LineWith('!maprivals [map] [flag] [pg]')) = 41) and
-    (Pos('!mapwep w* [map]', LineWith('!mapweapstats [map] [flag] [pg]')) = 41));
-  Check('!zitro: the sections and the legend of the per-map commands', Seen('A player over all maps') and
-    Seen('A player on one map') and Seen('One map, all its players') and
-    Seen('per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2') and
-    Seen('flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p') and
-    Seen('matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep'));
-  Check('!zitro: pending Steam identity waits before offering registration', Seen('1|3|Waiting for account identification')
-    and not Seen('0|/register pw* pw*'));
-  Check('!zitro: survival help and no team tools on RSCS Deathmatch', Seen('Survival: !stats for rounds')
-    and not Seen('!switch = to the weaker team') and not Seen('/balinfo'));
+  Check('!zitro: a topic a line, their commands in one column, the page commands too',
+    (Pos('!top  !topday', LineWith('top      Rankings')) = 30) and
+    (Pos('!stats  !rank', LineWith('stats    You and others')) = 30) and
+    (Pos('!rivals  !versus', LineWith('rival    Rivals, map by map')) = 30) and
+    (Pos('/zs_next  /zs_prev', LineWith('page     Pages of a list')) = 30) and
+    (Pos('/zs_status  /zs_reload', LineWith('admin    Admin: the library')) = 30));
+  Check('!zitro account: pending Steam identity waits before offering registration',
+    Seen('1|3|Waiting for account identification') and Seen('1|3|!reginfo') and not Seen('/register pw* pw*'));
+  Check('!zitro: no team tools on RSCS Deathmatch', not Seen('Teams') and not Seen('!switch  !join') and not Seen('/balinfo'));
 
   { the dispatcher }
   Check('an admin command from a player is refused out loud', Seen('1|2|This command is for admins.'));

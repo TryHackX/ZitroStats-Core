@@ -34,6 +34,32 @@ export function bindReplayControls() {
     if (self.fitted) self.fit();
     self.invalidate();
   }
+  // the keys of time, on the map and on the time bar
+  function timeKey(e, key) {
+    var to = { ArrowRight: self.t + 60, ArrowLeft: self.t - 60, Home: 0, End: self.len }[key];
+    if (to === undefined) return;
+    self.t = Math.max(0, Math.min(self.len, to));
+    e.preventDefault();
+    self.invalidate();
+  }
+  // The handle of the time bar stays with the pointer that drags it (self.scrub, draw) and follows the replay again once it
+  // is let go: anywhere on the page, so the window listens.
+  var slider = self.slider;
+  function scrubEnd() { self.scrub = false; }
+  if (slider) {
+    slider.addEventListener('pointerdown', function () { self.scrub = true; });
+    slider.addEventListener('change', scrubEnd);
+    slider.addEventListener('blur', scrubEnd);
+    window.addEventListener('pointerup', scrubEnd);
+    window.addEventListener('pointercancel', scrubEnd);
+    slider.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (!e.repeat) { self.toggle(); self.invalidate(); }
+      } else timeKey(e, { ArrowUp: 'ArrowRight', ArrowDown: 'ArrowLeft' }[e.key] || e.key);
+    });
+  }
   var observer = window.ResizeObserver ? new ResizeObserver(resize) : null;
   if (observer) {
     observer.observe(self.box);
@@ -69,6 +95,8 @@ export function bindReplayControls() {
     if (!replayShortcuts.size) document.removeEventListener('keydown', playWithSpace);
     if (observer) observer.disconnect();
     window.removeEventListener('resize', resize);
+    window.removeEventListener('pointerup', scrubEnd);
+    window.removeEventListener('pointercancel', scrubEnd);
     window.removeEventListener('hashchange', seekHash);
     document.removeEventListener('fullscreenchange', fullChange);
     cancelAnimationFrame(self.frameRequest);
@@ -125,11 +153,6 @@ export function bindReplayControls() {
     // + and - zoom about the middle (the live map too); the time keys only on a replay
     var zoom = { '+': 1.3, '=': 1.3, '-': 1 / 1.3, '_': 1 / 1.3 }[e.key];
     if (zoom) { self.zoomAt(zoom, self.W / 2, self.H / 2); e.preventDefault(); self.invalidate(); return; }
-    if (self.live) return;
-    var to = { ArrowRight: self.t + 60, ArrowLeft: self.t - 60, Home: 0, End: self.len }[e.key];
-    if (to === undefined) return;
-    self.t = Math.max(0, Math.min(self.len, to));
-    e.preventDefault();
-    self.invalidate();
+    if (!self.live) timeKey(e, e.key);
   });
 }

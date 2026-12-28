@@ -33,7 +33,6 @@ try {
     $names = array_column(allmaps_pack_files(1)['full'], 'name');
     if (!$links) {
         check($names === ['maps/ctf_A.pms', 'textures/rock.png'], 'the archive lists the plain files');
-        echo "[SKIP] no links can be made here: the links out of a folder are checked where they can be made\n";
     } else {
         check(!zip_file_inside($root . '/game/maps/ctf_Out.pms'), 'a link out of the folder is not inside it');
         check(zip_file_inside($root . '/game/maps/ctf_Same.pms'), 'a link to a file of the same folder is');
@@ -66,4 +65,4 @@ try {
     }
     @rmdir($root);
 }
-echo "Archive files inside their folders OK\n";
+echo 'Archive files inside their folders OK', $links ? '' : ', skipped: the links out of a folder (none can be made here)', "\n";

@@ -52,7 +52,7 @@ function live_chat_html(array $lines): string
 }
 
 // the server sends the positions of its players (the live map): its last sample says so ([MySQL] WebLiveMotion)
-// and is still fresh. A server that stopped sending shows the card of server_live_card() instead (7.4.0), as a
+// and is still fresh. A server that stopped sending shows the card of server_live_card() instead, as a
 // server without the live map does, not a live map that waits for ever.
 function server_live_motion(int $sid): bool
 {
@@ -60,6 +60,51 @@ function server_live_motion(int $sid): bool
     $data = val('SELECT data FROM zs_server_live WHERE server_id = ? AND TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP()) BETWEEN 0 AND ttl_seconds', [$sid]);
     $sample = is_string($data) ? json_decode($data, true) : null;
     return is_array($sample) && ($sample['motion'] ?? 0) === 1;
+}
+
+// an address or a command a player takes into the game, with the button that copies it ($name: its name for a screen reader)
+function copy_text_html(string $text, string $name): string
+{
+    return '<span><strong class="mono">' . h($text) . '</strong></span> <button type="button" class="small" data-copy-text="' . h($text) . '" data-copied="' . h(t('join_copied', $text))
+        . '" aria-label="' . h($name) . '">' . site_icon('copy') . h(t('join_copy')) . '</button>';
+}
+
+// the way to "Start here" (pages/start.php) beside the address of a climb server
+function start_link(int $sid): string
+{
+    return in_array(registered_servers()[$sid]['mode'] ?? '', SERVER_MODE_GROUPS['climb'], true)
+        ? ' <a href="' . h(url(['s' => $sid, 'p' => 'start'])) . '">' . h(t('start_first')) . '</a>' : '';
+}
+
+// "Join the game: <address> [Copy]" for a server whose address the admin gave (Admin -> Servers), else ''
+function server_join_html(int $sid): string
+{
+    $address = server_address($sid);
+    if ($address === '') return '';
+    return '<p class="server-join"><span>' . h(t('join_game')) . '</span> ' . copy_text_html($address, t('join_copy_address')) . ' <span class="dim">' . h(t('join_needs')) . '</span>'
+        . start_link($sid) . '</p>';
+}
+
+// "Play this map: join <address> [Copy] and type !map <name> [Copy]" for the pages of a map and of a run; '' without the
+// address of the server, or when its game says that the vote of maps is off
+function play_map_html(int $sid, string $map): string
+{
+    $address = server_address($sid);
+    if ($address === '') return '';
+    foreach (game_settings_ready() ? game_settings_of($sid)['keys'] ?? [] : [] as $k) {
+        if (game_setting_name($k) === 'MapVote.Enabled' && $k['value'] === '0') return '';
+    }
+    return '<p class="server-join play-map"><span>' . h(t('play_map')) . '</span> ' . copy_text_html($address, t('join_copy_address')) . ' <span>' . h(t('play_map_type')) . '</span> '
+        . copy_text_html('!map ' . $map, t('join_copy_command')) . ' <span class="dim">' . h(t('play_map_vote'))
+        . (rotation_ready($sid) && !rotation_has($sid, $map) ? ' ' . h(t('play_map_missing')) : '') . '</span>' . start_link($sid) . '</p>';
+}
+
+// who plays now; for a server that never sent anything only how to join it
+function server_now_html(int $sid): string
+{
+    $card = server_live_card($sid);
+    $join = $card === '' ? server_join_html($sid) : '';
+    return $join === '' ? $card : '<section class="card">' . $join . '</section>';
 }
 
 // UTC timestamps and expiry are evaluated on the same database clock used by the mirror.
@@ -76,13 +121,13 @@ function server_live_card(int $sid): string
     // The sample key changes with a new chat line too, so an open page refreshes the card for it.
     $lastChat = ($valid && is_array($sample['chat'] ?? null) && $sample['chat']) ? $sample['chat'][array_key_last($sample['chat'])] : null;
     $chatKey = is_array($lastChat) ? (int) ($lastChat['n'] ?? 0) : 0;
-    // 7.8.0: and with a new message written only for the website
+    // and with a new message written only for the website
     $web = $valid && is_array($sample['chat'] ?? null) ? webchat_recent($sid) : [];
     if ($web) $chatKey .= '.' . $web[array_key_last($web)]['id'];
     $html = '<section class="card server-live" data-live-url="' . h(url(['p'=>'api', 'f'=>'live', 's'=>$sid])) .
         '" data-remaining="' . $remaining . '" data-sample="' . h($at . '#' . $chatKey) . '"><header><h2>' . h(t('live_title')) . ' · ' . h(registered_servers()[$sid]['name']) .
         '</h2><small class="dim">' . h(t('live_updated')) . ' <time datetime="' . h(str_replace(' ', 'T', $at) . 'Z') . '">' .
-        h($at) . ' UTC</time></small></header>';
+        h($at) . ' UTC</time></small></header>' . server_join_html($sid);
     $html .= '<p class="dim" data-live-stale' . ($remaining > 0 ? ' hidden' : '') . '>' . h(t('live_stale')) . '</p>';
     if ($remaining > 0) {
         $html .= '<div data-live-current><div class="live-map-row">';

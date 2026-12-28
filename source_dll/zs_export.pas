@@ -26,6 +26,10 @@ uses
 procedure ExportTick(E: TZSEngine; NowMs: Int64);
 procedure WebhookMatch(E: TZSEngine);
 procedure WebhookSeason(E: TZSEngine; ArchiveIndex: LongInt);
+{ the event "players": somebody plays again; False = [Webhook] does not ask for it }
+function WebhookPlayers(E: TZSEngine): Boolean;
+{ this server in a line of its own: Climb, or the mode it plays }
+function ServerLabel(E: TZSEngine): AnsiString;
 { the detailed statistics of one account, the same object players.json holds }
 function PlayerJson(E: TZSEngine; Index: LongInt; Rank: LongInt = -1): AnsiString;
 { 5.8, for the website (FullJson): the whole record of a map (zs_maps.data) and of the server (zs_server.data) }
@@ -138,6 +142,14 @@ begin
     Result := MODE_NAMES[GameStyle]
   else
     Result := 'unknown';
+end;
+
+function ServerLabel(E: TZSEngine): AnsiString;
+begin
+  if E.Cfg.ClimbEnabled then
+    Result := 'Climb'
+  else
+    Result := ModeName(E.Match.GameStyle);
 end;
 
 function RatingSystemName(E: TZSEngine): AnsiString;
@@ -1431,6 +1443,50 @@ begin
   end;
   Put(W, ']}');
   PostWebhook(E, Text(W), Sum);
+end;
+
+function WebhookPlayers(E: TZSEngine): Boolean;
+var
+  S, Count: LongInt;
+  Names, List, Sum, Json: AnsiString;
+begin
+  Result := WebhookWanted(E, 'players');
+  if not Result then
+    Exit;
+  NameCodepage := E.Cfg.SourceCodepage;
+  Count := E.HumansPlaying;
+  Names := '';
+  List := '';
+  if E.Cfg.WebhookPlayersNames then
+    for S := 1 to MAX_PLAYERS do
+      if E.Live[S].Active and E.Live[S].Human and not E.Live[S].PendingKick and (E.Live[S].Team <> TEAM_SPEC) then
+      begin
+        if List <> '' then
+        begin
+          Names := Names + ', ';
+          List := List + ', ';
+        end;
+        Names := Names + JsonStr(CpToUtf8(E.Live[S].Name, NameCodepage));
+        List := List + DiscordName(E.Live[S].Name);
+      end;
+  Json := '{' + KS('event', 'players') + ', ' + KS('server', ServerLabel(E)) + ', ' + KS('map', E.Match.MapName) +
+    ', ' + KI('count', Count);
+  Sum := Format('%s: %d player', [ServerLabel(E), Count]);
+  if Count <> 1 then
+    Sum := Sum + 's';
+  Sum := Sum + ' on ' + DiscordName(E.Match.MapName);
+  if List <> '' then
+  begin
+    Json := Json + ', "names": [' + Names + ']';
+    Sum := Sum + ' (' + List + ')';
+  end;
+  Sum := Sum + '.';
+  if E.Cfg.WebhookServerAddress <> '' then
+  begin
+    Json := Json + ', ' + KS('address', E.Cfg.WebhookServerAddress);
+    Sum := Sum + ' Join: ' + E.Cfg.WebhookServerAddress;
+  end;
+  PostWebhook(E, Json + '}', Sum);
 end;
 
 procedure WebhookSeason(E: TZSEngine; ArchiveIndex: LongInt);

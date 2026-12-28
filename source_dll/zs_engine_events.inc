@@ -35,6 +35,7 @@ begin
     { a join without a leave: close the previous session first }
     Old := NewEvent(zeLeave);
     Old.Slot := S;
+    Old.I[1] := 1;   { nobody left: the script started again, or a leave went missing }
     EvLeave(Old);
   end;
   FEngineSession[S] := LongInt(E.Serial);
@@ -53,6 +54,13 @@ begin
   BalOnJoin(S);
   if not Live[S].Human then
     Exit;
+  FJoinedAt := VisitNow;
+  { a script that starts sends everybody who is there in the tick of its map: the server was not empty }
+  Extra[S].VisitOld := E.Tick = FScriptTick;
+  if Extra[S].VisitOld then
+    FPlayersTold := True;
+  if E.I[0] <> TEAM_SPEC then
+    VisitStage(S, VST_TEAM);
 
   { DuplicateHWID / DuplicateIP: allow, tell the admins, or kick the player who joined later }
   if not CheckDuplicate(S, 'computer (HWID)', Cfg.DuplicateHWID, 1, E.S3) then
@@ -90,7 +98,7 @@ begin
   S := E.Slot;
   if not SlotValid(S) then
     Exit;
-  { 7.12.0 (KL-12): the record of a death a moment ago is complete now and goes to the fight log before the
+  { the record of a death a moment ago is complete now and goes to the fight log before the
     slot is cleared }
   FightCloseAt(Self, S, GameTick, True);
   BalOnLeave(S);
@@ -134,6 +142,8 @@ begin
         Inc(DB.Maps[M].KickedCount);
       DB.TouchMap(M);
     end;
+    if E.I[1] = 0 then
+      VisitEnd(S, E.I[0] <> 0);
     Identity.Leave(S);
   end;
   LiveResetSlot(Live, S);
@@ -158,6 +168,8 @@ begin
     ClimbClearSaves(S);
   end;
   LiveSetTeam(Live[S], E.I[0], GameTick);
+  if E.I[0] <> TEAM_SPEC then
+    VisitStage(S, VST_TEAM);
   ReloadForget(S);
   BalOnTeam(S, E.I[0]);
   { a locked account that we parked on the spectators stays there until the player logs in }
@@ -253,6 +265,8 @@ begin
   if not SlotValid(S) then
     Exit;
   LiveSpawn(Live, S, GameTick, E.F[0], E.F[1]);
+  if Live[S].Team <> TEAM_SPEC then
+    VisitStage(S, VST_SPAWNED);
   ReloadForget(S);
   ClimbOnSpawn(S);
   Live[S].Weapon := E.I[0];
@@ -572,6 +586,9 @@ begin
     LiveSpawn(Live, S, GameTick, E.F[0], E.F[1]);
     RoundJoin(S);
   end;
+  { on a climb server the first move of a run says it (EvClimb): a start may be put right there }
+  if (Extra[S].Stage = VST_SPAWNED) and not ClimbOn and (Abs(E.F[0] - Live[S].ActX) > ACTIVITY_RADIUS) then
+    VisitStage(S, VST_MOVED);
   PrevTick := Live[S].SampleTick;
   PrevJets := Live[S].Jets;
   Moved := LiveNoteSample(Live[S], GameTick, E.F[0], E.F[1], E.I[1], E.I[2], E.I[3], E.I[0], Cfg.CampRadius);

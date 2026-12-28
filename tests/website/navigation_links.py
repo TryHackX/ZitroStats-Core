@@ -157,3 +157,8 @@ def check_thumbnail_links(page, url, touch=False):
     assert review.get_by_role('link', name='ccw_5', exact=True).count() == 1
     check_preview(page,candidate,touch=touch)
     print('Passed thumbnail modals, separate captions, heat overlays, aggregate scope and SQL-only geometry.',flush=True)
+
+
+if __name__ == '__main__':
+    print('skipped: a module; a program that sets up a throwaway website and database calls its check_links and check_thumbnail_links (needs Playwright)')
+    raise SystemExit(2)

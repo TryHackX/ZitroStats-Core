@@ -69,7 +69,8 @@ def check(browser, url, flat, screenshots):
     assert not errors, errors
     page.close()
     if not flat:
-        static = browser.new_page(java_script_enabled=False)
+        # the entrance of the page's cards moves the picture while Playwright waits for it to stand still
+        static = browser.new_page(java_script_enabled=False, reduced_motion="reduce")
         static.goto(url)
         thumbnail = static.locator(".map-fallback img")
         thumbnail.scroll_into_view_if_needed()

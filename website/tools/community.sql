@@ -160,13 +160,15 @@ CREATE TABLE IF NOT EXISTS zs_web_member_privacy (
 
 -- 7.5.0: the packages of maps a signed-in member sent (lib/uploads.php): the package's number (its receipt), its
 -- server and the member. Its maps and the moderators' choices stay in the package's review; told: the member heard
--- of the admin's decision (lib/uploads.php uploads_tell).
+-- of the admin's decision (lib/uploads.php uploads_tell); hidden: what the member took off the own list, 1 the refused
+-- package, 2 the refused maps of a package that got in partly.
 CREATE TABLE IF NOT EXISTS zs_web_uploads (
   id CHAR(32) NOT NULL PRIMARY KEY,
   server_id INT NOT NULL,
   owner BINARY(32) NOT NULL,
   created INT UNSIGNED NOT NULL,
   told TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  hidden TINYINT UNSIGNED NOT NULL DEFAULT 0,
   KEY by_owner (owner,created),
   KEY by_server (server_id,created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -222,9 +224,15 @@ CREATE TABLE IF NOT EXISTS zs_web_list_pins (
 -- and players, the difficulty voted by the players, who added a map and the requests to take a map out of the
 -- rotation. A database of an earlier version gets the new values and columns here: the values of an ENUM are only
 -- appended (the stored ones keep their meaning), a column is added only when it is missing (information_schema,
--- for MariaDB and MySQL alike). Running this file again changes nothing.
-ALTER TABLE zs_web_member_ratings MODIFY kind ENUM('map','run','list','player') NOT NULL;
-ALTER TABLE zs_web_requests MODIFY kind ENUM('rotation','coop','unrotate') NOT NULL;
+-- for MariaDB and MySQL alike). Running this file again changes nothing. Every change of a list of values stands in a
+-- condition on the last value it adds: a later file may have made the list longer still (tele.sql), and a plain MODIFY
+-- would cut it back, which is an error as soon as a row has the newer value.
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_member_ratings' AND column_name='kind' AND column_type LIKE '%''player''%'),
+  'DO 0','ALTER TABLE zs_web_member_ratings MODIFY kind ENUM(''map'',''run'',''list'',''player'') NOT NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_requests' AND column_name='kind' AND column_type LIKE '%''unrotate''%'),
+  'DO 0','ALTER TABLE zs_web_requests MODIFY kind ENUM(''rotation'',''coop'',''unrotate'') NOT NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='follow_checked'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN follow_checked INT UNSIGNED NOT NULL DEFAULT 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
@@ -288,6 +296,9 @@ SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY tabl
   'DO 0','ALTER TABLE zs_web_uploads ADD COLUMN told TINYINT UNSIGNED NOT NULL DEFAULT 1');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 ALTER TABLE zs_web_uploads ALTER COLUMN told SET DEFAULT 0;
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_uploads' AND column_name='hidden'),
+  'DO 0','ALTER TABLE zs_web_uploads ADD COLUMN hidden TINYINT UNSIGNED NOT NULL DEFAULT 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- one visit of a list's page or one download of a list per visitor and day (who: a short keyed hash of the day,
 -- the kind and the member or the network, not traceable to either); removed after two days
@@ -570,7 +581,9 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(@zs_fill LIKE 'zs:fill:%','ALTER TABLE zs_web_members MODIFY joined INT UNSIGNED NOT NULL DEFAULT 0 COMMENT ''''','DO 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- the counters of the new limits (the values of an ENUM are only appended)
-ALTER TABLE zs_web_member_events MODIFY action ENUM('rate','fav','comment','cedit','vote','pm','pmnew','friend','people','report') NOT NULL;
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_member_events' AND column_name='action' AND column_type LIKE '%''report''%'),
+  'DO 0','ALTER TABLE zs_web_member_events MODIFY action ENUM(''rate'',''fav'',''comment'',''cedit'',''vote'',''pm'',''pmnew'',''friend'',''people'',''report'') NOT NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- 7.6.0 (the game and the sounds): the member a profile of the game belongs to, as the website knows it. The game reads
 -- it to tell a player of new messages: the owner of a profile is a keyed hash the game cannot make. Written while a

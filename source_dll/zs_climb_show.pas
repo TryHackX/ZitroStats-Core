@@ -163,10 +163,10 @@ procedure ShowOwner(Slot: LongInt; Running: Boolean; RunStart: LongInt);
 procedure ShowForget(Slot: LongInt);
 { a map change: the ghost and its guards were the old map's }
 procedure ShowForgetAll;
-{ the game thread, in the tick it happened: the first move of a run, R or a death, the capture of the
-  flag. Now = the HUD goes out with the marks of this tick (from ZS_Frame), else with the next tick's
-  (an event handler of the script between two ticks) }
-procedure ShowRunStarted(Slot, Tick: LongInt; Now: Boolean);
+{ the game thread, in the tick it happened: the first move of a run (Back: the ticks before it that count
+  as well), R or a death, the capture of the flag. Now = the HUD goes out with the marks of this tick (from
+  ZS_Frame), else with the next tick's (an event handler of the script between two ticks) }
+procedure ShowRunStarted(Slot, Tick, Back: LongInt; Now: Boolean);
 procedure ShowRunStopped(Slot, Tick: LongInt; Now: Boolean);
 procedure ShowRunCaptured(Slot, Tick: LongInt; Now: Boolean);
 
@@ -233,7 +233,7 @@ type
     Show, Running, Shown: Boolean;
     Start, Frozen, Next: LongInt;
     Head, Tail: AnsiString;
-    { what the game thread foretold (PRED_*) at which tick, and the start of the run it captured }
+    { what the game thread foretold (PRED_*) at which tick, and the tick the time of that run counts from }
     Pred, PredTick, PredStart: LongInt;
     { the text sent last and when (the line; with HudLayout = split the line of the mode, best and record) }
     LastText: AnsiString;
@@ -708,7 +708,7 @@ begin
     PRED_START:
       begin
         Running := True;
-        Start := H^.PredTick;
+        Start := H^.PredStart;
       end;
     PRED_STOP:
       begin
@@ -871,8 +871,8 @@ begin
   H^.LastSent := Tick;
 end;
 
-{ a foretold event of the game thread }
-procedure HudPredict(Slot, Kind, Tick: LongInt; Now: Boolean);
+{ a foretold event of the game thread; RunStart: of PRED_START }
+procedure HudPredict(Slot, Kind, Tick, RunStart: LongInt; Now: Boolean);
 var
   H: PHud;
   Running: Boolean;
@@ -894,7 +894,9 @@ begin
     if not Running then
       Exit;
     H^.PredStart := Start;
-  end;
+  end
+  else
+    H^.PredStart := RunStart;
   H^.Pred := Kind;
   H^.PredTick := Tick;
   H^.Next := 0;
@@ -902,19 +904,19 @@ begin
     HudStep(Slot, Tick);
 end;
 
-procedure ShowRunStarted(Slot, Tick: LongInt; Now: Boolean);
+procedure ShowRunStarted(Slot, Tick, Back: LongInt; Now: Boolean);
 begin
-  HudPredict(Slot, PRED_START, Tick, Now);
+  HudPredict(Slot, PRED_START, Tick, Tick - Back, Now);
 end;
 
 procedure ShowRunStopped(Slot, Tick: LongInt; Now: Boolean);
 begin
-  HudPredict(Slot, PRED_STOP, Tick, Now);
+  HudPredict(Slot, PRED_STOP, Tick, 0, Now);
 end;
 
 procedure ShowRunCaptured(Slot, Tick: LongInt; Now: Boolean);
 begin
-  HudPredict(Slot, PRED_CAP, Tick, Now);
+  HudPredict(Slot, PRED_CAP, Tick, 0, Now);
 end;
 
 { the guards the engine set, copied when they changed (they are read every tick of the ghost) }

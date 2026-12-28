@@ -12,19 +12,37 @@ function run_views_sql(): string
         WHERE v.server_id=p.server_id AND v.run_id=p.run_id AND v.run_date=p.run_date),0) AS views';
 }
 
+// [title, description] of the page of a run, as a pasted link shows them: the time and the map, not the run's number
+function run_head(array $r): array
+{
+    return [t(run_record_now(server_id(),$r) ? 'run_head_record' : 'run_head',fmt_ms($r['ms']),$r['map_name']),
+        $r['player_name'].' · '.mode_name($r['climb_mode']).' · '.server_name().' · '.fmt_date($r['run_date'],false)];
+}
+
 function community_key(string $scope, string $value): string
 {
     return hash_hmac('sha256',$scope.chr(0).$value,rating_key());
 }
 
+// The request comes from a page of this website, by what the browser says itself. For what a guest may do without a
+// session (and so without the code of a form); a browser without Sec-Fetch-Site names the page's address in Origin.
+function same_origin_request(): bool
+{
+    $site=(string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '');
+    if ($site!=='') return $site==='same-origin';
+    $origin=preg_replace('~^https?://~i','',(string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+    return $origin!=='' && strcasecmp($origin,(string)($_SERVER['HTTP_HOST'] ?? ''))===0;
+}
+
 function record_web_play(): void
 {
     header('Cache-Control: no-store');
-    if ($_SERVER['REQUEST_METHOD']!=='POST' || !csrf_ok()) api_out(403,[]);
+    if ($_SERVER['REQUEST_METHOD']!=='POST' || !same_origin_request()) api_out(403,[]);
+    if (!client_rate_ok('runview',60,60)) api_out(429,[]);
     $id=filter_var($_POST['run'] ?? '',FILTER_VALIDATE_INT);
     $date=post_str('date',20);
     if (!$id || $id<1 || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D',$date) || !has_table('zs_web_run_totals')) api_out(404,[]);
-    $actor=player_rating_identity() ?? 'ip:'.login_address($_SERVER['REMOTE_ADDR']);
+    $actor=player_rating_identity() ?? 'ip:'.client_network();
     $key=community_key('play:'.server_id().':'.$id.':'.$date,$actor);
     $sources=[];
     foreach (['zs_climb_replays','zs_climb_demos'] as $table)

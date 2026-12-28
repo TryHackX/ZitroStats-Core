@@ -44,7 +44,7 @@ function check(bool $ok, string $what): void
 function names(string $by, string $mode, int $server = 1): array
 {
     $sql = 'SELECT cm.*, ' . climb_record_at_sql('cm', $mode) . ' AS record_at, ' . climb_record_at_sql('cm', $mode, 'kind') . ' AS record_kind'
-        . ' FROM zs_climb_maps cm WHERE server_id = ? ORDER BY ' . $by;
+        . ', ' . climb_last_finish_sql('cm') . ' AS last_finish FROM zs_climb_maps cm WHERE server_id = ? ORDER BY ' . $by;
     $st = $GLOBALS['pdo']->prepare($sql);
     $st->execute([$server]);
     return array_map(static fn(array $r): string => $r['map_name'] . '@' . ($r['record_at'] ?? '-') . '@' . ($r['record_kind'] ?? '-'), $st->fetchAll(PDO::FETCH_ASSOC));
@@ -54,6 +54,7 @@ $db = $GLOBALS['pdo'];
 $db->exec('CREATE TABLE zs_climb_maps (server_id INT, map_name TEXT, kind TEXT, tier INT, tier_used INT, pure_wr_ticks INT, pure_wr_id INT, save_wr_ticks INT, save_wr_id INT,
     pure_finishers INT, save_finishers INT, runs INT, finishes INT, resets INT, seconds INT, first_date TEXT)');
 $db->exec('CREATE TABLE zs_climb_times (server_id INT, account_id INT, map_name TEXT, climb_mode TEXT, best_ticks INT, best_date TEXT, PRIMARY KEY (server_id, account_id, map_name, climb_mode))');
+$db->exec('CREATE TABLE zs_climb_runs (server_id INT, map_name TEXT, status TEXT, run_date TEXT)');
 // [server, map, PURE record (ticks, holder), SAVE record (ticks, holder), runs]; ctf_Both: PURE better and older;
 // ctf_Faster: the SAVE record is better (faster) and newer than the PURE one; ctf_PureNewer: the PURE record better and
 // newer; ctf_Tie (server 3): both the same second; ctf_Equal (server 4): the same time, SAVE newer
@@ -125,6 +126,15 @@ foreach (array_keys($columns) as $col) {
     foreach (['asc', 'desc'] as $dir) check(count(names(table_order_sql([$col => $dir], $columns, $sorts['record'] . ', map_name'), 'pure')) === 7, "the heading $col ($dir) still runs");
 }
 check(names(table_order_sql(['name' => 'asc'], $columns, $sorts['record'] . ', map_name'), 'pure')[0] === 'ctf_Both@2026-05-05 05:05:00@pure', 'by name: the names first, the date only breaks ties');
+// the last finish: the newest run of the map that was not rejected, of this server; a map without a run last both ways
+foreach ([[1, 'ctf_Old', 'approved', '2026-12-16 10:00:00'], [1, 'ctf_New', 'approved', '2026-12-14 18:45:00'], [1, 'ctf_New', 'rejected', '2026-12-17 10:00:00'],
+    [1, 'ctf_Both', 'superseded', '2026-12-15 10:00:00'], [2, 'ctf_None', 'approved', '2026-12-18 10:00:00']] as $r) {
+    $db->prepare('INSERT INTO zs_climb_runs VALUES (?, ?, ?, ?)')->execute($r);
+}
+$last = static fn(string $dir): array => array_map(static fn(string $n): string => explode('@', $n)[0],
+    names(table_order_sql(['last' => $dir], $columns, $sorts['name']), 'pure'));
+check(array_slice($last('desc'), 0, 3) === ['ctf_Old', 'ctf_Both', 'ctf_New'] && array_slice($last('asc'), 0, 3) === ['ctf_New', 'ctf_Both', 'ctf_Old'],
+    'by the last finish: ' . implode(', ', $last('desc')));
 
 // the heading and the cell
 $th = '<th scope="col" class="r"><a class="order-link" rel="nofollow" data-column="record" href="?x" title="order_help">Last record</a></th>';
@@ -133,11 +143,13 @@ foreach (['pure' => 'maps_last_record_tip_pure', 'pure_only' => 'maps_last_recor
     check(str_contains(maps_record_head($th, $mode), 'title="' . $tip . ' · order_help"'), "the heading of mode $mode says what the date is, before how to sort");
 }
 $cell = maps_record_cell('2026-12-14 18:45:00', 'pure');
-check(str_contains($cell, '2026-12-14 18:45:00') && str_contains($cell, '<span class="mode" title="maps_record_of">PURE</span>'), 'the cell: the date and PURE beside it');
+check($cell === '<span class="nowrap">2026-12-14</span> <span class="nowrap">18:45:00 <span class="mode" title="maps_record_of">PURE</span></span>',
+    'the cell: the day, the time and PURE beside it, breaking only between the day and the time');
 check(str_contains(maps_record_cell('2026-06-10 08:30:00', 'save'), '>SAVE</span>') && maps_record_cell(null, null) === '<span class="dim">-</span>', 'SAVE; a map without the record: -');
 $list = (string) file_get_contents(__DIR__ . '/../../website/pages/public.php');
 check(str_contains($list, '$recordMode = last_record_mode();') && str_contains($list, "climb_record_at_sql('cm', \$recordMode, 'kind')")
-    && str_contains($list, 'maps_record_cell($m[\'record_at\'], $m[\'record_kind\'])') && str_contains($list, "maps_record_head(\$head('record', t('maps_last_record'), 'r'), \$recordMode)"),
+    && str_contains($list, 'maps_record_cell($m[\'record_at\'], $m[\'record_kind\'])')
+    && preg_match('/maps_record_head\(\$head\(\'record\', t\(\'maps_last_record\'\)[^)]*\), \$recordMode\)/', $list) === 1,
     'the list takes the mode of the setting for its column, its order and its heading');
 
 // the setting: PURE, else SAVE until an admin chooses; a save keeps the seconds of the tooltip and the other way round

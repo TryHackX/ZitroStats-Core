@@ -249,6 +249,8 @@ const
   SR_KEYS = 'PRIMARY KEY (id), KEY idx_open (server_id, applied_at)';
   { a replay bigger than this stays out of the table (the packet limit of the database) }
   REPLAY_SQL_MAX = 6 * 1024 * 1024;
+  { a file that is not there is looked for in this many passes, then again with the next whole pass }
+  RUN_FILE_TRIES = 20;
 
 type
   { [Climb] the rows of the climb tables }
@@ -289,7 +291,9 @@ type
   TMirrorReplay = record
     RunId: LongInt;
     Path: AnsiString;
+    Tries: LongInt;              { the passes that did not find the file }
   end;
+  TMirrorReplays = array of TMirrorReplay;
 
   TMirrorGeo = record
     Name, Hash, Json: AnsiString;
@@ -374,8 +378,8 @@ type
     ClimbMaps: array of TMirrorClimbMap;
     ClimbTimes: array of TMirrorClimbTime;
     ClimbRuns: array of TMirrorClimbRun;
-    ClimbReplays: array of TMirrorReplay;
-    ClimbDemos: array of TMirrorReplay;   { the runs' demos cut out of the server's (.sdm) }
+    ClimbReplays: TMirrorReplays;
+    ClimbDemos: TMirrorReplays;           { the runs' demos cut out of the server's (.sdm) }
     ClimbGeo: array of TMirrorGeo;
     ClimbGone: array of LongInt;    { runs deleted since the last pass: their rows go now }
     { a whole pass: the folder of the walls of every climb map played (nickreg/climb/maps/*.json),
@@ -509,6 +513,9 @@ type
     FReplayBad: TStringList;           { replays the table cannot take (too big, refused): not again }
     FDemosUp, FDemoBad: TStringList;   { the same for the runs' demos (zs_climb_demos) }
     FDemosRead: Boolean;
+    { the replays and demos still to send: not written yet, or the pass broke off before them (the engine names a
+      run only once, when it changes) }
+    FReplaysLeft, FDemosLeft: TMirrorReplays;
     FGeoUp: TStringList;               { the maps zs_climb_mapgeo has (lower case), read once a connection }
     FGeoRead: Boolean;
     { 7.12.0 [FightLog]: the list of the engine (it outlives the thread), the SQL of the log, the settings of the
@@ -523,9 +530,11 @@ type
     procedure WriteRunMembers(const B: TMirrorBatch; const Sid: AnsiString);
     procedure WriteClimb(const B: TMirrorBatch; const Sid, Stamp: AnsiString);
     procedure WriteAnswers(const B: TMirrorBatch; const Sid: AnsiString);
+    procedure QueueRunFiles(var Left: TMirrorReplays; const Items: TMirrorReplays; const B: TMirrorBatch);
     procedure SendReplays(const B: TMirrorBatch);
-    procedure SendRunFiles(const Table, What: AnsiString; const Items: array of TMirrorReplay; Full: Boolean;
-      Up, Bad: TStringList; var Read: Boolean);
+    procedure SendRunFiles(const Table, What: AnsiString; const Items: TMirrorReplays; Full: Boolean;
+      Up, Bad: TStringList; var Left: TMirrorReplays; var Read: Boolean);
+    function SendRunFile(const Table, What: AnsiString; var Item: TMirrorReplay; Up, Bad: TStringList): Boolean;
     procedure SendGeoFiles(const B: TMirrorBatch);
     procedure SweepRunning(const Table: AnsiString);
     procedure ExpireOld(const Table, Only: AnsiString);
@@ -1383,15 +1392,107 @@ begin
   end;
 end;
 
+{ the files of the runs of this pass join the ones an earlier pass left; a whole pass names every file there is, so the
+  list starts again with it. A run deleted in the meantime goes from the list: its file is not sent back }
+procedure TMirrorThread.QueueRunFiles(var Left: TMirrorReplays; const Items: TMirrorReplays; const B: TMirrorBatch);
+var
+  Was: TMirrorReplays;
+  k, n: LongInt;
+
+  function Named(RunId: LongInt): Boolean;
+  var
+    i: LongInt;
+  begin
+    for i := 0 to High(Items) do
+      if Items[i].RunId = RunId then
+        Exit(True);
+    Result := False;
+  end;
+
+  procedure Add(const Item: TMirrorReplay);
+  var
+    i: LongInt;
+  begin
+    for i := 0 to High(B.ClimbGone) do
+      if B.ClimbGone[i] = Item.RunId then
+        Exit;
+    Left[n] := Item;
+    Inc(n);
+  end;
+
+begin
+  Was := nil;
+  if not B.Full then
+    Was := Left;
+  Left := nil;
+  SetLength(Left, Length(Was) + Length(Items));
+  n := 0;
+  for k := 0 to High(Was) do
+    if not Named(Was[k].RunId) then
+      Add(Was[k]);
+  for k := 0 to High(Items) do
+    Add(Items[k]);
+  SetLength(Left, n);
+end;
+
+{ the file of one run; True when no other pass is needed for it: it is in the table, or never will be }
+function TMirrorThread.SendRunFile(const Table, What: AnsiString; var Item: TMirrorReplay; Up, Bad: TStringList): Boolean;
+var
+  Id, Data: AnsiString;
+begin
+  Id := IntToStr(Item.RunId);
+  if (Up.IndexOf(Id) >= 0) or (Bad.IndexOf(Id) >= 0) then
+    Exit(True);
+  { not written yet (the store's thread, the cutter): the next pass }
+  if not ReadWholeFile(Item.Path, Data, REPLAY_SQL_MAX) then
+  begin
+    Inc(Item.Tries);
+    Exit(Item.Tries >= RUN_FILE_TRIES);
+  end;
+  Result := True;
+  { as hex it is twice as long, and has to fit into one packet of the server }
+  if Int64(Length(Data)) * 2 + 1024 > FMaxPacket then
+  begin
+    Bad.Add(Id);
+    Report(Format('the %s of run #%d (%d KB) does not fit into max_allowed_packet (%d KB): not in %s',
+      [What, Item.RunId, Length(Data) div 1024, FMaxPacket div 1024, Table]), False);
+    Exit;
+  end;
+  try
+    FConn.Exec('INSERT INTO ' + Table + ' (server_id, run_id, format, bytes, data, updated_at) VALUES (' +
+      MyInt(FServerId) + ', ' + MyInt(Item.RunId) + ', 1, ' + MyInt(Length(Data)) + ', ' + HexOf(Data) + ', NOW()) ' +
+      'ON DUPLICATE KEY UPDATE format = VALUES(format), bytes = VALUES(bytes), data = VALUES(data), ' +
+      'updated_at = VALUES(updated_at)');
+  except
+    on Ex: EMyError do
+    begin
+      { only a refusal of this file itself marks it for good (too big, a value the column cannot hold), and the
+        others go on; a lost connection, a lock wait or a restart of the database tries again next pass }
+      case Ex.Code of
+        1118, 1153, 1264, 1292, 1366, 1406: Bad.Add(Id);
+      else
+        raise;
+      end;
+      Report(Format('the %s of run #%d is refused, it stays out of %s: %s', [What, Item.RunId, Table, Ex.Message]), False);
+      { after a packet too big for it the database closes the connection }
+      if Ex.Code = 1153 then
+        raise;
+      Exit;
+    end;
+  end;
+  Up.Add(Id);
+end;
+
 { [Climb] ReplaysToMySQL: the files of the runs the table does not have yet - the replays (.zrep,
   zs_climb_replays) and the demos cut out of the server's (.sdm, zs_climb_demos) - one statement each
-  (after the pass: a big one does not hold the transaction); a whole pass names every file there is,
-  the others leave the table }
-procedure TMirrorThread.SendRunFiles(const Table, What: AnsiString; const Items: array of TMirrorReplay; Full: Boolean;
-  Up, Bad: TStringList; var Read: Boolean);
+  (after the pass: a big one does not hold the transaction). Left: the files to send (QueueRunFiles); what could
+  not be sent stays there. Items: the files of this pass; a whole pass names every file there is, the others leave
+  the table }
+procedure TMirrorThread.SendRunFiles(const Table, What: AnsiString; const Items: TMirrorReplays; Full: Boolean;
+  Up, Bad: TStringList; var Left: TMirrorReplays; var Read: Boolean);
 var
   C: TMyCursor;
-  Sid, Data, Gone: AnsiString;
+  Sid, Gone: AnsiString;
   Keep: TStringList;
   k: LongInt;
 begin
@@ -1408,40 +1509,16 @@ begin
     end;
     Read := True;
   end;
-  for k := 0 to High(Items) do
+  { the newest runs first; the place of a file that is done goes to the last one, which waits for another pass }
+  for k := High(Left) downto 0 do
   begin
     if FStop then
       Exit;
-    if (Up.IndexOf(IntToStr(Items[k].RunId)) >= 0) or (Bad.IndexOf(IntToStr(Items[k].RunId)) >= 0) then
-      Continue;
-    { not written yet (the store's thread, the cutter): the next pass }
-    if not ReadWholeFile(Items[k].Path, Data, REPLAY_SQL_MAX) then
-      Continue;
-    { as hex it is twice as long, and has to fit into one packet of the server }
-    if Int64(Length(Data)) * 2 + 1024 > FMaxPacket then
+    if SendRunFile(Table, What, Left[k], Up, Bad) then
     begin
-      Bad.Add(IntToStr(Items[k].RunId));
-      Report(Format('the %s of run #%d (%d KB) does not fit into max_allowed_packet (%d KB): not in %s',
-        [What, Items[k].RunId, Length(Data) div 1024, FMaxPacket div 1024, Table]), False);
-      Continue;
+      Left[k] := Left[High(Left)];
+      SetLength(Left, High(Left));
     end;
-    try
-      FConn.Exec('INSERT INTO ' + Table + ' (server_id, run_id, format, bytes, data, updated_at) VALUES (' + Sid + ', ' +
-        MyInt(Items[k].RunId) + ', 1, ' + MyInt(Length(Data)) + ', ' + HexOf(Data) + ', NOW()) ' +
-        'ON DUPLICATE KEY UPDATE format = VALUES(format), bytes = VALUES(bytes), data = VALUES(data), ' +
-        'updated_at = VALUES(updated_at)');
-    except
-      on Ex: EMyError do
-      begin
-        { only a refusal of this file itself marks it for good (too big, a value the column cannot
-          hold); a lost connection, a lock wait or a restart of the database tries again next pass }
-        case Ex.Code of
-          1118, 1153, 1264, 1292, 1366, 1406: Bad.Add(IntToStr(Items[k].RunId));
-        end;
-        raise;
-      end;
-    end;
-    Up.Add(IntToStr(Items[k].RunId));
   end;
   if not Full or FStop then
     Exit;
@@ -1470,9 +1547,9 @@ end;
 
 procedure TMirrorThread.SendReplays(const B: TMirrorBatch);
 begin
-  SendRunFiles('zs_climb_replays', 'replay', B.ClimbReplays, B.Full, FReplaysUp, FReplayBad, FReplaysRead);
+  SendRunFiles('zs_climb_replays', 'replay', B.ClimbReplays, B.Full, FReplaysUp, FReplayBad, FReplaysLeft, FReplaysRead);
   if not FStop then
-    SendRunFiles('zs_climb_demos', 'demo', B.ClimbDemos, B.Full, FDemosUp, FDemoBad, FDemosRead);
+    SendRunFiles('zs_climb_demos', 'demo', B.ClimbDemos, B.Full, FDemosUp, FDemoBad, FDemosLeft, FDemosRead);
 end;
 
 { [Climb], a whole pass: the walls of the climb maps played before (nickreg/climb/maps/<map>.json,
@@ -2517,6 +2594,26 @@ var
   Have, Wrote, HaveAsk, Final: Boolean;
   k, AskEpoch: LongInt;
   Ask: TInboxAsks;
+
+  { the connection for the next step of a pass that wrote its batch: a step that failed has closed it. When it
+    cannot be made again the steps left wait for the next pass, else each of them would wait for the database }
+  function Ready: Boolean;
+  begin
+    Result := Wrote and not FStop;
+    if Result then
+      try
+        Connect;
+      except
+        on Ex: Exception do
+        begin
+          Report(Ex.Message, True);
+          Disconnect;
+          Wrote := False;
+          Result := False;
+        end;
+      end;
+  end;
+
 begin
   GuardWorkerThread;
   CrashThread(CT_MIRROR);
@@ -2550,13 +2647,13 @@ begin
       LeaveCriticalSection(FLock);
     end;
     if FStop then Break;
-    { 7.12.0: the stop asks for the last try of the fight log (MirrorFinalFights) }
+    { the stop asks for the last try of the fight log (MirrorFinalFights) }
     if Final then
     begin
       FightPass(True);
       RTLEventSetEvent(FFinalDone);
     end;
-    { 7.6.0: the messages of the website of the players online, before a pass that may take a while }
+    { the messages of the website of the players online, before a pass that may take a while }
     if HaveAsk then
     begin
       InboxPass(Ask, AskEpoch);
@@ -2606,16 +2703,22 @@ begin
         end;
       end;
     end;
-    { 7.12.0 [FightLog]: the fights after the statistics, with the settings of this batch }
-    if Wrote and not FStop and (B.FightOn or B.FightOps) then
+    { the runs of a batch that went in are not named again: their files are kept until they are sent }
+    if Wrote and B.SendReplays then
+    begin
+      QueueRunFiles(FReplaysLeft, B.ClimbReplays, B);
+      QueueRunFiles(FDemosLeft, B.ClimbDemos, B);
+    end;
+    { [FightLog]: the fights after the statistics, with the settings of this batch }
+    if (B.FightOn or B.FightOps) and Ready then
     begin
       FFightOn := B.FightOn;
       FFightKeep := B.FightKeepDays;
       FFightMax := B.FightMaxMB;
       FightPass(False);
     end;
-    { [Climb]: the replays, then the decisions of the website }
-    if Wrote and not FStop and B.ReadDecisions and FDecisionsOk then
+    { the decisions of the website }
+    if B.ReadDecisions and FDecisionsOk and Ready then
       try
         ReadDecisions;
       except
@@ -2625,7 +2728,7 @@ begin
           Disconnect;
         end;
       end;
-    if Wrote and not FStop and B.ReadDecisions and FDecisionsOk and FTeleAsk then
+    if B.ReadDecisions and FDecisionsOk and FTeleAsk and Ready then
       try
         ReadTeleRows;
       except
@@ -2635,7 +2738,7 @@ begin
           Disconnect;
         end;
       end;
-    if Wrote and not FStop and B.ReadDecisions and FSettingsOk then
+    if B.ReadDecisions and FSettingsOk and Ready then
       try
         ReadSettingsRequests;
       except
@@ -2656,10 +2759,9 @@ begin
         FListsMs := 0;
         FListsPrint := '';
       end;
-      if not FListsOff and ((FListsMs = 0) or (MonoMs - FListsMs >= 5 * 60 * 1000)) then
+      if not FListsOff and ((FListsMs = 0) or (MonoMs - FListsMs >= 5 * 60 * 1000)) and Ready then
         try
           FListsMs := MonoMs;
-          Connect;
           ReadLists;
         except
           on Ex: Exception do
@@ -2680,10 +2782,9 @@ begin
         end;
     end;
     { [Climb]: the map votes of the website (!randomrated), every 10 minutes }
-    if Wrote and B.SendClimb and not FStop and ((FRatingsMs = 0) or (MonoMs - FRatingsMs >= 10 * 60 * 1000)) then
+    if B.SendClimb and ((FRatingsMs = 0) or (MonoMs - FRatingsMs >= 10 * 60 * 1000)) and Ready then
       try
         FRatingsMs := MonoMs;
-        Connect;
         ReadRatings;
       except
         on Ex: Exception do
@@ -2692,9 +2793,8 @@ begin
           Disconnect;
         end;
       end;
-    if Wrote and B.SendClimb and FWriteClimb and not FStop and B.SendReplays then
+    if B.SendClimb and FWriteClimb and B.SendReplays and Ready then
       try
-        Connect;
         SendReplays(B);
       except
         on Ex: Exception do
@@ -2703,9 +2803,8 @@ begin
           Disconnect;
         end;
       end;
-    if Wrote and B.SendClimb and FWriteClimb and not FStop and (B.ClimbGeoDir <> '') then
+    if B.SendClimb and FWriteClimb and (B.ClimbGeoDir <> '') and Ready then
       try
-        Connect;
         SendGeoFiles(B);
       except
         on Ex: Exception do
@@ -2716,7 +2815,7 @@ begin
       end;
     { then what the other servers wrote, for the Shared switches of this one; the copy went in, so
       a failure here is not a failed pass (that would lengthen the pause of the copy) }
-    if Wrote and (FReadPlayers or FReadMaps or FReadServer) and not FStop then
+    if (FReadPlayers or FReadMaps or FReadServer) and Ready then
       try
         SyncShared;
       except

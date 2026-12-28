@@ -4,18 +4,10 @@
 // of the worker. Not a test itself (the runner takes tests/website/*.php only).
 declare(strict_types=1);
 
+require_once __DIR__ . '/common.inc';
+
 const AFT_ROOT = __DIR__ . '/../..';
 require_once AFT_ROOT . '/website/lib/antifake_codec.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-}
-
-function same($want, $got, string $what): void
-{
-    if ($want !== $got) throw new RuntimeException('FAILED: ' . $what . "\n  want " . var_export($want, true) . "\n  got  " . var_export($got, true));
-}
 
 // a wall-clock time of the game server as a TDateTime (days since 1899-12-30)
 function aft_td(string $when): float

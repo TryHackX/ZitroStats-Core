@@ -8,11 +8,11 @@ DirectoryIndex index.php
 
 RedirectMatch 404 ^.*/(lib|pages|tools|data)(/.*)?$
 
-# Stylesheets and scripts are always linked with their version (?v=<mtime>): kept for a year.
+# Stylesheets, scripts, sounds and lists of emoji are always linked with their version (?v=<mtime>): kept for a year.
 # The icon font and the replay sprites are loaded by a relative name without a version: a week,
 # so an update reaches every browser within days.
 <IfModule mod_headers.c>
-    <FilesMatch "\.(css|js)$">
+    <FilesMatch "\.(css|js|mp3|json)$">
         Header set Cache-Control "public, max-age=31536000, immutable"
     </FilesMatch>
     <FilesMatch "\.(woff2|png|webp|svg)$">
@@ -20,7 +20,7 @@ RedirectMatch 404 ^.*/(lib|pages|tools|data)(/.*)?$
     </FilesMatch>
 </IfModule>
 <IfModule mod_deflate.c>
-    AddOutputFilterByType DEFLATE text/css application/javascript text/javascript application/json image/svg+xml
+    AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css application/javascript text/javascript application/json image/svg+xml
 </IfModule>
 
 # The archives of All maps (gigabytes) are sent by tools/pack_server.py when config.php names it

@@ -5,6 +5,16 @@ declare(strict_types=1);
 define('ZS_FONT_REQUEST', ($_GET['p'] ?? '') === 'iconfont');
 require __DIR__ . '/lib/bootstrap.php';
 
+// The robots that do not keep to robots.txt. A plain answer: a page of an error would ask the database itself.
+$robot = robot_family((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+if ($robot !== null && !client_rate_ok('robot', $robot[1], 60, $robot[0])) {
+    http_response_code(429);
+    header('Retry-After: 120');
+    header('Cache-Control: no-store');
+    header('Content-Type: text/plain; charset=utf-8');
+    exit("Too many requests. See robots.txt.\n");
+}
+
 $routes = [
     'home' => 'public.php', 'maps' => 'public.php', 'map' => 'public.php', 'run' => 'public.php',
     'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
@@ -25,6 +35,7 @@ $routes = [
     'fights' => 'fights.php', 'fight' => 'fights.php',
     // 7.13.0: the editor of the teleports and launch pads of a climb map (JSON; lib/tele.php)
     'tele' => 'tele.php',
+    'start' => 'start.php',
 ];
 $p = get_str('p', 20);
 if (isset($_GET['choose_servers'])) {
@@ -70,7 +81,7 @@ $html = $p !== 'api';
 if ($html) ob_start();
 try {
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
-    if (all_servers_view() && !in_array($p, ['login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy'], true)) {
+    if (all_servers_view() && !in_array($p, ['start','login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);

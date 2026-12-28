@@ -148,8 +148,9 @@ function admin_servers(): void
     $idValue = $entry ? (string)$edit : '';
     $name = $entry['name'] ?? '';
     $mode = $entry['mode'] ?? 'climb';
+    $address = $entry['address'] ?? '';
     $error = '';
-    // 7.5.2: the buttons of the card of the shared map files (lib/map_files.php), before the save of a server
+    // the buttons of the card of the shared map files (lib/map_files.php), before the save of a server
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(post_str('action',8), ['shcheck','shlink','shstop'], true)) {
         if (!csrf_ok()) {
             flash('bad', t('form_expired'));
@@ -163,8 +164,8 @@ function admin_servers(): void
         }
         redirect(url($target).'#map-files');
     }
-    // 7.5.1: who may upload maps to a server, from its row (the limits stay: Admin → Map rotation of the server);
-    // 7.5.2: and whether its map files are shared, with one Save a row (only what changed is written and logged)
+    // who may upload maps to a server, from its row (the limits stay: Admin → Map rotation of the server);
+    // and whether its map files are shared, with one Save a row (only what changed is written and logged)
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && post_str('action',8) === 'uploads') {
         $sid = (int) post_str('sid',10);
         $group = post_str('group',8);
@@ -200,13 +201,14 @@ function admin_servers(): void
         $idValue = post_str('server_id',10);
         $name = post_str('name',65);
         $mode = post_str('mode',12);
+        $address = post_str('address',300);
         if (!csrf_ok()) {
             http_response_code(403);
             $error = t('form_expired');
         } else {
             try {
                 $id=filter_var($idValue,FILTER_VALIDATE_INT);
-                save_server_entry($id ?: 0,$name,$mode,$edit);
+                save_server_entry($id ?: 0,$name,$mode,$edit,$address);
                 flash('ok', t('server_saved'));
                 redirect(url($target));
             } catch (InvalidArgumentException $e) {
@@ -232,7 +234,7 @@ function admin_servers(): void
         $label = t('registry_edit').' '.$server['name'];
         echo '<tr'.($current?' class="editing"':'').'><td>'.(int)$id.'</td><td><a class="registry-edit" href="'.h(url($target+['edit'=>$id]).'#registry-editor').'" aria-label="'.h($label).'"'.($current?' aria-current="true"':'').'>'
             .h($server['name']).site_icon('edit').'</a></td><td><span class="mode" title="'.h(server_mode_label($server['mode'])).'">'.h(strtoupper($server['mode'])).'</span></td>';
-        // 7.5.1: who may upload maps; a server without a folder of its rotation has no uploads
+        // who may upload maps; a server without a folder of its rotation has no uploads
         if (rotation_dir((int)$id) === null) {
             echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h(t('srv_uploads_none')).'"><span class="dim small">'.h(t('srv_uploads_none')).'</span></td>'
                 .'<td class="registry-files-cell" data-label="'.h(t('mf_col')).'" data-v="-"><span class="dim small">-</span></td></tr>';
@@ -241,12 +243,12 @@ function admin_servers(): void
         $group = (string) rotation_policy((int)$id)['group'];
         $options = '';
         foreach ($groups as $k=>$glabel) $options .= '<option value="'.$k.'"'.($group===$k?' selected':'').'>'.h($glabel).'</option>';
-        // 7.5.2: the row's form and its Save at the end of the row; the select of the uploads belongs to it (form=)
+        // the row's form and its Save at the end of the row; the select of the uploads belongs to it (form=)
         $form = 'srv-row-'.(int)$id;
         $save = t('srv_row_save', $server['name']);
         $files = map_files_cell((int)$id, (string)$server['name'], $form);
         $filesValue = map_files_worker_ok((int)$id) ? t(in_array((int)$id, map_files_shared(), true) ? 'mf_shared' : 'mf_own') : '-';
-        // 7.12.1: a shared server that is not the lead sends its packages to the lead, under the lead's policy
+        // a shared server that is not the lead sends its packages to the lead, under the lead's policy
         $lead = map_files_upload_target((int)$id);
         echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><div class="registry-uploads">'
             .'<select name="group" form="'.$form.'" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
@@ -268,12 +270,14 @@ function admin_servers(): void
             foreach ($modes as $m) echo '<option value="'.$m.'"'.($mode===$m ? ' selected' : '').'>'.h(server_mode_label($m)).'</option>';
             echo '</optgroup>';
         }
-        echo '</select></label><p class="registry-mode-help dim small">'.h(t('server_mode_help')).'</p><div class="registry-actions"><button class="primary">'.site_icon('save').h(t('save_server')).'</button>'
+        echo '</select></label><p class="registry-mode-help dim small">'.h(t('server_mode_help')).'</p>'
+            .'<label class="registry-address">'.h(t('server_address')).' <input maxlength="259" name="address" placeholder="203.0.113.5:23073" spellcheck="false" autocomplete="off" aria-describedby="server-address-help" value="'.h($address).'"></label>'
+            .'<p class="registry-mode-help dim small" id="server-address-help">'.h(t('server_address_help')).'</p><div class="registry-actions"><button class="primary">'.site_icon('save').h(t('save_server')).'</button>'
             .'<a class="btn" href="'.h(url($target)).'">'.h(t('registry_cancel')).'</a></div></form></section>';
     }
     echo '<div class="registry-help"><p class="server-id-note" id="server-id-help">'.h(t('server_find_id')).' <code>scripts/ZitroStats-Core/settings.ini</code> · <code>[MySQL] → ServerID</code></p>'
         .'<details><summary>'.h(t('server_config_help')).'</summary><p>'.h(t('server_id_example')).'</p><p>'.h(t('server_setup')).'</p></details></div></section>';
-    // 7.5.2: the shared map files, while two servers or more share them
+    // the shared map files, while two servers or more share them
     echo map_files_card($registry, $target).'</div>';
     page_foot();
 }

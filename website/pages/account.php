@@ -44,6 +44,10 @@ function page_account(): void
                 if ($action === 'logout') {
                     player_set_session(null);
                     redirect(player_return_url(player_destination()));
+                } elseif ($action === 'uploadhide') {
+                    $viewer = community_viewer();
+                    if ($viewer !== null && uploads_hide((string) $viewer['owner'], post_str('package', 32)) > 0) flash('ok', t('up_hidden'));
+                    redirect(url(['p' => 'account', 'tab' => 'uploads']));
                 } elseif ($action === 'afdata') {
                     $error = afpub_own_ask(player_current(), community_viewer());
                     if ($error === '') redirect(url(['p' => 'account', 'tab' => 'afdata']));
@@ -157,7 +161,7 @@ function account_tab_list(?array $viewer): array
         // 7.5.0: the member's lists of maps on every server (lib/lists.php)
         if (lists_on()) $tabs['lists'] = [t('ml_mine'), 'lists', (int) val('SELECT COUNT(*) FROM zs_web_lists WHERE owner=UNHEX(?)', [$owner])];
         // 7.5.0: the packages of maps the member sent (lib/uploads.php)
-        if (uploads_ready()) $tabs['uploads'] = [t('up_title'), 'upload', (int) val('SELECT COUNT(*) FROM zs_web_uploads WHERE owner=UNHEX(?)', [$owner])];
+        if (uploads_ready()) $tabs['uploads'] = [t('up_title'), 'upload', uploads_count($owner)];
         // 7.5.0: the players the member follows (lib/follows.php)
         if (follows_on()) $tabs['follows'] = [t('fw_tab'), 'following', (int) val('SELECT COUNT(*) FROM zs_web_follows WHERE owner=UNHEX(?)', [$owner])];
         // 7.6.0: the friends (pages/friends.php): their number, the invitations waiting for an answer marked; without friends
@@ -530,11 +534,16 @@ function account_community(string $tab): void
 function account_uploads(string $owner): void
 {
     [$packages, $counts] = uploads_of($owner);
-    echo '<h1>' . site_icon('upload') . h(t('up_title')) . '</h1>' . uploads_summary($counts) . '<section class="card flush account-list">';
+    $action = uploads_hidden_ready() ? url(['p' => 'account', 'tab' => 'uploads']) : '';
+    $refused = $action === '' ? 0 : count(array_filter($packages, static fn(array $p): bool => upload_refused_maps($p[3]) > 0));
+    $maps = $counts['rejected'] + $counts['failed'];
+    echo '<h1>' . site_icon('upload') . h(t('up_title')) . '</h1>' . uploads_summary($counts);
+    if ($refused > 1) echo '<p>' . upload_hide_form($action, 'all', t('up_hide_all', $maps), $maps) . '</p>';
+    echo '<section class="card flush account-list">';
     if (!$packages) {
         echo '<p class="dim pad">' . h(t('up_none')) . '</p>';
     } else {
-        echo uploads_table($packages, count(registered_servers()) > 1);
+        echo uploads_table($packages, count(registered_servers()) > 1, $action);
     }
     echo '<p class="dim small pad">' . h(t('up_help')) . '</p></section>';
 }

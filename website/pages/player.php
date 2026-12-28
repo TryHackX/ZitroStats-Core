@@ -146,8 +146,9 @@ function player_uploads(int $sid, int $id): void
 {
     $owner = community_profile_owner($sid, $id);
     if ($owner === null) return;
-    // the member's maps on every server: the member is the same on each, like on the account page
-    [$packages, $counts] = uploads_of($owner, 0, 30);
+    // the member's maps on every server: the member is the same on each, like on the account page; the refused ones
+    // are on that page only
+    [$packages, $counts] = uploads_of($owner, 0, 30, true);
     if (!$packages) return;
     echo '<section class="card flush" id="uploads"><h2 class="pad">' . site_icon('upload') . h(t('up_title')) . ' <span class="dim">'
         . fmt_num(array_sum($counts)) . '</span></h2>' . uploads_summary($counts) . uploads_table($packages, count(registered_servers()) > 1) . '</section>';

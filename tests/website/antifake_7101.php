@@ -59,7 +59,7 @@ preg_match('/^const AF_ADMIN_PAGES = \[([^\]]*)\];/m', (string) file_get_content
 preg_match_all("/'([a-z]+)'/", $pm[1] ?? '', $pl);
 define('AF_ADMIN_PAGES', $pl[1]);
 require_once AFT_ROOT . '/website/pages/antifake.php';
-$page = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
+$page = aft_source(AFT_ROOT . '/website/pages/antifake.php');
 // the code of the page without its comments (what it does, not what it says)
 $code = '';
 foreach (token_get_all($page) as $tk) $code .= is_array($tk) ? (in_array($tk[0], [T_COMMENT, T_DOC_COMMENT], true) ? ' ' : $tk[1]) : $tk;
@@ -122,7 +122,7 @@ check(substr_count($page, 'af_warnings($st, true)') === 1 && str_contains($code,
     'only System -> Connection shows the original words');
 // the other texts AntiFake publishes (af_web_servers: version, name, settings, status) reach no page: the status gives
 // only "held" and "hold" to the panel
-$lib = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake.php');
+$lib = aft_source(AFT_ROOT . '/website/lib/antifake.php');
 $row = substr($lib, (int) strpos($lib, 'function af_server_row('));
 preg_match_all('/\$st\[\'([a-z_]+)\'\]\[\'([a-z_]+)\'\]/', substr($row, 0, (int) strpos($row, "\n}\n")), $sm);
 same(['retention.held', 'retention.hold', 'shared.gen', 'shared.wanted'], array_values(array_unique(array_map(static fn($a, $b): string => "$a.$b", $sm[1], $sm[2]))),
@@ -193,7 +193,7 @@ foreach ($cm[0] as [$m, $at]) {
     $line = substr($code, (int) strrpos(substr($code, 0, $at), "\n"), 400);
     check((bool) preg_match('/af_key_cell\(|af_computer_code\(/', $line), 'a computer printed without its mask near: ' . trim(substr($line, 0, 120)));
 }
-$sql = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake_query.php');
+$sql = aft_source(AFT_ROOT . '/website/lib/antifake_query.php');
 check(str_contains($sql, "'a.computer, a.computers, a.addresses,") && str_contains($sql, 'SELECT account_id, started, seconds, name, address, computer, country,'), 'the queries read the computer');
 
 // ---------------- (4) the names of the countries ----------------
@@ -238,7 +238,7 @@ preg_match("/define\\('ZS_WEB_VERSION', '([0-9.]+)'\\);/", (string) file_get_con
 check(version_compare($vm[1] ?? '0', '7.10.1', '>='), 'the website is 7.10.1 or later');
 // AF-14: INSTALL.md is read as text, whatever line ends the checkout gave it; INSTALL-PL.md and
 // install.py keep CRLF in the package (.gitattributes says so for both)
-$en = str_replace("\r\n", "\n", (string) file_get_contents(AFT_ROOT . '/INSTALL.md'));
+$en = aft_source(AFT_ROOT . '/INSTALL.md');
 $plText = (string) file_get_contents(AFT_ROOT . '/INSTALL-PL.md');
 check(str_starts_with($en, "# ZitroStats {$vm[1]} installation and upgrade guide\n") && str_contains($en, "\n## Upgrade from 7.10.0 to 7.10.1\n"), 'INSTALL.md: 7.10.1 and its upgrade');
 check(str_contains($plText, "\r\n## ZitroStats {$vm[1]}\r\n") && str_contains($plText, "\r\n## Aktualizacja z 7.10.0 do 7.10.1\r\n")

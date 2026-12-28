@@ -50,7 +50,7 @@ function play_track_meta(int $run): array
 {
     static $dates=[];
     $dates[$run] ??= val('SELECT run_date FROM zs_climb_runs WHERE server_id=? AND run_id=?',[server_id(),$run]);
-    return ['viewUrl'=>url(['p'=>'api','f'=>'runview']),'date'=>$dates[$run],'csrf'=>csrf_token()];
+    return ['viewUrl'=>url(['p'=>'api','f'=>'runview']),'date'=>$dates[$run]];
 }
 
 function demo_track(int $run, string $label, string $color): array
@@ -81,10 +81,10 @@ function replay_track(int $run, string $label, string $color, bool $pending = fa
 function page_home(): void
 {
     $sid = server_id();
-    page_head('', 'home');
+    page_head('', 'home', servers_description(array_column(registered_servers(), 'name')));
     echo '<h1>' . h(server_name()) . '</h1>';
     // what happens now comes first: the map, the players and the chat of the server
-    echo server_live_card($sid);
+    echo server_now_html($sid);
     if (has_table('zs_players') && server_mode() !== 'climb') {
         echo server_tiles();
     }
@@ -127,8 +127,8 @@ function page_home(): void
             echo '</tbody></table></div>';
         }
         echo '<p class="more"><a href="' . h(url(['p' => 'recent'])) . '">' . h(t('all_runs')) . ' &rarr;</a></p></section>';
-        // RankedMaps = marked (7.5.0): the maps that give points only, as on the list of climbers
-        // 7.9.0: the sum rounded to 6 places, as in the game and on the account page (a DOUBLE sum depends on the order
+        // RankedMaps = marked: the maps that give points only, as on the list of climbers
+        // the sum rounded to 6 places, as in the game and on the account page (a DOUBLE sum depends on the order
         // of the rows: equal points must tie and go by records, then account)
         $top = rows("SELECT account_id, ROUND(SUM(points), 6) pts, SUM(rank_pos = 1) recs, COUNT(*) maps FROM zs_climb_times "
             . "WHERE server_id = ? AND climb_mode = 'pure' AND best_ticks > 0" . climb_counted_sql() . " GROUP BY account_id ORDER BY pts DESC, recs DESC, account_id LIMIT 10", [$sid]);
@@ -337,22 +337,24 @@ function page_map(): void
     $map = $m['map_name'];
     submit_map_report($map);
     rating_post('map',$map,['p'=>'map','map'=>$map]);
-    $mode = mode_of(get_str('mode', 8) ?: ($m['kind'] === 'coop' ? 'coop' : 'pure'));
+    $usual = $m['kind'] === 'coop' ? 'coop' : 'pure';
+    $mode = mode_of(get_str('mode', 8) ?: $usual);
     $find = get_str('q', 40);
-    // 7.12.4: every run of one player here, in the dialog of the board (lib/climb_history.php map_player_runs); the
+    // every run of one player here, in the dialog of the board (lib/climb_history.php map_player_runs); the
     // dialog's fetch (&fmt=json) is answered before anything of the page is built
     $runsFor = max(0, get_int('runs'));
     if ($runsFor > 0 && get_str('fmt', 4) === 'json') {
         $pr = map_player_runs($sid, $map, $mode, $runsFor);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: private, max-age=30');
-        header('Vary: Cookie', false);
+        header('Vary: Cookie, Accept-Language', false);
         header('X-Robots-Tag: noindex');
         if (!$pr['found']) http_response_code(404);
         echo json_encode($pr['found'] ? ['title' => $pr['title'], 'html' => $pr['html']] : ['error' => t('pr_none')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }
-    page_head($map, 'maps', t('climb').' · '.mode_name($mode).' · '.server_name(), ['p'=>'map','map'=>$map,'mode'=>$mode], $map);
+    // the page's own address names no mode: robots.txt keeps robots off the other modes
+    page_head($map, 'maps', t('climb').' · '.mode_name($mode).' · '.server_name(), ['p'=>'map','map'=>$map] + ($mode === $usual ? [] : ['mode'=>$mode]), $map);
     $tier = (int) $m['tier_used'];
     $first = (int) $m['first_id'] > 0 ? names_for([(int) $m['first_id']]) : [];
     $cps = trim((string) $m['checkpoints']);
@@ -363,7 +365,7 @@ function page_map(): void
         t('first_finish') => (int) $m['first_id'] > 0 ? ['value'=>$first[(int) $m['first_id']] ?? '#' . $m['first_id'],
             'detail'=>fmt_date($m['first_date'], false)] : '-',
     ];
-    // 7.5.0: the players who finished the map in this mode of those with an attempt (PURE and SAVE: each player once,
+    // the players who finished the map in this mode of those with an attempt (PURE and SAVE: each player once,
     // so R pressed again and again changes nothing; COOP has its finishes only)
     if ($mode !== 'coop') {
         [$done, $tried] = climb_map_players($sid, $map, $mode);
@@ -372,14 +374,14 @@ function page_map(): void
     // does the map give points, its difficulty and the base of it
     $ptsTile = climb_points_tile($m);
     if ($ptsTile !== null) $tiles[t('pts_tile')] = $ptsTile;
-    // 7.5.0: who sent the map (a package of the website)
+    // who sent the map (a package of the website)
     $tiles += upload_credit_tile($sid, $map);
     // how often the server ran the map (zs_maps: every map the server ran)
     $gm = has_table('zs_maps') ? row('SELECT plays, playtime_sec FROM zs_maps WHERE server_id = ? AND name = ? ' . map_row_order(), [$sid, $map]) : null;
     if ($gm !== null && (int) $gm['plays'] > 0) {
         $tiles[t('map_played')] = t('map_played_v', fmt_num($gm['plays']), fmt_hours($gm['playtime_sec']));
     }
-    // 7.13.0: the teleports and launch pads in force (lib/tele.php)
+    // the teleports and launch pads in force (lib/tele.php)
     $teleSet = tele_server_on($sid) ? tele_published($sid, $map) : null;
     if ($teleSet !== null) {
         $tiles[t('tl_tile')] = ['value' => t('tl_tile_v', (int) $teleSet['tunnels'], (int) $teleSet['pads']),
@@ -388,7 +390,7 @@ function page_map(): void
     $heading = h($map) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> <span class="mode">' . h($m['kind']) . '</span>'
         . (array_key_exists('scores', $m) ? ' ' . climb_points_badge($m['scores']) : '');
     $runsLink = '<a class="btn small" href="' . h(url(['p' => 'recent', 'map' => $map,'q'=>$find])) . '">' . site_icon('history') . h(t('all_runs_map')) . '</a>';
-    // 7.5.2: the record's history among the map's buttons (it was a lone chip over the records)
+    // the record's history among the map's buttons
     if (!$history) $runsLink .= '<a class="btn small" href="' . h(url(['p'=>'map', 'map'=>$map, 'mode'=>$mode, 'history'=>1]) . '#history') . '">'
         . site_icon('chart') . h(t('climb_history')) . '</a>';
     $viewer = '';
@@ -417,7 +419,7 @@ function page_map(): void
     map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . map_download_link($sid,$map) . $demoLink . rotation_shortcut($sid,$map)
         . map_coop_action($sid,$map,(string) $m['kind']) . map_ranked_action($sid, $m) . ($gm !== null ? map_reset_action($sid,$map) : '')
         . ($viewer !== '' ? tele_map_button($sid, $map) : ''), [], $recordTape || $recordDemo,
-        // 7.5.0: the difficulty in force, what the runs suggest and the players' votes (lib/social.php)
+        // the difficulty in force, what the runs suggest and the players' votes (lib/social.php)
         tier_tile($sid, $m));
 
     if ($history) {
@@ -429,7 +431,7 @@ function page_map(): void
     // the signed-in player's saved runs here, as !topme shows them in the game
     echo my_map_times($map, $mode);
     // the times
-    // 7.12.4: the words of the dialog of a player's runs for app.js; a shared link (&runs=) has the dialog written here
+    // the words of the dialog of a player's runs for app.js; a shared link (&runs=) has the dialog written here
     echo '<section class="card" id="map-pbs" data-pr-close="'.h(t('pr_close')).'" data-pr-failed="'.h(t('pr_failed')).'"><h2>'.site_icon('medal')
         .h(t($mode==='coop' ? 'coop_board' : 'pb_board')).'</h2>';
     $boardLink = ['p' => 'map', 'map' => $map, 'mode' => $mode, 'q' => $find, 'history' => $history ? 1 : null,
@@ -485,7 +487,7 @@ function page_map(): void
         echo '<div class="scroll"><table class="list"><thead><tr>';
         foreach (array_keys($boardCols) as $key) echo order_header($key,$key==='place' ? '#' : t($key),$boardOrder,
             ['p'=>'map','q'=>$find]+$filters,in_array($key,['place','player'],true) ? '' : 'r','map-pbs');
-        // 7.12.4: the button that opens every run of the row's player here (app.js setupPlayerRuns; a link without it).
+        // the button that opens every run of the row's player here (app.js setupPlayerRuns; a link without it).
         // The column is named by aria-label: a hidden span (.sr-only, absolute) would reach out of the table's scroll box
         // and widen a phone's page
         echo '<th scope="col" class="pr-col" aria-label="' . h(t('pr_col')) . '"></th></tr></thead><tbody>';
@@ -614,12 +616,12 @@ function page_run(): void
     submit_run_report($r);
     $challenge=reports_allowed() && !captcha_for('report') && function_exists('imagepng') ? report_local_challenge($r) : '';
     rating_post('run',run_rating_key($r),['p'=>'run','run'=>(int)$r['run_id']],$r['map_name'].' · '.$r['player_name'].' · '.fmt_ms($r['ms']),$r['map_name']);
-    page_head(t('run') . ' #' . $r['run_id'], 'recent', $r['player_name'] . ' · ' . $r['map_name'] . ' · '
-        . mode_name($r['climb_mode']) . ' · ' . fmt_ms($r['ms']), ['p'=>'run', 'run'=>(int) $r['run_id']], $r['map_name']);
+    [$title, $description] = run_head($r);
+    page_head($title, 'recent', $description, ['p'=>'run', 'run'=>(int) $r['run_id']], $r['map_name']);
     run_view($r, false);
-    // 7.5.0: a moderator of runs decides a waiting run here
+    // a moderator of runs decides a waiting run here
     echo run_mod_card($r);
-    // 7.6.0: the comments of the run, over its report (lib/comments.php)
+    // the comments of the run, over its report (lib/comments.php)
     if (talk_ready()) echo comments_section(comments_place_run(server_id(), $r));
     report_form($r,$challenge);
     page_foot();
@@ -634,9 +636,9 @@ function run_view(array $r, bool $admin): void
     $route = (string) ($r['route_id'] ?? '');
     $wr = record_run($map, $mode, $route);
     $sameRecordRoute = $route !== '' && $route !== 'mixed' && $route === ($wr['route_id'] ?? '');
-    // the map's heart beside its name; its rating is the map page's (the tile below rates the run: 7.4.0)
+    // the map's heart beside its name; its rating is the map page's (the tile below rates the run)
     $mapTools = $admin ? '' : community_list_heart(server_id(), $map, null, 'map-title-fav', false) . list_add_button(server_id(), $map, 'map-title-list');
-    // an admin reaches the run's decision and route marks from here, whatever its status (7.4.0)
+    // an admin reaches the run's decision and route marks from here, whatever its status
     $manage = !$admin && is_admin() ? '<a class="btn small run-manage" href="' . h(url(['p'=>'admin','a'=>'run','run'=>$run]) . '#run-decision') . '">'
         . site_icon('review') . h(t('adm_manage_run')) . '</a>' : '';
     echo '<div class="map-name run-title"><h1>' . h(fmt_ms($r['ms'])) . ' <span class="dim">' . h(t('on')) . '</span> ' . map_link($map) . ' <span class="mode">'
@@ -647,6 +649,7 @@ function run_view(array $r, bool $admin): void
         . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status'], run_record_now(server_id(), $r))
         . (array_key_exists('tele_set', $r) && tele_server_on(server_id()) ? (tele_other_marks(server_id(), $map, [$run => (int) $r['tele_set']])[$run] ?? '') : '')
         . '</p>' . run_decided_line($r);
+    if (!$admin) echo play_map_html(server_id(), $map);
     $rating=rating_widget('run',run_rating_key($r),['p'=>'run','run'=>$run]);
     $tiles = [t('time') => fmt_ms($r['ms']),t('run_views')=>fmt_num($r['views'])];
     if ((int) $r['prev_ticks'] > 0) {
@@ -661,7 +664,7 @@ function run_view(array $r, bool $admin): void
         $tiles[t('saves_loads')] = (int) $r['saves'] . ' / ' . (int) $r['loads'];
     }
     $tiles[t('max_step')] = number_format((float) $r['max_step_px'], 1) . ' px';
-    // 7.13.0: the official teleports and launch pads of the run (lib/tele.php)
+    // the official teleports and launch pads of the run (lib/tele.php)
     if ((int) ($r['teles'] ?? 0) + (int) ($r['pads'] ?? 0) > 0) {
         $tiles[t('tl_tile')] = ['value' => t('tl_tile_v', (int) $r['teles'], (int) $r['pads']), 'title' => t('tl_run_hint', (int) ($r['tele_set'] ?? 0))];
     }
@@ -723,7 +726,7 @@ function run_view(array $r, bool $admin): void
 
     echo '<div class="grid2">';
     run_split_chart($r, $wr, $sameRecordRoute);
-    // 7.15.0 (IDEA-04): what this best gained on the one before, part by part
+    // what this best gained on the one before, part by part
     run_progress_card($r);
     // the squad of a coop run
     $squad = json_decode((string) ($r['squad'] ?? ''), true);
@@ -1879,13 +1882,13 @@ function general_map_row(int $sid, string $map): ?array
 function map_overview(string $map, string $heading, array $tiles, string $viewer, string $viewerTitle, string $links = '', array $curve = [],
     bool $runViewer = false, string $wideTile = ''): void
 {
-    // the heart and the "+" of the lists (7.5.0) right of the name; the downloads, the rotation and the requests on the right
+    // the heart and the "+" of the lists right of the name; the downloads, the rotation and the requests on the right
     $heart = community_list_heart(server_id(), $map, null, 'map-title-fav', false) . list_add_button(server_id(), $map, 'map-title-list', true);
-    // 7.5.0: the public lists that keep the map, a link to them in the directory
+    // the public lists that keep the map, a link to them in the directory
     $onLists = lists_with_map(server_id(), $map);
     if ($onLists > 0) $links .= '<a class="chip" href="' . h(url(['p'=>'lists', 'map'=>$map])) . '">' . site_icon('lists') . ' ' . h(t('ml_on_lists', fmt_num($onLists))) . '</a>';
     echo '<header class="map-title"><div class="map-name"><h1>' . $heading . '</h1>' . $heart . '</div>'
-        . '<div class="chips" data-head-tools>' . $links . '</div></header>'
+        . '<div class="chips" data-head-tools>' . $links . '</div></header>' . play_map_html(server_id(), $map)
         . '<div class="map-overview' . ($viewer === '' ? ' facts-only' : '') . '">';
     if ($viewer !== '') {
         $thumbnail = map_thumb_preview($map, 'lg');
@@ -1893,7 +1896,7 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
             ? '<button type="button" class="map-preview-link enlarge-replay" data-enlarge-replay aria-label="'.h(t('rp_enlarge_run').' · '.$map).'">'
                 .site_icon('review').' '.h(t('rp_enlarge_run')).'</button>'
             : map_preview_link($map,server_id(),site_icon('review').' '.h(rot_label('Enlarge map','Powiększ mapę')),null,false,false);
-        // 7.5.0: the record's replay has the music of the runs' pages too (app.js finds it in this card)
+        // the record's replay has the music of the runs' pages too (app.js finds it in this card)
         echo '<section class="card map-media"><div class="map-media-heading"><h2>' . h($viewerTitle) . '</h2>'.$enlarge.'</div><div class="map-stage">' . $viewer
             . '<noscript><div class="map-fallback">' . ($thumbnail !== '' ? $thumbnail : h(t('map_requires_js'))) . '</div></noscript></div>'
             . ($runViewer ? music_picker() : '') . '</section>';
@@ -1910,7 +1913,7 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
     echo '</div></div>';
 }
 
-// the end of a map's page: the map's folded report (7.4.0, lib/map_reports.php), then the page's foot
+// the end of a map's page: the map's folded report (lib/map_reports.php), then the page's foot
 function map_page_foot(string $map): void
 {
     // 7.6.0: the comments of the map, under every kind of its page (lib/comments.php)
@@ -1939,7 +1942,7 @@ function map_general_page(array $g): void
     $viewer = asset_find('pms', $map . '.pms') !== null ? replay_box($map, []) : '';
     $curve = $j['players_by_time'] ?? [];
     echo map_reset_note($sid, $map);
-    // 7.13.0: the teleport editor on every map of a climb server, also one nobody climbed yet (lib/tele.php tele_map_name)
+    // the teleport editor on every map of a climb server, also one nobody climbed yet (lib/tele.php tele_map_name)
     map_overview($map, h($map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . rotation_shortcut($sid,$map) . map_reset_action($sid,$map)
         . ($viewer !== '' ? tele_map_button($sid, $map) : ''),
         is_array($curve) ? $curve : []);
@@ -2023,25 +2026,28 @@ function map_general_page(array $g): void
     map_page_foot($map);
 }
 
-// ---------------- a map without numbers (7.2.0) ----------------
+// ---------------- a map without numbers ----------------
 
 // A map the statistics have no numbers of: its name, its file in the server's folders (null when only the
-// rotation has it) and the rotation's row. Null when the server does not know it, or when only the folder has it
-// and the visitor may not see the tab "All maps".
+// rotation has it), whether the rotation has it and, for a map without a file here, the rotation's row. Null when the
+// server does not know it, or when only the folder has it and the visitor may not see the tab "All maps".
 function map_file_source(int $sid, string $map, bool $known): ?array
 {
     if ($map === '' || mb_strlen($map) > 120) return null;
     $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
+    $listed = rotation_map_name($sid, $map);
+    if (!$known && $listed === null && ($file === null || !allmaps_visible($sid))) return null;
     $row = null;
-    foreach (rotation_catalog($sid)['rows'] ?? [] as $r) {
-        if (is_array($r) && is_string($r['name'] ?? null) && strcasecmp($r['name'], $map) === 0) {
-            $row = $r;
-            break;
+    if ($listed !== null && $file === null) {
+        foreach (rotation_catalog($sid)['rows'] as $r) {
+            if (is_array($r) && ($r['name'] ?? null) === $listed) {
+                $row = $r;
+                break;
+            }
         }
     }
-    if (!$known && $row === null && ($file === null || !allmaps_visible($sid))) return null;
-    $name = $known ? $map : (string) ($row['name'] ?? pathinfo((string) $file, PATHINFO_FILENAME));
-    return ['name' => $name, 'file' => $file, 'row' => $row];
+    $name = $known ? $map : ($listed ?? pathinfo((string) $file, PATHINFO_FILENAME));
+    return ['name' => $name, 'file' => $file, 'listed' => $listed !== null, 'row' => $row];
 }
 
 // The page of a map without numbers: its rating, its heart, the facts of its file, its picture, the download,
@@ -2052,7 +2058,7 @@ function map_file_page(int $sid, array $src): void
     $file = $src['file'];
     $row = $src['row'];
     // the files of a large collection are no pages for a search engine
-    if ($row === null) header('X-Robots-Tag: noindex, follow');
+    if (!$src['listed']) header('X-Robots-Tag: noindex, follow');
     page_head($map, 'maps');
     $d = null;
     $has = null;
@@ -2551,18 +2557,19 @@ function server_fights_card(): string
 function page_server(): void
 {
     $sid = server_id();
-    page_head(t('nav_server'), 'server');
+    $address = server_address($sid);
+    page_head(t('nav_server') . ' ' . server_name(), 'server', servers_description([server_name()]) . ($address === '' ? '' : ' ' . t('join_game') . ' ' . $address), ['p'=>'server']);
     echo '<header class="rotation-heading"><h1>' . site_icon('server') . h(t('nav_server')) . ' <span class="dim">' . h(server_name()) . '</span></h1>'.head_tools(rotation_link()).'</header>';
     if (server_mode() === 'climb') {
         // the live map with its chat where the server sends the players' positions, else the card of who plays
-        echo server_live_motion($sid) ? live_map_section($sid, get_int('id')) : server_live_card($sid);
-        // 7.10.0: the last visitors of the game servers (AntiFake, PLAN.md 8.1), when the panel switched the list on
+        echo server_live_motion($sid) ? server_join_html($sid) . live_map_section($sid, get_int('id')) : server_now_html($sid);
+        // the last visitors of the game servers (AntiFake), when the panel switched the list on
         echo server_visitors_card();
         if (climb_ready()) {
             $counts=climb_activity_totals($sid);
             echo stat_tiles([t('maps')=>fmt_num($counts['maps']),t('saved_runs')=>fmt_num($counts['saved']),
                 t('finishes')=>fmt_num($counts['fin']),t('time_climbed')=>fmt_hours($counts['secs']),
-                // 7.5.0: the shares of players and maps, which no player lowers by pressing R; then the attempts with a finish
+                // the shares of players and maps, which no player lowers by pressing R; then the attempts with a finish
                 t('srv_players_done')=>climb_share_tile((int) $counts['players_done'], (int) $counts['players_tried'], t('srv_players_done_detail')),
                 t('srv_maps_done')=>climb_share_tile((int) $counts['maps_done'], (int) $counts['maps_tried'], t('srv_maps_done_detail')),
                 t('finish_share')=>climb_share_hint_tile($counts['fin'],$counts['runs'])], '', server_stat_routes());
@@ -2576,7 +2583,7 @@ function page_server(): void
         return;
     }
     // who plays now first, then the figures, as on the start page and the page of a Climb server
-    echo server_live_card($sid);
+    echo server_now_html($sid);
     echo server_visitors_card();
     echo server_fights_card();
     echo server_tiles();

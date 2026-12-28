@@ -31,6 +31,46 @@ const
   COLS3: array[0..2] of LongInt = (36, 34, 30);
   COLS4: array[0..3] of LongInt = (25, 25, 25, 25);
 
+  { !commands and !cmds belong to the owner's Basic script, not to ZitroStats. Every name of these lists has its
+    place in the table of !zitro (zs_help): tests/test_help.pas compares them }
+  CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
+    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist routeinfo coopme ';
+  PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact checkmessages newmessages ' +
+    'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
+    'lastfight ' +
+    'top topp topi topo toponline topme topid topby topskill toprating topseason topday topweek topmonth ' +
+    'topdayby topweekby topmonthby topseasonby ' +
+    'zs_search zssearch mapstats topmaps topmapsp topmapsi topmapsby server serverstats activity ' +
+    'allweapons weapons allweaponsi weaponsi allweaponsby weaponsby allweaponsbyi weaponsbyi ' +
+    'wep weapon wepi weaponi matchup matchups matrix ' +
+    'serverweapons serverweps srvweapons srvweps serverweaponsby serverwepsby srvweaponsby srvwepsby ' +
+    'serverwep serverweapon srvwep ' +
+    'topweapons topweps topweaponsby topwepsby rambo ramboi spree spreei pointmatch pm ' +
+    'achievements ach badges achievementsi achi badgesi achlist achievementslist achlisti achievementslisti seasons ' +
+    'heatmap heat zs_next zs_prev zs_page zs_first zs_end bal teams switch join ' +
+    'v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps searchmap ' +
+    'lists list maplistid randomlist ' +
+    'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
+    'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
+    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag fixflag fixflags ' +
+    'mapplayerstats mapplayerotherstats mapplayerweapstats mapplayerrivals mapplayermatchup playerheatmap ' +
+    'playermaps rivals versus playermatchup maprivals mapmatchup ' +
+    'mapplayerstatsi mapplayerotherstatsi mapplayerweapstatsi mapplayerrivalsi mapplayermatchupi playerheatmapi ' +
+    'playermapsi rivalsi versusi playermatchupi playermatrix playermatrixi mapplayermatrix mapplayermatrixi mapmatrix ' +
+    'mapweapstats mapweapsstats mapwep mapweapon ' +
+    { weap for wep and wep for weap, as !weap is !wep (NormalizeCommand) }
+    'serverweaps srvweaps serverweapsby srvweapsby serverweap srvweap topweaps topweapsby mapweap ' +
+    'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ' +
+    { [Climb] (zs_cmd_climb.inc); !toppoints is !top where !top lists the times of the map }
+    'toppoints ' + CLIMB_COMMANDS;
+  IDENTITY_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass ';
+  ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
+    'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
+    'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf zs_fightbudget zs_mirror zs_matrixpreview searcha ' +
+    'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier climb_ranked ' +
+    'climb_mintime climb_pending ' +
+    'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud tele_on tele_off tele_reload ';
+
 type
   { one weapon summed over all accounts, with the older special-weapon counters folded in }
   TWeaponTotals = record
@@ -86,7 +126,7 @@ function TeamFromText(const Text: AnsiString): LongInt;
 implementation
 
 uses
-  zs_fight,
+  zs_fight, zs_help,
   zs_fields, zs_shared, zs_maps, zs_matrix, zs_climbrec, zs_climb, zs_climb_live, zs_climb_show, zs_mysql;
 
 type
@@ -143,10 +183,12 @@ const
   QK_WEBLIST = 32;
   { the maps of the list that give points on a climb server (!rankedmaps, 7.5.0) }
   QK_RANKEDMAPS = 33;
+  { the day, the week, the month by metrics (Query = which|metrics) and a season (Query = [#season] metrics) }
+  QK_TOPPERIODBY = 34;
+  QK_TOPSEASONBY = 35;
+  { a page of !zitro (zs_cmd_help.inc): Query = all, or the words searched for }
+  QK_HELP = 36;
 
-  { !commands and !cmds belong to the owner's Basic script, not to ZitroStats }
-  CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
-    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist routeinfo coopme ';
   { 7.9.0 (audit CMD-12): the lists and the cards of combat - a climb server that does not count combat answers them
     with one line instead of their zeros: every name of their branches in ExecuteCommand (review PP-02: test_climb
     asks each of them); the team balance answers for itself (CmdBalance) }
@@ -160,43 +202,9 @@ const
     'mapplayermatchupi mapplayermatrix mapplayermatrixi maprivals playermaps playermapsi playermatchup ' +
     'playermatchupi playermatrix playermatrixi rivals rivalsi versus versusi heatmap heat playerheatmap ' +
     'playerheatmapi ';
-  PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact checkmessages newmessages ' +
-    'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
-    'lastfight ' +
-    'top topp topi topo toponline topme topid topby topskill toprating topseason topday topweek topmonth ' +
-    'zs_search zssearch mapstats topmaps topmapsp topmapsi topmapsby server serverstats activity ' +
-    'allweapons weapons allweaponsi weaponsi allweaponsby weaponsby allweaponsbyi weaponsbyi ' +
-    'wep weapon wepi weaponi matchup matchups matrix ' +
-    'serverweapons serverweps srvweapons srvweps serverweaponsby serverwepsby srvweaponsby srvwepsby ' +
-    'serverwep serverweapon srvwep ' +
-    'topweapons topweps topweaponsby topwepsby rambo ramboi spree spreei pointmatch pm ' +
-    'achievements ach badges achievementsi achi badgesi achlist achievementslist achlisti achievementslisti seasons ' +
-    'heatmap heat zs_next zs_prev zs_page zs_first zs_end bal teams switch join ' +
-    'v vote nextmap lastmap votelast votelastmap randommap map votemap maps allmaps searchmap ' +
-    'lists list maplistid randomlist ' +
-    'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
-    'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
-    'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag fixflag fixflags ' +
-    'mapplayerstats mapplayerotherstats mapplayerweapstats mapplayerrivals mapplayermatchup playerheatmap ' +
-    'playermaps rivals versus playermatchup maprivals mapmatchup ' +
-    'mapplayerstatsi mapplayerotherstatsi mapplayerweapstatsi mapplayerrivalsi mapplayermatchupi playerheatmapi ' +
-    'playermapsi rivalsi versusi playermatchupi playermatrix playermatrixi mapplayermatrix mapplayermatrixi mapmatrix ' +
-    'mapweapstats mapweapsstats mapwep mapweapon ' +
-    { weap for wep and wep for weap, as !weap is !wep (NormalizeCommand) }
-    'serverweaps srvweaps serverweapsby srvweapsby serverweap srvweap topweaps topweapsby mapweap ' +
-    'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ' +
-    { [Climb] (zs_cmd_climb.inc); !toppoints is !top where !top lists the times of the map }
-    'toppoints ' + CLIMB_COMMANDS;
-  IDENTITY_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass ';
   { names of Soldat's own server commands that ZitroStats also knows (as chat commands); /votemap
     goes to the map vote only while it is switched on (ZS_Command) }
   SOLDAT_COMMANDS = ' info pm map nextmap votemap ';
-  ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
-    'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
-    'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf zs_fightbudget zs_mirror zs_matrixpreview searcha ' +
-    'balinfo mix swap move balexclude zs_mapvote zs_maps randomizemaplist shufflemaplist climb_type climb_tier climb_ranked ' +
-    'climb_mintime climb_pending ' +
-    'climb_run climb_approve climb_reject climb_delrun climb_cp climb_ghost climb_hud tele_on tele_off tele_reload ';
   { Soldat's own admin commands: the server runs them, audit.log records who did }
   SOLDAT_ADMIN_COMMANDS = ' addbot addbot1 addbot2 addbot3 addbot4 addbot5 nextmap map restart kick ban banip banhw ' +
     'unban unbanip unbanhw unbanlast tempban pkill timelimit maxplayers password bonus loadwep loadcon loadlist ' +
@@ -383,22 +391,6 @@ begin
   end;
   if S <> '' then
     Out(E, Slot, TrimRight(S), Color);
-end;
-
-{ 7.6.0: Items and, where this server tells the new messages of the website (zs_mysql: InboxOn), !checkmessages }
-function WithInbox(E: TZSEngine; const Items: array of AnsiString): TStringArray;
-var
-  k: LongInt;
-begin
-  Result := nil;
-  SetLength(Result, Length(Items));
-  for k := 0 to High(Items) do
-    Result[k] := Items[k];
-  if InboxOn(E) then
-  begin
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := '!checkmessages';
-  end;
 end;
 
 { cells padded to fixed widths; the last cell is not padded }
@@ -1641,6 +1633,7 @@ end;
 {$I zs_cmd_server.inc}
 {$I zs_cmd_balance.inc}
 {$I zs_cmd_climb.inc}
+{$I zs_cmd_help.inc}
 
 { ---------------- paging ---------------- }
 
@@ -1657,6 +1650,8 @@ begin
     QK_TOPPERIOD: ListTopPeriod(E, Slot, Query, Page);
     QK_TOPSKILL: ListTopSkill(E, Slot, Page);
     QK_TOPSEASON: ListTopSeason(E, Slot, Query, Page);
+    QK_TOPPERIODBY: PeriodByPage(E, Slot, Query, Page);
+    QK_TOPSEASONBY: ListPeriodBy(E, Slot, 'season', Query, Page);
     QK_SEASONS: ListSeasons(E, Slot, Page);
     QK_MATCHUP: CmdMatchups(E, Slot, Query, Page);
     QK_MAPS: ListMapsList(E, Slot, Page, '');
@@ -1675,6 +1670,7 @@ begin
     QK_WEBLISTS: if ListsOn(E) then ListWebLists(E, Slot, Query, Page);
     QK_WEBLIST: if ListsOn(E) then ListWebList(E, Slot, StrToIntDef(Query, 0), Page);
     QK_RANKEDMAPS: ListRankedMaps(E, Slot, Page);
+    QK_HELP: CmdZitro(E, Slot, Query, Page, CallerAdmin);
   end;
 end;
 
@@ -1726,8 +1722,8 @@ begin
       NewPage := Max(1, St^.Pages);
   end;
   if (St^.LastQueryKind in [QK_TOPBY, QK_SEARCH, QK_SEARCH_ADMIN, QK_TOPWEAPONS, QK_TOPPERIOD, QK_TOPMAPSBY,
-     QK_MAPRIVALS, QK_MAPWEAPONS, QK_CLIMBRANK, QK_CLIMBMAPS, QK_CLIMBRECENT, QK_CLIMBTOPMAPS, QK_CLIMBRUNS, QK_CLIMBME]) and
-     not SearchAllowed(E, Slot) then
+     QK_MAPRIVALS, QK_MAPWEAPONS, QK_CLIMBRANK, QK_CLIMBMAPS, QK_CLIMBRECENT, QK_CLIMBTOPMAPS, QK_CLIMBRUNS, QK_CLIMBME,
+     QK_TOPPERIODBY, QK_TOPSEASONBY]) and not SearchAllowed(E, Slot) then
     Exit;
   RunQuery(E, Slot, St^.LastQueryKind, St^.LastQuery, NewPage);
 end;
@@ -1812,13 +1808,7 @@ begin
   end
   else if (Cmd = 'zitro') or (Cmd = 'help') or
      (Cmd = 'info') or (Cmd = 'credits') or (Cmd = 'autor') or (Cmd = 'tworca') then
-  begin
-    { a climb server: what a climber uses, every command with !zitro all }
-    if E.ClimbOn and not (E.Cfg.ClimbCountCombat and SameText(Arg, 'all')) then
-      CmdClimbHelp(E, Slot, Admin, SameText(Arg, 'all'))
-    else
-      CmdHelp(E, Slot, Admin);
-  end
+    CmdZitro(E, Slot, Rest, 1, Admin)
   else if Cmd = 'contact' then
   begin
     { ContactText may be set empty in settings.ini }
@@ -2026,15 +2016,29 @@ begin
     if (E.RatingSystem <> RS_ELO) or HeavyAllowed(E, Slot, Admin) then
       ListTopSkill(E, Slot, Max(1, StrToIntDef(Arg, 1)));
   end
+  { !topseason [season] [page]; with a metric it is !topseasonby }
   else if Cmd = 'topseason' then
-    ListTopSeason(E, Slot, Arg, 1)
+  begin
+    N := 1;
+    if Length(W) > 2 then
+      N := PageNumber(W[2]);
+    if OnlyNumbers(Rest) then
+      ListTopSeason(E, Slot, StringReplace(Arg, '#', '', []), N)
+    else
+      CmdTopPeriodBy(E, Slot, 'season', Rest, Admin);
+  end
   else if Cmd = 'seasons' then
     ListSeasons(E, Slot, Max(1, StrToIntDef(Arg, 1)))
+  { a number is a page; a metric makes it !topdayby, as !top kdr is !topby kdr }
   else if (Cmd = 'topday') or (Cmd = 'topweek') or (Cmd = 'topmonth') then
   begin
-    if HeavyAllowed(E, Slot, Admin) then
-      ListTopPeriod(E, Slot, Copy(Cmd, 4, MaxInt), Max(1, StrToIntDef(Arg, 1)));
+    if not OnlyNumbers(Rest) then
+      CmdTopPeriodBy(E, Slot, Copy(Cmd, 4, MaxInt), Rest, Admin)
+    else if HeavyAllowed(E, Slot, Admin) then
+      ListTopPeriod(E, Slot, Copy(Cmd, 4, MaxInt), PageNumber(Arg));
   end
+  else if (Cmd = 'topdayby') or (Cmd = 'topweekby') or (Cmd = 'topmonthby') or (Cmd = 'topseasonby') then
+    CmdTopPeriodBy(E, Slot, Copy(Cmd, 4, Length(Cmd) - 5), Rest, Admin)
   { search is an AntiFake command as well: here it is zs_search (or zssearch) }
   else if (Cmd = 'zs_search') or (Cmd = 'zssearch') or (Cmd = 'searcha') then
   begin

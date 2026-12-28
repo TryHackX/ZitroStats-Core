@@ -115,9 +115,10 @@ type
   { sjNotify does nothing and reports that it was reached: every job before it is done then.
     sjWritePart writes a file in parts, in order (Keep: PART_FIRST and/or PART_LAST): the parts go to
     <Path>.part and the last one puts it in place of the file at once, as sjWriteFile does; it
-    reports like sjWriteFile (a failed part drops the rest, the file stays as it was). }
+    reports like sjWriteFile (a failed part drops the rest, the file stays as it was).
+    sjTrimText takes the lines of a log that begin with a day before Data (yyyy-mm-dd) out of it. }
   TStoreJobKind = (sjAppend, sjSnapshotBegin, sjSnapshotData, sjSnapshotCommit, sjSnapshotAbort,
-    sjWriteFile, sjWritePart, sjAppendText, sjPruneBackups, sjNotify, sjDeleteFile, sjMoveFile,
+    sjWriteFile, sjWritePart, sjAppendText, sjTrimText, sjPruneBackups, sjNotify, sjDeleteFile, sjMoveFile,
     sjExpireBackups, sjListBackups, sjStop);
 
   TStoreJob = record
@@ -171,6 +172,7 @@ type
     procedure DoSnapshotCommit(const Job: TStoreJob);
     procedure DoPrune(const Job: TStoreJob);
     procedure DoWritePart(const Job: TStoreJob);
+    procedure DoTrimText(const Job: TStoreJob);
   protected
     procedure Execute; override;
   public
@@ -1719,12 +1721,13 @@ begin
           sjAppendText:
             if not AppendToFile(Batch[i].Path, Batch[i].Data) then
               Post(sjAppendText, Batch[i].Tag, False, 'cannot append to ' + Batch[i].Path);
+          sjTrimText: DoTrimText(Batch[i]);
           sjPruneBackups: DoPrune(Batch[i]);
           { a file nobody needs any more (a replay of a run that was beaten) }
           sjDeleteFile:
             if FileExists(Batch[i].Path) then
               SysUtils.DeleteFile(Batch[i].Path);
-          { 7.5.0: a replay an operation removed goes to the trash folder of the backup before it (Data:
+          { a replay an operation removed goes to the trash folder of the backup before it (Data:
             the new path), and back again when that backup is restored; a file that is not there or
             whose new place is taken stays }
           sjMoveFile:
@@ -2039,6 +2042,33 @@ begin
   finally
     L.Free;
   end;
+end;
+
+procedure TStoreIO.DoTrimText(const Job: TStoreJob);
+var
+  Old, Kept: AnsiString;
+  At, Stop: LongInt;
+begin
+  if not FileExists(Job.Path) then
+    Exit;
+  if not ReadWholeFile(Job.Path, Old) then
+  begin
+    Post(sjTrimText, Job.Tag, False, 'cannot read ' + Job.Path);
+    Exit;
+  end;
+  Kept := '';
+  At := 1;
+  while At <= Length(Old) do
+  begin
+    Stop := At;
+    while (Stop < Length(Old)) and (Old[Stop] <> #10) do
+      Inc(Stop);
+    if Copy(Old, At, Length(Job.Data)) >= Job.Data then
+      Kept := Kept + Copy(Old, At, Stop - At + 1);
+    At := Stop + 1;
+  end;
+  if (Length(Kept) < Length(Old)) and not WriteFileAtomic(Job.Path, Kept, False) then
+    Post(sjTrimText, Job.Tag, False, 'cannot write ' + Job.Path);
 end;
 
 procedure TStoreIO.DoWritePart(const Job: TStoreJob);

@@ -1,8 +1,31 @@
-# ZitroStats 7.17.2 installation and upgrade guide
+# ZitroStats 7.18.0 installation and upgrade guide
 
 The release ZIP contains the Script Core script, the 32-bit Windows DLL, the Linux i386 shared library, the website, the installer and the optional map rotation worker. Extract the ZIP into a staging directory. Keep the staging directory and the game installation outside the website document root.
 
 [Polska instrukcja](INSTALL-PL.md)
+
+## Upgrade from 7.17.2 to 7.18.0
+
+The game library, `main.pas`, the website and the map rotation worker change (the console shows `[ZitroStats] 7.18.0 started`). The script API stays 30, the website gets one new column, and an old `settings.ini` works as it is. From 7.17.0 and 7.17.1 the steps are the same; from 7.16.1 or older, follow the earlier sections first.
+
+1. Stop the game server. Replace `main.pas` and the library (`zitrostats_dll.dll` on Windows, `zitrostats_dll.so` on Linux) from the same release, delete `main.psb` if there is one, start the server and check the line `[ZitroStats] 7.18.0 started` (a `WARNING: the library` line means the two come from different releases).
+2. As the database owner apply the website's SQL again (`install.py database --db-setup existing --role web`, or `tools/community.sql` by hand): it adds `zs_web_uploads.hidden`, so that members can take refused map packages off their own list.
+3. Replace the website files as in [Updating just the website](#updating-just-the-website); `robots.txt`, `assets/icon.svg` and `pages/start.php` are new. Reload PHP-FPM.
+4. Replace `tools/map_rotation.py` and `tools/map_assets.py` of each rotation worker, add `LimitAS=640M`, `MemoryMax=768M` and `MemorySwapMax=0` to the `[Service]` part of its unit ([example](#map-rotation-and-map-packages)), run `systemctl daemon-reload` and restart the workers.
+5. Go through [First settings in the panel](#first-settings-in-the-panel): the address for the players, the easy maps of the page **Start here**, the language, and the robots of a website in a subfolder.
+6. If you like, add the new keys to `settings.ini`. All of them may stay out:
+
+| Section | Key | Default | What it does |
+| :--- | :--- | :--- | :--- |
+| `[Climb]` | `WelcomeMaps` | empty (off) | easy maps, separated by commas or spaces: while nobody plays, the server waits on one of them |
+| `[Climb]` | `WelcomeAfterMinutes` | `5` | after so many minutes without a player in a team (0 = off) |
+| `[Messages]` | `StarterMapsUrl` | empty | an address with a ZIP of maps to begin with, shown to a player whose game dropped out to fetch a map |
+| `[General]` | `ShortVisitDays` | `0` (off) | `short-visits.log` keeps a line for every visit shorter than 3 minutes for so many days |
+| `[Webhook]` | `Events` with `players` | off | a message when somebody plays on a server on which nobody was before; with `PlayersAfterSeconds`, `PlayersPauseMinutes`, `PlayersIgnore`, `PlayersNames` and `ServerAddress` |
+
+**What changes for players.** A Climb run starts with the first key: standing at the start costs no time, the fall from the start still counts, and old records stay as they are. The first run after a map change and after joining starts at the right place and is timed. New climbers keep their account when they leave after a few attempts. `!topdayby`, `!topweekby`, `!topmonthby` and `!topseasonby` rank a period by chosen metrics. `!zitro` shows topics, `!zitro map` finds the commands about maps, `!zitro all` goes through all of them page by page. The only player on a map can stay after a finish: R before the map changes. The website opens in the language of the browser and has a page for people who are new.
+
+**What changes for admins.** `!mode` alone no longer ends a run or removes saves. `!climbtop` takes a mode, a page and a player. A map package that is packed in an unusual way is refused at once with the reason, and one that stops the check twice is refused for good. On Linux a database that goes away in the middle of a step no longer stops the game server.
 
 ## Upgrade from 7.17.1 to 7.17.2
 
@@ -380,6 +403,10 @@ Open the public player list, follow a personal-best timestamp and play its repla
 
 Requirements ([REQUIREMENTS.md](REQUIREMENTS.md) lists them all, with commands that check a machine): a Soldat 2.8.2 server with Script Core 3 and 32-bit library support, Python 3.9+ for the installer, MariaDB or MySQL for SQL-backed statistics, and PHP 8.1+ with PDO MySQL, mbstring, iconv, zlib, ZIP (ZipArchive) and GD for the website. APCu (`php-apcu`) is recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches need it. Use HTTPS for player sign-in and public reporting. On Windows substitute **py -3** for **python3**.
 
+### Ports, and maps for new players
+
+A player who does not have the map gets it from the game server itself: with `Allow_Download=1` in the `[NETWORK]` section of `soldat.ini`, over TCP, on the port of the game + 10. A server on UDP 23073 sends its maps on TCP 23083. Open both in the firewall of the machine and at the hosting company; with only the UDP port open the server is listed and answers, but whoever lacks a map cannot join. Check it from another network: `nc -vz <address> 23083` has to connect. Every map of the rotation needs its textures and scenery on the server, or the file a player gets is not complete; the map rotation worker checks that for the maps it adds. `tools/server_monitor.py` connects to that port at every run and sends a mail when it does not answer; it asks from the server itself, so a firewall in front of it stays unseen.
+
 ### Let the installer prepare MariaDB
 
 The optional database setup needs an existing MariaDB service, its administrator login and the PyMySQL driver for the Python running the installer (`python3-pymysql` on Debian or `py -3 -m pip install PyMySQL` on Windows). Local-only installations do not need MariaDB or this driver.
@@ -439,6 +466,13 @@ Point the HTTPS virtual host at the installed website. On Linux give the PHP wor
 
 **Mail worker.** Add `--mail-worker` to `install.py web` on Linux to fill in `tools/zitrostats-mail.service` for this site: the user of the website's PHP (`--php-user`, else `--pack-user`), the full path of PHP (`--php /usr/bin/php`), the site and its private data directory; the installer prints the commands that enable it. The worker sends the e-mails of the game servers (`[Mail] Method = website`, which `install.py game` writes for a game with a database) and the members' notification e-mails. Without the option run `php tools/mail-worker.php --once` every minute as the website's user. Set the sender in **Admin → Mail** either way.
 
+### First settings in the panel
+
+- **Address for the players** (**Admin → Servers**, `host:port`, for example `203.0.113.5:23073`). The website shows it with a button that copies it: on the start page, the page of the server and the pages of maps and runs. Leave it empty for a server with a password.
+- **Start here.** The page `index.php?p=start` tells somebody who is new to Climb where to get the game, how to join and how to reach the flag. Under that it shows the first twelve maps of a public list. Make the list as a member (**Lists**), then choose it in **Admin → Community → Lists of maps**. Without a list only the text shows.
+- **Language.** The website opens in the language of the browser, Polish or English. `language` in `config.php` counts for visitors whose browser names none and for the e-mails; **Admin → Mail** can set another language for the e-mails of the game.
+- **Robots.** `robots.txt` counts only in the root folder of a domain. For a website in a subfolder copy it there and put the subfolder in front of its paths.
+
 ## Map rotation and map packages
 
 Players can open **Map rotation** in the public navigation to search each rotation and download a single map ZIP, the full ZIP or the ordered TXT file. In game, use **!maplist** (also **!maps**), **!maplist 2** for the next page, or **!maplist <map>** to find its position. Both names follow the MapsCommand setting. **!searchmap <text>** also searches the installed maps folder.
@@ -468,9 +502,14 @@ ExecStart=/usr/bin/python3 /opt/zitrostats/tools/map_rotation.py --game /srv/sol
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=true
+LimitAS=640M
+MemoryMax=768M
+MemorySwapMax=0
 [Install]
 WantedBy=multi-user.target
 ~~~
+
+The last three lines limit the memory a package of maps may take. Keep `LimitAS` below `MemoryMax`: then a package that takes too much is refused with a reason; without that the system ends the worker.
 
 Save as /etc/systemd/system/zitrostats-rotation-climb.service, run systemctl daemon-reload and systemctl enable --now zitrostats-rotation-climb. For RSCS use a second unit with its own paths. On Windows install Pillow with **py -3 -m pip install Pillow** and run the same worker command with Windows paths as a startup task under the game account. Give the web service read access to catalogue, thumbnails, archive, reviews and job results and write access only to inbox/ plus its separate private web state. The game account needs write access to the rotation, game asset directories and scripts/ZitroStats-Core/ for reload acknowledgement. For separate game and web hosts, mount the exchange securely with these same permissions. Keep a single worker per exchange.
 
@@ -489,7 +528,7 @@ In **Admin → Map rotation → Download limits**, each game server has its own 
 
 Uploads start disabled. Choose a group (administrators, signed-in players or everyone), packages per window, window in minutes/hours/days, maximum compressed size and daily per-sender allowance. Configure PHP upload_max_filesize, post_max_size and the reverse proxy request-body limit to cover the selected size. Configure a CAPTCHA provider in login protection or enable PHP GD for the single-use image challenge. The effective limit is the lowest applicable limit. There is also a per-server cap of 512 MiB of staged ZIPs and 1 GiB of accepted upload traffic per rolling day.
 
-A submission ZIP can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Since 7.17.1 these folders count in any letter case and inside a folder of the pack (a pack of Map Packer goes as it is), any PMS file is a map and gets the extension `.pms`, other files are left out and listed, and bytes after a map's waypoints are cut at installation. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Conflicts with shared images block installation; since 7.17.2 a map with missing dependencies waits for a moderator, who can install it without them after a confirmation.
+A submission is an ordinary ZIP file (its entries stored or deflated, no password). It can contain `maps/*.pms` plus referenced images in `scenery-gfx/`, `textures/` and `textures/edges/`. Since 7.17.1 these folders count in any letter case and inside a folder of the pack (a pack of Map Packer goes as it is), any PMS file is a map and gets the extension `.pms`, other files are left out and listed, and bytes after a map's waypoints are cut at installation. Each upload accepts up to 16 maps, 768 entries, 64 MiB compressed, 128 MiB expanded and 16 MiB per file. The game host checks map structure, image contents, dependencies and installed files. Repackaging a map from the server with identical contents reports that it is already installed. An upload with the same pending changes reports that a submission is already under review. Conflicts with shared images block installation; since 7.17.2 a map with missing dependencies waits for a moderator, who can install it without them after a confirmation.
 
 Open **Admin → Map rotation** to review the maps, preview and file manifest. You can approve a package, add its maps to rotation, or reject it. Replacing an existing PMS requires explicit confirmation. Check whether older replays still need the old geometry before replacing a map. To keep both versions playable, give the revised map a new filename. Before replacement, the worker verifies the installed version again and saves its original bytes in the private exchange under `cache/map-backups/<previous SHA-256>.pms`. The review record's `previous` field identifies the backup for each replaced map. For a manual rollback, restore that file under its original map name during maintenance. The installer publishes referenced assets before their maps and can resume an interrupted approval.
 

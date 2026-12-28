@@ -1342,12 +1342,12 @@ begin
     LeaveCriticalSection(Engine.StateLock);
   end;
   for i := 1 to 12 do
-    Cmd(1, '/zitro', SRC_COMMAND, 0);
+    Cmd(1, '/topby help all', SRC_COMMAND, 0);
   Check('ZSC-02 commands processed', WaitProcessed);
   DrainActions;
   Lines := SeenCount(Format('%d|1|', [ACT_CONSOLE]));
   Waits := SeenCount('|1|Wait a moment - your last answers are still being sent.');
-  WriteLn(Format('       12 x /zitro without a tick in between: %d lines for the player, %d commands told to wait',
+  WriteLn(Format('       12 x /topby help all without a tick in between: %d lines for the player, %d commands told to wait',
     [Lines, Waits]));
   Check('ZSC-02 a player whose answers still wait gets new commands answered later',
     (Waits >= 1) and (Lines < SLOT_TEXT_WAIT + 100));

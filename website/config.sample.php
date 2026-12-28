@@ -38,7 +38,8 @@ return [
     'admins' => [
     ],
 
-    // en or pl: the language of the page (a visitor can switch it at the bottom of the page)
+    // en or pl: the language of the page for a visitor whose browser names none (robots, previews of links) and of the
+    // e-mails; the others get Polish or English as their browser asks and can switch it at the bottom of the page
     'language' => 'en',
 
     // the time zone the dates are shown in (the server writes its own local time)

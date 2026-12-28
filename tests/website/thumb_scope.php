@@ -3,9 +3,10 @@
 // sceneries of the server of its map file (lib/thumb.php thumb_draw, thumb_texture, thumb_scenery), and a server with
 // folders of textures and sceneries of its own has a key of its own (thumb_scope): one map file in two servers whose
 // textures differ no longer shares one picture. The first server and the servers with its folders keep the keys of
-// before (no picture drawn again). The folders of three servers in the temporary directory; a map of the game server
-// next to this repository draws the pictures when there is one (else only the keys are checked).
+// before (no picture drawn again). The folders of three servers in the temporary directory, one made-up map; without GD
+// only the keys are checked.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
 require __DIR__ . '/../../website/lib/assets.php';
 require __DIR__ . '/../../website/lib/thumb.php';
@@ -51,22 +52,16 @@ try {
     check(thumb_key('a.pms', 10, 20, thumb_scope(1)) !== thumb_key('a.pms', 10, 20, thumb_scope(2)), 'one map file, two keys where the folders differ');
 
     // ---- the pictures: the same map file in both servers, a red texture in one and a blue one in the other
-    $maps = glob(__DIR__ . '/../../../../maps/*.pms') ?: [];
-    $map = null;
-    foreach ($maps as $f) if (filesize($f) > 1000 && filesize($f) <= 300000) { $map = $f; break; }
-    if ($map === null || !function_exists('imagecreatetruecolor')) {
-        echo "[SKIP] no map of the game server here (or no GD): the pictures are not drawn\n";
-    } else {
-        $name = pathinfo($map, PATHINFO_FILENAME);
+    $skipped = function_exists('imagecreatetruecolor') ? '' : ', skipped: the pictures (no GD)';
+    if ($skipped === '') {
         foreach (['one', 'two'] as $s) {
-            copy($map, "$root/$s/maps/$name.pms");
-            touch("$root/$s/maps/$name.pms", 1700000000);
+            file_put_contents("$root/$s/maps/small.pms", small_map('zs_test.bmp'));
+            touch("$root/$s/maps/small.pms", 1700000000);
         }
-        $tex = pathinfo((string) pms_read($map)['texture'], PATHINFO_FILENAME) . '.png';
-        texture("$root/one/textures/$tex", [220, 20, 20]);
-        texture("$root/two/textures/$tex", [20, 20, 220]);
-        $one = thumb_source($name, 1);
-        $two = thumb_source($name, 2);
+        texture("$root/one/textures/zs_test.png", [220, 20, 20]);
+        texture("$root/two/textures/zs_test.png", [20, 20, 220]);
+        $one = thumb_source('small', 1);
+        $two = thumb_source('small', 2);
         check($one !== null && $two !== null && $one[1] !== $two[1] && $one[2] === 1 && $two[2] === 2, 'thumb_source: the file of each server, two keys, the server');
         $red = average(thumb_draw($one[0], 96, $one[2]));
         $blue = average(thumb_draw($two[0], 96, $two[2]));
@@ -81,4 +76,4 @@ try {
     }
     @rmdir($root);
 }
-echo "Thumb scope OK\n";
+echo "Thumb scope OK$skipped\n";

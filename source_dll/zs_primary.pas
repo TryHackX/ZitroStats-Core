@@ -427,6 +427,7 @@ end;
 procedure TPrimaryStore.Execute;
 var RetryAt:Int64;
 begin
+  GuardWorkerThread;
   RetryAt:=0;
   while not Terminated do begin
     RTLEventWaitFor(Wake,1000);

@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -16,13 +17,24 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent / 'website'))
 import install
+from site_without_database import Site
 
 
 def cli(*args, passwords=()):
     with patch.object(sys, 'argv', ['install.py', *map(str, args)]), \
             patch.object(install.getpass, 'getpass', side_effect=passwords):
         install.main()
+
+
+def setUpModule():
+    """A checkout has at most the library of its own system: a stand-in for the other one."""
+    for name in install.GAME_FILES:
+        path = install.ROOT / name
+        if not path.exists():
+            path.write_bytes(b'stand-in')
+            unittest.addModuleCleanup(path.unlink)
 
 
 class UpgradeTest(unittest.TestCase):
@@ -86,7 +98,7 @@ class WebFilesTest(unittest.TestCase):
     def test_archive_server_off(self):
         with tempfile.TemporaryDirectory() as tmp:
             site, state, config, out = self.web(Path(tmp))
-            for name in ('.htaccess', 'tools/pack_server.py', 'tools/zitrostats-pack.service'):
+            for name in ('.htaccess', 'robots.txt', 'tools/pack_server.py', 'tools/zitrostats-pack.service'):
                 self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
             self.assertEqual(config['pack_server'], '')
             self.assertIn('PHP sends the archives', out)
@@ -234,6 +246,21 @@ class WebFilesTest(unittest.TestCase):
             # no group of the website for the worker (it never reads data_dir), in the unit and in the hints
             self.assertNotIn('Group=', unit)
             self.assertNotIn('usermod', (install.ROOT / 'install.py').read_text('utf-8'))
+
+
+class WebsiteGrantsTest(unittest.TestCase):
+    def test_password_login_right_comes_first(self):
+        """DROP PROCEDURE takes the website's right to check a password: it comes back at once, before the files that
+        could stop the import (the login with the password of the game would be gone until the next one)."""
+        args = install.argparse.Namespace(database='soldat_stats', user='zs_www', account_host='localhost')
+        for mariadb in (False, True):
+            with self.subTest(mariadb=mariadb):
+                sql = '\n'.join(install.website_grants(args, mariadb))
+                self.assertEqual(len(re.findall(r'^CREATE (?:OR REPLACE )?PROCEDURE ', sql, re.M)), 1)
+                self.assertEqual(sql.count('DROP PROCEDURE'), 0 if mariadb else 1)
+                right = sql.index('GRANT EXECUTE ON PROCEDURE `soldat_stats`.zs_web_check_player')
+                self.assertLess(sql.index('PROCEDURE zs_web_check_player('), right)
+                self.assertLess(right, sql.index('CREATE TABLE IF NOT EXISTS zs_web_members'))
 
 
 class AntiFakeGrantsTest(unittest.TestCase):
@@ -390,12 +417,14 @@ class DatabaseTest(unittest.TestCase):
                     passwords=(self.pw, panel, panel, self.owner))
                 self.assertTrue((site / 'config.php').is_file())
                 self.assertTrue((site / 'admins.php').is_file())
+                self.check_start_page(site, Path(tmp))
         with self.connect(self.web, self.pw) as web, web.cursor() as cur:
             cur.execute(f'USE `{self.id}`')
             cur.execute('SELECT profile_id,points,kills FROM zs_players')
             self.assertEqual(cur.fetchall(), ((34,878,0),))
-            cur.execute('INSERT INTO zs_climb_decisions VALUES (7)')
-            cur.execute('INSERT INTO zs_settings_requests VALUES (7)')
+            # with the names: the website's SQL adds columns to the game's tables (tele.sql: payload)
+            cur.execute('INSERT INTO zs_climb_decisions (server_id) VALUES (7)')
+            cur.execute('INSERT INTO zs_settings_requests (server_id) VALUES (7)')
             cur.execute('CALL zs_web_check_player(7,34,%s,%s)', ('a','b'))
             self.assertEqual(cur.fetchone()[0], 0)
             cur.execute('SELECT salt FROM zs_player_credentials LIMIT 0')
@@ -424,6 +453,86 @@ class DatabaseTest(unittest.TestCase):
             cur.execute(f"GRANT DROP ON `{scope}`.* TO %s@'localhost'", (self.writer,))
         with self.assertRaisesRegex(ValueError, 'outside the game role'):
             self.setup_db('game', 'existing')
+
+    def check_start_page(self, site, private):
+        """The installed website opens for a guest: a page with its preview and its icon, without a session."""
+        server = Site(os.environ['ZITRO_TEST_PHP'], site, private)
+        try:
+            status, headers, page = server.ask('/index.php', Accept_Language='en')
+            self.assertEqual((status, headers.get('set-cookie'), headers['cache-control']), (200, None, 'private, max-age=60'))
+            self.assertIn('<meta property="og:title" content="ZitroStats"><meta property="og:description" content="Soldat game server: Test. ', page)
+            icon = re.search(r'<link rel="icon" href="([^"]+)"', page)
+            self.assertEqual(server.ask(icon[1])[0], 200)
+            self.assertEqual(server.ask('/robots.txt')[0], 200)
+        finally:
+            server.close()
+
+    def web_tables(self, cur):
+        """{table: (its definition, its rows)} of the website's tables."""
+        cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE' "
+                    "AND table_name LIKE 'zs\\_web\\_%%'", (self.id,))
+        out = {}
+        for (table,) in cur.fetchall():
+            cur.execute(f'SHOW CREATE TABLE {table}')
+            made = re.sub(r' AUTO_INCREMENT=\d+', '', cur.fetchone()[1])
+            cur.execute(f'SELECT * FROM {table}')
+            out[table] = made, sorted(cur.fetchall(), key=repr)
+        return out
+
+    def fill_lists(self, cur):
+        """One row for every value of every list (ENUM) of the website's tables: their number."""
+        cur.execute("SELECT table_name, column_name, data_type, column_type, is_nullable='NO' AND column_default IS NULL, extra, "
+                    "character_maximum_length FROM information_schema.columns WHERE table_schema=%s AND table_name LIKE 'zs\\_web\\_%%'", (self.id,))
+        tables, n = {}, 0
+        for table, *column in cur.fetchall():
+            tables.setdefault(table, []).append(column)
+        for table, columns in tables.items():
+            for name, kind, choices, *_ in columns:
+                for value in re.findall(r"'([^']*)'", choices) if kind == 'enum' else ():
+                    n += 1
+                    row = {name: value}
+                    for other, data, options, needed, extra, length in columns:
+                        if other == name or 'auto_increment' in extra:
+                            continue
+                        if data == 'enum':
+                            if needed:
+                                row[other] = re.findall(r"'([^']*)'", options)[0]
+                        elif data.endswith('int'):
+                            row[other] = 1 if data == 'tinyint' else n
+                        elif needed:
+                            row[other] = '2026-12-01 10:00:00' if data == 'datetime' else str(n).zfill(length if data in ('binary', 'char') else 1)
+                    cur.execute(f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join(['%s'] * len(row))})", list(row.values()))
+        return n
+
+    def test_website_sql_again(self):
+        """An upgrade applies the website's SQL to a database in use: with a row of every value of every list nothing
+        changes, in strict mode (a list cut back is an error) and without it (the row loses its value). The shorter
+        lists of an earlier version grow to the same ones."""
+        with self.db.cursor() as cur:
+            cur.execute(f'CREATE DATABASE `{self.id}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            cur.execute(f'USE `{self.id}`')
+            for table in ('zs_players', 'zs_maps', 'zs_server', 'zs_climb_decisions'):
+                cur.execute(f'CREATE TABLE {table} (server_id INT)')
+            self.setup_db('web', 'existing')
+            self.assertGreater(self.fill_lists(cur), 80)
+            before = self.web_tables(cur)
+            self.assertIn('telefix', {row[2] for row in before['zs_web_requests'][1]})
+            cur.execute('SELECT @@GLOBAL.sql_mode')
+            usual = cur.fetchone()[0]
+            try:
+                for mode in ('STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION', 'NO_ENGINE_SUBSTITUTION'):
+                    with self.subTest(sql_mode=mode):
+                        cur.execute('SET GLOBAL sql_mode=%s', (mode,))
+                        self.setup_db('web', 'existing')
+                        self.assertEqual(self.web_tables(cur), before)
+            finally:
+                cur.execute('SET GLOBAL sql_mode=%s', (usual,))
+            for table, column, values in (('zs_web_requests', 'kind', "'rotation','coop'"), ('zs_web_member_ratings', 'kind', "'map','run'"),
+                                          ('zs_web_member_events', 'action', "'rate','fav'")):
+                cur.execute(f'DELETE FROM {table} WHERE {column} NOT IN ({values})')
+                cur.execute(f'ALTER TABLE {table} MODIFY {column} ENUM({values}) NOT NULL')
+            self.setup_db('web', 'existing')
+            self.assertEqual({t: made for t, (made, _) in self.web_tables(cur).items()}, {t: made for t, (made, _) in before.items()})
 
     def test_server_id_reserved(self):
         """7.7.0 (audit I-02): a ServerID belongs to one installation, even before that one wrote anything; a retry of

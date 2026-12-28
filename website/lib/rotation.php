@@ -25,6 +25,35 @@ function rotation_catalog(int $sid): array
     return $cache[$sid];
 }
 
+// What most pages need of the rotation of $sid, without its catalog (megabytes, while robots open thousands of map pages
+// a day): 'revision' and 'maps' [lower-case name => [name, the server has its files]]. Kept in APCu until the file changes.
+function rotation_index(int $sid): array
+{
+    static $memo=[];
+    if (isset($memo[$sid])) return $memo[$sid];
+    $dir=rotation_dir($sid);
+    $stat=$dir===null ? false : @stat($dir.'/catalog.json');
+    if ($stat===false) return $memo[$sid]=['revision'=>'','maps'=>[]];
+    $apcu=function_exists('apcu_enabled') && apcu_enabled();
+    $key='zitrostats.rotation.'.hash('sha256',serialize([ZS_ROOT,$dir,$stat['mtime'],$stat['size'],$stat['ino']]));
+    $hit=$apcu ? apcu_fetch($key) : false;
+    if (is_array($hit)) return $memo[$sid]=$hit;
+    $catalog=rotation_catalog($sid);
+    $maps=[];
+    foreach (is_array($catalog['rows'] ?? null) ? $catalog['rows'] : [] as $row)
+        if (is_array($row) && is_string($row['name'] ?? null)) $maps[mb_strtolower($row['name'],'UTF-8')] ??= [$row['name'],!empty($row['members'])];
+    $index=['revision'=>(string)($catalog['revision'] ?? ''),'maps'=>$maps];
+    // no maps: a file that could not be read or was cut short is read again the next time
+    if ($apcu && $maps) apcu_store($key,$index,3600);
+    return $memo[$sid]=$index;
+}
+
+// the name of a map as the rotation writes it, null when it is not in the rotation
+function rotation_map_name(int $sid,string $map): ?string
+{
+    return rotation_index($sid)['maps'][mb_strtolower($map,'UTF-8')][0] ?? null;
+}
+
 function rotation_link(): string
 {
     return '<a class="btn small" href="'.h(url(['p'=>'maplist'])).'">'.site_icon('maps').' '.h(rot_label('Map rotation','Maplista')).'</a>';
@@ -32,10 +61,8 @@ function rotation_link(): string
 
 function rotation_map_link(int $sid,string $map): string
 {
-    foreach (rotation_catalog($sid)['rows'] ?? [] as $row)
-        if (strcasecmp($row['name'],$map)===0 && !empty($row['members']))
-            return rotation_zip_link($sid,$row['name']);
-    return '';
+    [$name,$files]=rotation_index($sid)['maps'][mb_strtolower($map,'UTF-8')] ?? ['',false];
+    return $files ? rotation_zip_link($sid,$name) : '';
 }
 
 function rotation_zip_link(int $sid,string $map,bool $short=false): string
@@ -441,7 +468,7 @@ function download_slot(int $sid,string $prefix,int $parallel,int $daily,string $
 
 function rotation_input_error(string $text): void { throw new DomainException($text); }
 
-// 7.17.1: the reasons the game host's check of a package gives (tools/map_assets.py, English) in Polish; a reason that
+// the reasons the game host's check of a package gives (tools/map_assets.py, English) in Polish; a reason that
 // comes from one file of the package starts with its path ("Pack/maps/x.pms: Incomplete PMS")
 const MAP_CHECK_ERRORS_PL = [
     'Invalid ZIP directory' => 'uszkodzony spis plików ZIP',
@@ -467,14 +494,16 @@ const MAP_CHECK_ERRORS_PL = [
     'Scenery cleanup changed the map assets' => 'czyszczenie scenerii zmieniłoby zasoby mapy',
     'Invalid image format or dimensions' => 'obraz ma zły format albo wymiary',
     'Decoded images exceed the package limit' => 'obrazy paczki są za duże po rozpakowaniu',
-    // the reasons of a check before 7.17.1 (packages refused then)
+    'The check was stopped twice' => 'sprawdzanie dwa razy przerwało się w połowie, więc paczka została odrzucona',
+    'The worker was stopped twice while doing this' => 'zadanie dwa razy przerwało się w połowie i nie będzie powtarzane',
+    // reasons kept with packages that an older check refused
     'Unexpected PMS trailer' => 'zbędne dane na końcu pliku mapy (od 7.17.1 są obcinane)',
     'Only maps and game images are accepted' => 'plik inny niż mapa i obraz gry (od 7.17.1 jest pomijany)',
     'Unexpected folder' => 'nieznany folder (od 7.17.1 jest pomijany)',
     'Duplicate or oversized entry' => 'powtórzony albo za duży plik',
     'Unsupported ZIP entry' => 'nieobsługiwana pozycja ZIP',
     'Invalid ZIP name' => 'niedozwolona nazwa w ZIP',
-    // 7.17.2: the answers of an approval the game host refused
+    // the answers of an approval the game host refused
     'Confirm installing maps with missing assets' => 'potwierdź instalację map bez brakujących plików',
     'Unresolved dependency or conflicting file' => 'plik paczki koliduje z zainstalowanym plikiem',
     'Choose at least one map to install' => 'wybierz co najmniej jedną mapę do instalacji',
@@ -531,18 +560,21 @@ function rotation_upload_archive(string $path,int $bytes): void
     if ($zip->open($path,ZipArchive::RDONLY)!==true) rotation_input_error($invalid);
     try {
         if ($zip->numFiles!==$entry['total']) rotation_input_error($invalid);
-        // 7.17.1: a map is any PMS file of the package, in any folder and letter case (Soldat_MapPack/Maps/X.PMS), as the
+        // a map is any PMS file of the package, in any folder and letter case (Soldat_MapPack/Maps/X.PMS), as the
         // game host reads it (tools/map_assets.py package_path)
         $maps=0;
         for ($i=0;$i<$zip->numFiles;++$i) {
             $name=$zip->getNameIndex($i);
             if (is_string($name) && preg_match('~(?:^|[/\\\\])[^/\\\\]+\.pms$~iD',$name)) ++$maps;
+            // stored or deflated, as map_assets.py COMPRESSION: the sender hears it now, not from the game host
+            if (!in_array($zip->statIndex($i)['comp_method'] ?? 0,[0,8],true))
+                rotation_input_error(rot_label('Unsupported compression: pack the files as an ordinary ZIP.','Nieobsługiwana metoda kompresji: spakuj pliki zwykłym ZIP-em.'));
         }
         if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 map files (.pms).','Paczka musi zawierać od 1 do 16 plików map (.pms).'));
     } finally { $zip->close(); }
 }
 
-// $challenge (7.12.1): the server the page's own image code was made for (the first target of the page's servers), when
+// $challenge: the server the page's own image code was made for (the first target of the page's servers), when
 // the package goes to another one of its targets
 function rotation_upload(string $dir,int $sid,array $policy,?int $challenge=null): string
 {

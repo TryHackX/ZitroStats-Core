@@ -514,6 +514,7 @@ begin
   R.Demo := '';
   R.DemoAt := 0;
   R.Squad := nil;
+  R.ChangedAt := 0;
   R.Dirty := False;
 end;
 

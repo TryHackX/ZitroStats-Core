@@ -94,22 +94,13 @@ function request_actor(): array
 // takes it (lib/notify_events.php): a request to take a map out is never closed as done by an empty set
 function rotation_ready(int $sid): bool
 {
-    if (rotation_dir($sid) === null) return false;
-    $rows = rotation_catalog($sid)['rows'] ?? null;
-    return is_array($rows) && $rows !== [];
+    return rotation_index($sid)['maps'] !== [];
 }
 
 // the rotation of $sid has $map (the letter case aside)
 function rotation_has(int $sid, string $map): bool
 {
-    static $sets = [];
-    if (!isset($sets[$sid])) {
-        $sets[$sid] = [];
-        foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
-            if (is_array($row) && is_string($row['name'] ?? null)) $sets[$sid][mb_strtolower($row['name'], 'UTF-8')] = true;
-        }
-    }
-    return isset($sets[$sid][mb_strtolower($map, 'UTF-8')]);
+    return rotation_map_name($sid, $map) !== null;
 }
 
 // Climb runs on $sid and its decisions reach the game (the kind of a map is one of them)
@@ -607,12 +598,11 @@ function requests_admin_note(int $sid, string $kind): string
 // rotation (null: look); $request: requests_open_for()'s entry of the map (false: look).
 function map_rotation_action(int $sid, string $name, ?bool $in = null, $request = false, string $class = ''): string
 {
-    if (all_servers_view() || !rotation_ready($sid)) return '';
+    if (all_servers_view() || (!is_admin() && community_viewer() === null) || !rotation_ready($sid)) return '';
     $in ??= rotation_has($sid, $name);
-    if (is_admin()) return rotation_button($sid, $name, (string) rotation_catalog($sid)['revision'], $in);
-    // 7.5.0: a map of the rotation: a player may ask to take it out (the map's own page, not the rows of a list)
+    if (is_admin()) return rotation_button($sid, $name, rotation_index($sid)['revision'], $in);
+    // a map of the rotation: a player may ask to take it out (the map's own page, not the rows of a list)
     if ($in) return $request === false ? map_unrotate_action($sid, $name, $class) : '';
-    if (!community_ready()) return '';
     $server = registered_servers()[$sid]['name'] ?? '';
     if (rotation_can_add()) {
         return rotation_texts() . '<form method="post" class="rotation-action' . ($class !== '' ? ' ' . $class : '') . '" data-rotation-add data-map="' . h($name) . '"'
@@ -622,7 +612,7 @@ function map_rotation_action(int $sid, string $name, ?bool $in = null, $request 
             . '<input type="hidden" name="name" value="' . h($name) . '"><input type="hidden" name="back" value="' . h(community_here()) . '">'
             . '<button class="btn small" name="action" value="add">' . site_icon('add') . ' ' . h(t('rot_add')) . '</button></form>';
     }
-    if (!requests_ready() || !community_set('req_rotation') || community_viewer() === null) return '';
+    if (!requests_ready() || !community_set('req_rotation')) return '';
     if ($request === false) $request = requests_open_for($sid, 'rotation', [$name])[mb_strtolower($name, 'UTF-8')] ?? null;
     if (is_array($request) && $request['mine']) return request_badge('rotation', $request['votes']);
     return request_form($sid, 'rotation', $name, is_array($request) ? (int) $request['votes'] : 0, $server, $class);

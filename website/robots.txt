@@ -1,0 +1,45 @@
+# What robots may read. It counts only in the root folder of a domain: when the website is in a subfolder, copy it there.
+
+# Robots that collect texts for AI: nothing. Search engines and the previews of links are not among them.
+User-agent: meta-externalagent
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: CCBot
+User-agent: Bytespider
+User-agent: Amazonbot
+User-agent: Reflectionbot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+Disallow: /
+
+# Everybody else: the start page, the maps, the players, the runs and the plain lists. Not the data of the scripts, not
+# the pages of an account, and not the same lists again with every filter, order and language. The patterns have no "&"
+# in front: the order of the parameters differs from link to link.
+User-agent: *
+Crawl-delay: 10
+Allow: /*p=api&f=thumb
+Disallow: /*p=api
+Disallow: /*p=preview
+Disallow: /*p=account
+Disallow: /*p=login
+Disallow: /*p=search
+Disallow: /*p=recent*map=
+Disallow: /*lang=
+Disallow: /*order=
+Disallow: /*sort=
+Disallow: /*dir=
+Disallow: /*status=
+Disallow: /*flag=
+Disallow: /*mode=
+Disallow: /*q=
+Disallow: /*from=
+Disallow: /*to=
+Disallow: /*pts=
+Disallow: /*tele=
+Disallow: /*history=
+Disallow: /*runs=
+Disallow: /*list=
+Disallow: /*op=
+Disallow: /*view=
+Disallow: /*stat=
+Disallow: /*player=

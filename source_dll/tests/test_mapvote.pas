@@ -1329,29 +1329,24 @@ begin
   Step;
   Check('!v switched off: no answer at all (another script may have one)', (LinesTo(4) = 0) and (Broadcasts = 0));
   Acts.Clear;
-  Chat(4, '!zitro');
+  Chat(4, '!zitro vote');
   Step;
-  Check('!zitro: the map vote section without !v, F12 in the legend', Said(4, '-- Map vote --') and
-    SaidLine(4, '!nextmap            !lastmap            !randommap          !map [map]          !votemap map*') and
-    Said(4, '/votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]') and
-    Said(4, '!maplist [pg|map]') and
-    Said(4, 'F12 = yes to the running map vote  !map alone = the current, next and last map'));
-  Check('!zitro: the lists that open at the page of a map',
-    SaidLine(4, '!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m'));
+  Check('!zitro vote without !v: the other commands of the vote', (Count(Acts, ACT_CONSOLE, 4, '!v  ') = 0) and
+    Said(4, 'vote for the next map of the list') and Said(4, 'vote for the map played before this one') and
+    Said(4, 'vote for a random map') and Said(4, '!map [map]') and Said(4, '!votemap map*') and Said(4, '/votemap map*'));
   SetCfg(3, MVC_ALL and not MVC_MAPS);
   Acts.Clear;
-  Chat(4, '!zitro');
+  Chat(4, '!zitro map');
   Step;
-  Check('!zitro with MapsCommand = 0: !maps left out of the grid and of the legend',
-    SaidLine(4, '!votemap map*       /votemap map*       !allmaps [pg|map]   !searchmap t* [pg]  !resflag') and
-    SaidLine(4, '!top p / !topmaps, !allmaps map = the page around that player or map  !top m = !topby m'));
+  Check('!zitro map with MapsCommand = 0: !maps left out', (Count(Acts, ACT_CONSOLE, 4, '!maps ') = 0) and
+    Said(4, '!allmaps [pg|map]') and Said(4, '!searchmap t* [pg]') and Said(4, '!map [map]'));
   SetCfg(3, MVC_ALL);
   Acts.Clear;
-  Chat(4, '!zitro');
+  Chat(4, '!zitro vote');
+  Chat(4, '!zitro map');
   Step;
-  Check('!zitro with every map command on: the rows of the map vote in Message.txt',
-    SaidLine(4, '!v                  !nextmap            !lastmap            !randommap          !map [map]') and
-    SaidLine(4, '!votemap map*       /votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]'));
+  Check('!zitro with every map command on: !v with F12, and !maps', Said(4, 'yes to the vote that runs; the F12 key does it too') and
+    Said(4, '!maps [pg|map]'));
   MakeFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MapVote]' + LineEnding + 'Enabled = 0' + LineEnding +
     'MapsFolder = ' + MapsDir);
   Acts.Clear;
@@ -1469,9 +1464,11 @@ begin
   Check('!lists without the website (no [MySQL], no lists): no answer, the help leaves them out',
     LinesTo(5) = 0);
   Acts.Clear;
-  Chat(5, '!zitro');
+  Chat(5, '!zitro map');
+  Chat(5, '!zitro vote');
   Step;
-  Check('!zitro without the lists: no !lists', Count(Acts, ACT_CONSOLE, 5, '!lists') = 0);
+  Check('!zitro without the lists: no !lists', (Count(Acts, ACT_CONSOLE, 5, '!lists') = 0) and
+    (Count(Acts, ACT_CONSOLE, 5, '!randomlist') = 0) and Said(5, 'Commands for "map"'));
   SetLists(1);
   Acts.Clear;
   Chat(5, '!lists');
@@ -1550,10 +1547,13 @@ begin
     (Count(Acts, ACT_CONSOLE, 5, 'randomlist') = 0) and SaidLine(5, '!list <number> = the maps of a list'));
   SetCfg(3, MVC_ALL);
   Acts.Clear;
-  Chat(5, '!zitro');
+  Chat(5, '!zitro map');
   Step;
-  Check('!zitro with the lists: !lists, !list and !randomlist in the map vote section',
-    Said(5, '!lists [t] [pg]') and Said(5, '!list id* [pg]') and Said(5, '!randomlist id*'));
+  Check('!zitro with the lists: !lists and !list with the maps', Said(5, '!lists [t] [pg]') and Said(5, '!list nr* [pg]'));
+  Acts.Clear;
+  Chat(5, '!zitro vote');
+  Step;
+  Check('... and !randomlist with the votes', Said(5, '!randomlist nr*'));
   SetLists(2);
   Acts.Clear;
   Chat(5, '!lists');
@@ -1704,10 +1704,10 @@ begin
     (Count(Acts, ACT_CONSOLE, 6, 'reset') = 0) and (Count(Acts, ACT_BROADCAST, -1, '') = 0) and not VoteActive);
   SetCfg(3, MVC_ALL);
   Acts.Clear;
-  Chat(6, '!zitro');
+  Chat(6, '!zitro fixflag');
   Step;
-  Check('7.12.0: !zitro names !fixflag and !fixflags beside !resflag', Said(6, '!resflag') and Said(6, '!fixflag') and
-    Said(6, '!fixflags'));
+  Check('7.12.0: !zitro names !fixflag and !fixflags beside !resflag', Said(6, 'ZitroStats - !resflag') and
+    Said(6, 'Other names: !fixflag, !fixflags'));
   Acts.Clear;
   Chat(6, '!FixFlag');
   Step;

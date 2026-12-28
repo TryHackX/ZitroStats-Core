@@ -1,7 +1,10 @@
 <?php
 // Called by test_mysql when passed a PHP executable as its sixth argument.
 declare(strict_types=1);
-if (PHP_SAPI !== 'cli' || $argc !== 7) exit(2);
+if (PHP_SAPI !== 'cli' || $argc !== 7) {
+    echo "skipped: test_mysql runs it with a database\n";
+    exit(2);
+}
 [, $phase,$host,$port,$database,$user,$id]=$argv;
 if (!in_array($host,['127.0.0.1','localhost','::1'],true) || !preg_match('/^zs_test_playerauth_[a-z0-9_]+$/D',$database)) {
     throw new RuntimeException('The native authentication fixture requires a disposable local zs_test_playerauth_* database');

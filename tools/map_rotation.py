@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, require
+from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, read_entry, require
 # 7.5.2: the shared map files of the servers of one machine (Later lives there: a job of the shared files waits too)
 from map_share import Later, Share, write_identity
 
@@ -370,8 +370,8 @@ class Worker:
                     for m in result['maps']:
                         name=next(k for k in result['files'] if k.casefold()==('maps/'+m['name']+'.pms').casefold())
                         preview=io.BytesIO()
-                        # 7.17.1: a file read from its own place in the ZIP (map_assets.package_path)
-                        pms(z.read(result['files'][name].get('zip',name)),True,preview)
+                        # a file read from its own place in the ZIP (map_assets.package_path)
+                        pms(read_entry(z,result['files'][name].get('zip',name)),True,preview)
                         m['thumb']=result['files'][name]['sha256']
                         atomic(self.state/'thumbs'/(m['thumb']+'.png'),preview.getvalue())
                 status='duplicate' if reason in ('installed','pending') else ('invalid' if reason else 'pending')
@@ -381,10 +381,9 @@ class Worker:
                 if reason: archive.unlink(missing_ok=True)
             except Exception as exc:
                 reason='export_warning' if isinstance(exc,ExportWarning) else 'invalid'
-                # 7.17.1: the names of the maps it holds (the list of packages names it by them)
+                # the names of the maps it holds (the list of packages names it by them)
                 found=[n for n in getattr(exc,'maps',[]) if isinstance(n,str)][:16]
-                save(record,dict(id=ref,status='invalid',reason=reason,error=str(exc)[:240],maps=[],found=found,files={},bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
-                archive.unlink(missing_ok=True)
+                self.refuse(ref,str(exc),reason,found)
                 raise
             return
         if action=='install':
@@ -405,8 +404,8 @@ class Worker:
         require(not review.get('blocked_reason'),review.get('error','Submission cannot be installed'))
         current=inspect_zip(archive,self.files)
         require(manifest(current['files'])==manifest(review['files']),'Submitted contents changed')
-        # 7.4.0: a choice for each map (into the rotation, its files only, or left out); a website before it
-        # sent none: every map, into the rotation when it asked so
+        # a choice for each map (into the rotation, its files only, or left out); an older website
+        # sends none: every map, into the rotation when it asks so
         decisions=job.get('maps')
         if isinstance(decisions,dict):
             require(len(decisions)<=16 and all(v in ('rotation','files','skip') for v in decisions.values()),'Invalid map decision')
@@ -415,7 +414,7 @@ class Worker:
         chosen=[m for m in current['maps'] if decisions.get(m['name'],'skip')!='skip']
         require(chosen,'Choose at least one map to install')
         require(not any(m['conflicts'] for m in chosen),'Unresolved dependency or conflicting file')
-        # 7.17.2: a map goes in without its missing assets only when the moderator saw them and confirmed it
+        # a map goes in without its missing assets only when the moderator saw them and confirmed it
         require(not any(m['missing'] for m in chosen) or job.get('confirm_missing') is True,'Confirm installing maps with missing assets')
         append=any(decisions.get(m['name'])=='rotation' for m in chosen)
         # A retry after publishing files but before ACK must use the original
@@ -455,17 +454,17 @@ class Worker:
                 if dest.exists() and not previous:
                     require(file_hash(dest) in (expected,item['sha256']),'Destination changed')
                     continue
-                # 7.5.2: a file another shared server has with the same path and contents is linked, not copied
+                # a file another shared server has with the same path and contents is linked, not copied
                 tmp=self.share.twin_temp(name,expected,dest.parent)
                 fd=None
                 if tmp is None: fd,tmp=tempfile.mkstemp(dir=dest.parent)
                 try:
                     if fd is not None:
                         with os.fdopen(fd,'wb') as dst:
-                            # 7.17.1: read from the file's own place in the ZIP (map_assets.package_path)
+                            # read from the file's own place in the ZIP (map_assets.package_path)
                             member=item.get('zip',name)
                             if 'clean_sha256' in item:
-                                dst.write(clean_pms(z.read(member))[0])
+                                dst.write(clean_pms(read_entry(z,member))[0])
                             else:
                                 with z.open(member) as src: shutil.copyfileobj(src,dst)
                             dst.flush()
@@ -496,6 +495,12 @@ class Worker:
         review.pop('installing',None)
         self.save_review(record,dict(review,status='approved',decision=decision_id,
                                      decisions={m['name']:decisions.get(m['name'],'skip') for m in current['maps']}))
+        archive.unlink(missing_ok=True)
+
+    def refuse(self,ref,error,reason='invalid',found=()):
+        archive=self.state/'inbox'/(ref+'.zip')
+        save(self.state/'reviews'/(ref+'.json'),dict(id=ref,status='invalid',reason=reason,error=error[:240],maps=[],found=list(found),files={},
+             bytes=archive.stat().st_size if archive.is_file() else 0,conflicts=[]))
         archive.unlink(missing_ok=True)
 
     def install_copy(self,job,ref,record):
@@ -623,9 +628,14 @@ class Worker:
         changed=False
         for path in self.due():
             work=path.with_suffix('.work')
+            # A job found as .work: the worker was stopped in the middle of it. It is done once more; the second time it
+            # is given up, as a job that kills the worker would come back at every start and hold up everything else.
+            again=self.state/'cache'/('again-'+path.stem)
+            stopped=path==work and again.exists()
             if path!=work:
                 try: path.rename(work)
                 except OSError: continue
+            elif not stopped: atomic(again,b'')
             result=self.state/'jobs'/(path.stem+'.json')
             try:
                 require(work.stat().st_size<=2097152 and not work.is_symlink(),'Invalid job')
@@ -636,6 +646,11 @@ class Worker:
                     try: self.say(job)
                     except Exception as exc: print('Website chat: a line was dropped: %s'%str(exc)[:120],file=sys.stderr,flush=True)
                 elif not result.exists():
+                    if stopped:
+                        # a package without a review goes; an approval keeps its own, a moderator can resume it
+                        if job.get('action') in ('inspect','install') and not (self.state/'reviews'/(path.stem+'.json')).exists():
+                            self.refuse(path.stem,'The check was stopped twice')
+                        raise ValueError('The worker was stopped twice while doing this')
                     note=self.apply(job)
                     extra={}
                     if isinstance(note,dict):
@@ -647,12 +662,14 @@ class Worker:
                 try:
                     if time.time()-work.stat().st_mtime<GAME_WAIT:
                         work.rename(work.with_suffix('.json'))
+                        again.unlink(missing_ok=True)
                         continue
                 except OSError: pass
                 save(result,dict(status='error',message=str(exc)[:240]))
             except Exception as exc:
                 save(result,dict(status='error',message=str(exc)[:240]))
             work.unlink(missing_ok=True)
+            again.unlink(missing_ok=True)
         return changed
 
 

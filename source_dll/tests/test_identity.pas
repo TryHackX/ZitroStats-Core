@@ -224,6 +224,30 @@ begin
     Result := nil;
 end;
 
+{ what the climb of a session leaves on its account: the attempts (also on the map) and the seconds }
+procedure Climbed(ProfileId, Attempts, Seconds: LongInt);
+var
+  k: LongInt;
+begin
+  Inc(ById(ProfileId)^.ClimbAttempts, Attempts);
+  Inc(ById(ProfileId)^.ClimbSeconds, Seconds);
+  if Attempts = 0 then
+    Exit;
+  k := DB.Climb.Obtain(ProfileId, 0, 'climb_test');
+  Inc(DB.Climb[k]^.Attempts, Attempts);
+  DB.Climb.Touch(k);
+end;
+
+{ the visits of an account, over all its names }
+function Visits(ProfileId: LongInt): LongInt;
+var
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 0 to High(ById(ProfileId)^.OtherNames) do
+    Inc(Result, ById(ProfileId)^.OtherNames[k].LoginCount);
+end;
+
 procedure TestSharedLogin;
 var
   FirstDB,SecondDB:TStatsDB; First,Second:TIdentityManager;
@@ -378,6 +402,56 @@ begin
   Host.Messages.Clear;
   Cmd(9, '/register secretpw1 secretpw1');
   Check('Steam players need no password', (Length(Host.Jobs) = 0) and Said(9, 'Steam'));
+  Id.Leave(9);
+
+  { climbed while Steam was late, no finish yet: one account, the one of Steam, with the attempts and one more visit }
+  Advance(3600);
+  k := Visits(DaveId);
+  Id.Join(9, 'Dave', '', 'HW-D', '4.4.4.5', True);
+  Advance(9);
+  GhostId := Id.Slots[9].ProfileId;
+  Climbed(GhostId, 3, 40);
+  Live := DB.LiveProfiles;
+  Id.SteamAuth(9, 'S888');
+  Check('late Steam after three attempts: one account, with the attempts', (GhostId <> DaveId) and
+    (Id.Slots[9].ProfileId = DaveId) and (ById(GhostId) = nil) and (DB.LiveProfiles = Live - 1) and
+    (Prof(9)^.ClimbAttempts = 3) and (Prof(9)^.ClimbSeconds = 40) and (Prof(9)^.Kills = 10) and
+    (Prof(9)^.Points = Cfg.StartingPoints) and (Visits(DaveId) = k + 1));
+  k := DB.Climb.Find(DaveId, 0, 'climb_test');
+  Check('and with the attempts on the map', (k >= 0) and (DB.Climb[k]^.Attempts = 3) and
+    (DB.Climb.Find(GhostId, 0, 'climb_test') < 0));
+  Id.Leave(9);
+  { the same with a SteamID that is new here }
+  Id.Join(9, 'Dora', '', 'HW-D2', '4.4.4.6', True);
+  Advance(9);
+  GhostId := Id.Slots[9].ProfileId;
+  Climbed(GhostId, 2, 90);
+  Id.SteamAuth(9, 'S889');
+  k := Id.Slots[9].ProfileId;
+  Check('late Steam, a new SteamID: the attempts on its account, one visit', (k <> GhostId) and (ById(GhostId) = nil) and
+    (Prof(9)^.ActiveSteam = 'S889') and (Prof(9)^.ClimbAttempts = 2) and (Prof(9)^.ClimbSeconds = 90) and (Visits(k) = 1));
+  Id.Leave(9);
+  Check('and the account stays when the player leaves', (ById(k) <> nil) and (ById(k)^.ClimbAttempts = 2));
+  { a fight or a climb time: both accounts stay }
+  Id.Join(9, 'Dave', '', 'HW-D3', '4.4.4.7', True);
+  Advance(9);
+  GhostId := Id.Slots[9].ProfileId;
+  Climbed(GhostId, 1, 10);
+  Prof(9)^.Deaths := 1;
+  Id.SteamAuth(9, 'S888');
+  Check('late Steam after a fight: both accounts stay', (Id.Slots[9].ProfileId = DaveId) and (ById(GhostId) <> nil) and
+    (ById(GhostId)^.ClimbAttempts = 1) and (Prof(9)^.ClimbAttempts = 3) and (Prof(9)^.Deaths = 0));
+  Id.Leave(9);
+  Id.Join(9, 'Dave', '', 'HW-D4', '4.4.4.8', True);
+  Advance(9);
+  GhostId := Id.Slots[9].ProfileId;
+  Climbed(GhostId, 1, 30);
+  k := DB.Climb.Find(GhostId, 0, 'climb_test');
+  DB.Climb[k]^.Finishes := 1;
+  DB.Climb[k]^.BestTicks := 1500;
+  Id.SteamAuth(9, 'S888');
+  Check('late Steam after a finish: both accounts stay', (Id.Slots[9].ProfileId = DaveId) and (ById(GhostId) <> nil) and
+    DB.Climb.HasAccount(GhostId) and not DB.Climb.HasAccount(DaveId));
   Id.Leave(9);
 
   { a password for a computer account }
@@ -699,8 +773,34 @@ begin
   Id.Leave(21);
   Check('an empty short visit leaves no account', DB.LiveProfiles = Live);
 
-  { a climb server has no kills, shots or flags of the game: a new account that finished a climb map
-    stays when the player leaves, with its time (it went with the account before) }
+  { a climb server counts no kills and no TimePlayed: a new account with attempts stays when the player leaves, and
+    he comes back to it }
+  Live := DB.LiveProfiles;
+  Id.Join(21, 'Beginner', '', 'HW-BG', '1.1.1.3', True);
+  Advance(9);
+  k := Id.Slots[21].ProfileId;
+  Climbed(k, 8, 50);
+  Id.Leave(21);
+  Check('eight attempts without a finish: the account stays', (DB.LiveProfiles = Live + 1) and (ById(k) <> nil));
+  Id.Join(21, 'Beginner', '', 'HW-BG', '1.1.1.3', True);
+  Advance(9);
+  Check('and the player comes back to it and its attempts', (Id.Slots[21].ProfileId = k) and (Prof(21)^.ClimbAttempts = 8) and
+    (DB.LiveProfiles = Live + 1));
+  Id.Leave(21);
+  Id.Join(21, 'Walker', '', 'HW-WK', '1.1.1.4', True);
+  Advance(9);
+  k := Id.Slots[21].ProfileId;
+  Climbed(k, 0, 61);
+  Id.Leave(21);
+  Check('a minute on the map without an attempt: the account stays', (ById(k) <> nil) and (DB.LiveProfiles = Live + 2));
+  Id.Join(21, 'Passer-by', '', 'HW-PB', '1.1.1.5', True);
+  Advance(9);
+  k := Id.Slots[21].ProfileId;
+  Climbed(k, 0, 40);
+  Id.Leave(21);
+  Check('a short look without an attempt leaves no account', (ById(k) = nil) and (DB.LiveProfiles = Live + 2));
+
+  { a finish keeps the account and its time }
   Live := DB.LiveProfiles;
   Id.Join(21, 'Climber', '', 'HW-CL', '1.1.1.2', True);
   Advance(9);

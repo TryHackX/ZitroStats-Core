@@ -35,8 +35,12 @@ const
     (Name: 'CTF survival'; Map: 'ctf_lint2'; Style: GS_CTF; Flags: 1 or 2));
 
   { every command of the help, the aliases, the arguments of each form }
-  PLAYER_CMDS: array[0..206] of AnsiString = (
+  PLAYER_CMDS: array[0..226] of AnsiString = (
     '!zitro', '!help', '!contact', '!hud',
+    { the help by topic, word, command and page; the lists of a period by metrics }
+    '!zitro map', '!zitro top 2', '!zitro all', '!zitro 3', '!zitro topby', '!zitro wep', '!zitro topseazons', '/zs_end',
+    '!topdayby', '!topdayby kills', '!topdayby kdr;pace;caps', '!topday kills;deaths', '!topweekby hs', '!topmonthby points 2',
+    '!topdayby foo;acc', '!topseasonby', '!topseasonby kills', '!topseasonby #1 kills', '!topseasonby hs', '!topseason caps',
     '!stats', '!stats alice', '!stats eve', '!stats bob', '!stats nobodyhere', '!stats ' + LONG_NAME, '!stats #1',
     '!statsi 1', '!statsi 999', '!statsi abc',
     '!otherstats alice', '!otherstats eve', '!otherstats bob', '!otherstatsi 1',
@@ -105,7 +109,11 @@ const
     LONG_NAME + '_Map.pms');
   { 7.9.0 (the audit of the commands): a climb server that does not count combat - its lists and places of the climb
     points, the answers of the commands of combat and of the balance, the climb lists with their marks }
-  CLIMB_LINT_CMDS: array[0..66] of AnsiString = ('!rank alice', '!rank', '!ranki 1', '!status alice', '!statusi 1',
+  CLIMB_LINT_CMDS: array[0..85] of AnsiString = ('!zitro', '!zitro time', '!zitro map 2', '!zitro all', '!zitro !top',
+    '!climbtop alice', '!climbtop save alice', '!cmaps alice', '!unbeaten x', '!recent x', '!coop alice',
+    '!mytimes recent alice', '!mode',
+    '!topdayby', '!topdayby runs', '!topday time;records', '!topseasonby maps', '!topseasonby #9 runs', '!topmonthby kills',
+    '!rank alice', '!rank', '!ranki 1', '!status alice', '!statusi 1',
     '!statsi 1', '!topo', '!topskill', '!zs_search ali', '!topday', '!topweek', '!topmonth', '!topseason',
     '!topseason -1', '!topseason 99', '!topby climbpoints', '!topby climbrecords', '!topby climbtime;climbpoints',
     '!topby help', '!achievements alice', '!achlist alice', '!achi 1', '!rambo alice', '!ramboi 1', '!wep ak alice',
@@ -356,10 +364,11 @@ begin
         Inc(k);
       end;
     end;
-  { the command grid: items two spaces apart }
+  { the command grid: items two spaces apart (a sentence of !zitro may name a command: "the same as !top") }
   for i := 2 to Length(T) - 1 do
     if (T[i] = ' ') and (T[i + 1] in ['!', '/']) and (T[i - 1] <> ' ') and (i + 2 <= Length(T)) and
-       (T[i + 2] in ['a'..'z']) and (Pos('  ', T) > 0) and (T[1] in ['!', '/']) and (Pos(' = ', T) = 0) then
+       (T[i + 2] in ['a'..'z']) and (Pos('  ', T) > 0) and (T[1] in ['!', '/']) and (Pos(' = ', T) = 0) and
+       (Copy(T, Max(1, i - 12), 12) <> ' the same as') then
     begin
       Violation(Cmd, 'grid items touch', T);
       Exit;
@@ -677,6 +686,8 @@ begin
     'antifake', 'af_search', 'zsstatus', 'zsstatusi', 'zsstatusid', 'info', 'credits', 'reginfo']);
   { 7.6.0: the new messages of the website }
   AddKnown(['checkmessages', 'newmessages']);
+  { the lists of a period by metrics; !zitro names the ranking of the points by both of its names }
+  AddKnown(['topdayby', 'topweekby', 'topmonthby', 'topseasonby', 'toppoints']);
   { the map vote (zs_cmd_mapvote.inc) }
   AddKnown(['v', 'vote', 'nextmap', 'lastmap', 'votelast', 'votelastmap', 'randommap', 'map', 'votemap', 'maps',
     'allmaps', 'searchmap', 'zs_mapvote', 'zs_maps', 'randomizemaplist', 'zs_fixpoints', 'zs_sync', 'resflag']);
@@ -795,6 +806,32 @@ begin
       A^.FlaggerKills := 34567;
       A^.TopVictims[0].TargetPlayerID := B^.ID;
       A^.TopVictims[0].KillCount := 123456;
+      { the day, the week, the month and the season of the lists by metrics }
+      A^.Period[0].Key := DayKey(Now);
+      A^.Period[1].Key := WeekKey(Now);
+      A^.Period[2].Key := MonthKey(Now);
+      for w := 0 to 2 do
+      begin
+        A^.Period[w].Kills := 123456;
+        A^.Period[w].Deaths := 98765;
+        A^.Period[w].Headshots := 45678;
+        A^.Period[w].Caps := 23456;
+        A^.Period[w].Wins := 12345;
+        A^.Period[w].PointsDelta := 654321;
+        A^.Period[w].TimePlayed := 2000000;
+        E^.Period[w] := A^.Period[w];
+        E^.Period[w].Kills := 3;
+        E^.Period[w].Deaths := 1;
+        E^.Period[w].PointsDelta := -98765;
+        E^.Period[w].TimePlayed := 90;
+      end;
+      A^.SeasonId := Engine.DB.Server.SeasonId;
+      A^.SeasonKills := 1234567;
+      A^.SeasonDeaths := 987654;
+      A^.SeasonCaps := 45678;
+      A^.SeasonWins := 23456;
+      A^.SeasonPoints := -654321;
+      A^.SeasonTime := 4000000;
       { every kind of kit picked up, five characters each once shortened }
       for w := 0 to KIT_KINDS - 1 do
         A^.KitPickups[w] := 12345;
@@ -909,6 +946,12 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.DB.RebuildRanks;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
   FightForLint;
   SetLintLists;
   Run(2, '!lastfight', False);
@@ -970,6 +1013,8 @@ begin
     'mode', 'prev', 's', 'l', 'r', 'save', 'load', 'reset', 'climb_approve', 'climb_cp', 'climb_delrun', 'climb_ghost',
     'climb_hud', 'climb_mintime', 'climb_pending', 'climb_ranked', 'climb_reject', 'climb_run', 'climb_tier',
     'climb_type', 'showtele', 'tplist', 'tele_on', 'tele_off', 'tele_reload', 'routeinfo', 'coopme']);
+  AddKnown(['randommapunplayed', 'randomuncaped', 'randomuncapedall', 'randomuncapedhere', 'randomunfinished', 'randomeasy',
+    'randomhard', 'randomrated', 'randomchase']);
   { 7.9.0 (review PP-07): an "i" command past the end of the climb ranking says its size - nobody in it yet, then one
     place (Alice; Eve follows below) }
   EnterCriticalSection(Engine.StateLock);

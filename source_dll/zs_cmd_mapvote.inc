@@ -10,7 +10,7 @@ const
     'randommapunplayed randomunplayed randomuncaped randomuncapped randomuncapedall randomuncappedall ' +
     'randomuncapedhere randomuncappedhere randomunfinished randomeasy randomhard randomrated randomchase ' +
     'randomranked maprandomranked rankedmaps maprankedlist rankedlist resflag fixflag fixflags ';
-  { 5 columns of 20 like !zitro; a longer name takes two of them (CmdGrid) }
+  { 5 columns of 20; a longer name takes two of them (CmdGrid) }
   MAPS_COLS = 5;
   MAPS_PER_PAGE = 60;
   { the names of a problem list of /zs_maps }
@@ -120,62 +120,6 @@ begin
     Result := '!v or F12'
   else
     Result := 'F12';
-end;
-
-{ !zitro: the commands of the map vote this server answers }
-function MapVoteHelpItems(E: TZSEngine): TStringArray;
-var
-  Items: TStringArray;
-  n: LongInt;
-
-  procedure Add(Bit: LongInt; const S: AnsiString);
-  begin
-    if not MvOn(E, Bit) then
-      Exit;
-    SetLength(Items, n + 1);
-    Items[n] := S;
-    Inc(n);
-  end;
-
-begin
-  Items := nil;
-  n := 0;
-  Add(MVC_VOTE, '!v');
-  Add(MVC_NEXTMAP, '!nextmap');
-  Add(MVC_LASTMAP, '!lastmap');
-  Add(MVC_RANDOMMAP, '!randommap');
-  Add(MVC_MAP, '!map [map]');
-  Add(MVC_VOTEMAP, '!votemap map*');
-  Add(MVC_SLASHVOTEMAP, '/votemap map*');
-  Add(MVC_MAPS, '!maps [pg|map]');
-  Add(MVC_ALLMAPS, '!allmaps [pg|map]');
-  Add(MVC_SEARCHMAP, '!searchmap t* [pg]');
-  Add(MVC_MAPS, '!maplist [pg|map]');
-  { the flag reset where the mode has team flags }
-  if (E.Match.GameStyle = GS_CTF) or (E.Match.GameStyle = GS_INF) then
-  begin
-    Add(MVC_RESFLAG, '!resflag');
-    { 7.12.0: its two other names }
-    Add(MVC_RESFLAG, '!fixflag');
-    Add(MVC_RESFLAG, '!fixflags');
-  end;
-  { the map lists of the website (zs_cmd_maplists.inc) }
-  if ListsOn(E) then
-  begin
-    Add(MVC_LISTS, '!lists [t] [pg]');
-    Add(MVC_LISTS, '!list id* [pg]');
-    if MvOn(E, MVC_RANDOMMAP) then
-      Add(MVC_LISTS, '!randomlist id*');
-  end;
-  Result := Items;
-end;
-
-{ !zitro: the line of the legend about the map vote }
-function MapVoteLegend(E: TZSEngine): AnsiString;
-begin
-  Result := MvKeys(E) + ' = yes to the running map vote';
-  if MvOn(E, MVC_MAP) then
-    Result := Result + '  !map alone = the current, next and last map';
 end;
 
 { !map alone: the map being played, the next one of the list and the one before, and the vote }

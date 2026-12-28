@@ -3,6 +3,7 @@ database, systemd, sendmail or network (the functions that reach them are replac
 temporary directory."""
 import json
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import unittest
@@ -129,6 +130,43 @@ class ActiveTests(unittest.TestCase):
         self.assertEqual(self.ask('failed','active'),(False,[],['active']))
 
 
+class FilePortTests(unittest.TestCase):
+    """The port on which a game sends its maps: read from the unit, soldat.ini and the options of the running server."""
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game=Path(tmp.name)
+        (self.game/'7').mkdir()
+        self.cmdline('soldatserver','-safe','0')
+        real=Path
+        for p in (patch.object(monitor,'Path',lambda first,*rest:real(self.game if first=='/proc' else first,*rest)),
+                  patch.object(monitor.subprocess,'run',lambda args,**kw:type('Done',(),{
+                      'stdout':'MainPID=7\nWorkingDirectory=%s\n'%self.game})())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def cmdline(self,*args):
+        (self.game/'7'/'cmdline').write_bytes(''.join(a+'\0' for a in args).encode())
+
+    def ini(self,text):
+        (self.game/'soldat.ini').write_text('[NETWORK]\n'+text,encoding='latin-1',newline='\r\n')
+        return monitor.file_port('soldat-climb')
+
+    def test_port_of_the_game_and_ten(self):
+        self.assertEqual(self.ini('Port=23076\nMax_Players=16\nAllow_Download=1\n'),('127.0.0.1',23086))
+        self.assertEqual(self.ini('Port = 23073 ; the usual one\n'),('127.0.0.1',23083))
+
+    def test_a_game_that_sends_nothing(self):
+        self.assertIsNone(self.ini('Port=23076\nAllow_Download=0\n'))
+        self.assertIsNone(self.ini('Admin_Port=23076\n'))
+        (self.game/'soldat.ini').unlink()
+        self.assertIsNone(monitor.file_port('soldat-climb'))
+
+    def test_options_of_the_running_server_win(self):
+        self.cmdline('soldatserver','-b','10.0.0.7','-p','24000')
+        self.assertEqual(self.ini('Port=23076\n'),('10.0.0.7',24010))
+
+
 class Uname:
     nodename='test'
 
@@ -143,10 +181,13 @@ class MonitorTests(unittest.TestCase):
         self.af='5\t'  # the AntiFake worker: seconds since its last pass, the paused keys of the archive
         self.fl='x\t0\t-1'  # the fight log (7.12.0): the data directory, whether zs_fight_state exists, the table's count
         self.fl_limit='0'  # the sum of MaxSizeMB of the servers that have the log on or fights in it
+        self.ports={}  # a game that sends its maps: (address, port)
         self.mails=[]
         for p in (patch.object(monitor,'exists',lambda unit:unit in self.units),
                   patch.object(monitor,'active',lambda unit:self.units.get(unit)=='active'),
                   patch.object(monitor,'disks',lambda limit:{}),
+                  patch.object(monitor,'file_port',lambda unit:self.ports.get(unit)),
+                  patch.object(monitor.time,'sleep',lambda s:None),
                   patch.object(monitor,'mail',self.mail),
                   patch.object(monitor.subprocess,'run',self.mysql),
                   patch.object(monitor.os,'uname',Uname,create=True)):
@@ -228,6 +269,27 @@ class MonitorTests(unittest.TestCase):
         self.age='1'
         self.assertEqual(self.run_monitor('--units','apache2'),{})
         self.assertEqual(self.mails[1:],['[test] cleared: data:1'])
+
+    def test_file_port_of_a_game_answers_or_not(self):
+        with socket.socket() as game:
+            game.bind(('127.0.0.1',0))
+            game.listen(4)
+            self.ports['soldat-climb']=game.getsockname()
+            self.units['soldat-climb']='active'
+            self.assertEqual(self.run_monitor(),{})
+        # nobody listens there any more
+        self.assertEqual(list(self.run_monitor()),['files:soldat-climb'])
+        self.assertIn('alarm: soldat-climb does not send maps',self.mails[-1])
+        # the game stopped: the alarm is not over, only its unit is an alarm of its own
+        self.units['soldat-climb']='stopped'
+        self.assertEqual(sorted(self.run_monitor()),['files:soldat-climb','unit:soldat-climb'])
+        with socket.socket() as game:
+            game.bind(('127.0.0.1',0))
+            game.listen(4)
+            self.ports['soldat-climb']=game.getsockname()
+            self.units['soldat-climb']='active'
+            self.assertEqual(self.run_monitor(),{})
+        self.assertIn('cleared',self.mails[-1])
 
     def test_antifake_index_standing_and_archive_paused(self):
         # 7.10.0: measured only while the worker's unit is installed and runs

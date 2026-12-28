@@ -74,13 +74,42 @@ function server_mode_label(string $mode): string
     return strtoupper($mode) . (isset($names[$mode]) ? ' · ' . $names[$mode] : '');
 }
 
+// the server the page "Start here" is about: the first one with climbing, null without one
+function start_server(): ?int
+{
+    foreach (registered_servers() as $id=>$row) if (in_array($row['mode'],SERVER_MODE_GROUPS['climb'],true)) return (int)$id;
+    return null;
+}
+
+// what a pasted link of the start page or of a server says
+function servers_description(array $names): string
+{
+    return t(count($names) === 1 ? 'servers_desc_one' : 'servers_desc', implode(', ',$names));
+}
+
 function server_mode(): string
 {
     return registered_servers()[server_id()]['mode'] ?? 'mixed';
 }
 
-function save_server_entry(int $id, string $name, string $mode, int $edit=0): void
+// the address players join a server at as the panel keeps it, "host:port" ('' for an empty field); null when it is none
+function server_address_clean(string $text): ?string
 {
+    $text = trim($text);
+    if ($text === '') return '';
+    return strlen($text) <= 259 && preg_match('/^(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?:([1-9][0-9]{0,4})$/iD',$text,$m) && (int)$m[1] <= 65535 ? $text : null;
+}
+
+// the address of a server, '' when the admin gave none
+function server_address(int $sid): string
+{
+    return server_address_clean((string)(registered_servers()[$sid]['address'] ?? '')) ?? '';
+}
+
+function save_server_entry(int $id, string $name, string $mode, int $edit=0, string $address=''): void
+{
+    $address = server_address_clean($address);
+    if ($address === null) throw new InvalidArgumentException(t('invalid_address'));
     if ($id < 1 || $id > 65535 || $name === '' || mb_strlen($name) > 64 ||
         preg_match('/[[:cntrl:]]/u',$name) || !in_array($mode,server_modes(),true)) {
         throw new InvalidArgumentException(t('invalid_server'));
@@ -94,7 +123,7 @@ function save_server_entry(int $id, string $name, string $mode, int $edit=0): vo
         $rows = is_file($file) ? json_decode((string)file_get_contents($file),true,64,JSON_THROW_ON_ERROR) : [];
         $exists = isset($rows[$id]) || isset(($GLOBALS['ZS_CFG']['servers'] ?? [1=>'Server'])[$id]);
         if (($edit && ($edit !== $id || !$exists)) || (!$edit && $exists)) throw new InvalidArgumentException(t('server_collision'));
-        $rows[$id] = ['name'=>$name,'mode'=>$mode];
+        $rows[$id] = ['name'=>$name,'mode'=>$mode]+($address === '' ? [] : ['address'=>$address]);
         $json = json_encode($rows,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $tmp = tempnam(dirname($file), 'servers-');
         if (!$tmp || file_put_contents($tmp,$json) !== strlen($json) || !rename($tmp,$file)) {

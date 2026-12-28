@@ -359,7 +359,8 @@ function tier_tile(int $sid, array $m, string $back = ''): string
     $sum = h($votes['n'] > 0 ? t('tier_poll_sum', fmt_num($votes['n']) . ' ' . tier_votes_word($votes['n']), tier_name($votes['median'])) : t('tier_poll_none'));
     $foot = $why === 'tier_vote_signin' ? $sum . ' <a href="' . h(player_signin_url()) . '">' . h(t('tier_vote_signin')) . '</a>'
         : $sum . ' ' . h($why !== '' ? t($why) : ($mine > 0 ? t('tier_poll_mine', tier_name($mine)) : t('tier_poll_ask')));
-    return $html . '<form class="tier-poll" method="post" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '" data-tier-poll>' . csrf_field()
+    // no code of a form while the buttons are disabled: it would start a session for every guest and robot
+    return $html . '<form class="tier-poll" method="post" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '" data-tier-poll>' . ($why === '' ? csrf_field() : '')
         . '<input type="hidden" name="op" value="tier"><input type="hidden" name="map" value="' . h($map) . '"><input type="hidden" name="anchor" value="tier-vote">'
         . '<input type="hidden" name="back" value="' . h($back !== '' ? $back : community_here()) . '">'
         . '<fieldset class="tier-opts"' . ($why !== '' ? ' disabled' : '') . '><legend class="sr-only">' . h(t('tier_vote_legend', $map)) . '</legend>' . $opts . '</fieldset>'

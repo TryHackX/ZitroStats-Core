@@ -561,7 +561,7 @@ begin
     Ev.F[1] := Y;
     Queue(Ev);
     BridgeRestart(Slot);
-    ClimbLiveSpawn(Slot, Tick);
+    ClimbLiveSpawn(Slot, Tick, X, Y);
   except
   end;
 end;

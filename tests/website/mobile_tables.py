@@ -114,3 +114,8 @@ def check_touch(pwctl,url,sql,db,password,artifacts,chrome=None):
         assert not console,console
         browser.close()
         print('Verified guest and admin, mobile touch, rotation, paginated scoped and independent sorts:',model,engine,flush=True)
+
+
+if __name__ == '__main__':
+    print('skipped: a module; a program that sets up a throwaway website and database calls its check_touch (needs Playwright)')
+    raise SystemExit(2)

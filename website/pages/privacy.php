@@ -20,7 +20,7 @@ function page_privacy(): void
         foreach ($paragraphs as $p) echo '<p>' . h($p) . '</p>';
         echo '</section>';
     };
-    $section('database', t('af_privacy_what_h'), [t('af_privacy_what'), t('af_privacy_geo')]);
+    $section('database', t('af_privacy_what_h'), [t('af_privacy_what'), t('af_privacy_geo'), t('af_privacy_short')]);
     $section('search', t('af_privacy_why_h'), [t('af_privacy_why')]);
     // how long: the periods of the game servers as the panel states them (none stated: said so, no period guessed),
     // and apart from them the website's archive (its own periods, or that it keeps no copy)

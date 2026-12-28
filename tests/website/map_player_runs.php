@@ -24,6 +24,7 @@ function row(string $sql, array $args = []): ?array { return rows($sql, $args)[0
 function val(string $sql, array $args = []) { $r = q($sql, $args)->fetch(PDO::FETCH_NUM); return $r ? $r[0] : null; }
 function has_table(string $t): bool { return true; }
 function has_column(string $t, string $c): bool { return false; }
+function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' => 'climb']]; }
 // as pages/public.php with the table of the members of a COOP run
 function run_member_filter(int $id, array &$args, ?int $sid = null): string
 {
@@ -36,6 +37,7 @@ require ZS_ROOT . '/lib/util.php';
 require ZS_ROOT . '/lib/lang.php';
 require ZS_ROOT . '/lib/layout.php';
 require ZS_ROOT . '/lib/climb_history.php';
+require ZS_ROOT . '/lib/tele.php';
 $GLOBALS['ZS_LANG'] = 'en';
 
 function check(bool $ok, string $what): void

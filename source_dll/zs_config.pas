@@ -66,6 +66,7 @@ type
     ScriptDir: AnsiString;
     DataPath: AnsiString;
     LogPath: AnsiString;
+    ShortVisitDays: LongInt;           { short-visits.log keeps its lines this many days, 0 = no log }
     SnapshotFile: AnsiString;
     JournalFile: AnsiString;
     BackupPath: AnsiString;
@@ -305,6 +306,8 @@ type
     SiteWelcome: Boolean;
     SiteWelcomeText: AnsiString;
     MessageNotices: Boolean;
+    { told to a player who dropped out while his game fetched a map }
+    StarterMapsUrl: AnsiString;
     HudLayer: LongInt;
     HudX: LongInt;
     HudY: LongInt;
@@ -371,6 +374,13 @@ type
     WebhookUrl: AnsiString;
     WebhookEvents: AnsiString;
     WebhookFormat: AnsiString;   { json | discord }
+    { the event "players": the seconds somebody has been in a team, the minutes between two of them at least,
+      the accounts that do not count, the nicknames in it, the address at its end }
+    WebhookPlayersAfter: LongInt;
+    WebhookPlayersPause: LongInt;
+    WebhookPlayersIgnore: AnsiString;  { ",12,34," }
+    WebhookPlayersNames: Boolean;
+    WebhookServerAddress: AnsiString;
 
     { leagues }
     LeaguesEnabled: Boolean;
@@ -479,6 +489,8 @@ type
     ClimbAdvanceDelay: LongInt;        { seconds after the finish }
     ClimbRespawnOnCap: Boolean;        { a capture respawns the capper at once: no second capture from the base }
     ClimbAdvanceMinMap: LongInt;       { the map runs at least this many seconds before a finish changes it }
+    ClimbWelcomeMaps: AnsiString;      { without players the server waits on one of these maps ('' = off) }
+    ClimbWelcomeMinutes: LongInt;      { after so many minutes without anybody in a team (0 = off) }
     ClimbStartRadius: LongInt;         { a run starts this near a spawn point of the climbers at most (px, 0 = anywhere) }
     ClimbHudDigits: LongInt;           { HudTimer: 3 = ms (m:ss.mmm), 1 = tenths, 0 = whole seconds }
     ClimbHudTicks: LongInt;            { HudTimerTicks: with ms the time is sent this often (ticks) }
@@ -808,6 +820,7 @@ procedure SetConfigDefaults(var C: TZSConfig);
 begin
   C.DataPath := 'nickreg/';
   C.LogPath := 'logs/zitrostats/';
+  C.ShortVisitDays := 0;
   C.SnapshotFile := 'zitrostats.zsdb';
   C.JournalFile := 'zitrostats.journal';
   C.BackupPath := 'nickreg/backup/';
@@ -1022,6 +1035,7 @@ begin
   C.SiteWelcome := True;
   C.SiteWelcomeText := 'Statistics, records, replays and messages: {url}';
   C.MessageNotices := True;
+  C.StarterMapsUrl := '';
   C.HudLayer := 12;
   C.HudX := 20;
   C.HudY := 436;
@@ -1079,6 +1093,11 @@ begin
   C.WebhookUrl := '';
   C.WebhookEvents := 'season,record';
   C.WebhookFormat := 'json';
+  C.WebhookPlayersAfter := 60;
+  C.WebhookPlayersPause := 120;
+  C.WebhookPlayersIgnore := '';
+  C.WebhookPlayersNames := False;
+  C.WebhookServerAddress := '';
 
   C.BalanceEnabled := False;
   C.BalanceMethod := 'blend';
@@ -1172,6 +1191,8 @@ begin
   C.ClimbAdvanceDelay := 5;
   C.ClimbRespawnOnCap := True;
   C.ClimbAdvanceMinMap := 0;
+  C.ClimbWelcomeMaps := '';
+  C.ClimbWelcomeMinutes := 5;
   C.ClimbStartRadius := 300;
   C.ClimbHudDigits := 3;
   C.ClimbHudTicks := 3;
@@ -1542,6 +1563,23 @@ var
     Result := Def;
   end;
 
+  { account numbers, "#12, 34": given as ",12,34," ('' = none) }
+  function AccountsVal: AnsiString;
+  var
+    k: Integer;
+    W: TStringArray;
+  begin
+    Result := '';
+    W := SplitWords(StringReplace(StringReplace(Val, ',', ' ', [rfReplaceAll]), '#', ' ', [rfReplaceAll]));
+    for k := 0 to High(W) do
+      if StrToIntDef(W[k], 0) > 0 then
+        Result := Result + IntToStr(StrToInt(W[k])) + ','
+      else
+        Warn(Format('[%s] %s: %s is not the number of an account and is left out', [Section, Key, W[k]]));
+    if Result <> '' then
+      Result := ',' + Result;
+  end;
+
   { a misspelt key would otherwise leave its default active without any hint }
   procedure Unknown;
   begin
@@ -1727,6 +1765,7 @@ begin
       begin
         if Key = 'datapath' then C.DataPath := Val
         else if Key = 'logpath' then C.LogPath := Val
+        else if Key = 'shortvisitdays' then C.ShortVisitDays := IntVal(0, 0, 365)
         else if Key = 'sourcecodepage' then C.SourceCodepage := CodepageVal
         else Unknown;
       end
@@ -1850,6 +1889,8 @@ begin
         else if Key = 'advancedelayseconds' then C.ClimbAdvanceDelay := IntVal(5, 0, 120)
         else if Key = 'respawnoncapture' then C.ClimbRespawnOnCap := BoolVal
         else if Key = 'advanceminmapseconds' then C.ClimbAdvanceMinMap := IntVal(0, 0, 7200)
+        else if Key = 'welcomemaps' then C.ClimbWelcomeMaps := Trim(SanitizeText(Val, 500))
+        else if Key = 'welcomeafterminutes' then C.ClimbWelcomeMinutes := IntVal(5, 0, 1440)
         else if Key = 'startradius' then C.ClimbStartRadius := IntVal(300, 0, 100000)
         else if Key = 'hudtimer' then
         begin
@@ -2315,6 +2356,7 @@ begin
         else if Key = 'sitewelcome' then C.SiteWelcome := BoolVal
         else if Key = 'sitewelcometext' then C.SiteWelcomeText := Trim(SanitizeText(Val, 150))
         else if Key = 'messagenotices' then C.MessageNotices := BoolVal
+        else if Key = 'startermapsurl' then C.StarterMapsUrl := Trim(SanitizeText(Val, 80))
         else Unknown;
       end
       else if Section = 'hud' then
@@ -2405,6 +2447,11 @@ begin
         else if Key = 'url' then C.WebhookUrl := Val
         else if Key = 'events' then C.WebhookEvents := LowerCase(Val)
         else if Key = 'format' then C.WebhookFormat := OneOf('json', ['json', 'discord'])
+        else if Key = 'playersafterseconds' then C.WebhookPlayersAfter := IntVal(60, 0, 3600)
+        else if Key = 'playerspauseminutes' then C.WebhookPlayersPause := IntVal(120, 0, 10080)
+        else if Key = 'playersignore' then C.WebhookPlayersIgnore := AccountsVal
+        else if Key = 'playersnames' then C.WebhookPlayersNames := BoolVal
+        else if Key = 'serveraddress' then C.WebhookServerAddress := Trim(SanitizeText(Val, 120))
         else Unknown;
       end
       else if Section = 'protection' then
@@ -2471,7 +2518,7 @@ begin
     SortSpreeLevels(C);
     if C.RankTierCount = 0 then
     begin
-      { 7.7.0: the seven built-in ranks, as the warning says (before: one "Unranked") }
+      { the seven built-in ranks, as the warning says }
       Warn('[Ranks] no valid tiers, the built-in ranks are used');
       DefaultRankTiers(C);
     end;
@@ -2487,8 +2534,8 @@ begin
       if not FirstTier then
         Warn(Format('[Ranking] TierBy = %s, but no line of [Ranks] gives that limit: everybody gets the last tier', [C.TierBy]));
     end;
-    { 7.7.0: the default method is website; a setup of an older version without the line Method that names its own
-      SMTP server or a login (it sent by curl, the old default) keeps curl }
+    { the default method is website; a settings file without the line Method that names its own SMTP server or a
+      login keeps curl }
     if not C.MailMethodGiven and ((C.MailSmtpUser <> '') or (C.MailSmtpUrl <> 'smtps://smtp.example.com:465')) then
       C.MailMethod := 'curl';
     if C.MailEnabled and (C.MailMethod <> 'website') and not IsValidEmail(C.MailFrom) then

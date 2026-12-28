@@ -2,7 +2,8 @@
 """Watches a Soldat + ZitroStats server and mails root when something is wrong (and when it is right again).
 
 Checks: the free space of the file systems (alarm at --disk percent used, 90 by default), the systemd units
-that must run, the website answering, the archive server of the website answering while its unit runs, and the
+that must run, the port of every game that sends its maps (TCP, the port of the game + 10) while the game runs and
+Allow_Download is on, the website answering, the archive server of the website answering while its unit runs, and the
 game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
 game runs), and - while the website's AntiFake worker (zitrostats-antifake, 7.10.0) runs - its index moving
 (afx_state.beat not older than --af-stale minutes: while it stands the archive of visits copies nothing either) and
@@ -20,7 +21,9 @@ is never reported as cleared.
 import argparse
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -32,6 +35,7 @@ DEFAULT_UNITS = ('apache2,mariadb,php8.5-fpm,php8.6-fpm,soldatserver,soldat-clim
 PACK_UNIT = 'zitrostats-pack'  # the archive server of the website (tools/pack_server.py), where it is installed
 AF_UNIT = 'zitrostats-antifake'  # the website's AntiFake worker (7.10.0): its index and the archive of visits
 GAMES = {'soldatserver': 2, 'soldat-climb': 1}  # unit -> ServerID of its statistics
+FILE_PORT = 10  # a game sends the maps a player lacks on TCP, the number of its own port + 10
 RESTART_WAIT = 10
 
 
@@ -62,6 +66,52 @@ def disks(limit):
             used = 100.0 * (u.total - u.free) / u.total if u.total else 0
             if used >= limit:
                 found['disk:' + mount] = '%s is %.0f%% full (%.1f GB free)' % (mount, used, u.free / 1e9)
+    return found
+
+
+def file_port(unit):
+    """(address, port) where the game of a unit sends its maps, None where it sends none or that cannot be read: Port,
+    Allow_Download and the options -p and -b of the running server (they win over soldat.ini)."""
+    r = subprocess.run(['systemctl', 'show', '-p', 'MainPID', '-p', 'WorkingDirectory', unit], capture_output=True, text=True)
+    about = dict(line.split('=', 1) for line in r.stdout.splitlines() if '=' in line)
+    try:
+        ini = Path(about['WorkingDirectory'], 'soldat.ini').read_text(encoding='latin-1')
+        args = Path('/proc', about.get('MainPID', '0'), 'cmdline').read_bytes().decode('latin-1').split('\0')
+    except (KeyError, OSError):
+        return None
+
+    def value(key):
+        m = re.search(r'(?im)^[ \t]*%s[ \t]*=[ \t]*([^\r\n;]*)' % key, ini)
+        return m.group(1).strip() if m else ''
+    option = {a: b for a, b in zip(args, args[1:]) if a in ('-p', '-b')}
+    port = option.get('-p') or value('Port')
+    if value('Allow_Download') == '0' or not port.isdigit():
+        return None
+    return option.get('-b') or '127.0.0.1', int(port) + FILE_PORT
+
+
+def files_down(standing=()):
+    """A player who lacks a map gets it from the game itself, on its file port: does it answer? Asked from this machine, so a
+    firewall in front of the server is not seen."""
+    found = {}
+    for unit in GAMES:
+        key = 'files:' + unit
+        if not exists(unit) or not active(unit):
+            if key in standing:
+                found[key] = 'the file port of %s is not checked: its game is not running' % unit
+            continue
+        where = file_port(unit)
+        for wait in (RESTART_WAIT, 0) if where else ():
+            try:
+                socket.create_connection(where, timeout=5).close()
+                break
+            except OSError as e:
+                why = str(e)[:80]
+                time.sleep(wait)
+        else:
+            if where:
+                found[key] = ('%s does not send maps: TCP port %d does not answer (%s); a player who lacks a map cannot '
+                              'join' % (unit, where[1], why))
     return found
 
 
@@ -245,6 +295,7 @@ def main():
     if a.site:
         problems.update(site_down(a.site))
     problems.update(pack_down(a.pack_url, state))
+    problems.update(files_down(state))
     problems.update(stale(a.database, a.stale, state))
     problems.update(antifake(a.af_database, a.af_stale, state))
     problems.update(fightlog(a.database, a.fight_share))

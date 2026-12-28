@@ -429,13 +429,7 @@ function tele_map_name(int $sid, string $map): ?string
     if (array_key_exists($key, $memo)) return $memo[$key];
     $climb = climb_map_kind($sid, $map);
     if ($climb !== null) return $memo[$key] = $climb['name'];
-    $row = null;
-    foreach (rotation_catalog($sid)['rows'] ?? [] as $r) {
-        if (is_array($r) && is_string($r['name'] ?? null) && strcasecmp($r['name'], $map) === 0) {
-            $row = $r['name'];
-            break;
-        }
-    }
+    $row = rotation_map_name($sid, $map);
     $known = registered_map_names($sid, [$map])[mb_strtolower($map)] ?? null;
     $file = asset_name_ok($map . '.pms') ? asset_find('pms', $map . '.pms', $sid) : null;
     if ($file !== null && ($row !== null || $known !== null || allmaps_visible($sid))) return $memo[$key] = pathinfo($file, PATHINFO_FILENAME);
@@ -600,7 +594,9 @@ function tele_versions(int $sid, string $map): array
     foreach ($rows as $r) {
         if (!tele_can_view($r)) continue;
         $mine = $me !== null && $r['owner_hex'] !== null && hash_equals(strtolower((string) $r['owner_hex']), strtolower($me));
-        $by = $r['owner_hex'] === null ? (string) $r['admin'] : ($mine ? t('tl_by_me') : ($names[strtolower((string) $r['owner_hex'])] ?? t('tl_by_member')));
+        // the login of the panel is for admins only
+        $by = $r['owner_hex'] === null ? ($admin ? (string) $r['admin'] : t('by_admin'))
+            : ($mine ? t('tl_by_me') : ($names[strtolower((string) $r['owner_hex'])] ?? t('tl_by_member')));
         $out[] = ['id' => (int) $r['id'], 'state' => (string) $r['state'], 'date' => community_date((int) ($r['published'] ?: $r['created'])),
             'by' => $by, 'tunnels' => (int) $r['tunnels'], 'pads' => (int) $r['pads'], 'note' => $admin || $mine ? (string) $r['note'] : '',
             'mine' => $mine, 'request' => $admin ? (int) $r['request_id'] : 0, 'basedOn' => (int) $r['based_on']];
@@ -731,7 +727,8 @@ function tele_request_closed(int $request, string $state, string $reason = ''): 
 
 // The admin publishes a set (3.9, 3.14): a new row, the one before superseded, the decision for the game with the text,
 // the open requests of the map closed as approved (their members are told). $basedOn: the published version the editor
-// started from (another one meanwhile: a refusal). Optional: the reset of the map's records and its minimum time.
+// started from (another one meanwhile: a refusal). Optional: the reset of the map's statistics (the climb times and
+// runs stay) and its minimum time.
 function tele_publish(int $sid, string $map, array $set, int $basedOn, bool $reset, string $minTime): array
 {
     if (!is_admin()) throw new CommunityRefusal(403, t('tl_admin_only'));
@@ -763,7 +760,7 @@ function tele_publish(int $sid, string $map, array $set, int $basedOn, bool $res
         return ['id' => $id];
     });
     $notes = [t('tl_published', $result['id'], $map)];
-    // the records of the map from now on (the operation mapreset of 7.4.0), when the admin asked
+    // the statistics of the map from now on (the operation mapreset; it leaves the climb times and runs), when the admin asked
     if ($reset) {
         $name = map_reset_ready() ? val('SELECT name FROM zs_maps WHERE server_id = ? AND name = ? LIMIT 1', [$sid, $map]) : null;
         if (!is_string($name) || $name === '') $notes[] = t('map_reset_no_stats');

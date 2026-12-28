@@ -39,59 +39,6 @@
 1|1|Usage: !lastfight [1-3]  (1 = your last death, 3 = the oldest one kept)
 1|1|Usage: !lastfight [1-3]  (1 = your last death, 3 = the oldest one kept)
 1|4|No death of yours is recorded yet: !lastfight shows your last 3 deaths since you joined.
-1|1|=================================== ZitroStats 7.9.0 - commands ====================================
-1|1|Survival: !stats for rounds and combat, !session for this visit, !top for points.
-1|1|--------------------------------------------- Profile ----------------------------------------------
-1|1|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
-1|1|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p|rate]
-1|1|!sessioni n*
-1|1|--------------------------------------------- Rankings ---------------------------------------------
-1|1|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme
-1|1|!topo               !topby m* [pg]      !topskill [pg]      !zs_search t*       !seasons [pg]
-1|1|!topday [pg]        !topweek [pg]       !topmonth [pg]      !topseason [season]
-1|1|---------------------------------------- Weapons and feats -----------------------------------------
-1|1|!allweapons [p]     !allweaponsi n*     !wep w* [p]         !wepi w* n*         !matchup [w] [pg]
-1|1|!allweaponsby m* [p]                    !allweaponsbyi m* n*                    !serverweapons
-1|1|!serverweaponsby m*                     !serverwep w*       !topweapons [w] [pg]
-1|1|!topwepsby m* [pg]  !spree [p]          !spreei n*          !achievements [p]   !achievementsi n*
-1|1|!achlist [p]        !achlisti n*        !lastfight [1-3]
-1|1|----------------------------------------- Maps and server ------------------------------------------
-1|1|!mapstats [map]     !heatmap [map]      !topmaps [pg|map]   !topmapsp [pg]      !topmapsi n*
-1|1|!topmapsby m* [pg]  !server             !activity           !contact
-1|1|-------------------------------------- A player over all maps --------------------------------------
-1|1|!playermaps[i] [flag] [pg] [p]          !rivals[i] [flag] [pg] [p]
-1|1|!versus[i] [flag] [pg] p* [p2]          !playermatchup[i] [w] [flag] [pg] [p]
-1|1|--------------------------------------- A player on one map ----------------------------------------
-1|1|!mapplayerstats[i] [map] [p]            !mapplayerotherstats[i] [map] [p]
-1|1|!mapplayerweapstats[i] [map] [p]        !mapplayerrivals[i] [map] [flag] [pg] [p]
-1|1|!mapplayermatchup[i] [map] [flag] [pg] [p]                  !playerheatmap[i] [map] [p]
-1|1|------------------------------------- One map, all its players -------------------------------------
-1|1|!maprivals [map] [flag] [pg]            !mapmatchup [map] [w] [flag] [pg]
-1|1|!mapweapstats [map] [flag] [pg]         !mapwep w* [map]
-1|1|--------------------------------------------- Map vote ---------------------------------------------
-1|1|!v                  !nextmap            !lastmap            !randommap          !map [map]
-1|1|!votemap map*       /votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]
-1|1|!maplist [pg|map]
-1|1|-------------------------------------- Pages of the last list --------------------------------------
-1|1|/zs_next            /zs_prev            /zs_page n*         /zs_first           /zs_end
-1|1|The same without the underscore works too: /zsnext, /zsprev, /zspage n ...
-1|1|------------------------------------------ Player account ------------------------------------------
-1|1|Steam signs you in automatically. Use /account to see your account status.
-1|1|----------------------------------------------------------------------------------------------------
-1|1|* required  [ ] optional  a|b = one of them  p = nick, part of it or #id
-1|1|n = ranking position  pg = page  map = map name or part of it  t = text  s = player slot
-1|1|m = metrics (!topby help, weapon metrics: !topwepsby help)  w = weapon (!wep help)
-1|1|wep or weap, either works in a command: !weap = !wep, !mapweap = !mapwep, !topweaps = !topweps
-1|1|!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m
-1|1|commands ending in "i" take a ranking position: !statsi 3  !wepi ak 3  !achi 3
-1|1|a nick that is a number: use its #id (!stats #12) or the "i" command
-1|1|per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2
-1|1|flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p
-1|1|matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep
-1|1|!lastfight [1-3] = your last deaths (1 = the last): the hits both ways, points, a dodge estimate
-1|1|!v or F12 = yes to the running map vote  !map alone = the current, next and last map
-1|1|!reginfo = account and sign-in instructions for this session
-1|1|=================================== ZitroStats 7.9.0 by TryHackX ===================================
 1|1|You killed yourself (M79): 1 hit, 40 dmg; -2 pts
 1|1|You hit nobody in the last 10 s - details: !lastfight
 1|1|You died without a weapon hit (a fall, the map, the kill command or a script); -2 pts
@@ -204,58 +151,6 @@
 1|3|No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still
 1|3|====================================================================================================
 1|3|!lastfight is switched off on this server.
-1|3|=================================== ZitroStats 7.9.0 - commands ====================================
-1|3|Deathmatch: !stats for combat, !session for this visit, !top for points.
-1|3|--------------------------------------------- Profile ----------------------------------------------
-1|3|!stats [p]          !statsi n*          !otherstats [p]     !otherstatsi n*     !hud
-1|3|!status [p]         !statusi n*         !rank [p]           !ranki n*           !session [p|rate]
-1|3|!sessioni n*
-1|3|--------------------------------------------- Rankings ---------------------------------------------
-1|3|!top [pg|p|m]       !topp [pg]          !topi n*            !topid [s]          !topme
-1|3|!topo               !topby m* [pg]      !topskill [pg]      !zs_search t*       !seasons [pg]
-1|3|!topday [pg]        !topweek [pg]       !topmonth [pg]      !topseason [season]
-1|3|---------------------------------------- Weapons and feats -----------------------------------------
-1|3|!allweapons [p]     !allweaponsi n*     !wep w* [p]         !wepi w* n*         !matchup [w] [pg]
-1|3|!allweaponsby m* [p]                    !allweaponsbyi m* n*                    !serverweapons
-1|3|!serverweaponsby m*                     !serverwep w*       !topweapons [w] [pg]
-1|3|!topwepsby m* [pg]  !spree [p]          !spreei n*          !achievements [p]   !achievementsi n*
-1|3|!achlist [p]        !achlisti n*
-1|3|----------------------------------------- Maps and server ------------------------------------------
-1|3|!mapstats [map]     !heatmap [map]      !topmaps [pg|map]   !topmapsp [pg]      !topmapsi n*
-1|3|!topmapsby m* [pg]  !server             !activity           !contact
-1|3|-------------------------------------- A player over all maps --------------------------------------
-1|3|!playermaps[i] [flag] [pg] [p]          !rivals[i] [flag] [pg] [p]
-1|3|!versus[i] [flag] [pg] p* [p2]          !playermatchup[i] [w] [flag] [pg] [p]
-1|3|--------------------------------------- A player on one map ----------------------------------------
-1|3|!mapplayerstats[i] [map] [p]            !mapplayerotherstats[i] [map] [p]
-1|3|!mapplayerweapstats[i] [map] [p]        !mapplayerrivals[i] [map] [flag] [pg] [p]
-1|3|!mapplayermatchup[i] [map] [flag] [pg] [p]                  !playerheatmap[i] [map] [p]
-1|3|------------------------------------- One map, all its players -------------------------------------
-1|3|!maprivals [map] [flag] [pg]            !mapmatchup [map] [w] [flag] [pg]
-1|3|!mapweapstats [map] [flag] [pg]         !mapwep w* [map]
-1|3|--------------------------------------------- Map vote ---------------------------------------------
-1|3|!v                  !nextmap            !lastmap            !randommap          !map [map]
-1|3|!votemap map*       /votemap map*       !maps [pg|map]      !allmaps [pg|map]   !searchmap t* [pg]
-1|3|!maplist [pg|map]
-1|3|-------------------------------------- Pages of the last list --------------------------------------
-1|3|/zs_next            /zs_prev            /zs_page n*         /zs_first           /zs_end
-1|3|The same without the underscore works too: /zsnext, /zsprev, /zspage n ...
-1|3|------------------------------------------ Player account ------------------------------------------
-1|3|Steam signs you in automatically. Use /account to see your account status.
-1|3|----------------------------------------------------------------------------------------------------
-1|3|* required  [ ] optional  a|b = one of them  p = nick, part of it or #id
-1|3|n = ranking position  pg = page  map = map name or part of it  t = text  s = player slot
-1|3|m = metrics (!topby help, weapon metrics: !topwepsby help)  w = weapon (!wep help)
-1|3|wep or weap, either works in a command: !weap = !wep, !mapweap = !mapwep, !topweaps = !topweps
-1|3|!top p / !topmaps, !maps, !allmaps map = the page around that player or map  !top m = !topby m
-1|3|commands ending in "i" take a ranking position: !statsi 3  !wepi ak 3  !achi 3
-1|3|a nick that is a number: use its #id (!stats #12) or the "i" command
-1|3|per-map commands: [map] (else the current one), [w], [flag], [pg], [p] in this order  p2 = player 2
-1|3|flag = the order (<cmd> help lists the flags, asc turns it round)  x[i] = also xi: n in place of p
-1|3|matrix = matchup: !playermatrix[i], !mapplayermatrix[i], !mapmatrix  !mapweapon = !mapwep
-1|3|!v or F12 = yes to the running map vote  !map alone = the current, next and last map
-1|3|!reginfo = account and sign-in instructions for this session
-1|3|=================================== ZitroStats 7.9.0 by TryHackX ===================================
 1|1|Killed by Carl (Combat Knife): 47 hits, 123 dmg; -24 pts
 1|1|You hit nobody in the last 10 s - details: !lastfight
 1|1|==================================== [ Last Fight 1/3: Alice ] =====================================

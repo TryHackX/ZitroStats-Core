@@ -1504,7 +1504,7 @@
     this.bounds = null;
     this.spawns = [];
     this.opt = { types: false, edges: false, scenery: true };
-    // 7.5.4: the map's weather is shown unless it was switched off in this browser
+    // the map's weather is shown unless it was switched off in this browser
     var keptWeather = null;
     try { keptWeather = localStorage.getItem(WEATHER_KEY); } catch (ignored) {}
     this.weatherOn = keptWeather !== '0';
@@ -1519,16 +1519,17 @@
     this.last = 0;
     this.frameRequest = 0;
     this.canvas.tabIndex = 0;
-    // 7.5.0: the ring of the focus only for a visitor who came with the Tab key, not after a click on the map
+    // the ring of the focus only for a visitor who came with the Tab key, not after a click on the map
     // (Space then pauses the replay: Chrome would draw the ring from that key on)
     var canvas = this.canvas;
     canvas.addEventListener('pointerdown', function () { canvas.classList.add('rp-pointer'); });
     canvas.addEventListener('blur', function () { canvas.classList.remove('rp-pointer'); });
     // a widget of its own keys (replay-controls.js), named with them for a screen reader
     this.canvas.setAttribute('role', 'application');
-    if (this.L.canvas) this.canvas.setAttribute('aria-label', this.L.canvas);
+    var words = this.box.dataset.liveJs ? this.L.canvas_live : this.L.canvas;
+    if (words) this.canvas.setAttribute('aria-label', words);
     this.loads = newLoads();
-    // 7.13.0: the published teleports and launch pads of the map (?p=api&f=teles)
+    // the published teleports and launch pads of the map (?p=api&f=teles)
     this.teles = null;
     if (box.getAttribute('data-teles')) this.loadTeles(box.getAttribute('data-teles'));
     this.load();
@@ -2085,7 +2086,7 @@
   Viewer.prototype.ui = function () {
     var self = this, L = this.L;
     var bar = el('div', 'rp-bar');
-    // two groups (7.4.0): playing (play, the time line, the time, the speed and the full screen) and the view
+    // two groups: playing (play, the time line, the time, the speed and the full screen) and the view
     // (zoom and the switches); a bar too narrow for both puts the whole view on a line of its own, so no
     // single button ends up alone on the next line (style.css .rp-group)
     var playGroup = el('div', 'rp-group rp-play'), viewGroup = el('div', 'rp-group rp-view');
@@ -2103,7 +2104,7 @@
       b.appendChild(el('i', 'fa-solid fa-' + icon)).setAttribute('aria-hidden', 'true');
       return b;
     }
-    // 7.5.0: a switch with an icon (its name for a screen reader and in its title, with the hint after it)
+    // a switch with an icon (its name for a screen reader and in its title, with the hint after it)
     function iconToggle(icon, name, hint, on, fn) {
       var b = iconButton(icon, name, fn);
       if (hint) b.title = name + ' \u2013 ' + hint;
@@ -2133,7 +2134,7 @@
       keys.appendChild(acts);
       this.keysEl = keys;
       this.box.appendChild(keys);
-      // 7.5.0: the keys are shown or not (the choice stays in this browser)
+      // the keys are shown or not (the choice stays in this browser)
       var keptKeys = null;
       try { keptKeys = localStorage.getItem('zs-replay-keys'); } catch (ignored) {}
       keys.hidden = keptKeys === '0';
@@ -2231,7 +2232,7 @@
         var bs = iconToggle('tree', L.scenery, '', true, function () { self.opt.scenery = !self.opt.scenery; setOn(bs, self.opt.scenery); });
         viewGroup.appendChild(bs);
       }
-      // 7.5.4: the weather of a map that has one (the live map's button shows while its map has weather); the choice
+      // the weather of a map that has one (the live map's button shows while its map has weather); the choice
       // stays in this browser
       if (this.weatherType() || this.live) {
         var bw = iconToggle('cloud-rain', L.weather || 'Weather', '', this.weatherOn, function () {
@@ -2272,7 +2273,7 @@
       });
       viewGroup.appendChild(bl);
     }
-    // 7.5.0: the keys of the runner shown or hidden
+    // the keys of the runner shown or hidden
     if (this.keysEl) {
       var bk = iconToggle('keyboard', L.keys || 'Keys', '', !this.keysEl.hidden, function () {
         self.keysEl.hidden = !self.keysEl.hidden;
@@ -2332,7 +2333,7 @@
       this.box.appendChild(this.dock);
       var review = this.box.querySelector('.rp-review');
       [bar,this.objectsPanel,this.legendEl,this.keysEl,review].filter(Boolean).forEach(function (item) { self.dock.appendChild(item); });
-      // 7.5.0: the button shows in the full screen only (style.css): on the page the dock stays, and it comes
+      // the button shows in the full screen only (style.css): on the page the dock stays, and it comes
       // back by itself when the full screen ends (cleanView)
       var toggle = button('',L.hideControls,false,function () { self.cleanView(!self.box.classList.contains('rp-clean')); });
       // only the icon while the controls show (less to hit by chance), its words once they are hidden
@@ -2345,9 +2346,10 @@
     }
     this.measure();
     if (this.tracks.length && !this.live) this.setupIdle();
+    if (this.wantFull) { this.wantFull = false; this.pseudoFull(true); }
   };
 
-  // 7.5.0: the play button is an icon: its icon and its name follow the playing
+  // the play button is an icon: its icon and its name follow the playing
   Viewer.prototype.playButton = function () {
     var b = this.btnPlay;
     if (!b) return;
@@ -2521,7 +2523,7 @@
       if (!m.viewUrl || !m.run || !m.date || m.playCounted) return;
       m.playCounted = true;
       fetch(m.viewUrl, { method: 'POST', credentials: 'same-origin', keepalive: true,
-        body: new URLSearchParams({run: m.run, date: m.date, csrf: m.csrf})
+        body: new URLSearchParams({run: m.run, date: m.date})
       }).then(function (response) { if (!response.ok) m.playCounted = false; })
         .catch(function () { m.playCounted = false; });
     });
@@ -2530,19 +2532,24 @@
     this.announce();
   };
 
-  // the viewer over the whole page, where the browser gives no full screen to it
-  // the full screen of the viewer on and off: its button, and "Enlarge" over the record's replay (app.js)
+  // the full screen of the viewer on and off: its button, and "Enlarge" over the record's replay (app.js), which can come
+  // before the controls are made (ui)
   Viewer.prototype.toggleFull = function () {
-    var self = this, target = this.fullTarget;
+    var self = this, target = this.fullTarget || (this.live ? null : this.box);
     if (!target) return;
     var shown = document.fullscreenElement || document.webkitFullscreenElement;
     if (shown === target) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
     if (target.classList.contains('rp-pseudo-full')) { this.pseudoFull(false); return; }
     var ask = target.requestFullscreen || target.webkitRequestFullscreen;
     new Promise(function (done) { done(ask ? ask.call(target) : Promise.reject(new Error('no full screen'))); })
-      .catch(function () { self.pseudoFull(true); });
+      .catch(function () {
+        if (self.fullTarget) self.pseudoFull(true);
+        // the button that ends the cover is not there yet: ui() opens it then, a second click takes the first one back
+        else self.wantFull = !self.wantFull;
+      });
   };
 
+  // the viewer over the whole page, where the browser gives no full screen to it
   Viewer.prototype.pseudoFull = function (on) {
     var self = this, target = this.fullTarget;
     if (!target) return;
@@ -2698,7 +2705,7 @@
 
   Viewer.prototype.draw = function () {
     var ctx = this.ctx, z = this.cam.z, d = this.dpr, self = this;
-    // 7.5.4: another map (the live map) can have another weather or none: its button with it
+    // another map (the live map) can have another weather or none: its button with it
     if (this.weatherType() !== this.weatherShown) this.showWeatherButton();
     // the run the camera follows (a click on a name in the corner chooses it)
     var ft = this.tracks[this.fi || 0] || this.tracks[0];
@@ -2772,7 +2779,7 @@
     this.hasFlagSnapshot = !!this.drawnFlags;
     this.drawSpawns(ctx, z, !!recorded || !!this.live);
     this.drawColliders(ctx, z);
-    // 7.13.0: the editor draws its own set (assets/tele-editor.js), else the published one
+    // the editor draws its own set (assets/tele-editor.js), else the published one
     if (this.teleEditor) this.teleEditor.draw(ctx, z);
     else if (this.teles && this.shows('teles')) this.drawTeleSet(ctx, this.teles, z, null);
     // the whole ways: of every run side by side; of a demo's players only the one followed (fifteen players'
@@ -2840,7 +2847,7 @@
     if (this.tracks.length) {
       // the keys are those of the player followed; the clock of a demo is the whole demo's
       var p = this.at(ft, this.t), elapsed = fmt(this.t);
-      if (this.slider && document.activeElement !== this.slider) this.slider.value = Math.round(this.t);
+      if (this.slider && !this.scrub) this.slider.value = Math.round(this.t);
       var timeline = elapsed + ' / ' + fmt(this.len);
       if (this.timeEl && this.timeEl.textContent !== timeline) {
         this.keyTimeEl.textContent = elapsed;
@@ -2853,7 +2860,7 @@
     }
   };
 
-  // ---------------- the weather of the map (7.5.4) ----------------
+  // ---------------- the weather of the map ----------------
 
   // the map's weather (1 rain, 2 sandstorm, 3 snow) where the map is drawn in WebGL, else 0
   Viewer.prototype.weatherType = function () {

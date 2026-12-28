@@ -1093,6 +1093,7 @@ begin
   end;
   FClimbAdvanceTick := 0;
   MV.ChangeTarget := MV.Target;
+  MV.ChangeOwn := False;
   MV.ChangeDue := GameTick + MV_CHANGE_WAIT_TICKS;
   { the next map of the list goes with Map.NextMap: the list goes on after it instead of coming
     back to it }
@@ -1541,7 +1542,7 @@ end;
 procedure TZSEngine.MapVoteOnMapAfter(const NewMap: AnsiString);
 begin
   MV.ChangingUntil := 0;
-  { 7.7.0: another change came first (an admin, the end of the match): the players know what they voted
+  { another change came first (an admin, the end of the match): the players know what they voted
     for, the admins hear once that it was not carried out }
   if (MV.ChangeExpect <> '') and (NewMap <> '') and not SameText(MV.ChangeExpect, NewMap) then
   begin
@@ -1552,9 +1553,14 @@ begin
   end;
   MV.ChangeExpect := '';
   MV.ChangeTarget := '';
-  { a script that starts sends the map it finds, the one already played: no change }
+  { a script that starts sends the map it finds, the one already played: no change. With [Climb] WelcomeMaps the
+    maps an empty server went through are not what !lastmap means: the last one somebody played on stays }
   if (MV.CurMap <> '') and not SameText(MV.CurMap, NewMap) then
-    MV.PrevMap := MV.CurMap;
+  begin
+    if MV.CurPlayed or (FWelcomeMaps = nil) or (MV.PrevMap = '') or SameText(MV.PrevMap, NewMap) then
+      MV.PrevMap := MV.CurMap;
+    MV.CurPlayed := False;
+  end;
   MV.CurMap := NewMap;
   MV.MapStartTick := GameTick;
   { a new map waits BlockAfterChangeSeconds, not the gap after the vote of the map before }

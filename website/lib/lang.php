@@ -7,16 +7,34 @@ function lang(): string
     return $GLOBALS['ZS_LANG'] ?? 'en';
 }
 
+// the language of the page: the one chosen now (?lang=, kept in a cookie), the kept one, the browser's, the site's
 function lang_init(bool $remember = true): void
 {
-    $l = (string) cfg('language', 'en');
     if (isset($_GET['lang']) && in_array($_GET['lang'], ['en', 'pl'], true)) {
         $l = $_GET['lang'];
         if ($remember) setcookie('zslang', $l, ['expires' => time() + 365 * 86400, 'path' => base_path(), 'samesite' => 'Lax', 'httponly' => true]);
     } elseif (isset($_COOKIE['zslang']) && in_array($_COOKIE['zslang'], ['en', 'pl'], true)) {
         $l = $_COOKIE['zslang'];
+    } else {
+        $l = browser_language((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')) ?? (string) cfg('language', 'en');
     }
     $GLOBALS['ZS_LANG'] = in_array($l, ['en', 'pl'], true) ? $l : 'en';
+}
+
+// Of the header Accept-Language: Polish or English, whichever the browser prefers, English for one that names only other
+// languages; null when it names none (robots, the previews of links).
+function browser_language(string $header): ?string
+{
+    $best = $other = null;
+    $most = 0.0;
+    foreach (explode(',', $header) as $part) {
+        if (!preg_match('/^\s*([a-z]{2,8})(?:-[a-z0-9-]+)?\s*(?:;\s*q=([01](?:\.\d{0,3})?)\s*)?$/iD', $part, $m)) continue;
+        $code = strtolower($m[1]);
+        $q = (float) ($m[2] ?? 1);
+        if (in_array($code, ['en', 'pl'], true) && $q > $most) [$best, $most] = [$code, $q];
+        $other = 'en';
+    }
+    return $best ?? $other;
 }
 
 function t(string $key, ...$args): string
@@ -119,6 +137,7 @@ function lang_words(): array
             'rp_play' => 'Play', 'rp_pause' => 'Pause', 'rp_follow' => 'Follow', 'rp_follow_this' => 'Follow this player', 'rp_paths' => 'All paths', 'rp_lines' => 'Lines',
             'rp_lines_hint' => 'the way of the run and the trail of its last second',
             'rp_canvas' => 'Map of the replay: Space plays and pauses, the arrows move by a second, Home and End go to the start and the end, plus and minus zoom',
+            'rp_canvas_live' => 'Live map: plus and minus zoom',
             'rp_hide_controls' => 'Hide controls', 'rp_show_controls' => 'Show controls',
             'rp_paths_hint' => 'the ways of every player through the whole demo: the brighter, the more often', 'rp_fit' => 'Whole map', 'rp_speed' => 'Speed',
             'rp_loading' => 'Loading the replay...', 'rp_nomap' => 'The walls of this map are not in the database yet (the server sends them when the map runs).',
@@ -222,6 +241,7 @@ function lang_words(): array
             'rp_play' => 'Odtwórz', 'rp_pause' => 'Pauza', 'rp_follow' => 'Śledź', 'rp_follow_this' => 'Śledź tego gracza', 'rp_paths' => 'Trasy wszystkich', 'rp_lines' => 'Linie',
             'rp_lines_hint' => 'droga runu i ślad jego ostatniej sekundy',
             'rp_canvas' => 'Mapa odtwarzacza: spacja – start i pauza, strzałki – sekunda w przód i w tył, Home i End – początek i koniec, plus i minus – przybliżenie',
+            'rp_canvas_live' => 'Mapa na żywo: plus i minus – przybliżenie',
             'rp_hide_controls' => 'Ukryj panel', 'rp_show_controls' => 'Pokaż panel',
             'rp_paths_hint' => 'drogi wszystkich graczy z całego nagrania: im jaśniej, tym częściej', 'rp_fit' => 'Cała mapa', 'rp_speed' => 'Prędkość',
             'rp_loading' => 'Wczytywanie replaya...', 'rp_nomap' => 'Ścian tej mapy nie ma jeszcze w bazie (serwer wysyła je, gdy mapa jest grana).',
@@ -539,6 +559,30 @@ function lang_words_maps58(): array
         'bp_hint' => '%s matches of two teams; Brier score %s (0 = always right, 0.25 = a coin toss).', 'bp_chance' => 'Chance it gave Alpha',
         'bp_won' => 'Alpha won',
         'live_title' => 'Now on the server', 'live_updated' => 'Last update',
+        'join_game' => 'Join the game:', 'join_copy' => 'Copy', 'join_copied' => 'Copied: %s', 'join_needs' => 'You need the game Soldat 1.7.1.',
+        'join_copy_address' => 'Copy the address', 'join_copy_command' => 'Copy the command',
+        'start_title' => 'Start here', 'start_first' => 'First time here? Start here',
+        'start_lead' => 'Climb in Soldat is a race against the clock: get from the start of a map to its flag.',
+        'start_get' => 'Get the game', 'start_get_text' => 'Soldat is free. You need version 1.7.1, the one on Steam.', 'start_get_link' => 'Soldat on Steam',
+        'start_join' => 'Join the server',
+        'start_join_text' => 'In the game open Join Game and enter the address: the server IP stands before the colon, the port after it.',
+        'start_join_list' => 'In the game open Join Game and find the server %s on the list.',
+        'start_join_twice' => 'Right after the game starts, the first click on Join Game often does nothing. Wait a moment and click it again.',
+        'start_join_map' => 'When the server changes to a map you do not have, the game drops out for a few seconds to download it and comes back by itself.',
+        'start_climb' => 'Get to the flag', 'start_climb_text' => 'Run, jump and use the jets. The clock starts with your first move and stops when you capture the flag.',
+        'start_reset' => 'Stuck? Press R (reload) and you are back at the start.',
+        'start_modes' => 'Three ways to climb', 'start_mode_pure' => 'The whole way in one go, without saves.',
+        'start_mode_save' => 'Type !mode save in the chat. Then !s saves your place and R takes you back to it.',
+        'start_mode_coop' => 'On maps made for teams you carry the flag together and throw it to one another.',
+        'start_maps' => 'Easy maps to begin with', 'start_maps_text' => 'Open a map to watch how its record was made.',
+        'start_zip' => 'These maps (ZIP)', 'start_zip_text' => 'Unpack it into the folder of the game: it will not disconnect when the server changes to one of them.',
+        'start_list' => 'The whole list', 'set_start_list' => 'Easy maps of the page "Start here"', 'start_list_none' => 'none: only the text',
+        'start_list_gone' => 'list #%d: not public any more',
+        'run_head' => '%1$s on %2$s', 'run_head_record' => '%1$s on %2$s, record',
+        'servers_desc_one' => 'Soldat game server: %s. Records, replays, maps and player statistics.',
+        'servers_desc' => 'Soldat game servers: %s. Records, replays, maps and player statistics.',
+        'play_map' => 'Play this map: join', 'play_map_type' => 'and type in the chat', 'play_map_vote' => 'With other players there it proposes the map: they vote.',
+        'play_map_missing' => 'The map is not in the rotation now, so the server may not have it.',
         'live_stale' => 'Current server data is unavailable.', 'live_empty' => 'No players are connected.',
         'live_playing' => 'playing', 'live_spectating' => 'spectating',
         'rp_copied' => 'Copied!', 'rp_manual_copy' => 'Select and copy the link',
@@ -801,6 +845,30 @@ function lang_words_maps58(): array
         'bp_hint' => 'Mecze dwóch drużyn: %s; wynik Briera %s (0 = zawsze trafnie, 0,25 = rzut monetą).', 'bp_chance' => 'Szansa dla Alpha',
         'bp_won' => 'Alpha wygrała',
         'live_title' => 'Teraz na serwerze', 'live_updated' => 'Ostatnia aktualizacja',
+        'join_game' => 'Wejdź do gry:', 'join_copy' => 'Kopiuj', 'join_copied' => 'Skopiowano: %s', 'join_needs' => 'Potrzebna jest gra Soldat 1.7.1.',
+        'join_copy_address' => 'Kopiuj adres', 'join_copy_command' => 'Kopiuj komendę',
+        'start_title' => 'Zacznij tutaj', 'start_first' => 'Pierwszy raz? Zacznij tutaj',
+        'start_lead' => 'Climb w Soldacie to wspinaczka na czas: dotrzyj od startu mapy do jej flagi.',
+        'start_get' => 'Pobierz grę', 'start_get_text' => 'Soldat jest darmowy. Potrzebna jest wersja 1.7.1, czyli ta ze Steama.', 'start_get_link' => 'Soldat na Steamie',
+        'start_join' => 'Wejdź na serwer',
+        'start_join_text' => 'W grze otwórz Join Game (Dołącz do Gry) i wpisz adres: przed dwukropkiem stoi IP serwera, a po nim port.',
+        'start_join_list' => 'W grze otwórz Join Game (Dołącz do Gry) i znajdź na liście serwer %s.',
+        'start_join_twice' => 'Zaraz po uruchomieniu gry pierwsze kliknięcie Join Game często nic nie daje. Odczekaj chwilę i kliknij jeszcze raz.',
+        'start_join_map' => 'Gdy serwer zmieni mapę na taką, której nie masz, gra rozłączy się na kilka sekund, pobierze ją i sama wróci.',
+        'start_climb' => 'Dotrzyj do flagi', 'start_climb_text' => 'Biegnij, skacz i używaj jetów. Czas rusza z pierwszym ruchem, a staje, gdy zdobędziesz flagę.',
+        'start_reset' => 'Droga bez wyjścia? Naciśnij R (przeładowanie), a wrócisz na start.',
+        'start_modes' => 'Trzy sposoby wspinania', 'start_mode_pure' => 'Cała droga za jednym razem, bez zapisów.',
+        'start_mode_save' => 'Wpisz na czacie !mode save. Potem !s zapisuje miejsce, a R do niego wraca.',
+        'start_mode_coop' => 'Na mapach dla drużyn niesiecie flagę razem i rzucacie ją sobie.',
+        'start_maps' => 'Łatwe mapy na początek', 'start_maps_text' => 'Otwórz mapę, aby zobaczyć, jak powstał jej rekord.',
+        'start_zip' => 'Te mapy (ZIP)', 'start_zip_text' => 'Rozpakuj go w folderze gry: nie rozłączy cię, gdy serwer włączy jedną z nich.',
+        'start_list' => 'Cała lista', 'set_start_list' => 'Łatwe mapy na stronie „Zacznij tutaj”', 'start_list_none' => 'brak: sam tekst',
+        'start_list_gone' => 'lista #%d: nie jest już publiczna',
+        'run_head' => '%1$s na %2$s', 'run_head_record' => '%1$s na %2$s, rekord',
+        'servers_desc_one' => 'Serwer gry Soldat: %s. Rekordy, powtórki, mapy i statystyki graczy.',
+        'servers_desc' => 'Serwery gry Soldat: %s. Rekordy, powtórki, mapy i statystyki graczy.',
+        'play_map' => 'Zagraj tę mapę: wejdź na', 'play_map_type' => 'i wpisz na czacie', 'play_map_vote' => 'Przy innych graczach to propozycja mapy: decyduje głosowanie.',
+        'play_map_missing' => 'Mapy nie ma teraz w rotacji, więc serwer może jej nie mieć.',
         'live_stale' => 'Brak aktualnych danych z serwera.', 'live_empty' => 'Na serwerze nie ma graczy.',
         'live_playing' => 'gra', 'live_spectating' => 'obserwuje',
         'rp_copied' => 'Skopiowano!', 'rp_manual_copy' => 'Zaznacz i skopiuj link',
@@ -1463,6 +1531,9 @@ function lang_words_730(): array
         'webchat_saved' => 'The chat settings are saved.',
         'adm_group_runs' => 'Runs', 'adm_group_maps' => 'Maps', 'adm_group_server' => 'Servers', 'adm_group_site' => 'Website',
         'server_mode_mixed' => 'Mixed (climb and fights)', 'server_modes_climb' => 'Climb', 'server_modes_game' => 'Game types of Soldat', 'server_modes_mod' => 'Mods',
+        'server_address' => 'Address for the players (optional)',
+        'server_address_help' => 'The address and the port of the server in the game, e.g. 203.0.113.5:23073. The website shows it with a button that copies it; an empty field shows nothing. Leave it empty for a server with a password.',
+        'invalid_address' => 'Enter the address as host:port, e.g. 203.0.113.5:23073: letters, digits, dots and hyphens, a port from 1 to 65535.',
         'server_mode_help' => 'Climb and Mixed open the climb pages (runs, records, maps); every other kind is a server of fights with kills, rounds and weapons. The kind names the server on the website: the game server reports the game type of each map itself.',
         'mod_free_hold' => 'Ratings count at once: nobody has to approve them. Only a suspicious series is held for a check: %1$d ratings within %2$d min or %3$d within %4$d h, at least %5$d%% of them the same score. It waits under Suspicious until a moderator approves or hides it.',
         'mod_free_flag' => 'Ratings count at once: nobody has to approve them. A suspicious series (%1$d ratings within %2$d min or %3$d within %4$d h, at least %5$d%% of them the same score) only marks the account under Flagged accounts; its ratings keep counting.',
@@ -1473,7 +1544,11 @@ function lang_words_730(): array
         'acc_none_here_steam' => 'A Steam profile is made when you join the server through Steam and stays once you play something on it (on a climb server: once you finish a map); then it shows here by itself.',
         'up_title' => 'Maps sent', 'up_state' => 'State', 'up_sent' => 'Sent', 'up_package' => 'package %s',
         'up_none' => 'No package of maps sent from this account yet.',
-        'up_help' => 'A package goes on this list when you send it signed in (Map rotation or All maps: Submit a map package). An admin decides about each of its maps.',
+        'up_help' => 'A package goes on this list when you send it signed in (Map rotation or All maps: Submit a map package). An admin decides about each of its maps. Only you see the rejected ones: your public profile leaves them out.',
+        'up_hide' => 'Remove from the list', 'up_hide_tip' => 'Remove this rejected package from your list (maps: %d)',
+        'up_hide_tip_part' => 'Remove the rejected maps of this package from your list (%d). The accepted ones stay.',
+        'up_hide_all' => 'Remove all rejected (%d)', 'up_hide_all_q' => 'Remove all rejected maps from your list (%d)? Those that wait or were accepted stay.',
+        'up_hidden' => 'Removed from your list.',
         'up_state_waiting' => 'Being checked', 'up_state_pending' => 'Waiting for a decision', 'up_state_rotation' => 'In the rotation',
         'up_state_files' => 'Files installed', 'up_state_rejected' => 'Rejected', 'up_state_failed' => 'Check failed',
         'up_count_rotation' => 'In the rotation', 'up_count_files' => 'Installed (files)', 'up_count_pending' => 'Waiting', 'up_count_rejected' => 'Rejected',
@@ -1626,6 +1701,9 @@ function lang_words_730(): array
         'webchat_saved' => 'Zapisano ustawienia czatu.',
         'adm_group_runs' => 'Runy', 'adm_group_maps' => 'Mapy', 'adm_group_server' => 'Serwery', 'adm_group_site' => 'Strona',
         'server_mode_mixed' => 'Mieszany (climb i walki)', 'server_modes_climb' => 'Climb', 'server_modes_game' => 'Tryby gry Soldat', 'server_modes_mod' => 'Mody',
+        'server_address' => 'Adres dla graczy (opcjonalnie)',
+        'server_address_help' => 'Adres i port serwera w grze, np. 203.0.113.5:23073. Strona pokazuje go z przyciskiem Kopiuj; puste pole niczego nie pokazuje. Przy serwerze z hasłem zostaw je puste.',
+        'invalid_address' => 'Podaj adres w postaci host:port, np. 203.0.113.5:23073: litery, cyfry, kropki i myślniki, port od 1 do 65535.',
         'server_mode_help' => 'Climb i Mieszany otwierają strony climb (runy, rekordy, mapy); każdy inny rodzaj to serwer walk z zabiciami, rundami i broniami. Rodzaj opisuje serwer na stronie: tryb gry każdej mapy serwer gry podaje sam.',
         'mod_free_hold' => 'Oceny liczą się od razu — nikt nie musi ich zatwierdzać. Do sprawdzenia trafia tylko podejrzana seria: %1$d ocen w %2$d min albo %3$d w %4$d h, z czego co najmniej %5$d%% to ta sama ocena. Czeka w zakładce „Podejrzane”, aż moderator ją zatwierdzi albo ukryje.',
         'mod_free_flag' => 'Oceny liczą się od razu — nikt nie musi ich zatwierdzać. Podejrzana seria (%1$d ocen w %2$d min albo %3$d w %4$d h, z czego co najmniej %5$d%% to ta sama ocena) tylko oznacza konto w zakładce „Oznaczone konta”; jej oceny dalej się liczą.',
@@ -1636,7 +1714,11 @@ function lang_words_730(): array
         'acc_none_here_steam' => 'Profil Steam powstaje przy wejściu na serwer przez Steam i zostaje, gdy coś na nim rozegrasz (na serwerze climb: po ukończeniu pierwszej mapy); potem pojawi się tutaj sam.',
         'up_title' => 'Nadesłane mapy', 'up_state' => 'Stan', 'up_sent' => 'Wysłano', 'up_package' => 'paczka %s',
         'up_none' => 'Z tego konta nie wysłano jeszcze żadnej paczki map.',
-        'up_help' => 'Paczka trafia na tę listę, gdy wysyłasz ją po zalogowaniu (Maplista albo Wszystkie mapy: Wyślij paczkę map). O każdej jej mapie decyduje administrator.',
+        'up_help' => 'Paczka trafia na tę listę, gdy wysyłasz ją po zalogowaniu (Maplista albo Wszystkie mapy: Wyślij paczkę map). O każdej jej mapie decyduje administrator. Odrzucone widzisz tylko tutaj: publiczny profil ich nie pokazuje.',
+        'up_hide' => 'Usuń z listy', 'up_hide_tip' => 'Usuń tę odrzuconą paczkę ze swojej listy (map: %d)',
+        'up_hide_tip_part' => 'Usuń ze swojej listy odrzucone mapy tej paczki (%d). Przyjęte zostaną.',
+        'up_hide_all' => 'Usuń wszystkie odrzucone (%d)', 'up_hide_all_q' => 'Usunąć ze swojej listy wszystkie odrzucone mapy (%d)? Czekające i przyjęte zostaną.',
+        'up_hidden' => 'Usunięto z listy.',
         'up_state_waiting' => 'W sprawdzaniu', 'up_state_pending' => 'Czeka na decyzję', 'up_state_rotation' => 'Na mapliście',
         'up_state_files' => 'Zainstalowane pliki', 'up_state_rejected' => 'Odrzucona', 'up_state_failed' => 'Błąd sprawdzania',
         'up_count_rotation' => 'Na mapliście', 'up_count_files' => 'Zainstalowane (pliki)', 'up_count_pending' => 'Czekają', 'up_count_rejected' => 'Odrzucone',

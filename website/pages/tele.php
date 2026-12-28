@@ -57,7 +57,7 @@ function tele_get(int $sid, string $map, string $op): array
     [$class, $words] = tele_game_answer($sid, $map);
     $out = ['map' => $map, 'geo' => tele_map_geo($sid, $map), 'admin' => $admin, 'member' => $member,
         'published' => $p === null ? null : ['id' => (int) $p['id'], 'geo' => (string) $p['geo_hash'], 'date' => community_date((int) $p['published']),
-            'by' => (string) $p['admin'], 'data' => json_decode((string) $p['data'], true)],
+            'by' => $admin ? (string) $p['admin'] : t('by_admin'), 'data' => json_decode((string) $p['data'], true)],
         'game' => ['class' => $class, 'text' => $words], 'gameReady' => tele_game_ready(), 'versions' => tele_versions($sid, $map),
         'canPropose' => $member && tele_requests_ready() && tele_limits()['on'], 'canPublish' => $admin && tele_game_ready()];
     if ($admin) {

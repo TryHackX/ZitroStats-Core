@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.17.2');
+define('ZS_WEB_VERSION', '7.18.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -160,12 +160,13 @@ session_set_cookie_params([
 session_cache_limiter('');
 // A visitor without a session cookie gets no session until a page needs one (session_need: the code of a form,
 // a sign-in, the code of a report): robots leave no session files behind and pages of guests may be cached.
-if (isset($_COOKIE[session_name()]) || !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)
+// The counter of watched runs (runview) is a POST that needs none.
+if (isset($_COOKIE[session_name()]) || (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true) && $api !== 'runview')
     || in_array(get_str('p', 20), ['login', 'logout', 'admin', 'account'], true)) {
     session_start();
     header('Cache-Control: private, no-store');
 }
-// 7.5.0: the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
+// the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
 // only while one is asked (the admin login asks one, a wrong password of this session, an account with many)
 if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail', 'af', 'afsettings', 'afsystem'], true)
     && ($reauthChallenge = admin_reauth_captcha()) !== null) {

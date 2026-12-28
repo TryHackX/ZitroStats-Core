@@ -130,3 +130,8 @@ def check_map_touch(pwctl, admin, url):
         print('iPhone 13 WebKit touch: map rating deep link, registry editing, labels and layout verified.', flush=True)
     finally:
         browser.close()
+
+
+if __name__ == '__main__':
+    print('skipped: a module; a program that sets up a throwaway website and database calls its check_map_scores and check_map_touch (needs Playwright)')
+    raise SystemExit(2)

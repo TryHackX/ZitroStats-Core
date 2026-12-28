@@ -7,7 +7,8 @@ unit zs_climb_live;
     and it respawns them before the tick is over (in SAVE mode at the last save: main.pas has the
     place). R held for ClimbHoldTicks is a full restart (CL_FULLRESET): the saves go;
   - the first move after a spawn (left, right, jump or jets): the run starts at the tick it
-    happened, not when the engine gets round to it. Standing at the start costs no time;
+    happened, not when the engine gets round to it. Standing at the start costs no time; the fall
+    from a start above the ground belongs to the run (RunStarts);
   - a save (SAVE mode: the save key, or !s through ClimbLiveRequestSave): it is checked here, on the
     soldier of this tick - alive, on the ground for ClimbSaveGround ticks, slower than
     ClimbSaveSpeedMilli / 1000 pixels a tick, without a flag - and the place goes to the engine;
@@ -47,10 +48,20 @@ type
     TapePublished: Boolean;   { a reader can still be using the recorded prefix }
     SpawnMark: Boolean;       { the next frame is the first after a respawn }
     InZones: LongWord;        { the checkpoints the soldier stands in (bit = checkpoint) }
-    RunStart: LongInt;        { the tick of the first move of the run }
-    { where the soldier stood when he was armed (the first frame after the spawn) }
+    RunStart: LongInt;        { the tick the time of the run counts from }
+    { where the soldier was when he was armed (the first frame after the spawn), and until his run starts
+      (RunStarts): where he was a tick ago; the place he left without a key at FallTick (0: he did not) and
+      where he came to rest again (Rested), which took Fall ticks }
     ArmX, ArmY: Single;
     ArmSet: Boolean;
+    LastX, LastY: Single;
+    StandX, StandY: Single;
+    Rested: Boolean;
+    FallTick, Fall: LongInt;
+    { the respawn the script told of, and the tick a run would have started far from it, 0 none }
+    HasSpawn: Boolean;
+    SpawnX, SpawnY: Single;
+    SpawnTick, LateTick: LongInt;
     { the tick the last run left ST_RUNNING (the engine may still ask for its tape), and whether a SAVE
       run goes on through its loads (its tape is never cut short) }
     RunEnd: LongInt;
@@ -93,8 +104,8 @@ var
 procedure ClimbLiveFrame(Slot, Tick: LongInt; const S: TMemSoldier);
 procedure ClimbLiveShot(Slot, Tick, Weapon: LongInt; X,Y,VX,VY: Single);
 procedure ClimbLiveObject(Tick, Id, Style: LongInt; X,Y: Single);
-{ the player spawned (main.pas's OnAfterRespawn, also after a reset): the next move starts a run }
-procedure ClimbLiveSpawn(Slot, Tick: LongInt);
+{ the player spawned at X, Y (main.pas's OnAfterRespawn, also after a reset): the next move starts a run }
+procedure ClimbLiveSpawn(Slot, Tick: LongInt; X, Y: Single);
 { the player captured the flag (ZS_Ev_Flag, in the script's handler): the clock of his run stops at
   this tick on the next HUD, before the engine heard of it }
 procedure ClimbLiveCaptured(Slot, Tick: LongInt);
@@ -124,9 +135,24 @@ uses
 const
   { the keys that start a run: moving, and a grenade (its blast boosts after the fuse) }
   MOVE_KEYS = MK_LEFT or MK_RIGHT or MK_UP or MK_JET or MK_NADE;
-  { a soldier pushed this far from where he stood after the spawn has started (a grenade at his feet,
+  { a soldier pushed this far from where he stands at the start has started (a grenade at his feet,
     another player's blast, a slide off the ledge) }
   START_PUSH_PIXELS = 4;
+  { Most start points hang above the ground. Until he first comes to rest a soldier may fall, slide or be
+    pushed without a key: the ticks of that belong to the run, but it does not start yet, so the standing
+    after it is free. More pixels or ticks than these are a part of the way: the run started when he left
+    his place. The tape keeps more than START_DROP_TICKS (IDLE_TAPE_TICKS). }
+  START_DROP_PIXELS = 100;
+  START_DROP_TICKS = 100;
+  { at rest: so many ticks on the ground in a row and stopped by the game, which takes his speed away
+    altogether (OnGround alone may still be that of the place before the respawn, and a slide begins slowly) }
+  REST_TICKS = 3;
+  REST_SPEED = 0.01;
+  { further than any soldier moves in a tick (11 pixels a side): he was put there }
+  START_JUMP_PIXELS = 40;
+  { for so many ticks the packets the player's game sent before it heard of his respawn may come in: they
+    put him back where he was }
+  LATE_TICKS = 30;
   { the keys of a respawned soldier are empty until his client sends them again (every few ticks,
     more after a lost packet): R up in these ticks after a reset is no letting go }
   R_DEAF_TICKS = 20;
@@ -141,7 +167,8 @@ const
   RESET_GAP_TICKS = 15;
   OLD_TAPE_TICKS = 10 * 60;
   { before the first move of a run (standing at the start, idling) the tape keeps this many ticks: a
-    replay starts at the first move, and an idle climber's tape does not grow to ReplayMaxMinutes }
+    replay starts at most START_DROP_TICKS before the first move, and an idle climber's tape does not
+    grow to ReplayMaxMinutes }
   IDLE_TAPE_TICKS = 2 * 60;
   { an array of the tape this much larger than it needs is made smaller (a long run is over) }
   TAPE_SHRINK_FRAMES = 8 * 60 * 60;
@@ -506,11 +533,89 @@ begin
   end;
 end;
 
+{ An armed soldier in this tick: True when his run starts. Key: he moves himself (a movement key, a tunnel or a
+  pad); Told: zs_tele moved him since the last tick. Back: so many ticks before this one are in the time of the
+  run as well: all since he left the start, without those he rested in. }
+function RunStarts(var P: TLiveClimb; Tick: LongInt; const S: TMemSoldier; Key, Told: Boolean; out Back: LongInt): Boolean;
+
+  function Off(X, Y, Pixels: Single): Boolean;
+  begin
+    Result := Sqr(S.X - X) + Sqr(S.Y - Y) > Sqr(Pixels);
+  end;
+
+var
+  Late: Boolean;
+begin
+  Late := P.HasSpawn and (Tick - P.SpawnTick <= LATE_TICKS);
+  { put somewhere else, or back at the start after a late packet (a step sideways that his speed does not
+    explain): everything counts from here }
+  if P.ArmSet and not Told and (Off(P.LastX, P.LastY, START_JUMP_PIXELS) or
+     Late and (Abs(S.X - P.SpawnX) <= START_PUSH_PIXELS) and (Abs(S.X - P.LastX) > Abs(S.VX) + START_PUSH_PIXELS)) then
+  begin
+    P.ArmSet := False;
+    P.GroundTicks := Ord(S.OnGround);
+  end;
+  P.LastX := S.X;
+  P.LastY := S.Y;
+  if not P.ArmSet then
+  begin
+    P.ArmSet := True;
+    P.ArmX := S.X;
+    P.ArmY := S.Y;
+    P.StandX := S.X;
+    P.StandY := S.Y;
+    P.Rested := False;
+    P.FallTick := 0;
+    P.Fall := 0;
+    P.LateTick := 0;
+  end;
+  { off the place he rested at: his own game, which heard of the respawn later than the server let him fall, has
+    him still in the air. A push has speed, and starts the run once no late packet can come }
+  if P.Rested and Off(P.StandX, P.StandY, START_PUSH_PIXELS) and (Late or (Sqr(S.VX) + Sqr(S.VY) < 1)) then
+  begin
+    P.Rested := False;
+    P.FallTick := Tick - P.Fall;
+  end;
+  if not P.Rested then
+  begin
+    if (P.FallTick = 0) and Off(P.StandX, P.StandY, START_PUSH_PIXELS) then
+      P.FallTick := Tick;
+    if (P.GroundTicks >= REST_TICKS) and (Sqr(S.VX) + Sqr(S.VY) < Sqr(REST_SPEED)) then
+    begin
+      P.Rested := True;
+      if P.FallTick <> 0 then
+        P.Fall := Tick - P.FallTick;
+      P.StandX := S.X;
+      P.StandY := S.Y;
+    end;
+  end;
+  if P.Rested then
+    Back := P.Fall
+  else if P.FallTick <> 0 then
+    Back := Tick - P.FallTick
+  else
+    Back := 0;
+  Result := Key or Off(P.ArmX, P.ArmY, START_DROP_PIXELS) or (not P.Rested and (Back >= START_DROP_TICKS)) or
+    (P.Rested and Off(P.StandX, P.StandY, START_PUSH_PIXELS));
+  { far from his respawn right after it: a late packet, unless he is still there when those must be over }
+  if Late and Off(P.SpawnX, P.SpawnY, START_DROP_PIXELS) then
+  begin
+    if Result and (P.LateTick = 0) then
+      P.LateTick := Tick - Back;
+    Result := False;
+  end
+  else if P.LateTick <> 0 then
+  begin
+    Back := Tick - P.LateTick;
+    Result := True;
+  end;
+end;
+
 procedure ClimbLiveFrame(Slot, Tick: LongInt; const S: TMemSoldier);
 var
   P: ^TLiveClimb;
   Playing, Asked, Tele: Boolean;
-  Keys, Mark: LongInt;
+  Keys, Mark, Back: LongInt;
 begin
   if (ClimbWant = 0) or (Slot < 1) or (Slot > 32) then
     Exit;
@@ -566,7 +671,14 @@ begin
     P^.State := ST_IDLE;
     P^.LastAlive := False;
     P^.LastKeys := Keys;
-    P^.HoldSent := True;
+    if P^.RLatched then
+    begin
+      { ResetMethod = kill: an R still held counts from the respawn on, as after any other reset }
+      P^.RDownTick := Tick;
+      P^.ResetTick := Tick;
+    end
+    else
+      P^.HoldSent := True;
     ShowOwner(Slot, False, 0);
     Exit;
   end;
@@ -575,6 +687,7 @@ begin
   begin
     P^.State := ST_ARMED;
     P^.ArmSet := False;
+    P^.HasSpawn := False;
   end;
   P^.LastAlive := True;
   { R let go long enough after a reset: the next press counts (the empty keys of a respawn are no
@@ -618,25 +731,20 @@ begin
       Send(CL_FULLRESET, Slot, Tick, 0, S.X, S.Y);
     end;
   end;
-  if (P^.State = ST_ARMED) and not P^.ArmSet then
-  begin
-    P^.ArmX := S.X;
-    P^.ArmY := S.Y;
-    P^.ArmSet := True;
-  end;
-  { a tunnel or a pad: main.pas carries it out after this frame, so an armed run starts here, where he stands
-    before the move (the start of a run is checked against the start of the map) }
+  { a tunnel or a pad: main.pas carries it out after this frame, so an armed run starts here }
   Tele := TeleFrame(Slot, Tick, S, True);
-  if (P^.State = ST_ARMED) and (Tele or (Keys and MOVE_KEYS <> 0) or
-     (Sqr(S.X - P^.ArmX) + Sqr(S.Y - P^.ArmY) > Sqr(START_PUSH_PIXELS))) then
+  if (P^.State = ST_ARMED) and RunStarts(P^, Tick, S, Tele or (Keys and MOVE_KEYS <> 0), Mark <> 0, Back) then
   begin
     P^.State := ST_RUNNING;
-    P^.RunStart := Tick;
+    P^.RunStart := Tick - Back;
+    { the checkpoints around the start are entered with the run: the next frame tells of them }
+    P^.InZones := 0;
     if P^.SaveRun then
       P^.SaveBegun := True;
-    Send(CL_START, Slot, Tick, 0, S.X, S.Y);
+    { where he was armed: the start of a run is checked against the start of the map }
+    Send(CL_START, Slot, Tick, Back, P^.ArmX, P^.ArmY);
     { the clock runs from this tick on, before the engine heard of it }
-    ShowRunStarted(Slot, Tick, True);
+    ShowRunStarted(Slot, Tick, Back, True);
   end;
   P^.LastKeys := Keys;
   ShowOwner(Slot, P^.State = ST_RUNNING, P^.RunStart);
@@ -656,7 +764,7 @@ begin
   L[Slot].SaveBegun := False;
 end;
 
-procedure ClimbLiveSpawn(Slot, Tick: LongInt);
+procedure ClimbLiveSpawn(Slot, Tick: LongInt; X, Y: Single);
 begin
   if (Slot < 1) or (Slot > 32) then
     Exit;
@@ -665,6 +773,10 @@ begin
   EndRun(L[Slot], Tick);
   L[Slot].State := ST_ARMED;
   L[Slot].ArmSet := False;
+  L[Slot].HasSpawn := True;
+  L[Slot].SpawnX := X;
+  L[Slot].SpawnY := Y;
+  L[Slot].SpawnTick := Tick;
   L[Slot].LastAlive := True;
   L[Slot].GroundTicks := 0;
   L[Slot].SpawnMark := True;
@@ -704,6 +816,7 @@ begin
   L[Slot].RUpTicks := 0;
   L[Slot].ResetTick := -RESET_GAP_TICKS;
   L[Slot].SpawnMark := False;
+  L[Slot].HasSpawn := False;
   L[Slot].InZones := 0;
   L[Slot].RunEnd := 0;
   L[Slot].SaveRun := False;

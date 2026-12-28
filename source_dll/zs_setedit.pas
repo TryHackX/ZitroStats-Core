@@ -37,7 +37,7 @@ const
   { settings.ini is read up to this size for the website (the file of the library has about 80 KB) }
   SETTINGS_MAX_BYTES = 1024 * 1024;
 
-  SETTINGS_ALLOWED: array[0..68] of TSetMeta = (
+  SETTINGS_ALLOWED: array[0..71] of TSetMeta = (
     (Section: 'Messages'; Key: 'WelcomeEnabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'WelcomeBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 0),
     (Section: 'Messages'; Key: 'InfoBroadcastMinutes'; Kind: stFloat; Lo: 0; Hi: 1440; Choices: ''; Def: '7.5'; Scope: 0),
@@ -54,6 +54,7 @@ const
     (Section: 'Messages'; Key: 'SiteWelcomeText'; Kind: stText; Lo: 0; Hi: 150; Choices: '';
       Def: 'Statistics, records, replays and messages: {url}'; Scope: 0),
     (Section: 'Messages'; Key: 'MessageNotices'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
+    (Section: 'Messages'; Key: 'StarterMapsUrl'; Kind: stText; Lo: 0; Hi: 80; Choices: ''; Def: ''; Scope: 0),
     (Section: 'HUD'; Key: 'Enabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'HUD'; Key: 'DefaultOn'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 0),
     (Section: 'HUD'; Key: 'RefreshSeconds'; Kind: stInt; Lo: 1; Hi: 60; Choices: ''; Def: '3'; Scope: 0),
@@ -97,6 +98,8 @@ const
     (Section: 'Climb'; Key: 'SaveSlots'; Kind: stInt; Lo: 1; Hi: 50; Choices: ''; Def: '10'; Scope: 1),
     (Section: 'Climb'; Key: 'TopCommand'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'map|points'; Def: 'map'; Scope: 1),
     (Section: 'Climb'; Key: 'SpawnHint'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1),
+    (Section: 'Climb'; Key: 'WelcomeMaps'; Kind: stText; Lo: 0; Hi: 500; Choices: ''; Def: ''; Scope: 1),
+    (Section: 'Climb'; Key: 'WelcomeAfterMinutes'; Kind: stInt; Lo: 0; Hi: 1440; Choices: ''; Def: '5'; Scope: 1),
     { 7.12.0: the fight log (zs_fightlog) - servers without [Climb], as [LastFight] }
     (Section: 'FightLog'; Key: 'Enabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
     (Section: 'FightLog'; Key: 'KeepDays'; Kind: stInt; Lo: 1; Hi: 365; Choices: ''; Def: '90'; Scope: 2),
@@ -229,69 +232,72 @@ begin
     9: Result := B01(C.SiteWelcome);
     10: Result := C.SiteWelcomeText;
     11: Result := B01(C.MessageNotices);
-    12: Result := B01(C.HudEnabled);
-    13: Result := B01(C.HudDefaultOn);
-    14: Result := IntToStr(C.HudRefreshSeconds);
-    15: Result := B01(C.AchievementsEnabled);
-    16: Result := B01(C.SpreesEnabled);
-    17: Result := B01(C.LastFightEnabled);
-    18: Result := B01(C.LastFightSummary);
-    19: Result := B01(C.MapVoteEnabled);
-    20: Result := IntToStr(C.MapVotePercent);
-    21: Result := IntToStr(C.MapVoteSeconds);
-    22: Result := IntToStr(C.MapVoteStarterCooldown);
-    23: Result := IntToStr(C.MapVoteMinTimeLeft);
-    24: Result := IntToStr(C.MapVoteMinPlayers);
-    25: Result := B01(C.MapVoteCountSpectators);
-    26: Result := B01(C.MapVoteAllowAnyMap);
-    27: Result := B01(C.BalanceEnabled);
-    28: Result := IntToStr(C.BalanceMinPlayers);
-    29: Result := B01(C.BalanceAssignJoins);
-    30: Result := IntToStr(C.BalanceMaxMovesPerMap);
-    31: Result := IntToStr(C.BalanceCooldownSeconds);
-    32: Result := B01(C.BalanceAnnounce);
-    33: Result := B01(C.SeasonsEnabled);
-    34: Result := C.SeasonLength;
-    35: Result := IntToStr(C.SeasonDays);
-    36: Result := IntToStr(C.SeasonMinMinutes);
-    37: Result := B01(C.IntegrityEnabled);
-    38: Result := B01(C.IntegrityFixJoinScore);
-    39: Result := B01(C.IntegrityVoidDoubleCaptures);
-    40: Result := IntToStr(C.MaxPointGive);
-    41: Result := IntToStr(C.MinPointGive);
-    42: Result := IntToStr(C.TopDisplayLinesCount);
-    43: Result := IntToStr(C.SelfkillPenalty);
-    44: Result := IntToStr(C.MinHumansForStats);
-    45: Result := B01(C.CountAbortedMatches);
-    46: Result := IntToStr(C.MinParticipationPercent);
-    47: Result := B01(C.ClimbGhost);
-    48: if C.ClimbRankedMarked then Result := 'marked' else Result := 'all';
-    49: Result := IntToStr(C.ClimbAttemptMinSeconds);
-    50: Result := IntToStr(C.ClimbAttemptMinDistance);
-    51: Result := IntToStr(C.ClimbAttemptsPerMinute);
-    52: Result := IntToStr(C.ClimbSaveSlots);
-    53: if C.ClimbTopCommand then Result := 'map' else Result := 'points';
-    54: Result := B01(C.ClimbSpawnHint);
-    55: Result := B01(C.FightLogEnabled);
-    56: Result := IntToStr(C.FightLogKeepDays);
-    57: Result := IntToStr(C.FightLogMaxSizeMB);
-    58: Result := B01(C.FightLogTeamKills);
-    59: Result := B01(C.FightLogOnlyCounted);
-    60: case C.ClimbReview of
+    12: Result := C.StarterMapsUrl;
+    13: Result := B01(C.HudEnabled);
+    14: Result := B01(C.HudDefaultOn);
+    15: Result := IntToStr(C.HudRefreshSeconds);
+    16: Result := B01(C.AchievementsEnabled);
+    17: Result := B01(C.SpreesEnabled);
+    18: Result := B01(C.LastFightEnabled);
+    19: Result := B01(C.LastFightSummary);
+    20: Result := B01(C.MapVoteEnabled);
+    21: Result := IntToStr(C.MapVotePercent);
+    22: Result := IntToStr(C.MapVoteSeconds);
+    23: Result := IntToStr(C.MapVoteStarterCooldown);
+    24: Result := IntToStr(C.MapVoteMinTimeLeft);
+    25: Result := IntToStr(C.MapVoteMinPlayers);
+    26: Result := B01(C.MapVoteCountSpectators);
+    27: Result := B01(C.MapVoteAllowAnyMap);
+    28: Result := B01(C.BalanceEnabled);
+    29: Result := IntToStr(C.BalanceMinPlayers);
+    30: Result := B01(C.BalanceAssignJoins);
+    31: Result := IntToStr(C.BalanceMaxMovesPerMap);
+    32: Result := IntToStr(C.BalanceCooldownSeconds);
+    33: Result := B01(C.BalanceAnnounce);
+    34: Result := B01(C.SeasonsEnabled);
+    35: Result := C.SeasonLength;
+    36: Result := IntToStr(C.SeasonDays);
+    37: Result := IntToStr(C.SeasonMinMinutes);
+    38: Result := B01(C.IntegrityEnabled);
+    39: Result := B01(C.IntegrityFixJoinScore);
+    40: Result := B01(C.IntegrityVoidDoubleCaptures);
+    41: Result := IntToStr(C.MaxPointGive);
+    42: Result := IntToStr(C.MinPointGive);
+    43: Result := IntToStr(C.TopDisplayLinesCount);
+    44: Result := IntToStr(C.SelfkillPenalty);
+    45: Result := IntToStr(C.MinHumansForStats);
+    46: Result := B01(C.CountAbortedMatches);
+    47: Result := IntToStr(C.MinParticipationPercent);
+    48: Result := B01(C.ClimbGhost);
+    49: if C.ClimbRankedMarked then Result := 'marked' else Result := 'all';
+    50: Result := IntToStr(C.ClimbAttemptMinSeconds);
+    51: Result := IntToStr(C.ClimbAttemptMinDistance);
+    52: Result := IntToStr(C.ClimbAttemptsPerMinute);
+    53: Result := IntToStr(C.ClimbSaveSlots);
+    54: if C.ClimbTopCommand then Result := 'map' else Result := 'points';
+    55: Result := B01(C.ClimbSpawnHint);
+    56: Result := C.ClimbWelcomeMaps;
+    57: Result := IntToStr(C.ClimbWelcomeMinutes);
+    58: Result := B01(C.FightLogEnabled);
+    59: Result := IntToStr(C.FightLogKeepDays);
+    60: Result := IntToStr(C.FightLogMaxSizeMB);
+    61: Result := B01(C.FightLogTeamKills);
+    62: Result := B01(C.FightLogOnlyCounted);
+    63: case C.ClimbReview of
           0: Result := 'off';
           2: Result := 'top3';
           3: Result := 'all';
         else
           Result := 'wr';
         end;
-    61: Result := IntToStr(C.ClimbReviewImprove);
-    62: Result := IntToStr(C.ClimbMaxStep);
-    63: Result := B01(C.ClimbTele);
-    64: Result := C.ClimbTeleKey;
-    65: Result := IntToStr(C.ClimbTeleWindow);
-    66: Result := IntToStr(C.ClimbTeleRetryTicks);
-    67: Result := IntToStr(C.ClimbTeleCmdSeconds);
-    68: Result := IntToStr(C.ClimbTeleTextLayers);
+    64: Result := IntToStr(C.ClimbReviewImprove);
+    65: Result := IntToStr(C.ClimbMaxStep);
+    66: Result := B01(C.ClimbTele);
+    67: Result := C.ClimbTeleKey;
+    68: Result := IntToStr(C.ClimbTeleWindow);
+    69: Result := IntToStr(C.ClimbTeleRetryTicks);
+    70: Result := IntToStr(C.ClimbTeleCmdSeconds);
+    71: Result := IntToStr(C.ClimbTeleTextLayers);
   else
     Result := '';
   end;

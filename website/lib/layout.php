@@ -52,14 +52,23 @@ function site_stylesheets(): void
 {
     $icons = active_icons();
     $font = $icons ? base_path().'index.php?p=iconfont&v='.$icons['hash'] : base_path().'assets/fa-solid-900.woff2';
+    echo '<link rel="icon" href="'.h(asset('icon.svg')).'" type="image/svg+xml">';
     echo '<link rel="preload" href="'.h($font).'" as="font" type="font/woff2" crossorigin>';
     echo '<link rel="stylesheet" href="'.h(asset('fontawesome.min.css')).'">';
     echo '<link rel="stylesheet" href="'.h(asset('style.css')).'">';
-    // 7.6.0: the editor, the texts of players, the comments, the messages and the friends
+    // the editor, the texts of players, the comments, the messages and the friends
     if (talk_ready()) echo '<link rel="stylesheet" href="'.h(asset('social.css')).'">';
-    // 7.5.1: without JavaScript the confirmations of the panel stay in their forms
+    // without JavaScript the confirmations of the panel stay in their forms
     echo '<noscript><link rel="stylesheet" href="'.h(asset('noscript.css')).'"></noscript>';
     if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
+}
+
+// What a browser may keep of the page: nothing with a session (it is personal), of a sign-in and of an error (a refusal
+// would show again after its time), else a minute - the statistics change once a minute.
+function page_cache(): string
+{
+    return session_status() === PHP_SESSION_ACTIVE || (int) http_response_code() >= 400 || in_array(get_str('p'), ['login', 'admin', 'account'], true)
+        ? 'private, no-store' : 'private, max-age=60';
 }
 
 function page_head(string $title, string $active = '', string $description = '', array $canonical = [], string $previewMap = ''): void
@@ -92,11 +101,11 @@ function page_head(string $title, string $active = '', string $description = '',
     // "All maps" only where an admin turned it on (lib/allmaps.php) and for whom it is meant
     $shown = all_servers_view() ? array_keys(selected_servers()) : [server_id()];
     if (!array_filter($shown, static fn($id): bool => allmaps_visible((int) $id))) unset($nav['allmaps']);
-    // 7.5.0: the players' lists of maps (lib/lists.php); the groups of the menu put it after "All maps"
+    // the players' lists of maps (lib/lists.php); the groups of the menu put it after "All maps"
     if (lists_on()) $nav['lists'] = [t('ml_nav'), url(['p'=>'lists'])];
     $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
     // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them his requests
-    // while the players may ask for maps (7.12.2: their own page, pages/my-requests.php)
+    // while the players may ask for maps (their own page, pages/my-requests.php)
     $counts = [];
     if (community_viewer() !== null && notifications_ready()) {
         $nav['notifications'] = [t('nt_title'), url(['p'=>'notifications'])];
@@ -104,11 +113,9 @@ function page_head(string $title, string $active = '', string $description = '',
     } elseif (community_viewer() !== null && requests_offered()) {
         $nav['notifications'] = [t('req_mine'), url(['p'=>'requests'])];
     }
-    // moderators and admins: the moderation of ratings (lib/community.php) and the requests they may decide; 7.6.0: and
-    // the open reports of comments and messages (the link opens the queue that waits). 7.15.1: every queue that waits for
-    // a decision, in the order of the moderation's menu: the ratings the detection held, the requests, the reports, the
-    // runs while the moderators decide them, the comments with links to other sites (not the comments of the
-    // pre-moderation: their count stays in the menu)
+    // moderators and admins: every queue that waits for a decision (the link opens it), in the order of the moderation's
+    // menu: the ratings the detection held, the requests, the reports, the runs while the moderators decide them, the
+    // comments with links to other sites (not the comments of the pre-moderation: their count stays in the menu)
     if (community_can_moderate()) {
         $queues = ['held'=>(int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held'"), 'requests'=>requests_open_count(),
             'creports'=>reports_open_count(), 'runs'=>run_mod_on() ? run_mod_count() : 0, 'comments'=>comments_links_waiting()];
@@ -119,26 +126,21 @@ function page_head(string $title, string $active = '', string $description = '',
     if (is_admin()) {
         $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
     }
-    // 7.6.0: the messages of a signed-in player (lib/messages.php), the unread ones counted
+    // the messages of a signed-in player (lib/messages.php), the unread ones counted
     if (community_viewer() !== null && talk_ready() && people_messages_on() && function_exists('messages_unread_count')) {
         $nav['messages'] = [t('pm_nav'), url(['p'=>'messages'])];
         $counts['messages'] = [messages_unread_count(), 'pm_unread'];
     }
     header('Content-Type: text/html; charset=utf-8');
     $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
-    if ($hasVoteForm || session_status() === PHP_SESSION_ACTIVE || in_array(get_str('p'),['maps','login','admin','account'],true)) {
-        header('Cache-Control: private, no-store');
-    } else {
-        // a guest without a session: the browser may keep the page a minute (the statistics change once a minute);
-        // a new language cookie or a sign-in asks again
-        header('Cache-Control: private, max-age=60');
-        header('Vary: Cookie', false);
-    }
+    header('Cache-Control: ' . page_cache());
+    // another language or a sign-in asks again
+    header('Vary: Cookie, Accept-Language', false);
     echo '<!doctype html><html lang="' . h(lang()) . '" data-theme="'.h(site_theme()).'"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
     echo '<title>' . h($title === '' ? $site : $title . ' - ' . $site) . '</title>';
     if ($description !== '') {
-        echo '<meta property="og:title" content="' . h($title) . '"><meta property="og:description" content="' . h($description) . '">'
+        echo '<meta property="og:title" content="' . h($title === '' ? $site : $title) . '"><meta property="og:description" content="' . h($description) . '">'
             . '<meta property="og:type" content="website"><meta property="og:site_name" content="' . h($site) . '">';
         $base = rtrim((string) cfg('public_base_url', ''), '/');
         if ($canonical && preg_match('~^https?://~i', $base)) {
@@ -153,11 +155,11 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     site_stylesheets();
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
-    // 7.6.0: the editor, the comments, the messages, the friends and the pulse of the badges (after app.js: it uses its
+    // the editor, the comments, the messages, the friends and the pulse of the badges (after app.js: it uses its
     // dialogs and notes)
     if (talk_ready()) echo '<script src="' . h(asset('social.js')) . '" defer></script>';
     echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"'.(sec_tips_on() ? ' data-sec-tip="1" data-sec-label="'.h(t('sec_view_toggle')).'"' : '').'><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
-    // 7.6.0: the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
+    // the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
     if (talk_ready()) echo '<script type="application/json" id="soc-data">' . json_encode(social_script_data(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . '</script>';
     // the live map is a part of the server's page: its menu entry is the server's
     if ($active === 'live') $active = 'server';
@@ -216,7 +218,7 @@ function page_head(string $title, string $active = '', string $description = '',
     }
     // Long public rankings and replay pages can now load alongside another tab in the same session.
     if (session_status() === PHP_SESSION_ACTIVE && !in_array(get_str('p'),['login','logout','admin','account'],true)) {
-        // Save the token before releasing the guest session lock (7.6.0: a signed-in player has forms on many pages)
+        // Save the token before releasing the guest session lock (a signed-in player has forms on many pages)
         if ($hasVoteForm || is_admin() || (talk_ready() && community_viewer() !== null)) csrf_token();
         session_write_close();
     }
@@ -224,9 +226,9 @@ function page_head(string $title, string $active = '', string $description = '',
 
 function page_foot(): void
 {
-    // 7.5.0: what the followed players did is looked for after this page went out (lib/follows.php)
+    // what the followed players did is looked for after this page went out (lib/follows.php)
     follows_scan_later();
-    // 7.8.0: the maps that came into and went out of the rotations, at most once a minute (lib/notify_events.php)
+    // the maps that came into and went out of the rotations, at most once a minute (lib/notify_events.php)
     if (function_exists('rotation_watch_later')) rotation_watch_later();
     $other = lang() === 'pl' ? 'en' : 'pl';
     $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
@@ -237,8 +239,9 @@ function page_foot(): void
     $repo = 'https://github.com/TryHackX/ZitroStats-Core';
     echo '<span class="foot-credits"><strong>ZitroStats v'.h(ZS_WEB_VERSION).'</strong> · © 2026 <a href="'.$repo.'">TryHackX</a>'
         .' · <a href="'.$repo.'">GitHub</a> · <a href="'.$repo.'/blob/HEAD/LICENSE">'.h(t('mit_license')).'</a></span>';
-    // 7.10.0: what the game servers and the website keep about the players (pages/privacy.php)
-    echo '<span class="foot-links"><a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_privacy_title')) . '</a> &middot; <a href="'
+    echo '<span class="foot-links">' . (start_server() === null ? '' : '<a href="' . h(url(['p' => 'start'])) . '">' . h(t('start_title')) . '</a> &middot; ');
+    // what the game servers and the website keep about the players (pages/privacy.php)
+    echo '<a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_privacy_title')) . '</a> &middot; <a href="'
         . h(base_path() . 'index.php?' . http_build_query($q)) . '">' . ($other === 'pl' ? 'Polski' : 'English') . '</a>';
     if (is_admin()) {
         echo ' &middot; ' . h(admin_name()) . ' <form method="post" action="' . h(url(['p' => 'logout'])) . '" class="inline">'
@@ -317,16 +320,16 @@ function replay_labels(): array
         'all' => t('rp_all'), 'download' => t('rp_download'), 'follow_this' => t('rp_follow_this'),
         'timeline' => t('rp_timeline'), 'moment' => t('rp_moment'), 'zoomIn' => t('rp_zoomin'), 'zoomOut' => t('rp_zoomout'), 'zoomReset'=>t('zoom_reset'),
         'copied' => t('rp_copied'), 'manualCopy' => t('rp_manual_copy'),
-        'paths' => t('rp_paths'), 'paths_hint' => t('rp_paths_hint'), 'lines' => t('rp_lines'), 'lines_hint' => t('rp_lines_hint'), 'canvas' => t('rp_canvas'),
+        'paths' => t('rp_paths'), 'paths_hint' => t('rp_paths_hint'), 'lines' => t('rp_lines'), 'lines_hint' => t('rp_lines_hint'), 'canvas' => t('rp_canvas'), 'canvas_live' => t('rp_canvas_live'),
         'hideControls' => t('rp_hide_controls'), 'showControls' => t('rp_show_controls'),
         'worldPending' => t('rp_world_pending'), 'worldUnavailable' => t('rp_world_unavailable'),
         'objects' => t('rp_objects'), 'obj_spawns' => t('obj_spawns'), 'obj_flags' => t('obj_flags'), 'obj_medkits' => t('obj_medkits'),
         'obj_grenades' => t('obj_grenades'), 'obj_clusters' => t('obj_clusters'), 'obj_bonuses' => t('obj_bonuses'), 'obj_bow' => t('obj_bow'),
         'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'), 'keys' => t('rp_keys'),
-        // 7.5.4: the map's weather (lang_754w.php), by the number of the map file (1 rain, 2 sandstorm, 3 snow)
+        // the map's weather (lang_754w.php), by the number of the map file (1 rain, 2 sandstorm, 3 snow)
         'weather' => t('rp_weather'), 'weather_1' => t('rp_weather_rain'), 'weather_2' => t('rp_weather_sandstorm'),
         'weather_3' => t('rp_weather_snow'),
-        // 7.13.0: the teleports and launch pads (lang_7130.php): the group of "Objects" and the hint over an object
+        // the teleports and launch pads (lang_7130.php): the group of "Objects" and the hint over an object
         'obj_teles' => t('obj_teles'), 'tele_tunnel' => t('tle_tip_tunnel'), 'tele_pad' => t('tle_tip_pad'), 'tele_key' => t('tle_tip_key'),
         'tele_auto' => t('tle_tip_auto'), 'tele_arm' => t('tle_tip_arm'), 'tele_k' => t('tle_tip_k'), 'tele_set' => t('tle_tip_set'),
         'tele_mul' => t('tle_tip_mul'), 'tele_boost' => t('tle_tip_boost'),

@@ -231,8 +231,8 @@ $prefixes = [
 preg_match_all("/\\\$w\[\] = \['([a-z_0-9]+)'/", (string) file_get_contents(AFT_ROOT . '/website/lib/antifake.php'), $wm);
 $prefixes['af_warn_*'] = array_values(array_unique($wm[1]));
 check(in_array('site_pending', $prefixes['af_warn_*'], true), 'the warnings include site_pending (decision 0)');
-// a text that keeps its placeholder for a script (the countdown)
-$template = ['af_reveal_left'];
+// a text that keeps its placeholder for a script: the countdown, and the teleports of the map view (replay_labels)
+$template = static fn(string $k): bool => $k === 'af_reveal_left' || preg_match('/^tle_(tip|event)_/', $k) === 1;
 $keys = 0;
 foreach (['pages/antifake.php', 'pages/admin.php', 'lib/layout.php', 'pages/antifake_settings.php', 'lib/antifake_requests.php'] as $file) {
     foreach ($calls(AFT_ROOT . '/website/' . $file) as [$key, $argc, $spread]) {
@@ -242,7 +242,7 @@ foreach (['pages/antifake.php', 'pages/admin.php', 'lib/layout.php', 'pages/anti
                 if (!isset($all[$l][$k])) throw new RuntimeException("$file: missing $l word $k");
                 $need = $placeholders($all[$l][$k]);
                 if (!$spread && $argc > 0 && $need > $argc) throw new RuntimeException("$file: $k ($l) needs $need arguments, the call gives $argc");
-                if (!$spread && $argc === 0 && $need > 0 && !in_array($k, $template, true)) throw new RuntimeException("$file: $k ($l) is shown with its placeholder");
+                if (!$spread && $argc === 0 && $need > 0 && !$template($k)) throw new RuntimeException("$file: $k ($l) is shown with its placeholder");
             }
             $keys++;
         }
@@ -303,11 +303,11 @@ $token = af_search_put('198.18.43.68', 'address', 75, true);
 same(true, af_search_get($token)['entry'] ?? null, 'the session keeps where the phrase came from');
 check(empty(af_search_get(af_search_put('198.18.43.68', 'address'))['entry']), 'a typed phrase is no entry of a card');
 $GLOBALS['aft_admin'] = false;
-$pageSrc = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
+$pageSrc = aft_source(AFT_ROOT . '/website/pages/antifake.php');
 check(str_contains($pageSrc, "af_search_put(\$value, \$k, 75, true)"), 'who else marks its phrase as an entry of a card');
 check(!str_contains($pageSrc, "h((string) (\$search['q'] ?? ''))"), 'the search field never prints the stored phrase as it is');
 // audit AM1-05: the consent hint of the panel is the command of the unit (its user, its file of the worker)
-$unitSrc = (string) file_get_contents(AFT_ROOT . '/website/tools/zitrostats-antifake.service');
+$unitSrc = aft_source(AFT_ROOT . '/website/tools/zitrostats-antifake.service');
 preg_match('/^User=(\S+)$/m', $unitSrc, $um);
 preg_match('/^Environment=ZS_AF_WORKER_CONFIG=(\S+)$/m', $unitSrc, $cm);
 check(isset($um[1], $cm[1]) && str_contains($pageSrc, "'sudo -u {$um[1]} env ZS_AF_WORKER_CONFIG={$cm[1]} php '") && !str_contains($pageSrc, 'antifake-worker.json'),

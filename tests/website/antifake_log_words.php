@@ -13,7 +13,7 @@ $GLOBALS['ZS_LANG'] = 'pl';
 function h($s): string { return htmlspecialchars((string) $s, ENT_QUOTES); }
 function af_game_now(): int { return (int) af_unix('2026-12-15 20:00:00'); }
 function af_today(): string { return '2026-12-15'; }
-$src = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
+$src = aft_source(AFT_ROOT . '/website/pages/antifake.php');
 foreach (['af_log_detail', 'af_th_tip', 'af_when_day', 'af_when', 'af_days_cell'] as $fn) {
     check(preg_match('/\nfunction ' . $fn . '\(.*?\n}\n/s', $src, $m) === 1, "$fn is in pages/antifake.php");
     eval($m[0]);

@@ -302,6 +302,13 @@ begin
   Check('a failed ZS_Init sets the fallback handlers before it leaves', (Pos('@HandleCommandDown', Body) > 0) and
     (Pos('@HandleClockDown', Body) > 0) and (Pos('@HandleCommandDown', Body) < Pos('Exit;', Body)));
 
+  { a capture in SAVE mode: the place of the last save goes before the respawn, so the player stands at the start }
+  Body := Between(MainPas, 'procedure HandleFlagScore(', 'function OnVoteKickStart(');
+  Check('main.pas: a capture respawns at the start, not at the last save',
+    (Pos('ClimbOwnOn[ID] := False;', Body) > 0) and
+    (Pos('SetClimbSpawnFor(ID);', Body) > Pos('ClimbOwnOn[ID] := False;', Body)) and
+    (Pos('ClimbRespawn(Player, ClimbFlags);', Body) > Pos('SetClimbSpawnFor(ID);', Body)));
+
   { ZSS-05: only the second copy of an admin's command (OnCommand, then OnAdminCommand) is answered
     from the first; two commands of the same length in one tick both reach the library }
   Check('main.pas: CommandHash as tested here', Pos('    H := (H mod 1000003) * 31 + Ord(S[i]);', MainPas) > 0);

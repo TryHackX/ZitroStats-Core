@@ -62,24 +62,69 @@ function upload_review_maps(array $review): array
     return $out ?: [['', $status === 'pending' ? 'pending' : 'rejected']];
 }
 
+// a map of a package that did not get in: a moderator left it out, or the check refused the package
+const UPLOAD_REFUSED = ['rejected', 'failed'];
+
+// how many of the maps did not get in
+function upload_refused_maps(array $maps): int
+{
+    return count(array_filter($maps, static fn(array $m): bool => in_array($m[1], UPLOAD_REFUSED, true)));
+}
+
 // The packages of the member $ownerHex (on $sid, or on every server with 0), newest first: [[server, package,
-// time, [[map, state]]]], and the number of maps in each state.
-function uploads_of(string $ownerHex, int $sid = 0, int $limit = 60): array
+// time, [[map, state]]]], and the number of maps in each state. Without what the member took off the list
+// (uploads_hide); $public: the list on the profile everybody sees, without the refused maps.
+function uploads_of(string $ownerHex, int $sid = 0, int $limit = 60, bool $public = false): array
 {
     $counts = array_fill_keys(UPLOAD_STATES, 0);
     if (!uploads_ready() || !preg_match('/^[a-f0-9]{64}$/Di', $ownerHex)) return [[], $counts];
-    $rows = rows('SELECT id, server_id, created FROM zs_web_uploads WHERE owner=UNHEX(?)' . ($sid ? ' AND server_id=?' : '')
-        . ' ORDER BY created DESC LIMIT ' . max(1, min(200, $limit)), $sid ? [$ownerHex, $sid] : [$ownerHex]);
+    $limit = max(1, min(200, $limit));
+    // the state of a package stands in its review, not in the table: the public list reads some more to fill its lines
+    $marks = uploads_hidden_ready();
+    $rows = rows('SELECT id, server_id, created' . ($marks ? ', hidden' : '') . ' FROM zs_web_uploads WHERE owner=UNHEX(?)' . ($sid ? ' AND server_id=?' : '')
+        . ($marks ? ' AND hidden<>1' : '') . ' ORDER BY created DESC LIMIT ' . ($public ? min(200, $limit * 3) : $limit),
+        $sid ? [$ownerHex, $sid] : [$ownerHex]);
     $out = [];
     foreach ($rows as $r) {
+        if (count($out) >= $limit) break;
         $server = (int) $r['server_id'];
         $dir = rotation_dir($server);
         if (!$dir) continue;
         $maps = upload_maps($dir, (string) $r['id']);
+        if ($public || (int) ($r['hidden'] ?? 0) === 2) $maps = array_values(array_filter($maps, static fn(array $m): bool => !in_array($m[1], UPLOAD_REFUSED, true)));
+        if (!$maps) continue;
         foreach ($maps as [, $state]) ++$counts[$state];
         $out[] = [$server, (string) $r['id'], (int) $r['created'], $maps];
     }
     return [$out, $counts];
+}
+
+function uploads_hidden_ready(): bool
+{
+    static $ready = null;
+    return $ready ??= uploads_ready() && has_column('zs_web_uploads', 'hidden');
+}
+
+// the packages on the member's own list (the number beside the tab)
+function uploads_count(string $ownerHex): int
+{
+    return (int) val('SELECT COUNT(*) FROM zs_web_uploads WHERE owner=UNHEX(?)' . (uploads_hidden_ready() ? ' AND hidden<>1' : ''), [$ownerHex]);
+}
+
+// Takes the refused maps off the member's own list: $id names one package, 'all' every one. A package nothing of which
+// got in or waits goes whole (hidden 1), of another one only the refused maps go (hidden 2). The moderators keep seeing
+// who sent it (uploads_senders). Returns how many maps went.
+function uploads_hide(string $ownerHex, string $id): int
+{
+    if (!uploads_hidden_ready() || ($id !== 'all' && !preg_match('/^[a-f0-9]{32}$/D', $id))) return 0;
+    $n = 0;
+    foreach (uploads_of($ownerHex, 0, 200)[0] as [, $package, , $maps]) {
+        $refused = upload_refused_maps($maps);
+        if ($refused === 0 || ($id !== 'all' && $id !== $package)) continue;
+        $n += $refused * q('UPDATE zs_web_uploads SET hidden=? WHERE id=? AND owner=UNHEX(?) AND hidden=0',
+            [$refused === count($maps) ? 1 : 2, $package, $ownerHex])->rowCount();
+    }
+    return $n;
 }
 
 // The senders of packages for the panel (Admin -> Map submissions): [id => [name, link, created]]; a package sent
@@ -108,22 +153,39 @@ function upload_state_badge(string $state): string
 }
 
 // The member's maps as a table: the map (a link to its page once it is on the server), the server, its state and
-// the day; $servers: show the server's column.
-function uploads_table(array $packages, bool $servers): string
+// the day; $servers: show the server's column; $action: the address of the member's own page, whose table has a button
+// that takes the refused maps of a package off the list (in the line of the first of them).
+function uploads_table(array $packages, bool $servers, string $action = ''): string
 {
     $names = registered_servers();
+    $buttons = $action !== '' && array_filter($packages, static fn(array $p): bool => upload_refused_maps($p[3]) > 0) !== [];
     $html = '<div class="scroll"><table class="list stack-sm uploads-table"><thead><tr><th>' . h(t('map')) . '</th>'
-        . ($servers ? '<th>' . h(t('nav_server')) . '</th>' : '') . '<th>' . h(t('up_state')) . '</th><th class="r">' . h(t('up_sent')) . '</th></tr></thead><tbody>';
+        . ($servers ? '<th>' . h(t('nav_server')) . '</th>' : '') . '<th>' . h(t('up_state')) . '</th><th class="r">' . h(t('up_sent')) . '</th>'
+        . ($buttons ? '<th class="row-actions"><span class="sr-only">' . h(t('up_hide')) . '</span></th>' : '') . '</tr></thead><tbody>';
     foreach ($packages as [$sid, $id, $created, $maps]) {
+        $refused = $buttons ? upload_refused_maps($maps) : 0;
+        $button = $refused > 0 ? upload_hide_form($action, $id, t('up_hide'), $refused, $refused < count($maps)) : '';
         foreach ($maps as [$name, $state]) {
             $cell = $name === ''
                 ? '<span class="dim">' . h(t('up_package', substr($id, 0, 8))) . '</span>'
                 : (in_array($state, ['rotation', 'files'], true) ? '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name])) . '">' . h($name) . '</a>' : h($name));
             $html .= '<tr><td class="cell-main">' . $cell . '</td>' . ($servers ? '<td>' . h($names[$sid]['name'] ?? '#' . $sid) . '</td>' : '')
-                . '<td>' . upload_state_badge($state) . '</td><td class="r dim nowrap">' . h(date('Y-m-d', $created)) . '</td></tr>';
+                . '<td>' . upload_state_badge($state) . '</td><td class="r dim nowrap">' . h(date('Y-m-d', $created)) . '</td>'
+                . ($buttons ? '<td class="row-actions">' . (in_array($state, UPLOAD_REFUSED, true) ? $button : '') . '</td>' : '') . '</tr>';
+            if (in_array($state, UPLOAD_REFUSED, true)) $button = '';
         }
     }
     return $html . '</tbody></table></div>';
+}
+
+// the button that takes the $n refused maps of a package ($id), or of all of them ('all'), off the member's own list;
+// $part: other maps of the package stay
+function upload_hide_form(string $action, string $id, string $label, int $n, bool $part = false): string
+{
+    $all = $id === 'all';
+    return '<form method="post" class="inline" action="' . h($action) . '"' . ($all ? ' data-safe data-confirm="' . h(t('up_hide_all_q', $n)) . '"' : '') . '>'
+        . csrf_field() . '<input type="hidden" name="action" value="uploadhide"><button name="package" value="' . h($id) . '"'
+        . ($all ? '' : ' title="' . h(t($part ? 'up_hide_tip_part' : 'up_hide_tip', $n)) . '"') . '>' . site_icon('delete') . h($label) . '</button></form>';
 }
 
 // the numbers of the member's maps as small tiles (only the states that have any)

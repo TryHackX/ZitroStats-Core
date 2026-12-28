@@ -1,6 +1,6 @@
-# ZitroStats 7.17.0 - Statistics reference
+# ZitroStats 7.18.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.17.0 collects, how the code counts it and where it is shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.18.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -111,7 +111,7 @@ A few things are counted even while statistics are off: spectator time, the play
 
 | Command or output | What it shows | Game modes / mode-dependent parts |
 | :--- | :--- | :--- |
-| `!zitro`, `!help`, `!info`, `!credits`, `!autor`, `!tworca` | Commands and arguments for this server. `!zitro all` opens the extended list on Climb. | The list follows the configured game mode, active features and admin permissions. Climb with combat tracking enabled also shows combat commands in the full list. |
+| `!zitro`, `!help`, `!info`, `!credits`, `!autor`, `!tworca` | The commands by topic on one screen. `!zitro <topic or word> [pg]`: the commands for it with a sentence each; `!zitro <command>`: one command with an example, its other names and its letters; `!zitro all [pg]` or `!zitro <pg>`: every command. | Only the commands of the game mode, of the features that are on and of who asks (an admin, a player without Steam). On Climb the topics of the run come first; the combat commands are there only when Climb counts combat. |
 | `!checkmessages`, `!newmessages` | New private messages of the website: how many, from whom and where to read them. | Every mode; needs MySQL and the tables of the website of 7.6.0, the address from `[Messages] WebsiteUrl`. |
 | `!reginfo` | Account and sign-in instructions. | Steam and HWID sessions get their own guidance. Recovery commands appear when e-mail is enabled. |
 | `!stats [p]`, `!statsi <pos>` | Main profile. | Climb shows climb points, maps, records, attempts and finishes. Combat modes show team and objective rows where applicable. Survival, Friendly Fire and the bow affect the combat rows. |
@@ -136,8 +136,10 @@ A few things are counted even while statistics are off: spectator time, the play
 | `!top <metrics>`, `!topby <metrics> [pg]` | Ranking by up to 5 metrics. | `rating`, `tier`, `skill`, `mmr`, `glicko`, `openskill` use the current mode or family. |
 | `!topo`, `!toponline` | Players on the server, by points. | none |
 | `!topday`, `!topweek`, `!topmonth` `[pg]` | Best players of the day, ISO week, month. | none |
+| `!topdayby`, `!topweekby`, `!topmonthby` `<metrics> [pg]`, also `!topday <metrics>` ... | The same lists by up to 5 metrics of the period. | Fights: `points`, `kills`, `deaths`, `kdr`, `hs`, `caps`, `wins`, `time`, `pace`; on Climb without combat `points`, `maps`, `finishes`, `records`, `time`. |
 | `!topskill [pg]`, `!toprating` | Rating list of the current family. | Family from the current mode; with `RankingSystem = elo` the MMR list. |
-| `!topseason [id]`, `!seasons [pg]` | Season standings and archive. | Needs `[Seasons] Enabled`. |
+| `!topseason [season] [pg]`, `!seasons [pg]` | Season standings and archive. | Needs `[Seasons] Enabled`. |
+| `!topseasonby [#season] <metrics> [pg]`, also `!topseason [season] <metrics>` | A season by up to 5 metrics, the running or an archived one. | The metrics of `!topdayby` without `hs`; on every Climb server those of climbing, in an archived season `points` and `maps`. |
 | `!zs_search <text>`; admins: `/zs_search`, `/searcha` | Account search. | none |
 | `!v`, `!vote`, `!nextmap`, `!lastmap`, `!randommap`, `!map [map]`, `!votemap`, `/votemap` | The map vote: vote yes, or start one. | Needs `[MapVote] Enabled`; a command switched off in `[MapVote]` gets no answer. |
 | `!maps [pg\|map]`, `!allmaps [pg\|map]`, `!searchmap <part> [pg]` | The maps list with the next and the last map; every map of the maps folder (with a map, both open at the page that has it); the maps of both whose name holds a text. | `[MapVote] Enabled` |
@@ -168,12 +170,12 @@ A few things are counted even while statistics are off: spectator time, the play
 | `/zs_status` | Library status; with `score guard:` the points and captures the guard took back (see `integrity.log`). | admins |
 | `stats.json` | Website export: top players, maps, weapons, seasons. | `server.mode` names the current mode. |
 | `players.json` | Every account with detailed statistics. | none |
-| Webhooks | Events `export`, `match`, `season`, `record`. | `match`: team scores and winner only in team modes. |
+| Webhooks | Events `export`, `match`, `season`, `record`, `players`. | `match`: team scores and winner only in team modes. |
 | MySQL | The mirror: tables `zs_players`, `zs_maps`, `zs_server`. One database for every server: the tables `zs_db_*`. | With `[MySQL] Engine = mirror` or `mysql`. |
 | Developer API | 40 StatIDs and helper functions for other scripts. | StatIDs 4, 35, 36 and 39 depend on the current mode. |
-| Logs | `balance.log` (daily balance), `suspicious.log`, `audit.log`, `teambalance.log` (decisions of the team balance), `teambalance-history.log` (matches recorded for tuning), `integrity.log` (what the score guard took back). | none |
+| Logs | `balance.log` (daily balance), `suspicious.log`, `audit.log`, `teambalance.log` (decisions of the team balance), `teambalance-history.log` (matches recorded for tuning), `integrity.log` (what the score guard took back), `short-visits.log` (visits shorter than 3 minutes: `<mode> \| <map> \| <n> s \| <how far: joined, chose a team, spawned, moved, started a run with its attempts> \| others in teams: <n> \| <left, left at a map change, kicked> \| <name>`, and `<mode> \| back after <n> min \| <name>` within 10 minutes; `[General] ShortVisitDays`, 0 = off). | none |
 
-Lists that go through every account (`!topby`, `!top <metrics>`, `!topday`/`week`/`month`, `!zs_search`, `!server`, `!serverweapons`, `!serverweaponsby`, `!serverwep`, `!topweapons`, `!topweaponsby`, `!topmapsby`, `!topskill` with `elo`, and `!topo` on a climb server that does not count combat), and `!maprivals`, `!mapweapstats` and `!mapwep`, which go through every record of a map, are limited to one per `[Commands] HeavyCooldownSeconds` (5) per player and three per second on the whole server; admins have no per-player limit, and the admins on the server have one more list a second that no player can take (the server console has no limit). A page of such a list (`/zs_next`, `/zs_prev`, `/zs_page`, `/zs_first`, `/zs_end`) and a name looked for in every account (a player not on the server, by a part of his name) wait `[Commands] SearchCooldownSeconds` (2) per player (`Please wait <n> s before the next search or page.`) and count toward the three a second; a name no account has is remembered for 10 seconds and answered at once. A player on the server, an exact account name and an `#id` cost nothing. `!topby`, `!topmapsby` and `!topweaponsby` without any metric show their help without counting. A player whose earlier answers still wait to be sent (300 lines or more) gets `Wait a moment - your last answers are still being sent.` instead of a new answer.
+Lists that go through every account (`!topby`, `!top <metrics>`, `!topday`/`week`/`month`, `!topdayby`/`weekby`/`monthby`/`seasonby`, `!zs_search`, `!server`, `!serverweapons`, `!serverweaponsby`, `!serverwep`, `!topweapons`, `!topweaponsby`, `!topmapsby`, `!topskill` with `elo`, and `!topo` on a climb server that does not count combat), and `!maprivals`, `!mapweapstats` and `!mapwep`, which go through every record of a map, are limited to one per `[Commands] HeavyCooldownSeconds` (5) per player and three per second on the whole server; admins have no per-player limit, and the admins on the server have one more list a second that no player can take (the server console has no limit). A page of such a list (`/zs_next`, `/zs_prev`, `/zs_page`, `/zs_first`, `/zs_end`) and a name looked for in every account (a player not on the server, by a part of his name) wait `[Commands] SearchCooldownSeconds` (2) per player (`Please wait <n> s before the next search or page.`) and count toward the three a second; a name no account has is remembered for 10 seconds and answered at once. A player on the server, an exact account name and an `#id` cost nothing. `!topby`, `!topdayby` and the others of its kind, `!topmapsby` and `!topweaponsby` without any metric show their help without counting. A player whose earlier answers still wait to be sent (300 lines or more) gets `Wait a moment - your last answers are still being sent.` instead of a new answer.
 
 ---
 
@@ -874,6 +876,26 @@ Header: `Top Today`, `Top This Week` or `Top This Month` `[Page p/P] (N players)
 
 On a Climb server that does not count combat (`[Climb] CountCombatStats = 0`, since 7.9.0) the three commands list the climbers instead: header `Top Climbers Today`, `Top Climbers This Week` or `Top Climbers This Month` `[Page p/P] (N players)`, the rows of `!topseason` on Climb with the points of the runs approved since the start of the day, of the week (Monday) or of the month, counted as a season counts them, then the line `The points of the approved runs of the <day|week|month>, counted as !topseason counts a season.`; `No approved climb run <today|this week|this month> yet: !mapday has the best times of the day, !recent the last bests.` when there is none.
 
+**By metrics** (`!topdayby`, `!topweekby`, `!topmonthby` `<metrics> [pg]`; `!topday <metrics>`, `!topweek <metrics>` and `!topmonth <metrics>` are the same, while a number alone stays the page): header `Top Today by <M1>, <M2> ... [Page p/P] (N players)`, on a Climb server that does not count combat `Top Climbers Today by ...`.
+
+- The same candidates, columns and pages as the plain list. `pace` has a column in a mode with captures too (`K/h`; a list by it shows one decimal), and on Climb `Finishes`, `Records` and `Time` are always there.
+- Up to 5 metrics, separated by space, comma or semicolon; a trailing number is the page. Sorted by the first metric, the highest value first, ties by the next ones, then by the points of the period.
+- The metrics have the names of [Player metrics](#player-metrics-topby), the other names included, but count the period only:
+
+| Metric | What it counts in the period |
+| :--- | :--- |
+| `points` | The points change (on Climb the climb points of the period). |
+| `kills`, `deaths`, `hs`, `caps`, `wins`, `time` | The columns of the plain list (`hs` = headshot kills). |
+| `kdr` | Kills / max(1, deaths); `-` and listed last with fewer than 20 kills and deaths together. |
+| `pace` | Kills per hour of play; `-` and listed last with less than 10 minutes of play. |
+| `maps` (Climb) | Map / mode results: every map once in each mode (PURE, SAVE, COOP) it was finished in. |
+| `finishes` (Climb), also `caps`, `runs` | Approved finishes on the maps that give points; a COOP run counts for every member of the squad. |
+| `records` (Climb) | Those of the runs that set a record when they were made. |
+| `time` (Climb) | The time of those runs together. |
+
+- `[Commands] MinSamplePercent` scales the two minimums as in [Minimum samples](#minimum-samples), and the note under the list is the one of `!topby`.
+- A metric this list does not have is left out by name with the reason: `[Note] Left out: acc (all time only: !topby), finishes (climb servers only)`. A word that is no metric is named as in `!topby` (`[Note] Ignored unknown metric(s): ...`). With no metric left the answer is `No valid metric given.` and the short help, which `!topdayby` alone or with `help` shows too: the metrics of this server and an example.
+
 ### !topskill
 
 `!topskill [pg]` (`!toprating`) uses the family of the current mode.
@@ -911,6 +933,13 @@ Seasons run when `[Seasons] Enabled = 1`: a calendar month (`Length = monthly`) 
 | `Time` | Season play time. |
 
 After the list: `Past seasons: !topseason <first-last>` when archives exist.
+
+**By metrics** (`!topseasonby [#season] <metrics> [pg]`; `!topseason <metrics>` and `!topseason <season> <metrics>` are the same, while numbers alone stay the season and its page): header `Season <id> by <M1>, <M2> ... - ends <date> [Page p/P] (N players)`, for an archived season `Season <id> by ...  <start> - <end> [Page p/P] (N players)`. The number in front is the season (`#3`, or `3` before a metric); the number of the running season is that season.
+
+- The candidates of `!topseason`: the accounts with activity in the running season, or the players an archived season kept. The archive holds the best `ArchiveTop` by season points, so a list of it by other metrics orders those players, not everybody who played then.
+- The columns `Season`, `Points`, `Kills`, `Deaths`, `K/D`, `Caps`, `Wins` and `Time`, with `K/h` for `pace`.
+- The metrics, the minimums, the ties (by the season points) and the notes of [the period lists](#period-lists-topday-topweek-topmonth), counted in the season. A season keeps no headshots: `[Note] Left out: hs (not kept for a season)`.
+- On every Climb server, also one that counts combat, it lists the climb season as `!topseason` does: header `Climb season <id> by ...`, the metrics `points`, `maps`, `finishes`, `records` and `time` of the approved runs since its start. An archived climb season kept the points and the map / mode results only: `[Note] Left out: finishes (not kept of a past season)`.
 
 `!seasons [pg]`: header `Seasons [Page p/P]`, 10 per page, newest first.
 
@@ -1133,7 +1162,7 @@ On the website (7.15.0) the map page draws the same cells over the picture of th
 
 `!topmapsby <metrics> [pg]`: header `Top Maps by <metrics> [Page p/P]`, 10 per page, up to 5 [map metrics](#map-metrics-topmapsby), ties by played time. With one metric the columns are `#`, `Map Name`, the metric, `Kills`, `Matches`, `Playtime` (a column equal to the metric is left out). A date metric alone (`lastplayed`, `lastloaded`) shows the hour as well, `never` for a map without one.
 
-On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Caps`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most caps first` (`!topmaps`, `capsdesc`), `fewest caps first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
+On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Finishes`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most finishes first` (`!topmaps`, `capsdesc`), `fewest finishes first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
 
 `!mytimes recent [save|coop]` (Climb, 7.15.0) says `<MODE> <map> | last <n> | median <t> | best of them <t>` for the newest 10 approved finishes of the player on the route of now (a run of another known route is left out; a COOP run counts for each of its squad; ties of date: the higher run number first), and with 20 ` | the 10 before <+/-t>` (the median of the 10 before minus this one: + means the 10 before were slower). Until then a hint says when the comparison comes. The website shows the median of the newest 10 approved finishes of the mode (every route) as the typical time next to the best (own times of a map, the runs of a player).
 
@@ -1265,6 +1294,8 @@ The HUD line is sent by `RefreshHud` once per second for every human when the te
 | `FIRST BLOOD!` (the first kill of a match; a `/recompile` in the middle of the map does not give a second one), `ROUND FIRST BLOOD` (Survival: the first kill of a round after the first one), `Long shot: <n> m`, `Shut down <name>'s spree`, `Dominating <name>`, `<name> is dominating you`, `Domination ended!`, `Revenge!`, `Flag carrier down`, `Finisher`, `Assist`, `Savior`, `Avenger` | The feat was counted. | notes |
 | `Flag juggle`, `Held the flag under fire`, `Last man standing!`, `Last stand vs <n>`, `Clutch won!` | The feat was counted. | notes |
 | `Welcome <name>! Rank <r>/<N>, <p> points.` | Welcome after joining (to the player, or to everybody with `WelcomeBroadcast`). | `[Messages] WelcomeEnabled`, not for spectators or players not logged in |
+| `Welcome <name>! Climb PURE: #<r>, <p> points.` (`unranked` without points) / `Welcome <name>! Reach the flag at the end of the map. R = start again.` | The welcome of a climb server: the place on `!climbtop`, or what to do for an account that has not finished a map yet (the others read its place with `WelcomeBroadcast`). | as above |
+| `Your game had to fetch this map, so it reconnected.`, `Starter maps in one ZIP: <address>` | To a player who dropped out within 25 seconds after a map change and is back within 2 minutes, after the welcome, once until the server or the script (`/recompile`) starts again. | the second line with `[Messages] StarterMapsUrl` |
 | `Statistics, records, replays and messages: <address>` | The website after joining, to the player: `SiteWelcomeText` with `{url}` replaced by `WebsiteUrl` (a text with `{url}` and no address gives no line). | `[Messages] SiteWelcome` |
 | `You have <n> new messages on the website from <A> and <B>. Read them: <address>`, `New message on the website from <A> (<n> unread). Read it: <address>` | New private messages of the website, after the welcome and when one comes (checked every 20 s), also the answer of `!checkmessages`; names that do not fit the line become `and <n> others`. | `[Messages] MessageNotices` and the player's own choice in its privacy on the website; needs MySQL |
 | `<name> unlocked "<achievement>"` / `Achievement unlocked: <achievement>` | New achievement, to everybody or only to the player. | `[Messages] AchievementBroadcast` decides |
@@ -1280,7 +1311,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.17.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.18.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `load: <message>` | Load problem or restore note, if any. |
@@ -1329,7 +1360,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.17.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.18.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -1664,7 +1695,7 @@ The same names sort `!allweaponsby` and `!serverweaponsby`. With `!allweaponsby`
 
 ### Minimum samples
 
-A share or an average of few events says little: 100% of one shot, or one hit from 180 m. In the lists by metrics (`!topby`, `!top <metrics>`, `!topweaponsby`, `!topweapons <metric>`, `!allweaponsby`, `!serverweaponsby`, `!topmapsby`) such a value ranks an account, a weapon or a map only once it is made of enough (5.7). Below the minimum the cell is `-` and the row comes after every ranked one; a note under the list says what is needed (`[Note] "-" = too few yet, listed last. Needed: Acc% 100 shots, ...`). The minimums below are those of `[Commands] MinSamplePercent = 100`; the setting scales them (50 = half, 0 = no minimum, as before 5.7). The profiles of one account (`!stats`, `!wep` ...) show every value as it is.
+A share or an average of few events says little: 100% of one shot, or one hit from 180 m. In the lists by metrics (`!topby`, `!top <metrics>`, `!topdayby` and the others of a period, `!topweaponsby`, `!topweapons <metric>`, `!allweaponsby`, `!serverweaponsby`, `!topmapsby`) such a value ranks an account, a weapon or a map only once it is made of enough (5.7). Below the minimum the cell is `-` and the row comes after every ranked one; a note under the list says what is needed (`[Note] "-" = too few yet, listed last. Needed: Acc% 100 shots, ...`). The minimums below are those of `[Commands] MinSamplePercent = 100`; the setting scales them (50 = half, 0 = no minimum, as before 5.7). The profiles of one account (`!stats`, `!wep` ...) show every value as it is.
 
 | Metric (list) | Ranked from |
 | :--- | :--- |
@@ -1678,6 +1709,8 @@ A share or an average of few events says little: 100% of one shot, or one hit fr
 | `roundwr`, `roundratio` (!topby) | 10 rounds (won + lost) |
 | `lifespan` (!topby) | 20 lives |
 | `pace` (!topby) | 1 hour played |
+| `kdr` (!topdayby, !topweekby, !topmonthby, !topseasonby) | 20 kills and deaths together in the period |
+| `pace` (!topdayby, !topweekby, !topmonthby, !topseasonby) | 10 minutes played in the period |
 | `knifeacc`, `nadeacc` (!topby) | 20 throws |
 | `m79acc`, `lawacc` (!topby) | 20 shots |
 | `ttk`, `killair` (!topby) | 20 timed kills |
@@ -1983,6 +2016,7 @@ Written with the same timer when `FullExportEnabled` (0), to `FullExportPath`. I
 | `match` | Every counted match. | `event`, `ended_at`, `map`, `mode`, `duration_sec`; team modes also `score` (Alpha, Bravo, Charlie, Delta) and `winner` (`alpha` ... `delta` or `draw`); `players[]`: up to 10 humans not spectating, most counted kills of the map first, with `name`, `team`, `kills` and `deaths` (counted this map) and `score` (scoreboard value) |
 | `season` | A season was archived. | `event`, `id`, `start`, `end`, `top[]` (first 10: `place`, `name`, `season_points`, `points`, `kills`, `deaths`) |
 | `record` | A new online peak that has not grown for 5 minutes. | `event`, `type` (`peak_online`), `players`, `date` |
+| `players` | Somebody has been in a team for `PlayersAfterSeconds` (60) and nobody was before; once until nobody plays any more, at most every `PlayersPauseMinutes` (120). Accounts of `PlayersIgnore` count as nobody. | `event`, `server` (`Climb` or the mode), `map`, `count` (humans in teams), `names[]` (with `PlayersNames = 1`), `address` (`ServerAddress`, when set) |
 
 ### MySQL
 

@@ -217,7 +217,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.17.0';
+  ZS_SCRIPT_VERSION = '7.18.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -422,6 +422,17 @@ const
   CLR_GUARD = $FFCC44;
   FLAG_REPORT_TICKS = 300;   { flag bases are reported every 5 seconds }
   MAP_SETTLE_TICKS = 180;    { and not before 3 seconds after a map change }
+  MAP_READ_TICKS = 2;        { [Climb]: the starts of a new map are looked at this long after the change }
+  { KeepAtStart: how long after a map change and after joining, how often he is looked at, how long (and his ping) after
+    a map change or a respawn he is not put back, how often he is on a map; pixels from the start that are none, and
+    pixels between two looks that nobody runs (11 a tick on each axis at most) }
+  PLACE_TICKS_MAP = 600;
+  PLACE_TICKS_JOIN = 180;
+  PLACE_EVERY = 6;
+  PLACE_PAUSE = 12;
+  PLACE_MOVES_MAX = 3;
+  PLACE_NEAR = 48;
+  PLACE_JUMP = 100;
   WEP_KNIFE = 11;
   WEP_NONE = 255;
   { kits that fill the health up before OnKitPickup runs }
@@ -605,7 +616,16 @@ var
   { where every climber starts: the first spawn point of the climbers on this map (FixedStart) }
   ClimbStartX, ClimbStartY: array[1..4] of Single;
   ClimbStartFound: array[1..4] of Boolean;
+  { the map these are of; ACT_CLIMB_MAP came for the map that runs, so ClimbTeamNo is its team }
+  ClimbStartMap: string;
+  ClimbTeamKnown: Boolean;
   ClimbSpawnTeam: array[1..32] of Integer;
+  { KeepAtStart: he is looked at until this tick (0 = not), not put back before that one, and how often he was; his place
+    at the last look, whether there was one, and whether a jump took him away from the start; the last tick for all }
+  PlaceUntil, PlaceNext, PlaceMoves: array[1..32] of Integer;
+  PlaceX, PlaceY: array[1..32] of Single;
+  PlaceSeen, PlaceAstray: array[1..32] of Boolean;
+  PlaceEnd: Integer;
   { SAVE: the place a player respawns at (his last save), and whether OnBeforeRespawn is set for him }
   ClimbOwnOn: array[1..32] of Boolean;
   ClimbOwnX: array[1..32] of Single;
@@ -1377,23 +1397,64 @@ end;
 
 { ---------------- [Climb] ---------------- }
 
+{ the first spawn point of each team on the map that is loaded }
+procedure ReadClimbStarts();
+var
+  i, T: Integer;
+begin
+  ClimbStartMap := Game.CurrentMap;
+  for T := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[T] := False;
+  for i := 1 to 255 do
+    if Map.Spawns[i].Active then
+    begin
+      T := Map.Spawns[i].Style;
+      if (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+        if not ClimbStartFound[T] then
+        begin
+          ClimbStartX[T] := Map.Spawns[i].X;
+          ClimbStartY[T] := Map.Spawns[i].Y;
+          ClimbStartFound[T] := True;
+        end;
+    end;
+end;
+
 { FixedStart: every respawn at the start of the map, and in SAVE mode at the player's last save (the
-  server takes the place, 2.8.2) }
+  server takes the place, 2.8.2); without either the place the server picked. A map change respawns
+  everybody on the new map before OnAfterMapChange: nothing of the map before counts there. }
 function HandleClimbBeforeRespawn(Player: TActivePlayer): TVector;
 var
-  ID: Integer;
+  ID, T: Integer;
 begin
+  if Game.CurrentMap <> ClimbStartMap then
+  begin
+    for T := 1 to 32 do ClimbOwnOn[T] := False;
+    ReadClimbStarts();
+  end;
   ID := Player.ID;
+  T := ClimbSpawnTeam[ID];
+  Result.X := Player.X;
+  Result.Y := Player.Y;
   if ClimbOwnOn[ID] then
   begin
     Result.X := ClimbOwnX[ID];
     Result.Y := ClimbOwnY[ID];
   end
-  else
-  begin
-    Result.X := ClimbStartX[ClimbSpawnTeam[ID]];
-    Result.Y := ClimbStartY[ClimbSpawnTeam[ID]];
-  end;
+  else if ((ClimbFlags and CF_FIXED_START) <> 0) and (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+    if ClimbStartFound[T] then
+    begin
+      Result.X := ClimbStartX[T];
+      Result.Y := ClimbStartY[T];
+    end;
+end;
+
+{ KeepAtStart waits: for a round trip the packets come that his game sent before it heard of the new place }
+procedure PausePlace(ID, Tick: Integer);
+var
+  Wait: Integer;
+begin
+  Wait := Players[ID].Ping * 6 div 100;
+  if Wait > TICKS_PER_SECOND then Wait := TICKS_PER_SECOND;
+  PlaceNext[ID] := Tick + PLACE_PAUSE + Wait;
 end;
 
 { the handler only where it gives a place: a player without a save on a server that leaves the
@@ -1499,32 +1560,21 @@ begin
   end;
 end;
 
-{ the first spawn point of the climbers; without one the server picks the spawn as always }
+{ the first spawn point of the climbers (without one the server picks the spawn as always), and everybody
+  in their team once the library has named the team of this map }
 procedure FindClimbStart();
 var
   i, T: Integer;
 begin
-  for T := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[T] := False;
   if (ClimbFlags and CF_ACTIVE) <> 0 then
   begin
-    for i := 1 to 255 do
-      if Map.Spawns[i].Active then
-      begin
-        T := Map.Spawns[i].Style;
-        if (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
-          if not ClimbStartFound[T] then
-          begin
-            ClimbStartX[T] := Map.Spawns[i].X;
-            ClimbStartY[T] := Map.Spawns[i].Y;
-            ClimbStartFound[T] := True;
-          end;
-      end;
+    ReadClimbStarts();
     for i := 1 to 32 do
       if Players[i].Active then
       begin
         T := Players[i].Team;
         ClimbSpawnTeam[i] := T;
-        if Players[i].Human and (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+        if ClimbTeamKnown and Players[i].Human and (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
           if (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
             if (T <> ClimbTeamNo) and ClimbStartFound[ClimbTeamNo] then
             begin
@@ -1532,6 +1582,7 @@ begin
               ClimbSpawnTeam[i] := ClimbTeamNo;
               SetClimbSpawnFor(i);
               Players[i].ChangeTeam(ClimbTeamNo, TJoinSilent);
+              PausePlace(i, Game.TickCount);
             end;
       end;
   end;
@@ -1573,11 +1624,11 @@ begin
   if (Flags and CF_BOOST_KITS) = 0 then begin KitMapActive := False; KitPointsRead := False end;
   ClimbFlags := Flags;
   ClimbTeamNo := Team;
-  { right after a map change the spawn points are looked at once the map settled }
-  if Game.TickCount - MapChangeTick >= MAP_SETTLE_TICKS then
+  ClimbTeamKnown := True;
+  if Game.TickCount - MapChangeTick >= MAP_READ_TICKS then
     FindClimbStart()
   else if ClimbStartTick = 0 then
-    ClimbStartTick := MapChangeTick + MAP_SETTLE_TICKS;
+    ClimbStartTick := MapChangeTick + MAP_READ_TICKS;
 end;
 
 { R or !r: the player starts again at once - a change to the own team is a respawn (ResurrectDead),
@@ -1610,6 +1661,76 @@ begin
   Resurrect[ID] := False;
   ResurrectBusy := False;
   GuardBusy := False;
+end;
+
+
+{ FixedStart, for a while after a map change and after joining: the player's own game has the new map later than the
+  server and then puts him at a start of its choice, and a joining player stands at one the server picked. Whoever is
+  away from the start at the first look, or jumped away from it further than anybody runs, is put back; who walks off
+  is let go. }
+procedure KeepAtStart(Tick: Integer);
+var
+  k, i, T: Integer;
+  X, Y, DX, DY: Single;
+  Seen, Jumped, Away: Boolean;
+begin
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if PlaceUntil[i] > 0 then
+    begin
+      Seen := False;
+      if (Tick > PlaceUntil[i]) or ClimbOwnOn[i] then
+        PlaceUntil[i] := 0
+      else if Players[i].Active and Players[i].Alive then
+      begin
+        T := Players[i].Team;
+        if Players[i].Flagger then
+          PlaceUntil[i] := 0
+        else if (T >= TEAM_ALPHA) and (T <= TEAM_DELTA) then
+          if ClimbStartFound[T] then
+          begin
+            Seen := True;
+            X := Players[i].X;
+            Y := Players[i].Y;
+            DX := X - PlaceX[i];
+            DY := Y - PlaceY[i];
+            Jumped := not PlaceSeen[i] or (DX * DX + DY * DY > PLACE_JUMP * PLACE_JUMP);
+            PlaceX[i] := X;
+            PlaceY[i] := Y;
+            DX := X - ClimbStartX[T];
+            DY := Y - ClimbStartY[T];
+            Away := DX * DX + DY * DY > PLACE_NEAR * PLACE_NEAR;
+            if not Away then
+              PlaceAstray[i] := False
+            else if Jumped then
+              PlaceAstray[i] := True;
+            if Tick >= PlaceNext[i] then
+              if PlaceAstray[i] then
+              begin
+                PlaceMoves[i] := PlaceMoves[i] + 1;
+                if PlaceMoves[i] = PLACE_MOVES_MAX then PlaceUntil[i] := 0;
+                ClimbRespawn(Players[i], 0);
+                PausePlace(i, Tick);
+              end
+              { sideways only: most starts hang above the ground }
+              else if (DX > PLACE_NEAR) or (DX < -PLACE_NEAR) then
+                PlaceUntil[i] := 0;
+          end;
+      end;
+      PlaceSeen[i] := Seen;
+    end;
+  end;
+end;
+
+{ a player KeepAtStart looks at from now on }
+procedure WatchStart(ID, Tick, Ticks: Integer);
+begin
+  PlaceUntil[ID] := Tick + Ticks;
+  PlaceMoves[ID] := 0;
+  PlaceSeen[ID] := False;
+  PlaceAstray[ID] := False;
+  if PlaceEnd < PlaceUntil[ID] then PlaceEnd := PlaceUntil[ID];
 end;
 
 { (API 29) one call of the library for all the numbers of a mark, used once this interpreter showed that
@@ -1831,7 +1952,7 @@ begin
   end;
 end;
 
-{ 7.13.0: a tunnel moves the soldier to its exit and gives him back his velocity (worked out by the library, the
+{ a tunnel moves the soldier to its exit and gives him back his velocity (worked out by the library, the
   same value for a move again); a launch pad only sets his velocity. Always Move first: a late packet of the
   player's game may have eaten his speed. }
 procedure ClimbTeles(Mask, Tick: Integer);
@@ -1849,6 +1970,7 @@ begin
         if ZS_Tele_Value(i, 0) = 1 then
           Players[i].Move(ZS_Tele_Value(i, 1) / 100.0, ZS_Tele_Value(i, 2) / 100.0);
         Players[i].SetVelocity(ZS_Tele_Value(i, 3) / 100.0, ZS_Tele_Value(i, 4) / 100.0);
+        PlaceUntil[i] := 0;
         Ok := 1;
       end;
       ZS_Tele_Done(i, Tick, Ok, Players[i].Ping);
@@ -2358,7 +2480,8 @@ end;
   player and here, on the next tick, they are moved to a spawn point of the team they were given.
   Not inside the join itself: sending to the players from inside a handler of an incoming packet
   is what once froze the server. Not in survival (the join kills the player there, and the round
-  respawn is at the right base), not with a flag, not when somebody moved them in the meantime. }
+  respawn is at the right base), not with a flag, not when somebody moved them in the meantime.
+  On a climb server they respawn: at the start of the map, and the library hears of it. }
 procedure FixJoinSpawns(Tick: Integer);
 var
   i, T: Integer;
@@ -2377,7 +2500,13 @@ begin
           if Players[i].Team = T then
             if Players[i].Alive then
               if not Players[i].Flagger then
-                PlaceAtTeamSpawn(Players[i], T);
+                if (ClimbFlags and CF_ACTIVE) <> 0 then
+                begin
+                  ClimbRespawn(Players[i], 0);
+                  PausePlace(i, Tick);
+                end
+                else
+                  PlaceAtTeamSpawn(Players[i], T);
       end;
     end;
 end;
@@ -2618,8 +2747,12 @@ begin
       if Tick >= ClimbStartTick then
       begin
         ClimbStartTick := 0;
+        { and once more when the map has settled }
+        if Tick - MapChangeTick < MAP_SETTLE_TICKS then ClimbStartTick := MapChangeTick + MAP_SETTLE_TICKS;
         FindClimbStart();
       end;
+    if (Tick <= PlaceEnd) and (Tick mod PLACE_EVERY = 0) then
+      if (ClimbFlags and CF_FIXED_START) <> 0 then KeepAtStart(Tick);
   end;
   { the score guard notes the scores of this tick itself }
   GuardTick(Tick);
@@ -2698,6 +2831,9 @@ procedure HandleJoinGame(Player: TActivePlayer; Team: TTeam);
 begin
   ClimbSpawnTeam[Player.ID] := Player.Team;
   SetClimbSpawnFor(Player.ID);
+  WatchStart(Player.ID, Game.TickCount, PLACE_TICKS_JOIN);
+  { FixJoinSpawns comes first, in the next tick }
+  PlaceNext[Player.ID] := Game.TickCount + 2;
   SendJoin(Player, False);
 end;
 
@@ -2769,6 +2905,7 @@ begin
   LastHealth[ID] := -1;
   ClimbOwnOn[ID] := False;
   ClimbSpawnTeam[ID] := 0;
+  PlaceUntil[ID] := 0;
   SetClimbSpawnFor(ID);
   SendHeal(ID, Game.TickCount);
   ZS_Ev_Leave(ID, BoolInt(Kicked), Game.TickCount);
@@ -3180,10 +3317,15 @@ begin
   ZS_Ev_Flag(ID, FLAG_SCORE, Team, Info, Game.TickCount, Player.X, Player.Y);
   { a climb server: back to the start now - Soldat puts the flag back into its base after this event,
     and a climber who still stood there would take it again at once (a map whose two flags stand
-    together, and Soldat's check of mass flag cheats) }
+    together, and Soldat's check of mass flag cheats). The saves end with the capture, but the library
+    says so only after this respawn: the last one is no place to go back to any more }
   if Info = 0 then
     if ((ClimbFlags and CF_ACTIVE) <> 0) and ((ClimbFlags and CF_CAP_RESPAWN) <> 0) then
+    begin
+      ClimbOwnOn[ID] := False;
+      SetClimbSpawnFor(ID);
       ClimbRespawn(Player, ClimbFlags);
+    end;
 end;
 
 { Soldat's check of mass flag cheats (server.ini AntiMassFlag) starts a kick vote of its own against
@@ -3344,15 +3486,20 @@ begin
   MapChangeTick := Game.TickCount;
   SpawnScanSlot := 1;
   SpawnIndexReady := False;
-  { [Climb]: the start of the new map is looked for once it has settled; until then the server picks.
-    No save goes over to a new map. }
+  { [Climb]: the starts of the new map (the respawns of this change may have read them already) are
+    looked at again in a moment and once the map has settled. No save goes over to a new map. }
+  ClimbTeamKnown := False;
   if (ClimbFlags and CF_ACTIVE) <> 0 then
   begin
-    for i := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[i] := False;
+    if Game.CurrentMap <> ClimbStartMap then ReadClimbStarts();
     for i := 1 to 32 do
+    begin
       ClimbOwnOn[i] := False;
+      WatchStart(i, MapChangeTick, PLACE_TICKS_MAP);
+      PausePlace(i, MapChangeTick);
+    end;
     SetClimbSpawnAll();
-    ClimbStartTick := MapChangeTick + MAP_SETTLE_TICKS;
+    ClimbStartTick := MapChangeTick + MAP_READ_TICKS;
   end;
   if MapBeforeWaiting then
     SendMapBefore();
@@ -3527,10 +3674,15 @@ begin
   ClimbSaved := False;
   for i := TEAM_ALPHA to TEAM_DELTA do ClimbStartFound[i] := False;
   ClimbStartTick := 0;
+  ClimbStartMap := Game.CurrentMap;
+  ClimbTeamKnown := False;
+  PlaceEnd := 0;
   for i := 1 to 32 do
   begin
     ClimbOwnOn[i] := False;
     ClimbHandler[i] := False;
+    PlaceUntil[i] := 0;
+    PlaceNext[i] := 0;
   end;
   for i := 0 to GHOST_TRACKS - 1 do
   begin
@@ -3556,7 +3708,7 @@ begin
     Exit;
   end;
   Started := True;
-  { 7.7.0 (G-01): a library of another release starts with the same API, but misses features of this script
+  { a library of another release starts with the same API, but misses features of this script
     and settings of settings.ini (it warns of them as unknown keys) - told once at the start }
   LibVersion := '';
   try

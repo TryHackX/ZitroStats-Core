@@ -306,6 +306,10 @@ begin
   { the chat of the last map is no news on the next one }
   FWebChat := nil;
   FClimbMapTick := E.Tick;
+  if E.I[3] and MF_RUNNING <> 0 then
+    FScriptTick := E.Tick
+  else
+    FMapChangeAt := Max(1, VisitNow);
   MapVoteOnMapAfter(E.S1);
   BeginMatch(E.S1, E.I[0], E.I[1], E.I[2], E.I[3]);
 end;
@@ -326,6 +330,9 @@ var
   T, S, Best, M: LongInt;
   Completed: Boolean;
 begin
+  FMapChangeAt := Max(1, VisitNow);
+  { a map a vote or an admin asked for while nobody plays: the server waits on it ([Climb] WelcomeMaps) }
+  FWelcomeHold := (HumansPlaying = 0) and (E.I[4] > 2) and not (MV.ChangeOwn and SameText(E.S1, MV.ChangeTarget));
   { the map vote: a vote that runs is over, a passed one has its change }
   MapVoteOnMapBefore;
   if not Match.Active then
@@ -351,7 +358,7 @@ begin
   { a map shorter than the check: the previous map's players are counted now }
   FinishStayCheck;
   StartStayCheck;
-  { 7.7.0: Survival CTF - the point that ended the match may have come after the last look of EvTick: its
+  { Survival CTF: the point that ended the match may have come after the last look of EvTick: its
     round is counted here, once (EvTick stored the scores it counted), before the scores of this event
     replace them. MxMapBefore then sees the point and records no round cut short. }
   if StatsOn and TeamGame and Match.Survival and (Match.GameStyle = GS_CTF) and Match.ScoreKnown then
@@ -1079,6 +1086,7 @@ begin
   UpdatePeakOnline;
   if not Paused then
     BalanceSecond;
+  VisitsSecond(Paused);
   MapVoteSecond;
   ClimbSecond(Paused);
   { !lastfight: the deaths whose seconds after them are over }
@@ -1086,6 +1094,8 @@ begin
   for k := 1 to MAX_PLAYERS do
     if Live[k].Active and Live[k].Human then
     begin
+      if not Extra[k].VisitLooked and not Identity.IsPending(k) then
+        VisitLook(k);
       if not Extra[k].Welcomed then
         WelcomePlayer(k);
       RefreshHud(k, False);

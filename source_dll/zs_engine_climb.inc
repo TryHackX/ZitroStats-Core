@@ -33,6 +33,23 @@ begin
     Result := CLIMB_PURE;
 end;
 
+{ what the player loses when he starts over, in words: his saves, or a run that is more than a first try; '' = nothing }
+function TZSEngine.ClimbAtStake(S: LongInt): AnsiString;
+var
+  Ticks: LongInt;
+begin
+  Result := '';
+  if not SlotValid(S) then
+    Exit;
+  Ticks := GameTick - FClimb[S].StartTick;
+  if FClimb[S].SaveCount = 1 then
+    Result := '1 save'
+  else if FClimb[S].SaveCount > 1 then
+    Result := IntToStr(FClimb[S].SaveCount) + ' saves'
+  else if FClimb[S].Running and (Ticks > Max(5, Cfg.ClimbAttemptMinSeconds) * TICKS_PER_SECOND) then
+    Result := 'your run: ' + FormatClimbTicks(Ticks);
+end;
+
 { what main.pas needs for a climb server: sent at the start, after a reload of the script or of the
   settings, and at every map (main.pas looks for the start spawn of the map itself) }
 procedure TZSEngine.SendClimbConfig;
@@ -278,7 +295,11 @@ begin
   FRacePb[S].Run := -1;
   FClimb[S].LastTicks := 0;
   FClimb[S].Hinted := False;
+  if FClimbStaySlot = S then
+    FClimbStaySlot := 0;
   FClimbHudKey[S] := '';
+  { the clock of who left is not for the next player in the slot }
+  ShowSetHud(S, False, False, 0, 0, '', '');
   ShowSetRace(S, 0, FRacePb[S]);
   ShowSetTrail(S, 0, FRacePb[S]);
   FReadPb[S] := 0;
@@ -744,19 +765,21 @@ begin
         { a SAVE run goes on after a load }
         if FClimb[S].Running and (FClimb[S].Mode = CLIMB_SAVE) then
           Exit;
+        VisitStage(S, VST_MOVED);
         if not ClimbStartOk(Live[S].Team, E.F[0], E.F[1]) then
         begin
           FClimb[S].Running := False;
           Say(S, 'Your run is not timed: it did not start at the start. Press R to start again.', CLR_WARN);
           Exit;
         end;
+        VisitStage(S, VST_RUN);
         { saves belong to one run }
         ClimbClearSaves(S);
         { a new run: the clock in its own colour until the first checkpoint }
         ShowSetTimerTint(S, 0);
         FClimb[S].Running := True;
-        FClimb[S].StartTick := E.Tick;
-        FClimb[S].RawStart := E.Tick;
+        FClimb[S].StartTick := E.Tick - E.I[1];
+        FClimb[S].RawStart := FClimb[S].StartTick;
         FClimb[S].SavesMade := 0;
         FClimb[S].NextCp := 0;
         FClimb[S].CheckpointRoute := FCheckpointRoute;
@@ -774,6 +797,7 @@ begin
       end;
     CL_RESET:
       begin
+        ClimbStay(S);
         if M >= 0 then
         begin
           Inc(DB.Maps[M].ClimbResets);
@@ -835,20 +859,36 @@ begin
   end;
 end;
 
-{ a respawn that was no load of a SAVE run (another script, a team change) ends a PURE run; the first
-  spawn of a visit tells the player how a run goes ([Climb] SpawnHint) }
+{ the first spawn of a visit tells the player how a run goes ([Climb] SpawnHint) - what to do at all while his account
+  has no finish, and how to see the clock while it has the HUD off as well. Where the account is not known yet, it
+  comes with the welcome }
+procedure TZSEngine.ClimbFirstNote(S: LongInt);
+var
+  Idx: LongInt;
+begin
+  if not ClimbOn or not Cfg.ClimbSpawnHint or FClimb[S].Hinted or not Live[S].Human or Identity.IsPending(S) then
+    Exit;
+  FClimb[S].Hinted := True;
+  Idx := Identity.ProfileIndex(S);
+  if DB.Valid(Idx) and (DB.Profiles[Idx]^.ClimbFinishes = 0) then
+  begin
+    ClimbNote(S, CLIMB_FIRST_HINT, CLR_HINT, True);
+    if Cfg.HudEnabled and not DB.Profiles[Idx]^.DisplayHUD then
+      Say(S, 'Type !hud to see the running clock, your best and the record.', CLR_HINT);
+  end
+  else
+    ClimbNote(S, 'move = the clock runs   R = start again', CLR_HINT, True);
+end;
+
+{ a respawn that was no load of a SAVE run (another script, a team change) ends the run }
 procedure TZSEngine.ClimbOnSpawn(S: LongInt);
 begin
   if not ClimbOn then
     Exit;
-  if Cfg.ClimbSpawnHint and not FClimb[S].Hinted and Live[S].Human then
-  begin
-    FClimb[S].Hinted := True;
-    ClimbNote(S, 'move = the clock runs   R = start again', CLR_HINT, True);
-  end;
+  ClimbFirstNote(S);
   if not FClimb[S].Running then
     Exit;
-  if FClimb[S].Mode = CLIMB_PURE then
+  if not ClimbGoesOn(FClimb[S]) then
   begin
     ClimbTryAttempt(S, GameTick, 0, 0, False, False);
     FClimb[S].Running := False;
@@ -904,6 +944,7 @@ begin
     Say(S, 'Join a team first.', CLR_WARN);
     Exit;
   end;
+  ClimbStay(S);
   ClimbTryAttempt(S, GameTick, 0, 0, False, False);
   FClimb[S].Running := False;
   ClimbClearSaves(S);
@@ -1000,10 +1041,11 @@ begin
   RefreshHud(S, True);
 end;
 
+{ a PURE finish of S: the map changes after AdvanceDelaySeconds. Whoever plays alone may stay with R (ClimbStay) }
 procedure TZSEngine.ClimbScheduleAdvance(S: LongInt);
 var
   M, k: LongInt;
-  Next: AnsiString;
+  Next, Text: AnsiString;
 begin
   if not Cfg.ClimbAdvanceOnCap or (FClimbAdvanceTick <> 0) or not Match.Active or
      (MV.ChangeTarget <> '') or (GameTick < MV.ChangingUntil) then
@@ -1016,9 +1058,18 @@ begin
   FClimbAdvanceTick := Max(1, GameTick + Cfg.ClimbAdvanceDelay * TICKS_PER_SECOND);
   Next := MapVoteNextMap;
   if Next = '' then
-    Broadcast(Format('The map changes in %d s.', [Cfg.ClimbAdvanceDelay]), CLR_HINT)
+    Text := Format('The map changes in %d s', [Cfg.ClimbAdvanceDelay])
   else
-    Broadcast(Format('Next map in %d s: %s', [Cfg.ClimbAdvanceDelay, Next]), CLR_HINT);
+    Text := Format('Next map in %d s: %s', [Cfg.ClimbAdvanceDelay, Next]);
+  FClimbStaySlot := 0;
+  if (Cfg.ClimbAdvanceDelay > 0) and (HumansPlaying = 1) then
+  begin
+    FClimbStaySlot := S;
+    Text := Text + ' - press R to stay';
+  end
+  else if Next = '' then
+    Text := Text + '.';
+  Broadcast(Text, CLR_HINT);
   { the others hear it in the middle of the screen too (the finisher reads his own finish there) }
   for k := 1 to MAX_PLAYERS do
     if (k <> S) and Live[k].Active and Live[k].Human and (Live[k].Team <> TEAM_SPEC) then
@@ -1030,10 +1081,35 @@ begin
     end;
 end;
 
+{ R before the map change a finish asked for: the only player stays on this map }
+procedure TZSEngine.ClimbStay(S: LongInt);
+begin
+  if (FClimbStaySlot <> S) or (FClimbAdvanceTick = 0) or (HumansPlaying <> 1) then
+    Exit;
+  FClimbStaySlot := 0;
+  FClimbAdvanceTick := 0;
+  Say(S, 'You stay on this map.', CLR_HINT);
+end;
+
+{ a map change nobody asked for: after a finish, or because nobody plays }
+procedure TZSEngine.ClimbChangeMap(const Map: AnsiString);
+var
+  A: TZSAction;
+begin
+  MV.ChangeTarget := Map;
+  MV.ChangeOwn := True;
+  MV.ChangeDue := GameTick + MV_CHANGE_WAIT_TICKS;
+  A := NewAction(ACT_MAP_CHANGE, 0, 0, Map);
+  A.P1 := Ord(Map = MapVoteNextMap);
+  { it belongs to the map it was decided on: main.pas drops it once another one is on its way }
+  A.P2 := 1;
+  A.P3 := FClimbMapTick;
+  EmitAction(A);
+end;
+
 procedure TZSEngine.ClimbAdvanceNow;
 var
   Next: AnsiString;
-  A: TZSAction;
 begin
   if MV.Active then Exit; { A pending vote gets its result before automatic rotation. }
   FClimbAdvanceTick := 0;
@@ -1046,13 +1122,75 @@ begin
     WriteServer('[ZitroStats] climb: the next map is not known (the maps list did not reach the library)');
     Exit;
   end;
-  MV.ChangeTarget := Next;
-  MV.ChangeDue := GameTick + MV_CHANGE_WAIT_TICKS;
-  A := NewAction(ACT_MAP_CHANGE, 0, 0, Next);
-  A.P1 := 1;
-  A.P2 := 1; { A cap rotation belongs to the map where the player finished. }
-  A.P3 := FClimbMapTick;
-  EmitAction(A);
+  ClimbChangeMap(Next);
+end;
+
+{ [Climb] WelcomeMaps, at the start and at a reload of the settings: a name without its file is left out }
+procedure TZSEngine.ClimbReadWelcomeMaps;
+var
+  Names: TStringArray;
+  k: LongInt;
+begin
+  FWelcomeMaps := nil;
+  if not Cfg.ClimbEnabled then
+    Exit;
+  Names := SplitWords(StringReplace(Cfg.ClimbWelcomeMaps, ',', ' ', [rfReplaceAll]));
+  for k := 0 to High(Names) do
+    if FileExists(MapVoteFolder + PathDelim + Names[k] + '.pms') then
+    begin
+      SetLength(FWelcomeMaps, Length(FWelcomeMaps) + 1);
+      FWelcomeMaps[High(FWelcomeMaps)] := Names[k];
+    end
+    else
+      WriteServer(Format('[ZitroStats] [Climb] WelcomeMaps: %s.pms is not in the maps folder, the name is left out.',
+        [Names[k]]));
+end;
+
+{ once a second: an empty server waits on an easy map ([Climb] WelcomeMaps). The time without players goes on over a
+  map change: when a map nobody played on ends, the next welcome map comes at once. }
+procedure TZSEngine.ClimbWelcomeSecond;
+var
+  Pool: TStringArray;
+  k, n: LongInt;
+begin
+  if HumansPlaying > 0 then
+  begin
+    MV.CurPlayed := True;
+    FEmptySince := 0;
+    FWelcomeWait := 0;
+    FWelcomeHold := False;
+    Exit;
+  end;
+  if FEmptySince = 0 then
+    FEmptySince := Max(1, VisitNow);
+  if (FWelcomeMaps = nil) or (Cfg.ClimbWelcomeMinutes = 0) or not Match.Active then
+    Exit;
+  for k := 0 to High(FWelcomeMaps) do
+    if SameText(FWelcomeMaps[k], Match.MapName) then
+    begin
+      FWelcomeWait := 0;
+      Exit;
+    end;
+  if FWelcomeHold or MV.Active or (MV.ChangeTarget <> '') or (GameTick < MV.ChangingUntil) or
+     (FClimbAdvanceTick <> 0) or (VisitNow - FEmptySince < Int64(Cfg.ClimbWelcomeMinutes) * 60 * TICKS_PER_SECOND) or
+     (VisitNow - FJoinedAt < 60 * TICKS_PER_SECOND) or (VisitNow < FWelcomeWait) then
+    Exit;
+  Pool := nil;
+  SetLength(Pool, Length(FWelcomeMaps));
+  n := 0;
+  for k := 0 to High(FWelcomeMaps) do
+    if not SameText(FWelcomeMaps[k], FWelcomeLast) then
+    begin
+      Pool[n] := FWelcomeMaps[k];
+      Inc(n);
+    end;
+  { no other one: the same again }
+  if n > 0 then
+    FWelcomeLast := Pool[RandomIndex(n)];
+  { until this one runs, no other try for as long }
+  FWelcomeWait := VisitNow + Int64(Cfg.ClimbWelcomeMinutes) * 60 * TICKS_PER_SECOND;
+  WriteServer(Format('[ZitroStats] climb: nobody plays, the map changes to %s (WelcomeMaps).', [FWelcomeLast]));
+  ClimbChangeMap(FWelcomeLast);
 end;
 
 function TZSEngine.ClimbAccountName(AccountId: LongInt): AnsiString;
@@ -1997,6 +2135,7 @@ begin
   { the change of map planned after a PURE finish: not during a pause (its time moves on with the pause, ShiftTicks) }
   if (FClimbAdvanceTick > 0) and (GameTick >= FClimbAdvanceTick) then
     ClimbAdvanceNow;
+  ClimbWelcomeSecond;
   ClimbReplaySecond;
   { a run that went on AttemptMinSeconds is an attempt (or is, once the player has a token again) }
   for S := 1 to MAX_PLAYERS do

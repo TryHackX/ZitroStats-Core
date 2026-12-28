@@ -73,5 +73,5 @@ foreach (['public.php' => 4, 'maplist.php' => 4, 'admin.php' => 2, 'community_ad
 }
 check(preg_match('~<span class="head-tools" data-head-tools>\s~', $layout) === 0, 'nothing between the tags of an empty slot');
 // the map list searches like the other lists (pages/public.php list_search: form.search, s and order kept)
-check(str_contains((string) file_get_contents($pages . 'maplist.php'), "echo '<div class=\"toolbar\">'.list_search('maplist',\$q,t('find_map'),['order'=>\$params['order']]).'</div>';"),
+check(preg_match('~<div class="toolbar">\'\s*\.\s*list_search\(\'maplist\',[^;]*\'order\'\s*=>\s*\$params\[\'order\'\]~', (string) file_get_contents($pages . 'maplist.php')) === 1,
     'the map list has the shared search in a toolbar, the order kept');

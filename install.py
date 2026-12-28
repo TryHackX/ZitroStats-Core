@@ -163,20 +163,24 @@ def validate_sql_names(args):
 
 def website_grants(args, mariadb=False):
     validate_sql_names(args)
+    user = f"'{args.user}'@'{args.account_host}'"
     yield f'USE `{args.database}`;'
     for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql', 'antifake-site.sql', 'tele.sql'):
         source = (ROOT / 'website/tools' / name).read_text(encoding='utf-8')
-        if mariadb and name in ('player-auth.sql', 'shared-accounts.sql'):
+        if name == 'player-auth.sql' or mariadb and name == 'shared-accounts.sql':
             tables, procedure = source.split('DROP PROCEDURE IF EXISTS zs_web_check_player;', 1)
-            # Install the final verifier once. OR REPLACE preserves the grants of other sites.
+            # The verifier is installed once, the one of shared-accounts.sql. OR REPLACE preserves the grants of other
+            # sites; MySQL knows only DROP and CREATE.
             source = tables
             if name == 'shared-accounts.sql':
                 source += procedure.replace('CREATE PROCEDURE ', 'CREATE OR REPLACE PROCEDURE ', 1)
         yield source
-    user = f"'{args.user}'@'{args.account_host}'"
+        if name == 'shared-accounts.sql':
+            # At once: DROP PROCEDURE took the right away, and an error in a later file would leave the players without
+            # the login with the password of the game.
+            yield f'GRANT EXECUTE ON PROCEDURE `{args.database}`.zs_web_check_player TO {user};'
     yield f'GRANT SELECT ON `{args.database}`.zs_web_login_directory TO {user};'
     yield f'GRANT SELECT (server_id,profile_id,account_stamp,salt,iterations,codepage) ON `{args.database}`.zs_player_credentials TO {user};'
-    yield f'GRANT EXECUTE ON PROCEDURE `{args.database}`.zs_web_check_player TO {user};'
     for table in PUBLIC_TABLES:
         rights = 'SELECT,INSERT' if table in WEB_REQUEST_TABLES else 'SELECT'
         grant = f'GRANT {rights} ON \x60{args.database}\x60.{table} TO {user}'.replace("'", "''")
@@ -803,7 +807,7 @@ def website(args):
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/tele.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
+        for path in [src / n for n in ('index.php','.htaccess','robots.txt','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/tele.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('icon.svg','fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
             dest = stage / path.relative_to(src)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
@@ -818,11 +822,11 @@ def website(args):
         sprites=src/'assets'/'replay-sprites'
         if sprites.is_dir():
             shutil.copytree(sprites,stage/'assets'/'replay-sprites')
-        # 7.6.0: the names of the emoji of the editor, English and Polish (with their licence)
+        # the names of the emoji of the editor, English and Polish (with their licence)
         emoji=src/'assets'/'emoji'
         if emoji.is_dir():
             shutil.copytree(emoji,stage/'assets'/'emoji')
-        # 7.7.0 (audit I-01): the sounds of the notifications that come with the site (and where they come from)
+        # the sounds of the notifications that come with the site (and where they come from)
         sounds=src/'assets'/'sounds'
         if sounds.is_dir():
             shutil.copytree(sounds,stage/'assets'/'sounds')
@@ -837,7 +841,7 @@ def website(args):
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
     print('Sign in at index.php?p=login. Additional servers can be registered in the Servers tab.')
-    # 7.7.0: the mail worker sends the e-mails of the game ([Mail] Method = website) and of the website
+    # the mail worker sends the e-mails of the game ([Mail] Method = website) and of the website
     if args.mail_worker and os.name == 'posix':
         print(f'The mail worker runs as {args.php_user}. Enable it:')
         print(f'  sudo cp {target}/tools/zitrostats-mail.service /etc/systemd/system/')
@@ -846,7 +850,7 @@ def website(args):
     else:
         print(f'E-mails: run "{args.php} {target / "tools" / "mail-worker.php"} --once" every minute as the user of the website '
               '(or install.py web --mail-worker on Linux), then set the sender in Admin -> Mail.')
-    # 7.10.0: AntiFake in the panel and its worker
+    # AntiFake in the panel and its worker
     if af_panel:
         print(f"The panel reads AntiFake with {af_panel}: give it to the group of the website's PHP (chgrp, mode 0640). "
               'Its database accounts and rights: install.py antifake --db-setup existing (or antifake-grants).')

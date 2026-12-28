@@ -1963,18 +1963,22 @@ begin
   Check('[Matrix] Enabled = 0: a weapon of a map without records says what is not recorded',
     Has('Per-map player data is not recorded on this server ([Matrix] Enabled = 0).'));
   Run('/help');
-  Check('[Matrix] Enabled = 0: !zitro leaves the per-map commands out', Has('Maps and server') and
-    not Has('A player on one map') and not Has('!mapplayerstats') and not Has('!mapweapstats'));
+  Check('[Matrix] Enabled = 0: !zitro leaves the per-map commands out', Has('map      Maps') and
+    not Has('Rivals, map by map') and not Has('!mapplayerstats'));
+  Run('/help mapweapstats');
+  Check('... and does not find them', Has('No command here for "mapweapstats".') and not Has('!mapweapstats [map]'));
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.Cfg.MatrixEnabled := True;
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
-  Run('/help');
-  Check('!zitro: the per-map commands in three sections, 100 columns', Has('A player over all maps') and
-    Has('A player on one map') and Has('One map, all its players') and Has('!playerheatmap[i] [map] [p]') and
-    Has('!mapweapstats [map] [flag] [pg]') and Has('!mapwep w* [map]') and Has('!rivals[i] [flag] [pg] [p]') and Fits);
+  Run('/help rival');
+  Check('!zitro rival: the per-map commands, 100 columns', Has('!rivals [flag] [pg] [p]') and
+    Has('!playerheatmap [map] [p]') and Has('!mapplayerstats [map] [p]') and Has('!maprivals [map] [flag] [pg]') and
+    Has('!rivalsi 3') and Has('flag = order (e.g. !rivals help)') and Fits);
+  Run('/help weapon 2');
+  Check('!zitro weapon: with the weapons of a map', Has('Commands for "weapon"') and Fits);
 
   { ---- the maps by their last game and their last load ---- }
   Run('/topmapsby lastloaded');

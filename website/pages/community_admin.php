@@ -2,7 +2,8 @@
 // Admin: Community - the settings of favourites, ratings, limits and moderation, and the moderators (lib/community.php).
 declare(strict_types=1);
 
-// The settings form: [group => [key => kind]]; kind: bool, int or the name of a list of choices.
+// The settings form: [group => [key => kind]]; kind: bool, int, servers, list (a public list of maps) or the name of a list
+// of choices.
 function community_form_fields(): array
 {
     return [
@@ -14,11 +15,11 @@ function community_form_fields(): array
             'detect_long_hours'=>'int', 'detect_long_count'=>'int', 'detect_share'=>'int', 'hold_hours'=>'int'],
         'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool', 'mod_runs'=>'bool'],
         'cm_group_requests'=>['req_rotation'=>'bool', 'req_unrotate'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
-        'cm_group_lists'=>['lists_enabled'=>'bool', 'lists_max'=>'int', 'list_items_max'=>'int', 'lists_day'=>'int', 'list_pins_max'=>'int', 'list_zip'=>'bool'],
-        // 7.5.0, second part (lib/social.php): following players and the ratings of lists and players; the difficulty
+        'cm_group_lists'=>['lists_enabled'=>'bool', 'lists_max'=>'int', 'list_items_max'=>'int', 'lists_day'=>'int', 'list_pins_max'=>'int', 'list_zip'=>'bool', 'start_list'=>'list'],
+        // lib/social.php: following players and the ratings of lists and players; the difficulty
         'cm_group_social'=>['follow'=>'bool', 'list_rate'=>'bool', 'player_rate_servers'=>'servers', 'player_rate_minutes'=>'int'],
         'cm_group_tiers'=>['tier_votes'=>'bool', 'mod_tier'=>'bool', 'tier_min_votes'=>'int'],
-        // 7.6.0 (lib/richtext.php, comments.php, messages.php, people.php, content_reports.php): always in the form, so a save
+        // lib/richtext.php, comments.php, messages.php, people.php, content_reports.php: always in the form, so a save
         // never turns the switches of a missing group off
         'cm_group_editor'=>['rt_formats'=>'rt_formats', 'rt_default'=>'rt_default', 'rt_preview_min'=>'int'],
         'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_link_check'=>'bool', 'cmt_mod'=>'bool',
@@ -29,7 +30,7 @@ function community_form_fields(): array
             'pm_trash_days'=>'int'],
         'cm_group_friends'=>['fr_enabled'=>'bool', 'fr_max'=>'int', 'fr_day'=>'int'],
         'cm_group_reports'=>['crep_comments'=>'bool', 'crep_messages'=>'bool', 'crep_mod_messages'=>'bool', 'crep_hour'=>'int'],
-        // 7.13.0: the members' proposals of teleports (lib/tele.php)
+        // the members' proposals of teleports (lib/tele.php)
         'cm_group_tele'=>['tele_on'=>'bool', 'tele_day'=>'int', 'tele_open'=>'int', 'tele_drafts'=>'int'],
     ];
 }
@@ -54,8 +55,8 @@ function admin_community(): void
                             $values[$key] = $kind === 'bool' ? isset($_POST[$key]) : ($kind === 'servers' ? (is_array($_POST[$key] ?? null) ? $_POST[$key] : []) : post_str($key, 12));
                         }
                     }
-                    // 7.6.0: the game tells new messages only while the website shows them (lib/member_profiles.php). 7.7.0
-                    // (audit WWW-06): while they stay off every save empties what is left of the map, and a failure is said
+                    // the game tells new messages only while the website shows them (lib/member_profiles.php); while they
+                    // stay off every save empties what is left of the map, and a failure is said
                     $pmWas = (bool) community_set('pm_enabled');
                     community_save($values);
                     $pmNow = (bool) $values['pm_enabled'];
@@ -118,7 +119,7 @@ function admin_community(): void
             . '<strong>' . h(fmt_num($value)) . '</strong><span>' . h(t($label)) . '</span></' . $tag . '>';
     }
     echo '</div>';
-    // 7.2.0: the requests and the notifications have their own tables (tools/community.sql)
+    // the requests and the notifications have their own tables (tools/community.sql)
     if (!requests_ready() || !has_table('zs_web_notifications')) echo '<p class="note">' . h(t('cm_requests_missing')) . ' <code>python3 install.py grants …</code></p>';
     echo '</section>';
     // moderators: the list, then one row to make another
@@ -153,7 +154,7 @@ function admin_community(): void
         'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
         'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report',
         'cm_group_tele'=>'tele'];
-    // 7.7.0 (audit WWW-06): the messages are off, but the game still has whom to tell of them (an emptying failed)
+    // the messages are off, but the game still has whom to tell of them (an emptying failed)
     try { $pmLeft = member_profiles_left(); } catch (Throwable $e) { $pmLeft = false; }
     echo '<section class="card settings-card cm-settings" id="settings"><h2>' . site_icon('settings') . h(t('cm_settings')) . '</h2>'
         . ($pmLeft ? '<p class="note warn">' . h(t('cm_pm_map_left')) . '</p>' : '')
@@ -166,14 +167,21 @@ function admin_community(): void
             if ($kind === 'bool') {
                 $switches .= '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
             } elseif ($kind === 'servers') {
-                // 7.5.0: a box for each server (the ratings of players only where the admin wants them)
-                // 7.5.1: the boxes in a row of their own under the words, as the other fields (no frame of a fieldset)
+                // a box for each server (the ratings of players only where the admin wants them)
+                // the boxes in a row of their own under the words, as the other fields (no frame of a fieldset)
                 $inputs .= '<fieldset class="cm-servers"><legend>' . $label . '</legend><div class="cm-server-boxes">';
                 foreach (registered_servers() as $sid => $srv) {
                     $inputs .= '<label class="check"><input type="checkbox" name="' . $key . '[]" value="' . (int) $sid . '"'
                         . (in_array((int) $sid, $s[$key], true) ? ' checked' : '') . '><span>' . h($srv['name']) . '</span></label>';
                 }
                 $inputs .= '</div></fieldset>';
+            } elseif ($kind === 'list') {
+                // a chosen list that is not public any more stays in the field: the page shows its text without maps
+                $lists = [0 => t('start_list_none')] + start_lists();
+                $lists[$s[$key]] ??= t('start_list_gone', $s[$key]);
+                $inputs .= '<label class="cm-wide"><span>' . $label . '</span><select name="' . $key . '">';
+                foreach ($lists as $id => $title) $inputs .= '<option value="' . $id . '"' . ($s[$key] === $id ? ' selected' : '') . '>' . h($title) . '</option>';
+                $inputs .= '</select></label>';
             } elseif ($kind === 'int') {
                 [$lo, $hi] = $ranges[$key];
                 $inputs .= '<label><span>' . $label . '</span><input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="' . (int) $s[$key] . '" required></label>';
