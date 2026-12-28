@@ -1,4 +1,4 @@
-{ zs_commands: the map lists of the website (7.5.0) - !lists [text] [page], !list <number> [page]
+{ zs_commands: the map lists of the website - !lists [text] [page], !list <number> [page]
   (also !maplistid) and !randomlist <number>. These are the public lists of this server, as the
   website's directory shows them (popular first); the mirror thread reads them every 5 minutes
   (zs_mysql ReadLists). [MapVote] ListCommands switches them off; on a server that writes no tables

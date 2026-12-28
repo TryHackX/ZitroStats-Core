@@ -20,6 +20,7 @@ function admin_system(): void
     page_head(t('sys_title'), 'admin');
     admin_tabs('system');
     echo '<h1>' . site_icon('system') . ' ' . h(t('sys_title')) . '</h1><div class="sys-grid">';
+    $off = '';      // what is switched off has nothing to say: last
     foreach (['sys_fights', 'sys_af_servers', 'sys_af_archive', 'sys_decisions', 'sys_queues', 'sys_media', 'sys_mail', 'sys_shared'] as $fn) {
         try {
             $card = $fn();
@@ -27,10 +28,10 @@ function admin_system(): void
             error_log('ZitroStats website: ' . $fn . ': ' . $e->getMessage());
             $card = sys_card(substr($fn, 4), 'warning', t($fn . '_title'), 'bad', t('sys_unreadable'));
         }
-        echo sys_card_html($card);
+        if ($card['state'] === 'off') $off .= sys_card_html($card);
+        else echo sys_card_html($card);
     }
-    echo '</div>';
-    // 7.15.0 (IDEA-19)
+    echo $off . '</div>';
     try {
         echo sys_limits_preview();
     } catch (Throwable $e) {
@@ -244,7 +245,7 @@ function sys_af_archive(): array
     return $c;
 }
 
-// ---------------- IDEA-24: the decisions of the panel in the game ----------------
+// ---------------- the decisions of the panel in the game ----------------
 
 // the decisions of runs and of maps, the requests of settings.ini and those of AntiFake: what waits for the game, the
 // oldest of it, what the game refused (30 days: an answer other than "ok: ..." or "done: ...", so "refused: ..." and
@@ -453,7 +454,7 @@ function sys_media(): array
     return $c;
 }
 
-// ---------------- IDEA-23: the mail ----------------
+// ---------------- the mail ----------------
 
 // the queue of zs_web_mail: waiting and its oldest, failed in a day, and how long the mail of a week took to be handed
 // to the mail server (median and 90th percentile of sent - created: not a delivery to the box)
@@ -484,7 +485,7 @@ function sys_mail(): array
     return $c;
 }
 
-// ---------------- IDEA-18: the shared map files ----------------
+// ---------------- the shared map files ----------------
 
 // each server of the group: whether its worker has the last setting of the website in force (map_files_in_step), and
 // the problems of its last check
@@ -492,15 +493,14 @@ function sys_shared(): array
 {
     $c = sys_card('shared', 'box', t('sys_shared_title'), 'ok', t('sys_ok'));
     $c['link'] = [url(['p' => 'admin', 'a' => 'servers']) . '#map-files', t('network_servers')];
-    $registry = registered_servers();
-    $shared = array_values(array_filter(map_files_shared(), static fn(int $s): bool => isset($registry[$s]) && rotation_dir($s) !== null));
+    $shared = map_files_shared();
     if (count($shared) < 2) {
         $c['state'] = 'off';
         $c['said'] = t('sys_off');
         $c['hint'] = '';
         return $c;
     }
-    $names = array_map(static fn(array $s): string => (string) $s['name'], $registry);
+    $names = array_map(static fn(array $s): string => (string) $s['name'], registered_servers());
     $behind = 0;
     $problems = 0;
     foreach ($shared as $sid) {
@@ -523,7 +523,7 @@ function sys_shared(): array
     return $c;
 }
 
-// ---------------- 7.15.0 (IDEA-19): what given limits would delete today, counted only ----------------
+// ---------------- what given limits would delete today, counted only ----------------
 
 const SYS_LP_READ = 200000;         // the most fights one preview reads
 const SYS_LP_CHUNK = 5000;

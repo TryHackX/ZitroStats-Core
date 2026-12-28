@@ -12,7 +12,7 @@ program test_mirror;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, sockets, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_fileio, zs_fightlog,
-  zs_mysql;
+  zs_mysql, zs_testkit;
 
 const
   SEND_FLAGS = {$IFDEF UNIX}$4000{$ELSE}0{$ENDIF};   { MSG_NOSIGNAL: a closed connection is no signal }
@@ -61,23 +61,11 @@ type
   end;
 
 var
-  Failures: Integer = 0;
   Engine: TZSEngine = nil;
   Fake: TFakeDatabase;
   Messages: TStringList;
   Ahead: Int64 = 0;
   Root: AnsiString;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 { ---------------- the database ---------------- }
 
@@ -366,28 +354,6 @@ begin
 end;
 
 { ---------------- the server ---------------- }
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if FindFirst(Dir + PathDelim + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := Dir + PathDelim + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 { the thread has written its batch, and what it said is in Messages }
 function PassDone: Boolean;

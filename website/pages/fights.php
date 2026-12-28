@@ -1,8 +1,8 @@
 <?php
-// 7.12.0 (KL-20, PLAN.md 9.10): the pages of the fight log - ?p=fights (the server's list) and ?p=fight&id=N (one
+// the pages of the fight log - ?p=fights (the server's list) and ?p=fight&id=N (one
 // fight: what !lastfight showed in the game, in the third person, so the same page serves the victim and the
 // killer) - and its two cards: "Fights" of a profile (pages/player.php) and "Last fights" of the server page
-// (pages/public.php). The data and the rules of privacy are in lib/fightlog.php. Never indexed by search engines,
+// (pages/server.php). The data and the rules of privacy are in lib/fightlog.php. Never indexed by search engines,
 // at most FL_RATE requests a minute of one network; the lists come from a cache of 30 seconds.
 declare(strict_types=1);
 
@@ -124,7 +124,7 @@ function fl_event_person(array $people, int $who): ?array
 // of X)" (zs_engine_combat.inc): a name that is not one of the players shown becomes "another player", so a hidden or a
 // removed player is never named there. The game keeps FL_NOTE_CHARS characters of a note, so a long name cuts the end
 // of such a note off: the start of one counts as one too, and it keeps its text only when a player shown gives exactly
-// that start (AFL-01, the audit of 7.12.0: a cut note, and the selfkill note, were shown as they were)
+// that start
 function fl_note_text(string $text, array $visible): string
 {
     $forms = [['Dominating ', ''], ['Shut down ', "'s spree"], ['', ' is dominating you']];
@@ -260,12 +260,12 @@ function page_fight(): void
         page_foot();
         return;
     }
-    fl_fight_detail($detail, $people, $victim, $killer, (int) $r['missed']);
+    fl_fight_detail($detail, $people, $victim, (int) $r['missed']);
     page_foot();
 }
 
 // the timeline, the two tables and the legend of a fight
-function fl_fight_detail(array $d, array $people, array $victim, array $killer, int $missed): void
+function fl_fight_detail(array $d, array $people, array $victim, int $missed): void
 {
     $hl = get_str('hl', 1);
     if (!in_array($hl, ['v', 'k'], true)) $hl = '';

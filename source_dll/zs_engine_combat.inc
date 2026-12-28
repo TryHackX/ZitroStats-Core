@@ -431,7 +431,7 @@ begin
       Lost := 0;
       if Cfg.TeamkillPenalty > 0 then
         Lost := -AddPoints(DB, KIdx, -Cfg.TeamkillPenalty, Cfg.MinimumPoints);
-      { 7.12.0: the killer's penalty into the record of the fight log (the victim loses nothing) }
+      { the killer's penalty into the record of the fight log (the victim loses nothing) }
       FightPoints(Self, V, 0, -Lost);
       { at MinimumPoints the penalty takes nothing: no "-0 pts" }
       if Lost > 0 then
@@ -767,7 +767,7 @@ begin
     Inc(DB.Maps[M].Kills);
     if WS >= 0 then
       Inc(DB.Maps[M].WeaponKills[WS]);
-    { [Bridges] (5.6): the flight of the lethal bullet, as the killer's }
+    { [Bridges]: the flight of the lethal bullet, as the killer's }
     if Air >= 0 then
     begin
       Inc(DB.Maps[M].KillAirTicks, Air);
@@ -794,7 +794,7 @@ begin
   { every length is counted (the levels of [Sprees] may change), the last one for longer streaks too }
   if Live[K].KillStreak <= SPREE_MAX_KILLS then
     Inc(KP^.SpreeLives[Live[K].KillStreak]);
-  { the counters of the fixed levels before, which the achievements read }
+  { the counters of five fixed lengths, which the achievements read }
   case Live[K].KillStreak of
     5: Inc(KP^.SpreeKills);
     10: Inc(KP^.RampageKills);
@@ -1173,7 +1173,7 @@ begin
   end;
 end;
 
-{ [Bridges] (5.6): a hit on an enemy with a bullet whose origin the server's memory told (and the hook saw
+{ [Bridges]: a hit on an enemy with a bullet whose origin the server's memory told (and the hook saw
   made): the metres from there to the hit - as the kill distance, the number of the server's own kill
   message - and the ticks it flew, for the account at SIdx and its weapon, the map, and the player's
   record of the map (its sums follow the account's). A blade or a fist has no distance; a flame or a
@@ -1552,7 +1552,7 @@ begin
   if E.I[0] = FLAG_INBASE then
   begin
     FlagReport(E.I[1]);
-    { main.pas 7.5.3 says which flags the map has, for !resflag }
+    { which flags the map has, for !resflag }
     if E.I[2] and FLAG_INFO_EXISTS <> 0 then
     begin
       MV.FlagsKnown := True;

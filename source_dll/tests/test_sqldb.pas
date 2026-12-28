@@ -19,46 +19,11 @@ program test_sqldb;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, md5, zs_types, zs_util, zs_fields, zs_db, zs_matrix, zs_identity, zs_engine, zs_sqldb, mysqlwire, zs_fileio, zs_store;
+  SysUtils, Classes, md5, zs_types, zs_util, zs_fields, zs_db, zs_matrix, zs_identity, zs_engine, zs_sqldb, mysqlwire,
+  zs_fileio, zs_store, zs_testkit;
 
 var
-  Failures: Integer = 0;
   CurTick: LongInt = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 procedure Push(E: TZSEngine; Ev: TZSEvent);
 begin

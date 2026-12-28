@@ -25,8 +25,8 @@ function route_numbers(string $map, string $mode, array $extra = []): array
 }
 
 // The records of a route in the order they were set: each run faster than every run before it ($where: " FROM
-// zs_climb_runs WHERE ..."). 7.7.0 (audit WWW-03): the database picks them with a window over the runs in their order,
-// so a page of the history no longer brings every approved run of the route to PHP, only its records.
+// zs_climb_runs WHERE ..."). The database picks them with a window over the runs in their order,
+// so a page of the history brings only the records to PHP, not every approved run of the route.
 function climb_record_ids(string $where, array $args): array
 {
     $runs = q('SELECT run_id FROM (SELECT run_id, ticks, run_date, MIN(ticks) OVER (ORDER BY run_date, run_id'
@@ -145,7 +145,7 @@ function map_climb_history(string $map, string $mode): void
     echo '</section>';
 }
 
-// 7.14.0 (IDEA-07): a time a record stood, in a few words
+// a time a record stood, in a few words
 function wr_span(int $seconds): string
 {
     if ($seconds < 3600) return t('wr_span_min', intdiv($seconds, 60));
@@ -174,7 +174,7 @@ function wr_trend_chart(array $changes): string
         .'<div class="wr-dates"><span>'.h(fmt_date($changes[0]['run_date'],false)).'</span><span>'.h(fmt_date($changes[$count-1]['run_date'],false)).'</span></div></figure>';
 }
 
-// 7.15.0 (IDEA-04): the progress of a personal best against the best it beat, as the game kept it with the run for good
+// the progress of a personal best against the best it beat, as the game kept it with the run for good
 // (zs_climb_runs.prev_run, prev_best, prev_splits and auto_splits, library 7.15.0): the parts are the checkpoints of the
 // same route, else the parts of the way of a map without checkpoints (every 20% of the straight line from the start to
 // the finish, from the tape). null for a run that beat nothing (a first finish, a slower one, an older library)
@@ -288,13 +288,8 @@ function run_split_chart(array $run, array $record, bool $sameRoute): void
     foreach ($lines as [$label,$ticks,$gap]) {
         echo '<tr><td>'.h($label).'</td><td class="r mono">'.h(fmt_ticks($ticks)).'</td>';
         if ($compare) {
-            $width = $gap ? max(1,(int)round(49*abs($gap)/$peak)) : 0;
             $style = $gap < 0 ? 'fast' : ($gap > 0 ? 'slow' : '');
-            $value = $gap === null ? '–' : (($gap < 0 ? '−' : ($gap > 0 ? '+' : '')).number_format(ticks_ms(abs($gap))/1000,3,'.',''));
-            echo '<td class="gap-plot">';
-            if ($gap !== null) echo '<svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0V12"/>'
-                .'<rect class="'.$style.'" x="'.($gap < 0 ? 50-$width : 50).'" y="3" width="'.$width.'" height="6"/></svg>';
-            echo '</td><td class="r mono '.$style.'">'.h($value).'</td>';
+            echo '<td class="gap-plot">'.($gap === null ? '' : prog_bar($gap,$peak)).'</td><td class="r mono '.$style.'">'.h($gap === null ? '–' : prog_secs($gap)).'</td>';
         }
         echo '</tr>';
     }
@@ -365,9 +360,7 @@ function map_finish_histogram(string $map, string $mode, ?string $json): void
     echo '</div></section>';
 }
 
-// The saved runs of the signed-in player (player account) on a map in a mode, the fastest first, like
-// !topmeall in the game; '' for a visitor or a player without a profile on this server.
-// 7.15.0 (IDEA-06): the typical time - the median of the newest $n approved finishes (the date, then the run number) of
+// the typical time - the median of the newest $n approved finishes (the date, then the run number) of
 // the runs $from selects (" FROM zs_climb_runs WHERE ...") - and how many it took; null without any
 function climb_typical(string $from, array $args, int $n = 10): ?array
 {
@@ -409,6 +402,8 @@ function map_board_place(int $sid, string $map, string $mode, array $ids): ?arra
     return $r === null || (int) $r['place'] === 0 ? null : [(int) $r['place'], (int) $r['places']];
 }
 
+// The saved runs of the signed-in player (player account) on a map in a mode, the fastest first, like
+// !topmeall in the game; '' for a visitor or a player without a profile on this server.
 function my_map_times(string $map, string $mode): string
 {
     $sid = server_id();
@@ -442,18 +437,18 @@ function my_map_times(string $map, string $mode): string
     return $html . '</tbody></table></div>' . pager($page, $pages, $params, 'my-times', 'mypg') . '</section>';
 }
 
-// 7.12.4: the gap of a run to the player's best of its mode as fmt_gap prints it, and below the best too (a faster run
+// the gap of a run to the player's best of its mode as fmt_gap prints it, and below the best too (a faster run
 // that waits or was rejected): "−0.337"; nothing for the best itself
 function player_run_gap(int $ms): string
 {
     return $ms < 0 ? '−' . substr(fmt_gap(-$ms), 1) : fmt_gap($ms);
 }
 
-// 7.12.4: the orders of the list of a player's runs on a map (map_player_runs)
+// the orders of the list of a player's runs on a map (map_player_runs)
 const PLAYER_RUNS_SORTS = ['time' => 'ticks, run_id', 'date' => 'run_date DESC, run_id DESC', 'run' => 'run_id DESC'];
 const PLAYER_RUNS_PER_PAGE = 25;
 
-// 7.12.4: every run of one player on a map, for the dialog of the board "Personal records" (?p=map&runs=<account>; the
+// every run of one player on a map, for the dialog of the board "Personal records" (?p=map&runs=<account>; the
 // dialog's fetch adds &fmt=json): its filters (the mode of the board's tab by default, or all of them; a state) and
 // orders (rmode, rstatus, rsort) and its pages (rpage) are links of the page, so they work without JavaScript too. A COOP
 // run belongs to every member of its team (run_member_filter). Runs are public as on the page Runs (?p=recent&player=
@@ -483,9 +478,9 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
     }
     $total = (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('rpage', 1), PLAYER_RUNS_PER_PAGE);
-    // 7.13.0: the set of teleports of a run, for the mark of another set (lib/tele.php)
+    // the set of teleports of a run, for the mark of another set (lib/tele.php)
     $teleCol = tele_server_on($sid) && has_column('zs_climb_runs', 'tele_set');
-    // 7.15.0 (IDEA-04): with what a best gained on the one before (run_progress)
+    // with what a best gained on the one before (run_progress)
     $progCols = has_column('zs_climb_runs', 'prev_best') ? ', splits, prev_run, prev_best, prev_splits, auto_splits' : '';
     $runs = rows("SELECT run_id, climb_mode, ms, ticks, run_date, status, flag_bits" . ($teleCol ? ', tele_set' : '') . $progCols . " FROM zs_climb_runs WHERE $where ORDER BY " . PLAYER_RUNS_SORTS[$sort]
         . " LIMIT $per OFFSET $off", $args);
@@ -494,7 +489,7 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
         'rstatus' => $status, 'rsort' => $sort === 'time' ? null : $sort];
     $chip = static function (array $change, bool $on, string $label) use ($base): string {
         return '<a class="chip' . ($on ? ' on' : '') . '" href="' . h(url(array_merge($base, $change, ['rpage' => null])) . '#map-pbs') . '"'
-            . ($on ? ' aria-current="true"' : '') . ' data-runs-nav>' . h($label) . '</a>';
+            . ($on ? ' aria-current="true"' : '') . '>' . h($label) . '</a>';
     };
     // each group of chips under its word (two chips "all" side by side: the mode's and the state's); the group's
     // aria-label names it for a screen reader, so the visible word is hidden from it
@@ -522,7 +517,7 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
         $best[(string) $b['climb_mode']] = [(int) $b['best_run'], (int) $b['best_ms']];
     }
     $teleMarks = $teleCol ? tele_other_marks($sid, $map, array_column($runs, 'tele_set', 'run_id')) : [];
-    // 7.15.0 (IDEA-06): the typical time of the player in the mode of the board, beside the best
+    // the typical time of the player in the mode of the board, beside the best
     $typArgs = [$sid, $map, $mode];
     $typFrom = ' FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? AND ticks > 0 AND ' . run_member_filter($account, $typArgs, $sid);
     $html .= isset($best[$mode]) ? climb_typical_line(climb_typical($typFrom, $typArgs), $best[$mode][1]) : '';
@@ -556,7 +551,7 @@ function map_player_runs(int $sid, string $map, string $mode, int $account): arr
     return ['found' => true, 'title' => $title, 'html' => $html];
 }
 
-// 7.12.4: the dialog of a shared link (?p=map&runs=<account>): written open into the board, so without JavaScript it is a
+// the dialog of a shared link (?p=map&runs=<account>): written open into the board, so without JavaScript it is a
 // part of the page (its X a link to the page without it); app.js shows it as a dialog over the page and fetches nothing
 // for it. $page: the parameters of the board under it
 function map_player_runs_dialog(int $sid, string $map, string $mode, int $account, array $page): string

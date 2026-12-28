@@ -9,6 +9,15 @@ require_once __DIR__ . '/common.inc';
 const AFT_ROOT = __DIR__ . '/../..';
 require_once AFT_ROOT . '/website/lib/antifake_codec.php';
 
+// the pages of AntiFake in the panel: the frame and the files it loads, without the settings (pages/antifake_settings.php)
+const AFT_PANEL = ['pages/antifake.php', 'pages/antifake_players.php', 'pages/antifake_multi.php', 'pages/antifake_activity.php', 'pages/antifake_system.php'];
+
+// their sources one after the other, as one file
+function aft_panel(): string
+{
+    return "<?php\n" . implode("\n", array_map(static fn(string $f): string => substr(aft_source(AFT_ROOT . '/website/' . $f), 6), AFT_PANEL));
+}
+
 // a wall-clock time of the game server as a TDateTime (days since 1899-12-30)
 function aft_td(string $when): float
 {

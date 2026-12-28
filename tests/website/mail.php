@@ -6,11 +6,11 @@
 // to another machine that is refused before any connection.
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 $GLOBALS['ZS_CFG'] = ['title' => 'Test <Stats>', 'language' => 'en', 'public_base_url' => ''];
 $GLOBALS['tables'] = ['zs_web_mail' => true, 'zs_web_mail_prefs' => true, 'zs_mail_contacts' => true];
 $GLOBALS['prefs'] = null;   // the row of zs_web_mail_prefs mail_prefs reads
 $GLOBALS['files'] = [];
-$GLOBALS['passed'] = [];
 $GLOBALS['owners'] = [];     // community_profile_owner: 'sid:pid' => owner
 $GLOBALS['contacts'] = [];   // zs_mail_contacts: 'sid:pid' => address
 
@@ -34,6 +34,7 @@ function val(string $sql, array $args = [])
     throw new RuntimeException('unexpected query: ' . $sql);
 }
 function community_profile_owner(int $sid, int $pid): ?string { return $GLOBALS['owners'][$sid . ':' . $pid] ?? null; }
+function profile_links_forget(): void {}
 function q(string $sql, array $args = []) { throw new RuntimeException('unexpected query: ' . $sql); }
 function site_theme(): string { return 'blue'; }
 function registered_servers(): array { return [3 => ['name' => 'Climb <EU>']]; }
@@ -48,12 +49,6 @@ function rotation_dir(int $sid): ?string { return $GLOBALS['exchange'][$sid] ?? 
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
 require __DIR__ . '/../../website/lib/mail.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    $GLOBALS['passed'][] = $what;
-}
 
 // ---- the hidden addresses and the addresses the headers can carry
 check(mail_mask('john.doe@gmail.com') === 'j***e@g***.com', 'a long address is hidden to its first and last letter');
@@ -198,7 +193,7 @@ check(str_starts_with(mail_header_phrase('Zażółć, Stats'), '=?UTF-8?'), 'oth
 
 // ---- the message as the mail server gets it
 [$subject, $text, $html, $extra] = mail_render(['lang' => 'pl'] + $verify);
-[$headers, $body, $subj] = mail_message('p@example.com', $subject, $text, $html, $extra + ['X-Test' => "a\r\nBcc: evil@example.com"]);
+[$headers, $body, $subj] = mail_message($subject, $text, $html, $extra + ['X-Test' => "a\r\nBcc: evil@example.com"]);
 check($subj === $subject && !preg_match('/[\r\n]/', $headers['X-Test']), 'a subject of plain letters stays as it is; no line breaks in a header');
 $pl = mail_header_text('Climb: kod resetu hasła');
 check(str_contains($pl, '=?UTF-8?B?') && !preg_match('/[^\x20-\x7E]/', $pl) && mb_decode_mimeheader($pl) === 'Climb: kod resetu hasła',
@@ -215,4 +210,4 @@ $s = mail_clean(['transport' => 'smtp', 'smtp_host' => 'smtp.example.com', 'smtp
 check(str_contains(mail_smtp('mail@example.com', 'p@example.com', "Subject: x\r\n\r\nx", $s), 'without TLS'), 'a password is never sent in clear text to another machine');
 check(mail_smtp('mail@example.com', 'p@example.com', 'x', mail_clean(['transport' => 'smtp'])) === 'no SMTP server (Admin -> Mail)', 'no SMTP server set');
 
-echo 'mail: ' . count($GLOBALS['passed']) . " checks passed\n";
+echo 'mail: ' . $GLOBALS['checks'] . " checks passed\n";

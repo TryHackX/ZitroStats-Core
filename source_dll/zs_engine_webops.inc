@@ -1,4 +1,4 @@
-{ 7.5.0: the website's tab "Server data" (rows of zs_climb_decisions with run_id 0, read on every server
+{ the website's tab "Server data" (rows of zs_climb_decisions with run_id 0, read on every server
   and handed to ClimbWebDecision): resets, seasons and backups, each the operation an admin confirms in
   the game with /yes - a backup first (Pending, SNAP_PREOP), then RunPendingOp, audit.log and the admins
   told. The row gets two answers: "ok: ..." when the operation is accepted (or "refused: ..."), then
@@ -26,18 +26,6 @@ begin
   A := FWebAnswers;
   FWebAnswers := nil;
   Result := Length(A) > 0;
-end;
-
-{ the date of an archived season as the website has it (the JSON of the server: "start") }
-function SeasonStartText(T: TDateTime): AnsiString;
-var
-  Y, Mo, D, H, Mi, S, Ms: Word;
-begin
-  if T <= 0 then
-    Exit('');
-  DecodeDate(T, Y, Mo, D);
-  DecodeTime(T, H, Mi, S, Ms);
-  Result := Format('%.4d-%.2d-%.2dT%.2d:%.2d:%.2d', [Y, Mo, D, H, Mi, S]);
 end;
 
 { an operation of the website: refused while another one waits or runs (in the game or from the
@@ -69,7 +57,7 @@ begin
   WriteServer('[ZitroStats] ' + Copy(Result, 5, MaxInt) + ' (website, ' + By + ')');
 end;
 
-{ 7.4.0: the statistics of map MapName (All: of every map) as /resetmapstats and /resetallmapsstats do
+{ the statistics of map MapName (All: of every map) as /resetmapstats and /resetallmapsstats do
   after /yes. The climb times and runs of the map stay, as with the commands. }
 function TZSEngine.WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
 var
@@ -170,7 +158,7 @@ begin
   begin
     if (DeleteId > 0) and (DB.Seasons[k].Id = DeleteId) then
     begin
-      if SeasonStartText(DB.Seasons[k].StartDate) <> Trim(DeleteStart) then
+      if IsoTime(DB.Seasons[k].StartDate) <> Trim(DeleteStart) then
       begin
         What := Format('season %d is not the archive the website showed any more, reload the page', [DeleteId]);
         Exit(-1);
@@ -388,7 +376,7 @@ begin
     begin
       Broadcast(Format('Season %d is over!', [DB.Seasons[Idx].Id]), CLR_HEADER);
       if Cfg.ClimbEnabled and (Length(DB.Seasons[Idx].Climb) > 0) then
-        { 7.7.0: a climb server announces the podium of its climb season, as !seasons and !topseason show it }
+        { a climb server announces the podium of its climb season, as !seasons and !topseason show it }
         for k := 0 to Min(2, High(DB.Seasons[Idx].Climb)) do
           Broadcast(Format('  %d. %s  %.1f climb points', [k + 1, DB.Seasons[Idx].Climb[k].Name,
             DB.Seasons[Idx].Climb[k].Points]), CLR_TOP1)
@@ -621,7 +609,7 @@ begin
   Result := '';
 end;
 
-{ 7.5.3: two accounts in one, as /zs_merge does after /yes, with the backup before it: the admins' "Merge accounts"
+{ two accounts in one, as /zs_merge does after /yes, with the backup before it: the admins' "Merge accounts"
   (Admin -> Server data) and a player who moves an account without Steam to his Steam account (the website checks
   the password of the old account). Value "<#from>><#into>"; the merged account keeps the identity of #into, so a
   Steam account never goes into one without Steam, and #from must not be playing (RunPendingOp checks it again). }
@@ -652,7 +640,7 @@ begin
     [FromId, DB.Profiles[Src]^.ActiveName, IntoId, DB.Profiles[Dst]^.ActiveName]));
 end;
 
-{ ---------------- 7.5.0: the tab "Game settings" (zs_setedit, zs_settings_requests) ----------------
+{ ---------------- the tab "Game settings" (zs_setedit, zs_settings_requests) ----------------
   The website shows the keys of SETTINGS_ALLOWED as the parser reads settings.ini now (zs_server.settings,
   with the hash of the file) and asks for changes; the library checks them (the allowed keys and their
   limits, the hash: a file changed in between refuses, a trial load of the changed file by the parser

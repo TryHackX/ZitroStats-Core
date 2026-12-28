@@ -1,4 +1,4 @@
--- 7.10.0: AntiFake Extended on the website (PLAN.md 3.4, 3.9). Apply as the owner of the database of AntiFake
+-- AntiFake Extended on the website. Apply as the owner of the database of AntiFake
 -- (soldat_antifake, the one its game servers share with Engine = mysql), never as a website account: install.py
 -- antifake does it, or install.py antifake-grants prints it with the grants of the three accounts.
 --
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS afx_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- the visits AntiFake keeps of an account (the newest 200), in the order of the record; servers is the mask of
--- MysqlServerId 1 to 16 (AntiFake 2.2.0), 0 unknown
+-- MysqlServerId 1 to 16, 0 unknown
 CREATE TABLE IF NOT EXISTS afx_visits (
   account_id INT NOT NULL, pos SMALLINT UNSIGNED NOT NULL,
   started DATETIME NOT NULL, seconds INT NOT NULL DEFAULT 0,
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS afx_account_places (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- two accounts with something in common, a < b: bits 1 computer, 2 address, 4 Steam, 8 /24 network (LINK_* of
--- AntiFake); the patterns of time and days (handovers ... days_skipped) come with the multi-account screens
+-- AntiFake); the patterns of time and days (handovers ... days_skipped) are counted by the worker (af_patterns_due)
 CREATE TABLE IF NOT EXISTS afx_links (
   a INT NOT NULL, b INT NOT NULL,
   bits TINYINT UNSIGNED NOT NULL,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS afx_jobs (
 CREATE TABLE IF NOT EXISTS afx_state (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL DEFAULT 0, note VARCHAR(255) NULL)
   ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ---------------- the archive of visits and days (PLAN.md 3.9) ----------------
+-- ---------------- the archive of visits and days ----------------
 
 -- every visit the worker saw in the record of an account, kept for archive_visit_days. The key is the one AntiFake
 -- knows a visit by (its start and its address); live 1 = still on the account's list in AntiFake, 0 = gone from there,

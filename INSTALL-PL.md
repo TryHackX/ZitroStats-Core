@@ -1,4 +1,4 @@
-# ZitroStats 7.21.0 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.22.0 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -250,6 +250,7 @@ Administrator otwiera paczkę w **Panel → Nadesłane mapy**, ogląda mapy i de
 - Obrazek inny niż ten o tej samej nazwie na serwerze zatrzymuje swoją mapę. Mapa, której brakuje plików, może wejść bez nich, po potwierdzeniu.
 - Mapa, która zastępuje inną wersję, wymaga osobnego potwierdzenia. Powtórki ze starej wersji potrzebują starej mapy: jeśli mają zostać obie, daj nowej inną nazwę. Stary plik proces odkłada do `cache/map-backups/` w katalogu wymiany.
 - **Usuń duplikat** czyści paczkę, której mapy już są, a **Usuń z listy** paczkę odrzuconą; odrzucona znika też sama po tygodniu.
+- Przyjętą paczkę można później usunąć w karcie **Wszystkie paczki**. **Usuń z listy** tylko porządkuje listę: mapy zostają, a karta **Usunięte** pozwala przywrócić paczkę. **Usuń mapę** i **Usuń razem z mapami** proszą o hasło administratora i zdejmują jedną mapę albo wszystkie z serwera oraz z serwerów, na które trafiła kopia paczki. Proces najpierw wczytuje listę bez nich, potem kasuje ich pliki, ale nie obrazki, których używa inna mapa, i przywraca wcześniejszą wersję mapy, którą paczka zastąpiła. Mapa, na której trwa gra, zostaje do zmiany mapy. Statystyki i rekordy zostają, a powtórek z usuniętej mapy nie da się już odtworzyć. Skasowane pliki czekają 30 dni jako ZIP do pobrania na tej samej stronie (`removed/` w katalogu wymiany); wysłane jako nowa paczka przywracają mapy.
 
 ### Wspólne pliki map
 

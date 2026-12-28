@@ -3,6 +3,7 @@ unit zs_primary;
 { Server-scoped authoritative game records. A flushed batch is durable on disk
   before the publisher sees it. The state changes and their receipt commit together. }
 {$mode objfpc}{$H+}
+{$modeswitch nestedprocvars}
 
 interface
 
@@ -44,7 +45,7 @@ type
     property StoreEpoch:AnsiString read Epoch;
   end;
 
-{ 7.5.0: the batch that replaces the whole state of this server in zs_game_records with St (a restored
+{ the batch that replaces the whole state of this server in zs_game_records with St (a restored
   backup): REC_REPLACE_ALL, then every record as ImportLocal writes them. A record WriteObject would
   refuse makes the whole batch refused (Why), before anything is queued. }
 function PrimaryRestoreBatch(const St: TStoreState; out Batch, Why: AnsiString): Boolean;
@@ -52,11 +53,6 @@ function PrimaryRestoreBatch(const St: TStoreState; out Batch, Why: AnsiString):
 implementation
 
 uses zs_util, zs_types, zs_fields, zs_climbrec, zs_fileio{$ifdef unix}, BaseUnix{$endif};
-
-function BinarySQL(const Data: AnsiString): AnsiString;
-begin
-  Result:='X'''+BytesToHex(Data)+'''';
-end;
 
 constructor TPrimaryStore.Create(const Dir: AnsiString; const Cfg: TZSConfig);
 begin
@@ -143,7 +139,7 @@ begin
     REC_DEL_CLIMB_TIME: begin
       Remove:=True; Kind:=REC_CLIMB_TIME; Ok:=DecodeClimbKey(Data,Id,Mode,Name);
     end;
-    { 7.5.0: an archived season removed (the website's season tools) }
+    { an archived season removed (the website's season tools) }
     REC_DEL_SEASON: begin
       Remove:=True; Kind:=REC_SEASON; Ok:=Length(Data)>=4;
       if Ok then Move(Data[1],Id,4);
@@ -156,25 +152,54 @@ end;
 procedure TPrimaryStore.WriteObject(Kind: Byte; const Data: AnsiString; NewOnly: Boolean);
 var Id,Mode:LongInt; Name,Key,Sql:AnsiString; Remove:Boolean;
 begin
-  { 7.5.0: a restored backup - the records after this one, in the same transaction, are the whole state }
+  { a restored backup - the records after this one, in the same transaction, are the whole state }
   if Kind=REC_REPLACE_ALL then begin
     Conn.Exec('DELETE FROM zs_game_records WHERE server_id='+Sid);
     Exit;
   end;
   if not RecordKey(Kind,Data,Id,Mode,Name,Remove) then
     raise EConvertError.Create('invalid game record in SQL batch');
-  Key:=Sid+','+IntToStr(Kind)+','+IntToStr(Id)+','+IntToStr(Mode)+','+BinarySQL(LowerCase(Name));
+  Key:=Sid+','+IntToStr(Kind)+','+IntToStr(Id)+','+IntToStr(Mode)+','+MyBin(LowerCase(Name));
   if Remove then
     Conn.Exec('DELETE FROM zs_game_records WHERE (server_id,kind,entity,mode_id,map_key)=('+Key+')')
   else begin
-    Sql:='INSERT INTO zs_game_records(server_id,kind,entity,mode_id,map_key,payload) VALUES ('+Key+','+BinarySQL(Data)+')';
+    Sql:='INSERT INTO zs_game_records(server_id,kind,entity,mode_id,map_key,payload) VALUES ('+Key+','+MyBin(Data)+')';
     if not NewOnly then Sql:=Sql+' ON DUPLICATE KEY UPDATE payload=VALUES(payload)';
     Conn.Exec(Sql);
   end;
 end;
 
+type
+  TRecordProc = procedure(Kind: Byte; const Data: AnsiString) is nested;
+
+{ every record of a state }
+procedure EachRecord(const St: TStoreState; Put: TRecordProc);
+var
+  K: LongInt;
+begin
+  Put(REC_SERVER, EncodeServer(St.Server));
+  for K := 0 to St.ProfileCount - 1 do
+    if St.Profiles[K] <> nil then Put(REC_PROFILE, EncodeProfile(St.Profiles[K]^));
+  for K := 0 to St.MapCount - 1 do
+    if St.Maps[K].ID > 0 then Put(REC_MAP, EncodeMap(St.Maps[K]));
+  for K := 0 to High(St.Seasons) do
+    if St.Seasons[K].Id > 0 then Put(REC_SEASON, EncodeSeason(St.Seasons[K]));
+  for K := 0 to St.PlayerMapCount - 1 do
+    if St.PlayerMaps[K] <> nil then Put(REC_PLAYERMAP, EncodePlayerMap(St.PlayerMaps[K]^));
+  for K := 0 to St.ClimbCount - 1 do
+    if St.ClimbTimes[K].AccountId > 0 then Put(REC_CLIMB_TIME, EncodeClimbTime(St.ClimbTimes[K]));
+  for K := 0 to St.ClimbRunCount - 1 do
+    if St.ClimbRuns[K].RunId > 0 then Put(REC_CLIMB_RUN, EncodeClimbRun(St.ClimbRuns[K]));
+end;
+
 procedure TPrimaryStore.ImportLocal(const Dir: AnsiString; const Cfg: TZSConfig);
-var St:TStoreState; Info:TStoreLoadInfo; K:LongInt; SR:TStoreLoadResult;
+
+  procedure Insert(Kind: Byte; const Data: AnsiString);
+  begin
+    WriteObject(Kind,Data,True);
+  end;
+
+var St:TStoreState; Info:TStoreLoadInfo; SR:TStoreLoadResult;
 begin
   if FileExists(CursorFile) then raise Exception.Create('SQL store missing for an existing queue origin');
   SR:=StoreLoad(Dir,Cfg.SnapshotFile,Cfg.JournalFile,St,Info);
@@ -192,13 +217,7 @@ begin
     Conn.Exec('START TRANSACTION');
     try
       Conn.Exec('INSERT INTO zs_game_stores VALUES ('+Sid+','+MyStr(Epoch)+','+IntToStr(STORE_FORMAT)+',0,'''')');
-      WriteObject(REC_SERVER,EncodeServer(St.Server),True);
-      for K:=0 to St.ProfileCount-1 do if St.Profiles[K]<>nil then WriteObject(REC_PROFILE,EncodeProfile(St.Profiles[K]^),True);
-      for K:=0 to St.MapCount-1 do if St.Maps[K].ID>0 then WriteObject(REC_MAP,EncodeMap(St.Maps[K]),True);
-      for K:=0 to High(St.Seasons) do if St.Seasons[K].Id>0 then WriteObject(REC_SEASON,EncodeSeason(St.Seasons[K]),True);
-      for K:=0 to St.PlayerMapCount-1 do if St.PlayerMaps[K]<>nil then WriteObject(REC_PLAYERMAP,EncodePlayerMap(St.PlayerMaps[K]^),True);
-      for K:=0 to St.ClimbCount-1 do if St.ClimbTimes[K].AccountId>0 then WriteObject(REC_CLIMB_TIME,EncodeClimbTime(St.ClimbTimes[K]),True);
-      for K:=0 to St.ClimbRunCount-1 do if St.ClimbRuns[K].RunId>0 then WriteObject(REC_CLIMB_RUN,EncodeClimbRun(St.ClimbRuns[K]),True);
+      EachRecord(St,@Insert);
       Conn.Exec('COMMIT');
     except Conn.Close; raise; end;
   finally ClearStoreState(St); end;
@@ -209,12 +228,11 @@ var
   Parts: TStringList;
   Count: LongInt;
 
-  function Add(Kind: Byte; const Data: AnsiString): Boolean;
+  procedure Add(Kind: Byte; const Data: AnsiString);
   var K: Byte; Id, Mode: LongInt; Name: AnsiString; Remove: Boolean;
   begin
     K := Kind;
-    Result := RecordKey(K, Data, Id, Mode, Name, Remove) and not Remove;
-    if Result then
+    if RecordKey(K, Data, Id, Mode, Name, Remove) and not Remove then
     begin
       Parts.Add(FrameRecord(Kind, Data));
       Inc(Count);
@@ -224,7 +242,6 @@ var
   end;
 
 var
-  K: LongInt;
   Head: AnsiString;
 begin
   Batch := '';
@@ -232,19 +249,7 @@ begin
   Count := 0;
   Parts := TStringList.Create;
   try
-    Add(REC_SERVER, EncodeServer(St.Server));
-    for K := 0 to St.ProfileCount - 1 do
-      if St.Profiles[K] <> nil then Add(REC_PROFILE, EncodeProfile(St.Profiles[K]^));
-    for K := 0 to St.MapCount - 1 do
-      if St.Maps[K].ID > 0 then Add(REC_MAP, EncodeMap(St.Maps[K]));
-    for K := 0 to High(St.Seasons) do
-      if St.Seasons[K].Id > 0 then Add(REC_SEASON, EncodeSeason(St.Seasons[K]));
-    for K := 0 to St.PlayerMapCount - 1 do
-      if St.PlayerMaps[K] <> nil then Add(REC_PLAYERMAP, EncodePlayerMap(St.PlayerMaps[K]^));
-    for K := 0 to St.ClimbCount - 1 do
-      if St.ClimbTimes[K].AccountId > 0 then Add(REC_CLIMB_TIME, EncodeClimbTime(St.ClimbTimes[K]));
-    for K := 0 to St.ClimbRunCount - 1 do
-      if St.ClimbRuns[K].RunId > 0 then Add(REC_CLIMB_RUN, EncodeClimbRun(St.ClimbRuns[K]));
+    EachRecord(St, @Add);
     Result := Why = '';
     if not Result then
       Exit;

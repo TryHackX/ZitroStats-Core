@@ -1,23 +1,7 @@
 <?php
+// The panel's page of the rule which runs wait for an admin (a=rules): the rule in force, a new one sent to the game. The
+// rule itself in words: lib/run_review.php.
 declare(strict_types=1);
-
-const REVIEW_POLICY_MODES = ['manual','top1','top3','legacy'];
-
-function review_policy_seconds(int $ticks): string
-{
-    return rtrim(rtrim(number_format(ticks_ms($ticks) / 1000, 3, '.', ''), '0'), '.');
-}
-
-function review_policy_summary(string $value): string
-{
-    [$mode,$ticks] = array_pad(explode(':',$value,2),2,'0');
-    if (!in_array($mode, REVIEW_POLICY_MODES, true)) return $value;
-    $label = t('review_mode_'.$mode);
-    if ($mode === 'top1' || $mode === 'top3') {
-        $label .= ' · '.t('review_window_summary',review_policy_seconds((int)$ticks));
-    }
-    return $label;
-}
 
 function review_policy_value(mixed $mode, mixed $seconds): ?string
 {
@@ -26,15 +10,6 @@ function review_policy_value(mixed $mode, mixed $seconds): ?string
     if (!is_string($seconds) || !preg_match('/^\d{1,5}(?:[.,]\d{1,3})?$/D', trim($seconds))) return null;
     $seconds = (float)str_replace(',', '.', trim($seconds));
     return $seconds <= 86400 ? $mode.':'.(int)round($seconds * 60) : null;
-}
-
-function review_policy_active(int $sid): ?array
-{
-    foreach (['climb_review_mode','climb_protection_ticks','climb_review_web'] as $column) {
-        if (!has_column('zs_server',$column)) return null;
-    }
-    $row = row('SELECT climb_review_mode mode,climb_protection_ticks ticks,climb_review_web editable FROM zs_server WHERE server_id=?',[$sid]);
-    return $row && in_array($row['mode'],REVIEW_POLICY_MODES,true) ? $row : null;
 }
 
 function review_policy_pending(int $sid): ?array

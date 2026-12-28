@@ -1,11 +1,13 @@
 <?php
 // php tests/website/tier_reviews.php: 7.7.0 (audit WWW-27, WWW-28). The list "Difficulty" of the moderation
-// (lib/social.php tier_reviews) looks at every map with enough votes, not at the 500 with the most votes only (which
+// (lib/tiers.php tier_reviews) looks at every map with enough votes, not at the 500 with the most votes only (which
 // could all be decided already and hide a map that waits). A decision (tier_review_decide, from the moderation and
 // from Admin -> Maps) carries the median the page showed: a median changed since is not sent to the game. SQLite in
 // memory stands in for MariaDB.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/social.php';
+require __DIR__ . '/../../website/lib/tiers.php';
 
 final class CommunityRefusal extends RuntimeException
 {
@@ -47,11 +49,6 @@ function q(string $sql, array $args = []): PDOStatement
     // MariaDB's upsert as SQLite's
     if (str_contains($sql, 'ON DUPLICATE KEY UPDATE')) $sql = str_replace('INSERT INTO', 'INSERT OR REPLACE INTO', preg_replace('/\s+ON DUPLICATE KEY UPDATE.*$/s', '', $sql));
     return bound($sql, $args);
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 function refusal(callable $f): string
 {
@@ -111,7 +108,7 @@ check(refusal(fn() => tier_review_decide(1, 'Needle', true, ['admin', null, 'roo
 // ---- the forms send the median shown
 $mod = (string) file_get_contents(__DIR__ . '/../../website/pages/moderate.php');
 check(str_contains($mod, '<input type="hidden" name="median" value="\' . (int) $r[\'median\'] . \'">'), 'the moderation sends the median shown');
-$adm = (string) file_get_contents(__DIR__ . '/../../website/pages/admin.php');
+$adm = (string) file_get_contents(__DIR__ . '/../../website/pages/admin_maps.php');
 check(str_contains($adm, "h((int) \$v['median'] . ':' . (string) \$m['map_name'])") && str_contains($adm, "tier_review_decide(server_id(), \$tierNow, true, ['admin', null, admin_name()], \$shown)"),
     'Admin -> Maps sends it with the map');
 echo "Tier reviews OK\n";

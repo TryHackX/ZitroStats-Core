@@ -6,11 +6,12 @@
 // Admin -> Settings -> Times (times.json): PURE, else SAVE (the default); PURE only; SAVE only; SAVE, else PURE; the
 // newer of the two (7.12.1); the better (lower) time of the two, PURE on equal times - the only mode that compares the
 // times. The cell names the record (PURE or SAVE). The queries of
-// pages/public.php (maps_climb_orders, climb_record_at_sql, lib/util.php table_order_sql) on SQLite in memory; the
+// pages/maps.php (maps_climb_orders, climb_record_at_sql, lib/util.php table_order_sql) on SQLite in memory; the
 // setting of lib/site_settings.php in a folder of its own; the card and the form of pages/settings.php.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/pages/maps.php';
 require __DIR__ . '/../../website/pages/settings.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -35,11 +36,6 @@ if (!function_exists('all_servers_view')) {
 }
 function site_icon(string $k): string { return ''; }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="x">'; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    echo "[ OK ] $what\n";
-}
 // the maps of server 1 in an order: "map@date@kind" ("-" without a record)
 function names(string $by, string $mode, int $server = 1): array
 {
@@ -146,7 +142,7 @@ $cell = maps_record_cell('2026-12-14 18:45:00', 'pure');
 check($cell === '<span class="nowrap">2026-12-14</span> <span class="nowrap">18:45:00 <span class="mode" title="maps_record_of">PURE</span></span>',
     'the cell: the day, the time and PURE beside it, breaking only between the day and the time');
 check(str_contains(maps_record_cell('2026-06-10 08:30:00', 'save'), '>SAVE</span>') && maps_record_cell(null, null) === '<span class="dim">-</span>', 'SAVE; a map without the record: -');
-$list = (string) file_get_contents(__DIR__ . '/../../website/pages/public.php');
+$list = (string) file_get_contents(__DIR__ . '/../../website/pages/maps.php');
 check(str_contains($list, '$recordMode = last_record_mode();') && str_contains($list, "climb_record_at_sql('cm', \$recordMode, 'kind')")
     && str_contains($list, 'maps_record_cell($m[\'record_at\'], $m[\'record_kind\'])')
     && preg_match('/maps_record_head\(\$head\(\'record\', t\(\'maps_last_record\'\)[^)]*\), \$recordMode\)/', $list) === 1,

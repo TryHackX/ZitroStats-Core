@@ -5,6 +5,7 @@
 // the only kind on and the notifications off, a player could ask but found no way to the request. Each kind alone
 // now opens the page; unrotate only when the database takes it (request_kinds).
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/requests.php';
 
 $GLOBALS['set'] = [];
@@ -13,11 +14,7 @@ function community_ready(): bool { return true; }
 function has_table(string $t): bool { return true; }
 function community_settings(): array { return $GLOBALS['set']; }
 function social_ready(string $what): bool { return $what === 'unrotate' && $GLOBALS['unrotate_table']; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
+function tele_requests_ready(): bool { return false; }
 $none = ['req_rotation'=>false, 'req_unrotate'=>false, 'req_coop'=>false, 'notify'=>false];
 foreach (['req_rotation', 'req_unrotate', 'req_coop'] as $kind) {
     $GLOBALS['set'] = [$kind=>true] + $none;

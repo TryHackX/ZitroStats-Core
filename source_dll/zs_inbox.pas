@@ -1,6 +1,6 @@
 unit zs_inbox;
 
-{ 7.6.0: the private messages of the website told in the game.
+{ the private messages of the website told in the game.
 
   The website writes which of its members each profile of the game is (zs_web_member_profiles: the owner of a profile
   is a keyed hash the game cannot make). The mirror thread (zs_mysql, ReadInbox) reads, for the players online, their
@@ -20,8 +20,8 @@ const
   { the state of a player's messages in an answer of the thread }
   IB_NONE = 0;      { not read yet }
   IB_NOLINK = 1;    { the website does not know this profile: nobody signed in with it, nobody wrote to it }
-  IB_READ = 2;      { read: Unread, Newest, Last, Names, Senders }
-  IB_FAIL = 3;      { the tables cannot be read (the website's community.sql of 7.6.0 not applied, a grant missing) }
+  IB_READ = 2;      { read: Unread, Newest, Names, Senders }
+  IB_FAIL = 3;      { the tables cannot be read (the website's community.sql not applied, a grant missing) }
   IB_DOWN = 4;      { the database is not reachable now; what was read before stays }
   { the names a line tells at most; the length of one name; the width of a line (zs_commands: LINE_W) }
   INBOX_NAMES = 3;

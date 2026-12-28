@@ -12,47 +12,11 @@ program test_setedit;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_setedit, zs_engine;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_setedit, zs_engine, zs_testkit;
 
 var
-  Failures: Integer = 0;
   Root: AnsiString;
   Engine: TZSEngine;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 procedure PutFile(const Path, Text: AnsiString);
 begin

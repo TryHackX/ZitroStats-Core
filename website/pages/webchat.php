@@ -18,7 +18,7 @@ function page_webchat(): void
     if (str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
         http_response_code($code);
         header('Content-Type: application/json; charset=utf-8');
-        // 7.8.0: wid (the game names the message in the live chat) or id (a message of the website)
+        // wid (the game names the message in the live chat) or id (a message of the website)
         echo json_encode(['ok' => $code === 200, 'message' => $message] + ($answer[2] ?? []), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }

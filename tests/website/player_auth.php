@@ -1,6 +1,7 @@
 <?php
 // Run from the project: php tests/website/player_auth.php (pdo_sqlite, mbstring, iconv).
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 define('ZS_ROOT',dirname(__DIR__,2).'/website');
 require ZS_ROOT.'/lib/player_auth.php';
 require ZS_ROOT.'/lib/login_security.php';
@@ -9,10 +10,6 @@ function get_str(string $k,int $max=64): string { return mb_substr(trim((string)
 function url(array $p): string { return '?'.http_build_query($p); }
 function server_scope_param(): string { return (string)($_GET['s'] ?? 1); }
 function session_need(): void {}
-function check(bool $ok,string $reason): void
-{
-    if (!$ok) throw new RuntimeException($reason);
-}
 function registered_servers(): array { return [1=>['name'=>'A'],2=>['name'=>'B']]; }
 // no linked accounts of the game here (lib/profile_links.php has its own checks)
 function profile_links_ready(): bool { return false; }

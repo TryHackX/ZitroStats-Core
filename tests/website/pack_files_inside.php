@@ -5,6 +5,7 @@
 // such a file (lib/zipstream.php zip_stored_send). A link inside the folder still counts. Where links cannot be made
 // (Windows without the right to make them) only the plain files are checked.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/zipstream.php';
 require __DIR__ . '/../../website/lib/assets.php';
 require __DIR__ . '/../../website/lib/allmaps.php';
@@ -13,11 +14,6 @@ $root = sys_get_temp_dir() . '/zs-pack-' . bin2hex(random_bytes(6));
 $GLOBALS['ZS_CFG'] = ['servers' => [1 => ['name' => 'Test']], 'asset_dirs' => [$root . '/game']];
 function cfg(string $k, $d = null) { return $GLOBALS['ZS_CFG'][$k] ?? $d; }
 function server_id(): int { return 1; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 
 foreach (['game/maps', 'game/textures', 'game/scenery-gfx', 'secret'] as $d) mkdir($root . '/' . $d, 0777, true);
 file_put_contents($root . '/game/maps/ctf_A.pms', str_repeat('a', 100));

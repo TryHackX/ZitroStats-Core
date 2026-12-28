@@ -5,6 +5,7 @@
 // applies days later (its server was off) is still told. No database: the decisions, the notices and the cursor file
 // are kept here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/run_review.php';
 
 $GLOBALS['decisions'] = [];   // id => row of the query
@@ -54,11 +55,6 @@ function notify(array $owners, string $kind, int $sid, string $target, string $d
     $GLOBALS['notice_calls']++;
     if ($GLOBALS['notice_calls'] === $GLOBALS['fail_notice_at']) throw new RuntimeException('the INSERT failed');
     foreach ($owners as $o) $GLOBALS['notices'][] = [$o, $kind, $sid, $target, $detail];
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 function decision(int $id, int $account, string $action = 'approve'): array
 {

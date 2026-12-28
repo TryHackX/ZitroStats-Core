@@ -41,11 +41,12 @@ try {
 
 // ---------------- the switches of the site ----------------
 $s = af_site_clean(['pub_visitors' => 'yes', 'visitors_rows' => 5000, 'visitors_span' => '30', 'reveal_minutes' => '1', 'audit_days' => 'x',
-    'mod_access' => 'write', 'privacy_contact' => "  admin@example.com\n\x07 or the forum  ", 'unknown' => 1, 'index_seconds' => 4,
+    'privacy_contact' => "  admin@example.com\n\x07 or the forum  ", 'unknown' => 1, 'index_seconds' => 4,
     'map' => [[1, 2], [2, 2], [3, 0], ['a', 1], 4 => 4]]);
 same(true, $s['pub_visitors'], 'a flag from a word');
-same([500, '30', 5, 365, 'none', 4], [$s['visitors_rows'], $s['visitors_span'], $s['reveal_minutes'], $s['audit_days'], $s['mod_access'], $s['index_seconds']],
+same([500, '30', 5, 365, 4], [$s['visitors_rows'], $s['visitors_span'], $s['reveal_minutes'], $s['audit_days'], $s['index_seconds']],
     'numbers kept in their ranges, choices in their lists, a wrong value leaves the default');
+same('7', af_site_clean(['visitors_span' => '8'])['visitors_span'], 'a choice outside its list leaves the default');
 same('admin@example.com or the forum', $s['privacy_contact'], 'the contact: one line, no control characters');
 same(200, mb_strlen(af_site_clean(['privacy_contact' => str_repeat('ą', 300)])['privacy_contact'], 'UTF-8'), 'the contact: at most 200 characters');
 check(!isset($s['unknown']), 'an unknown key is dropped');

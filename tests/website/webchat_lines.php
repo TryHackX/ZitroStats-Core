@@ -5,6 +5,7 @@
 // and the messages only for the website merged with the game's chat by their time (lib/server_live.php).
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 $GLOBALS['dir'] = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-webchat-' . getmypid();
 @mkdir($GLOBALS['dir']);
 function site_state_path(string $f): string { return $GLOBALS['dir'] . DIRECTORY_SEPARATOR . $f; }
@@ -16,11 +17,6 @@ function write_site_file(string $name, string $data): void { file_put_contents(s
 function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function t(string $k, ...$a): string { return $k; }
 function site_icon(string $k): string { return ''; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 // APCu as the website has it (the CLI has none): webchat_recent keeps what a server has there
 $GLOBALS['apcu'] = [];
 function apcu_enabled(): bool { return true; }

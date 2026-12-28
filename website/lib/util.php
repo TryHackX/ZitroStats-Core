@@ -113,6 +113,12 @@ function post_str(string $k, int $max = 255): string
     return is_string($v) && mb_check_encoding($v, 'UTF-8') ? mb_substr(trim($v), 0, $max) : '';
 }
 
+// LIKE %text% with its wildcards taken as they are
+function like(string $s): string
+{
+    return '%' . addcslashes($s, '%_\\') . '%';
+}
+
 // ---------------- times ----------------
 
 // m:ss.mmm (h:mm:ss.mmm from an hour)
@@ -192,7 +198,7 @@ function fmt_num($n, int $dec = 0): string
     return number_format((float) $n, $dec, '.', "\u{00A0}");
 }
 
-// 7.5.0: a count in a narrow place (the number of the ratings beside the stars): the number up to 9 999, then
+// a count in a narrow place (the number of the ratings beside the stars): the number up to 9 999, then
 // shortened, rounded down so it never says more than there is (12,3 tys. / 12.3k, 123 tys. / 123k, 1,2 mln / 1.2M)
 function fmt_count(int $n): string
 {
@@ -238,7 +244,7 @@ function visible_run_flags(int $bits, string $status): int
     return $status === 'pending' ? $bits : $bits & ~CRF_PENDING_WARNINGS;
 }
 
-// The marks of a run. The record mark (CRF_WR) says the run set the record of its map when it was saved; 7.5.4: with
+// The marks of a run. The record mark (CRF_WR) says the run set the record of its map when it was saved; with
 // $current known (run_record_now), a run beaten since shows "Former record" and the record of now "Record".
 function flag_badges(int $bits, string $status, ?bool $current = null): string
 {
@@ -304,6 +310,14 @@ function run_record_now(int $sid, array $r): ?bool
 {
     if (!run_record_marked($r)) return null;
     return (int) $r['run_id'] === record_run_id($sid, (string) $r['map_name'], (string) $r['climb_mode']);
+}
+
+// Whether zs_climb_run_members holds every coop run of the server: its library wrote it with its last save
+function run_members_current(int $sid): bool
+{
+    static $current = [];
+    return $current[$sid] ??= has_table('zs_climb_run_members') && has_column('zs_server', 'run_members_at')
+        && (int) val('SELECT run_members_at = updated_at FROM zs_server WHERE server_id = ?', [$sid]) === 1;
 }
 
 function status_badge(string $st, ?bool $manual = null): string
@@ -639,14 +653,14 @@ function take_flash(): array
     return $f;
 }
 
-// 7.5.0: a number with its word in the language of the page: Polish has three forms (1 mapa, 3 mapy, 5 map),
+// a number with its word in the language of the page: Polish has three forms (1 mapa, 3 mapy, 5 map),
 // English two (1 map, 3 maps)
 function count_label(int $n, string $enOne, string $enMany, string $plOne, string $plFew, string $plMany): string
 {
     return fmt_num($n) . ' ' . count_word($n, $enOne, $enMany, $plOne, $plFew, $plMany);
 }
 
-// the word alone (7.5.0: beside a number the page updates by itself)
+// the word alone (beside a number the page updates by itself)
 function count_word(int $n, string $enOne, string $enMany, string $plOne, string $plFew, string $plMany): string
 {
     if (lang() !== 'pl') return $n === 1 ? $enOne : $enMany;

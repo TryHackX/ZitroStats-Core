@@ -16,51 +16,15 @@ program test_maplists_mysql;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_engine, zs_mysql, mysqlwire;
+  SysUtils, Classes, zs_types, zs_util, zs_engine, zs_mysql, mysqlwire, zs_testkit, zs_testengine;
 
 const
   SID = 7791;
   TABLES: array[0..2] of AnsiString = ('zs_web_list_items', 'zs_web_lists', 'zs_web_members');
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
   C: TMyConnection;
   Said: TStringList;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if FindFirst(Dir + PathDelim + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := Dir + PathDelim + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 { what the engine said since the last call: the console lines of slot 1 and the server lines }
 procedure Collect;
@@ -81,12 +45,6 @@ begin
     Sleep(5);
   Sleep(50);
   Collect;
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
 end;
 
 procedure Chat(const Text: AnsiString);
@@ -110,16 +68,6 @@ begin
   Ev.I[0] := SRC_CONSOLE;
   Ev.I[1] := 1;
   Push(Ev);
-end;
-
-function WaitReady: Boolean;
-var
-  T0: QWord;
-begin
-  T0 := GetTickCount64;
-  while not Engine.IsReady and (GetTickCount64 - T0 < 10000) do
-    Sleep(10);
-  Result := Engine.IsReady;
 end;
 
 function ListsState: LongInt;

@@ -219,7 +219,7 @@ function player_current(): ?array
             $result = ['key'=>$p['vote_key'] ?: 'game:'.$a['sid'].':'.$a['id'].':'.$a['stamp'],'profiles'=>$profiles];
         }
     }
-    // 7.5.1: an account of the game linked to an account of the website signs in with that account only; the
+    // an account of the game linked to an account of the website signs in with that account only; the
     // accounts of the game linked to this one come with their profiles, marked as such (lib/profile_links.php)
     if ($result !== null && profile_links_ready()) {
         $self = community_owner($result['key']);

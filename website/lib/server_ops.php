@@ -1,5 +1,5 @@
 <?php
-// 7.5.0: Admin → Server data (p=admin&a=data). The statistics of a server reset (a player, every player, the
+// Admin → Server data (p=admin&a=data). The statistics of a server reset (a player, every player, the
 // server, the accounts nobody plays, every map), its seasons put in order and its backups written and restored.
 // Each operation is a row of zs_climb_decisions (run_id 0) the library of the game server takes at its next pass
 // of the copy ([MySQL] MirrorIntervalSeconds, the row becomes 'running' first): it answers "ok: ..." when it
@@ -82,9 +82,9 @@ function admin_op_answer(array $d): array
     $detail = trim((string) preg_replace('/^[a-z]+:\s*/i', '', $res));
     switch ($kind) {
         case 'ok':
-            // 7.5.0 says "ok" when it takes the operation, then "done" or "failed"; a library of 7.4.0 only "ok" (the resets
-            // of maps): an "ok" of another operation that never ended means the game stopped meanwhile. 7.7.0 (audit
-            // WWW-35): only "done" says that it ran; a reset of maps without it is unknown too (in its own words: the
+            // the library says "ok" when it takes the operation, then "done" or "failed"; one of 7.4.0 only "ok" (the resets
+            // of maps): an "ok" of another operation that never ended means the game stopped meanwhile.
+            // Only "done" says that it ran; a reset of maps without it is unknown too (in its own words: the
             // game may have stopped, or its library is older)
             if (server_op_since($d, 'applied_at') <= SERVER_OP_STUCK) return $answer('info', 'waiting', t('op_accepted', $at), $detail, true);
             return $answer('warn', 'unknown', t(in_array($d['action'] ?? '', ['mapreset', 'mapsreset'], true) ? 'op_accepted_old' : 'op_stuck', $at), $detail, false);
@@ -170,7 +170,7 @@ function server_op_target(array $d): string
 
 // A12: the password of the panel once more before what cannot be undone by a click, with the limits of the login
 // (lib/login_security.php: too many wrong ones lock the address). '' = right, else why not.
-// 7.5.0: the captcha too when one is asked (admin_reauth_captcha), and ADMIN_REAUTH_TRIES wrong passwords in a row
+// the captcha too when one is asked (admin_reauth_captcha), and ADMIN_REAUTH_TRIES wrong passwords in a row
 // end the admin's session: someone at a computer left signed in cannot go on guessing (a new session needs the
 // password at the login). $saved: the words of a setting saved here, else of an operation sent to the server.
 const ADMIN_REAUTH_TRIES = 3;
@@ -224,7 +224,7 @@ function admin_reauth_out(string $ip, string $name): void
     redirect(url(['p' => 'login']));
 }
 
-// 7.5.0: the captcha of the password asked again: when the admin login asks one, after a wrong password of this
+// the captcha of the password asked again: when the admin login asks one, after a wrong password of this
 // session and while the account has many wrong passwords (login_account_strained); only with a provider set up.
 // Its options (captcha_for), else null. bootstrap.php allows the provider on the pages of the panel that ask it.
 function admin_reauth_captcha(): ?array
@@ -245,7 +245,7 @@ function admin_reauth_fields(bool $required = true): string
         . ' autocomplete="current-password" title="' . h(t('op_password_help')) . '"></label>' . (admin_reauth_captcha() !== null ? captcha_widget('admin', true) : '');
 }
 
-// 7.5.1: the password asked again (and the captcha when one is asked) as a guard of its form: app.js asks it in the
+// the password asked again (and the captcha when one is asked) as a guard of its form: app.js asks it in the
 // window of the form's button and puts it back in the form before the form goes; without JavaScript it stays in the
 // form (assets/noscript.css). $for: only the button of this value asks it (the other buttons of the form do not).
 function admin_reauth_guard(bool $required = true, string $for = ''): string
@@ -575,28 +575,14 @@ function admin_data(): void
     if (!isset(DATA_TABS[$tab])) $tab = 'resets';
     page_head(t('data_title'), 'admin');
     admin_tabs('data');
-    $all = all_servers_view();
-    echo '<h1>' . site_icon('database') . h(t('data_title')) . ($all ? '' : ' <span class="dim">' . h(server_name()) . '</span>') . '</h1>';
+    echo '<h1>' . site_icon('database') . h(t('data_title')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     if (!server_ops_ready()) {
         echo '<p class="note warn">' . h(t('data_no_tables')) . '</p>';
         page_foot();
         return;
     }
-    if ($all || !isset(registered_servers()[server_id()])) {
-        echo '<p class="note info">' . h(t('data_pick_server')) . '</p><ul class="data-servers">';
-        foreach (registered_servers() as $id => $server) {
-            echo '<li><a class="btn" href="' . h(url(['s' => $id, 'p' => 'admin', 'a' => 'data'])) . '">' . site_icon('server') . h($server['name']) . '</a></li>';
-        }
-        echo '</ul>';
-        page_foot();
-        return;
-    }
     $sid = server_id();
     profile_merge_followups();
-    // 7.12.0: the state of the fight log of the server (lib/fightlog.php)
-    echo fl_admin_line($sid);
-    // 7.13.0: what became of the teleports and launch pads (lib/tele.php)
-    echo tele_admin_card($sid);
     echo '<p class="dim data-lead">' . h(t('data_lead')) . '</p><nav class="tabs data-tabs" aria-label="' . h(t('data_title')) . '">';
     foreach (DATA_TABS as $key => $icon) {
         echo '<a class="tab' . ($key === $tab ? ' on' : '') . '"' . ($key === $tab ? ' aria-current="page"' : '') . ' href="'
@@ -614,6 +600,8 @@ function admin_data(): void
     elseif ($tab === 'backups') data_backups($sid, $server, $open !== null);
     else data_resets($sid, $server, $open !== null);
     data_ops_list($sid);
+    // the state of the fight log of the server (lib/fightlog.php) and what became of the teleports and launch pads (lib/tele.php)
+    echo fl_admin_line($sid) . tele_admin_card($sid);
     page_foot();
 }
 
@@ -631,7 +619,7 @@ function data_resets(int $sid, string $server, bool $busy): void
         $num = ltrim($q, '#');
         $found = ctype_digit($num) ? rows('SELECT profile_id, name, points, playtime_sec, last_seen FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, (int) $num])
             : rows('SELECT profile_id, name, points, playtime_sec, last_seen FROM zs_players WHERE server_id = ? AND name LIKE ? ORDER BY points DESC LIMIT 11',
-                [$sid, '%' . addcslashes($q, '%_\\') . '%']);
+                [$sid, like($q)]);
         if (!$found) echo '<p class="dim">' . h(t('rs_player_none')) . '</p>';
         else {
             echo '<ul class="data-players">';
@@ -648,7 +636,7 @@ function data_resets(int $sid, string $server, bool $busy): void
             if (count($found) > 10) echo '<p class="small dim">' . h(t('rs_player_more', 10)) . '</p>';
         }
     } else {
-        // 7.7.0: before a search, the accounts of the server and the players seen last (a click searches one; the
+        // before a search, the accounts of the server and the players seen last (a click searches one; the
         // button of the reset is only in the result, with its question)
         $sum = row('SELECT COUNT(*) n, COALESCE(SUM(last_seen >= ?), 0) recent FROM zs_players WHERE server_id = ?',
             [date('Y-m-d H:i:s', time() - 30 * 86400), $sid]) ?? [];
@@ -667,7 +655,7 @@ function data_resets(int $sid, string $server, bool $busy): void
     echo '</section>';
     // every map
     echo '<section class="card data-card" id="maps-reset"><h2>' . site_icon('maps') . h(t('rs_maps_title')) . '</h2><p class="dim">' . h(t('rs_maps_help')) . '</p>';
-    // 7.7.0: what the reset of every map clears, as the cards of the players and of the server show theirs
+    // what the reset of every map clears, as the cards of the players and of the server show theirs
     $m = has_table('zs_maps') ? row('SELECT COUNT(*) n, COALESCE(SUM(plays), 0) plays, COALESCE(SUM(playtime_sec), 0) secs FROM zs_maps WHERE server_id = ?', [$sid]) : null;
     echo stat_tiles([t('maps') => fmt_num($m['n'] ?? 0), t('plays') => fmt_num($m['plays'] ?? 0), t('st_playtime_sec') => fmt_hours($m['secs'] ?? 0)]);
     // the maps played most, as the card of one player lists the players seen last (a click opens the map, where the
@@ -709,7 +697,7 @@ function data_resets(int $sid, string $server, bool $busy): void
     echo data_merge_card($sid, $server, $busy) . '</div>';
 }
 
-// 7.6.1: what a reset of every player or of the server's statistics clears, as tiles in its card, then the last such
+// what a reset of every player or of the server's statistics clears, as tiles in its card, then the last such
 // operation with the server's answer (as the card of the maps). The players: their accounts (which stay), kills and
 // play time; the server: its own records (the weapons' figures are sums of the accounts, cleared with the players).
 function data_reset_figures(int $sid, string $action): string

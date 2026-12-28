@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: the friends tab and the social choices of Privacy
+// the friends tab and the social choices of Privacy
 require_once __DIR__ . '/friends.php';
-// 7.11.0: "My AntiFake data" (WWW-32), off by default
+// "My AntiFake data", off by default
 require_once __DIR__ . '/account_antifake.php';
 
 function page_account(): void
@@ -246,7 +246,7 @@ function account_page(array $user, string $actionUrl, string $csrf): void
 function account_shell_open(array $user, string $active, string $actionUrl, string $csrf, ?array $tabs = null, ?array $numbers = null): void
 {
     $viewer = community_viewer();
-    // 7.6.0: the profiles of the game of the member, for the game's notices of new messages (lib/member_profiles.php)
+    // the profiles of the game of the member, for the game's notices of new messages (lib/member_profiles.php)
     if ($viewer !== null) member_profiles_note($viewer);
     $tabs ??= account_tab_list($viewer);
     $profiles = $user['profiles'];
@@ -308,7 +308,7 @@ function account_profiles(array $profiles, array $numbers, array $tabs, ?array $
     if ($here === 0) {
         account_profile_cards($profiles, $numbers, 0, $actionUrl, $csrf);
     } else {
-        // 7.5.0: the chosen server's profile first and marked, the others beside it; without one, how one comes (a
+        // the chosen server's profile first and marked, the others beside it; without one, how one comes (a
         // computer's account, played without Steam, is not the Steam account: its statistics are elsewhere)
         $mine = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] === $here));
         $other = array_values(array_filter($profiles, static fn(array $p): bool => (int) $p['server_id'] !== $here));
@@ -318,7 +318,7 @@ function account_profiles(array $profiles, array $numbers, array $tabs, ?array $
         account_profile_cards(array_merge($mine, $other), $numbers, $here, $actionUrl, $csrf);
         if (!$mine) $open = true;
     }
-    // 7.5.3: an account played without Steam moves into the Steam account with its password from the game (lib/profile_links.php)
+    // an account played without Steam moves into the Steam account with its password from the game (lib/profile_links.php)
     if ($actionUrl !== '' && ($me = player_current()) !== null) {
         profile_merge_followups();
         echo profile_move_form($me, $open, $actionUrl, $csrf);
@@ -351,18 +351,18 @@ function account_numbers(array $profiles): array
     $players = [];
     $climb = [];
     if ($profiles) {
-        // 7.7.0: the fights (K/D, accuracy) and, from the profile's JSON, the ratings by families of modes and the time climbed
+        // the fights (K/D, accuracy) and, from the profile's JSON, the ratings by families of modes and the time climbed
         $json = has_column('zs_players', 'data') ? ", JSON_EXTRACT(IF(JSON_VALID(data), data, '{}'), '$.ratings') AS ratings,"
             . " JSON_EXTRACT(IF(JSON_VALID(data), data, '{}'), '$.climb_sec') AS climb_sec" : '';
         foreach (rows('SELECT server_id, profile_id, points, rank_pos, kills, deaths, shots, hits, playtime_sec, last_seen' . $json
             . ' FROM zs_players WHERE ' . $match('profile_id'), $args) as $r)
             $players[(int) $r['server_id'] . ':' . (int) $r['profile_id']] = $r;
         if (climb_ready()) {
-            // RankedMaps = marked (7.5.0) on a server: its maps without points count for no maps, records or place
+            // RankedMaps = marked on a server: its maps without points count for no maps, records or place
             $marked = array_keys(climb_marked_servers(array_column($profiles, 'server_id')));
             $markedCond = climb_counted_cond('zs_climb_times', true);
             $on = $marked && $markedCond !== '' ? '(server_id NOT IN (' . implode(',', $marked) . ') OR ' . $markedCond . ')' : '1';
-            // the maps finished, each once (a map finished in PURE and SAVE is one map, as on the profile); 7.8.0: the
+            // the maps finished, each once (a map finished in PURE and SAVE is one map, as on the profile); the
             // finish-line crossings and the attempts of every map and mode, for a card as full as the card of the fights
             foreach (rows("SELECT server_id, account_id, COUNT(DISTINCT CASE WHEN best_ticks>0 AND $on THEN map_name END) AS done,
                 SUM(best_ticks>0 AND rank_pos=1 AND $on) AS wr, SUM(finishes) AS fin, SUM(runs) AS tries,
@@ -372,7 +372,7 @@ function account_numbers(array $profiles): array
                 $climb[(int) $r['server_id'] . ':' . (int) $r['account_id']] = $r;
             // the place on the PURE board of the climbers' page (its order: the points, the records, the number); the
             // profile's own sum is compared in SQL (a sum sent back from PHP loses digits and would count itself).
-            // 7.7.0 (audit WWW-31): one query a server for all the profiles of the account there (the board summed
+            // one query a server for all the profiles of the account there (the board summed
             // once, not once a profile)
             $bySid = [];
             foreach ($climb as $key => $r) if ((float) $r['pts'] > 0) $bySid[(int) $r['server_id']][(int) $r['account_id']] = $key;
@@ -406,13 +406,13 @@ function account_numbers(array $profiles): array
             $stats[t('acc_maps_done')] = fmt_num((int) ($c['done'] ?? 0));
             $stats[t('acc_records')] = fmt_num((int) ($c['wr'] ?? 0));
             if ($mode === 'mixed') {
-                // 7.7.0: a mixed server counts the fights too: its rating and K/D
+                // a mixed server counts the fights too: its rating and K/D
                 $fights = account_fight_numbers($r);
                 $stats['Glicko'] = $fights['Glicko'];
                 $stats[t('st_kd')] = $fights[t('st_kd')];
                 $stats[t('play_time')] = $played > 0 ? fmt_hours($played) : '–';
             } else {
-                // 7.8.0: the finish-line crossings and the attempts (the card has four rows, as the card of the fights)
+                // the finish-line crossings and the attempts (the card has four rows, as the card of the fights)
                 $stats[t('acc_finishes')] = fmt_num((int) ($c['fin'] ?? 0));
                 $stats[t('acc_attempts')] = fmt_num((int) ($c['tries'] ?? 0));
                 $climbed = (int) json_decode((string) ($r['climb_sec'] ?? '0'));
@@ -422,7 +422,7 @@ function account_numbers(array $profiles): array
         } else {
             $stats[t('points')] = fmt_num((int) ($r['points'] ?? 0));
             $stats[t('rank')] = (int) ($r['rank_pos'] ?? 0) > 0 ? '#' . fmt_num((int) $r['rank_pos']) : '–';
-            // 7.7.0: the rating, K/D and accuracy of the fights (the profile has them all, by families of modes)
+            // the rating, K/D and accuracy of the fights (the profile has them all, by families of modes)
             $stats += account_fight_numbers($r);
             $stats[t('play_time')] = $played > 0 ? fmt_hours($played) : '–';
             $line = t('acc_pts', fmt_num((int) ($r['points'] ?? 0))) . ((int) ($r['rank_pos'] ?? 0) > 0 ? ' · #' . fmt_num((int) $r['rank_pos']) : '');
@@ -433,7 +433,7 @@ function account_numbers(array $profiles): array
     return $out;
 }
 
-// 7.7.0: the numbers of the fights of a profile for its card: Glicko and MMR of the family of modes it played most
+// the numbers of the fights of a profile for its card: Glicko and MMR of the family of modes it played most
 // (the family in the title), K/D and accuracy. Each [value, title].
 function account_fight_numbers(array $r): array
 {
@@ -479,13 +479,13 @@ function account_profile_cards(array $profiles, array $numbers, int $here = 0, s
             . '<div class="account-profile-meta">' . site_icon('server') . h($servers[$sid]['name'] ?? '#' . $sid) . ' · #' . (int) $p['profile_id']
             . ($sid === $here ? '<span class="account-here">' . h(t('acc_this_server')) . '</span>' : '') . '</div><dl class="account-profile-stats">';
         foreach ($stats as $label => $value) {
-            // a value with its title (7.7.0: what a number is made of, the family of modes of a rating)
+            // a value with its title (what a number is made of, the family of modes of a rating)
             [$text, $title] = is_array($value) ? $value : [$value, ''];
             echo '<div' . ($title !== '' ? ' title="' . h($title) . '"' : '') . '><dt>' . h($label) . '</dt><dd>' . h($text) . '</dd></div>';
         }
         echo '</dl><p class="account-profile-open"><a class="btn small" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $p['profile_id']])) . '">' . site_icon('account')
             . h(t('acc_open_profile')) . '</a></p>';
-        // 7.5.1: a linked profile leaves the account with a button (its password links it again)
+        // a linked profile leaves the account with a button (its password links it again)
         if (!empty($p['linked']) && $actionUrl !== '') {
             echo '<form method="post" class="account-unlink" action="' . $actionUrl . '" data-title="' . h(t('acc_unlink')) . '" data-confirm="'
                 . h((int) ($p['link_size'] ?? 1) > 1 ? t('acc_unlink_q_many', (string) $p['name'], (int) $p['link_size'] - 1)
@@ -498,7 +498,7 @@ function account_profile_cards(array $profiles, array $numbers, int $here = 0, s
     echo '</ul>';
 }
 
-// 7.5.0: the main number of the account's game profiles under its name: on a chosen server its own line, on all
+// the main number of the account's game profiles under its name: on a chosen server its own line, on all
 // servers one line after another (app.js; all of them at once without scripts or with reduced motion); a reader
 // of the screen gets them all at once
 function account_lines(array $profiles, array $numbers): string
@@ -547,7 +547,7 @@ function account_community(string $tab): void
         return;
     }
     if ($tab === 'friends') {
-        friends_account_tab($viewer);
+        friends_account_tab();
         return;
     }
     if ($tab === 'standing') {
@@ -571,13 +571,13 @@ function account_community(string $tab): void
     echo '</section>';
 }
 
-// 7.5.0: the maps of the packages the member sent, with what became of each
+// the maps of the packages the member sent, with what became of each
 function account_uploads(string $owner): void
 {
     [$packages, $counts, $more] = uploads_of($owner);
     $action = uploads_hidden_ready() ? url(['p' => 'account', 'tab' => 'uploads']) : '';
     $refused = $action === '' ? 0 : count(array_filter($packages, static fn(array $p): bool => upload_refused_maps($p[3]) > 0));
-    $maps = $counts['rejected'] + $counts['failed'];
+    $maps = $counts['rejected'] + $counts['failed'] + $counts['removed'];
     // the form is on the page of the map rotation: the one of this server, else of the first that takes packages
     require_once __DIR__ . '/map-packages.php';
     $at = array_key_first((!all_servers_view() ? rotation_upload_targets([server_id()]) : []) ?: rotation_upload_targets(array_keys(registered_servers())));
@@ -594,7 +594,7 @@ function account_uploads(string $owner): void
     echo '<p class="dim small pad">' . h(t('up_help')) . '</p></section>';
 }
 
-// 7.5.0: the member's lists of maps on every server (a filter of the server), a new list, and the lists of the
+// the member's lists of maps on every server (a filter of the server), a new list, and the lists of the
 // others the member pinned (one no longer public stays as an unavailable list, to unpin)
 function account_lists(array $viewer): void
 {
@@ -665,7 +665,7 @@ function account_privacy(?array $member, string $owner = ''): void
         echo '</select></label>';
     }
     echo '</div><p class="dim small">'.h(t('privacy_levels')).'</p>';
-    // 7.5.0: the parts of the public profile the others see (a ticked box: shown; all are shown by default)
+    // the parts of the public profile the others see (a ticked box: shown; all are shown by default)
     if (has_table('zs_web_member_privacy') && $owner !== '') {
         $hidden = community_hidden_parts($owner);
         echo '<input type="hidden" name="parts_form" value="1"><fieldset class="privacy-parts"><legend>'.h(t('privacy_parts')).'</legend>'
@@ -676,7 +676,7 @@ function account_privacy(?array $member, string $owner = ''): void
         }
         echo '</div></fieldset>';
     }
-    // 7.5.0: the consent to the ratings of the own play (lib/social.php), while some server has them
+    // the consent to the ratings of the own play (lib/social.php), while some server has them
     if (social_ready('members') && $s['player_rate_servers']) {
         $names = array_map(static fn(int $sid): string => (string) (registered_servers()[$sid]['name'] ?? '#' . $sid), $s['player_rate_servers']);
         $least = (int) $s['player_rate_minutes'];
@@ -684,13 +684,13 @@ function account_privacy(?array $member, string $owner = ''): void
             .'<label class="check"><input type="checkbox" name="rate_me" value="1"'.((int) ($member['rate_me'] ?? 0) === 1 ? ' checked' : '').'> <span><strong>'
             .h(t('rate_me_label')).'</strong><small>'.h(t('rate_me_help', implode(', ', $names), $least > 0 ? t('rate_me_minutes', $least) : '')).'</small></span></label></fieldset>';
     }
-    // 7.5.0: the consent to being followed (lib/follows.php)
+    // the consent to being followed (lib/follows.php)
     if (follows_on() && social_ready('members')) {
         echo '<input type="hidden" name="follow_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('fw_me_title')).'</legend>'
             .'<label class="check"><input type="checkbox" name="follow_me" value="1"'.((int) ($member['follow_me'] ?? 1) === 1 ? ' checked' : '').'> <span><strong>'
             .h(t('fw_me_label')).'</strong><small>'.h(t('fw_me_help')).'</small></span></label></fieldset>';
     }
-    // 7.15.0 (IDEA-25): "My week" in the own AntiFake data
+    // "My week" in the own AntiFake data
     if (afpub_own_on() && has_column('zs_web_members', 'af_week') && $member !== null) {
         $wk = (int) ($member['af_week'] ?? 1);
         echo '<input type="hidden" name="afweek_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('afw_title')).'</legend><label>'.h(t('afw_pref'))
@@ -699,13 +699,13 @@ function account_privacy(?array $member, string $owner = ''): void
         echo '</select></label><small class="dim">'.h(t('afw_pref_help')).'</small></fieldset>';
     }
     echo '<button class="primary" type="submit">'.site_icon('save').h(t('privacy_save')).'</button></form></section>';
-    // 7.6.0: who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
+    // who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
     $viewer = community_viewer();
     if ($viewer !== null) social_privacy_card($viewer);
     echo '<section class="card danger-zone"><h2>'.site_icon('delete').h(t('privacy_delete')).'</h2><p class="dim">'.h(t('privacy_keeps',COMMUNITY_EVENT_DAYS)).'</p><div class="mod-actions-row">';
     foreach (['delete_favs'=>['fav_delete_all','fav_delete_confirm'],'delete_ratings'=>['rated_delete_all','rated_delete_confirm'],'listdelall'=>['ml_delete_all','ml_delete_all_q']] as $op => [$label,$confirm]) {
         if ($op === 'delete_favs' && !$s['fav_enabled']) continue;
-        // 7.5.0: the lists of maps (also while the admin turned them off: what is kept can always go)
+        // the lists of maps (also while the admin turned them off: what is kept can always go)
         if ($op === 'listdelall' && (!lists_ready() || (!val('SELECT 1 FROM zs_web_lists WHERE owner=UNHEX(?) LIMIT 1', [$owner])
             && !val('SELECT 1 FROM zs_web_list_pins WHERE owner=UNHEX(?) LIMIT 1', [$owner])))) continue;
         // the box to tick asks without JavaScript too; the dialog of the page asks once more
@@ -714,7 +714,7 @@ function account_privacy(?array $member, string $owner = ''): void
             .'<label class="check small"><input type="checkbox" name="confirm" value="1" required> '.h(t('confirm_delete_tick')).'</label>'
             .'<button type="submit" class="bad">'.site_icon('delete').h(t($label)).'</button></form>';
     }
-    // 7.6.0: the member's comments (pages/friends.php)
+    // the member's comments (pages/friends.php)
     if ($viewer !== null) echo social_purge_form($viewer);
     echo '</div></section>';
 }

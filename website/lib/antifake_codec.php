@@ -1,8 +1,8 @@
 <?php
-// AntiFake Extended (2.1.1 and 2.2.0) read by the website: the records of the shared database (Engine = mysql) taken
+// AntiFake Extended read by the website: the records of the shared database (Engine = mysql) taken
 // apart in PHP, byte for byte as the library writes them - an account (af_db_profiles.data) and a place
 // (af_db_geo.data) - and their text, dates, plain names and the likeness of two names made the way the library makes
-// them (PLAN.md 3.3). No iconv: the code pages are the tables of mysqlwire.pas. Pure functions without a database: the
+// them. No iconv: the code pages are the tables of mysqlwire.pas. Pure functions without a database: the
 // index (lib/antifake_index.php) builds on them, and tests/website/antifake_codec.php compares them with the fixtures
 // the library itself writes (tests/website/fixtures/antifake/).
 declare(strict_types=1);
@@ -18,7 +18,7 @@ const AF_VISIT_SIZE = 92;           // TVisitEntry
 const AF_STEAM_SIZE = 117;          // TSteamInfo
 const AF_GEO_SIZE = 515;            // TGeoEntry
 const AF_STEAM_BASE = 76561197960265728;
-const AF_RECORDER_IP = '0.0.0.0';   // the address the demo recorder of a server plays from (F-25)
+const AF_RECORDER_IP = '0.0.0.0';   // the address the demo recorder of a server plays from
 const AF_KIND_NAME = 0;             // the four lists of an account, in the order of the record (KIND_* of AntiFake)
 const AF_KIND_STEAM = 1;
 const AF_KIND_COMPUTER = 2;
@@ -371,7 +371,7 @@ function af_counted(string $data, int $off, int $size, int $len): string
 }
 
 // One account record (af_db_profiles.data) taken apart, every text as its raw bytes. Valid when its length is exactly
-// 341 + 109 * (the entries of the four lists) + 92 * (the visits) with every count 0 to 100000 (PLAN.md 3.3); else
+// 341 + 109 * (the entries of the four lists) + 92 * (the visits) with every count 0 to 100000; else
 // ['ok' => false, 'error' => why]. The four counts of the profile that differ from the lists are a warning.
 function af_unpack_profile(string $data): array
 {
@@ -439,7 +439,7 @@ function af_profile_empty(array $rec): bool
     return !$rec['lists'][0] && !$rec['lists'][1] && !$rec['lists'][2] && !$rec['lists'][3];
 }
 
-// An account of a server's demo recorder (F-25; the part of IsRecorderAccount one record shows): no time played, no
+// An account of a server's demo recorder (the part of IsRecorderAccount one record shows): no time played, no
 // computer at all, at least one address and every address 0.0.0.0 (the one in use 0.0.0.0 or none), every visit from
 // 0.0.0.0 without a computer. The name does not count; a real player never plays from 0.0.0.0.
 function af_is_technical(array $rec): bool
@@ -492,7 +492,7 @@ function af_keep_newest(array $visits, int $keep): array
 }
 
 // The columns SharedRow of af_shared.inc writes beside the record (af_db_profiles name, steam, computer, address,
-// last_played, time_played), made here from the record: --check-source compares the two (TEST-14). The name and the
+// last_played, time_played), made here from the record: --check-source compares the two. The name and the
 // computer in the code page of the names, the Steam id and the address as their bytes; no Steam id is NULL.
 function af_header_columns(array $rec, int $codepage): array
 {
@@ -600,12 +600,6 @@ function af_similarity_plain(string $a, string $b, bool $same = false): int
     return (int) ($r > 0.5 || ($r == 0.5 && fmod($f, 2.0) != 0.0) ? $f + 1 : $f);
 }
 
-// the same for two names as their raw bytes
-function af_similarity(string $a, string $b): int
-{
-    return af_similarity_plain(af_name_plain($a), af_name_plain($b), af_same_name($a, $b));
-}
-
 // the same for two accounts (rows of afx_accounts with name and name_plain)
 function af_accounts_similarity(array $a, array $b): int
 {
@@ -674,7 +668,7 @@ function af_steam_forms(string $s): array
     return $v > AF_STEAM_BASE ? $forms : [(string) $v];
 }
 
-// ---------------- the patterns of time and days of a pair (PLAN.md 3.7, WWW-22, WWW-48) ----------------
+// ---------------- the patterns of time and days of a pair ----------------
 // Hints of the website, not results of AntiFake: they never change the score of a pair. Pure functions: the worker
 // writes them into afx_links, the panel counts them live for one account, its hints and the candidates by place.
 

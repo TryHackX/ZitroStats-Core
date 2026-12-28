@@ -43,8 +43,8 @@ function notify_type(string $kind): string
 {
     static $exact = [
         'pm' => 'message', 'fr_request' => 'friend', 'fr_accepted' => 'friend',
-        'cmt_reply' => 'comment_reply', 'cmt_quote' => 'comment_reply', 'cmt_mention' => 'comment_mention',
-        'cmt_run' => 'cmt_run', 'cmt_under_run' => 'cmt_run', 'cmt_map' => 'cmt_map', 'cmt_under_map' => 'cmt_map', 'cmt_thread' => 'comment',
+        'cmt_reply' => 'comment_reply', 'cmt_mention' => 'comment_mention',
+        'cmt_run' => 'cmt_run', 'cmt_map' => 'cmt_map', 'cmt_thread' => 'comment',
         'rate_map' => 'rate_map', 'rate_run' => 'rate_run', 'rate_list' => 'rate_list', 'rate_player' => 'rate_player',
         'fav_map' => 'fav_map', 'fav_list' => 'fav_map', 'list_add' => 'list_add',
         'up_done' => 'up_done', 'up_removed' => 'up_removed', 'rot_added' => 'rot_added', 'rot_removed' => 'rot_removed', 'rot_new' => 'rot_new',
@@ -213,8 +213,8 @@ function notify_prefs_card(array $viewer): string
         $first = false;
     }
     $links = [];
-    if (function_exists('sounds_on') && sounds_on()) $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'sounds'])) . '">' . site_icon('volume') . h(t('ntp_sounds_link')) . '</a>';
-    if (function_exists('mail_settings') && mail_settings()['enabled']) $links[] = '<a href="#mail-prefs">' . site_icon('messages') . h(t('ntp_mail_link')) . '</a>';
+    if (sounds_on()) $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'sounds'])) . '">' . site_icon('volume') . h(t('ntp_sounds_link')) . '</a>';
+    if (mail_settings()['enabled']) $links[] = '<a href="#mail-prefs">' . site_icon('messages') . h(t('ntp_mail_link')) . '</a>';
     // the types this form shows: only they change at the save (notify_prefs_save)
     return $html . '<input type="hidden" name="nt_shown" value="' . h(implode(',', $shown)) . '">'
         . ($links ? '<p class="small notify-prefs-links">' . implode(' · ', $links) . '</p>' : '')

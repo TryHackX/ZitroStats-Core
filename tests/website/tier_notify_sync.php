@@ -1,11 +1,12 @@
 <?php
 // php tests/website/tier_notify_sync.php: 7.7.0 (audit WWW-29). Once the game applied a difficulty set from the votes,
-// its voters hear of it (lib/social.php tier_reviews_sync). The review lost its job before the notifications were
+// its voters hear of it (lib/tiers.php tier_reviews_sync). The review lost its job before the notifications were
 // written (in parts of 200): a failure between them left the other voters without one for good. Now both are one
 // transaction: a failure leaves the job, the next pass tells every voter, and once. SQLite in memory; notify() writes
-// as lib/requests.php does (200 a statement) and can be made to fail at its second part.
+// as lib/notify.php does (200 a statement) and can be made to fail at its second part.
 declare(strict_types=1);
-require __DIR__ . '/../../website/lib/social.php';
+require __DIR__ . '/common.inc';
+require __DIR__ . '/../../website/lib/tiers.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $GLOBALS['fail_part'] = 0;
@@ -38,11 +39,6 @@ function notify(array $owners, string $kind, int $sid, string $target, string $d
         $ins = $GLOBALS['pdo']->prepare('INSERT INTO zs_web_notifications (owner, kind, server_id, target, detail) VALUES (?, ?, ?, ?, ?)');
         foreach ($chunk as $owner) $ins->execute([$owner, $kind, $sid, $target, $detail]);
     }
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 $pdo = $GLOBALS['pdo'];
 $pdo->exec('CREATE TABLE zs_web_tier_reviews (server_id INT, target TEXT, name TEXT, median INT, job INT)');

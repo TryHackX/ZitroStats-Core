@@ -1,10 +1,10 @@
 { zs_engine_fight.inc - !lastfight: the fight events of the humans and the records of their deaths
   (part of zs_engine, runtime only). zs_fight keeps the data in TSlotExtra.Fight, so a join or a
   leave clears it; zs_cmd_fight.inc shows it. EvDamage, EvKill, HudEvent and EvTick call in here.
-  7.12.0: the same records go to the fight log ([FightLog], zs_fightlog) when they close - also at a
+  The same records go to the fight log ([FightLog], zs_fightlog) when they close - also at a
   leave, at the new start of the tick counter and at the stop; the recorder runs for either of them. }
 
-{ 7.12.0 (KL-11): the recorder runs for !lastfight or for the fight log; the command and the lines after
+{ the recorder runs for !lastfight or for the fight log; the command and the lines after
   a death stay with [LastFight] alone }
 function FightRecorderOn(E: TZSEngine): Boolean;
 begin
@@ -17,7 +17,7 @@ begin
   Result := FightRecorderOn(E) and (S >= 1) and (S <= MAX_PLAYERS) and E.Live[S].Active and E.Live[S].Human;
 end;
 
-{ 7.12.0 (KL-10): the account of the player in slot S as the fight log names it - zs_players.profile_id of
+{ the account of the player in slot S as the fight log names it - zs_players.profile_id of
   the account whose statistics count -, 0 for none: a bot, a player without an account yet or one who did
   not log in to his registered account. Two reads of the slot, no search: it runs for every new entry. }
 function FightAccount(E: TZSEngine; S: LongInt): LongInt;
@@ -138,7 +138,7 @@ begin
     Result := Result + Format('; lost in this run: %d', [S.LostRun]);
 end;
 
-{ 7.14.0 (CMD-ZS-15): /zs_fightbudget - the fights against both limits (by size from 70% of MaxSizeMB, by age after
+{ /zs_fightbudget - the fights against both limits (by size from 70% of MaxSizeMB, by age after
   KeepDays): the one nearer to its end trims first; and whether trimming works }
 procedure FightBudgetLines(E: TZSEngine; Slot: LongInt);
 var
@@ -381,7 +381,7 @@ begin
       Result := Result or (LongWord(1) shl (A - 1));
 end;
 
-{ 7.12.0 (KL-10): the players of the assist bits of a record by account and name, while they are on the
+{ the players of the assist bits of a record by account and name, while they are on the
   server: all of them counted, the first LF_ASSISTS kept }
 procedure FightAssistList(E: TZSEngine; var R: TLfRecord);
 var
@@ -400,7 +400,7 @@ begin
     end;
 end;
 
-{ 7.12.0 (KL-10): KillEnemy and KillTeammate, right after the points: what the victim lost and the killer
+{ KillEnemy and KillTeammate, right after the points: what the victim lost and the killer
   won (a teamkill: his penalty, negative), into the record the death opened a moment ago }
 procedure FightPoints(E: TZSEngine; V, Lost, Gained: LongInt);
 var
@@ -419,8 +419,8 @@ end;
 { The seconds after a death are over, or the player is back in the game: the record takes its
   events (up to NowTick), goes to the fight log when [FightLog] wants it, and with [LastFight]
   DeathSummary the player gets one or two lines about it - through the paced output like any answer.
-  Nothing for a spectator: he has left the game. Quiet (7.12.0): the record closes without the lines - the
-  player leaves, the tick counter starts again, the server stops (KL-12). }
+  Nothing for a spectator: he has left the game. Quiet: the record closes without the lines - the
+  player leaves, the tick counter starts again, the server stops. }
 procedure FightCloseAt(E: TZSEngine; S, NowTick: LongInt; Quiet: Boolean);
 var
   F: PLfSlot;
@@ -451,7 +451,7 @@ begin
   FightCloseAt(E, S, E.GameTick, False);
 end;
 
-{ the stop: every record still open, without lines (KL-12) }
+{ the stop: every record still open, without lines }
 procedure FightCloseAll(E: TZSEngine);
 var
   S: LongInt;
@@ -556,7 +556,7 @@ begin
       begin
         R^.Killer := K;
         R^.KillerName := P^.Text;
-        { 7.12.0: his account and whether he was a bot, as the entry of the hit kept them }
+        { his account and whether he was a bot, as the entry of the hit kept them }
         R^.KillerId := P^.OtherId;
         R^.KillerBot := P^.Flags and LFF_BOT <> 0;
       end;
@@ -632,7 +632,7 @@ begin
       if (R <> nil) and ((E.GameTick >= R^.EndTick) or (E.Live[S].SpawnTick > R^.DeathTick)) then
         FightClose(E, S);
     end;
-  { 7.12.0: the fights of the log that wait for an account of the shared database (Engine = mysql) }
+  { the fights of the log that wait for an account of the shared database (Engine = mysql) }
   if (E.SqlState <> nil) and (E.FightQueue.Count > 0) then
     E.FightQueue.Settle(MonoMs, @FightConfirmed, E);
 end;

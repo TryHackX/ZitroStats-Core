@@ -5,17 +5,13 @@
 // its words, or cancelled - and "not confirmed" while no answer comes (a stopped worker). The exchange of the game host
 // is a folder in the temporary directory; the script of the page is checked for the same rules.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/rotation.php';
 
 function read_json_file(string $file, array $default = [], int $depth = 8): array
 {
     $v = is_file($file) ? json_decode((string) file_get_contents($file), true, $depth) : null;
     return is_array($v) ? $v : $default;
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 
 $dir = sys_get_temp_dir() . '/zs-rotjob-' . bin2hex(random_bytes(6));

@@ -118,7 +118,7 @@ function serve_icon_font(): void
     readfile($font);
 }
 
-// 7.9.0: the seconds of a time in a tooltip (assets/app.js, data-sec-tip on the body): on unless an admin switched it
+// the seconds of a time in a tooltip (assets/app.js, data-sec-tip on the body): on unless an admin switched it
 // off in Admin -> Settings -> Times
 function sec_tips_on(): bool
 {
@@ -130,10 +130,10 @@ function sec_tips_save(bool $on): void
     times_settings_put(['seconds_tip' => $on]);
 }
 
-// 7.12.2: which record the column "Last record" of the list of climb maps and its default order go by (pages/public.php
+// which record the column "Last record" of the list of climb maps and its default order go by (pages/maps.php
 // climb_record_at_sql), chosen by an admin in Admin -> Settings -> Times: 'pure' - the PURE record, the SAVE one when the
 // map has no PURE record (the default); 'pure_only', 'save_only' - that record only (a map without it has no date);
-// 'save' - the SAVE record, the PURE one when the map has no SAVE record; 'newer' - the newer of the two (7.12.1);
+// 'save' - the SAVE record, the PURE one when the map has no SAVE record; 'newer' - the newer of the two;
 // 'better' - the one with the lower time (both are server ticks from the first move to the capture, a SAVE run through
 // its loads), PURE on equal times. Only 'better' compares the times: in the others the other record stands in only
 // when the preferred one is missing.

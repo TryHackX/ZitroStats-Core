@@ -11,12 +11,9 @@ program test_topperiod;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, DateUtils, zs_types, zs_util, zs_config, zs_db, zs_engine, zs_commands, zs_climbrec, zs_climb,
-  zs_shared;
+  zs_shared, zs_testkit, zs_testengine;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt = 0;
   { the lines of the last command and the colour of each }
   Lines: TStringList;
   Colors: array of LongInt;
@@ -34,36 +31,6 @@ begin
     for k := 0 to Lines.Count - 1 do
       WriteLn('       > ', Lines[k]);
   end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
 end;
 
 function WaitProcessed: Boolean;

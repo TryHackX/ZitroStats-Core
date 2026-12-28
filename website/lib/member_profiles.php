@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0 (the game): the member a profile of the game belongs to, for the game (zs_web_member_profiles). The library tells
+// The member a profile of the game belongs to, for the game (zs_web_member_profiles). The library tells
 // a player on the server of new messages with it (source_dll/zs_mysql.pas, ReadInbox): the owner of a profile is a keyed
 // hash of its identity (community_owner) the game cannot make, so the website writes what it knows. A signed-in member's
 // profiles - every profile of its identity and of the accounts of the game linked to it, as player_current lists them -
@@ -29,7 +29,7 @@ const MEMBER_PROFILES_SEED = 'INSERT IGNORE INTO zs_web_member_profiles (server_
 // Admin -> Community switched the messages of the website off or on. Off: the map is emptied, so no player hears in
 // the game of messages the website does not show. On: every member's home and social profile at once, the other
 // profiles of a member when it next uses the website (the memo of each member is forgotten, so that is the next pulse).
-// 7.7.0 (audit WWW-06): true when it was done. A failure is said to the admin, and while the messages are off the map
+// true when it was done. A failure is said to the admin, and while the messages are off the map
 // is emptied again at every save of the settings and by the hourly clean-up (member_profiles_settle) until it is.
 function member_profiles_switch(bool $on): bool
 {
@@ -45,7 +45,7 @@ function member_profiles_switch(bool $on): bool
     }
 }
 
-// 7.7.0 (audit WWW-06): while the messages of the website are off the game is told of none, so a map left behind (an
+// while the messages of the website are off the game is told of none, so a map left behind (an
 // emptying that failed, the table made by tools/community.sql while they were off) is emptied. true: nothing is left.
 function member_profiles_left(): bool
 {

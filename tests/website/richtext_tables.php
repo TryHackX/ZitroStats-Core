@@ -5,6 +5,7 @@ declare(strict_types=1);
 // most RT_TABLE_COLS columns and the tables of a text at most RT_TABLE_CELLS cells (lib/richtext.php rt_md_tables):
 // past them the table stays as its text, in time and memory of the size of the text. Ordinary tables look as before,
 // and the size of a text is checked before anything is drawn of it (rt_size_problem, the preview of pages/talk.php).
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
 
@@ -21,11 +22,6 @@ function people_card(int $id): array { return ['name' => 'Name' . $id, 'gone' =>
 function rows(string $sql, array $args = []): array { return []; }
 require __DIR__ . '/../../website/lib/richtext.php';
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 $none = static fn(array $ids): array => [];
 
 // an ordinary table: as before (a header, the alignments, a short row filled up to the width of the table)

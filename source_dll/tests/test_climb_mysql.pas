@@ -14,57 +14,13 @@ program test_climb_mysql;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_climb_replay, zs_mem, zs_fileio,
-  mysqlwire;
+  mysqlwire, zs_testkit, zs_testengine;
 
 const
   SID = 7790;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   C: TMyConnection;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if FindFirst(Dir + PathDelim + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := Dir + PathDelim + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
 
 procedure Settle;
 var
@@ -76,16 +32,6 @@ begin
     Sleep(5);
   while Engine.PopAction(A) do
     ;
-end;
-
-function WaitReady: Boolean;
-var
-  T0: QWord;
-begin
-  T0 := GetTickCount64;
-  while not Engine.IsReady and (GetTickCount64 - T0 < 10000) do
-    Sleep(10);
-  Result := Engine.IsReady;
 end;
 
 procedure Join(Slot: LongInt; const Name, Steam: AnsiString);
@@ -151,7 +97,6 @@ var
   Ev: TZSEvent;
   F: TTapeFrameArray;
   k: LongInt;
-  Raw: AnsiString;
 begin
   F := nil;
   SetLength(F, N);
@@ -163,13 +108,11 @@ begin
     F[k].Y := 300 - k;
     F[k].Keys := MK_RIGHT;
   end;
-  Raw := '';
-  SetLength(Raw, N * SizeOf(TTapeFrame));
-  Move(F[0], Raw[1], Length(Raw));
   Ev := NewEvent(zeClimb);
   Ev.I[0] := CL_TAPE;
   Ev.I[1] := RunId;
-  Ev.S1 := Raw;
+  Ev.Tape := F;
+  Ev.I[3] := N;
   Push(Ev);
 end;
 

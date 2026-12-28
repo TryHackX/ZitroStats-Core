@@ -77,7 +77,7 @@ procedure BalChances(const Powers: TBalTeamValues; TeamCount: LongInt; const P: 
 function BalImbalance(const Chances: TBalTeamValues; TeamCount: LongInt): Double;
 function BalFavored(const Chances: TBalTeamValues; TeamCount: LongInt): LongInt;
 function BalSpread(const Counts: TBalTeamCounts; TeamCount: LongInt): LongInt;
-{ 7.7.0: the sum of the squares of the team sizes: lower = sizes closer together }
+{ the sum of the squares of the team sizes: lower = sizes closer together }
 function BalSumSq(const Counts: TBalTeamCounts; TeamCount: LongInt): LongInt;
 procedure BalTotals(const Cands: TBalCandArray; TeamCount: LongInt; out Powers: TBalTeamValues; out Counts: TBalTeamCounts);
 function BalMatchImbalance(const Cands: TBalCandArray; TeamCount: LongInt; const P: TBalParams;
@@ -225,7 +225,7 @@ begin
     Result := Hi - Lo;
 end;
 
-{ 7.7.0: how uneven the teams are, as the sum of the squares of their sizes (the number of players is the
+{ how uneven the teams are, as the sum of the squares of their sizes (the number of players is the
   same before and after a move, so this falls whenever the sizes come closer together - also when the
   spread stays, as from 3/3/1/1 to 2/3/2/1) }
 function BalSumSq(const Counts: TBalTeamCounts; TeamCount: LongInt): LongInt;
@@ -278,7 +278,7 @@ var
 
   function Acceptable: Boolean;
   begin
-    { 7.7.0: progress of the sizes is the sum of their squares, not the spread alone - with four teams at
+    { progress of the sizes is the sum of their squares, not the spread alone - with four teams at
       3/3/1/1 no single move lowers the spread, yet two moves make 2/2/2/2 }
     if CountFix then
       Result := Sq1 < Sq0
@@ -444,7 +444,7 @@ begin
     S1 := BalSpread(Cnt, TeamCount);
     Sq1 := BalSumSq(Cnt, TeamCount);
     D := BalMatchImbalance(Work, TeamCount, P, Ch);
-    { 7.7.0: sizes that come closer together count as progress too (Sq1 < Sq0, see BalSumSq) }
+    { sizes that come closer together count as progress too (Sq1 < Sq0, see BalSumSq) }
     if ((S1 <= MaxSpread) or (S1 < Spread0) or (Sq1 < Sq0)) and (D < D1) then
     begin
       D1 := D;

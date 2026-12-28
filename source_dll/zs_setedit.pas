@@ -1,10 +1,10 @@
 unit zs_setedit;
 
-{ 7.5.0: the keys of settings.ini the website's tab "Game settings" may change, and the changes.
+{ the keys of settings.ini the website's tab "Game settings" may change, and the changes.
 
   Only the keys of SETTINGS_ALLOWED (gameplay, messages and limits) are shown to the website and
   changed: never paths, commands, passwords, accounts, code pages, bridges, the database, the keeping of
-  data or the keys that reset data - with one deliberate exception (7.12.0, the owner's decision): the
+  data or the keys that reset data - with one deliberate exception: the
   five keys of [FightLog], whose KeepDays and MaxSizeMB keep and delete fights; the website warns in its
   review step that a smaller value deletes the oldest fights at once and for good. The table is the one
   source of what a key is (type, limits,
@@ -48,7 +48,7 @@ const
     (Section: 'Messages'; Key: 'AchievementBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'RoundWinBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 2),
     (Section: 'Messages'; Key: 'SeasonBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
-    { 7.6.0: the website's address, its line at a join, new messages of the website told in the game }
+    { the website's address, its line at a join, new messages of the website told in the game }
     (Section: 'Messages'; Key: 'WebsiteUrl'; Kind: stText; Lo: 0; Hi: 80; Choices: ''; Def: ''; Scope: 0),
     (Section: 'Messages'; Key: 'SiteWelcome'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'SiteWelcomeText'; Kind: stText; Lo: 0; Hi: 150; Choices: '';
@@ -100,13 +100,13 @@ const
     (Section: 'Climb'; Key: 'SpawnHint'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1),
     (Section: 'Climb'; Key: 'WelcomeMaps'; Kind: stText; Lo: 0; Hi: 500; Choices: ''; Def: ''; Scope: 1),
     (Section: 'Climb'; Key: 'WelcomeAfterMinutes'; Kind: stInt; Lo: 0; Hi: 1440; Choices: ''; Def: '5'; Scope: 1),
-    { 7.12.0: the fight log (zs_fightlog) - servers without [Climb], as [LastFight] }
+    { the fight log (zs_fightlog) - servers without [Climb], as [LastFight] }
     (Section: 'FightLog'; Key: 'Enabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
     (Section: 'FightLog'; Key: 'KeepDays'; Kind: stInt; Lo: 1; Hi: 365; Choices: ''; Def: '90'; Scope: 2),
     (Section: 'FightLog'; Key: 'MaxSizeMB'; Kind: stInt; Lo: 64; Hi: 16384; Choices: ''; Def: '256'; Scope: 2),
     (Section: 'FightLog'; Key: 'TeamKills'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 2),
     (Section: 'FightLog'; Key: 'OnlyCounted'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
-    { 7.13.0: the review of climb runs, and the tunnels and launch pads of the maps (zs_tele) }
+    { the review of climb runs, and the tunnels and launch pads of the maps (zs_tele) }
     (Section: 'Climb'; Key: 'Review'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'off|wr|top3|all'; Def: 'wr'; Scope: 1),
     (Section: 'Climb'; Key: 'ReviewImprovePercent'; Kind: stInt; Lo: 0; Hi: 90; Choices: ''; Def: '10'; Scope: 1),
     (Section: 'Climb'; Key: 'MaxStepPixels'; Kind: stInt; Lo: 0; Hi: 10000; Choices: ''; Def: '60'; Scope: 1),
@@ -170,23 +170,6 @@ end;
 function FloatText(V: Double): AnsiString;
 begin
   Result := FloatToStrF(V, ffGeneral, 12, 0, DotFS);
-end;
-
-{ as the parser of zs_config reads 1/0 }
-function IsTrue(const V: AnsiString): Boolean;
-var
-  L: AnsiString;
-begin
-  L := LowerCase(Trim(V));
-  Result := (L = '1') or (L = 'true') or (L = 'yes') or (L = 'on');
-end;
-
-function IsFalse(const V: AnsiString): Boolean;
-var
-  L: AnsiString;
-begin
-  L := LowerCase(Trim(V));
-  Result := (L = '0') or (L = 'false') or (L = 'no') or (L = 'off');
 end;
 
 function B01(V: Boolean): AnsiString;

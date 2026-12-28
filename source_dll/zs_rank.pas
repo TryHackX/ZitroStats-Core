@@ -27,7 +27,6 @@ type
     function Contains(Index: LongInt): Boolean;
     function RankOf(Index: LongInt): LongInt;
     function At(Rank: LongInt): LongInt;
-    function KeyOf(Index: LongInt): Int64;
     property Count: LongInt read FCount;
   end;
 
@@ -283,14 +282,6 @@ begin
     Result := FOrder[Rank - 1]
   else
     Result := -1;
-end;
-
-function TRankList.KeyOf(Index: LongInt): Int64;
-begin
-  if (Index >= 0) and (Index < Length(FKey)) then
-    Result := FKey[Index]
-  else
-    Result := 0;
 end;
 
 end.

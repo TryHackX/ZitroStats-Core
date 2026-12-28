@@ -1,5 +1,5 @@
 <?php
-// 7.10.1: the names of the countries of ISO 3166-1 alpha-2 in Polish and English, without PHP intl: the tooltip of a
+// the names of the countries of ISO 3166-1 alpha-2 in Polish and English, without PHP intl: the tooltip of a
 // two-letter code where the pages show one (the AntiFake panel: places, visits, players, countries). Every officially
 // assigned code, and XK (Kosovo, user-assigned in the standard, given by the geolocation services). A code the table
 // does not know is shown as it is, with no tooltip.

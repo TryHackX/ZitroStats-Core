@@ -41,13 +41,13 @@ function page_allmaps(): void
     $profiles = allmaps_profiles($sid);
     $rec = get_str('rec', 3);
     if (!in_array($rec, ['yes', 'no'], true)) $rec = '';
-    // the orders by a map's measures and by its rating (7.5.0): a map without the value comes last
+    // the orders by a map's measures and by its rating: a map without the value comes last
     $measures = in_array($sort, ALLMAPS_MEASURE_SORTS, true) ? allmaps_measures($sid, $index) : [];
     $keys = [];
     foreach ($measures as $i => [$w, $h, $polys]) $keys[$i] = str_starts_with($sort, 'area') ? $w * $h : $polys;
     if (in_array($sort, ALLMAPS_RATING_SORTS, true)) $keys = allmaps_rating_keys($sid, $index, $sort);
     $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort, $keys);
-    // 7.13.0: only the maps with published teleports or launch pads (lib/tele.php)
+    // only the maps with published teleports or launch pads (lib/tele.php)
     $teleOn = tele_server_on($sid);
     $tele = $teleOn && get_str('tele', 1) === '1' ? '1' : '';
     if ($tele !== '') {
@@ -57,8 +57,8 @@ function page_allmaps(): void
     [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), $settings['per_page']);
     $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort, 'tele' => $tele];
 
-    // the rotation's package form, as on the map rotation page (7.4.0): it posts there, its receipt comes back here
-    // (7.12.1: the package of a server with shared map files goes to their lead, which holds its receipt)
+    // the rotation's package form, as on the map rotation page: it posts there, its receipt comes back here
+    // (the package of a server with shared map files goes to their lead, which holds its receipt)
     $receipt = get_str('receipt', 64);
     $receiptSid = $receipt !== '' ? rotation_receipt_server([$sid], $receipt) : null;
     $dir = $receiptSid !== null ? rotation_dir($receiptSid) : null;
@@ -113,7 +113,7 @@ function page_allmaps(): void
 
     $total = count($index['names']);
     $unmeasured = in_array($sort, ALLMAPS_MEASURE_SORTS, true) ? count(array_filter($found, static fn(int $i): bool => !isset($keys[$i]))) : 0;
-    // 7.5.0: a signed-in member ticks many maps (also on other pages and searches) and puts them into a list at once
+    // a signed-in member ticks many maps (also on other pages and searches) and puts them into a list at once
     $many = $found && lists_on() && community_viewer() !== null && !all_servers_view();
     echo '<div class="allmaps-count-row"><p class="allmaps-count" role="status">' . h(t('allmaps_count', fmt_num(count($found)), fmt_num($total)))
         . ($pages > 1 ? ' · ' . h(t('page_num', $page)) . ' / ' . fmt_num($pages) : '')
@@ -138,7 +138,7 @@ function page_allmaps(): void
     $requests = $rotation !== null ? requests_open_for($sid, 'rotation', $names) : [];
     $zip = allmaps_settings()['downloads'];
     $decides = rotation_can_add();
-    // 7.5.0: who sent the maps of the page (lib/uploads.php)
+    // who sent the maps of the page (lib/uploads.php)
     $credits = upload_credits($sid, $names);
     $teles = $teleOn ? tele_published_for($sid, $names) : [];
     // the grid shows 1, 2, 3, 4 or 6 columns (by the width it has): every page size (ALLMAPS_PER_PAGE) fills its rows
@@ -151,7 +151,7 @@ function page_allmaps(): void
             ? '<img class="thumb card-thumb" src="' . h($thumb) . '" width="' . ALLMAPS_THUMB . '" height="' . (int) round(ALLMAPS_THUMB * THUMB_RATIO)
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
-        // 7.13.0: every map links to its page, as on the map rotation (one without statistics opens its file's page)
+        // every map links to its page, as on the map rotation (one without statistics opens its file's page)
         $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
             . (isset($profiles[$lower]) ? ' title="' . h($name . ' · ' . t('allmaps_stats')) . '"' : '') . '>' . h($name) . '</a>';
         $in = $rotation !== null && isset($rotation[$lower]);

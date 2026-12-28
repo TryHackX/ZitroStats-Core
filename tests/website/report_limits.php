@@ -4,6 +4,7 @@
 // report_senders_recent, used by submit_map_report and lib/run_community.php submit_run_report): the order of the
 // kinds changes nothing. No database: val() counts the reports kept here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/map_reports.php';
 
 $GLOBALS['reports'] = ['zs_web_map_reports' => [], 'zs_web_run_reports' => []];
@@ -19,11 +20,6 @@ function val(string $sql, array $args = [])
         if ($age <= 300 && ($actor === $args[0] || $network === $args[1])) $n++;
     }
     return $n;
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 function sent(string $kind, string $actor, string $network, int $age = 10): void
 {

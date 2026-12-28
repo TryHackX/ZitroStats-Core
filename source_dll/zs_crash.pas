@@ -40,7 +40,7 @@ procedure CrashInstall(const Dir, Title: AnsiString);
 procedure CrashThread(Kind: LongInt);
 { Remembers a step of the library; the last 32 steps are written with every record. }
 procedure CrashTrail(const Tag: ShortString; A, B: LongInt);
-{ Path of the log file, '' when the handler is not active. }
+{ Path of the log file, '' when the handler is not active (tests only). }
 function CrashLogFile: AnsiString;
 
 implementation

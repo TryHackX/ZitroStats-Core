@@ -6,7 +6,7 @@ unit zs_geo;
 
   The engine thread owns the map: it loads it in BeginMatch, before any event of the new map, and
   casts every ray of the statistics (Cover (live), Cover (shot)) itself, so nothing waits for the
-  script any more and nothing else touches these arrays. The format and the ray tests follow the
+  script and nothing else touches these arrays. The format and the ray tests follow the
   map reader of Basic-Extended (be_map), which was checked against Map.RayCast on the maps of the
   game. }
 
@@ -87,7 +87,7 @@ type
     function Poly(k: LongInt): TGeoPoly;
     procedure Collider(k: LongInt; out X, Y, R: Single);
     property Name: AnsiString read FName;
-    { the rays cast since the map was loaded (shown by /zs_perf) }
+    { the rays cast since the map was loaded (for the tests) }
     property RaysCast: Int64 read FRays;
   end;
 

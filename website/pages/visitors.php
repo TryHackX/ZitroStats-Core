@@ -1,5 +1,5 @@
 <?php
-// 7.10.0: ?p=visitors - "Last visitors" of the game servers (PLAN.md 8.1, WWW-30): the whole list the card of the
+// ?p=visitors - "Last visitors" of the game servers: the whole list the card of the
 // server page shows the top of, 30 a page, a period to choose. No address, place or identifier; the players who hide
 // the activity of their profile are not on it. Off unless the panel switched it on and the game allows it; never
 // indexed by search engines.

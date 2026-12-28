@@ -163,8 +163,6 @@
     this.dir = 1;
     this.oldDir = 1;
     this.onGround = false;
-    this.onGroundLast = false;
-    this.onGroundPermanent = false;
     this.jets = world.startJet;
     this.keys = 0;
     this.prone = false;
@@ -594,8 +592,6 @@
     this.radiusCollision(this.x, this.y - 1);
     g = this.verticesCollision(this.x, this.y, 3) || g;
     this.onGround = g;
-    if (this.onGround === this.onGroundLast) this.onGroundPermanent = this.onGround;
-    this.onGroundLast = this.onGround;
     if (!this.bg.result) { this.bg.status = BG_NORMAL; this.bg.poly = BG_POLY_NONE; }
     // the fuel of the jets comes back when they are off
     if (this.jets < this.w.startJet && !(K & K_JET) && (this.onGround || tick % 2 === 0)) this.jets++;
@@ -610,23 +606,19 @@
   };
 
   // the soldier at every tick 0..ticks from its messages (feed sorted by tick): the game's order of a tick,
-  // the messages of the tick, the Euler step, then Update; err: how far the soldier was from each message
+  // the messages of the tick, the Euler step, then Update
   function simulate(map, anims, feed, ticks, opts) {
     opts = opts || {};
     var world = map instanceof World ? map : new World(map);
-    var s = new Soldier(world, anims, opts.team), out = new Array(ticks + 1), k = 0, errs = [], lastSync = -1;
+    var s = new Soldier(world, anims, opts.team), out = new Array(ticks + 1), k = 0;
     var history = opts.history || [], nextChange = 0, holding = opts.holding || [], nextHold = 0;
     for (var t = 0; t <= ticks; t++) {
       while (nextChange < history.length && history[nextChange].tick <= t) s.team = history[nextChange++].team;
       while (nextHold < holding.length && holding[nextHold].tick <= t) s.holding = holding[nextHold++].on;
-      var applied = false;
       while (k < feed.length && feed[k].tick <= t) {
         var m = feed[k++];
         if (m.kind === 'death') { s.dead = true; continue; }
-        if (!s.dead && opts.errors && !applied) errs.push({ tick: t, kind: m.kind, gap: t - lastSync, d: Math.hypot(s.x - m.x, s.y - m.y) });
-        lastSync = t;
         s.apply(m);
-        applied = true;
       }
       if (s.team===5) s.dead=true;
       if (!s.dead) {
@@ -634,13 +626,11 @@
         s.update(t);
       }
       out[t] = s.state();
-      out[t].sync = applied;
     }
-    if (opts.errors) out.errors = errs;
     return out;
   }
 
-  var api = { World: World, Soldier: Soldier, simulate: simulate, POS_STAND: POS_STAND, POS_CROUCH: POS_CROUCH, POS_PRONE: POS_PRONE };
+  var api = { World: World, simulate: simulate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ZsPhysics = api;
 })(typeof window !== 'undefined' ? window : this);

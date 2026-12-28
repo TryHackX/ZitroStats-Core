@@ -1,5 +1,5 @@
 <?php
-// 7.5.0: following players (tools/community.sql: zs_web_follows, zs_web_follow_marks and the columns follow_checked,
+// following players (tools/community.sql: zs_web_follows, zs_web_follow_marks and the columns follow_checked,
 // follow_me, beaten_on of zs_web_members). A signed-in member follows a game profile (a server and its id) and picks
 // what to hear of it: on a climb server a record of a map, a first finish of a map and a personal best (a run
 // approved and its replay processed by the game), on the other servers a better band of the ranking (top 100, 50,
@@ -102,7 +102,7 @@ function follow_state(string $json): array
 function follow_state_text(array $s): string
 {
     $out = ['from'=>$s['from'], 'band'=>$s['band'], 'up'=>$s['up']];
-    // 7.7.0 (audit WWW-36): from was read from the runs of the server (follow_state_start): a start of 0 (no runs yet)
+    // from was read from the runs of the server (follow_state_start): a start of 0 (no runs yet)
     // is a start, not an unknown one
     if (!empty($s['runs'])) $out['runs'] = 1;
     if ($s['ach'] !== null) $out['ach'] = array_slice($s['ach'], -80);
@@ -205,7 +205,7 @@ function follow_owners(int $sid, array $pids): array
             }
         }
     }
-    // 7.5.1: an account of the game linked to an account of the website is that account's (lib/profile_links.php)
+    // an account of the game linked to an account of the website is that account's (lib/profile_links.php)
     $targets = profile_link_targets(array_column($out, 0));
     if ($targets) foreach ($out as $pid => $o) if ($o[0] !== null && isset($targets[$o[0]])) $out[$pid][0] = $targets[$o[0]];
     return $out;
@@ -230,13 +230,6 @@ function follow_privacy(array $owners): array
         }
     }
     return $out;
-}
-
-function follow_members_current(int $sid): bool
-{
-    static $memo = [];
-    return $memo[$sid] ??= has_table('zs_climb_run_members') && has_column('zs_server', 'run_members_at')
-        && (int) val('SELECT run_members_at = updated_at FROM zs_server WHERE server_id = ?', [$sid]) === 1;
 }
 
 // ---------------- following and stopping ----------------
@@ -669,8 +662,8 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
     }
     $fresh = $mark === null;
     if ($fresh) {
-        // the first look at the server: from the start of the follows of it (none: from now on). 7.7.0 (audit WWW-36):
-        // a follow begun before the server's first run starts at 0; a 0 not read from the runs (a follow of before
+        // the first look at the server: from the start of the follows of it (none: from now on).
+        // A follow begun before the server's first run starts at 0; a 0 not read from the runs (a follow of before
         // 7.7.0, a server without the table of runs then) still means from now on
         $last = $max;
         foreach ($followed as $f) {
@@ -682,7 +675,7 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
     $upto = min($max, $from + FOLLOW_WINDOW);
     $now = time();
     $cols = 'r.run_id, r.account_id, r.player_name, r.map_name, r.climb_mode, r.ticks, r.ms, r.status, r.flag_bits, r.replay, r.max_step_px, r.run_date';
-    $members = follow_members_current($sid);
+    $members = run_members_current($sid);
 
     // the runs of others faster than the member's best approved time on their map, from slower than it (or from no
     // time): approved ones are told, waiting ones are looked at again (with the member's time of then). A best time

@@ -149,7 +149,7 @@
   }
 
   const card = document.querySelector('[data-receipt]');
-  if (!card || card.dataset.state !== 'waiting' || !window.fetch) return;
+  if (!card || card.dataset.state !== 'waiting') return;
   let attempts = 0;
   async function checkReceipt() {
     if (document.hidden) {

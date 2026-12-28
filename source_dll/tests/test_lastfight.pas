@@ -21,53 +21,14 @@ program test_lastfight;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_engine, zs_commands, zs_fight, zs_weapons
-  {$IFNDEF ZS_PRISTINE}, zs_fightlog{$ENDIF};
+  {$IFNDEF ZS_PRISTINE}, zs_fightlog{$ENDIF}, zs_testkit, zs_testengine;
 
 const
   LONG_NAME = 'LongNameLongNameLongName';
   ALIVE = EF_A_ALIVE or EF_A_ONGROUND or EF_B_ONGROUND;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   Console, AllOut, L, L2: TStringList;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 { ---------------- zs_fight on its own ---------------- }
 
@@ -322,13 +283,6 @@ end;
 
 { ---------------- through the engine ---------------- }
 
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
-
 function WaitProcessed: Boolean;
 var
   T0: Int64;
@@ -339,20 +293,6 @@ begin
     if MonoMs - T0 > 20000 then
       Exit(False);
     Sleep(2);
-  end;
-  Result := True;
-end;
-
-function WaitReady: Boolean;
-var
-  T0: Int64;
-begin
-  T0 := MonoMs;
-  while not Engine.IsReady do
-  begin
-    if MonoMs - T0 > 20000 then
-      Exit(False);
-    Sleep(5);
   end;
   Result := True;
 end;

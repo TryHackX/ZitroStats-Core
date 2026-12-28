@@ -18,7 +18,7 @@ function framesOf(packet) {
 // only (never HTML), the newest at the bottom; the panel stays hidden while the server sends no chat.
 // Only the lines not shown yet are added, so the live region reads out each new line once; the
 // lines of another map (or of a server that counts from the start again) come in without being read.
-// 7.8.0: a message written only for the website comes with its id instead of a number (and "site"); a message of the
+// a message written only for the website comes with its id instead of a number (and "site"); a message of the
 // website the game said names the job it came from (wid: the form sees it arrive, assets/app.js)
 function chatView(panel) {
   const box=panel.querySelector('[data-live-chat]'), list=box && box.querySelector('ol');
@@ -26,7 +26,7 @@ function chatView(panel) {
   const form=list && list.closest('.chat-hide-form');
   let shownMap=null, lastGame=-Infinity, quiet=0;
   const shown=new Set();
-  // 7.8.0: the layout knows when the chat shows (style.css: "only the chat" without :has(), which Safari 15.0-15.3 and
+  // the layout knows when the chat shows (style.css: "only the chat" without :has(), which Safari 15.0-15.3 and
   // Firefox ESR 115 lack)
   const layout=box && box.closest('.motion-layout');
   const showing=on=>{ box.hidden=!on; if (layout) layout.classList.toggle('has-chat',on); };
@@ -80,7 +80,7 @@ function chatView(panel) {
         list.append(line(l)); shown.add(key); added++;
       }
       lastGame=Math.max(lastGame,newestGame);
-      // 7.5.1: a folded chat counts them (chatLayout)
+      // a folded chat counts them (chatLayout)
       if (added) box.dispatchEvent(new CustomEvent('zs-chat-new',{detail:added}));
     }
     if (!list.children.length) {
@@ -91,13 +91,13 @@ function chatView(panel) {
   };
 }
 
-// 7.5.1: the chat beside the live map: its width from the handle between them (dragged, the arrow keys on it; a double
+// the chat beside the live map: its width from the handle between them (dragged, the arrow keys on it; a double
 // click gives back the width of the page) and the button that folds it to a strip, which counts the lines that come
 // while it is folded. Both are kept in the browser. In the narrow layout (the chat under the map) the handle is hidden.
 function chatLayout(panel) {
   const layout=panel.querySelector('.motion-layout'), box=layout && layout.querySelector('[data-live-chat]');
   const grip=layout && layout.querySelector('.live-chat-resizer'), fold=box && box.querySelector('.live-chat-fold');
-  // 7.7.0: only the chat (the map hidden)
+  // only the chat (the map hidden)
   const only=box && box.querySelector('.live-chat-only');
   if (!layout || !box || !grip || !fold || layout.dataset.chatLayout) return;
   layout.dataset.chatLayout='1';
@@ -283,7 +283,7 @@ export function startLive(v) {
     clear(); const old=v.gl;
     if(old) old.gl.getExtension('WEBGL_lose_context')?.loseContext();
     map=name; v.bounds=null; v.layers=null; v.pms=null; v.gl=null; v.spawns=[];
-    // 7.13.0: the teleports and launch pads of the map (none: the API answers 404)
+    // the teleports and launch pads of the map (none: the API answers 404)
     if (panel.dataset.teles && v.loadTeles) { const tu=new URL(panel.dataset.teles,document.baseURI); tu.searchParams.set('map',name); v.loadTeles(tu.href); }
     const canvas=v.glCanvas.cloneNode(false); v.glCanvas.replaceWith(canvas); v.glCanvas=canvas;
     const scene=Object.create(v), geo=new URL(panel.dataset.geo,document.baseURI);

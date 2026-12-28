@@ -14,25 +14,13 @@ program test_fightlog_mysql;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_fight, zs_config, zs_fightlog, zs_engine, mysqlwire;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_fight, zs_config, zs_fightlog, zs_engine, mysqlwire, zs_testkit;
 
 var
-  Failures: Integer = 0;
   Host, Db, User, Pass: AnsiString;
   Port: LongInt;
   C: TMyConnection;
   MaxPacket: Int64;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function NewConn: TMyConnection;
 begin

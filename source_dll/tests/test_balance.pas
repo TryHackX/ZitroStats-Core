@@ -5,21 +5,7 @@ program test_balance;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, zs_util, zs_balance;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, zs_util, zs_balance, zs_testkit;
 
 function Near(A, B, Eps: Double): Boolean;
 begin

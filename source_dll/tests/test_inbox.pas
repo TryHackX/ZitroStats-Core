@@ -15,29 +15,15 @@ program test_inbox;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_setedit, zs_inbox, zs_engine, zs_live, mysqlwire;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_setedit, zs_inbox, zs_engine, zs_live, mysqlwire, zs_testkit,
+  zs_testengine;
 
 const
   URL = 'https://stats.example.com';
   SITE_LINE = 'Statistics, records, replays and messages: https://stats.example.com';
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   Console: TStringList;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function Names(const A, B, C: AnsiString): TInboxNames;
 begin
@@ -186,30 +172,6 @@ end;
 
 { ---------------- end to end ---------------- }
 
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
 function Conn: TMyConnection;
 begin
   Result := TMyConnection.Create;
@@ -233,27 +195,6 @@ begin
   finally
     R.Free;
   end;
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
-
-function WaitReady: Boolean;
-var
-  T0: Int64;
-begin
-  T0 := MonoMs;
-  while not Engine.IsReady do
-  begin
-    if MonoMs - T0 > 20000 then
-      Exit(False);
-    Sleep(5);
-  end;
-  Result := True;
 end;
 
 procedure MapAfter(const Name: AnsiString; Style, Limit: LongInt);

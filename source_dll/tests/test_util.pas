@@ -3,21 +3,7 @@ program test_util;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, DateUtils, zs_util;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, DateUtils, zs_util, zs_testkit;
 
 procedure CheckEq(const Name, Got, Expected: string);
 begin

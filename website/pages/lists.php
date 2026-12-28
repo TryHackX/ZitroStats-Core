@@ -1,5 +1,5 @@
 <?php
-// 7.5.0: the members' lists of maps (lib/lists.php): p=lists is the directory of the public lists (and the page of
+// the members' lists of maps (lib/lists.php): p=lists is the directory of the public lists (and the page of
 // the choice of a list for a map, op=pick, the inside of the dialog of the "+"), p=list one list with its maps, its
 // TXT and its ZIP. The changes go to p=community (the owner) and p=moderate (the moderation).
 declare(strict_types=1);
@@ -21,13 +21,13 @@ function page_lists(): void
     $multi = all_servers_view();
     $servers = $multi ? array_keys(selected_servers()) : [server_id()];
     $viewer = community_viewer();
-    // 7.5.0: the favourite lists of a member (fav, from a profile), when the member's favourites may be seen
+    // the favourite lists of a member (fav, from a profile), when the member's favourites may be seen
     $favBy = max(0, get_int('fav', 0));
     $favMember = $favBy > 0 ? community_member_by_id($favBy) : null;
     $favOk = $favMember !== null && community_may_view($favMember, 'fav');
     $show = $viewer !== null && $favBy === 0 ? get_str('show', 8) : '';
     if (!in_array($show, ['', 'mine', 'pinned'], true)) $show = '';
-    // 7.5.0: four orders as chips, the others in a list; the lowest average (3, 4 or 4.5 stars)
+    // four orders as chips, the others in a list; the lowest average (3, 4 or 4.5 stars)
     $rated = social_ready('lists') && community_set('list_rate');
     $chips = $rated ? ['popular', 'best', 'new', 'az'] : ['popular', 'new', 'az'];
     $more = social_ready('lists') ? ['downloads', 'views', 'big', 'changed'] : ['big', 'changed'];
@@ -208,7 +208,7 @@ function lists_pick_page(): void
     page_foot();
 }
 
-// 7.5.0: op=many: the inside of the dialog for the maps ticked on "All maps" (JSON {html}); only for app.js, which
+// op=many: the inside of the dialog for the maps ticked on "All maps" (JSON {html}); only for app.js, which
 // ticks them (a page without JavaScript has no boxes)
 function lists_many_page(): void
 {
@@ -255,7 +255,7 @@ function page_list(): void
     if (!list_public($l)) header('X-Robots-Tag: noindex, nofollow');
     $own = list_own($l);
     $edit = list_editable($l);
-    // 7.5.0: the stars of a public list (lib/social.php: not the owner's own) and the views of its page
+    // the stars of a public list (lib/social.php: not the owner's own) and the views of its page
     $rated = list_public($l) && rating_kind_open('list', $sid);
     if ($rated) rating_post('list', (string) $id, ['s'=>$sid, 'p'=>'list', 'id'=>$id], (string) $l['title']);
     list_hit($l, 'view');
@@ -303,7 +303,7 @@ function list_actions(array $l, bool $own, bool $edit, array $items): void
     $common = csrf_field() . '<input type="hidden" name="list" value="' . $id . '"><input type="hidden" name="back" value="' . $here . '">'
         . '<input type="hidden" name="anchor" value="list-' . $id . '">';
     echo '<div class="ml-actions">';
-    // 7.5.0: another member's list goes to the favourites (a heart: the same row as a pin, the hearts are its pins),
+    // another member's list goes to the favourites (a heart: the same row as a pin, the hearts are its pins),
     // one's own list is pinned (first in the dialog of the "+")
     [$onWord, $offWord, $icon, $class] = $own ? [t('ml_unpin'), t('ml_pin'), 'pin', 'ml-pin-btn'] : [t('ml_fav_remove'), t('ml_fav_add'), 'heart', 'ml-heart-btn'];
     if ($viewer !== null && ($own || list_public($l))) {
@@ -407,7 +407,7 @@ function list_maps_table(array $l, bool $edit, array $items): void
     $params = ['p'=>'list', 'id'=>$id, 'order'=>order_param($order)];
     $head = static fn(string $key, string $label, string $class = '') => order_header($key, $label, $order, $params, $class, 'list-maps');
     $mine = rating_map_votes($sid, array_column($slice, 'name'));
-    // 7.5.0: a name links to the map's page only when the map has statistics (as on the map rotation and "All maps")
+    // a name links to the map's page only when the map has statistics (as on the map rotation and "All maps")
     $stats = registered_map_names($sid, array_column($slice, 'name'));
     // a map the server has no more (no file in its map folders, not in the rotation): marked, when the folders are known
     $folders = asset_dirs('pms', $sid) !== [];
@@ -446,7 +446,7 @@ function list_download_txt(array $l): void
 {
     $names = array_column(list_items((int) $l['id']), 'name');
     $body = $names ? implode("\r\n", $names) . "\r\n" : '';
-    // 7.5.0: a download of the list (list_hit: a GET, once a day for a visitor)
+    // a download of the list (list_hit: a GET, once a day for a visitor)
     if ($names) list_hit($l, 'download');
     session_write_close();
     while (ob_get_level()) ob_end_clean();
@@ -540,7 +540,7 @@ function list_download_zip(array $l): void
     // slots of their own: two at once, a hundred a day on a server (a network a quarter of it) and one at a time
     // from a network; the archives of All maps keep theirs
     if (!$head && !($slot = download_slot($sid, 'list-transfer-' . $sid, 2, 100, 'list-' . $sid, true, 'list', 1800))) return;
-    // 7.5.0: a download from its first byte (not a resumed one) counts once a day for a visitor
+    // a download from its first byte (not a resumed one) counts once a day for a visitor
     if (!$head && $part[0] === 0) list_hit($l, 'download');
     zip_download_headers('attachment; filename="list-' . (int) $l['id'] . '.zip"; filename*=UTF-8\'\'' . rawurlencode(list_file_name($l, 'zip')), $etag, $size, $part);
     if ($head) return;

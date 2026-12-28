@@ -1,8 +1,8 @@
 <?php
-// 7.10.0 (WWW-39): the parts of their public profiles the owners of many game profiles hide (Account -> Privacy), in
+// the parts of their public profiles the owners of many game profiles hide (Account -> Privacy), in
 // a few queries for a whole list instead of three a row. The same answer as community_hidden_parts() of the owner of
 // each profile (profile_identity, the link to a website account, zs_web_member_privacy) - and, unlike
-// community_profile_hidden(), no exception for the viewer: a list for everybody (the last visitors, PLAN.md 8.1) leaves
+// community_profile_hidden(), no exception for the viewer: a list for everybody (the last visitors) leaves
 // out what the owner hides whoever looks, the owner and the admins too.
 declare(strict_types=1);
 

@@ -48,7 +48,7 @@ function admin_music(): void
         'skipped'=>t('music_js_skipped'), 'again'=>t('music_js_add_again'), 'replace'=>t('music_js_replace')];
     echo '<div class="settings-page"><h1>' . site_icon('music') . h(t('music_title')) . '</h1>'
         . '<p class="dim">' . h(t('music_help')) . '</p>'
-        . '<section class="card"><h2>' . site_icon('upload') . h(t('music_upload')) . '</h2>'
+        . '<div class="admin-pair"><section class="card"><h2>' . site_icon('upload') . h(t('music_upload')) . '</h2>'
         . '<form method="post" enctype="multipart/form-data" class="form site-settings music-upload" data-music-upload'
         . ' data-endpoint="' . h(url(['p'=>'admin', 'a'=>'music'])) . '" data-max="' . music_max_bytes() . '"'
         . ' data-labels="' . h(json_encode($labels, JSON_UNESCAPED_UNICODE)) . '">' . csrf_field()
@@ -70,7 +70,7 @@ function admin_music(): void
             . (int) $lim[$key] . '"></label>';
     }
     echo '</div><p class="dim small">' . h(t('music_usage', music_size($used), count($tracks), $free === null ? '?' : music_size((int) $free))) . '</p>'
-        . '<div><button class="primary" type="submit">' . site_icon('save') . h(t('music_limits_save')) . '</button></div></form></section>';
+        . '<div><button class="primary" type="submit">' . site_icon('save') . h(t('music_limits_save')) . '</button></div></form></section></div>';
     echo '<section class="card"><h2>' . site_icon('music') . h(t('music_list')) . ' (' . count($tracks) . ')</h2>';
     if (!$tracks) {
         echo '<p class="dim">' . h(t('music_empty')) . '</p>';

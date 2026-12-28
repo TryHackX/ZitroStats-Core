@@ -1,8 +1,8 @@
 unit zs_tele;
 
-{ 7.13.0: the teleports and launch pads of climb maps ("Tele"; .backups/tele/PLAN-TELE.md v2 and v2.1).
+{ the teleports and launch pads of climb maps ("Tele").
 
-  A set of a map is drawn on the website and comes to the game as text (v2, TeleParse): tunnels - an entry shape
+  A set of a map is drawn on the website and comes to the game as text (TeleParse): tunnels - an entry shape
   and an exit; a two-way tunnel is two directions, B1 and B2 - and launch pads. The engine keeps the sets in
   data/climb-teles.txt (TTeleStore) and publishes the set of the map that runs (TelePublish). The game thread looks
   at every human climber in every tick (TeleFrame, from ClimbLiveFrame):
@@ -15,8 +15,8 @@ unit zs_tele;
     packets of his game come for a whole round trip). Seen at the source shape K = TeleRetryBase + 1.5 x ping ticks
     after the event (and 2K, ...) - still there since the start, or jumped back there (a late snapshot of his
     client) - he gets the same move and velocity again, at most TeleRetries times (a pad only from ConfirmFrom on);
-    a way he made himself from the exit or in a pad's flight counts as done from ConfirmFrom (audit B1: a quick turn
-    back, a low ceiling), a jump anywhere else ends the event. The source shape stays shut for him until the end of
+    a way he made himself from the exit or in a pad's flight counts as done from ConfirmFrom (a quick turn back, a
+    low ceiling), a jump anywhere else ends the event. The source shape stays shut for him until the end of
     the window (at least 3K + TeleConfirm ticks);
   - an object that worked (and one the player landed or appeared in) works for him again only once he left its
     shape and its own protection time went by since (Arm10, set at every object in the editor);
@@ -51,9 +51,9 @@ const
   { Soldat holds a soldier to 11 pixels a tick on each axis: a velocity given is made smaller as a whole, so
     its larger part is no more and its direction stays }
   TELE_SPEED_CAP = 11.0;
-  TELE_BOOST_DRIFT = 0.12;    { 7.16.1: what the gravity of the game takes from a speed upwards in a tick (trial of 7.13.0) }
-  { !tplist: cells of TPLIST_CELL_W letters, TPLIST_CELLS of them in a line (160 letters, the width of a game line
-    of 7.8.0) - one number to change for 3 }
+  TELE_BOOST_DRIFT = 0.12;    { what the gravity of the game takes from a speed upwards in a tick (measured) }
+  { !tplist: cells of TPLIST_CELL_W letters, TPLIST_CELLS of them in a line (160 letters, the width of a game
+    line) - one number to change for 3 }
   TPLIST_CELLS = 4;
   TPLIST_CELL_W = 40;
 
@@ -83,7 +83,7 @@ type
     PX, PY: array[0..TELE_MAX_VERTS - 1] of Single;
     MinX, MinY, MaxX, MaxY: Single;
     CX, CY: Single;             { its centre: a polygon's is the centroid of its area }
-    LX, LY: Single;             { the point of its label: the centre, or inside a concave polygon (v2.1 #6) }
+    LX, LY: Single;             { the point of its label: the centre, or inside a concave polygon }
   end;
 
   TTeleObject = record
@@ -94,10 +94,10 @@ type
     Arm10: LongInt;             { works again this long (tenths of a second) after the player left its shape }
     K10: LongInt;               { a tunnel: the speed multiplier in tenths }
     PadSet: Boolean;            { a pad: "stała" (else "mnożenie" or "boost") }
-    PadBoost: Boolean;          { a pad: "boost" (7.16.0), the whole speed times Value10 across and ValueY10 up and down }
+    PadBoost: Boolean;          { a pad: "boost", the whole speed times Value10 across and ValueY10 up and down }
     Angle, Value10: LongInt;    { a pad: degrees (0 right, 90 up), the power or the multiplier in tenths }
     ValueY10: LongInt;          { a boost: the multiplier of the vertical speed in tenths }
-    BoostX, BoostY: Char;       { 7.17.0: a boost's way across (a any, l left only, r right only) and up and down
+    BoostX, BoostY: Char;       { a boost's way across (a any, l left only, r right only) and up and down
                                   (a any, u up only, d down only); a part going another way stays as it is }
     Shape: TTeleShape;
     OutX, OutY: Single;         { a tunnel: the exit }
@@ -235,7 +235,7 @@ type
     SX, SY, V0X, V0Y, Speed0: Single;
     TX, TY, VX, VY: Single;     { the target (a pad: where it started) and the velocity given }
     UX, UY, Along: Single;      { a pad: its way and the speed along it that it gave }
-    Boost: Boolean;             { 7.16.1: a boost zone - its way is the way of the speed it gave }
+    Boost: Boolean;             { a boost zone - its way is the way of the speed it gave }
     Pending: LongInt;           { TK_* for main.pas in this tick, 0 none }
     Mark: Boolean;              { the next tape frame follows a move }
   end;
@@ -417,7 +417,7 @@ begin
 end;
 
 { the middle of the widest piece of the line y = Y inside the polygon (a concave polygon whose centroid lies
-  outside it, v2.1 #6) }
+  outside it) }
 function WidestMiddle(const Sh: TTeleShape; Y: Single; out X: Single): Boolean;
 var
   Xs: array[0..TELE_MAX_VERTS] of Double;
@@ -887,7 +887,7 @@ begin
   end;
 end;
 
-{ the way of a pad: its angle, B for a boost (7.17.0: with < > ^ v for a part that works one way only) }
+{ the way of a pad: its angle, B for a boost (with < > ^ v for a part that works one way only) }
 function PadWay(const O: TTeleObject): AnsiString;
 begin
   if O.PadBoost then
@@ -906,7 +906,7 @@ begin
     Result := IntToStr(O.Angle);
 end;
 
-{ 7.17.0: does this part of a boost work for a part of the speed S (a way of its own: 0.5 px/tick or more that way) }
+{ does this part of a boost work for a part of the speed S (a way of its own: 0.5 px/tick or more that way) }
 function BoostPart(Way: Char; S: Single): Boolean;
 begin
   case Way of
@@ -929,7 +929,7 @@ begin
   end
   else if O.PadBoost then
   begin
-    { a boost: the whole speed times its multipliers, whatever its way (7.17.0: a part with a way of its own only when
+    { a boost: the whole speed times its multipliers, whatever its way (a part with a way of its own only when
       it goes that way, else that part stays); nothing when he hardly moves or when no part changes }
     NX := VX;
     NY := VY;
@@ -1132,7 +1132,7 @@ begin
   begin
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := 'Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle';
-    { 7.17.0: with ways, a shorter boost text so the line stays within the 160 letters of a game line }
+    { with ways, a shorter boost text so the line stays within the 160 letters of a game line }
     if Ways then
       Result[High(Result)] := Result[High(Result)] + ', B = boost: speed times x (across/up+down; < > ^ v = that way only)'
     else if Boost then
@@ -1467,8 +1467,7 @@ var
 begin
   if not Assigned(TelePush) then
     Exit;
-  E := Default(TZSEvent);
-  E.Kind := zeClimb;
+  E := NewEvent(zeClimb);
   E.Tick := Tick;
   E.Slot := Slot;
   E.I[0] := Kind;
@@ -1737,7 +1736,7 @@ begin
     L := Sqrt(Sqr(VX) + Sqr(VY));
     if T^.Boost and (L > 0) then
     begin
-      { 7.16.1: a boost has no angle - the way of the speed it gave (7.16.0 took 0 degrees, to the right) }
+      { a boost has no angle - the way of the speed it gave }
       T^.UX := VX / L;
       T^.UY := VY / L;
     end;
@@ -1890,7 +1889,7 @@ begin
   T^.Mark := True;
   if T^.Told then
     Exit;
-  { K, the window and the earliest confirmation follow the player's ping (v2.1 A, B) }
+  { K, the window and the earliest confirmation follow the player's ping }
   T^.Told := True;
   T^.Ping := EnsureRange(PingMs, 0, 2000);
   T^.K := TeleRetryBase + Ceil(1.5 * T^.Ping / TICK_MS);

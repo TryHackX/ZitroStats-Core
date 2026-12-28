@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: the people of the community (ported from the tracker's includes/people.php to the members of the website):
-// the profile a member shows in comments, messages and among friends, friends (one row per pair: a request, then a
+// the people of the community: the profile a member shows in comments, messages and among friends, friends (one row per pair: a request, then a
 // friendship), blocks (one way), who may write to a member or invite it, the limits of the social actions and the
 // search of players. A member is zs_web_members.id; names are never unique, so everything goes by id.
 
@@ -89,7 +88,7 @@ function people_cards(array $ids): array
 // The account in $column has a name like $q, the one its card shows or the one it had at its last action: [condition, arguments]
 function people_named_sql(string $column, string $q): array
 {
-    $like = community_like($q);
+    $like = like($q);
     if (!talk_ready()) return ["$column IN (SELECT n.id FROM zs_web_members n WHERE n.display LIKE ?)", [$like]];
     return ["$column IN (SELECT n.id FROM zs_web_members n LEFT JOIN zs_players np ON np.server_id=IF(n.social_pid>0, n.social_sid, n.home_sid)
         AND np.profile_id=IF(n.social_pid>0, n.social_pid, n.home_pid) WHERE np.name LIKE ? OR n.display LIKE ?)", [$like, $like]];
@@ -121,12 +120,12 @@ function people_server_label(array $c): string
 }
 
 // The member's name as a link to its profile, with its letter and the label of its server
-function people_name_html(array $c, bool $avatar = true, bool $server = true): string
+function people_name_html(array $c, bool $avatar = true): string
 {
     $name = '<span class="soc-name">' . h($c['name']) . '</span>';
     $href = people_profile_url($c);
     return ($avatar ? people_avatar($c) : '') . ($href !== '' ? '<a class="soc-who" href="' . h($href) . '">' . $name . '</a>' : '<span class="soc-who">' . $name . '</span>')
-        . ($server ? people_server_label($c) : '');
+        . people_server_label($c);
 }
 
 // The member of the account of a game profile, its row made when it has none yet (someone writes to it or invites it
@@ -144,7 +143,7 @@ function people_member_for_profile(int $sid, int $pid): ?array
             [$owner, mb_substr($name, 0, 64), $sid, $pid, time()]);
         $m = community_member_by_owner($owner);
     }
-    // 7.6.0: the game tells this player of new messages from now on (lib/member_profiles.php)
+    // the game tells this player of new messages from now on (lib/member_profiles.php)
     if ($m !== null) member_profiles_add($sid, $pid, (int) $m['id']);
     return $m;
 }
@@ -270,20 +269,6 @@ function people_counts(int $me): array
     return $out;
 }
 
-// The requests waiting for the signed-in member's answer (the badge of the menu)
-function people_incoming_count(): int
-{
-    static $n;
-    if ($n !== null) return $n;
-    $me = people_me_id();
-    if ($me <= 0 || !people_friends_on()) return $n = 0;
-    try {
-        return $n = people_counts($me)['incoming'];
-    } catch (Throwable $e) {
-        return $n = 0;
-    }
-}
-
 // Removes the unread "X invites you" of $from to $to (the request was accepted, or a block came)
 function people_forget_request(array $to, int $from): void
 {
@@ -388,6 +373,15 @@ function people_accept(array $me, array $other, int $lo, int $hi, string $name):
 
 // ---------------- the buttons of a player ----------------
 
+// A button of what a member can do with another one: its form for p=talk. $fields: who it is about, as hidden fields;
+// $back: the page to come back to without JavaScript
+function people_op_form(string $op, string $icon, string $words, string $fields, string $back, string $class, string $confirm, string $attrs = ''): string
+{
+    return '<form method="post" class="soc-op" action="' . h(url(['p'=>'talk'])) . '"' . $attrs . ($confirm !== '' ? ' data-soc-confirm="' . h($confirm) . '"' : '') . '>'
+        . csrf_field() . '<input type="hidden" name="op" value="' . $op . '">' . $fields
+        . '<input type="hidden" name="back" value="' . h($back) . '"><button type="submit" class="' . $class . '">' . site_icon($icon) . '<span>' . h($words) . '</span></button></form>';
+}
+
 // What the signed-in member can do with a player: invite it to friends (or the state of the invitation, accept,
 // remove), write to it (while it may, or while their conversation is there) and block it. $pick: 'profile' (all of
 // them, beside the name on a player's page) or 'find' (the friendship and the message, a result of the search of the
@@ -406,12 +400,10 @@ function people_buttons(int $other, string $pick = 'profile', string $profile = 
     $name = $other > 0 ? people_card($other)['name'] : (string) (val('SELECT name FROM zs_players WHERE server_id=? AND profile_id=?', [(int) $pm[1], (int) $pm[2]]) ?? '');
     $back ??= community_here();
     if (!preg_match('/^[A-Za-z0-9_.~%+=&;\-]{0,600}(?:#[a-z0-9\-]{1,30})?$/D', $back)) $back = '';
-    $who = $other > 0 ? '<input type="hidden" name="member" value="' . $other . '">' : '<input type="hidden" name="profile" value="' . h($profile) . '">';
-    $form = static function (string $op, string $icon, string $words, string $class = 'btn small', string $confirm = '') use ($who, $back, $pick): string {
-        return '<form method="post" class="soc-op" action="' . h(url(['p'=>'talk'])) . '"' . ($confirm !== '' ? ' data-soc-confirm="' . h($confirm) . '"' : '') . '>'
-            . csrf_field() . '<input type="hidden" name="op" value="' . $op . '">' . $who . '<input type="hidden" name="pick" value="' . $pick . '">'
-            . '<input type="hidden" name="back" value="' . h($back) . '"><button type="submit" class="' . $class . '">' . site_icon($icon) . '<span>' . h($words) . '</span></button></form>';
-    };
+    $fields = ($other > 0 ? '<input type="hidden" name="member" value="' . $other . '">' : '<input type="hidden" name="profile" value="' . h($profile) . '">')
+        . '<input type="hidden" name="pick" value="' . $pick . '">';
+    $form = static fn(string $op, string $icon, string $words, string $class = 'btn small', string $confirm = ''): string
+        => people_op_form($op, $icon, $words, $fields, $back, $class, $confirm);
     $out = '';
     if (people_friends_on() && !$iBlock) {
         $out .= match ($state) {
@@ -461,7 +453,6 @@ function soc_ago(int $t): string
     return community_date($t, false);
 }
 
-// <time> with the full date in its hint
 // What assets/social.js needs: the words of its texts, the addresses it asks and the period of the pulse (lib/layout.php
 // prints it in a <script type="application/json">)
 function social_script_data(): array
@@ -480,12 +471,13 @@ function social_script_data(): array
     $words = [];
     foreach ($keys as $k) $words[$k] = t($k);
     $signed = community_viewer() !== null;
-    // 7.6.0: sounds, the member's sounds resolved (lib/sounds.php; null: none)
+    // sounds, the member's sounds resolved (lib/sounds.php; null: none)
     return ['lang'=>lang(), 'talk'=>url(['p'=>'talk']), 'signed'=>$signed, 'live'=>$signed ? (int) community_set('live_seconds') : 0,
         'emoji'=>['en'=>asset('emoji/emoji-en.json'), 'pl'=>asset('emoji/emoji-pl.json')], 'w'=>$words,
         'sounds'=>$signed ? sound_client_config() : null];
 }
 
+// <time> with the full date in its hint
 function soc_time(int $t, string $class = ''): string
 {
     return '<time' . ($class !== '' ? ' class="' . $class . '"' : '') . ' datetime="' . gmdate('Y-m-d\TH:i:s\Z', $t) . '" title="' . h(community_date($t)) . '">'
@@ -521,7 +513,7 @@ function social_event(array $m, string $action): void
     community_event((string) $m['owner_hex'], community_network(), $action);
 }
 
-// The pauses of an action (the tracker's anti-spam ladder): $free actions in a row, then a pause of each step in
+// The pauses of an action, against spam: $free actions in a row, then a pause of each step in
 // turn, the ladder starting over after $reset quiet seconds; twice as long for a new account; moderators and admins
 // never wait.
 function social_ladder(array $m, string $action, int $free, array $steps, int $reset): void
@@ -560,11 +552,6 @@ function social_quick_ok(string $what, int $limit, int $seconds): bool
 
 // ---------------- search ----------------
 
-function people_like(string $q): string
-{
-    return '%' . addcslashes($q, '%_\\') . '%';
-}
-
 // Players to invite or to write to: members whose shown name has $q, then profiles of this server with an account
 // that have no member row yet (at most 20 looked at, their owners read once). [['member'=>id] or ['profile'=>'sid:pid',
 // 'name', 'sid', 'pid'], ...], at most $limit, never the member $exclude.
@@ -572,7 +559,7 @@ function people_search(string $q, int $limit = 8, int $exclude = 0): array
 {
     $q = trim($q);
     if (mb_strlen($q) < 2 || !talk_ready()) return [];
-    $like = people_like($q);
+    $like = like($q);
     $start = addcslashes($q, '%_\\') . '%';
     $ids = array_map('intval', array_column(rows('SELECT m.id FROM zs_web_members m
         LEFT JOIN zs_players p ON p.server_id=IF(m.social_pid>0, m.social_sid, m.home_sid) AND p.profile_id=IF(m.social_pid>0, m.social_pid, m.home_pid)
@@ -630,7 +617,8 @@ function people_search_cards(array $found): array
 
 // ---------------- notifications ----------------
 
-// The words of the notifications of 7.6.0 (lib/requests.php notify_view asks here first): [icon, text, link] or null
+// The words of the notifications about friends, comments, reports, warnings and mutes (lib/notify.php notify_view asks
+// here first): [icon, text, link] or null
 function social_notify_view(array $n): ?array
 {
     $kind = (string) $n['kind'];
@@ -648,8 +636,8 @@ function social_notify_view(array $n): ?array
             . ($why !== '' ? ' ' . t('blocked_reason', $why) : ''), (int) $until > time() ? url(['p'=>'account', 'tab'=>'standing']) : ''];
     }
     if ($kind === 'unblock_comment' || $kind === 'unblock_pm') return ['unlock', t('nt_' . $kind), ''];
-    if (str_starts_with($kind, 'cmt_') && function_exists('comments_notify_view')) return comments_notify_view($n);
-    if ((str_starts_with($kind, 'crep_') || $kind === 'warn' || $kind === 'pm_removed') && function_exists('reports_notify_view')) return reports_notify_view($n);
+    if (str_starts_with($kind, 'cmt_')) return comments_notify_view($n);
+    if (str_starts_with($kind, 'crep_') || $kind === 'warn' || $kind === 'pm_removed') return reports_notify_view($n);
     return null;
 }
 
@@ -669,5 +657,5 @@ function social_notify_prefetch(array $items): void
         }
     }
     if ($members) people_cards($members);
-    if ($comments && function_exists('comments_quotes')) comments_quotes($comments);
+    if ($comments) comments_quotes($comments);
 }

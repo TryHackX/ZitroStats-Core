@@ -292,11 +292,12 @@ class Runner:
         for line in [l for l in log.read_text(encoding='latin-1').splitlines() if 'Warning:' in l][:10]:
             print('    ' + line[:200])
         units = sorted(u.stem for u in self.source.glob('*.pas') if u.stem != 'zs_main')
+        units += sorted(u.stem for u in (self.source / 'tests').glob('zs_*.pas'))
         listing = self.source / 'build' / 'test' / 'all_units.pas'
         text = 'program all_units;\n{$mode objfpc}{$H+}\nuses {$IFDEF UNIX}cthreads,{$ENDIF} %s;\nbegin\nend.\n' % ', '.join(units)
         if not listing.exists() or listing.read_text() != text:
             listing.write_text(text)
-        done, _ = self.compile('units', ['-O1', '-FUbuild/test', '-FEbuild/test'] + self.args.fpc_options,
+        done, _ = self.compile('units', ['-O1', '-Futests', '-FUbuild/test', '-FEbuild/test'] + self.args.fpc_options,
                                'build/test/all_units.pas')
         self.ready = built and done
         self.add('pascal', '(the library)', 'ok' if self.ready else 'FAILED')

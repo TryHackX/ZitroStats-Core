@@ -1,6 +1,6 @@
 unit ZitroStats_Core;
 
-{ ZitroStats 6 - bridge between ScriptCore 3 and zitrostats_dll.
+{ ZitroStats - bridge between ScriptCore 3 and zitrostats_dll.
 
   The engine, storage and service threads handle statistics, accounts, rankings and persistence.
   Game callbacks collect Soldat state, return the decisions needed by the current event and
@@ -11,11 +11,11 @@ unit ZitroStats_Core;
   the clients as Soldat's own vote (with a vote percent of 200, which never passes, put back
   afterwards) and changes the map when the library says so.
 
-  The bridges ([Bridges] in settings.ini, 5.6): the library reads the soldiers and the bullets from
+  The bridges ([Bridges] in settings.ini): the library reads the soldiers and the bullets from
   the server's memory and sees every bullet the server makes (a hook in its code). Then the tick
   asks the properties only of the players the library cannot read (ZS_Frame), and a hit or a kill
   sends only the ids (ZS_Ev_Hit, ZS_Ev_Death). Whatever the library cannot read, the script reads
-  as before; once a second one player's properties are compared with the memory, and a difference
+  itself; once a second one player's properties are compared with the memory, and a difference
   switches the reading off for good.
 
   The library is loaded from this script folder. If the folder is renamed, replace
@@ -168,16 +168,19 @@ function ZS_Ev_Hit(Shooter, Victim, BulletId, Tick: Integer; Damage: Single): In
 external {$IFDEF WIN32} 'ZS_Ev_Hit@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Ev_Hit@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 function ZS_Ev_Death(Killer, Victim, BulletId, Flags, Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Ev_Death@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Ev_Death@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
-{ [Climb] (API 18): the humans who pressed R since the last call (bit = slot - 1), read by the library
-  from the server's memory in ZS_Frame; they start again in this tick }
+{ [Climb]: the flags the bots of the ghost and the replay could take or return now (Mask: 1 = red, 2 = blue)
+  and where they are: the bots keep away from them }
 procedure ZS_Climb_LiveFlags(Mask: Integer; RedX, RedY, BlueX, BlueY: Single);
 external {$IFDEF WIN32} 'ZS_Climb_LiveFlags@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_LiveFlags@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
+{ the map objects of a scan for the live map of the website: ID 0 begins it, -1 ends it, else one object }
 procedure ZS_Web_Object(Tick, ID, Style: Integer; X, Y: Single);
 external {$IFDEF WIN32} 'ZS_Web_Object@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Web_Object@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
+{ [Climb] (API 18): the humans who pressed R since the last call (bit = slot - 1), read by the library
+  from the server's memory in ZS_Frame; they start again in this tick }
 function ZS_Climb_Tick(Tick: Integer): Integer;
 external {$IFDEF WIN32} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Climb_Tick@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
-{ 7.13.0 (API 30): the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1); for each
+{ [Climb] (API 30): the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1); for each
   ZS_Tele_Value(Slot, Field): 0 what (1 Move, then SetVelocity; 2 SetVelocity only), 1 x, 2 y, 3 vx, 4 vy
   (hundredths); then ZS_Tele_Done(Slot, Tick, Ok, Ping) }
 function ZS_Tele_Tick(Tick: Integer): Integer;
@@ -220,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.21.0';
+  ZS_SCRIPT_VERSION = '7.22.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -231,7 +234,6 @@ const
   BR_HOOK = 1;       { the hook in CreateBullet: shots, grenades and thrown knives come from the server }
   BR_MEMORY = 2;     { the soldiers are read from the server's memory }
   BR_NO_BIND = 16;   { disabled, unsupported, or stopped after a failed memory check }
-  BR_HITHOOK = 4;    { the hook in HealthHit: the part of the body every hit landed on }
   BR_MAPWALLS = 8;   { the library has the walls of the map: a kill needs no Map.RayCast }
 
   { command sources }
@@ -277,10 +279,10 @@ const
   { the maps list from a file of the server's folder (Text, without .txt): [MapVote] ShuffleMapList,
     /randomizemaplist }
   ACT_MAPLIST_LOAD = 19;
-  { !resflag passed (7.5.3): the flags of Int 1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn points }
+  { !resflag passed: the flags of Int 1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn points }
   ACT_FLAG_RESET = 20;
   { the style of a parachute object: !resflag holds the free object slots below a flag with them for a moment, so
-    the new flag gets the old one's slot (7.5.4) }
+    the new flag gets the old one's slot }
   OBJ_PARACHUTE = 23;
   { the kinds of the marks of a tick (ZS_Climb_Mark field 3) }
   MARK_WR = 1;
@@ -382,13 +384,13 @@ const
   { which flags stand in their bases (Team = bit 0 the flag of Alpha, bit 1 of Bravo), sent when it
     changes: the time of a capture is the time the flag spent out of its base (API 28) }
   FLAG_INBASE = 6;
-  { !resflag ran (7.5.3): Team = the flags put back, Info = the flags asked for, in bits 2-3 those without a spawn
+  { !resflag ran: Team = the flags put back, Info = the flags asked for, in bits 2-3 those without a spawn
     point, in bits 4-5 those left as they were because the new flag would not get the old one's object slot }
   FLAG_RESET = 7;
   { ZS_Ev_Flag Info: taken in its base; the player is a bot (the flag's state only, no statistics) }
   FLAG_INFO_INBASE = 1;
   FLAG_INFO_BOT = 2;
-  { the Info of FLAG_INBASE (7.5.3): bits 0-1 are the flags the map has }
+  { the Info of FLAG_INBASE: bits 0-1 are the flags the map has }
   FLAG_INFO_EXISTS = 8;
 
   MF_SURVIVAL = 1;
@@ -605,19 +607,19 @@ var
   { an admin changed the list (/addmap, /delmap, /loadlist): it is sent at this tick, 0 = no }
   ListResendTick: Integer;
   { ---- [Climb] ---- }
-  { the CF_* flags the library sent last (0 = no climb server) and the team of the climbers }
   KitPointsRead, KitMapActive, KitWork: Boolean;
   NextKitScan: Integer;
   { the highest slot of a map object at the last scan of all 90 (ScanClimbObjects): the scans for the live
     map in between stop a little above it, and once a second one reads all 90 again }
   ObjectTop, NextObjectSweep: Integer;
+  { the CF_* flags the library sent last (0 = no climb server) and the team of the climbers }
   ClimbFlags: Integer;
   ClimbTeamNo: Integer;
   { the score limit and the respawn time of soldat.ini, noted before the climb ones were set }
   ClimbSaved: Boolean;
   ClimbOldScore: Integer;
   ClimbOldRespawn: Integer;
-  { 7.7.0: the limits the climb set last: a recompile gives back only these (an admin's own change stays) }
+  { the limits the climb set last: a recompile gives back only these (an admin's own change stays) }
   ClimbSetScore: Integer;
   ClimbSetRespawn: Integer;
   { where every climber starts: the first spawn point of the climbers on this map (FixedStart) }
@@ -871,16 +873,16 @@ begin
     if Map.BlueFlag.InBase then
       Mask := Mask or 2;
   end;
-  { the flags the map has go with it (7.5.3, for !resflag) }
+  { the flags the map has go with it, for !resflag }
   if Mask + Have * 4 = FlagBaseMask then
     Exit;
   FlagBaseMask := Mask + Have * 4;
   ZS_Ev_Flag(0, FLAG_INBASE, Mask, Have or FLAG_INFO_EXISTS, Tick, 0, 0);
 end;
 
-{ !resflag (7.5.3): one flag back at a spawn point of its kind (5 Alpha's, 6 Bravo's; the server picks one of them
+{ !resflag: one flag back at a spawn point of its kind (5 Alpha's, 6 Bravo's; the server picks one of them
   at random too), as the server's own respawn of a flag does it: the old object goes, a new one comes in the same
-  slot. 7.5.4: any flag nobody carries, also one still in its base that a blast or a fall moved a little. Result:
+  slot. Any flag nobody carries, also one still in its base that a blast or a fall moved a little. Result:
   0 done, 1 left (carried or not there), 2 no spawn point, 3 the new flag would not get the old one's slot (it stays
   as it was) }
 function ResetFlag(Team: Integer): Integer;
@@ -926,7 +928,7 @@ begin
   { Map.RedFlag and Map.BlueFlag keep the slot of the flag they found, alive or not, so the new flag must take the
     old one's slot, as in the server's own respawn. The server puts a new object in the first free slot: each free
     slot below the flag gets a parachute for this moment (the server tells the players nothing about a parachute it
-    makes), the flag goes in, then the parachutes go (7.5.4) }
+    makes), the flag goes in, then the parachutes go }
   Slot := Flag.ID;
   SetLength(Fill, 0);
   n := 0;
@@ -961,11 +963,11 @@ begin
     end;
   finally
     NewObj.Free;
-    { 7.7.0 (G-05): the parachutes go also when the server refused something on the way }
+    { the parachutes go also when the server refused something on the way }
     for i := 0 to n - 1 do
       Map.Objects[Fill[i]].Kill;
   end;
-  { 3: nothing was touched (the slot could not be kept); 7.7.0: 4 - the old flag was taken away, and no new one
+  { 3: nothing was touched (the slot could not be kept); 4: the old flag was taken away, and no new one
     came or it stands in another object slot (the script cannot follow it there until the next map) }
   if not Killed then
     Result := 3
@@ -1495,7 +1497,7 @@ begin
 end;
 
 { ACT_CLIMB_SPAWNPOS; a place sent for the map before (a save just before the map changed) is not
-  taken. 7.7.0: the library names the map it is for (Epoch: the tick of its start, as MapEpochTick), so
+  taken. The library names the map it is for (Epoch: the tick of its start, as MapEpochTick), so
   a save made in the first seconds of the new map counts; without it the first seconds are skipped. }
 procedure SetClimbOwnSpawn(ID, Has, X, Y, Epoch: Integer);
 begin
@@ -2730,8 +2732,8 @@ var
   WebObjects, KitInventory: Boolean;
 begin
   Tick := Game.TickCount;
-  { [Bridges]: the bullets of the last tick, and the humans the library reads itself }
   if (ClimbFlags and CF_ACTIVE) <> 0 then ReportReplayFlags();
+  { [Bridges]: the bullets of the last tick, and the humans the library reads itself }
   Mask := ZS_Frame(Tick);
   ClockTicks := ClockTicks + 1;
   { nothing of these spans a tick: a handler that was cut short leaves nothing behind }
@@ -3136,7 +3138,7 @@ begin
   { survival: the server kills players itself when a round ends or somebody joins a team
     (HandleDamage), and kills again the player whose respawn it refuses (HandleRespawn) }
   ServerKill := False;
-  { 7.7.0: the refused respawn is survival's only - outside it a selfkill in the tick of the respawn is a
+  { the refused respawn is survival's only - outside it a selfkill in the tick of the respawn is a
     real one and counts }
   if KID = VID then
     if (ServerKillTick[VID] = Tick) or (Game.Survival and (RespawnTick[VID] = Tick)) then
@@ -3823,7 +3825,7 @@ begin
     if MvSavedPercent >= 0 then
       if Game.VotePercent = VOTE_PERCENT_NEVER then
         Game.VotePercent := MvSavedPercent;
-    { 7.7.0: the score limit and the respawn time the climb took over go back too - the next start saves
+    { the score limit and the respawn time the climb took over go back too - the next start saves
       them again and takes them over again; a limit an admin changed meanwhile stays as it is }
     if ClimbSaved then
     begin

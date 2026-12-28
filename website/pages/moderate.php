@@ -1,22 +1,10 @@
 <?php
 declare(strict_types=1);
 
-// p=moderate: held ratings, recent ratings, flagged accounts, blocks, the log and one account (lib/community.php).
+// p=moderate: held ratings, recent ratings, flagged accounts (lib/ratings_members.php), blocks, the log and one account
+// (lib/community.php).
 // For moderators and the panel's admins. Every change is a POST with CSRF; a moderator never acts on himself
 // or on another moderator, and never shortens an admin's block.
-
-const MODERATE_PER_PAGE = 50;
-
-// Who decided, as the moderation shows it: an admin's login only to the admins (7.5.0)
-function moderate_by(string $type, string $who): string
-{
-    return t('by_' . $type) . ($type === 'admin' && !is_admin() ? '' : ': ' . $who);
-}
-
-function moderate_url(array $params = []): string
-{
-    return url(['s'=>server_id(), 'p'=>'moderate'] + $params);
-}
 
 function page_moderate(): void
 {
@@ -39,18 +27,18 @@ function page_moderate(): void
         (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
         (SELECT COUNT(*) FROM zs_web_members WHERE $blockedSql) AS blocked", $blockedArgs);
     if (requests_ready()) requests_sync();
-    // 7.3.0: ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
-    // (its tab comes first while it holds anything). 7.6.0: the reports of comments and messages, the comments.
+    // ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
+    // (its tab comes first while it holds anything)
     $tabs = ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
         + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
         + (reports_kinds_seen() ? ['creports'=>[t('mod_tab_creports'), reports_open_count()]] : [])
         + (lists_ready() ? ['lists'=>[t('mod_tab_lists'), null]] : [])
-        + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), moderate_runs_count()]] : [])
+        + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), run_mod_count()]] : [])
         + (comments_moderator() && (comments_on('map') || comments_on('run') || val('SELECT 1 FROM zs_web_comments LIMIT 1'))
             ? ['comments'=>[t('mod_tab_comments'), reports_comments_count()]] : [])
         + (webchat_moderated() ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
         + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    // 7.6.1: one icon a tab in the menu (the requests had the flag of the reports, the comments the bubbles of the chat)
+    // one icon a tab in the menu
     $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'inbox', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comment', 'chat'=>'chat',
         'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
     $tab = get_str('t', 8);
@@ -60,12 +48,12 @@ function page_moderate(): void
     echo '<h1>' . site_icon('moderate') . h(t('mod_title')) . '</h1>';
     echo '<p class="dim small">' . h($actor[0] === 'admin' ? t('mod_as_admin', $actor[2]) : t('mod_as_mod', $actor[2]));
     if ($actor[0] === 'admin') echo ' · <a href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>'community'])) . '">' . h(t('community_title')) . '</a>';
-    // 7.6.1: how the ratings work, over the two tabs of the ratings only
+    // how the ratings work, over the two tabs of the ratings only
     echo '</p>' . ($tab === 'recent' || $tab === 'held' ? moderate_free_note() : '');
     if ($tab === 'held') moderate_held($actor);
-    elseif ($tab === 'requests') moderate_requests($actor);
+    elseif ($tab === 'requests') moderate_requests();
     elseif ($tab === 'creports') reports_moderate_tab($actor);
-    elseif ($tab === 'comments') reports_comments_tab($actor);
+    elseif ($tab === 'comments') reports_comments_tab();
     elseif ($tab === 'recent') moderate_recent($actor);
     elseif ($tab === 'lists') moderate_lists($actor);
     elseif ($tab === 'runs') moderate_runs();
@@ -77,7 +65,7 @@ function page_moderate(): void
     page_foot();
 }
 
-// 7.6.1: the tabs as the panel's menu (pages/admin.php admin_tabs): a column of groups at the left of the page, a list
+// the tabs as the panel's menu (lib/menu.php admin_tabs): a column of groups at the left of the page, a list
 // under a button that names the open tab on a narrow screen (app.js); page_foot() closes the frame. A count shows
 // while it is above 0; the one of a queue waiting for a decision in the colour of a warning.
 function moderate_menu(array $tabs, array $icons, string $on): void
@@ -111,14 +99,14 @@ function moderate_free_note(): string
     if (!$s['detect']) $text = t('mod_free_off');
     else $text = t($s['detect_action'] === 'hold' ? 'mod_free_hold' : 'mod_free_flag', $s['detect_short_count'], $s['detect_short_min'],
         $s['detect_long_count'], $s['detect_long_hours'], $s['detect_share']);
-    // 7.7.0: an admin sets these in Admin -> Community (the group of the detection); a moderator only reads them
+    // an admin sets these in Admin -> Community (the group of the detection); a moderator only reads them
     $edit = is_admin() ? ' <a href="' . h(url(['s' => server_id(), 'p' => 'admin', 'a' => 'community']) . '#cm-detect') . '">' . h(t('mod_free_edit')) . '</a>' : '';
     return '<p class="note info mod-free">' . site_icon('question') . '<span>' . h($text) . $edit . '</span></p>';
 }
 
 // ---------------- changes ----------------
 
-// The accounts blocked or muted now: [SQL condition, its arguments] (the mutes of comments and messages since 7.6.0)
+// The accounts blocked or muted now: [SQL condition, its arguments] (also from comments and messages)
 function moderate_blocked_sql(string $alias): array
 {
     $now = time();
@@ -136,11 +124,11 @@ function moderate_post(): void
         $actor = community_actor();
         $op = post_str('op', 16);
         if (str_starts_with($op, 'crep_')) {
-            // 7.6.0: the reports of comments and messages (lib/content_reports.php), each in its own transaction
+            // the reports of comments and messages (lib/content_reports.php), each in its own transaction
             if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
             flash('ok', reports_moderate_post($op));
         } elseif (in_array($op, ['cmt_approve', 'cmt_remove', 'cmt_restore', 'cmt_linkok'], true)) {
-            // 7.6.0: the tab Comments (lib/comments.php); 7.15.1: the look at the links of one
+            // the tab Comments (lib/comments.php), and the look at the links of one
             if (!talk_ready()) throw new CommunityRefusal(404, t('community_off'));
             flash('ok', comments_moderate($op, (int) post_str('id', 20), post_str('reason', 255))['message']);
         } elseif ($op === 'req_approve' || $op === 'req_reject') {
@@ -150,15 +138,15 @@ function moderate_post(): void
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $id)) throw new CommunityRefusal(404, t('req_gone'));
             flash('ok', request_decide((int) $id, $op === 'req_approve', post_str('reason', 200), $actor));
         } elseif ($op === 'tier_set' || $op === 'tier_skip') {
-            // 7.5.0: the difficulty of a map from the players' votes (lib/social.php), in its own transaction
+            // the difficulty of a map from the players' votes (lib/tiers.php), in its own transaction
             if (!tier_view_on()) throw new CommunityRefusal(404, t('community_off'));
             $sid = post_str('sid', 10);
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $sid)) throw new CommunityRefusal(404, t('req_gone'));
-            // 7.7.0 (audit WWW-27): the median the page showed (a page of before sent none)
+            // the median the page showed
             $shown = post_str('median', 1);
             flash('ok', tier_review_decide((int) $sid, post_str('map', 120), $op === 'tier_set', $actor, ctype_digit($shown) ? (int) $shown : null));
         } elseif ($op === 'run_approve' || $op === 'run_reject') {
-            // 7.5.0: a moderator of runs decides a waiting run of this server (lib/run_review.php); the game applies it
+            // a moderator of runs decides a waiting run of this server (lib/run_review.php); the game applies it
             $run = post_str('run', 10);
             if (!preg_match('/^[1-9][0-9]{0,9}$/D', $run)) throw new CommunityRefusal(404, t('no_run'));
             $reason = mb_substr(trim(preg_replace('/[[:cntrl:]]+/u', ' ', post_str('reason', 200)) ?? ''), 0, 200);
@@ -318,7 +306,7 @@ function moderate_apply(array $actor): string
             return t('mod_saved');
         case 'block':
             $what = post_str('what', 8);
-            // 7.6.0: the mutes of comments and of messages
+            // the mutes of comments and of messages
             if (!in_array($what, array_merge(['rate', 'fav', 'both'], talk_ready() ? ['comment', 'pm'] : []), true)) throw new CommunityRefusal(422, t('failed'));
             $forever = post_str('forever', 1) === '1';
             $days = post_str('days', 4);
@@ -332,7 +320,7 @@ function moderate_apply(array $actor): string
             if (!in_array($what, array_merge(['rate', 'fav'], talk_ready() ? ['comment', 'pm'] : []), true)) throw new CommunityRefusal(422, t('failed'));
             community_block($actor, $subject, $what, -1, '');
             return t('mod_saved');
-        // 7.5.3: the chat of the website (lib/webchat.php)
+        // the chat of the website (lib/webchat.php)
         case 'chat_mute':
             if (!webchat_moderated()) throw new CommunityRefusal(404, t('community_off'));
             $len = post_str('len', 8);
@@ -366,7 +354,7 @@ function moderate_notify(string $op, array $touched, array $first, array $count)
     }
 }
 
-// 7.5.0: a public list of maps hidden (with a reason) or restored (lib/lists.php). A hidden list is private for
+// a public list of maps hidden (with a reason) or restored (lib/lists.php). A hidden list is private for
 // everybody but its owner, who cannot publish it again; what an admin hid only an admin restores. The owner's row
 // is locked before the list, as lib/lists.php does.
 function moderate_list(array $actor, bool $hide): string
@@ -414,13 +402,13 @@ function moderate_list_official(array $actor, bool $on): string
 // ---------------- views ----------------
 
 // The players' requests (lib/requests.php): the open ones to decide, the decided ones to look back at.
-function moderate_requests(array $actor): void
+function moderate_requests(): void
 {
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
     $kind = in_array(get_str('kind', 8), request_kinds(), true) ? get_str('kind', 8) : '';
     $done = get_str('st', 4) === 'done';
-    // 7.5.0: the difficulty of maps from the players' votes: a view of its own in this tab (lib/social.php)
+    // the difficulty of maps from the players' votes: a view of its own in this tab (lib/tiers.php)
     if (get_str('kind', 8) === 'tier' && tier_view_on()) {
         moderate_tiers($fs, $done);
         return;
@@ -474,13 +462,13 @@ function moderate_requests(array $actor): void
             continue;
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">';
-        // 7.13.0: teleports are decided in the editor of the map, with the proposals of the request (lib/tele.php)
+        // teleports are decided in the editor of the map, with the proposals of the request (lib/tele.php)
         $tele = $k === 'tele' || $k === 'telefix';
         echo '<td class="mod-actions req-actions">' . ($tele ? '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name, 'tele' => (int) $r['id']]))
             . '">' . site_icon('tele') . h(t('tl_open_editor')) . '</a>' : '<form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('req_approve_title')) . '" data-confirm="'
             . h(t('req_confirm_' . $k, $name, $server, ROTATION_UNDO_SECONDS)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
             . '<button type="submit" class="small">' . site_icon('check') . h(t('req_approve')) . '</button></form>')
-            // 7.5.0: the reason is asked in the dialog of the rejection (not a field in the row)
+            // the reason is asked in the dialog of the rejection (not a field in the row)
             . '<form method="post" class="req-reject" action="' . h(moderate_url()) . '" data-title="' . h(t('req_reject_title')) . '" data-confirm="' . h(t('req_confirm_reject', $name)) . '"'
             . ' data-reason="' . h(t('req_reason')) . '">' . $hidden . '<input type="hidden" name="op" value="req_reject"><input type="hidden" name="reason" value="" data-max="200">'
             // without JavaScript the reason is a field of the row (with it, the dialog asks)
@@ -495,7 +483,7 @@ function moderate_can(array $actor, array $r): bool
     return $actor[0] === 'admin' || ($r['role'] !== 'moderator' && !hash_equals(strtolower((string) $actor[1]), strtolower((string) $r['oh'])));
 }
 
-// 7.5.3: the chat of the website - the mutes that hold, then the lines of the last days on this server, each with a mute
+// the chat of the website - the mutes that hold, then the lines of the last days on this server, each with a mute
 // for its writer (none for a moderator, for oneself, or while the admin keeps the mutes to the admins)
 function moderate_chat(array $actor): void
 {
@@ -530,11 +518,11 @@ function moderate_chat(array $actor): void
         echo '</tbody></table></div>';
     }
     echo '</section>';
-    // 7.7.0 (audit WWW-07): only the days the help promises, also before the clean-up removed the older lines
+    // only the days the help promises, also before the clean-up removed the older lines
     $from = webchat_keep_from();
     $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=? AND at>=?', [server_id(), $from]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-    // 7.8.0: a message only for the website (game 0) has its mark
+    // a message only for the website (game 0) has its mark
     $lines = $total ? rows('SELECT l.id AS line_id, l.at, l.name, l.text, ' . (webchat_web_ready() ? 'l.game' : '1 AS game') . ', m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
         FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? AND l.at>=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
         [server_id(), $from, $off, $per]) : [];
@@ -567,7 +555,7 @@ function moderate_chat(array $actor): void
                 . '<input name="reason" maxlength="200" placeholder="' . h(t('chat_mute_reason')) . '" aria-label="' . h(t('chat_mute_reason')) . '">'
                 . '<button type="submit" name="op" value="chat_mute" class="bad">' . site_icon('ban') . h(t('chat_mute')) . '</button></form>';
         }
-        // 7.8.0: a message only for the website can leave the live chat (an admin's, a member's for a moderator)
+        // a message only for the website can leave the live chat (an admin's, a member's for a moderator)
         if ((int) $l['game'] === 0 && $l['mid'] !== null && ($actor[0] === 'admin' || ($l['role'] !== 'moderator'
                 && !hash_equals(strtolower((string) $actor[1]), strtolower((string) $l['owner_hex']))))) {
             echo '<form method="post" class="chat-remove-form" action="' . h(moderate_url()) . '" data-confirm="' . h(t('chat_remove_q')) . '">'
@@ -623,7 +611,7 @@ function moderate_ratings(array $items, array $actor, bool $account, string $emp
         }
         echo '<tr><td>' . ($can ? '<input type="checkbox" name="items[]" value="' . h($key) . '" aria-label="' . h(t('mod_select')) . '">' : '') . '</td>'
             . ($account ? '<td>' . moderate_account_link($r) . '</td>' : '')
-            . '<td><a href="' . h(community_item_url($r)) . '">' . h((string) $r['name']) . '</a>'
+            . '<td><a href="' . h(rating_item_url($r)) . '">' . h((string) $r['name']) . '</a>'
             . ($r['kind'] !== 'map' ? ' <span class="dim small">' . h(t(['run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$r['kind']] ?? 'run')) . '</span>' : '') . '</td>'
             . '<td>' . h($servers[(int) $r['server_id']]['name'] ?? '#' . $r['server_id']) . '</td>'
             . '<td class="map-score"><span class="table-score">' . rating_stars((float) $r['score']) . '<small>' . h(rating_value((int) $r['score'] / 2)) . '</small></span></td>'
@@ -660,7 +648,7 @@ function moderate_recent(array $actor): void
 {
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
-    // 7.5.0: the ratings of lists and players too, once the database has them
+    // the ratings of lists and players too, once the database has them
     $kinds = ['map'=>t('rated_maps'), 'run'=>t('rated_runs')] + (social_ready('kinds') ? ['list'=>t('rated_lists'), 'player'=>t('rated_players')] : []);
     $kind = isset($kinds[get_str('kind', 6)]) ? get_str('kind', 6) : '';
     $state = in_array(get_str('st', 8), ['counted', 'held', 'hidden'], true) ? get_str('st', 8) : '';
@@ -675,7 +663,7 @@ function moderate_recent(array $actor): void
     if ($q !== '') {
         [$named, $nargs] = people_named_sql('m.id', $q);
         $where .= " AND (r.name LIKE ? OR $named)";
-        array_push($args, community_like($q), ...$nargs);
+        array_push($args, like($q), ...$nargs);
     }
     echo '<section class="card"><form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
         . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="recent">'
@@ -695,7 +683,7 @@ function moderate_recent(array $actor): void
     echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'recent', 'fs'=>$fs ?: '', 'kind'=>$kind, 'st'=>$state, 'score'=>$score ?: '', 'q'=>$q]) . '</section>';
 }
 
-// 7.5.0: the public lists of maps, the latest changed first: a search, the server, shown or hidden; hide (with a
+// the public lists of maps, the latest changed first: a search, the server, shown or hidden; hide (with a
 // reason) or restore each one.
 function moderate_lists(array $actor): void
 {
@@ -710,7 +698,7 @@ function moderate_lists(array $actor): void
     if ($q !== '') {
         [$named, $nargs] = people_named_sql('m.id', $q);
         $where .= " AND (l.title LIKE ? OR $named)";
-        array_push($args, community_like($q), ...$nargs);
+        array_push($args, like($q), ...$nargs);
     }
     $from = " FROM zs_web_lists l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE $where";
     $total = (int) val('SELECT COUNT(*)' . $from, $args);
@@ -899,7 +887,7 @@ function moderate_member(array $actor): void
         }
     }
     echo '</section>';
-    // 7.6.0: its comments, the reports of its contents and its warnings (lib/content_reports.php)
+    // its comments, the reports of its contents and its warnings (lib/content_reports.php)
     if (talk_ready()) echo reports_member_section($m);
     echo '<section class="card"><h2>' . h(t('rated_title')) . '</h2>';
     [$items, $total, $pages, $page] = moderate_rating_rows('r.owner=UNHEX(?)', [$m['owner_hex']], get_int('page', 1));
@@ -909,7 +897,7 @@ function moderate_member(array $actor): void
     echo pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'member', 'm'=>(int) $m['id']]) . '</section>';
 }
 
-// 7.5.0: what the requests of this tab are about: maps (rotation, coop) or the difficulty from the players' votes
+// what the requests of this tab are about: maps (rotation, coop) or the difficulty from the players' votes
 function moderate_request_views(bool $tier): string
 {
     if (!tier_view_on()) return '';
@@ -922,7 +910,7 @@ function moderate_request_views(bool $tier): string
         . $chip($tier, ['t'=>'requests', 'kind'=>'tier'], 'difficulty', t('req_view_tier'), $tiers) . '</nav>';
 }
 
-// 7.5.0: the maps whose players' difficulty differs from the one in force (lib/social.php tier_reviews): set the
+// the maps whose players' difficulty differs from the one in force (lib/tiers.php tier_reviews): set the
 // median (a decision of the game, as Admin -> Maps sends it) or skip the map; the decided ones with their answers
 function moderate_tiers(int $fs, bool $done): void
 {
@@ -945,7 +933,7 @@ function moderate_tiers(int $fs, bool $done): void
         $args = $fs ? [$fs] : [];
         $total = (int) val('SELECT COUNT(*) FROM zs_web_tier_reviews r' . $where, $args);
         [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-        $items = $total ? rows('SELECT r.*, d.applied_at, d.result FROM zs_web_tier_reviews r LEFT JOIN zs_climb_decisions d ON d.id=r.job' . $where
+        $items = $total ? rows('SELECT r.* FROM zs_web_tier_reviews r' . $where
             . ' ORDER BY r.decided_at DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
         echo '<p class="dim small">' . h(t('community_count', fmt_num($total))) . '</p>';
         if (!$items) {
@@ -1005,7 +993,7 @@ function moderate_tiers(int $fs, bool $done): void
     echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'requests', 'kind'=>'tier', 'fs'=>$fs ?: '']) . '</section>';
 }
 
-// 7.5.0: the runs waiting for a decision, for the moderators of runs (mod_runs): each opens the run's page, where
+// the runs waiting for a decision, for the moderators of runs (mod_runs): each opens the run's page, where
 // they decide (lib/run_review.php run_mod_card); an admin sees the same list
 function moderate_runs(): void
 {
@@ -1048,10 +1036,4 @@ function moderate_runs(): void
             . '<td class="r"><a class="btn small" href="' . h($link . '#run-decision') . '">' . site_icon('review') . h(t('run_mod_open')) . '</a></td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'runs', 'fs'=>$fs ?: '']) . '</section>';
-}
-
-// the runs waiting for a decision on the climb servers (the count of the tab)
-function moderate_runs_count(): int
-{
-    return run_mod_count();
 }

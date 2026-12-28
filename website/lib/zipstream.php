@@ -166,13 +166,13 @@ function zip_stored_send(array $layout, int $first, int $last, int $seconds, int
         $at = $e['offset'] + strlen($header);
         $end = $at + $e['size'] - 1;
         if ($e['size'] === 0 || $end < $first || $at > $last) continue;
-        // 7.5.0: an entry made on the spot (the missing-assets.txt of a list of maps) carries its bytes; an entry
+        // an entry made on the spot (the missing-assets.txt of a list of maps) carries its bytes; an entry
         // with a file is always read from it, so a file changed since the layout still breaks the download off
         if (!isset($e['file']) && isset($e['data'])) {
             $piece((string) $e['data'], $at);
             continue;
         }
-        // 7.7.0 (audit WWW-04): a file is read only from its own folder, as when the archive was laid out
+        // a file is read only from its own folder, as when the archive was laid out
         if (!zip_file_inside((string) $e['file'])) return 'changed';
         $f = @fopen($e['file'], 'rb');
         $st = $f ? fstat($f) : false;
@@ -203,7 +203,7 @@ function zip_stored_send(array $layout, int $first, int $last, int $seconds, int
     return 'ok';
 }
 
-// 7.7.0 (audit WWW-04): a file of a collection is a file of its own folder: a link that leads out of the folder (to a
+// a file of a collection is a file of its own folder: a link that leads out of the folder (to a
 // file anywhere the web server may read) is none, as asset_find refuses it for a single file
 function zip_file_inside(string $file): bool
 {
@@ -229,7 +229,7 @@ function zip_crc_cache(int $sid, string $kind = 'allmaps'): array
     return $out;
 }
 
-// 7.5.0: the CRC-32 of a file the kept list of its collection does not have, kept in APCu by its path, size and
+// the CRC-32 of a file the kept list of its collection does not have, kept in APCu by its path, size and
 // time (as file_sha256): a list asked for again reads no file twice
 function file_crc32(string $path, int $size, int $mtime): ?int
 {

@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-// 7.12.2: p=requests, "My requests" (the owner's review of 7.12.1): every request of a map the member's account sent or
+// p=requests, "My requests": every request of a map the member's account sent or
 // supports (lib/requests.php), the newest first (the later of its sending and its decision), in every state, 20 a page,
 // with a filter of the state. An open one can be withdrawn; a decided one is history, kept as long as the requests are
-// (a year, requests_gc). The page of notifications shows only notifications now (pages/notifications.php); a decision
-// is still a notification, and it leads here. Drawn in the frame of the account's pages (pages/account.php).
+// (a year, requests_gc). A decision is a notification too (pages/notifications.php), and it leads
+// here. Drawn in the frame of the account's pages (pages/account.php).
 require_once __DIR__ . '/account.php';
 
 const MY_REQUESTS_PER_PAGE = 20;

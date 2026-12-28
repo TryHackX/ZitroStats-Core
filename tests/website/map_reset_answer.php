@@ -5,16 +5,12 @@
 // admins that the statistics were reset, without knowing it. Now only "done" is done; "ok" without an end is unknown
 // (lib/server_ops.php admin_op_answer, lib/map_reset.php map_reset_answer), "failed" stays failed.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/server_ops.php';
 require __DIR__ . '/../../website/lib/map_reset.php';
 
 function t(string $k, ...$a): string { return $k . ($a ? ':' . implode('|', $a) : ''); }
 function fmt_date($d, bool $time = true): string { return 'D'; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 // a row as map_reset_last reads it: the ages by the clock of the database
 $row = static fn(string $action, string $result, int $doneAgo): array => ['action'=>$action, 'created_at'=>'2026-12-10 12:00:00', 'applied_at'=>'2026-12-10 12:00:30',
     'result'=>$result, 'age_sent'=>$doneAgo + 30, 'age_done'=>$doneAgo, 'map_name'=>'climb_A'];

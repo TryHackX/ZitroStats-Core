@@ -14,7 +14,8 @@ program test_help;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_db, zs_engine, zs_commands, zs_help;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_db, zs_engine, zs_commands, zs_help, zs_testkit,
+  zs_testengine;
 
 const
   { names of the lists of zs_commands that have no row on purpose, each with its reason: none so far }
@@ -32,9 +33,6 @@ const
     'climb', 'climb that counts fights');
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt = 0;
   Lines: TStringList;
   { the commands of the last walk through every page }
   Shown: TStringList;
@@ -52,36 +50,6 @@ begin
     for k := 0 to Min(Lines.Count, 30) - 1 do
       WriteLn('       > ', Lines[k]);
   end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
 end;
 
 function WaitProcessed: Boolean;

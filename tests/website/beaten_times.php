@@ -5,7 +5,7 @@
 declare(strict_types=1);
 require __DIR__ . '/moderation.inc';
 require ZS_ROOT . '/lib/follows.php';
-require ZS_ROOT . '/lib/notify_events.php';
+
 moderation_site('member', ['follow' => true]);
 $me = 30;   // the profile of the signed-in player on every server
 $owner = community_owner('steam:3');

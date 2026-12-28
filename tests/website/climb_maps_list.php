@@ -7,7 +7,8 @@ declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/sqlite.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
-foreach (['lib/util', 'lib/lang', 'lib/layout', 'lib/assets', 'lib/site_settings', 'lib/tele', 'lib/thumb', 'lib/community', 'lib/lists', 'lib/ratings', 'lib/climb_points', 'pages/public'] as $file) require ZS_ROOT . "/$file.php";
+foreach (['lib/util', 'lib/lang', 'lib/layout', 'lib/assets', 'lib/site_settings', 'lib/tele', 'lib/thumb', 'lib/community', 'lib/favorites', 'lib/lists', 'lib/ratings', 'lib/climb_points',
+    'lib/list_search', 'lib/run_parts', 'lib/map_parts', 'pages/maps'] as $file) require ZS_ROOT . "/$file.php";
 $GLOBALS['ZS_LANG'] = 'en';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $GLOBALS['admin'] = false;

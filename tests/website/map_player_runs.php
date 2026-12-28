@@ -8,6 +8,7 @@
 // the fetch (&fmt=json) is answered before the page is built, app.js opens, closes and keeps the address. SQLite.
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 function cfg(string $key, $default = null) { return $key === 'language' ? 'en' : ($key === 'servers' ? [1 => 'Climb'] : $default); }
@@ -25,7 +26,7 @@ function val(string $sql, array $args = []) { $r = q($sql, $args)->fetch(PDO::FE
 function has_table(string $t): bool { return true; }
 function has_column(string $t, string $c): bool { return false; }
 function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' => 'climb']]; }
-// as pages/public.php with the table of the members of a COOP run
+// as lib/run_parts.php with the table of the members of a COOP run
 function run_member_filter(int $id, array &$args, ?int $sid = null): string
 {
     $args[] = $sid ?? 1;
@@ -39,12 +40,6 @@ require ZS_ROOT . '/lib/layout.php';
 require ZS_ROOT . '/lib/climb_history.php';
 require ZS_ROOT . '/lib/tele.php';
 $GLOBALS['ZS_LANG'] = 'en';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    echo "[ OK ] $what\n";
-}
 
 $db = $GLOBALS['pdo'];
 $db->exec('CREATE TABLE zs_climb_runs (server_id INTEGER, run_id INTEGER, account_id INTEGER, map_name TEXT, climb_mode TEXT, player_name TEXT, ticks INTEGER,
@@ -140,7 +135,7 @@ check(str_starts_with($d, '<dialog class="ml-dialog player-runs-dialog" id="play
 check(str_contains($d, 'class="btn ml-dialog-close" href="/index.php?p=map&amp;map=climb_x&amp;mode=pure#map-pbs"'), 'its X is a link to the page without it');
 
 // the page: the fetch ends before the page is built; the board's button; app.js
-$page = (string) file_get_contents(ZS_ROOT . '/pages/public.php');
+$page = (string) file_get_contents(ZS_ROOT . '/pages/map.php');
 $fn = substr($page, strpos($page, 'function page_map(): void'), 9000);
 $json = strpos($fn, "get_str('fmt', 4) === 'json'");
 check($json !== false && $json < strpos($fn, 'page_head(') && str_contains($fn, "header('Cache-Control: private, max-age=30');")

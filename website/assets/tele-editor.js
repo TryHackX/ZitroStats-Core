@@ -1,8 +1,9 @@
-// 7.13.0: the editor of the teleports and launch pads of a climb map (PLAN-TELE.md 3.9). The button of the map page
+// the editor of the teleports and launch pads of a climb map. The button of the map page
 // (lib/tele.php tele_map_button) imports this module through app.js; it works in the page's viewer (box.zsViewer: its
 // camera, its drawing and the map's walls) and keeps a set of its own, which the viewer draws instead of the published
 // one. The site checks every set again (lib/tele.php tele_clean); the checks here only show the problems at once.
 const G = window.ZsTele;
+// the order the letters are given in: P last, as a two-way P would be named P1 and P2 like the first two pads
 const LETTERS = 'ABCDEFGHIJKLMNOQRSTUVWXYZP';
 const COLORS = ['#e4572e', '#17bebb', '#ffc914', '#76b041', '#9b5de5', '#f15bb5', '#00bbf9', '#fb8500', '#c0c0c0', '#ff595e', '#8ac926', '#4361ee'];
 // the names of the palette's colours (labels col_<name>)
@@ -11,6 +12,8 @@ const COLOR_NAMES = ['red', 'teal', 'yellow', 'green', 'purple', 'pink', 'sky', 
 const PASS = new Set([1, 3, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25]);
 const MARGIN = 512;
 const UNDO_STEPS = 100;
+// the steps of the grid; the grid and the magnet stay as they were left (kept in the browser)
+const GRIDS = [0, 1, 4, 8, 16], PREFS = 'zs-tele-prefs';
 
 const r1 = (n) => Math.round(n * 10) / 10;
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -66,7 +69,7 @@ export function startTeleEditor(button, box) {
   // request, the revision of the map it was drawn on, the set as it was last saved or loaded, and the copy of the browser
   // it came back from. proposal: the words of a request that did not go yet; other: the time of the own work left on this map
   const st = {set: {v: 2, tunnels: [], pads: []}, work: {draftId: 0, from: 0, request: 0, geo: '', saved: '', restored: null}, sel: null,
-    vertex: -1, undo: [], redo: [], grid: 8, info: null, basedOn: 0, origin: 0, proposal: null, other: 0, drag: null, click: null,
+    vertex: -1, undo: [], redo: [], grid: 1, magnet: true, info: null, basedOn: 0, origin: 0, proposal: null, other: 0, drag: null, click: null,
     checks: {err: [], warn: [], info: []}, busy: false, shape: 'square', ready: false, failed: false, closed: false};
   const overview = box.closest('.map-overview') || box.parentElement;
   const media = box.closest('.map-media') || box;
@@ -78,9 +81,23 @@ export function startTeleEditor(button, box) {
   const status = node('div', {class: 'tele-status'});
   const shapeBtns = ['square', 'circle', 'rect', 'poly'].map((k) => node('button', {type: 'button', class: 'tele-icon', 'data-shape': k,
     title: L['sh_' + k], 'aria-label': L['sh_' + k], 'aria-pressed': k === st.shape ? 'true' : 'false', onclick: () => pickShape(k)}, shapeIcon(k)));
-  const gridSel = node('select', {'aria-label': L.grid, onchange: () => { st.grid = +gridSel.value; }},
-    [0, 1, 4, 8, 16].map((g) => node('option', {value: g, text: g ? g + ' px' : L.grid_off})));
-  gridSel.value = '8';
+  try {
+    const kept = JSON.parse(localStorage.getItem(PREFS) || 'null') || {};
+    if (GRIDS.includes(kept.grid)) st.grid = kept.grid;
+    st.magnet = kept.magnet !== false;
+  } catch (e) { /* no storage */ }
+  function keepPrefs() {
+    try { localStorage.setItem(PREFS, JSON.stringify({grid: st.grid, magnet: st.magnet})); } catch (e) { /* no room or no storage */ }
+  }
+  const gridSel = node('select', {'aria-label': L.grid, onchange: () => { st.grid = +gridSel.value; keepPrefs(); }},
+    GRIDS.map((g) => node('option', {value: g, text: g ? g + ' px' : L.grid_off})));
+  gridSel.value = String(st.grid);
+  const magnetBtn = node('button', {type: 'button', class: 'tele-icon', 'data-tele-magnet': true, title: L.magnet, 'aria-label': L.magnet,
+    'aria-pressed': String(st.magnet), onclick: () => {
+      st.magnet = !st.magnet;
+      magnetBtn.setAttribute('aria-pressed', String(st.magnet));
+      keepPrefs();
+    }}, icon('magnet'));
   const undoBtn = node('button', {type: 'button', class: 'tele-icon', 'data-tele-undo': true, title: L.undo + ' (Ctrl+Z)', 'aria-label': L.undo,
     onclick: () => undo()}, icon('rotate-left'));
   const redoBtn = node('button', {type: 'button', class: 'tele-icon', 'data-tele-redo': true, title: L.redo + ' (Ctrl+Y)', 'aria-label': L.redo,
@@ -103,7 +120,7 @@ export function startTeleEditor(button, box) {
         node('div', {class: 'tele-add'}, adders),
         node('div', {class: 'tele-shapes', role: 'group', 'aria-label': L.shape_new}, node('span', {class: 'dim', text: L.shape_new}), shapeBtns),
         node('div', {class: 'tele-row'}, node('span', {class: 'tele-undo'}, undoBtn, redoBtn),
-          node('label', {class: 'tele-grid'}, node('span', {text: L.grid}), gridSel))),
+          node('span', {class: 'tele-snap'}, magnetBtn, node('label', {class: 'tele-grid'}, node('span', {text: L.grid}), gridSel)))),
       msg),
     status, node('h3', {text: L.objects}), list, fields, checks, actions,
     node('details', {class: 'tele-history'}, node('summary', {text: L.history}), history),
@@ -209,7 +226,15 @@ export function startTeleEditor(button, box) {
     return {type: 'poly', pts: [[snap(cx - r), snap(cy + r * 0.6)], [snap(cx + r), snap(cy + r * 0.6)], [snap(cx), snap(cy - r)]]};
   }
   function shapeType(s) { return s.type === 'rect' ? (s.square ? 'square' : 'rect') : s.type; }
-  function shapeSize(s) { const b = G.box(s); return Math.max(16, Math.round(Math.max(b[2] - b[0], b[3] - b[1]))); }
+  function shapeSize(s) {
+    const b = s.type === 'rect' ? [0, 0, s.w, s.h] : G.box(s);
+    return Math.max(16, Math.round(Math.max(b[2] - b[0], b[3] - b[1])));
+  }
+  // a rectangle turned to a degrees; a straight one has no a
+  function turnRect(s, a) {
+    a = r1(((a % 360) + 360) % 360) % 360;
+    if (a) s.a = a; else delete s.a;
+  }
   function moveShape(s, dx, dy) {
     if (s.type === 'poly') s.pts = s.pts.map((p) => [r1(p[0] + dx), r1(p[1] + dy)]);
     else { s.x = r1(s.x + dx); s.y = r1(s.y + dy); }
@@ -321,6 +346,7 @@ export function startTeleEditor(button, box) {
       const size = shapeSize(t.in), c = G.centre(t.in);
       t.way = 2;
       t.in2 = newShape(shapeType(t.in), t.out.x, t.out.y, size);
+      if (t.in.a) t.in2.a = t.in.a;
       t.out2 = {x: snap(c.x - size * 1.5), y: snap(c.y)};
     } else {
       t.way = 1;
@@ -369,10 +395,8 @@ export function startTeleEditor(button, box) {
   }
 
   // ---------------- the checks (as lib/tele.php; walls and exits in other objects only warn) ----------------
-  function wallPolys() {
-    const polys = (v.pms && v.pms.polys) || (v.chuteMap && v.chuteMap.polys) || [];
-    return polys.filter((p) => !PASS.has(p.t) && p.v && p.v.length === 3);
-  }
+  const mapPolys = () => (v.pms && v.pms.polys) || v.flatPolys || [];
+  const wallPolys = () => mapPolys().filter((p) => !PASS.has(p.t) && p.v && p.v.length === 3);
   function inWall(walls, x, y) {
     for (const p of walls) {
       const [a, b, c] = p.v;
@@ -462,7 +486,7 @@ export function startTeleEditor(button, box) {
     msg.textContent = text || '';
     msg.classList.toggle('bad', !!bad);
   }
-  // 7.17.0: the ways of a boost's parts as arrows (" ←↑"), nothing when both parts work both ways
+  // the ways of a boost's parts as arrows (" ←↑"), nothing when both parts work both ways
   const boostWays = (o) => { const w = ({left: '←', right: '→'}[o.dx] || '') + ({up: '↑', down: '↓'}[o.dy] || ''); return w ? ' ' + w : ''; };
 
   // a card of the list in two lines: the colour, the name, → (one way), ⇄ (both ways) or ↗ (a pad) and its value
@@ -471,7 +495,7 @@ export function startTeleEditor(button, box) {
     const xy = (p) => Math.round(p.x) + ',' + Math.round(p.y), at = (s) => xy(G.centre(s));
     let sign, value, where;
     if (kind === 'p' && o.mode === 'boost') {
-      // 7.16.0: a boost zone has no way, only its multipliers ("×1,5", "×1,5/×1,2")
+      // a boost zone has no way, only its multipliers ("×1,5", "×1,5/×1,2")
       sign = '»';
       value = '×' + num(o.kx) + (o.ky !== o.kx ? '/×' + num(o.ky) : '') + boostWays(o);
       where = at(o.shape);
@@ -555,7 +579,9 @@ export function startTeleEditor(button, box) {
   function shapeFields(title, s, legend = true) {
     const box = node('fieldset', {class: 'tele-shape'}, legend ? node('legend', {text: title}) : null);
     box.append(choiceField(L.shape, shapeType(s), ['circle', 'square', 'rect', 'poly'].map((k) => [k, L['sh_' + k]]), (k) => change(() => {
-      const c = G.centre(s), size = shapeSize(s), n = newShape(k, c.x, c.y, size);
+      // a polygon begins with the corners of the rectangle it was; a square and a rectangle keep their turn
+      const c = G.centre(s), pts = G.pts(s), n = k === 'poly' && pts.length ? {type: 'poly', pts: pts.map((p) => p.map(r1))} : newShape(k, c.x, c.y, shapeSize(s));
+      if (s.a && n.type === 'rect') n.a = s.a;
       for (const key of Object.keys(s)) delete s[key];
       Object.assign(s, n);
     })));
@@ -565,7 +591,8 @@ export function startTeleEditor(button, box) {
     } else if (s.type === 'rect') {
       box.append(numField(L.x, s.x, -1e6, 1e6, 0.1, (n) => { s.x = n; }), numField(L.y, s.y, -1e6, 1e6, 0.1, (n) => { s.y = n; }),
         numField(L.w, s.w, 8, 4096, 0.1, (n) => { s.w = n; if (s.square) s.h = n; }),
-        numField(L.h, s.h, 8, 4096, 0.1, (n) => { s.h = n; if (s.square) s.w = n; }));
+        numField(L.h, s.h, 8, 4096, 0.1, (n) => { s.h = n; if (s.square) s.w = n; }),
+        numField(L.turn, s.a || 0, -360, 360, 0.1, (n) => turnRect(s, n)));
     } else {
       const area = node('textarea', {rows: Math.min(8, s.pts.length + 1), spellcheck: 'false'});
       area.value = s.pts.map((p) => num(p[0]).replace(',', '.') + ' ' + num(p[1]).replace(',', '.')).join('\n');
@@ -953,24 +980,81 @@ export function startTeleEditor(button, box) {
     const r = v.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
     return {x: (mx - v.W / 2) / v.cam.z + v.cam.x, y: (my - v.H / 2) / v.cam.z + v.cam.y};
   };
-  // the handles of the selection: [kind, x, y, index]
+  // ---- the magnet: a corner held near an edge of the map lies on it ----
+  // The edges somebody sees: a side two polygons of one kind (walls, or what a soldier passes) share lies inside of them
+  let outline = [], outlineOf = null;
+  function mapEdges() {
+    const polys = mapPolys();
+    if (polys === outlineOf) return outline;
+    const sides = new Map(), at = (q) => Math.round(q.x * 10) + ',' + Math.round(q.y * 10);
+    for (const p of polys) {
+      if (p.t === 24 || p.t === 25 || !p.v || p.v.length !== 3) continue;
+      p.v.forEach((a, i) => {
+        const b = p.v[(i + 1) % 3], ka = at(a), kb = at(b), key = (PASS.has(p.t) ? 'p' : 'w') + (ka < kb ? ka + ' ' + kb : kb + ' ' + ka);
+        sides.set(key, sides.has(key) ? null : [a, b]);
+      });
+    }
+    outlineOf = polys;
+    outline = [...sides.values()].filter(Boolean);
+    return outline;
+  }
+  // the corner of the map near a point, else the nearest place on an edge, as [x, y]; null with none that near
+  function magnet(p) {
+    const near = (HANDLE + 4) / v.cam.z;
+    let corner = null, dc = near, edge = null, de = near * 0.7;
+    for (const [a, b] of mapEdges()) {
+      if (Math.min(a.x, b.x) - near > p.x || Math.max(a.x, b.x) + near < p.x || Math.min(a.y, b.y) - near > p.y || Math.max(a.y, b.y) + near < p.y) continue;
+      for (const q of [a, b]) {
+        const d = Math.hypot(q.x - p.x, q.y - p.y);
+        if (d < dc) { dc = d; corner = q; }
+      }
+      const dx = b.x - a.x, dy = b.y - a.y, k = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      const x = a.x + k * dx, y = a.y + k * dy, d = Math.hypot(x - p.x, y - p.y);
+      if (d < de) { de = d; edge = {x, y}; }
+    }
+    const q = corner || edge;
+    return q && [r1(q.x), r1(q.y)];
+  }
+
+  // the handles of the selection: [kind, x, y, index]; the one that turns a shape stands above it, out of the way of the dial
   function handles() {
     const out = [], o = selObj(), s = selShape();
     if (!o || !s) return out;
-    const px = 1 / v.cam.z;
+    const px = 1 / v.cam.z, dial = st.sel.kind === 'p' && o.mode !== 'boost';
+    if (s.type !== 'circle') {
+      const turning = st.drag && st.drag.kind === 'turn' && st.drag.moved ? st.drag : null, c = turning ? turning.centre : G.centre(s), b = G.box(s);
+      let far = turning ? turning.far : (s.type === 'rect' ? s.h / 2 : c.y - b[1]) + 26 * px;
+      if (!turning && dial && Math.abs(far - 48 * px) < 20 * px) far = 70 * px;
+      const [x, y] = G.turn(c.x, c.y - far, c.x, c.y, turning ? turning.by : s.a || 0);
+      out.push(['turn', x, y, far]);
+    }
     if (s.type === 'circle') out.push(['radius', s.x + s.r, s.y, 0]);
     else if (s.type === 'rect') {
-      const xs = [s.x, s.x + s.w / 2, s.x + s.w], ys = [s.y, s.y + s.h / 2, s.y + s.h];
-      [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]].forEach(([a, b], k) => out.push(['rect', xs[a], ys[b], k]));
+      // 0..7 round it from its top left corner: the corners and between them the middles of the sides
+      G.pts(s).forEach((p, k, all) => {
+        const q = all[(k + 1) % 4];
+        out.push(['rect', p[0], p[1], 2 * k], ['rect', (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 2 * k + 1]);
+      });
     } else {
       s.pts.forEach((p, k) => out.push(['vertex', p[0], p[1], k]));
       if (s.pts.length < 32) s.pts.forEach((p, k) => { const q = s.pts[(k + 1) % s.pts.length]; out.push(['insert', (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, k]); });
     }
-    if (st.sel.kind === 'p' && o.mode !== 'boost') {
+    if (dial) {
       const c = G.centre(s), a = o.angle * Math.PI / 180;
       out.push(['dial', c.x + Math.cos(a) * 48 * px, c.y - Math.sin(a) * 48 * px, 0]);
     }
     return out;
+  }
+  // words beside a point of the map, light with a dark edge
+  function label(ctx, px, text, x, y) {
+    ctx.font = 'bold ' + (11 * px) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3 * px;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, x, y);
   }
   function draw(ctx, z) {
     v.drawTeleSet(ctx, st.set, z, (it) => !!st.sel && it.kind === st.sel.kind && it.i === st.sel.i);
@@ -989,31 +1073,48 @@ export function startTeleEditor(button, box) {
       ctx.setLineDash([]);
     }
     for (const [kind, x, y, k] of handles()) {
-      const r = (kind === 'insert' ? 3.5 : 5) * px;
+      const r = (kind === 'insert' ? 3.5 : kind === 'turn' ? 7 : 5) * px;
       ctx.beginPath();
-      if (kind === 'dial' || kind === 'radius') ctx.arc(x, y, r + px, 0, Math.PI * 2); else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+      if (kind === 'dial' || kind === 'radius' || kind === 'turn') ctx.arc(x, y, r + px, 0, Math.PI * 2); else ctx.rect(x - r, y - r, 2 * r, 2 * r);
       ctx.fillStyle = kind === 'vertex' && k === st.vertex ? o.color : kind === 'insert' ? 'rgba(255, 255, 255, 0.55)' : '#fff';
       ctx.fill();
       ctx.lineWidth = 1.5 * px;
       ctx.strokeStyle = '#111';
       ctx.stroke();
-      if (kind === 'dial') {
-        ctx.font = 'bold ' + (11 * px) + 'px system-ui, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 3 * px;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-        ctx.strokeText(o.angle + '°', x + 9 * px, y);
-        ctx.fillStyle = '#fff';
-        ctx.fillText(o.angle + '°', x + 9 * px, y);
+      if (kind === 'dial') label(ctx, px, o.angle + '°', x + 9 * px, y);
+      if (kind === 'turn') {
+        // an arrow going round
+        ctx.beginPath();
+        ctx.arc(x, y, 3.8 * px, -0.3 * Math.PI, 1.3 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x + 0.2 * px, y - 5.6 * px);
+        ctx.lineTo(x + 5 * px, y - 4.8 * px);
+        ctx.lineTo(x + 2 * px, y - 0.9 * px);
+        ctx.fillStyle = '#111';
+        ctx.fill();
       }
+    }
+    // while something is dragged: its measure beside the pointer, and a ring where the magnet holds it
+    const d = st.drag;
+    if (d && d.moved && d.says) {
+      if (d.held) {
+        for (const [width, color] of [[4, 'rgba(0, 0, 0, 0.6)'], [2, '#fff']]) {
+          ctx.beginPath();
+          ctx.arc(d.held[0], d.held[1], 11 * px, 0, Math.PI * 2);
+          ctx.lineWidth = width * px;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+        }
+      }
+      label(ctx, px, d.says, d.at.x + 16 * px, d.at.y - 16 * px);
     }
     ctx.restore();
   }
   // what a press at a point takes: a handle of the selection, an exit, a shape
   function grab(p) {
     const tol = (HANDLE + 2) / v.cam.z;
-    for (const h of handles()) if (Math.hypot(h[1] - p.x, h[2] - p.y) <= tol) return {kind: h[0], index: h[3]};
+    for (const h of handles()) if (Math.hypot(h[1] - p.x, h[2] - p.y) <= tol) return {kind: h[0], index: h[3], centre: G.centre(selShape())};
     const hit = G.hit(st.set, p.x, p.y, (HANDLE + 4) / v.cam.z);
     if (!hit) return null;
     const exit = hit.out && !G.inside(hit.shape, p.x, p.y);
@@ -1030,7 +1131,7 @@ export function startTeleEditor(button, box) {
     v.canvas.setPointerCapture(e.pointerId);
     v.canvas.focus({preventScroll: true});
     const s = selShape();
-    st.drag = {id: e.pointerId, kind: g.kind, index: g.index, start: p, moved: false, shape: s ? copy(s) : null};
+    st.drag = {id: e.pointerId, kind: g.kind, index: g.index, start: p, moved: false, shape: s ? copy(s) : null, centre: g.centre};
     if (g.kind === 'vertex') st.vertex = g.index;
     renderList();
     renderFields();
@@ -1053,40 +1154,62 @@ export function startTeleEditor(button, box) {
         st.vertex = d.index;
       }
     }
-    const b = d.shape;
+    const b = d.shape, place = (x, y) => num(x) + ' · ' + num(y);
+    // what the magnet holds: a corner, a side of a rectangle, the edge of a circle; of a whole shape its corner that is nearest
+    const on = !free && st.magnet, held = on && ['vertex', 'rect', 'radius'].includes(d.kind) ? magnet(p) : null;
+    const [px, py] = held || [snap(p.x, free), snap(p.y, free)];
+    d.at = p;
+    d.held = held;
+    d.says = '';
     if (d.kind === 'move') {
       // the shape's anchor (a circle's centre, a rectangle's corner, the first corner) lands on the grid
-      const ax = b.type === 'poly' ? b.pts[0][0] : b.x, ay = b.type === 'poly' ? b.pts[0][1] : b.y;
-      const nx = snap(ax + p.x - d.start.x, free), ny = snap(ay + p.y - d.start.y, free);
+      const ax = b.type === 'poly' ? b.pts[0][0] : b.x, ay = b.type === 'poly' ? b.pts[0][1] : b.y, dx = p.x - d.start.x, dy = p.y - d.start.y;
+      let nx = snap(ax + dx, free), ny = snap(ay + dy, free), least = Infinity;
+      for (const [x, y] of on ? G.pts(b) : []) {
+        const m = magnet({x: x + dx, y: y + dy}), far = m ? Math.hypot(m[0] - x - dx, m[1] - y - dy) : Infinity;
+        if (far < least) { least = far; d.held = m; nx = r1(ax + m[0] - x); ny = r1(ay + m[1] - y); }
+      }
       const cur = s.type === 'poly' ? s.pts[0] : [s.x, s.y];
       moveShape(s, nx - cur[0], ny - cur[1]);
+      d.says = place(nx, ny);
     } else if (d.kind === 'exit') {
       const q = st.sel.part === 'out2' ? o.out2 : o.out;
-      q.x = snap(p.x, free);
-      q.y = snap(p.y, free);
-    } else if (d.kind === 'radius') s.r = clamp(snap(Math.hypot(p.x - s.x, p.y - s.y), free), 8, 1024);
-    else if (d.kind === 'vertex') s.pts[d.index] = [snap(p.x, free), snap(p.y, free)];
-    else if (d.kind === 'dial') {
+      q.x = px;
+      q.y = py;
+      d.says = place(px, py);
+    } else if (d.kind === 'radius') {
+      s.r = clamp(held ? r1(Math.hypot(px - s.x, py - s.y)) : snap(Math.hypot(p.x - s.x, p.y - s.y), free), 8, 1024);
+      d.says = 'r ' + num(s.r);
+    } else if (d.kind === 'vertex') {
+      s.pts[d.index] = [px, py];
+      d.says = place(px, py);
+    } else if (d.kind === 'dial') {
       const c = G.centre(s);
       let a = Math.round(Math.atan2(-(p.y - c.y), p.x - c.x) * 180 / Math.PI);
       if (e.shiftKey) a = Math.round(a / 15) * 15;
       o.angle = ((a % 360) + 360) % 360;
+    } else if (d.kind === 'turn') {
+      // whole degrees, with Shift 15 of them, with Alt their tenths; the handle stands above the middle while the shape is straight
+      const c = d.centre, unit = e.shiftKey ? 15 : free ? 0.1 : 1, a = Math.atan2(c.x - p.x, c.y - p.y) * 180 / Math.PI;
+      d.far = d.index;
+      d.by = r1(((Math.round(a / unit) * unit) % 360 + 360) % 360) % 360;
+      if (s.type === 'rect') turnRect(s, d.by);
+      else s.pts = b.pts.map((q) => G.turn(q[0], q[1], c.x, c.y, d.by).map(r1));
+      d.says = num(d.by) + '°';
     } else if (d.kind === 'rect') {
-      // the handles 0..7 round the rectangle from its top left corner; the other side stays
-      let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
-      const k = d.index, sx = snap(p.x, free), sy = snap(p.y, free);
-      if (k === 0 || k === 6 || k === 7) x0 = Math.min(sx, x1 - 8);
-      if (k === 2 || k === 3 || k === 4) x1 = Math.max(sx, x0 + 8);
-      if (k === 0 || k === 1 || k === 2) y0 = Math.min(sy, y1 - 8);
-      if (k === 4 || k === 5 || k === 6) y1 = Math.max(sy, y0 + 8);
-      let w = clamp(x1 - x0, 8, 4096), h = clamp(y1 - y0, 8, 4096);
-      if (s.square) {
-        const side = Math.max(k === 1 || k === 5 ? 0 : w, k === 3 || k === 7 ? 0 : h);
-        w = h = clamp(side, 8, 4096);
-        if (k === 0 || k === 6 || k === 7) x0 = b.x + b.w - w;
-        if (k === 0 || k === 1 || k === 2) y0 = b.y + b.h - h;
-      }
-      Object.assign(s, {x: r1(x0), y: r1(y0), w: r1(w), h: r1(h)});
+      // the handles 0..7 (handles()); the other side stays. A turned rectangle is worked on as if it lay straight: the pointer
+      // is turned back about its middle, and its new middle turned again
+      const k = d.index, left = k === 0 || k > 5, right = k > 1 && k < 5, top = k < 3, bottom = k > 3 && k < 7;
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, [x, y] = b.a ? G.turn(...(held || [p.x, p.y]), cx, cy, -b.a) : [px, py];
+      let w = left ? b.x + b.w - x : right ? x - b.x : b.w, h = top ? b.y + b.h - y : bottom ? y - b.y : b.h;
+      if (b.a && !held) { w = snap(w, free); h = snap(h, free); }
+      w = clamp(w, 8, 4096);
+      h = clamp(h, 8, 4096);
+      if (s.square) w = h = Math.max(left || right ? w : 0, top || bottom ? h : 0);
+      let mx = (left ? b.x + b.w - w : b.x) + w / 2, my = (top ? b.y + b.h - h : b.y) + h / 2;
+      if (b.a) [mx, my] = G.turn(mx, my, cx, cy, b.a);
+      Object.assign(s, {x: r1(mx - w / 2), y: r1(my - h / 2), w: r1(w), h: r1(h)});
+      d.says = num(s.w) + ' × ' + num(s.h);
     }
     renderList();
     v.invalidate();
@@ -1096,7 +1219,7 @@ export function startTeleEditor(button, box) {
     if (d && d.id === e.pointerId) {
       e.stopImmediatePropagation();
       st.drag = null;
-      after(d.moved || true);
+      after(true);
       return;
     }
     if (st.click && Math.hypot(e.clientX - st.click.x, e.clientY - st.click.y) < 4 && st.sel) select(null);
@@ -1117,7 +1240,7 @@ export function startTeleEditor(button, box) {
       if (key === 'y' || e.shiftKey) redo(); else undo();
       return;
     }
-    if (typing || e.ctrlKey || e.metaKey) return;
+    if (typing || ((e.ctrlKey || e.metaKey) && !key.startsWith('arrow'))) return;
     if (e.key === 'Escape') {
       if (st.drag) { const moved = st.drag.moved; st.drag = null; if (moved) undo(); } else if (st.sel) select(null); else return;
       e.preventDefault();
@@ -1127,7 +1250,8 @@ export function startTeleEditor(button, box) {
     if (e.target !== v.canvas) return;
     const s = selShape(), o = selObj();
     if (!o) return;
-    const step = e.shiftKey ? 10 : 1, d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
+    const step = e.shiftKey ? 10 : e.ctrlKey || e.metaKey ? 0.1 : 1;
+    const d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
     if (d) {
       e.preventDefault();
       e.stopImmediatePropagation();

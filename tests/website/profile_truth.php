@@ -27,7 +27,9 @@ function climb_scores_known(): bool { return false; }
 function climb_attempt_hint(): string { return ''; }
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/stats.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/lib/charts.php';
+require __DIR__ . '/../../website/lib/map_parts.php';
+require __DIR__ . '/../../website/pages/player.php';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $html = static function (callable $show): string {
     ob_start();

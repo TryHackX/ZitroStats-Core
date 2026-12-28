@@ -113,7 +113,7 @@ check($hook !== false && $hook > strpos($admin, 'require_admin();') && substr_co
     'pages/admin.php sends the group to pages/antifake.php only after require_admin()');
 
 // ---------------- the password form only on af, afsettings and afsystem ----------------
-$page = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
+$page = aft_panel();
 $tokens = token_get_all($page);
 $current = null;
 $depth = 0;
@@ -135,19 +135,19 @@ $allowed = ['af_post' => 'POST of af (the full view) and afsystem', 'af_page_rev
     // 7.12.4: the acceptance of the known gaps, in the warnings of af (the overview) and afsystem (the connection)
     'af_gaps_ack_form' => 'af and afsystem'];
 foreach (array_keys($where) as $fn) check(isset($allowed[$fn]), "the password is asked in $fn, a function of " . ($allowed[$fn] ?? '?'));
-check(AF_REAUTH_PAGES === ['af', 'afsettings', 'afsystem'], 'the list of the pages with the password: af, afsettings, afsystem');
 $boot = (string) file_get_contents(AFT_ROOT . '/website/lib/bootstrap.php');
 check(str_contains($boot, "'af', 'afsettings', 'afsystem'], true)"), 'the captcha of the password is allowed (CSP) on the same three pages');
 // the dispatcher sends the POST of a page outside the list nowhere near the password
 check((bool) preg_match("/if \(\\\$a === 'afsystem'\) \{\s*af_system_post/", $page), 'only afsystem reaches af_system_post');
 
 // ---------------- the words ----------------
-$words = lang_words_antifake();
+$words = [];
+foreach (require AFT_ROOT . '/website/lib/lang_antifake.php' as $key => $word) [$words['en'][$key], $words['pl'][$key]] = $word;
 $all = site_translations();
-// audit AM1-11: no key twice in a language (the later one wins and the earlier text is never shown): every key the
-// source names is one entry of the arrays
-preg_match_all("/(?:^\\s*|, )'[a-z0-9_]+' => (?!\\$)/m",(string) file_get_contents(AFT_ROOT . '/website/lib/lang_antifake.php'), $km);
-same(count($words['en']) + count($words['pl']), count($km[0]), 'the language file names each key once a language');
+// audit AM1-11: no key twice (the later one wins and the earlier text is never shown): every key the source names is one
+// entry of the array
+preg_match_all("/^ *'[a-z0-9_]+' => \\[/m", (string) file_get_contents(AFT_ROOT . '/website/lib/lang_antifake.php'), $km);
+same([count($words['en']), count($words['pl'])], [count($km[0]), count($km[0])], 'the language file names each key once');
 $placeholders = static function (string $text): int {
     preg_match_all('/%%|%(?:(\d+)\$)?[+-]?[0-9]*(?:\.\d+)?[bcdeEfFgGosuxX]/', $text, $mm, PREG_SET_ORDER);
     $max = 0;
@@ -218,7 +218,7 @@ $prefixes = [
     'af_hint_*' => ['place', 'net16', 'handovers'], 'af_multi_lead_*' => ['watch', 'all', 'judged', 'computers', 'addresses', 'places', 'stats'],
     'af_whoelse_*' => ['steam', 'computer', 'address'], 'af_geo_*' => array_keys(AF_GEO_FIELDS), 'af_flag_*' => ['proxy', 'hosting', 'mobile', 'new_ip', 'new_hwid', 'unknown'],
     'af_site_*' => ['sent', 'not_connected', 'failed'], 'af_archive_*' => AF_ARCHIVE_PAUSES, 'af_game_scope_*' => [0, 1, 2],
-    'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
+    'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'verdict', 'settings', 'shared', 'retire', 'map',
         'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept', 'gaps_ack', 'gaps_unack'],
     // 7.11.0 (M2): the settings, the requests, the decisions, the words of the background service
     'af_set_why_*' => ['retired', 'unpublished', 'old', 'offline', 'web_off', 'web_restart', 'no_file', 'none'], 'af_set_group_*' => AF_SET_GROUPS,
@@ -234,7 +234,8 @@ check(in_array('site_pending', $prefixes['af_warn_*'], true), 'the warnings incl
 // a text that keeps its placeholder for a script: the countdown, and the teleports of the map view (replay_labels)
 $template = static fn(string $k): bool => $k === 'af_reveal_left' || preg_match('/^tle_(tip|event)_/', $k) === 1;
 $keys = 0;
-foreach (['pages/antifake.php', 'pages/admin.php', 'lib/layout.php', 'pages/antifake_settings.php', 'lib/antifake_requests.php'] as $file) {
+foreach (array_merge(AFT_PANEL, ['pages/admin.php', 'pages/admin_maps.php', 'pages/admin_servers.php', 'pages/admin_security.php', 'lib/menu.php', 'lib/layout.php',
+    'pages/antifake_settings.php', 'lib/antifake_requests.php']) as $file) {
     foreach ($calls(AFT_ROOT . '/website/' . $file) as [$key, $argc, $spread]) {
         $expanded = str_ends_with($key, '*') ? array_map(static fn($s): string => substr($key, 0, -1) . $s, $prefixes[$key] ?? throw new RuntimeException("$file: no known set for $key")) : [$key];
         foreach ($expanded as $k) {
@@ -261,14 +262,14 @@ foreach (array_unique($lm[1]) as $k) {
     foreach (['en', 'pl'] as $l) if (!isset($all[$l][$k])) $missing[] = "$k ($l)";
     $literal++;
 }
-check($missing === [], 'pages/antifake.php: literals that are no words: ' . implode(', ', $missing));
-check($literal > 400, "all $literal word-like literals of pages/antifake.php are words in both languages");
+check($missing === [], 'the pages of AntiFake: literals that are no words: ' . implode(', ', $missing));
+check($literal > 400, "all $literal word-like literals of the pages of AntiFake are words in both languages");
 // every function of AntiFake the page calls exists with the panel's own libraries; the worker's (the index, the
 // archive) are not loaded by the panel
 $bare = '';
 foreach (token_get_all($page) as $tk) $bare .= is_array($tk) ? (in_array($tk[0], [T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING], true) ? ' ' : $tk[1]) : $tk;
 preg_match_all('/\b(afq?_[a-z0-9_]+)\s*\(/', $bare, $fm);
-foreach (array_unique($fm[1]) as $fn) check(function_exists($fn), "pages/antifake.php calls $fn, which the panel's libraries define");
+foreach (array_unique($fm[1]) as $fn) check(function_exists($fn), "a page of AntiFake calls $fn, which the panel's libraries define");
 $loaded = implode("\n", get_included_files());
 check(!str_contains($loaded, 'antifake_index.php') && !str_contains($loaded, 'antifake_archive.php'), "the panel does not load the worker's libraries");
 check(count($fm[1]) > 60, count(array_unique($fm[1])) . ' functions of AntiFake called by the page');
@@ -303,7 +304,7 @@ $token = af_search_put('198.18.43.68', 'address', 75, true);
 same(true, af_search_get($token)['entry'] ?? null, 'the session keeps where the phrase came from');
 check(empty(af_search_get(af_search_put('198.18.43.68', 'address'))['entry']), 'a typed phrase is no entry of a card');
 $GLOBALS['aft_admin'] = false;
-$pageSrc = aft_source(AFT_ROOT . '/website/pages/antifake.php');
+$pageSrc = aft_panel();
 check(str_contains($pageSrc, "af_search_put(\$value, \$k, 75, true)"), 'who else marks its phrase as an entry of a card');
 check(!str_contains($pageSrc, "h((string) (\$search['q'] ?? ''))"), 'the search field never prints the stored phrase as it is');
 // audit AM1-05: the consent hint of the panel is the command of the unit (its user, its file of the worker)

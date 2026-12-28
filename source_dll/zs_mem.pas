@@ -3,9 +3,14 @@ unit zs_mem;
 { The running server read directly ([Bridges] MemoryReads): the soldiers, the bullets and the
   particles of Soldat Server 2.8.2, on the game thread only.
 
-  The climb replay places its registered dummy at the recorded position and refreshes its
-  spawn protection to exclude the dummy from flag collisions. Every raw read and that write first check that the address lies inside the server
-  program's own data (its global tables), because try/except does not catch a bad access on Linux. The tables are found in the server's code, the way its own functions reach them:
+  Three things are written, all for the dummies of the ghost and the climb replay: the place, the speed
+  and the keys (MemPlaceBot), the keys alone (MemHoldReplayControls) and the spawn protection that keeps
+  a dummy off the flags (MemProtectReplayDummy).
+
+  Every raw read and write first checks that the address lies inside the server program's own data (its
+  global tables), because try/except does not catch a bad access on Linux. The exception is the player
+  object of the script with its class: ClassNameIs only sees to it that the pointers are above $10000.
+  The tables are found in the server's code, the way its own functions reach them:
 
   - the bullets: the code of TScriptActiveMapBullet.GetOwnerWeaponId (movzx eax,[eax+8]; imul eax,
     eax,88; movzx eax,[eax+Base]) gives the table and its record size;
@@ -48,6 +53,32 @@ const
   STANCE_CROUCH = 2;
   STANCE_PRONE = 4;
 
+  { inside a soldier's record (TSprite of 2.8.2) }
+  SPRITE_STEP = $C218;
+  SP_NUM = 4;
+  SP_ONGROUND = 6;
+  SP_POSITION = 94;
+  { inside a bullet's record }
+  BL_STEP = 88;
+  BL_STYLE = 1;
+  BL_OWNER = 4;
+  BL_WEAPON = 5;
+  BL_INITIAL = 48;
+  BL_STARTUP = 56;
+  { its styles }
+  ST_PLAIN = 1;
+  ST_FRAG = 2;
+  ST_SHOTGUN = 3;
+  ST_M79 = 4;
+  ST_FLAME = 5;
+  ST_ARROW = 7;
+  ST_FLAMEARROW = 8;
+  ST_CLUSTERNADE = 9;
+  ST_KNIFE = 11;
+  ST_LAW = 12;
+  ST_THROWNKNIFE = 13;
+  ST_M2 = 14;
+
 type
   TMemSoldier = record
     Active, Alive, Human, OnGround: Boolean;
@@ -79,10 +110,6 @@ function MemAlive(Slot: LongInt; out Alive: Boolean): Boolean;
 function MemStance(Slot: LongInt; out Stance: LongInt; out OnGround: Boolean): Boolean;
 function MemPos(Slot: LongInt; out X, Y: Single): Boolean;
 function MemHealth(Slot: LongInt; out H: Single): Boolean;
-{ [Climb] the ghost: a bound, living bot (ControlMethod BOT) put at X, Y with the speed VX, VY and the
-  keys (MK_* mask) and aim of this tick - written before the server moves the soldiers (the scripts
-  run first in a tick), so the server moves it one step and sends it to the clients as any bot, with
-  no forced position of Player.Move. False when it cannot be written. }
 { Keep a registered replay dummy in Soldat's native flag-exclusion window. }
 type
   TReplayProtection = record
@@ -90,6 +117,10 @@ type
     Confirmed: Boolean;
   end;
 function MemProtectReplayDummy(Slot, Tick: LongInt; var State: TReplayProtection): Boolean;
+{ [Climb] the ghost: a bound, living bot (ControlMethod BOT) put at X, Y with the speed VX, VY and the
+  keys (MK_* mask) and aim of this tick - written before the server moves the soldiers (the scripts
+  run first in a tick), so the server moves it one step and sends it to the clients as any bot, with
+  no forced position of Player.Move. False when it cannot be written. }
 function MemPlaceBot(Slot: LongInt; X, Y, VX, VY: Single; Keys, AimX, AimY: LongInt): Boolean;
 procedure MemHoldReplayControls(Slot, Keys, AimX, AimY: LongInt);
 { the soldiers in play, spectators left out (bots counted): the number the server paces its packets
@@ -135,18 +166,14 @@ uses
 
 const
   ANY = $100;
-  { TSprite of 2.8.2 (the getters of TScriptPlayer / TScriptActivePlayer in both servers) }
-  SPRITE_STEP = $C218;
+  { the rest of the soldier's record (the getters of TScriptPlayer / TScriptActivePlayer in both servers) }
   SP_ACTIVE = 0;
   SP_DEAD = 1;
-  SP_NUM = 4;
-  SP_ONGROUND = 6;
   SP_DIRECTION = 10;
   SP_HEALTH = 16;
   SP_HOLDED = 20;
   SP_JETS = 40;
   SP_VEST = 84;
-  SP_POSITION = 94;
   SP_SKELETON = 692;
   SP_VDAMP = 20860;
   VDAMP_BITS = $3F7E978D;
@@ -163,14 +190,7 @@ const
   { inside a gun record }
   GUN_AMMO = 1;
   GUN_NUM = 2;
-  { the bullet record (from its start) }
-  BL_STEP = 88;
   BL_ACTIVE = 0;
-  BL_STYLE = 1;
-  BL_OWNER = 4;
-  BL_WEAPON = 5;
-  BL_INITIAL = 48;
-  BL_STARTUP = 56;
   BULLETS_MAX = 254;
   { a particle table: TVector2 per index; the velocities follow the positions }
   PARTICLE_STEP = 4480;

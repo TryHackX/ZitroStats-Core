@@ -191,7 +191,8 @@ class PrimaryStoreTest(unittest.TestCase):
             game.keep('Name %d' % n)
         self.line.delay = 0.01
         self.line.up = True
-        until(lambda: 0 < self.arrived(3))
+        # the file of a batch goes a moment after the database has it
+        until(lambda: len(game.waiting()) < 200)
         self.assertLess(game.end(), 3, 'the stop waited for the queue')
         left = len(game.waiting())
         self.assertTrue(0 < left < 200, left)

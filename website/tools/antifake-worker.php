@@ -1,5 +1,5 @@
 <?php
-// 7.10.0: the background worker of AntiFake Extended (PLAN.md 3.6, 3.9). It reads the shared database of the game
+// the background worker of AntiFake Extended. It reads the shared database of the game
 // servers on one connection that only reads (zs_af_reader: af_db_*, af_web_servers) and writes the website's tables on
 // another (zs_af_worker: the index afx_*, the archive afa_*, the public set zs_afpub_*, and reads five columns of
 // zs_players). It never loads the website's config.php and never reads its data_dir: its own file (JSON or PHP
@@ -9,7 +9,7 @@
 //   php tools/antifake-worker.php --once            one pass (also carries out a consent given below)
 //   php tools/antifake-worker.php --rebuild         the index afx_* built anew from the source (never the archive afa_*)
 //   php tools/antifake-worker.php --verify          the index and the archive compared with the source; changes nothing
-//   php tools/antifake-worker.php --check-source    every record decoded and compared with its columns (TEST-14); reads only
+//   php tools/antifake-worker.php --check-source    every record decoded and compared with its columns; reads only
 //   php tools/antifake-worker.php --status          the state of the source, the index and the archive
 //   php tools/antifake-worker.php --archive-accept [--token=T]   what waits for a consent, then the consent itself
 //   php tools/antifake-worker.php --archive-reset [--token=T]    empty the archive (a new AntiFake database, or no archive)
@@ -56,7 +56,7 @@ try {
     $fail('The worker\'s settings cannot be read: ' . $e->getMessage(), 2);
 }
 
-// ---- the reading connection: autocommit, read only, short waits; never a lock (SEC-03)
+// ---- the reading connection: autocommit, read only, short waits; never a lock
 $reader = static function (array $c): PDO {
     $pdo = af_connect($c, 5);
     foreach (['SET SESSION TRANSACTION READ ONLY', 'SET SESSION innodb_lock_wait_timeout = 5', 'SET SESSION idle_transaction_timeout = 30',
@@ -270,7 +270,7 @@ function af_print_status(AfWork $w): void
         echo "$label:\n";
         foreach ($rows as $r) {
             if (in_array($r['name'], ['accept_token', 'reset_token'], true)) $r['note'] = '(a consent waits)';
-            // the cursor of the places is an address: never in the output (audit AM1-08)
+            // the cursor of the places is an address: never in the output
             if ($r['name'] === 'geo_cursor' && (string) $r['note'] !== '') $r['note'] = '(an address)';
             echo '  ', str_pad((string) $r['name'], 18), ' ', $r['value'], $r['note'] !== null && $r['note'] !== '' ? '  ' . $r['note'] : '', "\n";
         }
@@ -304,7 +304,7 @@ function af_print_consent(AfWork $w, string $kind, string $opt): void
         }
         if (isset($p['reasons']['pause_retention'])) {
             echo "periods after the consent: visits {$p['periods']['visits']}, days {$p['periods']['days']}\n";
-            // 7.11.0 (Q-A1): what the shorter period removes; the clean-up asks once more before it does (pause_shorten)
+            // what the shorter period removes; the clean-up asks once more before it does (pause_shorten)
             $cut = af_archive_shorten_counts($w);
             if ($cut !== null) echo "the first clean-up after it removes: visits {$cut[0]} started before {$cut[2]}, days {$cut[1]} before {$cut[3]}"
                 . " - when that is more than the clean-up's limit for one go, it waits for a second consent (pause_shorten) first\n";

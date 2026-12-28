@@ -83,7 +83,7 @@ function mail_unsub_page(): void
     page_foot();
 }
 
-// 7.8.0: the button of a verification e-mail (lib/mail.php): the page names the account and the server and asks for a
+// the button of a verification e-mail (lib/mail.php): the page names the account and the server and asks for a
 // click (a program that opens the links of e-mails to look at them confirms nothing). The click hands the code to the
 // game through the exchange of the map rotation (tools/map_rotation.py verifymail), which checks it as /verifyemail
 // does; the page then waits for the game's answer (assets/app.js, data-verify-job; without the script a link to look

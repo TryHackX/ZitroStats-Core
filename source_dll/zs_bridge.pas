@@ -1,6 +1,6 @@
 unit zs_bridge;
 
-{ The bridges on the game thread ([Bridges] in settings.ini): what main.pas used to read through
+{ The bridges on the game thread ([Bridges] in settings.ini): what main.pas would read through
   the properties of ScriptCore, read by the library from the server itself (zs_mem), and every
   bullet and every hit the server makes (zs_hook).
 
@@ -8,14 +8,14 @@ unit zs_bridge;
   per player, weapon and stance), every human the library can read is followed here (the
   ammunition for the reloads, the grenades when there is no hook, the health for the kits, a
   sample of his place every 12 ticks) and the lives of the bots are watched. It returns the humans
-  it followed; main.pas follows the others itself, as before.
+  it followed; main.pas follows the others itself.
 
   ZS_Ev_Hit and ZS_Ev_Death take only the ids of a hit or a kill and read the rest at that moment:
   the bullet (its weapon, place and speed, and where and when it was fired), the players (place,
   speed, health, vest, stance, the flag), the part of the body the server's own hit test chose
   (HealthHit) and the points for the engine's line of sight. A bullet the hook did not see made is
   a script's: its hits count as damage, never for the accuracy. When something cannot be read they
-  answer 0 and main.pas sends the old, full event.
+  answer 0 and main.pas sends the full event.
 
   Everything here runs on the game thread, the only one that touches zs_mem and zs_hook. The engine
   thread only gets events (BridgePush) and reads BridgeStatus under its lock. }
@@ -94,11 +94,6 @@ const
   KIT_MEDICAL = 16;
   KIT_PREDATOR = 19;
   KIT_BERSERK = 21;
-  { the bullet styles whose hits have a zone }
-  ST_PLAIN = 1;
-  ST_SHOTGUN = 3;
-  ST_ARROW = 7;
-  ST_M2 = 14;
   { at most this many shot events a tick (players x weapons x stances) }
   AGG_MAX = 96;
 
@@ -106,7 +101,7 @@ const
   that asks for it, and the server never asks: its main loop sleeps in steps of 15.6 ms, a tick takes
   31 ms ("Can't keep up") and the server catches up with ticks back to back. The library lives in
   the server's process and asks for 1 ms for it while the script runs (measured on Windows 11: about
-  17 such warnings in 30 seconds before, none after). }
+  17 such warnings in 30 seconds without it, none with it). }
 {$IFDEF WINDOWS}
 function WinTimeBeginPeriod(Period: LongWord): LongWord; stdcall; external 'winmm.dll' name 'timeBeginPeriod';
 function WinTimeEndPeriod(Period: LongWord): LongWord; stdcall; external 'winmm.dll' name 'timeEndPeriod';
@@ -227,22 +222,6 @@ var
   MemWasReady: Boolean = False;
   { the server's tick was looked for without the hook (once) }
   LocateTried: Boolean = False;
-
-function MakeEvent(Kind: TZSEventKind): TZSEvent;
-begin
-  Result.Kind := Kind;
-  Result.Tick := 0;
-  Result.Slot := 0;
-  Result.Slot2 := 0;
-  Result.Serial := 0;
-  Result.Serial2 := 0;
-  FillChar(Result.I, SizeOf(Result.I), 0);
-  FillChar(Result.F, SizeOf(Result.F), 0);
-  Result.S1 := '';
-  Result.S2 := '';
-  Result.S3 := '';
-  Result.S4 := '';
-end;
 
 procedure Push(var E: TZSEvent);
 begin
@@ -400,7 +379,7 @@ var
 begin
   for k := 0 to AggN - 1 do
   begin
-    E := MakeEvent(zeBullet);
+    E := NewEvent(zeBullet);
     E.Tick := Agg[k].Tick;
     E.Slot := Agg[k].Owner;
     E.I[0] := Agg[k].W;
@@ -489,7 +468,7 @@ begin
   begin
     if (S.W = G[Slot].LastW) and (S.A <> G[Slot].LastA) and (S.W <> WEP_KNIFE_NUM) and (S.W <> WEP_NONE_NUM) then
     begin
-      E := MakeEvent(zeAmmo);
+      E := NewEvent(zeAmmo);
       E.Tick := Tick;
       E.Slot := Slot;
       E.I[0] := S.W;
@@ -504,7 +483,7 @@ begin
     { without the hook the grenades are read from their count }
     if (not Hook) and (S.Gren < G[Slot].LastGren) then
     begin
-      E := MakeEvent(zeGrenade);
+      E := NewEvent(zeGrenade);
       E.Tick := Tick;
       E.Slot := Slot;
       E.I[0] := G[Slot].LastGren - S.Gren;
@@ -518,7 +497,7 @@ begin
   G[Slot].LastGren := S.Gren;
   if (Tick + Slot) mod SAMPLE_TICKS = 0 then
   begin
-    E := MakeEvent(zeSample);
+    E := NewEvent(zeSample);
     E.Tick := Tick;
     E.Slot := Slot;
     E.I[0] := StanceFlags(S, EF_A_FLAGGER, EF_A_PRONE, EF_A_ONGROUND, EF_A_CROUCH) or EF_A_ALIVE;
@@ -546,7 +525,7 @@ begin
   if A = G[Slot].BotAlive then
     Exit;
   G[Slot].BotAlive := A;
-  E := MakeEvent(zeLife);
+  E := NewEvent(zeLife);
   E.Tick := Tick;
   E.Slot := Slot;
   E.I[0] := A;
@@ -565,7 +544,7 @@ var
 begin
   if St = LastState then
     Exit;
-  E := MakeEvent(zeBridge);
+  E := NewEvent(zeBridge);
   { one line for the server's console (the engine writes it when the hooks or the reading change) }
   E.S1 := 'hooks: ' + HookWhy + '; memory: ' + MemInfo;
   { the memory reading went off: the bots' lives told so far are forgotten (the engine counts the
@@ -851,7 +830,7 @@ begin
     { the shots of this tick come before their hits }
     if HookInstalled then
       DrainShots;
-    E := MakeEvent(zeDamage);
+    E := NewEvent(zeDamage);
     E.Tick := Tick;
     E.Slot := Shooter;
     E.Slot2 := Victim;
@@ -984,7 +963,7 @@ begin
       Exit;
     if HookInstalled then
       DrainShots;
-    E := MakeEvent(zeKill);
+    E := NewEvent(zeKill);
     E.Tick := Tick;
     E.Slot := Killer;
     E.Slot2 := Victim;

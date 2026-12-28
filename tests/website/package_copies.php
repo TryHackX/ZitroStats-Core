@@ -4,6 +4,7 @@
 // what the try made, the jobs are queued only once every copy is there, a failed approval takes them back, and a
 // second try queues each server once. No game host: the exchanges are folders in the temporary directory.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/pages/map-packages.php';
 
 $root = sys_get_temp_dir() . '/zs-copies-' . bin2hex(random_bytes(6));
@@ -32,11 +33,6 @@ function rotation_queue(string $dir, array $job, ?string $id = null): string
     if ($GLOBALS['fail_queue'] > 0 && $dir === $GLOBALS['dirs'][$GLOBALS['fail_queue']]) throw new RuntimeException('No space left on device');
     file_put_contents($dir . '/inbox/' . $id . '.json', json_encode(['id' => $id] + $job));
     return (string) $id;
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 // what a server's exchange holds: [archives, jobs waiting, jobs taken]
 function held(int $sid): array

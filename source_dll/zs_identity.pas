@@ -127,10 +127,10 @@ type
     FMailDay: LongInt;
     FMailToday: LongInt;
     FMailSources: array of TMailSourceRec;
-    { 7.7.0: the security notices of the day, apart from the codes: on the server and for each account (Key = #id) }
+    { the security notices of the day, apart from the codes: on the server and for each account (Key = #id) }
     FNoticeToday: LongInt;
     FNoticeAccounts: array of TMailSourceRec;
-    { 7.8.0: the wrong codes the link of a verification e-mail brought (WebVerifyEmail), by account (Key = #id) }
+    { the wrong codes the link of a verification e-mail brought (WebVerifyEmail), by account (Key = #id) }
     FWebCodeTries: array of TMailSourceRec;
     function WebCodeTries(ProfileId: LongInt; Add: Boolean): LongInt;
     procedure ClearWebCodeTries(ProfileId: LongInt);
@@ -169,7 +169,7 @@ type
     function MailAllowed(Slot, Index: LongInt; out Msg: AnsiString): Boolean;
     function MailsFromSource(Slot: LongInt; Add: Boolean): LongInt;
     function SendCodeMail(Slot, Index, Op: LongInt; const Address, Code: AnsiString): Boolean;
-    { 7.7.0: an e-mail about the security of the account to its (verified) address: Kind pass_changed,
+    { an e-mail about the security of the account to its (verified) address: Kind pass_changed,
       pass_reset, pass_admin, pass_removed, mail_changed (Extra: the new address, hidden) or mail_removed }
     procedure SendNoticeMail(Index: LongInt; const Kind, Address, IP, Extra: AnsiString);
     procedure LoginSucceeded(Slot, Index: LongInt);
@@ -204,7 +204,7 @@ type
     procedure HandleServiceResult(const R: TServiceResult);
     function AdminSetPassword(Index: LongInt; const Password: AnsiString; out Msg: AnsiString): Boolean;
     function AdminUnregister(Index: LongInt):Boolean;
-    { 7.8.0: the link of a verification e-mail (the website's p=mail&op=verify, through tools/map_rotation.py):
+    { the link of a verification e-mail (the website's p=mail&op=verify, through tools/map_rotation.py):
       the checks of /verifyemail for account ProfileId, without its player in the game. The answer is one word for
       the website: verified, wrong, locked (too many wrong codes from the website: the game takes the code),
       expired, none (no address waits for a code), unknown (no such registered account) or busy (the shared
@@ -1296,7 +1296,7 @@ begin
   Job.ProfileId := P^.ID;
   Job.Op := Op;
   Job.MailTo := Address;
-  { 7.7.0: Method = website - the website writes the e-mail from these values (its templates and language) }
+  { Method = website - the website writes the e-mail from these values (its templates and language) }
   Job.MailData := '{"account":' + IntToStr(P^.ID) + ',"server":' + JsonStr(Server) + ',"code":' + JsonStr(Code) +
     ',"minutes":' + IntToStr(Max(1, FCfg^.MailCodeMinutes)) + '}';
   if Op = AUTH_MAIL_VERIFY then
@@ -1375,7 +1375,7 @@ begin
      not IsValidEmail(Address) then
     Exit;
   P := FDB.Profiles[Index];
-  { 7.7.0: limits of their own, counted apart from the codes (an alternating /changepass must not use up the e-mails
+  { limits of their own, counted apart from the codes (an alternating /changepass must not use up the e-mails
     /setemail and /forgotpass need): NOTICE_ACCOUNT_DAY a day for one account, MaxPerDayServer a day on the server.
     A notice a limit stops is written to audit.log, once a day for each account and for the server. }
   MailNewDay;
@@ -1946,7 +1946,7 @@ begin
     Exit;
   end;
   if not SaveCredentials(Idx,Slot,A,P^.PassHash,P^.PassSalt,P^.PassIter,P^.EmailPending) then Exit;
-  { 7.7.0: the address that recovered the account until now hears that it no longer does }
+  { the address that recovered the account until now hears that it no longer does }
   OldMail := '';
   if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
     OldMail := P^.Email;
@@ -1962,7 +1962,7 @@ begin
     SendNoticeMail(Idx, 'mail_changed', OldMail, S^.IP, P^.Email);
 end;
 
-{ 7.8.0: the wrong codes of the link of the verification e-mail, by account: Add counts one more. A short list (a
+{ the wrong codes of the link of the verification e-mail, by account: Add counts one more. A short list (a
   code lives minutes): the oldest goes when it is full }
 function TIdentityManager.WebCodeTries(ProfileId: LongInt; Add: Boolean): LongInt;
 var
@@ -2007,7 +2007,7 @@ begin
   SetLength(FWebCodeTries, n);
 end;
 
-{ 7.8.0: the button of the verification e-mail. The same checks as /verifyemail (the code of the account, its
+{ the button of the verification e-mail. The same checks as /verifyemail (the code of the account, its
   time) and the same saving; a player of the account in the game hears it. Anybody may open the website, so the
   wrong codes from it are counted apart from a player's own: the MAX_CODE_ATTEMPTS-th locks the button for this
   code ('locked', even with the right code), never the code itself, which the owner still types in the game }
@@ -2332,7 +2332,7 @@ begin
         (Slots[Slot].MailTag = R.Tag) then
     begin
       Slots[Slot].MailTag := 0;
-      { 7.7.0: 'queued' - the website sends it (Method = website), in a few seconds }
+      { 'queued' - the website sends it (Method = website), in a few seconds }
       if R.Ok and (R.Message = 'queued') then
         Why := 'The website is sending the'
       else
@@ -2390,7 +2390,7 @@ begin
       P^.LoginLockUntil := 0;
       FDB.EndIdentityChange(Idx);
       FDB.Touch(Idx);
-      { 7.7.0: every storage mode, not only the shared account directory - a password an admin sets to take
+      { every storage mode, not only the shared account directory - a password an admin sets to take
         an account back ends the sessions logged in with the old one (Steam accounts get no password) }
       for k:=1 to MAX_PLAYERS do
         if Slots[k].InUse and (Slots[k].ProfileId=P^.ID) then begin
@@ -2528,7 +2528,7 @@ begin
         FHost.Audit(Format('account #%d (%s): password reset by e-mail code from %s', [P^.ID, P^.ActiveName, S^.IP]));
         if P^.EmailVerified then
           SendNoticeMail(Idx, 'pass_reset', P^.Email, S^.IP, '');
-        { 7.7.0: a session still logged in with the old password ends here - the owner who recovered the
+        { a session still logged in with the old password ends here - the owner who recovered the
           account gets in (LoginSucceeded refuses an account another session plays unlocked) }
         for k := 1 to MAX_PLAYERS do
           if (k <> Slot) and Slots[k].InUse and (Slots[k].ProfileId = P^.ID) and not Slots[k].Locked then

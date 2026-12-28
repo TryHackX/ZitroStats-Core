@@ -4,8 +4,8 @@
 // notifications; the member's requests are a page of their own, "My requests" (p=requests, pages/my-requests.php): every
 // request his account sent or supports, the newest first, in every state, 20 a page, a filter of the state; an open one
 // can be withdrawn, a decided one is history (7.12.1's "Remove" and "Remove the decided ones" are gone). The marks those
-// buttons wrote (rows of kind req_hide) are never listed and go at the next clean-up; a decision is still a notification
-// and leads to the new page. pages/notifications.php and pages/my-requests.php on SQLite in memory.
+// buttons wrote (rows of kind req_hide) go at the next clean-up; a decision is still a notification and leads to the new
+// page. pages/notifications.php and pages/my-requests.php on SQLite in memory.
 declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/pages/notifications.php';
@@ -46,6 +46,9 @@ function request_kind_badge(string $k): string { return '<b>' . $k . '</b>'; }
 function community_date(int $t): string { return 'date'; }
 function notify_view(array $n): array { return ['check', 'text of ' . $n['kind'], '']; }
 function notify_tone(string $kind): string { return 'info'; }
+function social_notify_prefetch(array $items): void {}
+function social_notify_view(array $n): ?array { return null; }
+function notify_events_view(array $n): ?array { return null; }
 function pager(int $page, int $pages, array $params): string { return ''; }
 // as lib/util.php
 function paging(int $total, int $page, int $per = 30): array
@@ -65,11 +68,6 @@ function q(string $sql, array $args = []): PDOStatement
 function rows(string $sql, array $args = []): array { return q($sql, $args)->fetchAll(PDO::FETCH_ASSOC); }
 function row(string $sql, array $args = []): ?array { $r = q($sql, $args)->fetch(PDO::FETCH_ASSOC); return $r === false ? null : $r; }
 function val(string $sql, array $args = []) { $v = q($sql, $args)->fetchColumn(); return $v === false ? null : $v; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    echo "[ OK ] $what\n";
-}
 function act(array $post, array $get = [], string $page = 'notifications', string $owner = 'aa'): string
 {
     $GLOBALS['post'] = $post;
@@ -101,8 +99,8 @@ $db->exec('CREATE TABLE zs_web_notifications (id INTEGER PRIMARY KEY, owner TEXT
 $db->exec('CREATE TABLE zs_web_requests (id INTEGER PRIMARY KEY, server_id INT, kind TEXT, target TEXT, name TEXT, state TEXT, created INT, decided_at INT DEFAULT 0, reason TEXT DEFAULT "", result TEXT DEFAULT "")');
 $db->exec('CREATE TABLE zs_web_request_votes (request_id INT, owner TEXT, created INT, PRIMARY KEY (request_id, owner))');
 $now = time();
-foreach ([['req_ok_rotation', 'aa', 0], ['up_done', 'aa', 0], ['req_no_unrotate', 'aa', 0], ['req_ok_coop', 'bb', 0], ['req_hide', 'aa', $now], ['req_hide', 'aa', $now]] as [$kind, $owner, $seen]) {
-    q('INSERT INTO zs_web_notifications (owner, created, seen, kind, server_id, target, detail) VALUES (?, ?, ?, ?, 1, ?, ?)', [$owner, $now, $seen, $kind, 'ctf_X', $kind === 'req_hide' ? '3' : '']);
+foreach ([['req_ok_rotation', 'aa', 0], ['up_done', 'aa', 0], ['req_no_unrotate', 'aa', 0], ['req_ok_coop', 'bb', 0]] as [$kind, $owner, $seen]) {
+    q('INSERT INTO zs_web_notifications (owner, created, seen, kind, server_id, target, detail) VALUES (?, ?, ?, ?, 1, ?, ?)', [$owner, $now, $seen, $kind, 'ctf_X', '']);
 }
 // his requests: open (1), approved and done (2), rejected (3, also supported by cc), approved and waiting for the game
 // host (4), rejected 70 days ago (5), failed (7); another member's (6)
@@ -118,7 +116,7 @@ q('INSERT INTO zs_web_request_votes (request_id, owner, created) VALUES (3, ?, ?
 // ---- the notifications: one at a time, his only
 $list = (function (): string {
     ob_start();
-    notifications_list(rows("SELECT * FROM zs_web_notifications WHERE owner=? AND kind<>'req_hide' ORDER BY id DESC", ['aa']), 3, 1, 1);
+    notifications_list(rows("SELECT * FROM zs_web_notifications WHERE owner=? ORDER BY id DESC", ['aa']), 3, 1, 1);
     return (string) ob_get_clean();
 })();
 check(substr_count($list, 'name="op" value="delete"') === 3 && str_contains($list, 'name="id" value="2"'), 'every notification has its own delete');
@@ -137,12 +135,11 @@ foreach (['reqhide', 'reqall'] as $op) {
     act(['op' => $op, 'rid' => '3']);
     check($GLOBALS['flash'] === [['bad', 'failed']], "the 7.12.1 form \"$op\" is refused");
 }
-// the marks of 7.12.1: never listed or counted; "Delete all" takes them with the rest; the clean-up removes them all
-check((int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=?' . NOTIFY_SKIP . notifications_where(''), ['aa']) === 1, 'the list counts the one notification left, not the two marks');
+check((int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=?' . notifications_where(''), ['aa']) === 1, 'the list counts the one notification left');
 $lib = aft_source(__DIR__ . '/../../website/lib/requests.php');
 check(str_contains($lib, "q(\"DELETE FROM zs_web_notifications WHERE kind='req_hide' LIMIT 5000\");"), 'requests_gc removes the marks at the first clean-up after the upgrade (no SQL to run)');
 // the real notify_view, beside the stub the pages use here: where the notification of a decision leads
-check(preg_match('/\nfunction notify_view\(.*?\n}\n/s', $lib, $m) === 1, 'notify_view is in lib/requests.php');
+check(preg_match('/\nfunction notify_view\(.*?\n}\n/s', aft_source(__DIR__ . '/../../website/lib/notify.php'), $m) === 1, 'notify_view is in lib/notify.php');
 eval(str_replace('function notify_view(', 'function real_notify_view(', $m[0]));
 $leads = [];
 foreach (['rotation', 'coop', 'unrotate', 'tele', 'telefix'] as $kind) {
@@ -157,7 +154,7 @@ check($leads['?p=requests'] === ['req_ok_rotation', 'req_no_rotation', 'req_fail
 check($leads['?s=1&p=map&map=ctf_X'] === ['req_ok_tele', 'req_ok_telefix'], 'published teleports lead to their map');
 act(['op' => 'clear', 'f' => '']);
 check((int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='aa'") === 0 && (int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='bb'") === 1,
-    'Delete all: every notification of his, the marks too; another member\'s stay');
+    'Delete all: every notification of his; another member\'s stay');
 
 // ---- My requests: every one of his, in every state, the newest first; Withdraw on the open one only
 $html = mine();
@@ -186,12 +183,14 @@ check($GLOBALS['flash'] === [['bad', 'failed']], 'no other action');
 $to = act(['op' => 'withdraw', 'rid' => '1'], ['page' => '2'], 'requests');
 check($GLOBALS['flash'] === [['ok', 'req_withdrawn(map1)']] && (int) val('SELECT COUNT(*) FROM zs_web_requests WHERE id=1') === 0 && votes() === $before - 1
     && $to === '?p=requests&page=2', 'his open one withdrawn (nobody else supported it: gone), back on the same page');
-// a page of 7.12.1 still open: Withdraw posted to the notifications goes on to My requests
+// one with another supporter stays for him
 q("INSERT INTO zs_web_requests (id, server_id, kind, target, name, state, created) VALUES (8, 1, 'coop', 'map8', 'map8', 'open', ?)", [$now]);
 q("INSERT INTO zs_web_request_votes (request_id, owner, created) VALUES (8, 'aa', ?), (8, 'cc', ?)", [$now, $now]);
-$to = act(['op' => 'withdraw', 'rid' => '8']);
+act(['op' => 'withdraw', 'rid' => '8']);
+check($GLOBALS['flash'] === [['bad', 'failed']], 'the page of notifications withdraws nothing');
+$to = act(['op' => 'withdraw', 'rid' => '8'], [], 'requests');
 check($to === '?p=requests' && $GLOBALS['flash'] === [['ok', 'req_withdrawn(map8)']] && (int) val('SELECT COUNT(*) FROM zs_web_requests WHERE id=8') === 1,
-    'Withdraw from an old page of notifications: done, the request stays for its other supporter, on to My requests');
+    'withdrawn: the request stays for its other supporter');
 
 // 20 a page, the newest first
 for ($i = 100; $i < 125; $i++) {

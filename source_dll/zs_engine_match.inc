@@ -1299,9 +1299,9 @@ begin
       DB.TouchMap(M);
     end;
   end;
-  { 7.9.0 (audit CMD-06): the activity (!activity, the hours of the website) counts the players of a climb server too,
+  { the activity (!activity, the hours of the website) counts the players of a climb server too,
     from as many players as the statistics need: it counts no combat, but its players are there all the same - and
-    (review PP-06) the record of the day counts them with their play time (below) }
+    the record of the day counts them with their play time (below) }
   ClimbCount := ClimbOn and (Humans >= Max(1, Cfg.MinHumansForStats));
   if On or ClimbCount then
   begin
@@ -1338,7 +1338,7 @@ begin
     end;
     if not On then
     begin
-      { 7.9.0 (review PP-06): the players of the day of a climb server, counted with its activity (ClimbCount): an
+      { the players of the day of a climb server, counted with its activity (ClimbCount): an
         account once a day by a mark of its own (ClimbDayKey) - the periods of combat are not touched there - and
         not when the statistics of combat counted it that day already (CountCombatStats = 1) }
       if ClimbCount and (P^.ClimbDayKey <> Today) then

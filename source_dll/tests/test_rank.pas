@@ -3,21 +3,7 @@ program test_rank;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, zs_util, zs_rank;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, zs_util, zs_rank, zs_testkit;
 
 var
   R: TRankList;

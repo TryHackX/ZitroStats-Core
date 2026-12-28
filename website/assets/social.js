@@ -1,4 +1,4 @@
-// ZitroStats website 7.6.0: the editor of comments and messages (its tools, Write / Preview, the counter, emoji and
+// ZitroStats website: the editor of comments and messages (its tools, Write / Preview, the counter, emoji and
 // the hints of mentions), the comments (votes, replies, edits, more, folding, sharing), the pulse of the badges of the
 // menu, the hidden words of spoilers and the question before a player's link leaves the site.
 // Everything here only makes quicker what works without it: every action is a plain form of lib/richtext.php,
@@ -39,7 +39,7 @@
         var problem = new Error((j && j.error) || w('failed'));
         problem.status = r.status;
         problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
-        // 7.7.0: what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
+        // what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
         problem.off = !!(j && j.off);
         throw problem;
       }
@@ -1009,7 +1009,6 @@
     if (!cmtTemplate) return null;
     var f = cmtTemplate.cloneNode(true), id = 'cmt-js-' + (++formCount);
     f.removeAttribute('data-cmt-root');
-    f.setAttribute('data-cmt-form', op);
     f.querySelector('input[name=op]').value = op;
     var ed = f.querySelector('[data-rt-editor]'), ta = f.querySelector('.rt-input'), label = f.querySelector('.rt-label'), bar = f.querySelector('.rt-bar');
     ta.id = id;
@@ -1559,7 +1558,7 @@
       }).catch(function (err) {
         if (seq !== asked) return;
         busy = 0;
-        // 7.7.0 (audit WWW-13): a 503 of a database away for a moment asks again later (four periods, at least what it
+        // a 503 of a database away for a moment asks again later (four periods, at least what it
         // asked for); only a sign-out or the community switched off end it
         if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) stopped = true;
         else if (err.status === 503) { clearTimeout(timer); timer = setTimeout(tick, Math.max(err.retry * 1000 || 0, period * 4)); }
@@ -1795,7 +1794,7 @@
   // answer from the storage): its first answer is the baseline, a rise plays ONE sound, of the most important event
   // that rose; a new message of the open conversation plays its own. Never two sounds within a few seconds, even from
   // two tabs (zs_ding). The pre-roll wakes an amplifier at the end of an HDMI link before the sound: silence goes out
-  // first (7.6.1: only silence, the quiet hum of 7.6.0 could be heard), and afterwards the output is let go to sleep
+  // first, and afterwards the output is let go to sleep
   // again. Browsers play only after a click or a key on the page: a sound due before that waits for it, five minutes
   // at most.
   var AC = window.AudioContext || window.webkitAudioContext;
@@ -1872,7 +1871,7 @@
   }
   // what a pulse says of the events (lib/sounds.php sound_pulse_counts): the messages by the id of the newest unread
   // one of each kind, which is news when it is above the highest id heard so far (sndTops); the notifications by
-  // counts by event (7.8.0: every type of notification an event of its own, s.n), so one thing is one sound
+  // counts by event (every type of notification an event of its own, s.n), so one thing is one sound
   var sndTops = ['message_friend', 'message'];
   function sndCounts(j) {
     var s = j.snd || {}, n = s.n || {}, out = {message_friend: +s.pm_top_friend || 0, message: +s.pm_top_other || 0};
@@ -1975,7 +1974,7 @@
     });
   }
 
-  // 7.6.1: Admin -> Sounds, the library: the button of a tile plays its sound as the file is (no volume, no wake-up);
+  // Admin -> Sounds, the library: the button of a tile plays its sound as the file is (no volume, no wake-up);
   // a second click or the button of another tile stops it. Without this script the button is a link to the file.
   function initSoundLibrary() {
     var list = document.querySelector('[data-snd-tiles]');
@@ -2022,7 +2021,7 @@
     });
   }
 
-  // 7.6.1: Admin -> Sounds, the upload: the file is measured before it goes up (its size, and its length as the browser
+  // Admin -> Sounds, the upload: the file is measured before it goes up (its size, and its length as the browser
   // decodes it) against the limits of the page, and the name field shows the name the file gets when the field stays
   // empty (as lib/sounds.php sound_name_from_file). Only a warning: the server checks everything again.
   function initSoundUpload() {
@@ -2223,7 +2222,7 @@
       if (j.stamp && +j.stamp !== pm.stamp) { pm.stamp = +j.stamp; pmList(); }
       pm.fails = 0;
     }).catch(function (err) {
-      // 7.7.0 (audit WWW-13): only a sign-out, a conversation gone or the messages switched off end the asking; a 503
+      // only a sign-out, a conversation gone or the messages switched off end the asking; a 503
       // of a database away for a moment (its page, or busy) asks again later, longer after each failure in a row
       if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) { pm.live = 0; clearTimeout(pm.timer); }
       else if (err.status === 503) {

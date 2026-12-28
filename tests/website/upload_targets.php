@@ -6,6 +6,7 @@
 // shared servers (their workers link the files to the lead's). lib/map_files.php and pages/map-packages.php with the
 // exchange folders of the servers in the temporary directory; the whole way with two real workers is the fixture's.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/map_files.php';
 require __DIR__ . '/../../website/pages/map-packages.php';
 
@@ -46,11 +47,6 @@ function csrf_field(): string { return '<input type="hidden" name="csrf" value="
 function local_challenge(string $run): string { $GLOBALS['runs'][] = $run; return 'n' . count($GLOBALS['runs']); }
 function server_id(): int { return $GLOBALS['sid']; }
 function count_label(int $n, string $a, string $b, string $c, string $d, string $e): string { return $n . ' ' . ($n === 1 ? $a : $b); }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    echo "[ OK ] $what\n";
-}
 function form(array $sids): string
 {
     ob_start();

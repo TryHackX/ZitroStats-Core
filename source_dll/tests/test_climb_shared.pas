@@ -20,54 +20,18 @@ program test_climb_shared;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, mysqlwire;
+  SysUtils, Classes, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, mysqlwire, zs_testkit;
 
 const
   SID_A = 7791;
   SID_B = 7792;
 
 var
-  Failures: Integer = 0;
   CurTick: LongInt = 0;
   C: TMyConnection;
   { the events pushed to each engine (Settle waits until it processed them) }
   Pushes: array[0..1] of LongInt;
   Engines: array[0..1] of TZSEngine;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(Dir + PathDelim + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := Dir + PathDelim + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 function Slot(E: TZSEngine): LongInt;
 begin

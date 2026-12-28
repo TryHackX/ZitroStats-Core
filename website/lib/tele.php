@@ -1,10 +1,10 @@
 <?php
-// 7.13.0: the teleports and launch pads of the climb maps (.backups/tele/PLAN-TELE.md 3.1-3.14). A version of the
+// the teleports and launch pads of the climb maps. A version of the
 // objects of a map is a row of zs_web_tele_sets (tools/tele.sql): a draft, a member's proposal (with its request of
 // kind tele or telefix), the published version (a change is a new row) and the ones before it. The published version
 // goes to the game as a decision tele_set with its text in payload; the library keeps it in its own file. The shapes
 // are checked here as the library checks them, and more: no two shapes may meet, and the map holds them. The editor is
-// assets/tele-editor.js, its requests pages/tele.php. Without the table the site works as 7.12.
+// assets/tele-editor.js, its requests pages/tele.php. Without the table the site has none of this.
 declare(strict_types=1);
 
 const TELE_MAX_TUNNELS = 26;
@@ -14,9 +14,6 @@ const TELE_MAX_VERTS = 32;
 const TELE_MAP_MARGIN = 512;
 const TELE_MAX_COORD = 1000000;
 const TELE_NOTE_MAX = 500;
-// the letters of the tunnels in the order the editor gives them: P last, as a two-way P would be named P1 and P2 like
-// the first two pads
-const TELE_LETTERS = 'ABCDEFGHIJKLMNOQRSTUVWXYZP';
 const TELE_COLORS = ['#e4572e', '#17bebb', '#ffc914', '#76b041', '#9b5de5', '#f15bb5', '#00bbf9', '#fb8500', '#c0c0c0', '#ff595e',
     '#8ac926', '#4361ee'];
 
@@ -33,7 +30,7 @@ function tele_ready(): bool
     return $ok;
 }
 
-// the game reads a set from its decision (the column payload: the library of 7.13.0 or tools/tele.sql adds it)
+// the game reads a set from its decision (the column payload: the library or tools/tele.sql adds it)
 function tele_game_ready(): bool
 {
     static $ok;
@@ -145,11 +142,16 @@ function tele_poly_inside(array $p, float $x, float $y): bool
     return $in;
 }
 
-// the corners of a rectangle or a polygon (none of a circle)
+// the corners of a rectangle or a polygon (none of a circle). A rectangle turned by a degrees, counter-clockwise about its
+// middle, has its corners to one tenth: the game gets them as a polygon
 function tele_shape_pts(array $s): array
 {
-    if ($s['type'] === 'rect') return [[$s['x'], $s['y']], [$s['x'] + $s['w'], $s['y']], [$s['x'] + $s['w'], $s['y'] + $s['h']], [$s['x'], $s['y'] + $s['h']]];
-    return $s['type'] === 'poly' ? $s['pts'] : [];
+    if ($s['type'] !== 'rect') return $s['type'] === 'poly' ? $s['pts'] : [];
+    $pts = [[$s['x'], $s['y']], [$s['x'] + $s['w'], $s['y']], [$s['x'] + $s['w'], $s['y'] + $s['h']], [$s['x'], $s['y'] + $s['h']]];
+    if (empty($s['a'])) return $pts;
+    [$cx, $cy, $cos, $sin] = [$s['x'] + $s['w'] / 2, $s['y'] + $s['h'] / 2, cos(deg2rad($s['a'])), sin(deg2rad($s['a']))];
+    return array_map(static fn(array $p): array => [round($cx + ($p[0] - $cx) * $cos + ($p[1] - $cy) * $sin, 1),
+        round($cy - ($p[0] - $cx) * $sin + ($p[1] - $cy) * $cos, 1)], $pts);
 }
 
 // [x0, y0, x1, y1]
@@ -207,8 +209,10 @@ function tele_shape($s, string $what, array &$err): ?array
         $y = $c($s['y'] ?? null);
         $w = tele_num($s['w'] ?? null, 8, 4096);
         $h = tele_num($s['h'] ?? null, 8, 4096);
-        if ($x !== null && $y !== null && $w !== null && $h !== null) {
-            return ['type' => 'rect', 'x' => $x, 'y' => $y, 'w' => $w, 'h' => $h, 'square' => ($s['square'] ?? false) === true && $w == $h];
+        $a = tele_num($s['a'] ?? 0, 0, 359.9);
+        if ($x !== null && $y !== null && $w !== null && $h !== null && $a !== null) {
+            return ['type' => 'rect', 'x' => $x, 'y' => $y, 'w' => $w, 'h' => $h, 'square' => ($s['square'] ?? false) === true && $w == $h]
+                + ($a > 0 ? ['a' => $a] : []);
         }
         $err[] = t('tl_err_rect', $what);
         return null;
@@ -250,7 +254,7 @@ function tele_point($p, string $what, array &$err): ?array
     return null;
 }
 
-// The set of the editor (JSON v2 of PLAN-TELE.md 3.2; v1: tunnels with "mode" and without flag or speed) checked and
+// The set of the editor (JSON v2; v1: tunnels with "mode" and without flag or speed) checked and
 // put in order: the set, or null with the reasons in $err. $bounds [x0, y0, x1, y1] of the map: every shape and exit
 // lies within TELE_MAP_MARGIN of them.
 function tele_clean($in, array &$err, ?array $bounds = null): ?array
@@ -321,12 +325,12 @@ function tele_clean($in, array &$err, ?array $bounds = null): ?array
         $seen[$id] = true;
         $mode = in_array($p['mode'] ?? 'set', ['set', 'mul', 'boost'], true) ? ($p['mode'] ?? 'set') : 'set';
         $mul = $mode === 'mul';
-        // 7.16.0: a boost zone multiplies the whole speed, across (kx) and up and down (ky); it has no angle
+        // a boost zone multiplies the whole speed, across (kx) and up and down (ky); it has no angle
         $boost = $mode === 'boost';
         $angle = $boost ? 0 : tele_num($p['angle'] ?? null, 0, 359, 0);
         $value = $boost ? tele_num($p['kx'] ?? null, 0, 4) : ($mul ? tele_num($p['k'] ?? null, 0, 4) : tele_num($p['power'] ?? null, 0.5, 11));
         $valueY = $boost ? tele_num($p['ky'] ?? null, 0, 4) : 0;
-        // 7.17.0: a part of a boost may work one way only (dx left/right, dy up/down); kept only when it is not "any"
+        // a part of a boost may work one way only (dx left/right, dy up/down); kept only when it is not "any"
         $dx = $boost ? $pick($p['dx'] ?? null, ['any', 'left', 'right']) : 'any';
         $dy = $boost ? $pick($p['dy'] ?? null, ['any', 'up', 'down']) : 'any';
         $arm = array_key_exists('arm', $p) ? tele_num($p['arm'], 0, 5) : 1.0;
@@ -374,16 +378,17 @@ function tele_fmt(float $v): string
 function tele_shape_text(array $s): string
 {
     if ($s['type'] === 'circle') return 'c,' . tele_fmt($s['x']) . ',' . tele_fmt($s['y']) . ',' . tele_fmt($s['r']);
-    if ($s['type'] === 'rect') return 'r,' . tele_fmt($s['x']) . ',' . tele_fmt($s['y']) . ',' . tele_fmt($s['w']) . ',' . tele_fmt($s['h']);
-    $parts = ['p', (string) count($s['pts'])];
-    foreach ($s['pts'] as $p) {
+    if ($s['type'] === 'rect' && empty($s['a'])) return 'r,' . tele_fmt($s['x']) . ',' . tele_fmt($s['y']) . ',' . tele_fmt($s['w']) . ',' . tele_fmt($s['h']);
+    $pts = tele_shape_pts($s);
+    $parts = ['p', (string) count($pts)];
+    foreach ($pts as $p) {
         $parts[] = tele_fmt($p[0]);
         $parts[] = tele_fmt($p[1]);
     }
     return implode(',', $parts);
 }
 
-// The text the library reads (PLAN-TELE.md 3.2 with the protection of v2.1 #10): v2;<id>;<geo>; then one segment a
+// The text the library reads: v2;<id>;<geo>; then one segment a
 // direction of a tunnel (T) or a pad (P). Only numbers and the letters of the codes: nothing a member wrote.
 function tele_game_text(array $set, int $id, string $geo): string
 {
@@ -402,7 +407,7 @@ function tele_game_text(array $set, int $id, string $geo): string
     foreach ($set['pads'] as $p) {
         if ($p['mode'] === 'boost') {
             // b: the multipliers across and up and down in tenths, in the places of the angle and the value
-            // 7.17.0: the ways after the b ("bau": across any, up only) when a part works one way only
+            // the ways after the b ("bau": across any, up only) when a part works one way only
             $ways = ($p['dx'] ?? 'any') === 'any' && ($p['dy'] ?? 'any') === 'any' ? ''
                 : ['any' => 'a', 'left' => 'l', 'right' => 'r'][$p['dx'] ?? 'any'] . ['any' => 'a', 'up' => 'u', 'down' => 'd'][$p['dy'] ?? 'any'];
             $seg[] = implode(',', array_merge(['P', $p['id']], $code($p), ['b' . $ways, (string) (int) round($p['kx'] * 10),
@@ -590,7 +595,7 @@ function tele_owner(): ?string
 }
 
 // a version the viewer may open: a published one (and its history) for all; a draft, proposal or rejection for its
-// member and the admins (3.11)
+// member and the admins
 function tele_can_view(array $r): bool
 {
     if (in_array($r['state'], ['published', 'superseded'], true) && $r['owner_hex'] === null) return true;
@@ -610,7 +615,7 @@ function tele_versions(int $sid, string $map): array
 {
     // the objects work without the tables of the community, where the requests are
     $asked = requests_ready();
-    $rows = rows('SELECT s.id, s.state, s.based_on, s.tunnels, s.pads, s.admin, s.created, s.published, s.note, s.request_id, HEX(s.owner) AS owner_hex, '
+    $rows = rows('SELECT s.id, s.state, s.tunnels, s.pads, s.admin, s.created, s.published, s.note, s.request_id, HEX(s.owner) AS owner_hex, '
         . ($asked ? 'r.reason' : "'' AS reason") . ' FROM zs_web_tele_sets s ' . ($asked ? 'LEFT JOIN zs_web_requests r ON r.id = s.request_id ' : '')
         . 'WHERE s.server_id = ? AND s.map_name = ? ORDER BY s.id DESC LIMIT 200', [$sid, $map]);
     $me = tele_owner();
@@ -636,7 +641,7 @@ function tele_versions(int $sid, string $map): array
             // an old rejection wrote its reason over the member's words
             'note' => ($admin || $mine) && ($reason === '' || $r['note'] !== $reason) ? (string) $r['note'] : '', 'reason' => $reason,
             'mine' => $mine, 'canEdit' => $r['state'] === 'draft' && ($admin ? $r['owner_hex'] === null : $mine),
-            'request' => $admin ? (int) $r['request_id'] : 0, 'basedOn' => (int) $r['based_on']];
+            'request' => $admin ? (int) $r['request_id'] : 0];
     }
     return $out;
 }
@@ -698,7 +703,7 @@ function tele_save_draft(int $sid, string $map, array $set, int $id): int
     });
 }
 
-// a member's own draft removed
+// a member's own draft removed, or the admins' one
 function tele_delete_draft(int $sid, int $id): string
 {
     $admin = is_admin();
@@ -709,7 +714,7 @@ function tele_delete_draft(int $sid, int $id): string
     return t('tl_draft_deleted');
 }
 
-// A member's request (3.10): "this map has teleports" (tele, a proposal optional) or "fix the teleports" (telefix, with
+// A member's request: "this map has teleports" (tele, a proposal optional) or "fix the teleports" (telefix, with
 // a proposal and words). A second request of a map is a vote for the open one; every proposal is a row of its own.
 // The daily and the open limit count both kinds together (v2.1 #8).
 function tele_propose(int $sid, string $map, string $kind, array $set, string $note): string
@@ -766,7 +771,7 @@ function tele_request_closed(int $request, string $state, ?string $owner = null)
         array_merge([$state === 'rejected' ? 'rejected' : 'superseded', $request], $owner !== null ? [$owner] : []));
 }
 
-// The admin publishes a set (3.9, 3.14): a new row, the one before superseded, the decision for the game with the text,
+// The admin publishes a set: a new row, the one before superseded, the decision for the game with the text,
 // the open requests of the map closed as approved (their members are told). $basedOn: the published version the editor
 // started from (another one meanwhile: a refusal). Optional: the reset of the map's statistics (the climb times and
 // runs stay) and its minimum time.
@@ -904,13 +909,13 @@ function tele_map_button(int $sid, string $map): string
         . site_icon('tele') . h($label) . '</button>';
 }
 
-// the words of the editor (lang_7130.php)
+// the words of the editor (lang_teleports.php)
 function tele_editor_labels(int $sid): array
 {
-    $keys = ['title', 'close', 'add_tunnel', 'add_pad', 'shape', 'shape_new', 'sh_circle', 'sh_square', 'sh_rect', 'sh_poly', 'undo', 'redo', 'grid', 'grid_off',
+    $keys = ['title', 'close', 'add_tunnel', 'add_pad', 'shape', 'shape_new', 'sh_circle', 'sh_square', 'sh_rect', 'sh_poly', 'undo', 'redo', 'grid', 'grid_off', 'magnet',
         'objects', 'none', 'loading', 'load_failed', 'retry', 'open_failed', 'tunnel', 'pad', 'boost', 'way', 'way1', 'way2', 'trigger', 'trig_auto', 'trig_key', 'flag', 'flag_any', 'flag_noflag', 'flag_flag',
         'speed', 'speed_hint', 'arm', 'arm_hint', 'color', 'mode', 'mode_set', 'mode_mul', 'angle', 'power', 'mul', 'mul_hint', 'exit', 'entry', 'entry2', 'exit2',
-        'x', 'y', 'w', 'h', 'r', 'pts', 'pts_hint', 'duplicate', 'delete', 'delete_q', 'way_off_q', 'save', 'propose', 'publish', 'switch_off', 'switch_off_q',
+        'x', 'y', 'w', 'h', 'r', 'turn', 'pts', 'pts_hint', 'duplicate', 'delete', 'delete_q', 'way_off_q', 'save', 'propose', 'publish', 'switch_off', 'switch_off_q',
         'why_errors', 'why_empty', 'why_server', 'history', 'load', 'load_q', 'reject', 'reject_reason', 'del_draft', 'st_draft', 'st_proposed', 'st_published', 'st_superseded', 'st_rejected',
         'kind', 'kind_tele', 'kind_telefix', 'note', 'note_hint', 'send', 'cancel', 'pub_title', 'pub_added', 'pub_changed', 'pub_removed', 'pub_same',
         'pub_reset', 'pub_reset_hint', 'pub_min', 'pub_min_hint', 'pub_go', 'geo_bar', 'published_n', 'published_none', 'note_is', 'reason_is', 'errors', 'warnings',

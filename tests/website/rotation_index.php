@@ -47,7 +47,7 @@ require $site . '/lib/servers.php';
 require $site . '/lib/rotation.php';
 require $site . '/lib/requests.php';
 // the one function of the pages under test
-$src = aft_source($site . '/pages/public.php');
+$src = aft_source($site . '/pages/map.php');
 $from = strpos($src, 'function map_file_source(');
 eval(substr($src, $from, strpos($src, "\n}\n", $from) + 3 - $from));
 

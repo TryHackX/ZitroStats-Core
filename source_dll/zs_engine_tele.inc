@@ -1,4 +1,4 @@
-{ 7.13.0: the tunnels and launch pads of the climb maps (zs_tele, .backups/tele/PLAN-TELE.md). The sets come from
+{ the tunnels and launch pads of the climb maps (zs_tele). The sets come from
   the website as decisions (tele_set with the text of the set in payload, tele_off, tele_on) and stay in
   data/climb-teles.txt with their older versions; the set of the map that runs goes to the game thread. The events
   of a run (CL_TELE, CL_TELE_DONE) are kept with it and excuse its jumps in the checks of its tape; the counters of

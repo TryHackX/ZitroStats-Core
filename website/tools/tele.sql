@@ -1,4 +1,4 @@
--- ZitroStats 7.13.0: the teleports and launch pads of the climb maps.
+-- the teleports and launch pads of the climb maps.
 -- The owner of the database runs this (install.py installs it); the website account gets per-table rights.
 -- A set is one version of the objects of a map: a member's draft or proposal, the published version (never changed:
 -- a change is a new row) and the ones before it. The game gets a published set as a row of zs_climb_decisions
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS zs_web_tele_sets (
   KEY by_request (request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- The text of a set in the decision for the game. The game adds the column itself when it starts (7.13.0); here for
+-- The text of a set in the decision for the game. The game adds the column itself when it starts; here for
 -- a database where the game made the table before that. Nothing when the table is not there yet.
 SET @zs_sql=IF(NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_climb_decisions')
   OR EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_climb_decisions' AND column_name='payload'),

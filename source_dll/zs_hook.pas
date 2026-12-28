@@ -134,29 +134,6 @@ const
   FR_NET = -$80;
   FR_VEL = -$1C;
   STUB_SIZE = 64;
-  BULLET_STEP = 88;
-  BL_STYLE = 1;
-  BL_OWNER = 4;
-  BL_WEAPON = 5;
-  BL_INITIAL = 48;
-  BL_STARTUP = 56;
-  SPRITE_STEP = $C218;
-  SP_NUM = 4;
-  SP_ONGROUND = 6;
-  SP_POSITION = 94;
-  { styles and weapon numbers of the classification }
-  ST_PLAIN = 1;
-  ST_FRAG = 2;
-  ST_SHOTGUN = 3;
-  ST_M79 = 4;
-  ST_FLAME = 5;
-  ST_ARROW = 7;
-  ST_FLAMEARROW = 8;
-  ST_CLUSTERNADE = 9;
-  ST_KNIFE = 11;
-  ST_LAW = 12;
-  ST_THROWNKNIFE = 13;
-  ST_M2 = 14;
   WN_CHAINSAW = 12;
 
 var
@@ -164,7 +141,6 @@ var
   Installed: Boolean = False;
   Failed: Boolean = False;
   Why: AnsiString = 'not installed';
-  AddrCB: PtrUInt = 0;
   AddrPatch: PtrUInt = 0;
   Saved: array[0..MID_PATCH - 1] of Byte;
   Stub: PByte = nil;
@@ -206,7 +182,7 @@ begin
     i := PLongInt(Frame + PtrUInt(PtrInt(FR_INDEX)))^;
     if (i < 1) or (i > 254) then
       Exit;
-    Rec := BulletRec0 + PtrUInt(i) * BULLET_STEP;
+    Rec := BulletRec0 + PtrUInt(i) * BL_STEP;
     Style := PByte(Rec + BL_STYLE)^;
     W := PByte(Rec + BL_WEAPON)^;
     Owner := PByte(Rec + BL_OWNER)^;
@@ -461,7 +437,7 @@ end;
 
 function LocateCB: Boolean;
 var
-  T, Sig, k: PtrUInt;
+  T, AddrCB, Sig, k: PtrUInt;
   Hits2, j: LongInt;
   p: PByte;
 begin

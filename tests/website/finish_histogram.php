@@ -2,7 +2,8 @@
 declare(strict_types=1);
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/lib/charts.php';
+require __DIR__ . '/../../website/lib/climb_history.php';
 
 function cfg(string $key, $fallback = null) { return $fallback; }
 // no database here: the route numbers come from the finish times alone

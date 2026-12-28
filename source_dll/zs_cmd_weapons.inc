@@ -36,7 +36,7 @@ const
     (Aliases: ' dmgperkill dpk '; Header: 'Dmg/Kill'; Fmt: mfInt; Asc: True),
     (Aliases: ' dmgperdeath dpd '; Header: 'Dmg/Death'; Fmt: mfInt; Asc: False),
     (Aliases: ' kdmgratio kdmg '; Header: 'KDmgRatio'; Fmt: mfDec2; Asc: True),                        { 33 }
-    { [Bridges] (5.6): the hits and kills measured from where and when their bullet was made }
+    { [Bridges]: the hits and kills measured from where and when their bullet was made }
     (Aliases: ' longesthit longhit '; Header: 'LongHit'; Fmt: mfMeters; Asc: False),
     (Aliases: ' hitdist avghitdist '; Header: 'HitDist'; Fmt: mfMeters; Asc: False),                   { 35 }
     (Aliases: ' hitair avghitair hitflight '; Header: 'HitAir'; Fmt: mfSec; Asc: False),
@@ -51,6 +51,12 @@ const
   { !serverweapons: weapon, kills, share of all kills, share of the picks of its group, shots, hits,
     Acc%, HS%, damage out and time - at most 85 of LINE_W }
   SERVER_WEAPON_COLS: array[0..9] of LongInt = (17, 7, 7, 8, 7, 7, 8, 8, 8, 9);
+  { the weapon duels of the server, a map or a player: place, the two weapons, duels, the wins of each
+    and the verdict - at most 85 of LINE_W }
+  DUEL_COLS: array[0..5] of LongInt = (5, 24, 8, 16, 16, 16);
+  { one weapon against the others: opponent, kills, deaths, win rate, its 95% range, ratio and the
+    edge - at most 77 of LINE_W }
+  WEAPON_DUEL_COLS: array[0..6] of LongInt = (18, 8, 8, 10, 11, 8, 14);
 
 { the weapons of one account added to the totals }
 procedure AddWeaponTotals(var T: array of TWeaponTotals; const P: TPlayerProfile);
@@ -109,7 +115,7 @@ type
 const
   { The views of the whole server add up every account: 239 ms with 50 000 of them. For a player
     they use the sums of up to this long ago (the server console and the export add them up anew),
-    so a few players and admins asking again and again keep the engine thread no longer. }
+    so a few players and admins asking again and again do not hold the engine thread. }
   SUMS_MAX_AGE_MS = 10000;
 
 var
@@ -623,10 +629,7 @@ begin
       TimeText := FormatDurationShort(V.Time)
     else
       TimeText := '-';
-    if V.Longest > 0 then
-      Longest := FloatStr(V.Longest, 1) + 'm'
-    else
-      Longest := '-';
+    Longest := MetersText(V.Longest);
     if Mine then
       Longest := Longest + ' <YOU>';
     Row(E, Slot, [IntToStr(k + 1), Copy(P^.ActiveName, 1, C[1] - 1), Num(V.Kills), Num(V.Deaths), KDText,
@@ -971,10 +974,7 @@ begin
   Section(E, Slot, 'Server-wide for this weapon', W);
   DistanceRows(E, Slot, G.DistBucket);
   Cells := nil;
-  if G.KillDistCount > 0 then
-    PushCell(Cells, 'Avg Kill Dist: ' + FloatStr(G.KillDistSum / G.KillDistCount, 1) + 'm')
-  else
-    PushCell(Cells, 'Avg Kill Dist: -');
+  PushCell(Cells, 'Avg Kill Dist: ' + AvgMetersText(G.KillDistSum, G.KillDistCount));
   PushCell(Cells, 'Avg TTK: ' + MetricText(mfSec, SafeDivD(G.TTKSumTicks, G.TTKCount) / TICKS_PER_SECOND));
   { the vest is a bonus: a server without bonuses has no vest kills }
   if G.VestKills > 0 then
@@ -1041,15 +1041,12 @@ begin
     Buckets[k] := WS.DistBucket[k];
   DistanceRows(E, Slot, Buckets);
   Cells := nil;
-  if WS.KillDistCount > 0 then
-    PushCell(Cells, 'Avg Kill Dist: ' + FloatStr(WS.KillDistSum / WS.KillDistCount, 1) + 'm')
-  else
-    PushCell(Cells, 'Avg Kill Dist: -');
+  PushCell(Cells, 'Avg Kill Dist: ' + AvgMetersText(WS.KillDistSum, WS.KillDistCount));
   PushCell(Cells, 'Avg TTK: ' + MetricText(mfSec, SafeDivD(WS.TTKSumTicks, WS.TTKCount) / TICKS_PER_SECOND));
   { the vest is a bonus: a server without bonuses has no vest kills }
   if WS.VestKills > 0 then
     PushCell(Cells, 'Vest kills: ' + Num(WS.VestKills));
-  { [Bridges] (5.6): the hits and kills measured from where and when their bullet was made }
+  { [Bridges]: the hits and kills measured from where and when their bullet was made }
   if SlotHitMeasured(S) and (WS.HitDistCount > 0) then
   begin
     PushCell(Cells, 'Longest Hit: ' + MetersText(WS.LongestHit));
@@ -1334,11 +1331,8 @@ begin
   if ZoneClassifiableStyle(Wep) or (T.Headshots > 0) then
     PushCell(Cells, Format('Headshots: %s (%s)', [Num(T.Headshots), ShareOrDash(T.Headshots, T.Hits)]));
   PushCell(Cells, 'Hits/Kill: ' + RatioOrDash(T.Hits, T.Kills, 2));
-  if T.Longest > 0 then
-    PushCell(Cells, 'Longest: ' + FloatStr(T.Longest, 1) + 'm')
-  else
-    PushCell(Cells, 'Longest: -');
-  { [Bridges] (5.6): the hits and kills measured from where and when their bullet was made (counted while
+  PushCell(Cells, 'Longest: ' + MetersText(T.Longest));
+  { [Bridges]: the hits and kills measured from where and when their bullet was made (counted while
     the server is read: nothing to show on a server without it) }
   if SlotHitMeasured(S) and (T.HitDistCount > 0) then
   begin
@@ -1379,7 +1373,7 @@ const
   SERVER_WCOLS: array[0..8] of TWeaponCol = (wcKills, wcShare, wcPickShare, wcShots, wcHits, wcAcc, wcHS, wcDmg, wcTime);
 
 { the metrics of the server record - the picks at the spawn: an account has no such values of its own.
-  7.7.0: kill distances, times to kill and vest kills are the account's own too (as !wep shows them). }
+  Kill distances, times to kill and vest kills are the account's own too (as !wep shows them). }
 function ServerOnlyWeaponMetric(Id: LongInt): Boolean;
 begin
   case Id of
@@ -1412,7 +1406,7 @@ begin
   Result.HitAirCount := P.Weapons[S].HitAirCount;
   Result.KillAirTicks := P.Weapons[S].KillAirTicks;
   Result.KillAirCount := P.Weapons[S].KillAirCount;
-  { 7.7.0: the account's own kill distances, times to kill and vest kills (kept since 5.5, !wep) }
+  { the account's own kill distances, times to kill and vest kills (kept since 5.5, !wep) }
   Result.Own := True;
   Result.KillDistSum := P.Weapons[S].KillDistSum;
   Result.KillDistCount := P.Weapons[S].KillDistCount;
@@ -1771,7 +1765,7 @@ var
   Shared: TPlayerProfile;
   Note: AnsiString;
   V: TWeaponView;
-  Why, Tail, HitsText, Longest, KillsShot: AnsiString;
+  Why, Tail, HitsText, KillsShot: AnsiString;
 begin
   if (Rest = '') or SameText(Rest, 'help') then
   begin
@@ -1785,11 +1779,6 @@ begin
     Exit;
   end;
   S := WepSlot(Wep);
-  if S < 0 then
-  begin
-    Out(E, Slot, WeaponProblem(Rest, '!wep'), CLR_BAD);
-    Exit;
-  end;
   if not E.DB.Valid(Idx) then
   begin
     if (Slot < 1) and (Tail = '') then
@@ -1823,12 +1812,8 @@ begin
         ZoneEst(P^.Weapons[S].HitsUnknown, P^.Weapons[S].Headshots, P^.Weapons[S].HitsBody, P^.Weapons[S].HitsLegs)]),
       Format('Body: %s (%s)', [Num(P^.Weapons[S].HitsBody), ShareOrDash(P^.Weapons[S].HitsBody, V.Hits)]),
       Format('Legs: %s (%s)', [Num(P^.Weapons[S].HitsLegs), ShareOrDash(P^.Weapons[S].HitsLegs, V.Hits)])], COLS3, CLR_SHOOTING);
-  if V.Longest > 0 then
-    Longest := FloatStr(V.Longest, 1) + 'm'
-  else
-    Longest := '-';
   Row(E, Slot, ['Avg Dmg/Hit: ' + PerUnit(V.Damage, V.Hits, 1, ' HP'), 'HS Lethality: ' + ShareOrDash(V.HSKills, V.Headshots),
-    'Longest Kill: ' + Longest], COLS3, WHITE);
+    'Longest Kill: ' + MetersText(V.Longest)], COLS3, WHITE);
   { a kill per shot needs shots of their own: the guns and the explosives, not the melee weapons
     (the knife kills by stabs as well as by its throws), the fuel of the flamer or the stationary gun }
   if CountsForAccuracy(Wep) or IsExplosiveWeapon(Wep) then
@@ -1972,7 +1957,7 @@ begin
   end;
 end;
 
-{ 7.9.0 (audit CMD-17): a weapon against itself (AK vs AK: every such kill is a duel won and lost by the same weapon)
+{ a weapon against itself (AK vs AK: every such kill is a duel won and lost by the same weapon)
   has no winner - sorted by the duels among the others, after all of them by wins, losses or the win rate }
 procedure MirrorSortKeys(Row, Duels, Sort: LongInt; Asc: Boolean);
 begin
@@ -1994,10 +1979,6 @@ procedure MatchupList(E: TZSEngine; Slot: LongInt; MU: PMatchupTable; S: LongInt
   Page, Kind: LongInt; const Key: AnsiString; Sort: LongInt; Asc: Boolean; const SortText: AnsiString);
 const
   W = LINE_W;
-  { place, the two weapons, duels, the wins of each and the verdict: at most 85 of LINE_W }
-  CR: array[0..5] of LongInt = (5, 24, 8, 16, 16, 16);
-  { opponent, kills, deaths, win rate, its 95% range, ratio and the edge: at most 77 of LINE_W }
-  CW: array[0..6] of LongInt = (18, 8, 8, 10, 11, 8, 14);
 var
   k, j, n, Won, Lost, Total, Color, PerPage, Pages, First, Last: LongInt;
   A, B: array of LongInt;
@@ -2013,7 +1994,7 @@ begin
     SetLength(A, WSLOT_COUNT * WSLOT_COUNT);
     SetLength(B, WSLOT_COUNT * WSLOT_COUNT);
     n := 0;
-    { 7.9.0 (audit CMD-17): a weapon against itself is a row of its own }
+    { a weapon against itself is a row of its own }
     for k := 0 to WSLOT_COUNT - 1 do
       for j := k to WSLOT_COUNT - 1 do
         if ((j = k) and (MU^[k, k] > 0)) or ((j <> k) and (MU^[k, j] + MU^[j, k] > 0)) then
@@ -2032,7 +2013,7 @@ begin
     First := (Page - 1) * PerPage;
     Last := Min(n, First + PerPage) - 1;
     Header(E, Slot, Format('Weapon Matchups%s: Top Rivalries%s [Page %d/%d] (%d)', [Where, SortText, Page, Pages, n]), W);
-    Row(E, Slot, ['#', 'Duel Rivalry', 'Duels', 'A Wins', 'B Wins', 'Verdict'], CR, CLR_SUBHEADER);
+    Row(E, Slot, ['#', 'Duel Rivalry', 'Duels', 'A Wins', 'B Wins', 'Verdict'], DUEL_COLS, CLR_SUBHEADER);
     Rule(E, Slot, W);
     PrepareSort(n, 2);
     for k := 0 to n - 1 do
@@ -2047,7 +2028,7 @@ begin
       if A[j] = B[j] then
       begin
         Row(E, Slot, [IntToStr(k + 1), SlotShortName(A[j]) + ' vs ' + SlotShortName(A[j]), Num(MU^[A[j], A[j]]), '-', '-',
-          'same weapon'], CR, CLR_SHOOTING);
+          'same weapon'], DUEL_COLS, CLR_SHOOTING);
         Continue;
       end;
       Won := MU^[A[j], B[j]];
@@ -2063,7 +2044,8 @@ begin
       else
         Edge := 'even';
       Row(E, Slot, [IntToStr(k + 1), SlotShortName(A[j]) + ' vs ' + SlotShortName(B[j]), Num(Total),
-        Format('%s (%s)', [Num(Won), Pct(Won, Total)]), Format('%s (%s)', [Num(Lost), Pct(Lost, Total)]), Edge], CR, CLR_SHOOTING);
+        Format('%s (%s)', [Num(Won), Pct(Won, Total)]), Format('%s (%s)', [Num(Lost), Pct(Lost, Total)]), Edge],
+        DUEL_COLS, CLR_SHOOTING);
     end;
     Out(E, Slot, 'A weapon is favored only when its 95% win-rate range stays above 50%.', CLR_HINT);
     Out(E, Slot, More, CLR_HINT);
@@ -2099,7 +2081,8 @@ begin
   First := (Page - 1) * PerPage;
   Last := Min(n, First + PerPage) - 1;
   Header(E, Slot, Format('Matchups: %s%s%s [Page %d/%d]', [SlotName(S), Where, SortText, Page, Pages]), W);
-  Row(E, Slot, ['Opponent Weapon', 'Kills', 'Deaths', 'Win Rate', '95% Range', 'Ratio', 'Matchup Edge'], CW, CLR_SUBHEADER);
+  Row(E, Slot, ['Opponent Weapon', 'Kills', 'Deaths', 'Win Rate', '95% Range', 'Ratio', 'Matchup Edge'],
+    WEAPON_DUEL_COLS, CLR_SUBHEADER);
   Rule(E, Slot, W);
   for k := First to Last do
   begin
@@ -2107,7 +2090,8 @@ begin
     if j = S then
     begin
       { each kill of the weapon against itself is a kill and a death of it }
-      Row(E, Slot, [SlotName(j), Num(MU^[S, S]), Num(MU^[S, S]), '-', '-', '-', 'same weapon'], CW, CLR_OTHER_ROW);
+      Row(E, Slot, [SlotName(j), Num(MU^[S, S]), Num(MU^[S, S]), '-', '-', '-', 'same weapon'], WEAPON_DUEL_COLS,
+        CLR_OTHER_ROW);
       Continue;
     end;
     Won := MU^[S, j];
@@ -2115,7 +2099,7 @@ begin
     Total := Won + Lost;
     Edge := MatchupEdge(Won, Total, Color);
     Row(E, Slot, [SlotName(j), Num(Won), Num(Lost), Pct(Won, Total), WilsonRangeText(Won, Total), FloatStr(Won / Max(1, Lost), 2),
-      Edge], CW, Color);
+      Edge], WEAPON_DUEL_COLS, Color);
   end;
   Out(E, Slot, 'Range: 95% sure the real win rate is inside. Edge only if the range misses 50%.', CLR_HINT);
   PageHint(E, Slot, Page, Pages, 'weapons');

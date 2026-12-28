@@ -6,25 +6,11 @@ program test_store;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix, process,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_legacy;
+  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_legacy, zs_testkit;
 
 const
   SNAP = 'zitrostats.zsdb';
   JOUR = 'zitrostats.journal';
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 procedure MakeProfile(var P: TPlayerProfile; Id: LongInt);
 begin

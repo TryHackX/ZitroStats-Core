@@ -15,28 +15,16 @@ program test_fightlog;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_fight, zs_config, zs_fightlog, mysqlwire;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_fight, zs_config, zs_fightlog, mysqlwire, zs_testkit;
 
 const
   CP = 1250;
   DEATH = 10000;
 
 var
-  Failures: Integer = 0;
   WriteFixtures: Boolean = False;
   FixDir: AnsiString;
   FixCount: LongInt = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function Rec(Kind: LongInt; const Victim, Killer: AnsiString; VictimId, KillerId: LongInt): TLfRecord;
 begin
@@ -614,7 +602,7 @@ begin
   Check('INSERT values: the server, the number, the hex of detail and its length',
     (Pos('(1,77,' + MyDate(Row.AtTime) + ',' + MyStr('ctf_Ash') + ',101,' + MyStr('Alice') + ',102,' + MyStr('Bob') +
       ',1,3,1,1,490,330,', FlRowValues(Row, '1', 77)) = 1)
-    and (Pos(',' + IntToStr(Length(Row.Detail)) + ',0x01', FlRowValues(Row, '1', 77)) > 0));
+    and (Pos(',' + IntToStr(Length(Row.Detail)) + ',X''01', FlRowValues(Row, '1', 77)) > 0));
 end;
 
 function NoneConfirmed(Ctx: Pointer; Id: LongInt): Boolean;

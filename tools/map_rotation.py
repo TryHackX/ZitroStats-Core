@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, read_entry, require
+from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, image_names, inspect_zip, pms, read_entry, require
 # the shared map files of the servers of one machine (Later lives there: a job of the shared files waits too)
 from map_share import PREFIX, Later, Share, write_identity
 from map_share import reason as short_reason
@@ -24,20 +24,24 @@ GAME_WAIT = 600
 # how long the archive of the rotation waits at most while more edits of the list are on their way (seconds)
 BUILD_WAIT = 120
 # the jobs that edit the list or install maps, and the ones that go stale within a minute
-EDITS = ('add', 'remove', 'replace', 'approve', 'install')
+EDITS = ('add', 'remove', 'replace', 'approve', 'install', 'uninstall')
 URGENT = ('say', 'verifymail')
 # a line of the website's chat older than this (seconds) is dropped: after a pause of the worker the game
 # does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
 WEBCHAT_FRESH = 60
 WEBCHAT_PENDING = 64
-# 7.8.0: a message of the website's chat is at most this many lines in the game (the website wraps it at its words),
+# a message of the website's chat is at most this many lines in the game (the website wraps it at its words),
 # each at most WEBCHAT_LINE characters
 WEBCHAT_LINES = 3
 WEBCHAT_LINE = 250
-# 7.8.0: the button of a verification e-mail: the game's answers, and how long the game has to give one (seconds)
+# the button of a verification e-mail: the game's answers, and how long the game has to give one (seconds)
 VERIFY_ANSWERS = ('verified', 'wrong', 'locked', 'expired', 'none', 'unknown', 'busy')
 VERIFY_WAIT = 60
 VERIFY_CODE = re.compile('[A-Za-z0-9]{4,64}')
+# the decisions about a map of an approved package that put it on the server
+INSTALLED = ('rotation', 'files')
+# how long the files of a removed package are kept (days)
+REMOVED_DAYS = 30
 
 
 def digest(data):
@@ -48,14 +52,14 @@ def doc(path, default=None):
     return json.loads(path.read_text(encoding='utf8')) if path.exists() else default
 
 
-def atomic(path, data):
-    fd, name=tempfile.mkstemp(dir=path.parent)
+def atomic(path, data, mode=0o640, prefix=None):
+    fd, name=tempfile.mkstemp(dir=path.parent,prefix=prefix)
     try:
         with os.fdopen(fd,'wb') as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(name,0o640)
+        os.chmod(name,mode)
         os.replace(name,path)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -95,7 +99,6 @@ SUBMISSION_ERRORS = {
     'installed': 'All submitted files are already installed.',
     'pending': 'The same changes are already awaiting review.',
     'conflict': 'A submitted file conflicts with an installed file.',
-    'missing': 'Required map assets are missing.',
 }
 
 
@@ -107,7 +110,7 @@ class Worker:
         self.archive=archive
         self.script=root/'scripts/ZitroStats-Core'
         require(self.script.is_dir() and state!=root and root not in state.parents,'Use a private exchange directory outside the game')
-        for d in ('inbox','reviews','jobs','cache','thumbs'):
+        for d in ('inbox','reviews','jobs','cache','thumbs','removed'):
             (state/d).mkdir(parents=True,exist_ok=True)
         self.files={}
         self.lookup={}
@@ -135,9 +138,9 @@ class Worker:
         self.folder_stamps=stamps
 
     def comparison(self,ref,result):
-        # 7.4.0: a map with a conflicting file stays out, the other maps of the package go on. 7.17.2: a map with a
-        # missing asset waits for a moderator like the others: it goes in without the file only when the moderator saw
-        # the list and chose so (confirm_missing of the approval); 'missing' stays for the reviews of older workers
+        # a map with a conflicting file stays out, the other maps of the package go on. A map with a missing asset waits
+        # for a moderator like the others: it goes in without the file only when the moderator saw the list and chose so
+        # (confirm_missing of the approval)
         usable=[m for m in result['maps'] if not m['conflicts']]
         if not usable: return 'conflict'
         if not {f for m in usable for f in m['files']}.intersection(result['changes']):
@@ -446,6 +449,8 @@ class Worker:
             return
         if action=='install':
             return self.install_copy(job,ref,record)
+        if action=='uninstall':
+            return self.uninstall(job,ref,record,names,rev)
         review=doc(record)
         require(review and action in ('approve','reject'),'Unknown review')
         decision_id=job['id']
@@ -565,7 +570,7 @@ class Worker:
         archive.unlink(missing_ok=True)
 
     def install_copy(self,job,ref,record):
-        """A package a moderator approved on another server of the website (7.4.0): this server checks it as a
+        """A package a moderator approved on another server of the website: this server checks it as a
         new submission, then installs the chosen maps that can go in here, without its rotation. Returns what went
         in and what stayed out (the website words it), with an English summary."""
         review=doc(record)
@@ -590,7 +595,7 @@ class Worker:
         for name,choice in wanted.items():
             m=here.get(name)
             if choice=='skip' or m is None: continue
-            # 7.17.2: a map with a missing asset goes in when the moderator confirmed it for the package
+            # a map with a missing asset goes in when the moderator confirmed it for the package
             if m['conflicts'] or (m['missing'] and job.get('confirm_missing') is not True): left.append(name)
             # a map of the same name with other contents stays: a moderator of this server decides that one
             elif m.get('update') and job.get('confirm_updates') is not True: kept.append(name)
@@ -602,9 +607,141 @@ class Worker:
         if kept: note+='; left out (would replace an installed map): '+', '.join(kept)
         return dict(message=note,installed=list(decisions),left=left,kept=kept)
 
+    def uninstall(self,job,ref,record,names,rev):
+        """The maps of an approved package leave this server, all of them or those job['maps'] names. They leave the
+        rotation first; once the game has loaded the list without them their files go, with the images no map that stays
+        names, and a map the package replaced comes back from its backup. What goes is packed into removed/<ref>.zip before,
+        a package the upload form takes again. These stay: what the package did not bring, what changed since, a map of
+        another approved package, and on the lead what another shared server still has (the lead would take it in again).
+        The decision about each map becomes 'removed', 'back' or 'kept'; a package without a map left is 'removed'."""
+        review=doc(record)
+        require(review,'Unknown review')
+        decisions,gone=review.get('decisions',{}),review.get('removed',{})
+        if gone.get('job')==job['id']: return self.uninstalled(decisions,gone['maps'])
+        require(review['status']=='approved','Only an approved package can be removed')
+        wanted=job.get('maps',list(decisions))
+        require(isinstance(wanted,list),'Invalid map decision')
+        # the servers with shared files that got a copy go before the lead: their job has left their inbox
+        for sid,copy in job.get('after',[]):
+            require(isinstance(sid,int) and bool(TOKEN.fullmatch(copy)),'Invalid submission')
+            if any((self.state.parent/str(sid)/'inbox'/(copy+end)).exists() for end in ('.json','.work')):
+                raise Later('Wait for the other servers of this package')
+        # an edit the game has not loaded yet: an earlier one, or the list without these maps
+        if (doc(self.state/'reload.json',{}) or {}).get('status')=='pending':
+            raise Later('Wait for the game to acknowledge the preceding edit')
+        maps=[m for m in review['maps'] if decisions.get(m['name']) in INSTALLED and m['name'] in wanted and m.get('files')]
+        require(maps,'This package has no maps to remove')
+        brought,previous=set(review['changes']),review.get('previous',{})
+        backups={name:self.state/'cache'/'map-backups'/(sha+'.pms') for name,sha in previous.items()}
+        others=self.approved_maps(ref)
+        mates=[game for _,game in self.share.games()] if self.share.data.get('role')=='lead' else []
+        shared=lambda name: any((game/name).is_file() for game in mates)
+        go,back,kept,leave=[],[],{},set()
+        for m in maps:
+            name=m['files'][0]
+            now=self.own_hash(name)
+            if now is None: leave.add(m['name'].casefold())
+            elif name not in brought: kept[name]='before'
+            elif now==previous.get(name): back.append(name)     # (put back by a removal that was stopped)
+            elif now not in self.digests(review,name): kept[name]='changed'
+            elif name in previous:
+                if backups[name].is_file() and file_hash(backups[name])==previous[name]: back.append(name)
+                else: kept[name]='backup'
+            elif now in others.get(name,()): kept[name]='package'
+            else:
+                leave.add(m['name'].casefold())
+                if shared(name): kept[name]='shared'
+                else: go.append(name)
+        left=[n for n in names if n.casefold() not in leave]
+        if len(left)<len(names):
+            self.change(dict(job,revision=rev),left)
+            raise Later('Wait for the game to acknowledge the preceding edit')
+        images=sorted({f for m in maps for f in m['files'][1:]}&brought)
+        used=self.images_used(set(go),{name:backups[name] for name in back}) if images else ()
+        for name in images:
+            now=self.own_hash(name)
+            if now is None: continue
+            if now not in self.digests(review,name): kept[name]='changed'
+            elif name in used: kept[name]='map'
+            elif shared(name): kept[name]='shared'
+            else: go.append(name)
+        put=[name for name in back if self.own_hash(name)!=previous[name]]
+        for name in go+put:
+            require((self.root/name).parent.resolve()==(self.root/name).parent,'Unsafe installation directory')
+        archive=self.state/'removed'/(ref+'.zip')
+        if go or put: self.pack(archive,go+put)
+        for name in put: atomic(self.root/name,backups[name].read_bytes(),0o644,PREFIX)
+        for name in go: (self.root/name).unlink(missing_ok=True)
+        self.scan()
+        # with what earlier removals of this package took, also one that was stopped (its files are in the archive)
+        went=set(gone.get('files',[]))
+        if archive.is_file():
+            with zipfile.ZipFile(archive) as z: went.update(z.namelist())
+        here=lambda name: (self.root/name).is_file()
+        for m in maps:
+            name=m['files'][0]
+            decisions[m['name']]='back' if name in back else 'kept' if name in kept else 'removed'
+        gone=dict(job=job['id'],at=int(time.time()),maps=[m['name'] for m in maps],files=sorted(n for n in went if not here(n)),
+                  kept={name:why for name,why in {**gone.get('kept',{}),**kept}.items() if here(name)})
+        left=any(choice in INSTALLED for choice in decisions.values())
+        self.save_review(record,dict(review,status='approved' if left else 'removed',decisions=decisions,removed=gone))
+        return self.uninstalled(decisions,gone['maps'])
+
+    @staticmethod
+    def uninstalled(decisions,maps):
+        """The answer to an uninstall: which of its maps went, came back in their earlier version and stayed."""
+        went,back,kept=([name for name in maps if decisions[name]==what] for what in ('removed','back','kept'))
+        return dict(message='Removed: '+', '.join(went),removed=went,back=back,kept=kept)
+
+    @staticmethod
+    def digests(review,name):
+        """The digests of a file of a package: as it was sent, and as it goes in (map_assets.clean_pms)."""
+        return {review['files'][name].get(key) for key in ('sha256','clean_sha256')}
+
+    def own_hash(self,name):
+        path=self.root/name
+        return file_hash(path) if path.is_file() and not path.is_symlink() else None
+
+    def approved_maps(self,ref):
+        """The map files of the approved packages other than ref, with the digests they may have."""
+        found={}
+        for path in (self.state/'reviews').glob('*.json'):
+            other=doc(path,{})
+            if path.stem==ref or other.get('status')!='approved': continue
+            for m in other['maps']:
+                if other.get('decisions',{}).get(m['name']) in INSTALLED and m.get('files'):
+                    found.setdefault(m['files'][0],set()).update(self.digests(other,m['files'][0]))
+        return found
+
+    def images_used(self,without,instead):
+        """The images the maps of this game name: all but the files of without, the files of instead ({name: path}) read
+        in place of theirs."""
+        used=set()
+        for name,path in self.files.items():
+            if not name.startswith('maps/') or name in without: continue
+            self.serve()
+            try: used.update(dependency_files(image_names(instead.get(name,path)),self.lookup)[0])
+            except (FileNotFoundError,ValueError): pass       # no map the game could load
+            except OSError as exc: raise ValueError('No file was removed, this one cannot be read: '+name+' - '+short_reason(exc)) from exc
+        return used
+
+    def pack(self,archive,names):
+        """Files of this game into an archive, with what it held before under other names."""
+        tmp=archive.with_suffix('.tmp')
+        try:
+            with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=1,strict_timestamps=False) as z:
+                for name in names: z.write(self.root/name,name)
+                if archive.is_file():
+                    with zipfile.ZipFile(archive) as old:
+                        for info in old.infolist():
+                            if info.filename not in names: z.writestr(info,old.read(info))
+            os.chmod(tmp,0o640)
+            os.replace(tmp,archive)
+        finally: tmp.unlink(missing_ok=True)
+
     def say(self,job):
-        """A line of the website's chat (7.3.0): a file webchat-<ms>-<id>.txt beside the library (the name, then the
-        text, UTF-8), which says it in the game as "[WWW] Name: text" and deletes the file. 7.8.0: the text is up to
+        """A line of the website's chat: a file webchat-<ms>-<id>.txt beside the library (the name, then the
+        text, UTF-8), which says it in the game as "[WWW] Name: text" and deletes the file. The text is up to
         WEBCHAT_LINES lines ("lines": the website wrapped a longer message at its words), each said on its own; a job
         of an older website has one "text"."""
         name,at=job.get('name'),job.get('at')
@@ -614,7 +751,7 @@ class Worker:
             and all(isinstance(l,str) and l.strip()!='' and len(l)<=WEBCHAT_LINE for l in lines),'Invalid chat line')
         require(not any(ord(c)<32 or 0x7f<=ord(c)<0xa0 or c in '\u2028\u2029' for c in name+''.join(lines)),'Invalid chat line')
         text='\n'.join(lines)
-        # 7.7.0 (audit WWW-08): a line dropped here leaves the reason in the worker's log (never its text): the website
+        # a line dropped here leaves the reason in the worker's log (never its text): the website
         # says only that it handed the line over
         if not isinstance(at,int) or isinstance(at,bool) or time.time()-at>WEBCHAT_FRESH:
             print('Website chat: a line older than %d s was dropped'%WEBCHAT_FRESH,file=sys.stderr,flush=True)
@@ -626,7 +763,7 @@ class Worker:
         atomic(self.script/('webchat-%013d-%s.txt'%(time.time_ns()//1000000,job['id'][:8])),(name+'\n'+text+'\n').encode('utf-8'))
 
     def verifymail(self,job):
-        """The button of a verification e-mail (7.8.0, the website's p=mail&op=verify): mailverify-<job>.txt beside the
+        """The button of a verification e-mail (the website's p=mail&op=verify): mailverify-<job>.txt beside the
         library (the account, the code), which checks the code as /verifyemail does and answers one word of
         VERIFY_ANSWERS in mailverify-<job>.ans. The job waits in the inbox (Later) until the answer comes and leaves
         it as its result; a game that gives none within VERIFY_WAIT seconds (stopped, an older library) gets its
@@ -653,7 +790,12 @@ class Worker:
         raise Later('Wait for the game to check the code')
 
     def forget_answers(self,days=7):
-        """Every check of an e-mail leaves an answer nobody asks for again; the history of the website reads the others."""
+        """Every check of an e-mail leaves an answer nobody asks for again; the history of the website reads the others.
+        The files of a removed package go after REMOVED_DAYS."""
+        for path in (self.state/'removed').glob('*.zip'):
+            try:
+                if path.stat().st_mtime<time.time()-REMOVED_DAYS*86400: path.unlink()
+            except OSError: pass
         limit=time.time()-days*86400
         for path in (self.state/'jobs').glob('*.json'):
             try:

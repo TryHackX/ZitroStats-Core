@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: what two members of one person had of comments, votes, friends, blocks, conversations and reports becomes
+// what two members of one person had of comments, votes, friends, blocks, conversations and reports becomes
 // the new member's when their accounts join (lib/profile_links.php member_rekey_member, both rows there; the old row
 // stays, empty of these). In the transaction of the merge. Never an error of a unique key, nothing deleted comes back:
 // - comments: the author changes; votes: the new member's own vote of a comment stays, its votes on its own comments

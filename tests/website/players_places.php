@@ -25,7 +25,7 @@ function has_table(string $t): bool { return true; }
 function has_column(string $t, string $c): bool { return $c !== 'rank_pos' || $GLOBALS['ranks']; }
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/stats.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/pages/players.php';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $GLOBALS['db']->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, name TEXT, points INT, rank_pos INT, kills INT, deaths INT, last_seen TEXT)');
 // Away was hidden by the game after a long absence, with the most points of all; Late and Early have the same points

@@ -177,7 +177,7 @@ function music_store(string $path, int $size, string $title, bool $uploaded): ar
         try {
             music_save($list);
         } catch (Throwable $e) {
-            // 7.7.0 (audit WWW-16): a list that cannot be written keeps the old one (write_site_file), so the file goes
+            // a list that cannot be written keeps the old one (write_site_file), so the file goes
             // too: no track off the list and outside its limits
             @unlink(music_file($t));
             throw $e;
@@ -186,7 +186,7 @@ function music_store(string $path, int $size, string $title, bool $uploaded): ar
     });
 }
 
-// 7.7.0 (audit WWW-16): the files of the music folder without their track in the list (a stop between the file and
+// the files of the music folder without their track in the list (a stop between the file and
 // the list, or between a removal from the list and its file) go. Called under the lock of the list, where every
 // change of the list is made: a file without its track is no upload under way. A file of the last ten minutes stays,
 // and without a list that reads (none, or a broken one) nothing goes: the files may be all that is left.
@@ -388,7 +388,7 @@ function music_picker(): string
     return $html . '</select></label><div class="music-seek" hidden><span class="music-time" data-music-now>0:00</span>'
         . '<input type="range" min="0" max="1000" step="1" value="0" data-music-seek aria-label="' . h(t('music_seek')) . '">'
         . '<span class="music-time" data-music-length>0:00</span></div>'
-        // 7.6.0: the icon is a button that mutes (inside the label a click on it went on to the slider and turned it down)
+        // the icon is a button that mutes (inside the label a click on it would go on to the slider and turn it down)
         . '<div class="music-volume"><button type="button" class="music-mute" data-music-mute aria-pressed="false" aria-label="' . h(t('music_mute')) . '" title="'
         . h(t('music_mute')) . '" data-label-mute="' . h(t('music_mute')) . '" data-label-unmute="' . h(t('music_unmute')) . '">' . site_icon('volume') . '</button>'
         . '<label><span>' . h(t('music_volume')) . '</span>'

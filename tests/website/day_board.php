@@ -1,11 +1,12 @@
 <?php
-// php tests/website/day_board.php: 7.7.0 (audit WWW-32). The board of the map of the day (pages/public.php
+// php tests/website/day_board.php: 7.7.0 (audit WWW-32). The board of the map of the day (pages/home.php
 // climb_day_card) takes the best run of each account first and then the five fastest, as the game's !today does
 // (ClimbTodayBoard): the 200 fastest runs of the day could all be one player's, and the board showed one line. On a
 // tie of one account's runs its oldest is shown (the game keeps the oldest too). SQLite in memory; MariaDB's
 // "? + INTERVAL 1 DAY" is SQLite's date(?, '+1 day') here.
 declare(strict_types=1);
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/common.inc';
+require __DIR__ . '/../../website/pages/home.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 function rows(string $sql, array $args = []): array
@@ -25,11 +26,6 @@ function player_link(int $id, $name): string { return '<p' . $id . '>'; }
 function run_link(int $id, string $text): string { return '<r' . $id . '>'; }
 function fmt_ms($ms): string { return (string) $ms; }
 function status_badge(string $st, ?bool $manual = null): string { return '<b' . $st . '>'; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 $pdo = $GLOBALS['pdo'];
 $pdo->exec('CREATE TABLE zs_climb_runs (run_id INTEGER PRIMARY KEY, server_id INT, map_name TEXT, climb_mode TEXT, status TEXT, ticks INT, ms INT, run_date TEXT, account_id INT, player_name TEXT)');
 $ins = $pdo->prepare("INSERT INTO zs_climb_runs VALUES (?, 1, 'climb_A', ?, ?, ?, ?, ?, ?, ?)");

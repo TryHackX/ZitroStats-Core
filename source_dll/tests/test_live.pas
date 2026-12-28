@@ -3,21 +3,7 @@ program test_live;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, zs_types, zs_weapons, zs_live;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, zs_types, zs_weapons, zs_live, zs_testkit;
 
 var
   L: TLiveTable;

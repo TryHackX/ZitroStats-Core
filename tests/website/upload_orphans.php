@@ -4,6 +4,7 @@
 // between the two (or between a removal and its file) goes at the next upload, under the lock of the list - never a
 // file of the list, never anything when the list does not read. A data folder in the temporary directory.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
 require __DIR__ . '/../../website/lib/music.php';
 require __DIR__ . '/../../website/lib/sounds.php';
@@ -26,11 +27,6 @@ function read_json_file(string $file, array $default = [], int $depth = 8): arra
 }
 function t(string $key, ...$args): string { return $key; }
 function asset(string $file): string { return '/assets/' . $file; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 function files_in(string $dir): array
 {
     $out = [];

@@ -118,7 +118,7 @@ function rating_value(float $stars, int $places = 1): string
     return number_format($stars,$places,lang()==='pl' ? ',' : '.','');
 }
 
-// 7.5.2: a star of the ratings is a shape of its own (one <symbol> of the page, rating_star_defs), not the star of the
+// a star of the ratings is a shape of its own (one <symbol> of the page, rating_star_defs), not the star of the
 // icon font: the font's glyph is fitted to the pixels of each size apart (from 0.7 px above to 2.7 px below the middle of
 // its box), so no shift kept it level with the number beside it; the shape always fills the middle of its box
 function rating_stars(float $steps): string
@@ -168,7 +168,7 @@ function rating_table_stars(int $count, ?float $meanSteps, string $mapUrl, ?int 
 function rating_widget(string $kind, string $target, array $page, string $box = '', string $title = ''): string
 {
     if (!has_table('zs_web_ratings')) return '';
-    // 7.5.0: a list's and a player's ratings are the members' ones alone (lib/social.php)
+    // a list's and a player's ratings are the members' ones alone (lib/social.php)
     if (!rating_shared($kind)) {
         if (!in_array($kind, RATING_KINDS, true) || !social_ready('kinds')) return '';
         if (!preg_match('/^[a-z][a-z0-9]{0,11}$/D', $box)) $box = '';
@@ -206,7 +206,7 @@ function rating_widget(string $kind, string $target, array $page, string $box = 
 // The stars of a page or of a list's row ($box starting with an l: the small ones). A signed-in player rates by
 // half stars; a click on the own score takes the rating back (not a held one: its score may change, but only the
 // moderation's decision ends the hold). A guest's stars lead to signing in.
-// 7.5.0: $least = the ratings the average needs to show (a list's 3, a player's 5: RATING_LEAST); $closedWhy = why
+// $least = the ratings the average needs to show (a list's 3, a player's 5: RATING_LEAST); $closedWhy = why
 // the stars cannot be clicked, when it is not that the rating is off (one's own list or profile)
 function rating_form_html(string $kind, int $n, float $mean, int $mine, string $state, bool $closed, bool $signedIn,
     string $action, string $box, string $title = '', int $least = 1, string $closedWhy = ''): string
@@ -221,7 +221,7 @@ function rating_form_html(string $kind, int $n, float $mean, int $mine, string $
             : ($kind === 'player' ? 'stars_player' : ($n ? 'stars_unset' : 'stars_first'))))));
     $tip=rating_tip($tipText,$mine,'own-rating'.$sfx);
     $visual=rating_stars($mean);
-    // the stars show the bare number of the ratings beside them (7.4.0: every widget, as a list's did); its words
+    // the stars show the bare number of the ratings beside them; its words
     // stay for a screen reader, the pointer's tip and the sheet of a phone
     $count='<small class="rating-count" title="'.h(t('stars_votes',$n)).'"><span class="rc-short" aria-hidden="true">'.fmt_count($n)
         .'</span><span class="rc-full">'.h(t('stars_votes',$n)).'</span></small>';
@@ -282,12 +282,12 @@ function rating_post(string $kind, string $target, array $page, string $name = '
     if ($identity===null) { $status=401; $message=t('stars_signin'); }
     elseif (!csrf_ok()) { $status=403; $message=t('form_expired'); }
     elseif (!has_table('zs_web_ratings')) { $status=503; $message=t('failed'); }
-    // 7.5.0: a list's and a player's ratings belong to the members' accounts only
+    // a list's and a player's ratings belong to the members' accounts only
     elseif (!rating_shared($kind) && !community_ready()) { $status=503; $message=t('failed'); }
     elseif ($op!=='remove' && ($op!=='save' || !is_string($score) || !preg_match('/^(?:[1-9]|10)$/D',$score))) {
         $status=422; $message=t('stars_pick');
     } elseif (community_ready()) {
-        // 7.1.0: the rating belongs to the account, with its limits, state and moderation (lib/community.php)
+        // the rating belongs to the account, with its limits, state and moderation (lib/ratings_members.php)
         try {
             $result=community_rate($kind,$target,$op==='remove' ? null : (int)$score,$name,$map);
             $message=$result['message'];

@@ -1,5 +1,5 @@
 <?php
-// 7.5.0: the points of climb maps and the shares of finishes.
+// the points of climb maps and the shares of finishes.
 // [Climb] RankedMaps of the library: all = every map but a broken one gives points, marked = only the maps an
 // admin marked (zs_climb_maps.ranked = 1; scores = 1 when the map gives points now). The rules of the points
 // come with the server's data (climb_points). An admin marks one map on its page (decision 'ranked', 1 or 0)
@@ -40,13 +40,13 @@ function climb_ranked_marked(): bool
     return (climb_points_info()['ranked_maps'] ?? 'all') === 'marked';
 }
 
-// the copy has the columns of 7.5.0 (zs_climb_maps.scores and ranked)
+// the library writes zs_climb_maps.scores and ranked (since 7.5.0)
 function climb_scores_known(): bool
 {
     return climb_ready() && has_column('zs_climb_maps', 'scores') && has_column('zs_climb_maps', 'ranked');
 }
 
-// RankedMaps = marked (7.5.0): a time of zs_climb_times ($table) on a map that gives points - a map without points
+// RankedMaps = marked: a time of zs_climb_times ($table) on a map that gives points - a map without points
 // counts for no maps, records or places of an account, as in the game; '' when every map counts (RankedMaps = all,
 // a broken map as well). $marked: the rule of another server than the one of the page (the account page).
 function climb_counted_cond(string $table = 'zs_climb_times', ?bool $marked = null): string
@@ -78,7 +78,7 @@ function climb_marked_servers(array $sids): array
     return $marked;
 }
 
-// the hint of "Attempts completed": when a run is an attempt on this server (7.5.0), and that older numbers had every start
+// the hint of "Attempts completed": when a run is an attempt on this server, and that older numbers had every start
 function climb_attempt_hint(): string
 {
     $cp = climb_points_info();
@@ -277,7 +277,7 @@ function climb_ranked_counts(int $sid): array
 {
     $r = row("SELECT SUM(tier BETWEEN 1 AND 6 AND ranked = 0) tiered, SUM(ranked = 1) marked, SUM(scores = 1) scoring FROM zs_climb_maps WHERE server_id = ?", [$sid]);
     $rotation = null;
-    if (function_exists('rotation_ready') && rotation_ready($sid)) {
+    if (rotation_ready($sid)) {
         $names = [];
         foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
             if (is_array($row) && is_string($row['name'] ?? null)) $names[mb_strtolower($row['name'], 'UTF-8')] = true;
@@ -301,7 +301,7 @@ function climb_ranked_admin_card(int $sid): string
     $marked = climb_ranked_marked();
     $html = '<section class="card ranked-card" id="ranked-maps"><h2>' . site_icon('star') . ' ' . h(t('pts_admin_title')) . '</h2>'
         . '<p>' . h(t($marked ? 'pts_admin_marked' : 'pts_admin_all', $c['scoring'], $c['marked'])) . ' <span class="dim">' . h(t('pts_admin_switch')) . '</span>'
-        // 7.5.0: the key in Admin → Game settings, where it changes
+        // the key in Admin → Game settings, where it changes
         . (game_settings_ready() ? ' <a href="' . h(url(['p' => 'admin', 'a' => 'gamesettings'])) . '#gs-climb-rankedmaps">' . h(t('pts_admin_switch_link')) . '</a>' : '') . '</p>';
     if ($marked && $c['marked'] === 0) $html .= '<p class="note warn">' . site_icon('warning') . ' ' . h(t('pts_admin_none')) . '</p>';
     $last = climb_ranked_last($sid);

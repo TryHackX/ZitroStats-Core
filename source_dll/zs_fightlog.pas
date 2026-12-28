@@ -1,6 +1,6 @@
 unit zs_fightlog;
 
-{ 7.12.0 (KL-13 ... KL-17): the fight log - every death of a human by a human, as !lastfight shows it
+{ the fight log - every death of a human by a human, as !lastfight shows it
   (zs_fight), kept in the website's database for up to [FightLog] KeepDays and at most MaxSizeMB.
 
   The way of a fight:
@@ -33,8 +33,8 @@ unit zs_fightlog;
 
   The size. Neither the file of the table (it never shrinks) nor information_schema (an estimate) tells
   what the log takes; it counts what it wrote: used = SUM(bytes) + fights * FL_ROW_COST, kept under
-  MaxSizeMB * FL_BUDGET_SHARE - the rest covers the pages, their free space and the indexes (KL-22
-  measured it). A smaller MaxSizeMB or KeepDays deletes the oldest fights at the next pass, for good; the
+  MaxSizeMB * FL_BUDGET_SHARE - the rest covers the pages, their free space and the indexes.
+  A smaller MaxSizeMB or KeepDays deletes the oldest fights at the next pass, for good; the
   space they leave is used by the next fights and is not given back to the disk (OPTIMIZE TABLE
   zs_fights does that, by hand, and needs free space as large as the table).
 
@@ -69,7 +69,7 @@ const
   FL_SEND_MAX = 200;              { fights one pass writes }
   FL_HOLD_MS = 10 * 60 * 1000;    { the longest wait for an account the shared database has not confirmed }
   { the bytes a row takes besides its detail: the columns, the record's own, the part of a page it leaves
-    free and its two index entries - measured (KL-22): about 370 for a detail of 680 bytes }
+    free and its two index entries - measured: about 370 for a detail of 680 bytes }
   FL_ROW_COST = 400;
   FL_BUDGET_SHARE = 0.70;         { of MaxSizeMB the counted bytes may fill }
   FL_CLEAN_MAX = 500;             { fights one pass deletes for the size or the age }
@@ -195,7 +195,7 @@ type
     procedure AddLost(N: Int64);
     function Status: TFightStatus;
     function Count: LongInt;
-    function Snapshot: TFightRows;
+    function Snapshot: TFightRows;   { tests only }
     { mirror thread }
     function Base: Int64;
     { a connection read MAX(fight_id) and newest_id: the first time Base is set; later the fights sent
@@ -255,7 +255,7 @@ type
     destructor Destroy; override;
     { a new connection: the next pass reads the table again }
     procedure Reset;
-    { one pass: Active = [FightLog] on (writes and cleans); without it the fights still waiting from before (AFL-02),
+    { one pass: Active = [FightLog] on (writes and cleans); without it the fights still waiting from before,
       what the operations on accounts need and the limits the log last recorded with, when the tables are there.
       KeepDays 0: nothing is deleted by age or size }
     procedure Pass(C: TMyConnection; Active: Boolean; KeepDays, MaxSizeMB: LongInt; MaxPacket: Int64);
@@ -305,7 +305,8 @@ function FlWanted(const R: TLfRecord; TeamKills, OnlyCounted: Boolean): Boolean;
 { the row of a closed record: the summary and detail; the names, the map and the notes from Codepage to
   UTF-8; Before/AfterSeconds of [LastFight] go into the header }
 procedure FlPack(const R: TLfRecord; Codepage, BeforeSeconds, AfterSeconds: LongInt; out Row: TFightRow);
-{ detail as the website reads it: FLU_OK, FLU_BROKEN (cut or damaged), FLU_VERSION (a newer format) }
+{ detail as the website reads it: FLU_OK, FLU_BROKEN (cut or damaged), FLU_VERSION (a newer format). Tests only: the
+  pattern for website/lib/fightlog.php }
 function FlUnpack(const Data: AnsiString; out D: TFlDetail): LongInt;
 { the account of player P of a row }
 function FlRowAccount(const Row: TFightRow; P: LongInt): LongInt;
@@ -1188,24 +1189,6 @@ end;
 
 { ---------------- the SQL ---------------- }
 
-function HexBlob(const Data: AnsiString): AnsiString;
-const
-  Digits: array[0..15] of AnsiChar = '0123456789ABCDEF';
-var
-  k: LongInt;
-begin
-  if Data = '' then
-    Exit('''''');
-  SetLength(Result, 2 + Length(Data) * 2);
-  Result[1] := '0';
-  Result[2] := 'x';
-  for k := 1 to Length(Data) do
-  begin
-    Result[1 + k * 2] := Digits[Ord(Data[k]) shr 4];
-    Result[2 + k * 2] := Digits[Ord(Data[k]) and 15];
-  end;
-end;
-
 function FlRowValues(const Row: TFightRow; const Sid: AnsiString; FightId: Int64): AnsiString;
 begin
   Result := '(' + Sid + ',' + IntToStr(FightId) + ',' + MyDate(Row.AtTime) + ',' + MyStrMax(Row.MapName, 40) + ',' +
@@ -1214,7 +1197,7 @@ begin
     ',' + IntToStr(Row.Zone) + ',' + IntToStr(Row.DistPx) + ',' + IntToStr(Row.FlightMs) + ',' + IntToStr(Row.Dodge) +
     ',' + IntToStr(Row.Lost) + ',' + IntToStr(Row.Gained) + ',' + IntToStr(Row.Assists) + ',' + IntToStr(Row.LifeMs) +
     ',' + IntToStr(Row.Events) + ',' + IntToStr(Row.Missed) + ',' + IntToStr(Length(Row.Detail)) + ',' +
-    HexBlob(Row.Detail) + ')';
+    MyBin(Row.Detail) + ')';
 end;
 
 { the content of one row was refused (too long, a wrong text, a number out of range, a missing value): the
@@ -1291,7 +1274,7 @@ begin
     Exit;
   C.Exec('INSERT IGNORE INTO zs_fight_state (server_id, updated_at) VALUES (' + FSid + ', NOW())');
   MaxId := ScalarInt(C, 'SELECT COALESCE(MAX(fight_id), 0) FROM zs_fights WHERE server_id = ' + FSid);
-  { every number given: fights, and operations (a library before this one did not count those in newest_id) }
+  { every number given: fights, and operations (an older library did not count those in newest_id) }
   Newest := ScalarInt(C, 'SELECT GREATEST(s.newest_id, s.reset_upto, COALESCE((SELECT MAX(a.upto_fight) FROM ' +
     'zs_fight_accounts a WHERE a.server_id = s.server_id), 0)) FROM zs_fight_state s WHERE s.server_id = ' + FSid);
   FQ.Reconcile(MaxId, Newest, Removed, Rebased);
@@ -1378,8 +1361,8 @@ begin
   FLastLimit := MaxSizeMB;
 end;
 
-{ Active = False (AFL-02, the audit of 7.12.0): [FightLog] was switched off while these fights waited - they were
-  recorded while it was on and go in all the same, but the state of the log stays off }
+{ Active = False: [FightLog] was switched off while these fights waited - they were recorded while it was on and
+  go in all the same, but the state of the log stays off }
 function TFightWriter.WriteFights(C: TMyConnection; MaxPacket: Int64; KeepDays, MaxSizeMB: LongInt; Active: Boolean): LongInt;
 var
   Rows: TFightRows;
@@ -1827,9 +1810,9 @@ begin
     Exit;
   end;
   MarkState(C, Active, KeepDays, MaxSizeMB);
-  { AFL-02 (the audit of 7.12.0): the fights on the list go in also when [FightLog] was switched off meanwhile - they
-    were recorded while it was on, and an operation on accounts waits for every fight before it (NextOp), so without
-    them a merge or a reset would never reach the fights in the database (O-E9-10) }
+  { the fights on the list go in also when [FightLog] was switched off meanwhile - they were recorded while it
+    was on, and an operation on accounts waits for every fight before it (NextOp), so without them a merge or a
+    reset would never reach the fights in the database }
   if Active or (FQ.Count > 0) then
   begin
     { more portions while fights wait, within a second: more than FL_SEND_MAX fights between two passes would fill

@@ -33,10 +33,9 @@ function WebhookPlayers(E: TZSEngine): Boolean;
 function ServerLabel(E: TZSEngine): AnsiString;
 { the detailed statistics of one account, the same object players.json holds }
 function PlayerJson(E: TZSEngine; Index: LongInt; Rank: LongInt = -1): AnsiString;
-{ 5.8, for the website (FullJson): the whole record of a map (zs_maps.data) and of the server (zs_server.data) }
+{ for the website (FullJson): the whole record of a map (zs_maps.data) and of the server (zs_server.data) }
 function MapJson(E: TZSEngine; Index: LongInt): AnsiString;
-function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiString; overload;
-function ServerJson(E: TZSEngine): AnsiString; overload;
+function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiString;
 
 implementation
 
@@ -119,22 +118,9 @@ begin
     Result := Round(V);
 end;
 
-{ written with fixed separators: FormatDateTime puts the time separator of the system's language
-  in place of ':' (a '.' on some) }
-function IsoTime(T: TDateTime): AnsiString;
-var
-  Y, Mo, D, H, Mi, S, Ms: Word;
-begin
-  if IsNan(T) or IsInfinite(T) or (T <= 0) or (T > 2958465) then
-    Exit('null');
-  DecodeDate(T, Y, Mo, D);
-  DecodeTime(T, H, Mi, S, Ms);
-  Result := Format('"%.4d-%.2d-%.2dT%.2d:%.2d:%.2d"', [Y, Mo, D, H, Mi, S]);
-end;
-
 function KT(const Key: AnsiString; T: TDateTime): AnsiString;
 begin
-  Result := JsonStr(Key) + ': ' + IsoTime(T);
+  Result := JsonStr(Key) + ': ' + JsonTime(T);
 end;
 
 function ModeName(GameStyle: LongInt): AnsiString;
@@ -426,9 +412,9 @@ begin
   Put(W, '{' + KI('format', 1) + ', ' + KT('generated', Now) + ', ' +
     KI('tick_rate', TICKS_PER_SECOND) + ', "players": [');
   { the players with climb points by the points of their PURE times (the best JsonTop x 10), in the order of the
-    climb rankings (7.9.0, audit CMD-02: ClimbBefore - the points to a millionth, the records, the account number;
-    review PP-05: the keys read once, ClimbSortAccounts). "rank" is the place on !climbtop and on the website, 0 for
-    an account with SAVE or COOP points only, which those rankings of PURE do not hold (review U-03) }
+    climb rankings (ClimbBefore: the points to a millionth, the records, the account number). "rank" is the place
+    on !climbtop and on the website, 0 for an account with SAVE or COOP points only, which those rankings of
+    PURE do not hold }
   Rows := nil;
   Recs := nil;
   AccIds := nil;
@@ -553,7 +539,7 @@ begin
   Result := Text(W);
 end;
 
-{ 7.7.0: the maps of the export by their played time, longest first - a stable merge sort }
+{ the maps of the export by their played time, longest first - a stable merge sort }
 procedure SortMapsByTime(E: TZSEngine; var Rows: array of LongInt);
 var
   Tmp: array of LongInt;
@@ -646,8 +632,8 @@ begin
   end;
   Put(W, LineEnding + '  ],' + LineEnding);
 
-  { maps by played time. 7.7.0: a stable merge sort (n log n; the insertion before it moved up to n*n/2
-    rows on the engine's thread) - maps of the same time keep the order of their numbers, as before }
+  { maps by played time: a stable merge sort (n log n on the engine's thread) - maps of the same time keep the
+    order of their numbers }
   SetLength(Rows, E.DB.MapCount);
   for k := 0 to E.DB.MapCount - 1 do
     Rows[k] := k;
@@ -691,7 +677,7 @@ end;
 
 { ---------------- players.json ---------------- }
 
-{ the rest of an account's record (5.8), for the website (zs_players.data) and players.json: every
+{ the rest of an account's record, for the website (zs_players.data) and players.json: every
   counter the library keeps that the keys of PlayerFull leave out, grouped - the login data (SteamID,
   HWID, IP, password, e-mail, codes, trusted computers) never }
 procedure PlayerMore(E: TZSEngine; var W: TJson; const P: TPlayerProfile);
@@ -903,7 +889,7 @@ begin
     KI('best_streak', P^.MaxKillStreak) + ', ' + KF('longest_kill_m', P^.LongestKillDistance, 1) + ', ' +
     KF('avg_kill_dist_m', SafeDivD(P^.TotalKillDistance, P^.KillDistanceCount), 1) + ', ' +
     KF('avg_ttk_sec', SafeDivD(P^.TTKSumTicks, P^.TTKCount) / TICKS_PER_SECOND, 2) + ', ' +
-    { 7.8.0 (audit WWW-12): how many kills each average was measured on, so the website can add the servers up }
+    { how many kills each average was measured on, so the website can add the servers up }
     KI('kill_dist_n', P^.KillDistanceCount) + ', ' + KI('ttk_n', P^.TTKCount) + ', ' + KI('longest_life_sec', P^.LongestLifeSec) + ', ' +
     KI('first_bloods', P^.FirstBloodCount) + ', ' + KI('round_first_bloods', P^.RoundFirstBloodCount) + ', ' +
     KI('multi_kills', P^.PointmatchMode.Multi.MULTI_KILL) + ', ' +
@@ -911,7 +897,6 @@ begin
     KF('traveled_km', P^.DistanceTraveledM / 1000, 2) + ', ' + KI('days_played', P^.DaysPlayed) + ', ' +
     KI('protection_days', P^.ProtectionDays) + ', ' + KI('season', P^.SeasonId) + ', ' + KI('season_points', P^.SeasonPoints) + ', ' +
     KB('registered', IsRegistered(P^)) + ', ' + KT('first_seen', P^.RegisterTime) + ', ' + KT('last_seen', P^.LastPlayedTime) + ', ');
-  { added in 5.1 }
   Put(W, KS('league', E.LeagueLabel(Idx)) + ', ' + KF('mmr_ffa', P^.Mmr[RF_FFA].R, 0) + ', ' + KF('mmr_team', P^.Mmr[RF_TEAM].R, 0) + ', ' +
     KF('mmr_ctf', P^.Mmr[RF_CTF].R, 0) + ', ' + KI('through_cover_kills', P^.WallKills) + ', ' +
     KI('through_cover_shot_kills', P^.CoverShotKills) + ', ' +
@@ -921,7 +906,7 @@ begin
     KF('best_life_distance_m', P^.BestLifeDistanceM, 0) + ', ' + KF('healed_hp', P^.HealRegen + P^.HealKits, 0) + ', ' +
     KF('regen_hp', P^.HealRegen, 0) + ', ' + KI('heal_kits', P^.HealKitCount) + ', ' +
     KI('kits', KitsPickedUp(P^)) + ', ');
-  { added in 5.6: read from the server directly ([Bridges]); the shots and hits by stance in the order
+  { read from the server directly ([Bridges]); the shots and hits by stance in the order
     stand, crouch, prone, air }
   Put(W, KI('collateral_kills', P^.CollateralKills) + ', ' + KI('back_kills', P^.BackKills) + ', ' +
     KI('back_deaths', P^.BackDeaths) + ', ' + KF('longest_headshot_m', P^.LongestHeadshotM, 1) + ', ' +
@@ -1097,7 +1082,7 @@ begin
   Result := Text(W);
 end;
 
-{ ---------------- the whole record of a map and of the server (5.8, FullJson) ---------------- }
+{ ---------------- the whole record of a map and of the server (FullJson) ---------------- }
 
 { the key of a weapon slot as players.json has it }
 function SlotKey(Slot: LongInt): AnsiString;
@@ -1202,14 +1187,6 @@ begin
     Result := 'all';
 end;
 
-function ServerJson(E: TZSEngine): AnsiString;
-var
-  T: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
-begin
-  CollectWeaponTotals(E, T);
-  Result := ServerJson(E, T);
-end;
-
 function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiString;
 const
   DAILY_MAX = 180;
@@ -1227,12 +1204,12 @@ begin
     KI('peak_online_sec', S^.PeakOnlineDurationSec) + ', ' + KI('total_matches', S^.TotalMatches) + ', ' +
     KI('score_fixes', S^.ScoreFixes) + ', ' + KI('voided_captures', S^.VoidedCaptures) + ', "season": {' + KI('id', S^.SeasonId) + ', ' +
     KT('start', S^.SeasonStart) + ', ' + KT('end', S^.SeasonEnd) + '}');
-  { [MapVote] ListCommands (7.5.0): the game answers !list <number> with the lists of the website (the
+  { [MapVote] ListCommands: the game answers !list <number> with the lists of the website (the
     page of a list tells it) }
   Put(W, ', ' + KB('map_lists', E.Cfg.MySQLEnabled and E.Cfg.MapVoteEnabled and
     (E.Cfg.MapVoteCommands and MVC_LISTS <> 0) and (E.WebListsState = 1)));
   if E.Cfg.ClimbEnabled then Put(W,', "climb_season": '+SeasonClimbJSON(E.ClimbSeasonBoard,E.Cfg.SeasonArchiveTop));
-  { [Climb] the rules of the points as this server has them, for the website's card that explains them (7.5.0) }
+  { [Climb] the rules of the points as this server has them, for the website's card that explains them }
   if E.Cfg.ClimbEnabled then
   begin
     Put(W, ', "climb_points": {"tier_base": [');
@@ -1252,7 +1229,7 @@ begin
     Put(W, '], ' + KI('bonus_min', E.Cfg.ClimbBonusMin) + ', ' + KI('save_pct', E.Cfg.ClimbSavePct) + ', ' +
       KS('ranked_maps', RankedMapsText(E.Cfg.ClimbRankedMarked)) + ', ' + KI('ranked_count', E.ClimbRankedCount) +
       ', ' + KB('auto_tier', E.Cfg.ClimbAutoTier) + ', ' +
-      { 7.5.0: when a run is an attempt (the hint of "Attempts completed" on the website) }
+      { when a run is an attempt (the hint of "Attempts completed" on the website) }
       KI('attempt_seconds', E.Cfg.ClimbAttemptMinSeconds) + ', ' + KI('attempt_px', E.Cfg.ClimbAttemptMinDistance) + ', ' +
       KI('attempts_minute', E.Cfg.ClimbAttemptsPerMinute) + '}');
   end;
@@ -1338,7 +1315,7 @@ begin
   end;
   { [Climb] the map of the day ('' = none) and the server's date it is of }
   Put(W, ']}, ' + KS('day_map', E.ClimbDayMap) + ', ' + KS('day_map_date', FormatDateTime('yyyy"-"mm"-"dd', Now)) +
-    { 7.13.0: what became of the teleports and launch pads (zs_engine_tele.inc) }
+    { what became of the teleports and launch pads (zs_engine_tele.inc) }
     ', "tele": ' + E.TeleJson + '}');
   Result := Text(W);
 end;
@@ -1521,7 +1498,7 @@ begin
         DiscordName(SA^.Entries[k].Name), SA^.Entries[k].SeasonPoints, SA^.Entries[k].Kills]);
   end;
   Put(W, ']');
-  { 7.7.0: a climb server - the climb board of the season too, and its podium in the summary, as the
+  { a climb server - the climb board of the season too, and its podium in the summary, as the
     game shows it (!seasons, !topseason) }
   if Length(SA^.Climb) > 0 then
   begin

@@ -1,6 +1,6 @@
 library zitrostats_dll;
 
-{ ZitroStats 6 native core.
+{ ZitroStats native core.
 
   Every export uses cdecl and never lets an exception reach the caller. All of them return at
   once except ZS_Shutdown, which waits while the engine thread writes what is pending and stops,
@@ -21,9 +21,8 @@ library zitrostats_dll;
     ZS_Shutdown         writes pending data and stops the threads
     ZS_Is_Ready         1 once the data is loaded
     ZS_Get_Api_Version  the ZS_API_VERSION of this library
-    ZS_Get_Version      7.7.0: the release of this library ('7.7.0'), for main.pas to tell a library of
+    ZS_Get_Version      the release of this library ('7.7.0'), for main.pas to tell a library of
                         another release (same API, other features and settings) at the start
-    ZS_Reload_Config    reads settings.ini again, on the engine thread
 
   Event exports (Tick = Game.TickCount):
     ZS_Ev_Join          slot, name, SteamID ('' until Steam confirmed it), HWID, IP (all three ''
@@ -40,9 +39,6 @@ library zitrostats_dll;
     ZS_Ev_Damage        shooter, victim, bullet id, weapon, EF_* flags, damage, victim vest
                         before the hit, bullet x/y, bullet velocity x/y, victim x/y, victim health
                         before the hit, victim velocity x/y, shooter velocity x/y (pixels a tick)
-    ZS_Ev_Shot          slot, weapon, shots fired this tick, shooter position. No script calls
-                        it (ZS_Init takes only the current API, and main.pas sends ZS_Ev_Ammo):
-                        the test programs feed shots with it
     ZS_Ev_Ammo          slot, weapon, ammunition before and now, 1 = the reload key was down when
                         the magazine emptied, shooter position: shots and reloads
     ZS_Ev_Grenade       slot, grenades thrown, cluster (0/1), position
@@ -118,7 +114,8 @@ library zitrostats_dll;
   ZS_Ev_Join and ZS_Command count only when they carry this token, and console commands need
   it, so another script cannot run admin commands through the library.
   Developer API (compatible with 4.5, see DEVELOPER_API.md): the ZS_API_Get_* functions answer
-  at once, from the last picture of the statistics when the engine is busy. The text that
+  at once. While the engine is busy those about a slot give 0 or '', the others may repeat their
+  last value. The text that
   ZS_API_Get_Player_Name and ZS_API_Get_Top_Player return is one buffer, valid until the next of
   these calls, so they belong to the game thread; another library on a thread of its own uses
   ZS_API_Top_Player_Copy, which writes into a buffer of the caller. }
@@ -437,17 +434,6 @@ begin
   end;
 end;
 
-procedure ZS_Reload_Config; cdecl;
-var
-  Ev: TZSEvent;
-begin
-  try
-    Ev := NewEvent(zeReloadConfig);
-    Queue(Ev);
-  except
-  end;
-end;
-
 { ---------------- events ---------------- }
 
 procedure ZS_Ev_Join(Slot: LongInt; Name, Steam, Hwid, IP: PChar; Team, Human, Admin, Tick: LongInt); cdecl;
@@ -628,23 +614,6 @@ begin
   end;
 end;
 
-procedure ZS_Ev_Shot(Slot, Weapon, Count, Tick: LongInt; X, Y: Single); cdecl;
-var
-  Ev: TZSEvent;
-begin
-  try
-    Ev := NewEvent(zeShot);
-    Ev.Tick := Tick;
-    Ev.Slot := Slot;
-    Ev.I[0] := Weapon;
-    Ev.I[1] := Count;
-    Ev.F[0] := X;
-    Ev.F[1] := Y;
-    Queue(Ev);
-  except
-  end;
-end;
-
 procedure ZS_Ev_Grenade(Slot, Count, Cluster, Tick: LongInt; X, Y: Single); cdecl;
 var
   Ev: TZSEvent;
@@ -730,7 +699,7 @@ begin
 end;
 
 { 1 = the health the kit gave was read from memory and counted here (main.pas then counts
-  nothing), 0 = main.pas counts it from its own reading as before }
+  nothing), 0 = main.pas counts it from its own reading }
 function ZS_Ev_Kit(Slot, Style, Tick: LongInt): LongInt; cdecl;
 var
   Ev: TZSEvent;
@@ -1096,7 +1065,7 @@ begin
   end;
 end;
 
-{ ---------------- [Bridges] (5.6): the server read directly ---------------- }
+{ ---------------- [Bridges]: the server read directly ---------------- }
 
 { the first call of every tick: the bullets of the last tick, the humans followed from the server's
   memory (bit = slot - 1: main.pas leaves those out of its own TrackPlayer), the bots' lives }
@@ -1112,8 +1081,8 @@ begin
   end;
 end;
 
-{ [Climb] (API 18): the slots that pressed R since the last call (bit = slot - 1); main.pas calls it
-  right after ZS_Frame on a climb server and respawns them in the same tick }
+{ [Climb]: the flags the bots of the ghost and the replay could take or return now (Mask: 1 = red, 2 = blue) and
+  where they are: the bots keep away from them }
 procedure ZS_Climb_LiveFlags(Mask: LongInt; RedX, RedY, BlueX, BlueY: Single); cdecl;
 begin
   try ShowLiveFlags(Mask, RedX, RedY, BlueX, BlueY); except end;
@@ -1124,6 +1093,8 @@ begin
   try ClimbLiveObject(Tick,Id,Style,X,Y); except end;
 end;
 
+{ [Climb] (API 18): the slots that pressed R since the last call (bit = slot - 1); main.pas calls it
+  right after ZS_Frame on a climb server and respawns them in the same tick }
 function ZS_Climb_Tick(Tick: LongInt): LongInt; cdecl;
 begin
   try
@@ -1133,7 +1104,7 @@ begin
   end;
 end;
 
-{ 7.13.0 (API 30), zs_tele: the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1),
+{ [Climb] (API 30): the slots a tunnel or a launch pad of the map moves in this tick (bit = slot - 1; zs_tele),
   read by main.pas right after the resets of ZS_Climb_Tick; for each ZS_Tele_Value(Slot, Field): 0 what to do
   (1 Move to x, y then SetVelocity, 2 SetVelocity only), 1 x, 2 y, 3 vx, 4 vy (hundredths); then
   ZS_Tele_Done(Slot, Tick, Ok, Ping) with Ok = 0 when the player was gone and his ping in milliseconds }
@@ -1164,10 +1135,9 @@ begin
   end;
 end;
 
-{ [Climb] (API 19): the marks of this tick, read by main.pas right after ZS_Climb_Tick - the race
-  markers (WorldText for one player) and the place of the ghost; then ZS_Climb_Mark(k, Field) for
-  k = 0 .. count - 1: 0 the slot (0 = the ghost), 1 x, 2 y, 3 the kind (1 record, 2 best, 3 ghost),
-  4 and 5 the speed x 100 }
+{ [Climb] (API 19): the marks of this tick, read by main.pas right after ZS_Climb_Tick - the texts of
+  the HUD, the race markers, the trails and the place of the ghost; then ZS_Climb_Mark(k, Field) for
+  k = 0 .. count - 1 (the fields: ShowMark in zs_climb_show.pas) }
 function ZS_Climb_Marks: LongInt; cdecl;
 begin
   try
@@ -1212,8 +1182,7 @@ begin
   end;
 end;
 
-{ [Climb] (API 21): the slot of the ghost bot (0 = gone), after main.pas bound it (ZS_Bind): 1 = its
-  soldier is written directly (the library moves it), 0 = main.pas plays the marks }
+{ [Climb]: the kits of a climb map: the library plans them, main.pas creates them (Op = K_* of zs_climb_kits.pas) }
 function ZS_Climb_Kits(Op, Id, Value, X, Y: LongInt): LongInt; cdecl;
 begin
   try
@@ -1310,7 +1279,7 @@ begin
   end;
 end;
 
-{ 1 = shot hook, 2 = soldier memory, 4 = hit-zone hook, 8 = GeoIP ready,
+{ 1 = shot hook, 2 = soldier memory, 4 = hit-zone hook, 8 = the walls of the map are loaded,
   16 = ScriptCore can skip binding player positions until the next status refresh. }
 function ZS_Bridges: LongInt; cdecl;
 begin
@@ -1537,7 +1506,7 @@ end;
   for the statistics: the account at a position of the ranking (!top) as name, tab, SteamID,
   copied into Buf of Size bytes with the closing zero. The result is the length; 0 = nobody,
   and Buf is then an empty string. }
-function ZS_API_Top_Player_Copy(Rank: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
+function TopPlayerInto(Rank: LongInt; Computer: Boolean; Buf: PChar; Size: LongInt): LongInt;
 var
   S: AnsiString;
 begin
@@ -1552,7 +1521,7 @@ begin
     EnterCriticalSection(ExtLock);
     try
       if Engine <> nil then
-        S := Engine.ApiTopPlayerWait(Rank);
+        S := Engine.ApiTopPlayerWait(Rank, Computer);
     finally
       LeaveCriticalSection(ExtLock);
     end;
@@ -1567,37 +1536,17 @@ begin
   end;
 end;
 
+function ZS_API_Top_Player_Copy(Rank: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
+begin
+  Result := TopPlayerInto(Rank, False, Buf, Size);
+end;
+
 { The same as ZS_API_Top_Player_Copy with the computer of the account as well (API 17): name, tab,
   SteamID, tab, HWID. Another library can then find an account without a SteamID by its computer
   instead of by a name anybody can take. }
 function ZS_API_Top_Player_Copy2(Rank: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
-var
-  S: AnsiString;
 begin
-  Result := 0;
-  try
-    if (Buf = nil) or (Size < 1) then
-      Exit;
-    Buf[0] := #0;
-    if Size < 2 then
-      Exit;
-    S := '';
-    EnterCriticalSection(ExtLock);
-    try
-      if Engine <> nil then
-        S := Engine.ApiTopPlayerWait(Rank, True);
-    finally
-      LeaveCriticalSection(ExtLock);
-    end;
-    if Length(S) >= Size then
-      SetLength(S, Size - 1);
-    if S <> '' then
-      Move(S[1], Buf^, Length(S));
-    Buf[Length(S)] := #0;
-    Result := Length(S);
-  except
-    Result := 0;
-  end;
+  Result := TopPlayerInto(Rank, True, Buf, Size);
 end;
 
 function ZS_API_Get_Server_Peak: LongInt; cdecl;
@@ -1627,7 +1576,6 @@ exports
   ZS_Is_Ready,
   ZS_Get_Api_Version,
   ZS_Get_Version,
-  ZS_Reload_Config,
   ZS_Claim_Token,
   ZS_Ev_Join,
   ZS_Ev_Leave,
@@ -1638,7 +1586,6 @@ exports
   ZS_Ev_Spawn,
   ZS_Ev_Kill,
   ZS_Ev_Damage,
-  ZS_Ev_Shot,
   ZS_Ev_Grenade,
   ZS_Ev_Knife_Throw,
   ZS_Ev_Weapon,

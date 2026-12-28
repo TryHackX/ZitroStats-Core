@@ -6,21 +6,12 @@
 // end answers 1 and gives no detail. The words of the values (time, distance, flight, zones, dodge) follow !lastfight.
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 const FLT_ROOT = __DIR__ . '/../..';
 function t(string $key, ...$args): string { return $args ? $key . ':' . implode(',', $args) : $key; }
 function fmt_num($n, int $dec = 0): string { return number_format((float) $n, $dec, '.', "\u{00A0}"); }
 require FLT_ROOT . '/website/lib/stats.php';
 require FLT_ROOT . '/website/lib/fightlog.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-}
-
-function same($want, $got, string $what): void
-{
-    if ($want !== $got) throw new RuntimeException('FAILED: ' . $what . "\n  want " . var_export($want, true) . "\n  got  " . var_export($got, true));
-}
 
 $dir = __DIR__ . '/fixtures/fightlog';
 $names = array_map(static fn(string $f): string => basename($f, '.json'), glob($dir . '/*.json'));

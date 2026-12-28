@@ -1,7 +1,7 @@
 <?php
 // Admin: Site features - what an admin turns on and tunes for the whole website: which menu it has (lib/menu.php), the map
 // archive (lib/allmaps.php), the chat of the website (lib/webchat.php), the seconds of a time in a tooltip (assets/app.js)
-// and the record of the column "Last record" of the climb maps (pages/public.php).
+// and the record of the column "Last record" of the climb maps (pages/maps.php).
 declare(strict_types=1);
 
 function admin_settings(): void
@@ -93,7 +93,7 @@ function admin_settings(): void
         echo '<option value="' . $n . '"' . ($s['per_page'] === $n ? ' selected' : '') . '>' . $n . '</option>';
     }
     echo '</select></label></div>';
-    // 7.2.0: the downloads of the tab (one map with its files, the whole collection streamed as one ZIP)
+    // the downloads of the tab (one map with its files, the whole collection streamed as one ZIP)
     echo '<fieldset class="settings-downloads"><legend>' . h(t('allmaps_downloads')) . '</legend>'
         . '<label class="check"><input type="checkbox" name="downloads" value="1"' . ($s['downloads'] ? ' checked' : '') . '> ' . h(t('allmaps_downloads_one')) . '</label>'
         . '<div class="limit-grid"><label>' . h(t('allmaps_pack_offer')) . '<select name="pack">';
@@ -193,7 +193,7 @@ function webchat_settings_card(array $target): void
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }
 
-// 7.9.0: the times of runs and records: their seconds in a tooltip (assets/app.js), on by default. 7.12.2: which record
+// the times of runs and records: their seconds in a tooltip (assets/app.js), on by default; and which record
 // the column "Last record" of the list of climb maps and its default order go by (lib/site_settings.php last_record_mode)
 function times_settings_card(array $target): void
 {

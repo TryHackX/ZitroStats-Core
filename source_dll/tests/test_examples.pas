@@ -10,7 +10,7 @@ program test_examples;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Classes, zs_config;
+  SysUtils, Classes, zs_config, zs_testkit;
 
 const
   FAST: array[0..7] of LongInt = (5, 10, 15, 20, 25, 30, 40, 50);
@@ -20,22 +20,10 @@ const
     'rambomatch.ini', 'several-servers-mysql.ini', 'website-mirror.ini');
 
 var
-  Failures: Integer = 0;
   Root, Dir: AnsiString;
   Base, C: TZSConfig;
   SR: TSearchRec;
   n, i: LongInt;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 { the file on top of the built-in values; every warning is printed, True when there was none }
 function LoadClean(const Path: AnsiString; var Cfg: TZSConfig): Boolean;

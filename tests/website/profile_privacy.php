@@ -6,6 +6,7 @@
 // (the time of each weapon, of the chainsaw, the time climbed) go with the activity, and the presence of the API asks
 // the same question. No database: the queries answer from here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/stats.php';
 require __DIR__ . '/../../website/pages/player.php';
 require __DIR__ . '/../../website/pages/network.php';
@@ -46,11 +47,6 @@ function community_profile_hidden(int $sid, int $pid): array
 {
     $all = $GLOBALS['hides'];
     return [$GLOBALS['who'] === 'guest' ? $all : [], $all];
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 function network_html(string $who, array $hides, string $stat = ''): string
 {

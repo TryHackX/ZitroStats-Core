@@ -55,7 +55,6 @@ type
   public
     function ColCount: LongInt;
     function RowCount: LongInt;
-    function ColumnName(C: LongInt): AnsiString;
     { the number of a column by its name, -1 when there is none }
     function Col(const Name: AnsiString): LongInt;
     function Str(Row, C: LongInt): AnsiString;
@@ -183,6 +182,8 @@ procedure MyPrepareTable(Conn: TMyConnection; const Table: AnsiString; const Col
 { the pieces of a statement }
 function MyStr(const Utf8: AnsiString): AnsiString;
 function MyStrMax(const Utf8: AnsiString; MaxChars: LongInt): AnsiString;
+{ bytes that go in as they are }
+function MyBin(const Data: AnsiString): AnsiString;
 function MyInt(V: Int64): AnsiString;
 function MyFloat(V: Double): AnsiString;
 { NULL for a date that is not one }
@@ -866,6 +867,11 @@ begin
   Result := MyStr(Utf8Left(CleanUtf8(Utf8), MaxChars));
 end;
 
+function MyBin(const Data: AnsiString): AnsiString;
+begin
+  Result := 'X''' + HexOf(Data) + '''';
+end;
+
 function MyInt(V: Int64): AnsiString;
 begin
   Result := IntToStr(V);
@@ -1112,14 +1118,6 @@ end;
 function TMyResult.RowCount: LongInt;
 begin
   Result := FCount;
-end;
-
-function TMyResult.ColumnName(C: LongInt): AnsiString;
-begin
-  if (C >= 0) and (C <= High(FColumns)) then
-    Result := FColumns[C]
-  else
-    Result := '';
 end;
 
 function TMyResult.Col(const Name: AnsiString): LongInt;
@@ -1370,10 +1368,10 @@ var
 begin
   if H < 0 then
     Exit(True);
-  { 7.7.0 (I-04): poll, not select - select has no room for a socket numbered FD_SETSIZE (1024) or above, which a
-    busy server process reaches; such a socket counted as "has something to read" and Usable cut the sound idle
-    connection. A signal to the process (a helper program ending, for one) interrupts the wait: it is waited
-    again, not taken for an answer - Usable would cut a sound connection for it }
+  { poll, not select: select has no room for a socket numbered FD_SETSIZE (1024) or above, which a
+    busy server process reaches; such a socket would count as "has something to read" and Usable would cut a sound
+    idle connection. A signal to the process (a helper program ending, for one) interrupts the wait: it is waited
+    again, not taken for an answer, for the same reason }
   repeat
     P.fd := H;
     P.events := POLLIN;

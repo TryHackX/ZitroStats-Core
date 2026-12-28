@@ -1,5 +1,5 @@
 <?php
-// The archive of visits and days of activity (PLAN.md 3.9, WWW-46): every visit the worker sees in the record of an
+// The archive of visits and days of activity: every visit the worker sees in the record of an
 // account is kept in afa_visits before AntiFake cuts it (200 an account), for archive_visit_days, and the days an
 // account played are counted from it in afa_days. AntiFake no longer has what it cut, so nothing here can be built
 // again: a single visit is never deleted by inference, only three ways remove the data of an account (it became
@@ -110,7 +110,7 @@ function af_archive_pause(AfWork $w, string $key, string $why): void
 
 // ---------------- periods, clocks, marks of the source ----------------
 
-// The retention in effect (PLAN.md 3.9, 4.1): ['on' => new visits are archived, 'visits' => days of visits kept,
+// The retention in effect: ['on' => new visits are archived, 'visits' => days of visits kept,
 // 'days' => days of days kept] - 0 for a retention never applied. A longer period in the worker's file applies at
 // once, a shorter one waits for --archive-accept (pause_retention), a value out of range keeps the last one applied
 // (at the first start the default) and is reported. archive_visit_days = 0 stops new writes and keeps what there is.
@@ -277,7 +277,7 @@ function af_archive_store_marks(AfWork $w, int $seq, int $next, array $joined): 
 // only on a row of the newest exchange while the worker runs without a break, written when it moved by a minute. The
 // newest exchange must be newer than the one the previous pass saw (src_seq of the index, written at the end of a
 // pass): a rebuild or a source that went back reads old rows again, and the age of such a row is no offset of the
-// clocks (audit AM1-03, P-3)
+// clocks
 function af_archive_clock(AfWork $w, array $row, int $top): void
 {
     if (!$w->fresh || (int) $row['seq'] !== $top || $top <= af_xstate($w, 'src_seq', 0)) return;
@@ -349,7 +349,7 @@ function af_archive_visits(array $rec, int $cp, ?int $updated, int &$bad = 0, in
     return $out;
 }
 
-// Kind 1 (history cut before the archive began), PLAN.md 3.9: the list reached its limit (200, the known limit, or
+// Kind 1 (history cut before the archive began): the list reached its limit (200, the known limit, or
 // backfill_old_limit visits before backfill_limit_at), or the account is younger than VisitKeepDays and its time
 // counters exceed its visits by more than 10 minutes. From the day of registration to the day before the oldest
 // visit, with the seconds missing. No readable visit: no gap.
@@ -392,7 +392,7 @@ function af_days_split(int $a, int $b): array
     return $out;
 }
 
-// The archive of one account (in the transaction of the account, PLAN.md 3.9 "Zapis"): the full list of the record,
+// The archive of one account (in the transaction of the account): the full list of the record,
 // only the differences written; days counted from the growth of the seconds; trimmed rows live = 0; rows gone from
 // the middle of the list live = 0 and counted as holes; the identity of the number checked first.
 function af_archive_account(AfWork $w, int $id, array $rec, array $row, bool $resume = false): void
@@ -571,7 +571,7 @@ function af_archive_hole(AfWork $w, int $id, int $rows): void
     }
 }
 
-// The days of an account from the growth of its visits, in one go (PLAN.md 3.9 "Dni"): day => seconds added, visits
+// The days of an account from the growth of its visits, in one go: day => seconds added, visits
 // started (only when a visit is inserted), the mask of servers OR-ed, adjusted. Returns the days changed.
 function af_days_account(AfWork $w, int $id, array $changes): array
 {
@@ -659,7 +659,7 @@ function af_totals_mark(AfWork $w, string $day): void
     }
 }
 
-// The marked periods counted again from afa_days (PLAN.md 3.9 "Sumy okresów"); a period whose first day is older
+// The marked periods counted again from afa_days; a period whose first day is older
 // than the days kept is no longer counted (its numbers stay); a period with no account is removed.
 function af_totals_refresh(AfWork $w): int
 {
@@ -715,7 +715,7 @@ function af_archive_pending(AfWork $w, array $missing = []): array
     return $out;
 }
 
-// The removals of a pass or of the reconcile, through the guard (PLAN.md 3.9 "Bezpiecznik"): nothing while the source
+// The removals of a pass or of the reconcile, through the guard: nothing while the source
 // is doubtful (pause_source, pause_holes); more accounts within 24 hours than max(10, 2 %) stop them (pause_accounts);
 // a single account (one forgotten account) passes even then.
 function af_archive_removals(AfWork $w, array $missing = []): int
@@ -765,7 +765,7 @@ function af_archive_remove_account(AfWork $w, int $id, string $why): bool
     }
 }
 
-// 7.12.4: an admin accepted the known gaps of the accounts whose history was cut before the archive began (the panel's
+// an admin accepted the known gaps of the accounts whose history was cut before the archive began (the panel's
 // warning archive_gap; job gaps_ack): the newest found_at the admin saw is kept as the note of afa_state gaps_ack (its
 // value: when), so a gap found later brings the warning back. No data changes; gaps_unack drops the row.
 function af_archive_gaps_ack(AfWork $w, string $payload): string
@@ -850,7 +850,7 @@ function af_archive_consent(AfWork $w): void
     }
 }
 
-// The order after the owner's consent (PLAN.md 3.9): (1) the rows of the accounts the source lacks, the held ones and
+// The order after the owner's consent: (1) the rows of the accounts the source lacks, the held ones and
 // the empty ones go; (2) every good account is archived again from its record, whose missing visits only lose
 // live (no hole counted); (3) the marks of the source are remembered; (4) the archive writes again.
 function af_archive_accept_do(AfWork $w, array $plan): void
@@ -861,7 +861,7 @@ function af_archive_accept_do(AfWork $w, array $plan): void
     foreach (AF_ARCHIVE_PAUSES as $k) {
         if (af_astate($w, $k) === 1) af_astate_set($w, $k, 0);
     }
-    // the second consent of a shorter period and the one of the clocks first, a period applied now last (audit M2, AM2-03):
+    // the second consent of a shorter period and the one of the clocks first, a period applied now last:
     // a shorter period accepted with them (or before the clean-up the second consent allowed ran) must not take their
     // clean_once - its first clean-up asks again (pause_shorten) when it would remove too much at once
     if (isset($plan['reasons']['pause_shorten'])) {
@@ -882,7 +882,7 @@ function af_archive_accept_do(AfWork $w, array $plan): void
             $kd = af_astate($w, 'keep_days');
             af_astate_set($w, 'keep_visits', $cv);
             af_astate_set($w, 'keep_days', $cd);
-            // the first clean-up after a shorter period waits once more, as pause_shorten (Q-A1)
+            // the first clean-up after a shorter period waits once more, as pause_shorten
             if ($cv < $kv || $cd < $kd) {
                 af_astate_set($w, 'shortened', 1, "$kv/$kd -> $cv/$cd");
                 af_astate_drop($w, 'clean_once');
@@ -964,7 +964,7 @@ function af_archive_reset_do(AfWork $w, array $plan): void
 
 // ---------------- the work of the day ----------------
 
-// The daily part of the archive (PLAN.md 3.6 point 9, 3.9 "Uzgodnienie dobowe"): removals of accounts the source no
+// The daily part of the archive: removals of accounts the source no
 // longer has (through the guard), live compared with the mirror, the sums of the last weeks counted again, the
 // clean-up by age, the counters. $ids: the source's account numbers (read on the reading connection).
 function af_archive_daily(AfWork $w, array $ids): array
@@ -1050,18 +1050,18 @@ function af_archive_live_check(AfWork $w, bool $extra): array
     return $out;
 }
 
-// The clean-up by age (PLAN.md 3.9 "Retencja"), once a day in portions: visits started before the midnight that ends
+// The clean-up by age, once a day in portions: visits started before the midnight that ends
 // archive_visit_days, days and gaps before the one of archive_day_days; the sums stay. It does not trust the clock:
 // not in the first 10 minutes, not when the clocks of the worker, the database and the game are more than a day
 // apart, not further than the time since the last clean-up plus 2 days (pause_clock). Nor more than 5 % of a table at
 // once, or, when that is more, four times the share of a period its limit moved by since the last clean-up (2 days at
 // most): of 30 days one busy Saturday alone is more than 5 % (pause_rows).
-function af_archive_cleanup(AfWork $w, bool $starting = true): array
+function af_archive_cleanup(AfWork $w): array
 {
     $p = af_archive_p($w);
     if ($p['visits'] <= 0) return ['done' => false, 'why' => 'nothing applied'];
     if (af_archive_paused($w, 'pause_retention', 'pause_clock', 'pause_shorten', 'pause_rows')) return ['done' => false, 'why' => 'paused'];
-    if ($starting && $w->now() - $w->started < AFA_QUIET_START) return ['done' => false, 'why' => 'the service has just started'];
+    if ($w->now() - $w->started < AFA_QUIET_START) return ['done' => false, 'why' => 'the service has just started'];
     $w->gameNow = null;
     [$dbNow, $dbEpoch] = $w->dbNow();
     $why = [];
@@ -1095,7 +1095,7 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
     }
     if ($why || $rows) {
         // too much at once right after the owner accepted a shorter period is that period, not the clock - its own hold,
-        // saying what the clean-up removes; the second consent stays (PLAN.md 3.9)
+        // saying what the clean-up removes; the second consent stays
         $key = $clock === 0 && af_astate($w, 'shortened') === 1 ? 'pause_shorten' : ($why ? 'pause_clock' : 'pause_rows');
         $note = $key === 'pause_shorten' ? af_archive_shorten_note($count['visits'], gmdate('Y-m-d', $visits), $count['days'], $dayFrom)
             : implode('; ', array_merge($why, $rows));
@@ -1146,7 +1146,7 @@ function af_archive_shorten_counts(AfWork $w): ?array
         substr($from, 0, 10), $dayFrom];
 }
 
-// the counters the panel shows (PLAN.md 3.9 "afa_state"), from the tables
+// the counters the panel shows, from the tables
 function af_archive_stats(AfWork $w): void
 {
     if (af_astate($w, 'schema') === 0) return;
@@ -1176,7 +1176,7 @@ function af_archive_after_pass(AfWork $w, bool $caught): void
 
 // ---------------- --verify ----------------
 
-// The archive's part of --verify (PLAN.md 3.9): every visit of the mirror not older than the archive's period has a
+// The archive's part of --verify: every visit of the mirror not older than the archive's period has a
 // live row (and, where the mirror holds the whole list, nothing else is live); the days of an account without an
 // adjusted day, all of them later than any limit of the clean-up, add up to its visits; the sums agree with the days.
 // Nothing is changed.
@@ -1210,10 +1210,10 @@ function af_archive_verify(AfWork $w): array
     return $out;
 }
 
-// ---------------- TEST-14: the first look at a record ----------------
+// ---------------- the first look at a record ----------------
 
 // What the first filling would do with one record, numbers only (--check-source): visits it would archive, unreadable
-// and future starts, a full list, a gap of kind 1 by the rule of PLAN.md 3.9, and for comparison by the distance of
+// and future starts, a full list, a gap of kind 1 (af_archive_gap_first), and for comparison by the distance of
 // the first visit from the registration alone, and the lag of updated_at behind the end of the newest visit.
 function af_archive_first_look(array $rec, ?int $updated, int $visitDays, array $limits, array $cfg, int $now): array
 {
@@ -1237,7 +1237,7 @@ function af_archive_first_look(array $rec, ?int $updated, int $visitDays, array 
         'stretch' => $newest !== null && $updated !== null ? $updated - ($newest['started'] + $newest['seconds']) : null];
 }
 
-// ---------------- --archive-import (WWW-49) ----------------
+// ---------------- --archive-import ----------------
 
 // Visits of an older copy of the database (a dump loaded into a throwaway instance, $old) added to the archive: only
 // what is missing (live = 0, last_seen NULL) and its days; a visit the archive holds only from copies keeps the most

@@ -11,50 +11,12 @@ program test_mapvote;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_maps, zs_engine, zs_commands, zs_climbrec, zs_climb;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_maps, zs_engine, zs_commands, zs_climbrec, zs_climb,
+  zs_testkit, zs_testengine;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   Acts, AllActs: TStringList;
   Root, MapsDir: AnsiString;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 procedure MakeFile(const Path, Text: AnsiString);
 var
@@ -71,13 +33,6 @@ end;
 
 { ---------------- the engine ---------------- }
 
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
-
 function WaitProcessed: Boolean;
 var
   T0: Int64;
@@ -90,20 +45,6 @@ begin
     Sleep(2);
   end;
   Sleep(60);
-  Result := True;
-end;
-
-function WaitReady: Boolean;
-var
-  T0: Int64;
-begin
-  T0 := MonoMs;
-  while not Engine.IsReady do
-  begin
-    if MonoMs - T0 > 20000 then
-      Exit(False);
-    Sleep(5);
-  end;
   Result := True;
 end;
 
@@ -511,7 +452,7 @@ begin
   SortCatalog(Maps);
   Check('folder: a name in any case, the same case first', (Maps[FindCatalog(Maps, 'Arena')].Name = 'Arena') and
     (Maps[FindCatalog(Maps, 'arena')].Name = 'arena') and (Maps[FindCatalog(Maps, 'ARENA')].Name <> '') and
-    (FindCatalogExact(Maps, 'ARENA') = -1) and (FindCatalog(Maps, 'ctf_ash') = 2) and (FindCatalog(Maps, 'x') = -1));
+    (FindCatalog(Maps, 'ctf_ash') = 2) and (FindCatalog(Maps, 'x') = -1));
   Maps2 := Copy(Maps, 0, 2);
   SetLength(Maps2, 3);
   Maps2[2].Name := 'ctf_New';
@@ -686,7 +627,7 @@ begin
 
   TestUnits;
 
-  { the votes here follow each other on purpose: no gap between them (test_fix_ws4 has the gap) }
+  { the votes here follow each other on purpose: no gap between them (test_play_rules has the gap) }
   MakeFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MapVote]' + LineEnding + 'MapsFolder = ' +
     MapsDir + LineEnding + 'GapSeconds = 0');
   Engine := TZSEngine.Create(Root + PathDelim + 'script');

@@ -6,6 +6,7 @@ Undo, a reload, a request beside it, a refusal, an answer that did not come - an
 The page is made up here; Website answers as pages/tele.php does, from versions kept in memory."""
 import email
 import json
+import math
 import re
 import unittest
 from html import escape
@@ -19,9 +20,9 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2] / 'website'
 SITE = 'http://site.test/'
-# the English words of the editor (the first of the two languages of the file)
+# the English words of the editor (the first of the two texts of a key)
 WORDS = {}
-for name, words in re.findall(r"'(tle_\w+|tl_conflict\w*)' => '((?:[^'\\]|\\.)*)'", (ROOT / 'lib/lang_7130.php').read_text('utf-8')):
+for name, words in re.findall(r"'(tle_\w+|tl_conflict\w*)' => \['((?:[^'\\]|\\.)*)'", (ROOT / 'lib/lang_teleports.php').read_text('utf-8')):
     WORDS.setdefault(name.removeprefix('tle_'), words.replace("\\'", "'"))
 FRAMES = [[tick, 10 + tick, 20, 0, 40, 20, 100, 0] for tick in range(0, 601)]
 SAVE, PUBLISH, REJECT, UNDO = WORDS['save'], WORDS['publish'], WORDS['reject'], '[data-tele-undo]'
@@ -53,11 +54,11 @@ class Website:
 
     def state(self, admin):
         now = self.published()
-        return {'map': 'ctf_a', 'geo': 'aa', 'admin': admin, 'member': not admin, 'gameReady': True, 'game': {'class': 'info', 'text': ''},
+        return {'geo': 'aa', 'game': {'class': 'info', 'text': ''},
                 'published': {'id': now, 'geo': 'aa', 'date': 'then', 'time': self.versions[now]['time'], 'by': 'admin', 'data': self.objects(now)} if now else None,
                 'versions': [{'id': n, 'state': v['state'], 'date': 'then', 'time': v['time'], 'by': 'you', 'tunnels': len(v['tunnels']), 'pads': 0,
                               'note': v['note'], 'reason': 'too easy' if v['state'] == 'rejected' else '', 'mine': v['admin'] == admin,
-                              'canEdit': v['state'] == 'draft' and v['admin'] == admin, 'request': v['request'] if admin else 0, 'basedOn': 0}
+                              'canEdit': v['state'] == 'draft' and v['admin'] == admin, 'request': v['request'] if admin else 0}
                              for n, v in sorted(self.versions.items(), reverse=True)],
                 'canPropose': not admin, 'canPublish': admin, 'minTime': '', 'resetReady': False}
 
@@ -214,6 +215,27 @@ class Editor:
         self.page.evaluate('text => localStorage.setItem("zs-tele:1:ctf_a", text)', json.dumps(
             {'v': 1, 'open': True, 'time': 1766000000000, 'dirty': True, 'draftId': 0, 'basedOn': 1, 'from': 5, 'request': 3, 'sel': {'kind': 't', 'i': 0, 'part': 'in'},
              'geo': 'aa', 'set': {'v': 2, 'tunnels': [tunnel(name='K')], 'pads': []}}))
+
+    def drag(self, start, end, key=None):
+        """The mouse from one place of the map to another; end: x, y and so many pixels of the screen beside it."""
+        cam = self.viewer('Object.assign({W: v.W, H: v.H, left: v.canvas.getBoundingClientRect().left, top: v.canvas.getBoundingClientRect().top}, v.cam)')
+        (x, y), (dx, dy) = end[:2], end[2:] or (0, 0)
+        for n, (px, py) in enumerate((start, (x + dx / cam['z'], y + dy / cam['z']))):
+            self.page.mouse.move(cam['left'] + cam['W'] / 2 + (px - cam['x']) * cam['z'], cam['top'] + cam['H'] / 2 + (py - cam['y']) * cam['z'], steps=4)
+            if not n:
+                self.page.mouse.down()
+                if key:
+                    self.page.keyboard.down(key)
+        self.page.mouse.up()
+        if key:
+            self.page.keyboard.up(key)
+
+    def shape(self):
+        """The shape of the first pad."""
+        return self.viewer('v.teleEditor.set.pads[0].shape')
+
+    def corners(self):
+        return self.viewer('ZsTele.pts(v.teleEditor.set.pads[0].shape)')
 
     def close(self):
         self.page.locator('.tele-close').click()
@@ -461,6 +483,78 @@ class TeleEditor(unittest.TestCase):
                 editor.load(1)
                 self.assertIn(WORDS['w_loop'] % ('A', 'B'), editor.page.locator('.tele-checks').text_content())
                 self.assertTrue(editor.button(SAVE).is_enabled())
+
+    def test_a_corner_near_an_edge_of_the_map(self):
+        """The magnet puts a dragged corner on the corner or the edge it came near; Alt and the button leave it under the pointer."""
+        editor = self.editor()
+        editor.page.locator('[data-shape=poly]').click()
+        editor.add('pad')
+        zoom = editor.viewer('v.cam.z')
+
+        def drag(*end, key=None):
+            editor.drag(editor.corners()[0], end, key)
+            return editor.corners()[0]
+
+        self.assertEqual(drag(900, 340, -6, 4), [900, 340], 'the corner of the map')
+        x, y = drag(100, 340, 0, -5)
+        self.assertEqual(y, 340, 'its edge')
+        self.assertAlmostEqual(x, 100, delta=2 / zoom)
+        beside = 340 - 5 / zoom
+        self.assertAlmostEqual(drag(100, 340, 0, -5, key='Alt')[1], beside, delta=1.5 / zoom)
+        editor.page.locator('[data-tele-magnet]').click()
+        x, y = drag(120, 340, 0, -5)
+        self.assertAlmostEqual(y, beside, delta=1.5 / zoom)
+        self.assertEqual([x, y], [round(x), round(y)], 'the grid of 1 px')
+        editor.page.keyboard.press('Control+ArrowRight')
+        editor.page.keyboard.press('Shift+ArrowUp')
+        self.assertEqual(editor.corners()[0], [round(x + 0.1, 1), y - 10])
+        editor.reload()
+        self.assertEqual(editor.page.locator('[data-tele-magnet]').get_attribute('aria-pressed'), 'false', 'as it was left')
+
+    def test_a_turned_rectangle(self):
+        """The round handle turns a rectangle about its middle; its sides move in its own directions while the other corner stays."""
+        editor = self.editor()
+        editor.page.locator('[data-shape=rect]').click()
+        editor.add('boost')
+        flat, zoom = editor.shape(), editor.viewer('v.cam.z')
+        x, y = flat['x'] + flat['w'] / 2, flat['y'] + flat['h'] / 2
+        far = flat['h'] / 2 + 26 / zoom
+
+        def turn(start, end, key=None):
+            """The handle from one angle to another, counter-clockwise from above."""
+            at = lambda a, r: (x - r * math.sin(math.radians(a)), y - r * math.cos(math.radians(a)))
+            editor.drag(at(start, far), at(end, 2 * far), key)
+            return editor.shape().get('a')
+
+        self.assertEqual(turn(0, 30), 30)
+        self.assertEqual(turn(30, 47, 'Shift'), 45)
+        self.assertEqual({k: v for k, v in editor.shape().items() if k != 'a'}, flat, 'nothing else changes')
+        angle = editor.page.locator('.tele-fields').get_by_label(WORDS['turn'], exact=True)
+        self.assertEqual(angle.input_value(), '45')
+        angle.fill('-30')
+        angle.press('Tab')
+        self.assertEqual(editor.shape()['a'], 330)
+        before = editor.corners()
+        editor.drag((x, y), (900 - before[1][0] + x, 340 - before[1][1] + y, -5, 4))
+        self.assertLess(math.dist(editor.corners()[1], (900, 340)), 0.2, 'the corner of a shape that is moved holds to the map')
+        editor.undo()
+        self.assertEqual(editor.corners(), before)
+        editor.drag(before[2], (before[2][0] + 60, before[2][1] + 30))
+        now, shape = editor.corners(), editor.shape()
+        for place, wanted in ((now[0], before[0]), (now[2], [before[2][0] + 60, before[2][1] + 30])):
+            self.assertLess(math.dist(place, wanted), 1.5, (place, wanted))
+        self.assertEqual([shape['w'], shape['h']], [round(shape['w']), round(shape['h'])])
+        editor.undo()
+        self.assertEqual(editor.corners(), before)
+        editor.page.locator('.tele-fields .tele-shape select').select_option('poly')
+        self.assertEqual(editor.shape(), {'type': 'poly', 'pts': before}, 'a polygon begins with its corners')
+        middle = [sum(p[k] for p in before) / 4 for k in (0, 1)]
+        top = min(p[1] for p in before)
+        editor.drag((middle[0], top - 26 / zoom), (middle[0] - 200, middle[1]))
+        for old, new in zip(before, editor.corners()):
+            self.assertLess(math.dist(new, (middle[0] + old[1] - middle[1], middle[1] - old[0] + middle[0])), 0.2, 'a quarter of a turn')
+        self.assertEqual(editor.viewer("ZsTele.pts({type: 'rect', x: 100, y: 100, w: 40, h: 20, a: 30})"),
+                         [[97.7, 111.3], [132.3, 91.3], [142.3, 108.7], [107.7, 128.7]], 'as the website tells the game (tele_sets.php)')
 
     def test_the_slider_of_an_angle(self):
         editor = self.editor()

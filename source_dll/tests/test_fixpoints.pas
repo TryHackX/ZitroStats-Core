@@ -15,23 +15,11 @@ program test_fixpoints;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_db, zs_rank, zs_rules, zs_matrix, zs_fixpoints,
-  zs_engine;
+  zs_engine, zs_testkit;
 
 var
-  Failures: Integer = 0;
   Cfg: TZSConfig;
   DB: TStatsDB;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 { ---------------- part 1: the rules on a database of their own ---------------- }
 
@@ -323,30 +311,6 @@ var
   Pushed: LongInt;
   Root: AnsiString;
   Console: TStringList;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
 
 procedure Drain;
 var

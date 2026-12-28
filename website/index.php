@@ -16,24 +16,24 @@ if ($robot !== null && !client_rate_ok('robot', $robot[1], 60, $robot[0])) {
 }
 
 $routes = [
-    'home' => 'public.php', 'maps' => 'public.php', 'map' => 'public.php', 'run' => 'public.php',
-    'climbers' => 'public.php', 'recent' => 'public.php', 'players' => 'public.php', 'player' => 'public.php',
-    'demo' => 'public.php', 'search' => 'public.php', 'weapons' => 'public.php', 'server' => 'public.php',
+    'home' => 'home.php', 'maps' => 'maps.php', 'map' => 'map.php', 'run' => 'run.php',
+    'climbers' => 'runs.php', 'recent' => 'runs.php', 'players' => 'players.php', 'player' => 'player.php',
+    'demo' => 'demo.php', 'search' => 'search.php', 'weapons' => 'weapons.php', 'server' => 'server.php',
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
-    'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'public.php', 'seasons'=>'seasons.php',
-    // 7.12.2: a member's requests of maps, out of the page of notifications
+    'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'server.php', 'seasons'=>'seasons.php',
+    // a member's requests of maps, out of the page of notifications
     'requests' => 'my-requests.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
     'lists' => 'lists.php', 'list' => 'lists.php',
-    // 7.6.0: comments, friends, blocks and reports (POST, and the JSON of the scripts)
+    // comments, friends, blocks and reports (POST, and the JSON of the scripts)
     'talk' => 'talk.php', 'messages' => 'messages.php',
-    // 7.7.0: a member's choice of e-mails and the one-click way out of them (pages/mail.php)
+    // a member's choice of e-mails and the one-click way out of them (pages/mail.php)
     'mail' => 'mail.php',
-    // 7.10.0: the last visitors of the game servers and what is kept about the players (PLAN.md 8.1, 8.6)
+    // the last visitors of the game servers and what is kept about the players
     'visitors' => 'visitors.php', 'privacy' => 'privacy.php',
-    // 7.12.0: the fight log of a server and one fight (PLAN.md 9.10)
+    // the fight log of a server and one fight
     'fights' => 'fights.php', 'fight' => 'fights.php',
-    // 7.13.0: the editor of the teleports and launch pads of a climb map (JSON; lib/tele.php)
+    // the editor of the teleports and launch pads of a climb map (JSON; lib/tele.php)
     'tele' => 'tele.php',
     'start' => 'start.php',
 ];

@@ -4,6 +4,7 @@
 // messages stay off it is tried again (member_profiles_settle: every save of the settings and the hourly clean-up) until
 // nothing is left. No database: the table is a list here, and the first DELETE fails as an interrupted query would.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-member-profiles-test.log');
 require __DIR__ . '/../../website/lib/member_profiles.php';
 
@@ -27,11 +28,6 @@ function q(string $sql, array $args = [])
     if ($sql === 'DELETE FROM zs_web_member_profiles') { $GLOBALS['deletes']++; $GLOBALS['table'] = []; return null; }
     if (str_starts_with($sql, 'INSERT IGNORE INTO zs_web_member_profiles')) { $GLOBALS['table'] = [[1, 10, 5]]; return null; }
     throw new RuntimeException('unexpected query: ' . $sql);
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 
 // the messages are on: nothing to settle

@@ -6,6 +6,7 @@ declare(strict_types=1);
 // of PHP 8.4 when there is one, on a fixed corpus and a seeded fuzz of both formats). Then the rules: links, links of a
 // new account as words, code, quotes, tables, the words of both languages, mentions, the limits of a text, excerpts,
 // and the time of a long text and of hostile ones.
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
 
@@ -23,10 +24,6 @@ function people_card(int $id): array { return ['name' => $id === 5 ? 'Alice' : '
 function rows(string $sql, array $args = []): array { return ['Alice' => [['id' => 5]], 'Twin' => [['id' => 1], ['id' => 2]]][$args[0] ?? ''] ?? []; }
 require __DIR__ . '/../../website/lib/richtext.php';
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-}
 $names = static fn(array $ids): array => array_combine($ids, array_map(static fn(int $i): array =>
     ['name' => $i === 6 ? '<b>x</b>' : 'Player' . $i, 'href' => '/index.php?p=player&id=' . $i, 'gone' => $i === 9], $ids));
 $html = static fn(string $text, string $format, bool $plain = false): string => rt_html($text, $format, $plain, $names);

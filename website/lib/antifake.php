@@ -1,5 +1,5 @@
 <?php
-// AntiFake Extended in the website (PLAN.md 4): the connection file of the panel, its connection and guard, the
+// AntiFake Extended in the website: the connection file of the panel, its connection and guard, the
 // switches of the site (data_dir/antifake.json, their worker part sent as a job), what the panel can do (af_state)
 // and the mapping of the servers. Only definitions: the panel loads it after lib/bootstrap.php, the background worker
 // (tools/antifake-worker.php) without it - so nothing here may call cfg(), db() or a page function at load time, and
@@ -91,10 +91,9 @@ function af_db(?PDO $use = null): PDO
     return $pdo;
 }
 
-// Every query of the panel goes through here first: only an admin (PLAN.md 4.2, AP-14).
-function af_guard(string $context = 'admin'): void
+// Every query of the panel goes through here first: only an admin.
+function af_guard(): void
 {
-    if ($context !== 'admin') throw new AfRefusal('unknown context');
     if (!function_exists('is_admin') || !is_admin()) throw new AfRefusal('admins only');
 }
 
@@ -106,7 +105,7 @@ function af_site_defaults(): array
         'pub_visitors' => false, 'pub_unknown_ok' => false, 'visitors_rows' => 100, 'visitors_span' => '7', 'own_view' => false,
         'mask_default' => true, 'reveal_minutes' => 30, 'audit_days' => 365, 'index_seconds' => 5, 'links_minutes' => 5,
         'place_group_max' => 30, 'privacy_contact' => '', 'privacy_address_days' => 0, 'privacy_visit_days' => 0,
-        'mod_access' => 'none', 'map' => [],
+        'map' => [],
     ];
 }
 
@@ -118,7 +117,7 @@ function af_site_ranges(): array
 
 function af_site_choices(): array
 {
-    return ['visitors_span' => ['1', '7', '30', '0'], 'mod_access' => ['none', 'read']];
+    return ['visitors_span' => ['1', '7', '30', '0']];
 }
 
 // Known keys only, each one checked like community_clean(): a flag is a boolean, a number stays in its range, a
@@ -203,14 +202,14 @@ function af_site_save(array $values, ?PDO $db = null): string
     return af_site_send($site, $db);
 }
 
-// ---------------- the worker's part of the switches (PLAN.md 4.1: through the database, never a file) ----------------
+// ---------------- the worker's part of the switches (through the database, never a file) ----------------
 
 // What the background worker needs of the switches: the public list and its rows, its own clocks, the map of the
 // servers. The panel sends it as a job (afx_jobs kind 'site'); the worker keeps what it applied in afx_state and never
-// reads data_dir - its user has no access there (PLAN.md 3.6).
+// reads data_dir - its user has no access there.
 const AF_WORKER_SITE_KEYS = ['pub_visitors', 'pub_unknown_ok', 'visitors_rows', 'audit_days', 'index_seconds', 'links_minutes', 'map'];
 
-// 7.11.0: "My AntiFake data" (own_view, WWW-32) goes with them only while it is on - the part of a site without it, and
+// "My AntiFake data" (own_view) goes with them only while it is on - the part of a site without it, and
 // its fingerprint, stay those of 7.10 (no "send again" after the upgrade)
 const AF_WORKER_SITE_OPTIONAL = ['own_view'];
 
@@ -320,7 +319,7 @@ function af_map_from_note(string $note): array
     return af_map_clean($pairs);
 }
 
-// ---------------- the mask, the full view, the journal (PLAN.md 7.2, WWW-11, WWW-12, WWW-37) ----------------
+// ---------------- the mask, the full view, the journal ----------------
 
 const AF_AUDIT_MERGE = 600;          // the same admin, action and target within this: one entry
 const AF_AUDIT_EACH = ['reveal_on', 'settings', 'shared', 'retire', 'verdict', 'site', 'map', 'gaps_ack', 'gaps_unack'];   // never merged
@@ -395,9 +394,9 @@ function af_audit(string $action, ?int $accountId, string $kind = '', string $va
         });
         $show = $value === '' ? '' : ($kind === 'address' ? af_mask_address($value) : ($kind === '' ? '' : af_mask_secret($value)));
         $now = time();
-        // every full view switched on is an entry of its own: the limit of AF_REVEAL_PER_HOUR counts them (audit AM1-04);
-        // so is every change - a request to the game servers, a decision, a switch or the map of the site (SEC-05: the
-        // second server of a batch or a second decision within AF_AUDIT_MERGE was lost, audit AM2-02). Views merge.
+        // every full view switched on is an entry of its own: the limit of AF_REVEAL_PER_HOUR counts them;
+        // so is every change - a request to the game servers, a decision, a switch or the map of the site (merged, the
+        // second server of a batch or a second decision within AF_AUDIT_MERGE would be lost). Views merge.
         if (!in_array($action, AF_AUDIT_EACH, true)) {
             $st = $db->prepare('SELECT COUNT(*) FROM afx_audit WHERE actor_name = ? AND at_time >= ? AND action = ? AND target_hash = ? AND '
                 . ($accountId === null ? 'account_id IS NULL' : 'account_id = ?'));
@@ -433,7 +432,7 @@ function af_audit_count(string $action, int $seconds): int
     return (int) $st->fetchColumn();
 }
 
-// ---------------- the thresholds of the links (PLAN.md 3.7) ----------------
+// ---------------- the thresholds of the links ----------------
 
 // The limits and thresholds of the links from the settings the servers publish (af_settings_values of each): the
 // strictest value the servers publish, the default of AntiFake only where none does. shared: an address or a network
@@ -458,7 +457,7 @@ function af_link_rules(array $settingsList): array
     return $r;
 }
 
-// ---------------- the visits of the patterns (PLAN.md 3.7, WWW-48) ----------------
+// ---------------- the visits of the patterns ----------------
 
 // One account's visits for the patterns (af_pattern_visits) since $fromDay, and 'start': the day its data begins, ''
 // when it has the whole history. From the archive (afa_visits; a held account has none; the data begins the day after
@@ -526,7 +525,7 @@ function af_settings_values(?string $json): array
     return $out;
 }
 
-// One AntiFake server as the panel sees it: from af_web_servers (2.2.0) or only from joined_<id> (2.1.x or older).
+// One AntiFake server as the panel sees it: from af_web_servers or only from joined_<id> (2.1.x or older).
 function af_server_row(int $id, ?array $row, string $dbNow, bool $joined, bool $retired): array
 {
     $s = ['id' => $id, 'joined' => $joined, 'retired' => $retired, 'published' => $row !== null, 'version' => '', 'name' => '', 'port' => 0,
@@ -564,11 +563,11 @@ function af_server_row(int $id, ?array $row, string $dbNow, bool $joined, bool $
     return $s;
 }
 
-// ---------------- what the panel can do (PLAN.md 4.2) ----------------
+// ---------------- what the panel can do ----------------
 
 // The state of AntiFake for the panel, kept in APCu for 30 seconds: code ('ok' or why not), features, warnings,
 // servers, the state rows of the index (x) and of the archive (a). Read once per request as well: a page asks for it
-// per row (masks, features, scopes), and without APCu each ask was five queries (TEST-20: an account page made ~1 900).
+// per row (masks, features, scopes), and without APCu each ask is five queries.
 function af_state(bool $fresh = false): array
 {
     static $memo = [];
@@ -645,7 +644,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
     } elseif ($xv('behind_since') > 0 && $now - $xv('behind_since') > AF_STALE_AFTER) {
         $st['code'] = 'index_stale';
     } elseif ($xv('full_at') === 0) {
-        // the first pass or a rebuild is still going: not "up to date" (audit AM1-06)
+        // the first pass or a rebuild is still going: not "up to date"
         $st['code'] = 'building';
     }
     // ---- the servers
@@ -725,7 +724,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
     }
     if ($pauses) $w[] = ['archive_paused', implode(',', $pauses)];
     if ($av('cut_accounts') > 0) {
-        // 7.12.4: once an admin accepted the known gaps, only those found later; the form of the acceptance (pages/
+        // once an admin accepted the known gaps, only those found later; the form of the acceptance (pages/
         // antifake.php af_gaps_ack_form) takes the newest gap and whether an acceptance already waits
         [$cut, $upto] = af_archive_gaps_new($db, $a);
         if ($cut > 0) {
@@ -743,7 +742,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
     if ($av('held') > 0) $w[] = ['archive_held', $av('held')];
     if ($av('stretched') > 0) $w[] = ['archive_stretched', $av('stretched')];
     if ($xv('source_rewound') > 0 && $now - $xv('source_rewound') < AF_REWOUND_SHOW) $w[] = ['source_rewound', $xv('source_rewound')];
-    // the switches the worker applied against the panel's (4.1): different and no job of them waiting - send again
+    // the switches the worker applied against the panel's: different and no job of them waiting - send again
     $part = af_site_worker_part($site);
     $applied = isset($x['site_job']) ? (string) $x['site_job']['note'] : af_site_worker_hash(af_site_worker_part([]));
     if (af_site_worker_hash($part) !== $applied) {
@@ -756,7 +755,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
         if ($open === 0) $w[] = ['site_pending'];
     }
     if (isset($a['clock_offset']) && abs($av('clock_offset')) > AF_CLOCK_WARN) $w[] = ['clock_offset', $av('clock_offset')];
-    // 7.14.0 (AF-09): the link rules changed after the last run of the links - the pairs shown are of the rules before
+    // the link rules changed after the last run of the links - the pairs shown are of the rules before
     // until the worker works them out again (at its next run of the links: minutes since the change, minutes to it)
     $rulesAt = $xv('links_rules_at');
     if ($rulesAt > 0 && $xv('links_dirty') === 1 && $rulesAt >= $xv('links_at')) {
@@ -767,7 +766,7 @@ function af_state_read(PDO $db, array $cfg, array $site, array $known, int $now,
     return $st;
 }
 
-// 7.12.4: the accounts whose history was cut before the archive began (afa_gaps kind 1) that no admin accepted yet:
+// the accounts whose history was cut before the archive began (afa_gaps kind 1) that no admin accepted yet:
 // without an acceptance the worker's count (cut_accounts) of all of them; after one only those found later than the note
 // of afa_state gaps_ack (a DATETIME as text, compared in SQL as it is, so no time zone matters). [their number, the
 // newest found_at among them ('' when unknown)]. A connection that cannot read afa_gaps keeps the worker's count, and
@@ -805,7 +804,7 @@ function af_servers(): array
 
 // The strictest value of a player setting (PlayerLastVisitors, PlayerStatus ...) over the mapped servers: 0 off,
 // 1 self, 2 all, -1 unknown (a server publishes no settings: AntiFake before 2.2.0). PublicCommands = 0 on a
-// server turns every one of them off (PLAN.md 8.4).
+// server turns every one of them off.
 function af_scope_of(array $servers, array $map, string $key): int
 {
     if (!$map) return -1;
@@ -836,7 +835,7 @@ function af_scope(string $key): int
 // ---------------- the worker's own settings ----------------
 
 // archive_visit_days: 0 (the archive is off) or 30-1095; archive_day_days: 90-1825, not less than the visits;
-// a value out of range is null (the worker keeps the one it applied last and says so - PLAN.md 4.1)
+// a value out of range is null (the worker keeps the one it applied last and says so)
 function af_worker_archive_value(array $cfg, string $key): ?int
 {
     $defaults = ['archive_visit_days' => 365, 'archive_day_days' => 400];

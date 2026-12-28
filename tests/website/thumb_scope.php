@@ -17,11 +17,6 @@ $GLOBALS['cfg'] = ['servers'=>[1=>'One', 2=>'Two', 3=>'Three'], 'asset_dirs'=>[]
     'server_asset_dirs'=>[1=>[$root . '/one'], 2=>[$root . '/two'], 3=>[$root . '/one']]];
 function cfg(string $key, $fallback = null) { return $GLOBALS['cfg'][$key] ?? $fallback; }
 function server_id(): int { return 1; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 // the average colour of a picture: [r, g, b]
 function average($im): array
 {

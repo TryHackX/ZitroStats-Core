@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: reports of comments and of private messages (the tracker's reports of content), the queue of the moderation
+// reports of comments and of private messages, the queue of the moderation
 // (Moderation -> Reports of content), its tab of comments and the state of an account (Account -> Account standing).
 // A member reports a visible comment of somebody else, or a message of the other one in its own conversation: a
 // category and a few words. One open report of one thing from one member (open_slot); "already reported" costs no
@@ -80,16 +80,14 @@ function reports_mine(string $kind): array
 }
 
 // "Report" under a comment (its bar of actions) or beside a message (its time); "Reported" while the report is open.
-// $back: the page to come back to without JavaScript (a message drawn by the poll has no page of its own)
-function reports_button(string $kind, int $id, string $back = ''): string
+function reports_button(string $kind, int $id): string
 {
     if (!reports_on($kind) || community_viewer() === null) return '';
     $class = $kind === 'comment' ? 'cmt-act' : 'pm-report';
     if (isset(reports_mine($kind)[$id])) {
         return '<span class="' . $class . ' crep-done" title="' . h(t('crep_done_title')) . '">' . site_icon('report') . '<span>' . h(t('crep_done')) . '</span></span>';
     }
-    $back = $back !== '' ? $back : community_here();
-    return '<a class="' . $class . ' crep-btn" rel="nofollow" href="' . h(url(['p'=>'talk', 'f'=>'report', 'kind'=>$kind, 'id'=>$id, 'back'=>$back])) . '" data-crep="'
+    return '<a class="' . $class . ' crep-btn" rel="nofollow" href="' . h(url(['p'=>'talk', 'f'=>'report', 'kind'=>$kind, 'id'=>$id, 'back'=>community_here()])) . '" data-crep="'
         . $kind . '" data-crep-id="' . $id . '">' . site_icon('report') . '<span>' . h(t('crep_report')) . '</span></a>';
 }
 
@@ -140,7 +138,6 @@ function reports_add(array $viewer, string $kind, int $id, string $category, str
                 $prev !== null ? (string) $prev['body'] : null, $prev !== null ? (string) $prev['format'] : null, $prev !== null ? (int) $prev['sender_id'] : null,
                 $prev !== null ? (int) $prev['created'] : 0, time()])->rowCount();
         if ($n === 0) return ['already'=>true, 'message'=>t('crep_already')];
-        if ($kind === 'message') q('UPDATE zs_web_pm_messages SET reported=1 WHERE id=?', [$id]);
         social_event($me, 'report');
         return ['already'=>false, 'message'=>t('crep_sent')];
     });
@@ -356,6 +353,20 @@ function reports_gc(): void
 
 // ---------------- Moderation -> Reports of content ----------------
 
+// rows of a list of the moderation (pages/moderate.php too)
+const MODERATE_PER_PAGE = 50;
+
+// Who decided, as the moderation shows it: an admin's login only to the admins
+function moderate_by(string $type, string $who): string
+{
+    return t('by_' . $type) . ($type === 'admin' && !is_admin() ? '' : ': ' . $who);
+}
+
+function moderate_url(array $params = []): string
+{
+    return url(['s'=>server_id(), 'p'=>'moderate'] + $params);
+}
+
 function reports_moderate_tab(array $actor): void
 {
     $kinds = reports_kinds_seen();
@@ -382,7 +393,7 @@ function reports_moderate_tab(array $actor): void
         $args[] = $by;
     }
     if ($words !== '') {
-        $like = community_like($words);
+        $like = like($words);
         [$named, $nargs] = people_named_sql('author_id', $words);
         $where .= " AND (snapshot LIKE ? OR text LIKE ? OR $named)";
         array_push($args, $like, $like, ...$nargs);
@@ -488,7 +499,7 @@ function reports_card(array $actor, string $kind, int $id): string
 }
 
 // The report (newest first in $reports) whose words, as they were reported, show beside the words now: the newest that
-// differs from them. 7.7.0 (audit WWW-11): of a thing removed since (by its author or by the moderation) the newest
+// differs from them. Of a thing removed since (by its author or by the moderation) the newest
 // report's words, so the moderation still reads what was reported; null when there is nothing else to show.
 function reports_then(array $reports, string $nowBody, bool $gone): ?array
 {
@@ -555,7 +566,7 @@ function reports_actions(array $actor, string $kind, int $id, string $sum, bool 
 
 // ---------------- Moderation -> Comments ----------------
 
-function reports_comments_tab(array $actor): void
+function reports_comments_tab(): void
 {
     if (!comments_moderator()) {
         echo '<section class="card"><p class="dim">' . h(t('mod_denied')) . '</p></section>';

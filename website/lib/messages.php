@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: private messages between two members, the tracker's model (includes/people.php). One conversation per pair
+// private messages between two members. One conversation per pair
 // (u_low < u_high). Each side has its own Archive (archived), its own floor of what it deleted for good (cleared) and its
 // own Trash: the messages over cleared up to trash, put there at trashed. What a side is shown starts over
 // max(cleared, trash): the list, its line of preview, the counts, the search, the poll and the badge. Every operation
@@ -137,7 +137,7 @@ function pm_stamp(int $me): int
 // One place's conversations, newest first (the Trash: by when they went there): [rows, more]. A row: id, other,
 // archived, the last message of its part (last_id, last_body, last_format, last_sender, last_created, last_removed),
 // unread (Inbox, Archive) or n and trashed (Trash). $ids narrows it (a search; [] is nothing).
-function pm_list(int $me, string $view, int $offset = 0, int $limit = PM_LIST, ?array $ids = null): array
+function pm_list(int $me, string $view, int $limit = PM_LIST, ?array $ids = null): array
 {
     $in = '';
     if ($ids !== null) {
@@ -146,21 +146,20 @@ function pm_list(int $me, string $view, int $offset = 0, int $limit = PM_LIST, ?
         $in = ' AND x.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';
     }
     $limit = max(1, min(PM_LIST * PM_LIST_PAGES, $limit));
-    $offset = max(0, $offset);
     if ($view === 'trash') {
         $rows = rows('SELECT z.*, lm.body AS last_body, lm.format AS last_format, lm.sender_id AS last_sender, lm.created AS last_created, lm.removed AS last_removed'
             . ' FROM (SELECT x.id, x.other, x.archived, x.trashed,'
             . ' (SELECT MAX(m.id) FROM zs_web_pm_messages m WHERE m.thread_id=x.id AND m.id>x.cleared AND m.id<=x.trash) AS last_id,'
             . ' (SELECT COUNT(*) FROM zs_web_pm_messages m WHERE m.thread_id=x.id AND m.id>x.cleared AND m.id<=x.trash) AS n'
             . ' FROM ' . pm_mine_sql() . ' x WHERE x.trash>x.cleared' . $in . ') z JOIN zs_web_pm_messages lm ON lm.id=z.last_id'
-            . ' ORDER BY z.trashed DESC, z.id DESC LIMIT ' . ($limit + 1) . ' OFFSET ' . $offset, array_merge([$me, $me], $ids ?? []));
+            . ' ORDER BY z.trashed DESC, z.id DESC LIMIT ' . ($limit + 1), array_merge([$me, $me], $ids ?? []));
     } else {
         $rows = rows('SELECT x.id, x.other, x.archived, x.last_id, x.last_at, lm.body AS last_body, lm.format AS last_format, lm.sender_id AS last_sender,'
             . ' lm.created AS last_created, lm.removed AS last_removed,'
             . " (SELECT COUNT(*) FROM zs_web_pm_messages m WHERE m.thread_id=x.id AND m.id>GREATEST(x.cleared, x.trash) AND m.sender_id<>? AND m.read_at=0 AND m.removed='') AS unread"
             . ' FROM ' . pm_mine_sql() . ' x JOIN zs_web_pm_messages lm ON lm.id=x.last_id'
             . ' WHERE x.last_id>GREATEST(x.cleared, x.trash) AND x.archived=?' . $in
-            . ' ORDER BY x.last_at DESC, x.id DESC LIMIT ' . ($limit + 1) . ' OFFSET ' . $offset, array_merge([$me, $me, $me, $view === 'archive' ? 1 : 0], $ids ?? []));
+            . ' ORDER BY x.last_at DESC, x.id DESC LIMIT ' . ($limit + 1), array_merge([$me, $me, $me, $view === 'archive' ? 1 : 0], $ids ?? []));
     }
     return [array_slice($rows, 0, $limit), count($rows) > $limit];
 }
@@ -180,14 +179,14 @@ function pm_search_ids(int $me, string $view, string $q, bool $deep): array
     if ($deep) {
         $range = $view === 'trash' ? 'm.id>x.cleared AND m.id<=x.trash' : 'm.id>GREATEST(x.cleared, x.trash)';
         foreach (rows('SELECT DISTINCT x.id FROM ' . pm_mine_sql() . ' x JOIN zs_web_pm_messages m ON m.thread_id=x.id AND ' . $range
-            . " WHERE $where AND m.removed='' AND m.body LIKE ? LIMIT 200", [$me, $me, people_like($q)]) as $r) $ids[] = (int) $r['id'];
+            . " WHERE $where AND m.removed='' AND m.body LIKE ? LIMIT 200", [$me, $me, like($q)]) as $r) $ids[] = (int) $r['id'];
     }
     return array_values(array_unique($ids));
 }
 
 // A part of a conversation, oldest first: live (over the reader's floor) or trash (its Trash). The newest PM_PAGE, or
 // the older ones before $before, or the newer ones after $after (the poll): [rows, older there are]
-function pm_messages(array $t, int $me, string $part, int $before = 0, int $after = 0, int $limit = PM_PAGE): array
+function pm_messages(array $t, int $me, string $part, int $before = 0, int $after = 0): array
 {
     $low = $part === 'trash' ? pm_cleared($t, $me) : pm_floor($t, $me);
     $high = $part === 'trash' ? pm_trash_upto($t, $me) : PHP_INT_MAX;
@@ -195,9 +194,9 @@ function pm_messages(array $t, int $me, string $part, int $before = 0, int $afte
     if ($after > 0) {
         return [rows('SELECT * FROM zs_web_pm_messages WHERE thread_id=? AND id>? AND id<=? ORDER BY id LIMIT 200', [(int) $t['id'], max($low, $after), $high]), false];
     }
-    $rows = rows('SELECT * FROM zs_web_pm_messages WHERE thread_id=? AND id>? AND id<=?' . ($before > 0 ? ' AND id<?' : '') . ' ORDER BY id DESC LIMIT ' . ($limit + 1),
+    $rows = rows('SELECT * FROM zs_web_pm_messages WHERE thread_id=? AND id>? AND id<=?' . ($before > 0 ? ' AND id<?' : '') . ' ORDER BY id DESC LIMIT ' . (PM_PAGE + 1),
         array_merge([(int) $t['id'], $low, $high], $before > 0 ? [$before] : []));
-    return [array_reverse(array_slice($rows, 0, $limit)), count($rows) > $limit];
+    return [array_reverse(array_slice($rows, 0, PM_PAGE)), count($rows) > PM_PAGE];
 }
 
 // The other's messages of the part the reader is shown, up to $upto, marked read (never one it was not shown)
@@ -245,10 +244,9 @@ function pm_muted_text(array $m): string
     return ($until >= COMMUNITY_FOREVER ? t('blocked_forever_pm') : t('blocked_until_pm', community_date($until))) . ($reason !== '' ? ' ' . t('blocked_reason', $reason) : '');
 }
 
-// Why $me may not write to $other now (null: it may), in the order of the tracker's pmCanWrite. $other: a member row,
-// or the defaults of a profile that has none yet (id 0), or null (nobody can sign in with that profile). One change
-// from the tracker: who takes messages from friends only still gets the answer to what it wrote itself (in the
-// tracker its own message could not be answered); "nobody" stays nobody.
+// Why $me may not write to $other now (null: it may). $other: a member row, or the defaults of a profile that has none
+// yet (id 0), or null (nobody can sign in with that profile). Who takes messages from friends only still gets the answer
+// to what it wrote itself; "nobody" stays nobody.
 function pm_can_write(?array $me, ?array $other): ?string
 {
     if (!messages_on()) return t('pm_off');
@@ -318,9 +316,9 @@ function pm_send(array $viewer, array $to, string $body, string $format): array
         q('DELETE FROM zs_web_pm_typing WHERE thread_id=? AND member_id=?', [(int) $t['id'], $mid]);
         social_event($me, 'pm');
         if ($new) social_event($me, 'pmnew');
-        // 7.7.0: by e-mail too, when the other side chose it (lib/mail.php: one of a kind every few minutes)
+        // by e-mail too, when the other side chose it (lib/mail.php: one of a kind every few minutes)
         $otherHex = (string) ($other['owner_hex'] ?? '');
-        if ($otherHex !== '' && function_exists('mail_notify')) {
+        if ($otherHex !== '') {
             // the name the page shows for the sender: the profile it chose for messages (Privacy), not the one of this server
             $from = trim((string) (people_card($mid)['name'] ?? ''));
             if ($from === '') $from = trim((string) ($me['display'] ?? ''));

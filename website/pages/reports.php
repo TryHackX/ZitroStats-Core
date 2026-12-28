@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// The reports of runs and of maps (7.4.0: maps, lib/map_reports.php): who may send them, a switch between runs
+// The reports of runs and of maps (lib/map_reports.php): who may send them, a switch between runs
 // and maps with their open reports, the open and answered ones, and the blocks of a sender's account or network.
 function admin_reports(): void
 {
@@ -87,7 +87,7 @@ function admin_reports(): void
             $badge='<span class="badge warn">'.h(map_report_kind_label($r['kind'])).'</span>';
             $others=$mapOpen[mb_strtolower($r['map_name'])] ?? 0;
             $more=$others>1 ? '<span class="dim">'.h(t('map_report_others',fmt_num($others))).'</span>' : '';
-            // 7.5.0: a map reported for leaving the rotation: an admin takes it out from here while it is still in it
+            // a map reported for leaving the rotation: an admin takes it out from here while it is still in it
             // (a form of its own among the actions, not in the paragraph of the details)
             $act=$r['kind']==='rotation' && $r['status']==='open' && is_admin() && rotation_has(server_id(),(string)$r['map_name'])
                 ? map_rotation_action(server_id(),(string)$r['map_name'],true) : '';

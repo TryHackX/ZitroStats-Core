@@ -23,7 +23,7 @@ function captcha_provider_ready(): bool
 }
 
 // a role whose captcha is asked now although the settings do not ask it (an account with many wrong
-// passwords, login_account_strained); only when a provider is set up. 7.7.0 (audit WWW-05): the policy of the page
+// passwords, login_account_strained); only when a provider is set up. The policy of the page
 // (lib/bootstrap.php send_csp) was set before the form asked for the captcha, without its provider, so the browser
 // would refuse the widget: the policy is set again with the provider's origins while the page has not started.
 function captcha_force(string $role): void
@@ -106,6 +106,6 @@ function captcha_settings_form(): string
         .'<label>Secret key<input type="password" name="secretkey" maxlength="512" autocomplete="new-password"></label></div><small>'.h(t('captcha_key_hint')).'</small>';
     foreach (['admin'=>'admin_login','player'=>'nav_account'] as $role=>$label) $html.='<label class="captcha-check"><input type="checkbox" name="protect_'.$role.'"'
         .($options[$role]?' checked':'').'> '.h(t($label)).'</label>';
-    // 7.5.0: the password again (and the captcha when one is asked) for every change of the protection
+    // the password again (and the captcha when one is asked) for every change of the protection
     return $html.admin_reauth_guard().'<button name="action" value="captcha" class="primary">'.site_icon('save').h(t('captcha_save')).'</button></form></section>';
 }

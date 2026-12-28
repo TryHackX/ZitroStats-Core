@@ -197,7 +197,8 @@ function list_names_field(): string
 {
     return '<label><span>' . h(t('ml_names')) . '</span><textarea name="names" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="ctf_Ash&#10;ctf_Kampf&#10;ctf_Laos"></textarea></label>'
         . '<div class="ml-names-told" data-ml-told aria-live="polite"></div><p class="dim small">' . h(t('ml_names_help')) . '</p>'
-        . '<label><span>' . h(t('ml_names_file', list_names_limit())) . '</span><input type="file" name="file" accept=".txt,text/plain"></label>';
+        . '<label class="dropzone low" data-dropzone="form">' . site_icon('upload') . '<span class="dropzone-text"><strong>' . h(t('ml_names_file')) . '</strong><small data-file-name>'
+        . h(t('ml_names_file_note', list_names_limit())) . '</small></span><input type="file" name="file" accept=".txt,text/plain"></label>';
 }
 
 // the attributes of a form with that field: what assets/app.js says by itself

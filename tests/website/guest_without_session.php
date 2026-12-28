@@ -49,6 +49,7 @@ function q(string $sql, array $args = []): Statement
 }
 require __DIR__ . '/../../website/lib/run_community.php';
 require __DIR__ . '/../../website/lib/social.php';
+require __DIR__ . '/../../website/lib/tiers.php';
 
 $play = static function (array $headers): string {
     $_SERVER = $headers + ['REQUEST_METHOD' => 'POST', 'HTTP_HOST' => 'stats.example:8080', 'REMOTE_ADDR' => '192.0.2.1'];

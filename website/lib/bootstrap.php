@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.21.0');
+define('ZS_WEB_VERSION', '7.22.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -52,7 +52,10 @@ ini_set('display_errors', '0');
 
 require __DIR__ . '/db.php';
 require __DIR__ . '/util.php';
+require __DIR__ . '/json_answers.php';
 require __DIR__ . '/lang.php';
+require __DIR__ . '/list_search.php';
+require __DIR__ . '/charts.php';
 require __DIR__ . '/site_settings.php';
 require __DIR__ . '/auth.php';
 require __DIR__ . '/player_auth.php';
@@ -71,12 +74,20 @@ require __DIR__ . '/pms.php';
 require __DIR__ . '/zipstream.php';
 require __DIR__ . '/allmaps.php';
 require __DIR__ . '/community.php';
+require __DIR__ . '/favorites.php';
+require __DIR__ . '/ratings_members.php';
+require __DIR__ . '/community_lists.php';
 require __DIR__ . '/requests.php';
+require __DIR__ . '/notify.php';
 require __DIR__ . '/lists.php';
 require __DIR__ . '/list_names.php';
 require __DIR__ . '/social.php';
+require __DIR__ . '/tiers.php';
 require_once __DIR__ . '/map_ratings.php';
 require __DIR__ . '/stats.php';
+require __DIR__ . '/climb_history.php';
+require __DIR__ . '/run_parts.php';
+require __DIR__ . '/map_parts.php';
 require __DIR__ . '/layout.php';
 require __DIR__ . '/rotation.php';
 require __DIR__ . '/map_files.php';
@@ -85,32 +96,32 @@ require __DIR__ . '/follows.php';
 require __DIR__ . '/profile_links.php';
 require __DIR__ . '/server_live.php';
 require __DIR__ . '/webchat.php';
-// 7.6.0: comments, messages, friends, blocks and reports of contents
+// comments, messages, friends, blocks and reports of contents
 require __DIR__ . '/richtext.php';
 require __DIR__ . '/people.php';
 require __DIR__ . '/comments.php';
 require __DIR__ . '/messages.php';
 require __DIR__ . '/content_reports.php';
 require __DIR__ . '/social_merge.php';
-// 7.6.0: the profiles of the game of each member, for the game's message notices; the sounds of the notifications
+// the profiles of the game of each member, for the game's message notices; the sounds of the notifications
 require __DIR__ . '/member_profiles.php';
 require __DIR__ . '/sounds.php';
-// 7.7.0: the e-mails of the website and of the game (zs_web_mail, tools/mail-worker.php)
+// the e-mails of the website and of the game (zs_web_mail, tools/mail-worker.php)
 require __DIR__ . '/mail.php';
-// 7.8.0: the types of notifications a member receives and hears; what happens to a member's things
+// the types of notifications a member receives and hears; what happens to a member's things
 require __DIR__ . '/notify_prefs.php';
 require __DIR__ . '/notify_events.php';
-// 7.12.0: the fight log (zs_fights of the library; PLAN.md 9.10)
+// the fight log (zs_fights of the library)
 require __DIR__ . '/fightlog.php';
-// 7.13.0: the teleports and launch pads of the climb maps (tools/tele.sql)
+// the teleports and launch pads of the climb maps (tools/tele.sql)
 require __DIR__ . '/tele.php';
 require __DIR__ . '/menu.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes
-// (7.4.0: a map's report and the package form of All maps)
+// (a map's report, the package form of All maps)
 $challengeRole=['account'=>'player','login'=>'admin','run'=>'report','map'=>'report','maplist'=>'upload','allmaps'=>'upload'][is_string($_GET['p'] ?? null)?$_GET['p']:''] ?? '';
 $challenge=$challengeRole!=='' ? captcha_for($challengeRole) : null;
-// 7.5.0: a function, sent again below for the pages of the panel whose password asked again has a captcha
+// a function, sent again below for the pages of the panel whose password asked again has a captcha
 function send_csp(string $origins): void
 {
     header("Content-Security-Policy: default-src 'self'; script-src 'self'$origins; style-src 'self'$origins; img-src 'self' data:$origins; "
@@ -122,7 +133,7 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('X-Frame-Options: DENY');
 header('Cross-Origin-Opener-Policy: same-origin');
-header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()');
 
 // the session of this visitor, started when a page needs it (the code of a form, a sign-in, the code of a
 // report); false once it cannot start any more (the page went out)
@@ -174,7 +185,7 @@ if (isset($_COOKIE[session_name()]) || (!in_array($_SERVER['REQUEST_METHOD'] ?? 
 }
 // the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
 // only while one is asked (the admin login asks one, a wrong password of this session, an account with many)
-if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail', 'af', 'afsettings', 'afsystem'], true)
+if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail', 'submissions', 'af', 'afsettings', 'afsystem'], true)
     && ($reauthChallenge = admin_reauth_captcha()) !== null) {
     send_csp(' ' . CAPTCHA_PROVIDERS[$reauthChallenge['provider']][5]);
 }

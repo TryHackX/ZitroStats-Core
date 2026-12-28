@@ -40,7 +40,7 @@ same(6, person_links()['moderate'][2], 'the header shows the same number');
 $tab = static function (array $query): string {
     $_GET = $query + ['s' => '1'];
     ob_start();
-    reports_comments_tab(community_actor());
+    reports_comments_tab();
     return (string) ob_get_clean();
 };
 $words = static fn(string $html): array => array_values(array_filter(['plain one', 'link two', 'waits two', 'link three', 'gone'], static fn(string $w): bool => str_contains($html, $w)));

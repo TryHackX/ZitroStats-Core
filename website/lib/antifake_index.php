@@ -1,5 +1,5 @@
 <?php
-// The index of AntiFake (PLAN.md 3.4-3.7): the background worker (tools/antifake-worker.php) reads the shared database
+// The index of AntiFake: the background worker (tools/antifake-worker.php) reads the shared database
 // of the game servers (af_db_profiles, af_db_geo, af_db_verdicts, af_db_meta) on a connection of its own that only
 // reads and never locks, and writes the tables of the website on a second one: the index afx_*, the public set
 // zs_afpub_* and, through lib/antifake_archive.php, the archive afa_*. Only what changed is written, one transaction
@@ -12,8 +12,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/antifake_codec.php';
 require_once __DIR__ . '/antifake.php';
 require_once __DIR__ . '/antifake_archive.php';
-// 7.11.0: "My AntiFake data" on request (WWW-32)
+// "My AntiFake data" on request
 require_once __DIR__ . '/antifake_own.php';
+// --verify (also as a job of the panel) and --check-source
+require_once __DIR__ . '/antifake_check.php';
 
 const AF_PAGE = 200;                 // accounts read from the source at a time
 const AF_GEO_PAGE = 500;
@@ -53,12 +55,11 @@ final class AfWork
     public array $astate = [];       // afa_state as it is in the table
     public ?array $players = null;   // the ZitroStats profiles (af_players_snapshot)
     public int $playersAt = 0;
-    public array $problems = [];
     public bool $pubOn = false;      // the list "Last visitors" may be shown: the public set is kept (af_public_visible)
     public int $pubFillPage = 2000;  // accounts a pass when the public set is filled from the index
     public array $patternDirty = []; // accounts whose visits changed: the patterns of their pairs are counted again
     public array $patternAt = [];    // ... at most once in 10 minutes an account (af_patterns_due)
-    public bool $inJobs = false;     // af_jobs_run() is working: the pass of a rebuild job takes no job (audit AM1-02)
+    public bool $inJobs = false;     // af_jobs_run() is working: the pass of a rebuild job takes no job
 
     public function __construct(PDO $src, PDO $dst, array $cfg)
     {
@@ -239,7 +240,7 @@ function af_source_meta(AfWork $w, ?string &$why = null): ?array
     } catch (PDOException $e) {
         $code = (string) ($e->errorInfo[1] ?? '');
         if ($code === '1146' || stripos($e->getMessage(), 'no such table') !== false) {
-            // Engine = mirror writes af_profiles and af_meta instead (WWW-40 would read them)
+            // Engine = mirror writes af_profiles and af_meta instead: the panel cannot read them, and says so
             try {
                 afw_q($w->src, 'SELECT 1 FROM af_profiles WHERE 1 = 0');
                 $why = 'mirror_only';
@@ -253,7 +254,7 @@ function af_source_meta(AfWork $w, ?string &$why = null): ?array
     }
 }
 
-// af_web_servers (AntiFake 2.2.0): the state and settings each server publishes; [] for 2.1.1
+// af_web_servers: the state and settings each server publishes; [] for 2.1.1
 function af_source_servers(AfWork $w): array
 {
     try {
@@ -293,8 +294,8 @@ function af_codepage_of(AfWork $w, int $server): int
 // ---------------- one account ----------------
 
 // What the index holds of one source row: the account row and, for a good account, its entries, visits, places and
-// profiles and its rows of the public set. The record is the source's (af_db_profiles), $now the database's clock.
-function af_index_build(AfWork $w, array $row, string $now): array
+// profiles and its rows of the public set. The record is the source's (af_db_profiles).
+function af_index_build(AfWork $w, array $row): array
 {
     $id = (int) $row['id'];
     $data = $row['data'];
@@ -455,13 +456,13 @@ function af_places_of(AfWork $w, int $id, array $entries): array
 
 // The rows of the index for one source row written in one transaction, only what differs. The archive part goes
 // into the same transaction; when the index cannot be written, the archive is tried again alone and the account gets
-// state 3 (PLAN.md 3.6 point 3). Returns the state, or -1 for a row without data (skipped).
+// state 3. Returns the state, or -1 for a row without data (skipped).
 function af_index_account(AfWork $w, array $row): int
 {
     if ($row['data'] === null) return -1;
     $id = (int) $row['id'];
     [$now] = $w->dbNow();
-    $built = af_index_build($w, $row, $now);
+    $built = af_index_build($w, $row);
     $state = (int) $built['account']['state'];
     try {
         $w->dst->beginTransaction();
@@ -519,7 +520,6 @@ function af_index_failed(AfWork $w, int $id, array $row, string $why): void
         } else {
             afw_insert($w, 'afx_accounts', ['id' => $id, 'state' => 3, 'note' => $note, 'src_seq' => (int) $row['seq'], 'indexed_at' => $now]);
         }
-        $w->problems[$id] = $why;
     } catch (Throwable $e) {
         $w->log("account id $id: not even its state could be written (" . af_error_text($e) . ')');
     }
@@ -564,7 +564,7 @@ function af_place_count(AfWork $w, int $place): void
     if ($have !== null && (int) $have !== $n) afw_exec($w, 'UPDATE afx_places SET accounts = ? WHERE place_id = ?', [$n, $place]);
 }
 
-// the links to profiles in the index, and in the public set while the list is shown (PLAN.md 3.5)
+// the links to profiles in the index, and in the public set while the list is shown
 function af_profiles_write(AfWork $w, int $id, array $want): void
 {
     foreach ($w->pubOn ? ['afx_profiles', afw_t($w, 'zs_afpub_profiles')] : ['afx_profiles'] as $table) {
@@ -614,7 +614,7 @@ function af_index_drop(AfWork $w, int $id): void
     afw_exec($w, 'DELETE FROM afx_accounts WHERE id = ?', [$id]);
 }
 
-// ---------------- ZitroStats profiles (F-11, WWW-09) ----------------
+// ---------------- ZitroStats profiles ----------------
 
 // The profiles of the mapped ZitroStats servers, read once and kept for AF_PROFILES_EVERY seconds: by Steam account
 // (site_steam), by the key of a computer (steam_id 'H:' + md5 of the computer in capitals) and by name (any case).
@@ -701,7 +701,7 @@ function af_profiles_for(AfWork $w, int $id, array $rec, string $name): ?array
 // indexed meanwhile have none. null: they still cannot be read.
 function af_profiles_refresh(AfWork $w): ?int
 {
-    [$now, $epoch] = $w->dbNow();
+    [$now] = $w->dbNow();
     $since = gmdate('Y-m-d H:i:s', (int) af_unix($now) - AF_PROFILES_DAYS * 86400);
     $all = af_xstate($w, 'players_failed', 0) > 0;
     if (af_players_snapshot($w, true)['failed']) return null;
@@ -801,7 +801,7 @@ function af_geo_accounts(AfWork $w, string $address): void
     }
 }
 
-// af_db_verdicts into afx_verdicts (WWW-43): the panel never reads the tables of the exchange
+// af_db_verdicts into afx_verdicts: the panel never reads the tables of the exchange
 function af_index_verdicts(AfWork $w, array $rows): void
 {
     $w->dst->beginTransaction();
@@ -846,7 +846,7 @@ function af_index_older(AfWork $w): void
     $w->fresh = false;   // the newest row is read last, long after the start: its age is no offset of the clocks
 }
 
-// One pass of the worker (PLAN.md 3.6): the marks of the source, the accounts changed since the last pass (pages of
+// One pass of the worker: the marks of the source, the accounts changed since the last pass (pages of
 // 200 by seq and id, never past the seq read at the start), places, decisions, then what is due: links, sums of
 // periods, jobs, the work of the day. Returns what it did.
 function af_index_pass(AfWork $w, array $opt = []): array
@@ -996,7 +996,7 @@ function af_index_due(AfWork $w, array $opt, bool $rewound): void
     if (af_xstate_note($w, 'links_rules') !== $print) {
         af_xstate_set($w, 'links_dirty', 1);
         af_xstate_set($w, 'links_rules', 0, $print);
-        // 7.14.0 (AF-09): when the rules changed - the panel says the pairs are worked out again until the next run
+        // when the rules changed - the panel says the pairs are worked out again until the next run
         // of the links (af_state_read, warning links_pending)
         af_xstate_set($w, 'links_rules_at', $now);
     }
@@ -1041,7 +1041,7 @@ function af_index_stats(AfWork $w): void
     af_xstate_set($w, 'technical', $n[4]);
 }
 
-// Once a day (PLAN.md 3.6 point 9): accounts and places the source no longer has (the lists of numbers read on the
+// Once a day: accounts and places the source no longer has (the lists of numbers read on the
 // reading connection and compared here), the failed accounts again, the journal after audit_days, the archive's
 // part (lib/antifake_archive.php).
 function af_index_daily(AfWork $w): array
@@ -1104,8 +1104,8 @@ function af_public_state(AfWork $w): void
         if (!isset($w->servers[$af]) || version_compare((string) $w->servers[$af]['version'], '2.2.0', '<')) $masks = 0;
     }
     [$keepVisits, $keepDays] = af_archive_public_days($w);
-    // 7.11.0: "My AntiFake data" answered (the switch and the tables of WWW-32), and the map of the servers the public list
-    // names its servers by (audit M1 Q-A3: the panel's map, not the numbers alone)
+    // "My AntiFake data" answered (its switch, its tables), and the map of the servers the public list
+    // names its servers by (the panel's map, not the numbers alone)
     $own = !empty($site['own_view']) ? 1 : 0;
     if ($own === 1) {
         try {
@@ -1148,7 +1148,7 @@ function af_public_state(AfWork $w): void
     }
 }
 
-// ---------------- the switches of the site (PLAN.md 4.1) ----------------
+// ---------------- the switches of the site ----------------
 
 // The switches the panel sent (afx_jobs kind 'site'): the newest valid job is applied and kept in afx_state (site_*),
 // an older valid one is marked superseded, a malformed one refused - each answer in its row, the refusals also in the
@@ -1211,7 +1211,7 @@ function af_site_applied(AfWork $w): array
     return af_site_worker_part($in);
 }
 
-// ---------------- the public set follows the list (PLAN.md 3.5, 8.1) ----------------
+// ---------------- the public set follows the list ----------------
 
 // May the list "Last visitors" be shown: the switch of the site and, when the game servers publish their settings,
 // PlayerLastVisitors = all and PublicCommands on at every mapped server; without them the confirmation pub_unknown_ok.
@@ -1298,7 +1298,7 @@ function af_public_fill(AfWork $w): void
     }
 }
 
-// ---------------- links (WWW-08, PLAN.md 3.7) ----------------
+// ---------------- links ----------------
 
 // the limits of CollectLinks: the strictest the servers published, else the defaults of AntiFake (af_link_rules)
 function af_link_limits(AfWork $w): array
@@ -1389,7 +1389,7 @@ function af_links_rebuild(AfWork $w): array
     return ['pairs' => count($want), 'ms' => $ms];
 }
 
-// ---------------- the patterns of the pairs (WWW-48, PLAN.md 3.7) ----------------
+// ---------------- the patterns of the pairs ----------------
 
 const AF_PATTERN_COLUMNS = 'a, b, handovers, overlaps, days_both, days_a, days_b, day_turns, days_from, days_skipped';
 const AF_PATTERN_NEW = 500;              // new pairs counted right after the links
@@ -1473,14 +1473,14 @@ function af_link_pairs(array &$pairs, array $ids, int $bit, int $kind): void
     }
 }
 
-// ---------------- jobs, rebuild, verify, the check of the source ----------------
+// ---------------- jobs, rebuild ----------------
 
 // the jobs the panel leaves in afx_jobs: rebuild, verify, links (the switches of the site go through af_site_jobs at
 // the start of a pass); the answer in the row, a refusal also in the log
 function af_jobs_run(AfWork $w): void
 {
     // never inside itself: a rebuild makes a pass of its own, and the work that pass finds due would take the same open
-    // job again - a rebuild without end (audit AM1-02)
+    // job again - a rebuild without end
     if ($w->inJobs) return;
     $w->inJobs = true;
     try {
@@ -1497,7 +1497,7 @@ function af_jobs_run(AfWork $w): void
                     $r = af_links_rebuild($w);
                     $result = 'done: ' . $r['pairs'] . ' pairs';
                 } elseif ($kind === 'gaps_ack') {
-                    // 7.12.4: the known gaps of the archive accepted by an admin (antifake_archive.php)
+                    // the known gaps of the archive accepted by an admin (antifake_archive.php)
                     $result = af_archive_gaps_ack($w, (string) ($job['payload'] ?? ''));
                 } elseif ($kind === 'gaps_unack') {
                     af_astate_drop($w, 'gaps_ack');
@@ -1534,7 +1534,7 @@ function af_index_rebuild(AfWork $w): array
             'afx_profiles', afw_t($w, 'zs_afpub_accounts'), afw_t($w, 'zs_afpub_visits'), afw_t($w, 'zs_afpub_profiles')] as $t) {
             afw_exec($w, 'DELETE FROM ' . $t);
         }
-        // the public list waits for the set to be whole again: the end of the pass below says visitors = 1 (audit AM1-07)
+        // the public list waits for the set to be whole again: the end of the pass below says visitors = 1
         afw_q($w->dst, 'UPDATE ' . afw_t($w, 'zs_afpub_state') . " SET value = 0 WHERE name = 'visitors' AND value <> 0");
         // with the rows go the cursors: a pass cut short (the source went down) reads the whole source the next time,
         // and the index is marked whole (full_at) only once it caught up from the start
@@ -1546,189 +1546,6 @@ function af_index_rebuild(AfWork $w): array
         throw $e;
     }
     $w->players = null;
-    af_xstate_set($w, 'full_at', 0);
     $r = af_index_pass($w, ['rebuild' => true, 'links' => true, 'no_extras' => false]);
     return ['accounts' => $r['accounts'] + $r['failed']];
-}
-
-// The index compared with the source, nothing written (--verify): for every account of the source what the index
-// should hold against what it holds, the places and decisions, and the archive's checks. Lists account numbers; an
-// account a game wrote since the last pass is no difference, only counted ('changed').
-function af_index_verify(AfWork $w, int $show = 50): array
-{
-    $out = ['accounts' => 0, 'differences' => 0, 'ids' => [], 'tables' => [], 'changed' => 0];
-    $top = (int) af_xstate($w, 'profiles_seq', 0);
-    $filled = af_xstate($w, 'pub_filled', 0) === 1;
-    [$now] = $w->dbNow();
-    $seen = [];
-    $cs = 0;
-    $ci = 0;
-    $note = static function (string $table, int $id) use (&$out, $show): void {
-        $out['differences']++;
-        $out['tables'][$table] = ($out['tables'][$table] ?? 0) + 1;
-        if (count($out['ids']) < $show) $out['ids'][$id] = true;
-    };
-    while (true) {
-        $rows = afw_rows($w->src, 'SELECT id, name, steam, computer, address, last_played, time_played, data, version, seq, updated_by, updated_at '
-            . 'FROM af_db_profiles WHERE (seq > ? OR (seq = ? AND id > ?)) AND seq <= ? ORDER BY seq, id LIMIT ' . AF_PAGE, [$cs, $cs, $ci, $top]);
-        if (!$rows) break;
-        foreach ($rows as $row) {
-            $cs = (int) $row['seq'];
-            $ci = (int) $row['id'];
-            if ($row['data'] === null) continue;
-            $id = (int) $row['id'];
-            $seen[$id] = true;
-            $out['accounts']++;
-            $b = af_index_build($w, $row, $now);
-            $old = afw_row($w->dst, 'SELECT * FROM afx_accounts WHERE id = ?', [$id]);
-            if ($old === null || (int) $old['state'] === 3) { $note('afx_accounts', $id); continue; }
-            $diff = afw_changed($b['account'], $old);
-            unset($diff['id']);
-            if ($diff) $note('afx_accounts', $id);
-            foreach ([['afx_entries', 'entries', ['kind', 'value']], ['afx_visits', 'visits', ['pos']]] as [$table, $part, $keys]) {
-                $have = [];
-                foreach (afw_rows($w->dst, 'SELECT * FROM ' . $table . ' WHERE account_id = ?', [$id]) as $r) {
-                    $have[implode("\0", array_map(static fn($k) => (string) $r[$k], $keys))] = $r;
-                }
-                $want = [];
-                foreach ($b[$part] as $r) $want[implode("\0", array_map(static fn($k) => (string) $r[$k], $keys))] = $r;
-                // the same keys in any order (MariaDB gives the rows in the order of the primary key, SQLite as written)
-                $hk = array_map('strval', array_keys($have));
-                $wk = array_map('strval', array_keys($want));
-                sort($hk, SORT_STRING);
-                sort($wk, SORT_STRING);
-                if ($hk !== $wk) { $note($table, $id); continue; }
-                foreach ($want as $k => $r) {
-                    if (afw_changed($r, $have[$k])) { $note($table, $id); break; }
-                }
-            }
-            // the public set holds the account only while the list is shown and the set is whole (3.5)
-            $pubWant = $filled ? $b['public'] : null;
-            $pub = afw_row($w->dst, 'SELECT * FROM ' . afw_t($w, 'zs_afpub_accounts') . ' WHERE account_id = ?', [$id]);
-            if (($pubWant === null) !== ($pub === null) || ($pub !== null && $pubWant !== null && afw_changed($pubWant['account'], $pub))) $note('zs_afpub_accounts', $id);
-            $pv = (int) afw_val($w->dst, 'SELECT COUNT(*) FROM ' . afw_t($w, 'zs_afpub_visits') . ' WHERE account_id = ?', [$id]);
-            if ($pv !== ($pubWant === null ? 0 : count($pubWant['visits']))) $note('zs_afpub_visits', $id);
-        }
-        if (count($rows) < AF_PAGE) break;
-    }
-    foreach (afw_rows($w->src, 'SELECT id FROM af_db_profiles WHERE data IS NOT NULL AND seq > ?', [$top]) as $r) {
-        if (!isset($seen[(int) $r['id']])) $out['changed']++;
-        $seen[(int) $r['id']] = true;
-    }
-    foreach (afw_rows($w->dst, 'SELECT id FROM afx_accounts') as $r) {
-        if (!isset($seen[(int) $r['id']])) $note('afx_accounts', (int) $r['id']);
-    }
-    // places and decisions
-    $geo = [];
-    foreach (afw_rows($w->src, 'SELECT address, data, looked_up, seq FROM af_db_geo WHERE seq <= ?', [$top]) as $row) {
-        $g = af_geo_build($w, $row);
-        if ($g === null) continue;
-        $geo[$g['address']] = true;
-        $old = afw_row($w->dst, 'SELECT * FROM afx_geo WHERE address = ?', [$g['address']]);
-        unset($g['place_id']);
-        if ($old === null || afw_changed($g, $old)) { $out['differences']++; $out['tables']['afx_geo'] = ($out['tables']['afx_geo'] ?? 0) + 1; }
-    }
-    $pairs = [];
-    foreach (afw_rows($w->src, 'SELECT a, b FROM af_db_verdicts', []) as $r) $pairs[(int) $r['a'] . ':' . (int) $r['b']] = true;
-    // a decision of the index the source does not have (a restored source): a difference too
-    foreach (afw_rows($w->dst, 'SELECT a, b FROM afx_verdicts', []) as $r) {
-        if (!isset($pairs[(int) $r['a'] . ':' . (int) $r['b']])) {
-            $out['differences']++;
-            $out['tables']['afx_verdicts'] = ($out['tables']['afx_verdicts'] ?? 0) + 1;
-        }
-    }
-    foreach (afw_rows($w->src, 'SELECT a, b, verdict, decided, seq FROM af_db_verdicts WHERE seq <= ?', [$top]) as $r) {
-        $old = afw_row($w->dst, 'SELECT verdict, decided FROM afx_verdicts WHERE a = ? AND b = ?', [(int) $r['a'], (int) $r['b']]);
-        if ($old === null || (int) $old['verdict'] !== (int) $r['verdict'] || afw_norm($old['decided']) !== afw_norm(af_dt((float) $r['decided']))) {
-            $out['differences']++;
-            $out['tables']['afx_verdicts'] = ($out['tables']['afx_verdicts'] ?? 0) + 1;
-        }
-    }
-    $out['archive'] = af_archive_verify($w);
-    $out['differences'] += $out['archive']['differences'];
-    $out['ids'] = array_keys($out['ids']);
-    return $out;
-}
-
-// TEST-14 (--check-source): every row of af_db_profiles decoded here and compared with the columns the library wrote
-// beside it (name, steam, computer, address, last_played, time_played), on the reading connection only - nothing is
-// written anywhere. Then numbers only, never a name, an address, a computer or a Steam id: the demo recorder, the
-// visits the archive would take, full lists, gaps before the archive, dates.
-function af_index_check_source(AfWork $w, array $opt = []): array
-{
-    $out = ['rows' => 0, 'no_data' => 0, 'unreadable' => [], 'mismatch' => [], 'columns' => [], 'empty' => 0, 'technical' => 0,
-        'technical_with_visits' => 0, 'technical_visit_seconds' => 0, 'technical_visit_max' => 0, 'visits' => 0, 'visits_archive' => 0,
-        'full_list' => 0, 'gap_rule' => 0, 'gap_distance' => 0, 'no_visits' => 0, 'full_from' => null, 'bad_dates' => 0,
-        'future' => 0, 'over_200' => 0, 'stretch_max' => 0, 'warnings' => 0, 'format' => null];
-    $why = null;
-    $meta = af_source_meta($w, $why);
-    if ($meta === null) throw new RuntimeException('the source cannot be read: ' . $why);
-    $out['format'] = $meta['format'] ?? null;
-    $w->servers = af_source_servers($w);
-    foreach ($w->servers as $sid => $s) {
-        if ((int) $s['codepage'] > 0) $w->codepages[$sid] = (int) $s['codepage'];
-    }
-    $visitDays = (int) ($opt['visit_days'] ?? af_worker_archive_value($w->cfg, 'archive_visit_days') ?? 365);
-    $limits = af_visit_limits($w);
-    // "now" of the copy: the newest row the game wrote (a dump is checked the day it is made, or later)
-    $newest = afw_val($w->src, 'SELECT MAX(updated_at) FROM af_db_profiles');
-    [$dbNow] = $w->dbNow();
-    $now = max((int) af_unix($dbNow), (int) af_unix($newest === null ? null : (string) $newest));
-    $latestGap = null;
-    $cs = 0;
-    $ci = 0;
-    while (true) {
-        $rows = afw_rows($w->src, 'SELECT id, name, steam, computer, address, last_played, time_played, data, version, seq, updated_by, updated_at '
-            . 'FROM af_db_profiles WHERE seq > ? OR (seq = ? AND id > ?) ORDER BY seq, id LIMIT ' . AF_PAGE, [$cs, $cs, $ci]);
-        if (!$rows) break;
-        foreach ($rows as $row) {
-            $cs = (int) $row['seq'];
-            $ci = (int) $row['id'];
-            $id = (int) $row['id'];
-            $out['rows']++;
-            if ($row['data'] === null) { $out['no_data']++; continue; }
-            $rec = af_unpack_profile((string) $row['data']);
-            if (!$rec['ok']) { $out['unreadable'][] = $id; continue; }
-            if ($rec['warn']) $out['warnings']++;
-            $cols = af_header_columns($rec, af_codepage_of($w, (int) $row['updated_by']));
-            $bad = [];
-            foreach ($cols as $c => $v) {
-                if (afw_norm($v) !== afw_norm($row[$c])) $bad[] = $c;
-            }
-            if ($bad) {
-                $out['mismatch'][$id] = $bad;
-                foreach ($bad as $c) $out['columns'][$c] = ($out['columns'][$c] ?? 0) + 1;
-            }
-            if (af_profile_empty($rec)) { $out['empty']++; continue; }
-            $updated = af_unix((string) $row['updated_at']);
-            $n = count($rec['visits']);
-            if (af_is_technical($rec)) {
-                $out['technical']++;
-                if ($n) $out['technical_with_visits']++;
-                foreach ($rec['visits'] as $v) {
-                    $s = max(0, (int) $v['seconds']);
-                    $out['technical_visit_seconds'] += $s;
-                    $out['technical_visit_max'] = max($out['technical_visit_max'], $s);
-                }
-                continue;
-            }
-            $out['visits'] += $n;
-            if ($n === 0) $out['no_visits']++;
-            if ($n > AF_MAX_VISITS) $out['over_200']++;
-            $plan = af_archive_first_look($rec, $updated, $visitDays, $limits, $w->cfg, $now);
-            $out['visits_archive'] += $plan['archive'];
-            $out['bad_dates'] += $plan['bad'];
-            $out['future'] += $plan['future'];
-            if ($plan['full']) $out['full_list']++;
-            if ($plan['gap']) {
-                $out['gap_rule']++;
-                $latestGap = $latestGap === null ? $plan['gap']['to_day'] : max($latestGap, $plan['gap']['to_day']);
-            }
-            if ($plan['distance']) $out['gap_distance']++;
-            if ($plan['stretch'] !== null) $out['stretch_max'] = max($out['stretch_max'], $plan['stretch']);
-        }
-        if (count($rows) < AF_PAGE) break;
-    }
-    $out['full_from'] = $latestGap === null ? null : gmdate('Y-m-d', af_unix($latestGap . ' 00:00:00') + 86400);
-    return $out;
 }

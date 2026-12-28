@@ -5,6 +5,7 @@
 // profiles of the account there. The places stay those of the query of before (ties of points and of records
 // included); 20 profiles on two servers ask for the board twice, not twenty times. SQLite in memory.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/pages/account.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
@@ -31,11 +32,6 @@ function fmt_date($d, bool $time = true): string { return (string) $d; }
 // 7.7.0: no JSON column in SQLite here (the ratings are checked below with account_fight_numbers)
 function has_column(string $t, string $c): bool { return false; }
 function count_label(int $n, string $a, string $b, string $c, string $d, string $e): string { return "$n $b"; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 $pdo = $GLOBALS['pdo'];
 $pdo->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, points INT, rank_pos INT, playtime_sec INT, last_seen TEXT,'
     . ' kills INT DEFAULT 0, deaths INT DEFAULT 0, shots INT DEFAULT 0, hits INT DEFAULT 0)');

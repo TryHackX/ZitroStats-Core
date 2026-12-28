@@ -1,5 +1,5 @@
 <?php
-// 7.5.0: the members' lists of maps (tools/community.sql: zs_web_lists, zs_web_list_items, zs_web_list_pins).
+// the members' lists of maps (tools/community.sql: zs_web_lists, zs_web_list_items, zs_web_list_pins).
 // A list belongs to one server and to its owner (community_owner). A public one is seen by everybody, on the
 // website and in the game (the library reads them for !lists and !list <id>), a private one only by its owner;
 // a moderator hides a public list (pages/moderate.php). The counters are counted again with every change (the
@@ -63,7 +63,7 @@ function list_visible(array $l): bool
     return in_array(community_role(), ['admin', 'moderator'], true);
 }
 
-// 7.5.0: the visitor may hide or restore the list: an admin any other one, a moderator not a moderator's (as
+// the visitor may hide or restore the list: an admin any other one, a moderator not a moderator's (as
 // community_may_moderate decides)
 function list_moderatable(array $l): bool
 {
@@ -232,8 +232,8 @@ function list_create(array $viewer, string $title, bool $public, string $map = '
             q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES (?, ?, ?, ?)',
                 [$id, mb_strtolower($name, 'UTF-8'), mb_substr($name, 0, 120), time()]);
             list_recount($id, true);
-            // 7.8.0: a map put on a public list: its sender hears of it (lib/notify_events.php)
-            if ($public && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], $sid, $id, $title, [$name]);
+            // a map put on a public list: its sender hears of it (lib/notify_events.php)
+            if ($public) list_maps_tell($viewer['owner'], $sid, $id, $title, [$name]);
         }
         community_event($viewer['owner'], $network, 'fav');
         return $id;
@@ -266,7 +266,7 @@ function list_insert(array $viewer, array $s, int $sid, string $title, bool $pub
     return (int) db()->lastInsertId();
 }
 
-// 7.5.0: the lists a member made in a day, deleted ones too: [number, start of the day's window]. Kept in APCu,
+// the lists a member made in a day, deleted ones too: [number, start of the day's window]. Kept in APCu,
 // so making and deleting lists again and again does not get round lists_day; without APCu [0, 0] (then only
 // the lists still there count). $add: one list more.
 function lists_made(string $owner, bool $add = false): array
@@ -314,7 +314,7 @@ function list_toggle(array $viewer, int $id, string $map, bool $add): array
             list_recount($id, true);
             list_counted($viewer, $network);
             // a map put on a public list: its sender hears of it (lib/notify_events.php)
-            if (list_public($l) && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], (int) $l['server_id'], $id, (string) $l['title'], [$name]);
+            if (list_public($l)) list_maps_tell($viewer['owner'], (int) $l['server_id'], $id, (string) $l['title'], [$name]);
         } elseif (!$add && $has) {
             q('DELETE FROM zs_web_list_items WHERE list_id=? AND target=?', [$id, $target]);
             list_recount($id, true);
@@ -392,7 +392,7 @@ function list_add_many(array $viewer, int $id, array $maps, string $title = '', 
         if ($add) list_recount($id, true);
         if ($add || $new) list_counted($viewer, $network);
         // maps put on a public list: their senders hear of it, one notification each (lib/notify_events.php)
-        if ($add && $open && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], $sid, $id, $title, array_values($add));
+        if ($add && $open) list_maps_tell($viewer['owner'], $sid, $id, $title, array_values($add));
         return ['id'=>$id, 'title'=>$title, 'added'=>count($add), 'had'=>count($names) - count($fresh), 'over'=>array_values(array_slice($fresh, count($add))),
             'items'=>(int) val('SELECT items FROM zs_web_lists WHERE id=?', [$id])];
     });
@@ -427,19 +427,19 @@ function list_pin(array $viewer, int $id, bool $on): array
                 q('INSERT IGNORE INTO zs_web_list_pins (owner, list_id, created) VALUES (UNHEX(?), ?, ?)', [$viewer['owner'], $id, time()]);
                 community_event($viewer['owner'], $network, 'fav');
                 // another member's list among the favourites: its owner hears of it, not who (lib/notify_events.php)
-                if (!$own && function_exists('fav_list_tell')) fav_list_tell($viewer['owner'], $l);
+                if (!$own) fav_list_tell($viewer['owner'], $l);
             }
         } else {
             $made = val('SELECT created FROM zs_web_list_pins WHERE owner=UNHEX(?) AND list_id=?', [$viewer['owner'], $id]);
             q('DELETE FROM zs_web_list_pins WHERE owner=UNHEX(?) AND list_id=?', [$viewer['owner'], $id]);
-            if ($made !== null && !$own && function_exists('notify_uncount')) {
+            if ($made !== null && !$own) {
                 notify_uncount([(string) $l['owner_hex']], 'fav_list', (int) $l['server_id'], (string) $id, (int) $made);
             }
         }
         list_recount($id, false);
-        // 7.5.0: another member's list goes to the favourites (a heart), one's own list is pinned (first in the dialog
+        // another member's list goes to the favourites (a heart), one's own list is pinned (first in the dialog
         // of the "+"); the list's page shows its hearts again (hearts_text)
-        // 7.7.0 (audit WWW-30): the number of hearts only where the pages show it (list_stats: community_counter_visible)
+        // the number of hearts only where the pages show it (list_stats: community_counter_visible)
         $out = ['on'=>$on];
         if (community_counter_visible()) {
             $hearts = (int) val('SELECT pins FROM zs_web_lists WHERE id=?', [$id]);
@@ -518,7 +518,7 @@ function lists_delete_all(array $viewer): int
     return $n;
 }
 
-// 7.5.0: what deleted lists ([server id, list id] pairs) leave elsewhere: the other members' ratings of them and
+// what deleted lists ([server id, list id] pairs) leave elsewhere: the other members' ratings of them and
 // their counters of the last days
 function lists_forget(array $lists): void
 {
@@ -533,7 +533,7 @@ function lists_forget(array $lists): void
     }
 }
 
-// 7.5.0: a view of a list's page or a download of its maps (TXT or ZIP), counted once a day for a visitor. A row of
+// a view of a list's page or a download of its maps (TXT or ZIP), counted once a day for a visitor. A row of
 // zs_web_list_hits keeps a keyed digest of the day, the kind, the list and the account (or a guest's network), which
 // leads to nobody, for 2 days. Never the owner, a robot, a prefetch, a HEAD or a resumed download (the caller); the
 // counters never touch `updated`, which tells the game that the lists changed.
@@ -609,7 +609,7 @@ function lists_find(array $o): array
         $args[] = $o['mine'];
     } else {
         if (($o['pinned'] ?? '') !== '') {
-            // 7.5.0: the favourites, the hearts given to the others' lists (one's own lists are pinned, not favourites)
+            // the favourites, the hearts given to the others' lists (one's own lists are pinned, not favourites)
             $join = ' JOIN zs_web_list_pins pp ON pp.list_id=l.id AND pp.owner=UNHEX(?) AND pp.owner<>l.owner';
             array_unshift($args, $o['pinned']);
         }
@@ -619,7 +619,7 @@ function lists_find(array $o): array
     $official = list_official_sql();
     $q = trim((string) ($o['q'] ?? ''));
     if ($q !== '') {
-        $like = community_like($q);
+        $like = like($q);
         $where[] = "(l.title LIKE ? OR (m.display LIKE ? AND NOT $official))";
         array_push($args, $like, $like);
     }
@@ -631,7 +631,7 @@ function lists_find(array $o): array
         $where[] = "m.id=? AND NOT $official";
         $args[] = (int) $o['by'];
     }
-    // 7.5.0: the lowest average in steps (6 = 3 stars), from RATING_LEAST ratings
+    // the lowest average in steps (6 = 3 stars), from RATING_LEAST ratings
     $scored = social_ready('lists');
     if ($scored && (int) ($o['min'] ?? 0) > 0) {
         $where[] = 'l.score_n>=? AND l.score_sum>=?*l.score_n';
@@ -646,7 +646,7 @@ function lists_find(array $o): array
         'changed' => 'l.updated DESC, l.id DESC',
         'big' => 'l.items DESC, l.pins DESC, l.id DESC',
         'az' => 'l.title, l.id',
-        // 7.5.0: the ratings, the downloads and the views of the lists
+        // the ratings, the downloads and the views of the lists
         'best' => lists_best_order(),
         'downloads' => 'l.downloads DESC, l.pins DESC, l.id DESC',
         'views' => 'l.views DESC, l.pins DESC, l.id DESC',
@@ -663,7 +663,7 @@ function lists_find(array $o): array
     return [$list, $total];
 }
 
-// 7.5.0: "Top rated": the average weighed toward the mean of all the public lists, as if each list had RATING_LEAST
+// "Top rated": the average weighed toward the mean of all the public lists, as if each list had RATING_LEAST
 // more ratings of that mean (3 ratings of 5 stars do not pass 40 of 4.8); the lists with fewer ratings after the others
 function lists_best_order(): string
 {
@@ -697,8 +697,8 @@ function lists_count_text(string $what, int $n): string
     return $n === 1 ? t('ml_' . $what . '_one') : t('ml_' . $what . '_n', fmt_num($n));
 }
 
-// The counters of a list for its card and its page: the maps and the last change, each part whole on its line
-// (7.5.0: the hearts went to list_stats)
+// The counters of a list for its card and its page: the maps and the last change, each part whole on its line;
+// its hearts are in list_stats
 function list_meta(array $l): string
 {
     $parts = [lists_count_text('maps', (int) $l['items'])];
@@ -706,7 +706,7 @@ function list_meta(array $l): string
     return implode(' · ', array_map(static fn(string $p): string => '<span class="nowrap">' . h($p) . '</span>', $parts));
 }
 
-// 7.5.0: what the players think of a list: the average of its ratings (from RATING_LEAST of them, on a card), its
+// what the players think of a list: the average of its ratings (from RATING_LEAST of them, on a card), its
 // hearts (the others' favourites, shown as the counter of the favourite maps is: community_counter_visible), the views
 // of its page and the downloads of its maps. A card shows the ones above zero, small; the list's page ($page) all of
 // them with their words, the hearts updated by app.js after a click (data-ml-hearts).
@@ -735,7 +735,7 @@ function list_stats(array $l, bool $page = false): string
     return implode('', $out);
 }
 
-// 7.5.0: the game of one of these servers reads the lists (its !lists and !list): map_lists of its status, false
+// the game of one of these servers reads the lists (its !lists and !list): map_lists of its status, false
 // without [MySQL], with ListCommands = 0 or an older library
 function lists_in_game(array $sids): bool
 {
@@ -764,7 +764,7 @@ function lists_game_hint(string $key, array $sids): string
     return str_replace(['%LISTS%', '%LIST%'], ['<code>!lists</code>', '<code>!list &lt;' . h(t('ml_number')) . '&gt;</code>'], h(t($key, '%LISTS%', '%LIST%')));
 }
 
-// 7.5.0: the first maps of each list, as they came, for the pictures of the cards: [list id => [names]] (one query)
+// the first maps of each list, as they came, for the pictures of the cards: [list id => [names]] (one query)
 function lists_cover_maps(array $ids): array
 {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $i): bool => $i > 0)));
@@ -778,7 +778,7 @@ function lists_cover_maps(array $ids): array
     return $out;
 }
 
-// 7.5.0: the picture of a list's card: the pictures of up to four maps (one fills it, two one above the other, three
+// the picture of a list's card: the pictures of up to four maps (one fills it, two one above the other, three
 // one wide above two, four in a square), "+N" for the list's other maps, and the next maps (data-ml-more) that
 // app.js shows in turn in the tiles. [the attributes of the link, its inside]
 function list_cover(array $names, int $items, int $sid): array
@@ -858,7 +858,7 @@ function lists_cards(array $list, bool $servers, bool $own = false, bool $author
 
 // ---------------- the "+" and the dialog ----------------
 
-// 7.5.0: the inside of the dialog for the maps ticked on "All maps": the member's lists of this server to choose
+// the inside of the dialog for the maps ticked on "All maps": the member's lists of this server to choose
 // from (a full one cannot be chosen) or a new list; app.js puts the ticked names into the form (maps[]) and sends it.
 function lists_many_html(array $viewer, int $sid, string $back): string
 {

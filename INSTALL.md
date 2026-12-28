@@ -1,4 +1,4 @@
-# ZitroStats 7.21.0 installation and upgrade guide
+# ZitroStats 7.22.0 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -250,6 +250,7 @@ An admin opens the package in **Admin → Map submissions**, looks at the maps a
 - A picture that differs from one of the same name on the server keeps its map out. A map with missing files can go in without them, after a confirmation.
 - A map that replaces another version asks for a confirmation of its own. Replays of the old version need the old map: give the new one a new name if both should stay. The worker keeps the old file under `cache/map-backups/` in the exchange folder.
 - **Remove duplicate** clears a package whose maps are there already, **Remove from the list** one that was refused; a refused package goes by itself after a week.
+- A package that was accepted can be removed later, under **All packages**. **Take off the list** only tidies the list: the maps stay, and the tab **Off the list** can put the package back. **Remove the map** and **Remove with its maps** ask for the password of the admin and take one map, or all of them, off the server and off the servers that got a copy of the package. The worker first loads the list without them, then deletes their files, but no picture that another map uses, and puts back the earlier version of a map the package replaced. A map that is being played stays until the map changes. Statistics and records stay; the replays of a removed map do not play any more. What was deleted is kept for 30 days as a ZIP, for a download on the same page (`removed/` in the exchange folder); sent as a new package, it brings the maps back.
 
 ### Shared map files
 

@@ -3,12 +3,8 @@ declare(strict_types=1);
 // 7.6.0: the sounds of the notifications (website/lib/sounds.php) without a database or a web server: what an upload is
 // told to be from its bytes (the 13 shipped MP3s, PCM WAVE made here, Ogg pages with Opus and Vorbis headers made here,
 // and files that must be refused), the names, and a member's preferences checked and resolved.
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/sounds.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-}
 
 function wav(int $format, int $rate, int $bits, string $data): string
 {

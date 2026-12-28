@@ -40,7 +40,7 @@ begin
     FillChar(Result, SizeOf(Result), 0);
 end;
 
-{ 7.9.0 (audit CMD-02, CMD-28): the points of the climb rankings compared to a millionth - the website sums them with
+{ the points of the climb rankings compared to a millionth - the website sums them with
   ROUND(SUM(points), 6), and a sum kept up to date over many runs (ClimbRescoreMap) carries the dust of its additions -
   so two climbers with the same maps tie here when they tie there; 0 for no points }
 function ClimbPointsKey(Points: Double): Int64;
@@ -51,7 +51,7 @@ begin
 end;
 
 { A comes before B on a climb ranking: more points, then more records of the mode, then the lower account number -
-  the order of the website (pages/public.php, the climbers; pages/account.php, the place of an account) }
+  the order of the website (its list of the climbers and the place of an account) }
 function ClimbBefore(KeyA: Int64; RecsA, IdA: LongInt; KeyB: Int64; RecsB, IdB: LongInt): Boolean;
 begin
   if KeyA <> KeyB then
@@ -61,7 +61,7 @@ begin
   Result := IdA < IdB;
 end;
 
-{ 7.9.0 (review PP-05): a shell sort - no quadratic time on many accounts - of keys read once, not computed at every
+{ a shell sort - no quadratic time on many accounts - of keys read once, not computed at every
   comparison; ClimbBefore is a total order, so the result is the one of any sort }
 procedure ClimbSortAccounts(var Keys: array of Int64; var Recs, Ids, Tag: array of LongInt; n: LongInt);
 var
@@ -119,7 +119,7 @@ begin
   end;
 end;
 
-{ the place of an account on the ranking of a mode, 0 without points; 7.9.0: the place of the list - 1, 2, 3, a tie
+{ the place of an account on the ranking of a mode, 0 without points: the place of the list - 1, 2, 3, a tie
   in the order of ClimbBefore - so !climb, !rank, the welcome and !climbtop (ClimbRankOrder) say the same as the
   website }
 function TZSEngine.ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
@@ -145,7 +145,7 @@ begin
     end;
 end;
 
-{ AutoTier: the attempts per finish of the accounts on the map, from their records (7.5.0: an attempt of a
+{ AutoTier: the attempts per finish of the accounts on the map, from their records (an attempt of a
   guest counts for nothing, and the account with the most attempts counts for twice the second one at most, so
   one player's spam does not make a map harder), and the players with an attempt in PURE (Triers) }
 function TZSEngine.ClimbSuggestTier(M: LongInt; out RunsPerFinish: Double; out Triers: LongInt): LongInt;
@@ -327,9 +327,6 @@ begin
       Inc(Result, CR^.Squad[k].Share);
 end;
 
-{ the times of one map are worth something else now (a new time, a decision, a difficulty): every
-  account keeps the sum of its times, each moved by what its time gained or lost. The place of every
-  record of the map on its board is looked up once (PlaceOf: record of the map -> its place) }
 { [Climb] AutoTier: the points of a map without a tier of its own are worked out again when the attempts or the
   finishes moved the tier they were worked out with }
 procedure TZSEngine.ClimbAutoTierCheck(const MapName: AnsiString);
@@ -346,6 +343,9 @@ begin
   ClimbRescoreMap(MapName);
 end;
 
+{ the times of one map are worth something else now (a new time, a decision, a difficulty): every
+  account keeps the sum of its times, each moved by what its time gained or lost. The place of every
+  record of the map on its board is looked up once (PlaceOf: record of the map -> its place) }
 procedure TZSEngine.ClimbRescoreMap(const MapName: AnsiString);
 var
   Places: TIntArray;
@@ -446,10 +446,10 @@ begin
       SetLength(FClimbTierScored, M + 1);
     FClimbTierScored[M] := Tier;
   end;
-  { [Climb] RankedMaps (7.5.0): a map without points keeps its places and records on its own boards;
+  { [Climb] RankedMaps: a map without points keeps its places and records on its own boards;
     with marked it counts for no maps, records or top 3 places of an account either (with all a map
-    marked broken still does, as before). Which maps count changes only through ClimbRankedChanged,
-    which counts everything again, so what a record added before is what it adds now. }
+    marked broken still does). Which maps count changes only through ClimbRankedChanged, which counts
+    everything again, so what a record added is what it takes away. }
   Scores := ClimbMapScores(M);
   Counted := ClimbMapCounted(M);
   Recs := DB.Climb.OfMap(MapName);
@@ -517,7 +517,7 @@ begin
         else if Mode = CLIMB_COOP then
         begin
           A^.Coop := A^.Coop + V - T^.Points;
-          { 7.9.0: the records of the SAVE and the COOP boards, the second key of their rankings (as the website's) }
+          { the records of the SAVE and the COOP boards, the second key of their rankings (as the website's) }
           if Counted then
             A^.CoopRecords := A^.CoopRecords + Ord(Rank = 1) - Ord(T^.Rank = 1);
         end

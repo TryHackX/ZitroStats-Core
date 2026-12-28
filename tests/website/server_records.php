@@ -1,5 +1,5 @@
 <?php
-// php tests/website/server_records.php: the records of the page of a server (pages/public.php server_records): the best of
+// php tests/website/server_records.php: the records of the page of a server (pages/server.php server_records): the best of
 // every figure, of equal ones the older profile's; nothing and a share of too few tries are no record. The accounts are
 // read once and the answer is kept (lib/db.php cached_for), each server's apart; so are the rules of the climb points.
 declare(strict_types=1);
@@ -13,7 +13,7 @@ eval($m[0]);
 require ZS_ROOT . '/lib/util.php';
 require ZS_ROOT . '/lib/stats.php';
 require ZS_ROOT . '/lib/climb_points.php';
-require ZS_ROOT . '/pages/public.php';
+require ZS_ROOT . '/pages/server.php';
 sqlite_site();
 db()->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, name TEXT, kills INT, deaths INT, caps INT, shots INT, hits INT, headshots INT, playtime_sec INT, data TEXT)');
 $player = static function (int $sid, int $id, string $name, array $figures, ?array $json): void {

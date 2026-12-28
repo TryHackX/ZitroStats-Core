@@ -367,3 +367,62 @@ function panel_groups(array $pages): array
     }
     return $out;
 }
+
+function admin_climb_enabled(): bool
+{
+    return panel_climb(server_id());
+}
+
+// The panel's menu: a column of groups at the left of every page of the panel (a list over the page on a
+// narrow screen), the page beside it at one width for all. page_foot() closes the frame it opens.
+function admin_tabs(string $on): void
+{
+    $pages = panel_pages();
+    // an account's page of AntiFake lights Players
+    if ($on === 'afaccount') $on = 'afplayers';
+    // the pairs worth a look beside Multi-accounts: counted by the AntiFake pages (once a minute, APCu); elsewhere only
+    // what APCu holds - no connection to AntiFake for a counter
+    $watch = $GLOBALS['ZS_AF_WATCH'] ?? (function_exists('apcu_enabled') && apcu_enabled() ? apcu_fetch('zitrostats.af.watch.' . hash('sha256', ZS_ROOT)) : false);
+    $GLOBALS['ZS_ADMIN_SHELL'] = true;
+    // on a narrow screen the list folds under a button that names the open page (app.js)
+    echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
+        . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="admin-menu">' . site_icon($pages[$on][1] ?? 'admin')
+        . '<span class="admin-side-text">' . h($pages[$on][0] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
+        . '<div class="admin-side-list" id="admin-menu">';
+    // what waits, on every server: a queue leads to the chosen server while it holds something, else to one that does
+    $queues = panel_queues();
+    $waits = ['' => [$queues['runs']], 'reports' => [$queues['run_reports'], $queues['map_reports']], 'submissions' => [$queues['packages']]];
+    $servers = registered_servers();
+    foreach (panel_groups($pages) as $group => [$label, $folds, $keys]) {
+        $sum = $group === 'antifake' && is_int($watch) && $watch > 0 ? '<span class="tab-count warn" title="' . h(t('af_tab_watch')) . '">' . $watch . '</span>' : '';
+        echo $folds ? '<details class="admin-side-group" data-panel-group="' . $group . '"' . (in_array($on, $keys, true) ? ' open' : '') . '><summary class="admin-side-label">' . h($label) . $sum
+            . '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>' : '<div class="admin-side-group"><span class="admin-side-label">' . h($label) . '</span>';
+        foreach ($keys as $k) {
+            [$name, $icon] = $pages[$k];
+            $href = url($k === 'moderate' ? ['s' => server_id(), 'p' => 'moderate'] : ['p' => 'admin', 'a' => $k]);
+            $count = $k === 'afmulti' ? $sum : '';
+            if ($k === 'moderate') {
+                // the runs the moderators decide are those of the first entry
+                $n = array_sum(moderation_waiting());
+                if ($n > 0) $count = '<span class="tab-count warn" title="' . h(t('mod_open_count', $n)) . '">' . fmt_num($n) . '</span>';
+            } elseif (isset($waits[$k]) && array_filter($waits[$k])) {
+                $by = [];
+                foreach ($waits[$k] as $of) foreach ($of as $sid => $n) $by[$sid] = ($by[$sid] ?? 0) + $n;
+                ksort($by);
+                $words = implode(' · ', array_map(static fn(int $sid, int $n): string => $servers[$sid]['name'] . ': ' . fmt_num($n), array_keys($by), $by));
+                $count = '<span class="tab-count warn" title="' . h($words) . '">' . fmt_num(array_sum($by)) . '</span>';
+                $sid = panel_queue_server($by);
+                // the reports of maps are a tab of their own; the page opens with those of runs
+                $href = url(['s' => $sid, 'p' => 'admin', 'a' => $k, 'kind' => $k === 'reports' && !isset($waits[$k][0][$sid]) ? 'maps' : '']);
+            }
+            echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h($href) . '">'
+                . site_icon($icon) . '<span class="admin-side-text">' . h($name) . '</span>' . $count . '</a>';
+        }
+        echo $folds ? '</details>' : '</div>';
+    }
+    // the way out of the panel, under its menu (the player signed in on this browser stays)
+    echo '<form method="post" class="admin-logout" action="' . h(url(['p' => 'logout'])) . '">' . csrf_field()
+        . '<input type="hidden" name="scope" value="admin"><button type="submit" class="admin-side-link">' . site_icon('signout')
+        . '<span class="admin-side-text">' . h(t('adm_logout')) . '</span></button></form>';
+    echo '</div></nav><div class="admin-body">';
+}

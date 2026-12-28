@@ -4,6 +4,7 @@ declare(strict_types=1);
 // while it is the record of its map and mode, and shows "Former record" once a faster run beat it; a run waiting for a
 // decision keeps "Record". A list asks for all of its marks at once and shows the same ones (SQLite in memory; the first
 // part has no database: val() answers the record of the map).
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
 
@@ -27,10 +28,6 @@ function rows(string $sql, array $args = [], bool $count = true): array
     foreach ($args as $i => $v) $st->bindValue($i + 1, $v, is_int($v) ? PDO::PARAM_INT : PDO::PARAM_STR);
     $st->execute();
     return $st->fetchAll(PDO::FETCH_ASSOC);
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
 }
 
 $run = static fn(int $id, int $bits, string $status = 'approved'): array =>

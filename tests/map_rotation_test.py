@@ -17,8 +17,8 @@ import zipfile
 import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from map_assets import clean_pms, component, inspect_zip, pms
-from map_rotation import BUILD_WAIT, GAME_WAIT, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
+from map_assets import clean_pms, component, image_names, inspect_zip, pms
+from map_rotation import BUILD_WAIT, GAME_WAIT, REMOVED_DAYS, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
 from map_share import PREFIX, Later, write_identity
 from PIL import Image
 
@@ -944,6 +944,168 @@ class RotationTests(unittest.TestCase):
         self.assertFalse((other_root/'textures/c.png').exists())
         self.assertEqual(rotation(other_root)[0],['base'])
 
+    def approved(self,items,maps,token='1',**more):
+        """A package of items, checked and let in with the decisions maps; the game has loaded the list after it."""
+        archive=self.package(items,token)
+        self.inspect(archive)
+        self.worker.apply(dict(action='approve',id=token+'a'*31,ref=archive.stem,maps=maps,**more))
+        self.loaded()
+        self.worker.sync()
+        return archive
+
+    def uninstall(self,archive,token='f',**more):
+        """Its removal: the game loads the list without its maps before their files go. Returns the answer."""
+        job=dict(action='uninstall',id=token*32,ref=archive.stem,**more)
+        for _ in range(3):
+            try: return self.worker.apply(job)
+            except Later:
+                self.loaded()
+                self.worker.sync()
+        self.fail('It waits for ever')
+
+    def there(self,*names):
+        return [name for name in names if (self.root/name).exists()]
+
+    def test_an_approved_package_goes_with_its_maps(self):
+        image=lambda color: (lambda out: (Image.new('RGB',(2,2),color).save(out,format='PNG'),out.getvalue())[1])(io.BytesIO())
+        items=[('maps/one.pms',scenery_map([b'own.png',b'both.png'],[b'old.png'],b'b.png')),('maps/two.pms',map_bytes()+bytes(4)),
+               ('maps/three.pms',map_bytes()+bytes(8)),('textures/b.png',image('red')),('textures/edges/b.png',image('green')),
+               ('scenery-gfx/own.png',image('yellow')),('scenery-gfx/both.png',image('white'))]
+        archive=self.approved(items,{'one':'rotation','two':'files','three':'skip'})
+        brought=[name for name,_ in items if name!='maps/three.pms']
+        self.assertEqual(self.there(*brought),brought)
+        # a map that came later names one of its images, though no prop shows it
+        (self.root/'maps/later.pms').write_bytes(scenery_map([],[b'BOTH.bmp']))
+        job=dict(action='uninstall',id='f'*32,ref=archive.stem)
+        with self.assertRaisesRegex(Later,'acknowledge'): self.worker.apply(job)
+        # the list first: until the game has loaded it every file stays
+        self.assertEqual(rotation(self.root)[0],['base'])
+        with self.assertRaises(Later): self.worker.apply(job)
+        self.assertEqual(self.there(*brought),brought)
+        self.loaded()
+        self.worker.sync()
+        answer=self.worker.apply(job)
+        self.assertEqual((answer['removed'],answer['back'],answer['kept']),(['one','two'],[],[]))
+        self.assertEqual(self.there(*brought),['scenery-gfx/both.png'])
+        self.assertTrue(self.there('maps/base.pms','textures/a.png','textures/edges/a.png')==['maps/base.pms','textures/a.png','textures/edges/a.png'])
+        review=self.review(archive)
+        self.assertEqual((review['status'],review['removed']['kept']),('removed',{'scenery-gfx/both.png':'map'}))
+        self.assertEqual(review['decisions'],{'one':'removed','two':'removed','three':'skip'})
+        self.assertEqual(review['removed']['files'],['maps/one.pms','maps/two.pms','scenery-gfx/own.png','textures/b.png','textures/edges/b.png'])
+        # asked twice it says the same, another removal has nothing to do
+        self.assertEqual(self.worker.apply(job),answer)
+        with self.assertRaisesRegex(ValueError,'Only an approved package'): self.worker.apply(dict(job,id='e'*32))
+        # what went is a package again
+        kept=self.state/'removed'/(archive.stem+'.zip')
+        shutil.copy(kept,self.state/'inbox'/('2'*32+'.zip'))
+        again=self.inspect(self.state/'inbox'/('2'*32+'.zip'))
+        self.assertEqual((again['status'],[m['name'] for m in again['maps']],again['changes']),('pending',['one','two'],review['removed']['files']))
+        # for a month
+        self.worker.forget_answers()
+        self.assertTrue(kept.exists())
+        os.utime(kept,(time.time()-REMOVED_DAYS*86400-5,)*2)
+        self.worker.forget_answers()
+        self.assertFalse(kept.exists())
+
+    def test_one_map_of_a_package_goes_and_the_others_stay(self):
+        """Then another one: what both named goes with the last of them, and one archive holds everything that went."""
+        items=[('maps/one.pms',scenery_map([b'own.png',b'both.png'])),('maps/two.pms',scenery_map([b'both.png'])+bytes(4)),('maps/base.pms',map_bytes()+bytes(2)),
+               ('scenery-gfx/own.png',self.png.getvalue()),('scenery-gfx/both.png',self.png.getvalue())]
+        archive=self.approved(items,{'one':'rotation','two':'rotation','base':'files'},confirm_updates=True)
+        for wrong in ([],['nobody'],'one'):
+            with self.assertRaises(ValueError): self.uninstall(archive,maps=wrong)
+        self.assertEqual(self.uninstall(archive,maps=['one','nobody']),dict(message='Removed: one',removed=['one'],back=[],kept=[]))
+        review=self.review(archive)
+        self.assertEqual((review['status'],review['decisions']),('approved',{'one':'removed','two':'rotation','base':'files'}))
+        self.assertEqual((review['removed']['files'],review['removed']['kept']),(['maps/one.pms','scenery-gfx/own.png'],{'scenery-gfx/both.png':'map'}))
+        self.assertEqual(rotation(self.root)[0],['base','two'])
+        # a map that went already is not removed again
+        with self.assertRaisesRegex(ValueError,'no maps to remove'): self.uninstall(archive,'e',maps=['one'])
+        self.assertEqual(self.uninstall(archive,'d',maps=['two'])['removed'],['two'])
+        self.assertEqual(self.review(archive)['status'],'approved')
+        self.assertEqual(self.uninstall(archive,'c')['back'],['base'])
+        review=self.review(archive)
+        self.assertEqual((review['status'],review['decisions']),('removed',{'one':'removed','two':'removed','base':'back'}))
+        self.assertEqual((review['removed']['files'],review['removed']['kept']),(['maps/one.pms','maps/two.pms','scenery-gfx/both.png','scenery-gfx/own.png'],{}))
+        with zipfile.ZipFile(self.state/'removed'/(archive.stem+'.zip')) as z:
+            self.assertEqual({name:z.read(name) for name in z.namelist()},dict(items))
+        self.assertEqual((self.root/'maps/base.pms').read_bytes(),map_bytes())
+
+    def test_a_removal_leaves_what_is_not_of_the_package(self):
+        original,updated=map_bytes(),map_bytes()+bytes(2)
+        (self.root/'maps/here.pms').write_bytes(original+bytes(6))
+        self.worker.scan()
+        items=[('maps/base.pms',updated),('maps/here.pms',original+bytes(6)),('maps/hand.pms',original+bytes(8)),('maps/gone.pms',original+bytes(10)),
+               ('maps/same.pms',original+bytes(12))]
+        first=self.approved(items,{'base':'files','here':'rotation','hand':'rotation','gone':'rotation','same':'rotation'},confirm_updates=True)
+        # another approved package holds one of the maps too (it was checked before the first was let in)
+        other=json.loads((self.state/'reviews'/(first.stem+'.json')).read_text())
+        other.update(id='3'*32,decisions={'same':'files'})
+        (self.state/'reviews'/('3'*32+'.json')).write_text(json.dumps(other))
+        (self.root/'maps/hand.pms').write_bytes(original+bytes(20))
+        (self.root/'maps/gone.pms').unlink()
+        self.worker.scan()
+        answer=self.uninstall(first)
+        self.assertEqual((answer['removed'],answer['back'],sorted(answer['kept'])),(['gone'],['base'],['hand','here','same']))
+        self.assertEqual(self.review(first)['removed']['kept'],{'maps/hand.pms':'changed','maps/here.pms':'before','maps/same.pms':'package'})
+        self.assertEqual((self.root/'maps/base.pms').read_bytes(),original)
+        self.assertEqual(self.there('maps/hand.pms','maps/here.pms','maps/same.pms'),['maps/hand.pms','maps/here.pms','maps/same.pms'])
+        # a map whose file is gone leaves the list; one that stays keeps its place
+        self.assertEqual(rotation(self.root)[0],['base','here','hand','same'])
+
+    def test_a_removal_keeps_a_map_whose_earlier_version_is_lost_and_the_last_map_of_the_list(self):
+        archive=self.approved([('maps/base.pms',map_bytes()+bytes(2))],{'base':'files'},confirm_updates=True)
+        for path in (self.state/'cache/map-backups').iterdir(): path.unlink()
+        self.assertEqual(self.uninstall(archive)['kept'],['base'])
+        self.assertEqual(self.review(archive)['removed']['kept'],{'maps/base.pms':'backup'})
+        archive=self.approved([('maps/only.pms',map_bytes()+bytes(4))],{'only':'rotation'},'2')
+        self.worker.change(dict(action='replace',id='4'*32,revision=rotation(self.root)[1]),['only'])
+        self.loaded()
+        self.worker.sync()
+        with self.assertRaisesRegex(ValueError,'1 to 20000 maps'): self.uninstall(archive,'e')
+        self.assertEqual((self.there('maps/only.pms'),self.review(archive)['status']),(['maps/only.pms'],'approved'))
+
+    def test_a_stopped_removal_goes_on(self):
+        items=[('maps/new.pms',map_bytes().replace(b'a.png',b'b.png')),('textures/b.png',self.png.getvalue()),('maps/base.pms',map_bytes()+bytes(2))]
+        archive=self.approved(items,{'new':'files','base':'files'},confirm_updates=True)
+        unlink=Path.unlink
+        def stop(path,missing_ok=False):
+            if path==self.root/'textures/b.png': raise OSError('Interrupted removal')
+            unlink(path,missing_ok=missing_ok)
+        with patch.object(Path,'unlink',stop), self.assertRaisesRegex(OSError,'Interrupted removal'): self.uninstall(archive)
+        self.assertEqual(self.there(*(name for name,_ in items)),['textures/b.png','maps/base.pms'])
+        self.assertEqual(self.review(archive)['status'],'approved')
+        answer=self.uninstall(archive,'e')
+        self.assertEqual((answer['removed'],answer['back'],answer['kept']),(['new'],['base'],[]))
+        self.assertEqual(self.there('maps/new.pms','textures/b.png'),[])
+        self.assertEqual((self.root/'maps/base.pms').read_bytes(),map_bytes())
+        self.assertEqual(self.review(archive)['removed']['files'],['maps/new.pms','textures/b.png'])
+        with zipfile.ZipFile(self.state/'removed'/(archive.stem+'.zip')) as z:
+            self.assertEqual({name:z.read(name) for name in z.namelist()},dict(items))
+        # a map nobody can read may need an image of the package: all of them stay
+        items=[('maps/last.pms',map_bytes().replace(b'a.png',b'c.png')),('textures/c.png',self.png.getvalue())]
+        archive=self.approved(items,{'last':'files'},'3')
+        def unread(path):
+            if path==self.root/'maps/base.pms': raise PermissionError(errno.EACCES,'Permission denied',str(path))
+            return image_names(path)
+        with patch('map_rotation.image_names',unread), self.assertRaisesRegex(ValueError,r'No file was removed, this one cannot be read: maps/base\.pms - Permission denied'):
+            self.uninstall(archive)
+        self.assertEqual(self.there(*(name for name,_ in items)),['maps/last.pms','textures/c.png'])
+        # no archive, no removal
+        archive=self.approved([('maps/next.pms',map_bytes()+bytes(4))],{'next':'files'},'2')
+        with patch('map_rotation.zipfile.ZipFile',side_effect=OSError(errno.ENOSPC,'No space left')), self.assertRaises(OSError): self.uninstall(archive)
+        self.assertEqual((self.there('maps/next.pms'),self.review(archive)['decisions']),(['maps/next.pms'],{'next':'files'}))
+
+    def test_the_images_of_a_map_are_read_without_its_polygons(self):
+        for data in (map_bytes(),scenery_map([b'tree.png',b'rock.bmp']),scenery_map([],[b'old.gif'],b'')):
+            (self.root/'maps/x.pms').write_bytes(data)
+            names=image_names(self.root/'maps/x.pms')
+            self.assertEqual(sorted(d for d in names if d!=('scenery-gfx','old.gif')),pms(data)[1])
+        self.assertEqual(names,[('scenery-gfx','old.gif')])
+        for damaged in (data[:60],data[:-70],data[:88]+b'\xff'*8+data[96:],b''):
+            (self.root/'maps/x.pms').write_bytes(damaged)
+            with self.assertRaises(ValueError): image_names(self.root/'maps/x.pms')
+
     def test_a_map_with_a_missing_asset_goes_in_after_a_look(self):
         # 7.17.2: the moderator saw the missing texture and chose the map all the same: it goes in without the file
         archive=self.package([('maps/lone.pms',map_bytes().replace(b'a.png',b'b.png'))])
@@ -1241,6 +1403,34 @@ class ShareTests(unittest.TestCase):
             self.assertEqual(backups,[map_bytes()])
         self.assertEqual((self.games[2]/'maps/base.pms').read_bytes(),bytes(moved))
         for rel in ('maps/base.pms','maps/new.pms'): self.assertTrue(self.same(self.games[1]/rel,self.games[2]/rel),rel)
+
+    def test_a_package_goes_from_the_shared_servers_the_lead_last(self):
+        self.both()
+        items=[('maps/one.pms',map_bytes().replace(b'a.png',b'b.png')),('textures/b.png',self.image('red')),('maps/two.pms',map_bytes()+bytes(4))]
+        refs={sid:str(sid)*32 for sid in (1,2)}
+        for sid,ref in refs.items():
+            with zipfile.ZipFile(self.base/'exchange'/str(sid)/'inbox'/(ref+'.zip'),'w') as z:
+                for name,data in items: z.writestr(name,data)
+            self.workers[sid].apply(dict(action='install',id=ref,ref=ref,maps={'one':'files','two':'files'},origin=3-sid))
+        # the member needs the texture for a map of its own, and has two.pms from somewhere else since
+        (self.games[2]/'maps/mine.pms').write_bytes(items[0][1]+bytes(4))
+        (self.games[2]/'maps/two.pms').unlink()
+        (self.games[2]/'maps/two.pms').write_bytes(map_bytes()+bytes(9))
+        copy='c'*32
+        waiting=self.base/'exchange/2/inbox'/(copy+'.json')
+        waiting.write_text(json.dumps(dict(id=copy,action='uninstall',ref=refs[2])))
+        job=dict(action='uninstall',id='d'*32,ref=refs[1],after=[[2,copy]])
+        for name in (waiting,waiting.with_suffix('.work')):
+            if name!=waiting: waiting.rename(name)
+            with self.assertRaisesRegex(Later,'other servers'): self.workers[1].apply(job)
+        self.workers[2].jobs()
+        self.assertEqual(json.loads((self.base/'exchange/2/jobs'/(copy+'.json')).read_text())['removed'],['one'])
+        answer=self.workers[1].apply(job)
+        self.assertEqual((answer['removed'],answer['kept']),(['one'],['two']))
+        review=json.loads((self.base/'exchange/1/reviews'/(refs[1]+'.json')).read_text())
+        self.assertEqual(review['removed']['kept'],{'maps/two.pms':'shared','textures/b.png':'shared'})
+        self.assertEqual([(sid,name) for sid in (1,2) for name,_ in items if (self.games[sid]/name).exists()],
+                         [(1,'textures/b.png'),(1,'maps/two.pms'),(2,'textures/b.png'),(2,'maps/two.pms')])
 
     def test_worker_json_is_written_only_by_the_worker_that_holds_the_lock(self):
         import map_rotation

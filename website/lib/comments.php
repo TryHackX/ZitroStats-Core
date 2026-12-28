@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: comments under maps and runs, as on Reddit: replies under replies (to the depth the admin allows), votes,
+// comments under maps and runs, as on Reddit: replies under replies (to the depth the admin allows), votes,
 // mentions and their notifications, editing and deleting in a window of time, the moderation. The words are kept as
 // written and drawn when read (lib/richtext.php). A page of comments is read in three steps: the roots of the page,
 // the outline of their threads (ids, parents, states and authors from KEY by_root), then the words of the comments
@@ -34,7 +34,7 @@ function comments_moderator(): bool
     return $role === 'admin' || ($role === 'moderator' && (bool) community_set('cmt_mod'));
 }
 
-// 7.15.1: the comments with links to other sites wait for a look of the moderation (they show at once). The state is
+// the comments with links to other sites wait for a look of the moderation (they show at once). The state is
 // kept whatever the setting (tools/community.sql link_check); the setting decides whether the moderation is asked.
 function comments_links_on(): bool
 {
@@ -266,7 +266,7 @@ function comments_section(array $place): string
     $ctx = comments_ctx();
     $total = comments_count($place);
     $head = '<h2 id="comments-title">' . site_icon('comments') . h(t('cmt_title')) . ($total > 0 ? '<span class="tab-count">' . fmt_num($total) . '</span>' : '') . '</h2>';
-    $data = ' data-cmt-kind="' . h($place['kind']) . '" data-cmt-target="' . h($place['target']) . '" data-cmt-sid="' . (int) $place['sid'] . '"';
+    $data = ' data-cmt-kind="' . h($place['kind']) . '" data-cmt-target="' . h($place['target']) . '"';
     if (!comments_readable()) {
         return '<section class="card cmt-section" id="comments" aria-labelledby="comments-title"' . $data . '>' . $head
             . '<p class="cmt-signin">' . site_icon('signin') . '<a href="' . h(player_signin_url()) . '">' . h(t('cmt_signin_read')) . '</a></p></section>';
@@ -449,14 +449,14 @@ function comments_actions(array $place, array $c, int $myVote, array $ctx): stri
     }
     $editable = comments_can_edit($c, $ctx) === null;
     if ($editable && ($mine || comments_mod_over($authorId, $ctx))) {
-        $out .= '<a class="cmt-act" data-cmt-edit="' . $id . '"' . (!$mine ? ' data-cmt-as-mod="1"' : '') . ' href="'
+        $out .= '<a class="cmt-act" data-cmt-edit="' . $id . '" href="'
             . h(comments_place_url($place, comments_keep_query(['cedit'=>$id, 'c'=>get_int('c') ?: null]), 'c' . $id)) . '">' . site_icon('edit') . '<span>'
             . h(t($mine ? 'cmt_edit' : 'cmt_edit_mod')) . '</span></a>';
     }
     if ($mine && comments_can_delete($c, $ctx) === null) {
         $out .= $form('cmt_delete', '<button type="submit" class="cmt-act">' . site_icon('delete') . '<span>' . h(t('cmt_delete')) . '</span></button>', '', t('cmt_delete_confirm'));
     }
-    if (!$mine && $visible && $ctx['signed'] && function_exists('reports_on') && reports_on('comment')) {
+    if (!$mine && $visible && $ctx['signed'] && reports_on('comment')) {
         $out .= reports_button('comment', $id);
     }
     if (comments_mod_over($authorId, $ctx)) {
@@ -514,7 +514,7 @@ function comments_form_edit(array $place, array $c, array $ctx): string
 function comments_form(array $place, string $op, int $id, string $value, string $format, array $ctx, string $fid, string $send, bool $cancel = false, bool $reason = false): string
 {
     $back = comments_back($place, $id);
-    $out = '<form method="post" class="cmt-form" action="' . h(url(['p'=>'talk'])) . '" data-cmt-form="' . $op . '"' . ($fid === 'cmt-new' ? ' data-cmt-root' : '') . '>' . csrf_field()
+    $out = '<form method="post" class="cmt-form" action="' . h(url(['p'=>'talk'])) . '"' . ($fid === 'cmt-new' ? ' data-cmt-root' : '') . '>' . csrf_field()
         . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="kind" value="' . h($place['kind']) . '">'
         . '<input type="hidden" name="target" value="' . h($place['target']) . '"><input type="hidden" name="back" value="' . h($back) . '">'
         . ($op === 'cmt_post' && $id > 0 ? '<input type="hidden" name="parent" value="' . $id . '">' : '')
@@ -637,7 +637,7 @@ function comments_edit(array $viewer, int $id, string $body, string $format, str
         }
         $before = rt_mention_ids((string) $c['body'], (string) $c['format']);
         $by = $asMod ? (is_admin() ? 'admin' : 'mod') : 'author';
-        // 7.15.1: an edit adding an address off the site waits for a look again (one by the moderation counts as seen)
+        // an edit adding an address off the site waits for a look again (one by the moderation counts as seen)
         $link = has_column('zs_web_comments', 'link_check') ? ', link_check=' . comments_link_state($body, $format, comments_moderator(),
             (string) $c['body'], (string) $c['format'], (int) $c['link_check']) : '';
         q('UPDATE zs_web_comments SET body=?, format=?, edited=?, edited_by=?' . $link . ' WHERE id=?', [$body, $format, time(), $by, $id]);
@@ -733,7 +733,7 @@ function comments_vote(array $viewer, int $id, int $vote): array
 }
 
 // The moderation: approve a waiting comment, remove one (its words kept, the author told the reason), restore one,
-// mark the links of one as seen (7.15.1)
+// mark the links of one as seen
 function comments_moderate(string $op, int $id, string $reason): array
 {
     $ctx = comments_ctx();
@@ -747,7 +747,7 @@ function comments_moderate(string $op, int $id, string $reason): array
         $author = people_card((int) $c['author_id']);
         $subject = community_member_by_id((int) $c['author_id']);
         $by = is_admin() ? 'admin' : 'mod';
-        // 7.15.1: approving or removing a comment is a look at its links too
+        // approving or removing a comment is a look at its links too
         $seen = has_column('zs_web_comments', 'link_check') ? ', link_check=IF(link_check=1, 2, link_check)' : '';
         if ($op === 'cmt_linkok') {
             if ($seen === '' || (int) $c['link_check'] !== 1) return ['message'=>t('cmt_link_seen_already'), 'place'=>$place];
@@ -847,7 +847,7 @@ function comments_tell(array $c, array $place, array $before = [], bool $edit = 
                 $o = community_profile_owner($place['sid'], $pid);
                 if ($o !== null) $owners[] = $o;
             }
-        } elseif (function_exists('uploads_ready') && uploads_ready() && social_ready('credits')) {
+        } elseif (uploads_ready() && social_ready('credits')) {
             $o = val('SELECT HEX(owner) FROM zs_web_upload_maps WHERE server_id=? AND target=?', [$place['sid'], $place['target']]);
             if (is_string($o) && $o !== '') $owners[] = $o;
         }

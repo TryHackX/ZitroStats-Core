@@ -56,7 +56,7 @@ const
   LF_EVENTS = 48;        { events of one death }
   LF_DEATHS = 3;         { deaths kept of a player }
   LF_FOES = 8;           { players the tables of one death name }
-  LF_ASSISTS = 8;        { players with an assist a record names by account (7.12.0) }
+  LF_ASSISTS = 8;        { players with an assist a record names by account }
 
   { kinds of events }
   LFE_TAKEN = 1;         { a hit on the player }
@@ -113,7 +113,7 @@ type
     Flight: Single;            { seconds the bullet flew (estimated), < 0 = unknown }
     Speed: Single;             { m/s of the one who was hit (he or the one he hit), < 0 = unknown }
     Points: LongInt;           { a note: the points it gives or takes }
-    OtherId: LongInt;          { 7.12.0: the other player's account when the entry was made, 0 = none (a bot) }
+    OtherId: LongInt;          { the other player's account when the entry was made, 0 = none (a bot) }
     Text: string[31];          { the other player's name, or the text of a note }
   end;
   PLfEvent = ^TLfEvent;
@@ -136,7 +136,7 @@ type
     MapName: string[40];
     Count: LongInt;
     Missed: LongInt;           { events of the window that were not kept }
-    { 7.12.0, for the fight log: the accounts (0 = none) of the victim and the killer (of the hit that
+    { for the fight log: the accounts (0 = none) of the victim and the killer (of the hit that
       killed him when the killer left), the victim's name, whether the killer is a bot, whether the
       death counted (StatsOn and two humans with accounts), the points the victim lost and the killer
       won (a teamkill: the killer's penalty, negative), who got an assist - all of them counted, the
@@ -228,10 +228,10 @@ function LfFoes(const R: TLfRecord; Dealt: Boolean; out Foes: TLfFoes): LongInt;
 { could the one who was hit have dodged it (he, or the one he hit): no, hard, maybe (still), melee,
   blast, flame, thrown, self, ? }
 function LfDodge(const Ev: TLfEvent): AnsiString;
-{ 7.12.0: LfDodge as the number the fight log keeps: 1 no, 2 hard, 3 maybe, 4 self, 5 melee, 6 blast,
+{ LfDodge as the number the fight log keeps: 1 no, 2 hard, 3 maybe, 4 self, 5 melee, 6 blast,
   7 flame, 8 thrown, 9 ?; + LF_DODGE_STILL when the one who was hit stood still (hard or maybe) }
 function LfDodgeClass(const Ev: TLfEvent): LongInt;
-{ 7.12.0: the accounts FirstId to LastId become NewId (0 = none) in the entries of the ring and in
+{ the accounts FirstId to LastId become NewId (0 = none) in the entries of the ring and in
   the records: an account took another number, was merged or reset }
 procedure LfRenumber(var F: TLfSlot; FirstId, LastId, NewId: LongInt);
 { hits by zone: "head" for one hit, "2h1b" for more (Sep between the parts), "-" for none }

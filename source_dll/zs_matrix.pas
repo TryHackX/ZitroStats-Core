@@ -29,8 +29,6 @@ unit zs_matrix;
                                               rivals, matchups and heat cells added entry by entry
                                               (heat cells of different maps only share numbers);
                                               Sum.MapName = ''
-    DB.PM.SumMap(MapName, Sum)                a map over all its accounts, as SumAccount; the rivals
-                                              stay empty (see MapPairs), Sum.AccountId = 0
     DB.PM.MapPairs(MapName): TPMPairArray     the pairs of players of a map with their kills,
                                               damage and points both ways, each pair once (A < B),
                                               most fights first
@@ -174,7 +172,6 @@ type
     function OfAccount(AccountId: LongInt): TPMRefArray;
     function OfMap(const MapName: AnsiString): TPMRefArray;
     procedure SumAccount(AccountId: LongInt; out Sum: TPlayerMapStats);
-    procedure SumMap(const MapName: AnsiString; out Sum: TPlayerMapStats);
     function MapPairs(const MapName: AnsiString): TPMPairArray;
 
     { the record at Place changed: it goes into the journal, and to a shared database }
@@ -205,7 +202,7 @@ type
       for MapDays days, and the rival entries not fought for MapDays days of the records that stay;
       returns how many records }
     function Prune(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc): LongInt;
-    { 7.15.0 (CMD-ZS-18): what Prune would take, counted only: the records, and the rivals of the records that stay }
+    { what Prune would take, counted only: the records, and the rivals of the records that stay }
     function PrunePreview(Days, MapDays: LongInt; NowT: Double; LastPlayed: TPMLastPlayedFunc; out Rivals: LongInt): LongInt;
     { what the records take in memory, roughly: the records with their lists and texts, not the
       indexes of the table (/zs_status) }
@@ -814,29 +811,6 @@ begin
     MergePlayerMapInto(Sum, L[k]^, 0);
 end;
 
-procedure TPlayerMapTable.SumMap(const MapName: AnsiString; out Sum: TPlayerMapStats);
-var
-  L: TPMRefArray;
-  k, m: LongInt;
-  R: TPlayerMapStats;
-begin
-  ClearPlayerMap(Sum);
-  m := MapNumber(MapName, False);
-  if m >= 0 then
-    Sum.MapName := FMapNames[m]
-  else
-    Sum.MapName := MapName;
-  L := OfMap(MapName);
-  { the rivals of every account of the map added up would be each pair twice (MapPairs): a copy of
-    each record without them is added, so they are not merged only to be thrown away }
-  for k := 0 to High(L) do
-  begin
-    R := L[k]^;
-    R.Rivals := nil;
-    MergePlayerMapInto(Sum, R, 0);
-  end;
-end;
-
 function TPlayerMapTable.MapPairs(const MapName: AnsiString): TPMPairArray;
 var
   L: TPMRefArray;
@@ -1443,7 +1417,7 @@ begin
   end;
 end;
 
-{ 7.15.0 (CMD-ZS-18): the conditions of Prune, apart, so a preview counts by the same ones }
+{ the conditions of Prune, apart, so a preview counts by the same ones }
 function PMRecordGoes(const R: TPlayerMapStats; AccountLast, NowT: Double; Days, MapDays: LongInt): Boolean;
 begin
   Result := ((Days > 0) and ((AccountLast <= 0) or (NowT - AccountLast > Days))) or

@@ -6,7 +6,7 @@ program test_climb_start;
   and its packets decide where the server has him. }
 
 uses
-  SysUtils, Math;
+  SysUtils, Math, zs_testkit;
 
 const
   TEAM_ALPHA = 1;
@@ -56,7 +56,6 @@ var
   PlaceUntil, PlaceNext, PlaceMoves: array[1..32] of Integer;
   PlaceX, PlaceY: array[1..32] of Single;
   PlaceSeen, PlaceAstray: array[1..32] of Boolean;
-  Failures: Integer = 0;
 
 procedure ClimbRespawn(Player: TActivePlayer; Flags: Integer); forward;
 
@@ -203,17 +202,6 @@ var
   LoadedAt, StandsSince, Respawns, TakenBack: Integer;
   CX, CY: Single;
   ToGame, ToServer: TPackets;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function ReadText(const Path: string): string;
 var

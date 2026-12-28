@@ -1,16 +1,16 @@
 <?php
-// 7.11.0 (M2, WWW-21): what the panel asks of the game servers through the box of requests of AntiFake 2.2.0
-// (af_web_requests, PLAN.md 5 and 6.1): the settings of one server (class S), the values every server of the database
+// what the panel asks of the game servers through the box of requests of AntiFake 2.2.0
+// (af_web_requests): the settings of one server (class S), the values every server of the database
 // takes (class W, the desired state), the decision about a pair of accounts and the retirement of a server that is
 // gone. The panel only inserts a row; the library checks it with its own parser, against its own list and floor, and
 // answers. The panel's account may SELECT and INSERT af_web_requests and SELECT af_web_servers and af_web_shared -
-// nothing else of the exchange (PLAN.md 5.7, SEC-07). Every function that reads starts with af_guard().
+// nothing else of the exchange. Every function that reads starts with af_guard().
 declare(strict_types=1);
 
 require_once __DIR__ . '/antifake_query.php';
 
-// The 33 keys a request may name (appendix A; AF_SETTINGS_ALLOWED of AntiFake 2.2.0): Section.Key => [type, min, max,
-// default, class, group]. W: one value for the whole database (5.3), S: a value of one server. Any other key is
+// The 33 keys a request may name (AF_SETTINGS_ALLOWED of AntiFake): Section.Key => [type, min, max,
+// default, class, group]. W: one value for the whole database, S: a value of one server. Any other key is
 // shown read-only, never asked.
 const AF_SET = [
     'Retention.AddressDays' => ['int', 0, 3650, '180', 'W', 'retention'],
@@ -51,10 +51,10 @@ const AF_SET_GROUPS = ['retention', 'geo', 'visits', 'multi', 'players', 'steam'
 const AF_SET_SCOPES = ['off', 'self', 'all'];
 const AF_SET_FLOOR_DAYS = 30;       // the floor of the days of a W key while no server says its own (WebRetentionFloor)
 const AF_SET_FLOOR_COUNT = 10;      // counters: 0 or at least this many
-const AF_SET_PER_HOUR = 20;         // requests of settings, shared values and retirements of one admin an hour (7.2)
+const AF_SET_PER_HOUR = 20;         // requests of settings, shared values and retirements of one admin an hour
 const AF_VERDICT_PER_HOUR = 120;    // requests of decisions of one admin an hour
 const AF_REQ_EXPIRE = 3600;         // a request nobody took within an hour is expired by the library
-const AF_REQ_RETIRE_DAYS = 7;       // a server not seen this long may be retired (AF-18)
+const AF_REQ_RETIRE_DAYS = 7;       // a server not seen this long may be retired
 const AF_VERDICT_WORDS = ['same' => 1, 'family' => 2, 'ignore' => 3, 'clear' => 0];
 
 // ---------------- the keys ----------------
@@ -134,7 +134,7 @@ function af_set_keeps(string $name, string $v): int
 // ---------------- the servers ----------------
 
 // The keys a server published (af_web_servers.settings of AntiFake 2.2.0) that the panel may change: name => [value,
-// set (the file has the key), def, floor]. Values as the library writes them; a key of the list it did not publish
+// set (the file has the key), def]. Values as the library writes them; a key of the list it did not publish
 // is missing here (the panel never asks it of that server).
 function af_set_published(array $json): array
 {
@@ -143,13 +143,12 @@ function af_set_published(array $json): array
         if (!is_array($k) || !is_string($k['section'] ?? null) || !is_string($k['key'] ?? null) || !is_scalar($k['value'] ?? null)) continue;
         $name = $k['section'] . '.' . $k['key'];
         if (!isset(AF_SET[$name])) continue;
-        $out[$name] = ['value' => strtolower((string) $k['value']), 'set' => ($k['set'] ?? false) === true, 'def' => is_scalar($k['def'] ?? null) ? strtolower((string) $k['def']) : AF_SET[$name][3],
-            'floor' => isset($k['floor']) && is_int($k['floor']) ? $k['floor'] : null];
+        $out[$name] = ['value' => strtolower((string) $k['value']), 'set' => ($k['set'] ?? false) === true, 'def' => is_scalar($k['def'] ?? null) ? strtolower((string) $k['def']) : AF_SET[$name][3]];
     }
     return $out;
 }
 
-// the read-only part of a server's settings: key => value, a secret only as set / not set (PLAN.md 5.2)
+// the read-only part of a server's settings: key => value, a secret only as set / not set
 function af_set_readonly(array $json): array
 {
     $out = [];
@@ -205,7 +204,7 @@ function af_set_server_why(array $s): string
 }
 
 // The shared values may be changed only while every joined server that is not retired runs AntiFake 2.2.0 with
-// WebSettings = 1 in use (PLAN.md 5.3; website_in_use, not the file - AF220-07): id => the key of its reason, [] = may.
+// WebSettings = 1 in use (website_in_use, not the file): id => the key of its reason, [] = may.
 function af_set_shared_block(array $servers): array
 {
     $out = [];
@@ -229,7 +228,7 @@ function af_set_floor(array $servers): int
 }
 
 // The values of the W keys: what the desired state says (af_web_shared: value, admin, changed_at, gen), what each
-// server's file says, and the value in effect - the most keeping of the servers that publish it (PLAN.md 5.6).
+// server's file says, and the value in effect - the most keeping of the servers that publish it.
 function af_set_shared_state(array $servers): array
 {
     af_guard();
@@ -331,7 +330,7 @@ function af_set_scope_rank(string $v): int
 // The changes of the W keys: [change ...], errors, warnings. A key is sent when its value differs from the desired
 // state, or - with no desired value yet - from the value shown ($all: "set the shared values" sends every key that has
 // none). A change: name, old (the desired value, '' for none), effect (in effect now), new, forget, line, less (it keeps
-// less than in effect now: the red warning and "I understand", PLAN.md 5.5).
+// less than in effect now: the red warning and "I understand").
 function af_set_shared_changes(array $shared, array $posted, int $floor, bool $all, array $servers = []): array
 {
     $changes = [];
@@ -383,7 +382,7 @@ function af_set_digest(array $changes): string
 }
 
 // May the archive of the website keep what a shorter VisitKeepCount or VisitKeepDays cuts: the background service runs,
-// the archive is on and not paused, no account failed to be written (PLAN.md 7.10)
+// the archive is on and not paused, no account failed to be written
 function af_set_archive_ok(array $st): bool
 {
     $arch = af_archive_status();
@@ -391,7 +390,7 @@ function af_set_archive_ok(array $st): bool
         && (int) ($st['x']['failed']['value'] ?? 0) === 0;
 }
 
-// The website keeps visits longer than the game (PLAN.md 7.10): [the game's VisitKeepDays in effect, the archive's
+// The website keeps visits longer than the game: [the game's VisitKeepDays in effect, the archive's
 // days] when the game keeps them for a limited time shorter than the archive, else null
 function af_set_archive_longer(array $shared): ?array
 {
@@ -402,7 +401,7 @@ function af_set_archive_longer(array $shared): ?array
 
 // ---------------- the requests ----------------
 
-// the name of the admin as the library takes it: web: and letters, digits, . _ - (PLAN.md 6.1: 31 characters for a
+// the name of the admin as the library takes it: web: and letters, digits, . _ - (31 characters for a
 // decision - the field of TPairVerdict.By)
 function af_req_who(int $max = 31): string
 {
@@ -488,10 +487,10 @@ function af_verdict_requests(bool $fresh = false): array
     return $memo;
 }
 
-// What the cell of a pair shows (PLAN.md 6.1): [verdict, badge]. The decision of the index, or the one of an answered
-// request until the index takes it - not when the index decided again after that answer (in the game, /multiset: audit
-// M2, AM2-04). Badges: 'wait' (open), 'asked' (shown from the request), 'refused' (not taken), 'expired' (no game server
-// took it within an hour, AM2-05), '' none.
+// What the cell of a pair shows: [verdict, badge]. The decision of the index, or the one of an answered
+// request until the index takes it - not when the index decided again after that answer (in the game, /multiset).
+// Badges: 'wait' (open), 'asked' (shown from the request), 'refused' (not taken), 'expired' (no game server
+// took it within an hour), '' none.
 function af_verdict_shown(int $v, ?string $decided, ?array $req): array
 {
     if ($req === null) return [$v, ''];
@@ -576,7 +575,7 @@ function af_req_said(string $res): string
     return t('af_said_other') . $warning;
 }
 
-// ---------------- the history (PLAN.md 5.8) ----------------
+// ---------------- the history ----------------
 
 // The requests of settings, shared values and retirements, newest first, the rows of one batch together: [[rows of the
 // batch ...], ...]

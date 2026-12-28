@@ -3,11 +3,12 @@
 // a member's things (website/lib/notify_events.php): every type has one section, one default and one sound
 // (lib/sounds.php), every kind one type; a member's choices (JSON, and the switches of comments of 7.6.0 while the JSON
 // does not name a type); the always-received and the asked-for types; the owners a notification goes to; a repeated
-// notification changes the unread one (lib/requests.php notify_count); the look at the rotation tells the senders of
+// notification changes the unread one (lib/notify.php notify_count); the look at the rotation tells the senders of
 // the maps that came and went and the members who asked for the new maps, and the first look only remembers. The
 // tables are SQLite in memory; nothing is mailed (mail_notify is recorded).
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 const CMT_BITS = ['reply' => 1, 'mention' => 2, 'mine' => 4, 'thread' => 8];
 const ZS_ROOT = __DIR__;
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -53,17 +54,9 @@ function url(array $p = []): string { return '?' . http_build_query($p); }
 function fmt_num($n): string { return (string) $n; }
 
 require __DIR__ . '/../../website/lib/sounds.php';
-require __DIR__ . '/../../website/lib/requests.php';
+require __DIR__ . '/../../website/lib/notify.php';
 require __DIR__ . '/../../website/lib/notify_prefs.php';
 require __DIR__ . '/../../website/lib/notify_events.php';
-
-$checks = 0;
-function check(bool $ok, string $what): void
-{
-    global $checks;
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    $checks++;
-}
 
 // ---- the catalogue
 $inSections = [];
@@ -285,4 +278,4 @@ array_map('unlink', glob($GLOBALS['rotdir'] . '/*'));
 rmdir($GLOBALS['rotdir']);
 array_map('unlink', glob($GLOBALS['state'] . '/*'));
 rmdir($GLOBALS['state']);
-echo "notify types: $checks checks passed\n";
+echo 'notify types: ' . $GLOBALS['checks'] . " checks passed\n";

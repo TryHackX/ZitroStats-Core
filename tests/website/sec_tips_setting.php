@@ -3,6 +3,7 @@
 // them off (Admin -> Settings -> Times: times.json in the website's data folder); a damaged file leaves them on. The
 // body of every page carries the switch for assets/app.js, and the card of the settings saves it.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-sec-tips-test.log');
 
 $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-sec-tips-' . getmypid();
@@ -21,12 +22,6 @@ function read_json_file(string $path, array $default = [], int $depth = 64): arr
     return $default;
 }
 require __DIR__ . '/../../website/lib/site_settings.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 
 $file = $dir . DIRECTORY_SEPARATOR . 'times.json';
 try {
@@ -67,11 +62,11 @@ check(str_contains($css, '.head-tools:empty, [data-head-tools]:empty { display: 
     'an empty slot takes no room; the old place under the title is gone');
 // the slot is written without spaces or line breaks inside (:empty), on every page with buttons beside its title
 $pages = __DIR__ . '/../../website/pages/';
-foreach (['public.php' => 4, 'maplist.php' => 4, 'admin.php' => 2, 'community_admin.php' => 1, 'fights.php' => 1, 'antifake.php' => 1, 'player.php' => 1, 'network.php' => 1] as $file => $min) {
+foreach (['map.php' => 1, 'run.php' => 1, 'players.php' => 1, 'server.php' => 1, 'maplist.php' => 4, 'admin.php' => 1, 'admin_servers.php' => 1, 'community_admin.php' => 1, 'fights.php' => 1, 'antifake.php' => 1, 'player.php' => 1, 'network.php' => 1] as $file => $min) {
     $src = (string) file_get_contents($pages . $file);
     check(substr_count($src, 'head_tools(') + substr_count($src, 'page_title(') + substr_count($src, 'data-head-tools') >= $min, "$file: the title rows have their slot");
 }
 check(preg_match('~<span class="head-tools" data-head-tools>\s~', $layout) === 0, 'nothing between the tags of an empty slot');
-// the map list searches like the other lists (pages/public.php list_search: form.search, s and order kept)
+// the map list searches like the other lists (lib/list_search.php: form.search, s and order kept)
 check(preg_match('~<div class="toolbar">\'\s*\.\s*list_search\(\'maplist\',[^;]*\'order\'\s*=>\s*\$params\[\'order\'\]~', (string) file_get_contents($pages . 'maplist.php')) === 1,
     'the map list has the shared search in a toolbar, the order kept');

@@ -8,24 +8,12 @@ program test_demo_cutter;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_demo, zs_fileio, zs_util;
+  SysUtils, Classes, zs_demo, zs_fileio, zs_util, zs_testkit;
 
 var
-  Failures: Integer = 0;
   Dir: AnsiString;
   Said: TStringList;
   Dummy: LongInt = 9000;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function DemoOf(RunId: LongInt): AnsiString;
 begin

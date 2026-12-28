@@ -1,6 +1,6 @@
 <?php
 // php tests/website/combined_caps_mixed.php: 7.7.0 (audit WWW-33). The players' table over the chosen servers shows
-// the last three finishes of each player (pages/public.php combined_player_caps). It took them from the servers of
+// the last three finishes of each player (lib/run_parts.php combined_player_caps). It took them from the servers of
 // kind climb alone: a mixed server (climb with fights, lib/servers.php SERVER_MODE_GROUPS) lost its finishes, and with
 // only mixed servers chosen the column was gone. Now every kind with the climb counts, as the profile over the
 // servers counts them (pages/network.php). SQLite in memory.
@@ -8,8 +8,9 @@ declare(strict_types=1);
 // the kinds of server as the registry has them (lib/servers.php: its functions are stood in for below)
 preg_match('/^const SERVER_MODE_GROUPS = \[.*?^\];/ms', (string) file_get_contents(__DIR__ . '/../../website/lib/servers.php'), $kinds) || exit(1);
 eval($kinds[0]);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/lib/run_parts.php';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 
 $GLOBALS['pdo'] = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
@@ -30,11 +31,6 @@ function registered_servers(): array { return [1=>['mode'=>'climb'], 2=>['mode'=
 function all_servers_view(): bool { return false; }
 function cfg(string $k, $d = null) { return $d; }
 function t(string $k, ...$a): string { return $k; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 $pdo = $GLOBALS['pdo'];
 $pdo->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, steam_id TEXT)');
 $pdo->exec('CREATE TABLE zs_climb_runs (run_id INT, server_id INT, account_id INT, map_name TEXT, climb_mode TEXT, run_date TEXT, ms INT, ticks INT, status TEXT)');

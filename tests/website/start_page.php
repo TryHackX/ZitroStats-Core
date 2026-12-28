@@ -36,6 +36,7 @@ require ZS_ROOT . '/lib/lang.php';
 require ZS_ROOT . '/lib/servers.php';
 require ZS_ROOT . '/lib/server_live.php';
 require ZS_ROOT . '/lib/lists.php';
+require ZS_ROOT . '/lib/map_parts.php';
 require ZS_ROOT . '/pages/start.php';
 $GLOBALS['ZS_LANG'] = 'en';
 $_SERVER['SCRIPT_NAME'] = '/index.php';

@@ -8,9 +8,8 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.21.0';
+  ZS_VERSION_STR = '7.22.0';
   ZS_API_VERSION = 30;
-  ZS_DB_FORMAT = 9;
 
   MAX_PLAYERS = 32;
   MAX_STRING_LEN = 64;
@@ -105,15 +104,15 @@ const
   { no player: which flags stand in their bases now (I[1]: bit 0 the flag of Alpha, bit 1 of Bravo);
     main.pas sends it when that changes, so a flag pushed out by a blast starts its time too }
   FLAG_INBASE = 6;
-  { 7.5.3, no player: !resflag ran in main.pas - I[1] the flags put back, I[2] the flags it was asked for (bit 0
+  { no player: !resflag ran in main.pas - I[1] the flags put back, I[2] the flags it was asked for (bit 0
     the flag of Alpha, bit 1 of Bravo) }
   FLAG_RESET = 7;
   { ZS_Ev_Flag Info (I[2]): the flag was taken in its base; the player is a bot (only the state of the
     flag follows a bot, no statistics) }
   FLAG_INFO_INBASE = 1;
   FLAG_INFO_BOT = 2;
-  { the Info of FLAG_INBASE from main.pas 7.5.3: bits 0-1 are the flags the map has (bit 0 Alpha's, bit 1
-    Bravo's), for !resflag }
+  { the Info of FLAG_INBASE: bits 0-1 are the flags the map has (bit 0 Alpha's, bit 1 Bravo's), for
+    !resflag }
   FLAG_INFO_EXISTS = 8;
   { TMatchState.FlagOutTick: the flag is out of its base, since when nobody knows }
   FLAG_OUT_UNKNOWN = -1;
@@ -189,8 +188,8 @@ const
   { the maps list of the server from a file of its folder (Text: the name without .txt): main.pas loads it
     with Game.LoadList ([MapVote] ShuffleMapList, /randomizemaplist) }
   ACT_MAPLIST_LOAD = 19;
-  { 7.5.3, !resflag passed: main.pas puts the flags of P1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn
-    points - those nobody carries (7.5.4: also those in their bases) - and answers with FLAG_RESET }
+  { !resflag passed: main.pas puts the flags of P1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn
+    points - those nobody carries, also those in their bases - and answers with FLAG_RESET }
   ACT_FLAG_RESET = 20;
 
   { P1 of ACT_CLIMB_MAP }
@@ -210,12 +209,12 @@ const
   CL_FULLRESET = 4;       { R held: start over, the saves go }
   CL_SAVE = 5;            { a save that passed the checks of the game thread: F[0], F[1] = where }
   CL_SAVEFAIL = 6;        { a save that did not: I[1] = why (CSF_* of zs_climb_live) }
-  CL_TAPE = 7;            { the ticks of a run from the tape: I[1] = the run, S1 = the frames (zs_climb_replay) }
+  CL_TAPE = 7;            { the ticks of a run from the tape: I[1] = the run, the frames in Tape (zs_climb_replay) }
   CL_REPLAY_BOT = 9;      { SC3 result: I[1] = bot request, I[2] = bot slot, 0 = unavailable }
   CL_RESUME = 10;         { process-local handoff of a live run across script recompilation }
   CL_APPEARANCE = 12;
   CL_WEB_OBJECTS = 13;
-  CL_TELE = 14;           { 7.13.0, zs_tele: a tunnel or a pad worked (main.pas carried it out), Tick = its tick }
+  CL_TELE = 14;           { zs_tele: a tunnel or a pad worked (main.pas carried it out), Tick = its tick }
   CL_TELE_DONE = 15;      { the event of CL_TELE is over: confirmed, not confirmed or broken off }
   CL_WEB_FRAMES = 11;     { up to one second of public replay frames from a human climber }
   CL_ZONE = 8;            { the player entered checkpoint I[1] (0 = the first) }
@@ -279,14 +278,12 @@ const
   EF_B_PRONE = 64;
   EF_B_ONGROUND = 128;
   EF_A_CROUCH = 256;
-  EF_B_CROUCH = 512;
-  EF_HUMAN = 1024;
-  EF_ADMIN = 2048;
+  EF_B_CROUCH = 512;      { 1024 and 2048 are free }
   EF_LOS = 4096;          { clear line from the killer to the victim, checked with Map.RayCast }
   EF_RAY_RAW = 8192;      { what Map.RayCast answered, before the calibration (debug) }
   EF_RAY_CAL = 16384;     { main.pas has settled which answer means a clear line (debug) }
   EF_SERVER_KILL = 32768; { the server killed the player itself (survival round end or a team change) }
-  { [Bridges]: what the library read from the server's memory for the event (5.6) }
+  { [Bridges]: what the library read from the server's memory for the event }
   EF_ORIGIN = 65536;      { the bullet's origin: where (damage F13/F14, kill F7/F8) and when (I4) it was fired }
   EF_ZONE = 131072;       { damage I3 = the zone the bullet hit, from the victim's skeleton (HZ_*) }
   EF_POINTS = 262144;     { kill: the killer's eyes (F9/F10), the victim's head, chest and hips (F11-F16) }
@@ -294,8 +291,8 @@ const
   EF_SCRIPT_BULLET = 1048576; { the hook did not see this bullet made: a script's (no shot of the player) }
 
   { The palette. Every one of these is a setting ([Colors] in settings.ini); the numbers
-    here are what a server gets without a file. They are read through the functions in
-    zs_util, so a colour in the file is used the moment the settings are read. }
+    here are what a server gets without a file. The code uses the colours of zs_config
+    (CLR_*), which are the ones of the file. }
   DEF_CLR_HEADER = $FFD700;
   DEF_CLR_SUBHEADER = $00E5FF;
   DEF_CLR_COMBAT = $55FF55;
@@ -345,7 +342,7 @@ type
     DamageReceived: Double;
     TimeUsedSeconds: Int64;
     LongestKill: Single;
-    { reloading (zs_engine_reload.inc) }
+    { reloading (zs_engine_weapon_reload.inc) }
     Reloads: LongInt;            { reloads started }
     ReloadsManual: LongInt;      { of them started with rounds still in the magazine }
     RoundsDropped: LongInt;      { the rounds those threw away }
@@ -368,7 +365,7 @@ type
     TTKSumTicks: Int64;
     TTKCount: LongInt;
     VestKills: LongInt;
-    { [Bridges] (5.6): the hits on enemies and the kills with the weapon, measured from where and when
+    { [Bridges]: the hits on enemies and the kills with the weapon, measured from where and when
       their bullet was made: the distances of the hits (metres) added up and their number, the longest
       hit, the ticks the bullets of the hits and of the kills flew and their numbers - two numbers make
       an average, whatever the number of shots }
@@ -503,7 +500,7 @@ type
     ActiveIP: AnsiString;
     DisplayHUD: Boolean;
     RegisterTime: Double;
-    { 7.7.0: the mark of the last reset of the statistics (NewResetStamp): two resets on two servers of one
+    { the mark of the last reset of the statistics (NewResetStamp): two resets on two servers of one
       shared database at the same time add up from nothing (Merge3Profile) }
     StatsResetStamp: Int64;
     LastPlayedTime: Double;
@@ -539,7 +536,7 @@ type
     TimeOnSpectator: Int64;
     DaysPlayed: LongInt;
     LastDayKey: LongInt;
-    { 7.9.0 (review PP-06): the day a climb server last counted the account among the players of the day (Daily);
+    { the day a climb server last counted the account among the players of the day (Daily);
       the periods of combat (Period) are not touched there }
     ClimbDayKey: LongInt;
 
@@ -737,7 +734,7 @@ type
     SelfkillsUnderFire: LongInt; { own selfkills within AssistSeconds of an enemy hit }
     BalanceMoves: LongInt;     { moved to the other team by the team balance }
     BalanceVolunteers: LongInt; { switched to the weaker team with !switch when it helped }
-    { [Bridges] (5.6): what the server's memory and its bullets tell }
+    { [Bridges]: what the server's memory and its bullets tell }
     CollateralKills: LongInt;  { a second (third...) victim of one bullet }
     BackKills: LongInt;        { the victim faced away from where the lethal shot came from }
     BackDeaths: LongInt;       { killed by a shot from behind }
@@ -814,7 +811,6 @@ type
     LoginFailSince: Double;
   end;
   PPlayerProfile = ^TPlayerProfile;
-  TPlayerProfileArray = array of TPlayerProfile;
   TProfilePtrArray = array of PPlayerProfile;
 
   THeatCell = record
@@ -836,7 +832,7 @@ type
   TMapProfile = record
     ID: LongInt;
     MapName: AnsiString;
-    StatsResetStamp: Int64;    { 7.7.0: the mark of the last reset of its statistics (Merge3Map) }
+    StatsResetStamp: Int64;    { the mark of the last reset of its statistics (Merge3Map) }
     FirstPlayedTime: Double;
     LastPlayedTime: Double;
     Kills: LongInt;
@@ -906,7 +902,7 @@ type
     RoundsMapChange: LongInt;
     { team games: the kills made by the players of each team, the kill balance of the map }
     KillsByTeam: array[1..4] of LongInt;
-    { [Bridges] (5.6): the hits on enemies and the kills made here, measured from where and when their
+    { [Bridges]: the hits on enemies and the kills made here, measured from where and when their
       bullet was made, as the accounts' own: the hits' metres added up and their number, the longest
       hit, the ticks the bullets of the hits and of the kills flew and their numbers }
     HitDistSum: Double;
@@ -932,7 +928,7 @@ type
     { [Climb]: the checkpoints of the map, in their order: "x,y,r;x,y,r..." (whole pixels, /climb_cp) }
     ClimbZones: AnsiString;
     ClimbFinishHistory: TFinishHistory;
-    { [Climb] RankedMaps = marked (7.5.0): 1 = the admin marked the map as one that gives points
+    { [Climb] RankedMaps = marked: 1 = the admin marked the map as one that gives points
       (/climb_ranked, the website); 0 = not marked }
     ClimbRanked: LongInt;
     ChangedAt: QWord;            { runtime revision for incremental statistics snapshots }
@@ -960,7 +956,7 @@ type
     Headshots: LongInt;
     Damage: Double;           { dealt to enemies }
     TimeUsed: LongInt;        { seconds alive with it in hand }
-    { [Bridges] (5.6): its hits on enemies and kills here measured from where and when their bullet
+    { [Bridges]: its hits on enemies and kills here measured from where and when their bullet
       was made, as the account's weapon has them }
     HitDistSum: Double;
     HitDistCount: LongInt;
@@ -1069,7 +1065,7 @@ type
     ForcedSelfkills: LongInt; { enemies who killed themselves under this player's fire }
     SelfkillsUnderFire: LongInt;
     BaseDefenseKills, BaseAttackKills: LongInt;
-    { [Bridges] (5.6) }
+    { [Bridges] }
     CollateralKills, BackKills, BackDeaths: LongInt;
     StanceShots, StanceHits: array[0..3] of LongInt;
     HitDistSum: Double;        { metres of the hits whose bullet's origin is known (HitDistCount) }
@@ -1142,7 +1138,7 @@ type
   TDailyStatArray = array of TDailyStat;
 
   TServerRecords = record
-    StatsResetStamp: Int64;      { 7.7.0: the mark of the last reset of the server statistics (Merge3Server) }
+    StatsResetStamp: Int64;      { the mark of the last reset of the server statistics (Merge3Server) }
     PeakOnlineCount: LongInt;
     PeakOnlineDurationSec: Int64;
     PeakOnlineDate: Double;
@@ -1246,8 +1242,8 @@ type
 
   TZSEventKind = (zeNone, zeJoin, zeLeave, zeTeam, zeSteamAuth, zeSpawn, zeKill, zeDamage,
     zeShot, zeGrenade, zeKnifeThrow, zeWeapon, zeKit, zeFlag, zeSample, zeTick,
-    zeMapBefore, zeMapAfter, zePlayerScore, zeVote, zeCommand, zeAuthResult, zeMailResult,
-    zeReloadConfig, zeShutdown, zeRay, zeTeamRequest, zeMoveResult, zeIntegrity, zeAmmo, zeRealistic, zeHeal,
+    zeMapBefore, zeMapAfter, zePlayerScore, zeVote, zeCommand,
+    zeReloadConfig, zeRay, zeTeamRequest, zeMoveResult, zeIntegrity, zeAmmo, zeRealistic, zeHeal,
     zeMapList, zeBullet, zeLife, zeBridge, zeAdmin, zeClimb);
 
 const
@@ -1292,6 +1288,9 @@ type
   end;
   TZSActionArray = array of TZSAction;
 
+{ an event with nothing in it but its kind }
+function NewEvent(Kind: TZSEventKind): TZSEvent;
+
 function OtherDataToString(const OD: TOtherData): AnsiString;
 procedure SetOtherDataString(var OD: TOtherData; const S: AnsiString);
 function RatingFamilyOf(GameStyle: LongInt): LongInt;
@@ -1305,6 +1304,23 @@ function ModeStatsPresent(const M: TModeStats): Boolean;
 function WeaponStatsPresent(const W: TWeaponStats): Boolean;
 
 implementation
+
+function NewEvent(Kind: TZSEventKind): TZSEvent;
+begin
+  Result.Kind := Kind;
+  Result.Tick := 0;
+  Result.Slot := 0;
+  Result.Slot2 := 0;
+  Result.Serial := 0;
+  Result.Serial2 := 0;
+  FillChar(Result.I, SizeOf(Result.I), 0);
+  FillChar(Result.F, SizeOf(Result.F), 0);
+  Result.S1 := '';
+  Result.S2 := '';
+  Result.S3 := '';
+  Result.S4 := '';
+  Result.Tape := nil;
+end;
 
 function ModeStatsPresent(const M: TModeStats): Boolean;
 begin

@@ -3,13 +3,17 @@ unit zs_engine;
 { The statistics engine.
 
   The game thread never does stats work: the ZS_Ev_* exports copy an event into a queue and
-  return, ZS_Poll_Action hands back console lines, HUD texts and other output, and the
-  ZS_API_* readers take the state lock for a moment. Everything else runs here:
+  return, ZS_Action_Begin and ZS_Action_Next hand back console lines, HUD texts and other output,
+  and the ZS_API_* readers take the state lock for a moment. Everything else has a thread of its own:
 
-    engine thread   applies events under the state lock, runs timers (identity, daily
-                    balance, seasons, HUD, journal flushes, snapshots, backups)
-    IO thread       all file writes (zs_store)
-    service thread  password hashing, e-mail, HTTP (zs_service)
+    engine       applies events under the state lock, runs timers (identity, daily balance, seasons,
+                 HUD, journal flushes, snapshots, backups)
+    IO           the files of the statistics and the logs (zs_store)
+    service      password hashing, e-mail, HTTP (zs_service)
+    MySQL        the copy for websites (zs_mysql), the exchange of Engine = mysql (zs_sqldb), the
+                 publisher of Engine = mysql-primary (zs_primary)
+    background   the demos of climb runs (zs_demo), the replay files read for !replay and the ghost
+                 (zs_replay_reader), the maps folder (zs_maps)
 
   Event payloads (TZSEvent) are documented next to the exports in zs_main.pas. }
 
@@ -96,14 +100,14 @@ const
   OP_SETPASS = 10;
   { /zs_fixpoints apply (zs_fixpoints): no /yes, only the backup before it }
   OP_FIXPOINTS = 11;
-  { 7.5.0, the website's tab "Server data" (zs_engine_webops.inc): the archived seasons - empty ones
+  { the website's tab "Server data" (zs_engine_webops.inc): the archived seasons - empty ones
     removed and all numbered from 1, one removed (and the rest numbered again), the running one ended }
   OP_SEASON_FIX = 12;
   OP_SEASON_DELETE = 13;
   OP_SEASON_END = 14;
   { [Climb] SAVE: the most saves a player keeps ([Climb] SaveSlots) }
   CLIMB_SAVE_MAX = 50;
-  { 7.9.0 (review PP-03, PP-07): what every command of the team balance answers on a climb server - [Climb] switches
+  { what every command of the team balance answers on a climb server - [Climb] switches
     the balance off, whatever [Balance] Enabled and [Climb] CountCombatStats say; the admin commands put the
     [Balance] of their other answers before it }
   CLIMB_NO_BALANCE = 'No team balance on a climb server: nobody is moved to even out the teams.';
@@ -126,7 +130,7 @@ type
     HudText: AnsiString;
     HudSentTick: LongInt;
     Welcomed: Boolean;
-    { 7.6.0: the messages of the website (zs_inbox; zs_mysql: InboxTick, InboxCommand): the number the asks of
+    { the messages of the website (zs_inbox; zs_mysql: InboxTick, InboxCommand): the number the asks of
       this player carry, the profile they were for, the last answer of the mirror thread (its state, whether the
       member wants no notices, the unread ones, the newest one, who sent them (newest first, InboxPackNames) and how
       many, when it came: 0 = none yet), the newest message told, a command that waits for an answer (since then) and
@@ -157,7 +161,7 @@ type
     Fight: TLfSlot;
     { the weapon + 1 picked in this life as primary (0) and secondary (1), 0 = none yet }
     Picked: array[0..1] of LongInt;
-    { the reload of the weapon in hand (zs_engine_reload.inc) }
+    { the reload of the weapon in hand (zs_engine_weapon_reload.inc) }
     RlOpen: Boolean;
     RlWeapon: LongInt;
     RlStart: LongInt;           { tick }
@@ -203,7 +207,7 @@ type
     IntArg2: LongInt;
     Expires: Int64;        { MonoMs: the deadline of /yes (a clock that never jumps) }
     WaitingBackup: Boolean;
-    { 7.5.0: the row of zs_climb_decisions that asked for it (the website; 0 = an admin in the game): it
+    { the row of zs_climb_decisions that asked for it (the website; 0 = an admin in the game): it
       hears "done:" or "failed:" at the end }
     WebId: Int64;
     { the backup made before it: the replays it removes go to the trash folder of that backup }
@@ -212,7 +216,7 @@ type
     Answered: Boolean;
   end;
 
-  { 7.5.0: an answer to a row of zs_climb_decisions that comes after its first one (WebAnswer) }
+  { an answer to a row of zs_climb_decisions that comes after its first one (WebAnswer) }
   TWebAnswer = record
     Id: Int64;
     Answer: AnsiString;
@@ -445,7 +449,7 @@ type
     Splits: array[0..CLIMB_CP_MAX - 1] of LongInt;
     { the player heard how a run goes ([Climb] SpawnHint): once a visit }
     Hinted: Boolean;
-    { 7.5.0: where the run started, and whether it is an attempt of the map already (ClimbTryAttempt) }
+    { where the run started, and whether it is an attempt of the map already (ClimbTryAttempt) }
     StartX, StartY: Single;
     Counted: Boolean;
     TeleSet: LongInt;           { the set of the map when the run started, 0 = none (TeleRunFill) }
@@ -466,7 +470,7 @@ type
     Count: array[0..1] of TTeleCount;
   end;
 
-  { [Climb] AttemptsPerMinute (7.5.0): the attempts a player may still have counted - tokens, one back
+  { [Climb] AttemptsPerMinute: the attempts a player may still have counted - tokens, one back
     every 60 / AttemptsPerMinute seconds of the game - kept by account (a guest by his slot: -slot) }
   TClimbAttemptBucket = record
     Key: LongInt;
@@ -484,7 +488,7 @@ type
 
   TCoopChain = record
     Active, Held, Thrown: Boolean;
-    Paused: Boolean;   { 7.7.0: the game was paused during the run (CRF_PAUSED, as a solo run) }
+    Paused: Boolean;   { the game was paused during the run (CRF_PAUSED, as a solo run) }
     StartTick, LastTick, DropTick, DropSlot, Count, MapSerial, Ended, LastTicks: LongInt;
     Route: LongWord;
     Links: array of TCoopLink;
@@ -494,10 +498,10 @@ type
   TClimbAccount = record
     Pure, Save, Coop: Double;   { points of the PURE and the SAVE times, and the parts of coop runs }
     Maps, Records, Top3: LongInt;   { PURE: maps finished, records held, places 1-3 }
-    SaveRecords, CoopRecords: LongInt;   { 7.9.0: the records of the SAVE and the COOP boards (their rankings' order) }
+    SaveRecords, CoopRecords: LongInt;   { the records of the SAVE and the COOP boards (their rankings' order) }
   end;
 
-  { [MapVote] ListCommands (7.5.0): a public map list of the website (zs_web_lists), read by the
+  { [MapVote] ListCommands: a public map list of the website (zs_web_lists), read by the
     mirror thread for !lists, !list and !randomlist: its number, the pins of the others, the title
     and the author (in the codepage of the server) and the maps in the order they were added }
   TWebMapList = record
@@ -515,7 +519,7 @@ type
     Present: array[1..MAX_PLAYERS] of Boolean;
   end;
 
-  { 7.14.0 (CMD-ZS-16): the counters of /zs_perf once a second }
+  { the counters of /zs_perf once a second }
   TPerfSample = record
     Ms, Events, Micros: Int64;
     Dropped: LongInt;
@@ -528,7 +532,7 @@ type
     FEvents: TEventQueue;
     FInputClosed: LongInt;
     FEventsDropped: LongInt;
-    FEventsShed: LongInt;      { 7.7.0: dropped because the queue was over EVENTS_SOFT_LIMIT / EVENTS_HARD_LIMIT }
+    FEventsShed: LongInt;      { dropped because the queue was over EVENTS_SOFT_LIMIT / EVENTS_HARD_LIMIT }
     FShedReported: LongInt;    { the part of FEventsShed the console has already heard of }
     FActionLock: TRTLCriticalSection;
     FActions: TZSActionArray;
@@ -578,13 +582,13 @@ type
     FYesLockUntil: Int64;  { MonoMs }
     FProcessed: LongInt;
     FBackupInFlight: Boolean;
-    { 7.5.0: the website (zs_engine_webops.inc) - the row ClimbWebDecision answers now, the answers that
+    { the website (zs_engine_webops.inc) - the row ClimbWebDecision answers now, the answers that
       come later, the row waiting for its manual backup, the list of the backups for the copy, when it
       was asked for and the day the backups last expired }
     FWebDecisionId: Int64;
     FWebAnswers: TWebAnswers;
     FBackupWebId: Int64;
-    { 7.7.0: a restore of local files answers the website once its snapshot is on the disk (PollResults) }
+    { a restore of local files answers the website once its snapshot is on the disk (PollResults) }
     FRestoreWebId: Int64;
     FRestoreWhat: AnsiString;
     FRestoreSaving: Boolean;
@@ -593,7 +597,7 @@ type
     FBackupsJson: AnsiString;
     FBackupsListedMs: Int64;
     FExpireDay: LongInt;
-    { 7.5.0: the tab "Game settings" - the keys of settings.ini for the copy (zs_server.settings), the time
+    { the tab "Game settings" - the keys of settings.ini for the copy (zs_server.settings), the time
       and size of the file they were built of and when, the hash of the file the game loaded last }
     FSettingsJson: AnsiString;
     FSettingsStamp: AnsiString;
@@ -619,7 +623,7 @@ type
     FJoinReqId: LongInt;
     FLoadMs: Int64;                 { how long loading the data took (the notice of a /recompile) }
     FScriptKept: Boolean;           { main.pas was loaded again while the library kept running }
-    { [Bridges] (5.6): the map's walls for the rays, and what the game thread said it reads }
+    { [Bridges]: the map's walls for the rays, and what the game thread said it reads }
     FGeo: TGeoMap;
     FGeoResult: LongInt;            { what loading the map file gave (polygons, or GEO_*) }
     FBrHook: Boolean;               { every bullet comes from the hook: the ammunition counts no shots }
@@ -754,9 +758,9 @@ type
     { [Climb] for the website: the maps whose times changed since the MySQL copy last looked, the
       geometry of the map that runs (sent once), the maps whose geometry file was written }
     FClimbDirty: TStringList;
-    FClimbRankedLater: Boolean;   { 7.5.0: ClimbRankedLater asked for a recount (ClimbRankedFlush) }
+    FClimbRankedLater: Boolean;   { ClimbRankedLater asked for a recount (ClimbRankedFlush) }
     FClimbGeoName, FClimbGeoHash, FClimbGeoJson: AnsiString;
-    { 7.13.0: the tele sets (data/climb-teles.txt), the set of the map that runs and its state ('' none, on, off,
+    { the tele sets (data/climb-teles.txt), the set of the map that runs and its state ('' none, on, off,
       stale), the events of the runs, /showtele, the counters, the payload of the website's decision }
     FTeleStore: TTeleStore;
     FTeleLoaded, FTeleRebuild: Boolean;
@@ -787,7 +791,7 @@ type
     FDemoMapTick: LongInt;
     FDemoMapTime: TDateTime;
     FDemoLookMs, FDemoCleanMs: Int64;
-    { DeleteDemosWithoutRuns (5.8): the demos of the server seen from their start, with the captures made
+    { DeleteDemosWithoutRuns: the demos of the server seen from their start, with the captures made
       in each (<DataPath>climb/demo_caps.txt, a line "<demo><TAB><captures>"): only a demo seen whole
       without a capture is deleted, a demo never seen stays; the captures of the map that runs (made
       before its demo was found count as well) }
@@ -861,7 +865,7 @@ type
     function GeoRay(X1, Y1, X2, Y2: Single; Team: LongInt): LongInt;
     procedure NotePick(S, Which, Weapon: LongInt);
 
-    { reloads: zs_engine_reload.inc }
+    { reloads: zs_engine_weapon_reload.inc }
     function ReloadMille(S, Tick: LongInt): LongInt;
     function ReloadStats(S, Weapon: LongInt; out Idx: LongInt): PWeaponStats;
     procedure ReloadOpen(S, Weapon, Tick: LongInt; Manual: Boolean; RoundsLeft: LongInt);
@@ -894,7 +898,7 @@ type
     procedure CheckLastStand(Victim: LongInt);
     procedure LogSuspicious(K, V: LongInt);
     procedure AfterProfileChange(Index: LongInt);
-    { the achievements of the accounts of a run after a decision about it (zs_engine_climb.inc) }
+    { the achievements of the accounts of a run after a decision about it (zs_engine_climb_runs.inc) }
     procedure ClimbRunAchievements(CR: PClimbRunRec);
     procedure ClimbRecheckRecords(CR: PClimbRunRec);
     procedure ClimbTakeBack(Account, Ach: LongInt; const Why: AnsiString);
@@ -947,7 +951,7 @@ type
     procedure StartStayCheck;
     procedure FinishStayCheck;
 
-    { team balance: zs_engine_balance.inc }
+    { team balance: zs_engine_balance.inc and its parts zs_engine_balance_*.inc }
     procedure BalResetSlot(S: LongInt);
     procedure BalInit;
     function BalParamsFor(TeamCount: LongInt): TBalParams;
@@ -999,7 +1003,7 @@ type
     procedure BalanceMatchEnd(Completed: Boolean);
     procedure BalCheckOthers;
 
-    { commands and output: zs_engine_admin.inc }
+    { commands and admin operations: zs_engine_admin.inc; HUD and welcome: zs_engine_hud.inc }
     procedure EvCommand(var E: TZSEvent);
     procedure EvReloadConfig(var E: TZSEvent);
     function AdminCommand(Slot: LongInt; const W: TStringArray; Source: LongInt): Boolean;
@@ -1007,13 +1011,13 @@ type
     procedure AskConfirmation(Slot, Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt; const What: AnsiString;
       const Note: AnsiString = ''; const Note2: AnsiString = '');
     procedure RunPendingOp;
-    { 7.5.0: RunPendingOp that stops with an exception still ends the operation (failed: for the website) }
+    { RunPendingOp that stops with an exception still ends the operation (failed: for the website) }
     procedure RunPendingOpGuarded;
     procedure ClearPending;
     { the backup becomes the statistics (local: the files; mysql-primary: zs_game_records too); False:
       nothing changed, Msg says why }
     function RestoreBackup(const FileName: AnsiString; AdminSlot: LongInt; out Msg: AnsiString): Boolean;
-    { 7.5.0, the website's tab "Server data": zs_engine_webops.inc }
+    { the website's tab "Server data": zs_engine_webops.inc }
     function WebOperation(Kind: LongInt; const Arg: AnsiString; IntArg, IntArg2: LongInt;
       const By, What: AnsiString): AnsiString;
     function BackupKnown(const Name: AnsiString): Boolean;
@@ -1022,7 +1026,7 @@ type
     function SeasonsRework(Apply, RemoveEmpty: Boolean; DeleteId: LongInt; const DeleteStart: AnsiString;
       out What: AnsiString): LongInt;
     function WebSeasonAction(const A, Value, Reason, By: AnsiString): AnsiString;
-    { 7.5.3: /zs_merge from the website - Value "<#from>><#into>" }
+    { /zs_merge from the website - Value "<#from>><#into>" }
     function WebMerge(const Value, By: AnsiString): AnsiString;
     procedure RollSeasonNow;
     procedure SeasonStartCheck;
@@ -1039,7 +1043,7 @@ type
     procedure RefreshHud(Slot: LongInt; Force: Boolean);
     procedure WelcomePlayer(Slot: LongInt);
 
-    { climb: zs_engine_climb.inc }
+    { climb: zs_engine_climb.inc and its parts zs_engine_climb_*.inc }
     function ClimbPolicyFile: AnsiString;
     procedure LoadClimbPolicy;
     procedure ClimbClassifyFinish(var Finish: TClimbRunRec; MapIndex, Rank: LongInt);
@@ -1116,7 +1120,6 @@ type
     procedure ClimbReplaysTrim(Today: LongInt);
     procedure ClimbSyncRunCounter;
     function ClimbAddRun(var Rec: TClimbRunRec): LongInt;
-    function ClimbMode(S: LongInt): LongInt;
     function ClimbMapTeam: LongInt;
     function ClimbBotTeam: LongInt;
     function ClimbStartOk(Team: LongInt; X, Y: Single): Boolean;
@@ -1134,13 +1137,11 @@ type
     procedure ClimbSecond(Paused: Boolean);
     procedure ClimbTimers(NowMs: Int64);
 
-    { map vote: zs_engine_mapvote.inc }
+    { map vote: zs_engine_mapvote.inc; the files of the website: zs_engine_webfiles.inc }
     function MvEligible(S: LongInt): Boolean;
     procedure MvCount(out Yes, Voters: LongInt);
     function MvPasses(Yes, Voters: LongInt): Boolean;
     function MvCountText(Yes, Voters: LongInt): AnsiString;
-    function MvCmdOn(Bit: LongInt): Boolean;
-    function MvVoteKeys: AnsiString;
     procedure MvAction(Kind, P1: LongInt; const Text: AnsiString);
     procedure MvFinish(const Outcome, Line: AnsiString; Color: LongInt);
     procedure MvPass(const Line: AnsiString);
@@ -1150,7 +1151,7 @@ type
     { how a player votes in the vote that runs: a flag reset has no dialog of Soldat (no F12) }
     function MvKeysNow: AnsiString;
     function FlagVoteKeys: AnsiString;
-    { 7.5.3: main.pas answered ACT_FLAG_RESET (FLAG_RESET): Done the flags put back, Asked those of the vote and
+    { main.pas answered ACT_FLAG_RESET (FLAG_RESET): Done the flags put back, Asked those of the vote and
       in bits 2-3 those without a spawn point, in bits 4-5 those the rule of the object slots kept }
     procedure FlagResetDone(Done, Asked: LongInt);
     procedure MvSayNoVote(Slot: LongInt);
@@ -1173,7 +1174,7 @@ type
     Identity: TIdentityManager;
     Live: TLiveTable;
     Extra: array[1..MAX_PLAYERS] of TSlotExtra;
-    { 7.12.0 [FightLog]: the fights waiting for the website's database and the operations on accounts
+    { [FightLog]: the fights waiting for the website's database and the operations on accounts
       (zs_fightlog; the engine adds, the mirror thread writes) }
     FightQueue: TFightQueue;
     WeaponsIniOverride: AnsiString;   { /loadwep <name>: that file until the game starts again }
@@ -1211,7 +1212,7 @@ type
     PerfTimerRuns: Int64;
     PerfTimerMicros: Int64;
     PerfTimerMaxMicros: Int64;
-    { 7.14.0 (CMD-ZS-16): the last 61 samples, one a second, for /zs_perf delta }
+    { the last 61 samples, one a second, for /zs_perf delta }
     PerfRing: array[0..60] of TPerfSample;
     PerfRingCount, PerfRingNext: LongInt;
     PerfMirrorSlices, PerfMirrorMaxMicros: Int64;
@@ -1222,7 +1223,7 @@ type
     MV: TMapVoteData;
     MapCat: TMapCatalog;            { reads the maps folder on a thread of its own, made at the first scan }
     MapVoteSlash: LongInt;          { 1 while /votemap belongs to the map vote; read by the game thread }
-    { [MapVote] ListCommands (7.5.0): the public map lists of the website, popular first, as the mirror
+    { [MapVote] ListCommands: the public map lists of the website, popular first, as the mirror
       thread last read them; WebListsState 0 = not read yet, 1 = read, 2 = they cannot be read (no
       table or no right: logged once, read again after /zs_reload) }
     WebLists: TWebMapLists;
@@ -1278,10 +1279,11 @@ type
     procedure AppendLog(const FileName, Line: AnsiString; Tag: LongInt = 0);
     procedure NoteLibrary(const Path: AnsiString);
     procedure StartSnapshot(Tag: LongInt; const BackupPath: AnsiString);
+    function AutoBackup: Boolean;
     function SnapshotBusy: Boolean;
     function BackupFileName(const Reason: AnsiString): AnsiString;
     function StatsOn: Boolean;
-    { 7.12.0 [FightLog] (zs_engine_fight.inc): the log works on this server; an account took another number
+    { [FightLog] (zs_engine_fight.inc): the log works on this server; an account took another number
       (the shared database's ChangeProfileId) - the fights in memory follow it; an operation on accounts
       (FLOP_MERGE A into B, FLOP_DETACH the accounts A to B, FLOP_RESET) for the fights in the database }
     function FightLogActive: Boolean;
@@ -1364,27 +1366,26 @@ type
     function ClimbAtStake(S: LongInt): AnsiString;
     { the points of an account, its maps, records and top 3 places }
     function ClimbSeasonBoard: TClimbSeasonEntries;
-    function ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;
     function ClimbAccountOf(AccountId: LongInt): TClimbAccount;
     function ClimbAccountRank(AccountId, Mode: LongInt; out Points: Double): LongInt;
-    { 7.9.0: the points and the records of an account on the board of a mode, what the climb rankings order by }
+    { the points and the records of an account on the board of a mode, what the climb rankings order by }
     procedure ClimbScore(AccountId, Mode: LongInt; out Points: Double; out Recs: LongInt);
-    { 7.9.0: the board of the approved runs made since a time (!topday, !topweek, !topmonth), counted as a season's }
+    { the board of the approved runs made since a time (!topday, !topweek, !topmonth), counted as a season's }
     function ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
     function ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
     { the climbers of that board (Season: of the running season's, since its start) in its order, each with the runs, the
       records and the time his approved runs add up to: the lists of a period by a metric (!topdayby, !topseasonby) }
     function ClimbTotalsSince(Since: TDateTime; Season: Boolean): TClimbTotals;
     function ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
-    { 7.9.0: a replay the race marker or the trail of S can show for Kind is there, or is being read }
+    { a replay the race marker or the trail of S can show for Kind is there, or is being read }
     function ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
     { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
     function ClimbTierOf(M: LongInt): LongInt;
-    { [Climb] RankedMaps (7.5.0): the map (its index, -1 = no record of it) gives points }
+    { [Climb] RankedMaps: the map (its index, -1 = no record of it) gives points }
     function ClimbMapScores(M: LongInt): Boolean;
     { the maps that give points changed (/climb_ranked, broken, the website): every account counted again }
     procedure ClimbRankedChanged;
-    { the same once, a little later (7.5.0): ClimbRankedFlush does it after the decisions of a pass of the
+    { the same once, a little later: ClimbRankedFlush does it after the decisions of a pass of the
       website (a page of Admin - Maps sends one per map) and ClimbHousekeeping after a change of a shared database }
     procedure ClimbRankedLater;
     procedure ClimbRankedFlush;
@@ -1425,7 +1426,7 @@ type
     procedure ClimbReplayPause(S: LongInt);
     procedure ClimbReplayControl(S: LongInt; const Cmd: AnsiString);
     function ClimbReplayOwner: LongInt;
-    function ClimbReplayRun: LongInt;
+    function ClimbReplayRun: LongInt;   { tests only }
     { [Climb] for the MySQL copy (engine thread): the maps whose times changed since the last call -
       every climb map with All; a decision of the website (zs_climb_decisions) and the answer for its
       row; the geometry of the map that runs, once a map (Again: once more) }
@@ -1440,7 +1441,7 @@ type
     function CoopPlaces(const Board: TIntArray): TIntArray;
     function ClimbCoopChain(S: LongInt): TStringArray;
     function ClimbWebDecision(RunId: LongInt; const Action, Admin, Reason, MapName, Value: AnsiString): AnsiString;
-    { 7.13.0 (zs_engine_tele.inc) }
+    { zs_engine_tele.inc }
     function TeleFile: AnsiString;
     procedure TeleLoad;
     procedure TeleSave;
@@ -1452,7 +1453,7 @@ type
     procedure TeleRebuild(const Rows: TStringArray);
     function TeleTakeRebuild: Boolean;
     procedure TeleMapInfo(const MapName: AnsiString; out SetId: LongInt; out State: AnsiString);
-    { 7.14.0 (!routeinfo): the route of the splits of this map now (as a run keeps it in RouteId) }
+    { !routeinfo: the route of the splits of this map now (as a run keeps it in RouteId) }
     function ClimbRouteNow: AnsiString;
     function TeleToday: LongInt;
     procedure TeleOnEvent(S: LongInt; var E: TZSEvent);
@@ -1468,9 +1469,9 @@ type
     function TeleJson: AnsiString;
     { the text of the set of a tele_set decision (set by the copy around ClimbWebDecision) }
     property WebDecisionPayload: AnsiString read FWebDecisionPayload write FWebDecisionPayload;
-    { 7.4.0: the website resets the statistics of a map, or of all maps (a backup first) }
+    { the website resets the statistics of a map, or of all maps (a backup first) }
     function WebMapReset(All: Boolean; const MapName, By: AnsiString): AnsiString;
-    { 7.5.0: the actions of the website's tab "Server data" (Handled = False: not one of them) }
+    { the actions of the website's tab "Server data" (Handled = False: not one of them) }
     function WebServerAction(const A, MapName, Value, Reason, By: AnsiString; out Handled: Boolean): AnsiString;
     { the row ClimbWebDecision answers now (set by the copy around the call), and the answers that come
       after the first one (done:/failed:), taken by the copy for its next pass }
@@ -1480,7 +1481,7 @@ type
     procedure WebOperationStop;
     { the list of the backups for the website (JSON, '' = not listed yet): zs_server.backups }
     property BackupsJson: AnsiString read FBackupsJson;
-    { 7.5.0: the keys of settings.ini the website may change, as the parser reads the file now (JSON,
+    { the keys of settings.ini the website may change, as the parser reads the file now (JSON,
       '' = the file cannot be read; built again when the file changed): zs_server.settings; a change the
       website asks for (zs_settings_requests): the answer, and the keys changed (JSON) }
     function SettingsJsonNow: AnsiString;
@@ -1508,8 +1509,10 @@ type
     function ClimbCurrentBoard(Mode: LongInt): TIntArray;
 
     { the map vote, for the commands (zs_cmd_mapvote.inc) }
+    function MvCmdOn(Bit: LongInt): Boolean;
+    function MvVoteKeys: AnsiString;
     function MapVoteRequest(Slot: LongInt; const Target: AnsiString): LongInt;
-    { 7.5.3, !resflag: a vote to put the flags back in their bases (a yes when that vote runs) }
+    { !resflag: a vote to put the flags back in their bases (a yes when that vote runs) }
     function FlagVoteRequest(Slot: LongInt): LongInt;
     { the flags a reset would put back now: on the map, nobody carries them, not at home (bit 0 Alpha's) }
     function FlagResetMask: LongInt;
@@ -1542,13 +1545,12 @@ type
     procedure MapVoteRescan(Asker: LongInt);
   end;
 
-function NewEvent(Kind: TZSEventKind): TZSEvent;
 function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSAction;
-{ 7.9.0: the order of the climb rankings, as on the website: the points to a millionth (the website rounds their sum
+{ the order of the climb rankings, as on the website: the points to a millionth (the website rounds their sum
   so), then the records of the mode, then the account number - one order and one place in every list }
 function ClimbPointsKey(Points: Double): Int64;
 function ClimbBefore(KeyA: Int64; RecsA, IdA: LongInt; KeyB: Int64; RecsB, IdB: LongInt): Boolean;
-{ 7.9.0 (review PP-05): the first n accounts sorted into that order by their keys (ClimbPointsKey), records and
+{ the first n accounts sorted into that order by their keys (ClimbPointsKey), records and
   numbers, each computed once by the caller; Tag moves with its account }
 procedure ClimbSortAccounts(var Keys: array of Int64; var Recs, Ids, Tag: array of LongInt; n: LongInt);
 
@@ -1566,23 +1568,6 @@ uses
 
 { the name of an operation (zs_engine_admin.inc): in the backup's file name, audit.log and the website }
 function OpDescription(Kind: LongInt): AnsiString; forward;
-
-function NewEvent(Kind: TZSEventKind): TZSEvent;
-begin
-  Result.Kind := Kind;
-  Result.Tick := 0;
-  Result.Slot := 0;
-  Result.Slot2 := 0;
-  Result.Serial := 0;
-  Result.Serial2 := 0;
-  FillChar(Result.I, SizeOf(Result.I), 0);
-  FillChar(Result.F, SizeOf(Result.F), 0);
-  Result.S1 := '';
-  Result.S2 := '';
-  Result.S3 := '';
-  Result.S4 := '';
-  Result.Tape := nil;
-end;
 
 function NewAction(Kind, Slot, Color: LongInt; const Text: AnsiString): TZSAction;
 begin
@@ -1935,7 +1920,7 @@ begin
   Result.SendmailPath := Cfg.MailSendmailPath;
   Result.CommandTemplate := Cfg.MailCommand;
   Result.TimeoutSeconds := Cfg.MailTimeoutSeconds;
-  { 7.7.0: Method = website - the outbox is in the database of the website tables }
+  { Method = website - the outbox is in the database of the website tables }
   Result.SqlHost := '';
   Result.SqlDatabase := '';
   Result.SqlUser := '';
@@ -2271,861 +2256,8 @@ begin
   end;
 end;
 
-{ ---------------- loading ---------------- }
-
-{ <LogPath>not-saved.txt is there, with the reason, as long as nothing is saved: the monitor of the website reads it }
-procedure TZSEngine.NoteNotSaved;
-var
-  Path: AnsiString;
-begin
-  if LogDir = '' then
-    Exit;
-  Path := StorePath(LogDir, 'not-saved.txt');
-  if FReadOnly then
-    WriteFileAtomic(Path, LoadMessage + LineEnding)
-  else
-  begin
-    SysUtils.DeleteFile(Path);
-    { while settings.ini could not be read LogPath was the built-in one }
-    SysUtils.DeleteFile(ResolvePath('logs/zitrostats/not-saved.txt'));
-  end;
-end;
-
-{ once to every admin who comes, or becomes one: nothing is saved, and why }
-procedure TZSEngine.TellNotSaved;
-var
-  S: LongInt;
-begin
-  if not FReadOnly then
-    Exit;
-  for S := 1 to MAX_PLAYERS do
-    if Live[S].Active and Live[S].Human and Live[S].Admin and not Extra[S].NotSavedTold then
-    begin
-      Extra[S].NotSavedTold := True;
-      Say(S, 'Nothing is saved: ' + LoadMessage, CLR_BAD);
-      Say(S, 'Correct it and restart the server; the console says more.', CLR_BAD);
-    end;
-end;
-
-{ ZS_Shutdown came while the data loads (a /recompile in the first seconds after the start): the load
-  stops between its steps, and what it read so far is never written or sent anywhere - the engine is
-  read-only from here on. }
-function TZSEngine.StopLoading: Boolean;
-begin
-  Result := FStopping;
-  if Result and not FLoadAborted then
-  begin
-    FLoadAborted := True;
-    FReadOnly := True;
-    LoadMessage := 'loading was stopped by the shutdown';
-  end;
-end;
-
-function TZSEngine.LoadPause: Boolean;
-var
-  Retry: LongInt;
-begin
-  LeaveCriticalSection(StateLock);
-  try
-    for Retry := 1 to 30 do
-    begin
-      if FStopping then
-        Break;
-      Sleep(100);
-    end;
-  finally
-    EnterCriticalSection(StateLock);
-  end;
-  ReportShedEvents;
-  Result := not StopLoading;
-end;
-
-const
-  { the events wait in memory while the worker cannot take them (Engine = mysql-primary waits for its
-    database at the start; an operation that holds the state). A 32-bit game process must not run out of memory
-    for them: over the first limit the high-volume events (samples, shots) are dropped and counted, over the
-    second everything but what keeps the players, their teams, the map and the admins right. An event takes
-    about 180 bytes: the first limit is about 35 MB (a stall of minutes on a full server; the 100010 samples
-    of test_fix_ws2 ZSE1-09 all stay), a full queue about 90 MB. What the website shows live is about 1.5 KB an
-    event and worth nothing a second later: it goes first, over EVENTS_WEB_LIMIT, and is no loss to count. }
-  EVENTS_WEB_LIMIT = 2000;
-  EVENTS_SOFT_LIMIT = 200000;
-  EVENTS_HARD_LIMIT = 500000;
-
-{ 7.7.0: the console hears of events PushEvent dropped over the limits of the queue (on the worker, never on
-  the game thread): once when it starts and again for every further 10000 }
-procedure TZSEngine.ReportShedEvents;
-var
-  Shed: LongInt;
-begin
-  Shed := InterlockedCompareExchange(FEventsShed, 0, 0);
-  if (Shed = 0) or ((FShedReported > 0) and (Shed - FShedReported < 10000)) then
-    Exit;
-  FShedReported := Shed;
-  WriteServer(Format('[ZitroStats] WARNING: %d events dropped so far: %d waited in memory while the statistics ' +
-    'could not take them (see the database messages above)', [Shed, FEvents.Pending]));
-  Audit(Format('events: %d dropped over the queue limit (%d / %d)', [Shed, EVENTS_SOFT_LIMIT, EVENTS_HARD_LIMIT]));
-end;
-
-procedure TZSEngine.LoadData;
-var
-  St: TStoreState;
-  Info: TStoreLoadInfo;
-  Res: TStoreLoadResult;
-  L: TStringList;
-  k: LongInt;
-  Migrated: Boolean;
-  SR: TSearchRec;
-  QueueDir: AnsiString;
-  LastError: AnsiString;
-  Since: Int64;
-begin
-  LastError:='';
-  if StopLoading then
-    Exit;
-  EnsureDir(DataDir);
-  if LogDir <> '' then
-    EnsureDir(LogDir);
-  { it is not known where the statistics belong: the files are read to show what they hold, but nothing is saved,
-    imported or replaced by a backup }
-  if Cfg.NoSave <> '' then
-  begin
-    FReadOnly := True;
-    LoadMessage := Cfg.NoSave;
-    WriteServer('[ZitroStats] ERROR: ' + LoadMessage + '. Statistics are NOT saved: correct settings.ini (or its ' +
-      'rights) and restart the server.');
-  end;
-  IO := TStoreIO.Create(DataDir, Cfg.SnapshotFile, Cfg.JournalFile);
-  { the server before this one may be ending still. mysql-primary waits for the folder as long as for its database:
-    without either there is nothing to show }
-  if (IO.LockError <> '') and not FReadOnly then
-  begin
-    WriteServer('[ZitroStats] WARNING: ' + IO.LockError + '. ZitroStats waits for it; until then nothing is loaded ' +
-      'and nothing is saved.');
-    Since := MonoMs;
-    repeat
-      if not LoadPause then
-        Exit;
-      FreeAndNil(IO);
-      IO := TStoreIO.Create(DataDir, Cfg.SnapshotFile, Cfg.JournalFile);
-    until (IO.LockError = '') or ((Cfg.MySQLEngine <> MYSQL_PRIMARY) and (MonoMs - Since >= DataLockWaitMs));
-    if IO.LockError <> '' then
-    begin
-      FReadOnly := True;
-      LoadMessage := IO.LockError;
-      WriteServer('[ZitroStats] ERROR: ' + IO.LockError + ' - statistics are NOT saved');
-    end;
-  end;
-
-  if (Cfg.MySQLEngine = MYSQL_PRIMARY) and (Cfg.NoSave = '') then begin
-    repeat
-      FPrimary:=TPrimaryStore.Create(DataDir,Cfg);
-      try
-        FPrimary.Open(St,DataDir,Cfg,@FStopping);
-        Break;
-      except on Ex:Exception do begin
-        ClearStoreState(St); FreeAndNil(FPrimary);
-        if not FStopping and (LastError<>Ex.Message) then begin
-          LastError:=Ex.Message;
-          WriteServer('[ZitroStats] Waiting for authoritative SQL: '+LastError);
-        end;
-      end; end;
-    until not LoadPause;
-    if StopLoading then begin ClearStoreState(St); Exit; end;
-    DB.TakeState(St);
-    repeat
-      try Identity.OpenDirectory(FPrimary.StoreEpoch); Break;
-      except on Ex:Exception do begin
-        if LastError<>Ex.Message then begin
-          LastError:=Ex.Message;
-          WriteServer('[ZitroStats] Waiting for the shared account directory: '+LastError);
-        end;
-      end; end;
-    until not LoadPause;
-    if StopLoading then Exit;
-    Writer:=TStoreWriter.Create(IO,StoreHighestGen(DataDir,Cfg.SnapshotFile,Cfg.JournalFile));
-    Writer.JournalSink:=@FPrimary.Queue;
-    WriteServer(Format('[ZitroStats] SQL ServerID %d loaded %d profiles and %d maps',[Cfg.MySQLServerID,DB.LiveProfiles,DB.MapCount]));
-  end else begin
-  Migrated := False;
-  Res := StoreLoad(DataDir, Cfg.SnapshotFile, Cfg.JournalFile, St, Info);
-  FLoadInfo := Info;
-  L := TStringList.Create;
-  try
-    L.Text := Info.Messages;
-    for k := 0 to L.Count - 1 do
-      if Trim(L[k]) <> '' then
-        WriteServer('[ZitroStats] storage: ' + L[k]);
-  finally
-    L.Free;
-  end;
-  if StopLoading then
-    Exit;
-
-  case Res of
-    slLoaded:
-      begin
-        DB.TakeState(St);
-        WriteServer(Format('[ZitroStats] %d accounts, %d maps loaded (snapshot %d + %d journal records)',
-          [DB.LiveProfiles, DB.MapCount, Int64(Info.SnapshotGen), Info.JournalRecords]));
-        { a date more than a day ahead (the clock was wrong when it was written) makes the next
-          routine snapshot due }
-        if Info.SnapshotCreated > Now + 1 then
-          FSnapshotAgeMs := Int64(3650) * 86400000
-        else if Info.SnapshotCreated > 0 then
-          FSnapshotAgeMs := Round(EnsureRange(Now - Info.SnapshotCreated, 0.0, 3650.0) * 86400000.0);
-      end;
-    slEmpty:
-      if not Info.NewerFormat and not StopLoading and (Cfg.NoSave = '') then
-        Migrated := MigrateLegacy(St);
-    slFailed:
-      begin
-        FReadOnly := True;
-        FLoadFailed := (Cfg.NoSave = '') and (Info.Unread = '');
-        if FLoadFailed then
-          LoadMessage := 'the database could not be read';
-        if Info.Unread = '' then
-          WriteServer('[ZitroStats] ERROR: the database in ' + DataDir +
-            ' could not be read. Statistics are NOT saved until it is repaired or restored.');
-        if FLoadFailed and Cfg.RestoreOnDamage and (IO.LockError = '') and not Info.NewerFormat and not StopLoading and
-           AutoRestoreBackup then
-        begin
-          FReadOnly := False;
-          FLoadFailed := False;
-        end
-        else if FLoadFailed and not Info.NewerFormat then
-          WriteServer('[ZitroStats] an admin can load a backup with /zs_backups and /zs_restore <file>.');
-      end;
-  end;
-  { a file that is there and cannot be opened is not damaged: no backup takes its place, and nothing is saved over
-    what it holds }
-  if Info.Unread <> '' then
-  begin
-    FReadOnly := True;
-    if Cfg.NoSave = '' then
-      LoadMessage := 'cannot open ' + Info.Unread + ' in the data folder';
-    WriteServer('[ZitroStats] ERROR: cannot open ' + Info.Unread + ' in ' + DataDir + ' (its rights, or another ' +
-      'program holds it). Statistics are NOT saved: correct it and restart the server.');
-  end;
-  { a database of a newer ZitroStats is never overwritten or replaced by a backup of this older
-    library, whatever else could be read: the statistics stay off until the newer one runs }
-  if Info.NewerFormat then
-  begin
-    FReadOnly := True;
-    if Cfg.NoSave = '' then
-      LoadMessage := 'the database was written by a newer ZitroStats';
-    WriteServer('[ZitroStats] ERROR: the database in ' + DataDir + ' was written by a newer ZitroStats. ' +
-      'Statistics are NOT saved: use main.pas and zitrostats_dll of that release.');
-  end;
-  { A data folder that ran with Engine = mysql-primary keeps its statistics in SQL: the files here
-    are the last backup made then (without one, they are from before), and what would be saved on top of
-    them now would be lost again on the way back to SQL. The statistics stay off until Engine is
-    mysql-primary again, or the queue folder is renamed to go back to these files on purpose. }
-  if not FReadOnly then
-  begin
-    QueueDir := '';
-    if FindFirst(IncludeTrailingPathDelimiter(DataDir) + 'sql-queue-*', faDirectory, SR) = 0 then
-    try
-      repeat
-        if (SR.Attr and faDirectory <> 0) and
-           FileExists(IncludeTrailingPathDelimiter(DataDir) + SR.Name + PathDelim + 'origin') then
-          QueueDir := IncludeTrailingPathDelimiter(DataDir) + SR.Name;
-      until (QueueDir <> '') or (FindNext(SR) <> 0);
-    finally
-      FindClose(SR);
-    end;
-    if QueueDir <> '' then
-    begin
-      FReadOnly := True;
-      LoadMessage := 'this data folder ran with Engine = mysql-primary';
-      WriteServer('[ZitroStats] ERROR: ' + QueueDir + ' shows that this server ran with Engine = ' +
-        'mysql-primary: its statistics are in SQL and the files here are as old as its last backup. Statistics are ' +
-        'NOT saved. Set Engine = mysql-primary again, or rename that folder to go back to these files on purpose.');
-    end;
-  end;
-
-  if StopLoading then
-    Exit;
-  if not FReadOnly and (Writer = nil) then
-  begin
-    KeepBadFiles(Info);
-    { the journals replayed after the snapshot count towards CompactJournalMB as if this run had
-      written them (their headers aside) }
-    Writer := TStoreWriter.Create(IO, Info.MaxGen, Info.JournalBytes - Int64(Info.JournalFiles) * STORE_HEADER_SIZE);
-    if Migrated or (Res = slEmpty) then
-    begin
-      { store the imported or fresh database before the first change }
-      DB.BeginSnapshot(Writer);
-      while not DB.ContinueSnapshot(Writer, MaxInt) do ;
-      Writer.CommitSnapshot(SNAP_ROUTINE, '');
-    end;
-  end;
-
-  { Engine = mysql: the shared database replaces what the files hold, and the files keep a copy }
-  if StopLoading then
-    Exit;
-  if (Cfg.MySQLEngine = MYSQL_SHARED) and not FReadOnly and (Writer <> nil) then
-    if SqlStart(Self) then
-      StartSnapshot(SNAP_ROUTINE, '');
-  end;
-  LoadSuspects;
-  BalLoadHistory;
-  UpdateLeagues(DB, Cfg);
-  if SeasonDue(DB, Cfg) and (DB.Server.SeasonId <= 0) and (SqlState = nil) then
-    StartSeason(DB, Cfg);
-end;
-
-{ the files with records the state lacks (they do not decode, or stand behind a damaged place): the next snapshots leave
-  those out and the journals go, so the files are copied aside first. Once: a restart before the next snapshot finds
-  the same files again }
-procedure TZSEngine.KeepBadFiles(const Info: TStoreLoadInfo);
-var
-  Bad, Copies: TStringList;
-  i, k: LongInt;
-  Names, Lost: AnsiString;
-begin
-  if Info.BadFiles = '' then
-    Exit;
-  Names := '';
-  Lost := '';
-  Bad := TStringList.Create;
-  try
-    Bad.Text := Info.BadFiles;
-    for i := 0 to Bad.Count - 1 do
-    begin
-      Names := Names + ' ' + ExtractFileName(Bad[i]);
-      Copies := ListFiles(DataDir, ExtractFileName(Bad[i]) + '.damaged-*');
-      k := Copies.Count - 1;
-      while (k >= 0) and (FileSizeOf(StorePath(DataDir, Copies[k])) <> FileSizeOf(Bad[i])) do
-        Dec(k);
-      Copies.Free;
-      if (k < 0) and not CopyFileDurable(Bad[i], Bad[i] + '.damaged-' + FormatDateTime('yyyymmdd-hhnnss', Now)) then
-        Lost := Lost + ' ' + ExtractFileName(Bad[i]);
-    end;
-  finally
-    Bad.Free;
-  end;
-  Names := 'damaged data were left out, in' + Names;
-  if Info.BadRecords > 0 then
-    Names := Names + Format(' (%d record(s))', [Info.BadRecords]);
-  if Lost = '' then
-    Names := Names + '; the files are kept as *.damaged-<date>'
-  else
-    Names := Names + '; NOT kept as *.damaged-<date>:' + Lost;
-  WriteServer('[ZitroStats] WARNING: ' + Names);
-  Audit('load: ' + Names);
-end;
-
-{ Files that could not be read are renamed, never deleted, so they can still be repaired or examined after the
-  server has continued from a backup, and Backup takes the place of the snapshot at once: a crash before the next
-  snapshot is on the disk must not leave a folder that looks like a new server's. The damaged snapshot goes last, when
-  the copy lies ready as .tmp - which a start reads as well. }
-procedure TZSEngine.ArchiveDamagedFiles(const Backup: AnsiString);
-var
-  L: TStringList;
-  k, c: LongInt;
-  Stamp, Path, Base, Ext, Name, Gen, Failed: AnsiString;
-  Journal, Ready: Boolean;
-begin
-  Stamp := '.damaged-' + FormatDateTime('yyyymmdd-hhnnss', Now);
-  { a file another program holds open cannot be renamed: it is named in the console, and the
-    store never empties or replays such a journal }
-  Failed := '';
-  Path := StorePath(DataDir, Cfg.SnapshotFile);
-  if FileExists(Path + '.prev') and not RenameFile(Path + '.prev', Path + '.prev' + Stamp) then
-    Failed := Failed + ' ' + ExtractFileName(Path + '.prev');
-  if FileExists(Path + '.tmp') and not RenameFile(Path + '.tmp', Path + '.tmp' + Stamp) then
-    Failed := Failed + ' ' + ExtractFileName(Path + '.tmp');
-  { Engine = mysql: what waited for the shared database belonged to those files }
-  Path := StorePath(DataDir, ChangeFileExt(Cfg.SnapshotFile, '.shared'));
-  if FileExists(Path) and not RenameFile(Path, Path + Stamp) then
-    Failed := Failed + ' ' + ExtractFileName(Path);
-  { Journals are named <base>.<generation><extension> (JournalFileName in zs_store), and only they
-    are renamed: <base>.* alone also takes the lock file this server holds (zitrostats.lock -
-    renamed on Linux, it lets a second server lock the same folder) and the files renamed above. }
-  Ext := ExtractFileExt(Cfg.JournalFile);
-  if Ext = '' then
-    Ext := '.journal';
-  Base := ChangeFileExt(ExtractFileName(Cfg.JournalFile), '');
-  L := ListFiles(DataDir, Base + '.*' + Ext);
-  Ready := True;
-  try
-    for k := 0 to L.Count - 1 do
-    begin
-      Name := L[k];
-      Gen := Copy(Name, Length(Base) + 2, Length(Name) - Length(Base) - 1 - Length(Ext));
-      Journal := (Gen <> '') and SameText(Copy(Name, 1, Length(Base) + 1), Base + '.') and
-        SameText(Copy(Name, Length(Name) - Length(Ext) + 1, Length(Ext)), Ext);
-      for c := 1 to Length(Gen) do
-        if not (Gen[c] in ['0'..'9']) then
-          Journal := False;
-      if Journal then
-        if not RenameFile(StorePath(DataDir, Name), StorePath(DataDir, Name) + Stamp) then
-        begin
-          Failed := Failed + ' ' + Name;
-          { the next start would replay it over the backup }
-          Ready := False;
-        end;
-    end;
-  finally
-    L.Free;
-  end;
-  Path := StorePath(DataDir, Cfg.SnapshotFile);
-  Ready := Ready and CopyFileDurable(Backup, Path + '.tmp');
-  if FileExists(Path) and not RenameFile(Path, Path + Stamp) then
-    Failed := Failed + ' ' + ExtractFileName(Path)
-  else if Ready then
-    ReplaceFile(Path + '.tmp', Path);
-  WriteServer('[ZitroStats] the unreadable files were renamed to *' + Stamp);
-  if Failed <> '' then
-    WriteServer('[ZitroStats] WARNING: could not rename (held open by another program?):' + Failed);
-end;
-
-{ a backup takes the place of a database that could not be read: the numbers given out since that backup are never given
-  out again (replays, fights and the rows of the website carry them). The damaged files told some of them; the rest is
-  covered by a margin }
-procedure TZSEngine.SkipNumbers(var S: TServerRecords);
-const
-  MARGIN = 1000;
-begin
-  S.NextProfileID := Max(S.NextProfileID, FLoadInfo.NextProfile) + MARGIN;
-  S.NextMapID := Max(S.NextMapID, FLoadInfo.NextMap) + MARGIN;
-  S.ClimbNextRun := Max(S.ClimbNextRun, FLoadInfo.NextRun) + MARGIN;
-end;
-
-{ Newest backup first: the first one that reads completely becomes the live database. }
-function TZSEngine.AutoRestoreBackup: Boolean;
-var
-  L: TStringList;
-  St: TStoreState;
-  Info: TStoreLoadInfo;
-  k: LongInt;
-begin
-  Result := False;
-  L := ListBackups(BackupDir);
-  try
-    for k := L.Count - 1 downto 0 do
-    begin
-      if not StoreLoadFile(StorePath(BackupDir, L[k]), St, Info) then
-      begin
-        WriteServer('[ZitroStats] backup ' + L[k] + ' cannot be read either, trying an older one.');
-        Continue;
-      end;
-      ArchiveDamagedFiles(StorePath(BackupDir, L[k]));
-      SkipNumbers(St.Server);
-      DB.TakeState(St);
-      { the raised numbers go into the journal, before the snapshot }
-      DB.TouchServer;
-      { above the number of the backup too: a start reads the snapshot with the highest one first }
-      Writer := TStoreWriter.Create(IO, Max(Int64(FLoadInfo.MaxGen), Int64(Info.SnapshotGen)));
-      DB.BeginSnapshot(Writer);
-      while not DB.ContinueSnapshot(Writer, MaxInt) do ;
-      Writer.CommitSnapshot(SNAP_ROUTINE, '');
-      LoadMessage := 'the damaged database was replaced by backup ' + L[k];
-      WriteServer(Format('[ZitroStats] %d accounts restored from backup %s, statistics are saved again.',
-        [DB.LiveProfiles, L[k]]));
-      if Info.BadRecords > 0 then
-      begin
-        WriteServer(Format('[ZitroStats] WARNING: %d damaged record(s) of that backup were left out.', [Info.BadRecords]));
-        Audit(Format('load: %d damaged record(s) of backup %s were left out', [Info.BadRecords, L[k]]));
-      end;
-      Exit(True);
-    end;
-  finally
-    L.Free;
-  end;
-end;
-
-function TZSEngine.MigrateLegacy(var St: TStoreState): Boolean;
-var
-  Path, Err: AnsiString;
-  Profiles: TProfilePtrArray;
-  Maps: TMapProfileArray;
-  Count, Version, NextId, Reassigned, NextMap, k: LongInt;
-  Phantoms: Int64;
-  Imported: Boolean;
-begin
-  Result := False;
-  ClearStoreState(St);
-
-  Path := ResolvePath(Cfg.LegacyAccountsBin);
-  if FileExists(Path) then
-  begin
-    if not LegacyLoadAccountsBin(Path, Profiles, Count, Version, Err) then
-    begin
-      FReadOnly := True;
-      LoadMessage := Err;
-      WriteServer('[ZitroStats] ERROR: import of ' + Path + ' failed: ' + Err +
-        '. Nothing was written; fix or remove the file and restart.');
-      DB.TakeState(St);
-      Exit;
-    end;
-    if Err <> '' then
-      WriteServer('[ZitroStats] import: ' + Err);
-    WriteServer(Format('[ZitroStats] imported %d accounts from %s (format v%d)', [Count, Path, Version]));
-  end
-  else
-  begin
-    Path := ResolvePath(Cfg.LegacyAccountsDb);
-    if FileExists(Path) then
-    begin
-      if not LegacyImportAccountsDb(Path, Profiles, Count, Err) then
-      begin
-        FReadOnly := True;
-        LoadMessage := Err;
-        WriteServer('[ZitroStats] ERROR: import of ' + Path + ' failed: ' + Err);
-        DB.TakeState(St);
-        Exit;
-      end;
-      { an import that worked may still say what it left out ("trailing lines ignored") }
-      if Err <> '' then
-        WriteServer('[ZitroStats] import: ' + Err);
-      WriteServer(Format('[ZitroStats] imported %d accounts from %s', [Count, Path]));
-    end
-    else
-      Count := 0;
-  end;
-  if Count > 0 then
-  begin
-    LegacyAssignProfileIds(Profiles, Count, NextId, Reassigned);
-    if Reassigned > 0 then
-      WriteServer(Format('[ZitroStats] import: %d duplicate or invalid account ids replaced', [Reassigned]));
-    St.Profiles := Profiles;
-    St.ProfileCount := Count;
-    St.Server.NextProfileID := NextId;
-    Result := True;
-  end;
-
-  Path := ResolvePath(Cfg.LegacyMapsBin);
-  Count := 0;
-  { 7.7.0: a maps file that is there but cannot be read stops the import as the accounts file does. Before,
-    the maps started empty and the first snapshot ended the migration for good: the repaired file was never
-    read again. }
-  if not FileExists(Path) then
-    Path := ResolvePath(Cfg.LegacyMapsDb);
-  if FileExists(Path) then
-  begin
-    if SameFileName(Path, ResolvePath(Cfg.LegacyMapsBin)) then
-      Imported := LegacyLoadMapsBin(Path, Maps, Count, Version, Err)
-    else
-      Imported := LegacyImportMapsDb(Path, Maps, Count, Err);
-    if not Imported then
-    begin
-      FReadOnly := True;
-      LoadMessage := Err;
-      WriteServer('[ZitroStats] ERROR: import of ' + Path + ' failed: ' + Err +
-        '. Nothing was written; fix or remove the file and restart.');
-      ClearStoreState(St);
-      DB.TakeState(St);
-      Exit(False);
-    end;
-    if Err <> '' then
-      WriteServer('[ZitroStats] import: ' + Err);
-    WriteServer(Format('[ZitroStats] imported %d maps from %s', [Count, Path]));
-  end;
-  if Count > 0 then
-  begin
-    LegacyAssignMapIds(Maps, Count, NextMap, Reassigned);
-    St.Maps := Maps;
-    St.MapCount := Count;
-    St.Server.NextMapID := NextMap;
-    for k := 0 to Count - 1 do
-      St.Maps[k].LoadCount := St.Maps[k].ActiveMapPlays;
-    Result := True;
-  end;
-
-  Path := ResolvePath(Cfg.LegacyServerRecords);
-  if LegacyImportServerRecords(Path, St.Server, Phantoms) then
-  begin
-    WriteServer(Format('[ZitroStats] imported server records from %s (%d double-counted matchups removed)',
-      [Path, Phantoms]));
-    Result := True;
-  end;
-  DB.TakeState(St);
-end;
-
-{ ---------------- queues ---------------- }
-
-function TZSEngine.GetEventsQueued: LongInt;
-begin
-  Result := FEvents.Pending;
-end;
-
-procedure TZSEngine.PushEvent(const E: TZSEvent);
-var
-  Event: TZSEvent;
-  Waiting: LongInt;
-begin
-  if InterlockedCompareExchange(FInputClosed, 0, 0) <> 0 then begin
-    InterlockedIncrement(FEventsDropped);
-    Exit;
-  end;
-  Waiting := FEvents.Pending;
-  if (Waiting >= EVENTS_WEB_LIMIT) and (E.Kind = zeClimb) and
-     ((E.I[0] = CL_WEB_FRAMES) or (E.I[0] = CL_WEB_OBJECTS)) then
-    Exit;
-  if (Waiting >= EVENTS_SOFT_LIMIT) and
-     ((E.Kind in [zeSample, zeTick, zeShot, zeBullet, zeRay, zeAmmo, zeLife, zeHeal, zeDamage, zeGrenade,
-       zeKnifeThrow, zeWeapon, zeKit]) or
-      ((Waiting >= EVENTS_HARD_LIMIT) and not (E.Kind in [zeJoin, zeLeave, zeTeam, zeSteamAuth, zeTeamRequest,
-       zeMoveResult, zeMapBefore, zeMapAfter, zeCommand, zeAdmin, zeAuthResult, zeMailResult, zeReloadConfig,
-       zeShutdown, zeBridge]))) then
-  begin
-    InterlockedIncrement(FEventsDropped);
-    InterlockedIncrement(FEventsShed);
-    Exit;
-  end;
-  Event := E;
-  if (E.Kind in [zeJoin, zeLeave]) and (E.Slot >= 1) and (E.Slot <= MAX_PLAYERS) then
-    Event.Serial := LongWord(InterlockedIncrement(FInputSession[E.Slot]));
-  FEvents.Push(Event);
-end;
-
-{ False when the action was dropped: text above its limits (ACTION_LIMIT, SLOT_TEXT_LIMIT) }
-function TZSEngine.EmitAction(const A: TZSAction): Boolean;
-var
-  n, i, Own: LongInt;
-begin
-  CrashTrail('emit', A.Kind, A.Slot);
-  Result := False;
-  { the player a console line or a big text is for, 0 = none }
-  Own := 0;
-  if (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
-    Own := A.Slot;
-  EnterCriticalSection(FActionLock);
-  try
-    if A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_BROADCAST, ACT_WRITELN] then
-    begin
-      if FPendingActions >= ACTION_LIMIT then
-        Exit;
-      if (Own > 0) and (FSlotText[Own] >= SLOT_TEXT_LIMIT) then
-        Exit;
-    end;
-    if FActionCount >= Length(FActions) then
-    begin
-      { move what is still waiting to the front; the places the paced output already took
-        (Kind 0) go }
-      n := 0;
-      FillChar(FStreamHead, SizeOf(FStreamHead), 0);
-      FillChar(FStreamTail, SizeOf(FStreamTail), 0);
-      for i := 0 to FActionCount - 1 do
-        if FActions[i].Kind <> ACT_NONE then
-        begin
-          if i <> n then
-            FActions[n] := FActions[i];
-          LinkAction(n);
-          Inc(n);
-        end;
-      for i := n to FActionCount - 1 do
-      begin
-        FActions[i].Kind := ACT_NONE;
-        FActions[i].Text := '';
-      end;
-      FActionCount := n;
-      if FActionCount >= Length(FActions) - Length(FActions) div 4 then
-        SetLength(FActions, Length(FActions) * 2 + 256);
-    end;
-    FActions[FActionCount] := A;
-    FActions[FActionCount].SlotSession := -1;
-    if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT,
-      ACT_KICK, ACT_MOVE, ACT_SETTEAM, ACT_CLIMB_RESPAWN, ACT_CLIMB_SPAWNPOS]) then
-      FActions[FActionCount].SlotSession := FEngineSession[A.Slot];
-    LinkAction(FActionCount);
-    Inc(FActionCount);
-    Inc(FPendingActions);
-    if Own > 0 then
-      Inc(FSlotText[Own]);
-    Result := True;
-  finally
-    LeaveCriticalSection(FActionLock);
-  end;
-end;
-
-{ which queue an action waits in: every player has one, so the output of one player keeps its
-  order; lines to everybody and to the console share one, ray casts have one, and the settings
-  of the score guard are never held back }
-procedure TZSEngine.LinkAction(Index: LongInt);
-var
-  Stream, Tail: LongInt;
-begin
-  Stream := PaceStream(FActions[Index]);
-  Tail := FStreamTail[Stream];
-  if Tail = 0 then FStreamHead[Stream] := Index + 1
-  else FActions[Tail - 1].NextInStream := Index + 1;
-  FActions[Index].NextInStream := 0;
-  FStreamTail[Stream] := Index + 1;
-end;
-
-function TZSEngine.PaceStream(const A: TZSAction): LongInt;
-begin
-  case A.Kind of
-    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_KICK, ACT_SETTEAM, ACT_MOVE:
-      if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
-        Result := A.Slot
-      else
-        Result := 0;
-    ACT_BROADCAST, ACT_WRITELN:
-      Result := PACE_SERVER_TEXT;
-    ACT_RAYCAST:
-      Result := PACE_RAY_STREAM;
-  else
-    Result := PACE_STREAMS;
-  end;
-end;
-
-{ may this action still go out in this tick; if so, it is counted }
-function TZSEngine.PaceAllows(const A: TZSAction; Stream: LongInt): Boolean;
-begin
-  Result := False;
-  case A.Kind of
-    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT:
-      begin
-        if (FPaceLines >= PACE_LINES) or (FPaceSlotLines[Stream] >= PACE_PLAYER_LINES) then
-          Exit;
-        Inc(FPaceLines);
-        Inc(FPaceSlotLines[Stream]);
-      end;
-    { a kick rewrites the ban lists and runs every script's OnLeave: counted like a move }
-    ACT_MOVE, ACT_SETTEAM, ACT_KICK:
-      begin
-        if FPaceMoves >= PACE_MOVES then
-          Exit;
-        Inc(FPaceMoves);
-      end;
-    ACT_BROADCAST:
-      begin
-        if FPaceBroadcasts >= PACE_BROADCASTS then
-          Exit;
-        Inc(FPaceBroadcasts);
-      end;
-    ACT_WRITELN:
-      begin
-        if FPaceWrites >= PACE_WRITES then
-          Exit;
-        Inc(FPaceWrites);
-      end;
-    ACT_RAYCAST:
-      begin
-        if FPaceRays >= PACE_RAYS then
-          Exit;
-        Inc(FPaceRays);
-      end;
-  end;
-  Result := True;
-end;
-
-{ The script opens every tick with this (ZS_Action_Begin); from then on PopAction keeps to the
-  limits of a tick. Returns how many actions wait, so an empty tick costs one call - and 0 for a
-  tick that comes right after the last one (Soldat catching up after a stall). A script that
-  never calls it gets every action in order, without limits. }
-function TZSEngine.BridgeReport: AnsiString;
-var
-  G: AnsiString;
-begin
-  Result := BridgeStatus;
-  if not Cfg.BridgeGeometry then
-    G := 'map walls: off ([Bridges] MapGeometry = 0)'
-  else if (FGeo <> nil) and FGeo.Loaded then
-    G := Format('map walls: %s, %d polygons, %d colliders; Cover rays %d', [FGeo.Name, FGeo.Polys, FGeo.Colliders,
-      FGeoRays])
-  else
-    G := Format('map walls: not read (%d) - the script casts the rays', [FGeoResult]);
-  if Result <> '' then
-    Result := Result + #10;
-  Result := Result + G;
-  if FZoneSame + FZoneDiff > 0 then
-    Result := Result + #10 + Format('zones where the damage tells it too: %d the same, %d different', [FZoneSame,
-      FZoneDiff]);
-end;
-
-function TZSEngine.TryOutputPoll: Boolean;
-begin
-  Result := TryEnterCriticalSection(FActionLock) <> 0;
-  if not Result then Inc(FDeferredOutputPolls); { only the game thread writes this counter }
-end;
-
-function TZSEngine.BeginActions: LongInt;
-var
-  T: Int64;
-begin
-  Result := 0;
-  { If the producer is growing or compacting the queue, leave the entire
-    batch for a later tick. Only a successful poll resets the pace limits. }
-  if not TryOutputPoll then Exit;
-  try
-    T := MicroNow;
-    if FPaceOn and (T - FPaceLastUs < PACE_TICK_US) then
-      Exit;
-    FPaceLastUs := T;
-    FPaceOn := True;
-    FPaceStaleLeft := PACE_STALE_LIMIT;
-    FPaceLines := 0;
-    FPaceMoves := 0;
-    FPaceBroadcasts := 0;
-    FPaceWrites := 0;
-    FPaceRays := 0;
-    FillChar(FPaceSlotLines, SizeOf(FPaceSlotLines), 0);
-    FillChar(FPaceHeld, SizeOf(FPaceHeld), 0);
-    Result := FPendingActions;
-  finally
-    LeaveCriticalSection(FActionLock);
-  end;
-end;
-
-function TZSEngine.PopAction(out A: TZSAction): Boolean;
-var
-  I, S, Stream, Head: LongInt;
-  Stale: Boolean;
-begin
-  Result := False;
-  if FPaceOn then begin
-    if not TryOutputPoll then Exit;
-  end else
-    EnterCriticalSection(FActionLock);
-  try
-    while FPendingActions > 0 do begin
-      { Pick the oldest eligible head. A thousand held lines for one player
-        cost one comparison and cannot hide another player's move. }
-      Head := 0;
-      Stream := 0;
-      for S := 0 to PACE_STREAMS do
-        if (FStreamHead[S] <> 0) and (not FPaceOn or not FPaceHeld[S]) and
-          ((Head = 0) or (FStreamHead[S] < Head)) then begin
-          Head := FStreamHead[S];
-          Stream := S;
-        end;
-      if Head = 0 then Exit;
-      I := Head - 1;
-      S := FActions[I].Slot;
-      Stale := (FActions[I].SlotSession <> -1) and
-        (FActions[I].SlotSession <> InterlockedCompareExchange(FInputSession[S], 0, 0));
-      if FPaceOn then begin
-        if Stale then begin
-          if FPaceStaleLeft = 0 then begin
-            FPaceHeld[Stream] := True;
-            Continue;
-          end;
-          Dec(FPaceStaleLeft);
-        end else if not PaceAllows(FActions[I], Stream) then begin
-          FPaceHeld[Stream] := True;
-          Continue;
-        end;
-      end;
-      FStreamHead[Stream] := FActions[I].NextInStream;
-      if FStreamHead[Stream] = 0 then FStreamTail[Stream] := 0;
-      if (FActions[I].Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT]) and
-        (S >= 1) and (S <= MAX_PLAYERS) and (FSlotText[S] > 0) then Dec(FSlotText[S]);
-      if not Stale then A := FActions[I];
-      FActions[I].Kind := ACT_NONE;
-      FActions[I].Text := '';
-      Dec(FPendingActions);
-      if FPendingActions = 0 then FActionCount := 0;
-      if not Stale then Exit(True);
-    end;
-  finally
-    LeaveCriticalSection(FActionLock);
-  end;
-end;
+{$I zs_engine_load.inc}
+{$I zs_engine_actions.inc}
 
 procedure TZSEngine.ProcessEvent(var E: TZSEvent);
 var
@@ -3136,7 +2268,7 @@ begin
     GameTick := E.Tick;
     FTickMs := MonoMs;
   end
-  { the server's tick counter started again at 0 (ZSE1-08): the game time goes on from the new
+  { the server's tick counter started again at 0: the game time goes on from the new
     tick, everything that keeps a tick moved along; the tick of every second tells it }
   else if (E.Kind = zeTick) and (E.Tick < GameTick - TICK_WRAP_GAP) then
   begin
@@ -3187,7 +2319,6 @@ begin
     zeCommand: EvCommand(E);
     zeReloadConfig: EvReloadConfig(E);
     zeClimb: EvClimb(E);
-    zeShutdown: FStopping := True;
   end;
   { [Climb]: the events of a climber up to this tick are handled and his HUD line is published - the
     clock the game thread foretold (zs_climb_show) gives way to it. Not a tape: it comes with the tick
@@ -3197,501 +2328,7 @@ begin
     ShowHudAck(E.Slot, E.Tick);
 end;
 
-{ ---------------- timers and persistence ---------------- }
-
-{ Every step on its own: an error that repeats in one of them stops none of the others - the
-  journal (PersistenceTimers) is written whatever happens before it. }
-procedure TZSEngine.Timers;
-var
-  NowMs: Int64;
-begin
-  NowMs := MonoMs;
-  DB.SetNow(Now);
-  if NowMs - FLastSecondMs >= 1000 then
-  begin
-    FLastSecondMs := NowMs;
-    try
-      Identity.Tick;
-    except
-      on Ex: Exception do
-        ReportError('timers (identity)', Ex);
-    end;
-    try
-      WallSecond;
-    except
-      on Ex: Exception do
-        ReportError('timers (second)', Ex);
-    end;
-    if (FErrorKeys <> nil) and (NowMs - FErrorWindowMs > 60000) then
-      ErrorSummary;
-  end;
-  try
-    PollResults;
-  except
-    on Ex: Exception do
-      ReportError('timers (results)', Ex);
-  end;
-  try
-    MapVoteTimers(NowMs);
-  except
-    on Ex: Exception do
-      ReportError('timers (map vote)', Ex);
-  end;
-  try
-    ClimbTimers(NowMs);
-  except
-    on Ex: Exception do
-      ReportError('timers (climb)', Ex);
-  end;
-  if not FReadOnly and (Writer <> nil) then
-    try
-      PersistenceTimers(NowMs);
-    except
-      on Ex: Exception do
-        ReportError('timers (journal)', Ex);
-    end;
-  { a read-only engine holds data it may not save; exporting it could overwrite the files of the
-    server that owns the data }
-  if not FReadOnly then
-  begin
-    try
-      ExportTick(Self, NowMs);
-    except
-      on Ex: Exception do
-        ReportError('timers (export)', Ex);
-    end;
-    try
-      MirrorTick(Self, NowMs);
-    except
-      on Ex: Exception do
-        ReportError('timers (mirror)', Ex);
-    end;
-    if SqlState <> nil then
-      try
-        SqlTick(Self, NowMs);
-      except
-        on Ex: Exception do
-          ReportError('timers (mysql)', Ex);
-      end;
-  end;
-end;
-
-procedure TZSEngine.WallSecond;
-var
-  Rep: TBalanceReport;
-  H, M, S, MS: Word;
-  Today: LongInt;
-  NowMs: Int64;
-  Line: AnsiString;
-
-  { a big line above the HUD for the admin who has to answer /yes or /no; it fades by itself }
-  procedure ConfirmCountdown(const Text: AnsiString);
-  var
-    A: TZSAction;
-  begin
-    if not SlotValid(Pending.AdminSlot) or not Live[Pending.AdminSlot].Human then
-      Exit;
-    A := NewAction(ACT_BIGTEXT, Pending.AdminSlot, CLR_WARN, Text);
-    A.P1 := Cfg.HudLayer + 1;
-    A.P2 := Cfg.HudX;
-    A.P3 := Max(0, Cfg.HudY - 26);
-    A.F1 := Cfg.HudScale;
-    A.F2 := TICKS_PER_SECOND + TICKS_PER_SECOND div 3;
-    EmitAction(A);
-  end;
-
-begin
-  NowMs := MonoMs;
-  DecodeTime(Now, H, M, S, MS);
-  Today := DayKey(Now);
-  if (Pending.Kind <> OP_NONE) and not Pending.WaitingBackup then
-    if MonoMs > Pending.Expires then
-    begin
-      { a confirmation nobody answered must not keep a new password in memory }
-      Say(Pending.AdminSlot, 'The time to confirm is over, nothing was changed.', CLR_WARN);
-      ClearPending;
-    end
-    else
-      ConfirmCountdown(Format('Confirm: /yes <password> or /no  (%d s)', [Max(1, (Pending.Expires - MonoMs + 999) div 1000)]));
-  TellNotSaved;
-  { a backup before an operation that never finished; the backups that expire, their list }
-  WatchPendingBackup;
-  BackupTimers(Today);
-  VisitsTrim(Today);
-  ClimbReplaysTrim(Today);
-  { the archive and the next season (also the website's "end the season now", RollSeasonNow), before the daily
-    balance: a balance due on the first day of the season (BalanceHour 0, or a start after a break) charges the new
-    season and leaves the archived one as it ended }
-  SeasonStartCheck;
-  if not FReadOnly and SeasonDue(DB, Cfg) and
-     ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
-    RollSeasonNow;
-  { with one database for several servers only one of them does it (zs_sqldb) }
-  if (DB.Server.LastBalanceDay <> Today) and (H >= Cfg.BalanceHour) and FReady and not FReadOnly and
-     ((SqlState = nil) or SqlJob(Self, 'balance', Today)) then
-  begin
-    DB.Server.LastBalanceDay := Today;
-    DB.TouchServer;
-    DailyMaintenance(DB, Cfg, Rep);
-    { kept up to date even while the tiers are shown instead of the leagues }
-    UpdateLeagues(DB, Cfg);
-    ScanForSuspects;
-    Line := Format('daily balance (%s): %d accounts, %d active, %d inactive, protection used %d, collected %d, paid %d to %d; check points +%d -%d',
-      [Cfg.InactivityMode, Rep.Accounts, Rep.Active, Rep.Inactive, Rep.ProtectionUsed, Rep.Collected, Rep.Paid,
-       Rep.Recipients, Rep.CheckPaid, Rep.CheckTaken]);
-    if Rep.CheckForced > 0 then
-      Line := Line + Format(', %d of it from the least active accounts after the surplus waited %d days ' +
-        '(CheckPointsMaxWaitDays)', [Rep.CheckForced, Rep.CheckWaitDays]);
-    if Rep.CheckWaiting > 0 then
-    begin
-      Line := Line + Format(' (%d more is left over, waiting %d day(s): it is taken from inactive accounts without ' +
-        'protection days, a little every day', [Rep.CheckWaiting, Rep.CheckWaitDays]);
-      if Cfg.CheckPointsMaxWaitDays > 0 then
-        Line := Line + Format(', and after %d days from the least active accounts', [Cfg.CheckPointsMaxWaitDays]);
-      Line := Line + ')';
-    end;
-    if Rep.MatrixPruned > 0 then
-      Line := Line + Format('; %d player-on-map records removed ([Matrix] MatrixPruneDays %d, MatrixMapPruneDays %d)',
-        [Rep.MatrixPruned, Cfg.MatrixPruneDays, Cfg.MatrixMapPruneDays]);
-    WriteServer('[ZitroStats] ' + Line);
-    AppendLog('balance.log', Line);
-    if DB.HideAfterDays > 0 then
-      DB.RebuildRanks;
-  end;
-
-  if (Cfg.InfoBroadcastSeconds > 0) and (Trim(Cfg.InfoBroadcastText) <> '') and
-     (NowMs - FLastInfoMs >= Int64(Cfg.InfoBroadcastSeconds) * 1000) then
-  begin
-    FLastInfoMs := NowMs;
-    if HumansOnline > 0 then
-      Broadcast(Cfg.InfoBroadcastText, CLR_HINT);
-  end;
-end;
-
-function TZSEngine.SnapshotBusy: Boolean;
-begin
-  Result := (Writer = nil) or DB.SnapshotActive or (Pending.WaitingBackup);
-end;
-
-procedure TZSEngine.StartSnapshot(Tag: LongInt; const BackupPath: AnsiString);
-begin
-  if (Writer = nil) or FReadOnly or DB.SnapshotActive then
-    Exit;
-  FSnapTag := Tag;
-  FSnapBackupPath := BackupPath;
-  try
-    DB.BeginSnapshot(Writer);
-  except
-    on Ex: Exception do
-    begin
-      { the SQL queue did not take what goes before it (a full disk) }
-      DB.AbortSnapshot(Writer);
-      SnapshotFailed(Tag, Ex.Message);
-      raise;
-    end;
-  end;
-  FLastSnapshotMs := MonoMs;
-  FSnapshotAgeMs := 0;
-end;
-
-function TZSEngine.BackupFileName(const Reason: AnsiString): AnsiString;
-var
-  Stamp: AnsiString;
-begin
-  { two backups in one second (two /zs_backup, an automatic and a manual one) get numbers: the file of
-    the first may not be written yet, so the name is told apart here, not on the disk alone }
-  Stamp := FormatDateTime('yyyymmdd-hhnnss', Now);
-  if Stamp = FBackupStamp then
-    Inc(FBackupSeq)
-  else
-  begin
-    FBackupStamp := Stamp;
-    FBackupSeq := 1;
-  end;
-  Result := StorePath(BackupDir, 'zitrostats-' + Stamp + '-' + Reason + '.zsdb');
-  while (FBackupSeq > 1) or FileExists(Result) do
-  begin
-    if FBackupSeq < 2 then
-      FBackupSeq := 2;
-    Result := StorePath(BackupDir, 'zitrostats-' + Stamp + '-' + IntToStr(FBackupSeq) + '-' + Reason + '.zsdb');
-    if not FileExists(Result) then
-      Break;
-    Inc(FBackupSeq);
-  end;
-end;
-
-procedure TZSEngine.PersistenceTimers(NowMs: Int64);
-var
-  Shared: Boolean;
-begin
-  if DB.SnapshotActive then
-  begin
-    if IO.PendingBytes < SNAPSHOT_IO_HIGH_WATER then
-      if DB.ContinueSnapshot(Writer, SNAPSHOT_BUDGET) then
-      begin
-        { the accounts written first have changed since: the changes go in before it is closed }
-        try
-          DB.FlushJournal(Writer, True);
-        except
-          on Ex: Exception do
-          begin
-            Writer.AbortSnapshot;
-            SnapshotFailed(FSnapTag, Ex.Message);
-            raise;
-          end;
-        end;
-        Writer.CommitSnapshot(FSnapTag, FSnapBackupPath);
-      end;
-  end;
-
-  if NowMs - FLastFlushMs >= Int64(Max(1, Cfg.JournalFlushSeconds)) * 1000 then
-  begin
-    Shared := (FPrimary<>nil) or (NowMs - FLastSharedFlushMs >= 60000);
-    { the times are set first: a flush that fails (a full disk) keeps its records and is tried
-      again after the same pause, not on every pass of the timers }
-    FLastFlushMs := NowMs;
-    if Shared then
-      FLastSharedFlushMs := NowMs;
-    DB.FlushJournal(Writer, Shared);
-  end;
-
-  if DB.SnapshotActive or (NowMs < FSnapRetryMs) then
-    Exit;
-  if FPrimary<>nil then begin
-    if FPrimary.Status<>FPrimaryError then begin
-      FPrimaryError:=FPrimary.Status;
-      if FPrimaryError<>'' then WriteServer('[ZitroStats] SQL queue pending: '+FPrimaryError)
-      else WriteServer('[ZitroStats] SQL queue synchronized');
-    end;
-    { the automatic backups are written in mysql-primary too (a file of this server, as the backups before an
-      operation): without them a quiet month would leave no backup at all }
-    if (Cfg.AutoBackupDays > 0) and not FBackupInFlight and ((Now - DB.Server.LastAutoBackup >= Cfg.AutoBackupDays) or
-       (DB.Server.LastAutoBackup > Now + 1)) then
-    begin
-      FBackupInFlight := True;
-      StartSnapshot(SNAP_BACKUP, BackupFileName('auto'));
-    end;
-    Exit;
-  end;
-  { a date of the last automatic backup more than a day ahead (the clock was wrong) would stop the
-    backups, and the snapshots they write, for good: a backup is due then }
-  if (Cfg.AutoBackupDays > 0) and not FBackupInFlight and ((Now - DB.Server.LastAutoBackup >= Cfg.AutoBackupDays) or
-     (DB.Server.LastAutoBackup > Now + 1)) then
-  begin
-    { the date is stored once the IO thread confirms the file; until then no second backup }
-    FBackupInFlight := True;
-    StartSnapshot(SNAP_BACKUP, BackupFileName('auto'));
-  end
-  { a restored state whose snapshot failed is written again (once a minute, FSnapRetryMs), also on a quiet server
-    whose journal stays empty }
-  else if FRestoreUnsaved then
-    StartSnapshot(SNAP_RESTORED, '')
-  { what a failed journal write lost is in memory only, also when the next journal works again }
-  else if FDiskBehind then
-    StartSnapshot(SNAP_ROUTINE, '')
-  else if (Writer.JournalBytes >= Int64(Max(1, Cfg.CompactJournalMB)) * 1024 * 1024) or
-          ((Writer.JournalBytes > 0) and (NowMs - FLastSnapshotMs >= Int64(Max(5, Cfg.CompactIntervalMinutes)) * 60000)) then
-    StartSnapshot(SNAP_ROUTINE, '');
-end;
-
-{ a snapshot that is not on the disk and will not be: who waits for it hears why, the next one is tried in a minute }
-procedure TZSEngine.SnapshotFailed(Tag: LongInt; const Why: AnsiString);
-begin
-  FSnapRetryMs := MonoMs + SnapRetryMs;
-  if Tag = SNAP_BACKUP then
-    FBackupInFlight := False;
-  if Tag = SNAP_RESTORED then
-  begin
-    { the restored state is in memory, not on the disk: a restart now would start from the state
-      before the restore. The routine snapshot tries again; the website hears the truth meanwhile. }
-    if not FRestoreUnsaved then
-      NotifyAdmins('[ZitroStats] The restored database could not be saved (' + Why + '): it is used ' +
-        'until a restart, the next snapshot tries again.', CLR_BAD);
-    WebAnswer(FRestoreWebId, 'failed: ' + FRestoreWhat + ', but it could not be saved (' + Why +
-      '): the game uses it until a restart and tries to save it again');
-    FRestoreWebId := 0;
-    FRestoreSaving := False;
-    FRestoreUnsaved := True;
-  end;
-  if (Tag = SNAP_MANUAL) and (BackupAsker >= 0) then
-  begin
-    if BackupAsker > 0 then
-      Say(BackupAsker, '[ZitroStats] The backup failed: ' + Why, CLR_BAD);
-    BackupAsker := -1;
-    WebAnswer(FBackupWebId, 'failed: the backup failed: ' + Why);
-    FBackupWebId := 0;
-  end;
-  if (Tag = SNAP_PREOP) and Pending.WaitingBackup then
-  begin
-    NotifyAdmins('[ZitroStats] The backup failed, the operation was cancelled.', CLR_BAD);
-    Audit('admin ' + Pending.AdminName + ': ' + OpDescription(Pending.Kind) + ' cancelled, the backup failed: ' + Why);
-    WebAnswer(Pending.WebId, 'failed: the backup failed (' + Why + '), nothing was changed');
-    ClearPending;
-  end;
-end;
-
-procedure TZSEngine.PollResults;
-var
-  SaveIndex: LongInt;
-  R: TStoreResult;
-  SR: TServiceResult;
-  Job: TStoreJob;
-  Idx: LongInt;
-begin
-  if IO <> nil then
-    while IO.PollResult(R) do
-    begin
-      if R.Kind = sjSnapshotCommit then
-      begin
-        if R.Tag = SNAP_BACKUP then
-          FBackupInFlight := False;
-        if R.Ok then
-        begin
-          FDiskBehind := False;
-          case R.Tag of
-            SNAP_BACKUP, SNAP_MANUAL, SNAP_PREOP:
-              begin
-                WriteServer('[ZitroStats] backup saved: ' + R.Message);
-                if (R.Tag = SNAP_MANUAL) and (BackupAsker > 0) then
-                  Say(BackupAsker, Format('[ZitroStats] Backup saved: %s (%d KB, %d accounts).',
-                    [ExtractFileName(R.Message), R.Bytes div 1024, DB.LiveProfiles]), CLR_GOOD);
-                if R.Tag = SNAP_MANUAL then
-                begin
-                  BackupAsker := -1;
-                  { the website asked for it }
-                  WebAnswer(FBackupWebId, 'done: backup saved: ' + ExtractFileName(R.Message));
-                  FBackupWebId := 0;
-                end;
-                RequestBackupList;
-                if R.Tag = SNAP_BACKUP then
-                begin
-                  DB.Server.LastAutoBackup := Now;
-                  DB.TouchServer;
-                  { only automatic backups rotate; manual and pre-operation backups stay. BackupKeep 0: the
-                    setting is wrong and nothing rotates until it is fixed }
-                  if Cfg.BackupKeep > 0 then
-                  begin
-                    Job := NewJob(sjPruneBackups);
-                    Job.Path := BackupDir;
-                    Job.Keep := Cfg.BackupKeep;
-                    IO.Enqueue(Job);
-                  end;
-                end;
-                { the backup of the operation that waits: a late one of an operation given up is not it }
-                if (R.Tag = SNAP_PREOP) and Pending.WaitingBackup and
-                   SameText(ExtractFileName(R.Message), ExtractFileName(Pending.BackupName)) then
-                  RunPendingOpGuarded;
-              end;
-            SNAP_RESTORED:
-              begin
-                NotifyAdmins('[ZitroStats] restored database saved.', CLR_GOOD);
-                { the website hears "done" only now }
-                WebAnswer(FRestoreWebId, 'done: ' + FRestoreWhat + ', saved');
-                FRestoreWebId := 0;
-                FRestoreSaving := False;
-                FRestoreUnsaved := False;
-              end;
-          end;
-        end
-        else
-        begin
-          WriteServer('[ZitroStats] ERROR: snapshot failed: ' + R.Message);
-          SnapshotFailed(R.Tag, R.Message);
-        end;
-      end
-      else if (R.Kind = sjWriteFile) and (R.Tag = TAG_EXPORT) then
-      begin
-        { /zs_export: every file that was asked for is written, or says why not }
-        if R.Ok then
-        begin
-          if ExportAsker >= 0 then
-            Say(ExportAsker, Format('[ZitroStats] Export written: %s (%d KB).', [R.Message, R.Bytes div 1024]),
-              CLR_GOOD);
-        end
-        else
-        begin
-          WriteServer('[ZitroStats] storage: ' + R.Message);
-          if ExportAsker > 0 then
-            Say(ExportAsker, '[ZitroStats] The export failed: ' + R.Message, CLR_BAD);
-        end;
-      end
-      else if (R.Kind = sjNotify) and (R.Tag = TAG_EXPORT_DONE) then
-        ExportAsker := -1
-      { the backups that expired ([Database] BackupDays), the list of the backups for the website }
-      else if (R.Kind = sjExpireBackups) and R.Ok then
-      begin
-        if R.Message <> '' then
-        begin
-          Audit(Format('backups expired after %d days: %s', [Cfg.BackupDays, R.Message]));
-          WriteServer(Format('[ZitroStats] backups older than %d days removed: %s', [Cfg.BackupDays, R.Message]));
-        end;
-      end
-      else if (R.Kind = sjListBackups) and R.Ok then
-        FBackupsJson := R.Message
-      else if (R.Kind = sjNotify) and (R.Tag = TAG_SAVE) then
-      begin
-        { /zs_save: everything before this mark has been written }
-        if Length(SaveRequests) > 0 then
-        begin
-          if SaveRequests[0].Asker >= 0 then
-            if SaveRequests[0].Failed then
-              Say(SaveRequests[0].Asker, '[ZitroStats] Some changes could not be saved. See the server console and retry /zs_save.', CLR_BAD)
-            else
-              Say(SaveRequests[0].Asker, '[ZitroStats] All changes are written.', CLR_GOOD);
-          Delete(SaveRequests, 0, 1);
-        end;
-      end
-      { the replay of a climb run (tag -RunId, ClimbOnTape): a write that failed takes the replay back }
-      else if (R.Kind = sjWriteFile) and (R.Tag < 0) then
-      begin
-        if not R.Ok then
-          ClimbReplayNotWritten(-R.Tag, R.Message);
-      end
-      else if R.Tag = TAG_VISITS then
-      begin
-        if not FVisitLogBad then
-          WriteServer('[ZitroStats] short visits: ' + R.Message);
-        FVisitLogBad := True;
-      end
-      else if not R.Ok then
-      begin
-        if R.Kind = sjAppend then
-          for SaveIndex := 0 to High(SaveRequests) do
-            SaveRequests[SaveIndex].Failed := True;
-        WriteServer('[ZitroStats] storage: ' + R.Message);
-        if (R.Kind = sjAppend) and (FPrimary = nil) then
-          FDiskBehind := True;
-        { a journal that cannot be written holds no change until the next snapshot, so write one
-          now, at most one attempt per minute }
-        if (R.Kind = sjAppend) and not FReadOnly and (Writer <> nil) and not DB.SnapshotActive and
-           (MonoMs >= FSnapRetryMs) then
-        begin
-          FSnapRetryMs := MonoMs + SnapRetryMs;
-          WriteServer('[ZitroStats] the journal failed, writing a full snapshot instead.');
-          StartSnapshot(SNAP_ROUTINE, '');
-        end;
-      end;
-    end;
-  if Service <> nil then
-    while Service.PollResult(SR) do
-    begin
-      Identity.HandleServiceResult(SR);
-      { /zs_setpass: the new password counts from here, once its hash is made and stored }
-      if (SR.Kind = svHash) and (SR.Op = AUTH_ADMINSET) then
-      begin
-        Idx := DB.IndexOfId(SR.ProfileId);
-        if SR.Ok and DB.Valid(Idx) and (SR.Hash <> '') and (DB.Profiles[Idx]^.PassHash = SR.Hash) then
-          NotifyAdmins(Format('[ZitroStats] password of #%d %s was changed.', [SR.ProfileId,
-            DB.Profiles[Idx]^.ActiveName]), CLR_GOOD)
-        else
-        begin
-          Audit(Format('account #%d: the password set by an admin could not be stored', [SR.ProfileId]));
-          NotifyAdmins(Format('[ZitroStats] password of #%d was not changed: the account is gone or its hash ' +
-            'failed.', [SR.ProfileId]), CLR_BAD);
-        end;
-      end;
-    end;
-end;
+{$I zs_engine_timers.inc}
 
 { ---------------- output ---------------- }
 
@@ -3804,533 +2441,7 @@ begin
   Extra[Slot].HudUntil[n] := 0;
 end;
 
-procedure TZSEngine.AppendLog(const FileName, Line: AnsiString; Tag: LongInt);
-var
-  Job: TStoreJob;
-  Text: AnsiString;
-  k: LongInt;
-begin
-  if (IO = nil) or (LogDir = '') then
-    Exit;
-  { a name or a message with control characters (a line break, ESC) would start a line of its own or
-    drive the terminal that shows the log: each becomes '?', so the fields stay apart }
-  Text := Line;
-  for k := 1 to Length(Text) do
-    if (Text[k] < ' ') or (Text[k] = #127) then
-      Text[k] := '?';
-  Job := NewJob(sjAppendText, 0, Tag);
-  Job.Path := StorePath(LogDir, FileName);
-  Job.Data := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  ' + Text + LineEnding;
-  IO.Enqueue(Job);
-end;
-
-{ One line saying exactly which library file the server runs, plus a note about copies left over
-  from older versions. }
-procedure TZSEngine.NoteLibrary(const Path: AnsiString);
-var
-  F: TFileStream;
-  Ctx: TSha256Ctx;
-  D: TSha256Digest;
-  Buf: array[0..32767] of Byte;
-  n: LongInt;
-  Hash, Root, Own, Dir: AnsiString;
-
-  procedure NoteOldCopy(const P: AnsiString);
-  begin
-    if FileExists(P) and (CompareText(ExpandFileName(P), Own) <> 0) then
-      WriteServer('[ZitroStats] note: ' + P + ' is an unused copy of the library and can be deleted.');
-  end;
-
-begin
-  if FLibraryNoted or (Path = '') then
-    Exit;
-  FLibraryNoted := True;
-  Own := ExpandFileName(Path);
-  Hash := '';
-  try
-    F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
-    try
-      Sha256Init(Ctx);
-      repeat
-        n := F.Read(Buf, SizeOf(Buf));
-        if n > 0 then
-          Sha256Update(Ctx, @Buf[0], n);
-      until n <= 0;
-      Sha256Final(Ctx, D);
-      Hash := BytesToHex(DigestToStr(D));
-    finally
-      F.Free;
-    end;
-  except
-    Hash := '';
-  end;
-  if Hash <> '' then
-    WriteServer(Format('[ZitroStats] library %s (%d bytes, sha256 %s)', [Own, FileSizeOf(Path), Hash]))
-  else
-    WriteServer('[ZitroStats] library ' + Own);
-
-  Dir := ExcludeTrailingPathDelimiter(ExpandFileName(ScriptDir));
-  Root := ExtractFileDir(ExtractFileDir(Dir));
-  if Root <> '' then
-  begin
-    NoteOldCopy(StorePath(Root, 'zitrostats_dll.dll'));
-    NoteOldCopy(StorePath(Root, 'zitrostats_dll.so'));
-  end;
-  if CompareText(ExcludeTrailingPathDelimiter(ExtractFileDir(Own)), Dir) <> 0 then
-    WriteServer('[ZitroStats] WARNING: the library runs from ' + ExtractFileDir(Own) +
-      ' instead of the script folder ' + Dir + '.');
-end;
-
-{ A second player on the same computer (Kind 1), address (2) or Steam account (3). Mode allow does
-  nothing, warn tells the admins, kick removes the player who joined later. False = kicked. }
-function TZSEngine.CheckDuplicate(S: LongInt; const What, Mode: AnsiString; Kind: LongInt; const Value: AnsiString): Boolean;
-var
-  k: LongInt;
-  V, Other: AnsiString;
-begin
-  Result := True;
-  V := Copy(Trim(Value), 1, MAX_STRING_LEN - 1);
-  if Kind = 3 then
-  begin
-    V := NormalizeSteam(V);
-    if not IsRealSteam(V) then
-      Exit;
-  end;
-  if (V = '') or SameText(Mode, 'allow') then
-    Exit;
-  for k := 1 to MAX_PLAYERS do
-  begin
-    if (k = S) or not Live[k].Active or not Live[k].Human or not Identity.Slots[k].InUse then
-      Continue;
-    case Kind of
-      1: Other := Identity.Slots[k].Hwid;
-      2: Other := Identity.Slots[k].IP;
-      else Other := NormalizeSteam(Identity.Slots[k].Steam);
-    end;
-    if (Other = '') or not SameText(Other, V) then
-      Continue;
-    if SameText(Mode, 'kick') then
-    begin
-      Audit(Format('identity: %s kicked, same %s as %s', [Live[S].Name, What, Live[k].Name]));
-      KickPlayer(S, 'A player with the same ' + What + ' is already on this server.');
-      Exit(False);
-    end;
-    NotifyAdmins(Format('[ZitroStats] %s uses the same %s as %s.', [Live[S].Name, What, Live[k].Name]), CLR_WARN);
-    Exit;
-  end;
-end;
-
-{ one line for /zs_suspects and suspicious.log }
-procedure TZSEngine.NoteSuspect(const Text: AnsiString; Notify: Boolean);
-begin
-  Suspects.Add(FormatDateTime('yyyy-mm-dd hh:nn', Now) + '  ' + Text);
-  while Suspects.Count > SUSPECTS_MAX do
-    Suspects.Delete(0);
-  AppendLog('suspicious.log', Text);
-  if Notify and Cfg.SuspiciousNotifyAdmins then
-    NotifyAdmins('[ZitroStats] ' + Text, CLR_WARN);
-end;
-
-{ the newest lines of suspicious.log: /zs_suspects is not empty after a restart, and the daily report knows what it
-  has said (SuspectKeys) }
-procedure TZSEngine.LoadSuspects;
-const
-  TAIL = 128 * 1024;
-var
-  F: TFileStream;
-  L: TStringList;
-  Data: AnsiString;
-  Path: AnsiString;
-  k: LongInt;
-  Cut: Boolean;
-begin
-  if LogDir = '' then
-    Exit;
-  Path := StorePath(LogDir, 'suspicious.log');
-  if not FileExists(Path) then
-    Exit;
-  Data := '';
-  try
-    F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
-    try
-      Cut := F.Size > TAIL;
-      if Cut then
-        F.Position := F.Size - TAIL;
-      SetLength(Data, F.Size - F.Position);
-      if Length(Data) > 0 then
-        F.ReadBuffer(Data[1], Length(Data));
-    finally
-      F.Free;
-    end;
-  except
-    Exit;
-  end;
-  L := TStringList.Create;
-  try
-    L.Text := Data;
-    if Cut and (L.Count > 0) then
-      L.Delete(0);
-    for k := Max(0, L.Count - SUSPECTS_MAX) to L.Count - 1 do
-      if Trim(L[k]) <> '' then
-        Suspects.Add(L[k]);
-  finally
-    L.Free;
-  end;
-end;
-
-const
-  { the notes of the daily report, as SuspectKeys finds them }
-  NOTE_COMPUTER = ' accounts last used the same computer';
-  NOTE_ADDRESS = ' accounts last came from the same address';
-  NOTE_BOTH = ' and address';
-  NOTE_HEADSHOTS = ': headshots at least ';
-  NOTE_ACCURACY = ': accuracy at least ';
-
-{ what a line of the daily report is about, whatever the names and the shares in it are today: its kind, how many
-  accounts and the numbers written - two for a group that shares the computer and the address; none for another line }
-function SuspectKeys(const Line: AnsiString): TStringArray;
-
-  function DigitsFrom(k: LongInt): AnsiString;
-  begin
-    Result := '';
-    while (k <= Length(Line)) and (Line[k] in ['0'..'9']) do
-    begin
-      Result := Result + Line[k];
-      Inc(k);
-    end;
-  end;
-
-  procedure Add(const Kind, Rest: AnsiString);
-  begin
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := Kind + ' ' + Rest;
-  end;
-
-var
-  p, k: LongInt;
-  Rest: AnsiString;
-  Address: Boolean;
-begin
-  Result := nil;
-  Address := False;
-  p := Pos(NOTE_COMPUTER, Line);
-  if p = 0 then
-  begin
-    p := Pos(NOTE_ADDRESS, Line);
-    Address := p > 0;
-  end;
-  if p > 0 then
-  begin
-    k := p;
-    while (k > 1) and (Line[k - 1] in ['0'..'9']) do
-      Dec(k);
-    Rest := DigitsFrom(k) + ':';
-    for k := p + 1 to Length(Line) do
-      if (Line[k] = '#') and (Line[k - 1] = ' ') then
-        Rest := Rest + ' ' + DigitsFrom(k + 1);
-    if not Address then
-      Add('computer', Rest);
-    if Address or (Copy(Line, p + Length(NOTE_COMPUTER), Length(NOTE_BOTH)) = NOTE_BOTH) then
-      Add('address', Rest);
-    Exit;
-  end;
-  { "#12 name: headshots at least 41% of ..." }
-  Address := Pos(NOTE_HEADSHOTS, Line) = 0;
-  p := Max(Pos(NOTE_HEADSHOTS, Line), Pos(NOTE_ACCURACY, Line));
-  k := Pos('#', Line);
-  if (p > 0) and (k > 0) and (k < p) then
-    if Address then
-      Add('accuracy', DigitsFrom(k + 1))
-    else
-      Add('headshots', DigitsFrom(k + 1));
-end;
-
-{ Once a day: accounts that share a computer or an address, and accounts whose headshot share or
-  accuracy stands far above the server. Both are hints for an admin, never an automatic penalty;
-  the share is judged by the lower end of its confidence interval, so a short lucky series of a
-  new account does not land here. What /zs_suspects holds already is not said again. }
-procedure TZSEngine.ScanForSuspects;
-const
-  MIN_HITS = 200;
-  MIN_SHOTS = 500;
-  REPORT_MAX = 12;             { new notes of a kind a day }
-  BY_COMPUTER = 1;
-  BY_ADDRESS = 2;
-type
-  TNote = record
-    Text: AnsiString;
-    Last: Double;              { when one of its accounts was seen last }
-  end;
-var
-  Known: TStringArray;         { the SuspectKeys of the notes /zs_suspects holds }
-  Notes: array of TNote;
-  NoteCount: LongInt;
-
-  function NamesOf(const A: TIntArray): AnsiString;
-  var
-    k: LongInt;
-  begin
-    Result := '';
-    for k := 0 to High(A) do
-    begin
-      if k = 4 then
-        Exit(Result + Format(' and %d more', [Length(A) - 4]));
-      if Result <> '' then
-        Result := Result + ', ';
-      Result := Result + Format('#%d %s', [DB.Profiles[A[k]]^.ID, DB.Profiles[A[k]]^.ActiveName]);
-    end;
-  end;
-
-  function IsKnown(const Key: AnsiString): Boolean;
-  var
-    k: LongInt;
-  begin
-    Result := True;
-    for k := 0 to High(Known) do
-      if Known[k] = Key then
-        Exit;
-    Result := False;
-  end;
-
-  procedure Collect(const Text: AnsiString; const Accounts: TIntArray);
-  var
-    Keys: TStringArray;
-    k: LongInt;
-    IsNew: Boolean;
-  begin
-    Keys := SuspectKeys(Text);
-    IsNew := False;
-    for k := 0 to High(Keys) do
-      IsNew := IsNew or not IsKnown(Keys[k]);
-    if not IsNew then
-      Exit;
-    if NoteCount >= Length(Notes) then
-      SetLength(Notes, NoteCount * 2 + 16);
-    Notes[NoteCount].Text := Text;
-    Notes[NoteCount].Last := 0;
-    for k := 0 to High(Accounts) do
-      Notes[NoteCount].Last := Max(Notes[NoteCount].Last, DB.Profiles[Accounts[k]]^.LastPlayedTime);
-    Inc(NoteCount);
-  end;
-
-  { the notes of the accounts seen last first; What the others are, that wait for the next days }
-  procedure Report(const What: AnsiString);
-  var
-    k, j, Best: LongInt;
-    T: TNote;
-  begin
-    for k := 0 to Min(REPORT_MAX, NoteCount) - 1 do
-    begin
-      Best := k;
-      for j := k + 1 to NoteCount - 1 do
-        if Notes[j].Last > Notes[Best].Last then
-          Best := j;
-      T := Notes[k];
-      Notes[k] := Notes[Best];
-      Notes[Best] := T;
-      NoteSuspect(Notes[k].Text, k < 3);
-    end;
-    if NoteCount > REPORT_MAX then
-      NoteSuspect(Format('%d more %s: %d new notes a day, the players seen last first', [NoteCount - REPORT_MAX, What,
-        REPORT_MAX]), False);
-    NoteCount := 0;
-  end;
-
-var
-  ByHwid, ByIp: TStrIndex;
-  Group, One: TIntArray;
-  Done: array of Byte;         { the groups of an account looked at }
-  Keys: TStringArray;
-  i, k: LongInt;
-  P: PPlayerProfile;
-  Hits, Head, Shots, SumHits, SumHead, SumShots: Int64;
-  HsAvg, AccAvg, Bound: Double;
-  Both: Boolean;
-begin
-  if not Cfg.SuspiciousEnabled then
-    Exit;
-  Notes := nil;
-  NoteCount := 0;
-  Known := nil;
-  for i := 0 to Suspects.Count - 1 do
-  begin
-    Keys := SuspectKeys(Suspects[i]);
-    for k := 0 to High(Keys) do
-    begin
-      SetLength(Known, Length(Known) + 1);
-      Known[High(Known)] := Keys[k];
-    end;
-  end;
-  if Cfg.SuspiciousSharedDevices then
-  begin
-    ByHwid := TStrIndex.Create(4096);
-    ByIp := TStrIndex.Create(4096);
-    try
-      for i := 0 to DB.ProfileCount - 1 do
-      begin
-        P := DB.Profiles[i];
-        if P = nil then
-          Continue;
-        if P^.ActiveHWID <> '' then
-          ByHwid.Add(LowerCase(P^.ActiveHWID), i);
-        if P^.ActiveIP <> '' then
-          ByIp.Add(P^.ActiveIP, i);
-      end;
-      Done := nil;
-      SetLength(Done, DB.ProfileCount);
-      for i := 0 to DB.ProfileCount - 1 do
-      begin
-        P := DB.Profiles[i];
-        if P = nil then
-          Continue;
-        if (P^.ActiveHWID <> '') and (Done[i] and BY_COMPUTER = 0) then
-        begin
-          Group := ByHwid.Find(LowerCase(P^.ActiveHWID));
-          { the very same accounts by the address: one note says both }
-          Both := (P^.ActiveIP <> '') and (Length(Group) > 1) and (Length(ByIp.Find(P^.ActiveIP)) = Length(Group));
-          for k := 0 to High(Group) do
-          begin
-            Done[Group[k]] := Done[Group[k]] or BY_COMPUTER;
-            Both := Both and (DB.Profiles[Group[k]]^.ActiveIP = P^.ActiveIP);
-          end;
-          if Both then
-          begin
-            for k := 0 to High(Group) do
-              Done[Group[k]] := Done[Group[k]] or BY_ADDRESS;
-            Collect(Format('%d%s: %s', [Length(Group), NOTE_COMPUTER + NOTE_BOTH, NamesOf(Group)]), Group);
-          end
-          else if Length(Group) > 1 then
-            Collect(Format('%d%s: %s', [Length(Group), NOTE_COMPUTER, NamesOf(Group)]), Group);
-        end;
-        if (P^.ActiveIP <> '') and (Done[i] and BY_ADDRESS = 0) then
-        begin
-          Group := ByIp.Find(P^.ActiveIP);
-          for k := 0 to High(Group) do
-            Done[Group[k]] := Done[Group[k]] or BY_ADDRESS;
-          if Length(Group) > 1 then
-            Collect(Format('%d%s: %s', [Length(Group), NOTE_ADDRESS, NamesOf(Group)]), Group);
-        end;
-      end;
-    finally
-      ByHwid.Free;
-      ByIp.Free;
-    end;
-    Report('groups of accounts with one computer or address');
-  end;
-
-  if not Cfg.SuspiciousOutliers then
-    Exit;
-  SumHits := 0;
-  SumHead := 0;
-  SumShots := 0;
-  for i := 0 to DB.ProfileCount - 1 do
-  begin
-    P := DB.Profiles[i];
-    if P = nil then
-      Continue;
-    Inc(SumHits, P^.ShotsHits);
-    Inc(SumHead, P^.ShotsHitsHead);
-    Inc(SumShots, Max(P^.Shots, P^.ShotsHits));
-  end;
-  if (SumHits < MIN_HITS * 10) or (SumShots < MIN_SHOTS * 10) then
-    Exit;
-  HsAvg := SumHead / SumHits;
-  AccAvg := SumHits / SumShots;
-  One := nil;
-  SetLength(One, 1);
-  for i := 0 to DB.ProfileCount - 1 do
-  begin
-    P := DB.Profiles[i];
-    if P = nil then
-      Continue;
-    One[0] := i;
-    Hits := P^.ShotsHits;
-    Head := P^.ShotsHitsHead;
-    Shots := Max(P^.Shots, P^.ShotsHits);
-    if Hits >= MIN_HITS then
-    begin
-      Bound := WilsonLower(Head, Hits);
-      if (HsAvg > 0) and (Bound > HsAvg * 2.0) and (Bound > 0.35) then
-      begin
-        Collect(Format('#%d %s%s%.0f%% of %d hits (server %.0f%%)',
-          [P^.ID, P^.ActiveName, NOTE_HEADSHOTS, Bound * 100, Hits, HsAvg * 100]), One);
-        Continue;
-      end;
-    end;
-    if Shots >= MIN_SHOTS then
-    begin
-      Bound := WilsonLower(Hits, Shots);
-      if (AccAvg > 0) and (Bound > AccAvg * 1.8) and (Bound > 0.6) then
-      begin
-        Collect(Format('#%d %s%s%.0f%% of %d shots (server %.0f%%)',
-          [P^.ID, P^.ActiveName, NOTE_ACCURACY, Bound * 100, Shots, AccAvg * 100]), One);
-      end;
-    end;
-  end;
-  Report('accounts with a high share of headshots or hits');
-end;
-
-procedure TZSEngine.ReportError(const Where: AnsiString; E: Exception);
-begin
-  ReportErrorDetail(Where, E.ClassName, E.Message);
-end;
-
-procedure TZSEngine.ReportErrorDetail(const Where, Kind, Detail: AnsiString);
-var
-  NowMs: Int64;
-  Key: AnsiString;
-  k: LongInt;
-begin
-  NowMs := MonoMs;
-  if NowMs - FErrorWindowMs > 60000 then
-  begin
-    ErrorSummary;
-    FErrorWindowMs := NowMs;
-    FErrorCount := 0;
-  end;
-  Inc(FErrorCount);
-  if FErrorCount <= 10 then
-    WriteServer('[ZitroStats] internal error in ' + Where + ': ' + Kind + ': ' + Detail);
-  { an error that comes with every event of a kind would write the disk full: errors.log takes the
-    first ERROR_LOG_LINES of each place and kind a minute (ErrorSummary counts the rest) }
-  Key := Where + ': ' + Kind;
-  k := High(FErrorKeys);
-  while (k >= 0) and (FErrorKeys[k] <> Key) do
-    Dec(k);
-  if k < 0 then
-  begin
-    k := Length(FErrorKeys);
-    { more kinds than that in one minute: the last place counts all the others }
-    if k >= ERROR_KEYS_MAX - 1 then
-    begin
-      Key := 'other errors';
-      k := ERROR_KEYS_MAX - 1;
-    end;
-    if k >= Length(FErrorKeys) then
-    begin
-      SetLength(FErrorKeys, k + 1);
-      SetLength(FErrorKeyCounts, k + 1);
-      FErrorKeys[k] := Key;
-      FErrorKeyCounts[k] := 0;
-    end;
-  end;
-  Inc(FErrorKeyCounts[k]);
-  if FErrorKeyCounts[k] <= ERROR_LOG_LINES then
-    AppendLog('errors.log', Where + ': ' + Kind + ': ' + Detail);
-end;
-
-{ the end of a minute of errors: how many of each kind errors.log did not take }
-procedure TZSEngine.ErrorSummary;
-var
-  k: LongInt;
-begin
-  for k := 0 to High(FErrorKeys) do
-    if FErrorKeyCounts[k] > ERROR_LOG_LINES then
-      AppendLog('errors.log', Format('%s: %d more in the same minute, not written',
-        [FErrorKeys[k], FErrorKeyCounts[k] - ERROR_LOG_LINES]));
-  FErrorKeys := nil;
-  FErrorKeyCounts := nil;
-end;
+{$I zs_engine_logs.inc}
 
 { ---------------- identity host ---------------- }
 
@@ -4568,283 +2679,7 @@ begin
   Result := DB.Ranks[RANK_POINTS].RankOf(Index);
 end;
 
-{ [MySQL] WebLiveChat: a line of the public chat goes to the website as everybody on the server saw
-  it. Team chat (^), commands (! and /: a password may follow) and lines of bots, spectators that
-  were kicked or an empty text never do; control characters go, a line is at most 160 bytes. }
-procedure TZSEngine.WebChatLine(Slot: LongInt; const Text: AnsiString);
-var
-  T, Line: AnsiString;
-  k: LongInt;
-begin
-  if not Cfg.WebLiveChat or not SlotValid(Slot) or not Live[Slot].Active or not Live[Slot].Human or
-     Live[Slot].PendingKick then
-    Exit;
-  T := Text;
-  for k := 1 to Length(T) do
-    if T[k] < ' ' then
-      T[k] := ' ';
-  T := Trim(T);
-  if (T = '') or (T[1] in ['^', '!', '/']) then
-    Exit;
-  if Length(T) > 160 then
-    T := Copy(T, 1, 160);
-  Inc(FWebChatSeq);
-  Line := '{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' +
-    JsonStr(CpToUtf8(Live[Slot].Name, Cfg.SourceCodepage)) + ',"text":' + JsonStr(CpToUtf8(T, Cfg.SourceCodepage));
-  if Live[Slot].Team = TEAM_SPEC then
-    Line := Line + ',"spec":1';
-  Line := Line + '}';
-  WebChatKeep(Line, UnixNow);
-end;
-
-const
-  { a line of the live chat stays this many seconds at most, over the maps and a restart of the server }
-  WEB_CHAT_SECONDS = 7 * SecsPerDay;
-
-{ the newest line of the live chat (a JSON object); the oldest go past [MySQL] WebLiveChatLines }
-procedure TZSEngine.WebChatKeep(const Line: AnsiString; At: Int64);
-var
-  k, Keep: LongInt;
-begin
-  Keep := Max(1, Cfg.WebLiveChatLines);
-  if Length(FWebChat) >= Keep then
-  begin
-    for k := 0 to Keep - 2 do
-      FWebChat[k] := FWebChat[Length(FWebChat) - Keep + 1 + k];
-    SetLength(FWebChat, Keep - 1);
-  end;
-  SetLength(FWebChat, Length(FWebChat) + 1);
-  FWebChat[High(FWebChat)].Line := Line;
-  FWebChat[High(FWebChat)].At := At;
-end;
-
-{ 7.3.0: a line of the website's chat (lib/webchat.php: a signed-in player, the name of their profile, a
-  flood guard): said to everybody as "[WWW] Name: text" in the server's code page and, with WebLiveChat,
-  kept for the live chat with the badge of the website ("web":1). Name and Text come in UTF-8.
-  7.8.0: Text holds up to three lines (line feeds: the website wraps a longer message at its words), each said
-  as a line of its own after the same "[WWW] Name: "; the live chat keeps them as one message, with the start of
-  the id of the website's job ("wid": the website sees its message arrive, audit WWW-08) }
-procedure TZSEngine.WebChatSay(const Name, Text: AnsiString; const Wid: AnsiString = '');
-const
-  GAME_LINES = 3;
-var
-  N, T, Rest, Prefix, Joined, Line: AnsiString;
-  P, Said: LongInt;
-begin
-  N := Trim(CpToUtf8(Copy(Name, 1, 96), 65001));
-  if N = '' then
-    Exit;
-  Prefix := '[WWW] ' + Utf8ToCp(N, Cfg.SourceCodepage) + ': ';
-  Rest := Text;
-  Joined := '';
-  Said := 0;
-  while (Rest <> '') and (Said < GAME_LINES) do
-  begin
-    P := Pos(#10, Rest);
-    if P = 0 then
-      P := Length(Rest) + 1;
-    T := Trim(CpToUtf8(Copy(Rest, 1, Min(P - 1, 600)), 65001));
-    Delete(Rest, 1, P);
-    if T = '' then
-      Continue;
-    Broadcast(Prefix + Utf8ToCp(T, Cfg.SourceCodepage), CLR_HINT);
-    Inc(Said);
-    if Joined <> '' then
-      Joined := Joined + ' ';
-    Joined := Joined + T;
-  end;
-  if (Said = 0) or not Cfg.WebLiveChat then
-    Exit;
-  Inc(FWebChatSeq);
-  Line := '{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' + JsonStr(N) +
-    ',"text":' + JsonStr(Joined) + ',"web":1';
-  if Wid <> '' then
-    Line := Line + ',"wid":' + JsonStr(Wid);
-  WebChatKeep(Line + '}', UnixNow);
-end;
-
-{ [MySQL] WebLiveChat: the chat of the last sample this server published before it was started again (Data) goes
-  on, unless a line came in already. A line is taken only as WebChatLine and WebChatSay write it and not too old;
-  the numbers go on after the largest one, as the website shows a line once by its number }
-procedure TZSEngine.WebChatRestore(const Data: AnsiString);
-const
-  HEAD = ',"chat":[';
-var
-  P, From: LongInt;
-  N, T: Int64;
-
-  function Take(const S: AnsiString): Boolean;
-  begin
-    Result := Copy(Data, P, Length(S)) = S;
-    if Result then
-      Inc(P, Length(S));
-  end;
-
-  function Number(out V: Int64): Boolean;
-  var
-    At: LongInt;
-  begin
-    At := P;
-    while (P <= Length(Data)) and (Data[P] in ['0'..'9']) do
-      Inc(P);
-    Result := (P - At <= 15) and TryStrToInt64(Copy(Data, At, P - At), V);
-  end;
-
-  { a text in quotes as JsonStr writes it }
-  function Quoted: Boolean;
-  var
-    k: LongInt;
-  begin
-    Result := False;
-    if not Take('"') then
-      Exit;
-    while (P <= Length(Data)) and (Data[P] >= ' ') and (Data[P] <> '"') do
-    begin
-      if Take('\u') then
-      begin
-        for k := P to P + 3 do
-          if (k > Length(Data)) or not (Data[k] in ['0'..'9', 'a'..'f', 'A'..'F']) then
-            Exit;
-        Inc(P, 4);
-      end
-      else if not Take('\') then
-        Inc(P)
-      else if (P <= Length(Data)) and (Data[P] in ['"', '\', 'b', 'f', 'n', 'r', 't']) then
-        Inc(P)
-      else
-        Exit;
-    end;
-    Result := Take('"');
-  end;
-
-begin
-  P := Pos(HEAD, Data);
-  if (P = 0) or (FWebChatSeq > 0) or not Cfg.WebLiveChat then
-    Exit;
-  Inc(P, Length(HEAD));
-  repeat
-    From := P;
-    if not (Take('{"n":') and Number(N) and Take(',"t":') and Number(T) and Take(',"name":') and Quoted and
-      Take(',"text":') and Quoted) then
-      Break;
-    if not Take(',"spec":1') then
-      if Take(',"web":1') and Take(',"wid":') and not Quoted then
-        Break;
-    if not Take('}') or (N <= FWebChatSeq) then
-      Break;
-    FWebChatSeq := N;
-    if (T > UnixNow - WEB_CHAT_SECONDS) and (T < UnixNow + 300) then
-      WebChatKeep(Copy(Data, From, P - From), T);
-  until not Take(',');
-end;
-
-{ Keep the payload compatible with older TEXT columns. Under load every active player still
-  has recent motion frames; spectators never receive private identifiers. }
-function TZSEngine.PublicLiveJson: AnsiString;
-const
-  LIVE_MAX_BYTES = 60000;
-var
-  Detail, Chat: LongInt;
-begin
-  while (FWebChat <> nil) and (FWebChat[0].At <= UnixNow - WEB_CHAT_SECONDS) do
-    Delete(FWebChat, 0, 1);
-  Chat := Length(FWebChat);
-  for Detail := 2 downto 0 do
-  begin
-    Result := PublicLiveJsonPart(Detail, Chat);
-    while (Detail = 0) and (Length(Result) > LIVE_MAX_BYTES) and (Chat > 0) do
-    begin
-      Chat := Chat div 2;
-      Result := PublicLiveJsonPart(Detail, Chat);
-    end;
-    if Length(Result) <= LIVE_MAX_BYTES then
-      Exit;
-  end;
-end;
-
-{ Detail 2: full; 1: no shots; 0: only the latest twelve motion and weapon frames. }
-function TZSEngine.PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
-var
-  S, Idx, Id: LongInt;
-  Status, Next: AnsiString;
-  First, Motion: Boolean;
-
-  function TailFrames(const Encoded: AnsiString; FrameBytes: LongInt): AnsiString;
-  var Raw: AnsiString;
-  begin
-    if (Detail > 0) or (Length(Encoded) <= 16 * FrameBytes) then Exit(Encoded);
-    Raw := DecodeStringBase64(Encoded);
-    Result := EncodeStringBase64(Copy(Raw, Length(Raw) - 12 * FrameBytes + 1, 12 * FrameBytes));
-  end;
-begin
-  Motion := ClimbOn and Cfg.ClimbMySQL and Cfg.ClimbWebMotion;
-  Result := '{"map":' + JsonStr(CpToUtf8(Match.MapName, Cfg.SourceCodepage));
-  if Match.MapName <> '' then Result := Result + ',"mode":' + IntToStr(Match.GameStyle);
-  if FPlaces > 0 then Result := Result + ',"max":' + IntToStr(FPlaces);
-  if Match.EndsAt > 0 then Result := Result + ',"ends":' + IntToStr(Match.EndsAt);
-  Next := MapVoteNextMap;
-  if Next <> '' then Result := Result + ',"next":' + JsonStr(CpToUtf8(Next, Cfg.SourceCodepage));
-  if TeamGame then
-    Result := Result + Format(',"score":[%d,%d,%d,%d]', [Match.TeamScore[1], Match.TeamScore[2], Match.TeamScore[3],
-      Match.TeamScore[4]]);
-  if Motion then begin
-    Result := Result + ',"motion":1,"objects":[';
-    First := True;
-    for S:=Low(FWebObjects) to High(FWebObjects) do if FWebObjects[S]<>'' then begin
-      if not First then Result:=Result+',';
-      First:=False; Result:=Result+FWebObjects[S];
-    end;
-    Result:=Result+']';
-  end;
-  Result := Result + ',"players":[';
-  First := True;
-  for S := 1 to MAX_PLAYERS do
-  begin
-    if not Live[S].Active or not Live[S].Human or Live[S].PendingKick then Continue;
-    if not First then Result := Result + ',';
-    First := False;
-    Idx := Identity.ProfileIndex(S);
-    Id := 0;
-    if DB.Valid(Idx) then Id := Max(0, DB.Profiles[Idx]^.ID);
-    if Live[S].Team = TEAM_SPEC then Status := 'spectating'
-    else if ClimbOn and FClimb[S].Running then Status := LowerCase(ClimbModeTitle(FClimb[S].Mode))
-    else Status := 'playing';
-    Result := Result + '{"id":' + IntToStr(Id) + ',"name":' + JsonStr(CpToUtf8(Live[S].Name, Cfg.SourceCodepage)) +
-      ',"status":' + JsonStr(Status);
-    if not ClimbOn then
-    begin
-      if TeamGame and (Live[S].Team in [TEAM_ALPHA..TEAM_SPEC]) then
-        Result := Result + ',"team":' + IntToStr(Live[S].Team);
-      Result := Result + ',"kills":' + IntToStr(Live[S].MatchKills) + ',"deaths":' + IntToStr(Live[S].MatchDeaths);
-    end;
-    if Motion and (Id > 0) and Live[S].Alive and (Live[S].Team <> TEAM_SPEC) and
-       (Live[S].SampleTick > 0) and (GameTick >= Live[S].SampleTick) and (GameTick - Live[S].SampleTick <= 120) and
-       (Abs(Live[S].X) <= 1000000) and (Abs(Live[S].Y) <= 1000000) then
-      Result := Result + ',"x":' + IntToStr(Round(Live[S].X)) + ',"y":' + IntToStr(Round(Live[S].Y));
-    if Motion and (Id > 0) and Live[S].Alive and (Live[S].Team <> TEAM_SPEC) and
-       (FWebFrames[S] <> '') and (MonoMs - FWebFrameAt[S] < 1200) then
-    begin
-      Result := Result + ',"frames":' + JsonStr(TailFrames(FWebFrames[S],19));
-      if FWebWeapons[S]<>'' then Result:=Result+',"weapons":'+JsonStr(TailFrames(FWebWeapons[S],3));
-      if (Detail >= 2) and (FWebShots[S]<>'') then Result:=Result+',"shots":'+JsonStr(FWebShots[S]);
-      if FWebColors[S]<>'' then Result:=Result+',"colors":'+JsonStr(FWebColors[S]);
-    end;
-    Result := Result + '}';
-  end;
-  Result := Result + ']';
-  if Cfg.WebLiveChat then
-  begin
-    Result := Result + ',"chat":[';
-    for S := Max(0, Length(FWebChat) - Chat) to High(FWebChat) do
-    begin
-      if S > Max(0, Length(FWebChat) - Chat) then
-        Result := Result + ',';
-      Result := Result + FWebChat[S].Line;
-    end;
-    Result := Result + ']';
-  end;
-  Result := Result + '}';
-end;
+{$I zs_engine_live.inc}
 
 { the league of an account, '' when leagues are off; during placement it says how many matches
   are still missing }
@@ -4901,14 +2736,27 @@ end;
 {$I zs_engine_matrix.inc}
 {$I zs_engine_visits.inc}
 {$I zs_engine_events.inc}
-{$I zs_engine_reload.inc}
+{$I zs_engine_weapon_reload.inc}
 {$I zs_engine_combat.inc}
 {$I zs_engine_match.inc}
 {$I zs_engine_admin.inc}
+{$I zs_engine_hud.inc}
+{$I zs_engine_api.inc}
 {$I zs_engine_webops.inc}
 {$I zs_engine_balance.inc}
+{$I zs_engine_balance_moves.inc}
+{$I zs_engine_balance_cmd.inc}
+{$I zs_engine_balance_view.inc}
+{$I zs_engine_webfiles.inc}
 {$I zs_engine_mapvote.inc}
 {$I zs_engine_climb.inc}
+{$I zs_engine_climb_runs.inc}
+{$I zs_engine_climb_ranking.inc}
+{$I zs_engine_climb_zones.inc}
+{$I zs_engine_climb_playback.inc}
+{$I zs_engine_climb_hud.inc}
+{$I zs_engine_climb_web.inc}
+{$I zs_engine_climb_coop.inc}
 {$I zs_engine_climb_season.inc}
 {$I zs_engine_tele.inc}
 

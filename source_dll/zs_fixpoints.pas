@@ -1,15 +1,14 @@
 unit zs_fixpoints;
 
-{ /zs_fixpoints (5.8): the one-time repair of the points that the daily balance and check points of
+{ /zs_fixpoints: the one-time repair of the points that the daily balance and check points of
   the versions before 5.8 paid to accounts that only joined. They paid every account that joined
   within InactivityDays (check points: CheckPointsActiveDays), so a visitor who came once for a
   minute was paid every day for weeks and ended up above the best players. 5.8 pays only the
   accounts with a session that counts ([Inactivity] BalanceRecipientDays) and leaves what was paid
   before as it is, until an admin runs this.
 
-  The rules are those that repaired a copy of the data of the RSCS server on 2026-11-21 (the tool
-  zs_reset.pas: Chosen, Covered with ExactPass, ModelChosen with ModelPoints). An account goes by the
-  first rule it meets, only accounts above StartingPoints are taken, and points only go down:
+  An account goes by the first rule it meets, only accounts above StartingPoints are taken, and points
+  only go down:
 
   1 start   never a session that counts (ActivityForProtectDays = 0) and fewer than 20 kills and
             deaths together: StartingPoints.

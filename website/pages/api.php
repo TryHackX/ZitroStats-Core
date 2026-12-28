@@ -1,40 +1,11 @@
 <?php
-// The data of the replay viewer: ?p=api&f=replay&run=<n> (the frames of a run, smoothed as the library
-// smooths them; &raw=1 the places the server had) and ?p=api&f=geo&map=<name> (the walls of a map).
+// What the scripts of the pages ask for, ?p=api&f=...
+//   of the viewer: replay (the frames of a run, smoothed as the library smooths them; &raw=1: the places the server had),
+//     demo, runview (a replay was played), geo (the walls of a map), teles, asset (a file of the game, ASSET_KINDS of
+//     lib/assets.php), heat, music
+//   of what happens now: live (the card of a server), motion and mapframe (the live map), presence (a player's profile)
+//   others: thumb (the picture of a map), sound, reportimg (the picture with the code of a report)
 declare(strict_types=1);
-
-// $age: how long a browser keeps an answer with an ETag, in seconds
-function api_json_headers(int $code, string $etag = '', int $age = 300): void
-{
-    header('Vary: Accept-Encoding');
-    if ($etag !== '') {
-        $etag = '"' . $etag . '"';
-        header('ETag: ' . $etag);
-        header('Cache-Control: public, max-age=' . $age);
-        if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
-            http_response_code(304);
-            exit;
-        }
-    }
-    http_response_code($code);
-    header('Content-Type: application/json; charset=utf-8');
-    if (!ini_get('zlib.output_compression') && strpos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false) {
-        ob_start('ob_gzhandler', 32768);
-    }
-}
-
-// 304 when the browser already has this answer: checked before the answer is read or parsed
-function api_not_modified(string $etag, int $age = 300): void
-{
-    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === '"' . $etag . '"') api_out(304, null, $etag, $age);
-}
-
-function api_out(int $code, $data, string $etag = '', int $age = 300): void
-{
-    api_json_headers($code, $etag, $age);
-    echo is_string($data) ? $data : json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
-    exit;
-}
 
 // The live row of a server with its age. With APCu one read per server and quarter second is shared by
 // every viewer (the game publishes about that often), so many open live maps cost at most four queries a
@@ -82,8 +53,8 @@ function page_api(): void
         if ($scope !== '' && (!preg_match('/^[1-9][0-9]*(?:,[1-9][0-9]*)*$/D',$scope)
             || array_diff($ids,array_keys(registered_servers())) || !in_array(server_id(),$ids,true)))
             api_out(400,['error'=>'invalid scope']);
-        // 7.7.0 (audit WWW-21): a member who hides the activity is not told online here either (the profile draws no card)
-        if (function_exists('community_profile_hidden') && isset(community_profile_hidden(server_id(),get_int('id'))[0]['activity'])) api_out(200, ['html'=>'']);
+        // a member who hides the activity is not told online here either (the profile draws no card)
+        if (isset(community_profile_hidden(server_id(),get_int('id'))[0]['activity'])) api_out(200, ['html'=>'']);
         api_out(200, ['html'=>player_presence(server_id(),get_int('id'),$ids)]);
     } elseif ($f === 'motion' || $f === 'mapframe') {
         if (server_mode() !== 'climb') api_out(404, ['error'=>'unavailable']);
@@ -95,11 +66,10 @@ function page_api(): void
             api_out(200,['frame'=>thumb_frame(pms_read($src[0]),640,480),'image'=>thumb_url($map,640)],'frame-'.$src[1]);
         }
         header('Cache-Control: no-store');
-        // Every open live map asks four times a second. One read of the row per server and second is
-        // shared by all of them (APCu); the answer itself is cut from it.
+        // every open live map asks four times a second; the answer is cut from the row they share (live_sample_row)
         $r = live_sample_row(server_id());
         if (!$r || $r['age'] < 0 || $r['age'] >= 7) api_out(200,['live'=>false]);
-        // 7.8.0: the messages written only for the website go with the game's chat (lib/webchat.php, kept in APCu); the
+        // the messages written only for the website go with the game's chat (lib/webchat.php, kept in APCu); the
         // newest of them is a part of the revision, so such a message alone makes the answer new
         $web = webchat_recent(server_id());
         // a line taken off the website goes from the open maps too
@@ -114,12 +84,11 @@ function page_api(): void
         foreach (array_slice(is_array($sample['players'] ?? null) ? $sample['players'] : [],0,32) as $p) {
             if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] < 0 || !is_string($p['name'] ?? null) || $p['name']==='') continue;
             $person = ['id'=>$p['id'],'name'=>$p['name']];
-            // Spectators and newly joined players can have a profile before they have a position.
+            // Spectators and newly joined players can have a profile before they have a position (the frames tell where).
             if (!$p['id'] || !is_int($p['x'] ?? null) || !is_int($p['y'] ?? null)) {
                 $people[]=$person;
                 continue;
             }
-            $person += ['x'=>$p['x'],'y'=>$p['y']];
             $frames = $p['frames'] ?? '';
             if (is_string($frames) && strlen($frames)<=1520 && ($bin=base64_decode($frames,true))!==false && strlen($bin)%19===0) {
                 $person['frames']=$frames;
@@ -172,14 +141,14 @@ function page_api(): void
         foreach (music_tracks() as $t) if ($t['id'] === $id) music_send($t);
         api_out(404, ['error' => 'no such track']);
     } elseif ($f === 'sound') {
-        // 7.6.0: an uploaded sound of the notifications (lib/sounds.php)
+        // an uploaded sound of the notifications (lib/sounds.php)
         sound_send(get_str('id', 16));
     }
     api_out(404, ['error' => 'unknown']);
 }
 
-// a file of the game for the viewer: ?p=api&f=asset&kind=pms|texture|edge|scenery|gostek|anim|spark|object&name=<file>,
-// or all its animations at once: &kind=anims
+// a file of the game for the viewer: ?p=api&f=asset&kind=<one of ASSET_KINDS>&name=<file>, or all its animations at once:
+// &kind=anims
 function api_asset(): void
 {
     $kind = get_str('kind', 10);
@@ -253,7 +222,7 @@ function api_replay(): void
         api_out(404, ['error' => 'no replays']);
     }
     $args = [server_id(), $run];
-    // 7.13.0: the run's tele events (tick,kind,object,...;...), marks of the timeline
+    // the run's tele events (tick,kind,object,...;...), marks of the timeline
     $teles = has_column('zs_climb_runs', 'tele_events');
     $from = ', u.map_name, u.climb_mode, u.player_name, u.ticks, u.splits' . ($teles ? ', u.tele_events' : '') . ' FROM zs_climb_replays r '
         . 'JOIN zs_climb_runs u ON u.server_id = r.server_id AND u.run_id = r.run_id WHERE r.server_id = ? AND r.run_id = ?';
@@ -321,7 +290,7 @@ function api_geo(): void
     api_out(200, (string) $geometry, $etag);
 }
 
-// 7.13.0: the published teleports and launch pads of a climb map (lib/tele.php): its JSON v2 with its id; the key is
+// the published teleports and launch pads of a climb map (lib/tele.php): its JSON v2 with its id; the key is
 // the version, so a browser asks again only after a publication
 function api_teles(): void
 {

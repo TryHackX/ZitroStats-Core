@@ -36,7 +36,7 @@ const
     { the last second played with the statistics on, and the last time the map ran at all }
     (Aliases: ' lastplayed played '; Header: 'LastPlayed'; Fmt: mfDate; Asc: False),
     (Aliases: ' lastloaded loaded '; Header: 'LastLoaded'; Fmt: mfDate; Asc: False),               { 32 }
-    { [Bridges] (5.6): the hits and kills here measured from where their bullet was made }
+    { [Bridges]: the hits and kills here measured from where their bullet was made }
     (Aliases: ' longesthit longhit '; Header: 'LongHit'; Fmt: mfMeters; Asc: False),
     (Aliases: ' hitdist avghitdist '; Header: 'HitDist'; Fmt: mfMeters; Asc: False),
     (Aliases: ' hitair avghitair hitflight '; Header: 'HitAir'; Fmt: mfSec; Asc: False),             { 35 }
@@ -108,7 +108,7 @@ begin
   end;
 end;
 
-{ the averages of the hits and kills measured on a map (5.6) are ranked only when made of enough
+{ the averages of the hits and kills measured on a map are ranked only when made of enough
   (SampleNeed, as PlayerMetricNeed); 0 for the other metrics }
 function MapMetricNeed(Id: LongInt; out What: AnsiString): LongInt;
 begin
@@ -518,7 +518,7 @@ begin
       Break;
     Used[Best] := True;
     if SignedValues then
-      V := SignedShort(Values[Best])
+      V := Signed(Values[Best])
     else
       V := Num(Values[Best]);
     Line := Line + PadR(Format('%d. %s (%s)', [Place, Copy(E.Live[Slots[Best]].Name, 1, 16), V]), PLACE_W);
@@ -550,33 +550,39 @@ begin
     HORIZ[EnsureRange((Cc - MinC) * 3 div Max(1, MaxC - MinC + 1), 0, 2)] + ' part';
 end;
 
-{ Where people die on a map, shrunk to the console. Every character stands for a patch of the map:
-  the more kills and deaths happened there, the denser the sign. A and B mark the flag bases once
-  main.pas has reported them. }
-procedure CmdHeatmap(E: TZSEngine; Slot: LongInt; const Arg: AnsiString);
+{ The kills and deaths of Heat on the map M (nil = no record of it), shrunk to the console. Every
+  character stands for a patch of the map: the more happened there, the denser the sign. A and B mark
+  the flag bases once main.pas has reported them. The frame holds everything known of the map, so that
+  the picture of a player shows it as the map's own does. Note ('' = none) stands above the hot spots. }
+procedure HeatPicture(E: TZSEngine; Slot: LongInt; const Heat: THeatCellArray; M: PMapProfile; const Note: AnsiString);
 const
-  W = LINE_W;
   { 60 x 16 signs keep about the shape of a map in the console; the picture sits in the middle }
   COLS = 60;
   ROWS = 16;
   MIN_EVENTS = 10;
   SHADES: array[1..6] of AnsiChar = ('.', ':', '+', '*', '#', '@');
 var
-  MI, k, c, r, MinC, MaxC, MinR, MaxR, Col, Row, Best, V, Total, Spot, Pick: LongInt;
-  M: PMapProfile;
-  Tmp: TMapProfile;
+  k, MinC, MaxC, MinR, MaxR, Col, Row, Best, V, Total, Spot, Pick: LongInt;
   Grid: array[0..ROWS - 1, 0..COLS - 1] of LongInt;
   Canvas: array[0..ROWS - 1] of AnsiString;
   Used: array of Boolean;
   HasA, HasB: Boolean;
   Indent, Legend: AnsiString;
 
-  procedure Widen(Px, Py: Single);
+  procedure Widen(Cc, Rr: LongInt);
   begin
-    MinC := Min(MinC, Floor(Px / 64));
-    MaxC := Max(MaxC, Floor(Px / 64));
-    MinR := Min(MinR, Floor(Py / 64));
-    MaxR := Max(MaxR, Floor(Py / 64));
+    MinC := Min(MinC, Cc);
+    MaxC := Max(MaxC, Cc);
+    MinR := Min(MinR, Rr);
+    MaxR := Max(MaxR, Rr);
+  end;
+
+  procedure WidenBy(const Cells: THeatCellArray);
+  var
+    n: LongInt;
+  begin
+    for n := 0 to High(Cells) do
+      Widen((Cells[n].Cell mod 4096) - 2048, (Cells[n].Cell div 4096) - 2048);
   end;
 
   function ColOfCell(Cc: LongInt): LongInt;
@@ -589,11 +595,88 @@ var
     Result := HeatSlot(Rr, MinR, MaxR, ROWS);
   end;
 
-  function Where(Cell: LongInt): AnsiString;
+begin
+  MinC := MaxInt;
+  MaxC := -MaxInt;
+  MinR := MaxInt;
+  MaxR := -MaxInt;
+  WidenBy(Heat);
+  HasA := False;
+  HasB := False;
+  if M <> nil then
   begin
-    Result := HeatPart(Cell, MinC, MaxC, MinR, MaxR);
+    WidenBy(M^.Heat);
+    HasA := (M^.AlphaFlagX <> 0) or (M^.AlphaFlagY <> 0);
+    HasB := (M^.BravoFlagX <> 0) or (M^.BravoFlagY <> 0);
+    if HasA then
+      Widen(Floor(M^.AlphaFlagX / 64), Floor(M^.AlphaFlagY / 64));
+    if HasB then
+      Widen(Floor(M^.BravoFlagX / 64), Floor(M^.BravoFlagY / 64));
   end;
 
+  FillChar(Grid, SizeOf(Grid), 0);
+  Best := 0;
+  Total := 0;
+  for k := 0 to High(Heat) do
+  begin
+    Col := ColOfCell((Heat[k].Cell mod 4096) - 2048);
+    Row := RowOfCell((Heat[k].Cell div 4096) - 2048);
+    V := Heat[k].Kills + Heat[k].Deaths;
+    Inc(Grid[Row, Col], V);
+    Inc(Total, V);
+    Best := Max(Best, Grid[Row, Col]);
+  end;
+  for Row := 0 to ROWS - 1 do
+  begin
+    Canvas[Row] := StringOfChar(' ', COLS);
+    for Col := 0 to COLS - 1 do
+      if Grid[Row, Col] > 0 then
+        Canvas[Row][Col + 1] := SHADES[EnsureRange(1 + (Grid[Row, Col] * 5) div Max(1, Best), 1, 6)];
+  end;
+  if HasA then
+    Canvas[RowOfCell(Floor(M^.AlphaFlagY / 64))][ColOfCell(Floor(M^.AlphaFlagX / 64)) + 1] := 'A';
+  if HasB then
+    Canvas[RowOfCell(Floor(M^.BravoFlagY / 64))][ColOfCell(Floor(M^.BravoFlagX / 64)) + 1] := 'B';
+
+  if Total < MIN_EVENTS then
+    Out(E, Slot, Format('Only %d kills and deaths so far; the picture becomes useful from about %d.',
+      [Total, MIN_EVENTS]), CLR_WARN);
+  Indent := StringOfChar(' ', (LINE_W - COLS - 2) div 2);
+  Out(E, Slot, Indent + '+' + StringOfChar('-', COLS) + '+', CLR_ACTIVITY);
+  for Row := 0 to ROWS - 1 do
+    Out(E, Slot, Indent + '|' + Canvas[Row] + '|', CLR_SHOOTING);
+  Out(E, Slot, Indent + '+' + StringOfChar('-', COLS) + '+', CLR_ACTIVITY);
+  { the bases are only drawn on maps whose flags main.pas has reported }
+  Legend := 'few . : + * # @ many    ';
+  if HasA and HasB then
+    Legend := Legend + 'A, B = flag bases    '
+  else if HasA then
+    Legend := Legend + 'A = Alpha flag base    '
+  else if HasB then
+    Legend := Legend + 'B = Bravo flag base    ';
+  Out(E, Slot, Legend + 'up = top of the map', CLR_HINT);
+  if Note <> '' then
+    Out(E, Slot, Note, WHITE);
+  Used := nil;
+  SetLength(Used, Length(Heat));
+  for Spot := 1 to Min(3, Length(Heat)) do
+  begin
+    Pick := -1;
+    for k := 0 to High(Heat) do
+      if not Used[k] and ((Pick < 0) or (Heat[k].Kills + Heat[k].Deaths > Heat[Pick].Kills + Heat[Pick].Deaths)) then
+        Pick := k;
+    Used[Pick] := True;
+    Out(E, Slot, Format('Hot spot %d: %s of the map - %s kills made there, %s deaths', [Spot,
+      HeatPart(Heat[Pick].Cell, MinC, MaxC, MinR, MaxR), Num(Heat[Pick].Kills), Num(Heat[Pick].Deaths)]), WHITE);
+  end;
+end;
+
+{ !heatmap [map]: where people die on a map }
+procedure CmdHeatmap(E: TZSEngine; Slot: LongInt; const Arg: AnsiString);
+var
+  MI: LongInt;
+  M: PMapProfile;
+  Tmp: TMapProfile;
 begin
   if Arg = '' then
     MI := E.Match.MapIndex
@@ -618,81 +701,9 @@ begin
     Out(E, Slot, 'Nobody has died on ' + M^.MapName + ' yet.', CLR_WARN);
     Exit;
   end;
-  MinC := MaxInt;
-  MaxC := -MaxInt;
-  MinR := MaxInt;
-  MaxR := -MaxInt;
-  for k := 0 to High(M^.Heat) do
-  begin
-    c := (M^.Heat[k].Cell mod 4096) - 2048;
-    r := (M^.Heat[k].Cell div 4096) - 2048;
-    MinC := Min(MinC, c);
-    MaxC := Max(MaxC, c);
-    MinR := Min(MinR, r);
-    MaxR := Max(MaxR, r);
-  end;
-  HasA := (M^.AlphaFlagX <> 0) or (M^.AlphaFlagY <> 0);
-  HasB := (M^.BravoFlagX <> 0) or (M^.BravoFlagY <> 0);
-  if HasA then
-    Widen(M^.AlphaFlagX, M^.AlphaFlagY);
-  if HasB then
-    Widen(M^.BravoFlagX, M^.BravoFlagY);
-
-  FillChar(Grid, SizeOf(Grid), 0);
-  Best := 0;
-  Total := 0;
-  for k := 0 to High(M^.Heat) do
-  begin
-    Col := ColOfCell((M^.Heat[k].Cell mod 4096) - 2048);
-    Row := RowOfCell((M^.Heat[k].Cell div 4096) - 2048);
-    V := M^.Heat[k].Kills + M^.Heat[k].Deaths;
-    Inc(Grid[Row, Col], V);
-    Inc(Total, V);
-    Best := Max(Best, Grid[Row, Col]);
-  end;
-  for Row := 0 to ROWS - 1 do
-  begin
-    Canvas[Row] := StringOfChar(' ', COLS);
-    for Col := 0 to COLS - 1 do
-      if Grid[Row, Col] > 0 then
-        Canvas[Row][Col + 1] := SHADES[EnsureRange(1 + (Grid[Row, Col] * 5) div Max(1, Best), 1, 6)];
-  end;
-  if HasA then
-    Canvas[RowOfCell(Floor(M^.AlphaFlagY / 64))][ColOfCell(Floor(M^.AlphaFlagX / 64)) + 1] := 'A';
-  if HasB then
-    Canvas[RowOfCell(Floor(M^.BravoFlagY / 64))][ColOfCell(Floor(M^.BravoFlagX / 64)) + 1] := 'B';
-
-  Header(E, Slot, '[ Where people die: ' + M^.MapName + ' ]', W);
-  if Total < MIN_EVENTS then
-    Out(E, Slot, Format('Only %d kills and deaths so far; the picture becomes useful from about %d.',
-      [Total, MIN_EVENTS]), CLR_WARN);
-  Indent := StringOfChar(' ', (W - COLS - 2) div 2);
-  Out(E, Slot, Indent + '+' + StringOfChar('-', COLS) + '+', CLR_ACTIVITY);
-  for Row := 0 to ROWS - 1 do
-    Out(E, Slot, Indent + '|' + Canvas[Row] + '|', CLR_SHOOTING);
-  Out(E, Slot, Indent + '+' + StringOfChar('-', COLS) + '+', CLR_ACTIVITY);
-  { the bases are only drawn on maps whose flags main.pas has reported }
-  Legend := 'few . : + * # @ many    ';
-  if HasA and HasB then
-    Legend := Legend + 'A, B = flag bases    '
-  else if HasA then
-    Legend := Legend + 'A = Alpha flag base    '
-  else if HasB then
-    Legend := Legend + 'B = Bravo flag base    ';
-  Out(E, Slot, Legend + 'up = top of the map', CLR_HINT);
-  SetLength(Used, Length(M^.Heat));
-  for Spot := 1 to Min(3, Length(M^.Heat)) do
-  begin
-    Pick := -1;
-    for k := 0 to High(M^.Heat) do
-      if not Used[k] and ((Pick < 0) or
-         (M^.Heat[k].Kills + M^.Heat[k].Deaths > M^.Heat[Pick].Kills + M^.Heat[Pick].Deaths)) then
-        Pick := k;
-    Used[Pick] := True;
-    Out(E, Slot, Format('Hot spot %d: %s of the map - %s kills made there, %s deaths', [Spot,
-      Where(M^.Heat[Pick].Cell), Num(M^.Heat[Pick].Kills), Num(M^.Heat[Pick].Deaths)]), WHITE);
-  end;
-  Footer(E, Slot, W);
+  Header(E, Slot, '[ Where people die: ' + M^.MapName + ' ]', LINE_W);
+  HeatPicture(E, Slot, M^.Heat, M, '');
+  Footer(E, Slot, LINE_W);
 end;
 
 { cells in rows of Per, 3 (COLS3) or 4 (COLS4): a cell the mode has not is left out and the next
@@ -951,7 +962,7 @@ begin
         MetricText(mfSec, MapMetricValue(M^, 24))]), WHITE);
   end;
 
-  { [Bridges] (5.6): how far the hits here flew and for how long, from where their bullet was made }
+  { [Bridges]: how far the hits here flew and for how long, from where their bullet was made }
   if M^.HitDistCount + M^.KillAirCount > 0 then
   begin
     Section(E, Slot, 'Range on this Map', W);

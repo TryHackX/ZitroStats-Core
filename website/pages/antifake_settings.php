@@ -1,15 +1,15 @@
 <?php
-// 7.11.0 (M2): the screens of the panel that ask the game servers through AntiFake 2.2.0 (PLAN.md 5, 6.1, 7.10): AntiFake
+// the screens of the panel that ask the game servers through AntiFake 2.2.0: AntiFake
 // settings (the values every server of the database takes, the settings of a server, the history with Undo, the
 // read-only part, the retirement of a server that is gone), the buttons of a decision about a pair, the groups of
-// accounts (WWW-24), and the words of the panel for the answers of the background service (System -> Index). Loaded
+// accounts, and the words of the panel for the answers of the background service (System -> Index). Loaded
 // by pages/antifake.php; every change is a request the library checks again, needs CSRF and - for the settings and a
 // retirement - the password once more, and is written to the journal.
 declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/antifake_requests.php';
 
-// ---------------- the page of settings (UX-09) ----------------
+// ---------------- the page of settings ----------------
 
 function af_page_settings(array $form = []): void
 {
@@ -19,7 +19,7 @@ function af_page_settings(array $form = []): void
     if (!$form && ($undo = get_str('undo', 64)) !== '' && isset(AF_SET[$undo])) $form = af_set_undo_form($servers, $undo);
     af_shell('afsettings', t('af_menu_afsettings'), AF_ICON['afsettings'], af_back_key('afsettings'));
     if (!$modern) {
-        // before AntiFake 2.2.0 (PLAN.md 7.10, last point)
+        // before AntiFake 2.2.0
         echo '<section class="card"><h2>' . site_icon('filters') . h(t('af_settings_m1_title')) . '</h2><p>' . h(t('af_set_pre220')) . '</p>';
         $site = af_site_settings();
         if ((int) $site['privacy_address_days'] > 0 || (int) $site['privacy_visit_days'] > 0) {
@@ -34,7 +34,7 @@ function af_page_settings(array $form = []): void
         . h(t('af_set_search')) . '" aria-label="' . h(t('af_set_search')) . '"></label></div><p class="dim gs-filter-none" hidden>' . h(t('gs_search_none')) . '</p>';
     $shared = af_set_shared_state($servers);
     af_set_card_shared($st, $servers, $shared, ($form['part'] ?? '') === 'shared' ? $form : []);
-    af_set_card_server($servers, $shared, ($form['part'] ?? '') === 'server' ? $form : []);
+    af_set_card_server($servers, ($form['part'] ?? '') === 'server' ? $form : []);
     af_set_card_history($servers);
     af_set_card_readonly($servers);
     af_set_card_servers($servers);
@@ -108,7 +108,7 @@ function af_set_name(array $s): string
     return $s['label'] . ' (' . (int) $s['id'] . ')';
 }
 
-// ---------------- the values of every server (class W, PLAN.md 5.3) ----------------
+// ---------------- the values of every server (class W) ----------------
 
 function af_set_card_shared(array $st, array $servers, array $shared, array $form): void
 {
@@ -200,7 +200,7 @@ function af_set_review_shared(array $st, array $form): void
 
 // ---------------- the settings of a server (class S) ----------------
 
-function af_set_card_server(array $servers, array $shared, array $form): void
+function af_set_card_server(array $servers, array $form): void
 {
     $ok = array_filter($servers, static fn(array $s): bool => af_set_server_why($s) === '');
     echo '<section class="card af-set-card" id="af-server"><h2>' . site_icon('server') . h(t('af_set_server_title')) . '</h2>' . af_lead('af_set_server_lead');
@@ -482,7 +482,7 @@ function af_settings_post(): void
     af_page_settings($form);
 }
 
-// ---------------- the decision about a pair (PLAN.md 6.1) ----------------
+// ---------------- the decision about a pair ----------------
 
 // The verdict of a pair and, while AntiFake 2.2.0 takes decisions from the website, its buttons: a POST with CSRF (no
 // password), the numbers of the game in the form; a request waiting shows "waiting for the game server" and the page
@@ -498,9 +498,9 @@ function af_verdict_cell(int $v, ?string $by, int $a, int $b, string $back, ?str
         'expired' => ' <span class="badge warn" title="' . h(t('af_said_expired')) . '">' . h(t('af_req_state_expired')) . '</span>',
         default => '',
     };
-    $out = $shown > 0 ? '<span class="badge ' . ($shown === 1 ? 'bad' : 'info') . '">' . h(t('af_verdict_' . $shown)) . '</span>' . ($by && $shown === $v ? ' <span class="dim small">' . h($by) . '</span>' : '')
-        : '<span class="dim">—</span>';
-    $out .= $note;
+    // no decision: the buttons alone say it
+    $out = ($shown > 0 ? '<span class="badge ' . ($shown === 1 ? 'bad' : 'info') . '">' . h(t('af_verdict_' . $shown)) . '</span>' . ($by && $shown === $v ? ' <span class="dim small">' . h($by) . '</span>' : '') : '')
+        . $note;
     if (!af_feature('verdicts') || $a <= 0 || $b <= 0) {
         $out .= '<span class="af-verdict-buttons">';
         foreach ([1, 2, 3] as $k) $out .= '<button type="button" class="small" disabled title="' . h(t('af_verdict_off')) . '">' . h(t('af_verdict_' . $k)) . '</button>';
@@ -545,7 +545,7 @@ function af_verdict_post(string $back): void
     redirect($url);
 }
 
-// ---------------- groups of accounts (WWW-24) ----------------
+// ---------------- groups of accounts ----------------
 
 function af_multi_groups(): void
 {
@@ -569,7 +569,7 @@ function af_multi_groups(): void
     echo '<p class="dim small">' . h(t('af_groups_note')) . '</p>' . af_index_line() . '</section>';
 }
 
-// ---------------- the words of the background service (System -> Index, 7.10.1 notes) ----------------
+// ---------------- the words of the background service (System -> Index) ----------------
 
 // A result of a job of afx_jobs in the words of the page; the service's own words stay beside it as a detail
 function af_job_text(string $result): string

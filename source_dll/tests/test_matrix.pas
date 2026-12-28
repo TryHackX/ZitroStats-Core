@@ -10,7 +10,7 @@ program test_matrix;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_fileio, zs_fields, zs_store, zs_db, zs_matrix, zs_config,
-  zs_engine;
+  zs_engine, zs_testkit, zs_testengine;
 
 const
   SNAP = 'zitrostats.zsdb';
@@ -22,27 +22,12 @@ const
   STEAMS: array[1..4] of AnsiString = ('S2001', 'S2002', 'S2003', 'S2004');
 
 var
-  Failures: Integer = 0;
   DummyP: TPlayerProfile;
   DummyR: TPlayerMapStats;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   { the id of the last Map.RayCast question the engine asked (ACT_RAYCAST) }
   LastRayId: LongInt;
   { the accounts of the engine run before and after a map }
   Before, After: array[1..4] of TPlayerProfile;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 procedure CleanDir(const Dir: AnsiString);
 var
@@ -57,30 +42,6 @@ begin
   finally
     L.Free;
   end;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
 end;
 
 function WaitCommit(IO: TStoreIO; Tag: LongInt): Boolean;
@@ -1135,9 +1096,6 @@ begin
   DB.PM.SumAccount(2, S);
   Check('an account over all its maps', (S.Kills = 3) and (S.Deaths = 3) and (Length(S.Rivals) = 3) and
     (S.Rivals[0].Id = 1) and (S.Rivals[0].Deaths = 3) and (S.MapName = '') and (S.AccountId = 2));
-  DB.PM.SumMap('CTF_A', S);
-  Check('a map over all its accounts, without the rivals', (S.Kills = 8) and (S.Deaths = 5) and
-    (Length(S.Rivals) = 0) and (S.MapName = 'ctf_A'));
   Pairs := DB.PM.MapPairs('ctf_A');
   Check('the pairs of a map: each once from both sides, the most fights first', (Length(Pairs) = 4) and
     (Pairs[0].A = 1) and (Pairs[0].B = 2) and (Pairs[0].AKills = 3) and (Pairs[0].BKills = 0) and (Pairs[3].A = 1) and
@@ -1587,13 +1545,6 @@ end;
 
 { ---------------- the engine ---------------- }
 
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
-
 function WaitProcessed: Boolean;
 var
   T0: Int64;
@@ -1610,20 +1561,6 @@ begin
   while Engine.PopAction(A) do
     if A.Kind = ACT_RAYCAST then
       LastRayId := A.P1;
-  Result := True;
-end;
-
-function WaitReady: Boolean;
-var
-  T0: Int64;
-begin
-  T0 := MonoMs;
-  while not Engine.IsReady do
-  begin
-    if MonoMs - T0 > 20000 then
-      Exit(False);
-    Sleep(5);
-  end;
   Result := True;
 end;
 

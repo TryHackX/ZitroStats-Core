@@ -1,4 +1,4 @@
--- 7.7.0: the e-mails of the website and of the game ([Mail] Method = website). Apply as the owner of the database
+-- the e-mails of the website and of the game ([Mail] Method = website). Apply as the owner of the database
 -- (install.py web does it with the other files of tools/); the grants of the website's user follow (install.py grants).
 --
 -- The outbox: the game servers (source 'game': codes, notices about a changed password or address) and the website

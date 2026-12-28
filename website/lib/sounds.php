@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: the sounds of the notifications, after the tracker's (its includes/sounds.php): a short sound when a message
+// The sounds of the notifications: a short sound when a message
 // or a notification comes, for the members who turned it on.
 //
 // The LIBRARY is what can be played: the files shipped in assets/sounds (ids b:<name>) and what the admin uploads in
@@ -14,19 +14,19 @@ declare(strict_types=1);
 // The PREFERENCES are one JSON a member (zs_web_members.sound_prefs, NULL: never set): on (OFF until the member turns
 // it on: a page that starts making noise uninvited is a page people mute for good), the volume, the pre-roll (an
 // amplifier at the end of an HDMI link wakes when a stream starts and eats its first second: so much silence before
-// the sound; 7.6.1: silence only, the quiet hum of 7.6.0 was audible) and the sound of every event: null follows the
+// the sound) and the sound of every event: null follows the
 // site's default, '' is silence, an id is that sound. The browser plays (assets/social.js): the pulse of the badges
 // says how many of each event wait, a rise plays one sound, the most important event's.
 
 const SOUNDS_MIN_BYTES = 256;
-// 7.6.1: the admin's limits of an upload (Admin -> Sounds, kept in sounds.json): [default, lowest, highest]. The largest
+// the admin's limits of an upload (Admin -> Sounds, kept in sounds.json): [default, lowest, highest]. The largest
 // file in KB, the longest sound in seconds, the sounds of the admin's own and all of them together in MB.
 const SOUNDS_LIMITS = ['max_kb'=>[512, 16, 2048], 'max_s'=>[15, 1, 30], 'max_count'=>[40, 1, 200], 'total_mb'=>[20, 1, 1024]];
 const SOUNDS_PREROLL_MAX_MS = 3000;
 const SOUNDS_NAME_MIN = 2;
 const SOUNDS_NAME_MAX = 60;
-// the events, in the order one pulse picks its one sound by. 7.8.0: an event for every type of notification
-// (lib/notify_prefs.php NOTIFY_DEFAULTS has the same keys; the seven of 7.6.0 keep their names)
+// the events, in the order one pulse picks its one sound by: an event for every type of notification
+// (lib/notify_prefs.php NOTIFY_DEFAULTS has the same keys). The members' choices are kept under these names
 const SOUND_EVENTS = ['message_friend', 'message', 'sanction', 'comment_reply', 'comment_mention', 'friend', 'run_no', 'run_ok',
     'my_beaten', 'cmt_run', 'cmt_map', 'comment', 'req_ok', 'req_no', 'req_failed', 'up_done', 'up_removed', 'rot_added', 'rot_removed',
     'rate_map', 'rate_run', 'rate_list', 'rate_player', 'fav_map', 'list_add', 'tier_set', 'fw_climb', 'fw_upload', 'fw_rank', 'fw_ach', 'moderation', 'reports',
@@ -64,7 +64,7 @@ function sounds_state(bool $fresh = false): array
     if (is_array($raw['defaults'] ?? null)) {
         foreach (SOUND_EVENTS as $k) if (array_key_exists($k, $raw['defaults']) && is_string($raw['defaults'][$k])) $defaults[$k] = $raw['defaults'][$k];
     }
-    // 7.6.1: the limits, each within its range (a file of 7.6.0 has none: the defaults)
+    // the limits, each within its range (a file of 7.6.0 has none: the defaults)
     $limits = [];
     foreach (SOUNDS_LIMITS as $k => [$default, $low, $high]) {
         $v = $raw['limits'][$k] ?? $default;
@@ -80,7 +80,7 @@ function sounds_save_state(array $s): void
     sounds_state(true);
 }
 
-// ---------------- 7.6.1: the limits of an upload ----------------
+// ---------------- the limits of an upload ----------------
 
 function sounds_limits(): array
 {
@@ -396,7 +396,7 @@ function sound_name_problem(string $name, string $except = ''): ?string
 
 // ---------------- the admin's changes ----------------
 
-// An uploaded file kept: the name first (the cheapest check), then the bytes, within the admin's limits (7.6.1; they
+// An uploaded file kept: the name first (the cheapest check), then the bytes, within the admin's limits (they
 // are read again under the lock, an admin may change them meanwhile). Refused with InvalidArgumentException.
 function sounds_store(string $name, string $path, int $size): array
 {
@@ -430,7 +430,7 @@ function sounds_store(string $name, string $path, int $size): array
         try {
             sounds_save_state($st);
         } catch (Throwable $e) {
-            // 7.7.0 (audit WWW-16): sounds.json is written whole or not at all (write_site_file); when it keeps the old
+            // sounds.json is written whole or not at all (write_site_file); when it keeps the old
             // list, the file goes too (no sound off the list and outside its limits)
             if (!in_array($s['id'], array_column(sounds_state(true)['list'], 'id'), true)) @unlink($file);
             throw $e;
@@ -439,7 +439,7 @@ function sounds_store(string $name, string $path, int $size): array
     });
 }
 
-// 7.7.0 (audit WWW-16): the files of the sounds folder without their sound in sounds.json (a stop between the file and
+// the files of the sounds folder without their sound in sounds.json (a stop between the file and
 // the list, or between a removal and its file) go. Called under the lock of the sounds, where every change of the list
 // is made; a file of the last ten minutes stays, and without a sounds.json that reads nothing goes.
 function sounds_orphans_sweep(): int
@@ -521,8 +521,7 @@ function sound_length(?int $ms): string
 
 // ---------------- a member's preferences ----------------
 
-// Off, 60 % loud, a second of silence first, every event on the site's default (7.6.1: the kind of the pre-roll is gone,
-// it is silence; a 'pre_kind' kept by 7.6.0 is left out at the next save)
+// Off, 60 % loud, a second of silence first, every event on the site's default
 function sound_prefs_default(): array
 {
     return ['on'=>0, 'vol'=>60, 'pre'=>1000, 'ev'=>array_fill_keys(SOUND_EVENTS, null)];
@@ -556,7 +555,7 @@ function sound_prefs_of(?array $member, ?array $lib = null): array
 // The preferences of the signed-in member saved (its row made when it has none yet)
 function sound_prefs_save(array $viewer, array $prefs): void
 {
-    // 7.8.0: only the events the member chose (null follows the default): the column stays small with every type
+    // only the events the member chose (null follows the default): the column stays small with every type
     $p = sound_prefs_validate($prefs, array_keys(sounds_library()));
     $p['ev'] = (object) array_filter($p['ev'], static fn($v): bool => $v !== null);
     $json = json_encode($p, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
@@ -605,7 +604,7 @@ function sound_client_build(): ?array
 
 // For the pulse of a member who hears sounds: the newest unread message from a friend and from anyone else (by id: a
 // count stays the same when one message is read as the next one comes, and the open conversation tells the browser
-// the id it played, so the pulse does not play it again), and the unread notifications by event ('n'; 7.8.0: every
+// the id it played, so the pulse does not play it again), and the unread notifications by event ('n': every
 // event of its own, so one thing is one sound)
 function sound_pulse_counts(array $viewer): array
 {
@@ -623,7 +622,7 @@ function sound_pulse_counts(array $viewer): array
             $out['pm_top_friend'] = (int) ($r['tf'] ?? 0);
             $out['pm_top_other'] = (int) ($r['tx'] ?? 0);
         }
-        // 7.8.0: every type counted under its own event (lib/notify_prefs.php notify_type), 'notification' the rest
+        // every type counted under its own event (lib/notify_prefs.php notify_type), 'notification' the rest
         if (notifications_ready()) {
             foreach (rows('SELECT kind, COUNT(*) AS n FROM zs_web_notifications WHERE owner=UNHEX(?) AND seen=0 GROUP BY kind', [$viewer['owner']]) as $r) {
                 $event = notify_type((string) $r['kind']);

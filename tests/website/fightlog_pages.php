@@ -11,18 +11,9 @@
 // routes answer that the log is off. The pages are never indexed; nothing of the request goes into SQL.
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 const W = __DIR__ . '/../../website/';
 const ZS_ROOT = __DIR__ . '/../../website';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-}
-
-function same($want, $got, string $what): void
-{
-    if ($want !== $got) throw new RuntimeException('FAILED: ' . $what . "\n  want " . var_export($want, true) . "\n  got  " . var_export($got, true));
-}
 
 // ---------------- the sources ----------------
 $code = static function (string $f): string {
@@ -55,8 +46,8 @@ check(str_contains($code('lib/fightlog.php'), 'community_hidden_batch($sid'), 't
 $player = $code('pages/player.php');
 check(str_contains($player, "\$showFights = !isset(\$hide['stats']) && !isset(\$hide['activity']) && fl_on(\$sid);"), 'the card of a profile: gone for the others when he hides his statistics or activity');
 check(str_contains($code('index.php'), "'fights' => 'fights.php', 'fight' => 'fights.php'"), 'the two routes');
-check(str_contains($code('pages/public.php'), 'echo server_fights_card();'), 'the card of the server page');
-check(str_contains($code('lib/server_ops.php'), 'echo fl_admin_line($sid);'), 'the line of Admin -> Server data');
+check(str_contains($code('pages/server.php'), 'echo server_fights_card();'), 'the card of the server page');
+check(str_contains($code('lib/server_ops.php'), 'echo fl_admin_line($sid) . '), 'the line of Admin -> Server data');
 check(str_contains($code('pages/privacy.php'), 'fl_privacy_paragraphs()'), 'the paragraph of the page Privacy');
 
 // ---------------- the database ----------------

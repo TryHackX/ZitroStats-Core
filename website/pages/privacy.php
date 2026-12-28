@@ -14,12 +14,13 @@ function page_privacy(): void
     echo '<h1>' . site_icon('lock') . h(t('af_privacy_title')) . '</h1><p class="dim data-lead">' . h(t('af_privacy_lead')) . '</p>';
     // $parts: sentences, or heading => sentences
     $section = static function (string $icon, string $title, array $parts): void {
-        echo '<section class="card af-privacy"><h2>' . site_icon($icon) . h($title) . '</h2>';
+        echo '<section class="card af-privacy"><h2>' . site_icon($icon) . h($title) . '</h2><div class="prv-parts">';
         foreach ($parts as $heading => $sentences) {
-            if (is_string($heading)) echo '<h3>' . h($heading) . '</h3>';
+            echo '<div>' . (is_string($heading) ? '<h3>' . h($heading) . '</h3>' : '');
             foreach ((array) $sentences as $sentence) echo '<p>' . h($sentence) . '</p>';
+            echo '</div>';
         }
-        echo '</section>';
+        echo '</div></section>';
     };
     $section('chart', t('prv_game_h'), [t('prv_game'), t('prv_game_id')]);
     $section('signin', t('prv_site_h'), privacy_site_parts());

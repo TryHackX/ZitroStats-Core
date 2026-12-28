@@ -25,19 +25,48 @@ begin
     Result := Format('%dd ago', [Trunc(Days)]);
 end;
 
-{ !activity: the whole week hour by hour (player time per server-clock hour, all-time),
-  the same counters the busiest hour of !server comes from }
+const
+  WEEKDAYS: array[0..6] of AnsiString = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
+
+{ the Count hours of the week with the most play time, the most first: "Fri 20:00-21:00, Sat 21:00-22:00";
+  '' while nobody has played }
+function BusiestHours(const SV: TServerRecords; Count: LongInt): AnsiString;
+var
+  Taken: set of 0..167;
+  k, Wd, H, Best: LongInt;
+  Most: Int64;
+begin
+  Result := '';
+  Taken := [];
+  for k := 1 to Count do
+  begin
+    Most := 0;
+    Best := -1;
+    for Wd := 0 to 6 do
+      for H := 0 to 23 do
+        if (SV.WeekdayHour[Wd, H] > Most) and not (Wd * 24 + H in Taken) then
+        begin
+          Most := SV.WeekdayHour[Wd, H];
+          Best := Wd * 24 + H;
+        end;
+    if Best < 0 then
+      Exit;
+    Include(Taken, Best);
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + Format('%s %.2d:00-%.2d:00', [WEEKDAYS[Best div 24], Best mod 24, (Best + 1) mod 24]);
+  end;
+end;
+
+{ !activity: the whole week hour by hour (player time per server-clock hour, all-time) }
 procedure CmdActivity(E: TZSEngine; Slot: LongInt);
 const
   SHADES: array[1..6] of AnsiChar = ('.', ':', '+', '*', '#', '@');
-  DAYS: array[0..6] of AnsiString = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
   { Monday first, the way a calendar week reads }
   ORDER: array[0..6] of LongInt = (1, 2, 3, 4, 5, 6, 0);
 var
   Wd, H, k, Level, BestDay: LongInt;
   V, MaxV, Total, DayTotal, BestDayTotal: Int64;
-  TopWd, TopH: array[0..2] of LongInt;
-  TopV: array[0..2] of Int64;
   Line: AnsiString;
   SV: PServerRecords;
   SrvTmp: TServerRecords;
@@ -47,35 +76,12 @@ begin
   SV := SharedServerView(E, E.Cfg.MySQLShareServer, SrvTmp);
   MaxV := 0;
   Total := 0;
-  for k := 0 to 2 do
-  begin
-    TopWd[k] := -1;
-    TopH[k] := 0;
-    TopV[k] := 0;
-  end;
   for Wd := 0 to 6 do
     for H := 0 to 23 do
     begin
       V := SV^.WeekdayHour[Wd, H];
       Inc(Total, V);
       MaxV := Max(MaxV, V);
-      { the three busiest hours of the week, best first }
-      for k := 0 to 2 do
-        if V > TopV[k] then
-        begin
-          if k < 2 then
-          begin
-            TopV[2] := TopV[1]; TopWd[2] := TopWd[1]; TopH[2] := TopH[1];
-            if k = 0 then
-            begin
-              TopV[1] := TopV[0]; TopWd[1] := TopWd[0]; TopH[1] := TopH[0];
-            end;
-          end;
-          TopV[k] := V;
-          TopWd[k] := Wd;
-          TopH[k] := H;
-          Break;
-        end;
     end;
 
   if SV <> @E.DB.Server then
@@ -99,7 +105,7 @@ begin
   for k := 0 to 6 do
   begin
     Wd := ORDER[k];
-    Line := DAYS[Wd] + ' ';
+    Line := WEEKDAYS[Wd] + ' ';
     DayTotal := 0;
     for H := 0 to 23 do
     begin
@@ -125,29 +131,20 @@ begin
   end;
   Rule(E, Slot, LINE_W);
   Out(E, Slot, 'few . : + * # @ many    blank = nobody played    hours = server clock', CLR_HINT);
-  Line := '';
-  for k := 0 to 2 do
-    if TopWd[k] >= 0 then
-    begin
-      if Line <> '' then
-        Line := Line + ', ';
-      Line := Line + Format('%s %.2d:00-%.2d:00', [DAYS[TopWd[k]], TopH[k], (TopH[k] + 1) mod 24]);
-    end;
-  Out(E, Slot, 'Most players: ' + Line, CLR_OBJECTIVE);
-  Out(E, Slot, Format('Busiest day: %s (%d%% of all play time) | Total play time: %s', [DAYS[BestDay],
+  Out(E, Slot, 'Most players: ' + BusiestHours(SV^, 3), CLR_OBJECTIVE);
+  Out(E, Slot, Format('Busiest day: %s (%d%% of all play time) | Total play time: %s', [WEEKDAYS[BestDay],
     Round(BestDayTotal * 100.0 / Total), FormatDurationShort(Total)]), CLR_OBJECTIVE);
   Footer(E, Slot, LINE_W);
 end;
 
 procedure CmdServerStats(E: TZSEngine; Slot: LongInt);
 const
-  WEEKDAYS: array[0..6] of AnsiString = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
   { the bars of the 30-day benchmark }
   BAR_W = 60;
 var
-  k, j, Wd, H, Accounts, Today, Yesterday, D7, D14, D30, D90, D365, Returning, MvpIdx, TopIdx: LongInt;
-  TopKillSlot, TopDmgSlot, PeakHour, BestWd, BestWh, New7, Key7, DayNow, Ret2, Ret7, SinceDay, NewSince: LongInt;
-  Kills, Deaths, Selfs, Assists, Caps, TKs, Shots, Hits, Head, Body, Legs, Play, Visits, V, MaxHour, MaxWd: Int64;
+  k, j, H, Accounts, Today, Yesterday, D7, D14, D30, D90, D365, Returning, MvpIdx, TopIdx: LongInt;
+  TopKillSlot, TopDmgSlot, PeakHour, New7, Key7, DayNow, Ret2, Ret7, SinceDay, NewSince: LongInt;
+  Kills, Deaths, Selfs, Assists, Caps, TKs, Shots, Hits, Head, Body, Legs, Play, Visits, V, MaxHour: Int64;
   WHits, Matches, MapKills, MapMatches, HtfPoints: Int64;
   MvpPts: LongInt;
   WDmg, NowT, Delta, TodayStart, R: Double;
@@ -408,20 +405,9 @@ begin
   end
   else
     Out(E, Slot, '24h Peak: None', WHITE);
-  MaxWd := 0;
-  BestWd := 0;
-  BestWh := 0;
-  for Wd := 0 to 6 do
-    for H := 0 to 23 do
-      if SV^.WeekdayHour[Wd, H] > MaxWd then
-      begin
-        MaxWd := SV^.WeekdayHour[Wd, H];
-        BestWd := Wd;
-        BestWh := H;
-      end;
-  if MaxWd > 0 then
-    Out(E, Slot, Format('Busiest hour: %s %.2d:00-%.2d:00 (!activity) | Matches played: %s',
-      [WEEKDAYS[BestWd], BestWh, (BestWh + 1) mod 24, Num(Matches)]), WHITE)
+  Line := BusiestHours(SV^, 1);
+  if Line <> '' then
+    Out(E, Slot, Format('Busiest hour: %s (!activity) | Matches played: %s', [Line, Num(Matches)]), WHITE)
   else
     Out(E, Slot, 'Matches played: ' + Num(Matches), WHITE);
   { three names of up to 14 letters and how long ago ("(1234d ago)", "(yesterday)") fit the line }
@@ -509,7 +495,7 @@ begin
     Out(E, Slot, Format('... and %d older ones in logs/zitrostats/suspicious.log.', [E.Suspects.Count - SHOWN]), CLR_HINT);
 end;
 
-{ 7.14.0 (CMD-ZS-16): /zs_perf delta - the last minute of the engine (its samples once a second) }
+{ /zs_perf delta - the last minute of the engine (its samples once a second) }
 procedure CmdPerfDelta(E: TZSEngine; Slot: LongInt);
 var
   NewI, OldI: LongInt;
@@ -562,7 +548,7 @@ begin
     Out(E, Slot, 'storage: read-only, nothing is saved', CLR_WARN);
   if E.Service <> nil then
     Out(E, Slot, Format('service: %d password jobs waiting', [E.Service.PendingHashes]), CLR_HINT);
-  { [Bridges] (5.6) }
+  { [Bridges] }
   L := E.BridgeReport;
   while L <> '' do
   begin

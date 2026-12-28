@@ -5,15 +5,11 @@
 // JSON_EXTRACT, CAST, SUM and AVG). 7.8.0: the library writes how many each average was measured on beside it; an
 // older record without the count counts by its kills or hits.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/stats.php';
 
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $pdo->exec('CREATE TABLE zs_players (server_id INT, profile_id INT, steam TEXT, kills INT, hits INT, last_seen TEXT, data TEXT)');
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 function network(PDO $pdo, string $key, array $servers): ?float
 {
     $pdo->exec('DELETE FROM zs_players');

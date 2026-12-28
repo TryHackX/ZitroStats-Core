@@ -5,8 +5,6 @@
 // the server of that list, else the first climb server, whatever server the visitor came from.
 declare(strict_types=1);
 
-require_once __DIR__ . '/public.php';
-
 const START_MAPS = 12;
 
 function page_start(): void
@@ -24,7 +22,7 @@ function page_start(): void
     $steps = [
         [t('start_get'), '<p>' . h(t('start_get_text')) . '</p><p><a class="btn" href="https://store.steampowered.com/app/638490/Soldat/">' . site_icon('download') . h(t('start_get_link')) . '</a></p>'],
         [t('start_join'), ($address === '' ? '<p>' . h(t('start_join_list', server_name())) . '</p>'
-            : '<p class="server-join">' . copy_text_html($address, t('join_copy_address')) . '</p><p>' . h(t('start_join_text')) . '</p>')
+            : '<p class="server-join">' . join_address_html($address) . '</p><p>' . h(t('start_join_text')) . '</p>')
             . '<p>' . h(t('start_join_twice')) . '</p><p class="dim">' . h(t('start_join_map')) . '</p>'],
         [t('start_climb'), '<p>' . h(t('start_climb_text')) . '</p><p>' . h(t('start_reset')) . '</p>'],
     ];

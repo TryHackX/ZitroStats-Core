@@ -92,7 +92,7 @@ check($warning($st) === null && !isset($st['gaps']), 'no gaps: no warning');
 // the panel's side: its job list, the kinds and the words
 $query = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake_query.php');
 check(str_contains($query, "['rebuild', 'verify', 'gaps_ack', 'gaps_unack']"), 'af_job_add takes the two new kinds');
-$page = (string) file_get_contents(AFT_ROOT . '/website/pages/antifake.php');
+$page = aft_panel();
 check(str_contains($page, "preg_match('/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\$/D', \$upto)"), 'the panel checks the date it sends');
 check(str_contains($page, 'admin_reauth_guard()') && str_contains($page, "'af_gaps_ack_confirm'"), 'the form asks the password again and says what it does');
 echo "Gaps acceptance OK\n";

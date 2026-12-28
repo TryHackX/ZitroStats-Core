@@ -8,7 +8,7 @@ program test_identity;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_identity, zs_account_directory,
-  mysqlwire;
+  mysqlwire, zs_testkit;
 
 type
   TTestHost = class(TIdentityHost)
@@ -129,24 +129,12 @@ begin
 end;
 
 var
-  Failures: Integer = 0;
   Cfg: TZSConfig;
   DB: TStatsDB;
   Host: TTestHost;
   Id: TIdentityManager;
   Svc: TServiceThread;
   T: Double;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 procedure Advance(Seconds: Double);
 begin

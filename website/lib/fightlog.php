@@ -1,12 +1,12 @@
 <?php
-// 7.12.0 (KL-19, PLAN.md 9.10): the fight log on the website. The library writes one row a death of a player by a
+// the fight log on the website. The library writes one row a death of a player by a
 // player into zs_fights (the summary in columns, what !lastfight shows of it in the binary column detail, format 1),
 // its counters into zs_fight_state and what happened to an account since into zs_fight_accounts; the website reads
 // them on its own connection with SELECT only. fl_unpack() decodes the detail (the reference is FlUnpack of
 // source_dll/zs_fightlog.pas; tests/website/fixtures/fightlog holds records of the real packer). The rules of privacy:
 // a player whose owner hides the part "statistics" or "activity" of his profile is "a hidden player" without a name
 // or a link on every list, card and fight page, for every viewer - the owner and the admins too - because the lists
-// are cached for everybody (community_hidden_batch, WWW-39); his own card "Fights" goes from his profile for the
+// are cached for everybody (community_hidden_batch); his own card "Fights" goes from his profile for the
 // others. An account of an old fight follows zs_fight_accounts (merged, detached, a name removed on request); an
 // account that is gone keeps the stored name without a link. The log holds no address and no identifier of a
 // computer or of Steam.
@@ -15,7 +15,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/profile_hide.php';
 
 const FL_FORMAT = 1;
-const FL_ROW_COST = 400;           // bytes a row and its keys take beside its detail (the library's FL_ROW_COST, O-E9-06)
+const FL_ROW_COST = 400;           // bytes a row and its keys take beside its detail (the library's FL_ROW_COST)
 const FL_BUDGET_SHARE = 0.70;      // of MaxSizeMB the counted bytes may fill before the oldest fights go
 const FL_RATE = 120;               // requests a minute of one network on the pages of the fight log
 const FL_CACHE = 30;               // seconds a list is kept (the same for every viewer)
@@ -23,7 +23,7 @@ const FL_SUM_CACHE = 900;          // seconds the sums of the maps are kept
 const FL_LIST_ROWS = 30;           // a page of the server's list
 const FL_CARD_ROWS = 20;           // the card of a profile
 const FL_SERVER_CARD_ROWS = 5;     // the card of the server page
-const FL_WINDOW = 5000;            // fight numbers one filtered page of the server's list looks through at most (KL-23: < 30 ms at 2 million)
+const FL_WINDOW = 5000;            // fight numbers one filtered page of the server's list looks through at most
 const FL_CARD_SCAN = 300;          // fights of a player one filtered page of his card looks through at most
 const FL_CHOICES = 200;            // his newest fights the choices of the filters of his card come from
 const FL_CHAIN = 64;               // steps of a chain of merges followed (each one later than the one before)
@@ -32,18 +32,16 @@ const FL_NOTE_CHARS = 31;          // characters of a note of the HUD the game k
 const FL_TICKS = 60;               // ticks a second
 const FL_PX_PER_M = 14.0;          // pixels a metre, as Soldat shows the distance of a kill
 
-// the detail: kinds of events, players, weapons, zones (FLE_*, FL_WHO_*, FL_WEAPON_*, FLP_* of zs_fightlog.pas)
+// the detail: kinds of events, players, weapons, zones (FLE_*, FL_WHO_*, FL_WEAPON_*, FLP_* of zs_fightlog.pas). Stored
+// too, but nothing here asks for them: event 2 = a hit of the victim, player 255 = nobody, weapon 255 = the fists,
+// player flag 2 = of the victim's team, row kind 1 = killed by an enemy
 const FLE_TAKEN = 1;               // a hit on the victim
-const FLE_DEALT = 2;               // a hit of the victim
 const FLE_KILL = 3;                // the victim killed somebody
 const FLE_NOTE = 4;                // a note of his HUD: points, an assist, a feat
 const FL_WHO_OTHER = 254;          // a player past the 16th
-const FL_WHO_NONE = 255;
 const FL_WEAPON_NONE = 254;
-const FL_WEAPON_FISTS = 255;
 const FL_ZONE_NONE = 255;
 const FLP_BOT = 1;
-const FLP_MATE = 2;                // of the victim's team
 const FLP_KILLER = 4;
 const FLP_ASSIST = 8;
 // the flags of an event (LFF_* of zs_fight.pas)
@@ -62,7 +60,6 @@ const FLF_DIST_EST = 4;
 const FLF_ZONE_EST = 8;
 const FLF_VEST = 16;
 const FLF_BOTS = 32;
-const FLK_ENEMY = 1;
 const FLK_TEAM = 2;
 const FLK_LEFT = 5;
 // Soldat's weapon numbers and the names of lib/stats.php (WEAPON_NAMES); 52 is the cluster, 53 the thrown knife
@@ -158,7 +155,7 @@ function fl_used_mb(array $s): float
     return ((int) $s['bytes'] + (int) $s['fights'] * FL_ROW_COST) / 1048576;
 }
 
-// ---------------- 7.15.0: the fights of a map, in sum (IDEA-09, IDEA-10) ----------------
+// ---------------- the fights of a map, in sum ----------------
 
 const FL_SUM_WINDOW = 50000;        // the newest fights of the server a sum reads (the primary key, no scan of all)
 const FL_SUM_MIN = 20;              // fewer fights than this show no distribution
@@ -284,7 +281,7 @@ function fl_account_ops(int $sid): array
     return $memo[$sid];
 }
 
-// The account an account of fight $fight is today (FL-E9 3.4): [account, how] - 'ok' (the account, maybe merged
+// The account an account of fight $fight is today: [account, how] - 'ok' (the account, maybe merged
 // into another one), 'none' (written without an account or a bot; a negative number is an account detached by a
 // reset), 'gone' (detached by a reset: the stored name, no link), 'removed' (the name removed on request: "deleted
 // player"), 'unresolved' (the chain is longer than FL_CHAIN or the list of operations stops short: no link). A row
@@ -344,7 +341,7 @@ function fl_account_states(int $sid, array $ids): array
 // A person of a fight as the pages show him: name (the stored one; '' for a hidden or a removed player - the words
 // come at the drawing, fl_name, so a cached list holds no language), id (the profile to link, 0 = no link), kind:
 // player, hidden, removed, bot, none (without an account, or one that is gone). A player without a name and without
-// a profile to link is a removed one: the procedure "forgetting an account" (INSTALL.md, DOC-08) leaves account 0 and
+// a profile to link is a removed one: the procedure "forgetting an account" (INSTALL.md) leaves account 0 and
 // an empty name in the columns of the fights he won; the game never writes an empty name itself.
 function fl_person(string $how, int $id, string $name, array $states, bool $bot = false): array
 {

@@ -4,13 +4,9 @@
 // since, and also when the thing was removed since - by its author within the allowed time or by the moderation -
 // so the moderation still reads what was reported. No database: the reports are rows given here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/content_reports.php';
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 $report = static fn(int $id, string $snapshot): array => ['id' => $id, 'snapshot' => $snapshot, 'snapshot_format' => 'plain', 'created' => 1700000000 + $id];
 // newest first, as reports_card reads them
 $reports = [$report(3, 'edited words'), $report(2, 'edited words'), $report(1, 'the first words')];

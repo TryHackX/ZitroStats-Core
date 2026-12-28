@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// p=messages (7.6.0): the private messages of the signed-in member, in the frame of its account: the conversations
+// p=messages: the private messages of the signed-in member, in the frame of its account: the conversations
 // (Inbox, Archive, Trash, a search) at the left, the open conversation or a new one at the right (lib/messages.php).
 // Without JavaScript every operation is a form that comes back here; assets/social.js sends them with fetch, asks for
 // the new messages every pm_live seconds while a conversation is open and shown, says "is writing", refreshes the
@@ -59,7 +59,7 @@ function page_messages(): void
     echo '<h1>' . site_icon('messages') . h(t('pm_title')) . '</h1>';
     messages_undo_note($st);
     $open = $st['new'] || $target !== null;
-    echo '<div class="pm' . ($open ? ' pm-open' : '') . '" data-pm data-pm-view="' . h($st['view']) . '" data-pm-live="' . (int) community_set('pm_live') . '"'
+    echo '<div class="pm' . ($open ? ' pm-open' : '') . '" data-pm data-pm-live="' . (int) community_set('pm_live') . '"'
         . ' data-pm-stamp="' . ($mid > 0 ? pm_stamp($mid) : 0) . '" data-pm-url="' . h(messages_url()) . '">';
     echo messages_side($mid, $st, $thread);
     if ($st['new']) echo messages_new_pane($mid, $st);
@@ -141,7 +141,7 @@ function messages_side(int $mid, array $st, ?array $thread): string
     $counts = $mid > 0 ? pm_box_counts($mid) : ['inbox'=>0, 'archive'=>0, 'trash'=>0, 'unread_inbox'=>0, 'unread_archive'=>0];
     $out = '<section class="pm-side card" aria-label="' . h(t('pm_conversations')) . '"><div class="pm-side-top">'
         . '<a class="btn primary pm-new" href="' . h(messages_url(['new'=>'1'])) . '">' . site_icon('write') . h(t('pm_new')) . '</a>'
-        // 7.6.0: the sounds of the account (pages/sounds.php), lit while the member hears them
+        // the sounds of the account (pages/sounds.php), lit while the member hears them
         . (sounds_on() ? '<a class="btn pm-sound' . (sound_client_config() !== null ? ' on' : '') . '" href="' . h(url(['p'=>'account', 'tab'=>'sounds']))
             . '" aria-label="' . h(t('snd_settings')) . '" data-tip="' . h(t('snd_settings')) . '">' . site_icon(sound_client_config() !== null ? 'volume' : 'sound_off')
             . '</a>' : '') . '</div>';
@@ -179,7 +179,7 @@ function messages_list_html(int $mid, array $st, int $current = 0): string
     if ($mid <= 0) return '<p class="pm-list-none">' . h(t('pm_list_none_' . $st['view'])) . '</p>';
     $ids = $st['pmq'] !== '' ? pm_search_ids($mid, $st['view'], $st['pmq'], $st['deep']) : null;
     $per = PM_LIST * $st['lp'];
-    [$rows, $more] = pm_list($mid, $st['view'], 0, $per, $ids);
+    [$rows, $more] = pm_list($mid, $st['view'], $per, $ids);
     if (!$rows) return '<p class="pm-list-none">' . h(t($st['pmq'] !== '' ? 'pm_found_none' : 'pm_list_none_' . $st['view'])) . '</p>';
     $cards = people_cards(array_column($rows, 'other'));
     $out = '<ul class="pm-list">';
@@ -223,7 +223,7 @@ function messages_item(array $r, int $mid, array $st, array $card, bool $on): st
 function messages_op_form(string $op, int $tid, string $back, string $icon, string $words, int $upto = 0, bool $iconOnly = false): string
 {
     $confirm = $op === 'purge' ? t('pm_purge_q') : '';
-    return '<form method="post" class="pm-op" action="' . h(messages_url()) . '" data-pm-op="' . $op . '"' . ($confirm !== '' ? ' data-soc-confirm="' . h($confirm) . '"' : '') . '>'
+    return '<form method="post" class="pm-op" action="' . h(messages_url()) . '"' . ($confirm !== '' ? ' data-soc-confirm="' . h($confirm) . '"' : '') . '>'
         . csrf_field() . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="t" value="' . $tid . '"><input type="hidden" name="back" value="' . h($back) . '">'
         . ($upto > 0 ? '<input type="hidden" name="upto" value="' . $upto . '">' : '')
         . '<button type="submit" class="' . ($iconOnly ? 'pm-op-btn' : 'btn small') . ($op === 'purge' ? ' bad-text' : '') . '"' . ($iconOnly ? ' aria-label="' . h($words) . '" data-tip="' . h($words) . '"' : '') . '>'
@@ -245,8 +245,7 @@ function messages_conversation(?array $me, array $target, array $st): string
     $back = messages_back($st);
     $listHref = messages_url(messages_query($st, ['with'=>null, 'profile'=>null, 'part'=>null, 'before'=>null]));
     $out = '<section class="pm-main card" aria-label="' . h(t('pm_with', $card['name'])) . '" data-pm-main data-pm-with="' . $oid . '"'
-        . ($target['profile'] !== null ? ' data-pm-profile="' . $target['profile'][0] . ':' . $target['profile'][1] . '"' : '') . ' data-pm-thread="' . (int) ($t['id'] ?? 0) . '"'
-        . ' data-pm-part="' . $part . '" data-pm-name="' . h($card['name']) . '"' . (!empty($st['marked']) ? ' data-pm-marked' : '')
+        . ' data-pm-thread="' . (int) ($t['id'] ?? 0) . '" data-pm-part="' . $part . '"' . (!empty($st['marked']) ? ' data-pm-marked' : '')
         . ((bool) community_set('pm_typing') ? ' data-pm-typing-on' : '') . '>';
     $out .= '<header class="pm-head"><a class="pm-back" href="' . h($listHref) . '" aria-label="' . h(t('pm_back')) . '">' . site_icon('back') . '<span>' . h(t('pm_title')) . '</span></a>'
         . people_avatar($card, 'pm-head-av') . '<div class="pm-head-who">' . people_name_html($card, false) . '</div><div class="pm-head-ops">';
@@ -338,7 +337,7 @@ function messages_bubbles(array $rows, int $mid, int $readUpto, ?array $prev = n
             . ($removed ? '<p class="pm-removed">' . site_icon('block') . h(t('pm_removed')) . '</p>' : rt_render((string) $m['body'], (string) $m['format'])) . '</div>';
         $meta = '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $at) . '">' . h(date('H:i', $at)) . '</time>';
         if ($mine && (int) $m['id'] === $readUpto) $meta .= '<span class="pm-seen">' . site_icon('read') . h(t('pm_seen')) . '</span>';
-        if (!$mine && !$removed && function_exists('reports_on') && reports_on('message')) $meta .= reports_button('message', (int) $m['id']);
+        if (!$mine && !$removed && reports_on('message')) $meta .= reports_button('message', (int) $m['id']);
         $out .= '<div class="pm-meta">' . $meta . '</div></div>';
         $prev = $m;
     }
@@ -497,7 +496,7 @@ function messages_json(string $f): void
     // the background asks often: the session is closed at once (nothing here writes it)
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     $status = 200;
-    // 7.7.0 (audit WWW-13): the messages switched off say so ('off'): the script stops asking. Any other 503 (the
+    // the messages switched off say so ('off'): the script stops asking. Any other 503 (the
     // database away a moment, too busy) passes, and the script asks again later.
     $off = false;
     try {
@@ -520,7 +519,7 @@ function messages_json(string $f): void
                 $theirs = count(array_filter($rows, static fn(array $m): bool => (int) $m['sender_id'] !== $mid));
                 $out += ['thread'=>(int) $t['id'], 'html'=>$rows ? messages_bubbles($rows, $mid, $read, $prev) : '', 'last'=>$rows ? (int) end($rows)['id'] : $after,
                     'theirs'=>$theirs, 'read'=>$read, 'typing'=>pm_typing_other($t, $mid)];
-                // 7.6.0: which sound a new message of the open conversation plays, and the id of the newest one (the
+                // which sound a new message of the open conversation plays, and the id of the newest one (the
                 // browser plays it once: lib/sounds.php sound_pulse_counts)
                 if ($theirs > 0) {
                     $out['friend'] = people_are_friends($mid, (int) $st['with']);

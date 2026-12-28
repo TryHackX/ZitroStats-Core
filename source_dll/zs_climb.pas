@@ -85,7 +85,7 @@ type
     procedure Clear;
     { the records read from the files; St keeps none of them afterwards }
     procedure TakeState(var St: TStoreState);
-    { 7.7.0: every climb time and run copied into St (SqlStart keeps them through the shared state) }
+    { every climb time and run copied into St (SqlStart keeps them through the shared state) }
     procedure CopyToState(var St: TStoreState);
     { the records of accounts that are gone }
     function DropOrphans(Exists: TClimbAccountFunc): LongInt;
@@ -104,15 +104,13 @@ type
     { the record at Place changed: it goes into the journal; Ranking = its best time or status
       changed, so the boards change too }
     procedure Touch(Place: LongInt; Ranking: Boolean = False);
-    procedure Remove(Place: LongInt);
     { Exists: an heir of a coop run must still have an account (an inactive squad removed one by one) }
     procedure RemoveAccount(AccountId: LongInt; Exists: TClimbAccountFunc = nil);
     { what goes with the accounts of Goes (by their numbers): the runs and the records of the maps, whatever the mode }
     procedure CountLoss(const Goes: array of Boolean; Exists: TClimbAccountFunc; out Runs, Records: LongInt);
     { the account finished a climb map or has a run (an account that only climbs is no short visit) }
     function HasAccount(AccountId: LongInt): Boolean;
-    procedure RemoveMap(const MapName: AnsiString);
-    { 7.5.0: the records of the map with attempts only (no time, no approved time, no finish, no saved run of
+    { the records of the map with attempts only (no time, no approved time, no finish, no saved run of
       the account there) go - a reset of the map's statistics; the number gone }
     function RemoveIdle(const MapName: AnsiString): LongInt;
     { the records of SrcId go to DstId: the better time stays, the counters add up }
@@ -139,7 +137,7 @@ type
     { the run gets the next number (R.RunId) and is kept; the number is the result }
     function AddRun(var R: TClimbRunRec): LongInt;
     procedure TouchRun(RunId: LongInt);
-    { 7.8.1: a file of the run came after the run went to the SQL mirror (its demo, cut once the map changed):
+    { a file of the run came after the run went to the SQL mirror (its demo, cut once the map changed):
       a new revision only, so the mirror's next pass takes the run with the file }
     procedure RunFilesChanged(RunId: LongInt);
     procedure RemoveRun(RunId: LongInt);
@@ -164,8 +162,8 @@ type
     function SnapshotStep(W: TStoreWriter; var Budget: LongInt): Boolean;
   end;
 
-{ A ranks before B on a board: a time that counts, the shorter one, the one set earlier }
 function SuggestedClimbTier(Triers: LongInt; RunsPerFinish: Double): LongInt;
+{ A ranks before B on a board: a time that counts, the shorter one, the one set earlier }
 function ClimbBetter(const A, B: TClimbTime): Boolean;
 { a time on a board: approved or waiting for the review (shown with a mark), never a rejected one }
 function ClimbCounts(const R: TClimbTime): Boolean;
@@ -328,7 +326,7 @@ begin
   FDirtyCount := 0;
   FGone := nil;
   FGoneCount := 0;
-  { 7.5.0: the replays of runs removed before a restore stay: the restored state may have them again }
+  { the replays of runs removed before a restore stay: the restored state may have them again }
   FRemoved := nil;
   FSnapPos := 0;
   Inc(FVersion);
@@ -406,7 +404,7 @@ begin
   MapList(R.MapName, True).Add(Result);
 end;
 
-{ 7.7.0: a copy of every climb time and run into St (Engine = mysql: the shared state replaces the rest, the
+{ a copy of every climb time and run into St (Engine = mysql: the shared state replaces the rest, the
   climb is this server's own). The squads are copies of their own: the numbers in St may change. }
 procedure TClimbTable.CopyToState(var St: TStoreState);
 var
@@ -555,11 +553,6 @@ begin
   Inc(FVersion);
 end;
 
-procedure TClimbTable.Remove(Place: LongInt);
-begin
-  Release(Place, True);
-end;
-
 procedure TClimbTable.RemoveAccount(AccountId: LongInt; Exists: TClimbAccountFunc);
 var
   i, k, Heir, Place: LongInt;
@@ -577,7 +570,7 @@ begin
     begin
       { a coop run belongs to its squad - the other members keep it as their time (BestRun). It goes to
         one of them (the first whose best it is, else the first other member) instead of leaving their times
-        pointing at a run that is gone. A run of one account goes with it, as before. }
+        pointing at a run that is gone. A run of one account goes with it. }
       Heir := -1;
       if FRuns[i].Mode = CLIMB_COOP then
         for k := 0 to High(FRuns[i].Squad) do
@@ -658,16 +651,6 @@ begin
   for i := 0 to FRunCount - 1 do
     if (FRuns[i].RunId <> 0) and (FRuns[i].AccountId = AccountId) then
       Exit(True);
-end;
-
-procedure TClimbTable.RemoveMap(const MapName: AnsiString);
-var
-  Recs: TIntArray;
-  k: LongInt;
-begin
-  Recs := OfMap(MapName);
-  for k := 0 to High(Recs) do
-    Release(Recs[k], True);
 end;
 
 function TClimbTable.RemoveIdle(const MapName: AnsiString): LongInt;
@@ -900,8 +883,8 @@ begin
   SetLength(Result, n);
   if n < 2 then
     Exit;
-  { 7.7.0: a merge sort, n log n (the insertion before it took 0.1 s on the engine's thread for a map of
-    10000 climbers). ClimbBetter is a total order - time, date, account - so the board is the same. }
+  { a merge sort, n log n: a map may have 10000 climbers and this runs on the engine's thread. ClimbBetter is a
+    total order - time, date, account - so any sort gives the same board. }
   SetLength(Tmp, n);
   Width := 1;
   while Width < n do

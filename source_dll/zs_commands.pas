@@ -80,13 +80,13 @@ type
     Longest: Single;
     Reloads, ReloadsManual, RoundsDropped, ReloadsDone, ReloadsCut, ReloadDeaths, ReloadTimed,
       ReloadTicks, ReloadNormTicks, ReloadEnds, ReloadDoneMille, ReloadDeathMille, ReloadTicksAll: Int64;
-    { [Bridges] (5.6): the hits' distances (metres) and the ticks their bullets and the lethal ones flew,
+    { [Bridges]: the hits' distances (metres) and the ticks their bullets and the lethal ones flew,
       added up, and the longest hit }
     HitDistSum: Double;
     HitDistCount: Int64;
     LongestHit: Single;
     HitAirTicks, HitAirCount, KillAirTicks, KillAirCount: Int64;
-    { 7.7.0: one account's own kill distances and times to kill (Own: the totals are one account's, as
+    { one account's own kill distances and times to kill (Own: the totals are one account's, as
       !wep shows them - the server's come from TWeaponGlobal) }
     Own: Boolean;
     KillDistSum: Double;
@@ -167,7 +167,7 @@ const
   QK_PMATCHUP = 20;
   QK_MAPMATCHUP = 21;
   QK_MAPWEAPONS = 22;
-  { the times of a climb map (zs_cmd_climb.inc): Query = mode|map }
+  { the times of a climb map (zs_cmd_climb_times.inc): Query = mode|map }
   QK_CLIMBTOP = 23;
   { the climb runs that wait for a check (admins) }
   QK_CLIMBPENDING = 24;
@@ -183,7 +183,7 @@ const
   { the map lists of the website (zs_cmd_maplists.inc): Query = the text of !lists, the number of !list }
   QK_WEBLISTS = 31;
   QK_WEBLIST = 32;
-  { the maps of the list that give points on a climb server (!rankedmaps, 7.5.0) }
+  { the maps of the list that give points on a climb server (!rankedmaps) }
   QK_RANKEDMAPS = 33;
   { the day, the week, the month by metrics (Query = which|metrics) and a season (Query = [#season] metrics) }
   QK_TOPPERIODBY = 34;
@@ -191,8 +191,8 @@ const
   { a page of !zitro (zs_cmd_help.inc): Query = all, or the words searched for }
   QK_HELP = 36;
 
-  { 7.9.0 (audit CMD-12): the lists and the cards of combat - a climb server that does not count combat answers them
-    with one line instead of their zeros: every name of their branches in ExecuteCommand (review PP-02: test_climb
+  { the lists and the cards of combat - a climb server that does not count combat answers them
+    with one line instead of their zeros: every name of their branches in ExecuteCommand (test_climb
     asks each of them); the team balance answers for itself (CmdBalance) }
   COMBAT_ONLY_COMMANDS = ' rambo ramboi spree spreei pm pointmatch allweapons allweaponsi weapons weaponsi allweaponsby ' +
     'allweaponsbyi weaponsby weaponsbyi wep wepi weapon weaponi serverweapons serverweaps serverweps serverweap ' +
@@ -550,8 +550,7 @@ begin
   Result := Max(1, (Items + PerPage - 1) div PerPage);
 end;
 
-{ what applies to the current mode, '' for a cell that is left out (CellRows) }
-{ [Bridges] (5.6): the accuracy by how the shooter stood when he fired; '' when nothing was counted
+{ [Bridges]: the accuracy by how the shooter stood when he fired; '' when nothing was counted
   that way yet (the hook and the memory reading were never on) }
 function StanceAccText(const Shots, Hits: array of LongInt): AnsiString;
 var
@@ -577,6 +576,7 @@ begin
   end;
 end;
 
+{ what applies to the current mode, '' for a cell that is left out (CellRows) }
 function IfText(Cond: Boolean; const Text: AnsiString): AnsiString;
 begin
   if Cond then
@@ -595,7 +595,7 @@ begin
     Result := Copy(S, 1, Max(0, MaxLen - 3)) + '...';
 end;
 
-{ [Bridges] (5.6): the hits and kills measured from where and when their bullet was made. Metres, '-'
+{ [Bridges]: the hits and kills measured from where and when their bullet was made. Metres, '-'
   for none; an average of metres or of ticks (in seconds), '-' without a count }
 function MetersText(M: Single): AnsiString;
 begin
@@ -1036,7 +1036,7 @@ begin
       Exit(S);
 end;
 
-{ 7.9.0 (audit CMD-16, CMD-27): why the own account is not there - the console has none, a player who just joined is
+{ why the own account is not there - the console has none, a player who just joined is
   still being identified; NotFound says so instead of "Player not found" }
 var
   OwnRefusal: AnsiString = '';
@@ -1069,7 +1069,7 @@ var
   { why the last IndexAtRank gave nobody: no position, or one past the end; NotFound says it }
   RankRefusal: AnsiString = '';
 
-{ 7.9.0 (review PP-07): the size of a ranking an "i" command went past - nobody in it yet, 1 place, n places }
+{ the size of a ranking an "i" command went past - nobody in it yet, 1 place, n places }
 function RankSizeText(const Ranking: AnsiString; Count: LongInt): AnsiString;
 begin
   if Count <= 0 then
@@ -1114,7 +1114,7 @@ begin
   end
   else
     Count := E.DB.Ranks[RANK_POINTS].Count;
-  { 7.9.0 (audit CMD-27, review PP-07): a place past the end - of an empty ranking too - says its size }
+  { a place past the end - of an empty ranking too - says its size }
   if Place > Count then
   begin
     RankRefusal := RankSizeText('ranking', Count);
@@ -1145,7 +1145,7 @@ begin
     Result := '-';
 end;
 
-{ 7.9.0 (audit CMD-03, CMD-04): a climb server that does not count combat ranks its players by the climb points
+{ a climb server that does not count combat ranks its players by the climb points
   (PURE, !climbtop), as its website does: the lists, the places and the "i" commands use that ranking there }
 function ClimbRanking(E: TZSEngine): Boolean;
 begin
@@ -1183,7 +1183,7 @@ begin
     Result := '-';
 end;
 
-{ 7.9.0 (review U-01): the places on !climbtop (PURE) of a few accounts - the players of !topo, the rows of a page of
+{ the places on !climbtop (PURE) of a few accounts - the players of !topo, the rows of a page of
   !zs_search; 0 for one without points - by one pass over the accounts, each read once and compared with every account
   asked for: the places ClimbAccountRank gives one by one, at the cost of one of them (sorting every account, as
   ClimbRankOrder does, costs more than that for the few of a list) }
@@ -1230,7 +1230,7 @@ begin
     end;
 end;
 
-{ 7.9.0 (audit CMD-11): the achievements a server lists - those that can be earned there (on a climb server that does
+{ the achievements a server lists - those that can be earned there (on a climb server that does
   not count combat the climb ones) and every one the account has anyway - and their number for an account (nil: the
   ones that can be earned) }
 function AchListed(E: TZSEngine; Id: LongInt; P: PPlayerProfile): Boolean;
@@ -1248,7 +1248,7 @@ begin
       Inc(Result);
 end;
 
-{ 7.9.0 (audit CMD-19): a whole number, also below 1 ("0", "-1"): a page or a place of a list, never a name }
+{ a whole number, also below 1 ("0", "-1"): a page or a place of a list, never a name }
 function IsWholeNumber(const S: AnsiString): Boolean;
 begin
   if (S <> '') and (S[1] = '-') then
@@ -1269,7 +1269,7 @@ end;
 
 function ProfileIndexAtRank(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt; forward;
 
-{ 7.9.0 (audit CMD-04, review U-02): the account at the place an "i" command names - every one of them - on the
+{ the account at the place an "i" command names - every one of them - on the
   ranking !toppoints and !topi show: the PURE climb ranking (!climbtop) on a climb server that does not count combat,
   else the ranking of the points }
 function PositionIndex(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt;
@@ -1331,7 +1331,7 @@ begin
     FindRefused := False;
     Exit;
   end;
-  { 7.9.0: the own account of the console, or of a player still being identified }
+  { the own account of the console, or of a player still being identified }
   if OwnRefusal <> '' then
   begin
     Out(E, Slot, OwnRefusal, CLR_WARN);
@@ -1741,7 +1741,7 @@ begin
   { IP, HWID and SteamID of the admin search only while the caller still is an admin }
   if (St^.LastQueryKind = QK_SEARCH_ADMIN) and not Admin then
     St^.LastQueryKind := QK_SEARCH;
-  { 7.7.0: the list of the runs that wait for a check is the admins' - a page of it only while the caller
+  { the list of the runs that wait for a check is the admins' - a page of it only while the caller
     still is one (the right may have been taken away since the list was opened) }
   if (St^.LastQueryKind = QK_CLIMBPENDING) and not Admin then
   begin

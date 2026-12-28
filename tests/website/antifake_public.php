@@ -31,7 +31,7 @@ foreach ($public as $f) {
         check(!str_contains($code($f), $viewer), "$f does not depend on the viewer ($viewer)");
     }
 }
-$card = $code('pages/public.php');
+$card = $code('pages/server.php');
 $card = substr($card, (int) strpos($card, 'function server_visitors_card'), 600);
 check(str_contains($card, "require_once __DIR__ . '/../lib/antifake_public.php'") && !str_contains($card, 'af_db(') && !str_contains($card, 'af_cfg('),
     'the card of the server page loads only the public library');
@@ -47,7 +47,7 @@ foreach ($tables as [, $table, $body]) {
     check(array_diff($cols[1], $allowed[$table]) === [], "$table has only " . implode(', ', $allowed[$table]));
 }
 // no lock of the games' tables, no write of them, no request data in SQL (SEC-03)
-$all = array_merge($public, ['lib/antifake.php', 'lib/antifake_index.php', 'lib/antifake_query.php', 'lib/antifake_codec.php', 'pages/antifake.php', 'tools/antifake-worker.php']);
+$all = array_merge($public, ['lib/antifake.php', 'lib/antifake_index.php', 'lib/antifake_check.php', 'lib/antifake_query.php', 'lib/antifake_codec.php', 'tools/antifake-worker.php'], AFT_PANEL);
 foreach ($all as $f) {
     $c = $code($f);
     check(!preg_match('/FOR\s+UPDATE|LOCK\s+IN\s+SHARE\s+MODE|LOCK\s+TABLES/i', $c), "$f locks nothing");

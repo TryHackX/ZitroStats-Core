@@ -1,11 +1,11 @@
 <?php
-// 7.10.0: "Last visitors" for everybody (PLAN.md 8.1, WWW-30): the public set the background worker keeps in the
+// "Last visitors" for everybody: the public set the background worker keeps in the
 // website's database (zs_afpub_*), read on the website's own connection db(), never on the panel's. It holds no
 // address, place, country, flag of a connection, computer, Steam account, AntiFake number or old name, and the list
 // leaves out every account whose any matched profile (Steam, computer or only the name) belongs to someone who hides
 // the part "activity" of the profile - for every viewer, the owner and the admins too (community_hidden_batch). The
 // cache (60 s) holds only the list already filtered. Shown only while the worker says it may be (zs_afpub_state
-// visitors: the switch and the settings of the game, PLAN.md 8.4) and the switch of the site is on.
+// visitors: the switch and the settings of the game) and the switch of the site is on.
 declare(strict_types=1);
 
 require_once __DIR__ . '/profile_hide.php';
@@ -188,8 +188,9 @@ function afpub_unix(string $dt): ?int
 }
 
 // The servers of a visit as their names (AntiFake 2.2.0 marks visits; MysqlServerId = the bit): the ZitroStats servers
-// the map of the panel gives that AntiFake server - the worker publishes the map (zs_afpub_state 'map', 7.11.0, audit M1
-// Q-A3); before it, the ZitroStats server whose number is the bit. An AntiFake server no ZitroStats server maps: #N.
+// the map of the panel gives that AntiFake server - the worker publishes the map (zs_afpub_state
+// 'map'); while there is none, the ZitroStats server whose number is the bit. An AntiFake server no ZitroStats server
+// maps: #N.
 function afpub_server_names(int $mask): array
 {
     $names = [];
@@ -204,7 +205,7 @@ function afpub_server_names(int $mask): array
     return array_values(array_unique($names));
 }
 
-// the map the worker published: ZitroStats server => AntiFake server, null before a worker of 7.11.0
+// the map the worker published: ZitroStats server => AntiFake server, null while it has published none
 function afpub_map(): ?array
 {
     static $map = false;
@@ -250,7 +251,7 @@ function afpub_card(): string
         . '<p class="dim small">' . h(t('af_pub_note')) . ' <a href="' . h(url(['p' => 'visitors'])) . '">' . h(t('af_pub_all')) . '</a></p></section>';
 }
 
-// ---------------- "My AntiFake data" (7.11.0, WWW-32, PLAN.md 8.3) ----------------
+// ---------------- "My AntiFake data" ----------------
 // Off by default. The page never opens a connection of AntiFake: it inserts an ask (the person's key and the profiles
 // of the sign-in) and shows the answer the worker prepares for 10 minutes - only the accounts linked to those profiles
 // by Steam, only the parts the game lets the player see of himself, the addresses masked.
@@ -295,7 +296,7 @@ function afpub_own_ask(?array $user, ?array $viewer): string
 }
 
 // The profiles of the sign-in for an ask: "server:profile,...", 20 at most and whole entries only within the 255
-// characters of zs_afpub_own_asks.profiles - a value cut by the column would name another profile (audit M2, AM2-06)
+// characters of zs_afpub_own_asks.profiles - a value cut by the column would name another profile
 function afpub_own_profiles(array $user): string
 {
     $out = [];

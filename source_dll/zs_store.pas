@@ -45,17 +45,17 @@ const
   { a climb run that set a personal best (the review of records) and its removal: its number }
   REC_CLIMB_RUN = 12;
   REC_DEL_CLIMB_RUN = 13;
-  { 7.5.0: an archived season removed (the website's season tools): its number (4 bytes). Builds
+  { an archived season removed (the website's season tools): its number (4 bytes). Builds
     before 7.5.0 skip it, as every record they do not know. }
   REC_DEL_SEASON = 14;
-  { 7.5.0, mysql-primary only: the first record of the batch of a restored backup. Every record of
+  { mysql-primary only: the first record of the batch of a restored backup. Every record of
     this server in zs_game_records goes, in the same transaction as the records after it (the whole
     restored state). It never goes into a file. }
   REC_REPLACE_ALL = 15;
   REC_END = 255;
 
-  { 7.5.0: the backups expire after [Database] BackupDays, but the newest ones of each kind always
-    stay (a quiet month must not leave no backup at all) }
+  { the backups expire after [Database] BackupDays, but the newest ones, the automatic ones counted, and the
+    newest copies of settings.ini always stay (a quiet month must not leave no backup at all) }
   BACKUP_KEEP_NEWEST = 5;
 
   STORE_FORMAT = 9;
@@ -210,6 +210,7 @@ type
     FJournalBytes: Int64;
     procedure PushSnapshotChunk;
     procedure JournalFrame(RecType: Byte; const Payload: AnsiString);
+    procedure JournalId(RecType: Byte; Id: LongInt);
     procedure PushJournal;
   public
     { mysql-primary: the journal goes to the queue of the database, not into a file; what changes while a snapshot is
@@ -244,7 +245,7 @@ type
     property Generation: LongWord read FGen;
     property SnapshotActive: Boolean read FSnapActive;
     property JournalBytes: Int64 read FJournalBytes;
-    property PendingJournal: LongInt read FJLen;
+    property PendingJournal: LongInt read FJLen;   { tests only }
   end;
 
 function NewJob(Kind: TStoreJobKind; Gen: LongWord = 0; Tag: LongInt = 0): TStoreJob;
@@ -261,15 +262,15 @@ function FrameRecord(RecType: Byte; const Payload: AnsiString): AnsiString;
 function ListBackups(const BackupDir: AnsiString): TStringList;
 { the store format of a file whose header is sound and of this kind, -1 otherwise }
 function ReadHeaderFormat(const Path: AnsiString; Magic: LongWord): LongInt;
-{ 7.5.0: the date in the name of a backup, of a copy of settings.ini or of a trash folder
+{ the date in the name of a backup, of a copy of settings.ini or of a trash folder
   (zitrostats-yyyymmdd-hhnnss-..., settings-yyyymmdd-hhnnss..., trash-zitrostats-...) }
 function BackupNameTime(const Name: AnsiString; out T: TDateTime): Boolean;
-{ 7.5.0: the backups (not -auto: those rotate by BackupKeep), the copies of settings.ini and the
+{ the backups (not -auto: those rotate by BackupKeep), the copies of settings.ini and the
   trash folders of removed replays older than Days go, but never the BACKUP_KEEP_NEWEST newest
   backups or copies; the empty journals moved aside in DataDir (*.old, a header only) go after Days
   too. Days <= 0: nothing goes. The names that went, separated by ", " ('' = none). }
 function ExpireBackups(const BackupDir, DataDir: AnsiString; Days: LongInt; NowT: TDateTime): AnsiString;
-{ 7.5.0: the backups for the website (zs_server.backups), newest first, at most 100, as a JSON object:
+{ the backups for the website (zs_server.backups), newest first, at most 100, as a JSON object:
   "days" (BackupDays), Extra (more members, '' = none) and "list" - each with name, kind (auto, before,
   manual, settings, other), op (what a before-* backup came before), bytes, time, expires (null: never,
   or kept among the newest), ok (this build can restore it: a snapshot of STORE_FORMAT) and trash (the
@@ -669,17 +670,6 @@ end;
 
 function BackupListJson(const BackupDir: AnsiString; Days: LongInt; const Extra: AnsiString): AnsiString;
 
-  function Iso(T: TDateTime): AnsiString;
-  var
-    Y, Mo, D, H, Mi, S, Ms: Word;
-  begin
-    if T <= 0 then
-      Exit('null');
-    DecodeDate(T, Y, Mo, D);
-    DecodeTime(T, H, Mi, S, Ms);
-    Result := Format('"%.4d-%.2d-%.2dT%.2d:%.2d:%.2d"', [Y, Mo, D, H, Mi, S]);
-  end;
-
   function TrashFiles(const Base: AnsiString): LongInt;
   var
     SR: TSearchRec;
@@ -738,12 +728,12 @@ function BackupListJson(const BackupDir: AnsiString; Days: LongInt; const Extra:
       if Result <> '' then
         Result := Result + ', ';
       Result := Result + '{"name": ' + JsonStr(Name) + ', "kind": "' + Kind + '", "op": ' + JsonStr(Op) +
-        ', "bytes": ' + IntToStr(FileSizeOf(StorePath(BackupDir, Name))) + ', "time": ' + Iso(T) + ', "expires": ';
+        ', "bytes": ' + IntToStr(FileSizeOf(StorePath(BackupDir, Name))) + ', "time": ' + JsonTime(T) + ', "expires": ';
       { -auto: rotated by BackupKeep }
       if (Days <= 0) or (Kind = 'auto') or (T <= 0) or (k >= L.Count - BACKUP_KEEP_NEWEST) then
         Result := Result + 'null'
       else
-        Result := Result + Iso(T + Days);
+        Result := Result + JsonTime(T + Days);
       Result := Result + ', "ok": ' + BoolToStr(Ok, 'true', 'false');
       if IsZ then
         Result := Result + ', "trash": ' + IntToStr(TrashFiles(Base));
@@ -1530,13 +1520,7 @@ begin
       Continue;
     end;
     ClearStoreState(St);
-    Ctx.ProfileIdx := nil;
-    Ctx.MapIdx := nil;
-    Ctx.PMHash := nil;
-    Ctx.PMUsed := 0;
-    Ctx.CTHash := nil;
-    Ctx.CTUsed := 0;
-    Ctx.CRIdx := nil;
+    Ctx := Default(TApplyCtx);
     Info.SnapshotRecords := 0;
     Info.BadRecords := 0;
     if ReadWholeFile(Cand[i], Data) and LoadSnapshotData(Data, St, Ctx, Info, G) then
@@ -1569,13 +1553,7 @@ begin
   if not Loaded then
   begin
     ClearStoreState(St);
-    Ctx.ProfileIdx := nil;
-    Ctx.MapIdx := nil;
-    Ctx.PMHash := nil;
-    Ctx.PMUsed := 0;
-    Ctx.CTHash := nil;
-    Ctx.CTUsed := 0;
-    Ctx.CRIdx := nil;
+    Ctx := Default(TApplyCtx);
     Info.SnapshotRecords := 0;
   end;
 
@@ -1641,8 +1619,7 @@ var
 begin
   ResetInfo(Info);
   ClearStoreState(St);
-  Ctx.PMUsed := 0;
-  Ctx.CTUsed := 0;
+  Ctx := Default(TApplyCtx);
   Result := ReadWholeFile(Path, Data) and LoadSnapshotData(Data, St, Ctx, Info, G);
   if Result then
   begin
@@ -1779,9 +1756,9 @@ procedure TStoreIO.Post(Kind: TStoreJobKind; Tag: LongInt; Ok: Boolean; const Ms
 begin
   EnterCriticalSection(FLock);
   try
-    { 7.7.0: an answer somebody waits for (a tag: a backup, a restore, an export, the end of a snapshot) is
-      never dropped - only untagged notes over 1000 (an engine that has not read them for a long time). The
-      end of a manual backup lost here kept the website waiting and refusing the next request. }
+    { an answer somebody waits for (a tag: a backup, a restore, an export, the end of a snapshot) is
+      never dropped - only untagged notes over 1000 (an engine that has not read them for a long time). Without
+      the end of a manual backup the website would wait on and refuse the next request. }
     if ((FResultCount >= 1000) and (Tag = 0) and (Kind <> sjSnapshotCommit)) or (FResultCount >= 100000) then
       Exit;
     if FResultCount >= Length(FResults) then
@@ -1987,11 +1964,8 @@ begin
       CloseJournal;
       FJournalBroken := True;
       Post(sjAppend, Job.Tag, False, 'journal write failed: ' + E.Message);
-      Exit;
     end;
   end;
-  if Job.Tag <> 0 then
-    Post(sjAppend, Job.Tag, True, '', Length(Job.Data));
 end;
 
 procedure TStoreIO.DoSnapshotBegin(const Job: TStoreJob);
@@ -2110,7 +2084,7 @@ begin
     FOut := TFileStream.Create(Tmp, fmCreate);
     try
       {$IFDEF UNIX}
-      { 7.5.0: a backup holds the password checks of the accounts: for the owner of the server only
+      { a backup holds the password checks of the accounts: for the owner of the server only
         (set on the new, still empty file: the BaseUnix of FPC 3.2.2 has no fpFChmod) }
       fpChmod(Tmp, &600);
       {$ENDIF}
@@ -2278,22 +2252,24 @@ begin
   JournalFrame(REC_SEASON, EncodeSeason(A));
 end;
 
-procedure TStoreWriter.JournalDeleteProfile(Id: LongInt);
+{ a record that is no more than a number }
+procedure TStoreWriter.JournalId(RecType: Byte; Id: LongInt);
 var
   S: AnsiString;
 begin
   SetLength(S, 4);
   Move(Id, S[1], 4);
-  JournalFrame(REC_DEL_PROFILE, S);
+  JournalFrame(RecType, S);
+end;
+
+procedure TStoreWriter.JournalDeleteProfile(Id: LongInt);
+begin
+  JournalId(REC_DEL_PROFILE, Id);
 end;
 
 procedure TStoreWriter.JournalDeleteSeason(Id: LongInt);
-var
-  S: AnsiString;
 begin
-  SetLength(S, 4);
-  Move(Id, S[1], 4);
-  JournalFrame(REC_DEL_SEASON, S);
+  JournalId(REC_DEL_SEASON, Id);
 end;
 
 procedure TStoreWriter.JournalPlayerMap(const R: TPlayerMapStats);
@@ -2328,12 +2304,8 @@ begin
 end;
 
 procedure TStoreWriter.JournalDeleteClimbRun(RunId: LongInt);
-var
-  S: AnsiString;
 begin
-  SetLength(S, 4);
-  Move(RunId, S[1], 4);
-  JournalFrame(REC_DEL_CLIMB_RUN, S);
+  JournalId(REC_DEL_CLIMB_RUN, RunId);
 end;
 
 procedure TStoreWriter.PushJournal;

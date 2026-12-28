@@ -71,7 +71,7 @@ function ConstantTimeEquals(const A, B: AnsiString): Boolean;
 
 { Lower end of the Wilson score interval: a share seen only a few times stays near zero, so
   3 headshots out of 3 hits do not beat 600 out of 1000. }
-function WilsonLower(Successes, Trials: Int64; Z: Double = 1.96): Double;
+function WilsonLower(Successes, Trials: Int64): Double;
 
 { Randomness }
 function SecureRandomBytes(Count: Integer): AnsiString;
@@ -89,6 +89,9 @@ function SanitizeText(const S: AnsiString; MaxLen: Integer): AnsiString;
 function CpToUtf8(const S: AnsiString; CodePage: Integer): AnsiString;
 function Utf8ToCp(const S: AnsiString; CodePage: Integer): AnsiString;
 function JsonStr(const Utf8: AnsiString): AnsiString;
+{ a date as the website reads it, 2026-12-28T19:41:24, '' for none; as a value of JSON in quotes, null for none }
+function IsoTime(T: TDateTime): AnsiString;
+function JsonTime(T: TDateTime): AnsiString;
 function FloatStr(V: Double; Decimals: Integer): AnsiString;
 function PadR(const S: AnsiString; Width: Integer): AnsiString;
 function PadL(const S: AnsiString; Width: Integer): AnsiString;
@@ -373,19 +376,13 @@ begin
   end;
 end;
 
-function WilsonLower(Successes, Trials: Int64; Z: Double = 1.96): Double;
+function WilsonLower(Successes, Trials: Int64): Double;
 var
-  P, Denom, Centre, Margin: Double;
+  Hi: Double;
 begin
-  if (Trials <= 0) or (Successes <= 0) then
+  if Successes <= 0 then
     Exit(0);
-  P := Successes / Trials;
-  Denom := 1 + Z * Z / Trials;
-  Centre := P + Z * Z / (2 * Trials);
-  Margin := Z * Sqrt(P * (1 - P) / Trials + Z * Z / (4 * Trials * Trials));
-  Result := (Centre - Margin) / Denom;
-  if Result < 0 then
-    Result := 0;
+  WilsonInterval(Successes, Trials, Result, Hi);
 end;
 
 function DigestToStr(const D: TSha256Digest): AnsiString;
@@ -727,7 +724,7 @@ begin
   end;
 end;
 
-{ 7.3.0: a text of the website (UTF-8) in the code page of the server's names and chat, the reverse of
+{ a text of the website (UTF-8) in the code page of the server's names and chat, the reverse of
   CpToUtf8 (the chat of the website): a character the code page has no byte for becomes '?', a broken
   sequence too, and control characters go }
 function Utf8ToCp(const S: AnsiString; CodePage: Integer): AnsiString;
@@ -819,6 +816,28 @@ end;
   U+2028/U+2029 are written as \u escapes: every JSON reader gets the same value, and a page that
   puts the text into a <script> block or into HTML cannot be broken by a player name. The length
   is counted first, so the text is written once into a string of its final size. }
+{ written with fixed separators: FormatDateTime puts the time separator of the system's language
+  in place of ':' (a '.' on some) }
+function IsoTime(T: TDateTime): AnsiString;
+var
+  Y, Mo, D, H, Mi, S, Ms: Word;
+begin
+  if IsNan(T) or IsInfinite(T) or (T <= 0) or (T > 2958465) then
+    Exit('');
+  DecodeDate(T, Y, Mo, D);
+  DecodeTime(T, H, Mi, S, Ms);
+  Result := Format('%.4d-%.2d-%.2dT%.2d:%.2d:%.2d', [Y, Mo, D, H, Mi, S]);
+end;
+
+function JsonTime(T: TDateTime): AnsiString;
+begin
+  Result := IsoTime(T);
+  if Result = '' then
+    Result := 'null'
+  else
+    Result := '"' + Result + '"';
+end;
+
 function JsonStr(const Utf8: AnsiString): AnsiString;
 var
   i, Need: SizeInt;
@@ -1089,6 +1108,8 @@ begin
     end;
 end;
 
+{ passes over a key it already holds with this value; a Find before it would make the index of
+  thousands of accounts of one name ("Major") quadratic }
 procedure TStrIndex.Add(const Key: AnsiString; Value: LongInt);
 var
   H: LongWord;

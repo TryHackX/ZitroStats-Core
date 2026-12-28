@@ -1,5 +1,5 @@
 <?php
-// 7.7.0: the e-mails of the website and of the game ([Mail] Method = website, the game's default since 7.7.0).
+// the e-mails of the website and of the game ([Mail] Method = website, the game's default).
 //
 // One outbox, zs_web_mail (tools/mail.sql): the game servers put their e-mails there (the codes of /setemail and
 // /forgotpass, the notices about a changed password or address), the website the notifications its members chose to
@@ -21,8 +21,6 @@ const MAIL_FAILED = 3;
 const MAIL_SKIPPED = 4;
 // the kinds of notifications a member can get by e-mail (Account -> Notifications and e-mail), in the order of the form
 const MAIL_CATEGORIES = ['pm', 'friends', 'comments', 'moderation', 'requests', 'runs', 'follows', 'beaten', 'reactions'];
-// the kinds the game sends (zs_identity.pas: SendCodeMail, SendNoticeMail)
-const MAIL_GAME_KINDS = ['verify', 'reset', 'pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed', 'text'];
 // the waits before the next try of a failed send (seconds); after the last one the e-mail failed
 const MAIL_RETRY = [60, 300, 900];
 // the colour of the e-mails' header by the theme of the site (assets/style.css)
@@ -238,7 +236,7 @@ function mail_prefs_save(array $viewer, array $cats, string $account, bool $paus
 // $known: the address already read for many members at once (mail_notify); an account without one is not looked up
 function mail_member_address(string $ownerHex, int $sid, int $pid, ?string $known = null): string
 {
-    if ($sid <= 0 || $pid <= 0 || !function_exists('community_profile_owner')) return '';
+    if ($sid <= 0 || $pid <= 0) return '';
     if ($known !== null && !mail_address_ok($known)) return '';
     $owner = community_profile_owner($sid, $pid);
     if ($owner === null || strcasecmp($owner, $ownerHex) !== 0) return '';
@@ -271,14 +269,14 @@ function mail_enqueue(string $kind, string $to, array $data, ?string $ownerHex =
     return true;
 }
 
-// The category of a notification (lib/requests.php notify), null = never by e-mail
+// The category of a notification (lib/notify.php notify), null = never by e-mail
 function mail_category(string $kind): ?string
 {
     if ($kind === 'pm') return 'pm';
     if ($kind === 'fr_request' || $kind === 'fr_accepted') return 'friends';
-    // 7.8.0: the ratings and favourites of the member's maps, runs, lists and play are a category of their own; its maps
+    // the ratings and favourites of the member's maps, runs, lists and play are a category of their own; its maps
     // in and out of the rotation go with its packages; the new maps of a server only on the website
-    if (in_array($kind, ['cmt_reply', 'cmt_mention', 'cmt_quote', 'cmt_thread', 'cmt_map', 'cmt_run', 'cmt_under_map', 'cmt_under_run'], true)) return 'comments';
+    if (in_array($kind, ['cmt_reply', 'cmt_mention', 'cmt_thread', 'cmt_map', 'cmt_run'], true)) return 'comments';
     if (in_array($kind, ['rate_map', 'rate_run', 'rate_list', 'rate_player', 'fav_map', 'fav_list', 'list_add'], true)) return 'reactions';
     if ($kind === 'rot_new') return null;
     if (str_starts_with($kind, 'req_') || in_array($kind, ['up_done', 'up_removed', 'rot_added', 'rot_removed', 'tier_set'], true)) return 'requests';
@@ -335,9 +333,7 @@ function mail_notify(array $owners, string $kind, int $sid, string $target, stri
                     return [(string) ($v[1] ?? ''), (string) ($v[2] ?? '')];
                 });
                 if ($text === '') continue;
-                $site = mail_site_url();
-                if ($link !== '' && $site !== '' && !preg_match('~^https?://~', $link)) $link = $site . ltrim(substr($link, strlen(base_path())), '/');
-                elseif ($link !== '' && !preg_match('~^https?://~', $link)) $link = '';
+                if ($link !== '' && !preg_match('~^https?://~', $link)) $link = mail_site_url() . ltrim(substr($link, strlen(base_path())), '/');
                 mail_enqueue('n:' . $cat, $to, ['text' => mb_substr($text, 0, 600), 'link' => $link], $owner, $lang, $sid);
             }
         }
@@ -391,7 +387,7 @@ function mail_render(array $r): array
             $code = (string) ($data['code'] ?? '');
             if (!preg_match('/^[A-Za-z0-9]{4,64}$/D', $code)) return ['skip' => t('mail_skip_bad')];
             $verify = $kind === 'verify';
-            // 7.8.0: the address is confirmed with a button too (pages/mail.php mail_verify_page: a click on the page, the
+            // the address is confirmed with a button too (pages/mail.php mail_verify_page: a click on the page, the
             // game checks the code), where the site has its address and the server the exchange that reaches its game;
             // a reset stays a code typed in the game (a new password never goes through the website)
             $sid = (int) $r['server_id'];
@@ -438,7 +434,7 @@ function mail_render(array $r): array
             if ($p['paused'] || !in_array($cat, $p['cats'], true) || !in_array($cat, mail_settings()['cats'], true)) return ['skip' => t('mail_skip_optout')];
             // the address is still the member's (the account may have left it, or the game changed the address); the
             // links of the accounts are read afresh: the worker lives an hour and a link may have gone meanwhile
-            if (function_exists('profile_links_forget')) profile_links_forget();
+            profile_links_forget();
             if (strcasecmp(mail_member_address($owner, $p['server_id'], $p['profile_id']), (string) $r['recipient']) !== 0) return ['skip' => t('mail_skip_address')];
             if ($site === '') return ['skip' => t('mail_skip_site')];
             $text = trim((string) ($data['text'] ?? ''));
@@ -448,15 +444,13 @@ function mail_render(array $r): array
             $blocks[] = ['p', $text];
             $link = (string) ($data['link'] ?? '');
             if ($link !== '' && preg_match('~^https?://~', $link)) $blocks[] = ['button', t('mail_n_open'), $link];
-            if ($site !== '') $blocks[] = ['link', t('mail_n_all'), $site . 'index.php?p=notifications'];
+            $blocks[] = ['link', t('mail_n_all'), $site . 'index.php?p=notifications'];
             $unsub = mail_unsub_url($owner, $cat);
             $footer[] = t('mail_n_why', t('mail_cat_' . $cat));
-            if ($unsub !== '') {
-                $footer[] = ['link', t('mail_n_unsub'), $unsub];
-                $headers['List-Unsubscribe'] = '<' . $unsub . '>';
-                $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-            }
-            if ($site !== '') $footer[] = ['link', t('mail_n_settings'), $site . 'index.php?p=account&tab=notify'];
+            $footer[] = ['link', t('mail_n_unsub'), $unsub];
+            $headers['List-Unsubscribe'] = '<' . $unsub . '>';
+            $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+            $footer[] = ['link', t('mail_n_settings'), $site . 'index.php?p=account&tab=notify'];
         } else {
             // a plain e-mail of the game ('text': the subject and the text it wrote)
             $subject = trim((string) ($data['subject'] ?? ''));
@@ -569,7 +563,7 @@ function mail_reason(string $why): string
 }
 
 // the headers and the body of a multipart/alternative e-mail (plain text and HTML), lines ending in CRLF
-function mail_message(string $to, string $subject, string $text, string $html, array $extra): array
+function mail_message(string $subject, string $text, string $html, array $extra): array
 {
     $from = mail_from();
     $domain = substr($from, strrpos($from, '@') + 1);
@@ -603,7 +597,7 @@ function mail_transport_send(string $to, array $mail): string
     if (!mail_address_ok($to)) return 'invalid recipient';
     $from = mail_from();
     if (!mail_address_ok($from)) return 'no sender address (Admin -> Mail)';
-    [$headers, $body, $subj] = mail_message($to, $subject, $text, $html, $extra);
+    [$headers, $body, $subj] = mail_message($subject, $text, $html, $extra);
     $s = mail_settings();
     if ($s['transport'] === 'smtp') {
         $lines = 'To: ' . $to . "\r\n" . 'Subject: ' . $subj . "\r\n";

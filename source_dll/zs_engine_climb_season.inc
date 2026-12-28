@@ -13,7 +13,7 @@ function CompareClimbScores(A,B: Pointer): LongInt;
 var X,Y: PClimbSeasonEntry;
 begin
   X := A; Y := B;
-  { 7.9.0: the points to a millionth, as the climb rankings compare them (ClimbPointsKey). The website shows this board
+  { the points to a millionth, as the climb rankings compare them (ClimbPointsKey). The website shows this board
     as the game sends it (pages/seasons.php keeps its order and its places), so the order is the game's own: the
     points, then the map / mode boards that gave points (Results), then the account number }
   Result := CompareValue(ClimbPointsKey(Y^.Points),ClimbPointsKey(X^.Points));
@@ -22,7 +22,7 @@ begin
 end;
 
 { a run the board of a season or of a period counts: approved, made since Since, on a map that gives points
-  ([Climb] RankedMaps, 7.5.0: a map without points is no part of the season) }
+  ([Climb] RankedMaps: a map without points is no part of the season) }
 function TZSEngine.ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
 begin
   Result := (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0) and (R^.Date>=Since) and
@@ -30,9 +30,9 @@ begin
 end;
 
 { the board of the approved runs made since Since on the maps that give points: the best run of an account on a map
-  and mode, its place among those runs and its value as a time of the boards (ClimbValue) - the season's board, and
-  7.9.0 the boards of the day, the week and the month. KeepBest notes the best time of the season of every record
-  (ClimbSeasonImprovement). }
+  and mode, its place among those runs and its value as a time of the boards (ClimbValue) - the boards of the
+  season, the day, the week and the month. KeepBest notes the best time of the season of every record
+  (ClimbReplaysTrim). }
 function TZSEngine.ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
 type
   TPick = record Profile, Rank, Ticks, Share: LongInt end;
@@ -113,7 +113,7 @@ begin
   FSeasonBoard:=Result; FSeasonCacheId:=DB.Server.SeasonId; FSeasonRevision:=DB.Climb.RunRevision;
 end;
 
-{ 7.9.0 (audit CMD-05): the board of the day, the week or the month on a climb server (!topday, !topweek, !topmonth) }
+{ the board of the day, the week or the month on a climb server (!topday, !topweek, !topmonth) }
 function TZSEngine.ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
 var
   k: LongInt;
@@ -205,14 +205,4 @@ begin
   FTotalsCache[k].Gen := FClimbScoreGen;
   FTotalsCache[k].AtMs := MonoMs;
   FTotalsCache[k].Totals := Result;
-end;
-
-function TZSEngine.ClimbSeasonImprovement(Account, Mode, Ticks: LongInt; const Map: AnsiString): Boolean;
-var I: LongInt;
-begin
-  Result:=False;
-  if not Cfg.SeasonsEnabled or (DB.Server.SeasonId<=0) then Exit;
-  ClimbSeasonBoard;
-  I:=DB.Climb.Find(Account,Mode,Map);
-  Result:=(I<0) or (I>=Length(FSeasonBest)) or (FSeasonBest[I]=0) or (Ticks<FSeasonBest[I]);
 end;

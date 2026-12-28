@@ -13,10 +13,14 @@ function all_servers_view(): bool { return false; }
 function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' => 'climb'], 2 => ['name' => 'Fights', 'mode' => 'rscs']]; }
 function server_scope_param(): string { return '1'; }
 function start_server(): ?int { return 1; }
+function start_list(): ?array { return $GLOBALS['list'] ?? null; }
+function list_items(int $id): array { return array_map(static fn(int $i): array => ['name' => 'climb_' . $i], range(1, 13)); }
+function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null): string { return $map === 'climb_2' ? '' : "<picture $size $origin $map>"; }
 function climb_counted_sql(): string { return ''; }
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/stats.php';
-require __DIR__ . '/../../website/pages/public.php';
+require __DIR__ . '/../../website/lib/run_parts.php';
+require __DIR__ . '/../../website/pages/home.php';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $db = sqlite_site();
 $db->exec("CREATE TABLE zs_players (server_id INT, profile_id INT, name TEXT, points INT, rank_pos INT, kills INT, deaths INT, playtime_sec INT DEFAULT 60, shots INT DEFAULT 10,
@@ -52,7 +56,11 @@ $time = static fn(int $who, string $mode, float $points, int $server = 1) => row
 
 foreach ([1, 2, 3, 4] as $who) $time($who, 'pure', 10.0 - $who);
 $few = home_climbers(1);
-check(str_contains($few, 'start_first') && str_contains($few, 'p=start') && !str_contains($few, '<table'), 'four climbers: the way in for the next one');
+check(str_contains($few, 'start_first') && str_contains($few, 'p=start') && !str_contains($few, '<table') && !str_contains($few, 'start-thumbs'), 'four climbers: the way in for the next one');
+$GLOBALS['list'] = ['id' => 7, 'server_id' => 1];
+$maps = home_climbers(1);
+check(substr_count($maps, '<li>') === 12 && str_contains($maps, '<li><picture md 1 climb_1><a href=') && str_contains($maps, 'climb_12') && !str_contains($maps, 'climb_13'), 'with the first maps of the list for new players');
+check(preg_match('~<li><span class="thumb md none"[^>]*></span><a href="[^"]*map=climb_2">climb_2</a></li>~', $maps) === 1, 'a map without a picture keeps its place');
 $time(5, 'pure', 1.0);
 $board = home_climbers(1);
 same(5, substr_count($board, '<tr><td class="pos'), 'five: the board');

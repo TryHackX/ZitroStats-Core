@@ -1,9 +1,8 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: what people write in comments and messages, BBCode or Markdown, made into HTML. Ported from the tracker's
-// includes/richtext.php without what this site has no use for (pictures, attachments, players of videos, hidden
-// blocks). The whole security of it is one rule: the text is escaped first and only fixed tags are made of it. Every
+// what people write in comments and messages, BBCode or Markdown, made into HTML (no pictures, attachments
+// or players of videos). The whole security of it is one rule: the text is escaped first and only fixed tags are made of it. Every
 // tag a rule makes is held aside as a token at once, so no later rule can see inside it (an address in a link cannot
 // get an <em> from its underscores), and the tokens are made of control characters the cleaning removed from the
 // text, so nobody can write one. Links only http and https; colours, sizes and fonts only classes (the CSP of the
@@ -16,7 +15,7 @@ const RT_MENTIONS_MAX = 5;
 const RT_SPOILERS_MAX = 100;
 const RT_NEST = 6;
 const RT_BYTES = ['comment' => 60000, 'pm' => 80000];
-// 7.7.0 (audit WWW-17): a Markdown table has at most RT_TABLE_COLS columns, and all the tables of one text at most
+// a Markdown table has at most RT_TABLE_COLS columns, and all the tables of one text at most
 // RT_TABLE_CELLS cells (every row is made as wide as the table): a table past them stays as its text. Without them a
 // short text of one wide row of dashes and many empty rows made millions of cells.
 const RT_TABLE_COLS = 50;
@@ -91,9 +90,9 @@ function rt_clean(string $text): string
 }
 
 // The body of a form, read as it came (post_str trims and cuts): too many bytes is a refusal, not a shorter text
-function rt_read_body(string $place, string $field = 'body'): string
+function rt_read_body(string $place): string
 {
-    $raw = $_POST[$field] ?? '';
+    $raw = $_POST['body'] ?? '';
     if (!is_string($raw)) return '';
     if (strlen($raw) > RT_BYTES[$place] + 4096) throw new CommunityRefusal(413, t('rt_too_big'));
     return rt_clean($raw);
@@ -102,13 +101,14 @@ function rt_read_body(string $place, string $field = 'body'): string
 // ---------------- render ----------------
 
 // The HTML of a text in its container; '' for an empty one. $plainLinks: the links are drawn as their words (a new
-// account's text). $names: who the mentions are (the tests give their own).
-function rt_render(string $text, string $format, bool $plainLinks = false, ?callable $names = null): string
+// account's text).
+function rt_render(string $text, string $format, bool $plainLinks = false): string
 {
-    $html = rt_html($text, $format, $plainLinks, $names);
+    $html = rt_html($text, $format, $plainLinks);
     return $html === '' ? '' : '<div class="rt-body" dir="auto">' . $html . '</div>';
 }
 
+// $names: who the mentions are (the tests give their own)
 function rt_html(string $text, string $format, bool $plainLinks = false, ?callable $names = null): string
 {
     $text = rt_clean($text);
@@ -545,7 +545,7 @@ function rt_md_blocks(RtDoc $d, string $s, int $depth): string
 // Loose text at the top level becomes paragraphs (split on the blank lines); nothing inside a block is touched. An
 // inline tag a block or a blank line interrupts is closed and opened again after it (never a link: its address
 // belongs to the interrupted run); a closer that closes nothing is dropped. A blank line inside a block is two
-// line breaks. (The tracker's richtextParagraphs, which dropped those.)
+// line breaks.
 function rt_paragraphs(string $html): string
 {
     $isBlock = array_flip(['ul', 'ol', 'blockquote', 'pre', 'div', 'table', 'details', 'h4', 'h5', 'h6']);
@@ -885,7 +885,7 @@ function rt_link_count(string $html): int
     return substr_count($html, '<a class="rt-link"');
 }
 
-// 7.15.1: the addresses a text links to off the site, each once, read from what the renderer draws as a link (so no way
+// the addresses a text links to off the site, each once, read from what the renderer draws as a link (so no way
 // of writing one is missed); a link to the site's own hosts (rt_trusted) is not one of them
 function rt_external_urls(string $body, string $format): array
 {
@@ -915,7 +915,7 @@ function rt_problem(string $body, string $format, string $place, ?int $linkCount
 }
 
 // What is wrong with the size of a text (empty, too long, too many lines), or null: checked on the source alone, before
-// anything is drawn of it (7.7.0, audit WWW-17: the preview checks it first)
+// anything is drawn of it (the preview checks it first)
 function rt_size_problem(string $body, string $place): ?string
 {
     [$max, $bytes, $lines] = rt_limits($place);
@@ -1026,7 +1026,7 @@ function rt_editor(array $o): string
         $tools .= '</span>';
     }
     $out = '<div class="rt-editor" data-rt-editor data-rt-place="' . $place . '" data-rt-max="' . $max . '" data-rt-lines="' . $lines . '"'
-        . ' data-rt-preview="' . h(url(['p'=>'talk'])) . '" data-rt-format="' . $format . '">';
+        . ' data-rt-format="' . $format . '">';
     $out .= '<label class="rt-label' . (!empty($o['label_visible']) ? '' : ' sr-only') . '" for="' . h($id) . '">' . h($label) . '</label>';
     $out .= '<div class="rt-bar" role="toolbar" aria-label="' . h(t('rt_tools')) . '" aria-controls="' . h($id) . '" hidden>'
         . '<span class="rt-tabs" role="tablist"><button type="button" role="tab" class="rt-tab on" aria-selected="true" data-rt-tab="write">'
@@ -1092,7 +1092,7 @@ function rt_syntax_help(array $formats): string
 
 // ---------------- emoji ----------------
 
-// The shortcodes of the tracker: a fixed map, so ":anything:" can only become one of these
+// The shortcodes: a fixed map, so ":anything:" can only become one of these
 function rt_emoji(): array
 {
     return [

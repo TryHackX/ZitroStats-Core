@@ -1,10 +1,10 @@
 <?php
-// 7.11.0 (WWW-32, PLAN.md 8.3): "My AntiFake data", the worker's side. Off by default: the switch own_view of the panel
+// "My AntiFake data", the worker's side. Off by default: the switch own_view of the panel
 // reaches the worker with its other switches (an afx_jobs 'site'). The page of a signed-in person inserts an ask into
 // zs_afpub_own_asks (the person's key and the profiles of the sign-in); the worker finds in its own index the AntiFake
 // accounts linked to those profiles by Steam only (afx_profiles how = 1: an account of a computer may be used by
-// several people, AP-14), prepares what the game itself would show the player of his own account - each part only
-// while every mapped server allows it to the player (8.4) - into zs_afpub_own for 10 minutes and writes own_view to
+// several people), prepares what the game itself would show the player of his own account - each part only
+// while every mapped server allows it to the player - into zs_afpub_own for 10 minutes and writes own_view to
 // the journal. Never another account, a link, a decision or a computer; addresses masked. The website's account only
 // inserts asks and reads answers; this file is loaded by the worker only (lib/antifake_index.php).
 declare(strict_types=1);
@@ -16,7 +16,7 @@ const AF_OWN_ACCOUNTS = 10;       // accounts of one answer at most
 const AF_OWN_VISITS = 1000;       // visits of an account in one answer at most
 const AF_OWN_PARTS = ['summary' => 'PlayerStatus', 'names' => 'PlayerNames', 'visits' => 'PlayerVisits', 'place' => 'PlayerLocate', 'steam' => 'PlayerSteam'];
 
-// The parts the game lets a player see of himself (8.4): part => bool. The strictest value of the mapped servers,
+// The parts the game lets a player see of himself: part => bool. The strictest value of the mapped servers,
 // PublicCommands = 0 turns all off, a server publishing no settings (before 2.2.0) too; the place needs [Geo] Enabled.
 function af_own_parts(AfWork $w): array
 {
@@ -47,7 +47,7 @@ function af_own_asks(AfWork $w): int
     try {
         $open = afw_rows($w->dst, "SELECT id, owner, profiles FROM $asks WHERE done_at IS NULL ORDER BY id LIMIT " . AF_OWN_PER_PASS);
     } catch (PDOException $e) {
-        return 0;   // the tables of 7.11.0 are not there yet (antifake-site.sql)
+        return 0;   // its tables are not there yet (antifake-site.sql)
     }
     [$now] = $w->dbNow();
     $t = (int) af_unix($now);
@@ -84,8 +84,8 @@ function af_own_answer(AfWork $w, array $ask, array $parts, string $now): string
     }
     if (!$profiles || count($profiles) > 40) return 'bad';
     $where = implode(' OR ', array_fill(0, intdiv(count($profiles), 2), '(p.server_id = ? AND p.profile_id = ?)'));
-    // audit M2 (AM2-01): an account linked by Steam may have been used with another Steam account too - its names, visits
-    // and Steam card are then partly another person's. Like an account of a computer (AP-14) it is left out: every Steam
+    // an account linked by Steam may have been used with another Steam account too - its names, visits
+    // and Steam card are then partly another person's. Like an account of a computer it is left out: every Steam
     // account the AntiFake account knows must be one of the profiles of the ask. The candidates come in ordered portions
     // until AF_OWN_ACCOUNTS of the player's own are found (a shared one does not take the place of one of them); the
     // shared ones are counted only among the candidates looked at ('shared_more': more may follow)

@@ -44,7 +44,7 @@ type
     LastDamageTick: LongInt;
     LastPrimaryHitTick: LongInt;
     LastZone: LongInt;
-    LastZoneExact: Boolean;     { the zone came from the server's own hit test ([Bridges], 5.6) }
+    LastZoneExact: Boolean;     { the zone came from the server's own hit test ([Bridges]) }
     LastBVX, LastBVY: Single;   { velocity of the bullet of the last hit }
     Streak: LongInt;
     RevengeOpen: Boolean;
@@ -93,7 +93,7 @@ type
     MultiKillCount: LongInt;
     LastKillTick: LongInt;
     { the bullet of the last kill: its slot and the tick it was fired (a second kill by the same
-      bullet is a collateral; 5.6) }
+      bullet is a collateral) }
     LastKillBullet: LongInt;
     LastKillOrigin: LongInt;
     LastKillOX, LastKillOY: Single;
@@ -135,7 +135,6 @@ type
     SwitchCountTick: LongInt;
     Pair: array[1..MAX_PLAYERS] of TPairState;
   end;
-  PLiveSlot = ^TLiveSlot;
 
   TLiveTable = array[1..MAX_PLAYERS] of TLiveSlot;
 

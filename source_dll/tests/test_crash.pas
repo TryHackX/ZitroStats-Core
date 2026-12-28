@@ -7,21 +7,7 @@ program test_crash;
 {$mode objfpc}{$H+}
 
 uses
-  Windows, SysUtils, Classes, zs_crash;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  Windows, SysUtils, Classes, zs_crash, zs_testkit;
 
 function Occurrences(const Sub, S: AnsiString): LongInt;
 var

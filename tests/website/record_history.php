@@ -3,6 +3,7 @@
 // climb_record_ids) is picked by the database: only the records come back, in the order they were set, the same as
 // the scan of every approved run in PHP gave before. SQLite in memory stands in for MariaDB (same window function).
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/climb_history.php';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
@@ -24,11 +25,6 @@ function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' =
 function all_servers_view(): bool { return false; }
 function cfg(string $k, $d = null) { return $d; }
 function site_icon(string $k): string { return ''; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 
 $pdo->exec('CREATE TABLE zs_climb_runs (server_id INT, run_id INT, map_name TEXT, climb_mode TEXT, status TEXT, ticks INT, run_date TEXT, route_id TEXT)');
 mt_srand(770);

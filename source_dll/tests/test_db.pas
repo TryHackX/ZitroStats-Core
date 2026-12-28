@@ -4,21 +4,8 @@ program test_db;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_rank, zs_db, zs_engine, zs_shared, zs_mysql;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_rank, zs_db, zs_engine, zs_shared, zs_mysql,
+  zs_testkit;
 
 function WaitCommit(IO: TStoreIO; Tag: LongInt): Boolean;
 var

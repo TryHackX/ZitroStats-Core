@@ -24,7 +24,7 @@ end;
 
 procedure TZSEngine.EvJoin(var E: TZSEvent);
 var
-  S, Idx, M, D: LongInt;
+  S, M, D: LongInt;
   Old: TZSEvent;
 begin
   S := E.Slot;
@@ -71,12 +71,6 @@ begin
     Exit;
 
   Identity.Join(S, E.S1, E.S2, E.S3, E.S4, True);
-  Idx := Identity.ProfileIndex(S);
-  if DB.Valid(Idx) then
-  begin
-    Live[S].SessionStartPoints := DB.Profiles[Idx]^.Points;
-    Live[S].MatchStartPoints := DB.Profiles[Idx]^.Points;
-  end;
   if not Extra[S].JoinCounted then
   begin
     Extra[S].JoinCounted := True;
@@ -354,7 +348,7 @@ begin
     CountShots(E.Slot, WEP_THROWNKNIFE, 1);
 end;
 
-{ ---------------- [Bridges] (5.6) ---------------- }
+{ ---------------- [Bridges] ---------------- }
 
 { Bullets the server made (the hook in CreateBullet, ZS_Frame), added up for one player, weapon,
   kind and stance in a tick: Slot = their owner, I[0] the weapon number (50 frag grenade, 51

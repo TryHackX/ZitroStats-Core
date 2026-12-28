@@ -1,5 +1,14 @@
 <?php
+// The pages of several servers at once (index.php sends them here): the start with a card for each, the maps and the runs of
+// them together, a player's profiles, the weapons; the other lists are the pages of one server, which know how to add up.
 declare(strict_types=1);
+
+require_once __DIR__ . '/server.php';
+require_once __DIR__ . '/maps.php';
+require_once __DIR__ . '/runs.php';
+require_once __DIR__ . '/players.php';
+require_once __DIR__ . '/player.php';
+require_once __DIR__ . '/allmaps.php';
 
 function network_page(string $page): void
 {
@@ -19,7 +28,7 @@ function network_page(string $page): void
     if ($page === 'allmaps') { allmaps_network(); return; }
     if ($page === 'player') { network_player(); return; }
     if ($page === 'weapons') { network_weapons(); return; }
-    $titles = ['home'=>'network_all', 'maps'=>'nav_maps', 'recent'=>'nav_recent', 'search'=>'search'];
+    $titles = ['home'=>'network_all', 'maps'=>'nav_maps', 'search'=>'search'];
     if (!isset($titles[$page])) { page_error(404,t('not_found')); return; }
     page_head(t($titles[$page]),$page,$page === 'home' ? servers_description(array_column(selected_servers(),'name')) : '');
     // the link to the map rotation in the title row
@@ -62,14 +71,13 @@ function network_page(string $page): void
             echo stat_tiles($tiles, '', server_stat_routes());
         }
         $published = has_table('zs_server') ? array_flip(array_column(rows('SELECT server_id FROM zs_server p WHERE '.$scope),'server_id')) : [];
-        echo '<section class="card"><h2>'.site_icon('server') . h(t('network_servers')).'</h2><div class="filters">';
-        foreach (selected_servers() as $id=>$server) {
-            echo '<a class="chip" href="'.h(url(['s'=>$id])).'">'.h($server['name']).' · '.h(strtoupper($server['mode']))
-                .(isset($published[$id]) ? '' : ' · '.h(t('server_awaiting'))).'</a>';
-        }
-        echo '</div></section>';
+        // a card for each server: what happens on it now, or for one that never said so its name, its mode and the way to it
         echo '<div class="live-servers">';
-        foreach (array_keys(selected_servers()) as $id) echo server_now_html((int)$id,'several');
+        foreach (selected_servers() as $id=>$server) {
+            $card = server_live_card((int)$id,'several');
+            echo $card !== '' ? $card : '<section class="card"><h2>'.site_icon('server').'<a href="'.h(url(['s'=>$id])).'">'.h($server['name']).'</a> <span class="mode">'
+                .h(strtoupper($server['mode'])).'</span></h2>'.(isset($published[$id]) ? '' : '<p class="dim">'.h(t('server_awaiting')).'</p>').server_join_html((int)$id).'</section>';
+        }
         echo '</div>';
     } else {
         echo list_search($page,$find,t($page==='maps' ? 'map' : 'search'),['order'=>order_param(table_order(network_map_columns()))]);
@@ -164,7 +172,7 @@ function network_runs(string $page, string $find): void
     $runs = rows('SELECT '.run_views_sql().',server_id,run_id,map_name,climb_mode,ms,status,decided_at,decided_by,player_name,run_date'.$from
         .' ORDER BY '.table_order_sql($order,$columns,'run_date DESC,server_id,run_id DESC').' LIMIT ?,?',array_merge($args,[$off,$per]));
     echo '<section class="card" id="runs">';
-    if ($page!=='recent') echo '<h2>'.site_icon('history') . h(t('last_runs')).'</h2>';
+    echo '<h2>'.site_icon('history') . h(t('last_runs')).'</h2>';
     if ($runs) {
         $ratings=run_list_scores($runs);
         echo '<div class="scroll"><table class="list"><thead><tr>';
@@ -200,7 +208,7 @@ function network_player(): void
     $field = $metric === '' ? '' : ','.stat_sql($metric).' AS metric';
     $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,'.$climbTime.' AS climb_sec'.$field
         .$where.' ORDER BY p.server_id,p.profile_id',[$source['identity_key']]);
-    // 7.7.0 (audit WWW-21): the parts the members of these profiles hide from this visitor, as on the profile of each
+    // the parts the members of these profiles hide from this visitor, as on the profile of each
     // server (the member and the admins see them, with the note): the activity (online now, the play time and the time
     // climbed), the statistics (the figures and the table of one of them), the Climb (the podium and the time climbed)
     $hide = $hidden = [];

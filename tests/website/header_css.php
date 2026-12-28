@@ -8,12 +8,8 @@
 //   in <noscript>) takes a row of its own, and the groups of the menu wrap their links.
 declare(strict_types=1);
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 // the rules of a stylesheet: [media query or '', selector, declarations]
+require __DIR__ . '/common.inc';
 function css_rules(string $css): array
 {
     $css = (string) preg_replace('~/\*.*?\*/~s', '', $css);

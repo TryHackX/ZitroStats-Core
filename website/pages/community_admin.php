@@ -16,7 +16,7 @@ function community_form_fields(): array
         'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool', 'mod_runs'=>'bool'],
         'cm_group_requests'=>['req_rotation'=>'bool', 'req_unrotate'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
         'cm_group_lists'=>['lists_enabled'=>'bool', 'lists_max'=>'int', 'list_items_max'=>'int', 'lists_day'=>'int', 'list_pins_max'=>'int', 'list_zip'=>'bool', 'start_list'=>'list'],
-        // lib/social.php: following players and the ratings of lists and players; the difficulty
+        // following players and the ratings of lists and players (lib/social.php); the difficulty (lib/tiers.php)
         'cm_group_social'=>['follow'=>'bool', 'list_rate'=>'bool', 'player_rate_servers'=>'servers', 'player_rate_minutes'=>'int'],
         'cm_group_tiers'=>['tier_votes'=>'bool', 'mod_tier'=>'bool', 'tier_min_votes'=>'int'],
         // lib/richtext.php, comments.php, messages.php, people.php, content_reports.php: always in the form, so a save
@@ -212,7 +212,7 @@ function community_grant(int $sid, string $profile): string
     if (!$found) throw new CommunityRefusal(404, t('cm_no_profile'));
     if (count($found) > 1) throw new CommunityRefusal(409, t('cm_many_profiles'));
     $pid = (int) $found[0]['profile_id'];
-    // 7.5.1: the owner of a profile linked to an account is that account (community_profile_owner)
+    // the owner of a profile linked to an account is that account (community_profile_owner)
     $owner = community_profile_owner($sid, $pid);
     if ($owner === null) throw new CommunityRefusal(422, t('cm_no_account'));
     $now = time();

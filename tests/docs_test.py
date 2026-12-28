@@ -111,7 +111,7 @@ class DocsTest(unittest.TestCase):
         self.assertGreater(named, 40)
 
     def test_the_engines_that_write_for_the_website(self):
-        # mirror, and with WebsiteTables = 1 both others (source_dll/zs_config.pas, C.MySQLEnabled)
+        # mirror, and with WebsiteTables = 1 both others (source_dll/zs_config_read.inc, C.MySQLEnabled)
         said, short = 0, []
         for page in [ROOT / name for name in ('README.md', 'STATISTICS.md', 'REQUIREMENTS.md', 'settings.example.ini', 'website/README.md',
                                               'website/config.sample.php')] + sorted((ROOT / 'website/lib').glob('lang*.php')):

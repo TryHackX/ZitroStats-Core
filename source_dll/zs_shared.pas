@@ -70,7 +70,7 @@ function MapsShared(E: TZSEngine): Boolean;
 function SharedServerView(E: TZSEngine; Use: Boolean; var Tmp: TServerRecords): PServerRecords;
 { the accounts of the other servers added up; False when there is nothing to add }
 function SharedAccountSums(E: TZSEngine; Use: Boolean; var Sum: TPlayerProfile): Boolean;
-{ how many other servers the pool holds for a group (POOL_*) }
+{ how many other servers the pool holds (POOL_SERVER), or how many of them have maps in it (POOL_MAPS) }
 function SharedServerCount(What: LongInt): LongInt;
 
 { SharedRankings: the ranking of every server of the database - the points an account won on
@@ -131,8 +131,7 @@ var
   ServerOthers: TServerRecords;
   ServerSums: TPlayerProfile;
   ServerCount: LongInt = 0;
-  PlayerServers: LongInt = 0;       { other servers with accounts, maps in the pool }
-  MapServers: LongInt = 0;
+  MapServers: LongInt = 0;          { other servers with maps in the pool }
   Loaded: LongInt = 0;
   Version: LongInt = 0;             { changes with every change of the players }
 
@@ -357,10 +356,8 @@ begin
   EnterCriticalSection(Lock);
   try
     Loaded := Loaded or What;
-    case What of
-      POOL_PROFILES: PlayerServers := Servers;
-      POOL_MAPS: MapServers := Servers;
-    end;
+    if What = POOL_MAPS then
+      MapServers := Servers;
     Inc(Version);
   finally
     LeaveCriticalSection(Lock);
@@ -378,7 +375,6 @@ begin
     ClearServer(ServerOthers);
     ClearProfile(ServerSums);
     ServerCount := 0;
-    PlayerServers := 0;
     MapServers := 0;
     Loaded := 0;
     Inc(Version);
@@ -404,11 +400,10 @@ function SharedServerCount(What: LongInt): LongInt;
 begin
   EnterCriticalSection(Lock);
   try
-    case What of
-      POOL_PROFILES: Result := PlayerServers;
-      POOL_MAPS: Result := MapServers;
-      else Result := ServerCount;
-    end;
+    if What = POOL_MAPS then
+      Result := MapServers
+    else
+      Result := ServerCount;
   finally
     LeaveCriticalSection(Lock);
   end;

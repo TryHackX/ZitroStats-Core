@@ -8,11 +8,6 @@ require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/thumb.php';
 require __DIR__ . '/../../website/lib/pms.php';
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 function refused(string $file): string
 {
     try {

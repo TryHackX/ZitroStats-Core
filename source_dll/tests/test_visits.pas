@@ -10,7 +10,8 @@ program test_visits;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_maps, zs_engine, zs_live, zs_export, zs_fightlog;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_maps, zs_engine, zs_live, zs_export, zs_fightlog,
+  zs_testkit, zs_testengine;
 
 const
   FETCHED = 'Your game had to fetch this map, so it reconnected.';
@@ -18,10 +19,6 @@ const
   BASE_SETTINGS = '[MySQL]'#10'Engine = local'#10'[MapVote]'#10'GapSeconds = 0'#10'BlockAfterChangeSeconds = 0'#10;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   Acts: TStringList;
   Base, Root: AnsiString;
 
@@ -94,37 +91,6 @@ begin
 end;
 
 { ---------------- the engine ---------------- }
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
 
 { the events are in and answered; Acts: "kind|slot|p1|text" of everything the engine asked for since it was cleared }
 procedure Step;

@@ -5,7 +5,7 @@
 // narrow form, compact. A form folded in a <details> waits until it opens: a closed one has no width.
 document.querySelectorAll('.captcha-box > [data-sitekey]').forEach(function (widget) {
   var box = widget.parentNode, folded = box.closest('details');
-  // 7.5.1: the captcha of a confirmation of the panel is drawn in its window only (guardConfirm)
+  // the captcha of a confirmation of the panel is drawn in its window only (guardConfirm)
   if (box.closest('.op-guard[data-guard]')) return;
   function prepare() {
     captchaLook(widget, box);
@@ -104,13 +104,13 @@ function setupPasswordToggles(root) {
     // the button is as tall as the field (a field in a closed part of the page has no height yet)
     function measure() { if (input.offsetHeight) wrap.style.setProperty('--pw-h', input.offsetHeight + 'px'); }
     measure();
-    if (window.ResizeObserver) new ResizeObserver(measure).observe(input);
+    new ResizeObserver(measure).observe(input);
   });
 }
 setupPasswordToggles(document);
 
 // A question in a large dialog of the page (not the browser's small one): resolves true for the answer of
-// opts.ok, false for Cancel, Escape or a click beside it. The safe answer has the focus. 7.5.0: opts.field
+// opts.ok, false for Cancel, Escape or a click beside it. The safe answer has the focus. opts.field
 // ({label, max}) adds a line to fill (Enter answers OK); what was written is left in opts.value.
 var askCount = 0;
 function askDialog(opts) {
@@ -144,7 +144,7 @@ function askDialog(opts) {
       field = document.createElement('input');
       field.type = 'text';
       field.maxLength = opts.field.max || 200;
-      // 7.6.0: a value to start from and a hint (the address of a link in the editor, assets/social.js)
+      // a value to start from and a hint (the address of a link in the editor, assets/social.js)
       if (opts.field.value) field.value = opts.field.value;
       if (opts.field.placeholder) field.placeholder = opts.field.placeholder;
       if (opts.field.inputMode) field.inputMode = opts.field.inputMode;
@@ -165,7 +165,7 @@ function askDialog(opts) {
   });
 }
 
-// 7.5.1: the confirmation of an operation of the panel (Server data, Login protection, the changes of Game settings) in
+// the confirmation of an operation of the panel (Server data, Login protection, the changes of Game settings) in
 // one window. The guard of the form (the server's name, the password) goes into the window while it is open and back
 // into the form before the form goes, so its fields are sent as before; without JavaScript it stays in the form
 // (assets/noscript.css). The captcha is drawn once, in the window only: a widget moved in the page reloads its frame
@@ -296,7 +296,7 @@ function guardConfirm(form, guard, opts) {
 // A short note next to what the visitor clicked or sent (the button of the form): above it, or below it when the
 // bar of the page leaves no room, with a pointer to it and kept inside the window; it goes away by itself. An
 // answer that comes after the button was replaced (by a badge, by new stars) points at what replaced it. With
-// nothing on the screen to point at it shows under the bar, in the middle. (7.5.0: once a note at the bottom.)
+// nothing on the screen to point at it shows under the bar, in the middle.
 var noteAnchor = null;
 document.addEventListener('click', function (e) {
   if (e.target instanceof Element) noteAnchor = e.target.closest('button, a, summary, label, input, select, [role=button]') || e.target;
@@ -371,7 +371,6 @@ function setupRotationRemovals() {
       note.textContent = note.dataset.wait || '';
     }, 1000);
   });
-  if (!window.fetch || !window.FormData) return;
   // the words of the dialogs and the countdown (lib/rotation.php rotation_texts), once a page
   function words() { var texts = document.getElementById('rotation-texts'); return texts ? texts.dataset : {}; }
   var fill = function (pattern, value) { return String(pattern || '%s').replace(/%[ds]/, value); };
@@ -478,7 +477,7 @@ function setupRotationRemovals() {
       clearInterval(timer);
       settle();
     }
-    // 7.7.0 (audit WWW-25): the end of the undo window is no removal yet: the badge waits for the answer of the game host
+    // the end of the undo window is no removal yet: the badge waits for the answer of the game host
     // (lib/rotation.php rotation_job_state) - removed, refused with its words, or cancelled (a Restore that went
     // through: the button comes back); without an answer for long it stays unconfirmed
     function settle() {
@@ -560,11 +559,10 @@ function setupThumbRetries() {
 }
 setupThumbRetries();
 
-// The heart of a map (lib/community.php): sent with fetch, then every heart of the same map on the page
+// The heart of a map (lib/favorites.php): sent with fetch, then every heart of the same map on the page
 // follows the answer (and the counter of the map page). Without JavaScript the form posts and comes back.
 function setupFavorites() {
-  if (!window.fetch || !window.FormData) return;
-  // 7.5.2: the number as the server writes it (fmt_num: thousands apart by a space that does not break)
+  // the number as the server writes it (fmt_num: thousands apart by a space that does not break)
   function favNumber(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
   document.addEventListener('submit', function (e) {
     var form = e.target;
@@ -615,9 +613,8 @@ function setupFavorites() {
 }
 setupFavorites();
 
-// 7.5.0: the vote on a climb map's difficulty (lib/social.php tier_tile): the answer's tile replaces this one
+// the vote on a climb map's difficulty (lib/tiers.php tier_tile): the answer's tile replaces this one
 function setupTierPoll() {
-  if (!window.fetch || !window.FormData || !window.DOMParser) return;
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (!form.matches || !form.matches('form[data-tier-poll]') || !e.submitter || !e.submitter.name) return;
@@ -831,7 +828,7 @@ document.addEventListener('DOMContentLoaded', function () {
       pass(false);
     }
   }
-  // 7.5.1: a form of the panel without a question of its own (Login protection, the changes of Game settings) asks its
+  // a form of the panel without a question of its own (Login protection, the changes of Game settings) asks its
   // guard in the window too; data-guard-for names the one button that needs it (the review of the changes does not)
   document.querySelectorAll('form:not([data-confirm])').forEach(function (f) {
     var guard = f.querySelector('.op-guard[data-guard]');
@@ -908,7 +905,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     scheduleExpiry(Number(liveCard.dataset.remaining));
     setInterval(refreshLive, 7000);
-    // 7.8.0: the chat of the card asks for the card now (a message sent, or the game's line being waited for)
+    // the chat of the card asks for the card now (a message sent, or the game's line being waited for)
     document.addEventListener('zs-live-refresh', function () { refreshLive(); });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshLive(); });
   });
@@ -988,8 +985,9 @@ document.addEventListener('DOMContentLoaded', function () {
       adminSide.classList.toggle('open', open);
     });
   }
-  // 7.6.1: a field one file is dropped on or picked in ([data-dropzone], as the music's: style.css .dropzone) shows the
-  // file's name and size; the forms with scripts of their own (music-upload.js, icon-upload.js) have no data-dropzone
+  // a field one file is dropped on or picked in ([data-dropzone], as the music's: style.css .dropzone) shows the
+  // file's name and size; with data-dropzone="form" the whole form takes a file that is dropped. The forms with scripts of
+  // their own (music-upload.js, icon-upload.js) have no data-dropzone
   document.querySelectorAll('[data-dropzone]').forEach(function (zone) {
     var picker = zone.querySelector('input[type=file]'), named = zone.querySelector('[data-file-name]'), blank = named ? named.textContent : '';
     if (!picker) return;
@@ -1001,18 +999,19 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     picker.addEventListener('change', show);
     if (window.DataTransfer) {
-      zone.addEventListener('dragover', function (event) {
+      var area = zone.dataset.dropzone === 'form' ? zone.closest('form') : zone;
+      area.addEventListener('dragover', function (event) {
         if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types, 'Files') < 0) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
         zone.classList.add('over');
       });
-      zone.addEventListener('dragleave', function (event) { if (!zone.contains(event.relatedTarget)) zone.classList.remove('over'); });
-      zone.addEventListener('drop', function (event) {
+      area.addEventListener('dragleave', function (event) { if (!area.contains(event.relatedTarget)) zone.classList.remove('over'); });
+      area.addEventListener('drop', function (event) {
         var file = event.dataTransfer && event.dataTransfer.files[0];
-        event.preventDefault();
         zone.classList.remove('over');
-        if (!file) return;
+        if (!file) return;     // words dropped into a field of the form
+        event.preventDefault();
         var transfer = new DataTransfer();
         transfer.items.add(file);
         picker.files = transfer.files;
@@ -1235,7 +1234,7 @@ document.addEventListener('click', function (event) {
   const tools = document.createElement('div');
   tools.className = 'map-preview-tools';
   header.append(title, tools, close);
-  if (link.dataset.mapTools && window.fetch) {
+  if (link.dataset.mapTools) {
     fetch(link.dataset.mapTools, {headers: {Accept: 'application/json'}, credentials: 'same-origin'})
       .then(r => r.ok ? r.json() : null)
       .then(j => {
@@ -1327,7 +1326,7 @@ function liveClocks() {
   });
 }
 
-// 7.8.0: the message of the website's chat as lib/webchat.php takes it: no control characters, single spaces, no
+// the message of the website's chat as lib/webchat.php takes it: no control characters, single spaces, no
 // command sign at the start (webchat_clean, webchat_post) ...
 function webchatClean(text) {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/gu, ' ').trim().replace(/^[\/!^ ]+/, '');
@@ -1412,7 +1411,7 @@ document.addEventListener('change', function (event) {
   webchatKeep('zs-webchat-to', event.target.checked ? null : 'web');
   webchatUpdate(form);
 });
-// 7.8.0 (audit WWW-08): the game names the job of a message it said (data-wid on the line of the live chat): the form
+// the game names the job of a message it said (data-wid on the line of the live chat): the form
 // says when the message is there, or that the game has not said it after 45 seconds. The card of the server is asked
 // again meanwhile (zs-live-refresh), the live map asks on its own.
 let webchatWatching = 0;
@@ -1440,11 +1439,11 @@ function webchatWatch(wid) {
 // the website's chat (lib/webchat.php): a line goes without leaving the page, the answer under the field
 document.addEventListener('submit', function (event) {
   const form = event.target;
-  if (!form.matches || !form.matches('form[data-webchat]') || !window.fetch || !window.FormData) return;
+  if (!form.matches || !form.matches('form[data-webchat]')) return;
   event.preventDefault();
   if (form.getAttribute('aria-busy') === 'true') return;
   const input = form.elements.text, status = form.querySelector('.webchat-status'), button = form.querySelector('button[type=submit]');
-  // 7.8.0: a message that does not fit (the lines of the game, or a message only for the website) stays in the field
+  // a message that does not fit (the lines of the game, or a message only for the website) stays in the field
   const refusal = webchatUpdate(form);
   if (refusal) {
     status.textContent = refusal;
@@ -1473,7 +1472,7 @@ document.addEventListener('submit', function (event) {
 // card and beside the live map, asks and stays on the page. Without the script the form goes as it is
 document.addEventListener('submit', function (event) {
   const form = event.target, button = event.submitter;
-  if (!form.matches || !form.matches('.chat-hide-form') || !button || !window.fetch || !window.FormData) return;
+  if (!form.matches || !form.matches('.chat-hide-form') || !button) return;
   event.preventDefault();
   askDialog({text: form.dataset.question, ok: form.dataset.remove, danger: true}).then(yes => {
     if (!yes || button.disabled) return;
@@ -1554,7 +1553,7 @@ document.addEventListener('focusout', event => {
   if (group && !group.contains(event.relatedTarget)) paintRating(group,null);
 });
 document.addEventListener('click', event => {
-  // 7.5.0: the bubbles of the statuses of runs (.tip-host) open on a tap as the scores do
+  // the bubbles of the statuses of runs (.tip-host) open on a tap as the scores do
   const tableScore=event.target.closest('.table-score,.tip-host');
   const opened=document.querySelector('.table-score.tip-open,.tip-host.tip-open');
   if (opened) opened.classList.remove('tip-open');
@@ -1609,7 +1608,7 @@ document.addEventListener('submit', async event => {
       if (keyboardFocus) widget.querySelector('[tabindex="0"],.rating-signin')?.focus({preventScroll:true});
       if (window.matchMedia('(pointer:coarse)').matches) setRatingTip(widget,true);
     }
-    // next to the stars; the first rating of an account also says once who sees its lists (lib/community.php)
+    // next to the stars; the first rating of an account also says once who sees its lists (lib/ratings_members.php)
     const stars=wrap.querySelector('.community-rating') || wrap;
     if (!quiet) status.textContent=result.message || form.dataset.error;
     const said=[quiet ? (result.message || form.dataset.error) : '', result.notice || ''].filter(Boolean).join('\n');
@@ -1622,7 +1621,7 @@ const installedNames=document.querySelector('#rotation-names');
 // The answer of the game host to the request just sent, soon at first, then every 15 seconds: a change of the list waits
 // up to 10 minutes for the game. A page somebody has begun to fill in is not reloaded, only its note changes.
 const jobLink=document.querySelector('[data-rotation-job]');
-if (jobLink && window.fetch) {
+if (jobLink) {
   let edited=false, attempts=0;
   document.addEventListener('input',()=>{ edited=true; },{once:true});
   async function askJob() {
@@ -1681,7 +1680,7 @@ document.addEventListener('click', event => {
   setupRatings(wrap);
 }, true);
 
-// 7.5.0: the lists of maps (lib/lists.php). The "+" beside a map opens a dialog with the member's lists: its inside
+// the lists of maps (lib/lists.php). The "+" beside a map opens a dialog with the member's lists: its inside
 // comes from the server (p=lists&op=pick), the same forms as the page without JavaScript. A box puts the map on a
 // list or takes it off, the pin keeps a list on top, a new list takes the map at once; each form is sent with fetch
 // and the dialog is drawn again from the answer, with a note next to what was clicked. On a touch screen the dialog
@@ -1703,7 +1702,6 @@ function copyText(text) {
   });
 }
 function setupLists() {
-  if (!window.fetch || !window.FormData) return;
   function answer(r, needs) {
     return r.json().catch(function () { return null; }).then(function (j) {
       if (!r.ok || !j || j.error || (needs && !j[needs])) {
@@ -1892,7 +1890,7 @@ function setupLists() {
     form.requestSubmit();
   });
 
-  // 7.5.0: many maps at once on "All maps" (pages/allmaps.php). "Select maps" shows a box on every card (a click on
+  // many maps at once on "All maps" (pages/allmaps.php). "Select maps" shows a box on every card (a click on
   // the picture ticks it too, Shift ticks the cards between), the bar counts them and opens the choice of the list
   // (p=lists&op=many, sent as op=listmany). The ticked names stay in sessionStorage, per server, across the pages
   // and the searches, until they go into a list or the selection ends.
@@ -2022,7 +2020,7 @@ function setupLists() {
       mode(chosen.size > 0 || toggle.getAttribute('aria-pressed') === 'true');
       draw();
     });
-    function note(where, text, bad) {
+    function note(text, bad) {
       var p = document.createElement('p');
       p.className = 'note ' + (bad ? 'bad' : 'ok');
       p.setAttribute('role', bad ? 'alert' : 'status');
@@ -2086,12 +2084,12 @@ function setupLists() {
                 shut.textContent = bar.dataset.closeText;
                 shut.addEventListener('click', function () { dialog.close(); });
                 foot.append(open, shut);
-                body.replaceChildren(note(body, j.message, false), foot);
+                body.replaceChildren(note(j.message, false), foot);
                 open.focus();
               })
               .catch(function (problem) {
                 if (problem.signin) { location.href = problem.signin; return; }
-                var p = note(form, problem.message, true);
+                var p = note(problem.message, true);
                 p.classList.add('ml-many-error');
                 form.prepend(p);
                 if (go) go.disabled = false;
@@ -2106,14 +2104,14 @@ function setupLists() {
         .catch(function (problem) {
           if (problem.signin) { location.href = problem.signin; return; }
           body.removeAttribute('aria-busy');
-          body.replaceChildren(note(body, problem.message, true));
+          body.replaceChildren(note(problem.message, true));
         });
     }
   }
 }
 setupLists();
 
-// 7.5.0: the edit of a list and the moderation's hiding (pages/lists.php, details[data-ml-edit]) open in a dialog:
+// the edit of a list and the moderation's hiding (pages/lists.php, details[data-ml-edit]) open in a dialog:
 // Escape, Cancel, the cross or a click beside it close it, after a question when something was changed (and the
 // browser asks before leaving the page with changes). Without JavaScript the form unfolds under the buttons.
 function setupListEdit() {
@@ -2180,7 +2178,6 @@ setupListEdit();
 // the server knows of them, and the button beside an unknown name puts the closest map in its place. The form is sent without
 // leaving its dialog, so nothing is lost when the server refuses it
 function setupListNames() {
-  if (!window.fetch || !window.FormData || !window.TextDecoder) return;
   document.querySelectorAll('form[data-ml-names]').forEach(form => {
     const area = form.elements.names, file = form.elements.file, told = form.querySelector('[data-ml-told]'), max = +form.dataset.mlNames;
     let timer = 0, turn = 0;
@@ -2210,7 +2207,7 @@ function setupListNames() {
     file.addEventListener('change', () => {
       const chosen = file.files[0];
       if (!chosen) return;
-      if (chosen.size > max) { file.value = ''; say(form.dataset.big); return; }
+      if (chosen.size > max) { file.value = ''; file.dispatchEvent(new Event('change')); say(form.dataset.big); return; }
       chosen.arrayBuffer().then(bytes => {
         const [a, b] = new Uint8Array(bytes);
         let text;
@@ -2247,13 +2244,13 @@ function setupListNames() {
 }
 setupListNames();
 
-// 7.5.0: the picture of a list's card with more maps than its four tiles shows the next ones in turn, one tile at a
+// the picture of a list's card with more maps than its four tiles shows the next ones in turn, one tile at a
 // time with a slow cross-fade (lib/lists.php list_cover). Only for a card on the screen, never while the pointer
 // rests on it or the tab is hidden, not with prefers-reduced-motion; a picture is loaded (and decoded) before it
 // comes in, and the browser keeps it for the next round.
 function setupListCovers() {
   var covers = Array.prototype.slice.call(document.querySelectorAll('.ml-cover[data-ml-more]'));
-  if (!covers.length || !('IntersectionObserver' in window)) return;
+  if (!covers.length) return;
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   var loaded = new Map();
   function load(url) {
@@ -2316,7 +2313,7 @@ function setupListCovers() {
 }
 setupListCovers();
 
-// 7.5.0: Admin → Server data and Game settings. A page that waits for the answer of the game server loads again
+// Admin → Server data and Game settings. A page that waits for the answer of the game server loads again
 // every N seconds ([data-refresh-wait]) while nothing was typed in it and no dialog is open; the settings are found by
 // their names and descriptions ([data-gs-filter]).
 function setupAdminWaits() {
@@ -2360,7 +2357,7 @@ function setupAdminWaits() {
 }
 setupAdminWaits();
 
-// 7.5.0: the numbers of the account's servers under its name take turns, a few seconds each (they stay together
+// the numbers of the account's servers under its name take turns, a few seconds each (they stay together
 // for a visitor who asked for less motion, and wait while the pointer is on them or the tab is hidden)
 document.querySelectorAll('.account-lines.turns').forEach(function (box) {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -2378,7 +2375,7 @@ document.querySelectorAll('.account-lines.turns').forEach(function (box) {
   }, 5000);
 });
 
-// 7.8.0: the answer of the game to the button of a verification e-mail (pages/mail.php mail_verify_answer): asked every
+// the answer of the game to the button of a verification e-mail (pages/mail.php mail_verify_answer): asked every
 // second and a half for a minute and a half at most; the page without the script has a link to look again
 document.querySelectorAll('[data-verify-job]').forEach(function (box) {
   // one deadline for the whole wait: reached, the help shows even while a question still hangs, and an answer that
@@ -2432,7 +2429,7 @@ document.querySelectorAll('.tabs').forEach(function (bar) {
   edges();
 });
 
-// 7.9.0: a time of a run (5:00.322, 1:02:03.456, +0:01.234) tells its seconds in a tooltip, 300.322 s, when the admin
+// a time of a run (5:00.322, 1:02:03.456, +0:01.234) tells its seconds in a tooltip, 300.322 s, when the admin
 // left that on (Admin -> Settings -> Times: data-sec-tip on the body); the browser shows a title after a moment. Each
 // time gets a span of its own, so a script that writes its element again takes the tooltip away with the old text
 // instead of leaving a wrong one. The replay (its clock and legend change all the time), drawings (svg) and the
@@ -2459,7 +2456,7 @@ function secTipParts(text) {
   }
   return out;
 }
-const SEC_SKIP = 'script,style,textarea,select,option,noscript,template,pre,svg,[contenteditable],.replay,.sec-tip,[data-no-sec-tip]';
+const SEC_SKIP = 'script,style,textarea,select,option,noscript,template,pre,svg,[contenteditable],.replay,.sec-tip';
 // The seconds of every time of the page in place of the times (and back), for the keyboard and touch too (a tooltip
 // needs a mouse): a switch (data-sec-label on the body) as the last button of the page's title row; the choice is kept
 // for the next pages
@@ -2469,7 +2466,7 @@ function secShow(span) {
   span.textContent = secView ? span.dataset.sec : span.dataset.time;
   span.title = secView ? span.dataset.time : span.dataset.sec;
 }
-// 7.12.4: one state for every switch of the page (the title row's and a dialog's)
+// one state for every switch of the page (the title row's and a dialog's)
 function secSet(on) {
   secView = !!on;
   try { window.localStorage.setItem('zs_sec_view', secView ? '1' : '0'); } catch (e) { /* this page only */ }
@@ -2563,7 +2560,7 @@ if (document.body && document.body.dataset.secTip === '1') {
   else secTipsStart();
 }
 
-// 7.12.4: every run of a player on a map, from the board "Personal records" of the map's page (pages/public.php,
+// every run of a player on a map, from the board "Personal records" of the map's page (pages/map.php,
 // lib/climb_history.php map_player_runs). The button of a row opens them in a dialog and the address gets &runs=<the
 // account>: a shared address opens the page with the dialog (the server writes the list into it, nothing is fetched
 // again). The dialog's filters and pages change the address in place; closed (its X, Escape, a click beside it, Back)
@@ -2571,7 +2568,7 @@ if (document.body && document.body.dataset.secTip === '1') {
 // list in the board.
 function setupPlayerRuns() {
   const board = document.getElementById('map-pbs');
-  if (!board || typeof HTMLDialogElement !== 'function' || !window.fetch || !window.history.pushState) return;
+  if (!board || typeof HTMLDialogElement !== 'function') return;
   const PARAMS = ['runs', 'rmode', 'rstatus', 'rsort', 'rpage'];
   let dlg = null, opener = null, pushed = false, byHistory = false, token = 0, keepY = null;
   function runsOf(href) {

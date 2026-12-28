@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: the sounds of the notifications (lib/sounds.php): Account -> Sounds of a member, its save (?p=talk, op
+// the sounds of the notifications (lib/sounds.php): Account -> Sounds of a member, its save (?p=talk, op
 // snd_prefs) and Admin -> Sounds (the switch, the default of every event, the uploads). The forms work without
 // JavaScript; assets/social.js adds the volume as it moves and the "Test" buttons.
 
@@ -37,7 +37,7 @@ function account_sounds_tab(array $viewer): void
         echo '<option value="' . $ms . '"' . ($ms === (int) $p['pre'] ? ' selected' : '') . '>'
             . h($ms === 0 ? t('snd_pre_none') : t('snd_pre_s', number_format($ms / 1000, 1, '.', ''))) . '</option>';
     }
-    // 7.6.1: the wake-up is silence; the audible hum of 7.6.0 is gone
+    // the wake-up is silence
     echo '</select></label></div><small class="dim">' . h(t('snd_pre_help')) . '</small><p class="dim small">' . h(t('snd_events_help')) . ' ' . h(t('snd_off_too'))
         . (notify_prefs_ready() ? ' <a href="' . h(url(['p'=>'account', 'tab'=>'notify'])) . '#notify-prefs">' . h(t('ntp_settings_link')) . '</a>' : '') . '</p>';
     // a sound for every type of notification, in the sections of Account -> Notifications and e-mail; a type the member does
@@ -73,7 +73,7 @@ function talk_sound_prefs(array $viewer): string
     if (!sounds_on()) throw new CommunityRefusal(503, t('snd_off_site'));
     if (!social_quick_ok('sndprefs', 30, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
     $ev = [];
-    // 7.8.0: an event the form did not show (a part of the site turned off) keeps the member's choice
+    // an event the form did not show (a part of the site turned off) keeps the member's choice
     $was = sound_prefs_of($viewer['member'] ?? null)['ev'];
     foreach (SOUND_EVENTS as $k) {
         if (!isset($_POST['ev_' . $k])) {
@@ -87,8 +87,8 @@ function talk_sound_prefs(array $viewer): string
     return t('snd_saved');
 }
 
-// Admin -> Sounds: the switch and the default of every event, an upload (7.6.1: a file dropped on the field or picked
-// in it, its name taken from the file when the field stays empty), the limits of an upload (7.6.1) and the library as
+// Admin -> Sounds: the switch and the default of every event, an upload (a file dropped on the field or picked
+// in it, its name taken from the file when the field stays empty), the limits of an upload and the library as
 // small tiles whose button plays the sound (assets/social.js; without JavaScript it is a link to the file)
 function admin_sounds(): void
 {
@@ -156,7 +156,7 @@ function admin_sounds(): void
         . '<label class="check"><input type="checkbox" name="on" value="1"' . ($st['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_admin_on'))
         . '</strong><small>' . h(t('snd_admin_on_help')) . '</small></span></label>'
         . '<p class="dim small">' . h(t('snd_admin_defaults')) . '</p>';
-    // 7.8.0: the default of every type of notification, in the sections of the members' pages
+    // the default of every type of notification, in the sections of the members' pages
     foreach (NOTIFY_SECTIONS as $section => [$icon, $types]) {
         echo '<fieldset class="privacy-parts"><legend>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</legend><div class="even-grid">';
         foreach ($types as $k) {
@@ -170,7 +170,7 @@ function admin_sounds(): void
     // checks it all again
     $max = sounds_max_bytes();
     $cap = sounds_php_cap();
-    echo '<section class="card"><h2>' . site_icon('upload') . h(t('snd_admin_upload')) . '</h2>'
+    echo '<div class="admin-pair"><section class="card"><h2>' . site_icon('upload') . h(t('snd_admin_upload')) . '</h2>'
         . '<form method="post" enctype="multipart/form-data" class="form site-settings snd-upload" data-snd-upload data-max-bytes="' . $max
         . '" data-max-ms="' . ($lim['max_s'] * 1000) . '" data-msg-big="' . h(t('snd_js_big', sound_size($max))) . '" data-msg-long="' . h(t('snd_js_long', $lim['max_s'])) . '">'
         . csrf_field() . '<input type="hidden" name="action" value="upload"><input type="hidden" name="MAX_FILE_SIZE" value="' . $max . '">'
@@ -190,7 +190,7 @@ function admin_sounds(): void
         echo '<label>' . h(t($label)) . '<input type="number" name="' . $key . '" min="' . $low . '" max="' . $high . '" step="1" required value="' . (int) $lim[$key] . '"></label>';
     }
     echo '</div><p class="dim small">' . h(t('snd_limits_help')) . '</p><div><button class="primary" type="submit">' . site_icon('save') . h(t('snd_limits_save'))
-        . '</button></div></form></section>';
+        . '</button></div></form></section></div>';
     // which events a sound is the default of
     $of = [];
     foreach ($defaults as $k => $id) if ($id !== '') $of[$id][] = t('snd_ev_' . $k);

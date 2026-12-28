@@ -66,7 +66,7 @@ function thumb_key(string $fileName, int $size, int $mtime, string $scope = ''):
     return substr(md5(strtolower($fileName) . '|' . $mtime . '|' . $size . '|' . THUMB_VERSION . ($scope !== '' ? '|' . $scope : '')), 0, 10);
 }
 
-// 7.7.0 (audit WWW-23): the textures and sceneries of a server, as a part of the key of its pictures. '' for the first
+// the textures and sceneries of a server, as a part of the key of its pictures. '' for the first
 // server and for every server with its folders (the keys of before, one picture for all of them); a server with
 // folders of its own has pictures of its own, drawn with them (a map file of one name, size and time drew the
 // textures of whichever server asked first). A texture changed in place keeps its picture until the map file changes.
@@ -101,7 +101,7 @@ function thumb_url(string $map, int $w = 160, ?int $origin = null): string
     return thumb_urls($map, [$w], $origin)[$w] ?? '';
 }
 
-// 7.5.0: the addresses of a map's picture in several widths with one look for its file: [width => address], []
+// the addresses of a map's picture in several widths with one look for its file: [width => address], []
 // where thumb_url gives ''
 function thumb_urls(string $map, array $widths, ?int $origin = null): array
 {
@@ -192,7 +192,7 @@ function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null
 // Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart of a
 // signed-in player (the tables of runs and records; a guest gets none there, the pages of maps show him the
 // link to the sign-in); $tail: more marks (the mode). In a table the heart and the marks stand at the right
-// end of the cell, one under another from row to row (style.css). $link false (7.5.0): the name without the link
+// end of the cell, one under another from row to row (style.css). $link false: the name without the link
 // of a map with no statistics (as the map rotation and "All maps" show such a map).
 function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true, string $tail = '', bool $link = true, string $after = ''): string
 {
@@ -200,7 +200,7 @@ function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string
     $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
     $end = ($heart ? community_list_heart($sid, $map, null, '', true, false) : '').$after;
     $name = $link ? '<a href="'.h($href).'">'.h($map).'</a>' : '<span class="mapname-text">'.h($map).'</span>';
-    // 7.5.2: the heart and what follows the name ($after: the "+" of a list) right after the name; the marks ($tail: the
+    // the heart and what follows the name ($after: the "+" of a list) right after the name; the marks ($tail: the
     // mode of a run) keep their place at the end of the cell, one under another down the table
     return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).$name
         .($end !== '' ? '<span class="mapname-tail">'.$end.'</span>' : '')
@@ -223,12 +223,13 @@ function thumb_file(string $map, int $w, array $src, ?bool &$busy = null): ?stri
         return $file;
     }
     // one drawing of a map at a time (the others get no picture now instead of waiting), at most two
-    // drawings at once, and a map whose drawing failed or died is not drawn again for a day
-    if (thumb_failed($map, $src)) return null;
+    // drawings at once, and a map whose drawing failed or died is not drawn again for a day. The lock comes first: a
+    // map that is being drawn bears the mark of a failed one until its picture is there
     $one = @fopen($dir . '/.' . $base . '.lock', 'c');
     if (!$one || !flock($one, LOCK_EX | LOCK_NB)) {
         if ($one) fclose($one);
-        $busy = $one !== false;
+        // on Windows a lock that is being deleted cannot be opened for a moment
+        $busy = $one !== false || is_writable($dir);
         return null;
     }
     $slot = null;
@@ -278,7 +279,7 @@ function thumb_file(string $map, int $w, array $src, ?bool &$busy = null): ?stri
 // the parts of a map file a picture needs (the layout replay.js reads: Soldat Map Studio's pmsParser)
 function pms_read(string $file): array
 {
-    // 7.7.0 (audit WWW-22): no more than a map file may have (PMS_MAX_BYTES of lib/pms.php, as pms_details): the size
+    // no more than a map file may have (PMS_MAX_BYTES of lib/pms.php, as pms_details): the size
     // is asked first, and the read stops past it (a file that grew meanwhile)
     $max = defined('PMS_MAX_BYTES') ? PMS_MAX_BYTES : 8388608;
     $size = @filesize($file);
@@ -357,10 +358,10 @@ function pms_read(string $file): array
 
 // ---------------- drawing ----------------
 
-// an image of GD: an object from PHP 8, a resource before
+// an image of GD, not the false of a call that failed
 function thumb_img($im): bool
 {
-    return $im instanceof \GdImage || is_resource($im);
+    return $im instanceof \GdImage;
 }
 
 // a picture of the game's folders as a true-colour image with its see-through parts (null when unreadable)
@@ -733,11 +734,11 @@ function heat_url(string $map, array $cells, string $kind): string
 
 function heat_key(array $src, array $cells, string $kind): string
 {
-    // 7.15.0: v2 - one scale for kills and deaths, the busiest cells numbered
+    // v2 - one scale for kills and deaths, the busiest cells numbered
     return substr(md5('v2|' . $src[1] . '|' . $kind . '|' . json_encode($cells)), 0, 10);
 }
 
-// 7.15.0 (IDEA-21): the busiest cells of the heat (kills and deaths together; ties: higher up, then further left), the
+// the busiest cells of the heat (kills and deaths together; ties: higher up, then further left), the
 // numbers on the pictures and the rows of the table under them
 function heat_top_cells(array $cells, int $n = 8): array
 {
@@ -754,7 +755,14 @@ function heat_file(string $map, array $cells, string $kind, array $src): ?string
 {
     $dir = thumb_dir();
     $w = 640;
-    $thumb = $dir !== '' ? thumb_file($map, $w, $src) : null;
+    // a page asks for the heat of the kills and of the deaths at once, and both lie on one picture of the map: while one
+    // request draws it the other waits
+    $thumb = null;
+    $busy = $dir !== '';
+    for ($n = 0; $busy && $n < 100; $n++) {
+        if ($n > 0) usleep(100000);
+        $thumb = thumb_file($map, $w, $src, $busy);
+    }
     if ($thumb === null) {
         return null;
     }
@@ -780,7 +788,7 @@ function heat_file(string $map, array $cells, string $kind, array $src): ?string
     imagealphablending($im, true);
     imagefilledrectangle($im, 0, 0, $w - 1, $h - 1, imagecolorallocatealpha($im, 0, 0, 0, 70));
     $i = $kind === 'deaths' ? 3 : 2;
-    // 7.15.0 (IDEA-21): one scale for the kills and the deaths, so the two pictures compare
+    // one scale for the kills and the deaths, so the two pictures compare
     $max = 1;
     foreach ($cells as $c) {
         if (is_array($c) && isset($c[2], $c[3])) {
@@ -802,7 +810,7 @@ function heat_file(string $map, array $cells, string $kind, array $src): ?string
         imagefilledrectangle($im, $x0, $y0, max($x0, (int) ceil($x0 + $px) - 1), max($y0, (int) ceil($y0 + $px) - 1),
             imagecolorallocatealpha($im, $r, $g, $b, $a));
     }
-    // 7.15.0 (IDEA-21): the numbers of the busiest cells, as in the table under the pictures
+    // the numbers of the busiest cells, as in the table under the pictures
     foreach (heat_top_cells($cells) as $rank => $c) {
         $cx = (int) round(((float) $c[0] + 0.5) * $px + $ox);
         $cy = (int) round(((float) $c[1] + 0.5) * $px + $oy);

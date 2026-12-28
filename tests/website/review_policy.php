@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/../../website/lib/util.php';
+require __DIR__.'/../../website/lib/run_review.php';
 require __DIR__.'/../../website/pages/review_policy.php';
 
 foreach ([

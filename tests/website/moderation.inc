@@ -34,8 +34,8 @@ function player_current(): ?array
 function csrf_field(): string { return '<csrf>'; }
 function site_icon(string $key): string { return ''; }
 function climb_ready(): bool { return true; }
-foreach (['util', 'lang', 'community', 'ratings', 'map_ratings', 'requests', 'social', 'lists', 'climb_points', 'server_ops', 'run_review', 'rotation', 'richtext', 'people', 'comments', 'messages',
-    'content_reports', 'notify_prefs'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
+foreach (['util', 'lang', 'community', 'favorites', 'ratings_members', 'community_lists', 'ratings', 'map_ratings', 'requests', 'notify', 'social', 'tiers', 'lists', 'climb_points', 'server_ops',
+    'run_review', 'rotation', 'richtext', 'people', 'comments', 'messages', 'content_reports', 'notify_prefs', 'notify_events', 'uploads', 'mail', 'tele'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
 
 // The tables, the accounts and one Climb run of each state. $role: moderator, peer, member, other, admin or guest (an admin
 // of the panel has no game account here)

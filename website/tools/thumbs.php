@@ -1,12 +1,12 @@
 <?php
 // Draws the card pictures of the tab "All maps" (lib/allmaps.php) ahead of the visitors, one map at a time,
-// measures the map files for the tab's orders (dimensions, polygons: 7.5.0), then takes away the pictures of map
+// measures the map files for the tab's orders (dimensions, polygons), then takes away the pictures of map
 // files that are gone or changed. Run it as the user of the website (the
 // owner of data_dir), at a low priority, for example:
 //   sudo -u www-data nice -n 19 ionice -c3 php tools/thumbs.php      the servers that show the tab
 //   php tools/thumbs.php --server=2 --limit=500                      one server, at most 500 new pictures
 //   php tools/thumbs.php --prune                                     only the clean-up
-//   php tools/thumbs.php --pack                                      only the archives of all maps (7.2.0)
+//   php tools/thumbs.php --pack                                      only the archives of all maps
 // A run stops after --hours (6) and a new run goes on where it stopped: pictures already made are skipped,
 // and so are the files of the archives already read.
 declare(strict_types=1);
@@ -124,7 +124,7 @@ if (!isset($opts['prune'])) {
     }
     $say(sprintf('drawn %d, failed or skipped %d%s', $drawn, $failed, $stop ? ' (stopped)' : (time() >= $until ? ' (time is up: run it again)' : '')));
 
-    // 7.5.0: the measures of the map files (lib/allmaps.php allmaps_measures): a file is read once, and again when
+    // the measures of the map files (lib/allmaps.php allmaps_measures): a file is read once, and again when
     // its size or time changes; the measures of files that are gone go with them
     foreach ($servers as $sid) {
         if ($stop || time() >= $until) break;
@@ -183,7 +183,7 @@ foreach ($registered as $sid) {
         exit(0);
     }
     foreach ($index['names'] as $i => $name) {
-        // 7.7.0: with the folders of the textures and sceneries of the server (lib/thumb.php thumb_scope)
+        // with the folders of the textures and sceneries of the server (lib/thumb.php thumb_scope)
         $live[thumb_base($name)][thumb_key($name . '.pms', $index['sizes'][$i], $index['times'][$i], thumb_scope($sid))] = true;
     }
 }

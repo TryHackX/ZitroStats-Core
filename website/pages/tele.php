@@ -1,5 +1,5 @@
 <?php
-// 7.13.0: the requests of the editor of teleports and launch pads (assets/tele-editor.js, lib/tele.php), as JSON.
+// the requests of the editor of teleports and launch pads (assets/tele-editor.js, lib/tele.php), as JSON.
 // GET op=state (the map: its published version, the game's answer, the versions the viewer may see, the limits) and
 // op=version (one version). POST (with the form's token) op=save, propose, publish, reject, off or delete.
 declare(strict_types=1);
@@ -17,7 +17,8 @@ function page_tele(): void
         $map = tele_map_name($sid, $post ? post_str('map', 64) : get_str('map', 64));
         if ($map === null) throw new CommunityRefusal(404, t('fav_no_map'));
         if ($post) {
-            if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
+            // the editor keeps its work in the browser: a reload brings it back with the token of now
+            if (!csrf_ok()) throw new CommunityRefusal(403, t(is_admin() || community_viewer() !== null ? 'tl_reload' : 'tl_signed_out'));
             $out = tele_post($sid, $map, post_str('op', 10));
         } else {
             $out = tele_get($sid, $map, get_str('op', 10));
@@ -55,10 +56,10 @@ function tele_get(int $sid, string $map, string $op): array
     $admin = is_admin();
     $member = !$admin && community_ready() && community_viewer() !== null;
     [$class, $words] = tele_game_answer($sid, $map);
-    $out = ['map' => $map, 'geo' => tele_map_geo($sid, $map), 'admin' => $admin, 'member' => $member,
+    $out = ['geo' => tele_map_geo($sid, $map),
         'published' => $p === null ? null : ['id' => (int) $p['id'], 'geo' => (string) $p['geo_hash'], 'date' => community_date((int) $p['published']), 'time' => (int) $p['published'],
             'by' => $admin ? (string) $p['admin'] : t('by_admin'), 'data' => json_decode((string) $p['data'], true)],
-        'game' => ['class' => $class, 'text' => $words], 'gameReady' => tele_game_ready(), 'versions' => tele_versions($sid, $map),
+        'game' => ['class' => $class, 'text' => $words], 'versions' => tele_versions($sid, $map),
         'canPropose' => $member && tele_requests_ready() && tele_limits()['on'], 'canPublish' => $admin && tele_game_ready()];
     if ($admin) {
         // a map without its row of Climb has no minimum time yet (null: the editor leaves the field out)

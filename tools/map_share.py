@@ -1,10 +1,10 @@
-"""Shared map files (7.5.2): the servers of one machine whose map files the admin made "Shared" (Admin -> Servers) keep
+"""Shared map files: the servers of one machine whose map files the admin made "Shared" (Admin -> Servers) keep
 each identical map file once on the disk. A worker changes only the files of its own game: a file that the lead server
 (the lowest ID of the shared ones) has at the same path with the same contents becomes a hard link to the lead's file.
 A map installed here from a package is linked to an identical file of another shared server instead of copied
 (Worker.apply).
 
-7.5.4: the folders of the lead hold every file of the shared servers. A file another shared server has and the lead
+The folders of the lead hold every file of the shared servers. A file another shared server has and the lead
 has not at that path, in any letters (a map of a package approved there, a file copied there), comes into the lead's
 folder as a link to it, so a copy of the lead's folders is a copy of all of them. It works by itself: while nothing
 runs, a shared server looks every minute whether files came or went in its folders or in those of the shared servers
@@ -35,7 +35,7 @@ from map_assets import FOLDERS, FORMATS, component, file_hash
 
 VERSION = '7.5.4'
 SID = re.compile('[1-9][0-9]{0,8}')
-# 7.5.4: while nothing runs, a shared server looks this often whether files came or went in the folders of the shared
+# while nothing runs, a shared server looks this often whether files came or went in the folders of the shared
 # servers; a change starts a linking by itself
 AUTO_EVERY = 60
 # the names a pass of the lead's taking in looks at, at most (it reads no file: lstat and, for a missing one, a link)
@@ -111,7 +111,7 @@ def real_dir(path):
 
 
 def folder_stamps(root):
-    """7.5.4: the folders of a game as they are now, by the names of the files the rotation keeps there (a file that came
+    """The folders of a game as they are now, by the names of the files the rotation keeps there (a file that came
     or went); the times of a folder would change with every temporary file of an installation."""
     out = []
     for folder in FOLDERS:
@@ -181,7 +181,7 @@ class Share:
         self.rebuild = False   # the worker rebuilds its catalog once, when a linking ends
         self.dirty = False     # share.json could not be saved (a full disk): the next pass tries again
         self.peers_at = 0.0
-        # 7.5.4: when this worker looks next whether the folders changed (the folders when the last task began are in
+        # when this worker looks next whether the folders changed (the folders when the last task began are in
         # share.json as 'seen'), and the names the lead's task looks at: ((server, folder), their names, that game, the
         # names of this folder here by their casefold)
         self.auto_due = time.monotonic() + AUTO_EVERY
@@ -312,7 +312,7 @@ class Share:
         self.data.update(version=VERSION, sid=own, shared=shared, lead=lead, role=role, peers=peers, problems=problems,
                          set_at=int(time.time()), rev=rev if rev is not None else self.data.get('rev'))
         if changed:
-            # 7.5.4: a new setting links at the next look, whatever the folders did
+            # a new setting links at the next look, whatever the folders did
             self.data['seen'] = None
         try:
             self.store()
@@ -349,7 +349,7 @@ class Share:
         return seen
 
     def start(self, op, job=None, auto=False):
-        """A check or a linking (7.5.4: on the lead too, which takes in the files it lacks); auto: started by itself."""
+        """A check or a linking (on the lead too, which takes in the files it lacks); auto: started by itself."""
         job = job or {}
         role = self.data.get('role')
         require(role in ('lead', 'member'), 'The map files of this server are not shared')
@@ -412,7 +412,7 @@ class Share:
         return dict(message='%s the map files: %d files' % (what, task['total']))
 
     def stop(self, message, job=None):
-        """A stop from the panel; 7.5.4: it pauses the automatic linking too, until the next linking from the panel."""
+        """A stop from the panel: it pauses the automatic linking too, until the next linking from the panel."""
         at = stamp_of(job or {}, 'queued_ms')
         if at is not None:
             self.data['stopped_ms'] = max(at, stamp_of(self.data, 'stopped_ms') or 0)
@@ -433,7 +433,7 @@ class Share:
             t['free_after'] = shutil.disk_usage(self.worker.root).free
         except OSError:
             pass
-        # 7.5.4: only a linking that changed files here rebuilds the catalog (one started by itself often finds nothing)
+        # only a linking that changed files here rebuilds the catalog (one started by itself often finds nothing)
         if t.get('op') == 'link' and (t.get('linked') or t.get('adopted')):
             self.rebuild = True
         if t.get('fresh'):
@@ -450,7 +450,7 @@ class Share:
 
     @staticmethod
     def listing_at(base, folder):
-        """listing() of the folder base of any game (7.5.4: the lead lists the folders of the other shared servers)."""
+        """listing() of the folder base of any game (the lead lists the folders of the other shared servers)."""
         if not real_dir(base):
             return [], 0
         names, bad = [], 0
@@ -480,7 +480,7 @@ class Share:
                         pass
 
     def probe(self, game):
-        """A link of one file of the other game (the lead's for a member, 7.5.4: each other shared server's for the lead)
+        """A link of one file of the other game (the lead's for a member, each other shared server's for the lead)
         into each folder of this game, removed at once: the same file system and the rights to link (a check says so
         before anyone counts on its numbers). The sample is a file of this user, as the task links only those: Linux
         (fs.protected_hardlinks) refuses a link to a file of another user, which the task leaves alone anyway."""
@@ -576,7 +576,7 @@ class Share:
             self.flush()
 
     def auto(self):
-        """7.5.4: a linking that starts by itself, while nothing runs. Every AUTO_EVERY seconds this worker looks whether
+        """A linking that starts by itself, while nothing runs. Every AUTO_EVERY seconds this worker looks whether
         files came or went in its folders or in those of the shared servers it links with since its last task began, or
         whether its setting changed since. A stop from the panel pauses it until the next linking from the panel; a task
         that failed waits for such a change."""
@@ -718,7 +718,7 @@ class Share:
                 except FileNotFoundError:
                     pass
 
-    # -- the lead's task (7.5.4)
+    # -- the lead's task
 
     @staticmethod
     def note(t, text):

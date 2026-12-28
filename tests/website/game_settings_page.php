@@ -5,7 +5,7 @@
 declare(strict_types=1);
 require __DIR__ . '/common.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
-foreach (['util', 'lang', 'server_ops', 'game_settings'] as $lib) require ZS_ROOT . "/lib/$lib.php";
+foreach (['util', 'lang', 'server_ops', 'game_settings', 'run_review'] as $lib) require ZS_ROOT . "/lib/$lib.php";
 $GLOBALS['ZS_LANG'] = 'en';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $key = static fn(string $section, string $key, string $type, string $value, string $def, array $more = []): array =>

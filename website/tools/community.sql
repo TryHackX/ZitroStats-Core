@@ -1,9 +1,7 @@
--- ZitroStats 7.1.0: favourites, ratings tied to the player's account, limits and moderation.
--- 7.2.0 adds the players' requests and their notifications (the last three tables).
--- The owner of the database runs this (install.py installs it; deploy.py is the operator's own tool, not part of
--- this package); the website account gets
--- per-table rights. All times are unix seconds. A map's target is its name in lower case; a run's is
--- run_id@run_date, as in zs_web_ratings.
+-- What the members of the website have and do there: favourites, ratings, lists, follows, requests, notifications, comments,
+-- messages, reports, and the limits and marks of the moderation.
+-- The owner of the database runs this (install.py does); the website's account gets its rights table by table. All times are
+-- unix seconds. A map's target is its name in lower case; a run's is run_id@run_date, as in zs_web_ratings.
 
 CREATE TABLE IF NOT EXISTS zs_web_members (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -103,7 +101,7 @@ CREATE TABLE IF NOT EXISTS zs_web_moderation_log (
   KEY by_actor (actor_owner,at_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7.2.0: the players' requests (lib/requests.php): a map for the rotation of a server, or a map of Climb
+-- the players' requests (lib/requests.php): a map for the rotation of a server, or a map of Climb
 -- marked as coop. One open request a map and kind (open_key = kind:target, NULL once decided); the players
 -- who asked are in zs_web_request_votes. job: the rotation's job id or d<id of zs_climb_decisions>;
 -- result: ok, or why the game host refused it (state failed).
@@ -150,7 +148,7 @@ CREATE TABLE IF NOT EXISTS zs_web_notifications (
   KEY by_time (created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7.5.0: the parts of the public profiles a member hides from the others (pages/player.php; the keys of
+-- the parts of the public profiles a member hides from the others (pages/player.php; the keys of
 -- lib/community.php PROFILE_PARTS, separated by commas). Without a row every part is shown.
 CREATE TABLE IF NOT EXISTS zs_web_member_privacy (
   owner BINARY(32) NOT NULL PRIMARY KEY,
@@ -158,7 +156,7 @@ CREATE TABLE IF NOT EXISTS zs_web_member_privacy (
   updated INT UNSIGNED NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7.5.0: the packages of maps a signed-in member sent (lib/uploads.php): the package's number (its receipt), its
+-- the packages of maps a signed-in member sent (lib/uploads.php): the package's number (its receipt), its
 -- server and the member. Its maps and the moderators' choices stay in the package's review; told: the member heard
 -- of the admin's decision (lib/uploads.php uploads_tell); hidden: what the member took off the own list, 1 the refused
 -- package, 2 the refused maps of a package that got in partly.
@@ -173,7 +171,7 @@ CREATE TABLE IF NOT EXISTS zs_web_uploads (
   KEY by_server (server_id,created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7.5.0: the lists of maps of the members (lib/lists.php). A list belongs to one server; a public one is seen by
+-- the lists of maps of the members (lib/lists.php). A list belongs to one server; a public one is seen by
 -- everybody, on the website and in the game (!lists, !list <id>), a private one only by its owner. A moderator
 -- hides a public list (state 'hidden'). The counters are counted again with each change (pins without the
 -- owner's own pin). official: an admin made a public list one of the server's.
@@ -221,9 +219,9 @@ CREATE TABLE IF NOT EXISTS zs_web_list_pins (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 7.5.0, second part (lib/social.php, lib/follows.php, lib/tiers.php): following players, the ratings of lists
--- and players, the difficulty voted by the players, who added a map and the requests to take a map out of the
--- rotation. A database of an earlier version gets the new values and columns here: the values of an ENUM are only
+-- Following players, the ratings of lists and players, the difficulty voted by the players, who added a map and the
+-- requests to take a map out of the rotation (lib/social.php, lib/tiers.php, lib/follows.php). A database of an earlier version gets
+-- the new values and columns here: the values of an ENUM are only
 -- appended (the stored ones keep their meaning), a column is added only when it is missing (information_schema,
 -- for MariaDB and MySQL alike). Running this file again changes nothing. Every change of a list of values stands in a
 -- condition on the last value it adds: a later file may have made the list longer still (tele.sql), and a plain MODIFY
@@ -240,7 +238,7 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='follow_me'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN follow_me TINYINT UNSIGNED NOT NULL DEFAULT 1');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
--- 7.15.0 (IDEA-25): "My week" in the own AntiFake data: 0 off, 1 the last 7 days, 2 this week
+-- "My week" in the own AntiFake data: 0 off, 1 the last 7 days, 2 this week
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='af_week'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN af_week TINYINT UNSIGNED NOT NULL DEFAULT 1');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
@@ -360,7 +358,7 @@ CREATE TABLE IF NOT EXISTS zs_web_upload_maps (
   KEY by_upload (upload_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 7.5.1: an account of the game its owner linked to an account of the website with a password from the game
+-- an account of the game its owner linked to an account of the website with a password from the game
 -- (/register): the account shows its profiles as its own and the website counts them as the member's
 -- (lib/profile_links.php). linked: the keyed hash of the identity of the account of the game (profile_identity);
 -- owner: the keyed hash of the member (as in the other tables); server_id/profile_id: the profile whose password linked
@@ -376,7 +374,7 @@ CREATE TABLE IF NOT EXISTS zs_web_profile_links (
   KEY by_owner (owner)
 ) ENGINE=InnoDB;
 
--- 7.5.3: the chat of the website. A member the moderation muted (or the flood guard, for a few minutes): chat_until as
+-- the chat of the website. A member the moderation muted (or the flood guard, for a few minutes): chat_until as
 -- the other blocks (4294967295 = until further notice), who set it and the reason the member sees. The lines written
 -- of the last two weeks, for the moderation (lib/webchat.php); owner: the member's keyed hash as in the other tables.
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='chat_until'),
@@ -394,14 +392,14 @@ CREATE TABLE IF NOT EXISTS zs_web_chat_lines (
   KEY by_owner (owner, at),
   KEY by_web (server_id, game, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
--- 7.8.0: a message only for the website (game 0; 1: it went to the game too), which the live chat shows from here; a
+-- a message only for the website (game 0; 1: it went to the game too), which the live chat shows from here; a
 -- message of up to three lines of the game (lib/webchat.php WEBCHAT_MAX: 500 letters); by_web: the newest of a server
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_chat_lines' AND column_name='game'),
   'DO 0','ALTER TABLE zs_web_chat_lines ADD COLUMN game TINYINT UNSIGNED NOT NULL DEFAULT 1, MODIFY text VARCHAR(500) NOT NULL DEFAULT '''', ADD KEY by_web (server_id, game, id)');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 7.6.0: comments under runs and maps, private messages, friends, blocks and reports of comments and messages
+-- comments under runs and maps, private messages, friends, blocks and reports of comments and messages
 -- (lib/comments.php, lib/messages.php, lib/people.php, lib/content_reports.php). A member is zs_web_members.id; a map's
 -- target is its name in lower case, a run's run_id@run_date (as in zs_web_ratings). Texts are kept as written (BBCode or
 -- Markdown) and drawn when read (lib/richtext.php).
@@ -409,7 +407,7 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 -- A comment: a root (parent_id and root_id NULL) or a reply (root_id: the root of its thread, depth: 1 under a root).
 -- state: visible, pending (waiting for the moderation) or deleted (a tombstone while a reply under it is visible; the
 -- words of one its author deleted are wiped, one the moderation removed keeps them for a restore). plain_links: its
--- author's account was new when it was written, its links are drawn as text. score = ups - downs. link_check (7.15.1):
+-- author's account was new when it was written, its links are drawn as text. score = ups - downs. link_check:
 -- 0 no link to another site, 1 such a link waits for a look of the moderation, 2 the moderation saw it.
 CREATE TABLE IF NOT EXISTS zs_web_comments (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -439,7 +437,7 @@ CREATE TABLE IF NOT EXISTS zs_web_comments (
   KEY by_author (author_id, created),
   KEY by_state (server_id, state, created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
--- 7.15.1: the comments with links to other sites wait for a look of the moderation (a table of 7.6.0 to 7.15.0 lacks it)
+-- the comments with links to other sites wait for a look of the moderation (a table of 7.6.0 to 7.15.0 lacks it)
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_comments' AND column_name='link_check'),
   'DO 0','ALTER TABLE zs_web_comments ADD COLUMN link_check TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER plain_links');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
@@ -572,7 +570,7 @@ PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_who'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_who ENUM(''all'',''friends'',''nobody'') NULL, ADD COLUMN fr_who ENUM(''all'',''nobody'') NULL, ADD COLUMN cmt_notify TINYINT UNSIGNED NULL, ADD COLUMN social_sid INT NOT NULL DEFAULT 0, ADD COLUMN social_pid INT NOT NULL DEFAULT 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
--- 7.7.0 (audit WWW-20): the column comes with a mark in its comment, made in the same statement: 'zs:fill:<time>'. The
+-- the column comes with a mark in its comment, made in the same statement: 'zs:fill:<time>'. The
 -- rows made before that time take created while the mark is there, and the mark goes after them, so an install stopped
 -- between the two copies them at its next run (also over a first action the website wrote meanwhile; the rows made
 -- after the column keep theirs). A column of 7.6.0 has no mark: nothing to copy.
@@ -589,11 +587,11 @@ SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY tabl
   'DO 0','ALTER TABLE zs_web_member_events MODIFY action ENUM(''rate'',''fav'',''comment'',''cedit'',''vote'',''pm'',''pmnew'',''friend'',''people'',''report'') NOT NULL');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
--- 7.6.0 (the game and the sounds): the member a profile of the game belongs to, as the website knows it. The game reads
+-- The member a profile of the game belongs to, as the website knows it. The game reads
 -- it to tell a player of new messages: the owner of a profile is a keyed hash the game cannot make. Written while a
 -- signed-in member uses the website and when somebody writes to a player who has not come yet (lib/member_profiles.php),
 -- moved with merges; when the table is made, the home and the social profile of every member (a profile two members
--- name - the row a merge left behind and the member it joined - goes to the one seen last). 7.7.0 (audit WWW-20): a new
+-- name - the row a merge left behind and the member it joined - goes to the one seen last). A new
 -- table comes with the mark 'zs:fill' as its comment, which goes after the rows are in: an install stopped between the
 -- two fills it at its next run (INSERT IGNORE keeps what the website wrote meanwhile). A table of 7.6.0 has no mark.
 CREATE TABLE IF NOT EXISTS zs_web_member_profiles (
@@ -614,7 +612,7 @@ SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY tabl
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_game TINYINT UNSIGNED NOT NULL DEFAULT 1, ADD COLUMN sound_prefs VARCHAR(600) NULL');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
--- 7.8.0 (the notifications by type, lib/notify_prefs.php): the member's choice of the notifications it receives
+-- The notifications by type (lib/notify_prefs.php): the member's choice of the notifications it receives
 -- (notify_prefs, JSON of the types it changed; NULL = the defaults) and room in sound_prefs for a sound of every type
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='notify_prefs'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN notify_prefs VARCHAR(2000) NULL, MODIFY sound_prefs TEXT NULL');

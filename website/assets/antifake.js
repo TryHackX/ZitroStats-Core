@@ -1,6 +1,5 @@
-// 7.10.0: AntiFake in the admin panel (pages/antifake.php). The countdown of the full view (the page masks the data
-// again when it ends) and the filter of a list of settings by its text (the Settings page of AntiFake 2.2.0).
-// No inline scripts: the pages only carry data-af-* attributes. tests/website/antifake_ui.cjs checks the functions.
+// AntiFake in the admin panel (pages/antifake.php): the countdown of the full view (the page masks the data again when it
+// ends). No inline scripts: the pages only carry data-af-* attributes. tests/website/antifake_ui.cjs checks the functions.
 'use strict';
 
 // seconds as m:ss (h:mm:ss from an hour); a negative or broken number is 0:00
@@ -16,14 +15,6 @@ function afClock(seconds) {
 function afLeftText(template, seconds) {
   const clock = afClock(seconds);
   return String(template || '%s').indexOf('%s') >= 0 ? String(template || '%s').replace('%s', clock) : clock;
-}
-
-// does a row's text hold every word of the query (case and Polish letters folded; an empty query keeps all)
-function afFilterMatch(text, query) {
-  const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l');
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  const hay = fold(text);
-  return words.every(w => hay.indexOf(w) >= 0);
 }
 
 (function () {
@@ -45,16 +36,4 @@ function afFilterMatch(text, query) {
     const timer = setInterval(tick, 1000);
     tick();
   }
-  // a filter of a list: <input data-af-filter="#list"> hides the rows [data-af-row] whose text does not match
-  document.querySelectorAll('input[data-af-filter]').forEach(input => {
-    const list = document.querySelector(input.getAttribute('data-af-filter'));
-    if (!list) return;
-    const apply = () => {
-      list.querySelectorAll('[data-af-row]').forEach(row => {
-        row.hidden = !afFilterMatch(row.getAttribute('data-af-row') + ' ' + row.textContent, input.value);
-      });
-    };
-    input.addEventListener('input', apply);
-    apply();
-  });
 })();

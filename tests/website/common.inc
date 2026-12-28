@@ -1,20 +1,18 @@
 <?php
-// Shared by the tests of the website (tests/website/*.php). Not a test itself: the runner takes *.php only. A test that
-// still has a check() of its own keeps it.
+// Shared by the tests of the website (tests/website/*.php). Not a test itself: the runner takes *.php only.
 declare(strict_types=1);
 
-if (!function_exists('check')) {
-    function check(bool $ok, string $what): void
-    {
-        if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    }
+// a test stops at its first check that fails; $GLOBALS['checks'] counts those that passed
+$GLOBALS['checks'] = 0;
+function check(bool $ok, string $what): void
+{
+    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
+    $GLOBALS['checks']++;
 }
 
-if (!function_exists('same')) {
-    function same($want, $got, string $what): void
-    {
-        if ($want !== $got) throw new RuntimeException('FAILED: ' . $what . "\n  want " . var_export($want, true) . "\n  got  " . var_export($got, true));
-    }
+function same($want, $got, string $what): void
+{
+    check($want === $got, $what . ($want === $got ? '' : "\n  want " . var_export($want, true) . "\n  got  " . var_export($got, true)));
 }
 
 // The text of a source file with LF line ends. A checkout on Windows may hold CRLF, and a pattern or a text of several

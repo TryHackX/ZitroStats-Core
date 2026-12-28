@@ -4,6 +4,7 @@
 // its provider, so the browser loads the widget the form shows. Without a provider (no keys) nothing changes.
 // No web server: send_csp() (lib/bootstrap.php) is recorded here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/captcha.php';
 
 $GLOBALS['options'] = ['provider' => 'hcaptcha', 'site' => 'site-key', 'secret' => 'secret-key', 'admin' => false, 'player' => false];
@@ -13,11 +14,6 @@ function read_json_file(string $path, array $default, int $depth = 8): array { r
 function report_mode(): string { return 'off'; }
 function send_csp(string $origins): void { $GLOBALS['policies'][] = $origins; }
 function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES); }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    $GLOBALS['passed'][] = $what;
-}
 
 // the policy of the page was set without a provider: no role asks for a captcha
 check(captcha_for('admin') === null && captcha_for('player') === null, 'the settings ask for no captcha at login');
@@ -40,5 +36,4 @@ $GLOBALS['ZS_CAPTCHA_FORCED'] = [];
 $before = count($GLOBALS['policies']);
 captcha_force('player');
 check(captcha_for('player') === null && count($GLOBALS['policies']) === $before, 'without a provider the policy is not touched');
-foreach ($GLOBALS['passed'] as $p) echo "[ OK ] $p\n";
 echo "Captcha policy OK\n";

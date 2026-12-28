@@ -3,6 +3,7 @@ declare(strict_types=1);
 // 7.5.4: the card of the shared map files. The lead has tasks of its own (the files it takes in), a task started by
 // itself says so, a stop from the card shows the pause, and the buttons go to every shared server, the lead too.
 // No database and no worker: worker.json and share.json files in a temporary folder.
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/lang.php';
 require __DIR__ . '/../../website/lib/map_files.php';
@@ -30,10 +31,6 @@ function site_icon(string $key): string { return ''; }
 function csrf_field(): string { return ''; }
 function session_need(): void {}
 function allmaps_size_text(int $bytes): string { return $bytes . ' B'; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-}
 function put(string $path, array $data): void
 {
     if (!is_dir(dirname($path))) mkdir(dirname($path), 0777, true);

@@ -163,7 +163,7 @@ var
   P: PPlayerProfile;
   Shared: TPlayerProfile;
   Note: AnsiString;
-  k, VI, F: LongInt;
+  k, F: LongInt;
   Victims, Nemeses, Name, ModeLine: AnsiString;
   Multi: TPointmatchMulti;
   TeamStyle, Seasons: Boolean;
@@ -203,25 +203,17 @@ begin
   begin
     if P^.TopVictims[k].TargetPlayerID > 0 then
     begin
-      VI := E.DB.IndexOfId(P^.TopVictims[k].TargetPlayerID);
-      if E.DB.Valid(VI) then
-        Name := E.DB.Profiles[VI]^.ActiveName
-      else
-        Name := '#' + IntToStr(P^.TopVictims[k].TargetPlayerID);
       if Victims <> '' then
         Victims := Victims + ', ';
-      Victims := Victims + Format('%s (%s)', [Copy(Name, 1, 18), Num(P^.TopVictims[k].KillCount)]);
+      Victims := Victims + Format('%s (%s)', [Copy(E.ClimbAccountName(P^.TopVictims[k].TargetPlayerID), 1, 18),
+        Num(P^.TopVictims[k].KillCount)]);
     end;
     if P^.TopNemeses[k].TargetPlayerID > 0 then
     begin
-      VI := E.DB.IndexOfId(P^.TopNemeses[k].TargetPlayerID);
-      if E.DB.Valid(VI) then
-        Name := E.DB.Profiles[VI]^.ActiveName
-      else
-        Name := '#' + IntToStr(P^.TopNemeses[k].TargetPlayerID);
       if Nemeses <> '' then
         Nemeses := Nemeses + ', ';
-      Nemeses := Nemeses + Format('%s (%s)', [Copy(Name, 1, 18), Num(P^.TopNemeses[k].KillCount)]);
+      Nemeses := Nemeses + Format('%s (%s)', [Copy(E.ClimbAccountName(P^.TopNemeses[k].TargetPlayerID), 1, 18),
+        Num(P^.TopNemeses[k].KillCount)]);
     end;
   end;
   if Victims = '' then
@@ -240,7 +232,7 @@ begin
     'Avg Kill Dist: ' + FloatStr(SafeDivD(P^.TotalKillDistance, P^.KillDistanceCount), 1) + 'm'], COLS3, WHITE);
   Row(E, Slot, ['100m+ Kills: ' + Num(P^.LongKills100), 'Barrett Long: ' + Num(P^.BarrettLongKills),
     'Unclear Zone: ' + Num(P^.ShotsHitsUnknown)], COLS3, WHITE);
-  { [Bridges] (5.6): what only the server's memory and its bullets tell - the hits and the kills measured
+  { [Bridges]: what only the server's memory and its bullets tell - the hits and the kills measured
     from where and when their bullet was made }
   if (P^.LongestHeadshotM > 0) or (P^.LongestFlightKill > 0) or (P^.HitDistCount > 0) or (P^.KillAirCount > 0) then
   begin
@@ -468,7 +460,7 @@ begin
   Out(E, Slot, 'Map: ' + E.Match.MapName + '  Mode: ' + ClimbModeTitle(Mode), CLR_HINT);
 end;
 
-{ 7.9.0 (audit CMD-01): the place and the points of PURE - the ranking of !climbtop, !climb and the website - whatever
+{ the place and the points of PURE - the ranking of !climbtop, !climb and the website - whatever
   the map or the mode; the mode the player climbs in now (COOP on a coop map) adds its own place when it has points }
 procedure ClimbRankRow(E: TZSEngine; Slot, Idx: LongInt);
 var
@@ -510,7 +502,7 @@ begin
   if E.ClimbOn then ClimbRankRow(E, Slot, Idx)
   else Row(E, Slot, ['Rank: ' + RankText(E, Idx), 'Points: ' + Num(RankingPoints(E, Idx)),
     'Rating: ' + FloatStr(PerfRating(E, P^), 1)], COLS3, CLR_SUBHEADER);
-  { 7.9.0 (audit CMD-10): a climb server that does not count combat counts no time of play and no protection: the
+  { a climb server that does not count combat counts no time of play and no protection: the
     time climbed, as !climb shows it }
   if ClimbRanking(E) then
     Row(E, Slot, ['Climbed: ' + FormatDuration(P^.ClimbSeconds), 'Spec: ' + FormatDurationShort(P^.TimeOnSpectator)],
@@ -590,7 +582,6 @@ begin
     Result := '-';
 end;
 
-{ admin account audit: identity data is shown to admins only }
 { the computers of an account that are still trusted: not expired and added after the password was set }
 function TrustedNow(E: TZSEngine; const P: TPlayerProfile): LongInt;
 var
@@ -604,6 +595,7 @@ begin
       Inc(Result);
 end;
 
+{ admin account audit: identity data is shown to admins only }
 procedure CmdAudit(E: TZSEngine; Slot, Idx: LongInt);
 var
   P: PPlayerProfile;
@@ -626,7 +618,7 @@ begin
   else
     Steam := 'none (computer account)';
   Header(E, Slot, '[ Admin Audit: ' + P^.ActiveName + ' ]', LINE_W);
-  { 7.9.0 (audit CMD-03): on a climb server that does not count combat the place and the points of the climb
+  { on a climb server that does not count combat the place and the points of the climb
     ranking (PURE), as !rank }
   if ClimbRanking(E) then
   begin
@@ -678,9 +670,7 @@ begin
   Footer(E, Slot, LINE_W);
 end;
 
-{ the session of the player on server slot T (!session, !session <p>, !sessioni <n>): only a
-  player in the game has one; T = -1 when nobody on the server matched }
-{ 7.14.0 (CMD-ZS-11): !session rate - the balance of this visit per hour of it (the time counts from joining,
+{ !session rate - the balance of this visit per hour of it (the time counts from joining,
   spectating too) }
 procedure CmdSessionRate(E: TZSEngine; Slot: LongInt);
 
@@ -725,6 +715,8 @@ begin
   Out(E, Slot, 'The time counts from joining, spectating too.', CLR_HINT);
 end;
 
+{ the session of the player on server slot T (!session, !session <p>, !sessioni <n>): only a
+  player in the game has one; T = -1 when nobody on the server matched }
 procedure CmdSession(E: TZSEngine; Slot, T: LongInt);
 var
   Idx, Dur: LongInt;
@@ -973,7 +965,7 @@ begin
       Order[n] := k;
       Inc(n);
     end;
-  { 7.9.0 (audit CMD-11): on a climb server that does not count combat the climb ones (and those unlocked anyway) }
+  { on a climb server that does not count combat the climb ones (and those unlocked anyway) }
   for k := 1 to ACH_COUNT do
     if not Has[k] and AchListed(E, k, nil) then
     begin
@@ -1015,7 +1007,7 @@ begin
     Out(E, Slot, 'The HUD is for players with statistics on this server.', CLR_WARN);
     Exit;
   end;
-  { 7.7.0: a setting kept in the account is changed only by its owner - a session that waits for /login
+  { a setting kept in the account is changed only by its owner - a session that waits for /login
     (the account is protected by a password) changes nothing }
   if E.Identity.StatsIndex(Slot) <> Idx then
   begin

@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 
-// 7.5.2: the page is drawn in the frame of the account's pages (its card and menu at the left, pages/account.php)
+// the page is drawn in the frame of the account's pages (its card and menu at the left, pages/account.php)
 require_once __DIR__ . '/account.php';
-// 7.12.2: the member's requests have a page of their own (p=requests)
+// the member's requests have a page of their own (p=requests)
 require_once __DIR__ . '/my-requests.php';
 
-// p=notifications: what a signed-in player should hear of (lib/requests.php): his requests decided, what the
+// p=notifications: what a signed-in player should hear of (lib/notify.php): his requests decided, what the
 // moderation did to his ratings and his account. A notification shown is seen (the menu's badge goes away); each can
-// be deleted (7.12.1), "Delete all" empties the list. 7.12.2: only notifications; his requests, open and decided, are
+// be deleted, "Delete all" empties the list. His requests, open and decided, are
 // on "My requests" (pages/my-requests.php), which a decision's notification leads to.
 
 function notifications_url(array $params = []): string
@@ -16,17 +16,13 @@ function notifications_url(array $params = []): string
     return url(['p' => 'notifications'] + $params);
 }
 
-// 7.12.2: the marks of 7.12.1's "Remove from the list" (rows of kind req_hide) are never listed or counted; the first
-// clean-up after the upgrade removes them (lib/requests.php requests_gc), "Delete all" with the rest
-const NOTIFY_SKIP = " AND kind<>'req_hide'";
-
 function page_notifications(): void
 {
     header('Cache-Control: private, no-store');
     header('X-Robots-Tag: noindex, nofollow');
     $notify = notifications_ready();
     if (!$notify) {
-        // 7.12.2: without notifications the page of his requests stands alone
+        // without notifications the page of his requests stands alone
         if (requests_ready()) redirect(my_requests_url());
         page_error(404, t('community_off'));
         return;
@@ -37,11 +33,11 @@ function page_notifications(): void
     $owner = (string) $viewer['owner'];
     // a decision of a request of his made since is told now
     requests_look_mine($owner);
-    // 7.5.0: a filter of the list while players can be followed: what they did, or the rest (lib/follows.php);
-    // 7.6.0: comments and friends too
+    // a filter of the list while players can be followed: what they did, or the rest (lib/follows.php);
+    // comments and friends too
     $filter = get_str('f', 8);
     if (!in_array($filter, array_merge([''], array_keys(notifications_filters())), true)) $filter = '';
-    $where = NOTIFY_SKIP . notifications_where($filter);
+    $where = notifications_where($filter);
     // "Delete all" of this page takes nothing that comes after it
     $drawn = time();
     $total = (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
@@ -61,7 +57,7 @@ function page_notifications(): void
     }
     $title = t('nt_title');
     page_head($title, 'notifications');
-    // 7.5.2: a part of the account: its menu at the left, the notifications beside it (as its other tabs)
+    // a part of the account: its menu at the left, the notifications beside it (as its other tabs)
     $user = player_private_transport() ? player_current() : null;
     if ($user !== null) account_shell_open($user, 'notifications', h(player_signin_url()), csrf_field());
     echo '<h1>' . site_icon('notifications') . h($title) . '</h1>';
@@ -95,8 +91,8 @@ function notifications_filters(): array
     return $f ? $f + ['me'=>'nt_f_me'] : [];
 }
 
-// 7.5.0: the filter of the list: what the followed players did (fw_*), the rest (about the member); 7.6.0: comments
-// (cmt_*) and friends (fr_*), out of "About me". $strict (7.7.0): "About me" leaves out the kinds of all the other
+// the filter of the list: what the followed players did (fw_*), the rest (about the member), comments
+// (cmt_*) and friends (fr_*). $strict: "About me" leaves out the kinds of all the other
 // filters, offered now or not (the clearing of a filter switched off since the page was drawn)
 function notifications_where(string $filter, bool $strict = false): string
 {
@@ -108,7 +104,7 @@ function notifications_where(string $filter, bool $strict = false): string
     return $filter === 'me' && $other ? ' AND ' . implode(' AND ', $other) : '';
 }
 
-// 7.7.0 (audit WWW-24): the condition of a clearing of the list. Only "All" (no filter) clears everything; a filter the
+// the condition of a clearing of the list. Only "All" (no filter) clears everything; a filter the
 // page offered and the site has switched off since clears its own kind still (it fell back to everything before), and
 // an unknown one clears nothing.
 function notifications_clear_where(string $filter): ?string
@@ -118,7 +114,7 @@ function notifications_clear_where(string $filter): ?string
     return notifications_where($filter, !isset(notifications_filters()[$filter]));
 }
 
-// 7.5.0: the runs or the maps of a notification of a followed player, behind a summary
+// the runs or the maps of a notification of a followed player, behind a summary
 function notify_more(array $view): string
 {
     $items = $view[3] ?? [];
@@ -154,8 +150,8 @@ function notifications_list(array $items, int $total, int $page, int $pages, str
     if (!$items) {
         echo '<p class="dim">' . h(t(['follows'=>'nt_empty_follows', 'cmt'=>'nt_empty_cmt', 'fr'=>'nt_empty_fr'][$filter] ?? 'nt_empty')) . '</p>';
     } else {
-        // 7.6.0: the names and the quoted words of a whole page in one query each (not one a notification)
-        if (function_exists('social_notify_prefetch')) social_notify_prefetch($items);
+        // the names and the quoted words of a whole page in one query each (not one a notification)
+        social_notify_prefetch($items);
         echo '<ul class="notify-list">';
         foreach ($items as $n) {
             $view = notify_view($n);
@@ -165,7 +161,7 @@ function notifications_list(array $items, int $total, int $page, int $pages, str
                 . '<div class="notify-body"><p>' . h($text) . '</p>' . notify_more($view) . '<small class="dim">' . h(community_date((int) $n['created']))
                 . ((int) $n['seen'] === 0 ? ' · <strong class="notify-new">' . h(t('nt_new')) . '</strong>' : '') . '</small></div>'
                 . ($link !== '' ? '<a class="btn small" href="' . h($link) . '">' . h(t('nt_open')) . '</a>' : '')
-                // 7.12.1: every notification can go on its own (before, only "Delete all" of the list)
+                // every notification can go on its own (before, only "Delete all" of the list)
                 . '<form method="post" class="notify-del" action="' . h(notifications_url(($filter !== '' ? ['f' => $filter] : []) + ($page > 1 ? ['page' => $page] : []))) . '">'
                 . csrf_field() . '<input type="hidden" name="op" value="delete"><input type="hidden" name="id" value="' . (int) $n['id'] . '">'
                 . '<button type="submit" class="small" title="' . h(t('nt_delete_one')) . '" aria-label="' . h(t('nt_delete_one')) . '">' . site_icon('reject') . '</button></form></li>';
@@ -194,25 +190,21 @@ function notifications_post(array $viewer): void
             q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' AND created<=?', [$owner, $until]);
             flash('ok', t('nt_cleared'));
         } elseif ($op === 'delete' && notifications_ready()) {
-            // 7.12.1: one notification of his, of any kind; the list goes back to the filter and the page it was on
+            // one notification of his, of any kind; the list goes back to the filter and the page it was on
             $id = post_str('id', 20);
             $filter = get_str('f', 8);
             if (isset(notifications_filters()[$filter])) $back['f'] = $filter;
             if (get_int('page', 1) > 1) $back['page'] = get_int('page', 1);
             if (!preg_match('/^[1-9][0-9]{0,19}$/D', $id)
-                || !q('DELETE FROM zs_web_notifications WHERE id=? AND owner=UNHEX(?)' . NOTIFY_SKIP, [$id, $owner])->rowCount()) {
+                || !q('DELETE FROM zs_web_notifications WHERE id=? AND owner=UNHEX(?)', [$id, $owner])->rowCount()) {
                 throw new CommunityRefusal(404, t('nt_gone'));
             }
             flash('ok', t('nt_deleted'));
-        } elseif ($op === 'withdraw' && requests_ready()) {
-            // 7.12.2: a page of 7.12.1 still open in a browser: the request is withdrawn on "My requests"
-            $to = my_requests_url();
-            flash('ok', request_withdraw_mine($owner, post_str('rid', 10)));
         } else {
             throw new CommunityRefusal(400, t('failed'));
         }
     } catch (CommunityRefusal $e) {
         flash('bad', $e->getMessage());
     }
-    redirect($to ?? notifications_url($back));
+    redirect(notifications_url($back));
 }

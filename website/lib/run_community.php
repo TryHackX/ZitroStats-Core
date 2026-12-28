@@ -87,13 +87,6 @@ function reports_allowed(): bool
     return ($mode==='all' || ($mode==='members' && player_rating_identity()!==null)) && has_table('zs_web_run_reports');
 }
 
-// the name of a run's code: the code itself is made when its picture is fetched (report_image), so only an
-// opened form makes one and many open runs do not push each other's codes out
-function report_local_challenge(array $run): string
-{
-    return bin2hex(random_bytes(12));
-}
-
 function local_challenge(string $subject, string $nonce = ''): string
 {
     session_need();
@@ -193,7 +186,7 @@ function submit_run_report(array $run): void
                 q('INSERT INTO zs_web_report_senders(sender) VALUES(UNHEX(?)) ON DUPLICATE KEY UPDATE sender=VALUES(sender)',[$key]);
                 $blocked=(bool)val('SELECT banned FROM zs_web_report_senders WHERE sender=UNHEX(?) FOR UPDATE',[$key]) || $blocked;
             }
-            // 7.7.0 (audit WWW-15): the reports of runs and of maps together, as the form of a map counts them
+            // the reports of runs and of maps together, as the form of a map counts them
             $count=report_senders_recent($actor,$network);
             if ($blocked) $message='report_blocked';
             elseif ($count>=3) $message='report_limit';

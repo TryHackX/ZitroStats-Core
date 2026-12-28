@@ -40,11 +40,11 @@ def main():
         return
     if min(args.server_id, args.profile_id) < 1:
         parser.error('Server and profile IDs must be positive')
-    match = sql(args.database, f'SELECT DISTINCT a.id,a.revision,a.codepage,a.iterations FROM zs_accounts a '
+    match = sql(args.database, f'SELECT DISTINCT a.id,a.revision,a.iterations FROM zs_accounts a '
                 f'JOIN zs_account_members m ON m.account_id=a.id WHERE m.server_id={args.server_id} AND m.profile_id={args.profile_id};')
-    if not re.fullmatch(r'\d+\t\d+\t\d+\t\d+', match):
+    if not re.fullmatch(r'\d+\t\d+\t\d+', match):
         sys.exit('Profile is missing or ambiguous. No changes made.')
-    account, revision, cp, iterations = map(int, match.split())
+    account, revision, iterations = map(int, match.split())
     if args.command == 'unregister':
         if input(f'Remove password and recovery email of shared account {account}? Type {account}: ') != str(account):
             sys.exit('Cancelled')
@@ -53,15 +53,12 @@ def main():
         secret = getpass.getpass('New password: ')
         if len(secret) < 10 or secret != getpass.getpass('Repeat: '):
             sys.exit('Enter a matching password with at least ten characters.')
-        try:
-            secret = secret.encode({65001:'utf-8',1250:'cp1250',1252:'cp1252',0:'latin-1'}[cp])
-        except (UnicodeError, KeyError):
-            sys.exit('Password encoding is incompatible with this game profile.')
-        if len(secret)>20 or any(c<33 or c>126 for c in secret):
+        # these characters are the same in every code page of a game
+        if not re.fullmatch('[!-~]{10,20}', secret):
             sys.exit('The game accepts up to 20 printable ASCII characters without spaces.')
         salt = secrets.token_bytes(16)
         iterations = max(100000,min(iterations,2000000))
-        proof = hashlib.pbkdf2_hmac('sha256', secret, salt, iterations).hex()
+        proof = hashlib.pbkdf2_hmac('sha256', secret.encode('ascii'), salt, iterations).hex()
         changes = f"salt='{salt.hex()}',hash_value='{proof}',iterations={iterations}"
     changed = sql(args.database, f'UPDATE zs_accounts SET {changes},revision=revision+1 '
                   f'WHERE id={account} AND revision={revision}; SELECT ROW_COUNT();')

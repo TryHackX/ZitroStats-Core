@@ -18,7 +18,7 @@ function replay_approval(array $tracks): string
         .'<span role="status" aria-live="polite"></span></form>';
 }
 
-// 7.8.1: the review of a waiting run says when its replay cannot show grenades, kits, grenade boxes and flags: the
+// the review of a waiting run says when its replay cannot show grenades, kits, grenade boxes and flags: the
 // server's demo has not reached the website yet (the server cuts it out once the map changes, then sends it), or the
 // server was not recording. replay.js hides the first note once the viewer has loaded the demo.
 function run_demo_note(array $r, string $refresh): string
@@ -36,7 +36,7 @@ function run_demo_note(array $r, string $refresh): string
 }
 
 // A single run can be open in several viewers and in the review panel at once.
-// $asMod (7.5.0): a moderator of runs (lib: run_mod_on) approves or rejects a waiting run, never one of their own.
+// $asMod: a moderator of runs (lib: run_mod_on) approves or rejects a waiting run, never one of their own.
 function queue_run_decision(int $id,string $action,string $reason,bool $onlyPending=false,bool $asMod=false): array
 {
     if ($asMod) {
@@ -65,9 +65,9 @@ function queue_run_decision(int $id,string $action,string $reason,bool $onlyPend
     } finally { val('SELECT RELEASE_LOCK(?)',[$lock]); }
 }
 
-// One decision for the game (zs_climb_decisions), by $who: the login of an admin (the default) or, since 7.5.0,
+// One decision for the game (zs_climb_decisions), by $who: the login of an admin (the default) or
 // "mod:#<member number>" of a moderator (short, ASCII, kept when the name changes). The game writes "web:" and $who
-// as the decider of a run. Moved here from pages/admin.php in 7.5.0: the moderation queues runs too.
+// as the decider of a run. The panel and the moderation both queue runs.
 function insert_decision(int $run, string $action, string $reason, ?string $map, ?string $value, ?string $who = null): int
 {
     $who ??= admin_name();
@@ -81,7 +81,36 @@ function insert_decision(int $run, string $action, string $reason, ?string $map,
     return (int) db()->lastInsertId();
 }
 
-// ---------------- 7.5.0: who decided a run; the moderators of runs; the runner told ----------------
+// ---------------- the rule of the reviews: which runs wait for an admin (its page: pages/review_policy.php) ----------------
+
+const REVIEW_POLICY_MODES = ['manual','top1','top3','legacy'];
+
+function review_policy_seconds(int $ticks): string
+{
+    return rtrim(rtrim(number_format(ticks_ms($ticks) / 1000, 3, '.', ''), '0'), '.');
+}
+
+function review_policy_summary(string $value): string
+{
+    [$mode,$ticks] = array_pad(explode(':',$value,2),2,'0');
+    if (!in_array($mode, REVIEW_POLICY_MODES, true)) return $value;
+    $label = t('review_mode_'.$mode);
+    if ($mode === 'top1' || $mode === 'top3') {
+        $label .= ' · '.t('review_window_summary',review_policy_seconds((int)$ticks));
+    }
+    return $label;
+}
+
+function review_policy_active(int $sid): ?array
+{
+    foreach (['climb_review_mode','climb_protection_ticks','climb_review_web'] as $column) {
+        if (!has_column('zs_server',$column)) return null;
+    }
+    $row = row('SELECT climb_review_mode mode,climb_protection_ticks ticks,climb_review_web editable FROM zs_server WHERE server_id=?',[$sid]);
+    return $row && in_array($row['mode'],REVIEW_POLICY_MODES,true) ? $row : null;
+}
+
+// ---------------- who decided a run; the moderators of runs; the runner told ----------------
 
 // the moderators approve and reject the runs waiting for a decision (Admin -> Community: mod_runs, off by default)
 function run_mod_on(): bool
@@ -148,7 +177,7 @@ function member_names(array $ids): array
 }
 
 // Who decided run $r (zs_climb_runs.decided_by, written by the game): [type, name]. Types: admin (the panel, "web:"
-// and its login), mod ("web:mod:#<member>", 7.5.0; its name now), game (the name of an admin in the game), console,
+// and its login), mod ("web:mod:#<member>"; its name now), game (the name of an admin in the game), console,
 // auto (nobody: the game took or refused it by itself)
 function run_decider(array $r): array
 {
@@ -200,6 +229,17 @@ function run_decided_line(array $r): string
     return '<p class="run-decided">' . site_icon($r['status'] === 'approved' ? 'check' : 'reject') . '<span>' . h(run_decided_text($r, is_admin())) . '</span></p>';
 }
 
+// why a run waits, from its flags, as both pages that decide say it ('' when no flag asks for a look)
+function run_review_reasons(int $bits): string
+{
+    $out = '';
+    foreach ([CRF_TELEPORT => 'why_teleport', CRF_TOO_FAST => 'why_toofast', CRF_NO_REPLAY => 'why_noreplay', CRF_PAUSED => 'why_paused',
+        CRF_REVIEW => 'why_review'] as $bit => $key) {
+        if ($bits & $bit) $out .= '<li>' . h(t($key)) . '</li>';
+    }
+    return $out === '' ? '' : '<ul class="decision-reasons">' . $out . '</ul>';
+}
+
 // The decision of a moderator of runs on the page of a waiting run (Moderation -> Runs lists them). The same rules
 // as the admin's: one decision waiting for the game at a time, only a waiting run, never the moderator's own.
 function run_mod_card(array $r): string
@@ -207,15 +247,9 @@ function run_mod_card(array $r): string
     $state = run_mod_state($r);
     if ($state === '' || $state === 'done') return '';
     $out = '<section class="card run-mod-card" id="run-decision"><h2>' . site_icon('review') . h(t('run_mod_title')) . '</h2>';
-    // 7.8.1: the replay without grenades, kits and flags (the server demo still on its way)
+    // the replay without grenades, kits and flags (the server demo still on its way)
     $out .= run_demo_note($r, url(['p'=>'run','run'=>(int) $r['run_id'],'check'=>get_int('check') === 1 ? 0 : 1]) . '#run-decision');
-    $why = [];
-    $bits = visible_run_flags((int) $r['flag_bits'], $r['status']);
-    foreach ([CRF_TELEPORT => 'why_teleport', CRF_TOO_FAST => 'why_toofast', CRF_NO_REPLAY => 'why_noreplay', CRF_PAUSED => 'why_paused',
-        CRF_REVIEW => 'why_review'] as $bit => $key) {
-        if ($bits & $bit) $why[] = '<li>' . h(t($key)) . '</li>';
-    }
-    if ($why) $out .= '<ul class="decision-reasons">' . implode('', $why) . '</ul>';
+    $out .= run_review_reasons(visible_run_flags((int) $r['flag_bits'], $r['status']));
     if ($state === 'own' || $state === 'game') return $out . '<p class="note small">' . h(t($state === 'own' ? 'run_mod_own' : 'run_mod_game_only')) . '</p></section>';
     if ($state === 'waiting') return $out . '<p class="note info small">' . site_icon('pending') . ' ' . h(t('run_mod_waiting')) . '</p></section>';
     // the decision before this one, when the game did not take it: the run waits again

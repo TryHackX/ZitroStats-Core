@@ -89,7 +89,7 @@ function has_table(string $name): bool
     return isset($tables[strtolower($name)]);
 }
 
-// 7.5.0: does an ENUM column take $value (a value appended by tools/community.sql); cached like the tables
+// does an ENUM column take $value (a value appended by tools/community.sql); cached like the tables
 function enum_has(string $table, string $column, string $value): bool
 {
     static $types = [];

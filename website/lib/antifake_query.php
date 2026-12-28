@@ -1,5 +1,5 @@
 <?php
-// 7.10.0: what the AntiFake panel reads (PLAN.md 7; WWW-08, WWW-13, WWW-22, WWW-36, WWW-47, WWW-48): the index (afx_*)
+// what the AntiFake panel reads: the index (afx_*)
 // and the archive (afa_*) on the panel's own connection af_db(). Every function here asks af_guard() first - only an
 // admin - and none of them writes (the journal and the jobs are lib/antifake.php). Account numbers as in the game:
 // af_no() and af_id() are the only place of that sum. Plain SQL that SQLite runs too (the tests): no function of one
@@ -14,7 +14,7 @@ const AF_SEARCH_TTL = 1800;          // ... for 30 minutes
 const AF_SEARCH_MAX = 1000;          // accounts one search collects
 const AF_SIMILAR_MAX = 200;          // "similar names": the best of what was read ...
 const AF_SIMILAR_SECONDS = 2.0;      // ... within 2 seconds
-const AF_HINTS_MAX = 200;            // the hints of an account (WWW-22), the same limits
+const AF_HINTS_MAX = 200;            // the hints of an account, the same limits
 const AF_HINTS_SECONDS = 2.0;
 const AF_LIVE_PATTERNS = 50;         // the account page counts the patterns of this many links live, the rest from the index
 const AF_STRIP_DAYS = 90;            // the strip of the days of a pair
@@ -97,7 +97,7 @@ function af_ago_dt(int $days): string
     return gmdate('Y-m-d H:i:s', af_game_now() - $days * 86400);
 }
 
-// the archive of visits works (afa_state schema, not switched off): the screens read it, else the mirror (PLAN.md 3.8)
+// the archive of visits works (afa_state schema, not switched off): the screens read it, else the mirror
 function af_archive_on(): bool
 {
     af_guard();
@@ -130,7 +130,7 @@ function af_rules(): array
     return $r ?? ($r = af_link_rules(af_settings_list()));
 }
 
-// ---------------- search phrases (PLAN.md 7.2: never in an address) ----------------
+// ---------------- search phrases (never in an address) ----------------
 
 // $entry: the value comes from the card of an account ("who else"), not from the admin - it is looked for exactly as the
 // index holds it, and the page shows it whole only in the full view (af_search_field)
@@ -269,7 +269,7 @@ function af_search_ids(string $q, string $in, int $sim, bool &$cut = false, bool
     return $found;
 }
 
-// ---------------- players (PLAN.md 7.5) ----------------
+// ---------------- players ----------------
 
 const AF_PLAYER_ORDER = ['no' => 'a.id', 'name' => 'a.name_plain', 'time' => 'a.time_played', 'logins' => 'a.logins', 'last' => 'a.last_played',
     'names' => 'a.names', 'addresses' => 'a.addresses', 'computers' => 'a.computers'];
@@ -358,7 +358,7 @@ function af_link_counts(array $ids): array
     return $out;
 }
 
-// ---------------- one account (PLAN.md 7.6) ----------------
+// ---------------- one account ----------------
 
 // the row of the index and of the archive (first visit, hold), null when there is no such account
 function af_account(int $id): ?array
@@ -414,7 +414,7 @@ function af_account_entries(int $id, int $kind): array
     return $rows;
 }
 
-// ---------------- visits: one source for every screen (WWW-47) ----------------
+// ---------------- visits: one source for every screen ----------------
 
 const AF_VISIT_ORDER = ['when' => 'v.started', 'length' => 'v.seconds', 'account' => 'v.account_id'];
 
@@ -526,7 +526,7 @@ function af_last_visitors(array $f, array $order, int $page, int $per = AF_PER_P
     return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'per' => $per, 'archive' => $arch];
 }
 
-// ---------------- links of one account, live (WWW-08, PLAN.md 3.7) ----------------
+// ---------------- links of one account, live ----------------
 
 // Every account linked to one account, counted now from the index the way CollectLinks does (a key more accounts share
 // than the limit says nothing; MultiAccountByAddress = 0 drops addresses and networks), scored like LinkScoreOf:
@@ -604,7 +604,7 @@ function af_links_of(int $id, ?array $rules = null): array
     return $out;
 }
 
-// The patterns of one account's links counted now (PLAN.md 3.7: the account page takes them live), the first 50 of
+// The patterns of one account's links counted now (the account page takes them live), the first 50 of
 // them; the rest keep what the index holds. Adds 'live' and 'days' (the strip of the last 90 days) to each link.
 function af_links_patterns(int $id, array $links): array
 {
@@ -648,7 +648,7 @@ function af_visit_keep(): int
     return $keep > 0 ? min($keep, AF_MAX_VISITS) : AF_MAX_VISITS;
 }
 
-// ---------------- pairs (PLAN.md 7.7) ----------------
+// ---------------- pairs ----------------
 
 const AF_PAIR_ORDER = ['score' => 'l.score', 'handovers' => 'l.handovers', 'overlaps' => 'l.overlaps', 'days' => 'l.days_both',
     'last' => 'x.last_played', 'a' => 'l.a', 'b' => 'l.b'];
@@ -722,7 +722,7 @@ function af_pairs_count(string $tab, array $f = []): int
     return (int) afq_val('SELECT COUNT(*)' . $sql, $args);
 }
 
-// the pairs worth a look, counted once a minute (the counter of the menu, PLAN.md 7.1)
+// the pairs worth a look, counted once a minute (the counter of the menu)
 function af_watch_count(): int
 {
     af_guard();
@@ -772,7 +772,7 @@ function af_pair_stats(): array
     return $out;
 }
 
-// ---------------- candidates by place (WWW-36) and hints of an account (WWW-22) ----------------
+// ---------------- candidates by place and hints of an account ----------------
 
 // The places of the period by the accounts that played from them (afx_account_places): place, accounts, the last use;
 // 'big' when more accounts than place_group_max share it (listed only).
@@ -814,7 +814,7 @@ function af_place_pairs(int $place, int $days, bool $judged): ?array
 }
 
 // all pairs of a few accounts with their hints, the suspect ones first
-function af_pairs_among(array $ids, bool $judged, array $only = []): array
+function af_pairs_among(array $ids, bool $judged): array
 {
     af_guard();
     if (count($ids) < 2) return [];
@@ -841,7 +841,6 @@ function af_pairs_among(array $ids, bool $judged, array $only = []): array
     sort($ids);
     foreach ($ids as $i => $a) {
         foreach (array_slice($ids, $i + 1) as $b) {
-            if ($only && !in_array($a, $only, true) && !in_array($b, $only, true)) continue;
             if (!isset($acc[$a], $acc[$b])) continue;
             $k = $a . ':' . $b;
             $v = $verdict[$k] ?? 0;
@@ -859,7 +858,7 @@ function af_pairs_among(array $ids, bool $judged, array $only = []): array
     return $out;
 }
 
-// "Similar accounts - hints of the website" (WWW-22): accounts outside the links with the same place, the same /16,
+// "Similar accounts - hints of the website": accounts outside the links with the same place, the same /16,
 // a similar name (75 % or more), and of those the switches of account and time played together; at most 200 within 2 s.
 function af_account_hints(int $id): array
 {
@@ -943,13 +942,13 @@ function af_account_hints(int $id): array
     return ['rows' => $out, 'cut' => $cut];
 }
 
-// ---------------- 7.15.0: returns, visit length, countries in groups (IDEA-13, IDEA-14, IDEA-16) ----------------
+// ---------------- returns, visit length, countries in groups ----------------
 
 const AF_COHORT_WEEKS = 12;         // the weeks of new accounts in the table of returns
 const AF_COHORT_MIN = 5;            // a smaller week shows its size, no shares
-const AF_COUNTRY_MIN = 10;          // a country of fewer accounts goes to "other" (IDEA-16)
+const AF_COUNTRY_MIN = 10;          // a country of fewer accounts goes to "other"
 
-// IDEA-13: the new accounts of the last AF_COHORT_WEEKS weeks by the week of their first day, and how many came back
+// the new accounts of the last AF_COHORT_WEEKS weeks by the week of their first day, and how many came back
 // within 1, 7 and 30 days. Only accounts with their whole history (no cut before the archive, not held) whose first day is
 // on or after the day the archive is full from. A share is null while the week is too young for it. The days are the
 // game's, as in the archive
@@ -995,7 +994,7 @@ function af_quantile(array $sorted, float $q): int
     return $n ? (int) $sorted[min($n - 1, max(0, (int) ceil($q * $n) - 1))] : 0;
 }
 
-// IDEA-14: the visits of the last 12 weeks by week: how many, the quartiles and the average of their length, the time,
+// the visits of the last 12 weeks by week: how many, the quartiles and the average of their length, the time,
 // and the change of the time against the week before split into its two parts: more (or fewer) visits at the old
 // average, and longer (or shorter) visits: T2 - T1 = (V2 - V1) * A1 + V2 * (A2 - A1). A week that still runs is not
 // compared, nor one with no visits in the week right before it. Newest first
@@ -1026,7 +1025,7 @@ function af_visit_weeks(int $weeks = 12): array
     return array_reverse($out);
 }
 
-// IDEA-16: the countries of af_countries() with the small ones together: a country of fewer than $min accounts goes to
+// the countries of af_countries() with the small ones together: a country of fewer than $min accounts goes to
 // "other" (country '*'), the visits without a place stay apart (country ''); when "other" would still be small, the next
 // smallest countries join it, so no single small group can be worked out from the total
 function af_country_groups(array $rows, int $min = AF_COUNTRY_MIN): array
@@ -1054,7 +1053,7 @@ function af_country_groups(array $rows, int $min = AF_COUNTRY_MIN): array
     return $keep;
 }
 
-// ---------------- places (PLAN.md 7.8) ----------------
+// ---------------- places ----------------
 
 // The countries of the visits of the period: accounts, visits, time, proxy/VPN, server rooms, mobile networks
 function af_countries(int $days, int $limit = 300): array
@@ -1127,7 +1126,7 @@ function af_accounts_at(array $f): array
         . implode(' AND ', $where) . ' GROUP BY e.account_id ORDER BY last_used DESC, e.account_id ASC LIMIT 200', $args);
 }
 
-// ---------------- the overview (PLAN.md 7.4) ----------------
+// ---------------- the overview ----------------
 
 function af_overview(): array
 {
@@ -1159,7 +1158,7 @@ function af_new_weeks(int $weeks): array
     $out = [];
     for ($i = $weeks - 1; $i >= 0; $i--) $out[gmdate('Y-m-d', $monday - $i * 7 * 86400)] = 0;
     $first = array_key_first($out);
-    // counted by day in the database (TEST-20: one row per account cost tens of milliseconds at 100 000 accounts)
+    // counted by day in the database: one row per account costs tens of milliseconds at 100 000 accounts
     foreach (afq_rows('SELECT DATE(registered) AS d, COUNT(*) AS n FROM afx_accounts WHERE state = 0 AND registered >= ? GROUP BY DATE(registered)',
         [$first . ' 00:00:00']) as $r) {
         $d = (int) af_unix((string) $r['d'] . ' 00:00:00');
@@ -1169,7 +1168,7 @@ function af_new_weeks(int $weeks): array
     return $out;
 }
 
-// ---------------- days (WWW-47, PLAN.md 7.9a) ----------------
+// ---------------- days ----------------
 
 // Played today, in 7 and in 30 days (unique accounts with a visit, the game's days), with yesterday and the 7 days
 // before; from the days of the archive, or from last_played while it is off
@@ -1203,9 +1202,7 @@ function af_days_series(int $span): array
     return ['kind' => $kind, 'rows' => $out];
 }
 
-
-
-// 7.11.0 (WWW-50): the servers the Days tab may show one by one - the mapped servers of AntiFake 2.2.0 that mark the
+// the servers the Days tab may show one by one - the mapped servers of AntiFake 2.2.0 that mark the
 // visits of the archive (af_state()['features']['masks']): AntiFake number => name
 function af_days_servers(): array
 {
@@ -1238,7 +1235,7 @@ function af_days_series_server(int $span, int $server): array
     return ['kind' => 1, 'rows' => $out, 'since' => $since === null ? '' : substr((string) $since, 0, 10)];
 }
 
-// ---------------- groups (7.11.0, WWW-24, PLAN.md 7.7) ----------------
+// ---------------- groups ----------------
 
 const AF_GROUP_PAIRS = 20000;   // the pairs worth a look read at most (the newest index; MAX_VERDICTS of the library)
 const AF_GROUP_PAGE = 25;
@@ -1414,7 +1411,7 @@ function af_archive_status(): array
     return ['ok' => true, 'state' => $a, 'pauses' => $pauses, 'gone' => af_archive_gone($a), 'on' => af_archive_on()];
 }
 
-// ---------------- the journal and the system (PLAN.md 7.11, 7.12) ----------------
+// ---------------- the journal and the system ----------------
 
 // The journal: newest first, filters who, action, period (days), value (its HMAC: "who looked for address X")
 function af_audit_rows(array $f, int $page, int $per = AF_PER_PAGE): array
@@ -1457,7 +1454,7 @@ function af_jobs_recent(int $n = 10): array
     return afq_rows('SELECT id, kind, admin, created_at, done_at, result FROM afx_jobs ORDER BY id DESC LIMIT ' . (int) $n);
 }
 
-// A job for the worker (rebuild, verify; 7.12.4: gaps_ack with its payload, gaps_unack): one open job of a kind at a
+// A job for the worker (rebuild, verify, gaps_ack with its payload, gaps_unack): one open job of a kind at a
 // time; the panel account may only add jobs
 function af_job_add(string $kind, ?string $payload = null): bool
 {
@@ -1469,7 +1466,7 @@ function af_job_add(string $kind, ?string $payload = null): bool
     return true;
 }
 
-// 7.12.4: the acceptance of the known gaps of the archive (afa_state gaps_ack, written by the worker) and who sent the
+// the acceptance of the known gaps of the archive (afa_state gaps_ack, written by the worker) and who sent the
 // job of it: ['upto' => the newest found_at accepted, 'at' => when (unix), 'admin' => ...]; null without one
 function af_gaps_ack_state(array $a): ?array
 {

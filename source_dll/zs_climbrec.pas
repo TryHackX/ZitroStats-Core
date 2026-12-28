@@ -50,7 +50,7 @@ const
   CRF_PB = 512;           { the best time of the player (map and mode) when it was set }
   CLIMB_REC_VERSION = 3;
   CLIMB_RUN_VERSION = 8;
-  { 7.15.0 (IDEA-04): the parts of the way of a run on a map without checkpoints }
+  { the parts of the way of a run on a map without checkpoints }
   CLIMB_AUTO_PARTS = 5;
   { the checkpoints a map may have (/climb_cp) }
   CLIMB_CP_MAX = 16;
@@ -76,8 +76,8 @@ type
     BestRun: LongInt;
     { version 3: the ticks from the start to every checkpoint of the best run }
     Splits: TClimbSplits;
-    { runtime only: the points of the time and its place on the board of the map (zs_engine_climb.inc,
-      worked out again at the start), and whether it waits for the journal }
+    { runtime only: the points of the time and its place on the board of the map
+      (zs_engine_climb_ranking.inc, worked out again at the start), and whether it waits for the journal }
     Points: Double;
     Rank: LongInt;
     Dirty: Boolean;
@@ -137,7 +137,7 @@ type
       and the events (zs_tele.TeleEventsText); an older library reads the record without them }
     Teles, Pads, TeleSet: LongInt;
     TeleEvents: AnsiString;
-    { version 8 (7.15.0, IDEA-04): the best the player raced against - its run, its time and its parts of the way (its
+    { version 8 (7.15.0): the best the player raced against - its run, its time and its parts of the way (its
       checkpoints of the same route, else its AutoSplits) - kept with this run for good: the next best brings its own;
       and on a map without checkpoints the run's own parts of the way (TapeAutoSplits) }
     PrevRun, PrevBest: LongInt;
@@ -156,7 +156,7 @@ procedure ClearClimbTime(out R: TClimbTime);
 function EncodeClimbRun(const R: TClimbRunRec): AnsiString;
 function DecodeClimbRun(const Data: AnsiString; out R: TClimbRunRec): Boolean;
 procedure ClearClimbRun(out R: TClimbRunRec);
-{ 7.15.0 (IDEA-04): the parts of the way of a run on a map without checkpoints, from its tape }
+{ the parts of the way of a run on a map without checkpoints, from its tape }
 function TapeAutoSplits(const F: TTapeFrameArray; Ticks: LongInt): TClimbSplits;
 { PURE, SAVE, COOP }
 function ClimbModeTitle(Mode: LongInt): AnsiString;
@@ -575,7 +575,7 @@ begin
     Result := nil;
 end;
 
-{ 7.15.0 (IDEA-04): on a map without checkpoints, the parts of the way of a run: the ticks from its start to the first
+{ on a map without checkpoints, the parts of the way of a run: the ticks from its start to the first
   frame that is 20, 40, 60 and 80% of the way along the straight line from where the run started to where it finished
   (CLIMB_AUTO_PARTS parts); none when that line is shorter than 100 px or the tape never gets that far }
 function TapeAutoSplits(const F: TTapeFrameArray; Ticks: LongInt): TClimbSplits;

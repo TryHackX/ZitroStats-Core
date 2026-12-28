@@ -7,7 +7,7 @@
 'use strict';
 (function () {
   var TF_GROUND = 1, TF_CROUCH = 2, TF_PRONE = 4, TF_RIGHT = 8, TF_FLAG = 16, TF_SPAWN = 32;
-  // 7.13.0: the first frame after a teleport or a launch pad (zs_climb_replay.pas); a move of more than 40 px there
+  // the first frame after a teleport or a launch pad (zs_climb_replay.pas); a move of more than 40 px there
   // breaks the way, the motion and the speed as a respawn does (a launch keeps the way: it moves no soldier)
   var TF_TELE = 128;
   function jumpBreak(a, b) {
@@ -91,8 +91,9 @@
     }
     function color() { var b = u8(), g = u8(), r = u8(), a = u8(); return [r, g, b, a]; }
     var m = {};
-    m.version = i32();
-    m.name = str(38);
+    // the version and the description
+    i32();
+    str(38);
     m.texture = str(24);
     m.bgTop = color();
     m.bgBottom = color();
@@ -575,7 +576,7 @@
     if (opt.edges) run('lines', self.white, gl.LINES);
   };
 
-  // The weather (7.5.4): one quad over the whole view; for each of up to 3 layers the place in its texture at a corner
+  // The weather: one quad over the whole view; for each of up to 3 layers the place in its texture at a corner
   // of the view is uC + uN * corner (the CPU keeps uC, the middle of the view, within one repeat: small numbers, exact
   // in any precision of the GPU), the layers laid one over another (the first on top), premultiplied as the map
   var WEATHER_VS = 'attribute vec2 aPos; uniform vec2 uC[3]; uniform vec4 uN[3]; varying vec2 vA; varying vec2 vB; varying vec2 vD;' +
@@ -778,7 +779,7 @@
     {key: 'statguns', spawn: [16], styles: [27]},
     // the circles of the map file a soldier and the bullets bump into: off until switched on (optIn)
     {key: 'colliders', spawn: [], styles: [], optIn: true},
-    // 7.13.0: the teleports and launch pads of the map (lib/tele.php), shown at first
+    // the teleports and launch pads of the map (lib/tele.php), shown at first
     {key: 'teles', spawn: [], styles: []}
   ];
   var SPAWN_GROUP = {}, STYLE_GROUP = {};
@@ -1277,7 +1278,7 @@
     return out;
   };
 
-  // ---------------- the weather (7.5.4) ----------------
+  // ---------------- the weather ----------------
 
   // The game makes its weather of sparks (WeatherEffects.pas, Sparks.pas): every 17 ticks a row of 8 pictures of
   // sparks-gfx (rain.png, sand.png, snow.png: 576 px, 128 units at the game's scale of 1 / 4.5) above the camera, white
@@ -1690,7 +1691,6 @@
       self.t = focus.frames[0][0];
       if (self.follow) self.centerOn(focus, self.t);
       self.loop();
-      self.box.dispatchEvent(new CustomEvent('zs-demo-ready', { detail: self }));
     }).catch(function (e) {
       if (signal && signal.aborted) return;
       self.loading = false;
@@ -1928,7 +1928,6 @@
       });
     })).then(function () {
       self.gl.build(m, edgeSize, scen);
-      self.sceneryCount = list.length;
       self.invalidate();
     });
   };
@@ -1979,10 +1978,11 @@
     this.layers = layers;
     this.flatColliders = geo.colliders || [];
     this.spawns = geo.spawns || [];
-    if (!this.pms && this.spawns.length) {
-      this.chuteMap = {spawns:this.spawns, polys:(geo.polygons || []).map(function (p) {
+    if (!this.pms) {
+      this.flatPolys = (geo.polygons || []).map(function (p) {
         return {t:p[6],v:[{x:p[0],y:p[1]},{x:p[2],y:p[3]},{x:p[4],y:p[5]}]};
-      })};
+      });
+      if (this.spawns.length) this.chuteMap = {spawns:this.spawns, polys:this.flatPolys};
     }
     this.glCanvas.style.display = 'none';
     if (isFinite(b.x0)) this.bounds = b;
@@ -2141,7 +2141,7 @@
     if (this.tracks.length) {
       this.legend();
       // the keys of the runner as a keyboard at the bottom left: the arrows (jump, crouch, the sides),
-      // the jets and the fire, the grenade, lying down, reloading, changing and throwing the weapon
+      // the jets and the fire, the grenade, lying down, reloading, changing the weapon
       var keys = el('div', 'rp-keys'), arrows = el('div', 'kp-arrows'), acts = el('div', 'kp-acts');
       this.keyTimeEl = el('span', 'kp-time');
       this.keyTimeEl.setAttribute('role', 'timer');
@@ -2352,7 +2352,7 @@
     if (this.tracks.length && !this.live) this.updateWorldNotice();
     // a narrow screen or a phone (style.css): the map in a stage of its own and the controls in a dock
     // below it, or beside it when the phone lies, so a finger on the map moves the map and one on the
-    // dock moves the page; on a wide screen the dock's parts lie over the map as before
+    // dock moves the page; on a wide screen the dock's parts lie over the map
     if (this.tracks.length || this.live) {
       this.stage = el('div','rp-stage');
       this.dock = el('div','rp-dock');
@@ -2401,7 +2401,7 @@
     this.invalidate();
   };
 
-  // 7.5.0: while a replay plays and the pointer rests on it (or left it), its bar of controls and the pointer go
+  // while a replay plays and the pointer rests on it (or left it), its bar of controls and the pointer go
   // away after a moment, as in the players of videos; a move, a touch, a key, a pause or the end bring them back.
   // The bar stays while the pointer is on it, while a key put the focus in it, while the panel of the objects is
   // open, and where it lies in the dock under the map (a narrow screen: nothing covers the map there).
@@ -2636,7 +2636,7 @@
     this.box.classList.toggle('rp-docked', this.isDocked);
     var docked = this.isDocked, k = this.keysEl;
     this.barH = this.bar && !docked ? this.bar.offsetHeight : 0;
-    // 7.5.0: how far the keys slide down while the bar is away (style.css .rp-idle)
+    // how far the keys slide down while the bar is away (style.css .rp-idle)
     this.box.style.setProperty('--rp-bar-h', (this.barH || 40) + 'px');
     if (!k) return;
     // the keyboard stays just above the bar (the bar grows when its buttons wrap)
@@ -2648,7 +2648,7 @@
   Viewer.prototype.overlayHeight = function () { return this.barH || 0; };
   Viewer.prototype.resize = function () {
     this.measure();
-    // 7.13.0: the canvas's own size (the same as the box's, unless the teleport editor's panel stands beside the map
+    // the canvas's own size (the same as the box's, unless the teleport editor's panel stands beside the map
     // in the full screen: tele-editor.js, style.css .tele-full)
     var r = (this.stage || this.canvas).getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (this.W === r.width && this.H === r.height && this.dpr === dpr) return;
@@ -2725,7 +2725,7 @@
       }
       self.last = now;
       self.draw();
-      // 7.5.4: the weather of the map page and of the live map moves by itself (weatherMoves)
+      // the weather of the map page and of the live map moves by itself (weatherMoves)
       if (self.playing || self.cameraMoving || (self.live && self.t < self.len && self.tracks.length) || self.weatherMoves()) self.invalidate();
     };
     this.invalidate();
@@ -3121,7 +3121,7 @@
     return (tr.life = out);
   };
 
-  // 7.13.0: the pieces of the way, by frame: a new one where a life starts and where a teleport or a pad moved the
+  // the pieces of the way, by frame: a new one where a life starts and where a teleport or a pad moved the
   // soldier (the trail of the last second draws no line over such a jump)
   Viewer.prototype.pieces = function (tr) {
     if (tr.pieces) return tr.pieces;
@@ -3272,10 +3272,7 @@
     return false;
   };
 
-  // where every shot of the demo flies, tick by tick, as the game moves its bullets (BulletParts: Euler, the
-  // gravity 0.135, the speed times 0.99 a tick; a flame rises): a wall or a soldier stops a bullet, a grenade
-  // and a flame bounce off the walls (the speed across the wall turned, all of it times 0.88), a grenade explodes
-  // at its time, the M79's shell, the LAW's rocket and a flaming arrow where they hit
+  // the part of the way (dx, dy) from (x, y) after which a point enters the circle; Infinity when it misses it
   function circleEntry(x, y, dx, dy, cx, cy, radius) {
     var ox=x-cx, oy=y-cy;
     if (!(radius>0) || Math.abs(ox)>radius+Math.abs(dx) || Math.abs(oy)>radius+Math.abs(dy)) return Infinity;
@@ -3410,6 +3407,10 @@
     }
   }
 
+  // where every shot of the demo flies, tick by tick, as the game moves its bullets (BulletParts: Euler, the
+  // gravity 0.135, the speed times 0.99 a tick; a flame rises): a wall or a soldier stops a bullet, a grenade
+  // and a flame bounce off the walls (the speed across the wall turned, all of it times 0.88), a grenade explodes
+  // at its time, the M79's shell, the LAW's rocket and a flaming arrow where they hit
   Viewer.prototype.prepareShots = function () {
     this.shotsReady = true;
     var world = null, self = this;
@@ -3638,7 +3639,7 @@
   Viewer.prototype.shows = function (group) { return !!group && !this.hiddenObjects.has(group); };
 
   // The "Objects" menu: a switch for each group of OBJECT_GROUPS with the number the map spawns. button(fn)
-  // makes its button (7.5.0: an icon).
+  // makes its button (an icon).
   var objectMenus = 0;
   Viewer.prototype.objectMenu = function (button) {
     var self = this, L = this.L, panel = el('div', 'rp-objects'), rows = [];
@@ -3751,12 +3752,20 @@
     ctx.restore();
   };
 
-  // ---------------- the teleports and launch pads (7.13.0, lib/tele.php) ----------------
+  // ---------------- the teleports and launch pads (lib/tele.php) ----------------
 
-  // the corners of a rectangle or a polygon
+  // the point x, y turned about cx, cy by a degrees, counter-clockwise as the angle of a pad
+  function teleTurn(x, y, cx, cy, a) {
+    var c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+    return [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c];
+  }
+  // the corners of a rectangle (turned about its middle by s.a, to one tenth as the game gets them) or a polygon
   function telePts(s) {
-    if (s.type === 'rect') return [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]];
-    return s.type === 'poly' ? s.pts : [];
+    if (s.type !== 'rect') return s.type === 'poly' ? s.pts : [];
+    var p = [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]];
+    return !s.a ? p : p.map(function (q) {
+      return teleTurn(q[0], q[1], s.x + s.w / 2, s.y + s.h / 2, s.a).map(function (n) { return Math.round(n * 10) / 10; });
+    });
   }
   function teleBox(s) {
     if (s.type === 'circle') return [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
@@ -3773,8 +3782,8 @@
   }
   function teleInside(s, x, y) {
     if (s.type === 'circle') return Math.hypot(x - s.x, y - s.y) <= s.r;
-    if (s.type === 'rect') return x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h;
-    return telePolyInside(s.pts, x, y);
+    if (s.type === 'rect' && !s.a) return x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h;
+    return telePolyInside(telePts(s), x, y);
   }
   function teleSegDist(px, py, ax, ay, bx, by) {
     var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
@@ -3819,7 +3828,7 @@
     for (i = 0; i < m; i++) for (var j = 0; j < n; j++) if (teleSegsMeet(pa[i], pa[(i + 1) % m], pb[j], pb[(j + 1) % n])) return true;
     return telePolyInside(pb, pa[0][0], pa[0][1]) || telePolyInside(pa, pb[0][0], pb[0][1]);
   }
-  // The middle of a shape (PLAN-TELE.md 3.2): a circle's centre, a rectangle's middle, a polygon's centroid; a concave
+  // The middle of a shape: a circle's centre, a rectangle's middle, a polygon's centroid; a concave
   // polygon whose centroid lies outside: the middle of its widest piece at that height (as zs_tele.pas)
   function teleCentre(s) {
     if (s.type === 'circle') return {x: s.x, y: s.y};
@@ -3879,9 +3888,8 @@
     var s = (Math.round(v * 10) / 10).toFixed(1);
     return document.documentElement.lang === 'pl' ? s.replace('.', ',') : s;
   }
-  window.ZsTele = {pts: telePts, box: teleBox, inside: teleInside, polyInside: telePolyInside, segDist: teleSegDist, segsMeet: teleSegsMeet,
-    polyArea: telePolyArea, polySimple: telePolySimple, shapesMeet: teleShapesMeet, centre: teleCentre, objects: teleObjects, hit: teleHit,
-    format: teleFormat, num: teleNum};
+  window.ZsTele = {box: teleBox, pts: telePts, turn: teleTurn, inside: teleInside, polyInside: telePolyInside, polyArea: telePolyArea, polySimple: telePolySimple,
+    shapesMeet: teleShapesMeet, centre: teleCentre, hit: teleHit, format: teleFormat, num: teleNum};
 
   Viewer.prototype.loadTeles = function (url) {
     var self = this;
@@ -3976,9 +3984,9 @@
         ctx.stroke();
         labels.push([it.name + ':IN', m.x, m.y], [it.name + ':OUT', it.out.x, it.out.y - 14 * px]);
       } else if (it.o.mode === 'boost') {
-        // 7.16.0: a boost zone has no way: its name and multipliers ("P3 boost x1,5", "x1,5/x1,2" when they differ)
+        // a boost zone has no way: its name and multipliers ("P3 boost x1,5", "x1,5/x1,2" when they differ)
         var kx = +it.o.kx || 0, ky = +it.o.ky || 0;
-        // 7.17.0: a part that works one way only gets its arrow ("P3 boost x2,0/x2,5 \u2191")
+        // a part that works one way only gets its arrow ("P3 boost x2,0/x2,5 \u2191")
         var ways = ({left: '\u2190', right: '\u2192'}[it.o.dx] || '') + ({up: '\u2191', down: '\u2193'}[it.o.dy] || '');
         labels.push([it.name + ' boost \u00d7' + teleNum(kx) + (ky !== kx ? '/\u00d7' + teleNum(ky) : '') + (ways ? ' ' + ways : ''),
           m.x, m.y + 14 * px]);
@@ -4058,7 +4066,7 @@
   // A kit, the bow or the stationary gun where the map spawns it, drawn as the game draws the object.
   // Zoomed out an object keeps about 12 pixels across, so a kit is still found on a whole map. Each grows by its
   // own width (a kit 9 units, the bow 24, the gun 27): with the kit's measure a gun grew three times past it
-  // and stood larger than the buildings of a whole map (7.4.0)
+  // and stood larger than the buildings of a whole map
   Viewer.prototype.drawSpawnObject = function (ctx, style, x, y, z) {
     function grow(width) { return Math.max(1, 12 / (width * z)); }
     if (style === 27) {

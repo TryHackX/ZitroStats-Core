@@ -22,7 +22,7 @@ function login_limit_key(string $ip): string
     return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8));
 }
 
-// 7.7.0: a penalty or a ban of this address now, looked up under the key it is kept with (login_limit_key: the /64
+// a penalty or a ban of this address now, looked up under the key it is kept with (login_limit_key: the /64
 // of an IPv6 address), so a session of the panel ends at its next page once its network is banned
 function login_address_blocked(string $remote): bool
 {

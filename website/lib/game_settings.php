@@ -1,8 +1,8 @@
 <?php
-// 7.5.0: Admin → Game settings (p=admin&a=gamesettings): the keys of settings.ini of a game server the website may
+// Admin → Game settings (p=admin&a=gamesettings): the keys of settings.ini of a game server the website may
 // change - gameplay, messages and limits; the list is the library's (source_dll/zs_setedit.pas), never paths,
-// passwords, commands, the database or the keeping of data - with one deliberate exception since 7.12.0, the fight log
-// ([FightLog], PLAN.md 9.7): its review step says in red that a smaller KeepDays or MaxSizeMB removes the oldest fights
+// passwords, commands, the database or the keeping of data - with one deliberate exception, the fight log
+// ([FightLog]): its review step says in red that a smaller KeepDays or MaxSizeMB removes the oldest fights
 // for good, and what switching it off keeps (game_setting_warning). The library sends the keys with their values, types,
 // limits and defaults (zs_server.settings, with the hash of the file). A change is a row of zs_settings_requests: one
 // line per key, "Section.Key=value", or "Section.Key" alone = back to the default. The library takes it at its next
@@ -86,7 +86,7 @@ function game_setting_show(array $k, string $v): string
 {
     if ($k['type'] === 'bool') return t($v === '1' ? 'gs_on' : 'gs_off');
     if ($k['type'] === 'choice') {
-        // 7.13.0: a key's own words first (Climb.Review "all" is not RankedMaps' "all maps")
+        // a key's own words first (Climb.Review "all" is not RankedMaps' "all maps")
         $own = 'gs_c_' . strtolower($k['section'] . '_' . $k['key'] . '_' . $v);
         $hint = t($own);
         if ($hint === $own) $hint = t('gs_c_' . strtolower($v));
@@ -135,7 +135,7 @@ function game_setting_valid(array $k, string $v, ?string &$norm, ?string &$why):
     return $norm !== null;
 }
 
-// 7.12.0 (PLAN.md 9.7): what a change does beyond its value, for the review step ('' for nothing): the fight log - a
+// what a change does beyond its value, for the review step ('' for nothing): the fight log - a
 // smaller KeepDays or MaxSizeMB removes the oldest fights at the next pass and cannot be undone; switched off, the
 // fights written stay and are shown, and the disk gets no space back
 function game_setting_warning(array $c): string
@@ -262,16 +262,7 @@ function admin_game_settings(): void
     }
     page_head(t('gs_title'), 'admin');
     admin_tabs('gamesettings');
-    echo '<h1>' . site_icon('gamesettings') . h(t('gs_title')) . (all_servers_view() ? '' : ' <span class="dim">' . h(server_name()) . '</span>') . '</h1>';
-    if (all_servers_view() || !isset(registered_servers()[$sid])) {
-        echo '<p class="note info">' . h(t('data_pick_server')) . '</p><ul class="data-servers">';
-        foreach (registered_servers() as $id => $server) {
-            echo '<li><a class="btn" href="' . h(url(['s' => $id, 'p' => 'admin', 'a' => 'gamesettings'])) . '">' . site_icon('server') . h($server['name']) . '</a></li>';
-        }
-        echo '</ul>';
-        page_foot();
-        return;
-    }
+    echo '<h1>' . site_icon('gamesettings') . h(t('gs_title')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     $backups = server_backups($sid);
     $days = (int) ($backups['days'] ?? 0);
     echo '<p class="dim data-lead">' . h(t('gs_lead')) . ' ' . h($days > 0 ? t('gs_lead_days', $days) : t('gs_lead_keep')) . '</p>';
@@ -326,7 +317,6 @@ function admin_game_settings(): void
         echo '</section>';
     }
     // the two fields of [Climb] that wait while a rule of the website decides which runs need an admin
-    require_once ZS_ROOT . '/pages/review_policy.php';
     $rule = review_policy_active($sid);
     $rule = $rule === null || $rule['mode'] === 'legacy' ? '' : review_policy_summary($rule['mode'] . ':' . (int) $rule['ticks']);
     $section = '';

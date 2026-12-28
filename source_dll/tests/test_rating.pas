@@ -3,21 +3,7 @@ program test_rating;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, zs_types, zs_rating;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, zs_types, zs_rating, zs_testkit;
 
 function Near(A, B, Eps: Double): Boolean;
 begin
@@ -61,7 +47,6 @@ begin
   GlickoInit(S, 1500, 60, 0.06);
   Glicko2Decay(S, 30);
   Check('glicko-2 inactivity raises RD', S.RD > 60);
-  Check('glicko expected score symmetric', Near(GlickoExpected(1600, 80, 1500, 80) + GlickoExpected(1500, 80, 1600, 80), 1, 1e-9));
 
   { openskill.py: 1v1 with default ratings and no dynamics }
   P[0].Mu := 25; P[0].Sigma := 25 / 3; P[0].Team := 0;

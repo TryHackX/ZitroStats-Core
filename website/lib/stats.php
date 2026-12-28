@@ -187,9 +187,9 @@ function stat_sql(string $key): string
     return "CAST(JSON_EXTRACT(p.data, '$." . $key . "') AS DECIMAL(20,3))";
 }
 
-// 7.7.0 (audit WWW-12): an average over the servers counts each server by what its average was measured on: the plain
-// average of the servers' averages gave one kill of one server the weight of a thousand of another (99 kills at 10 m
-// and one at 100 m: 55 m instead of 10.9 m). 7.8.0: the library of 7.8.0 writes how many each average was measured on
+// an average over the servers counts each server by what its average was measured on: the plain
+// average of the servers' averages would give one kill of one server the weight of a thousand of another (99 kills at 10 m
+// and one at 100 m: 55 m instead of 10.9 m). A library since 7.8.0 writes how many each average was measured on
 // (the first name); a record of an older library is counted by its kills or hits (the second)
 const STAT_AVG_WEIGHT = ['avg_kill_dist_m' => ['kill_dist_n', 'kills'], 'avg_ttk_sec' => ['ttk_n', 'kills'], 'avg_hit_dist_m' => ['hit_dist_n', 'hits']];
 
@@ -290,7 +290,7 @@ function stats_list(array $cols, string $sort, bool $asc, string $find, bool $al
     if ($find !== '') {
         if ($all) $having = ' HAVING MAX(p.name LIKE ?) = 1';
         else $where .= ' AND p.name LIKE ?';
-        $args[] = '%' . addcslashes($find, '%_\\') . '%';
+        $args[] = like($find);
     }
     // the figure sorted by; a figure made of others puts the players with too little of it behind, a
     // figure where 0 means none (a distance, the fastest cap) too

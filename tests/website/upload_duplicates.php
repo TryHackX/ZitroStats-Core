@@ -5,8 +5,6 @@
 // profile everybody sees never counts the refused ones.
 declare(strict_types=1);
 require __DIR__ . '/moderation.inc';
-require ZS_ROOT . '/lib/uploads.php';
-require ZS_ROOT . '/lib/notify_events.php';
 require ZS_ROOT . '/pages/map-packages.php';
 moderation_site('member');
 $me = community_owner('steam:3');

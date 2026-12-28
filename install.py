@@ -24,9 +24,9 @@ MODES = ('climb', 'mixed', 'dm', 'pm', 'tm', 'ctf', 'rm', 'inf', 'htf', 'tw', 't
 PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stats '
                  'zs_climb_maps zs_climb_times zs_climb_runs zs_climb_run_members '
                  'zs_climb_replays zs_climb_mapgeo zs_climb_demos zs_climb_decisions zs_settings_requests '
-                 # 7.7.0: the verified recovery addresses, for the e-mails the members choose (website/lib/mail.php)
+                 # the verified recovery addresses, for the e-mails the members choose (website/lib/mail.php)
                  'zs_mail_contacts '
-                 # 7.12.0: the fight log (website/lib/fightlog.php): read only; the game's account writes and trims it
+                 # the fight log (website/lib/fightlog.php): read only; the game's account writes and trims it
                  'zs_fights zs_fight_state zs_fight_accounts').split()
 # the library's tables the website also writes to: its requests (resets, seasons, backups, settings)
 WEB_REQUEST_TABLES = ('zs_climb_decisions', 'zs_settings_requests')
@@ -51,17 +51,17 @@ WEB_RIGHTS = {
     'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
-    # 7.7.0: the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
+    # the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
     'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE',
-    # 7.13.0: the tele sets of the maps (website/tools/tele.sql)
+    # the tele sets of the maps (website/tools/tele.sql)
     'zs_web_tele_sets':'SELECT,INSERT,UPDATE,DELETE',
-    # 7.10.0: the public set of AntiFake (website/tools/antifake-site.sql); the AntiFake worker writes it (INS-01)
+    # the public set of AntiFake (website/tools/antifake-site.sql); the AntiFake worker writes it
     'zs_afpub_accounts':'SELECT', 'zs_afpub_visits':'SELECT', 'zs_afpub_profiles':'SELECT', 'zs_afpub_state':'SELECT',
-    # 7.11.0: "My AntiFake data" (WWW-32, off by default): the page inserts an ask and reads the worker's answer - the only
-    # right beyond SELECT on the public set (INS-01)
+    # "My AntiFake data" (off by default): the page inserts an ask and reads the worker's answer - the only
+    # right beyond SELECT on the public set
     'zs_afpub_own_asks':'SELECT,INSERT', 'zs_afpub_own':'SELECT'
 }
-# 7.10.0, AntiFake (PLAN.md 5.7). Its shared database (soldat_antifake) holds what the games exchange (af_db_*, and
+# AntiFake. Its shared database (soldat_antifake) holds what the games exchange (af_db_*, and
 # af_web_* of AntiFake 2.2.0, made at its first start) and the website's index (afx_*) and archive of visits (afa_*);
 # the website's database holds the public set (zs_afpub_*). The public account has no right in AntiFake's database.
 # Three accounts of their own: the panel's, and the worker's two - its reader alone reads af_db_* and writes nothing,
@@ -179,7 +179,6 @@ def game(args):
         for name in (*GAME_FILES, SETTINGS_TEMPLATE):
             shutil.copyfile(ROOT / name, stage / name)
         write_private(stage / 'settings.ini', '\n'.join(settings) + '\n')
-        (stage / 'install-id').write_text(args.install_id + '\n', encoding='ascii')
         # before the database: when this fails, nothing is left there
         owner.append(hand_over(stage, root, made))
         if args.db_setup:
@@ -338,7 +337,7 @@ def server_id_owner(cur, args, lock=False):
 
 
 def reserve_server_id(cur, args):
-    """7.7.0 (audit I-02): a ServerID belongs to one installation (zs_server_ids, under the installer's lock). A second
+    """A ServerID belongs to one installation (zs_server_ids, under the installer's lock). A second
     installation is refused even before the first one wrote anything (server_id_owner checks it before an SQL account
     is made, this after the grants)."""
     schema = f'`{args.database}`'
@@ -529,7 +528,7 @@ def af_spread(rights, tables):
 
 
 def af_roles(args):
-    """role => (account, {(database, table): rights}) of the AntiFake branch (PLAN.md 5.7)."""
+    """role => (account, {(database, table): rights}) of the AntiFake branch."""
     index, public = sql_tables('antifake.sql'), sql_tables('antifake-site.sql')
     def on(database, rights, tables):
         return {(database, t): r for t, r in af_spread(rights, tables).items()}
@@ -558,7 +557,7 @@ def antifake_grants(args):
     """The SQL of the AntiFake branch: the tables of the index and the archive (antifake.sql), the public set
     (antifake-site.sql), the rights of the three accounts table by table and the time limit of the queries of the
     panel and the reader. Rights on af_web_* only where the table is: AntiFake 2.2.0 makes them at its first start,
-    so this runs again then (DEP-08)."""
+    so this runs again then."""
     validate_af_names(args)
     yield f'USE `{args.af_database}`;'
     yield (ROOT / 'website/tools/antifake.sql').read_text(encoding='utf-8')
@@ -590,7 +589,7 @@ def af_privileges(text):
 
 
 def check_antifake_grants(rows, args, role):
-    """Refuse an existing account with any right beyond its AntiFake role (PLAN.md 5.7): an administrator, the games'
+    """Refuse an existing account with any right beyond its AntiFake role: an administrator, the games'
     af_writer, the website's public account as the panel, a reader that may write."""
     allowed = {(d.casefold(), t.casefold()): r for (d, t), r in af_roles(args)[role][1].items()}
     for (line,) in rows:
@@ -693,9 +692,9 @@ def antifake(args):
 
 
 def antifake_files(args, panel, worker, passwords):
-    """7.10.0: the panel's connection file (0640, for the group of the website's PHP) and the worker's settings (0600,
+    """The panel's connection file (0640, for the group of the website's PHP) and the worker's settings (0600,
     for its own user), each only when it is not there yet: an existing one is never overwritten. The worker needs no
-    path of the website: the switches of the panel reach it as jobs in the database (PLAN.md 4.1)."""
+    path of the website: the switches of the panel reach it as jobs in the database."""
     db = {'host': args.host, 'port': args.port, 'name': args.af_database}
     # a server that is not named has the same number in ZitroStats and in AntiFake
     servers = {str(args.server_id): args.server_id} if 'server_id' in args else {}
@@ -748,7 +747,7 @@ def antifake_site_files(args, panel, worker, passwords):
 
 
 def antifake_setup(stage, user, target, php, worker):
-    """7.10.0: point the staged unit of the AntiFake worker (tools/antifake-worker.php) at this site and its settings."""
+    """Point the staged unit of the AntiFake worker (tools/antifake-worker.php) at this site and its settings."""
     path = stage / 'tools/zitrostats-antifake.service'
     text = path.read_bytes().decode('utf-8')
     for old, new in [('User=soldataf', 'User=' + user),
@@ -837,7 +836,7 @@ def pack_setup(stage, port, user, target, state):
 
 
 def mail_setup(stage, user, target, state, php):
-    """7.7.0: point the staged unit of the mail worker (tools/mail-worker.php) at this site."""
+    """Point the staged unit of the mail worker (tools/mail-worker.php) at this site."""
     path = stage / 'tools/zitrostats-mail.service'
     text = path.read_bytes().decode('utf-8')
     for old, new in [('User=www-data', 'User=' + user),
@@ -861,7 +860,7 @@ def website(args):
     if state == target or target in state.parents or state in target.parents:
         raise ValueError('Choose separate paths for the website and private state.')
     pack = f'http://127.0.0.1:{args.pack_port}' if args.pack_server else ''
-    # 7.7.0: the user of the website's PHP for the services (--pack-user is its older name)
+    # the user of the website's PHP for the services (--pack-user is its older name)
     args.php_user = args.php_user or args.pack_user
     php = ''
     if args.mail_worker:
@@ -875,7 +874,7 @@ def website(args):
             raise ValueError('--mail-worker needs PHP by its full path on this machine (--php /usr/bin/php).')
         for path in (target, state, Path(php)):
             unit_path(path)
-    # 7.10.0 (INS-02): AntiFake in the panel - the panel's connection file and the worker's settings, outside the site
+    # AntiFake in the panel - the panel's connection file and the worker's settings, outside the site
     af_panel = args.antifake_file.resolve() if args.antifake_file else None
     af_worker = args.antifake_worker_config.resolve() if args.antifake_worker else None
     for path in filter(None, (af_panel, af_worker)):
@@ -1000,7 +999,7 @@ def website(args):
 
 
 def af_arguments(p):
-    """The databases and accounts of the AntiFake branch (PLAN.md 5.7)."""
+    """The databases and accounts of the AntiFake branch."""
     p.add_argument('--af-database', default='soldat_antifake', help="AntiFake's shared database (its [MySQL])")
     p.add_argument('--panel-user', default='zs_www_af', help="the panel's account in it")
     p.add_argument('--worker-user', default='zs_af_worker', help="the worker's account that writes the website's tables")
@@ -1056,7 +1055,7 @@ def main():
             p.add_argument('--mail-worker',action='store_true',
                            help='fill in tools/zitrostats-mail.service, the service that sends the e-mails (systemd)')
             p.add_argument('--php-user',default=None,help="the system user of the website's PHP for the services (default: --pack-user)")
-            # 7.10.0: AntiFake in the panel and its worker (INS-02)
+            # AntiFake in the panel and its worker
             p.add_argument('--antifake-file', type=Path,
                            help="the panel's connection file of AntiFake, outside the site (written when missing, JSON)")
             p.add_argument('--antifake-worker', action='store_true',

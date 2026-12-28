@@ -219,7 +219,7 @@ same(0, $shown($e), 'and not shown');
 $e->src->exec('ALTER TABLE af_db_meta_gone RENAME TO af_db_meta');
 
 // ---------------- the worker needs no access to data_dir ----------------
-foreach (['website/tools/antifake-worker.php', 'website/lib/antifake_index.php', 'website/lib/antifake_archive.php', 'website/lib/antifake_codec.php',
+foreach (['website/tools/antifake-worker.php', 'website/lib/antifake_index.php', 'website/lib/antifake_check.php', 'website/lib/antifake_archive.php', 'website/lib/antifake_codec.php',
     'website/lib/antifake_similarity.php'] as $f) {
     // the code without its comments (they may say what the worker does not do)
     $src = implode('', array_map(static fn($t): string => is_array($t) ? (in_array($t[0], [T_COMMENT, T_DOC_COMMENT], true) ? '' : $t[1]) : $t,

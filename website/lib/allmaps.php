@@ -8,7 +8,7 @@ declare(strict_types=1);
 const ALLMAPS_PER_PAGE = [24, 48, 96];
 const ALLMAPS_WHO = ['all', 'members', 'admins'];
 const ALLMAPS_SORTS = ['az', 'za', 'new', 'old', 'big', 'small', 'area', 'areaup', 'polys', 'polysup', 'rated', 'votes'];
-// 7.5.0: the orders by a map's measures (tools/thumbs.php reads them with the pictures) and by its rating
+// the orders by a map's measures (tools/thumbs.php reads them with the pictures) and by its rating
 const ALLMAPS_MEASURE_SORTS = ['area', 'areaup', 'polys', 'polysup'];
 const ALLMAPS_RATING_SORTS = ['rated', 'votes'];
 // the list of the files is read again after this many seconds, or at once when a maps folder changes (only a file
@@ -45,7 +45,7 @@ function allmaps_settings(): array
     }
     $who = in_array($saved['who'] ?? null, ALLMAPS_WHO, true) ? $saved['who'] : 'all';
     $per = in_array($saved['per_page'] ?? null, ALLMAPS_PER_PAGE, true) ? $saved['per_page'] : 48;
-    // 7.2.0: downloads of one map (with its textures and sceneries) and of the whole collection
+    // downloads of one map (with its textures and sceneries) and of the whole collection
     // (off until the admin turns them on: they cost the line and the disk of the server)
     $downloads = is_bool($saved['downloads'] ?? null) ? $saved['downloads'] : false;
     $pack = in_array($saved['pack'] ?? null, ALLMAPS_PACKS, true) ? $saved['pack'] : 'off';
@@ -249,7 +249,7 @@ function allmaps_find(array $index, string $q, string $kind, ?array $rotation, s
     return $out;
 }
 
-// 7.5.0: the measures of the map files for the orders of the tab. tools/thumbs.php reads every file once (and
+// the measures of the map files for the orders of the tab. tools/thumbs.php reads every file once (and
 // again when it changes) and keeps [lower-case name => [size, time, width, height, polygons]] in data_dir;
 // polygons -1: a file it could not read.
 function allmaps_facts_file(int $sid): string

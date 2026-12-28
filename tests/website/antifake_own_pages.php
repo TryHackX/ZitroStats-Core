@@ -5,6 +5,7 @@
 // in pages (an answer holds up to 1000 visits and 100 names; 7.12.0 showed 200 visits and every name at once, the rest
 // as "and N older visits" only). pages/account_antifake.php with the database answers made up.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/pages/account_antifake.php';
 
@@ -24,11 +25,6 @@ function has_table(string $t): bool { return true; }
 function has_column(string $t, string $c): bool { return false; }
 function site_state_path(string $f): string { return $f; }
 function read_json_file(string $p): array { return ['own_view' => true]; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException('FAILED: ' . $what);
-    echo "[ OK ] $what\n";
-}
 function show(array $data, array $get = []): string
 {
     $_GET = $get;

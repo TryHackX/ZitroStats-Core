@@ -1,13 +1,13 @@
 <?php
-// A report of a map (7.4.0): a duplicate of another map, a broken map, content that does not belong on the
+// A report of a map: a duplicate of another map, a broken map, content that does not belong on the
 // server, someone else's work, wrong details or something else, always with the sender's own words. The
 // senders, their blocks and the limits are those of a run's report (lib/run_community.php): who may send is
 // the admin's choice under Reports, a robot meets the outside captcha or the site's own code, and the hidden
 // field a robot fills in gives it away. The moderators answer under Reports (pages/reports.php).
 declare(strict_types=1);
 
-// 7.5.0: 'rotation' asked to take the map out of the server's rotation: since the second part of 7.5.0 that is a request
-// (lib/requests.php, kind unrotate); the reports sent before it keep their kind and its words
+// 'rotation' (the map out of the server's rotation) is a request (lib/requests.php, kind unrotate); only reports sent
+// before 7.5.0 have it, and they keep their kind and its words
 const MAP_REPORT_KINDS = ['duplicate', 'broken', 'content', 'stolen', 'details', 'rotation', 'other'];
 
 function map_reports_ready(): bool
@@ -71,7 +71,7 @@ function map_report_form(string $map): void
 }
 
 // The reports of a sender (its account or its network) in the last five minutes, of runs and of maps together.
-// 7.7.0 (audit WWW-15): one count for both forms (a report of a run counted only the runs before), so the order of
+// one count for both forms (a report of a run counted only the runs before), so the order of
 // the kinds changes nothing.
 function report_senders_recent(string $actor, string $network): int
 {

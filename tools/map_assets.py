@@ -35,7 +35,7 @@ def component(name):
 
 
 def package_path(raw):
-    """7.17.1: where a file of a package goes (its folder and name as installed), or None for a file that is no map
+    """Where a file of a package goes (its folder and name as installed), or None for a file that is no map
     and no game image (the lists and README of Map Packer, a missing/ report): a folder counts in any letter case and
     under folders of the pack's own (Soldat_MapPack/Maps/X.PMS goes to maps/X.pms), a PMS anywhere is a map, a map's
     extension becomes .pms; an image keeps its name and goes in only from textures/, textures/edges/ or scenery-gfx/.
@@ -157,8 +157,8 @@ def pms(data, strict=False, preview=None):
         if strict and key=='colliders':
             for j in range(n):
                 require(all(math.isfinite(v) and abs(v)<2000000 for v in struct.unpack_from('<3f',data,at+j*16+4)), 'Invalid collider')
-    # 7.17.1: bytes after the waypoints, which the game never reads (some editors leave them), no longer refuse a
-    # map: clean_pms() cuts them; a run of up to 4096 zeros stays as before
+    # bytes after the waypoints, which the game never reads (some editors leave them), do not refuse a
+    # map: clean_pms() cuts them; a run of up to 4096 zeros stays
     trailer = len(data)-pos if strict and (len(data)-pos > 4096 or any(data[pos:])) else 0
     if preview is not None:
         from PIL import Image, ImageDraw
@@ -175,12 +175,12 @@ def pms(data, strict=False, preview=None):
 
 
 def clean_pms(data):
-    """The map without the scenery entries none of its props shows (7.4.0), as Soldat Map Tool cleans a map: an
+    """The map without the scenery entries none of its props shows, as Soldat Map Tool cleans a map: an
     entry counts when an active prop of the layers 0 to 2 points at it; the kept entries keep their order and
     bytes, the props point at their new places (a prop whose entry went points at none), every other byte stays.
     Returns the bytes (the same object when nothing goes), the number of entries before and the removed names.
-    7.17.1: bytes after the waypoints go too (pms() 'trailer': the game never reads them), unless they are a run of
-    up to 4096 zeros, which stays as before. Call it on a map pms() accepted."""
+    Bytes after the waypoints go too (pms() 'trailer': the game never reads them), unless they are a run of
+    up to 4096 zeros, which stays. Call it on a map pms() accepted."""
     pos = 88
     polys = struct.unpack_from('<i', data, pos)[0]
     pos += 4 + polys * 121 + 4
@@ -225,6 +225,32 @@ def clean_pms(data):
     removed = [e[1:1 + min(e[0], 50)].split(b'\0')[0].decode('cp1252', errors='replace')
                for i, e in enumerate(entries, 1) if i not in used]
     return bytes(out), count, removed
+
+
+def image_names(file):
+    """The images a map file names, as pms() returns them, but of every scenery entry, also one no prop shows: what the
+    map may need. It reads past the polygons and checks nothing else, for thousands of maps in a row (Worker.uninstall)."""
+    def number(at, limit):
+        n = struct.unpack_from('<i', data, at)[0]
+        require(0 <= n <= limit, 'PMS section exceeds its limit')
+        return n
+
+    try:
+        with file.open('rb') as f:
+            head = data = f.read(92)
+            f.seek(92 + 121*number(88, 20000))
+            data = f.read(8*MIB)
+        pos = 8
+        for _ in range((number(4, 200)*2+1)**2):
+            pos += 2 + 2*(data[pos] | data[pos+1] << 8)
+        pos += 4 + 44*number(pos, 5000)
+        texts = [(data, pos+4+55*i, 50) for i in range(number(pos, 5000))]
+        names = [raw[at+1:at+1+min(raw[at],size)].split(b'\0')[0].decode('cp1252', errors='replace')
+                 for raw, at, size in [(head, 43, 24)]+texts]
+    except (struct.error, IndexError):
+        raise ValueError('Incomplete PMS') from None
+    return [('scenery-gfx' if i else 'textures', name) for i, name in enumerate(names)
+            if component(name) and Path(name).suffix.lower() in FORMATS]
 
 
 def files_at(root):

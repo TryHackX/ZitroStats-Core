@@ -8,21 +8,7 @@ program test_fuzz;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_fileio, zs_config, zs_fields, zs_store, zs_rank, zs_db;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_fileio, zs_config, zs_fields, zs_store, zs_rank, zs_db, zs_testkit;
 
 procedure CleanDir(const Dir: AnsiString);
 var

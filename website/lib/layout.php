@@ -21,28 +21,28 @@ function site_icon(string $key): string
         'send'=>'paper-plane', 'clean'=>'broom', 'wipe'=>'eraser', 'warning'=>'triangle-exclamation', 'flagged'=>'user-tag', 'hidden'=>'eye-slash', 'signout'=>'right-from-bracket',
         'pin'=>'thumbtack', 'lists'=>'rectangle-list', 'plus'=>'plus', 'copy'=>'copy',
         'database'=>'database', 'gamesettings'=>'screwdriver-wrench', 'undo'=>'rotate-left',
-        // 7.5.0: the community's second part (lib/lang_social.php)
+        // the community's second part (lib/lang_ratings_lists.php)
         'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
         'trophy'=>'trophy', 'award'=>'award', 'crown'=>'crown',
-        // 7.5.1: the chat of the live map folded and shown, a game profile linked to an account and unlinked
-        'chat_hide'=>'angles-right', 'chat_show'=>'comments', 'chat_only'=>'eye-slash', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
-        // 7.6.0: comments, messages, friends, reports and the editor (lib/lang_760.php)
+        // the chat of the live map folded and shown, a game profile linked to an account and unlinked
+        'chat_hide'=>'angles-right', 'chat_only'=>'eye-slash', 'chat'=>'comments', 'link'=>'link', 'unlink'=>'link-slash',
+        // comments, messages, friends, reports and the editor (lib/lang_talk.php)
         'messages'=>'envelope', 'comment'=>'comment', 'comments'=>'comments', 'reply'=>'reply', 'friends'=>'user-group',
         'friend_add'=>'user-plus', 'friend_remove'=>'user-minus', 'block'=>'user-slash', 'report'=>'flag', 'share'=>'share-nodes',
         'vote_up'=>'arrow-up', 'vote_down'=>'arrow-down', 'archive'=>'box-archive', 'inbox'=>'inbox', 'trash'=>'trash-can',
         'emoji'=>'face-smile', 'bold'=>'bold', 'italic'=>'italic', 'underline'=>'underline', 'strike'=>'strikethrough',
         'color'=>'palette', 'size'=>'text-height', 'highlight'=>'highlighter', 'sub'=>'subscript', 'sup'=>'superscript',
         'list_ul'=>'list-ul', 'list_ol'=>'list-ol', 'quote'=>'quote-left', 'code'=>'code', 'table'=>'table', 'spoiler'=>'eye-slash',
-        'hr'=>'minus', 'paragraph'=>'paragraph', 'heading'=>'heading', 'center'=>'align-center', 'left'=>'align-left', 'right'=>'align-right',
+        'hr'=>'minus', 'paragraph'=>'paragraph', 'center'=>'align-center', 'left'=>'align-left', 'right'=>'align-right',
         'sound_off'=>'volume-xmark', 'back'=>'arrow-left', 'standing'=>'scale-balanced', 'mute'=>'comment-slash', 'read'=>'check-double',
         'more'=>'ellipsis', 'restore'=>'rotate-left', 'collapse'=>'minus', 'expand'=>'plus', 'preview'=>'eye', 'write'=>'pen',
         'help'=>'circle-question', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
-        // 7.6.1: the library of the sounds plays a sound with a click
+        // the library of the sounds plays a sound with a click
         'play'=>'play', 'stop'=>'stop',
-        // 7.10.0: AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)
+        // AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)
         'af_overview'=>'fingerprint', 'af_players'=>'id-card', 'af_multi'=>'user-secret', 'af_activity'=>'route', 'af_system'=>'plug',
-        'map_pin'=>'location-dot', 'globe'=>'globe',
-        // 7.13.0: the teleports and launch pads (lib/tele.php)
+        'map_pin'=>'location-dot',
+        // the teleports and launch pads (lib/tele.php)
         'tele'=>'route',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
@@ -78,7 +78,6 @@ function page_head(string $title, string $active = '', string $description = '',
     $pages = site_pages();
     $person = person_links();
     header('Content-Type: text/html; charset=utf-8');
-    $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
     header('Cache-Control: ' . page_cache());
     // another language or a sign-in asks again
     header('Vary: Cookie, Accept-Language', false);
@@ -181,7 +180,7 @@ function page_head(string $title, string $active = '', string $description = '',
     // Long public rankings and replay pages can now load alongside another tab in the same session.
     if (session_status() === PHP_SESSION_ACTIVE && !in_array(get_str('p'),['login','logout','admin','account'],true)) {
         // Save the token before releasing the guest session lock (a signed-in player has forms on many pages)
-        if ($hasVoteForm || is_admin() || (talk_ready() && community_viewer() !== null)) csrf_token();
+        if (is_admin() || (talk_ready() && community_viewer() !== null)) csrf_token();
         session_write_close();
     }
 }
@@ -191,7 +190,7 @@ function page_foot(): void
     // what the followed players did is looked for after this page went out (lib/follows.php)
     follows_scan_later();
     // the maps that came into and went out of the rotations, at most once a minute (lib/notify_events.php)
-    if (function_exists('rotation_watch_later')) rotation_watch_later();
+    rotation_watch_later();
     $other = lang() === 'pl' ? 'en' : 'pl';
     // this page in the other language: its tab, its filters and where a sign-in leads, without what the sign-in itself brought
     $q = array_filter($_GET, static fn($k): bool => !in_array($k, ['steam', 'state', 'sw'], true) && !str_starts_with((string) $k, 'openid'), ARRAY_FILTER_USE_KEY);
@@ -244,14 +243,14 @@ function page_failed(): void
     ob_end_flush();
 }
 
-// 7.12.4: the group of buttons at the right end of a page's title row (secondary links of the page; app.js adds the
+// the group of buttons at the right end of a page's title row (secondary links of the page; app.js adds the
 // switch "Times in seconds" last). Written without blanks: an empty group is hidden by :empty.
 function head_tools(string $inner = ''): string
 {
     return '<span class="head-tools" data-head-tools>' . $inner . '</span>';
 }
 
-// 7.12.4: a title row: the page's <h1> (whole markup) and its group of buttons
+// a title row: the page's <h1> (whole markup) and its group of buttons
 function page_title(string $h1, string $tools = ''): string
 {
     return '<div class="page-title">' . $h1 . head_tools($tools) . '</div>';
@@ -279,13 +278,13 @@ function stat_tiles(array $tiles, string $extraTile = '', array $routes = []): s
     foreach ($tiles as $label => $value) {
         $icon = $icons[$label] ?? '';
         $hasDetail = is_array($value) && array_key_exists('detail', $value);
-        // 7.5.0: a hint of the tile (title)
+        // a hint of the tile (title)
         $title = is_array($value) && (string) ($value['title'] ?? '') !== '' ? ' title="' . h((string) $value['title']) . '"' : '';
         $linked = isset($routes[$label]);
         $tag = $linked ? 'a' : 'div';
         $href = $linked ? ' href="'.h(url($routes[$label])).'"' : '';
         $text = (string)(is_array($value) ? $value['value'] : $value);
-        // a date never breaks at its hyphens ("2026-" over "11-28"): its tile keeps the date's width (7.4.0)
+        // a date never breaks at its hyphens ("2026-" over "11-28"): its tile keeps the date's width
         $html = preg_match('/^(\d{4}-\d{2}-\d{2})(.*)$/s', $text, $m) ? '<span class="nowrap">' . h($m[1]) . '</span>' . h($m[2]) : h($text);
         $out .= '<'.$tag.$href.$title.' class="tile'.($icon ? ' tile-icon' : '').($hasDetail ? ' tile-detail' : '').'"><div class="tv">'
             . $html . '</div>'
@@ -312,10 +311,10 @@ function replay_labels(): array
         'objects' => t('rp_objects'), 'obj_spawns' => t('obj_spawns'), 'obj_flags' => t('obj_flags'), 'obj_medkits' => t('obj_medkits'),
         'obj_grenades' => t('obj_grenades'), 'obj_clusters' => t('obj_clusters'), 'obj_bonuses' => t('obj_bonuses'), 'obj_bow' => t('obj_bow'),
         'obj_statguns' => t('obj_statguns'), 'obj_colliders' => t('obj_colliders'), 'keys' => t('rp_keys'),
-        // the map's weather (lang_754w.php), by the number of the map file (1 rain, 2 sandstorm, 3 snow)
+        // the map's weather, by the number of the map file (1 rain, 2 sandstorm, 3 snow)
         'weather' => t('rp_weather'), 'weather_1' => t('rp_weather_rain'), 'weather_2' => t('rp_weather_sandstorm'),
         'weather_3' => t('rp_weather_snow'),
-        // the teleports and launch pads (lang_7130.php): the group of "Objects" and the hint over an object
+        // the teleports and launch pads (lang_teleports.php): the group of "Objects" and the hint over an object
         'obj_teles' => t('obj_teles'), 'tele_tunnel' => t('tle_tip_tunnel'), 'tele_pad' => t('tle_tip_pad'), 'tele_key' => t('tle_tip_key'),
         'tele_auto' => t('tle_tip_auto'), 'tele_arm' => t('tle_tip_arm'), 'tele_k' => t('tle_tip_k'), 'tele_set' => t('tle_tip_set'),
         'tele_mul' => t('tle_tip_mul'), 'tele_boost' => t('tle_tip_boost'),
@@ -338,7 +337,7 @@ function replay_markup(string $map, array $attributes, array $reviewTracks = [],
         'data-tracks'=>'[]', 'data-cps'=>'', 'data-labels'=>json_encode(replay_labels()),
         'data-codepage'=>(string) (int) cfg('demo_codepage', 1250),
     ];
-    // 7.13.0: the teleports and launch pads of a map that has a published set (lib/tele.php)
+    // the teleports and launch pads of a map that has a published set (lib/tele.php)
     if ($map !== '' && $previewSources === null && !isset($attributes['data-teles']) && !all_servers_view() && tele_published(server_id(), $map) !== null) {
         $attributes['data-teles'] = url(['p'=>'api', 'f'=>'teles', 'map'=>$map]);
     }

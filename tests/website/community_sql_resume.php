@@ -7,11 +7,7 @@
 // the protocol is played with a stop after every step, against a run that was never stopped.
 declare(strict_types=1);
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
+require __DIR__ . '/common.inc';
 $sql = (string) file_get_contents(__DIR__ . '/../../website/tools/community.sql');
 // where a statement is in the file (the first one matching), or -1
 $at = static function (string $re) use ($sql): int {

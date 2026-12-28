@@ -17,7 +17,7 @@ unit zs_climb_replay;
     reload 512, prone 1024, flag throw 2048), aim x (i16), aim y (i16), state (u8: TF_*), and from
     version 2 the soldier's speed as the server had it (vx i16, vy i16, in 1/256 pixel a tick)
   A frame that jumped (a respawn of a load in SAVE mode) has TF_SPAWN, the first frame after a teleport or a
-  launch pad of the map (7.13.0, zs_tele) TF_TELE. }
+  launch pad of the map (zs_tele) TF_TELE. }
 
 {$mode objfpc}{$H+}
 {$Q-}{$R-}
@@ -35,7 +35,7 @@ const
   TF_FLAG = 16;
   TF_SPAWN = 32;     { the first frame after a respawn: its jump is no move }
   TF_VEL = 64;       { VX, VY hold the soldier's speed (a replay of version 1 has none) }
-  TF_TELE = 128;     { 7.13.0: the first frame after a move or a velocity of a tele object (the run's events say which) }
+  TF_TELE = 128;     { the first frame after a move or a velocity of a tele object (the run's events say which) }
   { a frame after which the way is no move of the soldier (a replay bot is put there, nothing is averaged over it) }
   TF_JUMPS = TF_SPAWN or TF_TELE;
   { Runtime only, in TTapeFrame.Pad. The demo player applies the last snapshot of a
@@ -63,9 +63,10 @@ type
     MapName, PlayerName: AnsiString;
   end;
 
-{ the frames handed over by the game thread: a string of TTapeFrame }
-function TapeFrames(const Raw: AnsiString): TTapeFrameArray;
+{ the frames handed over by the game thread (CL_TAPE) }
 function RecordedFrames(const E: TZSEvent): TTapeFrameArray;
+{ a zlib stream, for the frames and the messages of a demo }
+function Deflate(const S: AnsiString): AnsiString;
 function ZrepEncode(const Info: TZrepInfo; const F: TTapeFrameArray): AnsiString;
 function ZrepDecode(const Data: AnsiString; out Info: TZrepInfo; out F: TTapeFrameArray): Boolean;
 { the longest move between two ticks that follow each other, in pixels (respawns left out) }
@@ -198,20 +199,8 @@ begin
   if HasGeo and (Samples >= 3) then Result := Result or CRF_CLASSIFIED;
 end;
 
-function TapeFrames(const Raw: AnsiString): TTapeFrameArray;
-var
-  n: LongInt;
-begin
-  Result := nil;
-  n := Length(Raw) div SizeOf(TTapeFrame);
-  SetLength(Result, n);
-  if n > 0 then
-    Move(Raw[1], Result[0], n * SizeOf(TTapeFrame));
-end;
-
 function RecordedFrames(const E: TZSEvent): TTapeFrameArray;
 begin
-  if E.Tape = nil then Exit(TapeFrames(E.S1));
   Result := Copy(E.Tape, E.I[2], E.I[3]);
 end;
 

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// p=talk (7.6.0): the operations of comments, friends, blocks, the social settings and the reports of contents
+// p=talk: the operations of comments, friends, blocks, the social settings and the reports of contents
 // (POST), the preview of the editor, and what the scripts ask for (GET, JSON): the pulse of the badges, more comments,
 // the source of a comment to edit, names for a mention, players to invite or to write to. Without JavaScript every
 // form comes back to its place with a message (the report of a content has its own page: f=report).
@@ -15,7 +15,7 @@ function page_talk(): void
         return;
     }
     $f = get_str('f', 12);
-    if ($f === 'report' && function_exists('reports_page')) {
+    if ($f === 'report') {
         reports_page();
         return;
     }
@@ -59,7 +59,7 @@ function talk_post(): void
             $body = rt_read_body($place);
             $format = rt_format_in(post_str('format', 8));
             $canonical = rt_mentions_canonical($body, $format);
-            // 7.7.0 (audit WWW-17): the size first, on the source: a text that could not be saved is not drawn; the
+            // the size first, on the source: a text that could not be saved is not drawn; the
             // links are counted once (the preview and the check of the limits share the count)
             $sized = trim($body) === '' ? null : rt_size_problem($canonical, $place);
             if ($sized !== null) {
@@ -88,10 +88,10 @@ function talk_post(): void
             notify_prefs_save($viewer);
             $out = ['message'=>t('ntp_saved')];
         } elseif ($op === 'snd_prefs') {
-            // 7.6.0: Account -> Sounds (pages/sounds.php)
+            // Account -> Sounds (pages/sounds.php)
             require_once __DIR__ . '/sounds.php';
             $out = ['message'=>talk_sound_prefs($viewer)];
-        } elseif (str_starts_with($op, 'crep_') && function_exists('reports_post')) {
+        } elseif (str_starts_with($op, 'crep_')) {
             [$out, $back] = reports_post($viewer, $op, $back);
         } else {
             throw new CommunityRefusal(400, t('failed'));
@@ -200,7 +200,7 @@ function talk_get(string $f): void
     // the background asks often: the session is closed at once (nothing here writes it, and an admin's session is
     // not kept alive by it)
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-    // 7.7.0 (audit WWW-13): switched off says so ('off'), so the scripts stop asking; any other 503 passes
+    // switched off says so ('off'), so the scripts stop asking; any other 503 passes
     if (!talk_ready()) talk_json(503, ['error'=>t('community_off'), 'off'=>true]);
     try {
         if ($f === 'pulse') talk_json(200, talk_pulse());
@@ -225,7 +225,7 @@ function talk_get(string $f): void
     talk_json(404, ['error'=>t('not_found')]);
 }
 
-// The badges: unread messages, notifications, invitations, open reports (the moderation)
+// The badges: unread messages, notifications, open reports (the moderation)
 function talk_pulse(): array
 {
     if (!social_quick_ok('pulse', 600, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
@@ -235,9 +235,9 @@ function talk_pulse(): array
     member_profiles_note($viewer);
     // mod, adm: what the badges of the moderation and of the panel count (lib/menu.php)
     $mod = community_can_moderate() ? array_sum(moderation_queues()) : null;
-    // 7.6.0: snd, for a member who hears sounds (lib/sounds.php): the parts of the totals that have sounds of their own
-    return ['signed'=>true, 'pm'=>function_exists('messages_unread_count') && people_messages_on() ? messages_unread_count() : 0,
-        'nt'=>notifications_ready() ? notify_unread() : 0, 'fr'=>people_friends_on() ? people_incoming_count() : 0] + ($mod !== null ? ['mod'=>$mod] : []) + (is_admin() ? ['adm'=>panel_badge()[0]] : [])
+    // snd, for a member who hears sounds (lib/sounds.php): the parts of the totals that have sounds of their own
+    return ['signed'=>true, 'pm'=>people_messages_on() ? messages_unread_count() : 0,
+        'nt'=>notifications_ready() ? notify_unread() : 0] + ($mod !== null ? ['mod'=>$mod] : []) + (is_admin() ? ['adm'=>panel_badge()[0]] : [])
         + (sound_client_config() !== null ? ['snd'=>sound_pulse_counts($viewer)] : []);
 }
 

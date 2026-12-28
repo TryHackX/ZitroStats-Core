@@ -1,19 +1,18 @@
 <?php
 declare(strict_types=1);
 
-// 7.5.1: accounts of the game linked to an account of the website with a password from the game (/register).
+// Accounts of the game linked to an account of the website.
 // An account signed in with Steam sees the profiles that play with its Steam (zs_players.site_steam). A profile played
-// without Steam belongs to an account of the game (of the computer, with its password from the game), apart from it.
-// Its owner links that account here with the name of one of its profiles and the password, checked as a sign-in with
-// them is (player_password_check: limited_login, PBKDF2, zs_web_check_player). The link maps the identity of that
-// account (profile_identity: the key of a shared account, or game:server:profile:stamp of a single profile) to the
-// member, so every profile of it is the member's own: on the account, for following, ratings, privacy and who sent a
-// map (community_profile_owner, follow_owners), and it signs in with the member's account only. A new registration of
-// a single profile changes its identity and ends the link. The table keeps keyed hashes only (community_owner), as the
-// other tables of the community do.
-// 7.5.3: a player no longer links an account here: they move it into their Steam account (profile_move), and the game
-// merges the two. The links made before stay until their owner unlinks them; a move links the old sign-in to the Steam
-// account, so it signs in there.
+// without Steam belongs to an account of the game (of the computer, with its password from the game, /register), apart
+// from it. Its owner moves that account into the Steam account with the name of one of its profiles and the password
+// (profile_move), checked as a sign-in with them is (player_password_check: limited_login, PBKDF2, zs_web_check_player);
+// the game merges the two. The move links the old sign-in to the Steam account, so it signs in there. Links a player made
+// without a move (earlier versions let them) stay until their owner unlinks them.
+// A link maps the identity of the account (profile_identity: the key of a shared account, or game:server:profile:stamp of
+// a single profile) to the member, so every profile of it is the member's own: on the account, for following, ratings,
+// privacy and who sent a map (community_profile_owner, follow_owners), and it signs in with the member's account only. A
+// new registration of a single profile changes its identity and ends the link. The table keeps keyed hashes only
+// (community_owner), as the other tables of the community do.
 
 function profile_links_ready(): bool
 {
@@ -84,19 +83,14 @@ function profile_link_profiles(array $link): ?array
     return $out;
 }
 
-// The links of a member that hold, oldest first: [['linked' => hex, 'profiles' => [...]], ...]. The links that no longer
-// hold are left out, and with $drop deleted.
-function profile_links_of(string $ownerHex, bool $drop = false): array
+// The links of a member that hold, oldest first: [['linked' => hex, 'profiles' => [...]], ...]
+function profile_links_of(string $ownerHex): array
 {
     if (!profile_links_ready() || !preg_match('/^[a-f0-9]{64}$/D', $ownerHex)) return [];
     $out = [];
     foreach (rows('SELECT LOWER(HEX(linked)) AS linked, server_id, profile_id, account_id FROM zs_web_profile_links WHERE owner=UNHEX(?) ORDER BY created, server_id, profile_id LIMIT 100', [$ownerHex]) as $r) {
         $profiles = profile_link_profiles($r);
-        if ($profiles !== null) {
-            $out[] = ['linked' => (string) $r['linked'], 'profiles' => $profiles];
-        } elseif ($drop) {
-            q('DELETE FROM zs_web_profile_links WHERE linked=UNHEX(?) AND owner=UNHEX(?)', [(string) $r['linked'], $ownerHex]);
-        }
+        if ($profiles !== null) $out[] = ['linked' => (string) $r['linked'], 'profiles' => $profiles];
     }
     return $out;
 }
@@ -116,7 +110,7 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
     return $done;
 }
 
-// ---------------- 7.5.3: an account without Steam moved into the Steam account ----------------
+// ---------------- an account without Steam moved into the Steam account ----------------
 // A player who played without Steam (an account of the computer, with a password from the game: /register) and plays
 // with Steam now moves that account into the profile of their Steam account on the same server. The game merges them as
 // an admin's /zs_merge does, with a backup before it: kills, points, climb times and runs add up in the Steam profile
@@ -134,7 +128,7 @@ function profile_is_steam(?array $p): bool
 
 // A merge for the game (zs_climb_decisions, as the operations of Admin -> Server data): $from into $into on $sid.
 // $by: who asked (the admin, or "player:" and the name). $reason: "<new owner>:<old owner>:<account>" (hex, hex, the
-// number of the old sign-in's shared account or 0) of a player's move (7.7.0), whose website data moves once the game
+// number of the old sign-in's shared account or 0) of a player's move, whose website data moves once the game
 // merged them; "<new owner>:<old owner>" of a move asked before 7.7.0, whose data moved at once; ":<old owner>" of an
 // admin's merge, whose data moves once the game merged them (profile_merge_followups).
 function profile_merge_queue(int $sid, int $from, int $into, string $by, ?string $reason = null): void
@@ -192,7 +186,7 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     $identity = profile_identity($sid, $from);
     $owner = community_owner($key);
     $old = $identity !== null ? community_owner($identity) : '';
-    // 7.7.0 (audit WWW-09): nothing of the website changes before the game merged the accounts. The game may refuse
+    // nothing of the website changes before the game merged the accounts. The game may refuse
     // (the old account is playing, its store is read-only): then the old account keeps its favourites, ratings, lists,
     // conversations and its own sign-in. The row of the game keeps both owners and the old sign-in's shared account,
     // and profile_merge_followups moves the website's data and links the old sign-in once the game answers "done".
@@ -210,7 +204,7 @@ function member_rekey(string $old, string $new, ?string $identity = null): void
     if (!preg_match('/^[a-f0-9]{64}$/D', $old) || !preg_match('/^[a-f0-9]{64}$/D', $new) || hash_equals($old, $new)) return;
     member_rekey_member($old, $new);
     // the tables with a key of the owner: the old rows the new owner has already are left out, then deleted
-    // 7.7.0: the choice of e-mails (zs_web_mail_prefs) as the choice of what the profile shows
+    // the choice of e-mails (zs_web_mail_prefs) as the choice of what the profile shows
     foreach (['zs_web_favorites', 'zs_web_member_privacy', 'zs_web_follows', 'zs_web_follow_marks', 'zs_web_tier_votes', 'zs_web_mail_prefs'] as $table) {
         if (!has_table($table)) continue;
         q("UPDATE IGNORE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
@@ -260,7 +254,7 @@ function member_rekey_member(string $old, string $new): void
     }
     $set = ['hold_until' => max((int) $n['hold_until'], (int) $o['hold_until']), 'flagged_at' => max((int) $n['flagged_at'], (int) $o['flagged_at'])];
     if ($o['role'] === 'moderator') $set['role'] = 'moderator';
-    // 7.6.0: the mutes of comments and messages as the other limits
+    // the mutes of comments and messages as the other limits
     foreach (['rate', 'fav', 'chat', 'comment', 'pm'] as $what) {
         if (!array_key_exists($what . '_until', $o) || (int) $o[$what . '_until'] <= (int) $n[$what . '_until']) continue;
         $set[$what . '_until'] = (int) $o[$what . '_until'];
@@ -269,7 +263,7 @@ function member_rekey_member(string $old, string $new): void
     }
     foreach (['fav_visibility', 'rated_visibility'] as $c) if ($n[$c] === null && $o[$c] !== null) $set[$c] = $o[$c];
     if ((int) $n['home_pid'] === 0 && (int) $o['home_pid'] > 0) $set += ['home_sid' => (int) $o['home_sid'], 'home_pid' => (int) $o['home_pid']];
-    // 7.6.0: who may write and invite, the notifications of comments and the profile shown: the new member's choice,
+    // who may write and invite, the notifications of comments and the profile shown: the new member's choice,
     // else the old one's; the age of the account from the earlier first action
     if (array_key_exists('pm_who', $o)) {
         foreach (['pm_who', 'fr_who', 'cmt_notify'] as $c) if ($n[$c] === null && $o[$c] !== null) $set[$c] = $o[$c];
@@ -277,28 +271,28 @@ function member_rekey_member(string $old, string $new): void
         $joined = array_filter([(int) $n['joined'], (int) $o['joined']]);
         if ($joined) $set['joined'] = min($joined);
     }
-    // 7.6.0 (the game and the sounds): the sounds of the new member, else the old one's; a "no" to new messages in the
+    // the sounds of the new member, else the old one's; a "no" to new messages in the
     // game stays a no
     if (array_key_exists('pm_game', $o)) {
         if ($n['sound_prefs'] === null && $o['sound_prefs'] !== null) $set['sound_prefs'] = $o['sound_prefs'];
         if ((int) $o['pm_game'] === 0) $set['pm_game'] = 0;
     }
-    // 7.8.0: the notifications by type: the new member's choice, else the old one's (with its switches of comments)
+    // the notifications by type: the new member's choice, else the old one's (with its switches of comments)
     if (array_key_exists('notify_prefs', $o) && $n['notify_prefs'] === null && $o['notify_prefs'] !== null) {
         $set['notify_prefs'] = $o['notify_prefs'];
         if (array_key_exists('cmt_notify', $o)) $set['cmt_notify'] = $o['cmt_notify'];
     }
     q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
         array_merge(array_values($set), [$new]));
-    // 7.6.0: comments, votes, friends, blocks, conversations and reports (lib/social_merge.php)
+    // comments, votes, friends, blocks, conversations and reports (lib/social_merge.php)
     if (array_key_exists('pm_who', $o)) social_merge_members((int) $o['id'], (int) $n['id']);
 }
 
 // The merges the game finished ("done: account #A was merged into #B"): the website's own rows of profile A of that
 // server become B's (the follows of other members, the ratings of the player, a home profile), and after an admin's
-// merge or a player's move (7.7.0) what the owner of A kept moves to the owner of B. Each once; a merge the game
+// merge or a player's move what the owner of A kept moves to the owner of B. Each once; a merge the game
 // refused or never finished changes nothing here.
-// 7.7.0 (audit WWW-10): every finished merge is followed up, also one older than a month or past the first 200 of a
+// every finished merge is followed up, also one older than a month or past the first 200 of a
 // look: the state (merges-done.json) keeps 'below', the number up to which every merge is settled (followed up, or it
 // ended another way: refused, failed, unknown, or it waited longer than a day, after which the game never runs it), and
 // 'ids', the merges above it followed up already. Following up is the same again when it repeats (a stop between the
@@ -359,7 +353,7 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
     [$from, $into] = [(int) $m[1], (int) $m[2]];
     $parts = explode(':', $reason);
     [$movedTo, $oldOwner] = array_pad($parts, 2, '');
-    // 7.7.0: a player's move, whose website data waited for the game (three parts: the old sign-in's shared account last)
+    // a player's move, whose website data waited for the game (three parts: the old sign-in's shared account last)
     $account = count($parts) >= 3 ? (int) $parts[2] : null;
     community_atomic(static function () use ($sid, $from, $into, $movedTo, $oldOwner, $account): void {
         if (has_table('zs_web_follows')) {
@@ -371,7 +365,7 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
             q("DELETE FROM zs_web_member_ratings WHERE server_id=? AND kind='player' AND target=?", [$sid, (string) $from]);
         }
         q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
-        // 7.6.0: the profile a member shows in comments, messages and among friends follows the merge too
+        // the profile a member shows in comments, messages and among friends follows the merge too
         if (talk_ready()) q('UPDATE zs_web_members SET social_pid=? WHERE social_sid=? AND social_pid=?', [$into, $sid, $from]);
         if (!preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
         if ($movedTo === '') {
@@ -383,7 +377,7 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
             member_rekey($oldOwner, $target ?? $own, $target === null ? $identity : null);
             return;
         }
-        // 7.7.0 (audit WWW-09): a player's move: what the old account kept goes to the Steam account now, and the old
+        // a player's move: what the old account kept goes to the Steam account now, and the old
         // sign-in leads there (as a linked one does, for the profiles of its other servers). A move asked before 7.7.0
         // moved all that at once (two parts): nothing is left to move.
         if ($account === null || !preg_match('/^[a-f0-9]{64}$/D', $movedTo) || hash_equals($oldOwner, $movedTo)) return;

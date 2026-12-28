@@ -51,7 +51,7 @@ function server_scope_param(): string
     return $ids ? implode(',',$ids) : (string)server_id();
 }
 
-// The kinds of server in the registry (7.3.0): climb and mixed (climb with fights) open the climb pages; the game types
+// The kinds of server in the registry: climb and mixed (climb with fights) open the climb pages; the game types
 // of Soldat the library counts and the mods played on them are servers of fights (kills, rounds, weapons). The kind
 // names the server on the pages; the library itself reads the game type of every map.
 const SERVER_MODE_GROUPS = [

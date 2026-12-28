@@ -9,7 +9,7 @@ game data reaching the database (zs_server.updated_at of every server not older 
 game runs), and - while the website's AntiFake worker (zitrostats-antifake) runs - its index moving
 (afx_state.beat not older than --af-stale minutes: while it stands the archive of visits copies nothing either) and
 the archive of visits not paused (a key pause_* of afa_state), and - while the fight log of the library
-holds fights or is on - the file of its table (zs_fights.ibd) not above --fight-share (1.5) times the sum of the
+holds fights or is on - the file of its table (zs_fights.ibd) not above --fight-share times the sum of the
 servers' [FightLog] MaxSizeMB (zs_fight_state.limit_mb). One mail per alarm at most every --repeat hours,
 and one when it was right in two runs in a row; the mail goes to root through sendmail (/etc/aliases says where root's
 mail goes). A check that fails itself or that a slow machine leaves no time for is an alarm too, and never keeps the mail

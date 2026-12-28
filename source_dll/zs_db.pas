@@ -53,7 +53,7 @@ type
     FDirtyMaps: array of LongInt;
     FDirtyMapCount: LongInt;
     FDirtySeasons: array of LongInt;
-    FDeletedSeasons: TIntArray;     { 7.5.0: the numbers of archived seasons removed, for the journal }
+    FDeletedSeasons: TIntArray;     { the numbers of archived seasons removed, for the journal }
     FDeleted: array of LongInt;
     FDeletedCount: LongInt;
     FServerDirty: Boolean;
@@ -89,7 +89,7 @@ type
     NextProfileIdHook: TIdHook;
 
     RatingSystem: LongInt;
-    { [Climb] RankedMaps = marked (7.5.0): the climb achievements count only the maps that give points }
+    { [Climb] RankedMaps = marked: the climb achievements count only the maps that give points }
     ClimbRankedOnly: Boolean;
     GlickoK: Double;
     HideAfterDays: LongInt;
@@ -125,7 +125,7 @@ type
     procedure TouchMap(Index: LongInt);
     procedure TouchServer;
     procedure TouchSeason(Index: LongInt);
-    { 7.5.0: the archived seasons become NewSeasons (removed, numbered again): the journal removes every
+    { the archived seasons become NewSeasons (removed, numbered again): the journal removes every
       old number first, then writes every archive, so the store ends with exactly these }
     procedure ReplaceSeasons(const NewSeasons: TSeasonArchiveArray);
     function NoteName(Index: LongInt; const Name: AnsiString; NewVisit: Boolean; TimePlayed, TimeSpec: Int64;
@@ -147,7 +147,7 @@ type
       days go (0 = none); MatrixMapPruneDays: also the records of a map not played on for MapDays days
       and the rivals not fought for so long (0 = none); returns how many records }
     function PrunePlayerMaps(Days, MapDays: LongInt): LongInt;
-    { 7.15.0 (CMD-ZS-18) }
+    { what PrunePlayerMaps would take, counted only }
     function PreviewPlayerMaps(Days, MapDays: LongInt; out Rivals: LongInt): LongInt;
 
     { the exchange with the shared database: what changed since the last one (the lists are
@@ -189,15 +189,6 @@ implementation
 function IsRealSteam(const S: AnsiString): Boolean;
 begin
   Result := (S <> '') and (S <> '0') and (S <> 'S0');
-end;
-
-{ TStrIndex.Add itself passes over a key it already holds with this value; a Find before it made
-  the index of thousands of accounts of one name ("Major") quadratic }
-procedure AddUnique(Idx: TStrIndex; const Key: AnsiString; Value: LongInt);
-begin
-  if Key = '' then
-    Exit;
-  Idx.Add(Key, Value);
 end;
 
 { ---------------- lifetime ---------------- }
@@ -413,16 +404,16 @@ begin
   P := Profiles[Index];
   if P = nil then
     Exit;
-  AddUnique(FName, P^.ActiveName, Index);
+  FName.Add(P^.ActiveName, Index);
   if IsRealSteam(P^.ActiveSteam) then
   begin
-    AddUnique(FSteam, P^.ActiveSteam, Index);
+    FSteam.Add(P^.ActiveSteam, Index);
     Exit;
   end;
-  AddUnique(FHwid, P^.ActiveHWID, Index);
+  FHwid.Add(P^.ActiveHWID, Index);
   if P^.PassHash <> '' then
     for j := 0 to High(P^.TrustedDevices) do
-      AddUnique(FHwid, P^.TrustedDevices[j].HWID, Index);
+      FHwid.Add(P^.TrustedDevices[j].HWID, Index);
 end;
 
 { removes every key IndexProfile can have added; missing keys are ignored }
@@ -440,6 +431,7 @@ begin
   for j := 0 to High(P^.TrustedDevices) do
     FHwid.Remove(P^.TrustedDevices[j].HWID, Index);
 end;
+
 procedure TStatsDB.RebuildIndexes;
 var
   i: LongInt;
@@ -997,6 +989,7 @@ begin
   if Valid(Index) then
     IndexProfile(Index);
 end;
+
 procedure TStatsDB.DeleteProfile(Index: LongInt);
 var
   k: LongInt;

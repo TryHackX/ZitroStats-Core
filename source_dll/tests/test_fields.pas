@@ -3,21 +3,7 @@ program test_fields;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, zs_types, zs_util, zs_fields;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, Math, zs_types, zs_util, zs_fields, zs_testkit;
 
 procedure FillRandom(Base: Pointer; const Defs: TFieldDefArray);
 var

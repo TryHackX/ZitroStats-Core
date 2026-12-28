@@ -6,6 +6,7 @@
 // too (player_profile_extras), the hidden parts left out.
 declare(strict_types=1);
 
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/util.php';
 function t(string $key, ...$args): string { return $args ? $key . ':' . implode(',', $args) : $key; }
 function site_icon(string $key): string { return ''; }
@@ -13,12 +14,6 @@ function stat_fmt(string $key, $v): string { return $v === null ? '-' : 'd' . su
 function cfg(string $key, $default = null) { return $default; }
 function all_servers_view(): bool { return false; }
 require __DIR__ . '/../../website/pages/player.php';
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 
 $names = [];
 for ($i = 1; $i <= 14; $i++) {

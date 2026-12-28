@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// 7.6.0: the friends of a member, a tab of its account (p=account&tab=friends): its friends, the invitations waiting
+// the friends of a member, a tab of its account (p=account&tab=friends): its friends, the invitations waiting
 // for its answer, the ones it sent and the players it blocks, with the search of players to invite. The forms go to
 // p=talk (people_op, lib/people.php); assets/social.js sends them with fetch and takes a row away. While the admin
 // turned the friends off (Admin -> Community) only the blocked players are left. And the card of the member's social
@@ -22,7 +22,7 @@ function friends_view(array $counts): string
     return in_array($view, FR_VIEWS, true) ? $view : ($counts['incoming'] > 0 ? 'incoming' : 'friends');
 }
 
-function friends_account_tab(array $viewer): void
+function friends_account_tab(): void
 {
     $me = people_me_id();
     $on = people_friends_on();
@@ -117,11 +117,8 @@ function friends_list(int $me, string $view, string $filter, int $total): void
 function friends_row_ops(string $view, array $c, string $back): string
 {
     $id = (int) $c['id'];
-    $form = static function (string $op, string $icon, string $words, string $class = 'btn small', string $confirm = '') use ($id, $back): string {
-        return '<form method="post" class="soc-op" action="' . h(url(['p'=>'talk'])) . '" data-fr-row' . ($confirm !== '' ? ' data-soc-confirm="' . h($confirm) . '"' : '') . '>'
-            . csrf_field() . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="member" value="' . $id . '">'
-            . '<input type="hidden" name="back" value="' . h($back) . '"><button type="submit" class="' . $class . '">' . site_icon($icon) . '<span>' . h($words) . '</span></button></form>';
-    };
+    $form = static fn(string $op, string $icon, string $words, string $class = 'btn small', string $confirm = ''): string
+        => people_op_form($op, $icon, $words, '<input type="hidden" name="member" value="' . $id . '">', $back, $class, $confirm, ' data-fr-row');
     return match ($view) {
         'friends' => (messages_on() ? '<a class="btn small" href="' . h(url(['p'=>'messages', 'with'=>$id])) . '">' . site_icon('messages') . '<span>' . h(t('pm_write')) . '</span></a>' : '')
             . $form('fr_remove', 'friend_remove', t('fr_remove'), 'btn small', t('fr_remove_q', $c['name'])),
@@ -172,7 +169,7 @@ function social_privacy_card(array $viewer): void
         echo '</select></label>';
     }
     echo '</div>';
-    // 7.6.0: new messages told on the game server where the member plays (the library reads pm_game)
+    // new messages told on the game server where the member plays (the library reads pm_game)
     if ($pmOn && has_column('zs_web_members', 'pm_game')) {
         echo '<input type="hidden" name="pg_form" value="1"><fieldset class="privacy-parts"><legend>' . h(t('soc_pg_title')) . '</legend>'
             . '<div class="privacy-part-grid"><label class="check"><input type="checkbox" name="pm_game" value="1"' . ((int) ($m['pm_game'] ?? 1) === 1 ? ' checked' : '')

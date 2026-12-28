@@ -6,12 +6,13 @@ rem The output of every test goes to build\test\logs\<test>.log; the summary to 
 rem The SQL tests (test_mysql, test_sqldb, test_climb_mysql, test_climb_shared, test_maplists_mysql,
 rem test_webops_mysql, test_fightlog_mysql, test_mail_outbox, test_account_directory, test_primary,
 rem test_primary_import) need a database: ..\tests\run_all.py sql runs them on a throwaway MariaDB. test_demo and
-rem test_demo_run need a demo of the server: run them by hand (the head of each says how). test_dll, test_fix_ws1
-rem and test_fix_ws2 load the library built by build.bat (..\zitrostats_dll.dll): build it first.
+rem test_demo_run need a demo of the server: run them by hand (the head of each says how). test_dll,
+rem test_script_contract and test_engine_lifecycle load the library built by build.bat (..\zitrostats_dll.dll): build
+rem it first. bench_db and bench_climb measure the speed and check_settings reads a settings file: by hand as well.
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-if not exist ..\zitrostats_dll.dll echo No ..\zitrostats_dll.dll: test_dll, test_fix_ws1 and test_fix_ws2 fail without it. Run build.bat first.
+if not exist ..\zitrostats_dll.dll echo No ..\zitrostats_dll.dll: test_dll, test_script_contract and test_engine_lifecycle fail without it. Run build.bat first.
 
 set "FPC=fpc"
 if exist "C:\FPC\3.2.2\bin\i386-win32\fpc.exe" set "FPC=C:\FPC\3.2.2\bin\i386-win32\fpc.exe"

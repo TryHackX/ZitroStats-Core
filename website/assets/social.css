@@ -1,6 +1,6 @@
-/* ZitroStats website 7.6.0: the editor (lib/richtext.php, assets/social.js), the texts of players as the renderer
+/* ZitroStats website: the editor (lib/richtext.php, assets/social.js), the texts of players as the renderer
    draws them (.rt-body), the comments (lib/comments.php), the people (avatars, names, servers), the emoji picker and
-   the hints of mentions. Linked after style.css by lib/layout.php while the tables of 7.6.0 are there; the colours of
+   the hints of mentions. Linked after style.css by lib/layout.php while their tables are there (talk_ready); the colours of
    the page (its variables) in the light and the dark look. */
 
 /* ---------------- the colours of the texts of players ---------------- */
@@ -341,7 +341,7 @@ article.cmt.cmt-pending > .cmt-main > .cmt-body { opacity: .8; }
 .pm-new { flex: 1 1 auto; }
 .pm-new.btn.primary { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--accent-ink); }
 .pm-new.btn.primary:hover { filter: brightness(1.08); }
-/* 7.6.0: the way to Account - Sounds, lit while the member hears them */
+/* the way to Account - Sounds, lit while the member hears them */
 .pm-sound { flex: none; width: 2.4rem; height: 2.4rem; padding: 0; color: var(--dim); }
 .pm-sound.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .pm-search { display: grid; gap: .35rem; margin: 0; }
@@ -632,7 +632,7 @@ a.pm-report:hover, a.pm-report:focus-visible { color: var(--bad); text-decoratio
   .pm-item, .pm-item-ops { transition: none; }
 }
 
-/* 7.6.0: the sounds of the notifications (pages/sounds.php): Account - Sounds and Admin - Sounds */
+/* the sounds of the notifications (pages/sounds.php): Account - Sounds and Admin - Sounds */
 .snd-form { display: grid; gap: .9rem; }
 .snd-form label.check, .snd-settings label.check { display: flex; align-items: flex-start; gap: .55rem; margin: 0; }
 .snd-form label.check input, .snd-settings label.check input { flex: none; width: auto; margin: .2rem 0 0; }
@@ -642,18 +642,20 @@ a.pm-report:hover, a.pm-report:focus-visible { color: var(--bad); text-decoratio
 .snd-volume input[type=range] { flex: 1; min-width: 0; }
 .snd-volume output { min-width: 3.2em; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; color: var(--dim); }
 .snd-events { margin: 0; }
-/* 7.6.1: the events in equal columns, a short last row in the middle (as the card galleries of style.css) */
+/* Admin - Sounds: the columns of the events and of the limits use the whole card */
+.site-settings:is(.snd-settings, .snd-limits) { max-width: none; }
+/* the events in equal columns, a short last row in the middle (as the card galleries of style.css) */
 .snd-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 1rem; container-type: inline-size; }
 .snd-grid > * { flex: 0 0 100%; }
-@container (min-width: 39rem) { .snd-grid > * { flex-basis: calc((100% - 1rem) / 2); } }
-@container (min-width: 59rem) { .snd-grid > * { flex-basis: calc((100% - 2rem) / 3); } }
+@container (min-width: 39rem) { .snd-grid > * { flex-basis: calc((100% - 1rem) / 2); } .snd-grid > :last-child:nth-child(-n+2) { margin-inline-end: auto; } }
+@container (min-width: 59rem) { .snd-grid > * { flex-basis: calc((100% - 2rem) / 3); } .snd-grid > :last-child:nth-child(-n+3) { margin-inline-end: auto; } }
 .snd-row { display: flex; align-items: flex-end; gap: .5rem; min-width: 0; }
 .snd-row label { flex: 1 1 auto; min-width: 0; }
 .snd-row select { width: 100%; min-width: 0; }
 .snd-row .btn { flex: none; min-height: 2.25rem; }
 .snd-row .btn[hidden] { display: none; }
 .snd-status { min-height: 1.3em; margin: 0; }
-/* 7.8.0: a type of notification the member does not receive (Account - Privacy) is dimmed among the sounds; a type
+/* a type of notification the member does not receive (Account - Privacy) is dimmed among the sounds; a type
    always received is ticked and locked there; the links between the notifications, their settings and their sounds */
 .snd-row-off label { color: var(--dim); }
 .snd-row-off label small { display: inline; white-space: nowrap; }
@@ -662,24 +664,24 @@ a.pm-report:hover, a.pm-report:focus-visible { color: var(--bad); text-decoratio
 .notify-prefs-links a { white-space: nowrap; }
 .notify-prefs-links a > .fa-solid { margin-inline-end: .3rem; }
 
-/* 7.6.1: Admin - Sounds. The fields of a form in equal columns with a short last row in the middle (the defaults of
-   the events, the limits); the warning about the file of an upload; the library as small tiles: a round button that
+/* Admin - Sounds. The fields of a form in equal columns with a short last row in the middle, one row alone at the
+   left edge (the defaults of the events, the limits); the warning about the file of an upload; the library as small tiles: a round button that
    plays the sound (assets/social.js), the name, the kind, size and length, the events it is the default of, and for an
    upload a pencil at the top right that unfolds the renaming and the deleting under it */
 .even-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; container-type: inline-size; }
 .even-grid > * { flex: 0 0 100%; min-width: 0; }
-@container (min-width: 26.75rem) { .even-grid > * { flex-basis: calc((100% - 12px) / 2); } }
-@container (min-width: 40.5rem) { .even-grid > * { flex-basis: calc((100% - 24px) / 3); } }
-@container (min-width: 54.25rem) { .even-grid > * { flex-basis: calc((100% - 36px) / 4); } }
+@container (min-width: 26.75rem) { .even-grid > * { flex-basis: calc((100% - 12px) / 2); } .even-grid > :last-child:nth-child(-n+2) { margin-inline-end: auto; } }
+@container (min-width: 40.5rem) { .even-grid > * { flex-basis: calc((100% - 24px) / 3); } .even-grid > :last-child:nth-child(-n+3) { margin-inline-end: auto; } }
+@container (min-width: 54.25rem) { .even-grid > * { flex-basis: calc((100% - 36px) / 4); } .even-grid > :last-child:nth-child(-n+4) { margin-inline-end: auto; } }
 .snd-check { margin: 0; padding: .5rem .75rem; border: 1px solid rgba(199, 125, 0, .5); border-radius: var(--radius); color: var(--warn); }
 .snd-check[hidden] { display: none; }
 .dropzone.has-file { border-style: solid; }
 .snd-lib { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; container-type: inline-size; }
 .snd-lib > * { flex: 0 0 100%; }
-@container (min-width: 32.6rem) { .snd-lib > * { flex-basis: calc((100% - .6rem) / 2); } }
-@container (min-width: 49.2rem) { .snd-lib > * { flex-basis: calc((100% - 1.2rem) / 3); } }
-@container (min-width: 65.8rem) { .snd-lib > * { flex-basis: calc((100% - 1.8rem) / 4); } }
-@container (min-width: 82.4rem) { .snd-lib > * { flex-basis: calc((100% - 2.4rem) / 5); } }
+@container (min-width: 32.6rem) { .snd-lib > * { flex-basis: calc((100% - .6rem) / 2); } .snd-lib > :last-child:nth-child(-n+2) { margin-inline-end: auto; } }
+@container (min-width: 49.2rem) { .snd-lib > * { flex-basis: calc((100% - 1.2rem) / 3); } .snd-lib > :last-child:nth-child(-n+3) { margin-inline-end: auto; } }
+@container (min-width: 65.8rem) { .snd-lib > * { flex-basis: calc((100% - 1.8rem) / 4); } .snd-lib > :last-child:nth-child(-n+4) { margin-inline-end: auto; } }
+@container (min-width: 82.4rem) { .snd-lib > * { flex-basis: calc((100% - 2.4rem) / 5); } .snd-lib > :last-child:nth-child(-n+5) { margin-inline-end: auto; } }
 .snd-tile { position: relative; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: .65rem;
   padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
 .snd-tile.custom { padding-inline-end: 2.75rem; }

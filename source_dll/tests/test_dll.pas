@@ -5,7 +5,7 @@ program test_dll;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Classes, dynlibs, zs_types;
+  SysUtils, Classes, dynlibs, zs_types, zs_testkit;
 
 type
   TInit = function(ScriptDir: PChar; ApiVersion: LongInt): LongInt; cdecl;
@@ -33,20 +33,6 @@ type
     VX, VY, VictimHealth, VictimVelX, VictimVelY, ShooterVelX, ShooterVelY: Single); cdecl;
   TKill = procedure(Killer, Victim, BulletId, Weapon, Flags, VictimWeapon, Tick: LongInt;
     KX, KY, VX, VY, BX, BY, VictimVest: Single); cdecl;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
 
 function Sym(Lib: TLibHandle; const Name: AnsiString): Pointer;
 begin
@@ -93,30 +79,6 @@ var
 begin
   P := nil;
   P^ := 1;
-end;
-
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
 end;
 
 var

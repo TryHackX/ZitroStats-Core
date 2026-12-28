@@ -6,7 +6,7 @@ declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/sqlite.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
-foreach (['lib/util', 'lib/lang', 'lib/layout', 'lib/climb_history', 'pages/public'] as $file) require ZS_ROOT . "/$file.php";
+foreach (['lib/util', 'lib/lang', 'lib/layout', 'lib/climb_history', 'pages/map'] as $file) require ZS_ROOT . "/$file.php";
 $GLOBALS['ZS_LANG'] = 'en';
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $GLOBALS['me'] = null;

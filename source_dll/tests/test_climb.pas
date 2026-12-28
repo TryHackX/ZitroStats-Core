@@ -12,13 +12,9 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele, zs_rules;
+  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele, zs_rules, zs_testkit, zs_testengine;
 
 var
-  Failures: Integer = 0;
-  Engine: TZSEngine;
-  Pushed: LongInt;
-  CurTick: LongInt;
   Console: TStringList = nil;
   LastClimbMap, LastIntegrity, LastMapChange, SpawnPos, LastGhost: TZSAction;
   ChatSample: AnsiString;
@@ -49,37 +45,6 @@ begin
   end;
 end;
 
-procedure DeleteTree(const Dir: AnsiString);
-var
-  SR: TSearchRec;
-  P: AnsiString;
-begin
-  if not DirectoryExists(Dir) then
-    Exit;
-  if FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR) = 0 then
-  try
-    repeat
-      if (SR.Name = '.') or (SR.Name = '..') then
-        Continue;
-      P := IncludeTrailingPathDelimiter(Dir) + SR.Name;
-      if (SR.Attr and faDirectory) <> 0 then
-        DeleteTree(P)
-      else
-        DeleteFile(P);
-    until FindNext(SR) <> 0;
-  finally
-    FindClose(SR);
-  end;
-  RemoveDir(Dir);
-end;
-
-procedure Push(Ev: TZSEvent);
-begin
-  Ev.Tick := CurTick;
-  Engine.PushEvent(Ev);
-  Inc(Pushed);
-end;
-
 function WaitProcessed: Boolean;
 var
   T0: Int64;
@@ -92,20 +57,6 @@ begin
     Sleep(5);
   end;
   Sleep(150);
-  Result := True;
-end;
-
-function WaitReady: Boolean;
-var
-  T0: Int64;
-begin
-  T0 := MonoMs;
-  while not Engine.IsReady do
-  begin
-    if MonoMs - T0 > 20000 then
-      Exit(False);
-    Sleep(5);
-  end;
   Result := True;
 end;
 
@@ -509,6 +460,19 @@ begin
   k := Engine.DB.Climb.Find(P^.ID, CLIMB_PURE, Map);
   if k >= 0 then
     Result := Engine.DB.Climb[k];
+end;
+
+{ the results of an account on the board of the running season }
+function SeasonResults(Account: LongInt): LongInt;
+var
+  Board: TClimbSeasonEntries;
+  k: LongInt;
+begin
+  Result := 0;
+  Board := Engine.ClimbSeasonBoard;
+  for k := 0 to High(Board) do
+    if Board[k].Id = Account then
+      Inc(Result, Board[k].Results);
 end;
 
 function CoopOf(const Steam, Map: AnsiString): PClimbTime;
@@ -1786,7 +1750,7 @@ begin
   ClimbPush := nil;
 end;
 
-function FramesText(N, FromTick, JumpAt: LongInt; Jump: Single; SpawnAt: LongInt = -1): AnsiString;
+function MakeFrames(N, FromTick, JumpAt: LongInt; Jump: Single; SpawnAt: LongInt = -1): TTapeFrameArray;
 var
   F: TTapeFrameArray;
   k: LongInt;
@@ -1807,10 +1771,15 @@ begin
     F[k].AimX := 10;
     F[k].AimY := -5;
   end;
-  Result := '';
-  SetLength(Result, N * SizeOf(TTapeFrame));
-  if N > 0 then
-    Move(F[0], Result[1], N * SizeOf(TTapeFrame));
+  Result := F;
+end;
+
+{ the tape of a run as the game thread hands it over }
+procedure GiveTape(var Ev: TZSEvent; const F: TTapeFrameArray);
+begin
+  Ev.Tape := F;
+  Ev.I[2] := 0;
+  Ev.I[3] := Length(F);
 end;
 
 { a replay as version 1 wrote it: no speeds in the frames }
@@ -1953,7 +1922,7 @@ var
   Same: Boolean;
   CR, D: TClimbRunRec;
 begin
-  F := TapeFrames(FramesText(600, 1000, 300, 5000, 300));
+  F := MakeFrames(600, 1000, 300, 5000, 300);
   F[400].X := F[400].X + 70;
   Info.RunId := 9;
   Info.AccountId := 3;
@@ -3071,7 +3040,7 @@ begin
   Ev := NewEvent(zeClimb);
   Ev.I[0] := CL_TAPE;
   Ev.I[1] := R2;
-  Ev.S1 := FramesText(900, 5000, -1, 0);
+  GiveTape(Ev, MakeFrames(900, 5000, -1, 0));
   Push(Ev);
   Settle;
   Seconds(2);
@@ -3482,7 +3451,7 @@ begin
   Ev := NewEvent(zeClimb);
   Ev.I[0] := CL_TAPE;
   Ev.I[1] := Y;
-  Ev.S1 := FramesText(1060, 5000, 600, 400);
+  GiveTape(Ev, MakeFrames(1060, 5000, 600, 400));
   Push(Ev);
   Settle;
   Check('a jump on the tape: so does this one', (Engine.DB.Climb.Run(Y)^.Status = CLIMB_PENDING) and
@@ -3492,7 +3461,7 @@ begin
   ForceDirectories(Engine.ClimbReplayFile(X));
   Console.Clear;
   Ev.I[1] := X;
-  Ev.S1 := FramesText(900, 5000, -1, 0);
+  GiveTape(Ev, MakeFrames(900, 5000, -1, 0));
   Push(Ev);
   for k := 1 to 100 do
   begin
@@ -3720,7 +3689,7 @@ var
     Ev := NewEvent(zeClimb);
     Ev.I[0] := CL_TAPE;
     Ev.I[1] := Mine;
-    Ev.S1 := FramesText(900, CurTick - 900, -1, 0);
+    GiveTape(Ev, MakeFrames(900, CurTick - 900, -1, 0));
     Push(Ev);
     MapAfter('quiet_two');
     Settle;
@@ -4655,6 +4624,7 @@ var
   RunA, RunB, RunC: PClimbRunRec;
   AB, AA, AD: TClimbAccount;
   SeasonArchive, DecodedSeason: TSeasonArchive;
+  Results: LongInt;
   LS: TMemSoldier;
   T: LongInt;
   Names: TStringArray;
@@ -5190,11 +5160,11 @@ begin
   TapeEv := NewEvent(zeClimb);
   TapeEv.I[0] := CL_TAPE;
   TapeEv.I[1] := 3;
-  TapeEv.S1 := FramesText(2400, 7000, -1, 0);
+  GiveTape(TapeEv, MakeFrames(2400, 7000, -1, 0));
   Push(TapeEv);
   { Carl's: a jump of 400 pixels between two ticks - his approved run waits after all }
   TapeEv.I[1] := 4;
-  TapeEv.S1 := FramesText(2400, 10000, 1200, 400);
+  GiveTape(TapeEv, MakeFrames(2400, 10000, 1200, 400));
   Push(TapeEv);
   Settle;
   Sleep(500);
@@ -5442,7 +5412,7 @@ begin
   TapeEv := NewEvent(zeClimb);
   TapeEv.I[0] := CL_TAPE;
   TapeEv.I[1] := 7;
-  TapeEv.S1 := FramesText(1000, 32000, -1, 0);
+  GiveTape(TapeEv, MakeFrames(1000, 32000, -1, 0));
   Push(TapeEv);
   Settle;
   Sleep(300);
@@ -6124,7 +6094,7 @@ begin
         and (Length(DecodedSeason.Climb)=Length(SeasonArchive.Climb)) and (Length(DecodedSeason.Climb)>0));
       Engine.DB.Server.SeasonId:=502; Engine.DB.Server.SeasonStart:=Now-0.001;
       Engine.DB.Server.SeasonEnd:=Now-0.00001; { deadline passed, rollover job still pending }
-      Check('old time is eligible to be beaten independently',Engine.ClimbSeasonImprovement(A^.AccountId,CLIMB_PURE,1200,'season_test'));
+      Results:=SeasonResults(A^.AccountId);
       { Keep this synthetic season active for the remaining assertions while the worker is running. }
       Engine.DB.Server.SeasonEnd:=Now+1;
     finally LeaveCriticalSection(Engine.StateLock) end;
@@ -6135,8 +6105,7 @@ begin
       (A^.BestTicks=900) and (RunA<>nil) and (RunA^.Ticks=1200) and (A^.BestRun<>RunA^.RunId));
     EnterCriticalSection(Engine.StateLock);
     try
-      Check('same or slower repeat gives no additional season result',
-        not Engine.ClimbSeasonImprovement(A^.AccountId,CLIMB_PURE,1200,'season_test'));
+      Check('the run gives its player one result more in the new season',SeasonResults(A^.AccountId)=Results+1);
     finally LeaveCriticalSection(Engine.StateLock) end;
     Console.Clear; Cmd(1,'!topseason',1); Settle;
     Check('climb !topseason selects the new board',Seen('Climb season 502'));
@@ -6256,7 +6225,7 @@ begin
   TapeEv := NewEvent(zeClimb);
   TapeEv.I[0] := CL_TAPE;
   TapeEv.I[1] := k;
-  TapeEv.S1 := FramesText(2050,150000,1000,400);
+  GiveTape(TapeEv, MakeFrames(2050,150000,1000,400));
   Push(TapeEv); Settle;
   Check('late tape warning restores the previous verified time and keeps the provisional PB',
     (A <> nil) and (A^.BestTicks = 1995) and (A^.ApprovedTicks = 2100) and
@@ -6338,7 +6307,7 @@ begin
     TapeEv := NewEvent(zeClimb);
     TapeEv.I[0] := CL_TAPE;
     TapeEv.I[1] := k;
-    TapeEv.S1 := FramesText(2050 - T * 50, 160000 + T * 5000, 1000, 400);
+    GiveTape(TapeEv, MakeFrames(2050 - T * 50, 160000 + T * 5000, 1000, 400));
     Push(TapeEv); Settle;
     Sleep(300);
     EnterCriticalSection(Engine.StateLock);

@@ -217,7 +217,7 @@ function pms_swatch(array $rgb): string
 {
     $hex = sprintf('%02x%02x%02x', $rgb[0], $rgb[1], $rgb[2]);
     // the colour alone; its rounded corners and the thin ring in the colour of the theme's lines come from style.css
-    // (.tech-swatch), so no light edge of a drawn border shows on a dark page (7.4.0)
+    // (.tech-swatch), so no light edge of a drawn border shows on a dark page
     $svg = "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'><rect width='14' height='14' fill='#" . $hex . "'/></svg>";
     return '<img class="tech-swatch" width="14" height="14" alt="" src="data:image/svg+xml,' . rawurlencode($svg) . '"><code>#' . $hex . '</code>';
 }
@@ -225,7 +225,7 @@ function pms_swatch(array $rgb): string
 // The panel "Technical details": every part of the map in a few groups. $has($kind, $name): true when the
 // server has the file (texture, edge, scenery), false when it has not, null when it is not known; $file:
 // ['name', 'date'] of the file when known.
-function map_tech_details(array $d, ?callable $has = null, array $file = [], bool $open = false): string
+function map_tech_details(array $d, ?callable $has = null, array $file = []): string
 {
     $has ??= static fn(string $kind, string $name): ?bool => null;
     $mark = static function (?bool $on): string {
@@ -299,7 +299,7 @@ function map_tech_details(array $d, ?callable $has = null, array $file = [], boo
     if ($missing) $rows .= $row(t('tech_missing_files'), '<span class="badge bad">' . $num($missing) . '</span>');
     $groups[] = [t('tech_group_scenery'), 'scenery', '<dl class="tech-list">' . $rows . '</dl>' . ($list !== '' ? '<ul class="tech-files">' . $list . '</ul>' : '')];
 
-    $html = '<details class="card map-tech"' . ($open ? ' open' : '') . '><summary>' . site_icon('settings') . h(t('tech_title'))
+    $html = '<details class="card map-tech"><summary>' . site_icon('settings') . h(t('tech_title'))
         . '<span class="dim"> · ' . h(t('tech_summary', fmt_num((int) $d['polygons']), fmt_num(count($used)), fmt_num(array_sum($d['spawns'])))) . '</span></summary>'
         . '<div class="map-tech-grid">';
     foreach ($groups as [$title, $key, $body]) {

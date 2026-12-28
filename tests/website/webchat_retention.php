@@ -4,6 +4,7 @@
 // writes (webchat_gc), and the moderation counts and lists only the days it promises (webchat_keep_from). SQLite in
 // memory stands in for the database.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/webchat.php';
 
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
@@ -17,11 +18,6 @@ function q(string $sql, array $args = []): PDOStatement
     return $st;
 }
 function has_table(string $t): bool { return $t === 'zs_web_chat_lines'; }
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 
 $pdo->exec('CREATE TABLE zs_web_chat_lines (id INTEGER PRIMARY KEY, server_id INT, owner BLOB, name TEXT, text TEXT, at INT)');
 $day = 86400;

@@ -1,5 +1,5 @@
 <?php
-// 7.7.0: the mail worker - sends the e-mails of the queue zs_web_mail (lib/mail.php): the codes and notices of the game
+// the mail worker - sends the e-mails of the queue zs_web_mail (lib/mail.php): the codes and notices of the game
 // servers ([Mail] Method = website) and the notifications of the website. Run it as the user of the website (it reads
 // config.php and writes data_dir), never as root:
 //   php tools/mail-worker.php --loop            a service (tools/zitrostats-mail.service): a pass every 3 seconds,

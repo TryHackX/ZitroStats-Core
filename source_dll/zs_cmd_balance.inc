@@ -324,7 +324,7 @@ var
   Line, Block, Method, Hint: AnsiString;
   AtDeath: Boolean;
 begin
-  { 7.9.0 (review PP-03): a climb server has no team balance, also when it counts combat - the line of /bal and
+  { a climb server has no team balance, also when it counts combat - the line of /bal and
     /balinfo, not a card of teams that are never balanced }
   if E.ClimbOn then
   begin
@@ -454,7 +454,7 @@ var
   Line, Line2, Line3, Note, State: AnsiString;
   Pred: Int64;
 begin
-  { 7.9.0 (audit CMD-07, CMD-26, review PP-03): the line of !bal and /bal there, not a card of teams that are never
+  { the line of !bal and /bal there, not a card of teams that are never
     balanced - without the [Balance] of /bal, as the other answers of /balinfo }
   if E.ClimbOn then
   begin

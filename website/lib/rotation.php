@@ -86,12 +86,6 @@ function rotation_zip_link(int $sid,string $map,bool $short=false): string
     return map_zip_html(url(['s'=>$sid,'p'=>'maplist','download'=>'map','map'=>$map]),$map,$short);
 }
 
-// the rotation's button of a map's page: an admin adds or removes, a moderator adds, a player asks (lib/requests.php)
-function rotation_shortcut(int $sid,string $map): string
-{
-    return map_rotation_action($sid,$map);
-}
-
 // The download of a map for its page or its preview: the map of the rotation as the server has it (the
 // rotation's ZIP), else the map file of "All maps" with its textures and sceneries when that tab allows it.
 function map_download_link(int $sid,string $map): string
@@ -141,7 +135,7 @@ function rotation_texts(): string
         .' data-undo="'.h(rot_label('Restore (%d s)','Przywróć (%d s)')).'" data-removed="'.h(rot_label('Removed','Usunięto')).'"'
         .' data-restored="'.h(rot_label('Restored: the map stays in the rotation.','Przywrócono: mapa zostaje w rotacji.')).'"'
         .' data-queued="'.h(rot_label('Queued','W kolejce')).'"'
-        // 7.7.0 (audit WWW-25): after the undo window the removal waits for the answer of the game host
+        // after the undo window the removal waits for the answer of the game host
         .' data-pending="'.h(t('rot_wait_host')).'" data-unconfirmed="'.h(t('rot_unconfirmed')).'" data-refused="'.h(t('rot_refused')).'"'
         .' data-failed="'.h(rot_label('Not done: %s','Nie udało się: %s')).'"></span>';
 }
@@ -162,7 +156,7 @@ function rotation_pending_removals(string $dir): array
     return $out;
 }
 
-// 7.7.0 (audit WWW-25): what became of job $id of the game host (tools/map_rotation.py), in the order a job lives:
+// what became of job $id of the game host (tools/map_rotation.py), in the order a job lives:
 // 'waiting' (in the inbox: its undo window, or the game host has not taken it yet), 'taken' (being done), 'ok' or
 // 'error' (its result, with its words), 'gone' (cancelled: neither a job nor a result). Looked at twice before 'gone'
 // (a job moving between two looks).
@@ -261,10 +255,10 @@ function rotation_log_entry(string $dir,array $catalog,array $job): array
     }
     $review=preg_match('/^[a-f0-9]{32}$/D',(string)($job['ref']??'')) ? read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16) : [];
     $maps=array_slice(array_values(array_filter(array_column((array)($review['maps']??[]),'name'),'is_string')),0,40);
-    // 7.17.1: a package the check refused has the names of its maps apart (found) and is removed like a duplicate
+    // a package the check refused has the names of its maps apart (found) and is removed like a duplicate
     if (!$maps) $maps=array_slice(array_values(array_filter((array)($review['found']??[]),'is_string')),0,40);
     if ($action==='deduplicate' && ($review['status']??'')==='invalid') return ['what'=>$action,'ref'=>(string)$job['ref'],'maps'=>$maps,'refused'=>1];
-    // an approval of 7.4.0 names what went where: the rotation, the files only, left out
+    // what went where: the rotation, the files only, left out (an approval of before 7.4.0 does not say)
     if ($action==='approve' && isset($job['maps']) && is_array($job['maps'])) {
         $choices=$job['maps'];
         return ['what'=>'approve','ref'=>(string)$job['ref'],'maps'=>array_slice(array_keys($choices,'rotation',true),0,40),
@@ -307,15 +301,22 @@ function rotation_log_answer(array $e): string
     }
     // only a removal and a copy can be taken back
     if ($state['status']==='gone') return $copy || $e['what']==='remove' ? rot_label('undone','cofnięto') : '';
-    if (!$copy) return '';
-    // tools/map_rotation.py install_copy says what went in and what stayed out
+    // tools/map_rotation.py install_copy says what went in and what stayed out, uninstall what went, came back and stayed
+    $said=match ($e['what']) {
+        'install'=>['installed'=>rot_label('installed','zainstalowano'),'left'=>rot_label('left out (missing assets or conflicting files)','pominięto (brak zasobów lub konflikt plików)'),
+            'kept'=>rot_label('left out (would replace an installed map)','pominięto (zastąpiłaby zainstalowaną mapę)')],
+        'uninstall'=>['removed'=>rot_label('removed','usunięto'),'back'=>rot_label('back to the earlier version','wróciła wcześniejsza wersja'),
+            'kept'=>rot_label('stayed on the server','zostały na serwerze')],
+        default=>[],
+    };
+    if (!$said) return '';
     $result=read_json_file($dir.'/jobs/'.$id.'.json',[],4);
     $parts=[];
-    foreach (['installed'=>rot_label('installed','zainstalowano'),'left'=>rot_label('left out (missing assets or conflicting files)','pominięto (brak zasobów lub konflikt plików)'),
-        'kept'=>rot_label('left out (would replace an installed map)','pominięto (zastąpiłaby zainstalowaną mapę)')] as $key=>$label) {
+    foreach ($said as $key=>$label) {
         if (!empty($result[$key]) && is_array($result[$key])) $parts[]=$label.': '.implode(', ',array_map('strval',$result[$key]));
     }
-    return $parts ? implode('; ',$parts) : rot_label('nothing new to install','nic nowego do instalacji');
+    if ($parts) return implode('; ',$parts);
+    return $copy ? rot_label('nothing new to install','nic nowego do instalacji') : '';
 }
 
 // what a log entry says was done, or only asked for while the game host has not done it ($done: false)
@@ -349,12 +350,18 @@ function rotation_log_words(array $e,bool $done): string
             $from=registered_servers()[(int)($e['from']??0)]['name'] ?? '?';
             return sprintf(rot_label('a package approved on %s, to install: %s','paczka zatwierdzona na serwerze %s, do instalacji: %s'),$from,
                 $list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+        case 'uninstall':
+            $names=static fn(array $ids): string => implode(', ',array_map(static fn($id): string => (string)(registered_servers()[(int)$id]['name'] ?? '#'.$id),$ids));
+            return sprintf(!empty($e['one']) ? rot_label('the removal of the map %s of a package','usunięcie mapy %s z paczki') : rot_label('the removal of a package with its maps: %s','usunięcie paczki razem z mapami: %s'),
+                    $list((array)($e['maps']??[]),count((array)($e['maps']??[]))))
+                .(!empty($e['to']) ? ' · '.sprintf(rot_label('also from %s','także z serwera %s'),$names((array)$e['to'])) : '')
+                .(!empty($e['from']) ? ' · '.sprintf(rot_label('asked for on %s','zlecone na serwerze %s'),$names([$e['from']])) : '');
         case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
         case 'deduplicate': return !empty($e['refused'])
             ? sprintf(rot_label('removed a package the check refused: %s','usunięto paczkę odrzuconą przez sprawdzenie: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))))
             : rot_label('removed a duplicate submission','usunięto zdublowane zgłoszenie');
         case 'policy': return rot_label('changed the upload policy','zmieniono zasady wysyłania');
-        // 7.5.2: the shared map files (lib/map_files.php)
+        // the shared map files (lib/map_files.php)
         case 'files': return !empty($e['shared']) ? rot_label('made the map files shared','ustawiono wspólne pliki map') : rot_label('made the map files own','ustawiono własne pliki map');
         case 'share': return match ((string)($e['op']??'')) {
             'check'=>rot_label('started a check of the shared map files','uruchomiono sprawdzenie wspólnych plików map'),
@@ -366,16 +373,14 @@ function rotation_log_words(array $e,bool $done): string
     return (string)$e['what'];
 }
 
-// the log as a table: $limit entries from $skip
-function rotation_log_table(array $entries,bool $server=false,array $names=[]): string
+// the log as a table
+function rotation_log_table(array $entries): string
 {
     if (!$entries) return '<p class="dim">'.h(rot_label('No changes yet.','Nie ma jeszcze zmian.')).'</p>';
-    $html='<div class="scroll"><table class="list rotation-log stack-sm"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
-        .($server?'<th>'.h(rot_label('Server','Serwer')).'</th>':'').'<th>'.h(rot_label('Who','Kto')).'</th><th>'
-        .h(rot_label('What','Co')).'</th></tr></thead><tbody>';
+    $html='<div class="scroll"><table class="list rotation-log stack-sm"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th><th>'
+        .h(rot_label('Who','Kto')).'</th><th>'.h(rot_label('What','Co')).'</th></tr></thead><tbody>';
     foreach ($entries as $e) {
-        $html.='<tr><td class="nowrap">'.h(date('Y-m-d H:i:s',$e['t'])).'</td>'.($server?'<td>'.h($names[$e['sid']??0]??'').'</td>':'')
-            .'<td>'.h((string)($e['who']??'') ?: '—').'</td><td class="cell-wide">'.h(rotation_log_text($e)).'</td></tr>';
+        $html.='<tr><td class="nowrap">'.h(date('Y-m-d H:i:s',$e['t'])).'</td><td>'.h((string)($e['who']??'') ?: '—').'</td><td class="cell-wide">'.h(rotation_log_text($e)).'</td></tr>';
     }
     return $html.'</tbody></table></div>';
 }
@@ -422,6 +427,33 @@ function rotation_review_index(string $dir): array
     return $memo[$key]=$out;
 }
 
+// The decided packages an admin took off the list of Admin -> Map submissions: [number => when]. Their maps stay as decided
+function rotation_shelf(int $sid): array
+{
+    return read_json_file(site_state_path('map-packages-shelf-'.$sid.'.json'),[],2);
+}
+
+// Takes the package $ref off the list of $sid, or puts it back. A package whose review is gone is forgotten here too.
+function rotation_shelve(int $sid,array $index,string $ref,bool $away): void
+{
+    $shelf=array_intersect_key(rotation_shelf($sid),$index);
+    if ($away) $shelf[$ref]=time();
+    else unset($shelf[$ref]);
+    write_site_file('map-packages-shelf-'.$sid.'.json',json_encode((object)$shelf,JSON_THROW_ON_ERROR));
+}
+
+// the packages the game host is removing with their maps now: [number => number of its job]
+function rotation_uninstalls(string $dir): array
+{
+    $out=[];
+    foreach (['json','work'] as $end) foreach ((array)glob($dir.'/inbox/*.'.$end) as $file) {
+        if (@filesize((string)$file)>65536) continue;
+        $job=json_decode((string)@file_get_contents((string)$file),true);
+        if (is_array($job) && ($job['action']??'')==='uninstall' && is_string($job['ref']??null)) $out[$job['ref']]=basename((string)$file,'.'.$end);
+    }
+    return $out;
+}
+
 // how many packages of a rotation wait for a decision of an admin
 function rotation_submissions_waiting(string $dir): int
 {
@@ -443,7 +475,7 @@ function rotation_can_upload(array $policy): bool
     };
 }
 
-// 7.5.1: the groups who may upload maps, as the panel names them (the rotation's page and the list of servers)
+// the groups who may upload maps, as the panel names them (the rotation's page and the list of servers)
 function rotation_upload_groups(): array
 {
     return ['off'=>rot_label('Disabled','Wyłączone'),'admins'=>rot_label('Administrators','Administratorzy'),
@@ -605,8 +637,6 @@ function rotation_download_policy(int $sid): array
     return read_json_file(site_state_path('map-downloads-'.$sid.'.json'),[],8)+['parallel'=>4,'daily'=>0];
 }
 
-// Keep the returned file handle alive through the transfer. OS locks also
-// disappear if a PHP worker exits before it can clean up.
 // one transfer at a time from one network (APCu, given back when the request ends, after $ttl seconds at the latest: PHP
 // may have been killed); true without APCu. $alone: a kind of transfer with a lock of its own (the archives of All maps)
 function rotation_client_transfer(int $sid,string $alone='',int $ttl=3600): bool
@@ -618,6 +648,8 @@ function rotation_client_transfer(int $sid,string $alone='',int $ttl=3600): bool
     return true;
 }
 
+// Keep the returned file handle alive through the transfer. OS locks also
+// disappear if a PHP worker exits before it can clean up.
 function rotation_download_slot(int $sid,int $ttl=3600)
 {
     $policy=rotation_download_policy($sid);
@@ -737,6 +769,10 @@ const MAP_CHECK_ERRORS_PL = [
     'Unknown submission' => 'tej paczki już nie ma',
     'Unknown review' => 'tej paczki już nie ma',
     'Only duplicate or refused submissions can be removed' => 'usunąć można tylko duplikat albo odrzuconą paczkę',
+    'Only an approved package can be removed' => 'razem z mapami można usunąć tylko przyjętą paczkę',
+    'This package has no maps to remove' => 'ta paczka nie wniosła żadnych map',
+    'No file was removed, this one cannot be read: %s' => 'nie usunięto żadnego pliku, bo tego nie da się odczytać: %s',
+    'Wait for the other servers of this package' => 'pozostałe serwery tej paczki jeszcze jej nie usunęły (czy działają ich procesy map?)',
     'All submitted files are already installed.' => 'wszystkie pliki tej paczki są już zainstalowane',
     'The same changes are already awaiting review.' => 'taka sama paczka czeka już na decyzję',
     'A submitted file conflicts with an installed file.' => 'plik paczki koliduje z zainstalowanym plikiem',

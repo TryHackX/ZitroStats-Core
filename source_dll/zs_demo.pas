@@ -38,7 +38,7 @@ function DemoCheck(const M: AnsiString): Word;
 { the demo of a run: Demo the server's demo of its map, Zrep the run's tape; Cut the demo of only the
   runner; False and Why when it cannot be cut }
 function CutRunDemo(const Demo, Zrep: AnsiString; out Cut, Why: AnsiString): Boolean;
-{ the demo of one player (its number) from tick From to tick ToTick of a demo (a whole demo: 0, MaxInt) }
+{ the demo of one player (its number) from tick From to tick ToTick of a demo (a whole demo: 0, MaxInt); tests only }
 function CutDemoPlayer(const Demo: AnsiString; Num, From, ToTick: LongInt; out Cut, Why: AnsiString): Boolean;
 function DemoRunMotion(const Demo, MapName: AnsiString; RunTicks: LongInt;
   const Tape: TTapeFrameArray; out Frames: TTapeFrameArray): Boolean;
@@ -48,7 +48,7 @@ procedure DemoCutterStart;
 procedure DemoCutterStop;
 procedure DemoCutterAdd(RunId: LongInt; const DemoPath, ZrepPath, OutPath: AnsiString);
 function DemoCutterTake(out Msg: AnsiString): Boolean;
-{ 7.8.1: the runs whose demo the thread wrote (DemoCutterDone, public for the tests), taken by the engine: it
+{ the runs whose demo the thread wrote (DemoCutterDone, public for the tests), taken by the engine: it
   gives such a run a new revision, so the SQL mirror's next pass sends the demo at once }
 procedure DemoCutterDone(RunId: LongInt);
 function DemoCutterTakeDone(out RunId: LongInt): Boolean;
@@ -248,26 +248,6 @@ begin
   end;
 end;
 
-function DeflateAll(const S: AnsiString): AnsiString;
-var
-  Dst: TStringStream;
-  C: TCompressionStream;
-begin
-  Dst := TStringStream.Create('');
-  try
-    C := TCompressionStream.Create(cldefault, Dst);
-    try
-      if S <> '' then
-        C.WriteBuffer(S[1], Length(S));
-    finally
-      C.Free;
-    end;
-    Result := Dst.DataString;
-  finally
-    Dst.Free;
-  end;
-end;
-
 procedure AddItem(var D: TDemo; Tick: LongInt; const Msg: AnsiString; Rec, K: LongInt; Changed: Boolean);
 begin
   if D.NItems >= Length(D.Items) then
@@ -422,7 +402,7 @@ begin
             Payload := Payload + D.Items[t].Msg;
           PackIt := D.Recs[D.Items[i].Rec].IsPacked or (Length(Payload) > PACK_OVER);
           if PackIt then
-            Emit(D.Items[i].Tick, #$FF + DeflateAll(Payload))
+            Emit(D.Items[i].Tick, #$FF + Deflate(Payload))
           else
             Emit(D.Items[i].Tick, Payload);
         end;
@@ -434,7 +414,7 @@ begin
       if (D.Items[i].Rec >= 0) and D.Recs[D.Items[i].Rec].IsPacked then
         PackIt := True;
       if PackIt then
-        Emit(D.Items[i].Tick, #$FF + DeflateAll(Payload))
+        Emit(D.Items[i].Tick, #$FF + Deflate(Payload))
       else
         Emit(D.Items[i].Tick, Payload);
       Inc(i);
@@ -922,7 +902,7 @@ type
     DemoPath, ZrepPath, OutPath: AnsiString;
     NextMs: Int64;
     Tries: LongInt;
-    WriteTries: LongInt;  { 7.7.0: writes of the cut demo that failed }
+    WriteTries: LongInt;  { writes of the cut demo that failed }
   end;
 
   TDemoCutter = class(TThread)
@@ -935,7 +915,7 @@ var
   Jobs: array of TCutJob;
   NJobs: LongInt = 0;
   Messages: TStringList = nil;
-  CutDone: array of LongInt;  { 7.8.1: the runs whose demo was written, for the engine }
+  CutDone: array of LongInt;  { the runs whose demo was written, for the engine }
   NCutDone: LongInt = 0;
   Given: TStringList = nil;   { the runs cut or given up (not asked again) }
   Cutter: TDemoCutter = nil;
@@ -947,7 +927,7 @@ const
   MAX_TRIES = 360;
   { a replay that is not there may still wait for the store's thread: looked for so often again }
   ZREP_TRIES = 3;
-  { 7.7.0: a cut demo that cannot be written is tried again so often (5 minutes), then at the next map start }
+  { a cut demo that cannot be written is tried again so often (5 minutes), then at the next map start }
   WRITE_TRIES = 15;
 
 procedure MakeLock;

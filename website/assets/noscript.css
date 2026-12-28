@@ -2,10 +2,13 @@
    The confirmation of an operation of the panel (the server's name, the password, the captcha) stays in its form:
    with JavaScript it waits in the window of the form's button (assets/app.js, guardConfirm). */
 form .op-guard[data-guard] { display: grid; }
-/* 7.6.0: the hidden words of a text (||text||) show: social.js is what hides them until a click */
+/* a field for a file shows the file itself: with JavaScript its name stands in the words of the field (assets/app.js) */
+.dropzone { flex-wrap: wrap; }
+.dropzone input[type=file] { position: static; width: auto; height: auto; opacity: 1; }
+/* the hidden words of a text (||text||) show: social.js is what hides them until a click */
 .rt-ispoiler { cursor: auto; background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .rt-ispoiler > .rt-ispoiler-in { visibility: visible; }
-/* 7.7.0 (audit U-01): nothing of the header runs past the edge of a narrow screen. The menu shows under the bar (no
+/* nothing of the header runs past the edge of a narrow screen. The menu shows under the bar (no
    button opens it): its groups wrap their links. The form of the servers has its button only here (lib/layout.php, in
    <noscript>): it takes a row of its own under the bar, its list as wide as the button leaves */
 @media (max-width: 62rem) {

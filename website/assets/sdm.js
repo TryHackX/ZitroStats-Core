@@ -787,8 +787,8 @@
 
   var api = {
     maxPlaybackBytes: MAX_PLAYBACK_BYTES,
-    ID: ID, parse: parse, parseAsync: parseAsync, write: write, writeAsync: writeAsync, cut: cut, summary: summary, move: move, players: players,
-    newPlayer: newPlayer, playerAt:playerAt, special: special, mapName: mapName, check: check, seal: seal, feed: feed, texts: texts,
+    ID: ID, parse: parse, parseAsync: parseAsync, write: write, writeAsync: writeAsync, cut: cut, summary: summary, move: move,
+    playerAt: playerAt, seal: seal, feed: feed, texts: texts,
     isReplayBot: isReplayBot, ghostPredictions: ghostPredictions,
     weapons: weapons, bullets: bullets, kitTracks: kitTracks, fieldTracks: fieldTracks, kitAt: kitAt, runOffset: runOffset
   };

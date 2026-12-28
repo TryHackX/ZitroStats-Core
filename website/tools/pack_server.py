@@ -134,7 +134,7 @@ def is_int(v):
 
 
 def inside_folder(path):
-    """7.7.0 (audit WWW-04): a file of the archive is read only from its own folder; a link that leads out of it
+    """A file of the archive is read only from its own folder; a link that leads out of it
     is no file of the collection (as lib/zipstream.php zip_file_inside and lib/assets.php asset_find)."""
     try:
         real = os.path.realpath(path)

@@ -1,5 +1,5 @@
 { zs_commands: the map vote - !v (!vote), !nextmap, !lastmap (!votelast, !votelastmap), !randommap and
-  its filtered kinds of a climb server (!randomuncaped ...), !resflag (the flags back in their bases, 7.5.3),
+  its filtered kinds of a climb server (!randomuncaped ...), !resflag (the flags back in their bases),
   !map, !votemap, /votemap, !maps, !allmaps, !searchmap and the admins' /zs_mapvote and /zs_maps.
   The vote runs in the engine (zs_engine_mapvote.inc). A command [MapVote] switched off gets no
   answer, so another script may answer it; /map and /nextmap stay the server's admin commands. }
@@ -53,13 +53,13 @@ begin
     Result := 0;
 end;
 
-{ !rankedmaps and its other names (7.5.0) }
+{ !rankedmaps and its other names }
 function IsRankedMapsCommand(const Cmd: AnsiString): Boolean;
 begin
   Result := (Cmd = 'rankedmaps') or (Cmd = 'maprankedlist') or (Cmd = 'rankedlist');
 end;
 
-{ !resflag and its other names (7.12.0): the same vote, switch, rules and answers }
+{ !resflag and its other names: the same vote, switch, rules and answers }
 function IsFlagResetCommand(const Cmd: AnsiString): Boolean;
 begin
   Result := (Cmd = 'resflag') or (Cmd = 'fixflag') or (Cmd = 'fixflags');
@@ -104,7 +104,7 @@ end;
 
 function MvOn(E: TZSEngine; Bit: LongInt): Boolean;
 begin
-  Result := E.Cfg.MapVoteEnabled and (Bit <> 0) and (E.Cfg.MapVoteCommands and Bit <> 0);
+  Result := E.MvCmdOn(Bit);
 end;
 
 { the commands of the map lists of the website (zs_cmd_maplists.inc) answer: [MapVote] Enabled and
@@ -112,14 +112,6 @@ end;
 function ListsOn(E: TZSEngine): Boolean;
 begin
   Result := MvOn(E, MVC_LISTS) and (E.Cfg.MySQLEnabled or (E.WebListsState <> 0));
-end;
-
-function MvKeys(E: TZSEngine): AnsiString;
-begin
-  if MvOn(E, MVC_VOTE) then
-    Result := '!v or F12'
-  else
-    Result := 'F12';
 end;
 
 { !map alone: the map being played, the next one of the list and the one before, and the vote }
@@ -156,16 +148,8 @@ begin
   begin
     Yes := E.MapVoteYesCount(Voters);
     Out(E, Slot, Format('Vote: %s, %d s left, %d/%d (%d%% needed) - %s to vote', [E.MV.Target, E.MapVoteSecondsLeft,
-      Yes, Voters, E.Cfg.MapVotePercent, MvKeys(E)]), CLR_GOOD);
+      Yes, Voters, E.Cfg.MapVotePercent, E.MvVoteKeys]), CLR_GOOD);
   end;
-end;
-
-{ the text of a map asked for: without the spaces around it and a ".pms" at the end }
-function MapQuery(const Text: AnsiString): AnsiString;
-begin
-  Result := Trim(Text);
-  if SameText(ExtractFileExt(Result), '.pms') then
-    Result := Trim(Copy(Result, 1, Length(Result) - 4));
 end;
 
 { the index in Names of the map a text asks for, picked as the vote picks it (the whole name, its
@@ -300,7 +284,7 @@ var
 begin
   if not E.ClimbOn then
   begin
-    { 7.9.0 (audit CMD-27): the words of the other climb commands }
+    { the words of the other climb commands }
     Out(E, Slot, 'This command needs Climb. Use !zitro for the commands on this server.', CLR_HINT);
     Exit;
   end;
@@ -351,7 +335,7 @@ begin
       Name := '[' + Name + ']';
       CurShown := True;
     end;
-    { 7.9.0 (audit CMD-24): a difficulty the admins did not give is marked, as !randomeasy and !randomhard go by
+    { a difficulty the admins did not give is marked, as !randomeasy and !randomhard go by
       theirs only }
     if (M >= 0) and (E.DB.Maps[M].ClimbTier >= 1) and (E.DB.Maps[M].ClimbTier <= 6) then
       Items[k - First] := Name + ' (' + IntToStr(E.ClimbTierOf(M)) + ')'
@@ -490,9 +474,7 @@ var
   T, Low, Shown, Cur, Name, Legend: AnsiString;
   InFolder, CurShown: Boolean;
 begin
-  T := Trim(Query);
-  if SameText(ExtractFileExt(T), '.pms') then
-    T := Trim(Copy(T, 1, Length(T) - 4));
+  T := MapQuery(Query);
   if T = '' then
   begin
     Out(E, Slot, 'Usage: !searchmap <part of a map name> [page]', CLR_WARN);

@@ -20,11 +20,6 @@ type
     V: array[0..PM_FOLLOW_MAX - 1] of Double;
   end;
 
-var
-  { where the counter of the round first bloods lies in TPlayerProfile (profile field 700): -2 not
-    looked up yet, -1 not there }
-  MxRoundFirstBloodOfs: PtrInt = -2;
-
 { the record of the account at DB index Idx on the running map, made when missing; nil when nothing
   is recorded ([Matrix] off, no map, no account) }
 function MxRec(E: TZSEngine; Idx: LongInt): PPlayerMapStats;
@@ -115,24 +110,11 @@ begin
   end;
 end;
 
-{ the first bloods of an account: of a match (FirstBloodCount) and of a survival round (the counter
-  with profile id 700, 0 while there is none) }
+{ the first bloods of an account: of a match and of a survival round }
 procedure MxFirstBloods(const P: TPlayerProfile; out MatchFB, RoundFB: LongInt);
-var
-  k: LongInt;
 begin
-  if MxRoundFirstBloodOfs = -2 then
-  begin
-    MxRoundFirstBloodOfs := -1;
-    for k := 0 to High(ProfileFields) do
-      if (ProfileFields[k].Id = 700) and (ProfileFields[k].Kind = fkInt32) then
-        MxRoundFirstBloodOfs := ProfileFields[k].Offset;
-  end;
   MatchFB := P.FirstBloodCount;
-  if MxRoundFirstBloodOfs >= 0 then
-    RoundFB := PLongInt(PtrUInt(@P) + PtrUInt(MxRoundFirstBloodOfs))^
-  else
-    RoundFB := 0;
+  RoundFB := P.RoundFirstBloodCount;
 end;
 
 { KillEnemy: the kill and the death, the points, the weapon of each side, the rivals and weapon

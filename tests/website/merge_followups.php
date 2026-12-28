@@ -6,6 +6,7 @@
 // than a month or past the first 200 rows, and also after a stop or a state that could not be written. No database:
 // the queries are recorded and the rows of zs_climb_decisions are kept here.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'zs-merge-followups-test.log');
 require __DIR__ . '/../../website/lib/profile_links.php';
 
@@ -58,11 +59,6 @@ function rows(string $sql, array $args = []): array
     $out = [];
     foreach ($GLOBALS['decisions'] as $id => $d) if ($id > $args[0] && $d['action'] === 'merge') $out[] = $d;
     return array_slice($out, 0, 200);
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 // the queries that change what a member has on the website (not the rows of the game)
 function website_writes(): array

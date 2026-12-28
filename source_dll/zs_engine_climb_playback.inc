@@ -554,12 +554,12 @@ begin
     Exit;
   FTrailKind[S] := Kind;
   ClimbRaceRetry(S, Kind);
-  { 7.9.0 (review PP-04): quiet - !trail says what the trail shows (CmdClimbRace); the marker of !race is not its
+  { quiet - !trail says what the trail shows (CmdClimbRace); the marker of !race is not its
     matter }
   ClimbRaceApply(S, True);
 end;
 
-{ 7.9.0 (audit CMD-23): what ClimbRaceApply tells the player when it is missing - a path of Kind, or its replay being
+{ what ClimbRaceApply tells the player when it is missing - a path of Kind, or its replay being
   read - so !race and !trail say "on" only where there is something to show }
 function TZSEngine.ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
 begin
@@ -672,11 +672,6 @@ begin
   if not SameText(CR^.MapName, Match.MapName) then
   begin
     Msg := Format('Run #%d is on %s, not on this map: watch it on the website.', [RunId, CR^.MapName]);
-    Exit;
-  end;
-  if CR^.Mode = CLIMB_COOP then
-  begin
-    Msg := 'A coop run is the run of a squad: watch it on the website.';
     Exit;
   end;
   if Cfg.ClimbReplayBots <= Ord(FGhostShown) then

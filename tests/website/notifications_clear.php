@@ -4,6 +4,7 @@
 // comments), and nothing that came after the page was drawn. Only "All" empties the list, and an unknown filter deletes
 // nothing. The deletions run on an SQLite table in memory.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/pages/notifications.php';
 
 final class CommunityRefusal extends RuntimeException
@@ -34,11 +35,6 @@ function q(string $sql, array $args = []): PDOStatement
     $st = $GLOBALS['pdo']->prepare($sql);
     $st->execute($args);
     return $st;
-}
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
 }
 function inbox(): array
 {

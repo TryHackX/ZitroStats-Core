@@ -1,14 +1,12 @@
 <?php
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 require __DIR__.'/../../website/lib/util.php';
 require __DIR__.'/../../website/lib/lang.php';
 require __DIR__.'/../../website/lib/climb_history.php';
 
 function cfg(string $key, $default=null) { return $default; }
 function all_servers_view(): bool { return false; }
-function check(bool $condition, string $message): void {
-    if (!$condition) throw new RuntimeException($message);
-}
 function split_rows(array $run, array $wr, bool $same): array {
     ob_start();
     run_split_chart($run,$wr,$same);

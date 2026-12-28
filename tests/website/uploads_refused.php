@@ -3,6 +3,7 @@
 // refused map; the member's own list shows them until the member takes them off it, one package or all at once. A
 // package that got in partly loses only its refused maps. SQLite in memory, reviews in a temporary folder.
 declare(strict_types=1);
+require __DIR__ . '/common.inc';
 define('ZS_ROOT', dirname(__DIR__, 2) . '/website');
 
 // a PHP without SQLite ends here: only then the folders, which the end of the test takes away
@@ -37,11 +38,6 @@ function csrf_field(): string { return '<csrf>'; }
 function stat_tiles(array $t): string { return json_encode($t); }
 require ZS_ROOT . '/lib/uploads.php';
 
-function check(bool $ok, string $what): void
-{
-    if (!$ok) throw new RuntimeException($what);
-    echo "[ OK ] $what\n";
-}
 function package(string $c, string $owner, int $created, ?array $review, ?array $job = null): string
 {
     $id = str_repeat($c, 32);

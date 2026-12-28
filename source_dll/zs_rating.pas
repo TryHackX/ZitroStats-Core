@@ -26,7 +26,6 @@ type
     R, RD: Double;
     Score: Double; { 1 win, 0.5 draw, 0 loss }
   end;
-  TGlickoOpponentArray = array of TGlickoOpponent;
 
   TSkillEntry = record
     Mu, Sigma: Double;
@@ -42,7 +41,6 @@ procedure GlickoInit(out S: TGlickoState; R, RD, Vol: Double);
 procedure Glicko2Update(var S: TGlickoState; const Opp: array of TGlickoOpponent; Count: LongInt; Tau: Double);
 procedure Glicko2Decay(var S: TGlickoState; Periods: LongInt);
 function GlickoConservative(const S: TGlickoState; K: Double): Double;
-function GlickoExpected(R1, RD1, R2, RD2: Double): Double;
 
 { ---------------- MMR (Heroes of the Storm style) ---------------- }
 
@@ -261,14 +259,6 @@ end;
 function GlickoConservative(const S: TGlickoState; K: Double): Double;
 begin
   Result := S.R - K * S.RD;
-end;
-
-function GlickoExpected(R1, RD1, R2, RD2: Double): Double;
-var
-  G: Double;
-begin
-  G := GFunc(Sqrt(Sqr(RD1 / GLICKO_SCALE) + Sqr(RD2 / GLICKO_SCALE)));
-  Result := 1 / (1 + Exp(-G * (R1 - R2) / GLICKO_SCALE));
 end;
 
 { ---------------- OpenSkill Plackett-Luce ---------------- }

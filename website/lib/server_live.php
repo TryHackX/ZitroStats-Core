@@ -61,20 +61,20 @@ function live_chat_lines($sample, int $sid): ?array
     $hidden = live_chat_hidden($sid);
     foreach (array_slice($sample['chat'], -50) as $line) {
         if (!is_array($line) || !is_int($line['n'] ?? null) || !is_string($line['name'] ?? null) || !is_string($line['text'] ?? null)) continue;
-        // 7.8.0: a message of the website is up to three lines of the game
+        // a message of the website is up to three lines of the game
         $text = trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', mb_substr($line['text'], 0, 600)) ?? '');
         $at = is_int($line['t'] ?? null) ? $line['t'] : 0;
         if ($text === '' || ($at > 0 && $at < time() - LIVE_CHAT_DAYS * 86400) || isset($hidden[$line['n'] . '.' . $at])) continue;
         $one = ['n' => $line['n'], 't' => $at,
             'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1, 'web' => ($line['web'] ?? 0) === 1];
-        // 7.8.0 (audit WWW-08): the job of the website the game said it for, so the writer's page sees it arrive
+        // the job of the website the game said it for, so the writer's page sees it arrive
         if (is_string($line['wid'] ?? null) && preg_match('/^[0-9a-f]{8}$/D', $line['wid'])) $one['wid'] = $line['wid'];
         $out[] = $one;
     }
     return $out;
 }
 
-// 7.8.0: the chat of the game with the messages written only for the website (lib/webchat.php webchat_recent), in the
+// the chat of the game with the messages written only for the website (lib/webchat.php webchat_recent), in the
 // order of their time, the newest 50. A line of the game has its number (n), a message of the website its id (id)
 // and "site".
 function live_chat_merge(array $chat, array $web): array
@@ -135,6 +135,15 @@ function server_chat_published(): bool
 // the server sends the positions of its players (the live map): its last sample says so ([MySQL] WebLiveMotion)
 // and is still fresh. A server that stopped sending shows the card of server_live_card() instead, as a
 // server without the live map does, not a live map that waits for ever.
+// the map a server plays by its last sample, '' without a fresh one
+function server_live_map(int $sid): string
+{
+    if (!has_table('zs_server_live')) return '';
+    // only the name of the map, not the whole sample
+    return (string) val("SELECT IF(JSON_VALID(data),JSON_UNQUOTE(JSON_EXTRACT(data,'$.map')),NULL) FROM zs_server_live "
+        . 'WHERE server_id=? AND TIMESTAMPDIFF(SECOND,sampled_at,UTC_TIMESTAMP()) BETWEEN 0 AND ttl_seconds', [$sid]);
+}
+
 function server_live_motion(int $sid): bool
 {
     if (!has_table('zs_server_live')) return false;
@@ -143,11 +152,21 @@ function server_live_motion(int $sid): bool
     return is_array($sample) && ($sample['motion'] ?? 0) === 1;
 }
 
-// an address or a command a player takes into the game, with the button that copies it ($name: its name for a screen reader)
-function copy_text_html(string $text, string $name): string
+// an address or a command a player takes into the game, with the button that copies it ($name: its name for a screen reader;
+// $link: the text is a link to there)
+function copy_text_html(string $text, string $name, string $link = ''): string
 {
-    return '<span><strong class="mono">' . h($text) . '</strong></span> <button type="button" class="small" data-copy-text="' . h($text) . '" data-copied="' . h(t('join_copied', $text))
+    $shown = '<strong class="mono">' . h($text) . '</strong>';
+    if ($link !== '') $shown = '<a href="' . h($link) . '" title="' . h(t('join_open')) . '">' . $shown . '</a>';
+    return '<span>' . $shown . '</span> <button type="button" class="small" data-copy-text="' . h($text) . '" data-copied="' . h(t('join_copied', $text))
         . '" aria-label="' . h($name) . '">' . site_icon('copy') . h(t('join_copy')) . '</button>';
+}
+
+// the address of a game server as a link that starts the game and joins (the game registers soldat:// links in
+// Windows), with the button that copies it for everyone else
+function join_address_html(string $address): string
+{
+    return copy_text_html($address, t('join_copy_address'), 'soldat://' . $address);
 }
 
 // the way to "Start here" (pages/start.php) beside the address of a climb server
@@ -162,7 +181,7 @@ function server_join_html(int $sid): string
 {
     $address = server_address($sid);
     if ($address === '') return '';
-    return '<p class="server-join"><span>' . h(t('join_game')) . '</span> ' . copy_text_html($address, t('join_copy_address')) . ' <span class="dim">' . h(t('join_needs')) . '</span>'
+    return '<p class="server-join"><span>' . h(t('join_game')) . '</span> ' . join_address_html($address) . ' <span class="dim">' . h(t('join_needs')) . '</span>'
         . start_link($sid) . '</p>';
 }
 
@@ -173,7 +192,7 @@ function play_map_html(int $sid, string $map): string
     $address = server_address($sid);
     if ($address === '') return '';
     if (game_setting_value($sid, 'MapVote.Enabled') === '0') return '';
-    return '<p class="server-join play-map"><span>' . h(t('play_map')) . '</span> ' . copy_text_html($address, t('join_copy_address')) . ' <span>' . h(t('play_map_type')) . '</span> '
+    return '<p class="server-join play-map"><span>' . h(t('play_map')) . '</span> ' . join_address_html($address) . ' <span>' . h(t('play_map_type')) . '</span> '
         . copy_text_html('!map ' . $map, t('join_copy_command')) . ' <span class="dim">' . h(t('play_map_vote'))
         . (rotation_ready($sid) && !rotation_has($sid, $map) ? ' ' . h(t('play_map_missing')) : '') . '</span>' . start_link($sid) . '</p>';
 }
@@ -210,7 +229,8 @@ function server_live_card(int $sid, string $at = 'home'): string
     $time = (int) strtotime($row['sampled_at'] . ' UTC');
     $server = registered_servers()[$sid];
     $html = '<section class="card server-live' . ($fresh ? '' : ' is-stale') . '" data-live-url="' . h(url(['p'=>'api', 'f'=>'live', 's'=>$sid, 'at'=>$at])) . '" data-remaining="' . $remaining . '">'
-        . '<header class="sl-head"><h2>' . site_icon('server') . h(t('live_title')) . ' · ' . h($server['name']) . '</h2>'
+        . '<header class="sl-head"><h2>' . site_icon('server') . h(t('live_title')) . ' · '
+        . ($at === 'several' ? '<a href="' . h(url(['s'=>$sid])) . '">' . h($server['name']) . '</a>' : h($server['name'])) . '</h2>'
         . live_part('status', (string) $time, '<strong class="sl-on"' . $on . '>' . h(t('live_on')) . '</strong><strong class="sl-off"' . $off . '>'
             . sprintf(h(t('live_stale', '%s')), live_time($time)) . '</strong><small class="dim"' . $on . '>' . h(t('live_updated')) . ' ' . live_time($time, 'H:i:s') . '</small>', 'div', ' class="sl-status"')
         . '</header>';
@@ -221,7 +241,7 @@ function server_live_card(int $sid, string $at = 'home'): string
     $climb = $server['mode'] === 'climb' || $map !== null;
     $html .= '<p class="sl-note"' . $off . '>' . site_icon('clock') . h(t('live_stale_note')) . '</p>' . live_facts_html($sid, $live, $climb, $on) . server_join_html($sid);
     if ($at === 'head') return $html . '</section>';
-    return $html . '<div class="sl-body">' . live_map_html($sid, $live, $server['mode'] === 'climb', $climb && climb_ready() ? $map ?? [] : null, $at, $on) . live_players_html($sid, $live, $climb, $on, $off)
+    return $html . '<div class="sl-body">' . live_map_html($sid, $live, $server['mode'] === 'climb', $climb && climb_ready() ? $map ?? [] : null, $at, $on) . live_players_html($sid, $live, $on, $off)
         . live_chat_section($sid, $live['chat']) . '</div></section>';
 }
 
@@ -273,9 +293,9 @@ function live_map_html(int $sid, array $live, bool $watched, ?array $climb, stri
     $urls = thumb_urls($map, [320, 640], $sid);
     $picture = $urls ? '<img class="thumb md" src="' . h($urls[640]) . '" srcset="' . h($urls[320]) . ' 320w, ' . h($urls[640]) . ' 640w" sizes="(min-width: 40rem) 24rem, 100vw" width="640" height="480" alt="" decoding="async">'
         : '<span class="thumb md none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('maps') . '</span>';
-    // the preview of every picture of a map (lib/thumb.php); the badge on it leads to the live map, as the button below does
+    // the preview of every picture of a map (lib/thumb.php); the badge on it leads to the live map
     $html = '<div class="sl-pic">' . ($urls || map_file_here($sid, $map) ? map_preview_link($map, $sid, $picture) : $picture)
-        . ($watch !== '' ? '<a class="sl-live" href="' . h($watch) . '" tabindex="-1" aria-hidden="true"' . $on . '>' . h(t('live_badge')) . '</a>' : '') . '</div>'
+        . ($watch !== '' ? '<a class="sl-live" href="' . h($watch) . '" aria-label="' . h(t('live_map')) . '" title="' . h(t('live_map')) . '"' . $on . '>' . h(t('live_badge')) . '</a>' : '') . '</div>'
         . '<p class="sl-name"><strong>' . map_link($map, $sid) . '</strong>' . ($climb !== null ? ' <span class="tier t' . (int) ($climb['tier_used'] ?? 0) . '">' . h(tier_name((int) ($climb['tier_used'] ?? 0))) . '</span>' : '') . '</p>';
     $record = '';
     if ((int) ($climb['pure_wr_ticks'] ?? 0) > 0) {
@@ -287,7 +307,6 @@ function live_map_html(int $sid, array $live, bool $watched, ?array $climb, stri
         $record = h(t('live_no_record', mode_name('pure')));
     }
     if ($record !== '') $record = '<p class="sl-record">' . site_icon('trophy') . '<span>' . $record . '</span></p>';
-    if ($watch !== '') $record .= '<a class="btn live-map-action" href="' . h($watch) . '"' . $on . '>' . site_icon('live') . h(t('live_map')) . '</a>';
     // a view of several servers rates and marks nothing: the average alone. What the visitor does with the stars and the heart
     // is no news for the card, a new session (its token is in their forms) is
     if ($at === 'several') {
@@ -303,7 +322,7 @@ function live_map_html(int $sid, array $live, bool $watched, ?array $climb, stri
 }
 
 // The players: those who play first, the spectators last. A match of teams has them under the names of the teams
-function live_players_html(int $sid, array $live, bool $climb, string $on, string $off): string
+function live_players_html(int $sid, array $live, string $on, string $off): string
 {
     $groups = [];
     $counted = false;

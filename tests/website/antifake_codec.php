@@ -177,7 +177,11 @@ foreach (fixture('kepttoconsole.json')['cases'] as $c) {
 }
 foreach (fixture('sanitize.json')['cases'] as $c) same($c['out'], hex(af_name_plain(hex2bin($c['in']))), "SanitizeString {$c['in']}");
 
-// ---- CalculateSimilarity: the whole table and the pairs
+// ---- CalculateSimilarity: the whole table and the pairs, as names with their raw bytes
+function af_similarity(string $a, string $b): int
+{
+    return af_similarity_plain(af_name_plain($a), af_name_plain($b), af_same_name($a, $b));
+}
 $f = fixture('similarity.json');
 foreach ($f['table'] as [$len, $dist, $value]) same($value, AF_SIMILARITY[$len][$dist], "similarity table $len $dist");
 same(count($f['table']), array_sum(array_map('count', AF_SIMILARITY)), 'no value more in the table');

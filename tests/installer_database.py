@@ -333,7 +333,7 @@ class WebFilesTest(unittest.TestCase):
             root = Path(tmp)
             site, state, config, out = self.web(root / 'plain')
             for name in ('antifake.sample.php', 'lib/antifake.php', 'lib/antifake_codec.php', 'lib/antifake_index.php',
-                         'lib/antifake_archive.php', 'lib/antifake_similarity.php', 'lib/lang_antifake.php',
+                         'lib/antifake_check.php', 'lib/antifake_archive.php', 'lib/antifake_similarity.php', 'lib/lang_antifake.php',
                          'tools/antifake.sql', 'tools/antifake-site.sql', 'tools/antifake-worker.php',
                          'tools/zitrostats-antifake.service'):
                 self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
@@ -800,14 +800,20 @@ class DatabaseTest(unittest.TestCase):
     def test_server_id_reserved(self):
         """7.7.0 (audit I-02): a ServerID belongs to one installation, even before that one wrote anything; a retry of
         an installation whose folder was never made takes its reservation over."""
+        def reserved():
+            with self.db.cursor() as cur:
+                cur.execute(f'SELECT install_id, path FROM `{self.id}`.zs_server_ids WHERE server_id = 7')
+                return cur.fetchone()
+
         with tempfile.TemporaryDirectory() as tmp:
             first, second, retry = Path(tmp) / 'first', Path(tmp) / 'second', Path(tmp) / 'retry'
             for root in (first, second, retry):
                 root.mkdir()
                 (root / 'server.ini').touch()
             self.setup_db('game', 'create', target=first)
-            mark = (first / 'scripts/ZitroStats-Core/install-id').read_text('ascii').strip()
+            mark, path = reserved()
             self.assertRegex(mark, r'^[0-9a-f]{32}$')
+            self.assertEqual(Path(path), (first / 'scripts' / 'ZitroStats-Core').resolve())
             with self.assertRaisesRegex(ValueError, 'reserved by another installation'):
                 self.setup_db('game', 'existing', target=second)
             self.assertFalse((second / 'scripts/ZitroStats-Core').exists())
@@ -820,17 +826,16 @@ class DatabaseTest(unittest.TestCase):
                 left = cur.fetchone()[0]
                 cur.execute("DROP USER IF EXISTS %s@'localhost'", (extra,))
             self.assertEqual(left, 0)
+            self.assertEqual(reserved(), (mark, path))
+            # an installation into retry/ that stopped after the reservation, before its folder was made
             with self.db.cursor() as cur:
-                cur.execute(f'SELECT install_id FROM `{self.id}`.zs_server_ids WHERE server_id = 7')
-                self.assertEqual(cur.fetchone()[0], mark)
-                # an installation into retry/ that stopped after the reservation, before its folder was made
                 cur.execute(f'UPDATE `{self.id}`.zs_server_ids SET path = %s, install_id = %s WHERE server_id = 7',
                             (str(retry / 'scripts' / 'ZitroStats-Core'), 'f' * 32))
             self.setup_db('game', 'existing', target=retry)
-            mark = (retry / 'scripts/ZitroStats-Core/install-id').read_text('ascii').strip()
-            with self.db.cursor() as cur:
-                cur.execute(f'SELECT install_id FROM `{self.id}`.zs_server_ids WHERE server_id = 7')
-                self.assertEqual(cur.fetchone()[0], mark)
+            again, path = reserved()
+            self.assertRegex(again, r'^[0-9a-f]{32}$')
+            self.assertNotIn(again, (mark, 'f' * 32))
+            self.assertEqual(Path(path), (retry / 'scripts' / 'ZitroStats-Core').resolve())
 
     def test_legacy_shared_game_id(self):
         with self.db.cursor() as cur:

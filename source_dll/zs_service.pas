@@ -25,7 +25,7 @@ type
     Salt, Salt2: AnsiString;
     Iterations: LongInt;
     MailTo, Subject, Body: AnsiString;
-    { 7.7.0: [Mail] Method = website - what the website's mail worker writes the e-mail from: the kind (verify,
+    { [Mail] Method = website - what the website's mail worker writes the e-mail from: the kind (verify,
       reset, pass_changed, pass_reset, pass_admin, pass_removed, mail_changed) and its values as JSON }
     MailKind, MailData: AnsiString;
     Url, Payload: AnsiString;
@@ -51,7 +51,7 @@ type
     SendmailPath: AnsiString;
     CommandTemplate: AnsiString;
     TimeoutSeconds: LongInt;
-    { 7.7.0: Method = website - the e-mails go to the outbox of the website (zs_web_mail) in the database of
+    { Method = website - the e-mails go to the outbox of the website (zs_web_mail) in the database of
       [MySQL], and its mail worker sends them; the server of the row is ServerId }
     SqlHost, SqlDatabase, SqlUser, SqlPassword, SqlServerKey: AnsiString;
     SqlPort, ServerId: LongInt;
@@ -72,9 +72,9 @@ type
     FMail: TMailSettings;
     FPendingHashes: LongInt;
     FAbort: Boolean;
-    { 7.7.0: the tables of the website's mail were made (or found) by this thread }
+    { the tables of the website's mail were made (or found) by this thread }
     FOutboxReady: Boolean;
-    { 7.7.0: the connection of a mail being written to the website's outbox (under FLock): StopAndWait closes it }
+    { the connection of a mail being written to the website's outbox (under FLock): StopAndWait closes it }
     FMailConn: TObject;
     procedure Post(const R: TServiceResult);
     procedure RunJob(var Job: TServiceJob; var Stop: Boolean);
@@ -99,7 +99,6 @@ function NewServiceJob(Kind: TServiceJobKind): TServiceJob;
 function RunProgram(const Exe: AnsiString; const Args: array of AnsiString; const StdIn: AnsiString;
   TimeoutMs: LongInt; Abort: PBoolean; out Output: AnsiString; out ExitCode: LongInt): Boolean;
 function BuildMailMessage(const FromAddr, FromName, ToAddr, Subject, Body: AnsiString): AnsiString;
-function SmtpHost(const Url: AnsiString): AnsiString;
 function MaskEmail(const Email: AnsiString): AnsiString;
 procedure WipeString(var S: AnsiString);
 { a value for a curl config file (--config): quoted, with backslashes and quotes escaped }
@@ -196,36 +195,6 @@ begin
     'Content-Type: text/plain; charset=UTF-8' + #13#10 +
     'Content-Transfer-Encoding: 8bit' + #13#10 +
     #13#10 + B + #13#10;
-end;
-
-function SmtpHost(const Url: AnsiString): AnsiString;
-var
-  S: AnsiString;
-  P: LongInt;
-begin
-  S := Trim(Url);
-  P := Pos('://', S);
-  if P > 0 then
-    Delete(S, 1, P + 2);
-  P := Pos('/', S);
-  if P > 0 then
-    S := Copy(S, 1, P - 1);
-  P := Pos('@', S);
-  if P > 0 then
-    Delete(S, 1, P);
-  if (S <> '') and (S[1] = '[') then
-  begin
-    P := Pos(']', S);
-    if P > 0 then
-      S := Copy(S, 2, P - 2);
-  end
-  else
-  begin
-    P := Pos(':', S);
-    if P > 0 then
-      S := Copy(S, 1, P - 1);
-  end;
-  Result := S;
 end;
 
 function MaskEmail(const Email: AnsiString): AnsiString;
@@ -420,7 +389,7 @@ begin
     Exit;
   EnterCriticalSection(FLock);
   FAbort := True;
-  { 7.7.0: a mail being written to the website's outbox stops at once: a database that stopped answering would
+  { a mail being written to the website's outbox stops at once: a database that stopped answering would
     hold the game for the connect and answer times otherwise }
   if FMailConn <> nil then
     TMyConnection(FMailConn).Abort;
@@ -585,7 +554,7 @@ begin
     M.TimeoutSeconds := 30;
   TimeoutMs := (M.TimeoutSeconds + 5) * 1000;
   Method := LowerCase(Trim(M.Method));
-  { 7.7.0: the website sends it (its own sender address, templates and languages): only the recipient is checked }
+  { the website sends it (its own sender address, templates and languages): only the recipient is checked }
   if Method = 'website' then
   begin
     if not IsValidEmail(Job.MailTo) then
@@ -689,7 +658,7 @@ begin
 end;
 
 const
-  { 7.7.0: the outbox of the website - website/tools/mail.sql makes the same table, and the website's mail
+  { the outbox of the website - website/tools/mail.sql makes the same table, and the website's mail
     worker (tools/mail-worker.php) sends its rows: state 0 waits, 1 is being sent, 2 sent, 3 failed, 4 not sent
     (a code that expired meanwhile, a member who switched the kind off). owner: the member of a website e-mail. }
   OUTBOX_TABLE = 'CREATE TABLE IF NOT EXISTS zs_web_mail (' +
@@ -813,7 +782,7 @@ begin
       Post(R);
       Exit;
     end;
-    { 7.7.0: the address goes to curl on its standard input ("--config -"), as the SMTP login does: a webhook
+    { the address goes to curl on its standard input ("--config -"), as the SMTP login does: a webhook
       URL holds its token, and the command line of a process can be read by every user of the machine }
     UrlConfig := 'url = ' + CurlQuote(Job.Url) + LineEnding;
     Started := RunProgram(M.CurlPath, ['--silent', '--show-error', '--fail', '--max-time', '15',
@@ -920,7 +889,7 @@ begin
     begin
       RunHashes(Stop);
       RunJob(Batch[i], Stop);
-      { 7.7.0: the codes of a mail: the batch is their last holder now, so they are zeroed where they are }
+      { the codes of a mail: the batch is their last holder now, so they are zeroed where they are }
       if Batch[i].Kind = svMail then
       begin
         WipeString(Batch[i].MailData);

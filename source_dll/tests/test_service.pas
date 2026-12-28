@@ -4,21 +4,7 @@ program test_service;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
-  SysUtils, zs_util, zs_service;
-
-var
-  Failures: Integer = 0;
-
-procedure Check(const Name: string; Ok: Boolean);
-begin
-  if Ok then
-    WriteLn('[ OK ] ', Name)
-  else
-  begin
-    WriteLn('[FAIL] ', Name);
-    Inc(Failures);
-  end;
-end;
+  SysUtils, zs_util, zs_service, zs_testkit;
 
 function WaitResult(S: TServiceThread; Tag: LongInt; TimeoutMs: LongInt; out R: TServiceResult): Boolean;
 var
@@ -116,8 +102,6 @@ begin
   Check('header injection removed', Pos(#13#10'Bcc:', Msg) = 0);
   Check('non-ascii subject encoded', Pos('Subject: =?UTF-8?B?', Msg) > 0);
   Check('body uses CRLF', Pos('Line one'#13#10'Line two', Msg) > 0);
-  Check('smtp host', (SmtpHost('smtps://user@smtp.gmail.com:465/x') = 'smtp.gmail.com') and
-    (SmtpHost('smtp://[::1]:25') = '::1'));
   Check('mask email', MaskEmail('example@example.com') = 'e******@example.com');
   Check('curl config value quoted and escaped', CurlQuote('us er:p"a\ss'#9'x'#13#10) = '"us er:p\"a\\ss\tx"');
 

@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
 
-// 7.5.2: the shared map files of the servers of one machine (tools/map_share.py). The admin makes the map files of a
+// the shared map files of the servers of one machine (tools/map_share.py). The admin makes the map files of a
 // server "Own" or "Shared" in Admin → Servers (data/map-files.json); the website sends the setting to the rotation
 // workers as jobs and names the servers only by their IDs. Each worker says who it is (worker.json of its exchange
-// directory) and how its check or linking goes (share.json): the card under the list of servers shows both. 7.5.4: the
+// directory) and how its check or linking goes (share.json): the card under the list of servers shows both. The
 // lead keeps every file of the shared servers (it takes in, as links, the files only the others have) and the workers
 // link by themselves when files come or go; a stop from the card pauses that until a linking from the card.
 
@@ -25,7 +25,7 @@ function map_files_server_ok(int $sid): bool
     return $sid > 0 && rotation_dir($sid) !== null;
 }
 
-// 7.12.1: the server whose rotation takes the map packages sent on the pages of $sid: the lead of the shared map files
+// the server whose rotation takes the map packages sent on the pages of $sid: the lead of the shared map files
 // (the lowest ID of the shared servers) while $sid shares them, else $sid itself. The lead's folders hold every shared
 // file; its approval installs the chosen maps on the other shared servers too, where they become links to its files.
 function map_files_upload_target(int $sid): int
@@ -34,7 +34,7 @@ function map_files_upload_target(int $sid): int
     return count($shared) > 1 && in_array($sid, $shared, true) ? $shared[0] : $sid;
 }
 
-// 7.12.1: where the map packages sent on the pages of the servers $sids go: [target server => the servers of $sids that
+// where the map packages sent on the pages of the servers $sids go: [target server => the servers of $sids that
 // send there], targets with a folder of their rotation only, by their IDs. A server that shares its map files sends to
 // the lead of the shared ones, so the page of every shared server and the view of several servers take packages;
 // whether this visitor may send one is the target's upload policy (pages/map-packages.php rotation_upload_form).
@@ -49,7 +49,7 @@ function map_files_upload_targets(array $sids): array
     return $out;
 }
 
-// 7.12.1: the other shared servers of a lead (its approval of a package ticks them at once); [] for any other server
+// the other shared servers of a lead (its approval of a package ticks them at once); [] for any other server
 function map_files_members(int $sid): array
 {
     $shared = map_files_shared();
@@ -222,7 +222,7 @@ function map_files_state(int $sid, int $lead, array $names): array
     $numbers = [];
     $isLead = $sid === $lead;
     $state = $isLead ? t('mf_lead') : t('mf_member', $names[$lead] ?? ('#' . $lead));
-    // 7.5.4: the lead has tasks of its own (it takes in the files only the other servers have); a task of the other
+    // the lead has tasks of its own (it takes in the files only the other servers have); a task of the other
     // role (from before the setting changed) is not this server's state any more
     if ($task !== null && (($task['role'] ?? 'member') === 'lead') !== $isLead) $task = null;
     if ($task !== null) {
@@ -259,7 +259,7 @@ function map_files_state(int $sid, int $lead, array $names): array
     } else {
         $state .= ' · ' . t('mf_st_none');
     }
-    // 7.5.4: a stop from the panel pauses the automatic linking until a linking from the panel
+    // a stop from the panel pauses the automatic linking until a linking from the panel
     if (!empty($status['auto_paused'])) $numbers[] = t('mf_auto_paused');
     if ($waiting) $state .= ' · ' . t('mf_waiting');
     return [$state, $progress, $numbers, array_values(array_filter($problems, static fn(string $p): bool => $p !== '')), $busy];
@@ -268,7 +268,7 @@ function map_files_state(int $sid, int $lead, array $names): array
 // the card under the list of servers, while two servers or more share their files
 function map_files_card(array $registry, array $target): string
 {
-    $shared = array_values(array_filter(map_files_shared(), static fn(int $s): bool => isset($registry[$s]) && rotation_dir($s) !== null));
+    $shared = map_files_shared();
     if (count($shared) < 2) return '';
     $lead = $shared[0];
     $names = array_map(static fn(array $s): string => (string) $s['name'], $registry);
@@ -294,12 +294,12 @@ function map_files_card(array $registry, array $target): string
         . ($busy ? $button('shstop', 'reject', t('mf_stop'), t('mf_stop')) : '') . '</div></section>';
 }
 
-// POST of the card: a check, a linking or a stop on every shared server (7.5.4: the lead too, which takes in the files
+// POST of the card: a check, a linking or a stop on every shared server (the lead too, which takes in the files
 // only the other servers have; a worker before 7.5.4 answers that it is the lead)
 function map_files_post(string $action, array $registry): void
 {
     $op = ['shcheck' => 'check', 'shlink' => 'link', 'shstop' => 'stop'][$action] ?? '';
-    $shared = array_values(array_filter(map_files_shared(), static fn(int $s): bool => isset($registry[$s]) && rotation_dir($s) !== null));
+    $shared = map_files_shared();
     if ($op === '' || count($shared) < 2) {
         flash('bad', t('adm_bad_action'));
         return;

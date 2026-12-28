@@ -53,7 +53,7 @@ begin
     Names.Duplicates := dupIgnore;
     if All then
     begin
-      { 7.5.0: a map marked or rated but never played as well - the pass deletes the rows it did not write }
+      { a map marked or rated but never played as well - the pass deletes the rows it did not write }
       for k := 0 to DB.MapCount - 1 do
         if ClimbMapListed(k) then
           Names.Add(LowerCase(DB.Maps[k].MapName));
@@ -84,9 +84,6 @@ begin
   FClimbGoneRuns := nil;
 end;
 
-{ a decision of the website about a map, as /climb_tier, /climb_type, /climb_ranked and /climb_mintime:
-  the difficulty 0-6, the kind normal|nade|coop|broken, 1|0 the map gives points, the seconds under
-  which a run waits for a check }
 procedure TZSEngine.ClimbMapChanged(M: LongInt);
 begin
   if (M < 0) or (M >= DB.MapCount) then
@@ -96,6 +93,9 @@ begin
     FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
 end;
 
+{ a decision of the website about a map, or of /climb_tier, /climb_type, /climb_ranked and /climb_mintime:
+  the difficulty 0-6, the kind normal|nade|coop|broken, 1|0 the map gives points, the seconds under
+  which a run waits for a check }
 function TZSEngine.ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
 var
   M, V, Old: LongInt;
@@ -140,7 +140,7 @@ begin
     end;
     Old := DB.Maps[M].ClimbType;
     DB.Maps[M].ClimbType := V;
-    { a broken map gives no points (7.5.0): every account counted again, once after the decisions of the pass }
+    { a broken map gives no points: every account counted again, once after the decisions of the pass }
     if (Old = CLIMB_TYPE_BROKEN) <> (V = CLIMB_TYPE_BROKEN) then
       ClimbRankedLater;
     Msg := Format('%s is a %s map now', [DB.Maps[M].MapName, Low]);
@@ -179,13 +179,11 @@ begin
     DB.Maps[M].ClimbMinTicks := Round(Sec * TICKS_PER_SECOND);
     Msg := Format('%s: a run under %s waits for a check', [DB.Maps[M].MapName, FormatClimbTicks(DB.Maps[M].ClimbMinTicks)]);
   end;
-  DB.TouchMap(M);
-  if FClimbDirty <> nil then
-    FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
+  ClimbMapChanged(M);
   Result := True;
 end;
 
-{ the website's "mark many maps" (7.5.0, Admin panel - Maps): rotation = every map of the maps list that is
+{ the website's "mark many maps" (Admin panel - Maps): rotation = every map of the maps list that is
   not broken, tiered = every map with a difficulty from an admin (1-6), clear = no map marked. Marking adds,
   only clear takes marks away. }
 function TZSEngine.ClimbWebRankedBulk(const Value: AnsiString; out Msg: AnsiString): Boolean;
@@ -264,14 +262,14 @@ var
 begin
   A := LowerCase(Trim(Action));
   By := 'web:' + Copy(Trim(Admin), 1, 40);
-  { 7.4.0/7.5.0: the statistics of maps, players and the server, the seasons and the backups, on every
+  { the statistics of maps, players and the server, the seasons and the backups, on every
   server (WebServerAction, zs_engine_webops.inc) }
   Msg := WebServerAction(A, MapName, Value, Reason, By, Ok);
   if Ok then
     Exit(Msg);
   if not Cfg.ClimbEnabled then
     Exit('refused: [Climb] is off');
-  { 7.13.0: the tele sets of the website, whoever decides the runs }
+  { the tele sets of the website, whoever decides the runs }
   Msg := TeleDecision(A, MapName, Value, Ok);
   if Ok then
     Exit(Msg);

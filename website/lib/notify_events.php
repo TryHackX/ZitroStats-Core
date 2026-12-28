@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-// 7.8.0: the notifications of what happens to a member's things: a rating of its map, run, list or play, its map or
+// the notifications of what happens to a member's things: a rating of its map, run, list or play, its map or
 // list among the favourites, its map put on a public list, its package removed, its maps in and out of the rotation,
 // and the new maps of a server for the members who asked for them. The notification of a rating or a favourite never names
 // who gave it (whether that person's profile shows it is that person's choice); a repeated one counts on the unread
-// notification (lib/requests.php notify_count).
+// notification (lib/notify.php notify_count).
 // A member's own action never notifies the member. The types and the choices: lib/notify_prefs.php.
 
 // the most names a notification of the rotation lists (the rest is a number)
@@ -49,7 +49,7 @@ function notify_stars(int $score): string
 // the senders of maps of a server (zs_web_upload_maps): [lower name => owner hex]
 function notify_map_senders(int $sid, array $targets): array
 {
-    if (!$targets || !function_exists('uploads_ready') || !uploads_ready() || !social_ready('credits')) return [];
+    if (!$targets || !uploads_ready() || !social_ready('credits')) return [];
     $out = [];
     foreach (array_chunk(array_values(array_unique(array_map('strval', $targets))), 200) as $chunk) {
         foreach (rows('SELECT target, HEX(owner) AS o FROM zs_web_upload_maps WHERE server_id=? AND target IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')',
@@ -162,7 +162,7 @@ function list_maps_tell(string $who, int $sid, int $listId, string $title, array
 // of installed maps, 'duplicate_pending' of a package sent earlier): its sender hears of it once (zs_web_uploads.told)
 function upload_removed_tell(int $sid, string $ref, string $why, string $error = ''): void
 {
-    if (!notifications_ready() || !function_exists('uploads_ready') || !uploads_ready() || !has_column('zs_web_uploads', 'told')) return;
+    if (!notifications_ready() || !uploads_ready() || !has_column('zs_web_uploads', 'told')) return;
     community_atomic(static function () use ($sid, $ref, $why, $error): void {
         $o = val('SELECT HEX(owner) FROM zs_web_uploads WHERE id=? AND server_id=? AND told=0 FOR UPDATE', [$ref, $sid]);
         if (!is_string($o) || $o === '') return;
@@ -206,7 +206,7 @@ function rotation_watch_later(): void
 // the server too (rot_new). The first look only remembers; an empty or unreadable catalog is no rotation without maps.
 function rotation_watch(int $sid): void
 {
-    if (!notifications_ready() || !function_exists('rotation_dir')) return;
+    if (!notifications_ready()) return;
     $dir = rotation_dir($sid);
     if ($dir === null) return;
     $file = 'rotation-seen-' . $sid . '.json';
@@ -313,7 +313,7 @@ function notify_events_view(array $n): ?array
             $why = (string) ($parts[0] ?? '');
             // the reason of the check in the reader's language (lib/rotation.php)
             $reason = (string) ($parts[1] ?? '');
-            if ($why === 'invalid' && function_exists('map_check_error_text')) $reason = map_check_error_text($reason);
+            if ($why === 'invalid') $reason = map_check_error_text($reason);
             $text = ['duplicate' => 'nt_up_removed_dup', 'duplicate_pending' => 'nt_up_removed_twin'][$why] ?? 'nt_up_removed_bad';
             return ['delete', t($text, $server, $reason), url(['p'=>'account', 'tab'=>'uploads'])];
         case 'rot_added': case 'rot_removed': case 'rot_new':

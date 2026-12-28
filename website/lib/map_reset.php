@@ -1,9 +1,9 @@
 <?php
-// 7.4.0: the statistics of one map reset from the website. The admin's request is a row of zs_climb_decisions (run_id 0,
-// action 'mapreset' with the map's name): the library of the server (7.4.0, climb module or not) takes it at its next
+// the statistics of one map reset from the website. The admin's request is a row of zs_climb_decisions (run_id 0,
+// action 'mapreset' with the map's name): the library of the server (with the climb module or without) takes it at its next
 // pass of the copy, writes a backup first and then clears the map's counters, records and heat and the numbers of the
 // players on it, as /resetmapstats does after /yes. The climb times and runs stay. The answer comes back into the row.
-// 7.5.0: the reset of all maps is one of the operations of Admin → Server data (lib/server_ops.php), whose answers
+// the reset of all maps is one of the operations of Admin → Server data (lib/server_ops.php), whose answers
 // (admin_op_answer) these use too.
 declare(strict_types=1);
 
@@ -29,7 +29,7 @@ function map_reset_last(int $sid, string $map = ''): ?array
 function map_reset_answer(array $d): array
 {
     $a = admin_op_answer($d);
-    // 7.7.0 (audit WWW-35): "done" only when the server said so; taken without an end is unknown, not done
+    // "done" only when the server said so; taken without an end is unknown, not done
     if ($a['state'] === 'done') {
         return ['ok', t($d['action'] === 'mapsreset' ? 'maps_reset_finished' : 'map_reset_finished', fmt_date($d['applied_at']))];
     }

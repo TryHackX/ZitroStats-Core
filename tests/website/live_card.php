@@ -121,7 +121,11 @@ $climb = ['map' => 'climb_a', 'motion' => 1, 'mode' => 3, 'score' => [1, 0, 0, 0
     'players' => [$player('Saver', ['status' => 'save']), $player('Looker', ['status' => 'spectating']), $player('Newcomer')]];
 $html = shown(1, $climb);
 same(['Players' => '3', 'Mode' => 'Climb'], facts($html), 'Climb: no score, its own name');
-$order($html, ['<preview 1 climb_a><img', '</preview>', 'p=live', '>Live</a>', 'p=map', 'climb_a</a>', 'tier t3', '<stars>', 'run=77', '1:00.000', 'PURE', 'id=5', 'Champion &lt;i&gt;', 'live-map-action', 'Saver', 'SAVE', 'Newcomer', 'playing', 'Looker', 'spectating'], 'the map with its record, the players');
+$order($html, ['<preview 1 climb_a><img', '</preview>', 'p=live', '>Live</a>', 'p=map', 'climb_a</a>', 'tier t3', '<stars>', 'run=77', '1:00.000', 'PURE', 'id=5', 'Champion &lt;i&gt;', 'Saver', 'SAVE', 'Newcomer', 'playing', 'Looker', 'spectating'], 'the map with its record, the players');
+check(substr_count($html, 'p=live') === 1 && preg_match('~<a class="sl-live" href="[^"]*p=live[^"]*" aria-label="Live map" title="Live map"[^>]*>Live</a>~', $html) === 1, 'one way to the live map: the badge on the picture, with its name');
+check(str_contains($html, '<a href="soldat://203.0.113.5:23073" title="Starts the game and joins this server"><strong class="mono">203.0.113.5:23073</strong></a>')
+    && str_contains($html, 'data-copy-text="203.0.113.5:23073"'), 'the address starts the game, the button copies it');
+check(preg_match('~<h2>Now on the server · <a href="[^"]*s=1[^"]*">~', shown(1, $climb, 30, 'several')) === 1 && !preg_match('~<h2>Now on the server · <a~', $html), 'beside other servers its name leads to its own page');
 check(str_contains(shown(1, $climb, 30, 'several'), '<preview 1 climb_a><img') && str_contains(shown(1, $climb, -60), '<preview 1 climb_a><img'), 'the preview beside other servers, and of the last map known');
 check(!str_contains($html, 'kills / deaths'), 'nobody counts kills there');
 check(!str_contains($html, 'too old') && str_contains($html, '<li data-key="g6" class="from-web">') && str_contains($html, 'Eve &lt;u&gt;') && str_contains($html, 'hi &lt;i&gt;'), 'the lines of the last seven days, as text');

@@ -28,7 +28,7 @@ const
   { "first ever on a map" and "an approved record": taken back when the last one of the account goes }
   ACH_PIONEER = 56;
   ACH_RECORD_BREAKER = 57;
-  { the achievements of a climb server, ACH_CLIMB_FIRST .. ACH_COUNT (7.0): the other servers leave them out of
+  { the achievements of a climb server, ACH_CLIMB_FIRST .. ACH_COUNT: the other servers leave them out of
     their lists }
   ACH_CLIMB_FIRST = 51;
 
@@ -92,16 +92,16 @@ function CheckAchievements(DB: TStatsDB; Index, Rank: LongInt): TIntArray;
   run of it rejected or deleted); True when it did }
 function RecheckClimbAch(DB: TStatsDB; Index, Id: LongInt): Boolean;
 function AchievementName(Id: LongInt): AnsiString;
-{ an achievement a server shows: the climb ones on a climb server only, and there (7.9.0) only those when it counts
-  no combat (Combat = False: CountCombatStats = 0); their number there }
+{ an achievement a server shows: the climb ones on a climb server only, and there only those when it counts
+  no combat (Combat = False: CountCombatStats = 0) }
 function AchievementShown(Id: LongInt; Climb: Boolean; Combat: Boolean = True): Boolean;
-function AchievementTotal(Climb: Boolean; Combat: Boolean = True): LongInt;
 { The achievements Rampage and Godlike are the kill streak levels of the same name in [Sprees]:
   reached at the kills of that level (10 and 25 when there is no such level), so a player who hears
   "RAMPAGE!" has the achievement of that name as well. Called whenever the settings are read. }
 procedure SetStreakAchievements(const Cfg: TZSConfig);
 
 procedure RateFFA(DB: TStatsDB; const Cfg: TZSConfig; Family: LongInt; const Players, Scores: array of LongInt);
+{ everybody played the whole match (tests only) }
 procedure RateTeams(DB: TStatsDB; const Cfg: TZSConfig; Family: LongInt; const Players, Teams: array of LongInt;
   const TeamScores: array of LongInt); overload;
 { Partial play: an account may appear once per team it played for, Weights[i] being the share of the
@@ -212,7 +212,7 @@ begin
   RollSeason(P^, DB.Server.SeasonId);
   for k := 0 to 2 do
     Inc(P^.Period[k].PointsDelta, Result);
-  { 7.14.0 (GAME-14): the daily balance never takes the points of the season below 0 (an account already
+  { the daily balance never takes the points of the season below 0 (an account already
     below 0 loses nothing more of them) }
   if SeasonFloor and (Result < 0) then
     P^.SeasonPoints := Max(Min(P^.SeasonPoints, 0), P^.SeasonPoints + Result)
@@ -287,7 +287,7 @@ begin
   if (P^.Period[PERIOD_DAY].TimePlayed >= Cfg.ProtectSessionSeconds) and
      (P^.Period[PERIOD_DAY].Kills + P^.Period[PERIOD_DAY].Deaths >= Cfg.ProtectEventsPerDay) then
   begin
-    { ActivityForProtectDays holds the last day with a session that counts: in every mode (5.8), as the
+    { ActivityForProtectDays holds the last day with a session that counts: in every mode, as the
       daily balance and check points pay only such players (PlayedRecently); protection mode also
       earns a protection day with it }
     P^.ActivityForProtectDays := Today;
@@ -382,10 +382,8 @@ begin
 end;
 
 { the account played a session that counts (ProtectSessionSeconds and ProtectEventsPerDay in one day)
-  today or within the last Days days. The daily balance and check points pay only such accounts (5.8):
-  before, joining was enough, and an account that came once for a minute was paid every day for two
-  weeks (the balance) and three months (check points) - one-time visitors without a kill ended up
-  above the best players }
+  today or within the last Days days. The daily balance and check points pay only such accounts, so
+  one-time visitors without a kill do not end up above the best players }
 function PlayedRecently(const P: TPlayerProfile; NowT: Double; Days: LongInt): Boolean;
 begin
   Result := (P.ActivityForProtectDays > 0) and (DayKey(NowT) - P.ActivityForProtectDays <= Days);
@@ -506,9 +504,9 @@ begin
   UsedDay := nil;
   SetLength(UsedDay, DB.ProfileCount);
 
-  { the balance runs with BalanceMinRecipients active accounts below BalanceRecipientMaxPoints (Gate,
-    as before 5.8); of them only the ones that played a session that counts within
-    BalanceRecipientDays get a share (5.8), and what nobody gets is removed as the rest of the pool is }
+  { the balance runs with BalanceMinRecipients active accounts below BalanceRecipientMaxPoints (Gate);
+    of them only the ones that played a session that counts within BalanceRecipientDays get a share, and
+    what nobody gets is removed as the rest of the pool is }
   n := 0;
   Gate := 0;
   SetLength(Recipients, DB.ProfileCount);
@@ -587,7 +585,7 @@ begin
     begin
       n := 0;
       SetLength(Recipients, DB.ProfileCount);
-      { the missing points go to the accounts that played a session that counts lately (5.8), not to
+      { the missing points go to the accounts that played a session that counts lately, not to
         every account that joined within CheckPointsActiveDays }
       for i := 0 to DB.ProfileCount - 1 do
         if (DB.Profiles[i] <> nil) and IsActiveAccount(DB.Profiles[i]^, NowT, Cfg.CheckPointsActiveDays) and
@@ -1135,8 +1133,8 @@ type
 
 { the maps an account has a time on (any mode, and PURE), the maps it finished first, its approved
   records; read only for an account that finished a climb run and lacks one of these achievements }
-{ [Climb] RankedMaps = marked (7.5.0): a map without points (not marked, or broken) counts for no climb
-  achievement; with all every map does, as before }
+{ [Climb] RankedMaps = marked: a map without points (not marked, or broken) counts for no climb
+  achievement; with all every map does }
 function ClimbAchMapCounts(DB: TStatsDB; const MapName: AnsiString): Boolean;
 var
   M: LongInt;
@@ -1189,16 +1187,6 @@ function AchievementShown(Id: LongInt; Climb: Boolean; Combat: Boolean = True): 
 begin
   Result := (Id >= 1) and (Id <= ACH_COUNT) and (Climb or (Id < ACH_CLIMB_FIRST)) and
     (Combat or not Climb or (Id >= ACH_CLIMB_FIRST));
-end;
-
-function AchievementTotal(Climb: Boolean; Combat: Boolean = True): LongInt;
-begin
-  if Climb and not Combat then
-    Result := ACH_COUNT - ACH_CLIMB_FIRST + 1
-  else if Climb then
-    Result := ACH_COUNT
-  else
-    Result := ACH_CLIMB_FIRST - 1;
 end;
 
 function AchievementEarned(Id: LongInt; const P: TPlayerProfile; Rank: LongInt; const C: TClimbAch): Boolean;

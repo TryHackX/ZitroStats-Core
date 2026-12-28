@@ -56,7 +56,6 @@ const
   MARK_DISMISS = 8;
   { the bots that run replays (field 0 of a MARK_GHOST): the record of the map over and over (/climb_ghost),
     and the replay a player asked for (!replay, !ghost) }
-  GHOST_TRACKS = 2;
   TRACK_WR = 0;
   TRACK_REPLAY = 1;
   { how the replay bot runs: off, the replay over and over (!replay), or along the run of its player,
@@ -115,7 +114,7 @@ var
   ClimbRaceColorPB: LongInt = $00FFFF;
   ClimbTrailColorWR: LongInt = $FF66FF;
   ClimbTrailColorPB: LongInt = $66FFFF;
-  { the slot of the ghost bot whose soldier is written directly (main.pas, ZS_Climb_GhostSlot); 0 = none }
+  { the slot of the ghost bot whose soldier is written directly (ZS_Climb_GhostTrack 0); 0 = none }
   ClimbGhostSlot: LongInt = 0;
   { the same for the replay bot (ZS_Climb_GhostTrack 1) }
   ClimbReplaySlot: LongInt = 0;
@@ -1435,7 +1434,7 @@ begin
   if k < 0 then
     Exit;
   Marks[k].F[4] := Round(ClimbTrailScale * 10000);
-  { the engine keeps WorldTextLayer + TrailPoints within the byte of a layer (ClimbTextLayers); never
+  { the engine keeps WorldTextLayer + TrailPoints within the byte of a layer (ClimbTextLayer); never
     beyond it whatever it published }
   Marks[k].F[6] := Min(ClimbWtLayer + 1 + Layer, TEXT_LAYER_MAX);
   if Clear then

@@ -48,7 +48,7 @@ const
   MVR_STARTED = 1;
   MVR_VOTED = 2;
 
-  { what the vote that runs is about (TMapVoteData.Kind, 7.5.3): a map, or the flags back in their bases
+  { what the vote that runs is about (TMapVoteData.Kind): a map, or the flags back in their bases
     (!resflag: the chat only, no dialog of Soldat, the rules of the map vote) }
   MVK_MAP = 0;
   MVK_FLAGS = 1;
@@ -65,7 +65,7 @@ const
   MVF_HARD = 7;            { !randomhard: difficulty 3-6 }
   MVF_RATED = 8;           { !randomrated: 4 stars or more from the votes of the website }
   MVF_CHASE = 9;           { !randomchase: the player's best is close to the record }
-  MVF_RANKED = 10;         { !randomranked: the map gives points ([Climb] RankedMaps, 7.5.0) }
+  MVF_RANKED = 10;         { !randomranked: the map gives points ([Climb] RankedMaps) }
   { !randomrated: the least mean of the website's map votes (scores 1-10, half stars), in tenths }
   MV_RATED_MIN = 80;
   { !randomchase: the player's best at most this many per cent slower than the record }
@@ -98,7 +98,6 @@ type
     FThread: TThread;
     FFolder: AnsiString;
     FWanted: Boolean;
-    FBusy: Boolean;
     FStop: Boolean;
     FResult: TMapCatalogData;
     FHasResult: Boolean;
@@ -110,7 +109,6 @@ type
     procedure RequestScan(const Folder: AnsiString);
     { True once for every finished scan }
     function TakeResult(out D: TMapCatalogData): Boolean;
-    function Busy: Boolean;
   end;
 
   { the last start of a map vote of an account (Key = account id) or of a player without an account
@@ -162,7 +160,7 @@ type
     { a vote that passed and waits for its map change }
     ChangeTarget: AnsiString;
     ChangeOwn: Boolean;            { [Climb]: no vote - a finish, or an empty server on its way to a welcome map }
-    { 7.7.0: the map the vote passed for, kept from the announced change to the new map: another map than
+    { the map the vote passed for, kept from the announced change to the new map: another map than
       this one tells the admins the vote was not carried out }
     ChangeExpect: AnsiString;
     ChangeDue: LongInt;
@@ -173,8 +171,8 @@ type
     CurPlayed: Boolean;            { [Climb]: somebody was in a team on CurMap }
     KickVoteUntil: LongInt;        { Soldat's kick vote may run until this tick }
     Starters: array of TMapVoteStarter;
-    { 7.5.3, !resflag: the flags of the map (bit 0 Alpha's, bit 1 Bravo's), as main.pas 7.5.3 reports them with
-      FLAG_INBASE; FlagsKnown stays False with an older main.pas }
+    { !resflag: the flags of the map (bit 0 Alpha's, bit 1 Bravo's), as main.pas reports them with
+      FLAG_INBASE; FlagsKnown = it did }
     FlagsKnown: Boolean;
     FlagExists: LongInt;
   end;
@@ -184,8 +182,8 @@ function ScanMapsFolder(const Folder: AnsiString): TMapCatalogData;
 procedure SortCatalog(var Maps: TCatalogMapArray);
 { the map of that name (any case; the same case first), -1 = none }
 function FindCatalog(const Maps: TCatalogMapArray; const Name: AnsiString): LongInt;
-{ the map of exactly that name, -1 = none }
-function FindCatalogExact(const Maps: TCatalogMapArray; const Name: AnsiString): LongInt;
+{ the text of a map asked for: without the spaces around it and a ".pms" at the end }
+function MapQuery(const Text: AnsiString): AnsiString;
 { how well Name answers LowText (lower case); lower is closer, -1 = not at all }
 function MapMatchRank(const Name, LowText: AnsiString): LongInt;
 function SearchNames(const Names: TStringArray; const LowText: AnsiString; MaxOthers: LongInt): TMapSearch;
@@ -356,13 +354,6 @@ begin
   end;
 end;
 
-function FindCatalogExact(const Maps: TCatalogMapArray; const Name: AnsiString): LongInt;
-begin
-  Result := FindCatalog(Maps, Name);
-  if (Result >= 0) and (Maps[Result].Name <> Name) then
-    Result := -1;
-end;
-
 procedure CatalogDiff(const Old, New: TCatalogMapArray; out Added, Removed: LongInt);
 var
   i, j: LongInt;
@@ -429,8 +420,6 @@ begin
       FOwner.FWanted := False;
       Folder := FOwner.FFolder;
       UniqueString(Folder);
-      if Go then
-        FOwner.FBusy := True;
     finally
       LeaveCriticalSection(FOwner.FLock);
     end;
@@ -456,7 +445,6 @@ begin
       D.Serial := FOwner.FSerial;
       FOwner.FResult := D;
       FOwner.FHasResult := True;
-      FOwner.FBusy := False;
     finally
       LeaveCriticalSection(FOwner.FLock);
     end;
@@ -518,17 +506,14 @@ begin
   end;
 end;
 
-function TMapCatalog.Busy: Boolean;
-begin
-  EnterCriticalSection(FLock);
-  try
-    Result := FBusy or FWanted;
-  finally
-    LeaveCriticalSection(FLock);
-  end;
-end;
-
 { ---------------- the search ---------------- }
+
+function MapQuery(const Text: AnsiString): AnsiString;
+begin
+  Result := Trim(Text);
+  if SameText(ExtractFileExt(Result), '.pms') then
+    Result := Trim(Copy(Result, 1, Length(Result) - 4));
+end;
 
 function MapMatchRank(const Name, LowText: AnsiString): LongInt;
 var

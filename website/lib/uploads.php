@@ -1,12 +1,12 @@
 <?php
-// 7.5.0: the packages of maps a signed-in member sent (zs_web_uploads, tools/community.sql) and what became of
+// the packages of maps a signed-in member sent (zs_web_uploads, tools/community.sql) and what became of
 // their maps. The table keeps the package's number, its server and the member; the review of the package
 // (tools/map_rotation.py) says the rest: not checked yet, waiting for a moderator, and after the decision each
 // map's choice (in the rotation, its files installed, left out). A package sent before 7.5.0, or by a guest,
 // belongs to nobody.
 declare(strict_types=1);
 
-const UPLOAD_STATES = ['waiting', 'pending', 'rotation', 'files', 'rejected', 'failed'];
+const UPLOAD_STATES = ['waiting', 'pending', 'rotation', 'files', 'rejected', 'failed', 'removed'];
 
 function uploads_ready(): bool
 {
@@ -35,7 +35,7 @@ function upload_maps(string $dir, string $id): array
     $review = read_json_file($dir . '/reviews/' . $id . '.json', [], 16);
     if (!$review) {
         $job = read_json_file($dir . '/jobs/' . $id . '.json', [], 8);
-        // 7.17.1: a package the check refused leaves the list too (invalid_removed)
+        // a package the check refused leaves the list too (invalid_removed)
         if (in_array($job['outcome'] ?? '', ['duplicate_removed', 'invalid_removed'], true)) return [['', 'rejected']];
         return [['', ($job['status'] ?? '') === 'error' ? 'failed' : 'waiting']];
     }
@@ -53,7 +53,8 @@ function upload_review_maps(array $review): array
         if ($name === '') continue;
         $state = match ($status) {
             'pending' => 'pending',
-            'approved' => match ($decisions[$name] ?? 'skip') { 'rotation' => 'rotation', 'files' => 'files', default => 'rejected' },
+            // (a map an admin removed later: gone, back to its earlier version, or left as it is no longer the package's)
+            'approved', 'removed' => match ($decisions[$name] ?? 'skip') { 'rotation' => 'rotation', 'files' => 'files', 'removed', 'back', 'kept' => 'removed', default => 'rejected' },
             'failed', 'error' => 'failed',
             default => 'rejected',
         };
@@ -62,8 +63,8 @@ function upload_review_maps(array $review): array
     return $out ?: [['', $status === 'pending' ? 'pending' : 'rejected']];
 }
 
-// a map of a package that did not get in: a moderator left it out, or the check refused the package
-const UPLOAD_REFUSED = ['rejected', 'failed'];
+// a map of a package that did not get in (a moderator left it out, or the check refused the package) or went again
+const UPLOAD_REFUSED = ['rejected', 'failed', 'removed'];
 
 // how many of the maps did not get in
 function upload_refused_maps(array $maps): int
@@ -197,14 +198,14 @@ function upload_hide_form(string $action, string $id, string $label, int $n, boo
 function uploads_summary(array $counts): string
 {
     $tiles = [];
-    foreach (['rotation', 'files', 'pending', 'rejected'] as $state) {
+    foreach (['rotation', 'files', 'pending', 'rejected', 'removed'] as $state) {
         $n = $counts[$state] + ($state === 'pending' ? $counts['waiting'] : 0) + ($state === 'rejected' ? $counts['failed'] : 0);
         if ($n > 0) $tiles[t('up_count_' . $state)] = fmt_num($n);
     }
     return $tiles ? stat_tiles($tiles) : '';
 }
 
-// ---------------- 7.5.0: who sent a map ----------------
+// ---------------- who sent a map ----------------
 
 // The SHA-256 of an installed map file, kept (APCu, a day) for its version - its path, size and time - so a refresh of
 // the credits reads only the files that changed
@@ -224,7 +225,7 @@ function uploads_file_hash(string $file): string
 }
 
 // Who sent each map of the approved packages (zs_web_upload_maps), from the reviews of the rotation folders of every
-// server: a package copied to another server (7.4.0) has its review there too, so each server a map went to credits
+// server: a package copied to another server has its review there too, so each server a map went to credits
 // it. The latest approved package of a map wins; a map left out ("skip") gets nothing, nor does a package of a guest
 // or one sent before 7.5.0, nor a map whose installed file is no longer the package's (another upload, a change by
 // hand). Rows of a server whose folder was read and that no package names any more go. The rows kept.
@@ -319,9 +320,7 @@ function uploads_credit_sync(): int
         return count($best);
     });
     if ($decided) uploads_tell($decided);
-    if (function_exists('upload_removed_tell')) {
-        foreach ($refused as $r) upload_removed_tell(...$r);
-    }
+    foreach ($refused as $r) upload_removed_tell(...$r);
     return $credited;
 }
 
@@ -333,7 +332,7 @@ function upload_refusal(array $review): ?array
     return match (rotation_duplicate($review)) { 'installed' => ['duplicate', ''], 'pending' => ['duplicate_pending', ''], default => null };
 }
 
-// 7.5.0: the sender of a package an admin decided hears of it once: $decided [server "\0" package => [[map, state]]],
+// the sender of a package an admin decided hears of it once: $decided [server "\0" package => [[map, state]]],
 // the review of the package's own server only (not a copy sent to another server). A package of a guest or one sent
 // before 7.5.0 has no sender; the packages of before the column "told" count as told (tools/community.sql).
 function uploads_tell(array $decided): void

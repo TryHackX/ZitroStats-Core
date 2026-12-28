@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// POST only: the favourites and the privacy of the signed-in player's lists (lib/community.php), a request of
+// POST only: the favourites and the privacy of the signed-in player's lists (lib/favorites.php, lib/community.php), a request of
 // a map for the rotation or for coop and a moderator's adding of a map to the rotation (lib/requests.php).
 // JSON for fetch (Accept: application/json), else a message and the way back to the page.
 function page_community(): void
@@ -47,7 +47,7 @@ function page_community(): void
             $out = ['job'=>$job, 'message'=>t('rot_added', $name)];
         } elseif ($op === 'fav' || $op === 'unfav') {
             $r = community_fav(server_id(), post_str('map', 120), $op === 'fav');
-            // 7.7.0 (audit WWW-30): the number only where the pages show it
+            // the number only where the pages show it
             $out = ['on'=>$r['on'], 'message'=>t($r['on'] ? 'fav_added' : 'fav_removed'), 'notice'=>$r['notice']]
                 + ($r['count'] === null ? [] : ['count'=>$r['count'], 'count_text'=>community_count_text($r['count'])]);
         } elseif ($op === 'privacy') {
@@ -61,22 +61,22 @@ function page_community(): void
                 $sets[] = $k . '=?';
                 $values[] = in_array($v, COMMUNITY_VISIBILITY, true) ? $v : null;
             }
-            // 7.5.0: the consent to the ratings of the own play, when the form showed it (lib/social.php)
+            // the consent to the ratings of the own play, when the form showed it (lib/social.php)
             if (post_str('social_form', 1) === '1' && social_ready('members')) {
                 $sets[] = 'rate_me=?';
                 $values[] = isset($_POST['rate_me']) ? 1 : 0;
             }
-            // 7.5.0: the consent to being followed, when the form showed it (lib/follows.php)
+            // the consent to being followed, when the form showed it (lib/follows.php)
             if (post_str('follow_form', 1) === '1' && social_ready('members')) {
                 $sets[] = 'follow_me=?';
                 $values[] = isset($_POST['follow_me']) ? 1 : 0;
             }
-            // 7.15.0 (IDEA-25): how "My week" shows in the own AntiFake data, when the form showed it
+            // how "My week" shows in the own AntiFake data, when the form showed it
             if (post_str('afweek_form', 1) === '1' && has_column('zs_web_members', 'af_week')) {
                 $sets[] = 'af_week=?';
                 $values[] = min(2, max(0, (int) post_str('af_week', 1)));
             }
-            // 7.5.0: the parts of the public profile the form showed (a box ticked: shown); the others stay hidden
+            // the parts of the public profile the form showed (a box ticked: shown); the others stay hidden
             $hidden = null;
             if (post_str('parts_form', 1) === '1' && has_table('zs_web_member_privacy')) {
                 $shown = array_filter(is_array($_POST['show'] ?? null) ? $_POST['show'] : [], 'is_string');
@@ -97,7 +97,7 @@ function page_community(): void
             }
             $out = ['message'=>t('privacy_saved')];
         } elseif ($op === 'rate_me') {
-            // 7.5.0: the switch of the own profile: the others may rate the member's play (off hides the ratings, keeps them)
+            // the switch of the own profile: the others may rate the member's play (off hides the ratings, keeps them)
             if (!social_ready('members')) throw new CommunityRefusal(503, t('community_off'));
             $on = post_str('on', 1) === '1';
             community_atomic(static function () use ($viewer, $on) {
@@ -106,7 +106,7 @@ function page_community(): void
             });
             $out = ['message'=>t($on ? 'rate_me_on' : 'rate_me_off')];
         } elseif ($op === 'tier') {
-            // 7.5.0: the vote on the difficulty of a climb map; the answer has the tile drawn again (lib/social.php)
+            // the vote on the difficulty of a climb map; the answer has the tile drawn again (lib/tiers.php)
             $tier = post_str('tier', 1);
             if (!preg_match('/^[1-6]$/D', $tier)) throw new CommunityRefusal(422, t('failed'));
             $message = tier_vote($viewer, server_id(), post_str('map', 120), (int) $tier);
@@ -132,14 +132,14 @@ function page_community(): void
                     $n = q("DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state='counted'", [$viewer['owner']])->rowCount();
                     return [$n, (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state='held'", [$viewer['owner']])];
                 });
-                // 7.5.0: the lists the member rated lose these ratings from their scores
+                // the lists the member rated lose these ratings from their scores
                 lists_rescore();
                 $out = ['message'=>t('rated_deleted_all', $n) . ($kept ? ' ' . t('rated_kept_held', $kept) : '')];
             }
             // the counters older than COMMUNITY_EVENT_DAYS go now, as the page promises
             q('DELETE FROM zs_web_member_events WHERE at_time<? LIMIT 5000', [time() - COMMUNITY_EVENT_DAYS * 86400]);
         } elseif ($op === 'follow' || $op === 'unfollow') {
-            // 7.5.0: following a player (lib/follows.php); the dialog of the button gets its inside drawn again
+            // following a player (lib/follows.php); the dialog of the button gets its inside drawn again
             $pid = (int) post_str('profile', 10);
             $what = array_values(array_filter(is_array($_POST['what'] ?? null) ? $_POST['what'] : [], 'is_string'));
             $out = $op === 'follow' ? follow_save($viewer, server_id(), $pid, $what) : follow_remove($viewer, server_id(), $pid);
@@ -178,7 +178,7 @@ function page_community(): void
     redirect($back . ($ok ? '#' . $anchor : ''));
 }
 
-// 7.5.0: the lists of maps (lib/lists.php). A form of the dialog of the "+" (pick=1) gets the dialog's inside drawn
+// the lists of maps (lib/lists.php). A form of the dialog of the "+" (pick=1) gets the dialog's inside drawn
 // again in its answer ('html').
 function community_list_op(array $viewer, string $op): array
 {

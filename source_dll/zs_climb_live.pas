@@ -66,7 +66,7 @@ type
       run goes on through its loads (its tape is never cut short) }
     RunEnd: LongInt;
     SaveRun: Boolean;
-    { 7.7.0: the SAVE attempt has moved since its start (a full restart and a capture end it): only such an
+    { the SAVE attempt has moved since its start (a full restart and a capture end it): only such an
       attempt keeps its tape through deaths and loads - a SAVE climber who stands idle keeps the short one }
     SaveBegun: Boolean;
   end;
@@ -79,7 +79,7 @@ const
   CSF_AIR = 2;
   CSF_MOVING = 3;
   CSF_FLAG = 4;
-  CSF_TELE = 5;     { 7.13.0: a teleport or a launch pad is still in progress }
+  CSF_TELE = 5;     { a teleport or a launch pad is still in progress }
 
 var
   { 1 = a climb server ([Climb] Enabled), published by the engine whenever it reads settings.ini }
@@ -109,10 +109,10 @@ procedure ClimbLiveSpawn(Slot, Tick: LongInt; X, Y: Single);
 { the player captured the flag (ZS_Ev_Flag, in the script's handler): the clock of his run stops at
   this tick on the next HUD, before the engine heard of it }
 procedure ClimbLiveCaptured(Slot, Tick: LongInt);
-{ a join, a leave: the slot starts afresh }
 { Transfer the tape's append cursor on shutdown and back on roster restore. }
 function ClimbLiveTakeForReload(Slot: LongInt; out Saved: TLiveClimb): Boolean;
 procedure ClimbLiveResume(Slot: LongInt; var Saved: TLiveClimb);
+{ a join, a leave: the slot starts afresh }
 procedure ClimbLiveForget(Slot: LongInt);
 procedure ClimbLiveForgetAll;
 { ZS_Climb_Tick: the slots that pressed R since the last call (bit = slot - 1), then none }
@@ -120,7 +120,7 @@ function ClimbLiveTakeResets: LongInt;
 { the engine thread: check a save of the slot on the next frame (!s) }
 procedure ClimbLiveRequestSave(Slot: LongInt);
 { the engine thread: the ticks FromTick..ToTick of the slot's tape for the replay of run RunId, sent
-  back as CL_TAPE (I[1] = the run, S1 = the frames) }
+  back as CL_TAPE (I[1] = the run, the frames in Tape: I[3] of them from I[2] on) }
 procedure ClimbLiveRequestTape(Slot, RunId, FromTick, ToTick: LongInt);
 { once a tick, first (ZS_Frame): the tapes asked for go to the engine }
 procedure ClimbLiveTick(Tick: LongInt);
@@ -223,18 +223,12 @@ var
 begin
   if not Assigned(ClimbPush) then
     Exit;
-  E.Kind := zeClimb;
+  E := NewEvent(zeClimb);
   E.Tick := Tick;
   E.Slot := Slot;
-  E.Slot2 := 0;
-  E.Serial := 0;
-  E.Serial2 := 0;
-  FillChar(E.I, SizeOf(E.I), 0);
-  FillChar(E.F, SizeOf(E.F), 0);
   E.S1 := Data;
   E.S2 := Weapons;
   E.S3 := Shots;
-  E.S4 := '';
   E.I[0] := Kind;
   E.I[1] := Info;
   E.F[0] := X;
@@ -907,8 +901,7 @@ begin
     while Ordered <> nil do begin
       Request := Ordered;
       if Deliver and Assigned(ClimbPush) then begin
-        E := Default(TZSEvent);
-        E.Kind := zeClimb;
+        E := NewEvent(zeClimb);
         E.I[0] := CL_TAPE;
         E.I[1] := Request^.RunId;
         E.Slot := Request^.Slot;
