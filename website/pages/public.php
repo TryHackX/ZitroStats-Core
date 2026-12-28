@@ -400,8 +400,9 @@ function page_map(): void
     // the teleports and launch pads in force (lib/tele.php)
     $teleSet = tele_server_on($sid) ? tele_published($sid, $map) : null;
     if ($teleSet !== null) {
+        $note = tele_tile_note($sid, $map);
         $tiles[t('tl_tile')] = ['value' => t('tl_tile_v', (int) $teleSet['tunnels'], (int) $teleSet['pads']),
-            'title' => t('tl_tile_hint', (int) $teleSet['id'], community_date((int) $teleSet['published'], false))];
+            'title' => t('tl_tile_hint', (int) $teleSet['id'], community_date((int) $teleSet['published'], false))] + ($note !== '' ? ['detail' => $note] : []);
     }
     $heading = h($map) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> <span class="mode">' . h($m['kind']) . '</span>'
         . (array_key_exists('scores', $m) ? ' ' . climb_points_badge($m['scores']) : '');
@@ -813,28 +814,11 @@ function page_climbers(): void
         [$match, $matchArgs] = account_match_sql('ranked.account_id', $find);
         $ranked = '(' . $agg . ', ROW_NUMBER() OVER (ORDER BY ROUND(SUM(points), 6) DESC, SUM(rank_pos = 1) DESC, account_id) place '
             . "$base GROUP BY account_id) ranked WHERE $match";
-        try {
-            $total = (int) val("SELECT COUNT(*) FROM $ranked", array_merge($args, $matchArgs));
-            [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
-            $list = rows("SELECT * FROM $ranked ORDER BY place LIMIT ?, ?", array_merge($args, $matchArgs, [$off, $per]));
-            foreach ($list as $r) {
-                $place[(int) $r['account_id']] = (int) $r['place'];
-            }
-        } catch (PDOException $e) {
-            // MySQL 5.7 has no window functions: the places from the whole list, the names matched in SQL
-            if ((int) ($e->errorInfo[1] ?? 0) !== 1064) throw $e;
-            foreach (rows("SELECT account_id $base GROUP BY account_id ORDER BY ROUND(SUM(points), 6) DESC, SUM(rank_pos = 1) DESC, account_id", $args) as $i => $r) {
-                $place[(int) $r['account_id']] = $i + 1;
-            }
-            [$plain, $plainArgs] = account_match_sql('account_id', $find);
-            $ids = array_map('intval', array_column(rows("SELECT DISTINCT account_id $base AND $plain", array_merge($args, $plainArgs)), 'account_id'));
-            usort($ids, static fn($a, $b) => ($place[$a] ?? PHP_INT_MAX) <=> ($place[$b] ?? PHP_INT_MAX));
-            $total = count($ids);
-            [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
-            $ids = array_slice($ids, $off, $per);
-            $list = $ids ? rows($agg . "$base AND account_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ') GROUP BY account_id',
-                array_merge($args, $ids)) : [];
-            usort($list, static fn($a, $b) => $place[(int) $a['account_id']] <=> $place[(int) $b['account_id']]);
+        $total = (int) val("SELECT COUNT(*) FROM $ranked", array_merge($args, $matchArgs));
+        [$off, $pages, $page, $per] = paging($total, get_int('page', 1));
+        $list = rows("SELECT * FROM $ranked ORDER BY place LIMIT ?, ?", array_merge($args, $matchArgs, [$off, $per]));
+        foreach ($list as $r) {
+            $place[(int) $r['account_id']] = (int) $r['place'];
         }
     } else {
         $total = (int) val("SELECT COUNT(DISTINCT account_id) $base", $args);

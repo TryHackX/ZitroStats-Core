@@ -6,8 +6,9 @@
 #   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-pack
 #   curl -s http://127.0.0.1:8093/health
 # and put 'pack_server' => 'http://127.0.0.1:8093' into config.php. The site's .htaccess forwards
-# /transfer/pack to this port (Apache: a2enmod proxy proxy_http). Another port: change it in all three places,
-# and keep it for this server alone: Apache forwards /transfer/pack to whatever listens there.
+# /transfer/pack to this port (Apache: a2enmod rewrite headers proxy proxy_http, and AllowOverride All for the site).
+# Another port: change it in all three places, and keep it for this server alone: Apache forwards /transfer/pack to
+# whatever listens there.
 # The map folders stay readable wherever they are; only data_dir is writable (ReadWritePaths).
 [Unit]
 Description=ZitroStats archive server (All maps)

@@ -575,7 +575,8 @@ function af_multi_groups(): void
 function af_job_text(string $result): string
 {
     $rules = ['/^done: applied$/D' => 'af_job_applied', '/^superseded by #(\d+)$/D' => 'af_job_superseded', '/^done: (\d+) accounts$/D' => 'af_job_accounts',
-        '/^done: (\d+) differences$/D' => 'af_job_differences', '/^done: (\d+) pairs$/D' => 'af_job_pairs', '/^refused: unknown job$/D' => 'af_job_unknown',
+        '/^done: (\d+) differences$/D' => 'af_job_differences', '/^done: (\d+) differences, (\d+) changed meanwhile$/D' => 'af_job_differences_left',
+        '/^done: (\d+) pairs$/D' => 'af_job_pairs', '/^refused: unknown job$/D' => 'af_job_unknown',
         '/^refused: /' => 'af_job_refused', '/^failed: database error (\d+)/' => 'af_job_db', '/^failed: /' => 'af_job_failed'];
     foreach ($rules as $re => $key) {
         if (preg_match($re, $result, $m)) {

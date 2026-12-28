@@ -166,8 +166,8 @@ function af_own_keep(AfWork $w): array
 // the last visit and the card of Steam.
 function af_own_account(AfWork $w, int $id, array $parts): array
 {
-    $a = afw_row($w->dst, 'SELECT name, registered, last_played, time_played, time_spectator, logins, steam_persona, steam_country, steam_created, vac_bans, '
-        . 'game_bans, days_since_ban FROM afx_accounts WHERE id = ?', [$id]) ?? [];
+    $a = afw_row($w->dst, 'SELECT name, registered, last_played, time_played, time_spectator, logins, steam_persona, steam_country, steam_created, steam_fetched, '
+        . 'vac_bans, game_bans, community_ban, trade_ban, days_since_ban, bans_unsure FROM afx_accounts WHERE id = ?', [$id]) ?? [];
     $out = ['no' => $id - 1, 'name' => (string) ($a['name'] ?? '')];
     if ($parts['summary']) {
         $out['summary'] = ['first' => $a['registered'] ?? null, 'last' => $a['last_played'] ?? null, 'played' => (int) ($a['time_played'] ?? 0),
@@ -198,7 +198,7 @@ function af_own_account(AfWork $w, int $id, array $parts): array
     }
     if ($parts['steam'] && ($a['steam_persona'] ?? null) !== null) {
         $out['steam'] = ['persona' => (string) $a['steam_persona'], 'country' => (string) ($a['steam_country'] ?? ''), 'created' => $a['steam_created'] ?? null,
-            'vac' => (int) ($a['vac_bans'] ?? 0), 'game' => (int) ($a['game_bans'] ?? 0), 'days' => (int) ($a['days_since_ban'] ?? 0)];
+            'vac' => (int) $a['vac_bans'], 'game' => (int) $a['game_bans'], 'days' => (int) $a['days_since_ban'], 'bans' => af_bans_known($a)];
     }
     return $out;
 }

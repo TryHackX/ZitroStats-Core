@@ -5,7 +5,7 @@ program test_store;
 {$mode objfpc}{$H+}
 
 uses
-  {$IFDEF UNIX}cthreads,{$ENDIF}
+  {$IFDEF UNIX}cthreads, BaseUnix, process,{$ENDIF}
   SysUtils, Classes, zs_types, zs_util, zs_fields, zs_fileio, zs_store, zs_legacy;
 
 const
@@ -252,6 +252,184 @@ type
 procedure TSqlQueue.Take(const Frames: AnsiString);
 begin
   Inc(Bytes, Length(Frames));
+end;
+
+type
+  { another program that holds a file for a moment }
+  THolder = class(TThread)
+    Path: AnsiString;
+    Ms: LongInt;
+    Held: Boolean;
+    procedure Execute; override;
+  end;
+
+procedure THolder.Execute;
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Path, fmOpenRead or fmShareExclusive);
+  Held := True;
+  Sleep(Ms);
+  F.Free;
+end;
+
+{ a damaged folder: the numbers its files still tell, the files with records that were left out, a file that cannot be
+  opened, and a start that ended between putting the damaged files aside and the next snapshot }
+procedure TestDamage(const Dir: AnsiString; const St: TStoreState);
+const
+  END_FRAME = 17;
+var
+  IO: TStoreIO;
+  W: TStoreWriter;
+  R: TStoreResult;
+  L: TStoreState;
+  Info: TStoreLoadInfo;
+  S: TServerRecords;
+  P: TPlayerProfile;
+  Main, JPath, Good, Data: AnsiString;
+  {$IFDEF WINDOWS}
+  Holder: THolder;
+  T0: Int64;
+  {$ELSE}
+  Mode: Stat;
+  Child: TProcess;
+  {$ENDIF}
+
+  function Load: TStoreLoadResult;
+  begin
+    Result := StoreLoad(Dir, SNAP, JOUR, L, Info);
+  end;
+
+  {$IFDEF WINDOWS}
+  procedure Hold(const Path: AnsiString; Ms: LongInt);
+  begin
+    Holder := THolder.Create(True);
+    Holder.Path := Path;
+    Holder.Ms := Ms;
+    Holder.Start;
+    while not Holder.Held do
+      Sleep(1);
+    T0 := MonoMs;
+  end;
+  {$ENDIF}
+
+begin
+  CleanDir(Dir);
+  Main := StorePath(Dir, SNAP);
+  JPath := JournalFileName(Dir, JOUR, 2);
+  IO := TStoreIO.Create(Dir, SNAP, JOUR);
+  W := TStoreWriter.Create(IO, 0);
+  { the counters are higher than any number in use, and the journal tells higher ones }
+  S := St.Server;
+  S.NextProfileID := 70540;
+  S.NextMapID := 812;
+  S.ClimbNextRun := 9001;
+  W.BeginSnapshot(St.ProfileCount, 0, 0);
+  W.SnapshotServer(S);
+  W.SnapshotProfile(St.Profiles[0]^);
+  W.SnapshotProfile(St.Profiles[1]^);
+  W.CommitSnapshot(41, '');
+  Check('prepare a snapshot with high numbers', WaitCommit(IO, 41, R) and R.Ok);
+  MakeProfile(P, 70600);
+  W.JournalProfile(P);
+  W.Flush;
+  WaitIdle(IO);
+  W.Free;
+  IO.Free;
+  Check('the numbers in use: the counters and the accounts', (Load = slLoaded) and (Info.NextProfile = 70601) and
+    (Info.NextMap = 812) and (Info.NextRun = 9001) and (Info.BadFiles = '') and (Info.Unread = ''));
+  {$IFDEF UNIX}
+  Check('snapshot and journal are readable for the owner of the server only', (fpStat(Main, Mode) = 0) and
+    (Mode.st_mode and &777 = &600) and (fpStat(JPath, Mode) = 0) and (Mode.st_mode and &777 = &600));
+  { a curl that still runs after the server died }
+  IO := TStoreIO.Create(Dir, SNAP, JOUR);
+  Child := TProcess.Create(nil);
+  Child.Executable := '/bin/sleep';
+  Child.Parameters.Add('5');
+  Child.Execute;
+  IO.Free;
+  IO := TStoreIO.Create(Dir, SNAP, JOUR);
+  Check('a program the server started does not hold the folder after it', Child.Running and (IO.LockError = ''));
+  IO.Free;
+  Child.Terminate(1);
+  Child.Free;
+  {$ENDIF}
+
+  { damaged behind its first records }
+  ReadWholeFile(Main, Good);
+  Data := Good;
+  Data[Length(Data) - 30] := AnsiChar(Byte(Data[Length(Data) - 30]) xor $FF);
+  WriteFileAtomic(Main, Data, False);
+  Check('a damaged snapshot and its journal still tell the numbers', (Load = slFailed) and (Info.NextProfile = 70601) and
+    (Info.NextMap = 812) and (Info.NextRun = 9001));
+  RenameFile(JPath, JPath + '.off');
+  Check('... the snapshot alone as well', (Load = slFailed) and (Info.NextProfile = 70540) and (Info.NextRun = 9001));
+  RenameFile(JPath + '.off', JPath);
+
+  { records that do not decode }
+  Data := Good;
+  Insert(FrameRecord(REC_MAP, 'no map'), Data, Length(Data) - END_FRAME + 1);
+  WriteFileAtomic(Main, Data, False);
+  Check('a record that does not decode: the file is named, the rest is there', (Load = slLoaded) and (Info.BadRecords = 1) and
+    (Trim(Info.BadFiles) = Main) and (Info.SnapshotRecords = 4) and (Info.JournalRecords = 1));
+  WriteFileAtomic(Main, Good, False);
+  AppendToFile(JPath, FrameRecord(REC_PROFILE, 'nobody'));
+  Check('... in a journal as well', (Load = slLoaded) and (Info.BadRecords = 1) and (Trim(Info.BadFiles) = JPath));
+  WriteFileAtomic(JournalFileName(Dir, JOUR, 3), '', False);
+  WriteFileAtomic(JPath, 'zeros or anything else', False);
+  Check('a journal without a header is named, an empty one held nothing', (Load = slLoaded) and (Info.BadRecords = 2) and
+    (Trim(Info.BadFiles) = JPath));
+  RemoveFileDurable(JournalFileName(Dir, JOUR, 3));
+  { more damage than a write cut off at the end leaves }
+  SetLength(Data, 1200 * 1024);
+  FillChar(Data[1], Length(Data), 1);
+  ReadWholeFile(Main, Good);
+  IO := TStoreIO.Create(Dir, SNAP, JOUR);
+  W := TStoreWriter.Create(IO, 2);
+  W.JournalProfile(P);
+  W.Flush;
+  WaitIdle(IO);
+  W.Free;
+  IO.Free;
+  RemoveFileDurable(JPath);
+  JPath := JournalFileName(Dir, JOUR, 3);
+  AppendToFile(JPath, 'torn');
+  Check('a cut-off end is no damage to keep a copy of', (Load = slLoaded) and (Info.TornTails = 1) and (Info.BadFiles = ''));
+  AppendToFile(JPath, Data);
+  Check('damage in the middle of a journal is', (Load = slLoaded) and (Info.TornTails = 1) and (Trim(Info.BadFiles) = JPath));
+
+  {$IFDEF WINDOWS}
+  Hold(JPath, 1500);
+  Check('a journal another program holds for a moment is waited for', (Load = slLoaded) and (Info.Unread = '') and
+    (Info.JournalRecords = 1) and (MonoMs - T0 >= 1000));
+  Holder.Free;
+  Hold(JPath, 6000);
+  Check('... held for longer it is named, not taken for damage', (Load = slLoaded) and
+    (Info.Unread = ExtractFileName(JPath)) and (Info.BadFiles = ''));
+  Holder.Free;
+  Hold(Main, 6000);
+  Check('... and so is a snapshot', (Load = slFailed) and (Info.Unread = SNAP));
+  Holder.Free;
+  {$ENDIF}
+
+  { the damaged files are put aside, the next snapshot is not there yet }
+  CleanDir(Dir);
+  WriteFileAtomic(Main + '.damaged-20260101-101010', 'damaged', False);
+  Check('damaged files alone: somebody begins anew', Load = slEmpty);
+  JPath := JournalFileName(Dir, JOUR, 7);
+  WriteFileAtomic(Main + '.tmp', 'half', False);
+  Check('with an unfinished snapshot: no new server', (Load = slFailed) and (Pos('refusing to start empty', Info.Messages) > 0));
+  RemoveFileDurable(Main + '.tmp');
+  IO := TStoreIO.Create(Dir, SNAP, JOUR);
+  W := TStoreWriter.Create(IO, 5);
+  W.BeginSnapshot(0, 0, 0);
+  WaitIdle(IO);
+  W.Free;
+  IO.Free;
+  Check('with an empty journal: neither', FileExists(JPath) and (Load = slFailed));
+  RemoveFileDurable(Main + '.damaged-20260101-101010');
+  Check('... which is what a new server leaves that never saved', Load = slEmpty);
+  ClearStoreState(L);
 end;
 
 { a folder that ran on files (its numbers reach 40) goes on with the journal in the database: a backup holds everything
@@ -679,6 +857,7 @@ begin
     FileHolds(Dir2, 'moved aside before, too') and FileHolds(Dir2, 'records of an earlier run') and IsJournal(Path1));
 
   TestSqlJournal(Dir2, St);
+  TestDamage(Dir2, St);
 
   { what 4.x kept only per weapon }
   ClearProfile(Lp);

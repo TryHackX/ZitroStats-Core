@@ -180,6 +180,7 @@ type
     TeamSince: Int64;
     VisitLooked: Boolean;
     Refetched: Boolean;
+    NotSavedTold: Boolean;      { an admin who heard that nothing is saved (TellNotSaved) }
   end;
 
   { a visit that ended (zs_engine_visits.inc): who it was (0, '' = not known), when he left, whether a map change was
@@ -447,10 +448,11 @@ type
     { 7.5.0: where the run started, and whether it is an attempt of the map already (ClimbTryAttempt) }
     StartX, StartY: Single;
     Counted: Boolean;
+    TeleSet: LongInt;           { the set of the map when the run started, 0 = none (TeleRunFill) }
   end;
 
-  { 7.13.0 (zs_engine_tele.inc): the tele events of a player's run - apart from TClimbRun, which CL_RESUME copies as
-    bytes }
+  { the tele events of a player's run (zs_engine_tele.inc) - apart from TClimbRun, which CL_RESUME copies as bytes;
+    they go with it as text (TeleRunText) }
   TTeleRun = record
     Ev: TTeleEventArray;
     Teles, Pads, RawStart, Serial: LongInt;
@@ -587,6 +589,7 @@ type
     FRestoreWhat: AnsiString;
     FRestoreSaving: Boolean;
     FRestoreUnsaved: Boolean;  { its snapshot failed: written again once a minute until it is on the disk }
+    FDiskBehind: Boolean;      { a journal write failed: the files lack changes until the next whole snapshot }
     FBackupsJson: AnsiString;
     FBackupsListedMs: Int64;
     FExpireDay: LongInt;
@@ -599,7 +602,7 @@ type
     FLoadFailed: Boolean;           { the stored database could not be read }
     FLoadAborted: Boolean;          { the shutdown came during the load: nothing of it is written or sent }
     FLibraryNoted: Boolean;
-    FMaxGen: LongWord;
+    FLoadInfo: TStoreLoadInfo;      { what the load saw: a restored backup goes on above its numbers }
     FToken: LongInt;
     FTokenClaimed: Boolean;
     FRays: array[0..63] of TRayRequest;
@@ -621,6 +624,7 @@ type
     FGeoResult: LongInt;            { what loading the map file gave (polygons, or GEO_*) }
     FBrHook: Boolean;               { every bullet comes from the hook: the ammunition counts no shots }
     FBrMem: Boolean;                { the soldiers are read from memory: the bots' lives are known }
+    FClimbBlind: LongInt;           { the seconds climbers played without it, up to 10 (ClimbSecond) }
     FBrState: LongInt;              { the hooks and the reading as last told (bits 1, 2, 4), -1 = not yet }
     { the zones of the skeleton compared with the zones the damage tells (weapons whose three
       modifiers differ): the same, different (/zs_perf) }
@@ -800,9 +804,13 @@ type
     function RunQueued: LongInt;
     function GetEventsQueued: LongInt;
     procedure LoadData;
+    procedure NoteNotSaved;
+    procedure TellNotSaved;
     function StopLoading: Boolean;
     procedure ReportShedEvents;
-    procedure ArchiveDamagedFiles;
+    procedure KeepBadFiles(const Info: TStoreLoadInfo);
+    procedure ArchiveDamagedFiles(const Backup: AnsiString);
+    procedure SkipNumbers(var S: TServerRecords);
     function AutoRestoreBackup: Boolean;
     function ApiTryLock: Boolean;
     function ApiTrySlotLock(Slot: LongInt): Boolean;
@@ -814,6 +822,7 @@ type
     procedure PersistenceTimers(NowMs: Int64);
     procedure PollResults;
     procedure SnapshotFailed(Tag: LongInt; const Why: AnsiString);
+    procedure SaveBehind;
     procedure FinishShutdown;
     function EmitAction(const A: TZSAction): Boolean;
     function TryOutputPoll: Boolean;
@@ -1261,6 +1270,9 @@ type
     procedure Say(Slot: LongInt; const Text: AnsiString; Color: LongInt);
     procedure Broadcast(const Text: AnsiString; Color: LongInt);
     procedure WriteServer(const Text: AnsiString); override;
+    { while the data load waits for something: three seconds for the others, as the game asks this library meanwhile.
+      False = the server stops }
+    function LoadPause: Boolean;
     procedure NotifyAdmins(const Text: AnsiString; Color: LongInt);
     procedure HudEvent(Slot: LongInt; const Text: AnsiString);
     procedure AppendLog(const FileName, Line: AnsiString; Tag: LongInt = 0);
@@ -1445,6 +1457,8 @@ type
     function TeleToday: LongInt;
     procedure TeleOnEvent(S: LongInt; var E: TZSEvent);
     procedure TeleRunFill(S: LongInt; var CR: TClimbRunRec);
+    function TeleRunText(S: LongInt): AnsiString;
+    procedure TeleRunTake(S: LongInt; const Text: AnsiString);
     function TeleSkip(const F: TTapeFrameArray; const CR: TClimbRunRec): TTapeSkip;
     function TeleNothing: AnsiString;
     function TeleWait(S: LongInt; Admin: Boolean; out Msg: AnsiString): Boolean;
@@ -1537,6 +1551,12 @@ function ClimbBefore(KeyA: Int64; RecsA, IdA: LongInt; KeyB: Int64; RecsB, IdB: 
 { 7.9.0 (review PP-05): the first n accounts sorted into that order by their keys (ClimbPointsKey), records and
   numbers, each computed once by the caller; Tag moves with its account }
 procedure ClimbSortAccounts(var Keys: array of Int64; var Recs, Ids, Tag: array of LongInt; n: LongInt);
+
+var
+  { how long the start waits for a data folder another process holds, and a snapshot that failed for the next try
+    (the tests set less) }
+  DataLockWaitMs: LongInt = 40000;
+  SnapRetryMs: LongInt = 60000;
 
 implementation
 
@@ -1699,8 +1719,11 @@ begin
   Cfg.ScriptDir := ScriptDir;
   ApplyConfig;
   for k := 0 to Warnings.Count - 1 do
-    WriteServer('[ZitroStats] settings.ini: ' + Warnings[k]);
-  { 7.12.0: [FightLog] Enabled = 1 in the file, but the gate keeps the log off - one line why, at every load }
+    WriteServer('[ZitroStats] settings.ini: ' + WarningText(Warnings, k));
+  if (Cfg.MySQLWrong <> '') and (Cfg.NoSave = '') then
+    WriteServer('[ZitroStats] ERROR: ' + Cfg.MySQLWrong + ': the copy for the website is off until it is corrected ' +
+      '(then /zs_reload).');
+  { [FightLog] Enabled = 1 in the file, but the gate keeps the log off - one line why, at every load }
   if Cfg.FightLogEnabled and not FightLogActive then
     WriteServer('[ZitroStats] settings.ini: ' + FlOffReason(Cfg));
   SettingsLoaded;
@@ -1812,7 +1835,7 @@ begin
   { ReviewSource = web without the climb tables of the MySQL copy: nobody could decide a run }
   if Cfg.ClimbEnabled and (Cfg.ClimbReviewSource = 1) and not (Cfg.MySQLEnabled and Cfg.ClimbMySQL) then
   begin
-    WriteServer('[ZitroStats] [Climb] ReviewSource = web needs the tables of the website ([MySQL] Engine = mirror, or mysql with WebsiteTables = 1) and [Climb] MySQLTables: the game decides as well (both)');
+    WriteServer('[ZitroStats] [Climb] ReviewSource = web needs the tables of the website ([MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1) and [Climb] MySQLTables: the game decides as well (both)');
     Cfg.ClimbReviewSource := 2;
   end;
   { what the game thread shows (zs_climb_show) }
@@ -1998,6 +2021,8 @@ begin
     except
     end;
   FReady := True;
+  if not FLoadAborted then
+    NoteNotSaved;
   FLastFlushMs := MonoMs;
   FLastSharedFlushMs := FLastFlushMs;
   { the time to the next routine snapshot goes on from the snapshot that was read, so frequent
@@ -2053,7 +2078,7 @@ begin
       Inc(PerfTimerMicros, T0);
       if T0 > PerfTimerMaxMicros then
         PerfTimerMaxMicros := T0;
-      { 7.14.0: a sample of the counters a second, for /zs_perf delta }
+      { a sample of the counters a second, for /zs_perf delta }
       if (PerfRingCount = 0) or (MonoMs - PerfRing[(PerfRingNext + Length(PerfRing) - 1) mod Length(PerfRing)].Ms >= 1000) then
       begin
         PerfRing[PerfRingNext].Ms := MonoMs;
@@ -2081,6 +2106,39 @@ begin
   { nothing is read after this: an event pushed now is counted as dropped instead of waiting forever }
   InterlockedExchange(FInputClosed, 1);
   FinishShutdown;
+end;
+
+{ the end after a journal write that failed (a full disk): the changes since are in memory only, and the disk may take
+  them now - the whole state, once }
+procedure TZSEngine.SaveBehind;
+
+  { the answers of the disk. Not PollResults: it would run an operation that waited for its backup }
+  procedure Listen;
+  var
+    R: TStoreResult;
+  begin
+    while not IO.Idle and not IO.Finished do
+      Sleep(5);
+    while IO.PollResult(R) do
+      if (R.Kind = sjAppend) and not R.Ok then
+        FDiskBehind := True
+      else if (R.Kind = sjSnapshotCommit) and R.Ok then
+        FDiskBehind := False;
+  end;
+
+begin
+  if (IO = nil) or (Writer = nil) or FReadOnly or (FPrimary <> nil) then
+    Exit;
+  Listen;
+  if not FDiskBehind and not FRestoreUnsaved then
+    Exit;
+  FDiskBehind := True;
+  DB.BeginSnapshot(Writer);
+  while not DB.ContinueSnapshot(Writer, MaxInt) do ;
+  Writer.CommitSnapshot(SNAP_ROUTINE, '');
+  Listen;
+  if FDiskBehind then
+    raise EInOutError.Create('the last changes could not be saved (is the disk full?), the next start does not have them');
 end;
 
 procedure TZSEngine.FinishShutdown;
@@ -2178,6 +2236,12 @@ begin
       StepFailed('the copy to MySQL', Ex);
   end;
   try
+    SaveBehind;
+  except
+    on Ex: Exception do
+      StepFailed('the statistics', Ex);
+  end;
+  try
     if IO <> nil then
       IO.StopAndWait;
   except
@@ -2209,6 +2273,40 @@ end;
 
 { ---------------- loading ---------------- }
 
+{ <LogPath>not-saved.txt is there, with the reason, as long as nothing is saved: the monitor of the website reads it }
+procedure TZSEngine.NoteNotSaved;
+var
+  Path: AnsiString;
+begin
+  if LogDir = '' then
+    Exit;
+  Path := StorePath(LogDir, 'not-saved.txt');
+  if FReadOnly then
+    WriteFileAtomic(Path, LoadMessage + LineEnding)
+  else
+  begin
+    SysUtils.DeleteFile(Path);
+    { while settings.ini could not be read LogPath was the built-in one }
+    SysUtils.DeleteFile(ResolvePath('logs/zitrostats/not-saved.txt'));
+  end;
+end;
+
+{ once to every admin who comes, or becomes one: nothing is saved, and why }
+procedure TZSEngine.TellNotSaved;
+var
+  S: LongInt;
+begin
+  if not FReadOnly then
+    Exit;
+  for S := 1 to MAX_PLAYERS do
+    if Live[S].Active and Live[S].Human and Live[S].Admin and not Extra[S].NotSavedTold then
+    begin
+      Extra[S].NotSavedTold := True;
+      Say(S, 'Nothing is saved: ' + LoadMessage, CLR_BAD);
+      Say(S, 'Correct it and restart the server; the console says more.', CLR_BAD);
+    end;
+end;
+
 { ZS_Shutdown came while the data loads (a /recompile in the first seconds after the start): the load
   stops between its steps, and what it read so far is never written or sent anywhere - the engine is
   read-only from here on. }
@@ -2221,6 +2319,25 @@ begin
     FReadOnly := True;
     LoadMessage := 'loading was stopped by the shutdown';
   end;
+end;
+
+function TZSEngine.LoadPause: Boolean;
+var
+  Retry: LongInt;
+begin
+  LeaveCriticalSection(StateLock);
+  try
+    for Retry := 1 to 30 do
+    begin
+      if FStopping then
+        Break;
+      Sleep(100);
+    end;
+  finally
+    EnterCriticalSection(StateLock);
+  end;
+  ReportShedEvents;
+  Result := not StopLoading;
 end;
 
 const
@@ -2258,10 +2375,10 @@ var
   L: TStringList;
   k: LongInt;
   Migrated: Boolean;
-  Retry: Integer;
   SR: TSearchRec;
   QueueDir: AnsiString;
   LastError: AnsiString;
+  Since: Int64;
 begin
   LastError:='';
   if StopLoading then
@@ -2269,16 +2386,38 @@ begin
   EnsureDir(DataDir);
   if LogDir <> '' then
     EnsureDir(LogDir);
-  IO := TStoreIO.Create(DataDir, Cfg.SnapshotFile, Cfg.JournalFile);
-  if IO.LockError <> '' then
+  { it is not known where the statistics belong: the files are read to show what they hold, but nothing is saved,
+    imported or replaced by a backup }
+  if Cfg.NoSave <> '' then
   begin
     FReadOnly := True;
-    LoadMessage := IO.LockError;
-    WriteServer('[ZitroStats] ERROR: ' + IO.LockError + ' - statistics are NOT saved');
+    LoadMessage := Cfg.NoSave;
+    WriteServer('[ZitroStats] ERROR: ' + LoadMessage + '. Statistics are NOT saved: correct settings.ini (or its ' +
+      'rights) and restart the server.');
+  end;
+  IO := TStoreIO.Create(DataDir, Cfg.SnapshotFile, Cfg.JournalFile);
+  { the server before this one may be ending still. mysql-primary waits for the folder as long as for its database:
+    without either there is nothing to show }
+  if (IO.LockError <> '') and not FReadOnly then
+  begin
+    WriteServer('[ZitroStats] WARNING: ' + IO.LockError + '. ZitroStats waits for it; until then nothing is loaded ' +
+      'and nothing is saved.');
+    Since := MonoMs;
+    repeat
+      if not LoadPause then
+        Exit;
+      FreeAndNil(IO);
+      IO := TStoreIO.Create(DataDir, Cfg.SnapshotFile, Cfg.JournalFile);
+    until (IO.LockError = '') or ((Cfg.MySQLEngine <> MYSQL_PRIMARY) and (MonoMs - Since >= DataLockWaitMs));
+    if IO.LockError <> '' then
+    begin
+      FReadOnly := True;
+      LoadMessage := IO.LockError;
+      WriteServer('[ZitroStats] ERROR: ' + IO.LockError + ' - statistics are NOT saved');
+    end;
   end;
 
-  if Cfg.MySQLEngine = MYSQL_PRIMARY then begin
-    if FReadOnly then begin FLoadAborted:=True; Exit; end;
+  if (Cfg.MySQLEngine = MYSQL_PRIMARY) and (Cfg.NoSave = '') then begin
     repeat
       FPrimary:=TPrimaryStore.Create(DataDir,Cfg);
       try
@@ -2291,13 +2430,7 @@ begin
           WriteServer('[ZitroStats] Waiting for authoritative SQL: '+LastError);
         end;
       end; end;
-      LeaveCriticalSection(StateLock);
-      try for Retry:=1 to 30 do begin
-        if FStopping then Break;
-        Sleep(100);
-      end; finally EnterCriticalSection(StateLock); end;
-      ReportShedEvents;
-    until StopLoading;
+    until not LoadPause;
     if StopLoading then begin ClearStoreState(St); Exit; end;
     DB.TakeState(St);
     repeat
@@ -2308,11 +2441,7 @@ begin
           WriteServer('[ZitroStats] Waiting for the shared account directory: '+LastError);
         end;
       end; end;
-      LeaveCriticalSection(StateLock);
-      try for Retry:=1 to 30 do begin if FStopping then Break; Sleep(100); end;
-      finally EnterCriticalSection(StateLock); end;
-      ReportShedEvents;
-    until StopLoading;
+    until not LoadPause;
     if StopLoading then Exit;
     Writer:=TStoreWriter.Create(IO,StoreHighestGen(DataDir,Cfg.SnapshotFile,Cfg.JournalFile));
     Writer.JournalSink:=@FPrimary.Queue;
@@ -2320,7 +2449,7 @@ begin
   end else begin
   Migrated := False;
   Res := StoreLoad(DataDir, Cfg.SnapshotFile, Cfg.JournalFile, St, Info);
-  FMaxGen := Info.MaxGen;
+  FLoadInfo := Info;
   L := TStringList.Create;
   try
     L.Text := Info.Messages;
@@ -2347,31 +2476,44 @@ begin
           FSnapshotAgeMs := Round(EnsureRange(Now - Info.SnapshotCreated, 0.0, 3650.0) * 86400000.0);
       end;
     slEmpty:
-      if not Info.NewerFormat and not StopLoading then
+      if not Info.NewerFormat and not StopLoading and (Cfg.NoSave = '') then
         Migrated := MigrateLegacy(St);
     slFailed:
       begin
         FReadOnly := True;
-        FLoadFailed := True;
-        LoadMessage := 'the database could not be read';
-        WriteServer('[ZitroStats] ERROR: the database in ' + DataDir +
-          ' could not be read. Statistics are NOT saved until it is repaired or restored.');
-        if Cfg.RestoreOnDamage and (IO.LockError = '') and not Info.NewerFormat and not StopLoading and
+        FLoadFailed := (Cfg.NoSave = '') and (Info.Unread = '');
+        if FLoadFailed then
+          LoadMessage := 'the database could not be read';
+        if Info.Unread = '' then
+          WriteServer('[ZitroStats] ERROR: the database in ' + DataDir +
+            ' could not be read. Statistics are NOT saved until it is repaired or restored.');
+        if FLoadFailed and Cfg.RestoreOnDamage and (IO.LockError = '') and not Info.NewerFormat and not StopLoading and
            AutoRestoreBackup then
         begin
           FReadOnly := False;
           FLoadFailed := False;
         end
-        else if not Info.NewerFormat then
+        else if FLoadFailed and not Info.NewerFormat then
           WriteServer('[ZitroStats] an admin can load a backup with /zs_backups and /zs_restore <file>.');
       end;
+  end;
+  { a file that is there and cannot be opened is not damaged: no backup takes its place, and nothing is saved over
+    what it holds }
+  if Info.Unread <> '' then
+  begin
+    FReadOnly := True;
+    if Cfg.NoSave = '' then
+      LoadMessage := 'cannot open ' + Info.Unread + ' in the data folder';
+    WriteServer('[ZitroStats] ERROR: cannot open ' + Info.Unread + ' in ' + DataDir + ' (its rights, or another ' +
+      'program holds it). Statistics are NOT saved: correct it and restart the server.');
   end;
   { a database of a newer ZitroStats is never overwritten or replaced by a backup of this older
     library, whatever else could be read: the statistics stay off until the newer one runs }
   if Info.NewerFormat then
   begin
     FReadOnly := True;
-    LoadMessage := 'the database was written by a newer ZitroStats';
+    if Cfg.NoSave = '' then
+      LoadMessage := 'the database was written by a newer ZitroStats';
     WriteServer('[ZitroStats] ERROR: the database in ' + DataDir + ' was written by a newer ZitroStats. ' +
       'Statistics are NOT saved: use main.pas and zitrostats_dll of that release.');
   end;
@@ -2406,6 +2548,7 @@ begin
     Exit;
   if not FReadOnly and (Writer = nil) then
   begin
+    KeepBadFiles(Info);
     { the journals replayed after the snapshot count towards CompactJournalMB as if this run had
       written them (their headers aside) }
     Writer := TStoreWriter.Create(IO, Info.MaxGen, Info.JournalBytes - Int64(Info.JournalFiles) * STORE_HEADER_SIZE);
@@ -2432,22 +2575,63 @@ begin
     StartSeason(DB, Cfg);
 end;
 
-{ Files that could not be read are renamed, never deleted, so they can still be repaired or
-  examined after the server has continued from a backup. }
-procedure TZSEngine.ArchiveDamagedFiles;
+{ the files with records the state lacks (they do not decode, or stand behind a damaged place): the next snapshots leave
+  those out and the journals go, so the files are copied aside first. Once: a restart before the next snapshot finds
+  the same files again }
+procedure TZSEngine.KeepBadFiles(const Info: TStoreLoadInfo);
+var
+  Bad, Copies: TStringList;
+  i, k: LongInt;
+  Names, Lost: AnsiString;
+begin
+  if Info.BadFiles = '' then
+    Exit;
+  Names := '';
+  Lost := '';
+  Bad := TStringList.Create;
+  try
+    Bad.Text := Info.BadFiles;
+    for i := 0 to Bad.Count - 1 do
+    begin
+      Names := Names + ' ' + ExtractFileName(Bad[i]);
+      Copies := ListFiles(DataDir, ExtractFileName(Bad[i]) + '.damaged-*');
+      k := Copies.Count - 1;
+      while (k >= 0) and (FileSizeOf(StorePath(DataDir, Copies[k])) <> FileSizeOf(Bad[i])) do
+        Dec(k);
+      Copies.Free;
+      if (k < 0) and not CopyFileDurable(Bad[i], Bad[i] + '.damaged-' + FormatDateTime('yyyymmdd-hhnnss', Now)) then
+        Lost := Lost + ' ' + ExtractFileName(Bad[i]);
+    end;
+  finally
+    Bad.Free;
+  end;
+  Names := 'damaged data were left out, in' + Names;
+  if Info.BadRecords > 0 then
+    Names := Names + Format(' (%d record(s))', [Info.BadRecords]);
+  if Lost = '' then
+    Names := Names + '; the files are kept as *.damaged-<date>'
+  else
+    Names := Names + '; NOT kept as *.damaged-<date>:' + Lost;
+  WriteServer('[ZitroStats] WARNING: ' + Names);
+  Audit('load: ' + Names);
+end;
+
+{ Files that could not be read are renamed, never deleted, so they can still be repaired or examined after the
+  server has continued from a backup, and Backup takes the place of the snapshot at once: a crash before the next
+  snapshot is on the disk must not leave a folder that looks like a new server's. The damaged snapshot goes last, when
+  the copy lies ready as .tmp - which a start reads as well. }
+procedure TZSEngine.ArchiveDamagedFiles(const Backup: AnsiString);
 var
   L: TStringList;
   k, c: LongInt;
   Stamp, Path, Base, Ext, Name, Gen, Failed: AnsiString;
-  Journal: Boolean;
+  Journal, Ready: Boolean;
 begin
   Stamp := '.damaged-' + FormatDateTime('yyyymmdd-hhnnss', Now);
   { a file another program holds open cannot be renamed: it is named in the console, and the
     store never empties or replays such a journal }
   Failed := '';
   Path := StorePath(DataDir, Cfg.SnapshotFile);
-  if FileExists(Path) and not RenameFile(Path, Path + Stamp) then
-    Failed := Failed + ' ' + ExtractFileName(Path);
   if FileExists(Path + '.prev') and not RenameFile(Path + '.prev', Path + '.prev' + Stamp) then
     Failed := Failed + ' ' + ExtractFileName(Path + '.prev');
   if FileExists(Path + '.tmp') and not RenameFile(Path + '.tmp', Path + '.tmp' + Stamp) then
@@ -2464,6 +2648,7 @@ begin
     Ext := '.journal';
   Base := ChangeFileExt(ExtractFileName(Cfg.JournalFile), '');
   L := ListFiles(DataDir, Base + '.*' + Ext);
+  Ready := True;
   try
     for k := 0 to L.Count - 1 do
     begin
@@ -2476,14 +2661,36 @@ begin
           Journal := False;
       if Journal then
         if not RenameFile(StorePath(DataDir, Name), StorePath(DataDir, Name) + Stamp) then
+        begin
           Failed := Failed + ' ' + Name;
+          { the next start would replay it over the backup }
+          Ready := False;
+        end;
     end;
   finally
     L.Free;
   end;
+  Path := StorePath(DataDir, Cfg.SnapshotFile);
+  Ready := Ready and CopyFileDurable(Backup, Path + '.tmp');
+  if FileExists(Path) and not RenameFile(Path, Path + Stamp) then
+    Failed := Failed + ' ' + ExtractFileName(Path)
+  else if Ready then
+    ReplaceFile(Path + '.tmp', Path);
   WriteServer('[ZitroStats] the unreadable files were renamed to *' + Stamp);
   if Failed <> '' then
     WriteServer('[ZitroStats] WARNING: could not rename (held open by another program?):' + Failed);
+end;
+
+{ a backup takes the place of a database that could not be read: the numbers given out since that backup are never given
+  out again (replays, fights and the rows of the website carry them). The damaged files told some of them; the rest is
+  covered by a margin }
+procedure TZSEngine.SkipNumbers(var S: TServerRecords);
+const
+  MARGIN = 1000;
+begin
+  S.NextProfileID := Max(S.NextProfileID, FLoadInfo.NextProfile) + MARGIN;
+  S.NextMapID := Max(S.NextMapID, FLoadInfo.NextMap) + MARGIN;
+  S.ClimbNextRun := Max(S.ClimbNextRun, FLoadInfo.NextRun) + MARGIN;
 end;
 
 { Newest backup first: the first one that reads completely becomes the live database. }
@@ -2504,15 +2711,24 @@ begin
         WriteServer('[ZitroStats] backup ' + L[k] + ' cannot be read either, trying an older one.');
         Continue;
       end;
-      ArchiveDamagedFiles;
+      ArchiveDamagedFiles(StorePath(BackupDir, L[k]));
+      SkipNumbers(St.Server);
       DB.TakeState(St);
-      Writer := TStoreWriter.Create(IO, FMaxGen);
+      { the raised numbers go into the journal, before the snapshot }
+      DB.TouchServer;
+      { above the number of the backup too: a start reads the snapshot with the highest one first }
+      Writer := TStoreWriter.Create(IO, Max(Int64(FLoadInfo.MaxGen), Int64(Info.SnapshotGen)));
       DB.BeginSnapshot(Writer);
       while not DB.ContinueSnapshot(Writer, MaxInt) do ;
       Writer.CommitSnapshot(SNAP_ROUTINE, '');
       LoadMessage := 'the damaged database was replaced by backup ' + L[k];
       WriteServer(Format('[ZitroStats] %d accounts restored from backup %s, statistics are saved again.',
         [DB.LiveProfiles, L[k]]));
+      if Info.BadRecords > 0 then
+      begin
+        WriteServer(Format('[ZitroStats] WARNING: %d damaged record(s) of that backup were left out.', [Info.BadRecords]));
+        Audit(Format('load: %d damaged record(s) of backup %s were left out', [Info.BadRecords, L[k]]));
+      end;
       Exit(True);
     end;
   finally
@@ -3097,6 +3313,7 @@ begin
     end
     else
       ConfirmCountdown(Format('Confirm: /yes <password> or /no  (%d s)', [Max(1, (Pending.Expires - MonoMs + 999) div 1000)]));
+  TellNotSaved;
   { a backup before an operation that never finished; the backups that expire, their list }
   WatchPendingBackup;
   BackupTimers(Today);
@@ -3106,7 +3323,8 @@ begin
     balance: a balance due on the first day of the season (BalanceHour 0, or a start after a break) charges the new
     season and leaves the archived one as it ended }
   SeasonStartCheck;
-  if SeasonDue(DB, Cfg) and ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
+  if not FReadOnly and SeasonDue(DB, Cfg) and
+     ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
     RollSeasonNow;
   { with one database for several servers only one of them does it (zs_sqldb) }
   if (DB.Server.LastBalanceDay <> Today) and (H >= Cfg.BalanceHour) and FReady and not FReadOnly and
@@ -3268,6 +3486,9 @@ begin
     whose journal stays empty }
   else if FRestoreUnsaved then
     StartSnapshot(SNAP_RESTORED, '')
+  { what a failed journal write lost is in memory only, also when the next journal works again }
+  else if FDiskBehind then
+    StartSnapshot(SNAP_ROUTINE, '')
   else if (Writer.JournalBytes >= Int64(Max(1, Cfg.CompactJournalMB)) * 1024 * 1024) or
           ((Writer.JournalBytes > 0) and (NowMs - FLastSnapshotMs >= Int64(Max(5, Cfg.CompactIntervalMinutes)) * 60000)) then
     StartSnapshot(SNAP_ROUTINE, '');
@@ -3276,7 +3497,7 @@ end;
 { a snapshot that is not on the disk and will not be: who waits for it hears why, the next one is tried in a minute }
 procedure TZSEngine.SnapshotFailed(Tag: LongInt; const Why: AnsiString);
 begin
-  FSnapRetryMs := MonoMs + 60000;
+  FSnapRetryMs := MonoMs + SnapRetryMs;
   if Tag = SNAP_BACKUP then
     FBackupInFlight := False;
   if Tag = SNAP_RESTORED then
@@ -3326,6 +3547,7 @@ begin
           FBackupInFlight := False;
         if R.Ok then
         begin
+          FDiskBehind := False;
           case R.Tag of
             SNAP_BACKUP, SNAP_MANUAL, SNAP_PREOP:
               begin
@@ -3437,12 +3659,14 @@ begin
           for SaveIndex := 0 to High(SaveRequests) do
             SaveRequests[SaveIndex].Failed := True;
         WriteServer('[ZitroStats] storage: ' + R.Message);
+        if (R.Kind = sjAppend) and (FPrimary = nil) then
+          FDiskBehind := True;
         { a journal that cannot be written holds no change until the next snapshot, so write one
           now, at most one attempt per minute }
         if (R.Kind = sjAppend) and not FReadOnly and (Writer <> nil) and not DB.SnapshotActive and
            (MonoMs >= FSnapRetryMs) then
         begin
-          FSnapRetryMs := MonoMs + 60000;
+          FSnapRetryMs := MonoMs + SnapRetryMs;
           WriteServer('[ZitroStats] the journal failed, writing a full snapshot instead.');
           StartSnapshot(SNAP_ROUTINE, '');
         end;

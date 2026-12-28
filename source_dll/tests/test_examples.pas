@@ -3,8 +3,8 @@ program test_examples;
 { Every file of Example-configs holds the settings its kind of server changes: the library reads each
   one without a single warning, each has the values that server needs, and everything else stays as
   built in. The settings that settings.example.ini only shows (;Key = value) say the built-in values.
-  Run from source_dll/build/test like the other tests (the script folder is three levels up), or give
-  the folder that holds settings.example.ini and Example-configs:
+  The folder that holds settings.example.ini and Example-configs is the one three levels above the
+  program (built in source_dll/build/test), or the one given:
     test_examples [<script folder>] }
 
 {$mode objfpc}{$H+}

@@ -49,7 +49,7 @@ $fail = static function (string $line, int $code = 1): void {
 };
 
 $file = (string) ($opts['config'] ?? getenv('ZS_AF_WORKER_CONFIG') ?: '');
-if ($file === '') $fail('No settings: set ZS_AF_WORKER_CONFIG or --config to the worker\'s file (install.py web --antifake-worker writes it).', 2);
+if ($file === '') $fail('No settings: set ZS_AF_WORKER_CONFIG or --config to the worker\'s file (install.py web --antifake-worker or install.py antifake --antifake-worker-config writes it).', 2);
 try {
     $cfg = af_read_config($file);
 } catch (Throwable $e) {
@@ -120,6 +120,7 @@ if (isset($opts['verify'])) {
         $fail('verify: ' . af_error_text($e));
     }
     echo 'accounts checked: ', $r['accounts'], "\n", 'differences: ', $r['differences'], "\n";
+    if ($r['changed']) echo 'accounts written since the last pass, not compared: ', $r['changed'], "\n";
     foreach ($r['tables'] as $t => $n) echo "  $t: $n\n";
     foreach (['live', 'day_sums', 'totals'] as $k) echo "  archive $k: ", $r['archive'][$k], "\n";
     if ($r['ids']) echo 'accounts (id): ', implode(' ', $r['ids']), "\n";
@@ -209,6 +210,15 @@ do {
         // a single pass (--once, a timer) tells it on the error output whatever --quiet says, and ends with 3 below
         if ($loop) $say('the source cannot be read: ' . $r['status']);
         else fwrite(STDERR, '[' . gmdate('Y-m-d H:i:s') . ' UTC] the source cannot be read: ' . $r['status'] . "\n");
+        if ($loop && $r['status'] === 'down') {
+            // perhaps only this connection was closed: the next pass takes a new one. The worker stays up either way, so
+            // the panel says that the source is down, not the worker
+            try {
+                $w->src = $reader($cfg['reader']);
+            } catch (Throwable $e) {
+                // down indeed
+            }
+        }
     } elseif ($r['accounts'] + $r['failed'] + $r['geo'] + $r['verdicts'] > 0 || !$loop) {
         $say(sprintf('accounts %d, failed %d, places %d, decisions %d, rows written %d', $r['accounts'], $r['failed'], $r['geo'], $r['verdicts'], $r['writes']));
     }

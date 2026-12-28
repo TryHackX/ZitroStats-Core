@@ -88,6 +88,14 @@ type
     BackupDays: LongInt;
     RestoreOnDamage: Boolean;
 
+    { why nothing may be saved with this file, '' = it may: the file cannot be read, or its [MySQL] leaves it open
+      where the statistics belong. Counts at the start of the server only }
+    NoSave: AnsiString;
+    { the Engine or ServerID that is none, '' = both are right (or the number is not needed): a mirror makes no copy
+      then, and /zs_reload keeps the running [MySQL] (KeepMySQL) }
+    MySQLWrong: AnsiString;
+    { [Mail] Method = website is switched on in the file, but stopped with the copy that MySQLWrong stopped }
+    MailWaits: Boolean;
     { [MySQL] Engine: local (files only), mirror (files, and a copy in MySQL for websites and for
       the Shared switches) or mysql (one database for every server, zs_sqldb). MySQLEnabled is
       the mirror. }
@@ -616,16 +624,23 @@ function CLR_RANK_LINE: LongInt;
 
 procedure ApplyPalette(const C: TZSConfig);
 
+{ False: the file is missing (the defaults are used) or cannot be read (NoSave). Objects of Warnings holds the number
+  of the line a warning is about, nil = no single line }
 function LoadConfigFile(const Path: AnsiString; var C: TZSConfig; Warnings: TStrings): Boolean;
+{ a warning with the number of its line }
+function WarningText(Warnings: TStrings; Index: LongInt): AnsiString;
+{ a value without the comment behind it: a ; after a blank, or as its first character }
+function BeforeComment(const S: AnsiString): AnsiString;
 { /zs_reload: a limit the new file has wrong keeps the value in effect before }
 procedure KeepLimits(const Old: TZSConfig; var New: TZSConfig);
+{ /zs_reload with MySQLWrong: the running [MySQL] stays as a whole }
+procedure KeepMySQL(const Old: TZSConfig; var New: TZSConfig);
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
 { a number of the server's own soldat.ini (in the server's folder, any section), Default when it is
   not there or not a number, else kept within Lo..Hi }
 function SoldatIniInt(const Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
 { the same for another file of the server's folder (server.ini) }
 function ServerIniInt(const FileName, Key: AnsiString; Default, Lo, Hi: LongInt): LongInt;
-function ParseColor(const S: AnsiString; Default: LongInt): LongInt;
 { the MVC_* bit of a command switch of [MapVote] (a key in lower case), 0 = no such switch }
 function MapVoteCommandSwitch(const Key: AnsiString): LongInt;
 { a message of [Sprees] as the players read it: each %s takes the next of Names (one that is left
@@ -656,6 +671,53 @@ begin
     New.ClimbDemoKeepDays := Old.ClimbDemoKeepDays;
   if zlReplayKeep in New.LimitBad then
     New.ClimbReplayKeepDays := Old.ClimbReplayKeepDays;
+end;
+
+procedure KeepMySQL(const Old: TZSConfig; var New: TZSConfig);
+begin
+  if New.MailWaits then
+    New.MailEnabled := Old.MySQLEnabled;
+  New.MailWaits := False;
+  New.NoSave := Old.NoSave;
+  New.MySQLWrong := Old.MySQLWrong;
+  New.MySQLEngine := Old.MySQLEngine;
+  New.MySQLEngineGiven := Old.MySQLEngineGiven;
+  New.MySQLSyncSeconds := Old.MySQLSyncSeconds;
+  New.MySQLEnabled := Old.MySQLEnabled;
+  New.MySQLHost := Old.MySQLHost;
+  New.MySQLPort := Old.MySQLPort;
+  New.MySQLDatabase := Old.MySQLDatabase;
+  New.MySQLUser := Old.MySQLUser;
+  New.MySQLPassword := Old.MySQLPassword;
+  New.MySQLServerPublicKey := Old.MySQLServerPublicKey;
+  New.MySQLServerID := Old.MySQLServerID;
+  New.MySQLMirrorSeconds := Old.MySQLMirrorSeconds;
+  New.MySQLFullJson := Old.MySQLFullJson;
+  New.MySQLWebsiteTables := Old.MySQLWebsiteTables;
+  New.MySQLShareProfiles := Old.MySQLShareProfiles;
+  New.MySQLShareRankings := Old.MySQLShareRankings;
+  New.MySQLShareMaps := Old.MySQLShareMaps;
+  New.MySQLShareWeapons := Old.MySQLShareWeapons;
+  New.MySQLShareServer := Old.MySQLShareServer;
+  New.WebLiveChat := Old.WebLiveChat;
+  New.WebLiveChatLines := Old.WebLiveChatLines;
+end;
+
+function WarningText(Warnings: TStrings; Index: LongInt): AnsiString;
+begin
+  Result := Warnings[Index];
+  if Warnings.Objects[Index] <> nil then
+    Result := Result + Format(' (line %d)', [PtrInt(Warnings.Objects[Index])]);
+end;
+
+function BeforeComment(const S: AnsiString): AnsiString;
+var
+  k: LongInt;
+begin
+  for k := 1 to Length(S) do
+    if (S[k] = ';') and ((k = 1) or (S[k - 1] in [' ', #9])) then
+      Exit(Trim(Copy(S, 1, k - 1)));
+  Result := S;
 end;
 
 function ResolvePath(const ServerRelative: AnsiString): AnsiString;
@@ -704,17 +766,6 @@ begin
   finally
     L.Free;
   end;
-end;
-
-function ParseColor(const S: AnsiString; Default: LongInt): LongInt;
-var
-  T: AnsiString;
-begin
-  T := Trim(S);
-  if T = '' then Exit(Default);
-  if T[1] = '#' then T := '$' + Copy(T, 2, MaxInt);
-  if (Length(T) > 2) and (LowerCase(Copy(T, 1, 2)) = '0x') then T := '$' + Copy(T, 3, MaxInt);
-  Result := StrToIntDef(T, Default) and $FFFFFF;
 end;
 
 function MapVoteCommandSwitch(const Key: AnsiString): LongInt;
@@ -821,6 +872,7 @@ end;
 
 procedure SetConfigDefaults(var C: TZSConfig);
 begin
+  C := Default(TZSConfig);
   C.DataPath := 'nickreg/';
   C.LogPath := 'logs/zitrostats/';
   C.ShortVisitDays := 0;
@@ -1174,6 +1226,7 @@ begin
   C.MapVoteMapsFolder := '';
   C.MapVoteRescanMinutes := 5;
   C.MapVoteRestorePercent := 60;
+  C.MapVoteShuffle := False;
   C.MapVoteCommands := MVC_ALL;
 
   C.LeaguesEnabled := False;
@@ -1468,26 +1521,55 @@ begin
   end;
 end;
 
+{ the file begins with the mark of a Unicode encoding: its letters outside ASCII are not read as SourceCodepage }
+function HasBom(const Path: AnsiString): Boolean;
+var
+  F: TFileStream;
+  B: array[0..2] of Byte;
+begin
+  FillChar(B, SizeOf(B), 0);
+  try
+    F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+    try
+      F.Read(B, SizeOf(B));
+    finally
+      F.Free;
+    end;
+  except
+    Exit(False);
+  end;
+  Result := ((B[0] = $EF) and (B[1] = $BB) and (B[2] = $BF)) or ((B[0] = $FF) and (B[1] = $FE)) or
+    ((B[0] = $FE) and (B[1] = $FF));
+end;
+
 function LoadConfigFile(const Path: AnsiString; var C: TZSConfig; Warnings: TStrings): Boolean;
 var
   L: TStringList;
-  i, Eq, n, TierIdx: LongInt;
+  i, Eq, n, TierIdx, LineNo: LongInt;
   Line, Section, Key, Val: AnsiString;
   Parts: TStringArray;
-  FirstTier, SectionWarned: Boolean;
+  FirstTier, SectionWarned, LettersSeen: Boolean;
   DotFS: TFormatSettings;
   FirstSpree: Boolean;
   SpreeSeen: array[1..MAX_SPREE_LEVELS] of Boolean;
   SpreeNo: LongInt;
-  V: AnsiString;
+  V, EngineWrong, ServerWrong: AnsiString;
+  Multipliers: array of LongInt;
 
   procedure Warn(const Msg: AnsiString);
   begin
-    if Warnings <> nil then Warnings.Add(Msg);
+    if Warnings <> nil then Warnings.AddObject(Msg, TObject(PtrInt(LineNo)));
+  end;
+
+  { for a number, a switch, a colour, a word to choose; in a text, a path or a password a ; belongs to the value }
+  procedure CutComment;
+  begin
+    Val := BeforeComment(Val);
   end;
 
   function IntVal(Def, Lo, Hi: LongInt): LongInt;
   begin
+    CutComment;
     if not TryStrToInt(Trim(Val), Result) then
     begin
       Warn(Format('[%s] %s=%s is not a whole number, using %d', [Section, Key, Val, Def]));
@@ -1500,32 +1582,37 @@ var
     end;
   end;
 
-  { a colour written as RRGGBB, with or without a #, a $ or a 0x in front }
-  function ColVal(Def: LongInt): LongInt;
+  { a colour written as RRGGBB, with or without a #, a $ or a 0x in front; AARRGGBB, as scripts write it, without the
+    AA. Plain digits that are not six are the colour as a decimal number }
+  function ColorOf(const S: AnsiString; Def: LongInt): LongInt;
   var
     T: AnsiString;
     N: Int64;
   begin
     Result := Def;
-    T := Trim(Val);
+    T := Trim(S);
     if T = '' then
       Exit;
-    if Copy(T, 1, 1) = '#' then
+    if T[1] in ['#', '$'] then
       Delete(T, 1, 1)
     else if LowerCase(Copy(T, 1, 2)) = '0x' then
       Delete(T, 1, 2)
-    else if Copy(T, 1, 1) = '$' then
-      Delete(T, 1, 1);
-    if (not TryStrToInt64('$' + T, N)) or (N < 0) or (N > $FFFFFF) then
-    begin
-      Warn(Format('[%s] %s=%s is not a colour like RRGGBB, using the built-in one', [Section, Key, Val]));
-      Exit;
-    end;
-    Result := LongInt(N);
+    else if (Length(T) <> 6) and TryStrToInt64(T, N) and (N >= 0) and (N <= $FFFFFF) then
+      Exit(LongInt(N));
+    if TryStrToInt64('$' + T, N) and (N >= 0) and ((N <= $FFFFFF) or (Length(T) = 8)) then
+      Exit(LongInt(N and $FFFFFF));
+    Warn(Format('[%s] %s=%s is not a colour like RRGGBB, using %.6x', [Section, Key, S, Def]));
+  end;
+
+  function ColVal(Def: LongInt): LongInt;
+  begin
+    CutComment;
+    Result := ColorOf(Val, Def);
   end;
 
   function FltVal(Def, Lo, Hi: Double): Double;
   begin
+    CutComment;
     Result := FloatDef(Val, NaN);
     if IsNan(Result) then
     begin
@@ -1539,11 +1626,16 @@ var
     end;
   end;
 
-  function BoolVal: Boolean;
+  { Keep: the value that stays when the line has none }
+  function BoolVal(Keep: Boolean): Boolean;
   begin
+    CutComment;
     Result := IsTrue(Val);
     if not Result and not IsFalse(Val) then
-      Warn(Format('[%s] %s=%s is not 1/0, true/false, yes/no or on/off, using 0', [Section, Key, Val]));
+    begin
+      Warn(Format('[%s] %s=%s is not 1/0, true/false, yes/no or on/off, using %d', [Section, Key, Val, Ord(Keep)]));
+      Result := Keep;
+    end;
   end;
 
   { the code pages CpToUtf8 knows; any other number reads the names as Latin-1 }
@@ -1560,6 +1652,7 @@ var
     k: Integer;
     V: AnsiString;
   begin
+    CutComment;
     V := LowerCase(Trim(Val));
     for k := 0 to High(Allowed) do
       if V = Allowed[k] then Exit(V);
@@ -1573,6 +1666,7 @@ var
     k: Integer;
     W: TStringArray;
   begin
+    CutComment;
     Result := '';
     W := SplitWords(StringReplace(StringReplace(Val, ',', ' ', [rfReplaceAll]), '#', ' ', [rfReplaceAll]));
     for k := 0 to High(W) do
@@ -1607,12 +1701,45 @@ var
     instead of a default or a clamped value that may delete more than the file asked for }
   function LimitVal(Lo, Hi: LongInt; Which: TZSLimit): LongInt;
   begin
+    CutComment;
     if TryStrToInt(Trim(Val), Result) and (Result >= Lo) and (Result <= Hi) then
       Exit;
     Warn(Format('[%s] %s=%s is not a whole number %d..%d: nothing is deleted by it until it is fixed ' +
       '(/zs_reload keeps the value in effect before)', [Section, Key, Val, Lo, Hi]));
     LimitWrong(Which);
     Result := 0;
+  end;
+
+  { [Leagues] Percents: whole numbers from 1 to 100, none smaller than the one before }
+  function PercentsRight: Boolean;
+  var
+    W: TStringArray;
+    k, Last: LongInt;
+  begin
+    W := SplitWords(StringReplace(StringReplace(StringReplace(Val, ',', ' ', [rfReplaceAll]), ';', ' ',
+      [rfReplaceAll]), '%', ' ', [rfReplaceAll]));
+    Result := Length(W) > 0;
+    Last := 1;
+    for k := 0 to High(W) do
+    begin
+      Result := Result and (StrToIntDef(W[k], 0) >= Last) and (StrToIntDef(W[k], 0) <= 100);
+      Last := StrToIntDef(W[k], 0);
+    end;
+  end;
+
+  { a limit of a line of [Ranks]; an empty or missing field leaves V as it is, False = it is no number }
+  function TierLimit(No: LongInt; var V: Single): Boolean;
+  var
+    D: Double;
+  begin
+    if (No > High(Parts)) or (Trim(Parts[No]) = '') then
+      Exit(True);
+    D := FloatDef(Parts[No], NaN);
+    Result := not IsNan(D);
+    if Result then
+      V := D
+    else
+      Warn(Format('[%s] %s: %s is not a number, the rank is left out', [Section, Key, Trim(Parts[No])]));
   end;
 
   { [Sprees] LevelN = <kills>, <name>, <style>, <message>: the message is the rest of the line, commas
@@ -1727,6 +1854,12 @@ begin
   C.FightLogPaused := False;
   C.LimitBad := [];
   C.LimitErrors := '';
+  C.NoSave := '';
+  C.MySQLWrong := '';
+  C.MailWaits := False;
+  EngineWrong := '';
+  ServerWrong := '';
+  LineNo := 0;
   DotFS := DefaultFormatSettings;
   DotFS.DecimalSeparator := '.';
   if not FileExists(Path) then
@@ -1742,26 +1875,46 @@ begin
       on E: Exception do
       begin
         Warn('Cannot read ' + Path + ': ' + E.Message);
+        C.NoSave := 'settings.ini cannot be read';
         Exit;
       end;
     end;
     Section := '';
     SectionWarned := False;
+    LettersSeen := False;
     FirstTier := True;
     FirstSpree := True;
     FillChar(SpreeSeen, SizeOf(SpreeSeen), 0);
     for i := 0 to L.Count - 1 do
     begin
+      LineNo := i + 1;
       Line := Trim(L[i]);
       if (Line = '') or (Line[1] in [';', '#']) then Continue;
+      if Line[1] = '[' then
+        Line := BeforeComment(Line);
       if (Line[1] = '[') and (Line[Length(Line)] = ']') then
       begin
         Section := LowerCase(Trim(Copy(Line, 2, Length(Line) - 2)));
         SectionWarned := False;
         Continue;
       end;
+      if not LettersSeen then
+        for n := 1 to Length(Line) do
+          if Line[n] > #127 then
+          begin
+            LettersSeen := True;
+            if HasBom(Path) then
+              Warn('the file begins with a byte order mark: letters outside ASCII may be read wrong, save it without ' +
+                'the mark in the code page of SourceCodepage');
+            Break;
+          end;
       Eq := Pos('=', Line);
-      if Eq <= 0 then Continue;
+      if Eq <= 0 then
+      begin
+        { its text is not shown: it may be a piece of a password }
+        Warn('a line without = is ignored');
+        Continue;
+      end;
       Key := LowerCase(Trim(Copy(Line, 1, Eq - 1)));
       Val := Trim(Copy(Line, Eq + 1, MaxInt));
 
@@ -1789,10 +1942,11 @@ begin
         else if Key = 'autobackupdays' then C.AutoBackupDays := IntVal(14, 0, 365)
         else if Key = 'backupkeep' then C.BackupKeep := LimitVal(1, 1000, zlBackupKeep)
         else if Key = 'backupdays' then C.BackupDays := LimitVal(0, 3650, zlBackupDays)
-        else if Key = 'restoreondamage' then C.RestoreOnDamage := BoolVal
+        else if Key = 'restoreondamage' then C.RestoreOnDamage := BoolVal(C.RestoreOnDamage)
         else if Key = 'type' then
         begin
           { the switch of 4.x: file or mysql }
+          CutComment;
           if (LowerCase(Val) = 'mysql') and not C.MySQLEngineGiven then
             C.MySQLEngine := MYSQL_MIRROR
           else if (LowerCase(Val) <> 'mysql') and (LowerCase(Val) <> 'file') then
@@ -1807,11 +1961,12 @@ begin
         begin
           { the older switch: on is the mirror, unless Engine says otherwise }
           if not C.MySQLEngineGiven then
-            if BoolVal then C.MySQLEngine := MYSQL_MIRROR else C.MySQLEngine := MYSQL_LOCAL;
+            if BoolVal(C.MySQLEngine = MYSQL_MIRROR) then C.MySQLEngine := MYSQL_MIRROR else C.MySQLEngine := MYSQL_LOCAL;
         end
         else if Key = 'engine' then
         begin
-          { a value that is none of them leaves the older Enabled switch in charge }
+          CutComment;
+          { beside a value that is none of them the older Enabled = 1 counts, else nothing is saved }
           if (LowerCase(Val) = 'mirror') then C.MySQLEngine := MYSQL_MIRROR
           else if LowerCase(Val) = 'mysql-primary' then C.MySQLEngine := MYSQL_PRIMARY
           else if (LowerCase(Val) = 'mysql') or (LowerCase(Val) = 'shared') then C.MySQLEngine := MYSQL_SHARED
@@ -1819,7 +1974,8 @@ begin
             C.MySQLEngine := MYSQL_LOCAL
           else
           begin
-            Warn(Format('[%s] %s=%s is not local, mirror, mysql or mysql-primary and is ignored', [Section, Key, Val]));
+            EngineWrong := Format('[MySQL] Engine = %s is not local, mirror, mysql or mysql-primary', [Val]);
+            Warn(EngineWrong);
             Continue;
           end;
           C.MySQLEngineGiven := True;
@@ -1831,17 +1987,30 @@ begin
         else if Key = 'user' then C.MySQLUser := Val
         else if Key = 'password' then C.MySQLPassword := Val
         else if Key = 'serverpublickey' then C.MySQLServerPublicKey := Val
-        else if Key = 'serverid' then C.MySQLServerID := IntVal(1, 1, 65535)
+        else if Key = 'serverid' then
+        begin
+          CutComment;
+          if TryStrToInt(Val, n) and (n >= 1) and (n <= 65535) then
+          begin
+            C.MySQLServerID := n;
+            ServerWrong := '';
+          end
+          else
+          begin
+            ServerWrong := Format('[MySQL] ServerID = %s is not a number from 1 to 65535', [Val]);
+            Warn(ServerWrong);
+          end;
+        end
         else if Key = 'mirrorintervalseconds' then C.MySQLMirrorSeconds := IntVal(60, 5, 3600)
-        else if Key = 'fulljson' then C.MySQLFullJson := BoolVal
-        else if Key = 'websitetables' then C.MySQLWebsiteTables := BoolVal
-        else if Key = 'weblivechat' then C.WebLiveChat := BoolVal
+        else if Key = 'fulljson' then C.MySQLFullJson := BoolVal(C.MySQLFullJson)
+        else if Key = 'websitetables' then C.MySQLWebsiteTables := BoolVal(C.MySQLWebsiteTables)
+        else if Key = 'weblivechat' then C.WebLiveChat := BoolVal(C.WebLiveChat)
         else if Key = 'weblivechatlines' then C.WebLiveChatLines := IntVal(20, 1, 50)
-        else if (Key = 'sharedprofiles') or (Key = 'sharedstats') then C.MySQLShareProfiles := BoolVal
-        else if Key = 'sharedrankings' then C.MySQLShareRankings := BoolVal
-        else if Key = 'sharedmaps' then C.MySQLShareMaps := BoolVal
-        else if Key = 'sharedweapons' then C.MySQLShareWeapons := BoolVal
-        else if Key = 'sharedserver' then C.MySQLShareServer := BoolVal
+        else if (Key = 'sharedprofiles') or (Key = 'sharedstats') then C.MySQLShareProfiles := BoolVal(C.MySQLShareProfiles)
+        else if Key = 'sharedrankings' then C.MySQLShareRankings := BoolVal(C.MySQLShareRankings)
+        else if Key = 'sharedmaps' then C.MySQLShareMaps := BoolVal(C.MySQLShareMaps)
+        else if Key = 'sharedweapons' then C.MySQLShareWeapons := BoolVal(C.MySQLShareWeapons)
+        else if Key = 'sharedserver' then C.MySQLShareServer := BoolVal(C.MySQLShareServer)
         else Unknown;
       end
       else if Section = 'colors' then
@@ -1869,29 +2038,29 @@ begin
       end
       else if Section = 'debug' then
       begin
-        if Key = 'raycastlog' then C.DebugRayCast := BoolVal
+        if Key = 'raycastlog' then C.DebugRayCast := BoolVal(C.DebugRayCast)
         else Unknown;
       end
       else if Section = 'bridges' then
       begin
-        if Key = 'serverhook' then C.BridgeHook := BoolVal
-        else if Key = 'memoryreads' then C.BridgeMemory := BoolVal
-        else if Key = 'mapgeometry' then C.BridgeGeometry := BoolVal
-        else if Key = 'timerresolution' then C.BridgeTimer := BoolVal
+        if Key = 'serverhook' then C.BridgeHook := BoolVal(C.BridgeHook)
+        else if Key = 'memoryreads' then C.BridgeMemory := BoolVal(C.BridgeMemory)
+        else if Key = 'mapgeometry' then C.BridgeGeometry := BoolVal(C.BridgeGeometry)
+        else if Key = 'timerresolution' then C.BridgeTimer := BoolVal(C.BridgeTimer)
         else Unknown;
       end
       else if Section = 'climb' then
       begin
-        if Key = 'enabled' then C.ClimbEnabled := BoolVal
+        if Key = 'enabled' then C.ClimbEnabled := BoolVal(C.ClimbEnabled)
         else if Key = 'team' then C.ClimbTeam := IntVal(1, 0, 4)
         else if Key = 'resetmethod' then C.ClimbResetKill := OneOf('rejoin', ['rejoin', 'kill']) = 'kill'
-        else if Key = 'fixedstart' then C.ClimbFixedStart := BoolVal
+        else if Key = 'fixedstart' then C.ClimbFixedStart := BoolVal(C.ClimbFixedStart)
         else if Key = 'scorelimit' then C.ClimbScoreLimit := IntVal(99, -1, 255)
         else if Key = 'respawnticks' then C.ClimbRespawnTicks := IntVal(-1, -1, 3600)
-        else if Key = 'countcombatstats' then C.ClimbCountCombat := BoolVal
-        else if Key = 'advanceonpurecap' then C.ClimbAdvanceOnCap := BoolVal
+        else if Key = 'countcombatstats' then C.ClimbCountCombat := BoolVal(C.ClimbCountCombat)
+        else if Key = 'advanceonpurecap' then C.ClimbAdvanceOnCap := BoolVal(C.ClimbAdvanceOnCap)
         else if Key = 'advancedelayseconds' then C.ClimbAdvanceDelay := IntVal(5, 0, 120)
-        else if Key = 'respawnoncapture' then C.ClimbRespawnOnCap := BoolVal
+        else if Key = 'respawnoncapture' then C.ClimbRespawnOnCap := BoolVal(C.ClimbRespawnOnCap)
         else if Key = 'advanceminmapseconds' then C.ClimbAdvanceMinMap := IntVal(0, 0, 7200)
         else if Key = 'welcomemaps' then C.ClimbWelcomeMaps := Trim(SanitizeText(Val, 500))
         else if Key = 'welcomeafterminutes' then C.ClimbWelcomeMinutes := IntVal(5, 0, 1440)
@@ -1929,31 +2098,34 @@ begin
         end
         else if Key = 'reviewimprovepercent' then C.ClimbReviewImprove := IntVal(10, 0, 90)
         else if Key = 'maxsteppixels' then C.ClimbMaxStep := IntVal(60, 0, 10000)
-        else if Key = 'boostgrenadekits' then C.ClimbBoostGrenadeKits := BoolVal
-        else if Key = 'recordreplays' then C.ClimbRecordReplays := BoolVal
+        else if Key = 'boostgrenadekits' then C.ClimbBoostGrenadeKits := BoolVal(C.ClimbBoostGrenadeKits)
+        else if Key = 'recordreplays' then C.ClimbRecordReplays := BoolVal(C.ClimbRecordReplays)
         else if Key = 'replaypath' then C.ClimbReplayPath := Val
         else if Key = 'replaykeepdays' then C.ClimbReplayKeepDays := LimitVal(0, 3650, zlReplayKeep)
         else if Key = 'replaymaxminutes' then C.ClimbReplayMinutes := IntVal(30, 1, 180)
-        else if Key = 'jsonexport' then C.ClimbJsonExport := BoolVal
-        else if Key = 'weblivemotion' then C.ClimbWebMotion := BoolVal
+        else if Key = 'jsonexport' then C.ClimbJsonExport := BoolVal(C.ClimbJsonExport)
+        else if Key = 'weblivemotion' then C.ClimbWebMotion := BoolVal(C.ClimbWebMotion)
         else if Key = 'jsonpath' then C.ClimbJsonPath := Val
         else if Key = 'jsontop' then C.ClimbJsonTop := IntVal(10, 1, 1000)
         else if Key = 'tierbase' then
         begin
+          CutComment;
           if not NumberList(Val, C.ClimbTierBase, 0, 100000) then
             Warn('[climb] TierBase=' + Val + ': six whole numbers are needed, the default is used');
         end
         else if Key = 'timeexponent' then C.ClimbTimeExp := FltVal(2, 0.1, 10)
         else if Key = 'rankbonus' then
         begin
+          CutComment;
           if not NumberList(Val, C.ClimbRankBonus, 0, 1000) then
             Warn('[climb] RankBonus=' + Val + ': four whole numbers are needed, the default is used');
         end
         else if Key = 'rankbonusminfinishers' then C.ClimbBonusMin := IntVal(5, 1, 1000)
         else if Key = 'savepointspercent' then C.ClimbSavePct := IntVal(30, 0, 100)
-        else if Key = 'autotier' then C.ClimbAutoTier := BoolVal
+        else if Key = 'autotier' then C.ClimbAutoTier := BoolVal(C.ClimbAutoTier)
         else if Key = 'rankedmaps' then
         begin
+          CutComment;
           if SameText(Val, 'marked') then
             C.ClimbRankedMarked := True
           else if SameText(Val, 'all') then
@@ -1969,7 +2141,7 @@ begin
         else if Key = 'trailpoints' then C.ClimbTrailPoints := IntVal(40, 4, 60)
         else if Key = 'trailseconds' then C.ClimbTrailSeconds := IntVal(60, 10, 600)
         else if Key = 'worldtextlayer' then C.ClimbWtLayer := IntVal(200, 1, 200)
-        else if Key = 'tele' then C.ClimbTele := BoolVal
+        else if Key = 'tele' then C.ClimbTele := BoolVal(C.ClimbTele)
         else if Key = 'telekey' then C.ClimbTeleKey := OneOf('changeweapon', ['throw', 'changeweapon', 'flagthrow'])
         else if Key = 'telewindowticks' then C.ClimbTeleWindow := IntVal(30, 5, 120)
         else if Key = 'teleretryticks' then C.ClimbTeleRetryTicks := IntVal(8, 2, 40)
@@ -1981,11 +2153,12 @@ begin
         else if Key = 'telecmdseconds' then C.ClimbTeleCmdSeconds := IntVal(5, 0, 60)
         else if Key = 'replaybots' then C.ClimbReplayBots := IntVal(2, 0, 2)
         else if Key = 'replayidleseconds' then C.ClimbReplayIdleSeconds := IntVal(600, 10, 86400)
-        else if Key = 'ghost' then C.ClimbGhost := BoolVal
-        else if Key = 'mysqltables' then C.ClimbMySQL := BoolVal
-        else if Key = 'replaystomysql' then C.ClimbReplaysSql := BoolVal
+        else if Key = 'ghost' then C.ClimbGhost := BoolVal(C.ClimbGhost)
+        else if Key = 'mysqltables' then C.ClimbMySQL := BoolVal(C.ClimbMySQL)
+        else if Key = 'replaystomysql' then C.ClimbReplaysSql := BoolVal(C.ClimbReplaysSql)
         else if Key = 'reviewsource' then
         begin
+          CutComment;
           V := LowerCase(Val);
           if V = 'web' then C.ClimbReviewSource := 1
           else if V = 'both' then C.ClimbReviewSource := 2
@@ -1996,11 +2169,11 @@ begin
               Warn('[climb] ReviewSource=' + Val + ': game, web or both - game is used');
           end;
         end
-        else if Key = 'linkserverdemos' then C.ClimbDemos := BoolVal
+        else if Key = 'linkserverdemos' then C.ClimbDemos := BoolVal(C.ClimbDemos)
         else if Key = 'demopath' then C.ClimbDemoPath := Val
         else if Key = 'demokeepdays' then C.ClimbDemoKeepDays := LimitVal(0, 3650, zlDemoKeep)
         else if Key = 'rundemopath' then C.ClimbRunDemoPath := Val
-        else if Key = 'deletedemoswithoutruns' then C.ClimbDemoDropUnused := BoolVal
+        else if Key = 'deletedemoswithoutruns' then C.ClimbDemoDropUnused := BoolVal(C.ClimbDemoDropUnused)
         else if Key = 'announcefinishes' then
         begin
           V := OneOf('all', ['all', 'records', 'none']);
@@ -2014,20 +2187,20 @@ begin
         else if Key = 'timerx' then C.ClimbTimerX := IntVal(20, 0, 4000)
         else if Key = 'timery' then C.ClimbTimerY := IntVal(412, 0, 4000)
         else if Key = 'timerscale' then C.ClimbTimerScale := FltVal(0.045, 0.005, 1)
-        else if Key = 'timercolor' then C.ClimbTimerColor := ParseColor(Val, $FFFFFF)
-        else if Key = 'timerahead' then C.ClimbTintAhead := ParseColor(Val, $55FF55)
-        else if Key = 'timerbehind' then C.ClimbTintBehind := ParseColor(Val, $FF5555)
-        else if Key = 'notes' then C.ClimbNotes := BoolVal
+        else if Key = 'timercolor' then C.ClimbTimerColor := ColVal($FFFFFF)
+        else if Key = 'timerahead' then C.ClimbTintAhead := ColVal($55FF55)
+        else if Key = 'timerbehind' then C.ClimbTintBehind := ColVal($FF5555)
+        else if Key = 'notes' then C.ClimbNotes := BoolVal(C.ClimbNotes)
         else if Key = 'notelayer' then C.ClimbNoteLayer := IntVal(17, 0, 253)
         else if Key = 'notey' then C.ClimbNoteY := IntVal(150, 0, 480)
         else if Key = 'notescale' then C.ClimbNoteScale := FltVal(0.07, 0.01, 1)
         else if Key = 'noteseconds' then C.ClimbNoteSeconds := IntVal(3, 1, 30)
-        else if Key = 'spawnhint' then C.ClimbSpawnHint := BoolVal
+        else if Key = 'spawnhint' then C.ClimbSpawnHint := BoolVal(C.ClimbSpawnHint)
         else if Key = 'racescale' then C.ClimbRaceScale := FltVal(0.12, 0.02, 1)
-        else if Key = 'racecolorwr' then C.ClimbRaceColorWR := ParseColor(Val, $FF00FF)
-        else if Key = 'racecolorpb' then C.ClimbRaceColorPB := ParseColor(Val, $00FFFF)
-        else if Key = 'trailcolorwr' then C.ClimbTrailColorWR := ParseColor(Val, $FF66FF)
-        else if Key = 'trailcolorpb' then C.ClimbTrailColorPB := ParseColor(Val, $66FFFF)
+        else if Key = 'racecolorwr' then C.ClimbRaceColorWR := ColVal($FF00FF)
+        else if Key = 'racecolorpb' then C.ClimbRaceColorPB := ColVal($00FFFF)
+        else if Key = 'trailcolorwr' then C.ClimbTrailColorWR := ColVal($FF66FF)
+        else if Key = 'trailcolorpb' then C.ClimbTrailColorPB := ColVal($66FFFF)
         else Unknown;
       end
       else if Section = 'mmr' then
@@ -2039,11 +2212,11 @@ begin
       end
       else if Section = 'balance' then
       begin
-        if Key = 'enabled' then C.BalanceEnabled := BoolVal
+        if Key = 'enabled' then C.BalanceEnabled := BoolVal(C.BalanceEnabled)
         else if Key = 'method' then C.BalanceMethod := OneOf('blend', ['blend', 'global', 'map'])
         else if Key = 'skill' then C.BalanceSkill := OneOf('mmr', ['mmr', 'glicko2', 'openskill', 'points'])
         else if Key = 'minplayers' then C.BalanceMinPlayers := IntVal(4, 2, 32)
-        else if Key = 'assignjoins' then C.BalanceAssignJoins := BoolVal
+        else if Key = 'assignjoins' then C.BalanceAssignJoins := BoolVal(C.BalanceAssignJoins)
         else if Key = 'jointolerance' then C.BalanceJoinTolerance := FltVal(3, 0, 50)
         else if Key = 'joinreviewseconds' then C.BalanceJoinReviewSeconds := IntVal(15, 0, 120)
         else if Key = 'threshold' then C.BalanceThreshold := FltVal(60, 51, 95)
@@ -2056,9 +2229,9 @@ begin
         else if Key = 'maxcountdiff' then C.BalanceMaxCountDiff := IntVal(1, 1, 8)
         else if Key = 'leavegraceseconds' then C.BalanceLeaveGraceSeconds := IntVal(20, 0, 600)
         else if Key = 'mintimeleftseconds' then C.BalanceMinTimeLeftSeconds := IntVal(90, 0, 3600)
-        else if Key = 'moveondeath' then C.BalanceMoveOnDeath := BoolVal
+        else if Key = 'moveondeath' then C.BalanceMoveOnDeath := BoolVal(C.BalanceMoveOnDeath)
         else if Key = 'pendingmaxseconds' then C.BalancePendingMaxSeconds := IntVal(20, 0, 600)
-        else if Key = 'protecttop' then C.BalanceProtectTop := BoolVal
+        else if Key = 'protecttop' then C.BalanceProtectTop := BoolVal(C.BalanceProtectTop)
         else if Key = 'lockminutes' then C.BalanceLockMinutes := FltVal(3, 0, 120)
         else if Key = 'immunityminutes' then C.BalanceImmunityMinutes := FltVal(15, 0, 600)
         else if Key = 'rejoinmemoryminutes' then C.BalanceRejoinMemoryMinutes := FltVal(10, 0, 600)
@@ -2069,50 +2242,51 @@ begin
         else if Key = 'formfullminutes' then C.BalanceFormFullMinutes := FltVal(10, 0, 120)
         else if Key = 'formstep' then C.BalanceFormStep := FltVal(24, 1, 200)
         else if Key = 'mapwarmupminutes' then C.BalanceMapWarmupMinutes := FltVal(3, 0, 60)
-        else if Key = 'usemapbias' then C.BalanceUseMapBias := BoolVal
+        else if Key = 'usemapbias' then C.BalanceUseMapBias := BoolVal(C.BalanceUseMapBias)
         else if Key = 'mapstart' then C.BalanceMapStart := OneOf('fix', ['keep', 'fix', 'shuffle', 'mix'])
         else if Key = 'mapstartseconds' then C.BalanceMapStartSeconds := IntVal(2, 0, 60)
-        else if Key = 'volunteers' then C.BalanceVolunteers := BoolVal
+        else if Key = 'volunteers' then C.BalanceVolunteers := BoolVal(C.BalanceVolunteers)
         else if Key = 'volunteerseconds' then C.BalanceVolunteerSeconds := IntVal(15, 1, 120)
         else if Key = 'afkseconds' then C.BalanceAfkSeconds := IntVal(60, 10, 3600)
         else if Key = 'afkfactor' then C.BalanceAfkFactor := FltVal(0.3, 0, 1)
         else if Key = 'botskill' then C.BalanceBotSkill := IntVal(30, 0, 100)
-        else if Key = 'countbots' then C.BalanceCountBots := BoolVal
+        else if Key = 'countbots' then C.BalanceCountBots := BoolVal(C.BalanceCountBots)
         else if Key = 'teammatchteams' then
         begin
+          CutComment;
           if SameText(Trim(Val), 'auto') then
             C.BalanceTeammatchTeams := 0
           else
             C.BalanceTeammatchTeams := IntVal(0, 0, 4);
         end
         else if Key = 'exclude' then C.BalanceExclude := Val
-        else if Key = 'autotune' then C.BalanceAutoTune := BoolVal
-        else if Key = 'announce' then C.BalanceAnnounce := BoolVal
+        else if Key = 'autotune' then C.BalanceAutoTune := BoolVal(C.BalanceAutoTune)
+        else if Key = 'announce' then C.BalanceAnnounce := BoolVal(C.BalanceAnnounce)
         else Unknown;
       end
       else if Section = 'integrity' then
       begin
-        if Key = 'enabled' then C.IntegrityEnabled := BoolVal
-        else if Key = 'fixjoinscore' then C.IntegrityFixJoinScore := BoolVal
-        else if Key = 'voiddoublecaptures' then C.IntegrityVoidDoubleCaptures := BoolVal
+        if Key = 'enabled' then C.IntegrityEnabled := BoolVal(C.IntegrityEnabled)
+        else if Key = 'fixjoinscore' then C.IntegrityFixJoinScore := BoolVal(C.IntegrityFixJoinScore)
+        else if Key = 'voiddoublecaptures' then C.IntegrityVoidDoubleCaptures := BoolVal(C.IntegrityVoidDoubleCaptures)
         else if Key = 'minopponents' then C.IntegrityMinOpponents := IntVal(1, 0, 16)
-        else if Key = 'respawnaftermapchange' then C.IntegrityRespawnAfterMapChange := BoolVal
-        else if Key = 'protectmapchange' then C.IntegrityProtectMapChange := BoolVal
-        else if Key = 'announce' then C.IntegrityAnnounce := BoolVal
+        else if Key = 'respawnaftermapchange' then C.IntegrityRespawnAfterMapChange := BoolVal(C.IntegrityRespawnAfterMapChange)
+        else if Key = 'protectmapchange' then C.IntegrityProtectMapChange := BoolVal(C.IntegrityProtectMapChange)
+        else if Key = 'announce' then C.IntegrityAnnounce := BoolVal(C.IntegrityAnnounce)
         else Unknown;
       end
       else if Section = 'matrix' then
       begin
-        if Key = 'enabled' then C.MatrixEnabled := BoolVal
+        if Key = 'enabled' then C.MatrixEnabled := BoolVal(C.MatrixEnabled)
         else if Key = 'matrixprunedays' then C.MatrixPruneDays := LimitVal(0, 3650, zlMatrixPrune)
         else if Key = 'matrixmapprunedays' then C.MatrixMapPruneDays := LimitVal(0, 3650, zlMatrixMapPrune)
-        else if Key = 'playerheatmap' then C.MatrixPlayerHeatmap := BoolVal
+        else if Key = 'playerheatmap' then C.MatrixPlayerHeatmap := BoolVal(C.MatrixPlayerHeatmap)
         else if Key = 'maxrivals' then C.MatrixMaxRivals := IntVal(200, 1, 10000)
         else Unknown;
       end
       else if Section = 'mapvote' then
       begin
-        if Key = 'enabled' then C.MapVoteEnabled := BoolVal
+        if Key = 'enabled' then C.MapVoteEnabled := BoolVal(C.MapVoteEnabled)
         else if Key = 'votepercent' then C.MapVotePercent := IntVal(60, 1, 100)
         else if Key = 'voteseconds' then C.MapVoteSeconds := IntVal(20, 5, 120)
         else if Key = 'startercooldownseconds' then C.MapVoteStarterCooldown := IntVal(45, 0, 3600)
@@ -2120,20 +2294,20 @@ begin
         else if Key = 'mintimeleftseconds' then C.MapVoteMinTimeLeft := IntVal(26, 0, 3600)
         else if Key = 'blockafterchangeseconds' then C.MapVoteBlockAfterChange := IntVal(20, 0, 600)
         else if Key = 'minplayers' then C.MapVoteMinPlayers := IntVal(1, 1, 32)
-        else if Key = 'countspectators' then C.MapVoteCountSpectators := BoolVal
-        else if Key = 'allowanymap' then C.MapVoteAllowAnyMap := BoolVal
-        else if Key = 'filterbygamestyle' then C.MapVoteFilterByStyle := BoolVal
+        else if Key = 'countspectators' then C.MapVoteCountSpectators := BoolVal(C.MapVoteCountSpectators)
+        else if Key = 'allowanymap' then C.MapVoteAllowAnyMap := BoolVal(C.MapVoteAllowAnyMap)
+        else if Key = 'filterbygamestyle' then C.MapVoteFilterByStyle := BoolVal(C.MapVoteFilterByStyle)
         else if Key = 'mapsfolder' then C.MapVoteMapsFolder := Val
         else if Key = 'rescanminutes' then C.MapVoteRescanMinutes := IntVal(5, 0, 1440)
         else if Key = 'restorevotepercent' then C.MapVoteRestorePercent := IntVal(60, 0, 100)
-        else if Key = 'shufflemaplist' then C.MapVoteShuffle := BoolVal
+        else if Key = 'shufflemaplist' then C.MapVoteShuffle := BoolVal(C.MapVoteShuffle)
         else
         begin
           { VoteCommand = 1 ... SearchMapCommand = 1: one switch per command }
           n := MapVoteCommandSwitch(Key);
           if n = 0 then
             Unknown
-          else if BoolVal then
+          else if BoolVal(C.MapVoteCommands and n <> 0) then
             C.MapVoteCommands := C.MapVoteCommands or n
           else
             C.MapVoteCommands := C.MapVoteCommands and not n;
@@ -2141,10 +2315,18 @@ begin
       end
       else if Section = 'leagues' then
       begin
-        if Key = 'enabled' then C.LeaguesEnabled := BoolVal
+        if Key = 'enabled' then C.LeaguesEnabled := BoolVal(C.LeaguesEnabled)
         else if Key = 'divisions' then C.LeagueDivisions := IntVal(5, 1, 20)
         else if Key = 'placementmatches' then C.LeaguePlacementMatches := IntVal(10, 0, 1000)
-        else if Key = 'percents' then C.LeaguePercents := Val
+        else if Key = 'percents' then
+        begin
+          if not PercentsRight then
+            CutComment;
+          if not PercentsRight then
+            Warn(Format('[%s] %s=%s: whole numbers from 1 to 100 are needed, none smaller than the one before',
+              [Section, Key, Val]));
+          C.LeaguePercents := Val;
+        end
         else if Key = 'source' then C.LeagueSource := OneOf('mmr', ['mmr', 'rating'])
         else Unknown;
       end
@@ -2174,7 +2356,7 @@ begin
         else if Key = 'minteamperside' then C.MinTeamPerSide := IntVal(0, 0, 16)
         else if Key = 'minffahumans' then C.MinFFAHumans := IntVal(0, 0, 32)
         else if Key = 'inactivitydays' then C.InactivityDays := IntVal(14, 1, 3650)
-        else if Key = 'balancepointsactive' then begin if not BoolVal then C.InactivityMode := 'none'; end
+        else if Key = 'balancepointsactive' then begin if not BoolVal(True) then C.InactivityMode := 'none'; end
         else if Key = 'balancepointswhencount' then C.BalanceMinAccounts := IntVal(100, 0, 10000000)
         else Unknown;
       end
@@ -2189,7 +2371,7 @@ begin
         else if Key = 'balancerecipientmaxpoints' then C.BalanceRecipientMaxPoints := IntVal(2500, 0, 10000000)
         else if Key = 'balancerecipientdays' then C.BalanceRecipientDays := IntVal(1, 1, 365)
         else if Key = 'balancemaxpayout' then C.BalanceMaxPayout := IntVal(225, 1, 100000)
-        else if Key = 'checkpointsenabled' then C.CheckPointsEnabled := BoolVal
+        else if Key = 'checkpointsenabled' then C.CheckPointsEnabled := BoolVal(C.CheckPointsEnabled)
         else if Key = 'checkpointsactivedays' then C.CheckPointsActiveDays := IntVal(90, 1, 3650)
         else if Key = 'checkpointsmaxwaitdays' then C.CheckPointsMaxWaitDays := IntVal(14, 0, 3650)
         else if Key = 'protectsessionseconds' then C.ProtectSessionSeconds := IntVal(90, 0, 86400)
@@ -2220,30 +2402,34 @@ begin
         if Key = 'inactivevictimseconds' then C.InactiveVictimSeconds := IntVal(20, 0, 3600)
         else if Key = 'inactivevictimmultipliers' then
         begin
+          CutComment;
           Parts := SplitWords(StringReplace(Val, ',', ' ', [rfReplaceAll]));
-          if Length(Parts) > 0 then
+          SetLength(Multipliers, Length(Parts));
+          if (Length(Parts) = 0) or not NumberList(AnsiString.Join(',', Parts), Multipliers, 0, 100) then
+            Warn(Format('[%s] %s=%s: whole numbers are needed, the line is ignored', [Section, Key, Val]))
+          else
           begin
             SetLength(C.InactiveVictimMultipliers, Length(Parts));
             for n := 0 to High(Parts) do
-              C.InactiveVictimMultipliers[n] := EnsureRange(StrToIntDef(Parts[n], 100), 0, 100);
+              C.InactiveVictimMultipliers[n] := Multipliers[n];
           end;
         end
-        else if Key = 'suspiciousenabled' then C.SuspiciousEnabled := BoolVal
+        else if Key = 'suspiciousenabled' then C.SuspiciousEnabled := BoolVal(C.SuspiciousEnabled)
         else if Key = 'suspiciousmaxhumans' then C.SuspiciousMaxHumans := IntVal(4, 2, 32)
         else if Key = 'suspiciouskills' then C.SuspiciousKills := IntVal(10, 2, 1000)
         else if Key = 'suspiciouswindowminutes' then C.SuspiciousWindowMinutes := IntVal(10, 1, 1440)
         else if Key = 'suspiciousvictimmaxkills' then C.SuspiciousVictimMaxKills := IntVal(1, 0, 1000)
-        else if Key = 'notifyadmins' then C.SuspiciousNotifyAdmins := BoolVal
-        else if Key = 'shareddevices' then C.SuspiciousSharedDevices := BoolVal
-        else if Key = 'outliers' then C.SuspiciousOutliers := BoolVal
+        else if Key = 'notifyadmins' then C.SuspiciousNotifyAdmins := BoolVal(C.SuspiciousNotifyAdmins)
+        else if Key = 'shareddevices' then C.SuspiciousSharedDevices := BoolVal(C.SuspiciousSharedDevices)
+        else if Key = 'outliers' then C.SuspiciousOutliers := BoolVal(C.SuspiciousOutliers)
         else Unknown;
       end
       else if Section = 'matches' then
       begin
-        if Key = 'countabortedmatches' then C.CountAbortedMatches := BoolVal
+        if Key = 'countabortedmatches' then C.CountAbortedMatches := BoolVal(C.CountAbortedMatches)
         else if Key = 'minparticipationpercent' then C.MinParticipationPercent := IntVal(40, 0, 100)
         else if Key = 'minparticipationseconds' then C.MinParticipationSeconds := IntVal(60, 0, 36000)
-        else if Key = 'leavercountsasloss' then C.LeaverCountsAsLoss := BoolVal
+        else if Key = 'leavercountsasloss' then C.LeaverCountsAsLoss := BoolVal(C.LeaverCountsAsLoss)
         else if Key = 'leaverminprogresspercent' then C.LeaverMinProgressPercent := IntVal(50, 0, 100)
         else Unknown;
       end
@@ -2287,8 +2473,8 @@ begin
         else if Key = 'duplicatehwid' then C.DuplicateHWID := OneOf('allow', ['allow', 'warn', 'kick'])
         else if Key = 'duplicateip' then C.DuplicateIP := OneOf('allow', ['allow', 'warn', 'kick'])
         else if Key = 'duplicatesteam' then C.DuplicateSteam := OneOf('allow', ['allow', 'warn', 'kick'])
-        else if Key = 'kickduplicatehwid' then begin if BoolVal then C.DuplicateHWID := 'kick'; end { 5.1 key }
-        else if Key = 'kickduplicateip' then begin if BoolVal then C.DuplicateIP := 'kick'; end { 5.1 key }
+        else if Key = 'kickduplicatehwid' then begin if BoolVal(False) then C.DuplicateHWID := 'kick'; end { 5.1 key }
+        else if Key = 'kickduplicateip' then begin if BoolVal(False) then C.DuplicateIP := 'kick'; end { 5.1 key }
         else if (Key = 'automergehwidintosteam') or (Key = 'matchbynameforunregistered') or
           (Key = 'aliaslimitperkind') or (Key = 'aliasexpiredays') then { legacy keys: since 5.1 accounts follow only the SteamID or the HWID }
         else Unknown;
@@ -2299,29 +2485,29 @@ begin
         else if Key = 'maxpasswordlength' then C.MaxPasswordLength := IntVal(20, 4, 20)
         else if Key = 'passworditerations' then C.PasswordIterations := IntVal(100000, 10000, 2000000)
         else if Key = 'trusteddevicedays' then C.TrustedDeviceDays := IntVal(30, 0, 3650)
-        else if Key = 'trustdevicesameip' then C.TrustDeviceSameIP := BoolVal
+        else if Key = 'trustdevicesameip' then C.TrustDeviceSameIP := BoolVal(C.TrustDeviceSameIP)
         else if Key = 'loginmaxattempts' then C.LoginMaxAttempts := IntVal(5, 1, 100)
         else if Key = 'loginlockminutes' then C.LoginLockMinutes := IntVal(15, 1, 10080)
         else if Key = 'loginmaxattemptsaccount' then C.LoginMaxAttemptsAccount := IntVal(20, 1, 1000)
         else if Key = 'unauthenticatedaction' then C.UnauthenticatedAction := OneOf('none', ['none', 'spectator', 'kick'])
         else if Key = 'logingraceseconds' then C.LoginGraceSeconds := IntVal(60, 0, 3600)
-        else if Key = 'loginreturntogame' then C.LoginReturnToGame := BoolVal
-        else if Key = 'trusteddevices' then C.TrustedDevicesEnabled := BoolVal
-        else if Key = 'allowtrustchoice' then C.AllowTrustChoice := BoolVal
-        else if Key = 'allowpasswordremoval' then C.AllowPasswordRemoval := BoolVal
+        else if Key = 'loginreturntogame' then C.LoginReturnToGame := BoolVal(C.LoginReturnToGame)
+        else if Key = 'trusteddevices' then C.TrustedDevicesEnabled := BoolVal(C.TrustedDevicesEnabled)
+        else if Key = 'allowtrustchoice' then C.AllowTrustChoice := BoolVal(C.AllowTrustChoice)
+        else if Key = 'allowpasswordremoval' then C.AllowPasswordRemoval := BoolVal(C.AllowPasswordRemoval)
         else if Key = 'loginreminderseconds' then C.LoginReminderSeconds := IntVal(30, 5, 3600)
         else if Key = 'clearhwidsadminonly' then { legacy key: /clearhwids was removed in 5.1 }
         else Unknown;
       end
       else if Section = 'mail' then
       begin
-        if Key = 'enabled' then C.MailEnabled := BoolVal
+        if Key = 'enabled' then C.MailEnabled := BoolVal(C.MailEnabled)
         else if Key = 'method' then
         begin
           C.MailMethod := OneOf('website', ['website', 'curl', 'sendmail', 'command']);
           C.MailMethodGiven := True;
         end
-        else if Key = 'securitynotices' then C.MailSecurityNotices := BoolVal
+        else if Key = 'securitynotices' then C.MailSecurityNotices := BoolVal(C.MailSecurityNotices)
         else if Key = 'curlpath' then C.MailCurlPath := Val
         else if Key = 'smtpurl' then C.MailSmtpUrl := Val
         else if Key = 'smtpuser' then C.MailSmtpUser := Val
@@ -2344,23 +2530,23 @@ begin
         if Key = 'confirmpassword' then C.AdminConfirmPassword := Val
         else if Key = 'confirmseconds' then C.AdminConfirmSeconds := IntVal(30, 5, 600)
         else if Key = 'confirmlockminutes' then C.AdminConfirmLockMinutes := IntVal(30, 1, 10080)
-        else if Key = 'auditlog' then C.AdminAuditLog := BoolVal
+        else if Key = 'auditlog' then C.AdminAuditLog := BoolVal(C.AdminAuditLog)
         else Unknown;
       end
       else if Section = 'messages' then
       begin
-        if Key = 'welcomeenabled' then C.WelcomeEnabled := BoolVal
-        else if Key = 'welcomebroadcast' then C.WelcomeBroadcast := BoolVal
+        if Key = 'welcomeenabled' then C.WelcomeEnabled := BoolVal(C.WelcomeEnabled)
+        else if Key = 'welcomebroadcast' then C.WelcomeBroadcast := BoolVal(C.WelcomeBroadcast)
         else if Key = 'infobroadcastminutes' then C.InfoBroadcastSeconds := Round(FltVal(7.5, 0, 1440) * 60)
         else if Key = 'infobroadcasttext' then C.InfoBroadcastText := SanitizeText(Val, 120)
         else if Key = 'contacttext' then C.ContactText := SanitizeText(Val, 200)
-        else if Key = 'achievementbroadcast' then C.AchievementBroadcast := BoolVal
-        else if Key = 'roundwinbroadcast' then C.RoundWinBroadcast := BoolVal
-        else if Key = 'seasonbroadcast' then C.SeasonBroadcast := BoolVal
+        else if Key = 'achievementbroadcast' then C.AchievementBroadcast := BoolVal(C.AchievementBroadcast)
+        else if Key = 'roundwinbroadcast' then C.RoundWinBroadcast := BoolVal(C.RoundWinBroadcast)
+        else if Key = 'seasonbroadcast' then C.SeasonBroadcast := BoolVal(C.SeasonBroadcast)
         else if Key = 'websiteurl' then C.WebsiteUrl := Trim(SanitizeText(Val, 80))
-        else if Key = 'sitewelcome' then C.SiteWelcome := BoolVal
+        else if Key = 'sitewelcome' then C.SiteWelcome := BoolVal(C.SiteWelcome)
         else if Key = 'sitewelcometext' then C.SiteWelcomeText := Trim(SanitizeText(Val, 150))
-        else if Key = 'messagenotices' then C.MessageNotices := BoolVal
+        else if Key = 'messagenotices' then C.MessageNotices := BoolVal(C.MessageNotices)
         else if Key = 'startermapsurl' then C.StarterMapsUrl := Trim(SanitizeText(Val, 80))
         else Unknown;
       end
@@ -2370,16 +2556,16 @@ begin
         else if Key = 'x' then C.HudX := IntVal(20, 0, 4000)
         else if Key = 'y' then C.HudY := IntVal(436, 0, 4000)
         else if Key = 'scale' then C.HudScale := FltVal(0.02, 0.001, 1)
-        else if Key = 'color' then C.HudColor := ParseColor(Val, $F15D70)
+        else if Key = 'color' then C.HudColor := ColVal($F15D70)
         else if Key = 'refreshseconds' then C.HudRefreshSeconds := IntVal(3, 1, 60)
         else if Key = 'eventseconds' then C.HudEventSeconds := IntVal(2, 1, 10)
-        else if Key = 'enabled' then C.HudEnabled := BoolVal
-        else if Key = 'defaulton' then C.HudDefaultOn := BoolVal
+        else if Key = 'enabled' then C.HudEnabled := BoolVal(C.HudEnabled)
+        else if Key = 'defaulton' then C.HudDefaultOn := BoolVal(C.HudDefaultOn)
         else Unknown;
       end
       else if Section = 'sprees' then
       begin
-        if Key = 'enabled' then C.SpreesEnabled := BoolVal
+        if Key = 'enabled' then C.SpreesEnabled := BoolVal(C.SpreesEnabled)
         else if (Copy(Key, 1, 5) = 'level') and (Length(Key) > 5) and (Length(Key) <= 8) and
           TryStrToInt(Copy(Key, 6, 3), SpreeNo) then SpreeLevelLine(SpreeNo)
         else if Key = 'shutdown' then SpreeShutDownLine
@@ -2399,19 +2585,19 @@ begin
       end
       else if Section = 'lastfight' then
       begin
-        if Key = 'enabled' then C.LastFightEnabled := BoolVal
-        else if Key = 'deathsummary' then C.LastFightSummary := BoolVal
+        if Key = 'enabled' then C.LastFightEnabled := BoolVal(C.LastFightEnabled)
+        else if Key = 'deathsummary' then C.LastFightSummary := BoolVal(C.LastFightSummary)
         else if Key = 'beforeseconds' then C.LastFightBeforeSeconds := IntVal(10, 3, 20)
         else if Key = 'afterseconds' then C.LastFightAfterSeconds := IntVal(4, 1, 8)
         else Unknown;
       end
       else if Section = 'fightlog' then
       begin
-        if Key = 'enabled' then C.FightLogEnabled := BoolVal
+        if Key = 'enabled' then C.FightLogEnabled := BoolVal(C.FightLogEnabled)
         else if Key = 'keepdays' then C.FightLogKeepDays := LimitVal(1, 365, zlFightLog)
         else if Key = 'maxsizemb' then C.FightLogMaxSizeMB := LimitVal(64, 16384, zlFightLog)
-        else if Key = 'teamkills' then C.FightLogTeamKills := BoolVal
-        else if Key = 'onlycounted' then C.FightLogOnlyCounted := BoolVal
+        else if Key = 'teamkills' then C.FightLogTeamKills := BoolVal(C.FightLogTeamKills)
+        else if Key = 'onlycounted' then C.FightLogOnlyCounted := BoolVal(C.FightLogOnlyCounted)
         else
         begin
           { a misspelt KeepDays or MaxSizeMB would leave the default limit deleting }
@@ -2421,7 +2607,7 @@ begin
       end
       else if Section = 'seasons' then
       begin
-        if Key = 'enabled' then C.SeasonsEnabled := BoolVal
+        if Key = 'enabled' then C.SeasonsEnabled := BoolVal(C.SeasonsEnabled)
         else if Key = 'length' then C.SeasonLength := OneOf('monthly', ['monthly', 'days'])
         else if Key = 'days' then C.SeasonDays := IntVal(30, 1, 3650)
         else if Key = 'archivetop' then C.SeasonArchiveTop := IntVal(50, 3, 500)
@@ -2432,15 +2618,15 @@ begin
       end
       else if Section = 'achievements' then
       begin
-        if Key = 'enabled' then C.AchievementsEnabled := BoolVal
+        if Key = 'enabled' then C.AchievementsEnabled := BoolVal(C.AchievementsEnabled)
         else Unknown;
       end
       else if Section = 'export' then
       begin
-        if Key = 'jsonexportenabled' then C.JSONExportEnabled := BoolVal
+        if Key = 'jsonexportenabled' then C.JSONExportEnabled := BoolVal(C.JSONExportEnabled)
         else if Key = 'jsonexportpath' then C.JSONExportPath := Val
         else if Key = 'jsonexporttopcount' then C.JSONExportTopCount := IntVal(50, 1, 100000)
-        else if Key = 'fullexportenabled' then C.FullExportEnabled := BoolVal
+        else if Key = 'fullexportenabled' then C.FullExportEnabled := BoolVal(C.FullExportEnabled)
         else if Key = 'fullexportpath' then C.FullExportPath := Val
         else if Key = 'exportintervalminutes' then C.ExportIntervalMinutes := IntVal(5, 1, 1440)
         else if Key = 'sourcecodepage' then C.SourceCodepage := CodepageVal
@@ -2448,14 +2634,26 @@ begin
       end
       else if Section = 'webhook' then
       begin
-        if Key = 'enabled' then C.WebhookEnabled := BoolVal
+        if Key = 'enabled' then C.WebhookEnabled := BoolVal(C.WebhookEnabled)
         else if Key = 'url' then C.WebhookUrl := Val
-        else if Key = 'events' then C.WebhookEvents := LowerCase(Val)
+        else if Key = 'events' then
+        begin
+          CutComment;
+          C.WebhookEvents := LowerCase(Val);
+          Parts := C.WebhookEvents.Split([',']);
+          for n := 0 to High(Parts) do
+          begin
+            V := Trim(Parts[n]);
+            if (V <> '') and (V <> 'season') and (V <> 'record') and (V <> 'match') and (V <> 'export') and
+              (V <> 'players') then
+              Warn(Format('[%s] %s: %s is not season, record, match, export or players', [Section, Key, V]));
+          end;
+        end
         else if Key = 'format' then C.WebhookFormat := OneOf('json', ['json', 'discord'])
         else if Key = 'playersafterseconds' then C.WebhookPlayersAfter := IntVal(60, 0, 3600)
         else if Key = 'playerspauseminutes' then C.WebhookPlayersPause := IntVal(120, 0, 10080)
         else if Key = 'playersignore' then C.WebhookPlayersIgnore := AccountsVal
-        else if Key = 'playersnames' then C.WebhookPlayersNames := BoolVal
+        else if Key = 'playersnames' then C.WebhookPlayersNames := BoolVal(C.WebhookPlayersNames)
         else if Key = 'serveraddress' then C.WebhookServerAddress := Trim(SanitizeText(Val, 120))
         else Unknown;
       end
@@ -2479,7 +2677,15 @@ begin
           C.RankTierCount := 0;
           FirstTier := False;
         end;
-        if C.RankTierCount >= MAX_TIERS then Continue;
+        if C.RankTierCount >= MAX_TIERS then
+        begin
+          Warn(Format('[%s] %s: there are %d ranks already, the line is ignored', [Section, Key, MAX_TIERS]));
+          Continue;
+        end;
+        { a comment ends the numbers, not the name }
+        n := Pos(',', Val);
+        if n > 0 then
+          Val := Copy(Val, 1, n) + BeforeComment(Copy(Val, n + 1, MaxInt));
         Parts := Val.Split([',']);
         TierIdx := C.RankTierCount;
         C.RankTiers[TierIdx].Name := SanitizeText(Trim(Parts[0]), 24);
@@ -2491,12 +2697,16 @@ begin
         C.RankTiers[TierIdx].MinOpenSkill := -100000;
         C.RankTiers[TierIdx].MinMmr := -100000;
         C.RankTiers[TierIdx].Color := $FFFFFF;
-        if Length(Parts) > 1 then C.RankTiers[TierIdx].MinPoints := StrToIntDef(Trim(Parts[1]), 0);
-        if Length(Parts) > 2 then C.RankTiers[TierIdx].MinRating := FloatDef(Parts[2], -100000);
-        if Length(Parts) > 3 then C.RankTiers[TierIdx].Color := ParseColor(Parts[3], $FFFFFF);
-        if Length(Parts) > 4 then C.RankTiers[TierIdx].MinGlicko := FloatDef(Parts[4], -100000);
-        if Length(Parts) > 5 then C.RankTiers[TierIdx].MinOpenSkill := FloatDef(Parts[5], -100000);
-        if Length(Parts) > 6 then C.RankTiers[TierIdx].MinMmr := FloatDef(Parts[6], -100000);
+        if (Length(Parts) > 1) and (Trim(Parts[1]) <> '') and
+          not TryStrToInt(Trim(Parts[1]), C.RankTiers[TierIdx].MinPoints) then
+        begin
+          Warn(Format('[%s] %s: %s is not a whole number, the rank is left out', [Section, Key, Trim(Parts[1])]));
+          Continue;
+        end;
+        if not TierLimit(2, C.RankTiers[TierIdx].MinRating) or not TierLimit(4, C.RankTiers[TierIdx].MinGlicko) or
+          not TierLimit(5, C.RankTiers[TierIdx].MinOpenSkill) or not TierLimit(6, C.RankTiers[TierIdx].MinMmr) then
+          Continue;
+        if Length(Parts) > 3 then C.RankTiers[TierIdx].Color := ColorOf(Trim(Parts[3]), $FFFFFF);
         Inc(C.RankTierCount);
       end
       else if Section = '' then
@@ -2508,11 +2718,17 @@ begin
         SectionWarned := True;
       end;
     end;
+    LineNo := 0;
 
     if C.MinPasswordLength > C.MaxPasswordLength then
     begin
       Warn('[Accounts] MinPasswordLength is larger than MaxPasswordLength, both set to the maximum');
       C.MinPasswordLength := C.MaxPasswordLength;
+    end;
+    if C.MinPointGive > C.MaxPointGive then
+    begin
+      Warn(Format('[Ranking] MinPointGive is larger than MaxPointGive, both set to %d', [C.MaxPointGive]));
+      C.MinPointGive := C.MaxPointGive;
     end;
     { level lines that were all refused leave no level: the built-in ones come back }
     if C.SpreeLevelCount = 0 then
@@ -2548,6 +2764,8 @@ begin
       Warn('[Mail] FromAddress is not a valid address, e-mail sending is disabled');
       C.MailEnabled := False;
     end;
+    if (EngineWrong <> '') and not C.MySQLEngineGiven and (C.MySQLEngine = MYSQL_LOCAL) then
+      C.MySQLWrong := EngineWrong;
     if (C.MySQLEngine = MYSQL_PRIMARY) and (Trim(C.MySQLHost) = '') then
       Warn('[MySQL] mysql-primary requires Host; waiting for a valid SQL connection')
     else if (C.MySQLEngine <> MYSQL_LOCAL) and (Trim(C.MySQLHost) = '') then
@@ -2555,9 +2773,15 @@ begin
       Warn('[MySQL] Engine needs a Host: the statistics stay in the files only (Engine = local)');
       C.MySQLEngine := MYSQL_LOCAL;
     end;
+    if (C.MySQLWrong = '') and (C.MySQLEngine <> MYSQL_LOCAL) then
+      C.MySQLWrong := ServerWrong;
+    { a mirror keeps its statistics in the files, whatever its number is }
+    if C.MySQLEngine <> MYSQL_MIRROR then
+      C.NoSave := C.MySQLWrong;
     { the copy for websites: Engine = mirror, and Engine = mysql with WebsiteTables. With the shared
       database the Shared switches are off: it adds the servers up itself, account by account }
-    C.MySQLEnabled := (C.MySQLEngine = MYSQL_MIRROR) or ((C.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY]) and C.MySQLWebsiteTables);
+    C.MySQLEnabled := ((C.MySQLEngine = MYSQL_MIRROR) and (C.MySQLWrong = '')) or
+      ((C.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY]) and C.MySQLWebsiteTables);
     if C.MySQLEngine in [MYSQL_SHARED,MYSQL_PRIMARY] then
     begin
       C.MySQLShareProfiles := False;
@@ -2569,8 +2793,11 @@ begin
     { the website sends the e-mails of Method = website: its database is the one of the website tables }
     if C.MailEnabled and (C.MailMethod = 'website') and not C.MySQLEnabled then
     begin
-      Warn('[Mail] Method = website needs the website''s database ([MySQL] Engine = mirror, or mysql with ' +
-        'WebsiteTables = 1); e-mail sending is disabled - or choose Method = sendmail, curl or command');
+      if C.MySQLWrong = '' then
+        Warn('[Mail] Method = website needs the website''s database ([MySQL] Engine = mirror, or mysql / ' +
+          'mysql-primary with WebsiteTables = 1); e-mail sending is disabled - or choose Method = sendmail, curl or ' +
+          'command');
+      C.MailWaits := C.MySQLWrong <> '';
       C.MailEnabled := False;
     end;
     Result := True;

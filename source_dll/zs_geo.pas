@@ -145,6 +145,7 @@ type
     D: array of Byte;
     P: LongInt;
     Bad: Boolean;
+    NoNumber: Boolean;   { TakeSingle met one }
   end;
 
 function FMin(A, B: Single): Single; inline;
@@ -202,9 +203,17 @@ begin
 end;
 
 function TakeSingle(var R: TReader): Single;
+var
+  Bits: LongWord;
 begin
-  Result := 0;
-  Take(R, @Result, 4);
+  Take(R, @Bits, 4);
+  { not a number, or infinite: told by its bits, a comparison with it raises on Windows }
+  if Bits and $7F800000 = $7F800000 then
+  begin
+    R.NoNumber := True;
+    Bits := 0;
+  end;
+  Result := PSingle(@Bits)^;
 end;
 
 function FindFileAnyCase(const Path: AnsiString): AnsiString;
@@ -282,6 +291,7 @@ begin
     Exit;
   R.P := 0;
   R.Bad := False;
+  R.NoNumber := False;
   try
     FS := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
     try
@@ -322,7 +332,7 @@ begin
   end;
   FSecDiv := TakeInt(R);
   FSecNum := TakeInt(R);
-  if R.Bad or (FSecNum < 0) or (FSecNum > MAX_SECTOR) or (FSecDiv <= 0) then
+  if R.Bad or R.NoNumber or (FSecNum < 0) or (FSecNum > MAX_SECTOR) or (FSecDiv <= 0) then
     Exit;
   FSecSide := 2 * FSecNum + 1;
   Cells := FSecSide * FSecSide;
@@ -376,12 +386,13 @@ begin
   begin
     j := TakeByte(R);
     Skip(R, 3);
+    R.NoNumber := False;
     FColX[k] := TakeSingle(R);
     FColY[k] := TakeSingle(R);
     FColR[k] := TakeSingle(R) / 1.7;
     if R.Bad then
       Break;
-    if (j <> 0) and (FColR[k] > 0) then
+    if (j <> 0) and not R.NoNumber and (FColR[k] > 0) then
       Inc(k);
   end;
   FColN := k;

@@ -10,7 +10,7 @@ program test_visits;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_maps, zs_engine, zs_live;
+  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_maps, zs_engine, zs_live, zs_export, zs_fightlog;
 
 const
   FETCHED = 'Your game had to fetch this map, so it reconnected.';
@@ -664,6 +664,32 @@ begin
   FreeAndNil(Engine);
 end;
 
+{ a server that saves nothing (here: a ServerID that is none): no line of the log goes, no fight is noted, and only who
+  plays is news }
+procedure TestNothingSaved;
+var
+  Events: TStringArray;
+  k: LongInt;
+  Wanted: AnsiString;
+begin
+  Root := Base + 'visits_none';
+  ForceDirectories(Root + '/logs/zitrostats');
+  WriteFileAtomic(LogFile, '2020-01-02 10:00:00  one'#10, False);
+  StartServer('visits_none', '[General]'#10'ShortVisitDays = 60'#10'[MySQL]'#10'Engine = mysql'#10'Port = 1'#10 +
+    'ServerID = 0'#10'[FightLog]'#10'Enabled = 1'#10'[Webhook]'#10'Enabled = 1'#10'Url = http://127.0.0.1:9/hook'#10 +
+    'Events = season, record, match, export, players'#10);
+  Sleep(2100);
+  Check('nothing is saved: the old lines stay in the log', Engine.IsReadOnly and (LogCount = 1));
+  Events := SplitWords('season record match export players');
+  Wanted := '';
+  for k := 0 to High(Events) do
+    if WebhookWanted(Engine, Events[k]) then
+      Wanted := Wanted + Events[k] + ' ';
+  Check('... only the players are news: ' + Wanted, Wanted = 'players ');
+  Check('... the fights go nowhere', FlServerOn(Engine.Cfg) and not Engine.FightLogActive);
+  FreeAndNil(Engine);
+end;
+
 { ---------------- the webhook: somebody plays ---------------- }
 
 procedure TestPlayers;
@@ -1079,8 +1105,8 @@ begin
   end;
   Base := ExpandFileName('build' + PathDelim + 'test') + PathDelim;
   ForceDirectories(Base);
-  for k := 0 to 4 do
-    DeleteTree(Base + SplitWords('visits_ctf visits_trim visits_climb visits_climb2 visits_blocked')[k]);
+  for k := 0 to 5 do
+    DeleteTree(Base + SplitWords('visits_ctf visits_trim visits_climb visits_climb2 visits_blocked visits_none')[k]);
   DeleteFile(PostsFile);
   Acts := TStringList.Create;
   CurTick := 60000;
@@ -1095,6 +1121,7 @@ begin
   TestPlayers;
   FreeAndNil(Engine);
   TestTrim;
+  TestNothingSaved;
   TestWelcomeMaps;
   TestClimbVisits;
 

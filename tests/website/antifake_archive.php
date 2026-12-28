@@ -4,6 +4,12 @@
 // and the feed from older copies. The patterns of time and days (afx_links) are E3 (antifake_links.php).
 declare(strict_types=1);
 require __DIR__ . '/antifake_common.inc';
+require_once AFT_ROOT . '/website/lib/antifake_query.php';
+
+function is_admin(): bool
+{
+    return true;
+}
 
 $v = static fn(string $at, int $s = 600, string $ip = '192.0.2.10', array $x = []): array => aft_visit($at, $s, $ip, 'A1B2C3D4E5F60718', $x);
 // an account registered on 2026-11-01 unless a test says otherwise (aft_player would take the first visit given, and a
@@ -17,6 +23,11 @@ $days = static function (AftEnv $e, int $id): array {
         $out[(string) $r['day']] = [(int) $r['seconds'], (int) $r['visits'], (int) $r['servers'], (int) $r['is_first'], (int) $r['adjusted']];
     }
     return $out;
+};
+// the removed accounts the panel says are waiting in the archive
+$gone = static function (AftEnv $e): array {
+    af_db($e->dst);
+    return af_archive_status()['gone'];
 };
 // many visits, one an hour from $from, 60 seconds each
 $many = static function (string $from, int $n, string $ip = '192.0.2.10') use ($v): array {
@@ -224,12 +235,17 @@ $e->t += 60;
 $e->put(5, aft_record([]));
 $e->pass();
 same('1', (string) $e->val('SELECT COUNT(*) FROM afa_visits WHERE account_id = 5'), 'a held number is not removed even when its account empties');
+$e->w->astate = [];
+af_archive_stats($e->w);
+afw_exec($e->w, 'INSERT INTO afa_accounts (account_id, checked_at) VALUES (6, ?)', ['2026-12-14 12:00:00']);
+same([5], $gone($e), 'the panel names it, without any pause, and no account that the worker takes out by itself');
+$e->dst->exec('DELETE FROM afa_accounts WHERE account_id = 6');
 $e->t += 60;
 $e->record(5, aft_player('Newcomer', '', 'ABAB000000000005', '198.51.100.5', [aft_visit('2026-12-10 10:00:00', 300, '198.51.100.5', 'ABAB000000000005')]));
 $e->pass();
 $e->w->astate = [];
 af_archive_stats($e->w);
-same(1, $e->astate('held'), 'the counter of held accounts');
+same([1, []], [$e->astate('held'), $gone($e)], 'the counter of held accounts; one that plays was not removed');
 $plan = af_archive_accept_preview($e->w);
 same('2026-12-01 10:00:00', (string) $plan['held'][5]['first_visit'], 'the preview shows the held account with its oldest archived visit');
 af_archive_consent_store($e->w, 'accept', $plan['token']);
@@ -336,13 +352,32 @@ same([1, '2026-11-01', '2026-12-14', 3600], $gaps[3], 'kind 1: a young account w
 check(!isset($gaps[4]) && !isset($gaps[5]), 'no gap: an account without a visit at its registration, an account back after a long break');
 same([3, 20261215], [$e->astate('cut_accounts'), $e->astate('full_from')], 'cut_accounts, and full_from the day after the latest end of such a gap');
 check(($days($e, 1)['2026-12-11'][3] ?? 1) === 0 && array_sum(array_column($days($e, 2), 3)) === 0, 'an account with a gap of kind 1 never has a first day');
-same(1, $days($e, 5)['2026-12-19'][3], 'an old account back after a break without a gap has its first day in the archive');
+same(0, $days($e, 5)['2026-12-19'][3], 'an account of 2024 back after a break is not new: its counters hold more than its visits');
 // kind 2: the counters grew more than the archive
 $e->at('2026-12-20 13:00:00');
 $e->record(5, $acc([$v('2026-12-19 10:00:00', 600), $v('2026-12-20 12:50:00', 600)], ['registered' => aft_td('2024-01-01 10:00:00'), 'time_played' => 500000 + 7200]));
 $e->pass();
 same([2, '2026-12-20', '2026-12-20', 6600], [(int) $e->val('SELECT kind FROM afa_gaps WHERE account_id = 5'), (string) $e->val('SELECT from_day FROM afa_gaps WHERE account_id = 5'),
     (string) $e->val('SELECT to_day FROM afa_gaps WHERE account_id = 5'), (int) $e->val('SELECT seconds FROM afa_gaps WHERE account_id = 5')], 'kind 2: 6600 s made and cut while the worker did not see them');
+
+// an archive of the version before, brought to this one by the next pass: the first days anew, the limit of the clean-up
+// remembered
+$e = new AftEnv([], '2026-12-20 12:00:00');
+$e->record(1, $acc([$v('2026-12-19 10:00:00', 600)], ['registered' => aft_td('2024-01-01 10:00:00'), 'time_played' => 500000]));
+$e->record(2, $acc([$v('2026-12-19 11:00:00', 600, '192.0.2.21')], ['registered' => aft_td('2024-01-01 10:00:00'), 'time_played' => 600]));
+$e->record(3, $acc([$v('2026-12-19 12:00:00', 600, '192.0.2.22')], ['registered' => aft_td('2026-12-19 12:00:00'), 'time_played' => 600]));
+$e->pass(['totals' => true]);
+$e->dst->exec("UPDATE afa_days SET is_first = 1");
+$e->dst->exec("UPDATE afa_totals SET new_accounts = 3");
+$e->dst->exec("UPDATE afa_state SET value = 1 WHERE name = 'schema'");
+$e->dst->exec("DELETE FROM afa_state WHERE name IN ('clean_upto', 'visits_gone_upto')");
+$e->dst->exec("INSERT INTO afa_state (name, value) VALUES ('clean_upto', " . af_unix('2025-12-20 00:00:00') . ')');
+$e->t += 60;
+$e->pass(['totals' => true]);
+same([0, 1, 1], [$days($e, 1)['2026-12-19'][3], $days($e, 2)['2026-12-19'][3], $days($e, 3)['2026-12-19'][3]],
+    'the first days again: not of the account with 138 hours before the archive, still of the one that never played before and of the new one');
+same('2', (string) $e->val("SELECT new_accounts FROM afa_totals WHERE kind = 1 AND first_day = '2026-12-19'"), 'and the sums follow');
+same([AFA_SCHEMA, af_unix('2025-12-20 00:00:00')], [$e->astate('schema'), $e->astate('visits_gone_upto')], 'once, with the limit of the clean-up so far');
 
 // ---------------- sums of periods ----------------
 $e = new AftEnv([], '2026-12-15 12:00:00');
@@ -399,7 +434,8 @@ $e->w->started = $e->t - 3600;
 $e->w->astate = [];
 $e->w->gameNow = null;
 $res = af_archive_cleanup($e->w);
-same([false, 1, '40'], [$res['done'], $e->astate('pause_clock'), (string) $e->val('SELECT COUNT(*) FROM afa_visits')], 'the clock a year ahead: nothing removed, pause_clock');
+same([false, 1, '40'], [$res['done'], $e->astate('pause_rows'), (string) $e->val('SELECT COUNT(*) FROM afa_visits')], 'every clock a year ahead: nothing removed, the owner is asked');
+check(str_ends_with($res['why'], 'the limit moved 365 days since the last clean-up'), 'and told how far the limit moved');
 $e = new AftEnv([], '2026-12-14 12:00:00');
 $e->gameT = $e->t;
 $e->record(1, $acc([$v('2026-12-14 11:00:00')]));
@@ -418,12 +454,73 @@ $e->w->astate = [];
 af_archive_cleanup($e->w);
 same(1, $e->astate('pause_clock'), 'and stops the clean-up');
 $e = new AftEnv(['archive_visit_days' => 30, 'archive_day_days' => 90], '2026-12-01 12:00:00');
-$e->record(1, $acc(array_merge($many('2026-11-05 00:00:00', 20), $many('2026-11-20 00:00:00', 200, '192.0.2.11'))));
+$e->record(1, $acc(array_merge($many('2026-11-05 00:00:00', 72), $many('2026-11-20 00:00:00', 100, '192.0.2.11'))));
 $e->pass();
 $e->at('2026-12-08 12:00:00');
 $e->w->started = $e->t - 3600;
 $res = af_archive_cleanup($e->w);
-same([false, 1, '220'], [$res['done'], $e->astate('pause_clock'), (string) $e->val('SELECT COUNT(*) FROM afa_visits')], 'more than 5 % of a table at once: pause_clock');
+same([false, 1, 0, '172'], [$res['done'], $e->astate('pause_rows'), $e->astate('pause_clock'), (string) $e->val('SELECT COUNT(*) FROM afa_visits')],
+    'too many rows of a table at once: it waits for the owner, and does not blame the clocks');
+af_archive_consent_store($e->w, 'accept', af_archive_accept_preview($e->w)['token']);
+$e->t += 10;
+$e->pass();
+$e->w->astate = [];
+same([true, 0, '100'], [af_archive_cleanup($e->w)['done'], $e->astate('pause_rows'), (string) $e->val('SELECT COUNT(*) FROM afa_visits')], 'the consent lets this clean-up through');
+// a short period: one busy Saturday is more than 5 % of it. Up to four times the share of the days its limit moved by
+// goes without a question
+foreach ([[24, true], [40, false]] as [$busy, $done]) {
+    $e = new AftEnv(['archive_visit_days' => 30, 'archive_day_days' => 90], '2026-11-30 12:00:00');
+    $e->record(1, $acc(array_merge($many('2026-10-31 00:00:00', 24), $many('2026-10-31 00:00:00', $busy - 24, '192.0.2.12'),
+        $many('2026-11-10 00:00:00', 240 - $busy, '192.0.2.11')), ['registered' => aft_td('2026-10-30 10:00:00')]));
+    $e->pass();
+    $e->w->started = $e->t - 3600;
+    check(af_archive_cleanup($e->w)['done'], 'a clean-up with nothing to remove');
+    $e->t += 86400;
+    $e->w->started = $e->t - 3600;
+    $e->w->astate = [];
+    $e->w->gameNow = null;
+    same([$done, $done ? 0 : 1], [af_archive_cleanup($e->w)['done'], $e->astate('pause_rows')], "the next day $busy of 240 visits are too old (30 days kept)");
+}
+// A visit the clean-up took away is still on the list of AntiFake (or in a copy) and comes back when the period grows, or
+// while the clock is doubtful: its day was counted and stays as it was
+$copyOf = static function (array $record): PDO {
+    $old = aft_pdo();
+    aft_source_schema($old);
+    $old->exec("INSERT INTO af_db_meta (name, value) VALUES ('seq', 9), ('format', 6)");
+    $old->prepare("INSERT INTO af_db_profiles (id, data, seq, updated_by, updated_at) VALUES (1, ?, 1, 1, '2026-12-14 12:00:00')")->execute([aft_record($record)]);
+    return $old;
+};
+foreach (['a longer period', 'pause_clock', 'a copy'] as $back) {
+    $e = new AftEnv(['archive_visit_days' => 90, 'archive_day_days' => 400], '2026-12-14 12:00:00');
+    $reg = ['registered' => aft_td('2026-09-20 10:00:00')];
+    $two = [$v('2026-09-20 10:00:00'), $v('2026-12-13 10:00:00')];
+    $e->record(1, $acc($two, $reg));
+    $e->pass();
+    $before = $days($e, 1)['2026-09-20'];
+    same([600, 1, 1], [$before[0], $before[1], $before[3]], 'the day of a visit 85 days ago');
+    $e->at('2027-01-05 12:00:00');
+    $e->w->started = $e->t - 3600;
+    check(af_archive_cleanup($e->w)['done'] && $row($e, 1, '2026-09-20 10:00:00') === null, 'past the period the visit goes, its day stays');
+    if ($back === 'pause_clock') af_archive_pause($e->w, 'pause_clock', 'test');
+    else $e->w->cfg['archive_visit_days'] = 365;
+    if ($back === 'a longer period') {
+        $e->record(1, $acc([$two[1]], $reg));
+        $e->pass(['daily' => true]);
+        same([], array_filter(af_archive_verify($e->w)), 'a day whose visit is gone for good is no difference, however long the period is now');
+    }
+    if ($back === 'a copy') {
+        $e->w->periods = null;
+        af_archive_import($e->w, $copyOf($acc($two, $reg)));
+        same($before, $days($e, 1)['2026-09-20'], 'the copy adds nothing to a day that was counted');
+    } else {
+        $e->record(1, $acc(array_merge($two, [$v('2027-01-05 11:00:00')]), $reg));
+    }
+    $e->pass(['daily' => true]);
+    check($row($e, 1, '2026-09-20 10:00:00') !== null, "$back: the visit comes back");
+    same($before, $days($e, 1)['2026-09-20'], "$back: its day has the time and the visits it had");
+    $e->w->astate = [];
+    same([], array_filter(af_archive_verify($e->w)), "$back: --verify agrees");
+}
 // the archive off: nothing new, what there is stays and is still said on the page "Privacy"
 $e = new AftEnv(['archive_visit_days' => 0], '2026-12-14 12:00:00');
 $e->w->cfg['archive_visit_days'] = 365;
@@ -479,6 +576,22 @@ $e->t += 60;
 $e->put(1, aft_record([]));
 $e->pass();
 same('1', (string) $e->val('SELECT COUNT(*) FROM afa_accounts WHERE account_id = 1'), 'one forgotten account waits at pause_source');
+
+// the panel names the removed account, and its page asks for it alone
+same([1], $gone($e), 'paused: the removed account is named, the other one is not');
+$state = af_archive_status()['state'];
+same([[1], []], [af_archive_gone($state, 1), af_archive_gone($state, 2)], 'the same for one account');
+$e->dst->exec("UPDATE afx_state SET value = 0 WHERE name = 'full_at'");
+same([], $gone($e), 'an index that is built anew says nothing about who was removed');
+$e->dst->exec("UPDATE afx_state SET value = 1 WHERE name = 'full_at'");
+$e->t += 60;
+af_archive_consent_store($e->w, 'accept', af_archive_accept_preview($e->w)['token']);
+$e->t += 10;
+$e->pass();
+same(['0', []], [(string) $e->val('SELECT COUNT(*) FROM afa_accounts WHERE account_id = 1'), $gone($e)], 'the consent takes it out, and nobody is named any more');
+// without the table a question would fail
+$e->dst->exec('ALTER TABLE afa_accounts RENAME TO afa_accounts_away');
+same([], $gone($e), 'without a pause nothing is asked: the worker takes a removed account out by itself');
 // pause_retention, and two reasons at once; a consent whose token is old is refused
 $e = new AftEnv();
 $e->record(1, $acc([$v('2026-12-14 10:00:00')]));

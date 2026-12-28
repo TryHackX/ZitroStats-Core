@@ -22,6 +22,18 @@ try {
         $refused = true;
     }
     check($refused, 'a damaged file is refused');
+    // what install.py writes, under the name the guides give the file made by hand
+    ob_start();
+    file_put_contents($php, "\xEF\xBB\xBF{\"db\": {\"name\": \"soldat_antifake\", \"pass\": \"not to be shown\"}}\n");
+    same('soldat_antifake', af_read_config($php)['db']['name'], 'JSON in a file named otherwise');
+    file_put_contents($php, '"pass": "not to be shown"');
+    $refused = false;
+    try {
+        af_read_config($php);
+    } catch (RuntimeException $e) {
+        $refused = true;
+    }
+    same([true, ''], [$refused, (string) ob_get_clean()], 'a file that is neither is refused, and nothing of it is printed');
 } finally {
     @unlink($php);
     @unlink($json);

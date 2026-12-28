@@ -19,6 +19,8 @@ type
     StatusLock: TRTLCriticalSection;
     ErrorText: AnsiString;
     Started: Boolean;
+    LockSession: Int64;   { the session that took the ServerID last (MyTakeLock) }
+    LastTalk: Int64;
     procedure Connect;
     procedure EnsureTables;
     procedure WriteObject(Kind: Byte; const Data: AnsiString; NewOnly: Boolean = False);
@@ -37,6 +39,8 @@ type
     procedure Open(var St: TStoreState; const Dir: AnsiString; const Cfg: TZSConfig; Stop: PBoolean = nil);
     procedure Queue(const Data: AnsiString);
     function Status: AnsiString;
+    { the batches on the disk that the database does not have yet }
+    function Waiting: LongInt;
     property StoreEpoch:AnsiString read Epoch;
   end;
 
@@ -81,35 +85,18 @@ begin
   inherited Destroy;
 end;
 
-{ The connection holds the ServerID lock for as long as it lives. A connection this process lost
-  without a goodbye (a cut network, an answer that never came) can leave the database holding the
-  old session - and the lock - until it notices: that session is ended here (KILL) and the lock taken
-  over, a lock of another process is never touched. }
+{ The connection holds the ServerID lock for as long as it lives. }
 procedure TPrimaryStore.Connect;
-var R:TMyResult; Old,Owner:Int64; Name:AnsiString; Got:Boolean;
+var Owner:Int64;
 begin
   if Conn.Usable then Exit;
-  Old:=Conn.ConnectionId;
   Conn.Close; Conn.Connect;
   try
-    Name:='CONCAT(''zs:'',LEFT(SHA2(DATABASE(),256),32),'':'','+Sid+')';
-    R:=Conn.Query('SELECT GET_LOCK('+Name+',0)');
-    try Got:=R.Int(0,0)=1; finally R.Free; end;
-    Owner:=0;
-    if not Got then begin
-      R:=Conn.Query('SELECT IS_USED_LOCK('+Name+')');
-      try Owner:=R.Int(0,0); finally R.Free; end;
-      if (Old>0) and (Owner=Old) then begin
-        try Conn.Exec('KILL '+IntToStr(Old));
-        except on E:EMyError do if E.Code=0 then raise; end;
-        { shorter than the read timeout of the connection }
-        R:=Conn.Query('SELECT GET_LOCK('+Name+',3)');
-        try Got:=R.Int(0,0)=1; finally R.Free; end;
-      end;
-    end;
-    if not Got then
-      raise Exception.Create('another game process owns ServerID '+Sid+' (database session '+IntToStr(Owner)+')');
+    if not MyTakeLock(Conn,'CONCAT(''zs:'',LEFT(SHA2(DATABASE(),256),32),'':'','+Sid+')',LockSession,Owner) then
+      raise Exception.Create('another game process owns ServerID '+Sid+' (database session '+IntToStr(Owner)+
+        '): wait two minutes, or end that session');
   except Conn.Close; raise; end;
+  LastTalk:=MonoMs;
 end;
 
 procedure TPrimaryStore.EnsureTables;
@@ -281,7 +268,7 @@ procedure TPrimaryStore.Publish(N:Int64; const Data:AnsiString);
 var R:TMyResult; Hash:AnsiString; Ack:Int64; Ofs,PayloadAt,Len,RC,Declared,Seen:LongInt; Kind:Byte;
   First:Boolean;
 begin
-  { 7.7.0: a restored backup replaces the whole state, and its mark says how many records follow. A batch
+  { A restored backup replaces the whole state, and its mark says how many records follow. A batch
     that holds fewer (a queue file that lost frames after it was written) or a mark anywhere but first is
     refused before anything is deleted: the server's records are never replaced by a part of a backup. }
   Ofs:=0; Declared:=-1; Seen:=0; First:=True;
@@ -320,6 +307,7 @@ begin
       Conn.Exec('UPDATE zs_game_stores SET last_batch='+IntToStr(N)+',last_hash='+MyStr(Hash)+' WHERE server_id='+Sid);
     end;
     Conn.Exec('COMMIT');
+    LastTalk:=MonoMs;
   except Conn.Close; raise; end;
 end;
 
@@ -422,7 +410,9 @@ begin
       LastPublished:=N;
     end;
     RemoveFileDurable(Path);
+    EnterCriticalSection(StatusLock);
     LastSent:=N;
+    LeaveCriticalSection(StatusLock);
   end;
 end;
 
@@ -438,6 +428,12 @@ begin
   try Result:=ErrorText; finally LeaveCriticalSection(StatusLock); end;
 end;
 
+function TPrimaryStore.Waiting:LongInt;
+begin
+  EnterCriticalSection(StatusLock);
+  try Result:=LastQueued-LastSent; finally LeaveCriticalSection(StatusLock); end;
+end;
+
 procedure TPrimaryStore.Execute;
 var RetryAt:Int64;
 begin
@@ -446,7 +442,15 @@ begin
   while not Terminated do begin
     RTLEventWaitFor(Wake,1000);
     if Terminated or (MonoMs<RetryAt) then Continue;
-    try Drain; NoteError('');
+    try
+      Drain;
+      { a quiet server keeps its session awake (MyTakeLock), and takes the ServerID again after it lost it }
+      if MonoMs-LastTalk>=30000 then begin
+        LastTalk:=MonoMs;
+        if not Conn.Ping then Conn.Close;
+        Connect;
+      end;
+      if Conn.Usable then NoteError('');
     except on E:Exception do begin NoteError(E.Message); RetryAt:=MonoMs+3000; end; end;
   end;
 end;

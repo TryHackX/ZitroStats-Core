@@ -204,7 +204,7 @@ procedure TZSEngine.VisitsTrim(Today: LongInt);
 var
   Job: TStoreJob;
 begin
-  if (Cfg.ShortVisitDays <= 0) or (FVisitDay = Today) or (IO = nil) or (LogDir = '') then
+  if (Cfg.ShortVisitDays <= 0) or (FVisitDay = Today) or FReadOnly or (IO = nil) or (LogDir = '') then
     Exit;
   FVisitDay := Today;
   Job := NewJob(sjTrimText, 0, TAG_VISITS);

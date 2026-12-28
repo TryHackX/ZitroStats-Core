@@ -54,15 +54,20 @@ function clock(t) {
 export function startTeleEditor(button, box) {
   if (box.zsTeleEditor) { box.zsTeleEditor.focus(); return; }
   const v = box.zsViewer;
-  if (!v || !G) return;
+  if (!v || !G) throw new Error('the viewer of the map is not there');
   const L = JSON.parse(button.dataset.teleLabels || '{}');
   const f = (key, ...args) => G.format(L[key] || key, ...args);
   const num = (n) => G.num(n);
   const api = button.dataset.teleApi, csrf = button.dataset.csrf, map = button.dataset.teleMap, admin = button.dataset.teleRole === 'admin';
+  // the request an admin came from: its proposal is opened instead of the published version
+  const request = admin ? +(button.dataset.teleRequest || 0) : 0;
   const coarse = matchMedia('(pointer: coarse)').matches, HANDLE = coarse ? 14 : 6;
-  const st = {set: {v: 2, tunnels: [], pads: []}, sel: null, vertex: -1, undo: [], redo: [], grid: 8, info: null, draftId: 0, from: 0,
-    basedOn: 0, origin: 0, setGeo: '', saved: '', drag: null, click: null, checks: {err: [], warn: [], info: []}, busy: false, shape: 'square',
-    ready: false, closed: false, restored: null};
+  // work: what the set on the screen belongs to - the draft it is kept in, the proposal it came from (from) with its
+  // request, the revision of the map it was drawn on, the set as it was last saved or loaded, and the copy of the browser
+  // it came back from. proposal: the words of a request that did not go yet; other: the time of the own work left on this map
+  const st = {set: {v: 2, tunnels: [], pads: []}, work: {draftId: 0, from: 0, request: 0, geo: '', saved: '', restored: null}, sel: null,
+    vertex: -1, undo: [], redo: [], grid: 8, info: null, basedOn: 0, origin: 0, proposal: null, other: 0, drag: null, click: null,
+    checks: {err: [], warn: [], info: []}, busy: false, shape: 'square', ready: false, failed: false, closed: false};
   const overview = box.closest('.map-overview') || box.parentElement;
   const media = box.closest('.map-media') || box;
   // the viewer's full screen (replay.js toggleFull): the panel goes into it while it lasts
@@ -82,6 +87,9 @@ export function startTeleEditor(button, box) {
     onclick: () => redo()}, icon('rotate-right'));
   const foldBtn = node('button', {type: 'button', class: 'tele-icon tele-fold', hidden: true, title: L.fold, 'aria-label': L.fold, 'aria-expanded': 'true',
     onclick: () => fold(!panel.classList.contains('folded'))}, icon('angles-right'));
+  const adders = [['tunnel', L.add_tunnel, L.add_tunnel_short, () => addTunnel()], ['pad', L.add_pad, L.add_pad_short, () => addPad()],
+    ['boost', L.add_boost, L.add_boost_short, () => addPad(true)]].map(([kind, title, text, add]) =>
+    node('button', {type: 'button', class: 'small', 'data-tele-add': kind, title, onclick: add}, '+ ' + text));
   const list = node('ul', {class: 'tele-list'});
   const fields = node('div', {class: 'tele-fields'});
   const checks = node('div', {class: 'tele-checks'});
@@ -92,11 +100,8 @@ export function startTeleEditor(button, box) {
       node('div', {class: 'tele-head'}, foldBtn, node('h2', {text: L.title}),
         node('button', {type: 'button', class: 'tele-icon tele-close', title: L.close, 'aria-label': L.close, onclick: () => close()}, icon('xmark'))),
       node('div', {class: 'tele-tools'},
-        node('div', {class: 'tele-add'},
-          node('button', {type: 'button', class: 'small', 'data-tele-add': 'tunnel', title: L.add_tunnel, onclick: () => addTunnel()}, '+ ' + L.add_tunnel_short),
-          node('button', {type: 'button', class: 'small', 'data-tele-add': 'pad', title: L.add_pad, onclick: () => addPad()}, '+ ' + L.add_pad_short),
-          node('button', {type: 'button', class: 'small', 'data-tele-add': 'boost', title: L.add_boost, onclick: () => addPad(true)}, '+ ' + L.add_boost_short)),
-        node('div', {class: 'tele-shapes', role: 'group', 'aria-label': L.shape}, node('span', {class: 'dim', text: L.shape}), shapeBtns),
+        node('div', {class: 'tele-add'}, adders),
+        node('div', {class: 'tele-shapes', role: 'group', 'aria-label': L.shape_new}, node('span', {class: 'dim', text: L.shape_new}), shapeBtns),
         node('div', {class: 'tele-row'}, node('span', {class: 'tele-undo'}, undoBtn, redoBtn),
           node('label', {class: 'tele-grid'}, node('span', {text: L.grid}), gridSel))),
       msg),
@@ -118,7 +123,7 @@ export function startTeleEditor(button, box) {
   box.zsTeleEditor = editor;
   v.teleEditor = editor;
   if (v.setFollow) v.setFollow(false);
-  v.playing = false;
+  if (v.playing) v.toggle();
   // the viewer is larger now (or smaller, the panel beside the map in the full screen): it measures itself again
   const relayout = () => requestAnimationFrame(() => { v.W = 0; if (v.resize) v.resize(); v.invalidate(); });
   relayout();
@@ -150,11 +155,12 @@ export function startTeleEditor(button, box) {
   document.addEventListener('webkitfullscreenchange', syncFull);
 
   // ---------------- the copy in the browser: the work survives a reload (another language) ----------------
-  const KEY = button.dataset.teleKey || '', MAX = +(button.dataset.teleMax || 65536);
+  // the page of a request has a copy of its own, so the work somebody left on this map stays under the key of the map
+  const MAPKEY = button.dataset.teleKey || '', KEY = MAPKEY && request ? MAPKEY + '#' + request : MAPKEY, MAX = +(button.dataset.teleMax || 65536);
   let keepTimer = 0;
-  function readCopy() {
+  function readCopy(key) {
     try {
-      const j = KEY ? JSON.parse(localStorage.getItem(KEY) || 'null') : null;
+      const j = key ? JSON.parse(localStorage.getItem(key) || 'null') : null;
       return j && j.v === 1 ? j : null;
     } catch (e) {
       return null;
@@ -165,10 +171,10 @@ export function startTeleEditor(button, box) {
     clearTimeout(keepTimer);
     keepTimer = 0;
     if (!KEY || !st.ready || st.closed) return;
-    const dirty = st.saved !== data();
-    const o = {v: 1, open: true, time: Date.now(), dirty, draftId: st.draftId, basedOn: st.origin, from: st.from || 0, request: st.request || 0,
-      sel: st.sel, geo: st.setGeo};
-    if (dirty) o.set = st.set;
+    const w = st.work, o = {v: 1, open: true, time: Date.now(), dirty: dirty(), draftId: w.draftId, basedOn: st.origin, from: w.from, request: w.request,
+      sel: st.sel, geo: w.geo};
+    if (o.dirty) o.set = st.set;
+    if (st.proposal) o.proposal = st.proposal;
     try {
       const text = JSON.stringify(o);
       if (text.length <= MAX) localStorage.setItem(KEY, text);
@@ -217,23 +223,23 @@ export function startTeleEditor(button, box) {
     } else s.pts = s.pts.map((p) => [r1(c.x + (p[0] - c.x) * k), r1(c.y + (p[1] - c.y) * k)]);
   }
 
+  // a step holds the set, and its work by reference: what was saved, published or rejected since counts for it too
+  const step = () => ({set: JSON.stringify(st.set), work: st.work});
   function snapshot() {
-    st.undo.push(JSON.stringify(st.set));
+    st.undo.push(step());
     if (st.undo.length > UNDO_STEPS) st.undo.shift();
     st.redo = [];
   }
-  function undo() {
-    if (!st.undo.length) return;
-    st.redo.push(JSON.stringify(st.set));
-    st.set = JSON.parse(st.undo.pop());
+  function undo(from = st.undo, to = st.redo) {
+    if (!from.length) return;
+    to.push(step());
+    const s = from.pop();
+    st.set = JSON.parse(s.set);
+    st.work = s.work;
     after(true);
+    renderStatus();
   }
-  function redo() {
-    if (!st.redo.length) return;
-    st.undo.push(JSON.stringify(st.set));
-    st.set = JSON.parse(st.redo.pop());
-    after(true);
-  }
+  function redo() { undo(st.redo, st.undo); }
   function change(fn) {
     snapshot();
     fn();
@@ -253,19 +259,46 @@ export function startTeleEditor(button, box) {
     keep();
   }
 
+  // the steps to each side of its place that are tried for a new object, the nearest first
+  const PLACES = [0, 1, -1, 2, -2];
+  // How far to move an object so that it touches no other one, no exit lies in an entry and all of it stays on the map: the
+  // first free place of 25 (from the place first on), null when there is none.
+  function freeSpot(o, first) {
+    const shapes = [o.in, o.in2, o.shape].filter(Boolean), exits = [o.out, o.out2].filter(Boolean), b = mapBounds();
+    const size = Math.max(...shapes.map(shapeSize)) + 8, d = st.grid > 0 ? Math.ceil(size / st.grid) * st.grid : size;
+    const taken = [...st.set.tunnels.flatMap((t) => [t.in, t.in2]), ...st.set.pads.map((p) => p.shape)].filter(Boolean);
+    const lands = st.set.tunnels.flatMap((t) => [t.out, t.out2]).filter(Boolean);
+    for (let n = first; n < 25; n++) {
+      const dx = PLACES[n % 5] * d, dy = PLACES[Math.floor(n / 5)] * d;
+      const moved = shapes.map((s) => { const m = copy(s); moveShape(m, dx, dy); return m; });
+      if (moved.some((m) => outside(b, G.box(m)) || taken.some((s) => G.shapesMeet(m, s)) || lands.some((p) => G.inside(m, p.x, p.y)))) continue;
+      if (exits.some((p) => outside(b, [p.x + dx, p.y + dy, p.x + dx, p.y + dy]) || taken.some((s) => G.inside(s, p.x + dx, p.y + dy)))) continue;
+      return [dx, dy];
+    }
+    return null;
+  }
+  // the object to its free place; without one it stays (a copy: beside its original)
+  function place(o, first) {
+    const d = first ? shapeSize(o.in || o.shape) : 0, [dx, dy] = freeSpot(o, first) || [d, d];
+    for (const s of [o.in, o.in2, o.shape]) if (s) moveShape(s, dx, dy);
+    for (const p of [o.out, o.out2]) if (p) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); }
+  }
+
   function addTunnel() {
     const used = new Set(st.set.tunnels.map((t) => t.id));
     const id = [...LETTERS].find((c) => !used.has(c));
     if (!id) { say(L.e_count); return; }
     const size = viewSize(), x = v.cam.x, y = v.cam.y;
     change(() => {
-      st.set.tunnels.push({id, color: COLORS[st.set.tunnels.length % COLORS.length], way: 1, trigger: 'auto', flag: 'any', k: 1, arm: 1,
-        in: newShape(st.shape, x, y, size), out: {x: snap(x + size * 1.5), y: snap(y)}});
+      const t = {id, color: COLORS[st.set.tunnels.length % COLORS.length], way: 1, trigger: 'auto', flag: 'any', k: 1, arm: 1,
+        in: newShape(st.shape, x, y, size), out: {x: snap(x + size * 1.5), y: snap(y)}};
+      place(t, 0);
+      st.set.tunnels.push(t);
       st.set.tunnels.sort((a, b) => LETTERS.indexOf(a.id) - LETTERS.indexOf(b.id));
       st.sel = {kind: 't', i: st.set.tunnels.findIndex((t) => t.id === id), part: 'in'};
     });
   }
-  // a launch pad, or (7.16.0) a boost zone: a pad of the mode boost, which multiplies the whole speed
+  // a launch pad, or a boost zone: a pad of the mode boost, which multiplies the whole speed
   function addPad(boost) {
     const used = new Set(st.set.pads.map((p) => p.id));
     let n = 1;
@@ -277,6 +310,7 @@ export function startTeleEditor(button, box) {
         power: 6, arm: 1, shape: newShape(st.shape, v.cam.x, v.cam.y, size)};
       if (boost) Object.assign(pad, {mode: 'boost', kx: 1.5, ky: 1.5});
       if (boost) delete pad.power;
+      place(pad, 0);
       st.set.pads.push(pad);
       st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
       st.sel = {kind: 'p', i: st.set.pads.findIndex((p) => p.id === 'P' + n), part: 'shape'};
@@ -297,7 +331,6 @@ export function startTeleEditor(button, box) {
   function duplicate() {
     const o = selObj();
     if (!o) return;
-    const d = shapeSize(st.sel.kind === 'p' ? o.shape : o.in);
     if (st.sel.kind === 't') {
       const used = new Set(st.set.tunnels.map((t) => t.id)), id = [...LETTERS].find((c) => !used.has(c));
       if (!id) { say(L.e_count); return; }
@@ -305,8 +338,7 @@ export function startTeleEditor(button, box) {
         const t = copy(o);
         t.id = id;
         t.color = COLORS[st.set.tunnels.length % COLORS.length];
-        for (const s of [t.in, t.in2]) if (s) moveShape(s, d, d);
-        for (const p of [t.out, t.out2]) if (p) { p.x = r1(p.x + d); p.y = r1(p.y + d); }
+        place(t, 1);
         st.set.tunnels.push(t);
         st.set.tunnels.sort((a, b) => LETTERS.indexOf(a.id) - LETTERS.indexOf(b.id));
         st.sel = {kind: 't', i: st.set.tunnels.indexOf(t), part: 'in'};
@@ -319,7 +351,7 @@ export function startTeleEditor(button, box) {
       change(() => {
         const p = copy(o);
         p.id = 'P' + n;
-        moveShape(p.shape, d, d);
+        place(p, 1);
         st.set.pads.push(p);
         st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
         st.sel = {kind: 'p', i: st.set.pads.indexOf(p), part: 'shape'};
@@ -336,7 +368,7 @@ export function startTeleEditor(button, box) {
     });
   }
 
-  // ---------------- the checks (as lib/tele.php; walls and loops only warn) ----------------
+  // ---------------- the checks (as lib/tele.php; walls and exits in other objects only warn) ----------------
   function wallPolys() {
     const polys = (v.pms && v.pms.polys) || (v.chuteMap && v.chuteMap.polys) || [];
     return polys.filter((p) => !PASS.has(p.t) && p.v && p.v.length === 3);
@@ -365,6 +397,8 @@ export function startTeleEditor(button, box) {
     }
     return v.bounds ? [v.bounds.x0, v.bounds.y0, v.bounds.x1, v.bounds.y1] : null;
   }
+  // whether the box q lies too far from the map (b: its bounds, null when they are not known)
+  const outside = (b, q) => !!b && (q[0] < b[0] - MARGIN || q[1] < b[1] - MARGIN || q[2] > b[2] + MARGIN || q[3] > b[3] + MARGIN);
   function check() {
     const err = [], warn = [], info = [], shapes = [], exits = [];
     const {tunnels, pads} = st.set;
@@ -384,19 +418,22 @@ export function startTeleEditor(button, box) {
       for (let j = i + 1; j < shapes.length; j++) if (G.shapesMeet(shapes[i][1], shapes[j][1])) err.push(f('e_meet', shapes[i][0], shapes[j][0]));
     }
     const b = mapBounds();
-    if (b) {
-      const out = (x0, y0, x1, y1) => x0 < b[0] - MARGIN || y0 < b[1] - MARGIN || x1 > b[2] + MARGIN || y1 > b[3] + MARGIN;
-      for (const [name, s] of shapes) { const q = G.box(s); if (out(q[0], q[1], q[2], q[3])) err.push(f('e_outside', name)); }
-      for (const [name, p] of exits) if (out(p.x, p.y, p.x, p.y)) err.push(f('e_outside', name + ':OUT'));
+    for (const [name, s] of shapes) if (outside(b, G.box(s))) err.push(f('e_outside', name));
+    for (const [name, p] of exits) if (outside(b, [p.x, p.y, p.x, p.y])) err.push(f('e_outside', name + ':OUT'));
+    // the game looks at a soldier's place once a tick, and he makes up to 11 px on an axis in one
+    for (const [name, s, o] of shapes) {
+      const q = G.box(s);
+      if ((o.trigger || 'auto') === 'auto' && Math.min(q[2] - q[0], q[3] - q[1]) < 12) warn.push(f('w_thin', name));
     }
     const walls = wallPolys();
     for (const [name, p, t, own] of exits) {
       if (walls.length && inWall(walls, p.x, p.y)) warn.push(f('w_wall', name));
-      // landing in another entry that fires on entering moves the player on at once (not the own other end)
+      // an object somebody lands in waits, by itself or with the key, until they left it and its protection passed: no
+      // chain of two objects works (the own other end is meant to be landed in)
       for (const [other, s, o] of shapes) {
         if (o === t && (t[own] === s)) continue;
         if (o === t && s === (own === 'in2' ? t.in : t.in2)) continue;
-        if ((o.trigger || 'auto') === 'auto' && G.inside(s, p.x, p.y)) warn.push(f('w_loop', name, other));
+        if (G.inside(s, p.x, p.y)) warn.push(f('w_loop', name, other));
       }
     }
     if (walls.length) {
@@ -458,7 +495,8 @@ export function startTeleEditor(button, box) {
   function renderList() {
     list.replaceChildren();
     const items = [...st.set.tunnels.map((o, i) => ['t', o, i]), ...st.set.pads.map((o, i) => ['p', o, i])];
-    if (!items.length) list.append(node('li', {class: 'dim', text: L.none}));
+    if (st.failed) list.append(node('li', {class: 'note bad small tele-failed'}, L.load_failed + ' ', node('button', {type: 'button', class: 'small', onclick: () => load()}, L.retry)));
+    else if (!items.length) list.append(node('li', {class: 'dim', text: st.ready ? L.none : L.loading}));
     for (const [kind, o, i] of items) {
       const on = st.sel && st.sel.kind === kind && st.sel.i === i;
       list.append(node('li', {}, node('button', {type: 'button', class: 'tele-item' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
@@ -575,15 +613,25 @@ export function startTeleEditor(button, box) {
       if (o.way === 2) fields.append(shapeFields(L.entry2 + ' (' + o.id + '2)', o.in2), pointFields(L.exit2 + ' (' + o.id + '2)', o.out2));
     } else {
       // the angle as a slider too: its keys turn it by 1 degree, with Shift by 15 (the dial of the map for the mouse)
+      const angle = numField(L.angle, o.angle, 0, 359, 1, (n) => { o.angle = n; });
       const dial = node('input', {type: 'range', min: 0, max: 359, step: 1, value: String(o.angle), 'aria-label': L.angle});
+      let turning = false;
       dial.addEventListener('keydown', (e) => {
         const d = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key];
         if (!d || !e.shiftKey) return;
         e.preventDefault();
         change(() => { o.angle = ((Math.round(o.angle / 15) * 15 + d * 15) % 360 + 360) % 360; });
       });
-      dial.addEventListener('change', () => change(() => { o.angle = +dial.value; }));
-      fields.append(...[node('h3', {text: f('pad', o.id)}),
+      // a drag of the slider is one step of undo; the fields are made again at its end, or the slider would be lost under it
+      dial.addEventListener('input', () => {
+        if (!turning) { turning = true; snapshot(); }
+        o.angle = +dial.value;
+        angle.querySelector('input').value = dial.value;
+        renderList();
+        v.invalidate();
+      });
+      dial.addEventListener('change', () => { turning = false; after(true); });
+      fields.append(...[node('h3', {text: f(o.mode === 'boost' ? 'boost' : 'pad', o.id)}),
         choiceField(L.mode, o.mode, [['set', L.mode_set], ['mul', L.mode_mul], ['boost', L.mode_boost]], (k) => change(() => {
           o.mode = k;
           if (o.angle === undefined) o.angle = 90;
@@ -601,7 +649,7 @@ export function startTeleEditor(button, box) {
           if (k === 'mul') { o.k = o.k === undefined ? 1.5 : o.k; delete o.power; } else { o.power = o.power === undefined ? 6 : o.power; delete o.k; }
         })),
         ...(o.mode === 'boost' ? [numField(L.boost_x, o.kx, 0, 4, 0.1, (n) => { o.kx = n; }), numField(L.boost_y, o.ky, 0, 4, 0.1, (n) => { o.ky = n; }),
-          // 7.17.0: each part may work one way only; "any" is not kept in the set
+          // each part may work one way only; "any" is not kept in the set
           choiceField(L.boost_dx, o.dx || 'any', [['any', L.dir_any], ['left', L.dir_left], ['right', L.dir_right]],
             (k) => change(() => { if (k === 'any') delete o.dx; else o.dx = k; })),
           choiceField(L.boost_dy, o.dy || 'any', [['any', L.dir_any], ['up', L.dir_up], ['down', L.dir_down]],
@@ -609,7 +657,7 @@ export function startTeleEditor(button, box) {
           hint(L.boost_hint)] : [
           o.mode === 'mul' ? numField(L.mul, o.k, 0, 4, 0.1, (n) => { o.k = n; }) : numField(L.power, o.power, 0.5, 11, 0.1, (n) => { o.power = n; }),
           o.mode === 'mul' ? hint(L.mul_hint) : null,
-          angleField(numField(L.angle, o.angle, 0, 359, 1, (n) => { o.angle = n; }), dial)]),
+          angleField(angle, dial)]),
         ...common, shapeFields(o.id, o.shape, false)].filter(Boolean));
     }
     fields.append(buttons);
@@ -623,33 +671,51 @@ export function startTeleEditor(button, box) {
         node('ul', {}, [...warn, ...info].map((t) => node('li', {text: t})))));
     }
   }
+  // a proposal that still waits: only then it can be rejected (a step of undo may remember one decided since)
+  const waits = (id) => id > 0 && !!st.info && st.info.versions.some((r) => r.id === id && r.state === 'proposed');
+  // The newest saved draft, when it is not the one on the screen and nothing was published or sent after it.
+  function savedDraft() {
+    const newest = (rows) => rows.reduce((a, r) => (a && a.time >= r.time ? a : r), null);
+    const all = st.info.versions, d = newest(all.filter((r) => r.canEdit)), sent = newest(all.filter((r) => r.state !== 'draft' && (r.mine || !r.request)));
+    return d && d.id !== st.work.draftId && (!sent || d.time > sent.time) ? d : null;
+  }
   function renderStatus() {
     status.replaceChildren();
-    const i = st.info;
+    const i = st.info, w = st.work;
     if (!i) return;
     // the copy of the browser put back: when, a way to drop it, and a version published since
-    const r = st.restored;
+    const r = w.restored;
     if (r) {
       status.append(node('div', {class: 'note info small tele-restored'}, f('restored', clock(r.time)) + ' · ',
         node('button', {type: 'button', class: 'tele-link', onclick: () => discard()}, L.discard)));
       if (r.newer) status.append(node('p', {class: 'note warn small tele-newer', text: f('restored_newer', r.newer.id, r.newer.date)}));
     }
+    if (st.other) status.append(node('p', {class: 'note info small tele-other-work', text: f('other_work', clock(st.other))}));
+    const d = st.ready ? savedDraft() : null;
+    if (d) {
+      status.append(node('div', {class: 'note info small tele-draft'}, f('draft_waits', d.id, d.date, d.tunnels, d.pads) + ' ',
+        node('button', {type: 'button', class: 'tele-link', onclick: () => loadVersion(d)}, L.load)));
+    }
     status.append(node('p', {class: 'small', text: i.published ? f('published_n', i.published.id, i.published.date) : L.published_none}));
     if (i.game && i.game.text) status.append(node('p', {class: 'small tele-game ' + (i.game.class || ''), text: i.game.text}));
-    if (st.setGeo && i.geo && st.setGeo !== i.geo) status.append(node('p', {class: 'note warn small tele-geo', text: L.geo_bar}));
-    if (st.from) status.append(node('p', {class: 'note info small', text: f('from_proposal', st.request || st.from)}));
+    if (w.geo && i.geo && w.geo !== i.geo) status.append(node('p', {class: 'note warn small tele-geo', text: L.geo_bar}));
+    if (waits(w.from)) status.append(node('p', {class: 'note info small tele-from', text: f('from_proposal', w.request || w.from)}));
   }
   function renderActions() {
     actions.replaceChildren();
-    const bad = st.checks.err.length > 0 || st.busy;
-    actions.append(node('button', {type: 'button', class: 'small', disabled: bad, onclick: () => save()}, L.save));
-    if (st.info && st.info.canPropose) actions.append(node('button', {type: 'button', class: 'small', disabled: bad, onclick: () => propose()}, L.propose));
+    for (const b of adders) b.disabled = !st.ready;
+    const err = st.checks.err.length > 0, bad = err || st.busy || !st.ready, empty = !st.set.tunnels.length && !st.set.pads.length;
+    // why a button cannot be used, under the buttons
+    const why = !st.ready ? '' : err ? L.why_errors : !admin ? '' : empty ? L.why_empty : st.info.canPublish ? '' : L.why_server;
+    const act = (text, off, does, kind = '') => node('button', {type: 'button', class: 'small' + kind, disabled: off, 'aria-describedby': off && why ? 'tele-why' : null, onclick: does}, text);
+    actions.append(act(L.save, bad, () => save()));
+    if (st.info && st.info.canPropose) actions.append(act(L.propose, bad, () => propose()));
     if (admin) {
-      const empty = !st.set.tunnels.length && !st.set.pads.length;
-      actions.append(node('button', {type: 'button', class: 'small primary', disabled: bad || empty || !(st.info && st.info.canPublish), onclick: () => publish()}, L.publish));
-      if (st.from) actions.append(node('button', {type: 'button', class: 'small bad', disabled: st.busy, onclick: () => reject()}, L.reject));
-      if (st.info && st.info.published) actions.append(node('button', {type: 'button', class: 'small', disabled: st.busy, onclick: () => switchOff()}, L.switch_off));
+      actions.append(act(L.publish, bad || empty || !st.info.canPublish, () => publish(), ' primary'));
+      if (waits(st.work.from)) actions.append(act(L.reject, st.busy, () => reject(), ' bad'));
+      if (st.info && st.info.published) actions.append(act(L.switch_off, st.busy, () => switchOff()));
     }
+    if (why) actions.append(node('p', {class: 'small dim', id: 'tele-why', text: why}));
   }
   function renderHistory() {
     history.replaceChildren();
@@ -657,31 +723,33 @@ export function startTeleEditor(button, box) {
       const li = node('li', {}, node('span', {class: 'badge ' + ({published: 'ok', proposed: 'info', rejected: 'bad', draft: 'warn'}[r.state] || ''), text: L['st_' + r.state] || r.state}),
         ' #' + r.id + ' · ' + r.date + ' · ' + f('by', r.by) + ' · ' + r.tunnels + ' / ' + r.pads + ' ',
         node('button', {type: 'button', class: 'small', onclick: () => loadVersion(r)}, L.load));
-      if (r.state === 'draft' && (r.mine || admin)) li.append(' ', node('button', {type: 'button', class: 'small bad', onclick: () => deleteDraft(r)}, L.del_draft));
-      if (r.note) li.append(node('div', {class: 'small dim', text: r.note}));
+      if (r.canEdit) li.append(' ', node('button', {type: 'button', class: 'small bad', onclick: () => deleteDraft(r)}, L.del_draft));
+      if (r.note) li.append(node('div', {class: 'small dim', text: f('note_is', r.note)}));
+      if (r.reason) li.append(node('div', {class: 'small dim', text: f('reason_is', r.reason)}));
       history.append(li);
     }
   }
 
   // ---------------- the server ----------------
-  async function get(params) {
-    const u = new URL(api, document.baseURI);
-    for (const [k, val] of Object.entries(params)) u.searchParams.set(k, String(val));
-    const r = await fetch(u, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+  // the answer of the website; a refusal is an error with its words and its status
+  async function call(url, options) {
+    const r = await fetch(url, {headers: {Accept: 'application/json'}, credentials: 'same-origin', ...options}).catch(() => { throw new Error(L.failed); });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || L.failed);
+    if (!r.ok) throw Object.assign(new Error(j.error || L.failed), {status: r.status});
     return j;
   }
-  async function post(op, extra) {
+  function get(params) {
+    const u = new URL(api, document.baseURI);
+    for (const [k, val] of Object.entries(params)) u.searchParams.set(k, String(val));
+    return call(u);
+  }
+  function post(op, extra) {
     const body = new FormData();
     body.set('csrf', csrf);
     body.set('op', op);
     body.set('map', map);
     for (const [k, val] of Object.entries(extra || {})) body.set(k, String(val));
-    const r = await fetch(api, {method: 'POST', body, headers: {Accept: 'application/json'}, credentials: 'same-origin'});
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || L.failed);
-    return j;
+    return call(api, {method: 'POST', body});
   }
   async function run(work) {
     if (st.busy) return;
@@ -698,45 +766,58 @@ export function startTeleEditor(button, box) {
     }
   }
   const data = () => JSON.stringify({v: 2, tunnels: st.set.tunnels, pads: st.set.pads});
+  const dirty = () => st.work.saved !== data();
   async function refresh() {
     st.info = await get({op: 'state'});
     renderStatus();
     renderHistory();
     renderActions();
   }
-  function useSet(d, geo) {
+  // another set comes on the screen, with a work of its own; the steps of undo keep theirs
+  function useSet(d, geo, work) {
     st.set = {v: 2, tunnels: copy((d && d.tunnels) || []), pads: copy((d && d.pads) || [])};
-    st.setGeo = geo || (d && d.geo) || '';
+    st.work = {draftId: 0, from: 0, request: 0, geo: geo || (d && d.geo) || '', saved: data(), restored: null, ...work};
     st.sel = null;
     st.vertex = -1;
   }
-  // the copy of the browser after the server took the work (a draft, a request, a version): the mark "open" alone
-  function settled() {
-    st.restored = null;
+  // the server took the set sent of a work (a draft, a request, a version): the copy of the browser keeps the mark "open" alone
+  function settled(work, sent) {
+    work.saved = sent;
+    work.restored = null;
     keepNow();
   }
   function save() {
     run(async () => {
-      const j = await post('save', {data: data(), id: st.draftId});
-      st.draftId = j.id;
-      st.saved = data();
-      settled();
+      const work = st.work, sent = data(), j = await post('save', {data: sent, id: work.draftId});
+      work.draftId = j.id;
+      settled(work, sent);
       await refresh();
       return j.message;
     });
   }
   async function propose() {
-    const kind = node('select', {}, node('option', {value: 'tele', text: L.kind_tele}), node('option', {value: 'telefix', text: L.kind_telefix}));
-    kind.value = st.info && st.info.published ? 'telefix' : 'tele';
+    // a fix needs objects and words; what was written stays until the request went (a refusal, "Cancel", a reload)
+    const objects = st.set.tunnels.length + st.set.pads.length > 0, was = st.proposal || {kind: st.info.published ? 'telefix' : 'tele', note: ''};
+    const kind = node('select', {}, node('option', {value: 'tele', text: L.kind_tele}), objects ? node('option', {value: 'telefix', text: L.kind_telefix}) : null);
     const note = node('textarea', {maxlength: 500, rows: 4});
+    kind.value = objects ? was.kind : 'tele';
+    note.value = was.note;
+    const written = () => {
+      note.required = kind.value === 'telefix';
+      if (note.value.trim() || st.proposal) st.proposal = {kind: kind.value, note: note.value};
+      keep();
+    };
+    kind.addEventListener('change', written);
+    note.addEventListener('input', written);
+    written();
     const ok = await ask(null, L.send, [node('label', {class: 'tele-field'}, node('span', {text: L.kind}), kind),
       node('label', {class: 'tele-field'}, node('span', {text: L.note}), note, node('small', {class: 'dim', text: L.note_hint}))], L.propose);
     if (!ok) return;
-    if (!st.set.tunnels.length && !st.set.pads.length && !(await ask(L.empty_q, L.send))) return;
+    if (!objects && !(await ask(L.empty_q, L.send))) return;
     run(async () => {
-      const j = await post('propose', {data: data(), kind: kind.value, note: note.value});
-      st.saved = data();
-      settled();
+      const work = st.work, sent = data(), j = await post('propose', {data: sent, kind: kind.value, note: note.value});
+      st.proposal = null;
+      settled(work, sent);
       await refresh();
       return j.message;
     });
@@ -764,14 +845,19 @@ export function startTeleEditor(button, box) {
     if (withMin) parts.push(node('label', {class: 'tele-field'}, node('span', {text: L.pub_min}), min, node('small', {class: 'dim', text: L.pub_min_hint})));
     if (!(await ask(null, L.pub_go, parts, L.pub_title))) return;
     run(async () => {
-      const j = await post('publish', {data: data(), based_on: st.basedOn, reset: reset.checked ? 1 : 0, min: withMin ? min.value.trim().replace(',', '.') : ''});
+      const work = st.work, sent = data();
+      const j = await post('publish', {data: sent, based_on: st.basedOn, reset: reset.checked ? 1 : 0, min: withMin ? min.value.trim().replace(',', '.') : ''})
+        .catch(async (e) => {
+          // The map got another version, or lost its one, since the editor looked: the next try goes over what is there now,
+          // and its dialog shows the differences from it. The number moves only here: it guards the work of others.
+          if (e.status === 409) await refresh().then(() => { st.basedOn = st.info.published ? st.info.published.id : 0; }, () => {});
+          throw e;
+        });
       st.basedOn = st.origin = j.id;
-      st.from = 0;
-      st.request = 0;
-      st.saved = data();
-      settled();
+      work.from = work.request = 0;
+      settled(work, sent);
       await refresh();
-      st.setGeo = st.info.published ? st.info.published.geo : st.setGeo;
+      if (st.info.published) work.geo = st.info.published.geo;
       renderStatus();
       return j.message;
     });
@@ -780,13 +866,14 @@ export function startTeleEditor(button, box) {
     const reason = node('input', {type: 'text', maxlength: 200});
     if (!(await ask(null, L.reject, [node('label', {class: 'tele-field'}, node('span', {text: L.reject_reason}), reason)], L.reject))) return;
     run(async () => {
-      const j = await post('reject', {id: st.from, reason: reason.value});
-      st.from = 0;
-      st.request = 0;
+      const work = st.work, j = await post('reject', {id: work.from, reason: reason.value});
+      work.from = work.request = 0;
       await refresh();
-      useSet(st.info.published && st.info.published.data, st.info.published && st.info.published.geo);
-      st.saved = data();
-      st.restored = null;
+      // the proposal as it came leaves the screen; what somebody made of it stays
+      if (work === st.work && !dirty()) {
+        snapshot();
+        useSet(st.info.published && st.info.published.data, st.info.published && st.info.published.geo);
+      }
       after(true);
       renderStatus();
       return j.message;
@@ -801,13 +888,13 @@ export function startTeleEditor(button, box) {
       return j.message;
     });
   }
-  function loadVersion(r) {
+  async function loadVersion(r) {
+    if (!st.ready) { load(); return; }
+    if (dirty() && !(await ask(f('load_q', r.id), L.load))) return;
     run(async () => {
-      const j = await get({op: 'version', id: r.id});
+      const j = await get({op: 'version', id: r.id}), proposal = admin && j.state === 'proposed';
       snapshot();
-      useSet(j.data, j.geo);
-      st.draftId = j.state === 'draft' && (r.mine || admin) ? j.id : 0;
-      if (admin && j.state === 'proposed') { st.from = j.id; st.request = j.request || 0; }
+      useSet(j.data, j.geo, {draftId: r.canEdit ? j.id : 0, from: proposal ? j.id : 0, request: proposal ? j.request || 0 : 0});
       after(true);
       renderStatus();
       return f('loaded', j.id);
@@ -817,7 +904,7 @@ export function startTeleEditor(button, box) {
     if (!(await ask(f('delete_q', '#' + r.id), L.del_draft))) return;
     run(async () => {
       const j = await post('delete', {id: r.id});
-      if (st.draftId === r.id) st.draftId = 0;
+      if (st.work.draftId === r.id) st.work.draftId = 0;
       await refresh();
       return j.message;
     });
@@ -829,7 +916,7 @@ export function startTeleEditor(button, box) {
       const dlg = node('dialog', {class: 'tele-dialog'});
       const form = node('form', {method: 'dialog'},
         title ? node('h2', {text: title}) : null, text ? node('p', {text}) : null, ...(parts || []),
-        node('div', {class: 'tele-buttons'}, node('button', {value: 'ok', class: 'primary'}, okLabel || 'OK'), node('button', {value: 'no', type: 'submit'}, L.cancel)));
+        node('div', {class: 'tele-buttons'}, node('button', {value: 'ok', class: 'primary'}, okLabel || 'OK'), node('button', {value: 'no', type: 'submit', formnovalidate: true}, L.cancel)));
       dlg.append(form);
       // in the full screen inside it, over the map
       (document.fullscreenElement || document.webkitFullscreenElement || document.body).append(dlg);
@@ -838,13 +925,15 @@ export function startTeleEditor(button, box) {
     });
   }
 
-  // closed: the copy of the browser goes with it (the question first when there is unsaved work); the full screen stays
+  // closed: the copy of the browser goes with it (the question first when there is unsaved work), but not one the editor
+  // never got to read; the full screen stays
   async function close() {
-    if (st.saved !== data() && (st.set.tunnels.length || st.set.pads.length) && !(await ask(L.unsaved_q, L.close))) return;
+    const work = dirty() && (st.set.tunnels.length || st.set.pads.length);
+    if ((work || (st.proposal && st.proposal.note.trim())) && !(await ask(L.unsaved_q, L.close))) return;
     st.closed = true;
     clearTimeout(keepTimer);
     try {
-      if (KEY) localStorage.removeItem(KEY);
+      if (KEY && st.ready) localStorage.removeItem(KEY);
     } catch (e) { /* no storage */ }
     removeEventListener('pagehide', keepNow);
     fullWatch.disconnect();
@@ -1030,7 +1119,7 @@ export function startTeleEditor(button, box) {
     }
     if (typing || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Escape') {
-      if (st.drag) { st.drag = null; undo(); } else if (st.sel) select(null); else return;
+      if (st.drag) { const moved = st.drag.moved; st.drag = null; if (moved) undo(); } else if (st.sel) select(null); else return;
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
@@ -1073,32 +1162,17 @@ export function startTeleEditor(button, box) {
   // ---------------- the start: the published set, or the proposal of a request the admin opened ----------------
   async function begin() {
     await refresh();
-    const p = st.info.published;
-    useSet(p && p.data, p && p.geo);
+    const r = request > 0 && st.info.versions.find((x) => x.state === 'proposed' && x.request === request);
+    const j = r ? await get({op: 'version', id: r.id}) : null, p = st.info.published;
     st.basedOn = st.origin = p ? p.id : 0;
-    st.draftId = 0;
-    st.from = 0;
-    st.request = 0;
-    st.saved = data();
-    let text = '';
-    const request = +(button.dataset.teleRequest || 0);
-    if (admin && request > 0) {
-      const r = st.info.versions.find((x) => x.state === 'proposed' && x.request === request);
-      if (r) {
-        const j = await get({op: 'version', id: r.id});
-        useSet(j.data, j.geo);
-        st.from = j.id;
-        st.request = request;
-        text = f('loaded', j.id);
-      }
-    }
-    return text;
+    if (j) useSet(j.data, j.geo, {from: j.id, request});
+    else useSet(p && p.data, p && p.geo);
+    return j ? f('loaded', j.id) : '';
   }
   // "Discard" of the restored copy: the start again (Ctrl+Z brings the copy back)
   function discard() {
     run(async () => {
       snapshot();
-      st.restored = null;
       await begin();
       after(true);
       renderStatus();
@@ -1111,14 +1185,14 @@ export function startTeleEditor(button, box) {
   function restore(copy) {
     if (!copy) return false;
     let back = false;
+    const words = copy.proposal;
+    if (words && typeof words.note === 'string') st.proposal = {kind: words.kind === 'telefix' ? 'telefix' : 'tele', note: words.note};
     if (copy.dirty && copy.set && Array.isArray(copy.set.tunnels) && Array.isArray(copy.set.pads)) {
-      const p = st.info.published;
-      useSet(copy.set, copy.geo);
-      st.draftId = Math.max(0, +copy.draftId || 0);
-      if (admin && copy.from > 0) { st.from = +copy.from; st.request = +copy.request || 0; }
+      const p = st.info.published, from = admin && waits(+copy.from) ? +copy.from : 0;
       // the copy's work started from copy.basedOn; a publication now goes over the version in force (the warning)
       st.origin = +copy.basedOn || 0;
-      st.restored = {time: +copy.time || Date.now(), newer: p && p.id !== st.origin ? p : null};
+      useSet(copy.set, copy.geo, {draftId: Math.max(0, +copy.draftId || 0), from, request: from ? +copy.request || 0 : 0, saved: null,
+        restored: {time: +copy.time || Date.now(), newer: p && p.id !== st.origin ? p : null}});
       back = true;
     }
     const s = copy.sel;
@@ -1129,15 +1203,29 @@ export function startTeleEditor(button, box) {
     }
     return back;
   }
-  after(true);
-  run(async () => {
-    let text = await begin();
-    if (restore(readCopy())) text = '';
-    st.ready = true;
+  // until it is through nothing can be drawn or saved: a map whose objects did not come is not an empty one
+  function load() {
+    st.failed = false;
     after(true);
-    renderStatus();
-    keepNow();
-    panel.scrollIntoView({block: 'nearest'});
-    return text;
-  });
+    run(async () => {
+      let text = '';
+      try {
+        text = await begin();
+      } catch (e) {
+        st.failed = true;
+        renderList();
+        throw e;
+      }
+      if (restore(readCopy(KEY))) text = '';
+      const own = KEY !== MAPKEY ? readCopy(MAPKEY) : null;
+      st.other = own && own.dirty && own.set ? +own.time : 0;
+      st.ready = true;
+      after(true);
+      renderStatus();
+      keepNow();
+      panel.scrollIntoView({block: 'nearest'});
+      return text;
+    });
+  }
+  load();
 }

@@ -1870,7 +1870,7 @@ begin
     else
       Out(E, Slot, E.Cfg.ContactText, CLR_HINT);
   end
-  { 7.6.0: the new private messages of the website (zs_mysql: InboxCommand) }
+  { the new private messages of the website (zs_mysql: InboxCommand) }
   else if (Cmd = 'checkmessages') or (Cmd = 'newmessages') then
   begin
     if Slot <= 0 then
@@ -2287,7 +2287,7 @@ begin
     else if Cmd = 'zs_perf' then
       CmdPerf(E, Slot)
     else if E.IsReadOnly then
-      Out(E, Slot, '[ZitroStats] The database is read-only (see the server console), nothing is exported.', CLR_BAD)
+      Out(E, Slot, '[ZitroStats] Nothing is saved or exported: ' + E.LoadMessage, CLR_BAD)
     else if not (E.Cfg.JSONExportEnabled or E.Cfg.FullExportEnabled) then
       Out(E, Slot, '[ZitroStats] The JSON export is off (settings.ini [Export]: JSONExportEnabled, FullExportEnabled).', CLR_WARN)
     else

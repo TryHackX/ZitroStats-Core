@@ -530,6 +530,8 @@ begin
     T := Trim(Line);
     if (T <> '') and not (T[1] in [';', '#']) then
     begin
+      if T[1] = '[' then
+        T := BeforeComment(T);
       if (T[1] = '[') and (T[Length(T)] = ']') then
       begin
         Section := LowerCase(Trim(Copy(T, 2, Length(T) - 2)));
@@ -569,7 +571,7 @@ end;
 function SettingsApplyText(const Text: AnsiString; const Changes: TSetChanges): AnsiString;
 var
   Lines: TIniLines;
-  EOL, Bom, Sec, Key, Indent: AnsiString;
+  EOL, Bom, Sec, Key, Indent, Tail: AnsiString;
   Ends: Boolean;
   c, k, Last, Ins, SecEnd: LongInt;
   M: TSetMeta;
@@ -596,10 +598,16 @@ begin
       Continue;
     if Last >= 0 then
     begin
-      { the key as the file writes it, and its indentation, stay }
+      { the key as the file writes it, and its indentation, stay, and a comment behind a value that is no text }
       Indent := Copy(Lines[Last].Text, 1, Length(Lines[Last].Text) - Length(TrimLeft(Lines[Last].Text)));
+      Tail := Trim(Copy(Lines[Last].Text, Pos('=', Lines[Last].Text) + 1, MaxInt));
+      Delete(Tail, 1, Length(BeforeComment(Tail)));
+      if (Tail <> '') and (M.Kind <> stText) then
+        Tail := ' ' + Trim(Tail)
+      else
+        Tail := '';
       Lines[Last].Text := Indent + Trim(Copy(TrimLeft(Lines[Last].Text), 1, Pos('=', TrimLeft(Lines[Last].Text)) - 1)) +
-        ' = ' + Changes[c].Value;
+        ' = ' + Changes[c].Value + Tail;
       Continue;
     end;
     { not in the file: after the last line that is no empty line of the last block of the section }
@@ -709,7 +717,7 @@ begin
       {$IFDEF UNIX}
       { the rights go on the new, still empty file before its text (the BaseUnix of FPC 3.2.2 has
         no fpFChmod and no fpFChown, only the calls on a path) }
-      { 7.7.0: rights that cannot be set stop the write - the new file would be more open than the old one
+      { rights that cannot be set stop the write - the new file would be more open than the old one
         (or than a private file must be); nothing is replaced then }
       if (KeepOf <> '') and (fpStat(KeepOf, St) = 0) then
       begin
@@ -724,7 +732,7 @@ begin
       {$ENDIF}
       if Data <> '' then
         F.WriteBuffer(Data[1], Length(Data));
-      SyncHandle(F.Handle);
+      RequireSync(F.Handle);
     finally
       F.Free;
     end;

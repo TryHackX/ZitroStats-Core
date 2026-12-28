@@ -546,7 +546,8 @@ same([30, 1, 0], [$e->astate('keep_visits'), $e->astate('shortened'), $e->astate
 // ---------------- (10) the worker's words, the checkbox of a long label ----------------
 foreach (['en', 'pl'] as $l) {
     $lang($l);
-    foreach (['done: applied' => '', 'superseded by #12' => '12', 'done: 1234 accounts' => '1234', 'done: 3 differences' => '3', 'done: 77 pairs' => '77',
+    foreach (['done: applied' => '', 'superseded by #12' => '12', 'done: 1234 accounts' => '1234', 'done: 3 differences' => '3',
+        'done: 3 differences, 8 changed meanwhile' => '8', 'done: 77 pairs' => '77',
         'refused: unknown job' => '', 'failed: database error 1205' => '1205'] as $res => $n) {
         $txt = af_job_text($res);
         check(!str_contains($txt, '<q') && ($n === '' || str_contains($txt, $n)), "$l: \"$res\" in the page's language");

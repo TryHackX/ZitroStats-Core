@@ -2,7 +2,8 @@
 """Watches a Soldat + ZitroStats server and mails root when something is wrong (and when it is right again).
 
 Checks: the free space of the file systems (alarm at --disk percent used, 90 by default), the systemd units
-that must run, the port of every game that sends its maps (TCP, the port of the game + 10) while the game runs and
+that must run, every running game saving its statistics (while the library saves nothing it says why in not-saved.txt in
+its log folder), the port of every game that sends its maps (TCP, the port of the game + 10) while the game runs and
 Allow_Download is on, the website answering, the archive server of the website answering while its unit runs, and the
 game data reaching the database (zs_server.updated_at of every server not older than --stale minutes while its
 game runs), and - while the website's AntiFake worker (zitrostats-antifake) runs - its index moving
@@ -191,6 +192,43 @@ def files_down(games, running, standing=()):
     for unit, why in twice(silent, ports).items():
         found['files:' + unit] = ('%s does not send maps: TCP port %d does not answer (%s); a player who lacks a map cannot '
                                   'join' % (unit, ports[unit][1], why))
+    return found
+
+
+def unsaved(unit):
+    """Why the library of a game saves nothing, '' = it saves: not-saved.txt in the log folder ([General] LogPath)."""
+    r = program(['systemctl', 'show', '-p', 'WorkingDirectory', unit])
+    folder = r.stdout.partition('=')[2].strip()
+    if not folder:
+        return ''
+    places = ['logs/zitrostats']
+    for ini in sorted(Path(folder).glob('scripts/*/settings.ini')):
+        try:
+            places += re.findall(r'(?im)^[ \t]*LogPath[ \t]*=[ \t]*([^\r\n]*[^\s])', ini.read_text(encoding='latin-1'))
+        except OSError:
+            pass
+    for place in places:
+        note = Path(folder, place.replace('\\', '/'), 'not-saved.txt')
+        try:
+            # a link of the game's account is not followed: this program reads as root
+            if note.is_file() and not note.is_symlink():
+                return note.read_text(encoding='ascii', errors='replace').replace('\ufffd', '?').strip()[:160] or 'no reason given'
+        except OSError:
+            pass
+    return ''
+
+
+def not_saving(games, running, standing=()):
+    """An alarm at once, with the reason: "last reached the database" comes later and does not know it."""
+    found = {}
+    for unit in games:
+        key = 'saves:' + unit
+        if running.get(unit):
+            why = unsaved(unit)
+            if why:
+                found[key] = '%s saves nothing: %s' % (unit, why)
+        elif key in standing:
+            found[key] = 'whether %s saves is not checked: its game is not running' % unit
     return found
 
 
@@ -418,7 +456,8 @@ def main():
         return services(units, required, running, standing)
     # name, the first letters of its alarms, the check; the ones that may wait long for an answer come last
     checks = [('disks', 'disk:', lambda: disks(a.disk, standing)),
-              ('services', 'unit:', look_at_services)]
+              ('services', 'unit:', look_at_services),
+              ('saving', 'saves:', lambda: not_saving(a.games, running, standing))]
     if a.database:
         checks += [('statistics', 'data:', lambda: stale(a.database, a.stale, a.games, running, standing)),
                    ('fight log', 'fightlog:', lambda: fightlog(a.database, a.fight_share))]

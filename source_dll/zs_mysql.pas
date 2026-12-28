@@ -1459,6 +1459,13 @@ begin
     Exit(Item.Tries >= RUN_FILE_TRIES);
   end;
   Result := True;
+  { what a crash left of a file: nothing the table could use }
+  if Data = '' then
+  begin
+    Bad.Add(Id);
+    Report(Format('the %s of run #%d is an empty file: not in %s', [What, Item.RunId, Table]), False);
+    Exit;
+  end;
   { as hex it is twice as long, and has to fit into one packet of the server }
   if Int64(Length(Data)) * 2 + 1024 > FMaxPacket then
   begin
@@ -3026,8 +3033,9 @@ end;
   fingerprint) }
 function MirrorKey(E: TZSEngine): AnsiString;
 begin
-  Result := Format('%s|%d|%s|%s|%s|%d|%d|%d|%d%d%d%d%d%d', [E.Cfg.MySQLHost, E.Cfg.MySQLPort, E.Cfg.MySQLDatabase,
-    E.Cfg.MySQLUser, MD5Print(MD5String(E.Cfg.MySQLPassword)), E.Cfg.MySQLServerID, E.Cfg.SourceCodepage,
+  Result := Format('%s|%d|%s|%s|%s|%s|%d|%d|%d|%d%d%d%d%d%d', [E.Cfg.MySQLHost, E.Cfg.MySQLPort, E.Cfg.MySQLDatabase,
+    E.Cfg.MySQLUser, MD5Print(MD5String(E.Cfg.MySQLPassword)), E.Cfg.MySQLServerPublicKey, E.Cfg.MySQLServerID,
+    E.Cfg.SourceCodepage,
     E.Cfg.StartingPoints, Ord(E.Cfg.MySQLShareProfiles or E.Cfg.MySQLShareRankings), Ord(E.Cfg.MySQLShareMaps),
     Ord(E.Cfg.MySQLShareWeapons or E.Cfg.MySQLShareServer), Ord(E.Cfg.MatrixEnabled),
     Ord(E.Cfg.ClimbEnabled and E.Cfg.ClimbMySQL), Ord(E.Cfg.MySQLFullJson)]);

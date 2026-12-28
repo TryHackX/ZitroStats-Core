@@ -61,12 +61,14 @@ function request_withdraw_mine(string $owner, string $id): string
 {
     if (!preg_match('/^[1-9][0-9]{0,9}$/D', $id)) throw new CommunityRefusal(404, t('req_gone'));
     return community_atomic(static function () use ($id, $owner) {
-        $r = row('SELECT state, name FROM zs_web_requests WHERE id=? FOR UPDATE', [(int) $id]);
+        $r = row('SELECT state, name, kind FROM zs_web_requests WHERE id=? FOR UPDATE', [(int) $id]);
         if ($r === null || $r['state'] !== 'open') throw new CommunityRefusal(409, t('req_gone'));
         if (!q('DELETE FROM zs_web_request_votes WHERE request_id=? AND owner=UNHEX(?)', [(int) $id, $owner])->rowCount()) {
             throw new CommunityRefusal(409, t('req_gone'));
         }
-        if (!(int) val('SELECT COUNT(*) FROM zs_web_request_votes WHERE request_id=?', [(int) $id])) q('DELETE FROM zs_web_requests WHERE id=?', [(int) $id]);
+        $last = !(int) val('SELECT COUNT(*) FROM zs_web_request_votes WHERE request_id=?', [(int) $id]);
+        if ($r['kind'] === 'tele' || $r['kind'] === 'telefix') tele_request_closed((int) $id, 'superseded', $last ? null : $owner);
+        if ($last) q('DELETE FROM zs_web_requests WHERE id=?', [(int) $id]);
         return t('req_withdrawn', (string) $r['name']);
     });
 }
@@ -111,9 +113,10 @@ function my_requests_list(string $owner, string $state, int $page): void
         $st = (string) $r['state'];
         $k = (string) $r['kind'];
         $note = $st === 'rejected' ? (string) $r['reason'] : ($st === 'failed' ? t('req_failed_note')
-            : ($st === 'approved' ? t((string) $r['result'] === '' ? 'req_waits_server' : 'req_result_ok') : t($k === 'unrotate' ? 'req_wait_hint_admin' : 'req_wait_hint')));
+            : ($st === 'approved' ? t((string) $r['result'] === '' ? 'req_waits_server' : 'req_result_ok')
+            : t(in_array($k, ['unrotate', 'tele', 'telefix'], true) ? 'req_wait_hint_admin' : 'req_wait_hint')));
         $decided = $st !== 'open' && (int) $r['decided_at'] > 0;
-        $when = t('req_my_sent', community_date((int) ($r['mine_at'] ?? $r['created']))) . ($decided ? ' · ' . t('req_my_decided', community_date((int) $r['decided_at'])) : '');
+        $when = t('req_my_sent', community_date((int) $r['mine_at'])) . ($decided ? ' · ' . t('req_my_decided', community_date((int) $r['decided_at'])) : '');
         // an open one can be withdrawn; a decided one is history (no delete, no hide)
         $action = $st === 'open' ? '<form method="post" action="' . h($back) . '" data-confirm="' . h(t('req_withdraw_question', (string) $r['name'])) . '">' . csrf_field()
             . '<input type="hidden" name="op" value="withdraw"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">'
@@ -123,7 +126,7 @@ function my_requests_list(string $owner, string $state, int $page): void
             . '<td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td><td class="r">' . fmt_num((int) $r['votes']) . '</td>'
             . '<td><span class="badge ' . (['open'=>'info', 'approved'=>'ok', 'rejected'=>'bad', 'failed'=>'warn'][$st] ?? 'info') . '">' . h(t('req_state_' . $st)) . '</span>'
             . ($note !== '' ? '<div class="dim small">' . h($note) . '</div>' : '') . '</td>'
-            . '<td class="nowrap" title="' . h($when) . '">' . h(community_date((int) ($decided ? $r['decided_at'] : $r['created']))) . '</td>'
+            . '<td class="nowrap" title="' . h($when) . '">' . h(community_date((int) ($decided ? $r['decided_at'] : $r['mine_at']))) . '</td>'
             . '<td class="r' . ($action !== '' ? ' row-actions' : '') . '">' . $action . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, ['p' => 'requests'] + ($state !== '' ? ['state' => $state] : [])) . '</section>';

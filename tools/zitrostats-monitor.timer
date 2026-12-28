@@ -1,0 +1,9 @@
+[Unit]
+Description=ZitroStats monitor every ten minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

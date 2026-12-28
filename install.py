@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import ssl
@@ -30,6 +31,8 @@ PUBLIC_TABLES = ('zs_players zs_maps zs_server zs_server_live zs_player_map_stat
 # the library's tables the website also writes to: its requests (resets, seasons, backups, settings)
 WEB_REQUEST_TABLES = ('zs_climb_decisions', 'zs_settings_requests')
 GAME_FILES = ('config.ini', 'main.pas', 'zitrostats_dll.dll', 'zitrostats_dll.so')
+# every setting with its explanation, for people: the game does not read it
+SETTINGS_TEMPLATE = 'settings.example.ini'
 GAME_RIGHTS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX'
 WEB_RIGHTS = {
     'zs_web_login_limits':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_login_events':'SELECT,INSERT,DELETE',
@@ -76,6 +79,9 @@ AF_READER_RIGHTS = {table: 'SELECT' for table in (*AF_SOURCE_TABLES, 'af_web_ser
 # the time limit of one query in the definition of the account, in seconds (the reader's limits of locks and idle
 # transactions are set by the worker on its connection: an account cannot hold them)
 AF_STATEMENT_SECONDS = {'panel': 10, 'reader': 30}
+AF_WORKER_ON_WINDOWS = ('On Windows let the Task Scheduler start "php tools/antifake-worker.php --loop --quiet --max-seconds=3600" '
+                        'every hour as a user of its own, with ZS_AF_WORKER_CONFIG naming its settings '
+                        '(tools/zitrostats-antifake.service).')
 
 
 def secret(prompt):
@@ -103,16 +109,46 @@ def install_into(target, populate):
     print(f'Installed in {target}')
 
 
+def folder_owner(path):
+    about = path.stat()
+    return about.st_uid, about.st_gid
+
+
+def hand_over(stage, root, made):
+    """Root installs, but the game runs as the owner of the server directory: it has to read settings.ini, and to write in
+    this directory when a setting is changed on the website. made: the directories this run made around it. Returns what
+    the administrator has to do, if anything."""
+    if not hasattr(os, 'geteuid') or os.geteuid() != 0:
+        return ''
+    uid, gid = folder_owner(root)
+    if uid == 0:
+        target = shlex.quote(str(root / 'scripts' / 'ZitroStats-Core'))
+        return ('The server directory belongs to root. If the game runs under an account of its own, give it the files:\n'
+                f'  sudo chown -R <game account>: {target}')
+    for path in (*made, stage, *stage.rglob('*')):
+        os.chown(path, uid, gid, follow_symlinks=False)
+    try:
+        name = root.owner()
+    except (KeyError, NotImplementedError):
+        name = uid
+    return f'The files belong to {name}, the owner of the server directory: the game has to run under this account.'
+
+
 def game(args):
     root = args.target.resolve()
     if not (root / 'server.ini').is_file():
         raise ValueError('Pass the Soldat server directory containing server.ini.')
-    # 7.7.0 (audit WWW-41): mixed is Climb with the fights - the runs are timed and the fights counted
+    # mixed is Climb with the fights - the runs are timed and the fights counted
     climb = args.mode in ('climb', 'mixed')
     engine = 'mysql-primary' if args.mysql_primary else ('mirror' if args.mirror else 'local')
     sql = engine != 'local'
     if args.db_setup and not sql:
         raise ValueError('--db-setup requires --mysql-primary or --mirror.')
+    if args.live and not (climb and sql):
+        raise ValueError('--live requires --mode climb or mixed and either --mysql-primary or --mirror.')
+    args.install_path = root / 'scripts' / 'ZitroStats-Core'
+    if args.install_path.exists():
+        raise ValueError(f'ZitroStats is there already: {args.install_path}. Use install.py upgrade-game to update it.')
     settings = ['[MySQL]', f'ServerID = {args.server_id}', f'Engine = {engine}']
     if sql:
         password = secret('Game database password: ')
@@ -129,27 +165,35 @@ def game(args):
         settings.append('CountCombatStats = 1')
     if climb:
         settings.extend(['BoostGrenadeKits = 1', '', '[HUD]', 'DefaultOn = 1'])
+    else:
+        # as in the template; in a mode without teams it does nothing
+        settings += ['', '[Balance]', 'Enabled = 1']
     if sql:
-        # 7.7.0: the website sends the e-mails of the game (website/tools/mail-worker.php; Admin -> Mail)
+        # the website sends the e-mails of the game (website/tools/mail-worker.php; Admin -> Mail)
         settings += ['', '[Mail]', 'Enabled = 1', 'Method = website']
-    if args.live and not (climb and sql):
-        raise ValueError('--live requires --mode climb or mixed and either --mysql-primary or --mirror.')
-    # 7.7.0 (audit I-02): this installation's mark; --db-setup reserves the ServerID for it (zs_server_ids)
+    # this installation's mark; --db-setup reserves the ServerID for it (zs_server_ids)
     args.install_id = uuid.uuid4().hex
-    args.install_path = root / 'scripts' / 'ZitroStats-Core'
+    made = [] if args.install_path.parent.exists() else [args.install_path.parent]
+    owner = []
     def populate(stage):
-        for name in GAME_FILES:
+        for name in (*GAME_FILES, SETTINGS_TEMPLATE):
             shutil.copyfile(ROOT / name, stage / name)
         write_private(stage / 'settings.ini', '\n'.join(settings) + '\n')
         (stage / 'install-id').write_text(args.install_id + '\n', encoding='ascii')
+        # before the database: when this fails, nothing is left there
+        owner.append(hand_over(stage, root, made))
         if args.db_setup:
             prepare_database(args, 'game', password)
-    install_into(root / 'scripts' / 'ZitroStats-Core', populate)
+    install_into(args.install_path, populate)
+    if owner[0]:
+        print(owner[0])
     if sql and not args.db_setup:
         print(f'Without --db-setup the ServerID {args.server_id} is not reserved: make sure no other server of the database uses it.')
     if sql:
         print('E-mails ([Mail] Method = website): the website sends them. Run its mail worker (install.py web --mail-worker, '
               'or tools/mail-worker.php) and set the sender in Admin -> Mail; without a website set [Mail] Enabled = 0.')
+    print(f'{SETTINGS_TEMPLATE} beside settings.ini explains every setting. Add ConfirmPassword under [Admin] to '
+          'settings.ini: resets, restores and merges are refused without it.')
     print('Enable [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini. Restart Soldat.')
 
 
@@ -191,8 +235,20 @@ def website_grants(args, mariadb=False):
         yield f'GRANT {rights} ON `{args.database}`.{table} TO {user};'
 
 
+def write_sql(lines, args):
+    """The SQL on the screen, or in the file of --output: UTF-8 with LF, which '>' of PowerShell does not keep."""
+    text = '\n'.join(lines)
+    if args.output is None:
+        print(text)
+        return
+    args.output.write_bytes((text + '\n').encode('utf-8'))
+    print(f'Written: {args.output}. Apply it as the owner of the database:\n'
+          f'  mariadb -u root -p -e "source {args.output.as_posix()}"\n'
+          'With MySQL the command is mysql. When it prints an ERROR, correct what it names and run it again.')
+
+
 def grants(args):
-    print('\n'.join(website_grants(args)))
+    write_sql(website_grants(args), args)
 
 
 def check_application_grants(rows, args, role):
@@ -246,12 +302,12 @@ def check_fresh_server_id(cur, args, tables):
                     (f'joined_{args.server_id}', f'push_{args.server_id}'))
         if cur.fetchone():
             raise ValueError('This ServerID was used by the shared Engine=mysql. Use upgrade-game on the '
-                             'original installation and retain its storage engine; see the migration guide.')
+                             'original installation and keep its storage engine; see INSTALL.md, Upgrade from any version.')
     elif 'zs_db_accounts' in tables:
         cur.execute(f'SELECT 1 FROM {schema}.zs_db_accounts LIMIT 1')
         if cur.fetchone():
             raise ValueError('Found a populated legacy shared database without ServerID metadata. '
-                             'Use upgrade-game with the original settings and follow the migration guide.')
+                             'Use upgrade-game with the original settings; see INSTALL.md, Upgrade from any version.')
     scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
                               'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
@@ -327,8 +383,22 @@ def setup_driver(args):
     return pymysql, CLIENT, SetupConnection, connection
 
 
+def game_sql(args):
+    """What prepare_database does for the game's account, for the administrator of a MySQL server."""
+    account = f"'{args.user}'@'{args.account_host}'"
+    scope = args.database.replace('_', r'\_')
+    lines = [f"CREATE USER {account} IDENTIFIED BY '...';", f'GRANT {GAME_RIGHTS} ON `{scope}`.* TO {account};']
+    if args.db_setup == 'create':
+        lines.insert(0, f'CREATE DATABASE `{args.database}` CHARACTER SET utf8mb4;')
+    then = ('Nothing is installed yet: then run the same install.py game without --db-setup.' if args.command == 'game'
+            else 'Nothing was changed.')
+    return ("On MySQL run these commands as its administrator, with the game's password in place of the dots:\n  " +
+            '\n  '.join(lines) + '\n' + then)
+
+
 def check_admin_session(cur, connection, manual):
-    """The administrator's session: verified TLS where it was asked for, and MariaDB; its CURRENT_USER()."""
+    """The administrator's session: verified TLS where it was asked for, and MariaDB (manual: what to do without it);
+    its CURRENT_USER()."""
     if connection.get('ssl'):
         cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
         cipher = cur.fetchone()
@@ -337,7 +407,7 @@ def check_admin_session(cur, connection, manual):
     cur.execute('SELECT VERSION(), CURRENT_USER()')
     version, administrator = cur.fetchone()
     if 'mariadb' not in version.lower():
-        raise ValueError(f'Automatic database setup requires MariaDB. Use {manual} for MySQL.')
+        raise ValueError(f'Automatic database setup requires MariaDB. {manual}')
     return administrator
 
 
@@ -356,7 +426,8 @@ def prepare_database(args, role, app_password):
         # Multi-statements are used solely for the release's bundled SQL migrations.
         with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
                              client_flag=CLIENT.MULTI_STATEMENTS) as db, db.cursor() as cur:
-            administrator = check_admin_session(cur, connection, 'install.py grants')
+            administrator = check_admin_session(cur, connection, game_sql(args) if role == 'game' else
+                                                'Use install.py grants for MySQL.')
             if administrator.split('@', 1)[0].casefold() == args.user.casefold():
                 raise ValueError('The application account must differ from the database administrator.')
             # Serialize setup in this schema; MariaDB releases the lock on disconnect.
@@ -387,7 +458,7 @@ def prepare_database(args, role, app_password):
                 raise ValueError('Start the game with website tables enabled before applying the web grants.')
             if args.command == 'game' and schema:
                 check_fresh_server_id(cur, args, tables)
-                # 7.7.0: a ServerID another installation holds is refused before any SQL account is made
+                # a ServerID another installation holds is refused before any SQL account is made
                 if 'zs_server_ids' in tables:
                     server_id_owner(cur, args)
             step = 'checking the application account'
@@ -509,7 +580,7 @@ def antifake_grants(args):
 
 
 def print_antifake_grants(args):
-    print('\n'.join(antifake_grants(args)))
+    write_sql(antifake_grants(args), args)
 
 
 def af_privileges(text):
@@ -544,9 +615,15 @@ def check_antifake_grants(rows, args, role):
 
 
 def antifake(args):
-    """7.10.0 (INS-02): the AntiFake branch on AntiFake's existing database (known by af_db_meta) and the website's:
-    the tables of the index, the archive and the public set, the three accounts and their rights."""
+    """The AntiFake branch on AntiFake's existing database (known by af_db_meta) and the website's: the tables of the
+    index, the archive and the public set, the three accounts and their rights; for a website that runs already also
+    the files of the panel and of the worker (--antifake-file, --antifake-worker-config)."""
     validate_af_names(args)
+    panel, worker = (path and path.resolve() for path in (args.antifake_file, args.antifake_worker_config))
+    if any((folder / 'lib/antifake.php').is_file() for path in (panel, worker) if path for folder in path.parents):
+        raise ValueError('Keep the AntiFake files outside the website.')
+    if worker and os.name == 'posix':
+        unit_path(worker)
     accounts = (('panel', args.panel_user), ('worker', args.worker_user), ('reader', args.reader_user))
     passwords = {role: secret(f'Password of the AntiFake {role} account {user} (existing or chosen new password): ')
                  for role, user in accounts}
@@ -556,7 +633,7 @@ def antifake(args):
     try:
         with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
                              client_flag=CLIENT.MULTI_STATEMENTS) as db, db.cursor() as cur:
-            administrator = check_admin_session(cur, connection, 'install.py antifake-grants')
+            administrator = check_admin_session(cur, connection, 'Use install.py antifake-grants for MySQL.')
             if administrator.split('@', 1)[0].casefold() in {user.casefold() for _, user in accounts}:
                 raise ValueError('The AntiFake accounts must differ from the database administrator.')
             lock = 'zitrostats.install.' + sha256(args.af_database.casefold().encode()).hexdigest()[:40]
@@ -606,6 +683,8 @@ def antifake(args):
         print(f'MariaDB AntiFake setup completed for {args.af_database} and {args.database}: '
               f'{args.panel_user}, {args.worker_user} and {args.reader_user} @{args.account_host}.')
         print('After the first start of AntiFake 2.2.0 run it again: its af_web_* tables get their rights then.')
+        if panel or worker:
+            antifake_site_files(args, panel, worker, passwords)
     except pymysql.MySQLError as exc:
         # Some server diagnostics include part of the SQL; never print passwords or verifier hashes.
         number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
@@ -618,7 +697,8 @@ def antifake_files(args, panel, worker, passwords):
     for its own user), each only when it is not there yet: an existing one is never overwritten. The worker needs no
     path of the website: the switches of the panel reach it as jobs in the database (PLAN.md 4.1)."""
     db = {'host': args.host, 'port': args.port, 'name': args.af_database}
-    servers = {str(args.server_id): args.server_id}
+    # a server that is not named has the same number in ZitroStats and in AntiFake
+    servers = {str(args.server_id): args.server_id} if 'server_id' in args else {}
     if panel and 'panel' in passwords:
         panel.parent.mkdir(parents=True, exist_ok=True)
         write_private(panel, json.dumps({'db': {**db, 'user': args.panel_user, 'pass': passwords['panel']},
@@ -633,6 +713,38 @@ def antifake_files(args, panel, worker, passwords):
         with worker.open('x', encoding='utf-8', newline='\n') as f:
             os.chmod(worker, 0o600)
             f.write(json.dumps(data, indent=2) + '\n')
+
+
+def antifake_worker_steps(worker, user, unit):
+    """The commands that give the worker its system user, its file and its service."""
+    print(f'  sudo useradd --system --no-create-home --shell /usr/sbin/nologin {user}')
+    print(f'  sudo chown {user}: {worker}')
+    print(f'  sudo cp {unit} /etc/systemd/system/')
+    print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-antifake')
+
+
+def antifake_site_files(args, panel, worker, passwords):
+    """The missing files of the panel and of the worker of a website that runs already, and what is left to do by hand."""
+    there = [path for path in (panel, worker) if path and path.exists()]
+    antifake_files(args, None if panel in there else panel, None if worker in there else worker, passwords)
+    for path in filter(None, (panel, worker)):
+        print(f'{path}: ' + ('was there already, left as it is.' if path in there else 'written.'))
+    if panel:
+        print("The panel reads its file by this line in the website's config.php:")
+        print(f"  'antifake_file' => '{panel.as_posix()}',")
+        if os.name == 'posix':
+            print("The group of the website's PHP may read it (www-data on Debian):")
+            print(f'  sudo chgrp www-data {panel}')
+    if worker and os.name == 'posix':
+        print('The worker runs as a system user of its own, in no group of the website. In tools/zitrostats-antifake.service '
+              'of the website set these three lines, with the paths of your PHP and of your website:')
+        print('  User=soldataf')
+        print(f'  Environment=ZS_AF_WORKER_CONFIG={worker}')
+        print('  ExecStart=/usr/bin/php /var/www/zitrostats/tools/antifake-worker.php --loop --quiet --max-seconds=3600')
+        print('Then, in the folder of the website:')
+        antifake_worker_steps(worker, 'soldataf', 'tools/zitrostats-antifake.service')
+    elif worker:
+        print(AF_WORKER_ON_WINDOWS)
 
 
 def antifake_setup(stage, user, target, php, worker):
@@ -683,7 +795,17 @@ def upgrade_game(args):
                 else:
                     (target / name).unlink()
             raise
+        try:
+            if (target / SETTINGS_TEMPLATE).exists():
+                shutil.copy2(target / SETTINGS_TEMPLATE, backup / SETTINGS_TEMPLATE)
+            shutil.copy2(ROOT / SETTINGS_TEMPLATE, stage / SETTINGS_TEMPLATE)
+            os.replace(stage / SETTINGS_TEMPLATE, target / SETTINGS_TEMPLATE)
+            template = f'{SETTINGS_TEMPLATE} beside settings.ini explains every setting, the new ones too.'
+        except OSError as exc:
+            template = (f'{SETTINGS_TEMPLATE} could not be renewed ({exc.strerror or exc}). The game does not need it: '
+                        'the extracted release has it.')
     print(f'Program files upgraded. Previous binaries and script: {backup}')
+    print(template)
     print('Start Soldat with the existing settings.ini. The native writer updates its game tables on startup. '
           'Check existing players and scores before changing storage engines.')
 
@@ -692,7 +814,7 @@ def unit_path(path):
     """A path as a systemd unit can take it without quoting or escaping."""
     text = path.as_posix()
     if any(c.isspace() or c in '%$\\"\';' or ord(c) < 32 or ord(c) == 127 for c in text):
-        raise ValueError('The archive server needs website and data paths without spaces, quotes, %, $, ; or backslashes.')
+        raise ValueError('The service needs paths without spaces, quotes, %, $, ; or backslashes.')
     return text
 
 
@@ -763,9 +885,7 @@ def website(args):
         validate_af_names(args)
     if af_worker:
         if os.name != 'posix':
-            raise ValueError('--antifake-worker writes a systemd service (Linux). On Windows let the Task Scheduler start "php '
-                             'tools/antifake-worker.php --loop --quiet --max-seconds=3600" every hour as a user of its own, '
-                             'with ZS_AF_WORKER_CONFIG naming its settings (tools/zitrostats-antifake.service).')
+            raise ValueError('--antifake-worker writes a systemd service (Linux). ' + AF_WORKER_ON_WINDOWS)
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,31}', args.antifake_user) or args.antifake_user == args.php_user:
             raise ValueError("Give --antifake-user a system user of the AntiFake worker's own, not the website's PHP.")
         php = php or shutil.which(args.php) or ''
@@ -785,6 +905,10 @@ def website(args):
     assets = [p.resolve(strict=True) for p in args.assets]
     if any(not p.is_dir() for p in assets):
         raise ValueError('Asset roots must be directories.')
+    php = php or shutil.which(args.php)
+    if not php:
+        raise ValueError(f'PHP CLI was not found ({args.php}). Give its full path with --php, for example '
+                         r'--php C:\wamp64\bin\php\php8.4.15\php.exe.')
     dbpass = secret('Website database password: ')
     admin = input('Choose the first panel admin name: ').strip()
     password = secret('Choose a panel password (10 to 72 UTF-8 bytes): ')
@@ -837,18 +961,20 @@ def website(args):
         if args.db_setup:
             prepare_database(args, 'web', dbpass)
         antifake_files(args, af_panel, af_worker, af_passwords)
-        subprocess.run([args.php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
+        subprocess.run([php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
     install_into(target,populate)
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
+    print('Apache closes the other folders only when it reads .htaccess (AllowOverride All): the address /lib/ of the website must answer 403 or 404.')
     print('Sign in at index.php?p=login. Additional servers can be registered in the Servers tab.')
     # the mail worker sends the e-mails of the game ([Mail] Method = website) and of the website
     if args.mail_worker and os.name == 'posix':
         print(f'The mail worker runs as {args.php_user}. Enable it:')
         print(f'  sudo cp {target}/tools/zitrostats-mail.service /etc/systemd/system/')
         print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-mail')
-        print('Then set the sender address in Admin -> Mail and send a test e-mail.')
+        print('Then choose the SMTP server in Admin -> Mail (the mail server of this machine: 127.0.0.1, port 25, no encryption; '
+              'PHP mail() does not work from this service), set the sender address and send a test e-mail.')
     else:
-        print(f'E-mails: run "{args.php} {target / "tools" / "mail-worker.php"} --once" every minute as the user of the website '
+        print(f'E-mails: run "{php} {target / "tools" / "mail-worker.php"} --once" every minute as the user of the website '
               '(or install.py web --mail-worker on Linux), then set the sender in Admin -> Mail.')
     # AntiFake in the panel and its worker
     if af_panel:
@@ -858,22 +984,19 @@ def website(args):
         print(f'The AntiFake worker runs as {args.antifake_user}, a system user of its own in no group of the website: '
               f"it alone reads {af_worker}, never the website's data directory (the panel's switches reach it through "
               'the database). Enable it:')
-        print(f'  sudo useradd --system --no-create-home --shell /usr/sbin/nologin {args.antifake_user}')
-        print(f'  sudo chown {args.antifake_user}: {af_worker}')
-        print(f'  sudo cp {target}/tools/zitrostats-antifake.service /etc/systemd/system/')
-        print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-antifake')
+        antifake_worker_steps(af_worker, args.antifake_user, f'{target}/tools/zitrostats-antifake.service')
     if not pack:
         print('PHP sends the archives of the page Map archive. tools/pack_server.py can send them instead (INSTALL.md).')
     elif os.name == 'posix':
         print(f"The archive server of the page Map archive ({pack}) runs as {args.pack_user}, the user of the website's PHP. Enable it:")
         print(f'  sudo cp {target}/tools/zitrostats-pack.service /etc/systemd/system/')
         print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-pack')
-        print('  sudo a2enmod proxy proxy_http && sudo systemctl restart apache2')
+        print('  sudo a2enmod rewrite headers proxy proxy_http && sudo systemctl restart apache2')
         print(f'  curl -s {pack}/health')
     else:
         print(f'Run "{target / "tools" / "pack_server.py"}" --data "{state}" --listen 127.0.0.1:{args.pack_port} '
               f"with Python 3.9+ as a service of {args.pack_user}, the account of the website's PHP; "
-              'Apache needs mod_proxy and mod_proxy_http.')
+              'Apache needs mod_rewrite, mod_proxy and mod_proxy_http.')
 
 
 def af_arguments(p):
@@ -896,6 +1019,7 @@ def main():
         p.add_argument('--user', default=None if name=='database' else ('zitrostats' if name=='game' else 'zitroweb'))
         p.add_argument('--account-host',default='localhost',help='host part of the MariaDB application account')
         if name=='grants':
+            p.add_argument('--output', type=Path, help='write the SQL into this file (UTF-8) instead of printing it')
             continue
         p.add_argument('--host',default='127.0.0.1')
         p.add_argument('--port',type=int,default=3306)
@@ -947,7 +1071,9 @@ def main():
         p.add_argument('--database', default='soldat_stats', help="the website's database")
         p.add_argument('--account-host', default='localhost', help='host part of the MariaDB accounts')
         af_arguments(p)
-        if name == 'antifake':
+        if name == 'antifake-grants':
+            p.add_argument('--output', type=Path, help='write the SQL into this file (UTF-8) instead of printing it')
+        else:
             p.add_argument('--host', default='127.0.0.1')
             p.add_argument('--port', type=int, default=3306)
             p.add_argument('--db-setup', choices=('existing',), required=True,
@@ -956,6 +1082,10 @@ def main():
             transport = p.add_mutually_exclusive_group()
             transport.add_argument('--db-socket', type=Path, help='local MariaDB Unix socket for installer authentication')
             transport.add_argument('--db-ca', type=Path, help='CA bundle for a verified TLS connection')
+            p.add_argument('--antifake-file', type=Path,
+                           help="also write the panel's connection file, when missing: outside the website, e.g. /etc/zitrostats/antifake.json")
+            p.add_argument('--antifake-worker-config', type=Path,
+                           help="also write the worker's settings, when missing: outside the website, e.g. /etc/zitrostats/af-worker.json")
     args=cli.parse_args()
     if args.command=='database' and args.user is None:
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'

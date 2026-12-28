@@ -25,6 +25,7 @@ uses
 { periodic and requested exports, deferred server record webhooks; called by the engine timers }
 procedure ExportTick(E: TZSEngine; NowMs: Int64);
 procedure WebhookMatch(E: TZSEngine);
+function WebhookWanted(E: TZSEngine; const Event: AnsiString): Boolean;
 procedure WebhookSeason(E: TZSEngine; ArchiveIndex: LongInt);
 { the event "players": somebody plays again; False = [Webhook] does not ask for it }
 function WebhookPlayers(E: TZSEngine): Boolean;
@@ -177,9 +178,10 @@ begin
   end;
 end;
 
+{ while nothing is saved only the players are news: the records, matches and seasons are not in the statistics }
 function WebhookWanted(E: TZSEngine; const Event: AnsiString): Boolean;
 begin
-  Result := E.Cfg.WebhookEnabled and (Trim(E.Cfg.WebhookUrl) <> '') and
+  Result := E.Cfg.WebhookEnabled and (Trim(E.Cfg.WebhookUrl) <> '') and (not E.IsReadOnly or (Event = 'players')) and
     (Pos(',' + Event + ',', ',' + StringReplace(LowerCase(E.Cfg.WebhookEvents), ' ', '', [rfReplaceAll]) + ',') > 0);
 end;
 

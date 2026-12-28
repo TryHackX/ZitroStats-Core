@@ -1,8 +1,8 @@
 <?php
 // WWW-08 and TEST-19 (the patterns): the links of the website against AntiFake's own answers. fixtures/antifake-links
-// holds what AntiFake 2.2.0 wrote into a fresh shared database for 35 made-up accounts (every limit of CollectLinks
-// reached by a handful of them: MultiAccountMaxShared 3, MultiAccountMaxSharedComputer 3, MultiAccountMaxLinks 6) and
-// its answer of Get_Multi_Links for each account (scratch tool aflinks.pas of E3). The index is built from those rows;
+// holds what AntiFake wrote into a fresh shared database for 43 made-up accounts (every limit of CollectLinks reached by
+// a handful of them: MultiAccountMaxShared 3, MultiAccountMaxSharedComputer 3, MultiAccountMaxLinks 6) and its answer of
+// Get_Multi_Links for each account: aflinks of AntiFake's tests writes that file. The index is built from those rows;
 // af_links_of() (live, the account page) and af_links_rebuild() (afx_links) must give the same accounts, bits, score,
 // signals and verdicts. Then the patterns of time and days (PLAN.md 3.7): pure functions and the worker writing them.
 declare(strict_types=1);
@@ -36,12 +36,12 @@ require_once AFT_ROOT . '/website/lib/antifake_query.php';
 
 // ---------------- parity with Get_Multi_Links ----------------
 $fx = json_decode((string) file_get_contents(__DIR__ . '/fixtures/antifake-links/links.json'), true, 32, JSON_THROW_ON_ERROR);
-$e = new AftEnv(['servers' => [1 => 21]], '2026-12-14 23:00:00');
+$e = new AftEnv(['servers' => [1 => 21]], $fx['profiles'][0]['updated_at']);
 $e->meta(['joined_1' => null] + $fx['meta']);
 $settings = json_encode(['keys' => [['key' => 'MultiAccountMaxShared', 'value' => '3'], ['key' => 'MultiAccountMaxSharedComputer', 'value' => '3'],
     ['key' => 'MultiAccountMaxLinks', 'value' => '6'], ['key' => 'MultiAccountMinLinks', 'value' => '1'], ['key' => 'MultiAccountByAddress', 'value' => '1']]]);
 $e->src->prepare("INSERT INTO af_web_servers (server_id, version, name, port, seen_at, settings) VALUES (21, '2.2.0', 'aflinks', 23073, ?, ?)")
-    ->execute(['2026-12-14 23:00:00', $settings]);
+    ->execute([$fx['profiles'][0]['updated_at'], $settings]);
 $ins = $e->src->prepare('INSERT INTO af_db_profiles (id, name, steam, computer, address, last_played, time_played, data, version, seq, updated_by, updated_at) '
     . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 foreach ($fx['profiles'] as $p) {
@@ -90,13 +90,15 @@ foreach ($fx['export'] as $idx => $answer) {
         $capped++;
     }
 }
-same(34, $compared, 'every account with no more links than MultiAccountMaxLinks is compared');
+same(42, $compared, 'every account with no more links than MultiAccountMaxLinks is compared');
 same(1, $capped, 'the account over the limit (the hub of seven) is compared as a part');
 // the limits themselves: exactly at the limit counts, one over says nothing
 same([], af_links_of(af_id(5), $rules), 'a computer of four accounts says nothing (Fox)');
 same(AF_LINK_COMPUTER, af_links_of(af_id(2), $rules)[af_id(3)]['bits'], 'a computer of exactly three counts (Zenek - Rambo)');
-same([], af_links_of(af_id(20), $rules), 'a network one account fills with four addresses says nothing (Ula)');
-same(AF_LINK_NETWORK, af_links_of(af_id(22), $rules)[af_id(23)]['bits'], 'a network of exactly three entries counts (Wera - Xena)');
+same(AF_LINK_NETWORK, af_links_of(af_id(20), $rules)[af_id(21)]['bits'], 'four addresses of one account do not fill a network (Ula - Vik)');
+same(2, count(af_links_of(af_id(35), $rules)), 'a network of exactly three accounts counts (Adam)');
+same([], af_links_of(af_id(38), $rules), 'a network of four accounts says nothing (Darek)');
+same([55, 25], [af_links_of(af_id(40), $rules)[af_id(41)]['score'], af_links_of(af_id(40), $rules)[af_id(42)]['score']], 'names of signs alone are alike only when they are the same');
 same(AF_LINK_COMPUTER | AF_LINK_ADDRESS, af_links_of(af_id(32), $rules)[af_id(33)]['bits'], 'a computer and an address, no network beside the address');
 same(1, af_links_of(af_id(2), $rules)[af_id(3)]['verdict'], 'the verdict "same person" comes with the link');
 same(0, af_links_of(af_id(0), $rules)[af_id(1)]['verdict'], 'a verdict taken back is 0');

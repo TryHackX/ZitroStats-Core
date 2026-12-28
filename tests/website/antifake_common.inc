@@ -25,7 +25,7 @@ function aft_text(string $s, int $size): string
 // time_spectator, names, steams, hwids, ips (lists of entries: text, logins, played, spectator, first, last,
 // is_active, first_used, last_used), visits (started, seconds, ip, name, hwid, country, confidence, flags, servers),
 // steam_info (the Steam block: steam_id, persona, country, created, fetched, visible, vac_bans, game_bans, community_ban,
-// trade_ban, days),
+// trade_ban, days, unsure),
 // counts (the four counts of the profile, the list lengths when missing)
 function aft_record(array $o): string
 {
@@ -60,7 +60,7 @@ function aft_record(array $o): string
     $out .= aft_text($s['steam_id'] ?? '', 24) . aft_text($s['persona'] ?? '', 64) . aft_text($s['country'] ?? '', 4)
         . pack('ee', $s['created'] ?? 0.0, $s['fetched'] ?? 0.0)
         . pack('CCCCC', $s['visible'] ?? 0, $s['vac_bans'] ?? 0, $s['game_bans'] ?? 0, $s['community_ban'] ?? 0, $s['trade_ban'] ?? 0)
-        . pack('vv', $s['days'] ?? 0, 0);
+        . pack('vv', $s['days'] ?? 0, empty($s['unsure']) ? 0 : 1);
     return $out;
 }
 
@@ -101,12 +101,14 @@ function aft_visit(string $start, int $seconds, string $ip = '192.0.2.10', strin
 
 function aft_pdo(): PDO
 {
-    return new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    $class = class_exists('Pdo\Sqlite') ? 'Pdo\Sqlite' : 'PDO';
+    return new $class('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 }
 
 // The CREATE TABLE statements of a MariaDB file as SQLite statements: the types by family (whole numbers INTEGER,
 // DOUBLE REAL, blobs BLOB, the rest TEXT), NOT NULL and DEFAULT kept, AUTO_INCREMENT as INTEGER PRIMARY KEY
-// AUTOINCREMENT, the keys as indexes of their own. Every statement of the file must be a CREATE TABLE.
+// AUTOINCREMENT, the keys as indexes of their own. Every statement of the file must be a CREATE TABLE, or a column added
+// for the tables of earlier versions, which the CREATE TABLE before it holds as well.
 function aft_ddl(string $file): array
 {
     $sql = preg_replace('/^\s*--.*$/m', '', (string) file_get_contents($file));
@@ -114,6 +116,12 @@ function aft_ddl(string $file): array
     foreach (preg_split('/;\s*(?:\n|$)/', $sql) as $stmt) {
         $stmt = trim($stmt);
         if ($stmt === '') continue;
+        if (preg_match('/^ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+) (.+?)(?: AFTER \w+)?$/s', $stmt, $m)) {
+            if (!preg_match('/CREATE TABLE IF NOT EXISTS ' . $m[1] . ' \([^;]*\b' . preg_quote("$m[2] $m[3]", '/') . ',/s', $sql)) {
+                throw new RuntimeException("a new table $m[1] has no column $m[2] $m[3]");
+            }
+            continue;
+        }
         if (!preg_match('/^CREATE TABLE IF NOT EXISTS (\w+) \((.*)\)\s*ENGINE=InnoDB DEFAULT CHARSET=utf8mb4$/s', $stmt, $m)) {
             throw new RuntimeException('not a table of the usual build: ' . substr($stmt, 0, 60));
         }

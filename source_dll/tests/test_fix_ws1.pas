@@ -224,7 +224,7 @@ begin
 end;
 
 var
-  MainPas, BuildSh, WhyBefore, Missing, NotDelayed, Ident, Down, Body, Lost, Long, LibPath: AnsiString;
+  MainPas, BuildSh, WhyBefore, Missing, NotDelayed, Ident, Down, Body, Lost, Long, LibPath, Guide, Told: AnsiString;
   Words: TStringList;
   R1, R2, R3, R4: Boolean;
   Names: TStringList;
@@ -238,6 +238,34 @@ begin
   { the release: main.pas and the library speak the same API and name the same version }
   Check('main.pas speaks the API of the library (' + IntToStr(ZS_API_VERSION) + ')',
     Pos('  ZS_API_VERSION = ' + IntToStr(ZS_API_VERSION) + ';', MainPas) > 0);
+  { the guide for other scripts names the same API and every export of the library: in the table of the functions or
+    among the reserved ones, where those of the events and of the actions stand together }
+  Guide := ReadText('..' + PathDelim + 'DEVELOPER_API.md');
+  Check('DEVELOPER_API.md names the API of the library', (Pos('the current API is ' + IntToStr(ZS_API_VERSION) + ')', Guide) > 0)
+    and (Pos('| `' + IntToStr(ZS_API_VERSION) + '` (since ZitroStats ', Guide) > 0));
+  Body := ReadText('zs_main.pas');
+  Body := Copy(Body, Pos(LineEnding + 'exports' + LineEnding, Body) + Length(LineEnding + 'exports'), MaxInt);
+  Words := TStringList.Create;
+  try
+    Told := '';
+    Words.Text := Guide;
+    for k := 0 to Words.Count - 1 do
+      if Pos('| `ZS_', Words[k]) = 1 then
+        Told := Told + Copy(Words[k], 1, Pos('(', Words[k]) - 1) + '`'
+      else if Pos('- **Reserved functions.** ', Words[k]) = 1 then
+        Told := Told + Words[k];
+    Words.Delimiter := ',';
+    Words.DelimitedText := Copy(Body, 1, Pos(';', Body) - 1);
+    Missing := '';
+    for k := 0 to Words.Count - 1 do
+      if (Pos('ZS_Ev_', Words[k]) <> 1) and (Pos('ZS_Action_', Words[k]) <> 1) and
+         (Pos('`' + Words[k] + '`', Told) = 0) then
+        Missing := Missing + ' ' + Words[k];
+    Check(Format('DEVELOPER_API.md names the %d exports of the library%s', [Words.Count, Missing]),
+      (Words.Count >= 60) and (Missing = '') and (Pos('`ZS_Ev_*`', Told) > 0) and (Pos('`ZS_Action_*`', Told) > 0));
+  finally
+    Words.Free;
+  end;
   { 7.7.0: the start line names ZS_SCRIPT_VERSION, which main.pas compares with ZS_Get_Version of the library }
   Check('main.pas names the release of the library (' + ZS_VERSION_STR + ')',
     Pos('  ZS_SCRIPT_VERSION = ''' + ZS_VERSION_STR + ''';', MainPas) > 0);

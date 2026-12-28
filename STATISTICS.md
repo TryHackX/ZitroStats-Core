@@ -1,6 +1,6 @@
-# ZitroStats 7.19.0 - Statistics reference
+# ZitroStats 7.21.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.19.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.21.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date.
 
@@ -49,7 +49,7 @@ A few things are counted even while statistics are off: spectator time, the play
   - A password-protected account records nothing until `/login` or from a trusted computer. The HUD then says `Not logged in - stats are not saved`.
   - If the account is already used by another player on the server, or the game sent no HWID, nothing is recorded for that session.
 - Such players still count as humans for `MinHumansForStats` and the other limits.
-- If the database could not be read, statistics are still counted in memory but not saved, and there is no daily balance and no export.
+- While nothing is saved (the database or `settings.ini` could not be read, a wrong `Engine` or `ServerID` in `[MySQL]`), statistics are still counted in memory, but there is no daily balance and no export, and they are gone with the restart.
 
 ### Bots
 
@@ -1171,11 +1171,11 @@ A run that beats the player's best (7.15.0) keeps for good the run and the time 
 
 ### !showtele and !tplist
 
-`!mapinfo attempts [map]` (Climb, 7.14.0) says `Climb attempts: <map>` with `Attempts <a> | finishes <f> | restarts (R) <r>`, what makes an attempt (`An attempt: after <s> s` and `or <d> px from the start` with `[Climb] AttemptMinDistance`, `at most <n> a minute` or `no limit a minute`, `a finish always counts`) and `A quick R adds a restart, not an attempt.` `!routeinfo` names the checkpoints and the tele set of the map now (`<map>: <n> checkpoint(s) | tele set #<id> (<state>)` or `no tele set`) and whether the player's best time (PURE, else SAVE) was made on them: `same route - the times compare` or `had other <checkpoints, tele set or both> - compare with care`. `!coopme <run> <run>` puts the player's part of two approved COOP runs of one map side by side: share, time with the flag, passes and time. `!session rate` (not on a climb server) divides the balance of this visit by its hours: points, kills, deaths, rounds won. `/climb_pending age` counts the waiting runs up to 24 hours and older, names the oldest and how many have a replay file. `/zs_perf delta` gives the last minute of the engine (one sample a second): events, the average time of one, dropped events, deferred polls. `/zs_backups plan` says when the next automatic backup is due and which rules keep them. `/zs_fightbudget` sets the fight log against both limits (size from 70% of `[FightLog] MaxSizeMB`, age from `KeepDays`), names the one that trims first and whether trimming works.
+`!mapinfo attempts [map]` (Climb, 7.14.0) says `Climb attempts: <map>` with `Attempts <a> | finishes <f> | restarts (R) <r>`, what makes an attempt (`An attempt: after <s> s` and `or <d> px from the start` with `[Climb] AttemptMinDistance`, `at most <n> a minute` or `no limit a minute`, `a finish always counts`) and `A quick R adds a restart, not an attempt.` `!routeinfo` names the checkpoints and the tele set of the map now (`<map>: <n> checkpoint(s) | tele set #<id> (<state>)` or `no tele set`) and whether the player's best time (PURE, else SAVE) was made on them: `same route - the times compare` or `had other <checkpoints, tele set or both> - compare with care`. A run belongs to the tele set the map had when it started. `!coopme <run> <run>` puts the player's part of two approved COOP runs of one map side by side: share, time with the flag, passes and time. `!session rate` (not on a climb server) divides the balance of this visit by its hours: points, kills, deaths, rounds won. `/climb_pending age` counts the waiting runs up to 24 hours and older, names the oldest and how many have a replay file. `/zs_perf delta` gives the last minute of the engine (one sample a second): events, the average time of one, dropped events, deferred polls. `/zs_backups plan` says when the next automatic backup is due and which rules keep them. `/zs_fightbudget` sets the fight log against both limits (size from 70% of `[FightLog] MaxSizeMB`, age from `KeepDays`), names the one that trims first and whether trimming works.
 
 `!tplist` (Climb, 7.13.0) starts with `Tele on <map>, set #<n>: <t> tunnels, <p> pads. K = <key>, F = with the flag only, N = without the flag only, x = speed multiplier`, then the tunnels four cells a line (at most 160 characters): `A:IN` and `A:OUT` with X and Y (the middle of the entry, the exit; a two-way tunnel has `B1` and `B2`), and the marks `K` (set off by the key), `F` or `N` and `x<k>` (a speed multiplier other than 1). Then `Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle` and the pads: the name, X and Y of the middle, the angle, the power or `x<k>`, the marks. A boost zone (7.16.0) has `B` in place of the angle and `x<k>` or `x<across>/<up and down>`; the line of the pads then ends with `, B = boost: the whole speed times x (across/up and down)`. A part that works one way only (7.17.0) adds `<` or `>` (across) and `^` or `v` (up and down) to the `B`, as in `B^` or `B<v`; the line then ends with `, B = boost: speed times x (across/up+down; < > ^ v = that way only)` instead. Without objects: `No tele objects on this map.`
 
-`!showtele` answers `The tele objects of <map> for 30 s (!tplist: their places); !showtele again hides them.` and writes each point in the world in the colour of its object - a dot and small words beside it, on two of the layers `TeleTextLayer`.. `TeleTextLayer + TeleTextLayers - 1` (78 points with the default 156 layers); when a map has more points it shows the nearest ones and adds `Showing <n> of <m> points (nearest).`
+`!showtele` answers `The tele objects of <map> for 30 s (!tplist: their places); !showtele again hides them.` and writes each point in the world in the colour of its object - a dot and small words beside it, on two of the layers `TeleTextLayer`.. `TeleTextLayer + TeleTextLayers - 1` (78 points with the default 156 layers); when a map has more points it shows the nearest ones and adds `Showing <n> of <m> points (nearest).` Where the server cannot read the players' movement (`[Bridges] MemoryReads = 0`, an unknown server program) the objects do nothing, and both commands say so.
 
 ### Per-map views
 
@@ -1312,10 +1312,13 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.19.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.21.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included (5.7); events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
-| `load: <message>` | Load problem or restore note, if any. |
+| `NOTHING IS SAVED: <reason>` | Why nothing is saved until it is corrected and the server restarted (README, Troubleshooting). |
+| `load: <message>` | Restore note, if any. |
+| `mysql-primary: the changes reach the database, <n> on the way` | `[MySQL] Engine = mysql-primary`: the database answers. |
+| `the database does not answer now, <n> change(s) wait on the disk until it does:` | The same engine while its database is away, with the error in the next line. Nothing is lost: the changes go there once it answers. |
 | `shared database: connected, <n> exchanges, <w> changes written, <r> read, last <s> s ago` | `[MySQL] Engine = mysql`: the exchange with the database of every server. `not answering (<why>), the changes wait` while it does not answer; `not reached yet (<why>), working from the files` after a start without it; `off until the next start - <why>` when nothing is exchanged until a restart (README, Troubleshooting). |
 
 With an account (`/zs_status <name or #id>`, `/zs_statusid <id>`, `/zs_statusi <pos>`): header `[ Admin Audit: <name> ]`.
@@ -1361,7 +1364,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.19.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.21.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |

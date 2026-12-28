@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS zs_web_tele_sets (
   request_id INT UNSIGNED NOT NULL DEFAULT 0,
   created INT UNSIGNED NOT NULL,
   published INT UNSIGNED NOT NULL DEFAULT 0,
-  -- the member's words with a proposal, or the reason of a rejection
+  -- the member's words with a proposal (the reason of a rejection stands in zs_web_requests)
   note VARCHAR(500) NOT NULL DEFAULT '',
   KEY by_map (server_id, map_name, state, id),
   KEY by_owner (owner, state),

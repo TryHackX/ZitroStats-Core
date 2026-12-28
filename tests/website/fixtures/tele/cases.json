@@ -1,0 +1,29 @@
+[
+{"name": "a tunnel one way, a circle, by entering", "id": 14, "geo": "1a2b3c4d", "set": {"v": 2, "tunnels": [
+  {"id": "A", "color": "#e4572e", "way": 1, "trigger": "auto", "flag": "any", "k": 1, "arm": 1, "in": {"type": "circle", "x": 120.5, "y": -340, "r": 30}, "out": {"x": 900, "y": -120.3}}],
+  "pads": []}},
+{"name": "a tunnel both ways, a rectangle and a corner, by the key, with the flag, faster and at once again", "id": 2, "geo": "", "set": {"v": 2, "tunnels": [
+  {"id": "B", "way": 2, "trigger": "key", "flag": "flag", "k": 1.5, "arm": 0, "in": {"type": "rect", "x": 10, "y": -20, "w": 64, "h": 32.5}, "out": {"x": -42, "y": 70.5},
+   "in2": {"type": "poly", "pts": [[1000, -500], [1100, -500], [1100, -400.5]]}, "out2": {"x": 0, "y": 0}}], "pads": []}},
+{"name": "a tunnel into a concave shape, without the flag, slowed to nothing", "id": 4294967, "geo": "0f", "set": {"v": 2, "tunnels": [
+  {"id": "Z", "way": 1, "trigger": "auto", "flag": "noflag", "k": 0, "arm": 5, "in": {"type": "poly", "pts": [[1000, -500], [1020, -500], [1020, -420], [1100, -420], [1100, -400], [1000, -400]]},
+   "out": {"x": -8000.1, "y": 8000}}], "pads": []}},
+{"name": "pads that set the speed, the least and the most", "id": 3, "geo": "abc", "set": {"v": 2, "tunnels": [], "pads": [
+  {"id": "P1", "mode": "set", "trigger": "auto", "flag": "any", "angle": 0, "power": 0.5, "arm": 1, "shape": {"type": "circle", "x": 0, "y": 0, "r": 8}},
+  {"id": "P2", "mode": "set", "trigger": "key", "flag": "noflag", "angle": 359, "power": 11, "arm": 2.5, "shape": {"type": "rect", "x": 100, "y": 0, "w": 40, "h": 40, "square": true}}]}},
+{"name": "a pad that multiplies", "id": 5, "geo": "", "set": {"v": 2, "tunnels": [], "pads": [
+  {"id": "P26", "mode": "mul", "trigger": "auto", "flag": "flag", "angle": 90, "k": 4, "arm": 0.3, "shape": {"type": "poly", "pts": [[0, 0], [50, 0], [25, -40]]}}]}},
+{"name": "a boost zone both ways", "id": 6, "geo": "", "set": {"v": 2, "tunnels": [], "pads": [
+  {"id": "P3", "mode": "boost", "trigger": "auto", "flag": "any", "kx": 1.5, "ky": 0, "arm": 1, "shape": {"type": "rect", "x": 0, "y": 0, "w": 40, "h": 60}}]}},
+{"name": "boost zones with their parts one way only", "id": 7, "geo": "", "set": {"v": 2, "tunnels": [], "pads": [
+  {"id": "P1", "mode": "boost", "kx": 2, "ky": 1, "dx": "left", "dy": "any", "shape": {"type": "circle", "x": 0, "y": 0, "r": 20}},
+  {"id": "P2", "mode": "boost", "kx": 2, "ky": 1, "dx": "right", "dy": "any", "shape": {"type": "circle", "x": 100, "y": 0, "r": 20}},
+  {"id": "P3", "mode": "boost", "kx": 1, "ky": 2, "dx": "any", "dy": "up", "shape": {"type": "circle", "x": 200, "y": 0, "r": 20}},
+  {"id": "P4", "mode": "boost", "kx": 1, "ky": 2, "dx": "any", "dy": "down", "shape": {"type": "circle", "x": 300, "y": 0, "r": 20}},
+  {"id": "P5", "mode": "boost", "kx": 4, "ky": 4, "dx": "left", "dy": "up", "shape": {"type": "circle", "x": 400, "y": 0, "r": 20}},
+  {"id": "P6", "mode": "boost", "kx": 0.1, "ky": 0.2, "dx": "right", "dy": "down", "shape": {"type": "circle", "x": 500, "y": 0, "r": 20}}]}},
+{"name": "a tunnel P beside the pads P1 and P2", "id": 8, "geo": "", "set": {"v": 2, "tunnels": [
+  {"id": "P", "way": 1, "in": {"type": "circle", "x": 0, "y": 0, "r": 20}, "out": {"x": 80, "y": 0}}], "pads": [
+  {"id": "P1", "angle": 90, "power": 6, "shape": {"type": "circle", "x": 300, "y": 0, "r": 20}},
+  {"id": "P2", "angle": 90, "power": 6, "shape": {"type": "circle", "x": 400, "y": 0, "r": 20}}]}}
+]

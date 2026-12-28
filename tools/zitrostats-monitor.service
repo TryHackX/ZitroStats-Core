@@ -1,0 +1,24 @@
+# ZitroStats monitor (tools/server_monitor.py): sends a mail when a game, a service, the disk, the website or the
+# statistics need somebody, and another when it is well again. zitrostats-monitor.timer starts it every ten minutes.
+#
+# It runs as root: it asks the database as root through its socket and sends its mail with sendmail (a mail server on this
+# machine: Postfix, Exim) to root; /etc/aliases says who reads root's mail. Set the paths and the options, then:
+#   sudo python3 /opt/zitrostats/tools/server_monitor.py --games soldatserver=1 --site https://stats.example.org/ --dry-run
+#   sudo cp tools/zitrostats-monitor.service tools/zitrostats-monitor.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-monitor.timer
+#
+# --games: the units of the games with their ServerID, e.g. soldatserver=1,soldat-climb=2; the database is checked for them.
+# --units: only these units, and each of them must run. Without it: the games, the web server, the database, PHP and the
+#   services of ZitroStats that are installed.
+# --site: the address of the website. The beginning of the program describes the other options.
+[Unit]
+Description=ZitroStats monitor: games, services, disk, website and statistics
+After=network-online.target mariadb.service mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/zitrostats/tools/server_monitor.py --games soldatserver=1 --site https://stats.example.org/
+# the checks take up to 150 s on a machine that hardly answers, then the mail has to go out
+TimeoutStartSec=240

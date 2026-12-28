@@ -305,8 +305,8 @@ function request_decide(int $id, bool $approve, string $reason, array $actor): s
             q("UPDATE zs_web_requests SET state='rejected', open_key=NULL, decided_at=?, decided_by=?, decided_type=?, reason=? WHERE id=?",
                 [time(), mb_substr($actor[2], 0, 64), $type, $reason, $id]);
             notify($voters, 'req_no_' . $kind, $sid, $name, $reason);
-            // 7.13.0: the proposals of the request are rejected with it (lib/tele.php)
-            if ($kind === 'tele' || $kind === 'telefix') tele_request_closed($id, 'rejected', $reason);
+            // the proposals of the request are rejected with it (lib/tele.php)
+            if ($kind === 'tele' || $kind === 'telefix') tele_request_closed($id, 'rejected');
             community_log($actor, 'request_no', null, $sid, $kind, (string) $r['target'], $name . ($reason !== '' ? ' · ' . $reason : ''));
             return t('req_rejected_one', $name);
         }
@@ -552,6 +552,9 @@ function requests_gc(): void
             q("DELETE FROM zs_web_request_votes WHERE request_id IN ($in)");
             q("DELETE FROM zs_web_requests WHERE id IN ($in)");
         }
+        // a proposal of teleports whose request is gone or decided waits for nobody
+        if (tele_ready()) q("UPDATE zs_web_tele_sets SET state='superseded' WHERE state='proposed'
+            AND NOT EXISTS (SELECT 1 FROM zs_web_requests r WHERE r.id=zs_web_tele_sets.request_id AND r.state='open')");
         requests_sync();
     }
     if (community_ready() && has_table('zs_web_notifications')) {

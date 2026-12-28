@@ -44,7 +44,7 @@ Needed for the website and for statistics in SQL (`[MySQL] Engine = mirror`, `my
 | --- | --- | --- |
 | PHP | 8.1 or newer (tested with 8.4 and 8.5) | PHP-FPM or mod_php. |
 | PHP extensions | `pdo_mysql`, `mbstring`, `iconv`, `zlib`, `openssl`, `ctype`, `json`, `session` | Required. |
-| | `zip` (ZipArchive) | Downloads of maps and the archive of All maps. |
+| | `zip` (ZipArchive) | The download of one map, the pictures of a map package that waits and its first check. The archives of many maps need no extension. |
 | | `gd` (with PNG; WebP when available) | Map thumbnails and previews. |
 | | `apcu` | Recommended: the limits per network, the slowing of accounts with many wrong passwords and several caches. Without it those limits are off. |
 | | `opcache` | Recommended for speed. |
@@ -65,8 +65,8 @@ E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices o
 - the database and the website above, with `tools/mail.sql` applied (`install.py web` does it) and the game on `Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`;
 - the mail worker: `php tools/mail-worker.php --loop` as a service of the website's user (`tools/zitrostats-mail.service`, systemd), or `php tools/mail-worker.php --once` every minute from a scheduled task (Windows, shared hosting);
 - a way out for the e-mails, chosen in Admin → Mail:
-  - PHP's `mail()`: a mail server on the machine with a `sendmail` program (Postfix, Exim);
-  - or an SMTP server: STARTTLS (587) or TLS (465), `AUTH PLAIN` or `LOGIN`; its password goes into `config.php` only (`'mail' => ['smtp_pass' => '...']`). A login without TLS is refused except to the same machine;
+  - an SMTP server: the mail server of the same machine (Postfix, Exim) at `127.0.0.1`, port 25, without encryption, or another one with STARTTLS (587) or TLS (465), `AUTH PLAIN` or `LOGIN`; its password goes into `config.php` only (`'mail' => ['smtp_pass' => '...']`). A login without TLS is refused except to the same machine;
+  - or PHP's `mail()`: a mail server on the machine with a `sendmail` program. Only with `--once` from cron: the service has too few rights for it;
 - a sender address of your own domain with SPF, DKIM (for example OpenDKIM) and DMARC, or the e-mails end in spam;
 - optional, for the button of the `/setemail` e-mail that confirms the address on the website (without it the player types the code in the game): the website's address in Admin → Mail, the map rotation exchange of the server (`rotation_dirs` and `tools/map_rotation.py`), which takes the code to the game, and the library of 7.8.0 or newer.
 
@@ -93,10 +93,10 @@ For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-
 
 | Tool | Needs |
 | --- | --- |
-| `install.py` (installer) | Python 3.9 or newer, standard library. |
+| `install.py` (installer) | Python 3.9 or newer, standard library; `install.py web` also the PHP command line (`--php` with its full path where `php` is not in `PATH`, as usual on Windows). |
 | `install.py --db-setup` / `install.py database` | PyMySQL (`python3-pymysql`, or `py -3 -m pip install PyMySQL`) and an administrator login of MariaDB. |
 | Map rotation worker (`tools/map_rotation.py`, `map_assets.py`, `map_share.py`) | Python 3.9 or newer with Pillow (`python3-pil`, or `py -3 -m pip install Pillow`). |
-| Archive server (`website/tools/pack_server.py`) | Python 3.9 or newer, standard library; Apache `mod_proxy_http`. |
+| Archive server (`website/tools/pack_server.py`) | Python 3.9 or newer, standard library; Apache `mod_rewrite` and `mod_proxy_http`, or nginx. |
 | Climb record webhook (`tools/climb_wr_webhook.py`), server monitor (`tools/server_monitor.py`) | Python 3.9 or newer, standard library. |
 | Services | systemd on Linux (example units in `tools/` and `website/tools/`); Task Scheduler on Windows. |
 
@@ -108,13 +108,16 @@ For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-
 
 ## Tests (developers)
 
-| Tests | Need |
-| --- | --- |
-| Library (`source_dll/tests`, `run_tests.bat`) | Free Pascal 3.2.2 i386. The SQL tests (`test_mysql`, `test_sqldb`, `test_climb_mysql`, `test_climb_shared`, `test_maplists_mysql`, `test_webops_mysql`, `test_fightlog_mysql`, `test_account_directory`, `test_mail_outbox`, `tests/primary_store.py`, a part of `test_inbox` and `test_identity`) need a disposable MariaDB: `python tests/run_all.py sql --mariadb FOLDER` starts one from the programs in FOLDER and removes it at the end. `test_mysql` also takes a PHP executable. `test_demo` and `test_demo_run` need a demo recorded by the server. |
-| Website (`tests/website/*.php`) | PHP CLI with the extensions above (SQLite PDO for a few tests). |
-| Replay viewer and page scripts (`tests/website/*.cjs`) | Node.js 18 or newer. |
-| Browser tests (`tests/website/*.py`) | Python with Playwright and a running copy of the site. |
-| Installer and tools (`tests/*.py`) | Python 3.9 or newer; the database cases of `installer_database.py` need a disposable MariaDB (`ZITRO_TEST_MYSQL_PORT`). |
+`python tests/run_all.py` without a group runs them all, `sql` only with `--mariadb`; its head says more.
+
+| Tests | Run | Need |
+| --- | --- | --- |
+| Library (`source_dll/tests`) | `python tests/run_all.py pascal`; on Windows also `source_dll\run_tests.bat` after `build.bat` | Free Pascal 3.2.2 i386. `test_demo` and `test_demo_run` also need a demo recorded by the server: by hand, their heads say how. |
+| Library with a database (`test_mysql`, `test_sqldb`, `test_climb_mysql`, `test_climb_shared`, `test_maplists_mysql`, `test_webops_mysql`, `test_fightlog_mysql`, `test_account_directory`, `test_mail_outbox`, a part of `test_inbox` and `test_identity`, `tests/primary_store.py` with `test_primary` and `test_primary_import`) and the database cases of `tests/installer_database.py` | `python tests/run_all.py sql --mariadb FOLDER` | The same, and the programs of a MariaDB in FOLDER: the runner starts a database of its own with them and removes it at the end. PHP for a part of the installer's cases; run by hand, `test_mysql` takes a PHP executable as its last argument. |
+| Website (`tests/website/*.php`) | `python tests/run_all.py php` | PHP CLI with the extensions above (SQLite PDO for a few tests). |
+| Replay viewer and page scripts (`tests/website/*.cjs`) | `python tests/run_all.py node` | Node.js 18 or newer. |
+| Installer, tools and workers (`tests/*.py`, a part of `tests/website/*.py`) | `python tests/run_all.py python` | Python 3.9 or newer with Pillow. |
+| Browser tests (the other `tests/website/*.py`) | by hand, the head of each says how | Python with Playwright and a running copy of the site. |
 
 ## Checking a machine
 

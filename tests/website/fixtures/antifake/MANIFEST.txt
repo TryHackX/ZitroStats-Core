@@ -3,8 +3,8 @@ profile-empty.bin 341
 profile-empty.json 1146
 profile-minimal.bin 777
 profile-minimal.json 3151
-profile-cp1250.bin 869
-profile-cp1250.json 3379
+profile-cp1250.bin 961
+profile-cp1250.json 3720
 profile-visits200.bin 19177
 profile-visits200.json 78923
 profile-full.bin 9388
@@ -36,7 +36,7 @@ geo-flags.json 688
 geo-long.bin 515
 geo-long.json 1349
 sanitize.json 1426
-similarity.json 44172
-linkscore.json 11486
+similarity.json 44166
+linkscore.json 15444
 kepttoconsole.json 1201
 codepage.json 12989

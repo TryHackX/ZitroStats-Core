@@ -35,22 +35,33 @@ begin
     FTeleRebuild := True;
     Exit;
   end;
-  if (FTeleStore.LoadText(Data) = 0) and (Trim(Data) <> '') then
+  { a file without its first line that names no set was cut off by a crash: empty, or all zeros }
+  if (FTeleStore.LoadText(Data) = 0) and (Copy(Data, 1, Length(TELE_HEAD)) <> TELE_HEAD) then
   begin
-    WriteServer('[ZitroStats] [Tele] ' + TELE_FILE + ' cannot be read: the sets come again from the decisions of the website');
+    { an older version left an empty one when there was nothing to keep }
+    if Data <> '' then
+      WriteServer('[ZitroStats] [Tele] ' + TELE_FILE + ' cannot be read: the sets come again from the decisions of the website');
     FTeleRebuild := True;
-  end;
+  end
+  else if FTeleStore.Skipped > 0 then
+    WriteServer(Format('[ZitroStats] [Tele] %s: %d line(s) left out, %s', [TELE_FILE, FTeleStore.Skipped,
+      FTeleStore.SkippedWhy]));
 end;
 
 procedure TZSEngine.TeleSave;
 var
   Job: TStoreJob;
 begin
+  { the lines that could not be read go with this write }
+  if (FTeleStore.Skipped > 0) and not CopyFileDurable(TeleFile, TeleFile + '.bad') then
+    WriteServer('[ZitroStats] [Tele] ' + TeleFile + ' could not be copied to *.bad');
+  FTeleStore.Skipped := 0;
   if IO <> nil then
   begin
     Job := NewJob(sjWriteFile);
     Job.Path := TeleFile;
     Job.Data := FTeleStore.SaveText;
+    Job.Sync := True;
     IO.Enqueue(Job);
   end
   else if not WriteFileAtomic(TeleFile, FTeleStore.SaveText) then
@@ -411,16 +422,41 @@ begin
   WriteServer(Format('[Tele] %s %s slot %d: %s', [Match.MapName, Name, S, How]));
 end;
 
-{ a finished run: its teleports, pads and events, and the set of the map }
+{ a finished run: its teleports, pads and events, and the set it started with - without one, that of the first object
+  it used. A set published meanwhile is another one for the boards. }
 procedure TZSEngine.TeleRunFill(S: LongInt; var CR: TClimbRunRec);
 begin
-  if FTeleState = 'on' then
-    CR.TeleSet := FTeleSet.Id;
+  CR.TeleSet := FClimb[S].TeleSet;
   if (FTeleRun[S].RawStart <> FClimb[S].RawStart) or (FTeleRun[S].Serial <> FClimb[S].MapSerial) then
     Exit;
   CR.Teles := FTeleRun[S].Teles;
   CR.Pads := FTeleRun[S].Pads;
   CR.TeleEvents := TeleEventsText(FTeleRun[S].Ev);
+  if (CR.TeleSet = 0) and (Length(FTeleRun[S].Ev) > 0) then
+    CR.TeleSet := FTeleRun[S].Ev[0].SetId;
+end;
+
+{ a run that goes on over a /recompile takes them along ("teleports pads events", '' for none): without them the jumps
+  on its tape would have no reason }
+function TZSEngine.TeleRunText(S: LongInt): AnsiString;
+begin
+  Result := '';
+  if (FTeleRun[S].RawStart = FClimb[S].RawStart) and (FTeleRun[S].Serial = FClimb[S].MapSerial) then
+    Result := Format('%d %d %s', [FTeleRun[S].Teles, FTeleRun[S].Pads, TeleEventsText(FTeleRun[S].Ev)]);
+end;
+
+procedure TZSEngine.TeleRunTake(S: LongInt; const Text: AnsiString);
+var
+  P: TStringArray;
+begin
+  FTeleRun[S] := Default(TTeleRun);
+  P := Text.Split([' ']);
+  if (Length(P) <> 3) or not TeleEventsParse(P[2], FTeleRun[S].Ev) then
+    Exit;
+  FTeleRun[S].Teles := StrToIntDef(P[0], 0);
+  FTeleRun[S].Pads := StrToIntDef(P[1], 0);
+  FTeleRun[S].RawStart := FClimb[S].RawStart;
+  FTeleRun[S].Serial := FClimb[S].MapSerial;
 end;
 
 { the steps of a run's tape its official teleports excuse (the sets of its events from the file) }
@@ -474,6 +510,8 @@ begin
     Result := 'The tele objects of this map are switched off.'
   else if Length(FTeleSet.Objects) = 0 then
     Result := 'No tele objects on this map.'
+  else if (TeleOn = 0) or not FBrMem then
+    Result := 'The tele objects do not work here: the server cannot read the players'' movement.'
   else
     Result := '';
 end;
@@ -644,7 +682,10 @@ begin
   begin
     TeleLoad;
     TeleApply(True);
-    Exit(Format('%s read again: %d sets.', [TELE_FILE, FTeleStore.Count]));
+    Result := Format('%s read again: %d versions of %d maps', [TELE_FILE, FTeleStore.Count, FTeleStore.MapCount]);
+    if FTeleStore.Skipped > 0 then
+      Result := Result + Format(', %d line(s) left out (%s)', [FTeleStore.Skipped, FTeleStore.SkippedWhy]);
+    Exit(Result + '.');
   end;
   if Map = '' then
     Exit('No map.');
@@ -655,7 +696,7 @@ begin
   if Cmd = 'tele_off' then
     Result := 'The tele objects of ' + Map + ' are switched off.'
   else if FTeleState = 'on' then
-    Result := Format('The tele objects of %s are on (set #%d).', [Map, FTeleSet.Id])
+    Result := Trim(Format('The tele objects of %s are on (set #%d). %s', [Map, FTeleSet.Id, TeleNothing]))
   else
     Result := 'Switched on; ' + TeleNothing;
 end;

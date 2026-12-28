@@ -44,6 +44,9 @@ const
   TELE_MAX_EVENTS = 2000;
   { the versions of one map data/climb-teles.txt keeps (the events of older runs name theirs) }
   TELE_KEEP_VERSIONS = 50;
+  { the first line of the store's file, also when there is nothing to keep: a file without it is an older one, or
+    what a crash left }
+  TELE_HEAD = '#teles';
   TELE_MAX_COORD = 1000000;
   { Soldat holds a soldier to 11 pixels a tick on each axis: a velocity given is made smaller as a whole, so
     its larger part is no more and its direction stays }
@@ -129,6 +132,8 @@ type
     FItems: array of TTeleStored;
     FOff: TStringList;
   public
+    Skipped: LongInt;           { the lines LoadText left out, and the first of them: "line 7: name P123" }
+    SkippedWhy: AnsiString;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -140,6 +145,7 @@ type
     function IsOff(const Map: AnsiString): Boolean;
     procedure SetOff(const Map: AnsiString; Value: Boolean);
     function Count: LongInt;
+    function MapCount: LongInt;
   end;
 
 var
@@ -591,8 +597,8 @@ var
   n: LongInt;
 begin
   if Pad then
-    Result := (Length(Name) >= 2) and (Name[1] = 'P') and Whole(Copy(Name, 2, 2), 1, TELE_MAX_PADS, n) and
-      (IntToStr(n) = Copy(Name, 2, 2))
+    Result := (Length(Name) >= 2) and (Name[1] = 'P') and Whole(Copy(Name, 2, MaxInt), 1, TELE_MAX_PADS, n) and
+      (IntToStr(n) = Copy(Name, 2, MaxInt))
   else
     Result := ((Length(Name) = 1) and (Name[1] in ['A'..'Z'])) or
       ((Length(Name) = 2) and (Name[1] in ['A'..'Z']) and (Name[2] in ['1', '2']));
@@ -731,7 +737,7 @@ begin
       end
       else
       begin
-        { 7.17.0: a boost may name its ways after the b: across a/l/r, up and down a/u/d ("bau"; "b" = "baa") }
+        { a boost may name its ways after the b: across a/l/r, up and down a/u/d ("bau"; "b" = "baa") }
         if (Length(P) < 9) or ((P[5] <> 's') and (P[5] <> 'm') and (P[5] <> 'b') and not ((Length(P[5]) = 3) and
           (P[5][1] = 'b') and (P[5][2] in ['a', 'l', 'r']) and (P[5][3] in ['a', 'u', 'd']))) then
         begin
@@ -782,6 +788,12 @@ begin
         Inc(S.Pads);
       end;
       n := Length(S.Objects);
+      { the slots of the game thread have room for so many (TTeleSlot) }
+      if n >= TELE_MAX_OBJECTS then
+      begin
+        Why := Format('more than %d objects', [TELE_MAX_OBJECTS]);
+        Exit;
+      end;
       SetLength(S.Objects, n + 1);
       S.Objects[n] := O;
     end;
@@ -1284,11 +1296,27 @@ procedure TTeleStore.Clear;
 begin
   FItems := nil;
   FOff.Clear;
+  Skipped := 0;
+  SkippedWhy := '';
 end;
 
 function TTeleStore.Count: LongInt;
 begin
   Result := Length(FItems);
+end;
+
+function TTeleStore.MapCount: LongInt;
+var
+  k, First: LongInt;
+begin
+  Result := 0;
+  for k := 0 to High(FItems) do
+  begin
+    First := 0;
+    while FItems[First].Map <> FItems[k].Map do
+      Inc(First);
+    Inc(Result, Ord(First = k));
+  end;
 end;
 
 function TTeleStore.LoadText(const Data: AnsiString): LongInt;
@@ -1307,6 +1335,7 @@ begin
     for k := 0 to L.Count - 1 do
     begin
       P := L[k].Split([#9]);
+      Why := 'fields (set, map, number, revision, text)';
       if (Length(P) = 2) and (P[0] = 'off') and (P[1] <> '') then
       begin
         SetOff(P[1], True);
@@ -1317,6 +1346,14 @@ begin
       begin
         Put(P[1], Id, P[3], P[4]);
         Inc(Result);
+      end
+      else if (Trim(L[k]) <> '') and (L[k][1] <> '#') then
+      begin
+        Inc(Skipped);
+        if Why = '' then
+          Why := 'set number';
+        if Skipped = 1 then
+          SkippedWhy := Format('line %d: %s', [k + 1, Why]);
       end;
     end;
   finally
@@ -1328,7 +1365,7 @@ function TTeleStore.SaveText: AnsiString;
 var
   k: LongInt;
 begin
-  Result := '';
+  Result := TELE_HEAD + #10;
   for k := 0 to High(FItems) do
     Result := Result + 'set'#9 + FItems[k].Map + #9 + IntToStr(FItems[k].Id) + #9 + FItems[k].Geo + #9 +
       FItems[k].Text + #10;
@@ -1569,7 +1606,7 @@ var
   T: ^TTeleSlot;
   n: LongInt;
   Near, Jump, AtShape: Boolean;
-  Speed: Single;
+  Speed, Given, Dist: Single;
 begin
   T := @TS[Slot];
   { a step longer than any speed of his is no move of his own: a late snapshot of his client, or someone else }
@@ -1583,7 +1620,16 @@ begin
     Exit;
   n := Tick - T^.T0;
   if T^.Kind = TO_TUNNEL then
-    Near := Sqrt(Sqr(S.X - T^.TX) + Sqr(S.Y - T^.TY)) <= TeleTolerance + n * Max(Sqrt(Sqr(T^.VX) + Sqr(T^.VY)), 1)
+  begin
+    Given := Sqrt(Sqr(T^.VX) + Sqr(T^.VY));
+    Dist := Sqrt(Sqr(S.X - T^.TX) + Sqr(S.Y - T^.TY));
+    Near := Dist <= TeleTolerance + n * Max(Given, 1);
+    { this circle grows over the source of a short tunnel as well: who is nearer to the source is not at the exit (but
+      with an exit right beside the source the first step from it may lead back) }
+    if Near and (TeleShapeDistance(T^.Src, S.X, S.Y) < Dist) and
+       (TeleShapeDistance(T^.Src, T^.TX, T^.TY) > TeleTolerance + Given) then
+      Near := False;
+  end
   else
     { a pad: flying its way with at least half the speed it gave along it (a boost: less what the gravity of the game,
       about 0.12 px/tick a tick, took since from the upward part of its way, so a slow boost upwards is not sent again
@@ -1604,7 +1650,7 @@ begin
   else
   begin
     T^.Near := 0;
-    { at the source: at its shape (audit B1: only there) and on its track - from the start, or jumped back there }
+    { at the source: at its shape (only there) and on its track - from the start, or jumped back there }
     AtShape := TeleShapeDistance(T^.Src, S.X, S.Y) <= TeleTolerance + n * Max(T^.Speed0, 1);
     if Jump then
       T^.OnSource := AtShape;

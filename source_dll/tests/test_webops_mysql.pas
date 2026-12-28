@@ -152,6 +152,22 @@ begin
   Engine := nil;
 end;
 
+procedure NextMap(const Name: AnsiString);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeMapAfter);
+  Ev.S1 := Name;
+  Engine.PushEvent(Ev);
+  Sleep(500);
+end;
+
+{ a batch that waits for the database }
+function QueueFile(N: LongInt): AnsiString;
+begin
+  Result := Root + PathDelim + 'nickreg' + PathDelim + 'sql-queue-' + IntToStr(SID) + PathDelim + Format('%.18d.wal', [N]);
+end;
+
 function ProfileOf(const Name: AnsiString): PPlayerProfile;
 var
   k: LongInt;
@@ -449,6 +465,22 @@ begin
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;
+  { the disk takes no batch when a match ends: the next match begins all the same, and the batch goes later }
+  NextMap('dm_one');
+  EnterCriticalSection(Engine.StateLock);
+  k := StrToInt(Scalar('SELECT last_batch FROM zs_game_stores WHERE server_id = ' + IntToStr(SID)));
+  for Idx := k + 1 to k + 200 do
+    CreateDir(QueueFile(Idx));
+  LeaveCriticalSection(Engine.StateLock);
+  NextMap('dm_two');
+  EnterCriticalSection(Engine.StateLock);
+  Check('a full disk at the end of a match does not stop the next one', Engine.Match.Active and
+    (Engine.Match.MapName = 'dm_two'));
+  for Idx := k + 1 to k + 200 do
+    RemoveDir(QueueFile(Idx));
+  LeaveCriticalSection(Engine.StateLock);
+  Check('... and the result is saved as soon as there is room', WaitFor('SELECT COUNT(*) FROM zs_game_records WHERE ' +
+    'server_id = ' + IntToStr(SID) + ' AND kind = 3 AND payload LIKE ''%dm\_two%''', '1', 30));
   StopEngine;
   C.Free;
   SetCurrentDir(Home);

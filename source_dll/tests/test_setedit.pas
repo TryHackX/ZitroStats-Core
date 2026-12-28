@@ -110,7 +110,11 @@ begin
   end;
   W := TStringList.Create;
   try
-    if not Parse('[' + M.Section + ']' + LineEnding + M.Key + ' = ' + Norm + LineEnding, C, W) then
+    { the least points of a kill stand below the most }
+    Msg := '';
+    if M.Key = 'MinPointGive' then
+      Msg := 'MaxPointGive = 10000' + LineEnding;
+    if not Parse('[' + M.Section + ']' + LineEnding + Msg + M.Key + ' = ' + Norm + LineEnding, C, W) then
     begin
       Why := Value + ': not read';
       Exit;
@@ -301,6 +305,13 @@ begin
   Check('the writer: back to the default comments out every assignment',
     SettingsApplyText('[Climb]'#10'Ghost = 1'#10'# Ghost = 1'#10'Ghost=0'#10, Ch) =
     '[Climb]'#10'; Ghost = 1'#10'# Ghost = 1'#10'; Ghost=0'#10);
+  Ch[0] := Change('HUD', 'RefreshSeconds', '9', False);
+  Check('the writer: a comment behind the value stays, and one behind the name of the section changes nothing',
+    SettingsApplyText('[HUD] ; the line'#10'RefreshSeconds = 3  ; seconds; no less'#10, Ch) =
+    '[HUD] ; the line'#10'RefreshSeconds = 9 ; seconds; no less'#10);
+  Ch[0] := Change('Messages', 'ContactText', 'x ; y', False);
+  Check('the writer: in a text the ; is a part of the value', SettingsApplyText('[Messages]'#10'ContactText = a ; b'#10, Ch) =
+    '[Messages]'#10'ContactText = x ; y'#10);
   Ch[0] := Change('Climb', 'Ghost', '1', False);
   Check('the writer: a key of another section is not touched', SettingsApplyText('[HUD]'#10'Ghost = 0'#10, Ch) =
     '[HUD]'#10'Ghost = 0'#10#10'[Climb]'#10'Ghost = 1'#10);
@@ -530,6 +541,28 @@ begin
     (Pos('; RefreshSeconds = 7'#13#10, GetFile(Ini)) > 0));
   Check('the change for the history: set back to the default',
     Pos('"HUD.RefreshSeconds": {"old": "7", "old_set": true, "new": "3", "new_set": false}', Changes) > 0);
+  { the most and the least points of a kill: the reader would use another value than the one asked for }
+  Hash := HashOf(JsonNow);
+  Ans := Ask(Hash, 'Ranking.MinPointGive=60', Changes);
+  Check('the least points above the most are refused: ' + Ans, (Pos('refused: [Ranking] MinPointGive is larger', Ans) = 1) and
+    (Engine.Cfg.MinPointGive = 1));
+  { a wrong key of [FightLog] keeps the values in use before: the answer does not say they are loaded }
+  Text := GetFile(Ini);
+  PutFile(Ini, Text + '[FightLog]'#13#10'KeepDay = 30'#13#10);
+  Ans := Ask(HashOf(JsonNow), 'FightLog.KeepDays=40'#10'HUD.RefreshSeconds=9', Changes);
+  Check('a wrong line of [FightLog]: ' + Ans, (Pos('done: 2 setting(s) written', Ans) = 1) and
+    (Pos('not in use until the wrong line of settings.ini is corrected ([fightlog] keepday): FightLog.KeepDays', Ans) > 0) and
+    (Pos('HUD.RefreshSeconds', Ans) = 0) and (Engine.Cfg.HudRefreshSeconds = 9) and (Engine.Cfg.FightLogKeepDays = 90));
+  { a file with a byte order mark: only the letters outside ASCII are a trouble }
+  PutFile(Ini, #$EF#$BB#$BF + Text);
+  Hash := HashOf(JsonNow);
+  Ans := Ask(Hash, 'Messages.ContactText=pytaj '#$BF'aby', Changes);
+  Check('letters outside ASCII into a file with a byte order mark: ' + Ans,
+    (Pos('refused: settings.ini begins with a byte order mark', Ans) = 1) and (GetFile(Ini) = #$EF#$BB#$BF + Text));
+  Check('... a number goes in, and the mark stays', (Pos('done: 1 setting(s) changed and loaded',
+    Ask(Hash, 'HUD.RefreshSeconds=8', Changes)) = 1) and (Copy(GetFile(Ini), 1, 3) = #$EF#$BB#$BF) and
+    (Engine.Cfg.HudRefreshSeconds = 8));
+  PutFile(Ini, Text);
   { the file changed by hand: the website sees it, the game still runs the old one }
   PutFile(Ini, GetFile(Ini) + '; a note'#13#10);
   J := JsonNow;

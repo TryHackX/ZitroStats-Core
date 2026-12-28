@@ -8,10 +8,11 @@
 #   journalctl -u zitrostats-mail -n 20
 # Admin -> Mail shows whether it runs.
 #
-# Sending: with Admin -> Mail -> Sending = SMTP server (for example the local postfix: 127.0.0.1, port 25, no
-# encryption) the sandbox below stays as it is. With PHP mail() the local sendmail drops the e-mail into the queue of
-# the mail server through a setgid program (postdrop of postfix): then remove NoNewPrivileges=true and set
-# ProtectSystem=full instead of strict (or add ReadWritePaths=/var/spool/postfix/maildrop and keep the rest).
+# Sending: choose the SMTP server in Admin -> Mail; the mail server of this machine is 127.0.0.1, port 25, without
+# encryption. PHP mail() does not work from this service: sendmail puts an e-mail into the queue of the mail server
+# through a setuid or setgid program (postdrop of Postfix), and the sandbox below gives no program more rights than the
+# service has. For mail() leave this service out and let the cron of the same user run
+# "php tools/mail-worker.php --once" every minute.
 [Unit]
 Description=ZitroStats mail worker
 After=network.target mariadb.service mysql.service postfix.service

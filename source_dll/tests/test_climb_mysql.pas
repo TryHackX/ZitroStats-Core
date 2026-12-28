@@ -432,6 +432,16 @@ begin
     'SELECT COUNT(*) FROM zs_climb_run_members WHERE server_id=' + IntToStr(SID) +
     ' AND account_id=55', '1', 20) and (Scalar('SELECT COUNT(*) FROM zs_climb_run_members WHERE server_id=' +
     IntToStr(SID) + ' AND account_id=44') = '0'));
+  { the replay file of the third run is empty, as a crash leaves one: the whole passes that follow come by it }
+  with TFileStream.Create(Engine.ClimbReplayFile(3), fmCreate) do
+    Free;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.DB.Climb.Run(3)^.Replay := True;
+    Engine.DB.Climb.TouchRun(3);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
   for Pass := 1 to 2 do
   begin
     C.Exec('START TRANSACTION');
@@ -448,6 +458,8 @@ begin
       'SELECT COUNT(*) FROM zs_climb_run_members m JOIN zs_server s ON s.server_id=m.server_id ' +
       'AND s.run_members_at=s.updated_at WHERE m.server_id=' + IntToStr(SID) + ' AND m.account_id=55', '1', 20));
   end;
+  Check('an empty replay file is not sent, the replay of the record is still there', Scalar('SELECT GROUP_CONCAT(run_id, ' +
+    '''/'', bytes > 0 ORDER BY run_id) FROM zs_climb_replays WHERE server_id=' + IntToStr(SID)) = '1/1');
   { Removing the historical team run leaves the SOLO board untouched. }
   EnterCriticalSection(Engine.StateLock);
   try

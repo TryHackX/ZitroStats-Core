@@ -26,6 +26,15 @@ function game_settings_of(int $sid): array
     return $j;
 }
 
+// The value of one key ("Section.Key") as the game server sent it, null when it sent none.
+function game_setting_value(int $sid, string $name): ?string
+{
+    foreach (game_settings_ready() ? game_settings_of($sid)['keys'] ?? [] : [] as $k) {
+        if (game_setting_name($k) === $name) return (string) $k['value'];
+    }
+    return null;
+}
+
 function game_settings_rows(int $sid, int $limit = 20): array
 {
     if (!has_table('zs_settings_requests')) return [];

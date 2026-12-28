@@ -1644,7 +1644,8 @@ begin
   A := B;
 end;
 
-{ the heat cells of a player on a map, kept in the order of the cells as the map's own }
+{ the heat cells of a map, or of a player on it, in the order of the cells (HeatCellPos halves the list); a cell
+  that is there twice becomes one }
 procedure NormalizeHeat(var A: THeatCellArray);
 var
   Keys: array of Int64;
@@ -2007,6 +2008,8 @@ function DecodeMap(const Data: AnsiString; var M: TMapProfile): Boolean;
 begin
   ClearMap(M);
   Result := DecodeFields(Data, @M, MapFields, MapLookup);
+  if Result then
+    NormalizeHeat(M.Heat);
 end;
 
 function EncodeServer(const S: TServerRecords): AnsiString;
@@ -3011,27 +3014,11 @@ begin
   Cur.SyncDirty := Saved.SyncDirty;
 end;
 
-function HeatValue(const Arr: THeatCellArray; Cell: LongInt; out Kills, Deaths: LongInt): Boolean;
-var
-  k: LongInt;
-begin
-  for k := 0 to High(Arr) do
-    if Arr[k].Cell = Cell then
-    begin
-      Kills := Arr[k].Kills;
-      Deaths := Arr[k].Deaths;
-      Exit(True);
-    end;
-  Kills := 0;
-  Deaths := 0;
-  Result := False;
-end;
+function Merge3HeatCells(const Cur, Base, Remote: THeatCellArray): THeatCellArray; forward;
 
 procedure Merge3MapBody(var Cur: TMapProfile; const Base, Remote: TMapProfile);
 var
   Saved: TMapProfile;
-  i, n, BK, BD, RK, RD: LongInt;
-  Cells: THeatCellArray;
 begin
   Saved := Cur;
   Merge3Fields(@Cur, @Base, @Remote, MapFields);
@@ -3050,49 +3037,7 @@ begin
     Cur.FastestCapSeconds := Remote.FastestCapSeconds;
     Cur.FastestCapHolder := Remote.FastestCapHolder;
   end;
-  { the heat cells add up cell by cell }
-  Cells := Copy(Remote.Heat);
-  for i := 0 to High(Saved.Heat) do
-  begin
-    HeatValue(Base.Heat, Saved.Heat[i].Cell, BK, BD);
-    n := -1;
-    for RK := 0 to High(Cells) do
-      if Cells[RK].Cell = Saved.Heat[i].Cell then
-      begin
-        n := RK;
-        Break;
-      end;
-    if n < 0 then
-    begin
-      n := Length(Cells);
-      SetLength(Cells, n + 1);
-      Cells[n].Cell := Saved.Heat[i].Cell;
-      Cells[n].Kills := 0;
-      Cells[n].Deaths := 0;
-    end;
-    Inc(Cells[n].Kills, Saved.Heat[i].Kills - BK);
-    Inc(Cells[n].Deaths, Saved.Heat[i].Deaths - BD);
-  end;
-  { a cell this server does not have any more (a reset) takes its part out of the database's }
-  for i := 0 to High(Base.Heat) do
-    if not HeatValue(Saved.Heat, Base.Heat[i].Cell, RK, RD) then
-      for n := 0 to High(Cells) do
-        if Cells[n].Cell = Base.Heat[i].Cell then
-        begin
-          Dec(Cells[n].Kills, Base.Heat[i].Kills);
-          Dec(Cells[n].Deaths, Base.Heat[i].Deaths);
-        end;
-  n := 0;
-  for i := 0 to High(Cells) do
-    if (Cells[i].Kills > 0) or (Cells[i].Deaths > 0) then
-    begin
-      Cells[n] := Cells[i];
-      if Cells[n].Kills < 0 then Cells[n].Kills := 0;
-      if Cells[n].Deaths < 0 then Cells[n].Deaths := 0;
-      Inc(n);
-    end;
-  SetLength(Cells, n);
-  Cur.Heat := Cells;
+  Cur.Heat := Merge3HeatCells(Saved.Heat, Base.Heat, Remote.Heat);
   { the weapon matchups add up pair by pair; the date of the last load is the later one }
   Cur.Matchups := Merge3MatchupCells(Saved.Matchups, Base.Matchups, Remote.Matchups);
   Cur.LastLoadedTime := Max(Saved.LastLoadedTime, Remote.LastLoadedTime);
@@ -3263,6 +3208,7 @@ begin
   { the settings of the whole database: this server's when it changed them }
   if Saved.NextProfileID <> Base.NextProfileID then Cur.NextProfileID := Max(Saved.NextProfileID, Remote.NextProfileID);
   if Saved.NextMapID <> Base.NextMapID then Cur.NextMapID := Max(Saved.NextMapID, Remote.NextMapID);
+  Cur.ClimbNextRun := Max(Saved.ClimbNextRun, Remote.ClimbNextRun);
   if Saved.NextSeasonId <> Base.NextSeasonId then Cur.NextSeasonId := Max(Saved.NextSeasonId, Remote.NextSeasonId);
   { the running season is one: its number and its dates come from the same server - this one's
     when it began a season with a higher number than the database's (of two seasons, begun at the
@@ -3978,7 +3924,7 @@ begin
   SetLength(Result, n);
 end;
 
-{ the heat cells three ways, as Merge3Map does it for the map, by halving the sorted lists }
+{ the heat cells three ways, of a map or of a player on it; all the lists are in the order of the cells }
 function Merge3HeatCells(const Cur, Base, Remote: THeatCellArray): THeatCellArray;
 var
   i, p, q, n, BK, BD: LongInt;

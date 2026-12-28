@@ -3,10 +3,12 @@ program test_rules;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_rating, zs_live, zs_rules, zs_climbrec;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_fileio, zs_db, zs_rating, zs_live, zs_rules,
+  zs_climbrec;
 
 var
   Failures: Integer = 0;
+  Ok: Boolean;
   Cfg, Cfg2: TZSConfig;
   DB: TStatsDB;
   RecRun: TClimbRunRec;
@@ -49,6 +51,200 @@ begin
       Inc(Result, DB.Profiles[i]^.Points);
 end;
 
+{ Text read as a settings.ini into Cfg; the warnings, one in a line, each with the number of its line }
+function Load(const Text: AnsiString): AnsiString;
+var
+  W: TStringList;
+  k: LongInt;
+begin
+  WriteFileAtomic(ExtractFilePath(ParamStr(0)) + 'read_settings.ini', Text, False);
+  W := TStringList.Create;
+  try
+    LoadConfigFile(ExtractFilePath(ParamStr(0)) + 'read_settings.ini', Cfg, W);
+    Result := '';
+    for k := 0 to W.Count - 1 do
+      Result := Result + WarningText(W, k) + #10;
+  finally
+    W.Free;
+  end;
+end;
+
+function LoadFresh(const Text: AnsiString): AnsiString;
+begin
+  SetConfigDefaults(Cfg);
+  Result := Load(Text);
+end;
+
+procedure Same(const Name, Got, Wanted: AnsiString);
+begin
+  Check(Name, Got = Wanted);
+  if Got <> Wanted then
+    WriteLn('       read:', LineEnding, Got, '       wanted:', LineEnding, Wanted);
+end;
+
+procedure TestReader;
+const
+  WRITTEN: array[0..8] of AnsiString = ('123456', '#123456', '$123456', '0x123456', 'FF123456', '$ff123456', '1193046',
+    '65280', '0');
+  MEANT: array[0..8] of LongInt = ($123456, $123456, $123456, $123456, $123456, $123456, $123456, $00FF00, 0);
+var
+  k: LongInt;
+  Said: AnsiString;
+  Def: TZSConfig;
+begin
+  { a value and the comment behind it }
+  Same('a comment behind a value: numbers, switches, words to choose, colours, limits, lists', LoadFresh(
+    '[Database] ; files'#10'JournalFlushSeconds = 7 ; seconds'#10'BackupKeep = 5'#9'; files'#10 +
+    '[MySQL]'#10'Engine = mirror ; a copy'#10'ServerID = 2 ; rscs'#10'FullJson = 0 ; no'#10'Password = a ;b'#10 +
+    '[Messages]'#10'WelcomeEnabled = 0 ; quiet'#10'ContactText = Discord ; or mail'#10 +
+    '[HUD]'#10'Color = $00FF00 ; green'#10'Scale = 0.03 ; small'#10 +
+    '[Climb]'#10'ResetMethod = kill ; at once'#10'TierBase = 1, 2, 3, 4, 5, 6 ; points'#10'ReplayPath = a;b/ ;c'#10 +
+    '[Webhook]'#10'Events = record, season ; two'#10 +
+    '[Leagues]'#10'Percents = 10;20;50 ; three'#10 +
+    '[Ranks]'#10'Tier1 = One ;),100,,FF0000 ; red'#10), '');
+  Check('... each is read as if the comment was not there', (Cfg.JournalFlushSeconds = 7) and (Cfg.BackupKeep = 5) and
+    (Cfg.MySQLEngine = MYSQL_MIRROR) and Cfg.MySQLEnabled and (Cfg.MySQLServerID = 2) and not Cfg.MySQLFullJson and
+    not Cfg.WelcomeEnabled and (Cfg.HudColor = $00FF00) and SameValue(Cfg.HudScale, 0.03, 1e-6) and Cfg.ClimbResetKill and
+    (Cfg.ClimbTierBase[1] = 1) and (Cfg.ClimbTierBase[6] = 6) and (Cfg.WebhookEvents = 'record, season') and
+    (Cfg.RankTierCount = 1) and (Cfg.RankTiers[0].Name = 'One ;)') and (Cfg.RankTiers[0].MinPoints = 100) and
+    (Cfg.RankTiers[0].Color = $FF0000));
+  Check('... in a text, a path and a password a ; stays', (Cfg.ContactText = 'Discord ; or mail') and
+    (Cfg.ClimbReplayPath = 'a;b/ ;c') and (Cfg.MySQLPassword = 'a ;b'));
+
+  { a wrong value: the default stays, and the line is named }
+  SetConfigDefaults(Def);
+  Said := LoadFresh('[Messages]'#10'WelcomeEnabled = tak'#10'InfoBroadcastMinutes = often'#10#10'[HUD]'#10'Color = green'#10 +
+    '[Climb]'#10'Enabled ='#10'TimerColor = #12345678 9'#10'[Ranking]'#10'MinPointGive = 60'#10'this line has no sign'#10 +
+    '[AntiFarm]'#10'InactiveVictimMultipliers = 50, x'#10'[Leagues]'#10'Percents = 50, 20'#10'[Webhook]'#10 +
+    'Events = record, matches'#10);
+  Same('a wrong value is named with its line, the default stays', Said,
+    '[messages] welcomeenabled=tak is not 1/0, true/false, yes/no or on/off, using 1 (line 2)'#10 +
+    '[messages] infobroadcastminutes=often is not a number, using 7.5 (line 3)'#10 +
+    '[hud] color=green is not a colour like RRGGBB, using F15D70 (line 6)'#10 +
+    '[climb] enabled= is not 1/0, true/false, yes/no or on/off, using 0 (line 8)'#10 +
+    '[climb] timercolor=#12345678 9 is not a colour like RRGGBB, using FFFFFF (line 9)'#10 +
+    'a line without = is ignored (line 12)'#10 +
+    '[antifarm] inactivevictimmultipliers=50, x: whole numbers are needed, the line is ignored (line 14)'#10 +
+    '[leagues] percents=50, 20: whole numbers from 1 to 100 are needed, none smaller than the one before (line 16)'#10 +
+    '[webhook] events: matches is not season, record, match, export or players (line 18)'#10 +
+    '[Ranking] MinPointGive is larger than MaxPointGive, both set to 45'#10);
+  Ok := Cfg.WelcomeEnabled and (Cfg.InfoBroadcastSeconds = Def.InfoBroadcastSeconds) and (Cfg.HudColor = Def.HudColor) and
+    not Cfg.ClimbEnabled and (Cfg.ClimbTimerColor = Def.ClimbTimerColor) and (Cfg.MinPointGive = 45) and
+    (Length(Cfg.InactiveVictimMultipliers) = Length(Def.InactiveVictimMultipliers));
+  for k := 0 to High(Def.InactiveVictimMultipliers) do
+    Ok := Ok and (Cfg.InactiveVictimMultipliers[k] = Def.InactiveVictimMultipliers[k]);
+  Check('... and is what counts', Ok);
+
+  { how a colour may be written }
+  Ok := True;
+  for k := 0 to 8 do
+  begin
+    Said := LoadFresh('[HUD]'#10'Color = ' + WRITTEN[k] + #10);
+    Ok := Ok and (Said = '') and (Cfg.HudColor = MEANT[k]);
+    if not Ok then
+      WriteLn('       ', k, ' ', IntToHex(Cfg.HudColor, 6), ' ', Said);
+  end;
+  Check('a colour as RRGGBB, with a sign in front, with the AA of a script, as a decimal number', Ok);
+
+  { the ranks }
+  Same('[Ranks]: a line with a wrong limit is left out and named', LoadFresh('[Ranks]'#10'Tier1 = Iron,0,,FF0000'#10 +
+    'Tier2 = Bronze,1x00'#10'Tier3 = Silver,1200,abc'#10'Tier4 = Gold,1300,5.5,red,'#10),
+    '[ranks] tier2: 1x00 is not a whole number, the rank is left out (line 3)'#10 +
+    '[ranks] tier3: abc is not a number, the rank is left out (line 4)'#10 +
+    '[ranks] tier4=red is not a colour like RRGGBB, using FFFFFF (line 5)'#10);
+  Check('... an empty field is no limit', (Cfg.RankTierCount = 2) and (Cfg.RankTiers[0].Name = 'Iron') and
+    (Cfg.RankTiers[0].MinRating = -100000) and (Cfg.RankTiers[1].Name = 'Gold') and (Cfg.RankTiers[1].MinPoints = 1300) and
+    SameValue(Cfg.RankTiers[1].MinRating, 5.5, 1e-6) and (Cfg.RankTiers[1].MinGlicko = -100000));
+  Said := '[Ranks]'#10;
+  for k := 1 to 17 do
+    Said := Said + Format('Tier%d = R%d,%d'#10, [k, k, k]);
+  Same('... there is room for 16', LoadFresh(Said), '[ranks] tier17: there are 16 ranks already, the line is ignored (line 18)'#10);
+
+  { a Unicode mark: only letters outside ASCII are read wrong }
+  Same('a byte order mark alone is no trouble', LoadFresh(#$EF#$BB#$BF'[HUD]'#10'Color = 00FF00'#10), '');
+  Check('... the first section counts', Cfg.HudColor = $00FF00);
+  Same('... letters behind it are', LoadFresh(#$EF#$BB#$BF'[Messages]'#10'; '#$C5#$BC#10'ContactText = '#$C5#$BC#10 +
+    'SiteWelcomeText = '#$C5#$BC#10), 'the file begins with a byte order mark: letters outside ASCII may be read wrong, ' +
+    'save it without the mark in the code page of SourceCodepage (line 3)'#10);
+
+  { nothing of the record before is left }
+  Cfg.MapVoteShuffle := True;
+  Cfg.MySQLWrong := 'left over';
+  SetConfigDefaults(Cfg);
+  Check('the defaults leave nothing of the settings before', not Cfg.MapVoteShuffle and (Cfg.MySQLWrong = ''));
+  Check('no file: the defaults, and they may be saved', not LoadConfigFile(ExtractFilePath(ParamStr(0)) + 'none.ini', Cfg, nil) and
+    (Cfg.NoSave = ''));
+end;
+
+{ [MySQL] says where the statistics belong: what is no answer must not become another one }
+procedure TestWhere;
+const
+  ENGINE_WRONG = '[MySQL] Engine = %s is not local, mirror, mysql or mysql-primary';
+  NUMBER_WRONG = '[MySQL] ServerID = %s is not a number from 1 to 65535';
+
+  procedure Case_(const Lines: AnsiString; Engine: LongInt; Copy_: Boolean; ServerID: LongInt; const NoSave, Wrong: AnsiString);
+  var
+    Said: AnsiString;
+  begin
+    Said := LoadFresh('[MySQL]'#10 + StringReplace(Lines, '|', #10, [rfReplaceAll]) + #10);
+    Ok := (Cfg.MySQLEngine = Engine) and (Cfg.MySQLEnabled = Copy_) and (Cfg.MySQLServerID = ServerID) and
+      (Cfg.NoSave = NoSave) and (Cfg.MySQLWrong = Wrong) and ((Wrong = '') or (Pos(Wrong + ' (line ', Said) > 0));
+    Check('[MySQL] ' + Lines, Ok);
+    if not Ok then
+      WriteLn('       engine ', Cfg.MySQLEngine, ', copy ', Cfg.MySQLEnabled, ', server ', Cfg.MySQLServerID, ', no save: ',
+        Cfg.NoSave, ', wrong: ', Cfg.MySQLWrong, LineEnding, Said);
+  end;
+
+  procedure Fine(const Lines: AnsiString; Engine: LongInt; Copy_: Boolean; ServerID: LongInt);
+  begin
+    Case_(Lines, Engine, Copy_, ServerID, '', '');
+  end;
+
+begin
+  Fine('Engine = local', MYSQL_LOCAL, False, 1);
+  Fine('Engine = mysql-primary ; the database', MYSQL_PRIMARY, Cfg.MySQLWebsiteTables, 1);
+  Fine('Engine = MySQL|ServerID = 65535', MYSQL_SHARED, Cfg.MySQLWebsiteTables, 65535);
+  Case_('Engine = mysqll', MYSQL_LOCAL, False, 1, Format(ENGINE_WRONG, ['mysqll']), Format(ENGINE_WRONG, ['mysqll']));
+  Case_('Engine =', MYSQL_LOCAL, False, 1, Format(ENGINE_WRONG, ['']), Format(ENGINE_WRONG, ['']));
+  Case_('Engine = mirror;copy', MYSQL_LOCAL, False, 1, Format(ENGINE_WRONG, ['mirror;copy']), Format(ENGINE_WRONG, ['mirror;copy']));
+  Case_('Engine = mysqll|Enabled = 0', MYSQL_LOCAL, False, 1, Format(ENGINE_WRONG, ['mysqll']), Format(ENGINE_WRONG, ['mysqll']));
+  { the older switch names an engine itself, and so does a second line that is right }
+  Fine('Engine = mysqll|Enabled = 1', MYSQL_MIRROR, True, 1);
+  Fine('Enabled = 1|Engine = mysqll', MYSQL_MIRROR, True, 1);
+  Fine('Engine = mysqll|Engine = local', MYSQL_LOCAL, False, 1);
+  { the number of the server: two servers with one number overwrite each other }
+  Case_('Engine = mysql|ServerID = two', MYSQL_SHARED, True, 1, Format(NUMBER_WRONG, ['two']), Format(NUMBER_WRONG, ['two']));
+  Case_('ServerID = 0|Engine = mysql-primary', MYSQL_PRIMARY, True, 1, Format(NUMBER_WRONG, ['0']), Format(NUMBER_WRONG, ['0']));
+  Case_('Engine = mysql-primary|ServerID = 70000', MYSQL_PRIMARY, True, 1, Format(NUMBER_WRONG, ['70000']), Format(NUMBER_WRONG, ['70000']));
+  Case_('Engine = mysql|ServerID =', MYSQL_SHARED, True, 1, Format(NUMBER_WRONG, ['']), Format(NUMBER_WRONG, ['']));
+  Fine('Engine = mysql|ServerID = 0|ServerID = 3', MYSQL_SHARED, True, 3);
+  { files are the statistics of a mirror: only the copy stops. Files alone need no number }
+  Case_('Engine = mirror|ServerID = 0', MYSQL_MIRROR, False, 1, '', Format(NUMBER_WRONG, ['0']));
+  Fine('Engine = local|ServerID = 0', MYSQL_LOCAL, False, 1);
+  { no host: the files, as the warning of the reader says }
+  Fine('Engine = mysql|ServerID = 0|Host =', MYSQL_LOCAL, False, 1);
+end;
+
+{ /zs_reload with a wrong [MySQL] }
+procedure TestKeepMySQL;
+begin
+  LoadFresh('[MySQL]'#10'Engine = mirror'#10'ServerID = 4'#10'FullJson = 1'#10'SharedMaps = 1'#10'[Mail]'#10'Enabled = 1'#10);
+  Cfg2 := Cfg;
+  LoadFresh('[MySQL]'#10'Engine = mirrror'#10'ServerID = 5'#10'[Mail]'#10'Enabled = 1'#10'[HUD]'#10'RefreshSeconds = 9'#10);
+  Check('a wrong Engine stops the e-mails of the website with the database', not Cfg.MailEnabled);
+  KeepMySQL(Cfg2, Cfg);
+  Check('the running [MySQL] kept: as a whole, with the e-mails', (Cfg.MySQLEngine = MYSQL_MIRROR) and Cfg.MySQLEnabled and
+    (Cfg.MySQLServerID = 4) and Cfg.MySQLFullJson and Cfg.MySQLShareMaps and (Cfg.NoSave = '') and (Cfg.MySQLWrong = '') and
+    Cfg.MailEnabled and (Cfg.HudRefreshSeconds = 9));
+  LoadFresh('[MySQL]'#10'Engine = mirrror'#10'[Mail]'#10'Enabled = 0'#10);
+  KeepMySQL(Cfg2, Cfg);
+  Check('... e-mails switched off in the new file stay off', not Cfg.MailEnabled);
+  Cfg2.MySQLEnabled := False;
+  LoadFresh('[MySQL]'#10'Engine = mirrror'#10'[Mail]'#10'Enabled = 1'#10);
+  KeepMySQL(Cfg2, Cfg);
+  Check('... and without a copy there are none', not Cfg.MailEnabled);
+end;
+
 procedure FreshDB(When: TDateTime);
 begin
   DB.Free;
@@ -68,13 +264,15 @@ var
   Rep: TBalanceReport;
   Players: array[0..3] of LongInt;
   Q: array[0..4] of LongInt;
-  Ok: Boolean;
   G: TGlickoState;
   Warn, Bad: TStringList;
   TierP, TierR: LongInt;
   T1, T2: Int64;
   R0: Double;
 begin
+  TestReader;
+  TestWhere;
+  TestKeepMySQL;
   Warn := TStringList.Create;
   SetConfigDefaults(Cfg);
   Check('shipped settings.ini loads without warnings', LoadConfigFile(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + '..' +

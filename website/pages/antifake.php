@@ -664,15 +664,17 @@ function af_gaps_ack_form(array $gaps, array $values): string
         . '<button type="submit" class="btn small">' . site_icon('check') . h(t('af_gaps_ack_button')) . '</button></form>';
 }
 
-// Why a server of AntiFake holds the trimming of data, in the page's language (7.10.1). AntiFake 2.2.0 publishes the
-// reason in English ("retention"."hold" of its status in af_web_servers, RetHoldText of af_settings.inc): each sentence
-// it can write becomes its translation with its numbers; any other text (a later AntiFake) a sentence of the panel - the
-// original stays a detail of System -> Connection (af_warnings with $raw).
+// Why a server of AntiFake holds the trimming of data, in the page's language. AntiFake publishes the reason in English
+// ("retention"."hold" of its status in af_web_servers, RetHoldText of af_settings.inc): each sentence it can write
+// becomes its translation with its numbers; any other text (a later AntiFake) a sentence of the panel - the original
+// stays a detail of System -> Connection (af_warnings with $raw).
 function af_hold_reason(string $raw): string
 {
     $raw = trim($raw);
     if (preg_match('/^trimming paused: server (\d{1,9}) has not published its limits\b/', $raw, $m)) return t('af_hold_peer', $m[1]);
     if (str_starts_with($raw, 'trimming waits for the first exchange with the shared database')) return t('af_hold_first_exchange');
+    // "AddressDays (AdressDays is not a key), NameDays": the keys alone
+    if (preg_match('/^trimming paused: settings\.ini has no valid value for (.+) - nothing is cut\b/', $raw, $m)) return t('af_hold_bad_setting', preg_replace('/ \([^)]*\)/', '', $m[1]));
     return t('af_hold_unknown');
 }
 
@@ -724,18 +726,34 @@ function af_card_servers(array $st): void
     echo '</section>';
 }
 
-// the periods data is kept (the values in effect, PLAN.md 5.6); before 2.2.0 the files of the servers say it
+// The periods of the game servers in words, by the key of settings.ini. What the servers share is kept as long as the one
+// that keeps it longest wants (RetMoreKept of the library), and 0 or no number is no limit (VisitKeepCount: all the list
+// holds); RefreshDays is of each server its own.
+function af_retention_values(array $servers, array $keys): array
+{
+    $out = [];
+    foreach ($keys as $k) {
+        $all = [];
+        foreach ($servers as $set) {
+            if (isset($set[$k])) $all[] = preg_match('/^\d{1,6}$/D', trim($set[$k])) ? (int) $set[$k] : 0;
+        }
+        if ($k === 'RefreshDays') {
+            $all = array_filter($all);
+            if ($all) $out[$k] = fmt_num(min($all)) . (min($all) < max($all) ? '–' . fmt_num(max($all)) : '');
+        } elseif ($all) {
+            $most = in_array(0, $all, true) ? 0 : max($all);
+            $out[$k] = $most > 0 ? fmt_num($most) : ($k === 'VisitKeepCount' ? fmt_num(AF_MAX_VISITS) : t('af_own_forever'));
+        }
+    }
+    return $out;
+}
+
 function af_card_retention(array $st): void
 {
     echo '<section class="card"><h2>' . site_icon('clock') . h(t('af_card_retention')) . '</h2>';
     $keys = ['AddressDays' => 'af_ret_addresses', 'VisitKeepDays' => 'af_ret_visit_days', 'VisitKeepCount' => 'af_ret_visit_count',
-        'GeoRefreshDays' => 'af_ret_geo_refresh', 'GeoKeepDays' => 'af_ret_geo_keep'];
-    $values = [];
-    foreach (af_settings_list() as $set) {
-        foreach ($keys as $k => $label) {
-            if (isset($set[$k]) && preg_match('/^\d{1,6}$/D', (string) $set[$k])) $values[$k] = max($values[$k] ?? 0, (int) $set[$k]);
-        }
-    }
+        'RefreshDays' => 'af_ret_geo_refresh', 'GeoKeepDays' => 'af_ret_geo_keep'];
+    $values = af_retention_values(af_settings_list(), array_keys($keys));
     if (!$values) {
         echo '<p>' . h(t('af_ret_pre220')) . '</p>';
         $site = af_site_settings();
@@ -744,7 +762,7 @@ function af_card_retention(array $st): void
         }
     } else {
         echo '<dl class="af-dl">';
-        foreach ($values as $k => $v) echo '<dt>' . h(t($keys[$k])) . '</dt><dd>' . fmt_num($v) . '</dd>';
+        foreach ($values as $k => $v) echo '<dt>' . h(t($keys[$k])) . '</dt><dd>' . h($v) . '</dd>';
         echo '</dl>';
     }
     $a = af_archive_status()['state'];
@@ -843,7 +861,8 @@ function af_page_players(): void
         return;
     }
     $order = table_order(AF_PLAYER_ORDER);
-    $res = af_find_accounts(['q' => (string) ($search['q'] ?? ''), 'in' => $in, 'sim' => (int) ($search['sim'] ?? 75)] + $f, $order, get_int('page', 1));
+    $res = af_find_accounts(['q' => (string) ($search['q'] ?? ''), 'in' => $in, 'sim' => (int) ($search['sim'] ?? 75), 'entry' => !empty($search['entry'])] + $f,
+        $order, get_int('page', 1));
     $params = ['p' => 'admin', 'a' => 'afplayers'] + $keep + ($token !== '' ? ['q' => $token] : []);
     echo '<section class="card"><h2>' . site_icon('af_players') . h(t('af_players_found', fmt_num($res['total']))) . '</h2>';
     if ($res['cut']) echo '<p class="note info">' . h(t('af_search_cut')) . '</p>';
@@ -919,6 +938,10 @@ function af_page_account(): void
         . h(t('af_summary_time', fmt_hours((int) $acc['time_played']), fmt_hours((int) $acc['time_spectator']), fmt_num((int) $acc['logins']))) . '</p>';
     if ($state !== 0) {
         echo '<p class="note warn">' . h(t('af_acc_note_' . $state)) . '</p>';
+        if ($state === 1 && af_archive_gone(af_archive_status()['state'], $id)) {
+            echo '<p class="note warn">' . h(t('af_acc_gone')) . ' <a href="' . h(af_url('afsystem', ['tab' => 'index']) . '#af-archive') . '">'
+                . h(t('af_menu_afsystem') . ' → ' . t('af_tab_index')) . '</a></p>';
+        }
         af_card_source($acc);
         page_foot();
         return;
@@ -1183,13 +1206,16 @@ function af_card_steam(array $acc, int $id, bool $full): void
     echo '<ul class="af-values">';
     foreach ($steams as $s) echo '<li><code>' . h(af_show('steam', (string) $s['value'], $full)) . '</code> <span class="dim small">' . h(t('af_n_logins', (int) $s['logins'])) . '</span></li>';
     echo '</ul><dl class="af-dl">';
+    $known = af_bans_known($acc);
+    $bans = static fn(string $k): string => $known === 'unknown' ? t('af_bans_unknown') : (string) (int) $acc[$k];
     $rows = [[t('af_steam_name'), (string) $acc['steam_persona']], [t('af_col_country'), (string) $acc['steam_country']], [t('af_steam_since'), (string) $acc['steam_created']],
-        [t('af_steam_public'), (int) $acc['steam_visible'] === 1 ? t('yes') : t('no')], [t('af_steam_vac'), (string) (int) $acc['vac_bans']],
-        [t('af_steam_game'), (string) (int) $acc['game_bans']], [t('af_steam_days_ban'), (int) $acc['vac_bans'] + (int) $acc['game_bans'] > 0 ? (string) (int) $acc['days_since_ban'] : '—'],
+        [t('af_steam_public'), (int) $acc['steam_visible'] === 1 ? t('yes') : t('no')], [t('af_bans_vac'), $bans('vac_bans')], [t('af_bans_game'), $bans('game_bans')],
+        [t('af_steam_days_ban'), (int) $acc['vac_bans'] + (int) $acc['game_bans'] > 0 ? (string) (int) $acc['days_since_ban'] : '—'],
         [t('af_steam_checked'), substr((string) $acc['steam_fetched'], 0, 16)]];
     // the country of the Steam profile with its name in a tooltip (7.10.1)
     foreach ($rows as [$k, $v]) echo '<dt>' . h($k) . '</dt><dd>' . ($v === '' ? '—' : ($k === t('af_col_country') ? country_abbr($v) : h($v))) . '</dd>';
     echo '</dl>';
+    if ($known === 'old') echo '<p class="dim small">' . h(t('af_bans_old')) . '</p>';
     if ((string) $acc['steam_id'] !== '' && $full) {
         echo '<p><a href="https://steamcommunity.com/profiles/' . h(rawurlencode((string) $acc['steam_id'])) . '" rel="noopener noreferrer" target="_blank">' . h(t('af_steam_profile')) . '</a></p>';
     }
@@ -1333,10 +1359,12 @@ function af_multi_keys(string $tab): void
         . h(t('af_col_names')) . '</th><th>' . h(t('af_col_last')) . '</th>' . ($kind === AF_KIND_ADDRESS ? '<th>' . h(t('af_col_place')) . '</th>' : '') . '</tr></thead><tbody>';
     foreach ($res['rows'] as $r) {
         $names = array_map(static fn(array $n): string => af_acc((int) $n['id'], (string) $n['name']), $r['names']);
-        $more = (int) $r['accounts'] - count($r['names']);
+        $more = $names ? (int) $r['accounts'] - count($names) : 0;
+        // the rest of them: the "who else" of the first account's entry
+        $rest = $more > 0 ? ' ' . af_whoelse_form((int) $r['names'][0]['id'], $k, (string) $r['value'], h(t('af_and_more', $more)), t('af_whoelse_' . $k)) : '';
         echo '<tr><td class="cell-main"><code>' . h(af_show($k, (string) $r['value'], $full)) . '</code>'
             . ($r['public'] ? ' <span class="badge info" title="' . h(t('af_public_key_tip', $res['limit'])) . '">' . h(t('af_public_key')) . '</span>' : '') . '</td>'
-            . '<td class="r">' . (int) $r['accounts'] . '</td><td>' . implode(', ', $names) . ($more > 0 ? ' ' . h(t('af_and_more', $more)) : '') . '</td><td>' . af_when($r['last_used']) . '</td>'
+            . '<td class="r">' . (int) $r['accounts'] . '</td><td>' . implode(', ', $names) . $rest . '</td><td>' . af_when($r['last_used']) . '</td>'
             . ($kind === AF_KIND_ADDRESS ? '<td>' . af_place($r['geo'], $full) . '</td>' : '') . '</tr>';
     }
     echo '</tbody></table></div>' . pager($res['page'], $res['pages'], ['p' => 'admin', 'a' => 'afmulti', 'tab' => $tab]) . '</section>';
@@ -1571,13 +1599,11 @@ function af_activity_days(): void
         $today = af_today();
         foreach ($per['rows'] as $r) {
             $first = substr((string) $r['first_day'], 0, 10);
-            $last = af_period_last($kind, $first);
-            $running = $last >= $today;
-            $len = $kind === 1 ? 1 : ((int) af_unix(min($last, $today) . ' 00:00:00') - (int) af_unix($first . ' 00:00:00')) / 86400 + 1;
+            $running = af_period_last($kind, $first) >= $today;
             $label = $kind === 3 ? substr($first, 0, 7) : ($kind === 2 ? t('af_week_of', $first) : $first);
             echo '<tr><td class="cell-main">' . h($label) . ($running ? ' <span class="dim" title="' . h(t('af_running')) . '">*</span>' : '') . '</td><td class="r">' . fmt_num((int) $r['accounts'])
                 . '</td><td class="r">' . fmt_num((int) $r['new_accounts']) . '</td><td class="r">' . fmt_num((int) $r['back']) . '</td><td class="r">' . fmt_num((int) $r['visits'])
-                . '</td><td class="r">' . h(fmt_hours((int) $r['seconds'])) . '</td><td class="r">' . ($kind === 1 ? '—' : fmt_num((int) $r['accounts'] / max(1, $len), 1)) . '</td></tr>';
+                . '</td><td class="r">' . h(fmt_hours((int) $r['seconds'])) . '</td><td class="r">' . ($kind === 1 ? '—' : fmt_num($r['avg'], 1)) . '</td></tr>';
         }
         echo '</tbody></table></div><p class="dim small">* ' . h(t('af_running')) . '</p>' . pager($per['page'], $per['pages'], $params + ['order' => order_param($order)], 'af-periods');
     }
@@ -1620,13 +1646,14 @@ function af_visit_length_card(array $meta): string
         . h(t('af_vl_median')) . '</th><th class="r">' . h(t('af_vl_quart')) . '</th><th class="r">' . h(t('af_col_time')) . '</th><th class="r">' . h(t('af_vl_by_count'))
         . '</th><th class="r">' . h(t('af_vl_by_length')) . '</th></tr></thead><tbody>';
     foreach ($rows as $r) {
-        $end = date('Y-m-d', strtotime($r['week'] . ' 00:00:00') + 6 * 86400);
+        $end = af_period_last(2, $r['week']);
         $broken = !empty($gap['from_day']) && (string) $gap['from_day'] <= $end && (string) ($gap['to_day'] ?? '') >= $r['week'];
-        $out .= '<tr><td class="nowrap mono">' . h($r['week']) . ($broken ? ' <span class="badge warn" title="' . h(t('af_vl_gap_tip')) . '">!</span>' : '') . '</td><td class="r">'
+        $out .= '<tr><td class="nowrap mono">' . h($r['week']) . ($r['running'] ? ' <span class="dim" title="' . h(t('af_running')) . '">*</span>' : '')
+            . ($broken ? ' <span class="badge warn" title="' . h(t('af_vl_gap_tip')) . '">!</span>' : '') . '</td><td class="r">'
             . fmt_num($r['visits']) . '</td><td class="r mono">' . h(fmt_hours($r['med'])) . '</td><td class="r mono dim">' . h(fmt_hours($r['q1']) . '–' . fmt_hours($r['q3']))
             . '</td><td class="r">' . h(fmt_hours($r['seconds'])) . '</td><td class="r mono">' . h($hours($r['by_count'])) . '</td><td class="r mono">' . h($hours($r['by_length'])) . '</td></tr>';
     }
-    return $out . '</tbody></table></div><p class="dim small">' . h(t('af_vl_note')) . '</p></section>';
+    return $out . '</tbody></table></div>' . ($rows[0]['running'] ? '<p class="dim small">* ' . h(t('af_running')) . '</p>' : '') . '<p class="dim small">' . h(t('af_vl_note')) . '</p></section>';
 }
 
 function af_activity_places(): void
@@ -1865,7 +1892,7 @@ function af_system_index(array $st): void
     echo '</section>';
     // the archive of visits (PLAN.md 3.9, 7.12)
     $arch = af_archive_status();
-    echo '<section class="card"><h2>' . site_icon('box') . h(t('af_archive')) . '</h2>' . af_lead('af_archive_lead');
+    echo '<section class="card" id="af-archive"><h2>' . site_icon('box') . h(t('af_archive')) . '</h2>' . af_lead('af_archive_lead');
     if (!$arch['ok']) echo af_empty('af_archive_missing');
     else {
         $a = $arch['state'];
@@ -1894,13 +1921,21 @@ function af_system_index(array $st): void
             echo '<p class="note warn">' . h(t('af_archive_' . $p)) . ($p === 'pause_shorten' ? ' ' . h(af_shorten_text($note)) : ($note !== '' ? ' <span class="dim small">(' . h($note) . ')</span>' : ''))
                 . '</p>';
         }
+        if ($arch['gone']) echo '<p class="note warn">' . h(af_gone_text($arch['gone'])) . '</p>';
         // the command of the unit's comment and of INSTALL.md (audit AM1-05): sudo resets the environment, so the file is
         // named in it; the panel knows its own folder, not the worker's file
-        if ($arch['pauses']) echo '<p class="small">' . h(t('af_archive_accept_hint', 'sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php '
+        if ($arch['pauses'] || $arch['gone']) echo '<p class="small">' . h(t('af_archive_accept_hint', 'sudo -u soldataf env ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json php '
             . ZS_ROOT . '/tools/antifake-worker.php --archive-accept')) . '</p>';
         echo '<p class="dim small">' . h(t('af_archive_rebuild_note')) . '</p>';
     }
     echo '</section></div>';
+}
+
+// the removed accounts that wait in the archive (af_archive_gone), by their numbers in the game
+function af_gone_text(array $gone): string
+{
+    $nos = implode(', ', array_map(static fn(int $id): string => '#' . af_no($id), array_slice($gone, 0, AF_GONE_MAX)));
+    return t('af_archive_gone', count($gone) > AF_GONE_MAX ? t('af_archive_gone_more', $nos) : $nos);
 }
 
 function af_system_players(array $st): void

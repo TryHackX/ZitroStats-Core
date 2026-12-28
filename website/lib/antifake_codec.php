@@ -577,12 +577,19 @@ function af_name_plain(string $s): string
     return $out;
 }
 
-// CalculateSimilarity of two plain names (af_name_plain): 100 for two empty ones, 0 when one is empty, else from the
-// table the library's own arithmetic made (lib/antifake_similarity.php); past 64 letters (no name is that long) the
-// same formula with a half rounded to the even number
-function af_similarity_plain(string $a, string $b): int
+// SameText of the library: the same name, a to z in either case; no name at all is the same as nothing
+function af_same_name(string $a, string $b): bool
 {
-    if ($a === '' && $b === '') return 100;
+    return $a !== '' && strcasecmp($a, $b) === 0;
+}
+
+// CalculateSimilarity of two plain names (af_name_plain): 0 when one is empty, else from the table the library's own
+// arithmetic made (lib/antifake_similarity.php); past 64 letters (no name is that long) the same formula with a half
+// rounded to the even number. Names of signs alone ("***") are both empty here: 100 for one and the same name ($same,
+// af_same_name of the names as they are written), else 0
+function af_similarity_plain(string $a, string $b, bool $same = false): int
+{
+    if ($a === '' && $b === '') return $same ? 100 : 0;
     if ($a === '' || $b === '') return 0;
     $len = max(strlen($a), strlen($b));
     $dist = levenshtein($a, $b);
@@ -596,7 +603,23 @@ function af_similarity_plain(string $a, string $b): int
 // the same for two names as their raw bytes
 function af_similarity(string $a, string $b): int
 {
-    return af_similarity_plain(af_name_plain($a), af_name_plain($b));
+    return af_similarity_plain(af_name_plain($a), af_name_plain($b), af_same_name($a, $b));
+}
+
+// the same for two accounts (rows of afx_accounts with name and name_plain)
+function af_accounts_similarity(array $a, array $b): int
+{
+    return af_similarity_plain((string) $a['name_plain'], (string) $b['name_plain'], af_same_name((string) $a['name'], (string) $b['name']));
+}
+
+// What the bans of an account's Steam profile (a row of afx_accounts) are worth: 'unknown' - Steam has not said yet
+// whether there are any, so the zeros mean nothing; 'old' - known from an earlier answer, the last one did not say;
+// '' - as Steam said
+function af_bans_known(array $acc): string
+{
+    $unsure = (int) ($acc['bans_unsure'] ?? 0) === 1;
+    if ((int) $acc['vac_bans'] + (int) $acc['game_bans'] + (int) $acc['community_ban'] + (int) $acc['trade_ban'] > 0) return $unsure ? 'old' : '';
+    return $unsure || ($acc['steam_fetched'] ?? null) === null ? 'unknown' : '';
 }
 
 // LinkScoreOf (af_steam.inc): computer 60, Steam 60, address 25, network 10 only without the address, and when the

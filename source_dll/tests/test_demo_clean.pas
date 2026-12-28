@@ -205,7 +205,7 @@ end;
 
 var
   L: TStringList;
-  Old, D1, D2, D3, D4, D5: AnsiString;
+  Old, D1, D2, D3, D4, D5, Before: AnsiString;
 begin
   Root := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'demo_clean_tmp');
   DeleteTree(Root);
@@ -288,6 +288,26 @@ begin
   RenameFile(Root + PathDelim + 'demos_away', ExcludeTrailingPathDelimiter(Demos));
   Check('a demos folder gone for a while: the list kept the captures', (Pos(D1 + #9'1', ListText) > 0) and
     (Pos(D5 + #9'1', ListText) > 0) and Has(D1));
+  Engine.Free;
+
+  { a server that saves nothing (its [MySQL] Engine is no engine) sees a demo from its start as well }
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
+    L.Add('[MySQL]');
+    L.Add('Engine = mysqll');
+    L.SaveToFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini');
+  finally
+    L.Free;
+  end;
+  Before := ListText;
+  Pushed := 0;
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Engine.Start;
+  WaitReady;
+  MapWithDemo('climb_seven', MakeDemo('climb_seven', 5));
+  Check('nothing is saved: the list of the demos seen stays as it was', Engine.IsReadOnly and (Before <> '') and
+    (ListText = Before));
   Engine.Free;
 
   if Failures > 0 then

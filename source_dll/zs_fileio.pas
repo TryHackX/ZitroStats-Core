@@ -22,6 +22,7 @@ procedure RemoveFileDurable(const Path: AnsiString);
 function ReplaceFile(const Src, Dst: AnsiString): Boolean;
 function WriteFileAtomic(const Path, Data: AnsiString; Sync: Boolean = True): Boolean;
 function AppendToFile(const Path, Data: AnsiString): Boolean;
+{ the copy is for the owner of the server only, as the snapshot and the journals are }
 function CopyFileDurable(const Src, Dst: AnsiString): Boolean;
 function ListFiles(const Dir, Mask: AnsiString): TStringList;
 
@@ -193,7 +194,7 @@ begin
     EnsureDir(ExtractFileDir(Dst));
     FIn := TFileStream.Create(Src, fmOpenRead or fmShareDenyNone);
     try
-      FOut := TFileStream.Create(Tmp, fmCreate);
+      FOut := TFileStream.Create(Tmp, fmCreate, &600);
       try
         if FIn.Size > 0 then
           FOut.CopyFrom(FIn, FIn.Size);

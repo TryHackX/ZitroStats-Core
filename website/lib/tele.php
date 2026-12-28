@@ -514,42 +514,70 @@ function tele_filter_chip(array $params, bool $on): string
         . h(t('tl_filter_hint')) . '">' . site_icon('tele') . ' ' . h(t('tl_badge')) . '</a>';
 }
 
-// The mark of a run made with another set than the one in force (3.14): its version, or none when the map has no
-// published set. $runs: run id => tele_set of the run.
+// The mark of a run made with other objects than the ones in force: its version, or none when the map has no published
+// set. A version with the same objects (another colour, or on again after they were off) is no other one. $runs: run
+// id => tele_set of the run (0: without objects).
 function tele_other_marks(int $sid, string $map, array $runs): array
 {
     $p = tele_published($sid, $map);
     if ($p === null || !$runs) return [];
-    $ids = array_values(array_unique(array_filter(array_map('intval', $runs), static fn(int $i): bool => $i > 0)));
-    $dates = $ids ? array_column(rows('SELECT id, published FROM zs_web_tele_sets WHERE id IN (' . implode(',', $ids) . ')'), 'published', 'id') : [];
+    $now = (int) $p['id'];
+    $ids = array_values(array_unique(array_filter(array_map('intval', $runs), static fn(int $i): bool => $i > 0 && $i !== $now)));
+    $sets = $ids ? array_column(rows('SELECT id, published, game_text FROM zs_web_tele_sets WHERE id IN (' . implode(',', [$now, ...$ids]) . ')'), null, 'id') : [];
+    // the text for the game without its head (v2, the number, the revision of the map); '' when it is not known
+    $objects = static fn(int $id): string => implode(';', array_slice(explode(';', (string) ($sets[$id]['game_text'] ?? '')), 3));
     $out = [];
     foreach ($runs as $run => $set) {
         $set = (int) $set;
-        if ($set === (int) $p['id']) continue;
-        $hint = $set > 0 ? t('tl_other_hint', $set, isset($dates[$set]) ? community_date((int) $dates[$set], false) : '–') : t('tl_other_none');
+        if ($set === $now || ($set > 0 && $objects($set) !== '' && $objects($set) === $objects($now))) continue;
+        $hint = $set > 0 ? t('tl_other_hint', $set, isset($sets[$set]) ? community_date((int) $sets[$set]['published'], false) : '–') : t('tl_other_none');
         $out[(int) $run] = ' <span class="badge warn tele-other" title="' . h($hint) . '">' . h(t('tl_other')) . '</span>';
     }
     return $out;
 }
 
-// What the game made of the map's objects: the newest decision about them and the state the library wrote
-// (zs_climb_maps.tele_set and tele_state). [class, words].
+// What the game does with the map's objects, from the newest decision about them and what the library wrote with its
+// answer (zs_climb_maps.tele_set and tele_state). [state, the decision, the version that works in the game or 0]; the
+// states: none (nothing decided yet), setting (the server plays without them), waiting, refused, off (switched off in the
+// game, or a set it cannot read), stale (the map changed), back (off here, on again in the game) and applied.
+function tele_game_state(int $sid, string $map): array
+{
+    $d = tele_game_ready() ? row("SELECT id, action, value, created_at, applied_at, result FROM zs_climb_decisions WHERE server_id = ? AND run_id = 0 AND map_name = ?
+        AND action IN ('tele_set', 'tele_off') ORDER BY id DESC LIMIT 1", [$sid, $map]) : null;
+    $game = has_column('zs_climb_maps', 'tele_state') ? row('SELECT tele_set, tele_state FROM zs_climb_maps WHERE server_id = ? AND map_name = ?', [$sid, $map]) : null;
+    $state = (string) ($game['tele_state'] ?? '');
+    $works = $state === 'on' ? (int) $game['tele_set'] : 0;
+    if (game_setting_value($sid, 'Climb.Tele') === '0') return ['setting', $d, 0];
+    if ($d === null) return ['none', null, $works];
+    if ($d['applied_at'] === null) return ['waiting', $d, $works];
+    if (!str_starts_with((string) $d['result'], 'ok')) return ['refused', $d, $works];
+    if ($d['action'] === 'tele_off') return [$works > 0 ? 'back' : 'applied', $d, $works];
+    return [in_array($state, ['off', 'stale'], true) ? $state : 'applied', $d, $works];
+}
+
+// the same for the editor: [class, words]
 function tele_game_answer(int $sid, string $map): array
 {
     if (!tele_game_ready()) return ['warn', t('tl_game_old')];
-    $d = row("SELECT id, action, value, created_at, applied_at, result FROM zs_climb_decisions WHERE server_id = ? AND run_id = 0 AND map_name = ?
-        AND action IN ('tele_set', 'tele_off') ORDER BY id DESC LIMIT 1", [$sid, $map]);
-    if ($d === null) return ['info', ''];
-    $state = '';
-    if (has_column('zs_climb_maps', 'tele_state')) {
-        $state = (string) (val('SELECT tele_state FROM zs_climb_maps WHERE server_id = ? AND map_name = ?', [$sid, $map]) ?? '');
-    }
+    [$state, $d, $works] = tele_game_state($sid, $map);
+    if ($state === 'setting') return ['warn', t('tl_game_setting')];
+    if ($state === 'none') return ['info', ''];
     $what = $d['action'] === 'tele_off' ? t('tl_off_word') : '#' . (int) $d['value'];
-    if ($d['applied_at'] === null) return ['info', t('tl_game_waiting', $what, fmt_date($d['created_at']))];
-    $res = (string) $d['result'];
-    if (!str_starts_with($res, 'ok')) return ['bad', t('tl_game_refused', $what, fmt_date($d['applied_at']), preg_replace('/^refused:\s*/', '', $res))];
-    if ($state === 'stale') return ['warn', t('tl_game_stale', $what)];
+    if ($state === 'waiting') return ['info', t('tl_game_waiting', $what, fmt_date($d['created_at']))];
+    if ($state === 'refused') {
+        return ['bad', t('tl_game_refused', $what, fmt_date($d['applied_at']), preg_replace('/^refused:\s*/', '', (string) $d['result']))
+            . ($works > 0 ? ' ' . t('tl_game_still', $works) : '')];
+    }
+    if ($state === 'back') return ['warn', t('tl_game_back', $works)];
+    if ($state === 'off' || $state === 'stale') return ['warn', t('tl_game_' . $state, $what)];
     return ['ok', t('tl_game_applied', $what, fmt_date($d['applied_at']))];
+}
+
+// A line under the numbers of the published objects on the page of the map, when they do not work in the game; '' else.
+function tele_tile_note(int $sid, string $map): string
+{
+    $key = ['setting' => 'off', 'off' => 'off', 'stale' => 'check', 'waiting' => 'not_yet', 'refused' => 'not_yet'][tele_game_state($sid, $map)[0]] ?? '';
+    return $key !== '' ? t('tl_tile_' . $key) : '';
 }
 
 // ---------------- who sees and changes what ----------------
@@ -576,11 +604,15 @@ function tele_row(int $id): ?array
     return tele_ready() && $id > 0 ? row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_tele_sets WHERE id = ?', [$id]) : null;
 }
 
-// the versions of a map the viewer may see, newest first: [id, state, date, by, tunnels, pads, note, mine, request]
+// The versions of a map the viewer may see, newest first: [id, state, date and time, by, tunnels, pads, note, reason (of a
+// rejection), mine, canEdit (a draft this one may save and delete), request].
 function tele_versions(int $sid, string $map): array
 {
-    $rows = rows('SELECT id, state, based_on, tunnels, pads, admin, created, published, note, request_id, HEX(owner) AS owner_hex FROM zs_web_tele_sets
-        WHERE server_id = ? AND map_name = ? ORDER BY id DESC LIMIT 200', [$sid, $map]);
+    // the objects work without the tables of the community, where the requests are
+    $asked = requests_ready();
+    $rows = rows('SELECT s.id, s.state, s.based_on, s.tunnels, s.pads, s.admin, s.created, s.published, s.note, s.request_id, HEX(s.owner) AS owner_hex, '
+        . ($asked ? 'r.reason' : "'' AS reason") . ' FROM zs_web_tele_sets s ' . ($asked ? 'LEFT JOIN zs_web_requests r ON r.id = s.request_id ' : '')
+        . 'WHERE s.server_id = ? AND s.map_name = ? ORDER BY s.id DESC LIMIT 200', [$sid, $map]);
     $me = tele_owner();
     $admin = is_admin();
     $owners = $admin ? array_values(array_unique(array_filter(array_column($rows, 'owner_hex')))) : [];
@@ -597,9 +629,14 @@ function tele_versions(int $sid, string $map): array
         // the login of the panel is for admins only
         $by = $r['owner_hex'] === null ? ($admin ? (string) $r['admin'] : t('by_admin'))
             : ($mine ? t('tl_by_me') : ($names[strtolower((string) $r['owner_hex'])] ?? t('tl_by_member')));
-        $out[] = ['id' => (int) $r['id'], 'state' => (string) $r['state'], 'date' => community_date((int) ($r['published'] ?: $r['created'])),
-            'by' => $by, 'tunnels' => (int) $r['tunnels'], 'pads' => (int) $r['pads'], 'note' => $admin || $mine ? (string) $r['note'] : '',
-            'mine' => $mine, 'request' => $admin ? (int) $r['request_id'] : 0, 'basedOn' => (int) $r['based_on']];
+        $reason = ($admin || $mine) && $r['state'] === 'rejected' ? (string) $r['reason'] : '';
+        $at = (int) ($r['published'] ?: $r['created']);
+        $out[] = ['id' => (int) $r['id'], 'state' => (string) $r['state'], 'date' => community_date($at), 'time' => $at,
+            'by' => $by, 'tunnels' => (int) $r['tunnels'], 'pads' => (int) $r['pads'],
+            // an old rejection wrote its reason over the member's words
+            'note' => ($admin || $mine) && ($reason === '' || $r['note'] !== $reason) ? (string) $r['note'] : '', 'reason' => $reason,
+            'mine' => $mine, 'canEdit' => $r['state'] === 'draft' && ($admin ? $r['owner_hex'] === null : $mine),
+            'request' => $admin ? (int) $r['request_id'] : 0, 'basedOn' => (int) $r['based_on']];
     }
     return $out;
 }
@@ -649,7 +686,10 @@ function tele_save_draft(int $sid, string $map, array $set, int $id): int
         if (!$admin) {
             $limit = tele_limits()['drafts'];
             $n = (int) val("SELECT COUNT(*) FROM zs_web_tele_sets WHERE owner = UNHEX(?) AND state = 'draft'", [$me]);
-            if ($n >= $limit) throw new CommunityRefusal(429, t('tl_drafts_limit', $limit));
+            if ($n >= $limit) {
+                $maps = array_column(rows("SELECT DISTINCT map_name FROM zs_web_tele_sets WHERE owner = UNHEX(?) AND state = 'draft' ORDER BY map_name LIMIT 11", [$me]), 'map_name');
+                throw new CommunityRefusal(429, t('tl_drafts_limit', $limit, implode(', ', array_slice($maps, 0, 10)) . (count($maps) > 10 ? '…' : '')));
+            }
         }
         q("INSERT INTO zs_web_tele_sets (server_id, map_name, geo_hash, state, data, game_text, tunnels, pads, owner, admin, created)
             VALUES (?, ?, ?, 'draft', ?, '', ?, ?, " . ($admin ? 'NULL' : 'UNHEX(?)') . ', ?, ?)',
@@ -717,12 +757,13 @@ function tele_propose(int $sid, string $map, string $kind, array $set, string $n
     });
 }
 
-// the proposals of a request decided with it (lib/requests.php request_decide, tele_publish)
-function tele_request_closed(int $request, string $state, string $reason = ''): void
+// The proposals of a request that wait are closed with it (rejected, or superseded: published or withdrawn), or only those
+// of one member ($owner, hex) who takes their support back. The rows stay: the daily limit counts them.
+function tele_request_closed(int $request, string $state, ?string $owner = null): void
 {
     if (!tele_ready() || $request <= 0) return;
-    q("UPDATE zs_web_tele_sets SET state = ?, note = IF(? = '', note, ?) WHERE request_id = ? AND state = 'proposed'",
-        [$state === 'rejected' ? 'rejected' : 'superseded', $reason, mb_substr($reason, 0, TELE_NOTE_MAX), $request]);
+    q("UPDATE zs_web_tele_sets SET state = ? WHERE request_id = ? AND state = 'proposed'" . ($owner !== null ? ' AND owner = UNHEX(?)' : ''),
+        array_merge([$state === 'rejected' ? 'rejected' : 'superseded', $request], $owner !== null ? [$owner] : []));
 }
 
 // The admin publishes a set (3.9, 3.14): a new row, the one before superseded, the decision for the game with the text,
@@ -739,7 +780,7 @@ function tele_publish(int $sid, string $map, array $set, int $basedOn, bool $res
     $result = community_atomic(static function () use ($sid, $map, $set, $basedOn, $actor, $data): array {
         $now = time();
         $current = (int) (val("SELECT MAX(id) FROM zs_web_tele_sets WHERE server_id = ? AND map_name = ? AND state = 'published' FOR UPDATE", [$sid, $map]) ?? 0);
-        if ($current !== $basedOn) throw new CommunityRefusal(409, t('tl_conflict', $current));
+        if ($current !== $basedOn) throw new CommunityRefusal(409, $current > 0 ? t('tl_conflict', $current) : t('tl_conflict_off'));
         q("INSERT INTO zs_web_tele_sets (server_id, map_name, geo_hash, state, based_on, data, game_text, tunnels, pads, owner, admin, created, published)
             VALUES (?, ?, ?, 'published', ?, ?, '', ?, ?, NULL, ?, ?, ?)",
             [$sid, $map, $set['geo'], $current, $data, count($set['tunnels']), count($set['pads']), admin_name(), $now, $now]);
@@ -859,27 +900,30 @@ function tele_map_button(int $sid, string $map): string
         . h(url(['s' => $sid, 'p' => 'tele', 'map' => $map])) . '" data-tele-map="' . h($map) . '" data-tele-key="' . h('zs-tele:' . $sid . ':' . mb_strtolower($map, 'UTF-8'))
         . '" data-tele-max="' . TELE_MAX_BYTES . '" data-csrf="' . h(csrf_token()) . '" data-tele-role="'
         . ($admin ? 'admin' : 'member') . '"' . ($admin && get_int('tele') > 0 ? ' data-tele-request="' . get_int('tele') . '"' : '')
-        . ' data-tele-labels="' . h(json_encode(tele_editor_labels(), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '">'
+        . ' data-tele-labels="' . h(json_encode(tele_editor_labels($sid), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '">'
         . site_icon('tele') . h($label) . '</button>';
 }
 
 // the words of the editor (lang_7130.php)
-function tele_editor_labels(): array
+function tele_editor_labels(int $sid): array
 {
-    $keys = ['title', 'close', 'add_tunnel', 'add_pad', 'shape', 'sh_circle', 'sh_square', 'sh_rect', 'sh_poly', 'undo', 'redo', 'grid', 'grid_off',
-        'objects', 'none', 'tunnel', 'pad', 'way', 'way1', 'way2', 'trigger', 'trig_auto', 'trig_key', 'flag', 'flag_any', 'flag_noflag', 'flag_flag',
+    $keys = ['title', 'close', 'add_tunnel', 'add_pad', 'shape', 'shape_new', 'sh_circle', 'sh_square', 'sh_rect', 'sh_poly', 'undo', 'redo', 'grid', 'grid_off',
+        'objects', 'none', 'loading', 'load_failed', 'retry', 'open_failed', 'tunnel', 'pad', 'boost', 'way', 'way1', 'way2', 'trigger', 'trig_auto', 'trig_key', 'flag', 'flag_any', 'flag_noflag', 'flag_flag',
         'speed', 'speed_hint', 'arm', 'arm_hint', 'color', 'mode', 'mode_set', 'mode_mul', 'angle', 'power', 'mul', 'mul_hint', 'exit', 'entry', 'entry2', 'exit2',
         'x', 'y', 'w', 'h', 'r', 'pts', 'pts_hint', 'duplicate', 'delete', 'delete_q', 'way_off_q', 'save', 'propose', 'publish', 'switch_off', 'switch_off_q',
-        'history', 'load', 'reject', 'reject_reason', 'del_draft', 'st_draft', 'st_proposed', 'st_published', 'st_superseded', 'st_rejected',
+        'why_errors', 'why_empty', 'why_server', 'history', 'load', 'load_q', 'reject', 'reject_reason', 'del_draft', 'st_draft', 'st_proposed', 'st_published', 'st_superseded', 'st_rejected',
         'kind', 'kind_tele', 'kind_telefix', 'note', 'note_hint', 'send', 'cancel', 'pub_title', 'pub_added', 'pub_changed', 'pub_removed', 'pub_same',
-        'pub_reset', 'pub_reset_hint', 'pub_min', 'pub_min_hint', 'pub_go', 'geo_bar', 'published_n', 'published_none', 'errors', 'warnings',
-        'w_wall', 'w_loop', 'w_pad_wall', 'i_centroid', 'e_meet', 'e_outside', 'e_count', 'e_poly', 'e_p_two', 'tip_key',
+        'pub_reset', 'pub_reset_hint', 'pub_min', 'pub_min_hint', 'pub_go', 'geo_bar', 'published_n', 'published_none', 'note_is', 'reason_is', 'errors', 'warnings',
+        'w_wall', 'w_loop', 'w_pad_wall', 'w_thin', 'i_centroid', 'e_meet', 'e_outside', 'e_count', 'e_poly', 'e_p_two', 'tip_key',
         'tip_arm', 'busy', 'failed', 'loaded', 'from_proposal', 'help', 'unsaved_q', 'empty_q', 'by',
         'col_red', 'col_teal', 'col_yellow', 'col_green', 'col_purple', 'col_pink', 'col_sky', 'col_orange', 'col_silver', 'col_coral', 'col_lime',
         'col_blue', 'col_custom', 'add_tunnel_short', 'add_pad_short', 'add_boost', 'add_boost_short', 'mode_boost', 'boost_x', 'boost_y', 'boost_hint', 'boost_dx', 'boost_dy',
-        'dir_any', 'dir_left', 'dir_right', 'dir_up', 'dir_down', 'fold', 'unfold', 'restored', 'discard', 'restored_newer'];
+        'dir_any', 'dir_left', 'dir_right', 'dir_up', 'dir_down', 'fold', 'unfold', 'restored', 'discard', 'restored_newer', 'other_work', 'draft_waits'];
     $out = [];
     foreach ($keys as $k) $out[$k] = t('tle_' . $k);
+    // the key of the "key" objects by its name, when the game server said which one it is
+    $key = game_setting_value($sid, 'Climb.TeleKey');
+    if (in_array($key, ['throw', 'changeweapon', 'flagthrow'], true)) $out['trig_key'] = t('tle_trig_key_' . $key);
     $out['limitsLine'] = t('tle_limits_line', tele_limits()['day'], tele_limits()['open'], tele_limits()['drafts']);
     return $out;
 }

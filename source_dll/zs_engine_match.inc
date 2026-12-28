@@ -391,7 +391,13 @@ end;
 procedure TZSEngine.PersistResult;
 begin
   if (FPrimary<>nil) and (Writer<>nil) and not FReadOnly then
-    DB.FlushJournal(Writer,True);
+    { a disk that takes nothing now: the records stay, the timer tries again, and the match ends as always }
+    try
+      DB.FlushJournal(Writer,True);
+    except
+      on Ex: Exception do
+        ReportError('save the result', Ex);
+    end;
 end;
 
 procedure TZSEngine.EndMatch(Completed: Boolean);

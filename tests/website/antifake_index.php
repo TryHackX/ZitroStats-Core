@@ -168,11 +168,20 @@ $bits = [];
 foreach ($e->rows('SELECT a, b, bits FROM afx_links') as $l) $bits[$l['a'] . '-' . $l['b']] = (int) $l['bits'];
 same(AF_LINK_COMPUTER, $bits['1-2'] ?? null, 'a computer exactly at the limit counts');
 check(!isset($bits['3-5']) && !isset($bits['4-5']), 'a computer over the limit says nothing');
-same(AF_LINK_NETWORK, $bits['3-4'] ?? null, 'a network of 3 address entries (= the limit) counts');
+same(AF_LINK_NETWORK, $bits['3-4'] ?? null, 'a network of 2 accounts counts');
 $e->t += 600;
-$e->record(6, $p('Six', '', 'DDDD000000000001', ['172.16.7.4']));               // the network now has 4 entries
+$e->record(6, $p('Six', '', 'DDDD000000000001', ['172.16.7.4']));               // the network now has 4 addresses, but 3 accounts
 $e->pass(['links' => true]);
-same('0', (string) $e->val('SELECT COUNT(*) FROM afx_links WHERE a = 3 AND b = 4'), 'a network over the limit of address entries says nothing');
+same('3', (string) $e->val('SELECT COUNT(*) FROM afx_links WHERE a IN (3, 4) AND b IN (4, 6)'), 'a network of 3 accounts (= the limit) counts, however many addresses they had');
+$e->t += 600;
+$e->record(7, $p('Seven', '', 'EEEE000000000001', ['172.16.7.5']));
+$e->pass(['links' => true]);
+same('0', (string) $e->val('SELECT COUNT(*) FROM afx_links WHERE bits = ' . AF_LINK_NETWORK), 'a network of more accounts than the limit says nothing');
+$e = new AftEnv();
+$e->record(1, $p('Many', '', 'AAAA000000000001', array_map(static fn(int $n): string => "172.16.9.$n", range(1, 20))));
+$e->record(2, $p('Other', '', 'BBBB000000000001', ['172.16.9.99']));
+$e->pass(['links' => true]);
+same('1', (string) $e->val('SELECT COUNT(*) FROM afx_links WHERE a = 1 AND b = 2'), 'twenty addresses of one account do not fill the network of another');
 
 // ---------------- ZitroStats profiles (F-11, WWW-09) ----------------
 $e = new AftEnv(['servers' => [1 => 1, 2 => 2]]);
@@ -274,6 +283,51 @@ af_index_rebuild($e->w);
 same(0, af_index_verify($e->w)['differences'], 'rebuild: the index agrees again');
 $after = aft_dump($e->dst, array_merge(AFT_ARCHIVE, ['afx_audit']));
 same($archive, $after, 'rebuild never changes the archive (afa_state included, audit AM1-03) or the journal');
+// an account a game writes while the check runs is no difference: it is left out and counted
+$n = new AftEnv();
+$n->record(1, aft_player('Back', '', 'FF00000000000001', '192.0.2.60', [$vis('2026-12-14 10:00:00')]));
+$n->record(2, aft_player('Gone', '', 'FF00000000000002', '192.0.2.61', []));
+$n->pass();
+$n->record(1, aft_player('Back', '', 'FF00000000000001', '192.0.2.60', [$vis('2026-12-14 10:00:00', 900)]));
+$n->record(3, aft_player('Fresh', '', 'FF00000000000003', '192.0.2.62', []));
+$v = af_index_verify($n->w);
+same([0, 2], [$v['differences'], $v['changed']], 'verify: accounts written since the last pass are no differences');
+$n->src->exec('DELETE FROM af_db_profiles WHERE id = 2');
+same([2], af_index_verify($n->w)['ids'], 'verify: an account the source no longer has is one');
+$n->dst->exec("INSERT INTO afx_jobs (kind, admin, created_at) VALUES ('verify', 'test', CURRENT_TIMESTAMP)");
+af_jobs_run($n->w);
+same('done: 1 differences, 2 changed meanwhile', (string) $n->val("SELECT result FROM afx_jobs WHERE kind = 'verify'"), 'the job says both');
+// ---------------- an index an earlier version built ----------------
+$o = new AftEnv();
+$steam = ['steam_id' => '76561197960265729', 'fetched' => aft_td('2026-12-14 11:00:00'), 'visible' => 1, 'unsure' => true];
+$o->record(1, aft_player('Main', 'S1234567', 'FF00000000000021', '192.0.2.81', [$vis('2026-12-14 10:00:00', 600, '192.0.2.81', 'FF00000000000021')],
+    ['names' => [['text' => 'Main', 'logins' => 300], ['text' => 'Second', 'logins' => 10]], 'steam_info' => $steam]));
+$o->pass();
+$now = static fn(): array => $o->rows('SELECT logins, bans_unsure, state FROM afx_accounts')[0];
+same(['logins' => '310', 'bans_unsure' => '1', 'state' => '0'], $now(), 'the logins under every name of the account, the doubt about its bans');
+$o->dst->exec('UPDATE afx_accounts SET logins = 300, bans_unsure = 0');
+$o->t += 5;
+$o->pass();
+same('300', $now()['logins'], 'an account that did not change is not read again');
+$o->dst->exec("DELETE FROM afx_state WHERE name = 'index_build'");
+$o->t += 5;
+$archive = aft_dump($o->dst, AFT_ARCHIVE);
+$r = $o->pass();
+same([1, '310', '1'], [$r['accounts'], $now()['logins'], $now()['bans_unsure']], 'the first pass of a version that takes more from a record reads every account');
+same($archive, aft_dump($o->dst, AFT_ARCHIVE), 'without a change to the archive');
+$o->t += 5;
+same(0, $o->pass()['accounts'], 'once');
+$o->dst->exec('ALTER TABLE afx_accounts DROP COLUMN bans_unsure');
+$o->dst->exec("DELETE FROM afx_state WHERE name = 'index_build'");
+$said = '';
+try {
+    $o->pass();
+} catch (RuntimeException $x) {
+    $said = $x->getMessage();
+}
+check(str_contains($said, 'tools/antifake.sql'), 'without the column of this version the worker stops and names the file to apply');
+same('0', (string) $o->val('SELECT state FROM afx_accounts'), 'and marks no account as failed');
+
 // a restored source: seq goes back
 $e->meta(['seq' => 1]);
 $e->src->exec('UPDATE af_db_profiles SET seq = 1');

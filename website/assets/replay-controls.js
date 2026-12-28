@@ -142,12 +142,17 @@ export function bindReplayControls() {
   });
   function endPointer(e) {
     if (!pointers.delete(e.pointerId)) return;
-    if (e.type === 'pointerup' && !moved && !pointers.size) self.toggle();
+    // in the editor of teleports a click on the map picks or lets go of an object, it does not play
+    if (e.type === 'pointerup' && !moved && !pointers.size && !self.teleEditor) self.toggle();
     if (!pointers.size) c.classList.remove('drag');
     self.invalidate();
   }
   ['pointerup','pointercancel','lostpointercapture'].forEach(function (event) { c.addEventListener(event, endPointer); });
-  c.addEventListener('dblclick', function () { self.setFollow(true); self.invalidate(); });
+  c.addEventListener('dblclick', function () {
+    if (self.teleEditor) return;
+    self.setFollow(true);
+    self.invalidate();
+  });
   c.addEventListener('keydown', function (e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     // + and - zoom about the middle (the live map too); the time keys only on a replay

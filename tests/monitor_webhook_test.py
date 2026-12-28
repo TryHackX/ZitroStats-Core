@@ -3,6 +3,7 @@ database, systemd, sendmail or network (the functions that reach them are replac
 temporary directory."""
 import json
 from pathlib import Path
+import re
 import socket
 import sys
 import tempfile
@@ -211,6 +212,37 @@ class FilePortTests(unittest.TestCase):
         self.assertEqual(self.ini('Port=23076\n'),('10.0.0.7',24010))
 
 
+class UnsavedTests(unittest.TestCase):
+    """The reason the library leaves in its log folder while it saves nothing."""
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game=Path(tmp.name)
+        p=patch.object(monitor.subprocess,'run',lambda args,**kw:type('Done',(),{
+            'returncode':0,'stdout':'WorkingDirectory=%s\n'%self.game})())
+        p.start()
+        self.addCleanup(p.stop)
+
+    def put(self,name,data):
+        (self.game/name).parent.mkdir(parents=True,exist_ok=True)
+        (self.game/name).write_bytes(data)
+
+    def test_nothing_is_said_when_the_library_saves(self):
+        self.assertEqual(monitor.unsaved('soldat-climb'),'')
+        self.put('logs/zitrostats/errors.log',b'x')
+        self.assertEqual(monitor.unsaved('soldat-climb'),'')
+
+    def test_the_default_folder_and_the_one_of_the_settings(self):
+        self.put('logs/zitrostats/not-saved.txt',b'settings.ini cannot be read\r\n')
+        self.assertEqual(monitor.unsaved('soldat-climb'),'settings.ini cannot be read')
+        (self.game/'logs/zitrostats/not-saved.txt').unlink()
+        self.put('scripts/ZitroStats-Core/settings.ini',b'[General]\r\n LogPath = my logs\\zs/ \r\nDataPath = x\r\n')
+        self.put('scripts/Other/settings.ini',b'[X]\nLogPath =\n')
+        self.assertEqual(monitor.unsaved('soldat-climb'),'')
+        self.put('my logs/zs/not-saved.txt',b'[MySQL] Engine = mirr\xf3r is not local\nsecond line')
+        self.assertEqual(monitor.unsaved('soldat-climb'),'[MySQL] Engine = mirr?r is not local\nsecond line')
+
+
 class Uname:
     nodename='test'
 
@@ -231,11 +263,13 @@ class MonitorTests(unittest.TestCase):
         self.fl='x\t0\t-1'  # the fight log (7.12.0): the data directory, whether zs_fight_state exists, the table's count
         self.fl_limit='0'  # the sum of MaxSizeMB of the servers that have the log on or fights in it
         self.ports={}  # a game that sends its maps: (address, port)
+        self.reasons={}  # a game whose library saves nothing: why
         self.asked=[]  # the questions to the database
         self.mails,self.bodies=[],[]
         for p in (patch.object(monitor,'unit_states',lambda units:{u:self.units[u]=='active' for u in units if u in self.units}),
                   patch.object(monitor,'disks',lambda limit,standing:dict(self.full)),
                   patch.object(monitor,'file_port',lambda unit:self.ports.get(unit)),
+                  patch.object(monitor,'unsaved',lambda unit:self.reasons.get(unit,'')),
                   patch.object(monitor.time,'sleep',lambda s:None),
                   patch.object(monitor.shutil,'which',lambda name:name if name in self.clients else None),
                   patch.object(monitor.subprocess,'run',self.program),
@@ -374,7 +408,8 @@ class MonitorTests(unittest.TestCase):
     def test_a_check_that_fails_keeps_no_mail_back(self):
         self.units={u:'active' for u in ('soldatserver','soldat-climb','zitrostats-antifake')}
         slow=monitor.Trouble('mariadb did not answer in 15 s')
-        for check,name,key in (('unit_states','services','unit:soldat-climb'),('stale','statistics','data:1'),('fightlog','fight log','fightlog:size'),
+        for check,name,key in (('unit_states','services','unit:soldat-climb'),('not_saving','saving','saves:soldat-climb'),
+                               ('stale','statistics','data:1'),('fightlog','fight log','fightlog:size'),
                                ('antifake','AntiFake index','antifake:index'),('site_down','website','site'),
                                ('pack_down','archive server','pack'),('files_down','file ports','files:soldat-climb')):
             for error,words in ((slow,'mariadb did not answer in 15 s'),(ValueError(),'ValueError')):
@@ -497,6 +532,20 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.over('--units','apache2'),{})
         self.assertEqual(self.mails[1:],['[test] cleared: data:1'])
 
+    def test_a_game_that_saves_nothing(self):
+        self.units={'soldat-climb':'active','soldatserver':'active'}
+        self.reasons={'soldat-climb':'settings.ini cannot be read'}
+        # at once and with the reason, also where the statistics are in files
+        files=('--units','soldatserver','--database','','--af-database','')
+        self.assertEqual(list(self.run_monitor(*files)),['saves:soldat-climb'])
+        self.assertEqual(self.mails,['[test] alarm: soldat-climb saves nothing: settings.ini cannot be read'])
+        # stopped to correct it: not over before it runs and saves
+        self.units['soldat-climb'],self.reasons='stopped',{}
+        self.assertEqual(list(self.run_monitor(*files)),['saves:soldat-climb'])
+        self.units['soldat-climb']='active'
+        self.assertEqual(self.over(*files),{})
+        self.assertEqual(self.mails[1:],['[test] cleared: saves:soldat-climb'])
+
     def test_file_port_of_a_game_answers_or_not(self):
         with socket.socket() as game:
             game.bind(('127.0.0.1',0))
@@ -585,6 +634,28 @@ class MonitorTests(unittest.TestCase):
         self.fl='garbage'
         self.assertIn('fightlog:size',self.run_monitor('--units','apache2'))
         self.assertEqual(self.mails,['[test] alarm: the size of the fight log cannot be read: no answer'])
+
+
+class UnitFilesTests(unittest.TestCase):
+    def test_examples_name_what_there_is(self):
+        """tools/*.service: the program is beside it and knows the options, a timer starts it, and the monitor has more
+        time than its checks may take."""
+        tools=Path(__file__).resolve().parents[1]/'tools'
+        units=sorted(tools.glob('*.service'))
+        self.assertEqual([u.stem for u in units],['zitrostats-monitor','zitrostats-wr-webhook'])
+        for unit in units:
+            with self.subTest(unit=unit.name):
+                text=unit.read_text('utf-8')
+                self.assertNotIn('\r',text)
+                program,options=re.search(r'\nExecStart=/usr/bin/python3 /opt/zitrostats/tools/(\S+)(.*)\n',text).groups()
+                source=(tools/program).read_text('utf-8')
+                for option in re.findall(r' (--[a-z-]+)',options):
+                    self.assertIn("add_argument('%s'"%option,source)
+                self.assertGreater(int(re.search(r'\nTimeoutStartSec=(\d+)\n',text)[1]),
+                                   monitor.TIME_FOR_CHECKS+60 if program=='server_monitor.py' else 60)
+                timer=(tools/(unit.stem+'.timer')).read_text('utf-8')
+                self.assertIn('\nWantedBy=timers.target\n',timer)
+                self.assertRegex(timer,r'\nOnUnitActiveSec=\d+min\n')
 
 
 if __name__=='__main__':

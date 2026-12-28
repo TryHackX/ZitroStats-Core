@@ -47,6 +47,7 @@ class Line:
 
     def __init__(self):
         self.up, self.delay, self.ends = True, 0.0, []
+        self.deaf, self.refuse = [], 0
         self.door = socket.socket()
         self.door.bind(('127.0.0.1', 0))
         self.door.listen(8)
@@ -72,14 +73,24 @@ class Line:
                     break
                 if answers and self.delay:
                     time.sleep(self.delay)
+                if not answers and self.refuse and data[4:5] == b'\3':
+                    self.refuse -= 1
+                    break
                 target.sendall(data)
         except OSError:
             pass
-        self.close(source, target)
+        self.close(*[end for end in (source, target) if end not in self.deaf])
 
     def cut(self):
         self.up = False
         self.close(*self.ends)
+        self.ends = []
+
+    def lose(self, refuse):
+        """the games lose their connections without the database hearing of it, and the next ones (refuse) after the login"""
+        self.refuse = refuse
+        self.deaf += self.ends[1::2]
+        self.close(*self.ends[::2])
         self.ends = []
 
     @staticmethod
@@ -193,6 +204,22 @@ class PrimaryStoreTest(unittest.TestCase):
         self.line.delay = 0
         game = self.game(3)
         self.assertEqual((game.said, self.arrived(3), game.waiting()), (['profile 7 Name 199', 'ready'], 200, []))
+
+    def test_the_session_that_holds_the_server_id(self):
+        game = self.game(4)
+        game.keep('Before')
+        until(lambda: self.arrived(4) == 1)
+        # the database holds the lost session, and with it the ServerID; the first try to come back fails after its login
+        self.line.lose(refuse=1)
+        self.addCleanup(lambda: Line.close(*self.line.deaf))
+        game.keep('After')
+        until(lambda: self.arrived(4) == 2)
+        # a quiet game whose session ended takes the ServerID again
+        lock = "CONCAT('zs:',LEFT(SHA2('zs_primary_fixture',256),32),':4')"
+        first = sql('SELECT IS_USED_LOCK(%s)' % lock)
+        sql('KILL %s' % first)
+        until(lambda: sql('SELECT IFNULL(IS_USED_LOCK(%s),0)' % lock) not in ('0', first), 45)
+        game.end()
 
     def test_the_files_of_a_server_arrive_whole(self):
         name, password = 'zs_check_import', secrets.token_hex(12)

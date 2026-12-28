@@ -108,6 +108,14 @@ type
     { a snapshot of a newer store format is there: this build cannot read it, but the file is
       not damaged and must not be replaced by an older backup }
     NewerFormat: Boolean;
+    { the files that are there and cannot be opened (their rights, another program): not damaged either, but the
+      state lacks what they hold }
+    Unread: AnsiString;
+    { the files with records the state lacks, one a line (a record that does not decode, damage before the end):
+      the next snapshots leave them out }
+    BadFiles: AnsiString;
+    { the next free numbers of the accounts, maps and climb runs, as far as any file tells them - also a damaged one }
+    NextProfile, NextMap, NextRun: LongInt;
   end;
 
   TStoreLoadResult = (slEmpty, slLoaded, slFailed);
@@ -126,6 +134,7 @@ type
     Gen: LongWord;
     Tag: LongInt;
     Keep: LongInt;
+    Sync: Boolean;   { sjWriteFile: flushed to the disk before it takes the place of the old file }
     Data: AnsiString;
     Path: AnsiString;
   end;
@@ -315,6 +324,7 @@ begin
   Result.Gen := Gen;
   Result.Tag := Tag;
   Result.Keep := 0;
+  Result.Sync := False;
   Result.Data := '';
   Result.Path := '';
 end;
@@ -357,6 +367,52 @@ begin
   Info.BadRecords := 0;
   Info.Messages := '';
   Info.NewerFormat := False;
+  Info.Unread := '';
+  Info.BadFiles := '';
+  Info.NextProfile := 0;
+  Info.NextMap := 0;
+  Info.NextRun := 0;
+end;
+
+procedure NoteNumbers(const St: TStoreState; var Info: TStoreLoadInfo);
+
+  procedure Seen(var Next: LongInt; Free: LongInt);
+  begin
+    if Free > Next then
+      Next := Free;
+  end;
+
+var
+  i: LongInt;
+begin
+  Seen(Info.NextProfile, St.Server.NextProfileID);
+  Seen(Info.NextMap, St.Server.NextMapID);
+  Seen(Info.NextRun, St.Server.ClimbNextRun);
+  for i := 0 to St.ProfileCount - 1 do
+    if St.Profiles[i] <> nil then
+      Seen(Info.NextProfile, St.Profiles[i]^.ID + 1);
+  for i := 0 to St.MapCount - 1 do
+    Seen(Info.NextMap, St.Maps[i].ID + 1);
+  for i := 0 to St.ClimbRunCount - 1 do
+    Seen(Info.NextRun, St.ClimbRuns[i].RunId + 1);
+end;
+
+{ a file another program holds for a moment (a backup, a virus scanner) gets some seconds }
+function CanOpen(const Path: AnsiString): Boolean;
+const
+  TRIES = 5;
+var
+  k: LongInt;
+begin
+  Result := False;
+  for k := 1 to TRIES do
+    try
+      TFileStream.Create(Path, fmOpenRead or fmShareDenyNone).Free;
+      Exit(True);
+    except
+      if k < TRIES then
+        Sleep(1000);
+    end;
 end;
 
 function MakeHeader(Magic, Gen: LongWord): AnsiString;
@@ -1348,6 +1404,7 @@ var
   Gen: LongWord;
   Ofs, PO, PLen, Rc, Fmt: LongInt;
   RT: Byte;
+  Lost: Boolean;
 begin
   if not ReadWholeFile(Path, Data) then
   begin
@@ -1355,9 +1412,13 @@ begin
     AddMessage(Info, 'cannot read ' + ExtractFileName(Path));
     Exit;
   end;
+  Lost := False;
   if not ParseHeader(Data, JOURNAL_MAGIC, Gen) or (Gen <> ExpectedGen) then
   begin
     Inc(Info.BadRecords);
+    { an empty one is what a crash just after its creation leaves: it held nothing }
+    if Data <> '' then
+      Info.BadFiles := Info.BadFiles + Path + LineEnding;
     Fmt := ReadHeaderFormat(Path, JOURNAL_MAGIC);
     if Fmt > STORE_FORMAT then
     begin
@@ -1380,9 +1441,12 @@ begin
       { a write cut off at the end leaves less than one record; much more is damage in the middle,
         and the records after it are lost: the message says which }
       if Length(Data) - Ofs > 1024 * 1024 then
+      begin
+        Lost := True;
         AddMessage(Info, Format('%s: WARNING: a damaged record at byte %d - the %d bytes after it were not read. ' +
-          'That is more than a cut-off write leaves: check the disk, and keep a copy of this file before the next save.',
-          [ExtractFileName(Path), Ofs, Length(Data) - Ofs]))
+          'That is more than a cut-off write leaves: check the disk.',
+          [ExtractFileName(Path), Ofs, Length(Data) - Ofs]));
+      end
       else
         AddMessage(Info, Format('%s: %d damaged bytes at the end ignored',
           [ExtractFileName(Path), Length(Data) - Ofs]));
@@ -1392,9 +1456,14 @@ begin
       if ApplyRecord(St, Ctx, RT, Copy(Data, PO + 1, PLen)) then
         Inc(Info.JournalRecords)
       else
+      begin
+        Lost := True;
         Inc(Info.BadRecords);
+      end;
     end;
   until Rc <= 0;
+  if Lost then
+    Info.BadFiles := Info.BadFiles + Path + LineEnding;
 end;
 
 function StoreLoad(const Dir, SnapshotName, JournalName: AnsiString; var St: TStoreState;
@@ -1402,7 +1471,7 @@ function StoreLoad(const Dir, SnapshotName, JournalName: AnsiString; var St: TSt
 var
   Cand: array[0..2] of AnsiString;
   CandGen: array[0..2] of LongWord;
-  CandOk: array[0..2] of Boolean;
+  CandOk, CandOpen: array[0..2] of Boolean;
   Order: array[0..2] of LongInt;
   Gens: TGenArray;
   Ctx: TApplyCtx;
@@ -1410,6 +1479,7 @@ var
   i, j, t, Fmt: LongInt;
   G: LongWord;
   AnySnapshot, Loaded: Boolean;
+  Aside: TStringList;
 begin
   ResetInfo(Info);
   ClearStoreState(St);
@@ -1419,6 +1489,7 @@ begin
   AnySnapshot := False;
   for i := 0 to 2 do
   begin
+    CandOpen[i] := not FileExists(Cand[i]) or CanOpen(Cand[i]);
     CandOk[i] := ReadHeaderGen(Cand[i], SNAPSHOT_MAGIC, CandGen[i]);
     if (i <> 1) and FileExists(Cand[i]) then
     begin
@@ -1473,9 +1544,12 @@ begin
       Info.Source := Cand[i];
       Info.SnapshotGen := G;
       Info.SnapshotCreated := HeaderCreated(Data, SNAPSHOT_MAGIC);
+      if Info.BadRecords > 0 then
+        Info.BadFiles := Cand[i] + LineEnding;
       Loaded := True;
       Break;
     end;
+    NoteNumbers(St, Info);
     if i = 1 then
       AddMessage(Info, 'unfinished snapshot ' + ExtractFileName(Cand[i]) + ' ignored')
     else
@@ -1503,16 +1577,14 @@ begin
     Ctx.CTUsed := 0;
     Ctx.CRIdx := nil;
     Info.SnapshotRecords := 0;
-    if AnySnapshot then
-    begin
-      AddMessage(Info, 'no usable snapshot: refusing to continue with empty data');
-      Exit(slFailed);
-    end;
   end;
 
+  { without a snapshot the journals are read for the numbers they tell }
   for i := 0 to High(Gens) do
     if Gens[i] >= Info.SnapshotGen then
     begin
+      if not CanOpen(JournalFileName(Dir, JournalName, Gens[i])) then
+        Info.Unread := Trim(Info.Unread + ' ' + ExtractFileName(JournalFileName(Dir, JournalName, Gens[i])));
       ReplayJournal(JournalFileName(Dir, JournalName, Gens[i]), Gens[i], St, Ctx, Info);
       if Info.NewerFormat then
       begin
@@ -1520,12 +1592,36 @@ begin
         Exit(slFailed);
       end;
     end;
+  NoteNumbers(St, Info);
 
   if not Loaded then
   begin
+    if AnySnapshot then
+    begin
+      for i := 0 to 2 do
+        if (i <> 1) and not CandOpen[i] then
+          Info.Unread := Trim(Info.Unread + ' ' + ExtractFileName(Cand[i]));
+      AddMessage(Info, 'no usable snapshot: refusing to continue with empty data');
+      ClearStoreState(St);
+      Exit(slFailed);
+    end;
     if (Info.JournalRecords = 0) and (Info.BadRecords = 0) and (Info.TornTails = 0) then
     begin
       ClearStoreState(St);
+      { a start that put a damaged snapshot aside and ended before another one was there. The damaged files alone
+        do not say so: somebody may have begun anew on purpose }
+      if (Gens <> nil) or FileExists(Cand[1]) then
+      begin
+        Aside := ListFiles(Dir, SnapshotName + '.damaged-*');
+        i := Aside.Count;
+        Aside.Free;
+        if i > 0 then
+        begin
+          AddMessage(Info, 'the snapshot was put aside as damaged and none took its place: refusing to start empty ' +
+            '(to begin anew, remove the journals and ' + ExtractFileName(Cand[1]) + ' as well)');
+          Exit(slFailed);
+        end;
+      end;
       Exit(slEmpty);
     end;
     AddMessage(Info, 'journals exist but no snapshot: refusing to rebuild partial data');
@@ -1600,6 +1696,10 @@ begin
     EnsureDir(Dir);
     { one server per data directory: a second instance would interleave its journal with ours }
     FLockFile := TFileStream.Create(StorePath(Dir, 'zitrostats.lock'), fmCreate or fmShareExclusive);
+    {$IFDEF UNIX}
+    { a program started from here (curl) would take the lock along and hold it after a crash of the server }
+    fpFcntl(FLockFile.Handle, F_SetFd, 1 { FD_CLOEXEC });
+    {$ENDIF}
   except
     on E: Exception do
     begin
@@ -1733,7 +1833,7 @@ begin
           sjSnapshotCommit: DoSnapshotCommit(Batch[i]);
           sjSnapshotAbort: CloseSnapshot(True);
           sjWriteFile:
-            if not WriteFileAtomic(Batch[i].Path, Batch[i].Data, False) then
+            if not WriteFileAtomic(Batch[i].Path, Batch[i].Data, Batch[i].Sync) then
               Post(sjWriteFile, Batch[i].Tag, False, 'cannot write ' + Batch[i].Path)
             else if Batch[i].Tag <> 0 then
               { somebody waits for this file (/zs_export) }
@@ -1826,7 +1926,8 @@ begin
         raise EInOutError.Create('an older journal with this number cannot be moved aside, it is kept as it is');
       end;
     end;
-    FJournal := TFileStream.Create(Path, fmCreate or fmShareDenyWrite);
+    { the password checks of the accounts are in it, as in a snapshot: for the owner of the server only }
+    FJournal := TFileStream.Create(Path, fmCreate or fmShareDenyWrite, &600);
     H := MakeHeader(JOURNAL_MAGIC, Gen);
     FJournal.WriteBuffer(H[1], Length(H));
     RequireSync(FJournal.Handle);
@@ -1910,7 +2011,7 @@ begin
     Exit;
   end;
   try
-    FSnap := TFileStream.Create(StorePath(FDir, FSnapshotName) + '.tmp', fmCreate);
+    FSnap := TFileStream.Create(StorePath(FDir, FSnapshotName) + '.tmp', fmCreate, &600);
     H := MakeHeader(SNAPSHOT_MAGIC, Job.Gen);
     FSnap.WriteBuffer(H[1], Length(H));
   except

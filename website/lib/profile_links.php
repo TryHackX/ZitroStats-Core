@@ -216,7 +216,7 @@ function member_rekey(string $old, string $new, ?string $identity = null): void
         q("UPDATE IGNORE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
         q("DELETE FROM $table WHERE owner=UNHEX(?)", [$old]);
     }
-    foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links', 'zs_web_mail'] as $table) {
+    foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links', 'zs_web_mail', 'zs_web_tele_sets'] as $table) {
         if (has_table($table)) q("UPDATE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
     }
     // the website may only add and delete these

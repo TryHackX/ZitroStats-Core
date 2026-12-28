@@ -43,7 +43,8 @@ end;
 
 function TZSEngine.FightLogActive: Boolean;
 begin
-  Result := FlServerOn(Cfg);
+  { nothing takes the fights to the database while nothing is saved }
+  Result := FlServerOn(Cfg) and not FReadOnly;
 end;
 
 { a closed record that the gate wants goes to the list of the fight log, once }

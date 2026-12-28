@@ -1,8 +1,8 @@
 <?php
 // ZitroStats website, AntiFake Extended in the admin panel (7.10.0): copy this file outside the web root, fill it in
-// and point config.php at it ('antifake_file' => '/etc/zitrostats/antifake.php'). install.py web --antifake-file
-// writes it for you. Only the panel's code reads it (lib/antifake.php af_cfg()); a JSON file of the same build works
-// too. Keep it readable by the web server's user only (0640, group of the PHP pool).
+// and point config.php at it ('antifake_file' => '/etc/zitrostats/antifake.php'). install.py web --antifake-file and, for a
+// website that runs already, install.py antifake --antifake-file write it for you, as JSON of the same build. Only the
+// panel's code reads it (lib/antifake.php af_cfg()). Keep it readable by the web server's user only (0640, group of the PHP pool).
 return [
     // the shared database of AntiFake (its [MySQL] Engine = mysql) and the panel's own account in it: it reads the
     // index and the archive the background worker keeps (afx_*, afa_*), adds requests, journal entries and jobs, and

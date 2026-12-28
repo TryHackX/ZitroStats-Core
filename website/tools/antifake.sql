@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS afx_accounts (
   steam_created DATE NULL, steam_fetched DATETIME NULL, steam_visible TINYINT NOT NULL DEFAULT 0,
   vac_bans TINYINT UNSIGNED NOT NULL DEFAULT 0, game_bans TINYINT UNSIGNED NOT NULL DEFAULT 0,
   community_ban TINYINT NOT NULL DEFAULT 0, trade_ban TINYINT NOT NULL DEFAULT 0, days_since_ban SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  bans_unsure TINYINT NOT NULL DEFAULT 0,
   keys_hash CHAR(40) CHARACTER SET ascii NOT NULL DEFAULT '',
   src_version BIGINT NOT NULL DEFAULT 0, src_seq BIGINT NOT NULL DEFAULT 0, src_server INT NOT NULL DEFAULT 0,
   src_updated DATETIME NULL, src_bytes INT NOT NULL DEFAULT 0, indexed_at DATETIME NOT NULL,
@@ -37,6 +38,8 @@ CREATE TABLE IF NOT EXISTS afx_accounts (
   KEY idx_steam (steam), KEY idx_computer (computer), KEY idx_address (address),
   KEY idx_country (last_country, last_played), KEY idx_registered (registered)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- a table made by an earlier version: 1 when Steam's last answer did not say whether the account has bans
+ALTER TABLE afx_accounts ADD COLUMN IF NOT EXISTS bans_unsure TINYINT NOT NULL DEFAULT 0 AFTER days_since_ban;
 
 -- the four lists of an account: names (kind 0), Steam accounts (1), computers (2), addresses (3); plain is the
 -- searchable form of a name and the /24 network of an address

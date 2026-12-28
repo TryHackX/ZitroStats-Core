@@ -46,6 +46,11 @@ interface
 uses
   SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_store, zs_engine;
 
+var
+  { how long a start waits while another session of the database holds its ServerID (MyTakeLock: the one of a server
+    that vanished ends after two minutes); the tests set less }
+  SqlIdWaitMs: LongInt = 130000;
+
 { LoadData, on the engine thread before the engine is ready. True when the shared database is
   in memory now; False when it could not be reached (the files are used, and the exchange starts
   as soon as it answers). }
@@ -185,6 +190,7 @@ type
       their part of the exchange failed (the rest of it went on) }
     PMSeq: Int64;
     PMError: AnsiString;
+    BadRows: array of AnsiString;  { the rows that could not be read (RowName): nothing went in there }
   end;
 
   TSqlThread = class(TThread)
@@ -208,9 +214,11 @@ type
     FUnsureSeq: Int64;      { 7.7.0: a push of before the last stop that may be in (TSqlState.UnsureSeq) }
     FRes: TSyncResult;
     FOutCount: LongInt;
+    FIdSession: Int64;      { the session that took the ServerID last (MyTakeLock) }
     procedure Connect;
     procedure Disconnect;
     procedure Add(const O: TSyncOut);
+    procedure BadRow(Kind: Byte; Id: Int64; const Key: AnsiString = '');
     procedure Push;
     function ReadReceipt: Boolean;
     procedure WriteReceipt;
@@ -262,6 +270,8 @@ type
     Joined: Boolean;           { the numbers in memory are the database's: it was read at the start, or
                                  the join mark of this server was found }
     Blocked: AnsiString;       { why nothing is exchanged until the next start, '' while it runs }
+    ListStays: Boolean;        { Blocked, as another server has the ServerID: zitrostats.shared waits for the next start }
+    BadTold: TStringList;      { the rows that could not be read, each reported once }
     Fails: LongInt;            { exchanges in a row that did not reach the database }
     SeqWarned, CfgWarned: Boolean;
     CfgKey: AnsiString;        { the [MySQL] settings the exchange runs with (SqlKey) }
@@ -392,6 +402,37 @@ begin
   Result := LongInt(First);
 end;
 
+{ The changes of a server are told apart by its ServerID: of two that run with one number each would take the other's
+  for its own. The running one holds this lock as long as its session lives (another one than mysql-primary, whose
+  tables are others). }
+function IdLock(ServerId: LongInt): AnsiString;
+begin
+  Result := 'CONCAT(''zsdb:'',LEFT(SHA2(DATABASE(),256),32),'':' + IntToStr(ServerId) + ''')';
+end;
+
+function IdHeld(ServerId: LongInt; Owner: Int64): AnsiString;
+begin
+  Result := Format('another running server uses ServerID %d (session %d of the database)', [ServerId, Owner]);
+end;
+
+{ a row as the messages name it }
+function RowName(Kind: Byte; Id: Int64; const Key: AnsiString): AnsiString;
+begin
+  case Kind of
+    SK_ACCOUNT: Result := Format('account #%d (zs_db_accounts)', [Id]);
+    SK_MAP: Result := 'map ' + Key + ' (zs_db_maps)';
+    SK_SEASON: Result := Format('season %d (zs_db_seasons)', [Id]);
+    SK_PLAYERMAP: Result := Format('account #%d on %s (zs_db_player_maps)', [Id, Key]);
+    else Result := 'the server record (zs_db_server)';
+  end;
+end;
+
+{ a row that cannot be read stops the join of a server: written over, nothing of it could be saved any more }
+function UnreadableRow(Kind: Byte; Id: Int64; const Key: AnsiString = ''): Exception;
+begin
+  Result := Exception.Create(RowName(Kind, Id, Key) + ' cannot be read: repair or remove that row');
+end;
+
 { the steam column of an account: NULL without Steam, and for a value longer than the column,
   which is no SteamID and would make the whole exchange fail (strict mode) }
 function SteamValue(const Steam: AnsiString): AnsiString;
@@ -406,8 +447,9 @@ end;
   settings.ini cannot move it to others }
 function SqlKey(E: TZSEngine): AnsiString;
 begin
-  Result := Format('%d|%s|%d|%s|%s|%s|%d|%d', [E.Cfg.MySQLEngine, E.Cfg.MySQLHost, E.Cfg.MySQLPort, E.Cfg.MySQLDatabase,
-    E.Cfg.MySQLUser, MD5Print(MD5String(E.Cfg.MySQLPassword)), E.Cfg.MySQLServerID, E.Cfg.SourceCodepage]);
+  Result := Format('%d|%s|%d|%s|%s|%s|%s|%d|%d', [E.Cfg.MySQLEngine, E.Cfg.MySQLHost, E.Cfg.MySQLPort, E.Cfg.MySQLDatabase,
+    E.Cfg.MySQLUser, MD5Print(MD5String(E.Cfg.MySQLPassword)), E.Cfg.MySQLServerPublicKey, E.Cfg.MySQLServerID,
+    E.Cfg.SourceCodepage]);
 end;
 
 { ---------------- the thread ---------------- }
@@ -492,6 +534,12 @@ begin
     SetLength(FRes.Rows, FOutCount * 2 + 64);
   FRes.Rows[FOutCount] := O;
   Inc(FOutCount);
+end;
+
+procedure TSqlThread.BadRow(Kind: Byte; Id: Int64; const Key: AnsiString);
+begin
+  SetLength(FRes.BadRows, Length(FRes.BadRows) + 1);
+  FRes.BadRows[High(FRes.BadRows)] := RowName(Kind, Id, Key);
 end;
 
 function TSqlThread.ReadReceipt: Boolean;
@@ -647,7 +695,7 @@ begin
       FConn.Exec('COMMIT');
       Exit;
     end;
-    { 7.7.0: a push of before the last stop whose COMMIT was not answered: its mark says whether it went in.
+    { a push of before the last stop whose COMMIT was not answered: its mark says whether it went in.
       When it did, the records it carried go from what it sent, or their changes would count twice; when not,
       from the bases they had. Only this server writes its mark, and this push writes it next. }
     if FUnsureSeq > 0 then
@@ -742,7 +790,10 @@ begin
         if Data <> '' then
         begin
           if not DecodeP(Data, Remote) then
+          begin
+            BadRow(SK_ACCOUNT, Target);
             Continue;
+          end;
           Merge3Profile(Cur, Base, Remote);
         end;
         Cur.ID := Target;
@@ -799,7 +850,10 @@ begin
       if Data <> '' then
       begin
         if not DecodeM(Data, MR) then
+        begin
+          BadRow(SK_MAP, k, FItems[i].Key);
           Continue;
+        end;
         Merge3Map(MC, MB, MR);
       end;
       if k <= 0 then
@@ -856,7 +910,10 @@ begin
       if Data <> '' then
       begin
         if not DecodeS(Data, SR) then
+        begin
+          BadRow(SK_SERVER, 1);
           Continue;
+        end;
         Merge3Server(SC, SB, SR);
       end;
       O.Kind := SK_SERVER;
@@ -932,7 +989,7 @@ end;
 { The player-on-map records of this server go in, inside the push: each row read with a lock,
   merged three ways (Merge3PlayerMap) and written with the seq of the push; a record with nothing
   left becomes a removed row. A record of an account the database does not have (any more) does not
-  go in - the exchange brings that account's removal - but a removal always does. }
+  go in - the exchange brings that account's removal - but a removal always does, once. }
 procedure TSqlThread.PushPlayerMaps(const SeqText, Sid, Stamp: AnsiString);
 var
   i, n: LongInt;
@@ -1028,7 +1085,20 @@ begin
         Continue;
       end;
       if not DecodePM(Data, Remote) then
+      begin
+        BadRow(SK_PLAYERMAP, FItems[i].Id, FItems[i].Key);
         Continue;
+      end;
+      { a removal that is in already - made on two servers at once, or sent before the last stop - takes nothing away
+        a second time: the row is gone, or made anew since, with less play time than the one that was removed }
+      if (FItems[i].Snap = '') and ((Data = '') or (Remote.TimePlayed < Base.TimePlayed)) then
+      begin
+        O.Data := Data;
+        O.Version := Version;
+        O.Deleted := Data = '';
+        Add(O);
+        Continue;
+      end;
       Merge3PlayerMap(Cur, Base, Remote);
       Cur.AccountId := FItems[i].Id;
       Cur.MapName := FItems[i].Key;
@@ -1314,7 +1384,7 @@ end;
 procedure TSqlThread.Execute;
 var
   Have, Pulled, InDb, Known: Boolean;
-  OldConnection: Int64;
+  OldConnection, Owner: Int64;
   Tries, k: LongInt;
 begin
   GuardWorkerThread;
@@ -1347,9 +1417,12 @@ begin
     FRes.UnsureLanded := False;
     FRes.PMSeq := FPMPullSeq;
     FRes.PMError := '';
+    FRes.BadRows := nil;
     FCommitSeq := 0;
     try
       Connect;
+      if (FIdSession <> FConn.ConnectionId) and not MyTakeLock(FConn, IdLock(FServerId), FIdSession, Owner) then
+        raise Exception.Create(IdHeld(FServerId, Owner));
       if FCheckJoin then
       begin
         { the server started without the database: the numbers of its files are the database's
@@ -1472,6 +1545,7 @@ begin
       R := FRes;
       FRes.Rows := nil;
       FRes.Jobs := nil;
+      FRes.BadRows := nil;
       FDone := False;
     end;
   finally
@@ -1511,6 +1585,7 @@ begin
   UnsureSent.Duplicates := dupIgnore;
   UnsureSent.CaseSensitive := True;
   UnsureSent.OwnsObjects := True;
+  BadTold := TStringList.Create;
 end;
 
 destructor TSqlState.Destroy;
@@ -1523,6 +1598,7 @@ begin
   InFlight.Free;
   Jobs.Free;
   UnsureSent.Free;
+  BadTold.Free;
   inherited Destroy;
 end;
 
@@ -2030,7 +2106,7 @@ var
 begin
   Result := False;
   try
-    FS := TFileStream.Create(UnsurePath(E) + '.tmp', fmCreate);
+    FS := TFileStream.Create(UnsurePath(E) + '.tmp', fmCreate, &600);
     try
       L := LongInt(UNSURE_MAGIC);
       FS.WriteBuffer(L, SizeOf(L));
@@ -2207,7 +2283,7 @@ begin
   Result := False;
   Path := PendingPath(E);
   St.PendingAt := MonoMs;
-  { 7.7.0: the list the start could neither read nor move aside stays as it is until it can be moved }
+  { the list the start could neither read nor move aside stays as it is until it can be moved }
   if PendingStuck <> '' then
   begin
     if FileExists(PendingStuck) and
@@ -2220,7 +2296,7 @@ begin
     joins it with everything the files hold, and a list would go in by the wrong numbers }
   if St.Blocked <> '' then
   begin
-    Exit(RemovePending);
+    Exit(St.ListStays or RemovePending);
   end;
   Pend.Accounts := nil;
   Pend.Maps := nil;
@@ -2314,7 +2390,7 @@ begin
     begin
       Exit(RemovePending);
     end;
-    FS := TFileStream.Create(Path + '.tmp', fmCreate);
+    FS := TFileStream.Create(Path + '.tmp', fmCreate, &600);
     try
       PutInt(LongInt(PENDING_MAGIC));
       PutInt(PENDING_FORMAT);
@@ -2652,6 +2728,13 @@ begin
   else
     St.LastError := '';
   Inc(St.Cycles);
+  for i := 0 to High(R.BadRows) do
+    if St.BadTold.IndexOf(R.BadRows[i]) < 0 then
+    begin
+      St.BadTold.Add(R.BadRows[i]);
+      E.WriteServer('[ZitroStats] shared database: WARNING: ' + R.BadRows[i] + ' cannot be read, so what this server ' +
+        'has for it does not go in. Repair or remove that row');
+    end;
   if R.IdTo > R.IdFrom then
   begin
     St.IdNext := R.IdFrom;
@@ -2732,7 +2815,7 @@ begin
     if k >= 0 then
       St.Jobs.Objects[k] := TObject(PtrInt(R.Jobs[i].Granted));
   end;
-  { 7.7.0: the push of before the last stop was looked up in this one (it went in with it) }
+  { the push of before the last stop was looked up in this one (it went in with it) }
   if R.UnsureDone and (St.UnsureSeq > 0) then
     SettleUnsure(E, St, R.UnsureLanded);
   St.InFlight.Clear;
@@ -2908,8 +2991,8 @@ begin
     Inc(m);
   end;
   SetLength(Items, n);
-  { 7.7.0: the records the push of before the last stop carried, with what it sent of them: the thread
-    looks up whether that push went in and goes from that when it did (removals are done twice harmlessly) }
+  { the records the push of before the last stop carried, with what it sent of them: the thread looks up whether
+    that push went in and goes from that when it did (a removal that is in is not done again: PushPlayerMaps) }
   if St.UnsureSeq > 0 then
     for k := 0 to n - 1 do
     begin
@@ -3196,7 +3279,9 @@ begin
           finally
             R.Free;
           end;
-          if (Data <> '') and DecodeP(Data, Remote) then
+          if (Data <> '') and not DecodeP(Data, Remote) then
+            raise UnreadableRow(SK_ACCOUNT, Id);
+          if Data <> '' then
           begin
             { two accounts of one computer that both have a password: two owners, they stay apart }
             if not IsRealSteam(P^.ActiveSteam) and (P^.PassHash <> '') and (Remote.PassHash <> '') then
@@ -3271,7 +3356,9 @@ begin
       finally
         R.Free;
       end;
-      if (Data <> '') and DecodeM(Data, MR) then
+      if (Data <> '') and not DecodeM(Data, MR) then
+        raise UnreadableRow(SK_MAP, Id, MC.MapName);
+      if Data <> '' then
         Merge3Map(MC, MB, MR);
       if Id <= 0 then
       begin
@@ -3306,7 +3393,9 @@ begin
     finally
       R.Free;
     end;
-    if (Data <> '') and DecodeS(Data, SR) then
+    if (Data <> '') and not DecodeS(Data, SR) then
+      raise UnreadableRow(SK_SERVER, 1);
+    if Data <> '' then
       Merge3Server(SC, SB, SR);
     C.Exec('INSERT INTO zs_db_server (id, data, version, seq, updated_by, updated_at) VALUES (1, ' + MyBin(EncodeServer(SC)) + ', ' +
       MyInt(Version + 1) + ', ' + SeqText + ', ' + Sid + ', ' + Stamp + ') ON DUPLICATE KEY UPDATE data = VALUES(data), ' +
@@ -3345,7 +3434,9 @@ begin
             if R.RowCount > 0 then
             begin
               Version := R.Int(0, 0);
-              if (R.Int(0, 2) = 0) and DecodePM(R.Str(0, 1), PMR) then
+              if (R.Int(0, 2) = 0) and not DecodePM(R.Str(0, 1), PMR) then
+                raise UnreadableRow(SK_PLAYERMAP, Id, PMC.MapName);
+              if R.Int(0, 2) = 0 then
                 Merge3PlayerMap(PMC, PMB, PMR);
             end;
           finally
@@ -3371,7 +3462,7 @@ begin
       begin
         if (Ex is EMyError) and (EMyError(Ex).Code = 0) then
           raise;
-        { 7.7.0: the join is one whole - with the records of the maps left out, the mark "joined" below made
+        { the join is one whole: with the records of the maps left out, the mark "joined" below would make
           the next start skip them for good. Nothing goes in now; the files keep everything and the next start
           tries the whole join again. }
         E.WriteServer('[ZitroStats] shared database: the player-on-map records of this server did not go in (' +
@@ -3386,7 +3477,7 @@ begin
     C.Exec('COMMIT');
     Note := Format('this server joined: %d accounts added, %d joined to accounts of other servers', [Added, Merged]);
     Result := True;
-    { 7.7.0: the new numbers of the accounts, for the climb times and runs of this server (SqlStart) }
+    { the new numbers of the accounts, for the climb times and runs of this server (SqlStart) }
     FreeAndNil(JoinIdMap);
     JoinIdMap := Numbers;
     Numbers := nil;
@@ -3453,20 +3544,35 @@ begin
   end;
 end;
 
-{ everything of the shared database, read in one consistent view }
+{ Everything of the shared database, read in one consistent view. An account, a map or the server record that cannot be
+  read is taken from the files of this server, as of the last exchange: without its account a climb time would be
+  removed as well. }
 function LoadDatabase(E: TZSEngine; C: TMyConnection; out St: TStoreState; out Seq: Int64; out Note: AnsiString): Boolean;
 var
   Cur: TMyCursor;
   P: PPlayerProfile;
-  n, m, w: LongInt;
+  n, m, w, Own, Bad: LongInt;
   A: TSeasonArchive;
   PR: PPlayerMapStats;
+  BadNames: AnsiString;
+
+  procedure Unread(Kind: Byte; Id: Int64; const Key: AnsiString = '');
+  begin
+    Inc(Bad);
+    if Bad <= 5 then
+      BadNames := BadNames + ', ' + RowName(Kind, Id, Key)
+    else if Bad = 6 then
+      BadNames := BadNames + ', ...';
+  end;
+
 begin
   Result := False;
   ClearStoreState(St);
   n := 0;
   m := 0;
   w := 0;
+  Bad := 0;
+  BadNames := '';
   C.Exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
   try
     Seq := MetaValue(C, 'seq', False);
@@ -3475,14 +3581,26 @@ begin
       while Cur.Next do
       begin
         P := NewProfile;
-        if not DecodeP(Cur.Str(2), P^) then
+        if DecodeP(Cur.Str(2), P^) then
         begin
-          FreeProfile(P);
-          Continue;
+          P^.ID := Cur.Int(0);
+          P^.SyncBase := Cur.Str(2);
+          P^.SyncVersion := Cur.Int(1);
+        end
+        else
+        begin
+          Unread(SK_ACCOUNT, Cur.Int(0));
+          { the files of a server that has just joined have other numbers }
+          Own := E.DB.IndexOfId(Cur.Int(0));
+          if (JoinIdMap <> nil) or not E.DB.Valid(Own) then
+          begin
+            FreeProfile(P);
+            Continue;
+          end;
+          P^ := E.DB.Profiles[Own]^;
+          if P^.SyncBase = '' then
+            P^.SyncBase := EncodeProfile(P^);
         end;
-        P^.ID := Cur.Int(0);
-        P^.SyncBase := Cur.Str(2);
-        P^.SyncVersion := Cur.Int(1);
         if n >= Length(St.Profiles) then
           SetLength(St.Profiles, n * 2 + 1024);
         St.Profiles[n] := P;
@@ -3499,12 +3617,23 @@ begin
       begin
         if m >= Length(St.Maps) then
           SetLength(St.Maps, m * 2 + 32);
-        if not DecodeM(Cur.Str(3), St.Maps[m]) then
-          Continue;
-        St.Maps[m].MapName := Utf8ToCodepage(Cur.Str(0), E.Cfg.SourceCodepage);
+        if DecodeM(Cur.Str(3), St.Maps[m]) then
+        begin
+          St.Maps[m].MapName := Utf8ToCodepage(Cur.Str(0), E.Cfg.SourceCodepage);
+          St.Maps[m].SyncBase := Cur.Str(3);
+          St.Maps[m].SyncVersion := Cur.Int(2);
+        end
+        else
+        begin
+          Unread(SK_MAP, 0, Utf8ToCodepage(Cur.Str(0), E.Cfg.SourceCodepage));
+          Own := E.DB.FindMap(Utf8ToCodepage(Cur.Str(0), E.Cfg.SourceCodepage), False);
+          if Own < 0 then
+            Continue;
+          St.Maps[m] := E.DB.Maps[Own];
+          if St.Maps[m].SyncBase = '' then
+            St.Maps[m].SyncBase := EncodeMap(St.Maps[m]);
+        end;
         St.Maps[m].ID := Cur.Int(1);
-        St.Maps[m].SyncBase := Cur.Str(3);
-        St.Maps[m].SyncVersion := Cur.Int(2);
         Inc(m);
       end;
     finally
@@ -3516,21 +3645,32 @@ begin
     try
       if Cur.Next then
       begin
-        DecodeS(Cur.Str(1), St.Server);
-        St.Server.SyncBase := Cur.Str(1);
-        St.Server.SyncVersion := Cur.Int(0);
+        if DecodeS(Cur.Str(1), St.Server) then
+        begin
+          St.Server.SyncBase := Cur.Str(1);
+          St.Server.SyncVersion := Cur.Int(0);
+        end
+        else
+        begin
+          Unread(SK_SERVER, 1);
+          St.Server := E.DB.Server;
+          if St.Server.SyncBase = '' then
+            St.Server.SyncBase := EncodeServer(St.Server);
+        end;
       end;
     finally
       Cur.Free;
     end;
-    Cur := C.Open('SELECT data FROM zs_db_seasons ORDER BY id');
+    Cur := C.Open('SELECT data, id FROM zs_db_seasons ORDER BY id');
     try
       while Cur.Next do
         if DecodeSeason(Cur.Str(0), A) then
         begin
           SetLength(St.Seasons, Length(St.Seasons) + 1);
           St.Seasons[High(St.Seasons)] := A;
-        end;
+        end
+        else
+          Unread(SK_SEASON, Cur.Int(1));
     finally
       Cur.Free;
     end;
@@ -3544,6 +3684,7 @@ begin
         if not DecodePlayerMap(Cur.Str(3), PR^) then
         begin
           FreePlayerMap(PR);
+          Unread(SK_PLAYERMAP, Cur.Int(0), Utf8ToCodepage(Cur.Str(1), E.Cfg.SourceCodepage));
           Continue;
         end;
         PR^.AccountId := Cur.Int(0);
@@ -3564,6 +3705,11 @@ begin
     Note := Format('%d accounts, %d maps', [n, m]);
     if w > 0 then
       Note := Note + Format(', %d player-on-map records', [w]);
+    if Bad > 0 then
+      E.WriteServer(Format('[ZitroStats] shared database: WARNING: %d row(s) cannot be read: %s. This server uses the ' +
+        'copy in its files where it has one. Repair those rows, or remove them while this server runs: it writes them ' +
+        'again from the copy with their next change',
+        [Bad, Copy(BadNames, 3, MaxInt)]));
     Result := True;
   except
     on Ex: Exception do
@@ -3675,6 +3821,9 @@ begin
       if (i < 0) or not DecodePM(Removals[k].Base, Base) then
         Continue;
       SR := S.PlayerMaps[PtrInt(Index.Objects[i])];
+      { made anew after that removal went in (PushPlayerMaps) }
+      if SR^.TimePlayed < Base.TimePlayed then
+        Continue;
       ClearPlayerMap(Cur);
       Merge3PlayerMap(Cur, Base, SR^);
       if PlayerMapEmpty(Cur) then
@@ -3764,9 +3913,10 @@ var
   Note, JoinNote, Why: AnsiString;
   k: LongInt;
   Pend: TPending;
-  HavePend, JoinTried, JoinOk: Boolean;
+  HavePend, JoinTried, JoinOk, Told: Boolean;
   CarryKeys: TPMKeyArray;
   CarryGone: TPMGoneArray;
+  Since, Held, Owner: Int64;
 begin
   Result := False;
   JoinTried := False;
@@ -3775,7 +3925,7 @@ begin
   E.SqlState := St;
   St.CfgKey := SqlKey(E);
   HavePend := ReadPending(E, Pend);
-  { 7.7.0: a list of the changes collected without the database that is there but cannot be read (held open
+  { a list of the changes collected without the database that is there but cannot be read (held open
     by another program, damaged, of another server or database) is never taken for "no list" - the start
     would replace the state and the list would be written over or removed with what it holds. A second
     for a lock to go, then the file is moved aside and kept (KeepUnreadablePending). }
@@ -3791,7 +3941,7 @@ begin
     if not HavePend and FileExists(PendingPath(E)) then
       KeepUnreadablePending(E);
   end;
-  { 7.7.0: the push cut at the last stop (KeepUnsure) - only with the list of changes that holds its records }
+  { the push cut at the last stop (KeepUnsure) - only with the list of changes that holds its records }
   if HavePend then
     ReadUnsure(E, St)
   else if FileExists(UnsurePath(E)) then
@@ -3807,6 +3957,21 @@ begin
     C.ServerPublicKey := E.Cfg.MySQLServerPublicKey;
     try
       C.Connect;
+      Since := MonoMs;
+      Held := 0;
+      Told := False;
+      while not MyTakeLock(C, IdLock(E.Cfg.MySQLServerID), Held, Owner) do
+      begin
+        St.ListStays := MonoMs - Since >= SqlIdWaitMs;
+        if St.ListStays then
+          raise Exception.Create(IdHeld(E.Cfg.MySQLServerID, Owner));
+        if not Told then
+          E.WriteServer('[ZitroStats] shared database: ' + IdHeld(E.Cfg.MySQLServerID, Owner) + '. ZitroStats waits ' +
+            'for it: the number of a server that vanished is free after two minutes');
+        Told := True;
+        if not E.LoadPause then
+          Exit;
+      end;
       PrepareTables(C);
       FreeAndNil(JoinIdMap);
       JoinOk := JoinDatabase(E, C, JoinNote, JoinTried);
@@ -3819,7 +3984,7 @@ begin
       if JoinNote <> '' then
       begin
         HavePend := False;
-        { 7.7.0: a server that has just joined brought everything along: no push of before can count twice }
+        { a server that has just joined brought everything along: no push of before can count twice }
         St.UnsureSeq := 0;
         St.UnsureSent.Clear;
         if FileExists(UnsurePath(E)) then
@@ -3827,6 +3992,8 @@ begin
       end
       else if HavePend then
       begin
+        { the thread of the exchange takes the ServerID on its own connection }
+        C.Exec('DO RELEASE_LOCK(' + IdLock(E.Cfg.MySQLServerID) + ')');
         if not PushPending(E, St, Pend, Why) then
           raise Exception.Create(Why);
         HavePend := False;
@@ -3841,9 +4008,8 @@ begin
       C.Exec('COMMIT');
       St.IdEnd := St.IdNext + ID_BLOCK;
       CarryPlayerMaps(E, S, CarryKeys, CarryGone);
-      { 7.7.0: the climb times and runs are this server's own - the shared database holds none - so they
-        stay through the change of the state (before, a restart lost them all), with the numbers the
-        first join gave the accounts }
+      { the climb times and runs are this server's own - the shared database holds none - so they
+        stay through the change of the state, with the numbers the first join gave the accounts }
       E.DB.Climb.CopyToState(S);
       if JoinIdMap <> nil then
         RemapClimbIds(S, JoinIdMap);
@@ -3868,7 +4034,11 @@ begin
       begin
         St.LastError := Ex.Message;
         St.Online := False;
-        if JoinTried and JoinOk then
+        if St.ListStays then
+          Block(E, St, 'another running server uses this ServerID', Ex.Message + ', so nothing is exchanged until this ' +
+            'server is started again. Give every server a ServerID of its own in [MySQL]: with a new one this server ' +
+            'joins the database with everything its files hold')
+        else if JoinTried and JoinOk then
           { the join went in, the rest of the start did not: the files still hold the numbers of
             before the join }
           Block(E, St, 'joined, but reading it failed', 'this server joined the database, but reading it back ' +

@@ -295,6 +295,9 @@ begin
   FRacePb[S].Run := -1;
   FClimb[S].LastTicks := 0;
   FClimb[S].Hinted := False;
+  FTeleShown[S] := 0;
+  FTeleShowEnd[S] := 0;
+  FTeleCmdMs[S] := 0;
   if FClimbStaySlot = S then
     FClimbStaySlot := 0;
   FClimbHudKey[S] := '';
@@ -574,6 +577,7 @@ begin
   SetString(E.S1, PAnsiChar(@FClimb[S]), SizeOf(TClimbRun));
   E.S2 := FDemoFile;
   SetString(E.S3, PAnsiChar(@FDemoMapTime), SizeOf(FDemoMapTime));
+  E.S4 := TeleRunText(S);
 end;
 
 { [Climb] AttemptsPerMinute (7.5.0): one more attempt of the player may count while his bucket has a
@@ -750,6 +754,7 @@ begin
         Move(E.S1[1], FClimb[S], SizeOf(TClimbRun));
         FClimb[S].MapSerial := FMapSerial;
         FClimb[S].HudShown := -1;
+        TeleRunTake(S, E.S4);
         if LongWord(E.I[3]) <> FCheckpointRoute then
           FClimb[S].CheckpointRoute := Crc32Str('edit/' + IntToHex(FClimb[S].CheckpointRoute, 8) + '/' + IntToHex(FCheckpointRoute, 8));
         FDemoMapTick := E.I[1];
@@ -793,6 +798,7 @@ begin
         FClimb[S].StartX := E.F[0];
         FClimb[S].StartY := E.F[1];
         FClimb[S].Counted := False;
+        FClimb[S].TeleSet := FTeleSet.Id;
         { an attempt of the map once it is real (AttemptMinSeconds = 0: right away, as every start) }
         ClimbTryAttempt(S, E.Tick, E.F[0], E.F[1], True, False);
         RefreshHud(S, True);
@@ -1435,8 +1441,9 @@ begin
     if OldRun > 0 then ClimbRetireRun(OldRun);
   end;
   DB.Climb.Touch(k, NewPB);
-  { the replay: the tape of the game thread, from the first move to the capture }
-  if ClimbTapeMax > 0 then
+  { the replay: the tape of the game thread, from the first move to the capture (WebLiveMotion alone keeps the last
+    second only) }
+  if Cfg.ClimbRecordReplays and (ClimbTapeMax > 0) then
     ClimbLiveRequestTape(S, RunId, FClimb[S].RawStart, FinishTick);
   if NewPB then
     ClimbRescoreMap(Map)
@@ -1599,11 +1606,12 @@ begin
   end;
 end;
 
+{ while nothing is saved the run is still there after the restart, so its files stay }
 procedure ClimbDeleteFile(E: TZSEngine; const Path: AnsiString);
 var
   Job: TStoreJob;
 begin
-  if E.IO = nil then
+  if (E.IO = nil) or E.FReadOnly then
     Exit;
   Job := NewJob(sjDeleteFile);
   Job.Path := Path;
@@ -1753,11 +1761,12 @@ begin
     Info.Date := CR^.Date;
     Info.MapName := CR^.MapName;
     Info.PlayerName := CR^.PlayerName;
-    if IO <> nil then
+    if (IO <> nil) and not FReadOnly then
     begin
       Job := NewJob(sjWriteFile);
       Job.Path := ClimbReplayFile(CR^.RunId);
       Job.Data := ZrepEncode(Info, F);
+      Job.Sync := True;
       { the IO thread answers this run (tag -RunId): a write that fails takes the replay back
         (ClimbReplayNotWritten) - the run is not published with a replay nobody can play }
       Job.Tag := -CR^.RunId;
@@ -2230,7 +2239,7 @@ begin
     ClimbCoopFlag(S, Kind, FlagTeam, Tick, X, Y);
     if Kind = FLAG_SCORE then
     begin
-      { the capture of the squad ends the capper's run as a finish: its attempt counts (7.5.0) }
+      { the capture of the squad ends the capper's run as a finish: its attempt counts }
       ClimbTryAttempt(S, Tick, X, Y, True, True);
       FClimb[S].Running := False;
       if FClimb[S].SaveCount > 0 then
@@ -2268,6 +2277,8 @@ begin
     if FClimb[S].Paused then
       Say(S, 'The game was paused during your run: the pause is not in the time.', CLR_HINT);
   end
+  else if not FBrMem then
+    Say(S, 'Captured, but runs are not timed here: the server cannot read the players'' movement.', CLR_WARN)
   else
     Say(S, 'Captured, but your run was not timed (it did not start after your last spawn).' + Again, CLR_WARN);
   { the saves belonged to the run }
@@ -2326,6 +2337,14 @@ begin
         DB.Touch(Idx);
       end;
     end;
+  { the reading begins with the first player: a climb server without it times nobody }
+  if (n > 0) and not FBrMem and (FClimbBlind < 10) then
+  begin
+    Inc(FClimbBlind);
+    if FClimbBlind = 10 then
+      NotifyAdmins('[ZitroStats] climb: runs are not timed here. They need [Bridges] MemoryReads = 1 (/zs_perf tells ' +
+        'more).', CLR_BAD);
+  end;
   if (M >= 0) and (n > 0) then
   begin
     Inc(DB.Maps[M].ClimbSeconds, n);

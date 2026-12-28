@@ -236,8 +236,9 @@ function guardConfirm(form, guard, opts) {
     g.fields.replaceChildren(guard);
     var asked = guard.querySelectorAll('[data-guard-required], [data-pw-toggle]');
     asked.forEach(function (field) { field.required = true; });
+    // the field captcha_valid reads (lib/captcha.php): a provider may write its answer into others too
     function token() {
-      var t = g.captcha.querySelector('[name$="-response"]');
+      var box = g.captcha.firstChild, t = box && box.querySelector('[name="' + box.dataset.field + '"]');
       return t && t.value ? t : null;
     }
     function yes() {
@@ -2746,7 +2747,7 @@ function setupPlayerRuns() {
 }
 setupPlayerRuns();
 
-// 7.13.0: the editor of the teleports and launch pads of a climb map (lib/tele.php tele_map_button): a module loaded
+// The editor of the teleports and launch pads of a climb map (lib/tele.php tele_map_button): a module loaded
 // at the first click, working in the viewer of the map's card; an admin who came from a request (data-tele-request)
 // gets it open with the request's proposal, and an editor left open (a reload, the other language) opens again with
 // the copy it keeps in the browser (unsaved work whenever, the bare mark "open" for half an hour)
@@ -2761,19 +2762,19 @@ function teleLeftOpen(button) {
 function setupTeleEditor() {
   const button = document.querySelector('[data-tele-edit]');
   if (!button) return;
-  const start = () => {
-    const box = document.querySelector('.map-overview .replay');
-    if (!box) return;
-    // the viewer is made when its script ran (replay.js): wait for it a moment
-    const go = (tries) => {
-      if (!box.zsViewer) { if (tries > 0) setTimeout(() => go(tries - 1), 150); return; }
-      button.disabled = true;
-      import(new URL(button.dataset.teleJs, document.baseURI).href)
-        .then((m) => m.startTeleEditor(button, box))
-        .catch(() => {})
-        .finally(() => { button.disabled = false; });
-    };
-    go(40);
+  const start = async () => {
+    button.disabled = true;
+    try {
+      const box = document.querySelector('.map-overview .replay');
+      // the viewer is made when its script ran (replay.js): wait for it a moment
+      for (let tries = 40; !box.zsViewer && tries > 0; tries--) await new Promise((go) => { setTimeout(go, 150); });
+      (await import(new URL(button.dataset.teleJs, document.baseURI).href)).startTeleEditor(button, box);
+    } catch (e) {
+      console.error('The editor of teleports did not open:', e);
+      toast(JSON.parse(button.dataset.teleLabels).open_failed, true, button);
+    } finally {
+      button.disabled = false;
+    }
   };
   button.addEventListener('click', start);
   if (button.dataset.teleRequest || teleLeftOpen(button)) start();

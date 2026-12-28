@@ -16,7 +16,7 @@ const AF_STALE_AFTER = 120;          // the index behind the source for longer t
 const AF_CLOCK_WARN = 300;           // the clocks of the game and of the database further apart: clock_offset
 const AF_REWOUND_SHOW = 86400;       // source_rewound is shown for a day
 const AF_SCOPE = ['off' => 0, 'self' => 1, 'all' => 2];
-const AF_ARCHIVE_PAUSES = ['pause_source', 'pause_holes', 'pause_accounts', 'pause_retention', 'pause_clock', 'pause_shorten'];
+const AF_ARCHIVE_PAUSES = ['pause_source', 'pause_holes', 'pause_accounts', 'pause_retention', 'pause_clock', 'pause_shorten', 'pause_rows'];
 
 // A refused look into the data (no admin, AntiFake not connected): the status for the page.
 final class AfRefusal extends RuntimeException
@@ -25,12 +25,14 @@ final class AfRefusal extends RuntimeException
 
 // ---------------- configuration files ----------------
 
-// A file of settings: PHP returning an array, or JSON of the same build (like web.json on the VPS).
+// A file of settings: JSON, as install.py writes it, or PHP returning an array. The text decides, not the name: PHP prints
+// a file that is no PHP, here with the password of the database.
 function af_read_config(string $path): array
 {
     if ($path === '' || !is_file($path) || !is_readable($path)) throw new RuntimeException('the file cannot be read: ' . basename($path));
-    if (preg_match('/\.json$/Di', $path)) {
-        $value = json_decode((string) file_get_contents($path), true, 32);
+    $text = ltrim((string) file_get_contents($path), "\xEF\xBB\xBF \t\r\n");
+    if (!str_starts_with($text, '<?')) {
+        $value = json_decode($text, true, 32);
     } else {
         $value = (static function (string $file) {
             return require $file;
@@ -435,7 +437,7 @@ function af_audit_count(string $action, int $seconds): int
 
 // The limits and thresholds of the links from the settings the servers publish (af_settings_values of each): the
 // strictest value the servers publish, the default of AntiFake only where none does. shared: an address or a network
-// more accounts (entries) share says nothing; shared_pc: a computer or Steam account; report and signals: the rule
+// more accounts share says nothing; shared_pc: a computer or Steam account; report and signals: the rule
 // of "worth a look"; max_links: the length of the game's own lists. Ranges as the library reads them.
 function af_link_rules(array $settingsList): array
 {

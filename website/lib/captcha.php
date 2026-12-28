@@ -66,13 +66,14 @@ function captcha_widget(string $role, bool $lazy=false): string
 {
     $options=captcha_for($role);
     if (!$options) return '';
-    [, $class, , $script] = CAPTCHA_PROVIDERS[$options['provider']];
+    [, $class, $field, $script] = CAPTCHA_PROVIDERS[$options['provider']];
     // The full widget in a box that keeps its place while it loads. Its theme follows the light or dark
     // mode of the page: Turnstile does that itself, app.js sets it for the others and picks the compact
     // size in a narrow form, before the provider's script (deferred after it) draws the widget. $lazy: the
     // form is folded in a <details>; app.js adds the provider's script when it opens (a closed one has no width).
+    // data-field: hCaptcha writes its answer into two fields, its own and the one of reCAPTCHA.
     $turnstile=$options['provider']==='turnstile';
-    return '<div class="captcha-box"'.($lazy ? ' data-src="'.h($script).'"' : '').'><div class="'.h($class).'" data-sitekey="'.h($options['site']).'" data-theme="'
+    return '<div class="captcha-box" data-field="'.$field.'"'.($lazy ? ' data-src="'.h($script).'"' : '').'><div class="'.h($class).'" data-sitekey="'.h($options['site']).'" data-theme="'
         .($turnstile ? 'auto' : 'light').'"'.($turnstile ? ' data-size="flexible"' : '').'></div></div>';
 }
 

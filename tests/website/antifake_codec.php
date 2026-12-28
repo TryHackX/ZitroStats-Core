@@ -183,7 +183,9 @@ foreach ($f['table'] as [$len, $dist, $value]) same($value, AF_SIMILARITY[$len][
 same(count($f['table']), array_sum(array_map('count', AF_SIMILARITY)), 'no value more in the table');
 foreach ($f['pairs'] as $p) same($p['value'], af_similarity(hex2bin($p['a']), hex2bin($p['b'])), "similarity {$p['a']} {$p['b']}");
 same(62, AF_SIMILARITY[8][3], 'Round(62.5) of Pascal is 62');
-same(100, af_similarity('', ''), 'two empty names are alike');
+same(0, af_similarity('', ''), 'two empty names say nothing');
+same(100, af_similarity('***', '***'), 'the same name of signs alone');
+same(0, af_similarity('***', '-=-'), 'two names of signs alone are not alike for that');
 same(0, af_similarity('Kowal', '^^'), 'an empty plain name and a name are not');
 same(1, af_similarity_plain('name', str_repeat('a', 70)), 'past 64 letters the formula');
 same(50, af_similarity_plain(str_repeat('a', 66), str_repeat('a', 33) . str_repeat('b', 33)), 'past 64 letters an exact 50');

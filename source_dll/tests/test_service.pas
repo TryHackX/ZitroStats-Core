@@ -3,7 +3,7 @@ program test_service;
 {$mode objfpc}{$H+}
 
 uses
-  {$IFDEF UNIX}cthreads,{$ENDIF}
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   SysUtils, zs_util, zs_service;
 
 var
@@ -43,7 +43,14 @@ var
   i: LongInt;
   Found: Boolean;
   ChildExit: LongInt;
+  Left: AnsiString;
 begin
+  if ParamStr(1) = '--exit-28' then
+    Halt(28);
+  {$IFDEF UNIX}
+  if ParamStr(1) = '--killed' then
+    fpKill(fpGetPid, SIGKILL);
+  {$ENDIF}
   if ParamStr(1) = '--sample-output' then
   begin
     Write(StringOfChar('a', 1000));
@@ -55,6 +62,16 @@ begin
   Check('helper diagnostics stay within 8 KiB', RunProgram(ParamStr(0),
     ['--sample-output'], '', 5000, nil, Msg, ChildExit) and (ChildExit = 0)
     and (Length(Msg) = 8192) and (Copy(Msg, 1, 1000) = StringOfChar('a', 1000)));
+  Check('the exit code of a helper', RunProgram(ParamStr(0), ['--exit-28'], '', 5000, nil, Msg, ChildExit) and
+    (ChildExit = 28));
+  {$IFDEF UNIX}
+  Check('a helper that a signal ended did not succeed', RunProgram(ParamStr(0), ['--killed'], '', 5000, nil, Msg, ChildExit) and
+    (ChildExit <> 0));
+  {$ENDIF}
+  { what a server that crashed while it sent something left in the temp folder }
+  Left := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'zs-post-' + IntToStr(GetProcessID) + '.json';
+  FileClose(FileCreate(Left));
+  FileSetDate(Left, DateTimeToFileDate(Now - 1 / 24));
   S := TServiceThread.Create;
 
   Salt := HexToBytes('00112233445566778899aabbccddeeff');
@@ -67,6 +84,7 @@ begin
   Job.Iterations := 2000;
   Check('hash job accepted', S.Enqueue(Job));
   Check('hash result arrives', WaitResult(S, 7, 10000, R) and R.Ok);
+  Check('old files of messages are gone', not FileExists(Left));
   Check('hash matches PBKDF2', R.Hash = BytesToHex(Pbkdf2Sha256('secret123', Salt, 2000, 32)));
   Check('second hash matches', R.Hash2 = BytesToHex(Pbkdf2Sha256('Other#Pass', 'salt-two', 2000, 32)));
 

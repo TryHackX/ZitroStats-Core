@@ -3,7 +3,8 @@
 # the public set (zs_afpub_*).
 #
 # install.py web --antifake-worker fills this in for its site and writes the worker's own file (two MySQL accounts:
-# zs_af_reader only reads the source, zs_af_worker only writes the website's tables). Otherwise: a system user of its
+# zs_af_reader only reads the source, zs_af_worker only writes the website's tables); for a website that runs already
+# install.py antifake --antifake-worker-config writes that file and says what to change here. By hand: a system user of its
 # own (soldataf by default) in no group of the website - it never reads the website's data_dir, the switches of the
 # panel reach it as jobs in the database -, its file readable by that user alone (0600), the paths below, then:
 #   sudo cp tools/zitrostats-antifake.service /etc/systemd/system/

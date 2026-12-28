@@ -23,6 +23,9 @@ const AF_PROFILES_DAYS = 30;
 const AF_DAILY = 86400;
 const AF_TOTALS_EVERY = 60;
 const AF_STATS_EVERY = 600;
+// What the index takes from a record: raise it when that changes (a new column, a number counted another way), and the
+// next pass reads every account again (af_index_older)
+const AF_INDEX_BUILD = 1;
 
 // what one worker works with: the two connections, its settings and the clocks (the tests replace the clocks)
 final class AfWork
@@ -331,7 +334,7 @@ function af_index_build(AfWork $w, array $row, string $now): array
         'address' => $h['ip'] === '' ? null : af_raw_text($h['ip'], 46),
         'registered' => af_dt((float) $h['register_time']), 'last_played' => af_dt((float) $h['last_played']),
         'time_played' => (int) $h['time_played'], 'time_spectator' => (int) $h['time_spectator'],
-        'logins' => $rec['lists'][AF_KIND_NAME] ? (int) $rec['lists'][AF_KIND_NAME][0]['logins'] : 0,
+        'logins' => (int) array_sum(array_column($rec['lists'][AF_KIND_NAME], 'logins')),   // counted under each name apart
         'names' => min(65535, count($rec['lists'][0])), 'steams' => min(65535, count($rec['lists'][1])),
         'computers' => min(65535, count($rec['lists'][2])), 'addresses' => min(65535, count($rec['lists'][3])),
         'visits' => min(65535, count($rec['visits'])),
@@ -344,6 +347,7 @@ function af_index_build(AfWork $w, array $row, string $now): array
         'steam_fetched' => af_dt((float) $s['fetched']), 'steam_visible' => (int) $s['visible'],
         'vac_bans' => (int) $s['vac_bans'], 'game_bans' => (int) $s['game_bans'], 'community_ban' => (int) $s['community_ban'],
         'trade_ban' => (int) $s['trade_ban'], 'days_since_ban' => (int) $s['days_since_last_ban'],
+        'bans_unsure' => $s['filler'] & 1,   // STEAM_BANS_UNSURE
     ] + $src;
     $out = ['account' => $acc, 'rec' => $rec, 'entries' => [], 'visits' => [], 'places' => [], 'profiles' => [], 'public' => null];
     if ($state !== 0) {
@@ -408,7 +412,7 @@ function af_account_defaults(): array
         'last_played' => null, 'time_played' => 0, 'time_spectator' => 0, 'logins' => 0, 'names' => 0, 'steams' => 0, 'computers' => 0,
         'addresses' => 0, 'visits' => 0, 'last_visit' => null, 'last_country' => null, 'visit_flags' => 0, 'steam_id' => null,
         'steam_persona' => null, 'steam_country' => null, 'steam_created' => null, 'steam_fetched' => null, 'steam_visible' => 0,
-        'vac_bans' => 0, 'game_bans' => 0, 'community_ban' => 0, 'trade_ban' => 0, 'days_since_ban' => 0, 'keys_hash' => ''];
+        'vac_bans' => 0, 'game_bans' => 0, 'community_ban' => 0, 'trade_ban' => 0, 'days_since_ban' => 0, 'bans_unsure' => 0, 'keys_hash' => ''];
 }
 
 function af_min_dt(?string $a, ?string $b): ?string
@@ -819,6 +823,29 @@ function af_index_verdicts(AfWork $w, array $rows): void
 
 // ---------------- one pass ----------------
 
+// The index was built by an earlier version, which took less from a record: every account is read again from the start and
+// only what differs is written. The cursor goes back together with the number of the build, so a pass cut short goes on
+// from where it was.
+function af_index_older(AfWork $w): void
+{
+    // without its column every account would be marked as failed: better the service that stops and says why
+    try {
+        afw_val($w->dst, 'SELECT bans_unsure FROM afx_accounts LIMIT 1');
+    } catch (PDOException $e) {
+        throw new RuntimeException('afx_accounts lacks a column: apply tools/antifake.sql of this version to its database first');
+    }
+    $w->dst->beginTransaction();
+    try {
+        foreach (['cursor_seq' => 0, 'cursor_id' => 0, 'index_build' => AF_INDEX_BUILD] as $k => $v) af_xstate_set($w, $k, $v);
+        $w->dst->commit();
+    } catch (Throwable $e) {
+        $w->dst->rollBack();
+        $w->xstate = [];
+        throw $e;
+    }
+    $w->fresh = false;   // the newest row is read last, long after the start: its age is no offset of the clocks
+}
+
 // One pass of the worker (PLAN.md 3.6): the marks of the source, the accounts changed since the last pass (pages of
 // 200 by seq and id, never past the seq read at the start), places, decisions, then what is due: links, sums of
 // periods, jobs, the work of the day. Returns what it did.
@@ -880,6 +907,7 @@ function af_index_pass(AfWork $w, array $opt = []): array
             $w->log("the seq of the source went back from " . af_xstate($w, 'src_seq') . " to $top: the index is built anew");
         }
     }
+    if (af_xstate($w, 'index_build', 0) !== AF_INDEX_BUILD) af_index_older($w);
     af_archive_marks($w, $meta);
     af_archive_consent($w);
     $before = $w->writes;
@@ -904,6 +932,7 @@ function af_index_pass(AfWork $w, array $opt = []): array
         af_xstate_set($w, 'cursor_seq', $cs);
         af_xstate_set($w, 'cursor_id', $ci);
         if (count($rows) < AF_PAGE) break;
+        af_xstate_set($w, 'beat', $w->now());   // a pass over every account takes minutes: the panel sees that it runs
     }
     // accounts that became empty or demo recorders lose their archive here, all of the pass at once (the guard
     // counts them together: one forgotten account passes, a crowd waits)
@@ -1284,17 +1313,19 @@ function af_live_servers(AfWork $w): array
     return array_filter($w->servers, static fn($sid): bool => !isset($retired[(int) $sid]), ARRAY_FILTER_USE_KEY);
 }
 
-// the limits of the links as a short print: when they change (a rule switched, a server retired), the links are
-// counted again at the next turn of af_index_due, though no account changed
+// the way af_links_rebuild counts and scores the pairs: raise it when that changes
+const AF_LINK_RULE = 2;
+
+// the way and the limits of the links as a short print: when they change (a rule switched, a server retired), the
+// links are counted again at the next turn of af_index_due, though no account changed
 function af_link_rules_print(AfWork $w): string
 {
-    return hash('crc32b', json_encode(af_link_limits($w)));
+    return hash('crc32b', json_encode([AF_LINK_RULE, af_link_limits($w)]));
 }
 
 // Every pair of good accounts with a computer, a Steam account, an address or a /24 network in common, scored like
-// LinkScoreOf. A key more accounts share than the limit says nothing and is skipped (a network: more address entries
-// than the limit); a key exactly at the limit counts. Written in one transaction, only what differs; the patterns of
-// time and days are left as they are.
+// LinkScoreOf. A key more accounts share than the limit says nothing and is skipped; a key exactly at the limit counts.
+// Written in one transaction, only what differs; the patterns of time and days are left as they are.
 function af_links_rebuild(AfWork $w): array
 {
     $t0 = microtime(true);
@@ -1314,9 +1345,9 @@ function af_links_rebuild(AfWork $w): array
         }
     }
     if ($lim['by_address']) {
-        // a network: entries (addresses), not accounts, are counted against the limit (F-21)
-        $nets = afw_rows($w->dst, 'SELECT plain FROM afx_entries WHERE kind = ? AND plain <> \'\' GROUP BY plain HAVING COUNT(*) > 1 AND COUNT(*) <= ?',
-            [AF_KIND_ADDRESS, $lim['shared']]);
+        // an account is one, however many addresses of the network it has
+        $nets = afw_rows($w->dst, 'SELECT plain FROM afx_entries WHERE kind = ? AND plain <> \'\' GROUP BY plain '
+            . 'HAVING COUNT(DISTINCT account_id) > 1 AND COUNT(DISTINCT account_id) <= ?', [AF_KIND_ADDRESS, $lim['shared']]);
         foreach (array_chunk(array_column($nets, 'plain'), 200) as $chunk) {
             $by = [];
             foreach (afw_rows($w->dst, 'SELECT plain, account_id FROM afx_entries WHERE kind = ? AND plain IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')',
@@ -1326,15 +1357,15 @@ function af_links_rebuild(AfWork $w): array
             foreach ($by as $ids) af_link_pairs($pairs, array_values($ids), AF_LINK_NETWORK, -1);
         }
     }
-    $plain = [];
-    foreach (afw_rows($w->dst, 'SELECT id, name_plain FROM afx_accounts WHERE state = 0') as $r) $plain[(int) $r['id']] = (string) $r['name_plain'];
+    $names = [];
+    foreach (afw_rows($w->dst, 'SELECT id, name, name_plain FROM afx_accounts WHERE state = 0') as $r) $names[(int) $r['id']] = $r;
     $want = [];
     foreach ($pairs as $k => $p) {
         [$a, $b] = array_map('intval', explode(':', $k));
-        if (!isset($plain[$a], $plain[$b])) continue;
+        if (!isset($names[$a], $names[$b])) continue;
         $bits = $p['bits'];
         if ($bits & AF_LINK_ADDRESS) $bits &= ~AF_LINK_NETWORK;
-        $sim = af_similarity_plain($plain[$a], $plain[$b]);
+        $sim = af_accounts_similarity($names[$a], $names[$b]);
         [$score, $signals] = af_link_score($bits, true, $sim);
         $want[$k] = ['a' => $a, 'b' => $b, 'bits' => $bits, 'score' => $score, 'signals' => $signals, 'name_sim' => $sim,
             'shared_computers' => min(65535, $p['pc']), 'shared_addresses' => min(65535, $p['ip'])];
@@ -1461,7 +1492,7 @@ function af_jobs_run(AfWork $w): void
                     $result = 'done: ' . $r['accounts'] . ' accounts';
                 } elseif ($kind === 'verify') {
                     $r = af_index_verify($w);
-                    $result = 'done: ' . $r['differences'] . ' differences';
+                    $result = 'done: ' . $r['differences'] . ' differences' . ($r['changed'] ? ', ' . $r['changed'] . ' changed meanwhile' : '');
                 } elseif ($kind === 'links') {
                     $r = af_links_rebuild($w);
                     $result = 'done: ' . $r['pairs'] . ' pairs';
@@ -1521,10 +1552,11 @@ function af_index_rebuild(AfWork $w): array
 }
 
 // The index compared with the source, nothing written (--verify): for every account of the source what the index
-// should hold against what it holds, the places and decisions, and the archive's checks. Lists account numbers.
+// should hold against what it holds, the places and decisions, and the archive's checks. Lists account numbers; an
+// account a game wrote since the last pass is no difference, only counted ('changed').
 function af_index_verify(AfWork $w, int $show = 50): array
 {
-    $out = ['accounts' => 0, 'differences' => 0, 'ids' => [], 'tables' => []];
+    $out = ['accounts' => 0, 'differences' => 0, 'ids' => [], 'tables' => [], 'changed' => 0];
     $top = (int) af_xstate($w, 'profiles_seq', 0);
     $filled = af_xstate($w, 'pub_filled', 0) === 1;
     [$now] = $w->dbNow();
@@ -1578,6 +1610,10 @@ function af_index_verify(AfWork $w, int $show = 50): array
             if ($pv !== ($pubWant === null ? 0 : count($pubWant['visits']))) $note('zs_afpub_visits', $id);
         }
         if (count($rows) < AF_PAGE) break;
+    }
+    foreach (afw_rows($w->src, 'SELECT id FROM af_db_profiles WHERE data IS NOT NULL AND seq > ?', [$top]) as $r) {
+        if (!isset($seen[(int) $r['id']])) $out['changed']++;
+        $seen[(int) $r['id']] = true;
     }
     foreach (afw_rows($w->dst, 'SELECT id FROM afx_accounts') as $r) {
         if (!isset($seen[(int) $r['id']])) $note('afx_accounts', (int) $r['id']);

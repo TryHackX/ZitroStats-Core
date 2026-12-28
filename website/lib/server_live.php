@@ -172,9 +172,7 @@ function play_map_html(int $sid, string $map): string
 {
     $address = server_address($sid);
     if ($address === '') return '';
-    foreach (game_settings_ready() ? game_settings_of($sid)['keys'] ?? [] : [] as $k) {
-        if (game_setting_name($k) === 'MapVote.Enabled' && $k['value'] === '0') return '';
-    }
+    if (game_setting_value($sid, 'MapVote.Enabled') === '0') return '';
     return '<p class="server-join play-map"><span>' . h(t('play_map')) . '</span> ' . copy_text_html($address, t('join_copy_address')) . ' <span>' . h(t('play_map_type')) . '</span> '
         . copy_text_html('!map ' . $map, t('join_copy_command')) . ' <span class="dim">' . h(t('play_map_vote'))
         . (rotation_ready($sid) && !rotation_has($sid, $map) ? ' ' . h(t('play_map_missing')) : '') . '</span>' . start_link($sid) . '</p>';

@@ -508,6 +508,235 @@ begin
     ' AND map_name = ' + MyStr(Map));
 end;
 
+{ True when Part comes on the console of the engine (or anywhere else it writes); what comes before it goes }
+function Said(E: TZSEngine; const Part: AnsiString; WaitMs: LongInt = 20000): Boolean;
+var
+  A: TZSAction;
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  repeat
+    while E.PopAction(A) do
+      if Pos(Part, A.Text) > 0 then
+        Exit(True);
+    Sleep(20);
+  until MonoMs - T0 > WaitMs;
+  Result := False;
+end;
+
+{ until a question to the database has this answer }
+function Comes(const SQL, Answer: AnsiString): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  repeat
+    if Scalar(SQL) = Answer then
+      Exit(True);
+    Sleep(200);
+  until MonoMs - T0 > 20000;
+  Result := False;
+end;
+
+{ until an account has this many kills on the engine }
+function GetsKills(E: TZSEngine; const Steam: AnsiString; Kills: LongInt): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  while (KillsOf(E, Steam) <> Kills) and (MonoMs - T0 < 20000) do
+    Sleep(50);
+  Result := KillsOf(E, Steam) = Kills;
+end;
+
+{ the record of a player who is not here goes, as with [Matrix] MatrixPruneDays; with PlaySeconds > 0 it gets that
+  play time instead }
+procedure ChangeRecord(E: TZSEngine; const Steam, Map: AnsiString; PlaySeconds: LongInt = 0);
+var
+  Place: LongInt;
+begin
+  EnterCriticalSection(E.StateLock);
+  try
+    Place := E.DB.PM.FindNo(E.DB.Profiles[E.DB.IndexOfSteam(Steam)]^.ID, E.DB.PM.MapNumber(Map, False));
+    if PlaySeconds > 0 then
+    begin
+      E.DB.PM.Items[Place]^.TimePlayed := PlaySeconds;
+      E.DB.PM.Touch(Place);
+    end
+    else
+      E.DB.PM.Remove(Place);
+  finally
+    LeaveCriticalSection(E.StateLock);
+  end;
+end;
+
+{ a record removed on both servers before they exchanged goes once, and one made anew behind a removal stays }
+procedure RemovedTwice(A, B: TZSEngine);
+var
+  Turn: TMyConnection;
+  Row, Where: AnsiString;
+  Rita, Rudy: LongInt;
+  T0: Int64;
+  R: TPlayerMapStats;
+begin
+  Join(A, 11, 'Rita', 'S7201', 'HWR1', '1.1.1.11', TEAM_ALPHA);
+  Join(A, 12, 'Rudy', 'S7202', 'HWR2', '1.1.1.12', TEAM_ALPHA);
+  Kill(A, 11, 2);
+  Kill(A, 12, 2);
+  Leave(A, 11);
+  Leave(A, 12);
+  GetsKills(B, 'S7201', 1);
+  GetsKills(B, 'S7202', 1);
+  Rita := IdOf(A, 'S7201');
+  Rudy := IdOf(A, 'S7202');
+  ChangeRecord(A, 'S7202', 'ctf_Ash', 500);
+  Where := ' FROM zs_db_player_maps WHERE account_id = ' + IntToStr(Rudy);
+  T0 := MonoMs;
+  while (PMPoints(A, Rita, 'ctf_Ash') <> PMPoints(B, Rita, 'ctf_Ash')) and (MonoMs - T0 < 20000) do
+    Sleep(100);
+  Check('two records are in the database and on both servers', Comes('SELECT playtime_sec' + Where, '500') and
+    (PMPoints(A, Rita, 'ctf_Ash') > 0) and (PMPoints(A, Rita, 'ctf_Ash') = PMPoints(B, Rita, 'ctf_Ash')));
+  { nobody writes while this holds the turn }
+  Turn := Conn;
+  try
+    Turn.Connect;
+    Turn.Exec('START TRANSACTION');
+    Turn.Query('SELECT value FROM zs_db_meta WHERE name = ''seq'' FOR UPDATE').Free;
+    ChangeRecord(A, 'S7201', 'ctf_Ash');
+    ChangeRecord(B, 'S7201', 'ctf_Ash');
+    ChangeRecord(A, 'S7202', 'ctf_Ash');
+    { another server had removed Rudy's record, and Rudy played there again }
+    ClearPlayerMap(R);
+    R.AccountId := Rudy;
+    R.MapName := 'ctf_Ash';
+    R.Kills := 4;
+    R.TimePlayed := 40;
+    Turn.Exec('UPDATE zs_db_player_maps SET version = version + 2, playtime_sec = 40, data = X''' +
+      BytesToHex(EncodePlayerMap(R)) + ''' WHERE account_id = ' + IntToStr(Rudy));
+    Turn.Exec('COMMIT');
+  finally
+    Turn.Free;
+  end;
+  Row := 'SELECT CONCAT(deleted, '' '', kills)' + StringReplace(Where, IntToStr(Rudy), IntToStr(Rita), []);
+  Comes(Row, '1 0');
+  { both removals have gone by then }
+  Sleep(4000);
+  WriteLn('       removed twice: ', Scalar(Row), ', points on A ', PMPoints(A, Rita, 'ctf_Ash'));
+  Check('a record removed on two servers at once goes once', (Scalar(Row) = '1 0') and
+    (PMKills(A, Rita, 'ctf_Ash') = -1) and (PMKills(B, Rita, 'ctf_Ash') = -1));
+  T0 := MonoMs;
+  while (PMKills(A, Rudy, 'ctf_Ash') <> 4) and (MonoMs - T0 < 10000) do
+    Sleep(100);
+  Check('a removal leaves a record that was made anew since', (Scalar('SELECT CONCAT(deleted, '' '', playtime_sec)' +
+    Where) = '0 40') and (PMKills(A, Rudy, 'ctf_Ash') = 4));
+end;
+
+{ a second server with the ServerID of a running one (1): it keeps its files, and the database stays as it is }
+procedure OneServerId(const Root: AnsiString);
+var
+  E: TZSEngine;
+  Rows: AnsiString;
+  Ready: Boolean;
+begin
+  E := MakeEngine(Root, 1, 'local');
+  WaitReady(E);
+  Join(E, 1, 'Ugo', 'S7301', 'HWU1', '5.5.5.1', TEAM_ALPHA);
+  Join(E, 2, 'Una', 'S7302', 'HWU2', '5.5.5.2', TEAM_BRAVO);
+  Kill(E, 1, 2);
+  GetsKills(E, 'S7301', 1);
+  E.Free;
+  Rows := Scalar('SELECT COUNT(*) FROM zs_db_accounts');
+  SqlIdWaitMs := 2000;
+  E := MakeEngine(Root, 1, 'mysql', False);
+  Check('a second server with one ServerID waits and says so', Said(E, 'another running server uses ServerID 1 '));
+  Ready := WaitReady(E);
+  WriteLn('       E: ', StatusOf(E));
+  Check('... then goes on with its own files', Ready and (Pos('off until the next start', StatusOf(E)) > 0) and
+    (KillsOf(E, 'S7301') = 1) and (KillsOf(E, 'S7001') = -1));
+  E.Free;
+  Check('... and nothing of it is in the database', Scalar('SELECT COUNT(*) FROM zs_db_accounts') = Rows);
+  E := MakeEngine(Root, 5, 'mysql', False);
+  Check('with a ServerID of its own it joins with everything', WaitReady(E) and (KillsOf(E, 'S7301') = 1) and
+    (KillsOf(E, 'S7001') > 0) and (Scalar('SELECT kills FROM zs_db_accounts WHERE steam = ''S7301''') = '1'));
+  E.Free;
+  SqlIdWaitMs := 130000;
+end;
+
+{ Rows of the database that cannot be read: B starts with its own copy of them and writes nothing over them, and a new
+  server does not join while one of its accounts has such a row. }
+procedure DamagedRows(const Base: AnsiString; var B: TZSEngine);
+var
+  F: TZSEngine;
+  Bob, Kills, Maps, k: LongInt;
+  Season: LongInt;
+  Mark, Good, Row: AnsiString;
+  Told: Boolean;
+begin
+  Bob := IdOf(B, 'S7002');
+  Leave(B, 2);
+  GetsKills(B, 'S7002', StrToIntDef(Scalar('SELECT kills FROM zs_db_accounts WHERE id = ' + IntToStr(Bob)), -1));
+  B.Free;
+  Mark := 'account #' + IntToStr(Bob) + ' (zs_db_accounts)';
+  Row := ' FROM zs_db_accounts WHERE id = ' + IntToStr(Bob);
+  Good := Scalar('SELECT HEX(data)' + Row);
+  Kills := StrToIntDef(Scalar('SELECT kills' + Row), -1);
+  Maps := StrToIntDef(Scalar('SELECT kills FROM zs_db_maps WHERE name = ''ctf_Ash'''), -1);
+  ExecSql('UPDATE zs_db_accounts SET data = LEFT(data, 5) WHERE id = ' + IntToStr(Bob));
+  ExecSql('UPDATE zs_db_maps SET data = LEFT(data, 5) WHERE name = ''ctf_Ash''');
+  ExecSql('UPDATE zs_db_server SET data = LEFT(data, 5)');
+  B := MakeEngine(Base + PathDelim + 'b', 2, 'mysql', False);
+  Check('rows that cannot be read are named at the start', Said(B, '3 row(s) cannot be read: ' + Mark +
+    ', map ctf_Ash (zs_db_maps), the server record (zs_db_server)'));
+  Told := WaitReady(B);
+  Season := 0;
+  EnterCriticalSection(B.StateLock);
+  try
+    k := B.DB.Server.NextProfileID;
+    Season := B.DB.Server.SeasonId;
+  finally
+    LeaveCriticalSection(B.StateLock);
+  end;
+  WriteLn(Format('       B: Bob %d kills (%d in the database), the map %d (%d), season %d, next number %d',
+    [KillsOf(B, 'S7002'), Kills, MapKills(B, 'ctf_Ash'), Maps, Season, k]));
+  Check('the copy in the files takes their place', Told and (IdOf(B, 'S7002') = Bob) and (KillsOf(B, 'S7002') = Kills) and
+    (MapKills(B, 'ctf_Ash') = Maps) and (Season > 0));
+  MapAfter(B, 'ctf_Ash');
+  Join(B, 1, 'Alice', 'S7001', 'HWB1', '2.2.2.1', TEAM_ALPHA);
+  Join(B, 2, 'Bob', 'S7002', 'HWB2', '2.2.2.2', TEAM_BRAVO);
+  Kill(B, 2, 1);
+  Check('a change of such an account is reported', Said(B, Mark + ' cannot be read, so what this server has'));
+  Kill(B, 2, 1);
+  Check('... once', not Said(B, Mark, 4000));
+  Check('... and nothing is written over the row', Scalar('SELECT LENGTH(data)' + Row) = '5');
+
+  F := MakeEngine(Base + PathDelim + 'f', 6, 'local');
+  WaitReady(F);
+  Join(F, 1, 'Bob', 'S7002', 'HWF1', '6.6.6.1', TEAM_ALPHA);
+  Join(F, 2, 'Finn', 'S7401', 'HWF2', '6.6.6.2', TEAM_BRAVO);
+  Kill(F, 1, 2);
+  GetsKills(F, 'S7002', 1);
+  F.Free;
+  F := MakeEngine(Base + PathDelim + 'f', 6, 'mysql', False);
+  Check('a server does not join over a row that cannot be read', Said(F, Mark + ' cannot be read: repair or remove') and
+    WaitReady(F) and (Pos('joining it failed', StatusOf(F)) > 0) and (KillsOf(F, 'S7002') = 1));
+  F.Free;
+  Check('... and the database stays as it was', (Scalar('SELECT COUNT(*) FROM zs_db_meta WHERE name = ''joined_6''') = '0') and
+    (Scalar('SELECT LENGTH(data)' + Row) = '5') and (Scalar('SELECT COUNT(*) FROM zs_db_accounts WHERE steam = ''S7401''') = '0'));
+
+  { repaired by hand; the map and the server record removed: written again from a copy }
+  ExecSql('UPDATE zs_db_accounts SET data = X''' + Good + ''' WHERE id = ' + IntToStr(Bob));
+  ExecSql('DELETE FROM zs_db_maps WHERE name = ''ctf_Ash''');
+  ExecSql('DELETE FROM zs_db_server');
+  Kill(B, 2, 1);
+  Check('a repaired row takes in what waited for it', Comes('SELECT kills' + Row, IntToStr(Kills + 3)));
+  Check('a removed row is written again from the copy',
+    Comes('SELECT kills FROM zs_db_maps WHERE name = ''ctf_Ash''', IntToStr(Maps + 3)));
+  F := MakeEngine(Base + PathDelim + 'f', 6, 'mysql', False);
+  Check('and the server that waited joins', WaitReady(F) and (KillsOf(F, 'S7002') = Kills + 4) and
+    Comes('SELECT kills' + Row, IntToStr(Kills + 4)));
+  F.Free;
+end;
+
 procedure OfflineCheckpointTwice(const Base: AnsiString; Legacy: Boolean);
 var
   Root, Restart, FromDir, FileName, Data, Steam: AnsiString;
@@ -618,6 +847,8 @@ var
   { [Matrix] }
   AliceId, BobId, CarolId, EveId, EveLocal, FrankId, Pruned, k: LongInt;
   CarolLast: Double;
+  Keeper: TMyConnection;
+  ListWas, ListNow, List: AnsiString;
 begin
   if ParamCount < 4 then
   begin
@@ -854,6 +1085,7 @@ begin
     (PMKills(B, CarolId, 'ctf_Ash') = -1) and (PMKills(A, CarolId, 'ctf_Ash') = -1) and
     (PMRow(CarolId, 'ctf_Ash', 'deleted') = '1') and (PMRow(CarolId, 'ctf_Ash', 'data') = ''));
   Check('the other records stay', (PMKills(A, AliceId, 'ctf_Ash') = 10) and (PMKills(B, AliceId, 'ctf_Ash') = 10));
+  RemovedTwice(A, B);
 
   { ---- a player without Steam is the account of the computer, as on one server ---- }
   Join(A, 6, 'Nia', '', 'HWN1', '1.1.1.6', TEAM_ALPHA);
@@ -934,8 +1166,25 @@ begin
   C.Free;
   Check('what waits for the database is kept beside the files',
     FileExists(Base + PathDelim + 'c' + PathDelim + 'data' + PathDelim + 'zitrostats.shared'));
+  { the session of a server that vanished holds the ServerID for a while }
+  List := Base + PathDelim + 'c' + PathDelim + 'data' + PathDelim + 'zitrostats.shared';
+  Keeper := Conn;
+  Keeper.Connect;
+  Keeper.Query('SELECT GET_LOCK(CONCAT(''zsdb:'',LEFT(SHA2(DATABASE(),256),32),'':3''),0)').Free;
+  ReadWholeFile(List, ListWas);
+  SqlIdWaitMs := 1000;
   C := MakeEngine(Base + PathDelim + 'c', 3, 'mysql', False);
-  Check('server C starts with the database again', WaitReady(C));
+  GotA := WaitReady(C) and (Pos('another running server', StatusOf(C)) > 0);
+  C.Free;
+  Check('a start that waits in vain leaves the list of changes for the next one', GotA and
+    ReadWholeFile(List, ListNow) and (ListNow = ListWas));
+  SqlIdWaitMs := 130000;
+  C := MakeEngine(Base + PathDelim + 'c', 3, 'mysql', False);
+  GotA := Said(C, 'another running server uses ServerID 3 ');
+  Sleep(4000);
+  Check('server C waits for its ServerID', GotA and not C.IsReady);
+  Keeper.Free;
+  Check('server C starts with the database again', WaitReady(C) and (Pos('connected', StatusOf(C)) > 0));
   T0 := MonoMs;
   repeat
     Sleep(200);
@@ -1090,6 +1339,8 @@ begin
     (Scalar('SELECT COUNT(*) FROM zs_db_accounts WHERE steam = ''S7108''') = '1') and
     (Scalar('SELECT CONCAT(id, '' '', steam, '' '', name) FROM zs_db_accounts WHERE steam = ''S7001'' AND deleted = 0') = AliceRow));
 
+  OneServerId(Base + PathDelim + 'e');
+  DamagedRows(Base, B);
   A.Shutdown;
   B.Shutdown;
   C.Shutdown;

@@ -96,7 +96,7 @@ begin
           SetLength(He^, n);
           for j := 0 to n - 1 do
           begin
-            He^[j].Cell := Random(4096);
+            He^[j].Cell := j * 800 + Random(800);
             He^[j].Kills := Random(100);
             He^[j].Deaths := Random(100);
           end;
@@ -290,6 +290,72 @@ begin
                (DA^[j].Kills <> DB^[j].Kills) then Exit(Defs[i].Id);
         end;
     end;
+  end;
+end;
+
+{ the numbers of the server record whose change here is lost in the merge with the database: every one is 5 on all
+  sides, and one of them 7 here }
+function LostServerFields: AnsiString;
+var
+  Base, Cur: TServerRecords;
+  i: LongInt;
+
+  function Number(var S: TServerRecords; const Def: TFieldDef; Put: LongInt = 0): Double;
+  var
+    Ptr: Pointer;
+  begin
+    Ptr := Pointer(PtrUInt(@S) + Def.Offset);
+    Result := Put;
+    case Def.Kind of
+      fkInt32: if Put > 0 then PLongInt(Ptr)^ := Put else Result := PLongInt(Ptr)^;
+      fkInt64: if Put > 0 then PInt64(Ptr)^ := Put else Result := PInt64(Ptr)^;
+      fkDouble: if Put > 0 then PDouble(Ptr)^ := Put else Result := PDouble(Ptr)^;
+      fkBool: if Put > 0 then PBoolean(Ptr)^ := Put > 5 else Result := 7 * Ord(PBoolean(Ptr)^);
+      fkDaily: Result := 7;
+      else Result := 0;
+    end;
+  end;
+
+begin
+  Result := '';
+  ClearServer(Base);
+  for i := 0 to High(ServerFields) do
+    Number(Base, ServerFields[i], 5);
+  for i := 0 to High(ServerFields) do
+  begin
+    Cur := Base;
+    Number(Cur, ServerFields[i], 7);
+    Merge3Server(Cur, Base, Base);
+    if Number(Cur, ServerFields[i]) <> 7 then
+      Result := Result + ' ' + IntToStr(ServerFields[i].Id);
+  end;
+end;
+
+{ the heat cells of a map as text: cell=kills }
+function HeatText(const A: THeatCellArray): AnsiString;
+var
+  i: LongInt;
+begin
+  Result := '';
+  for i := 0 to High(A) do
+    Result := Result + ' ' + IntToStr(A[i].Cell) + '=' + IntToStr(A[i].Kills);
+end;
+
+{ one more kill in a cell, as the engine counts it: the list is halved }
+procedure HeatKill(var M: TMapProfile; Cell, Kills: LongInt);
+var
+  C: THeatCell;
+  At: LongInt;
+begin
+  M.Heat := Copy(M.Heat);
+  if HeatCellPos(M.Heat, Cell, At) then
+    Inc(M.Heat[At].Kills, Kills)
+  else
+  begin
+    C.Cell := Cell;
+    C.Kills := Kills;
+    C.Deaths := 0;
+    Insert(C, M.Heat, At);
   end;
 end;
 
@@ -737,6 +803,27 @@ begin
   Check('three-way map: counters, heat cells, and the number stays this server''s', (M1.Kills = 114) and
     SameValue(M1.HealRegen, 17.0) and (Length(M1.Heat) = 1) and (M1.Heat[0].Kills = 6) and (M1.ID = 9));
 
+  { a kill in a new place, two exchanges and one more there: the database holds what the server has }
+  ClearMap(MB);
+  for i := 1 to 5 do
+    HeatKill(MB, i * 10, 1);
+  M1 := MB;
+  HeatKill(M1, 15, 8);
+  MR := MB;
+  Merge3Map(M1, MB, MR);
+  Check('three-way map: a new heat cell takes its place in the order', HeatText(M1.Heat) = ' 10=1 15=8 20=1 30=1 40=1 50=1');
+  Ok := DecodeMap(EncodeMap(M1), MB);
+  HeatKill(M1, 15, 1);
+  MR := MB;
+  Merge3Map(M1, MB, MR);
+  Check('... and the next kill there is counted once', Ok and (HeatText(M1.Heat) = ' 10=1 15=9 20=1 30=1 40=1 50=1'));
+  SetLength(MB.Heat, 3);
+  MB.Heat[0].Cell := 40;
+  MB.Heat[1].Cell := 15;
+  MB.Heat[2].Cell := 40;
+  Check('a map with a cell that is there twice reads with one of it, in order', DecodeMap(EncodeMap(MB), M1) and
+    (HeatText(M1.Heat) = Format(' 15=%d 40=%d', [MB.Heat[1].Kills, MB.Heat[0].Kills + MB.Heat[2].Kills])));
+
   ClearServer(SB);
   SB.TotalMatches := 10;
   SB.HourlyActivity[5] := 100;
@@ -856,6 +943,10 @@ begin
   Merge3Server(S1, SB, SR);
   Check('three-way server: a reset on another server reaches this one', (S1.PeakOnlineCount = 0) and
     (S1.TotalMatches = 0) and (Length(S1.Daily) = 0));
+
+  { 3, the date of the peak, goes with the peak }
+  Str := LostServerFields;
+  Check('three-way server: no number changed here gets lost, but:' + Str, Str = ' 3');
 
   { the season: its number and its dates come from the same server, the higher number goes on }
   ClearServer(SB);

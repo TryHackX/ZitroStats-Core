@@ -1,8 +1,12 @@
 """The documents against the program: README.md names every command of the game with all its names
-(the table of source_dll/zs_help.pas), the links between the documents lead somewhere, and every
-place that says which engines write the website's tables names all of them."""
+(the table of source_dll/zs_help.pas), the links between the documents lead somewhere, every place
+that says which engines write the website's tables names all of them, both installation guides hold
+the same, and the options of install.py they name exist."""
 import re
+import subprocess
+import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +79,36 @@ class DocsTest(unittest.TestCase):
                 if not target.exists() or mark and mark not in anchors(target.read_text(encoding='utf-8')):
                     lost.append('%s: %s' % (page.relative_to(ROOT).as_posix(), link))
         self.assertEqual(lost, [], 'links to nothing: ' + ', '.join(lost))
+
+    def test_both_guides_say_the_same(self):
+        """INSTALL.md and INSTALL-PL.md: the chapters in the same order, the same commands, and the same names of files,
+        settings and options; a word in <> is of the language"""
+        def parts(name):
+            text = (ROOT / name).read_text(encoding='utf-8')
+            blocks = [re.sub(r'^ +', '', b, flags=re.M) for b in re.findall(r'^ *~~~\w+\n(.*?)^ *~~~$', text, re.S | re.M)]
+            text = re.sub(r'^ *~~~.*?^ *~~~', '', text, flags=re.S | re.M)
+            names = Counter(re.sub(r'<[^>]*>', '<>', n) for n in re.findall(r'`([^`\n]+)`', text))
+            return [len(h) for h in re.findall(r'^(#+) ', text, re.M)], blocks, names
+        (en, commands_en, names_en), (pl, commands_pl, names_pl) = parts('INSTALL.md'), parts('INSTALL-PL.md')
+        self.assertEqual(en, pl, 'the chapters')
+        self.assertGreater(len(commands_en), 10)
+        self.assertEqual(commands_en, commands_pl)
+        self.assertEqual((dict(names_en - names_pl), dict(names_pl - names_en)), ({}, {}), 'only in the English one, only in the Polish one')
+
+    def test_the_options_of_the_installer(self):
+        options, named = {}, 0
+        for page in ('INSTALL.md', 'INSTALL-PL.md', 'README.md', 'REQUIREMENTS.md', 'website/README.md', 'Example-configs/README.txt'):
+            text = (ROOT / page).read_text(encoding='utf-8')
+            for command, rest in re.findall(r'install\.py ([a-z-]+)\b([^`\n]*)', text):
+                if command not in options:
+                    shown = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'install.py'), command, '--help'],
+                                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+                    self.assertEqual(shown.returncode, 0, '%s: install.py %s' % (page, command))
+                    options[command] = set(re.findall(r'--[a-z-]+', shown.stdout))
+                for option in re.findall(r'(?<!\S)--[a-z-]+', rest):
+                    named += 1
+                    self.assertIn(option, options[command], '%s: install.py %s' % (page, command))
+        self.assertGreater(named, 40)
 
     def test_the_engines_that_write_for_the_website(self):
         # mirror, and with WebsiteTables = 1 both others (source_dll/zs_config.pas, C.MySQLEnabled)

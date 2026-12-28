@@ -6,7 +6,7 @@ unit mysqlwire;
   size, so the usual way - libmysql.dll or libmysqlclient.so next to the server - needs a
   client library built for 32 bits, which is hard to find today. This unit needs none: it
   opens a TCP connection and talks to the database server directly. The database server may
-  be 32- or 64-bit, on this machine or on another one; MySQL 5.7, 8.x, 9.x and MariaDB 10.x
+  be 32- or 64-bit, on this machine or on another one; MySQL 8.x and 9.x and MariaDB 10.x
   and 11.x all speak the same protocol.
 
   Covered: the handshake, the password methods the servers use (mysql_native_password,
@@ -15,7 +15,7 @@ unit mysqlwire;
   path is encrypted with the server's RSA key: the one the caller gives (ServerPublicKey), or
   else the one the server sends when asked. That one comes over the same plain connection, and
   somebody on the way could send his own and read the password, so it is taken only from a
-  server on this machine (127.x.x.x, ::1, localhost). Not covered: TLS (this
+  server on this machine (127.x.x.x, localhost; connections go over IPv4). Not covered: TLS (this
   client never asks for it: a server that demands it refuses the login with an error of its
   own, and a user that must use it gets "access denied"), compression, prepared statements.
 
@@ -123,6 +123,8 @@ type
       a server on this machine is asked for its key, and the login to a server on another
       machine that needs the key fails with a message that names this setting. }
     ServerPublicKey: AnsiString;
+    { what the program that uses this unit calls that setting (for the message of a refused login) }
+    KeySetting: AnsiString;
     constructor Create;
     destructor Destroy; override;
     procedure Connect;
@@ -164,6 +166,13 @@ type
     procedure Flush;
     property Total: LongInt read FTotal;
   end;
+
+{ Takes the named lock Name (an SQL expression) for this session, which holds it as long as it lives. Holder is the
+  session of this program that had it last: a connection lost without a goodbye (a cut network, an answer that never
+  came) can leave the database holding that session, and the lock, until it notices, so it is ended here (KILL). The
+  lock of another program is never touched: False, and Owner is its session. The session ends after 120 s of silence,
+  so a machine that vanished does not hold the lock for hours: its owner has to talk more often than that. }
+function MyTakeLock(Conn: TMyConnection; const Name: AnsiString; var Holder: Int64; out Owner: Int64): Boolean;
 
 { CREATE TABLE IF NOT EXISTS (InnoDB, utf8mb4) with these columns ('name definition') and keys,
   then every column a table that was already there lacks is added, so a table made by hand or
@@ -1235,6 +1244,7 @@ begin
   { Abort does not reach a connection that is being made: a stop of the game waits this long at most }
   ConnectTimeoutMs := 2500;
   IOTimeoutMs := 30000;
+  KeySetting := '[MySQL] ServerPublicKey';
 end;
 
 destructor TMyConnection.Destroy;
@@ -1522,7 +1532,7 @@ var
     if not HostIsLocal(Host) then
       raise EMyError.CreateCode(0, 'the database server at ' + Host + ' wants the full password check, ' +
         'which without TLS needs its RSA public key. A key sent over the network could come from somebody ' +
-        'on the way, so it is taken only from a server on this machine: set [MySQL] ServerPublicKey to the ' +
+        'on the way, so it is taken only from a server on this machine: set ' + KeySetting + ' to the ' +
         'public_key.pem of the database server, or give the database user mysql_native_password');
   end;
 
@@ -1944,6 +1954,47 @@ begin
   except
     Drop;
   end;
+end;
+
+{ ---------------- locks ---------------- }
+
+function MyTakeLock(Conn: TMyConnection; const Name: AnsiString; var Holder: Int64; out Owner: Int64): Boolean;
+
+  function Ask(const SQL: AnsiString): Int64;
+  var
+    R: TMyResult;
+  begin
+    R := Conn.Query('SELECT ' + SQL);
+    try
+      Result := R.Int(0, 0);
+    finally
+      R.Free;
+    end;
+  end;
+
+begin
+  Owner := 0;
+  Conn.Exec('SET SESSION wait_timeout=120');
+  Result := Ask('GET_LOCK(' + Name + ',0)') = 1;
+  if not Result then
+  begin
+    Owner := Ask('IS_USED_LOCK(' + Name + ')');
+    if (Holder > 0) and (Owner = Holder) then
+    begin
+      try
+        Conn.Exec('KILL ' + IntToStr(Holder));
+      except
+        { the session is gone already }
+        on E: EMyError do
+          if E.Code = 0 then
+            raise;
+      end;
+      { shorter than the read timeout of the connection }
+      Result := Ask('GET_LOCK(' + Name + ',3)') = 1;
+    end;
+  end;
+  if Result then
+    Holder := Conn.ConnectionId;
 end;
 
 { ---------------- tables ---------------- }

@@ -76,7 +76,7 @@ var
   E: TZSEvent;
   Store: TTeleStore;
   Item: TTeleStored;
-  k, Mask, n: LongInt;
+  k, m, Mask, n: LongInt;
   VX, VY, X, Y: Single;
   Txt: AnsiString;
 
@@ -119,6 +119,76 @@ begin
   end;
 end;
 
+{ the text of a set again from the numbers it was read as }
+function Written(const S: TTeleSet): AnsiString;
+
+  function N(V: Single): AnsiString;
+  begin
+    Result := FormatFloat('0.#', V, TeleFS);
+  end;
+
+const
+  FLAG: array[TFR_ANY..TFR_FLAG] of Char = ('a', 'n', 'f');
+var
+  O: TTeleObject;
+  k, i: LongInt;
+begin
+  Result := Format('v2;%d;%s', [S.Id, S.Geo]);
+  for k := 0 to High(S.Objects) do
+  begin
+    O := S.Objects[k];
+    Result := Result + Format(';%s,%s,%s,%s,%d,', [Copy('TP', O.Kind, 1), O.Name, Copy('ak', Ord(O.Key) + 1, 1),
+      FLAG[O.FlagRule], O.Arm10]);
+    if O.Kind = TO_TUNNEL then
+      Result := Result + IntToStr(O.K10)
+    else if O.PadBoost then
+    begin
+      Result := Result + 'b';
+      if (O.BoostX <> 'a') or (O.BoostY <> 'a') then
+        Result := Result + O.BoostX + O.BoostY;
+      Result := Result + Format(',%d,%d', [O.Value10, O.ValueY10]);
+    end
+    else
+      Result := Result + Format('%s,%d,%d', [Copy('ms', Ord(O.PadSet) + 1, 1), O.Angle, O.Value10]);
+    case O.Shape.Kind of
+      TS_CIRCLE: Result := Result + Format(',c,%s,%s,%s', [N(O.Shape.X), N(O.Shape.Y), N(O.Shape.R)]);
+      TS_RECT: Result := Result + Format(',r,%s,%s,%s,%s', [N(O.Shape.X), N(O.Shape.Y), N(O.Shape.W), N(O.Shape.H)]);
+    else
+      Result := Result + Format(',p,%d', [O.Shape.N]);
+      for i := 0 to O.Shape.N - 1 do
+        Result := Result + ',' + N(O.Shape.PX[i]) + ',' + N(O.Shape.PY[i]);
+    end;
+    if O.Kind = TO_TUNNEL then
+      Result := Result + ',' + N(O.OutX) + ',' + N(O.OutY);
+  end;
+end;
+
+{ the texts the website makes (its tests/website/tele_marks.php), one a line: read and written again as they were }
+procedure WebsiteTexts;
+var
+  Lines: TStringList;
+  Name, W: AnsiString;
+  S: TTeleSet;
+  k: LongInt;
+begin
+  Name := ExpandFileName('..' + PathDelim + 'tests' + PathDelim + 'website' + PathDelim + 'fixtures' + PathDelim +
+    'tele' + PathDelim + 'cases.txt');
+  if not FileExists(Name) then
+  begin
+    WriteLn('  (no ', Name, ': the texts of the website are not read)');
+    Exit;
+  end;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(Name);
+    Check(Lines.Count >= 8, 'the texts of the website');
+    for k := 0 to Lines.Count - 1 do
+      Check(TeleParse(Lines[k], S, W) and (Written(S) = Lines[k]), 'as the website wrote it: ' + Lines[k] + ' (' + W + ')');
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure Frames(out A: TTapeFrameArray; const Xs: array of Single);
 var
   k: LongInt;
@@ -136,6 +206,7 @@ begin
 end;
 
 begin
+  WebsiteTexts;
   { ---------------- the text ---------------- }
   Check(TeleParse(RUINS, S, Why), 'the set of the plan parses (' + Why + ')');
   Check((S.Id = 14) and (S.Geo = '1a2b3c4d') and (S.Tunnels = 3) and (S.Pads = 3) and (Length(S.Objects) = 7),
@@ -309,6 +380,16 @@ begin
     Txt := Store.SaveText;
     Store.Clear;
     Check(Store.LoadText(Txt + 'set'#9'climb_z'#9'9'#9'x'#9'broken'#10) = 3, 'the file back, the broken line left out');
+    Check((Store.Skipped = 1) and (Store.SkippedWhy = 'line 5: format (v2;id;geo;...)') and (Store.Count = 2) and
+      (Store.MapCount = 1), '... and named: ' + Store.SkippedWhy);
+    Check(Store.SaveText = Txt, 'the same file again');
+    Check((Store.LoadText('of'#9'climb_x'#10#10'# by hand'#10'set'#9'climb_z'#9'9'#9#9'v2;8;;T,A,a,a,10,10,c,0,0,20,5,5') = 0) and
+      (Store.Skipped = 2) and (Store.SkippedWhy = 'line 1: fields (set, map, number, revision, text)'),
+      'an empty line and one that begins with # are no mistakes');
+    Check((Store.LoadText('set'#9'climb_z'#9'9'#9#9'v2;8;;T,A,a,a,10,10,c,0,0,20,5,5') = 0) and
+      (Store.SkippedWhy = 'line 1: set number'), 'another number in the text');
+    Check((Store.LoadText(Txt) = 3) and (Store.Skipped = 0) and (Store.SkippedWhy = ''), 'a good file leaves nothing out');
+    Check(Store.LoadText(Copy(Txt, Length(TELE_HEAD) + 2, MaxInt)) = 3, 'an older file has no first line of its own');
     Check(Store.Current('CLIMB_X', Item) and (Item.Id = 5) and Store.Find('climb_x', 3, Item) and
       Store.IsOff('Climb_Y') and not Store.IsOff('climb_x'), 'the newest version, an old one, a map switched off');
     for k := 1 to TELE_KEEP_VERSIONS + 5 do
@@ -532,11 +613,61 @@ begin
   Check(n = 30, 'jumped back to the entry: moved again at K = 19 ticks (' + IntToStr(n) + ')');
   TeleCancel(16, 41);
 
+  { 200 ms: K = 26, ConfirmFrom = T0 + 15. The exit is 150 px from where he enters at 10 a tick: a late snapshot puts
+    him back there 4 ticks after the event, or 14 - the circle round the exit has grown over the entry by then, and he
+    gets the move again all the same }
+  TelePublish(TeleParseOk('v2;8;;T,A,a,a,10,10,c,0,0,20,135,0'));
+  for m := 0 to 1 do
+  begin
+    Got := nil;
+    Tick(18 + m, 10, -100, 0, 10, 0);
+    Check(Tick(18 + m, 11, -15, 0, 10, 0, 0, 0, 200), 'a tunnel of 150 px with 200 ms');
+    n := -1;
+    for k := 12 to 40 do
+    begin
+      if k < 15 + 10 * m then
+        Tick(18 + m, k, 135 + 10 * (k - 12), 0, 10, 0, 0, 0, 200)
+      else
+        Tick(18 + m, k, -14, 0, 0, 0, 0, 0, 200);
+      if (Mask <> 0) and (n < 0) then
+        n := k;
+    end;
+    Check(n = 37, Format('put back at its entry after %d ticks: moved again at K = 26 ticks (%d)', [4 + 10 * m, n]));
+    TeleCancel(18 + m, 41);
+  end;
+  { an exit 20 px beside the entry, and his speed takes him from it back into the entry: that is the way he flies }
+  TelePublish(TeleParseOk('v2;8;;T,A,a,a,10,10,r,0,-100,300,200,-20,0'));
+  Got := nil;
+  Tick(20, 10, -60, 50, 11, 0);
+  Check(Tick(20, 11, 5, 0, 11, 0, 0, 0, 200), 'a tunnel with its exit beside its entry');
+  n := 0;
+  for k := 12 to 60 do
+  begin
+    if TeleBusy(20) then
+      Tick(20, k, -20 + 11 * (k - 11), 0, 11, 0, 0, 0, 200);
+    if Mask <> 0 then
+      Inc(n);
+  end;
+  Check((n = 0) and LastOf(CL_TELE_DONE, E) and (E.I[3] = TE_CONFIRMED) and (E.I[2] = 0),
+    'flown back into it: confirmed, not moved again (' + IntToStr(n) + ')');
+
   { a one-way tunnel P beside the pads P1 and P2 (their names are no directions of it); a two-way P would repeat them }
   Check(TeleParse('v2;9;;T,P,a,a,10,10,c,0,0,20,80,0;P,P1,a,a,10,s,90,60,c,300,0,20;P,P2,a,a,10,s,90,60,c,400,0,20', S, Why) and
     (S.Tunnels = 1) and (S.Pads = 2), 'tunnel P with the pads P1 and P2 is read (' + Why + ')');
   Check(not TeleParse('v2;9;;T,P1,a,a,10,10,c,0,0,20,80,0;T,P2,a,a,10,10,c,600,0,20,80,0;P,P1,a,a,10,s,90,60,c,300,0,20', S, Why),
     'a two-way tunnel P beside the pad P1 is refused (' + Why + ')');
+  k := Ord(TeleParse('v2;9;;P,P12,a,a,10,s,90,60,c,300,0,20;P,P123,a,a,10,s,90,60,c,400,0,20', S, Why));
+  Check((k = 0) and (Why = 'name P123'), 'no pad P123 (' + Why + ')');
+  Txt := 'v2;9;';
+  for k := 0 to 25 do
+  begin
+    Txt := Txt + Format(';P,P%d,a,a,10,s,90,60,c,%d,0,20', [k + 1, 100 * k]);
+    if k <> 15 then
+      Txt := Txt + Format(';T,%s,a,a,10,10,c,%d,99,20,0,0;T,%0:s1,a,a,10,10,c,%1:d,200,20,0,0;T,%0:s2,a,a,10,10,c,%1:d,300,20,0,0',
+        [Chr(Ord('A') + k), 100 * k]);
+  end;
+  k := Ord(TeleParse(Txt, S, Why));
+  Check((k = 0) and (Why = 'more than 78 objects'), 'no more objects than the slots have room for (' + Why + ')');
 
   WriteLn;
   if Failures = 0 then

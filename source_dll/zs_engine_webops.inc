@@ -355,7 +355,7 @@ end;
   database in different time zones }
 procedure TZSEngine.SeasonStartCheck;
 begin
-  if not Cfg.SeasonsEnabled or (DB.Server.SeasonId <= 0) or (DB.Server.SeasonStart <= DB.NowValue + 1) or
+  if FReadOnly or not Cfg.SeasonsEnabled or (DB.Server.SeasonId <= 0) or (DB.Server.SeasonStart <= DB.NowValue + 1) or
      not ((SqlState = nil) or SqlJob(Self, 'season-start', DB.Server.SeasonId)) then
     Exit;
   WriteServer(Format('[ZitroStats] season %d was to begin on %s: the clock of this computer was wrong then. It begins ' +
@@ -751,7 +751,7 @@ end;
 
 function TZSEngine.WebSettingsRequest(const Admin, Hash, Payload: AnsiString; out Changes: AnsiString): AnsiString;
 var
-  Path, Text, NewText, Again, Why, CopyPath, Who, Name, OldV, NewV, Want: AnsiString;
+  Path, Text, NewText, Again, Why, CopyPath, Who, Name, OldV, NewV, Want, Unused: AnsiString;
   Ch: TSetChanges;
   Cur, Next: TZSConfig;
   WOld, WNew: TStringList;
@@ -790,6 +790,13 @@ begin
       Exit('failed: settings.ini could not be checked (BackupPath is not writable?); nothing was changed');
     if not ParseSettingChanges(Payload, Cur.ClimbEnabled, Ch, Why) then
       Exit('refused: ' + Why);
+    { such a file is not read in SourceCodepage, in which the change comes }
+    if Copy(Text, 1, 3) = #$EF#$BB#$BF then
+      for k := 0 to High(Ch) do
+        for Idx := 1 to Length(Ch[k].Value) do
+          if Ch[k].Value[Idx] > #127 then
+            Exit('refused: settings.ini begins with a byte order mark, letters outside ASCII would be read wrong; save ' +
+              'it without the mark in the code page of SourceCodepage first');
     NewText := SettingsApplyText(Text, Ch);
     if NewText = Text then
       Exit('refused: nothing to change, settings.ini already says so');
@@ -848,9 +855,21 @@ begin
     Ev := NewEvent(zeReloadConfig);
     EvReloadConfig(Ev);
     RequestBackupList;
+    { a wrong limit of the file keeps the values in use before (KeepLimits) }
+    Unused := '';
+    for k := 0 to High(Ch) do
+    begin
+      Idx := Ch[k].Index;
+      if not SettingSame(Idx, SettingValue(Cfg, Idx), SettingValue(Next, Idx)) or
+        (Cfg.FightLogPaused and (SETTINGS_ALLOWED[Idx].Section = 'FightLog')) then
+        Unused := Unused + ', ' + SETTINGS_ALLOWED[Idx].Section + '.' + SETTINGS_ALLOWED[Idx].Key;
+    end;
     if FSettingsLoadedHash <> SettingsHash(NewText) then
       Result := Format('done: %d setting(s) written (the old file: %s), but the game did not load them: /zs_reload',
         [Length(Ch), ExtractFileName(CopyPath)])
+    else if Unused <> '' then
+      Result := Format('done: %d setting(s) written (the old file: %s), but not in use until the wrong line of ' +
+        'settings.ini is corrected (%s): %s', [Length(Ch), ExtractFileName(CopyPath), Cfg.LimitErrors, Copy(Unused, 3, MaxInt)])
     else
       Result := Format('done: %d setting(s) changed and loaded (the old file: %s)', [Length(Ch),
         ExtractFileName(CopyPath)]);

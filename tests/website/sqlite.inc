@@ -19,10 +19,10 @@ function sqlite_column(string $name, string $type): string
     return $name . ' ' . $kind . (preg_match("/DEFAULT ('[^']*'|-?\d+)/", $type, $m) ? ' DEFAULT ' . $m[1] : '');
 }
 
-// the website's tables as community.sql leaves them
-function sqlite_site(): PDO
+// the tables one file of website/tools makes, as it leaves them; a column it adds to a table of another file only when the test made that table
+function sqlite_tables(PDO $pdo, string $file): void
 {
-    $sql = (string) preg_replace('~(^|\s)--.*$~m', '', (string) file_get_contents(dirname(__DIR__, 2) . '/website/tools/community.sql'));
+    $sql = (string) preg_replace('~(^|\s)--.*$~m', '', (string) file_get_contents(dirname(__DIR__, 2) . '/website/tools/' . $file));
     $columns = $keys = [];
     preg_match_all('~CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\) ENGINE~s', $sql, $m, PREG_SET_ORDER);
     foreach ($m as [, $table, $body]) {
@@ -38,15 +38,25 @@ function sqlite_site(): PDO
     foreach (explode("\n", $sql) as $line) {
         if (!preg_match("~ALTER TABLE (\w+) ~", $line, $t)) continue;
         preg_match_all("~ADD COLUMN (\w+) (.*?)(?=, ADD |, MODIFY |$)~", str_replace("''", "'", $line), $m, PREG_SET_ORDER);
-        foreach ($m as $c) $columns[$t[1]][$c[1]] = sqlite_column($c[1], $c[2]);
+        foreach ($m as $c) {
+            if (isset($columns[$t[1]])) $columns[$t[1]][$c[1]] = sqlite_column($c[1], $c[2]);
+            elseif ($pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='{$t[1]}'")->fetchColumn()) $pdo->exec("ALTER TABLE {$t[1]} ADD COLUMN " . sqlite_column($c[1], $c[2]));
+        }
     }
+    foreach ($columns as $table => $list) $pdo->exec("CREATE TABLE $table (" . implode(', ', array_merge(array_values($list), $keys[$table] ?? [])) . ')');
+}
+
+// a database with the tables of community.sql
+function sqlite_site(): PDO
+{
     $class = class_exists('Pdo\Sqlite') ? 'Pdo\Sqlite' : 'PDO';
     $pdo = new $class('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $add = [$pdo, $class === 'PDO' ? 'sqliteCreateFunction' : 'createFunction'];
-    foreach ($columns as $table => $list) $pdo->exec("CREATE TABLE $table (" . implode(', ', array_merge(array_values($list), $keys[$table] ?? [])) . ')');
-    foreach (['UNHEX' => static fn($s) => hex2bin((string) $s), 'GREATEST' => static fn(...$v) => max($v), 'LEAST' => static fn(...$v) => min($v),
+    sqlite_tables($pdo, 'community.sql');
+    foreach (['UNHEX' => static fn($s) => hex2bin((string) $s), 'HEX' => static fn($s) => $s === null ? null : strtoupper(bin2hex((string) $s)), 'LAST_INSERT_ID' => static fn($id) => $id, 'GREATEST' => static fn(...$v) => max($v), 'LEAST' => static fn(...$v) => min($v),
         'IF' => static fn($c, $a, $b) => $c ? $a : $b, 'GET_LOCK' => static fn($name, $wait) => 1, 'RELEASE_LOCK' => static fn($name) => 1,
         'UNIX_TIMESTAMP' => static fn(...$at) => $at ? strtotime((string) $at[0]) : time()] as $name => $does) $add($name, $does);
+    [$pdo, $class === 'PDO' ? 'sqliteCreateCollation' : 'createCollation']('utf8mb4_general_ci', 'strcasecmp');
     return $GLOBALS['sqlite'] = $pdo;
 }
 
@@ -55,7 +65,8 @@ function db(): PDO { return $GLOBALS['sqlite']; }
 function q(string $sql, array $args = []): PDOStatement
 {
     $sql = strtr($sql, [' FOR UPDATE' => '', 'INSERT IGNORE' => 'INSERT OR IGNORE', 'UPDATE IGNORE' => 'UPDATE OR IGNORE']);
-    $sql = (string) preg_replace(['/\bIF\(/', '/COUNT\(DISTINCT (\w+), (\w+)\)/', '/(^|UNION ALL )\(SELECT /'], ['iif(', "COUNT(DISTINCT $1 || '/' || $2)", '$1SELECT * FROM (SELECT '], $sql);
+    $sql = (string) preg_replace(['/\bIF\(/', '/COUNT\(DISTINCT (\w+), (\w+)\)/', '/(^|UNION ALL )\(SELECT /', '/^(DELETE .*) LIMIT \d+$/s'],
+        ['iif(', "COUNT(DISTINCT $1 || '/' || $2)", '$1SELECT * FROM (SELECT ', '$1'], $sql);
     if (str_contains($sql, 'ON DUPLICATE KEY UPDATE')) {
         $sql = (string) preg_replace('/VALUES\((\w+)\)/', 'excluded.$1', str_replace('ON DUPLICATE KEY UPDATE', 'ON CONFLICT DO UPDATE SET', $sql));
     }

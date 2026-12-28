@@ -68,6 +68,14 @@ check(cells($html, 'af-own-0-visits')[0] === '2026-12-11 19:00', 'a page past th
 $small = ['accounts' => [['no' => 1, 'name' => 'A', 'names' => [['N', null, null]], 'visits' => [['2026-12-15 10:00:00', 60, 'PL', 'x']]]], 'keep' => []];
 check(!str_contains(show($small), 'class="pager"') && !str_contains(show($small), 'af_own_range'), 'short lists have no pages');
 
+// the bans of the Steam account: the counts, "not known yet" when Steam never answered, the ones known from before with a
+// word that they may be old; an answer the worker made before its update says only the counts
+$bans = static fn(array $known): string => show(['accounts' => [['no' => 1, 'name' => 'A',
+    'steam' => $known + ['persona' => 'P', 'country' => 'PL', 'created' => '2020-01-01 10:00:00', 'vac' => 1, 'game' => 0, 'days' => 5]]], 'keep' => []]);
+foreach ([['bans' => ''], []] as $known) check(str_contains($bans($known), 'af_own_bans(1|0)</dd>'), 'the bans Steam said');
+check(str_contains($bans(['bans' => 'unknown']), 'af_own_bans_unknown</dd>') && !str_contains($bans(['bans' => 'unknown']), 'af_own_bans('), 'no number where Steam never answered');
+check(str_contains($bans(['bans' => 'old']), 'af_own_bans(1|0) af_own_bans_old</dd>'), 'a ban known from before, perhaps out of date');
+
 // asking again: with an answer shown, the asks left this hour; at the limit, when the next one is possible
 $GLOBALS['ask'] = ['n' => 1, 'wait' => 3000];
 $form = afpub_own_ask_form(str_repeat('a', 64), true);

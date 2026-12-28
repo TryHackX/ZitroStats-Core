@@ -10,18 +10,18 @@
 // is a day of the game server's wall clock (gmdate on the value of the record, never PHP's own time zone).
 declare(strict_types=1);
 
-const AFA_SCHEMA = 1;
+const AFA_SCHEMA = 2;               // what af_archive_upgrade brings an older archive to
 const AFA_RUNNING = 900;            // a visit whose computed end is this close to updated_at is still going on
 const AFA_FUTURE = 600;             // a start later than updated_at by more: the game clock was wrong
 const AFA_FINISHED_MAX = 2678400;   // 31 days: a visit known only finished never fills more of its days
-const AFA_GAP1_SLACK = 600;         // kind 1: the counters of a young account above its visits by more than 10 minutes
+const AFA_GAP1_SLACK = 600;         // the counters of an account above its visits by more than 10 minutes: it played before them
 const AFA_GAP2_SLACK = 300;         // kind 2: the counters grew by more than the archive's seconds plus 5 minutes
 const AFA_HOLES_ACCOUNTS = 3;       // accounts losing visits from the middle of their lists within 24 hours: pause_holes
 const AFA_WINDOW = 86400;
 const AFA_IDENTITY = 86400;         // registered later than the first visit by more: the number is someone else's
 const AFA_QUIET_START = 600;        // no clean-up in the first 10 minutes of the service
 const AFA_CLOCK_MAX = 86400;        // clocks further apart: no clean-up (pause_clock)
-const AFA_CLEAN_SHARE = 0.05;       // the share of a table one clean-up may remove ...
+const AFA_CLEAN_SHARE = 0.05;       // the share of a table one clean-up may remove, more with a short period ...
 const AFA_CLEAN_FLOOR = 10;         // ... but always this many rows (a small archive)
 const AFA_PORTION = 1000;
 const AFA_ACCOUNTS_MIN = 10;        // pause_accounts: more removed accounts within 24 hours than max(10, 2 %)
@@ -204,7 +204,9 @@ function af_archive_marks(AfWork $w, array $meta): void
     $w->astate = [];
     $w->gameNow = null;
     $w->periods = null;
-    if (af_astate($w, 'schema') === 0) af_astate_set($w, 'schema', AFA_SCHEMA);
+    $schema = af_astate($w, 'schema');
+    if ($schema === 0) af_astate_set($w, 'schema', AFA_SCHEMA);
+    elseif ($schema < AFA_SCHEMA) af_archive_upgrade($w);
     af_archive_now($w);
     af_archive_periods($w);
     $seq = (int) ($meta['seq'] ?? 0);
@@ -230,6 +232,27 @@ function af_archive_marks(AfWork $w, array $meta): void
         return;
     }
     if (!af_archive_paused($w, 'pause_source')) af_archive_store_marks($w, $seq, $next, $joined);
+}
+
+// An archive of an earlier version, brought to this one once, from the tables alone: the furthest limit of the clean-up
+// is remembered on its own (visits_gone_upto), before a consent can drop clean_upto, and the first days are looked at
+// again (af_archive_first_flag). The sums follow with af_totals_refresh.
+function af_archive_upgrade(AfWork $w): void
+{
+    $w->dst->beginTransaction();
+    try {
+        $upto = af_astate($w, 'clean_upto');
+        if ($upto > af_astate($w, 'visits_gone_upto')) af_astate_set($w, 'visits_gone_upto', $upto, gmdate('Y-m-d', $upto));
+        $rows = afw_rows($w->dst, 'SELECT d.account_id, x.registered FROM afa_days d JOIN afx_accounts x ON x.id = d.account_id WHERE d.is_first = 1 AND x.registered < d.day');
+        foreach ($rows as $r) af_archive_first_flag($w, (int) $r['account_id'], af_unix((string) $r['registered']));
+        af_astate_set($w, 'schema', AFA_SCHEMA);
+        $w->dst->commit();
+    } catch (Throwable $e) {
+        $w->dst->rollBack();
+        $w->astate = [];
+        $w->staleMarked = [];
+        throw $e;
+    }
 }
 
 function af_archive_marks_joined(AfWork $w): array
@@ -405,6 +428,7 @@ function af_archive_account(AfWork $w, int $id, array $rec, array $row, bool $re
     $grown = 0;
     $holes = 0;
     $first = null;
+    $counted = null;
     foreach ($all as $k => $v) {
         if ($limit !== null && $v['started'] < $limit) continue;
         if ($registered === null || $v['started'] >= $registered - AFA_IDENTITY) $first = $first === null ? $v['started'] : min($first, $v['started']);
@@ -416,6 +440,7 @@ function af_archive_account(AfWork $w, int $id, array $rec, array $row, bool $re
                 'seconds' => $v['seconds'], 'name' => $v['name'], 'computer' => $v['computer'], 'country' => $v['country'],
                 'confidence' => $v['confidence'], 'flags' => $v['flags'], 'servers' => $v['servers'], 'live' => 1, 'first_seen' => $now,
                 'last_seen' => $running ? (string) $row['updated_at'] : null]);
+            if (af_archive_counted($w, $id, $v['started'], $counted)) continue;
             $len = $running ? $v['seconds'] : min($v['seconds'], AFA_FINISHED_MAX);
             $changes[] = ['parts' => af_days_split($v['started'], $v['started'] + $len), 'start' => gmdate('Y-m-d', $v['started']),
                 'servers' => $v['servers'], 'adjusted' => 0];
@@ -495,7 +520,21 @@ function af_archive_account(AfWork $w, int $id, array $rec, array $row, bool $re
             $days[] = '';
         }
     }
-    if ($days) af_archive_first_flag($w, $id);
+    if ($days) af_archive_first_flag($w, $id, $registered);
+}
+
+// Was a visit that comes into the archive counted in its day before? The clean-up removes visits earlier than their days,
+// and a visit still on the list of AntiFake (or in a copy) comes back when the period grows or while the clock is
+// doubtful: its day stands with it and must not grow again. $days: the days of the account that hold visits, read once.
+function af_archive_counted(AfWork $w, int $id, int $started, ?array &$days): bool
+{
+    $gone = af_astate($w, 'visits_gone_upto');
+    if ($started >= $gone) return false;
+    if ($days === null) {
+        $days = [];
+        foreach (afw_rows($w->dst, 'SELECT day FROM afa_days WHERE account_id = ? AND visits > 0 AND day < ?', [$id, gmdate('Y-m-d', $gone)]) as $r) $days[(string) $r['day']] = true;
+    }
+    return isset($days[gmdate('Y-m-d', $started)]);
 }
 
 // kind 2: a gap after a break of the worker; one row a day it starts, the seconds added up
@@ -573,13 +612,19 @@ function af_days_account(AfWork $w, int $id, array $changes): array
     return $changed;
 }
 
-// is_first sits exactly on the earliest day of the account - and only when it has no gap of kind 1; a flag that
-// moves marks both periods
-function af_archive_first_flag(AfWork $w, int $id): void
+// is_first sits exactly on the earliest day of the account - and only when the account was new on it: not with a gap of
+// kind 1, and not when it was registered more than a day earlier and its counters ($registered, time_total) hold more
+// than its stored visits - a player back after a long break, or one whose first days are past the period. An account
+// registered long ago that never played is new with its first visit. A flag that moves marks both periods.
+function af_archive_first_flag(AfWork $w, int $id, ?int $registered): void
 {
     $earliest = afw_val($w->dst, 'SELECT MIN(day) FROM afa_days WHERE account_id = ?', [$id]);
-    $cut = afw_val($w->dst, 'SELECT COUNT(*) FROM afa_gaps WHERE account_id = ? AND kind = 1', [$id]);
-    $want = $earliest === null || (int) $cut > 0 ? null : (string) $earliest;
+    $want = $earliest === null || afw_val($w->dst, 'SELECT 1 FROM afa_gaps WHERE account_id = ? AND kind = 1', [$id]) !== null ? null : (string) $earliest;
+    if ($want !== null && $registered !== null && $registered < (int) af_unix($want . ' 00:00:00') - 86400) {
+        $before = (int) afw_val($w->dst, 'SELECT time_total FROM afa_accounts WHERE account_id = ?', [$id])
+            - (int) afw_val($w->dst, 'SELECT SUM(seconds) FROM afa_visits WHERE account_id = ?', [$id]);
+        if ($before > AFA_GAP1_SLACK) $want = null;
+    }
     $flagged = array_map('strval', array_column(afw_rows($w->dst, 'SELECT day FROM afa_days WHERE account_id = ? AND is_first = 1', [$id]), 'day'));
     foreach ($flagged as $day) {
         if ($day === $want) continue;
@@ -828,6 +873,7 @@ function af_archive_accept_do(AfWork $w, array $plan): void
         af_astate_drop($w, 'cleaned_at');
         af_astate_set($w, 'clean_once', 1);
     }
+    if (isset($plan['reasons']['pause_rows'])) af_astate_set($w, 'clean_once', 1);
     if (isset($plan['reasons']['pause_retention'])) {
         $cv = af_worker_archive_value($w->cfg, 'archive_visit_days');
         $cd = af_worker_archive_value($w->cfg, 'archive_day_days');
@@ -1007,13 +1053,14 @@ function af_archive_live_check(AfWork $w, bool $extra): array
 // The clean-up by age (PLAN.md 3.9 "Retencja"), once a day in portions: visits started before the midnight that ends
 // archive_visit_days, days and gaps before the one of archive_day_days; the sums stay. It does not trust the clock:
 // not in the first 10 minutes, not when the clocks of the worker, the database and the game are more than a day
-// apart, not further than the time since the last clean-up plus 2 days, not more than 5 % of a table - each of
-// these stops it with pause_clock.
+// apart, not further than the time since the last clean-up plus 2 days (pause_clock). Nor more than 5 % of a table at
+// once, or, when that is more, four times the share of a period its limit moved by since the last clean-up (2 days at
+// most): of 30 days one busy Saturday alone is more than 5 % (pause_rows).
 function af_archive_cleanup(AfWork $w, bool $starting = true): array
 {
     $p = af_archive_p($w);
     if ($p['visits'] <= 0) return ['done' => false, 'why' => 'nothing applied'];
-    if (af_archive_paused($w, 'pause_retention', 'pause_clock', 'pause_shorten')) return ['done' => false, 'why' => 'paused'];
+    if (af_archive_paused($w, 'pause_retention', 'pause_clock', 'pause_shorten', 'pause_rows')) return ['done' => false, 'why' => 'paused'];
     if ($starting && $w->now() - $w->started < AFA_QUIET_START) return ['done' => false, 'why' => 'the service has just started'];
     $w->gameNow = null;
     [$dbNow, $dbEpoch] = $w->dbNow();
@@ -1036,17 +1083,22 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
     $dayFrom = gmdate('Y-m-d', $days);
     $count = ['visits' => (int) afw_val($w->dst, 'SELECT COUNT(*) FROM afa_visits WHERE started < ?', [$from]),
         'days' => (int) afw_val($w->dst, 'SELECT COUNT(*) FROM afa_days WHERE day < ?', [$dayFrom])];
+    $rows = [];
     if (!$once) {
+        $moved = af_astate_has($w, 'clean_upto') ? max(0, intdiv($visits - af_astate($w, 'clean_upto'), 86400)) : 0;
         foreach (['visits' => 'afa_visits', 'days' => 'afa_days'] as $k => $t) {
             $all = (int) afw_val($w->dst, "SELECT COUNT(*) FROM $t");
-            if ($count[$k] > max(AFA_CLEAN_FLOOR, (int) ceil($all * AFA_CLEAN_SHARE))) $why[] = "$t: {$count[$k]} of $all rows would go at once";
+            $share = max(AFA_CLEAN_SHARE, 4 * min(2, $moved) / $p[$k]);
+            if ($count[$k] > max(AFA_CLEAN_FLOOR, (int) ceil($all * $share))) $rows[] = "$t: {$count[$k]} of $all rows would go at once";
         }
+        if ($rows && $moved > 2) $rows[] = "the limit moved $moved days since the last clean-up";
     }
-    if ($why) {
-        // 7.11.0 (audit M1, Q-A1): too much at once right after the owner accepted a shorter period is that period, not
-        // the clock - its own hold, saying what the clean-up removes; the second consent stays (PLAN.md 3.9)
-        $key = $clock === 0 && af_astate($w, 'shortened') === 1 ? 'pause_shorten' : 'pause_clock';
-        $note = $key === 'pause_shorten' ? af_archive_shorten_note($count['visits'], gmdate('Y-m-d', $visits), $count['days'], $dayFrom) : implode('; ', $why);
+    if ($why || $rows) {
+        // too much at once right after the owner accepted a shorter period is that period, not the clock - its own hold,
+        // saying what the clean-up removes; the second consent stays (PLAN.md 3.9)
+        $key = $clock === 0 && af_astate($w, 'shortened') === 1 ? 'pause_shorten' : ($why ? 'pause_clock' : 'pause_rows');
+        $note = $key === 'pause_shorten' ? af_archive_shorten_note($count['visits'], gmdate('Y-m-d', $visits), $count['days'], $dayFrom)
+            : implode('; ', array_merge($why, $rows));
         af_archive_pause($w, $key, $note);
         return ['done' => false, 'why' => $note];
     }
@@ -1067,6 +1119,8 @@ function af_archive_cleanup(AfWork $w, bool $starting = true): array
     }
     $gone['gaps'] = afw_exec($w, 'DELETE FROM afa_gaps WHERE to_day < ?', [$dayFrom]);
     af_astate_set($w, 'clean_upto', $visits, gmdate('Y-m-d', $visits));
+    // the furthest of these limits: it never goes back, as clean_upto does after a longer period (af_archive_counted)
+    if ($visits > af_astate($w, 'visits_gone_upto')) af_astate_set($w, 'visits_gone_upto', $visits, gmdate('Y-m-d', $visits));
     af_astate_set($w, 'cleaned_at', $w->now());
     if ($once) af_astate_drop($w, 'clean_once');
     af_astate_drop($w, 'shortened');
@@ -1124,14 +1178,15 @@ function af_archive_after_pass(AfWork $w, bool $caught): void
 
 // The archive's part of --verify (PLAN.md 3.9): every visit of the mirror not older than the archive's period has a
 // live row (and, where the mirror holds the whole list, nothing else is live); the days of an account without an
-// adjusted day, untouched by the clean-up, add up to its visits; the sums agree with the days. Nothing is changed.
+// adjusted day, all of them later than any limit of the clean-up, add up to its visits; the sums agree with the days.
+// Nothing is changed.
 function af_archive_verify(AfWork $w): array
 {
     $out = ['differences' => 0, 'live' => 0, 'day_sums' => 0, 'totals' => 0];
     if (!af_astate_has($w, 'schema')) return $out;
     $p = af_archive_p($w);
     $out['live'] = count(af_archive_live_check($w, true));
-    $dayBound = $p['visits'] > 0 ? gmdate('Y-m-d', af_archive_bound($w, $p['visits']) + 86400) : '0000-00-00';
+    $dayBound = $p['visits'] > 0 ? gmdate('Y-m-d', max(af_archive_bound($w, $p['visits']), af_astate($w, 'visits_gone_upto')) + 86400) : '0000-00-00';
     foreach (afw_rows($w->dst, 'SELECT account_id FROM afa_accounts WHERE hold = 0') as $a) {
         $id = (int) $a['account_id'];
         $d = afw_row($w->dst, 'SELECT SUM(seconds) AS s, MAX(adjusted) AS adj, MIN(day) AS first FROM afa_days WHERE account_id = ?', [$id]);
@@ -1254,6 +1309,7 @@ function af_archive_import_account(AfWork $w, int $id, array $rec, array $row): 
     $changes = [];
     $added = [];        // start => seconds added, for the gaps of kind 2
     $first = null;
+    $counted = null;
     foreach ($all as $v) {
         if ($limit !== null && $v['started'] < $limit) continue;
         $start = gmdate('Y-m-d H:i:s', $v['started']);
@@ -1263,11 +1319,12 @@ function af_archive_import_account(AfWork $w, int $id, array $rec, array $row): 
             afw_insert($w, 'afa_visits', ['account_id' => $id, 'started' => $start, 'address' => $v['address'], 'seconds' => $v['seconds'],
                 'name' => $v['name'], 'computer' => $v['computer'], 'country' => $v['country'], 'confidence' => $v['confidence'],
                 'flags' => $v['flags'], 'servers' => $v['servers'], 'live' => 0, 'first_seen' => $now, 'last_seen' => null]);
+            $out['visits']++;
+            if ($registered === null || $v['started'] >= $registered - AFA_IDENTITY) $first = $first === null ? $v['started'] : min($first, $v['started']);
+            if (af_archive_counted($w, $id, $v['started'], $counted)) continue;
             $changes[] = ['parts' => af_days_split($v['started'], $v['started'] + min($v['seconds'], AFA_FINISHED_MAX)),
                 'start' => gmdate('Y-m-d', $v['started']), 'servers' => $v['servers'], 'adjusted' => 0];
             $added[] = [$v['started'], $v['seconds']];
-            $out['visits']++;
-            if ($registered === null || $v['started'] >= $registered - AFA_IDENTITY) $first = $first === null ? $v['started'] : min($first, $v['started']);
             continue;
         }
         if ((int) $have['live'] === 1) continue;
@@ -1340,6 +1397,6 @@ function af_archive_import_account(AfWork $w, int $id, array $rec, array $row): 
             $out['gaps_changed']++;
         }
     }
-    if ($days || $gapsChanged) af_archive_first_flag($w, $id);
+    if ($days || $gapsChanged) af_archive_first_flag($w, $id, $registered);
     return $out;
 }

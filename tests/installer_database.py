@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +50,7 @@ class UpgradeTest(unittest.TestCase):
                 (target / name).write_bytes(b'old')
             settings = b'[MySQL]\r\nEngine=mysql\r\nServerID=912\r\n'
             (target / 'settings.ini').write_bytes(settings)
+            (target / 'settings.example.ini').write_bytes(b'old template')
             (target / 'data').mkdir()
             (target / 'data/game.journal').write_bytes(b'private')
             cli('upgrade-game', root)
@@ -55,6 +58,8 @@ class UpgradeTest(unittest.TestCase):
             for name in install.GAME_FILES:
                 self.assertEqual((backup / name).read_bytes(), b'old')
                 self.assertEqual((target / name).read_bytes(), (install.ROOT / name).read_bytes())
+            self.assertEqual((backup / 'settings.example.ini').read_bytes(), b'old template')
+            self.assertEqual((target / 'settings.example.ini').read_bytes(), (install.ROOT / 'settings.example.ini').read_bytes())
             self.assertFalse((target / 'main.psb').exists())
             self.assertEqual((backup / 'main.psb').read_bytes(), b'old')
             self.assertEqual((target / 'settings.ini').read_bytes(), settings)
@@ -78,22 +83,179 @@ class UpgradeTest(unittest.TestCase):
             for name in (*install.GAME_FILES, 'main.psb'):
                 self.assertEqual((target / name).read_bytes(), b'original')
 
+    def test_a_locked_template_stops_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'server.ini').touch()
+            target = root / 'scripts/ZitroStats-Core'
+            target.mkdir(parents=True)
+            for name in (*install.GAME_FILES, 'settings.example.ini'):
+                (target / name).write_bytes(b'original')
+            replace = os.replace
+            def fault(src, dst):
+                if dst.name == 'settings.example.ini':
+                    raise PermissionError(13, 'locked file')
+                return replace(src, dst)
+            said = io.StringIO()
+            with patch.object(install.os, 'replace', side_effect=fault), redirect_stdout(said):
+                cli('upgrade-game', root)
+            for name in install.GAME_FILES:
+                self.assertEqual((target / name).read_bytes(), (install.ROOT / name).read_bytes())
+            self.assertEqual((target / 'settings.example.ini').read_bytes(), b'original')
+            self.assertIn('Program files upgraded', said.getvalue())
+            self.assertIn('settings.example.ini could not be renewed (locked file)', said.getvalue())
+
+
+class GameFilesTest(unittest.TestCase):
+    """The game directory without a database."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / 'soldat server'
+        self.root.mkdir()
+        (self.root / 'server.ini').touch()
+        self.target = self.root / 'scripts/ZitroStats-Core'
+
+    def install(self, *options, passwords=(), euid=0, owner=(1001, 1002), chown=None):
+        """Installs as the account euid into a directory of owner; what it prints and the calls of chown."""
+        given = []
+        def note(path, uid, gid, follow_symlinks=True):
+            self.assertFalse(follow_symlinks)
+            given.append((Path(path).relative_to(self.root).as_posix(), uid, gid))
+        said = io.StringIO()
+        with patch.object(install.os, 'geteuid', return_value=euid, create=True), \
+                patch.object(install.os, 'chown', side_effect=chown or note, create=True), \
+                patch.object(install, 'folder_owner', return_value=owner), redirect_stdout(said):
+            cli('game', self.root, '--mode', 'ctf', '--server-id', 1, *options, passwords=passwords)
+        return said.getvalue(), given
+
+    def test_root_gives_the_files_to_the_owner_of_the_server(self):
+        said, given = self.install()
+        self.assertIn('the owner of the server directory', said)
+        self.assertEqual({(uid, gid) for _, uid, gid in given}, {(1001, 1002)})
+        names = {re.sub(r'^scripts/\.zitrostats-[^/]+/install', 'NEW', path) for path, _, _ in given}
+        self.assertEqual(names, {'scripts', 'NEW', *('NEW/' + p.name for p in self.target.iterdir())})
+        self.assertIn('NEW/settings.ini', names)
+
+    def test_a_scripts_directory_that_was_there_stays_as_it_is(self):
+        (self.root / 'scripts').mkdir()
+        self.assertNotIn('scripts', [path for path, _, _ in self.install()[1]])
+
+    def test_before_the_database(self):
+        order = []
+        def refuse(path, uid, gid, follow_symlinks=True):
+            raise PermissionError('not permitted')
+        with patch.object(install, 'prepare_database', side_effect=lambda *a: order.append('database')):
+            with self.assertRaises(PermissionError):
+                self.install('--mirror', '--db-setup', 'create', passwords=['game'], chown=refuse)
+            self.assertEqual((order, self.target.exists()), ([], False))
+            self.install('--mirror', '--db-setup', 'create', passwords=['game'],
+                         chown=lambda *a, **kw: order.append('chown'))
+        self.assertEqual((order[0], order[-1], order.count('database')), ('chown', 'database', 1))
+
+    def test_a_server_directory_of_root(self):
+        said, given = self.install(owner=(0, 0))
+        self.assertEqual(given, [])
+        self.assertIn("sudo chown -R <game account>: '%s'" % self.target, said)
+
+    def test_an_ordinary_account(self):
+        said, given = self.install(euid=1000)
+        self.assertEqual(given, [])
+        self.assertNotIn('chown', said)
+        self.assertNotIn('belong', said)
+
+    def test_template_and_team_balance(self):
+        for mode in ('ctf', 'tw', 'rscs', 'climb', 'mixed'):
+            with self.subTest(mode=mode):
+                said = self.install('--mode', mode)[0]
+                self.assertEqual((self.target / 'settings.example.ini').read_bytes(),
+                                 (install.ROOT / 'settings.example.ini').read_bytes())
+                settings = (self.target / 'settings.ini').read_text('utf-8')
+                self.assertEqual('\n[Balance]\nEnabled = 1\n' in settings, mode not in ('climb', 'mixed'))
+                self.assertIn('settings.example.ini beside settings.ini', said)
+                self.assertIn('ConfirmPassword under [Admin]', said)
+                shutil.rmtree(self.target)
+
+    def test_refused_before_a_password_is_asked(self):
+        with self.assertRaisesRegex(ValueError, '--live requires'):
+            self.install('--mirror', '--live')
+        self.target.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'there already.*upgrade-game'):
+            self.install('--mirror')
+
+
+class MySqlTest(unittest.TestCase):
+    """The automatic setup is for MariaDB: on MySQL it changes nothing and says what to do."""
+
+    def refused(self, *args, passwords):
+        asked = []
+        class Session:
+            def __init__(self, **kw):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *failure):
+                return False
+            def cursor(self):
+                return self
+            def execute(self, sql, values=None):
+                asked.append(sql)
+            def fetchone(self):
+                return '8.4.7', 'root@localhost'
+        driver = (install.argparse.Namespace(MySQLError=ConnectionError), install.argparse.Namespace(MULTI_STATEMENTS=0),
+                  Session, {})
+        with patch.object(install, 'setup_driver', return_value=driver), self.assertRaises(ValueError) as refusal:
+            cli(*args, '--database', 'soldat_one', '--user', 'zs_game', passwords=passwords)
+        self.assertEqual(asked, ['SELECT VERSION(), CURRENT_USER()'])
+        return str(refusal.exception)
+
+    def test_commands_for_the_account_of_the_game(self):
+        user = ("  CREATE USER 'zs_game'@'localhost' IDENTIFIED BY '...';\n"
+                "  GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON `soldat\\_one`.* TO 'zs_game'@'localhost';\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'server.ini').touch()
+            said = self.refused('game', tmp, '--mode', 'ctf', '--server-id', 2, '--mirror', '--db-setup', 'create',
+                                passwords=['the secret', ''])
+            self.assertIn('  CREATE DATABASE `soldat_one` CHARACTER SET utf8mb4;\n' + user, said)
+            self.assertIn('Nothing is installed yet: then run the same install.py game without --db-setup.', said)
+            self.assertNotIn('the secret', said)
+            self.assertFalse((Path(tmp) / 'scripts/ZitroStats-Core').exists())
+        said = self.refused('database', '--role', 'game', '--db-setup', 'existing', passwords=['the secret', ''])
+        self.assertIn(user, said)
+        self.assertNotIn('CREATE DATABASE', said)
+
+    def test_the_account_of_the_website(self):
+        said = self.refused('database', '--role', 'web', '--db-setup', 'existing', passwords=['the secret', ''])
+        self.assertIn('install.py grants', said)
+        self.assertNotIn('CREATE USER', said)
+
 
 class WebFilesTest(unittest.TestCase):
     """The website's files and the optional archive server, without a database (setup.php is not run)."""
 
-    def web(self, root, *options, more=()):
+    def web(self, root, *options, more=(), php='/usr/bin/php'):
+        """php: where the PHP of this machine is found (None: nowhere)."""
         site, state = root / 'site', root / 'state'
         setups, out = [], io.StringIO()
         def setup(command, **kw):
+            self.assertEqual(command[0], php)
             setups.append(json.loads(kw['input']))
             return subprocess.CompletedProcess(command, 0)
         with patch.object(install.subprocess, 'run', side_effect=setup), \
+                patch.object(install.shutil, 'which', return_value=php), \
                 patch('builtins.input', return_value='admin'), redirect_stdout(out):
             cli('web', site, '--server-id', 7, '--server-name', 'Test', '--mode', 'climb', '--data-dir', state,
                 *options, passwords=['database secret', 'panel secret', 'panel secret', *more])
         self.assertEqual(len(setups), 1)
         return site, state, setups[0]['config'], out.getvalue()
+
+    def test_php_is_looked_for_before_the_passwords(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(install, 'secret', side_effect=AssertionError('a password was asked for')), \
+                    self.assertRaisesRegex(ValueError, r'PHP CLI was not found \(php\).*--php'):
+                self.web(Path(tmp), php=None)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertIn('run "/opt/php/bin/php ', self.web(Path(tmp), php='/opt/php/bin/php')[3])
 
     def test_archive_server_off(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,6 +282,7 @@ class WebFilesTest(unittest.TestCase):
             self.assertEqual((site / 'tools/pack_server.py').read_bytes(),
                              (install.ROOT / 'website/tools/pack_server.py').read_bytes())
             self.assertIn('enable --now zitrostats-pack' if os.name == 'posix' else 'pack_server.py', out)
+            self.assertIn('a2enmod rewrite headers proxy proxy_http ' if os.name == 'posix' else 'mod_rewrite, mod_proxy ', out)
 
     def test_archive_server_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -148,16 +311,19 @@ class WebFilesTest(unittest.TestCase):
                     self.web(root / 'worker', '--mail-worker')
                 self.assertFalse((root / 'worker').exists())
                 return
-            with patch.object(install.shutil, 'which', return_value='/usr/bin/php8.4'):
-                site, state, config, out = self.web(root / 'worker', '--mail-worker', '--php-user', 'soldatstats')
+            site, state, config, out = self.web(root / 'worker', '--mail-worker', '--php-user', 'soldatstats',
+                                                php='/usr/bin/php8.4')
             unit = (site / 'tools/zitrostats-mail.service').read_text('utf-8')
             self.assertIn('\nUser=soldatstats\n', unit)
             self.assertIn(f'\nExecStart=/usr/bin/php8.4 {site.as_posix()}/tools/mail-worker.php --loop', unit)
             self.assertIn(f'\nReadWritePaths={state.as_posix()}\n', unit)
             self.assertNotIn('www-data', unit)
             self.assertIn('enable --now zitrostats-mail', out)
-            with patch.object(install.shutil, 'which', return_value='php'), self.assertRaises(ValueError):
-                self.web(root / 'relative', '--mail-worker')
+            # the sandbox of the unit keeps sendmail from the queue: the way out is the SMTP server
+            self.assertIn('NoNewPrivileges=true', unit)
+            self.assertIn('127.0.0.1, port 25', out)
+            with self.assertRaises(ValueError):
+                self.web(root / 'relative', '--mail-worker', php='php')
 
     def test_antifake_files(self):
         """7.10.0 (INS-01, INS-02): the AntiFake files are copied as they are; --antifake-file writes the panel's
@@ -201,17 +367,50 @@ class WebFilesTest(unittest.TestCase):
                 self.assertFalse((root / 'etc' / 'af-worker.json').exists())
                 return
             worker = root / 'etc' / 'af-worker.json'
-            with patch.object(install.shutil, 'which', return_value='/usr/bin/php8.5'):
-                site, state, config, out = self.web(root / 'worker', '--antifake-worker', '--antifake-worker-config', worker,
-                                                    more=['reader secret', 'worker secret'])
-                with self.assertRaises(ValueError):
-                    self.web(root / 'pool', '--antifake-worker', '--antifake-user', 'www-data')
+            site, state, config, out = self.web(root / 'worker', '--antifake-worker', '--antifake-worker-config', worker,
+                                                more=['reader secret', 'worker secret'], php='/usr/bin/php8.5')
+            with self.assertRaises(ValueError):
+                self.web(root / 'pool', '--antifake-worker', '--antifake-user', 'www-data')
             unit = (site / 'tools/zitrostats-antifake.service').read_text('utf-8')
             self.assertIn('\nUser=soldataf\n', unit)
             self.assertIn(f'\nEnvironment=ZS_AF_WORKER_CONFIG={worker.resolve().as_posix()}\n', unit)
             self.assertIn(f'\nExecStart=/usr/bin/php8.5 {site.as_posix()}/tools/antifake-worker.php --loop', unit)
             self.assertEqual(worker.stat().st_mode & 0o777, 0o600)
             self.assertIn('enable --now zitrostats-antifake', out)
+
+    def test_antifake_files_of_a_running_website(self):
+        """install.py antifake writes the files that install.py web would, without the numbers of the servers, and prints
+        what is left: the line of config.php, the rights, the three lines of the unit as the release has them."""
+        for option in ('--antifake-file', '--antifake-worker-config'):
+            with self.subTest(option=option), self.assertRaisesRegex(ValueError, 'outside the website'):
+                cli('antifake', '--db-setup', 'existing', option, install.ROOT / 'website/data/af.json')
+        with tempfile.TemporaryDirectory() as tmp:
+            panel, worker = Path(tmp) / 'etc/antifake.json', Path(tmp) / 'etc/af-worker.json'
+            args = install.argparse.Namespace(host='127.0.0.1', port=3307, af_database='soldat_antifake', database='soldat_stats',
+                                              panel_user='zs_www_af', worker_user='zs_af_worker', reader_user='zs_af_reader')
+            def write(passwords):
+                out = io.StringIO()
+                with patch.object(install.os, 'name', 'posix'), redirect_stdout(out):
+                    install.antifake_site_files(args, panel, worker, passwords)
+                return out.getvalue()
+            out = write({'panel': 'p secret', 'worker': 'w secret', 'reader': 'r secret'})
+            self.assertEqual(out.count(': written.\n'), 2)
+            self.assertNotIn(' secret', out)
+            files = [json.loads(path.read_text('utf-8')) for path in (panel, worker)]
+            self.assertEqual([files[0]['db']['pass'], files[1]['reader']['pass'], files[1]['writer']['pass']], ['p secret', 'r secret', 'w secret'])
+            self.assertEqual([f['servers'] for f in files], [{}, {}])
+            self.assertIn(f"\n  'antifake_file' => '{panel.as_posix()}',\n", out)
+            self.assertIn(f'\n  Environment=ZS_AF_WORKER_CONFIG={worker}\n', out)
+            unit = (install.ROOT / 'website/tools/zitrostats-antifake.service').read_text('utf-8')
+            for line in ('User=', 'ExecStart='):
+                self.assertIn('\n' + re.search(rf'\n  ({line}.*\n)', out)[1], unit)
+            for command in ('chgrp www-data', 'useradd --system', 'chown soldataf:', 'enable --now zitrostats-antifake'):
+                self.assertIn(command, out)
+            if os.name == 'posix':
+                self.assertEqual([path.stat().st_mode & 0o777 for path in (panel, worker)], [0o640, 0o600])
+            before = [path.read_bytes() for path in (panel, worker)]
+            self.assertEqual(write({'panel': 'other', 'worker': 'other', 'reader': 'other'}).count('left as it is.\n'), 2)
+            self.assertEqual([path.read_bytes() for path in (panel, worker)], before)
 
     def test_antifake_worker_settings(self):
         """7.10.0 (INS-02): the worker's settings - both accounts, the periods of the archive (365 and 400 days), the
@@ -261,6 +460,25 @@ class WebsiteGrantsTest(unittest.TestCase):
                 right = sql.index('GRANT EXECUTE ON PROCEDURE `soldat_stats`.zs_web_check_player')
                 self.assertLess(sql.index('PROCEDURE zs_web_check_player('), right)
                 self.assertLess(right, sql.index('CREATE TABLE IF NOT EXISTS zs_web_members'))
+
+
+class SqlFileTest(unittest.TestCase):
+    def test_the_file_says_what_the_screen_says(self):
+        """--output: the same text, UTF-8 without a mark at the beginning and with LF, and the command that applies it"""
+        for command in ('grants', 'antifake-grants'):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temp:
+                shown, said = io.StringIO(), io.StringIO()
+                file = Path(temp) / 'rights of the site.sql'
+                with redirect_stdout(shown):
+                    cli(command)
+                with redirect_stdout(said):
+                    cli(command, '--output', file)
+                data = file.read_bytes()
+                self.assertEqual(data.decode('utf-8'), shown.getvalue())
+                self.assertTrue(data.startswith(b'USE `'))
+                self.assertNotIn(b'\r', data)
+                self.assertIn(f'-e "source {file.as_posix()}"', said.getvalue())
+                self.assertNotIn('GRANT', said.getvalue())
 
 
 class AntiFakeGrantsTest(unittest.TestCase):
@@ -405,6 +623,9 @@ class DatabaseTest(unittest.TestCase):
         with self.connect(self.writer, self.pw) as writer, writer.cursor() as cur:
             with self.assertRaises(self.driver.MySQLError):
                 cur.execute(f'SELECT id FROM `{similar}`.unrelated LIMIT 0')
+        if os.environ.get('ZITRO_TEST_PHP'):
+            self.assertIn('Website setup failed at: tables and grants. ', self.failed_setup(self.writer, self.pw))
+            self.assertIn('Website setup failed at: database connection. ', self.failed_setup(self.writer, 'wrong'))
         self.setup_db('web', 'existing')
         self.setup_db('web', 'existing')
         if os.environ.get('ZITRO_TEST_PHP'):
@@ -453,6 +674,20 @@ class DatabaseTest(unittest.TestCase):
             cur.execute(f"GRANT DROP ON `{scope}`.* TO %s@'localhost'", (self.writer,))
         with self.assertRaisesRegex(ValueError, 'outside the game role'):
             self.setup_db('game', 'existing')
+
+    def failed_setup(self, user, password):
+        """The website is installed over a database that is not ready for it: what its setup says."""
+        run, said = subprocess.run, []
+        def setup(command, **kw):
+            done = run(command, input=kw['input'], capture_output=True)
+            said.append(done.stderr.decode())
+            done.check_returncode()
+        with tempfile.TemporaryDirectory() as tmp, patch('builtins.input', return_value='paneladmin'), \
+                patch.object(install.subprocess, 'run', side_effect=setup), self.assertRaises(subprocess.CalledProcessError):
+            cli('web', Path(tmp) / 'web', '--server-id', 7, '--server-name', 'Test', '--mode', 'climb',
+                '--data-dir', Path(tmp) / 'private', '--port', self.port, '--database', self.id, '--user', user,
+                '--php', os.environ['ZITRO_TEST_PHP'], passwords=(password, 'panel secret', 'panel secret'))
+        return said[0]
 
     def check_start_page(self, site, private):
         """The installed website opens for a guest: a page with its preview and its icon, without a session."""
@@ -533,6 +768,34 @@ class DatabaseTest(unittest.TestCase):
                 cur.execute(f'ALTER TABLE {table} MODIFY {column} ENUM({values}) NOT NULL')
             self.setup_db('web', 'existing')
             self.assertEqual({t: made for t, (made, _) in self.web_tables(cur).items()}, {t: made for t, (made, _) in before.items()})
+
+    def test_sql_from_a_file(self):
+        """The file of --output, applied with the command the guide names: the rights the installer gives by itself"""
+        client = shutil.which('mariadb') or shutil.which('mysql')
+        if not client:
+            self.skipTest('no command line client of the database in PATH')
+
+        def rights(cur):
+            cur.execute("SHOW GRANTS FOR %s@'localhost'", (self.web,))
+            return sorted(re.sub(r" IDENTIFIED BY PASSWORD '[^']*'", '', line) for (line,) in cur.fetchall())
+        with self.db.cursor() as cur, tempfile.TemporaryDirectory() as temp:
+            cur.execute(f'CREATE DATABASE `{self.id}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            cur.execute(f'USE `{self.id}`')
+            for table in ('zs_players', 'zs_maps', 'zs_server', 'zs_climb_decisions'):
+                cur.execute(f'CREATE TABLE {table} (server_id INT)')
+            self.setup_db('web', 'existing')
+            by_installer = rights(cur)
+            self.assertGreater(len(by_installer), 40)
+            cur.execute("DROP USER %s@'localhost'", (self.web,))
+            cur.execute("CREATE USER %s@'localhost' IDENTIFIED BY %s", (self.web, self.pw))
+            self.assertEqual(len(rights(cur)), 1)
+            file = Path(temp) / 'website-grants.sql'
+            cli('grants', '--database', self.id, '--user', self.web, '--output', file)
+            done = subprocess.run([client, '--no-defaults', '-h', '127.0.0.1', '-P', str(self.port), '-u', 'root', '--skip-ssl',
+                                   '-e', f'source {file.as_posix()}'], capture_output=True, text=True,
+                                  env=dict(os.environ, MYSQL_PWD=self.owner))
+            self.assertEqual((done.returncode, 'ERROR' in done.stderr), (0, False), done.stderr)
+            self.assertEqual(rights(cur), by_installer)
 
     def test_server_id_reserved(self):
         """7.7.0 (audit I-02): a ServerID belongs to one installation, even before that one wrote anything; a retry of
@@ -712,6 +975,84 @@ class DatabaseTest(unittest.TestCase):
             setup()
         with self.assertRaisesRegex(ValueError, 'three separate accounts'):
             setup(reader_user=panel)
+
+    @unittest.skipUnless(os.environ.get('ZITRO_TEST_PHP'), 'requires PHP with pdo_mysql')
+    def test_antifake_worker(self):
+        """The background service on a real server. Its table without a column of this version: it stops, names the file to
+        apply and marks no account as failed; the AntiFake branch run again adds the column. A reading connection the
+        server closed is opened again, and the service does not end for it."""
+        af = self.id + '_af'
+        panel, worker, reader = self.id + 'p', self.id + 'k', self.id + 'r'
+        def drop():
+            with self.connect('root', self.owner) as db, db.cursor() as cur:
+                for user in (panel, worker, reader):
+                    cur.execute("DROP USER IF EXISTS %s@'localhost'", (user,))
+                cur.execute(f'DROP DATABASE IF EXISTS `{af}`')
+        self.addCleanup(drop)
+        with self.db.cursor() as cur, tempfile.TemporaryDirectory() as temp:
+            cur.execute(f'CREATE DATABASE `{self.id}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            cur.execute(f'CREATE TABLE `{self.id}`.zs_players (server_id INT NOT NULL, profile_id INT NOT NULL, '
+                        'name VARCHAR(64) NOT NULL, steam_id VARCHAR(40) NULL, site_steam VARCHAR(40) NULL, PRIMARY KEY (server_id, profile_id))')
+            for table in ('zs_maps', 'zs_server'):
+                cur.execute(f'CREATE TABLE `{self.id}`.{table} (server_id INT)')
+            cur.execute(f'CREATE DATABASE `{af}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            cur.execute(f'USE `{af}`')
+            cur.execute('CREATE TABLE af_db_profiles (id INT NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL, steam VARCHAR(32) NULL, '
+                        'computer VARCHAR(32) NULL, address VARCHAR(46) NULL, last_played DATETIME NULL, time_played BIGINT NOT NULL DEFAULT 0, '
+                        'data MEDIUMBLOB NULL, version BIGINT NOT NULL DEFAULT 0, seq BIGINT NOT NULL DEFAULT 0, updated_by INT NOT NULL DEFAULT 0, '
+                        'updated_at DATETIME NULL)')
+            cur.execute('CREATE TABLE af_db_geo (address VARCHAR(46) NOT NULL PRIMARY KEY, data BLOB NULL, looked_up DOUBLE NOT NULL DEFAULT 0, '
+                        'seq BIGINT NOT NULL DEFAULT 0)')
+            cur.execute('CREATE TABLE af_db_verdicts (a INT NOT NULL, b INT NOT NULL, verdict INT NOT NULL, decided DOUBLE NOT NULL DEFAULT 0, '
+                        'decided_by VARCHAR(32) NULL, seq BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (a, b))')
+            cur.execute('CREATE TABLE af_db_meta (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL)')
+            cur.execute("INSERT INTO af_db_meta VALUES ('seq', 5), ('next_profile', 2), ('format', 6), ('joined_1', 1000)")
+            # an account of the library's own fixtures
+            cur.execute("INSERT INTO af_db_profiles (id, name, data, seq, updated_by, updated_at) VALUES (1, 'Player', %s, 5, 1, NOW())",
+                        ((install.ROOT / 'tests/website/fixtures/antifake/profile-full.bin').read_bytes(),))
+            settings = Path(temp) / 'etc' / 'af-worker.json'
+            def setup():
+                cli('antifake', '--port', self.port, '--database', self.id, '--af-database', af, '--panel-user', panel,
+                    '--worker-user', worker, '--reader-user', reader, '--db-setup', 'existing', '--antifake-worker-config', settings,
+                    passwords=['panel secret', 'worker secret', 'reader secret', self.owner])
+            setup()
+            command = [os.environ['ZITRO_TEST_PHP'], str(install.ROOT / 'website/tools/antifake-worker.php'), f'--config={settings}']
+            cur.execute('ALTER TABLE afx_accounts DROP COLUMN bans_unsure')
+            done = subprocess.run([*command, '--once'], capture_output=True, text=True, timeout=60)
+            self.assertEqual((done.returncode, 'tools/antifake.sql' in done.stderr), (1, True), done.stderr)
+            setup()
+            done = subprocess.run([*command, '--once'], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            cur.execute('SELECT id, state, bans_unsure FROM afx_accounts')
+            self.assertEqual(cur.fetchall(), ((1, 0, 0),))
+
+            def state():
+                cur.execute("SELECT name, value FROM afx_state WHERE name IN ('beat', 'src_ok')")
+                return dict(cur.fetchall())
+
+            def readers():
+                cur.execute('SELECT id FROM information_schema.processlist WHERE user = %s', (reader,))
+                return {r[0] for r in cur.fetchall()}
+
+            def wait(what, ready):
+                until = time.monotonic() + 30
+                while not ready():
+                    self.assertIsNone(service.poll(), 'the service ended')
+                    self.assertLess(time.monotonic(), until, what)
+                    time.sleep(0.2)
+            service = subprocess.Popen([*command, '--loop', '--quiet', '--max-seconds=60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                wait('no reading connection', readers)
+                closed = readers()
+                for number in closed:
+                    cur.execute(f'KILL {int(number)}')
+                wait('no new connection', lambda: readers() - closed)
+                cur.execute('SELECT UNIX_TIMESTAMP()')
+                now = cur.fetchone()[0]
+                wait('no pass after it', lambda: state()['beat'] > now and state()['src_ok'] == 1)
+            finally:
+                service.kill()
+                service.wait()
 
     @unittest.skipUnless(os.environ.get('ZITRO_TEST_GAME_DRIVER'), 'optional native DLL host')
     def test_native_migration_and_restart(self):

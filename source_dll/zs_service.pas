@@ -287,7 +287,7 @@ end;
   server of this machine may be sending right now, so only files older than ten minutes go. }
 procedure RemoveStaleTemp;
 const
-  MASKS: array[0..2] of AnsiString = ('zs-mail-*.eml', 'zs-netrc-*.txt', 'zs-curl-*.txt');
+  MASKS: array[0..3] of AnsiString = ('zs-mail-*.eml', 'zs-netrc-*.txt', 'zs-curl-*.txt', 'zs-post-*.json');
 var
   SR: TSearchRec;
   Dir: AnsiString;
@@ -382,7 +382,10 @@ begin
       Sleep(20);
     end;
     Drain;
-    ExitCode := P.ExitStatus;
+    ExitCode := P.ExitCode;
+    { Unix: a program that a signal ended has no exit code, and it is no success }
+    if (ExitCode = 0) and (P.ExitStatus <> 0) then
+      ExitCode := P.ExitStatus;
     Result := True;
   finally
     P.Free;
@@ -709,7 +712,7 @@ const
     'KEY by_time (created)' +
     ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
 
-{ 7.7.0: [Mail] Method = website - the e-mail goes to the outbox of the website (zs_web_mail); the website's mail
+{ [Mail] Method = website - the e-mail goes to the outbox of the website (zs_web_mail); the website's mail
   worker writes it from its kind and values (its sender, templates and language) and sends it. Ok: the row is in
   the outbox - whether the e-mail left the website, Admin -> Mail shows. A job without a kind goes as plain text. }
 procedure TServiceThread.DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
@@ -720,7 +723,7 @@ var
 begin
   if (Trim(M.SqlHost) = '') or (Trim(M.SqlDatabase) = '') then
   begin
-    R.Message := '[Mail] Method = website needs the database of the website ([MySQL] Engine = mirror, or mysql with WebsiteTables = 1)';
+    R.Message := '[Mail] Method = website needs the database of the website ([MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1)';
     Exit;
   end;
   Kind := Job.MailKind;

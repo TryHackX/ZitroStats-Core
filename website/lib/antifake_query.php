@@ -132,13 +132,13 @@ function af_rules(): array
 
 // ---------------- search phrases (PLAN.md 7.2: never in an address) ----------------
 
-// $entry: the value comes from the card of an account ("who else"), not from the admin - the page shows it whole only in
-// the full view (af_search_field, audit AM1-01)
+// $entry: the value comes from the card of an account ("who else"), not from the admin - it is looked for exactly as the
+// index holds it, and the page shows it whole only in the full view (af_search_field)
 function af_search_put(string $q, string $in, int $sim = 75, bool $entry = false): string
 {
     af_guard();
     // a phrase is at most 64 characters; the fields of a place (in 'geo') go as one JSON text
-    $q = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $q)), 0, $in === 'geo' ? 600 : 64);
+    if (!$entry) $q = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $q)), 0, $in === 'geo' ? 600 : 64);
     $now = time();
     $kept = [];
     foreach ((array) ($_SESSION['af_search'] ?? []) as $token => $s) {
@@ -173,16 +173,21 @@ function af_search_kind(string $q): string
 
 // The accounts a phrase finds: id => [rank, kind of the match, the value matched]. Names in the order of the game -
 // the whole name, its start, the start of a word, a part - and "similar" by the likeness of the game (within 2 s, the
-// best 200). $cut: a limit was reached.
-function af_search_ids(string $q, string $in, int $sim, bool &$cut = false): array
+// best 200). $cut: a limit was reached. $entry: the value of an entry (af_search_put), that value alone - not the ones
+// that begin with it or are written a little differently ("Jan" and "Jan " are two names).
+function af_search_ids(string $q, string $in, int $sim, bool &$cut = false, bool $entry = false): array
 {
     af_guard();
     $cut = false;
-    $q = trim($q);
+    if (!$entry) $q = trim($q);
     if ($q === '') return [];
     if ($in === 'all') {
         $kind = af_search_kind($q);
-        if ($kind !== 'name') return af_search_ids($q, $kind, $sim, $cut);
+        if ($kind !== 'name') {
+            $found = af_search_ids($q, $kind, $sim, $cut);
+            // "S4" has the shape of a Steam account and is a name too
+            if ($found || $kind === 'number') return $found;
+        }
         $found = af_search_ids($q, 'names', $sim, $cut);
         foreach (af_search_ids($q, 'computer', $sim, $cut) as $id => $m) $found[$id] = $found[$id] ?? [5, 'computer', $m[2]];
         return $found;
@@ -201,21 +206,24 @@ function af_search_ids(string $q, string $in, int $sim, bool &$cut = false): arr
         }
         return $found;
     }
-    if ($in === 'address' || $in === 'computer') {
-        $kind = $in === 'address' ? AF_KIND_ADDRESS : AF_KIND_COMPUTER;
-        $rows = afq_rows('SELECT account_id, value FROM afx_entries WHERE kind = ? AND value LIKE ? ESCAPE \'!\' ORDER BY last_used DESC LIMIT ' . (AF_SEARCH_MAX + 1),
-            [$kind, afq_like($q) . '%']);
+    if ($entry || $in === 'address' || $in === 'computer') {
+        $kind = ['names' => AF_KIND_NAME, 'computer' => AF_KIND_COMPUTER, 'address' => AF_KIND_ADDRESS][$in];
+        // a whole address is that address, not the longer ones that begin with it; a part of one finds them all
+        $whole = $entry || ($in === 'address' && af_search_kind($q) === 'address');
+        $rows = afq_rows('SELECT account_id, value, is_current FROM afx_entries WHERE kind = ? AND value ' . ($whole ? '= ?' : "LIKE ? ESCAPE '!'")
+            . ' ORDER BY last_used DESC LIMIT ' . (AF_SEARCH_MAX + 1), [$kind, $whole ? $q : afq_like($q) . '%']);
         if (count($rows) > AF_SEARCH_MAX) $cut = true;
         foreach (array_slice($rows, 0, AF_SEARCH_MAX) as $r) {
             $id = (int) $r['account_id'];
             $rank = strcasecmp((string) $r['value'], $q) === 0 ? 0 : 1;
-            if (!isset($found[$id]) || $found[$id][0] > $rank) $found[$id] = [$rank, $in, (string) $r['value']];
+            $what = $in !== 'names' ? $in : ((int) $r['is_current'] === 1 ? 'name' : 'old_name');
+            if (!isset($found[$id]) || $found[$id][0] > $rank) $found[$id] = [$rank, $what, (string) $r['value']];
         }
         return $found;
     }
     $plain = af_name_plain($q);
-    if ($plain === '') return [];
     if ($in === 'similar') {
+        if ($plain === '') return [];
         $t0 = microtime(true);
         $best = [];
         $st = af_db()->prepare('SELECT account_id, value, plain FROM afx_entries WHERE kind = ?');
@@ -237,15 +245,21 @@ function af_search_ids(string $q, string $in, int $sim, bool &$cut = false): arr
         foreach (array_slice($best, 0, AF_SIMILAR_MAX, true) as $id => [$s, $value]) $found[(int) $id] = [100 - $s, 'similar:' . $s, $value];
         return $found;
     }
-    $rows = afq_rows('SELECT account_id, value, plain, is_current FROM afx_entries WHERE kind = ? AND plain LIKE ? ESCAPE \'!\' LIMIT ' . (AF_SEARCH_MAX * 4 + 1),
-        [AF_KIND_NAME, '%' . afq_like($plain) . '%']);
-    if (count($rows) > AF_SEARCH_MAX * 4) $cut = true;
-    foreach ($rows as $r) {
-        $p = (string) $r['plain'];
-        $rank = $p === $plain ? 0 : (str_starts_with($p, $plain) ? 1 : (str_contains(' ' . $p, ' ' . $plain) ? 2 : 3));
-        $id = (int) $r['account_id'];
-        $what = (int) $r['is_current'] === 1 ? 'name' : 'old_name';
-        if (!isset($found[$id]) || $found[$id][0] > $rank || ($found[$id][0] === $rank && $what === 'name')) $found[$id] = [$rank, $what, (string) $r['value']];
+    // the plain form leaves out signs and the letters it does not know ("-_-" and a name in Cyrillic are nothing in it):
+    // such a phrase is looked for as it was typed too
+    $looks = $plain === '' ? [] : [['plain LIKE ?', $plain]];
+    if ($plain === '' || !mb_check_encoding($q, 'ASCII')) $looks[] = ['LOWER(value) LIKE LOWER(?)', mb_strtolower($q, 'UTF-8')];
+    foreach ($looks as [$like, $phrase]) {
+        $rows = afq_rows('SELECT account_id, value, plain, is_current FROM afx_entries WHERE kind = ? AND ' . $like . ' ESCAPE \'!\' LIMIT ' . (AF_SEARCH_MAX * 4 + 1),
+            [AF_KIND_NAME, '%' . afq_like($phrase) . '%']);
+        if (count($rows) > AF_SEARCH_MAX * 4) $cut = true;
+        foreach ($rows as $r) {
+            $p = $phrase === $plain ? (string) $r['plain'] : mb_strtolower((string) $r['value'], 'UTF-8');
+            $rank = $p === $phrase ? 0 : (str_starts_with($p, $phrase) ? 1 : (str_contains(' ' . $p, ' ' . $phrase) ? 2 : 3));
+            $id = (int) $r['account_id'];
+            $what = (int) $r['is_current'] === 1 ? 'name' : 'old_name';
+            if (!isset($found[$id]) || $found[$id][0] > $rank || ($found[$id][0] === $rank && $what === 'name')) $found[$id] = [$rank, $what, (string) $r['value']];
+        }
     }
     if (count($found) > AF_SEARCH_MAX) {
         $cut = true;
@@ -260,7 +274,7 @@ function af_search_ids(string $q, string $in, int $sim, bool &$cut = false): arr
 const AF_PLAYER_ORDER = ['no' => 'a.id', 'name' => 'a.name_plain', 'time' => 'a.time_played', 'logins' => 'a.logins', 'last' => 'a.last_played',
     'names' => 'a.names', 'addresses' => 'a.addresses', 'computers' => 'a.computers'];
 
-// The list of Players: filters (country, last, steam, bans, link, links), a phrase (q, in, sim), a page. Rows of
+// The list of Players: filters (country, last, steam, bans, link, links), a phrase (q, in, sim, entry), a page. Rows of
 // afx_accounts with 'match' (what the phrase found) and 'links' / 'top' (linked accounts and the strongest link).
 function af_find_accounts(array $f, array $order, int $page, int $per = AF_PER_PAGE): array
 {
@@ -270,7 +284,7 @@ function af_find_accounts(array $f, array $order, int $page, int $per = AF_PER_P
     $match = null;
     $cut = false;
     if (($f['q'] ?? '') !== '') {
-        $match = af_search_ids((string) $f['q'], (string) ($f['in'] ?? 'all'), (int) ($f['sim'] ?? 75), $cut);
+        $match = af_search_ids((string) $f['q'], (string) ($f['in'] ?? 'all'), (int) ($f['sim'] ?? 75), $cut, !empty($f['entry']));
         if (!$match) return ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1, 'cut' => $cut, 'per' => $per];
         $where[] = 'a.id IN (' . afq_in(array_keys($match)) . ')';
         $args = array_merge($args, array_keys($match));
@@ -515,14 +529,14 @@ function af_last_visitors(array $f, array $order, int $page, int $per = AF_PER_P
 // ---------------- links of one account, live (WWW-08, PLAN.md 3.7) ----------------
 
 // Every account linked to one account, counted now from the index the way CollectLinks does (a key more accounts share
-// than the limit says nothing, a network: more address entries than the limit; MultiAccountByAddress = 0 drops
-// addresses and networks), scored like LinkScoreOf: other id => bits, score, signals, name_sim, shared_computers,
-// shared_addresses, verdict (afx_verdicts) and the patterns the index holds (afx_links; null when the pair is new).
+// than the limit says nothing; MultiAccountByAddress = 0 drops addresses and networks), scored like LinkScoreOf:
+// other id => bits, score, signals, name_sim, shared_computers, shared_addresses, verdict (afx_verdicts) and the
+// patterns the index holds (afx_links; null when the pair is new).
 function af_links_of(int $id, ?array $rules = null): array
 {
     af_guard();
     $rules = $rules ?? af_rules();
-    $me = afq_row('SELECT id, state, name_plain FROM afx_accounts WHERE id = ?', [$id]);
+    $me = afq_row('SELECT id, state, name, name_plain FROM afx_accounts WHERE id = ?', [$id]);
     if ($me === null || (int) $me['state'] !== 0) return [];
     $pairs = [];
     $kinds = [AF_KIND_COMPUTER => [AF_LINK_COMPUTER, $rules['shared_pc']], AF_KIND_STEAM => [AF_LINK_STEAM, $rules['shared_pc']]];
@@ -551,11 +565,11 @@ function af_links_of(int $id, ?array $rules = null): array
         foreach (array_chunk($nets, 300) as $chunk) {
             $by = [];
             foreach (afq_rows('SELECT plain, account_id FROM afx_entries WHERE kind = ? AND plain IN (' . afq_in($chunk) . ')', array_merge([AF_KIND_ADDRESS], $chunk)) as $r) {
-                $by[(string) $r['plain']][] = (int) $r['account_id'];
+                $by[(string) $r['plain']][(int) $r['account_id']] = (int) $r['account_id'];   // one, however many addresses it has there
             }
             foreach ($by as $ids) {
-                if (count($ids) > $rules['shared']) continue;    // address entries, not accounts
-                foreach (array_unique($ids) as $other) {
+                if (count($ids) > $rules['shared']) continue;
+                foreach ($ids as $other) {
                     if ($other === $id) continue;
                     $pairs[$other] = $pairs[$other] ?? ['bits' => 0, 'pc' => 0, 'ip' => 0];
                     $pairs[$other]['bits'] |= AF_LINK_NETWORK;
@@ -579,7 +593,7 @@ function af_links_of(int $id, ?array $rules = null): array
         if (!isset($others[$other])) continue;
         $bits = $p['bits'];
         if ($bits & AF_LINK_ADDRESS) $bits &= ~AF_LINK_NETWORK;
-        $sim = af_similarity_plain((string) $me['name_plain'], (string) $others[$other]['name_plain']);
+        $sim = af_accounts_similarity($me, $others[$other]);
         [$score, $signals] = af_link_score($bits, true, $sim);
         $out[$other] = ['id' => $other, 'name' => (string) $others[$other]['name'], 'last_played' => $others[$other]['last_played'], 'bits' => $bits,
             'score' => $score, 'signals' => $signals, 'name_sim' => $sim, 'shared_computers' => $p['pc'], 'shared_addresses' => $p['ip'],
@@ -665,11 +679,22 @@ function af_pairs_where(string $tab, array $f): array
         $t = af_ago_dt((int) $f['played']);
         array_push($args, $t, $t);
     }
-    if (($f['text'] ?? '') !== '') {
-        $p = af_name_plain((string) $f['text']);
-        $where[] = "(x.name_plain LIKE ? ESCAPE '!' OR y.name_plain LIKE ? ESCAPE '!')";
-        $like = '%' . afq_like($p) . '%';
-        array_push($args, $like, $like);
+    if (($text = trim((string) ($f['text'] ?? ''))) !== '') {
+        // "#11" is the number of an account, "11" may be one or a part of a name
+        $any = [];
+        if (preg_match('/^#?(\d{1,9})$/D', $text, $m)) {
+            $any[] = 'l.a = ? OR l.b = ?';
+            array_push($args, af_id((int) $m[1]), af_id((int) $m[1]));
+        }
+        if (!$any || $text[0] !== '#') {
+            // signs alone are nothing in the plain form of a name: they are looked for as they were typed
+            $p = af_name_plain($text);
+            $any[] = $p !== '' ? "x.name_plain LIKE ? ESCAPE '!' OR y.name_plain LIKE ? ESCAPE '!'"
+                : "LOWER(x.name) COLLATE utf8mb4_bin LIKE LOWER(?) ESCAPE '!' OR LOWER(y.name) COLLATE utf8mb4_bin LIKE LOWER(?) ESCAPE '!'";
+            $like = '%' . afq_like($p !== '' ? $p : $text) . '%';
+            array_push($args, $like, $like);
+        }
+        $where[] = '(' . implode(' OR ', $any) . ')';
     }
     if (($f['days'] ?? '') === 'never') {
         $where[] = '(l.bits & 3) <> 0 AND l.days_from IS NOT NULL AND l.days_from <= ? AND l.days_both = 0 AND l.days_a >= ? AND l.days_b >= ?';
@@ -821,7 +846,7 @@ function af_pairs_among(array $ids, bool $judged, array $only = []): array
             $k = $a . ':' . $b;
             $v = $verdict[$k] ?? 0;
             if ($v > 0 && !$judged) continue;
-            $sim = af_similarity_plain((string) $acc[$a]['name_plain'], (string) $acc[$b]['name_plain']);
+            $sim = af_accounts_similarity($acc[$a], $acc[$b]);
             $same24 = (bool) array_intersect_key($nets[$a] ?? [], $nets[$b] ?? []);
             $pat = af_pair_patterns($vis[$a], $vis[$b], $today, $vis[$a]['start'], $vis[$b]['start']);
             $suspect = $sim >= 60 || $pat['handovers'] >= 2 || $same24;
@@ -840,7 +865,7 @@ function af_account_hints(int $id): array
 {
     af_guard();
     $t0 = microtime(true);
-    $me = afq_row('SELECT id, name_plain FROM afx_accounts WHERE id = ? AND state = 0', [$id]);
+    $me = afq_row('SELECT id, name, name_plain FROM afx_accounts WHERE id = ? AND state = 0', [$id]);
     if ($me === null) return ['rows' => [], 'cut' => false];
     $skip = af_links_of($id) + [$id => true];
     $cand = [];
@@ -911,7 +936,7 @@ function af_account_hints(int $id): array
             $cut = true;
         }
         $out[] = ['id' => $other, 'name' => (string) $names[$other]['name'], 'last_played' => $names[$other]['last_played'], 'why' => array_keys($why),
-            'name_sim' => $sims[$other] ?? af_similarity_plain($plain, (string) $names[$other]['name_plain']), 'patterns' => $pat];
+            'name_sim' => $sims[$other] ?? af_accounts_similarity($me, $names[$other]), 'patterns' => $pat];
     }
     usort($out, static fn(array $x, array $y): int => count($y['why']) <=> count($x['why']) ?: ($y['patterns']['handovers'] ?? 0) <=> ($x['patterns']['handovers'] ?? 0)
         ?: $y['name_sim'] <=> $x['name_sim'] ?: $x['id'] <=> $y['id']);
@@ -924,21 +949,15 @@ const AF_COHORT_WEEKS = 12;         // the weeks of new accounts in the table of
 const AF_COHORT_MIN = 5;            // a smaller week shows its size, no shares
 const AF_COUNTRY_MIN = 10;          // a country of fewer accounts goes to "other" (IDEA-16)
 
-// the Monday of the week of a day (Y-m-d)
-function af_week_of(string $day): string
-{
-    $t = strtotime($day . ' 00:00:00');
-    return date('Y-m-d', $t - 86400 * ((int) date('N', $t) - 1));
-}
-
 // IDEA-13: the new accounts of the last AF_COHORT_WEEKS weeks by the week of their first day, and how many came back
 // within 1, 7 and 30 days. Only accounts with their whole history (no cut before the archive, not held) whose first day is
-// on or after the day the archive is full from. A share is null while the week is too young for it
+// on or after the day the archive is full from. A share is null while the week is too young for it. The days are the
+// game's, as in the archive
 function af_cohorts(string $fullFrom): array
 {
     af_guard();
-    $today = date('Y-m-d');
-    $from = af_week_of(date('Y-m-d', strtotime($today . ' 00:00:00') - 86400 * 7 * (AF_COHORT_WEEKS - 1)));
+    $today = af_today();
+    $from = af_period_first(2, af_day_add($today, -7 * (AF_COHORT_WEEKS - 1)));
     if ($fullFrom !== '' && $fullFrom > $from) $from = $fullFrom;
     $rows = afq_rows('SELECT f.account_id, f.day, MIN(DATEDIFF(x.day, f.day)) AS back FROM afa_days f '
         . 'LEFT JOIN afa_accounts a ON a.account_id = f.account_id '
@@ -948,7 +967,7 @@ function af_cohorts(string $fullFrom): array
     $weeks = [];
     foreach ($rows as $r) {
         $day = substr((string) $r['day'], 0, 10);
-        $w = af_week_of($day);
+        $w = af_period_first(2, $day);
         $weeks[$w] ??= ['n' => 0, 'last' => $day, 'back' => [1 => 0, 7 => 0, 30 => 0]];
         $weeks[$w]['n']++;
         if ($day > $weeks[$w]['last']) $weeks[$w]['last'] = $day;
@@ -961,7 +980,7 @@ function af_cohorts(string $fullFrom): array
         $share = [];
         // a week counts for D only when its newest first day is D whole days ago (today is not over)
         foreach ([1, 7, 30] as $d) {
-            $ripe = strtotime($c['last'] . ' 00:00:00') + 86400 * ($d + 1) <= strtotime($today . ' 00:00:00');
+            $ripe = af_day_add($c['last'], $d + 1) <= $today;
             $share[$d] = $ripe && $c['n'] >= AF_COHORT_MIN ? $c['back'][$d] / $c['n'] : null;
         }
         $out[] = ['week' => $w, 'n' => $c['n'], 'share' => $share, 'back' => $c['back']];
@@ -978,14 +997,16 @@ function af_quantile(array $sorted, float $q): int
 
 // IDEA-14: the visits of the last 12 weeks by week: how many, the quartiles and the average of their length, the time,
 // and the change of the time against the week before split into its two parts: more (or fewer) visits at the old
-// average, and longer (or shorter) visits: T2 - T1 = (V2 - V1) * A1 + V2 * (A2 - A1). Newest first
+// average, and longer (or shorter) visits: T2 - T1 = (V2 - V1) * A1 + V2 * (A2 - A1). A week that still runs is not
+// compared, nor one with no visits in the week right before it. Newest first
 function af_visit_weeks(int $weeks = 12): array
 {
     af_guard();
-    $from = af_week_of(date('Y-m-d', time() - 86400 * 7 * $weeks));
+    $today = af_today();
+    $from = af_period_first(2, af_day_add($today, -7 * $weeks));
     $by = [];
     foreach (afq_rows('SELECT DATE(started) AS day, seconds FROM afa_visits WHERE started >= ? AND seconds > 0 ORDER BY seconds', [$from . ' 00:00:00']) as $r) {
-        $by[af_week_of(substr((string) $r['day'], 0, 10))][] = (int) $r['seconds'];
+        $by[af_period_first(2, substr((string) $r['day'], 0, 10))][] = (int) $r['seconds'];
     }
     ksort($by);
     $out = [];
@@ -995,8 +1016,8 @@ function af_visit_weeks(int $weeks = 12): array
         $t = array_sum($s);
         $avg = $t / $v;
         $row = ['week' => $w, 'visits' => $v, 'seconds' => $t, 'avg' => $avg, 'q1' => af_quantile($s, .25), 'med' => af_quantile($s, .5), 'q3' => af_quantile($s, .75),
-            'by_count' => null, 'by_length' => null];
-        if ($prev !== null) {
+            'by_count' => null, 'by_length' => null, 'running' => af_period_last(2, $w) >= $today];
+        if ($prev !== null && !$row['running'] && $prev['week'] === af_day_add($w, -7)) {
             $row['by_count'] = ($v - $prev['visits']) * $prev['avg'];
             $row['by_length'] = $v * ($avg - $prev['avg']);
         }
@@ -1277,7 +1298,9 @@ function af_groups(int $page = 1): array
 
 const AF_PERIOD_ORDER = ['period' => 'first_day', 'accounts' => 'accounts', 'new' => 'new_accounts', 'back' => 'back', 'visits' => 'visits', 'seconds' => 'seconds'];
 
-// the table of periods (months, weeks, days) from afa_totals, newest first, 24 a page
+// The table of periods (months, weeks, days) from afa_totals, newest first, 24 a page. avg: the accounts of a day of the
+// period on average, from the sums of its days (an account that plays every day is one account of a month) - over the
+// days the archive saw: of the period that runs up to today, of the first one from its first day.
 function af_days_periods(int $kind, array $order, int $page): array
 {
     af_guard();
@@ -1285,6 +1308,19 @@ function af_days_periods(int $kind, array $order, int $page): array
     [$off, $pages, $page, $per] = paging($total, $page, 24);
     $rows = afq_rows('SELECT first_day, accounts, new_accounts, accounts - new_accounts AS back, visits, seconds, stale FROM afa_totals WHERE kind = ? ORDER BY '
         . table_order_sql($order, AF_PERIOD_ORDER, 'first_day DESC') . ' LIMIT ' . (int) $per . ' OFFSET ' . (int) $off, [$kind]);
+    if ($kind === 1 || !$rows) return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages];
+    $days = $sum = [];
+    foreach ($rows as $r) $days[] = substr((string) $r['first_day'], 0, 10);
+    foreach (afq_rows('SELECT first_day, accounts FROM afa_totals WHERE kind = 1 AND first_day >= ? AND first_day <= ?', [min($days), af_period_last($kind, max($days))]) as $d) {
+        $first = af_period_first($kind, substr((string) $d['first_day'], 0, 10));
+        $sum[$first] = ($sum[$first] ?? 0) + (int) $d['accounts'];
+    }
+    $since = substr((string) afq_val('SELECT MIN(first_day) FROM afa_totals WHERE kind = 1'), 0, 10);
+    foreach ($rows as $i => $r) {
+        $first = $days[$i];
+        $seen = (int) af_unix(min(af_period_last($kind, $first), af_today()) . ' 00:00:00') - (int) af_unix(max($first, $since) . ' 00:00:00');
+        $rows[$i]['avg'] = ($sum[$first] ?? 0) / max(1, $seen / 86400 + 1);
+    }
     return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages];
 }
 
@@ -1343,7 +1379,25 @@ function af_account_day_stats(int $id): array
         'short' => $since !== '' && $since > af_day_add($today, -364)];
 }
 
-// the state of the archive for the System card: afa_state by name, the open pauses, the size of the tables
+const AF_GONE_MAX = 20;             // the removed accounts the System card names
+
+// The accounts removed in the game (empty, or no longer in the source) whose archive waits for the consent on the server:
+// ids, at most one more than the card names; $id: this account alone. Nothing is asked while nothing holds a removal, the
+// worker carries it out itself then. $a: the rows of afa_state
+function af_archive_gone(array $a, int $id = 0): array
+{
+    af_guard();
+    $on = static fn(string $k): bool => (int) ($a[$k]['value'] ?? 0) > 0;
+    // these three hold every removal; without them only a number that looks given anew waits
+    $all = $on('pause_source') || $on('pause_holes') || $on('pause_accounts');
+    if (!$all && !$on('held')) return [];
+    return array_map('intval', array_column(afq_rows('SELECT a.account_id FROM afa_accounts a LEFT JOIN afx_accounts x ON x.id = a.account_id '
+        // an index that is built anew does not hold every account yet
+        . "WHERE (x.id IS NULL OR x.state = 1) AND EXISTS (SELECT 1 FROM afx_state WHERE name = 'full_at' AND value > 0)"
+        . ($all ? '' : ' AND a.hold = 1') . ($id > 0 ? ' AND a.account_id = ' . $id : '') . ' ORDER BY a.account_id LIMIT ' . (AF_GONE_MAX + 1)), 'account_id'));
+}
+
+// the state of the archive for the System card: afa_state by name, the open pauses, the removed accounts that wait
 function af_archive_status(): array
 {
     af_guard();
@@ -1351,13 +1405,13 @@ function af_archive_status(): array
     try {
         foreach (afq_rows('SELECT name, value, note FROM afa_state') as $r) $a[(string) $r['name']] = $r;
     } catch (PDOException $e) {
-        return ['ok' => false, 'state' => [], 'pauses' => []];
+        return ['ok' => false, 'state' => [], 'pauses' => [], 'gone' => []];
     }
     $pauses = [];
     foreach (AF_ARCHIVE_PAUSES as $p) {
         if ((int) ($a[$p]['value'] ?? 0) === 1) $pauses[$p] = (string) ($a[$p]['note'] ?? '');
     }
-    return ['ok' => true, 'state' => $a, 'pauses' => $pauses, 'on' => af_archive_on()];
+    return ['ok' => true, 'state' => $a, 'pauses' => $pauses, 'gone' => af_archive_gone($a), 'on' => af_archive_on()];
 }
 
 // ---------------- the journal and the system (PLAN.md 7.11, 7.12) ----------------

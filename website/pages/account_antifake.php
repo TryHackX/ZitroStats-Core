@@ -148,8 +148,10 @@ function afpub_own_show(array $data): void
         if (is_array($a['place'] ?? null)) $facts[t('af_own_place')] = h(implode(' · ', array_filter(array_map('strval', $a['place']), 'strlen')) ?: '—');
         if (is_array($a['steam'] ?? null)) {
             $st = $a['steam'];
+            $known = (string) ($st['bans'] ?? '');
             $facts[t('af_own_steam')] = h(trim((string) ($st['persona'] ?? '') . ' ' . (string) ($st['country'] ?? '')) . ' · ' . t('af_own_steam_since', (string) ($st['created'] ?? '—'))
-                . ' · ' . t('af_own_bans', (int) ($st['vac'] ?? 0), (int) ($st['game'] ?? 0)));
+                . ' · ' . ($known === 'unknown' ? t('af_own_bans_unknown') : t('af_own_bans', (int) ($st['vac'] ?? 0), (int) ($st['game'] ?? 0)))
+                . ($known === 'old' ? ' ' . t('af_own_bans_old') : ''));
         }
         if ($facts) {
             echo '<dl class="af-dl">';

@@ -153,6 +153,13 @@ begin
         Exit;
       end;
     end;
+    { a password or an address given now would be gone after the restart }
+    if (S > 0) and FReadOnly and (Src <> SRC_CHAT) and (Pos(' ' + StringReplace(LowerCase(W[0]), '/', '', []) + ' ',
+      ' register changepass setemail verifyemail forgotpass resetpass removemypass ') > 0) then
+    begin
+      Say(S, 'Accounts cannot be changed now: the server saves nothing at the moment.', CLR_WARN);
+      Exit;
+    end;
     if (S > 0) and Identity.HandleCommand(S, W, Src = SRC_CHAT) then
       Exit;
     if Admin and IsAdminCommand(W[0]) then
@@ -190,8 +197,19 @@ begin
     NewCfg.SnapshotFile := Cfg.SnapshotFile;
     NewCfg.JournalFile := Cfg.JournalFile;
   end;
+  if NewCfg.MySQLWrong <> '' then
+  begin
+    NotifyAdmins('[ZitroStats] ' + NewCfg.MySQLWrong + ':', CLR_BAD);
+    NotifyAdmins('[ZitroStats] the running settings of [MySQL] stay. Correct it before the next restart.', CLR_BAD);
+    KeepMySQL(Cfg, NewCfg);
+  end;
+  { mysql-primary: the threads of the statistics and of the accounts keep the login they were made with }
+  if (FPrimary <> nil) and ((NewCfg.MySQLUser <> Cfg.MySQLUser) or (NewCfg.MySQLPassword <> Cfg.MySQLPassword) or
+     (NewCfg.MySQLServerPublicKey <> Cfg.MySQLServerPublicKey)) then
+    NotifyAdmins('[ZitroStats] [MySQL] User, Password or ServerPublicKey changed: the statistics use it after a restart.',
+      CLR_WARN);
   { the fights and operations waiting for the fight log are numbered for this server in this database: another
-    server number or database takes a restart (the user and the password may change) }
+    server number or database takes a restart (the copy for the website takes another user and password at once) }
   if Cfg.MySQLEnabled and NewCfg.MySQLEnabled and ((NewCfg.MySQLServerID <> Cfg.MySQLServerID) or
      (NewCfg.MySQLHost <> Cfg.MySQLHost) or (NewCfg.MySQLPort <> Cfg.MySQLPort) or
      (NewCfg.MySQLDatabase <> Cfg.MySQLDatabase)) then
@@ -217,7 +235,7 @@ begin
   ApplyConfig;
   SendIntegrityConfig;
   SendClimbConfig;
-  { TierBase, RankBonus ... may have changed; RankedMaps changes which maps count (7.5.0) }
+  { TierBase, RankBonus ... may have changed; RankedMaps changes which maps count }
   if Cfg.ClimbRankedMarked <> WasMarked then
     ClimbRankedChanged
   else
@@ -230,9 +248,9 @@ begin
   { the first five reach the admins in the game as well; NotifyAdmins also writes the console }
   for k := 0 to Warnings.Count - 1 do
     if k < 5 then
-      NotifyAdmins('[ZitroStats] settings.ini: ' + Warnings[k], CLR_WARN)
+      NotifyAdmins('[ZitroStats] settings.ini: ' + WarningText(Warnings, k), CLR_WARN)
     else
-      WriteServer('[ZitroStats] settings.ini: ' + Warnings[k]);
+      WriteServer('[ZitroStats] settings.ini: ' + WarningText(Warnings, k));
   if Warnings.Count > 5 then
     NotifyAdmins(Format('[ZitroStats] Settings reloaded, %d lines of settings.ini were not used (the server console ' +
       'lists them all).', [Warnings.Count]), CLR_WARN)
@@ -241,6 +259,12 @@ begin
       [Warnings.Count]), CLR_WARN)
   else
     NotifyAdmins('[ZitroStats] Settings reloaded.', CLR_GOOD);
+  if FReadOnly then
+  begin
+    NotifyAdmins('[ZitroStats] Nothing is saved still: ' + LoadMessage, CLR_BAD);
+    if not FLoadFailed then
+      NotifyAdmins('[ZitroStats] The statistics are saved again after a restart of the server.', CLR_BAD);
+  end;
   if Cfg.ClimbEnabled and Cfg.ClimbRankedMarked and (ClimbRankedCount = 0) then
     NotifyAdmins('[ZitroStats] [Climb] RankedMaps = marked, but no map is marked: nobody gets points (/climb_ranked ' +
       '<map> on, or the website: Admin panel - Maps).', CLR_WARN);
@@ -361,7 +385,7 @@ begin
   if (FReadOnly or (Writer = nil)) and
      not ((Kind = OP_RESTORE) and FLoadFailed and (IO <> nil) and (IO.LockError = '')) then
   begin
-    Say(Slot, 'The database is read-only (see the server console), this is disabled.', CLR_BAD);
+    Say(Slot, 'This is disabled, nothing is saved: ' + LoadMessage, CLR_BAD);
     Exit;
   end;
   if Trim(Cfg.AdminConfirmPassword) = '' then
@@ -993,6 +1017,10 @@ begin
       'cannot take its place. Restore the database itself, or start with Engine = local first';
     NotifyAdmins('[ZitroStats] ' + Msg + '; damaged files: move them away and restart, the start reads the database.',
       CLR_BAD);
+    { the shared database knows neither the times nor the runs }
+    if Cfg.ClimbEnabled and (Cfg.MySQLEngine = MYSQL_SHARED) then
+      NotifyAdmins('[ZitroStats] The climb times and runs are in the files only: copy the newest backup to ' +
+        Cfg.SnapshotFile + ' before that restart, or make it with [Database] RestoreOnDamage = 1.', CLR_BAD);
     Exit;
   end;
   Path := StorePath(BackupDir, ExtractFileName(FileName));
@@ -1006,6 +1034,8 @@ begin
     St.Server.NextProfileID := Max(St.Server.NextProfileID, DB.Server.NextProfileID);
     St.Server.NextMapID := Max(St.Server.NextMapID, DB.Server.NextMapID);
     St.Server.ClimbNextRun := Max(St.Server.ClimbNextRun, Max(DB.Server.ClimbNextRun, DB.Climb.NextRunId));
+    if FLoadFailed then
+      SkipNumbers(St.Server);
     { a snapshot of the state before the restore is dropped (an automatic backup comes again) }
     if (Writer <> nil) and DB.SnapshotActive then
     begin
@@ -1061,12 +1091,15 @@ begin
   { a restore is the way out of read-only after a damaged database }
   if FReadOnly and FLoadFailed and (IO <> nil) and (IO.LockError = '') and (FPrimary = nil) then
   begin
-    ArchiveDamagedFiles;
+    ArchiveDamagedFiles(Path);
     if Writer = nil then
-      Writer := TStoreWriter.Create(IO, FMaxGen);
+      Writer := TStoreWriter.Create(IO, Max(Int64(FLoadInfo.MaxGen), Int64(Info.SnapshotGen)));
+    { the raised numbers go into the journal, before the snapshot }
+    DB.TouchServer;
     FReadOnly := False;
     FLoadFailed := False;
     LoadMessage := 'restored from backup ' + ExtractFileName(Path);
+    NoteNotSaved;
   end;
   { local: the restored state goes to the IO thread whole, as one snapshot, before anything else of
     it is written (the players online are counted on it below, their changes go into the journal after
@@ -1080,7 +1113,7 @@ begin
     begin
       while not DB.ContinueSnapshot(Writer, MaxInt) do ;
       Writer.CommitSnapshot(FSnapTag, FSnapBackupPath);
-      { 7.7.0: RunPendingOp leaves the website's answer to PollResults, which hears whether it was saved }
+      { RunPendingOp leaves the website's answer to PollResults, which hears whether it was saved }
       FRestoreSaving := True;
     end;
   end;
@@ -1095,6 +1128,8 @@ begin
     Match.MapIndex := DB.FindMap(Match.MapName, True);
   { RunPendingOp tells the admins }
   Msg := Format('restored %d accounts from %s', [DB.LiveProfiles, ExtractFileName(Path)]);
+  if Info.BadRecords > 0 then
+    Msg := Msg + Format(' (%d damaged record(s) of it were left out)', [Info.BadRecords]);
   Result := True;
 end;
 
@@ -1209,12 +1244,12 @@ begin
       Say(Slot, '[ZitroStats] Writing the changes...', CLR_HINT);
     end
     else
-      Say(Slot, '[ZitroStats] The database is read-only, nothing is written.', CLR_BAD);
+      Say(Slot, '[ZitroStats] Nothing is saved: ' + LoadMessage, CLR_BAD);
   end
   else if Cmd = 'zs_backup' then
   begin
     if (Writer = nil) or FReadOnly then
-      Say(Slot, '[ZitroStats] The database is read-only, no backup can be written.', CLR_BAD)
+      Say(Slot, '[ZitroStats] No backup can be written, nothing is saved: ' + LoadMessage, CLR_BAD)
     else if SnapshotBusy then
       Say(Slot, '[ZitroStats] A save is already running, try again in a moment.', CLR_WARN)
     else
@@ -1404,7 +1439,7 @@ begin
           CLR_HINT);
       end
       else if FReadOnly or (Writer = nil) then
-        Say(Slot, 'The database is read-only (see the server console), nothing is changed.', CLR_BAD)
+        Say(Slot, 'Nothing is changed, because nothing is saved: ' + LoadMessage, CLR_BAD)
       else if Pending.WaitingBackup then
         Say(Slot, 'Another operation is running, wait until it finishes.', CLR_WARN)
       else if (Pending.Kind <> OP_NONE) and (MonoMs <= Pending.Expires) then
@@ -1520,10 +1555,22 @@ begin
     if (DB.Server.ScoreFixes > 0) or (DB.Server.VoidedCaptures > 0) then
       Say(Slot, Format('score guard: %d point(s) taken back, %d capture(s) of them (integrity.log)',
         [DB.Server.ScoreFixes, DB.Server.VoidedCaptures]), CLR_HINT);
-    if LoadMessage <> '' then
+    if FReadOnly then
+      Say(Slot, 'NOTHING IS SAVED: ' + LoadMessage, CLR_BAD)
+    else if LoadMessage <> '' then
       Say(Slot, 'load: ' + LoadMessage, CLR_WARN);
     if SqlState <> nil then
       Say(Slot, SqlStatusText(Self), CLR_HINT);
+    { not the same as nothing saved: the changes are on the disk }
+    if FPrimary <> nil then
+      if FPrimary.Status <> '' then
+      begin
+        Say(Slot, Format('the database does not answer now, %d change(s) wait on the disk until it does:',
+          [FPrimary.Waiting]), CLR_WARN);
+        Say(Slot, FPrimary.Status, CLR_WARN);
+      end
+      else
+        Say(Slot, Format('mysql-primary: the changes reach the database, %d on the way', [FPrimary.Waiting]), CLR_HINT);
     if Identity.DirectoryError <> '' then
       Say(Slot, 'the shared accounts do not answer: ' + Identity.DirectoryError, CLR_WARN);
     { the fight log, when [FightLog] is on in the file }
@@ -1676,7 +1723,7 @@ begin
     else
       Say(Slot, Text, CLR_GOOD);
     { passwords are offered only to players without Steam }
-    if not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
+    if not FReadOnly and not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
       Say(Slot, 'Your stats belong to this computer. Protect them with a password: /register', CLR_HINT);
   end;
   VisitTell(Slot);

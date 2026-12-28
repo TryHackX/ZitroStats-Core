@@ -169,6 +169,16 @@ begin
       Exit(True);
 end;
 
+function SeenCount(const Part: AnsiString): LongInt;
+var
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 0 to Console.Count - 1 do
+    if Pos(Part, Console[k]) > 0 then
+      Inc(Result);
+end;
+
 function HasName(const Names: TStringArray; const Name: AnsiString): Boolean;
 var
   k: LongInt;
@@ -323,6 +333,37 @@ begin
   Ev.S1 := Text;
   Ev.I[0] := SRC_CHAT;
   Ev.I[1] := Admin;
+  Push(Ev);
+end;
+
+{ what ZS_Frame tells when the state of its reading changes: 2 = the soldiers are read from the server's memory }
+procedure Bridge(State: LongInt);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeBridge);
+  Ev.I[0] := State;
+  Push(Ev);
+end;
+
+{ tunnel A of a set moves a climber in this tick; the server saw him at its exit three ticks later }
+procedure TeleA(Slot, SetId: LongInt);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeClimb);
+  Ev.Slot := Slot;
+  Ev.I[0] := CL_TELE;
+  Ev.I[1] := 1;
+  Ev.I[2] := SetId;
+  Ev.I[3] := 30;
+  Push(Ev);
+  Ev.I[0] := CL_TELE_DONE;
+  Ev.I[2] := 0;
+  Ev.I[3] := TE_CONFIRMED;
+  Ev.I[4] := 3;
+  Ev.I[6] := SetId;
+  Ev.I[7] := CurTick;
   Push(Ev);
 end;
 
@@ -2799,6 +2840,82 @@ begin
   LeaveCriticalSection(Engine.StateLock);
 end;
 
+{ [Climb] RecordReplays = 0 beside the live picture of the website, and a server whose memory is not read }
+procedure TestNoReplaysNoReads;
+var
+  OldPush: TClimbPush;
+  OldMax, k: LongInt;
+  A: PClimbTime;
+
+  procedure Finish(Ticks: LongInt);
+  begin
+    Inc(CurTick, 120);
+    Climb(1, CL_START);
+    Inc(CurTick, Ticks);
+    Cap(1);
+    Settle;
+    ClimbLiveTick(CurTick + 1);
+  end;
+
+  procedure Config(Replays: Boolean);
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    Engine.Cfg.ClimbRecordReplays := Replays;
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+
+begin
+  MapAfter('tape_one');
+  Spawn(1);
+  Settle;
+  OldPush := ClimbPush;
+  OldMax := ClimbTapeMax;
+  ClimbPush := @CollectLive;
+  { WebLiveMotion keeps the last second of every climber }
+  ClimbTapeMax := 60;
+  ClimbLiveTick(CurTick);
+  LiveEv := nil;
+  Config(False);
+  Finish(1500);
+  A := TimeOf('S2901', 'tape_one');
+  Check('RecordReplays = 0: the last second is no replay, nobody asks for it', (A <> nil) and (A^.BestTicks = 1500) and
+    (LiveCount(CL_TAPE) = 0));
+  Config(True);
+  Finish(1400);
+  Check('RecordReplays = 1: the run is asked for its replay', LiveCount(CL_TAPE) = 1);
+  ClimbPush := OldPush;
+  ClimbTapeMax := OldMax;
+  LiveEv := nil;
+
+  Inc(CurTick, 120);
+  Cap(1);
+  Settle;
+  Check('a capture without a run', Seen('your run was not timed (it did not start after your last spawn)'));
+  Bridge(0);
+  Settle;
+  Console.Clear;
+  Cap(1);
+  Settle;
+  Check('without the reading of the memory: not the player''s fault', Seen('runs are not timed here') and
+    not Seen('Press R') and not Seen('last spawn'));
+  for k := 1 to 9 do
+  begin
+    Inc(CurTick, 60);
+    TickEv(False);
+  end;
+  Settle;
+  Check('... the console waits for the reading ten seconds', not Seen('They need [Bridges] MemoryReads = 1'));
+  for k := 1 to 12 do
+  begin
+    Inc(CurTick, 60);
+    TickEv(False);
+  end;
+  Settle;
+  Check('... and says once what a climb server needs', SeenCount('They need [Bridges] MemoryReads = 1') = 1);
+  Bridge(2);
+  Settle;
+end;
+
 { the replays of the runs (ReplayKeepDays) and the ghost whose bot is gone }
 procedure TestReplayFiles;
 var
@@ -3531,8 +3648,112 @@ begin
   Pushed := 0; Engine.Start;
   Check('server restart reloads policy and protection',WaitReady and (Engine.ClimbReviewPolicy='top3') and
     (Engine.ClimbProtectionTicks=1));
+  Bridge(2);
   Engine.Cfg.ClimbReviewSource := 2;
   Check('return to settings.ini policy',Decide(0,'policy','legacy:0') and (Engine.ClimbReviewPolicy='legacy'));
+end;
+
+{ a server that saves nothing (here: a typo in [MySQL]) forgets with the restart what it plays and deletes now, so
+  every file stays as it is. The same day on a server that saves shows that there was something to do }
+procedure TestNothingSaved(const Root: AnsiString);
+const
+  OLD_DEMO = '2026-01-02_10-00-00_old_map.sdm';
+var
+  Before, After: TStringList;
+  Gone, Mine: LongInt;
+  Replay: AnsiString;
+
+  { every file of the server but its logs, the settings and the lock: size and time }
+  procedure Files(const Dir: AnsiString; Into: TStrings);
+  var
+    SR: TSearchRec;
+  begin
+    if FindFirst(Dir + '*', faAnyFile, SR) = 0 then
+    try
+      repeat
+        if (SR.Name = '.') or (SR.Name = '..') or (SR.Name = 'logs') or (SR.Name = 'script') or (SR.Name = 'zitrostats.lock') then
+          Continue;
+        if (SR.Attr and faDirectory) <> 0 then
+          Files(Dir + SR.Name + PathDelim, Into)
+        else
+          Into.Add(Format('%s %d %d', [Dir + SR.Name, SR.Size, SR.Time]));
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+  end;
+
+  procedure Day(const Store: AnsiString);
+  var
+    Ev: TZSEvent;
+    k: LongInt;
+    T0: Int64;
+  begin
+    WriteFileAtomic(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MySQL]'#10'Engine = ' + Store +
+      #10'[Climb]'#10'Enabled = 1'#10'LinkServerDemos = 1'#10'DemoKeepDays = 1'#10'[Ranking]'#10'MinHumansForStats = 1'#10, False);
+    Engine := TZSEngine.Create(Root + PathDelim + 'script');
+    Pushed := 0;
+    Engine.Start;
+    WaitReady;
+    Bridge(2);
+    CurTick := 200000;
+    MapAfter('quiet_one');
+    Join(1, 'Vera', 'S3201', TEAM_ALPHA);
+    Spawn(1);
+    Settle;
+    Gone := 0;
+    for k := 1 to Engine.DB.Climb.NextRunId - 1 do
+      if (Engine.DB.Climb.Run(k) <> nil) and FileExists(Engine.ClimbReplayFile(k)) then
+        Gone := k;
+    Replay := Engine.ClimbReplayFile(Gone);
+    Ev := NewEvent(zeCommand);
+    Ev.S1 := Format('/climb_delrun %d yes', [Gone]);
+    Ev.I[0] := SRC_CONSOLE;
+    Ev.I[1] := 1;
+    Push(Ev);
+    Inc(CurTick, 100);
+    Climb(1, CL_START);
+    Inc(CurTick, 900);
+    Cap(1);
+    Settle;
+    Mine := Engine.DB.Climb.NextRunId - 1;
+    Ev := NewEvent(zeClimb);
+    Ev.I[0] := CL_TAPE;
+    Ev.I[1] := Mine;
+    Ev.S1 := FramesText(900, CurTick - 900, -1, 0);
+    Push(Ev);
+    MapAfter('quiet_two');
+    Settle;
+    T0 := MonoMs;
+    while not Engine.IO.Idle and (MonoMs - T0 < 10000) do
+      Sleep(5);
+  end;
+
+begin
+  Before := TStringList.Create;
+  After := TStringList.Create;
+  try
+    ForceDirectories(Root + PathDelim + 'demos');
+    WriteFileAtomic(Root + PathDelim + 'demos' + PathDelim + OLD_DEMO, 'demo', False);
+    FileSetDate(Root + PathDelim + 'demos' + PathDelim + OLD_DEMO, DateTimeToFileDate(Now - 40));
+    Files(Root + PathDelim, Before);
+    Day('mysqll');
+    Check('nothing is saved: a run is played and one is deleted all the same', Engine.IsReadOnly and (Gone > 0) and
+      (Engine.DB.Climb.Run(Gone) = nil) and (Engine.DB.Climb.Run(Mine) <> nil) and not Engine.DB.Climb.Run(Mine)^.Replay);
+    Engine.Free;
+    Files(Root + PathDelim, After);
+    Check('... and every file is as it was', (Before.Count > 5) and (After.Text = Before.Text));
+    if After.Text <> Before.Text then
+      WriteLn('       before:', LineEnding, Before.Text, '       after:', LineEnding, After.Text);
+    Day('local');
+    Check('on a server that saves the replay of the deleted run and the old demo go, the new replay comes',
+      not Engine.IsReadOnly and (Engine.DB.Climb.Run(Gone) = nil) and not FileExists(Replay) and
+      not FileExists(Root + PathDelim + 'demos' + PathDelim + OLD_DEMO) and FileExists(Engine.ClimbReplayFile(Mine)));
+    Engine.Free;
+  finally
+    Before.Free;
+    After.Free;
+  end;
 end;
 
 { 7.9.0, the review of the fixes of the audit of the commands: the record of today in the daily history of the server
@@ -4441,6 +4662,7 @@ var
   IdA, IdB, IdD, IdE: LongInt;
   Bonus: Boolean;
   TapeEv: TZSEvent;
+  BadWas: AnsiString;
   JsonText: AnsiString;
   OldTier, OldType, OldMin, OldFlags: LongInt;
   RkRec: PClimbTime;
@@ -4507,6 +4729,7 @@ begin
   Engine := TZSEngine.Create(Root + PathDelim + 'script');
   Engine.Start;
   Check('engine ready and writable', WaitReady and not Engine.IsReadOnly);
+  Bridge(2);
   Check('[Climb] read: on, the balance off, the score guard takes no capture without opponents',
     Engine.Cfg.ClimbEnabled and not Engine.Cfg.BalanceEnabled and (Engine.Cfg.IntegrityMinOpponents = 0));
   Check('a climber joining Bravo is sent to Alpha, a spectator stays',
@@ -5747,6 +5970,8 @@ begin
   end;
   CurTick := 97000;
   Climb(2, CL_START);
+  CurTick := 97030;
+  TeleA(2, 3);
   CurTick := 97060;
   ClimbAtInfo(2, CL_ZONE, 0);
   Settle;
@@ -5768,6 +5993,9 @@ begin
     RunB := Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId - 1);
     Check('capture after reload keeps the original start and passed checkpoint',
       (RunB <> nil) and (RunB^.Ticks = 600) and (Length(RunB^.Splits) = 1) and (RunB^.Splits[0] = 60));
+    Check('and its official teleport, the reason of a jump on its tape',
+      (RunB <> nil) and (RunB^.Teles = 1) and (RunB^.Pads = 0) and (RunB^.TeleSet = 3) and
+      (RunB^.TeleEvents = '30,t,A,3,0,30,3'));
     k := 0;
     DemoRev := 0;
     if RunB <> nil then
@@ -6036,6 +6264,25 @@ begin
   { 7.13.0: tunnel A of set #5 takes Bob from 2600,-700 to 3000,-700; the step of the tape it explains is no jump,
     the run keeps its event; an event of a set the file does not hold explains nothing }
   MapAfter('tele_one'); Spawn(2); Settle;
+  { what a crash leaves of the file (nothing, or zeros) asks for the decisions of the website again; a file that keeps
+    nothing on purpose, and one of an older version, do not }
+  for T := 0 to 3 do
+  begin
+    case T of
+      0: WriteFileAtomic(Engine.TeleFile, '');
+      1: WriteFileAtomic(Engine.TeleFile, StringOfChar(#0, 300));
+      2: WriteFileAtomic(Engine.TeleFile, '#teles'#10);
+      3: WriteFileAtomic(Engine.TeleFile, 'off'#9'tele_two'#10);
+    end;
+    EnterCriticalSection(Engine.StateLock);
+    Engine.TeleTakeRebuild;
+    LeaveCriticalSection(Engine.StateLock);
+    Console.Clear; Cmd(1,'/tele_reload',1); Settle;
+    EnterCriticalSection(Engine.StateLock);
+    Check(Format('climb-teles.txt after a crash or on purpose without a set (%d)', [T]),
+      (Engine.TeleTakeRebuild = (T < 2)) and (Seen('cannot be read') = (T = 1)));
+    LeaveCriticalSection(Engine.StateLock);
+  end;
   with TStringList.Create do
   try
     Add('set'#9'tele_one'#9'5'#9#9'v2;5;;T,A,a,a,10,10,c,2600,-700,20,3000,-700');
@@ -6045,7 +6292,17 @@ begin
   end;
   Console.Clear; Cmd(1,'/tele_reload',1); Settle;
   Check('/tele_reload reads the file and puts the set on the map',
-    Seen('climb-teles.txt read again: 1 sets') and Seen('[Tele] tele_one: set #5, 1 tunnels, 0 pads'));
+    Seen('climb-teles.txt read again: 1 versions of 1 maps.') and Seen('[Tele] tele_one: set #5, 1 tunnels, 0 pads'));
+  { the server does not read the soldiers: the objects cannot work }
+  Bridge(0); Settle;
+  Console.Clear; Cmd(2,'!tplist'); Settle;
+  Check('!tplist without the reading of the memory says why nothing works',
+    Seen('The tele objects do not work here: the server cannot read') and not Seen('A:IN'));
+  Console.Clear; Cmd(1,'/tele_on',1); Settle;
+  Check('/tele_on says it as well', Seen('are on (set #5). The tele objects do not work here'));
+  Bridge(2); Settle;
+  Console.Clear; Cmd(1,'/tele_on',1); Settle;
+  Check('... and not when it is read', Seen('are on (set #5).') and not Seen('do not work here'));
   Console.Clear; Cmd(2,'!tplist'); Settle;
   Check('!tplist: the tunnel of the map', Seen('Tele on tele_one, set #5: 1 tunnel, 0 pads') and Seen('A:IN'));
   { 7.13.0 (the owner's trial): a point takes two layers - its dot (scale 0.3, its middle on the point, as the
@@ -6102,6 +6359,67 @@ begin
   end;
   Check('the server data counts the teleports', Pos('"tunnels": {"events": 2, "confirmed": 2, "confirm_sum": 6',
     Engine.TeleJson) > 0);
+  { a run belongs to the set it started with (5), whatever happens to the objects meanwhile: 0 - switched off, 1 -
+    started while they were off and used one that came back, 2 - started while they were off, 3 - another set }
+  for T := 0 to 3 do
+  begin
+    if T = 2 then
+      Cmd(1, '/tele_off', 1);
+    CurTick := 170200 + T * 2200;
+    Climb(2, CL_START);
+    Inc(CurTick, 500);
+    case T of
+      0: Cmd(1, '/tele_off', 1);
+      1:
+        begin
+          Cmd(1, '/tele_on', 1);
+          TeleA(2, 5);
+        end;
+      2: Cmd(1, '/tele_on', 1);
+      3:
+        begin
+          Settle;
+          while not Engine.IO.Idle do
+            Sleep(5);
+          WriteFileAtomic(Engine.TeleFile, 'set'#9'tele_one'#9'5'#9#9'v2;5;;T,A,a,a,10,10,c,2600,-700,20,3000,-700'#10 +
+            'set'#9'tele_one'#9'7'#9#9'v2;7;;T,B,a,a,10,10,c,2600,-700,20,3000,-700'#10);
+          Cmd(1, '/tele_reload', 1);
+        end;
+    end;
+    CurTick := 172200 + T * 2200; Cap(2); Settle;
+    EnterCriticalSection(Engine.StateLock);
+    try
+      RunA := Engine.DB.Climb.Run(Engine.DB.Climb.NextRunId - 1);
+      Check(Format('the set of a run is the one it started with (%d)', [T]), (RunA <> nil) and (RunA^.Ticks = 2000) and
+        (RunA^.TeleSet = 5 * Ord(T <> 2)) and (RunA^.Teles = Ord(T = 1)));
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+  { a line written by hand with a mistake: told, and kept before the file is written again }
+  WriteFileAtomic(Engine.TeleFile, '#teles'#10'set'#9'tele_one'#9'5'#9#9'v2;5;;T,A,a,a,10,10,c,2600,-700,20,3000,-700'#10 +
+    'set'#9'tele_one'#9'8'#9#9'v2;8;;P,P123,a,a,10,s,90,60,c,300,0,20'#10);
+  Console.Clear; Cmd(1, '/tele_reload', 1); Settle;
+  Check('/tele_reload names a line it cannot read',
+    Seen('1 versions of 1 maps, 1 line(s) left out (line 3: name P123).') and
+    Seen('[Tele] climb-teles.txt: 1 line(s) left out, line 3: name P123'));
+  Cmd(1, '/tele_on', 1); Settle;
+  while not Engine.IO.Idle do
+    Sleep(5);
+  Check('... and the file with it is kept as climb-teles.txt.bad', ReadWholeFile(Engine.TeleFile, BadWas) and
+    (Pos('P123', BadWas) = 0) and ReadWholeFile(Engine.TeleFile + '.bad', BadWas) and (Pos('P123', BadWas) > 0));
+  { what the one before in a slot asked for is not the next one's }
+  Engine.Cfg.ClimbTeleCmdSeconds := 5;
+  Cmd(2, '!showtele');
+  TapeEv := NewEvent(zeLeave); TapeEv.Slot := 2;
+  Push(TapeEv);
+  Join(2, 'Cleo', 'S2097', TEAM_ALPHA); Spawn(2); Settle;
+  Console.Clear; Cmd(2, '!showtele'); Settle;
+  Check('a new player in a slot sees the tele points at once', Seen('The tele objects of tele_one for 30 s') and
+    not Seen('The tele points are hidden') and not Seen('Please wait'));
+  Push(TapeEv);
+  Join(2, 'Bob', 'S2002', TEAM_ALPHA); Spawn(2); Settle;
+  Engine.Cfg.ClimbTeleCmdSeconds := 0;
   { a start above the ground: the ticks of the fall are in the time of the run, and its replay begins with them.
     Here he falls a pixel a tick and presses a key 40 ticks after he was 5 pixels off his place }
   MapAfter('start_fall'); Spawn(1); Settle;
@@ -6202,10 +6520,12 @@ begin
   TestWebReviewPolicy(Root);
   TestClimbWords;
   TestNewcomer;
+  TestNoReplaysNoReads;
   TestDecidedRuns;
   TestReplayFiles;
   TestRemovedClimbers;
   Engine.Free;
+  TestNothingSaved(Root);
   Console.Free;
 
   if Failures > 0 then

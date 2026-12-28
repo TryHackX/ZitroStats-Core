@@ -30,6 +30,10 @@ $GLOBALS['options']['provider'] = 'turnstile';
 captcha_force('player');
 check(end($GLOBALS['policies']) === ' https://challenges.cloudflare.com', 'a player login allows the provider of its widget too');
 check(str_contains(captcha_widget('player'), 'cf-turnstile'), 'the widget is of the same provider');
+foreach (CAPTCHA_PROVIDERS as $name => [, , $field]) {
+    $GLOBALS['options']['provider'] = $name;
+    check(str_contains(captcha_widget('player'), ' data-field="' . $field . '"'), "$name: the widget names the field of the answer");
+}
 // no keys: no captcha can be asked, the policy stays as it was
 $GLOBALS['options'] = ['provider' => 'turnstile', 'site' => '', 'secret' => '', 'admin' => false, 'player' => false];
 $GLOBALS['ZS_CAPTCHA_FORCED'] = [];

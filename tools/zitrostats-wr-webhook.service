@@ -1,0 +1,21 @@
+# ZitroStats record webhook (tools/climb_wr_webhook.py): tells a Discord channel (or another webhook) about new Climb records.
+# zitrostats-wr-webhook.timer starts it every two minutes.
+#
+# It reads the records with the command line client of the database as the user below: root gets in through the socket;
+# another user needs a login in its own ~/.my.cnf. Its settings, /etc/zitrostats/wr-webhook.json (mode 0600: whoever has the
+# address can write to the channel):
+#   {"url": "https://discord.com/api/webhooks/...", "database": "soldat_stats", "servers": [1],
+#    "site": "https://stats.example.org", "names": {"1": "Climb"}}
+# The first run only remembers the records that are there. Set the paths, then:
+#   sudo cp tools/zitrostats-wr-webhook.service tools/zitrostats-wr-webhook.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-wr-webhook.timer
+[Unit]
+Description=ZitroStats: new Climb records to the webhook
+After=network-online.target mariadb.service mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/zitrostats/tools/climb_wr_webhook.py --config /etc/zitrostats/wr-webhook.json
+TimeoutStartSec=120

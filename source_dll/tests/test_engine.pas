@@ -7,7 +7,7 @@ program test_engine;
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_fileio, zs_db, zs_rank, zs_engine, zs_commands, zs_weapons,
-  zs_config, zs_export;
+  zs_config, zs_export, zs_store;
 
 var
   Failures: Integer = 0;
@@ -788,6 +788,489 @@ begin
   Result := Result and Found;
 end;
 {$ENDIF}
+
+{ every file of a folder and what is in it; the lock file aside }
+function FolderState(const Dir: AnsiString): AnsiString;
+var
+  L: TStringList;
+  k: LongInt;
+  Data: AnsiString;
+begin
+  Result := '';
+  L := ListFiles(Dir, '*');
+  try
+    for k := 0 to L.Count - 1 do
+      if L[k] <> 'zitrostats.lock' then
+      begin
+        ReadWholeFile(IncludeTrailingPathDelimiter(Dir) + L[k], Data);
+        Result := Result + L[k] + ' ' + IntToHex(Crc32Str(Data), 8) + #10;
+      end;
+  finally
+    L.Free;
+  end;
+end;
+
+{ a server of its own under Root, with these settings ('' = as they are) }
+procedure OpenServer(const Root, Settings: AnsiString; Ready: Boolean = True);
+begin
+  if Settings <> '' then
+    WriteFileText(Root + PathDelim + 'script' + PathDelim + 'settings.ini', Settings);
+  Console.Clear;
+  Engine := TZSEngine.Create(Root + PathDelim + 'script');
+  Pushed := 0;
+  Engine.Start;
+  if Ready then
+    WaitReady;
+  DrainActions;
+end;
+
+procedure Say(Slot: LongInt; const Text: AnsiString; Admin: LongInt);
+begin
+  Console.Clear;
+  if Slot = 0 then
+    Cmd(0, Text, SRC_CONSOLE, 1)
+  else
+    Cmd(Slot, Text, SRC_COMMAND, Admin);
+  WaitProcessed;
+  DrainActions;
+end;
+
+{ a line may take the timer of a second }
+function Hears(const Part: AnsiString): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := MonoMs;
+  repeat
+    DrainActions;
+    Result := Seen(Part);
+    if not Result then
+      Sleep(50);
+  until Result or (MonoMs - T0 > 5000);
+end;
+
+{ Alice, an admin, and Bob play and score }
+procedure Play;
+var
+  k: LongInt;
+begin
+  CurTick := 0;
+  MapAfter('ctf_Ash', GS_CTF, 10);
+  Join(1, 'Alice', 'S1001', 'HWA', '1.1.1.1', TEAM_ALPHA, 1);
+  Join(2, 'Bob', 'S1002', 'HWB', '2.2.2.2', TEAM_BRAVO, 0);
+  Spawn(1, WEP_AK74, 100, 100);
+  Spawn(2, WEP_AK74, 200, 100);
+  for k := 1 to 5 do
+  begin
+    Inc(CurTick, 120);
+    Shot(1, WEP_AK74, 100, 100);
+    Damage(1, 2, WEP_AK74, 200, 100, 100, 20, 0, 200, 100);
+    Kill(1, 2, WEP_AK74, WEP_AK74, 100, 100, 200, 100, 100, 100, 0);
+    Spawn(2, WEP_AK74, 200, 100);
+  end;
+  WaitProcessed;
+end;
+
+{ a server that cannot know where its statistics belong (a settings.ini nobody can read, an Engine or a ServerID
+  that is none): people play, nothing is saved, and whoever can correct it hears why }
+procedure TestNothingSaved(const Root: AnsiString);
+const
+  UNREADABLE = 'settings.ini cannot be read';
+var
+  Ini, Data, Before, Noted: AnsiString;
+  Held: TFileStream;
+  Points, Season: LongInt;
+
+begin
+  Ini := Root + PathDelim + 'script' + PathDelim + 'settings.ini';
+  Data := Root + PathDelim + 'nickreg';
+  Noted := Root + PathDelim + 'logs' + PathDelim + 'zitrostats' + PathDelim + 'not-saved.txt';
+
+  { the file is there, but it cannot be opened }
+  WriteFileText(Ini, '[Admin]'#10'ConfirmPassword = secret'#10);
+  Held := nil;
+  {$IFDEF UNIX}
+  fpChmod(Ini, 0);
+  if fpAccess(Ini, R_OK) = 0 then
+    WriteLn('       this account reads every file: the unreadable settings.ini is not checked')
+  else
+  {$ELSE}
+  Held := TFileStream.Create(Ini, fmOpenRead or fmShareExclusive);
+  {$ENDIF}
+  begin
+    Before := FolderState(Data);
+    OpenServer(Root, '');
+    Check('a settings.ini that cannot be read: ready, the reason said at the start', Engine.IsReady and Engine.IsReadOnly and
+      Seen('ERROR: ' + UNREADABLE) and Seen('Cannot read '));
+    Check('... the accounts of the default folder are shown', Prof('S1001') <> nil);
+    Play;
+    Check('... an admin who comes hears it', Hears(Format('%d|1|Nothing is saved: %s', [ACT_CONSOLE, UNREADABLE])));
+    Sleep(2100);
+    DrainActions;
+    Check('... once, and the other players not at all', (SeenCount('Nothing is saved: ') = 1));
+    Say(2, '/zs_status', 1);
+    Check('... /zs_status says why', Seen('|2|NOTHING IS SAVED: ' + UNREADABLE));
+    Check('... who becomes an admin hears it as well', Hears(Format('%d|2|Nothing is saved: %s', [ACT_CONSOLE, UNREADABLE])));
+    Check('... the monitor finds the reason', Trim(FileText(Noted)) = UNREADABLE);
+    Say(2, '/register abcdef abcdef', 0);
+    Check('... no password is taken that would be gone tomorrow', Seen('Accounts cannot be changed now'));
+    Points := Prof('S1001')^.Points;
+    { a season that is over is not ended by a server that would forget it }
+    EnterCriticalSection(Engine.StateLock);
+    Season := Engine.DB.Server.SeasonId;
+    Engine.DB.Server.SeasonEnd := Now - 1;
+    LeaveCriticalSection(Engine.StateLock);
+    Sleep(1300);
+    Check('... no season ends', (Season > 0) and (Engine.DB.Server.SeasonId = Season));
+    FreeAndNil(Held);
+    {$IFDEF UNIX}
+    fpChmod(Ini, &644);
+    {$ENDIF}
+    Say(0, '/zs_reload', 1);
+    Check('... a file that can be read again is used, but saving waits for a restart', Seen('Settings reloaded.') and
+      Seen('Nothing is saved still: ' + UNREADABLE) and Seen('after a restart of the server') and
+      (Engine.Cfg.AdminConfirmPassword = 'secret'));
+    Say(0, '/zs_restore ' + ListFiles(Data + PathDelim + 'backup', 'zitrostats-*.zsdb')[0], 1);
+    Check('... /zs_restore is no way around the restart', Seen('nothing is saved: ' + UNREADABLE) and not Seen('/yes'));
+    Say(0, '/zs_save', 1);
+    Check('... nor is /zs_save', Seen('Nothing is saved: ' + UNREADABLE));
+    FreeAndNil(Engine);
+    Check('... nothing in the folder of the data came, went or changed', FolderState(Data) = Before);
+    { with a log folder of its own, which the server did not know while it could not read the file }
+    OpenServer(Root, '[General]'#10'LogPath = logs/other/'#10);
+    Check('the next start saves again and takes the reason away', not Engine.IsReadOnly and not FileExists(Noted) and
+      (Prof('S1001') <> nil) and (Prof('S1001')^.Points <> Points));
+    FreeAndNil(Engine);
+
+    { and a damaged database at the same time: no backup takes its place }
+    WriteFileText(Data + PathDelim + 'zitrostats.zsdb', 'damaged');
+    WriteFileText(Data + PathDelim + 'zitrostats.zsdb.prev', 'damaged');
+    Before := FolderState(Data);
+    {$IFDEF UNIX}
+    fpChmod(Ini, 0);
+    {$ELSE}
+    Held := TFileStream.Create(Ini, fmOpenRead or fmShareExclusive);
+    {$ENDIF}
+    OpenServer(Root, '');
+    FreeAndNil(Held);
+    {$IFDEF UNIX}
+    fpChmod(Ini, &644);
+    {$ENDIF}
+    Say(0, '/zs_reload', 1);
+    Say(0, '/zs_restore ' + ListFiles(Data + PathDelim + 'backup', 'zitrostats-*.zsdb')[0], 1);
+    Check('a damaged database beside it: neither the start nor /zs_restore puts a backup in its place',
+      Engine.IsReadOnly and Seen('nothing is saved: ' + UNREADABLE) and not Seen('/yes'));
+    FreeAndNil(Engine);
+    Check('... the damaged files stay as they are', FolderState(Data) = Before);
+    OpenServer(Root, '');
+    Check('... with settings.ini right again the start does it', not Engine.IsReadOnly);
+    FreeAndNil(Engine);
+  end;
+  FreeAndNil(Held);
+
+  { an Engine that is none: nothing of 4.x is imported, nothing begins in an empty folder }
+  ForceDirectories(Root + PathDelim + 'old');
+  WriteFileText(Root + PathDelim + 'old' + PathDelim + 'accounts.bin', 'no accounts');
+  OpenServer(Root, '[General]'#10'DataPath = fresh/'#10'[Database]'#10'LegacyAccountsBin = old/accounts.bin'#10'[MySQL]'#10 +
+    'Engine = mysqll'#10);
+  Check('Engine = mysqll: nothing is saved, and it says why', Engine.IsReadOnly and
+    Seen('ERROR: [MySQL] Engine = mysqll is not local, mirror, mysql or mysql-primary. Statistics are NOT saved') and
+    Seen('(line 6)'));
+  Check('... no import of 4.x', not Seen('import of'));
+  FreeAndNil(Engine);
+  Check('... the folder stays empty', FolderState(Root + PathDelim + 'fresh') = '');
+
+  { a wrong number: with a database of the statistics nobody asks it, a mirror only stops its copy }
+  OpenServer(Root, '[MySQL]'#10'Engine = mysql-primary'#10'Port = 1'#10'ServerID = 2x'#10);
+  Check('mysql-primary with ServerID = 2x: nothing is saved, the database is not asked', Engine.IsReadOnly and
+    Seen('ERROR: [MySQL] ServerID = 2x is not a number from 1 to 65535') and not Seen('Waiting for'));
+  Say(0, '/zs_status', 1);
+  Check('... it plays on', Seen('NOTHING IS SAVED: [MySQL] ServerID = 2x'));
+  FreeAndNil(Engine);
+  OpenServer(Root, '[MySQL]'#10'Engine = mysql'#10'Port = 1'#10'ServerID = 0'#10);
+  Check('mysql with ServerID = 0: the same', Engine.IsReadOnly and
+    Seen('ERROR: [MySQL] ServerID = 0 is not a number from 1 to 65535') and not Seen('shared database:'));
+  FreeAndNil(Engine);
+  OpenServer(Root, '[MySQL]'#10'Engine = mirror'#10'Port = 1'#10'ServerID ='#10);
+  Check('mirror without its number: the files go on, only the copy is off', not Engine.IsReadOnly and
+    not Engine.Cfg.MySQLEnabled and Seen('the copy for the website is off until it is corrected') and
+    not FileExists(Noted));
+  WriteFileText(Ini, '[MySQL]'#10'Engine = mirror'#10'Port = 1'#10'ServerID = 7'#10'FullJson = 1'#10);
+  Say(0, '/zs_reload', 1);
+  Check('... corrected and /zs_reload: the copy begins', Engine.Cfg.MySQLEnabled and (Engine.Cfg.MySQLServerID = 7) and
+    Seen('Settings reloaded.'));
+  WriteFileText(Ini, '[MySQL]'#10'Engine = mirorr'#10'Port = 2'#10'ServerID = 8'#10'[HUD]'#10'RefreshSeconds = 9'#10);
+  Say(0, '/zs_reload', 1);
+  Check('/zs_reload with a wrong Engine: the running [MySQL] stays as a whole, the rest is used',
+    Seen('the running settings of [MySQL] stay') and Engine.Cfg.MySQLEnabled and (Engine.Cfg.MySQLEngine = MYSQL_MIRROR) and
+    (Engine.Cfg.MySQLServerID = 7) and (Engine.Cfg.MySQLPort = 1) and Engine.Cfg.MySQLFullJson and
+    (Engine.Cfg.HudRefreshSeconds = 9) and not Engine.IsReadOnly);
+  FreeAndNil(Engine);
+end;
+
+{ the folder of the statistics: a damaged database and the numbers given out since its backup, a file nobody can open,
+  a disk that takes nothing for a while, and a folder another process holds }
+procedure TestDataFolder(const Root: AnsiString);
+const
+  SNAP = 'zitrostats.zsdb';
+  JOURNAL = 'zitrostats.journal';
+  SETTINGS = '[General]'#10'DataPath = disk/'#10'[Admin]'#10'ConfirmPassword = secret'#10'[Database]'#10 +
+    'BackupPath = disk-backup/'#10'AutoBackupDays = 0'#10'JournalFlushSeconds = 1'#10;
+var
+  Data, Backup, Before, Journ: AnsiString;
+  St: TStoreState;
+  Info: TStoreLoadInfo;
+  Kills: LongInt;
+  Gen: LongWord;
+  T0: Int64;
+  Other: TStoreIO;
+  Held: TFileStream;
+
+  { the kills of Alice a start would find now, -1 = no such account }
+  function OnDisk: LongInt;
+  var
+    k: LongInt;
+  begin
+    Result := -1;
+    if StoreLoad(Data, SNAP, JOURNAL, St, Info) = slLoaded then
+      for k := 0 to St.ProfileCount - 1 do
+        if St.Profiles[k]^.ActiveName = 'Alice' then
+          Result := St.Profiles[k]^.Kills;
+    ClearStoreState(St);
+  end;
+
+  { the numbers given out last }
+  procedure Numbers(Account, Map, Run: LongInt);
+  begin
+    EnterCriticalSection(Engine.StateLock);
+    try
+      Engine.DB.Server.NextProfileID := Account;
+      Engine.DB.Server.NextMapID := Map;
+      Engine.DB.Server.ClimbNextRun := Run;
+      Engine.DB.TouchServer;
+    finally
+      LeaveCriticalSection(Engine.StateLock);
+    end;
+  end;
+
+  procedure Spoil(const Path: AnsiString);
+  var
+    S: AnsiString;
+  begin
+    if ReadWholeFile(Path, S) and (S <> '') then
+    begin
+      S[Length(S) div 2] := AnsiChar(Byte(S[Length(S) div 2]) xor $FF);
+      WriteFileAtomic(Path, S, False);
+    end;
+  end;
+
+  { directories where the next journals would go, from the number From after the last one on: they cannot be written,
+    and no snapshot is written without its journal }
+  procedure Block(On: Boolean; From: LongInt = 1);
+  var
+    k: LongInt;
+    First: LongWord;
+  begin
+    First := StoreHighestGen(Data, SNAP, JOURNAL);
+    for k := From to 60 do
+      if On then
+        CreateDir(JournalFileName(Data, JOURNAL, First + LongWord(k)))
+      else
+        RemoveDir(JournalFileName(Data, JOURNAL, First + LongWord(k)));
+  end;
+
+  { Alice and Bob play and leave; nothing of it reaches the disk }
+  procedure PlayInVain;
+  begin
+    Play;
+    LeaveEv(1);
+    LeaveEv(2);
+    WaitProcessed;
+    Kills := Prof('S1001')^.Kills;
+    Check('... the console says that the journal fails', Hears('the journal failed, writing a full snapshot instead'));
+    Sleep(1500);
+    DrainActions;
+    Check('... and nothing is on the disk', OnDisk < Kills);
+  end;
+
+begin
+  Data := Root + PathDelim + 'disk';
+  OpenServer(Root, SETTINGS);
+  Play;
+  Numbers(500, 300, 70);
+  Say(0, '/zs_backup', 1);
+  Check('prepare a backup with account number 500 next', Hears('backup saved: '));
+  Numbers(541, 310, 77);
+  WaitProcessed;
+  FreeAndNil(Engine);
+  Backup := ListFiles(Root + PathDelim + 'disk-backup', 'zitrostats-*.zsdb')[0];
+  Spoil(Data + PathDelim + SNAP);
+  Spoil(Data + PathDelim + SNAP + '.prev');
+
+  { the folder takes the renames, the copy and the first journal, but no snapshot: what a crash now would leave }
+  Block(True, 2);
+  OpenServer(Root, '');
+  Check('a damaged database: the backup is loaded', not Engine.IsReadOnly and (Prof('S1001') <> nil) and
+    Seen('accounts restored from backup ' + Backup));
+  Check('... the numbers go on above every one the damaged files told', (Engine.DB.Server.NextProfileID = 1541) and
+    (Engine.DB.Server.NextMapID = 1310) and (Engine.DB.Climb.NextRunId = 1077));
+  Check('... the backup is the snapshot at once, before the next one is written',
+    Hears('ERROR: snapshot failed') and (OnDisk >= 0));
+  Check('... with a journal that has the numbers', (Info.NextProfile = 1541) and (Info.NextMap = 1310) and
+    (Info.NextRun = 1077));
+  Block(False);
+  FreeAndNil(Engine);
+  OpenServer(Root, '');
+  Join(3, 'Cecil', 'S1003', 'HWC', '3.3.3.3', TEAM_ALPHA, 0);
+  WaitProcessed;
+  Check('... also after the next start', (Prof('S1003') <> nil) and (Prof('S1003')^.ID = 1541));
+  FreeAndNil(Engine);
+
+  { an older folder: the backup has a higher number than anything in it, and is loaded by an admin }
+  Before := Data;
+  Data := Root + PathDelim + 'disk2';
+  ForceDirectories(Data);
+  WriteFileText(Data + PathDelim + SNAP, 'damaged');
+  OpenServer(Root, StringReplace(SETTINGS, 'DataPath = disk/', 'DataPath = disk2/', []) + 'RestoreOnDamage = 0'#10);
+  Check('without RestoreOnDamage nothing is saved', Engine.IsReadOnly and Seen('could not be read'));
+  Say(0, '/zs_restore ' + Backup, 1);
+  Say(0, '/yes secret', 1);
+  Check('... /zs_restore loads the backup', Hears('restored database saved') and not Engine.IsReadOnly and
+    (Prof('S1001') <> nil) and (Engine.DB.Server.NextProfileID = 1500));
+  Play;
+  Kills := Prof('S1001')^.Kills;
+  FreeAndNil(Engine);
+  OpenServer(Root, '');
+  Check('... and what comes after it is there at the next start', Prof('S1001')^.Kills = Kills);
+  FreeAndNil(Engine);
+  Data := Before;
+
+  { a record that does not decode }
+  OpenServer(Root, SETTINGS);
+  Play;
+  FreeAndNil(Engine);
+  Journ := JournalFileName(Data, JOURNAL, StoreHighestGen(Data, SNAP, JOURNAL));
+  AppendToFile(Journ, FrameRecord(REC_PROFILE, 'nobody'));
+  OpenServer(Root, '');
+  Check('a record that cannot be read: said, and the file is kept', not Engine.IsReadOnly and
+    Seen('WARNING: damaged data were left out, in ' + ExtractFileName(Journ) + ' (1 record(s)); the files are kept') and
+    (CountFiles(Journ + '.damaged-*') = 1));
+  FreeAndNil(Engine);
+  Check('... audit.log has it', Pos('load: damaged data were left out', FileText(Root + PathDelim + 'logs' + PathDelim +
+    'zitrostats' + PathDelim + 'audit.log')) > 0);
+  Sleep(1100);
+  OpenServer(Root, '');
+  Check('... once, although it is found again', Seen('WARNING: damaged data') and (CountFiles(Journ + '.damaged-*') = 1));
+  FreeAndNil(Engine);
+
+  { files another program holds, or without the rights to them }
+  Held := nil;
+  {$IFDEF UNIX}
+  fpChmod(Data + PathDelim + SNAP, 0);
+  if fpAccess(Data + PathDelim + SNAP, R_OK) = 0 then
+  begin
+    fpChmod(Data + PathDelim + SNAP, &600);
+    WriteLn('       this account reads every file: a file that cannot be opened is not checked');
+  end
+  else
+  {$ENDIF}
+  begin
+    {$IFDEF UNIX}
+    fpChmod(Data + PathDelim + SNAP, &600);
+    {$ENDIF}
+    DeleteFile(Data + PathDelim + SNAP + '.prev');
+    Before := FolderState(Data);
+    {$IFDEF UNIX}
+    fpChmod(Data + PathDelim + SNAP, 0);
+    {$ELSE}
+    Held := TFileStream.Create(Data + PathDelim + SNAP, fmOpenRead or fmShareExclusive);
+    {$ENDIF}
+    OpenServer(Root, '');
+    Check('a snapshot that cannot be opened: nothing is saved, and no backup takes its place', Engine.IsReadOnly and
+      Seen('ERROR: cannot open ' + SNAP + ' in ') and not Seen('restored') and not Seen('/zs_restore'));
+    Say(0, '/zs_restore ' + Backup, 1);
+    Check('... not with /zs_restore either', Seen('nothing is saved: cannot open ' + SNAP) and not Seen('/yes'));
+    FreeAndNil(Held);
+    FreeAndNil(Engine);
+    {$IFDEF UNIX}
+    fpChmod(Data + PathDelim + SNAP, &600);
+    {$ENDIF}
+    Check('... no file came, went or changed', FolderState(Data) = Before);
+    {$IFDEF UNIX}
+    fpChmod(Journ, 0);
+    {$ELSE}
+    Held := TFileStream.Create(Journ, fmOpenRead or fmShareExclusive);
+    {$ENDIF}
+    OpenServer(Root, '');
+    Check('a journal that cannot be opened: the same', Engine.IsReadOnly and (Prof('S1001') <> nil) and
+      Seen('ERROR: cannot open ' + ExtractFileName(Journ) + ' in '));
+    FreeAndNil(Held);
+    FreeAndNil(Engine);
+    {$IFDEF UNIX}
+    fpChmod(Journ, &600);
+    {$ENDIF}
+    Check('... its changes are not lost', (FolderState(Data) = Before) and (OnDisk >= 5));
+  end;
+
+  { the disk is full for a while: nobody plays any more when it has room again }
+  SnapRetryMs := 400;
+  OpenServer(Root, '');
+  Block(True);
+  PlayInVain;
+  Block(False);
+  T0 := MonoMs;
+  while (OnDisk <> Kills) and (MonoMs - T0 < 5000) do
+    Sleep(200);
+  Check('a full disk that has room again: the whole state is written, also on an empty server', OnDisk = Kills);
+  Sleep(300);
+  Gen := StoreHighestGen(Data, SNAP, JOURNAL);
+  Sleep(1200);
+  Check('... once', StoreHighestGen(Data, SNAP, JOURNAL) = Gen);
+  FreeAndNil(Engine);
+  SnapRetryMs := 60000;
+  OpenServer(Root, '');
+  Block(True);
+  PlayInVain;
+  Block(False);
+  FreeAndNil(Engine);
+  Check('... or at the stop of the server', OnDisk = Kills);
+  OpenServer(Root, '');
+  Block(True);
+  PlayInVain;
+  FreeAndNil(Engine);
+  Block(False);
+  Check('... and errors.log says when it had none until the end', (OnDisk < Kills) and
+    (Pos('the last changes could not be saved', FileText(Root + PathDelim + 'logs' + PathDelim + 'zitrostats' +
+    PathDelim + 'errors.log')) > 0));
+
+  { a folder another process holds }
+  Other := TStoreIO.Create(Data, SNAP, JOURNAL);
+  OpenServer(Root, '', False);
+  Check('a folder that is held: the start waits and says so', Hears('ZitroStats waits for it') and not Engine.IsReady);
+  Sleep(3500);
+  FreeAndNil(Other);
+  Check('... and goes on as soon as it is free', WaitReady and not Engine.IsReadOnly and (Prof('S1001') <> nil));
+  FreeAndNil(Engine);
+  Other := TStoreIO.Create(Data, SNAP, JOURNAL);
+  OpenServer(Root, '', False);
+  Check('... a stop does not wait for it', Hears('ZitroStats waits for it') and not Engine.IsReady);
+  T0 := MonoMs;
+  FreeAndNil(Engine);
+  Check('... it ends at once', MonoMs - T0 < 2000);
+  DataLockWaitMs := 100;
+  OpenServer(Root, '');
+  DrainActions;
+  Check('... still held after the time for it: nothing is saved', Engine.IsReadOnly and Seen(' - statistics are NOT saved'));
+  FreeAndNil(Engine);
+  OpenServer(Root, SETTINGS + '[MySQL]'#10'Engine = mysql-primary'#10'Port = 1'#10'ServerID = 9'#10, False);
+  Sleep(4000);
+  Check('mysql-primary waits longer', Hears('ZitroStats waits for it') and not Engine.IsReady and
+    not Seen(' - statistics are NOT saved'));
+  FreeAndNil(Other);
+  Check('... and asks its database next', Hears('Waiting for authoritative SQL') and not Engine.IsReady);
+  FreeAndNil(Engine);
+  DataLockWaitMs := 40000;
+end;
 
 const
   { lines of a chat as this library never writes them; ? stands for the time }
@@ -2811,6 +3294,8 @@ begin
     FileExists(ExportText + 'zitrostats.lock') and FileExists(ExportText + 'zitrostats.readme'));
   DrainActions;
   Engine.Free;
+  TestNothingSaved(Root);
+  TestDataFolder(Root);
   Console.Free;
 
   Check('every metric name belongs to one metric only: ' + DuplicateAlias, DuplicateAlias = '');

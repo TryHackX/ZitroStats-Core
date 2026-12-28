@@ -133,6 +133,7 @@ var
   Tris: array of TTri;
   F: TFileStream;
   B: Byte;
+  Bits: LongWord;
 begin
   Dir := ExpandFileName('build' + PathDelim + 'test' + PathDelim + 'geo_tmp') + PathDelim;
   ForceDirectories(Dir);
@@ -234,6 +235,32 @@ begin
     end;
     n := G.Load(P);
     Check((n = GEO_BAD_FILE) and not G.Loaded, 'a broken file');
+    { a coordinate that is no number: the X of the first corner, and an infinite one of the first collider }
+    for k := 0 to 1 do
+    begin
+      WriteMap(P, Tris, [1200, 1300], [50, 50], [17, 17], 100, 10);
+      F := TFileStream.Create(P, fmOpenReadWrite);
+      try
+        if k = 0 then
+        begin
+          F.Position := 4 + 39 + 25 + 20 + 4;
+          Bits := $7FC00000;
+        end
+        else
+        begin
+          F.Position := F.Size - 16 - 12;
+          Bits := $FF800000;
+        end;
+        F.WriteBuffer(Bits, 4);
+      finally
+        F.Free;
+      end;
+      n := G.Load(P);
+      if k = 0 then
+        Check((n = GEO_BAD_FILE) and not G.Loaded, 'a polygon with a coordinate that is no number: a broken file')
+      else
+        Check((n = 6) and (G.Colliders = 1) and G.ColliderHit(1295, 40, 1305, 40), 'such a collider: only it is left out');
+    end;
     { NaN and huge coordinates are refused }
     n := G.Load(Dir + 'zs_Test.pms');
     Check(not G.Ray(-1E9, 20, 150, 20, GR_BULLET, 0), 'a ray from far outside the world is ignored');

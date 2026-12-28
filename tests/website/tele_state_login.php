@@ -30,6 +30,7 @@ function community_viewer(): ?array { return $GLOBALS['who'] === 'member' ? ['ow
 function is_admin(): bool { return $GLOBALS['who'] === 'admin'; }
 function climb_map_kind(int $sid, string $map): ?array { return ['name' => $map]; }
 function map_reset_ready(): bool { return true; }
+function game_setting_value(int $sid, string $name): ?string { return null; }
 
 $db = $GLOBALS['pdo'];
 // as MariaDB: NULL of NULL
@@ -39,6 +40,7 @@ $db->exec("CREATE TABLE zs_web_tele_sets (id INTEGER PRIMARY KEY, server_id INT,
 $db->exec('CREATE TABLE zs_climb_decisions (id INTEGER PRIMARY KEY, server_id INT, run_id INT, map_name TEXT, action TEXT, value TEXT, created_at TEXT, applied_at TEXT, result TEXT)');
 $db->exec('CREATE TABLE zs_climb_maps (server_id INT, map_name TEXT, min_ticks INT)');
 $db->exec('CREATE TABLE zs_web_members (owner BLOB, display TEXT)');
+$db->exec('CREATE TABLE zs_web_requests (id INT, reason TEXT)');
 $db->exec("INSERT INTO zs_web_tele_sets (server_id, map_name, state, admin) VALUES (1, 'ctf_X', 'superseded', 'PanelLogin'), (1, 'ctf_X', 'published', 'PanelLogin')");
 $db->exec("INSERT INTO zs_web_tele_sets (server_id, map_name, state, admin, owner) VALUES (1, 'ctf_X', 'draft', '', x'" . str_repeat('aa', 32) . "')");
 

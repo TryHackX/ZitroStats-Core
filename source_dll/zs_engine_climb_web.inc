@@ -449,7 +449,7 @@ begin
   FClimbGeoName := LowerCase(MapName);
   FClimbGeoHash := IntToHex(Crc32Str(FClimbGeoJson), 8);
   FClimbGeoTaken := False;
-  if (FClimbGeoJson = '') or not Cfg.ClimbJsonExport or (IO = nil) or (FClimbGeoFiles.IndexOf(FClimbGeoName) >= 0) then
+  if (FClimbGeoJson = '') or not Cfg.ClimbJsonExport or FReadOnly or (IO = nil) or (FClimbGeoFiles.IndexOf(FClimbGeoName) >= 0) then
     Exit;
   FClimbGeoFiles.Add(FClimbGeoName);
   Job := NewJob(sjWriteFile);
@@ -581,7 +581,7 @@ procedure TZSEngine.DemoCapsSave;
 var
   Job: TStoreJob;
 begin
-  if (FDemoCaps = nil) or (IO = nil) then
+  if (FDemoCaps = nil) or (IO = nil) or FReadOnly then
     Exit;
   Job := NewJob(sjWriteFile);
   Job.Path := IncludeTrailingPathDelimiter(ResolvePath(Cfg.DataPath)) + 'climb' + PathDelim + 'demo_caps.txt';
@@ -623,9 +623,10 @@ end;
   through. A demo a run names, the demo the server records now (begun with this map: the name's time,
   not the file's - the demo of the map before was written last a moment ago, when the server closed it)
   and a demo with a capture stay. DeleteDemosWithoutRuns: a demo the engine saw from its start to its end
-  without a capture goes (5.8: before, every demo no run named went - the demos of runs deleted or lost
-  went with their captures). DemoKeepDays: a demo older than that without a capture known goes, once an
-  hour at most. The demos gone from the folder leave the list (a delete that failed is tried again). }
+  without a capture goes (not every demo no run names: those of runs deleted or lost have captures).
+  DemoKeepDays: a demo older than that without a capture known goes, once an
+  hour at most. The demos gone from the folder leave the list (a delete that failed is tried again).
+  Not while nothing is saved: the runs that name a demo may not be known then. }
 procedure TZSEngine.ClimbDemoClean;
 var
   SR: TSearchRec;
@@ -636,7 +637,8 @@ var
   Job: TStoreJob;
   Changed: Boolean;
 begin
-  if not Cfg.ClimbDemos or ((Cfg.ClimbDemoKeepDays <= 0) and not Cfg.ClimbDemoDropUnused) or (IO = nil) then
+  if not Cfg.ClimbDemos or ((Cfg.ClimbDemoKeepDays <= 0) and not Cfg.ClimbDemoDropUnused) or (IO = nil) or
+     FReadOnly then
     Exit;
   if not Cfg.ClimbDemoDropUnused and (FDemoCleanMs <> 0) and (MonoMs - FDemoCleanMs < 3600 * 1000) then
     Exit;

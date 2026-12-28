@@ -46,8 +46,8 @@ define('AF_ADMIN_PAGES', $pl[1]);
 require_once AFT_ROOT . '/website/pages/antifake.php';
 
 // ---------------- every query function refuses without an admin ----------------
-// 7.15.0: af_week_of, af_quantile and af_country_groups work on what they are given (no database)
-const AFT_PURE = ['af_no', 'af_id', 'afq_in', 'afq_like', 'af_day_add', 'af_search_kind', 'af_pair_strip', 'af_week_of', 'af_quantile', 'af_country_groups'];
+// 7.15.0: af_quantile and af_country_groups work on what they are given (no database)
+const AFT_PURE = ['af_no', 'af_id', 'afq_in', 'afq_like', 'af_day_add', 'af_search_kind', 'af_pair_strip', 'af_quantile', 'af_country_groups'];
 $src = (string) file_get_contents(AFT_ROOT . '/website/lib/antifake_query.php');
 preg_match_all('/^function (\w+)\(/m', $src, $m);
 $functions = $m[1];
@@ -216,7 +216,7 @@ $prefixes = [
     'af_match_*' => ['steam', 'computer', 'address', 'old_name', 'similar'],
     'af_acc_state_*' => [1, 2, 3, 4], 'af_acc_note_*' => [1, 2, 3, 4], 'af_kind_*' => ['steam', 'computer', 'address'],
     'af_hint_*' => ['place', 'net16', 'handovers'], 'af_multi_lead_*' => ['watch', 'all', 'judged', 'computers', 'addresses', 'places', 'stats'],
-    'af_geo_*' => array_keys(AF_GEO_FIELDS), 'af_flag_*' => ['proxy', 'hosting', 'mobile', 'new_ip', 'new_hwid', 'unknown'],
+    'af_whoelse_*' => ['steam', 'computer', 'address'], 'af_geo_*' => array_keys(AF_GEO_FIELDS), 'af_flag_*' => ['proxy', 'hosting', 'mobile', 'new_ip', 'new_hwid', 'unknown'],
     'af_site_*' => ['sent', 'not_connected', 'failed'], 'af_archive_*' => AF_ARCHIVE_PAUSES, 'af_game_scope_*' => [0, 1, 2],
     'af_act_*' => ['search', 'account_full', 'players_full', 'reveal_on', 'reveal_off', 'places_full', 'visits_full', 'export', 'verdict', 'settings', 'shared', 'retire', 'map',
         'site', 'rebuild', 'verify', 'own_view', 'archive_remove', 'archive_pause', 'archive_accept', 'gaps_ack', 'gaps_unack'],
