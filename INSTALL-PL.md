@@ -547,34 +547,14 @@ Po każdym odtworzeniu powtórz [Zapomnienie konta](#zapomnienie-konta) dla każ
 
 ### Zapomnienie konta
 
-Dla gracza, który prosi o usunięcie swoich danych. AntiFake 2.2.0 ma narzędzie do kroku 4 (`afforget`, zob. jego README); poniższe kroki robią to ręcznie i działają z AntiFake 2.1.1 i 2.2.0.
+Dla gracza, który prosi o usunięcie swoich danych. Kroki dla bazy AntiFake są w jego README; ta lista ustawia je w kolejności razem z walkami i statystykami strony. Gry zatrzymuje się raz, na kroki od 4 do 6.
 
-1. Ustal konto: jego numer w grze `#N` (**AntiFake → Gracze** albo `/statusa <nazwa>`); w bazie to `N + 1`. Sprawdź, że proces w tle działa, a archiwum nie jest wstrzymane przez `pause_source` ani `pause_holes` (**AntiFake → System**), i że prosi właściciel konta (np. wiadomością z konta strony powiązanego z nim przez Steam).
-2. Zrzuć bazę AntiFake.
-3. Zatrzymaj obie gry przy 0 graczach, zwykłym zatrzymaniem i przy działającej bazie: gra przy zatrzymaniu wysyła ostatnie zmiany. Gra zatrzymana z niewysłanymi zmianami tego konta dopisałaby je z powrotem po starcie (wtedy powtórz krok 4).
-4. Jako właściciel bazy, w bazie AntiFake, z `:id` = numer w grze + 1:
-
-~~~sql
-START TRANSACTION;
-SELECT value INTO @seq FROM af_db_meta WHERE name = 'seq' FOR UPDATE;
-UPDATE af_db_profiles
-   SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
-       last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
-       updated_by = 0, updated_at = NOW()
- WHERE id = :id;
-UPDATE af_db_verdicts
-   SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
-       decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
- WHERE a = :id OR b = :id;
-UPDATE af_db_meta SET value = @seq + 1 WHERE name = 'seq';
-COMMIT;
-~~~
-
-   Wiersz staje się pustym kontem AntiFake (341 zerowych bajtów; wspólna baza nie nadaje jego numeru nowemu graczowi), a każdy werdykt o tym koncie jest cofany jako decyzja z chwili wykonania: cofnięty ze starym czasem wróciłby, gdy gra przy starcie ponownie wyśle swoje werdykty.
-5. Uruchom gry. `/statusa #N` pokazuje puste konto, a `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` – wszędzie `verdict = 0` i `decided_by = 'forget'`. Archiwum pustego konta proces w tle usuwa sam: po jednym przebiegu (**AntiFake → System → Indeks** aktualny) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` i to samo dla `afa_days` dają 0, a dziennik panelu pokazuje usunięcie. Jeśli nie dają 0, gra dopisała konto z powrotem: powtórz krok 4 przy działającym procesie w tle.
-6. Lokalne kopie gier (`nickreg/backup/antifake-*.dat`) trzymają dane do czasu rotacji; w razie potrzeby usuń je ręcznie – kosztem tych kopii awaryjnych.
-7. Kopie zapasowe trzymają dane, dopóki nie wygasną: zapisz datę, po której żadna kopia ich nie zawiera. Odtworzenie starszej kopii przywraca dane (zob. [Kopie i odtwarzanie](#archiwum-wizyt)).
-8. Tam, gdzie gra prowadzi dziennik walk (`[FightLog]`, 7.12.0), usuń walki konta **przed** resetem z kroku 9, na każdym serwerze, na którym konto ma profil (`:sid` to ServerID, `:pid` numer profilu, jak pokazuje go **Admin → Dane serwera**), przy zatrzymanych grach, jako właściciel bazy, w bazie strony:
+1. **Ustal konto.** `N` to jego numer **w bazie**: ten pokazuje **AntiFake → Gracze**. W grze `/statusa <nazwa>` pokazuje `Account #...`, a obok `(database #N)`, gdy baza ma inny numer: weź ten z bazy. Przy `(not in the database yet)` poczekaj na następną wymianę. AntiFake starszy niż 2.2.1 nie pokazuje drugiego numeru: weź numer z panelu. W zapytaniach niżej `:id` to `N + 1`. Sprawdź, że proces w tle działa, a archiwum nie jest wstrzymane przez `pause_source` ani `pause_holes` (**AntiFake → System**), i że prosi właściciel konta (np. wiadomością z konta strony powiązanego z nim przez Steam).
+2. **Zanotuj profile statystyk**, jeśli gra prowadzi dziennik walk albo prośba obejmuje statystyki: dla każdego serwera, na którym gracz ma profil, jego ServerID (`:sid`) i numer profilu (`:pid`), jak pokazuje je **Admin → Dane serwera**.
+3. **Zrzuć bazy** AntiFake i strony.
+4. **Zatrzymaj każdą grę tej bazy** przy 0 graczach, zwykłym zatrzymaniem i przy działającej bazie: gra przy zatrzymaniu wysyła ostatnie zmiany.
+5. **Opróżnij konto**: kroki 4 i 5 rozdziału [Forgetting an account](https://github.com/TryHackX/AntiFake-Extended#forgetting-an-account) w README AntiFake, narzędziem `afforget` albo ręcznie. Oba sposoby najpierw pokazują konto i zmieniają je tylko w wersji, którą pokazały, więc literówka w numerze nie opróżni cudzego konta. Czytaj je w repozytorium: kopie dołączone do AntiFake 2.1.1 i 2.2.0 mają jeszcze starsze kroki bez tego podglądu.
+6. **Usuń walki** tam, gdzie gra prowadzi dziennik walk (`[FightLog]`, 7.12.0), **przed** resetem z kroku 8, dla każdego serwera z kroku 2, przy zatrzymanych grach, jako właściciel bazy, w bazie strony:
 
 ~~~sql
 DELETE FROM zs_fights WHERE server_id = :sid AND victim_id IN (:pid, -:pid);
@@ -586,8 +566,10 @@ UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_
        bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
 ~~~
 
-   Jego śmierci znikają; w walkach, które wygrał, zabójca staje się usuniętym graczem, a wiersz `zs_fight_accounts` (`hide_name = 1`) sprawia, że strona pokazuje go tak również wewnątrz cudzych walk, których zapisy trzymają jego nazwę, dopóki nie wygasną (`KeepDays`); ten wiersz ma pierwszeństwo przed wcześniejszym resetem tego konta. Walki nowsze niż najnowsza w tej chwili nie są objęte. Reset trzyma numer konta w walkach jako liczbę ujemną (stąd `-:pid`); reset wykonany biblioteką 7.12.0–7.12.2 zostawił tam 0, więc takich walk zapytanie nie znajdzie, a listy walk pokazują w nich zapisaną nazwę, dopóki nie wygasną (`KeepDays`). Zrzut bez wierszy `zs_fights` nie trzyma walk; zrobiony z nimi trzyma jego walki, dopóki nie wygaśnie (krok 7).
-9. Jeśli prośba obejmuje statystyki, zresetuj albo usuń gracza w **Admin → Dane serwera** (dopiero po kroku 8).
+   Jego śmierci znikają; w walkach, które wygrał, zabójca staje się usuniętym graczem, a wiersz `zs_fight_accounts` (`hide_name = 1`) sprawia, że strona pokazuje go tak również wewnątrz cudzych walk, których zapisy trzymają jego nazwę, dopóki nie wygasną (`KeepDays`); ten wiersz ma pierwszeństwo przed wcześniejszym resetem tego konta. Walki nowsze niż najnowsza w tej chwili nie są objęte. Reset trzyma numer konta w walkach jako liczbę ujemną (stąd `-:pid`); reset wykonany biblioteką 7.12.0–7.12.2 zostawił tam 0, więc takich walk zapytanie nie znajdzie, a listy walk pokazują w nich zapisaną nazwę, dopóki nie wygasną (`KeepDays`). Zrzut bez wierszy `zs_fights` nie trzyma walk; zrobiony z nimi trzyma jego walki, dopóki nie wygaśnie (krok 9).
+7. **Uruchom gry i sprawdź.** `/statusa #N` pokazuje puste konto, a `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` – wszędzie `verdict = 0` i `decided_by = 'forget'`. Archiwum pustego konta proces w tle usuwa sam: po jednym przebiegu (**AntiFake → System → Indeks** aktualny) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` i to samo dla `afa_days` dają 0, a dziennik panelu pokazuje usunięcie. Jeśli nie dają 0, gra dopisała konto z powrotem (zatrzymała się z niewysłanymi zmianami): zatrzymaj gry jeszcze raz i powtórz krok 5.
+8. **Statystyki**, jeśli prośba je obejmuje: zresetuj albo usuń gracza w **Admin → Dane serwera** (dopiero po kroku 6).
+9. **Co zostaje**: krok 7 tego samego rozdziału README AntiFake wymienia każde miejsce na serwerach, w którym coś jeszcze leży – kopie, odłożone pliki, dzienniki – i mówi, co z nim zrobić. Zrzuty baz i kopie całego serwera trzymają dane, dopóki nie wygasną: zapisz datę, po której żadna kopia ich nie zawiera. Odtworzenie starszej kopii przywraca dane (zob. [Kopie i odtwarzanie](#archiwum-wizyt)).
 10. Zapisz datę i numer konta – nic więcej – w rejestrze próśb (to lista do powtórzenia po każdym odtworzeniu) i odpowiedz graczowi: co usunięto i kiedy wygasną kopie.
 
 Procedura nie usuwa lokalizacji adresów (`af_db_geo`: same nie wskazują osoby; AntiFake usuwa je według `GeoKeepDays`), dziennika panelu (numery kont i wartości w masce) ani zbiorczych liczb okresów (`afa_totals`: liczby bez kont).

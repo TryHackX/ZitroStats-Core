@@ -558,34 +558,14 @@ After any restore repeat [Forgetting an account](#forgetting-an-account) for eve
 
 ### Forgetting an account
 
-For a player who asks for its data to be removed. AntiFake 2.2.0 brings a tool for step 4 (`afforget`, see its README); the steps below do it by hand and work with AntiFake 2.1.1 and 2.2.0.
+For a player who asks for their data to be removed. The README of AntiFake holds the steps for AntiFake's own database; this list puts them in order with the fights and the statistics of the website. The games stop once, for steps 4 to 6.
 
-1. Find the account: its number in the game `#N` (**AntiFake → Players**, or `/statusa <name>`); in the database it is `N + 1`. Make sure the worker runs and the archive is not paused by `pause_source` or `pause_holes` (**AntiFake → System**), and that the owner of the account asks (for example in a message from the website account linked to it through Steam).
-2. Dump AntiFake's database.
-3. Stop both games at 0 players, the usual way and with the database running: a game sends its last changes as it stops. A game that stopped with changes of this account not sent would write them back after its start (then repeat step 4).
-4. As the database owner, in AntiFake's database, with `:id` = the number in the game + 1:
-
-~~~sql
-START TRANSACTION;
-SELECT value INTO @seq FROM af_db_meta WHERE name = 'seq' FOR UPDATE;
-UPDATE af_db_profiles
-   SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
-       last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
-       updated_by = 0, updated_at = NOW()
- WHERE id = :id;
-UPDATE af_db_verdicts
-   SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
-       decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
- WHERE a = :id OR b = :id;
-UPDATE af_db_meta SET value = @seq + 1 WHERE name = 'seq';
-COMMIT;
-~~~
-
-   The row becomes AntiFake's empty account (341 zero bytes; a shared database never gives its number to a new player), and every decision about the account is undone as a decision made now: an undone decision with its old time would come back when a game starts and sends its own again.
-5. Start the games. `/statusa #N` shows an empty account, and `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` shows `verdict = 0` and `decided_by = 'forget'` everywhere. The worker removes the archive of an empty account by itself: after one pass (**AntiFake → System → Index** up to date) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` and the same for `afa_days` give 0, and the journal of the panel shows the removal. If they do not, a game wrote the account back: repeat step 4 while the worker runs.
-6. The local copies of the games (`nickreg/backup/antifake-*.dat`) keep the data until they rotate; remove them by hand if you need to, at the cost of those emergency copies.
-7. The backups keep the data until they expire: write down the date after which no backup holds it. A restore of an older copy brings it back (see [Backups and restores](#the-archive-of-visits)).
-8. Where a game keeps a fight log (`[FightLog]`, 7.12.0), remove the account's fights **before** the reset of step 9, on each server where the account has a profile (`:sid` the ServerID, `:pid` the number of the profile, as **Admin → Server data** shows it), while the games are stopped, as the database owner in the website's database:
+1. **Find the account.** `N` is its number **in the database**: **AntiFake → Players** shows that one. In the game `/statusa <name>` shows `Account #...`, and next to it `(database #N)` when the database has another number: take that one. At `(not in the database yet)` wait for the next exchange. AntiFake older than 2.2.1 does not show the second number: take the one of the panel. In the SQL below `:id` is `N + 1`. Make sure the worker runs and the archive is not paused by `pause_source` or `pause_holes` (**AntiFake → System**), and that the owner of the account asks (for example in a message from the website account linked to it through Steam).
+2. **Note the profiles of the statistics** when a game keeps a fight log or the request covers the statistics: for each server where the player has a profile, its ServerID (`:sid`) and the number of the profile (`:pid`), as **Admin → Server data** shows them.
+3. **Dump the databases** of AntiFake and of the website.
+4. **Stop every game of this database** at 0 players, the usual way and with the database running: a game sends its last changes as it stops.
+5. **Empty the account**: steps 4 and 5 of [Forgetting an account](https://github.com/TryHackX/AntiFake-Extended#forgetting-an-account) in the README of AntiFake, with the tool `afforget` or by hand. Both look at the account first and change it only at the version they showed, so a mistyped number does not empty the account of somebody else. Read them in the repository: the copies that came with AntiFake 2.1.1 and 2.2.0 still hold older steps without that look.
+6. **Remove the fights** where a game keeps a fight log (`[FightLog]`, 7.12.0), **before** the reset of step 8, for each server of step 2, while the games are stopped, as the database owner in the website's database:
 
 ~~~sql
 DELETE FROM zs_fights WHERE server_id = :sid AND victim_id IN (:pid, -:pid);
@@ -597,8 +577,10 @@ UPDATE zs_fight_state SET fights = (SELECT COUNT(*) FROM zs_fights WHERE server_
        bytes = (SELECT COALESCE(SUM(bytes), 0) FROM zs_fights WHERE server_id = :sid) WHERE server_id = :sid;
 ~~~
 
-   His deaths go; in the fights he won the killer becomes a removed player, and the row of `zs_fight_accounts` (`hide_name = 1`) makes the website show him so inside the other fights too, whose records keep his name until they expire (`KeepDays`); that row wins over an earlier reset of the account. Fights after the newest one of that moment are not covered. A reset keeps the account's number in its fights as a negative number (hence `-:pid`); a reset made by the library 7.12.0-7.12.2 left 0 there, so the query does not find those fights, and the lists of fights show the stored name in them until they expire (`KeepDays`). A dump made without the rows of `zs_fights` holds no fights; one made with them keeps his until it expires (step 7).
-9. If the request covers the statistics, reset or remove the player in **Admin → Server data** (only after step 8).
+   His deaths go; in the fights he won the killer becomes a removed player, and the row of `zs_fight_accounts` (`hide_name = 1`) makes the website show him so inside the other fights too, whose records keep his name until they expire (`KeepDays`); that row wins over an earlier reset of the account. Fights after the newest one of that moment are not covered. A reset keeps the account's number in its fights as a negative number (hence `-:pid`); a reset made by the library 7.12.0-7.12.2 left 0 there, so the query does not find those fights, and the lists of fights show the stored name in them until they expire (`KeepDays`). A dump made without the rows of `zs_fights` holds no fights; one made with them keeps his until it expires (step 9).
+7. **Start the games and check.** `/statusa #N` shows an empty account, and `SELECT a, b, verdict, decided_by FROM af_db_verdicts WHERE a = :id OR b = :id` shows `verdict = 0` and `decided_by = 'forget'` everywhere. The worker removes the archive of an empty account by itself: after one pass (**AntiFake → System → Index** up to date) `SELECT COUNT(*) FROM afa_visits WHERE account_id = :id` and the same for `afa_days` give 0, and the journal of the panel shows the removal. If they do not, a game wrote the account back (it had stopped with changes it had not sent): stop the games again and repeat step 5.
+8. **The statistics**, if the request covers them: reset or remove the player in **Admin → Server data** (only after step 6).
+9. **What is left**: step 7 of the same chapter in AntiFake's README names every place that still holds something on the servers - the copies, the files set aside, the logs - and what to do with each. The dumps and the copies of the whole server keep the data until they expire: write down the date after which none holds it. A restore of an older copy brings it back (see [Backups and restores](#the-archive-of-visits)).
 10. Write the date and the account number - nothing else - into your register of requests (the list to repeat after every restore), and answer the player: what was removed and when the copies expire.
 
 It does not remove the places of the addresses (`af_db_geo`: no person in them; AntiFake drops them by its `GeoKeepDays`), the journal of the panel (account numbers and masked values) and the totals of the periods (`afa_totals`: numbers without accounts).
