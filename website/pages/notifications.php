@@ -42,6 +42,8 @@ function page_notifications(): void
     $filter = get_str('f', 8);
     if (!in_array($filter, array_merge([''], array_keys(notifications_filters())), true)) $filter = '';
     $where = NOTIFY_SKIP . notifications_where($filter);
+    // "Delete all" of this page takes nothing that comes after it
+    $drawn = time();
     $total = (int) val('SELECT COUNT(*) FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), NOTIFY_PER_PAGE);
     // newest first by the time: a grouped notification that came up again (notify_count) is at the top of the first page
@@ -63,20 +65,18 @@ function page_notifications(): void
     $user = player_private_transport() ? player_current() : null;
     if ($user !== null) account_shell_open($user, 'notifications', h(player_signin_url()), csrf_field());
     echo '<h1>' . site_icon('notifications') . h($title) . '</h1>';
-    // 7.8.0: which notifications come and how they sound (Account -> Privacy, Account -> Sounds); 7.12.2: his requests
     echo notifications_links($user !== null);
-    notifications_list($items, $total, $page, $pages, $filter);
+    notifications_list($items, $total, $page, $pages, $filter, $drawn);
     if ($user !== null) account_shell_close();
     page_foot();
 }
 
-// The links above the list: the settings and the sounds of the notifications (in the frame of the account) and, 7.12.2,
-// "My requests"
+// The links above the list: the settings and the sounds of the notifications (in the frame of the account) and "My requests"
 function notifications_links(bool $framed): string
 {
     $links = [];
     if ($framed && notify_prefs_ready()) {
-        $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'privacy'])) . '#notify-prefs">' . site_icon('settings') . h(t('ntp_settings_link')) . '</a>';
+        $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'notify'])) . '#notify-prefs">' . site_icon('settings') . h(t('ntp_settings_link')) . '</a>';
         if (sounds_on()) $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'sounds'])) . '">' . site_icon('volume') . h(t('ntp_sounds_link')) . '</a>';
     }
     if (requests_ready()) $links[] = '<a href="' . h(my_requests_url()) . '">' . site_icon('send') . h(t('req_mine')) . '</a>';
@@ -131,13 +131,13 @@ function notify_more(array $view): string
     return $html . ($rest > 0 ? '<li class="dim">' . h(t('fw_more', fmt_num($rest))) . '</li>' : '') . '</ul></details>';
 }
 
-// the notifications of one page, newest first ($filter: the chips above them, 7.5.0)
-function notifications_list(array $items, int $total, int $page, int $pages, string $filter = ''): void
+// the notifications of one page, newest first ($filter: the chips above them; $drawn: when they were read)
+function notifications_list(array $items, int $total, int $page, int $pages, string $filter = '', int $drawn = 0): void
 {
     echo '<section class="card notifications"><div class="card-head"><h2>' . h(t('nt_list')) . '</h2>';
     if ($total) {
         echo '<form method="post" action="' . h(notifications_url()) . '" data-confirm="' . h(t($filter !== '' ? 'nt_clear_question_f' : 'nt_clear_question')) . '">' . csrf_field()
-            . '<input type="hidden" name="op" value="clear"><input type="hidden" name="f" value="' . h($filter) . '">'
+            . '<input type="hidden" name="op" value="clear"><input type="hidden" name="f" value="' . h($filter) . '"><input type="hidden" name="until" value="' . $drawn . '">'
             . '<button type="submit" class="small bad">' . site_icon('delete') . h(t('nt_clear')) . '</button></form>';
     }
     echo '</div>';
@@ -184,12 +184,14 @@ function notifications_post(array $viewer): void
         $owner = (string) $viewer['owner'];
         $op = post_str('op', 8);
         if ($op === 'clear' && notifications_ready()) {
-            // 7.5.0: what the filter showed (7.7.0: never more, notifications_clear_where); 7.12.2: with the marks of 7.12.1
+            // what the page showed: its filter, and nothing that came (or came up again) after it was drawn
             $filter = post_str('f', 8);
             $where = notifications_clear_where($filter);
             if ($where === null) throw new CommunityRefusal(400, t('failed'));
             if (isset(notifications_filters()[$filter])) $back = ['f' => $filter];
-            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where, [$owner]);
+            $until = post_str('until', 11);
+            $until = preg_match('/^[1-9][0-9]{0,10}$/D', $until) ? (int) $until : time();
+            q('DELETE FROM zs_web_notifications WHERE owner=UNHEX(?)' . $where . ' AND created<=?', [$owner, $until]);
             flash('ok', t('nt_cleared'));
         } elseif ($op === 'delete' && notifications_ready()) {
             // 7.12.1: one notification of his, of any kind; the list goes back to the filter and the page it was on

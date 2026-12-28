@@ -157,37 +157,72 @@ function account_link_action(string $action): string
     };
 }
 
-// The parts of a signed-in player's account (the profile, the lists and their privacy; lib/community.php):
-// [key => [label, icon, count or null]].
+// The pages of the account with an address of their own; the others are its tabs (p=account&tab=).
+const ACCOUNT_PAGES = ['messages', 'notifications', 'requests', 'moderate'];
+
+function account_url(string $key): string
+{
+    if ($key === 'moderate') return url(['s'=>server_id(), 'p'=>'moderate']);
+    return url(in_array($key, ACCOUNT_PAGES, true) ? ['p'=>$key] : ['p'=>'account', 'tab'=>$key]);
+}
+
+// The pages of a signed-in player's account, each once and in the order of the full menu: [key => [its name, its icon, how
+// many it holds (null: nothing to count), its part of the short menu, its place there, how many wait for the member, those
+// in words, and of the friends what each of their lists holds]].
 function account_tab_list(?array $viewer): array
 {
-    $tabs = ['' => [t('account_profile'), 'account', null]];
-    if ($viewer !== null) {
-        $owner = (string) $viewer['owner'];
-        if (community_set('fav_enabled')) $tabs['favorites'] = [t('fav_title'), 'heart', (int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$owner])];
-        $tabs['ratings'] = [t('rated_title'), 'star', (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state<>'hidden'", [$owner])];
-        // 7.5.0: the member's lists of maps on every server (lib/lists.php)
-        if (lists_on()) $tabs['lists'] = [t('ml_mine'), 'lists', (int) val('SELECT COUNT(*) FROM zs_web_lists WHERE owner=UNHEX(?)', [$owner])];
-        // 7.5.0: the packages of maps the member sent (lib/uploads.php)
-        if (uploads_ready()) $tabs['uploads'] = [t('up_title'), 'upload', uploads_count($owner)];
-        // 7.5.0: the players the member follows (lib/follows.php)
-        if (follows_on()) $tabs['follows'] = [t('fw_tab'), 'following', (int) val('SELECT COUNT(*) FROM zs_web_follows WHERE owner=UNHEX(?)', [$owner])];
-        // 7.6.0: the friends (pages/friends.php): their number, the invitations waiting for an answer marked; without friends
-        // the tab stays while the member blocks somebody
-        if (talk_ready()) {
-            $fc = people_counts(people_me_id());
-            if (people_friends_on()) $tabs['friends'] = [t('fr_tab'), 'friends', $fc['friends'], $fc['incoming']];
-            elseif ($fc['blocked'] > 0) $tabs['friends'] = [t('fr_list_blocked'), 'block', $fc['blocked']];
-        }
-        // 7.6.0: the sounds of the notifications (pages/sounds.php), while the site has them on
-        if (sounds_on()) $tabs['sounds'] = [t('snd_title'), 'volume', null];
-        $tabs['privacy'] = [t('privacy_title'), 'unlock', null];
-        if (afpub_own_on()) $tabs['afdata'] = [t('af_own_title'), 'af_overview', null];
-        // 7.6.0: the blocks and mutes of the account and the warnings of the moderation, only while there is any
-        [$active, $warns] = reports_standing($viewer['member'] ?? null);
-        if ($active || $warns) $tabs['standing'] = [t('acst_title'), 'standing', null, count($active)];
+    $tabs = ['' => [t('account_profile'), 'account', null, 'profile', 1, 0, '']];
+    if ($viewer === null) return $tabs;
+    $owner = (string) $viewer['owner'];
+    if (community_set('fav_enabled')) $tabs['favorites'] = [t('fav_title'), 'heart', (int) val('SELECT COUNT(*) FROM zs_web_favorites WHERE owner=UNHEX(?)', [$owner]), 'maps', 1, 0, ''];
+    $tabs['ratings'] = [t('rated_title'), 'star', (int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND state<>'hidden'", [$owner]), 'maps', 3, 0, ''];
+    if (lists_on()) $tabs['lists'] = [t('ml_mine'), 'lists', (int) val('SELECT COUNT(*) FROM zs_web_lists WHERE owner=UNHEX(?)', [$owner]), 'maps', 2, 0, ''];
+    if (uploads_ready()) $tabs['uploads'] = [t('up_title'), 'upload', uploads_count($owner), 'maps', 4, 0, ''];
+    if (follows_on()) $tabs['follows'] = [t('fw_tab'), 'following', (int) val('SELECT COUNT(*) FROM zs_web_follows WHERE owner=UNHEX(?)', [$owner]), 'people', 2, 0, ''];
+    // without friends the page stays while the member blocks somebody
+    if (talk_ready()) {
+        $fc = people_counts(people_me_id());
+        if (people_friends_on()) $tabs['friends'] = [t('fr_tab'), 'friends', $fc['friends'], 'people', 1, $fc['incoming'], t('fr_waiting', $fc['incoming']), $fc];
+        elseif ($fc['blocked'] > 0) $tabs['friends'] = [t('fr_list_blocked'), 'block', $fc['blocked'], 'people', 1, 0, ''];
     }
+    if (sounds_on()) $tabs['sounds'] = [t('snd_title'), 'volume', null, 'settings', 3, 0, ''];
+    $tabs['privacy'] = [t('privacy_title'), 'unlock', null, 'settings', 1, 0, ''];
+    if (account_notify_on()) $tabs['notify'] = [t('ntp_tab'), 'settings', null, 'settings', 2, 0, ''];
+    if (afpub_own_on()) $tabs['afdata'] = [t('af_own_title'), 'af_overview', null, 'settings', 4, 0, ''];
+    // the blocks and mutes of the account and the warnings of the moderation, only while there is any
+    [$active, $warns] = reports_standing($viewer['member'] ?? null);
+    if ($active || $warns) $tabs['standing'] = [t('acst_title'), 'standing', null, 'profile', 2, count($active), t('acst_active_n', count($active))];
+    if (messages_on()) {
+        $unread = messages_unread_count();
+        $tabs['messages'] = [t('pm_title'), 'messages', null, 'messages', 1, $unread, t('pm_unread', $unread)];
+    }
+    if (notifications_ready()) $tabs['notifications'] = [t('nt_title'), 'notifications', null, 'notifications', 1, notify_unread(), t('nt_unread', notify_unread())];
+    // while the players may ask for maps, and afterwards while the member has a request
+    if (requests_offered() || requests_mine_any($owner)) $tabs['requests'] = [t('req_mine'), 'send', null, 'maps', 5, 0, ''];
+    if (community_can_moderate()) $tabs['moderate'] = [t('mod_title'), 'moderate', null, 'moderate', 1, 0, ''];
     return $tabs;
+}
+
+// The entries of the menu: every page in the full one, the parts of the account in the short one: [[its name, its icon, its
+// pages]]. A part of one page has that page's name.
+function account_menu(array $tabs): array
+{
+    if (!menu_short()) return array_map(static fn($k): array => [$tabs[$k][0], $tabs[$k][1], [(string) $k]], array_keys($tabs));
+    $parts = array_fill_keys(['profile', 'messages', 'notifications', 'maps', 'people', 'settings', 'moderate'], []);
+    uasort($tabs, static fn(array $a, array $b): int => $a[4] <=> $b[4]);
+    foreach ($tabs as $k => $tab) $parts[$tab[3]][] = (string) $k;
+    $names = ['maps' => ['acc_part_maps', 'maps'], 'people' => ['acc_part_people', 'friends'], 'settings' => ['acc_part_settings', 'settings']];
+    $out = [];
+    foreach (array_filter($parts) as $part => $keys) {
+        $out[] = isset($names[$part]) && count($keys) > 1 ? [t($names[$part][0]), $names[$part][1], $keys] : [$tabs[$keys[0]][0], $tabs[$keys[0]][1], $keys];
+    }
+    return $out;
+}
+
+// The choice of the notifications and of the e-mails is there (tab=notify)
+function account_notify_on(): bool
+{
+    return (notifications_ready() && notify_prefs_ready()) || (mail_ready() && mail_prefs_ready());
 }
 
 // A signed-in player's page: the card of the account (its name, how it signed in, its menu and the sign-out) at the
@@ -197,7 +232,7 @@ function account_page(array $user, string $actionUrl, string $csrf): void
     $viewer = community_viewer();
     $tabs = account_tab_list($viewer);
     $tab = get_str('tab', 10);
-    if (!isset($tabs[$tab])) $tab = '';
+    if (!isset($tabs[$tab]) || in_array($tab, ACCOUNT_PAGES, true)) $tab = '';
     $profiles = $user['profiles'];
     $numbers = account_numbers($profiles);
     account_shell_open($user, $tab, $actionUrl, $csrf, $tabs, $numbers);
@@ -206,9 +241,8 @@ function account_page(array $user, string $actionUrl, string $csrf): void
     account_shell_close();
 }
 
-// 7.5.2: the frame of the account's pages: the card at the left (its name, how it signed in, its menu and the sign-out)
-// and the open part beside it. The notifications (pages/notifications.php) are drawn in it too, so they read as a part
-// of the account and keep its menu. $active: a key of account_tab_list, or 'notifications'
+// The frame of the account's pages: the card at the left (its name, how it signed in, its menu and the sign-out) and the
+// open page beside it, in the short menu under the pages of its part. $active: a key of account_tab_list
 function account_shell_open(array $user, string $active, string $actionUrl, string $csrf, ?array $tabs = null, ?array $numbers = null): void
 {
     $viewer = community_viewer();
@@ -219,51 +253,43 @@ function account_shell_open(array $user, string $active, string $actionUrl, stri
     $numbers ??= account_numbers($profiles);
     $name = (string) ($viewer['member']['display'] ?? '') !== '' ? (string) $viewer['member']['display'] : (string) ($profiles[0]['name'] ?? '?');
     $steam = (($_SESSION['player']['type'] ?? '') === 'steam');
-    // 7.6.0: on the pages of the messages and of the friends the menu folds into one button on a narrow screen (social.js)
-    $fold = in_array($active, ['messages', 'friends'], true);
+    $menu = account_menu($tabs);
+    $open = current(array_filter($menu, static fn(array $e): bool => in_array($active, $e[2], true))) ?: $menu[0];
+    // everywhere but on the profile the menu folds on a narrow screen into one button that names the open part (app.js)
+    $fold = $active !== '';
     echo '<div class="account-shell"><aside class="account-side' . ($fold ? ' account-fold' : '') . '">'
         . '<div class="account-id"><span class="account-avatar" aria-hidden="true">' . h(mb_strtoupper(mb_substr($name, 0, 1, 'UTF-8'), 'UTF-8')) . '</span>'
         . '<div class="account-who"><strong>' . h($name) . '</strong><small>' . site_icon($steam ? 'signin' : 'unlock') . h(t($steam ? 'acc_via_steam' : 'acc_via_game')) . '</small>'
         . account_lines($profiles, $numbers) . '</div></div>'
-        . ($fold ? '<button type="button" class="account-menu-toggle" aria-expanded="false" aria-controls="account-nav">' . site_icon('menu')
-            . '<span>' . h(t('soc_account_menu')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>' : '')
+        . ($fold ? '<button type="button" class="account-menu-toggle" aria-expanded="false" aria-controls="account-nav">' . site_icon($open[1])
+            . '<span><span class="sr-only">' . h(t('soc_account_menu')) . ': </span>' . h($open[0]) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>' : '')
         . '<nav class="account-nav" id="account-nav" aria-label="' . h(t('nav_account')) . '">';
-    foreach ($tabs as $k => $tab) {
-        [$label, $icon, $count] = $tab;
-        // 7.6.0: a number that waits for the member (the invitations to friends, the blocks of now) instead of the plain one
-        $warn = (int) ($tab[3] ?? 0);
-        $on = !in_array($active, ['notifications', 'messages', 'requests'], true) && (string) $k === $active;
-        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'account', 'tab'=>$k])) . '">'
+    foreach ($menu as [$label, $icon, $keys]) {
+        $on = in_array($active, $keys, true);
+        // what waits for the member goes before how many there are
+        $waiting = array_filter($keys, static fn(string $k): bool => $tabs[$k][5] > 0);
+        $n = array_sum(array_map(static fn(string $k): int => $tabs[$k][5], $waiting));
+        $held = count($keys) === 1 ? (int) $tabs[$keys[0]][2] : 0;
+        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="' . (count($keys) === 1 ? 'page' : 'true') . '"' : '') . ' href="' . h(account_url($keys[0])) . '">'
             . site_icon($icon) . '<span class="account-link-text">' . h($label) . '</span>'
-            . ($warn > 0 ? '<span class="tab-count warn" title="' . h(t($k === 'standing' ? 'acst_active_n' : 'fr_waiting', $warn)) . '">' . h(fmt_num($warn)) . '</span>'
-                : ($count ? '<span class="tab-count">' . h(fmt_num($count)) . '</span>' : '')) . '</a>';
+            . ($n > 0 ? '<span class="tab-count warn" title="' . h(implode(' · ', array_map(static fn(string $k): string => $tabs[$k][6], $waiting))) . '">' . h(fmt_num($n)) . '</span>'
+                : ($held ? '<span class="tab-count">' . h(fmt_num($held)) . '</span>' : '')) . '</a>';
     }
-    // 7.6.0: the messages (pages/messages.php), the unread ones counted
-    if (messages_on() && $viewer !== null) {
-        $unread = messages_unread_count();
-        $on = $active === 'messages';
-        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'messages'])) . '">'
-            . site_icon('messages') . '<span class="account-link-text">' . h(t('pm_title')) . '</span>'
-            . ($unread ? '<span class="tab-count warn">' . $unread . '</span>' : '') . '</a>';
-    }
-    // the other pages of a player: the notifications, his requests (7.12.2: a page of their own, pages/my-requests.php,
-    // while the players may ask for maps and afterwards while he has one) and, for a moderator, the moderation
-    if (notifications_ready()) {
-        $unread = notify_unread();
-        $on = $active === 'notifications';
-        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'notifications'])) . '">'
-            . site_icon('notifications') . '<span class="account-link-text">' . h(t('nt_title')) . '</span>'
-            . ($unread ? '<span class="tab-count warn">' . $unread . '</span>' : '') . '</a>';
-    }
-    if ($viewer !== null && (requests_offered() || requests_mine_any((string) $viewer['owner']))) {
-        $on = $active === 'requests';
-        echo '<a class="account-link' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="' . h(url(['p'=>'requests'])) . '">'
-            . site_icon('send') . '<span class="account-link-text">' . h(t('req_mine')) . '</span></a>';
-    }
-    if (community_can_moderate()) echo '<a class="account-link" href="' . h(url(['s'=>server_id(), 'p'=>'moderate'])) . '">' . site_icon('moderate')
-        . '<span class="account-link-text">' . h(t('mod_title')) . '</span></a>';
     echo '</nav><form method="post" class="account-out" action="' . $actionUrl . '">' . $csrf . '<button name="action" value="logout">' . site_icon('signout')
         . h(t('player_sign_out')) . '</button></form></aside><div class="account-body">';
+    if (!menu_short() || count($open[2]) < 2) return;
+    echo '<nav class="tabs account-tabs" aria-label="' . h($open[0]) . '">';
+    foreach ($open[2] as $k) {
+        if ($k === 'friends' && people_friends_on()) {
+            // the lists of the friends page are tabs of the same row
+            echo friends_view_tabs($active === 'friends' ? friends_view($tabs[$k][7]) : '', $tabs[$k][7]);
+            continue;
+        }
+        [$label, $icon, $held, , , $n, $words] = $tabs[$k];
+        echo '<a class="tab' . ($k === $active ? ' on' : '') . '"' . ($k === $active ? ' aria-current="page"' : '') . ' href="' . h(account_url($k)) . '">' . site_icon($icon) . h($label)
+            . ($n > 0 ? ' <span class="tab-count warn" title="' . h($words) . '">' . h(fmt_num($n)) . '</span>' : ($held ? ' <span class="tab-count">' . h(fmt_num($held)) . '</span>' : '')) . '</a>';
+    }
+    echo '</nav>';
 }
 
 function account_shell_close(): void
@@ -457,7 +483,8 @@ function account_profile_cards(array $profiles, array $numbers, int $here = 0, s
             [$text, $title] = is_array($value) ? $value : [$value, ''];
             echo '<div' . ($title !== '' ? ' title="' . h($title) . '"' : '') . '><dt>' . h($label) . '</dt><dd>' . h($text) . '</dd></div>';
         }
-        echo '</dl>';
+        echo '</dl><p class="account-profile-open"><a class="btn small" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $p['profile_id']])) . '">' . site_icon('account')
+            . h(t('acc_open_profile')) . '</a></p>';
         // 7.5.1: a linked profile leaves the account with a button (its password links it again)
         if (!empty($p['linked']) && $actionUrl !== '') {
             echo '<form method="post" class="account-unlink" action="' . $actionUrl . '" data-title="' . h(t('acc_unlink')) . '" data-confirm="'
@@ -501,6 +528,12 @@ function account_community(string $tab): void
         account_privacy($viewer['member'], $viewer['owner']);
         return;
     }
+    if ($tab === 'notify') {
+        // which notifications come (lib/notify_prefs.php), and which of them by e-mail
+        require_once __DIR__ . '/mail.php';
+        echo '<h1>' . site_icon('settings') . h(t('ntp_tab')) . '</h1>' . notify_prefs_card($viewer) . mail_privacy_card($viewer);
+        return;
+    }
     if ($tab === 'uploads') {
         account_uploads($viewer['owner']);
         return;
@@ -541,11 +574,16 @@ function account_community(string $tab): void
 // 7.5.0: the maps of the packages the member sent, with what became of each
 function account_uploads(string $owner): void
 {
-    [$packages, $counts] = uploads_of($owner);
+    [$packages, $counts, $more] = uploads_of($owner);
     $action = uploads_hidden_ready() ? url(['p' => 'account', 'tab' => 'uploads']) : '';
     $refused = $action === '' ? 0 : count(array_filter($packages, static fn(array $p): bool => upload_refused_maps($p[3]) > 0));
     $maps = $counts['rejected'] + $counts['failed'];
-    echo '<h1>' . site_icon('upload') . h(t('up_title')) . '</h1>' . uploads_summary($counts);
+    // the form is on the page of the map rotation: the one of this server, else of the first that takes packages
+    require_once __DIR__ . '/map-packages.php';
+    $at = array_key_first((!all_servers_view() ? rotation_upload_targets([server_id()]) : []) ?: rotation_upload_targets(array_keys(registered_servers())));
+    echo page_title('<h1>' . site_icon('upload') . h(t('up_title')) . '</h1>', $at === null ? '' : '<a class="btn small" href="' . h(url(['s'=>$at, 'p'=>'maplist', 'upload'=>1]) . '#map-upload') . '">'
+        . site_icon('plus') . h(rot_label('Submit a map package','Wyślij paczkę map')) . '</a>') . uploads_summary($counts);
+    if ($more) echo '<p class="dim small">' . h(t('up_newest', fmt_num(count($packages)), fmt_num(uploads_count($owner)))) . '</p>';
     if ($refused > 1) echo '<p>' . upload_hide_form($action, 'all', t('up_hide_all', $maps), $maps) . '</p>';
     echo '<section class="card flush account-list">';
     if (!$packages) {
@@ -572,8 +610,11 @@ function account_lists(array $viewer): void
         [$list] = lists_find($o);
     }
     $here = h(community_here());
+    // the form of the directory (pages/lists.php): the server of the filter, else a choice that begins with the server in view
+    require_once __DIR__ . '/lists.php';
+    $at = $fs ? [$fs] : array_values(array_unique([all_servers_view() ? (int) array_key_first($servers) : server_id(), ...array_keys($servers)]));
     echo '<h1>' . site_icon('lists') . h(t('ml_mine')) . '</h1><section class="card account-list"><p class="dim small">' . lists_game_hint('ml_account_help', $fs ? [$fs] : array_keys($servers))
-        . ' <a href="' . h(url(['p'=>'lists'])) . '">' . h(t('ml_directory')) . '</a></p>';
+        . ' <a href="' . h(url(['p'=>'lists'])) . '">' . h(t('ml_directory')) . '</a></p>' . list_new_form($viewer, $at);
     if (count($servers) > 1) {
         echo '<div class="filters" role="group" aria-label="' . h(t('list_server')) . '"><a class="chip' . (!$fs ? ' on' : '') . '"' . (!$fs ? ' aria-current="true"' : '')
             . ' href="' . h(url(['p'=>'account', 'tab'=>'lists'])) . '">' . h(t('list_all_servers')) . '</a>';
@@ -584,15 +625,8 @@ function account_lists(array $viewer): void
         echo '</div>';
     }
     echo $list ? lists_cards($list, count($servers) > 1 && !$fs, true, false) . pager($page, $pages, ['p'=>'account', 'tab'=>'lists', 'fs'=>$fs ?: ''])
-        : '<p class="dim">' . h(t('ml_none_yet')) . '</p>';
-    // a new list on the chosen server (in the view of all servers: the first one, or the one of the filter)
-    $sid = $fs ?: (all_servers_view() ? (int) array_key_first($servers) : server_id());
-    echo '<form method="post" class="ml-new ml-new-account" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">' . csrf_field()
-        . '<input type="hidden" name="op" value="listnew"><input type="hidden" name="back" value="' . $here . '">'
-        . '<label class="ml-new-title"><span>' . h(count($servers) > 1 ? t('ml_new_here', (string) ($servers[$sid]['name'] ?? '#' . $sid)) : t('ml_new')) . '</span>'
-        . '<input name="title" maxlength="' . LIST_TITLE_MAX . '" required placeholder="' . h(t('ml_new_ph')) . '"></label>'
-        . '<label class="ml-new-public"><input type="checkbox" name="public" value="1"> ' . h(t('ml_make_public')) . '</label>'
-        . '<button type="submit" class="primary">' . site_icon('plus') . h(t('ml_create')) . '</button></form></section>';
+        : '<p class="dim">' . h(t('none_yet')) . '</p>';
+    echo '</section>';
     $pins = lists_pinned_by($viewer['owner'], max(200, (int) (community_settings()['list_pins_max'] ?? 200)));
     if (!$pins) return;
     echo '<section class="card account-list"><h2>' . site_icon('heart') . h(t('ml_pinned_title')) . ' <span class="dim">' . fmt_num(count($pins)) . '</span></h2><ul class="ml-pins">';
@@ -616,7 +650,10 @@ function account_privacy(?array $member, string $owner = ''): void
     $s = community_settings();
     $options = $s['allow_public'] ? ['members','private','public'] : ['members','private'];
     $back = h(community_here());
-    echo '<h1>'.site_icon('unlock').h(t('privacy_title')).'</h1><section class="card"><h2>'.site_icon('review').h(t('privacy_who')).'</h2><p>'.h(t('privacy_help')).'</p>'
+    echo '<h1>'.site_icon('unlock').h(t('privacy_title')).'</h1>';
+    // the e-mails sent before the notifications had a page of their own lead here
+    if (account_notify_on()) echo '<p class="small" id="notify-prefs">'.h(t('ntp_moved')).' <a href="'.h(account_url('notify')).'">'.h(t('ntp_tab')).'</a></p>';
+    echo '<section class="card"><h2>'.site_icon('review').h(t('privacy_who')).'</h2><p>'.h(t('privacy_help')).'</p>'
         .'<form method="post" class="form privacy-form" action="'.h(url(['p'=>'community'])).'">'.csrf_field()
         .'<input type="hidden" name="op" value="privacy"><input type="hidden" name="back" value="'.$back.'"><div class="limit-grid">';
     foreach (['fav'=>'privacy_fav','rated'=>'privacy_rated'] as $list => $label) {
@@ -665,13 +702,6 @@ function account_privacy(?array $member, string $owner = ''): void
     // 7.6.0: who may write and invite, the notifications of comments, the profile at the member's texts (pages/friends.php)
     $viewer = community_viewer();
     if ($viewer !== null) social_privacy_card($viewer);
-    // 7.8.0: which notifications the member receives, by type (lib/notify_prefs.php)
-    if ($viewer !== null) echo notify_prefs_card($viewer);
-    // 7.7.0: the notifications by e-mail (pages/mail.php)
-    if ($viewer !== null) {
-        require_once __DIR__ . '/mail.php';
-        echo mail_privacy_card($viewer);
-    }
     echo '<section class="card danger-zone"><h2>'.site_icon('delete').h(t('privacy_delete')).'</h2><p class="dim">'.h(t('privacy_keeps',COMMUNITY_EVENT_DAYS)).'</p><div class="mod-actions-row">';
     foreach (['delete_favs'=>['fav_delete_all','fav_delete_confirm'],'delete_ratings'=>['rated_delete_all','rated_delete_confirm'],'listdelall'=>['ml_delete_all','ml_delete_all_q']] as $op => [$label,$confirm]) {
         if ($op === 'delete_favs' && !$s['fav_enabled']) continue;

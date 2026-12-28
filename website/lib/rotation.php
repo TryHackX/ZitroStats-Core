@@ -25,24 +25,40 @@ function rotation_catalog(int $sid): array
     return $cache[$sid];
 }
 
+// The game host refreshes the catalog every 5 minutes, but not while it links shared map files. A list older than this
+// (seconds): something keeps it from that (a full disk, files it may not read), or its program stopped.
+const ROTATION_STALE = 1200;
+
+function rotation_stale_note(int $sid,array $catalog): string
+{
+    $at=(int)($catalog['updated']??0);
+    $task=map_files_status($sid)['task']??[];
+    if (time()-$at<=ROTATION_STALE || (($task['status']??'')==='running' && ($task['op']??'')==='link')) return '';
+    return '<p class="note warn">'.site_icon('flag').' '.h(sprintf(rot_label('The game host last refreshed this list and its ZIP at %s: they may be out of date. The reason is in the log of the service that runs tools/map_rotation.py, or the service has stopped.',
+        'Serwer gry ostatnio odświeżył tę listę i jej ZIP %s: mogą być nieaktualne. Przyczyna jest w dzienniku usługi, która uruchamia tools/map_rotation.py, albo ta usługa nie działa.'),date('Y-m-d H:i',$at))).'</p>';
+}
+
 // What most pages need of the rotation of $sid, without its catalog (megabytes, while robots open thousands of map pages
-// a day): 'revision' and 'maps' [lower-case name => [name, the server has its files]]. Kept in APCu until the file changes.
+// a day): 'revision', 'files' (another value when the list or one of its files changed), 'count' (the lines of the list: a
+// map may stand in it twice) and 'maps' [lower-case name => [name, the server has its files]]. Kept in APCu until the file
+// changes.
 function rotation_index(int $sid): array
 {
     static $memo=[];
     if (isset($memo[$sid])) return $memo[$sid];
     $dir=rotation_dir($sid);
     $stat=$dir===null ? false : @stat($dir.'/catalog.json');
-    if ($stat===false) return $memo[$sid]=['revision'=>'','maps'=>[]];
+    if ($stat===false) return $memo[$sid]=['revision'=>'','files'=>'','count'=>0,'maps'=>[]];
     $apcu=function_exists('apcu_enabled') && apcu_enabled();
-    $key='zitrostats.rotation.'.hash('sha256',serialize([ZS_ROOT,$dir,$stat['mtime'],$stat['size'],$stat['ino']]));
+    $key='zitrostats.rotationindex.'.hash('sha256',serialize([ZS_ROOT,$dir,$stat['mtime'],$stat['size'],$stat['ino']]));
     $hit=$apcu ? apcu_fetch($key) : false;
     if (is_array($hit)) return $memo[$sid]=$hit;
     $catalog=rotation_catalog($sid);
     $maps=[];
-    foreach (is_array($catalog['rows'] ?? null) ? $catalog['rows'] : [] as $row)
+    $rows=is_array($catalog['rows'] ?? null) ? $catalog['rows'] : [];
+    foreach ($rows as $row)
         if (is_array($row) && is_string($row['name'] ?? null)) $maps[mb_strtolower($row['name'],'UTF-8')] ??= [$row['name'],!empty($row['members'])];
-    $index=['revision'=>(string)($catalog['revision'] ?? ''),'maps'=>$maps];
+    $index=['revision'=>(string)($catalog['revision'] ?? ''),'files'=>(string)($catalog['archive_id'] ?? ''),'count'=>count($rows),'maps'=>$maps];
     // no maps: a file that could not be read or was cut short is read again the next time
     if ($apcu && $maps) apcu_store($key,$index,3600);
     return $memo[$sid]=$index;
@@ -177,6 +193,28 @@ function rotation_cancel(string $dir,string $id): ?array
     return $job;
 }
 
+// $state (rotation_job_state) in words, '' for a job that was cancelled or that this server does not know
+function rotation_job_text(array $state): string
+{
+    return match ($state['status']) {
+        'waiting','taken'=>t('rot_wait_host'),
+        'ok'=>rot_label('Done by the game host','Serwer gry wykonał zmianę'),
+        'error'=>sprintf(rot_label('The game host refused: %s','Odmowa serwera gry: %s'),map_check_error_text((string)$state['message'])),
+        default=>'',
+    };
+}
+
+// The note over a page of the admin about the request it has just sent; while the answer is out, assets/app.js asks for
+// it with the link.
+function rotation_job_note(array $state,string $href): string
+{
+    $text=rotation_job_text($state);
+    if ($text==='') return '';
+    $open=in_array($state['status'],['waiting','taken'],true);
+    return '<p class="note'.($state['status']==='error' ? ' bad' : '').'" role="status">'.h($text)
+        .($open ? ' <a data-rotation-job href="'.h($href).'">'.h(rot_label('Refresh','Odśwież')).'</a>' : '').'</p>';
+}
+
 // One change of the rotation of $sid in its log (who, when, what): the admin page and the history show it.
 function rotation_log(int $sid,array $entry): void
 {
@@ -213,7 +251,7 @@ function rotation_log_entry(string $dir,array $catalog,array $job): array
 {
     $action=$job['action'];
     if ($action==='add') return ['what'=>'add','map'=>$job['name']];
-    if ($action==='remove') return ['what'=>'remove','map'=>$job['name'],'wait'=>ROTATION_UNDO_SECONDS];
+    if ($action==='remove') return ['what'=>'remove','map'=>$job['name']];
     if ($action==='replace') {
         $old=array_column($catalog['rows']??[],'name');
         $added=array_values(array_udiff($job['names'],$old,'strcasecmp'));
@@ -243,54 +281,74 @@ function rotation_log_entries(int $sid): array
     $data=is_file($file) ? (string)@file_get_contents($file,false,null,0,2*ROTATION_LOG_MAX) : '';
     foreach (preg_split('/\n/',$data,-1,PREG_SPLIT_NO_EMPTY) as $line) {
         $e=json_decode($line,true);
-        if (is_array($e) && is_int($e['t']??null) && is_string($e['what']??null)) $out[]=$e;
+        if (is_array($e) && is_int($e['t']??null) && is_string($e['what']??null)) $out[]=$e+['server'=>$sid];
     }
     return array_reverse($out);
 }
 
-// a log entry in words
+// a log entry in words, with what the game host answered
 function rotation_log_text(array $e): string
+{
+    $answer=rotation_log_answer($e);
+    return rotation_log_words($e,$answer==='').($answer!=='' ? ' · '.$answer : '');
+}
+
+// what the game host answered to the job of a log entry; '' when it did as asked, or for an entry without a job
+function rotation_log_answer(array $e): string
+{
+    $copy=$e['what']==='install';      // the job of a copy has the name of its package
+    $id=(string)($e[$copy ? 'ref' : 'job']??'');
+    $dir=$id!=='' ? rotation_dir((int)($e['server']??0)) : null;
+    if (!$dir) return '';
+    $state=rotation_job_state($dir,$id);
+    if (in_array($state['status'],['waiting','taken'],true)) return rot_label('waiting for the game host','czeka na serwer gry');
+    if ($state['status']==='error') {
+        return ($copy ? rot_label('not installed: ','nie zainstalowano: ') : rot_label('refused: ','odmowa: ')).map_check_error_text($state['message']);
+    }
+    // only a removal and a copy can be taken back
+    if ($state['status']==='gone') return $copy || $e['what']==='remove' ? rot_label('undone','cofnięto') : '';
+    if (!$copy) return '';
+    // tools/map_rotation.py install_copy says what went in and what stayed out
+    $result=read_json_file($dir.'/jobs/'.$id.'.json',[],4);
+    $parts=[];
+    foreach (['installed'=>rot_label('installed','zainstalowano'),'left'=>rot_label('left out (missing assets or conflicting files)','pominięto (brak zasobów lub konflikt plików)'),
+        'kept'=>rot_label('left out (would replace an installed map)','pominięto (zastąpiłaby zainstalowaną mapę)')] as $key=>$label) {
+        if (!empty($result[$key]) && is_array($result[$key])) $parts[]=$label.': '.implode(', ',array_map('strval',$result[$key]));
+    }
+    return $parts ? implode('; ',$parts) : rot_label('nothing new to install','nic nowego do instalacji');
+}
+
+// what a log entry says was done, or only asked for while the game host has not done it ($done: false)
+function rotation_log_words(array $e,bool $done): string
 {
     $list=static fn(array $names,int $count)=>implode(', ',array_map('strval',$names)).($count>count($names)?' … (+'.($count-count($names)).')':'');
     $map=(string)($e['map']??'');
     switch ($e['what']) {
-        case 'add': return sprintf(rot_label('added %s','dodano %s'),$map).(!empty($e['request'])
+        case 'add': return sprintf($done ? rot_label('added %s','dodano %s') : rot_label('asked to add %s','zlecono dodanie %s'),$map).(!empty($e['request'])
             ? ' · '.sprintf(rot_label('request #%d of %d players','zgłoszenie #%d, graczy: %d'),(int)$e['request'],max(1,(int)($e['votes']??1))) : '');
-        case 'remove': return sprintf(rot_label('removed %s (%d s to undo)','usunięto %s (%d s na cofnięcie)'),$map,(int)($e['wait']??ROTATION_UNDO_SECONDS));
+        case 'remove': return sprintf($done ? rot_label('removed %s','usunięto %s') : rot_label('asked to remove %s','zlecono usunięcie %s'),$map);
         case 'undo': return sprintf(rot_label('restored %s (the removal undone)','przywrócono %s (cofnięto usunięcie)'),$map);
         case 'replace':
             $parts=[];
             if (!empty($e['n_added'])) $parts[]=rot_label('added','dodano').': '.$list((array)($e['added']??[]),(int)$e['n_added']);
             if (!empty($e['n_removed'])) $parts[]=rot_label('removed','usunięto').': '.$list((array)($e['removed']??[]),(int)$e['n_removed']);
             if (!$parts) $parts[]=rot_label('changed the order','zmieniono kolejność');
-            return sprintf(rot_label('saved the list (maps: %d): %s','zapisano listę (map: %d): %s'),(int)($e['count']??0),implode('; ',$parts));
+            return sprintf($done ? rot_label('saved the list (maps: %d): %s','zapisano listę (map: %d): %s')
+                : rot_label('asked to save the list (maps: %d): %s','zlecono zapis listy (map: %d): %s'),(int)($e['count']??0),implode('; ',$parts));
         case 'approve':
-            if (!isset($e['files'])) return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
+            $approved=$done ? rot_label('approved a package: %s','zatwierdzono paczkę: %s') : rot_label('asked to install a package: %s','zlecono instalację paczki: %s');
+            if (!isset($e['files'])) return sprintf($approved,$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
             $parts=[];
             foreach (['maps'=>rot_label('into the rotation','do maplisty'),'files'=>rot_label('files only','tylko pliki'),'skipped'=>rot_label('rejected','odrzucone')] as $key=>$label) {
                 if (!empty($e[$key])) $parts[]=$label.': '.$list((array)$e[$key],count((array)$e[$key]));
             }
             $to=array_intersect_key(array_map(static fn(array $s): string => (string)$s['name'],registered_servers()),array_flip(array_map('intval',(array)($e['to']??[]))));
-            return sprintf(rot_label('approved a package: %s','zatwierdzono paczkę: %s'),implode('; ',$parts))
+            return sprintf($approved,implode('; ',$parts))
                 .($to ? ' · '.sprintf(rot_label('also sent to %s','wysłano także na: %s'),implode(', ',$to)) : '');
         case 'install':
             $from=registered_servers()[(int)($e['from']??0)]['name'] ?? '?';
-            // what the game host answered (tools/map_rotation.py install_copy says what went in and what stayed out)
-            $dir=rotation_dir((int)($e['server']??0));
-            $ref=(string)($e['ref']??'');
-            $result=$dir && preg_match('/^[a-f0-9]{32}$/D',$ref) ? read_json_file($dir.'/jobs/'.$ref.'.json',[],4) : [];
-            $parts=[];
-            foreach (['installed'=>rot_label('installed','zainstalowano'),'left'=>rot_label('left out (missing assets or conflicting files)','pominięto (brak zasobów lub konflikt plików)'),
-                'kept'=>rot_label('left out (would replace an installed map)','pominięto (zastąpiłaby zainstalowaną mapę)')] as $key=>$label) {
-                if (!empty($result[$key]) && is_array($result[$key])) $parts[]=$label.': '.implode(', ',array_map('strval',$result[$key]));
-            }
-            $outcome=match ($result['status'] ?? '') {
-                'ok'=>$parts ? implode('; ',$parts) : rot_label('nothing new to install','nic nowego do instalacji'),
-                'error'=>rot_label('not installed: ','nie zainstalowano: ').(string)($result['message'] ?? ''),
-                default=>rot_label('waiting for the game host','czeka na serwer gry'),
-            };
             return sprintf(rot_label('a package approved on %s, to install: %s','paczka zatwierdzona na serwerze %s, do instalacji: %s'),$from,
-                $list((array)($e['maps']??[]),count((array)($e['maps']??[])))).' · '.$outcome;
+                $list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
         case 'reject': return sprintf(rot_label('rejected a package: %s','odrzucono paczkę: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))));
         case 'deduplicate': return !empty($e['refused'])
             ? sprintf(rot_label('removed a package the check refused: %s','usunięto paczkę odrzuconą przez sprawdzenie: %s'),$list((array)($e['maps']??[]),count((array)($e['maps']??[]))))
@@ -312,7 +370,7 @@ function rotation_log_text(array $e): string
 function rotation_log_table(array $entries,bool $server=false,array $names=[]): string
 {
     if (!$entries) return '<p class="dim">'.h(rot_label('No changes yet.','Nie ma jeszcze zmian.')).'</p>';
-    $html='<div class="table-scroll"><table class="list rotation-log stack-sm"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
+    $html='<div class="scroll"><table class="list rotation-log stack-sm"><thead><tr><th>'.h(rot_label('When','Kiedy')).'</th>'
         .($server?'<th>'.h(rot_label('Server','Serwer')).'</th>':'').'<th>'.h(rot_label('Who','Kto')).'</th><th>'
         .h(rot_label('What','Co')).'</th></tr></thead><tbody>';
     foreach ($entries as $e) {
@@ -320,6 +378,18 @@ function rotation_log_table(array $entries,bool $server=false,array $names=[]): 
             .'<td>'.h((string)($e['who']??'') ?: '—').'</td><td class="cell-wide">'.h(rotation_log_text($e)).'</td></tr>';
     }
     return $html.'</tbody></table></div>';
+}
+
+// Why nobody can decide about a package that is not refused: 'installed' (its maps are on the server already) or
+// 'pending' (the same package was sent earlier; it may have been decided since); '' for any other package.
+function rotation_duplicate(array $review): string
+{
+    $why=match ($review['status']??'') {
+        'duplicate'=>(string)($review['reason']??'installed'),
+        'pending'=>(string)($review['blocked_reason']??''),
+        default=>'',
+    };
+    return in_array($why,['installed','pending'],true) ? $why : '';
 }
 
 // The reviews of a rotation as [id => [time, state]], newest first ('duplicate' for a package the game host held as
@@ -344,7 +414,7 @@ function rotation_review_index(string $dir): array
         $review=read_json_file($file,[],32);
         if (!$review) continue;  // a game host can remove a duplicate meanwhile
         $state=(string)($review['status']??'');
-        if ($state==='pending' && in_array($review['blocked_reason']??'',['installed','pending'],true)) $state='duplicate';
+        if (rotation_duplicate($review)!=='') $state='duplicate';
         $out[$id]=[(int)@filemtime($file),$state];
     }
     uasort($out,static fn($a,$b)=>$b[0]<=>$a[0]);
@@ -352,10 +422,10 @@ function rotation_review_index(string $dir): array
     return $memo[$key]=$out;
 }
 
-// how many packages of a rotation wait for a decision of an admin (or for the removal of a duplicate)
+// how many packages of a rotation wait for a decision of an admin
 function rotation_submissions_waiting(string $dir): int
 {
-    return count(array_filter(rotation_review_index($dir),static fn($r)=>in_array($r[1],['pending','duplicate'],true)));
+    return count(array_filter(rotation_review_index($dir),static fn($r)=>$r[1]==='pending'));
 }
 
 function rotation_policy(int $sid): array
@@ -380,6 +450,156 @@ function rotation_upload_groups(): array
         'members'=>rot_label('Signed-in players','Zalogowani gracze'),'all'=>rot_label('Everyone','Wszyscy')];
 }
 
+// ---------------- the files of the rotation ----------------
+
+// The website reads them in the game folder, as "All maps" does. Where it does not see that folder (a website on another
+// computer) it takes them out of the archive of the game host: rotation.zip in the exchange folder, which
+// tools/map_rotation.py writes unless it runs with --no-archive. Null without one.
+function rotation_archive(int $sid): ?string
+{
+    $dir=rotation_dir($sid);
+    return $dir!==null && is_file($dir.'/rotation.zip') ? $dir.'/rotation.zip' : null;
+}
+
+// the website can show the map $map: its file is in the game folder or in the archive of the game host
+function map_file_here(int $sid,string $map): bool
+{
+    return asset_name_ok($map.'.pms') && (asset_find('pms',$map.'.pms',$sid)!==null
+        || (rotation_archive($sid)!==null && !empty(rotation_index($sid)['maps'][mb_strtolower($map,'UTF-8')][1])));
+}
+
+// the file of $member, its name in a ZIP (maps/x.pms, textures/edges/y.png), in the game folder
+function rotation_member_file(int $sid,string $member): ?string
+{
+    $cut=(int)strrpos($member,'/');
+    $kind=array_search(substr($member,0,$cut),ASSET_KINDS,true);
+    return $kind===false ? null : asset_exact($kind,substr($member,$cut+1),$sid);
+}
+
+// The map file of $row of the catalog in the game folder. Another file than the one the game host listed counts only where
+// there is no archive of the game host: the folder may be another installation, with a map of the same name.
+function rotation_map_file(int $sid,array $row): ?string
+{
+    $file=asset_exact('pms',$row['name'].'.pms',$sid);
+    if ($file===null || rotation_archive($sid)===null) return $file;
+    return @filesize($file)===$row['bytes'] && file_sha256($file)===($row['thumb'] ?? '') ? $file : null;
+}
+
+// The files of the map $row for its ZIP: [[name in the ZIP => file], [names that are not there]]; null when the archive of
+// the game host has them instead, or nobody.
+function rotation_map_files(int $sid,array $row): ?array
+{
+    if (rotation_map_file($sid,$row)===null) return null;
+    $files=$missing=[];
+    foreach ($row['members'] as $member) {
+        $file=rotation_member_file($sid,$member);
+        if ($file===null) $missing[]=$member;
+        else $files[$member]=$file;
+    }
+    return $missing && rotation_archive($sid)!==null ? null : [$files,$missing];
+}
+
+// the maps of the catalog in the order of the rotation, one a line, as the game reads its list
+function rotation_list_text(array $catalog): string
+{
+    return implode("\r\n",array_column($catalog['rows'] ?? [],'name'))."\r\n";
+}
+
+// What the archive of the whole rotation is made of (pack_build): the list of the maps under a name that does not replace
+// the list of whoever unpacks it into a game folder, every file of the maps once, and what the maps lack. Empty when the
+// website does not see the game folder, or sees files of other sizes while the game host has an archive.
+function rotation_pack_files(int $sid): array
+{
+    $catalog=rotation_catalog($sid);
+    $archive=rotation_archive($sid)!==null;
+    $files=$lacking=[];
+    $time=0;
+    foreach ($catalog['rows'] ?? [] as $row) {
+        $missing=isset($row['error']) ? [$row['error']] : ($row['missing'] ?? []);
+        foreach ($row['members'] ?? [] as $i=>$member) {
+            if (!isset($files[$member])) {
+                $file=rotation_member_file($sid,$member);
+                $st=$file===null ? false : @stat($file);
+                if ($st!==false) $files[$member]=['name'=>$member,'file'=>$file,'size'=>(int)$st['size'],'mtime'=>(int)$st['mtime']];
+            }
+            $f=$files[$member] ?? null;
+            if ($archive && ($f===null || ($i===0 && $f['size']!==$row['bytes']))) return [];
+            if ($f===null) $missing[]=$member;
+            else $time=max($time,$f['mtime']);
+        }
+        foreach ($missing as $what) $lacking[]=$row['name'].': '.$what;
+    }
+    if (!$files) return [];
+    ksort($files,SORT_STRING);
+    // the texts have the time of the newest file: the same rotation gives the same archive, with the same ETag
+    $text=static fn(string $name,string $data): array => ['name'=>$name,'data'=>$data,'size'=>strlen($data),'mtime'=>$time];
+    return array_merge([$text('mapslist_rotation.txt',rotation_list_text($catalog))],array_values($files),
+        $lacking ? [$text('missing-assets.txt',implode("\r\n",$lacking)."\r\n")] : []);
+}
+
+// what that archive depends on: the list and its files as the game host saw them, the folders of the website, and whether
+// the game host has an archive
+function rotation_pack_sig(int $sid): string
+{
+    return hash('sha256',serialize([rotation_index($sid)['files'],asset_dirs('pms',$sid),asset_dirs('texture',$sid),rotation_archive($sid)!==null]));
+}
+
+function rotation_pack_state(int $sid): array
+{
+    return pack_state('rotation',$sid,rotation_pack_sig($sid));
+}
+
+function rotation_pack_build(int $sid,?int $seconds=null): bool
+{
+    return pack_build('rotation',$sid,static function () use ($sid): array {
+        $sig=rotation_pack_sig($sid);
+        $files=rotation_pack_files($sid);
+        return [$sig,$files ? ['rotation'=>$files] : []];
+    },$seconds);
+}
+
+// The layout of the whole rotation for a download: a new list (the game may shuffle it at every start) is laid out at once.
+// Null when the website does not see the game folder, or for as long as its files are read for the first time.
+function rotation_pack_layout(int $sid): ?array
+{
+    // without a background (pack_build_later) the downloads do that reading, each for longer
+    $seconds=function_exists('fastcgi_finish_request') ? 3 : 20;
+    for ($try=0;$try<8;++$try) {
+        $state=rotation_pack_state($sid);
+        if ($state['fresh'] || ($try>0 && ($state['status'] ?? '')==='building')) break;
+        // false also while another visitor's download lays the same list out
+        if (!rotation_pack_build($sid,$seconds)) usleep(250000);
+    }
+    return pack_layout('rotation',$sid,'rotation',$state);
+}
+
+function rotation_pack_refresh_later(int $sid): void
+{
+    static $asked=[];
+    if (isset($asked[$sid]) || !function_exists('fastcgi_finish_request')) return;
+    $asked[$sid]=true;
+    pack_build_later(static fn() => rotation_pack_build($sid,1800));
+}
+
+// The way to the whole rotation as a ZIP, with its size ($short: without its name, on the card of the directory of lists);
+// while the files of a rotation are read for the first time, how far that is; '' when the website has no way to the files.
+function rotation_zip_button(int $sid,bool $short=false): string
+{
+    $state=rotation_pack_state($sid);
+    if (!$state['fresh']) rotation_pack_refresh_later($sid);
+    $bytes=$state['variants']['rotation']['bytes'] ?? null;
+    if ($bytes===null && ($archive=rotation_archive($sid))!==null) $bytes=(int)filesize($archive);
+    if ($bytes===null && $state['fresh']) return '';
+    if ($bytes===null && function_exists('fastcgi_finish_request')) {
+        $total=(int)($state['total'] ?? 0);
+        return '<span class="dim small">'.site_icon('pending').' '.h($total>0 ? t('allmaps_pack_building',(int)floor(100*$state['done']/$total)) : t('allmaps_pack_wait')).'</span>';
+    }
+    $name=rot_label('Entire rotation','Cała rotacja');
+    $words='ZIP'.($bytes!==null ? ' · '.allmaps_size_text($bytes) : '');
+    return '<a class="btn small" rel="nofollow" href="'.h(url(['p'=>'maplist','s'=>$sid,'download'=>'zip'])).'"'
+        .($short ? ' title="'.h($name).'" aria-label="'.h($name.' · '.$words).'"' : '').'>'.site_icon('zip').' '.h($short ? $words : $name.' · '.$words).'</a>';
+}
+
 function rotation_download_policy(int $sid): array
 {
     return read_json_file(site_state_path('map-downloads-'.$sid.'.json'),[],8)+['parallel'=>4,'daily'=>0];
@@ -387,29 +607,21 @@ function rotation_download_policy(int $sid): array
 
 // Keep the returned file handle alive through the transfer. OS locks also
 // disappear if a PHP worker exits before it can clean up.
-// one transfer at a time from one network (APCu, given back when the request ends); true without APCu.
-// $alone: a kind of transfer with a lock of its own (the archives of All maps), held at most $ttl seconds
+// one transfer at a time from one network (APCu, given back when the request ends, after $ttl seconds at the latest: PHP
+// may have been killed); true without APCu. $alone: a kind of transfer with a lock of its own (the archives of All maps)
 function rotation_client_transfer(int $sid,string $alone='',int $ttl=3600): bool
 {
     if (!function_exists('apcu_enabled') || !apcu_enabled()) return true;
     $key='zitrostats.transfer.'.($alone!=='' ? $alone.'.' : '').$sid.'.'.hash('sha256',ZS_ROOT.'|'.client_network());
-    if ($alone!=='') {
-        if (!apcu_add($key,1,$ttl)) return false;
-        register_shutdown_function(static function () use ($key): void { apcu_delete($key); });
-        return true;
-    }
-    apcu_add($key,0,$ttl);
-    $n=apcu_inc($key);
-    if ($n===false) return true;
-    if ($n>1) { apcu_dec($key); return false; }
-    register_shutdown_function(static function () use ($key): void { apcu_dec($key); });
+    if (!apcu_add($key,1,$ttl)) return false;
+    register_shutdown_function(static function () use ($key): void { apcu_delete($key); });
     return true;
 }
 
-function rotation_download_slot(int $sid)
+function rotation_download_slot(int $sid,int $ttl=3600)
 {
     $policy=rotation_download_policy($sid);
-    return download_slot($sid,'map-transfer-'.$sid,$policy['parallel'],$policy['daily'],'download-'.$sid);
+    return download_slot($sid,'map-transfer-'.$sid,$policy['parallel'],$policy['daily'],'download-'.$sid,true,'',$ttl);
 }
 
 // One download slot of a kind ($prefix: the files of its locks and of its daily count): at most $parallel at
@@ -468,8 +680,9 @@ function download_slot(int $sid,string $prefix,int $parallel,int $daily,string $
 
 function rotation_input_error(string $text): void { throw new DomainException($text); }
 
-// the reasons the game host's check of a package gives (tools/map_assets.py, English) in Polish; a reason that
-// comes from one file of the package starts with its path ("Pack/maps/x.pms: Incomplete PMS")
+// what the workers of the game host refuse with (tools/map_assets.py, map_rotation.py, map_share.py; English) in Polish; a
+// reason that comes from one file of a package starts with its path ("Pack/maps/x.pms: Incomplete PMS"), a %s stands for
+// a name, a number or a path
 const MAP_CHECK_ERRORS_PL = [
     'Invalid ZIP directory' => 'uszkodzony spis plików ZIP',
     'Missing ZIP directory' => 'brak spisu plików ZIP (plik nie jest całym ZIP-em)',
@@ -493,6 +706,9 @@ const MAP_CHECK_ERRORS_PL = [
     'Invalid image reference in PMS' => 'mapa wskazuje obraz o niedozwolonej nazwie',
     'Scenery cleanup changed the map assets' => 'czyszczenie scenerii zmieniłoby zasoby mapy',
     'Invalid image format or dimensions' => 'obraz ma zły format albo wymiary',
+    'Unreadable image' => 'nie da się odczytać obrazu (zapisz go ponownie)',
+    'Unreadable PMS' => 'nie da się odczytać pliku mapy',
+    'Missing PMS' => 'brak pliku mapy',
     'Decoded images exceed the package limit' => 'obrazy paczki są za duże po rozpakowaniu',
     'The check was stopped twice' => 'sprawdzanie dwa razy przerwało się w połowie, więc paczka została odrzucona',
     'The worker was stopped twice while doing this' => 'zadanie dwa razy przerwało się w połowie i nie będzie powtarzane',
@@ -507,6 +723,48 @@ const MAP_CHECK_ERRORS_PL = [
     'Confirm installing maps with missing assets' => 'potwierdź instalację map bez brakujących plików',
     'Unresolved dependency or conflicting file' => 'plik paczki koliduje z zainstalowanym plikiem',
     'Choose at least one map to install' => 'wybierz co najmniej jedną mapę do instalacji',
+    'Confirm replacement of the listed map files' => 'potwierdź zastąpienie wymienionych map',
+    'Installed files changed since review; submit again' => 'zainstalowane pliki zmieniły się po sprawdzeniu paczki, trzeba ją wysłać ponownie',
+    'Submitted contents changed' => 'zawartość paczki zmieniła się po sprawdzeniu',
+    'Destination changed' => 'plik na serwerze gry zmienił się podczas instalacji, spróbuj ponownie',
+    'File contents changed' => 'plik paczki zmienił się podczas instalacji, spróbuj ponownie',
+    'Unsafe installation directory' => 'folder gry jest dowiązaniem do innego miejsca',
+    'Unsafe submission' => 'plik paczki jest dowiązaniem',
+    'Unsafe submitted file' => 'plik paczki jest dowiązaniem',
+    'Already reviewed' => 'o tej paczce już zdecydowano',
+    'The game is loading the list with these maps' => 'gra właśnie wczytuje listę z tymi mapami: spróbuj za chwilę',
+    'Submission cannot be installed' => 'tej paczki nie można zainstalować',
+    'Unknown submission' => 'tej paczki już nie ma',
+    'Unknown review' => 'tej paczki już nie ma',
+    'Only duplicate or refused submissions can be removed' => 'usunąć można tylko duplikat albo odrzuconą paczkę',
+    'All submitted files are already installed.' => 'wszystkie pliki tej paczki są już zainstalowane',
+    'The same changes are already awaiting review.' => 'taka sama paczka czeka już na decyzję',
+    'A submitted file conflicts with an installed file.' => 'plik paczki koliduje z zainstalowanym plikiem',
+    'Required map assets are missing.' => 'brakuje plików potrzebnych mapom',
+    'None of the chosen maps can be installed here: %s' => 'żadnej z wybranych map nie można tu zainstalować: %s',
+    // the list of the maps
+    'Wait for the game to acknowledge the preceding edit' => 'serwer gry nie potwierdził jeszcze poprzedniej zmiany maplisty (czy działa?)',
+    'Wait for confirmation of the preceding rotation' => 'serwer gry nie potwierdził jeszcze poprzedniej zmiany maplisty (czy działa?)',
+    'Rotation changed. Refresh and retry.' => 'maplista zmieniła się w międzyczasie, spróbuj ponownie',
+    'Unknown map: %s' => 'na serwerze nie ma mapy %s',
+    'Rotation must contain 1 to 20000 maps' => 'maplista musi mieć od 1 do 20000 map',
+    'Rotation exceeds 1 MiB' => 'maplista ma ponad 1 MiB',
+    'Rotation encoding changed' => 'zmieniło się kodowanie pliku mapslist.txt',
+    // the shared map files
+    'The map files of this server are not shared' => 'ten serwer nie ma wspólnych plików map',
+    'This worker has another lead server than the website shows: save the setting of the map files again' => 'proces map zna inny serwer główny niż strona: zapisz ustawienie plików map jeszcze raz',
+    'A check or a linking of the map files runs already' => 'sprawdzanie albo łączenie plików map już trwa',
+    'Waiting for the pause between two tasks' => 'trwa przerwa między dwoma zadaniami, spróbuj ponownie za chwilę',
+    'No other shared server can be read yet' => 'nie można jeszcze odczytać żadnego innego serwera ze wspólnymi plikami',
+    'Stopped from the panel' => 'zatrzymano w panelu',
+    'The setting changed' => 'zmieniono ustawienie',
+    'Files cannot be linked here: %s' => 'plików nie da się tu połączyć: %s',
+    'Server %s has no exchange directory beside this one' => 'serwer %s nie ma folderu wymiany obok tego serwera',
+    'The rotation worker of server %s has not started yet (no worker.json)' => 'proces map serwera %s jeszcze nie ruszył (brak worker.json)',
+    'The rotation worker of server %s needs version 7.5.2' => 'proces map serwera %s jest za stary (potrzebna wersja 7.5.2)',
+    'The game of server %s was not found' => 'nie znaleziono gry serwera %s',
+    'The game of server %s is on another file system' => 'gra serwera %s leży na innym dysku',
+    'The game of server %s belongs to another user' => 'gra serwera %s należy do innego użytkownika systemu',
 ];
 
 function map_check_error_text(string $error): string
@@ -514,7 +772,11 @@ function map_check_error_text(string $error): string
     $error = trim($error);
     if ($error === '' || lang() !== 'pl') return $error;
     foreach (MAP_CHECK_ERRORS_PL as $en => $pl) {
-        if ($error === $en) return mb_strtoupper(mb_substr($pl, 0, 1)) . mb_substr($pl, 1);
+        $same = $error === $en;
+        if (str_contains($en, '%s') && preg_match('~^' . str_replace('%s', '(.+)', preg_quote($en, '~')) . '$~sD', $error, $m)) {
+            [$same, $pl] = [true, sprintf($pl, $m[1])];
+        }
+        if ($same) return mb_strtoupper(mb_substr($pl, 0, 1)) . mb_substr($pl, 1);
         if (str_ends_with($error, ': ' . $en)) return substr($error, 0, -strlen($en) - 2) . ': ' . $pl;
     }
     if (preg_match('/^(.+): Another file of the package goes to (.+)$/sD', $error, $m)) return $m[1] . ': inny plik paczki trafia do ' . $m[2];
@@ -538,11 +800,15 @@ function rotation_queue(string $dir,array $job,?string $id=null): string
     return $id;
 }
 
+// what one package may hold, as the game host checks it too (tools/map_assets.py inspect_zip)
+const PACKAGE_MAPS_MAX = 16;
+const PACKAGE_FILES_MAX = 768;
+
 // Read bounded ZIP metadata before reserving disk space or scheduling the
 // worker. Decompression and validation of game data belong to the game host.
 function rotation_upload_archive(string $path,int $bytes): void
 {
-    $invalid=rot_label('Choose a valid map ZIP (up to 768 entries).','Wybierz prawidłowy ZIP z mapami (do 768 pozycji).');
+    $invalid=sprintf(rot_label('Choose a valid map ZIP (up to %d files).','Wybierz prawidłowy ZIP z mapami (do %d plików).'),PACKAGE_FILES_MAX);
     $file=fopen($path,'rb');
     if (!$file) throw new RuntimeException('Cannot read upload');
     try {
@@ -552,7 +818,7 @@ function rotation_upload_archive(string $path,int $bytes): void
     $end=is_string($tail) ? strrpos($tail,"PK\x05\x06") : false;
     if ($end===false || strlen($tail)-$end<22) rotation_input_error($invalid);
     $entry=unpack('vdisk/vstart/vlocal/vtotal/Vsize/Voffset/vcomment',substr($tail,$end+4,18));
-    if ($entry['disk'] || $entry['start'] || $entry['local']!==$entry['total'] || $entry['total']<1 || $entry['total']>768
+    if ($entry['disk'] || $entry['start'] || $entry['local']!==$entry['total'] || $entry['total']<1 || $entry['total']>PACKAGE_FILES_MAX
         || $entry['size']>1048576 || $entry['comment']!==strlen($tail)-$end-22
         || $entry['size']+$entry['offset']!==$bytes-strlen($tail)+$end) rotation_input_error($invalid);
     if (!class_exists('ZipArchive')) return;
@@ -561,16 +827,16 @@ function rotation_upload_archive(string $path,int $bytes): void
     try {
         if ($zip->numFiles!==$entry['total']) rotation_input_error($invalid);
         // a map is any PMS file of the package, in any folder and letter case (Soldat_MapPack/Maps/X.PMS), as the
-        // game host reads it (tools/map_assets.py package_path)
+        // game host reads it (tools/map_assets.py package_path: what macOS adds is none)
         $maps=0;
         for ($i=0;$i<$zip->numFiles;++$i) {
             $name=$zip->getNameIndex($i);
-            if (is_string($name) && preg_match('~(?:^|[/\\\\])[^/\\\\]+\.pms$~iD',$name)) ++$maps;
+            if (is_string($name) && preg_match('~(?:^|[/\\\\])(?!\._)[^/\\\\]+\.pms$~iD',$name) && !preg_match('~(?:^|[/\\\\])__MACOSX[/\\\\]~i',$name)) ++$maps;
             // stored or deflated, as map_assets.py COMPRESSION: the sender hears it now, not from the game host
             if (!in_array($zip->statIndex($i)['comp_method'] ?? 0,[0,8],true))
                 rotation_input_error(rot_label('Unsupported compression: pack the files as an ordinary ZIP.','Nieobsługiwana metoda kompresji: spakuj pliki zwykłym ZIP-em.'));
         }
-        if ($maps<1 || $maps>16) rotation_input_error(rot_label('Include between 1 and 16 map files (.pms).','Paczka musi zawierać od 1 do 16 plików map (.pms).'));
+        if ($maps<1 || $maps>PACKAGE_MAPS_MAX) rotation_input_error(sprintf(rot_label('Include between 1 and %d map files (.pms).','Paczka musi zawierać od 1 do %d plików map (.pms).'),PACKAGE_MAPS_MAX));
     } finally { $zip->close(); }
 }
 

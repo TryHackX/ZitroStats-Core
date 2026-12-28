@@ -863,9 +863,9 @@ def website(args):
         print(f'  sudo cp {target}/tools/zitrostats-antifake.service /etc/systemd/system/')
         print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-antifake')
     if not pack:
-        print('PHP sends the archives of All maps. tools/pack_server.py can send them instead (INSTALL.md).')
+        print('PHP sends the archives of the page Map archive. tools/pack_server.py can send them instead (INSTALL.md).')
     elif os.name == 'posix':
-        print(f"The archive server of All maps ({pack}) runs as {args.pack_user}, the user of the website's PHP. Enable it:")
+        print(f"The archive server of the page Map archive ({pack}) runs as {args.pack_user}, the user of the website's PHP. Enable it:")
         print(f'  sudo cp {target}/tools/zitrostats-pack.service /etc/systemd/system/')
         print('  sudo systemctl daemon-reload && sudo systemctl enable --now zitrostats-pack')
         print('  sudo a2enmod proxy proxy_http && sudo systemctl restart apache2')
@@ -926,7 +926,7 @@ def main():
             p.add_argument('--timezone',default='UTC')
             p.add_argument('--public-url',default='',help='public HTTPS site URL for Steam sign-in and shared links')
             p.add_argument('--pack-server',action='store_true',
-                           help='let tools/pack_server.py send the archives of All maps instead of PHP (Apache mod_proxy_http)')
+                           help='let tools/pack_server.py send the archives of the page Map archive instead of PHP (Apache mod_proxy_http)')
             p.add_argument('--pack-port',type=int,default=8093,help='its port on 127.0.0.1 (default 8093)')
             p.add_argument('--pack-user',default='www-data',help="the system user of the website's PHP, for its service")
             p.add_argument('--mail-worker',action='store_true',

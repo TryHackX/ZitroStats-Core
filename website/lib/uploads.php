@@ -72,31 +72,36 @@ function upload_refused_maps(array $maps): int
 }
 
 // The packages of the member $ownerHex (on $sid, or on every server with 0), newest first: [[server, package,
-// time, [[map, state]]]], and the number of maps in each state. Without what the member took off the list
-// (uploads_hide); $public: the list on the profile everybody sees, without the refused maps.
+// time, [[map, state]]]], the number of maps in each state, and whether older packages were left out. Without what the
+// member took off the list (uploads_hide); $public: the list on the profile everybody sees, without the refused maps.
 function uploads_of(string $ownerHex, int $sid = 0, int $limit = 60, bool $public = false): array
 {
     $counts = array_fill_keys(UPLOAD_STATES, 0);
-    if (!uploads_ready() || !preg_match('/^[a-f0-9]{64}$/Di', $ownerHex)) return [[], $counts];
+    if (!uploads_ready() || !preg_match('/^[a-f0-9]{64}$/Di', $ownerHex)) return [[], $counts, false];
     $limit = max(1, min(200, $limit));
     // the state of a package stands in its review, not in the table: the public list reads some more to fill its lines
     $marks = uploads_hidden_ready();
+    $read = $public ? min(200, $limit * 3) : $limit;
     $rows = rows('SELECT id, server_id, created' . ($marks ? ', hidden' : '') . ' FROM zs_web_uploads WHERE owner=UNHEX(?)' . ($sid ? ' AND server_id=?' : '')
-        . ($marks ? ' AND hidden<>1' : '') . ' ORDER BY created DESC LIMIT ' . ($public ? min(200, $limit * 3) : $limit),
+        . ($marks ? ' AND hidden<>1' : '') . ' ORDER BY created DESC LIMIT ' . ($read + 1),
         $sid ? [$ownerHex, $sid] : [$ownerHex]);
+    $more = count($rows) > $read;
     $out = [];
-    foreach ($rows as $r) {
-        if (count($out) >= $limit) break;
+    foreach (array_slice($rows, 0, $read) as $r) {
         $server = (int) $r['server_id'];
         $dir = rotation_dir($server);
         if (!$dir) continue;
         $maps = upload_maps($dir, (string) $r['id']);
         if ($public || (int) ($r['hidden'] ?? 0) === 2) $maps = array_values(array_filter($maps, static fn(array $m): bool => !in_array($m[1], UPLOAD_REFUSED, true)));
         if (!$maps) continue;
+        if (count($out) >= $limit) {
+            $more = true;
+            break;
+        }
         foreach ($maps as [, $state]) ++$counts[$state];
         $out[] = [$server, (string) $r['id'], (int) $r['created'], $maps];
     }
-    return [$out, $counts];
+    return [$out, $counts, $more];
 }
 
 function uploads_hidden_ready(): bool
@@ -228,10 +233,10 @@ function uploads_credit_sync(): int
     if (!uploads_ready() || !social_ready('credits')) return 0;
     $found = [];
     $scanned = [];
-    // the packages an admin decided, told once to their senders (uploads_tell)
+    // the packages an admin decided, told once to their senders (uploads_tell), and the ones nobody will decide about
     $tell = has_column('zs_web_uploads', 'told');
     $decided = [];
-    $invalid = [];
+    $refused = [];
     foreach (array_keys(registered_servers()) as $sid) {
         $sid = (int) $sid;
         $dir = rotation_dir($sid);
@@ -250,10 +255,8 @@ function uploads_credit_sync(): int
                 continue;
             }
             if ($tell && in_array($review['status'] ?? '', ['approved', 'rejected'], true)) $decided[$sid . "\0" . $id] = upload_review_maps($review);
-            // 7.8.0: a package the game host's check refused (and deleted) in the last two days: its sender hears why
-            if ($tell && ($review['status'] ?? '') === 'invalid' && (int) @filemtime($file) > time() - 2 * 86400) {
-                $invalid[] = [$sid, $id, is_string($review['error'] ?? null) ? $review['error'] : ''];
-            }
+            // refused by the check of the game host or found to be a duplicate in the last two days: its sender hears why
+            if ($tell && ($why = upload_refusal($review)) !== null && (int) @filemtime($file) > time() - 2 * 86400) $refused[] = [$sid, $id, ...$why];
             $decisions = $review['decisions'] ?? null;
             if (($review['status'] ?? '') !== 'approved' || !is_array($decisions)) continue;
             $at = (int) @filemtime($file);
@@ -317,9 +320,17 @@ function uploads_credit_sync(): int
     });
     if ($decided) uploads_tell($decided);
     if (function_exists('upload_removed_tell')) {
-        foreach ($invalid as [$isid, $iid, $error]) upload_removed_tell($isid, $iid, 'invalid', $error);
+        foreach ($refused as $r) upload_removed_tell(...$r);
     }
     return $credited;
+}
+
+// why a package never comes to a decision, as upload_removed_tell takes it: [the kind, the reason of the check]; null
+// for any other package
+function upload_refusal(array $review): ?array
+{
+    if (($review['status'] ?? '') === 'invalid') return ['invalid', is_string($review['error'] ?? null) ? $review['error'] : ''];
+    return match (rotation_duplicate($review)) { 'installed' => ['duplicate', ''], 'pending' => ['duplicate_pending', ''], default => null };
 }
 
 // 7.5.0: the sender of a package an admin decided hears of it once: $decided [server "\0" package => [[map, state]]],

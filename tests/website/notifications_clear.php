@@ -1,8 +1,8 @@
 <?php
-// php tests/website/notifications_clear.php: 7.7.0 (audit WWW-24). "Delete" under a filter of the notifications
-// (pages/notifications.php) deletes what that filter showed: a filter the site switched off between the page and the
-// click (the friends, the follows, the comments) no longer turns into "everything". Only "All" empties the list, and an
-// unknown filter deletes nothing. The deletions run on an SQLite table in memory.
+// php tests/website/notifications_clear.php: "Delete all" of the notifications (pages/notifications.php) deletes what the
+// page showed: its filter, also one the site switched off between the page and the click (the friends, the follows, the
+// comments), and nothing that came after the page was drawn. Only "All" empties the list, and an unknown filter deletes
+// nothing. The deletions run on an SQLite table in memory.
 declare(strict_types=1);
 require __DIR__ . '/../../website/pages/notifications.php';
 
@@ -44,7 +44,7 @@ function inbox(): array
 {
     $GLOBALS['pdo']->exec('DELETE FROM zs_web_notifications');
     foreach (['cmt_reply', 'fr_ask', 'fw_run', 'req_done', 'mod_hidden'] as $kind) {
-        foreach (['aa', 'bb'] as $owner) $GLOBALS['pdo']->exec("INSERT INTO zs_web_notifications(owner, kind) VALUES('$owner', '$kind')");
+        foreach (['aa', 'bb'] as $owner) $GLOBALS['pdo']->exec("INSERT INTO zs_web_notifications(owner, kind, created) VALUES('$owner', '$kind', 1000)");
     }
     return kinds();
 }
@@ -53,9 +53,9 @@ function kinds(string $owner = 'aa'): array
     $st = $GLOBALS['pdo']->query("SELECT kind FROM zs_web_notifications WHERE owner='$owner' ORDER BY kind");
     return $st->fetchAll(PDO::FETCH_COLUMN);
 }
-function clear(string $filter): string
+function clear(string $filter, string $until = ''): string
 {
-    $GLOBALS['post'] = ['op'=>'clear', 'f'=>$filter];
+    $GLOBALS['post'] = ['op'=>'clear', 'f'=>$filter, 'until'=>$until];
     try {
         notifications_post(['owner'=>'aa']);
     } catch (Redirected $e) {
@@ -63,7 +63,7 @@ function clear(string $filter): string
     }
     return '';
 }
-$GLOBALS['pdo']->exec('CREATE TABLE zs_web_notifications (owner TEXT, kind TEXT)');
+$GLOBALS['pdo']->exec('CREATE TABLE zs_web_notifications (owner TEXT, kind TEXT, created INTEGER)');
 
 // the filters offered: each deletes its own kind
 inbox();
@@ -93,4 +93,16 @@ clear('xyz');
 check(count(kinds()) === 5 && $GLOBALS['flash'] === [['bad', 'failed']], 'an unknown filter deletes nothing');
 clear('');
 check(kinds() === [] && count(kinds('bb')) === 5, 'All: every notification of this member, none of another');
+
+// the page was drawn at 1000; a removed comment and a counted reply came after it
+inbox();
+$GLOBALS['pdo']->exec("INSERT INTO zs_web_notifications(owner, kind, created) VALUES('aa', 'cmt_removed', 1001)");
+$GLOBALS['pdo']->exec("UPDATE zs_web_notifications SET created=1002 WHERE kind='cmt_reply'");
+clear('', '1000');
+check(kinds() === ['cmt_removed', 'cmt_reply'], 'what came after the page was drawn stays');
+foreach (['', '0', '-5', 'x', '99999999999999'] as $bad) {
+    inbox();
+    clear('', $bad);
+    check(kinds() === [], 'without a time of the page: everything until now');
+}
 echo "Notifications clear OK\n";

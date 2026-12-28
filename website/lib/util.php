@@ -223,6 +223,15 @@ function mode_of(string $m): string
     return in_array($m, MODES, true) ? $m : 'pure';
 }
 
+// The modes the pages of the server $sid (null: of all of them) offer: those somebody has a time in, and $keep, the ones a
+// page needs anyway. A mode nobody has finished a map in comes back by itself with its first time.
+function modes_used(?int $sid, string ...$keep): array
+{
+    $used = cached_for('modes.' . (int) $sid, 300, static fn(): array => array_column(rows('SELECT DISTINCT climb_mode FROM zs_climb_times WHERE best_ticks > 0'
+        . ($sid === null ? '' : ' AND server_id = ?'), $sid === null ? [] : [$sid]), 'climb_mode'));
+    return array_values(array_intersect(MODES, [...$used, ...$keep]));
+}
+
 // the marks of a run as small labels
 function visible_run_flags(int $bits, string $status): int
 {
@@ -250,24 +259,50 @@ function flag_badges(int $bits, string $status, ?bool $current = null): string
     return implode(' ', $out);
 }
 
-// 7.5.4: the run of the record of a map in a mode now (approved, the fastest, the earliest of equal times, as
-// record_run finds it); 0 = none. Cached for the page: a list asks for its maps once.
-function record_run_id(int $sid, string $map, string $mode): int
+// the run of the record of a map in a mode (approved, the fastest, the earliest of equal times, as record_run finds it)
+const RECORD_RUN_SQL = "SELECT run_id FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? "
+    . "AND ticks > 0 AND status = 'approved' ORDER BY ticks, run_date, run_id LIMIT 1";
+
+function record_run_key(int $sid, string $map, string $mode): string
 {
-    static $cache = [];
-    $key = $sid . "\n" . mb_strtolower($map) . "\n" . $mode;
-    if (!array_key_exists($key, $cache)) {
-        $cache[$key] = (int) (val("SELECT run_id FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? "
-            . "AND ticks > 0 AND status = 'approved' ORDER BY ticks, run_date, run_id LIMIT 1", [$sid, $map, $mode]) ?? 0);
-    }
-    return $cache[$key];
+    return $sid . "\n" . mb_strtolower($map) . "\n" . $mode;
 }
 
-// 7.5.4: whether a run with the record mark holds the record still, for flag_badges; null for a run without the mark
-// and for one that waits for a decision (it would be the record once approved)
+// The run that is the record of a map in a mode now, 0 = none; kept for the page.
+function record_run_id(int $sid, string $map, string $mode): int
+{
+    return $GLOBALS['ZS_RECORD_RUNS'][record_run_key($sid, $map, $mode)] ??= (int) (val(RECORD_RUN_SQL, [$sid, $map, $mode]) ?? 0);
+}
+
+// The same for all the runs of a list that run_record_now will ask about, in one query ($sid null: the server of each row).
+function record_runs_load(array $list, ?int $sid): void
+{
+    $ask = $args = [];
+    foreach ($list as $r) {
+        if (!run_record_marked($r)) continue;
+        $of = [$sid ?? (int) $r['server_id'], (string) $r['map_name'], (string) $r['climb_mode']];
+        $key = record_run_key(...$of);
+        if (isset($GLOBALS['ZS_RECORD_RUNS'][$key]) || isset($ask[$key])) continue;
+        $n = count($ask);
+        $ask[$key] = "SELECT $n AS n, r$n.run_id FROM (" . RECORD_RUN_SQL . ") r$n";
+        array_push($args, ...$of);
+    }
+    if (!$ask) return;
+    $keys = array_keys($ask);
+    foreach ($keys as $key) $GLOBALS['ZS_RECORD_RUNS'][$key] = 0;
+    foreach (rows(implode(' UNION ALL ', $ask), $args) as $r) $GLOBALS['ZS_RECORD_RUNS'][$keys[(int) $r['n']]] = (int) $r['run_id'];
+}
+
+// a run with the record mark that does not wait for a decision (it would be the record once approved)
+function run_record_marked(array $r): bool
+{
+    return ((int) ($r['flag_bits'] ?? 0) & CRF_WR) !== 0 && ($r['status'] ?? '') !== 'pending';
+}
+
+// whether a run with the record mark holds the record still, for flag_badges; null for the runs that are not asked about
 function run_record_now(int $sid, array $r): ?bool
 {
-    if (!((int) ($r['flag_bits'] ?? 0) & CRF_WR) || ($r['status'] ?? '') === 'pending') return null;
+    if (!run_record_marked($r)) return null;
     return (int) $r['run_id'] === record_run_id($sid, (string) $r['map_name'], (string) $r['climb_mode']);
 }
 
@@ -397,6 +432,20 @@ function order_header(string $key, string $label, array $order, array $params, s
         . '" href="' . h($href) . '" title="'.h(t('order_help')).'">' . h($label) . $mark . '</a></th>';
 }
 
+// Whether the lines of a table have places: only a whole list, ordered by a number with the best first. The first line of a
+// search, of a list by names or by dates, or of the worst first would get a golden 1 it does not have. $plain: the columns
+// that are no numbers; $less: those where fewer is better.
+function list_has_places(string $find, string $by, string $dir, array $plain = ['player'], array $less = ['deaths']): bool
+{
+    return $find === '' && !in_array($by, $plain, true) && ($dir === 'asc') === in_array($by, $less, true);
+}
+
+// the cell of a place, a dash for none (0)
+function place_cell(int $place, string $tip = ''): string
+{
+    return $place > 0 ? '<td class="pos p' . $place . '">' . $place . '</td>' : '<td class="pos"' . ($tip !== '' ? ' title="' . h($tip) . '"' : '') . '>–</td>';
+}
+
 // [offset, pages, page] of a list of $total rows
 function paging(int $total, int $page, int $per = 0): array
 {
@@ -524,12 +573,18 @@ function download_range(int $size, string $etag): ?array
 }
 
 // $length bytes of the open file $f from $first, for at most $seconds: a client that reads too slowly gives its
-// download slot back (the time limit of PHP does not count the waiting for the network)
-function send_file_part($f, int $first, int $length, int $seconds): void
+// download slot back (the time limit of PHP does not count the waiting for the network), as does one that takes less
+// than $minRate bytes a second over a minute
+function send_file_part($f, int $first, int $length, int $seconds, int $minRate = 0): void
 {
     $until = time() + $seconds;
+    $mark = [time(), $length];
     if (fseek($f, $first) !== 0) return;
-    while ($length > 0 && !feof($f) && !connection_aborted() && time() < $until) {
+    while ($length > 0 && !feof($f) && !connection_aborted() && ($now = time()) < $until) {
+        if ($minRate > 0 && $now - $mark[0] >= 60) {
+            if ($mark[1] - $length < $minRate * ($now - $mark[0])) return;
+            $mark = [$now, $length];
+        }
         $chunk = fread($f, min(65536, $length));
         if ($chunk === false || $chunk === '') break;
         echo $chunk;
@@ -555,12 +610,26 @@ function file_sha256(string $path): ?string
     return $hash;
 }
 
+// What a visitor reads where something is missing. An admin reads beside it which setting of the game server brings it.
+function public_note(string $key, string $adminKey): string
+{
+    return h(t($key)) . (is_admin() ? ' <span class="dim small">' . h(t($adminKey)) . '</span>' : '');
+}
+
+// The rest of an explanation, folded under a word of its own.
+function more_text(string $text, string $label = ''): string
+{
+    return '<details class="more-text dim small"><summary>' . h($label !== '' ? $label : t('read_more')) . '</summary><p>' . h($text) . '</p></details>';
+}
+
 // ---------------- messages for the next page ----------------
 
+// A message for the next page. One that repeats the last says nothing new (each of many files sent at once leaves its own).
 function flash(string $kind, string $text): void
 {
     session_need();
-    $_SESSION['flash'][] = [$kind, $text];
+    $said = $_SESSION['flash'] ?? [];
+    if (end($said) !== [$kind, $text]) $_SESSION['flash'][] = [$kind, $text];
 }
 
 function take_flash(): array

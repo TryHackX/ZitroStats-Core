@@ -111,7 +111,7 @@ function page_admin(): void
         admin_servers();
         return;
     }
-    if (!admin_climb_enabled()) { redirect(url(['p'=>'admin','a'=>'servers'])); }
+    if (!admin_climb_enabled()) { redirect(url(['p'=>'admin','a'=>panel_home()])); }
     $a = get_str('a', 12);
     if ($a === 'rules') {
         require_once __DIR__.'/review_policy.php';
@@ -287,60 +287,55 @@ function admin_servers(): void
 
 function admin_climb_enabled(): bool
 {
-    return in_array(server_mode(),['climb','mixed'],true) && climb_ready() && has_table('zs_climb_decisions');
+    return panel_climb(server_id());
 }
 
-// The panel's menu (7.3.0): a column of groups at the left of every page of the panel (a list over the page on a
+// The panel's menu (lib/menu.php): a column of groups at the left of every page of the panel (a list over the page on a
 // narrow screen), the page beside it at one width for all. page_foot() closes the frame it opens.
 function admin_tabs(string $on): void
 {
-    $moderate = admin_climb_enabled();
-    $pending = $moderate ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE server_id = ? AND status = 'pending'", [server_id()]) : 0;
-    $tabs = ['' => t('adm_pending'), 'rules' => t('review_rules'), 'reports' => t('report_queue'), 'history' => t('adm_history'),
-        'maps' => t('adm_maps'), 'maplist' => rot_label('Map rotation', 'Maplista'), 'submissions' => rot_label('Map submissions', 'Nadesłane mapy'),
-        'servers' => t('network_servers'), 'system' => t('sys_title'), 'data' => t('data_title'),
-        'gamesettings' => t('gs_title'), 'security' => t('auth_title'),
-        'icons' => t('icons_title'), 'music' => t('music_title'), 'sounds' => t('snd_admin_title'), 'community' => t('community_title'), 'mail' => t('mail_admin_title'), 'settings' => t('settings_title')];
-    $icons = ['maplist' => 'maplist', 'submissions' => 'submissions', '' => 'pending', 'rules' => 'filters', 'maps' => 'maps', 'history' => 'history', 'reports' => 'flag',
-        'servers' => 'server', 'system' => 'system', 'data' => 'database', 'gamesettings' => 'gamesettings', 'security' => 'admin', 'icons' => 'icons', 'music' => 'music',
-        'sounds' => 'volume', 'community' => 'community', 'mail' => 'messages', 'settings' => 'settings'];
-    // 7.10.0: AntiFake (PLAN.md 7.1): six pages, or only the card of its instructions while no connection file is set;
-    // an account's page lights Players
-    $antifake = (string) cfg('antifake_file', '') === '' ? ['af'] : ['af', 'afplayers', 'afmulti', 'afactivity', 'afsettings', 'afsystem'];
-    $tabs += ['af' => t(count($antifake) === 1 ? 'af_menu_antifake' : 'af_menu_af'), 'afplayers' => t('af_menu_afplayers'), 'afmulti' => t('af_menu_afmulti'),
-        'afactivity' => t('af_menu_afactivity'), 'afsettings' => t('af_menu_afsettings'), 'afsystem' => t('af_menu_afsystem')];
-    $icons += ['af' => 'af_overview', 'afplayers' => 'af_players', 'afmulti' => 'af_multi', 'afactivity' => 'af_activity', 'afsettings' => 'filters', 'afsystem' => 'af_system'];
+    $pages = panel_pages();
+    // an account's page of AntiFake lights Players
     if ($on === 'afaccount') $on = 'afplayers';
-    // the reports of maps come on every server: without the climb module they sit among the maps (7.4.0)
-    // the map packages of the players only where a rotation folder takes them (rotation_dirs)
-    $subs = rotation_dir(server_id()) ? ['submissions'] : [];
-    $groups = [t('adm_group_runs') => $moderate ? ['', 'rules', 'reports', 'history'] : [],
-        t('adm_group_maps') => $moderate ? array_merge(['maps', 'maplist'], $subs) : array_merge(['maplist'], $subs, ['reports']),
-        t('adm_group_server') => ['servers', 'system', 'data', 'gamesettings', 'security'], t('adm_group_antifake') => $antifake,
-        t('adm_group_site') => ['icons', 'music', 'sounds', 'community', 'mail', 'settings']];
     // the pairs worth a look beside Multi-accounts: counted by the AntiFake pages (once a minute, APCu); elsewhere only
     // what APCu holds - no connection to AntiFake for a counter
     $watch = $GLOBALS['ZS_AF_WATCH'] ?? (function_exists('apcu_enabled') && apcu_enabled() ? apcu_fetch('zitrostats.af.watch.' . hash('sha256', ZS_ROOT)) : false);
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     // on a narrow screen the list folds under a button that names the open page (app.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
-        . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="admin-menu">' . site_icon($icons[$on] ?? 'admin')
-        . '<span class="admin-side-text">' . h($tabs[$on] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
+        . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="admin-menu">' . site_icon($pages[$on][1] ?? 'admin')
+        . '<span class="admin-side-text">' . h($pages[$on][0] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
         . '<div class="admin-side-list" id="admin-menu">';
-    $reports = array_sum(open_report_counts());
-    $waiting = $subs ? rotation_submissions_waiting((string) rotation_dir(server_id())) : 0;
-    foreach ($groups as $label => $keys) {
-        if (!$keys) continue;
-        echo '<div class="admin-side-group"><span class="admin-side-label">' . h($label) . '</span>';
+    // what waits, on every server: a queue leads to the chosen server while it holds something, else to one that does
+    $queues = panel_queues();
+    $waits = ['' => [$queues['runs']], 'reports' => [$queues['run_reports'], $queues['map_reports']], 'submissions' => [$queues['packages']]];
+    $servers = registered_servers();
+    foreach (panel_groups($pages) as $group => [$label, $folds, $keys]) {
+        $sum = $group === 'antifake' && is_int($watch) && $watch > 0 ? '<span class="tab-count warn" title="' . h(t('af_tab_watch')) . '">' . $watch . '</span>' : '';
+        echo $folds ? '<details class="admin-side-group" data-panel-group="' . $group . '"' . (in_array($on, $keys, true) ? ' open' : '') . '><summary class="admin-side-label">' . h($label) . $sum
+            . '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>' : '<div class="admin-side-group"><span class="admin-side-label">' . h($label) . '</span>';
         foreach ($keys as $k) {
-            $count = $k === '' && $pending > 0 ? '<span class="tab-count" title="' . h(t('adm_pending')) . '">' . $pending . '</span>'
-                : ($k === 'reports' && $reports > 0 ? '<span class="tab-count warn" title="' . h(t('report_open')) . '">' . $reports . '</span>'
-                : ($k === 'submissions' && $waiting > 0 ? '<span class="tab-count warn" title="' . h(rot_label('Awaiting a decision', 'Do decyzji')) . '">' . $waiting . '</span>'
-                : ($k === 'afmulti' && is_int($watch) && $watch > 0 ? '<span class="tab-count warn" title="' . h(t('af_tab_watch')) . '">' . $watch . '</span>' : '')));
-            echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => 'admin', 'a' => $k])) . '">'
-                . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($tabs[$k]) . '</span>' . $count . '</a>';
+            [$name, $icon] = $pages[$k];
+            $href = url($k === 'moderate' ? ['s' => server_id(), 'p' => 'moderate'] : ['p' => 'admin', 'a' => $k]);
+            $count = $k === 'afmulti' ? $sum : '';
+            if ($k === 'moderate') {
+                // the runs the moderators decide are those of the first entry
+                $n = array_sum(moderation_waiting());
+                if ($n > 0) $count = '<span class="tab-count warn" title="' . h(t('mod_open_count', $n)) . '">' . fmt_num($n) . '</span>';
+            } elseif (isset($waits[$k]) && array_filter($waits[$k])) {
+                $by = [];
+                foreach ($waits[$k] as $of) foreach ($of as $sid => $n) $by[$sid] = ($by[$sid] ?? 0) + $n;
+                ksort($by);
+                $words = implode(' · ', array_map(static fn(int $sid, int $n): string => $servers[$sid]['name'] . ': ' . fmt_num($n), array_keys($by), $by));
+                $count = '<span class="tab-count warn" title="' . h($words) . '">' . fmt_num(array_sum($by)) . '</span>';
+                $sid = panel_queue_server($by);
+                // the reports of maps are a tab of their own; the page opens with those of runs
+                $href = url(['s' => $sid, 'p' => 'admin', 'a' => $k, 'kind' => $k === 'reports' && !isset($waits[$k][0][$sid]) ? 'maps' : '']);
+            }
+            echo '<a class="admin-side-link' . ($on === $k ? ' on' : '') . '"' . ($on === $k ? ' aria-current="page"' : '') . ' href="' . h($href) . '">'
+                . site_icon($icon) . '<span class="admin-side-text">' . h($name) . '</span>' . $count . '</a>';
         }
-        echo '</div>';
+        echo $folds ? '</details>' : '</div>';
     }
     // 7.5.3: the way out of the panel, under its menu (the player signed in on this browser stays)
     echo '<form method="post" class="admin-logout" action="' . h(url(['p' => 'logout'])) . '">' . csrf_field()
@@ -361,7 +356,7 @@ function admin_security(): void
             try {
                 if (post_str('action',10) === 'captcha') {
                     captcha_save();
-                    flash('ok',t('policy_saved'));
+                    flash('ok',t('captcha_saved'));
                 } elseif (post_str('action',10) === 'policy') {
                     $policy = parse_login_policy($_POST);
                     write_site_file('login-policy.json', json_encode($policy, JSON_THROW_ON_ERROR));
@@ -597,7 +592,8 @@ function admin_maps(): void
     $sid = server_id();
     page_head(t('adm_maps'), 'admin');
     admin_tabs('maps');
-    echo '<h1>' . site_icon('maps') . h(t('adm_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
+    // the name of the server follows: "Maps Climb", not "Climb maps Climb"
+    echo '<h1>' . site_icon('maps') . h(t('nav_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
     if (!has_column('zs_climb_decisions', 'map_name')) {
         echo '<div class="note warn">' . h(t('adm_maps_old')) . '</div>';
         page_foot();

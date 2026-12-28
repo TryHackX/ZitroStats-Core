@@ -261,7 +261,7 @@ function messages_conversation(?array $me, array $target, array $st): string
     }
     if ($oid > 0 && $mid > 0 && $oid !== $mid) {
         [$iBlock] = people_blocks_between($mid, $oid);
-        $out .= '<form method="post" class="pm-op" action="' . h(url(['p'=>'talk'])) . '"' . ($iBlock ? '' : ' data-soc-confirm="' . h(t('pm_block_q', $card['name'])) . '"') . '>'
+        $out .= '<form method="post" class="pm-op" action="' . h(url(['p'=>'talk'])) . '"' . ($iBlock ? '' : ' data-soc-confirm="' . h(t('blk_q', $card['name'])) . '"') . '>'
             . csrf_field() . '<input type="hidden" name="op" value="' . ($iBlock ? 'blk_unblock' : 'blk_block') . '"><input type="hidden" name="member" value="' . $oid . '">'
             . '<input type="hidden" name="back" value="' . h($back) . '"><button type="submit" class="btn small">' . site_icon('block') . '<span>' . h(t($iBlock ? 'pm_unblock' : 'pm_block'))
             . '</span></button></form>';

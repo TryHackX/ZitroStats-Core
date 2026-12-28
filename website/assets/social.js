@@ -1500,6 +1500,7 @@
     badge('messages', +j.pm || 0, 'pm_unread');
     badge('notifications', +j.nt || 0, 'nt_unread');
     if (j.mod !== undefined) badge('moderate', +j.mod || 0, 'mod_open_count');
+    if (j.adm !== undefined) badge('admin', +j.adm || 0, 'panel_open_count');
     var total = (+j.pm || 0) + (+j.nt || 0);
     document.title = (total > 0 ? '(' + (total > 99 ? '99+' : total) + ') ' : '') + title;
     var toggle = document.querySelector('.menu-toggle');
@@ -2404,19 +2405,7 @@
       list.append(fragment(j.html || ''));
     }).catch(function () { /* the plain search stays */ });
   }
-  // the account menu folds into one button on a narrow screen (the messages, the friends), as the panel's menu does
-  function foldAccount() {
-    var side = document.querySelector('.account-side.account-fold'), btn = side && side.querySelector('.account-menu-toggle');
-    if (!btn) return;
-    side.classList.add('js');
-    btn.addEventListener('click', function () {
-      var open = !side.classList.contains('open');
-      side.classList.toggle('open', open);
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-  }
   function initMessages() {
-    foldAccount();
     var box = document.querySelector('[data-pm]');
     if (!box) return;
     pm = {box: box, url: box.dataset.pmUrl, live: +box.dataset.pmLive || 0, stamp: +box.dataset.pmStamp || 0, timer: 0, polling: false,

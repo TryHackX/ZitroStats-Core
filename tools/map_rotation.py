@@ -1,5 +1,6 @@
 """Index one Soldat installation, build its download and process reviewed submissions."""
 import argparse
+import errno
 import io
 import hashlib
 import json
@@ -13,12 +14,18 @@ import tempfile
 import time
 import zipfile
 from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, inspect_zip, pms, read_entry, require
-# 7.5.2: the shared map files of the servers of one machine (Later lives there: a job of the shared files waits too)
-from map_share import Later, Share, write_identity
+# the shared map files of the servers of one machine (Later lives there: a job of the shared files waits too)
+from map_share import PREFIX, Later, Share, write_identity
+from map_share import reason as short_reason
 
 TOKEN = re.compile('[a-f0-9]{32}')
 # how long an add or a due removal waits in the inbox for the game to load the preceding edit (seconds)
 GAME_WAIT = 600
+# how long the archive of the rotation waits at most while more edits of the list are on their way (seconds)
+BUILD_WAIT = 120
+# the jobs that edit the list or install maps, and the ones that go stale within a minute
+EDITS = ('add', 'remove', 'replace', 'approve', 'install')
+URGENT = ('say', 'verifymail')
 # a line of the website's chat older than this (seconds) is dropped: after a pause of the worker the game
 # does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
 WEBCHAT_FRESH = 60
@@ -66,7 +73,8 @@ def decode_rotation(data):
     except UnicodeDecodeError:
         txt=data.decode('cp1252')
         encoding='cp1252'
-    return [s.strip() for s in txt.splitlines() if s.strip()], digest(data), encoding
+    # not splitlines(): it also cuts at characters that a name may hold (a list of older days, component() of map_assets)
+    return [s.strip() for s in re.split('\r\n|\r|\n',txt) if s.strip()], digest(data), encoding
 
 
 def rotation(root):
@@ -92,18 +100,23 @@ SUBMISSION_ERRORS = {
 
 
 class Worker:
-    def __init__(self,root,state):
+    def __init__(self,root,state,archive=True):
         self.root=root
         self.state=state
+        # whether it writes rotation.zip: a website that sees the game folder sends the files from there
+        self.archive=archive
         self.script=root/'scripts/ZitroStats-Core'
         require(self.script.is_dir() and state!=root and root not in state.parents,'Use a private exchange directory outside the game')
         for d in ('inbox','reviews','jobs','cache','thumbs'):
             (state/d).mkdir(parents=True,exist_ok=True)
         self.files={}
         self.lookup={}
-        # the inbox as due() read it: name -> ((time, size, inode), not_before, urgent); a restart reads it again
+        # the inbox as due() read it: name -> ((time, size, inode), not_before, action); a restart reads it again
         self.inbox_seen={}
         self.folder_stamps=None
+        # why the answer to a job could not be written in the last pass over them (OSError)
+        self.unsaved=None
+        self.served=0
         self.share=Share(self)
 
     def stamps(self):
@@ -115,9 +128,11 @@ class Worker:
         return stamps
 
     def scan(self):
-        self.folder_stamps=self.stamps()
+        stamps=self.stamps()
         self.files=files_at(self.root)
         self.lookup={name.casefold():name for name in self.files}
+        # last: a look that failed is repeated
+        self.folder_stamps=stamps
 
     def comparison(self,ref,result):
         # 7.4.0: a map with a conflicting file stays out, the other maps of the package go on. 7.17.2: a map with a
@@ -179,6 +194,14 @@ class Worker:
             review['schema']=3
             self.save_review(record,review)
 
+    @staticmethod
+    def undecidable(review):
+        """'duplicate' or 'refused' for a package no moderator can approve (its maps are here, the same package came
+        earlier, the check refused it), '' for any other."""
+        status = review.get('status')
+        if status == 'duplicate' or status == 'pending' and review.get('blocked_reason') in ('installed','pending'): return 'duplicate'
+        return 'refused' if status == 'invalid' else ''
+
     def remove_duplicate(self, ref):
         record = self.state/'reviews'/(ref+'.json')
         receipt = self.state/'jobs'/(ref+'.json')
@@ -186,12 +209,9 @@ class Worker:
         if review is None and doc(receipt, {}).get('outcome') == 'duplicate_removed':
             return
         require(review and review.get('id') == ref, 'Unknown submission')
-        duplicate = review['status'] == 'duplicate' or (
-            review['status'] == 'pending' and review.get('blocked_reason') in ('installed','pending'))
-        # 7.17.1: a package the check refused goes the same way (the admin's "Remove from the list", or after a week:
-        # expire_reviews)
-        refused = review['status'] == 'invalid'
-        require((duplicate or refused) and not review.get('installing'), 'Only duplicate or refused submissions can be removed')
+        # the admin's "Remove duplicate" and "Remove from the list", or after a week: expire_reviews
+        kind = self.undecidable(review)
+        require(kind and not review.get('installing'), 'Only duplicate or refused submissions can be removed')
 
         # Thumbnails are content-addressed and shared with the public catalog and other reviews.
         unused = {m['thumb'] for m in review.get('maps', []) if re.fullmatch('[a-f0-9]{64}', m.get('thumb',''))}
@@ -212,20 +232,22 @@ class Worker:
         (self.state/'inbox'/(ref+'.zip')).unlink(missing_ok=True)
         # Keep the existing submitter receipt valid. Remove the manifest last so an
         # interrupted cleanup can resume, including after the receipt has been written.
-        save(receipt, dict(status='ok', action='inspect', outcome='duplicate_removed' if duplicate else 'invalid_removed'))
+        save(receipt, dict(status='ok', action='inspect', outcome='duplicate_removed' if kind=='duplicate' else 'invalid_removed'))
         record.unlink()
 
     def expire_reviews(self, days=7):
-        """7.17.1: a package the check refused leaves the list of packages after a week (its sender heard why within
-        two days: website lib/uploads.php); the website's "Remove from the list" takes one at once"""
+        """A package nobody can decide about leaves the list of packages after a week, and its ZIP no longer counts
+        against the room of the inbox (its sender heard why within two days: website lib/uploads.php). The buttons of
+        the website take one at once."""
         limit = time.time() - days * 86400
         for record in (self.state/'reviews').glob('*.json'):
             if not TOKEN.fullmatch(record.stem): continue
             try:
-                if record.stat().st_mtime > limit or doc(record, {}).get('status') != 'invalid': continue
-                self.remove_duplicate(record.stem)
+                if record.stat().st_mtime > limit: continue
+                review = doc(record, {})
+                if self.undecidable(review) and not review.get('installing'): self.remove_duplicate(record.stem)
             except Exception as exc:
-                print('An old refused package %s stays: %s' % (record.stem, str(exc)[:120]), file=sys.stderr, flush=True)
+                print('An old package %s stays: %s' % (record.stem, str(exc)[:120]), file=sys.stderr, flush=True)
 
     def catalog(self):
         data_list=(self.root/'mapslist.txt').read_bytes()
@@ -235,18 +257,29 @@ class Worker:
         rows=[]
         needed={}
         warnings=[]
+        stamps={}
+        def stamp_of(path):
+            # the size and the time of a file, None for one that cannot be read: it is told with its map and left out,
+            # one file does not keep the whole rotation from its page
+            if path not in stamps:
+                try:
+                    with path.open('rb') as f: st=os.fstat(f.fileno())
+                    stamps[path]=[st.st_size,st.st_mtime_ns]
+                except OSError: stamps[path]=None
+            return stamps[path]
         for name in names:
+            self.serve()
             key=self.lookup.get(('maps/'+name+'.pms').casefold())
             row={'name':name,'assets':0,'bytes':0}
             if key:
                 file=self.files[key]
-                st=file.stat()
-                stamp=[st.st_size,st.st_mtime_ns]
-                needed['maps/'+name+'.pms']=file
+                stamp=stamp_of(file)
                 try:
+                    require(stamp is not None,'Unreadable PMS')
+                    needed['maps/'+name+'.pms']=file
                     entry=cache.get(key,{})
                     if entry.get('stamp')!=stamp or not (self.state/'thumbs'/(entry.get('thumb','')+'.png')).is_file():
-                        require(st.st_size<=8*1024*1024,'PMS exceeds size limit')
+                        require(stamp[0]<=8*1024*1024,'PMS exceeds size limit')
                         data=file.read_bytes()
                         thumb=digest(data)
                         image=io.BytesIO()
@@ -257,11 +290,15 @@ class Worker:
                     aliases={}
                     assets,missing=dependency_files(entry['deps'],self.lookup,aliases)
                     missing += entry['meta'].get('invalid_references',[])
+                    bad=[a for a in assets if stamp_of(self.files[a]) is None]
+                    missing += bad
+                    assets=[a for a in assets if a not in bad]
+                    aliases={alias:path for alias,path in aliases.items() if path not in bad}
                     needed.update((alias,self.files[path]) for alias,path in aliases.items())
-                    row.update(entry['meta'],thumb=entry['thumb'],members=['maps/'+name+'.pms',*sorted(aliases)],assets=len(assets),bytes=st.st_size,
-                               asset_bytes=sum(self.files[a].stat().st_size for a in assets),missing=missing)
+                    row.update(entry['meta'],thumb=entry['thumb'],members=['maps/'+name+'.pms',*sorted(aliases)],assets=len(assets),bytes=stamp[0],
+                               asset_bytes=sum(stamps[self.files[a]][0] for a in assets),missing=missing)
                     warnings.extend(name+': '+m for m in missing)
-                except (ValueError,OSError) as exc:
+                except ValueError as exc:
                     row['error']=str(exc)
                     warnings.append(name+': '+row['error'])
             else:
@@ -269,15 +306,26 @@ class Worker:
                 warnings.append(name+': Missing PMS')
             rows.append(row)
         save(cachefile,cache)
-        signature=digest(json.dumps([2,revision,warnings,[(k,p.stat().st_size,p.stat().st_mtime_ns) for k,p in sorted(needed.items())]]).encode())
+        signature=digest(json.dumps([2,revision,warnings,[(k,*stamps[p]) for k,p in sorted(needed.items())]]).encode())
         archive=self.state/'rotation.zip'
-        if not archive.exists() or doc(self.state/'cache/pack.json')!=signature:
+        if not self.archive:
+            # of a worker that wrote one; a website on Windows may be sending it: then it goes with the next catalog
+            for path in (archive,self.state/'cache/pack.json'):
+                try: path.unlink(missing_ok=True)
+                except OSError: pass
+        elif not archive.exists() or doc(self.state/'cache/pack.json')!=signature:
             tmp=self.state/'cache/build.zip'
+            tmp.unlink(missing_ok=True)
+            # a disk nearly full is not filled up every few minutes by an archive that will not fit
+            if archive.exists() and shutil.disk_usage(self.state).free<archive.stat().st_size:
+                raise OSError(errno.ENOSPC,'Not enough room for a new archive')
             try:
-                with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as z:
+                # (a file of before 1980 gets the first date a ZIP can hold)
+                with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True,strict_timestamps=False) as z:
                     z.comment=signature.encode('ascii')
                     z.writestr('mapslist_rotation.txt',data_list)
                     for key,path in sorted(needed.items()):
+                        self.serve()
                         z.write(path,key)
                     if warnings: z.writestr('missing-assets.txt','\n'.join(warnings))
                 os.chmod(tmp,0o640)
@@ -286,7 +334,7 @@ class Worker:
             finally: tmp.unlink(missing_ok=True)
         inventory=sorted((p[5:-4] for p in self.files if p.startswith('maps/')),key=str.casefold)
         save(self.state/'catalog.json',dict(revision=revision,archive_id=signature,rows=rows,installed=inventory,
-             zip_bytes=archive.stat().st_size,issues=len(warnings),updated=int(time.time())))
+             zip_bytes=archive.stat().st_size if self.archive else 0,issues=len(warnings),updated=int(time.time())))
 
     def sync(self):
         path=self.state/'reload.json'
@@ -344,7 +392,7 @@ class Worker:
             require(isinstance(ref,str) and TOKEN.fullmatch(ref),'Invalid submission')
             self.remove_duplicate(ref)
             return
-        names,_,_=rotation(self.root)
+        names,rev,_=rotation(self.root)
         inbox=self.state/'inbox'
         if action in ('replace','add','remove'):
             if action=='replace': names=job['names']
@@ -358,6 +406,16 @@ class Worker:
         require(bool(TOKEN.fullmatch(ref)),'Invalid submission')
         archive=inbox/(ref+'.zip')
         record=self.state/'reviews'/(ref+'.json')
+        if action=='approve':
+            # Maps for the list wait until the game has loaded the edit before (not the one of this approval, stopped
+            # halfway). Asked first: a waiting job comes back every pass, and checking the whole package takes long.
+            wanted=job['maps'].values() if isinstance(job.get('maps'),dict) else ()
+            pending=doc(self.state/'reload.json',{})
+            if (job.get('append') or 'rotation' in wanted) and pending.get('status')=='pending' \
+                    and pending.get('id') not in (job['id'],(doc(record) or {}).get('installing')):
+                raise Later('Wait for the game to acknowledge the preceding edit')
+            # they join the list as it is now; an edit by hand while their files go in is still noticed (change)
+            job=dict(job,revision=rev)
         if self.folder_stamps!=self.stamps():
             self.scan()
         if action=='inspect':
@@ -397,7 +455,14 @@ class Worker:
             return
         require(review['status']=='pending','Already reviewed')
         if action=='reject':
-            require(not review.get('installing'),'Installation started; retry the approval to finish it')
+            # an installation that stopped halfway may be given up, but not while the game loads the list with its maps
+            started=review.pop('installing',None)
+            reload=doc(self.state/'reload.json',{})
+            require(not started or reload.get('id')!=started or reload.get('status')!='pending','The game is loading the list with these maps')
+            if started:
+                # its files stay: other maps may use them. The website names them
+                review['left']=[name for name in review.get('changes',[]) if (self.root/name).is_file()
+                    and file_hash(self.root/name) in (review['files'][name]['sha256'],review['files'][name].get('clean_sha256'))]
             self.save_review(record,dict(review,status='rejected',decision=job['id']))
             archive.unlink(missing_ok=True)
             return
@@ -422,11 +487,6 @@ class Worker:
         if review.get('installing') and doc(self.state/'reload.json',{}).get('id')==review['installing']:
             job=dict(job,id=review['installing'])
             append=True
-        require(not append or rotation(self.root)[1]==job.get('revision')
-                or doc(self.state/'reload.json',{}).get('id')==job['id'],'Rotation changed. Refresh and retry.')
-        pending=doc(self.state/'reload.json',{})
-        require(not append or pending.get('status')!='pending' or pending.get('id')==job['id'],
-                'Wait for confirmation of the preceding rotation')
         files={f for m in chosen for f in m['files']}
         todo=[n for n in current['changes'] if n in files]
         if not todo and not review.get('installing') and not append:
@@ -457,7 +517,8 @@ class Worker:
                 # a file another shared server has with the same path and contents is linked, not copied
                 tmp=self.share.twin_temp(name,expected,dest.parent)
                 fd=None
-                if tmp is None: fd,tmp=tempfile.mkstemp(dir=dest.parent)
+                # (its name lets Share.clean() take it away after a worker that was killed)
+                if tmp is None: fd,tmp=tempfile.mkstemp(dir=dest.parent,prefix=PREFIX)
                 try:
                     if fd is not None:
                         with os.fdopen(fd,'wb') as dst:
@@ -591,7 +652,27 @@ class Worker:
         if not ask.exists(): atomic(ask,('%d\n%s\n'%(account,code)).encode('ascii'))
         raise Later('Wait for the game to check the code')
 
-    def due(self):
+    def forget_answers(self,days=7):
+        """Every check of an e-mail leaves an answer nobody asks for again; the history of the website reads the others."""
+        limit=time.time()-days*86400
+        for path in (self.state/'jobs').glob('*.json'):
+            try:
+                if path.stat().st_mtime<limit and (doc(path,{}) or {}).get('action')=='verifymail': path.unlink()
+            except (OSError,ValueError): pass
+
+    def more_edits(self):
+        """Another edit of the list waits, also a removal that can still be undone, or the game has not loaded the last
+        one yet: the archive of the rotation would have to be packed again at once."""
+        return (doc(self.state/'reload.json',{}) or {}).get('status')=='pending' or any(seen[2] in EDITS for seen in self.inbox_seen.values())
+
+    def serve(self):
+        """The urgent jobs, once a second in the middle of the long work on the catalog. They touch neither the list nor
+        the files of the maps."""
+        if time.monotonic()-self.served<1: return
+        self.jobs(True)
+        self.served=time.monotonic()
+
+    def due(self,urgent_only=False):
         """The requests of the website to do now, oldest first: a job claimed before a crash (.work), then the
         new ones (.json). A removal waits out its undo window (not_before, a UNIX time); the website cancels it
         by renaming its file, and this worker claims a job by renaming it to .work - only one of the two wins."""
@@ -601,76 +682,116 @@ class Worker:
             if path.suffix not in ('.json','.work') or not TOKEN.fullmatch(path.stem): continue
             try: info=path.stat()
             except OSError: continue
-            urgent=False
+            action=None
             if path.suffix=='.json' and info.st_size<=2097152 and not path.is_symlink():
                 # the time and the kind of a job are read once for this version of its file (time, size, inode): a pass
                 # reads only the new or changed files; a cancelled job (renamed) leaves the list. jobs() reads and checks
                 # the file again when it claims it
                 mark=(info.st_mtime_ns,info.st_size,getattr(info,'st_ino',0))
                 hit=self.inbox_seen.get(path.name)
-                if hit and hit[0]==mark: wait,urgent=hit[1],hit[2]
+                if hit and hit[0]==mark: wait,action=hit[1],hit[2]
                 else:
                     try: job=doc(path,{}) or {}
                     except (OSError,ValueError): job={}
-                    wait=job.get('not_before') if isinstance(job,dict) else None
-                    urgent=isinstance(job,dict) and job.get('action') in ('say','verifymail')
-                seen[path.name]=(mark,wait,urgent)
+                    wait,action=(job.get('not_before'),job.get('action')) if isinstance(job,dict) else (None,None)
+                seen[path.name]=(mark,wait,action)
                 if isinstance(wait,(int,float)) and not isinstance(wait,bool) and wait>time.time(): continue
-            found.append((path.suffix!='.work',info.st_mtime_ns,path,urgent))
+            found.append((path.suffix!='.work',info.st_mtime_ns,path,action in URGENT))
         self.inbox_seen=seen
+        if urgent_only: return [f[2] for f in sorted(found) if f[3]][:32]
         # the oldest 32 in their turn (the edits of the list keep their order); the chat lines and the answers to
         # e-mail checks, which go stale within a minute, get their own share behind edits that wait for the game
         found.sort()
         picked=found[:32]+[f for f in found[32:] if f[3]][:32]
         return [f[2] for f in picked]
 
-    def jobs(self):
+    def jobs(self,urgent_only=False):
+        """Does the waiting jobs of the website; True when the catalog has to be made again. An answer that cannot be
+        written (a full disk) leaves its reason in self.unsaved and its job claimed: a later pass does it again."""
         changed=False
-        for path in self.due():
-            work=path.with_suffix('.work')
+        self.unsaved=None
+        for path in self.due(urgent_only):
             # A job found as .work: the worker was stopped in the middle of it. It is done once more; the second time it
             # is given up, as a job that kills the worker would come back at every start and hold up everything else.
             again=self.state/'cache'/('again-'+path.stem)
-            stopped=path==work and again.exists()
-            if path!=work:
-                try: path.rename(work)
-                except OSError: continue
-            elif not stopped: atomic(again,b'')
-            result=self.state/'jobs'/(path.stem+'.json')
-            try:
-                require(work.stat().st_size<=2097152 and not work.is_symlink(),'Invalid job')
-                job=doc(work)
-                require(isinstance(job,dict) and job.get('id')==path.stem,'Invalid job ID')
-                if job.get('action')=='say':
-                    # a chat line leaves no result: the website does not wait for one
-                    try: self.say(job)
-                    except Exception as exc: print('Website chat: a line was dropped: %s'%str(exc)[:120],file=sys.stderr,flush=True)
-                elif not result.exists():
-                    if stopped:
-                        # a package without a review goes; an approval keeps its own, a moderator can resume it
-                        if job.get('action') in ('inspect','install') and not (self.state/'reviews'/(path.stem+'.json')).exists():
-                            self.refuse(path.stem,'The check was stopped twice')
-                        raise ValueError('The worker was stopped twice while doing this')
-                    note=self.apply(job)
-                    extra={}
-                    if isinstance(note,dict):
-                        extra={k:([str(n)[:120] for n in v][:16] if isinstance(v,list) else str(v)[:240]) for k,v in note.items()}
-                    save(result,dict(status='ok',action=job['action'],**extra))
-                    changed|=job['action'] in ('add','remove','replace','approve','install')
-            except Later as exc:
-                # back to the inbox for the next pass, in its turn (a rename keeps the time of the job), for a while
-                try:
-                    if time.time()-work.stat().st_mtime<GAME_WAIT:
-                        work.rename(work.with_suffix('.json'))
-                        again.unlink(missing_ok=True)
-                        continue
+            try: changed|=self.do(path,again)
+            except OSError as exc:
+                self.unsaved=self.unsaved or exc
+                # it did not stop the worker: this try does not count
+                try: again.unlink(missing_ok=True)
                 except OSError: pass
-                save(result,dict(status='error',message=str(exc)[:240]))
-            except Exception as exc:
-                save(result,dict(status='error',message=str(exc)[:240]))
-            work.unlink(missing_ok=True)
-            again.unlink(missing_ok=True)
         return changed
+
+    def do(self,path,again):
+        """One job of the inbox; True when it changed the list or the maps."""
+        changed=False
+        work=path.with_suffix('.work')
+        stopped=path==work and again.exists()
+        if path!=work:
+            try: path.rename(work)
+            except OSError: return False
+            self.inbox_seen.pop(path.name,None)
+        elif not stopped: atomic(again,b'')
+        result=self.state/'jobs'/(path.stem+'.json')
+        answer=None
+        try:
+            require(work.stat().st_size<=2097152 and not work.is_symlink(),'Invalid job')
+            job=doc(work)
+            require(isinstance(job,dict) and job.get('id')==path.stem,'Invalid job ID')
+            if job.get('action')=='say':
+                # a chat line leaves no result: the website does not wait for one
+                try: self.say(job)
+                except Exception as exc: print('Website chat: a line was dropped: %s'%str(exc)[:120],file=sys.stderr,flush=True)
+            elif not result.exists():
+                if stopped:
+                    # a package without a review goes; an approval keeps its own, a moderator can resume it
+                    if job.get('action') in ('inspect','install') and not (self.state/'reviews'/(path.stem+'.json')).exists():
+                        self.refuse(path.stem,'The check was stopped twice')
+                    raise ValueError('The worker was stopped twice while doing this')
+                note=self.apply(job)
+                changed=job['action'] in EDITS
+                extra={}
+                if isinstance(note,dict):
+                    extra={k:([str(n)[:120] for n in v][:16] if isinstance(v,list) else str(v)[:240]) for k,v in note.items()}
+                answer=dict(status='ok',action=job['action'],**extra)
+        except Later as exc:
+            # back to the inbox for the next pass, in its turn (a rename keeps the time of the job), for a while
+            try:
+                if time.time()-work.stat().st_mtime<GAME_WAIT:
+                    work.rename(work.with_suffix('.json'))
+                    again.unlink(missing_ok=True)
+                    return changed
+            except OSError: pass
+            answer=dict(status='error',message=str(exc)[:240])
+        except Exception as exc:
+            answer=dict(status='error',message=str(exc)[:240])
+        if answer: save(result,answer)
+        work.unlink(missing_ok=True)
+        again.unlink(missing_ok=True)
+        return changed
+
+
+class Retry:
+    """A step of the worker's loop that failed (a full disk, a file nobody may read) is told once, until the reason is
+    another one, and tried again after 10 seconds, then ever more rarely, every 5 minutes at last."""
+
+    def __init__(self):
+        self.told,self.pause,self.until=None,0,0
+
+    def ready(self):
+        return time.monotonic()>=self.until
+
+    def failed(self,step,exc):
+        # a temporary file has another name at every try
+        name=Path(str(getattr(exc,'filename',None) or '')).name
+        text='%s: %s%s'%(step,short_reason(exc),': '+name if name and not name.startswith(('tmp',PREFIX)) else '')
+        if text!=self.told: print(text,file=sys.stderr,flush=True)
+        self.told=text
+        self.pause=min(self.pause*2 or 10,300)
+        self.until=time.monotonic()+self.pause
+
+    def done(self):
+        self.__init__()
 
 
 def main():
@@ -678,9 +799,11 @@ def main():
     parser.add_argument('--game',type=Path,required=True)
     parser.add_argument('--exchange',type=Path,required=True)
     parser.add_argument('--once',action='store_true')
+    parser.add_argument('--no-archive',action='store_true',help='write no rotation.zip (hundreds of megabytes at every start of the game): '
+                        'for a website that sees the maps/, textures/ and scenery-gfx/ folders of this game (asset_dirs, server_asset_dirs)')
     args=parser.parse_args()
     state=args.exchange.resolve()
-    worker=Worker(args.game.resolve(),state)
+    worker=Worker(args.game.resolve(),state,not args.no_archive)
     with (state/'cache/worker.lock').open('a+b') as lock:
         if os.name=='nt':
             import msvcrt
@@ -689,11 +812,50 @@ def main():
         else:
             import fcntl
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        # 7.5.2: who this worker is, for the other workers and the website (only the worker that holds the lock says it;
+        # who this worker is, for the other workers and the website (only the worker that holds the lock says it;
         # a full disk delays it to a later pass, the rotation goes on)
         identity=False
         deadline=0
         indexed_stamp=None
+        tidied=0        # when the old answers were looked at (0: this worker has not started its work yet)
+        behind=None     # since when the catalog is older than the list or the maps
+        changed=False
+        steps={}
+
+        def step(name,work):
+            """Does a step of the loop. An error of the disk or of a file ends neither the worker nor the chat of the
+            website: the step waits and is done again (Retry)."""
+            retry=steps.setdefault(name,Retry())
+            if not retry.ready(): return False
+            try: work()
+            except (OSError,ValueError) as exc:
+                if args.once: raise
+                retry.failed(name,exc)
+                return False
+            retry.done()
+            return True
+
+        def look():
+            nonlocal tidied
+            worker.scan()
+            if not tidied:
+                worker.share.clean()
+                worker.restore_reviews()
+            worker.expire_reviews()
+            if not tidied or time.monotonic()-tidied>=86400:
+                worker.forget_answers()
+                tidied=time.monotonic()
+
+        def jobs():
+            nonlocal changed
+            changed=worker.jobs()
+            if worker.unsaved: raise worker.unsaved
+
+        def build():
+            # a file may have come or gone since the last look
+            if worker.folder_stamps!=worker.stamps(): worker.scan()
+            worker.catalog()
+
         while True:
             if not identity:
                 try:
@@ -701,29 +863,31 @@ def main():
                     identity=True
                 except OSError as exc:
                     print('worker.json not written yet: %s'%exc,file=sys.stderr,flush=True)
-            worker.sync()
-            refresh=time.monotonic()>=deadline
-            # 7.5.2: while this server links its map files the catalog is not refreshed every 5 minutes (each linked
-            # file changes its time): it is rebuilt once, when the linking ends
-            if refresh and indexed_stamp is not None and worker.share.linking():
-                refresh=False
-                deadline=time.monotonic()+300
-            if refresh:
-                worker.scan()
-                if indexed_stamp is None: worker.restore_reviews()
-                worker.expire_reviews()
-            changed=worker.jobs()
+            step('The list of maps',worker.sync)
+            refresh=False
+            if time.monotonic()>=deadline:
+                # while this server links its map files the catalog is not refreshed (each linked file changes its time):
+                # it is rebuilt once, when the linking ends
+                linking=indexed_stamp is not None and worker.share.linking()
+                if not linking: refresh=step('The files of the maps',look)
+                if linking or refresh: deadline=time.monotonic()+300
+            changed=False
+            # after an answer that could not be written only the chat and the checks of e-mails go on for a while
+            if not step('The answers to the website',jobs): step('The chat of the website',lambda: worker.jobs(True))
             # a problem of the shared map files never stops the rotation (Share.step ends its task on errors itself)
             try: worker.share.step()
             except Exception as exc: print('Shared map files: %s'%exc,file=sys.stderr,flush=True)
-            if worker.share.take_rebuild():
-                worker.scan()
-                refresh=True
-            info=(worker.root/'mapslist.txt').stat()
-            stamp=(info.st_mtime_ns,info.st_size,info.st_ino)
-            if changed or refresh or stamp!=indexed_stamp:
-                worker.catalog()
+            refresh=worker.share.take_rebuild() or refresh
+            try:
+                info=(worker.root/'mapslist.txt').stat()
+                stamp=(info.st_mtime_ns,info.st_size,info.st_ino)
+            except OSError: stamp=()
+            if behind is None and (changed or refresh or stamp!=indexed_stamp): behind=time.monotonic()
+            # the archive holds hundreds of megabytes: a row of edits gives one or two of them, not one each
+            if behind is not None and (args.once or args.no_archive or indexed_stamp is None or time.monotonic()-behind>=BUILD_WAIT or not worker.more_edits()) \
+                    and step('The catalog of the rotation' if args.no_archive else 'The archive of the rotation',build):
                 indexed_stamp=stamp
+                behind=None
                 deadline=time.monotonic()+300
             if args.once: break
             time.sleep(2)

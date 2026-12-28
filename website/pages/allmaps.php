@@ -181,11 +181,12 @@ function page_allmaps(): void
     }
     echo '</ul>';
     if ($many) {
-        // the names of every map found, for "Select all found", when they fit into one addition
-        $every = $pages > 1 && count($found) <= LIST_MANY_MAX ? array_map(static fn(int $i): string => (string) $index['names'][$i], $found) : [];
+        // the names of every map found, for "Select all found", when they fit into one list
+        $most = (int) community_set('list_items_max');
+        $every = $pages > 1 && count($found) <= $most ? array_map(static fn(int $i): string => (string) $index['names'][$i], $found) : [];
         echo '<div class="ml-bulk" data-ml-bulk="' . h(url(['s' => $sid, 'p' => 'lists', 'op' => 'many', 'back' => community_here()])) . '" data-ml-server="' . (int) $sid
-            . '" data-ml-max="' . LIST_MANY_MAX . '" data-count-text="' . h(t('ml_selected_n', '%s')) . '" data-title-text="' . h(t('ml_many_title', '%s'))
-            . '" data-go-text="' . h(t('ml_many_go', '%s')) . '" data-max-text="' . h(t('ml_many_max', fmt_num(LIST_MANY_MAX)))
+            . '" data-ml-max="' . $most . '" data-count-text="' . h(t('ml_selected_n', '%s')) . '" data-title-text="' . h(t('ml_many_title', '%s'))
+            . '" data-go-text="' . h(t('ml_many_go', '%s')) . '" data-max-text="' . h(t('ml_full_items', fmt_num($most)))
             . '" data-open-text="' . h(t('ml_many_open')) . '" data-close-text="' . h(t('ml_close')) . '"'
             . ($every ? ' data-ml-all="' . h(json_encode($every, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '"' : '') . ' hidden>'
             . '<span class="ml-bulk-count" data-ml-count aria-live="polite"></span>'
@@ -248,56 +249,7 @@ function allmaps_download_map(int $sid, string $name): void
         return;
     }
     [$files, $missing] = pms_dependency_files($sid, $d);
-    // a map too big for one ZIP is refused by the sizes in its folders, before it takes a download
-    $total = (int) @filesize($file);
-    foreach ($files as $path) $total += (int) @filesize($path);
-    if ($total > ZIP_MAP_MAX) {
-        page_error(413, t('allmaps_zip_big'));
-        return;
-    }
-    // the files are read only for a download that got its slot (HEAD: the headers, without the length)
-    $head = $_SERVER['REQUEST_METHOD'] === 'HEAD';
-    $zip = '';
-    if (!$head) {
-        if (!($slot = rotation_download_slot($sid))) return;
-        $data = @file_get_contents($file);
-        if ($data === false) {
-            page_error(404, t('not_found'));
-            return;
-        }
-        $entries = [['maps/' . basename($file), $data, (int) filemtime($file)]];
-        $total = strlen($data);
-        foreach ($files as $zipName => $path) {
-            $data = @file_get_contents($path);
-            if ($data === false) {
-                $missing[] = $zipName;
-                continue;
-            }
-            $total += strlen($data);
-            if ($total > ZIP_MAP_MAX) {
-                page_error(413, t('allmaps_zip_big'));
-                return;
-            }
-            $entries[] = [$zipName, $data, (int) @filemtime($path)];
-        }
-        unset($data);
-        if ($missing) $entries[] = ['missing-assets.txt', implode("\r\n", $missing) . "\r\n", (int) filemtime($file)];
-        try {
-            $zip = zip_build($entries);
-        } catch (LengthException $e) {
-            page_error(413, t('allmaps_zip_big'));
-            return;
-        }
-        unset($entries);
-    }
-    session_write_close();
-    while (ob_get_level()) ob_end_clean();
-    header('Content-Type: application/zip');
-    header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode(pathinfo($file, PATHINFO_FILENAME) . '.zip'));
-    if (!$head) header('Content-Length: ' . strlen($zip));
-    header('Cache-Control: private, no-store');
-    header('X-Robots-Tag: noindex, nofollow');
-    if (!$head) echo $zip;
+    map_zip_send($sid, pathinfo($file, PATHINFO_FILENAME), ['maps/' . basename($file) => $file] + $files, $missing);
 }
 
 // The whole collection as one stored ZIP, streamed with its length known (a range continues a broken download).
@@ -350,11 +302,7 @@ function allmaps_download_pack(int $sid, string $variant): void
     register_shutdown_function(static function () use ($sid, $size, &$sent): void {
         allmaps_pack_charge($sid, $sent, $size);
     });
-    if (zip_stored_send($layout, $part[0], $part[1], ALLMAPS_PACK_SECONDS, ALLMAPS_PACK_MIN_RATE, $sent) === 'changed') {
-        // a file changed after the archive was laid out: it is laid out again (its next download gets a new ETag)
-        @unlink(site_state_path('allmaps-pack-' . $sid . '.json'));
-        error_log('ZitroStats website: a file of the archive of all maps changed during a download; the archive is prepared again');
-    }
+    if (zip_stored_send($layout, $part[0], $part[1], ALLMAPS_PACK_SECONDS, ALLMAPS_PACK_MIN_RATE, $sent) === 'changed') pack_forget('allmaps', $sid);
 }
 
 // the tab over several servers: the servers that show it, each with the number of its maps

@@ -69,20 +69,25 @@ try {
         require_once __DIR__ . '/pages/api.php';
         api_out(503, ['error'=>'unavailable']);
     }
-    page_error(503, t('db_down'));
+    page_db_down();
     exit;
 }
 
+$html = $p !== 'api';
+// another server chosen in the header
+$switched = $html && get_str('sw', 1) === '1';
+
 // a search reads much more than a page: at most 40 a minute from one network
-if ($p !== 'api' && trim((string) ($_GET['q'] ?? '')) !== '' && !client_rate_ok('search', 40, 60)) client_rate_refuse(60);
+if ($html && !$switched && trim((string) ($_GET['q'] ?? '')) !== '' && !client_rate_ok('search', 40, 60)) client_rate_refuse(60);
 
 require __DIR__ . '/pages/' . $routes[$p];
-$html = $p !== 'api';
 if ($html) ob_start();
 try {
+    // a clean address of the page the new server has instead
+    if ($switched) redirect(server_switch_url());
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
     if (all_servers_view() && !in_array($p, ['start','login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy'], true)) {
-        if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>'servers']));
+        if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>panel_home()]));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);
     } else {
@@ -93,6 +98,6 @@ try {
     error_log('ZitroStats website: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     if ($html) {
         ob_end_clean();
-        page_error(500,t('failed'));
+        page_failed();
     } elseif (!headers_sent()) api_out(500,['error'=>'unavailable']);
 }

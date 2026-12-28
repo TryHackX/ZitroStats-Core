@@ -82,17 +82,16 @@ function page_moderate(): void
 // while it is above 0; the one of a queue waiting for a decision in the colour of a warning.
 function moderate_menu(array $tabs, array $icons, string $on): void
 {
-    $groups = ['mod_group_ratings'=>['recent', 'held'], 'mod_group_decide'=>['requests', 'creports', 'runs'],
-        'mod_group_content'=>['comments', 'lists', 'chat'], 'mod_group_accounts'=>['flagged', 'blocks', 'log']];
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('mod_title')) . '">'
         . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="mod-menu">' . site_icon($icons[$on] ?? 'moderate')
         . '<span class="admin-side-text">' . h($tabs[$on][0] ?? t('mod_title')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'
         . '<div class="admin-side-list" id="mod-menu">';
-    foreach ($groups as $group => $keys) {
-        $keys = array_values(array_filter($keys, static fn(string $k): bool => isset($tabs[$k])));
-        if (!$keys) continue;
-        echo '<div class="admin-side-group"><span class="admin-side-label">' . h(t($group)) . '</span>';
+    // in the short menu the moderation is a page of the panel
+    if (menu_short() && is_admin()) echo '<a class="admin-side-link admin-side-back" href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>panel_home()])) . '">' . site_icon('back')
+        . '<span class="admin-side-text">' . h(t('nav_admin')) . '</span></a>';
+    foreach (moderation_groups($tabs) as $group => $keys) {
+        echo '<div class="admin-side-group"><span class="admin-side-label">' . h(t('mod_group_' . $group)) . '</span>';
         foreach ($keys as $k) {
             [$label, $count] = $tabs[$k];
             $warn = in_array($k, ['held', 'requests', 'runs', 'creports', 'comments'], true);
@@ -169,8 +168,12 @@ function moderate_post(): void
             community_log($actor, $op === 'run_approve' ? 'run_ok' : 'run_no', null, server_id(), 'run', $run,
                 ($r ? $r['map_name'] . ' · ' . $r['player_name'] . ' · ' . fmt_ms((int) $r['ms']) : '#' . $run) . ($reason !== '' ? ' · ' . $reason : ''));
             flash('ok', $message);
+        } elseif ($op === 'chat_hide') {
+            flash('ok', community_atomic(static fn() => moderate_chat_line($actor)));
         } elseif ($op === 'listhide' || $op === 'listshow') {
             flash('ok', community_atomic(static fn() => moderate_list($actor, $op === 'listhide')));
+        } elseif ($op === 'listofficial' || $op === 'listplayer') {
+            flash('ok', community_atomic(static fn() => moderate_list_official($actor, $op === 'listofficial')));
         } else {
             flash('ok', community_atomic(static fn() => moderate_apply($actor)));
         }
@@ -181,7 +184,49 @@ function moderate_post(): void
         error_log('ZitroStats website: moderation: ' . $e->getMessage());
         flash('bad', t('failed'));
     }
+    // the button at a line of the live chat (assets/app.js) stays on its page
+    if (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json') {
+        $said = take_flash();
+        [$kind, $message] = end($said);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => $kind === 'ok', 'message' => $message], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     redirect($back);
+}
+
+// A message written only for the website leaves the live chat
+function moderate_chat_remove(array $actor, array $subject, int $id): string
+{
+    if (!webchat_web_ready()) throw new CommunityRefusal(404, t('community_off'));
+    $line = row('SELECT id, server_id, text FROM zs_web_chat_lines WHERE id=? AND owner=UNHEX(?) AND game=0', [$id, (string) $subject['owner_hex']]);
+    if ($line === null) throw new CommunityRefusal(404, t('chat_remove_gone'));
+    q('DELETE FROM zs_web_chat_lines WHERE id=?', [(int) $line['id']]);
+    webchat_recent_forget((int) $line['server_id']);
+    community_log($actor, 'chat_remove', $subject, (int) $line['server_id'], '', '', mb_substr((string) $line['text'], 0, 200));
+    return t('mod_saved');
+}
+
+// The button at a line of the live chat: "w" and the number of a message written only for the website, or "g", the number and
+// the time of a line of the game, which stays in the game and is only left out of the website from now on (live_chat_hide)
+function moderate_chat_line(array $actor): string
+{
+    $line = post_str('line', 40);
+    if (preg_match('/^w([1-9][0-9]{0,17})$/D', $line, $m)) {
+        $author = webchat_web_ready() ? val('SELECT m.id FROM zs_web_chat_lines l JOIN zs_web_members m ON m.owner=l.owner WHERE l.id=? AND l.game=0', [(int) $m[1]]) : null;
+        if ($author === null) throw new CommunityRefusal(404, t('chat_remove_gone'));
+        $subject = moderate_subject((string) $author);
+        community_may_moderate($actor, $subject);
+        return moderate_chat_remove($actor, $subject, (int) $m[1]);
+    }
+    $sample = json_decode((string) val('SELECT data FROM zs_server_live WHERE server_id=?', [server_id()]), true);
+    foreach (live_chat_lines($sample, server_id()) ?? [] as $l) {
+        if ('g' . $l['n'] . '.' . $l['t'] !== $line) continue;
+        community_log($actor, 'chat_remove', null, server_id(), '', '', $l['name'] . ': ' . $l['text']);
+        live_chat_hide(server_id(), $l['n'], $l['t']);
+        return t('mod_saved');
+    }
+    throw new CommunityRefusal(404, t('chat_remove_gone'));
 }
 
 function moderate_subject(string $id): array
@@ -298,16 +343,8 @@ function moderate_apply(array $actor): string
             if (!webchat_moderated()) throw new CommunityRefusal(404, t('community_off'));
             webchat_mute($actor, $subject, -1, '');
             return t('mod_saved');
-        // 7.8.0: a message written only for the website leaves the live chat (a line the game said stays in the game)
         case 'chat_remove':
-            if (!webchat_web_ready()) throw new CommunityRefusal(404, t('community_off'));
-            $line = row('SELECT id, server_id, text FROM zs_web_chat_lines WHERE id=? AND owner=UNHEX(?) AND game=0',
-                [(int) post_str('line', 20), (string) $subject['owner_hex']]);
-            if ($line === null) throw new CommunityRefusal(404, t('chat_remove_gone'));
-            q('DELETE FROM zs_web_chat_lines WHERE id=?', [(int) $line['id']]);
-            webchat_recent_forget((int) $line['server_id']);
-            community_log($actor, 'chat_remove', $subject, (int) $line['server_id'], '', '', mb_substr((string) $line['text'], 0, 200));
-            return t('mod_saved');
+            return moderate_chat_remove($actor, $subject, (int) post_str('line', 20));
     }
     throw new CommunityRefusal(400, t('failed'));
 }
@@ -343,6 +380,7 @@ function moderate_list(array $actor, bool $hide): string
     $l = list_row($id, true);
     if ($subject === null || $l === null || $l['visibility'] !== 'public') throw new CommunityRefusal(404, t('ml_gone'));
     community_may_moderate($actor, $subject);
+    if ($actor[0] !== 'admin' && list_official($l)) throw new CommunityRefusal(403, t('mod_denied'));
     $reason = '';
     if ($hide) {
         if ($l['state'] === 'hidden') throw new CommunityRefusal(409, t('mod_nothing'));
@@ -358,6 +396,19 @@ function moderate_list(array $actor, bool $hide): string
         mb_substr($title . ($reason !== '' ? ' · ' . $reason : ''), 0, 400));
     notify([$owner], $hide ? 'list_hide' : 'list_show', (int) $l['server_id'], $title, $id . '|' . $reason);
     return t($hide ? 'ml_mod_hidden' : 'ml_mod_shown', $title);
+}
+
+// An admin makes a public list one of the server's (lib/lists.php list_official), or a player's again.
+function moderate_list_official(array $actor, bool $on): string
+{
+    if ($actor[0] !== 'admin') throw new CommunityRefusal(403, t('mod_denied'));
+    if (!lists_ready() || !has_column('zs_web_lists', 'official')) throw new CommunityRefusal(503, t('community_off'));
+    $l = list_row((int) post_str('list', 10), true);
+    if ($l === null || $l['visibility'] !== 'public') throw new CommunityRefusal(404, t('ml_gone'));
+    if ((bool) $l['official'] === $on) throw new CommunityRefusal(409, t('mod_nothing'));
+    q('UPDATE zs_web_lists SET official=? WHERE id=?', [(int) $on, (int) $l['id']]);
+    community_log($actor, $on ? 'list_official' : 'list_player', community_member_by_owner((string) $l['owner_hex']), (int) $l['server_id'], 'list', (string) $l['id'], (string) $l['title']);
+    return t($on ? 'ml_official_made' : 'ml_official_ended', (string) $l['title']);
 }
 
 // ---------------- views ----------------
@@ -461,6 +512,7 @@ function moderate_chat(array $actor): void
     $mutes = rows('SELECT id AS mid, display, role, chat_until, chat_by, chat_reason, HEX(owner) AS owner_hex FROM zs_web_members
         WHERE chat_until>? ORDER BY chat_until DESC LIMIT 200', [$now]);
     echo '<section class="card"><h2>' . site_icon('ban') . h(t('chat_mutes_title')) . '</h2>';
+    moderate_names($mutes);
     if (!$mutes) echo '<p class="dim">' . h(t('chat_mutes_none')) . '</p>';
     else {
         echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('mod_account')) . '</th><th>' . h(t('chat_until_col')) . '</th><th>'
@@ -491,6 +543,7 @@ function moderate_chat(array $actor): void
         echo '<p class="dim">' . h(t('chat_lines_none')) . '</p></section>';
         return;
     }
+    moderate_names($lines);
     $options = '';
     foreach (WEBCHAT_MUTES as $key => $seconds) {
         if (($seconds === 0 && $actor[0] !== 'admin') || $seconds > $limit) continue;
@@ -527,9 +580,17 @@ function moderate_chat(array $actor): void
     echo '</tbody></table></div>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'chat']) . '</section>';
 }
 
+// Reads the names of the accounts of a list at once (people_cards keeps them for moderate_account_link)
+function moderate_names(array $items): void
+{
+    if (talk_ready()) people_cards(array_column($items, 'mid'));
+}
+
+// An account by the name its cards show (without the tables of the messages: the one it had at its last action)
 function moderate_account_link(array $r): string
 {
-    return '<a href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $r['mid']])) . '">' . h((string) $r['display'] !== '' ? $r['display'] : '#' . $r['mid']) . '</a>'
+    $name = talk_ready() ? people_card((int) $r['mid'])['name'] : ((string) $r['display'] !== '' ? (string) $r['display'] : '#' . $r['mid']);
+    return '<a href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $r['mid']])) . '">' . h($name) . '</a>'
         . ($r['role'] === 'moderator' ? ' <span class="badge info">' . h(t('role_moderator')) . '</span>' : '');
 }
 
@@ -540,6 +601,7 @@ function moderate_ratings(array $items, array $actor, bool $account, string $emp
         echo '<p class="dim">' . h(t($empty)) . '</p>';
         return;
     }
+    if ($account) moderate_names($items);
     $servers = registered_servers();
     echo '<form method="post" class="mod-form" action="' . h(moderate_url()) . '">' . csrf_field()
         . '<input type="hidden" name="back" value="' . h(community_here()) . '"><div class="scroll"><table class="list mod-table"><thead><tr>'
@@ -610,7 +672,11 @@ function moderate_recent(array $actor): void
     foreach (['r.server_id=?'=>$fs ?: null, 'r.kind=?'=>$kind ?: null, 'r.state=?'=>$state ?: null, 'r.score=?'=>$score ?: null] as $sql => $v) {
         if ($v !== null) { $where .= ' AND ' . $sql; $args[] = $v; }
     }
-    if ($q !== '') { $where .= ' AND (r.name LIKE ? OR m.display LIKE ?)'; array_push($args, community_like($q), community_like($q)); }
+    if ($q !== '') {
+        [$named, $nargs] = people_named_sql('m.id', $q);
+        $where .= " AND (r.name LIKE ? OR $named)";
+        array_push($args, community_like($q), ...$nargs);
+    }
     echo '<section class="card"><form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
         . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="recent">'
         . '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . h(t('mod_find')) . '" aria-label="' . h(t('mod_find')) . '">';
@@ -641,11 +707,15 @@ function moderate_lists(array $actor): void
     $args = [];
     if ($fs) { $where .= ' AND l.server_id=?'; $args[] = $fs; }
     if ($state !== '') { $where .= ' AND l.state=?'; $args[] = $state; }
-    if ($q !== '') { $where .= ' AND (l.title LIKE ? OR m.display LIKE ?)'; array_push($args, community_like($q), community_like($q)); }
+    if ($q !== '') {
+        [$named, $nargs] = people_named_sql('m.id', $q);
+        $where .= " AND (l.title LIKE ? OR $named)";
+        array_push($args, community_like($q), ...$nargs);
+    }
     $from = " FROM zs_web_lists l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE $where";
     $total = (int) val('SELECT COUNT(*)' . $from, $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-    $items = $total ? rows('SELECT l.id, l.server_id, l.title, l.note, l.state, l.hidden_by, l.hidden_reason, l.items, l.pins, l.updated,
+    $items = $total ? rows('SELECT l.id, l.server_id, l.title, l.note, l.visibility, l.state, l.hidden_by, l.hidden_reason, l.items, l.pins, l.updated, ' . list_official_column() . ',
         HEX(l.owner) AS oh, m.id AS mid, m.display, m.role' . $from . ' ORDER BY l.updated DESC, l.id DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
     echo '<section class="card"><p class="dim small">' . h(t('ml_mod_help')) . '</p><form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
         . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="lists">'
@@ -661,6 +731,7 @@ function moderate_lists(array $actor): void
         echo '<p class="dim">' . h(t('ml_mod_none')) . '</p></section>';
         return;
     }
+    moderate_names($items);
     $here = h(community_here());
     echo '<div class="scroll"><table class="list stack-sm ml-mod-table"><thead><tr><th scope="col">' . h(t('ml_title_label')) . '</th><th scope="col">' . h(t('mod_account'))
         . '</th>' . (count($servers) > 1 ? '<th scope="col">' . h(t('list_server')) . '</th>' : '') . '<th scope="col" class="r">' . h(t('nav_maps')) . '</th><th scope="col" class="r">'
@@ -671,9 +742,11 @@ function moderate_lists(array $actor): void
         $badge = $hidden ? '<span class="badge bad">' . h(t('ml_hidden') . ' · ' . t('by_' . ($r['hidden_by'] ?: 'mod'))) . '</span>'
             . ((string) $r['hidden_reason'] !== '' ? '<br><span class="dim small">' . h((string) $r['hidden_reason']) . '</span>' : '')
             : '<span class="badge info">' . h(t('ml_public')) . '</span>';
+        $official = list_official($r);
+        if ($official) $badge .= ' ' . list_official_badge();
         $keep = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="list" value="' . $id . '">';
         $action = '';
-        if ($r['mid'] !== null && moderate_can($actor, $r)) {
+        if ($r['mid'] !== null && moderate_can($actor, $r) && (!$official || $actor[0] === 'admin')) {
             if (!$hidden) {
                 $action = '<form method="post" action="' . h(moderate_url(['t'=>'lists'])) . '" class="ml-mod-form">' . $keep . '<input type="hidden" name="op" value="listhide">'
                     . '<input name="reason" maxlength="200" placeholder="' . h(t('ml_reason')) . '" aria-label="' . h(t('ml_reason') . ': ' . $r['title']) . '">'
@@ -714,6 +787,7 @@ function moderate_accounts(string $which): void
         echo '<p class="dim">' . h(t($which === 'flagged' ? 'mod_empty_flagged' : 'mod_empty_blocks')) . '</p></section>';
         return;
     }
+    moderate_names($items);
     echo '<div class="scroll"><table class="list"><thead><tr><th>' . h(t('mod_account')) . '</th><th>' . h(t('mod_status')) . '</th><th class="r">'
         . h(t('state_counted')) . '</th><th class="r">' . h(t('state_held')) . '</th><th class="r">' . h(t('state_hidden')) . '</th></tr></thead><tbody>';
     foreach ($items as $r) {
@@ -789,7 +863,7 @@ function moderate_member(array $actor): void
         . ($m['role'] === 'moderator' ? ' <span class="badge info">' . h(t('role_moderator')) . '</span>' : '') . '</h2>';
     if ((int) $m['home_sid'] && (int) $m['home_pid']) {
         echo '<p><a href="' . h(url(['s'=>(int) $m['home_sid'], 'p'=>'player', 'id'=>(int) $m['home_pid']])) . '">' . site_icon('account') . h(t('mod_profile')) . '</a>'
-            . ' · <span class="dim">' . h(t('mod_since', community_date((int) $m['created'], false))) . '</span></p>';
+            . ' · <span class="dim">' . h(t('mod_since', community_date((int) $m['created'], false))) . '</span> ' . panel_antifake_button((int) $m['home_sid'], (int) $m['home_pid']) . '</p>';
     }
     echo '<p>' . moderate_status($m) . '</p>';
     if (!$can) {
@@ -937,7 +1011,7 @@ function moderate_runs(): void
 {
     $servers = registered_servers();
     $fs = get_int('fs');
-    $climb = array_values(array_filter(array_map('intval', array_keys($servers)), 'coop_requests_on'));
+    $climb = run_mod_servers();
     echo '<section class="card"><h2>' . h(t('mod_tab_runs')) . '</h2><p class="dim">' . h(t('run_mod_tab_help')) . '</p>';
     if (!$climb) {
         echo '<p class="dim">' . h(t('run_mod_tab_empty')) . '</p></section>';

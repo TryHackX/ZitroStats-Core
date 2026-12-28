@@ -69,7 +69,7 @@ def check_links(page, url, sql, db, widths=(360, 1440)):
         people = [dict(id=1, name='Runner QA'), dict(id=0, name='Runner QA')]
         publish('ccw_5', people)
         open_page('server')
-        navigate(page.locator('.live-map-row strong a'))
+        navigate(page.locator('.sl-name a'))
         assert 'ccw_5' in page.locator('h1').inner_text()
         publish('ccw_5', people)
         open_page('live')

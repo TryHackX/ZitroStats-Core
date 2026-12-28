@@ -61,25 +61,29 @@ function page_seasons(): void
     } else {
         $filter=" FROM zs_players WHERE server_id=? AND CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season')) AS SIGNED)=?
             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season_time_sec')) AS SIGNED)>0";
-        [$off,$pages,$page,$per]=paging((int)val('SELECT COUNT(*)'.$filter,[server_id(),$id]),get_int('page',1));
         $source="SELECT profile_id id,name,CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season_points')) AS SIGNED) season_points,
             CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season_kills')) AS SIGNED) kills,CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season_deaths')) AS SIGNED) deaths,"
             ."CAST(JSON_UNQUOTE(JSON_EXTRACT(data,'$.season_wins')) AS SIGNED) wins".$filter;
-        $args=[server_id(),$id,$off,$per];
-        if (!$order) $list=rows($source.' ORDER BY season_points DESC,profile_id LIMIT ?,?',$args);
-        else {
-            $ranked="SELECT scores.*,ROW_NUMBER() OVER (ORDER BY season_points DESC,id) AS place FROM ($source) scores";
-            try {
-                $list=rows("SELECT * FROM ($ranked) ranked ORDER BY ".table_order_sql($order,$columns,'place').' LIMIT ?,?',$args);
-            } catch (PDOException $e) {
-                // MySQL 5.7 can read the JSON mirror but has no window functions.
-                if ((int)($e->errorInfo[1] ?? 0)!==1064) throw $e;
-                $all=rows($source.' ORDER BY season_points DESC,profile_id',[server_id(),$id]);
-                foreach ($all as $i=>&$entry) $entry['place']=$i+1;
-                unset($entry);
-                $list=array_values(array_slice(ordered_records($all,$order,$columns),$off,$per));
-            }
-        }
+        $requested=get_int('page',1);
+        // the JSON of every player is read once per update of the game's data, as for the board of a weapon
+        [$off,$pages,$page,$per,$list]=public_totals('season-board.'.hash('sha256',serialize([$id,$order,$requested])),[server_id()],
+            static function () use ($id,$order,$columns,$requested,$filter,$source): array {
+                [$off,$pages,$page,$per]=paging((int)val('SELECT COUNT(*)'.$filter,[server_id(),$id]),$requested);
+                $args=[server_id(),$id,$off,$per];
+                if (!$order) return [$off,$pages,$page,$per,rows($source.' ORDER BY season_points DESC,profile_id LIMIT ?,?',$args)];
+                $ranked="SELECT scores.*,ROW_NUMBER() OVER (ORDER BY season_points DESC,id) AS place FROM ($source) scores";
+                try {
+                    $list=rows("SELECT * FROM ($ranked) ranked ORDER BY ".table_order_sql($order,$columns,'place').' LIMIT ?,?',$args);
+                } catch (PDOException $e) {
+                    // MySQL 5.7 can read the JSON mirror but has no window functions.
+                    if ((int)($e->errorInfo[1] ?? 0)!==1064) throw $e;
+                    $all=rows($source.' ORDER BY season_points DESC,profile_id',[server_id(),$id]);
+                    foreach ($all as $i=>&$entry) $entry['place']=$i+1;
+                    unset($entry);
+                    $list=array_values(array_slice(ordered_records($all,$order,$columns),$off,$per));
+                }
+                return [$off,$pages,$page,$per,$list];
+            });
     }
     if (!$list) echo '<p class="dim">'.h(t('season_empty')).'</p>';
     else {

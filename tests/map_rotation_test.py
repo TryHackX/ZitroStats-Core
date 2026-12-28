@@ -10,14 +10,15 @@ import sys
 import tempfile
 import time
 import tracemalloc
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from map_assets import clean_pms, inspect_zip, pms
-from map_rotation import GAME_WAIT, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
+from map_assets import clean_pms, component, inspect_zip, pms
+from map_rotation import BUILD_WAIT, GAME_WAIT, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
 from map_share import PREFIX, Later, write_identity
 from PIL import Image
 
@@ -88,6 +89,39 @@ class RotationTests(unittest.TestCase):
     def inspect(self,path):
         self.worker.apply(dict(action='inspect',id=path.stem))
         return self.review(path)
+
+    def queue(self,number,**job):
+        ref='%032x'%number
+        (self.state/'inbox'/(ref+'.json')).write_text(json.dumps(dict(id=ref,**job)),encoding='utf8')
+
+    def answer(self,number):
+        path=self.state/'jobs'/('%032x.json'%number)
+        return json.loads(path.read_text(encoding='utf8')) if path.exists() else None
+
+    def loaded(self):
+        """The game loads the list it is asked to load."""
+        asked=self.worker.script/'rotation.request'
+        if asked.exists(): (self.worker.script/'rotation.ack').write_text(asked.read_text())
+
+    def loop(self,passes,between=lambda n: None,options=()):
+        """The worker's own loop with a clock of its own, 2 seconds a pass; between(n) comes after pass n. Returns the
+        lines of its log and the numbers of passes done before each catalog."""
+        import map_rotation
+        done,built=[0],[]
+        catalog=Worker.catalog
+        def sleep(seconds):
+            done[0]+=1
+            between(done[0])
+            if done[0]==passes: raise Killed()
+        def counted(worker):
+            catalog(worker)
+            built.append(done[0])
+        argv=['map_rotation.py','--game',str(self.root),'--exchange',str(self.state),*options]
+        with patch.object(sys,'argv',argv), patch('map_rotation.time.sleep',sleep), patch.object(Worker,'catalog',counted), \
+             patch('map_rotation.time.monotonic',lambda: 1000+2*done[0]), patch('sys.stderr',new_callable=io.StringIO) as log, \
+             self.assertRaises(Killed):
+            map_rotation.main()
+        return log.getvalue().splitlines(),built
 
     def test_installed_download_and_repacked_pending(self):
         items=[('maps/base.pms',map_bytes()),('textures/a.png',self.png.getvalue()),('textures/edges/a.png',self.png.getvalue())]
@@ -234,11 +268,182 @@ class RotationTests(unittest.TestCase):
             self.worker.apply(job)
         self.assertTrue((self.root/'textures/b.png').is_file())
         self.assertFalse((self.root/'maps/new.pms').is_file())
-        with self.assertRaisesRegex(ValueError,'retry'):
-            self.worker.apply(dict(action='reject',id='3'*32,ref=archive.stem))
         self.worker.apply(dict(job,id='4'*32))
         self.assertEqual(self.review(archive)['status'],'approved')
         self.assertEqual((self.root/'maps/new.pms').read_bytes(),manifest[0][1])
+
+    def test_an_interrupted_installation_can_be_given_up(self):
+        archive=self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'b.png')),('textures/b.png',self.png.getvalue())])
+        self.inspect(archive)
+        publish='rename' if os.name=='nt' else 'link'
+        original=getattr(os,publish)
+        def partial_publish(src,dst):
+            if Path(dst).parent==self.root/'maps': raise OSError('Interrupted publish')
+            original(src,dst)
+        approve=dict(action='approve',ref=archive.stem,maps={'new':'rotation'},append=True)
+        with patch.object(os,publish,partial_publish), self.assertRaisesRegex(OSError,'Interrupted publish'):
+            self.worker.apply(dict(approve,id='2'*32))
+        # meanwhile another map of that name came to the server: the installation cannot be resumed
+        (self.root/'maps/new.pms').write_bytes(map_bytes())
+        with self.assertRaisesRegex(ValueError,'Installed files changed'):
+            self.worker.apply(dict(approve,id='3'*32,confirm_updates=True))
+        # while the game loads the list of this very package it stays
+        reload=self.state/'reload.json'
+        reload.write_text(json.dumps(dict(id='2'*32,status='pending')))
+        with self.assertRaisesRegex(ValueError,'The game is loading'):
+            self.worker.apply(dict(action='reject',id='4'*32,ref=archive.stem))
+        self.assertEqual(self.review(archive)['installing'],'2'*32)
+        reload.unlink()
+        self.worker.apply(dict(action='reject',id='5'*32,ref=archive.stem))
+        review=self.review(archive)
+        self.assertEqual((review['status'],review['left'],'installing' in review),('rejected',['textures/b.png'],False))
+        self.assertFalse(archive.exists())
+        self.assertTrue((self.root/'textures/b.png').is_file())
+
+    def test_a_row_of_edits_packs_the_archive_a_few_times(self):
+        (self.root/'maps/other.pms').write_bytes(map_bytes())
+        def between(n):
+            self.loaded()
+            if n<=80: self.queue(n,action='add' if n%2 else 'remove',name='other',revision='',not_before=1)
+        log,built=self.loop(90,between)
+        self.assertEqual((log,[self.answer(n)['status'] for n in range(1,81)]),([],['ok']*80))
+        # the first one, one after two minutes of edits, one after the last of them
+        self.assertEqual(len(built),3)
+        self.assertGreater(built[1],BUILD_WAIT/2)
+        catalog=json.loads((self.state/'catalog.json').read_text(encoding='utf8'))
+        self.assertEqual(catalog['revision'],rotation(self.root)[1])
+
+    def test_a_rotation_without_an_archive(self):
+        def catalog(): return json.loads((self.state/'catalog.json').read_text(encoding='utf8'))
+        def archive(): return [(self.state/name).exists() for name in ('rotation.zip','cache/pack.json')]
+        (self.root/'maps/other.pms').write_bytes(map_bytes())
+        self.loop(1)
+        with_archive=catalog()
+        self.assertEqual((archive(),with_archive['zip_bytes']>0),([True,True],True))
+        self.assertEqual(self.loop(1,options=['--no-archive']),([],[0]))
+        # the same catalog, of which the website lays out its own archive
+        self.assertEqual((archive(),dict(catalog(),updated=0)),([False,False],dict(with_archive,zip_bytes=0,updated=0)))
+        def between(n):
+            self.loaded()
+            if n<=7: self.queue(n,action='add' if n%2 else 'remove',name='other',revision='',not_before=1)
+        # nothing to pack, nothing to wait for: the catalog follows every edit
+        log,built=self.loop(9,between,['--no-archive'])
+        self.assertEqual((log,built[:8]),([],list(range(8))))
+        self.assertEqual([r['name'] for r in catalog()['rows']],['base','other'])
+        self.assertNotEqual(catalog()['archive_id'],with_archive['archive_id'])
+        self.loop(1)
+        self.assertEqual(archive(),[True,True],'without the option it is back')
+
+    def test_installed_files_reach_the_catalog_after_an_edit_that_did_not_come(self):
+        archive=self.package([('maps/new.pms',map_bytes())])
+        self.inspect(archive)
+        def between(n):
+            if n==1:
+                self.queue(1,action='remove',name='base',revision='',not_before=2**40)
+                self.queue(2,action='approve',ref=archive.stem,maps={'new':'files'})
+            # the website takes the removal back
+            if n==9: (self.state/'inbox'/('%032x.json'%1)).unlink()
+        log,built=self.loop(12,between)
+        self.assertEqual((log,built,self.answer(2)['status']),([],[0,9],'ok'))
+        self.assertIn('new',json.loads((self.state/'catalog.json').read_text(encoding='utf8'))['installed'])
+
+    def test_the_chat_goes_on_while_the_archive_is_packed(self):
+        (self.root/'maps/other.pms').write_bytes(map_bytes())
+        packed,seconds=[],iter(range(1000,2000))
+        write=zipfile.ZipFile.write
+        def one_file(z,path,name):
+            if not packed:
+                self.queue(1,action='add',name='other',revision='')
+                self.queue(2,action='say',name='Ola',text='hello',at=int(time.time()))
+            packed.append(len(list(self.worker.script.glob('webchat-*.txt'))))
+            write(z,path,name)
+        with patch('map_rotation.time.monotonic',lambda: next(seconds)), patch.object(zipfile.ZipFile,'write',one_file):
+            self.worker.catalog()
+        # the line went out between two files; the edit of the list waits for its turn
+        self.assertEqual(packed,[0,1,1])
+        self.assertIsNone(self.answer(1))
+        self.assertEqual(rotation(self.root)[0],['base'])
+
+    def test_one_bad_file_does_not_keep_the_rotation_from_the_website(self):
+        for name in ('old','locked'): (self.root/'maps'/(name+'.pms')).write_bytes(map_bytes())
+        (self.root/'mapslist.txt').write_text('base\nold\nlocked\n')
+        os.utime(self.root/'maps/old.pms',(0,0))
+        self.worker.scan()
+        locked=(self.root/'maps/locked.pms',self.root/'textures/edges/a.png')
+        opened=Path.open
+        def refusing(path,*args,**kwargs):
+            if path in locked: raise PermissionError(errno.EACCES,'Permission denied')
+            return opened(path,*args,**kwargs)
+        with patch.object(Path,'open',refusing): self.worker.catalog()
+        rows=json.loads((self.state/'catalog.json').read_text(encoding='utf8'))['rows']
+        self.assertEqual([r.get('error') for r in rows],[None,None,'Unreadable PMS'])
+        self.assertEqual((rows[0]['missing'],rows[0]['members']),(['textures/edges/a.png'],['maps/base.pms','textures/a.png']))
+        with zipfile.ZipFile(self.state/'rotation.zip') as z:
+            self.assertEqual(set(z.namelist()),{'maps/base.pms','maps/old.pms','textures/a.png','mapslist_rotation.txt','missing-assets.txt'})
+            self.assertEqual(z.getinfo('maps/old.pms').date_time[0],1980)
+
+    def test_a_file_that_goes_while_the_archive_is_packed(self):
+        (self.root/'maps/gone.pms').write_bytes(map_bytes())
+        (self.root/'mapslist.txt').write_text('base\ngone\n')
+        write=zipfile.ZipFile.write
+        def one_file(z,path,name):
+            (self.root/'maps/gone.pms').unlink(missing_ok=True)
+            write(z,path,name)
+        with patch.object(zipfile.ZipFile,'write',one_file): log,built=self.loop(8)
+        # told once, and made without it 10 seconds later
+        self.assertEqual((len(log),built),(1,[5]))
+        self.assertRegex(log[0],r'^The archive of the rotation: .*: gone\.pms$')
+        rows=json.loads((self.state/'catalog.json').read_text(encoding='utf8'))['rows']
+        self.assertEqual([r.get('error') for r in rows],[None,'Missing PMS'])
+
+    def test_a_full_disk_is_told_once_and_waited_for(self):
+        import map_rotation
+        (self.root/'maps/other.pms').write_bytes(map_bytes())
+        self.worker.scan()
+        self.worker.catalog()
+        full,asked=[True],[]
+        save=map_rotation.save
+        def saving(path,obj):
+            if full[0] and path.parent.name=='jobs': raise OSError(errno.ENOSPC,'No space left on device',str(path.parent/'tmp1'))
+            save(path,obj)
+        def usage(path):
+            asked.append(path)
+            return SimpleNamespace(free=0 if full[0] else 2**40)
+        def between(n):
+            self.loaded()
+            if n==1: self.queue(1,action='add',name='other',revision='')
+            if n==90: self.queue(2,action='say',name='Ola',text='hello',at=int(time.time()))
+            if n==91: self.assertEqual(len(list(self.worker.script.glob('webchat-*.txt'))),1)
+            if n==100:
+                self.assertIsNone(self.answer(1))
+                full[0]=False
+        with patch('map_rotation.save',saving), patch('map_rotation.shutil.disk_usage',usage): log,built=self.loop(400,between)
+        self.assertEqual(log,['The answers to the website: No space left on device (ENOSPC)',
+                              'The archive of the rotation: Not enough room for a new archive (ENOSPC)'])
+        # the job was done, though its answer came late: it did not stop the worker
+        self.assertEqual((self.answer(1)['status'],rotation(self.root)[0]),('ok',['base','other']))
+        self.assertLess(len(asked),12)
+        self.assertEqual(json.loads((self.state/'catalog.json').read_text(encoding='utf8'))['revision'],rotation(self.root)[1])
+
+    def test_what_a_killed_worker_left_and_old_answers_go(self):
+        left=self.root/'maps'/(PREFIX+'x1')
+        left.write_bytes(b'half a map')
+        old=time.time()-8*86400
+        for number,action in ((1,'verifymail'),(2,'add'),(3,'verifymail')):
+            path=self.state/'jobs'/('%032x.json'%number)
+            path.write_text(json.dumps(dict(status='ok',action=action)))
+            if number<3: os.utime(path,(old,old))
+        self.loop(1)
+        self.assertFalse(left.exists())
+        self.assertEqual([bool(self.answer(n)) for n in (1,2,3)],[False,True,True])
+
+    def test_names_with_characters_nobody_sees(self):
+        for char in '\x85\x9f\u200e\u200f\u2028\u2029\u202e\u2066\u2069':
+            self.assertFalse(component('x'+char+'y'),ascii(char))
+        for name in ('zażółć gęślą','地図','x\u2014y'): self.assertTrue(component(name),ascii(name))
+        # a list of older days that holds one keeps it whole
+        (self.root/'mapslist.txt').write_bytes('base\r\nx\u2028y\nz\u0085z\r'.encode('utf8'))
+        self.assertEqual(rotation(self.root)[0],['base','x\u2028y','z\u0085z'])
 
     def test_submit_approve_reload_and_conflict(self):
         self.worker.catalog()
@@ -262,6 +467,75 @@ class RotationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'changed'): self.worker.apply(dict(action='remove',id='3'*32,name='new',revision=rev))
         self.worker.apply(dict(action='remove',id='4'*32,name='new',revision=rotation(self.root)[1]))
         self.assertTrue((self.root/'maps/new.pms').is_file())
+
+    def test_approvals_one_after_another(self):
+        """The list of the website is as old as its page: each approval adds to the list as it is, after the edit before."""
+        inbox=self.state/'inbox'
+        _,rev,_=rotation(self.root)
+        packages={name:self.package([('maps/'+name+'.pms',map_bytes()+bytes(8*i))],str(i)) for i,name in enumerate(('one','two','three'),1)}
+        for path in packages.values(): self.assertEqual(self.inspect(path)['status'],'pending')
+        now=time.time()
+        def approve(token,name,choice,age):
+            path=inbox/(token*32+'.json')
+            path.write_text(json.dumps(dict(id=token*32,action='approve',ref=packages[name].stem,revision=rev,maps={name:choice},append=choice=='rotation')))
+            os.utime(path,(now-age,now-age))
+        def result(token):
+            path=self.state/'jobs'/(token*32+'.json')
+            return json.loads(path.read_text()) if path.exists() else None
+        approve('a','one','rotation',30)
+        approve('b','two','rotation',20)
+        approve('c','three','files',10)
+        self.worker.jobs()
+        self.assertEqual((result('a')['status'],result('b'),result('c')['status']),('ok',None,'ok'))
+        self.assertEqual(rotation(self.root)[0],['base','one'])
+        self.assertTrue((self.root/'maps/three.pms').is_file())
+        # a waiting approval is asked for every 2 seconds: its package is not checked each time
+        with patch('map_rotation.inspect_zip',side_effect=AssertionError('checked while waiting')):
+            self.assertFalse(self.worker.jobs())
+        self.assertIsNone(result('b'))
+        (self.worker.script/'rotation.ack').write_text('a'*32)
+        self.worker.sync()
+        self.assertTrue(self.worker.jobs())
+        self.assertEqual(result('b')['status'],'ok')
+        self.assertEqual(rotation(self.root)[0],['base','one','two'])
+        # the game never answers: the approval gives up after a while and says why
+        late=self.package([('maps/late.pms',map_bytes()+bytes(80))],'9')
+        self.inspect(late)
+        packages['late']=late
+        approve('d','late','rotation',GAME_WAIT+60)
+        self.worker.jobs()
+        self.assertIn('acknowledge',result('d')['message'])
+        self.assertEqual(self.review(late)['status'],'pending')
+
+    def test_an_edit_by_hand_during_an_approval_is_noticed(self):
+        path=self.package([('maps/new.pms',map_bytes())])
+        self.inspect(path)
+        scan=self.worker.scan
+        def edited():
+            (self.root/'mapslist.txt').write_text('base\nbase\n')
+            scan()
+        request=dict(action='approve',ref=path.stem,maps={'new':'rotation'},append=True)
+        with patch.object(self.worker,'scan',edited),self.assertRaisesRegex(ValueError,'Rotation changed'):
+            self.worker.apply(dict(request,id='2'*32))
+        self.assertEqual((self.review(path)['status'],self.review(path)['installing']),('pending','2'*32))
+        self.worker.apply(dict(request,id='3'*32))
+        self.assertEqual(rotation(self.root)[0],['base','base','new'])
+        self.assertEqual(self.review(path)['status'],'approved')
+
+    def test_a_stopped_approval_goes_on_with_its_own_edit(self):
+        path=self.package([('maps/new.pms',map_bytes())])
+        self.inspect(path)
+        save_review=self.worker.save_review
+        def stopped(record,review):
+            if review['status']=='approved': raise Killed()
+            save_review(record,review)
+        request=dict(action='approve',ref=path.stem,maps={'new':'rotation'},append=True)
+        with patch.object(self.worker,'save_review',stopped),self.assertRaises(Killed): self.worker.apply(dict(request,id='2'*32))
+        self.assertEqual(json.loads((self.state/'reload.json').read_text())['status'],'pending')
+        # the game has not loaded that edit yet, but it is the one of this package: the next approval does not wait for it
+        self.worker.apply(dict(request,id='3'*32))
+        self.assertEqual((self.review(path)['status'],self.review(path)['decision']),('approved','3'*32))
+        self.assertEqual(rotation(self.root)[0],['base','new'])
 
     def test_delayed_removal_waits_and_can_be_cancelled(self):
         inbox=self.state/'inbox'
@@ -486,10 +760,13 @@ class RotationTests(unittest.TestCase):
     def test_validation(self):
         bmp=io.BytesIO()
         Image.new('RGB',(16,16)).save(bmp,format='BMP')
-        # A readable BMP header can still be followed by incomplete pixel data.
-        with self.assertRaises((ValueError,OSError)):
-            inspect_zip(self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'a.bmp')),
-                                      ('textures/a.bmp',bmp.getvalue()[:-100])]),self.worker.files)
+        # A readable BMP header can still be followed by incomplete pixel data. The reason is worded, not Pillow's own.
+        for cut in (-100,10):
+            with self.assertRaisesRegex(ValueError,'^textures/a.bmp: Unreadable image$'):
+                inspect_zip(self.package([('maps/new.pms',map_bytes().replace(b'a.png',b'a.bmp')),
+                                          ('textures/a.bmp',bmp.getvalue()[:cut])]),self.worker.files)
+        with self.assertRaisesRegex(ValueError,'^textures/a.bmp: Invalid image format or dimensions$'):
+            inspect_zip(self.package([('maps/new.pms',map_bytes()),('textures/a.bmp',self.png.getvalue())]),self.worker.files)
         self.assertEqual(pms(map_bytes()+bytes(8),True)[0]['width'],50)
         cases=[
             [('maps/test.pms',b'Incomplete')],
@@ -567,6 +844,10 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(clean_pms(map_bytes()+bytes(8))[0],map_bytes()+bytes(8))
         checked=inspect_zip(self.package([('Pack\\maps\\Back.pms',map_bytes()),('Solo.PMS',map_bytes())],'3'),self.worker.files)
         self.assertEqual(sorted(checked['files']),['maps/Back.pms','maps/Solo.pms'])
+        # a ZIP of macOS: the files it adds are named like maps and images and are none
+        checked=inspect_zip(self.package([('maps/Mac.pms',map_bytes()),('maps/._Mac.pms',b'x'),('__MACOSX/maps/._Mac.pms',b'x'),
+                                          ('__macosx/textures/a.png',b'x')],'5'),self.worker.files)
+        self.assertEqual((sorted(checked['files']),checked['skipped_total']),(['maps/Mac.pms'],3))
         # two files that would go to one place refuse the package and name it
         with self.assertRaisesRegex(ValueError,'Other/TWO.pms: Another file of the package goes to maps/TWO.pms'):
             inspect_zip(self.package([('maps/Two.pms',map_bytes()),('Other/TWO.pms',map_bytes())],'4'),self.worker.files)
@@ -594,12 +875,23 @@ class RotationTests(unittest.TestCase):
         os.utime(record,(old,old))
         self.worker.expire_reviews()
         self.assertFalse(record.exists())
-        # a package waiting for a decision never goes by itself
+        # a package waiting for a decision never goes by itself; a duplicate, and one held since its maps were installed, do
         third=self.package([('maps/third.pms',map_bytes())],'8')
         self.assertEqual(self.inspect(third)['status'],'pending')
-        os.utime(self.state/'reviews'/(third.stem+'.json'),(old,old))
+        twin=self.package([('maps/third.pms',map_bytes())],'9')
+        self.assertEqual(self.inspect(twin)['status'],'duplicate')
+        held=self.package([('maps/held.pms',map_bytes())],'a')
+        self.assertEqual(self.inspect(held)['status'],'pending')
+        self.worker.save_review(self.state/'reviews'/(held.stem+'.json'),dict(self.review(held),blocked_reason='installed'))
+        left=lambda: [p.stem[0] for p in (third,twin,held) if (self.state/'reviews'/(p.stem+'.json')).exists()]
         self.worker.expire_reviews()
-        self.assertTrue((self.state/'reviews'/(third.stem+'.json')).exists())
+        self.assertEqual(left(),['8','9','a'])
+        for p in (third,twin,held): os.utime(self.state/'reviews'/(p.stem+'.json'),(old,old))
+        self.worker.expire_reviews()
+        self.assertEqual(left(),['8'])
+        self.assertTrue(third.is_file())
+        self.assertFalse(held.exists())
+        self.assertEqual(json.loads((self.state/'jobs'/(twin.stem+'.json')).read_text())['outcome'],'duplicate_removed')
 
     def test_each_map_of_a_package_has_its_own_decision(self):
         broken=map_bytes().replace(b'a.png',b'b.png')
@@ -932,6 +1224,23 @@ class ShareTests(unittest.TestCase):
         (self.games[1]/'maps/two.pms').write_bytes(map_bytes())
         self.workers[2].apply(dict(action='install',id=ref,ref=ref,maps={'two':'files'},origin=1))
         self.assertFalse(self.same(self.games[1]/'maps/two.pms',self.games[2]/'maps/two.pms'))
+
+    def test_a_replaced_map_is_replaced_on_every_shared_server(self):
+        self.both()
+        self.run_task(2,'link')
+        moved=bytearray(map_bytes())
+        struct.pack_into('<f',moved,92,5)
+        for sid in (1,2):
+            ref=str(sid)*32
+            with zipfile.ZipFile(self.base/'exchange'/str(sid)/'inbox'/(ref+'.zip'),'w') as z:
+                z.writestr('maps/base.pms',bytes(moved))
+                z.writestr('maps/new.pms',map_bytes())
+            note=self.workers[sid].apply(dict(action='install',id=ref,ref=ref,maps={'base':'files','new':'files'},confirm_updates=True))
+            self.assertEqual((note['installed'],note['kept']),(['base','new'],[]))
+            backups=[p.read_bytes() for p in (self.base/'exchange'/str(sid)/'cache/map-backups').iterdir()]
+            self.assertEqual(backups,[map_bytes()])
+        self.assertEqual((self.games[2]/'maps/base.pms').read_bytes(),bytes(moved))
+        for rel in ('maps/base.pms','maps/new.pms'): self.assertTrue(self.same(self.games[1]/rel,self.games[2]/rel),rel)
 
     def test_worker_json_is_written_only_by_the_worker_that_holds_the_lock(self):
         import map_rotation

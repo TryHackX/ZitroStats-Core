@@ -1,5 +1,5 @@
 <?php
-// The tab "All maps": every map file in the maps/ folders of a server (config.php 'server_asset_dirs', else
+// The tab "Map archive" (p=allmaps; the comments call it "All maps"): every map file in the maps/ folders of a server (config.php 'server_asset_dirs', else
 // 'asset_dirs'), searchable, by kind, sorted, with its picture (lib/thumb.php). Off until an admin turns it
 // on for a server (admin: Settings) or config.php does ('all_maps' => true for every server, or a list of
 // ServerIDs); the admin also says who sees it and how many maps a page shows.
@@ -11,8 +11,9 @@ const ALLMAPS_SORTS = ['az', 'za', 'new', 'old', 'big', 'small', 'area', 'areaup
 // 7.5.0: the orders by a map's measures (tools/thumbs.php reads them with the pictures) and by its rating
 const ALLMAPS_MEASURE_SORTS = ['area', 'areaup', 'polys', 'polysup'];
 const ALLMAPS_RATING_SORTS = ['rated', 'votes'];
-// the list of the files is read again after this many seconds, or at once when a maps folder changes
-const ALLMAPS_INDEX_TTL = 900;
+// the list of the files is read again after this many seconds, or at once when a maps folder changes (only a file
+// replaced under its own name shows its old size and date that long)
+const ALLMAPS_INDEX_TTL = 21600;
 // the width of the pictures of the cards (tools/thumbs.php draws them ahead of the visitors)
 const ALLMAPS_THUMB = 160;
 // a kind of maps (the prefix of their names: ctf_, inf_ ...) needs this many maps for its own entry of the filter
@@ -364,6 +365,230 @@ function allmaps_thumb_progress(array $index, ?int $sid = null): array
     return [$done, count($index['names'])];
 }
 
+// Sends one map with its textures and sceneries as a ZIP built in memory: $files [name in the ZIP => file], the map's own
+// first; what is $missing, or cannot be read, is named in missing-assets.txt.
+function map_zip_send(int $sid, string $name, array $files, array $missing): void
+{
+    // a map too big for one ZIP is refused by the sizes in its folders, before it takes a download
+    if (array_sum(array_map(static fn(string $f): int => (int) @filesize($f), $files)) > ZIP_MAP_MAX) {
+        page_error(413, t('allmaps_zip_big'));
+        return;
+    }
+    // the files are read only for a download that got its slot (HEAD: the headers, without the length)
+    $head = $_SERVER['REQUEST_METHOD'] === 'HEAD';
+    $zip = '';
+    if (!$head) {
+        if (!($slot = rotation_download_slot($sid))) return;
+        $entries = [];
+        $total = 0;
+        foreach ($files as $zipName => $path) {
+            $data = @file_get_contents($path);
+            if ($data === false) {
+                if (!$entries) {
+                    page_error(404, t('not_found'));
+                    return;
+                }
+                $missing[] = $zipName;
+                continue;
+            }
+            $total += strlen($data);
+            if ($total > ZIP_MAP_MAX) {
+                page_error(413, t('allmaps_zip_big'));
+                return;
+            }
+            $entries[] = [$zipName, $data, (int) @filemtime($path)];
+        }
+        unset($data);
+        if ($missing) $entries[] = ['missing-assets.txt', implode("\r\n", $missing) . "\r\n", $entries[0][2]];
+        try {
+            $zip = zip_build($entries);
+        } catch (LengthException $e) {
+            page_error(413, t('allmaps_zip_big'));
+            return;
+        }
+        unset($entries);
+    }
+    session_write_close();
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/zip');
+    header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($name . '.zip'));
+    if (!$head) header('Content-Length: ' . strlen($zip));
+    header('Cache-Control: private, no-store');
+    header('X-Robots-Tag: noindex, nofollow');
+    if (!$head) echo $zip;
+}
+
+// ---------------- the archives of a server's map files ----------------
+
+// An archive is laid out ahead and then sent from the files themselves (lib/zipstream.php). Each kind of archives of a
+// server ('allmaps': the ones of this tab, 'rotation': lib/rotation.php) keeps in data_dir its state (<kind>-pack-<sid>.json),
+// the list of each archive (<kind>-pack-<sid>-<variant>.json: a row is [name, file, size, mtime, crc, MS-DOS time], and
+// [name, null, ..., text] for a text made on the spot) and the checksums of its files; tools/pack_server.py reads the first two.
+
+// The state of the archives of $kind: ['sig', 'status' (ready, building), 'built', 'done', 'total', 'variants' =>
+// [variant => ['files', 'bytes', 'etag']]]; 'fresh': they are ready and were made for $sig
+function pack_state(string $kind, int $sid, string $sig): array
+{
+    $state = read_json_file(site_state_path($kind . '-pack-' . $sid . '.json'), [], 8);
+    $state['fresh'] = ($state['sig'] ?? '') === $sig && ($state['status'] ?? '') === 'ready' && (int) ($state['format'] ?? 0) === ALLMAPS_PACK_FORMAT;
+    return $state;
+}
+
+// The layout of one archive for its download (lib/zipstream.php), with its 'etag'; null while $state is not fresh.
+function pack_layout(string $kind, int $sid, string $variant, array $state): ?array
+{
+    if (!$state['fresh'] || !isset($state['variants'][$variant])) return null;
+    $list = read_json_file(site_state_path($kind . '-pack-' . $sid . '-' . $variant . '.json'), [], 4);
+    if (($list['etag'] ?? '') !== $state['variants'][$variant]['etag'] || !is_array($list['files'] ?? null)) return null;
+    $entries = [];
+    foreach ($list['files'] as $f) {
+        if (!is_array($f) || count($f) < 6) return null;
+        [$name, $file, $size, $mtime, $crc, $dos] = $f;
+        $entries[] = ['name' => (string) $name, 'size' => (int) $size, 'mtime' => (int) $mtime, 'crc' => (int) $crc, 'dos' => (int) $dos]
+            + ($file === null ? ['data' => (string) ($f[6] ?? '')] : ['file' => (string) $file]);
+    }
+    return zip_stored_layout($entries) + ['etag' => (string) $list['etag']];
+}
+
+// Reads the files whose CRC-32 is not known yet (at most $seconds; null: no limit), then writes the lists of the archives
+// of $kind. $wanted says, with the lock held, what they are made for and of: [sig, [variant => files]], a file ['name' (in
+// the archive), 'file' or 'data', 'size', 'mtime'], a variant 'full' holding the files of the others; null: nothing to do.
+// True when they are ready. One builder at a time ($say: a line of progress for the command line).
+function pack_build(string $kind, int $sid, callable $wanted, ?int $seconds = null, ?callable $say = null): bool
+{
+    $lock = @fopen(site_state_path($kind . '-pack-' . $sid . '.lock'), 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if ($lock) fclose($lock);
+        return false;
+    }
+    try {
+        $until = $seconds === null ? PHP_INT_MAX : time() + $seconds;
+        $made = $wanted();
+        if ($made === null) return false;
+        [$sig, $files] = $made;
+        $base = array_filter($files['full'] ?? ($files ? reset($files) : []), static fn(array $f): bool => isset($f['file']));
+        $cache = zip_crc_cache($sid, $kind);
+        // the maps of the rotation are maps of the collection too
+        if ($kind !== 'allmaps') $cache += zip_crc_cache($sid);
+        $todo = [];
+        $total = 0;
+        foreach ($base as $f) {
+            $c = $cache[$f['file']] ?? null;
+            if ($c !== null && $c[1] === $f['size'] && $c[2] === $f['mtime']) continue;
+            $todo[] = $f;
+            $total += $f['size'];
+        }
+        $state = ['sig' => $sig, 'format' => ALLMAPS_PACK_FORMAT, 'status' => 'building', 'built' => 0, 'done' => 0, 'total' => $total, 'variants' => []];
+        $write = static function (array $state) use ($kind, $sid): void {
+            write_site_file($kind . '-pack-' . $sid . '.json', json_encode($state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        };
+        $saved = time();
+        $skipped = [];
+        if ($todo) $write($state);
+        if ($say && $todo) $say(sprintf('server %d: %d files (%s) to read for the archives', $sid, count($todo), allmaps_size_text($total)));
+        foreach ($todo as $f) {
+            if (time() >= $until) {
+                zip_crc_save($sid, $cache, $kind);
+                $write($state);
+                return false;
+            }
+            // the CRC-32 of the whole file: one that cannot be opened, or reads short while it did not change, is
+            // left out (the error log names it); one that changed while it was read waits for the next run
+            $h = @fopen($f['file'], 'rb');
+            $ctx = hash_init('crc32b');
+            $read = $h ? (int) @hash_update_stream($ctx, $h) : -1;
+            if ($h) fclose($h);
+            clearstatcache(true, $f['file']);
+            $st = @stat($f['file']);
+            $same = $st !== false && (int) $st['size'] === $f['size'] && (int) $st['mtime'] === $f['mtime'];
+            if ($read === -1 || ($same && $read !== $f['size'])) {
+                $skipped[] = $f['file'];
+            } elseif ($same) {
+                $cache[$f['file']] = [(int) hexdec(hash_final($ctx)), $f['size'], $f['mtime']];
+            }
+            $state['done'] += $f['size'];
+            if (time() - $saved >= 5) {
+                zip_crc_save($sid, $cache, $kind);
+                $write($state);
+                $saved = time();
+                if ($say) $say(sprintf('server %d: %d%%', $sid, (int) floor(100 * $state['done'] / max(1, $total))));
+            }
+        }
+        if ($skipped) {
+            error_log('ZitroStats website: archives of server ' . $sid . ' (' . $kind . '): ' . count($skipped) . ' unreadable files left out: '
+                . implode(', ', array_slice($skipped, 0, 5)) . (count($skipped) > 5 ? ', ...' : ''));
+        }
+        $skip = array_flip($skipped);
+        // only the files of the collection stay in the kept list
+        $kept = [];
+        foreach ($base as $f) {
+            if (isset($cache[$f['file']])) $kept[$f['file']] = $cache[$f['file']];
+        }
+        zip_crc_save($sid, $kept, $kind);
+        $state['variants'] = [];
+        foreach ($files as $variant => $list) {
+            $rows = [];
+            foreach ($list as $f) {
+                if (isset($f['data'])) {
+                    $rows[] = [$f['name'], null, $f['size'], $f['mtime'], crc32($f['data']), zip_dos($f['mtime']), $f['data']];
+                    continue;
+                }
+                if (isset($skip[$f['file']])) continue;
+                $c = $kept[$f['file']] ?? null;
+                if ($c === null || $c[1] !== $f['size'] || $c[2] !== $f['mtime']) {
+                    $write(['status' => 'building'] + $state);
+                    return false;
+                }
+                $rows[] = [$f['name'], $f['file'], $f['size'], $f['mtime'], $c[0], zip_dos($f['mtime'])];
+            }
+            $etag = 'pk' . substr(hash('sha256', serialize($rows)), 0, 30);
+            $layout = zip_stored_layout(array_map(static fn(array $r): array => ['name' => $r[0], 'size' => $r[2], 'mtime' => $r[3],
+                'crc' => $r[4], 'dos' => $r[5]], $rows));
+            write_site_file($kind . '-pack-' . $sid . '-' . $variant . '.json', json_encode(['etag' => $etag, 'files' => $rows],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $state['variants'][$variant] = ['files' => count($rows), 'bytes' => $layout['size'], 'etag' => $etag];
+        }
+        $state['status'] = 'ready';
+        $state['skipped'] = count($skipped);
+        $state['built'] = time();
+        $state['done'] = $state['total'];
+        $write($state);
+        if ($say) {
+            foreach ($state['variants'] as $variant => $v) $say(sprintf('server %d: archive "%s" ready: %d files, %s', $sid, $variant, $v['files'], allmaps_size_text($v['bytes'])));
+        }
+        return true;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+// After the page went out (only with PHP-FPM: fastcgi_finish_request) $build goes on in the background: reading every
+// file of a big collection takes a while.
+function pack_build_later(callable $build): void
+{
+    register_shutdown_function(static function () use ($build): void {
+        // the visitor's session goes first: his next pages do not wait for the archives
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        @fastcgi_finish_request();
+        ignore_user_abort(true);
+        @set_time_limit(0);
+        try {
+            $build();
+        } catch (Throwable $e) {
+            error_log('ZitroStats website: the archives of a server: ' . $e->getMessage());
+        }
+    });
+}
+
+// A file of the archive changed after it was laid out (a download broke off at it): it is laid out again, its next
+// download gets a new ETag.
+function pack_forget(string $kind, int $sid): void
+{
+    @unlink(site_state_path($kind . '-pack-' . $sid . '.json'));
+    error_log('ZitroStats website: a file of an archive (' . $kind . ') of server ' . $sid . ' changed during a download; the archive is prepared again');
+}
+
 // ---------------- the archives of the whole collection ----------------
 
 // the folders the maps of $sid come from (their game folders: maps/, textures/, scenery-gfx/ beside it)
@@ -387,7 +612,7 @@ function allmaps_pack_files(int $sid): array
             if (isset($seen[$key])) continue;
             $st = @stat($dir . '/' . $f);
             if ($st === false || ($st['mode'] & 0170000) !== 0100000 || $st['size'] > ZIP_FILE_MAX) continue;
-            // 7.7.0 (audit WWW-04): a link that leads out of the folder is no file of the collection
+            // a link that leads out of the folder is no file of the collection
             if (!zip_file_inside($dir . '/' . $f)) continue;
             $seen[$key] = true;
             $out[$f] = ['name' => $folder . '/' . $f, 'file' => $dir . '/' . $f, 'size' => (int) $st['size'], 'mtime' => (int) $st['mtime']];
@@ -427,143 +652,29 @@ function allmaps_pack_sig(int $sid): string
     return hash('sha256', serialize($parts));
 }
 
-// the state of the archives of $sid: ['sig', 'status' (ready, building), 'built', 'done', 'total', 'variants' =>
-// [variant => ['files', 'bytes', 'etag']]]; 'fresh': its sig is the folders' sig now
+// the state of the archives of $sid (pack_state), 'fresh' while its folders are as they were and every variant is there
 function allmaps_pack_state(int $sid): array
 {
-    $state = read_json_file(site_state_path('allmaps-pack-' . $sid . '.json'), [], 8);
-    $state['fresh'] = ($state['sig'] ?? '') === allmaps_pack_sig($sid) && ($state['status'] ?? '') === 'ready'
-        && (int) ($state['format'] ?? 0) === ALLMAPS_PACK_FORMAT
-        && !array_diff(allmaps_pack_variants(), array_keys((array) ($state['variants'] ?? [])));
+    $state = pack_state('allmaps', $sid, allmaps_pack_sig($sid));
+    $state['fresh'] = $state['fresh'] && !array_diff(allmaps_pack_variants(), array_keys((array) ($state['variants'] ?? [])));
     return $state;
 }
 
-// The layout of one archive for its download (lib/zipstream.php), with its 'etag'; null while it is not ready.
 function allmaps_pack_layout(int $sid, string $variant): ?array
 {
-    $state = allmaps_pack_state($sid);
-    if (!$state['fresh'] || !isset($state['variants'][$variant])) return null;
-    $list = read_json_file(site_state_path('allmaps-pack-' . $sid . '-' . $variant . '.json'), [], 4);
-    if (($list['etag'] ?? '') !== $state['variants'][$variant]['etag'] || !is_array($list['files'] ?? null)) return null;
-    $entries = [];
-    foreach ($list['files'] as $f) {
-        if (!is_array($f) || count($f) !== 6) return null;
-        [$name, $file, $size, $mtime, $crc, $dos] = $f;
-        $entries[] = ['name' => (string) $name, 'file' => (string) $file, 'size' => (int) $size, 'mtime' => (int) $mtime, 'crc' => (int) $crc,
-            'dos' => (int) $dos];
-    }
-    return zip_stored_layout($entries) + ['etag' => (string) $list['etag']];
+    return pack_layout('allmaps', $sid, $variant, allmaps_pack_state($sid));
 }
 
-// Reads the files whose CRC-32 is not known yet (at most $seconds; null: no limit), then writes both archives'
-// lists. True when they are ready. One builder at a time ($say: a line of progress for the command line).
 function allmaps_pack_build(int $sid, ?int $seconds = null, ?callable $say = null): bool
 {
-    $lock = @fopen(site_state_path('allmaps-pack-' . $sid . '.lock'), 'c');
-    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
-        if ($lock) fclose($lock);
-        return false;
-    }
-    try {
+    return pack_build('allmaps', $sid, static function () use ($sid): ?array {
         $wanted = allmaps_pack_variants();
-        if (!$wanted) return false;
-        $until = $seconds === null ? PHP_INT_MAX : time() + $seconds;
-        $sig = allmaps_pack_sig($sid);
-        $files = array_intersect_key(allmaps_pack_files($sid), array_flip($wanted));
-        $base = $files['full'] ?? $files['maps'];
-        $cache = zip_crc_cache($sid);
-        $todo = [];
-        $total = 0;
-        foreach ($base as $f) {
-            $c = $cache[$f['file']] ?? null;
-            if ($c !== null && $c[1] === $f['size'] && $c[2] === $f['mtime']) continue;
-            $todo[] = $f;
-            $total += $f['size'];
-        }
-        $state = ['sig' => $sig, 'format' => ALLMAPS_PACK_FORMAT, 'status' => 'building', 'built' => 0, 'done' => 0, 'total' => $total, 'variants' => []];
-        $write = static function (array $state) use ($sid): void {
-            write_site_file('allmaps-pack-' . $sid . '.json', json_encode($state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        };
-        $saved = time();
-        $skipped = [];
-        if ($todo) $write($state);
-        if ($say && $todo) $say(sprintf('server %d: %d files (%s) to read for the archives', $sid, count($todo), allmaps_size_text($total)));
-        foreach ($todo as $f) {
-            if (time() >= $until) {
-                zip_crc_save($sid, $cache);
-                $write($state);
-                return false;
-            }
-            // the CRC-32 of the whole file: one that cannot be opened, or reads short while it did not change, is
-            // left out (the error log names it); one that changed while it was read waits for the next run
-            $h = @fopen($f['file'], 'rb');
-            $ctx = hash_init('crc32b');
-            $read = $h ? (int) @hash_update_stream($ctx, $h) : -1;
-            if ($h) fclose($h);
-            clearstatcache(true, $f['file']);
-            $st = @stat($f['file']);
-            $same = $st !== false && (int) $st['size'] === $f['size'] && (int) $st['mtime'] === $f['mtime'];
-            if ($read === -1 || ($same && $read !== $f['size'])) {
-                $skipped[] = $f['file'];
-            } elseif ($same) {
-                $cache[$f['file']] = [(int) hexdec(hash_final($ctx)), $f['size'], $f['mtime']];
-            }
-            $state['done'] += $f['size'];
-            if (time() - $saved >= 5) {
-                zip_crc_save($sid, $cache);
-                $write($state);
-                $saved = time();
-                if ($say) $say(sprintf('server %d: %d%%', $sid, (int) floor(100 * $state['done'] / max(1, $total))));
-            }
-        }
-        if ($skipped) {
-            error_log('ZitroStats website: archive of all maps of server ' . $sid . ': ' . count($skipped) . ' unreadable files left out: '
-                . implode(', ', array_slice($skipped, 0, 5)) . (count($skipped) > 5 ? ', ...' : ''));
-        }
-        $skip = array_flip($skipped);
-        // only the files of the collection stay in the kept list
-        $kept = [];
-        foreach ($base as $f) {
-            if (isset($cache[$f['file']])) $kept[$f['file']] = $cache[$f['file']];
-        }
-        zip_crc_save($sid, $kept);
-        $state['variants'] = [];
-        foreach ($files as $variant => $list) {
-            $rows = [];
-            foreach ($list as $f) {
-                if (isset($skip[$f['file']])) continue;
-                $c = $kept[$f['file']] ?? null;
-                if ($c === null || $c[1] !== $f['size'] || $c[2] !== $f['mtime']) {
-                    $write(['status' => 'building'] + $state);
-                    return false;
-                }
-                $rows[] = [$f['name'], $f['file'], $f['size'], $f['mtime'], $c[0], zip_dos($f['mtime'])];
-            }
-            $etag = 'pk' . substr(hash('sha256', serialize($rows)), 0, 30);
-            $layout = zip_stored_layout(array_map(static fn(array $r): array => ['name' => $r[0], 'file' => $r[1], 'size' => $r[2], 'mtime' => $r[3],
-                'crc' => $r[4], 'dos' => $r[5]], $rows));
-            write_site_file('allmaps-pack-' . $sid . '-' . $variant . '.json', json_encode(['etag' => $etag, 'files' => $rows],
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-            $state['variants'][$variant] = ['files' => count($rows), 'bytes' => $layout['size'], 'etag' => $etag];
-        }
-        $state['status'] = 'ready';
-        $state['skipped'] = count($skipped);
-        $state['built'] = time();
-        $state['done'] = $state['total'];
-        $write($state);
-        if ($say) {
-            foreach ($state['variants'] as $variant => $v) $say(sprintf('server %d: archive "%s" ready: %d files, %s', $sid, $variant, $v['files'], allmaps_size_text($v['bytes'])));
-        }
-        return true;
-    } finally {
-        flock($lock, LOCK_UN);
-        fclose($lock);
-    }
+        return $wanted ? [allmaps_pack_sig($sid), array_intersect_key(allmaps_pack_files($sid), array_flip($wanted))] : null;
+    }, $seconds, $say);
 }
 
-// After the page went out (PHP-FPM): the archives of $sid get ready in the background when their folders
-// changed, once the admin prepared them (or began to: $first, his button), as reading every file of a big
-// collection takes a while. Elsewhere the admin's button or tools/thumbs.php --pack does it.
+// The archives of $sid get ready in the background when their folders changed, once the admin prepared them (or began
+// to: $first, his button). Without PHP-FPM the admin's button or tools/thumbs.php --pack does it.
 function allmaps_pack_refresh_later(int $sid, bool $first = false): void
 {
     static $asked = [];
@@ -572,18 +683,7 @@ function allmaps_pack_refresh_later(int $sid, bool $first = false): void
     $state = allmaps_pack_state($sid);
     if ($state['fresh']) return;
     $asked[$sid] = true;
-    register_shutdown_function(static function () use ($sid): void {
-        // the visitor's session goes first: his next pages do not wait for the archives
-        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-        @fastcgi_finish_request();
-        ignore_user_abort(true);
-        @set_time_limit(0);
-        try {
-            allmaps_pack_build($sid, 1800);
-        } catch (Throwable $e) {
-            error_log('ZitroStats website: archive of all maps: ' . $e->getMessage());
-        }
-    });
+    pack_build_later(static fn() => allmaps_pack_build($sid, 1800));
 }
 
 // the archives of $sid were prepared, or their preparing began (the admin asked for them)
@@ -705,11 +805,12 @@ function allmaps_pack_network(): string
 }
 
 // The signed link to the archive $variant of $sid for this visitor: a day, his network, the tab's audience now
-// (tools/pack_server.py checks all three; a browser resumes a broken download with the same link).
+// (tools/pack_server.py checks all three; a browser resumes a broken download with the same link). The rotation is
+// everybody's.
 function allmaps_pack_link(int $sid, string $variant): string
 {
     $expires = time() + 86400;
-    $who = allmaps_settings()['who'];
+    $who = $variant === 'rotation' ? 'all' : allmaps_settings()['who'];
     $mac = hash_hmac('sha256', implode('|', ['pack', $sid, $variant, $who, $expires, allmaps_pack_network()]), allmaps_pack_key());
     $base = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'))), '/');
     return $base . '/transfer/pack?' . http_build_query(['s' => $sid, 'v' => $variant, 'w' => $who, 'e' => $expires, 't' => $mac]);

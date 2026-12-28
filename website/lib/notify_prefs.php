@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-// 7.8.0: the notifications a member receives and hears, by TYPE. A type is one row of Account -> Privacy ->
-// Notifications (receive it or not) and of Account -> Sounds (its sound); every kind of zs_web_notifications.kind
+// The notifications a member receives and hears, by TYPE. A type is one row of Account -> Notifications and e-mail
+// (receive it or not) and of Account -> Sounds (its sound); every kind of zs_web_notifications.kind
 // belongs to one type (notify_type). The keys of the types are the keys of the sounds (lib/sounds.php SOUND_EVENTS):
 // the seven events of 7.6.0 keep their names, so what a member chose then still holds.
 //
@@ -50,7 +50,7 @@ function notify_type(string $kind): string
         'up_done' => 'up_done', 'up_removed' => 'up_removed', 'rot_added' => 'rot_added', 'rot_removed' => 'rot_removed', 'rot_new' => 'rot_new',
         'tier_set' => 'tier_set', 'run_ok' => 'run_ok', 'run_no' => 'run_no', 'my_beaten' => 'my_beaten',
         'fw_climb' => 'fw_climb', 'fw_upload' => 'fw_upload', 'fw_rank' => 'fw_rank', 'fw_ach' => 'fw_ach',
-        'warn' => 'sanction', 'cmt_approved' => 'moderation', 'cmt_edited' => 'moderation', 'cmt_removed' => 'moderation',
+        'warn' => 'sanction', 'cmt_approved' => 'moderation', 'cmt_edited' => 'moderation', 'cmt_removed' => 'moderation', 'cmt_restored' => 'moderation',
         'pm_removed' => 'moderation', 'list_hide' => 'moderation', 'list_show' => 'moderation',
     ];
     if (isset($exact[$kind])) return $exact[$kind];
@@ -133,27 +133,35 @@ function notify_opted_in(string $type): array
     return $out;
 }
 
-// The form of Account -> Privacy saved: the types the form showed (nt_shown) from their boxes, the others as they were
-// (a part of the site turned off keeps the member's choice for when it comes back); only what differs from the default
-// is kept. The switches of comments of 7.6.0 follow (a type of comments on keeps its bit on, so lib/comments.php still
-// finds the member).
+// The form of Account -> Notifications and e-mail saved: the types the form showed (nt_shown) from their boxes, the others as they were
+// (a part of the site turned off keeps the member's choice for when it comes back)
 function notify_prefs_save(array $viewer): void
 {
     $shown = array_intersect(explode(',', post_str('nt_shown', 1000)), array_keys(NOTIFY_DEFAULTS));
     community_atomic(static function () use ($viewer, $shown): void {
         $m = social_lock_me($viewer);
-        $prefs = notify_prefs_of(row('SELECT notify_prefs, cmt_notify FROM zs_web_members WHERE id=?', [(int) $m['id']]));
+        $prefs = notify_prefs_of($m);
         foreach ($shown as $type) {
-            if (isset($prefs[$type])) $prefs[$type] = isset($_POST['nt_' . $type]) ? 1 : 0;
+            // the beaten times have a second switch (lib/follows.php), which changes with this one
+            if (isset($prefs[$type]) && $type !== 'my_beaten') $prefs[$type] = isset($_POST['nt_' . $type]) ? 1 : 0;
         }
-        $set = array_filter($prefs, static fn(int $on, string $type): bool => $on !== NOTIFY_DEFAULTS[$type], ARRAY_FILTER_USE_BOTH);
-        $bits = 0;
-        foreach (NOTIFY_CMT_BITS as $type => $of) {
-            if ($prefs[$type]) $bits |= CMT_BITS[$of];
-        }
-        q('UPDATE zs_web_members SET notify_prefs=?, cmt_notify=? WHERE id=?',
-            [$set ? json_encode($set, JSON_THROW_ON_ERROR) : null, $bits === array_sum(CMT_BITS) ? null : $bits, (int) $m['id']]);
+        $m = notify_prefs_store((int) $m['id'], $prefs) + $m;
+        if (in_array('my_beaten', $shown, true) && follows_on()) follow_beaten_set($m, isset($_POST['nt_my_beaten']));
     });
+}
+
+// The choices of a member written: only what differs from the defaults is kept. The switches of comments in cmt_notify
+// follow (a type of comments on keeps its bit on, so lib/comments.php still finds the member). The columns as they are now.
+function notify_prefs_store(int $id, array $prefs): array
+{
+    $set = array_filter($prefs, static fn(int $on, string $type): bool => $on !== NOTIFY_DEFAULTS[$type], ARRAY_FILTER_USE_BOTH);
+    $bits = 0;
+    foreach (NOTIFY_CMT_BITS as $type => $of) {
+        if ($prefs[$type]) $bits |= CMT_BITS[$of];
+    }
+    $row = ['notify_prefs'=>$set ? json_encode($set, JSON_THROW_ON_ERROR) : null, 'cmt_notify'=>$bits === array_sum(CMT_BITS) ? null : $bits];
+    q('UPDATE zs_web_members SET notify_prefs=?, cmt_notify=? WHERE id=?', [$row['notify_prefs'], $row['cmt_notify'], $id]);
+    return $row;
 }
 
 // Whether a type can happen on this site now (a part the admin turned off has no row)
@@ -177,16 +185,18 @@ function notify_type_shown(string $type): bool
     return true;
 }
 
-// Account -> Privacy -> Notifications: a box for every type the member may switch, in its section; the always
-// received ones are named, ticked and locked. The sounds are chosen in Account -> Sounds.
+// Account -> Notifications and e-mail: a box for every type the member may switch, in its section (the form sends the
+// folded ones too); the always received ones are named, ticked and locked. The sounds are chosen in Account -> Sounds.
 function notify_prefs_card(array $viewer): string
 {
     if (!notifications_ready() || !notify_prefs_ready()) return '';
     $prefs = notify_prefs_of($viewer['member'] ?? null);
+    $prefs['my_beaten'] = follow_beaten_on($viewer['member'] ?? null) ? 1 : 0;
     $html = '<section class="card notify-prefs" id="notify-prefs"><h2>' . site_icon('notifications') . h(t('ntp_title')) . '</h2><p class="dim">' . h(t('ntp_help')) . '</p>'
         . '<form method="post" class="form privacy-form" action="' . h(url(['p'=>'talk'])) . '">' . csrf_field() . '<input type="hidden" name="op" value="nt_prefs">'
-        . '<input type="hidden" name="back" value="p=account&amp;tab=privacy#notify-prefs">';
+        . '<input type="hidden" name="back" value="' . h(community_here()) . '#notify-prefs">';
     $shown = [];
+    $first = true;
     foreach (NOTIFY_SECTIONS as $section => [$icon, $types]) {
         $rows = '';
         foreach ($types as $type) {
@@ -199,7 +209,8 @@ function notify_prefs_card(array $viewer): string
                 . h(t('ntp_' . $type . '_help')) . ($always ? ' ' . h(t('ntp_always')) : ($def === 0 ? ' ' . h(t('ntp_optin')) : '')) . '</small></span></label>';
         }
         if ($rows === '') continue;
-        $html .= '<fieldset class="privacy-parts"><legend>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</legend><div class="privacy-part-grid">' . $rows . '</div></fieldset>';
+        $html .= '<details class="privacy-parts"' . ($first ? ' open' : '') . '><summary>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</summary><div class="privacy-part-grid">' . $rows . '</div></details>';
+        $first = false;
     }
     $links = [];
     if (function_exists('sounds_on') && sounds_on()) $links[] = '<a href="' . h(url(['p'=>'account', 'tab'=>'sounds'])) . '">' . site_icon('volume') . h(t('ntp_sounds_link')) . '</a>';

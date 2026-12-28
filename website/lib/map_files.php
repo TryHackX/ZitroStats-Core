@@ -207,9 +207,9 @@ function map_files_state(int $sid, int $lead, array $names): array
         }
     }
     $waiting = $waitFile !== null;
-    $problems = array_map('strval', (array) ($status['problems'] ?? []));
+    $problems = array_map(static fn($p): string => map_check_error_text((string) $p), (array) ($status['problems'] ?? []));
     $answer = $dir !== null && preg_match('/^[a-f0-9]{32}$/D', $job) ? read_json_file($dir . '/jobs/' . $job . '.json', [], 4) : [];
-    if (($answer['status'] ?? '') === 'error') $problems[] = (string) ($answer['message'] ?? '');
+    if (($answer['status'] ?? '') === 'error') $problems[] = map_check_error_text((string) ($answer['message'] ?? ''));
     // a job nobody takes (the worker stopped): said once, and the card stops reloading itself
     $age = $waiting ? time() - (int) @filemtime($waitFile) : 0;
     $stuck = $waiting && $age > MAP_FILES_STALE;
@@ -253,8 +253,8 @@ function map_files_state(int $sid, int $lead, array $names): array
         if ($running && time() - (int) ($status['updated'] ?? 0) > MAP_FILES_STALE) {
             $problems[] = t('mf_stale', fmt_hours(time() - (int) ($status['updated'] ?? 0)));
         }
-        if ((string) ($task['message'] ?? '') !== '' && $st !== 'done') $problems[] = (string) $task['message'];
-        foreach ((array) ($task['reasons'] ?? []) as $r) $problems[] = (string) $r;
+        if ((string) ($task['message'] ?? '') !== '' && $st !== 'done') $problems[] = map_check_error_text((string) $task['message']);
+        foreach ((array) ($task['reasons'] ?? []) as $r) $problems[] = map_check_error_text((string) $r);
         if ($running) $progress = '<progress max="' . max(1, $n('total')) . '" value="' . min($n('done'), max(1, $n('total'))) . '" aria-label="' . h($word) . '"></progress>';
     } else {
         $state .= ' · ' . t('mf_st_none');
@@ -287,11 +287,11 @@ function map_files_card(array $registry, array $target): string
         '<form method="post" action="' . h(url($target) . '#map-files') . '"' . ($confirm !== '' ? ' data-confirm="' . h($confirm) . '" data-safe' : '') . '>' . csrf_field()
         . '<input type="hidden" name="action" value="' . $action . '"><button type="submit" class="btn small" title="' . h($hint) . '">' . site_icon($icon) . h($label) . '</button></form>';
     return '<section class="card map-files" id="map-files"' . ($busy ? ' data-refresh-wait="10"' : '') . '><h2>' . site_icon('box') . h(t('mf_title')) . '</h2>'
-        . '<p class="dim">' . h(t('mf_help')) . '</p><ul class="map-files-list">' . $rows . '</ul>'
+        . '<p class="dim">' . h(t('mf_help')) . '</p>' . more_text(t('mf_more')) . '<p class="note warn">' . site_icon('warning') . ' ' . h(t('mf_effects')) . '</p>'
+        . '<ul class="map-files-list">' . $rows . '</ul>'
         . '<div class="map-files-actions">' . $button('shcheck', 'search', t('mf_check'), t('mf_check_hint'))
         . $button('shlink', 'link', t('mf_link'), t('mf_link_hint'), t('mf_link_q'))
-        . ($busy ? $button('shstop', 'reject', t('mf_stop'), t('mf_stop')) : '') . '</div>'
-        . '<p class="dim small">' . h(t('mf_effects')) . '</p></section>';
+        . ($busy ? $button('shstop', 'reject', t('mf_stop'), t('mf_stop')) : '') . '</div></section>';
 }
 
 // POST of the card: a check, a linking or a stop on every shared server (7.5.4: the lead too, which takes in the files

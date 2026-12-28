@@ -30,7 +30,7 @@ function rotation_challenge(int $sid): array
 // sent from (the scope of the request: one server, several or all).
 function rotation_submit_package(string $dir, int $sid, ?int $challenge = null): void
 {
-    // the form also sits on All maps (7.4.0): its errors and the receipt come back to the page it was sent from
+    // the form also sits on the page of the map archive: its errors and the receipt come back to the page it was sent from
     $back = ($_POST['back'] ?? '') === 'allmaps' && !all_servers_view() && allmaps_visible(server_id()) ? 'allmaps' : 'maplist';
     $target = ['s'=>server_scope_param(), 'p'=>$back];
     $policy = rotation_policy($sid);
@@ -113,7 +113,7 @@ function rotation_issue_label(string $reason): string
 {
     return match ($reason) {
         'installed'=>rot_label('The server already has these maps and assets.','Te mapy i zasoby są już zainstalowane na serwerze.'),
-        'pending'=>rot_label('The same package is already awaiting review.','Taka sama paczka już czeka na decyzję.'),
+        'pending'=>rot_label('The same package was sent earlier, and an admin decides about that one.','Taka sama paczka została wysłana wcześniej i to o niej decyduje administrator.'),
         'missing'=>rot_label('The package is missing files required by a map.','W paczce brakuje plików wymaganych przez mapę.'),
         'conflict'=>rot_label('Some files conflict with installed assets.','Część plików koliduje z zainstalowanymi zasobami.'),
         'export_warning'=>rot_label('The downloaded ZIP lists missing assets. Add those files, remove missing-assets.txt and submit it again.','Pobrany ZIP zawiera listę brakujących zasobów. Dołącz wymienione pliki, usuń missing-assets.txt i prześlij paczkę ponownie.'),
@@ -141,7 +141,7 @@ function rotation_receipt_status(string $dir, string $id): array
             : rotation_issue_label($record['blocked_reason']),
         'approved'=>rot_label('A moderator approved the installation.','Moderator zatwierdził instalację.'),
         'rejected'=>rot_label('A moderator declined this submission.','Moderator odrzucił zgłoszenie.'),
-        'duplicate_removed'=>rot_label('A moderator removed this duplicate submission.','Moderator usunął to powtórzone zgłoszenie.'),
+        'duplicate_removed'=>rot_label('This repeated submission was removed.','Powtórzone zgłoszenie usunięto.'),
         'failed'=>rot_label('The host could not inspect the submission. Give its number to a moderator.','Serwer nie ukończył weryfikacji. Przekaż numer zgłoszenia moderatorowi.'),
         // 7.17.1: the sender reads the reason of the check too (with the file it comes from)
         default=>trim(rotation_issue_label($record['reason'] ?? '').(($record['reason'] ?? '') === 'invalid' && is_string($record['error'] ?? null)
@@ -175,22 +175,39 @@ function rotation_upload_byte_limit(array $policy): int
     return $limit;
 }
 
-// The form "Submit a map package" of the pages of the servers $sids (7.12.1: one server, several or all of them). The
-// package goes to the target of their packages (map_files_upload_targets) whose upload policy lets this visitor send:
-// the lead of shared map files from the page of any shared server too. Several such targets: a select names them (the
-// shared servers as one, by all their names). It posts to the page's own address (its scope of servers).
+// The targets of the packages of the servers $sids (map_files_upload_targets) whose upload policy lets this visitor send.
+// The image code of the form is made for the first of them, and page_maplist checks it against the first of them.
+function rotation_upload_targets(array $sids): array
+{
+    return array_filter(map_files_upload_targets($sids), static fn(int $to): bool => rotation_can_upload(rotation_policy($to)), ARRAY_FILTER_USE_KEY);
+}
+
+// The form "Submit a map package" of the pages of the servers $sids (one server, several or all of them): the lead of
+// shared map files takes the packages of the page of any shared server too. Several targets (rotation_upload_targets): a
+// select names them (the shared servers as one, by all their names). It posts to the page's own address (its scope of
+// servers).
 function rotation_upload_form(array $sids, string $page = 'maplist'): void
 {
-    $targets = [];
-    foreach (map_files_upload_targets($sids) as $to => $from) {
-        if (rotation_can_upload(rotation_policy((int) $to))) $targets[(int) $to] = $from;
+    $targets = rotation_upload_targets($sids);
+    if (!$targets) {
+        // nobody may send here, or only a visitor who signs in
+        $signIn = player_rating_identity() === null && !is_admin()
+            && array_filter(array_keys(map_files_upload_targets($sids)), static fn(int $to): bool => in_array(rotation_policy($to)['group'], ['members', 'all'], true));
+        if ($signIn) echo '<p class="package-signin">'.site_icon('upload').'<a href="'.h(player_signin_url()).'">'.h(t('up_signin')).'</a></p>';
+        return;
     }
-    if (!$targets) return;
     $provider = captcha_for('upload');
     if (!$provider && !function_exists('imagepng')) return;
     $first = (int) array_key_first($targets);
-    $limit = max(array_map(static fn(int $to): int => rotation_upload_byte_limit(rotation_policy($to)), array_keys($targets)));
-    $size = $limit % 1048576 === 0 ? ($limit / 1048576).' MiB' : rotation_size($limit);
+    // every target has its own limit: assets/map-packages.js checks the file and words the field by the chosen one
+    $limits = $size = $limit = [];
+    foreach (array_keys($targets) as $to) {
+        $bytes = $limits[$to] = rotation_upload_byte_limit(rotation_policy((int) $to));
+        $size[$to] = $bytes % 1048576 === 0 ? ($bytes / 1048576).' MiB' : rotation_size($bytes);
+        $limit[$to] = rot_label('One ZIP up to','Jedno archiwum ZIP do').' '.$size[$to];
+    }
+    $alike = count(array_unique($limits)) === 1;
+    $own = static fn(int $to): string => ' data-max="'.$limits[$to].'" data-limit="'.h($limit[$to]).'"';
     $prompt = rot_label('Drop a ZIP here or choose a file','Upuść ZIP tutaj lub wybierz plik');
     $servers = registered_servers();
     $shared = map_files_shared();
@@ -201,10 +218,12 @@ function rotation_upload_form(array $sids, string $page = 'maplist'): void
     $where = '';
     if (count($targets) > 1) {
         $where = '<label class="package-target">'.h(t('up_to_label')).'<select name="to" required>';
-        foreach (array_keys($targets) as $to) $where .= '<option value="'.(int) $to.'">'.h($label((int) $to)).'</option>';
+        foreach (array_keys($targets) as $to) {
+            $where .= '<option value="'.(int) $to.'"'.$own((int) $to).'>'.h($label((int) $to).($alike ? '' : ' · '.$size[$to])).'</option>';
+        }
         $where .= '</select></label>';
     } else {
-        $where = '<input type="hidden" name="to" value="'.$first.'">';
+        $where = '<input type="hidden" name="to" value="'.$first.'"'.$own($first).'>';
     }
     // the page of a shared server, or a view with one: where the package goes and that the others get its maps too
     $note = '';
@@ -214,16 +233,18 @@ function rotation_upload_form(array $sids, string $page = 'maplist'): void
         }
     }
     echo '<details id="map-upload" class="card package-upload"'.(get_int('upload')===1?' open':'').'><summary>'
-        .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Wyślij paczkę map')).'</strong><span>ZIP · '.h($size).'</span></summary>'
+        .site_icon('upload').'<strong>'.h(rot_label('Submit a map package','Wyślij paczkę map')).'</strong><span>ZIP'.($alike ? ' · '.h($size[$first]) : '').'</span></summary>'
         .'<form class="package-form" method="post" action="'.h(url(['p'=>'maplist'])).'" enctype="multipart/form-data"'
-        .' data-max="'.$limit.'" data-provider="'.h($provider['provider'] ?? '').'">'.csrf_field()
+        .' data-provider="'.h($provider['provider'] ?? '').'">'.csrf_field()
         .($page === 'allmaps' ? '<input type="hidden" name="back" value="allmaps">' : '').$where.$note
         .'<div class="package-file"><label class="package-drop">'.site_icon('upload')
-        .'<strong data-file-name>'.h($prompt).'</strong><span data-file-size>'.h(rot_label('One ZIP up to','Jedno archiwum ZIP do')).' '.h($size).'</span>'
+        .'<strong data-file-name>'.h($prompt).'</strong><span data-file-size>'.h($limit[$first]).'</span>'
         .'<input type="file" name="package" accept=".zip,application/zip" required aria-label="'.h($prompt).'"></label>'
         .'<p class="package-help">'.h(rot_label('Include maps in','Umieść mapy w')).' <code>maps/*.pms</code>'
         .h(rot_label(' and their assets in ',' oraz używane przez nie zasoby w ')).'<code>scenery-gfx/</code>, <code>textures/</code>, <code>textures/edges/</code>.'
-        // 7.17.1: what the game host accepts besides (tools/map_assets.py package_path)
+        .' '.h(sprintf(rot_label('One ZIP holds up to %d maps and %d files: split a larger pack.','W jednym ZIP-ie zmieści się do %d map i %d plików: większą paczkę trzeba podzielić.'),
+            PACKAGE_MAPS_MAX, PACKAGE_FILES_MAX))
+        // what the game host accepts besides (tools/map_assets.py package_path)
         .' '.h(rot_label('A pack of Map Packer goes as it is: folders in any letter case or inside a folder of the pack are fine, and other files (README, lists) are left out.',
             'Paczka z Map Packera przejdzie bez zmian: foldery mogą mieć dowolną wielkość liter albo leżeć w folderze paczki, a inne pliki (README, listy) zostaną pominięte.')).'</p></div>'
         .'<div class="package-verification">';
@@ -247,7 +268,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
 {
     $maps = (array)$review['maps'];
     $status = (string)$review['status'];
-    $duplicate = $status==='duplicate' || ($status==='pending' && in_array($review['blocked_reason'] ?? '', ['installed','pending'], true));
+    $duplicate = rotation_duplicate($review) !== '';
     if ($duplicate) $status='duplicate';
     $tone = match ($status) { 'approved'=>'ok', 'invalid','rejected'=>'bad', 'pending'=>'info', default=>'warn' };
     // 7.17.1: a package is named by its maps (a package the check refused by the maps it found), and its number tells
@@ -349,7 +370,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
                 $off = $conflict && $value!=='skip';
                 $on = $problem ? $value==='skip' : $value==='rotation';
                 echo '<label><input type="radio" form="'.h($form).'" name="map['.$i.']" value="'.$value.'"'.($on ? ' checked' : '').($off ? ' disabled' : '')
-                    .($missing && $value!=='skip' ? ' data-missing' : '').'>'
+                    .($missing && $value!=='skip' ? ' data-missing' : '').(!empty($map['update']) && $value!=='skip' ? ' data-update' : '').'>'
                     .'<span>'.h($label).'</span></label>';
             }
             echo '</fieldset>';
@@ -367,25 +388,30 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         rotation_review_paths(rot_label('Other files of the ZIP (left out)','Inne pliki ZIP-a (pominięte)'), $more ? array_merge($skipped, ['… +'.$more]) : $skipped);
     }
     if (!empty($review['updates'])) rotation_review_paths(rot_label('Maps to replace','Mapy do zastąpienia'), $review['updates'], true);
+    // of a package rejected after its installation had stopped halfway
+    if (!empty($review['left'])) rotation_review_paths(rot_label('Files that stayed on the server','Pliki, które zostały na serwerze'), (array)$review['left'], true);
     if (!empty($review['files'])) rotation_review_manifest($review);
     if (($duplicate || $status==='invalid') && !$installing) {
-        // 7.17.1: a package the check refused goes from the list the same way (by itself after a week)
+        // a package the check refused goes from the list the same way
         echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
             .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete')
             .h($duplicate ? rot_label('Remove duplicate','Usuń duplikat') : rot_label('Remove from the list','Usuń z listy')).'</button>'
-            .($duplicate ? '' : ' <small class="dim">'.h(rot_label('A refused package leaves the list by itself after a week.','Odrzucona paczka sama zniknie z listy po tygodniu.')).'</small>')
+            .' <small class="dim">'.h($duplicate ? rot_label('A repeated package leaves the list by itself after a week.','Powtórzona paczka sama zniknie z listy po tygodniu.')
+                : rot_label('A refused package leaves the list by itself after a week.','Odrzucona paczka sama zniknie z listy po tygodniu.')).'</small>'
             .'</div></form>';
     } elseif ($status==='pending') {
         echo '<form method="post" class="package-decision" id="'.h($form).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if ($deciding) {
-            if ($updates) echo '<label><input type="checkbox" name="confirm_updates" required> '.h(rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';
-            // 7.17.2: required while a map with missing files is chosen (assets/app.js; the approval checks it too)
-            if ($missingAny) echo '<label><input type="checkbox" name="confirm_missing" data-missing-confirm> '.h(rot_label('Install the chosen maps without their missing files','Zainstaluj wybrane mapy bez brakujących plików')).'</label>';
+            // both are required only while a map they are about is chosen (assets/app.js; the approval checks them too)
+            $mates = map_files_members(server_id());
+            if ($updates) echo '<label><input type="checkbox" name="confirm_updates" data-confirms="data-update"> '.h($mates && !$installing
+                ? rot_label('Replace the listed maps, also on the chosen servers with shared map files, and keep a backup of their original PMS files','Zastąp wymienione mapy, także na wybranych serwerach ze wspólnymi plikami map, i zachowaj kopie oryginalnych plików PMS')
+                : rot_label('Replace the listed maps and keep a backup of their original PMS files','Zastąp wymienione mapy i zachowaj kopie oryginalnych plików PMS')).'</label>';
+            if ($missingAny) echo '<label><input type="checkbox" name="confirm_missing" data-confirms="data-missing"> '.h(rot_label('Install the chosen maps without their missing files','Zainstaluj wybrane mapy bez brakujących plików')).'</label>';
             if ($others && !$installing) {
                 echo '<fieldset class="package-servers"><legend>'.h(rot_label('Also install the chosen maps on (without their rotation)','Zainstaluj wybrane mapy także na serwerach (bez maplisty)')).'</legend>';
-                // 7.12.1: the lead of shared map files ticks the other shared servers: their workers link the installed
-                // files to the lead's (tools/map_share.py twin_temp), so every shared server has the maps
-                $mates = map_files_members(server_id());
+                // the lead of shared map files ticks the other shared servers: their workers link the installed files to
+                // the lead's (tools/map_share.py twin_temp), so every shared server has the maps
                 foreach ($others as $id=>$name) {
                     $mate = in_array((int)$id, $mates, true);
                     echo '<label><input type="checkbox" name="servers[]" value="'.(int)$id.'"'.($mate ? ' checked' : '').'> '.h($name)
@@ -398,7 +424,9 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         echo '<div>';
         if ($deciding) echo '<button class="primary" name="action" value="approve">'.site_icon('check')
             .h($installing ? rot_label('Resume installation','Wznów instalację') : rot_label('Approve the choices','Zatwierdź wybór')).'</button>';
-        if (!$installing) echo '<button name="action" value="reject" formnovalidate>'.site_icon('reject').h(rot_label('Reject package','Odrzuć paczkę')).'</button>';
+        echo '<button name="action" value="reject" formnovalidate>'.site_icon('reject').h(rot_label('Reject package','Odrzuć paczkę')).'</button>'
+            .($installing ? ' <small class="dim">'.h(rot_label('The installation stopped halfway. After a rejection the files already copied stay on the server.',
+                'Instalacja przerwała się w połowie. Po odrzuceniu pliki, które zdążyły się skopiować, zostaną na serwerze.')).'</small>' : '');
         echo '</div></form>';
     }
     echo '</div></details>';
@@ -425,19 +453,23 @@ function rotation_package_choices(string $dir, string $ref): array
     }
     $posted = is_array($_POST['map'] ?? null) ? $_POST['map'] : [];
     $choices = [];
-    $missing = false;
+    $missing = $update = false;
     foreach ($maps as $i=>$map) {
         $choice = $posted[$i] ?? 'skip';
         if (!is_string($choice) || !in_array($choice, ['rotation','files','skip'], true)) rotation_input_error(t('adm_bad_action'));
         $choices[(string)$map['name']] = $choice;
-        // 7.17.2: a map with missing files goes in only with the confirmation under the maps
+        // a map with missing files, and one that replaces an installed map, go in only with the confirmation under the maps
         if ($choice !== 'skip' && !empty($map['missing'])) $missing = true;
+        if ($choice !== 'skip' && !empty($map['update'])) $update = true;
     }
     if (!array_diff($choices, ['skip'])) {
         rotation_input_error(rot_label('Choose at least one map to install, or reject the package.','Wybierz co najmniej jedną mapę do instalacji albo odrzuć paczkę.'));
     }
     if ($missing && !isset($_POST['confirm_missing'])) {
         rotation_input_error(rot_label('Confirm installing the chosen maps without their missing files.','Potwierdź instalację wybranych map bez brakujących plików.'));
+    }
+    if ($update && !isset($_POST['confirm_updates'])) {
+        rotation_input_error(rot_label('Confirm replacing the installed maps with the chosen ones.','Potwierdź zastąpienie zainstalowanych map wybranymi.'));
     }
     return $choices;
 }
@@ -462,18 +494,31 @@ function rotation_package_copies(string $dir, int $sid, string $ref, array $choi
     $archive = $dir.'/inbox/'.$ref.'.zip';
     if (!is_file($archive)) rotation_input_error(rot_label('The submission changed. Refresh first.','Zgłoszenie zmieniło się. Odśwież stronę.'));
     $maps = array_map(static fn(string $c): string => $c === 'skip' ? 'skip' : 'files', $choices);
-    // 7.7.0 (audit WWW-14): all of them or none. Every copy is made before any is queued (a copy without its job is
-    // nothing the game host reads), a failure takes back what this try made, and the copy of a server has a name made
-    // of the package and the server: a second try finds what an earlier one left and queues each server once.
+    // the moderator's confirmation of missing files goes with the copy (its maps go in without them there too), and to the
+    // servers with shared map files the one of replaced maps: they take no packages of their own to replace theirs later
+    $all = ['maps'=>$maps] + (isset($_POST['confirm_missing']) ? ['confirm_missing'=>true] : []);
+    $mates = isset($_POST['confirm_updates']) ? map_files_members($sid) : [];
+    // All of them or none. Every copy is made before any is queued (a copy without its job is nothing the game host
+    // reads), a failure takes back what this try made, and a copy has a name made of the package, the server and the
+    // choice: the game host refused the approval, and the next one with the same choice queues each server once.
     $staged = [];
     $sent = [];
+    $known = [];
     try {
         foreach ($wanted as $other) {
             $target = (string)rotation_dir($other);
-            $id = rotation_package_copy_id($ref, $sid, $other);
-            // queued by an earlier try (waiting, taken or done): once is enough, and it belongs to this approval
-            if (rotation_job_known($target, $id)) {
-                $sent[$other] = $id;
+            $order = $all + (in_array($other, $mates, true) ? ['confirm_updates'=>true] : []);
+            // a copy that failed there may be sent again, under a new name: a job with an answer is not done twice
+            for ($try = 0; $try < 10; $try++) {
+                $id = rotation_package_copy_id($ref, $sid, $other, $order, $try);
+                $state = rotation_job_state($target, $id)['status'];
+                if ($state !== 'error') break;
+            }
+            // an earlier choice that still waits there makes way for this one
+            foreach (rotation_package_copies_waiting($target, $ref) as $old) if ($old !== $id) rotation_package_copies_undo([$other => $old]);
+            // sent by an earlier try (waiting, taken or done): once is enough, and it belongs to this approval
+            if ($state !== 'gone') {
+                $known[$other] = $id;
                 continue;
             }
             $made = false;
@@ -486,16 +531,14 @@ function rotation_package_copies(string $dir, int $sid, string $ref, array $choi
                 }
                 $made = true;
             }
-            $staged[$other] = [$target, $id, $made];
+            $staged[$other] = [$target, $id, $made, $order];
         }
-        foreach ($staged as $other => [$target, $id]) {
-            // 7.17.2: the moderator's confirmation of missing files goes with the copy (its maps go in without them there too)
-            rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'maps'=>$maps, 'origin'=>$sid]
-                + (isset($_POST['confirm_missing']) ? ['confirm_missing'=>true] : []), $id);
+        foreach ($staged as $other => [$target, $id, , $order]) {
+            rotation_queue($target, ['action'=>'install', 'ref'=>$id, 'origin'=>$sid, 'source'=>$ref] + $order, $id);
             $sent[$other] = $id;
         }
     } catch (Throwable $e) {
-        rotation_package_copies_undo($sent);
+        rotation_package_copies_undo($sent + $known);
         foreach ($staged as $other => [$target, $id, $made]) {
             if ($made && !isset($sent[$other])) @unlink($target.'/inbox/'.$id.'.zip');
         }
@@ -504,17 +547,30 @@ function rotation_package_copies(string $dir, int $sid, string $ref, array $choi
     foreach ($sent as $other => $id) {
         rotation_log($other, ['what'=>'install', 'ref'=>$id, 'from'=>$sid, 'server'=>$other, 'maps'=>array_slice(array_keys(array_diff($maps, ['skip'])), 0, 40)]);
     }
-    return $sent;
+    return $sent + $known;
 }
 
-// the name of the copy of package $ref of server $sid for server $other (7.7.0): the same at every try
-function rotation_package_copy_id(string $ref, int $sid, int $other): string
+// the name of the copy of package $ref of server $sid for server $other with the choice $order: the same whenever the same
+// is asked for, another one after each failure of it there ($try)
+function rotation_package_copy_id(string $ref, int $sid, int $other, array $order, int $try = 0): string
 {
-    return substr(hash('sha256', 'package-copy|' . $ref . '|' . $sid . '|' . $other), 0, 32);
+    ksort($order['maps']);
+    return substr(hash('sha256', 'package-copy|' . $ref . '|' . $sid . '|' . $other . '|' . json_encode($order) . '|' . $try), 0, 32);
 }
 
-// Takes back the copies of a package queued for other servers ([server => id]) whose game host has not taken them yet
-// (7.7.0, audit WWW-14): the approval they belong to did not go through. A job taken already ('.work') stays.
+// the copies of package $ref still waiting in the inbox of another server
+function rotation_package_copies_waiting(string $target, string $ref): array
+{
+    $out = [];
+    foreach ((array)glob($target.'/inbox/*.json') as $file) {
+        $job = read_json_file((string)$file, [], 8);
+        if (($job['action'] ?? '') === 'install' && ($job['source'] ?? '') === $ref) $out[] = basename((string)$file, '.json');
+    }
+    return $out;
+}
+
+// Takes back the copies of a package queued for other servers ([server => id]) whose game host has not taken them yet:
+// the approval they belong to did not go through, or chose other maps since. A job taken already ('.work') stays.
 function rotation_package_copies_undo(array $sent): void
 {
     foreach ($sent as $other => $id) {

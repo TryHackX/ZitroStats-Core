@@ -52,17 +52,17 @@ Needed for the website and for statistics in SQL (`[MySQL] Engine = mirror`, `my
 | Web server | Apache 2.4 (`mod_rewrite`, `mod_headers`; `mod_proxy` + `mod_proxy_http` for the archive server) or nginx with the same rules | The site's `.htaccess` holds the Apache rules. |
 | HTTPS | a certificate (for example Let's Encrypt) | Needed for Steam sign-in, the players' passwords and public reports. |
 | PHP settings | `allow_url_fopen = On` with the `https` wrapper | Steam sign-in checks its answer over HTTPS. |
-| | `upload_max_filesize` / `post_max_size` | At least the sizes allowed in Admin → Settings for uploads of maps and sounds. |
+| | `upload_max_filesize` / `post_max_size` | At least the sizes the panel allows for uploads of maps, music and sounds. |
 
-The database above is required for the website. The game servers must write the website's tables: `[MySQL] Engine = mirror` (or `mysql` with `WebsiteTables = 1`).
+The database above is required for the website. The game servers must write the website's tables: `[MySQL] Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`, the default.
 
 ## E-mail (optional)
 
-E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices of game accounts (a password changed, reset or removed, a recovery address changed), and the notifications members choose in Player account → Privacy → E-mail notifications.
+E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices of game accounts (a password changed, reset or removed, a recovery address changed), and the notifications members choose in Player account → Notifications and e-mail.
 
 **Through the website (`[Mail] Method = website`, the default since 7.7.0).** The game puts each e-mail into the website's outbox (the table `zs_web_mail`) and the website's mail worker sends it in the member's or the site's language (HTML and plain text). Needed:
 
-- the database and the website above, with `tools/mail.sql` applied (`install.py web` does it) and the game on `Engine = mirror` or `mysql` with `WebsiteTables = 1`;
+- the database and the website above, with `tools/mail.sql` applied (`install.py web` does it) and the game on `Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`;
 - the mail worker: `php tools/mail-worker.php --loop` as a service of the website's user (`tools/zitrostats-mail.service`, systemd), or `php tools/mail-worker.php --once` every minute from a scheduled task (Windows, shared hosting);
 - a way out for the e-mails, chosen in Admin → Mail:
   - PHP's `mail()`: a mail server on the machine with a `sendmail` program (Postfix, Exim);
@@ -87,7 +87,7 @@ For the group **AntiFake** of the admin panel ([INSTALL.md](INSTALL.md#antifake-
 | PHP | 64-bit | The decoder reads 64-bit numbers of AntiFake's records. It has its own code pages and does not use `iconv`. `apcu` is recommended (the counter of the menu, the public list). |
 | Background worker | PHP CLI; systemd, or a scheduled task on Windows | `tools/antifake-worker.php` as a system user of its own; its unit starts after the clock is synchronised (`time-sync.target`). |
 | Time | the same time zone for the database and the game servers | The archive counts the days of the games by the database's clock. |
-| AntiFake settings | `VisitCooldownMinutes` from 1 to 60 | At 0 or above 60 the days of activity are distorted. |
+| AntiFake settings | `VisitCooldownMinutes` from 1 to 60 | Above 60 the days of activity are distorted. 0 is one visit a day for an address since AntiFake 2.4.0; before it no time limit, which distorts them too. |
 
 ## Tools (optional)
 

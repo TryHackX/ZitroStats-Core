@@ -238,15 +238,15 @@ function reports_may(string $kind, int $authorId): void
 }
 
 // Close the open reports of a thing, or remove its words, warn its author or mute it (and close them): the reporters
-// hear of it in their own language, with the answer of the moderation
+// hear of it in their own language, with the answer of the moderation. A reason always reaches the author; words
+// removed without one go quietly.
 function reports_act(string $op, string $kind, int $id): string
 {
     $actor = community_actor();
     $reply = reports_plain((string) ($_POST['reply'] ?? ''), 1000);
     $note = reports_plain((string) ($_POST['note'] ?? ''), 500);
-    $reason = reports_plain((string) ($_POST['reason'] ?? ''), 400);
-    $tell = post_str('mode', 8) === 'tell';
-    return community_atomic(static function () use ($op, $kind, $id, $actor, $reply, $note, $reason, $tell): string {
+    $reason = reports_plain((string) ($_POST['reason'] ?? ''), 200);
+    return community_atomic(static function () use ($op, $kind, $id, $actor, $reply, $note, $reason): string {
         $open = rows("SELECT * FROM zs_web_content_reports WHERE kind=? AND target_id=? AND status='open' ORDER BY id FOR UPDATE", [$kind, $id]);
         // another moderator was quicker: nothing is done twice (one removal, one warning, one entry of the log)
         if (!$open) {
@@ -260,20 +260,19 @@ function reports_act(string $op, string $kind, int $id): string
         $outcome = 'closed';
         $message = t('crep_closed_now');
         if ($op === 'crep_remove') {
-            if ($tell && $reason === '') throw new CommunityRefusal(422, t('crep_reason_needed'));
             // the words the card showed are the words removed (an edit in between asks to look again)
             $now = $kind === 'comment' ? row('SELECT * FROM zs_web_comments WHERE id=? FOR UPDATE', [$id]) : row('SELECT * FROM zs_web_pm_messages WHERE id=? FOR UPDATE', [$id]);
             if ($now === null) throw new CommunityRefusal(404, t('crep_gone'));
             if (!hash_equals(sha1((string) $now['body']), post_str('sum', 40))) throw new CommunityRefusal(409, t('crep_changed'));
             if ($kind === 'comment') {
                 if ($now['state'] !== 'deleted') {
-                    q("UPDATE zs_web_comments SET state='deleted', deleted=?, deleted_by=?, delete_reason=? WHERE id=?", [time(), $by, mb_substr($reason, 0, 255), $id]);
+                    q("UPDATE zs_web_comments SET state='deleted', deleted=?, deleted_by=?, delete_reason=? WHERE id=?", [time(), $by, $reason, $id]);
                     $place = comments_place_of($now);
-                    if ($tell && $place !== null && $subject !== null) {
+                    if ($reason !== '' && $place !== null && $subject !== null) {
                         notify([(string) $subject['owner_hex']], 'cmt_removed', $place['sid'], comments_notify_target($place), $id . '|' . $reason);
                     }
                 }
-            } elseif (pm_remove_by_mod($id) && $tell && $subject !== null) {
+            } elseif (pm_remove_by_mod($id) && $reason !== '' && $subject !== null) {
                 notify([(string) $subject['owner_hex']], 'pm_removed', 0, '', $reason);
             }
             community_log($actor, 'crep_remove', $subject, (int) ($open[0]['server_id'] ?? 0), $kind, (string) $id, $reason !== '' ? $reason : t('crep_silent'));
@@ -292,7 +291,13 @@ function reports_act(string $op, string $kind, int $id): string
             if (!$forever && !in_array($days, CREP_MUTE_DAYS, true)) throw new CommunityRefusal(422, t('mod_days_bad'));
             if ($forever && $actor[0] !== 'admin') throw new CommunityRefusal(403, t('mod_block_days', (int) community_set('mod_max_days')));
             $locked = row('SELECT *, HEX(owner) AS owner_hex FROM zs_web_members WHERE id=? FOR UPDATE', [$author]);
-            community_block($actor, $locked, $kind === 'comment' ? 'comment' : 'pm', $forever ? 0 : $days, $reason);
+            $what = $kind === 'comment' ? 'comment' : 'pm';
+            // the days chosen here would shorten a mute that lasts longer (that is done on the page of the account)
+            $lasts = (int) $locked[$what . '_until'];
+            if ($lasts >= ($forever ? COMMUNITY_FOREVER : time() + $days * 86400)) {
+                throw new CommunityRefusal(422, t('crep_mute_longer', $lasts >= COMMUNITY_FOREVER ? t('block_forever') : community_date($lasts)));
+            }
+            community_block($actor, $locked, $what, $forever ? 0 : $days, $reason);
             $outcome = 'muted';
             $message = t('crep_muted_now');
         } else {
@@ -378,8 +383,9 @@ function reports_moderate_tab(array $actor): void
     }
     if ($words !== '') {
         $like = community_like($words);
-        $where .= ' AND (snapshot LIKE ? OR text LIKE ? OR author_id IN (SELECT id FROM zs_web_members WHERE display LIKE ?))';
-        array_push($args, $like, $like, $like);
+        [$named, $nargs] = people_named_sql('author_id', $words);
+        $where .= " AND (snapshot LIKE ? OR text LIKE ? OR $named)";
+        array_push($args, $like, $like, ...$nargs);
     }
     $total = (int) val("SELECT COUNT(DISTINCT kind, target_id) FROM zs_web_content_reports WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), CREP_PER_PAGE);
@@ -535,15 +541,15 @@ function reports_actions(array $actor, string $kind, int $id, string $sum, bool 
         . '<input type="hidden" name="kind" value="' . $kind . '"><input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="sum" value="' . $sum . '">'
         . '<input type="hidden" name="back" value="' . $back . '"><div class="crep-grid">'
         . '<label class="wide">' . h(t('crep_reply')) . '<textarea name="reply" rows="2" maxlength="1000" placeholder="' . h(t('crep_reply_ph')) . '"></textarea></label>'
-        . '<label class="crep-reason">' . h(t('crep_reason')) . '<input name="reason" maxlength="400" placeholder="' . h(t('crep_reason_ph')) . '"></label>'
-        . '<label>' . h(t('crep_mode')) . '<select name="mode"><option value="silent">' . h(t('crep_mode_silent')) . '</option><option value="tell">' . h(t('crep_mode_tell'))
-        . '</option></select></label>' . ($mute ? '<label>' . h(t('crep_mute_for')) . '<select name="days">' . $days . '</select></label>' : '')
+        . '<label class="' . ($mute ? 'crep-reason' : 'wide') . '">' . h(t('crep_reason')) . '<input name="reason" maxlength="200" required placeholder="' . h(t('crep_reason_ph')) . '"></label>'
+        . ($mute ? '<label>' . h(t('crep_mute_for')) . '<select name="days">' . $days . '</select></label>' : '')
         . '<label class="wide">' . h(t('crep_note')) . '<input name="note" maxlength="500" placeholder="' . h(t('crep_note_ph')) . '"></label></div>'
+        // only a warning needs the reason: the browser asks for it before anything typed is lost
         . '<div class="mod-actions-row">'
-        . '<button type="submit" name="op" value="crep_close">' . site_icon('check') . h(t('crep_close')) . '</button>'
-        . ($gone ? '' : '<button type="submit" name="op" value="crep_remove" class="bad" data-confirm="' . h(t('crep_remove_q_' . $kind)) . '">' . site_icon('delete') . h(t('crep_remove')) . '</button>')
+        . '<button type="submit" name="op" value="crep_close" formnovalidate data-safe data-confirm="' . h(t('crep_close_q')) . '">' . site_icon('check') . h(t('crep_close')) . '</button>'
+        . ($gone ? '' : '<button type="submit" name="op" value="crep_remove" class="bad" formnovalidate data-confirm="' . h(t('crep_remove_q_' . $kind)) . '">' . site_icon('delete') . h(t('crep_remove')) . '</button>')
         . '<button type="submit" name="op" value="crep_warn" data-confirm="' . h(t('crep_warn_q')) . '">' . site_icon('warn') . h(t('crep_warn')) . '</button>'
-        . ($mute ? '<button type="submit" name="op" value="crep_mute" class="bad" data-confirm="' . h(t('crep_mute_q_' . $kind)) . '">' . site_icon('mute') . h(t('crep_mute_' . $kind)) . '</button>' : '')
+        . ($mute ? '<button type="submit" name="op" value="crep_mute" class="bad" formnovalidate data-confirm="' . h(t('crep_mute_q_' . $kind)) . '">' . site_icon('mute') . h(t('crep_mute_' . $kind)) . '</button>' : '')
         . '</div></form>';
 }
 
@@ -555,27 +561,31 @@ function reports_comments_tab(array $actor): void
         echo '<section class="card"><p class="dim">' . h(t('mod_denied')) . '</p></section>';
         return;
     }
-    $sid = server_id();
-    // 7.15.1: "links", the comments with links to other sites (those waiting for a look first)
+    $servers = registered_servers();
+    $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
+    // "links": the comments with links to other sites
     $links = comments_links_on();
     $filters = array_merge(['all', 'pending', 'removed', 'reported'], $links ? ['links'] : []);
     $f = get_str('cf', 8);
     if (!in_array($f, $filters, true)) $f = 'all';
     // "reported": only the reports this moderation may know of (inside EXISTS kind and author_id are the report's)
     [$seen, $seenArgs] = $f === 'reported' ? reports_seen_sql() : ['', []];
-    $where = ['all'=>"c.server_id=? AND c.state<>'deleted'", 'pending'=>"c.server_id=? AND c.state='pending'",
-        'removed'=>"c.server_id=? AND c.state='deleted' AND c.deleted_by IN ('mod','admin')",
-        'reported'=>"c.server_id=? AND EXISTS (SELECT 1 FROM zs_web_content_reports r WHERE r.kind='comment' AND r.target_id=c.id$seen)",
-        'links'=>"c.server_id=? AND c.state<>'deleted' AND c.link_check>0"][$f];
-    $args = array_merge([$sid], $seenArgs);
-    $total = (int) val("SELECT COUNT(*) FROM zs_web_comments c WHERE $where", $args);
+    $where = 'c.' . comments_servers_sql($fs) . ' AND ' . ['all'=>"c.state<>'deleted'", 'pending'=>"c.state='pending'",
+        'removed'=>"c.state='deleted' AND c.deleted_by IN ('mod','admin')",
+        'reported'=>"EXISTS (SELECT 1 FROM zs_web_content_reports r WHERE r.kind='comment' AND r.target_id=c.id$seen)",
+        'links'=>"c.state<>'deleted' AND c.link_check>0"][$f];
+    $total = (int) val("SELECT COUNT(*) FROM zs_web_comments c WHERE $where", $seenArgs);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
-    $order = $f === 'links' ? '(c.link_check=1) DESC, c.id DESC' : 'c.id DESC';
-    $items = $total ? rows("SELECT c.* FROM zs_web_comments c WHERE $where ORDER BY $order LIMIT ?, ?", array_merge($args, [$off, $per])) : [];
-    echo '<section class="card cmt-mod"><h2>' . site_icon('comments') . h(t('mod_tab_comments')) . '</h2><nav class="filters" aria-label="' . h(t('crep_filters')) . '">';
-    foreach ($filters as $k) {
-        echo '<a class="chip' . ($k === $f ? ' on' : '') . '"' . ($k === $f ? ' aria-current="page"' : '') . ' href="' . h(moderate_url(['t'=>'comments', 'cf'=>$k])) . '">'
-            . h(t('cmtm_' . $k)) . '</a>';
+    // what the number in the menu counts stands first
+    $items = $total ? rows("SELECT c.* FROM zs_web_comments c WHERE $where ORDER BY (" . reports_comments_where() . ') DESC, c.id DESC LIMIT ?, ?',
+        array_merge($seenArgs, [$off, $per])) : [];
+    echo '<section class="card cmt-mod"><h2>' . site_icon('comments') . h(t('mod_tab_comments')) . '</h2><nav class="filters crep-filters" aria-label="' . h(t('crep_filters')) . '">';
+    $chip = static fn(bool $on, array $q, string $label): string => '<a class="chip' . ($on ? ' on' : '') . '"' . ($on ? ' aria-current="page"' : '') . ' href="'
+        . h(moderate_url(['t'=>'comments'] + $q)) . '">' . h($label) . '</a>';
+    foreach ($filters as $k) echo $chip($k === $f, ['cf'=>$k, 'fs'=>$fs ?: null], t('cmtm_' . $k));
+    if (count($servers) > 1) {
+        echo '<span class="crep-sep" aria-hidden="true"></span>' . $chip($fs === 0, ['cf'=>$f], t('list_all_servers'));
+        foreach ($servers as $sid => $srv) echo $chip($sid === $fs, ['cf'=>$f, 'fs'=>$sid], (string) $srv['name']);
     }
     echo '</nav>';
     if (!$items) {
@@ -595,7 +605,8 @@ function reports_comments_tab(array $actor): void
         if ($linkWait) $state .= '<span class="badge warn">' . h(t('cmt_link_wait')) . '</span>';
         echo '<li class="cmtm-item" id="cm-' . $id . '"><div class="cmtm-head">' . people_avatar($a) . '<a class="soc-who" href="' . h(moderate_url(['t'=>'member', 'm'=>(int) $a['id']])) . '">'
             . h($a['name']) . '</a>' . $state . ($place !== null ? '<a class="dim small" href="' . h(comments_place_url($place, ['c'=>$id], 'c' . $id)) . '">'
-            . h(reports_place_words($place)) . '</a>' : '') . soc_time((int) $c['created'], 'dim small') . '</div>'
+            . h(reports_place_words($place)) . '</a>' : '') . (count($servers) > 1 ? '<span class="soc-srv">' . h((string) $servers[(int) $c['server_id']]['name']) . '</span>' : '')
+            . soc_time((int) $c['created'], 'dim small') . '</div>'
             . '<div class="cmtm-body">' . ($c['state'] === 'deleted' && (string) $c['deleted_by'] === 'author' ? '' : rt_render((string) $c['body'], (string) $c['format'], true)) . '</div>';
         if ($c['state'] === 'deleted' && (string) $c['delete_reason'] !== '') echo '<p class="dim small">' . h(t('blocked_reason', (string) $c['delete_reason'])) . '</p>';
         if (comments_mod_over((int) $c['author_id'], $ctx)) {
@@ -608,22 +619,26 @@ function reports_comments_tab(array $actor): void
             if ($c['state'] !== 'deleted') {
                 echo $form('cmt_remove', '<input name="reason" maxlength="255" required placeholder="' . h(t('cmt_remove_reason')) . '" aria-label="' . h(t('cmt_remove_reason')) . '">'
                     . '<button type="submit" class="small bad">' . site_icon('delete') . h(t('cmt_remove')) . '</button>');
-            } elseif (in_array((string) $c['deleted_by'], ['mod', 'admin'], true)) {
+            } elseif (comments_can_restore($c)) {
                 echo $form('cmt_restore', '<button type="submit" class="small">' . site_icon('restore') . h(t('cmt_restore')) . '</button>');
             }
             echo '</div>';
         }
         echo '</li>';
     }
-    echo '</ul>' . pager($page, $pages, ['s'=>$sid, 'p'=>'moderate', 't'=>'comments', 'cf'=>$f]) . '</section>';
+    echo '</ul>' . pager($page, $pages, ['s'=>server_id(), 'p'=>'moderate', 't'=>'comments', 'cf'=>$f, 'fs'=>$fs ?: null]) . '</section>';
 }
 
 function reports_comments_count(): int
 {
     if (!comments_moderator()) return 0;
-    // 7.15.1: and the comments whose links to other sites wait for a look
-    return (int) val("SELECT COUNT(*) FROM zs_web_comments WHERE server_id=? AND (state='pending'"
-        . (comments_links_on() ? " OR (link_check=1 AND state<>'deleted')" : '') . ')', [server_id()]);
+    return (int) val('SELECT COUNT(*) FROM zs_web_comments WHERE ' . reports_comments_where());
+}
+
+// the comments that wait for their approval, and those whose links to other sites wait for a look
+function reports_comments_where(): string
+{
+    return comments_servers_sql() . " AND (state='pending'" . (comments_links_on() ? " OR (link_check=1 AND state<>'deleted')" : '') . ')';
 }
 
 // ---------------- Moderation -> one account ----------------

@@ -1,7 +1,7 @@
 <?php
 // php tests/website/rotation_job_state.php: 7.7.0 (audit WWW-25). After the undo window of a removal from the rotation
 // the page no longer says "Removed" by its own clock: it asks what became of the job (lib/rotation.php
-// rotation_job_state, ?p=admin&a=maplist&job=..&state=1) and says what the game host answered - removed, refused with
+// rotation_job_state, ?p=admin&a=maplist&job=..) and says what the game host answered - removed, refused with
 // its words, or cancelled - and "not confirmed" while no answer comes (a stopped worker). The exchange of the game host
 // is a folder in the temporary directory; the script of the page is checked for the same rules.
 declare(strict_types=1);
@@ -53,7 +53,7 @@ try {
 $js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/assets/app.js'));
 $countdown = substr($js, (int) strpos($js, 'function countdown(form, button, answer)'), 4000);
 check(str_contains($countdown, "clearInterval(timer);\n      settle();"), 'the end of the countdown waits for the game host');
-check(str_contains($countdown, "address.searchParams.set('state', '1')") && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');
+check(str_contains($countdown, "address.searchParams.set('job', answer.job)") && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');
 check(substr_count($countdown, 'rotation-done') === 1 && strpos($countdown, 'rotation-done') > strpos($countdown, "if (status === 'ok') {"),
     '"Removed" only after the answer ok');
 check(str_contains($countdown, 'T.unconfirmed') && str_contains($countdown, "status === 'gone'"), 'no answer: unconfirmed; cancelled: the button again');

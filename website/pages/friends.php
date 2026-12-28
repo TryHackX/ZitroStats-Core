@@ -14,30 +14,43 @@ function friends_url(array $p = []): string
     return url(['p'=>'account', 'tab'=>'friends'] + $p);
 }
 
+// the open list: the asked one, else the invitations while some wait
+function friends_view(array $counts): string
+{
+    if (!people_friends_on()) return 'blocked';
+    $view = get_str('view', 8);
+    return in_array($view, FR_VIEWS, true) ? $view : ($counts['incoming'] > 0 ? 'incoming' : 'friends');
+}
+
 function friends_account_tab(array $viewer): void
 {
     $me = people_me_id();
     $on = people_friends_on();
     $counts = people_counts($me);
-    $view = get_str('view', 8);
-    if (!$on) $view = 'blocked';
-    elseif (!in_array($view, FR_VIEWS, true)) $view = $counts['incoming'] > 0 ? 'incoming' : 'friends';
+    $view = friends_view($counts);
     $filter = trim(get_str('ff', 40));
     echo '<h1>' . site_icon('friends') . h(t($on ? 'fr_tab' : 'fr_list_blocked')) . '</h1>';
     if (!$on) echo '<p class="note">' . h(t('fr_off_note')) . '</p>';
     if ($on) {
-        echo '<nav class="tabs fr-tabs" aria-label="' . h(t('fr_tab')) . '">';
-        foreach (FR_VIEWS as $v) {
-            $n = $counts[$v];
-            $cur = $v === $view;
-            echo '<a class="tab' . ($cur ? ' on' : '') . '"' . ($cur ? ' aria-current="page"' : '') . ' href="' . h(friends_url(['view'=>$v])) . '" data-fr-tab="' . $v . '">'
-                . site_icon(['friends'=>'friends', 'incoming'=>'friend_add', 'sent'=>'send', 'blocked'=>'block'][$v]) . '<span>' . h(t('fr_list_' . $v)) . '</span>'
-                . '<span class="tab-count' . ($v === 'incoming' && $n > 0 ? ' warn' : '') . '" data-fr-count="' . $v . '"' . ($n > 0 ? '' : ' hidden') . '>' . fmt_num($n) . '</span></a>';
-        }
-        echo '</nav>';
+        // in the short menu they stand above, with the followed players (pages/account.php)
+        if (!menu_short()) echo '<nav class="tabs fr-tabs" aria-label="' . h(t('fr_tab')) . '">' . friends_view_tabs($view, $counts) . '</nav>';
         friends_find($me, $view);
     }
     friends_list($me, $view, $filter, $counts[$view]);
+}
+
+// The four lists as tabs, $view being the open one ('' none)
+function friends_view_tabs(string $view, array $counts): string
+{
+    $out = '';
+    foreach (FR_VIEWS as $v) {
+        $n = $counts[$v];
+        $cur = $v === $view;
+        $out .= '<a class="tab' . ($cur ? ' on' : '') . '"' . ($cur ? ' aria-current="page"' : '') . ' href="' . h(friends_url(['view'=>$v])) . '" data-fr-tab="' . $v . '">'
+            . site_icon(['friends'=>'friends', 'incoming'=>'friend_add', 'sent'=>'send', 'blocked'=>'block'][$v]) . '<span>' . h(t('fr_list_' . $v)) . '</span>'
+            . '<span class="tab-count' . ($v === 'incoming' && $n > 0 ? ' warn' : '') . '" data-fr-count="' . $v . '"' . ($n > 0 ? '' : ' hidden') . '>' . fmt_num($n) . '</span></a>';
+    }
+    return $out;
 }
 
 // "Find players": members by the name, then profiles of this server whose player has an account (people_search)
@@ -126,20 +139,20 @@ function social_privacy_card(array $viewer): void
     $m = $viewer['member'] ?? [];
     $pmOn = messages_on();
     $frOn = people_friends_on();
-    $cmtOn = (bool) community_set('cmt_maps') || (bool) community_set('cmt_runs');
     $profiles = $viewer['profiles'] ?? [];
     $servers = registered_servers();
     echo '<section class="card soc-privacy" id="soc-privacy"><h2>' . site_icon('comments') . h(t('soc_privacy_title')) . '</h2><p>' . h(t('soc_privacy_help')) . '</p>'
         . '<form method="post" class="form privacy-form" action="' . h(url(['p'=>'talk'])) . '">' . csrf_field() . '<input type="hidden" name="op" value="soc_prefs">'
-        . '<input type="hidden" name="back" value="p=account&amp;tab=privacy#soc-privacy"><div class="limit-grid">';
+        . '<input type="hidden" name="back" value="' . h(community_here()) . '#soc-privacy"><div class="limit-grid">';
     if ($pmOn) {
         $own = (string) ($m['pm_who'] ?? '');
         $site = (string) community_set('pm_who');
         $site = $site === 'friends' && !$frOn ? 'all' : $site;
         echo '<label>' . h(t('soc_pm_who')) . '<select name="pm_who"><option value="">' . h(t('soc_default', t('soc_pm_' . $site))) . '</option>';
         foreach (['all', 'friends', 'nobody'] as $v) {
-            if ($v === 'friends' && !$frOn) continue;
-            echo '<option value="' . $v . '"' . ($own === $v ? ' selected' : '') . '>' . h(t('soc_pm_' . $v)) . '</option>';
+            // friends are off: a choice made before stays, or the next save would open the messages to everybody
+            if ($v === 'friends' && !$frOn && $own !== 'friends') continue;
+            echo '<option value="' . $v . '"' . ($own === $v ? ' selected' : '') . '>' . h(t($v === 'friends' && !$frOn ? 'soc_pm_friends_off' : 'soc_pm_' . $v)) . '</option>';
         }
         echo '</select></label>';
     }
@@ -165,17 +178,6 @@ function social_privacy_card(array $viewer): void
             . '<div class="privacy-part-grid"><label class="check"><input type="checkbox" name="pm_game" value="1"' . ((int) ($m['pm_game'] ?? 1) === 1 ? ' checked' : '')
             . '> <span><strong>' . h(t('soc_pg_label')) . '</strong><small>' . h(t('soc_pg_help')) . '</small></span></label></div></fieldset>';
     }
-    // 7.8.0: the notifications of comments are rows of the card Notifications (lib/notify_prefs.php) once it is there
-    if ($cmtOn && notifications_ready() && !notify_prefs_ready()) {
-        $bits = $m['cmt_notify'] ?? null;
-        $bits = $bits === null ? array_sum(CMT_BITS) : (int) $bits;
-        echo '<input type="hidden" name="cn_form" value="1"><fieldset class="privacy-parts"><legend>' . h(t('soc_cn_title')) . '</legend><div class="privacy-part-grid">';
-        foreach (CMT_BITS as $name => $bit) {
-            echo '<label class="check"><input type="checkbox" name="cn_' . $name . '" value="1"' . (($bits & $bit) ? ' checked' : '') . '> <span><strong>'
-                . h(t('soc_cn_' . $name)) . '</strong><small>' . h(t('soc_cn_' . $name . '_help')) . '</small></span></label>';
-        }
-        echo '</div></fieldset>';
-    }
     echo '<button class="primary" type="submit">' . site_icon('save') . h(t('soc_save')) . '</button></form></section>';
 }
 
@@ -185,7 +187,7 @@ function social_purge_form(array $viewer): string
     $me = (int) ($viewer['member']['id'] ?? 0);
     if ($me <= 0 || !talk_ready() || !val("SELECT 1 FROM zs_web_comments WHERE author_id=? AND state<>'deleted' LIMIT 1", [$me])) return '';
     return '<form method="post" class="danger-form" action="' . h(url(['p'=>'talk'])) . '" data-confirm="' . h(t('cmt_purge_q')) . '">' . csrf_field()
-        . '<input type="hidden" name="op" value="cmt_purge_mine"><input type="hidden" name="back" value="p=account&amp;tab=privacy">'
+        . '<input type="hidden" name="op" value="cmt_purge_mine"><input type="hidden" name="back" value="' . h(community_here()) . '">'
         . '<label class="check small"><input type="checkbox" name="confirm" value="1" required> ' . h(t('confirm_delete_tick')) . '</label>'
         . '<button type="submit" class="bad">' . site_icon('delete') . h(t('cmt_purge_all')) . '</button></form>';
 }

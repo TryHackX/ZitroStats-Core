@@ -1,4 +1,5 @@
-"""Exercise expiry and recovery on a public server page with a fresh live snapshot."""
+"""A server that stops sending (or a visitor without a network) leaves its last state on the card, marked as such, and the card
+is fresh again with the next sample. Needs a page of a server that is sending now."""
 import argparse
 
 from playwright.sync_api import sync_playwright
@@ -8,8 +9,8 @@ def check_live(page, url):
     page.clock.install()
     page.goto(url)
     card = page.locator(".server-live")
-    current = card.locator("[data-live-current]")
-    assert current.is_visible(), "Use a server that is publishing live snapshots"
+    stale = card.locator(".sl-off")
+    assert not stale.is_visible(), "Use a server that is publishing live snapshots"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     remaining = int(card.get_attribute("data-remaining"))
     snapshot = card.evaluate("(element) => element.outerHTML")
@@ -20,14 +21,15 @@ def check_live(page, url):
     endpoint = lambda url: "f=live" in url
     page.route(endpoint, offline)
     page.clock.fast_forward((remaining + 2) * 1000)
-    assert card.locator("[data-live-stale]").is_visible()
-    assert current.count() == 0, "Disconnected browsers must stop showing the old roster"
+    assert stale.is_visible() and card.locator(".sl-note").is_visible(), "the card says since when it knows nothing new"
+    assert card.locator(".sl-players").is_visible(), "the last known state stays"
+    assert not card.locator("[data-live-left]").is_visible(), "a clock of a match nobody knows of does not run"
 
     page.unroute(endpoint, offline)
     page.route(endpoint, lambda route: route.fulfill(json={"html": snapshot}))
     page.clock.fast_forward(15100)
-    current.wait_for(state="visible", timeout=5000)
-    assert not card.locator("[data-live-stale]").is_visible()
+    stale.wait_for(state="hidden", timeout=5000)
+    assert not card.locator(".sl-note").is_visible()
 
 
 if __name__ == "__main__":
@@ -41,4 +43,4 @@ if __name__ == "__main__":
             check_live(browser.new_page(viewport={"width": 360, "height": 740}), args.url)
         finally:
             browser.close()
-    print("Live roster expires during an outage and returns after a successful refresh.")
+    print("The last state stays marked during an outage and is fresh again after a successful refresh.")

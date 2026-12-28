@@ -20,7 +20,7 @@ const PLAYER_BACK = ['home'=>'','server'=>'','players'=>'','player'=>'id','lists
 // those only for somebody signed in: a sign-out leads to the account instead
 const PLAYER_BACK_SIGNED = ['messages','notifications','requests','moderate','account'];
 // the tabs of the account by name: for a guest account_tab_list has none of them yet
-const PLAYER_BACK_TABS = ['favorites','ratings','lists','uploads','follows','friends','sounds','privacy','afdata','standing'];
+const PLAYER_BACK_TABS = ['favorites','ratings','lists','uploads','follows','friends','sounds','privacy','notify','afdata','standing'];
 
 // where the visitor is, or was before the sign-in page: ['back'=>page] with its parameter, [] for the account itself
 function player_destination(): array

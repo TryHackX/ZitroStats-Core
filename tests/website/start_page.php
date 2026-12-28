@@ -67,6 +67,7 @@ check(!str_contains($page('2', 7, [], false), 'download=zip'), 'no ZIP where map
 foreach ([['no list chosen', 0, []], ['a private list', 7, ['visibility' => 'private']], ['a hidden list', 7, ['state' => 'hidden']], ['a list of a server of fights', 7, ['server_id' => 1]]] as [$what, $chosen, $list]) {
     $html = $page('2', $chosen, $list);
     check(str_contains($html, '!mode save') && !str_contains($html, 'mapcard'), "$what: only the text");
+    check(str_contains($html, 'kind=normal&amp;sort=easy'), "$what: and the way to the easiest maps");
 }
 check(!str_contains($page('2', 7), '<b>'), 'the names of the maps are escaped');
 $html = $page('3', 7, ['server_id' => 3]);

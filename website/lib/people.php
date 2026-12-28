@@ -7,6 +7,9 @@ declare(strict_types=1);
 // search of players. A member is zs_web_members.id; names are never unique, so everything goes by id.
 
 const SOCIAL_AVATARS = 8;
+// an invitation from the same member again within this time (seconds) waits on the list without a notification: neither
+// a refusal nor "invite, take back, invite" rings twice
+const PEOPLE_ASK_QUIET = 7 * 86400;
 
 function talk_ready(): bool
 {
@@ -81,6 +84,15 @@ function people_cards(array $ids): array
     $out = [];
     foreach ($ids as $i) $out[$i] = $memo[$i];
     return $out;
+}
+
+// The account in $column has a name like $q, the one its card shows or the one it had at its last action: [condition, arguments]
+function people_named_sql(string $column, string $q): array
+{
+    $like = community_like($q);
+    if (!talk_ready()) return ["$column IN (SELECT n.id FROM zs_web_members n WHERE n.display LIKE ?)", [$like]];
+    return ["$column IN (SELECT n.id FROM zs_web_members n LEFT JOIN zs_players np ON np.server_id=IF(n.social_pid>0, n.social_sid, n.home_sid)
+        AND np.profile_id=IF(n.social_pid>0, n.social_pid, n.home_pid) WHERE np.name LIKE ? OR n.display LIKE ?)", [$like, $like]];
 }
 
 function people_card(int $id): array
@@ -272,11 +284,19 @@ function people_incoming_count(): int
     }
 }
 
-// Removes the unread "X invites you" of $from to $to (the request was answered, taken back or a block came)
+// Removes the unread "X invites you" of $from to $to (the request was accepted, or a block came)
 function people_forget_request(array $to, int $from): void
 {
     if (!notifications_ready() || ($to['owner_hex'] ?? '') === '') return;
     q("DELETE FROM zs_web_notifications WHERE owner=UNHEX(?) AND seen=0 AND kind='fr_request' AND detail=?", [(string) $to['owner_hex'], (string) $from]);
+}
+
+// The request was declined or taken back: its notification counts as read and stays, as the trace of when $from asked
+// last (PEOPLE_ASK_QUIET)
+function people_settle_request(array $to, int $from): void
+{
+    if (!notifications_ready() || ($to['owner_hex'] ?? '') === '') return;
+    q("UPDATE zs_web_notifications SET seen=? WHERE owner=UNHEX(?) AND seen=0 AND kind='fr_request' AND detail=?", [time(), (string) $to['owner_hex'], (string) $from]);
 }
 
 // The operations of the friends tab and of a player's profile. Each one inside one transaction: the signed-in member
@@ -318,9 +338,9 @@ function people_op(array $viewer, string $op, array $other): array
                     ON DUPLICATE KEY UPDATE accepted=IF(status='pending' AND requester_id<>VALUES(requester_id), VALUES(created), accepted),
                     status=IF(status='pending' AND requester_id<>VALUES(requester_id), 'accepted', status)", [$lo, $hi, $myId, time()]);
                 social_event($me, 'friend');
-                // one unread request at a time from the same member
-                if (notifications_ready() && !val("SELECT 1 FROM zs_web_notifications WHERE owner=UNHEX(?) AND seen=0 AND kind='fr_request' AND detail=? LIMIT 1",
-                    [$o['owner_hex'], (string) $myId])) {
+                // one unread request at a time from the same member, and none for a while after the last one
+                if (notifications_ready() && !val("SELECT 1 FROM zs_web_notifications WHERE owner=UNHEX(?) AND (seen=0 OR created>?) AND kind='fr_request' AND detail=? LIMIT 1",
+                    [$o['owner_hex'], time() - PEOPLE_ASK_QUIET, (string) $myId])) {
                     notify([$o['owner_hex']], 'fr_request', 0, '', (string) $myId);
                 }
                 return $out + ['state'=>'sent', 'message'=>t('fr_sent', $name)];
@@ -329,11 +349,11 @@ function people_op(array $viewer, string $op, array $other): array
                 return $out + people_accept($me, $o, $lo, $hi, $name);
             case 'decline':
                 if ($state === 'received') q("DELETE FROM zs_web_friends WHERE u_low=? AND u_high=? AND status='pending' AND requester_id=?", [$lo, $hi, $otherId]);
-                people_forget_request($me, $otherId);
+                people_settle_request($me, $otherId);
                 return $out + ['state'=>'none', 'message'=>t('fr_declined', $name)];
             case 'cancel':
                 if ($state === 'sent') q("DELETE FROM zs_web_friends WHERE u_low=? AND u_high=? AND status='pending' AND requester_id=?", [$lo, $hi, $myId]);
-                people_forget_request($o, $myId);
+                people_settle_request($o, $myId);
                 return $out + ['state'=>'none', 'message'=>t('fr_cancelled', $name)];
             case 'remove':
                 if ($state === 'friends') q("DELETE FROM zs_web_friends WHERE u_low=? AND u_high=? AND status='accepted'", [$lo, $hi]);
@@ -447,9 +467,9 @@ function soc_ago(int $t): string
 function social_script_data(): array
 {
     $keys = ['failed', 'confirm_cancel', 'rt_text', 'rt_name', 'rt_too_long', 'rt_too_many_lines', 'rt_t_link', 'rt_t_emoji', 'rt_link_ask',
-        'rt_link_addr', 'rt_link_ok', 'rt_link_bad', 'rt_loading', 'rt_preview_empty', 'rt_spoiler', 'rt_spoiler_show', 'rt_emoji_search', 'rt_emoji_none',
+        'rt_link_addr', 'rt_link_ok', 'rt_link_bad', 'rt_loading', 'rt_preview_empty', 'rt_spoiler_show', 'rt_emoji_search', 'rt_emoji_none',
         'rt_emoji_recent_none', 'rt_emoji_results', 'rt_emoji_tone', 'rt_emoji_close', 'rt_emoji_hold', 'rt_emoji_variants', 'rt_hints',
-        'cmt_reply_ph', 'cmt_send_reply', 'cmt_save', 'cmt_edit_reason', 'cmt_link_copied', 'cmt_fold', 'cmt_unfold', 'nt_unread', 'mod_open_count',
+        'cmt_reply_ph', 'cmt_send_reply', 'cmt_save', 'cmt_edit_reason', 'cmt_link_copied', 'cmt_fold', 'cmt_unfold', 'nt_unread', 'mod_open_count', 'panel_open_count',
         'pm_unread', 'soc_leave_title', 'soc_leave_text', 'soc_leave_go', 'pm_seen', 'pm_new_below', 'pm_undo_n', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
         'snd_test_unsupported', 'snd_test_missing',
         'crep_title_comment', 'crep_title_message', 'crep_why', 'crep_text', 'crep_text_ph', 'crep_seen_comment', 'crep_seen_message', 'crep_send', 'crep_pick',

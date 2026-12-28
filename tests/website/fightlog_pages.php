@@ -130,6 +130,7 @@ function client_rate_ok(string $what, int $limit, int $seconds): bool { return t
 function client_rate_refuse(int $seconds, bool $json = false): void { throw new RuntimeException('refused'); }
 function page_head(string $title, string $active = '', string $description = '', array $canonical = []): void { echo "<title>$title</title>"; }
 function page_foot(): void {}
+function more_text(string $text, string $label = ''): string { return "<details><summary>$label</summary>$text</details>"; }
 function head_tools(string $inner = ''): string { return '<span class="head-tools" data-head-tools>' . $inner . '</span>'; }
 function page_error(int $code, string $text): void { $GLOBALS['errors'][] = [$code, $text]; }
 $GLOBALS['db'] = $db;
@@ -240,6 +241,10 @@ $db->exec("INSERT INTO zs_fight_state (server_id, enabled, fights, bytes, oldest
 [$none, $after] = fl_list(6, 14, false, 0);
 same([], $none, 'no flamer kill in the newest window');
 same(12000 + 1 - FL_WINDOW, $after, 'the next page goes on below the window');
+// after a reset of the statistics nothing is left, but the numbers go on from where they were
+$db->exec("INSERT INTO zs_fight_state (server_id, enabled, fights, bytes, oldest_id, newest_id, lost, keep_days, limit_mb, reset_upto, updated_at) "
+    . "VALUES (8, 1, 0, 0, 0, 20000, 0, 365, 2048, 20000, '2026-12-15')");
+same([[], 0], fl_list(8, 14, false, 0), 'an empty log has no older fights');
 $walk = static function (int $weapon): array {
     $seen = [];
     $pages = 0;

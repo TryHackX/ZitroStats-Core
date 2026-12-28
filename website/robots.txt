@@ -27,6 +27,7 @@ Disallow: /*p=recent*map=
 Disallow: /*lang=
 Disallow: /*order=
 Disallow: /*sort=
+Disallow: /*tier=
 Disallow: /*dir=
 Disallow: /*status=
 Disallow: /*flag=

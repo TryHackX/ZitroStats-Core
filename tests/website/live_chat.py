@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -54,8 +55,8 @@ def main(base, database):
     saved = sql('save')
     failures = []
     sample = {'map': 'ctf_Ash', 'motion': 1, 'objects': [], 'players': [{'id': 1, 'name': 'Alice', 'status': 'pure'}],
-              'chat': [{'n': 1, 't': 1764700000, 'name': 'Alice', 'text': 'gg <b>wp</b>'},
-                       {'n': 2, 't': 1764700005, 'name': 'Bob', 'text': 'nice run', 'spec': 1}]}
+              'chat': [{'n': 1, 't': int(time.time()) - 60, 'name': 'Alice', 'text': 'gg <b>wp</b>'},
+                       {'n': 2, 't': int(time.time()) - 50, 'name': 'Bob', 'text': 'nice run', 'spec': 1}]}
     try:
         sql('put', json.dumps(sample))
         with sync_playwright() as pw:
@@ -103,10 +104,10 @@ def main(base, database):
             if narrow['grip']['shown'] or not narrow['lines'] or narrow['chat']['top'] < narrow['map']['bottom'] - 1:
                 failures.append(f'live panel: the chat is not under the map at 375 px: {narrow}')
             # a new line arrives once, the old ones are not repeated
-            sample['chat'].append({'n': 3, 't': 1764700010, 'name': 'Carl', 'text': 'third'})
+            sample['chat'].append({'n': 3, 't': int(time.time()), 'name': 'Carl', 'text': 'third'})
             sql('put', json.dumps(sample))
             page.locator('[data-live-chat] li').nth(2).filter(has_text='third').wait_for(timeout=8000)
-            sample['chat'] = [{'n': 1, 't': 1764700012, 'name': 'Alice', 'text': 'after restart'}]
+            sample['chat'] = [{'n': 1, 't': int(time.time()), 'name': 'Alice', 'text': 'after restart'}]
             sql('put', json.dumps(sample))
             lines.filter(has_text='after restart').wait_for(timeout=8000)
             assert lines.count() == 1

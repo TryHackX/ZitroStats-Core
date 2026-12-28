@@ -1,6 +1,7 @@
 <?php
 // ZitroStats website: copy this file to config.php and fill it in.
-// The library writes the statistics ([MySQL] Engine = mirror, [Climb] MySQLTables = 1); the website reads them, keeps
+// The library writes the statistics ([MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1, the
+// default; for Climb also [Climb] MySQLTables = 1); the website reads them, keeps
 // tables of its own (zs_web_*) and writes there what its admins and players ask the game for (see README.md).
 return [
     // the name in the title bar and the header
@@ -70,7 +71,7 @@ return [
     // the code page of the players' names in the demos (the game servers' Windows ANSI code page):
     // 1250 Central Europe, 1252 Western Europe, 1251 Cyrillic, 65001 UTF-8
     'demo_codepage' => 1250,
-    // the archives of the tab All maps (gigabytes) sent by tools/pack_server.py instead of PHP: its address, e.g.
+    // the ZIP archives of the page Map archive and of the rotations (gigabytes) sent by tools/pack_server.py instead of PHP: its address, e.g.
     // 'http://127.0.0.1:8093' (the site's .htaccess forwards /transfer/pack there; INSTALL.md shows its service).
     // '' = PHP sends the archives itself and holds a worker for each download
     'pack_server' => '',
@@ -97,4 +98,7 @@ return [
     // AntiFake, outside the web root (antifake.sample.php shows it; install.py web --antifake-file writes it). Only the
     // panel's code reads it; without it the panel says AntiFake is not connected.
     // 'antifake_file' => '/etc/zitrostats/antifake.php',
+    // The page Privacy policy tells of AntiFake (names, IP addresses, computers) when antifake_file is set or the panel holds its
+    // data. true: also for game servers that have AntiFake without the panel; false: never.
+    // 'privacy_antifake' => true,
 ];

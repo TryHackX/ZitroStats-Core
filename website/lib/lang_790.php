@@ -11,6 +11,7 @@ function lang_words_790(): array
         'times_sec_tip' => 'Show a time in seconds in a tooltip (5:00.322 is 300.322 s)',
         'times_saved' => 'The settings of times are saved.',
         'names_all' => 'Every name (%s)',
+        'names_most' => 'The %s names used longest',
         'names_none' => 'No name of this player is saved.',
     ];
     $pl = [
@@ -19,6 +20,7 @@ function lang_words_790(): array
         'times_sec_tip' => 'Pokazuj czas w sekundach w podpowiedzi (5:00.322 to 300.322 s)',
         'times_saved' => 'Zapisano ustawienia czasów.',
         'names_all' => 'Wszystkie nicki (%s)',
+        'names_most' => '%s najdłużej używanych nicków',
         'names_none' => 'Nie zapisano żadnego nicku tego gracza.',
     ];
     return ['en' => $en, 'pl' => $pl];

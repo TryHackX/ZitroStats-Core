@@ -333,11 +333,15 @@ function allmaps_size_text(int $bytes): string
     return $bytes < 1048576 ? number_format($bytes / 1024, 1, $point, '') . ' KiB' : number_format($bytes / 1048576, 1, $point, '') . ' MiB';
 }
 
-// the map file of a map of the rotation, read from the rotation's archive (null when it is not there)
+// the map file of a map of the rotation: from the game folder, else from the archive of the game host (lib/rotation.php
+// rotation_archive); null when neither has it
 function pms_rotation_bytes(int $sid, array $row): ?string
 {
-    $dir = rotation_dir($sid);
-    if (!$dir || !class_exists('ZipArchive') || !is_string($row['name'] ?? null)) return null;
+    if (!is_string($row['name'] ?? null)) return null;
+    $file = rotation_map_file($sid, $row);
+    if ($file !== null && @filesize($file) <= PMS_MAX_BYTES && ($data = (string) @file_get_contents($file)) !== '') return $data;
+    $archive = rotation_archive($sid);
+    if ($archive === null || !class_exists('ZipArchive')) return null;
     $want = strtolower('maps/' . $row['name'] . '.pms');
     $member = null;
     foreach ((array) ($row['members'] ?? []) as $m) {
@@ -348,7 +352,7 @@ function pms_rotation_bytes(int $sid, array $row): ?string
     }
     if ($member === null) return null;
     $zip = new ZipArchive();
-    if ($zip->open($dir . '/rotation.zip', ZipArchive::RDONLY) !== true) return null;
+    if ($zip->open($archive, ZipArchive::RDONLY) !== true) return null;
     try {
         $st = $zip->statName($member);
         if (!$st || $st['size'] <= 0 || $st['size'] > PMS_MAX_BYTES) return null;

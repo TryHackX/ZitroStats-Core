@@ -58,12 +58,13 @@ function preview_send_png(string $file): bool
 // version of the archive
 function preview_members_key(int $sid, string $map, string $revision): string
 {
-    return 'zitrostats.preview.' . hash('sha256', serialize([ZS_ROOT, $sid, $map, $revision]));
+    return 'zitrostats.previewfiles.' . hash('sha256', serialize([ZS_ROOT, $sid, $map, $revision]));
 }
 
 // Only entries referenced by the selected map can be rendered. A staged package
 // is private even when its map has the same name as a map in the public rotation.
-function preview_asset(string $kind, string $map, array $members, array $hashes, ?string $archive, ?string $revision, bool $private): void
+// $installed: the files of the public map are the ones in the game folder, not in $archive.
+function preview_asset(string $kind, string $map, array $members, array $hashes, ?string $archive, ?string $revision, bool $private, bool $installed): void
 {
     $folders = ['pms'=>'maps','scenery'=>'scenery-gfx','texture'=>'textures','edge'=>'textures/edges'];
     $name = $kind === 'pms' ? $map.'.pms' : get_str('name',120);
@@ -75,43 +76,53 @@ function preview_asset(string $kind, string $map, array $members, array $hashes,
         $entry = $known[strtolower($prefix.$choice)] ?? null;
         if ($entry === null) continue;
         $hash = $hashes[$entry]['sha256'] ?? null;
-        if ($archive && is_file($archive) && (!$private || $hash !== null) && class_exists('ZipArchive')) {
+        $limit = $kind === 'pms' ? 8*1048576 : 16*1048576;
+        $data = false;
+        if ($installed) {
+            $file = rotation_member_file(server_id(),$entry);
+            if ($file !== null && @filesize($file) <= $limit) $data = @file_get_contents($file);
+        } elseif ($archive && is_file($archive) && (!$private || $hash !== null) && class_exists('ZipArchive')) {
             $zip = new ZipArchive();
             if ($zip->open($archive,ZipArchive::RDONLY) === true) {
                 try {
                     if ($revision !== null && $zip->getArchiveComment() !== $revision) { preview_missing(503); return; }
-                    // 7.17.1: a file of a package under review is read from its own place in the ZIP (its review keeps
-                    // it as 'zip' when the game host installs it elsewhere: tools/map_assets.py package_path)
+                    // a file of a package under review is read from its own place in the ZIP (its review keeps it
+                    // as 'zip' when the game host installs it elsewhere: tools/map_assets.py package_path)
                     $stat = $zip->statName(is_string($hashes[$entry]['zip'] ?? null) ? $hashes[$entry]['zip'] : $entry);
-                    $limit = $kind === 'pms' ? 8*1048576 : 16*1048576;
                     if ($stat && $stat['size'] > 0 && $stat['size'] <= $limit) {
                         $data = $zip->getFromIndex($stat['index'],$stat['size']);
-                        if ($data !== false && strlen($data) === $stat['size'] && ($hash === null || hash_equals($hash,hash('sha256',$data)))) {
-                            $ext = strtolower(pathinfo($entry,PATHINFO_EXTENSION));
-                            if (get_str('png',1)==='1' && preview_png($data,$ext)) return;
-                            $types = ['png'=>'image/png','bmp'=>'image/bmp','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','gif'=>'image/gif'];
-                            header('Content-Type: '.($types[$ext] ?? 'application/octet-stream'));
-                            header('Content-Length: '.strlen($data));
-                            if ($_SERVER['REQUEST_METHOD'] !== 'HEAD') echo $data;
-                            return;
-                        }
+                        if ($data !== false && (strlen($data) !== $stat['size'] || ($hash !== null && !hash_equals($hash,hash('sha256',$data))))) $data = false;
                     }
                 } finally { $zip->close(); }
             }
         }
+        if ($data !== false && $data !== '') {
+            $ext = strtolower(pathinfo($entry,PATHINFO_EXTENSION));
+            if (get_str('png',1)==='1') {
+                if (preview_png($data,$ext)) return;
+                // the file as it is, for now: the browser must not keep it as the picture of this address
+                header_remove('ETag');
+                header('Cache-Control: no-store');
+            }
+            $types = ['png'=>'image/png','bmp'=>'image/bmp','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','gif'=>'image/gif'];
+            header('Content-Type: '.($types[$ext] ?? 'application/octet-stream'));
+            header('Content-Length: '.strlen($data));
+            if ($_SERVER['REQUEST_METHOD'] !== 'HEAD') echo $data;
+            return;
+        }
         if (!$private) continue; // An unrelated installation can have a map or texture of the same name.
-        $installed = asset_find($kind,basename($entry));
-        if ($installed && (!$hash || hash_equals($hash,hash_file('sha256',$installed)))) {
-            asset_send($installed,get_str('png',1)==='1',$private);
+        $file = asset_find($kind,basename($entry));
+        if ($file && (!$hash || hash_equals($hash,hash_file('sha256',$file)))) {
+            asset_send($file,get_str('png',1)==='1',$private);
             return;
         }
     }
     // 7.17.2: the default texture and edge of the game, which the viewer shows in place of a missing one
     // (assets/replay.js), come from the server: the game's own files, the same for every map
     if (in_array($kind,['texture','edge'],true) && strcasecmp($name,'default.bmp') === 0) {
-        $installed = asset_find($kind,'default.bmp');
-        if ($installed !== null) {
-            asset_send($installed,get_str('png',1)==='1',$private);
+        $file = asset_find($kind,'default.bmp');
+        if ($file !== null) {
+            asset_send($file,get_str('png',1)==='1',$private);
             return;
         }
     }
@@ -133,6 +144,7 @@ function page_preview(): void
     $sid = server_id();
     $dir = rotation_dir($sid);
     $private = isset($_GET['review']);
+    $installed = false;
     $params = ['p'=>'preview','s'=>$sid,'map'=>$map];
     $members = $hashes = [];
     $archive = $revision = $thumbnail = null;
@@ -157,7 +169,7 @@ function page_preview(): void
         $apcu = function_exists('apcu_enabled') && apcu_enabled();
         $cached = $apcu && $version !== '' ? apcu_fetch(preview_members_key($sid, $map, $version)) : false;
         if (is_array($cached) && get_str('kind',16) !== '') {
-            $members = $cached;
+            [$members,$installed] = $cached;
             $revision = $version;
         } else {
             $catalog = rotation_catalog($sid);
@@ -166,11 +178,12 @@ function page_preview(): void
                 $members = $row['members'] ?? [];
                 $thumbnail = $row['thumb'] ?? null;
                 $revision = $catalog['archive_id'];
+                $installed = rotation_map_file($sid,$row) !== null;
                 break;
             }
             if ($version !== '' && $revision !== $version) { http_response_code(409); return; }
             if ($apcu && $members && $revision && count($members) <= 1024) {
-                apcu_store(preview_members_key($sid, $map, (string) $revision), $members, 600);
+                apcu_store(preview_members_key($sid, $map, (string) $revision), [$members,$installed], 600);
             }
         }
         if ($members && $dir) {
@@ -192,7 +205,8 @@ function page_preview(): void
     }
     if ($kind !== '' && !$private && $revision !== null && get_str('v',64) === $revision) {
         // a file of a public map in a given archive never changes: the browser keeps it and asks nothing
-        $etag = '"p' . substr(hash('sha256', serialize([$sid, $revision, $map, $kind, get_str('name',120), get_str('png',1)])), 0, 32) . '"';
+        $etag = '"' . (get_str('png',1) === '1' ? 'q' : 'p')
+            . substr(hash('sha256', serialize([$sid, $revision, $map, $kind, get_str('name',120), get_str('png',1)])), 0, 32) . '"';
         header('ETag: ' . $etag);
         header('Cache-Control: public, max-age=31536000, immutable');
         if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) { http_response_code(304); return; }
@@ -200,7 +214,7 @@ function page_preview(): void
         header('Cache-Control: private, no-store');
     }
     if ($kind !== '') {
-        preview_asset($kind,$map,$members,$hashes,$archive,$revision,$private);
+        preview_asset($kind,$map,$members,$hashes,$archive,$revision,$private,$installed);
         return;
     }
     if ($members) $sources = ['pms'=>url($params+['kind'=>'pms']),'assets'=>url($params)];

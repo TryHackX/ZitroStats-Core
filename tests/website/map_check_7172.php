@@ -47,7 +47,7 @@ check(str_contains($attrs[0]['rotation'], 'data-missing') && str_contains($attrs
 check(str_contains($attrs[0]['skip'], 'checked') && !str_contains($attrs[0]['rotation'], 'checked'), 'it starts as left out');
 check(str_contains($attrs[1]['rotation'], 'disabled') && str_contains($attrs[1]['files'], 'disabled'), 'a map with a conflicting file still cannot go in');
 check(str_contains($attrs[2]['rotation'], 'checked') && !str_contains($attrs[2]['rotation'], 'data-missing'), 'a whole map starts in the rotation');
-check(str_contains($html, 'name="confirm_missing" data-missing-confirm') && str_contains($html, 'Zainstaluj wybrane mapy bez brakujących plików'),
+check(str_contains($html, 'name="confirm_missing" data-confirms="data-missing"') && str_contains($html, 'Zainstaluj wybrane mapy bez brakujących plików'),
     'the confirmation stands under the maps');
 check(str_contains($html, 'Możesz zainstalować mapę bez nich') && str_contains($html, 'textures/grass.bmp'), 'the map says what is missing and what can be done');
 check(substr_count($html, 'has-problem') === 1 && substr_count($html, 'has-missing') === 1, 'only the map that cannot go in is dimmed');

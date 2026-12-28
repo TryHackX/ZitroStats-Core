@@ -12,8 +12,6 @@ const LIST_NOTE_MAX = 300;
 const LIST_ZIP_MAX = 134217728;
 const LISTS_PER_PAGE = 24;
 const LIST_MAPS_PER_PAGE = 50;
-// the maps ticked on "All maps" going into a list at once: at most this many in one request
-const LIST_MANY_MAX = 500;
 // the maps of a card's picture: four tiles, the next ones shown in turn by app.js
 const LIST_COVER_MAPS = 12;
 
@@ -71,6 +69,7 @@ function list_moderatable(array $l): bool
 {
     if (!community_can_moderate() || list_own($l)) return false;
     if (is_admin()) return true;
+    if (list_official($l)) return false;
     return (string) val('SELECT role FROM zs_web_members WHERE owner=UNHEX(?)', [(string) $l['owner_hex']]) !== 'moderator';
 }
 
@@ -80,9 +79,49 @@ function list_public(array $l): bool
     return $l['visibility'] === 'public' && $l['state'] === 'ok';
 }
 
+// A list of the server itself: a public one that an admin marked (tools/community.sql: official) or chose for the page
+// "Start here". The name of the server stands for its author, and every admin may change it as its owner may.
+function list_official(array $l): bool
+{
+    return ($l['visibility'] ?? '') === 'public' && (!empty($l['official']) || (int) $l['id'] === (int) community_set('start_list'));
+}
+
+// the same of a row l in SQL, and its column for list_official: 0 while the database does not have it
+function list_official_sql(): string
+{
+    return "(l.visibility='public' AND (" . (has_column('zs_web_lists', 'official') ? 'l.official=1 OR ' : '') . 'l.id=' . (int) community_set('start_list') . '))';
+}
+
+function list_official_column(): string
+{
+    return has_column('zs_web_lists', 'official') ? 'l.official' : '0 AS official';
+}
+
+function list_official_badge(): string
+{
+    return '<span class="badge ok">' . h(t('ml_official')) . '</span>';
+}
+
+function list_editable(array $l): bool
+{
+    return list_own($l) || (is_admin() && list_official($l));
+}
+
+// In whose name a change of the list $id is made: the signed-in member ($viewer), or the owner of a list of the server that
+// an admin changes ('admin': the block and the limits of the owner are not the admin's). Null: nobody's.
+function list_changer(?array $viewer, int $id): ?array
+{
+    $l = is_admin() ? list_row($id) : null;
+    return $l !== null && list_official($l) && !list_own($l) ? ['owner'=>strtolower((string) $l['owner_hex']), 'admin'=>true] : $viewer;
+}
+
 // The author of a list for the pages: [name, link to the profile or ''].
 function list_author(array $r): array
 {
+    if (list_official($r)) {
+        $sid = (int) $r['server_id'];
+        return [(string) (registered_servers()[$sid]['name'] ?? '#' . $sid), url(['s'=>$sid])];
+    }
     $name = trim((string) ($r['display'] ?? ''));
     $sid = (int) ($r['home_sid'] ?? 0);
     $pid = (int) ($r['home_pid'] ?? 0);
@@ -115,12 +154,32 @@ function list_url(array $l, array $more = []): string
     return url(['s'=>(int) $l['server_id'], 'p'=>'list', 'id'=>(int) $l['id']] + $more);
 }
 
+// The start of a change: the row of the member locked, its block and its limits, and the change counted for them. None of it
+// for an admin who changes a list of the server (list_changer).
+function list_lock_member(array $viewer): array
+{
+    return isset($viewer['admin']) ? [] : community_lock_member($viewer);
+}
+
+function list_allowed(array $viewer, array $member, string $network): void
+{
+    if (isset($viewer['admin'])) return;
+    community_blocked($member, 'fav');
+    community_limits($viewer['owner'], $network, 'fav');
+}
+
+function list_counted(array $viewer, string $network): void
+{
+    if (!isset($viewer['admin'])) community_event($viewer['owner'], $network, 'fav');
+}
+
 // The members and their lists change in one order: the member's row (community_lock_member), then the list.
 function list_lock_own(array $viewer, int $id): array
 {
     $l = row('SELECT l.*, HEX(l.owner) AS owner_hex FROM zs_web_lists l WHERE l.id=? AND l.owner=UNHEX(?) FOR UPDATE', [$id, $viewer['owner']]);
-    // a list of another server than the form's: as if it did not exist (the map would belong to another server)
-    if ($l === null || (int) $l['server_id'] !== server_id()) throw new CommunityRefusal(404, t('ml_gone'));
+    // a list of another server than the form's: as if it did not exist (the map would belong to another server); so is one
+    // that stopped being the server's before an admin changed it
+    if ($l === null || (int) $l['server_id'] !== server_id() || (isset($viewer['admin']) && !list_official($l))) throw new CommunityRefusal(404, t('ml_gone'));
     return $l;
 }
 
@@ -187,7 +246,8 @@ function list_create(array $viewer, string $title, bool $public, string $map = '
 // lists on the server, the lists of a day and the title checked first. Returns its id.
 function list_insert(array $viewer, array $s, int $sid, string $title, bool $public): int
 {
-    if ((int) val('SELECT COUNT(*) FROM zs_web_lists WHERE owner=UNHEX(?) AND server_id=?', [$viewer['owner'], $sid]) >= $s['lists_max']) {
+    // (a list that became the server's takes no place of its maker)
+    if ((int) val('SELECT COUNT(*) FROM zs_web_lists l WHERE l.owner=UNHEX(?) AND l.server_id=? AND NOT ' . list_official_sql(), [$viewer['owner'], $sid]) >= $s['lists_max']) {
         throw new CommunityRefusal(422, t('ml_full_lists', fmt_num($s['lists_max'])));
     }
     // the lists of a day counted by their creation (zs_web_member_events knows only ratings and hearts); the ones
@@ -223,6 +283,13 @@ function lists_made(string $owner, bool $add = false): array
     return [(int) $v[0], (int) $v[1]];
 }
 
+// The time the first of $n new maps of the list gets: a list is read in the order of these times (by the game too), so each
+// map gets a second of its own after the last one there. They lie before now; only right after other maps they run ahead of it
+function list_next_time(int $id, int $n = 1): int
+{
+    return max((int) val('SELECT MAX(created) FROM zs_web_list_items WHERE list_id=?', [$id]) + 1, time() - $n + 1);
+}
+
 // A map into a list of the signed-in member, or out of it: ['on', 'items', 'message']. Taking a map out needs no
 // map on the server (a map removed since stays removable) and is allowed to a blocked member, as with hearts.
 function list_toggle(array $viewer, int $id, string $map, bool $add): array
@@ -237,17 +304,16 @@ function list_toggle(array $viewer, int $id, string $map, bool $add): array
     $target = mb_strtolower($name, 'UTF-8');
     $network = community_network();
     return community_atomic(static function () use ($viewer, $s, $id, $name, $target, $add, $network) {
-        $m = community_lock_member($viewer);
+        $m = list_lock_member($viewer);
         $l = list_lock_own($viewer, $id);
         $has = (bool) val('SELECT 1 FROM zs_web_list_items WHERE list_id=? AND target=?', [$id, $target]);
         if ($add && !$has) {
-            community_blocked($m, 'fav');
-            community_limits($viewer['owner'], $network, 'fav');
+            list_allowed($viewer, $m, $network);
             if ((int) $l['items'] >= $s['list_items_max']) throw new CommunityRefusal(422, t('ml_full_items', fmt_num($s['list_items_max'])));
-            q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES (?, ?, ?, ?)', [$id, $target, mb_substr($name, 0, 120), time()]);
+            q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES (?, ?, ?, ?)', [$id, $target, mb_substr($name, 0, 120), list_next_time($id)]);
             list_recount($id, true);
-            community_event($viewer['owner'], $network, 'fav');
-            // 7.8.0: a map put on a public list: its sender hears of it (lib/notify_events.php)
+            list_counted($viewer, $network);
+            // a map put on a public list: its sender hears of it (lib/notify_events.php)
             if (list_public($l) && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], (int) $l['server_id'], $id, (string) $l['title'], [$name]);
         } elseif (!$add && $has) {
             q('DELETE FROM zs_web_list_items WHERE list_id=? AND target=?', [$id, $target]);
@@ -258,55 +324,39 @@ function list_toggle(array $viewer, int $id, string $map, bool $add): array
     });
 }
 
-// The server's names of many maps, as community_map_name finds one (the statistics, the rotation, the files of
-// "All maps"): [lower-case name => name]. A name the server does not know is left out.
-function lists_map_names(int $sid, array $maps): array
+// Every map a list of the server may hold, as community_map_name finds one (the statistics, the rotation, the files of
+// "All maps"): [lower-case name => name]
+function lists_known_maps(int $sid): array
 {
-    $want = [];
-    foreach ($maps as $m) {
-        if (is_string($m) && $m !== '' && mb_check_encoding($m, 'UTF-8') && mb_strlen($m) <= 120) $want[mb_strtolower($m, 'UTF-8')] = $m;
+    $known = [];
+    foreach (['zs_maps'=>'name', 'zs_climb_maps'=>'map_name'] as $table=>$column) {
+        foreach (has_table($table) ? rows("SELECT $column AS name FROM $table WHERE server_id=?", [$sid]) : [] as $r) $known[mb_strtolower((string) $r['name'], 'UTF-8')] = (string) $r['name'];
     }
-    $out = [];
-    foreach (array_chunk(array_map('strval', array_values($want)), 200) as $chunk) {
-        foreach (registered_map_names($sid, $chunk) as $low => $name) $out[mb_strtolower((string) $low, 'UTF-8')] = (string) $name;
-    }
-    $left = array_diff_key($want, $out);
     try {
-        if ($left) {
-            foreach (rotation_catalog($sid)['rows'] ?? [] as $row) {
-                if (!is_array($row) || !is_string($row['name'] ?? null)) continue;
-                $low = mb_strtolower($row['name'], 'UTF-8');
-                if (!isset($left[$low])) continue;
-                $out[$low] = $row['name'];
-                unset($left[$low]);
-            }
-        }
-        if ($left && allmaps_visible($sid)) {
-            foreach (allmaps_index($sid)['names'] as $name) {
-                $low = mb_strtolower((string) $name, 'UTF-8');
-                if (!isset($left[$low])) continue;
-                $out[$low] = (string) $name;
-                unset($left[$low]);
-            }
-        }
+        foreach (rotation_index($sid)['maps'] as $low => [$name]) $known[$low] ??= $name;
+        foreach (allmaps_visible($sid) ? allmaps_index($sid)['names'] : [] as $name) $known[mb_strtolower((string) $name, 'UTF-8')] ??= (string) $name;
     } catch (Throwable $e) {
         error_log('ZitroStats website: names of the maps of a list: ' . $e->getMessage());
     }
-    return $out;
+    return $known;
 }
 
-// 7.5.0: the maps ticked on "All maps" into one list of the member, or into a new one ($id 0: $title names it):
-// ['id', 'url', 'added', 'items', 'message']. One change for the limits and one transaction; the maps the list has
-// already stay as they are, the ones over its room are left out, and the message counts both.
-function list_add_many(array $viewer, int $id, array $maps, string $title = '', bool $public = false): array
+// Many maps (ticked on "All maps", pasted: list_add_names) into one list of the member, in their order, or into a new one
+// ($id 0: $title names it): ['id', 'url', 'added', 'items', 'message']. One change for the limits and one transaction; the maps
+// the list has already stay as they are, the ones over its room are left out. The message names those and, with $unknown, what
+// the server does not have.
+function list_add_many(array $viewer, int $id, array $maps, string $title = '', bool $public = false, array $unknown = []): array
 {
     lists_need_on();
     $s = community_settings();
     $sid = server_id();
-    $maps = array_values(array_filter($maps, 'is_string'));
-    if (count($maps) > LIST_MANY_MAX) throw new CommunityRefusal(422, t('ml_many_max', fmt_num(LIST_MANY_MAX)));
-    $asked = count(array_unique(array_map(static fn(string $m): string => mb_strtolower($m, 'UTF-8'), $maps)));
-    $names = lists_map_names($sid, $maps);
+    $known = lists_known_maps($sid);
+    $names = [];
+    foreach (array_filter($maps, 'is_string') as $map) {
+        $low = mb_strtolower($map, 'UTF-8');
+        if (isset($known[$low])) $names[$low] = $known[$low];
+        else $unknown[] = $map;
+    }
     if (!$names) throw new CommunityRefusal(404, t('ml_many_none'));
     $new = $id === 0;
     if ($new) {
@@ -315,9 +365,7 @@ function list_add_many(array $viewer, int $id, array $maps, string $title = '', 
     }
     $network = community_network();
     $r = community_atomic(static function () use ($viewer, $s, $sid, $id, $new, $title, $public, $names, $network) {
-        $m = community_lock_member($viewer);
-        community_blocked($m, 'fav');
-        community_limits($viewer['owner'], $network, 'fav');
+        list_allowed($viewer, list_lock_member($viewer), $network);
         if ($new) {
             $id = list_insert($viewer, $s, $sid, $title, $public);
             $open = $public;
@@ -331,30 +379,28 @@ function list_add_many(array $viewer, int $id, array $maps, string $title = '', 
         $fresh = array_diff_key($names, $have);
         $room = max(0, (int) $s['list_items_max'] - count($have));
         $add = array_slice($fresh, 0, $room, true);
-        $now = time();
-        foreach (array_chunk($add, 100, true) as $chunk) {
+        $at = list_next_time($id, count($add));
+        foreach (array_chunk($add, 500, true) as $chunk) {
             $values = [];
             $args = [];
             foreach ($chunk as $low => $name) {
                 $values[] = '(?, ?, ?, ?)';
-                array_push($args, $id, (string) $low, mb_substr((string) $name, 0, 120), $now);
+                array_push($args, $id, (string) $low, mb_substr((string) $name, 0, 120), $at++);
             }
             q('INSERT IGNORE INTO zs_web_list_items (list_id, target, name, created) VALUES ' . implode(', ', $values), $args);
         }
         if ($add) list_recount($id, true);
-        if ($add || $new) community_event($viewer['owner'], $network, 'fav');
-        // 7.8.0: maps put on a public list: their senders hear of it, one notification each (lib/notify_events.php)
+        if ($add || $new) list_counted($viewer, $network);
+        // maps put on a public list: their senders hear of it, one notification each (lib/notify_events.php)
         if ($add && $open && function_exists('list_maps_tell')) list_maps_tell($viewer['owner'], $sid, $id, $title, array_values($add));
-        return ['id'=>$id, 'title'=>$title, 'added'=>count($add), 'had'=>count($names) - count($fresh), 'over'=>count($fresh) - count($add),
+        return ['id'=>$id, 'title'=>$title, 'added'=>count($add), 'had'=>count($names) - count($fresh), 'over'=>array_values(array_slice($fresh, count($add))),
             'items'=>(int) val('SELECT items FROM zs_web_lists WHERE id=?', [$id])];
     });
     if ($new) lists_made($viewer['owner'], true);
-    $parts = [];
-    if ($r['had'] > 0) $parts[] = t('ml_many_had', fmt_num($r['had']));
-    if ($r['over'] > 0) $parts[] = t('ml_many_over', fmt_num($r['over']), fmt_num((int) $s['list_items_max']));
-    if ($asked > count($names)) $parts[] = t('ml_many_unknown', fmt_num($asked - count($names)));
-    $message = t('ml_many_done', $r['title'], fmt_num($r['added']));
-    if ($parts) $message = rtrim($message, '.') . ' (' . implode(', ', $parts) . ').';
+    $message = t($new ? 'ml_many_made' : 'ml_many_done', $r['title'], count_label($r['added'], 'map', 'maps', 'mapa', 'mapy', 'map'));
+    if ($r['had'] > 0) $message .= ' ' . t('ml_many_had', fmt_num($r['had']));
+    if ($r['over']) $message .= ' ' . t('ml_many_over', fmt_num((int) $s['list_items_max']), fmt_num(count($r['over'])), list_names_line($r['over']));
+    if ($unknown) $message .= ' ' . t('ml_many_unknown', list_names_line($unknown));
     return ['id'=>$r['id'], 'url'=>list_url(['server_id'=>$sid, 'id'=>$r['id']]), 'added'=>$r['added'], 'items'=>$r['items'], 'message'=>$message];
 }
 
@@ -380,11 +426,15 @@ function list_pin(array $viewer, int $id, bool $on): array
                 }
                 q('INSERT IGNORE INTO zs_web_list_pins (owner, list_id, created) VALUES (UNHEX(?), ?, ?)', [$viewer['owner'], $id, time()]);
                 community_event($viewer['owner'], $network, 'fav');
-                // 7.8.0: another member's list among the favourites: its owner hears of it, not who (lib/notify_events.php)
+                // another member's list among the favourites: its owner hears of it, not who (lib/notify_events.php)
                 if (!$own && function_exists('fav_list_tell')) fav_list_tell($viewer['owner'], $l);
             }
         } else {
+            $made = val('SELECT created FROM zs_web_list_pins WHERE owner=UNHEX(?) AND list_id=?', [$viewer['owner'], $id]);
             q('DELETE FROM zs_web_list_pins WHERE owner=UNHEX(?) AND list_id=?', [$viewer['owner'], $id]);
+            if ($made !== null && !$own && function_exists('notify_uncount')) {
+                notify_uncount([(string) $l['owner_hex']], 'fav_list', (int) $l['server_id'], (string) $id, (int) $made);
+            }
         }
         list_recount($id, false);
         // 7.5.0: another member's list goes to the favourites (a heart), one's own list is pinned (first in the dialog
@@ -411,19 +461,22 @@ function list_edit(array $viewer, int $id, string $title, string $note, ?bool $p
     if ($title === '') throw new CommunityRefusal(422, t('ml_title_empty'));
     $network = community_network();
     return community_atomic(static function () use ($viewer, $id, $title, $note, $public, $network) {
-        $m = community_lock_member($viewer);
+        $m = list_lock_member($viewer);
         $l = list_lock_own($viewer, $id);
+        // who sees the list stays its owner's choice
+        if (isset($viewer['admin'])) $public = null;
         $renamed = $title !== (string) $l['title'] || $note !== (string) $l['note'];
         $visibility = $public === null ? (string) $l['visibility'] : ($public ? 'public' : 'private');
         $published = $visibility === 'public' && $l['visibility'] !== 'public';
-        if ($renamed || $published) {
-            community_blocked($m, 'fav');
-            community_limits($viewer['owner'], $network, 'fav');
-        }
+        $saved = ['message'=>t($l['state'] === 'hidden' && $visibility === 'public' ? 'ml_saved_hidden' : 'ml_saved', $title)];
+        // saved as it was: the list keeps its date and its place among the lists changed last
+        if (!$renamed && $visibility === $l['visibility']) return $saved;
+        if ($renamed || $published) list_allowed($viewer, $m, $network);
         if ($renamed && list_title_taken($viewer['owner'], (int) $l['server_id'], $title, $id)) throw new CommunityRefusal(409, t('ml_title_taken'));
-        q('UPDATE zs_web_lists SET title=?, note=?, visibility=?, updated=? WHERE id=?', [$title, $note, $visibility, time(), $id]);
-        if ($renamed || $published) community_event($viewer['owner'], $network, 'fav');
-        return ['message'=>t($l['state'] === 'hidden' && $visibility === 'public' ? 'ml_saved_hidden' : 'ml_saved', $title)];
+        // (a list taken back to private is the server's no more: public again, it needs the admin's mark again)
+        q('UPDATE zs_web_lists SET title=?, note=?, visibility=?, updated=?' . ($visibility === 'private' && !empty($l['official']) ? ', official=0' : '') . ' WHERE id=?', [$title, $note, $visibility, time(), $id]);
+        if ($renamed || $published) list_counted($viewer, $network);
+        return $saved;
     });
 }
 
@@ -507,14 +560,29 @@ function list_hit(array $l, string $kind): void
 
 // ---------------- reading ----------------
 
-// The member's lists of a server for the dialog: has the map, pinned first, then the latest changed.
+// The member's lists of a server for the dialog: has the map, pinned first, then the latest changed; for an admin the
+// server's lists of others after them.
 function lists_pick_rows(string $owner, int $sid, string $map): array
 {
-    return rows('SELECT l.id, l.title, l.visibility, l.state, l.items,
+    return rows('SELECT l.id, l.title, l.visibility, l.state, l.items, ' . list_official_column() . ', l.owner=UNHEX(?) AS own,
         EXISTS(SELECT 1 FROM zs_web_list_items i WHERE i.list_id=l.id AND i.target=?) AS has_map,
         EXISTS(SELECT 1 FROM zs_web_list_pins p WHERE p.owner=l.owner AND p.list_id=l.id) AS pinned
-        FROM zs_web_lists l WHERE l.owner=UNHEX(?) AND l.server_id=? ORDER BY pinned DESC, l.updated DESC, l.id DESC LIMIT 500',
-        [mb_strtolower($map, 'UTF-8'), $owner, $sid]);
+        FROM zs_web_lists l WHERE l.server_id=? AND (l.owner=UNHEX(?)' . (is_admin() ? ' OR ' . list_official_sql() : '') . ')
+        ORDER BY own DESC, pinned DESC, l.updated DESC, l.id DESC LIMIT 500', [$owner, mb_strtolower($map, 'UTF-8'), $sid, $owner]);
+}
+
+// another list fits into the places of the member on the server, $rows of lists_pick_rows
+function lists_have_room(array $rows): bool
+{
+    return count(array_filter($rows, static fn(array $r): bool => $r['own'] && !list_official($r))) < community_settings()['lists_max'];
+}
+
+// the badge of a list in the dialog
+function lists_pick_badge(array $r): string
+{
+    if ($r['state'] === 'hidden') return '<span class="badge bad">' . h(t('ml_hidden')) . '</span>';
+    if (list_official($r)) return list_official_badge();
+    return $r['visibility'] === 'public' ? '<span class="badge info">' . h(t('ml_public')) . '</span>' : '';
 }
 
 // How many public lists keep the map (the line of the map's page).
@@ -547,10 +615,12 @@ function lists_find(array $o): array
         }
         $where[] = "l.visibility='public' AND l.state='ok'";
     }
+    // the lists of the servers are nobody's: their makers are found by no search and they come first in the directory
+    $official = list_official_sql();
     $q = trim((string) ($o['q'] ?? ''));
     if ($q !== '') {
         $like = community_like($q);
-        $where[] = '(l.title LIKE ? OR m.display LIKE ?)';
+        $where[] = "(l.title LIKE ? OR (m.display LIKE ? AND NOT $official))";
         array_push($args, $like, $like);
     }
     if (($o['map'] ?? '') !== '') {
@@ -558,7 +628,7 @@ function lists_find(array $o): array
         $args[] = mb_strtolower((string) $o['map'], 'UTF-8');
     }
     if ((int) ($o['by'] ?? 0) > 0) {
-        $where[] = 'm.id=?';
+        $where[] = "m.id=? AND NOT $official";
         $args[] = (int) $o['by'];
     }
     // 7.5.0: the lowest average in steps (6 = 3 stars), from RATING_LEAST ratings
@@ -582,9 +652,10 @@ function lists_find(array $o): array
         'views' => 'l.views DESC, l.pins DESC, l.id DESC',
         default => 'l.pins DESC, l.items DESC, l.updated DESC, l.id DESC',
     };
+    if (($o['mine'] ?? '') === '' && ($o['pinned'] ?? '') === '') $order = "$official DESC, $order";
     $per = max(1, (int) ($o['per'] ?? LISTS_PER_PAGE));
     $off = max(0, ((int) ($o['page'] ?? 1) - 1) * $per);
-    $list = rows('SELECT l.id, l.server_id, l.title, l.note, l.visibility, l.state, l.hidden_reason, l.items, l.pins, l.created, l.updated,
+    $list = rows('SELECT l.id, l.server_id, l.title, l.note, l.visibility, l.state, l.hidden_reason, l.items, l.pins, l.created, l.updated, ' . list_official_column() . ',
         ' . ($scored ? 'l.score_sum, l.score_n, l.views, l.downloads' : '0 AS score_sum, 0 AS score_n, 0 AS views, 0 AS downloads') . ',
         HEX(l.owner) AS owner_hex, m.id AS mid, m.display, m.home_sid, m.home_pid,
         (SELECT i.name FROM zs_web_list_items i WHERE i.list_id=l.id ORDER BY i.created, i.target LIMIT 1) AS first_map'
@@ -606,7 +677,7 @@ function lists_best_order(): string
 // The pins of the member on others' lists, the latest first (a list no longer public shows as unavailable).
 function lists_pinned_by(string $owner, int $limit = 200): array
 {
-    $list = rows('SELECT l.id, l.server_id, l.title, l.visibility, l.state, l.items, l.pins, l.updated, HEX(l.owner) AS owner_hex,
+    $list = rows('SELECT l.id, l.server_id, l.title, l.visibility, l.state, l.items, l.pins, l.updated, ' . list_official_column() . ', HEX(l.owner) AS owner_hex,
         m.id AS mid, m.display, m.home_sid, m.home_pid, p.created AS pinned_at,
         (SELECT i.name FROM zs_web_list_items i WHERE i.list_id=l.id ORDER BY i.created, i.target LIMIT 1) AS first_map
         FROM zs_web_list_pins p JOIN zs_web_lists l ON l.id=p.list_id LEFT JOIN zs_web_members m ON m.owner=l.owner
@@ -733,25 +804,47 @@ function list_cover(array $names, int $items, int $sid): array
     return [$attrs, $html];
 }
 
+// The map rotations of the servers $sids as the first cards of the directory: always the list of now, so nobody makes one or
+// keeps it up to date. A server without a rotation (lib/rotation.php) has none. $q, $map: only the ones with this title or map.
+function lists_rotation_cards(array $sids, string $q = '', string $map = ''): array
+{
+    $out = [];
+    foreach ($sids as $sid) {
+        ['maps'=>$maps, 'count'=>$count] = rotation_index((int) $sid);
+        $title = t('ml_server_now', registered_servers()[$sid]['name']);
+        if (!$maps || ($q !== '' && mb_stripos($title, $q, 0, 'UTF-8') === false) || ($map !== '' && !isset($maps[mb_strtolower($map, 'UTF-8')]))) continue;
+        [$attrs, $cover] = list_cover(array_column(array_slice($maps, 0, LIST_COVER_MAPS), 0), $count, (int) $sid);
+        $href = h(url(['s'=>$sid, 'p'=>'maplist']));
+        $out[] = '<li class="card ml-card"><a class="ml-card-pic' . ($attrs !== '' ? ' ml-cover' : '') . '" href="' . $href . '" tabindex="-1" aria-hidden="true"' . $attrs . '>' . $cover . '</a>'
+            . '<div class="ml-card-body"><h3 class="ml-card-title"><a href="' . $href . '">' . h($title) . '</a></h3>'
+            . '<p class="ml-card-meta dim small"><span class="nowrap">' . h(lists_count_text('maps', $count)) . '</span> · <span class="nowrap">' . h(t('ml_server_fresh')) . '</span></p>'
+            . '<p class="ml-card-badges">' . list_official_badge() . '</p><p class="ml-card-ways">' . rotation_zip_button((int) $sid, true)
+            . '<a class="btn small" rel="nofollow" href="' . h(url(['s'=>$sid, 'p'=>'maplist', 'download'=>'txt'])) . '">' . site_icon('file') . ' TXT</a></p></div></li>';
+    }
+    return $out;
+}
+
 // The lists as cards (the directory, the profile, the account): the pictures of its maps, the title, the author,
-// the counters and the last change. $servers: the server's name too; $own: the badge of who sees it.
-function lists_cards(array $list, bool $servers, bool $own = false, bool $authors = true): string
+// the counters and the last change. $servers: the server's name too; $own: the badge of who sees it; $first: cards
+// before them.
+function lists_cards(array $list, bool $servers, bool $own = false, bool $authors = true, array $first = []): string
 {
     $names = registered_servers();
     $covers = lists_cover_maps(array_column($list, 'id'));
-    $out = '<ul class="ml-grid">';
+    $out = '<ul class="ml-grid">' . implode('', $first);
     foreach ($list as $r) {
         $sid = (int) $r['server_id'];
+        $official = list_official($r);
         [$author, $link] = list_author($r);
         [$coverAttrs, $cover] = list_cover($covers[(int) $r['id']] ?? [], (int) $r['items'], $sid);
-        $badges = '';
+        $badges = $official ? list_official_badge() . ' ' : '';
         if ($own || list_own($r)) {
-            $badges = $r['state'] === 'hidden' ? '<span class="badge bad">' . h(t('ml_hidden')) . '</span>'
+            $badges .= $r['state'] === 'hidden' ? '<span class="badge bad">' . h(t('ml_hidden')) . '</span>'
                 : '<span class="badge' . ($r['visibility'] === 'public' ? ' info' : '') . '">' . h(t($r['visibility'] === 'public' ? 'ml_public' : 'ml_private')) . '</span>';
         }
         $by = [];
         if ($authors) $by[] = $link !== '' ? '<a href="' . h($link) . '">' . h($author) . '</a>' : h($author);
-        if ($servers) $by[] = h((string) ($names[$sid]['name'] ?? '#' . $sid));
+        if ($servers && !($authors && $official)) $by[] = h((string) ($names[$sid]['name'] ?? '#' . $sid));
         $out .= '<li class="card ml-card"><a class="ml-card-pic' . ($coverAttrs !== '' ? ' ml-cover' : '') . '" href="' . h(list_url($r)) . '" tabindex="-1" aria-hidden="true"' . $coverAttrs . '>'
             . $cover . '</a>'
             . '<div class="ml-card-body"><h3 class="ml-card-title"><a href="' . h(list_url($r)) . '">' . h((string) $r['title']) . '</a></h3>'
@@ -782,8 +875,7 @@ function lists_many_html(array $viewer, int $sid, string $back): string
     $first = true;
     foreach ($rows as $r) {
         $full = (int) $r['items'] >= $s['list_items_max'];
-        $badge = $r['state'] === 'hidden' ? '<span class="badge bad">' . h(t('ml_hidden')) . '</span>'
-            : ($r['visibility'] === 'public' ? '<span class="badge info">' . h(t('ml_public')) . '</span>' : '');
+        $badge = lists_pick_badge($r);
         $html .= '<li class="ml-row" data-ml-title="' . h(mb_strtolower((string) $r['title'], 'UTF-8')) . '"><label class="ml-many-choice' . ($full ? ' full' : '') . '"'
             . ($full ? ' title="' . h(t('ml_full_items', fmt_num($s['list_items_max']))) . '"' : '') . '>'
             . '<input type="radio" name="list" value="' . (int) $r['id'] . '"' . ($full ? ' disabled' : ($first ? ' checked' : '')) . ' required>'
@@ -791,14 +883,15 @@ function lists_many_html(array $viewer, int $sid, string $back): string
             . '<span class="ml-count dim">' . h(lists_count_text('maps', (int) $r['items'])) . '</span></label></li>';
         if (!$full) $first = false;
     }
-    if (count($rows) < $s['lists_max']) {
+    $room = lists_have_room($rows);
+    if ($room) {
         $html .= '<li class="ml-row ml-many-new"><label class="ml-many-choice"><input type="radio" name="list" value="new"' . ($first ? ' checked' : '') . ' required>'
             . '<span class="ml-title">' . site_icon('plus') . h(t('ml_new')) . '</span></label>'
             . '<div class="ml-many-new-fields"><input name="title" maxlength="' . LIST_TITLE_MAX . '" placeholder="' . h(t('ml_new_ph')) . '" aria-label="' . h(t('ml_many_new_title')) . '">'
             . '<label class="ml-new-public"><input type="checkbox" name="public" value="1"> ' . h(t('ml_make_public')) . '</label></div></li>';
     }
     $html .= '</ul>';
-    if (count($rows) >= $s['lists_max']) $html .= '<p class="dim small">' . h(t('ml_full_lists', fmt_num($s['lists_max']))) . '</p>';
+    if (!$room) $html .= '<p class="dim small">' . h(t('ml_full_lists', fmt_num($s['lists_max']))) . '</p>';
     return $html . '<p class="ml-many-foot"><button type="submit" class="primary" data-ml-many-go>' . site_icon('plus') . '<span></span></button></p></form>';
 }
 
@@ -861,20 +954,19 @@ function lists_pick_html(array $viewer, int $sid, string $map, string $back, str
         $on = (bool) $r['has_map'];
         $full = !$on && (int) $r['items'] >= $s['list_items_max'];
         $pinned = (bool) $r['pinned'];
-        $badge = $r['state'] === 'hidden' ? '<span class="badge bad">' . h(t('ml_hidden')) . '</span>'
-            : ($r['visibility'] === 'public' ? '<span class="badge info">' . h(t('ml_public')) . '</span>' : '');
+        $badge = lists_pick_badge($r);
         $html .= '<li class="ml-row" data-ml-title="' . h(mb_strtolower((string) $r['title'], 'UTF-8')) . '" data-ml-list="' . $id . '">'
             . '<form method="post" action="' . $action . '" class="ml-toggle-form" data-ml>' . $hidden($on ? 'listdel' : 'listadd', ['list'=>$id])
             . '<button type="submit" class="ml-toggle" role="checkbox" aria-checked="' . ($on ? 'true' : 'false') . '"' . ($full ? ' disabled title="' . h(t('ml_full_items', fmt_num($s['list_items_max']))) . '"' : '') . '>'
             . '<span class="ml-box" aria-hidden="true">' . site_icon('check') . '</span><span class="ml-title">' . h((string) $r['title']) . '</span>'
             . $badge . '<span class="ml-count dim">' . h(lists_count_text('maps', (int) $r['items'])) . '</span></button></form>'
-            . '<form method="post" action="' . $action . '" class="ml-pin-form" data-ml>' . $hidden($pinned ? 'listunpin' : 'listpin', ['list'=>$id])
+            . ($r['own'] ? '<form method="post" action="' . $action . '" class="ml-pin-form" data-ml>' . $hidden($pinned ? 'listunpin' : 'listpin', ['list'=>$id])
             . '<button type="submit" class="ml-pin' . ($pinned ? ' on' : '') . '" aria-pressed="' . ($pinned ? 'true' : 'false') . '" title="' . h(t($pinned ? 'ml_unpin' : 'ml_pin')) . '" aria-label="'
-            . h(t($pinned ? 'ml_unpin' : 'ml_pin') . ': ' . $r['title']) . '">' . site_icon('pin') . '</button></form></li>';
+            . h(t($pinned ? 'ml_unpin' : 'ml_pin') . ': ' . $r['title']) . '">' . site_icon('pin') . '</button></form>' : '') . '</li>';
     }
     $html .= '</ul>';
     if (!$rows) $html .= '<p class="dim small ml-empty">' . h(t('ml_none_yet')) . '</p>';
-    if (count($rows) < $s['lists_max']) {
+    if (lists_have_room($rows)) {
         $html .= '<form method="post" action="' . $action . '" class="ml-new" data-ml>' . $hidden('listnew')
             . '<label class="ml-new-title"><span>' . h(t('ml_new')) . '</span><input name="title" maxlength="' . LIST_TITLE_MAX . '" required placeholder="' . h(t('ml_new_ph')) . '"></label>'
             . '<label class="ml-new-public"><input type="checkbox" name="public" value="1"> ' . h(t('ml_make_public')) . '</label>'

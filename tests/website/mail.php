@@ -124,7 +124,16 @@ check(str_contains($m[1], 'Confirm the address: https://www.stats.example.com/zs
 check(str_contains($m[2], 'href="https://www.stats.example.com/zs/index.php?p=mail&amp;op=verify&amp;s=3&amp;a=42&amp;c=AbC123xyZ789"'), 'the button in the HTML');
 check(str_contains($m[1], '/verifyemail AbC123xyZ789') && str_contains($m[1], 'the button or the code'), 'the command of the game stays beside the button');
 check(!str_contains(mail_render($reset)[1], 'op=verify'), 'a reset code has no button: a new password never goes through the website');
+$why = 'security of your game account';
+check(str_contains($m[1], 'somebody gave this address in the game on Climb <EU>') && !str_contains($m[1], $why), 'the code goes to an address anybody may have typed: the footer says that');
+check(str_contains(mail_render($reset)[1], $why), 'a reset is about the reader\'s own account');
 $GLOBALS['exchange'] = [];
+
+// a rating of a player's play reaches the player without its score, on the website and by e-mail (both use this text)
+foreach (['pl', 'en'] as $lang) {
+    $words = mail_in_lang($lang, static fn(): string => t('nt_rate_player', '', 'Climb', '4.5', 3) . t('nt_rate_player_n', '', 'Climb', '4.5', 3));
+    check(!str_contains($words, '4.5') && substr_count($words, 'Climb') === 2 && str_contains($words, '3'), "the text of a rating in $lang: the server and the number, no score");
+}
 
 // ---- the security notices
 $notice = ['kind' => 'pass_reset', 'lang' => 'en', 'data' => json_encode(['account' => 9, 'server' => 'RSCS', 'net' => '3.3.3.*', 'new' => ''])] + $verify;

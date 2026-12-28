@@ -1,5 +1,5 @@
 <?php
-// 7.7.0: the e-mails (lib/mail.php): a member's choices (the card of Account -> Privacy posts here), the one-click way
+// The e-mails (lib/mail.php): a member's choices (the card of Account -> Notifications and e-mail posts here), the one-click way
 // out of one kind of e-mails (the link and the List-Unsubscribe header of every notification e-mail), and
 // Admin -> Mail: the state of the mail worker and of the queue, the settings, a test e-mail, the log.
 declare(strict_types=1);
@@ -14,7 +14,7 @@ function page_mail(): void
         mail_verify_page();
         return;
     }
-    $back = url(['p' => 'account', 'tab' => 'privacy']) . '#mail-prefs';
+    $back = url(['p' => 'account', 'tab' => 'notify']) . '#mail-prefs';
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') redirect($back);
     $viewer = community_viewer();
     if ($viewer === null) redirect(url(['p' => 'account']));
@@ -73,7 +73,7 @@ function mail_unsub_page(): void
         echo '<p class="note bad">' . h(t('mail_unsub_bad')) . '</p>';
     } elseif ($done) {
         echo '<p class="note ok">' . h(t('mail_unsub_done', t('mail_cat_' . $cat))) . '</p>'
-            . '<p><a class="btn" href="' . h(url(['p' => 'account', 'tab' => 'privacy']) . '#mail-prefs') . '">' . site_icon('settings') . h(t('mail_n_settings')) . '</a></p>';
+            . '<p><a class="btn" href="' . h(url(['p' => 'account', 'tab' => 'notify']) . '#mail-prefs') . '">' . site_icon('settings') . h(t('mail_n_settings')) . '</a></p>';
     } else {
         echo '<form method="post" class="form" action="' . h(url(['p' => 'mail', 'op' => 'unsub', 'o' => $owner, 'c' => $cat, 't' => $token])) . '">' . csrf_field()
             . '<p>' . h(t('mail_unsub_q', t('mail_cat_' . $cat))) . '</p>'
@@ -196,7 +196,7 @@ function mail_verify_answer(int $sid, int $account, string $job): void
     page_foot();
 }
 
-// The card of Account -> Privacy: where the e-mails go and which kinds
+// The card of Account -> Notifications and e-mail: where the e-mails go and which kinds
 function mail_privacy_card(array $viewer): string
 {
     if (!mail_ready() || !mail_prefs_ready()) return '';
@@ -352,15 +352,14 @@ function mail_admin_settings(array $s, array $target): void
     echo '<section class="card settings-card" id="mail-settings"><h2>' . site_icon('settings') . ' ' . h(t('mail_adm_settings')) . '</h2>'
         . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">'
         . '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($s['enabled'] ? ' checked' : '') . '> ' . h(t('mail_adm_enabled')) . '</label>'
-        . '<div class="limit-grid">'
-        . '<label>' . h(t('mail_adm_from')) . '<input type="email" name="from_address" maxlength="190" value="' . h($s['from_address']) . '" placeholder="' . h($fromDefault) . '"></label>'
+        . '<div class="limit-grid roomy">'
+        . '<label>' . h(t('mail_adm_from')) . '<input type="email" name="from_address" maxlength="190" value="' . h($s['from_address']) . '" placeholder="' . h($fromDefault) . '"><small>' . h(t('mail_adm_from_help', $fromDefault)) . '</small></label>'
         . '<label>' . h(t('mail_adm_from_name')) . '<input name="from_name" maxlength="60" value="' . h($s['from_name']) . '" placeholder="' . h((string) cfg('title', 'ZitroStats')) . '"></label>'
         . '<label>' . h(t('mail_adm_reply')) . '<input type="email" name="reply_to" maxlength="190" value="' . h($s['reply_to']) . '"></label>'
         . '<label>' . h(t('mail_adm_lang')) . '<select name="lang">' . $opt('', $s['lang'], t('mail_adm_lang_site', (string) cfg('language', 'en')))
         . $opt('pl', $s['lang'], 'Polski') . $opt('en', $s['lang'], 'English') . '</select></label>'
-        . '<label>' . h(t('mail_adm_site_url')) . '<input type="url" name="site_url" maxlength="200" value="' . h($s['site_url']) . '" placeholder="' . h($siteUrl) . '"></label>'
-        . '</div><p class="dim small">' . h(t('mail_adm_from_help', $fromDefault)) . ' ' . h(t('mail_adm_site_url_help', $siteUrl !== '' ? $siteUrl : '-')) . '</p>'
-        . '<fieldset><legend>' . h(t('mail_adm_transport')) . '</legend><div class="limit-grid">'
+        . '<label>' . h(t('mail_adm_site_url')) . '<input type="url" name="site_url" maxlength="200" value="' . h($s['site_url']) . '" placeholder="' . h($siteUrl) . '"><small>' . h(t('mail_adm_site_url_help', $siteUrl !== '' ? $siteUrl : '-')) . '</small></label>'
+        . '</div><fieldset class="privacy-parts"><legend>' . h(t('mail_adm_transport')) . '</legend><div class="limit-grid">'
         . '<label>' . h(t('mail_adm_transport_how')) . '<select name="transport">' . $opt('mail', $s['transport'], t('mail_adm_t_mail')) . $opt('smtp', $s['transport'], t('mail_adm_t_smtp')) . '</select></label>'
         . '<label>' . h(t('mail_adm_smtp_host')) . '<input name="smtp_host" maxlength="253" value="' . h($s['smtp_host']) . '" placeholder="127.0.0.1"></label>'
         . '<label>' . h(t('mail_adm_smtp_port')) . '<input type="number" name="smtp_port" min="1" max="65535" value="' . (int) $s['smtp_port'] . '"></label>'

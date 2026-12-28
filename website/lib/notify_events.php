@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 // 7.8.0: the notifications of what happens to a member's things: a rating of its map, run, list or play, its map or
 // list among the favourites, its map put on a public list, its package removed, its maps in and out of the rotation,
-// and the new maps of a server for the members who asked for them. Ratings and favourites stay anonymous (lib/ratings.php:
-// who rated is nobody's business); a repeated one counts on the unread notification (lib/requests.php notify_count).
+// and the new maps of a server for the members who asked for them. The notification of a rating or a favourite never names
+// who gave it (whether that person's profile shows it is that person's choice); a repeated one counts on the unread
+// notification (lib/requests.php notify_count).
 // A member's own action never notifies the member. The types and the choices: lib/notify_prefs.php.
 
 // the most names a notification of the rotation lists (the rest is a number)
@@ -14,6 +15,22 @@ const NOTIFY_ROT_NAMES = 12;
 function notify_bump(string $old): int
 {
     return $old === '' ? 1 : max(1, (int) strtok($old, '|')) + 1;
+}
+
+// What was counted is taken back (a heart, a rating of $made): the unread notification that counted it counts one less.
+// One that counted a single thing goes, unless it is of another time: then it tells of another member
+function notify_uncount(array $owners, string $kind, int $sid, string $target, int $made): void
+{
+    if (!notifications_ready()) return;
+    foreach ($owners as $owner) {
+        $r = row('SELECT id, created, detail FROM zs_web_notifications WHERE owner=UNHEX(?) AND seen=0 AND kind=? AND server_id=? AND target=? ORDER BY id DESC LIMIT 1',
+            [$owner, $kind, $sid, mb_substr($target, 0, 200)]);
+        if ($r === null) continue;
+        [$n, $rest] = array_pad(explode('|', (string) $r['detail'], 2), 2, '');
+        if ((int) $n > 1) q('UPDATE zs_web_notifications SET detail=? WHERE id=? AND seen=0', [((int) $n - 1) . '|' . $rest, (int) $r['id']]);
+        // the row and its notification are written one after the other, a moment apart
+        elseif ($made >= (int) $r['created'] - 5) q('DELETE FROM zs_web_notifications WHERE id=? AND seen=0', [(int) $r['id']]);
+    }
 }
 
 // a part of a detail without the separator
@@ -81,6 +98,13 @@ function rating_tell(string $rater, int $sid, string $kind, string $target, int 
     notify_count($owners, 'rate_' . $kind, $sid, $target, static fn(string $old): string => notify_bump($old) . '|' . $score . '|' . notify_part($label));
 }
 
+// a counted rating taken back
+function rating_untell(string $rater, int $sid, string $kind, string $target, int $made): void
+{
+    if ($kind === 'map') $target = mb_strtolower($target, 'UTF-8');
+    notify_uncount(notify_rated_owners($rater, $sid, $kind, $target), 'rate_' . $kind, $sid, $target, $made);
+}
+
 // The held ratings of a member the moderation approves at once ([server_id, kind, target, score, name, map] rows; the
 // first 200)
 function ratings_tell_approved(string $rater, array $rows): void
@@ -99,6 +123,12 @@ function fav_map_tell(string $who, int $sid, string $target, string $name): void
     $o = notify_map_senders($sid, [$target])[$target] ?? null;
     if ($o === null || strcasecmp($o, $who) === 0) return;
     notify_count([$o], 'fav_map', $sid, $target, static fn(string $old): string => notify_bump($old) . '|' . notify_part($name));
+}
+
+function fav_map_untell(string $who, int $sid, string $target, int $made): void
+{
+    $o = notify_map_senders($sid, [$target])[$target] ?? null;
+    if ($o !== null && strcasecmp($o, $who) !== 0) notify_uncount([$o], 'fav_map', $sid, $target, $made);
 }
 
 // Another member's public list among a member's favourites: its owner hears of it (not who)
@@ -128,8 +158,8 @@ function list_maps_tell(string $who, int $sid, int $listId, string $title, array
     }
 }
 
-// A package removed (why: 'duplicate' by an admin, 'invalid' by the check of the game host): its sender hears of it
-// once (zs_web_uploads.told)
+// A package that was not accepted (upload_refusal: 'invalid' by the check of the game host with its reason, 'duplicate'
+// of installed maps, 'duplicate_pending' of a package sent earlier): its sender hears of it once (zs_web_uploads.told)
 function upload_removed_tell(int $sid, string $ref, string $why, string $error = ''): void
 {
     if (!notifications_ready() || !function_exists('uploads_ready') || !uploads_ready() || !has_column('zs_web_uploads', 'told')) return;
@@ -281,11 +311,11 @@ function notify_events_view(array $n): ?array
                 ctype_digit($target) ? url(['s'=>$sid, 'p'=>'list', 'id'=>(int) $target]) : ''];
         case 'up_removed':
             $why = (string) ($parts[0] ?? '');
-            // 7.17.1: the reason of the check in the reader's language (lib/rotation.php)
+            // the reason of the check in the reader's language (lib/rotation.php)
             $reason = (string) ($parts[1] ?? '');
-            if ($why !== 'duplicate' && function_exists('map_check_error_text')) $reason = map_check_error_text($reason);
-            return ['delete', t($why === 'duplicate' ? 'nt_up_removed_dup' : 'nt_up_removed_bad', $server, $reason),
-                url(['p'=>'account', 'tab'=>'uploads'])];
+            if ($why === 'invalid' && function_exists('map_check_error_text')) $reason = map_check_error_text($reason);
+            $text = ['duplicate' => 'nt_up_removed_dup', 'duplicate_pending' => 'nt_up_removed_twin'][$why] ?? 'nt_up_removed_bad';
+            return ['delete', t($text, $server, $reason), url(['p'=>'account', 'tab'=>'uploads'])];
         case 'rot_added': case 'rot_removed': case 'rot_new':
             $names = ($parts[1] ?? '') === '' ? [] : explode("\t", (string) $parts[1]);
             $list = implode(', ', $names) . ($count > count($names) ? ' …' : '');

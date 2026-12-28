@@ -21,7 +21,7 @@ function page_visitors(): void
     [$off, $pages, $page] = paging(count($all), get_int('page', 1), AFPUB_PER_PAGE);
     $title = t((afpub_state()['server_masks'] ?? 0) === 1 ? 'af_pub_title' : 'af_pub_title_old');
     page_head($title, 'visitors', t('af_pub_lead'));
-    echo '<h1>' . site_icon('recent') . h($title) . '</h1><p class="dim data-lead">' . h(t('af_pub_lead')) . '</p><nav class="filters" aria-label="' . h(t('af_pub_span')) . '">';
+    echo '<h1>' . site_icon('visitors') . h($title) . '</h1><p class="dim data-lead">' . h(t('af_pub_lead')) . '</p><nav class="filters" aria-label="' . h(t('af_pub_span')) . '">';
     foreach (AFPUB_SPANS as $s) {
         $label = $s === '0' ? t('af_span_all') : ($s === '1' ? t('af_span_24h') : t('af_span_days', (int) $s));
         echo '<a class="chip' . ($s === $span ? ' on' : '') . '"' . ($s === $span ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => 'visitors', 'span' => $s])) . '">' . h($label) . '</a>';

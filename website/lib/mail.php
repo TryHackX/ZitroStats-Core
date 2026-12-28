@@ -3,7 +3,7 @@
 //
 // One outbox, zs_web_mail (tools/mail.sql): the game servers put their e-mails there (the codes of /setemail and
 // /forgotpass, the notices about a changed password or address), the website the notifications its members chose to
-// get by e-mail (Account -> Privacy). The mail worker (tools/mail-worker.php, a service or a scheduled task) writes
+// get by e-mail (Account -> Notifications and e-mail). The mail worker (tools/mail-worker.php, a service or a scheduled task) writes
 // each one from its kind and values in the member's or the site's language (HTML and plain text) and sends it with
 // PHP's mail() (the server's sendmail) or an SMTP server. A code that expired while it waited is never sent; a sent
 // row keeps no code and only a hidden address (Admin -> Mail shows the log).
@@ -19,7 +19,7 @@ const MAIL_SENDING = 1;
 const MAIL_SENT = 2;
 const MAIL_FAILED = 3;
 const MAIL_SKIPPED = 4;
-// the kinds of notifications a member can get by e-mail (Account -> Privacy), in the order of the form
+// the kinds of notifications a member can get by e-mail (Account -> Notifications and e-mail), in the order of the form
 const MAIL_CATEGORIES = ['pm', 'friends', 'comments', 'moderation', 'requests', 'runs', 'follows', 'beaten', 'reactions'];
 // the kinds the game sends (zs_identity.pas: SendCodeMail, SendNoticeMail)
 const MAIL_GAME_KINDS = ['verify', 'reset', 'pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed', 'text'];
@@ -286,7 +286,7 @@ function mail_category(string $kind): ?string
     if (str_starts_with($kind, 'fw_')) return 'follows';
     if ($kind === 'my_beaten') return 'beaten';
     if (str_starts_with($kind, 'mod_') || str_starts_with($kind, 'block_') || str_starts_with($kind, 'unblock_') || str_starts_with($kind, 'list_')
-        || str_starts_with($kind, 'crep_') || in_array($kind, ['cmt_approved', 'cmt_edited', 'cmt_removed', 'pm_removed', 'warn'], true)) return 'moderation';
+        || str_starts_with($kind, 'crep_') || in_array($kind, ['cmt_approved', 'cmt_edited', 'cmt_removed', 'cmt_restored', 'pm_removed', 'warn'], true)) return 'moderation';
     return null;
 }
 
@@ -412,7 +412,8 @@ function mail_render(array $r): array
             $blocks[] = ['p', t('mail_code_valid', $minutes)];
             if ($verify) $blocks[] = ['p', t('mail_verify_after')];
             $blocks[] = ['muted', t($button !== '' ? 'mail_verify_ignore_link' : ($verify ? 'mail_verify_ignore' : 'mail_reset_ignore'))];
-            $footer[] = t('mail_footer_security');
+            // whoever typed the address may have mistyped it: its owner need not have an account
+            $footer[] = $verify ? t('mail_footer_verify', $server) : t('mail_footer_security');
         } elseif (in_array($kind, ['pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed'], true)) {
             $subject = t('mail_notice_subject', $server, $account);
             $blocks[] = ['h', t('mail_notice_title')];
@@ -455,7 +456,7 @@ function mail_render(array $r): array
                 $headers['List-Unsubscribe'] = '<' . $unsub . '>';
                 $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
             }
-            if ($site !== '') $footer[] = ['link', t('mail_n_settings'), $site . 'index.php?p=account&tab=privacy'];
+            if ($site !== '') $footer[] = ['link', t('mail_n_settings'), $site . 'index.php?p=account&tab=notify'];
         } else {
             // a plain e-mail of the game ('text': the subject and the text it wrote)
             $subject = trim((string) ($data['subject'] ?? ''));

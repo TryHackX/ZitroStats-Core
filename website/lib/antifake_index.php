@@ -1055,8 +1055,8 @@ function af_index_daily(AfWork $w): array
     return ['gone' => count($gone), 'retried' => count($failed)] + $arch;
 }
 
-// the rows of zs_afpub_state: may the public list be shown, how many rows, do visits carry the servers, when, and the
-// two periods of the archive for the page "Privacy" (PLAN.md 3.5, 8.1)
+// the rows of zs_afpub_state: may the public list be shown, how many rows, do visits carry the servers, when, and for the
+// page of the privacy policy the two periods of the archive and those of the game (a period no server states has no row)
 function af_public_state(AfWork $w): void
 {
     $site = $w->site;
@@ -1093,6 +1093,13 @@ function af_public_state(AfWork $w): void
     $have = [];
     foreach (afw_rows($w->dst, 'SELECT name, value FROM ' . $table) as $r) $have[(string) $r['name']] = (int) $r['value'];
     $changed = false;
+    foreach (array_intersect_key(af_own_keep($w), ['address_days' => 1, 'visit_days' => 1]) as $k => $days) {
+        if ($days !== null) $want[$k] = $days;
+        elseif (array_key_exists($k, $have)) {
+            afw_q($w->dst, 'DELETE FROM ' . $table . ' WHERE name = ?', [$k]);
+            $changed = true;
+        }
+    }
     foreach ($want as $k => $v) {
         if (!array_key_exists($k, $have)) afw_q($w->dst, 'INSERT INTO ' . $table . ' (name, value) VALUES (?, ?)', [$k, $v]);
         elseif ($have[$k] !== $v) afw_q($w->dst, 'UPDATE ' . $table . ' SET value = ? WHERE name = ?', [$v, $k]);

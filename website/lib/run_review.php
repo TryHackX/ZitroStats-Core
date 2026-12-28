@@ -46,6 +46,8 @@ function queue_run_decision(int $id,string $action,string $reason,bool $onlyPend
     } elseif (!is_admin()) return [403,t('form_expired')];
     if ($id<1 || !in_array($action,array_merge(['approve','reject','delete','recheck'],RUN_ROUTE_ACTIONS),true)) return [400,t('adm_bad_action')];
     $sid=server_id();
+    // [Climb] ReviewSource = game: the game would refuse every one of them
+    if (!climb_web_edits($sid)) return [409,t($asMod ? 'run_mod_game_only' : 'review_game_only')];
     $lock='zs-review-'.substr(hash('sha256',cfg('db')['name'].'/'.$sid.'/'.$id),0,48);
     if ((int)val('SELECT GET_LOCK(?,2)',[$lock])!==1) return [503,t('failed')];
     try {
@@ -87,11 +89,28 @@ function run_mod_on(): bool
     return community_ready() && (bool) community_set('mod_runs') && has_table('zs_climb_decisions') && has_table('zs_climb_runs');
 }
 
-// The runs of the Climb servers that wait for a decision (the tab Runs of the moderation; 7.15.1: its icon too)
+// The servers whose runs the moderation decides: Climb with decisions that reach the game, unless it takes them only there
+function run_mod_servers(): array
+{
+    return array_values(array_filter(array_map('intval', array_keys(registered_servers())), static fn(int $sid): bool => coop_requests_on($sid) && climb_web_edits($sid)));
+}
+
+// The runs that wait for a decision there (the tab Runs of the moderation and its icon)
 function run_mod_count(): int
 {
-    $climb = array_values(array_filter(array_map('intval', array_keys(registered_servers())), 'coop_requests_on'));
+    $climb = run_mod_servers();
     return $climb ? (int) val("SELECT COUNT(*) FROM zs_climb_runs WHERE status='pending' AND server_id IN (" . implode(',', $climb) . ')') : 0;
+}
+
+// the accounts of a run: its runner and, of a coop run, the squad
+function run_accounts(array $r): array
+{
+    $ids = [(int) ($r['account_id'] ?? 0)];
+    $squad = json_decode((string) ($r['squad'] ?? ''), true);
+    foreach (is_array($squad) ? $squad : [] as $q) {
+        if (is_array($q)) $ids[] = (int) ($q['id'] ?? 0);
+    }
+    return array_values(array_unique(array_filter($ids, static fn(int $id): bool => $id > 0)));
 }
 
 // the signed-in moderator ran $r or was in its squad: no decision on it
@@ -99,21 +118,16 @@ function run_is_own(array $r): bool
 {
     $viewer = community_viewer();
     $mine = $viewer === null ? [] : community_profile_ids($viewer['profiles'], server_id());
-    if (!$mine) return false;
-    $ids = [(int) ($r['account_id'] ?? 0)];
-    $squad = json_decode((string) ($r['squad'] ?? ''), true);
-    foreach (is_array($squad) ? $squad : [] as $q) {
-        if (is_array($q)) $ids[] = (int) ($q['id'] ?? 0);
-    }
-    return (bool) array_intersect($ids, $mine);
+    return (bool) array_intersect(run_accounts($r), $mine);
 }
 
-// What the signed-in moderator may do with run $r: ok, own, waiting (a decision waits for the game), done (decided);
-// '' for anyone else (an admin decides in the admin's view of the run)
+// What the signed-in moderator may do with run $r: ok, own, waiting (a decision waits for the game), game (decided only
+// there), done (decided); '' for anyone else (an admin decides in the admin's view of the run)
 function run_mod_state(array $r): string
 {
     if (is_admin() || !run_mod_on() || community_role() !== 'moderator') return '';
     if ($r['status'] !== 'pending') return 'done';
+    if (!climb_web_edits(server_id())) return 'game';
     if (run_is_own($r)) return 'own';
     if (val('SELECT 1 FROM zs_climb_decisions WHERE server_id=? AND run_id=? AND applied_at IS NULL LIMIT 1', [server_id(), (int) $r['run_id']])) return 'waiting';
     return 'ok';
@@ -202,8 +216,13 @@ function run_mod_card(array $r): string
         if ($bits & $bit) $why[] = '<li>' . h(t($key)) . '</li>';
     }
     if ($why) $out .= '<ul class="decision-reasons">' . implode('', $why) . '</ul>';
-    if ($state === 'own') return $out . '<p class="note small">' . h(t('run_mod_own')) . '</p></section>';
+    if ($state === 'own' || $state === 'game') return $out . '<p class="note small">' . h(t($state === 'own' ? 'run_mod_own' : 'run_mod_game_only')) . '</p></section>';
     if ($state === 'waiting') return $out . '<p class="note info small">' . site_icon('pending') . ' ' . h(t('run_mod_waiting')) . '</p></section>';
+    // the decision before this one, when the game did not take it: the run waits again
+    $last = (string) val('SELECT result FROM zs_climb_decisions WHERE server_id=? AND run_id=? ORDER BY id DESC LIMIT 1', [server_id(), (int) $r['run_id']]);
+    if (str_starts_with($last, 'refused')) {
+        $out .= '<p class="note warn small">' . site_icon('warn') . ' ' . h(t('run_mod_refused', preg_replace('/^refused:?\s*/', '', $last))) . '</p>';
+    }
     $label = $r['map_name'] . ' · ' . $r['player_name'] . ' · ' . fmt_ms((int) $r['ms']);
     $hidden = csrf_field() . '<input type="hidden" name="run" value="' . (int) $r['run_id'] . '"><input type="hidden" name="back" value="' . h(community_here()) . '">';
     $target = h(url(['s'=>server_id(), 'p'=>'moderate']));
@@ -216,9 +235,10 @@ function run_mod_card(array $r): string
 }
 
 // The runners with an account on the site hear of the decisions the game applied to their runs (approved,
-// rejected; the words of the game start with "ok"). A cursor over the decisions of $sid in the website's data,
-// from the first look on (older decisions tell nobody); a decision the game does not take holds the later ones
-// back for a day at most.
+// rejected; the words of the game start with "ok"), of a coop run each of the squad. A cursor over the decisions of
+// $sid in the website's data, from the first look on (older decisions tell nobody); a decision the game does not take
+// holds the later ones back for a day at most, then it is set aside (late) and looked at again for a month: a game
+// server that was off applies it when it comes back.
 function run_notices_sync(int $sid): void
 {
     if (!notifications_ready() || !has_table('zs_climb_decisions') || !has_table('zs_climb_runs')) return;
@@ -226,37 +246,48 @@ function run_notices_sync(int $sid): void
     $lock = 'zs-run-notices-' . substr(hash('sha256', cfg('db')['name'] . '/' . $sid), 0, 40);
     if ((int) val('SELECT GET_LOCK(?,0)', [$lock]) !== 1) return;
     try {
-        $last = (int) (read_json_file(site_state_path($file), ['last'=>-1])['last'] ?? -1);
+        $was = read_json_file(site_state_path($file), ['last'=>-1]);
+        $last = (int) ($was['last'] ?? -1);
         if ($last < 0) {
             write_site_file($file, json_encode(['last'=>(int) val('SELECT COALESCE(MAX(id),0) FROM zs_climb_decisions WHERE server_id=?', [$sid])]));
             return;
         }
         $to = $last;
-        // 7.7.0 (audit WWW-02): the cursor is a file written after the notices, so a stop or a failed write between them
-        // went over the same decisions again. The cursor now moves past a decision only once its notice is written (and
-        // is saved also when a later one fails), and a runner who already has the notice of a decision gets no second one.
+        $late = array_values(array_filter((array) ($was['late'] ?? []), 'is_int'));
+        // The cursor is a file written after the notices: a stop or a failed write between them goes over the same
+        // decisions again. So it moves past a decision only once everybody has its notice (and is saved also when a
+        // later one fails), and who already has the notice of a decision gets no second one.
         try {
-            foreach (rows("SELECT d.id, d.run_id, d.action, d.reason, d.admin, d.result, d.applied_at, d.created_at<NOW()-INTERVAL 1 DAY AS stale,
-                r.map_name, r.ms, r.account_id FROM zs_climb_decisions d
+            $rows = rows("SELECT d.id, d.run_id, d.action, d.reason, d.admin, d.result, d.applied_at, d.created_at<NOW()-INTERVAL 1 DAY AS stale,
+                d.created_at<NOW()-INTERVAL 30 DAY AS given_up, r.map_name, r.ms, r.account_id" . (has_column('zs_climb_runs', 'squad') ? ', r.squad' : '') . " FROM zs_climb_decisions d
                 LEFT JOIN zs_climb_runs r ON r.server_id=d.server_id AND r.run_id=d.run_id
-                WHERE d.server_id=? AND d.id>? AND d.run_id>0 AND d.action IN ('approve','reject') ORDER BY d.id LIMIT 200", [$sid, $last]) as $d) {
+                WHERE d.server_id=? AND (d.id>?" . ($late ? ' OR d.id IN (' . implode(',', array_fill(0, count($late), '?')) . ')' : '') . ")
+                AND d.run_id>0 AND d.action IN ('approve','reject') ORDER BY d.id LIMIT 400", array_merge([$sid, $last], $late));
+            // one deleted meanwhile is waited for no more
+            $late = array_intersect($late, array_map('intval', array_column($rows, 'id')));
+            foreach ($rows as $d) {
+                $id = (int) $d['id'];
                 if ($d['applied_at'] === null && !(int) $d['stale']) break;
-                // the account of the runner, signed in with Steam or with the game's own account
-                $owner = $d['applied_at'] === null || !str_starts_with((string) $d['result'], 'ok') || (int) $d['account_id'] <= 0
-                    ? null : community_profile_owner($sid, (int) $d['account_id']);
-                if ($owner !== null) {
+                if ($d['applied_at'] !== null && str_starts_with((string) $d['result'], 'ok')) {
                     $who = preg_match('/^mod:#([1-9][0-9]{0,9})$/D', (string) $d['admin'], $m) ? 'mod:' . $m[1] : 'admin';
                     $kind = $d['action'] === 'approve' ? 'run_ok' : 'run_no';
                     $detail = mb_substr((int) $d['run_id'] . '|' . (int) $d['ms'] . '|' . $who . '|' . trim((string) $d['reason']), 0, 400);
-                    if (!val('SELECT 1 FROM zs_web_notifications WHERE owner=UNHEX(?) AND kind=? AND server_id=? AND detail=? LIMIT 1',
-                        [$owner, $kind, $sid, $detail])) {
-                        notify([$owner], $kind, $sid, (string) $d['map_name'], $detail);
+                    // the accounts of the runners, signed in with Steam or with the game's own account
+                    foreach (array_unique(array_filter(array_map(static fn(int $pid): ?string => community_profile_owner($sid, $pid), run_accounts($d)))) as $owner) {
+                        if (!val('SELECT 1 FROM zs_web_notifications WHERE owner=UNHEX(?) AND kind=? AND server_id=? AND detail=? LIMIT 1',
+                            [$owner, $kind, $sid, $detail])) {
+                            notify([$owner], $kind, $sid, (string) $d['map_name'], $detail);
+                        }
                     }
                 }
-                $to = (int) $d['id'];
+                $late = array_diff($late, [$id]);
+                if ($d['applied_at'] === null && !(int) $d['given_up']) $late[] = $id;
+                $to = max($to, $id);
             }
         } finally {
-            if ($to !== $last) write_site_file($file, json_encode(['last'=>$to]));
+            sort($late);
+            $state = ['last'=>$to] + ($late ? ['late'=>array_slice($late, -200)] : []);
+            if ($state != $was) write_site_file($file, json_encode($state));
         }
     } finally {
         val('SELECT RELEASE_LOCK(?)', [$lock]);

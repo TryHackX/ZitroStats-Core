@@ -28,6 +28,10 @@ const FOLLOW_WAIT_DAYS = 14;
 const FOLLOW_TAPE_SECONDS = 3600;
 // the runs or maps a notification names one by one
 const FOLLOW_ITEMS_MAX = 8;
+// more beaten times than this found in one look at a server come in one notification
+const FOLLOW_BEATEN_SINGLE = 3;
+// the type of notifications of an event (lib/notify_prefs.php)
+const FOLLOW_TYPE = ['record' => 'fw_climb', 'first' => 'fw_climb', 'pb' => 'fw_climb', 'upload' => 'fw_upload', 'rank' => 'fw_rank', 'achievement' => 'fw_ach'];
 
 function follows_on(): bool
 {
@@ -279,10 +283,32 @@ function follow_remove(array $viewer, int $sid, int $pid): array
 
 // ---------------- what the pages show ----------------
 
+// What follow_button has to know of the profiles of a list, read at once: [profile => [the viewer's own, followed by the
+// viewer, may be followed]]; [] for a guest.
+function follow_known(int $sid, array $pids): array
+{
+    $viewer = follows_on() && !all_servers_view() ? community_viewer() : null;
+    $pids = array_values(array_unique(array_filter(array_map('intval', $pids), static fn(int $p): bool => $p > 0)));
+    if ($viewer === null || !$pids) return [];
+    $me = strtolower((string) $viewer['owner']);
+    $mine = community_profile_ids($viewer['profiles'], $sid);
+    $followed = array_flip(array_map('intval', array_column(rows('SELECT profile_id FROM zs_web_follows WHERE owner=UNHEX(?) AND server_id=?
+        AND profile_id IN (' . implode(',', $pids) . ')', [$me, $sid]), 'profile_id')));
+    $owners = array_map(static fn(array $o): string => strtolower((string) $o[0]), follow_owners($sid, $pids));
+    $allow = follow_privacy(array_filter($owners));
+    $out = [];
+    foreach ($pids as $pid) {
+        $owner = $owners[$pid] ?? '';
+        $out[$pid] = [in_array($pid, $mine, true) || $owner === $me, isset($followed[$pid]), $allow[$owner]['follow'] ?? true];
+    }
+    return $out;
+}
+
 // The button beside the name of a player: "Follow" (or "Following") opens the choice of what to hear of the player;
 // a guest gets the way to the sign-in when the admin lets guests see the hearts so. None on the member's own profile.
-// $icon (7.5.3, the cards of the list of the players): the icon alone, its word kept for screen readers.
-function follow_button(int $sid, int $pid, string $name, bool $icon = false): string
+// $icon (the cards of the list of the players): the icon alone, its word kept for screen readers. $known: what
+// follow_known read for the whole list.
+function follow_button(int $sid, int $pid, string $name, bool $icon = false, ?array $known = null): string
 {
     if (!follows_on() || all_servers_view()) return '';
     $class = 'btn small follow-btn' . ($icon ? ' icon-only' : '');
@@ -292,14 +318,52 @@ function follow_button(int $sid, int $pid, string $name, bool $icon = false): st
         return '<a class="' . $class . '" href="' . h(player_signin_url()) . '" title="' . h(t('fw_signin')) . '">' . site_icon('follow')
             . '<span>' . h(t('fw_follow')) . '</span></a>';
     }
-    if (rating_kind_own($viewer, 'player', $sid, (string) $pid)) return '';
-    $on = follow_row((string) $viewer['owner'], $sid, $pid) !== null;
-    if (!$on && !follow_allowed($sid, $pid)) return '';
+    [$own, $on, $open] = ($known ?? follow_known($sid, [$pid]))[$pid] ?? [true, false, false];
+    if ($own || (!$on && !$open)) return '';
     $dialog = ['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'op'=>'follow'];
     return '<a class="' . $class . ($on ? ' on' : '') . '" data-follow data-pid="' . $pid . '" data-lists="' . h(url($dialog)) . '" data-on="'
         . h(t('fw_following')) . '" data-off="' . h(t('fw_follow')) . '" href="' . h(url($dialog + ['back'=>community_here()]))
         . '" aria-haspopup="dialog" title="' . h(t('fw_title', $name)) . '">' . site_icon($on ? 'following' : 'follow') . '<span>'
         . h(t($on ? 'fw_following' : 'fw_follow')) . '</span></a>';
+}
+
+// Of $events the ones the member's settings of notifications stop, named, with the way to them ('' when none is)
+function follow_off_note(?array $member, array $events): string
+{
+    $off = array_filter($events, static fn(string $e): bool => !notify_receives($member, FOLLOW_TYPE[$e]));
+    if (!$off) return '';
+    return '<p class="note warn small fw-note">' . site_icon('warning') . ' ' . h(t('fw_types_off', implode(', ', array_map(static fn(string $e): string => t('fw_ev_' . $e), $off))))
+        . ' <a href="' . h(url(['p'=>'account', 'tab'=>'notify'])) . '#notify-prefs">' . h(t('ntp_settings_link')) . '</a></p>';
+}
+
+// Whether the member hears of its own beaten times: the switch of the tab "Followed" and the one among the
+// notifications are one state, on only while both columns say so
+function follow_beaten_on(?array $member): bool
+{
+    return (int) ($member['beaten_on'] ?? 1) === 1 && notify_receives($member, 'my_beaten');
+}
+
+// Both columns at once (in a transaction, $member locked). Switched on again, the look goes on from now: what happened
+// while it was off is told no more. Where the member follows somebody the mark stays: their events wait behind it too.
+function follow_beaten_set(array $member, bool $on): void
+{
+    $was = follow_beaten_on($member);
+    q('UPDATE zs_web_members SET beaten_on=? WHERE id=?', [$on ? 1 : 0, (int) $member['id']]);
+    if (notify_prefs_ready()) notify_prefs_store((int) $member['id'], ['my_beaten'=>$on ? 1 : 0] + notify_prefs_of($member));
+    if (!$on || $was || !has_table('zs_climb_runs')) return;
+    $followed = array_column(rows('SELECT DISTINCT server_id FROM zs_web_follows WHERE owner=UNHEX(?)', [$member['owner_hex']]), 'server_id');
+    foreach (array_keys(registered_servers()) as $sid) {
+        if (!follow_climb((int) $sid) || in_array((int) $sid, array_map('intval', $followed), true)) continue;
+        $max = (int) val('SELECT COALESCE(MAX(run_id), 0) FROM zs_climb_runs WHERE server_id=?', [(int) $sid]);
+        follow_mark_save((string) $member['owner_hex'], (int) $sid, [$max, $max, '']);
+    }
+}
+
+// where the look at the runs of a server goes on: [last run, highest run, waiting]
+function follow_mark_save(string $owner, int $sid, array $mark): void
+{
+    q('INSERT INTO zs_web_follow_marks (owner, server_id, last_run, max_seen, waiting) VALUES (UNHEX(?), ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE last_run=VALUES(last_run), max_seen=VALUES(max_seen), waiting=VALUES(waiting)', array_merge([$owner, $sid], $mark));
 }
 
 // The inside of the dialog of the button (and of its page without JavaScript): what to hear of the player, and the
@@ -315,6 +379,7 @@ function follow_dialog_html(array $viewer, int $sid, int $pid, string $back): st
         . '<input type="hidden" name="back" value="' . h($back) . '">';
     $html = '<div class="ml-pick fw-pick">';
     if ($f !== null && !follow_allowed($sid, $pid)) $html .= '<p class="note warn small fw-note">' . site_icon('warning') . ' ' . h(t('fw_paused')) . '</p>';
+    $html .= follow_off_note($viewer['member'] ?? null, $events);
     $html .= '<form method="post" class="fw-form" data-ml action="' . $action . '">' . $base . '<input type="hidden" name="op" value="follow">'
         . '<fieldset class="privacy-parts"><legend>' . h(t('fw_what')) . '</legend><div class="privacy-part-grid">';
     foreach ($events as $e) {
@@ -384,7 +449,7 @@ function follows_account_tab(array $viewer): void
         if (follow_climb((int) ($p['server_id'] ?? 0))) $climb = true;
     }
     if ($climb && has_table('zs_climb_times')) {
-        $on = (int) ($viewer['member']['beaten_on'] ?? 1) === 1;
+        $on = follow_beaten_on($viewer['member'] ?? null);
         echo '<section class="card"><form method="post" class="fw-beaten-form" data-ml data-fw-auto action="' . h(url(['p'=>'community'])) . '">' . csrf_field()
             . '<input type="hidden" name="op" value="beaten"><input type="hidden" name="back" value="' . $here . '">'
             . '<label class="check"><input type="checkbox" name="on" value="1"' . ($on ? ' checked' : '') . '> <span><strong>' . h(t('fw_beaten_label')) . '</strong><small>'
@@ -398,6 +463,9 @@ function follows_account_tab(array $viewer): void
             . site_icon('players') . h(t('fw_find')) . '</a></div></section>';
         return;
     }
+    $events = [];
+    foreach ($rows as $r) $events = array_merge($events, follow_what_list((string) $r['what'], (int) $r['server_id']));
+    echo follow_off_note($viewer['member'] ?? null, array_values(array_unique($events)));
     // the names, the consent and the last visit of the followed players, read per server at once
     $info = [];
     $by = [];
@@ -478,7 +546,7 @@ function follows_scan(array $viewer): void
     $member = $viewer['member'];
     // the member's own profiles of the climb servers ("your time was beaten")
     $mine = [];
-    if ((int) ($member['beaten_on'] ?? 1) === 1 && has_table('zs_climb_times') && has_table('zs_climb_runs')) {
+    if (follow_beaten_on($member) && has_table('zs_climb_times') && has_table('zs_climb_runs')) {
         foreach ((array) $viewer['profiles'] as $p) {
             $sid = (int) ($p['server_id'] ?? 0);
             if (isset($servers[$sid]) && follow_climb($sid)) $mine[$sid][] = (int) $p['profile_id'];
@@ -533,10 +601,7 @@ function follows_scan(array $viewer): void
         foreach ($states as [$sid, $pid, $state, $name]) {
             q('UPDATE zs_web_follows SET state=?, name=? WHERE owner=UNHEX(?) AND server_id=? AND profile_id=?', [$state, $name, $owner, $sid, $pid]);
         }
-        foreach ($marks as $sid => [$last, $max, $waiting]) {
-            q('INSERT INTO zs_web_follow_marks (owner, server_id, last_run, max_seen, waiting) VALUES (UNHEX(?), ?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE last_run=VALUES(last_run), max_seen=VALUES(max_seen), waiting=VALUES(waiting)', [$owner, $sid, $last, $max, $waiting]);
-        }
+        foreach ($marks as $sid => $mark) follow_mark_save($owner, $sid, $mark);
         foreach ($notes as [$kind, $sid, $target, $detail]) notify([$owner], $kind, $sid, $target, $detail);
     });
 }
@@ -620,7 +685,9 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
     $members = follow_members_current($sid);
 
     // the runs of others faster than the member's best approved time on their map, from slower than it (or from no
-    // time): approved ones are told, waiting ones are looked at again (with the member's time of then)
+    // time): approved ones are told, waiting ones are looked at again (with the member's time of then). A best time
+    // made by a later run was beaten by nobody (while a faster one waits for its decision, the run of the approved time
+    // is not known)
     $found = [];
     $markWait = follow_wait_list((string) $mark['waiting']);
     $minePids = implode(',', array_map('intval', $mine));
@@ -628,7 +695,8 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
         $sql = "SELECT $cols, t.account_id AS mine, t.approved_ticks FROM zs_climb_runs r
             JOIN zs_climb_times t ON t.server_id=r.server_id AND t.map_name=r.map_name AND t.climb_mode=r.climb_mode AND t.account_id IN ($minePids)
             WHERE r.server_id=? AND %s AND r.account_id NOT IN ($minePids) AND r.status IN ('approved','pending') AND r.ticks>0
-            AND t.approved_ticks>0 AND r.ticks<t.approved_ticks AND (r.prev_ticks=0 OR r.prev_ticks>=t.approved_ticks)";
+            AND t.approved_ticks>0 AND r.ticks<t.approved_ticks AND (r.prev_ticks=0 OR r.prev_ticks>=t.approved_ticks)
+            AND (t.best_ticks<>t.approved_ticks OR t.best_run=0 OR t.best_run<r.run_id)";
         if ($upto > $from) {
             $found = rows(sprintf($sql, 'r.run_id>? AND r.run_id<=?') . ' ORDER BY r.run_id LIMIT 200', [$sid, $from, $upto]);
             if (count($found) === 200) $upto = max($from, (int) end($found)['run_id'] - 1);
@@ -725,9 +793,16 @@ function follow_scan_runs(string $owner, int $sid, array &$followed, array $mine
                 $newMarkWait[$run] = [(int) $r['mine'], $since];
             }
         }
-        foreach ($best as $r) {
-            $notes[] = ['my_beaten', $sid, (string) $r['map_name'], json_encode(['r'=>(int) $r['run_id'], 'ms'=>(int) $r['ms'],
-                'by'=>mb_substr((string) $r['player_name'], 0, 64), 'my'=>ticks_ms((int) $r['approved_ticks'])], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)];
+        if (count($best) > FOLLOW_BEATEN_SINGLE) {
+            // the newest first
+            usort($best, static fn(array $a, array $b): int => (int) $b['run_id'] <=> (int) $a['run_id']);
+            $notes[] = follow_note_list('my_beaten', $sid, (int) $best[0]['mine'], '', 'b', array_map(static fn(array $r): array => [(int) $r['run_id'],
+                (string) $r['map_name'], (int) $r['ms'], mb_substr((string) $r['player_name'], 0, 24)], $best));
+        } else {
+            foreach ($best as $r) {
+                $notes[] = ['my_beaten', $sid, (string) $r['map_name'], json_encode(['r'=>(int) $r['run_id'], 'ms'=>(int) $r['ms'],
+                    'by'=>mb_substr((string) $r['player_name'], 0, 64), 'my'=>ticks_ms((int) $r['approved_ticks'])], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)];
+            }
         }
     }
 
@@ -880,7 +955,8 @@ function follow_note_runs(int $sid, int $pid, string $name, array $items): array
     return ['fw_climb', $sid, $name, follow_json($detail)];
 }
 
-// the maps of a package or the achievements of one followed player ($key: m or a), as many as the column takes
+// the maps of a package or the achievements of one followed player, or the beaten times of the member's own profile $pid
+// ($key: m, a or b), as many as the column takes
 function follow_note_list(string $kind, int $sid, int $pid, string $name, string $key, array $list): array
 {
     $detail = ['p'=>$pid, 'n'=>count($list), $key=>[]];
@@ -958,6 +1034,14 @@ function follow_notify_view(array $n, string $server): array
             if ($total === 1 && count($names) === 1) return ['award', t('nt_fw_ach_one', $name, $names[0], $server), $profile];
             return ['award', t('nt_fw_ach_many', $name, fmt_num($total), implode(', ', $names) . ($total > count($names) ? ' …' : ''), $server), $profile];
         case 'my_beaten':
+            if (isset($d['b'])) {
+                $items = [];
+                foreach ((array) $d['b'] as $b) {
+                    if (is_array($b) && count($b) >= 4) $items[] = [(string) $b[1], (string) $b[3] . ' · ' . fmt_ms((int) $b[2]), $runUrl((int) $b[0])];
+                }
+                $total = max((int) ($d['n'] ?? 0), count($items));
+                return ['timer', t('nt_beaten_many', follow_plural('fw_n_beaten', $total), $server), $profile, $items, $total - count($items)];
+            }
             return ['timer', t('nt_my_beaten', $name, fmt_ms((int) ($d['my'] ?? 0)), (string) ($d['by'] ?? '?'), fmt_ms((int) ($d['ms'] ?? 0)), $server),
                 $runUrl((int) ($d['r'] ?? 0))];
     }

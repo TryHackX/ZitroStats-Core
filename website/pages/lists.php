@@ -43,10 +43,12 @@ function page_lists(): void
     $o = ['servers'=>$servers, 'q'=>$q, 'map'=>$map, 'by'=>$by, 'sort'=>$sort, 'page'=>$page, 'per'=>LISTS_PER_PAGE, 'min'=>$min !== '' ? $mins[$min] : 0,
         'mine'=>$show === 'mine' ? $viewer['owner'] : '', 'pinned'=>$pinned];
     [$list, $total] = $favBy > 0 && !$favOk ? [[], 0] : lists_find($o);
+    // what the servers play now, on the first page and as far as the search finds it
+    $now = $show === '' && $favBy === 0 && $by === 0 && $min === '' ? lists_rotation_cards($servers, $q, $map) : [];
     $pages = max(1, (int) ceil($total / LISTS_PER_PAGE));
-    if ($page > $pages && $total > 0) {
+    if ($page > $pages) {
         $o['page'] = $page = $pages;
-        [$list] = lists_find($o);
+        if ($total > 0) [$list] = lists_find($o);
     }
     $params = ['p'=>'lists', 'show'=>$show, 'sort'=>$sort === 'popular' ? '' : $sort, 'min'=>$min, 'q'=>$q, 'map'=>$map, 'by'=>$by ?: '', 'fav'=>$favBy ?: ''];
     // the name of the author only when the visitor sees a list of theirs (else any account's name could be asked for)
@@ -54,7 +56,7 @@ function page_lists(): void
     if ($q !== '' || $map !== '' || $by > 0 || $favBy > 0 || $show !== '' || $min !== '' || $page > 1) header('X-Robots-Tag: noindex, follow');
     page_head(t('ml_title'), 'lists', lists_in_game($servers) ? t('ml_dir_help', '!lists', '!list') : t('ml_dir_help_web'));
     echo '<h1>' . site_icon('lists') . h(t('ml_title')) . ' <span class="dim">' . h($multi ? t('network_all') : server_name()) . '</span></h1>'
-        . '<p class="dim">' . lists_game_hint('ml_dir_help', $servers) . '</p>';
+        . '<p class="dim">' . lists_game_hint('ml_dir_help', $servers) . '</p>' . list_new_form($viewer, $servers);
     // the search, whose lists, the order
     echo '<div class="toolbar ml-toolbar"><form class="search" method="get" action="' . h(base_path() . 'index.php') . '" role="search">';
     if ($multi || count(cfg('servers', [])) > 1) echo '<input type="hidden" name="s" value="' . h(server_scope_param()) . '">';
@@ -80,8 +82,8 @@ function page_lists(): void
             . h(url(['sort'=>$k === 'popular' ? '' : $k, 'page'=>''] + $params)) . '">' . h(t('ml_sort_' . $k)) . '</a>';
     }
     echo '</div>';
-    // 7.5.0: the other orders and the lowest average, two lists that send themselves (a button without JavaScript);
-    // the first choice of the orders keeps the order of a chip
+    // the other orders and the lowest average, two lists that send themselves (a button without JavaScript); the first
+    // choice of the orders keeps the order of a chip
     $chipSort = in_array($sort, $chips, true);
     echo '<form class="ml-sort-more" method="get" action="' . h(base_path() . 'index.php') . '">';
     if ($multi || count(cfg('servers', [])) > 1) echo '<input type="hidden" name="s" value="' . h(server_scope_param()) . '">';
@@ -89,12 +91,12 @@ function page_lists(): void
     foreach (['show'=>$show, 'q'=>$q, 'map'=>$map, 'by'=>$by ?: '', 'fav'=>$favBy ?: ''] as $k => $v) {
         if ($v !== '') echo '<input type="hidden" name="' . $k . '" value="' . h((string) $v) . '">';
     }
-    echo '<select name="sort" data-autosubmit aria-label="' . h(t('ml_sort_more')) . '"><option value="' . h($chipSort ? $params['sort'] : '') . '"'
+    echo '<select name="sort" data-autosubmit data-apply="' . h(t('ml_apply')) . '" aria-label="' . h(t('ml_sort_more')) . '"><option value="' . h($chipSort ? $params['sort'] : '') . '"'
         . ($chipSort ? ' selected' : '') . '>' . h(t('ml_sort_more')) . '…</option>';
     foreach ($more as $k) echo '<option value="' . $k . '"' . ($sort === $k ? ' selected' : '') . '>' . h(t('ml_sort_' . $k)) . '</option>';
     echo '</select>';
     if ($rated) {
-        echo '<select name="min" data-autosubmit aria-label="' . h(t('ml_min_rating')) . '"><option value="">' . h(t('ml_min_any')) . '</option>';
+        echo '<select name="min" data-autosubmit data-apply="' . h(t('ml_apply')) . '" aria-label="' . h(t('ml_min_rating')) . '"><option value="">' . h(t('ml_min_any')) . '</option>';
         foreach (array_keys($mins) as $k) {
             echo '<option value="' . $k . '"' . ($min === (string) $k ? ' selected' : '') . '>' . h(t('ml_min_from', rating_value((float) $k, (string) $k === '4.5' ? 1 : 0))) . '</option>';
         }
@@ -115,14 +117,52 @@ function page_lists(): void
         echo '<p class="ml-filter-note">' . site_icon('filters') . ' ' . h(implode(' · ', $notes)) . ' · <a href="' . h(url(['map'=>'', 'by'=>'', 'fav'=>'', 'page'=>''] + $params)) . '">'
             . h(t('ml_filter_clear')) . '</a></p>';
     }
-    if (!$list) {
-        $filtered = $q !== '' || $map !== '' || $by > 0 || $favBy > 0 || $min !== '' || $show !== '';
-        echo '<section class="card"><p class="dim">' . h(t($filtered ? 'ml_none_match' : 'ml_none')) . '</p></section>';
-    } else {
-        echo '<p class="dim small ml-count-line">' . h(t('ml_found', fmt_num($total))) . '</p>' . lists_cards($list, $multi, $show === 'mine');
+    $filtered = $q !== '' || $map !== '' || $by > 0 || $favBy > 0 || $min !== '' || $show !== '';
+    if ($list || $now) {
+        echo '<p class="dim small ml-count-line">' . h(t('ml_found', fmt_num($total + count($now)))) . '</p>' . lists_cards($list, $multi, $show === 'mine', true, $page === 1 ? $now : []);
         echo pager($page, $pages, $params);
     }
+    if (!$list && (!$now || !$filtered)) echo '<section class="card"><p class="dim">' . h(t($filtered ? 'ml_none_match' : 'ml_none')) . '</p></section>';
     page_foot();
+}
+
+// "New list" with the names of its maps at once: a button that opens the form in a dialog (assets/app.js), without JavaScript
+// under it; a guest goes to the sign-in. $servers: the servers in view, one of them gets the list
+function list_new_form(?array $viewer, array $servers): string
+{
+    if ($viewer === null) {
+        return !community_set('fav_guest_login') || is_admin() ? '' : '<div class="ml-actions"><a class="btn primary" href="' . h(player_signin_url()) . '">' . site_icon('plus') . h(t('ml_new')) . '</a></div>';
+    }
+    $names = array_map(static fn(array $s): string => (string) $s['name'], registered_servers());
+    $sid = (int) reset($servers);
+    $title = count($servers) === 1 && count($names) > 1 ? t('ml_new_here', $names[$sid]) : t('ml_new');
+    $choice = '';
+    if (count($servers) > 1) {
+        foreach ($servers as $id) $choice .= '<option value="' . (int) $id . '">' . h($names[$id]) . '</option>';
+        $choice = '<label><span>' . h(t('list_server')) . '</span><select name="server">' . $choice . '</select></label>';
+    }
+    return '<div class="ml-actions"><details class="ml-edit"' . list_dialog_attributes($title) . '><summary class="btn primary">' . site_icon('plus') . h(t('ml_new')) . '</summary>'
+        . '<form method="post" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '" class="ml-edit-form"' . list_names_attributes() . '>' . csrf_field()
+        . '<input type="hidden" name="op" value="listnames"><input type="hidden" name="list" value="new"><input type="hidden" name="back" value="' . h(community_here()) . '">'
+        . '<label><span>' . h(t('ml_title_label')) . '</span><input name="title" maxlength="' . LIST_TITLE_MAX . '" required placeholder="' . h(t('ml_new_ph')) . '"></label>' . $choice
+        . list_visibility_field(false) . list_names_field()
+        . '<div class="ml-edit-buttons"><a class="btn" href="' . h(url(['p'=>'lists'])) . '" data-ml-edit-cancel>' . h(t('ml_cancel')) . '</a>'
+        . '<button type="submit" class="primary">' . site_icon('plus') . h(t('ml_create')) . '</button></div></form></details></div>';
+}
+
+// An edit of a list opens in a dialog (assets/app.js): Escape, Cancel or a click beside it close it, after a question when
+// something was changed; without JavaScript it unfolds under its button and Cancel loads the page again
+function list_dialog_attributes(string $title): string
+{
+    return ' data-ml-edit data-dialog-title="' . h($title) . '" data-discard-title="' . h(t('ml_discard')) . '" data-discard-q="' . h(t('ml_discard_q'))
+        . '" data-discard-ok="' . h(t('ml_discard')) . '" data-keep="' . h(t('ml_keep_editing')) . '"';
+}
+
+function list_visibility_field(bool $public, string $more = ''): string
+{
+    return '<fieldset class="ml-vis"><legend>' . h(t('ml_visibility')) . '</legend>'
+        . '<label><input type="radio" name="public" value="0"' . ($public ? '' : ' checked') . '> ' . h(t('ml_vis_private')) . '</label>'
+        . '<label><input type="radio" name="public" value="1"' . ($public ? ' checked' : '') . '> ' . h(t('ml_vis_public')) . '</label>' . $more . '</fieldset>';
 }
 
 // op=pick: the inside of the dialog of the "+" (JSON {title, html}) or, without JavaScript, a page with the same forms.
@@ -214,18 +254,19 @@ function page_list(): void
     }
     if (!list_public($l)) header('X-Robots-Tag: noindex, nofollow');
     $own = list_own($l);
+    $edit = list_editable($l);
     // 7.5.0: the stars of a public list (lib/social.php: not the owner's own) and the views of its page
     $rated = list_public($l) && rating_kind_open('list', $sid);
     if ($rated) rating_post('list', (string) $id, ['s'=>$sid, 'p'=>'list', 'id'=>$id], (string) $l['title']);
     list_hit($l, 'view');
     $author = row('SELECT id AS mid, display, home_sid, home_pid FROM zs_web_members WHERE owner=UNHEX(?)', [(string) $l['owner_hex']]) ?? [];
-    [$name, $link] = list_author($author);
+    [$name, $link] = list_author($l + $author);
     $items = list_items($id);
     page_head((string) $l['title'], 'lists', list_public($l) ? mb_substr((string) $l['note'], 0, 150) : '');
     echo '<p class="crumbs"><a href="' . h(url(['p'=>'lists'])) . '">' . site_icon('prev') . h(t('ml_title')) . '</a></p>';
     $rating = $rated ? rating_tile(rating_widget('list', (string) $id, ['s'=>$sid, 'p'=>'list', 'id'=>$id], '', (string) $l['title']), 'stars_list') : '';
     echo '<header class="ml-head' . ($rating !== '' ? ' has-rating' : '') . '" id="list-' . $id . '"><div class="ml-head-main"><h1>' . site_icon('lists') . h((string) $l['title'])
-        . '</h1><p class="ml-head-meta">';
+        . '</h1><p class="ml-head-meta">' . (list_official($l) ? list_official_badge() . ' ' : '');
     if ($own || community_can_moderate()) {
         echo $l['state'] === 'hidden' ? '<span class="badge bad">' . h(t('ml_hidden')) . '</span> '
             : '<span class="badge' . ($l['visibility'] === 'public' ? ' info' : '') . '">' . h(t($l['visibility'] === 'public' ? 'ml_public' : 'ml_private')) . '</span> ';
@@ -244,13 +285,15 @@ function page_list(): void
     if (list_public($l) && lists_in_game([(int) $l['server_id']])) {
         echo '<p class="dim small ml-game-hint">' . site_icon('server') . ' ' . str_replace('%CMD%', '<code>!list ' . $id . '</code>', h(t('ml_in_game', '%CMD%'))) . '</p>';
     }
-    list_actions($l, $own, $items);
-    list_maps_table($l, $own, $items);
+    if ($edit) echo list_names_offers($l, $items);
+    list_actions($l, $own, $edit, $items);
+    list_maps_table($l, $edit, $items);
     page_foot();
 }
 
-// The buttons of a list: the pin, the TXT, the ZIP, the link; the owner's edit and delete; the moderation's hide.
-function list_actions(array $l, bool $own, array $items): void
+// The buttons of a list: the pin, the TXT, the ZIP, the link; the edit ($edit: list_editable), the owner's delete; the
+// moderation's hide and the admin's mark of a list of the server.
+function list_actions(array $l, bool $own, bool $edit, array $items): void
 {
     $sid = (int) $l['server_id'];
     $id = (int) $l['id'];
@@ -274,7 +317,8 @@ function list_actions(array $l, bool $own, array $items): void
         echo '<a class="btn small ml-heart-btn" href="' . h(player_signin_url()) . '">' . site_icon('heart') . '<span>' . h(t('ml_fav_add')) . '</span></a>';
     }
     if ($items) {
-        echo '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'txt'])) . '" title="' . h(t('ml_txt_help')) . '">' . site_icon('file') . h(t('ml_txt')) . '</a>';
+        echo '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'txt'])) . '" title="' . h(t('ml_txt_help')) . '">' . site_icon('file') . h(t('ml_txt')) . '</a>'
+            . '<button type="button" class="btn small" data-copy-text="' . h(implode("\n", array_column($items, 'name'))) . '" data-copied="' . h(t('ml_names_copied')) . '">' . site_icon('copy') . h(t('ml_names_copy')) . '</button>';
         if (community_set('list_zip') && allmaps_downloads_allowed($sid)) {
             echo '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'zip'])) . '" title="' . h(t('ml_zip_help')) . '">' . site_icon('zip') . h(t('ml_zip')) . '</a>';
         }
@@ -283,32 +327,35 @@ function list_actions(array $l, bool $own, array $items): void
         echo '<button type="button" class="btn small" data-copy-link="' . h(list_url($l)) . '" data-copied="' . h(t('ml_link_copied')) . '">'
             . site_icon('copy') . h(t('ml_copy_link')) . '</button>';
     }
-    // 7.5.0: an edit opens in a dialog (app.js): Escape, Cancel or a click beside it close it, after a question when
-    // something was changed; without JavaScript it unfolds under the buttons and Cancel loads the page again
-    $editing = static fn(string $title): string => ' data-ml-edit data-dialog-title="' . h($title) . '" data-discard-title="' . h(t('ml_discard'))
-        . '" data-discard-q="' . h(t('ml_discard_q')) . '" data-discard-ok="' . h(t('ml_discard')) . '" data-keep="' . h(t('ml_keep_editing')) . '"';
     $cancel = '<a class="btn" href="' . h(list_url($l)) . '" data-ml-edit-cancel>' . h(t('ml_cancel')) . '</a>';
-    if ($own) {
-        echo '<details class="ml-edit"' . $editing(t('ml_edit') . ' · ' . $l['title']) . '><summary class="btn small">' . site_icon('edit') . h(t('ml_edit')) . '</summary>'
+    if ($edit) {
+        echo '<details class="ml-edit"' . list_dialog_attributes(t('ml_names_add') . ' · ' . $l['title']) . '><summary class="btn small">' . site_icon('plus') . h(t('ml_names_add')) . '</summary>'
+            . '<form method="post" action="' . $action . '" class="ml-edit-form"' . list_names_attributes() . '>' . $common . '<input type="hidden" name="op" value="listnames">' . list_names_field()
+            . '<div class="ml-edit-buttons">' . $cancel . '<button type="submit" class="primary">' . site_icon('plus') . h(t('ml_names_add')) . '</button></div></form></details>';
+        echo '<details class="ml-edit"' . list_dialog_attributes(t('ml_edit') . ' · ' . $l['title']) . '><summary class="btn small">' . site_icon('edit') . h(t('ml_edit')) . '</summary>'
             . '<form method="post" action="' . $action . '" class="ml-edit-form">' . $common . '<input type="hidden" name="op" value="listedit">'
             . '<label><span>' . h(t('ml_title_label')) . '</span><input name="title" maxlength="' . LIST_TITLE_MAX . '" required value="' . h((string) $l['title']) . '"></label>'
             . '<label><span>' . h(t('ml_note_label')) . '</span><textarea name="note" maxlength="' . LIST_NOTE_MAX . '" rows="3">' . h((string) $l['note']) . '</textarea></label>'
-            . '<fieldset class="ml-vis"><legend>' . h(t('ml_visibility')) . '</legend>'
-            . '<label><input type="radio" name="public" value="0"' . ($l['visibility'] !== 'public' ? ' checked' : '') . '> ' . h(t('ml_vis_private')) . '</label>'
-            . '<label><input type="radio" name="public" value="1"' . ($l['visibility'] === 'public' ? ' checked' : '') . '> '
-            . h(t('ml_vis_public')) . '</label>' . ($l['state'] === 'hidden' ? '<p class="dim small">' . h(t('ml_hidden_vis_hint')) . '</p>' : '') . '</fieldset>'
+            . ($own ? list_visibility_field($l['visibility'] === 'public', $l['state'] === 'hidden' ? '<p class="dim small">' . h(t('ml_hidden_vis_hint')) . '</p>' : '') : '')
             . '<div class="ml-edit-buttons">' . $cancel . '<button type="submit" class="primary">' . site_icon('save') . h(t('ml_save')) . '</button></div></form></details>';
+    }
+    if ($own) {
         echo '<form method="post" action="' . $action . '" class="inline" data-title="' . h(t('ml_delete')) . '" data-confirm="' . h(t('ml_delete_q', (string) $l['title'])) . '">'
             . csrf_field() . '<input type="hidden" name="op" value="listdelete"><input type="hidden" name="list" value="' . $id . '">'
             . '<input type="hidden" name="back" value="' . h('s=' . $sid . '&p=account&tab=lists') . '">'
             . '<button type="submit" class="btn small bad">' . site_icon('delete') . h(t('ml_delete')) . '</button></form>';
     }
+    $mod = h(url(['s'=>$sid, 'p'=>'moderate', 't'=>'lists']));
+    $keep = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="list" value="' . $id . '">';
+    // (the list of the page "Start here" is the server's by that choice)
+    if (is_admin() && $l['visibility'] === 'public' && isset($l['official']) && ($l['official'] || !list_official($l))) {
+        echo '<form method="post" action="' . $mod . '" class="inline">' . $keep . '<input type="hidden" name="op" value="' . ($l['official'] ? 'listplayer' : 'listofficial') . '">'
+            . '<button type="submit" class="btn small" title="' . h(t('ml_official_help')) . '">' . site_icon('server') . h(t($l['official'] ? 'ml_official_off' : 'ml_official_on')) . '</button></form>';
+    }
     // the moderation: a public list (not the moderator's own one; what an admin hid, an admin restores)
     if (!$own && $l['visibility'] === 'public' && list_moderatable($l)) {
-        $mod = h(url(['s'=>$sid, 'p'=>'moderate', 't'=>'lists']));
-        $keep = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="list" value="' . $id . '">';
         if ($l['state'] === 'ok') {
-            echo '<details class="ml-edit ml-mod"' . $editing(t('ml_hide') . ' · ' . $l['title']) . '><summary class="btn small">' . site_icon('hidden') . h(t('ml_hide')) . '</summary>'
+            echo '<details class="ml-edit ml-mod"' . list_dialog_attributes(t('ml_hide') . ' · ' . $l['title']) . '><summary class="btn small">' . site_icon('hidden') . h(t('ml_hide')) . '</summary>'
                 . '<form method="post" action="' . $mod . '" class="ml-edit-form">' . $keep . '<input type="hidden" name="op" value="listhide">'
                 . '<label><span>' . h(t('ml_reason')) . '</span><input name="reason" maxlength="200"></label>'
                 . '<div class="ml-edit-buttons">' . $cancel . '<button type="submit" class="bad">' . site_icon('hidden') . h(t('ml_hide')) . '</button></div></form></details>';
@@ -322,9 +369,9 @@ function list_actions(array $l, bool $own, array $items): void
     echo '</div>';
 }
 
-// The maps of a list: the picture and the name, in the rotation or not, the rating, the size, when it came; the
-// owner takes a map off. The columns sort as on the other lists of maps.
-function list_maps_table(array $l, bool $own, array $items): void
+// The maps of a list: the picture and the name, in the rotation or not, the rating, the size, when it came; who may
+// change it ($edit) takes a map off. The columns sort as on the other lists of maps.
+function list_maps_table(array $l, bool $edit, array $items): void
 {
     $sid = (int) $l['server_id'];
     $id = (int) $l['id'];
@@ -366,7 +413,7 @@ function list_maps_table(array $l, bool $own, array $items): void
     $folders = asset_dirs('pms', $sid) !== [];
     echo '<div class="scroll"><table class="list stack-sm ml-table"><thead><tr>' . $head('pos', '#', 'r cell-rank') . $head('name', t('map'))
         . $head('rotation', t('ml_in_rotation')) . $head('rating', t('stars_map')) . $head('size', rot_label('Dimensions', 'Wymiary'), 'r')
-        . $head('added', t('ml_added_at'), 'r') . ($own ? '<th scope="col" class="row-actions"><span class="sr-only">' . h(t('ml_remove')) . '</span></th>' : '') . '</tr></thead><tbody>';
+        . $head('added', t('ml_added_at'), 'r') . ($edit ? '<th scope="col" class="row-actions"><span class="sr-only">' . h(t('ml_remove')) . '</span></th>' : '') . '</tr></thead><tbody>';
     $action = h(url(['s'=>$sid, 'p'=>'community']));
     foreach ($slice as $r) {
         $gone = $folders && !$r['rotation'] && asset_find('pms', $r['name'] . '.pms', $sid) === null;
@@ -376,7 +423,7 @@ function list_maps_table(array $l, bool $own, array $items): void
             . '<td class="map-score">' . map_list_stars($scores, $r['name'], [$sid], $mine) . '</td>'
             . '<td class="r nowrap">' . ($r['w'] !== null ? h($r['w'] . ' × ' . $r['h']) : '<span class="dim">–</span>') . '</td>'
             . '<td class="r dim nowrap">' . h(fmt_date(date('Y-m-d H:i:s', $r['added']), false)) . '</td>';
-        if ($own) {
+        if ($edit) {
             echo '<td class="row-actions"><form method="post" action="' . $action . '" class="inline" data-ml data-ml-remove>' . csrf_field() . '<input type="hidden" name="op" value="listdel">'
                 . '<input type="hidden" name="list" value="' . $id . '"><input type="hidden" name="map" value="' . h($r['name']) . '">'
                 . '<input type="hidden" name="back" value="' . h(community_here()) . '"><input type="hidden" name="anchor" value="list-maps">'
@@ -417,9 +464,9 @@ function list_download_txt(array $l): void
 function list_zip_layout(array $l): array
 {
     $sid = (int) $l['server_id'];
-    $cache = zip_crc_cache($sid);
-    $entries = $seen = $missing = [];
+    $files = $entries = $seen = $missing = [];
     $total = 0;
+    // first which files and how much: a list too large is refused before anything is read for its CRC-32
     foreach (list_items((int) $l['id']) as $it) {
         $name = (string) $it['name'];
         $file = asset_name_ok($name . '.pms') ? asset_find('pms', $name . '.pms', $sid) : null;
@@ -428,9 +475,9 @@ function list_zip_layout(array $l): array
             $missing[] = 'maps/' . $name . '.pms';
             continue;
         }
-        [$files, $miss] = pms_dependency_files($sid, $d);
+        [$needs, $miss] = pms_dependency_files($sid, $d);
         array_push($missing, ...$miss);
-        foreach (['maps/' . basename($file) => $file] + $files as $zipName => $path) {
+        foreach (['maps/' . basename($file) => $file] + $needs as $zipName => $path) {
             $key = strtolower((string) $zipName);
             if (isset($seen[$key])) continue;
             $seen[$key] = true;
@@ -440,21 +487,17 @@ function list_zip_layout(array $l): array
                 $missing[] = (string) $zipName;
                 continue;
             }
-            $size = (int) $st['size'];
-            $mtime = (int) $st['mtime'];
-            if ($total + $size > LIST_ZIP_MAX) throw new LengthException('list too large');
-            $c = $cache[$path] ?? null;
-            if ($c === null || $c[1] !== $size || $c[2] !== $mtime) {
-                $crc = file_crc32($path, $size, $mtime);
-                if ($crc === null) {
-                    $missing[] = (string) $zipName;
-                    continue;
-                }
-                $c = [$crc, $size, $mtime];
-            }
-            $total += $size;
-            $entries[] = ['name'=>(string) $zipName, 'file'=>$path, 'size'=>$size, 'mtime'=>$mtime, 'crc'=>$c[0], 'dos'=>zip_dos($mtime)];
+            $total += (int) $st['size'];
+            if ($total > LIST_ZIP_MAX) throw new LengthException('list too large');
+            $files[] = [(string) $zipName, $path, (int) $st['size'], (int) $st['mtime']];
         }
+    }
+    $cache = zip_crc_cache($sid);
+    foreach ($files as [$zipName, $path, $size, $mtime]) {
+        $c = $cache[$path] ?? null;
+        $crc = $c !== null && $c[1] === $size && $c[2] === $mtime ? $c[0] : file_crc32($path, $size, $mtime);
+        if ($crc === null) $missing[] = $zipName;
+        else $entries[] = ['name'=>$zipName, 'file'=>$path, 'size'=>$size, 'mtime'=>$mtime, 'crc'=>$crc, 'dos'=>zip_dos($mtime)];
     }
     if ($missing) {
         // its time is the list's: the same bytes in every request, so a download goes on with a range

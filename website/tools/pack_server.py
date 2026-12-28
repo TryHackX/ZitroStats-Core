@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""ZitroStats archive server: sends the archives of the tab All maps (one stored ZIP of every map file of a
-server, with or without its textures and sceneries) in place of PHP, so that no PHP worker is held for the
-hours a download of gigabytes can take.
+"""ZitroStats archive server: sends the archives of the page Map archive (one stored ZIP of every map file of a
+server, with or without its textures and sceneries) and of the whole map rotation in place of PHP, so that no
+PHP worker is held for the hours a download of gigabytes can take.
 
-The website prepares each archive (lib/allmaps.php: data_dir/allmaps-pack-<sid>.json and
-allmaps-pack-<sid>-<variant>.json, the files with their CRC-32) and signs, for a visitor who may download it,
+The website prepares each archive (lib/allmaps.php pack_build(): data_dir/<kind>-pack-<sid>.json and
+<kind>-pack-<sid>-<variant>.json, the files with their CRC-32) and signs, for a visitor who may download it,
 a link to /transfer/pack that is valid for a day from his network. Apache forwards that path here (the site's
 .htaccess, mod_proxy_http). This server checks the signature and the admin's settings (data_dir/allmaps.json:
-the archives offered, the downloads at once, the daily limit), then sends the archive with its length known,
-or the Range a broken download asks for. The data of the files goes out by sendfile: it never passes through
-Python. The daily count is kept in data_dir as the website keeps it.
+the archives offered, the downloads at once, the daily limit; the rotation has the limits of its own page,
+map-downloads-<sid>.json), then sends the archive with its length known, or the Range a broken download asks
+for. The data of the files goes out by sendfile: it never passes through Python. The daily counts are kept in
+data_dir as the website keeps them.
 
     python3 pack_server.py --data /var/lib/zitrostats --listen 127.0.0.1:8093
 
@@ -41,9 +42,10 @@ except ImportError:  # Windows (tests)
     fcntl = None
     import msvcrt
 
-# the archives the admin may offer (allmaps.json "pack") and their file names
+# the archives the admin may offer (allmaps.json "pack") and the file names of all
 PACKS = {'maps': ('maps',), 'full': ('full',), 'both': ('maps', 'full')}
-NAMES = {'maps': 'soldat-maps-%d.zip', 'full': 'soldat-maps-full-%d.zip'}
+ROTATION = 'rotation'
+NAMES = {'maps': 'soldat-maps-%d.zip', 'full': 'soldat-maps-full-%d.zip', ROTATION: 'soldat-rotation-%d.zip'}
 WHO = ('all', 'members', 'admins')
 # one request sends for at most this long (the browser goes on with a range), as PHP's ALLMAPS_PACK_SECONDS
 SECONDS = 10800
@@ -54,6 +56,8 @@ WINDOW = 60
 CHUNK = 262144
 # requests handled at once (the slots of the archives are far fewer); more are refused at once
 MAX_REQUESTS = 64
+# the places of the page Map rotation (lib/rotation.php download_slot)
+PLACES = 4
 TEXT = {
     'bad': 'Bad request. / Nieprawidłowe żądanie.',
     'gone': 'Not found. / Nie znaleziono.',
@@ -101,12 +105,13 @@ def write_atomic(path, text):
             os.unlink(tmp)
 
 
-def lock(f):
+def lock(f, wait=True):
+    """Locks a file as PHP's flock() does; without $wait an OSError when another holds it."""
     if fcntl:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     else:
         f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
 
 
 def unlock(f):
@@ -115,6 +120,13 @@ def unlock(f):
     else:
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def release(f):
+    try:
+        unlock(f)
+    finally:
+        f.close()
 
 
 def is_int(v):
@@ -131,32 +143,44 @@ def inside_folder(path):
         return False
 
 
-def settings(data, sid):
-    """The admin's settings of the archives of $sid (allmaps.json, as lib/allmaps.php reads it); None when the
-    tab or its archives are off."""
+def settings(data, sid, variant):
+    """The admin's settings of an archive of $sid: who may have it, the downloads at once and a day. None when it
+    is not offered. The rotation is everybody's (map-downloads-<sid>.json, as lib/rotation.php
+    rotation_download_policy() reads it); the others are the tab's (allmaps.json, as lib/allmaps.php)."""
+    if variant == ROTATION:
+        s = read_json(data / ('map-downloads-%d.json' % sid), 1 << 16)
+        s = s if isinstance(s, dict) else {}
+        parallel, daily = s.get('parallel'), s.get('daily')
+        return {'who': 'all', 'parallel': max(1, min(PLACES, parallel)) if is_int(parallel) else PLACES,
+                'daily': max(0, daily) if is_int(daily) else 0}
     s = read_json(data / 'allmaps.json', 1 << 20)
     if not isinstance(s, dict) or not isinstance(s.get('servers'), dict) or s['servers'].get(str(sid)) is not True:
         return None
-    if s.get('pack') not in PACKS:
+    if variant not in PACKS.get(s.get('pack'), ()):
         return None
     parallel, daily = s.get('pack_parallel'), s.get('pack_daily')
-    return {'variants': PACKS[s['pack']], 'who': s.get('who') if s.get('who') in WHO else 'all',
+    return {'who': s.get('who') if s.get('who') in WHO else 'all',
             'parallel': max(1, min(4, parallel)) if is_int(parallel) else 1,
             'daily': max(0, min(1000, daily)) if is_int(daily) else 20}
 
 
 def build_layout(rows, wide=0xFFFFFFFF, many=0xFFFF):
-    """The stored ZIP of rows [name, file, size, mtime, crc, dos] byte for byte as lib/zipstream.php lays it out
-    (zip_stored_layout): {'entries': [(offset, local header, file, size, mtime)], 'starts', 'tail', 'size'};
-    None for a row that is not one. ($wide, $many: the limits of the 32-bit fields and of the entries.)"""
+    """The stored ZIP of rows [name, file, size, mtime, crc, dos], or [name, None, ..., text] for a text made on the
+    spot, byte for byte as lib/zipstream.php lays it out (zip_stored_layout): {'entries': [(offset, local header,
+    file or the bytes of the text, size, mtime)], 'starts', 'tail', 'size'}; None for a row that is not one.
+    ($wide, $many: the limits of the 32-bit fields and of the entries.)"""
     entries, central, offset = [], [], 0
     for row in rows:
-        if not isinstance(row, list) or len(row) != 6:
+        if not isinstance(row, list) or len(row) != (7 if len(row) > 1 and row[1] is None else 6):
             return None
-        name, path, size, mtime, crc, dos = row
-        if not (isinstance(name, str) and isinstance(path, str) and all(is_int(v) for v in (size, mtime, crc, dos))):
+        name, path, size, mtime, crc, dos = row[:6]
+        if path is None and isinstance(row[6], str):
+            path = row[6].encode('utf-8')
+        if not (isinstance(name, str) and isinstance(path, (str, bytes)) and all(is_int(v) for v in (size, mtime, crc, dos))):
             return None
         if not (0 <= size <= 0xFFFFFFFF and 0 <= crc <= 0xFFFFFFFF and 0 <= dos <= 0xFFFFFFFF):
+            return None
+        if isinstance(path, bytes) and len(path) != size:
             return None
         raw = name.encode('utf-8')
         dt, dd = dos & 0xFFFF, dos >> 16
@@ -222,14 +246,19 @@ class Layouts:
         self.lock = threading.Lock()
         self.cache = {}
 
+    @staticmethod
+    def kind(variant):
+        """The archives whose state is one file (lib/allmaps.php pack_state)."""
+        return ROTATION if variant == ROTATION else 'allmaps'
+
     def get(self, sid, variant):
-        state = read_json(self.data / ('allmaps-pack-%d.json' % sid), 1 << 20)
+        state = read_json(self.data / ('%s-pack-%d.json' % (self.kind(variant), sid)), 1 << 20)
         if not isinstance(state, dict) or state.get('status') != 'ready' or state.get('format') != 2:
             return None
         v = (state.get('variants') or {}).get(variant)
         if not isinstance(v, dict) or not isinstance(v.get('etag'), str):
             return None
-        path = self.data / ('allmaps-pack-%d-%s.json' % (sid, variant))
+        path = self.data / ('%s-pack-%d-%s.json' % (self.kind(variant), sid, variant))
         try:
             st = path.stat()
         except OSError:
@@ -250,13 +279,14 @@ class Layouts:
             self.cache[(sid, variant)] = (stamp, layout)
         return layout
 
-    def forget(self, sid):
-        """A file changed since the layout: the website prepares the archives again (as PHP does)."""
+    def forget(self, sid, variant):
+        """A file changed since the layout: the website prepares the archives of the kind again (as PHP does)."""
+        kind = self.kind(variant)
         with self.lock:
-            for key in [k for k in self.cache if k[0] == sid]:
+            for key in [k for k in self.cache if k[0] == sid and self.kind(k[1]) == kind]:
                 del self.cache[key]
         try:
-            (self.data / ('allmaps-pack-%d.json' % sid)).unlink()
+            (self.data / ('%s-pack-%d.json' % (kind, sid))).unlink()
         except OSError:
             pass
 
@@ -341,6 +371,82 @@ class Gate:
             self.active[sid] = max(0, self.active.get(sid, 0) - 1)
 
 
+class Places:
+    """The downloads of the page Map rotation as lib/rotation.php download_slot() keeps them for the single maps, which
+    PHP sends: PLACES files map-transfer-<sid>-<n>.lock, each held for as long as a download lasts, and the downloads
+    of the day in map-transfer-<sid>-count.json. So the admin's limits hold for both senders together. One at a time
+    from a network, and a quarter of the day's limit (at least 3) for it, are counted here."""
+
+    def __init__(self, data):
+        self.data = data
+        self.lock = threading.Lock()
+        self.networks = {}
+        self.mine = {}
+
+    def enter(self, sid, net, parallel, daily):
+        """'' for a download that may begin (counted, its place held until leave()), else why not."""
+        day = today()
+        with self.lock:
+            if (sid, net) in self.networks:
+                return 'network'
+            self.networks[(sid, net)] = None
+            for key in [k for k in self.mine if k[0] != day]:
+                del self.mine[key]
+        why, place = 'busy', None
+        try:
+            with open(self.data / ('map-transfer-%d.lock' % sid), 'a+b') as gate:
+                lock(gate)
+                try:
+                    why, place = self.take(sid, net, parallel, daily, day)
+                finally:
+                    unlock(gate)
+        finally:
+            with self.lock:
+                if place:
+                    self.networks[(sid, net)] = place
+                else:
+                    del self.networks[(sid, net)]
+        return why
+
+    def take(self, sid, net, parallel, daily, day):
+        place, active = None, 0
+        for n in range(PLACES):
+            f = open(self.data / ('map-transfer-%d-%d.lock' % (sid, n)), 'a+b')
+            try:
+                lock(f, False)
+            except OSError:
+                active += 1
+                f.close()
+                continue
+            if place:
+                release(f)
+            else:
+                place = f
+        why = 'busy' if not place or active >= parallel else ''
+        path = self.data / ('map-transfer-%d-count.json' % sid)
+        row = read_json(path, 4096)
+        count = row.get('count') if isinstance(row, dict) and row.get('day') == day else 0
+        count = count if is_int(count) and count > 0 else 0
+        with self.lock:
+            mine = self.mine.get((day, sid, net), 0)
+            if not why and daily > 0 and (count >= daily or mine >= max(3, daily // 4)):
+                why = 'day'
+            if not why:
+                self.mine[(day, sid, net)] = mine + 1
+        if why:
+            if place:
+                release(place)
+            return why, None
+        write_atomic(path, json.dumps({'day': day, 'count': count + 1}))
+        return '', place
+
+    def leave(self, sid, net):
+        with self.lock:
+            place = self.networks.pop((sid, net), None)
+        if place:
+            release(place)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     server_version = 'ZitroStats-pack'
@@ -408,8 +514,8 @@ class Handler(BaseHTTPRequestHandler):
         key = self.server.key()
         if not key or not net or int(expires) < time.time() or not hmac.compare_digest(signature(key, sid, variant, who, expires, net), mac):
             return self.plain(403, 'link', head)
-        s = settings(self.server.data, sid)
-        if s is None or variant not in s['variants']:
+        s = settings(self.server.data, sid, variant)
+        if s is None:
             return self.plain(404, 'gone', head)
         # the tab's audience changed since the link was signed: the website decides again
         if s['who'] != who:
@@ -422,13 +528,17 @@ class Handler(BaseHTTPRequestHandler):
         part = wanted(self.headers.get('Range'), self.headers.get('If-Range'), size, etag)
         if part is None:
             return self.plain(416, '', head, extra=(('Content-Range', 'bytes */%d' % size),))
+        gate = self.server.places if variant == ROTATION else self.server.gate
         if not head:
-            if s['daily'] > 0 and (self.server.day.used(sid) >= s['daily']
-                                   or self.server.day.network(sid, net) >= max(3, s['daily'] // 4)):
-                return self.plain(429, 'day', head, 86400 - int(time.time()) % 86400)
-            why = self.server.gate.enter(sid, net, s['parallel'])
+            if variant == ROTATION:
+                why = gate.enter(sid, net, s['parallel'], s['daily'])
+            elif s['daily'] > 0 and (self.server.day.used(sid) >= s['daily']
+                                     or self.server.day.network(sid, net) >= max(3, s['daily'] // 4)):
+                why = 'day'
+            else:
+                why = gate.enter(sid, net, s['parallel'])
             if why:
-                return self.plain(429, why, head, 30 if why == 'network' else 5)
+                return self.plain(429, why, head, 86400 - int(time.time()) % 86400 if why == 'day' else 30 if why == 'network' else 5)
         first, last = part
         sent = [0]
         result = 'head'
@@ -455,18 +565,18 @@ class Handler(BaseHTTPRequestHandler):
                 result = 'stopped'
             if result == 'changed':
                 # a file changed after the archive was laid out: the website lays it out again (a new ETag)
-                self.server.layouts.forget(sid)
+                self.server.layouts.forget(sid, variant)
                 log('server %d: a file of the archive "%s" changed during a download; it is prepared again' % (sid, variant))
         finally:
             if not head:
-                # counted first, then the slot is free - whatever the count does (its own finally)
+                # counted first (the rotation at its start), then the slot is free - whatever the count does
                 try:
-                    if sent[0] > 0:
+                    if sent[0] > 0 and variant != ROTATION:
                         self.server.day.charge(sid, net, min(1.0, sent[0] / size))
                 except Exception as exc:
                     log('server %d: the count of archive downloads: %s' % (sid, exc))
                 finally:
-                    self.server.gate.leave(sid, net)
+                    gate.leave(sid, net)
                 log('server %d: archive "%s" bytes %d-%d of %d: %d sent in %.0f s, %s'
                     % (sid, variant, first, last, size, sent[0], time.monotonic() - began, result))
 
@@ -508,6 +618,9 @@ class Handler(BaseHTTPRequestHandler):
             end = at + size - 1
             if size == 0 or end < first or at > last:
                 continue
+            if isinstance(path, bytes):
+                piece(path, at)
+                continue
             if not inside_folder(path):
                 return 'changed'
             try:
@@ -544,6 +657,7 @@ class Server(ThreadingHTTPServer):
         self.layouts = Layouts(self.data)
         self.day = Day(self.data)
         self.gate = Gate()
+        self.places = Places(self.data)
         self.busy = threading.BoundedSemaphore(MAX_REQUESTS)
 
     def key(self):
@@ -578,7 +692,7 @@ class Server(ThreadingHTTPServer):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Sends the archives of the tab All maps of the ZitroStats website.')
+    parser = argparse.ArgumentParser(description='Sends the archives of the page Map archive and of the map rotation of the ZitroStats website.')
     parser.add_argument('--data', required=True, type=Path, help="the website's data_dir (config.php)")
     parser.add_argument('--listen', default='127.0.0.1:8093', help='address:port, only this machine (default %(default)s)')
     args = parser.parse_args(argv)

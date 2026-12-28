@@ -62,7 +62,7 @@ $put(['revision' => 'r1', 'rows' => [['name' => 'ctf_Żabka', 'members' => ['a.p
     ['name' => 'ctf_Here', 'members' => ['b.pms'], 'bytes' => 5], ['name' => '1234', 'members' => ['c.pms']]]], 100);
 
 // each server number stands for one request: the functions remember their answer until it ends
-same(['r1', 4], [rotation_index(1)['revision'], count(rotation_index(1)['maps'])], 'the revision and the maps of the catalog');
+same(['r1', 4, 6], [rotation_index(1)['revision'], count(rotation_index(1)['maps']), rotation_index(1)['count']], 'the revision, the maps and the lines of the catalog');
 check(rotation_ready(1) && rotation_has(1, 'CTF_ŻABKA') && rotation_has(1, '1234') && !rotation_has(1, 'ctf_Zabka'), 'maps are found whatever the letter case');
 same('ctf_Żabka', rotation_map_name(1, 'ctf_żabka'), 'the name as the rotation writes it');
 check(str_contains(rotation_map_link(1, 'ctf_żabka'), rawurlencode('ctf_Żabka')) && rotation_map_link(1, 'ctf_Bare') === '' && rotation_map_link(1, 'ctf_None') === '',
@@ -76,6 +76,12 @@ same(1, $GLOBALS['reads'], 'its page does not read the catalog');
 $src = map_file_source(3, 'ctf_żabka', false);
 same(['ctf_Żabka', null, ['a.pms']], [$src['name'], $src['file'], $src['row']['members']], 'a map without its file here has the row of the catalog');
 same(null, map_file_source(3, 'ctf_None', false), 'an unknown map');
+$here = static fn(): array => array_map(static fn(string $map): bool => map_file_here(3, $map), ['ctf_Here', 'ctf_żabka', 'ctf_Bare', 'ctf_None']);
+same([true, false, false, false], $here(), 'the maps the website can show: the ones in the game folder');
+touch($dir . '/rotation.zip');
+clearstatcache();
+same([true, true, false, false], $here(), 'and the ones in the archive of the game host');
+unlink($dir . '/rotation.zip');
 same('', map_rotation_action(3, 'ctf_here'), 'a guest gets no button of the rotation');
 
 $put(['revision' => 'r2', 'rows' => [['name' => 'ctf_New', 'members' => ['n.pms']]]], 50);

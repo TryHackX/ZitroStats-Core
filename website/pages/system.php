@@ -1,12 +1,15 @@
 <?php
 declare(strict_types=1);
 
-// 7.14.0: Admin → System status (PLAN-7140, part 1). One card a part of the system: its state, a few numbers and, at a
-// problem, one line of what to do. It only reads; each card on its own (a card that cannot read its tables says so and
-// the others stay). Times: the ages in the words of sys_age(), never the contents of a mail, a report or a request.
+// Admin → System status. One card a part of the system: its state, a few numbers and, at a problem, one line of what to
+// do. It changes nothing of what it shows; each card on its own (a card that cannot read its tables says so and the others
+// stay). Times: the ages in the words of sys_age(), never the contents of a mail, a report or a request.
 
 require_once __DIR__ . '/../lib/antifake_requests.php';
+require_once __DIR__ . '/antifake.php';
 
+const SYS_LOST_SHOW = 7 * 86400;     // how long the card of the fights tells of newly lost ones
+const SYS_DEMO_WAIT = 6 * 3600;      // the demo of a run is cut after its map ends, and maps run for hours
 const SYS_QUEUE_OLD = 3 * 86400;     // a queue whose oldest item waits longer is worth a look
 const SYS_DECISION_OLD = 900;        // a decision of the panel the game has not taken in 15 minutes
 const SYS_MAIL_OLD = 900;            // a mail waiting longer than 15 minutes
@@ -89,7 +92,7 @@ function sys_percentiles(array $values): array
     return [(int) $values[intdiv($n - 1, 2)], (int) $values[min($n - 1, (int) ceil($n * 0.9) - 1)]];
 }
 
-// ---------------- IDEA-01: the fight log ----------------
+// ---------------- the fight log ----------------
 
 // per server: the size against its share of MaxSizeMB, the age against KeepDays and, at the pace of the fights kept
 // so far, about how many days are left before one of the limits starts to trim (the one that comes first)
@@ -100,6 +103,7 @@ function sys_fights(): array
     $rows = rows('SELECT server_id, enabled, fights, bytes, oldest_at, newest_at, lost, keep_days, limit_mb FROM zs_fight_state ORDER BY server_id');
     $on = 0;
     $lost = 0;
+    $new = sys_fights_lost(array_column($rows, 'lost', 'server_id'));
     foreach ($rows as $r) {
         if ((int) $r['enabled'] !== 1 && (int) $r['fights'] === 0) continue;
         $on += (int) $r['enabled'] === 1 ? 1 : 0;
@@ -128,14 +132,37 @@ function sys_fights(): array
             (int) $r['enabled'] === 1 ? 'ok' : 'off', (int) $r['enabled'] === 1 ? t('sys_on') : t('sys_off'));
     }
     if (!$c['lines']) return $c;
-    $c['state'] = $on > 0 ? ($lost > 0 ? 'warn' : 'ok') : 'off';
-    $c['said'] = $on > 0 ? ($lost > 0 ? t('sys_check') : t('sys_ok')) : t('sys_off');
+    $c['state'] = $on > 0 ? ($new ? 'warn' : 'ok') : 'off';
+    $c['said'] = $on > 0 ? ($new ? t('sys_check') : t('sys_ok')) : t('sys_off');
     $c['nums'] = [[t('sys_fights_on'), $on], [t('sys_fights_lost'), fmt_num($lost)]];
-    if ($lost > 0) $c['hint'] = t('sys_fights_lost_hint');
+    if ($new) $c['hint'] = t('sys_fights_lost_hint', fmt_date(date('Y-m-d H:i:s', min(array_column($new, 'from')))), fmt_num(array_sum(array_column($new, 'more'))));
     return $c;
 }
 
-// ---------------- IDEA-02 and 03: AntiFake ----------------
+// The fights lost lately, by server: ['more' => how many, 'from' => the look at this card before they were lost]. The game
+// only adds to its count and does not say when, so the site keeps the counts ($lost, by server) of the last look. The
+// first look says nothing: those fights may be months old. A reset of the log sets the count back.
+function sys_fights_lost(array $lost): array
+{
+    $file = 'sys-fights-lost.json';
+    $old = read_json_file(site_state_path($file), [], 4);
+    $now = time();
+    $seen = [];
+    foreach ($lost as $sid => $n) {
+        $s = ($old[$sid] ?? []) + ['lost' => (int) $n, 'at' => $now, 'more' => 0, 'from' => 0, 'told' => 0];
+        if ((int) $n < $s['lost'] || $now - $s['told'] > SYS_LOST_SHOW) $s['more'] = 0;
+        if ((int) $n > $s['lost']) $s = ['more' => $s['more'] + (int) $n - $s['lost'], 'from' => $s['more'] > 0 ? $s['from'] : $s['at'], 'told' => $now] + $s;
+        $seen[$sid] = ['lost' => (int) $n, 'at' => $now] + $s;
+    }
+    try {
+        write_site_file($file, json_encode($seen, JSON_THROW_ON_ERROR));
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: ' . $file . ': ' . $e->getMessage());
+    }
+    return array_filter($seen, static fn(array $s): bool => $s['more'] > 0);
+}
+
+// ---------------- AntiFake ----------------
 
 function sys_af_off(string $id, string $icon, string $title): ?array
 {
@@ -179,7 +206,8 @@ function sys_af_servers(): array
 }
 
 // the archive: since when it is whole and the days it cannot vouch for (the gaps by kind: 1 a history the game cut,
-// 2 a break of the worker), with the accounts held
+// 2 a break of the worker), with the accounts held. It warns of what the pages of AntiFake warn of: a gap an admin
+// accepted, and a break that is over, are only told
 function sys_af_archive(): array
 {
     if ($off = sys_af_off('af_archive', 'archive', t('sys_af_archive_title'))) return $off;
@@ -199,11 +227,15 @@ function sys_af_archive(): array
     foreach ($gaps as $kind => $g) {
         $c['lines'][] = sys_line(t($kind === 1 ? 'sys_af_gap_cut' : 'sys_af_gap_break'), t('sys_af_gap_days', fmt_num((int) $g['n']), fmt_date((string) $g['f'], false), fmt_date((string) $g['t'], false)));
     }
-    $paused = array_values(array_filter($st['warnings'], static fn(array $w): bool => $w[0] === 'archive_paused'));
-    if ($paused || $held > 0 || $gaps) {
+    $said = [];
+    foreach ($st['warnings'] as $w) {
+        $code = (string) array_shift($w);
+        if (in_array($code, ['archive_paused', 'archive_gap', 'archive_holes', 'archive_held'], true)) $said[] = t('af_warn_' . $code, ...af_warning_args($code, $w));
+    }
+    if ($said) {
         $c['state'] = 'warn';
         $c['said'] = t('sys_check');
-        $c['hint'] = $paused ? t('sys_af_paused_hint') : t('sys_af_gaps_hint');
+        $c['hint'] = implode(' ', $said);
     }
     if ($st['code'] === 'not_configured' || $st['code'] === 'panel_db_down') {
         $c['state'] = 'bad';
@@ -279,36 +311,64 @@ function sys_decisions(): array
     return $c;
 }
 
-// ---------------- IDEA-17: the queues ----------------
+// ---------------- the queues ----------------
 
-// what waits for an admin or a moderator: its count and the age of the oldest
+// what waits for an admin or a moderator: how much, since when, and the way to the page that shows it. The pages of the
+// panel show one server, so each server that has something waiting is a link of its own; the moderation shows all of them.
+// The held ratings and the votes on the difficulty wait without a term.
 function sys_queues(): array
 {
     $c = sys_card('queues', 'inbox', t('sys_queues_title'), 'ok', t('sys_ok'));
+    $moderate = static fn(string $tab): array => ['p' => 'moderate', 't' => $tab];
+    $asked = static fn(string $not): array => sys_waiting_all('zs_web_requests', "state = 'open' AND kind $not IN ('tele', 'telefix')");
     $queues = [
-        ['sys_q_runs', 'zs_climb_runs', "status = 'pending'", 'UNIX_TIMESTAMP(MIN(run_date))', ['p' => 'admin']],
-        ['sys_q_run_reports', 'zs_web_run_reports', "status = 'open'", 'UNIX_TIMESTAMP(MIN(created))', ['p' => 'admin', 'a' => 'reports']],
-        ['sys_q_map_reports', 'zs_web_map_reports', "status = 'open'", 'UNIX_TIMESTAMP(MIN(created))', ['p' => 'admin', 'a' => 'reports']],
-        ['sys_q_content', 'zs_web_content_reports', "status = 'open'", 'MIN(created)', ['p' => 'moderate']],
-        ['sys_q_requests', 'zs_web_requests', "state = 'open'", 'MIN(created)', ['p' => 'admin', 'a' => 'maplist']],
-        ['sys_q_tele', 'zs_web_tele_sets', "state = 'proposed'", 'MIN(created)', null],
+        'sys_q_runs' => [['p' => 'admin'], static fn(): array => sys_waiting('zs_climb_runs', "status = 'pending'", 'run_date')],
+        'sys_q_run_reports' => [['p' => 'admin', 'a' => 'reports'], static fn(): array => sys_waiting('zs_web_run_reports', "status = 'open'", 'created', ' UTC')],
+        'sys_q_map_reports' => [['p' => 'admin', 'a' => 'reports', 'kind' => 'maps'], static fn(): array => sys_waiting('zs_web_map_reports', "status = 'open'", 'created', ' UTC')],
+        'sys_q_packages' => [['p' => 'admin', 'a' => 'submissions'], 'sys_waiting_packages'],
+        'sys_q_content' => [$moderate('creports'), static fn(): array => sys_waiting_all('zs_web_content_reports', "status = 'open'", 'created', 'DISTINCT kind, target_id')],
+        'sys_q_comments' => [$moderate('comments'), static fn(): array => sys_waiting_all('zs_web_comments', reports_comments_where())],
+        'sys_q_requests' => [$moderate('requests'), static fn(): array => $asked('NOT')],
+        'sys_q_tele' => [$moderate('requests'), static fn(): array => $asked('')],
+        'sys_q_held' => [$moderate('held'), static fn(): array => sys_waiting_all('zs_web_member_ratings', "state = 'held'", 'updated')],
+        'sys_q_tier' => [$moderate('requests') + ['kind' => 'tier'], static fn(): array => tier_view_on() ? [[tier_reviews_count(), 0, 0]] : []],
     ];
     $total = 0;
     $oldAll = 0;
-    foreach ($queues as [$label, $table, $where, $oldest, $link]) {
-        if (!has_table($table)) continue;
-        $r = row("SELECT COUNT(*) AS n, $oldest AS o FROM $table WHERE $where");
-        $n = (int) ($r['n'] ?? 0);
-        $age = $n > 0 && (int) ($r['o'] ?? 0) > 0 ? time() - (int) $r['o'] : 0;
+    $late = false;
+    foreach ($queues as $label => [$link, $read]) {
+        try {
+            $parts = $read();
+        } catch (Throwable $e) {
+            error_log('ZitroStats website: ' . $label . ': ' . $e->getMessage());
+            continue;
+        }
+        if (!$parts) continue;
+        $parts = array_filter($parts, static fn(array $p): bool => $p[0] > 0);
+        $n = array_sum(array_column($parts, 0));
+        $times = array_filter(array_column($parts, 1));
+        $age = $times ? max(0, time() - min($times)) : 0;
         $total += $n;
         $oldAll = max($oldAll, $age);
-        $text = $n > 0 ? t('sys_q_line', fmt_num($n), sys_age($age)) : t('sys_q_empty');
-        $old = $age > SYS_QUEUE_OLD;
-        $c['lines'][] = '<li><strong>' . ($link ? '<a href="' . h(url($link)) . '">' . h(t($label)) . '</a>' : h(t($label))) . '</strong><span>' . h($text) . '</span>'
+        $old = $age > SYS_QUEUE_OLD && !in_array($label, ['sys_q_held', 'sys_q_tier'], true);
+        $late = $late || $old;
+        $name = h(t($label));
+        $said = [];
+        foreach ($parts as [$count, , $sid]) {
+            $href = h(url($link + ($sid > 0 ? ['s' => $sid] : [])));
+            if ($sid > 0 && count(registered_servers()) > 1) {
+                $said[] = '<a href="' . $href . '">' . h(sys_server_name($sid) . ': ' . fmt_num($count)) . '</a>';
+                continue;
+            }
+            $name = '<a href="' . $href . '">' . $name . '</a>';
+            $said[] = h(fmt_num($count));
+        }
+        if ($times) $said[] = h(t('sys_q_oldest', sys_age($age)));
+        $c['lines'][] = '<li><strong>' . $name . '</strong><span>' . ($said ? implode(' · ', $said) : h(t('sys_q_empty'))) . '</span>'
             . ($old ? '<span class="badge warn">' . h(t('sys_check')) . '</span>' : '') . '</li>';
     }
-    $c['nums'] = [[t('sys_waiting'), fmt_num($total)], [t('sys_oldest'), $total > 0 ? sys_age($oldAll) : '-']];
-    if ($oldAll > SYS_QUEUE_OLD) {
+    $c['nums'] = [[t('sys_waiting'), fmt_num($total)], [t('sys_oldest'), $oldAll > 0 ? sys_age($oldAll) : '-']];
+    if ($late) {
         $c['state'] = 'warn';
         $c['said'] = t('sys_check');
         $c['hint'] = t('sys_q_hint');
@@ -316,11 +376,42 @@ function sys_queues(): array
     return $c;
 }
 
-// ---------------- IDEA-20: the materials of the runs ----------------
+// What waits in $table on each server: [[how much, the time of the oldest, the server]], [] without the table. $zone: of
+// its dates (' UTC'; '' the local time of the game)
+function sys_waiting(string $table, string $where, string $date, string $zone = ''): array
+{
+    if (!has_table($table)) return [];
+    $by = array_column(rows("SELECT server_id, COUNT(*) AS n, MIN($date) AS o FROM $table WHERE $where GROUP BY server_id"), null, 'server_id');
+    return array_map(static fn(int $sid): array => [(int) ($by[$sid]['n'] ?? 0), (int) strtotime(($by[$sid]['o'] ?? '') . $zone), $sid], array_keys(registered_servers()));
+}
+
+// the same of all servers together, for a page of the moderation
+function sys_waiting_all(string $table, string $where, string $date = 'created', string $count = '*'): array
+{
+    if (!has_table($table)) return [];
+    $r = row("SELECT COUNT($count) AS n, MIN($date) AS o FROM $table WHERE $where");
+    return [[(int) ($r['n'] ?? 0), (int) ($r['o'] ?? 0), 0]];
+}
+
+// the packages of maps, by the folders of the rotations (servers may share one)
+function sys_waiting_packages(): array
+{
+    $out = [];
+    foreach (array_keys(registered_servers()) as $sid) {
+        $dir = rotation_dir($sid);
+        if ($dir === null || isset($out[$dir])) continue;
+        $times = array_column(array_filter(rotation_review_index($dir), static fn(array $r): bool => $r[1] === 'pending'), 0);
+        $out[$dir] = [count($times), $times ? min($times) : 0, $sid];
+    }
+    return array_values($out);
+}
+
+// ---------------- the materials of the runs ----------------
 
 // the approved runs of the last SYS_MEDIA_DAYS days: with a replay (zs_climb_replays), with their own demo
-// (zs_climb_demos), both; the newest without one of them. A run without a demo of the server (runs.demo empty) was
-// not recorded: no gap of the export, counted apart
+// (zs_climb_demos), both; the newest without one of them. Nothing is missing of a run whose files the game deleted (a
+// better run came, or it got old) or that ran with replays off (runs.replay 0), nor of one it could not record
+// (CRF_NO_REPLAY): these are counted apart
 function sys_media(): array
 {
     $c = sys_card('media', 'demo', t('sys_media_title'), 'ok', t('sys_ok'));
@@ -333,18 +424,21 @@ function sys_media(): array
     $join = 'FROM zs_climb_runs r LEFT JOIN zs_climb_replays p ON p.server_id = r.server_id AND p.run_id = r.run_id AND p.bytes > 0
         LEFT JOIN zs_climb_demos d ON d.server_id = r.server_id AND d.run_id = r.run_id AND d.bytes > 0';
     $where = "WHERE r.status = 'approved' AND r.run_date >= ?";
-    $s = row("SELECT COUNT(*) AS n, SUM(p.run_id IS NOT NULL) AS rep, SUM(d.run_id IS NOT NULL) AS dem,
-        SUM(p.run_id IS NOT NULL AND d.run_id IS NOT NULL) AS both_, SUM(COALESCE(r.demo, '') = '') AS unrecorded $join $where", [$from]);
+    $unrecorded = '(r.replay = 0 AND r.flag_bits & ' . CRF_NO_REPLAY . ' <> 0)';
+    $s = row("SELECT COUNT(*) AS n, SUM(p.run_id IS NOT NULL) AS rep, SUM(d.run_id IS NOT NULL) AS dem, SUM(p.run_id IS NOT NULL AND d.run_id IS NOT NULL) AS both_,
+        SUM($unrecorded) AS unrecorded, SUM(r.replay = 0) AS without $join $where", [$from]);
     $n = (int) ($s['n'] ?? 0);
+    $unrecordedRuns = (int) ($s['unrecorded'] ?? 0);
     $c['nums'] = [[t('sys_media_runs', SYS_MEDIA_DAYS), fmt_num($n)], [t('sys_media_both'), fmt_num((int) ($s['both_'] ?? 0))],
-        [t('sys_media_replay'), fmt_num((int) ($s['rep'] ?? 0))], [t('sys_media_demo'), fmt_num((int) ($s['dem'] ?? 0))]];
-    if ((int) ($s['unrecorded'] ?? 0) > 0) $c['nums'][] = [t('sys_media_unrecorded'), fmt_num((int) $s['unrecorded'])];
-    $gaps = rows("SELECT r.server_id, r.run_id, r.map_name, p.run_id IS NOT NULL AS rep, d.run_id IS NOT NULL AS dem, COALESCE(r.demo, '') <> '' AS rec $join $where
-        AND (p.run_id IS NULL OR (d.run_id IS NULL AND COALESCE(r.demo, '') <> '')) ORDER BY r.run_date DESC LIMIT 6", [$from]);
+        [t('sys_media_replay'), fmt_num((int) ($s['rep'] ?? 0))], [t('sys_media_demo'), fmt_num((int) ($s['dem'] ?? 0))],
+        [t('sys_media_gone'), fmt_num((int) ($s['without'] ?? 0) - $unrecordedRuns)], [t('sys_media_unrecorded'), fmt_num($unrecordedRuns)]];
+    $noReplay = '(r.replay = 1 AND p.run_id IS NULL)';
+    $noDemo = "(d.run_id IS NULL AND COALESCE(r.demo, '') <> '' AND (r.replay = 1 OR $unrecorded) AND r.run_date < ?)";
+    $demoBy = date('Y-m-d H:i:s', time() - SYS_DEMO_WAIT);
+    $gaps = rows("SELECT r.server_id, r.run_id, r.map_name, $noReplay AS no_replay, $noDemo AS no_demo $join $where AND ($noReplay OR $noDemo)
+        ORDER BY r.run_date DESC LIMIT 6", [$demoBy, $from, $demoBy]);
     foreach ($gaps as $g) {
-        // a run the server did not record has no demo to miss
-        $noDemo = !(int) $g['dem'] && (int) $g['rec'];
-        $miss = !(int) $g['rep'] && $noDemo ? t('sys_media_no_both') : (!(int) $g['rep'] ? t('sys_media_no_replay') : t('sys_media_no_demo'));
+        $miss = t((int) $g['no_replay'] ? ((int) $g['no_demo'] ? 'sys_media_no_both' : 'sys_media_no_replay') : 'sys_media_no_demo');
         $c['lines'][] = '<li><strong><a href="' . h(url(['p' => 'run', 'run' => (int) $g['run_id'], 's' => (int) $g['server_id']])) . '">#' . (int) $g['run_id'] . '</a></strong><span>'
             . h((string) $g['map_name']) . '</span><span class="badge warn">' . h($miss) . '</span></li>';
     }
@@ -487,8 +581,7 @@ function sys_limits_preview(): string
     $mb = get_int('lpm', (int) ($cur['limit_mb'] ?? 0));
     $afDays = get_int('lpa', 365);
     $out = '<section class="card sys-preview" id="sys-preview"><h2>' . site_icon('filters') . h(t('sys_lp_title')) . '</h2><p class="dim small">' . h(t('sys_lp_lead')) . '</p>'
-        . '<form class="toolbar" method="get" action="' . h(base_path() . 'index.php') . '#sys-preview"><input type="hidden" name="p" value="admin"><input type="hidden" name="a" value="system">'
-        . '<input type="hidden" name="lp" value="1">';
+        . '<form class="toolbar" method="get" action="' . h(base_path() . 'index.php') . '#sys-preview">' . af_get_fields('system', ['lp' => 1]);
     if ($servers) {
         $out .= '<label>' . h(t('sys_lp_server')) . '<select name="lps">';
         foreach ($servers as $s) $out .= '<option value="' . (int) $s['server_id'] . '"' . ((int) $s['server_id'] === $sid ? ' selected' : '') . '>' . h(sys_server_name((int) $s['server_id'])) . '</option>';

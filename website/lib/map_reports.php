@@ -143,12 +143,3 @@ function submit_map_report(string $map): void
     redirect(url(['p' => 'map', 'map' => $map]));
 }
 
-// the open reports of the server: runs and maps (the panel's menu and the queue's switch)
-function open_report_counts(): array
-{
-    $sid = server_id();
-    return [
-        'runs' => has_table('zs_web_run_reports') ? (int) val("SELECT COUNT(*) FROM zs_web_run_reports WHERE server_id=? AND status='open'", [$sid]) : 0,
-        'maps' => map_reports_ready() ? (int) val("SELECT COUNT(*) FROM zs_web_map_reports WHERE server_id=? AND status='open'", [$sid]) : 0,
-    ];
-}

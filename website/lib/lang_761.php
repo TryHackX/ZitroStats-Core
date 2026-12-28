@@ -21,8 +21,6 @@ function lang_words_761(): array
         'snd_total_full' => 'The sounds of your own would take more than %s together: delete one or raise the limit.',
         // Admin -> Sounds: the library
         'snd_play' => 'Play', 'snd_stop' => 'Stop', 'snd_edit' => 'Edit', 'snd_custom' => 'uploaded',
-        // Account -> Sounds: the wake-up is silence only
-        'snd_pre_help' => 'Some speakers and amplifiers (often over HDMI) wake up only when a sound starts and swallow its beginning. Then choose a wake-up of a second or two: silence you cannot hear plays first, and the device is awake when the sound comes.',
         // Admin -> Server data -> Resets: the figures a reset of every player or of the server's statistics clears
         'rs_srv_days' => 'Days of activity', 'rs_srv_since' => 'since %s',
         // the lists of favourites and ratings sorted by their heads (lib/community.php community_sort_th)
@@ -40,7 +38,6 @@ function lang_words_761(): array
         'snd_limits_invalid' => 'Sprawdź limity: każdy w swoim zakresie, a wszystkie razem co najmniej tyle, ile największy plik.',
         'snd_total_full' => 'Własne dźwięki zajęłyby razem więcej niż %s: usuń któryś albo podnieś limit.',
         'snd_play' => 'Odtwórz', 'snd_stop' => 'Zatrzymaj', 'snd_edit' => 'Edytuj', 'snd_custom' => 'wgrany',
-        'snd_pre_help' => 'Niektóre głośniki i wzmacniacze (często przez HDMI) budzą się dopiero, gdy zaczyna się dźwięk, i połykają jego początek. Wtedy wybierz rozbudzenie na sekundę lub dwie: najpierw leci niesłyszalna cisza, więc gdy przychodzi dźwięk, urządzenie już gra.',
         'rs_srv_days' => 'Dni aktywności', 'rs_srv_since' => 'od %s',
         'sort_avg_best' => 'Najwyższa średnia', 'sort_avg_worst' => 'Najniższa średnia', 'sort_toggle_help' => 'Kliknij, aby sortować według tej kolumny; ponownie, aby odwrócić.',
     ];

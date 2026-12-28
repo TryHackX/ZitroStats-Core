@@ -3,13 +3,14 @@
 // smooths them; &raw=1 the places the server had) and ?p=api&f=geo&map=<name> (the walls of a map).
 declare(strict_types=1);
 
-function api_json_headers(int $code, string $etag = ''): void
+// $age: how long a browser keeps an answer with an ETag, in seconds
+function api_json_headers(int $code, string $etag = '', int $age = 300): void
 {
     header('Vary: Accept-Encoding');
     if ($etag !== '') {
         $etag = '"' . $etag . '"';
         header('ETag: ' . $etag);
-        header('Cache-Control: public, max-age=300');
+        header('Cache-Control: public, max-age=' . $age);
         if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
             http_response_code(304);
             exit;
@@ -23,14 +24,14 @@ function api_json_headers(int $code, string $etag = ''): void
 }
 
 // 304 when the browser already has this answer: checked before the answer is read or parsed
-function api_not_modified(string $etag): void
+function api_not_modified(string $etag, int $age = 300): void
 {
-    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === '"' . $etag . '"') api_out(304, null, $etag);
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === '"' . $etag . '"') api_out(304, null, $etag, $age);
 }
 
-function api_out(int $code, $data, string $etag = ''): void
+function api_out(int $code, $data, string $etag = '', int $age = 300): void
 {
-    api_json_headers($code, $etag);
+    api_json_headers($code, $etag, $age);
     echo is_string($data) ? $data : json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     exit;
 }
@@ -70,7 +71,10 @@ function page_api(): void
     if ($f==='runview') { record_web_play(); return; }
     if ($f === 'live') {
         header('Cache-Control: no-store');
-        api_out(200, ['html' => server_live_card(server_id())]);
+        $at = in_array(get_str('at', 8), ['server', 'several', 'head'], true) ? get_str('at', 8) : 'home';
+        // the forms and links of the card come back to the page it stands on (community_here), not to this answer
+        $_SERVER['QUERY_STRING'] = http_build_query(['s' => server_id()] + ($at === 'home' ? [] : ['p' => 'server']));
+        api_out(200, ['html' => server_live_card(server_id(), $at)]);
     } elseif ($f === 'presence') {
         header('Cache-Control: no-store');
         $scope = get_str('scope', 512);
@@ -98,7 +102,9 @@ function page_api(): void
         // 7.8.0: the messages written only for the website go with the game's chat (lib/webchat.php, kept in APCu); the
         // newest of them is a part of the revision, so such a message alone makes the answer new
         $web = webchat_recent(server_id());
-        $revision = $r['revision'] . ($web ? '.' . $web[array_key_last($web)]['id'] : '');
+        // a line taken off the website goes from the open maps too
+        $hidden = live_chat_hidden(server_id());
+        $revision = $r['revision'] . ($web ? '.' . $web[array_key_last($web)]['id'] : '') . ($hidden ? '.h' . substr(sha1(json_encode($hidden)), 0, 8) : '');
         if (get_str('since',100) === $revision) {
             api_out(200,['live'=>true,'unchanged'=>true,'remaining'=>7-(int)$r['age']]);
         }
@@ -143,7 +149,7 @@ function page_api(): void
             $objects[]=[$frame[0],$items];
         }
         $out = ['live'=>true,'revision'=>$revision,'map'=>(string)$sample['map'],'players'=>$people,'objects'=>$objects,'remaining'=>7-(int)$r['age']];
-        $chat = live_chat_lines($sample);
+        $chat = live_chat_lines($sample, server_id());
         if ($chat !== null) $out['chat'] = live_chat_merge($chat, $web);
         api_out(200,$out);
     } elseif ($f === 'replay') {
@@ -172,10 +178,18 @@ function page_api(): void
     api_out(404, ['error' => 'unknown']);
 }
 
-// a file of the game for the viewer: ?p=api&f=asset&kind=pms|texture|edge|scenery|gostek|anim|spark|object&name=<file>
+// a file of the game for the viewer: ?p=api&f=asset&kind=pms|texture|edge|scenery|gostek|anim|spark|object&name=<file>,
+// or all its animations at once: &kind=anims
 function api_asset(): void
 {
     $kind = get_str('kind', 10);
+    if ($kind === 'anims') {
+        $files = replay_anims();
+        $etag = 'anims' . substr(md5(serialize(array_map(static fn(string $f): array => [$f, filemtime($f), filesize($f)], $files))), 0, 16);
+        api_not_modified($etag, GAME_FILES_AGE);
+        // a damaged file must not spoil the answer
+        api_out(200, json_encode((object) array_map('file_get_contents', $files), JSON_INVALID_UTF8_SUBSTITUTE), $etag, GAME_FILES_AGE);
+    }
     $name = get_str('name', 140);
     if ($kind === 'pms' && pathinfo($name, PATHINFO_EXTENSION) === '') {
         $name .= '.pms';
@@ -188,7 +202,8 @@ function api_asset(): void
     if ($file === null) {
         api_out(404, ['error' => 'no such file']);
     }
-    asset_send($file, get_str('png', 1) === '1', $kind === 'demo');
+    asset_send($file, get_str('png', 1) === '1', $kind === 'demo',
+        in_array($kind, ['gostek', 'spark', 'weapon', 'item', 'object', 'anim'], true) ? GAME_FILES_AGE : 86400);
 }
 
 // the demo of a run (only the runner, cut out of the server's demo of the map by its script): to play here

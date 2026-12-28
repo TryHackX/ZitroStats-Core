@@ -51,11 +51,11 @@ function comments_link_state(string $body, string $format, bool $seen, string $o
     return 1;
 }
 
-// The comments of this server whose links wait for a look (for the moderation's icon and menu)
-function comments_links_waiting(): int
+// The comments the moderation looks after, as a condition: those of every server of the website, or of server $only. A
+// server taken out of the configuration has no page its comments could stand on.
+function comments_servers_sql(int $only = 0): string
 {
-    if (!comments_moderator() || !comments_links_on()) return 0;
-    return (int) val("SELECT COUNT(*) FROM zs_web_comments WHERE server_id=? AND link_check=1 AND state<>'deleted'", [server_id()]);
+    return 'server_id IN (' . ($only ?: implode(',', array_map('intval', array_keys(registered_servers())))) . ')';
 }
 
 // May the moderation act on the comments of member $authorId? A moderator never on its own ones nor on another
@@ -66,6 +66,12 @@ function comments_mod_over(int $authorId, array $ctx): bool
     if (is_admin()) return true;
     if ($authorId === $ctx['me']) return false;
     return (people_cards([$authorId])[$authorId]['role'] ?? '') !== 'moderator';
+}
+
+// May the signed-in moderation bring comment $c back? What an admin removed, only an admin restores
+function comments_can_restore(array $c): bool
+{
+    return $c['state'] === 'deleted' && ($c['deleted_by'] === 'mod' || ($c['deleted_by'] === 'admin' && is_admin()));
 }
 
 // What the reader is: its member id (0 before its first action), the moderation, who it blocks and who blocks it (one
@@ -461,7 +467,7 @@ function comments_actions(array $place, array $c, int $myVote, array $ctx): stri
         if ($c['state'] !== 'deleted') {
             $mod .= $form('cmt_remove', '<label><span>' . h(t('cmt_remove_reason')) . '</span><input name="reason" maxlength="255" required></label>'
                 . '<button type="submit" class="bad">' . site_icon('delete') . h(t('cmt_remove')) . '</button>', 'cmt-remove-form');
-        } elseif (in_array((string) $c['deleted_by'], ['mod', 'admin'], true)) {
+        } elseif (comments_can_restore($c)) {
             $mod .= $form('cmt_restore', '<button type="submit">' . site_icon('restore') . h(t('cmt_restore')) . '</button>');
         }
         $mod .= '<a class="btn small" href="' . h(url(['s'=>server_id(), 'p'=>'moderate', 't'=>'member', 'm'=>$authorId])) . '">'
@@ -546,7 +552,8 @@ function comments_can_reply(array $c, array $ctx): ?string
 function comments_can_edit(array $c, array $ctx): ?string
 {
     if ($c['state'] === 'deleted') return t('cmt_gone');
-    if (comments_mod_over((int) $c['author_id'], $ctx)) return null;
+    // an edit is written by a member: an admin of the panel without a game account signed in only approves and removes
+    if ($ctx['signed'] && comments_mod_over((int) $c['author_id'], $ctx)) return null;
     if ($ctx['me'] <= 0 || (int) $c['author_id'] !== $ctx['me']) return t('failed');
     if ($ctx['muted']) return comments_muted_text($ctx['member']);
     $min = (int) community_set('cmt_edit_min');
@@ -635,13 +642,16 @@ function comments_edit(array $viewer, int $id, string $body, string $format, str
             (string) $c['body'], (string) $c['format'], (int) $c['link_check']) : '';
         q('UPDATE zs_web_comments SET body=?, format=?, edited=?, edited_by=?' . $link . ' WHERE id=?', [$body, $format, time(), $by, $id]);
         social_event($me, 'cedit');
+        $was = rt_excerpt((string) $c['body'], (string) $c['format'], 200);
         $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
         if ($place !== null && $c['state'] === 'visible') comments_tell($c, $place, $before, true);
         if ($asMod) {
             $author = people_card((int) $c['author_id']);
             $reason = mb_substr(trim($reason), 0, 255);
             if ($place !== null) notify([$author['owner_hex']], 'cmt_edited', $place['sid'], comments_notify_target($place), $id . '|' . $reason);
-            community_log(community_actor(), 'cmt_edit', community_member_by_id((int) $c['author_id']), (int) $c['server_id'], 'comment', (string) $id, $reason);
+            // the words of the author are gone from the comment: the log keeps the beginning of them
+            community_log(community_actor(), 'cmt_edit', community_member_by_id((int) $c['author_id']), (int) $c['server_id'], 'comment', (string) $id,
+                ($reason !== '' ? mb_substr($reason, 0, 150) . ' · ' : '') . t('cmt_edit_was', $was));
         }
         return ['id'=>$id, 'changed'=>true, 'place'=>$place, 'member'=>$me];
     });
@@ -767,7 +777,10 @@ function comments_moderate(string $op, int $id, string $reason): array
         }
         if ($op === 'cmt_restore') {
             if ($c['state'] !== 'deleted' || !in_array((string) $c['deleted_by'], ['mod', 'admin'], true)) return ['message'=>t('cmt_restore_none'), 'place'=>$place];
+            if (!comments_can_restore($c)) throw new CommunityRefusal(403, t('cmt_admin_removed'));
             q("UPDATE zs_web_comments SET state='visible', deleted=0, deleted_by=NULL, delete_reason='' WHERE id=?", [$id]);
+            // a removal without a reason told the author nothing; the others heard of the comment when it was written
+            if ($place !== null && (string) $c['delete_reason'] !== '') notify([$author['owner_hex']], 'cmt_restored', $place['sid'], comments_notify_target($place), (string) $id);
             community_log($actor, 'cmt_restore', $subject, (int) $c['server_id'], 'comment', (string) $id);
             return ['message'=>t('cmt_restored_now'), 'place'=>$place];
         }
@@ -930,7 +943,7 @@ function comments_notify_view(array $n): ?array
     if ($kind === 'cmt_edited' || $kind === 'cmt_removed') {
         return [$kind === 'cmt_edited' ? 'edit' : 'delete', t('nt_' . $kind, $where) . ($rest !== '' ? ' ' . t('blocked_reason', $rest) : ''), $link];
     }
-    if ($kind === 'cmt_approved') return ['check', t('nt_cmt_approved', $where), $link];
+    if ($kind === 'cmt_approved' || $kind === 'cmt_restored') return [$kind === 'cmt_approved' ? 'check' : 'restore', t('nt_' . $kind, $where), $link];
     return null;
 }
 

@@ -66,7 +66,7 @@ function af_set_row(string $name, string $value, array $o = []): string
     $id = 'afs-' . strtolower(str_replace('.', '-', $name)) . ($o['suffix'] ?? '');
     $label = af_set_label($name);
     $desc = af_set_desc($name);
-    $range = $m['type'] === 'int' ? ' · ' . t('gs_range', $m['min'], $m['max']) . ($m['floor'] === 'days' ? ' · ' . t('af_set_floor_days', (int) ($o['floor'] ?? AF_SET_FLOOR_DAYS))
+    $range = $m['type'] === 'int' ? ' · ' . t('gs_range_label', $m['min'], $m['max']) . ($m['floor'] === 'days' ? ' · ' . t('af_set_floor_days', (int) ($o['floor'] ?? AF_SET_FLOOR_DAYS))
         : ($m['floor'] === 'count' ? ' · ' . t('af_set_floor_count', AF_SET_FLOOR_COUNT) : '')) : '';
     $out = '<div class="gs-key af-set-key' . (!empty($o['error']) ? ' gs-bad' : '') . '" id="' . h($id) . '" data-gs-text="' . h(mb_strtolower($name . ' ' . $label . ' ' . $desc, 'UTF-8')) . '">'
         . '<div class="gs-key-head"><label for="' . h($id) . '-in">' . h($label) . '</label> <code>' . h($m['key']) . '</code>'
@@ -512,7 +512,7 @@ function af_verdict_cell(int $v, ?string $by, int $a, int $b, string $back, ?str
     foreach (['same' => 1, 'family' => 2, 'ignore' => 3] as $word => $k) {
         if ($k !== $shown) $out .= '<button class="small" name="verdict" value="' . $word . '" title="' . h(t('af_verdict_tip')) . '">' . h(t('af_verdict_btn_' . $k)) . '</button>';
     }
-    if ($shown > 0) $out .= '<button class="small ghost" name="verdict" value="clear" title="' . h(t('af_verdict_tip')) . '">' . h(t('af_verdict_clear')) . '</button>';
+    if ($shown > 0) $out .= '<button class="small ghost" name="verdict" value="clear" title="' . h(t('af_verdict_clear_tip')) . '">' . h(t('af_verdict_clear')) . '</button>';
     return $out . '</form>';
 }
 

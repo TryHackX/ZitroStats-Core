@@ -115,6 +115,16 @@
 
   const wait = ms => new Promise(done => setTimeout(done, ms));
 
+  const stay = event => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  // while the files go up the browser asks before the page is left: that would break them off
+  function sending(on) {
+    busy = send.disabled = picker.disabled = on;
+    window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stay);
+  }
+
   async function upload(entry, title) {
     const file = entry.file, ui = entry.row;
     ui.bar.hidden = false;
@@ -178,8 +188,7 @@
       }
       return;
     }
-    busy = true;
-    send.disabled = picker.disabled = true;
+    sending(true);
     // only the files sent again lose their old result; the skipped ones were not taken
     for (const entry of ready) entry.failed = '';
     skipped = [];
@@ -200,9 +209,9 @@
         entry.row.status.textContent = fill(L.failed, entry.failed);
       }
     }
-    busy = false;
-    send.disabled = picker.disabled = false;
-    // all in: the page shows the new list; otherwise the reasons stay readable (the files added are marked)
+    sending(false);
+    // all in: the page shows the new list; otherwise the reasons stay readable, and a file can be taken off the list again
     if (added === ready.length) location.reload();
+    else draw();
   });
 })();

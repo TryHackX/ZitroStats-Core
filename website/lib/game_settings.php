@@ -316,6 +316,10 @@ function admin_game_settings(): void
         }
         echo '</section>';
     }
+    // the two fields of [Climb] that wait while a rule of the website decides which runs need an admin
+    require_once ZS_ROOT . '/pages/review_policy.php';
+    $rule = review_policy_active($sid);
+    $rule = $rule === null || $rule['mode'] === 'legacy' ? '' : review_policy_summary($rule['mode'] . ':' . (int) $rule['ticks']);
     $section = '';
     foreach ($keys as $k) {
         $name = game_setting_name($k);
@@ -331,12 +335,14 @@ function admin_game_settings(): void
         $value = array_key_exists($name, $values) ? $values[$name] : (string) $k['value'];
         $changed = !game_setting_same($k, (string) $k['value'], (string) $k['def']);
         $desc = game_setting_desc($k);
+        $idle = $rule !== '' && in_array(strtolower($name), ['climb.review', 'climb.reviewimprovepercent'], true)
+            ? '<p class="small gs-idle">' . site_icon('warning') . ' <a href="' . h(url(['p' => 'admin', 'a' => 'rules', 's' => $sid])) . '">' . h(t('gs_review_rule_now', $rule)) . '</a></p>' : '';
         echo '<div class="gs-key' . (isset($errors[$name]) ? ' gs-bad' : '') . '" id="' . h($id) . '" data-gs-text="' . h(mb_strtolower($section . ' ' . $k['key'] . ' '
             . game_setting_label($k) . ' ' . $desc, 'UTF-8')) . '"><div class="gs-key-head"><label for="' . h($id) . '-in">' . h(game_setting_label($k)) . '</label> <code>'
             . h((string) $k['key']) . '</code>' . ($changed ? ' <span class="badge warn">' . h(t('gs_changed')) . '</span>' : '')
-            . (!empty($k['set']) ? ' <span class="badge info">' . h(t('gs_set')) . '</span>' : '') . '</div>' . ($desc !== '' ? '<p class="gs-desc">' . h($desc) . '</p>' : '')
+            . (!empty($k['set']) ? ' <span class="badge info">' . h(t('gs_set')) . '</span>' : '') . '</div>' . ($desc !== '' ? '<p class="gs-desc">' . h($desc) . '</p>' : '') . $idle
             . '<div class="gs-input">' . game_setting_input($k, $id . '-in', $value) . '<span class="small dim">' . h(t('gs_default', game_setting_show($k, (string) $k['def'])))
-            . ($k['type'] === 'int' || $k['type'] === 'float' ? ' · ' . h(t('gs_range', game_setting_show($k, (string) $k['min']), game_setting_show($k, (string) $k['max']))) : '')
+            . ($k['type'] === 'int' || $k['type'] === 'float' ? ' · ' . h(t('gs_range_label', game_setting_show($k, (string) $k['min']), game_setting_show($k, (string) $k['max']))) : '')
             . ($k['type'] === 'text' ? ' · ' . h(t('gs_max_chars', (int) $k['max'])) : '') . '</span>';
         if (!empty($k['set'])) {
             echo '<label class="gs-default" title="' . h(t('gs_reset_default_title')) . '"><input type="checkbox" name="d[' . h($name) . ']" value="1"'

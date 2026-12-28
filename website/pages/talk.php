@@ -36,7 +36,7 @@ function talk_back(): string
 {
     [$q, $anchor] = array_pad(explode('#', (string) ($_POST['back'] ?? ''), 2), 2, '');
     $url = community_back(strlen($q) <= 600 ? $q : '');
-    return $url . (preg_match('/^(?:c[0-9]{1,20}|comments|fr-[a-z]{1,12}|soc-[a-z\-]{1,20}|pm-[0-9]{1,20}|crep-[0-9]{1,20})$/D', $anchor) ? '#' . $anchor : '');
+    return $url . (preg_match('/^(?:c[0-9]{1,20}|comments|fr-[a-z]{1,12}|soc-[a-z\-]{1,20}|notify-prefs|pm-[0-9]{1,20}|crep-[0-9]{1,20})$/D', $anchor) ? '#' . $anchor : '');
 }
 
 function talk_post(): void
@@ -82,7 +82,7 @@ function talk_post(): void
         } elseif ($op === 'soc_prefs') {
             $out = ['message'=>talk_prefs($viewer)];
         } elseif ($op === 'nt_prefs') {
-            // 7.8.0: Account -> Privacy -> Notifications (lib/notify_prefs.php)
+            // Account -> Notifications and e-mail (lib/notify_prefs.php)
             if (!notify_prefs_ready()) throw new CommunityRefusal(503, t('community_off'));
             if (!social_quick_ok('ntprefs', 30, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
             notify_prefs_save($viewer);
@@ -159,9 +159,8 @@ function talk_my_vote(int $comment, int $member): int
     return (int) (val('SELECT vote FROM zs_web_comment_votes WHERE comment_id=? AND member_id=?', [$comment, $member]) ?? 0);
 }
 
-// The social settings of Privacy: the profile shown, who may write, who may invite, what comments notify
-// The member's choices of Account -> Privacy: who may write, who may invite, the notifications of comments (the boxes
-// of the form, cn_form marks it) and the profile shown at its texts. Only what the form has changes: a part of the
+// The member's choices of Account -> Privacy: who may write, who may invite, whether the game tells of new messages (the
+// box of the form, pg_form marks it) and the profile shown at its texts. Only what the form has changes: a part of the
 // site the admin turned off keeps the member's choice for when it comes back.
 function talk_prefs(array $viewer): string
 {
@@ -176,15 +175,6 @@ function talk_prefs(array $viewer): string
         $set[] = 'fr_who=?';
         $args[] = post_str('fr_who', 8) === 'nobody' ? 'nobody' : null;
     }
-    if (isset($_POST['cn_form'])) {
-        $bits = 0;
-        foreach (CMT_BITS as $name => $bit) {
-            if (isset($_POST['cn_' . $name])) $bits |= $bit;
-        }
-        $set[] = 'cmt_notify=?';
-        $args[] = $bits === array_sum(CMT_BITS) ? null : $bits;
-    }
-    // 7.6.0: new messages told in the game (the box of the form; pg_form marks it)
     if (isset($_POST['pg_form']) && has_column('zs_web_members', 'pm_game')) {
         $set[] = 'pm_game=?';
         $args[] = isset($_POST['pm_game']) ? 1 : 0;
@@ -243,11 +233,11 @@ function talk_pulse(): array
     if ($viewer === null) return ['signed'=>false];
     // the profiles of the game of the member, for the game's notices of new messages (lib/member_profiles.php)
     member_profiles_note($viewer);
-    // mod: what the badge of the moderation counts (lib/layout.php): open requests and open reports of contents
-    $mod = community_can_moderate() ? requests_open_count() + (function_exists('reports_open_count') ? reports_open_count() : 0) : null;
+    // mod, adm: what the badges of the moderation and of the panel count (lib/menu.php)
+    $mod = community_can_moderate() ? array_sum(moderation_queues()) : null;
     // 7.6.0: snd, for a member who hears sounds (lib/sounds.php): the parts of the totals that have sounds of their own
     return ['signed'=>true, 'pm'=>function_exists('messages_unread_count') && people_messages_on() ? messages_unread_count() : 0,
-        'nt'=>notifications_ready() ? notify_unread() : 0, 'fr'=>people_friends_on() ? people_incoming_count() : 0] + ($mod !== null ? ['mod'=>$mod] : [])
+        'nt'=>notifications_ready() ? notify_unread() : 0, 'fr'=>people_friends_on() ? people_incoming_count() : 0] + ($mod !== null ? ['mod'=>$mod] : []) + (is_admin() ? ['adm'=>panel_badge()[0]] : [])
         + (sound_client_config() !== null ? ['snd'=>sound_pulse_counts($viewer)] : []);
 }
 

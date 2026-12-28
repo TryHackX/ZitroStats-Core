@@ -160,6 +160,12 @@ afpub_list('0');
 same($before, $GLOBALS['aft_queries'], 'the second ask comes from the cache');
 $key = 'list.0.' . afpub_limit() . '.' . (afpub_state()['updated'] ?? 0);
 same(['Ola'], array_column(afpub_cache($key), 'name'), 'the cache holds the filtered list only');
+// somebody who only looked in is not on it; short visits add up
+foreach ([[901, 'Looked in', 140], [902, 'Stayed', 180]] as [$id, $name, $seconds]) {
+    q("INSERT INTO zs_afpub_accounts (account_id, name, last_visit, updated_at) VALUES (?, ?, '2026-12-14 11:00:00', '2026-12-14 11:00:00')", [$id, $name]);
+    foreach (['10:00:00', '11:00:00'] as $pos => $at) q("INSERT INTO zs_afpub_visits (account_id, pos, started, seconds, servers) VALUES (?, ?, ?, ?, 1)", [$id, $pos, "2026-12-14 $at", $seconds]);
+}
+same(['Ola', 'Stayed'], array_column(afpub_list('1'), 'name'), 'five minutes in the period put a player on the list');
 // the HTML of the card and the table: no address, computer or Steam
 $html = afpub_card() . afpub_table($list);
 check(!preg_match('/198\.18\.|0\.0\.0\.0|A1B2C3D4|S1000|7656119/', $html), 'the card shows no address, computer or Steam');

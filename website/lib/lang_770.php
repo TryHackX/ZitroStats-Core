@@ -10,8 +10,8 @@ function lang_words_770(): array
         'cm_saved_pm_seed' => 'Community settings saved, but the game\'s list of the players to tell of new messages could not be filled: a player hears of messages in the game after the next visit to the website.',
         'cm_pm_map_left' => 'Private messages are off, but the game still has the list of the players to tell of new messages (emptying it failed), so it may still tell them of messages. Saving the settings tries again, and so does the hourly clean-up.',
         // the website's chat: a line is handed to the game host, which may still drop it (lib/webchat.php)
-        'webchat_queued' => 'Handed to the server. The line shows in the chat above once the game says it; a busy or stopped server may drop it.',
-        'chat_lines_help_sent' => 'What members sent from the website to the game, kept for %d days; a busy or stopped server may have dropped a line. A muted account still reads the chat.',
+        'webchat_queued' => 'Handed to the server: waiting for the game to say it…',
+        'chat_lines_help_sent' => 'What members wrote from the website (to the game, or only for the website), kept for %d days; a busy or stopped server may have dropped a message. A muted account still reads the chat.',
         // the move of an account without Steam: the website's data follows the game's merge (lib/profile_links.php)
         'acc_move_sent_wait' => 'Sent: the account %s (#%d) goes into %s (#%d). The server does it while it runs, usually within a minute; what the account had on the website follows once it is done, and nothing changes if the server refuses. The state shows below.',
         // a removal from the rotation after its undo window: the answer of the game host (lib/rotation.php, assets/app.js)
@@ -44,8 +44,8 @@ function lang_words_770(): array
         'cm_saved_pm_map' => 'Zapisano ustawienia społeczności, ale nie udało się wyczyścić listy graczy, których gra powiadamia o nowych wiadomościach, więc gra może nadal o nich informować. Kolejna próba nastąpi przy następnym zapisie i co godzinę.',
         'cm_saved_pm_seed' => 'Zapisano ustawienia społeczności, ale nie udało się uzupełnić listy graczy, których gra powiadamia o nowych wiadomościach: gracz usłyszy w grze o wiadomościach po następnej wizycie na stronie.',
         'cm_pm_map_left' => 'Prywatne wiadomości są wyłączone, ale gra nadal ma listę graczy do powiadamiania o nowych wiadomościach (nie udało się jej wyczyścić), więc może nadal o nich informować. Zapisanie ustawień ponawia próbę, podobnie jak cogodzinne porządkowanie.',
-        'webchat_queued' => 'Przekazano do serwera. Wiadomość pojawi się na czacie powyżej, gdy gra ją wypisze; zajęty lub zatrzymany serwer może ją pominąć.',
-        'chat_lines_help_sent' => 'Co członkowie wysłali ze strony do gry, przechowywane przez %d dni; zajęty lub zatrzymany serwer mógł pominąć wiadomość. Wyciszone konto nadal widzi czat.',
+        'webchat_queued' => 'Przekazano do serwera: czekam, aż gra ją wypisze…',
+        'chat_lines_help_sent' => 'Co członkowie napisali ze strony (do gry albo tylko na stronę), przechowywane przez %d dni; zajęty lub zatrzymany serwer mógł pominąć wiadomość. Wyciszone konto nadal widzi czat.',
         'acc_move_sent_wait' => 'Wysłano: konto %s (#%d) trafi do %s (#%d). Serwer zrobi to, gdy działa, zwykle w ciągu minuty; to, co konto miało na stronie, przejdzie po zakończeniu, a jeśli serwer odmówi, nic się nie zmieni. Stan widać poniżej.',
         'rot_wait_host' => 'Czeka na serwer gry',
         'rot_unconfirmed' => 'Serwer gry jeszcze tego nie potwierdził',

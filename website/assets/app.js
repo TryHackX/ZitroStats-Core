@@ -489,7 +489,6 @@ function setupRotationRemovals() {
       function ask() {
         var address = new URL(target(form));
         address.searchParams.set('job', answer.job);
-        address.searchParams.set('state', '1');
         fetch(address.href, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'}).then(function (r) {
           return r.ok ? r.json() : null;
         }).then(function (j) {
@@ -856,27 +855,31 @@ document.addEventListener('DOMContentLoaded', function () {
       var button = e.submitter;
       if (asked || !button || !button.hasAttribute('data-confirm')) return;
       e.preventDefault();
-      askDialog({text: button.getAttribute('data-confirm'), ok: button.textContent.trim(), danger: true}).then(function (yes) {
+      askDialog({text: button.getAttribute('data-confirm'), ok: button.textContent.trim(), danger: !button.hasAttribute('data-safe')}).then(function (yes) {
         if (!yes) return;
         submitAccepted(f, button, function (on) { asked = on; });
       });
     });
   });
   setupRotationRemovals();
+  // A live card (the card of a server and the presence of a player, lib/server_live.php) asks for itself every 7 seconds and is
+  // changed part by part, so the words typed into the chat, the focus and the place in the chat stay
   document.querySelectorAll('[data-live-url]').forEach(function (liveCard) {
     var deadline, expiryTimer, pending = false;
+    // a sample that ran out stays on the page, but the card says it is the last one known
+    function showFresh(fresh) {
+      liveCard.classList.toggle('is-stale', !fresh);
+      liveCard.querySelectorAll('[data-live-fresh]').forEach(function (e) { e.hidden = !fresh; });
+      liveCard.querySelectorAll('[data-live-stale]').forEach(function (e) { e.hidden = fresh; });
+    }
     function expireLive() {
-      var left = deadline - Date.now();
-      if (left > 0) return;
-      var current = liveCard.querySelector('[data-live-current]');
-      // 7.7.0 (audit WWW-26): what the visitor is typing in (the chat) stays, but the card says its data is not current
-      if (current && !liveCard.contains(document.activeElement)) current.remove();
-      liveCard.querySelector('[data-live-stale]').hidden = false;
+      if (deadline <= Date.now()) showFresh(false);
     }
     function scheduleExpiry(seconds) {
       clearTimeout(expiryTimer);
       var milliseconds = Math.ceil(seconds * 1000);
       deadline = Date.now() + milliseconds;
+      showFresh(milliseconds > 0);
       expiryTimer = setTimeout(expireLive, milliseconds);
     }
     async function refreshLive() {
@@ -892,40 +895,9 @@ document.addEventListener('DOMContentLoaded', function () {
         var payload = await response.json();
         var next = new DOMParser().parseFromString(payload.html, 'text/html').querySelector('[data-live-url]');
         if (!next) return;
-        // 7.8.0: the form of the chat in the new card as the visitor has it here (the words typed, "also to the game"),
-        // so a card drawn again keeps them and an unchanged one compares equal
-        var typed = liveCard.querySelector('form[data-webchat] input[name=text]'), nextTyped = next.querySelector('form[data-webchat] input[name=text]');
-        if (typed && nextTyped) nextTyped.value = typed.value;
-        webchatSetup(next);
-        var said = liveCard.querySelector('form[data-webchat] .webchat-status'), nextSaid = next.querySelector('form[data-webchat] .webchat-status');
-        if (said && nextSaid) { nextSaid.textContent = said.textContent; nextSaid.className = said.className; }
         var remaining = Math.max(0, Number(next.dataset.remaining) - (Date.now() - started) / 1000);
-        var current = liveCard.querySelector('[data-live-current]');
-        // 7.7.0 (audit WWW-26): a new sample kept out by the visitor's focus (the chat) gives the card shown no more time:
-        // it expires as its own sample does (expireLive), and the card is drawn again once the focus leaves it
-        var kept = false;
-        if (next.dataset.sample !== liveCard.dataset.sample || (!current && remaining > 0)) {
-          if (current && current.isEqualNode(next.querySelector('[data-live-current]'))) {
-            var time = liveCard.querySelector('time'), updated = next.querySelector('time');
-            time.dateTime = updated.dateTime;
-            time.textContent = updated.textContent;
-            liveCard.dataset.sample = next.dataset.sample;
-            liveCard.dataset.remaining = next.dataset.remaining;
-          } else if (remaining <= 0 || !liveCard.contains(document.activeElement)) {
-            // a chat the visitor folded stays folded (the new card comes with it open)
-            var chat = liveCard.querySelector('details.live-chat'), nextChat = next.querySelector('details.live-chat');
-            if (chat && nextChat) nextChat.open = chat.open;
-            liveCard.replaceWith(next);
-            liveCard = next;
-          } else {
-            kept = true;
-            // 7.8.0: the lines of the chat come in also while the visitor writes (the field and its words stay)
-            var lines = liveCard.querySelector('details.live-chat > .live-chat-lines, details.live-chat > .live-chat-empty');
-            var nextLines = next.querySelector('details.live-chat > .live-chat-lines, details.live-chat > .live-chat-empty');
-            if (lines && nextLines && !lines.isEqualNode(nextLines)) lines.replaceWith(nextLines);
-          }
-        }
-        if (!kept) scheduleExpiry(remaining);
+        liveCard = liveUpdate(liveCard, next);
+        scheduleExpiry(remaining);
       } catch (err) {
         // The previous sample expires on its own when the network is unavailable.
       } finally {
@@ -938,11 +910,9 @@ document.addEventListener('DOMContentLoaded', function () {
     // 7.8.0: the chat of the card asks for the card now (a message sent, or the game's line being waited for)
     document.addEventListener('zs-live-refresh', function () { refreshLive(); });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshLive(); });
-    // the focus leaves the card: a sample kept out meanwhile comes now (7.7.0)
-    document.addEventListener('focusout', function (e) {
-      if (liveCard.contains(e.target) && !(e.relatedTarget && liveCard.contains(e.relatedTarget))) setTimeout(refreshLive, 0);
-    });
   });
+  // the time left of a map counts down between the samples
+  if (document.querySelector('.server-live')) setInterval(liveClocks, 1000);
   // the menu's panel on a narrow screen (style.css): the button under the bar opens it, Escape or a click
   // elsewhere closes it, and a window grown past the width of the panel forgets it
   var navButton = document.querySelector('.menu-toggle');
@@ -962,11 +932,55 @@ document.addEventListener('DOMContentLoaded', function () {
     var wide = window.matchMedia('(min-width: 62.01rem)');
     if (wide.addEventListener) wide.addEventListener('change', function (e) { if (e.matches) closeMenu(); });
   }
+  // the account's menu on a narrow screen: its button names the open part and unfolds the others
+  var accountSide = document.querySelector('.account-side.account-fold');
+  if (accountSide) {
+    var accountToggle = accountSide.querySelector('.account-menu-toggle');
+    accountSide.classList.add('js');
+    accountToggle.addEventListener('click', function () {
+      accountToggle.setAttribute('aria-expanded', accountSide.classList.toggle('open') ? 'true' : 'false');
+    });
+  }
+  // the lists under the entries of the short menu open under the pointer and the focus (style.css); Escape closes the open
+  // one until the pointer or the focus comes back to it
+  var drops = document.querySelectorAll('.nav-drop');
+  if (drops.length) {
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      drops.forEach(function (drop) {
+        if (!drop.matches(':hover') && !drop.contains(document.activeElement)) return;
+        drop.classList.add('closed');
+        if (drop.querySelector('.nav-pages').contains(document.activeElement)) drop.querySelector('.nav-top').focus();
+      });
+    });
+    drops.forEach(function (drop) {
+      // not when it leaves: Firefox opens the list again as it vanishes from under the pointer
+      function back(e) { if (!drop.contains(e.relatedTarget)) drop.classList.remove('closed'); }
+      drop.addEventListener('pointerenter', back);
+      drop.addEventListener('focusin', back);
+    });
+  }
   // the panel's menu on a narrow screen (style.css): its button names the open page and unfolds the others
   var adminSide = document.querySelector('.admin-side');
   if (adminSide) {
     var adminToggle = adminSide.querySelector('.admin-side-toggle');
     adminSide.classList.add('js');
+    // the groups that fold: the one of the open page is open, the others as they were left in this browser
+    var folds = adminSide.querySelectorAll('details[data-panel-group]'), kept = {};
+    try { kept = JSON.parse(localStorage.getItem('zs-panel-groups') || '{}') || {}; } catch (ignored) {}
+    folds.forEach(function (group) {
+      if (kept[group.dataset.panelGroup]) group.open = true;
+      // a click, not the event "toggle": that one comes for the group the page itself opened too
+      group.querySelector('summary').addEventListener('click', function () {
+        kept[group.dataset.panelGroup] = !group.open;
+        try { localStorage.setItem('zs-panel-groups', JSON.stringify(kept)); } catch (ignored) {}
+      });
+    });
+    // the open page in sight in a list longer than the window
+    var openLink = adminSide.querySelector('.admin-side-link.on');
+    if (openLink && openLink.offsetTop + openLink.offsetHeight > adminSide.clientHeight) {
+      adminSide.scrollTop = openLink.offsetTop - (adminSide.clientHeight - openLink.offsetHeight) / 2;
+    }
     adminToggle.addEventListener('click', function () {
       var open = adminToggle.getAttribute('aria-expanded') !== 'true';
       adminToggle.setAttribute('aria-expanded', String(open));
@@ -1006,6 +1020,19 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     show();
   });
+  // What came of a form that leads back to a card (…#times) stays above the window: it moves to the top of that card, or in
+  // front of a smaller thing (a comment, the rating), and the page comes to it. Without an anchor it is in sight already.
+  var said = document.querySelectorAll('.flash-note');
+  if (said.length && location.hash.length > 1) {
+    var aim = null;
+    try { aim = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (err) { /* a damaged address */ }
+    if (aim && aim.closest('#content > *') && aim.getClientRects().length && !aim.parentElement.closest('details:not([open])')) {
+      var home = aim.matches('.card') ? aim : aim.closest('table') && aim.closest('.card');
+      if (home) home.prepend(...said);
+      else aim.before(...said);
+    }
+    said[0].scrollIntoView();
+  }
   // "/" anywhere outside a field goes to the search of the site (its key shows in the field)
   document.addEventListener('keydown', function (e) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -1016,9 +1043,35 @@ document.addEventListener('DOMContentLoaded', function () {
     field.focus();
     field.select();
   });
-  // the server list sends itself
-  document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
-    s.addEventListener('change', function () { s.form.submit(); });
+  // A list that sends its form with another choice: the servers in the header, the orders of the page Lists. The arrows go
+  // through a closed list option by option, so after such a key a button beside it (or Enter) sends; a choice of the
+  // mouse, of a finger or of the opened list goes at once.
+  document.querySelectorAll('select[data-autosubmit]').forEach(function (list) {
+    var stepped = false;
+    var apply = document.createElement('button');
+    apply.className = 'auto-apply';
+    apply.textContent = list.dataset.apply;
+    apply.hidden = true;
+    list.after(apply);
+    list.addEventListener('pointerdown', function () { stepped = false; });
+    list.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !apply.hidden) {
+        e.preventDefault();
+        list.form.submit();
+      } else if (e.altKey || e.key === 'Enter' || e.key === ' ' || e.key === 'F4') stepped = false;
+      else if (e.key.length === 1 || /^(Arrow|Home|End|Page)/.test(e.key)) stepped = true;
+    });
+    list.addEventListener('change', function () {
+      if (stepped) apply.hidden = false;
+      else list.form.submit();
+    });
+    // a page the browser brings back holds the choice that led away from it, not the one it shows
+    window.addEventListener('pageshow', function () {
+      var shown = Array.prototype.find.call(list.options, function (o) { return o.defaultSelected; }) || list.options[0];
+      if (shown) shown.selected = true;
+      apply.hidden = true;
+      stepped = false;
+    });
   });
   // Complete tables sort locally. Paginated tables use links that sort the whole query.
   // Keep the selected column in view across a server-side sort on a narrow screen.
@@ -1113,8 +1166,20 @@ document.addEventListener('DOMContentLoaded', function () {
       preload.href = box.dataset.controlsJs;
       document.head.appendChild(preload);
     }
+    // the viewer or a part of it did not load (replay.js sends the event for its second file); on the page of the
+    // demos the box is still hidden and the line under the file field says it
+    var viewerFailed = function () {
+      document.querySelectorAll('.replay').forEach(function (el) {
+        var msg = el.querySelector('.rp-msg'), text = JSON.parse(el.dataset.labels || '{}').failed || '';
+        if (msg) msg.textContent = text;
+        var status = document.getElementById('demo-file-status');
+        if (status) status.textContent = text;
+      });
+    };
+    document.addEventListener('zs-replay-failed', viewerFailed);
     var sc = document.createElement('script');
     sc.src = box.getAttribute('data-js');
+    sc.onerror = viewerFailed;
     document.head.appendChild(sc);
   }
 });
@@ -1136,6 +1201,8 @@ document.addEventListener('submit', async function (event) {
   } catch (_) { status.textContent=form.dataset.error; button.disabled=false; }
 });
 
+// the picture whose preview is open; a live card that changes meanwhile puts the one that came in its place here (liveSwap)
+let previewFrom = null;
 document.addEventListener('click', function (event) {
   const link = event.target.closest('a[data-map-preview]');
   if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
@@ -1184,9 +1251,80 @@ document.addEventListener('click', function (event) {
   dialog.append(header, viewer);
   document.body.append(dialog);
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => { dialog.remove(); link.focus({preventScroll:true}); }, {once:true});
+  previewFrom = link;
+  dialog.addEventListener('close', () => { dialog.remove(); if (previewFrom) previewFrom.focus({preventScroll:true}); previewFrom = null; }, {once:true});
   dialog.showModal();
 });
+
+// The parts of a live card (lib/server_live.php live_part): each whose key is another one is changed for the new one. A card
+// with other parts than before (the server began to send its chat) comes whole. Returns the card that is on the page now
+function liveUpdate(card, next) {
+  const parts = root => Array.from(root.querySelectorAll('[data-live-part]'));
+  const old = parts(card), fresh = parts(next);
+  if (old.map(p => p.dataset.livePart).join() !== fresh.map(p => p.dataset.livePart).join()) {
+    liveSwap(card, next);
+    return next;
+  }
+  fresh.forEach((part, i) => {
+    if (part.dataset.key === old[i].dataset.key) return;
+    if (part.dataset.livePart !== 'chat') return liveSwap(old[i], part);
+    liveChat(old[i], part);
+    old[i].dataset.key = part.dataset.key;
+  });
+  return card;
+}
+// $old gives way to $next. A link or a button that had the focus, or that gets it back when the open preview closes, keeps it:
+// the one that leads to the same place, else the one in its place; so do the words typed into the chat
+function liveSwap(old, next) {
+  const all = 'a[href], button, input, select, [tabindex]';
+  const heir = e => {
+    if (!e || e === old || !old.contains(e)) return null;
+    const list = Array.from(next.querySelectorAll(all));
+    return (e.href && list.find(n => n.href === e.href)) || list[Array.from(old.querySelectorAll(all)).indexOf(e)];
+  };
+  const to = heir(document.activeElement);
+  previewFrom = heir(previewFrom) || previewFrom;
+  const typed = old.querySelector('form[data-webchat] input[name=text]'), field = next.querySelector('form[data-webchat] input[name=text]');
+  if (typed && field) field.value = typed.value;
+  old.replaceWith(next);
+  webchatSetup(next);
+  setupRatings(next);
+  if (to) to.focus({preventScroll:true});
+}
+// The lines of the chat: the new ones come in, the oldest ones go and the others stay as they are, so a screen reader hears the
+// new ones alone. The box begins at its end (scrollTop 0, style.css): it follows the new lines while it stands there, and
+// keeps the line somebody reads further up
+function liveChat(part, next) {
+  const box = part.closest('[role=log]'), list = part.querySelector('ol'), lines = Array.from(next.querySelectorAll('li'));
+  const words = li => Array.from(li.querySelectorAll('.who, .what'), e => e.textContent).join('\n');
+  const known = new Map(Array.from(list.children).map(li => [li.dataset.key, li])), keys = new Set(lines.map(li => li.dataset.key));
+  const newest = all => all.reduce((n, li) => /^g\d+$/.test(li.dataset.key || '') ? Math.max(n, Number(li.dataset.key.slice(1))) : n, -1);
+  // the game counts its lines from the start again: another chat, which comes in without being read
+  if (newest(lines) < newest(Array.from(list.children)) || lines.some(li => known.has(li.dataset.key) && words(known.get(li.dataset.key)) !== words(li))) {
+    box.setAttribute('aria-live', 'off');
+    list.replaceChildren(...lines);
+    box.scrollTop = 0;
+    setTimeout(() => box.removeAttribute('aria-live'), 1000);
+    return;
+  }
+  const top = box.getBoundingClientRect().top;
+  const read = Math.abs(box.scrollTop) < 24 ? null : Array.from(list.children).find(li => keys.has(li.dataset.key) && li.getBoundingClientRect().bottom > top);
+  const place = read ? read.getBoundingClientRect().top : 0;
+  for (const [key, li] of known) if (!keys.has(key)) li.remove();
+  lines.forEach((li, i) => {
+    const line = known.get(li.dataset.key) || li, there = list.children[i] || null;
+    if (line !== there) list.insertBefore(line, there);
+  });
+  box.scrollTop = read ? box.scrollTop + read.getBoundingClientRect().top - place : 0;
+}
+function liveClocks() {
+  const two = n => String(n).padStart(2, '0');
+  document.querySelectorAll('[data-live-left]').forEach(clock => {
+    if (!clock.dataset.end) clock.dataset.end = Date.now() + Number(clock.dataset.liveLeft) * 1000;
+    const left = Math.max(0, Math.round((Number(clock.dataset.end) - Date.now()) / 1000));
+    clock.textContent = (left >= 3600 ? Math.floor(left / 3600) + ':' + two(Math.floor(left / 60) % 60) : Math.floor(left / 60)) + ':' + two(left % 60);
+  });
+}
 
 // 7.8.0: the message of the website's chat as lib/webchat.php takes it: no control characters, single spaces, no
 // command sign at the start (webchat_clean, webchat_post) ...
@@ -1330,6 +1468,31 @@ document.addEventListener('submit', function (event) {
     .finally(() => { form.removeAttribute('aria-busy'); button.disabled = false; input.focus(); });
 });
 
+// The moderation takes a line of the live chat off the website (lib/server_live.php live_chat_form): the button at the line, in the
+// card and beside the live map, asks and stays on the page. Without the script the form goes as it is
+document.addEventListener('submit', function (event) {
+  const form = event.target, button = event.submitter;
+  if (!form.matches || !form.matches('.chat-hide-form') || !button || !window.fetch || !window.FormData) return;
+  event.preventDefault();
+  askDialog({text: form.dataset.question, ok: form.dataset.remove, danger: true}).then(yes => {
+    if (!yes || button.disabled) return;
+    const body = new FormData(form), li = button.closest('li');
+    body.append(button.name, button.value);
+    button.disabled = true;
+    fetch(form.action, {method: 'POST', body, credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(r => r.json().catch(() => null))
+      .then(j => {
+        if (!j || j.ok !== true) throw new Error((j && j.message) || form.dataset.error);
+        const near = li.nextElementSibling || li.previousElementSibling, next = near && near.querySelector('button');
+        li.remove();
+        if (next) next.focus();
+        toast(j.message, false, next || form.closest('section'));
+        document.dispatchEvent(new Event('zs-live-refresh'));
+      })
+      .catch(error => { button.disabled = false; toast(error.message, true, button); });
+  });
+});
+
 // "Enlarge" over the record's replay on a map's page: the viewer itself goes full screen (replay.js)
 document.addEventListener('click', function (event) {
   const button = event.target.closest('[data-enlarge-replay]');
@@ -1455,24 +1618,25 @@ document.addEventListener('submit', async event => {
 });
 
 const installedNames=document.querySelector('#rotation-names');
-const cleanupLink=document.querySelector('[data-rotation-cleanup]');
-if (cleanupLink && window.fetch) {
+// The answer of the game host to the request just sent, soon at first, then every 15 seconds: a change of the list waits
+// up to 10 minutes for the game. A page somebody has begun to fill in is not reloaded, only its note changes.
+const jobLink=document.querySelector('[data-rotation-job]');
+if (jobLink && window.fetch) {
   let edited=false, attempts=0;
   document.addEventListener('input',()=>{ edited=true; },{once:true});
-  async function checkCleanup() {
-    if (edited) return;
+  async function askJob() {
     try {
-      const reply=await fetch(cleanupLink.href,{headers:{Accept:'application/json'},cache:'no-store'});
-      if (!reply.ok) return;
-      const result=await reply.json();
-      if (result.status==='ok' || result.status==='error') {
+      const reply=await fetch(jobLink.href,{headers:{Accept:'application/json'},cache:'no-store'});
+      const result=reply.ok ? await reply.json() : {};
+      if (['ok','error','gone'].includes(result.status)) {
         if (!edited) location.reload();
+        else jobLink.parentElement.replaceChildren(result.text);
         return;
       }
-    } catch { /* The refresh link also works without polling. */ }
-    if (++attempts<10) setTimeout(checkCleanup,3000);
+    } catch { /* The link works without this too. */ }
+    if (++attempts<50) setTimeout(askJob,attempts<10 ? 3000 : 15000);
   }
-  setTimeout(checkCleanup,2000);
+  setTimeout(askJob,2000);
 }
 if (installedNames) {
   const names=installedNames.content.textContent.trim().split('\n');
@@ -1621,7 +1785,7 @@ function setupLists() {
     if (copy) {
       // a link is copied with its whole address, a text as it stands
       var text = copy.dataset.copyText || new URL(copy.dataset.copyLink, location.href).href;
-      copyText(text).then(function () { toast(copy.dataset.copied, false, copy); }, function () { toast(text, false, copy); });
+      copyText(text).then(function () { toast(copy.dataset.copied, false, copy); }, function () { toast(text.slice(0, 300), false, copy); });
     }
   });
   document.addEventListener('submit', function (e) {
@@ -1896,7 +2060,7 @@ function setupLists() {
             e.preventDefault();
             if (form.getAttribute('aria-busy') === 'true') return;
             var data = new FormData(form);
-            names.forEach(function (n) { data.append('maps[]', n); });
+            data.append('maps', JSON.stringify(names));
             form.setAttribute('aria-busy', 'true');
             if (go) go.disabled = true;
             var old = form.querySelector('.ml-many-error');
@@ -2002,13 +2166,85 @@ function setupListEdit() {
     form.querySelectorAll('[data-ml-edit-cancel]').forEach(function (c) {
       c.addEventListener('click', function (e) { e.preventDefault(); leave(); });
     });
-    form.addEventListener('submit', function () { sending = true; });
+    // the form of pasted names stays open until the server took them (setupListNames)
+    form.addEventListener('submit', function () { sending = !form.hasAttribute('data-ml-names'); });
     window.addEventListener('beforeunload', function (e) {
       if (dialog.open && !sending && changed()) { e.preventDefault(); e.returnValue = ''; }
     });
   });
 }
 setupListEdit();
+
+// The names of maps pasted for a list (lib/list_names.php): a file fills the field; a moment after a change the page says what
+// the server knows of them, and the button beside an unknown name puts the closest map in its place. The form is sent without
+// leaving its dialog, so nothing is lost when the server refuses it
+function setupListNames() {
+  if (!window.fetch || !window.FormData || !window.TextDecoder) return;
+  document.querySelectorAll('form[data-ml-names]').forEach(form => {
+    const area = form.elements.names, file = form.elements.file, told = form.querySelector('[data-ml-told]'), max = +form.dataset.mlNames;
+    let timer = 0, turn = 0;
+    function say(text) {
+      const p = document.createElement('p');
+      p.className = 'note bad';
+      p.textContent = text;
+      told.replaceChildren(p);
+    }
+    function send(op) {
+      const body = new FormData(form);
+      if (op) { body.set('op', op); body.delete('file'); }
+      return fetch(form.action, {method: 'POST', body, headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(r => r.json().catch(() => null)).then(j => {
+        if (!j || j.error) throw new Error((j && j.error) || form.dataset.error);
+        return j;
+      });
+    }
+    function check(wait) {
+      const mine = ++turn;
+      clearTimeout(timer);
+      if (!area.value.trim()) { told.replaceChildren(); return; }
+      if (new Blob([area.value]).size > max) { say(form.dataset.big); return; }
+      timer = setTimeout(() => send('listcheck').then(j => { if (mine === turn) told.innerHTML = j.html; }, e => { if (mine === turn) say(e.message); }), wait);
+    }
+    area.addEventListener('input', () => check(500));
+    if (form.elements.server) form.elements.server.addEventListener('change', () => check(0));
+    file.addEventListener('change', () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      if (chosen.size > max) { file.value = ''; say(form.dataset.big); return; }
+      chosen.arrayBuffer().then(bytes => {
+        const [a, b] = new Uint8Array(bytes);
+        let text;
+        // the game writes its own code page (list_names_text reads the same way)
+        try { text = new TextDecoder(a === 255 && b === 254 ? 'utf-16le' : a === 254 && b === 255 ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes); }
+        catch (e) { text = new TextDecoder('windows-1250').decode(bytes); }
+        area.value = area.value.trim() ? area.value.trimEnd() + '\n' + text : text;
+        file.value = '';
+        check(0);
+      });
+    });
+    told.addEventListener('click', e => {
+      const fix = e.target instanceof Element && e.target.closest('[data-ml-fix]');
+      if (!fix) return;
+      const typed = fix.dataset.mlFix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const now = area.value.replace(new RegExp('(^|[^\\p{L}\\p{N}_-])' + typed + '(?![\\p{L}\\p{N}_-])', 'iu'), (all, before) => before + fix.dataset.mlWith);
+      area.value = now === area.value ? now.trimEnd() + '\n' + fix.dataset.mlWith : now;
+      area.focus();
+      check(0);
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (form.getAttribute('aria-busy') === 'true') return;
+      turn++;
+      clearTimeout(timer);
+      form.setAttribute('aria-busy', 'true');
+      send('').then(j => {
+        const dialog = form.closest('dialog');
+        if (dialog) dialog.close();
+        location.assign(j.url);
+      }).catch(error => { form.removeAttribute('aria-busy'); say(error.message); });
+    });
+  });
+}
+setupListNames();
 
 // 7.5.0: the picture of a list's card with more maps than its four tiles shows the next ones in turn, one tile at a
 // time with a slow cross-fade (lib/lists.php list_cover). Only for a card on the screen, never while the pointer
@@ -2115,6 +2351,11 @@ function setupAdminWaits() {
     // Enter in the search does not send the form
     find.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
   }
+  // "Restore the default" would win over the value: a value that is changed after it takes its tick away
+  document.querySelectorAll('.gs-default input[name^="d["]').forEach(function (box) {
+    var field = box.closest('.gs-input');
+    field.addEventListener('input', function (e) { if (!e.target.closest('.gs-default')) box.checked = false; });
+  });
 }
 setupAdminWaits();
 
@@ -2539,15 +2780,15 @@ function setupTeleEditor() {
 }
 setupTeleEditor();
 
-// 7.17.2: a map of a submitted package with missing files goes in only with the confirmation under the maps
-// (pages/map-packages.php): the box is required while such a map is chosen for the rotation or its files. The
-// choices sit outside their form (form=), so their changes come to the document.
-document.querySelectorAll('input[data-missing-confirm]').forEach(function (box) {
+// A map of a submitted package that has missing files or replaces an installed one goes in only with its confirmation
+// under the maps (pages/map-packages.php): the box is required while such a map is chosen for the rotation or its files.
+// The choices sit outside their form (form=), so their changes come to the document.
+document.querySelectorAll('input[data-confirms]').forEach(function (box) {
   var form = box.form;
   if (!form) return;
   var sync = function () {
     box.required = Array.prototype.some.call(form.elements, function (el) {
-      return el.type === 'radio' && el.checked && el.hasAttribute('data-missing');
+      return el.type === 'radio' && el.checked && el.hasAttribute(box.dataset.confirms);
     });
   };
   document.addEventListener('change', function (e) {

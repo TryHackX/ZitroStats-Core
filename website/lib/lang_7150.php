@@ -7,7 +7,7 @@ function lang_words_7150(): array
 {
     $en = [
         // IDEA-04
-        'prog_title' => 'Progress', 'prog_vs' => 'Against the best before: %s (%s)', 'prog_gain' => '%s faster', 'prog_loss' => '%s slower',
+        'prog_title' => 'Progress', 'prog_vs' => 'Against the best before: %s (%s)', 'prog_gain' => '%s faster',
         'prog_cp' => 'CP %s', 'prog_finish' => 'Finish', 'prog_part' => '%s–%s%%', 'prog_auto' => 'Parts of the way (no checkpoints).',
         'prog_total' => 'Total', 'prog_none' => 'No parts to compare.', 'prog_col' => 'Progress',
         // IDEA-06
@@ -43,7 +43,7 @@ function lang_words_7150(): array
         'cmt_link_seen_already' => 'This comment has no link waiting for a look.', 'log_cmt_linkok' => 'checked the links of a comment',
     ];
     $pl = [
-        'prog_title' => 'Postęp', 'prog_vs' => 'Względem poprzedniego rekordu: %s (%s)', 'prog_gain' => 'szybciej o %s', 'prog_loss' => 'wolniej o %s',
+        'prog_title' => 'Postęp', 'prog_vs' => 'Względem poprzedniego rekordu: %s (%s)', 'prog_gain' => 'szybciej o %s',
         'prog_cp' => 'CP %s', 'prog_finish' => 'Meta', 'prog_part' => '%s–%s%%', 'prog_auto' => 'Części drogi (bez checkpointów).',
         'prog_total' => 'Razem', 'prog_none' => 'Brak odcinków do porównania.', 'prog_col' => 'Postęp',
         'typ_best' => 'Rekord %s', 'typ_typical' => 'typowo %s', 'typ_of' => '(mediana %s ostatnich)',

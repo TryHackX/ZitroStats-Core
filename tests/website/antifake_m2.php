@@ -174,7 +174,7 @@ $shown = array_map(static fn(array $s): string => (string) $s['effect'], $now);
 same([], $ch, 'no desired state, the form as shown, no "set the shared values": nothing to send');
 [$ch, $err] = af_set_shared_changes($now, $posted($shown, [], [], $shown), 30, true);
 same(['Retention.AddressDays=180', 'Retention.MaxAddresses=50', 'Retention.NameDays=0', 'Retention.HwidDays=0', 'Visits.VisitKeepDays=365', 'Visits.VisitKeepCount=50', 'Geo.GeoKeepDays=365'],
-    array_column($ch, 'line'), '"Set the shared values" with the values in effect: every key, no change of the data');
+    array_column($ch, 'line'), '"Share all these values" with the values in effect: every key, no change of the data');
 check(!array_filter(array_column($ch, 'less')) && !$err, 'and none of them keeps less');
 $set = $shared([], array_map('strval', $shown));
 [$ch, , $warn] = af_set_shared_changes($set, $posted(['Visits.VisitKeepDays' => '180', 'Visits.VisitKeepCount' => '0', 'Retention.AddressDays' => '0'], [], ['Retention.HwidDays']), 30, false);

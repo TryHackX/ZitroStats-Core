@@ -130,7 +130,7 @@ check(notify_opted_in('rot_new') === [strtoupper($B)], 'who asked for the new ma
 
 // ---- the form of Account -> Privacy saved: only the types it showed change; only what differs from the default stays
 function post_str(string $k, int $max): string { return substr((string) ($_POST[$k] ?? ''), 0, $max); }
-function social_lock_me(array $viewer): array { return row('SELECT id FROM zs_web_members WHERE owner = UNHEX(?)', [$viewer['owner']]); }
+function social_lock_me(array $viewer): array { return row('SELECT * FROM zs_web_members WHERE owner = UNHEX(?)', [$viewer['owner']]); }
 $E = str_repeat('e5', 32);
 $F = str_repeat('f6', 32);
 q('INSERT INTO zs_web_members (owner, cmt_notify, notify_prefs) VALUES (UNHEX(?), NULL, ?), (UNHEX(?), 5, NULL)', [$E, '{"rot_new":1}', $F]);
@@ -202,6 +202,36 @@ fav_map_tell($B, 1, 'mapone', 'MapOne');
 check(val("SELECT detail FROM zs_web_notifications WHERE kind='fav_map'") === '2|MapOne', 'the sender\'s own heart tells nobody');
 fav_list_tell($A, ['owner_hex' => strtoupper($C), 'server_id' => 1, 'id' => 7, 'title' => 'Best|of']);
 check(val("SELECT detail FROM zs_web_notifications WHERE kind='fav_list'") === '1|Best/of', 'a list among the favourites; no separator in its title');
+
+// ---- what is taken back is not counted: a heart pressed five times is one heart
+$now = time();
+$unread = static fn(string $kind): array => array_column(rows('SELECT detail FROM zs_web_notifications WHERE kind=? AND seen=0', [$kind]), 'detail');
+q('DELETE FROM zs_web_notifications');
+for ($i = 0; $i < 5; $i++) {
+    fav_map_tell($A, 1, 'mapone', 'MapOne');
+    check($unread('fav_map') === ['1|MapOne'], 'one heart');
+    fav_map_untell($A, 1, 'mapone', $now);
+}
+check($unread('fav_map') === [], 'none');
+fav_map_tell($C, 1, 'mapone', 'MapOne');
+for ($i = 0; $i < 3; $i++) {
+    fav_map_tell($A, 1, 'mapone', 'MapOne');
+    fav_map_untell($A, 1, 'mapone', $now);
+}
+fav_map_untell($B, 1, 'mapone', $now);
+check($unread('fav_map') === ['1|MapOne'], 'the heart of another member stays, the sender\'s own was never counted');
+fav_map_untell($A, 1, 'mapone', $now - 86400);
+check($unread('fav_map') === ['1|MapOne'], 'a heart of long ago was told in another notification');
+q('UPDATE zs_web_notifications SET seen=1');
+fav_map_untell($C, 1, 'mapone', $now);
+check((int) val('SELECT COUNT(*) FROM zs_web_notifications') === 1, 'what was read stays');
+rating_tell($A, 1, 'map', 'MapOne', 7, 'MapOne');
+rating_tell($C, 1, 'map', 'MapOne', 9, 'MapOne');
+rating_untell($A, 1, 'map', 'MapOne', $now);
+check($unread('rate_map') === ['1|9|MapOne'], 'a rating taken back');
+q('DELETE FROM zs_web_notifications');
+fav_list_tell($A, ['owner_hex' => strtoupper($C), 'server_id' => 1, 'id' => 7, 'title' => 'Best|of']);
+
 list_maps_tell($A, 1, 7, 'Best', ['MapOne', 'MapTwo', 'Unknown']);
 list_maps_tell($A, 1, 7, 'Best', ['MapOne']);
 check(rows("SELECT LOWER(HEX(owner)) AS o, target, detail FROM zs_web_notifications WHERE kind='list_add' ORDER BY o") === [

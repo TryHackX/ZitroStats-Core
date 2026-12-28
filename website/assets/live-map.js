@@ -22,6 +22,8 @@ function framesOf(packet) {
 // website the game said names the job it came from (wid: the form sees it arrive, assets/app.js)
 function chatView(panel) {
   const box=panel.querySelector('[data-live-chat]'), list=box && box.querySelector('ol');
+  // for the moderation: the form of the buttons that take a line off the website (lib/server_live.php live_chat_form)
+  const form=list && list.closest('.chat-hide-form');
   let shownMap=null, lastGame=-Infinity, quiet=0;
   const shown=new Set();
   // 7.8.0: the layout knows when the chat shows (style.css: "only the chat" without :has(), which Safari 15.0-15.3 and
@@ -42,6 +44,13 @@ function chatView(panel) {
     // the lines stay over the maps, so one may be some days old
     if (l.t) li.title=new Date(l.t*1000).toLocaleString();
     li.append(who,' ',what);
+    if (form) {
+      const b=document.createElement('button');
+      b.className='chat-hide'; b.name='line'; b.value=Number.isInteger(l.n) ? 'g'+l.n+'.'+l.t : 'w'+l.id;
+      b.title=form.dataset.remove; b.setAttribute('aria-label',form.dataset.remove+': '+l.name);
+      b.innerHTML='<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+      li.append(' ',b);
+    }
     return li;
   }
   return function show(lines, mapName) {
@@ -61,6 +70,9 @@ function chatView(panel) {
       shownMap=mapName; lastGame=newestGame;
     } else {
       let added=0;
+      // the answer has every line there is: one that is not in it is too old or was taken off the website
+      const there=new Set(fresh.map(keyOf));
+      for (const li of [...list.children]) if (li.dataset.key && !there.has(li.dataset.key)) { shown.delete(li.dataset.key); li.remove(); }
       for (const l of fresh) {
         const key=keyOf(l);
         if (shown.has(key)) continue;
@@ -75,7 +87,6 @@ function chatView(panel) {
       const empty=document.createElement('li');
       empty.className='live-chat-empty dim'; empty.textContent=panel.dataset.chatEmpty; list.append(empty);
     }
-    while (list.children.length>50) { shown.delete(list.firstElementChild.dataset.key); list.firstElementChild.remove(); }
     if (stick) list.scrollTop=list.scrollHeight;
   };
 }

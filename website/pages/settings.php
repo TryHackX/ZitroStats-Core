@@ -1,7 +1,7 @@
 <?php
-// Admin: Settings - the features of the site an admin turns on and tunes: the tab "All maps" (lib/allmaps.php),
-// the chat of the website (lib/webchat.php) and, since 7.9.0, the seconds of a time in a tooltip (assets/app.js); since
-// 7.12.2 also the record of the column "Last record" of the climb maps (pages/public.php).
+// Admin: Site features - what an admin turns on and tunes for the whole website: which menu it has (lib/menu.php), the map
+// archive (lib/allmaps.php), the chat of the website (lib/webchat.php), the seconds of a time in a tooltip (assets/app.js)
+// and the record of the column "Last record" of the climb maps (pages/public.php).
 declare(strict_types=1);
 
 function admin_settings(): void
@@ -14,7 +14,14 @@ function admin_settings(): void
             redirect(url($target));
         }
         try {
-            if ($action === 'allmaps') {
+            if ($action === 'menu') {
+                $kind = post_str('menu', 8);
+                if ($kind !== menu_kind()) {
+                    menu_kind_save($kind);
+                    settings_log(t('menu_set_title') . ': ' . t('menu_set_' . $kind));
+                }
+                flash('ok', t('menu_set_saved', t('menu_set_' . $kind)));
+            } elseif ($action === 'allmaps') {
                 $on = [];
                 foreach ((array) ($_POST['servers'] ?? []) as $id) {
                     if (is_string($id) && ctype_digit($id) && isset(registered_servers()[(int) $id])) $on[] = (int) $id;
@@ -24,6 +31,7 @@ function admin_settings(): void
                 $daily = filter_var($_POST['pack_daily'] ?? null, FILTER_VALIDATE_INT);
                 allmaps_save($on, post_str('who', 8), $per === false ? 0 : (int) $per, ['downloads' => post_str('downloads', 1) === '1',
                     'pack' => post_str('pack', 8), 'pack_parallel' => $parallel === false ? 0 : (int) $parallel, 'pack_daily' => $daily === false ? -1 : (int) $daily]);
+                settings_log(t('allmaps_settings'));
                 flash('ok', t('allmaps_saved'));
             } elseif ($action === 'webchat') {
                 $values = [];
@@ -32,11 +40,13 @@ function admin_settings(): void
                     $values[$key] = $n === false ? WEBCHAT_LIMITS[$key][0] : (int) $n;
                 }
                 webchat_save_settings(post_str('on', 1) === '1', $values);
+                settings_log(t('webchat_title'));
                 flash('ok', t('webchat_saved'));
             } elseif ($action === 'times') {
-                // 7.12.2: the record of the column "Last record" of the climb maps, checked before anything is saved
+                // the record of the column "Last record" is checked before anything is saved
                 last_record_mode_save(post_str('last_record', 12));
                 sec_tips_save(post_str('sec_tip', 1) === '1');
+                settings_log(t('times_title'));
                 flash('ok', t('times_saved'));
             } elseif ($action === 'pack_build') {
                 // the archives of the whole collection of one server: in the background after the answer (PHP-FPM),
@@ -59,11 +69,12 @@ function admin_settings(): void
             error_log('ZitroStats website: settings: ' . $e->getMessage());
             flash('bad', t('failed'));
         }
-        redirect(url($target) . (in_array($action, ['allmaps', 'pack_build'], true) ? '#allmaps' : ($action === 'webchat' ? '#webchat' : ($action === 'times' ? '#times' : ''))));
+        redirect(url($target) . (['menu' => '#menu', 'allmaps' => '#allmaps', 'pack_build' => '#allmaps', 'webchat' => '#webchat', 'times' => '#times'][$action] ?? ''));
     }
     page_head(t('settings_title'), 'admin');
     admin_tabs('settings');
     echo '<h1>' . site_icon('settings') . ' ' . h(t('settings_title')) . '</h1>';
+    menu_settings_card($target);
     $s = allmaps_settings();
     echo '<section class="card settings-card" id="allmaps"><h2>' . site_icon('allmaps') . ' ' . h(t('allmaps_settings')) . '</h2>'
         . '<p class="dim">' . h(t('allmaps_settings_help')) . '</p>'
@@ -141,6 +152,26 @@ function admin_settings(): void
     page_foot();
 }
 
+// A saved form in the journal of the moderation: who changed what, and when.
+function settings_log(string $what): void
+{
+    if (community_ready()) community_log(['admin', null, admin_name()], 'setting', null, 0, '', '', $what);
+}
+
+// Which menu the whole website has
+function menu_settings_card(array $target): void
+{
+    echo '<section class="card settings-card" id="menu"><h2>' . site_icon('menu') . ' ' . h(t('menu_set_title')) . '</h2>'
+        . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field()
+        . '<input type="hidden" name="action" value="menu"><fieldset class="settings-choice"><legend class="sr-only">' . h(t('menu_set_title')) . '</legend>';
+    foreach (MENU_KINDS as $kind) {
+        echo '<label class="check"><input type="radio" name="menu" value="' . $kind . '"' . ($kind === menu_kind() ? ' checked' : '') . '> <span>'
+            . '<strong>' . h(t('menu_set_' . $kind)) . '</strong> · ' . h(t('menu_set_' . $kind . '_help')) . '</span></label>';
+    }
+    echo '<small class="dim">' . h(t('menu_set_help')) . '</small></fieldset>'
+        . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
+}
+
 // The chat of the website: on or off, and its flood guard; which servers can take lines (their exchange)
 function webchat_settings_card(array $target): void
 {
@@ -177,6 +208,6 @@ function times_settings_card(array $target): void
         echo '<label class="check"><input type="radio" name="last_record" value="' . $m . '"' . ($m === $mode ? ' checked' : '') . '> '
             . h(t('times_last_record_' . $m)) . '</label>';
     }
-    echo '<small class="dim">' . h(t('times_last_record_help')) . '</small></fieldset>'
+    echo '<small class="dim">' . h(t('times_last_record_help')) . '</small>' . more_text(t('times_last_record_more')) . '</fieldset>'
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }

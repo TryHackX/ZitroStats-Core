@@ -60,6 +60,10 @@ const SERVER_MODE_GROUPS = [
     'mod' => ['tw', 'ttw', 'rscs'],
 ];
 
+// the types in "game" stand in the order of the numbers the game gives them
+const SERVER_MODE_NAMES = ['dm' => 'Deathmatch', 'pm' => 'Pointmatch', 'tm' => 'Teammatch', 'ctf' => 'Capture the Flag', 'rm' => 'Rambomatch',
+    'inf' => 'Infiltration', 'htf' => 'Hold the Flag', 'tw' => 'Trenchwar', 'ttw' => 'Tactical Trenchwar'];
+
 function server_modes(): array
 {
     return array_merge(...array_values(SERVER_MODE_GROUPS));
@@ -67,11 +71,9 @@ function server_modes(): array
 
 function server_mode_label(string $mode): string
 {
-    static $names = ['dm' => 'Deathmatch', 'pm' => 'Pointmatch', 'tm' => 'Teammatch', 'ctf' => 'Capture the Flag', 'rm' => 'Rambomatch',
-        'inf' => 'Infiltration', 'htf' => 'Hold the Flag', 'tw' => 'Trenchwar', 'ttw' => 'Tactical Trenchwar'];
     if ($mode === 'climb') return 'Climb';
     if ($mode === 'mixed') return t('server_mode_mixed');
-    return strtoupper($mode) . (isset($names[$mode]) ? ' · ' . $names[$mode] : '');
+    return strtoupper($mode) . (isset(SERVER_MODE_NAMES[$mode]) ? ' · ' . SERVER_MODE_NAMES[$mode] : '');
 }
 
 // the server the page "Start here" is about: the first one with climbing, null without one

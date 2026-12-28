@@ -24,9 +24,7 @@ function page_maptools(): void
     }
     // the live map's header (assets/live-map.js): the heart and the small stars of the map being played
     if (get_str('only', 8) === 'live') {
-        $html = '<span class="live-map-tools-in">' . community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'lv')
-            . list_add_button($sid, $name, 'map-tools-list') . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'lv', $name) . '</span>';
-        echo json_encode(['html' => $html, 'map' => $name], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        echo json_encode(['html' => live_map_tools($sid, $name), 'map' => $name], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }
     $climb = climb_map_kind($sid, $name);

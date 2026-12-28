@@ -885,6 +885,10 @@ function af_page_players(): void
 function af_page_account(): void
 {
     $no = get_int('n', -1);
+    if ($no < 0 && get_int('pp', 0) > 0) {
+        af_page_profile(get_int('ps', 0), get_int('pp', 0));
+        return;
+    }
     $id = af_id(max(-1, $no));
     $acc = $no >= 0 ? af_account($id) : null;
     $title = $acc ? t('af_account_title', (string) $acc['name'] !== '' ? (string) $acc['name'] : t('af_no_name'), $no) : t('af_menu_afaccount');
@@ -939,6 +943,25 @@ function af_page_account(): void
     af_card_entries($id, AF_KIND_ADDRESS, 'af_card_addresses', $full);
     af_card_visits($id, $full, $held);
     af_card_source($acc);
+    page_foot();
+}
+
+// From the page of a player: the account of that profile, or the list when it is tied to several.
+function af_page_profile(int $sid, int $pid): void
+{
+    $rows = af_profile_accounts($sid, $pid);
+    if (count($rows) === 1) redirect(af_url('afaccount', ['n' => af_no((int) $rows[0]['id'])]));
+    $name = (string) (val('SELECT name FROM zs_players WHERE server_id = ? AND profile_id = ?', [$sid, $pid]) ?? '#' . $pid);
+    af_shell('afplayers', t('af_profile_title', $name), AF_ICON['afaccount'], af_back_key('afplayers'));
+    echo '<section class="card">';
+    if (!$rows) {
+        echo af_empty('af_profile_none');
+    } else {
+        echo '<p class="dim">' . h(t('af_profile_many')) . '</p><ul class="af-values">';
+        foreach ($rows as $r) echo '<li>' . af_acc((int) $r['id'], (string) $r['name']) . ' <span class="dim small">' . h((int) $r['how'] === 1 ? 'Steam' : t((int) $r['how'] === 2 ? 'af_how_computer' : 'af_how_name')) . '</span></li>';
+        echo '</ul>';
+    }
+    echo '</section>';
     page_foot();
 }
 
@@ -1286,7 +1309,7 @@ function af_multi_pairs(string $tab): void
         echo '</tbody></table></div>' . pager($res['page'], $res['pages'], $params + ['order' => order_param($order)]);
     }
     if ($tab === 'watch') {
-        echo '<p class="dim small">' . h(t('af_watch_note')) . '</p>';
+        if (!af_feature('verdicts')) echo '<p class="dim small">' . h(t('af_verdict_off')) . '</p>';
         $never = af_pairs_count('all', ['days' => 'never']);
         if ($never > 0) echo '<p class="small"><a href="' . h(af_url('afmulti', ['tab' => 'all', 'days' => 'never'])) . '">' . h(t('af_never_pairs', $never)) . '</a></p>';
     }

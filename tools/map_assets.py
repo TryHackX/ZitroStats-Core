@@ -1,4 +1,5 @@
 """Read Soldat 1.7 PMS metadata and validate map submissions outside the HTTP process."""
+from contextlib import contextmanager
 import hashlib
 import io
 import math
@@ -26,17 +27,21 @@ def require(ok, message):
 
 
 def component(name):
+    # with the characters nobody sees: a line end of Unicode would cut a name of the rotation in two, a mark of the
+    # direction of the text shows it as another one
     return (0 < len(name) <= 120 and name.strip(' .') == name and '..' not in name
-            and not RESERVED.match(name) and not re.search(r'[\x00-\x1f\x7f/\\:"<>|?*]', name))
+            and not RESERVED.match(name)
+            and not re.search('[\x00-\x1f\x7f-\x9f/\\\\:"<>|?*\u200e\u200f\u2028-\u202e\u2066-\u2069]', name))
 
 
 def package_path(raw):
     """7.17.1: where a file of a package goes (its folder and name as installed), or None for a file that is no map
     and no game image (the lists and README of Map Packer, a missing/ report): a folder counts in any letter case and
     under folders of the pack's own (Soldat_MapPack/Maps/X.PMS goes to maps/X.pms), a PMS anywhere is a map, a map's
-    extension becomes .pms; an image keeps its name and goes in only from textures/, textures/edges/ or scenery-gfx/."""
+    extension becomes .pms; an image keeps its name and goes in only from textures/, textures/edges/ or scenery-gfx/.
+    What macOS adds to a ZIP (the folder __MACOSX, the files ._name) holds attributes under the names of the files."""
     parts = [p for p in raw.replace('\\', '/').split('/') if p]
-    if not parts:
+    if not parts or parts[-1].startswith('._') or '__macosx' in (p.lower() for p in parts):
         return None
     name = parts[-1]
     ext = PurePosixPath(name).suffix.lower()
@@ -263,6 +268,15 @@ def dependency_files(deps,lookup,aliases=None):
     return sorted(selected), sorted(set(missing))
 
 
+@contextmanager
+def decoding():
+    """Pillow words what it cannot read with places in memory and names of its own parts: one plain reason instead."""
+    try:
+        yield
+    except Exception:
+        raise ValueError('Unreadable image') from None
+
+
 def inspect_zip(path, installed):
     from PIL import Image
     require(0<path.stat().st_size<=64*MIB,'ZIP exceeds 64 MiB')
@@ -321,17 +335,20 @@ def inspect_zip(path, installed):
                     maps[dest]=(meta,deps)
                 else:
                     ext=PurePosixPath(name).suffix.lower()
-                    with Image.open(io.BytesIO(data)) as img:
+                    with decoding(): img=Image.open(io.BytesIO(data))
+                    with img:
+                        with decoding(): frames=getattr(img,'n_frames',1)
                         require(img.format==FORMATS[ext] and img.width*img.height<=16_777_216 and max(img.size)<=8192
-                                and getattr(img,'n_frames',1)<=64,'Invalid image format or dimensions')
-                        img.verify()
+                                and frames<=64,'Invalid image format or dimensions')
+                        with decoding(): img.verify()
                     # Some formats validate the header before decoding their pixel data.
-                    with Image.open(io.BytesIO(data)) as img:
-                        for frame in range(getattr(img,'n_frames',1)):
-                            img.seek(frame)
+                    with decoding(): img=Image.open(io.BytesIO(data))
+                    with img:
+                        for frame in range(frames):
+                            with decoding(): img.seek(frame)
                             decoded_pixels+=img.width*img.height
                             require(decoded_pixels<=128*1024*1024, 'Decoded images exceed the package limit')
-                            img.load()
+                            with decoding(): img.load()
             except Exception as exc:
                 # the reason names the file it comes from (the website words the reasons it knows)
                 error=ValueError(raw[:160]+': '+(str(exc) or type(exc).__name__)[:200])

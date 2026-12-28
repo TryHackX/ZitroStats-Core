@@ -1,10 +1,10 @@
 <?php
-// ZIP archives written on the fly (7.2.0). One map with its textures and sceneries is deflated in memory. The
-// whole collection of a server's map files (the tab "All maps") is stored, not compressed, and streamed: its
-// length is known before the first byte, a broken download goes on with a range, and beyond 4 GiB or 65535
-// files the archive carries the ZIP64 records. A stored entry needs its CRC-32 in its header before its data:
-// the CRC-32 of every file of a collection is kept in data_dir by its path, size and time, so a file is read
-// once for it (allmaps_pack_build(), the button of the admin, tools/thumbs.php --pack).
+// ZIP archives written on the fly. One map with its textures and sceneries is deflated in memory. The whole
+// collection of a server's map files (the tab "All maps") and the maps of its rotation are stored, not
+// compressed, and streamed: the length is known before the first byte, a broken download goes on with a range,
+// and beyond 4 GiB or 65535 files the archive carries the ZIP64 records. A stored entry needs its CRC-32 in its
+// header before its data: the CRC-32 of every file of a collection is kept in data_dir by its path, size and
+// time, so a file is read once for it (lib/allmaps.php pack_build()).
 declare(strict_types=1);
 
 // one map's archive: at most this much
@@ -214,11 +214,11 @@ function zip_file_inside(string $file): bool
 
 // ---------------- the CRC-32 of the files of a collection ----------------
 
-// the kept CRC-32 of $sid's files: [path => [crc, size, mtime]]
-function zip_crc_cache(int $sid): array
+// the kept CRC-32 of the files of $sid's archives of a kind (lib/allmaps.php): [path => [crc, size, mtime]]
+function zip_crc_cache(int $sid, string $kind = 'allmaps'): array
 {
     $out = [];
-    $file = site_state_path('allmaps-crc-' . $sid . '.tsv');
+    $file = site_state_path($kind . '-crc-' . $sid . '.tsv');
     $h = @fopen($file, 'rb');
     if (!$h) return $out;
     while (($line = fgets($h)) !== false) {
@@ -246,12 +246,12 @@ function file_crc32(string $path, int $size, int $mtime): ?int
     return $value;
 }
 
-function zip_crc_save(int $sid, array $cache): void
+function zip_crc_save(int $sid, array $cache, string $kind = 'allmaps'): void
 {
     $lines = '';
     foreach ($cache as $path => [$crc, $size, $mtime]) {
         if (strpbrk((string) $path, "\t\r\n") !== false) continue;
         $lines .= sprintf('%08x', $crc) . "\t" . $size . "\t" . $mtime . "\t" . $path . "\n";
     }
-    write_site_file('allmaps-crc-' . $sid . '.tsv', $lines);
+    write_site_file($kind . '-crc-' . $sid . '.tsv', $lines);
 }

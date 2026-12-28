@@ -364,6 +364,14 @@ function af_account_profiles(int $id): array
     return afq_rows('SELECT server_id, profile_id, how FROM afx_profiles WHERE account_id = ? ORDER BY server_id, how, profile_id', [$id]);
 }
 
+// the accounts a profile of ZitroStats is tied to, the surest tie first
+function af_profile_accounts(int $sid, int $pid): array
+{
+    af_guard();
+    return afq_rows('SELECT a.id, a.name, p.how FROM afx_profiles p JOIN afx_accounts a ON a.id = p.account_id '
+        . 'WHERE p.server_id = ? AND p.profile_id = ? ORDER BY p.how, a.id LIMIT 50', [$sid, $pid]);
+}
+
 // One list of an account (names, Steam accounts, computers, addresses): the entries, newest first, with 'others' (how
 // many other accounts have the value) and for addresses the place (afx_geo).
 function af_account_entries(int $id, int $kind): array

@@ -31,7 +31,7 @@ function profile_links_ready(): bool
 // forgets what this request read of the links (after a change)
 function profile_links_forget(): void
 {
-    $GLOBALS['ZS_LINK_TARGETS'] = [];
+    $GLOBALS['ZS_LINK_TARGETS'] = $GLOBALS['ZS_PROFILE_OWNERS'] = [];
 }
 
 // the member (hex) the identity of an account of the game (its owner, hex) is linked to; null when it is not

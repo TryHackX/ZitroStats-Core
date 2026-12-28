@@ -19,6 +19,7 @@ const FL_ROW_COST = 400;           // bytes a row and its keys take beside its d
 const FL_BUDGET_SHARE = 0.70;      // of MaxSizeMB the counted bytes may fill before the oldest fights go
 const FL_RATE = 120;               // requests a minute of one network on the pages of the fight log
 const FL_CACHE = 30;               // seconds a list is kept (the same for every viewer)
+const FL_SUM_CACHE = 900;          // seconds the sums of the maps are kept
 const FL_LIST_ROWS = 30;           // a page of the server's list
 const FL_CARD_ROWS = 20;           // the card of a profile
 const FL_SERVER_CARD_ROWS = 5;     // the card of the server page
@@ -163,43 +164,47 @@ const FL_SUM_WINDOW = 50000;        // the newest fights of the server a sum rea
 const FL_SUM_MIN = 20;              // fewer fights than this show no distribution
 const FL_DIST_EDGES = [0, 5, 10, 20, 30, 50, 75, 100];   // metres
 
-// how far and where the fights of a map ended (null: the whole server) among the newest FL_SUM_WINDOW of the server:
-// the distances in FL_DIST_EDGES (measured and estimated apart, none = unknown) and the zone of the last hit (head,
-// body, legs; estimated apart; not told and none together). Null without the log or its fights
-function fl_map_sum(int $sid, ?string $map): ?array
+// How far and where the fights of a map ended among the newest FL_SUM_WINDOW of the server: the distances in
+// FL_DIST_EDGES (measured and estimated apart, none = unknown) and the zone of the last hit (head, body, legs; estimated
+// apart; not told and none together). Null without the log or a fight there. With APCu the fights are read once for all
+// the maps together, else for this map alone.
+function fl_map_sum(int $sid, string $map): ?array
 {
     $s = fl_state($sid);
     if ($s === null || (int) $s['fights'] <= 0) return null;
     $newest = (int) ($s['newest_id'] ?? 0);
-    $key = 'sum-' . $sid . '-' . md5((string) $map) . '-' . $newest;
-    if (($hit = fl_cache($key)) !== null) return $hit;
+    $map = mb_strtolower($map);
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return fl_map_sums($sid, $newest, $map)[$map] ?? null;
+    $kept = fl_cache('sums.' . $sid);
+    // after a reset of the log the oldest fight is newer than all of the kept ones
+    if ($kept === null || (int) $s['oldest_id'] > $kept['newest']) {
+        $kept = fl_cache('sums.' . $sid, ['newest' => $newest, 'maps' => fl_map_sums($sid, $newest)], FL_SUM_CACHE);
+    }
+    return $kept['maps'][$map] ?? null;
+}
+
+// the sums of the maps (in small letters) with FL_SUM_MIN fights or more, or of the one asked for
+function fl_map_sums(int $sid, int $newest, ?string $map = null): array
+{
     $args = [$sid, max(0, $newest - FL_SUM_WINDOW)];
-    $where = 'server_id = ? AND fight_id > ?';
-    if ($map !== null) {
-        $where .= ' AND map_name = ?';
-        $args[] = $map;
+    if ($map !== null) $args[] = $map;
+    // where in FL_DIST_EDGES a distance falls, -1 = not known
+    $edge = 'CASE WHEN dist_px < 0 OR dist_px >= 65535 THEN -1';
+    foreach (array_reverse(FL_DIST_EDGES, true) as $i => $metres) $edge .= ' WHEN dist_px >= ' . (int) ($metres * FL_PX_PER_M) . ' THEN ' . $i;
+    $sums = [];
+    foreach (rows("SELECT map_name, zone, flags & " . (FLF_DIST_EST | FLF_ZONE_EST) . " AS est, $edge END AS edge, COUNT(*) AS n FROM zs_fights
+        WHERE server_id = ? AND fight_id > ?" . ($map !== null ? ' AND map_name = ?' : '') . ' GROUP BY map_name, zone, est, edge', $args) as $r) {
+        $name = mb_strtolower((string) $r['map_name']);
+        $sums[$name] ??= ['n' => 0, 'dist' => array_fill(0, count(FL_DIST_EDGES), [0, 0]), 'dist_unknown' => 0,
+            'zones' => ['m' => [0, 0, 0], 'e' => [0, 0, 0], 'unknown' => 0]];
+        ['n' => $n, 'est' => $est, 'edge' => $at, 'zone' => $zone] = array_map('intval', $r);
+        $sums[$name]['n'] += $n;
+        if ($at < 0) $sums[$name]['dist_unknown'] += $n;
+        else $sums[$name]['dist'][$at][($est & FLF_DIST_EST) !== 0 ? 1 : 0] += $n;
+        if ($zone >= 0 && $zone <= 2) $sums[$name]['zones'][($est & FLF_ZONE_EST) !== 0 ? 'e' : 'm'][$zone] += $n;
+        else $sums[$name]['zones']['unknown'] += $n;
     }
-    $dist = array_fill(0, count(FL_DIST_EDGES), [0, 0]);
-    $zones = ['m' => [0, 0, 0], 'e' => [0, 0, 0], 'unknown' => 0];
-    $n = 0;
-    $unknownDist = 0;
-    foreach (rows("SELECT dist_px, zone, flags FROM zs_fights WHERE $where", $args) as $r) {
-        $n++;
-        $px = (int) $r['dist_px'];
-        $flags = (int) $r['flags'];
-        if ($px < 0 || $px >= 65535) {
-            $unknownDist++;
-        } else {
-            $m = $px / FL_PX_PER_M;
-            $b = 0;
-            foreach (FL_DIST_EDGES as $i => $edge) if ($m >= $edge) $b = $i;
-            $dist[$b][($flags & FLF_DIST_EST) !== 0 ? 1 : 0]++;
-        }
-        $z = (int) $r['zone'];
-        if ($z >= 0 && $z <= 2) $zones[($flags & FLF_ZONE_EST) !== 0 ? 'e' : 'm'][$z]++;
-        else $zones['unknown']++;
-    }
-    return fl_cache($key, ['n' => $n, 'dist' => $dist, 'dist_unknown' => $unknownDist, 'zones' => $zones]);
+    return array_filter($sums, static fn(array $s): bool => $s['n'] >= FL_SUM_MIN);
 }
 
 // the card of the sum: the distances as bars (the estimated part lighter) and the zones of the last hit on a figure
@@ -393,14 +398,14 @@ function fl_people_of_rows(int $sid, array $rows): array
 }
 
 // the cache of the lists: APCu, else this request only
-function fl_cache(string $key, ?array $set = null): ?array
+function fl_cache(string $key, ?array $set = null, int $seconds = FL_CACHE): ?array
 {
     static $mem = [];
     // with the generation of the hiding (lib/profile_hide.php): a profile hidden now is left out of the next answer
     $full = 'zitrostats.fl.' . hash('sha256', ZS_ROOT) . '.' . profile_hide_gen() . '.' . $key;
     if ($set !== null) {
         $mem[$full] = $set;
-        if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store($full, $set, FL_CACHE);
+        if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store($full, $set, $seconds);
         return $set;
     }
     if (isset($mem[$full])) return $mem[$full];
@@ -427,7 +432,8 @@ function fl_weapon_cond(int $weapon): string
 function fl_list(int $sid, int $weapon, bool $team, int $before, int $limit = FL_LIST_ROWS): array
 {
     $s = fl_state($sid);
-    if ($s === null) return [[], 0];
+    // a reset and the end of the keeping leave newest_id where it was
+    if ($s === null || (int) $s['fights'] <= 0) return [[], 0];
     $key = 'list.' . $sid . '.' . $weapon . '.' . (int) $team . '.' . $before . '.' . $limit;
     $hit = fl_cache($key);
     if ($hit !== null) return $hit;

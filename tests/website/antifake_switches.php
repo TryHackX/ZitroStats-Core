@@ -156,6 +156,19 @@ same(0, $e->pass()['writes'], 'a second pass writes nothing');
 $v = af_index_verify($e->w);
 same(0, $v['differences'], 'verify: no difference with the list off');
 
+// ---------------- how long the game keeps addresses and visits, for the page of the privacy policy ----------------
+$kept = static fn(): array => array_column($e->rows("SELECT name, value FROM zs_afpub_state WHERE name IN ('address_days', 'visit_days') ORDER BY name"), 'value', 'name');
+$state = static function (array $servers) use ($e, $kept): array {
+    $e->src->exec('DELETE FROM af_web_servers');
+    foreach ($servers as $id => $keep) $e->src->exec("INSERT INTO af_web_servers (server_id, version, retention) VALUES ($id, '2.2.0', '$keep')");
+    $e->pass();
+    return array_map('intval', $kept());
+};
+same(['address_days' => 180, 'visit_days' => 365], $state([1 => 'AddressDays=180;VisitKeepDays=365']), 'the periods a server states');
+same(['address_days' => 200, 'visit_days' => 0], $state([1 => 'AddressDays=180;VisitKeepDays=365', 2 => 'AddressDays=200;VisitKeepDays=0']), 'of two servers the longer one, no limit above all');
+same(['address_days' => 90], $state([1 => 'AddressDays=90']), 'a period nobody states any more goes');
+same([], $state([]), 'and so does the last one');
+
 // ---------------- the list comes on: filled from the index, a page a pass, shown once whole ----------------
 for ($id = 3; $id <= 5; $id++) $e->record($id, aft_player("P$id", '', sprintf('HW%014d', $id), '198.51.100.' . $id, [$vis('2026-12-10 10:00:00', 300, '198.51.100.' . $id, sprintf('HW%014d', $id))]));
 $e->pass();

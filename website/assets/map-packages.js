@@ -12,7 +12,9 @@
     const title = zone.querySelector('[data-file-name]');
     const size = zone.querySelector('[data-file-size]');
     const prompt = title.textContent;
-    const limitText = size.textContent;
+    const to = form.elements.to;
+    // the limit of the server the package goes to: in bytes (max) and in words (limit)
+    const target = () => (to.selectedOptions ? to.selectedOptions[0] : to).dataset;
     const feedback = form.querySelector('.package-feedback');
     const progress = feedback.querySelector('progress');
     const status = feedback.querySelector('[role=status]');
@@ -23,6 +25,16 @@
     let active = false;
     let dragDepth = 0;
     zone.classList.add('enhanced');
+
+    const stay = event => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    // while a package goes up the browser asks before the page is left: that would break it off
+    function sending(on) {
+      active = input.disabled = button.disabled = to.disabled = on;
+      window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stay);
+    }
 
     function show(message, transferring = false) {
       feedback.hidden = false;
@@ -35,19 +47,20 @@
       let problem = '';
       if (file && (!file.size || !/\.zip$/i.test(file.name))) {
         problem = label('Choose a non-empty ZIP archive.', 'Wybierz niepuste archiwum ZIP.');
-      } else if (file && file.size > Number(form.dataset.max)) {
-        problem = limitText;
+      } else if (file && file.size > Number(target().max)) {
+        problem = target().limit;
       }
       input.setCustomValidity(problem);
       title.textContent = file ? file.name : prompt;
       const format = new Intl.NumberFormat(document.documentElement.lang, {maximumFractionDigits: 2});
-      size.textContent = file ? format.format(file.size / 1048576) + ' MiB · ' + label('Change file', 'Zmień plik') : limitText;
+      size.textContent = file ? format.format(file.size / 1048576) + ' MiB · ' + label('Change file', 'Zmień plik') : target().limit;
       zone.classList.toggle('has-file', Boolean(file));
       if (problem) show(problem);
       else feedback.hidden = true;
       return !problem;
     }
     input.addEventListener('change', selectFile);
+    to.addEventListener('change', selectFile);
     zone.addEventListener('dragenter', e => {
       if (!e.dataTransfer.types.includes('Files')) return;
       e.preventDefault();
@@ -97,8 +110,7 @@
       event.preventDefault();
       if (active || !selectFile() || !form.reportValidity()) return;
       const body = new FormData(form);
-      active = true;
-      input.disabled = button.disabled = true;
+      sending(true);
       progress.value = 0;
       percent.value = '0%';
       show(label('Uploading…', 'Wysyłanie…'), true);
@@ -119,16 +131,17 @@
       xhr.onload = () => {
         const reply = xhr.response;
         if (xhr.status === 202 && reply?.location) {
+          window.removeEventListener('beforeunload', stay);
           window.location.assign(reply.location);
           return;
         }
-        active = input.disabled = button.disabled = false;
+        sending(false);
         resetChallenge(reply?.challenge);
-        const generic = xhr.status === 413 ? limitText : label('The server could not confirm submission. Refresh the form before trying again.', 'Serwer nie potwierdził przyjęcia paczki. Odśwież formularz przed ponowną próbą.');
+        const generic = xhr.status === 413 ? target().limit : label('The server could not confirm submission. Refresh the form before trying again.', 'Serwer nie potwierdził przyjęcia paczki. Odśwież formularz przed ponowną próbą.');
         show(reply?.error || generic);
       };
       xhr.onerror = () => {
-        active = input.disabled = button.disabled = false;
+        sending(false);
         show(label('Connection lost. Refresh the form before trying again.', 'Utracono połączenie. Odśwież formularz przed ponowną próbą.'));
       };
       xhr.send(body);

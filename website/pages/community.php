@@ -16,11 +16,14 @@ function page_community(): void
     $back = community_back(post_str('back', 600));
     $status = 200;
     $out = [];
+    $op = post_str('op', 16);
     try {
         if (!community_ready()) throw new CommunityRefusal(503, t('community_off'));
         if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
-        $op = post_str('op', 16);
         $viewer = community_viewer();
+        if (in_array($op, ['listadd', 'listdel', 'listmany', 'listnames', 'listedit'], true)) $viewer = list_changer($viewer, (int) post_str('list', 10));
+        // an admin without a game account looks pasted names up for a list of the server
+        elseif ($op === 'listcheck' && is_admin()) $viewer ??= [];
         if ($viewer === null) throw new CommunityRefusal(401, t(in_array($op, ['request', 'rotation_add'], true) ? 'req_signin' : 'fav_signin'));
         if ($op === 'request') {
             $r = request_make(server_id(), post_str('kind', 8), post_str('map', 120));
@@ -112,6 +115,7 @@ function page_community(): void
         } elseif ($op === 'delete_favs' || $op === 'delete_ratings') {
             // asked by a box to tick, not only by a dialog of the page: without JavaScript one click is not enough
             if (post_str('confirm', 1) !== '1') throw new CommunityRefusal(422, t('confirm_needed'));
+            if (!social_quick_ok('delall', 5, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
             if ($op === 'delete_favs') {
                 $n = community_atomic(static function () use ($viewer) {
                     community_lock_member($viewer);
@@ -133,7 +137,7 @@ function page_community(): void
                 $out = ['message'=>t('rated_deleted_all', $n) . ($kept ? ' ' . t('rated_kept_held', $kept) : '')];
             }
             // the counters older than COMMUNITY_EVENT_DAYS go now, as the page promises
-            community_gc(true);
+            q('DELETE FROM zs_web_member_events WHERE at_time<? LIMIT 5000', [time() - COMMUNITY_EVENT_DAYS * 86400]);
         } elseif ($op === 'follow' || $op === 'unfollow') {
             // 7.5.0: following a player (lib/follows.php); the dialog of the button gets its inside drawn again
             $pid = (int) post_str('profile', 10);
@@ -141,15 +145,12 @@ function page_community(): void
             $out = $op === 'follow' ? follow_save($viewer, server_id(), $pid, $what) : follow_remove($viewer, server_id(), $pid);
             if (post_str('pick', 1) === '1') $out['html'] = follow_dialog_html($viewer, server_id(), $pid, '');
         } elseif ($op === 'beaten') {
-            // 7.5.0: the member hears (or not) of the own times other players beat
+            // the member hears (or not) of the own times other players beat
             if (!social_ready('follows')) throw new CommunityRefusal(503, t('community_off'));
             $on = post_str('on', 1) === '1';
-            community_atomic(static function () use ($viewer, $on) {
-                $m = community_lock_member($viewer);
-                q('UPDATE zs_web_members SET beaten_on=? WHERE id=?', [$on ? 1 : 0, (int) $m['id']]);
-            });
+            community_atomic(static fn() => follow_beaten_set(community_lock_member($viewer), $on));
             $out = ['message'=>t($on ? 'fw_beaten_on' : 'fw_beaten_off')];
-        } elseif (in_array($op, ['listnew', 'listadd', 'listdel', 'listmany', 'listpin', 'listunpin', 'listedit', 'listdelete', 'listdelall'], true)) {
+        } elseif (in_array($op, ['listnew', 'listadd', 'listdel', 'listmany', 'listcheck', 'listnames', 'listpin', 'listunpin', 'listedit', 'listdelete', 'listdelall'], true)) {
             $out = community_list_op($viewer, $op);
         } else {
             throw new CommunityRefusal(400, t('failed'));
@@ -160,6 +161,8 @@ function page_community(): void
         if ($e->retry > 0) header('Retry-After: ' . $e->retry);
     }
     if ($json) {
+        // the browser goes to the page of the list, which says what became of the names
+        if ($op === 'listnames' && isset($out['url'])) flash('ok', $out['message']);
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($out, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
@@ -167,6 +170,7 @@ function page_community(): void
     }
     if (isset($out['error'])) flash('bad', $out['error']);
     else flash('ok', $out['message']);
+    if ($op === 'listnames' && isset($out['url'])) redirect($out['url']);
     if (!empty($out['notice'])) flash('ok', $out['notice']);
     // back to the heart or the "+" that was pressed (community_heart, list_add_button), not to the top of a long list
     $anchor = post_str('anchor', 32);
@@ -181,16 +185,28 @@ function community_list_op(array $viewer, string $op): array
     $raw = post_str('list', 10);
     $id = preg_match('/^[1-9][0-9]{0,9}$/D', $raw) ? (int) $raw : 0;
     $map = post_str('map', 120);
+    // the form of a new list in the view of several servers names its server
+    if (isset(registered_servers()[(int) post_str('server', 10)])) $_GET['s'] = (string) (int) post_str('server', 10);
     if ($op === 'listnew') {
         $r = list_create($viewer, post_str('title', 240), post_str('public', 1) === '1', $map);
         $out = ['id'=>$r['id'], 'message'=>$r['message'], 'url'=>list_url(['server_id'=>server_id(), 'id'=>$r['id']])];
     } elseif ($op === 'listadd' || $op === 'listdel') {
         $out = list_toggle($viewer, $id, $map, $op === 'listadd');
     } elseif ($op === 'listmany') {
-        // 7.5.0: the maps ticked on "All maps" (maps[]) into the chosen list, or into a new one (list=new)
-        $maps = is_array($_POST['maps'] ?? null) ? $_POST['maps'] : [];
+        // the maps ticked on "All maps" into the chosen list, or into a new one (list=new): their names in one field of JSON, as
+        // PHP takes only so many fields (max_input_vars)
+        $maps = $_POST['maps'] ?? [];
+        if (is_string($maps)) $maps = json_decode($maps, true);
         if ($raw !== 'new' && $id === 0) throw new CommunityRefusal(422, t('ml_many_pick'));
-        $out = list_add_many($viewer, $raw === 'new' ? 0 : $id, $maps, post_str('title', 240), post_str('public', 1) === '1');
+        $out = list_add_many($viewer, $raw === 'new' ? 0 : $id, is_array($maps) ? $maps : [], post_str('title', 240), post_str('public', 1) === '1');
+    } elseif ($op === 'listcheck') {
+        // what pasted names would add: nothing is saved
+        if (!social_quick_ok('listcheck', 40, 60)) throw new CommunityRefusal(429, t('soc_slow', community_wait(60)), 60);
+        lists_need_on();
+        $out = ['message'=>'', 'html'=>list_names_check(server_id(), list_names_posted())];
+    } elseif ($op === 'listnames') {
+        if ($raw !== 'new' && $id === 0) throw new CommunityRefusal(404, t('ml_gone'));
+        $out = list_add_names($viewer, $id, list_names_posted(), post_str('title', 240), post_str('public', 1) === '1');
     } elseif ($op === 'listpin' || $op === 'listunpin') {
         $out = list_pin($viewer, $id, $op === 'listpin');
     } elseif ($op === 'listedit') {
@@ -206,7 +222,9 @@ function community_list_op(array $viewer, string $op): array
     }
     if (post_str('pick', 1) === '1' && $map !== '' && in_array($op, ['listnew', 'listadd', 'listdel', 'listpin', 'listunpin'], true)) {
         $name = community_map_name(server_id(), $map);
-        if ($name !== null) $out['html'] = lists_pick_html($viewer, server_id(), $name, post_str('back', 600), post_str('anchor', 32));
+        // the dialog of whoever has it open, also after a change of a list of the server (list_changer)
+        $viewer = community_viewer();
+        if ($name !== null && $viewer !== null) $out['html'] = lists_pick_html($viewer, server_id(), $name, post_str('back', 600), post_str('anchor', 32));
     }
     return $out;
 }

@@ -78,7 +78,7 @@ function community_ranges(): array
         'detect_short_min'=>[1, 240], 'detect_short_count'=>[3, 1000], 'detect_long_hours'=>[1, 168], 'detect_long_count'=>[3, 10000],
         'detect_share'=>[50, 100], 'hold_hours'=>[1, 720], 'mod_max_days'=>[1, 365],
         'req_day'=>[1, 1000], 'req_open'=>[1, 1000],
-        'lists_max'=>[1, 500], 'list_items_max'=>[10, 2000], 'lists_day'=>[1, 1000], 'list_pins_max'=>[10, 5000], 'start_list'=>[0, 999999999],
+        'lists_max'=>[1, 500], 'list_items_max'=>[10, 5000], 'lists_day'=>[1, 1000], 'list_pins_max'=>[10, 5000], 'start_list'=>[0, 999999999],
         'player_rate_minutes'=>[0, 6000], 'tier_min_votes'=>[2, 100],
         'rt_preview_min'=>[5, 300], 'cmt_max'=>[50, 10000], 'cmt_lines'=>[3, 200], 'cmt_links'=>[0, 20], 'cmt_depth'=>[0, 8],
         'cmt_per_page'=>[5, 100], 'cmt_edit_min'=>[0, 1440], 'cmt_delete_min'=>[0, 1440], 'cmt_hour'=>[1, 1000], 'cmt_new_days'=>[0, 90],
@@ -167,19 +167,17 @@ function community_ready(): bool
 
 // The counters of the limits live COMMUNITY_EVENT_DAYS, the moderation log COMMUNITY_LOG_DAYS: the first
 // request of an hour (APCu, else a stamp file in data_dir) removes what is older, also on a quiet site.
-// $force: now (after "delete all"). Never inside a transaction, where it would hold the locks longer.
-function community_gc(bool $force = false): void
+// Never inside a transaction, where it would hold the locks longer.
+function community_gc(): void
 {
     try {
         if (db()->inTransaction()) return;
-        if (!$force) {
-            if (function_exists('apcu_enabled') && apcu_enabled()) {
-                if (!apcu_add('zitrostats.community.gc.' . hash('sha256', ZS_ROOT), 1, 3600)) return;
-            } else {
-                $stamp = site_state_path('community-gc.stamp');
-                $at = @filemtime($stamp);
-                if (($at !== false && $at > time() - 3600) || !@touch($stamp)) return;
-            }
+        if (function_exists('apcu_enabled') && apcu_enabled()) {
+            if (!apcu_add('zitrostats.community.gc.' . hash('sha256', ZS_ROOT), 1, 3600)) return;
+        } else {
+            $stamp = site_state_path('community-gc.stamp');
+            $at = @filemtime($stamp);
+            if (($at !== false && $at > time() - 3600) || !@touch($stamp)) return;
         }
         foreach ([['zs_web_member_events', COMMUNITY_EVENT_DAYS], ['zs_web_moderation_log', COMMUNITY_LOG_DAYS]] as [$table, $days]) {
             for ($i = 0; $i < 10 && q("DELETE FROM $table WHERE at_time<? LIMIT 5000", [time() - $days * 86400])->rowCount() === 5000; $i++);
@@ -203,23 +201,19 @@ function community_gc(bool $force = false): void
             if (function_exists('reports_gc')) reports_gc();
         }
         // 7.5.0: who sent the maps of the approved packages (lib/uploads.php). It reads every review and map file:
-        // after the page went to the visitor ($force and tools/upload-credits.php: at once)
+        // after the page went to the visitor (tools/upload-credits.php: at once)
         if (social_ready('credits')) {
-            if ($force) {
-                uploads_credit_sync();
-            } else {
-                register_shutdown_function(static function (): void {
-                    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-                    if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
-                    ignore_user_abort(true);
-                    @set_time_limit(300);
-                    try {
-                        uploads_credit_sync();
-                    } catch (Throwable $e) {
-                        error_log('ZitroStats website: map credits: ' . $e->getMessage());
-                    }
-                });
-            }
+            register_shutdown_function(static function (): void {
+                if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+                if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+                ignore_user_abort(true);
+                @set_time_limit(300);
+                try {
+                    uploads_credit_sync();
+                } catch (Throwable $e) {
+                    error_log('ZitroStats website: map credits: ' . $e->getMessage());
+                }
+            });
         }
     } catch (Throwable $e) {
         error_log('ZitroStats website: community clean-up: ' . $e->getMessage());
@@ -261,6 +255,15 @@ function community_role(): string
 function community_can_moderate(): bool
 {
     return community_ready() && in_array(community_role(), ['admin', 'moderator'], true);
+}
+
+// What waits for a decision of the signed-in moderation (only for community_can_moderate()), by the tabs of its page in the
+// order of its menu: the ratings the detection held, the requests, the reports, the runs while the moderators decide them,
+// the comments with links to other sites (not those of the pre-moderation: their count stays in the menu)
+function moderation_queues(): array
+{
+    return ['held'=>(int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held'"), 'requests'=>requests_open_count(),
+        'creports'=>reports_open_count(), 'runs'=>run_mod_on() ? run_mod_count() : 0, 'comments'=>reports_comments_count()];
 }
 
 // The one acting in the moderation: [type, owner hex or null, name].
@@ -324,15 +327,19 @@ function profile_identity(int $sid, int $pid): ?string
     return is_string($stamp) && $stamp !== '' ? 'game:' . $sid . ':' . $pid . ':' . $stamp : null;
 }
 
-// the owner (hex) of the account a game profile belongs to, null for a profile nobody can sign in with
+// The owner (hex) of the account a game profile belongs to, null for a profile nobody can sign in with. A page asks for
+// the same profile many times and keeps the answer; a worker runs for days and has to see an account unlinked since.
 function community_profile_owner(int $sid, int $pid): ?string
 {
     if (!community_ready()) return null;
+    $keep = PHP_SAPI !== 'cli';
+    if ($keep && array_key_exists($pid, $GLOBALS['ZS_PROFILE_OWNERS'][$sid] ?? [])) return $GLOBALS['ZS_PROFILE_OWNERS'][$sid][$pid];
     $identity = profile_identity($sid, $pid);
-    if ($identity === null) return null;
-    $owner = community_owner($identity);
-    // 7.5.1: an account of the game linked to an account of the website is that account's (lib/profile_links.php)
-    return profile_link_target($owner) ?? $owner;
+    $owner = $identity === null ? null : community_owner($identity);
+    // an account of the game linked to an account of the website is that account's (lib/profile_links.php)
+    if ($owner !== null) $owner = profile_link_target($owner) ?? $owner;
+    if ($keep) $GLOBALS['ZS_PROFILE_OWNERS'][$sid][$pid] = $owner;
+    return $owner;
 }
 
 // 7.5.0: the parts a member hides of the public profiles of his game profiles: [part => true]
@@ -760,11 +767,16 @@ function community_fav(int $sid, string $map, bool $add): array
                 q('INSERT INTO zs_web_favorites (owner, server_id, target, name, created) VALUES (UNHEX(?), ?, ?, ?, ?)',
                     [$viewer['owner'], $sid, $target, mb_substr($name, 0, 120), time()]);
                 community_event($viewer['owner'], $network, 'fav');
-                // 7.8.0: the map's sender hears of it, not who (lib/notify_events.php)
+                // the map's sender hears of it, not who (lib/notify_events.php)
                 if (function_exists('fav_map_tell')) fav_map_tell($viewer['owner'], $sid, $target, $name);
             }
         } else {
-            q('DELETE FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', [$viewer['owner'], $sid, $target]);
+            $key = [$viewer['owner'], $sid, $target];
+            $made = val('SELECT created FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', $key);
+            if ($made !== null) {
+                q('DELETE FROM zs_web_favorites WHERE owner=UNHEX(?) AND server_id=? AND target=?', $key);
+                if (function_exists('fav_map_untell')) fav_map_untell($viewer['owner'], $sid, $target, (int) $made);
+            }
         }
         return $add ? community_take_notice($m) : null;
     });
@@ -825,13 +837,14 @@ function community_rate(string $kind, string $target, ?int $score, string $name,
         $now = time();
         $m = community_lock_member($viewer);
         $key = [$viewer['owner'], $sid, $kind, $target];
-        $cur = row('SELECT score, state, updated, event_at FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
+        $cur = row('SELECT score, state, created, updated, event_at FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=? FOR UPDATE', $key);
         if ($cur !== null && $cur['state'] === 'hidden') throw new CommunityRefusal(422, t('rate_hidden'));
         if ($score === null) {
             if ($cur !== null && $cur['state'] === 'held') throw new CommunityRefusal(422, t('rate_held_keep'));
             q('DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind=? AND target=?', $key);
             if (rating_shared($kind)) q('DELETE FROM zs_web_ratings WHERE server_id=? AND kind=? AND target=? AND voter=UNHEX(?)', [$sid, $kind, $target, $voter]);
             if ($kind === 'list') lists_rescore([(int) $target]);
+            if ($cur !== null && function_exists('rating_untell')) rating_untell($viewer['owner'], $sid, $kind, $target, (int) $cur['created']);
             return ['state'=>null, 'message'=>t('stars_removed'), 'notice'=>null];
         }
         if ($cur !== null && (int) $cur['score'] === $score) {
@@ -867,7 +880,7 @@ function community_rate(string $kind, string $target, ?int $score, string $name,
         if ($burst) $state = 'held';
         // a burst holds the member's other lists' ratings too: then every list is counted again
         if ($kind === 'list') lists_rescore($burst ? null : [(int) $target]);
-        // 7.8.0: a first rating that counts tells the owners of what it rates, never who rated (lib/notify_events.php)
+        // a first rating that counts tells the owners of what it rates, never who rated (lib/notify_events.php)
         if ($cur === null && $state === 'counted' && function_exists('rating_tell')) {
             rating_tell($viewer['owner'], $sid, $kind, $target, $score, $kind === 'run' ? $map : $name);
         }

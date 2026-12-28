@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 const LOGIN_PENALTIES = [900, 3600, 86400, 604800, 2592000, 7776000, 15552000];
+// the failed sign-ins (their addresses) and the ended limits stay so long; cleaned now and then, not to the day
+const LOGIN_KEEP_SECONDS = 180 * 86400;
 
 function login_address(string $text): string
 {
@@ -185,8 +187,8 @@ function limited_login(string $ip, callable $verify, string $actor = '', string 
     } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
     finally { if ($slot) { flock($slot, LOCK_UN); fclose($slot); } }
     if (random_int(1,64) === 1) {
-        q('DELETE FROM zs_web_login_events WHERE at_time < UNIX_TIMESTAMP()-15552000 LIMIT 512');
-        q('DELETE FROM zs_web_login_limits WHERE permanent=0 AND GREATEST(last_at,until_at)<UNIX_TIMESTAMP()-15552000 LIMIT 512');
+        q('DELETE FROM zs_web_login_events WHERE at_time < UNIX_TIMESTAMP()-'.LOGIN_KEEP_SECONDS.' LIMIT 512');
+        q('DELETE FROM zs_web_login_limits WHERE permanent=0 AND GREATEST(last_at,until_at)<UNIX_TIMESTAMP()-'.LOGIN_KEEP_SECONDS.' LIMIT 512');
     }
     return $result;
 }

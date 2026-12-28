@@ -27,7 +27,7 @@ function account_sounds_tab(array $viewer): void
     echo '<h1>' . site_icon('volume') . h(t('snd_title')) . '</h1><section class="card snd-card"><p class="dim">' . h(t('snd_help')) . '</p>'
         . '<form method="post" class="form snd-form" action="' . h(url(['p'=>'talk'])) . '" data-snd-form data-snd-lib="'
         . h(json_encode($urls, JSON_UNESCAPED_SLASHES)) . '" data-snd-defaults="' . h(json_encode($defaults, JSON_UNESCAPED_SLASHES)) . '">' . csrf_field()
-        . '<input type="hidden" name="op" value="snd_prefs"><input type="hidden" name="back" value="p=account&amp;tab=sounds">'
+        . '<input type="hidden" name="op" value="snd_prefs"><input type="hidden" name="back" value="' . h(community_here()) . '">'
         . '<label class="check"><input type="checkbox" name="on" value="1"' . ($p['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_on'))
         . '</strong><small>' . h(t('snd_on_help')) . '</small></span></label><div class="limit-grid">'
         . '<label>' . h(t('snd_volume')) . '<span class="snd-volume"><input type="range" name="vol" min="0" max="100" step="5" value="' . (int) $p['vol']
@@ -38,10 +38,12 @@ function account_sounds_tab(array $viewer): void
             . h($ms === 0 ? t('snd_pre_none') : t('snd_pre_s', number_format($ms / 1000, 1, '.', ''))) . '</option>';
     }
     // 7.6.1: the wake-up is silence; the audible hum of 7.6.0 is gone
-    echo '</select></label></div><small class="dim">' . h(t('snd_pre_help')) . '</small><p class="dim small">' . h(t('snd_events_help')) . '</p>';
-    // 7.8.0: a sound for every type of notification, in the sections of Account -> Privacy -> Notifications; a type the
-    // member does not receive says so (its sound is kept for when it comes back)
+    echo '</select></label></div><small class="dim">' . h(t('snd_pre_help')) . '</small><p class="dim small">' . h(t('snd_events_help')) . ' ' . h(t('snd_off_too'))
+        . (notify_prefs_ready() ? ' <a href="' . h(url(['p'=>'account', 'tab'=>'notify'])) . '#notify-prefs">' . h(t('ntp_settings_link')) . '</a>' : '') . '</p>';
+    // a sound for every type of notification, in the sections of Account -> Notifications and e-mail; a type the member does
+    // not receive says so (its sound is kept for when it comes back)
     $member = $viewer['member'] ?? null;
+    $first = true;
     foreach (NOTIFY_SECTIONS as $section => [$icon, $types]) {
         $rows = '';
         foreach ($types as $k) {
@@ -57,7 +59,8 @@ function account_sounds_tab(array $viewer): void
                 . '</select></label><button type="button" class="btn small" data-snd-test="' . $k . '" hidden>' . site_icon('volume') . h(t('snd_test')) . '</button></div>';
         }
         if ($rows !== '') {
-            echo '<fieldset class="privacy-parts snd-events"><legend>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</legend><div class="snd-grid">' . $rows . '</div></fieldset>';
+            echo '<details class="privacy-parts snd-events"' . ($first ? ' open' : '') . '><summary>' . site_icon($icon) . h(t('ntp_sec_' . $section)) . '</summary><div class="snd-grid">' . $rows . '</div></details>';
+            $first = false;
         }
     }
     echo '<p class="snd-status dim small" data-snd-status aria-live="polite"></p>'

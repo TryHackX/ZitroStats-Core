@@ -14,6 +14,7 @@ const AFPUB_CACHE = 60;
 const AFPUB_PER_PAGE = 30;
 const AFPUB_RATE = 120;      // requests a minute of one network on the public pages of AntiFake
 const AFPUB_NOW = 120;       // a visit that still went on 2 minutes ago: "playing now"
+const AFPUB_MIN_SECONDS = 300;
 const AFPUB_SPANS = ['1', '7', '30', '0'];
 
 function afpub_ready(): bool
@@ -21,7 +22,8 @@ function afpub_ready(): bool
     return has_table('zs_afpub_state') && has_table('zs_afpub_accounts') && has_table('zs_afpub_visits') && has_table('zs_afpub_profiles');
 }
 
-// zs_afpub_state as name => value (ready, visitors, rows, server_masks, arch_days, day_days, updated). $fresh: the tests.
+// zs_afpub_state as name => value (ready, visitors, rows, server_masks, arch_days, day_days, updated; address_days and
+// visit_days: how long the game keeps them, 0 without a limit, missing while no game server says it). $fresh: the tests.
 function afpub_state(bool $fresh = false): array
 {
     static $state = null;
@@ -82,7 +84,7 @@ function afpub_cache(string $key, ?array $set = null): ?array
 
 // The list of a period (days, 0 = all the set holds): one row an account - name, the last visit, its end, visits,
 // time, the servers' mask, the profile linked through Steam (only that one is a link) - newest first, at most
-// afpub_limit() rows, the hidden ones left out.
+// afpub_limit() rows, without the hidden ones and those who played less than AFPUB_MIN_SECONDS in the period.
 function afpub_list(string $span): array
 {
     if (!in_array($span, AFPUB_SPANS, true)) $span = '7';
@@ -102,7 +104,7 @@ function afpub_list(string $span): array
     $rows = [];
     for ($round = 0; $round < 20; $round++) {
         $part = rows('SELECT v.account_id, MAX(v.started) AS last_start, COUNT(*) AS visits, SUM(v.seconds) AS seconds FROM zs_afpub_visits v' . $where
-            . ' GROUP BY v.account_id ORDER BY last_start DESC, v.account_id ASC LIMIT ' . $step . ' OFFSET ' . ($round * $step), $args);
+            . ' GROUP BY v.account_id HAVING SUM(v.seconds) >= ' . AFPUB_MIN_SECONDS . ' ORDER BY last_start DESC, v.account_id ASC LIMIT ' . $step . ' OFFSET ' . ($round * $step), $args);
         $hidden = afpub_hidden_accounts(array_map(static fn(array $r): int => (int) $r['account_id'], $part));
         foreach ($part as $r) {
             if (!isset($hidden[(int) $r['account_id']])) $rows[] = $r;

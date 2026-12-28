@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS zs_web_mail (
   KEY by_time (created)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- A member's choice of the notifications it gets by e-mail (Account -> Privacy): the kinds (lib/mail.php
+-- A member's choice of the notifications it gets by e-mail (Account -> Notifications and e-mail): the kinds (lib/mail.php
 -- MAIL_CATEGORIES, separated by commas), the game account whose verified address they go to, a pause of all, the
 -- language of the member when it saved. Without a row nothing is sent.
 CREATE TABLE IF NOT EXISTS zs_web_mail_prefs (

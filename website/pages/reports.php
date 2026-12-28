@@ -37,8 +37,8 @@ function admin_reports(): void
         }
         redirect(url($page+['state'=>get_str('state',12),'page'=>get_int('page',1)]));
     }
-    page_head(t('report_queue'),'admin'); admin_tabs('reports');
-    echo '<h1>'.site_icon('flag').h(t('report_queue')).'</h1>';
+    page_head(t('report_queue_title'),'admin'); admin_tabs('reports');
+    echo '<h1>'.site_icon('flag').h(t('report_queue_title')).'</h1>';
     echo '<section class="card"><form class="filters" method="post">'.csrf_field().'<label>'.h(t('report_who')).' <select name="mode">';
     $mode=report_mode_chosen();
     foreach (['off','members','all'] as $v) echo '<option value="'.$v.'"'.($mode===$v?' selected':'').'>'.h(t('report_'.$v)).'</option>';
@@ -46,7 +46,7 @@ function admin_reports(): void
     if ($mode==='all' && !captcha_provider_ready()) echo '<p class="note warn">'.h(t('report_all_needs_captcha')).'</p>';
     echo '</section>';
     // runs or maps, each with its open reports
-    $open=open_report_counts();
+    $open=['runs'=>panel_queues()['run_reports'][server_id()] ?? 0, 'maps'=>panel_queues()['map_reports'][server_id()] ?? 0];
     echo '<nav class="tabs" aria-label="'.h(t('report_queue')).'">';
     foreach (($climb ? ['runs'=>'recent','maps'=>'maps'] : ['maps'=>'maps']) as $k=>$icon) {
         $on=$kind===$k;

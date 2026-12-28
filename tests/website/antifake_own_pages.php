@@ -58,7 +58,6 @@ check(count(cells($html, 'af-own-0-names')) === 20 && cells($html, 'af-own-0-nam
 check(str_contains($html, 'af_own_range(1|50|120)') && str_contains($html, 'af_own_range(1|20|45)'), 'each list says which of how many it shows');
 check(str_contains($html, 'v0=3') && str_contains($html, 'n0=3') && str_contains($html, '#af-own-0-visits'), 'pages of both lists, back at their own heading');
 check(str_contains($html, 'af_own_visits(120)') && str_contains($html, 'af_own_names_n(45)'), 'the headings count everything in the answer');
-check(!str_contains($html, 'af_own_more'), 'no "and N older visits" that could not be seen');
 $html = show($data, ['v0' => '3', 'n0' => '2']);
 check(cells($html, 'af-own-0-visits')[0] === '2026-12-11 19:00' && count(cells($html, 'af-own-0-visits')) === 20, 'the third page of the visits: 101-120');
 check(cells($html, 'af-own-0-names')[0] === 'Name21', 'the names on their second page at the same time');

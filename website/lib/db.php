@@ -167,3 +167,17 @@ function public_totals(string $view, array $servers, callable $calculate): array
     apcu_store($key,$totals,300);
     return $totals;
 }
+
+// A result that is the same for every visitor, kept in APCu for $seconds. The key has no time of the game's data:
+// a running game writes it so often that public_totals would hardly ever find the numbers again.
+function cached_for(string $what, int $seconds, callable $calculate): array
+{
+    if (!function_exists('apcu_enabled') || !apcu_enabled()) return $calculate();
+    $db = cfg('db', []);
+    $key = 'zitrostats.kept.' . hash('sha256', serialize([ZS_ROOT, $db['host'] ?? '', $db['port'] ?? 3306, $db['name'] ?? '', $what]));
+    $cached = apcu_fetch($key);
+    if (is_array($cached)) return $cached;
+    $result = $calculate();
+    apcu_store($key, $result, $seconds);
+    return $result;
+}

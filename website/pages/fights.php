@@ -82,8 +82,8 @@ function page_fights(): void
     $before = max(0, get_int('before'));
     [$rows, $next] = fl_list($sid, $weapon, $team, $before);
     $title = t('fl_list_title');
-    page_head($title, 'server', t('fl_list_lead'));
-    echo '<h1>' . site_icon('target') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1><p class="dim data-lead">' . h(t('fl_list_lead')) . '</p>';
+    page_head($title, 'fights', t('fl_list_lead'));
+    echo '<h1>' . site_icon('fights') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1><p class="dim data-lead">' . h(t('fl_list_lead')) . '</p>';
     echo '<form class="filters fl-filters" method="get" action="' . h(base_path() . 'index.php') . '"><input type="hidden" name="s" value="' . $sid
         . '"><input type="hidden" name="p" value="fights"><label>' . h(t('fl_col_weapon')) . ' <select name="w"><option value="-1">' . h(t('fl_all_weapons')) . '</option>';
     foreach (array_keys(FL_WEAPONS) as $w) {
@@ -212,8 +212,8 @@ function page_fight(): void
     $victim = $f['victim'];
     $killer = $f['killer'];
     $title = t('fl_fight_no', fmt_num($id));
-    page_head($title, 'server', t('fl_fight_lead'));
-    echo '<header class="fl-head"><h1>' . site_icon('target') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1>' . head_tools('<a class="btn" href="'
+    page_head($title, 'fights', t('fl_fight_lead'));
+    echo '<header class="fl-head"><h1>' . site_icon('fights') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1>' . head_tools('<a class="btn" href="'
         . h(url(['p' => 'fights'])) . '">' . site_icon('prev') . h(t('fl_back')) . '</a>') . '</header>';
     // the summary of the columns: who, with what, where, the hit that killed
     $facts = [t('fl_victim') => fl_who($victim), t('fl_killer') => fl_who($killer) . ($kind === FLK_LEFT ? ' <span class="dim small">' . h(t('fl_left_short')) . '</span>' : '')
@@ -375,7 +375,7 @@ function fl_fight_detail(array $d, array $people, array $victim, array $killer, 
         }
         echo '</tbody></table></div></section>';
     }
-    echo '<p class="dim small fl-legend">' . h(t('fl_legend')) . '</p>';
+    echo more_text(t('fl_legend'), t('fl_legend_h'));
 }
 
 // The card "Fights" of a profile (pages/player.php), for the player himself, the admins and - while he hides neither

@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS zs_web_uploads (
 -- 7.5.0: the lists of maps of the members (lib/lists.php). A list belongs to one server; a public one is seen by
 -- everybody, on the website and in the game (!lists, !list <id>), a private one only by its owner. A moderator
 -- hides a public list (state 'hidden'). The counters are counted again with each change (pins without the
--- owner's own pin).
+-- owner's own pin). official: an admin made a public list one of the server's.
 CREATE TABLE IF NOT EXISTS zs_web_lists (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   owner BINARY(32) NOT NULL,
@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS zs_web_lists (
   score_n INT UNSIGNED NOT NULL DEFAULT 0,
   views INT UNSIGNED NOT NULL DEFAULT 0,
   downloads INT UNSIGNED NOT NULL DEFAULT 0,
+  official TINYINT UNSIGNED NOT NULL DEFAULT 0,
   KEY by_owner (owner,server_id,updated),
   KEY by_server (server_id,visibility,state,updated)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -260,6 +261,9 @@ SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY tabl
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_lists' AND column_name='downloads'),
   'DO 0','ALTER TABLE zs_web_lists ADD COLUMN downloads INT UNSIGNED NOT NULL DEFAULT 0');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_lists' AND column_name='official'),
+  'DO 0','ALTER TABLE zs_web_lists ADD COLUMN official TINYINT UNSIGNED NOT NULL DEFAULT 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- the players a member follows (one profile of one server each): what he wants to hear of them (what: the keys of

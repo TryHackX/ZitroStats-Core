@@ -39,6 +39,6 @@ CREATE TABLE IF NOT EXISTS zs_afpub_own (
   KEY idx_owner (owner, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ready, visitors, rows, server_masks, updated, arch_days, day_days, own (7.11.0), map (7.11.0: "zs:af,..." in note)
+-- ready, visitors, rows, server_masks, updated, arch_days, day_days, address_days, visit_days, own, map ("zs:af,..." in note)
 CREATE TABLE IF NOT EXISTS zs_afpub_state (name VARCHAR(40) NOT NULL PRIMARY KEY, value BIGINT NOT NULL DEFAULT 0, note VARCHAR(255) NULL)
   ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

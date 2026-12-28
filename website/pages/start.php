@@ -1,6 +1,7 @@
 <?php
 // "Start here" (?p=start) for somebody who knows nothing yet: where to get the game, how to join the climb server, what
-// climbing is, and the easy maps of a public list the admin chose (Admin -> Community). One address to give away: it shows
+// climbing is, and the easy maps of a public list the admin chose (Admin -> Community), else the way to the list of maps
+// from the easiest. One address to give away: it shows
 // the server of that list, else the first climb server, whatever server the visitor came from.
 declare(strict_types=1);
 
@@ -33,6 +34,7 @@ function page_start(): void
     foreach (MODES as $mode) echo '<li><span class="mode">' . h(mode_name($mode)) . '</span> ' . h(t('start_mode_' . $mode)) . '</li>';
     echo '</ul></section>';
     if ($list !== null) start_maps($sid, $list);
+    elseif (climb_ready()) echo '<p><a class="btn" href="' . h(url(['p'=>'maps', 't'=>'climb', 'kind'=>'normal', 'sort'=>'easy'])) . '">' . site_icon('maps') . h(t('easy_maps')) . '</a></p>';
     page_foot();
 }
 

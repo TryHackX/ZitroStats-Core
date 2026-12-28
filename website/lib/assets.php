@@ -40,6 +40,21 @@ const ASSET_KINDS = [
     'weapon' => 'weapons-gfx',
 ];
 
+// the animations of the replay viewer (ANIMS of assets/replay.js)
+const REPLAY_ANIMS = ['stoi', 'biega', 'biegatyl', 'skok', 'skokwbok', 'spada', 'kuca', 'kucaidzie', 'kucaidzietyl', 'skokdolobrot', 'skokdolobrottyl',
+    'lezy', 'lezyidzie', 'wstaje', 'celuje', 'odrzut', 'odrzut2', 'celujeodrzut', 'shotgun', 'barret', 'rzuca', 'change', 'laduje', 'strzala', 'bije'];
+
+// the pictures and animations of the game change only with the game: a browser keeps them for a week
+const GAME_FILES_AGE = 604800;
+
+// [name => its file], without those no folder has
+function replay_anims(): array
+{
+    $files = [];
+    foreach (REPLAY_ANIMS as $name) $files[$name] = asset_find('anim', $name . '.poa');
+    return array_filter($files);
+}
+
 // the demos of the folders (newest first): [name => [size, time]] (.sdm only)
 function demo_files(): array
 {
@@ -113,22 +128,22 @@ function asset_find(string $kind, string $name, ?int $origin = null): ?string
     $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
     $extensions = ['pms'=>['pms'],'anim'=>['poa'],'object'=>['po'],'demo'=>['sdm']];
     if (!in_array($ext,$extensions[$kind] ?? ['bmp','png','jpg','jpeg','gif'],true)) return null;
-    $want = [strtolower($name)];
+    $want = [$name];
     if (in_array($ext, ['bmp', 'png', 'jpg', 'jpeg', 'gif'], true)) {
-        $want = [strtolower($base) . '.png', strtolower($name), strtolower($base) . '.bmp', strtolower($base) . '.jpg'];
+        $want = [$base . '.png', $name, $base . '.bmp', $base . '.jpg'];
     }
     // a better kind of file first from any of the folders (the game's .png before the server's .bmp)
     foreach ($want as $w) {
         foreach (asset_dirs($kind,$origin) as $root) {
             $dir = $root . '/' . $sub;
-            // Most installations preserve the requested spelling. Avoid listing a complete asset directory for each image.
-            $direct = realpath($dir.'/'.$w);
-            if ($direct !== false && dirname($direct) === realpath($dir) && is_file($direct)) return $direct;
-            $list = asset_listing($dir);
-            if (isset($list[$w])) {
-                $path = realpath($dir . '/' . $list[$w]);
-                if ($path !== false && dirname($path) === realpath($dir) && is_file($path)) return $path;
+            // the spelling asked for, then small letters: the folder is read only when neither is there
+            foreach (array_unique([$w, strtolower($w)]) as $spelling) {
+                $direct = asset_in_dir($dir, $spelling);
+                if ($direct !== null) return $direct;
             }
+            $other = asset_spelling($dir, strtolower($w));
+            $path = $other !== '' ? asset_in_dir($dir, $other) : null;
+            if ($path !== null) return $path;
         }
     }
     // Dedicated servers ship animation data but may omit the client-side artwork.
@@ -137,6 +152,26 @@ function asset_find(string $kind, string $name, ?int $origin = null): ?string
         if (is_file($sprite)) return $sprite;
     }
     return null;
+}
+
+// the file of this very name in the folder itself (never behind a link out of it), null when there is none
+function asset_in_dir(string $dir, string $name): ?string
+{
+    $path = realpath($dir . '/' . $name);
+    return $path !== false && dirname($path) === realpath($dir) && is_file($path) ? $path : null;
+}
+
+// The name on disk of a file given in small letters, '' when the folder has none. Kept in APCu until the folder changes;
+// its time counts whole seconds, so "none" is kept for a minute only: the file may have come in the same second.
+function asset_spelling(string $dir, string $lower): string
+{
+    $apcu = function_exists('apcu_enabled') && apcu_enabled();
+    $key = $apcu ? 'zitrostats.asset.' . hash('sha256', serialize([$dir, (int) @filemtime($dir), $lower])) : '';
+    $known = $apcu ? apcu_fetch($key) : false;
+    if (is_string($known)) return $known;
+    $name = (string) (asset_listing($dir)[$lower] ?? '');
+    if ($apcu) apcu_store($key, $name, $name !== '' ? 3600 : 60);
+    return $name;
 }
 
 // lower-case name => the name on disk, for one folder (kept for the request)
@@ -156,12 +191,12 @@ function asset_listing(string $dir): array
     return $cache[$dir];
 }
 
-function asset_send(string $file, bool $toPng, bool $private): void
+function asset_send(string $file, bool $toPng, bool $private, int $age = 86400): void
 {
     $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
     $etag = '"a' . substr(md5($file . '|' . filemtime($file) . '|' . filesize($file) . ($toPng ? 'p' : '')), 0, 16) . '"';
     header('ETag: ' . $etag);
-    header($private ? 'Cache-Control: private, no-store' : 'Cache-Control: public, max-age=86400');
+    header('Cache-Control: ' . ($private ? 'private, no-store' : 'public, max-age=' . $age));
     if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
         http_response_code(304);
         exit;

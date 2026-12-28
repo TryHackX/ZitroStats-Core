@@ -15,6 +15,7 @@ function read_json_file(string $path, array $default = [], int $depth = 64): arr
 function write_site_file(string $name, string $data): void { file_put_contents(site_state_path($name), $data); }
 function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function t(string $k, ...$a): string { return $k; }
+function site_icon(string $k): string { return ''; }
 function check(bool $ok, string $what): void
 {
     if (!$ok) throw new RuntimeException($what);
@@ -82,11 +83,24 @@ try {
         'the card: the job of a message the game said, the mark of a message only for the website');
     check(str_contains($html, 'site &lt;b&gt;') && !str_contains($html, '<b>'), 'the text of the website escaped');
     // a line of the game: its job only as 8 small hex digits
-    $sample = ['chat' => [['n' => 3, 't' => 1, 'name' => 'X', 'text' => str_repeat('a', 700), 'web' => 1, 'wid' => 'ABCDEF12'],
-        ['n' => 4, 't' => 2, 'name' => 'Y', 'text' => 'ok', 'web' => 1, 'wid' => '0123abcd']]];
-    $lines = live_chat_lines($sample);
+    $sample = ['chat' => [['n' => 3, 't' => time(), 'name' => 'X', 'text' => str_repeat('a', 700), 'web' => 1, 'wid' => 'ABCDEF12'],
+        ['n' => 4, 't' => time(), 'name' => 'Y', 'text' => 'ok', 'web' => 1, 'wid' => '0123abcd']]];
+    $lines = live_chat_lines($sample, 1);
     check(!isset($lines[0]['wid']) && $lines[1]['wid'] === '0123abcd', 'a job of other characters is left out');
     check(mb_strlen($lines[0]['text']) === 600, 'a message of three lines of the game is kept up to 600 letters');
+
+    // ---- a line the moderation took off the website: known by its number and its time, for as long as a line is shown
+    $now = time();
+    $talk = ['chat' => [['n' => 1, 't' => $now - 90, 'name' => 'A', 'text' => 'one'], ['n' => 2, 't' => $now - 80, 'name' => 'B', 'text' => 'two'], ['n' => 1, 't' => $now - 5, 'name' => 'C', 'text' => 'after a new start']]];
+    write_site_file('chat-hidden-1.json', json_encode(['7.' . ($now - 8 * 86400) => $now, '8.' . ($now - 6 * 86400) => $now, '9.' . $now => 'x']));
+    live_chat_hide(1, 1, $now - 90);
+    check(array_column(live_chat_lines($talk, 1), 'text') === ['two', 'after a new start'], 'the line is gone, another one of the same number stays');
+    check(count(live_chat_lines($talk, 2)) === 3, 'only on the server it was taken off');
+    check(array_keys(live_chat_hidden(1)) === ['8.' . ($now - 6 * 86400), '1.' . ($now - 90)], 'a mark goes when its line is too old to be shown');
+    check(live_chat_lines(['chat' => [['n' => 4, 't' => $now - 8 * 86400, 'name' => 'A', 'text' => 'old'], ['n' => 5, 'name' => 'A', 'text' => 'no time']]], 1) === [['n' => 5, 't' => 0, 'name' => 'A', 'text' => 'no time', 'spec' => false, 'web' => false]],
+        'a line is shown for seven days');
+    $button = live_chat_html(live_chat_merge([$game[0]], [['id' => 7, 'at' => 105, 'name' => 'W', 'text' => 'site']]), 'Take <it> off');
+    check(str_contains($button, 'name="line" value="g1.100" title="Take &lt;it&gt; off"') && str_contains($button, 'name="line" value="w7"') && !str_contains($html, '<button'), 'the buttons of the moderation name their lines');
 
     // ---- every open live map asks four times a second: a kept answer comes from APCu before any check of the tables
     // (the community's functions are not loaded here: a call to them would end in [])

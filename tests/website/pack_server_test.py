@@ -1,6 +1,7 @@
-"""The archive server of All maps (website/tools/pack_server.py) on the website's layout of an archive: the
-signed links, the whole archive and its ranges, the admin's settings, the daily limit, the slots, a client that
-stops reading, a file that changed, and (with ZS_PHP naming a PHP binary) the same bytes as lib/zipstream.php.
+"""The archive server of All maps and of the map rotation (website/tools/pack_server.py) on the website's layout
+of an archive: the signed links, the whole archive and its ranges, the admin's settings, the daily limit, the
+slots, a client that stops reading, a file that changed, the rotation's own limits shared with PHP, and (with
+ZS_PHP naming a PHP binary) the same bytes as lib/zipstream.php.
 
     ZS_PHP=/usr/bin/php python3 tests/website/pack_server_test.py
 """
@@ -34,8 +35,9 @@ declare(strict_types=1);
 require $argv[1] . '/website/lib/zipstream.php';
 $doc = json_decode((string) file_get_contents($argv[2]), true);
 $entries = [];
-foreach ($doc['files'] as [$name, $file, $size, $mtime, $crc, $dos]) {
-    $entries[] = ['name' => $name, 'file' => $file, 'size' => $size, 'mtime' => $mtime, 'crc' => $crc, 'dos' => $dos];
+foreach ($doc['files'] as $f) {
+    [$name, $file, $size, $mtime, $crc, $dos] = $f;
+    $entries[] = ['name' => $name, 'size' => $size, 'mtime' => $mtime, 'crc' => $crc, 'dos' => $dos] + ($file === null ? ['data' => $f[6]] : ['file' => $file]);
 }
 $layout = zip_stored_layout($entries);
 ob_start();
@@ -77,6 +79,11 @@ class PackServerTest(unittest.TestCase):
             rows.append([name, path.as_posix(), len(data), mtime, zlib.crc32(data), dos_of(mtime)])
             cls.contents[name] = data
         cls.rows = {'maps': [r for r in rows if r[0].startswith('maps/')], 'full': rows}
+        # the rotation has two texts made on the spot, one before and one after its files
+        cls.contents.update({'mapslist_rotation.txt': 'ctf_Ash\r\nZażółć\r\n'.encode(), 'missing-assets.txt': b'ctf_Ash: textures/none.png\r\n'})
+        text = [[name, None, len(cls.contents[name]), 1700000000, zlib.crc32(cls.contents[name]), dos_of(1700000000), cls.contents[name].decode()]
+                for name in ('mapslist_rotation.txt', 'missing-assets.txt')]
+        cls.rotation = [text[0], *rows, text[1]]
         cls.srv = ps.Server(('127.0.0.1', 0), cls.data, min_rate=1 << 20, window=1, seconds=600)
         cls.port = cls.srv.server_address[1]
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
@@ -100,9 +107,15 @@ class PackServerTest(unittest.TestCase):
         self.etags = {v: '"%s"' % variants[v]['etag'] for v in variants}
         self.state = {'sig': 'test', 'format': 2, 'status': 'ready', 'built': int(time.time()), 'done': 0, 'total': 0, 'variants': variants}
         (self.data / 'allmaps-pack-1.json').write_text(json.dumps(self.state))
-        (self.data / 'pack-transfer-1-count.json').unlink(missing_ok=True)
-        with self.srv.day.lock:
-            self.srv.day.mine.clear()
+        etag = 'pkrotation%d' % (int(time.time() * 1000) % 1000000)
+        self.sizes['rotation'] = ps.build_layout(self.rotation)['size']
+        self.etags['rotation'] = '"%s"' % etag
+        (self.data / 'rotation-pack-1-rotation.json').write_text(json.dumps({'etag': etag, 'files': self.rotation}), encoding='utf-8')
+        (self.data / 'rotation-pack-1.json').write_text(json.dumps(dict(self.state, variants={'rotation': {'files': 7, 'bytes': self.sizes['rotation'], 'etag': etag}})))
+        for name in ('pack-transfer-1-count.json', 'map-transfer-1-count.json', 'map-downloads-1.json'):
+            (self.data / name).unlink(missing_ok=True)
+        self.srv.day.mine.clear()
+        self.srv.places.mine.clear()
 
     def settings(self, **changes):
         s = {'servers': {'1': True, '2': False}, 'who': 'all', 'per_page': 48, 'downloads': True, 'pack': 'both',
@@ -132,11 +145,17 @@ class PackServerTest(unittest.TestCase):
         p = self.data / 'pack-transfer-1-count.json'
         return float(json.loads(p.read_text())['used']) if p.exists() else 0.0
 
+    def counted(self, count=None):
+        """the downloads of the page Map rotation today, as PHP and the server keep them; $count: as if there were so many"""
+        p = self.data / 'map-transfer-1-count.json'
+        if count is not None:
+            p.write_text(json.dumps({'day': ps.today(), 'count': count}))
+        return json.loads(p.read_text())['count'] if p.exists() else 0
+
     def wait_free(self):
         for _ in range(100):
-            with self.srv.gate.lock:
-                if not self.srv.gate.networks:
-                    return True
+            if not self.srv.gate.networks and not self.srv.places.networks:
+                return True
             time.sleep(0.05)
         return False
 
@@ -159,6 +178,59 @@ class PackServerTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             self.assertIsNone(z.testzip())
             self.assertEqual(z.read('scenery-gfx/big.bmp'), self.contents['scenery-gfx/big.bmp'])
+
+    def test_the_rotation(self):
+        # everybody's, whatever the tab All maps does
+        (self.data / 'allmaps.json').unlink()
+        code, hdr, whole = self.get(self.link('rotation'))
+        self.assertEqual((code, len(whole), hdr['etag']), (200, self.sizes['rotation'], self.etags['rotation']))
+        self.assertIn('soldat-rotation-1.zip', hdr['content-disposition'])
+        with zipfile.ZipFile(io.BytesIO(whole)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.namelist(), [r[0] for r in self.rotation])
+            for name in z.namelist():
+                self.assertEqual(z.read(name), self.contents[name])
+        self.assertEqual((self.counted(), self.used()), (1, 0.0), 'a download of the page Map rotation, not one of the tab')
+        code, _, body = self.get(self.link('rotation'), {'Range': 'bytes=60-90', 'If-Range': self.etags['rotation']})
+        self.assertEqual((code, body), (206, whole[60:91]), 'a range inside the text')
+        self.assertEqual(self.get(self.link('rotation'), method='HEAD')[0], 200)
+        self.assertEqual(self.counted(), 2)
+        self.assertEqual(self.get(self.link('rotation', who='members'))[0], 403)
+        self.assertEqual(self.get(self.link('rotation', sid=2))[0], 503, 'not laid out yet')
+
+    def test_the_limits_of_the_rotation(self):
+        policy = self.data / 'map-downloads-1.json'
+        policy.write_text(json.dumps({'parallel': 1, 'daily': 0}))
+        # PHP sends a single map: it holds the first place
+        with open(self.data / 'map-transfer-1-0.lock', 'a+b') as place:
+            ps.lock(place)
+            code, hdr, _ = self.get(self.link('rotation'))
+            self.assertEqual((code, hdr['retry-after'], self.counted()), (429, '5', 0))
+            policy.write_text(json.dumps({'parallel': 2, 'daily': 0}))
+            self.assertEqual(self.get(self.link('rotation'))[0], 200, 'the second place is free')
+            ps.unlock(place)
+        s, head = self.raw_start(self.link('rotation'))
+        try:
+            self.assertIn(b' 200 ', head.split(b'\r\n')[0])
+            code, hdr, _ = self.get(self.link('rotation'))
+            self.assertEqual((code, hdr['retry-after']), (429, '30'))
+            with open(self.data / 'map-transfer-1-0.lock', 'a+b') as place:
+                with self.assertRaises(OSError, msg='PHP sees the place of a running download as taken'):
+                    ps.lock(place, False)
+        finally:
+            s.close()
+        self.assertTrue(self.wait_free())
+        policy.write_text(json.dumps({'parallel': 4, 'daily': 20}))
+        self.counted(20)
+        code, hdr, _ = self.get(self.link('rotation'))
+        self.assertEqual((code, self.counted()), (429, 20))
+        self.assertIn('retry-after', hdr)
+        # a network takes a quarter of the day: it had two downloads above, so three more
+        self.counted(0)
+        self.assertEqual([self.get(self.link('rotation'), {'Range': 'bytes=0-9'})[0] for _ in range(4)], [206, 206, 206, 429])
+        other = network_hex('203.0.113.9')
+        self.assertEqual(self.get(self.link('rotation', net=other), {'X-Forwarded-For': '203.0.113.9'})[0], 200)
+        self.assertEqual(self.counted(), 4)
 
     def test_ranges_head_and_if_range(self):
         _, _, whole = self.get(self.link('maps'))
@@ -280,23 +352,41 @@ class PackServerTest(unittest.TestCase):
             self.assertTrue(self.wait_free())
             self.assertFalse((self.data / 'allmaps-pack-1.json').exists())
             self.assertEqual(self.get(self.link('maps'))[0], 503)
+            self.assertTrue((self.data / 'rotation-pack-1.json').exists(), 'the archive of the rotation has a state of its own')
+            with self.assertRaises(http.client.IncompleteRead):
+                self.get(self.link('rotation'))
+            self.assertTrue(self.wait_free())
+            self.assertFalse((self.data / 'rotation-pack-1.json').exists())
         finally:
             os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    @unittest.skipUnless(os.environ.get('ZS_PHP'), 'set ZS_PHP to a PHP binary to see the locks of PHP')
+    def test_php_holds_a_place(self):
+        (self.data / 'map-downloads-1.json').write_text(json.dumps({'parallel': 1, 'daily': 0}))
+        code = "$f = fopen($argv[1], 'c'); flock($f, LOCK_EX); echo 'held'; fgets(STDIN);"
+        php = subprocess.Popen([os.environ['ZS_PHP'], '-d', 'xdebug.mode=off', '-r', code, str(self.data / 'map-transfer-1-2.lock')],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(php.stdout.read(4), b'held')
+            self.assertEqual(self.get(self.link('rotation'))[0], 429)
+        finally:
+            php.communicate(b'\n')
+        self.assertEqual(self.get(self.link('rotation'))[0], 200)
 
     @unittest.skipUnless(os.environ.get('ZS_PHP'), 'set ZS_PHP to a PHP binary to compare with lib/zipstream.php')
     def test_the_same_bytes_as_php(self):
         script = self.tmp / 'same.php'
         script.write_text(PHP_SCRIPT, encoding='utf-8')
-        for variant in ('maps', 'full'):
+        for variant, rows in dict(self.rows, rotation=self.rotation).items():
             out = self.tmp / ('php-%s.zip' % variant)
             run = subprocess.run([os.environ['ZS_PHP'], '-d', 'xdebug.mode=off', '-d', 'memory_limit=512M', str(script), str(ROOT),
-                                  str(self.data / ('allmaps-pack-1-%s.json' % variant)), str(out)],
+                                  str(self.data / ('%s-pack-1-%s.json' % (ps.Layouts.kind(variant), variant))), str(out)],
                                  capture_output=True, text=True, check=True)
             php = json.loads(run.stdout)
             self.assertEqual((php['state'], php['size']), ('ok', self.sizes[variant]))
             _, _, body = self.get(self.link(variant))
             self.assertEqual(hashlib.sha256(body).hexdigest(), hashlib.sha256(out.read_bytes()).hexdigest())
-            small = ps.build_layout(self.rows[variant], 200, 2)
+            small = ps.build_layout(rows, 200, 2)
             self.assertEqual((small['size'], small['tail'].hex()), (php['small_size'], php['small_tail']))
 
 

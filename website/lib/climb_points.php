@@ -15,11 +15,24 @@ const CLIMB_RANKED_BULK = ['rotation', 'tiered', 'clear'];
 const CLIMB_POINTS_DEFAULT = ['tier_base' => [10, 25, 50, 90, 150, 250], 'time_exp' => 2, 'rank_bonus' => [50, 30, 20, 10],
     'bonus_min' => 5, 'save_pct' => 30, 'ranked_maps' => 'all', 'ranked_count' => 0, 'auto_tier' => false];
 
-// the rules of the points as the server sends them (zs_server.data: climb_points), [] before 7.5.0
+// The rules of the points as the server sends them (zs_server.data: climb_points), [] when it sends none. Nearly every
+// page of a climb server asks for them: this part alone is read, and a change shows within a minute.
 function climb_points_info(): array
 {
-    $cp = server_json()['climb_points'] ?? null;
-    return is_array($cp) ? $cp : [];
+    static $memo = [];
+    $sid = server_id();
+    if (isset($memo[$sid])) return $memo[$sid];
+    if (!has_table('zs_server') || !has_column('zs_server', 'data')) return $memo[$sid] = [];
+    try {
+        $memo[$sid] = cached_for('climb-points.' . $sid, 60, static function () use ($sid): array {
+            $rules = val("SELECT CASE WHEN JSON_VALID(data) THEN JSON_EXTRACT(data, '$.climb_points') END FROM zs_server WHERE server_id = ?", [$sid]);
+            $rules = is_string($rules) ? json_decode($rules, true) : null;
+            return is_array($rules) ? $rules : [];
+        });
+    } catch (PDOException $e) {
+        $memo[$sid] = [];
+    }
+    return $memo[$sid];
 }
 
 function climb_ranked_marked(): bool
@@ -133,7 +146,8 @@ function climb_points_rules_card(): string
     if (!$sent) $html .= '<p class="note info">' . h(t('pts_rules_defaults')) . '</p>';
     // the exponent as the settings write it: 2, 1.5 (the site's numbers have a point, in Polish too)
     $exp = rtrim(rtrim(number_format((float) $cp['time_exp'], 2, '.', ''), '0'), '.');
-    $html .= '<p>' . h(t('pts_rules_formula', $exp)) . '</p><div class="pts-bases" role="list">';
+    $html .= '<p>' . h(implode(' ', array_map(static fn(string $m): string => t('mode_hint_' . $m), MODES))) . '</p><p>' . h(t('pts_rules_formula', $exp))
+        . '</p><div class="pts-bases" role="list">';
     for ($tier = 1; $tier <= 6; $tier++) {
         $html .= '<div class="pts-base" role="listitem"><span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span><strong class="mono">'
             . fmt_num($base[$tier - 1]) . '</strong></div>';

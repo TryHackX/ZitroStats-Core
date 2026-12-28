@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 function network_page(string $page): void
 {
-    if ($page === 'server') { redirect(url(['p'=>'maplist'])); }
+    // the servers of several stand on their start page
+    if ($page === 'server') { redirect(url()); }
     if ($page === 'recent') { page_recent(); return; }
     if ($page === 'seasons') {
         page_head(t('seasons_title'),'seasons');
@@ -68,7 +69,7 @@ function network_page(string $page): void
         }
         echo '</div></section>';
         echo '<div class="live-servers">';
-        foreach (array_keys(selected_servers()) as $id) echo server_now_html((int)$id);
+        foreach (array_keys(selected_servers()) as $id) echo server_now_html((int)$id,'several');
         echo '</div>';
     } else {
         echo list_search($page,$find,t($page==='maps' ? 'map' : 'search'),['order'=>order_param(table_order(network_map_columns()))]);

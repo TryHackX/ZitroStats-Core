@@ -74,6 +74,13 @@ function map_climb_history(string $map, string $mode): void
             echo '<option value="'.h($id).'"'.($id===$route?' selected':'').'>'.h($label).'</option>';
         }
         echo '</select></label><button>'.h(t('finish_show')).'</button></form>';
+        // the record of the map may stand on another route than the one shown
+        $now = record_run_id(server_id(), $map, $mode);
+        if ($now > 0 && !in_array($now, $records, true)
+            && ($r = row('SELECT run_id, ticks, account_id, player_name FROM zs_climb_runs WHERE server_id=? AND run_id=?', [server_id(), $now]))) {
+            echo '<p class="wr-now">' . h(t('wr_now')) . ': ' . run_link($now, fmt_ticks($r['ticks'])) . ' · '
+                . ((int) $r['account_id'] > 0 ? player_link((int) $r['account_id'], $r['player_name']) : h($r['player_name'])) . '</p>';
+        }
     }
     if (!$changes) {
         echo '<p>' . h(t('none_yet')) . '</p>';
@@ -83,8 +90,9 @@ function map_climb_history(string $map, string $mode): void
         } else {
             echo wr_trend_chart($changes);
         }
-        // 7.14.0 (IDEA-07): how long each record stood (until the next one; the last one until now), and the one that
-        // stood longest of the records of this list (its route when one is chosen; no recognition of routes beyond it)
+        // how long each record stood (until the next one; the last one until now), and the one that stood longest of the
+        // records of this list (its route when one is chosen; no recognition of routes beyond it)
+        $here = count($routes) > 1 ? '_route' : '';
         $held = [];
         $longest = null;
         $dates = [];
@@ -102,14 +110,14 @@ function map_climb_history(string $map, string $mode): void
         if ($longest !== null && count($seq) > 1 && ($l = row('SELECT run_id, ticks, account_id, player_name FROM zs_climb_runs WHERE server_id=? AND run_id=?', [server_id(), $longest]))) {
             $who = (int) $l['account_id'] > 0 ? player_link((int) $l['account_id'], $l['player_name']) : h($l['player_name']);
             echo '<p class="wr-longest">' . site_icon('clock') . '<span>' . h(t('wr_longest')) . ': ' . run_link((int) $l['run_id'], fmt_ticks($l['ticks'])) . ' · ' . $who
-                . ' · <strong>' . h(wr_span($held[$longest][0])) . '</strong>' . ($held[$longest][1] ? ' <span class="badge ok">' . h(t('wr_still')) . '</span>' : '') . '</span></p>';
+                . ' · <strong>' . h(wr_span($held[$longest][0])) . '</strong>' . ($held[$longest][1] ? ' <span class="badge ok">' . h(t('wr_still' . $here)) . '</span>' : '') . '</span></p>';
         }
         echo '<ol>';
         foreach (array_reverse($changes) as $r) {
             $runner = (int)$r['account_id'] > 0 ? player_link((int)$r['account_id'],$r['player_name']) : h($r['player_name']);
             $life = $held[(int) $r['run_id']] ?? null;
             echo '<li>' . run_link((int) $r['run_id'], fmt_ticks($r['ticks'])) . ' · ' . $runner . ' · ' . h(fmt_date($r['run_date']))
-                . ($life !== null ? ' · <span class="dim wr-held">' . h(t($life[1] ? 'wr_holds' : 'wr_held', wr_span($life[0]))) . '</span>' : '') . '</li>';
+                . ($life !== null ? ' · <span class="dim wr-held">' . h($life[1] ? t('wr_holds' . $here, wr_span($life[0])) : t('wr_held', wr_span($life[0]))) . '</span>' : '') . '</li>';
         }
         echo '</ol>'.pager($page,$pages,['p'=>'map','map'=>$map,'mode'=>$mode,'history'=>1,
             'wrroute'=>$route,'route'=>get_str('route',32)],'history','wrpage');
@@ -378,23 +386,45 @@ function climb_typical_line(?array $typ, int $bestMs): string
         . h(t('typ_typical', fmt_ms($typ['ms']))) . '</strong> <span class="dim">' . h(t('typ_of', $typ['n'])) . '</span></span></p>';
 }
 
+// the profiles of whoever looks at the page on a server: one person may have several. No session is started for a guest
+function my_profile_ids(int $sid): array
+{
+    $ids = [];
+    foreach (player_current()['profiles'] ?? [] as $p) if ((int) $p['server_id'] === $sid) $ids[] = (int) $p['profile_id'];
+    return array_values(array_unique($ids));
+}
+
+// beside the own name in a list: the row stands out by more than its colour
+function mine_badge(): string
+{
+    return ' <span class="badge you">' . h(t('you')) . '</span>';
+}
+
+// the best place of these profiles on the board of a map, and how many places it has (a coop team has one)
+function map_board_place(int $sid, string $map, string $mode, array $ids): ?array
+{
+    $one = $mode === 'coop' ? 'CASE WHEN best_run > 0 THEN best_run ELSE -account_id END' : 'account_id';
+    $r = row('SELECT MIN(CASE WHEN rank_pos > 0 AND account_id IN (' . implode(',', array_map('intval', $ids)) . ") THEN rank_pos END) AS place, COUNT(DISTINCT $one) AS places "
+        . 'FROM zs_climb_times WHERE server_id = ? AND map_name = ? AND climb_mode = ? AND best_ticks > 0', [$sid, $map, $mode]);
+    return $r === null || (int) $r['place'] === 0 ? null : [(int) $r['place'], (int) $r['places']];
+}
+
 function my_map_times(string $map, string $mode): string
 {
-    $user = player_current();
-    if ($user === null) return '';
     $sid = server_id();
-    $ids = [];
-    foreach ($user['profiles'] as $p) if ((int) $p['server_id'] === $sid) $ids[] = (int) $p['profile_id'];
+    $ids = my_profile_ids($sid);
     if (!$ids) return '';
     $args = [$sid, $map, $mode];
     $members = [];
-    foreach (array_unique($ids) as $id) $members[] = run_member_filter($id, $args, $sid);
+    foreach ($ids as $id) $members[] = run_member_filter($id, $args, $sid);
     $from = ' FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = ? '
         . "AND status <> 'rejected' AND ticks > 0 AND (" . implode(' OR ', $members) . ')';
     $summary = row('SELECT COUNT(*) AS total, MIN(ms) AS best' . $from, $args);
     $html = '<section class="card my-times" id="my-times"><h2>' . site_icon('account') . h(t('my_times')) . ' <span class="mode">' . h(mode_name($mode)) . '</span></h2>';
     if (!$summary['total']) return $html . '<p class="dim">' . h(t('my_times_none')) . '</p></section>';
-    // 7.15.0 (IDEA-06): the typical time beside the best
+    $place = map_board_place($sid, $map, $mode, $ids);
+    if ($place !== null) $html .= '<p class="my-place">' . site_icon('medal') . '<strong>' . h(t('my_times_place', fmt_num($place[0]), fmt_num($place[1]))) . '</strong></p>';
+    // the typical time beside the best
     $html .= climb_typical_line(climb_typical($from, $args), (int) $summary['best']);
     [$off, $pages, $page, $per] = paging((int) $summary['total'], get_int('mypg', 1));
     $runs = rows('SELECT run_id, ms, run_date, status, flag_bits' . $from . " ORDER BY ticks, run_id LIMIT $per OFFSET $off", $args);

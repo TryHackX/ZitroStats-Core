@@ -5,7 +5,7 @@ declare(strict_types=1);
 function site_icon(string $key): string
 {
     static $icons = [
-        'home'=>'house', 'maps'=>'map', 'maplist'=>'list', 'allmaps'=>'folder-open', 'climbers'=>'mountain', 'recent'=>'person-running',
+        'home'=>'house', 'ranks'=>'ranking-star', 'fights'=>'crosshairs', 'visitors'=>'door-open', 'start'=>'flag', 'maps'=>'map', 'maplist'=>'list', 'allmaps'=>'folder-open', 'climbers'=>'mountain', 'recent'=>'person-running',
         'players'=>'user-group', 'weapons'=>'bullseye', 'seasons'=>'trophy', 'server'=>'server',
         'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'system'=>'heart-pulse', 'search'=>'magnifying-glass',
         'menu'=>'bars', 'prev'=>'chevron-left', 'next'=>'chevron-right', 'pending'=>'hourglass-half',
@@ -74,63 +74,9 @@ function page_cache(): string
 function page_head(string $title, string $active = '', string $description = '', array $canonical = [], string $previewMap = ''): void
 {
     $site = (string) cfg('title', 'ZitroStats');
-    $nav = [
-        'home' => [t('nav_home'), url()],
-        'maps' => [t('nav_maps'), url(['p' => 'maps'])],
-        'maplist' => [rot_label('Map rotation','Maplista'), url(['p'=>'maplist'])],
-        'allmaps' => [t('nav_allmaps'), url(['p'=>'allmaps'])],
-        'climbers' => [t('nav_climbers'), url(['p' => 'climbers'])],
-        'recent' => [t('nav_recent'), url(['p' => 'recent'])],
-        'players' => [t('nav_players'), url(['p' => 'players'])],
-        'weapons' => [t('nav_weapons'), url(['p' => 'weapons'])],
-        'seasons'=>[t('seasons_title'),url(['p'=>'seasons'])],
-        'server' => [t('nav_server'), url(['p' => 'server'])],
-        'demo' => [t('nav_demos'), url(['p' => 'demo'])],
-    ];
-    if (all_servers_view()) {
-        $modes=array_column(selected_servers(),'mode');
-        $nav=array_intersect_key($nav,array_flip(['home','maps','maplist','allmaps','recent','players','weapons','seasons','server']));
-        if (!array_diff($modes,['climb'])) unset($nav['weapons']);
-        if (!array_intersect($modes,['climb','mixed'])) unset($nav['recent']);
-    } elseif (server_mode()==='climb') {
-        // the live map and the chat are a part of the page of the server (p=live is its map alone)
-        unset($nav['weapons']);
-    } elseif (server_mode()!=='mixed') {
-        unset($nav['climbers'],$nav['recent']);
-    }
-    // "All maps" only where an admin turned it on (lib/allmaps.php) and for whom it is meant
-    $shown = all_servers_view() ? array_keys(selected_servers()) : [server_id()];
-    if (!array_filter($shown, static fn($id): bool => allmaps_visible((int) $id))) unset($nav['allmaps']);
-    // the players' lists of maps (lib/lists.php); the groups of the menu put it after "All maps"
-    if (lists_on()) $nav['lists'] = [t('ml_nav'), url(['p'=>'lists'])];
-    $nav['account'] = [t('nav_account'), url(['p'=>'account'])];
-    // a signed-in player: his notifications (lib/requests.php), with the unread ones counted; without them his requests
-    // while the players may ask for maps (their own page, pages/my-requests.php)
-    $counts = [];
-    if (community_viewer() !== null && notifications_ready()) {
-        $nav['notifications'] = [t('nt_title'), url(['p'=>'notifications'])];
-        $counts['notifications'] = [notify_unread(), 'nt_unread'];
-    } elseif (community_viewer() !== null && requests_offered()) {
-        $nav['notifications'] = [t('req_mine'), url(['p'=>'requests'])];
-    }
-    // moderators and admins: every queue that waits for a decision (the link opens it), in the order of the moderation's
-    // menu: the ratings the detection held, the requests, the reports, the runs while the moderators decide them, the
-    // comments with links to other sites (not the comments of the pre-moderation: their count stays in the menu)
-    if (community_can_moderate()) {
-        $queues = ['held'=>(int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held'"), 'requests'=>requests_open_count(),
-            'creports'=>reports_open_count(), 'runs'=>run_mod_on() ? run_mod_count() : 0, 'comments'=>comments_links_waiting()];
-        $first = array_key_first(array_filter($queues));
-        $nav['moderate'] = [t('mod_title'), url(['s'=>server_id(), 'p'=>'moderate'] + ($first === null ? [] : ['t'=>$first] + ($first === 'comments' ? ['cf'=>'links'] : [])))];
-        $counts['moderate'] = [array_sum($queues), 'mod_open_count'];
-    }
-    if (is_admin()) {
-        $nav['admin'] = [t('nav_admin'), url(all_servers_view() ? ['s'=>server_id(),'p'=>'admin','a'=>'servers'] : ['p'=>'admin'])];
-    }
-    // the messages of a signed-in player (lib/messages.php), the unread ones counted
-    if (community_viewer() !== null && talk_ready() && people_messages_on() && function_exists('messages_unread_count')) {
-        $nav['messages'] = [t('pm_nav'), url(['p'=>'messages'])];
-        $counts['messages'] = [messages_unread_count(), 'pm_unread'];
-    }
+    $short = menu_short();
+    $pages = site_pages();
+    $person = person_links();
     header('Content-Type: text/html; charset=utf-8');
     $hasVoteForm = !all_servers_view() && in_array(get_str('p'),['map','run'],true);
     header('Cache-Control: ' . page_cache());
@@ -161,17 +107,16 @@ function page_head(string $title, string $active = '', string $description = '',
     echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"'.(sec_tips_on() ? ' data-sec-tip="1" data-sec-label="'.h(t('sec_view_toggle')).'"' : '').'><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
     // the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
     if (talk_ready()) echo '<script type="application/json" id="soc-data">' . json_encode(social_script_data(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . '</script>';
-    // the live map is a part of the server's page: its menu entry is the server's
-    if ($active === 'live') $active = 'server';
-    $link = static function (string $key, string $class = '') use ($nav, $counts, $active): string {
-        [$label, $href] = $nav[$key];
-        [$n, $words] = $counts[$key] ?? [0, ''];
-        $classes = trim($class . ($key === $active ? ' on' : ''));
-        return '<a href="' . h($href) . '" data-nav="' . $key . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . ($key === $active ? ' aria-current="page"' : '')
-            . ($class !== '' ? ' title="' . h($label) . '"' : '') . '>' . site_icon($key) . '<span class="nav-label">' . h($label) . '</span>'
-            . ($n > 0 ? '<span class="nav-count" title="' . h(t($words, $n)) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
+    $marked = site_page_marked($active, $pages);
+    $page = static fn(string $key, string $label): string => '<a href="' . h(url($key === 'home' ? [] : ['p' => $key])) . '" data-nav="' . $key . '"'
+        . ($key === $marked ? ' class="on" aria-current="page"' : '') . '>' . site_icon($key) . '<span class="nav-label">' . h($label) . '</span></a>';
+    $own = static function (string $key, bool $bar) use ($person, $marked): string {
+        [$label, $href, $n, $words] = $person[$key];
+        $classes = trim(($bar ? 'user-link user-' . $key : '') . ($key === $marked ? ' on' : ''));
+        return '<a href="' . h($href) . '" data-nav="' . $key . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . ($key === $marked ? ' aria-current="page"' : '')
+            . ($bar ? ' title="' . h($label . ($n > 0 && $words !== '' ? ' · ' . $words : '')) . '"' : '') . '>' . site_icon($key) . '<span class="nav-label">' . h($label) . '</span>'
+            . ($n > 0 ? '<span class="nav-count" title="' . h($words) . '"><span class="sr-only">: </span>' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>';
     };
-    $userKeys = array_values(array_intersect(['messages', 'notifications', 'moderate', 'admin', 'account'], array_keys($nav)));
     // the first row: the name of the site, the search of the whole site, the server and the account's links
     echo '<header class="top"><div class="top-bar"><div class="wrap top-in">';
     echo '<a class="brand" aria-label="' . h($site) . '" href="' . h(url()) . '"><span class="logo" aria-hidden="true">Z</span><span class="brand-name">' . h($site) . '</span></a>';
@@ -183,38 +128,55 @@ function page_head(string $title, string $active = '', string $description = '',
     echo '<div class="top-tools">';
     $servers = cfg('servers', []);
     if ($servers) {
-        echo '<form class="srv" method="get" action="' . h(base_path() . 'index.php') . '">';
-        $page=get_str('p');
-        if (in_array($page,['maps','maplist','players','search','seasons','server'],true)) echo '<input type="hidden" name="p" value="'.h($page).'">';
-        if (in_array($page,['maps','maplist','players','search'],true) && get_str('q',100)!=='')
-            echo '<input type="hidden" name="q" value="'.h(get_str('q',100)).'">';
-        echo site_icon('server') . '<select name="s" aria-label="'.h(t('network_servers')).'" title="'.h(t('network_servers')).'" data-autosubmit><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
+        echo '<form class="srv" method="get" action="' . h(base_path() . 'index.php') . '">' . server_switch_fields();
+        echo site_icon('server') . '<select name="s" aria-label="'.h(t('network_servers')).'" title="'.h(t('network_servers')).'" data-autosubmit data-apply="'.h(t('ml_apply')).'"><option value="all"'.(server_scope_param()==='all'?' selected':'').'>'.h(t('network_all')).'</option>';
         if (all_servers_view() && server_scope_param() !== 'all') echo '<option selected value="'.h(server_scope_param()).'">'.h(implode(' + ',array_column(selected_servers(),'name'))).'</option>';
         foreach ($servers as $id => $name) {
             echo '<option value="' . (int) $id . '"' . (!all_servers_view() && (int) $id === server_id() ? ' selected' : '') . '>' . h($name) . '</option>';
         }
         echo '</select><noscript><button>'.h(t('apply_servers')).'</button></noscript></form>';
     }
-    if ($userKeys) {
-        echo '<nav class="user-nav" aria-label="' . h(t('nav_user_menu')) . '">';
-        foreach ($userKeys as $key) echo $link($key, 'user-link user-' . $key);
-        echo '</nav>';
-    }
-    echo '<a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
-        .'<button type="button" class="menu-toggle'.(array_sum(array_column($counts,0)) ? ' has-news' : '').'" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
+    echo '<nav class="user-nav" aria-label="' . h(t('nav_user_menu')) . '">';
+    foreach (array_keys($person) as $key) echo $own($key, true);
+    echo '</nav><a class="compact-search" href="'.h(url(['p'=>'search'])).'" aria-label="'.h(t('search')).'">'.site_icon('search').'</a>'
+        .'<button type="button" class="menu-toggle'.(array_sum(array_column($person,2)) ? ' has-news' : '').'" aria-controls="main-menu" aria-expanded="false" aria-label="'.h(t('site_menu')).'">'.site_icon('menu').'</button>';
     echo '</div></div></div>';
-    // the second row: the pages of the site in groups (on a narrow screen: the menu's button opens it, with the account's links)
-    echo '<div class="top-nav"><div class="wrap"><nav class="menu" id="main-menu" aria-label="'.h(t('site_menu')).'">';
-    foreach ([['home','maps','maplist','allmaps','lists','climbers','recent'], ['players','weapons','seasons'], ['server','demo'], $userKeys] as $group) {
-        $links = array_values(array_intersect($group, array_keys($nav)));
-        if (!$links) continue;
-        echo '<span class="nav-group' . ($group === $userKeys ? ' nav-user' : '') . '">';
-        foreach ($links as $key) echo $link($key);
-        echo '</span>';
+    // the second row: the pages of the site in groups (on a narrow screen: the menu's button opens it, with the person's links)
+    echo '<div class="top-nav"><div class="wrap"><nav class="menu' . ($short ? ' short' : '') . '" id="main-menu" aria-label="'.h(t('site_menu')).'">';
+    $row = '';
+    if ($short) {
+        foreach (site_groups($pages) as $group => [$name, $in]) {
+            $first = (string) array_key_first($in);
+            if (count($in) === 1) {
+                echo '<span class="nav-group">' . $page($first, $pages[$first][0]) . '</span>';
+                continue;
+            }
+            // the entry leads to the first page of its group; the list of all of them opens under the pointer and the focus
+            // (style.css), and on the pages of the group it stands under the menu
+            $here = isset($in[$marked]);
+            echo '<span class="nav-group nav-drop"><a class="nav-top' . ($here ? ' on' : '') . '"' . ($here ? ' aria-current="true"' : '') . ' href="' . h(url(['p' => $first])) . '" data-nav-group="' . $group . '">'
+                . site_icon($group) . '<span class="nav-label">' . h($name) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></a><span class="nav-pages">';
+            foreach ($in as $key => $label) echo $page($key, $label);
+            echo '</span></span>';
+            if (!$here) continue;
+            foreach ($in as $key => $label) $row .= '<a class="tab' . ($key === $marked ? ' on' : '') . '"' . ($key === $marked ? ' aria-current="page"' : '') . ' href="' . h(url(['p' => $key])) . '">' . h($label) . '</a>';
+            $row = '<nav class="wrap nav-row" aria-label="' . h($name) . '"><div class="tabs">' . $row . '</div></nav>';
+        }
+    } else {
+        foreach ([0, 1, 2] as $group) {
+            $in = array_filter($pages, static fn(array $p): bool => $p[1] === $group);
+            if (!$in) continue;
+            echo '<span class="nav-group">';
+            foreach ($in as $key => [$label]) echo $page($key, $label);
+            echo '</span>';
+        }
     }
-    echo '</nav></div></div></header><main class="wrap" id="content" tabindex="-1">';
+    echo '<span class="nav-group nav-user">' . ($short ? '<span class="nav-head">' . h(t('menu_person')) . '</span>' : '');
+    foreach (array_keys($person) as $key) echo $own($key, false);
+    echo '</span></nav></div></div></header>' . $row . '<main class="wrap" id="content" tabindex="-1">';
+    // what came of a form; app.js puts it into the card the address leads to
     foreach (take_flash() as [$kind, $text]) {
-        echo '<div class="note ' . h($kind) . '">' . h($text) . '</div>';
+        echo '<div class="note flash-note ' . h($kind) . '" role="' . ($kind === 'bad' ? 'alert' : 'status') . '">' . h($text) . '</div>';
     }
     // Long public rankings and replay pages can now load alongside another tab in the same session.
     if (session_status() === PHP_SESSION_ACTIVE && !in_array(get_str('p'),['login','logout','admin','account'],true)) {
@@ -231,7 +193,9 @@ function page_foot(): void
     // the maps that came into and went out of the rotations, at most once a minute (lib/notify_events.php)
     if (function_exists('rotation_watch_later')) rotation_watch_later();
     $other = lang() === 'pl' ? 'en' : 'pl';
-    $q = get_str('p') === 'account' ? ['p'=>'account', 's'=>server_scope_param()] : $_GET;
+    // this page in the other language: its tab, its filters and where a sign-in leads, without what the sign-in itself brought
+    $q = array_filter($_GET, static fn($k): bool => !in_array($k, ['steam', 'state', 'sw'], true) && !str_starts_with((string) $k, 'openid'), ARRAY_FILTER_USE_KEY);
+    if (get_str('p') === 'account') $q = ['p'=>'account', 's'=>server_scope_param()] + $q;
     $q['lang'] = $other;
     // the frame of the panel's pages (admin_tabs: its menu at the left)
     if (!empty($GLOBALS['ZS_ADMIN_SHELL'])) echo '</div></div>';
@@ -241,7 +205,7 @@ function page_foot(): void
         .' · <a href="'.$repo.'">GitHub</a> · <a href="'.$repo.'/blob/HEAD/LICENSE">'.h(t('mit_license')).'</a></span>';
     echo '<span class="foot-links">' . (start_server() === null ? '' : '<a href="' . h(url(['p' => 'start'])) . '">' . h(t('start_title')) . '</a> &middot; ');
     // what the game servers and the website keep about the players (pages/privacy.php)
-    echo '<a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_privacy_title')) . '</a> &middot; <a href="'
+    echo '<a href="' . h(url(['p' => 'privacy'])) . '">' . h(t('af_privacy_title')) . '</a> &middot; <a rel="nofollow" hreflang="' . $other . '" lang="' . $other . '" href="'
         . h(base_path() . 'index.php?' . http_build_query($q)) . '">' . ($other === 'pl' ? 'Polski' : 'English') . '</a>';
     if (is_admin()) {
         echo ' &middot; ' . h(admin_name()) . ' <form method="post" action="' . h(url(['p' => 'logout'])) . '" class="inline">'
@@ -256,6 +220,28 @@ function page_error(int $code, string $text): void
     page_head(t('error'));
     echo '<section class="card"><h1>' . h(t('error')) . '</h1><p>' . h($text) . '</p></section>';
     page_foot();
+}
+
+// The database is away: the header of a signed-in person asks it for the account and the counts, and would fail on that again.
+// So this one page looks as a guest's does; the session is closed first, and its file keeps the sign-in.
+function page_db_down(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    unset($_SESSION['player'], $_SESSION['admin']);
+    page_error(503, t('db_down'));
+}
+
+// A page died: the page of an error in its place, or the one above when the database went away meanwhile.
+function page_failed(): void
+{
+    ob_start();
+    try {
+        page_error(500, t('failed'));
+    } catch (PDOException $e) {
+        ob_clean();
+        page_db_down();
+    }
+    ob_end_flush();
 }
 
 // 7.12.4: the group of buttons at the right end of a page's title row (secondary links of the page; app.js adds the
@@ -314,7 +300,7 @@ function replay_labels(): array
 {
     return [
         'play' => t('rp_play'), 'pause' => t('rp_pause'), 'follow' => t('rp_follow'), 'fit' => t('rp_fit'),
-        'speed' => t('rp_speed'), 'loading' => t('rp_loading'), 'nomap' => t('rp_nomap'), 'failed' => t('rp_failed'),
+        'speed' => t('rp_speed'), 'loading' => t('rp_loading'), 'nomap' => t('rp_nomap'), 'nomapOwn' => t('rp_nomap_own'), 'failed' => t('rp_failed'), 'absent' => t('rp_absent'),
         'raw' => t('rp_raw'), 'rawHelp'=>t('rp_raw_help'), 'zoom' => t('rp_zoom'), 'types' => t('rp_types'), 'edges' => t('rp_edges'),
         'full' => t('rp_full'), 'scenery' => t('rp_scenery'), 'pick' => t('rp_pick'), 'player' => t('rp_player'),
         'all' => t('rp_all'), 'download' => t('rp_download'), 'follow_this' => t('rp_follow_this'),

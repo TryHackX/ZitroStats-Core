@@ -70,7 +70,7 @@ function page_player(): void
     $marks = '';
     foreach (['tier', 'league'] as $k) {
         if (isset($v[$k]) && is_string($v[$k]) && $v[$k] !== '') {
-            $marks .= ' <span class="badge info">' . h($v[$k]) . '</span>';
+            $marks .= ' <span class="badge info">' . h(stat_fmt($k, $v[$k])) . '</span>';
         }
     }
     echo player_head(player_name_row('<h1>' . h($name) . ' <span class="dim">#' . $id . '</span>' . $marks . '</h1>', $sid, $id, (string) $name),
@@ -148,10 +148,11 @@ function player_uploads(int $sid, int $id): void
     if ($owner === null) return;
     // the member's maps on every server: the member is the same on each, like on the account page; the refused ones
     // are on that page only
-    [$packages, $counts] = uploads_of($owner, 0, 30, true);
+    [$packages, $counts, $more] = uploads_of($owner, 0, 30, true);
     if (!$packages) return;
     echo '<section class="card flush" id="uploads"><h2 class="pad">' . site_icon('upload') . h(t('up_title')) . ' <span class="dim">'
-        . fmt_num(array_sum($counts)) . '</span></h2>' . uploads_summary($counts) . uploads_table($packages, count(registered_servers()) > 1) . '</section>';
+        . fmt_num(array_sum($counts)) . '</span></h2>' . ($more ? '<p class="dim small pad-x">' . h(t('up_newest_only', fmt_num(count($packages)))) . '</p>' : '')
+        . uploads_summary($counts) . uploads_table($packages, count(registered_servers()) > 1) . '</section>';
 }
 
 // 7.5.0: the public lists of maps of the profile's member on this server (lib/lists.php), the most pinned first,
@@ -182,7 +183,7 @@ function player_head(string $title, string $presence, string $rating): string
 function player_name_row(string $h1, int $sid, int $id, string $name): string
 {
     // 7.6.0: beside it the friendship, the message and the block (lib/people.php)
-    $follow = follow_button($sid, $id, $name) . people_profile_buttons($sid, $id);
+    $follow = follow_button($sid, $id, $name) . people_profile_buttons($sid, $id) . panel_antifake_button($sid, $id);
     // 7.12.4: the group of buttons of the title row at its end (app.js puts the switch of the seconds there)
     return $follow === '' ? page_title($h1) : '<div class="player-name-row">' . $h1 . $follow . head_tools() . '</div>';
 }
@@ -567,8 +568,8 @@ function player_stats(array $v, array $j, array $hide = [], int $id = 0): void
                 }
                 echo '<section class="card"><h2>' . h(t($title)) . '</h2><div class="scroll"><table class="list"><tbody>';
                 foreach ($list as $x) {
-                    $id = (int) ($x['id'] ?? 0);
-                    echo '<tr><td>' . player_link($id, $names[$id] ?? null) . '</td><td class="r mono">' . fmt_num($x['kills'] ?? 0) . '</td></tr>';
+                    $other = (int) ($x['id'] ?? 0);
+                    echo '<tr><td>' . player_link($other, $names[$other] ?? null) . '</td><td class="r mono">' . fmt_num($x['kills'] ?? 0) . '</td></tr>';
                 }
                 echo '</tbody></table></div></section>';
             }
@@ -681,8 +682,9 @@ function player_stats(array $v, array $j, array $hide = [], int $id = 0): void
     player_achievement_cards($j);
 }
 
-// 7.9.0: the names of a profile's record (data.names) on the card of the profile and on the page of every name
+// the names of a profile's record (data.names) on the card of the profile and on the page of every name
 const PROFILE_NAMES_CARD = 10;
+const PROFILE_NAMES_MAX = 30;       // the library sends no more, the ones used longest (NAMES_MAX in zs_export.pas)
 const PROFILE_NAMES_PAGE = 25;
 const PLAYER_NAME_COLUMNS = ['name' => 'name', 'time' => 'time', 'joins' => 'joins', 'first' => 'first', 'last' => 'last'];
 
@@ -731,7 +733,13 @@ function player_names_table(array $rows, bool $noActivity, ?array $sort = null):
     return $html . '</tbody></table></div>';
 }
 
-// the card of the profile: the PROFILE_NAMES_CARD names played most, and a link to every name when there are more
+// what the names are called: "every" only where none can be missing
+function player_names_words(int $total): string
+{
+    return $total >= PROFILE_NAMES_MAX ? t('names_most', fmt_num($total)) : t('names_all', fmt_num($total));
+}
+
+// the card of the profile: the PROFILE_NAMES_CARD names played most, and a link to the others when there are more
 function player_names_card(array $names, bool $noActivity, int $sid, int $id): void
 {
     $rows = player_names_rows($names);
@@ -741,7 +749,7 @@ function player_names_card(array $names, bool $noActivity, int $sid, int $id): v
     echo '<section class="card flush" id="names"><h2 class="pad">' . site_icon('players') . h(t('names_title')) . ' <span class="dim">('
         . fmt_num($total) . ')</span></h2>' . player_names_table($rows, $noActivity)
         . ($total > count($rows) && $id > 0 ? '<p class="small ml-more pad"><a href="' . h(url(['s' => $sid, 'p' => 'player', 'id' => $id, 'list' => 'names']))
-            . '">' . h(t('names_all', fmt_num($total))) . '</a></p>' : '')
+            . '">' . h(player_names_words($total)) . '</a></p>' : '')
         . '</section>';
 }
 
@@ -766,7 +774,7 @@ function player_names_page(int $sid, int $id, string $name, ?array $p): void
     $params = ['s' => $sid, 'p' => 'player', 'id' => $id, 'list' => 'names'];
     $rows = array_values(ordered_records($rows, $order ?: player_names_default_order($noActivity), $columns));
     [$offset, $pages, $page] = paging(count($rows), get_int('page'), PROFILE_NAMES_PAGE);
-    echo '<section class="card flush" id="names"><h2 class="pad">' . h(t('names_title')) . ' <span class="dim">(' . fmt_num(count($rows)) . ')</span></h2>'
+    echo '<section class="card flush" id="names"><h2 class="pad">' . h(player_names_words(count($rows))) . '</h2>'
         . player_names_table(array_slice($rows, $offset, PROFILE_NAMES_PAGE), $noActivity, [$order, $params])
         . pager($page, $pages, $params + ($order ? ['order' => order_param($order)] : []), 'names') . '</section>';
     page_foot();
@@ -843,9 +851,13 @@ function player_climb_maps(int $id, string $name): void
     foreach ($base + ['view' => 'maps'] as $key => $value) {
         echo '<input type="hidden" name="' . h($key) . '" value="' . h($value) . '">';
     }
-    echo '<label>' . h(t('mode')) . ' <select name="mode">';
-    foreach (MODES as $m) echo '<option value="' . h($m) . '"' . ($mode === $m ? ' selected' : '') . '>' . h(mode_name($m)) . '</option>';
-    echo '</select></label> <label>' . h(t('compare_player_id')) . ' <input name="other" type="number" min="1" value="'
+    $modes = modes_used(server_id(), $mode);
+    if (count($modes) > 1) {
+        echo '<label>' . h(t('mode')) . ' <select name="mode">';
+        foreach ($modes as $m) echo '<option value="' . h($m) . '"' . ($mode === $m ? ' selected' : '') . '>' . h(mode_name($m)) . '</option>';
+        echo '</select></label> ';
+    }
+    echo '<label>' . h(t('compare_player_id')) . ' <input name="other" type="number" min="1" value="'
         . ($other > 0 ? $other : '') . '"></label> <button>' . h(t('show_maps')) . '</button></form>';
     if ($view !== 'maps') {
         echo '</details>';
@@ -863,7 +875,7 @@ function player_climb_maps(int $id, string $name): void
         $select = 'a.map_name, a.approved_ticks own_ticks, b.approved_ticks other_ticks';
         $heading = t('common_pb');
     } else {
-        $from = ' FROM ' . climb_maps_sql() . " m WHERE m.server_id = ? AND (m.kind = 'coop') = ?"
+        $from = ' FROM ' . climb_maps_sql() . " m WHERE m.server_id = ? AND m.kind <> 'broken' AND (m.kind = 'coop') = ?"
             . ' AND NOT EXISTS (SELECT 1 FROM zs_climb_times a WHERE a.server_id = m.server_id AND a.map_name = m.map_name'
             . ' AND a.account_id = ? AND a.climb_mode = ? AND a.approved_ticks > 0)';
         $args = [server_id(), (int) ($mode === 'coop'), $id, $mode];
@@ -921,31 +933,46 @@ function player_climb_progress(int $sid, int $id): void
     echo '</div></section>';
 }
 
-// a player's climb: the points by mode and the records, every time (a click on a column's head sorts the
-// table) and the last runs
-// the maps of the server this player has not finished in any mode, the most played first (no coop maps, which
-// need a team, nor broken ones): the same choice as !randomuncaped in the game
+// The maps this player has not finished in any mode, the most played first: those of the rotation, which !randomuncaped
+// in the game picks from, or without a known rotation those somebody climbed on. Broken maps stay out, and so do maps for
+// a team (coop).
+function player_climb_left(int $sid, int $id): array
+{
+    $key = static fn(array $r): string => mb_strtolower((string) $r['map_name'], 'UTF-8');
+    $done = array_map($key, rows('SELECT DISTINCT map_name FROM zs_climb_times WHERE server_id = ? AND account_id = ? AND best_ticks > 0', [$sid, $id]));
+    $maps = [];
+    foreach (rows('SELECT map_name, kind, tier_used, runs, finishes, pure_finishers FROM zs_climb_maps WHERE server_id = ?', [$sid]) as $m) $maps[$key($m)] = $m;
+    if ($rotation = rotation_index($sid)['maps']) {
+        $maps = array_intersect_key($maps, $rotation);
+        // the game writes a map down at its first run
+        foreach (array_diff_key($rotation, $maps) as $k => [$name]) {
+            $maps[$k] = ['map_name' => $name, 'kind' => '', 'tier_used' => 0, 'runs' => 0, 'finishes' => 0, 'pure_finishers' => 0];
+        }
+    }
+    $maps = array_filter(array_diff_key($maps, array_flip($done)), static fn(array $m): bool => !in_array($m['kind'], ['coop', 'broken'], true));
+    usort($maps, static fn(array $a, array $b): int => [$b['runs'], $b['pure_finishers'], $a['map_name']] <=> [$a['runs'], $a['pure_finishers'], $b['map_name']]);
+    return $maps;
+}
+
 function player_climb_todo(int $sid, int $id): void
 {
-    $from = ' FROM ' . climb_maps_sql() . " cm WHERE cm.server_id = ? AND cm.kind NOT IN ('coop', 'broken') AND NOT EXISTS "
-        . '(SELECT 1 FROM zs_climb_times t WHERE t.server_id = cm.server_id AND t.map_name = cm.map_name AND t.account_id = ? AND t.best_ticks > 0)';
-    $left = (int) val('SELECT COUNT(*)' . $from, [$sid, $id]);
-    $maps = $left > 0 ? rows('SELECT cm.map_name, cm.tier_used, cm.runs, cm.finishes' . $from
-        . ' ORDER BY cm.runs DESC, cm.pure_finishers DESC, cm.map_name LIMIT 12', [$sid, $id]) : [];
+    $maps = player_climb_left($sid, $id);
     echo '<section id="climb-todo" class="card"><h2>' . site_icon('maps') . h(t('climb_todo')) . '</h2>';
     if (!$maps) {
-        echo '<p class="dim">' . h(t('climb_todo_done')) . '</p></section>';
+        echo '<p class="dim">' . h(t(rotation_index($sid)['maps'] ? 'climb_todo_done' : 'climb_todo_done_all')) . '</p></section>';
         return;
     }
-    echo '<p class="dim">' . h(t('climb_todo_n', $left)) . '</p><ul class="todo-maps">';
-    foreach ($maps as $m) {
+    echo '<p class="dim">' . h(t('climb_todo_n', count($maps))) . '</p><ul class="todo-maps">';
+    foreach (array_slice($maps, 0, 12) as $m) {
         $tier = (int) $m['tier_used'];
-        echo '<li>' . map_link($m['map_name']) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> <small class="dim" title="'
-            . h(climb_attempt_hint()) . '">' . h(t('finish_share')) . ' ' . climb_finish_share($m['finishes'], $m['runs']) . '</small></li>';
+        echo '<li>' . map_link($m['map_name']) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span>' . ((int) $m['runs'] > 0
+            ? ' <small class="dim" title="' . h(climb_attempt_hint()) . '">' . h(t('finish_share')) . ' ' . climb_finish_share($m['finishes'], $m['runs']) . '</small>' : '') . '</li>';
     }
     echo '</ul><p class="small dim">' . h(t('climb_todo_hint')) . '</p></section>';
 }
 
+// a player's climb: the points by mode and the records, every time (a click on a column's head sorts the
+// table) and the last runs
 function player_climb(int $id, array $lead = []): void
 {
     $sid = server_id();

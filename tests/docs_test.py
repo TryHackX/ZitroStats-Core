@@ -1,5 +1,6 @@
 """The documents against the program: README.md names every command of the game with all its names
-(the table of source_dll/zs_help.pas), and the links between the documents lead somewhere."""
+(the table of source_dll/zs_help.pas), the links between the documents lead somewhere, and every
+place that says which engines write the website's tables names all of them."""
 import re
 import unittest
 from pathlib import Path
@@ -74,6 +75,19 @@ class DocsTest(unittest.TestCase):
                 if not target.exists() or mark and mark not in anchors(target.read_text(encoding='utf-8')):
                     lost.append('%s: %s' % (page.relative_to(ROOT).as_posix(), link))
         self.assertEqual(lost, [], 'links to nothing: ' + ', '.join(lost))
+
+    def test_the_engines_that_write_for_the_website(self):
+        # mirror, and with WebsiteTables = 1 both others (source_dll/zs_config.pas, C.MySQLEnabled)
+        said, short = 0, []
+        for page in [ROOT / name for name in ('README.md', 'STATISTICS.md', 'REQUIREMENTS.md', 'settings.example.ini', 'website/README.md',
+                                              'website/config.sample.php')] + sorted((ROOT / 'website/lib').glob('lang*.php')):
+            text = re.sub(r'[`;/\s]+', ' ', page.read_text(encoding='utf-8'))
+            for sentence in re.findall(r'mirror\W+(?:or |and |albo )?(?:Engine = )?mysql\b.{0,60}?(?:with|z) WebsiteTables', text):
+                said += 1
+                if 'mysql-primary' not in sentence:
+                    short.append('%s: %s' % (page.relative_to(ROOT).as_posix(), sentence))
+        self.assertGreater(said, 9, 'the sentences were not found')
+        self.assertEqual(short, [], 'mysql-primary is missing: ' + ', '.join(short))
 
 
 if __name__ == '__main__':

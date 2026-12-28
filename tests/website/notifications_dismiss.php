@@ -203,11 +203,7 @@ $one = maps_in(mine('dd'));
 $two = maps_in(mine('dd', '', 2));
 check(count($one) === 20 && $one[0] === 'map124' && $one[19] === 'map105' && $two === ['map104', 'map103', 'map102', 'map101', 'map100'], '25 requests: 20 on the first page, newest first, 5 on the second');
 check(MY_REQUESTS_PER_PAGE === 20 && MY_REQUESTS_STATES === ['open', 'approved', 'rejected', 'failed'], 'the page and the states');
-// the menus: the account's frame and the menu of the site lead to the page; index.php knows it
-$account = (string) file_get_contents(__DIR__ . '/../../website/pages/account.php');
-$layout = (string) file_get_contents(__DIR__ . '/../../website/lib/layout.php');
+// index.php knows the page (menu_groups.php and account_notify.php: the menus lead to it)
 $index = (string) file_get_contents(__DIR__ . '/../../website/index.php');
-check(str_contains($account, "h(url(['p'=>'requests']))") && str_contains($account, "requests_mine_any((string) \$viewer['owner'])"), 'the account\'s menu has My requests beside Notifications');
-check(str_contains($layout, "[t('req_mine'), url(['p'=>'requests'])]") && str_contains($index, "'requests' => 'my-requests.php'") && str_contains($index, "'notifications','requests',"),
-    'the site\'s menu without notifications, the route, the view of all servers');
+check(str_contains($index, "'requests' => 'my-requests.php'") && str_contains($index, "'notifications','requests',"), 'the route, the view of all servers');
 echo "Notifications dismiss OK\n";

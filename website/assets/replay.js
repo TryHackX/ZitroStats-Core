@@ -648,7 +648,8 @@
 
   // ---------------- the soldier (gostek) ----------------
 
-  // the animations the legs and the body take (Anims.pas): file, ticks a frame, loops
+  // the animations the legs and the body take (Anims.pas): file, ticks a frame, loops. The files: REPLAY_ANIMS of
+  // lib/assets.php too
   var ANIMS = {
     stand: ['stoi', 3, true], run: ['biega', 1, true], runback: ['biegatyl', 1, true], jump: ['skok', 1, false],
     jumpside: ['skokwbok', 1, false], fall: ['spada', 1, false], crouch: ['kuca', 1, false], crouchrun: ['kucaidzie', 2, true],
@@ -827,15 +828,16 @@
 
   Gostek.prototype.load = function () {
     var self = this, jobs = [];
-    Object.keys(ANIMS).forEach(function (k) {
-      jobs.push(fetch(self.base + '&kind=anim&name=' + ANIMS[k][0] + '.poa').then(function (r) {
-        if (!r.ok) throw new Error('anim ' + k);
-        return r.text();
-      }).then(function (t) {
-        var frames = parsePoa(t);
-        if (frames.length) self.anims[k] = { frames: frames, speed: ANIMS[k][1], loop: ANIMS[k][2] };
-      }).catch(function () { /* an animation the game folder does not have */ }));
-    });
+    // every animation in one answer: {file name: its text}, without those the game folder does not have
+    jobs.push(fetch(self.base + '&kind=anims').then(function (r) {
+      if (!r.ok) throw new Error('anims');
+      return r.json();
+    }).then(function (files) {
+      Object.keys(ANIMS).forEach(function (k) {
+        var text = files[ANIMS[k][0]];
+        if (text) self.anims[k] = { frames: parsePoa(text), speed: ANIMS[k][1], loop: ANIMS[k][2] };
+      });
+    }).catch(function () { /* the runner is then a dot */ }));
     var names = {};
     PARTS.forEach(function (p) { names[p.img] = 1; names[p.img + '2'] = 1; if (p.jet) { names[p.jet] = 1; names[p.jet + '2'] = 1; } });
     Object.keys(names).forEach(function (n) {
@@ -1545,11 +1547,18 @@
     if (this.loading) this.interrupted = true;
     this.loads.abort();
     this.loads = newLoads();
+    // the demo of a run that already plays is forgotten too: joinWorld reads it from the beginning
+    this.tracks.forEach(function (tr) { if (tr.meta.worldDemo && !tr.world) tr.meta.worldJob = tr.meta.worldLoading = null; });
   };
 
-  Viewer.prototype.say = function (text) {
+  // ms: how long it stays; without it until the next message
+  var SAY_MS = 5000;
+  Viewer.prototype.say = function (text, ms) {
+    var self = this;
+    clearTimeout(this.sayTimer);
     this.msg.textContent = text || '';
     this.msg.style.display = text ? '' : 'none';
+    if (text && ms) this.sayTimer = setTimeout(function () { self.say(''); }, ms);
   };
 
   Viewer.prototype.load = function () {
@@ -1577,9 +1586,9 @@
       self.tracks = res.slice(1, 1 + self.meta.length).filter(Boolean);
       if (self.meta.length && !res[1]) { self.say(self.L.failed); return; }
       if (!mapOk && !self.tracks.length) { self.say(self.L.nomap); return; }
-      self.tracks.forEach(function (tr) { self.prepare(tr); });
-      self.say(mapOk ? '' : self.L.nomap);
-      if (!mapOk) setTimeout(function () { self.say(''); }, 4000);
+      self.absent = self.meta.filter(function (m, i) { return !res[1 + i]; }).map(runLabel);
+      self.tracks.forEach(function (tr) { self.prepare(tr); self.joinWorld(tr); });
+      self.say(mapOk ? '' : self.L.nomap, SAY_MS);
       self.len = self.tracks.reduce(function (a, tr) { return Math.max(a, tr.len); }, 0);
       self.ui();
       self.resize();
@@ -1592,6 +1601,9 @@
       self.say(self.L.failed);
     });
   };
+
+  // a run in a message, as the legend names it
+  function runLabel(meta) { return meta.label || '#' + meta.run; }
 
   // ---------------- a demo ----------------
 
@@ -1642,6 +1654,7 @@
         .then(function (list) {
           if (!list[0]) throw new Error('primary run demo unavailable');
           self.demos = [];
+          self.absent = self.demoList.filter(function (m, i) { return !list[i]; }).map(runLabel);
           list.forEach(function (d, i) { if (d) self.demos.push({ demo: d, sum: window.ZsDemo.summary(d), meta: self.demoList[i] }); });
           return self.demos[0].demo;
         });
@@ -1669,7 +1682,7 @@
       }
       self.choosePlayers(self.demoPlayer);
       if (!self.tracks.length) { self.say(self.L.failed); return; }
-      self.say(mapOk ? '' : self.L.nomap);
+      self.say(mapOk ? '' : self.demoPick ? self.L.nomapOwn : self.L.nomap, SAY_MS);
       self.ui();
       self.resize();
       self.fit();
@@ -2007,7 +2020,8 @@
     return meta.worldJob;
   };
 
-  // signal (optional): the viewer's downloads, for the run's demo (loadRunWorld)
+  // The recording of a run. Its demo starts to load beside it, and the replay does not wait for it (joinWorld).
+  // signal (optional): the viewer's downloads, for that demo
   Viewer.prototype.fetchTrack = function (m, signal) {
     var self = this;
     var url = m.url + (this.raw ? '&raw=1' : '');
@@ -2023,18 +2037,36 @@
         // CutRunDemo clips to the last tape frame, including when the official
         // finish time and the recorded movement span differ.
         tr.worldClock = {map:d.map, start_tick:d.start_tick, ticks:tr.len};
-        return self.loadRunWorld(m, tr.worldClock, signal).then(function (world) {
-          tr.world = world;
-          return tr;
-        });
+        self.loadRunWorld(m, tr.worldClock, signal);
       }
       return tr;
     }).catch(function () { return null; });
   };
 
+  // The demo of a run gives the grenades, kits, flags and shots. They come into a replay that already plays.
+  Viewer.prototype.joinWorld = function (tr) {
+    var self = this, meta = tr.meta;
+    if (!meta.worldDemo || tr.world || meta.worldLoading) return;
+    var job = meta.worldLoading = this.loadRunWorld(meta, tr.worldClock, this.loadSignal());
+    job.then(function (world) {
+      // stopped meanwhile (stopLoads)
+      if (meta.worldLoading !== job) return;
+      meta.worldLoading = null;
+      // the switch of the recorded positions may have put another track in its place
+      var current = self.tracks.find(function (item) { return item.meta === meta; });
+      if (world && current) {
+        current.world = world;
+        self.prepare(current);
+        self.invalidate();
+      }
+      self.updateWorldNotice();
+    });
+  };
+
+  // the line under the viewer: the runs that did not load, and those whose demo is missing or still on its way
   Viewer.prototype.updateWorldNotice = function () {
-    var self = this;
-    // 7.8.1: the review's note of a server demo on its way (lib/run_review.php) goes once the demo is in
+    var self = this, absent = this.absent || [];
+    // the review's note of a server demo on its way (lib/run_review.php) goes once the demo is in
     if (typeof document !== 'undefined' && document.querySelectorAll) {
       this.tracks.forEach(function (tr) {
         var id = Number(tr.meta.run);
@@ -2043,9 +2075,11 @@
         }
       });
     }
-    var missing = this.tracks.filter(function (tr) { return tr.meta.run && !tr.world; });
-    if (!missing.length) {
+    // nothing is said about a demo that loads for the first time
+    var missing = this.tracks.filter(function (tr) { return tr.meta.run && !tr.world && (!tr.meta.worldLoading || tr.meta.waitingForDemo); });
+    if (!missing.length && !absent.length) {
       if (this.worldNotice) this.worldNotice.remove();
+      this.worldNotice = null;
       return;
     }
     if (!this.worldNotice) {
@@ -2053,12 +2087,13 @@
       this.worldNotice.setAttribute('role','status');
       this.box.after(this.worldNotice);
     }
-    var status = missing.map(function (tr) {
+    var status = (absent.length ? [this.L.absent + ' ' + absent.join(', ') + '.'] : []).concat(missing.map(function (tr) {
       return '#' + tr.meta.run + ' — ' + (tr.meta.waitingForDemo ? self.L.worldPending : self.L.worldUnavailable);
-    }).join(' ');
+    })).join(' ');
     if (this.worldNotice.textContent !== status) this.worldNotice.textContent = status;
-    var pending = missing.filter(function (tr) { return tr.meta.waitingForDemo; });
-    if (!pending.length) return;
+    function waiting() { return self.tracks.filter(function (tr) { return tr.meta.run && !tr.world && tr.meta.waitingForDemo && !tr.meta.worldLoading; }); }
+    var pending = waiting();
+    if (!pending.length || this.worldTimer) return;
     // 20 s, then twice as long each time up to 5 minutes; after an hour the demo is taken as lost
     this.worldSince = this.worldSince || Date.now();
     if (Date.now() - this.worldSince > 3600000) {
@@ -2067,19 +2102,11 @@
       return;
     }
     this.worldWait = Math.min(300000, this.worldWait ? this.worldWait * 2 : 20000);
-    setTimeout(async function () {
+    this.worldTimer = setTimeout(function () {
+      self.worldTimer = 0;
       if (!self.box.isConnected) return;
-      if (!document.hidden) {
-        await Promise.all(pending.map(async function (tr) {
-          tr.meta.worldJob = null;
-          var world = await self.loadRunWorld(tr.meta, tr.worldClock, self.loadSignal());
-          // The raw-position toggle can replace the track while this request is running.
-          var current = self.tracks.find(function (item) { return item.meta === tr.meta; });
-          if (world && current) { current.world = world; self.prepare(current); }
-        }));
-        self.invalidate();
-      }
-      self.updateWorldNotice();
+      if (document.hidden) { self.updateWorldNotice(); return; }
+      waiting().forEach(function (tr) { tr.meta.worldJob = null; self.joinWorld(tr); });
     }, this.worldWait);
   };
 
@@ -2295,11 +2322,13 @@
           if (!list.every(Boolean)) {
             self.raw = !self.raw;
             setOn(btnRaw, self.raw);
-            self.say(L.failed);
+            self.say(L.failed, SAY_MS);
             return;
           }
-          list.forEach(function (tr) { self.prepare(tr); });
+          self.say('');
+          var was = self.tracks;
           self.tracks = list;
+          list.forEach(function (tr, i) { tr.world = was[i].world; self.prepare(tr); self.joinWorld(tr); });
           self.invalidate();
         });
       });
@@ -2473,8 +2502,7 @@
           setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
         }).catch(function (err) {
           console.error(err);
-          self.say(L.failed);
-          setTimeout(function () { self.say(''); }, 4000);
+          self.say(L.failed, SAY_MS);
         }).then(function () { cutButton.disabled = false; });
       });
       bar.appendChild(cutButton);
@@ -4377,7 +4405,10 @@
     window.addEventListener('pageshow', function (e) {
       if (!e.persisted) return;
       document.querySelectorAll('.replay').forEach(function (b) {
-        if (b.zsViewer && b.zsViewer.interrupted) restartViewer(b, b.zsViewer);
+        var v = b.zsViewer;
+        if (!v) return;
+        if (v.interrupted) restartViewer(b, v);
+        else v.tracks.forEach(function (tr) { v.joinWorld(tr); });
       });
     });
     // a demo file of the visitor into its viewer (read in the browser, sent nowhere); another file, a new viewer
@@ -4436,12 +4467,7 @@
     import(new URL(url, document.baseURI).href).then(function (controls) {
       Viewer.prototype.bind = controls.bindReplayControls;
       start();
-    }).catch(function () {
-      document.querySelectorAll('.replay').forEach(function (el) {
-        var msg = el.querySelector('.rp-msg');
-        if (msg) msg.textContent = JSON.parse(el.dataset.labels || '{}').failed || 'The replay could not be loaded.';
-      });
-    });
+    }).catch(function () { document.dispatchEvent(new CustomEvent('zs-replay-failed')); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadControls); else loadControls();
 })();

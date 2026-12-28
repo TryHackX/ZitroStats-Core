@@ -369,7 +369,7 @@ function rotation_add_map(int $sid, string $name, array $actor, int $request = 0
     $id = $request > 0 ? request_job_id($sid, $request) : null;
     if ($id === null || !rotation_job_known($dir, $id)) {
         $id = rotation_queue($dir, $job, $id);
-        $entry = rotation_log_entry($dir, $catalog, $job);
+        $entry = rotation_log_entry($dir, $catalog, $job) + ['job'=>$id];
         if ($actor[0] !== 'admin') $entry['who'] = $actor[2] . ' (mod)';
         if ($request > 0) $entry += ['request'=>$request, 'votes'=>$votes];
         rotation_log($sid, $entry);
@@ -399,7 +399,7 @@ function rotation_remove_map(int $sid, string $name, array $actor, int $request,
     if (!rotation_job_known($dir, $id)) {
         $job = ['action'=>'remove', 'revision'=>(string) $catalog['revision'], 'name'=>$name, 'not_before'=>time() + ROTATION_UNDO_SECONDS];
         $id = rotation_queue($dir, $job, $id);
-        $entry = rotation_log_entry($dir, $catalog, $job) + ['request'=>$request, 'votes'=>$votes];
+        $entry = rotation_log_entry($dir, $catalog, $job) + ['job'=>$id, 'request'=>$request, 'votes'=>$votes];
         if ($actor[0] !== 'admin') $entry['who'] = $actor[2] . ' (mod)';
         rotation_log($sid, $entry);
     }
@@ -660,7 +660,7 @@ function request_form(int $sid, string $kind, string $name, int $votes, string $
 // ---------------- notifications ----------------
 
 // one notification for each of $owners (hex); inside the caller's transaction or alone. 7.8.0: only to the owners who
-// receive its type (lib/notify_prefs.php: Account -> Privacy -> Notifications)
+// receive its type (lib/notify_prefs.php: Account -> Notifications and e-mail)
 function notify(array $owners, string $kind, int $sid, string $target, string $detail = ''): void
 {
     if (!notifications_ready() || !$owners) return;
@@ -811,7 +811,7 @@ function notify_tone(string $kind): string
     // 7.8.0: a rating, a favourite or a map put on a list is good news; a map out of the rotation a warning; a package
     // removed bad news
     if (str_starts_with($kind, 'req_ok') || str_starts_with($kind, 'unblock') || str_starts_with($kind, 'rate_') || str_starts_with($kind, 'fav_')
-        || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok', 'cmt_approved', 'fr_accepted', 'crep_removed', 'crep_handled', 'list_add',
+        || in_array($kind, ['mod_restore', 'mod_approve', 'list_show', 'run_ok', 'cmt_approved', 'cmt_restored', 'fr_accepted', 'crep_removed', 'crep_handled', 'list_add',
         'rot_added'], true)) return 'ok';
     if (str_starts_with($kind, 'req_failed') || in_array($kind, ['cmt_edited', 'rot_removed'], true)) return 'warn';
     if (str_starts_with($kind, 'req_no') || str_starts_with($kind, 'block_') || in_array($kind, ['mod_hide', 'list_hide', 'run_no', 'cmt_removed', 'warn', 'pm_removed',

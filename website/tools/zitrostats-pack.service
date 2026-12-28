@@ -1,4 +1,4 @@
-# ZitroStats archive server (tools/pack_server.py): sends the archives of the tab All maps in place of PHP.
+# ZitroStats archive server (tools/pack_server.py): sends the archives of All maps and of the rotations in place of PHP.
 #
 # install.py web --pack-server fills this in for its site. Otherwise set the user of the website's PHP (it reads
 # the map folders and data_dir, and writes the daily count there), the path of the website and its data_dir, then:

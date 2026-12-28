@@ -242,6 +242,8 @@ function stat_fmt(string $key, $v): string
         return '-';
     }
     if ($key === 'rank_pos' && (int) $v <= 0) return '–';
+    // the library writes the matches before the first league in English (LeagueLabel in zs_engine.pas)
+    if ($key === 'league' && preg_match('~^Placement (\d+)/(\d+)$~', (string) $v, $m)) return t('league_placement', $m[1], $m[2]);
     switch (STAT_DEFS[$key][2] ?? 'n') {
         case 'n':
             return fmt_num(round((float) $v));
@@ -266,15 +268,23 @@ function stat_fmt(string $key, $v): string
     }
 }
 
+// the figures a list may be ordered by: a league or a title is a text, in the order of its letters it says nothing
+function stat_sorts(array $cols): array
+{
+    return array_values(array_filter($cols, static fn(string $k): bool => STAT_DEFS[$k][2] !== 'text'));
+}
+
 // one page of the list: [rows, total, offset, pages, page]; a row has id, sid (its server), name and the
-// figures $cols. $all: every server's players added up (by the SteamID, else each account apart)
-function stats_list(array $cols, string $sort, bool $asc, string $find, bool $all, int $sid, int $page, array $stack = []): array
+// figures $cols, and on one server its place in the game's ranking (0: hidden there after a long absence). $all: every
+// server's players added up (by the SteamID, else each account apart). $fought: on one server, only those with a kill or
+// a death
+function stats_list(array $cols, string $sort, bool $asc, string $find, bool $all, int $sid, int $page, array $stack = [], bool $fought = false): array
 {
     $sel = [];
     foreach ($cols as $k) {
         $sel[] = ($all ? stat_sql_all($k) : stat_sql($k)) . ' AS `' . $k . '`';
     }
-    $where = stats_scope($all);
+    $where = stats_scope($all) . ($fought ? ' AND (p.kills > 0 OR p.deaths > 0)' : '');
     $args = $all ? [] : [$sid];
     $having = '';
     if ($find !== '') {
@@ -300,6 +310,9 @@ function stats_list(array $cols, string $sort, bool $asc, string $find, bool $al
         $order[] = "($by IS NULL)";
         $order[] = $by . ($dir === 'asc' ? ' ASC' : ' DESC');
     }
+    $ranked = !$all && has_column('zs_players', 'rank_pos');
+    // by points alone: the order of the game's own ranking
+    if ($ranked && ($stack ?: [$sort => $asc ? 'asc' : 'desc']) === ['points' => 'desc']) $order = ['(p.rank_pos = 0)', 'p.rank_pos'];
     $key = $all ? stats_account_key() : '';
     $count = $all ? "COUNT(DISTINCT $key)" : 'COUNT(*)';
     $countQuery = $having === '' ? "SELECT $count FROM zs_players p WHERE $where"
@@ -318,7 +331,7 @@ function stats_list(array $cols, string $sort, bool $asc, string $find, bool $al
         }
         unset($r);
     } else {
-        $rows = rows('SELECT p.profile_id id, p.server_id sid, p.name, ' . implode(', ', $sel) . " FROM zs_players p WHERE $where ORDER BY "
+        $rows = rows('SELECT p.profile_id id, p.server_id sid, p.name, ' . ($ranked ? 'p.rank_pos place, ' : '') . implode(', ', $sel) . " FROM zs_players p WHERE $where ORDER BY "
             . implode(', ', $order) . ', p.points DESC, p.profile_id LIMIT ?, ?', array_merge($args, [$off, $per]));
     }
     return [$rows, $total, $off, $pages, $page];

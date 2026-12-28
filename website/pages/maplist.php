@@ -4,9 +4,10 @@ require_once __DIR__.'/map-packages.php';
 // 7.12.4: list_search() of the other lists
 require_once __DIR__.'/public.php';
 
-// Copy compressed members from the worker's immutable ZIP. The response needs
-// memory for one compressed image and the central directory, even on a large map.
-function download_rotation_map(int $sid,string $dir,string $map): void
+// One map of the rotation from the game folder. Where the website does not see that folder its members are copied, still
+// compressed, out of the archive of the game host (rotation_archive): the response needs memory for one of them and the
+// central directory, even on a large map.
+function download_rotation_map(int $sid,string $map): void
 {
     $catalog=rotation_catalog($sid);
     $row=null;
@@ -14,9 +15,11 @@ function download_rotation_map(int $sid,string $dir,string $map): void
         if ($candidate['name']===$map) { $row=$candidate; break; }
     }
     if (!$row || empty($row['members'])) { page_error(404,t('not_found')); return; }
+    if ($files=rotation_map_files($sid,$row)) { map_zip_send($sid,$map,$files[0],array_merge($row['missing'] ?? [],$files[1])); return; }
+    if (!($archive=rotation_archive($sid))) { page_error(404,t('not_found')); return; }
     if (!class_exists('ZipArchive')) { page_error(503,rot_label('The PHP ZIP extension is required.','Pobranie mapy wymaga rozszerzenia PHP ZIP.')); return; }
     $zip=new ZipArchive();
-    if ($zip->open($dir.'/rotation.zip',ZipArchive::RDONLY)!==true) { page_error(503,t('not_found')); return; }
+    if ($zip->open($archive,ZipArchive::RDONLY)!==true) { page_error(503,t('not_found')); return; }
     try {
         if (!$catalog['archive_id'] || $zip->getArchiveComment()!==$catalog['archive_id']) {
             page_error(503,rot_label('Rotation is being updated. Please retry.','Maplista jest aktualizowana. Spróbuj ponownie.')); return;
@@ -65,6 +68,43 @@ function download_rotation_map(int $sid,string $dir,string $map): void
     } finally { $zip->close(); }
 }
 
+// The whole rotation as one ZIP, made of the files of the game folder while it is sent (lib/rotation.php
+// rotation_pack_files); where the website does not see them, the archive of the game host.
+function download_rotation(int $sid): void
+{
+    $layout=rotation_pack_layout($sid);
+    $archive=$layout===null ? rotation_archive($sid) : null;
+    if ($layout===null && $archive===null) {
+        if (rotation_pack_state($sid)['fresh']) { page_error(404,t('not_found')); return; }
+        rotation_pack_refresh_later($sid);
+        header('Retry-After: 120');
+        page_error(503,t('allmaps_pack_wait'));
+        return;
+    }
+    // the archive server sends it (tools/pack_server.py, by the same limits); PHP does while that server is down
+    if ($layout!==null && allmaps_pack_server()!=='' && allmaps_pack_server_up()) {
+        header('Cache-Control: private, no-store');
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Location: '.allmaps_pack_link($sid,'rotation'),true,303);
+        return;
+    }
+    $f=$archive!==null ? fopen($archive,'rb') : null;
+    if ($f===false) { page_error(404,t('not_found')); return; }
+    $stat=$f ? fstat($f) : null;
+    $size=$f ? (int)$stat['size'] : $layout['size'];
+    $etag='"'.($f ? 'z'.$size.'-'.(int)$stat['mtime'] : $layout['etag']).'"';
+    // a download that broke off goes on (Range, checked with If-Range against the archive's ETag)
+    $part=download_range($size,$etag);
+    if ($part===null) { header('Content-Range: bytes */'.$size); http_response_code(416); return; }
+    $head=$_SERVER['REQUEST_METHOD']==='HEAD';
+    if (!$head && !($slot=rotation_download_slot($sid,ALLMAPS_PACK_SECONDS+300))) return;
+    zip_download_headers('attachment; filename="soldat-rotation-'.$sid.'.zip"',$etag,$size,$part);
+    if ($head) return;
+    // hundreds of megabytes: as long as the archives of All maps may take, but a client too slow for that is let go
+    if ($f) send_file_part($f,$part[0],$part[1]-$part[0]+1,ALLMAPS_PACK_SECONDS,ALLMAPS_PACK_MIN_RATE);
+    elseif (zip_stored_send($layout,$part[0],$part[1],ALLMAPS_PACK_SECONDS,ALLMAPS_PACK_MIN_RATE)==='changed') pack_forget('rotation',$sid);
+}
+
 function page_maplist(): void
 {
     if (!in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD','POST'],true)) {
@@ -84,7 +124,8 @@ function page_maplist(): void
         if (!isset($targets[$to])) $to=!isset($_POST['to']) && (count($targets)===1 || !$_POST) ? (int)array_key_first($targets) : 0;
         $toDir=$to>0 ? rotation_dir($to) : null;
         if (!$toDir) { page_error(403,t('not_found')); return; }
-        rotation_submit_package($toDir,$to,(int)array_key_first($targets));
+        // none open to this visitor: the first of all, for the refusal
+        rotation_submit_package($toDir,$to,(int)array_key_first(rotation_upload_targets(array_keys($servers)) ?: $targets));
         return;
     }
     $receipt=get_str('receipt',64);
@@ -106,7 +147,7 @@ function page_maplist(): void
     $download=get_str('download',4);
     if ($download==='map' || $download==='txt') {
         if (!$dir || !($catalog=rotation_catalog($sid))) { page_error(404,t('not_found')); return; }
-        if ($download==='map') { download_rotation_map($sid,$dir,get_str('map',120)); return; }
+        if ($download==='map') { download_rotation_map($sid,get_str('map',120)); return; }
         // the list is a few kilobytes: outside the slots and the daily limit of the map files
         $head=$_SERVER['REQUEST_METHOD']==='HEAD';
         session_write_close();
@@ -116,32 +157,13 @@ function page_maplist(): void
         header('Content-Disposition: attachment; filename="mapslist.txt"');
         header('Cache-Control: private, no-store');
         if ($head) return;
-        echo implode("\r\n",array_column($catalog['rows'],'name'))."\r\n";
+        echo rotation_list_text($catalog);
         return;
     }
     if ($download==='zip') {
-        if (!$dir || !is_file($dir.'/rotation.zip') || !($f=fopen($dir.'/rotation.zip','rb'))) { page_error(404,t('not_found')); return; }
-        $head=$_SERVER['REQUEST_METHOD']==='HEAD';
-        // a download that broke off goes on (Range, checked with If-Range against the archive's ETag)
-        $stat=fstat($f);
-        $size=(int)$stat['size'];
-        $etag='"z'.$size.'-'.(int)$stat['mtime'].'"';
-        $part=download_range($size,$etag);
-        if ($part===null) { fclose($f); header('Content-Range: bytes */'.$size); http_response_code(416); return; }
-        if (!$head && !($slot=rotation_download_slot($sid))) { fclose($f); return; }
-        session_write_close();
-        while (ob_get_level()) ob_end_clean();
-        header('Content-Type: application/zip');
-        header('Content-Disposition: attachment; filename="soldat-rotation-'.$sid.'.zip"');
-        header('Accept-Ranges: bytes');
-        header('ETag: '.$etag);
-        header('Cache-Control: private, no-store');
-        header('X-Robots-Tag: noindex, nofollow');
-        if ($part[0]>0 || $part[1]<$size-1) { http_response_code(206); header('Content-Range: bytes '.$part[0].'-'.$part[1].'/'.$size); }
-        header('Content-Length: '.($part[1]-$part[0]+1));
-        // at most half an hour of sending: a client that reads too slowly gives the slot back
-        if (!$head) send_file_part($f,$part[0],$part[1]-$part[0]+1,1800);
-        fclose($f); return;
+        if ($dir) download_rotation($sid);
+        else page_error(404,t('not_found'));
+        return;
     }
     $title=rot_label('Map rotation','Maplista');
     // Creating the one-use challenge requires the open session. page_head releases it.
@@ -175,8 +197,7 @@ function page_maplist(): void
         echo '<section class="card rotation-bar"><div class="rotation-bar-head"><h2>'.site_icon('server').'<a href="'.h(url(['p'=>'maplist','s'=>$id])).'">'.h($server['name']).'</a></h2>';
         if (!$catalog) { echo '<span class="dim">'.h(rot_label('Rotation has not been indexed.','Maplista czeka na indeksowanie.')).'</span></div></section>'; continue; }
         echo '<span class="rotation-bar-count">'.h(t('maps')).': <strong>'.fmt_num(count($catalog['rows'])).'</strong></span></div><div class="rotation-bar-actions">'
-            .'<a class="btn small" rel="nofollow" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'zip'])).'">'.site_icon('zip').' '
-            .h(rot_label('Entire rotation','Cała rotacja')).' · ZIP · '.h(rotation_size($catalog['zip_bytes'])).'</a>'
+            .rotation_zip_button((int)$id)
             .'<a class="btn small" rel="nofollow" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'txt'])).'">'.site_icon('file').' '.h(rot_label('Map list (TXT)','Lista map (TXT)')).'</a>';
         if (is_admin()) echo '<a class="btn small" href="'.h(url(['s'=>$id,'p'=>'admin','a'=>'maplist'])).'">'.site_icon('settings').' '.h(rot_label('Manage rotation','Zarządzaj rotacją')).'</a>';
         echo '</div>';
@@ -219,7 +240,7 @@ function page_maplist(): void
             .tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
             .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).list_add_button((int)$id,$r['name']).'</span>';
         echo '<tr><td class="cell-rank">'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td class="cell-main">'.$cell;
-        if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [$r['error']])).'</details>';
+        if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [map_check_error_text((string)$r['error'])])).'</details>';
         echo '</td>'.($rated?'<td class="map-score">'.map_list_stars($scores[$id] ?? [],$r['name'],[(int)$id],$mine[$id] ?? []).'</td>':'').'<td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
             .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td><td class="row-actions"><div class="row-buttons">'
             .(!empty($r['members'])?rotation_zip_link($id,$r['name'],true):'<span class="dim">—</span>').(is_admin()?rotation_button($id,$r['name'],$rev,true):'').'</div></td></tr>';
@@ -281,21 +302,16 @@ function rotation_admin(bool $submissions=false): void
     $sid=server_id(); $dir=rotation_dir($sid);
     $target=['p'=>'admin','a'=>$submissions?'submissions':'maplist','s'=>$sid];
     $job=get_str('job',32);
-    $result=[];
-    $jobFile=$dir && preg_match('/^[a-f0-9]{32}$/D',$job) ? $dir.'/jobs/'.$job.'.json' : null;
-    if ($jobFile && is_file($jobFile)) $result=json_decode(file_get_contents($jobFile),true) ?? [];
-    $cleanup=get_str('cleanup',1)==='1' && $jobFile;
-    if ($cleanup && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
-        rotation_json(['status'=>$result['status'] ?? 'waiting']);
+    // what became of the request just sent: asked again and again by the page itself (assets/app.js)
+    $state=$dir && $job!=='' ? rotation_job_state($dir,$job) : ['status'=>'gone'];
+    if ($job!=='' && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
+        rotation_json(['status'=>$state['status'],'message'=>map_check_error_text((string)($state['message']??'')),'text'=>rotation_job_text($state)]);
         return;
     }
-    // 7.7.0 (audit WWW-25): what became of a removal, asked by the page after its undo window (assets/app.js): the
-    // answer of the game host, not the end of the countdown
-    if (get_str('state',1)==='1' && $jobFile && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
-        rotation_json(rotation_job_state((string)$dir,$job));
-        return;
-    }
+    // the place in the queue of the packages, for the page after a decision
+    $keep=$submissions ? ['all'=>get_str('all',1)==='1' ? 1 : null,'reviewpage'=>get_int('reviewpage',1)>1 ? get_int('reviewpage',1) : null] : [];
     $catalog=rotation_catalog($sid);
+    $typed=null;    // the list of the editor when it could not be sent: it stays in the field
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         $id=null;
         try {
@@ -333,15 +349,18 @@ function rotation_admin(bool $submissions=false): void
             } else {
                 if (!in_array($action,['replace','add','remove','approve','reject','deduplicate'],true) || !$catalog) rotation_input_error(t('adm_bad_action'));
                 $rev=post_str('revision',64);
-                // an add and a removal change one name of the list as the game host has it then (tools/map_rotation.py):
-                // a page with an older list may ask for them; a whole list and a package need the list the admin saw
-                if (in_array($action,['replace','approve'],true) && !hash_equals($catalog['revision'],$rev)) rotation_input_error(rot_label('The rotation changed. Refresh first.','Rotacja zmieniła się. Odśwież stronę.'));
                 $job=['action'=>$action,'revision'=>$rev];
                 if ($action==='replace') {
                     $text=$_POST['names']??'';
                     if (!is_string($text) || strlen($text)>1048576) rotation_input_error(t('adm_bad_action'));
-                    $job['names']=preg_split('/\R/u',trim($text),-1,PREG_SPLIT_NO_EMPTY);
+                    $job['names']=rotation_typed_names($text);
                     if (!$job['names'] || count($job['names'])>20000) rotation_input_error(t('adm_bad_action'));
+                    // only a whole list needs the list the admin saw: the others change some names of it as it is then
+                    $problem=rotation_typed_problem($catalog,$job['names'],$rev,rotation_typed_names($_POST['was']??''));
+                    if ($problem!=='') {
+                        $typed=$text;
+                        rotation_input_error($problem);
+                    }
                 } elseif ($action==='add') {
                     $name=post_str('name',120);
                     if ($name==='') rotation_input_error(t('adm_bad_action'));
@@ -361,7 +380,7 @@ function rotation_admin(bool $submissions=false): void
                     $job['ref']=post_str('ref',32);
                     if (!preg_match('/^[a-f0-9]{32}$/D',$job['ref'])) rotation_input_error(t('adm_bad_action'));
                     $job['confirm_updates']=isset($_POST['confirm_updates']);
-                    // 7.17.2: the maps chosen with missing files go in without them (rotation_package_choices checks it)
+                    // the maps chosen with missing files go in without them (rotation_package_choices checks both)
                     $job['confirm_missing']=isset($_POST['confirm_missing']);
                     if ($action==='approve') {
                         // a choice for each map, and the other servers that get the chosen maps too (7.4.0)
@@ -377,14 +396,12 @@ function rotation_admin(bool $submissions=false): void
                     if (!empty($copies)) rotation_package_copies_undo($copies);
                     throw $e;
                 }
-                rotation_log($sid,rotation_log_entry($dir,$catalog,$job)+(!empty($copies) ? ['to'=>array_keys($copies)] : []));
-                // 7.8.0: the sender of a duplicate package hears that it goes (lib/notify_events.php; never fails the action)
+                rotation_log($sid,rotation_log_entry($dir,$catalog,$job)+['job'=>$id]+(!empty($copies) ? ['to'=>array_keys($copies)] : []));
+                // the sender hears why the package goes, unless that was told before (lib/notify_events.php; never fails the action)
                 if ($action==='deduplicate' && function_exists('upload_removed_tell')) {
                     try {
-                        // 7.17.1: a package the check refused, removed from the list: its sender hears why (once)
-                        $removed=read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16);
-                        if (($removed['status']??'')==='invalid') upload_removed_tell($sid,$job['ref'],'invalid',(string)($removed['error']??''));
-                        else upload_removed_tell($sid,$job['ref'],'duplicate');
+                        $why=upload_refusal(read_json_file($dir.'/reviews/'.$job['ref'].'.json',[],16));
+                        if ($why) upload_removed_tell($sid,$job['ref'],...$why);
                     } catch (Throwable $e) {
                         error_log('ZitroStats website: the notice of a removed package: '.$e->getMessage());
                     }
@@ -410,10 +427,7 @@ function rotation_admin(bool $submissions=false): void
             if (rotation_wants_json()) { rotation_json(['error'=>t('failed')],500); return; }
             flash('bad',t('failed'));
         }
-        if ($id && $action==='deduplicate') {
-            redirect(url($target+['job'=>$id,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)]+(get_str('all',1)==='1'?['all'=>1]:[])).'#package-reviews');
-        }
-        redirect(url($target+($id?['job'=>$id]:[])));
+        if ($typed===null) redirect(url($target+['job'=>$id]+$keep).($id && $action==='deduplicate' ? '#package-reviews' : ''));
     }
     $title=rot_label('Map rotation','Maplista');
     if (get_str('history',1)==='1') {
@@ -428,8 +442,9 @@ function rotation_admin(bool $submissions=false): void
         page_foot();
         return;
     }
+    $note=rotation_job_note($state,url($target+['job'=>$job]+$keep));
     if ($submissions) {
-        rotation_submissions($sid,$dir,$catalog,$target,$jobFile?$job:'',$result,(bool)$cleanup);
+        rotation_submissions($sid,$dir,$catalog,$target,$note);
         return;
     }
     page_head($title,'admin'); admin_tabs('maplist');
@@ -442,11 +457,7 @@ function rotation_admin(bool $submissions=false): void
     if (!$dir || !$catalog) {
         echo '<p class="note">'.h(rot_label('Configure rotation_dirs and start tools/map_rotation.py on the game host. See INSTALL.md.','Ustaw rotation_dirs i uruchom tools/map_rotation.py na serwerze gry. Instrukcja jest w INSTALL-PL.md.')).'</p>'; page_foot(); return;
     }
-    if ($jobFile) {
-        echo '<p class="note">'.h(isset($result['message']) ? map_check_error_text((string)$result['message']) : ($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
-        if ($cleanup && !$result) echo ' <a data-rotation-cleanup href="'.h(url($target+['job'=>$job,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)])).'">'.h(rot_label('Refresh submissions','Odśwież nadesłane mapy')).'</a>';
-        echo '</p>';
-    }
+    echo $note.rotation_stale_note($sid,$catalog);
     $reload=is_file($dir.'/reload.json')?json_decode(file_get_contents($dir.'/reload.json'),true):[];
     if ($reload) {
         $labels=['pending'=>rot_label('Saved · awaiting confirmation from the game','Zapisano · oczekiwanie na potwierdzenie gry'),'loaded'=>rot_label('Loaded by the game','Gra potwierdziła wczytanie'),'conflict'=>rot_label('The list changed on disk','Lista zmieniła się na dysku')];
@@ -454,8 +465,8 @@ function rotation_admin(bool $submissions=false): void
     }
     $fields=csrf_field().'<input type="hidden" name="revision" value="'.h($catalog['revision']).'">';
     echo '<div class="rotation-admin"><div class="rotation-column"><section class="card"><h2>'.site_icon('maps').h(rot_label('Rotation order','Kolejność map')).' <small class="dim">'.count($catalog['rows']).'</small></h2><form class="rotation-editor" method="post">'.$fields
-        .'<label>'.h(rot_label('One installed map per line','Jedna zainstalowana mapa na wiersz')).'<textarea rows="11" name="names" spellcheck="false" required>'.h(implode("\n",array_column($catalog['rows'],'name'))).'</textarea></label>'
-        .'<button class="primary" name="action" value="replace">'.site_icon('save').h(rot_label('Save and reload','Zapisz i wczytaj')).'</button></form>'
+        .'<label>'.h(rot_label('One installed map per line','Jedna zainstalowana mapa na wiersz')).'<textarea rows="11" name="names" spellcheck="false" required>'.h($typed ?? implode("\n",array_column($catalog['rows'],'name'))).'</textarea></label>'
+        .'<input type="hidden" name="was" value="'.h(implode("\n",array_column($catalog['rows'],'name'))).'"><button class="primary" name="action" value="replace">'.site_icon('save').h(rot_label('Save and reload','Zapisz i wczytaj')).'</button></form>'
         .'<form method="post" class="rotation-add">'.$fields.'<label>'.h(rot_label('Installed map','Zainstalowana mapa')).'<input required name="name" maxlength="120" placeholder="'.h(t('find_map')).'" list="installed-maps"></label><datalist id="installed-maps">';
     echo '</datalist><template id="rotation-names">'.h(implode("\n",$catalog['installed'])).'</template><button name="action" value="add">'.site_icon('add').h(rot_label('Add to rotation','Dodaj do rotacji')).'</button></form></section>';
     // the removals that still wait for their undo window (and the game host): each one can be restored
@@ -510,9 +521,35 @@ function rotation_admin(bool $submissions=false): void
     page_foot();
 }
 
-// Admin -> Map submissions (7.5.0): what the page is for, the package of a finished job, and the packages, those
+// the names of a list typed by hand, one a line
+function rotation_typed_names(mixed $text): array
+{
+    return is_string($text) ? array_values(array_filter(array_map('trim',preg_split('/\R/u',$text) ?: []),static fn(string $n): bool => $n!=='')) : [];
+}
+
+// Why a typed list cannot go to the game host yet ('' when it can): the list changed after the page was opened with the
+// names $was, or some of its names are no map here (the game host would refuse the whole list for one of them).
+function rotation_typed_problem(array $catalog,array $names,string $revision,array $was): string
+{
+    $now=array_column($catalog['rows'],'name');
+    $list=static fn(array $maps): string => implode(', ',array_slice($maps,0,20)).(count($maps)>20 ? ' … (+'.(count($maps)-20).')' : '');
+    $said=[];
+    if (!hash_equals((string)$catalog['revision'],$revision)) {
+        $text=rot_label('The list changed after you opened this page.','Maplista zmieniła się po otwarciu tej strony.');
+        if ($more=array_udiff($now,$was,'strcasecmp')) $text.=' '.sprintf(rot_label('Added: %s.','Dodano: %s.'),$list($more));
+        if ($less=array_udiff($was,$now,'strcasecmp')) $text.=' '.sprintf(rot_label('Removed: %s.','Usunięto: %s.'),$list($less));
+        $said[]=$text.' '.rot_label('Your list is still in the field: saving it now replaces that change too.','Twoja lista została w polu: jej zapisanie zastąpi także tę zmianę.');
+    }
+    $known=array_flip($now)+array_flip(array_map('mb_strtolower',$catalog['installed']));
+    $unknown=array_values(array_unique(array_filter($names,static fn(string $n): bool => !isset($known[$n]) && !isset($known[mb_strtolower($n)]))));
+    if ($unknown) $said[]=sprintf(rot_label('This server has no map: %s. Correct the names in the field; a map copied to the server just now is known within 5 minutes.',
+        'Na serwerze nie ma map: %s. Popraw nazwy w polu; mapa wgrana przed chwilą będzie znana po najwyżej 5 minutach.'),$list($unknown));
+    return implode(' ',$said);
+}
+
+// Admin -> Map submissions: what the page is for, what became of the last decision ($note), and the packages, those
 // awaiting a decision first (or all of them)
-function rotation_submissions(int $sid,?string $dir,?array $catalog,array $target,string $job,array $result,bool $cleanup): void
+function rotation_submissions(int $sid,?string $dir,?array $catalog,array $target,string $note): void
 {
     $title=rot_label('Map submissions','Nadesłane mapy');
     // 7.5.0: the senders of the maps just approved show on the map pages at once (lib/uploads.php)
@@ -520,10 +557,10 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
     page_head($title,'admin'); admin_tabs('submissions');
     echo '<header class="rotation-heading"><h1>'.site_icon('submissions').h($title).' <span class="dim">'.h(server_name()).'</span></h1>'
         .head_tools('<a class="btn small" href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid])).'">'.site_icon('maplist').' '.h(rot_label('Map rotation','Maplista')).'</a>').'</header>';
-    echo '<p class="dim data-lead">'.h(rot_label('Map packages the players sent with "Submit a map package" (Map rotation, All maps). The game host checks each package first; '
+    echo '<p class="dim data-lead">'.h(rot_label('Map packages the players sent with "Submit a map package" (Map rotation, Map archive). The game host checks each package first; '
         .'then choose for each of its maps: Rotation, Files only or Reject, and approve the choices. A map that replaces an installed one needs a confirmation, '
         .'and the chosen maps can go to other servers too. The installed maps are managed in Map rotation afterwards.',
-        'Paczki map wysłane przez graczy przyciskiem „Wyślij paczkę map” (Maplista, Wszystkie mapy). Serwer gry najpierw sprawdza każdą paczkę; '
+        'Paczki map wysłane przez graczy przyciskiem „Wyślij paczkę map” (Maplista, Archiwum map). Serwer gry najpierw sprawdza każdą paczkę; '
         .'potem wybierasz dla każdej jej mapy: Do maplisty, Tylko pliki albo Odrzuć, i zatwierdzasz wybór. Mapę, która zastąpi zainstalowaną, trzeba potwierdzić, '
         .'a wybrane mapy mogą trafić też na inne serwery. Zainstalowanymi mapami zarządzasz potem w Mapliście.'))
         .' <a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>$sid]).'#upload-policy').'">'.h(rot_label('Upload policy','Zasady wysyłania')).'</a></p>';
@@ -533,11 +570,7 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
         page_foot();
         return;
     }
-    if ($job!=='') {
-        echo '<p class="note">'.h(isset($result['message']) ? map_check_error_text((string)$result['message']) : ($result?rot_label('Processed','Przetworzono'):rot_label('Queued','W kolejce')));
-        if ($cleanup && !$result) echo ' <a data-rotation-cleanup href="'.h(url($target+['job'=>$job,'cleanup'=>1,'reviewpage'=>get_int('reviewpage',1)])).'">'.h(rot_label('Refresh submissions','Odśwież nadesłane mapy')).'</a>';
-        echo '</p>';
-    }
+    echo $note;
     $fields=csrf_field().'<input type="hidden" name="revision" value="'.h($catalog['revision']).'">';
     rotation_admin_reviews($dir,$fields,get_str('all',1)==='1',$target,rotation_policy($sid)['group']==='off');
     page_foot();
@@ -547,7 +580,7 @@ function rotation_submissions(int $sid,?string $dir,?array $catalog,array $targe
 function rotation_admin_reviews(string $dir,string $fields,bool $all=false,array $target=[],bool $off=false): void
 {
     $index=rotation_review_index($dir);
-    $open=array_filter($index,static fn($r)=>in_array($r[1],['pending','duplicate'],true));
+    $open=array_filter($index,static fn($r)=>$r[1]==='pending');
     $list=$all?$index:$open;
     $target=$target?:['p'=>'admin','a'=>'submissions','s'=>server_id()];
     echo '<div class="tabs">';
