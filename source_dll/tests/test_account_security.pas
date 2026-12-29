@@ -744,7 +744,7 @@ begin
   Advance(11 * 60);
   JoinNow(2, 'Eve', 'HW-E', '7.7.7.7');
   JoinNow(3, 'Bob', 'HW-R', '3.3.3.3');
-  Cmd(3, Format('/forgotpass #%d', [BobId]));
+  Cmd(3, '/forgotpass bob@example.com');
   RunJobs;
   Code := ExtractCode(Host.LastMail);
   Check('ZSI-05 setup: a reset code was sent', (Code <> '') and (ById(BobId)^.ResetCodeHash <> ''));
@@ -764,7 +764,8 @@ begin
     computer (a session waiting for /login), and the code is gone }
   for k := 1 to 3 do
     Cmd(3, '/resetpass BADCODE' + IntToStr(k) + ' newpass11 newpass11');
-  Check('ZSI-05 the wrong codes are counted', Said(3, 'Wrong code (3/5)'));
+  { 7.27.0: asked by address, the session hears neither the count nor that there is such an account }
+  Check('ZSI-05 a wrong code tells nothing', Said(3, 'Wrong code, or it has expired') and not Said(3, '/5)'));
   JoinNow(4, 'Bob', 'HW-B', '8.8.8.8');
   Check('ZSI-05 setup: a session on the account''s computer waits for /login', Id.Slots[4].Locked and
     (Id.Slots[4].ProfileId = BobId));
@@ -778,17 +779,18 @@ begin
   Cmd(3, '/resetpass ' + Code + ' newpass11 newpass11');
   RunJobs;
   Check('ZSI-05 the right code is useless after that', (ById(BobId)^.PassHash = Hash0) and
-    Said(3, 'No valid reset code'));
+    Said(3, 'Wrong code, or it has expired'));
   Id.Leave(4);
 
   { a new code has five tries of its own and works in the session that asked for it }
   Advance(11 * 60);
-  Cmd(3, Format('/forgotpass #%d', [BobId]));
+  Cmd(3, '/forgotpass bob@example.com');
   RunJobs;
   Code := ExtractCode(Host.LastMail);
   Host.Messages.Clear;
-  Cmd(3, '/resetpass BADCODE6 newpass11 newpass11');
-  Check('ZSI-05 a new code starts counting again', Said(3, 'Wrong code (1/5)'));
+  for k := 1 to 4 do
+    Cmd(3, '/resetpass BADCODE6 newpass11 newpass11');
+  Check('ZSI-05 a new code starts counting again', ById(BobId)^.ResetCodeHash <> '');
   Advance(3);
   Cmd(3, '/resetpass ' + Code + ' newpass11 newpass11');
   RunJobs;

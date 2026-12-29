@@ -82,6 +82,7 @@ function community_list_view(string $list, array $member, array $base, bool $own
     $sorts = $list === 'fav'
         ? ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')]
         : ['new'=>t('sort_newest'), 'old'=>t('sort_oldest'), 'best'=>t('sort_best'), 'worst'=>t('sort_worst'), 'az'=>t('allmaps_sort_az'), 'za'=>t('allmaps_sort_za')];
+    $what = $list === 'fav' ? 'map' : $kind;
     // by everyone's average too (maps and runs, community_list_page)
     $byAvg = $list === 'fav' || rating_shared($kind);
     if ($byAvg) $sorts += ['avg'=>t('sort_avg_best'), 'avgl'=>t('sort_avg_worst')];
@@ -99,11 +100,17 @@ function community_list_view(string $list, array $member, array $base, bool $own
         }
         echo '</nav>';
     }
+    // nothing of this kind: no search in it either
+    if (!$items && $q === '' && !($sid && !$fixedSid)) {
+        echo '<p class="list-empty">' . site_icon($list === 'fav' ? 'heart' : 'star') . '<span>' . h(t($list === 'fav' ? 'fav_empty' : 'rated_empty_' . $kind)) . '</span></p>';
+        return;
+    }
     echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">';
     foreach ($base as $k => $v) echo '<input type="hidden" name="' . h($k) . '" value="' . h((string) $v) . '">';
     if (!isset($base['s']) && count(cfg('servers', [])) > 1) echo '<input type="hidden" name="s" value="' . h((string) server_scope_param()) . '">';
     if ($list === 'rated' && $kind !== 'map') echo '<input type="hidden" name="kind" value="' . h($kind) . '">';
-    echo '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . h(t('find_map')) . '" aria-label="' . h(t('find_map')) . '">';
+    $find = h(t(['run'=>'rated_find_run', 'list'=>'rated_find_list', 'player'=>'find_player'][$what] ?? 'find_map'));
+    echo '<input type="search" name="q" value="' . h($q) . '" maxlength="64" placeholder="' . $find . '" aria-label="' . $find . '">';
     if ($servers && count($all) > 1) {
         echo '<select name="fs" aria-label="' . h(t('network_servers')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
         foreach ($all as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $sid ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
@@ -114,13 +121,14 @@ function community_list_view(string $list, array $member, array $base, bool $own
     echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button>'
         . '<span class="count">' . h(t('community_count', fmt_num($total))) . '</span></form>';
     if (!$items) {
-        echo '<p class="dim">' . h(t($q !== '' ? 'search_none' : ($list === 'fav' ? 'fav_empty' : 'rated_empty'))) . '</p>';
+        echo '<p class="list-empty">' . site_icon('search') . '<span>' . h(t($q !== '' ? 'search_none' : ($list === 'fav' ? 'fav_empty' : 'rated_empty_' . $kind))) . '</span></p>';
         return;
     }
-    $averages = community_averages($list === 'fav' ? 'map' : $kind, $items);
+    $averages = community_averages($what, $items);
+    $covers = $what === 'list' ? lists_cover_maps(array_column($items, 'target')) : [];
     // the heads sort the whole list (the parameter of the select above: both stay in step)
-    echo '<div class="scroll"><table class="list community-list"><thead><tr>' . ($list === 'fav' || $kind === 'map' ? '<th class="thumbcell"></th>' : '')
-        . community_sort_th(t($list === 'fav' ? 'map' : ['map'=>'map', 'run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$kind]), 'az', 'za', false, $sort, $params)
+    echo '<div class="scroll"><table class="list community-list"><thead><tr><th class="thumbcell"></th>'
+        . community_sort_th(t(['map'=>'map', 'run'=>'run', 'list'=>'rated_col_list', 'player'=>'rated_col_player'][$what]), 'az', 'za', false, $sort, $params)
         . ($servers && count($all) > 1 ? '<th scope="col">' . h(t('list_server')) . '</th>' : '')
         . ($list === 'rated' ? community_sort_th(t('rated_score'), 'worst', 'best', true, $sort, $params) : '')
         . ($byAvg ? community_sort_th(t('stars_map_short'), 'avgl', 'avg', true, $sort, $params) : '<th scope="col">' . h(t('stars_map_short')) . '</th>')
@@ -130,11 +138,19 @@ function community_list_view(string $list, array $member, array $base, bool $own
         $link = rating_item_url($r + ['kind'=>$list === 'fav' ? 'map' : $r['kind']]);
         $mapName = $list === 'fav' ? (string) $r['name'] : ((string) $r['map'] !== '' ? (string) $r['map'] : (string) $r['name']);
         [$n, $mean] = $averages[$rsid][(string) $r['target']] ?? [0, null];
-        echo '<tr>' . ($list === 'fav' || $kind === 'map' ? '<td class="thumbcell">' . map_thumb_preview($mapName, 'sm', $rsid) . '</td>' : '')
-            . '<td class="mapname-cell"><a href="' . h($link) . '">' . h((string) $r['name']) . '</a>';
+        // a run is kept as "map · player · time": the map as its name, the others below it
+        $title = (string) $r['name'];
+        $sub = '';
+        if ($what === 'run' && $mapName !== '' && str_starts_with($title, $mapName . ' · ')) [$title, $sub] = [$mapName, substr($title, strlen($mapName . ' · '))];
+        echo '<tr><td class="thumbcell">' . match ($what) {
+            'list' => community_list_cover($covers[(int) $r['target']] ?? [], $rsid, $link),
+            'player' => people_avatar(['id'=>(int) $r['target'], 'name'=>$title], 'rated-face'),
+            default => map_thumb_preview($mapName, 'sm', $rsid) ?: '<span class="thumb sm none">' . site_icon('maps') . '</span>',
+        } . '</td><td class="mapname-cell"><a href="' . h($link) . '">' . h($title) . '</a>';
         if ($list === 'rated' && $own && $r['state'] !== 'counted') {
             echo ' <span class="badge ' . ($r['state'] === 'held' ? 'warn' : 'bad') . '">' . h(t('state_' . $r['state'])) . '</span>';
         }
+        if ($sub !== '') echo '<span class="rated-sub">' . h($sub) . '</span>';
         echo '</td>' . ($servers && count($all) > 1 ? '<td>' . h($all[$rsid]['name'] ?? ('#' . $rsid)) . '</td>' : '');
         if ($list === 'rated') echo '<td class="map-score"><span class="table-score">' . rating_stars((float) $r['score']) . '<small>' . h(rating_value((int) $r['score'] / 2)) . '</small></span></td>';
         // a list's or a player's average only from RATING_LEAST ratings (fewer would tell the others' scores)
@@ -145,6 +161,13 @@ function community_list_view(string $list, array $member, array $base, bool $own
         echo '</tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params, '', 'lp');
+}
+
+// the pictures of a list's maps in a row of the table, as on its card but small
+function community_list_cover(array $names, int $sid, string $link): string
+{
+    [$attrs, $cover] = list_cover(array_slice($names, 0, 4), count($names), $sid);
+    return $attrs === '' ? $cover : '<a class="ml-card-pic ml-cover rated-cover" href="' . h($link) . '" tabindex="-1" aria-hidden="true"' . $attrs . '>' . $cover . '</a>';
 }
 
 // the head of a column of a list that sorts by it (the parameter sort, as the select of the list): the first
@@ -168,58 +191,87 @@ function community_profile_member(int $sid, int $pid): ?array
     return $owner === null ? null : community_member_by_owner($owner);
 }
 
-// The two sections of a profile: the first 12 favourites and ratings of this server, by the visibility.
+// The two sections of a profile, by the visibility: the first 12 favourite maps of this server, and the ratings as cards.
 function community_profile_sections(int $sid, int $pid): void
 {
     $member = community_profile_member($sid, $pid);
     if ($member === null) return;
     $own = ($v = community_viewer()) !== null && hash_equals(strtolower((string) $member['owner_hex']), $v['owner']);
-    foreach (['fav'=>'favorites', 'rated'=>'ratings'] as $list => $param) {
-        if ($list === 'fav' && !community_set('fav_enabled')) continue;
-        if (!community_may_view($member, $list)) continue;
-        [$items, $total] = community_list_page($list, (string) $member['owner_hex'], ['sid'=>$sid, 'sort'=>'new', 'page'=>1, 'per'=>12, 'kind'=>'map']);
-        // the ratings of runs and lists, by their kind; a player's ratings are never shown to the others
-        $kinds = [];
-        if ($list === 'rated') {
-            // a list made private or hidden since counts only on the member's own profile
-            $listOk = $own || !has_table('zs_web_lists') ? ''
-                : " AND (kind<>'list' OR EXISTS (SELECT 1 FROM zs_web_lists l WHERE l.id=zs_web_member_ratings.target AND l.visibility='public' AND l.state='ok'))";
-            foreach (rows("SELECT kind, COUNT(*) AS n FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind IN ('run','list') AND state='counted'$listOk GROUP BY kind",
-                [(string) $member['owner_hex'], $sid]) as $k) {
-                $kinds[(string) $k['kind']] = (int) $k['n'];
-            }
+    if (community_set('fav_enabled') && community_may_view($member, 'fav')) community_profile_favourites($member, $sid, $pid, $own);
+    if (community_may_view($member, 'rated')) community_profile_ratings($member, $sid, $pid, $own);
+}
+
+// the head of such a section, and who sees it on the member's own profile
+function community_profile_head(array $member, string $list, string $param, int $total, bool $own): string
+{
+    return '<section class="card community-section" id="' . h($param) . '"><h2>' . site_icon($list === 'fav' ? 'heart' : 'star')
+        . h(t($list === 'fav' ? 'fav_title' : 'rated_title')) . ' <span class="dim">' . h(fmt_num($total)) . '</span></h2>'
+        . ($own ? '<p class="dim small">' . h(t('list_seen_by', community_visibility_label(community_visibility($member, $list)))) . '</p>' : '');
+}
+
+function community_profile_favourites(array $member, int $sid, int $pid, bool $own): void
+{
+    [$items, $total] = community_list_page('fav', (string) $member['owner_hex'], ['sid'=>$sid, 'sort'=>'new', 'page'=>1, 'per'=>12]);
+    if (!$total && !$own) return;
+    echo community_profile_head($member, 'fav', 'favorites', $total, $own);
+    if (!$items) echo '<p class="dim">' . h(t('fav_empty')) . '</p>';
+    else {
+        echo '<ul class="community-chips">';
+        foreach ($items as $r) {
+            $name = (string) $r['name'];
+            echo '<li><a href="' . h(url(['s'=>$sid, 'p'=>'map', 'map'=>$name])) . '">' . map_thumb($name, 'xs', $sid) . '<span>' . h($name) . '</span></a></li>';
         }
-        $runs = array_sum($kinds);
-        if (!$total && !$runs && !$own) continue;
-        echo '<section class="card community-section" id="' . h($param) . '"><h2>' . site_icon($list === 'fav' ? 'heart' : 'star')
-            . h(t($list === 'fav' ? 'fav_title' : 'rated_title')) . ' <span class="dim">' . h(fmt_num($total + $runs)) . '</span></h2>';
-        if ($own) echo '<p class="dim small">' . h(t('list_seen_by', community_visibility_label(community_visibility($member, $list)))) . '</p>';
-        if ($kinds) {
-            echo '<nav class="filters community-kinds" aria-label="' . h(t('rated_kinds')) . '">';
-            foreach (['map'=>['rated_maps', $total], 'run'=>['rated_runs', $kinds['run'] ?? 0], 'list'=>['rated_lists', $kinds['list'] ?? 0]] as $k => [$label, $n]) {
-                if ($n > 0) echo '<a class="chip" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>$param, 'kind'=>$k === 'map' ? '' : $k])) . '">'
-                    . h(t($label)) . ' <span class="dim">' . fmt_num($n) . '</span></a>';
-            }
-            echo '</nav>';
-        }
-        if (!$items) {
-            if (!$kinds) echo '<p class="dim">' . h(t($list === 'fav' ? 'fav_empty' : 'rated_empty')) . '</p>';
-        } else {
-            echo '<ul class="community-chips">';
-            foreach ($items as $r) {
-                $name = (string) $r['name'];
-                echo '<li><a href="' . h(url(['s'=>$sid, 'p'=>'map', 'map'=>$name])) . '">' . map_thumb($name, 'xs', $sid) . '<span>' . h($name) . '</span>'
-                    . ($list === 'rated' ? '<small>' . rating_stars((float) $r['score']) . '</small>' : '') . '</a></li>';
-            }
-            echo '</ul>';
-        }
-        if ($total + $runs > count($items)) {
-            // without ratings of maps the whole list opens on the first kind that has some
-            $first = $total === 0 && $kinds ? (string) array_key_first($kinds) : '';
-            echo '<p><a class="btn" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>$param, 'kind'=>$first])) . '">' . h(t('list_all', fmt_num($total + $runs))) . '</a></p>';
-        }
-        echo '</section>';
+        echo '</ul>';
     }
+    if ($total > count($items)) echo '<p><a class="btn" href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>'favorites'])) . '">' . h(t('list_all', fmt_num($total))) . '</a></p>';
+    echo '</section>';
+}
+
+// The ratings of a member as cards like those of the map lists, one for the maps, the runs and the lists: the pictures of what was
+// rated last, how many ratings and their mean. The ratings of players are never shown to the others.
+function community_profile_ratings(array $member, int $sid, int $pid, bool $own): void
+{
+    $owner = (string) $member['owner_hex'];
+    // a list made private or hidden since counts only on the member's own profile
+    $listOk = $own || !has_table('zs_web_lists') ? ''
+        : " AND (kind<>'list' OR EXISTS (SELECT 1 FROM zs_web_lists l WHERE l.id=zs_web_member_ratings.target AND l.visibility='public' AND l.state='ok'))";
+    $where = "owner=UNHEX(?) AND server_id=? AND state='counted'$listOk";
+    $kinds = [];
+    foreach (rows("SELECT kind, COUNT(*) AS n, AVG(score) AS mean FROM zs_web_member_ratings WHERE $where AND kind IN ('map','run','list') GROUP BY kind", [$owner, $sid]) as $k) {
+        $kinds[(string) $k['kind']] = [(int) $k['n'], (float) $k['mean']];
+    }
+    $total = array_sum(array_column($kinds, 0));
+    if (!$total && !$own) return;
+    echo community_profile_head($member, 'rated', 'ratings', $total, $own);
+    if (!$total) {
+        echo '<p class="dim">' . h(t('rated_empty')) . '</p></section>';
+        return;
+    }
+    echo '<ul class="ml-grid">';
+    foreach (['map'=>'rated_maps', 'run'=>'rated_runs', 'list'=>'rated_lists'] as $kind => $label) {
+        if (!isset($kinds[$kind])) continue;
+        [$n, $mean] = $kinds[$kind];
+        // the maps of the latest ratings, each once; of a list its first maps, one of each list after another
+        $names = [];
+        if ($kind === 'list') {
+            $ids = array_map('intval', array_column(rows("SELECT target FROM zs_web_member_ratings WHERE $where AND kind='list' ORDER BY updated DESC LIMIT " . LIST_COVER_MAPS, [$owner, $sid]), 'target'));
+            $covers = lists_cover_maps($ids);
+            for ($i = 0; $i < LIST_COVER_MAPS; $i++) foreach ($ids as $id) if (isset($covers[$id][$i])) $names[mb_strtolower($covers[$id][$i], 'UTF-8')] ??= $covers[$id][$i];
+        } else {
+            $col = $kind === 'run' ? 'map' : 'name';
+            foreach (rows("SELECT $col AS name, MAX(updated) AS at FROM zs_web_member_ratings WHERE $where AND kind='$kind' AND $col<>'' GROUP BY $col ORDER BY at DESC LIMIT " . LIST_COVER_MAPS, [$owner, $sid]) as $r) {
+                $names[mb_strtolower((string) $r['name'], 'UTF-8')] ??= (string) $r['name'];
+            }
+        }
+        $names = array_slice(array_values($names), 0, LIST_COVER_MAPS);
+        [$attrs, $cover] = list_cover($names, $kind === 'map' ? $n : count($names), $sid);
+        $href = h(url(['s'=>$sid, 'p'=>'player', 'id'=>$pid, 'list'=>'ratings', 'kind'=>$kind === 'map' ? '' : $kind]));
+        echo '<li class="card ml-card"><a class="ml-card-pic' . ($attrs !== '' ? ' ml-cover' : '') . '" href="' . $href . '" tabindex="-1" aria-hidden="true"' . $attrs . '>' . $cover . '</a>'
+            . '<div class="ml-card-body"><h3 class="ml-card-title"><a href="' . $href . '">' . h(t($label)) . '</a></h3>'
+            . '<p class="ml-card-meta dim small">' . h(t('stars_votes', $n)) . '</p>'
+            . '<p class="ml-card-stats small"><span class="table-score" title="' . h(t('rated_mean')) . '">' . rating_stars($mean) . '<small>' . h(rating_value($mean / 2)) . '</small></span></p></div></li>';
+    }
+    echo '</ul></section>';
 }
 
 // p=player&list=favorites|ratings: the whole list of this server's items.

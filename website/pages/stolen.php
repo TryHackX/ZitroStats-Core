@@ -1,7 +1,8 @@
 <?php
 // ?p=stolen - an account of the game somebody else took over, or that its owner cannot open: how to get it back, the code
-// the game gave (/stolen), then what only the owner can know (lib/account_reports.php). No sign-in: whoever lost the account has
-// none. The code opens the report in this browser for two hours; the page shows what was decided too.
+// the game gave (/stolen), which account it is where the game does not know it, then what only the owner can know
+// (lib/account_reports.php). No sign-in: whoever lost the account has none. The code opens the report in this browser for
+// two hours; the page shows what was decided too.
 declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/account_reports.php';
@@ -21,7 +22,8 @@ function page_stolen(): void
         elseif ($action === 'close') {
             unset($_SESSION['lost']);
             redirect(url(['p' => 'stolen']));
-        } elseif ($action === 'tell') [$error, $sent] = lost_tell();
+        } elseif ($action === 'pick') $error = lost_pick();
+        elseif ($action === 'tell') [$error, $sent] = lost_tell();
     }
     $r = lost_current();
     page_head(t('lost_title'), 'stolen', t('lost_lead'));
@@ -57,16 +59,42 @@ function lost_current(): ?array
     return lost_sync([$r])[0];
 }
 
+// the account the player chose in this browser and has not sent yet, 0 = none
+function lost_picked(array $r): int
+{
+    return $r['state'] === 'open' ? (int) ($_SESSION['lost']['pick'] ?? 0) : 0;
+}
+
+// "This is mine": the choice goes to the game with the details; where they were sent before, at once
+function lost_pick(): string
+{
+    $r = lost_current();
+    if ($r === null) return t('lost_code_again');
+    if (!client_rate_ok('lost-pick', 20, 600)) return t('lost_slow');
+    $pid = (int) post_str('id', 10);
+    $a = lost_account((int) $r['server_id'], $pid);
+    if ($a === null || $a['steam'] || $pid === lost_own($r)) return t('lost_pick_bad');
+    unset($_SESSION['lost']['pick']);
+    if ($r['details'] === null) $_SESSION['lost']['pick'] = $pid;
+    elseif (!lost_details_save($r, lost_details($r), time(), $pid)) return t('lost_decided');
+    else flash('ok', t('lost_pick_saved'));
+    redirect(url(['p' => 'stolen']));
+}
+
 // the details sent: [why they were not taken, the fields to show again]
 function lost_tell(): array
 {
     $r = lost_current();
     if ($r === null) return [t('lost_code_again'), []];
     [$d, $why] = lost_details_post(time());
+    $pick = lost_picked($r);
     if (!client_rate_ok('lost-tell', 10, 600)) return [t('lost_slow'), $d];
+    if ((int) $r['profile_id'] <= 0 && $pick <= 0) $why = 'lost_need_account';
     if ($why !== '') return [t($why), $d];
+    if (post_str('mine', 1) === '1' && lost_own_older($r) !== null) $d['mine'] = 1;
     // a robot fills in the field nobody sees
-    if (trim(post_str('hp_extra', 40)) === '' && !lost_details_save((int) $r['id'], $d, time())) return [t('lost_decided'), $d];
+    if (trim(post_str('hp_extra', 40)) === '' && !lost_details_save($r, $d, time(), $pick)) return [t('lost_decided'), $d];
+    unset($_SESSION['lost']['pick']);
     flash('ok', t('lost_told'));
     redirect(url(['p' => 'stolen']));
 }
@@ -89,21 +117,59 @@ function lost_page_code(): void
 
 function lost_page_report(array $r, array $sent): void
 {
-    $state = (string) $r['state'];
+    // nobody said more for a week: the game has forgotten its code
+    $state = lost_silent_over($r, time()) ? 'closed' : (string) $r['state'];
     $told = (int) $r['details_at'] > 0;
-    $server = registered_servers()[(int) $r['server_id']]['name'] ?? '';
-    echo '<section class="card lost-state"><h2>' . site_icon('account') . h((string) $r['account_name']) . '</h2><p class="report-meta"><span>' . site_icon('server') . ' ' . h($server) . '</span><span>'
+    $sid = (int) $r['server_id'];
+    $server = registered_servers()[$sid]['name'] ?? '';
+    $pick = lost_picked($r);
+    $pid = $pick > 0 ? $pick : (int) $r['profile_id'];
+    $name = $pick > 0 ? (string) (lost_account($sid, $pick)['name'] ?? '') : (string) $r['account_name'];
+    [$choice, $refused] = $pick > 0 ? ['ok', ''] : lost_choice($r);
+    // names are free: the page of the profile tells which account it is about
+    echo '<section class="card lost-state"><h2>' . site_icon('account') . ($pid > 0 ? '<a href="' . h(url(['s' => $sid, 'p' => 'player', 'id' => $pid])) . '">' . h($name) . '</a>' : h(t('lost_no_account')))
+        . '</h2><p class="report-meta"><span>' . site_icon('server') . ' ' . h($server) . '</span><span>'
         . site_icon('clock') . ' ' . h(t('lost_reported', community_date((int) $r['created']))) . '</span></p>';
+    $ends = community_date((int) $r['created'] + LOST_SILENT_DAYS * 86400);
     [$class, $text] = match ($state) {
-        'open' => $told ? ['info', t('lost_state_waits', community_date((int) $r['details_at']))] : ['warn', t('lost_state_tell')],
+        'open' => $choice === 'no' ? ['bad', t('lost_state_refused', $refused)] : ($told ? ['info', t('lost_state_waits', community_date((int) $r['details_at']))]
+            : ['warn', t($pid > 0 ? 'lost_state_tell' : 'lost_state_pick', $ends)]),
         'giving' => ['info', t('lost_state_giving')],
-        'returned' => ['ok', t('lost_state_returned')],
+        'returned' => ['ok', t(lost_account($sid, lost_own($r))['steam'] ?? false ? 'lost_state_returned_steam' : 'lost_state_returned')],
         'rejected' => ['bad', t('lost_state_rejected') . ((string) $r['answer'] !== '' ? ' ' . t('lost_state_answer', (string) $r['answer']) : '')],
         default => ['bad', t('lost_state_closed')],
     };
     echo '<p class="note ' . $class . '" role="status"' . ($state === 'giving' ? ' data-refresh-wait="15"' : '') . '>' . h($text) . '</p>';
-    echo '<form method="post" action="' . h(url(['p' => 'stolen'])) . '">' . csrf_field() . '<button class="small" name="action" value="close">' . site_icon('undo') . h(t('lost_code_other')) . '</button></form></section>';
-    if ($state === 'open') lost_form($r, $sent ?: lost_details($r), $told);
+    $choose = $state === 'open' && ($pid <= 0 || $choice === 'no' || get_int('pick') === 1);
+    echo '<form method="post" class="lost-ways" action="' . h(url(['p' => 'stolen'])) . '">' . csrf_field()
+        . ($state === 'open' && !$choose ? '<a class="btn small" href="' . h(url(['p' => 'stolen', 'pick' => 1])) . '">' . site_icon('account') . h(t('lost_pick_other')) . '</a>' : '')
+        . '<button class="small" name="action" value="close">' . site_icon('undo') . h(t('lost_code_other')) . '</button></form></section>';
+    if ($choose) lost_page_pick($r, $server);
+    elseif ($state === 'open') lost_form($r, $sent ?: lost_details($r), $told);
+}
+
+// Which account is it? The search starts with the name typed after /stolen, or with the one the player had then
+function lost_page_pick(array $r, string $server): void
+{
+    $typed = trim(get_str('q', 64));
+    $find = $typed !== '' ? $typed : trim((string) ((int) $r['profile_id'] <= 0 && (string) $r['account_name'] !== '' ? $r['account_name'] : $r['nick']));
+    $slow = !client_rate_ok('lost-find', 60, 600);
+    $found = $slow ? [] : lost_candidates($r, $find);
+    [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), LOST_FOUND);
+    echo '<section class="card lost-pick" id="pick"><h2>' . site_icon('search') . h(t('lost_pick')) . '</h2><p class="dim">' . h(t('lost_pick_text')) . '</p>'
+        . list_search('stolen', $find, t('lost_pick_name'), ['pick' => 1], 'pick', clear: $typed !== '');
+    if (!$found) echo '<p class="note">' . h($slow ? t('lost_slow') : t('lost_pick_none', $server)) . '</p>';
+    else {
+        echo '<form method="post" action="' . h(url(['p' => 'stolen'])) . '">' . csrf_field() . '<input type="hidden" name="action" value="pick"><ul class="lost-found">';
+        foreach (array_slice($found, $off, $per) as $a) {
+            $facts = t('lost_pick_facts', fmt_date($a['seen'], false), fmt_hours($a['time'])) . ($a['kills'] > 0 ? ', ' . t('lost_pick_kills', fmt_num($a['kills'])) : '');
+            echo '<li><span><a href="' . h(url(['s' => (int) $r['server_id'], 'p' => 'player', 'id' => $a['id']])) . '" target="_blank" rel="noopener"><strong>' . h($a['name']) . '</strong></a>'
+                . ($a['was'] !== '' ? ' <span class="dim">' . h(t('lost_pick_was', $a['was'])) . '</span>' : '') . '<small>' . h($facts) . '</small></span>'
+                . '<button class="small" name="id" value="' . $a['id'] . '" aria-label="' . h(t('lost_pick_mine') . ': ' . $a['name'] . ', ' . $facts) . '">' . site_icon('check') . h(t('lost_pick_mine')) . '</button></li>';
+        }
+        echo '</ul></form>' . pager($page, $pages, ['p' => 'stolen', 'pick' => 1, 'q' => $find], 'pick');
+    }
+    echo '<p class="dim small">' . h(t('lost_pick_steam')) . '</p></section>';
 }
 
 function lost_form(array $r, array $d, bool $told): void
@@ -127,6 +193,8 @@ function lost_form(array $r, array $d, bool $told): void
     echo '</select></span><small>' . h(t('lost_f_since_hint')) . '</small></div>'
         . '<label>' . h(t('lost_f_last')) . '<input type="date" name="last" max="' . date('Y-m-d') . '" value="' . h((string) ($d['last'] ?? '')) . '"><small>' . h(t('lost_f_last_hint')) . '</small></label>'
         . $field('place') . $field('isp') . $field('ips') . $field('nicks') . $field('friends') . $field('contact') . '</div>'
+        . (($own = lost_own_older($r)) !== null ? '<label class="check lost-mine"><input type="checkbox" name="mine" value="1"' . ((int) ($d['mine'] ?? 0) === 1 ? ' checked' : '') . '><span>'
+            . h(t('lost_mine_too', $own['name'], fmt_hours($own['time']))) . '</span></label>' : '')
         . '<p class="lost-net small">' . site_icon('server') . ' ' . h(t('lost_net', lost_net_text((string) $r['net']), lost_net_text(lost_net(client_network())))) . '</p>'
         . '<label class="report-reason"><span>' . h(t('lost_f_story')) . '</span><textarea required name="story" minlength="' . LOST_STORY_MIN . '" maxlength="' . LOST_STORY_MAX . '" rows="5" placeholder="'
         . h(t('lost_f_story_hint')) . '">' . h((string) ($d['story'] ?? '')) . '</textarea></label>'

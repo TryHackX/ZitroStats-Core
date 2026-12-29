@@ -11,6 +11,8 @@ begin
     Out(E, Slot, 'Waiting for account identification. Try !reginfo again in a moment.', CLR_HINT)
   else if E.Identity.IsSteamSession(Slot) then
     Out(E, Slot, 'Steam signs you in automatically. Use /account to see your account status.', CLR_HINT)
+  else if E.Identity.OnHelper(Slot) then
+    Out(E, Slot, 'Steam has not confirmed you yet. What you play goes to your Steam account when it does.', CLR_HINT)
   else
   begin
     Out(E, Slot, 'Use private slash commands in the console. /account shows your account status.', CLR_HINT);
@@ -18,15 +20,15 @@ begin
     if E.DB.Valid(Idx) and not IsRegistered(E.DB.Profiles[Idx]^) then
       CmdGrid(E, Slot, ['/register pw* pw*', '/login pw*'], 5, LINE_W div 5, WHITE)
     else if E.DB.Valid(Idx) and not E.Identity.Slots[Slot].Locked then
-      CmdGrid(E, Slot, ['/changepass pw* pw* pw*', '/login pw*'], 5, LINE_W div 5, WHITE)
+      CmdGrid(E, Slot, ['/changepass pw* pw* pw*', '/logout'], 5, LINE_W div 5, WHITE)
     else
       Out(E, Slot, '/login pw*', WHITE);
     if E.Cfg.MailEnabled then
-      CmdGrid(E, Slot, ['/setemail mail*', '/verifyemail code*', '/forgotpass [p]', '/resetpass code* pw* pw*'],
+      CmdGrid(E, Slot, ['/setemail mail*', '/verifyemail code*', '/forgotpass [mail]', '/resetpass code* pw* pw*'],
         5, LINE_W div 5, WHITE);
     if E.Cfg.AllowPasswordRemoval then
       Out(E, Slot, '/removemypass pw*', WHITE);
-    Out(E, Slot, '/stolen [p] - somebody took your account, or you lost it with your old computer', CLR_HINT);
+    Out(E, Slot, '/stolen - somebody took your account, or you lost it with your old computer', CLR_HINT);
   end;
 end;
 

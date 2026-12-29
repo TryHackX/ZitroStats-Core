@@ -103,6 +103,16 @@ function player_password_candidate(int $sid, string $login): ?array
     return $records[0];
 }
 
+// Several accounts without Steam of one server have this name, which the list of players shows to everybody: with a password on
+// more than one of them the name signs nobody in (player_password_candidate), the number does.
+function player_name_shared(int $sid, string $login): bool
+{
+    $ids = $sid ? [$sid] : array_keys(registered_servers());
+    if (!$ids || $login === '' || $login[0] === '#' || strlen($login) > 256) return false;
+    return (bool) rows('SELECT 1 FROM zs_players WHERE server_id IN ('.implode(',',array_map('intval',$ids)).') AND name=?
+        AND (site_steam IS NULL OR site_steam IN (\'\',\'0\',\'S0\')) GROUP BY server_id HAVING COUNT(*)>1 LIMIT 1',[$login]);
+}
+
 // The PBKDF2 rounds most player passwords use (the game's setting), cached for an hour.
 function player_typical_iterations(): int
 {

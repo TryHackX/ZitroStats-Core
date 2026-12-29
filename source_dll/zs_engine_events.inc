@@ -207,15 +207,15 @@ procedure TZSEngine.EvSteamAuth(var E: TZSEvent);
 begin
   if not SlotValid(E.Slot) or not Live[E.Slot].Human then
     Exit;
-  { AuthState 0 = Steam confirmed the player; any other state: no Steam account for this session }
-  if E.I[0] = 0 then
-  begin
-    if not CheckDuplicate(E.Slot, 'Steam account', Cfg.DuplicateSteam, 3, E.S1) then
-      Exit;
-    Identity.SteamAuth(E.Slot, E.S1);
-  end
-  else
+  case E.I[0] of
+    0: { Steam confirmed the player }
+      if CheckDuplicate(E.Slot, 'Steam account', Cfg.DuplicateSteam, 3, E.S1) then
+        Identity.SteamAuth(E.Slot, E.S1);
+    STEAM_NAMED, STEAM_THERE: { the player's game named the account, Steam has not answered }
+      Identity.SteamNamed(E.Slot, E.S1, E.I[0] = STEAM_THERE);
+  else { refused }
     Identity.SteamAuthFailed(E.Slot);
+  end;
 end;
 
 { ZS_Ev_Admin (API 17): the server's admin rights of a human changed while he plays (the Steam admins

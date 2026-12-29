@@ -223,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.26.0';
+  ZS_SCRIPT_VERSION = '7.27.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -242,6 +242,13 @@ const
   SRC_CONSOLE = 2;
   { a public chat line that is no command: only for the website's live chat ([MySQL] WebLiveChat) }
   SRC_SAY = 3;
+
+  { ZS_Ev_Steam_Auth beside the states of Steam (zs_types): the player's game named an account, Steam has not answered;
+    the same of a player who was there when the script started }
+  STEAM_NAMED = 1000;
+  STEAM_THERE = 1001;
+  { so many seconds after the join the game of a player may name the Steam account (it does within one) }
+  STEAM_LOOKS = 60;
   { the handler a player's command came through (an admin's comes through both) }
   CMD_VIA_COMMAND = 1;
   CMD_VIA_ADMIN = 2;
@@ -460,7 +467,7 @@ const
   PAUSE_NOTE = '[ZitroStats] The map is changing: /pause would cancel it. Try again in a moment.';
   { the library did not start: the commands of the accounts (the library's identity commands and
     /zs_setpass) are still taken, so that a password never reaches the server's log }
-  DOWN_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass stolen zs_setpass ';
+  DOWN_COMMANDS = ' register login logout changepass setemail verifyemail forgotpass resetpass account removemypass stolen zs_setpass ';
   DOWN_NOTE = '[ZitroStats] The statistics are off on this server now: the account commands do not work.';
   LOADING_NOTE = 'The statistics are still loading. Your command is answered as soon as they are ready.';
   LOADING_NOTE_TICKS = 900;
@@ -472,6 +479,8 @@ var
   Token: Integer;
   { the admin rights of each human as the library heard them last (1/0); a change goes once a second }
   AdminSent: array[1..32] of Integer;
+  { the seconds the SteamID of a player is still looked for, 0 = known, answered or none (CheckSteam) }
+  SteamLook: array[1..32] of Integer;
   { weapon, ammo and grenades seen on the previous tick; LastWeapon -1 = not tracked yet }
   LastWeapon: array[1..32] of Integer;
   LastAmmo: array[1..32] of Integer;
@@ -794,11 +803,12 @@ begin
   PSteam := '';
   PHwid := '';
   PIp := '';
+  SteamLook[ID] := 0;
   if IsHuman then
   begin
-    PSteam := SteamIdOf(Player);
     PHwid := Player.HWID;
     PIp := Player.IP;
+    SteamLook[ID] := STEAM_LOOKS;
   end;
   LastWeapon[ID] := -1;
   CmdTick[ID] := -1;
@@ -811,6 +821,17 @@ begin
   AdminSent[ID] := BoolInt(Admin);
   ZS_Ev_Join(ID, PChar(PName), PChar(PSteam), PChar(PHwid), PChar(PIp), Player.Team,
     BoolInt(IsHuman) + 2 * BoolInt(Bootstrap and IsHuman and Player.Alive), AdminToken(Admin), Game.TickCount);
+  { there before the script: Steam answers once a visit, so its answer may be gone }
+  if Bootstrap and IsHuman then
+  begin
+    PSteam := SteamIdOf(Player);
+    if PSteam <> '' then
+    begin
+      SteamLook[ID] := 0;
+      ZS_Ev_Steam_Auth(ID, PChar(PSteam), STEAM_THERE, Game.TickCount);
+      PSteam := '';
+    end;
+  end;
   if IsHuman then ZS_Ev_Appearance(ID,Player.ShirtColor and $FFFFFF,Player.PantsColor and $FFFFFF,Player.SkinColor and $FFFFFF);
   { the bots too: the library watches their lives }
   if not Bound[ID] and ((BridgeBits and BR_NO_BIND) = 0) then
@@ -2680,6 +2701,30 @@ begin
   end;
 end;
 
+{ The server lets its scripts read the SteamID as soon as the player's game has named it, a moment after the join and
+  before Steam has answered (HandleSteamAuth). It proves nothing yet, but tells the library a player whose Steam is late
+  from one without Steam. Looked for once a second, in the first minute of a visit. }
+procedure CheckSteam(Tick: Integer);
+var
+  k, i: Integer;
+  PSteam: string;
+begin
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if SteamLook[i] > 0 then
+    begin
+      SteamLook[i] := SteamLook[i] - 1;
+      PSteam := SteamIdOf(Players[i]);
+      if PSteam <> '' then
+      begin
+        SteamLook[i] := 0;
+        ZS_Ev_Steam_Auth(i, PChar(PSteam), STEAM_NAMED, Tick);
+      end;
+    end;
+  end;
+end;
+
 procedure ReportReplayFlags;
 var
   Team, Mask: Integer;
@@ -2865,6 +2910,7 @@ begin
     for k := 1 to HumanCount do
       SendHeal(HumanList[k], Tick);
     CheckAdmins();
+    CheckSteam(Tick);
     CheckMapList();
     BridgeBits := ZS_Bridges();
     if (BridgeBits and BR_NO_BIND) = 0 then BindNext();
@@ -3063,7 +3109,8 @@ begin
   Result := BeforeJoin(Player, 5, OldTeam);
 end;
 
-{ AuthState 0 = Steam confirmed the player; the SteamID becomes readable only then }
+{ Steam's answer, once a visit: AuthState 0 = confirmed, anything else = refused (the server kicks the player right after
+  this). The SteamID is readable before it comes (CheckSteam). }
 function HandleSteamAuth(ID: Byte; AuthState: Byte): Byte;
 var
   PSteam: string;
@@ -3074,6 +3121,7 @@ begin
   if not Players[ID].Active then
     Exit;
   PSteam := SteamIdOf(Players[ID]);
+  SteamLook[ID] := 0;
   ZS_Ev_Steam_Auth(ID, PChar(PSteam), AuthState, Game.TickCount);
 end;
 
@@ -3739,6 +3787,7 @@ begin
     InGame[i] := False;
     Bound[i] := False;
     AdminSent[i] := 0;
+    SteamLook[i] := 0;
   end;
   BridgeBits := 0;
   BindSlot := 0;

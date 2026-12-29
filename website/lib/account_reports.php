@@ -1,11 +1,14 @@
 <?php
 // An account of the game somebody lost: taken over by another person, or its password is gone (/stolen in the game). The game
 // writes the row of the report (zs_web_account_reports: the account, the network and a part of a hash of the ID of the
-// computer it came from) and tells the player a code. With that code, without a sign-in, the player says on the website
+// computer it came from) and tells the player a code. With that code, without a sign-in, the player chooses the account where
+// the game does not know which one is meant - names are free, many accounts may have one - and says on the website
 // what only the owner can know (pages/stolen.php). The panel puts it beside what the server knows (pages/account_reports.php):
 // the networks the account was played from before and after its password was set (zs_account_places, written by the
 // game since 7.26.0), its dates and names, and the addresses AntiFake keeps where the panel reads it. An admin decides,
-// the game carries it out (zs_climb_decisions: accountback, accountkeep) and the code becomes the password.
+// the game carries it out (zs_climb_decisions: accountback, accountkeep) and the code becomes the password. A report whose
+// player never said more ends after LOST_SILENT_DAYS, here and in the game; the first words sent tell the game to keep it
+// (accounttold).
 declare(strict_types=1);
 
 const LOST_WHY = ['taken', 'forgot', 'moved', 'other'];
@@ -17,7 +20,13 @@ const LOST_FIRST_YEAR = 2009;
 const LOST_SESSION = 7200;          // the code opens the report for two hours
 const LOST_NEW = 86400;             // a network first seen within a day before the password belongs to whoever set it
 const LOST_IDLE_DAYS = 14;          // nobody plays on it for so long: whoever took it does not use it
+const LOST_SILENT_DAYS = 7;         // as CLAIM_SILENT_DAYS of the library (zs_identity)
+const LOST_KNOWN_DAYS = 7;          // an account is played from a network for so long: its password may be new (lost_place_known)
 const LOST_TABS = ['open', 'returned', 'rejected'];
+const LOST_FOUND = 20;              // accounts a page of the search for the lost one
+const LOST_FOUND_READ = 400;        // ... the most it reads
+const LOST_OWN_NEW = 7 * 86400;     // as OWN_DAYS of the library: an account so young at the report goes along by itself
+const LOST_NO_STEAM = "(site_steam IS NULL OR site_steam IN ('', '0', 'S0'))";
 
 function lost_ready(): bool
 {
@@ -108,11 +117,135 @@ function lost_details(array $r): array
     return is_array($d) ? array_map(static fn($v) => is_int($v) ? $v : (is_string($v) ? $v : ''), $d) : [];
 }
 
-function lost_details_save(int $id, array $d, int $now): bool
+// an open report whose player got the code and never said more: over after LOST_SILENT_DAYS
+function lost_silent_over(array $r, int $now): bool
 {
-    $st = q("UPDATE zs_web_account_reports SET details=?, details_at=?, web_net=? WHERE id=? AND state='open'",
-        [json_encode($d, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $now, mb_substr(lost_net(client_network()), 0, 48), $id]);
-    return $st->rowCount() > 0;
+    return $r['state'] === 'open' && $r['details'] === null && (int) $r['created'] < $now - LOST_SILENT_DAYS * 86400;
+}
+
+// What the player told is kept, with the account they chose ($pick, 0 = the one the report has). The game hears of the first
+// words and of every other choice (accounttold): it forgets a silent report, and it says whether the account can be the one.
+function lost_details_save(array $r, array $d, int $now, int $pick = 0): bool
+{
+    $other = $pick > 0 && $pick !== (int) $r['profile_id'];
+    if (!$other && (int) $r['profile_id'] <= 0) return false;
+    if (($own = lost_own($r)) > 0) $d['own'] = $own;
+    $set = ['details' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'details_at' => $now, 'web_net' => mb_substr(lost_net(client_network()), 0, 48)];
+    // what the server knows of the account comes from the game; registered=0 says that it has not looked at it yet
+    if ($other) $set += ['profile_id' => $pick, 'account_name' => mb_substr((string) (lost_account((int) $r['server_id'], $pick)['name'] ?? ''), 0, 64),
+        'known' => 0, 'pass_set' => 0, 'registered' => 0, 'last_played' => 0, 'played' => 0, 'email' => 0, 'answer' => ''];
+    db()->beginTransaction();
+    try {
+        $st = q('UPDATE zs_web_account_reports SET ' . implode('=?, ', array_keys($set)) . "=? WHERE id=? AND state='open' AND (details IS NOT NULL OR created>=?)",
+            [...array_values($set), (int) $r['id'], $now - LOST_SILENT_DAYS * 86400]);
+        if ($st->rowCount() < 1) {
+            db()->rollBack();
+            return false;
+        }
+        if ($r['details'] === null || $other || (int) ($d['mine'] ?? 0) !== (int) (lost_details($r)['mine'] ?? 0)) lost_tell_game($set + $r);
+        db()->commit();
+        return true;
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        throw $e;
+    }
+}
+
+// ---------------- which account ----------------
+
+// The account the report was sent from while the game did not know the lost one (its row has that number below zero until the
+// player chooses): on a new computer a new one, often of the same name. 0 = the game knew the account.
+function lost_own(array $r): int
+{
+    $pid = (int) $r['profile_id'];
+    return $pid < 0 ? -$pid : (int) (lost_details($r)['own'] ?? 0);
+}
+
+function lost_account(int $sid, int $pid): ?array
+{
+    if ($pid <= 0 || !has_table('zs_players')) return null;
+    $data = has_column('zs_players', 'data');
+    $p = row('SELECT * FROM zs_players WHERE server_id=? AND profile_id=?', [$sid, $pid]);
+    if ($p === null) return null;
+    $d = $data ? json_decode((string) $p['data'], true) : [];
+    return ['id' => $pid, 'name' => (string) $p['name'], 'steam' => !in_array((string) ($p['site_steam'] ?? ''), ['', '0', 'S0'], true), 'pass' => !empty($d['registered']),
+        'since' => (int) strtotime((string) ($d['first_seen'] ?? '')), 'time' => max((int) ($p['playtime_sec'] ?? 0), (int) ($d['climb_sec'] ?? 0))];
+}
+
+// an account of the reporter from long before the report joins the lost one only when they say so ([its name, its time]; null:
+// there is nothing to ask)
+function lost_own_older(array $r): ?array
+{
+    $own = lost_account((int) $r['server_id'], lost_own($r));
+    return $own === null || $own['steam'] || $own['pass'] || $own['since'] <= 0 || $own['since'] > (int) $r['created'] - LOST_OWN_NEW ? null : $own;
+}
+
+// The accounts of a server that may be the lost one, for its player to choose from: without Steam, not the one the report came
+// from. $find: the beginning of a name, also of one played under before - whoever took the account plays under their own - or
+// a part of the name of now, or a number. First those called exactly so, among them the ones played from the network or the
+// computer of the report, then by the time played.
+function lost_candidates(array $r, string $find): array
+{
+    if ($find === '' || !has_table('zs_players')) return [];
+    $sid = (int) $r['server_id'];
+    $data = has_column('zs_players', 'data');
+    $number = preg_match('/^#?(\d{1,9})$/D', $find, $m) ? (int) $m[1] : 0;
+    $where = 'name LIKE ? OR profile_id=?';
+    $args = [$sid, lost_own($r), like($find), $number];
+    if ($data) {
+        // as JsonStr of the library writes a name
+        $where .= ' OR data LIKE ?';
+        $args[] = like('"name": "' . substr((string) json_encode($find, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE), 1, -1));
+    }
+    $near = has_table('zs_account_places') ? array_flip(array_map('intval', array_column(rows('SELECT DISTINCT profile_id FROM zs_account_places
+        WHERE server_id=? AND (net=? OR computer=?) AND visits>0', [$sid, (string) $r['net'], (string) $r['computer']]), 'profile_id'))) : [];
+    $lower = static fn(string $s): string => mb_strtolower($s, 'UTF-8');
+    $want = $lower($find);
+    $kills = has_column('zs_players', 'kills') ? 'kills' : '0 AS kills';
+    $time = has_column('zs_players', 'playtime_sec') ? 'playtime_sec' : '0 AS playtime_sec';
+    $names = $data ? "JSON_EXTRACT(data,'$.names') AS names, JSON_EXTRACT(data,'$.climb_sec') AS climb_sec" : "'' AS names, 0 AS climb_sec";
+    $out = [];
+    foreach (rows("SELECT profile_id, name, last_seen, $kills, $time, $names FROM zs_players WHERE server_id=? AND profile_id<>? AND " . LOST_NO_STEAM . " AND ($where)
+        ORDER BY (name=?) DESC, playtime_sec DESC LIMIT " . LOST_FOUND_READ, [...$args, $find]) as $p) {
+        $name = $lower((string) $p['name']);
+        $was = '';
+        $fit = $name === $want || $number === (int) $p['profile_id'] ? 4 : (str_contains($name, $want) ? 2 : 0);
+        // the words of the data are not only names of the player: what fits is looked at again
+        if ($fit < 4) foreach ((array) json_decode((string) $p['names'], true) as $x) {
+            $old = is_array($x) && is_string($x['name'] ?? null) ? $x['name'] : '';
+            $k = $lower($old) === $want ? 3 : (str_starts_with($lower($old), $want) ? 1 : 0);
+            if ($old !== '' && $k > $fit) [$fit, $was] = [$k, $old];
+        }
+        if ($fit === 0) continue;
+        $out[] = ['id' => (int) $p['profile_id'], 'name' => (string) $p['name'], 'was' => $was, 'seen' => (string) $p['last_seen'], 'kills' => (int) $p['kills'],
+            'time' => max((int) $p['playtime_sec'], (int) $p['climb_sec']), 'fit' => $fit, 'near' => isset($near[(int) $p['profile_id']])];
+    }
+    usort($out, static fn(array $a, array $b): int => [$b['fit'] >= 3, $b['near'], $b['fit'], $b['time'], $b['seen'], $b['id']] <=> [$a['fit'] >= 3, $a['near'], $a['fit'], $a['time'], $a['seen'], $a['id']]);
+    return $out;
+}
+
+// The order that tells the game which account the report is about; ':own' - the account it came from is the player's too
+function lost_told_order(array $r): string
+{
+    return lost_order($r) . ((int) (lost_details($r)['mine'] ?? 0) === 1 ? ':own' : '');
+}
+
+function lost_tell_game(array $r): void
+{
+    q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, NULL, ?, NULL, ?)',
+        [(int) $r['server_id'], 'accounttold', 'website', lost_told_order($r)]);
+}
+
+// Can the account the player chose on the website be the lost one? The game looks at it when it takes the order (accounttold)
+// and writes into the row what it knows of it. ['ok', ''], ['wait', ''] or ['no', why].
+function lost_choice(array $r): array
+{
+    if ($r['state'] !== 'open' || $r['details'] === null || (int) $r['profile_id'] <= 0 || (int) $r['registered'] > 0) return ['ok', ''];
+    [$d, $a] = lost_answer($r, 'accounttold', lost_told_order($r));
+    if ($d === null || $a['open']) return ['wait', ''];
+    // the facts follow the answer at once; a database that does not take them holds no decision back
+    if ($a['state'] === 'done') return [server_op_since($d, 'applied_at') > 120 ? 'ok' : 'wait', ''];
+    return ['no', $a['detail'] !== '' ? $a['detail'] : $a['text']];
 }
 
 // ---------------- the decision ----------------
@@ -122,15 +255,26 @@ function lost_order(array $r): string
     return (int) $r['profile_id'] . ':' . $r['claim'];
 }
 
+// the last order of this kind for the game about a report, and its answer: [the row or null, admin_op_answer()]
+function lost_answer(array $r, string $action, string $value): array
+{
+    $d = row("SELECT action, result, created_at, applied_at, " . server_op_ages_sql() . " FROM zs_climb_decisions WHERE server_id=? AND run_id=0
+        AND action=? AND value=? ORDER BY id DESC LIMIT 1", [(int) $r['server_id'], $action, $value]);
+    return [$d, $d === null ? ['state' => 'unknown', 'open' => false, 'detail' => '', 'text' => ''] : admin_op_answer($d)];
+}
+
 // The answers of the game to what was decided: a report it gave back ends (and the others about that account with it), one it
 // refused or never took waits again, with the reason. Returns the reports as they are now.
 function lost_sync(array $reports): array
 {
     foreach ($reports as &$r) {
+        // the game was off for longer than an order waits, or the player got a new code meanwhile: it is told again
+        if ($r['state'] === 'open' && $r['details'] !== null && (int) $r['profile_id'] > 0) {
+            [$d, $a] = lost_answer($r, 'accounttold', lost_told_order($r));
+            if ($d === null || in_array($a['state'], ['expired', 'unknown'], true)) lost_tell_game($r);
+        }
         if ($r['state'] !== 'giving') continue;
-        $d = row("SELECT action, result, created_at, applied_at, " . server_op_ages_sql() . " FROM zs_climb_decisions WHERE server_id=? AND run_id=0
-            AND action='accountback' AND value=? ORDER BY id DESC LIMIT 1", [(int) $r['server_id'], lost_order($r)]);
-        $a = $d === null ? ['state' => 'unknown', 'open' => false, 'detail' => '', 'text' => ''] : admin_op_answer($d);
+        [, $a] = lost_answer($r, 'accountback', lost_order($r));
         if ($a['open']) continue;
         if ($a['state'] === 'done') {
             $r['state'] = 'returned';
@@ -166,6 +310,27 @@ function lost_decide(array $r, bool $give, string $note, string $admin, int $now
         if (db()->inTransaction()) db()->rollBack();
         throw $e;
     }
+}
+
+// ---------------- an account on its way to Steam (lib/profile_links.php) ----------------
+
+// Somebody says that this account is theirs and no admin decided yet. $aid: the account of the website, its password is one for
+// its profiles on every server.
+function lost_waits(int $sid, int $pid, int $aid): bool
+{
+    if (!lost_ready()) return false;
+    $open = "(state='giving' OR (state='open' AND (details IS NOT NULL OR created>=" . (time() - LOST_SILENT_DAYS * 86400) . ')))';
+    if (val("SELECT 1 FROM zs_web_account_reports WHERE server_id=? AND profile_id=? AND $open LIMIT 1", [$sid, $pid])) return true;
+    return $aid > 0 && has_table('zs_web_login_directory') && (bool) val("SELECT 1 FROM zs_web_login_directory d JOIN zs_web_account_reports r
+        ON r.server_id=d.server_id AND r.profile_id=d.profile_id WHERE d.account_id=? AND $open LIMIT 1", [$aid]);
+}
+
+// the account has been played from the network of whoever asks now for LOST_KNOWN_DAYS: a new password on it is their own
+function lost_place_known(int $sid, int $pid): bool
+{
+    $net = lost_net(client_network());
+    return $net !== '' && has_table('zs_account_places') && (bool) val('SELECT 1 FROM zs_account_places WHERE server_id=? AND profile_id=? AND net=?
+        AND visits>0 AND first_seen<? LIMIT 1', [$sid, $pid, $net, time() - LOST_KNOWN_DAYS * 86400]);
 }
 
 // ---------------- what the server knows ----------------
@@ -318,6 +483,7 @@ function lost_checks(array $r, array $d, array $nets, array $names, array $other
         if ($known) $out[] = ['taker', -2, t('lost_c_taker_old', $list($known))];
         elseif ($new && $old) $out[] = ['taker', 2, t('lost_c_taker_new', $list($new))];
         elseif ($new) $out[] = ['taker', 0, t('lost_c_taker_only', $list($new))];
+        elseif (!$since && (int) $r['last_played'] > $set + 43200) $out[] = ['taker', 0, t('lost_c_taker_hidden', $day((int) $r['last_played']))];
         elseif (!$since) $out[] = ['taker', $days($set) >= LOST_IDLE_DAYS ? 1 : 0, t('lost_c_taker_none', $days($set))];
         // the password was known on the reporter's network too
         if ($here !== null && $here['played'] > $set + LOST_NEW) $out[] = ['own', 1, t('lost_c_own', $day($here['played']))];
@@ -333,7 +499,7 @@ function lost_checks(array $r, array $d, array $nets, array $names, array $other
     }
 
     // what the player told against what is known
-    if ((int) ($d['year'] ?? 0) > 0 && (int) $r['registered'] > 0) {
+    if ((int) ($d['year'] ?? 0) > 0 && (int) $r['registered'] > 1) {
         $told = (int) $d['year'] * 12 + ((int) $d['month'] > 0 ? (int) $d['month'] - 1 : 6);
         $made = (int) date('Y', (int) $r['registered']) * 12 + (int) date('n', (int) $r['registered']) - 1;
         $said = $d['year'] . ((int) $d['month'] > 0 ? sprintf('-%02d', (int) $d['month']) : '');
@@ -383,7 +549,7 @@ function lost_others(array $r): array
 {
     $about = [(int) $r['server_id'], (int) $r['profile_id']];
     return ['open' => (int) val("SELECT COUNT(*) FROM zs_web_account_reports WHERE server_id=? AND profile_id=? AND id<>? AND state='open'", [...$about, (int) $r['id']]),
-        'many' => (int) val('SELECT COUNT(DISTINCT server_id, profile_id) FROM zs_web_account_reports WHERE net=? AND NOT (server_id=? AND profile_id=?)', [$r['net'], ...$about]),
+        'many' => (int) val('SELECT COUNT(DISTINCT server_id, profile_id) FROM zs_web_account_reports WHERE profile_id>0 AND net=? AND NOT (server_id=? AND profile_id=?)', [$r['net'], ...$about]),
         'given' => array_map(static fn(array $g): array => [(string) $g['net'], (int) $g['decided']],
             rows("SELECT net, decided FROM zs_web_account_reports WHERE server_id=? AND profile_id=? AND id<>? AND state='returned' ORDER BY decided DESC LIMIT 3", [...$about, (int) $r['id']]))];
 }

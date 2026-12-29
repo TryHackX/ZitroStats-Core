@@ -16,6 +16,7 @@ if (isset($argv[1])) {
         require_once ZS_ROOT . '/lib/countries.php';
         foreach (['created_at TEXT', 'reason TEXT', 'result TEXT'] as $column) db()->exec("ALTER TABLE zs_climb_decisions ADD COLUMN $column");
         db()->exec('ALTER TABLE zs_players ADD COLUMN data TEXT');
+        db()->exec("CREATE TRIGGER sent AFTER INSERT ON zs_climb_decisions WHEN NEW.created_at IS NULL BEGIN UPDATE zs_climb_decisions SET created_at=datetime('now') WHERE id=NEW.id; END");
         ('test_' . $argv[2])();
         echo $GLOBALS['checks'];
     } catch (Throwable $e) {
@@ -25,7 +26,8 @@ if (isset($argv[1])) {
     }
     exit;
 }
-$n = array_sum(whole_site_each(__FILE__, ['guest'], 'compare')) + array_sum(whole_site_each(__FILE__, ['guest'], 'player')) + array_sum(whole_site_each(__FILE__, ['admin'], 'panel'));
+$n = array_sum(whole_site_each(__FILE__, ['guest'], 'compare')) + array_sum(whole_site_each(__FILE__, ['guest'], 'player')) + array_sum(whole_site_each(__FILE__, ['guest'], 'choice'))
+    + array_sum(whole_site_each(__FILE__, ['admin'], 'panel'));
 
 // the tables the library makes are those of the website's SQL, column by column
 $flat = static fn(string $s): string => strtolower((string) preg_replace(['/\s+/', '/\s*([(),=])\s*/'], [' ', '$1'], trim($s)));
@@ -77,6 +79,11 @@ function test_compare(): void
     same([2, 2, 1, 0], [$w['net'], $w['taker'], $w['last'], $w['ips']], 'the network, who plays since the password, the last game; an unknown address says nothing');
     // whoever took it plays no more
     same([1, 'yes'], [verdict(report(), [place('83.1.2', 800, 20), place('95.9.9', 20, 18)])[1]['idle'] ?? null, verdict(report(), [place('83.1.2', 800, 20), place('95.9.9', 20, 18)])[0]], 'nobody has played for more than two weeks');
+
+    // a password from before the networks were kept: somebody has played since, from where is not known
+    $older = ['pass_set' => NOW - 60 * DAY];
+    same([1, 0, 1], array_map(static fn(int $last): ?int => verdict(report($older + ['last_played' => $last]), [])[1]['taker'] ?? null, [0, NOW - 5 * DAY, NOW - 60 * DAY + 3600]),
+        'played after the password, though no network tells it; the rest of the visit it was set in is none');
 
     // the thief of the ID asks for an account its owner protected: another network, while the owner plays on the old one
     [$v, $w] = verdict(report(['net' => '95.9.9', 'known' => 1]), [place('83.1.2', 800, 2, 300), place('95.9.9', 5, 5, 0, ['refused' => 3, 'tried' => NOW - DAY])]);
@@ -152,9 +159,12 @@ function test_player(): void
     $_POST['why'] = 'forgot';
     [$d, $error] = lost_details_post(time());
     same('', $error, '800 letters are not too many');
-    check(lost_details_save($id, ['story' => '<b>moje</b>'] + $d, time()), 'the details are taken');
+    check(lost_details_save(lost_by_id($id), ['story' => '<b>moje</b>'] + $d, time()), 'the details are taken');
     $r = lost_by_id($id);
     same(['forgot', 2019, '203.0.113'], [lost_details($r)['why'], lost_details($r)['year'], $r['web_net']], 'and kept with the network they came from');
+    $told = static fn(): array => array_map('array_values', rows("SELECT server_id, admin, value FROM zs_climb_decisions WHERE action='accounttold'"));
+    same([[1, 'website', '12:' . $r['claim']]], $told(), 'the game hears that somebody told more: it forgets a silent report');
+    check(lost_details_save($r, ['story' => '<b>moje</b>'] + $d, time()) && count($told()) === 1, 'once, a change of them is the website’s own');
     $html = page('page_stolen');
     check(str_contains($html, '&lt;b&gt;moje') && !str_contains($html, '<b>moje') && str_contains($html, '<option selected>2019</option>'), 'they can be changed until the decision');
 
@@ -166,9 +176,101 @@ function test_player(): void
         check(!str_contains($html, 'name="story"') && str_contains($html, h(t('lost_state_' . $state))), "decided: $state");
         check($state !== 'rejected' || str_contains($html, 'Podaj &lt;miasto&gt;'), 'with the answer of the admin');
     }
-    check(!lost_details_save($id, $d, time()), 'nothing can be changed then');
+    check(!lost_details_save(lost_by_id($id), $d, time()), 'nothing can be changed then');
     q('UPDATE zs_web_account_reports SET code_hash=UNHEX(?) WHERE id=?', [hash('sha256', 'ZZZZZZZZ2222'), $id]);
     same(null, lost_current(), 'the old code opens nothing any more');
+
+    // a report nobody said more about ends after a week, one with details waits for the admins
+    $old = made(1, 13, 'EEEEEEEE2222', ['created' => time() - LOST_SILENT_DAYS * DAY - 60]);
+    $_SESSION['lost'] = ['id' => $old, 'code' => hash('sha256', 'EEEEEEEE2222'), 'until' => time() + 60];
+    $html = page('page_stolen');
+    check(str_contains($html, h(t('lost_state_closed'))) && !str_contains($html, 'name="story"') && !lost_details_save(lost_by_id($old), $d, time()) && count($told()) === 1, 'silent for a week: over');
+    same([false, false], [lost_waits(1, 13, 0), lost_waits(1, 12, 0)], 'neither it nor a closed one holds a move of the account back');
+    q('UPDATE zs_web_account_reports SET created=? WHERE id=?', [time() - LOST_SILENT_DAYS * DAY + 3600, $old]);
+    $html = page('page_stolen');
+    check(str_contains($html, h(t('lost_state_tell', community_date(time() + 3600)))) && str_contains($html, 'name="story"') && lost_waits(1, 13, 0), 'an hour before it says which day it ends');
+    check(str_contains($html, '<a href="' . h(url(['s' => 1, 'p' => 'player', 'id' => 13])) . '">Zenek</a>') && !str_contains($html, '#13'), 'which account it is about: its page, no number');
+    q('UPDATE zs_web_account_reports SET created=?, details=?, details_at=? WHERE id=?', [time() - 30 * DAY, '{}', time() - 29 * DAY, $old]);
+    check(lost_waits(1, 13, 0) && !str_contains(page('page_stolen'), h(t('lost_state_closed'))), 'with details it waits on');
+
+    // the network the account has been played from: a new password on it is its player's own (a move to Steam)
+    foreach ([[12, '203.0.113', LOST_KNOWN_DAYS + 1, 5], [13, '203.0.113', LOST_KNOWN_DAYS - 1, 5], [14, '203.0.113', 90, 0], [15, '7.7.7', 90, 5]] as [$pid, $net, $days, $visits])
+        q('INSERT INTO zs_account_places VALUES (1, ?, ?, ?, ?, ?, ?, 0, 0)', [$pid, $net, hex2bin('aaaaaaaaaaaaaaaa'), time() - $days * DAY, time(), $visits]);
+    same([true, false, false, false, false], array_map(static fn(int $pid): bool => lost_place_known(1, $pid), [12, 13, 14, 15, 16]), 'for a week, let in, from there');
+}
+
+// names are free: the player of a report the game knows no account for chooses it on the website
+function test_choice(): void
+{
+    require_once ZS_ROOT . '/pages/stolen.php';
+    foreach (['playtime_sec', 'kills'] as $column) db()->exec("ALTER TABLE zs_players ADD COLUMN $column INTEGER NOT NULL DEFAULT 0");
+    foreach ([[20, 'Major', 5, []], [21, 'Major', 50, ['weapons' => [['name' => 'Barrett']]]], [22, 'major', 1, []], [23, 'Thief', 90, ['names' => [['name' => 'Major'], ['name' => 'Thief']]]],
+        [24, 'Major', 300, ['steam' => 'S700']], [25, 'Major Tom', 400, []], [26, 'Barrett', 2, ['names' => [['name' => 'Barrett']]]],
+        [30, 'Major', 900, ['first_seen' => date('Y-m-d H:i:s', time() - 90 * DAY)]]] as [$pid, $name, $hours, $data])
+        q('INSERT INTO zs_players (server_id, profile_id, name, site_steam, last_seen, playtime_sec, kills, data) VALUES (1, ?, ?, ?, ?, ?, 7, ?)',
+            [$pid, $name, $data['steam'] ?? null, '2026-12-09 20:00:00', $hours * 3600, str_replace('":', '": ', (string) json_encode($data + ['names' => [['name' => $name]], 'climb_sec' => 0]))]);
+    q('INSERT INTO zs_account_places VALUES (1, 22, ?, ?, ?, ?, 5, 0, 0)', ['83.1.2', hex2bin('bbbbbbbbbbbbbbbb'), time() - 90 * DAY, time() - 20 * DAY]);
+    $id = made(1, -30, 'ABCDEFGH2345', ['account_name' => '', 'nick' => 'Major', 'pass_set' => 0, 'registered' => 0]);
+    $r = lost_by_id($id);
+    $ids = static fn(string $find): array => array_column(lost_candidates($r, $find), 'id');
+    same([22, 21, 20, 23, 25], $ids('Major'), 'called so: the one from the network of the report, by the time played, one called so before, a longer name; none of Steam, not the one it was sent from');
+    same([[23], [26], [21], [], []], [$ids('thief'), $ids('Barrett'), $ids('#21'), $ids('Nobody'), $ids('')], 'a weapon is no name of a player');
+    same(['Major', ''], array_column(lost_candidates($r, 'Major'), 'was', 'id') ? [lost_candidates($r, 'Major')[3]['was'], lost_candidates($r, 'Major')[0]['was']] : [], 'the name it had before is said');
+
+    page('page_stolen');   // the page of the code starts the session
+    $_SESSION['lost'] = ['id' => $id, 'code' => hash('sha256', 'ABCDEFGH2345'), 'until' => time() + 60];
+    foreach (['pl', 'en'] as $lang) {
+        $GLOBALS['ZS_LANG'] = $lang;
+        $html = page('page_stolen');
+        check(substr_count($html, 'name="id" value="') === 5 && str_contains($html, 'value="Major"') && !str_contains($html, 'name="story"') && !preg_match('/\blost_[a-z]/', (string) preg_replace('/<[^>]*>/', ' ', $html))
+            && str_contains($html, h(t('lost_no_account'))), "$lang: which account first, with the name the player had, no form yet");
+    }
+    $_GET['q'] = 'Nobody';
+    check(str_contains(page('page_stolen'), h(t('lost_pick_none', 'Climb'))), 'a name nobody has');
+    unset($_GET['q']);
+    foreach ([30, 24, 999] as $pid) {
+        $_POST = ['id' => (string) $pid];
+        same(t('lost_pick_bad'), lost_pick(), "not #$pid: the one the report came from, one of Steam, none");
+    }
+    $_POST = ['why' => 'moved', 'story' => 'stary komputer'];
+    same(t('lost_need_account'), lost_tell()[0], 'no details without an account');
+    check(!lost_details_save($r, ['why' => 'moved'], time()), 'nor in any other way');
+
+    // chosen in this browser: the form; the choice goes with the details
+    $_SESSION['lost']['pick'] = 23;
+    $html = page('page_stolen');
+    check(str_contains($html, '>Thief</a>') && str_contains($html, 'name="story"') && str_contains($html, 'pick=1') && str_contains($html, 'name="mine"'), 'chosen: the form, the way to another one, and the older account of the player');
+    check((int) lost_by_id($id)['profile_id'] === -30, 'the report does not know it before the details are sent');
+    $told = static fn(): array => array_column(rows("SELECT value FROM zs_climb_decisions WHERE action='accounttold' ORDER BY id"), 'value');
+    check(lost_details_save($r, ['why' => 'moved', 'story' => 'stary komputer'], time(), 23), 'sent');
+    unset($_SESSION['lost']['pick']);
+    $r = lost_by_id($id);
+    same([23, 'Thief', 30, ['wait', '']], [(int) $r['profile_id'], $r['account_name'], lost_own($r), lost_choice($r)], 'the report is about it; the game has not looked at it yet');
+    same(['23:' . $r['claim']], $told(), 'it is asked');
+    page('page_stolen');
+    same(1, count($told()), 'once');
+    db()->exec("UPDATE zs_climb_decisions SET applied_at=datetime('now'), result='refused: other reports about this account wait already'");
+    same(['no', t('op_why_lost_many')], lost_choice($r), 'refused, with the reason');
+    $html = page('page_stolen');
+    check(str_contains($html, h(t('lost_state_refused', t('op_why_lost_many')))) && str_contains($html, 'name="id" value="22"') && !str_contains($html, 'name="story"'), 'the player chooses again');
+
+    // another one; the account they play on now is theirs too
+    check(lost_details_save($r, ['mine' => 1] + lost_details($r), time(), 22), 'another one');
+    $r = lost_by_id($id);
+    same([22, 30, '22:' . $r['claim'] . ':own'], [(int) $r['profile_id'], lost_own($r), $told()[1]], 'the game hears of it, and that both belong together');
+    db()->exec("UPDATE zs_climb_decisions SET created_at=datetime('now', '-3 hours') WHERE applied_at IS NULL");
+    same(['open', 3], [lost_sync([$r])[0]['state'], count($told())], 'the game was off for hours: it is asked again');
+    db()->exec("UPDATE zs_climb_decisions SET applied_at=datetime('now'), result='done: the report waits for an admin' WHERE applied_at IS NULL");
+    same(['wait', ''], lost_choice($r), 'its facts are on their way');
+    q('UPDATE zs_web_account_reports SET registered=1 WHERE id=?', [$id]);
+    $r = lost_by_id($id);
+    same([['ok', ''], 3], [lost_choice($r), count(lost_sync([$r])) + 2], 'the game knows it');
+    same(3, count($told()), 'and is asked no more');
+    check(!array_key_exists('since', array_column(lost_checks($r, ['year' => 2020, 'month' => 0, 'last' => '', 'ips' => '', 'nicks' => ''], [], [], ['open' => 0, 'many' => 0, 'given' => []], time()), 1, 0)), 'an account whose first day nobody knows is not compared');
+    $GLOBALS['ZS_LANG'] = 'pl';
+    $_GET['pick'] = '1';
+    check(str_contains(page('page_stolen'), 'name="id" value="21"'), 'it can be changed until the decision');
+    unset($_GET['pick']);
 }
 
 function test_panel(): void
@@ -192,6 +294,18 @@ function test_panel(): void
         check(substr_count($html, '<details class="card fold-card lost-card"') === 2 && str_contains($html, 'Cichy') && str_contains($html, '&lt;script&gt;') && !str_contains($html, '<script>'), "$lang: two reports and one without details");
         check(str_contains($html, h(t('lost_verdict_yes'))) && str_contains($html, '83.1.2.*') && !str_contains($html, 'aaaaaaaa') && str_contains($html, 'name="pass"'), "$lang: the comparison, no computer, the password asked again");
     }
+
+    // an account the player chose on the website: no decision before the game has looked at it
+    $e = made(1, -30, 'EEEEEEEE2222', ['account_name' => 'Major', 'registered' => 0, 'pass_set' => 0, 'net' => '91.6.7']);
+    check(str_contains(page('admin_account_reports'), h(t('lost_no_account')) . ' (Major)'), 'without an account it waits for the player');
+    check(lost_details_save(lost_by_id($e), ['why' => 'moved', 'story' => 'nowy komputer'], time(), 12), 'the account of the others');
+    $html = page('admin_account_reports');
+    same([2, 1], [substr_count($html, 'name="pass"'), substr_count($html, h(t('lost_choice_wait')))], 'nothing to give back yet');
+    db()->exec("UPDATE zs_climb_decisions SET applied_at=datetime('now'), result='refused: the account belongs to Steam'");
+    $html = page('admin_account_reports');
+    check(str_contains($html, h(t('lost_choice_no', t('op_why_lost_steam')))) && substr_count($html, 'name="pass"') === 2, 'refused by the game');
+    q('DELETE FROM zs_web_account_reports WHERE id=?', [$e]);
+    q('DELETE FROM zs_climb_decisions');
 
     // turned down: the player reads why, the game forgets the report
     check(lost_decide(lost_by_id($b), false, 'nie ta sieć', 'web:root', time()), 'turned down');

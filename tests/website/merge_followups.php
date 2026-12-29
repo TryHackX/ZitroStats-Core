@@ -26,6 +26,7 @@ function community_profile_owner(int $sid, int $pid): ?string { return null; }
 function profile_identity(int $sid, int $pid): ?string { return [10 => 'shared-account-key', 20 => 'steam:76561190000000001'][$pid] ?? null; }
 function community_atomic(callable $work) { return $work(); }
 function site_state_path(string $f): string { return $f; }
+function client_network(): string { return '203.0.113.5'; }
 function read_json_file(string $path, array $default, int $depth = 8): array { return $GLOBALS['state'] !== null ? json_decode($GLOBALS['state'], true) : $default; }
 function write_site_file(string $name, string $data): void
 {
@@ -43,7 +44,7 @@ function q(string $sql, array $args = [])
     if (str_starts_with($sql, 'INSERT INTO zs_climb_decisions')) {
         $id = count($GLOBALS['decisions']) ? max(array_keys($GLOBALS['decisions'])) + 1 : 1;
         $GLOBALS['decisions'][$id] = ['id' => $id, 'server_id' => $args[0], 'action' => $args[1], 'reason' => $args[2], 'admin' => $args[3],
-            'value' => $args[4], 'result' => null, 'applied_at' => null, 'age_sent' => 5];
+            'map_name' => $args[4], 'value' => $args[5], 'result' => null, 'applied_at' => null, 'age_sent' => 5];
     }
     return null;
 }
@@ -83,6 +84,7 @@ $info = null;
 check(profile_move($user, 1, 'OldName', 'secret', $info) === 'ok' && $info['from'] === 10 && $info['into'] === 20, 'the move is sent');
 check(website_writes() === [], 'nothing of the website changes before the game merged the accounts');
 check($GLOBALS['decisions'][1]['reason'] === $new . ':' . $old . ':7' && $GLOBALS['decisions'][1]['value'] === '10>20', 'the row of the game keeps both owners and the shared account');
+check($GLOBALS['decisions'][1]['map_name'] === null, 'a network the account was not played from: the game looks at the age of the password');
 // the game refuses (the old account is playing): nothing moves, the row is settled
 answer(1, 'refused: #10 is playing now');
 profile_merge_followups_run();

@@ -55,7 +55,7 @@ begin
   Put(cnAdmin, Admin);
   { the password commands are for a player without Steam whose account is known by now (AccountHelp) }
   Put(cnPlayer, Slot > 0);
-  if (Slot > 0) and not E.Identity.IsPending(Slot) and not E.Identity.IsSteamSession(Slot) then
+  if (Slot > 0) and not E.Identity.IsPending(Slot) and not E.Identity.IsSteamSession(Slot) and not E.Identity.OnHelper(Slot) then
   begin
     Idx := E.Identity.ProfileIndex(Slot);
     Known := E.DB.Valid(Idx);

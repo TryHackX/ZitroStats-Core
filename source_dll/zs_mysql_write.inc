@@ -729,7 +729,8 @@ end;
 const
   { a request of the website waits an hour for the game server at most (ExpireOld) }
   WEB_REQUEST_EXPIRE_S = 3600;
-  { the operations of the tab "Server data" and the reset of a map expire; the decisions of [Climb] do not }
+  { the operations of the tab "Server data" and the reset of a map expire; the decisions of [Climb] do not, nor the word
+    that a player described a lost account ("accounttold") }
   WEB_SERVER_OPS = '''mapreset'', ''mapsreset'', ''playerreset'', ''playersreset'', ''serverreset'', ' +
     '''removeolder'', ''backupnow'', ''restore'', ''seasonfix'', ''seasondel'', ''seasonend'', ''merge'', ' +
     '''accountback'', ''accountkeep''';

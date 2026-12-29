@@ -25,11 +25,13 @@ library zitrostats_dll;
                         another release (same API, other features and settings) at the start
 
   Event exports (Tick = Game.TickCount):
-    ZS_Ev_Join          slot, name, SteamID ('' until Steam confirmed it), HWID, IP (all three ''
-                        for a bot), team, human, admin token
+    ZS_Ev_Join          slot, name, SteamID (one Steam has confirmed; main.pas gives ''), HWID, IP (all
+                        three '' for a bot), team, human, admin token
     ZS_Ev_Leave         slot, kicked
     ZS_Ev_Team          slot, new team
-    ZS_Ev_Steam_Auth    slot, SteamID, auth state (0 = ok)
+    ZS_Ev_Steam_Auth    slot, SteamID, state: 0 = Steam confirmed the player, STEAM_NAMED = their game named
+                        the account and Steam has not answered yet, STEAM_THERE = the same of a player who was
+                        there when the script started, anything else = Steam refused them
     ZS_Ev_Admin         slot, the admin token while the player has the server's admin rights, 0 when
                         he lost them (API 17; main.pas sends a change once a second)
     ZS_Ev_Spawn         slot, primary, secondary, position

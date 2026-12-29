@@ -611,9 +611,11 @@ begin
   if (A = 'seasonfix') or (A = 'seasondel') or (A = 'seasonend') then
     Exit(WebSeasonAction(A, Value, Reason, By));
   if A = 'merge' then
-    Exit(WebMerge(Value, By));
+    Exit(WebMerge(Value, By, MapName = 'known'));
   if (A = 'accountback') or (A = 'accountkeep') then
     Exit(WebAccountClaim(A = 'accountback', Value, By));
+  if A = 'accounttold' then
+    Exit(WebAccountTold(Value));
   Handled := False;
   Result := '';
 end;
@@ -637,7 +639,7 @@ begin
     Exit('refused: the database is read-only');
   if not Give then
   begin
-    Identity.CloseClaim(Idx, Key);
+    Identity.ForgetClaim(Key);
     Audit(Format('admin %s: the report %s about account #%d (%s) was turned down', [By, Key, Id, DB.Profiles[Idx]^.ActiveName]));
     Exit('done: the report is closed');
   end;
@@ -649,13 +651,33 @@ begin
   Result := 'done: ' + Why;
 end;
 
+{ the player of a report told the rest on the website, and chose the account it is about where the game did not know it:
+  it waits for an admin now, for CLAIM_DAYS instead of CLAIM_SILENT_DAYS. Value as in WebAccountClaim, with ":own" after it
+  when the account the report was sent from is the player's too. }
+function TZSEngine.WebAccountTold(const Value: AnsiString): AnsiString;
+var
+  P: LongInt;
+  Why: AnsiString;
+begin
+  if FReadOnly or (Writer = nil) then
+    Exit('refused: the database is read-only');
+  P := Pos(':', Value);
+  if Identity.ClaimTold(DB.IndexOfId(StrToIntDef(Trim(Copy(Value, 1, P - 1)), 0)), LowerCase(Trim(Copy(Value, P + 1, 16))), Why,
+     Copy(Value, P + 17, 4) = ':own') then
+    Result := 'done: the report waits for an admin'
+  else
+    Result := 'refused: ' + Why;
+end;
+
 { two accounts in one, as /zs_merge does after /yes, with the backup before it: the admins' "Merge accounts"
   (Admin -> Server data) and a player who moves an account without Steam to his Steam account (the website checks
-  the password of the old account). Value "<#from>><#into>"; the merged account keeps the identity of #into, so a
+  the password of the old account; Known: it knows his network from that account since [Accounts] NewComputerDays, else
+  a new password waits as long). Value "<#from>><#into>"; the merged account keeps the identity of #into, so a
   Steam account never goes into one without Steam, and #from must not be playing (RunPendingOp checks it again). }
-function TZSEngine.WebMerge(const Value, By: AnsiString): AnsiString;
+function TZSEngine.WebMerge(const Value, By: AnsiString; Known: Boolean): AnsiString;
 var
   P, FromId, IntoId, Src, Dst: LongInt;
+  Why: AnsiString;
 begin
   P := Pos('>', Value);
   if P = 0 then
@@ -674,8 +696,15 @@ begin
     Exit('refused: the database is read-only');
   if IsRealSteam(DB.Profiles[Src]^.ActiveSteam) and not IsRealSteam(DB.Profiles[Dst]^.ActiveSteam) then
     Exit(Format('refused: #%d is a Steam account and #%d is not', [FromId, IntoId]));
-  if Identity.SlotOfProfile(FromId) > 0 then
+  if Identity.PlayedBy(FromId) > 0 then
     Exit(Format('refused: #%d is playing now', [FromId]));
+  { ClimbWebDecision puts "web:" before the name of whoever asked }
+  if Copy(By, 1, 11) = 'web:player:' then
+  begin
+    Why := Identity.MoveRefused(Src, Known);
+    if Why <> '' then
+      Exit('refused: ' + Why);
+  end;
   Result := WebOperation(OP_MERGE, '', FromId, IntoId, By, Format('account #%d %s is merged into #%d %s',
     [FromId, DB.Profiles[Src]^.ActiveName, IntoId, DB.Profiles[Dst]^.ActiveName]));
 end;

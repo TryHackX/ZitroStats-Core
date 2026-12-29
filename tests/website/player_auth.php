@@ -34,6 +34,9 @@ $profiles=player_steam_profiles($id);
 check(array_column($profiles,'name')===['Twin','Different'],'only registered servers, canonical and 64-bit IDs');
 check(player_password_candidate(1,'Twin')===null && player_password_candidate(1,'#3')===null,'ambiguous name and Steam ownership block password');
 check(player_password_candidate(1,'#8')['account_stamp']==='second' && player_password_candidate(2,'#8')===null,'game ID scoped by server');
+check(player_name_shared(1,'Twin') && player_name_shared(0,'Twin') && !player_name_shared(1,'#8') && !player_name_shared(1,'Nobody') && !player_name_shared(2,'Twin') && !player_name_shared(9,'Twin'),
+    'a name several accounts without Steam have: the sign-in asks for the number');
+check(!player_name_shared(1,'P') && !player_name_shared(2,'Different'),'... not one that plays with Steam, nor the only one of its name');
 check(player_password_bytes('Żółć',1250)===hex2bin('aff3b3e6') && player_password_bytes('Ż',1252)===null,'game password codepage');
 $return='https://example.com/stats/index.php?s=1&p=account&steam=return&state=fake';
 $claim='https://steamcommunity.com/openid/id/'.$id;

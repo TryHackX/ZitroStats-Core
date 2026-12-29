@@ -424,7 +424,7 @@ function mail_render(array $r): array
             if ($net !== '' && preg_match('/^[0-9A-Fa-f:.*]{1,60}$/D', $net)) $facts[] = t('mail_notice_net', $net);
             $blocks[] = ['facts', $facts];
             $blocks[] = ['p', t('mail_notice_you')];
-            $blocks[] = ['p', in_array($kind, ['pass_changed', 'pass_reset', 'pass_admin'], true) ? t('mail_notice_forgot', $account) : t('mail_notice_admin')];
+            $blocks[] = ['p', in_array($kind, ['pass_changed', 'pass_reset', 'pass_admin'], true) ? t('mail_notice_forgot', (string) $r['recipient']) : t('mail_notice_admin')];
             $footer[] = t('mail_footer_security');
         } elseif ($kind === 'test') {
             $subject = t('mail_test_subject', $title);

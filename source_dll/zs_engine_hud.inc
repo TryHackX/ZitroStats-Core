@@ -85,7 +85,8 @@ var
   Text: AnsiString;
   Lines: TInboxLines;
 begin
-  if Identity.IsPending(Slot) or (Live[Slot].Team = TEAM_SPEC) then
+  { while an account stands in for the Steam account there is no rank to tell: the welcome comes with Steam's answer }
+  if Identity.IsPending(Slot) or Identity.OnHelper(Slot) or (Live[Slot].Team = TEAM_SPEC) then
     Exit;
   Extra[Slot].Welcomed := True;
   Idx := Identity.ProfileIndex(Slot);
@@ -126,9 +127,13 @@ begin
       Broadcast(Text, CLR_GOOD)
     else
       Say(Slot, Text, CLR_GOOD);
-    { passwords are offered only to players without Steam }
-    if not FReadOnly and not Identity.IsSteamSession(Slot) and not IsRegistered(DB.Profiles[Idx]^) then
+    { a password and the Steam version are for players without Steam; later TIdentityManager.AccountHint says it again }
+    if not FReadOnly and not Identity.IsSteamSession(Slot) and not Identity.WaitsForSteam(Slot) and
+       not IsRegistered(DB.Profiles[Idx]^) then
+    begin
       Say(Slot, 'Your stats belong to this computer. Protect them with a password: /register', CLR_HINT);
+      Say(Slot, 'Or play the free Steam version: Steam protects your account, without a password.', CLR_HINT);
+    end;
   end;
   VisitTell(Slot);
   { he spawned before his account was known }

@@ -772,6 +772,9 @@ begin
   PX(1551, fkAchievements, @DP.Achievements);
   PS(1560, @DP.Claims);
   PF64(1561, @DP.MovedAt, mkKeep, False);
+  PS(1562, @DP.SteamClaim);
+  PF64(1563, @DP.NetSince, mkKeep, False);
+  PS(1564, @DP.ClaimOut);
 end;
 
 procedure RegisterMapFields;

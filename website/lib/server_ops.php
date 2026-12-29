@@ -130,7 +130,11 @@ function server_op_why(string $detail): string
         str_contains($detail, 'is a Steam account') => t('op_why_steam'),
         str_contains($detail, 'belongs to Steam') => t('op_why_lost_steam'),
         str_contains($detail, 'does not know this report') => t('op_why_lost_gone'),
+        str_contains($detail, 'this very account') => t('op_why_lost_own'),
+        str_contains($detail, 'other reports about this account') => t('op_why_lost_many'),
         str_contains($detail, 'the shared accounts') => t('op_why_lost_shared'),
+        (bool) preg_match('/^the password of #\d+ is new, it can move from (\d{4}-\d\d-\d\d \d\d:\d\d)$/D', $detail, $m) => t('op_why_move_new', $m[1]),
+        str_starts_with($detail, 'somebody reported #') => t('acc_move_reported'),
         str_contains($detail, 'no such account') => t('op_why_noaccount'),
         default => $detail,
     };

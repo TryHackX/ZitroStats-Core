@@ -44,13 +44,13 @@ begin
 end;
 
 { a row of the website, as the copy hands it to the engine (under its lock, with its id) }
-function Decide(Id: Int64; const Action, Map, Value, Reason: AnsiString): AnsiString;
+function Decide(Id: Int64; const Action, Map, Value, Reason: AnsiString; const By: AnsiString = 'Admin'): AnsiString;
 begin
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.WebDecisionId := Id;
     try
-      Result := Engine.ClimbWebDecision(0, Action, 'Admin', Reason, Map, Value);
+      Result := Engine.ClimbWebDecision(0, Action, By, Reason, Map, Value);
     finally
       Engine.WebDecisionId := 0;
     end;
@@ -693,6 +693,7 @@ begin
       Claims[Old] := Default(TAccountClaim);
       Claims[Old].Key := StringOfChar(Chr(Ord('a') + Old), 16);
       Claims[Old].Made := LocalToUtc(Now);
+      Claims[Old].First := Claims[Old].Made;
       Claims[Old].Hwid := 'HW-Vic';
       Claims[Old].Net := '1.2.' + IntToStr(Old);
       Claims[Old].Hash := 'of the code';
@@ -704,6 +705,29 @@ begin
   finally
     Unlock;
   end;
+  { 7.27.0: the player told the rest on the website; meanwhile nobody moves the account into theirs }
+  Text := Decide(946, 'accounttold', '', Format('%d:%s', [LostId, StringOfChar('a', 16)]), '', 'website');
+  Check('a report told on the website: ' + Text, Text = 'done: the report waits for an admin');
+  Check('... one the game does not know', Pos('refused: the game does not know this report', Decide(947, 'accounttold', '',
+    Format('%d:%s', [LostId, StringOfChar('c', 16)]), '', 'website')) = 1);
+  Locked;
+  try
+    Claims := ReadClaims(Engine.DB.Profiles[Engine.DB.IndexOfId(LostId)]^, LocalToUtc(Now));
+    Check('... the game keeps it', (Length(Claims) = 2) and Claims[0].Told and not Claims[1].Told);
+  finally
+    Unlock;
+  end;
+  Text := Decide(949, 'accounttold', '', Format('%d:%s:own', [LostId, StringOfChar('a', 16)]), '', 'website');
+  Locked;
+  try
+    Claims := ReadClaims(Engine.DB.Profiles[Engine.DB.IndexOfId(LostId)]^, LocalToUtc(Now));
+    Check('... the account it came from is the player''s too: ' + Text, (Text = 'done: the report waits for an admin') and
+      (Claims[0].First < 25570) and (Claims[1].First > 40000));
+  finally
+    Unlock;
+  end;
+  Text := Decide(948, 'merge', '', Format('%d>%d', [LostId, MergeInto]), '', 'player:SteamMan');
+  Check('a player cannot move a reported account: ' + Text, Text = Format('refused: somebody reported #%d as lost', [LostId]));
   Check('a lost account: none of this number', Decide(940, 'accountback', '', '99999:' + StringOfChar('a', 16), '') = 'refused: no account #99999');
   Text := Decide(941, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('c', 16)]), '');
   Check('a report the game does not know: ' + Text, Text = 'refused: the game does not know this report any more');
@@ -723,6 +747,21 @@ begin
   end;
   Check('once only', Decide(945, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('a', 16)]), '') =
     'refused: the game does not know this report any more');
+  { a password somebody set from a new network a moment ago; a session that waits for the password is not one that plays }
+  Locked;
+  try
+    Idx := Engine.DB.IndexOfId(LostId);
+    Engine.DB.Profiles[Idx]^.PassSetTime := LocalToUtc(Now);
+    Engine.DB.Profiles[Idx]^.NetSince := LocalToUtc(Now) - 1;
+  finally
+    Unlock;
+  end;
+  Text := Decide(949, 'merge', '', Format('%d>%d', [LostId, MergeInto]), '', 'player:SteamMan');
+  Check('a player does not move an account with a new password: ' + Text, Pos(Format('refused: the password of #%d is new, it can move from ',
+    [LostId]), Text) = 1);
+  Text := Decide(950, 'merge', 'known', Format('%d>%d', [LostId, MergeInto]), '', 'player:SteamMan');
+  Check('... one the website knows there does: ' + Text, Pos('ok: a backup first', Text) = 1);
+  Check('... and it is done', Pos('done: account #', AnswerOf(950, 20000)) = 1);
 
   Locked;
   try

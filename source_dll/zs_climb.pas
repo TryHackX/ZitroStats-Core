@@ -21,6 +21,8 @@ uses
 type
   { 0 when the account does not exist (DropOrphans) }
   TClimbAccountFunc = function(AccountId: LongInt): Double of object;
+  { an account in no ranking now (Board) }
+  TClimbHiddenFunc = function(AccountId: LongInt): Boolean of object;
 
   { the places of the records of one map }
   TClimbMapList = class
@@ -80,6 +82,8 @@ type
     procedure Release(Place: LongInt; Journal: Boolean);
     function GetItem(Place: LongInt): PClimbTime;
   public
+    { an account that stands in for a Steam account has its times, but no place on a board (TStatsDB.AccountHidden) }
+    Hidden: TClimbHiddenFunc;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -875,7 +879,8 @@ begin
   SetLength(Result, Length(All));
   n := 0;
   for k := 0 to High(All) do
-    if (FRecs[All[k]].Mode = Mode) and ClimbCounts(FRecs[All[k]]) then
+    if (FRecs[All[k]].Mode = Mode) and ClimbCounts(FRecs[All[k]]) and
+       (not Assigned(Hidden) or not Hidden(FRecs[All[k]].AccountId)) then
     begin
       Result[n] := All[k];
       Inc(n);

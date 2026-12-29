@@ -420,13 +420,14 @@ begin
   Elsewhere([cnLoggedIn], '/account [untrust|trust on|trust off]', 'your account; trust = computers that need no password');
   Cmd(ctAccount, '/register pw* pw*', 'protect your account with a password, typed twice', [cnPassword, cnNewAccount]);
   Cmd(ctAccount, '/login pw*', 'log in to the account of this computer', [cnPassword], 'zaloguj');
+  Cmd(ctAccount, '/logout', 'this computer asks for your password again', [cnPassword, cnLoggedIn], 'wyloguj');
   Cmd(ctAccount, '/changepass pw* npw* npw*', 'a new password, typed twice after the old one', [cnPassword, cnLoggedIn]);
   Cmd(ctAccount, '/setemail mail*', 'an e-mail address to get a lost password back', [cnPassword, cnMail]);
   Cmd(ctAccount, '/verifyemail code*', 'confirm that address with the code you got', [cnPassword, cnMail]);
-  Cmd(ctAccount, '/forgotpass [p]', 'a code by e-mail when you forgot your password', [cnPassword, cnMail], 'lost');
+  Cmd(ctAccount, '/forgotpass [mail]', 'a code by e-mail when you forgot your password', [cnPassword, cnMail], 'lost');
   Cmd(ctAccount, '/resetpass code* npw* npw*', 'set a new password with that code', [cnPassword, cnMail], 'lost');
   Cmd(ctAccount, '/removemypass pw*', 'take the password off your account', [cnPassword, cnDropPassword]);
-  Cmd(ctAccount, '/stolen [p]', 'you lost your account or somebody took it: ask for it', [cnPassword], 'lost hacked recover');
+  Cmd(ctAccount, '/stolen', 'you lost your account or somebody took it: ask for it', [cnPassword], 'lost hacked recover');
 
   { ---- pages ---- }
   Cmd(ctPage, '/zs_next', 'the next page of the list you opened last', [], 'more dalej', 'zsnext');

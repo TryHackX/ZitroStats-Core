@@ -140,11 +140,13 @@ function profile_is_steam(?array $p): bool
 // $by: who asked (the admin, or "player:" and the name). $reason: "<new owner>:<old owner>:<account>" (hex, hex, the
 // number of the old sign-in's shared account or 0) of a player's move, whose website data moves once the game
 // merged them; "<new owner>:<old owner>" of a move asked before 7.7.0, whose data moved at once; ":<old owner>" of an
-// admin's merge, whose data moves once the game merged them (profile_merge_followups).
-function profile_merge_queue(int $sid, int $from, int $into, string $by, ?string $reason = null): void
+// admin's merge, whose data moves once the game merged them (profile_merge_followups). $known: a player asks from a network the
+// old account has been played from for long; without it the game lets an account with a new password wait
+// (TIdentityManager.MoveRefused).
+function profile_merge_queue(int $sid, int $from, int $into, string $by, ?string $reason = null, bool $known = false): void
 {
-    q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, ?, ?, NULL, ?)',
-        [$sid, 'merge', $reason, mb_substr($by, 0, 64), $from . '>' . $into]);
+    q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, ?, ?, ?, ?)',
+        [$sid, 'merge', $reason, mb_substr($by, 0, 64), $known ? 'known' : null, $from . '>' . $into]);
 }
 
 // whether profile $pid of server $sid is the only profile its sign-in has: a merge of it ends that sign-in, so what its
@@ -170,7 +172,8 @@ function profile_moves_of(string $ownerHex, int $limit = 5): array
 // Moves the account of the game of profile $login (a name or #number) of server $sid into the Steam profile of the
 // signed-in account on that server: 'ok' ($info: from, into, the names), 'steam_only' (not signed in with Steam),
 // 'none_here' (the Steam account has no profile there yet), 'is_steam' (that profile plays with Steam), 'mine',
-// 'op_busy' (an operation of that server waits), or the answer of the check of the password.
+// 'reported' (somebody says that account was taken from them, /stolen), 'op_busy' (an operation of that server waits), or the
+// answer of the check of the password.
 function profile_move(array $user, int $sid, string $login, string $pass, ?array &$info = null, ?int &$blockedUntil = null): string
 {
     $info = null;
@@ -192,6 +195,8 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     $from = (int) $candidate['profile_id'];
     if ($from === (int) $into['profile_id']) return 'mine';
     if (profile_is_steam(row('SELECT site_steam FROM zs_players WHERE server_id=? AND profile_id=?', [$sid, $from]))) return 'is_steam';
+    require_once __DIR__ . '/account_reports.php';
+    if (lost_waits($sid, $from, (int) ($candidate['account_id'] ?? 0))) return 'reported';
     if (server_op_open($sid) !== null) return 'op_busy';
     $identity = profile_identity($sid, $from);
     $owner = community_owner($key);
@@ -201,7 +206,7 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     // conversations and its own sign-in. The row of the game keeps both owners and the old sign-in's shared account,
     // and profile_merge_followups moves the website's data and links the old sign-in once the game answers "done".
     profile_merge_queue($sid, $from, (int) $into['profile_id'], 'player:' . (string) $into['name'],
-        $owner . ':' . $old . ':' . max(0, (int) ($candidate['account_id'] ?? 0)));
+        $owner . ':' . $old . ':' . max(0, (int) ($candidate['account_id'] ?? 0)), lost_place_known($sid, $from));
     $info = ['from' => $from, 'into' => (int) $into['profile_id'], 'from_name' => (string) ($candidate['name'] ?? '#' . $from), 'into_name' => (string) $into['name']];
     return 'ok';
 }

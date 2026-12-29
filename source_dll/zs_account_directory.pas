@@ -29,6 +29,7 @@ type
     function MemberKey(const P:TPlayerProfile):AnsiString;
     function MemberKeyOf(ProfileId:LongInt; const Born:TDateTime):AnsiString;
     function PlayedHere(Id:Int64):Boolean;
+    function PlayedLast(R:TMyResult):LongInt;
     function ResolveLocked(const P:TPlayerProfile; Bootstrap:Boolean):Int64;
     function GetAuth(Id:Int64):TAccountAuth;
     function VoteKey(const P:TPlayerProfile):AnsiString;
@@ -47,11 +48,19 @@ type
       another server from there for the first time is asked for that password instead of starting from nothing. The
       network is part of it: a copy of the computer's ID from somewhere else leads nowhere. }
     procedure NoteComputer(const P:TPlayerProfile; const Hwid,Net:AnsiString); virtual;
-    { the owner asked on a computer that it opens no account of theirs any more (/account untrust) }
+    { the owner asked on a computer that it opens no account of theirs any more (/logout, /account untrust) }
     procedure ForgetComputer(const Hwid:AnsiString); virtual;
-
+    { The trust in a computer belongs to one server, the wish to end it to the account: NoteLogout keeps when the owner
+      asked for the password again on a computer (Hwid '' = on every one), Logouts says it at a join on any server.
+      Here, All: seconds since 1970, 0 = never. Ask: 1 = the password every time, on every computer (/account trust
+      off), 2 = not any more, 0 = nothing was said; NoteLogout with 2 ends no trust. }
+    procedure NoteLogout(const P:TPlayerProfile; const Hwid:AnsiString; Ask:LongInt); virtual;
+    procedure Logouts(const P:TPlayerProfile; const Hwid:AnsiString; out Here,All:Int64; out Ask:LongInt); virtual;
     { the profile of this server that plays the account last logged in to there, -1 = none; Id: the account, 0 = none }
     function OnComputer(const Hwid,Net:AnsiString; out Id:Int64):LongInt; virtual;
+    { the profile of this server that plays an account with a password and this confirmed e-mail address, the one played
+      last; -1 = none }
+    function ByMail(const Addr:AnsiString):LongInt; virtual;
     { a new profile of this server plays account Id from its start }
     procedure Adopt(const P:TPlayerProfile; Id:Int64); virtual;
     { the profile was merged into another one of this server and is gone. Its computer leads to its shared
@@ -197,6 +206,8 @@ begin
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_computers(computer CHAR(64) BINARY NOT NULL,net VARCHAR(48) CHARACTER SET ascii NOT NULL,'+
     'account_id BIGINT UNSIGNED NOT NULL,seen BIGINT NOT NULL,PRIMARY KEY(computer,net),KEY by_account(account_id)) ENGINE=InnoDB');
   Conn.Exec('DELETE FROM zs_account_computers WHERE seen<UNIX_TIMESTAMP()-400*86400');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_logouts(account_id BIGINT UNSIGNED NOT NULL,computer CHAR(64) BINARY NOT NULL,'+
+    'at BIGINT NOT NULL,ask TINYINT NOT NULL DEFAULT 0,PRIMARY KEY(account_id,computer)) ENGINE=InnoDB');
   Conn.Exec('INSERT IGNORE INTO zs_account_policy(id) VALUES(1)');
   R:=Conn.Query('SELECT 1 FROM zs_account_imports WHERE server_id='+Server+' AND epoch='+MyStr(Epoch));
   try if R.RowCount=1 then begin Imported:=True; Exit; end; finally R.Free; end;
@@ -267,8 +278,62 @@ begin
   except Conn.Close;raise;end;
 end;
 
+procedure TAccountDirectory.NoteLogout(const P:TPlayerProfile; const Hwid:AnsiString; Ask:LongInt);
+var Id:Int64; Key,At:AnsiString;
+begin
+  Id:=Resolve(P).Id;
+  if Id=0 then Exit;
+  if Trim(Hwid)='' then Key:='''''' else Key:=ComputerKey(Hwid);
+  if Ask=2 then At:='0' else At:='UNIX_TIMESTAMP()';
+  try Conn.Exec('INSERT INTO zs_account_logouts(account_id,computer,at,ask) VALUES('+IntToStr(Id)+','+Key+','+At+','+IntToStr(Ask)+
+    ') ON DUPLICATE KEY UPDATE at=GREATEST(at,VALUES(at)),ask=IF(VALUES(ask)=0,ask,VALUES(ask))');
+  except Conn.Close;raise;end;
+end;
+
+procedure TAccountDirectory.Logouts(const P:TPlayerProfile; const Hwid:AnsiString; out Here,All:Int64; out Ask:LongInt);
+var R:TMyResult; I:LongInt;
+begin
+  Here:=0;All:=0;Ask:=0;
+  if not Imported then raise Exception.Create('account import has not completed');
+  Connect;
+  try
+    R:=Conn.Query('SELECT l.computer,l.at,l.ask FROM zs_account_members m JOIN zs_account_logouts l ON l.account_id=m.account_id'+
+      ' AND l.computer IN ('''','+ComputerKey(Hwid)+') WHERE (m.server_id,m.profile_id,m.born)=('+MemberKey(P)+')');
+    try
+      for I:=0 to R.RowCount-1 do
+        if R.Str(I,0)='' then begin All:=R.Int(I,1);Ask:=R.Int(I,2); end
+        else Here:=R.Int(I,1);
+    finally R.Free; end;
+  except Conn.Close;raise;end;
+end;
+
+{ of the members of this server in R (profile_id, born) the one played last; -1 = none of them is here any more }
+function TAccountDirectory.PlayedLast(R:TMyResult):LongInt;
+var I,Idx:LongInt;
+begin
+  Result:=-1;
+  for I:=0 to R.RowCount-1 do begin
+    Idx:=LocalDB.IndexOfId(R.Int(I,0));
+    if LocalDB.Valid(Idx) and SameText(IntToHex(PQWord(@LocalDB.Profiles[Idx]^.RegisterTime)^,16),R.Str(I,1)) and
+       ((Result<0) or (LocalDB.Profiles[Idx]^.LastPlayedTime>LocalDB.Profiles[Result]^.LastPlayedTime)) then Result:=Idx;
+  end;
+end;
+
+function TAccountDirectory.ByMail(const Addr:AnsiString):LongInt;
+var R:TMyResult;
+begin
+  Result:=-1;
+  if not Imported then raise Exception.Create('account import has not completed');
+  Connect;
+  try
+    R:=Conn.Query('SELECT m.profile_id,m.born FROM zs_accounts a JOIN zs_account_members m ON m.account_id=a.id AND m.server_id='+Server+
+      ' WHERE a.hash_value<>'''' AND LOWER(CONVERT(a.email USING utf8mb4))='+MyStr(LowerCase(Addr)));
+    try if LocalDB<>nil then Result:=PlayedLast(R); finally R.Free; end;
+  except Conn.Close;raise;end;
+end;
+
 function TAccountDirectory.OnComputer(const Hwid,Net:AnsiString; out Id:Int64):LongInt;
-var R:TMyResult; I,Idx:LongInt;
+var R:TMyResult;
 begin
   Result:=-1;Id:=0;
   if not Imported then raise Exception.Create('account import has not completed');
@@ -280,13 +345,7 @@ begin
     try if R.RowCount=1 then Id:=R.Int(0,0); finally R.Free; end;
     if (Id=0) or (LocalDB=nil) then Exit;
     R:=Conn.Query('SELECT profile_id,born FROM zs_account_members WHERE account_id='+IntToStr(Id)+' AND server_id='+Server);
-    try
-      for I:=0 to R.RowCount-1 do begin
-        Idx:=LocalDB.IndexOfId(R.Int(I,0));
-        if LocalDB.Valid(Idx) and SameText(IntToHex(PQWord(@LocalDB.Profiles[Idx]^.RegisterTime)^,16),R.Str(I,1)) and
-           ((Result<0) or (LocalDB.Profiles[Idx]^.LastPlayedTime>LocalDB.Profiles[Result]^.LastPlayedTime)) then Result:=Idx;
-      end;
-    finally R.Free; end;
+    try Result:=PlayedLast(R); finally R.Free; end;
   except Conn.Close;raise;end;
 end;
 
@@ -346,8 +405,10 @@ begin
       if Result and ((Email<>'') or (Hash='') or (Expected.Hash='') or Administrator) then
         Conn.Exec('DELETE FROM zs_account_mail WHERE account_id='+IntToStr(Id));
       { the password went, or an admin gave the account to somebody: no computer leads to it any more }
-      if Result and ((Hash='') or Administrator) then
+      if Result and ((Hash='') or Administrator) then begin
         Conn.Exec('DELETE FROM zs_account_computers WHERE account_id='+IntToStr(Id));
+        Conn.Exec('DELETE FROM zs_account_logouts WHERE account_id='+IntToStr(Id));
+      end;
     end;
     Conn.Exec('COMMIT');
   except Conn.Close;raise;end;

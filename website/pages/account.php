@@ -70,7 +70,7 @@ function page_account(): void
                     $error = match ($status) {
                         'locked' => login_blocked_text($blockedUntil).($steamBase !== null ? ' '.t('auth_steam_works') : ''),
                         'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'linked' => t('acc_link_signin'),
-                        default => t('player_login_help'),
+                        default => t(player_name_shared(0, trim(post_str('account', 128))) ? 'login_name_shared' : 'player_login_help'),
                     };
                 }
                 if ($tried !== '') login_captcha_mark('player',$tried);
@@ -152,11 +152,12 @@ function account_link_action(string $action): string
         flash('ok', t('acc_move_sent_wait', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
         redirect(url(['p' => 'account']) . '#link-profile');
     }
-    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy' => 409, 'steam_only' => 403, default => 422 });
+    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy', 'reported' => 409, 'steam_only' => 403, default => 422 });
     return match ($status) {
         'locked' => login_blocked_text($blockedUntil), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_move_mine'),
         'steam_only' => t('acc_move_steam_only'), 'none_here' => t('acc_move_none_here', registered_servers()[$sid]['name'] ?? '#' . $sid),
-        'is_steam' => t('acc_move_is_steam'), 'op_busy' => t('acc_move_busy'), default => t('acc_link_bad'),
+        'is_steam' => t('acc_move_is_steam'), 'op_busy' => t('acc_move_busy'), 'reported' => t('acc_move_reported'),
+        default => t(player_name_shared($sid, trim(post_str('link_profile', 64))) ? 'login_name_shared' : 'acc_link_bad'),
     };
 }
 

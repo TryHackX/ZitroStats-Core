@@ -144,7 +144,7 @@ foreach (['pl', 'en'] as $lang) {
 $notice = ['kind' => 'pass_reset', 'lang' => 'en', 'data' => json_encode(['account' => 9, 'server' => 'RSCS', 'net' => '3.3.3.*', 'new' => ''])] + $verify;
 $m = mail_render($notice);
 check(str_contains($m[0], 'security notice for account #9') && str_contains($m[1], 'From the network: 3.3.3.*'), 'a notice names the account and the network');
-check(str_contains($m[1], '/forgotpass #9'), 'a notice about the password tells how to get the account back');
+check(str_contains($m[1], '/forgotpass p@example.com'), 'a notice about the password tells how to get the account back');
 $notice['data'] = json_encode(['account' => 9, 'server' => 'RSCS', 'net' => '<img src=x>', 'new' => '']);
 check(!str_contains(mail_render($notice)[1], 'img'), 'a network of other characters is left out');
 $notice['kind'] = 'mail_changed';

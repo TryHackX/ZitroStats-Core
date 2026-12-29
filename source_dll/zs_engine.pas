@@ -1023,7 +1023,8 @@ type
       out What: AnsiString): LongInt;
     function WebSeasonAction(const A, Value, Reason, By: AnsiString): AnsiString;
     { /zs_merge from the website - Value "<#from>><#into>" }
-    function WebMerge(const Value, By: AnsiString): AnsiString;
+    function WebMerge(const Value, By: AnsiString; Known: Boolean): AnsiString;
+    function WebAccountTold(const Value: AnsiString): AnsiString;
     function WebAccountClaim(Give: Boolean; const Value, By: AnsiString): AnsiString;
     procedure RollSeasonNow;
     procedure SeasonStartCheck;

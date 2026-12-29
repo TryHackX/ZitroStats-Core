@@ -40,6 +40,8 @@ return [
     'game_account' => ['Game account', 'Konto z gry'],
     'game_password_hint' => ['Use the password you set with /register in Soldat.', 'Użyj hasła ustawionego poleceniem /register w Soldacie.'],
     'game_login_name' => ['Player name or profile #ID', 'Nazwa gracza lub #ID profilu'],
+    'login_name_shared' => ['Wrong name or password. Several accounts have this name: use the number of yours, for example #123. It stands beside the name on the player’s profile here, and /account shows it in the game.',
+        'Zła nazwa albo hasło. Tę nazwę ma kilka kont: podaj numer swojego, na przykład #123. Widać go obok nazwy na profilu gracza na tej stronie, a w grze pokazuje go /account.'],
     'acc_part_maps' => ['My maps', 'Moje mapy'],
     'acc_part_people' => ['Friends and followed', 'Znajomi i obserwowani'],
     'acc_part_settings' => ['Settings', 'Ustawienia'],
@@ -188,8 +190,10 @@ return [
 
     // the account's page: an account without Steam moves into the Steam profile
     'acc_move_title' => ['Move an account without Steam here', 'Przenieś tu konto bez Steam'],
-    'acc_move_help' => ['What you played without Steam is on the account of your computer. With its password from the game (/register) that account moves into your Steam profile on the same server: kills, points, climb times and runs add up there, and what the account had on the website (favourites, ratings, lists) comes along. The old account is gone then: a game without Steam on that computer starts a new, empty one. The server writes a backup first.',
-        'To, co grasz bez Steam, jest na koncie Twojego komputera. Z jego hasłem z gry (/register) przeniesiesz to konto do swojego profilu Steam na tym samym serwerze: zabójstwa, punkty, czasy climb i runy zsumują się tam, a to, co konto miało na stronie (ulubione, oceny, listy), przejdzie razem z nim. Potem stare konto znika: gra bez Steam na tym komputerze zacznie nowe, puste. Serwer najpierw robi kopię danych.'],
+    'acc_move_help' => ['What you played without Steam is on the account of your computer. With its password from the game (/register) that account moves into your Steam profile on the same server; an e-mail address is not needed. Kills, points, climb times and runs add up there, and what the account had on the website (favourites, ratings, lists) comes along. The old account is gone then: a game without Steam on that computer starts a new, empty one. The server writes a backup first.',
+        'To, co grasz bez Steam, jest na koncie Twojego komputera. Z jego hasłem z gry (/register) przeniesiesz to konto do swojego profilu Steam na tym samym serwerze; adres e-mail nie jest potrzebny. Zabójstwa, punkty, czasy climb i runy zsumują się tam, a to, co konto miało na stronie (ulubione, oceny, listy), przejdzie razem z nim. Potem stare konto znika: gra bez Steam na tym komputerze zacznie nowe, puste. Serwer najpierw robi kopię danych.'],
+    'acc_move_reported' => ['Somebody reported this account as taken from them: it stays where it is until an admin decides.',
+        'Ktoś zgłosił, że odebrano mu to konto: zostaje na swoim miejscu, dopóki nie zdecyduje administrator.'],
     'acc_move_steam_only' => ['Sign in with Steam to move an account without Steam into your Steam profile.',
         'Zaloguj się przez Steam, aby przenieść konto bez Steam do swojego profilu Steam.'],
     'acc_move_no_profiles' => ['Your Steam account has no profile on these servers yet: join a server once through Steam, then come back here.',

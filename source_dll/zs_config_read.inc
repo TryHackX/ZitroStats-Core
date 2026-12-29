@@ -644,6 +644,8 @@
       C.PasswordWithoutEmailDays := IntVal(D.PasswordWithoutEmailDays, 0, 3650)
     else if Key = 'emailreminderminutes' then C.EmailReminderMinutes := IntVal(D.EmailReminderMinutes, 0, 1440)
     else if Key = 'newcomputerdays' then C.NewComputerDays := IntVal(D.NewComputerDays, 0, 365)
+    else if Key = 'accounthintminutes' then C.AccountHintMinutes := IntVal(D.AccountHintMinutes, 0, 1440)
+    else if Key = 'steamhintvisits' then C.SteamHintVisits := IntVal(D.SteamHintVisits, 0, 1000)
     else if Key = 'accountreports' then C.AccountReports := BoolVal(C.AccountReports)
     else if Key = 'accountplacesdays' then C.AccountPlacesDays := IntVal(D.AccountPlacesDays, 0, 3650)
     else if Key = 'clearhwidsadminonly' then { legacy key: /clearhwids was removed in 5.1 }

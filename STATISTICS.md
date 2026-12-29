@@ -1,6 +1,6 @@
-# ZitroStats 7.26.0 - Statistics reference
+# ZitroStats 7.27.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.26.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.27.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date. Every timed finish with an account is saved as a run of its own: `!topruns` lists those of a map by time, `!topmeall` those of one player, both without the rejected ones. Finishes from before the runs were saved exist only as counters.
 
@@ -42,7 +42,7 @@ A few things are counted even while statistics are off: spectator time, the play
 ### Whose statistics are counted
 
 - A player records statistics only when the session is bound to an account that records statistics:
-  - A Steam player gets the account of the SteamID once Steam confirms it (the library waits up to `[Identity] SteamAuthWaitSeconds`, 8). Until then the player records nothing. Without a confirmation in that time the account of the computer is used, and a later confirmation moves the player to the Steam account.
+  - A Steam player gets the account of the SteamID once Steam confirms it (the library waits up to `[Identity] SteamAuthWaitSeconds`, 3). Until then the player records nothing. Without a confirmation in that time an account apart stands in for it: it records everything and is in no ranking for its first 7 days. A confirmation, in that visit or in a later one from the same computer and network, moves all of it to the Steam account.
   - A player without Steam gets the account of the computer (HWID).
   - A password-protected account records nothing until `/login` or from a trusted computer. The HUD then says `Not logged in - stats are not saved`.
   - If the account is already used by another player on the server, or the game sent no HWID, nothing is recorded for that session.
@@ -1295,7 +1295,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.26.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.27.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included; events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `NOTHING IS SAVED: <reason>` | Why nothing is saved until it is corrected and the server restarted (README, Troubleshooting). |
@@ -1349,7 +1349,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.26.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.27.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |

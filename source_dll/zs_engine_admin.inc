@@ -22,6 +22,24 @@ begin
       Result := C[k];
 end;
 
+{ an admin command got a name that several accounts have: FindProfileArg took the one played last, this says so }
+function NameNote(DB: TStatsDB; const Arg: AnsiString; Index: LongInt): AnsiString;
+var
+  C: TIntArray;
+  k, n: LongInt;
+begin
+  Result := '';
+  if (Arg = '') or (Arg[1] = '#') or not DB.Valid(Index) or not SameText(DB.Profiles[Index]^.ActiveName, Arg) then
+    Exit;
+  C := DB.IndexesOfName(Arg);
+  n := 0;
+  for k := 0 to High(C) do
+    Inc(n, Ord(DB.Valid(C[k])));
+  if n > 1 then
+    Result := Format('%d accounts are called %s: #%d is the one played last. For another one give its number.', [n, Arg,
+      DB.Profiles[Index]^.ID]);
+end;
+
 function AdminLabel(E: TZSEngine; Slot: LongInt): AnsiString;
 begin
   if E.SlotValid(Slot) then
@@ -100,7 +118,8 @@ begin
   Src := E.I[0];
   if Src = SRC_SAY then
   begin
-    WebChatLine(S, E.S1);
+    if not Identity.PasswordInChat(S, E.S1) then
+      WebChatLine(S, E.S1);
     Exit;
   end;
   Admin := (E.I[1] <> 0) or (Src = SRC_CONSOLE);
@@ -155,7 +174,7 @@ begin
     end;
     { a password or an address given now would be gone after the restart }
     if (S > 0) and FReadOnly and (Src <> SRC_CHAT) and (Pos(' ' + StringReplace(LowerCase(W[0]), '/', '', []) + ' ',
-      ' register changepass setemail verifyemail forgotpass resetpass removemypass stolen ') > 0) then
+      ' register logout changepass setemail verifyemail forgotpass resetpass removemypass stolen ') > 0) then
     begin
       Say(S, 'Accounts cannot be changed now: the server saves nothing at the moment.', CLR_WARN);
       Exit;
@@ -864,7 +883,7 @@ begin
       begin
         Src := DB.IndexOfId(Pending.IntArg);
         Idx := DB.IndexOfId(Pending.IntArg2);
-        if DB.Valid(Src) and DB.Valid(Idx) and (Src <> Idx) and (Identity.SlotOfProfile(Pending.IntArg) = 0) then
+        if DB.Valid(Src) and DB.Valid(Idx) and (Src <> Idx) and (Identity.PlayedBy(Pending.IntArg) = 0) then
         begin
           if (FPrimary=nil) and IsRegistered(DB.Profiles[Src]^) and not IsRegistered(DB.Profiles[Idx]^) then
           begin
@@ -1014,7 +1033,7 @@ var
   Info: TStoreLoadInfo;
   Path, Batch, Why: AnsiString;
   S: LongInt;
-  Names, Steams, Hwids, IPs: array[1..MAX_PLAYERS] of AnsiString;
+  Names, Steams, Claims, Hwids, IPs: array[1..MAX_PLAYERS] of AnsiString;
 begin
   Result := False;
   Msg := '';
@@ -1087,6 +1106,7 @@ begin
       begin
         Names[S] := Identity.Slots[S].Name;
         Steams[S] := Identity.Slots[S].Steam;
+        Claims[S] := Identity.Slots[S].Claim;
         Hwids[S] := Identity.Slots[S].Hwid;
         IPs[S] := Identity.Slots[S].IP;
         Identity.Slots[S].InUse := False;
@@ -1128,7 +1148,9 @@ begin
     if Live[S].Active and Live[S].Human then
     begin
       Identity.Join(S, Names[S], Steams[S], Hwids[S], IPs[S], True);
-      { Steam answered long ago for these players: without a SteamID they use the computer account }
+      { Steam answered long ago for these players: without a SteamID they use the computer account, and one whose Steam
+        never answered an account apart }
+      Identity.SteamNamed(S, Claims[S]);
       Identity.SteamAuthFailed(S);
     end;
   if Match.Active then
@@ -1302,10 +1324,11 @@ begin
     AskConfirmation(Slot, OP_RESET_SERVER, '', 0, 0, 'reset the server statistics')
   else if Cmd = 'resetplayerstats' then
   begin
-    Idx := FindProfileArg(DB, Trim(RestAfterWords(JoinWords(W), 1)));
+    Arg := Trim(RestAfterWords(JoinWords(W), 1));
+    Idx := FindProfileArg(DB, Arg);
     if DB.Valid(Idx) then
       AskConfirmation(Slot, OP_RESET_PLAYER, '', DB.Profiles[Idx]^.ID, 0,
-        Format('reset the statistics of #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]))
+        Format('reset the statistics of #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]), NameNote(DB, Arg, Idx))
     else
       Say(Slot, 'Usage: /resetplayerstats <#id|name>', CLR_WARN);
   end
@@ -1357,6 +1380,20 @@ begin
     begin
       Src := FindProfileArg(DB, W[1]);
       Dst := FindProfileArg(DB, W[2]);
+      { a merge cannot be undone but with the backup: never into or out of an account the name only happens to mean }
+      if (NameNote(DB, W[1], Src) <> '') or (NameNote(DB, W[2], Dst) <> '') then
+      begin
+        for k := 1 to 2 do
+        begin
+          if k = 1 then
+            Website := NameNote(DB, W[1], Src)
+          else
+            Website := NameNote(DB, W[2], Dst);
+          if Website <> '' then
+            Say(Slot, Website, CLR_WARN);
+        end;
+        Exit;
+      end;
     end
     else
     begin
@@ -1390,7 +1427,7 @@ begin
     Idx := FindProfileArg(DB, Arg);
     if DB.Valid(Idx) and IsRegistered(DB.Profiles[Idx]^) then
       AskConfirmation(Slot, OP_UNREGISTER, '', DB.Profiles[Idx]^.ID, 0,
-        Format('remove the password and e-mail of #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]))
+        Format('remove the password and e-mail of #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]), NameNote(DB, Arg, Idx))
     else
       Say(Slot, 'Usage: /zs_unregister <#id> (registered accounts only)', CLR_WARN);
   end
@@ -1405,7 +1442,7 @@ begin
         Say(Slot, 'No such account.', CLR_BAD)
       else
         AskConfirmation(Slot, OP_SETPASS, W[2], DB.Profiles[Idx]^.ID, 0,
-          Format('set a new password for #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]));
+          Format('set a new password for #%d %s', [DB.Profiles[Idx]^.ID, DB.Profiles[Idx]^.ActiveName]), NameNote(DB, W[1], Idx));
     end
     else
       Say(Slot, 'Usage: /zs_setpass <#id> <password>', CLR_WARN);

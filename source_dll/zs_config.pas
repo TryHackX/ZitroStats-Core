@@ -276,6 +276,10 @@ type
     EmailReminderMinutes: LongInt;
     { days between two moves of an account to computers it does not know, 0 = no limit }
     NewComputerDays: LongInt;
+    { how often a player without a password hears how to protect the account, in minutes (0 = at the join only), and on
+      every how many-th visit one with a password hears of the Steam version (0 = never) }
+    AccountHintMinutes: LongInt;
+    SteamHintVisits: LongInt;
     { /stolen: a player reports that somebody took their account over (needs the website) }
     AccountReports: Boolean;
     { days the places an account was played from are kept for those reports, 0 = none are written }
@@ -1029,7 +1033,7 @@ begin
   C.BaseRadiusMeters := 30;
   C.LastStandMinPlayers := 3;
 
-  C.SteamAuthWaitSeconds := 8;
+  C.SteamAuthWaitSeconds := 3;
   C.NameHistoryLimit := 30;
   C.DuplicateHWID := 'allow';
   C.DuplicateIP := 'allow';
@@ -1052,6 +1056,8 @@ begin
   C.PasswordWithoutEmailDays := 30;
   C.EmailReminderMinutes := 5;
   C.NewComputerDays := 7;
+  C.AccountHintMinutes := 30;
+  C.SteamHintVisits := 10;
   C.AccountReports := True;
   C.AccountPlacesDays := 365;
 

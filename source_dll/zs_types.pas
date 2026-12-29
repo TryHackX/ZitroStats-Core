@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.26.0';
+  ZS_VERSION_STR = '7.27.0';
   ZS_API_VERSION = 30;
 
   MAX_PLAYERS = 32;
@@ -145,6 +145,13 @@ const
   { a line of the public chat that is no command (main.pas, [MySQL] WebLiveChat): never run, only
     shown on the website; an older library sees no command in it and leaves it }
   SRC_SAY = 3;
+
+  { ZS_Ev_Steam_Auth, the states beside those of Steam (0 = confirmed, 1-9 = refused): the player's game named a Steam
+    account and Steam has not answered yet; the same of a player who was there when the script started }
+  STEAM_NAMED = 1000;
+  STEAM_THERE = 1001;
+  { TPlayerProfile.SteamClaim begins with it: an account for the time Steam does not answer (IsHelper) }
+  HELPER_MARK = '!';
 
   ACT_NONE = 0;
   ACT_CONSOLE = 1;
@@ -533,8 +540,17 @@ type
     { the open reports that somebody took this account over (/stolen), one a line: the key of the code the player
       got, the day (UTC), the computer and the network it came from, and the code as a password (hash, salt, rounds) }
     Claims: AnsiString;
+    { the report of this account's player about a lost one they have not chosen yet on the website: one line as in Claims.
+      It moves to the chosen account (TIdentityManager.ClaimTold) }
+    ClaimOut: AnsiString;
     { when the account came to a computer it did not know, with the code of an e-mail (UTC), 0 = never }
     MovedAt: Double;
+    { an account without Steam made for a player whose game named this SteamID while Steam did not answer: what is on
+      it goes to the Steam account once Steam confirms the same player on the same computer and network. With
+      HELPER_MARK in front the Steam account played here already: this one stands in for it, in no ranking }
+    SteamClaim: AnsiString;
+    { since when the account is played from the network of its last visit (UTC), 0 = since before 7.27.0 }
+    NetSince: Double;
 
     { protection / activity }
     ProtectionDays: LongInt;
@@ -1308,6 +1324,10 @@ function IsTeamStyle(GameStyle: LongInt): Boolean;
 function KitKind(Style: LongInt): LongInt;
 { every kit an account picked up, all kinds together }
 function KitsPickedUp(const P: TPlayerProfile): Int64;
+{ the account stands in for a Steam account while Steam does not answer (TPlayerProfile.SteamClaim) }
+function IsHelper(const P: TPlayerProfile): Boolean;
+{ the SteamID an account without Steam was made for, '' = none }
+function SteamClaimOf(const P: TPlayerProfile): AnsiString;
 
 function ModeStatsPresent(const M: TModeStats): Boolean;
 function WeaponStatsPresent(const W: TWeaponStats): Boolean;
@@ -1394,6 +1414,18 @@ begin
   Result := 0;
   for k := 0 to KIT_KINDS - 1 do
     Inc(Result, P.KitPickups[k]);
+end;
+
+function IsHelper(const P: TPlayerProfile): Boolean;
+begin
+  Result := (P.SteamClaim <> '') and (P.SteamClaim[1] = HELPER_MARK);
+end;
+
+function SteamClaimOf(const P: TPlayerProfile): AnsiString;
+begin
+  Result := P.SteamClaim;
+  if IsHelper(P) then
+    Delete(Result, 1, 1);
 end;
 
 end.

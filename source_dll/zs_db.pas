@@ -22,6 +22,10 @@ const
   RANK_RATING_CTF = 4;
   RANK_COUNT = 5;
 
+  { an account that stands in for a Steam account (IsHelper) is in no ranking for so many days: until then its player may
+    come back with an answer of Steam, which takes everything on it to the Steam account }
+  HELPER_DAYS = 7;
+
   RS_ELO = 0;
   RS_GLICKO2 = 1;
   RS_OPENSKILL = 2;
@@ -109,6 +113,8 @@ type
     function IndexOfId(Id: LongInt): LongInt;
     { 1 = there is an account of that number, 0 = none (a TClimbAccountFunc) }
     function AccountExists(AccountId: LongInt): Double;
+    { the account stands in for a Steam account (IsHelper) and is no older than HELPER_DAYS: no ranking has it }
+    function AccountHidden(AccountId: LongInt): Boolean;
     function IndexOfSteam(const Steam: AnsiString): LongInt;
     function IndexesOfHwid(const Hwid: AnsiString): TIntArray;
     function IndexesOfName(const Name: AnsiString): TIntArray;
@@ -207,6 +213,7 @@ begin
   PM := TPlayerMapTable.Create;
   PM.SyncState := @PMSyncState;
   Climb := TClimbTable.Create;
+  Climb.Hidden := @AccountHidden;
   GlickoK := 2;
   MmrStart := 1500;
   MmrK := 24;
@@ -541,6 +548,14 @@ begin
     Result := 1
   else
     Result := 0;
+end;
+
+function TStatsDB.AccountHidden(AccountId: LongInt): Boolean;
+var
+  i: LongInt;
+begin
+  i := IndexOfId(AccountId);
+  Result := Valid(i) and IsHelper(Profiles[i]^) and (FNow - Profiles[i]^.RegisterTime < HELPER_DAYS);
 end;
 
 function TStatsDB.PrunePlayerMaps(Days, MapDays: LongInt): LongInt;
@@ -1041,6 +1056,9 @@ begin
   AdoptNewerPeriods(Profiles[DstIndex]^, Profiles[SrcIndex]^);
   MergeProfileInto(Profiles[DstIndex]^, Profiles[SrcIndex]^, StartingPoints);
   Profiles[DstIndex]^.RegisterTime := Born;
+  { the report its player has not finished yet goes along: its code stays good }
+  if Profiles[DstIndex]^.ClaimOut = '' then
+    Profiles[DstIndex]^.ClaimOut := Profiles[SrcIndex]^.ClaimOut;
   IndexProfile(DstIndex);
   RenameRival(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID);
   RenameFirst(Profiles[SrcIndex]^.ID, Profiles[DstIndex]^.ID);
@@ -1058,6 +1076,9 @@ var
 begin
   Result := 0;
   Include := False;
+  { an account for the time Steam did not answer: its player is in the rankings with the Steam account }
+  if IsHelper(P) and (FNow - P.RegisterTime < HELPER_DAYS) then
+    Exit;
   case List of
     RANK_POINTS:
       begin

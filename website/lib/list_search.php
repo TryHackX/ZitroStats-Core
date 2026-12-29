@@ -20,7 +20,7 @@ function account_match_sql(string $col, string $find): array
 }
 
 // the search box of a list: the other settings of the list go along, the list starts again at its first page
-function list_search(string $page, string $find, string $placeholder, array $keep = [], string $anchor = '', string $id = '', array $externalFields = []): string
+function list_search(string $page, string $find, string $placeholder, array $keep = [], string $anchor = '', string $id = '', array $externalFields = [], bool $clear = true): string
 {
     $fragment = $anchor === '' ? '' : '#' . rawurlencode($anchor);
     $out = '<form class="search"'.($id !== '' ? ' id="'.h($id).'"' : '').' method="get" action="' . h(base_path() . 'index.php' . $fragment) . '">';
@@ -34,6 +34,6 @@ function list_search(string $page, string $find, string $placeholder, array $kee
         }
     }
     return $out . '<input type="search" name="q" value="' . h($find) . '" placeholder="' . h($placeholder) . '" aria-label="' . h($placeholder)
-        . '"><button type="submit">' . h(t('find')) . '</button>' . ($find !== '' ? '<a class="clear" href="' . h(url(['p' => $page] + $keep) . $fragment)
+        . '"><button type="submit">' . h(t('find')) . '</button>' . ($find !== '' && $clear ? '<a class="clear" href="' . h(url(['p' => $page] + $keep) . $fragment)
         . '">' . h(t('clear')) . '</a>' : '') . '</form>';
 }

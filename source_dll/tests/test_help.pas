@@ -527,8 +527,8 @@ begin
   for k := 0 to High(CMD_HELP) do
     if not Tried[k] and (CMD_HELP[k].Use <> '/zs_reload') then
       Never := Never + ' ' + CMD_HELP[k].Use;
-  { /changepass is for a player who has set a password, which this test does not do }
-  Check('no row that no server shows' + Never, Never = ' /changepass pw* npw* npw*');
+  { /logout and /changepass are for a player who has set a password, which this test does not do }
+  Check('no row that no server shows' + Never, Never = ' /logout /changepass pw* npw* npw*');
 end;
 
 { ---------------- the search and one command ---------------- }
@@ -729,7 +729,7 @@ begin
   LeaveCriticalSection(Engine.StateLock);
   Ask(3, '!zitro account');
   Check('... the e-mail commands with [Mail], /removemypass where it is allowed', Lists('/setemail mail*') and
-    Lists('/forgotpass [p]') and Lists('/removemypass pw*'));
+    Lists('/forgotpass [mail]') and Lists('/removemypass pw*'));
   Ask(0, '/zitro account');
   Check('the server console has no account', Lists('!reginfo') and not Has('/login') and Has('/zs_merge id* id*'));
 

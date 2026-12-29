@@ -64,7 +64,7 @@ const
     'mapwepstats mapwepsstats mapplayerwepstats mapplayerwepstatsi ' +
     { [Climb] (zs_cmd_climb.inc); !toppoints is !top where !top lists the times of the map }
     'toppoints ' + CLIMB_COMMANDS;
-  IDENTITY_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass stolen ';
+  IDENTITY_COMMANDS = ' register login logout changepass setemail verifyemail forgotpass resetpass account removemypass stolen ';
   ADMIN_COMMANDS = ' yes no zs_save zs_sync zs_backup zs_backups zs_restore resetallplayersstats resetallmapsstats ' +
     'resetserverstats resetplayerstats resetmapstats removeolderthan zs_merge zs_unregister zs_setpass zs_fixpoints ' +
     'zs_reload zs_status zs_statusid zs_statusi zs_export zs_suspects zs_perf zs_fightbudget zs_mirror zs_matrixpreview searcha ' +
