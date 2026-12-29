@@ -485,6 +485,21 @@ begin
   Check('CapWinnerSharePercent = 0: the team gets the pool', (Gains[0] + Gains[1] >= 38) and (Gain <= 1));
   Cfg.CapWinnerSharePct := 60;
 
+  { accounts that stand in for a Steam account: their points stand still }
+  DB.Profiles[e[0]]^.SteamClaim := '!S9';
+  DB.Profiles[t[0]]^.SteamClaim := '!S8';
+  i := DB.Profiles[e[0]]^.Points;
+  k := DB.Profiles[e[0]]^.SeasonPoints;
+  Check('an account apart wins and loses nothing', (AddPoints(DB, e[0], 50, 0) = 0) and (AddPoints(DB, e[0], -50, 0) = 0) and
+    (DB.Profiles[e[0]]^.Points = i) and (DB.Profiles[e[0]]^.SeasonPoints = k));
+  Before := TotalPoints;
+  CtfCapPool(DB, Cfg, c, e, t, Gain, Gains, Losses);
+  Check('a capture: it pays nothing and gets no share, the others share all of it', (Losses[0] = 0) and (Losses[1] = 13) and
+    (Gains[0] = 0) and (Gain + Gains[1] = 26) and (TotalPoints = Before));
+  DB.Profiles[c]^.SteamClaim := '!S7';
+  CtfCapPool(DB, Cfg, c, e, t, Gain, Gains, Losses);
+  Check('a capture of its own: nobody pays', (Gain = 0) and (Losses[1] = 0) and (Gains[1] = 0) and (TotalPoints = Before));
+
   FillChar(Pair, SizeOf(Pair), 0);
   Hits := 0;
   for i := 1 to 15 do

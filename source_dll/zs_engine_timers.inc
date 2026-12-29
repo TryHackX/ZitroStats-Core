@@ -28,6 +28,12 @@ begin
       ErrorSummary;
   end;
   try
+    WatchersPass;
+  except
+    on Ex: Exception do
+      ReportError('timers (watchers)', Ex);
+  end;
+  try
     PollResults;
   except
     on Ex: Exception do

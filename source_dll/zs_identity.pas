@@ -19,8 +19,9 @@ unit zs_identity;
   records no statistics (a kill between such a player and anybody else is not counted), for SteamAuthWaitSeconds at most.
   Then:
     - the game named no Steam account: a player without Steam, on the account of the computer;
-    - it named one that plays here: an account apart stands in for it (SteamClaim with HELPER_MARK), never the one of the
-      computer. It counts everything, but is in no ranking;
+    - it named one that plays here: a spectator until Steam answers, for SteamSpectatorSeconds at most (WatchForSteam).
+      Afterwards an account apart stands in for it (SteamClaim with HELPER_MARK), never the one of the computer. It is
+      in no ranking, and points are neither won nor lost on it or against it: nobody can farm them;
     - it named one that is new here: the account of the computer, or a new one (SteamClaim).
   When Steam answers after all, in this visit or in a later one from the same computer and network, everything played on
   such an account goes to the Steam account.
@@ -59,7 +60,9 @@ type
     CreatedId: LongInt;      { account created for this session }
     StatsEnabled: Boolean;
     Locked: Boolean;         { registered account, not logged in }
-    SpecByLogin: Boolean;    { we moved the player to the spectators until they log in }
+    SpecByLogin: Boolean;    { we moved the player to the spectators until they log in, or Steam confirms them }
+    Watching: Boolean;       { ... until Steam confirms them: this session has no account yet }
+    WatchEnds: Double;       { ... but no longer than this; 0 = they have not waited there in this visit }
     LockSince: Double;
     NextReminder: Double;
     NextMailHint: Double;    { the next word about a missing e-mail address, 0 = none }
@@ -148,6 +151,7 @@ type
     From: AnsiString;
     Id: LongInt;             { the account, 0 = none has the address }
     Hidden: Boolean;         { asked by address: the answers do not tell whether there is such an account }
+    Done: Boolean;           { the new password was set on the website: it opens the account on this computer }
     Ends: Double;            { UTC }
   end;
 
@@ -174,6 +178,9 @@ type
     FAdminOps: array of TAdminOp;
     FFails: array of TLoginFailRec;
     FMailDay: LongInt;
+    { how many players in a row Steam gave no answer about, and the computer of the last one }
+    FSteamSilent: LongInt;
+    FSteamSilentHwid: AnsiString;
     FMailToday: LongInt;
     { ... and with the tag 'c' the reports of the day (/stolen) }
     FMailSources: array of TMailSourceRec;
@@ -207,6 +214,11 @@ type
     function HelperAccount(Slot: LongInt): LongInt;
     function TakeHelpers(Slot, MadeId: LongInt): Boolean;
     procedure TellSteamWaits(Slot: LongInt);
+    procedure SteamSilent(Slot: LongInt);
+    function WatchForSteam(Slot: LongInt): Boolean;
+    procedure PasswordLimits(out MinLen, MaxLen: LongInt);
+    procedure ForgetWrongPasswords(Index: LongInt);
+    function AskedAnew(Slot, Index: LongInt): Boolean;
     procedure ShareLogout(Index: LongInt; const Hwid: AnsiString; Ask: LongInt);
     function SharedLogout(Slot, Index: LongInt): Boolean;
     procedure AccountHintLater(Slot: LongInt);
@@ -314,6 +326,8 @@ type
     function IsSteamSession(Slot: LongInt): Boolean;
     { the player's game named a Steam account, and Steam has not confirmed it (yet) }
     function WaitsForSteam(Slot: LongInt): Boolean;
+    { the player has to watch: not logged in, or Steam has not confirmed them }
+    function MustWatch(Slot: LongInt): Boolean;
     { ... and an account apart stands in for it (IsHelper) }
     function OnHelper(Slot: LongInt): Boolean;
     function ProfileIndex(Slot: LongInt): LongInt;
@@ -354,6 +368,7 @@ type
       expired, none (no address waits for a code), unknown (no such registered account) or busy (the shared
       accounts cannot be reached now) }
     function WebVerifyEmail(ProfileId: LongInt; const Code: AnsiString): AnsiString;
+    function WebNewPassword(ProfileId: LongInt; const Code, Old, Hash, Salt: AnsiString; Iter, Len: LongInt): AnsiString;
   end;
 
 function NormalizeSteam(const S: AnsiString): AnsiString;
@@ -846,6 +861,12 @@ begin
     (Slots[Slot].Steam = '');
 end;
 
+function TIdentityManager.MustWatch(Slot: LongInt): Boolean;
+begin
+  Result := (Slot >= 1) and (Slot <= MAX_PLAYERS) and Slots[Slot].InUse and Slots[Slot].SpecByLogin and
+    (Slots[Slot].Locked or Slots[Slot].Watching);
+end;
+
 function TIdentityManager.OnHelper(Slot: LongInt): Boolean;
 var
   Idx: LongInt;
@@ -1054,13 +1075,61 @@ begin
   if Slots[Slot].WaitTold or not WaitsForSteam(Slot) then
     Exit;
   Slots[Slot].WaitTold := True;
+  SteamSilent(Slot);
   if OnHelper(Slot) then
   begin
     Tell(Slot, 'Steam has not confirmed you yet: until it does you play on a separate account.', CLR_WARN);
-    Tell(Slot, 'Nothing is lost - all of it goes to your Steam account when Steam answers, today or next time.', CLR_WARN);
+    Tell(Slot, 'Points are neither won nor lost until then. The rest goes to your Steam account when Steam answers.', CLR_WARN);
   end
   else
     Tell(Slot, 'Steam has not confirmed you yet: until it does you play on the account of this computer.', CLR_WARN);
+end;
+
+{ Steam gave no answer about this player. Several of them in a row: perhaps the server has lost its connection to Steam,
+  which nobody would notice otherwise. Told once, until Steam confirms somebody again. }
+procedure TIdentityManager.SteamSilent(Slot: LongInt);
+const
+  SILENT_PLAYERS = 3;
+begin
+  if (FSteamSilent > 0) and SameText(FSteamSilentHwid, Slots[Slot].Hwid) then
+    Exit;
+  FSteamSilentHwid := Slots[Slot].Hwid;
+  Inc(FSteamSilent);
+  if FSteamSilent <> SILENT_PLAYERS then
+    Exit;
+  FHost.Audit(Format('Steam has not confirmed any of the last %d players with the Steam version: is the server connected to Steam?',
+    [SILENT_PLAYERS]));
+  FHost.TellAdmins(Format('Steam has not confirmed any of the last %d players. Does this server still reach Steam?', [SILENT_PLAYERS]));
+end;
+
+{ The player's game named a Steam account that plays here, and Steam has not confirmed it: they watch until it does, for
+  SteamSpectatorSeconds at most, and then go to the team they picked. Steam answers nearly always within that time, and
+  nobody wins anything meanwhile. /login <password> opens the account of the computer at once. After that time - Steam is
+  out of reach - they may play, on the account apart. False: they may play now. }
+function TIdentityManager.WatchForSteam(Slot: LongInt): Boolean;
+var
+  S: ^TSlotIdentity;
+begin
+  S := @Slots[Slot];
+  if (S^.WatchEnds = 0) and (FCfg^.SteamSpectatorSeconds > 0) and
+     not SameText(Trim(FCfg^.UnauthenticatedAction), 'none') then
+  begin
+    S^.WatchEnds := NowT + FCfg^.SteamSpectatorSeconds / DAY_SECONDS;
+    Tell(Slot, 'Steam has not confirmed you yet. You watch until it does, then you go to your team at once.', CLR_WARN);
+    if PasswordAccount(Slot) >= 0 then
+      Tell(Slot, 'Or play on the account of this computer: /login <password>', CLR_HINT);
+  end;
+  Result := NowT < S^.WatchEnds;
+  if not Result then
+    Exit;
+  Unbind(Slot, '');
+  S^.Watching := True;
+  S^.RetryAt := S^.WatchEnds;
+  if not S^.SpecByLogin then
+  begin
+    S^.SpecByLogin := True;
+    FHost.ForceSpectator(Slot);
+  end;
 end;
 
 { The report sent from this computer and network that no admin has decided about. About: the account it is about, -1 while
@@ -1238,6 +1307,7 @@ begin
   S^.SteamDeadline := 0;
   S^.RetryAt := 0;
   S^.ClaimCheck := 0;
+  S^.Watching := False;
   if IsRealSteam(S^.Steam) then
   begin
     Made := S^.CreatedId;
@@ -1253,7 +1323,7 @@ begin
     Bind(Slot, Target, True);
     if TakeHelpers(Slot, Made) then
       Tell(Slot, 'Steam has confirmed you: what you played meanwhile is on your Steam account now.', CLR_GOOD)
-    else if S^.WaitTold then
+    else if S^.WaitTold or (S^.WatchEnds > 0) then
       Tell(Slot, 'Steam has confirmed you: you play on your Steam account now.', CLR_GOOD);
     { the account of the computer asked for a password while Steam was late: its player is no spectator any more }
     BackToGame(Slot);
@@ -1269,12 +1339,14 @@ begin
     one of the computer (a brother's, or their own from before Steam), but one apart that counts until Steam answers. }
   if (S^.Claim <> '') and FDB.Valid(FDB.IndexOfSteam(S^.Claim)) then
   begin
+    if WatchForSteam(Slot) then
+      Exit;
     Target := HelperAccount(Slot);
     if not FDB.Valid(Target) then
     begin
       { an account made a moment ago, before the game named the player, will do }
-      Target := ProfileIndex(Slot);
-      if not FDB.Valid(Target) or (S^.ProfileId <> S^.CreatedId) or IsRegistered(FDB.Profiles[Target]^) then
+      Target := FDB.IndexOfId(S^.CreatedId);
+      if not FDB.Valid(Target) or IsRegistered(FDB.Profiles[Target]^) then
         Target := CreateFor(Slot);
       FDB.Profiles[Target]^.SteamClaim := HELPER_MARK + S^.Claim;
       FDB.Touch(Target);
@@ -1369,6 +1441,7 @@ begin
   S^.CachedIndex := Index;
   S^.CachedGen := FDB.IndexGen;
   S^.Locked := IsRegistered(FDB.Profiles[Index]^) and not Authenticated;
+  S^.Watching := False;
   S^.StatsEnabled := not S^.Locked;
   if S^.Locked then
   begin
@@ -1533,6 +1606,7 @@ begin
     SteamAuthFailed(Slot);
     Exit;
   end;
+  FSteamSilent := 0;
   if SameText(N, Slots[Slot].Steam) and (Slots[Slot].SteamDeadline = 0) and (Slots[Slot].ProfileId > 0) then
     Exit;
   Slots[Slot].Steam := N;
@@ -2074,14 +2148,20 @@ begin
     Result := 0;
 end;
 
+procedure TIdentityManager.PasswordLimits(out MinLen, MaxLen: LongInt);
+begin
+  MinLen := Max(4, FCfg^.MinPasswordLength);
+  MaxLen := Min(20, Max(MinLen, FCfg^.MaxPasswordLength));
+end;
+
+{ the website checks the same for a password set there (lib/player_password.php), all but the lengths }
 function TIdentityManager.ValidPassword(const Pw, Name: AnsiString; out Msg: AnsiString): Boolean;
 var
   MinLen, MaxLen, i: LongInt;
   AllSame: Boolean;
 begin
   Result := False;
-  MinLen := Max(4, FCfg^.MinPasswordLength);
-  MaxLen := Min(20, Max(MinLen, FCfg^.MaxPasswordLength));
+  PasswordLimits(MinLen, MaxLen);
   if (Length(Pw) < MinLen) or (Length(Pw) > MaxLen) then
   begin
     Msg := Format('The password must have %d-%d characters.', [MinLen, MaxLen]);
@@ -2431,10 +2511,15 @@ begin
       Exit;
     Tell(Slot, 'This computer also has an account without Steam: ' + Old^.ActiveName + '. Yours? Its stats can join this one:',
       CLR_HINT);
-    if IsRegistered(Old^) then
-      Tell(Slot, SitePage('account') + ' (its password is needed)', CLR_HINT)
+    { its owner confirms the move with an e-mail to the address of that account (lib/profile_links.php of the website) }
+    if not FCfg^.MailEnabled then
+      Tell(Slot, 'ask an admin of the server.', CLR_HINT)
+    else if not IsRegistered(Old^) then
+      Tell(Slot, 'type /register and /setemail there once, in the game without Steam, then go to ' + SitePage('account'), CLR_HINT)
+    else if not Old^.EmailVerified then
+      Tell(Slot, 'type /setemail there once, in the game without Steam, then go to ' + SitePage('account'), CLR_HINT)
     else
-      Tell(Slot, 'type /register there once, in the game without Steam, then go to ' + SitePage('account'), CLR_HINT);
+      Tell(Slot, SitePage('account') + ' (with its password and a confirmation by e-mail)', CLR_HINT);
     Exit;
   end;
   if IsRegistered(P^) then
@@ -2799,7 +2884,7 @@ begin
       Net := Net + '.*';
   Acc := '#' + IntToStr(P^.ID);
   if Kind = 'pass_changed' then
-    What := 'The password of account ' + Acc + ' was changed in the game.'
+    What := 'The password of account ' + Acc + ' was changed.'
   else if Kind = 'pass_reset' then
     What := 'The password of account ' + Acc + ' was reset with a code sent to this address.'
   else if Kind = 'pass_admin' then
@@ -3210,7 +3295,7 @@ begin
     Tell(R.Slot, Format('Tell more there within %d days: the admins compare it with what the server knows of the account.',
       [CLAIM_SILENT_DAYS]), CLR_WARN);
   if IsSteamSession(R.Slot) then
-    Tell(R.Slot, 'When they give it back, move it to your Steam account on the website: the code is its password.', CLR_HINT)
+    Tell(R.Slot, 'When they give it back, the code is its password. An admin can join it with your Steam account too.', CLR_HINT)
   else
     Tell(R.Slot, 'When they give the account back, the code is its password: /login <code>', CLR_HINT);
   if S^.Locked or (ProfileIndex(R.Slot) < 0) then
@@ -3512,6 +3597,10 @@ begin
   Ids := nil;
   First := -1;
   Playing := False;
+  { its new password was set on the website, with the e-mail this computer asked for }
+  k := AskOf(Slot);
+  if (k >= 0) and FAsks[k].Done then
+    Ask(FDB.IndexOfId(FAsks[k].Id));
   Ask(Cur);
   Known := PasswordAccounts(Slot);
   for k := 0 to High(Known) do
@@ -3886,6 +3975,127 @@ begin
   Result := 'verified';
 end;
 
+{ the wrong passwords and the locks of an account, from every source: its owner has a new one }
+procedure TIdentityManager.ForgetWrongPasswords(Index: LongInt);
+var
+  k: LongInt;
+begin
+  FDB.Profiles[Index]^.LoginFailCount := 0;
+  FDB.Profiles[Index]^.LoginLockUntil := 0;
+  for k := 0 to High(FFails) do
+    if FFails[k].ProfileId = FDB.Profiles[Index]^.ID then
+    begin
+      FFails[k].Count := 0;
+      FFails[k].LockUntil := 0;
+    end;
+end;
+
+{ A new password from the website: the button of the reset e-mail (Code), or the account's page with the password of now
+  (Old, its hash). The website hashed the new one as this library does, so nobody but its player knows it; Len is its
+  length. The same checks and the same saving as /resetpass and /changepass. Nobody is logged in by it: whoever clicked
+  the button may not be the one who typed the address in the game, so the new password is asked for there. The computer
+  the e-mail was asked for from may use it (AskedAnew), also when the account does not know it yet.
+  The answer: changed, wrong, locked, expired, none, unknown, busy, or "length <from> <to>". }
+function TIdentityManager.WebNewPassword(ProfileId: LongInt; const Code, Old, Hash, Salt: AnsiString;
+  Iter, Len: LongInt): AnsiString;
+var
+  Idx, k, MinLen, MaxLen: LongInt;
+  P: PPlayerProfile;
+  A: TAccountAuth;
+  Kind, How: AnsiString;
+begin
+  Idx := FDB.IndexOfId(ProfileId);
+  if (ProfileId <= 0) or not FDB.Valid(Idx) or not IsRegistered(FDB.Profiles[Idx]^) then
+    Exit('unknown');
+  if (Length(Hash) <> 64) or (Length(HexToBytes(Hash)) <> 32) or (Length(Salt) <> 32) or (Length(HexToBytes(Salt)) <> 16) or
+     (Iter < Min(10000, FCfg^.PasswordIterations)) or (Iter > 2000000) then
+    Exit('busy');
+  PasswordLimits(MinLen, MaxLen);
+  if (Len < MinLen) or (Len > MaxLen) then
+    Exit(Format('length %d %d', [MinLen, MaxLen]));
+  if not RefreshAccount(Idx, A) then
+    Exit('busy');
+  P := FDB.Profiles[Idx];
+  if Code = '' then
+  begin
+    { the website has checked it: a difference is a password changed meanwhile }
+    if not ConstantTimeEquals(LowerCase(Old), P^.PassHash) then
+      Exit('wrong');
+  end
+  else
+  begin
+    if not IsCodeHash(P^.ResetCodeHash) then
+      Exit('none');
+    if P^.ResetCodeExpire < SecNow then
+    begin
+      P^.ResetCodeHash := '';
+      P^.ResetCodeExpire := 0;
+      FDB.Touch(Idx);
+      ClearWebCodeTries(-P^.ID);
+      Exit('expired');
+    end;
+    { counted apart from those typed in the game (WebVerifyEmail), below 0: a code of a reset }
+    if WebCodeTries(-P^.ID, False) >= MAX_CODE_ATTEMPTS then
+      Exit('locked');
+    if not ConstantTimeEquals(CodeHash(P^.ID, P^.PassSalt, Code), P^.ResetCodeHash) then
+    begin
+      if WebCodeTries(-P^.ID, True) >= MAX_CODE_ATTEMPTS then
+        Exit('locked');
+      Exit('wrong');
+    end;
+  end;
+  if not SaveCredentials(Idx, 0, A, LowerCase(Hash), LowerCase(Salt), Iter, P^.Email) then
+    Exit('busy');
+  P^.PassHash := LowerCase(Hash);
+  P^.PassSalt := LowerCase(Salt);
+  P^.PassIter := Iter;
+  P^.PassSetTime := SecNow;
+  P^.ResetCodeHash := '';
+  P^.ResetCodeExpire := 0;
+  ClearWebCodeTries(-P^.ID);
+  DropTrustedDevices(Idx, '', '');
+  ForgetWrongPasswords(Idx);
+  FDB.Touch(Idx);
+  Kind := 'pass_changed';
+  How := 'on the website';
+  if Code <> '' then
+  begin
+    Kind := 'pass_reset';
+    How := 'on the website with the code of an e-mail';
+    for k := 0 to High(FAsks) do
+      if FAsks[k].Id = P^.ID then
+      begin
+        FAsks[k].Done := True;
+        FAsks[k].Ends := SecNow + 1 / 24;
+      end;
+  end;
+  FHost.Audit(Format('account #%d (%s): password changed %s', [P^.ID, P^.ActiveName, How]));
+  if P^.EmailVerified then
+    SendNoticeMail(Idx, Kind, P^.Email, '', '');
+  for k := 1 to MAX_PLAYERS do
+    if Slots[k].InUse and (Slots[k].ProfileId = P^.ID) then
+    begin
+      if not Slots[k].Locked then
+      begin
+        Slots[k].GraceActionDone := False;
+        Slots[k].LockSince := NowT;
+        Slots[k].NextReminder := NowT + Max(5, FCfg^.LoginReminderSeconds) / DAY_SECONDS;
+        Bind(k, Idx, False);
+      end;
+      Tell(k, 'This account has a new password, set on the website. Log in with it: /login <new password>', CLR_WARN);
+    end;
+  Result := 'changed';
+end;
+
+{ this computer asked for the e-mail the account's new password was set with }
+function TIdentityManager.AskedAnew(Slot, Index: LongInt): Boolean;
+var
+  k: LongInt;
+begin
+  k := AskOf(Slot);
+  Result := (k >= 0) and FAsks[k].Done and FDB.Valid(Index) and (FAsks[k].Id = FDB.Profiles[Index]^.ID);
+end;
+
 { the address opens this account: a password, no Steam, and the address was confirmed }
 function MailOpens(const P: TPlayerProfile; const Addr: AnsiString): Boolean;
 begin
@@ -3955,6 +4165,7 @@ begin
   FAsks[n].From := From;
   FAsks[n].Id := Id;
   FAsks[n].Hidden := Hidden;
+  FAsks[n].Done := False;
   FAsks[n].Ends := SecNow + Max(1, FCfg^.MailCodeMinutes) / 1440;
 end;
 
@@ -3980,6 +4191,7 @@ begin
       FFails[k].Count := 0;
       FFails[k].Since := SecNow;
     end;
+    ClearWebCodeTries(-P^.ID);
     FHost.Audit(Format('account #%d (%s): password reset requested from %s', [P^.ID, P^.ActiveName, Slots[Slot].IP]));
   end;
   WipeString(Code);
@@ -4014,7 +4226,7 @@ begin
   Slots[Slot].MailTag := 0;
   NoteAsk(Slot, Id, True);
   Tell(Slot, 'If an account here has this confirmed address, a code is on its way there (check the spam folder too).', CLR_GOOD);
-  Tell(Slot, 'With the code: /resetpass <code> <new password> <new password>', CLR_HINT);
+  Tell(Slot, 'The e-mail says how to set the new password.', CLR_HINT);
 end;
 
 { "/forgotpass": a code for a new password, sent to the confirmed e-mail address of the account. It is about the account
@@ -4206,7 +4418,7 @@ begin
   begin
     Tell(Slot, Format('Account #%d %s stands in for your Steam account: Steam has not confirmed you yet.', [P^.ID, P^.ActiveName]),
       CLR_WARN);
-    Tell(Slot, 'All of it goes to your Steam account when Steam answers, today or next time.', CLR_HINT);
+    Tell(Slot, 'Points stand still on it. The rest goes to your Steam account when Steam answers, today or next time.', CLR_HINT);
     Exit;
   end;
   if not IsRegistered(P^) then
@@ -4370,7 +4582,7 @@ begin
       else if R.Op = AUTH_MAIL_VERIFY then
         Tell(Slot, Why + ' verification e-mail. Type /verifyemail <code> when it arrives (check the spam folder too).', CLR_GOOD)
       else if R.Op = AUTH_MAIL_RESET then
-        Tell(Slot, Why + ' password reset e-mail. Type /resetpass <code> <new password> <new password> when it arrives.', CLR_GOOD);
+        Tell(Slot, Why + ' password reset e-mail. It says how to set the new password (check the spam folder too).', CLR_GOOD);
     end;
     if not R.Ok then
       FHost.Audit('mail: delivery failed: ' + R.Message);
@@ -4510,8 +4722,15 @@ begin
           LoginEnd(Slot);
           if (ProfileIndex(Slot) = Idx) and not S^.Locked then
             Tell(Slot, 'You are already logged in.', CLR_GOOD)
+          else if AskedAnew(Slot, Idx) and MovedTooSoon(P^, S^.Hwid, Why) then
+            Tell(Slot, Why, CLR_WARN)
           else
+          begin
+            { as /resetpass: the account comes to a computer it does not know }
+            if AskedAnew(Slot, Idx) and not KnowsComputer(P^, S^.Hwid) then
+              P^.MovedAt := SecNow;
             LoginSucceeded(Slot, Idx);
+          end;
         end
         else if not NextLogin(Slot) then
         begin
@@ -4828,13 +5047,20 @@ end;
 function TIdentityManager.MoveRefused(Index: LongInt; Known: Boolean): AnsiString;
 var
   P: PPlayerProfile;
+  A: TAccountAuth;
 begin
   Result := '';
   if not FDB.Valid(Index) then
     Exit;
+  { the password or the address may be from another server of the same database, since the last visit here }
+  if not RefreshAccount(Index, A) then
+    Exit('the shared accounts do not answer');
   P := FDB.Profiles[Index];
   if Length(ReadClaims(P^, SecNow)) > 0 then
     Exit(Format('somebody reported #%d as lost', [P^.ID]));
+  { the website asks the owner by e-mail (lib/profile_links.php); without a confirmed address nobody was asked }
+  if IsRegistered(P^) and (not P^.EmailVerified or (P^.Email = '')) then
+    Exit(Format('#%d has no confirmed e-mail address', [P^.ID]));
   Known := Known or (P^.NetSince <= 0) or (SecNow - P^.NetSince >= FCfg^.NewComputerDays);
   if not Known and IsRegistered(P^) and (SecNow < P^.PassSetTime + FCfg^.NewComputerDays) then
     Result := Format('the password of #%d is new, it can move from %s', [P^.ID,

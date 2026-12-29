@@ -58,6 +58,9 @@ type
     LogoutHere, LogoutAll: Int64;
     LogoutAsk: LongInt;
     LogoutsNoted: AnsiString;
+    { 7.28.0: what another server set on the account, instead of what the profile holds }
+    SetThere: Boolean;
+    Elsewhere: TAccountAuth;
     procedure NoteLogout(const P: TPlayerProfile; const Hwid: AnsiString; Ask: LongInt); override;
     procedure Logouts(const P: TPlayerProfile; const Hwid: AnsiString; out Here, All: Int64; out Ask: LongInt); override;
     function Resolve(const P: TPlayerProfile): TAccountAuth; override;
@@ -92,6 +95,8 @@ function TTestDirectory.Resolve(const P: TPlayerProfile): TAccountAuth;
 begin
   if Why <> '' then
     raise Exception.Create(Why);
+  if SetThere then
+    Exit(Elsewhere);
   Result := Default(TAccountAuth);
   Result.Hash := P.PassHash;
   Result.Salt := P.PassSalt;
@@ -1170,6 +1175,10 @@ begin
   Id.CloseClaim(DB.IndexOfId(VicId), C[0].Key);
   Check('turned down: the game forgets it', ReadClaims(ById(VicId)^, LocalToUtc(T)) = nil);
   { 7.27.0: whoever has just set or typed a new password does not take the account away for good }
+  { 7.28.0: its owner is asked by e-mail }
+  Check('without a confirmed address it does not go', Pos('no confirmed e-mail address', Id.MoveRefused(DB.IndexOfId(VicId), True)) > 0);
+  ById(VicId)^.Email := 'vic@example.com';
+  ById(VicId)^.EmailVerified := True;
   Check('an old password: the account may go to Steam', Id.MoveRefused(DB.IndexOfId(VicId), False) = '');
   Id.Join(1, 'Vic', '', 'HW-V9', '20.8.8.8', True);
   Advance(9);
@@ -1370,12 +1379,20 @@ begin
   Id.SteamNamed(1, 'S900');
   Advance(2);
   Check('the wait starts when the game names the account', Id.IsPending(1));
+  Host.Spectated := 0;
+  Host.Returned := 0;
   Advance(2);
+  Check('no answer: a spectator on no account at all', Id.MustWatch(1) and (Id.Slots[1].ProfileId = 0) and
+    not Id.Slots[1].StatsEnabled and (Host.Spectated = 1) and (Heard(1, 'You watch until it does') = 1));
+  Advance(40);
+  Check('... and goes on watching', Id.MustWatch(1) and (Host.Spectated = 1) and (Host.Returned = 0));
+  Advance(20);
   HelpId := Id.Slots[1].ProfileId;
-  Check('no answer: an account apart, not the one of Steam and not the brother''s', (HelpId > 0) and (HelpId <> SamId) and
-    (HelpId <> BroId) and Id.OnHelper(1) and (Prof(1)^.SteamClaim = '!S900') and (Id.StatsIndex(1) >= 0));
+  Check('a minute without an answer: an account apart, not the one of Steam and not the brother''s', (HelpId > 0) and
+    (HelpId <> SamId) and (HelpId <> BroId) and Id.OnHelper(1) and (Prof(1)^.SteamClaim = '!S900') and (Id.StatsIndex(1) >= 0) and
+    not Id.MustWatch(1) and (Host.Returned = 1));
   Check('... its player knows what becomes of it', (Heard(1, 'you play on a separate account') = 1) and
-    (Heard(1, 'goes to your Steam account') = 1));
+    (Heard(1, 'neither won nor lost') = 1) and (Heard(1, 'goes to your Steam account') = 1));
   Fought(HelpId, 7);
   DB.Climb[DB.Climb.Obtain(HelpId, 0, 'climb_test')]^.Finishes := 1;
   k := DB.Climb.Find(HelpId, 0, 'climb_test');
@@ -1393,10 +1410,34 @@ begin
     (Host.Joined = IntToStr(HelpId) + '>' + IntToStr(SamId)));
   Id.Leave(1);
 
+  { it answers while they watch }
+  Host.Messages.Clear;
+  Host.Returned := 0;
+  Id.Join(1, 'Sam', '', 'HW-S', '60.1.1.1', True);
+  Id.SteamNamed(1, 'S900');
+  Advance(4);
+  k := DB.LiveProfiles;
+  Id.SteamAuth(1, 'S900');
+  Check('Steam answers while they watch: into the game on the Steam account, no other account was made',
+    (Id.Slots[1].ProfileId = SamId) and not Id.MustWatch(1) and (Host.Returned = 1) and Said(1, 'Steam has confirmed you') and
+    (DB.LiveProfiles = k));
+  Id.Leave(1);
+
+  { a server that keeps nobody among the spectators }
+  Cfg.UnauthenticatedAction := 'none';
+  Host.Spectated := 0;
+  Id.Join(1, 'Sam', '', 'HW-S', '60.1.1.1', True);
+  Id.SteamNamed(1, 'S900');
+  Advance(4);
+  Check('UnauthenticatedAction = none: on the account apart at once', Id.OnHelper(1) and (Host.Spectated = 0));
+  Id.Leave(1);
+  Cfg.UnauthenticatedAction := 'spectator';
+
   { not in this visit, but in the next one }
   Id.Join(1, 'Sam', '', 'HW-S', '60.1.1.1', True);
   Id.SteamNamed(1, 'S900');
   Advance(4);
+  Advance(60);
   HelpId := Id.Slots[1].ProfileId;
   Fought(HelpId, 5);
   Id.Leave(1);
@@ -1408,12 +1449,14 @@ begin
   Id.Join(1, 'Sam', '', 'HW-S', '60.1.1.1', True);
   Id.SteamNamed(1, 'S900');
   Advance(4);
+  Advance(60);
   Check('silent again: the same account apart, not another one', Id.Slots[1].ProfileId = HelpId);
   Id.Leave(1);
   { somebody with a copy of the computer's ID, elsewhere: neither the account nor what is on it }
   Id.Join(3, 'Copy', '', 'HW-S', '99.1.1.1', True);
   Id.SteamNamed(3, 'S900');
   Advance(4);
+  Advance(60);
   NewId := Id.Slots[3].ProfileId;
   Check('from another network: an account of its own', (NewId <> HelpId) and (NewId <> SamId) and Id.OnHelper(3));
   Id.Leave(3);
@@ -1427,10 +1470,11 @@ begin
     (Prof(1)^.Kills = 112) and Said(1, 'is on your Steam account now'));
   Id.Leave(1);
 
-  { confirmed on another network: what is apart stays apart, and after a week it is in the rankings }
+  { confirmed on another network: what is apart stays apart }
   Id.Join(1, 'Sam', '', 'HW-S', '60.1.1.1', True);
   Id.SteamNamed(1, 'S900');
   Advance(4);
+  Advance(60);
   HelpId := Id.Slots[1].ProfileId;
   Fought(HelpId, 3);
   Id.Leave(1);
@@ -1440,7 +1484,7 @@ begin
     not Ranked(HelpId));
   Id.Leave(1);
   Advance(8 * 86400);
-  Check('... a week later it is an account like any other', Ranked(HelpId) and not DB.AccountHidden(HelpId));
+  Check('... and in no ranking, however old it is', not Ranked(HelpId) and DB.AccountHidden(HelpId));
 
   { a first visit: the SteamID is new here }
   Id.Join(4, 'Nina', '', 'HW-N', '62.1.1.1', True);
@@ -1482,7 +1526,9 @@ begin
   Advance(1);
   Check('... named: two seconds for the answer', (Id.Slots[6].ProfileId = NewId) and not Id.OnHelper(6));
   Advance(2);
-  Check('... none: the new account stands in for the one of Steam', (Id.Slots[6].ProfileId = NewId) and Id.OnHelper(6) and
+  Check('... none: a spectator', Id.MustWatch(6) and (Id.Slots[6].ProfileId = 0));
+  Advance(60);
+  Check('... then the new account stands in for the one of Steam', (Id.Slots[6].ProfileId = NewId) and Id.OnHelper(6) and
     (Heard(6, 'separate account') = 1));
   Id.SteamAuth(6, 'S900');
   Check('... confirmed', (Id.Slots[6].ProfileId = SamId) and (ById(NewId) = nil));
@@ -1514,14 +1560,42 @@ begin
   Check('the computer has an account with a password: a spectator', Id.Slots[8].Locked and (Host.Spectated = 1));
   Id.SteamAuth(8, 'S903');
   Check('Steam answers: back in the game', not Id.Slots[8].Locked and (Host.Returned = 1) and (Prof(8)^.ActiveSteam = 'S903'));
+  Fought(Id.Slots[8].ProfileId, 3);
   Id.Leave(8);
+  { next time Steam is silent, and they play on the account of the computer meanwhile }
+  Host.Messages.Clear;
+  Host.Returned := 0;
+  Id.Join(8, 'Ewa', '', 'HW-E', '67.1.1.1', True);
+  Id.SteamNamed(8, 'S903');
+  Advance(4);
+  Check('they watch, and read that /login opens the account of the computer', Id.MustWatch(8) and Said(8, '/login <password>'));
+  Cmd(8, '/login Password8');
+  RunJobs;
+  Check('... logged in: in the game on that account', not Id.MustWatch(8) and not Id.OnHelper(8) and (Host.Returned = 1) and
+    IsRegistered(Prof(8)^) and Id.Slots[8].StatsEnabled);
+  Advance(70);
+  Check('... for the whole visit', not Id.OnHelper(8) and IsRegistered(Prof(8)^));
+  Id.Leave(8);
+
+  { nobody notices a server that has lost Steam: the third player in a row without an answer tells it }
+  Host.Audits.Clear;
+  for k := 1 to 4 do
+  begin
+    Id.Join(8, 'Silent' + IntToStr(k), '', 'HW-Q' + IntToStr(k), '70.1.1.1', True);
+    Id.SteamNamed(8, 'S95' + IntToStr(k));
+    Advance(4);
+    if k = 2 then
+      Check('two players without an answer: nothing yet', AuditsWith('connected to Steam') = 0);
+    Id.Leave(8);
+  end;
+  Check('three in a row: the admins hear of it, once', AuditsWith('connected to Steam') = 1);
 
   { refused: the server kicks the player, the account of the computer is only a matter of form }
   Live := DB.LiveProfiles;
   Id.Join(9, 'Zed', '', 'HW-Z', '68.1.1.1', True);
   Id.SteamNamed(9, 'S900');
   Id.SteamAuthFailed(9);
-  Check('refused by Steam: never the account of Steam', (Id.Slots[9].ProfileId <> SamId) and Id.OnHelper(9));
+  Check('refused by Steam: never the account of Steam', (Id.Slots[9].ProfileId = 0) and Id.MustWatch(9));
   Id.Leave(9);
   Check('... and nothing of it stays', DB.LiveProfiles = Live);
 
@@ -1684,7 +1758,7 @@ begin
   RunJobs;
   Code := ReportCode(5);
   Fought(SamId, 1);
-  Check('a player with Steam reports one too', (Length(Code) = 12) and Said(5, 'move it to your Steam account on the website') and
+  Check('a player with Steam reports one too', (Length(Code) = 12) and Said(5, 'An admin can join it with your Steam account') and
     (Heard(5, 'no password is needed') = 1) and (ById(SamId)^.ClaimOut <> ''));
   Check('... it is given back', Id.ClaimTold(DB.IndexOfId(BroId), ClaimKey(Code), Why) and
     Id.ReturnAccount(DB.IndexOfId(BroId), ClaimKey(Code), Why) and Said(5, 'Its stats can join this one') and Said(5, '?p=account'));
@@ -1814,6 +1888,182 @@ begin
   Id.Free;
   DB.Free;
   Cfg.PasswordWithoutEmailDays := 30;
+end;
+
+{ 7.28.0: the reset e-mail leads to a page of the website where the new password is set; the website sends its hash }
+procedure TestPasswordOnWebsite;
+const
+  SALT = '00112233445566778899aabbccddeeff';
+var
+  EvaId, Rounds: LongInt;
+  Code: AnsiString;
+  There: TTestDirectory;
+
+  function HashOf(const Pw: AnsiString): AnsiString;
+  begin
+    Result := BytesToHex(Pbkdf2Sha256(Pw, HexToBytes(SALT), 500, 32));
+  end;
+
+  function Web(const TheCode, Pw: AnsiString): AnsiString;
+  begin
+    Result := Id.WebNewPassword(EvaId, TheCode, '', HashOf(Pw), SALT, 500, Length(Pw));
+  end;
+
+begin
+  Rounds := Cfg.PasswordIterations;
+  Cfg.PasswordIterations := 500;
+  Cfg.PasswordWithoutEmailDays := 0;
+  Cfg.UnauthenticatedAction := 'spectator';
+  Cfg.LoginGraceSeconds := 0;
+  Fresh;
+  Id.Join(1, 'Eva', '', 'HW-E1', '12.1.1.1', True);
+  Advance(9);
+  EvaId := Id.Slots[1].ProfileId;
+  Check('no password: nothing to change', Web('ABCDEFGHJKMN', 'evapass22') = 'unknown');
+  Cmd(1, '/register evapass11 evapass11');
+  RunJobs;
+  Advance(3);
+  Cmd(1, '/setemail Eva@Example.com');
+  RunJobs;
+  Cmd(1, '/verifyemail ' + ExtractCode(Host.LastMail));
+  Check('nobody asked for a code', Web('ABCDEFGHJKMN', 'evapass22') = 'none');
+  Advance(11 * 60);
+  Cmd(1, '/forgotpass');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Check('a password that is too short: the lengths this server allows', Web(Code, 'eva') = 'length 6 20');
+  Check('no hash', Id.WebNewPassword(EvaId, Code, '', 'zz', SALT, 500, 9) = 'busy');
+  Check('a wrong code', Web('ABCDEFGHJKMN', 'evapass22') = 'wrong');
+  Host.Messages.Clear;
+  Host.Spectated := 0;
+  Check('the right one', Web(Code, 'evapass22') = 'changed');
+  RunJobs;
+  Check('... the player in the game has to log in with it', Id.Slots[1].Locked and Said(1, 'has a new password, set on the website') and
+    (Prof(1)^.PassHash = HashOf('evapass22')) and (Prof(1)^.PassIter = 500) and (AuditsWith('on the website with the code') = 1));
+  Advance(1);
+  Check('... a spectator meanwhile', Id.MustWatch(1) and (Host.Spectated = 1));
+  Check('... the code is used up', Web(Code, 'evapass33') = 'none');
+  Advance(3);
+  Cmd(1, '/login evapass11');
+  RunJobs;
+  if not Said(1, 'Wrong password') then
+    WriteLn(Host.Messages.Text);
+  Check('... the old password is none any more', Id.Slots[1].Locked and Said(1, 'Wrong password'));
+  Advance(3);
+  Cmd(1, '/login evapass22');
+  RunJobs;
+  Check('... the new one opens it', not Id.Slots[1].Locked and (Id.Slots[1].ProfileId = EvaId));
+  { the account's page: the password of now instead of a code }
+  Check('with the password of now', (Id.WebNewPassword(EvaId, '', HashOf('evapass11'), HashOf('evapass33'), SALT, 500, 9) = 'wrong') and
+    (Id.WebNewPassword(EvaId, '', UpperCase(HashOf('evapass22')), HashOf('evapass33'), SALT, 500, 9) = 'changed') and
+    (Prof(1)^.PassHash = HashOf('evapass33')) and Id.Slots[1].Locked);
+  RunJobs;
+  Id.Leave(1);
+
+  { ---- a new computer }
+  Advance(11 * 60);
+  Id.Join(2, 'Eva', '', 'HW-E2', '12.2.2.2', True);
+  Advance(9);
+  Cmd(2, '/forgotpass eva@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(3);
+  Host.Messages.Clear;
+  Cmd(2, '/login evapass33');
+  Check('a new computer: the password alone does not open the account there', (Length(Host.Jobs) = 0) and
+    Said(2, 'No account of this computer has a password'));
+  Id.Leave(2);
+  Advance(60);
+  Check('... its new password is set on the website', Web(Code, 'evapass44') = 'changed');
+  RunJobs;
+  Id.Join(3, 'Thief', '', 'HW-E3', '12.3.3.3', True);
+  Advance(9);
+  Cmd(3, '/login evapass44');
+  Check('... another computer did not ask for the e-mail', (Length(Host.Jobs) = 0) and (Id.Slots[3].ProfileId <> EvaId));
+  Id.Leave(3);
+  Host.Messages.Clear;
+  Id.Join(2, 'Eva', '', 'HW-E2', '12.2.2.2', True);
+  Advance(9);
+  Check('... whoever asked is not logged in by it', (Id.Slots[2].ProfileId <> EvaId) and not Said(2, 'set on the website'));
+  Cmd(2, '/login evapass55');
+  RunJobs;
+  Check('... a wrong password', Said(2, 'Wrong password') and (Id.Slots[2].ProfileId <> EvaId));
+  Advance(3);
+  Cmd(2, '/login evapass44');
+  RunJobs;
+  Check('... the new one: the account comes to this computer', (Id.Slots[2].ProfileId = EvaId) and not Id.Slots[2].Locked and
+    (Prof(2)^.MovedAt > 0));
+  Id.Leave(2);
+  { not again within a week, on a third computer }
+  Advance(86400);
+  Id.Join(4, 'Eva', '', 'HW-E4', '12.4.4.4', True);
+  Advance(9);
+  Cmd(4, '/forgotpass eva@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Check('... a third computer: the password can be set', Web(Code, 'evapass66') = 'changed');
+  RunJobs;
+  Advance(3);
+  Cmd(4, '/login evapass66');
+  RunJobs;
+  Check('... but the account stays where it is for NewComputerDays', (Id.Slots[4].ProfileId <> EvaId) and
+    Said(4, 'came to a new computer'));
+  Id.Leave(4);
+
+  { ---- wrong codes from the website end the button, not the code }
+  Advance(86400);
+  Id.Join(2, 'Eva', '', 'HW-E2', '12.2.2.2', True);
+  Advance(9);
+  Cmd(2, '/forgotpass');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Check('five wrong codes on the website', (Web('BADCODE1', 'evapass77') = 'wrong') and (Web('BADCODE2', 'evapass77') = 'wrong') and
+    (Web('BADCODE3', 'evapass77') = 'wrong') and (Web('BADCODE4', 'evapass77') = 'wrong') and (Web('BADCODE5', 'evapass77') = 'locked') and
+    (Web(Code, 'evapass77') = 'locked'));
+  Advance(3);
+  Cmd(2, '/resetpass ' + Code + ' evapass77 evapass77');
+  RunJobs;
+  Check('... in the game the code is good still', Said(2, 'has been reset') and not Id.Slots[2].Locked);
+  Advance(11 * 60);
+  Cmd(2, '/forgotpass');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(16 * 60);
+  Check('a code that is too old', Web(Code, 'evapass88') = 'expired');
+  Id.Leave(2);
+  Id.Free;
+  DB.Free;
+
+  { ---- the account got its password on another server of the same database: a move of its profile here asks for the
+    address and for the age of that password too }
+  There := TTestDirectory.Create(Cfg);
+  There.There := -1;
+  Fresh(There);
+  Id.Join(1, 'Ela', '', 'HW-E9', '12.9.1.1', True);
+  Advance(9);
+  EvaId := Id.Slots[1].ProfileId;
+  Fought(EvaId, 5);
+  Id.Leave(1);
+  EvaId := DB.IndexOfId(EvaId);
+  Check('no password anywhere: the account may move', Id.MoveRefused(EvaId, False) = '');
+  There.SetThere := True;
+  There.Elsewhere.Hash := HashOf('elapass11');
+  There.Elsewhere.Salt := SALT;
+  There.Elsewhere.Iterations := 500;
+  Check('a password from the other server without an address: it stays',
+    Pos('no confirmed e-mail address', Id.MoveRefused(EvaId, True)) > 0);
+  There.Elsewhere.Email := 'ela@example.com';
+  DB.Profiles[EvaId]^.NetSince := LocalToUtc(T);
+  Check('... with one: a new password waits, unless its player is known there', (Pos('is new', Id.MoveRefused(EvaId, False)) > 0) and
+    (Id.MoveRefused(EvaId, True) = ''));
+  There.Why := 'gone away';
+  Check('... the shared accounts do not answer: not now', Id.MoveRefused(EvaId, True) = 'the shared accounts do not answer');
+
+  Id.Free;
+  DB.Free;
+  Cfg.PasswordIterations := Rounds;
+  Cfg.PasswordWithoutEmailDays := 30;
+  Cfg.LoginGraceSeconds := 60;
 end;
 
 { 7.27.0: a session that waits for the password takes the account from nobody, /logout, and the trust that ends on every
@@ -2029,7 +2279,7 @@ begin
     Id.Leave(2);
   end;
   Check('with Steam: the older account is named twice, with the way to move it', (Heard(2, 'also has an account without Steam: Ola') = 2) and
-    (Heard(2, 'its password is needed') = 2) and (Heard(2, PASS_HINT) = 0) and (Heard(2, STEAM_HINT) = 0));
+    (Heard(2, 'type /setemail there once, in the game without Steam') = 2) and (Heard(2, PASS_HINT) = 0) and (Heard(2, STEAM_HINT) = 0));
   Host.Messages.Clear;
   Id.Join(3, 'Pia', '', 'HW-H3', '81.1.1.1', True);
   Id.SteamNamed(3, 'S951');
@@ -2809,6 +3059,7 @@ begin
   TestSteamLate;
   TestChosenOnWebsite;
   TestForgotByAddress;
+  TestPasswordOnWebsite;
   TestLogout;
   TestHints;
   TestLostAccount;

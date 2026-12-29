@@ -196,6 +196,10 @@ begin
   if not DB.Valid(Index) or (Delta = 0) then
     Exit;
   P := DB.Profiles[Index];
+  { an account that stands in for a Steam account wins and loses none: it could feed the player's own account, where the
+    same kill is worth far less, or whoever shoots at it }
+  if IsHelper(P^) then
+    Exit;
   Old := P^.Points;
   New := Old + Delta;
   { losses stop at the floor; an account already below it loses nothing more }
@@ -319,12 +323,15 @@ end;
 procedure CtfCapPool(DB: TStatsDB; const Cfg: TZSConfig; Capper: LongInt; const Enemies, Teammates: array of LongInt;
   out CapperGain: LongInt; out Gains, Losses: TIntArray);
 var
-  i, PerEnemy, Share, Rest, Each, Pool: LongInt;
+  i, n, PerEnemy, Share, Rest, Each, Pool: LongInt;
 begin
   SetLength(Gains, Length(Teammates));
   SetLength(Losses, Length(Enemies));
   CapperGain := 0;
   Pool := 0;
+  { nobody pays for the capture of a player Steam has not confirmed: they would win nothing }
+  if DB.Valid(Capper) and IsHelper(DB.Profiles[Capper]^) then
+    Exit;
   PerEnemy := Cfg.CapPoolPoints;
   if PerEnemy > 0 then
     for i := 0 to High(Enemies) do
@@ -340,12 +347,16 @@ begin
   Share := EnsureRange(Cfg.CapWinnerSharePct, 0, 100);
   CapperGain := Share * Pool div 100;
   Rest := Pool - CapperGain;
-  if Length(Teammates) > 0 then
+  n := 0;
+  for i := 0 to High(Teammates) do
+    if DB.Valid(Teammates[i]) and not IsHelper(DB.Profiles[Teammates[i]]^) then
+      Inc(n);
+  if n > 0 then
   begin
-    Each := Rest div Length(Teammates);
+    Each := Rest div n;
     for i := 0 to High(Teammates) do
       Gains[i] := AddPoints(DB, Teammates[i], Each, Cfg.MinimumPoints);
-    Inc(CapperGain, Rest - Each * Length(Teammates));
+    Inc(CapperGain, Rest - Each * n);
   end
   else
     CapperGain := Pool;
@@ -513,7 +524,8 @@ begin
   for i := 0 to DB.ProfileCount - 1 do
   begin
     P := DB.Profiles[i];
-    if P = nil then
+    { an account that stands in for a Steam account neither pays nor gets anything (AddPoints) }
+    if (P = nil) or IsHelper(P^) then
       Continue;
     if IsActiveAccount(P^, NowT, Cfg.InactivityDays) then
     begin
@@ -544,7 +556,7 @@ begin
     begin
       Plan[i] := 0;
       P := DB.Profiles[i];
-      if (P = nil) or (P^.LastPlayedTime <= 0) or IsActiveAccount(P^, NowT, Cfg.InactivityDays) then
+      if (P = nil) or IsHelper(P^) or (P^.LastPlayedTime <= 0) or IsActiveAccount(P^, NowT, Cfg.InactivityDays) then
         Continue;
       if Mode = 'protection' then
       begin
@@ -589,7 +601,7 @@ begin
         every account that joined within CheckPointsActiveDays }
       for i := 0 to DB.ProfileCount - 1 do
         if (DB.Profiles[i] <> nil) and IsActiveAccount(DB.Profiles[i]^, NowT, Cfg.CheckPointsActiveDays) and
-           PlayedRecently(DB.Profiles[i]^, NowT, Cfg.BalanceRecipientDays) then
+           PlayedRecently(DB.Profiles[i]^, NowT, Cfg.BalanceRecipientDays) and not IsHelper(DB.Profiles[i]^) then
         begin
           Recipients[n] := i;
           Inc(n);
@@ -610,7 +622,7 @@ begin
       begin
         P := DB.Profiles[i];
         if (P <> nil) and not IsActiveAccount(P^, NowT, Cfg.InactivityDays) and (P^.Points > Cfg.BalanceFloorPoints) and
-           not ((Mode = 'protection') and ((P^.ProtectionDays > 0) or UsedDay[i])) then
+           not ((Mode = 'protection') and ((P^.ProtectionDays > 0) or UsedDay[i])) and not IsHelper(P^) then
         begin
           Inc(Excess, P^.Points - Cfg.BalanceFloorPoints);
           Recipients[n] := i;
@@ -674,7 +686,7 @@ begin
           for i := 0 to DB.ProfileCount - 1 do
           begin
             P := DB.Profiles[i];
-            if (P <> nil) and (P^.Points > Cfg.BalanceFloorPoints) then
+            if (P <> nil) and (P^.Points > Cfg.BalanceFloorPoints) and not IsHelper(P^) then
             begin
               Recipients[n] := i;
               Inc(n);

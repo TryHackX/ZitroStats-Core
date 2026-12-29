@@ -14,6 +14,14 @@ function page_mail(): void
         mail_verify_page();
         return;
     }
+    if (get_str('op', 10) === 'reset') {
+        mail_reset_page();
+        return;
+    }
+    if (get_str('op', 10) === 'move') {
+        mail_move_page();
+        return;
+    }
     $back = url(['p' => 'account', 'tab' => 'notify']) . '#mail-prefs';
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') redirect($back);
     $viewer = community_viewer();
@@ -97,7 +105,7 @@ function mail_verify_page(): void
     $server = registered_servers()[$sid] ?? null;
     $job = get_str('job', 40);
     if ($job !== '') {
-        mail_verify_answer($sid, $account, $job);
+        mail_job_answer($sid, $account, $job);
         return;
     }
     $code = get_str('c', 64);
@@ -110,10 +118,7 @@ function mail_verify_page(): void
         else {
             try {
                 $id = rotation_queue($dir, ['action' => 'verifymail', 'account' => $account, 'code' => $code, 'at' => time()]);
-                // the newest few of the session: what the waiting page reads, the command it can name
-                $mine = array_slice(is_array($_SESSION['zs_mail_verify'] ?? null) ? $_SESSION['zs_mail_verify'] : [], -4, null, true);
-                $mine[$id] = ['s' => $sid, 'a' => $account, 'c' => $code, 't' => time()];
-                $_SESSION['zs_mail_verify'] = $mine;
+                mail_job_note($id, 'verify', $sid, $account, $code);
                 redirect(url(['p' => 'mail', 'op' => 'verify', 's' => $sid, 'a' => $account, 'job' => $id]));
             } catch (Throwable $e) {
                 error_log('ZitroStats website: e-mail verification: ' . $e->getMessage());
@@ -137,37 +142,142 @@ function mail_verify_page(): void
     page_foot();
 }
 
+// The button of a reset e-mail (lib/mail.php): the page names the account and asks for the new password, twice. Its hash goes to
+// the game with the code (lib/player_password.php), and the page waits for the answer as the one above does.
+function mail_reset_page(): void
+{
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Cache-Control: private, no-store');
+    header('Referrer-Policy: no-referrer');
+    $sid = get_int('s');
+    $account = get_int('a');
+    $server = registered_servers()[$sid] ?? null;
+    $job = get_str('job', 40);
+    if ($job !== '') {
+        mail_job_answer($sid, $account, $job);
+        return;
+    }
+    $code = get_str('c', 64);
+    $valid = $server !== null && $account > 0 && $account < 2147483647 && preg_match('/^[A-Za-z0-9]{4,64}$/D', $code) === 1;
+    $dir = $valid ? rotation_dir($sid) : null;
+    $who = $dir !== null ? player_password_candidate($sid, '#' . $account) : null;
+    $refusal = '';
+    if ($dir !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        $pass = player_password_field('pass_new');
+        if (!csrf_ok()) $refusal = t('form_expired');
+        elseif (($refusal = player_new_password_bad($pass, player_password_field('pass_again'), (string) ($who['name'] ?? ''))) !== '') http_response_code(422);
+        elseif (!client_rate_ok('newpass', 10, 600)) $refusal = t('rate_limited');
+        else {
+            try {
+                $id = rotation_queue($dir, player_new_password_job($account, ['code' => $code], $pass, (int) ($who['iterations'] ?? 0)));
+                mail_job_note($id, 'reset', $sid, $account, $code);
+                redirect(url(['p' => 'mail', 'op' => 'reset', 's' => $sid, 'a' => $account, 'job' => $id]));
+            } catch (Throwable $e) {
+                error_log('ZitroStats website: a new password: ' . $e->getMessage());
+                $refusal = t('failed');
+            }
+        }
+    }
+    page_head(t('np_title'));
+    echo '<section class="card narrow"><h1>' . site_icon('unlock') . h(t('np_title')) . '</h1>';
+    if (!$valid) {
+        echo '<p class="note bad">' . h(t('mv_bad')) . '</p>';
+    } elseif ($dir === null) {
+        echo '<p class="note warn">' . h(t('np_no_exchange', t('mail_reset_command', $code))) . '</p>';
+    } else {
+        if ($refusal !== '') echo '<p class="note bad" role="alert">' . h($refusal) . '</p>';
+        echo '<form method="post" class="form" action="' . h(url(['p' => 'mail', 'op' => 'reset', 's' => $sid, 'a' => $account, 'c' => $code])) . '">' . csrf_field()
+            . '<p>' . h(t('np_intro', $account, (string) ($who['name'] ?? ''), (string) $server['name'])) . '</p>' . player_new_password_fields()
+            . '<button class="primary" type="submit">' . site_icon('save') . h(t('np_button')) . '</button></form>';
+    }
+    echo '</section>';
+    page_foot();
+}
+
+// The button of the e-mail about the move of an account without Steam into a Steam profile (lib/profile_links.php profile_move):
+// the page says what goes where and asks for a click, then the game joins the two
+function mail_move_page(): void
+{
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Cache-Control: private, no-store');
+    header('Referrer-Policy: no-referrer');
+    // the time of its end has ten digits, one more than get_int takes
+    $link = ['s' => get_int('s'), 'f' => get_int('f'), 'i' => get_int('i'), 'e' => (int) get_str('e', 12), 'k' => get_int('k'), 't' => get_str('t', 64)];
+    $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+    $expired = $post && !csrf_ok();
+    $info = null;
+    $status = profile_move_confirm($link['s'], $link['f'], $link['i'], $link['e'], $link['k'] === 1, $link['t'], $post && !$expired, $info);
+    if ($status === 'bad') http_response_code(410);
+    page_head(t('mm_title'));
+    echo '<section class="card narrow"><h1>' . site_icon('link') . h(t('mm_title')) . '</h1>';
+    if ($expired) echo '<p class="note bad" role="alert">' . h(t('form_expired')) . '</p>';
+    if ($status === 'sent') {
+        echo '<p class="note ok" role="status">' . h(t('mm_done', $info['from_name'], $info['from'], $info['into_name'], $info['into'])) . '</p>';
+    } elseif ($status !== 'ok') {
+        echo '<p class="note ' . ($status === 'op_busy' ? 'warn' : 'bad') . '" role="alert">'
+            . h(t(match ($status) { 'reported' => 'acc_move_reported', 'op_busy' => 'acc_move_busy', default => 'mm_bad' })) . '</p>';
+    } else {
+        echo '<form method="post" class="form" action="' . h(url(['p' => 'mail', 'op' => 'move'] + $link)) . '">' . csrf_field()
+            . '<p>' . h(t('mm_q', $info['from'], $info['from_name'], $info['server'], $info['into_name'], $info['into'])) . '</p>'
+            . '<button class="primary" type="submit">' . site_icon('link') . h(t('mm_button')) . '</button></form>';
+    }
+    echo '</section>';
+    page_foot();
+}
+
+
+// [kind of the note, text] for the word the game answered to $op; $typed: the command that does the same in the game
+function mail_job_words(string $op, string $word, string $typed): array
+{
+    if ($op === 'verify') return match ($word) {
+        'verified' => ['ok', t('mv_verified')],
+        'wrong' => ['bad', t('mv_wrong')],
+        'expired' => ['bad', t('mv_expired')],
+        'none' => ['warn', t('mv_none')],
+        'unknown' => ['bad', t('mv_unknown')],
+        'locked' => ['bad', t('mv_locked', $typed)],
+        'timeout' => ['warn', t('mv_timeout', $typed)],
+        default => ['warn', t('mv_busy', $typed)],
+    };
+    if (preg_match('/^length ([0-9]{1,2}) ([0-9]{1,2})$/D', $word, $m)) return ['bad', t('np_length', (int) $m[1], (int) $m[2])];
+    return match ($word) {
+        'changed' => ['ok', t($op === 'pass' ? 'np_changed_here' : 'np_changed')],
+        'wrong' => ['bad', t($op === 'pass' ? 'acc_pass_wrong' : 'mv_wrong')],
+        'expired' => ['bad', t('np_expired')],
+        'none' => ['warn', t('np_none')],
+        'unknown' => ['bad', t('mv_unknown')],
+        'locked' => ['bad', t('np_locked', $typed)],
+        'timeout' => ['warn', t('np_timeout', $typed)],
+        default => ['warn', t('np_busy', $typed)],
+    };
+}
+
 // the game's answer to the job $job of this session: JSON for the script, else the page with it (or still waiting)
-function mail_verify_answer(int $sid, int $account, string $job): void
+function mail_job_answer(int $sid, int $account, string $job): void
 {
     $json = str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json');
     $mine = is_array($_SESSION['zs_mail_verify'] ?? null) ? $_SESSION['zs_mail_verify'] : [];
     $entry = preg_match('/^[a-f0-9]{32}$/D', $job) === 1 && is_array($mine[$job] ?? null) ? $mine[$job] : null;
+    $op = (string) ($entry['op'] ?? (get_str('op', 10) === 'reset' ? 'reset' : 'verify'));
+    $code = (string) ($entry['c'] ?? '');
+    $typed = $op === 'verify' ? '/verifyemail ' . $code : ($op === 'pass' ? t('acc_pass_command') : t('mail_reset_command', $code));
     $dir = $entry !== null && (int) $entry['s'] === $sid && (int) $entry['a'] === $account ? rotation_dir($sid) : null;
     $answer = null;
     if ($json && !client_rate_ok('mailverify-poll', 200, 300)) $answer = ['warn', t('rate_limited')];
     elseif ($dir === null) $answer = ['warn', t('mv_gone')];
     else {
         $state = rotation_job_state($dir, $job);
-        $typed = '/verifyemail ' . (string) $entry['c'];
         if ($state['status'] === 'ok') {
-            $answer = match ($state['message'] ?? '') {
-                'verified' => ['ok', t('mv_verified')],
-                'wrong' => ['bad', t('mv_wrong')],
-                'expired' => ['bad', t('mv_expired')],
-                'none' => ['warn', t('mv_none')],
-                'unknown' => ['bad', t('mv_unknown')],
-                'locked' => ['bad', t('mv_locked', $typed)],
-                'timeout' => ['warn', t('mv_timeout', $typed)],
-                default => ['warn', t('mv_busy', $typed)],
-            };
+            $answer = mail_job_words($op, (string) ($state['message'] ?? ''), $typed);
+            // the sign-in here was made with the old password
+            if ($op === 'pass' && ($state['message'] ?? '') === 'changed') player_set_session(null);
         } elseif ($state['status'] === 'error') {
             $answer = ['bad', t('mv_bad')];
         } elseif ($state['status'] === 'gone') {
             $answer = ['warn', t('mv_gone')];
         } elseif (time() - (int) $entry['t'] > 120) {
             // the worker of the exchange is not running: the job was never taken
-            $answer = ['warn', t('mv_timeout', $typed)];
+            $answer = mail_job_words($op, 'timeout', $typed);
         }
         // an answer read is the end of the job for this session (the code is not kept longer)
         if ($answer !== null) {
@@ -175,6 +285,7 @@ function mail_verify_answer(int $sid, int $account, string $job): void
             $_SESSION['zs_mail_verify'] = $mine;
         }
     }
+    $title = t($op === 'verify' ? 'mv_title' : 'np_title');
     if ($json) {
         if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
         header('Content-Type: application/json; charset=utf-8');
@@ -182,14 +293,14 @@ function mail_verify_answer(int $sid, int $account, string $job): void
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }
-    page_head(t('mv_title'));
-    echo '<section class="card narrow"><h1>' . site_icon('messages') . h(t('mv_title')) . '</h1>';
+    page_head($title);
+    echo '<section class="card narrow"><h1>' . site_icon($op === 'verify' ? 'messages' : 'unlock') . h($title) . '</h1>';
     if ($answer !== null) {
         echo '<p class="note ' . $answer[0] . '" role="status">' . h($answer[1]) . '</p>';
     } else {
-        $here = url(['p' => 'mail', 'op' => 'verify', 's' => $sid, 'a' => $account, 'job' => $job]);
-        echo '<p class="note info" role="status" data-verify-job data-url="' . h($here) . '" data-late="' . h(t('mv_timeout', '/verifyemail ' . (string) $entry['c'])) . '">'
-            . h(t('mv_wait')) . '</p><noscript><p class="dim">' . h(t('mv_noscript')) . '</p><p><a class="btn" href="' . h($here) . '">'
+        $here = url(['p' => 'mail', 'op' => $op === 'verify' ? 'verify' : 'reset', 's' => $sid, 'a' => $account, 'job' => $job]);
+        echo '<p class="note info" role="status" data-verify-job data-url="' . h($here) . '" data-late="' . h(mail_job_words($op, 'timeout', $typed)[1]) . '">'
+            . h(t($op === 'verify' ? 'mv_wait' : 'np_wait')) . '</p><noscript><p class="dim">' . h(t($op === 'verify' ? 'mv_noscript' : 'np_noscript')) . '</p><p><a class="btn" href="' . h($here) . '">'
             . site_icon('reset') . h(t('mv_check_again')) . '</a></p></noscript>';
     }
     echo '</section>';

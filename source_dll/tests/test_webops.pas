@@ -756,6 +756,18 @@ begin
   finally
     Unlock;
   end;
+  { 7.28.0: its owner answers an e-mail first, so without a confirmed address a player moves nothing }
+  Text := Decide(959, 'merge', 'known', Format('%d>%d', [LostId, MergeInto]), '', 'player:SteamMan');
+  Check('a player does not move an account without a confirmed address: ' + Text,
+    Text = Format('refused: #%d has no confirmed e-mail address', [LostId]));
+  Locked;
+  try
+    Idx := Engine.DB.IndexOfId(LostId);
+    Engine.DB.Profiles[Idx]^.Email := 'vic@example.com';
+    Engine.DB.Profiles[Idx]^.EmailVerified := True;
+  finally
+    Unlock;
+  end;
   Text := Decide(949, 'merge', '', Format('%d>%d', [LostId, MergeInto]), '', 'player:SteamMan');
   Check('a player does not move an account with a new password: ' + Text, Pos(Format('refused: the password of #%d is new, it can move from ',
     [LostId]), Text) = 1);

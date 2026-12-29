@@ -128,7 +128,22 @@ check(str_contains($m[1], 'Confirm the address: https://www.stats.example.com/zs
     'the button of the e-mail: the page of the site with the server, the account and the code');
 check(str_contains($m[2], 'href="https://www.stats.example.com/zs/index.php?p=mail&amp;op=verify&amp;s=3&amp;a=42&amp;c=AbC123xyZ789"'), 'the button in the HTML');
 check(str_contains($m[1], '/verifyemail AbC123xyZ789') && str_contains($m[1], 'the button or the code'), 'the command of the game stays beside the button');
-check(!str_contains(mail_render($reset)[1], 'op=verify'), 'a reset code has no button: a new password never goes through the website');
+// 7.28.0: the e-mail of /forgotpass leads to the page that sets the new password; the command of the game stays
+$n = mail_render($reset);
+check(str_contains($n[1], 'Set a new password: https://www.stats.example.com/zs/index.php?p=mail&op=reset&s=3&a=7&c=ZZ99ZZ99ZZ99') && !str_contains($n[1], 'op=verify'),
+    'the button of a reset: the page for the new password');
+check(str_contains($n[2], 'href="https://www.stats.example.com/zs/index.php?p=mail&amp;op=reset&amp;s=3&amp;a=7&amp;c=ZZ99ZZ99ZZ99"') && str_contains($n[1], '/resetpass ZZ99ZZ99ZZ99 '),
+    'in the HTML too, the command beside it');
+// 7.28.0: the owner of an account without Steam is asked before it goes into a Steam profile (lib/profile_links.php profile_move)
+$link = 'https://www.stats.example.com/zs/index.php?p=mail&op=move&s=3&f=42&i=77&e=1&k=1&t=abc';
+$move = ['kind' => 'move', 'lang' => 'en', 'source' => 'web', 'data' => json_encode(['account' => 42, 'name' => 'Old <b>', 'into' => 77, 'into_name' => 'Steam & Co', 'server' => 'Climb <EU>',
+    'minutes' => 60, 'link' => $link])] + $verify;
+$n = mail_render($move);
+check($n[0] === 'Climb <EU>: account #42 is to move to Steam' && str_contains($n[1], 'Confirm the move: ' . $link) && str_contains($n[1], '#42 (Old <b>)')
+    && str_contains($n[1], 'Steam & Co (#77)') && str_contains($n[1], '60 minutes') && str_contains($n[1], 'If it was not you'), 'the question about a move: what goes where, the button, what to do if it was somebody else');
+check(str_contains($n[2], h($link)) && !str_contains($n[2], '<b>'), 'its HTML: the button, the names as text');
+check(isset(mail_render(['created' => $now - 61 * 60] + $move)['skip']), 'a question that waited longer than its link works is not sent');
+check(isset(mail_render(['data' => json_encode(['link' => 'https://evil.example/index.php?p=mail&op=move'])] + $move)['skip']), 'a link to another site is not sent');
 $why = 'security of your game account';
 check(str_contains($m[1], 'somebody gave this address in the game on Climb <EU>') && !str_contains($m[1], $why), 'the code goes to an address anybody may have typed: the footer says that');
 check(str_contains(mail_render($reset)[1], $why), 'a reset is about the reader\'s own account');

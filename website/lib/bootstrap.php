@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.27.0');
+define('ZS_WEB_VERSION', '7.28.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -108,6 +108,7 @@ require __DIR__ . '/member_profiles.php';
 require __DIR__ . '/sounds.php';
 // the e-mails of the website and of the game (zs_web_mail, tools/mail-worker.php)
 require __DIR__ . '/mail.php';
+require __DIR__ . '/player_password.php';
 // the types of notifications a member receives and hears; what happens to a member's things
 require __DIR__ . '/notify_prefs.php';
 require __DIR__ . '/notify_events.php';

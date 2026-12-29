@@ -1374,6 +1374,163 @@ begin
   StopEngine;
 end;
 
+{ ---- 7.28.0: whoever waits for a login or for Steam watches, and goes to the team they picked afterwards; the points of
+  an account apart stand still ---- }
+
+{ the team the way back asks for since the last call, -1 = none }
+function SentBack(Slot: LongInt): LongInt;
+var
+  A: TZSAction;
+begin
+  Result := -1;
+  while Engine.PopAction(A) do
+  begin
+    if (A.Kind = ACT_SETTEAM) and (A.Slot = Slot) and (A.P3 = 1) then
+      Result := A.P1;
+    Console.Add(Format('%d|%d|%s', [A.Kind, A.Slot, A.Text]));
+  end;
+end;
+
+procedure Watch(Slot: LongInt; On: Boolean);
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Identity.Slots[Slot].SpecByLogin := On;
+    Engine.Identity.Slots[Slot].Watching := On;
+    if On then
+      Engine.ForceSpectator(Slot)
+    else
+      Engine.ReturnToGame(Slot);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+end;
+
+procedure TeamEv(Slot, Team: LongInt);
+var
+  Ev: TZSEvent;
+begin
+  Ev := NewEvent(zeTeam);
+  Ev.Slot := Slot;
+  Ev.I[0] := Team;
+  Push(Ev);
+end;
+
+procedure TestWatchers;
+var
+  P1, P3, K1, D3: LongInt;
+begin
+  StartEngine('watchers', False);
+  Check('7.28 engine ready', WaitReady and not Engine.IsReadOnly);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.Cfg.BalanceEnabled := False;
+    Engine.Cfg.MinHumansForStats := 1;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  CurTick := 1000;
+  MapAfterFlags('ctf_Watch', GS_CTF, 10, 0);
+  JoinFour;
+  Check('7.28 players processed', WaitProcessed);
+  DrainActions;
+  Console.Clear;
+
+  Check('a player who may play picks any team', Engine.TeamJoinAdvice(2, TEAM_BRAVO, TEAM_ALPHA, CurTick) = TEAM_BRAVO);
+  Watch(2, True);
+  DrainActions;
+  Check('who waits is sent to the spectators', SeenCount(Format('%d|2|', [ACT_SETTEAM])) = 1);
+  { Steam is quicker than the move there }
+  Watch(2, False);
+  Check('let in before they got there: not yet', SentBack(2) = -1);
+  TeamEv(2, TEAM_SPEC);
+  Check('7.28 change processed', WaitProcessed);
+  Check('... the way back follows, to the team they played in', SentBack(2) = TEAM_ALPHA);
+  TeamEv(2, TEAM_ALPHA);
+  WaitProcessed;
+
+  Watch(2, True);
+  TeamEv(2, TEAM_SPEC);
+  WaitProcessed;
+  DrainActions;
+  Console.Clear;
+  Check('while they wait the door is closed', (Engine.TeamJoinAdvice(2, TEAM_BRAVO, TEAM_SPEC, CurTick) = -1) and
+    (Engine.TeamJoinAdvice(2, TEAM_SPEC, TEAM_SPEC, CurTick) = TEAM_SPEC));
+  Check('... for nobody else', Engine.TeamJoinAdvice(1, TEAM_BRAVO, TEAM_SPEC, CurTick) = TEAM_BRAVO);
+  Sleep(300);
+  DrainActions;
+  Check('... they read where they go', SeenCount('|2|Steam has not confirmed you yet: you go to Bravo as soon as it does.') = 1);
+  { an admin moves them }
+  TeamEv(2, TEAM_BRAVO);
+  WaitProcessed;
+  DrainActions;
+  Check('... moved into a team: back to the spectators', SeenCount(Format('%d|2|', [ACT_SETTEAM])) = 1);
+  TeamEv(2, TEAM_SPEC);
+  WaitProcessed;
+  Watch(2, False);
+  Check('let in: to the team they picked last', SentBack(2) = TEAM_BRAVO);
+  Sleep(200);
+  Check('... and the door is open', Engine.TeamJoinAdvice(2, TEAM_ALPHA, TEAM_SPEC, CurTick) = TEAM_ALPHA);
+
+  { whoever came to watch goes on watching }
+  LeaveEv(2);
+  Join(2, NAMES[2], STEAMS[2], TEAM_SPEC, 0);
+  WaitProcessed;
+  Watch(2, True);
+  Watch(2, False);
+  Check('who came to watch stays among the spectators', SentBack(2) = -1);
+  { a game without teams }
+  Watch(2, True);
+  Engine.TeamJoinAdvice(2, TEAM_NONE, TEAM_SPEC, CurTick);
+  Sleep(300);
+  CurTick := 2000;
+  MapAfterFlags('dm_Watch', GS_DM, 30, 0);
+  WaitProcessed;
+  Watch(2, False);
+  Check('Deathmatch: into the game', SentBack(2) = TEAM_NONE);
+
+  { the points of a fight with an account apart }
+  CurTick := 3000;
+  MapAfterFlags('ctf_Watch', GS_CTF, 10, 0);
+  Spawn(1, 100, 100);
+  Spawn(3, 300, 100);
+  WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Prof(STEAMS[3])^.SteamClaim := HELPER_MARK + 'S99999';
+    P1 := Prof(STEAMS[1])^.Points;
+    P3 := Prof(STEAMS[3])^.Points;
+    K1 := Prof(STEAMS[1])^.Kills;
+    D3 := Prof(STEAMS[3])^.Deaths;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  CurTick := 3300;
+  Kill(1, 3, WEP_AK74, 100, 100, 300, 100, EF_A_ALIVE or EF_A_ONGROUND);
+  WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('a kill on an account apart: it counts, the points stand still on both sides',
+      (Prof(STEAMS[1])^.Kills = K1 + 1) and (Prof(STEAMS[3])^.Deaths = D3 + 1) and (Prof(STEAMS[1])^.Points = P1) and
+      (Prof(STEAMS[3])^.Points = P3));
+    Prof(STEAMS[3])^.SteamClaim := '';
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  CurTick := 3600;
+  Spawn(3, 300, 100);
+  CurTick := 3900;
+  Kill(1, 3, WEP_AK74, 100, 100, 300, 100, EF_A_ALIVE or EF_A_ONGROUND);
+  WaitProcessed;
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Check('... on any other one they move', (Prof(STEAMS[1])^.Points > P1) and (Prof(STEAMS[3])^.Points < P3));
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  StopEngine;
+end;
+
 { ---- ZSE2-10: control characters of names and texts never reach the log files ---- }
 
 procedure TestLogControlChars;
@@ -1456,6 +1613,7 @@ begin
   TestAdminChange;
   TestStopDuringLoad;
   TestOutputQueue;
+  TestWatchers;
   TestLogControlChars;
 
   Console.Free;

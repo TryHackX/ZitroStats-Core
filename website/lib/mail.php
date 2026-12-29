@@ -370,6 +370,16 @@ function mail_kind_label(string $kind): string
     return $w === $key ? $kind : $w;
 }
 
+// A question to the game the visitor sent: the newest few of the session, for the page that waits for the answer (pages/mail.php
+// mail_job_answer). $op: what was asked (verify, reset, pass = a new password from the account's page); $code: that of the
+// e-mail, for the command the page names
+function mail_job_note(string $id, string $op, int $sid, int $account, string $code = ''): void
+{
+    $mine = array_slice(is_array($_SESSION['zs_mail_verify'] ?? null) ? $_SESSION['zs_mail_verify'] : [], -4, null, true);
+    $mine[$id] = ['op' => $op, 's' => $sid, 'a' => $account, 'c' => $code, 't' => time()];
+    $_SESSION['zs_mail_verify'] = $mine;
+}
+
 // [subject, plain text, HTML, extra headers] of a row of the outbox, or ['skip' => why] when it is not sent
 function mail_render(array $r): array
 {
@@ -392,17 +402,17 @@ function mail_render(array $r): array
             $code = (string) ($data['code'] ?? '');
             if (!preg_match('/^[A-Za-z0-9]{4,64}$/D', $code)) return ['skip' => t('mail_skip_bad')];
             $verify = $kind === 'verify';
-            // the address is confirmed with a button too (pages/mail.php mail_verify_page: a click on the page, the
-            // game checks the code), where the site has its address and the server the exchange that reaches its game;
-            // a reset stays a code typed in the game (a new password never goes through the website)
+            // the address is confirmed and the new password is set with a button too (pages/mail.php: a click on the page, the
+            // game checks the code), where the site has its address and the server the exchange that reaches its game; the
+            // code can always be typed in the game as well
             $sid = (int) $r['server_id'];
-            $button = $verify && $site !== '' && $account > 0 && rotation_dir($sid) !== null
-                ? $site . 'index.php?' . http_build_query(['p' => 'mail', 'op' => 'verify', 's' => $sid, 'a' => $account, 'c' => $code], '', '&') : '';
+            $button = $site !== '' && $account > 0 && rotation_dir($sid) !== null
+                ? $site . 'index.php?' . http_build_query(['p' => 'mail', 'op' => $kind, 's' => $sid, 'a' => $account, 'c' => $code], '', '&') : '';
             $subject = t($verify ? 'mail_verify_subject' : 'mail_reset_subject', $server);
             $blocks[] = ['h', t($verify ? 'mail_verify_title' : 'mail_reset_title')];
             if ($button !== '') {
-                $blocks[] = ['p', t('mail_verify_intro_link', $account, $server)];
-                $blocks[] = ['button', t('mail_verify_button'), $button];
+                $blocks[] = ['p', t($verify ? 'mail_verify_intro_link' : 'mail_reset_intro_link', $account, $server)];
+                $blocks[] = ['button', t($verify ? 'mail_verify_button' : 'mail_reset_button'), $button];
                 $blocks[] = ['p', t('mail_code_or_type')];
             } else {
                 $blocks[] = ['p', t($verify ? 'mail_verify_intro' : 'mail_reset_intro', $account, $server)];
@@ -412,9 +422,22 @@ function mail_render(array $r): array
             $blocks[] = ['cmd', $verify ? '/verifyemail ' . $code : t('mail_reset_command', $code)];
             $blocks[] = ['p', t('mail_code_valid', $minutes)];
             if ($verify) $blocks[] = ['p', t('mail_verify_after')];
-            $blocks[] = ['muted', t($button !== '' ? 'mail_verify_ignore_link' : ($verify ? 'mail_verify_ignore' : 'mail_reset_ignore'))];
+            $blocks[] = ['muted', t($verify ? ($button !== '' ? 'mail_verify_ignore_link' : 'mail_verify_ignore') : 'mail_reset_ignore')];
             // whoever typed the address may have mistyped it: its owner need not have an account
             $footer[] = $verify ? t('mail_footer_verify', $server) : t('mail_footer_security');
+        } elseif ($kind === 'move') {
+            // the owner of an account without Steam is asked before it goes into a Steam profile (lib/profile_links.php)
+            $minutes = max(1, (int) ($data['minutes'] ?? 60));
+            if ((int) $r['created'] + $minutes * 60 < time()) return ['skip' => t('mail_skip_expired')];
+            $link = (string) ($data['link'] ?? '');
+            if ($site === '' || !str_starts_with($link, $site)) return ['skip' => t('mail_skip_bad')];
+            $subject = t('mail_move_subject', $server, $account);
+            $blocks[] = ['h', t('mail_move_title')];
+            $blocks[] = ['p', t('mail_move_intro', $account, (string) ($data['name'] ?? ''), $server, (string) ($data['into_name'] ?? ''), (int) ($data['into'] ?? 0))];
+            $blocks[] = ['button', t('mail_move_button'), $link];
+            $blocks[] = ['p', t('mail_move_valid', $minutes)];
+            $blocks[] = ['muted', t('mail_move_ignore')];
+            $footer[] = t('mail_footer_security');
         } elseif (in_array($kind, ['pass_changed', 'pass_reset', 'pass_admin', 'pass_removed', 'mail_changed', 'mail_removed'], true)) {
             $subject = t('mail_notice_subject', $server, $account);
             $blocks[] = ['h', t('mail_notice_title')];

@@ -25,7 +25,7 @@ GAME_WAIT = 600
 BUILD_WAIT = 120
 # the jobs that edit the list or install maps, and the ones that go stale within a minute
 EDITS = ('add', 'remove', 'replace', 'approve', 'install', 'uninstall')
-URGENT = ('say', 'verifymail')
+URGENT = ('say', 'verifymail', 'newpass')
 # a line of the website's chat older than this (seconds) is dropped: after a pause of the worker the game
 # does not get a burst of old lines; at most WEBCHAT_PENDING lines wait for the game to say them
 WEBCHAT_FRESH = 60
@@ -36,6 +36,9 @@ WEBCHAT_LINES = 3
 WEBCHAT_LINE = 250
 # the button of a verification e-mail: the game's answers, and how long the game has to give one (seconds)
 VERIFY_ANSWERS = ('verified', 'wrong', 'locked', 'expired', 'none', 'unknown', 'busy')
+NEWPASS_ANSWERS = ('changed', 'wrong', 'locked', 'expired', 'none', 'unknown', 'busy')
+NEWPASS_LENGTH = re.compile('length [0-9]{1,2} [0-9]{1,2}')
+HEX = re.compile('[0-9a-f]+')
 VERIFY_WAIT = 60
 VERIFY_CODE = re.compile('[A-Za-z0-9]{4,64}')
 # the decisions about a map of an approved package that put it on the server
@@ -388,6 +391,8 @@ class Worker:
         action=job['action']
         if action=='verifymail':
             return self.verifymail(job)
+        if action=='newpass':
+            return self.newpass(job)
         if action=='share':
             return self.share.job(job)
         if action=='deduplicate':
@@ -762,32 +767,57 @@ class Worker:
             return
         atomic(self.script/('webchat-%013d-%s.txt'%(time.time_ns()//1000000,job['id'][:8])),(name+'\n'+text+'\n').encode('utf-8'))
 
-    def verifymail(self,job):
-        """The button of a verification e-mail (the website's p=mail&op=verify): mailverify-<job>.txt beside the
-        library (the account, the code), which checks the code as /verifyemail does and answers one word of
-        VERIFY_ANSWERS in mailverify-<job>.ans. The job waits in the inbox (Later) until the answer comes and leaves
+    def ask_game(self,job,name,lines,known):
+        """A question the game answers with one word: <name>-<job>.txt beside the library, which writes its answer to
+        <name>-<job>.ans and deletes the question. The job waits in the inbox (Later) until the answer comes and leaves
         it as its result; a game that gives none within VERIFY_WAIT seconds (stopped, an older library) gets its
-        request taken back, and the answer is 'timeout'."""
-        account,code,at=job.get('account'),job.get('code'),job.get('at')
-        require(isinstance(account,int) and not isinstance(account,bool) and 0<account<2**31,'Invalid account')
-        require(isinstance(code,str) and VERIFY_CODE.fullmatch(code) is not None,'Invalid code')
+        question taken back, and the answer is 'timeout'. known(word): it is one of the answers."""
+        at=job.get('at')
         require(isinstance(at,int) and not isinstance(at,bool),'Invalid request')
-        ask=self.script/('mailverify-%s.txt'%job['id'])
-        answer=self.script/('mailverify-%s.ans'%job['id'])
-        # an answer that came after its request was taken back (the game was late) does not stay for ever
-        for late in self.script.glob('mailverify-*.ans'):
+        ask=self.script/('%s-%s.txt'%(name,job['id']))
+        answer=self.script/('%s-%s.ans'%(name,job['id']))
+        # an answer that came after its question was taken back (the game was late) does not stay for ever
+        for late in self.script.glob(name+'-*.ans'):
             try:
                 if late!=answer and time.time()-late.stat().st_mtime>600: late.unlink()
             except OSError: pass
         if answer.exists():
             try: word=answer.read_bytes()[:64].decode('ascii','replace').strip()
             finally: answer.unlink(missing_ok=True)
-            return dict(message=word if word in VERIFY_ANSWERS else 'busy',answer=word if word in VERIFY_ANSWERS else 'busy')
+            word=word if known(word) else 'busy'
+            return dict(message=word,answer=word)
         if time.time()-at>VERIFY_WAIT:
             ask.unlink(missing_ok=True)
             return dict(message='timeout',answer='timeout')
-        if not ask.exists(): atomic(ask,('%d\n%s\n'%(account,code)).encode('ascii'))
-        raise Later('Wait for the game to check the code')
+        if not ask.exists(): atomic(ask,''.join('%s\n'%line for line in lines).encode('ascii'))
+        raise Later('Wait for the game to answer')
+
+    def verifymail(self,job):
+        """The button of a verification e-mail (the website's p=mail&op=verify): the game checks the code as
+        /verifyemail does and answers one word of VERIFY_ANSWERS."""
+        account,code=job.get('account'),job.get('code')
+        require(isinstance(account,int) and not isinstance(account,bool) and 0<account<2**31,'Invalid account')
+        require(isinstance(code,str) and VERIFY_CODE.fullmatch(code) is not None,'Invalid code')
+        return self.ask_game(job,'mailverify',(account,code),VERIFY_ANSWERS.__contains__)
+
+    def newpass(self,job):
+        """A new password from the website: the button of a reset e-mail (the code), or the account's page (old: the hash of
+        the password of now). The website hashed the new one, so the password itself is in none of these files. The game
+        checks and saves it as /resetpass does and answers one word of NEWPASS_ANSWERS, or the lengths it allows."""
+        account,code,old=job.get('account'),job.get('code'),job.get('old')
+        value,salt,rounds,size=job.get('hash'),job.get('salt'),job.get('iter'),job.get('len')
+        require(all(isinstance(n,int) and not isinstance(n,bool) for n in (account,rounds,size)),'Invalid request')
+        require(0<account<2**31 and 0<rounds<=2000000 and 0<size<=256,'Invalid request')
+        def is_hex(text,length): return isinstance(text,str) and len(text)==length and HEX.fullmatch(text) is not None
+        require(is_hex(value,64) and is_hex(salt,32),'Invalid request')
+        if code is not None:
+            require(isinstance(code,str) and VERIFY_CODE.fullmatch(code) is not None,'Invalid code')
+            proof=('code',code)
+        else:
+            require(is_hex(old,64),'Invalid request')
+            proof=('old',old)
+        return self.ask_game(job,'newpass',(account,)+proof+(value,salt,rounds,size),
+            lambda word: word in NEWPASS_ANSWERS or NEWPASS_LENGTH.fullmatch(word) is not None)
 
     def forget_answers(self,days=7):
         """Every check of an e-mail leaves an answer nobody asks for again; the history of the website reads the others.
@@ -799,7 +829,7 @@ class Worker:
         limit=time.time()-days*86400
         for path in (self.state/'jobs').glob('*.json'):
             try:
-                if path.stat().st_mtime<limit and (doc(path,{}) or {}).get('action')=='verifymail': path.unlink()
+                if path.stat().st_mtime<limit and (doc(path,{}) or {}).get('action') in ('verifymail','newpass'): path.unlink()
             except (OSError,ValueError): pass
 
     def more_edits(self):

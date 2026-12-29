@@ -48,6 +48,58 @@ begin
   L.Free;
 end;
 
+{ the points an account with A points has after one with B points was joined to it }
+function Joined(A, B: LongInt): LongInt;
+var
+  D: TStatsDB;
+  k, n: LongInt;
+begin
+  D := TStatsDB.Create;
+  try
+    D.SetNow(EncodeDate(2026, 9, 25));
+    k := D.CreateProfile('A', '', 'HW-A', '1.1.1.1', 1000);
+    n := D.CreateProfile('B', '', 'HW-B', '1.1.1.1', 1000);
+    D.Profiles[k]^.Points := A;
+    D.Profiles[n]^.Points := B;
+    D.MergeProfile(k, n, 1000);
+    Result := D.Profiles[k]^.Points;
+  finally
+    D.Free;
+  end;
+end;
+
+{ ... and what both of them won this season and today }
+function JoinedPeriods: Boolean;
+var
+  D: TStatsDB;
+  i: LongInt;
+begin
+  D := TStatsDB.Create;
+  try
+    D.SetNow(EncodeDate(2026, 9, 25));
+    for i := 0 to 1 do
+      D.CreateProfile('A' + IntToStr(i), '', 'HW-A' + IntToStr(i), '1.1.1.1', 1000);
+    for i := 0 to 1 do
+      with D.Profiles[i]^ do
+      begin
+        SeasonId := 3;
+        SeasonPoints := 300 - 100 * i;
+        SeasonKills := 7;
+        Period[0].Key := 20260926;
+        Period[0].PointsDelta := 40 + i;
+        Period[0].Kills := 5;
+        Period[1].Key := 20260921;
+        Period[1].PointsDelta := -10 * i;
+      end;
+    D.MergeProfile(1, 0, 1000);
+    with D.Profiles[1]^ do
+      Result := (SeasonPoints = 300) and (SeasonKills = 14) and (Period[0].PointsDelta = 41) and (Period[0].Kills = 10) and
+        (Period[1].PointsDelta = -10);
+  finally
+    D.Free;
+  end;
+end;
+
 function HasName(P: PPlayerProfile; const Name: AnsiString): Boolean;
 var
   k: LongInt;
@@ -124,6 +176,13 @@ begin
     Contains(DB.IndexesOfHwid('HWID11'), b) and HasName(DB.Profiles[b], 'Player10'));
   Check('merged profile is gone', (DB.IndexOfId(10) = -1) and (DB.Profiles[a] = nil) and (DB.Holes = 1) and
     (DB.LiveProfiles = 1999) and (DB.Ranks[RANK_POINTS].Count = 1999));
+
+  { the points of two accounts of one player: the higher result, never the sum of two gains }
+  Check('joined: a new account takes the points of the old one', Joined(1000, 2400) = 2400);
+  Check('... two gains: the higher one', (Joined(1500, 2000) = 2000) and (Joined(5000, 1200) = 5000));
+  Check('... a gain on the side makes no lost points good', (Joined(700, 1010) = 710) and (Joined(700, 1000) = 700));
+  Check('... a loss counts, never below 0', (Joined(2000, 800) = 1800) and (Joined(200, 300) = 0));
+  Check('... of the season and of the day in the same way, their kills are added up', JoinedPeriods);
 
   Check('map lookup and creation', (DB.FindMap('ctf_Ash', True) = 0) and (DB.FindMap('CTF_ash', False) = 0) and
     (DB.FindMap('ctf_Run', False) = -1) and (DB.Maps[0].ID = 1) and (DB.Server.NextMapID = 2));

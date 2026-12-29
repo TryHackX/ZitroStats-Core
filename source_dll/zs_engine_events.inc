@@ -42,6 +42,7 @@ begin
   LiveResetSlot(Live, S);
   ClearExtra(Extra[S]);
   ClimbForget(S);
+  ForgetWatcher(S);
   { a new player in the slot has not voted for the map vote that runs }
   MV.Voted[S] := False;
   Live[S].Active := True;
@@ -173,12 +174,17 @@ begin
     VisitStage(S, VST_TEAM);
   ReloadForget(S);
   BalOnTeam(S, E.I[0]);
-  { a locked account that we parked on the spectators stays there until the player logs in }
-  if (E.I[0] >= TEAM_ALPHA) and (E.I[0] <= TEAM_DELTA) and Live[S].Human and
-     Identity.Slots[S].Locked and Identity.Slots[S].SpecByLogin then
+  { whoever waits for the login or for Steam got into the game all the same (an admin moved them, or they were quicker
+    than the note for the game's thread): back to the spectators, and later to this team }
+  if (E.I[0] <> TEAM_SPEC) and Live[S].Human and Identity.MustWatch(S) then
   begin
-    Say(S, 'Log in first: /login <password> - until then you stay a spectator.', CLR_WARN);
     ForceSpectator(S);
+    TellWatcher(S);
+  end
+  else if (E.I[0] = TEAM_SPEC) and (FBackTick[S] >= GameTick) and (FBackTick[S] > 0) then
+  begin
+    FBackTick[S] := 0;
+    ReturnToGame(S);
   end;
   if E.I[0] = TEAM_SPEC then
   begin

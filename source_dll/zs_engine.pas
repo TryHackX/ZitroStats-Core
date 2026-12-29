@@ -617,6 +617,13 @@ type
     FStay: TStayCheck;
     FIntegritySent: Boolean;
     FBalLock: TRTLCriticalSection;
+    { Who must watch (Identity.MustWatch), kept for the game's thread, which asks before anybody enters a team
+      (TeamJoinAdvice) and notes the team such a player picked, plus one (WatchersPass takes it) }
+    FHeld, FTeamAsk: array[1..MAX_PLAYERS] of LongInt;
+    { the team such a player wants to play in, plus one; 0 = they came to watch }
+    FWantTeam: array[1..MAX_PLAYERS] of LongInt;
+    { they may play again while the move to the spectators is still on its way: until this tick the way back follows it }
+    FBackTick: array[1..MAX_PLAYERS] of LongInt;
     FBalPublished: TBalSnapshot;   { worker publication, protected by FBalLock }
     FBalSnap: TBalSnapshot;        { last snapshot acquired by the game thread }
     FJoinReqs: TBalExpectedArray;
@@ -1256,6 +1263,9 @@ type
     procedure Audit(const Text: AnsiString); override;
     procedure ForceSpectator(Slot: LongInt); override;
     procedure ReturnToGame(Slot: LongInt); override;
+    procedure ForgetWatcher(Slot: LongInt);
+    procedure TellWatcher(Slot: LongInt);
+    procedure WatchersPass;
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); override;
     function SubmitJob(const Job: TServiceJob): Boolean; override;
     procedure SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt); override;
@@ -2477,16 +2487,25 @@ procedure TZSEngine.ForceSpectator(Slot: LongInt);
 var
   A: TZSAction;
 begin
-  { the script moved this player: it is not their own switch to the spectators }
   if SlotValid(Slot) then
+  begin
+    { the script moved this player: it is not their own switch to the spectators }
     Live[Slot].ScriptTeamTick := GameTick;
+    { the team they come back to (ReturnToGame) }
+    if Live[Slot].Team <> TEAM_SPEC then
+      FWantTeam[Slot] := Live[Slot].Team + 1;
+    FBackTick[Slot] := 0;
+    FHeld[Slot] := 1;
+  end;
   A := NewAction(ACT_SETTEAM, Slot, 0, '');
   A.P1 := TEAM_SPEC;
   EmitAction(A);
 end;
 
-{ a player who logged in after being parked on the spectators: the balance picks the team,
-  and without the balance the smaller team gets them }
+{ A player who waited among the spectators for the login or for Steam goes to the team they were on their way to: the
+  one they played in, or the last one they picked meanwhile. Without a word to the others, and the game asks for it as
+  for anybody's choice in the menu (TeamJoinAdvice), so the balance and [Climb] have their say. Whoever came to watch
+  goes on watching. }
 procedure TZSEngine.ReturnToGame(Slot: LongInt);
 var
   A: TZSAction;
@@ -2494,20 +2513,28 @@ var
   S: LongInt;
   TeamNo: TBalTeamNos;
 begin
-  if not SlotValid(Slot) or not Live[Slot].Active or (Live[Slot].Team <> TEAM_SPEC) then
+  if not SlotValid(Slot) or not Live[Slot].Active then
     Exit;
-  { a map with starts of one team: the climbers play in that one }
-  if TeamGame and ClimbOn and (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
-    Best := ClimbTeamNo
-  else if TeamGame then
+  FHeld[Slot] := 0;
+  if Live[Slot].Team <> TEAM_SPEC then
   begin
-    if Cfg.BalanceEnabled and not Bal.Paused then
-    begin
-      BalJoinTeam(Slot);
-      Exit;
-    end;
-    { the smallest of the teams in play (Teammatch: Charlie and Delta too when they are used), as the
-      balance would see them }
+    { they were asked to the spectators a moment ago and are not there yet }
+    FBackTick[Slot] := GameTick + 3 * TICKS_PER_SECOND;
+    Exit;
+  end;
+  if FWantTeam[Slot] = 0 then
+    Exit;
+  Best := FWantTeam[Slot] - 1;
+  FWantTeam[Slot] := 0;
+  T := TEAM_BRAVO;
+  if Match.GameStyle = GS_TM then
+    T := TEAM_DELTA;
+  if not TeamGame then
+    Best := TEAM_NONE
+  else if (Best < TEAM_ALPHA) or (Best > T) then
+  begin
+    { that team is none any more (another game mode meanwhile): the smallest of the teams in play (Teammatch: Charlie
+      and Delta too when they are used), as the balance would see them }
     Teams := BalTeams(TeamNo);
     Best := TEAM_ALPHA;
     BestCount := MaxInt;
@@ -2524,13 +2551,57 @@ begin
         Best := T;
       end;
     end;
-  end
-  else
-    Best := TEAM_NONE;
+  end;
   Live[Slot].ScriptTeamTick := GameTick;
-  A := NewAction(ACT_MOVE, Slot, 0, '');
+  A := NewAction(ACT_SETTEAM, Slot, 0, '');
   A.P1 := Best;
+  A.P3 := 1;
   EmitAction(A);
+end;
+
+{ somebody else has the slot }
+procedure TZSEngine.ForgetWatcher(Slot: LongInt);
+begin
+  FHeld[Slot] := 0;
+  InterlockedExchange(FTeamAsk[Slot], 0);
+  FWantTeam[Slot] := 0;
+  FBackTick[Slot] := 0;
+end;
+
+{ to a player who picked a team and has to watch still }
+procedure TZSEngine.TellWatcher(Slot: LongInt);
+var
+  Where: AnsiString;
+begin
+  Where := 'into the game';
+  if TeamGame and (FWantTeam[Slot] > TEAM_ALPHA) and (FWantTeam[Slot] <= TEAM_DELTA + 1) then
+    Where := 'to ' + TeamTitle(FWantTeam[Slot] - 1);
+  if Identity.Slots[Slot].Locked then
+    Say(Slot, Format('Log in first: /login <password> - then you go %s at once.', [Where]), CLR_WARN)
+  else
+    Say(Slot, Format('Steam has not confirmed you yet: you go %s as soon as it does.', [Where]), CLR_WARN);
+end;
+
+{ who has to watch, for the game's thread, and the teams they picked since the last look }
+procedure TZSEngine.WatchersPass;
+var
+  S, T: LongInt;
+begin
+  for S := 1 to MAX_PLAYERS do
+  begin
+    FHeld[S] := Ord(Live[S].Active and Live[S].Human and Identity.MustWatch(S));
+    if FTeamAsk[S] = 0 then
+      Continue;
+    T := InterlockedExchange(FTeamAsk[S], 0);
+    if not Live[S].Active then
+      Continue;
+    FWantTeam[S] := T;
+    if FHeld[S] <> 0 then
+      TellWatcher(S)
+    else if Live[S].Team = TEAM_SPEC then
+      { they were let in just when they picked it }
+      ReturnToGame(S);
+  end;
 end;
 
 procedure TZSEngine.KickPlayer(Slot: LongInt; const Reason: AnsiString);

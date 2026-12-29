@@ -58,6 +58,13 @@ var
   Ev: TZSEvent;
 begin
   Result := Team;
+  { whoever waits for the login or for Steam goes on watching; the team is noted, they get there afterwards }
+  if (Slot >= 1) and (Slot <= MAX_PLAYERS) and (Team <> TEAM_SPEC) and (OldTeam >= 0) and (OldTeam <= TEAM_SPEC) then
+    if FHeld[Slot] <> 0 then
+    begin
+      InterlockedExchange(FTeamAsk[Slot], Team + 1);
+      Exit(-1);
+    end;
   { [Climb]: every climber plays in one team (the spectators stay where they are) }
   if (ClimbWant <> 0) and (Team >= TEAM_ALPHA) and (Team <= TEAM_DELTA) and (Team <> ClimbTeamNo) and
      (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then

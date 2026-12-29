@@ -387,6 +387,8 @@ begin
         loses exactly that }
       Pts := (KillPoints(Cfg, DB.Profiles[BestIdx]^.Points, DB.Profiles[Idx]^.Points, False, 0) *
         Cfg.SelfkillAssistShare + 50) div 100;
+      if IsHelper(DB.Profiles[BestIdx]^) or IsHelper(DB.Profiles[Idx]^) then
+        Pts := 0;
       Lost := -AddPoints(DB, Idx, -Pts, Cfg.MinimumPoints);
       AddPoints(DB, BestIdx, Lost, Cfg.MinimumPoints);
       MxPoints(Self, Idx, -Lost);
@@ -618,6 +620,10 @@ begin
   if not Inactive then
     Live[K].Pair[V].InactiveKills := 0;
   Pts := KillPoints(Cfg, KP^.Points, VP^.Points, Inactive, Live[K].Pair[V].InactiveKills);
+  { Steam has not confirmed one of the two: the points stand still for both. A strong player would win 22 for a kill on an
+    account apart instead of 1, and bring them along; and nobody would ever pay for what a friend won from it. }
+  if IsHelper(KP^) or IsHelper(VP^) then
+    Pts := 0;
   if Inactive then
     Inc(Live[K].Pair[V].InactiveKills);
   Loss := -AddPoints(DB, VIdx, -Pts, Cfg.MinimumPoints);

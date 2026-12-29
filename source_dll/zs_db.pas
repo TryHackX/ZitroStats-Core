@@ -22,9 +22,6 @@ const
   RANK_RATING_CTF = 4;
   RANK_COUNT = 5;
 
-  { an account that stands in for a Steam account (IsHelper) is in no ranking for so many days: until then its player may
-    come back with an answer of Steam, which takes everything on it to the Steam account }
-  HELPER_DAYS = 7;
 
   RS_ELO = 0;
   RS_GLICKO2 = 1;
@@ -113,7 +110,7 @@ type
     function IndexOfId(Id: LongInt): LongInt;
     { 1 = there is an account of that number, 0 = none (a TClimbAccountFunc) }
     function AccountExists(AccountId: LongInt): Double;
-    { the account stands in for a Steam account (IsHelper) and is no older than HELPER_DAYS: no ranking has it }
+    { the account stands in for a Steam account (IsHelper): no ranking has it }
     function AccountHidden(AccountId: LongInt): Boolean;
     function IndexOfSteam(const Steam: AnsiString): LongInt;
     function IndexesOfHwid(const Hwid: AnsiString): TIntArray;
@@ -555,7 +552,7 @@ var
   i: LongInt;
 begin
   i := IndexOfId(AccountId);
-  Result := Valid(i) and IsHelper(Profiles[i]^) and (FNow - Profiles[i]^.RegisterTime < HELPER_DAYS);
+  Result := Valid(i) and IsHelper(Profiles[i]^);
 end;
 
 function TStatsDB.PrunePlayerMaps(Days, MapDays: LongInt): LongInt;
@@ -1038,9 +1035,25 @@ begin
   Inc(FHoles);
 end;
 
+{ What two accounts of one player won (below 0: lost) become what one account has. Two gains are not added up: the points
+  are a rating, a kill is worth the more the fewer the killer has, so a second account begun at the start would feed the
+  first one again and again. The higher result stays; what one of them lost is lost. }
+function JoinedGain(A, B: LongInt): LongInt;
+begin
+  if (A <= 0) or (B <= 0) then
+    Result := A + B
+  else if A > B then
+    Result := A
+  else
+    Result := B;
+end;
+
 procedure TStatsDB.MergeProfile(DstIndex, SrcIndex, StartingPoints: LongInt);
 var
   Born: Double;
+  Pts, Season, k: LongInt;
+  Delta: array[0..2] of LongInt;
+  Dst, Src: PPlayerProfile;
 begin
   if (DstIndex = SrcIndex) or not Valid(DstIndex) or not Valid(SrcIndex) then
     Exit;
@@ -1054,7 +1067,26 @@ begin
   { the account merged in may have played this season, this week, while the other one last played an
     older one: its newer season and periods are kept, not dropped }
   AdoptNewerPeriods(Profiles[DstIndex]^, Profiles[SrcIndex]^);
-  MergeProfileInto(Profiles[DstIndex]^, Profiles[SrcIndex]^, StartingPoints);
+  { MergeProfileInto adds the points up, as the sum of several servers needs it; two accounts keep the higher result }
+  Dst := Profiles[DstIndex];
+  Src := Profiles[SrcIndex];
+  Pts := StartingPoints + JoinedGain(Dst^.Points - StartingPoints, Src^.Points - StartingPoints);
+  Season := Dst^.SeasonPoints;
+  if Src^.SeasonId = Dst^.SeasonId then
+    Season := JoinedGain(Season, Src^.SeasonPoints);
+  for k := 0 to 2 do
+  begin
+    Delta[k] := Dst^.Period[k].PointsDelta;
+    if (Src^.Period[k].Key <> 0) and (Src^.Period[k].Key = Dst^.Period[k].Key) then
+      Delta[k] := JoinedGain(Delta[k], Src^.Period[k].PointsDelta);
+  end;
+  MergeProfileInto(Dst^, Src^, StartingPoints);
+  if Pts < 0 then
+    Pts := 0;
+  Dst^.Points := Pts;
+  Dst^.SeasonPoints := Season;
+  for k := 0 to 2 do
+    Dst^.Period[k].PointsDelta := Delta[k];
   Profiles[DstIndex]^.RegisterTime := Born;
   { the report its player has not finished yet goes along: its code stays good }
   if Profiles[DstIndex]^.ClaimOut = '' then
@@ -1077,7 +1109,7 @@ begin
   Result := 0;
   Include := False;
   { an account for the time Steam did not answer: its player is in the rankings with the Steam account }
-  if IsHelper(P) and (FNow - P.RegisterTime < HELPER_DAYS) then
+  if IsHelper(P) then
     Exit;
   case List of
     RANK_POINTS:

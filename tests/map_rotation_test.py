@@ -757,6 +757,41 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(json.loads((self.state/'jobs'/(bad+'.json')).read_text(encoding='utf8'))['status'],'error')
             self.assertFalse((script/('mailverify-%s.txt'%bad)).exists())
 
+    def test_newpass_waits_for_the_answer_of_the_game(self):
+        """7.28.0: a new password from the website: seven lines beside the library (the account, what proves it, the new hash,
+        its salt, the rounds, the length of the password), the answer of the game as the result; a request that is not
+        whole is an error and leaves no file."""
+        script=self.root/'scripts/ZitroStats-Core'
+        now=int(time.time())
+        whole=dict(account=69,code='ABCdef123456',hash='ab'*32,salt='cd'*16,iter=100000,len=9,at=now)
+        def run(token,**job):
+            (self.state/'inbox'/(token+'.json')).write_text(json.dumps(dict(id=token,action='newpass',**job)),encoding='utf8')
+            self.worker.jobs()
+            path=self.state/'jobs'/(token+'.json')
+            return json.loads(path.read_text(encoding='utf8')) if path.exists() else None
+        token='f'*32
+        ask=script/('newpass-%s.txt'%token)
+        self.assertIsNone(run(token,**whole))
+        self.assertEqual(ask.read_text(encoding='ascii'),'\n'.join(['69','code','ABCdef123456','ab'*32,'cd'*16,'100000','9','']))
+        for word,told in (('changed','changed'),('length 8 16','length 8 16'),('length 8 1600','busy'),('<b>','busy')):
+            ask.unlink(missing_ok=True)
+            (script/('newpass-%s.ans'%token)).write_text(word+'\n')
+            result=run(token,**whole)
+            self.assertEqual((result['status'],result['action'],result['answer']),('ok','newpass',told))
+            (self.state/'jobs'/(token+'.json')).unlink()
+        # from the account's page: the hash of the password of now in place of the code
+        old={k:v for k,v in whole.items() if k!='code'}
+        self.assertIsNone(run('e'*32,old='ef'*32,**old))
+        self.assertEqual((script/('newpass-%s.txt'%('e'*32))).read_text(encoding='ascii').split('\n')[1:3],['old','ef'*32])
+        # nobody answers: the question is taken back
+        self.assertEqual(run('e'*32,old='ef'*32,**dict(old,at=now-VERIFY_WAIT-5))['answer'],'timeout')
+        self.assertFalse((script/('newpass-%s.txt'%('e'*32))).exists())
+        for n,change in enumerate((dict(account=0),dict(account=True),dict(code='a b'),dict(code=None),dict(hash='ab'*31),dict(hash='zz'*32),
+                                   dict(hash='ab'*32+'\n'),dict(salt='cd'),dict(iter=0),dict(iter=3000000),dict(len=0),dict(at='now'))):
+            bad='%032x'%(n+1)
+            self.assertEqual(run(bad,**dict(whole,**change))['status'],'error',change)
+            self.assertFalse((script/('newpass-%s.txt'%bad)).exists())
+
     def test_validation(self):
         bmp=io.BytesIO()
         Image.new('RGB',(16,16)).save(bmp,format='BMP')

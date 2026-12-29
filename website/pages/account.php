@@ -50,6 +50,9 @@ function page_account(): void
                     $viewer = community_viewer();
                     if ($viewer !== null && uploads_hide((string) $viewer['owner'], post_str('package', 32)) > 0) flash('ok', t('up_hidden'));
                     redirect(url(['p' => 'account', 'tab' => 'uploads']));
+                } elseif ($action === 'newpass') {
+                    $GLOBALS['ZS_PASS_OPEN'] = true;
+                    $error = player_password_change();
                 } elseif ($action === 'afdata') {
                     $error = afpub_own_ask(player_current(), community_viewer());
                     if ($error === '') redirect(url(['p' => 'account', 'tab' => 'afdata']));
@@ -125,8 +128,8 @@ function page_account(): void
     page_foot();
 }
 
-// Moves an account of the game into the signed-in Steam account (a merge of the game), or unlinks an account linked
-// to it (lib/profile_links.php). A move asked for goes back to the page with a note; a refusal comes back as the error
+// Asks by e-mail to move an account of the game into the signed-in Steam account (a merge of the game), or unlinks an account
+// linked to it (lib/profile_links.php). A move asked for goes back to the page with a note; a refusal comes back as the error
 // of the page, its card open.
 function account_link_action(string $action): string
 {
@@ -148,15 +151,16 @@ function account_link_action(string $action): string
     $status = profile_move($me, $sid, post_str('link_profile', 64), is_string($_POST['link_pass'] ?? null) ? $_POST['link_pass'] : '', $info, $blockedUntil);
     if ($status === 'ok') {
         unset($GLOBALS['ZS_LINK_OPEN']);
-        // the website's data of the old account follows once the game merged them
-        flash('ok', t('acc_move_sent_wait', $info['from_name'], $info['from'], $info['into_name'], $info['into']));
-        redirect(url(['p' => 'account']) . '#link-profile');
+        // back to the top of the page: the note is there
+        flash('ok', t('acc_move_mailed', $info['to'], $info['from_name'], $info['from'], $info['into_name'], $info['into'], MOVE_MAIL_MINUTES));
+        redirect(url(['p' => 'account']));
     }
-    http_response_code(match ($status) { 'locked', 'wait' => 429, 'busy' => 503, 'mine', 'op_busy', 'reported' => 409, 'steam_only' => 403, default => 422 });
+    http_response_code(match ($status) { 'locked', 'wait', 'mail_wait' => 429, 'busy' => 503, 'mine', 'op_busy', 'reported', 'no_mail', 'mail_off' => 409, 'steam_only' => 403, default => 422 });
     return match ($status) {
         'locked' => login_blocked_text($blockedUntil), 'wait' => t('login_wait'), 'busy' => t('auth_unavailable'), 'mine' => t('acc_move_mine'),
         'steam_only' => t('acc_move_steam_only'), 'none_here' => t('acc_move_none_here', registered_servers()[$sid]['name'] ?? '#' . $sid),
         'is_steam' => t('acc_move_is_steam'), 'op_busy' => t('acc_move_busy'), 'reported' => t('acc_move_reported'),
+        'no_mail' => t('acc_move_no_mail'), 'mail_off' => t('acc_move_mail_off'), 'mail_wait' => t('acc_move_mail_wait'),
         default => t(player_name_shared($sid, trim(post_str('link_profile', 64))) ? 'login_name_shared' : 'acc_link_bad'),
     };
 }
@@ -322,9 +326,11 @@ function account_profiles(array $profiles, array $numbers, array $tabs, ?array $
         account_profile_cards(array_merge($mine, $other), $numbers, $here, $actionUrl, $csrf);
         if (!$mine) $open = true;
     }
-    // an account played without Steam moves into the Steam account with its password from the game (lib/profile_links.php)
+    // an account played without Steam moves into the Steam account with its password from the game and the button of an e-mail
+    // (lib/profile_links.php); whoever signed in with that password can change it (lib/player_password.php)
     if ($actionUrl !== '' && ($me = player_current()) !== null) {
         profile_merge_followups();
+        echo player_password_card($actionUrl, $csrf, !empty($GLOBALS['ZS_PASS_OPEN']));
         echo profile_move_form($me, $open, $actionUrl, $csrf);
     }
     if ($viewer === null) return;

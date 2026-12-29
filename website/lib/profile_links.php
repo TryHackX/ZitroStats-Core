@@ -5,7 +5,8 @@ declare(strict_types=1);
 // An account signed in with Steam sees the profiles that play with its Steam (zs_players.site_steam). A profile played
 // without Steam belongs to an account of the game (of the computer, with its password from the game, /register), apart
 // from it. Its owner moves that account into the Steam account with the name of one of its profiles and the password
-// (profile_move), checked as a sign-in with them is (player_password_check: limited_login, PBKDF2, zs_web_check_player);
+// (profile_move), checked as a sign-in with them is (player_password_check: limited_login, PBKDF2, zs_web_check_player),
+// and with the button of the e-mail that goes to the confirmed address of that account (profile_move_confirm); then
 // the game merges the two. The move links the old sign-in to the Steam account, so it signs in there. Links a player made
 // without a move (earlier versions let them) stay until their owner unlinks them.
 // A link maps the identity of the account (profile_identity: the key of a shared account, or game:server:profile:stamp of
@@ -123,9 +124,12 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
 // ---------------- an account without Steam moved into the Steam account ----------------
 // A player who played without Steam (an account of the computer, with a password from the game: /register) and plays
 // with Steam now moves that account into the profile of their Steam account on the same server. The game merges them as
-// an admin's /zs_merge does, with a backup before it: kills, points, climb times and runs add up in the Steam profile
-// and the old account is gone (a later game without Steam on that computer starts a new, empty one: the game never
-// joins a computer to a Steam account by itself). The password of the old account proves it is the player's. What the
+// an admin's /zs_merge does, with a backup before it: kills, climb times and runs add up in the Steam profile, of the
+// points the better result counts (JoinedGain of zs_db.pas: two accounts cannot be played for one sum), and the old
+// account is gone (a later game without Steam on that computer starts a new, empty one: the game never joins a computer
+// to a Steam account by itself). The password of the old account opens the question, the button of the e-mail to its
+// confirmed address answers it: whoever learned the password alone moves nothing. An account without a confirmed
+// address, or a website without e-mails, leaves it to an admin. What the
 // old account kept on the website (favourites, ratings, lists, follows, notifications) moves to the Steam account once
 // the game has confirmed the merge (its job done), and then its sign-in leads to the Steam account. An admin merges any
 // two accounts in Admin -> Server data.
@@ -169,11 +173,69 @@ function profile_moves_of(string $ownerHex, int $limit = 5): array
         . " FROM zs_climb_decisions WHERE action='merge' AND run_id=0 AND reason LIKE ? ORDER BY id DESC LIMIT " . max(1, min(20, $limit)), [$ownerHex . ':%']);
 }
 
-// Moves the account of the game of profile $login (a name or #number) of server $sid into the Steam profile of the
-// signed-in account on that server: 'ok' ($info: from, into, the names), 'steam_only' (not signed in with Steam),
-// 'none_here' (the Steam account has no profile there yet), 'is_steam' (that profile plays with Steam), 'mine',
-// 'reported' (somebody says that account was taken from them, /stolen), 'op_busy' (an operation of that server waits), or the
-// answer of the check of the password.
+const MOVE_MAIL_MINUTES = 60;   // the button of the e-mail works for so long
+const MOVE_MAILS = 3;           // e-mails about moves to one address within an hour
+
+// whether this website can ask the owner of an account of the game by e-mail
+function profile_move_mail_ready(): bool
+{
+    return mail_ready() && has_table('zs_mail_contacts') && mail_site_url() !== '' && mail_settings()['enabled'];
+}
+
+// The confirmed address of account $c (player_password_candidate), '' = none. The profiles of one player on several servers
+// share the password and the address; a server hears of a new one at the next visit there, so the one changed last counts.
+function profile_move_address(array $c): string
+{
+    $aid = (int) ($c['account_id'] ?? 0);
+    $email = trim((string) ($aid > 0 && has_table('zs_web_login_directory')
+        ? val('SELECT m.email FROM zs_mail_contacts m JOIN zs_web_login_directory d ON d.server_id=m.server_id AND d.profile_id=m.profile_id
+            WHERE d.account_id=? ORDER BY m.updated DESC LIMIT 1', [$aid])
+        : val('SELECT email FROM zs_mail_contacts WHERE server_id=? AND profile_id=?', [(int) $c['server_id'], (int) $c['profile_id']])));
+    return mail_address_ok($email) ? $email : '';
+}
+
+// The signature of the button: account $c (player_password_candidate) goes into profile $into, that of identity $to
+// (steam:<id>), until $expires. A new password or a new registration of the account ends it.
+function profile_move_token(array $c, string $to, int $into, int $expires, bool $known): string
+{
+    return substr(hash_hmac('sha256', implode("\0", ['profile-move', (int) $c['server_id'], (int) $c['profile_id'], $into, $expires, $known ? 1 : 0,
+        community_owner($to), (string) $c['account_stamp'], (string) $c['salt']]), rating_key()), 0, 40);
+}
+
+// The click on the button of the e-mail (pages/mail.php): 'ok' (the link is good, the page asks; $info: server, from, into, the
+// names), with $go 'sent' (the game has it), 'bad' (used, too old, not ours, or the account changed since), 'reported',
+// 'op_busy'. Nobody has to be signed in: the e-mail is the proof.
+function profile_move_confirm(int $sid, int $from, int $into, int $expires, bool $known, string $token, bool $go, ?array &$info = null): string
+{
+    $info = null;
+    if (!profile_links_ready() || !server_ops_ready() || !isset(registered_servers()[$sid]) || $from <= 0 || $into <= 0 || $expires < time()) return 'bad';
+    $c = player_password_candidate($sid, '#' . $from);
+    $to = $c !== null ? profile_identity($sid, $into) : null;
+    if ($to === null || !str_starts_with($to, 'steam:') || !hash_equals(profile_move_token($c, $to, $into, $expires, $known), $token)) return 'bad';
+    require_once __DIR__ . '/account_reports.php';
+    if (lost_waits($sid, $from, (int) ($c['account_id'] ?? 0))) return 'reported';
+    $info = ['server' => (string) registered_servers()[$sid]['name'], 'from' => $from, 'into' => $into, 'from_name' => (string) ($c['name'] ?? '#' . $from),
+        'into_name' => (string) (val('SELECT name FROM zs_players WHERE server_id=? AND profile_id=?', [$sid, $into]) ?: '#' . $into)];
+    // used twice: this very move is on its way already
+    $open = server_op_open($sid);
+    if ($open !== null) return ($open['action'] ?? '') === 'merge' && ($open['value'] ?? '') === $from . '>' . $into ? 'sent' : 'op_busy';
+    if (!$go) return 'ok';
+    $identity = profile_identity($sid, $from);
+    // nothing of the website changes before the game merged the accounts. The game may refuse
+    // (the old account is playing, its store is read-only): then the old account keeps its favourites, ratings, lists,
+    // conversations and its own sign-in. The row of the game keeps both owners and the old sign-in's shared account,
+    // and profile_merge_followups moves the website's data and links the old sign-in once the game answers "done".
+    profile_merge_queue($sid, $from, $into, 'player:' . $info['into_name'],
+        community_owner($to) . ':' . ($identity !== null ? community_owner($identity) : '') . ':' . max(0, (int) ($c['account_id'] ?? 0)), $known);
+    return 'sent';
+}
+
+// Asks to move the account of the game of profile $login (a name or #number) of server $sid into the Steam profile of the
+// signed-in account on that server; its owner answers with the button of an e-mail. 'ok' ($info: from, into, the names, to = the
+// masked address), 'steam_only' (not signed in with Steam), 'none_here' (the Steam account has no profile there yet),
+// 'is_steam' (that profile plays with Steam), 'mine', 'reported' (somebody says that account was taken from them, /stolen),
+// 'op_busy' (an operation of that server waits), 'mail_off' (this website sends no e-mails), 'no_mail' (the account has no
+// confirmed address), 'mail_wait' (enough e-mails went there), or the answer of the check of the password.
 function profile_move(array $user, int $sid, string $login, string $pass, ?array &$info = null, ?int &$blockedUntil = null): string
 {
     $info = null;
@@ -188,6 +250,7 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
         }
     }
     if ($into === null) return 'none_here';
+    if (!profile_move_mail_ready()) return 'mail_off';
     $candidate = null;
     $status = player_password_check($sid, trim($login), $pass, $candidate, $blockedUntil);
     if ($status !== 'ok') return $status;
@@ -198,16 +261,19 @@ function profile_move(array $user, int $sid, string $login, string $pass, ?array
     require_once __DIR__ . '/account_reports.php';
     if (lost_waits($sid, $from, (int) ($candidate['account_id'] ?? 0))) return 'reported';
     if (server_op_open($sid) !== null) return 'op_busy';
-    $identity = profile_identity($sid, $from);
-    $owner = community_owner($key);
-    $old = $identity !== null ? community_owner($identity) : '';
-    // nothing of the website changes before the game merged the accounts. The game may refuse
-    // (the old account is playing, its store is read-only): then the old account keeps its favourites, ratings, lists,
-    // conversations and its own sign-in. The row of the game keeps both owners and the old sign-in's shared account,
-    // and profile_merge_followups moves the website's data and links the old sign-in once the game answers "done".
-    profile_merge_queue($sid, $from, (int) $into['profile_id'], 'player:' . (string) $into['name'],
-        $owner . ':' . $old . ':' . max(0, (int) ($candidate['account_id'] ?? 0)), lost_place_known($sid, $from));
-    $info = ['from' => $from, 'into' => (int) $into['profile_id'], 'from_name' => (string) ($candidate['name'] ?? '#' . $from), 'into_name' => (string) $into['name']];
+    $email = profile_move_address($candidate);
+    if ($email === '') return 'no_mail';
+    if (!client_rate_ok('move-mail', 5, 3600) || (int) val("SELECT COUNT(*) FROM zs_web_mail WHERE kind='move' AND server_id=? AND created>=? AND recipient IN (?, ?)",
+        [$sid, time() - 3600, $email, mail_mask($email)]) >= MOVE_MAILS) return 'mail_wait';
+    $info = ['from' => $from, 'into' => (int) $into['profile_id'], 'from_name' => (string) ($candidate['name'] ?? '#' . $from), 'into_name' => (string) $into['name'],
+        'to' => mail_mask($email)];
+    $expires = time() + MOVE_MAIL_MINUTES * 60;
+    // whether the account has been played from here for long is seen now, not where the e-mail is read
+    $known = lost_place_known($sid, $from);
+    $link = mail_site_url() . 'index.php?' . http_build_query(['p' => 'mail', 'op' => 'move', 's' => $sid, 'f' => $from, 'i' => $info['into'], 'e' => $expires,
+        'k' => $known ? 1 : 0, 't' => profile_move_token($candidate, $key, $info['into'], $expires, $known)], '', '&');
+    mail_enqueue('move', $email, ['account' => $from, 'name' => $info['from_name'], 'into' => $info['into'], 'into_name' => $info['into_name'],
+        'server' => (string) registered_servers()[$sid]['name'], 'minutes' => MOVE_MAIL_MINUTES, 'link' => $link], null, lang(), $sid);
     return 'ok';
 }
 
@@ -469,7 +535,7 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
 }
 
 // The card of the account's page: a Steam account moves an account of the game into it (the server, a profile of the
-// old account and its password, then a question that says it cannot be undone); the moves asked for lately below.
+// old account and its password; the e-mail then asks its owner); the moves confirmed lately below.
 function profile_move_form(array $user, bool $open, string $actionUrl, string $csrf): string
 {
     if (!profile_links_ready() || !server_ops_ready()) return '';
@@ -495,14 +561,15 @@ function profile_move_form(array $user, bool $open, string $actionUrl, string $c
     }
     if ($options === '') {
         $html .= '<p class="note info">' . site_icon('question') . '<span>' . h(t('acc_move_no_profiles')) . '</span></p>';
+    } elseif (!profile_move_mail_ready()) {
+        $html .= '<p class="note info">' . site_icon('question') . '<span>' . h(t('acc_move_mail_off')) . '</span></p>';
     } else {
-        $html .= '<form method="post" class="form account-link-form" action="' . $actionUrl . '" data-title="' . h(t('acc_move_title')) . '" data-confirm="'
-            . h(t('acc_move_q')) . '">' . $csrf . '<input type="hidden" name="action" value="move">'
+        $html .= '<form method="post" class="form account-link-form" action="' . $actionUrl . '">' . $csrf . '<input type="hidden" name="action" value="move">'
             . '<div class="account-link-fields"><label>' . h(t('acc_move_server')) . '<select name="link_sid" required>' . $options . '</select></label>'
             . '<label>' . h(t('acc_link_profile')) . '<input name="link_profile" required maxlength="64" autocomplete="off" spellcheck="false" value="' . h($again ? post_str('link_profile', 64) : '') . '"></label>'
             . '<label>' . h(t('acc_link_pass')) . '<input type="password" name="link_pass" required maxlength="128" autocomplete="off"></label></div>'
             . '<div class="account-link-go">' . captcha_widget('player', true)
-            . '<button class="primary" type="submit">' . site_icon('link') . h(t('acc_move_btn')) . '</button></div></form>';
+            . '<button class="primary" type="submit">' . site_icon('messages') . h(t('acc_move_btn')) . '</button></div></form>';
     }
     if ($moves) {
         $html .= '<ul class="account-moves">';

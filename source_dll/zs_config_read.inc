@@ -611,6 +611,7 @@
   procedure ReadIdentity;
   begin
     if Key = 'steamauthwaitseconds' then C.SteamAuthWaitSeconds := IntVal(D.SteamAuthWaitSeconds, 0, 60)
+    else if Key = 'steamspectatorseconds' then C.SteamSpectatorSeconds := IntVal(D.SteamSpectatorSeconds, 0, 86400)
     else if Key = 'namehistorylimit' then C.NameHistoryLimit := IntVal(D.NameHistoryLimit, 1, 1000)
     else if Key = 'duplicatehwid' then C.DuplicateHWID := OneOf(D.DuplicateHWID, ['allow', 'warn', 'kick'])
     else if Key = 'duplicateip' then C.DuplicateIP := OneOf(D.DuplicateIP, ['allow', 'warn', 'kick'])

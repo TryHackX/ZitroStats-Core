@@ -135,6 +135,7 @@ function server_op_why(string $detail): string
         str_contains($detail, 'the shared accounts') => t('op_why_lost_shared'),
         (bool) preg_match('/^the password of #\d+ is new, it can move from (\d{4}-\d\d-\d\d \d\d:\d\d)$/D', $detail, $m) => t('op_why_move_new', $m[1]),
         str_starts_with($detail, 'somebody reported #') => t('acc_move_reported'),
+        str_contains($detail, 'has no confirmed e-mail address') => t('acc_move_no_mail'),
         str_contains($detail, 'no such account') => t('op_why_noaccount'),
         default => $detail,
     };

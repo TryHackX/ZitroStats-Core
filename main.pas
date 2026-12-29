@@ -223,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.27.0';
+  ZS_SCRIPT_VERSION = '7.28.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -2125,11 +2125,18 @@ begin
               Team := ZS_Action_Int(1);
               if (Team >= 0) and (Team <= TEAM_SPECTATOR) then
                 if ZS_Action_Int(2) = 0 then
-                  Players[Slot].Team := Team
+                begin
+                  { without a word to the others. A change to the own team would be a respawn. Int 3 = 1: a player
+                    who waited among the spectators comes back, unless they are in a team already }
+                  if Players[Slot].Team <> Team then
+                    if (ZS_Action_Int(3) = 0) or (Players[Slot].Team = TEAM_SPECTATOR) then
+                      Players[Slot].ChangeTeam(Team, TJoinSilent);
+                end
                 else if (WatchRequest[Slot] = ZS_Action_Int(2)) and (ReplayBotRequest = WatchRequest[Slot]) then
                 begin
                   WatchRequest[Slot] := 0;
-                  Players[Slot].Team := Team;
+                  if Players[Slot].Team <> Team then
+                    Players[Slot].ChangeTeam(Team, TJoinSilent);
                 end;
             end;
           ACT_KICK:

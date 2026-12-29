@@ -251,6 +251,7 @@ type
 
     { identity & accounts }
     SteamAuthWaitSeconds: LongInt;
+    SteamSpectatorSeconds: LongInt;  { how long whoever Steam has not confirmed watches, before they play on the account apart }
     NameHistoryLimit: LongInt;
     DuplicateHWID: AnsiString;   { allow | warn | kick }
     DuplicateIP: AnsiString;
@@ -1034,6 +1035,7 @@ begin
   C.LastStandMinPlayers := 3;
 
   C.SteamAuthWaitSeconds := 3;
+  C.SteamSpectatorSeconds := 60;
   C.NameHistoryLimit := 30;
   C.DuplicateHWID := 'allow';
   C.DuplicateIP := 'allow';

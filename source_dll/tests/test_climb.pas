@@ -18,6 +18,7 @@ var
   Console: TStringList = nil;
   LastClimbMap, LastIntegrity, LastMapChange, SpawnPos, LastGhost: TZSAction;
   ChatSample: AnsiString;
+  MailPass: LongInt;
   Respawns, ReplayStarts: LongInt;
   { ACT_WORLDTEXT (the trail): how many, and the highest layer }
   WtCount, WtMaxLayer: LongInt;
@@ -5051,6 +5052,29 @@ begin
     ReadWholeFile(Engine.ScriptDir + 'mailverify-fedcba9876543210fedcba9876543210.ans', ChatSample, 64) and (ChatSample = 'unknown'#10));
   DeleteFile(Engine.ScriptDir + 'mailverify-0123456789abcdef0123456789abcdef.ans');
   DeleteFile(Engine.ScriptDir + 'mailverify-fedcba9876543210fedcba9876543210.ans');
+  { 7.28.0: a new password from the website, seven lines: the account with the hash of its password of now gets the new one;
+    a request that lacks a line is answered too }
+  MailPass := Engine.DB.Profiles[Engine.DB.CreateProfile('MailPass', '', 'HWMAILPASS', '10.9.7.1', 0)]^.ID;
+  with Engine.DB.Profiles[Engine.DB.IndexOfId(MailPass)]^ do
+  begin
+    PassHash := StringOfChar('a', 64);
+    PassSalt := StringOfChar('b', 32);
+    PassIter := 100000;
+  end;
+  WebChatFile('newpass-0123456789abcdef0123456789abcdef.txt', IntToStr(MailPass) + #10'old'#10 + StringOfChar('a', 64) + #10 +
+    StringOfChar('C', 64) + #10 + StringOfChar('d', 32) + #10'100000'#10'9'#10);
+  WebChatFile('newpass-fedcba9876543210fedcba9876543210.txt', IntToStr(MailPass) + #10'old'#10);
+  CurTick := CurTick + 60;
+  TickEv(False);
+  Settle;
+  Check('a new password of the website is saved and answered',
+    ReadWholeFile(Engine.ScriptDir + 'newpass-0123456789abcdef0123456789abcdef.ans', ChatSample, 64) and (ChatSample = 'changed'#10) and
+    not FileExists(Engine.ScriptDir + 'newpass-0123456789abcdef0123456789abcdef.txt') and
+    (Engine.DB.Profiles[Engine.DB.IndexOfId(MailPass)]^.PassHash = StringOfChar('c', 64)));
+  Check('... one that is not whole changes nothing',
+    ReadWholeFile(Engine.ScriptDir + 'newpass-fedcba9876543210fedcba9876543210.ans', ChatSample, 64) and (ChatSample = 'unknown'#10));
+  DeleteFile(Engine.ScriptDir + 'newpass-0123456789abcdef0123456789abcdef.ans');
+  DeleteFile(Engine.ScriptDir + 'newpass-fedcba9876543210fedcba9876543210.ans');
   EnterCriticalSection(Engine.StateLock);
   try
     Engine.Cfg.WebLiveChat := False;

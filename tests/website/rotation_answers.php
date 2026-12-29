@@ -30,7 +30,7 @@ $_SERVER['SCRIPT_NAME'] = '/index.php';
 // ---------------- every refusal the panel can show is worded in Polish ----------------
 // checks of the requests themselves and of files no page asks for: nobody reads them in the panel
 $inner = ['Use a private exchange directory outside the game', 'Missing PMS', 'PMS exceeds size limit', 'Invalid submission', 'Invalid map decision', 'Invalid chat line', 'Invalid account',
-    'Invalid code', 'Invalid request', 'Invalid job', 'Invalid job ID', 'Wait for the game to check the code', 'Invalid share operation'];
+    'Invalid code', 'Invalid request', 'Invalid job', 'Invalid job ID', 'Wait for the game to answer', 'Invalid share operation'];
 $worker = (string) file_get_contents(dirname(__DIR__, 2) . '/tools/map_rotation.py');
 $said = [];
 foreach (preg_split('/\n(?=\s*(?:require|raise|if|save|return)\b)/', $worker) as $line) {

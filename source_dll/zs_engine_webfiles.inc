@@ -59,10 +59,12 @@ end;
   The text is up to three lines (WebChatSay), a file up to 4 KiB; <id> goes with the line to the live
   chat. And mailverify-<job>.txt (the account, a line feed, the code): the button of a verification e-mail
   (TIdentityManager.WebVerifyEmail), five a second; its answer, one word, goes to mailverify-<job>.ans, which the
-  worker takes back to the website. }
+  worker takes back to the website. newpass-<job>.txt and .ans in the same way: a new password from the website
+  (TIdentityManager.WebNewPassword), a line each for the account, "code" or "old", the code or the hash of the password
+  of now, the new hash, its salt, the rounds and the length of the password. }
 procedure TZSEngine.PollWebChat;
 var
-  Files: TStringList;
+  Files, L: TStringList;
   Raw, Answer: AnsiString;
   K, P, Id: LongInt;
 begin
@@ -102,6 +104,32 @@ begin
       DeleteFile(ScriptDir + Files[K]);
     end;
   finally
+    Files.Free;
+  end;
+  Files := ListFiles(ScriptDir, 'newpass-*.txt');
+  L := TStringList.Create;
+  try
+    for K := 0 to Min(Files.Count, 5) - 1 do
+    begin
+      Answer := 'unknown';
+      if ReadWholeFile(ScriptDir + Files[K], Raw, 512) then
+      begin
+        L.Text := Raw;
+        if L.Count >= 7 then
+        begin
+          Id := StrToIntDef(L[0], 0);
+          if L[1] = 'code' then
+            Answer := Identity.WebNewPassword(Id, L[2], '', L[3], L[4], StrToIntDef(L[5], 0), StrToIntDef(L[6], 0))
+          else if L[1] = 'old' then
+            Answer := Identity.WebNewPassword(Id, '', L[2], L[3], L[4], StrToIntDef(L[5], 0), StrToIntDef(L[6], 0));
+        end;
+        WipeString(Raw);
+      end;
+      WriteFileAtomic(ScriptDir + ChangeFileExt(Files[K], '.ans'), Answer + #10, False);
+      DeleteFile(ScriptDir + Files[K]);
+    end;
+  finally
+    L.Free;
     Files.Free;
   end;
 end;
