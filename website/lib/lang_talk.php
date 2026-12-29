@@ -221,6 +221,7 @@ return [
     'rt_link_addr' => ['Address (http:// or https://)', 'Adres (http:// albo https://)'],
     'rt_link_ok' => ['Insert', 'Wstaw'],
     'rt_link_bad' => ['This is not an address of a web page.', 'To nie jest adres strony internetowej.'],
+    'cmt_drop_q' => ['Close without sending? What you wrote will be lost.', 'Zamknąć bez wysłania? Napisany tekst przepadnie.'],
     'rt_loading' => ['Loading…', 'Wczytywanie…'],
     'rt_spoiler_show' => ['Spoiler: show', 'Spoiler: pokaż'],
     'rt_emoji_search' => ['Search emoji', 'Szukaj emoji'],

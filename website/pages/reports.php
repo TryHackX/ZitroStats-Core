@@ -31,9 +31,11 @@ function admin_reports(): void
                 flash('ok','#'.(int)$id.' · '.t('report_'.$action));
             } elseif ($report && in_array($action,['ban','unban'],true)) {
                 $subject=post_str('subject',8);
-                if (in_array($subject,['actor','network'],true))
+                if (in_array($subject,['actor','network'],true)) {
                     q('UPDATE zs_web_report_senders SET banned=? WHERE sender=UNHEX(?)',[(int)($action==='ban'),$report[$subject]]);
-            }
+                    flash('ok',t('report_'.$action.'ned_'.$subject));
+                }
+            } elseif (!$report) flash('bad',t('report_gone'));
         }
         redirect(url($page+['state'=>get_str('state',12),'page'=>get_int('page',1)]));
     }

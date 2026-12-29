@@ -56,7 +56,8 @@ class Node {
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
   insertBefore(child, place) { child.remove(); child.parent = this; this.children.splice(place ? this.children.indexOf(place) : this.children.length, 0, child); }
   replaceChildren(...list) { for (const c of [...this.children]) c.remove(); for (const c of list) this.insertBefore(c, null); }
-  replaceWith(other) { const p = this.parent; p.insertBefore(other, this); this.remove(); if (focused && this.contains(focused)) focused = null; }
+  cloneNode() { const copy = new Node(this.tag, this.attributes, ...this.children.map(c => c.cloneNode())); copy.text = this.text; return copy; }
+  replaceWith(other) { const p = this.parent; p.insertBefore(typeof other === 'string' ? new Node('text', {}, other) : other, this); this.remove(); if (focused && this.contains(focused)) focused = null; }
   contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; }
   fits(one) {
     const m = /^([a-z0-9]*)((?:\.[\w-]+)*)((?:\[[^\]]+\])*)$/.exec(one);
@@ -115,7 +116,7 @@ function run(first) {
     setInterval(fn, ms) { timers.set(++seq, { at: now + ms, fn, every: ms }); return seq; },
     AbortController: class { abort() {} get signal() { return null; } },
     fetch: async () => { if (!page.answer) throw new Error('no network'); return { ok: true, json: async () => ({ html: 'x' }) }; },
-    webchatSetup() {}, setupRatings() {}
+    webchatSetup() {}, setupRatings() {}, outsideClose() {}
   };
   vm.runInNewContext(preview + '\n' + functions + '\n' + block, context);
   page.shown = () => body.children[0];
@@ -193,6 +194,17 @@ test('the chat takes in the new lines alone', async () => {
   assert.deepEqual([first.querySelectorAll('li')[0], first.querySelectorAll('li')[2]], kept, 'the lines that stay are the same elements');
   assert.ok(!('aria-live' in box.attributes), 'the new lines are read out');
   assert.equal(box.scrollTop, 0, 'at its end the chat follows');
+});
+
+test('a time shown as its seconds does not make a line a new one', async () => {
+  const timed = shown => [['g1', 'ann', el('i', { class: 'sec-tip', 'data-time': '1:05' }, shown)], ['g2', 'bob', 'two']];
+  const first = card(30, { chat: [['g1', 'ann', '']] }), page = run(first);
+  const now = first.querySelector('ol');
+  now.replaceChildren(...timed('65 s').map(c => line(...c)));
+  const kept = [...now.children];
+  page.answer = card(30, { chat: [['g1', 'ann', '1:05'], ['g2', 'bob', 'two']] });
+  await page.advance(7000);
+  assert.deepEqual([...first.querySelectorAll('li')], kept, 'the same elements');
 });
 
 test('somebody who reads further up keeps the place', async () => {

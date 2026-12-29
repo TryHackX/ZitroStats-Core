@@ -285,7 +285,9 @@ function admin_game_settings(): void
     }
     $byName = [];
     foreach ($keys as $k) $byName[game_setting_name($k)] = $k;
-    echo '<form method="post" class="gs-form" action="' . h(url($target)) . '" novalidate>' . csrf_field()
+    // drawn again by a review or a refusal: the typed values stand in the fields, not saved (assets/app.js)
+    $unsaved = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($review || $errors) ? ' data-unsaved' : '';
+    echo '<form method="post" class="gs-form" action="' . h(url($target)) . '" novalidate' . $unsaved . '>' . csrf_field()
         . '<input type="hidden" name="hash" value="' . h((string) $settings['hash']) . '"><fieldset class="gs-fields"' . ($open !== null ? ' disabled' : '') . '>'
         . '<div class="gs-bar"><label class="gs-find">' . site_icon('search') . '<span class="sr-only">' . h(t('gs_search')) . '</span><input type="search" data-gs-filter placeholder="'
         . h(t('gs_search')) . '" aria-label="' . h(t('gs_search')) . '"></label><button type="submit" name="op" value="review" class="primary">' . site_icon('review')

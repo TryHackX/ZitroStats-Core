@@ -112,7 +112,7 @@ export function startTeleEditor(button, box) {
   const checks = node('div', {class: 'tele-checks'});
   const actions = node('div', {class: 'tele-actions'});
   const history = node('ul', {class: 'tele-versions'});
-  const panel = node('aside', {class: 'card tele-panel', 'aria-label': L.title},
+  const panel = node('aside', {class: 'card tele-panel', 'aria-label': L.title, tabindex: -1},
     node('div', {class: 'tele-top'},
       node('div', {class: 'tele-head'}, foldBtn, node('h2', {text: L.title}),
         node('button', {type: 'button', class: 'tele-icon tele-close', title: L.close, 'aria-label': L.close, onclick: () => close()}, icon('xmark'))),
@@ -250,13 +250,17 @@ export function startTeleEditor(button, box) {
 
   // a step holds the set, and its work by reference: what was saved, published or rejected since counts for it too
   const step = () => ({set: JSON.stringify(st.set), work: st.work});
+  // what the last change was and when: a key held down and the wheel make one step of undo, not one for every move
+  let same = '', sameAt = 0;
   function snapshot() {
+    same = '';
     st.undo.push(step());
     if (st.undo.length > UNDO_STEPS) st.undo.shift();
     st.redo = [];
   }
   function undo(from = st.undo, to = st.redo) {
     if (!from.length) return;
+    same = '';
     to.push(step());
     const s = from.pop();
     st.set = JSON.parse(s.set);
@@ -265,14 +269,25 @@ export function startTeleEditor(button, box) {
     renderStatus();
   }
   function redo() { undo(st.redo, st.undo); }
-  function change(fn) {
-    snapshot();
+  // $kind: the changes of one kind that follow each other within half a second are one step
+  function openStep(kind) {
+    const now = performance.now();
+    if (!kind || kind !== same || now - sameAt > 500) snapshot();
+    same = kind;
+    sameAt = now;
+  }
+  function change(fn, kind = '') {
+    openStep(kind);
     fn();
     after(true);
   }
   // the panel and the map after a change (fields: the fields are made again)
   function after(remakeFields) {
-    if (st.sel && !selObj()) { st.sel = null; st.vertex = -1; }
+    if (st.sel && !selObj()) st.sel = null;
+    // a step back may take the other end of a tunnel away, or a corner: the selection holds what there is
+    if (st.sel && st.sel.kind === 't' && !selObj().in2) st.sel.part = st.sel.part.replace('2', '');
+    const s = selShape();
+    if (!s || s.type !== 'poly' || st.vertex >= s.pts.length) st.vertex = -1;
     st.checks = check();
     renderList();
     if (remakeFields) renderFields();
@@ -519,7 +534,14 @@ export function startTeleEditor(button, box) {
       node('span', {text: value}), extra ? node('span', {class: 'dim tele-extra', text: extra}) : null),
     node('span', {class: 'tele-card-2 dim', title: line2, text: line2})];
   }
+  // The buttons of the list are made again at every change: the one in the place of the button that had the focus gets it, so the
+  // keys (Ctrl+Z) go on working; a list that got shorter gives it to the panel
   function renderList() {
+    const at = [...list.querySelectorAll('button')].indexOf(document.activeElement);
+    makeList();
+    if (at >= 0) (list.querySelectorAll('button')[at] || panel).focus({preventScroll: true});
+  }
+  function makeList() {
     list.replaceChildren();
     const items = [...st.set.tunnels.map((o, i) => ['t', o, i]), ...st.set.pads.map((o, i) => ['p', o, i])];
     if (st.failed) list.append(node('li', {class: 'note bad small tele-failed'}, L.load_failed + ' ', node('button', {type: 'button', class: 'small', onclick: () => load()}, L.retry)));
@@ -533,6 +555,7 @@ export function startTeleEditor(button, box) {
   function select(kind, i, part, centre) {
     st.sel = kind ? {kind, i, part} : null;
     st.vertex = -1;
+    same = '';
     if (centre && st.sel) {
       const s = selShape(), c = G.centre(s);
       v.cam.x = c.x;
@@ -618,10 +641,8 @@ export function startTeleEditor(button, box) {
     const had = controls().indexOf(document.activeElement);
     fields.replaceChildren();
     const o = selObj();
-    if (!o) return;
-    fillFields(o);
-    const now = controls();
-    if (had >= 0 && now[had]) now[had].focus({preventScroll: true});
+    if (o) fillFields(o);
+    if (had >= 0) (controls()[had] || panel).focus({preventScroll: true});
   }
   // the short fields in pairs (two columns while the panel is wide enough, style.css): direction and speed (a pad: its
   // mode and its value), trigger and flag, protection and colour; a pair's hint below it
@@ -650,11 +671,11 @@ export function startTeleEditor(button, box) {
         const d = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key];
         if (!d || !e.shiftKey) return;
         e.preventDefault();
-        change(() => { o.angle = ((Math.round(o.angle / 15) * 15 + d * 15) % 360 + 360) % 360; });
+        change(() => { o.angle = ((Math.round(o.angle / 15) * 15 + d * 15) % 360 + 360) % 360; }, 'angle ' + o.id);
       });
       // a drag of the slider is one step of undo; the fields are made again at its end, or the slider would be lost under it
       dial.addEventListener('input', () => {
-        if (!turning) { turning = true; snapshot(); }
+        if (!turning) { turning = true; openStep('angle ' + o.id); }
         o.angle = +dial.value;
         angle.querySelector('input').value = dial.value;
         renderList();
@@ -814,6 +835,8 @@ export function startTeleEditor(button, box) {
   }
   async function run(work) {
     if (st.busy) return;
+    // the buttons are off meanwhile and made again: the one that was pressed gets the focus back at the end
+    const pressed = actions.contains(document.activeElement) ? document.activeElement.textContent : '';
     st.busy = true;
     renderActions();
     say(L.busy);
@@ -824,6 +847,10 @@ export function startTeleEditor(button, box) {
     } finally {
       st.busy = false;
       renderActions();
+      if (pressed && document.activeElement === document.body) {
+        const again = [...actions.querySelectorAll('button')].find((b) => b.textContent === pressed && !b.disabled);
+        (again || panel).focus({preventScroll: true});
+      }
     }
   }
   const data = () => JSON.stringify({v: 2, tunnels: st.set.tunnels, pads: st.set.pads});
@@ -1099,6 +1126,8 @@ export function startTeleEditor(button, box) {
       const c = G.centre(s), a = o.angle * Math.PI / 180;
       out.push(['dial', c.x + Math.cos(a) * 48 * px, c.y - Math.sin(a) * 48 * px, 0]);
     }
+    // the exits of a tunnel, after the handles of its shape: an exit inside a shape can be taken only so
+    if (st.sel.kind === 't') for (const part of ['out', 'out2']) if (o[part]) out.push(['exit', o[part].x, o[part].y, part]);
     return out;
   }
   // words beside a point of the map, light with a dark edge
@@ -1129,6 +1158,8 @@ export function startTeleEditor(button, box) {
       ctx.setLineDash([]);
     }
     for (const [kind, x, y, k] of handles()) {
+      // an exit has its own sign (replay.js drawTeleSet)
+      if (kind === 'exit') continue;
       const r = (kind === 'insert' ? 3.5 : kind === 'turn' ? 7 : 5) * px;
       ctx.beginPath();
       if (kind === 'dial' || kind === 'radius' || kind === 'turn') ctx.arc(x, y, r + px, 0, Math.PI * 2); else ctx.rect(x - r, y - r, 2 * r, 2 * r);
@@ -1170,7 +1201,9 @@ export function startTeleEditor(button, box) {
   // what a press at a point takes: a handle of the selection, an exit, a shape
   function grab(p) {
     const tol = (HANDLE + 2) / v.cam.z;
-    for (const h of handles()) if (Math.hypot(h[1] - p.x, h[2] - p.y) <= tol) return {kind: h[0], index: h[3], centre: G.centre(selShape())};
+    const h = handles().find((q) => Math.hypot(q[1] - p.x, q[2] - p.y) <= tol);
+    if (h && h[0] === 'exit') { st.sel.part = h[3]; st.vertex = -1; return {kind: 'exit'}; }
+    if (h) return {kind: h[0], index: h[3], centre: G.centre(selShape())};
     const hit = G.hit(st.set, p.x, p.y, (HANDLE + 4) / v.cam.z);
     if (!hit) return null;
     const exit = hit.out && !G.inside(hit.shape, p.x, p.y);
@@ -1285,7 +1318,7 @@ export function startTeleEditor(button, box) {
     if (!e.altKey || !selShape()) return;
     e.stopImmediatePropagation();
     e.preventDefault();
-    change(() => scaleShape(selShape(), e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    change(() => scaleShape(selShape(), e.deltaY < 0 ? 1.1 : 1 / 1.1), 'size ' + st.sel.kind + st.sel.i + st.sel.part);
   }
   function onKey(e) {
     const typing = e.target.closest && e.target.closest('input, textarea, select');
@@ -1311,9 +1344,10 @@ export function startTeleEditor(button, box) {
     if (d) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (st.sel.part === 'out' || st.sel.part === 'out2') change(() => { const q = o[st.sel.part]; q.x = r1(q.x + d[0]); q.y = r1(q.y + d[1]); });
-      else if (s.type === 'poly' && st.vertex >= 0) change(() => { const q = s.pts[st.vertex]; s.pts[st.vertex] = [r1(q[0] + d[0]), r1(q[1] + d[1])]; });
-      else change(() => moveShape(s, d[0], d[1]));
+      const move = ['move', st.sel.kind, st.sel.i, st.sel.part, st.vertex].join(' ');
+      if (st.sel.part === 'out' || st.sel.part === 'out2') change(() => { const q = o[st.sel.part]; q.x = r1(q.x + d[0]); q.y = r1(q.y + d[1]); }, move);
+      else if (s.type === 'poly' && st.vertex >= 0) change(() => { const q = s.pts[st.vertex]; s.pts[st.vertex] = [r1(q[0] + d[0]), r1(q[1] + d[1])]; }, move);
+      else change(() => moveShape(s, d[0], d[1]), move);
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       e.stopImmediatePropagation();

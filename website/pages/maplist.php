@@ -498,7 +498,7 @@ function rotation_admin(bool $submissions=false): void
         echo '<section class="card rotation-waiting"><h2>'.site_icon('pending').h(rot_label('Waiting removals','Oczekujące usunięcia')).'</h2><ul class="rotation-pending">';
         foreach ($waiting as $jobId=>$w) {
             $left=$w['until']-time();
-            echo '<li><strong>'.h($w['name']).'</strong> <span class="dim" data-until="'.(int)$w['until'].'" data-wait="'.h(rot_label('waiting for the game host','czeka na serwer gry')).'">'
+            echo '<li><strong>'.h($w['name']).'</strong> <span class="dim" data-left="'.max(0,$left).'" data-wait="'.h(rot_label('waiting for the game host','czeka na serwer gry')).'">'
                 .h($left>0 ? sprintf(rot_label('in %d s','za %d s'),$left) : rot_label('waiting for the game host','czeka na serwer gry')).'</span>'
                 .(isset($asked[$jobId]) ? ' <span class="badge info" title="'.h(t('rot_asked_hint')).'">'.site_icon('teams').' '.h(t('rot_asked',(int)$asked[$jobId])).'</span>' : '')
                 .'<form method="post" class="rotation-undo">'.csrf_field().'<input type="hidden" name="job" value="'.h($jobId).'">'

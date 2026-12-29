@@ -109,6 +109,46 @@ function setupPasswordToggles(root) {
 }
 setupPasswordToggles(document);
 
+// A click beside a window closes it: one that begins and ends on the dimmed page. A click on the window's own margin, or words
+// marked in a field up to a place outside of it, leave it open (the target of all three is the dialog)
+function outsideClose(dialog, close) {
+  var began = false;
+  function beside(e) {
+    var r = dialog.getBoundingClientRect();
+    return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  }
+  dialog.addEventListener('pointerdown', function (e) { began = beside(e); });
+  dialog.addEventListener('click', function (e) {
+    var both = began && beside(e);
+    began = false;
+    if (both) close();
+  });
+}
+
+// The answer to a request of a script: its JSON when good(json) holds, else an error with words for the visitor (said): the
+// server's own, the end of the session (the answer is the page of the sign-in), or the general ones of the page
+function saidError(words) {
+  var problem = new Error(words || document.body.dataset.netFailed || 'Error');
+  problem.said = true;
+  return problem;
+}
+function readAnswer(r, good) {
+  return r.json().catch(function () { return null; }).then(function (j) {
+    if (r.ok && j && !j.error && good(j)) return j;
+    if (!j || !j.error) console.warn('ZitroStats: HTTP ' + r.status);
+    var problem = saidError((j && j.error) || (r.redirected && /[?&]p=login\b/.test(r.url) ? document.body.dataset.signedOut : ''));
+    problem.signin = j && j.signin;
+    throw problem;
+  });
+}
+// The words of a failed request. One that never came back has only the browser's own, technical and in English: the general
+// ones stand in their place
+function failWords(problem) {
+  if (problem && problem.said) return problem.message;
+  console.warn(problem);
+  return saidError().message;
+}
+
 // A question in a large dialog of the page (not the browser's small one): resolves true for the answer of
 // opts.ok, false for Cancel, Escape or a click beside it. The safe answer has the focus. opts.field
 // ({label, max}) adds a line to fill (Enter answers OK); what was written is left in opts.value.
@@ -157,7 +197,7 @@ function askDialog(opts) {
     var answer = false;
     cancel.addEventListener('click', function () { dialog.close(); });
     ok.addEventListener('click', function () { answer = true; dialog.close(); });
-    dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
+    outsideClose(dialog, function () { dialog.close(); });
     dialog.addEventListener('close', function () { if (field) opts.value = field.value.trim(); dialog.remove(); resolve(answer); }, {once: true});
     document.body.append(dialog);
     dialog.showModal();
@@ -252,11 +292,11 @@ function placeNote(note, at, host) {
 // "Add to rotation" and a player's request (lib/requests.php) ask too, then the button becomes a badge.
 // The forms are found when sent: the ones of the preview's dialog (p=maptools) come later than the page.
 function setupRotationRemovals() {
-  // the waiting removals listed on the admin page count their seconds down
-  document.querySelectorAll('.rotation-pending [data-until]').forEach(function (note) {
-    var until = Number(note.dataset.until) * 1000, start = Date.now(), skew = until - Date.now();
+  // the waiting removals listed on the admin page count their seconds down, from the ones left when the server drew the page
+  document.querySelectorAll('.rotation-pending [data-left]').forEach(function (note) {
+    var seconds = Number(note.dataset.left), start = Date.now();
     var timer = setInterval(function () {
-      var left = Math.ceil((skew - (Date.now() - start)) / 1000);
+      var left = Math.ceil(seconds - (Date.now() - start) / 1000);
       if (left > 0) { note.textContent = note.textContent.replace(/\d+/, String(left)); return; }
       clearInterval(timer);
       note.textContent = note.dataset.wait || '';
@@ -269,12 +309,32 @@ function setupRotationRemovals() {
   function target(form) { return new URL(form.getAttribute('action') || '', location.href).href; }
   // only a JSON answer with what was asked for counts (a login page or an error page is a failure)
   function send(url, body, needs) {
-    return fetch(url, {method: 'POST', body: body, headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (j) {
-        if (!r.ok || !j || !j[needs]) throw new Error((j && j.error) || ('HTTP ' + r.status));
-        return j;
-      });
-    });
+    return fetch(url, {method: 'POST', body: body, headers: {Accept: 'application/json'}, credentials: 'same-origin'})
+      .then(function (r) { return readAnswer(r, function (j) { return j[needs]; }); });
+  }
+  // What became of $job of the game host (lib/rotation.php rotation_job_state), asked for two minutes: tell(status, words) with
+  // 'ok', 'error' (its words) or 'gone' (cancelled), and '' when no answer came. The panel is asked with a link; a moderator's
+  // form is one of the members' page, which takes a form only
+  function follow(form, job, tell) {
+    var tries = 0, address = new URL(target(form)), options = {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'};
+    if (form.elements.op) {
+      options.method = 'POST';
+      options.body = new FormData();
+      options.body.set('csrf', form.elements.csrf.value);
+      options.body.set('op', 'rotation_state');
+      options.body.set('job', job);
+    } else {
+      address.searchParams.set('job', job);
+    }
+    function ask() {
+      fetch(address.href, options).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        var status = j && j.status;
+        if (status === 'ok' || status === 'error' || status === 'gone') tell(status, j.message || '');
+        else later();
+      }).catch(later);
+    }
+    function later() { if (++tries < 40) setTimeout(ask, 3000); else tell('', ''); }
+    setTimeout(ask, 1500);
   }
   document.addEventListener('submit', function (e) {
     var form = e.target, T = words();
@@ -291,7 +351,7 @@ function setupRotationRemovals() {
         body.set('action', 'remove');
         send(target(form), body, 'job').then(function (answer) { countdown(form, button, answer); }).catch(function (problem) {
           button.disabled = false;
-          toast(fill(T.failed, problem.message), true, button);
+          toast(fill(T.failed, failWords(problem)), true, button);
         });
       });
     } else if (form.matches('form[data-rotation-add]')) {
@@ -306,18 +366,29 @@ function setupRotationRemovals() {
         var body = new FormData(form);
         body.set('action', 'add');
         send(target(form), body, 'job').then(function (answer) {
-          var queued = document.createElement('span'), mine = null;
+          var queued = document.createElement('span'), mine = null, badges = [];
           queued.className = 'badge info rotation-queued';
           queued.textContent = T.queued || answer.message || '';
           sameForms(form, 'form[data-rotation-add]').forEach(function (f) {
             var copy = queued.cloneNode(true);
             f.replaceWith(copy);
+            badges.push(copy);
             if (f === form) mine = copy;
           });
+          if (mine) mine.setAttribute('role', 'status');
           toast(answer.message || T.queued, false, mine);
+          // the badges say what the game host made of it; a refusal is said beside them too
+          follow(form, answer.job, function (status, words) {
+            var text = status === 'ok' ? T.added : status === 'error' ? fill(T.refusedAdd, words) : T.unconfirmed;
+            badges.forEach(function (badge) {
+              badge.className = 'badge rotation-queued ' + (status === 'ok' ? 'ok' : status === 'error' ? 'bad' : 'info');
+              badge.textContent = text || '';
+            });
+            if (status === 'error') toast(text, true, mine);
+          });
         }).catch(function (problem) {
           add.disabled = false;
-          toast(fill(T.failed, problem.message), true, add);
+          toast(fill(T.failed, failWords(problem)), true, add);
         });
       });
     } else if (form.matches('form[data-request]')) {
@@ -339,7 +410,7 @@ function setupRotationRemovals() {
           toast(answer.message || '', false, mine);
         }).catch(function (problem) {
           ask.disabled = false;
-          toast(problem.message, true, ask);
+          toast(failWords(problem), true, ask);
         });
       });
     }
@@ -372,36 +443,26 @@ function setupRotationRemovals() {
     // (lib/rotation.php rotation_job_state) - removed, refused with its words, or cancelled (a Restore that went
     // through: the button comes back); without an answer for long it stays unconfirmed
     function settle() {
-      var badge = document.createElement('span'), tries = 0;
+      var badge = document.createElement('span');
       badge.className = 'badge info rotation-pending-badge';
       badge.textContent = T.pending || '';
       badge.setAttribute('role', 'status');
       undo.replaceWith(badge);
-      function ask() {
-        var address = new URL(target(form));
-        address.searchParams.set('job', answer.job);
-        fetch(address.href, {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'}).then(function (r) {
-          return r.ok ? r.json() : null;
-        }).then(function (j) {
-          var status = j && j.status;
-          if (status === 'ok') {
-            badge.className = 'badge rotation-done';
-            badge.textContent = T.removed || '';
-            if (row) row.classList.add('rotation-removed');
-          } else if (status === 'error') {
-            badge.className = 'badge bad rotation-pending-badge';
-            badge.textContent = fill(T.refused, j.message || '');
-          } else if (status === 'gone') {
-            badge.replaceWith(button);
-            button.disabled = false;
-          } else later();
-        }).catch(later);
-      }
-      function later() {
-        if (++tries < 40) setTimeout(ask, 3000);
-        else badge.textContent = T.unconfirmed || '';
-      }
-      setTimeout(ask, 1500);
+      follow(form, answer.job, function (status, words) {
+        if (status === 'ok') {
+          badge.className = 'badge rotation-done';
+          badge.textContent = T.removed || '';
+          if (row) row.classList.add('rotation-removed');
+        } else if (status === 'error') {
+          badge.className = 'badge bad rotation-pending-badge';
+          badge.textContent = fill(T.refused, words);
+        } else if (status === 'gone') {
+          badge.replaceWith(button);
+          button.disabled = false;
+        } else {
+          badge.textContent = T.unconfirmed || '';
+        }
+      });
     }
     undo.addEventListener('click', function () {
       clearInterval(timer);
@@ -416,7 +477,7 @@ function setupRotationRemovals() {
         toast(reply.message || T.restored, false, button);
         button.focus();
       }).catch(function (problem) {
-        toast(fill(T.failed, problem.message), true, undo);
+        toast(fill(T.failed, failWords(problem)), true, undo);
         end = Date.now();
         tick();
       });
@@ -465,12 +526,7 @@ function setupFavorites() {
     var heart = form.querySelector('button');
     form.setAttribute('aria-busy', 'true');
     fetch(new URL(action, location.href).href, {method: 'POST', body: new FormData(form), headers: {Accept: 'application/json'}, credentials: 'same-origin'})
-      .then(function (r) {
-        return r.json().catch(function () { return null; }).then(function (j) {
-          if (!r.ok || !j || typeof j.on !== 'boolean') throw new Error((j && j.error) || ('HTTP ' + r.status));
-          return j;
-        });
-      })
+      .then(function (r) { return readAnswer(r, function (j) { return typeof j.on === 'boolean'; }); })
       .then(function (j) {
         document.querySelectorAll('form[data-fav]').forEach(function (f) {
           if (f.getAttribute('action') !== action || f.querySelector('[name=map]').value.toLowerCase() !== map.toLowerCase()) return;
@@ -491,7 +547,7 @@ function setupFavorites() {
         }
         toast(j.notice || j.message, false, heart);
       })
-      .catch(function (err) { toast(err.message, true, heart); })
+      .catch(function (err) { toast(failWords(err), true, heart); })
       .then(function () { form.removeAttribute('aria-busy'); });
   });
   // a list of moderation: one box selects every row
@@ -515,12 +571,7 @@ function setupTierPoll() {
     body.set(button.name, button.value);
     form.setAttribute('aria-busy', 'true');
     fetch(new URL(form.getAttribute('action') || '', location.href).href, {method: 'POST', body: body, headers: {Accept: 'application/json'}, credentials: 'same-origin'})
-      .then(function (r) {
-        return r.json().catch(function () { return null; }).then(function (j) {
-          if (!r.ok || !j || typeof j.html !== 'string') throw new Error((j && j.error) || ('HTTP ' + r.status));
-          return j;
-        });
-      })
+      .then(function (r) { return readAnswer(r, function (j) { return typeof j.html === 'string'; }); })
       .then(function (j) {
         var tile = form.closest('.tier-tile');
         var next = j.html ? new DOMParser().parseFromString(j.html, 'text/html').querySelector('.tier-tile') : null;
@@ -534,7 +585,7 @@ function setupTierPoll() {
         }
         toast(j.message, false, focus || next || button);
       })
-      .catch(function (err) { form.removeAttribute('aria-busy'); toast(err.message, true, button); });
+      .catch(function (err) { form.removeAttribute('aria-busy'); toast(failWords(err), true, button); });
   });
 }
 setupTierPoll();
@@ -932,6 +983,8 @@ document.addEventListener('DOMContentLoaded', function () {
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'sort-column';
+      // how several columns sort together, after the head's own words (the title of the button hides its)
+      button.title = [th.title, document.body.dataset.orderHelp].filter(Boolean).join(' · ');
       while (th.firstChild) button.appendChild(th.firstChild);
       th.appendChild(button);
       button.addEventListener('click', function () {
@@ -1069,7 +1122,7 @@ document.addEventListener('click', function (event) {
   }
   dialog.append(header, viewer);
   document.body.append(dialog);
-  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  outsideClose(dialog, () => dialog.close());
   previewFrom = link;
   dialog.addEventListener('close', () => { dialog.remove(); if (previewFrom) previewFrom.focus({preventScroll:true}); previewFrom = null; }, {once:true});
   dialog.showModal();
@@ -1115,7 +1168,12 @@ function liveSwap(old, next) {
 // keeps the line somebody reads further up
 function liveChat(part, next) {
   const box = part.closest('[role=log]'), list = part.querySelector('ol'), lines = Array.from(next.querySelectorAll('li'));
-  const words = li => Array.from(li.querySelectorAll('.who, .what'), e => e.textContent).join('\n');
+  // a time in a line may show as its seconds (secTipNode): the words are the ones of the server
+  const words = li => Array.from(li.querySelectorAll('.who, .what'), e => {
+    const copy = e.cloneNode(true);
+    copy.querySelectorAll('.sec-tip').forEach(time => time.replaceWith(time.dataset.time));
+    return copy.textContent;
+  }).join('\n');
   const known = new Map(Array.from(list.children).map(li => [li.dataset.key, li])), keys = new Set(lines.map(li => li.dataset.key));
   const newest = all => all.reduce((n, li) => /^g\d+$/.test(li.dataset.key || '') ? Math.max(n, Number(li.dataset.key.slice(1))) : n, -1);
   // the game counts its lines from the start again: another chat, which comes in without being read
@@ -1301,7 +1359,7 @@ document.addEventListener('submit', function (event) {
     fetch(form.action, {method: 'POST', body, credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(r => r.json().catch(() => null))
       .then(j => {
-        if (!j || j.ok !== true) throw new Error((j && j.message) || form.dataset.error);
+        if (!j || j.ok !== true) throw saidError((j && j.message) || form.dataset.error);
         // the button of the line after it, else before it (the day of the lines stands between them)
         const all = [...form.querySelectorAll('button[name=line]')], at = all.indexOf(button), next = all[at + 1] || all[at - 1];
         li.remove();
@@ -1309,7 +1367,7 @@ document.addEventListener('submit', function (event) {
         toast(j.message, false, next || form.closest('section'));
         document.dispatchEvent(new Event('zs-live-refresh'));
       })
-      .catch(error => { button.disabled = false; toast(error.message, true, button); });
+      .catch(error => { button.disabled = false; toast(failWords(error), true, button); });
   });
 });
 
@@ -1449,6 +1507,8 @@ document.addEventListener('click', event => {
   const dialog=document.createElement('dialog'), head=document.createElement('header');
   const title=document.createElement('h2'), close=document.createElement('button');
   dialog.className='rate-sheet';
+  title.id='rate-sheet-title';
+  dialog.setAttribute('aria-labelledby', title.id);
   title.textContent=wrap.dataset.title || widget.querySelector('.rating-halves').getAttribute('aria-label') || '';
   close.type='button';
   close.className='rate-sheet-close';
@@ -1459,7 +1519,7 @@ document.addEventListener('click', event => {
   dialog.append(head, wrap);
   document.body.append(dialog);
   close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', e => { if (e.target===dialog) dialog.close(); });
+  outsideClose(dialog, () => dialog.close());
   dialog.addEventListener('close', () => { wrap.querySelector('.rating-status').textContent=''; spot.replaceWith(wrap); dialog.remove(); }, {once:true});
   dialog.showModal();
   setupRatings(wrap);
@@ -1487,16 +1547,7 @@ function copyText(text) {
   });
 }
 function setupLists() {
-  function answer(r, needs) {
-    return r.json().catch(function () { return null; }).then(function (j) {
-      if (!r.ok || !j || j.error || (needs && !j[needs])) {
-        var problem = new Error((j && j.error) || ('HTTP ' + r.status));
-        problem.signin = j && j.signin;
-        throw problem;
-      }
-      return j;
-    });
-  }
+  function answer(r, needs) { return readAnswer(r, function (j) { return j[needs]; }); }
   function filter(box) {
     var input = box.querySelector('[data-ml-filter]');
     if (!input) return;
@@ -1526,7 +1577,7 @@ function setupLists() {
     head.append(title, close);
     dialog.append(head, body);
     close.addEventListener('click', function () { dialog.close(); });
-    dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
+    outsideClose(dialog, function () { dialog.close(); });
     dialog.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-ml-filter]')) filter(body); });
     dialog.addEventListener('close', function () { dialog.remove(); back(); }, {once: true});
     document.body.append(dialog);
@@ -1553,7 +1604,7 @@ function setupLists() {
         body.removeAttribute('aria-busy');
         var p = document.createElement('p');
         p.className = 'note bad';
-        p.textContent = problem.message;
+        p.textContent = failWords(problem);
         body.replaceChildren(p);
       });
   }
@@ -1584,11 +1635,16 @@ function setupLists() {
     // the server has (form._fwSaved), and a refusal puts every box back to that
     var auto = form.hasAttribute('data-fw-auto') ? fwBoxes(form) : null;
     var flip = function () { if (toggle) toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); };
+    // the forms of one window go one after another, so the answer to the last one has them all: only that one is drawn
+    var place = pick && pick.parentNode, turn = place ? (place._mlTurn = (place._mlTurn || 0) + 1) : 0, body = new FormData(form);
     // the box answers at once; an error puts it back
     flip();
     form.setAttribute('aria-busy', 'true');
-    fetch(new URL(form.getAttribute('action') || '', location.href).href, {method: 'POST', body: new FormData(form), headers: {Accept: 'application/json'}, credentials: 'same-origin'})
-      .then(function (r) { return answer(r, 'message'); })
+    var sent = ((place && place._mlSent) || Promise.resolve()).then(function () {
+      return fetch(new URL(form.getAttribute('action') || '', location.href).href, {method: 'POST', body: body, headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+    }).then(function (r) { return answer(r, 'message'); });
+    if (place) place._mlSent = sent.catch(function () { /* the next one goes all the same */ });
+    sent
       .then(function (j) {
         if (auto) form._fwSaved = auto;
         if (typeof j.following === 'boolean') {
@@ -1596,20 +1652,29 @@ function setupLists() {
           followButtons(j.following, who ? who.value : '');
         }
         if (pick && j.html) {
-          // the dialog (or the page of the choice) drawn again: the search words stay, the focus goes back to the same row
-          var search = pick.querySelector('[data-ml-filter]'), words = search ? search.value : '';
+          if (turn !== place._mlTurn) { toast(j.message, false, button); return; }
+          // the dialog (or the page of the choice) drawn again: the words being typed stay (the search, the title of a new
+          // list this answer did not make), the focus goes back to the same row, or stays in the field
           var row = form.closest('.ml-row'), id = row ? row.dataset.mlList : (j.id ? String(j.id) : '');
           var which = form.classList.contains('ml-pin-form') ? '.ml-pin' : '.ml-toggle';
           var made = document.createElement('template');
           made.innerHTML = j.html;
-          var fresh = made.content.firstElementChild;
+          var fresh = made.content.firstElementChild, typing = null;
+          ['[data-ml-filter]', '.ml-new input[name=title]', '.ml-new input[name=public]'].forEach(function (one) {
+            var was = pick.querySelector(one), is = fresh.querySelector(one);
+            if (!was || !is || was.form === form) return;
+            if (was.type === 'checkbox') is.checked = was.checked; else is.value = was.value;
+            if (was === document.activeElement) typing = [is, was.selectionStart, was.selectionEnd];
+          });
           pick.replaceWith(fresh);
-          var again = fresh.querySelector('[data-ml-filter]');
-          if (again && words) { again.value = words; filter(fresh); }
+          filter(fresh);
           var focus = id ? fresh.querySelector('.ml-row[data-ml-list="' + id + '"] ' + which) : null;
           // the dialog of a follow has no rows: the focus goes to its first button
           if (!focus && fresh.classList.contains('fw-pick')) focus = fresh.querySelector('.fw-actions button');
-          if (focus) focus.focus();
+          if (typing) {
+            typing[0].focus();
+            if (typing[1] !== null) typing[0].setSelectionRange(typing[1], typing[2]);
+          } else if (focus) focus.focus();
           toast(j.message, false, focus || fresh);
           return;
         }
@@ -1637,7 +1702,7 @@ function setupLists() {
         // the boxes of a follow saved at once go back to what the server has, and nothing goes once more
         if (auto && form._fwSaved) { fwBoxes(form, form._fwSaved); form._fwAgain = false; }
         if (problem.signin) { location.href = problem.signin; return; }
-        toast(problem.message, true, button);
+        toast(failWords(problem), true, button);
       })
       .then(function () {
         form.removeAttribute('aria-busy');
@@ -1758,8 +1823,14 @@ function setupLists() {
     toggle.hidden = false;
     load();
     if (chosen.size) mode(true);
+    // the end of the selection takes the ticks away: more than a few of them are asked about first
+    function leave() {
+      if (chosen.size < 4) { end(); return; }
+      askDialog({title: bar.dataset.endTitle, text: bar.dataset.endQ.replace('%s', number(chosen.size)), ok: bar.dataset.endOk, cancel: bar.dataset.endKeep, danger: true})
+        .then(function (yes) { if (yes) end(); });
+    }
     toggle.addEventListener('click', function () {
-      if (toggle.getAttribute('aria-pressed') === 'true') end(); else mode(true);
+      if (toggle.getAttribute('aria-pressed') === 'true') leave(); else mode(true);
     });
     grid.addEventListener('click', function (e) {
       if (!grid.classList.contains('selecting') || !(e.target instanceof Element)) return;
@@ -1796,7 +1867,7 @@ function setupLists() {
       save();
       draw();
     });
-    bar.querySelector('[data-ml-end]').addEventListener('click', end);
+    bar.querySelector('[data-ml-end]').addEventListener('click', leave);
     bar.querySelector('[data-ml-add]').addEventListener('click', function () { openMany(); });
     // back to this page from the history: the ticks of the other pages count
     window.addEventListener('pageshow', function (e) {
@@ -1874,7 +1945,7 @@ function setupLists() {
               })
               .catch(function (problem) {
                 if (problem.signin) { location.href = problem.signin; return; }
-                var p = note(problem.message, true);
+                var p = note(failWords(problem), true);
                 p.classList.add('ml-many-error');
                 form.prepend(p);
                 if (go) go.disabled = false;
@@ -1889,7 +1960,7 @@ function setupLists() {
         .catch(function (problem) {
           if (problem.signin) { location.href = problem.signin; return; }
           body.removeAttribute('aria-busy');
-          body.replaceChildren(note(problem.message, true));
+          body.replaceChildren(note(failWords(problem), true));
         });
     }
   }
@@ -1944,7 +2015,7 @@ function setupListEdit() {
     // Escape: the question first (the dialog would close at once by itself)
     dialog.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); leave(); } });
     dialog.addEventListener('cancel', function (e) { e.preventDefault(); leave(); });
-    dialog.addEventListener('click', function (e) { if (e.target === dialog) leave(); });
+    outsideClose(dialog, leave);
     dialog.addEventListener('close', function () { summary.focus(); });
     close.addEventListener('click', leave);
     form.querySelectorAll('[data-ml-edit-cancel]').forEach(function (c) {
@@ -1976,7 +2047,7 @@ function setupListNames() {
       const body = new FormData(form);
       if (op) { body.set('op', op); body.delete('file'); }
       return fetch(form.action, {method: 'POST', body, headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(r => r.json().catch(() => null)).then(j => {
-        if (!j || j.error) throw new Error((j && j.error) || form.dataset.error);
+        if (!j || j.error) throw saidError((j && j.error) || form.dataset.error);
         return j;
       });
     }
@@ -1985,7 +2056,7 @@ function setupListNames() {
       clearTimeout(timer);
       if (!area.value.trim()) { told.replaceChildren(); return; }
       if (new Blob([area.value]).size > max) { say(form.dataset.big); return; }
-      timer = setTimeout(() => send('listcheck').then(j => { if (mine === turn) told.innerHTML = j.html; }, e => { if (mine === turn) say(e.message); }), wait);
+      timer = setTimeout(() => send('listcheck').then(j => { if (mine === turn) told.innerHTML = j.html; }, e => { if (mine === turn) say(failWords(e)); }), wait);
     }
     area.addEventListener('input', () => check(500));
     if (form.elements.server) form.elements.server.addEventListener('change', () => check(0));
@@ -2023,7 +2094,7 @@ function setupListNames() {
         const dialog = form.closest('dialog');
         if (dialog) dialog.close();
         location.assign(j.url);
-      }).catch(error => { form.removeAttribute('aria-busy'); say(error.message); });
+      }).catch(error => { form.removeAttribute('aria-busy'); say(failWords(error)); });
     });
   });
 }
@@ -2113,6 +2184,123 @@ function setupWaits() {
   }
 }
 setupWaits();
+
+// A field of words with a limit (textarea[maxlength]; the editor of comments counts its own): what is pasted comes in whole,
+// the count under the field says when it is too much, and the form waits until it fits. Without the script the browser cuts
+// the words at the limit.
+function setupLimits(root) {
+  root.querySelectorAll('textarea[maxlength]:not(.rt-input)').forEach(function (area) {
+    var max = area.maxLength, count = document.createElement('small');
+    area.removeAttribute('maxlength');
+    area.setAttribute('data-limit', max);
+    count.className = 'text-count';
+    count.setAttribute('aria-hidden', 'true');
+    area.after(count);
+    function show() {
+      var n = Array.from(area.value).length, over = n > max;
+      count.textContent = n ? n + ' / ' + max : '';
+      count.classList.toggle('bad', over);
+      area.setCustomValidity(over ? (document.body.dataset.tooLong || '{n} / {max}').replace('{n}', n).replace('{max}', max) : '');
+    }
+    area.addEventListener('input', show);
+    if (area.form) area.form.addEventListener('reset', function () { setTimeout(show, 0); });
+    // the browser puts typed words back after a reload
+    window.addEventListener('pageshow', show);
+    show();
+  });
+}
+setupLimits(document);
+// also a form that goes without the checks of the browser (formnovalidate, the window of a report)
+document.addEventListener('submit', function (e) {
+  var long = Array.prototype.find.call(e.target.querySelectorAll('textarea[data-limit]'), function (area) { return area.validity.customError; });
+  if (!long) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  long.focus();
+  long.reportValidity();
+}, true);
+
+// The forms of settings. A card with something changed and not saved says so. "Save" of another card of the page takes the
+// changes along and puts them back on the page that comes after it (sessionStorage, two minutes at most); anything else that
+// leaves the page asks first. A field is changed when it differs from what the server drew; a page drawn again with the typed
+// values (a refusal, a review) says so itself (data-unsaved).
+function setupUnsaved() {
+  var forms = Array.prototype.slice.call(document.querySelectorAll('form.privacy-form, form.settings-form, form.site-settings, form.cm-settings-form, form.snd-form, form.gs-form'));
+  if (!forms.length) return;
+  var KEY = 'zs-unsaved', going = null, asked = new URL(location.href).searchParams;
+  var here = ['s', 'p', 'a', 'tab'].map(function (k) { return asked.get(k) || ''; }).join('|');
+  function box(f) { return f.type === 'checkbox' || f.type === 'radio'; }
+  function fields(form) {
+    return Array.prototype.filter.call(form.elements, function (f) {
+      return f.name && f.matches('input, select, textarea') && !/^(hidden|password|submit|button|reset|image)$/.test(f.type) && !f.closest('.op-guard, .captcha-box');
+    });
+  }
+  function differs(f) {
+    if (box(f)) return f.checked !== f.defaultChecked;
+    if (f.type === 'color') return f.value.toLowerCase() !== f.defaultValue.toLowerCase();
+    if (!f.options) return f.value !== f.defaultValue;
+    var drawn = f.multiple || Array.prototype.some.call(f.options, function (o) { return o.defaultSelected; });
+    return Array.prototype.some.call(f.options, function (o, i) { return o.selected !== (drawn ? o.defaultSelected : i === 0); });
+  }
+  function changed(form) { return form.hasAttribute('data-unsaved') || fields(form).some(differs); }
+  // the changes of these forms for the page that comes; false when they cannot go along (a chosen file, no storage)
+  function carry(rest) {
+    if (rest.some(function (form) { return form.hasAttribute('data-unsaved') || fields(form).some(function (f) { return f.type === 'file' && f.value; }); })) return false;
+    var kept = rest.map(function (form) {
+      return [forms.indexOf(form), fields(form).map(function (f, i) {
+        return [i, f.name, box(f) ? f.value : '', box(f) ? f.checked : f.options ? Array.prototype.map.call(f.options, function (o) { return o.selected; }) : f.value, differs(f)];
+      }).filter(function (one) { return one[4]; })];
+    });
+    try { sessionStorage.setItem(KEY, JSON.stringify({here: here, time: Date.now(), forms: kept})); } catch (e) { return false; }
+    return true;
+  }
+  function putBack() {
+    var kept = null;
+    try {
+      kept = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+      sessionStorage.removeItem(KEY);
+    } catch (e) { /* no storage */ }
+    if (!kept || kept.here !== here || Date.now() - kept.time > 120000) return;
+    kept.forms.forEach(function (one) {
+      var list = forms[one[0]] ? fields(forms[one[0]]) : [];
+      one[1].forEach(function (c) {
+        var f = list[c[0]];
+        if (!f || f.name !== c[1] || (box(f) && f.value !== c[2])) return;
+        if (box(f)) f.checked = c[3];
+        else if (!f.options) f.value = c[3];
+        else if (f.options.length === c[3].length) Array.prototype.forEach.call(f.options, function (o, i) { o.selected = c[3][i]; });
+        f.dispatchEvent(new Event('change', {bubbles: true}));
+      });
+    });
+  }
+  putBack();
+  var notes = forms.map(function (form) {
+    var note = document.createElement('span'), button = form.querySelector('button[type=submit], button:not([type])');
+    note.className = 'unsaved-note';
+    note.setAttribute('role', 'status');
+    if (button) button.after(note);
+    return note;
+  });
+  function mark() {
+    forms.forEach(function (form, i) {
+      var words = changed(form) ? document.body.dataset.unsaved || '' : '';
+      if (notes[i].textContent !== words) notes[i].textContent = words;
+    });
+  }
+  mark();
+  document.addEventListener('input', mark);
+  document.addEventListener('change', mark);
+  document.addEventListener('submit', function (e) { if (!e.defaultPrevented) going = e.target; });
+  window.addEventListener('pageshow', function () { going = null; mark(); });
+  window.addEventListener('beforeunload', function (e) {
+    var rest = forms.filter(function (form) { return form !== going && changed(form); }), beside = forms.indexOf(going) >= 0;
+    going = null;
+    if (!rest.length || (beside && carry(rest))) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+}
+document.addEventListener('DOMContentLoaded', setupUnsaved);
 
 // the numbers of the account's servers under its name take turns, a few seconds each (they stay together
 // for a visitor who asked for less motion, and wait while the pointer is on them or the tab is hidden)
@@ -2361,7 +2549,9 @@ function setupPlayerRuns() {
     body.replaceChildren(p);
     body.removeAttribute('aria-busy');
   }
-  function load(href) {
+  // $from: the link that asked for it ([its group of filters, its place there], [] for a page): the focus goes to the same one of
+  // the new list, or to the title of the dialog
+  function load(href, from) {
     const mine = ++token, body = dlg.querySelector('.ml-dialog-body'), title = dlg.querySelector('h2');
     const u = new URL(href, location.href);
     u.searchParams.set('fmt', 'json');
@@ -2382,6 +2572,9 @@ function setupPlayerRuns() {
         if (j.title) title.textContent = j.title;
         body.innerHTML = j.html;
         body.removeAttribute('aria-busy');
+        if (!from) return;
+        const group = body.querySelectorAll('.pr-filters .filters')[from[0]], link = group && group.querySelectorAll('a')[from[1]];
+        (link || title).focus();
       })
       .catch(function (problem) {
         if (mine === token && dlg) fail(body, problem && problem.words);
@@ -2424,9 +2617,10 @@ function setupPlayerRuns() {
     head.append(close);
     d.append(head, body);
     document.body.append(d);
+    outsideClose(d, function () { d.close(); });
     d.addEventListener('click', function (e) {
       if (!(e.target instanceof Element)) return;
-      if (e.target === d || e.target.closest('.ml-dialog-close')) {
+      if (e.target.closest('.ml-dialog-close')) {
         e.preventDefault();
         d.close();
         return;
@@ -2437,7 +2631,8 @@ function setupPlayerRuns() {
       e.preventDefault();
       const u = new URL(nav.href, location.href);
       history.replaceState(history.state, '', u.pathname + u.search + u.hash);
-      load(u.href);
+      const group = nav.closest('.pr-filters .filters');
+      load(u.href, group ? [Array.from(d.querySelectorAll('.pr-filters .filters')).indexOf(group), Array.from(group.querySelectorAll('a')).indexOf(nav)] : []);
     });
     d.addEventListener('close', function () {
       const back = pushed && !byHistory, y = window.scrollY, id = runsOf(location.href);
@@ -2566,7 +2761,7 @@ window.ZsTalk = (function () {
   function answer(r) {
     return r.json().catch(function () { return null; }).then(function (j) {
       if (!r.ok || !j || j.error) {
-        var problem = new Error((j && j.error) || w('failed'));
+        var problem = saidError((j && j.error) || w('failed'));
         problem.status = r.status;
         problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
         // what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
@@ -2579,8 +2774,12 @@ window.ZsTalk = (function () {
       return j;
     });
   }
+  // a request; one that never came back has the page's words, not the browser's (an aborted one stays as it is)
+  function request(url, options) {
+    return fetch(url, options).catch(function (e) { throw e.name === 'AbortError' ? e : saidError(failWords(e)); });
+  }
   function ask(url, signal) {
-    return fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: signal}).then(answer);
+    return request(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: signal}).then(answer);
   }
   function say(text, bad, anchor) { if (text && typeof toast === 'function') toast(text, bad, anchor); }
   function question(opts) {
@@ -2715,5 +2914,5 @@ window.ZsTalk = (function () {
     if (t && t.matches('.rt-ispoiler') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); spoilerToggle(t); }
   });
   prepare(document.body);
-  return {data: D, w: w, talkUrl: talkUrl, answer: answer, ask: ask, say: say, question: question, fragment: fragment, mainOf: mainOf, prepare: prepare, more: more};
+  return {data: D, w: w, talkUrl: talkUrl, answer: answer, request: request, ask: ask, say: say, question: question, fragment: fragment, mainOf: mainOf, prepare: prepare, more: more};
 })();

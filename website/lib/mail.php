@@ -89,9 +89,14 @@ function mail_smtp_pass(): string
     return is_array($m) ? (string) ($m['smtp_pass'] ?? '') : '';
 }
 
+// A value mail_clean does not take would be saved as an empty one, over the good one there was: refused, with its words
 function mail_save(array $values): void
 {
     $clean = mail_clean($values);
+    foreach (['from_address' => 'address', 'reply_to' => 'address', 'site_url' => 'site', 'smtp_host' => 'host'] as $k => $why) {
+        $typed = trim((string) ($values[$k] ?? ''));
+        if ($typed !== '' && $clean[$k] === '') throw new InvalidArgumentException(t('mail_adm_bad_' . $why, $typed));
+    }
     write_site_file('mail.json', json_encode($clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     mail_settings(true);
 }

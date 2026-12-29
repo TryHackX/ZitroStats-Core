@@ -305,4 +305,5 @@ return [
     'rot_wait_host' => ['Waiting for the game host', 'Czeka na serwer gry'],
     'rot_unconfirmed' => ['Not confirmed by the game host yet', 'Serwer gry jeszcze tego nie potwierdził'],
     'rot_refused' => ['Not removed: %s', 'Nie usunięto: %s'],
+    'rot_refused_add' => ['Not added: %s', 'Nie dodano: %s'],
 ];

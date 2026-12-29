@@ -3894,10 +3894,12 @@
   Viewer.prototype.loadTeles = function (url) {
     var self = this;
     this.teles = null;
+    this.telesUrl = url;
     this.teleTip();
     if (!url) return;
     fetch(url, {signal: this.loadSignal()}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (!j || j.v !== 2) return;
+      // an answer for the map before (it changed meanwhile) is not drawn on this one
+      if (!j || j.v !== 2 || self.telesUrl !== url) return;
       self.teles = j;
       self.invalidate();
     }).catch(function () {});
@@ -4442,6 +4444,7 @@
           var next=box.cloneNode(false);
           next.hidden=false;
           next.removeAttribute('data-demo');
+          next.removeAttribute('data-teles');
           next.setAttribute('data-pms','');
           next.setAttribute('data-geo','');
           next.setAttribute('data-player','0');

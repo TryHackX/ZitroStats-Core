@@ -20,7 +20,7 @@
   // A session that ended while the page was open: when the same person has signed in again (in another tab), the page
   // takes the new token and the form goes once more. What was written here never goes from another account.
   function send(url, body, again) {
-    return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {Accept: 'application/json'}}).then(answer).catch(function (err) {
+    return T.request(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {Accept: 'application/json'}}).then(answer).catch(function (err) {
       if (!err.csrf || again) throw err;
       if (err.me !== D.me) {
         var other = new Error(w('soc_other'));
@@ -209,19 +209,19 @@
       put(ta, head + label + (bb ? '[/url]' : '](' + url + ')'), head.length, head.length + label.length);
     }
     if (/^https?:\/\/\S+$/i.test(sel.trim())) { insert(sel.trim()); return; }
-    var opts = {title: w('rt_t_link'), text: w('rt_link_ask'), ok: w('rt_link_ok'),
-      field: {label: w('rt_link_addr'), max: 500, value: 'https://', placeholder: 'https://', inputMode: 'url'}};
-    question(opts).then(function (yes) {
-      var url = (opts.value || '').trim();
-      if (!yes) { ta.focus(); return; }
-      if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
-      if (!/^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i.test(url)) {
-        say(w('rt_link_bad'), true, ta);
-        ta.focus();
-        return;
-      }
-      insert(url);
-    });
+    // an address that is none is asked for again, with what was typed (the browser's own small question has no field)
+    (function askAddress(value, text) {
+      var opts = {title: w('rt_t_link'), text: text, ok: w('rt_link_ok'),
+        field: {label: w('rt_link_addr'), max: 500, value: value, placeholder: 'https://', inputMode: 'url'}};
+      question(opts).then(function (yes) {
+        var typed = (opts.value || '').trim(), url = typed;
+        if (!yes) { ta.focus(); return; }
+        if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
+        if (/^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i.test(url)) insert(url);
+        else if (typed) askAddress(typed, w('rt_link_bad'));
+        else { say(w('rt_link_bad'), true, ta); ta.focus(); }
+      });
+    })('https://', w('rt_link_ask'));
   }
 
   // What a button of the bar or of its menus does: [action] or [menu, value]
@@ -1092,12 +1092,22 @@
     }).catch(function (err) { say(err.message, true, link); }).then(function () { link.removeAttribute('aria-busy'); });
     return true;
   }
+  // "Cancel" of an answer or of an edit: what was written goes only after a question; the focus goes to the link that opened it
   function cancelInline(btn) {
-    var box = btn.closest('.cmt-inline'), art = btn.closest('article.cmt');
+    var box = btn.closest('.cmt-inline'), art = btn.closest('article.cmt'), ta = box && box.querySelector('.rt-input');
     if (!box) return;
-    box.remove();
-    if (art) mainOf(art).querySelectorAll(':scope > [hidden]').forEach(function (el) {
-      if (el.matches('.cmt-body, .cmt-blocked, .cmt-bar')) el.hidden = false;
+    function drop() {
+      box.remove();
+      if (!art) return;
+      mainOf(art).querySelectorAll(':scope > [hidden]').forEach(function (el) {
+        if (el.matches('.cmt-body, .cmt-blocked, .cmt-bar')) el.hidden = false;
+      });
+      var link = mainOf(art).querySelector('[data-cmt-' + box.dataset.for + ']');
+      if (link) link.focus({preventScroll: true});
+    }
+    if (!ta || ta.value.trim() === '' || ta.value === ta.defaultValue) { drop(); return; }
+    question({text: w('cmt_drop_q'), ok: w('ml_discard'), cancel: w('ml_keep_editing'), danger: true}).then(function (yes) {
+      if (yes) drop(); else ta.focus();
     });
   }
   function firstArticle(html) { return fragment(html || '').querySelector('article.cmt'); }
@@ -1669,7 +1679,8 @@
       if (focus) focus.focus();
     }
     cancel.addEventListener('click', function () { dialog.close(); });
-    dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
+    outsideClose(dialog, function () { dialog.close(); });
+    setupLimits(dialog);
     dialog.addEventListener('close', function () { dialog.remove(); if (btn.isConnected) btn.focus({preventScroll: true}); }, {once: true});
     form.addEventListener('submit', function (e) {
       e.preventDefault();

@@ -1,4 +1,4 @@
-# ZitroStats 7.24.0 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.24.1 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -320,6 +320,7 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.21.0 | Na Linuksie pliki statystyk czyta tylko konto gry: sprawdź, czy Twój program do kopii działa na nim albo jako root. Dwa działające serwery z jednym `ServerID` są odrzucane także przy `mysql`. Z AntiFake w panelu uruchom `install.py antifake`, zanim wymienisz pliki strony: bez nowej kolumny proces w tle zatrzymuje się i mówi dlaczego. Jego pierwszy przebieg czyta od nowa wszystkie konta (około 20 sekund przy 5000), a z nim zmieniają się w panelu liczby logowań i średnie. |
 | 7.23.0 | Maplista jest teraz domyślnie losowana: serwer, którego mapy mają iść w kolejności z `mapslist.txt`, potrzebuje wiersza `ShuffleMapList = off`. Pusty serwer nie zmienia już mapy na powitalną: usuń wiersze `WelcomeMaps` i `WelcomeAfterMinutes`, jeśli Twój `settings.ini` je ma. |
 | 7.24.0 | Nowa losowa kolejność map przychodzi przy każdym starcie serwera i co 24 godziny (`ShuffleMapList = hours`, `ShuffleHours = 24`). Jeśli ma się zmieniać po każdej całej rundzie listy, jak w 7.23.0, ustaw `ShuffleMapList = round`. Dawne wartości `0` i `1` działają jak `off` i `hours`. Strona potrzebuje dwóch nowych uprawnień: zrób krok 4 przed krokiem 5. |
+| 7.24.1 | Sama strona: z 7.24.0 zrób kroki 4 i 5, gry działają dalej. Krok 4 pozwala stronie usuwać rozpatrzone zgłoszenia biegów i map rok po odpowiedzi; bez niego zostają, a log strony mówi o tym raz na godzinę. |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

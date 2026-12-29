@@ -38,6 +38,7 @@ function guardWindow() {
   g.row.append(g.no, g.yes);
   g.dialog.append(g.icon, g.title, g.text, g.fields, g.captcha, g.error, g.row);
   document.body.append(g.dialog);
+  outsideClose(g.dialog, function () { g.dialog.close(); });
   return guardBox = g;
 }
 // the one widget of the window: drawn by the provider's script when it loads, or at once when it has loaded already
@@ -90,22 +91,14 @@ function guardConfirm(form, guard, opts) {
     }
     function no() { g.dialog.close(); }
     function key(e) { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); yes(); } }
-    // a click beside the window (on its backdrop) closes it; one inside it, also on its padding, does not
-    function outside(e) {
-      if (e.target !== g.dialog) return;
-      var r = g.dialog.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) g.dialog.close();
-    }
     g.yes.addEventListener('click', yes);
     g.no.addEventListener('click', no);
     g.dialog.addEventListener('keydown', key);
-    g.dialog.addEventListener('click', outside);
     g.dialog.addEventListener('close', function done() {
       g.dialog.removeEventListener('close', done);
       g.yes.removeEventListener('click', yes);
       g.no.removeEventListener('click', no);
       g.dialog.removeEventListener('keydown', key);
-      g.dialog.removeEventListener('click', outside);
       asked.forEach(function (field) { field.required = false; });
       mark.replaceWith(guard);
       if (answer && needs) {

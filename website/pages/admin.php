@@ -46,9 +46,11 @@ function page_login(): void
     if ($err !== '') {
         echo '<div class="note bad">' . h($err) . '</div>';
     }
+    // after a refusal the name stays, only the password is asked for again
+    $typed = post_str('name', 64);
     echo '<form method="post" class="form auth-form" action="' . h(url(['p' => 'login'])) . '">' . csrf_field()
-        . '<label>' . h(t('name')) . '<input name="name" autocomplete="username" required maxlength="64"></label>'
-        . '<label>' . h(t('password')) . '<input name="pass" type="password" autocomplete="current-password" required></label>'
+        . '<label>' . h(t('name')) . '<input name="name" autocomplete="username" required maxlength="64" value="' . h($typed) . '"></label>'
+        . '<label>' . h(t('password')) . '<input name="pass" type="password" autocomplete="current-password" required' . ($typed !== '' ? ' autofocus' : '') . '></label>'
         . captcha_widget('admin').'<button type="submit" class="primary">' . site_icon('unlock') . h(t('log_in')) . '</button></form></section>';
     if ($challenge=captcha_for('admin')) echo '<script defer src="'.h(CAPTCHA_PROVIDERS[$challenge['provider']][3]).'"></script>';
     page_foot();

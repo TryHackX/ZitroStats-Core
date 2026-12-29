@@ -42,6 +42,16 @@ check(str_contains($admin['run'], '[Climb] ReviewSource') && $admin['sent'] === 
 
 // ---------------- the reports, as a moderator ----------------
 moderation_site('moderator');
+// a mute of the chat alone is on the list of the blocked accounts too
+[$where, $args] = moderate_blocked_sql('m.');
+same(webchat_moderated(), str_contains($where, 'chat_until'), 'the blocked accounts: the chat is looked at where it is moderated');
+$blocked = static fn(): array => array_column(rows("SELECT m.id FROM zs_web_members m WHERE $where", $args), 'id');
+$were = $blocked();
+if (webchat_moderated()) {
+    q('UPDATE zs_web_members SET chat_until=? WHERE id=3', [time() + 600]);
+    same(3, (int) array_values(array_diff($blocked(), $were))[0], 'a member muted in the chat');
+    q('UPDATE zs_web_members SET chat_until=0 WHERE id=3');
+}
 $n = 20;
 $report = static function (string $words = 'the reported words') use (&$n): int {
     $n++;

@@ -134,7 +134,7 @@ function rotation_texts(): string
         .' data-ok="'.h(rot_label('Remove from rotation','Usuń z rotacji')).'" data-cancel="'.h(rot_label('Cancel','Anuluj')).'"'
         .' data-undo="'.h(rot_label('Restore (%d s)','Przywróć (%d s)')).'" data-removed="'.h(rot_label('Removed','Usunięto')).'"'
         .' data-restored="'.h(rot_label('Restored: the map stays in the rotation.','Przywrócono: mapa zostaje w rotacji.')).'"'
-        .' data-queued="'.h(rot_label('Queued','W kolejce')).'"'
+        .' data-queued="'.h(rot_label('Queued','W kolejce')).'" data-added="'.h(t('allmaps_rot_in')).'" data-refused-add="'.h(t('rot_refused_add')).'"'
         // after the undo window the removal waits for the answer of the game host
         .' data-pending="'.h(t('rot_wait_host')).'" data-unconfirmed="'.h(t('rot_unconfirmed')).'" data-refused="'.h(t('rot_refused')).'"'
         .' data-failed="'.h(rot_label('Not done: %s','Nie udało się: %s')).'"></span>';

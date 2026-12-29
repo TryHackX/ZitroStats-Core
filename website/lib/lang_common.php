@@ -12,6 +12,10 @@ return [
     'error' => ['Error', 'Błąd'],
     'not_found' => ['This page does not exist.', 'Nie ma takiej strony.'],
     'failed' => ['Something went wrong. The details are in the web server\'s log.', 'Coś poszło nie tak. Szczegóły są w logu serwera WWW.'],
+    // what the scripts say of a request that did not come back or found the session ended, and of a form with unsaved changes
+    'net_failed' => ['That did not work. Check your connection and try again.', 'Nie udało się. Sprawdź połączenie i spróbuj ponownie.'],
+    'signed_out' => ['Your session has ended. Sign in again.', 'Sesja wygasła. Zaloguj się ponownie.'],
+    'unsaved' => ['Unsaved changes', 'Niezapisane zmiany'],
     'no_tables_admin' => ['It writes them with [MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1.',
         'Zapisuje je przy [MySQL] Engine = mirror albo mysql / mysql-primary z WebsiteTables = 1.'],
     'no_run' => ['No such run.', 'Nie ma takiego runu.'],

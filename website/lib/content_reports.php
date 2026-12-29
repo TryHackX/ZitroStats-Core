@@ -351,6 +351,19 @@ function reports_gc(): void
     q("DELETE FROM zs_web_content_reports WHERE status='closed' AND handled_at>0 AND handled_at<? LIMIT 2000", [time() - CREP_KEEP_DAYS * 86400]);
 }
 
+// So do the answered reports of runs and of maps (lib/map_reports.php), with the hashes of who sent them. Until the rights of the
+// website are given again (install.py, 7.24.1) they stay, and the rest of the clean-up goes on
+function reports_answered_gc(): void
+{
+    foreach (['zs_web_run_reports', 'zs_web_map_reports'] as $table) {
+        try {
+            if (has_table($table)) q("DELETE FROM $table WHERE status<>'open' AND handled_at<? LIMIT 2000", [gmdate('Y-m-d H:i:s', time() - CREP_KEEP_DAYS * 86400)]);
+        } catch (Throwable $e) {
+            error_log('ZitroStats website: old reports: ' . $e->getMessage());
+        }
+    }
+}
+
 // ---------------- Moderation -> Reports of content ----------------
 
 // rows of a list of the moderation (pages/moderate.php too)

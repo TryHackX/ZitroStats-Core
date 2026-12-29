@@ -480,6 +480,9 @@ function profile_move_form(array $user, bool $open, string $actionUrl, string $c
     $mine = [];
     foreach ($user['profiles'] as $p) if (empty($p['linked'])) $mine[(int) $p['server_id']] ??= (string) $p['name'];
     $here = all_servers_view() || !isset($servers[server_id()]) ? 0 : server_id();
+    // after a refusal of this form its server and its account stay chosen
+    $again = post_str('action', 16) === 'move';
+    if ($again && isset($mine[(int) post_str('link_sid', 10)])) $here = (int) post_str('link_sid', 10);
     $options = '';
     foreach ($servers as $sid => $srv) {
         if (!isset($mine[(int) $sid])) continue;
@@ -491,7 +494,7 @@ function profile_move_form(array $user, bool $open, string $actionUrl, string $c
         $html .= '<form method="post" class="form account-link-form" action="' . $actionUrl . '" data-title="' . h(t('acc_move_title')) . '" data-confirm="'
             . h(t('acc_move_q')) . '">' . $csrf . '<input type="hidden" name="action" value="move">'
             . '<div class="account-link-fields"><label>' . h(t('acc_move_server')) . '<select name="link_sid" required>' . $options . '</select></label>'
-            . '<label>' . h(t('acc_link_profile')) . '<input name="link_profile" required maxlength="64" autocomplete="off" spellcheck="false"></label>'
+            . '<label>' . h(t('acc_link_profile')) . '<input name="link_profile" required maxlength="64" autocomplete="off" spellcheck="false" value="' . h($again ? post_str('link_profile', 64) : '') . '"></label>'
             . '<label>' . h(t('acc_link_pass')) . '<input type="password" name="link_pass" required maxlength="128" autocomplete="off"></label></div>'
             . '<div class="account-link-go">' . captcha_widget('player', true)
             . '<button class="primary" type="submit">' . site_icon('link') . h(t('acc_move_btn')) . '</button></div></form>';

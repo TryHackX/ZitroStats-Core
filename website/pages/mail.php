@@ -249,6 +249,7 @@ function mail_ago(int $seconds): string
 function admin_mail(): void
 {
     $target = ['p' => 'admin', 'a' => 'mail'];
+    $typed = null;      // the settings of a form that was refused: they stay in its fields
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $action = post_str('action', 8);
         if (!csrf_ok()) {
@@ -257,14 +258,16 @@ function admin_mail(): void
         }
         try {
             if ($action === 'save') {
-                // where the codes of the game go: the password again, as for the protection of the logins
-                if (($why = admin_reauth(true)) !== '') throw new InvalidArgumentException($why);
                 $cats = array_values(array_filter((array) ($_POST['cats'] ?? []), 'is_string'));
-                mail_save(['enabled' => post_str('enabled', 1) === '1', 'transport' => post_str('transport', 8), 'from_address' => post_str('from_address', 190),
+                $typed = ['enabled' => post_str('enabled', 1) === '1', 'transport' => post_str('transport', 8), 'from_address' => post_str('from_address', 190),
                     'from_name' => post_str('from_name', 120), 'reply_to' => post_str('reply_to', 190), 'lang' => post_str('lang', 2),
                     'site_url' => post_str('site_url', 200), 'smtp_host' => post_str('smtp_host', 253), 'smtp_port' => post_str('smtp_port', 5),
                     'smtp_secure' => post_str('smtp_secure', 4), 'smtp_user' => post_str('smtp_user', 190), 'cats' => $cats,
-                    'member_day' => post_str('member_day', 4), 'gap_minutes' => post_str('gap_minutes', 5), 'keep_days' => post_str('keep_days', 4)]);
+                    'member_day' => post_str('member_day', 4), 'gap_minutes' => post_str('gap_minutes', 5), 'keep_days' => post_str('keep_days', 4)];
+                // where the codes of the game go: the password again, as for the protection of the logins
+                if (($why = admin_reauth(true)) !== '') throw new InvalidArgumentException($why);
+                mail_save($typed);
+                $typed = null;
                 flash('ok', t('mail_adm_saved'));
             } elseif ($action === 'test') {
                 $to = trim(post_str('to', 190));
@@ -282,7 +285,7 @@ function admin_mail(): void
             error_log('ZitroStats website: Admin -> Mail: ' . $e->getMessage());
             flash('bad', t('failed'));
         }
-        redirect(url($target) . ($action === 'save' ? '#mail-settings' : ''));
+        if ($typed === null) redirect(url($target) . ($action === 'save' ? '#mail-settings' : ''));
     }
     page_head(t('mail_admin_title'), 'admin');
     admin_tabs('mail');
@@ -314,12 +317,13 @@ function admin_mail(): void
     $missing = '';
     if (!mail_address_ok(mail_from())) $missing .= '<p class="note warn mail-note">' . site_icon('warn') . '<span>' . h(t('mail_adm_no_from')) . '</span></p>';
     if (mail_site_url() === '') $missing .= '<p class="note warn mail-note">' . site_icon('warn') . '<span>' . h(t('mail_adm_no_site')) . '</span></p>';
+    if ($s['transport'] === 'smtp' && $s['smtp_host'] === '') $missing .= '<p class="note warn mail-note">' . site_icon('warn') . '<span>' . h(t('mail_adm_no_host')) . '</span></p>';
     echo '<section class="card"><h2>' . site_icon('clock') . ' ' . h(t('mail_adm_status')) . '</h2>'
         . '<p class="note mail-note ' . $state[0] . '">' . site_icon($state[0] === 'ok' ? 'check' : 'warn') . '<span>' . h($state[1]) . '</span></p>' . $missing
         . stat_tiles($tiles)
         . '<form method="post" class="form inline-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="run">'
         . '<button type="submit" class="btn">' . site_icon('send') . h(t('mail_adm_run')) . '</button></form></section>';
-    mail_admin_settings($s, $target);
+    mail_admin_settings($s, $target, $typed);
     // a test e-mail
     echo '<section class="card"><h2>' . site_icon('send') . ' ' . h(t('mail_adm_test')) . '</h2><p class="dim">' . h(t('mail_adm_test_help')) . '</p>'
         . '<form method="post" class="form mail-test-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="test">'
@@ -347,14 +351,16 @@ function mail_admin_run(): void
     }
 }
 
-function mail_admin_settings(array $s, array $target): void
+// $typed: the values of a form that was refused, shown again as they were typed
+function mail_admin_settings(array $s, array $target, ?array $typed): void
 {
+    if ($typed !== null) $s = array_intersect_key($typed, array_flip(['from_address', 'reply_to', 'site_url', 'smtp_host'])) + mail_clean($typed);
     $siteUrl = mail_site_url_auto();
     $fromDefault = mail_from_default($s['site_url'] !== '' ? $s['site_url'] : $siteUrl);
     if ($fromDefault === '') $fromDefault = '-';
     $opt = static fn(string $v, string $cur, string $label): string => '<option value="' . h($v) . '"' . ($v === $cur ? ' selected' : '') . '>' . h($label) . '</option>';
     echo '<section class="card settings-card" id="mail-settings"><h2>' . site_icon('settings') . ' ' . h(t('mail_adm_settings')) . '</h2>'
-        . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="save">'
+        . '<form method="post" class="form settings-form" action="' . h(url($target)) . '"' . ($typed !== null ? ' data-unsaved' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="save">'
         . '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($s['enabled'] ? ' checked' : '') . '> ' . h(t('mail_adm_enabled')) . '</label>'
         . '<div class="limit-grid roomy">'
         . '<label>' . h(t('mail_adm_from')) . '<input type="email" name="from_address" maxlength="190" value="' . h($s['from_address']) . '" placeholder="' . h($fromDefault) . '"><small>' . h(t('mail_adm_from_help', $fromDefault)) . '</small></label>'

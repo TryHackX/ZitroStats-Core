@@ -39,7 +39,7 @@ WEB_RIGHTS = {
     'zs_web_login_limits':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_login_events':'SELECT,INSERT,DELETE',
     'zs_web_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_run_plays':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_run_totals':'SELECT,INSERT,UPDATE', 'zs_web_report_senders':'SELECT,INSERT,UPDATE',
-    'zs_web_run_reports':'SELECT,INSERT,UPDATE', 'zs_web_map_reports':'SELECT,INSERT,UPDATE',
+    'zs_web_run_reports':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_map_reports':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
     'zs_web_moderation_log':'SELECT,INSERT,UPDATE,DELETE',

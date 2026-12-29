@@ -45,6 +45,12 @@ function page_community(): void
                 throw new CommunityRefusal(503, t('failed'));
             }
             $out = ['job'=>$job, 'message'=>t('rot_added', $name)];
+        } elseif ($op === 'rotation_state') {
+            // what the game host made of it: the page of the moderator who added the map asks with the number it got
+            if (!rotation_can_add()) throw new CommunityRefusal(403, t('mod_denied'));
+            $dir = rotation_dir(server_id());
+            $state = $dir ? rotation_job_state($dir, post_str('job', 32)) : ['status'=>'gone'];
+            $out = ['status'=>$state['status'], 'message'=>map_check_error_text((string) ($state['message'] ?? ''))];
         } elseif ($op === 'fav' || $op === 'unfav') {
             $r = community_fav(server_id(), post_str('map', 120), $op === 'fav');
             // the number only where the pages show it

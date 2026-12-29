@@ -484,6 +484,36 @@ class TeleEditor(unittest.TestCase):
                 self.assertIn(WORDS['w_loop'] % ('A', 'B'), editor.page.locator('.tele-checks').text_content())
                 self.assertTrue(editor.button(SAVE).is_enabled())
 
+    def test_the_keys_go_on_working(self):
+        """A key held down is one step of undo and the focus stays in the list, also when its button went; an exit inside another
+        object is dragged while its tunnel is chosen; a step back that takes the other end of a tunnel away leaves no error."""
+        site = Website()
+        site.add('draft', tunnel(100, 'A'), tunnel(300, 'B'))
+        editor = self.editor(site)
+        editor.load(1)
+        where = 'v.teleEditor.set.tunnels.map(t => [t.in.x, t.out.x])'
+        focused = '() => document.activeElement.closest(".tele-item, .tele-panel").className.split(" ")[0]'
+        editor.page.locator('.tele-item').first.click()
+        editor.viewer('v.canvas.focus()')
+        for _ in range(6):
+            editor.page.keyboard.press('ArrowRight')
+        self.assertEqual(editor.viewer(where), [[106, 300], [300, 500]])
+        editor.page.locator('.tele-item').first.focus()
+        editor.page.keyboard.press('Control+z')
+        self.assertEqual(editor.viewer(where), [[100, 300], [300, 500]], 'one step for all six')
+        self.assertEqual(editor.page.evaluate(focused), 'tele-item')
+        editor.drag((300, 0), (340, 60))
+        (a, out), b = editor.viewer(where)
+        self.assertEqual((a, b), (100, [300, 500]))
+        self.assertAlmostEqual(out, 340, delta=2)
+        editor.undo()
+        before = len(editor.names())
+        editor.add('pad')
+        editor.page.locator('.tele-item').last.focus()
+        editor.page.keyboard.press('Control+z')
+        self.assertEqual(len(editor.names()), before)
+        self.assertIn(editor.page.evaluate(focused), ('tele-item', 'card'), 'not lost with the button')
+
     def test_a_corner_near_an_edge_of_the_map(self):
         """The magnet puts a dragged corner on the corner or the edge it came near; Alt and the button leave it under the pointer."""
         editor = self.editor()

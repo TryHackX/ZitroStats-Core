@@ -1,4 +1,4 @@
-# ZitroStats 7.24.0 installation and upgrade guide
+# ZitroStats 7.24.1 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -320,6 +320,7 @@ Go through every row that names a version newer than the one you have now.
 | 7.21.0 | On Linux only the account of the game reads the files of the statistics: check that your backup program runs under it or as root. Two running servers with one `ServerID` are refused with `mysql` too. With AntiFake in the panel run `install.py antifake` before you replace the files of the website: without the new column the worker stops and says so. Its first pass reads every account again (about 20 seconds for 5000), and logins and averages in the panel change with it. |
 | 7.23.0 | The maps list is shuffled by default now: a server whose maps must keep the order of `mapslist.txt` needs the line `ShuffleMapList = off`. The empty server no longer changes to a map of its own: delete the lines `WelcomeMaps` and `WelcomeAfterMinutes` when your `settings.ini` has them. |
 | 7.24.0 | A new random order comes at every start of the server and every 24 hours (`ShuffleMapList = hours`, `ShuffleHours = 24`). For another one after every round of the list, as in 7.23.0, set `ShuffleMapList = round`. The old values `0` and `1` read as `off` and `hours`. The website needs two rights more: do step 4 before step 5. |
+| 7.24.1 | The website alone: from 7.24.0 do steps 4 and 5, the games go on. The step 4 lets the website delete answered reports of runs and maps a year after the answer; without it they stay and the log of the website says so once an hour. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 

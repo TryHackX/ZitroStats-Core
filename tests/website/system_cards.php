@@ -13,7 +13,15 @@ date_default_timezone_set('Europe/Warsaw');
 $db = db();
 $db->exec('ALTER TABLE zs_climb_runs ADD COLUMN replay INTEGER DEFAULT 0');
 foreach (['run' => 'run_id INTEGER', 'map' => 'map_name TEXT'] as $kind => $of) {
-    $db->exec("CREATE TABLE zs_web_{$kind}_reports (id INTEGER PRIMARY KEY, server_id INTEGER, $of, created TEXT, status TEXT)");
+    $db->exec("CREATE TABLE zs_web_{$kind}_reports (id INTEGER PRIMARY KEY, server_id INTEGER, $of, created TEXT, status TEXT, handled_at TEXT)");
+}
+// the hourly clean-up (lib/community.php): an answered report goes a year after its answer, one that waits never
+foreach (['run', 'map'] as $kind) {
+    $db->exec("INSERT INTO zs_web_{$kind}_reports (id, server_id, status, handled_at) VALUES (1, 1, 'open', NULL), (2, 1, 'resolved', '2020-01-01 00:00:00'),
+        (3, 1, 'dismissed', '2020-01-01 00:00:00'), (4, 1, 'resolved', '" . gmdate('Y-m-d H:i:s', time() - 86400) . "')");
+    reports_answered_gc();
+    same(['1', '4'], array_map('strval', array_column(rows("SELECT id FROM zs_web_{$kind}_reports ORDER BY id"), 'id')), "the old reports of a $kind");
+    $db->exec("DELETE FROM zs_web_{$kind}_reports");
 }
 $db->exec('CREATE TABLE zs_fight_state (server_id INTEGER, enabled INTEGER, fights INTEGER, bytes INTEGER, oldest_at TEXT, newest_at TEXT, lost INTEGER, keep_days INTEGER, limit_mb INTEGER)');
 

@@ -59,6 +59,12 @@ function af_set_undo_form(array $servers, string $name): array
         'notice' => $changes || $errors ? '' : t('gs_nothing')];
 }
 
+// the mark of a form drawn again by a review or a refusal: the typed values stand in its fields, not saved (assets/app.js)
+function af_set_unsaved(array $form): string
+{
+    return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (!empty($form['changes']) || !empty($form['errors'])) ? ' data-unsaved' : '';
+}
+
 // one key of a form, in the markup of "Game settings" (the filter of panel.js finds .gs-key by data-gs-text)
 function af_set_row(string $name, string $value, array $o = []): string
 {
@@ -130,7 +136,7 @@ function af_set_card_shared(array $st, array $servers, array $shared, array $for
     $longer = af_set_archive_longer($shared);
     if ($longer !== null) echo '<p class="note info">' . h(t('af_set_archive_longer', $longer[0], $longer[1])) . '</p>';
     $arch = af_archive_on();
-    echo '<form method="post" class="gs-form" action="' . h(af_url('afsettings') . '#af-shared') . '" novalidate>' . csrf_field() . '<input type="hidden" name="part" value="shared">'
+    echo '<form method="post" class="gs-form" action="' . h(af_url('afsettings') . '#af-shared') . '" novalidate' . af_set_unsaved($form) . '>' . csrf_field() . '<input type="hidden" name="part" value="shared">'
         . ($form && !empty($form['all']) ? '<input type="hidden" name="all" value="1">' : '') . '<fieldset class="gs-fields"' . ($block ? ' disabled' : '') . '>';
     if (($form['notice'] ?? '') !== '') echo '<p class="note bad" role="alert">' . h($form['notice']) . '</p>';
     af_set_errors($errors);
@@ -234,7 +240,7 @@ function af_set_card_server(array $servers, array $form): void
             . ' <span class="dim small">' . h(t('op_refresh_note')) . '</span></p>';
     }
     $first = reset($targets);
-    echo '<form method="post" class="gs-form" action="' . h(af_url('afsettings', $srv > 0 ? ['srv' => $srv] : []) . '#af-server') . '" novalidate>' . csrf_field()
+    echo '<form method="post" class="gs-form" action="' . h(af_url('afsettings', $srv > 0 ? ['srv' => $srv] : []) . '#af-server') . '" novalidate' . af_set_unsaved($form) . '>' . csrf_field()
         . '<input type="hidden" name="part" value="server"><input type="hidden" name="srv" value="' . $srv . '">';
     foreach ($targets as $id => $s) echo '<input type="hidden" name="h[' . (int) $id . ']" value="' . h($s['hash']) . '">';
     echo '<fieldset class="gs-fields"' . ($open ? ' disabled' : '') . '>';

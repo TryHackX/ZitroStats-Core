@@ -106,9 +106,11 @@ function page_account(): void
         echo '<section class="card auth-card"><h2>'.site_icon('account').h(t('game_account')).'</h2><p class="auth-hint">'.
             h(t('game_password_hint')).'</p>'.
             '<form method="post" class="form auth-form" action="'.$actionUrl.'">'.$csrf.'<input type="hidden" name="action" value="password">';
+        // after a refusal the name stays, only the password is asked for again
+        $typed = post_str('action',16) === 'password' ? post_str('account',64) : '';
         echo '<label>'.h(t('game_login_name')).
-            '<input required name="account" autocomplete="username" maxlength="64"></label><label>'.h(t('password')).
-            '<input required type="password" name="password" autocomplete="current-password" maxlength="128"></label>'.
+            '<input required name="account" autocomplete="username" maxlength="64" value="'.h($typed).'"></label><label>'.h(t('password')).
+            '<input required type="password" name="password" autocomplete="current-password" maxlength="128"'.($typed !== '' ? ' autofocus' : '').'></label>'.
             captcha_widget('player').'<button class="primary" type="submit">'.site_icon('unlock').h(t('log_in')).'</button>';
         if ($steamBase !== null) {
             echo '<p class="auth-or"><span>'.h(t('auth_or')).'</span></p>'.

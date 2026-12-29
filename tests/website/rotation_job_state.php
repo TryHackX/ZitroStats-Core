@@ -49,7 +49,11 @@ try {
 $js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/assets/app.js'));
 $countdown = substr($js, (int) strpos($js, 'function countdown(form, button, answer)'), 4000);
 check(str_contains($countdown, "clearInterval(timer);\n      settle();"), 'the end of the countdown waits for the game host');
-check(str_contains($countdown, "address.searchParams.set('job', answer.job)") && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');
+check(str_contains($countdown, 'follow(form, answer.job, function (status, words) {') && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');
+// the panel is asked with a link, the page of the members with a form (a moderator who added a map)
+$follow = substr($js, (int) strpos($js, 'function follow(form, job, tell)'), 1500);
+check(str_contains($follow, "address.searchParams.set('job', job)") && str_contains($follow, "options.body.set('op', 'rotation_state')"), 'both ways of asking');
+check(str_contains((string) file_get_contents(__DIR__ . '/../../website/pages/community.php'), "\$op === 'rotation_state'"), 'the page of the members answers it');
 check(substr_count($countdown, 'rotation-done') === 1 && strpos($countdown, 'rotation-done') > strpos($countdown, "if (status === 'ok') {"),
     '"Removed" only after the answer ok');
 check(str_contains($countdown, 'T.unconfirmed') && str_contains($countdown, "status === 'gone'"), 'no answer: unconfirmed; cancelled: the button again');

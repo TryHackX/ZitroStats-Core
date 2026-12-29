@@ -120,6 +120,7 @@ return [
     'mod_unflag' => ['Remove the flag', 'Zdejmij oznaczenie'],
     'mod_unblock_rate' => ['Unblock rating', 'Odblokuj ocenianie'],
     'mod_unblock_fav' => ['Unblock favourites', 'Odblokuj ulubione'],
+    'mod_unblock_chat' => ['Unmute the chat', 'Zdejmij wyciszenie czatu'],
     'mod_confirm_block' => ['Block this account?', 'Zablokować to konto?'],
     'mod_block' => ['Block', 'Blokada'],
     'mod_block_what' => ['What', 'Co'],

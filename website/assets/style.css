@@ -1863,6 +1863,11 @@ td.map-score .rating-wrap.compact { position:relative; }
 .webchat-to-game input { margin:0; width:auto; accent-color:var(--accent); }
 .webchat-count { margin-inline-start:auto; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .webchat-count.bad { color:var(--bad); font-weight:600; }
+/* the letters of a field with a limit, and the mark of a form with something not saved (assets/app.js) */
+.text-count { display:block; margin:0; color:var(--dim); font-size:.875rem; font-weight:400; font-variant-numeric:tabular-nums; text-align:end; }
+.text-count:empty, .unsaved-note:empty { display:none; }
+.text-count.bad { color:var(--bad); font-weight:600; }
+.unsaved-note { margin-inline-start:.6rem; color:var(--warn); font-size:.9rem; font-weight:600; }
 .webchat-preview { margin:0; padding:.35rem .5rem; list-style:none; border:1px dashed var(--line); border-radius:6px;
   background:color-mix(in srgb, var(--line) 22%, transparent); color:var(--dim); max-height:7.5rem; overflow:auto;
   font:.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -2778,6 +2783,7 @@ td.map-record-at .mode { margin-inline-start: .3rem; }
    stays in sight while the rest scrolls */
 .tele-panel { container: tele / inline-size; margin: 0; padding: .75rem; display: flex; flex-direction: column; gap: .5rem; max-height: calc(100vh - 2rem);
   overflow: auto; overscroll-behavior: contain; }
+.tele-panel:focus { outline: none; }
 .tele-panel h2 { margin: 0; font-size: 1.05rem; }
 .tele-panel h3 { margin: .2rem 0 0; font-size: .95rem; }
 .tele-top { position: sticky; top: -.75rem; z-index: 3; margin: -.75rem -.75rem 0; padding: .65rem .75rem .5rem; background: var(--card);

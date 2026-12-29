@@ -492,7 +492,7 @@ function social_script_data(): array
         'pm_unread', 'pm_seen', 'pm_new_below', 'pm_undo', 'pm_undo_n', 'soc_out', 'soc_other', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
         'snd_test_unsupported', 'snd_test_missing',
         'crep_title_comment', 'crep_title_message', 'crep_why', 'crep_text', 'crep_text_ph', 'crep_seen_comment', 'crep_seen_message', 'crep_send', 'crep_pick',
-        'crep_say_why');
+        'crep_say_why', 'cmt_drop_q', 'ml_discard', 'ml_keep_editing');
     foreach (CREP_CATEGORIES as $c) array_push($keys, 'crep_cat_' . $c, 'crep_cat_' . $c . '_help');
     foreach (['recent', 'smileys', 'people', 'animals', 'food', 'travel', 'activities', 'objects', 'symbols', 'flags'] as $g) $keys[] = 'rt_emoji_g_' . $g;
     for ($i = 0; $i <= 5; $i++) $keys[] = 'rt_tone_' . $i;

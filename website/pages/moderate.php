@@ -106,11 +106,11 @@ function moderate_free_note(): string
 
 // ---------------- changes ----------------
 
-// The accounts blocked or muted now: [SQL condition, its arguments] (also from comments and messages)
+// The accounts blocked or muted now: [SQL condition, its arguments] (also from comments, messages and the chat)
 function moderate_blocked_sql(string $alias): array
 {
     $now = time();
-    $cols = array_merge(['rate_until', 'fav_until', 'hold_until'], talk_ready() ? ['comment_until', 'pm_until'] : []);
+    $cols = array_merge(['rate_until', 'fav_until', 'hold_until'], talk_ready() ? ['comment_until', 'pm_until'] : [], webchat_moderated() ? ['chat_until'] : []);
     return ['(' . implode(' OR ', array_map(static fn(string $c): string => $alias . $c . '>?', $cols)) . ')', array_fill(0, count($cols), $now)];
 }
 
@@ -760,15 +760,16 @@ function moderate_accounts(string $which): void
 {
     [$where, $args] = $which === 'flagged' ? ['m.flagged_at>0', []] : moderate_blocked_sql('m.');
     $talk = talk_ready();
+    $chat = webchat_moderated();
     $total = (int) val("SELECT COUNT(*) FROM zs_web_members m WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     $items = $total ? rows("SELECT m.id AS mid, m.display, m.role, m.flagged_at, m.hold_until, m.rate_until, m.rate_by, m.fav_until, m.fav_by,
-        " . ($talk ? 'm.comment_until, m.comment_by, m.pm_until, m.pm_by,' : '') . "
+        " . ($talk ? 'm.comment_until, m.comment_by, m.pm_until, m.pm_by,' : '') . ($chat ? 'm.chat_until, m.chat_by,' : '') . "
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='counted') AS counted,
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='held') AS held,
         (SELECT COUNT(*) FROM zs_web_member_ratings r WHERE r.owner=m.owner AND r.state='hidden') AS hidden
         FROM zs_web_members m WHERE $where ORDER BY " . ($which === 'flagged' ? 'm.flagged_at'
-            : 'GREATEST(m.rate_until, m.fav_until, m.hold_until' . ($talk ? ', m.comment_until, m.pm_until' : '') . ')') . ' DESC LIMIT ?, ?',
+            : 'GREATEST(m.rate_until, m.fav_until, m.hold_until' . ($talk ? ', m.comment_until, m.pm_until' : '') . ($chat ? ', m.chat_until' : '') . ')') . ' DESC LIMIT ?, ?',
         array_merge($args, [$off, $per])) : [];
     echo '<section class="card"><h2>' . h(t($which === 'flagged' ? 'mod_tab_flagged' : 'mod_tab_blocks')) . '</h2>';
     if (!$items) {
@@ -870,6 +871,9 @@ function moderate_member(array $actor): void
                 echo $form('unblock', t('mod_unblock_' . $w), 'unlock', '', '<input type="hidden" name="what" value="' . $w . '">');
             }
         }
+        // a mute of the chat has rules of its own (webchat_mute): moderators lift it while they may block, never an admin's
+        if (webchat_moderated() && (int) ($m['chat_until'] ?? 0) > time()
+            && ($actor[0] === 'admin' || (community_set('mod_block') && ($m['chat_by'] ?? '') !== 'admin'))) echo $form('chat_unmute', t('mod_unblock_chat'), 'unlock');
         echo '</div>';
         $s = community_settings();
         if ($actor[0] === 'admin' || $s['mod_block']) {

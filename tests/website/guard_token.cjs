@@ -56,7 +56,7 @@ async function sent(provider, written) {
   const api = { render: widget => { for (const name of written) { const e = new Element('textarea', { name }); e.value = 'answer in ' + name; widget.append(e); } } };
   const window = { turnstile: api, hcaptcha: api, grecaptcha: api };
   const context = vm.createContext({ window, document: { body, createElement: tag => new Element(tag), createComment: () => new Element(), querySelectorAll: () => [] },
-    captchaLook() {}, loadCaptcha() {}, HTMLInputElement: Element, HTMLDialogElement: Element });
+    captchaLook() {}, loadCaptcha() {}, outsideClose() {}, HTMLInputElement: Element, HTMLDialogElement: Element });
   vm.runInContext(functions, context);
   context.guardTemplate = template;
   const answered = context.guardConfirm(form, guard, {});

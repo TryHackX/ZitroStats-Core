@@ -82,6 +82,16 @@ check(mail_site_url() === 'https://www.stats.example.com/zs/' && mail_from() ===
 mail_save(['from_address' => 'mail@example.com', 'from_name' => 'Zażółć Stats', 'lang' => 'pl']);
 check(mail_from() === 'mail@example.com' && mail_lang() === 'pl', 'Admin -> Mail overrides config.php');
 check(!str_contains($GLOBALS['files']['mail.json'], 'smtp_pass'), 'the SMTP password is never written to the data folder');
+// a value that is none of its kind: refused with its words, the good one saved before stays
+foreach (['from_address' => 'mail@', 'reply_to' => 'nobody', 'site_url' => 'https://example.com/index.php?p=home', 'smtp_host' => 'mail.example.com:587'] as $k => $typed) {
+    try {
+        mail_save([$k => $typed] + ['from_address' => 'other@example.com']);
+        $why = '';
+    } catch (InvalidArgumentException $e) {
+        $why = $e->getMessage();
+    }
+    check(str_contains($why, $typed) && mail_from() === 'mail@example.com', "$k refused: $why");
+}
 
 // ---- the kinds of the notifications
 foreach (['pm' => 'pm', 'fr_request' => 'friends', 'cmt_reply' => 'comments', 'req_done' => 'requests', 'run_no' => 'runs', 'fw_record' => 'follows',

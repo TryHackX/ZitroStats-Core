@@ -187,7 +187,8 @@ function page_allmaps(): void
         echo '<div class="ml-bulk" data-ml-bulk="' . h(url(['s' => $sid, 'p' => 'lists', 'op' => 'many', 'back' => community_here()])) . '" data-ml-server="' . (int) $sid
             . '" data-ml-max="' . $most . '" data-count-text="' . h(t('ml_selected_n', '%s')) . '" data-title-text="' . h(t('ml_many_title', '%s'))
             . '" data-go-text="' . h(t('ml_many_go', '%s')) . '" data-max-text="' . h(t('ml_full_items', fmt_num($most)))
-            . '" data-open-text="' . h(t('ml_many_open')) . '" data-close-text="' . h(t('ml_close')) . '"'
+            . '" data-open-text="' . h(t('ml_many_open')) . '" data-close-text="' . h(t('ml_close')) . '" data-end-title="' . h(t('ml_select_leave'))
+            . '" data-end-q="' . h(t('ml_select_leave_q', '%s')) . '" data-end-ok="' . h(t('ml_select_drop')) . '" data-end-keep="' . h(t('ml_select_go_on')) . '"'
             . ($every ? ' data-ml-all="' . h(json_encode($every, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '"' : '') . ' hidden>'
             . '<span class="ml-bulk-count" data-ml-count aria-live="polite"></span>'
             . '<span class="ml-bulk-tools"><button type="button" class="btn small" data-ml-page>' . site_icon('check') . h(t('ml_select_page')) . '</button>'

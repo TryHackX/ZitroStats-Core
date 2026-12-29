@@ -200,6 +200,7 @@ function community_gc(): void
             messages_gc();
             reports_gc();
         }
+        reports_answered_gc();
         // who sent the maps of the approved packages (lib/uploads.php). It reads every review and map file: after the page
         // went to the visitor
         if (social_ready('credits')) {
