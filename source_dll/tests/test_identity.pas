@@ -25,6 +25,11 @@ type
     Changes: LongInt;
     Returned: LongInt;
     RefuseJobs: Boolean;   { the service queue is full }
+    { 7.26.0: the rows for the website (/stolen, the places of the accounts), what the admins heard, the merges }
+    Sqls: TStringList;
+    FailSql: Boolean;
+    Admins: TStringList;
+    Joined, Big: AnsiString;
     constructor Create;
     destructor Destroy; override;
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt); override;
@@ -35,13 +40,26 @@ type
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); override;
     function SubmitJob(const Job: TServiceJob): Boolean; override;
     procedure SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt); override;
+    procedure TellAdmins(const Text: AnsiString); override;
+    procedure BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt); override;
+    procedure AccountsJoined(FromId, IntoId: LongInt); override;
   end;
 
   { the shared accounts without a database: they answer what the profile holds, or fail with Why }
   TTestDirectory = class(TAccountDirectory)
   public
     Why: AnsiString;
+    { 7.26.0: the computers somebody logged in on, "HWID|network" a line; what OnComputer answers for one of them }
+    Computers: AnsiString;
+    There, Shared: LongInt;
     function Resolve(const P: TPlayerProfile): TAccountAuth; override;
+    function Change(const P: TPlayerProfile; const Expected: TAccountAuth; const Hash, Salt: AnsiString;
+      Iterations: LongInt; const Email: AnsiString; Administrator: Boolean = False): Boolean; override;
+    procedure NoteComputer(const P: TPlayerProfile; const Hwid, Net: AnsiString); override;
+    procedure ForgetComputer(const Hwid: AnsiString); override;
+    function OnComputer(const Hwid, Net: AnsiString; out Id: Int64): LongInt; override;
+    procedure Adopt(const P: TPlayerProfile; Id: Int64); override;
+    procedure Merged(ProfileId: LongInt; const Born: TDateTime); override;
   end;
 
   TDirectoryManager = class(TIdentityManager)
@@ -61,6 +79,41 @@ begin
     Result.Email := P.Email;
 end;
 
+function TTestDirectory.Change(const P: TPlayerProfile; const Expected: TAccountAuth; const Hash, Salt: AnsiString;
+  Iterations: LongInt; const Email: AnsiString; Administrator: Boolean): Boolean;
+begin
+  Result := Why = '';
+end;
+
+procedure TTestDirectory.NoteComputer(const P: TPlayerProfile; const Hwid, Net: AnsiString);
+begin
+  Computers := Computers + Hwid + '|' + Net + #10;
+end;
+
+procedure TTestDirectory.ForgetComputer(const Hwid: AnsiString);
+begin
+  Computers := '';
+end;
+
+function TTestDirectory.OnComputer(const Hwid, Net: AnsiString; out Id: Int64): LongInt;
+begin
+  Result := -1;
+  Id := 0;
+  if Pos(Hwid + '|' + Net + #10, Computers) > 0 then
+  begin
+    Result := There;
+    Id := Shared;
+  end;
+end;
+
+procedure TTestDirectory.Adopt(const P: TPlayerProfile; Id: Int64);
+begin
+end;
+
+procedure TTestDirectory.Merged(ProfileId: LongInt; const Born: TDateTime);
+begin
+end;
+
 procedure TDirectoryManager.Use(Directory: TAccountDirectory);
 begin
   FDirectory := Directory;
@@ -73,6 +126,8 @@ begin
   Audits := TStringList.Create;
   Console := TStringList.Create;
   MailLog := TStringList.Create;
+  Sqls := TStringList.Create;
+  Admins := TStringList.Create;
 end;
 
 destructor TTestHost.Destroy;
@@ -81,6 +136,8 @@ begin
   Audits.Free;
   Console.Free;
   MailLog.Free;
+  Sqls.Free;
+  Admins.Free;
   inherited Destroy;
 end;
 
@@ -126,6 +183,21 @@ end;
 procedure TTestHost.SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt);
 begin
   Inc(Changes);
+end;
+
+procedure TTestHost.TellAdmins(const Text: AnsiString);
+begin
+  Admins.Add(Text);
+end;
+
+procedure TTestHost.BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt);
+begin
+  Big := Big + IntToStr(Slot) + ':' + Text + ';';
+end;
+
+procedure TTestHost.AccountsJoined(FromId, IntoId: LongInt);
+begin
+  Joined := IntToStr(FromId) + '>' + IntToStr(IntoId);
 end;
 
 var
@@ -188,6 +260,12 @@ begin
         R.Ok := MailOk;
         Host.LastMail := J.Body;
         Host.MailLog.Add(J.MailKind + '|' + J.MailTo + '|' + J.MailData);
+      end;
+      if J.Kind = svSql then
+      begin
+        R.Ok := not Host.FailSql;
+        for k := 0 to High(J.Sqls) do
+          Host.Sqls.Add(J.Sqls[k]);
       end;
     end;
     Id.HandleServiceResult(R);
@@ -264,6 +342,19 @@ begin
   DB.Profiles[Idx]^.TrustedDevices[n].HWID := Hwid;
   DB.Profiles[Idx]^.TrustedDevices[n].Expire := LocalToUtc(T) - 1;
   DB.EndIdentityChange(Idx);
+end;
+
+{ the computers the account trusts now; the ones it only knows have no date }
+function Trusted(ProfileId: LongInt): LongInt;
+var
+  P: PPlayerProfile;
+  k: LongInt;
+begin
+  Result := 0;
+  P := DB.Profiles[DB.IndexOfId(ProfileId)];
+  for k := 0 to High(P^.TrustedDevices) do
+    if P^.TrustedDevices[k].Expire >= LocalToUtc(T) then
+      Inc(Result);
 end;
 
 { what the climb of a session leaves on its account: the attempts (also on the map) and the seconds }
@@ -649,10 +740,6 @@ begin
   Host.Jobs := nil;
   Cmd(5, '/login Ada adapass22');
   Check('/login with a name: no password is tried', (Length(Host.Jobs) = 0) and Said(5, 'no name') and Said(5, '/forgotpass'));
-  Host.Messages.Clear;
-  Cmd(5, Format('/login #%d adapass22', [AdaId]));
-  Check('nor with the number of an account of another computer', (Length(Host.Jobs) = 0) and
-    Said(5, 'no account with a password of this computer'));
   Cmd(5, '/login adapass22');
   Check('nor on a computer without such an account', (Length(Host.Jobs) = 0) and Said(5, 'No account of this computer has a password') and
     (Id.Slots[5].ProfileId = CyaId));
@@ -673,23 +760,389 @@ begin
   Check('the code moves the account to the new computer', (Id.Slots[5].ProfileId = AdaId) and not Id.Slots[5].Locked);
   Id.Leave(5);
 
-  { two accounts with a password on one computer: the game names the numbers }
+  { two accounts with a password on one computer: no numbers, the password says which one it opens (7.26.0) }
   Knows(BenId, 'HW-OTHER');
   DB.SetActiveIdentity(DB.IndexOfId(BenId), 'Ben', 'HW-OTHER', '5.5.6.6');
   Host.Messages.Clear;
   Id.Join(6, 'Who', '', 'HW-OTHER', '6.6.6.6', True);
   Advance(9);
-  k := AdaId;
-  if Id.Slots[6].ProfileId = AdaId then
-    k := BenId;
-  Check('a computer with two of them: one waits for its password, the other is named', Id.Slots[6].Locked and
-    Said(6, 'registered accounts too: #' + IntToStr(k) + '.') and Said(6, '/login #number <password>'));
-  if k = AdaId then
-    Cmd(6, Format('/login #%d adapass33', [k]))
-  else
-    Cmd(6, Format('/login #%d benpass44', [k]));
+  Check('a computer with two of them: one waits for its password, no number is said', Id.Slots[6].Locked and
+    not Said(6, '#'));
+  Cmd(6, '/login neither11');
   RunJobs;
-  Check('and its number opens it', (Id.Slots[6].ProfileId = k) and not Id.Slots[6].Locked);
+  Check('a password of neither: one failure, on the one that waits', Said(6, 'Wrong password. (1/5)') and
+    (ById(AdaId)^.LoginFailCount + ById(BenId)^.LoginFailCount = 1) and (ById(Id.Slots[6].ProfileId)^.LoginFailCount = 1));
+  Advance(3);
+  Cmd(6, '/login benpass44');
+  RunJobs;
+  Check('the password of one opens that one', not Id.Slots[6].Locked and (Id.Slots[6].ProfileId = BenId));
+  Advance(3);
+  Cmd(6, '/login adapass33');
+  RunJobs;
+  Check('the password of the other the other', not Id.Slots[6].Locked and (Id.Slots[6].ProfileId = AdaId));
+  Host.Messages.Clear;
+  Advance(3);
+  if Id.Slots[6].ProfileId = AdaId then
+    Cmd(6, '/login adapass33')
+  else
+    Cmd(6, '/login benpass44');
+  RunJobs;
+  Check('the password of the account played now: logged in already, no failure', Said(6, 'already logged in') and
+    (ById(AdaId)^.LoginFailCount + ById(BenId)^.LoginFailCount = 0));
+  Id.Free;
+  DB.Free;
+end;
+
+{ a text among the rows for the website, as MyStr writes it }
+function InSql(const S: AnsiString): Boolean;
+var
+  X: AnsiString;
+begin
+  X := MyStr(S);
+  X := Copy(X, Pos('''', X) + 1, MaxInt);
+  Result := Pos(Copy(X, 1, Length(X) - 1), Host.Sqls.Text) > 0;
+end;
+
+{ the code a player got with /stolen }
+function ReportCode(Slot: LongInt): AnsiString;
+const
+  MARK = 'The code of your report: ';
+var
+  k: LongInt;
+begin
+  Result := '';
+  for k := 0 to Host.Messages.Count - 1 do
+    if Pos(IntToStr(Slot) + ':' + MARK, Host.Messages[k]) = 1 then
+      Result := Copy(Host.Messages[k], Length(IntToStr(Slot) + ':' + MARK) + 1, 12);
+end;
+
+{ 7.26.0: an account taken along to a new computer, an account somebody took over with a copy of the computer's ID, and
+  how an admin gives it back }
+procedure TestLostAccount;
+var
+  Directory: TTestDirectory;
+  VicId, OwnId, OldId, MaxId, ThiefId, Idx, k: LongInt;
+  Code, First, Why: AnsiString;
+  C: TAccountClaims;
+  P: TPlayerProfile;
+begin
+  Host.Messages.Clear;
+  Host.MailLog.Clear;
+  Host.Jobs := nil;
+  DB := TStatsDB.Create;
+  DB.SetNow(T);
+  Id := TDirectoryManager.Create(DB, @Cfg, Host);
+  Cfg.TrustedDevicesEnabled := True;
+  Cfg.TrustedDeviceDays := 30;
+  Cfg.LoginGraceSeconds := 0;
+  Cfg.UnauthenticatedAction := 'spectator';
+  Cfg.PasswordWithoutEmailDays := 0;
+  Cfg.MySQLServerID := 4;
+
+  { ---- the account comes along to a new computer with the code of its e-mail, and stays the account of that computer }
+  Id.Join(1, 'Max', '', 'HW-M1', '20.5.5.1', True);
+  Advance(9);
+  MaxId := Id.Slots[1].ProfileId;
+  Prof(1)^.Kills := 40;
+  Cmd(1, '/register maxpass11 maxpass11');
+  RunJobs;
+  Advance(3);
+  Cmd(1, '/setemail max@example.com');
+  RunJobs;
+  Cmd(1, '/verifyemail ' + ExtractCode(Host.LastMail));
+  Id.Leave(1);
+  { the new computer had an account of its own meanwhile }
+  Id.Join(1, 'Max', '', 'HW-M2', '20.6.6.1', True);
+  Advance(9);
+  OldId := Id.Slots[1].ProfileId;
+  Prof(1)^.Kills := 2;
+  Id.Leave(1);
+  Advance(11 * 60);
+  Id.Join(1, 'Max', '', 'HW-M2', '20.6.6.1', True);
+  Advance(9);
+  Cmd(1, '/forgotpass Max');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(3);
+  Cmd(1, '/resetpass ' + Code + ' maxpass22 maxpass22');
+  RunJobs;
+  Check('the code takes the account to the new computer', (Id.Slots[1].ProfileId = MaxId) and not Id.Slots[1].Locked and
+    (OldId <> MaxId) and (ById(MaxId)^.ActiveHWID = 'HW-M2') and (Abs(ById(MaxId)^.MovedAt - LocalToUtc(T)) < 0.01));
+  Id.Leave(1);
+  Advance(86400);
+  Id.Join(1, 'Max', '', 'HW-M2', '20.6.6.1', True);
+  Advance(9);
+  Check('the next day it opens there without a password', (Id.Slots[1].ProfileId = MaxId) and not Id.Slots[1].Locked);
+  Id.Leave(1);
+
+  { ---- not from computer to computer all the time: once in NewComputerDays }
+  Host.Messages.Clear;
+  Host.Jobs := nil;
+  Id.Join(2, 'Max', '', 'HW-M3', '20.7.7.1', True);
+  Advance(9);
+  Cmd(2, '/forgotpass Max');
+  Check('a third computer within the week: no code', (Length(Host.Jobs) = 0) and Said(2, 'came to a new computer on') and
+    Said(2, '/stolen Max'));
+  Id.Leave(2);
+  Id.Join(2, 'Max', '', 'HW-M1', '20.5.5.1', True);
+  Advance(9);
+  Cmd(2, '/login maxpass22');
+  RunJobs;
+  Check('the first computer knows the account: its password works there at once', (Id.Slots[2].ProfileId = MaxId) and
+    not Id.Slots[2].Locked);
+  Id.Leave(2);
+  Advance(6 * 86400);
+  Id.Join(2, 'Max', '', 'HW-M3', '20.7.7.1', True);
+  Advance(9);
+  Host.Jobs := nil;
+  Cmd(2, '/forgotpass Max');
+  Check('after the week a new one may have it', Length(Host.Jobs) = 1);
+  Host.Jobs := nil;
+  Id.Leave(2);
+  { the trust of the second computer is over: its password is asked for, the older account without one does not open }
+  Id.Join(1, 'Max', '', 'HW-M2', '20.6.6.1', True);
+  Advance(9);
+  Cmd(1, '/login maxpass22');
+  RunJobs;
+  Id.Leave(1);
+  Advance(40 * 86400);
+  Id.Join(1, 'Max', '', 'HW-M2', '20.6.6.1', True);
+  Advance(9);
+  Check('after 40 days the computer still leads to the recovered account, locked', (Id.Slots[1].ProfileId = MaxId) and
+    Id.Slots[1].Locked);
+  Id.Leave(1);
+
+  { ---- somebody with a copy of the ID of a computer sets a password on its account }
+  Cfg.MySQLEnabled := True;
+  Cfg.WebsiteUrl := 'https://stats.example.org/';
+  Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
+  Advance(9);
+  VicId := Id.Slots[1].ProfileId;
+  Prof(1)^.Kills := 50;
+  Check('the place an account is played from is kept', (Pos('INSERT INTO zs_account_places', Host.Sqls.Text) = 0) and
+    (Length(Host.Jobs) > 0));
+  RunJobs;
+  Check('... without its ID and the whole address', (Pos('INSERT INTO zs_account_places', Host.Sqls.Text) > 0) and
+    InSql('20.1.1') and not InSql('20.1.1.5') and not InSql('HW-V'));
+  Id.Leave(1);
+  Advance(3600);
+  Id.Join(3, 'Vic', '', 'HW-V', '30.1.1.9', True);
+  Advance(9);
+  Cmd(3, '/register thiefpw1 thiefpw1');
+  RunJobs;
+  Check('the other person has the account now', (Id.Slots[3].ProfileId = VicId) and IsRegistered(ById(VicId)^));
+  Id.Leave(3);
+  Advance(3600);
+  Host.Messages.Clear;
+  Host.Spectated := 0;
+  Host.Returned := 0;
+  Host.Sqls.Clear;
+  Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
+  Advance(9);
+  Check('its player waits as a spectator and hears of /stolen', (Id.Slots[1].ProfileId = VicId) and Id.Slots[1].Locked and
+    (Host.Spectated = 1) and Said(1, '/stolen') and Said(1, 'until then you are a spectator'));
+  Cmd(1, '/stolen');
+  RunJobs;
+  Code := ReportCode(1);
+  OwnId := Id.Slots[1].ProfileId;
+  Check('the report: a code, the page, a word to the admins', (Length(Code) = 12) and
+    Said(1, 'https://stats.example.org/?p=stolen') and (Host.Admins.Count = 1) and
+    (Pos('took over the account #' + IntToStr(VicId) + ' Vic', Host.Admins[0]) > 0));
+  Check('... the code in the middle of the screen too', Host.Big = '1:Code of your report: ' + Code + ';');
+  Check('... and an account of their own to play on until it is decided', (OwnId <> VicId) and not Id.Slots[1].Locked and
+    (Id.StatsIndex(1) >= 0) and (Host.Returned = 1));
+  C := ReadClaims(ById(VicId)^, LocalToUtc(T));
+  Check('the profile keeps the code only as a password', (Length(C) = 1) and (C[0].Key = ClaimKey(Code)) and (C[0].Hwid = 'HW-V') and
+    (C[0].Net = '20.1.1') and (Length(C[0].Hash) = 64) and (Pos(Code, ById(VicId)^.Claims) = 0));
+  Check('the row of the website names no computer and no whole address', (Pos('INSERT IGNORE INTO zs_web_account_reports', Host.Sqls.Text) > 0) and
+    (Pos('(4,' + IntToStr(VicId) + ',' + MyStr(C[0].Key), Host.Sqls.Text) > 0) and InSql('Vic') and
+    not InSql('HW-V') and not InSql('20.1.1.5') and not InSql(Code));
+  Check('... and where the account was played last, the network of the other one', (Pos('visits=GREATEST(visits,1)', Host.Sqls.Text) > 0) and
+    InSql('30.1.1'));
+  { they leave without having played: the empty account goes, the report stays, and they are not locked out }
+  Id.Leave(1);
+  Check('the empty account goes', ById(OwnId) = nil);
+  Advance(3600);
+  Host.Messages.Clear;
+  Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
+  Advance(9);
+  OwnId := Id.Slots[1].ProfileId;
+  Check('back again: an account of their own at once', (OwnId <> VicId) and not Id.Slots[1].Locked and
+    Said(1, 'waits for an admin'));
+  Prof(1)^.Kills := 7;
+  { the same report again: a new code, still one report }
+  First := Code;
+  Advance(3);
+  Cmd(1, '/stolen Vic');
+  RunJobs;
+  Code := ReportCode(1);
+  C := ReadClaims(ById(VicId)^, LocalToUtc(T));
+  Check('the same report again: a new code takes the place of the first', (Length(Code) = 12) and (Code <> First) and
+    (Length(C) = 1) and (C[0].Key = ClaimKey(Code)) and (Id.Slots[1].ProfileId = OwnId));
+  { it stays on the screen for 80 seconds, /stolen alone shows it meanwhile, then it is forgotten }
+  Host.Big := '';
+  Host.Messages.Clear;
+  for k := 1 to 2 do
+    Advance(21);
+  Cmd(1, '/stolen');
+  Check('the code is shown again and again', (Host.Big = StringReplace('###', '#', '1:Code of your report: ' + Code + ';', [rfReplaceAll])) and
+    (Length(Host.Jobs) = 0) and Said(1, 'It is not shown again'));
+  for k := 1 to 4 do
+    Advance(21);
+  Check('... four times', Pos('####', StringReplace(Host.Big, '1:Code of your report: ' + Code + ';', '#', [rfReplaceAll])) = 0);
+  Advance(3);
+  Cmd(1, '/stolen Nobody');
+  Check('a name nobody has', Said(1, 'No account without Steam is called Nobody'));
+  { the other person plays on it: nothing tells them }
+  Id.Join(3, 'Vic', '', 'HW-V', '30.1.1.9', True);
+  Advance(9);
+  Check('the other one still has it and hears nothing', (Id.Slots[3].ProfileId = VicId) and not Id.Slots[3].Locked and
+    not Said(3, 'report'));
+
+  { ---- an admin gives it back }
+  Idx := DB.IndexOfId(VicId);
+  Check('a report the game does not know', not Id.ReturnAccount(Idx, ClaimKey(First), Why) and (Pos('does not know', Why) > 0) and
+    not Id.Slots[3].Locked);
+  Host.Messages.Clear;
+  Host.Spectated := 0;
+  Check('given back', Id.ReturnAccount(Idx, ClaimKey(Code), Why) and (Why = ''));
+  Advance(1);
+  Check('who plays on it now is out', Id.Slots[3].Locked and (Host.Spectated = 1) and (Trusted(VicId) = 0) and
+    not ById(VicId)^.EmailVerified);
+  Check('its player hears it', Said(1, 'gave the account Vic back to you') and (Id.Slots[1].ProfileId = OwnId));
+  Cmd(3, '/login thiefpw1');
+  RunJobs;
+  Check('the password of the other one is no more', Id.Slots[3].Locked and Said(3, 'Wrong password'));
+  Id.Leave(3);
+  Host.Joined := '';
+  Cmd(1, '/login ' + Code);
+  RunJobs;
+  Check('the code opens it, what was played meanwhile goes along', (Id.Slots[1].ProfileId = VicId) and not Id.Slots[1].Locked and
+    (ById(VicId)^.Kills = 57) and (ById(OwnId) = nil) and (Host.Joined = IntToStr(OwnId) + '>' + IntToStr(VicId)) and
+    Said(1, '/changepass <code>') and (ById(VicId)^.Claims = ''));
+  Advance(3);
+  Cmd(1, '/changepass ' + Code + ' vicpass11 vicpass11');
+  RunJobs;
+  Id.Leave(1);
+
+  { ---- a copy of the ID cannot come between the player and the account: neither with a report nor with the account the
+    report gives }
+  Host.Messages.Clear;
+  Id.Join(3, 'Vic', '', 'HW-V', '30.1.1.9', True);
+  Advance(9);
+  Check('the copy finds a password', Id.Slots[3].Locked and (Id.Slots[3].ProfileId = VicId));
+  Cmd(3, '/stolen');
+  RunJobs;
+  ThiefId := Id.Slots[3].ProfileId;
+  Check('its report opens nothing', (ThiefId <> VicId) and not Id.Slots[3].Locked and (ById(ThiefId)^.Kills = 0));
+  Prof(3)^.Kills := 1;
+  Id.Leave(3);
+  Advance(3600);
+  Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
+  Advance(9);
+  Check('the player still gets the own account', (Id.Slots[1].ProfileId = VicId) and not Id.Slots[1].Locked);
+  Id.Leave(1);
+  Advance(40 * 86400);
+  Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
+  Advance(9);
+  Check('... also when its trust is over, then with the password', (Id.Slots[1].ProfileId = VicId) and Id.Slots[1].Locked);
+  Cmd(1, '/login vicpass11');
+  RunJobs;
+  Id.Leave(1);
+  { an admin turns it down }
+  C := ReadClaims(ById(VicId)^, LocalToUtc(T));
+  Check('the report of the copy waits', Length(C) = 1);
+  Id.CloseClaim(DB.IndexOfId(VicId), C[0].Key);
+  Check('turned down: the game forgets it', ReadClaims(ById(VicId)^, LocalToUtc(T)) = nil);
+
+  { ---- the limits: three reports about one account, three a day from one place }
+  for k := 1 to 4 do
+  begin
+    Id.Join(4, 'Net', '', 'HW-N' + IntToStr(k), '40.1.' + IntToStr(k) + '.1', True);
+    Advance(9);
+    Host.Messages.Clear;
+    Cmd(4, '/stolen Vic');
+    RunJobs;
+    if k <= 3 then
+      Check('report ' + IntToStr(k) + ' from another network', ReportCode(4) <> '')
+    else
+      Check('the fourth waits for the admins', (ReportCode(4) = '') and Said(4, '3 reports about this account wait'));
+    Id.Leave(4);
+  end;
+  Id.Join(4, 'Net', '', 'HW-N1', '40.1.1.1', True);
+  for k := 1 to 3 do
+  begin
+    Advance(9);
+    Host.Messages.Clear;
+    Cmd(4, '/stolen Max');
+    RunJobs;
+  end;
+  Check('from one place three a day', (ReportCode(4) = '') and Said(4, 'Enough reports'));
+  Advance(86400);
+  Host.Messages.Clear;
+  Host.FailSql := True;
+  Cmd(4, '/stolen Max');
+  RunJobs;
+  Host.FailSql := False;
+  Check('no row for the website: no code, and no report in the profile', (ReportCode(4) = '') and Said(4, 'could not be written') and
+    (ReadClaims(ById(MaxId)^, LocalToUtc(T)) = nil));
+  Id.Leave(4);
+
+  { ---- a server without a website: the admins hear of it, and the player plays on }
+  Cfg.MySQLEnabled := False;
+  Host.Admins.Clear;
+  Host.Messages.Clear;
+  Id.Join(3, 'Vic', '', 'HW-V', '30.9.9.9', True);
+  Advance(9);
+  if Id.Slots[3].Locked then
+  begin
+    Cmd(3, '/stolen');
+    Check('without a website the admins are told', (Host.Admins.Count = 1) and Said(3, 'Ask them for help'));
+  end;
+  Check('and the player has an account to play on', not Id.Slots[3].Locked and (Id.Slots[3].ProfileId <> VicId));
+  Id.Leave(3);
+
+  { ---- the form of the reports in the profile }
+  P := Default(TPlayerProfile);
+  SetLength(C, 2);
+  for k := 0 to 1 do
+  begin
+    C[k] := Default(TAccountClaim);
+    C[k].Key := '0123456789abcde' + IntToStr(k);
+    C[k].Made := LocalToUtc(T) - 61 * k;
+    C[k].Hwid := 'HW|with' + #10 + 'marks';
+    C[k].Net := '1.2.3';
+    C[k].Hash := 'ab';
+    C[k].Salt := 'cd';
+    C[k].Iterations := 600;
+  end;
+  WriteClaims(P, C);
+  C := ReadClaims(P, LocalToUtc(T));
+  Check('a report is read back as written, one of 61 days ago is over', (Length(C) = 1) and (C[0].Key = '0123456789abcde0') and
+    (C[0].Hwid = 'HW?with?marks') and (C[0].Net = '1.2.3') and (C[0].Iterations = 600) and (Abs(C[0].Made - LocalToUtc(T)) < 0.001));
+
+  { ---- the second server: a computer somebody logged in on elsewhere leads to that account, its password is asked for }
+  Directory := TTestDirectory.Create(Cfg);
+  TDirectoryManager(Id).Use(Directory);
+  Directory.There := DB.IndexOfId(MaxId);
+  Directory.Shared := 77;
+  Directory.Computers := 'HW-NEW9|50.1.1' + #10;
+  Id.Join(5, 'Max', '', 'HW-NEW9', '50.1.1.1', True);
+  Advance(9);
+  Check('a computer new here, known to the network of servers: the account, not an empty one', (Id.Slots[5].ProfileId = MaxId) and
+    Id.Slots[5].Locked);
+  Cmd(5, '/login maxpass22');
+  RunJobs;
+  Check('its password opens it', not Id.Slots[5].Locked and (Pos('HW-NEW9|50.1.1' + #10, Directory.Computers) > 0));
+  Id.Leave(5);
+  Id.Join(5, 'Max', '', 'HW-NEW8', '50.2.2.2', True);
+  Advance(9);
+  Check('a computer nobody logged in on gets an account of its own', (Id.Slots[5].ProfileId <> MaxId) and not Id.Slots[5].Locked);
+  Id.Leave(5);
+
+  Cfg.LoginGraceSeconds := 60;
+  Cfg.PasswordWithoutEmailDays := 30;
+  Cfg.WebsiteUrl := '';
   Id.Free;
   DB.Free;
 end;
@@ -703,7 +1156,9 @@ begin
   Cfg.PasswordIterations := 500;
   Cfg.MailEnabled := True;
   Cfg.MailFrom := 'noreply@example.com';
-  Cfg.UnauthenticatedAction := 'spectator';
+  Check('who has not logged in is a spectator at once', (Cfg.UnauthenticatedAction = 'spectator') and (Cfg.LoginGraceSeconds = 0) and
+    (Cfg.NewComputerDays = 7) and Cfg.AccountReports and (Cfg.AccountPlacesDays = 365));
+  Cfg.LoginGraceSeconds := 60;
   Svc := TServiceThread.Create;
   DB := TStatsDB.Create;
   Host := TTestHost.Create;
@@ -862,7 +1317,7 @@ begin
   Advance(9);
   Check('registered computer account locked on another network', (Id.Slots[11].ProfileId = BobId) and
     Id.Slots[11].Locked and (Id.StatsIndex(11) = -1));
-  Check('login reminder', Said(11, 'password protected'));
+  Check('login reminder', Said(11, 'has a password') and Said(11, '/login <password>'));
   Cmd(11, '/login wrongpass');
   RunJobs;
   Check('wrong password counted', (ById(BobId)^.LoginFailCount = 1) and Said(11, '(1/5)'));
@@ -870,7 +1325,7 @@ begin
   Check('grace action applied', Host.Spectated = 1);
   Id.Leave(11);
 
-  { the owner on a computer the account knows from before: an own account there, and /login #id moves the session }
+  { the owner on a computer the account knows from before: an own account there, and /login moves the session }
   Id.Join(12, 'Bob', '', 'HW-NEW', '5.6.7.8', True);
   Advance(9);
   GhostId := Id.Slots[12].ProfileId;
@@ -878,10 +1333,10 @@ begin
   Prof(12)^.Kills := 3;
   Advance(3);
   Knows(BobId, 'HW-NEW');
-  Cmd(12, Format('/login #%d secretpw1', [BobId]));
+  Cmd(12, '/login secretpw1');
   RunJobs;
   Check('login from a computer of the account', (Id.Slots[12].ProfileId = BobId) and not Id.Slots[12].Locked and
-    (ById(GhostId) = nil) and (ById(BobId)^.Kills = 10) and (Length(ById(BobId)^.TrustedDevices) = 2));
+    (ById(GhostId) = nil) and (ById(BobId)^.Kills = 10) and (Trusted(BobId) = 2));
   Id.Leave(12);
 
   Id.Join(13, 'Bob', '', 'HW-NEW', '5.6.7.9', True);
@@ -928,8 +1383,7 @@ begin
   Advance(3);
   Cmd(15, '/changepass secretpw1 newpass22 newpass22');
   RunJobs;
-  Check('password changed, other computers dropped', (ById(BobId)^.PassHash <> Hash0) and
-    (Length(ById(BobId)^.TrustedDevices) = 1));
+  Check('password changed, other computers dropped', (ById(BobId)^.PassHash <> Hash0) and (Trusted(BobId) = 1));
 
   Advance(3);
   Host.Messages.Clear;
@@ -1018,7 +1472,7 @@ begin
   Check('a trusted computer needs no password', not Id.Slots[24].Locked);
   Cmd(24, '/account trust off');
   Check('trusting off clears the list',
-    ById(BobId)^.NoTrustedDevices and (Length(ById(BobId)^.TrustedDevices) = 0) and Said(24, 'every computer'));
+    ById(BobId)^.NoTrustedDevices and (Trusted(BobId) = 0) and Said(24, 'every computer'));
   Id.Leave(24);
   Id.Join(25, 'Bob', '', 'HW-R', '3.3.3.3', True);
   Advance(9);
@@ -1026,10 +1480,10 @@ begin
   Cmd(25, '/login resetpw99');
   RunJobs;
   Check('login still works with trusting off',
-    not Id.Slots[25].Locked and (Length(ById(BobId)^.TrustedDevices) = 0));
+    not Id.Slots[25].Locked and (Trusted(BobId) = 0));
   Cmd(25, '/account trust on');
   Check('trusting on again remembers this computer',
-    not ById(BobId)^.NoTrustedDevices and (Length(ById(BobId)^.TrustedDevices) = 1));
+    not ById(BobId)^.NoTrustedDevices and (Trusted(BobId) = 1));
   Cfg.AllowTrustChoice := False;
   Cmd(25, '/account trust off');
   Check('the server can forbid the choice',
@@ -1041,7 +1495,7 @@ begin
   Host.Messages.Clear;
   Id.Join(22, 'Bob', '', 'HW-R', '3.3.3.3', True);
   Advance(9);
-  Cmd(22, Format('/login #%d resetpw99', [BobId]));
+  Cmd(22, '/login resetpw99');
   RunJobs;
   Check('logged in for the password removal',
     (Id.Slots[22].ProfileId = BobId) and not Id.Slots[22].Locked);
@@ -1088,17 +1542,17 @@ begin
   for k := 1 to 4 do
   begin
     Advance(3);
-    Cmd(27, Format('/login #%d wrong%dxx', [BobId, k]));
+    Cmd(27, Format('/login wrong%dxx', [k]));
     RunJobs;
   end;
   Advance(20 * 60);
-  Cmd(27, Format('/login #%d wrong5xx', [BobId]));
+  Cmd(27, '/login wrong5xx');
   RunJobs;
   Check('failures older than the lock time do not count', (ById(BobId)^.LoginFailCount = 1) and
     (ById(BobId)^.LoginLockUntil < LocalToUtc(T)));
   Advance(3);
   Cmd(26, '/login resetpw99');
-  Cmd(27, Format('/login #%d resetpw99', [BobId]));
+  Cmd(27, '/login resetpw99');
   RunJobs;
   Check('only one of two logins at once gets the account', not Id.Slots[26].Locked and
     (Id.Slots[26].ProfileId = BobId) and (Id.Slots[27].ProfileId <> BobId) and Said(27, 'already playing'));
@@ -1224,7 +1678,7 @@ begin
   Advance(9);
   Host.Messages.Clear;
   Knows(EveId, 'HW-E2');
-  Cmd(29, Format('/login #%d evepass22', [EveId]));
+  Cmd(29, '/login evepass22');
   RunJobs;
   Check('the new password logs in after the rounds changed', (Id.Slots[29].ProfileId = EveId) and
     not Id.Slots[29].Locked and Said(29, 'Logged in'));
@@ -1243,7 +1697,7 @@ begin
   Id.Join(30, 'Finn', '', 'HW-F2', '7.3.3.9', True);
   Advance(9);
   Knows(FinnId, 'HW-F2');
-  Cmd(30, Format('/login #%d finnpass1', [FinnId]));
+  Cmd(30, '/login finnpass1');
   RunJobs;
   Check('and its password logs in', (Id.Slots[30].ProfileId = FinnId) and not Id.Slots[30].Locked);
   Id.Leave(30);
@@ -1380,7 +1834,7 @@ begin
   Id.Leave(32);
 
   { 7.24.0: a friend logs in to an account of his own on the computer of a player without a password: that player's
-    account stays, the game names it, and "/login #id" goes back to it without a password - never to one that has one }
+    account stays. 7.26.0: the computer is hers again as soon as he plays on his own, or after /account untrust }
   Id.Leave(30);
   Id.Leave(31);
   Id.Join(30, 'Olga', '', 'HW-O', '9.9.1.1', True);
@@ -1397,7 +1851,6 @@ begin
   Advance(3600);
   Id.Join(30, 'Piotr', '', 'HW-O', '9.9.1.1', True);
   Advance(9);
-  { the only account with a password this computer knows: no number is needed }
   Knows(Live, 'HW-O');
   Cmd(30, '/login piotrpw11');
   RunJobs;
@@ -1405,20 +1858,23 @@ begin
   Check('the account of that player stays as it was', (ById(GhostId) <> nil) and (ById(GhostId)^.Kills = 5) and (ById(Live)^.Kills = 0));
   Id.Leave(30);
   Advance(3600);
-  Host.Messages.Clear;
+  Id.Join(31, 'Piotr', '', 'HW-P', '9.9.2.2', True);
+  Advance(9);
+  Check('he plays at home again', (Id.Slots[31].ProfileId = Live) and not Id.Slots[31].Locked);
+  Id.Leave(31);
+  Advance(3600);
   Id.Join(30, 'Olga', '', 'HW-O', '9.9.1.1', True);
   Advance(9);
-  if Id.Slots[30].ProfileId <> GhostId then
-  begin
-    Check('the game names the account without a password', Said(30, Format('/login #%d', [GhostId])));
-    Cmd(30, Format('/login #%d', [GhostId]));
-    RunJobs;
-  end;
-  Check('back on the own account without a password', (Id.Slots[30].ProfileId = GhostId) and not Id.Slots[30].Locked);
-  Advance(3);
-  Cmd(30, Format('/login #%d', [Live]));
+  Check('the computer opens the account of its player again', (Id.Slots[30].ProfileId = GhostId) and not Id.Slots[30].Locked);
+  Cmd(30, '/login piotrpw11');
   RunJobs;
-  Check('the number of an account with a password opens nothing', Id.Slots[30].ProfileId = GhostId);
+  Check('he is there once more', (Id.Slots[30].ProfileId = Live) and (ById(GhostId) <> nil));
+  Cmd(30, '/account untrust');
+  Id.Leave(30);
+  Advance(3600);
+  Id.Join(30, 'Olga', '', 'HW-O', '9.9.1.1', True);
+  Advance(9);
+  Check('/account untrust gives the computer back too', (Id.Slots[30].ProfileId = GhostId) and not Id.Slots[30].Locked);
   Id.Leave(30);
   { a copy of the hardware ID of a registered player, from another network: his account stays closed }
   Id.Join(32, 'Copy', '', 'HW-P', '7.7.1.1', True);
@@ -1427,6 +1883,7 @@ begin
   Id.Leave(32);
 
   Id.Free; DB.Free;
+  TestLostAccount;
   TestMailRule;
   TestSharedLogin;
   Host.Free;

@@ -13,8 +13,10 @@ declare(strict_types=1);
 // the operations of this page; with the reset of one map (lib/map_reset.php, from the map's page) the rows of the list
 const SERVER_OPS = ['mapsreset', 'playerreset', 'playersreset', 'serverreset', 'removeolder', 'backupnow', 'restore',
     'seasonfix', 'seasondel', 'seasonend', 'merge'];
+// a decision about a lost account (lib/account_reports.php): the game answers at once, it holds no other operation back
+const SERVER_OP_ACCOUNTS = ['accountback', 'accountkeep'];
 const SERVER_OP_ACTIONS = ['mapreset', 'mapsreset', 'playerreset', 'playersreset', 'serverreset', 'removeolder', 'backupnow',
-    'restore', 'seasonfix', 'seasondel', 'seasonend', 'merge'];
+    'restore', 'seasonfix', 'seasondel', 'seasonend', 'merge', ...SERVER_OP_ACCOUNTS];
 // the ones that work on the whole server: its name typed
 const SERVER_OP_NAMED = ['mapsreset', 'playersreset', 'serverreset', 'removeolder', 'restore', 'seasonfix', 'seasonend'];
 // the ones confirmed with the password of the panel again
@@ -126,6 +128,10 @@ function server_op_why(string $detail): string
         str_contains($detail, '[Climb]'), str_contains($detail, 'the action is') => t('op_why_old'),
         str_contains($detail, 'is playing now') => t('op_why_playing'),
         str_contains($detail, 'is a Steam account') => t('op_why_steam'),
+        str_contains($detail, 'belongs to Steam') => t('op_why_lost_steam'),
+        str_contains($detail, 'does not know this report') => t('op_why_lost_gone'),
+        str_contains($detail, 'the shared accounts') => t('op_why_lost_shared'),
+        str_contains($detail, 'no such account') => t('op_why_noaccount'),
         default => $detail,
     };
 }
@@ -144,7 +150,7 @@ function server_op_open(int $sid): ?array
     if (!array_key_exists($sid, $seen)) {
         $seen[$sid] = null;
         foreach (server_op_rows($sid, 10) as $d) {
-            if (admin_op_answer($d)['open']) {
+            if (!in_array($d['action'], SERVER_OP_ACCOUNTS, true) && admin_op_answer($d)['open']) {
                 $seen[$sid] = $d;
                 break;
             }
@@ -164,6 +170,7 @@ function server_op_target(array $d): string
         'seasondel' => t('op_target_season', (string) $d['value']),
         'seasonend' => (string) $d['value'] !== '' ? t('op_target_season', (string) $d['value']) : '',
         'merge' => t('op_target_merge', ...array_map('intval', array_pad(explode('>', (string) $d['value'], 2), 2, '0'))),
+        'accountback', 'accountkeep' => t('op_target_player', (string) (int) $d['value']),
         default => '',
     };
 }

@@ -353,6 +353,13 @@ return [
     // Admin → Server data: two accounts in one
     'op_name_merge' => ['Account merge', 'Scalenie kont'],
     'op_target_merge' => ['#%d into #%d', '#%d do #%d'],
+    'op_name_accountback' => ['Lost account given back', 'Zwrot utraconego konta'],
+    'op_name_accountkeep' => ['Report of a lost account turned down', 'Odrzucenie zgłoszenia konta'],
+    'op_why_lost_steam' => ['the account belongs to Steam now', 'konto należy już do Steam'],
+    'op_why_lost_gone' => ['the game does not know this report any more (it is older than 60 days, or a newer one took its place)',
+        'gra nie zna już tego zgłoszenia (ma ponad 60 dni albo zastąpiło je nowsze)'],
+    'op_why_lost_shared' => ['the shared accounts do not answer, or their policy leaves passwords to their owner',
+        'baza wspólnych kont nie odpowiada albo jej zasady nie pozwalają administracji zmieniać haseł'],
     'op_why_playing' => ['the account is playing now: try again once it has left the server',
         'to konto właśnie gra: spróbuj ponownie, gdy wyjdzie z serwera'],
     'op_why_steam' => ['a Steam account cannot go into an account without Steam: merge them the other way round',

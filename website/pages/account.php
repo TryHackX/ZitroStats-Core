@@ -118,6 +118,7 @@ function page_account(): void
                 '<p class="auth-note">'.h(t('steam_link_help')).'</p>';
         }
         echo '</form></section>';
+        if (has_table('zs_web_account_reports')) echo '<p class="auth-lost"><a href="'.h(url(['p'=>'stolen'])).'">'.h(t('lost_link')).'</a></p>';
         if ($challenge=captcha_for('player')) echo '<script defer src="'.h(CAPTCHA_PROVIDERS[$challenge['provider']][3]).'"></script>';
     }
     echo '</div>';

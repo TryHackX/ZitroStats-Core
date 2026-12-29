@@ -61,6 +61,7 @@ return [
     'sys_q_runs' => ['Runs to decide', 'Runy do decyzji'],
     'sys_q_run_reports' => ['Run reports', 'Zgłoszenia runów'],
     'sys_q_map_reports' => ['Map reports', 'Zgłoszenia map'],
+    'sys_q_lost' => ['Lost accounts', 'Utracone konta'],
     'sys_q_content' => ['Content reports', 'Zgłoszenia treści'],
     'sys_q_packages' => ['Map packages', 'Paczki map'],
     'sys_q_comments' => ['Comments', 'Komentarze'],

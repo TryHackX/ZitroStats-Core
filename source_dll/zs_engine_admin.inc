@@ -155,7 +155,7 @@ begin
     end;
     { a password or an address given now would be gone after the restart }
     if (S > 0) and FReadOnly and (Src <> SRC_CHAT) and (Pos(' ' + StringReplace(LowerCase(W[0]), '/', '', []) + ' ',
-      ' register changepass setemail verifyemail forgotpass resetpass removemypass ') > 0) then
+      ' register changepass setemail verifyemail forgotpass resetpass removemypass stolen ') > 0) then
     begin
       Say(S, 'Accounts cannot be changed now: the server saves nothing at the moment.', CLR_WARN);
       Exit;

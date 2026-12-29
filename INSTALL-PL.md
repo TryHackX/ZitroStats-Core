@@ -1,4 +1,4 @@
-# ZitroStats 7.25.0 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.26.0 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -322,6 +322,7 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.24.0 | Nowa losowa kolejność map przychodzi przy każdym starcie serwera i co 24 godziny (`ShuffleMapList = hours`, `ShuffleHours = 24`). Jeśli ma się zmieniać po każdej całej rundzie listy, jak w 7.23.0, ustaw `ShuffleMapList = round`. Dawne wartości `0` i `1` działają jak `off` i `hours`. Strona potrzebuje dwóch nowych uprawnień: zrób krok 4 przed krokiem 5. |
 | 7.24.1 | Sama strona: z 7.24.0 zrób kroki 4 i 5, gry działają dalej. Krok 4 pozwala stronie usuwać rozpatrzone zgłoszenia biegów i map rok po odpowiedzi; bez niego zostają, a log strony mówi o tym raz na godzinę. |
 | 7.25.0 | Przy `[Mail] Enabled = 1` hasło bez potwierdzonego adresu e-mail znika 30 dni po aktualizacji albo po `/register`; gra przypomina o tym graczowi co kilka minut (`[Accounts] PasswordWithoutEmailDays`, 0 = nigdy, i `EmailReminderMinutes`). `/login` bierze samo hasło i otwiera tylko konto komputera gracza: na inny komputer konto przechodzi z kodem z `/forgotpass <nick>`. Przy `mysql-primary` konto gry z własnym zestawem uprawnień potrzebuje `SELECT, INSERT, UPDATE, DELETE` na nowej tabeli `zs_account_mail`. |
+| 7.26.0 | Kto wejdzie na konto z hasłem i się nie zaloguje, od razu jest widzem (`[Accounts] UnauthenticatedAction = spectator`, `LoginGraceSeconds = 0`). Jeśli w `settings.ini` są już te dwie linie, zostają ich dotychczasowe wartości: zmień je tam ręcznie. Przez e-mail konto przechodzi na nowy komputer najwyżej raz na `NewComputerDays` (7) dni. `/stolen` prosi administrację o zwrot utraconego konta, a zgłoszenia są na stronie w **Panel → Utracone konta**: wykonaj kroki 4 i 5. Przy własnym zestawie uprawnień konto gry potrzebuje `SELECT, INSERT, UPDATE, DELETE` na `zs_account_places`, `zs_web_account_reports` i, przy `mysql-primary`, `zs_account_computers`; konto strony `SELECT, UPDATE` na `zs_web_account_reports` i `SELECT` na `zs_account_places`. |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

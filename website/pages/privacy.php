@@ -22,7 +22,7 @@ function page_privacy(): void
         }
         echo '</div></section>';
     };
-    $section('chart', t('prv_game_h'), [t('prv_game'), t('prv_game_id')]);
+    $section('chart', t('prv_game_h'), array_merge([t('prv_game'), t('prv_game_id')], privacy_places()));
     $section('signin', t('prv_site_h'), privacy_site_parts());
     if ($antifake) $section('admin', t('prv_af_h'), privacy_antifake_parts());
     // the fight log, where a server keeps fights (lib/fightlog.php)
@@ -32,6 +32,16 @@ function page_privacy(): void
     $section('messages', t('af_privacy_ask_h'), array_merge([$contact !== '' ? t('af_privacy_contact_text', $contact) : t('af_privacy_contact_none')],
         $antifake ? [t('af_privacy_forget')] : [], [t('af_privacy_backups')]));
     page_foot();
+}
+
+// The networks an account without Steam is played from and the reports of lost accounts, for the time the game keeps them
+// ([Accounts] AccountPlacesDays, 0 = the game writes none)
+function privacy_places(): array
+{
+    if (!has_table('zs_web_account_reports')) return [];
+    $days = array_map(static fn(int $sid): int => (int) (game_setting_value($sid, 'Accounts.AccountPlacesDays') ?? 365), array_keys(registered_servers()));
+    $most = max([0, ...$days]);
+    return array_merge($most > 0 ? [t('prv_places', $most)] : [], [t('prv_lost', max(365, $most))]);
 }
 
 // What the website itself keeps of an account: heading => sentences

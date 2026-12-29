@@ -40,6 +40,8 @@ WEB_RIGHTS = {
     'zs_web_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_run_plays':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_run_totals':'SELECT,INSERT,UPDATE', 'zs_web_report_senders':'SELECT,INSERT,UPDATE',
     'zs_web_run_reports':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_map_reports':'SELECT,INSERT,UPDATE,DELETE',
+    # the reports of lost accounts (the game writes the row, the website the details and the decision) and the networks of the accounts
+    'zs_web_account_reports':'SELECT,UPDATE', 'zs_account_places':'SELECT',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
     'zs_web_moderation_log':'SELECT,INSERT,UPDATE,DELETE',
@@ -311,6 +313,7 @@ def check_fresh_server_id(cur, args, tables):
     scoped = PUBLIC_TABLES + ['zs_game_stores', 'zs_game_records', 'zs_player_credentials',
                               'zs_account_members', 'zs_account_imports', 'zs_db_recovery', 'zs_web_ratings',
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
+                              'zs_web_account_reports', 'zs_account_places',
                               'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications',
                               'zs_web_uploads', 'zs_web_lists', 'zs_web_follows', 'zs_web_follow_marks',
                               'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps', 'zs_web_profile_links',

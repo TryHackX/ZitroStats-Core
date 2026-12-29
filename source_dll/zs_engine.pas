@@ -1024,6 +1024,7 @@ type
     function WebSeasonAction(const A, Value, Reason, By: AnsiString): AnsiString;
     { /zs_merge from the website - Value "<#from>><#into>" }
     function WebMerge(const Value, By: AnsiString): AnsiString;
+    function WebAccountClaim(Give: Boolean; const Value, By: AnsiString): AnsiString;
     procedure RollSeasonNow;
     procedure SeasonStartCheck;
     function TrashDirOf(const BackupName: AnsiString): AnsiString;
@@ -1257,6 +1258,9 @@ type
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); override;
     function SubmitJob(const Job: TServiceJob): Boolean; override;
     procedure SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt); override;
+    procedure TellAdmins(const Text: AnsiString); override;
+    procedure BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt); override;
+    procedure AccountsJoined(FromId, IntoId: LongInt); override;
     { around a change of the points of accounts online that is no play (a reset, a merge, a new
       season): what it gave or took is no gain of the session or the match }
     procedure NoteSessionPoints;
@@ -2539,6 +2543,38 @@ end;
 function TZSEngine.SubmitJob(const Job: TServiceJob): Boolean;
 begin
   Result := (Service <> nil) and Service.Enqueue(Job);
+end;
+
+procedure TZSEngine.TellAdmins(const Text: AnsiString);
+begin
+  NotifyAdmins(Text, CLR_WARN);
+end;
+
+{ where the big texts of [Sprees] stand by default, on the layer of the admins' countdown }
+procedure TZSEngine.BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt);
+const
+  CENTER_X = 427;   { as SpreeMessage }
+  CHAR_W = 140;
+  SCALE = 0.1;
+var
+  A: TZSAction;
+  W: LongInt;
+begin
+  if not SlotValid(Slot) or not Live[Slot].Human then
+    Exit;
+  W := Round(Length(Text) * SCALE * CHAR_W);
+  A := NewAction(ACT_BIGTEXT, Slot, CLR_GOOD, Text);
+  A.P1 := Cfg.HudLayer + 1;
+  A.P2 := Max(0, Min(CENTER_X - W div 2, 640 - W));
+  A.P3 := 130;
+  A.F1 := SCALE;
+  A.F2 := Seconds * TICKS_PER_SECOND;
+  EmitAction(A);
+end;
+
+procedure TZSEngine.AccountsJoined(FromId, IntoId: LongInt);
+begin
+  FightLogOp(FLOP_MERGE, FromId, IntoId);
 end;
 
 procedure TZSEngine.SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt);

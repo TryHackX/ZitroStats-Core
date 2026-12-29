@@ -36,7 +36,7 @@ function site_icon(string $key): string
         'hr'=>'minus', 'paragraph'=>'paragraph', 'center'=>'align-center', 'left'=>'align-left', 'right'=>'align-right',
         'sound_off'=>'volume-xmark', 'back'=>'arrow-left', 'standing'=>'scale-balanced', 'mute'=>'comment-slash', 'read'=>'check-double',
         'more'=>'ellipsis', 'restore'=>'rotate-left', 'collapse'=>'minus', 'expand'=>'plus', 'preview'=>'eye', 'write'=>'pen',
-        'help'=>'circle-question', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
+        'help'=>'circle-question', 'info'=>'circle-info', 'search_people'=>'magnifying-glass', 'warn'=>'triangle-exclamation', 'note'=>'note-sticky', 'lock'=>'lock',
         // the library of the sounds plays a sound with a click
         'play'=>'play', 'stop'=>'stop',
         // AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)

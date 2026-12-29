@@ -31,6 +31,7 @@ function page_start(): void
     echo '</ol><section class="card"><h2>' . site_icon('climbers') . h(t('start_modes')) . '</h2><ul class="start-modes">';
     foreach (MODES as $mode) echo '<li><span class="mode">' . h(mode_name($mode)) . '</span> ' . h(t('start_mode_' . $mode)) . '</li>';
     echo '</ul></section>';
+    if (has_table('zs_web_account_reports')) echo '<p>' . site_icon('unlock') . ' <a href="' . h(url(['p' => 'stolen'])) . '">' . h(t('lost_link')) . '</a></p>';
     if ($list !== null) start_maps($sid, $list);
     elseif (climb_ready()) echo '<p><a class="btn" href="' . h(url(['p'=>'maps', 't'=>'climb', 'kind'=>'normal', 'sort'=>'easy'])) . '">' . site_icon('maps') . h(t('easy_maps')) . '</a></p>';
     page_foot();

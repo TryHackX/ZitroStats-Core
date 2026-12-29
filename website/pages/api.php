@@ -119,7 +119,7 @@ function page_api(): void
         }
         $out = ['live'=>true,'revision'=>$revision,'map'=>(string)$sample['map'],'players'=>$people,'objects'=>$objects,'remaining'=>7-(int)$r['age']];
         $chat = live_chat_lines($sample, server_id());
-        if ($chat !== null) $out['chat'] = live_chat_merge($chat, $web);
+        if ($chat !== null) $out['chat'] = live_chat_people(server_id(), live_chat_merge($chat, $web));
         api_out(200,$out);
     } elseif ($f === 'replay') {
         api_replay();

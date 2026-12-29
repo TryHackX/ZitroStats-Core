@@ -65,6 +65,7 @@ function db(): PDO { return $GLOBALS['sqlite']; }
 function q(string $sql, array $args = []): PDOStatement
 {
     $sql = strtr($sql, [' FOR UPDATE' => '', 'INSERT IGNORE' => 'INSERT OR IGNORE', 'UPDATE IGNORE' => 'UPDATE OR IGNORE']);
+    $sql = (string) preg_replace('/TIMESTAMPDIFF\(SECOND, ([\w.]+), NOW\(\)\)/', "(strftime('%s','now')-strftime('%s',$1))", $sql);
     $sql = (string) preg_replace(['/\bIF\(/', '/COUNT\(DISTINCT (\w+), (\w+)\)/', '/(^|UNION ALL )\(SELECT /', '/^(DELETE .*) LIMIT \d+$/s'],
         ['iif(', "COUNT(DISTINCT $1 || '/' || $2)", '$1SELECT * FROM (SELECT ', '$1'], $sql);
     if (str_contains($sql, 'ON DUPLICATE KEY UPDATE')) {

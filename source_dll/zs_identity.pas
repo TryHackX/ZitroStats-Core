@@ -29,7 +29,7 @@ unit zs_identity;
 interface
 
 uses
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, zs_account_directory;
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_fields, zs_db, zs_service, mysqlwire, zs_account_directory;
 
 const
   AUTH_REGISTER = 1;
@@ -38,6 +38,7 @@ const
   AUTH_RESETPASS = 4;
   AUTH_ADMINSET = 5;
   AUTH_REMOVEPASS = 6;
+  AUTH_CLAIM = 7;            { the code of a report (/stolen), kept as a password }
   AUTH_MAIL_VERIFY = 11;
   AUTH_MAIL_RESET = 12;
 
@@ -67,7 +68,15 @@ type
     PendingIter: LongInt;    { the rounds the new password of the pending request is hashed with }
     MailTag: LongInt;
     NextAuthAt: Double;
-    LoginTargetId: LongInt;  { the account of this computer the last /login of the session was for }
+    LoginTargetId: LongInt;  { the account a wrong password of the running /login counts for }
+    LoginIds: TIntArray;     { the accounts of this computer its password is still to be tried on }
+    LoginPw: AnsiString;
+    ClaimCode: AnsiString;   { the code of the report being made (/stolen) }
+    ClaimTag: LongInt;       { its row for the website is being written }
+    CodeLeft: LongInt;       { how often the player is still shown the code, and when next }
+    NextCode: Double;
+    PlaceNoted: LongInt;     { the account, times two, plus one while locked: its visit from here is written down }
+    Reminders: LongInt;      { how often a waiting player heard the request to log in }
     ResetTargetId: LongInt;  { the account /forgotpass sent a code for in this session }
     CodeAttempts: LongInt;
     LoginFails: LongInt;     { wrong passwords typed in this session }
@@ -103,7 +112,23 @@ type
     procedure KickPlayer(Slot: LongInt; const Reason: AnsiString); virtual; abstract;
     function SubmitJob(const Job: TServiceJob): Boolean; virtual; abstract;
     procedure SessionProfileChanged(Slot, OldProfileId, NewProfileId: LongInt); virtual; abstract;
+    { a line for the admins in the game and the console }
+    procedure TellAdmins(const Text: AnsiString); virtual;
+    { a line in the middle of the player's screen }
+    procedure BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt); virtual;
+    { account FromId went into IntoId and is gone: the fights of both are IntoId's }
+    procedure AccountsJoined(FromId, IntoId: LongInt); virtual;
   end;
+
+  { an open report that an account was taken over (TPlayerProfile.Claims) }
+  TAccountClaim = record
+    Key: AnsiString;         { the first 16 characters of the SHA-256 of the code }
+    Made: Double;            { UTC }
+    Hwid, Net: AnsiString;
+    Hash, Salt: AnsiString;
+    Iterations: LongInt;
+  end;
+  TAccountClaims = array of TAccountClaim;
 
   TAdminOp = record
     Account:TAccountAuth;
@@ -129,7 +154,11 @@ type
     FFails: array of TLoginFailRec;
     FMailDay: LongInt;
     FMailToday: LongInt;
+    { ... and with the tag 'c' the reports of the day (/stolen) }
     FMailSources: array of TMailSourceRec;
+    FPlacesDay: LongInt;       { the day the old places were cleaned }
+    FPlacesMade: Boolean;      { the table of the places is there }
+    FSqlSaid: AnsiString;      { the last reason a row for the website was not written: the console hears it once }
     { the security notices of the day, apart from the codes: on the server and for each account (Key = #id) }
     FNoticeToday: LongInt;
     FNoticeAccounts: array of TMailSourceRec;
@@ -150,7 +179,7 @@ type
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt);
     function InUseByOther(Index, Slot: LongInt): Boolean;
     function PlayedElsewhere(ProfileId, Slot: LongInt): Boolean;
-    function HwidAccount(Slot: LongInt; out Busy: Boolean; out Own: LongInt): LongInt;
+    function HwidAccount(Slot: LongInt; out Busy: Boolean): LongInt;
     procedure TellOtherAccounts(Slot, Target: LongInt; Created: Boolean);
     function CreateFor(Slot: LongInt): LongInt;
     procedure FinalizeSlot(Slot: LongInt);
@@ -160,7 +189,12 @@ type
     procedure MergeGhostInto(Slot, Index: LongInt);
     procedure AddTrustedDevice(Index: LongInt; const Hwid, IP: AnsiString);
     procedure DropTrustedDevices(Index: LongInt; const KeepHwid, KeepIP: AnsiString);
+    procedure ForgetComputer(Index: LongInt; const Hwid: AnsiString);
     function DeviceTrusted(const P: TPlayerProfile; const Hwid, IP: AnsiString): Boolean;
+    function LoggedInHere(const P: TPlayerProfile; const Hwid, IP: AnsiString): Boolean;
+    function KnowsComputer(const P: TPlayerProfile; const Hwid: AnsiString): Boolean;
+    function OwnAccount(Slot: LongInt): LongInt;
+    function MovedTooSoon(const P: TPlayerProfile; const Hwid: AnsiString; out Msg: AnsiString): Boolean;
     function OwnComputer(const P: TPlayerProfile; const Hwid: AnsiString): Boolean;
     function SourceKeys(Slot: LongInt; const P: TPlayerProfile): TStringArray;
     function FailRecord(ProfileId: LongInt; const Key: AnsiString; Add: Boolean): LongInt;
@@ -170,9 +204,10 @@ type
     function AuthThrottled(Slot: LongInt): Boolean;
     function SubmitHash(Slot, Op, ProfileId: LongInt; const Pw, Salt: AnsiString; Iter: LongInt;
       const Pw2, Salt2: AnsiString; Iter2: LongInt = 0): Boolean;
-    function FindAccountArg(const Arg: AnsiString): LongInt;
+    function FindAccountArg(const Arg: AnsiString; Registered: Boolean = True): LongInt;
     function PasswordAccounts(Slot: LongInt): TIntArray;
-    function PasswordAccount(Slot, ProfileId: LongInt): LongInt;
+    function PasswordAccount(Slot: LongInt): LongInt;
+    function SharedAccount(Slot: LongInt; out Id: Int64): LongInt;
     function MailRule: Boolean;
     function MailDayText(const P: TPlayerProfile): AnsiString;
     function TakeMailDue(Index: LongInt; const A: TAccountAuth): Boolean;
@@ -182,6 +217,7 @@ type
     procedure MailSweep;
     procedure ClearPassword(Index: LongInt);
     function MailAllowed(Slot, Index: LongInt; out Msg: AnsiString): Boolean;
+    function FromSource(Slot: LongInt; const Tag: AnsiString; Add: Boolean): LongInt;
     function MailsFromSource(Slot: LongInt; Add: Boolean): LongInt;
     function SendCodeMail(Slot, Index, Op: LongInt; const Address, Code: AnsiString): Boolean;
     { an e-mail about the security of the account to its (verified) address: Kind pass_changed,
@@ -189,7 +225,19 @@ type
     procedure SendNoticeMail(Index: LongInt; const Kind, Address, IP, Extra: AnsiString);
     procedure BackToGame(Slot: LongInt);
     procedure Unlocked(Slot: LongInt);
-    procedure BackToOwn(Slot, Index: LongInt);
+    function Reported(Slot, Index: LongInt): Boolean;
+    procedure PlayOwn(Slot: LongInt);
+    procedure ShowCode(Slot: LongInt);
+    procedure TellOtherComputer(Slot: LongInt);
+    function NextLogin(Slot: LongInt): Boolean;
+    procedure LoginEnd(Slot: LongInt);
+
+    procedure CmdStolen(Slot: LongInt; const W: TStringArray);
+    procedure ClaimMade(Slot, Index: LongInt; const R: TServiceResult; const SaltHex: AnsiString; Iter: LongInt);
+    procedure ClaimSent(const R: TServiceResult);
+    function SubmitSql(Slot, ProfileId, Op, Tag: LongInt; const Sqls: array of AnsiString): Boolean;
+    procedure NotePlace(Slot, Index: LongInt);
+    procedure CleanPlaces;
     procedure LoginSucceeded(Slot, Index: LongInt);
     procedure LoginFailed(Slot, Index: LongInt; const What: AnsiString);
     procedure CmdRegister(Slot: LongInt; const W: TStringArray);
@@ -223,6 +271,14 @@ type
     procedure HandleServiceResult(const R: TServiceResult);
     function AdminSetPassword(Index: LongInt; const Password: AnsiString; out Msg: AnsiString): Boolean;
     function AdminUnregister(Index: LongInt):Boolean;
+    { an admin gave account Index to the player whose report has this key (/stolen): the code of the report is its
+      password now, the computer of the report its computer, and everything the other person set is gone. False:
+      nothing changed, Why says why }
+    function ReturnAccount(Index: LongInt; const Key: AnsiString; out Why: AnsiString): Boolean;
+    { an admin turned the report with this key down: the game forgets it }
+    procedure CloseClaim(Index: LongInt; const Key: AnsiString);
+    { reports can be sent: the website that takes them reads the database of this server }
+    function ReportsOn: Boolean;
     { an account was merged into another one and is gone (the shared accounts let go of it) }
     procedure AccountMerged(ProfileId: LongInt; const Born: TDateTime);
     { the link of a verification e-mail (the website's p=mail&op=verify, through tools/map_rotation.py):
@@ -241,6 +297,14 @@ function NeedsEmail(const P: TPlayerProfile): Boolean;
 { the stored form of an e-mail code: keyed with the salt of the account's password (SaltHex) }
 function CodeHash(ProfileId: LongInt; const SaltHex, Code: AnsiString): AnsiString;
 function IsDisposableProfile(const P: TPlayerProfile): Boolean;
+{ the open reports about an account, those older than CLAIM_DAYS left out }
+function ReadClaims(const P: TPlayerProfile; Now: Double): TAccountClaims;
+procedure WriteClaims(var P: TPlayerProfile; const C: TAccountClaims);
+{ the key of a report: how the game and the website name it without its code }
+function ClaimKey(const Code: AnsiString): AnsiString;
+
+const
+  CLAIM_DAYS = 60;
 
 implementation
 
@@ -258,6 +322,31 @@ const
   MAIL_SWEEP_MAX = 5;
   { the first word about a missing address comes after the lines of the join }
   MAIL_HINT_DELAY = 15;
+  { a /login tries its password on so many accounts of the computer at most }
+  MAX_LOGIN_TRIES = 6;
+  { the open reports about one account, and those from one computer or network a day }
+  MAX_CLAIMS = 3;
+  MAX_CLAIMS_DAY = 3;
+  UNIX_EPOCH = 25569;
+  { the tables of the reports and of the places an account was played from, for the panel of the website;
+    website/tools/community.sql makes the same }
+  REPORTS_TABLE = 'CREATE TABLE IF NOT EXISTS zs_web_account_reports (' +
+    'id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,server_id INT UNSIGNED NOT NULL,profile_id INT NOT NULL,' +
+    'claim CHAR(16) CHARACTER SET ascii NOT NULL,code_hash BINARY(32) NOT NULL,created INT UNSIGNED NOT NULL,' +
+    'account_name VARCHAR(64) NOT NULL,nick VARCHAR(64) NOT NULL,net VARCHAR(48) CHARACTER SET ascii NOT NULL,' +
+    'computer BINARY(8) NOT NULL,known TINYINT UNSIGNED NOT NULL DEFAULT 0,pass_set INT UNSIGNED NOT NULL DEFAULT 0,' +
+    'registered INT UNSIGNED NOT NULL DEFAULT 0,last_played INT UNSIGNED NOT NULL DEFAULT 0,' +
+    'played INT UNSIGNED NOT NULL DEFAULT 0,email TINYINT UNSIGNED NOT NULL DEFAULT 0,details TEXT NULL,' +
+    'details_at INT UNSIGNED NOT NULL DEFAULT 0,web_net VARCHAR(48) CHARACTER SET ascii NOT NULL DEFAULT '''',' +
+    'state ENUM(''open'',''giving'',''returned'',''rejected'',''closed'') NOT NULL DEFAULT ''open'',' +
+    'decided INT UNSIGNED NOT NULL DEFAULT 0,decided_by VARCHAR(64) NOT NULL DEFAULT '''',answer VARCHAR(500) NOT NULL DEFAULT '''',' +
+    'UNIQUE KEY by_code (code_hash),KEY by_state (state,created),KEY by_account (server_id,profile_id)' +
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+  PLACES_TABLE = 'CREATE TABLE IF NOT EXISTS zs_account_places (' +
+    'server_id INT UNSIGNED NOT NULL,profile_id INT NOT NULL,net VARCHAR(48) CHARACTER SET ascii NOT NULL,' +
+    'computer BINARY(8) NOT NULL,first_seen INT UNSIGNED NOT NULL,last_seen INT UNSIGNED NOT NULL,' +
+    'visits INT UNSIGNED NOT NULL DEFAULT 0,refused INT UNSIGNED NOT NULL DEFAULT 0,last_refused INT UNSIGNED NOT NULL DEFAULT 0,' +
+    'PRIMARY KEY (server_id,profile_id,net,computer),KEY by_time (last_seen)) ENGINE=InnoDB';
   COMMON_PASSWORDS: array[0..14] of AnsiString = ('123456', '1234567', '12345678', '123456789',
     'password', 'qwerty', 'qwerty123', 'soldat', 'soldat1', '111111', 'abc123', 'haslo',
     'haslo123', 'zaq12wsx', 'polska');
@@ -321,6 +410,92 @@ end;
 function NeedsEmail(const P: TPlayerProfile): Boolean;
 begin
   Result := IsRegistered(P) and not IsRealSteam(P.ActiveSteam) and not (P.EmailVerified and (P.Email <> ''));
+end;
+
+{ no computer of the account is trusted any more; they stay known, so its password can be typed on them }
+procedure ExpireDevices(var P: TPlayerProfile);
+var
+  k: LongInt;
+begin
+  { a copy: the array may be shared with the profile of a snapshot }
+  P.TrustedDevices := Copy(P.TrustedDevices);
+  for k := 0 to High(P.TrustedDevices) do
+    P.TrustedDevices[k].Expire := 0;
+end;
+
+function ClaimKey(const Code: AnsiString): AnsiString;
+begin
+  Result := LowerCase(Copy(BytesToHex(DigestToStr(Sha256Str(UpperCase(Code)))), 1, 16));
+end;
+
+{ the ID of a computer comes from the player's game: nothing in it may end a field or a line of Claims }
+function ClaimPart(const S: AnsiString): AnsiString;
+var
+  i: LongInt;
+begin
+  Result := S;
+  for i := 1 to Length(Result) do
+    if (Result[i] < #32) or (Result[i] = '|') then
+      Result[i] := '?';
+end;
+
+function ReadClaims(const P: TPlayerProfile; Now: Double): TAccountClaims;
+var
+  Lines, F: TStringList;
+  i, n: LongInt;
+begin
+  Result := nil;
+  if P.Claims = '' then
+    Exit;
+  Lines := TStringList.Create;
+  F := TStringList.Create;
+  try
+    Lines.Text := P.Claims;
+    F.StrictDelimiter := True;
+    F.Delimiter := '|';
+    F.QuoteChar := #0;
+    for i := 0 to Lines.Count - 1 do
+    begin
+      F.DelimitedText := Lines[i];
+      if (F.Count <> 7) or (UNIX_EPOCH + StrToInt64Def(F[1], 0) / DAY_SECONDS < Now - CLAIM_DAYS) then
+        Continue;
+      n := Length(Result);
+      SetLength(Result, n + 1);
+      Result[n].Key := F[0];
+      Result[n].Made := UNIX_EPOCH + StrToInt64Def(F[1], 0) / DAY_SECONDS;
+      Result[n].Hwid := F[2];
+      Result[n].Net := F[3];
+      Result[n].Hash := F[4];
+      Result[n].Salt := F[5];
+      Result[n].Iterations := StrToIntDef(F[6], 1);
+    end;
+  finally
+    F.Free;
+    Lines.Free;
+  end;
+end;
+
+procedure WriteClaims(var P: TPlayerProfile; const C: TAccountClaims);
+var
+  i: LongInt;
+begin
+  P.Claims := '';
+  for i := 0 to High(C) do
+    P.Claims := P.Claims + C[i].Key + '|' + IntToStr(Round((C[i].Made - UNIX_EPOCH) * DAY_SECONDS)) + '|' + ClaimPart(C[i].Hwid) +
+      '|' + ClaimPart(C[i].Net) + '|' + C[i].Hash + '|' + C[i].Salt + '|' + IntToStr(C[i].Iterations) + #10;
+end;
+
+procedure TIdentityHost.TellAdmins(const Text: AnsiString);
+begin
+  WriteServer(Text);
+end;
+
+procedure TIdentityHost.BigNote(Slot: LongInt; const Text: AnsiString; Seconds: LongInt);
+begin
+end;
+
+procedure TIdentityHost.AccountsJoined(FromId, IntoId: LongInt);
+begin
 end;
 
 { A code has CODE_LENGTH characters of 32 (60 bits) and its hash is keyed with the salt of the
@@ -425,7 +600,7 @@ begin
     P^.EmailPending:=''; P^.EmailCodeHash:=''; P^.EmailCodeExpire:=0;
     P^.ResetCodeHash:=''; P^.ResetCodeExpire:=0;
     if Changed then begin
-      P^.TrustedDevices:=nil; P^.PassSetTime:=SecNow;
+      ExpireDevices(P^); P^.PassSetTime:=SecNow;
       if Auth.Hash='' then P^.PassSetTime:=0;
     end;
     { the other server took the password off, set a new one or confirmed an address }
@@ -472,6 +647,8 @@ end;
 
 procedure TIdentityManager.ResetSlot(Slot: LongInt);
 begin
+  WipeString(Slots[Slot].LoginPw);
+  WipeString(Slots[Slot].ClaimCode);
   Finalize(Slots[Slot]);
   FillChar(Slots[Slot], SizeOf(TSlotIdentity), 0);
   Slots[Slot].CachedIndex := -1;
@@ -563,11 +740,12 @@ end;
 
 { The account of the computer (its hardware ID): an account without Steam whose HWID this is, or a registered one
   that trusts this computer. The ID comes from the player's game and can be copied, so it opens no account with a
-  password, and a login of somebody else on this computer - or with a copy of its ID - takes nothing away from it: a
-  registered account that does not trust the computer and its network comes last. Busy: the account is played by
-  somebody else on the server. Own: the account without a password this computer played last, when a trusted one was
-  chosen instead (/login #id). }
-function TIdentityManager.HwidAccount(Slot: LongInt; out Busy: Boolean; out Own: LongInt): LongInt;
+  password, and a login of somebody else with a copy of that ID takes nothing away from the computer: a registered
+  account that does not trust it and its network comes last. The one that was logged in to here, on this network,
+  comes first - also when its trust is over (its password is asked for then): an account without a password the
+  computer had before would look to its player as if everything was gone. Busy: the account is played by somebody
+  else on the server. }
+function TIdentityManager.HwidAccount(Slot: LongInt; out Busy: Boolean): LongInt;
 var
   C: TIntArray;
   k, i, Score, Best: LongInt;
@@ -576,7 +754,6 @@ var
 begin
   Result := -1;
   Busy := False;
-  Own := -1;
   Best := 0;
   S := @Slots[Slot];
   C := FDB.IndexesOfHwid(S^.Hwid);
@@ -592,8 +769,10 @@ begin
     if IsRegistered(P^) then
     begin
       Score := Ord(SameText(P^.ActiveHWID, S^.Hwid));
-      if DeviceTrusted(P^, S^.Hwid, S^.IP) then
-        Inc(Score, 2);
+      if (Score = 1) and (DeviceTrusted(P^, S^.Hwid, S^.IP) or LoggedInHere(P^, S^.Hwid, S^.IP)) then
+        Score := 4
+      else if DeviceTrusted(P^, S^.Hwid, S^.IP) then
+        Score := 2;
     end
     else if SameText(P^.ActiveHWID, S^.Hwid) then
       Score := 3;
@@ -604,8 +783,6 @@ begin
       Busy := True;
       Continue;
     end;
-    if not IsRegistered(P^) and ((Own < 0) or (P^.LastPlayedTime > FDB.Profiles[Own]^.LastPlayedTime)) then
-      Own := i;
     if (Score > Best) or ((Score = Best) and (P^.LastPlayedTime > FDB.Profiles[Result]^.LastPlayedTime)) then
     begin
       Result := i;
@@ -614,35 +791,105 @@ begin
   end;
   if Result >= 0 then
     Busy := False;
-  if Own = Result then
-    Own := -1;
 end;
 
-{ The other accounts with a password of this computer, said at the join: "/login <password>" opens the only one, with
-  more of them (or while the session waits for the password of another one) the player names the number. Created: the
-  computer got a new account just now, so every account that knows it counts, else only those it played last. }
+{ the account without a password of this computer, the one played last; -1 = none }
+function TIdentityManager.OwnAccount(Slot: LongInt): LongInt;
+var
+  C: TIntArray;
+  k: LongInt;
+  P: PPlayerProfile;
+begin
+  Result := -1;
+  C := FDB.IndexesOfHwid(Slots[Slot].Hwid);
+  for k := 0 to High(C) do
+  begin
+    if not FDB.Valid(C[k]) then
+      Continue;
+    P := FDB.Profiles[C[k]];
+    if IsRealSteam(P^.ActiveSteam) or IsRegistered(P^) or not SameText(P^.ActiveHWID, Slots[Slot].Hwid) or
+       InUseByOther(C[k], Slot) then
+      Continue;
+    if (Result < 0) or (P^.LastPlayedTime > FDB.Profiles[Result]^.LastPlayedTime) then
+      Result := C[k];
+  end;
+end;
+
+{ the player of this session reported from this computer and network that somebody took the account over, and no
+  admin decided yet }
+function TIdentityManager.Reported(Slot, Index: LongInt): Boolean;
+var
+  C: TAccountClaims;
+  k: LongInt;
+begin
+  Result := False;
+  if (Slots[Slot].Hwid = '') or not FDB.Valid(Index) or (FDB.Profiles[Index]^.Claims = '') then
+    Exit;
+  C := ReadClaims(FDB.Profiles[Index]^, SecNow);
+  for k := 0 to High(C) do
+    if SameText(C[k].Hwid, ClaimPart(Slots[Slot].Hwid)) and (C[k].Net = ClaimPart(IpPrefix(Slots[Slot].IP))) then
+      Exit(True);
+end;
+
+{ said at the join to whoever plays an account without a password on a computer that knows one with a password. No
+  numbers: the password says which account /login opens. Created: the computer got a new account just now, so every
+  account that knows it counts, else only those it played last. }
 procedure TIdentityManager.TellOtherAccounts(Slot, Target: LongInt; Created: Boolean);
 var
   Known: TIntArray;
-  k, n: LongInt;
-  Numbers: AnsiString;
+  k: LongInt;
+  P: PPlayerProfile;
 begin
-  Known := PasswordAccounts(Slot);
-  n := 0;
-  Numbers := '';
-  for k := 0 to High(Known) do
-    if (Known[k] <> Target) and (Created or SameText(FDB.Profiles[Known[k]]^.ActiveHWID, Slots[Slot].Hwid)) and (n < 5) then
-    begin
-      Inc(n);
-      Numbers := Numbers + ' #' + IntToStr(FDB.Profiles[Known[k]]^.ID);
-    end;
-  if n = 0 then
+  if IsRegistered(FDB.Profiles[Target]^) then
     Exit;
-  if (Length(Known) = 1) and not IsRegistered(FDB.Profiles[Target]^) then
-    Tell(Slot, 'This computer was used by the registered account' + Numbers + '. Yours? /login <password>', CLR_HINT)
-  else
-    Tell(Slot, 'This computer was used by registered accounts too:' + Numbers + '. Yours? /login #number <password>',
-      CLR_HINT);
+  Known := PasswordAccounts(Slot);
+  { what became of a report comes first }
+  for k := 0 to High(Known) do
+  begin
+    P := FDB.Profiles[Known[k]];
+    if SameText(P^.ActiveHWID, Slots[Slot].Hwid) and (Copy(P^.Claims, 1, 1) = '+') then
+    begin
+      Tell(Slot, 'An admin gave the account ' + P^.ActiveName + ' back to you: /login <the code of your report>', CLR_GOOD);
+      Exit;
+    end;
+    if Reported(Slot, Known[k]) then
+    begin
+      Tell(Slot, 'Your report about the account ' + P^.ActiveName + ' waits for an admin. Until then you play on this one.',
+        CLR_HINT);
+      Exit;
+    end;
+  end;
+  for k := 0 to High(Known) do
+    if Created or SameText(FDB.Profiles[Known[k]]^.ActiveHWID, Slots[Slot].Hwid) then
+    begin
+      Tell(Slot, 'This computer knows an account with a password. Yours? /login <password>', CLR_HINT);
+      Exit;
+    end;
+end;
+
+{ The computer is new on this server, but somebody logged in to an account of the network of servers on it, from this
+  network, elsewhere: that account, its password is asked for. Id: the shared account, also when it has no profile
+  here yet (a new one plays it then); 0 = none. }
+function TIdentityManager.SharedAccount(Slot: LongInt; out Id: Int64): LongInt;
+begin
+  Result := -1;
+  Id := 0;
+  if FDirectory = nil then
+    Exit;
+  try
+    Result := FDirectory.OnComputer(Slots[Slot].Hwid, IpPrefix(Slots[Slot].IP), Id);
+  except
+    on E: Exception do
+    begin
+      DirectoryFailed(E.Message);
+      Id := 0;
+    end;
+  end;
+  if (Result >= 0) and (IsRealSteam(FDB.Profiles[Result]^.ActiveSteam) or InUseByOther(Result, Slot)) then
+  begin
+    Result := -1;
+    Id := 0;
+  end;
 end;
 
 function TIdentityManager.CreateFor(Slot: LongInt): LongInt;
@@ -655,23 +902,29 @@ end;
 
 procedure TIdentityManager.MergeGhostInto(Slot, Index: LongInt);
 var
-  Ghost: LongInt;
+  Ghost, Id: LongInt;
+  Born: TDateTime;
 begin
-  Ghost := FDB.IndexOfId(Slots[Slot].CreatedId);
+  Id := Slots[Slot].CreatedId;
+  Ghost := FDB.IndexOfId(Id);
   if FDB.Valid(Ghost) and (Ghost <> Index) and FDB.Valid(Index) then
   begin
+    Born := FDB.Profiles[Ghost]^.RegisterTime;
     FDB.MergeProfile(Index, Ghost, FCfg^.StartingPoints);
     Slots[Slot].CreatedId := 0;
+    AccountMerged(Id, Born);
+    FHost.AccountsJoined(Id, FDB.Profiles[Index]^.ID);
   end;
 end;
 
 procedure TIdentityManager.FinalizeSlot(Slot: LongInt);
 var
   S: ^TSlotIdentity;
-  Target, Own, Ghost, k: LongInt;
+  Target, Ghost, k: LongInt;
   Busy, Created: Boolean;
   P: PPlayerProfile;
   A:TAccountAuth;
+  Shared: Int64;
 begin
   S := @Slots[Slot];
   S^.SteamDeadline := 0;
@@ -712,20 +965,32 @@ begin
     Unbind(Slot, 'Your game sent no computer ID - statistics are off for this session.');
     Exit;
   end;
-  Target := HwidAccount(Slot, Busy, Own);
+  Target := HwidAccount(Slot, Busy);
   if Busy then
   begin
     Unbind(Slot, 'The account of this computer is already playing here - statistics are off until it leaves.');
     S^.RetryAt := NowT + 5 / DAY_SECONDS;
     Exit;
   end;
+  Shared := 0;
+  { reported from here as taken over: the player has an account of their own until an admin decides }
+  if FDB.Valid(Target) and IsRegistered(FDB.Profiles[Target]^) and
+     not DeviceTrusted(FDB.Profiles[Target]^, S^.Hwid, S^.IP) and Reported(Slot, Target) then
+    Target := -1
+  else if not FDB.Valid(Target) and (Length(PasswordAccounts(Slot)) = 0) then
+    Target := SharedAccount(Slot, Shared);
   Created := not FDB.Valid(Target);
   if Created then
+  begin
     Target := CreateFor(Slot);
-  TellOtherAccounts(Slot, Target, Created);
-  if FDB.Valid(Own) then
-    Tell(Slot, Format('This computer has the account #%d (%s) without a password too. Yours? /login #%d',
-      [FDB.Profiles[Own]^.ID, FDB.Profiles[Own]^.ActiveName, FDB.Profiles[Own]^.ID]), CLR_HINT);
+    if Shared <> 0 then
+      try
+        FDirectory.Adopt(FDB.Profiles[Target]^, Shared);
+      except
+        on E: Exception do
+          DirectoryFailed(E.Message);
+      end;
+  end;
   P := FDB.Profiles[Target];
   if not RefreshAccount(Target,A) then begin
     Unbind(Slot,'The account database does not answer: your statistics are off now and start by themselves.');
@@ -734,6 +999,7 @@ begin
   end;
   S^.NextDirectoryCheck:=MonoMs+10000;
   Bind(Slot, Target, not IsRegistered(P^) or DeviceTrusted(P^, S^.Hwid, S^.IP));
+  TellOtherAccounts(Slot, Target, Created);
 end;
 
 procedure TIdentityManager.Unbind(Slot: LongInt; const Why: AnsiString);
@@ -791,6 +1057,78 @@ begin
     Tell(Slot, 'Your statistics are on again.', CLR_GOOD);
   S^.OffWhy := '';
   S^.RetryAt := 0;
+  NotePlace(Slot, Index);
+end;
+
+{ Where an account without Steam is played from: one row for each network and computer of it, with the visits and with
+  the joins that waited for a password. The admins who check a report (/stolen) read there whether the network of the
+  player is one of the account's, and whether its password was set from somewhere else. The network without its last
+  number and a part of a hash of the computer's ID are all it holds. }
+procedure TIdentityManager.NotePlace(Slot, Index: LongInt);
+var
+  S: ^TSlotIdentity;
+  P: PPlayerProfile;
+  Mark: LongInt;
+  Row: AnsiString;
+begin
+  S := @Slots[Slot];
+  P := FDB.Profiles[Index];
+  Mark := P^.ID * 2 + Ord(S^.Locked);
+  if (S^.PlaceNoted = Mark) or (FCfg^.AccountPlacesDays <= 0) or not ReportsOn or IsRealSteam(P^.ActiveSteam) or
+     (S^.Hwid = '') then
+    Exit;
+  S^.PlaceNoted := Mark;
+  { first_seen and last_seen are those of the joins let in (of the first try while none was); the order of the columns
+    counts: MySQL works from the left with the values it has already changed }
+  Row := 'INSERT INTO zs_account_places(server_id,profile_id,net,computer,first_seen,last_seen,visits,refused,last_refused) VALUES(' +
+    IntToStr(FCfg^.MySQLServerID) + ',' + IntToStr(P^.ID) + ',' + MyStr(Copy(IpPrefix(S^.IP), 1, 48)) +
+    ',UNHEX(' + MyStr(ClaimKey(S^.Hwid)) + '),UNIX_TIMESTAMP(),UNIX_TIMESTAMP(),' + IntToStr(Ord(not S^.Locked)) + ',' +
+    IntToStr(Ord(S^.Locked)) + ',' + BoolToStr(S^.Locked, 'UNIX_TIMESTAMP()', '0') + ') ON DUPLICATE KEY UPDATE ' +
+    'first_seen=IF(visits=0 AND VALUES(visits)>0,VALUES(first_seen),first_seen),last_seen=IF(VALUES(visits)>0,VALUES(last_seen),last_seen),' +
+    'last_refused=GREATEST(last_refused,VALUES(last_refused)),visits=visits+VALUES(visits),refused=refused+VALUES(refused)';
+  if FPlacesMade then
+    SubmitSql(0, 0, 0, 0, [Row])
+  else
+    SubmitSql(0, 0, 0, 0, [PLACES_TABLE, Row]);
+end;
+
+{ once a day: the places older than AccountPlacesDays go, a report nobody decided about for CLAIM_DAYS ends (the game
+  forgets its code then), and the ended ones go after AccountPlacesDays, a year at least }
+procedure TIdentityManager.CleanPlaces;
+var
+  Here: AnsiString;
+begin
+  if (FPlacesDay = Trunc(NowT)) or not ReportsOn then
+    Exit;
+  FPlacesDay := Trunc(NowT);
+  Here := ' WHERE server_id=' + IntToStr(FCfg^.MySQLServerID);
+  SubmitSql(0, 0, 0, 0, [PLACES_TABLE, REPORTS_TABLE, 'DELETE FROM zs_account_places' + Here + ' AND GREATEST(last_seen,last_refused)<=UNIX_TIMESTAMP()-' +
+    IntToStr(Int64(FCfg^.AccountPlacesDays) * 86400),
+    'UPDATE zs_web_account_reports SET state=''closed''' + Here + ' AND state=''open'' AND created<UNIX_TIMESTAMP()-' +
+    IntToStr(CLAIM_DAYS * 86400),
+    'DELETE FROM zs_web_account_reports' + Here + ' AND state<>''open'' AND created<UNIX_TIMESTAMP()-' +
+    IntToStr(Int64(Max(365, FCfg^.AccountPlacesDays)) * 86400)]);
+end;
+
+function TIdentityManager.ReportsOn: Boolean;
+begin
+  Result := FCfg^.AccountReports and FCfg^.MySQLEnabled and FCfg^.MySQLWebsiteTables;
+end;
+
+function TIdentityManager.SubmitSql(Slot, ProfileId, Op, Tag: LongInt; const Sqls: array of AnsiString): Boolean;
+var
+  Job: TServiceJob;
+  i: LongInt;
+begin
+  Job := NewServiceJob(svSql);
+  Job.Slot := Slot;
+  Job.ProfileId := ProfileId;
+  Job.Op := Op;
+  Job.Tag := Tag;
+  SetLength(Job.Sqls, Length(Sqls));
+  for i := 0 to High(Sqls) do
+    Job.Sqls[i] := Sqls[i];
+  Result := FHost.SubmitJob(Job);
 end;
 
 procedure TIdentityManager.UpdateIdentity(Slot, Index: LongInt);
@@ -890,11 +1228,17 @@ var
   Slot: LongInt;
   S: ^TSlotIdentity;
   Act: AnsiString;
-  Idx: LongInt;
+  Idx, Grace: LongInt;
   LockEnd: Double;
   A:TAccountAuth;
 begin
   MailSweep;
+  CleanPlaces;
+  Act := LowerCase(Trim(FCfg^.UnauthenticatedAction));
+  Grace := FCfg^.LoginGraceSeconds;
+  { who is kicked the moment he joins could never type his password }
+  if (Act = 'kick') and (Grace <= 0) then
+    Grace := 60;
   for Slot := 1 to MAX_PLAYERS do
   begin
     S := @Slots[Slot];
@@ -913,33 +1257,43 @@ begin
       S^.NextDirectoryCheck:=MonoMs+10000;
       RefreshAccount(ProfileIndex(Slot),A);
     end;
+    if (S^.CodeLeft > 0) and (NowT >= S^.NextCode) then
+      ShowCode(Slot);
     MailHint(Slot);
     if not S^.Locked then
       Continue;
     Idx := ProfileIndex(Slot);
     if (FCfg^.LoginReminderSeconds > 0) and (NowT >= S^.NextReminder) and FDB.Valid(Idx) then
     begin
-      Tell(Slot, Format('Account #%d of this computer is password protected.', [FDB.Profiles[Idx]^.ID]), CLR_WARN);
-      Tell(Slot, 'Log in: /login <password> - stats are not saved until then.', CLR_WARN);
+      Tell(Slot, Format('The account of this computer (%s) has a password.', [FDB.Profiles[Idx]^.ActiveName]), CLR_WARN);
+      if Act = 'spectator' then
+        Tell(Slot, 'Log in: /login <password> - until then you are a spectator.', CLR_WARN)
+      else
+        Tell(Slot, 'Log in: /login <password> - stats are not saved until then.', CLR_WARN);
+      if Copy(FDB.Profiles[Idx]^.Claims, 1, 1) = '+' then
+        Tell(Slot, 'An admin gave this account back: its password is the code of the report about it.', CLR_GOOD)
+      else if S^.Reminders mod 4 = 0 then
+        Tell(Slot, 'You never set one? /stolen tells the admins of it, and you play on.', CLR_HINT);
+      Inc(S^.Reminders);
       S^.NextReminder := NowT + FCfg^.LoginReminderSeconds / DAY_SECONDS;
     end;
     { a player who cannot log in because of somebody else's wrong passwords is neither moved nor
       kicked: the countdown starts again when the lock ends }
-    if not S^.GraceActionDone and (NowT - S^.LockSince >= FCfg^.LoginGraceSeconds / DAY_SECONDS) and
+    if not S^.GraceActionDone and (NowT - S^.LockSince >= Grace / DAY_SECONDS) and
        FDB.Valid(Idx) and (S^.LoginFails < Max(1, FCfg^.LoginMaxAttempts)) then
     begin
       LockEnd := LoginLockEnd(Slot, Idx);
       if LockEnd > SecNow then
         S^.LockSince := NowT + (LockEnd - SecNow);
     end;
-    if not S^.GraceActionDone and (NowT - S^.LockSince >= FCfg^.LoginGraceSeconds / DAY_SECONDS) then
+    if not S^.GraceActionDone and (NowT - S^.LockSince >= Grace / DAY_SECONDS) then
     begin
       S^.GraceActionDone := True;
-      Act := LowerCase(Trim(FCfg^.UnauthenticatedAction));
       if Act = 'spectator' then
       begin
         S^.SpecByLogin := True;
-        Tell(Slot, 'Spectators until you log in: /login <password>', CLR_WARN);
+        if Grace > 0 then
+          Tell(Slot, 'Spectators until you log in: /login <password>', CLR_WARN);
         FHost.ForceSpectator(Slot);
       end
       else if Act = 'kick' then
@@ -950,24 +1304,35 @@ end;
 
 { ---------------- account helpers ---------------- }
 
+{ the owner logged in on this computer. It is known to the account from now on, so its password can be typed there; for
+  TrustedDeviceDays it is trusted as well and no password is needed, unless the server or the owner wants one every time }
 procedure TIdentityManager.AddTrustedDevice(Index: LongInt; const Hwid, IP: AnsiString);
 var
   P: PPlayerProfile;
   k, j, n, Oldest: LongInt;
   Prefix: AnsiString;
+
+  { a computer listed for several networks (its address changes) loses the oldest of them first, before a computer of
+    the owner is forgotten }
+  function Again(Entry: LongInt): Boolean;
+  var
+    m: LongInt;
+  begin
+    Result := False;
+    for m := 0 to High(P^.TrustedDevices) do
+      if (m <> Entry) and SameText(P^.TrustedDevices[m].HWID, P^.TrustedDevices[Entry].HWID) and
+         (P^.TrustedDevices[m].LastUsed >= P^.TrustedDevices[Entry].LastUsed) then
+        Exit(True);
+  end;
+
 begin
-  if (Hwid = '') or (FCfg^.TrustedDeviceDays <= 0) or not FCfg^.TrustedDevicesEnabled or
-     not FDB.Valid(Index) then
-    Exit;
-  { the owner wants a password on every computer }
-  if FDB.Profiles[Index]^.NoTrustedDevices then
+  if (Hwid = '') or not FDB.Valid(Index) then
     Exit;
   P := FDB.Profiles[Index];
   Prefix := IpPrefix(IP);
   FDB.BeginIdentityChange(Index);
   for k := High(P^.TrustedDevices) downto 0 do
-    if (P^.TrustedDevices[k].Expire < SecNow) or
-       (SameText(P^.TrustedDevices[k].HWID, Hwid) and (P^.TrustedDevices[k].IPPrefix = Prefix)) then
+    if SameText(P^.TrustedDevices[k].HWID, Hwid) and (P^.TrustedDevices[k].IPPrefix = Prefix) then
     begin
       for j := k to High(P^.TrustedDevices) - 1 do
         P^.TrustedDevices[j] := P^.TrustedDevices[j + 1];
@@ -977,7 +1342,8 @@ begin
   begin
     Oldest := 0;
     for k := 1 to High(P^.TrustedDevices) do
-      if P^.TrustedDevices[k].LastUsed < P^.TrustedDevices[Oldest].LastUsed then
+      if (Again(k) and not Again(Oldest)) or ((Again(k) = Again(Oldest)) and
+         (P^.TrustedDevices[k].LastUsed < P^.TrustedDevices[Oldest].LastUsed)) then
         Oldest := k;
     for j := Oldest to High(P^.TrustedDevices) - 1 do
       P^.TrustedDevices[j] := P^.TrustedDevices[j + 1];
@@ -987,23 +1353,61 @@ begin
   SetLength(P^.TrustedDevices, n + 1);
   P^.TrustedDevices[n].HWID := Hwid;
   P^.TrustedDevices[n].IPPrefix := Prefix;
-  P^.TrustedDevices[n].Expire := SecNow + FCfg^.TrustedDeviceDays;
+  P^.TrustedDevices[n].Expire := 0;
+  if FCfg^.TrustedDevicesEnabled and (FCfg^.TrustedDeviceDays > 0) and not P^.NoTrustedDevices then
+    P^.TrustedDevices[n].Expire := SecNow + FCfg^.TrustedDeviceDays;
   P^.TrustedDevices[n].LastUsed := SecNow;
   FDB.EndIdentityChange(Index);
   FDB.Touch(Index);
+  if FDirectory <> nil then
+    try
+      FDirectory.NoteComputer(P^, Hwid, Prefix);
+    except
+      on E: Exception do
+        DirectoryFailed(E.Message);
+    end;
 end;
 
-{ forgets every trusted computer; KeepHwid (if given) is trusted again right away }
+{ trusts no computer any more; KeepHwid (if given) is trusted again right away }
 procedure TIdentityManager.DropTrustedDevices(Index: LongInt; const KeepHwid, KeepIP: AnsiString);
 begin
   if not FDB.Valid(Index) then
     Exit;
   FDB.BeginIdentityChange(Index);
-  FDB.Profiles[Index]^.TrustedDevices := nil;
+  ExpireDevices(FDB.Profiles[Index]^);
   FDB.EndIdentityChange(Index);
   if KeepHwid <> '' then
     AddTrustedDevice(Index, KeepHwid, KeepIP);
   FDB.Touch(Index);
+end;
+
+{ /account untrust: this computer is not one of the account's any more, so whoever has an account of their own on it -
+  the friend the player logged in at - gets that one at the next join. The other computers stay known. }
+procedure TIdentityManager.ForgetComputer(Index: LongInt; const Hwid: AnsiString);
+var
+  P: PPlayerProfile;
+  k, n: LongInt;
+begin
+  P := FDB.Profiles[Index];
+  FDB.BeginIdentityChange(Index);
+  P^.TrustedDevices := Copy(P^.TrustedDevices);
+  n := 0;
+  for k := 0 to High(P^.TrustedDevices) do
+    if not SameText(P^.TrustedDevices[k].HWID, Hwid) then
+    begin
+      P^.TrustedDevices[n] := P^.TrustedDevices[k];
+      Inc(n);
+    end;
+  SetLength(P^.TrustedDevices, n);
+  FDB.EndIdentityChange(Index);
+  FDB.Touch(Index);
+  if FDirectory <> nil then
+    try
+      FDirectory.ForgetComputer(Hwid);
+    except
+      on E: Exception do
+        DirectoryFailed(E.Message);
+    end;
 end;
 
 function TIdentityManager.DeviceTrusted(const P: TPlayerProfile; const Hwid, IP: AnsiString): Boolean;
@@ -1021,6 +1425,40 @@ begin
        (P.TrustedDevices[k].LastUsed >= P.PassSetTime) and
        (not FCfg^.TrustDeviceSameIP or (P.TrustedDevices[k].IPPrefix = IpPrefix(IP))) then
       Exit(True);
+end;
+
+{ the owner logged in to P on this computer and this network once, however long ago }
+function TIdentityManager.LoggedInHere(const P: TPlayerProfile; const Hwid, IP: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  Result := False;
+  for k := 0 to High(P.TrustedDevices) do
+    if SameText(P.TrustedDevices[k].HWID, Hwid) and (P.TrustedDevices[k].IPPrefix = IpPrefix(IP)) then
+      Exit(True);
+end;
+
+{ P is played on this computer or was logged in to there once: it is no new one for the account }
+function TIdentityManager.KnowsComputer(const P: TPlayerProfile; const Hwid: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  Result := (Hwid <> '') and SameText(P.ActiveHWID, Hwid);
+  for k := 0 to High(P.TrustedDevices) do
+    Result := Result or ((Hwid <> '') and SameText(P.TrustedDevices[k].HWID, Hwid));
+end;
+
+{ An account comes to a computer it does not know with the code of an e-mail, once in NewComputerDays: an account that
+  wanders from computer to computer leaves an empty one behind on each of them. The computers it knows do not count. }
+function TIdentityManager.MovedTooSoon(const P: TPlayerProfile; const Hwid: AnsiString; out Msg: AnsiString): Boolean;
+begin
+  Msg := '';
+  Result := (FCfg^.NewComputerDays > 0) and (P.MovedAt > 0) and (SecNow < P.MovedAt + FCfg^.NewComputerDays) and
+    not KnowsComputer(P, Hwid);
+  if Result then
+    Msg := Format('This account came to a new computer on %s. The next new one can have it from %s, or an admin gives it: ' +
+      '/stolen %s', [FormatDateTime('dd.mm.yyyy', UtcToLocal(P.MovedAt)), FormatDateTime('dd.mm.yyyy hh:nn',
+      UtcToLocal(P.MovedAt + FCfg^.NewComputerDays)), P.ActiveName]);
 end;
 
 { a computer of the account itself: the one it was last played on, or one it trusts (on any network) }
@@ -1262,8 +1700,9 @@ begin
   WipeString(Job.Password2);
 end;
 
-{ #id, or by name the registered computer account seen most recently }
-function TIdentityManager.FindAccountArg(const Arg: AnsiString): LongInt;
+{ #id, or by name the registered computer account seen most recently; not Registered: one without a password when
+  no account with that name has one }
+function TIdentityManager.FindAccountArg(const Arg: AnsiString; Registered: Boolean): LongInt;
 var
   C: TIntArray;
   k: LongInt;
@@ -1277,8 +1716,11 @@ begin
     if FDB.Valid(C[k]) then
     begin
       P := FDB.Profiles[C[k]];
-      if IsRegistered(P^) and not IsRealSteam(P^.ActiveSteam) and
-         ((Result < 0) or (P^.LastPlayedTime > FDB.Profiles[Result]^.LastPlayedTime)) then
+      if IsRealSteam(P^.ActiveSteam) or (Registered and not IsRegistered(P^)) then
+        Continue;
+      if (Result < 0) or (IsRegistered(P^) and not IsRegistered(FDB.Profiles[Result]^)) or
+         ((IsRegistered(P^) = IsRegistered(FDB.Profiles[Result]^)) and
+          (P^.LastPlayedTime > FDB.Profiles[Result]^.LastPlayedTime)) then
         Result := C[k];
     end;
 end;
@@ -1313,17 +1755,15 @@ begin
   end;
 end;
 
-{ one of them: by its number, or (ProfileId = 0) the one played last; -1 when this computer has no such account }
-function TIdentityManager.PasswordAccount(Slot, ProfileId: LongInt): LongInt;
+{ the one of them played last; -1 when this computer has none }
+function TIdentityManager.PasswordAccount(Slot: LongInt): LongInt;
 var
   C: TIntArray;
-  k: LongInt;
 begin
   Result := -1;
   C := PasswordAccounts(Slot);
-  for k := 0 to High(C) do
-    if (ProfileId <= 0) or (FDB.Profiles[C[k]]^.ID = ProfileId) then
-      Exit(C[k]);
+  if Length(C) > 0 then
+    Result := C[0];
 end;
 
 { ---------------- a password needs a confirmed e-mail address ---------------- }
@@ -1570,6 +2010,11 @@ end;
 { the e-mails asked for today from the computer and from the network of a session, the larger of
   the two; Add counts one more for both }
 function TIdentityManager.MailsFromSource(Slot: LongInt; Add: Boolean): LongInt;
+begin
+  Result := FromSource(Slot, '', Add);
+end;
+
+function TIdentityManager.FromSource(Slot: LongInt; const Tag: AnsiString; Add: Boolean): LongInt;
 var
   Keys: array[0..1] of AnsiString;
   i, k, n: LongInt;
@@ -1578,9 +2023,9 @@ begin
   Keys[0] := '';
   Keys[1] := '';
   if Slots[Slot].Hwid <> '' then
-    Keys[0] := 'H' + UpperCase(Slots[Slot].Hwid);
+    Keys[0] := Tag + 'H' + UpperCase(Slots[Slot].Hwid);
   if IpPrefix(Slots[Slot].IP) <> '' then
-    Keys[1] := 'N' + IpPrefix(Slots[Slot].IP);
+    Keys[1] := Tag + 'N' + IpPrefix(Slots[Slot].IP);
   for i := 0 to 1 do
   begin
     if Keys[i] = '' then
@@ -1807,34 +2252,273 @@ begin
   BackToGame(Slot);
 end;
 
-{ "/login #id" without a password: back to the account without one that this computer played last, after somebody
-  logged in to their own account here. It protects nothing and opens nothing: such an account goes by its computer. }
-procedure TIdentityManager.BackToOwn(Slot, Index: LongInt);
+{ A player who reported the account of this computer (/stolen) plays on one of their own until an admin decides: what
+  they play counts, and it goes along when the account comes back (LoginSucceeded). Whoever took an account over with
+  a copy of the computer's ID stops nobody from playing this way. }
+procedure TIdentityManager.PlayOwn(Slot: LongInt);
 var
-  P: PPlayerProfile;
+  Own: LongInt;
   A: TAccountAuth;
 begin
-  P := FDB.Profiles[Index];
-  if PlayedElsewhere(P^.ID, Slot) then
-  begin
-    Tell(Slot, 'That account is already playing on this server.', CLR_BAD);
+  Own := OwnAccount(Slot);
+  if Own < 0 then
+    Own := CreateFor(Slot);
+  RefreshAccount(Own, A);
+  if IsRegistered(FDB.Profiles[Own]^) then
     Exit;
-  end;
-  if not RefreshAccount(Index, A) then
-  begin
-    Tell(Slot, 'Shared account database unavailable. Retry in a moment.', CLR_WARN);
-    Exit;
-  end;
-  { it may have got a password on another server meanwhile }
-  if IsRegistered(P^) then
-  begin
-    Tell(Slot, Format('This account has a password now: /login #%d <password>', [P^.ID]), CLR_HINT);
-    Exit;
-  end;
-  Slots[Slot].LoginTargetId := 0;
-  Bind(Slot, Index, True);
-  Tell(Slot, Format('You play on your account #%d (%s) again. Your stats are saved.', [P^.ID, P^.ActiveName]), CLR_GOOD);
+  Bind(Slot, Own, True);
+  Tell(Slot, 'Until they decide you play on an account of your own: it counts, and goes along when yours comes back.', CLR_GOOD);
   BackToGame(Slot);
+end;
+
+{ the code of the player's report, in the middle of the screen and in the console: a line of the console is gone after
+  the next seven, and the welcome of the new account brings as many }
+procedure TIdentityManager.ShowCode(Slot: LongInt);
+const
+  SECONDS = 20;
+var
+  S: ^TSlotIdentity;
+begin
+  S := @Slots[Slot];
+  Dec(S^.CodeLeft);
+  S^.NextCode := NowT + SECONDS / DAY_SECONDS;
+  FHost.BigNote(Slot, 'Code of your report: ' + S^.ClaimCode, SECONDS);
+  Tell(Slot, 'The code of your report: ' + S^.ClaimCode + '  - write it down now.', CLR_GOOD);
+  if S^.CodeLeft > 0 then
+    Exit;
+  Tell(Slot, 'It is not shown again. /stolen <name of that account> makes a new one.', CLR_HINT);
+  WipeString(S^.ClaimCode);
+end;
+
+{ said when no account of this computer fits }
+procedure TIdentityManager.TellOtherComputer(Slot: LongInt);
+begin
+  if FCfg^.MailEnabled then
+    Tell(Slot, 'Your account is from another computer? /forgotpass <name> sends a code to its e-mail.', CLR_HINT);
+  if ReportsOn then
+    Tell(Slot, 'It has no e-mail, or somebody took it? /stolen <name> - an admin can give it back.', CLR_HINT);
+end;
+
+{ "/stolen [name]": the player says that somebody took their account over, or lost it with their old computer. It opens
+  nothing: the player gets a code, tells the rest with it on the website, and an admin compares that with what the
+  server knows. When the admin gives the account back, the code is its password (ReturnAccount) - so neither the one
+  who took it nor a copy of the computer's ID gets in again. }
+procedure TIdentityManager.CmdStolen(Slot: LongInt; const W: TStringArray);
+var
+  S: ^TSlotIdentity;
+  P: PPlayerProfile;
+  C: TAccountClaims;
+  Cur, Target, k, Others: LongInt;
+  Name, Salt: AnsiString;
+begin
+  S := @Slots[Slot];
+  if (Length(W) = 1) and (S^.CodeLeft > 0) then
+  begin
+    ShowCode(Slot);
+    Exit;
+  end;
+  Cur := ProfileIndex(Slot);
+  Name := '';
+  for k := 1 to High(W) do
+    Name := Trim(Name + ' ' + W[k]);
+  if Name <> '' then
+    Target := FindAccountArg(Name, False)
+  else if S^.Locked then
+    Target := Cur
+  else
+    Target := -1;
+  if not FDB.Valid(Target) then
+  begin
+    if Name <> '' then
+      Tell(Slot, 'No account without Steam is called ' + Name + '.', CLR_BAD);
+    Tell(Slot, 'Usage: /stolen <name of the account> - when somebody took it, or you lost it with your old computer.', CLR_HINT);
+    Exit;
+  end;
+  P := FDB.Profiles[Target];
+  if IsRealSteam(P^.ActiveSteam) then
+  begin
+    Tell(Slot, 'That account belongs to Steam: only its owner plays on it.', CLR_HINT);
+    Exit;
+  end;
+  if (Target = Cur) and not S^.Locked then
+  begin
+    Tell(Slot, 'You play on that account right now.', CLR_HINT);
+    Exit;
+  end;
+  MailNewDay;
+  if FromSource(Slot, 'c', False) >= MAX_CLAIMS_DAY then
+  begin
+    Tell(Slot, 'Enough reports from here for today. Try again tomorrow.', CLR_WARN);
+    Exit;
+  end;
+  if not ReportsOn then
+  begin
+    { no website to ask on: the admins hear of it, and /zs_unregister or /zs_setpass is theirs }
+    if AuthThrottled(Slot) then
+      Exit;
+    FromSource(Slot, 'c', True);
+    FHost.Audit(Format('account #%d (%s): %s from %s says that somebody took it over', [P^.ID, P^.ActiveName, S^.Name, S^.IP]));
+    FHost.TellAdmins(Format('[ZitroStats] %s says that somebody took over the account #%d %s.', [S^.Name, P^.ID, P^.ActiveName]));
+    Tell(Slot, 'The admins of this server were told. Ask them for help.', CLR_GOOD);
+    if S^.Locked then
+      PlayOwn(Slot);
+    Exit;
+  end;
+  { a new report from the same network takes the place of the last one (ClaimMade), so nobody fills the list alone }
+  C := ReadClaims(P^, SecNow);
+  Others := 0;
+  for k := 0 to High(C) do
+    if C[k].Net <> ClaimPart(IpPrefix(S^.IP)) then
+      Inc(Others);
+  if Others >= MAX_CLAIMS then
+  begin
+    Tell(Slot, Format('%d reports about this account wait for an admin already. Ask one of them for help.', [Others]), CLR_WARN);
+    Exit;
+  end;
+  if AuthThrottled(Slot) then
+    Exit;
+  WipeString(S^.ClaimCode);
+  S^.CodeLeft := 0;
+  S^.ClaimCode := RandomCode(CODE_LENGTH);
+  Salt := SecureRandomBytes(16);
+  S^.PendingSalt := BytesToHex(Salt);
+  S^.PendingIter := Max(1, FCfg^.PasswordIterations);
+  if SubmitHash(Slot, AUTH_CLAIM, P^.ID, S^.ClaimCode, Salt, S^.PendingIter, '', '') then
+    Tell(Slot, 'Writing the report about ' + P^.ActiveName + '...', CLR_HINT);
+end;
+
+{ the code of the report is hashed: the profile keeps it as a password that is not one yet, the website gets the row }
+procedure TIdentityManager.ClaimMade(Slot, Index: LongInt; const R: TServiceResult; const SaltHex: AnsiString; Iter: LongInt);
+var
+  S: ^TSlotIdentity;
+  P: PPlayerProfile;
+  C: TAccountClaims;
+  Net, Here, CodeKey: AnsiString;
+  k, n, Known: LongInt;
+
+  function Text(const T: AnsiString): AnsiString;
+  begin
+    Result := MyStr(CpToUtf8(Copy(T, 1, 60), FCfg^.SourceCodepage));
+  end;
+
+  function Unix(const Utc: Double): AnsiString;
+  begin
+    Result := '0';
+    if (Utc > UNIX_EPOCH) and (Utc < UNIX_EPOCH + 40000) then
+      Result := IntToStr(Round((Utc - UNIX_EPOCH) * DAY_SECONDS));
+  end;
+
+  function UnixLocal(const T: Double): AnsiString;
+  begin
+    Result := '0';
+    if T > UNIX_EPOCH then
+      Result := Unix(LocalToUtc(T));
+  end;
+
+begin
+  S := @Slots[Slot];
+  if S^.ClaimCode = '' then
+    Exit;
+  P := FDB.Profiles[Index];
+  Net := IpPrefix(S^.IP);
+  C := ReadClaims(P^, SecNow);
+  n := 0;
+  for k := 0 to High(C) do
+    if C[k].Net <> ClaimPart(Net) then
+    begin
+      C[n] := C[k];
+      Inc(n);
+    end;
+  SetLength(C, n + 1);
+  C[n].Key := ClaimKey(S^.ClaimCode);
+  C[n].Made := SecNow;
+  C[n].Hwid := S^.Hwid;
+  C[n].Net := Net;
+  C[n].Hash := R.Hash;
+  C[n].Salt := SaltHex;
+  C[n].Iterations := Iter;
+  WriteClaims(P^, C);
+  FDB.Touch(Index);
+  FromSource(Slot, 'c', True);
+  Known := Ord((S^.Hwid <> '') and SameText(P^.ActiveHWID, S^.Hwid)) + 2 * Ord((Net <> '') and (Net = IpPrefix(P^.ActiveIP)));
+  Here := IntToStr(FCfg^.MySQLServerID) + ',' + IntToStr(P^.ID);
+  S^.ClaimTag := NextTag;
+  CodeKey := 'UNHEX(' + MyStr(BytesToHex(DigestToStr(Sha256Str(S^.ClaimCode)))) + ')';
+  { where the account was played last, for an account nobody has played since the places are kept (NotePlace) }
+  if (FCfg^.AccountPlacesDays > 0) and (P^.ActiveHWID <> '') and (P^.LastPlayedTime > 0) then
+    SubmitSql(0, 0, 0, 0, [PLACES_TABLE,
+      'INSERT INTO zs_account_places(server_id,profile_id,net,computer,first_seen,last_seen,visits) VALUES(' + Here + ',' +
+      MyStr(Copy(IpPrefix(P^.ActiveIP), 1, 48)) + ',UNHEX(' + MyStr(ClaimKey(P^.ActiveHWID)) + '),' + UnixLocal(P^.LastPlayedTime) + ',' +
+      UnixLocal(P^.LastPlayedTime) + ',1) ON DUPLICATE KEY UPDATE first_seen=IF(visits=0,LEAST(first_seen,VALUES(first_seen)),first_seen),' +
+      'last_seen=IF(visits=0,VALUES(last_seen),last_seen),visits=GREATEST(visits,1)']);
+  { the last report from this network, still open: what the player told on the website stays, under the new code }
+  if not SubmitSql(Slot, P^.ID, AUTH_CLAIM, S^.ClaimTag, [REPORTS_TABLE,
+    'UPDATE zs_web_account_reports SET claim=' + MyStr(C[n].Key) + ',code_hash=' + CodeKey + ' WHERE (server_id,profile_id)=(' + Here +
+    ') AND net=' + MyStr(Copy(Net, 1, 48)) + ' AND state=''open'' ORDER BY id DESC LIMIT 1',
+    'INSERT IGNORE INTO zs_web_account_reports(server_id,profile_id,claim,code_hash,created,account_name,nick,net,computer,known,' +
+    'pass_set,registered,last_played,played,email) VALUES(' + Here + ',' + MyStr(C[n].Key) + ',' + CodeKey +
+    ',UNIX_TIMESTAMP(),' + Text(P^.ActiveName) + ',' + Text(S^.Name) + ',' + MyStr(Copy(Net, 1, 48)) + ',UNHEX(' +
+    MyStr(ClaimKey(S^.Hwid)) + '),' + IntToStr(Known) + ',' + Unix(P^.PassSetTime) + ',' + UnixLocal(P^.RegisterTime) + ',' +
+    UnixLocal(P^.LastPlayedTime) + ',' + IntToStr(Max(0, P^.TimePlayed)) + ',' +
+    IntToStr(Ord(P^.EmailVerified and (P^.Email <> ''))) + ')']) then
+  begin
+    S^.ClaimTag := 0;
+    WipeString(S^.ClaimCode);
+    CloseClaim(Index, C[n].Key);
+    Tell(Slot, 'The server is busy, please try again in a few seconds.', CLR_WARN);
+  end;
+end;
+
+{ the answers of the rows for the website }
+procedure TIdentityManager.ClaimSent(const R: TServiceResult);
+var
+  S: ^TSlotIdentity;
+  Idx: LongInt;
+  Url: AnsiString;
+begin
+  if R.Op <> AUTH_CLAIM then
+  begin
+    if R.Ok then
+      FPlacesMade := True
+    else if R.Message <> FSqlSaid then
+    begin
+      FSqlSaid := R.Message;
+      FHost.WriteServer('[ZitroStats] the places of the accounts (zs_account_places) are not written: ' + R.Message);
+    end;
+    Exit;
+  end;
+  if not R.Ok then
+    FHost.Audit(Format('a report about account #%d was not written: %s', [R.ProfileId, R.Message]));
+  if (R.Slot < 1) or (R.Slot > MAX_PLAYERS) or not Slots[R.Slot].InUse or (R.Tag = 0) or (Slots[R.Slot].ClaimTag <> R.Tag) then
+    Exit;
+  S := @Slots[R.Slot];
+  S^.ClaimTag := 0;
+  Idx := FDB.IndexOfId(R.ProfileId);
+  if not R.Ok or not FDB.Valid(Idx) then
+  begin
+    CloseClaim(Idx, ClaimKey(S^.ClaimCode));
+    WipeString(S^.ClaimCode);
+    Tell(R.Slot, 'The report could not be written now. Try again later, or ask an admin.', CLR_BAD);
+    Exit;
+  end;
+  FHost.Audit(Format('account #%d (%s): reported as taken over by %s from %s', [R.ProfileId, FDB.Profiles[Idx]^.ActiveName,
+    S^.Name, S^.IP]));
+  FHost.TellAdmins(Format('[ZitroStats] %s reports that somebody took over the account #%d %s (website: Admin -> Lost accounts).',
+    [S^.Name, R.ProfileId, FDB.Profiles[Idx]^.ActiveName]));
+  Url := FCfg^.WebsiteUrl;
+  while (Url <> '') and (Url[Length(Url)] = '/') do
+    SetLength(Url, Length(Url) - 1);
+  if Url = '' then
+    Url := 'the website of this server, "Lost account"'
+  else
+    Url := Url + '/?p=stolen';
+  Tell(R.Slot, 'Next step: ' + Url, CLR_WARN);
+  Tell(R.Slot, 'Tell more there: the admins compare it with what the server knows of the account.', CLR_WARN);
+  Tell(R.Slot, 'When they give the account back, the code is its password: /login <code>', CLR_HINT);
+  if S^.Locked or (ProfileIndex(R.Slot) < 0) then
+    PlayOwn(R.Slot);
+  S^.CodeLeft := 4;
+  ShowCode(R.Slot);
 end;
 
 procedure TIdentityManager.LoginSucceeded(Slot, Index: LongInt);
@@ -1842,7 +2526,7 @@ var
   S: ^TSlotIdentity;
   P: PPlayerProfile;
   Keys: TStringArray;
-  i, k: LongInt;
+  i, k, Own: LongInt;
 begin
   S := @Slots[Slot];
   P := FDB.Profiles[Index];
@@ -1870,6 +2554,18 @@ begin
     Exit;
   end;
   AddTrustedDevice(Index, S^.Hwid, S^.IP);
+  if Copy(P^.Claims, 1, 1) = '+' then
+  begin
+    { an admin gave it back: the account the player got meanwhile (PlayOwn) goes along, one from before the report not }
+    Own := ProfileIndex(Slot);
+    if FDB.Valid(Own) and (Own <> Index) and not IsRegistered(FDB.Profiles[Own]^) and
+       not IsRealSteam(FDB.Profiles[Own]^.ActiveSteam) and SameText(FDB.Profiles[Own]^.ActiveHWID, S^.Hwid) and
+       (LocalToUtc(FDB.Profiles[Own]^.RegisterTime) >= UNIX_EPOCH +
+        StrToInt64Def(Trim(Copy(P^.Claims, 2, MaxInt)), High(LongInt)) / DAY_SECONDS) then
+      S^.CreatedId := FDB.Profiles[Own]^.ID;
+    P^.Claims := '';
+    Tell(Slot, 'Now set a password of your own: /changepass <code> <new password> <new password>', CLR_WARN);
+  end;
   { the account made for this session on a new computer belongs to the same player }
   MergeGhostInto(Slot, Index);
   S^.LoginTargetId := 0;
@@ -1954,7 +2650,7 @@ begin
     Delete(Cmd, 1, 1);
   if (Cmd <> 'register') and (Cmd <> 'login') and (Cmd <> 'changepass') and (Cmd <> 'setemail') and
      (Cmd <> 'verifyemail') and (Cmd <> 'forgotpass') and (Cmd <> 'resetpass') and (Cmd <> 'account') and
-     (Cmd <> 'removemypass') then
+     (Cmd <> 'removemypass') and (Cmd <> 'stolen') then
     Exit;
   Result := True;
   if not Slots[Slot].Human then
@@ -1999,6 +2695,8 @@ begin
     CmdRegister(Slot, Words)
   else if Cmd = 'login' then
     CmdLogin(Slot, Words)
+  else if Cmd = 'stolen' then
+    CmdStolen(Slot, Words)
   else if Cmd = 'changepass' then
     CmdChangePass(Slot, Words)
   else if Cmd = 'setemail' then
@@ -2059,83 +2757,71 @@ begin
     Tell(Slot, 'Securing your password...', CLR_HINT);
 end;
 
-{ "/login <password>": the account is the one of this computer, so no name is needed - the locked account of the
-  session, or the one with a password this computer played last. Only a computer with more than one of them is told
-  their numbers and chooses with "/login #id <password>". An account of another computer is not opened here: its owner
-  takes it along with the code of /forgotpass. }
+{ "/login <password>": a computer has one account, so no name and no number is needed - the locked account of the
+  session, or the one with a password this computer knows. Where it knows more of them (a family, an account taken
+  along from another computer) the password itself says which one it opens. An account of another computer is not
+  opened here: its owner takes it along with the code of /forgotpass. }
 procedure TIdentityManager.CmdLogin(Slot: LongInt; const W: TStringArray);
 var
   S: ^TSlotIdentity;
-  Target, Cur, Mins, Number: LongInt;
-  Pw: AnsiString;
-  P: PPlayerProfile;
+  Known, Ids: TIntArray;
+  Cur, First, Mins, k: LongInt;
+  Shared: Int64;
+  Playing: Boolean;
+
+  { the account played now is asked too, so its own password is no wrong one; it never counts a failure }
+  procedure Ask(Index: LongInt);
+  var
+    j: LongInt;
+  begin
+    if not FDB.Valid(Index) or not IsRegistered(FDB.Profiles[Index]^) or (Length(Ids) >= MAX_LOGIN_TRIES) then
+      Exit;
+    for j := 0 to High(Ids) do
+      if Ids[j] = FDB.Profiles[Index]^.ID then
+        Exit;
+    if PlayedElsewhere(FDB.Profiles[Index]^.ID, Slot) then
+    begin
+      Playing := True;
+      Exit;
+    end;
+    SetLength(Ids, Length(Ids) + 1);
+    Ids[High(Ids)] := FDB.Profiles[Index]^.ID;
+    if (First < 0) and ((Index <> Cur) or S^.Locked) then
+      First := Index;
+  end;
+
 begin
   S := @Slots[Slot];
-  Number := 0;
-  if (Length(W) = 3) and (Copy(W[1], 1, 1) = '#') then
-    Number := StrToIntDef(Copy(W[1], 2, MaxInt), 0);
-  if (Length(W) < 2) or (Length(W) > 3) or ((Length(W) = 3) and (Number <= 0)) then
+  if Length(W) <> 2 then
   begin
     Tell(Slot, 'Usage: /login <password> - no name: the account is the one of this computer.', CLR_HINT);
-    if FCfg^.MailEnabled then
-      Tell(Slot, 'Your account is from another computer? /forgotpass <name> sends a code to its e-mail.', CLR_HINT);
+    TellOtherComputer(Slot);
     Exit;
   end;
   Cur := ProfileIndex(Slot);
-  { a password may begin with # as well: it is the number of an account only when that one is this computer's own }
-  if (Length(W) = 2) and (Length(W[1]) > 1) and (W[1][1] = '#') then
+  Ids := nil;
+  First := -1;
+  Playing := False;
+  Ask(Cur);
+  Known := PasswordAccounts(Slot);
+  for k := 0 to High(Known) do
+    Ask(Known[k]);
+  Ask(SharedAccount(Slot, Shared));
+  if First < 0 then
   begin
-    Target := FindAccountArg(W[1]);
-    if FDB.Valid(Target) and (Target <> Cur) and not IsRegistered(FDB.Profiles[Target]^) and
-       not IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) and (S^.Hwid <> '') and
-       SameText(FDB.Profiles[Target]^.ActiveHWID, S^.Hwid) then
+    if Playing then
+      Tell(Slot, 'That account is already playing on this server.', CLR_BAD)
+    else if Length(Ids) > 0 then
+      Tell(Slot, 'You are already logged in.', CLR_GOOD)
+    else
     begin
-      BackToOwn(Slot, Target);
-      Exit;
-    end;
-  end;
-  if Length(W) = 3 then
-  begin
-    Pw := W[2];
-    if S^.Locked and FDB.Valid(Cur) and (FDB.Profiles[Cur]^.ID = Number) then
-      Target := Cur
-    else
-      Target := PasswordAccount(Slot, Number);
-  end
-  else
-  begin
-    Pw := W[1];
-    if S^.Locked then
-      Target := Cur
-    else if S^.LoginTargetId > 0 then
-      Target := FDB.IndexOfId(S^.LoginTargetId)
-    else
-      Target := PasswordAccount(Slot, 0);
-  end;
-  if not FDB.Valid(Target) or not IsRegistered(FDB.Profiles[Target]^) then
-  begin
-    if Number > 0 then
-      Tell(Slot, Format('#%d is no account with a password of this computer.', [Number]), CLR_BAD)
-    else
       Tell(Slot, 'No account of this computer has a password. Set one: /register <password> <password>', CLR_BAD);
-    if FCfg^.MailEnabled then
-      Tell(Slot, 'Your account is from another computer? /forgotpass <name> sends a code to its e-mail.', CLR_HINT);
+      TellOtherComputer(Slot);
+    end;
     Exit;
   end;
-  P := FDB.Profiles[Target];
-  if (Target = Cur) and not S^.Locked then
-  begin
-    Tell(Slot, 'You are already logged in.', CLR_GOOD);
-    Exit;
-  end;
-  { every other session is checked: the first one found may be a locked one while another
-    already plays the account }
-  if PlayedElsewhere(P^.ID, Slot) then
-  begin
-    Tell(Slot, 'That account is already playing on this server.', CLR_BAD);
-    Exit;
-  end;
-  Mins := LoginLockMinutes(Slot, Target);
+  { a wrong password counts for the first of them: its lock ends the tries on all }
+  Mins := LoginLockMinutes(Slot, First);
   if Mins > 0 then
   begin
     Tell(Slot, Format('Too many failed attempts. Try again in %d min.', [Mins]), CLR_BAD);
@@ -2143,8 +2829,40 @@ begin
   end;
   if AuthThrottled(Slot) then
     Exit;
-  S^.LoginTargetId := P^.ID;
-  SubmitHash(Slot, AUTH_LOGIN, P^.ID, Pw, HexToBytes(P^.PassSalt), P^.PassIter, '', '');
+  S^.LoginTargetId := FDB.Profiles[First]^.ID;
+  S^.LoginIds := Ids;
+  S^.LoginPw := W[1];
+  NextLogin(Slot);
+end;
+
+{ The password of the running /login is hashed for the next account of its list. False: none is left. A refusal (the
+  player has read it) ends the login. }
+function TIdentityManager.NextLogin(Slot: LongInt): Boolean;
+var
+  S: ^TSlotIdentity;
+  P: PPlayerProfile;
+  Idx: LongInt;
+begin
+  S := @Slots[Slot];
+  Result := False;
+  while Length(S^.LoginIds) > 0 do
+  begin
+    Idx := FDB.IndexOfId(S^.LoginIds[0]);
+    S^.LoginIds := Copy(S^.LoginIds, 1, Length(S^.LoginIds));
+    if not FDB.Valid(Idx) or not IsRegistered(FDB.Profiles[Idx]^) then
+      Continue;
+    P := FDB.Profiles[Idx];
+    if not SubmitHash(Slot, AUTH_LOGIN, P^.ID, S^.LoginPw, HexToBytes(P^.PassSalt), P^.PassIter, '', '') then
+      LoginEnd(Slot);
+    Exit(True);
+  end;
+  LoginEnd(Slot);
+end;
+
+procedure TIdentityManager.LoginEnd(Slot: LongInt);
+begin
+  Slots[Slot].LoginIds := nil;
+  WipeString(Slots[Slot].LoginPw);
 end;
 
 procedure TIdentityManager.CmdChangePass(Slot: LongInt; const W: TStringArray);
@@ -2475,7 +3193,7 @@ begin
   end;
   if Length(W) > 2 then
   begin
-    Tell(Slot, 'Usage: /forgotpass  or  /forgotpass <#id|name>', CLR_HINT);
+    Tell(Slot, 'Usage: /forgotpass  or  /forgotpass <name>', CLR_HINT);
     Exit;
   end;
   Cur := ProfileIndex(Slot);
@@ -2484,7 +3202,7 @@ begin
   else if FDB.Valid(Cur) and IsRegistered(FDB.Profiles[Cur]^) then
     Target := Cur
   else
-    Target := PasswordAccount(Slot, 0);
+    Target := PasswordAccount(Slot);
   if FDB.Valid(Target) and not RefreshAccount(Target,A) then
   begin
     Tell(Slot,'Shared account database unavailable. Retry in a moment.',CLR_WARN);
@@ -2493,13 +3211,21 @@ begin
   if not FDB.Valid(Target) or not IsRegistered(FDB.Profiles[Target]^) or
      IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) then
   begin
-    Tell(Slot, 'No registered account found. Usage: /forgotpass <name|#id>', CLR_BAD);
+    Tell(Slot, 'No registered account found. Usage: /forgotpass <name>', CLR_BAD);
     Exit;
   end;
   P := FDB.Profiles[Target];
   if not P^.EmailVerified or (P^.Email = '') then
   begin
-    Tell(Slot, 'This account has no verified e-mail. Ask an admin for help.', CLR_BAD);
+    if ReportsOn then
+      Tell(Slot, 'This account has no verified e-mail. An admin can give it to you: /stolen ' + P^.ActiveName, CLR_BAD)
+    else
+      Tell(Slot, 'This account has no verified e-mail. Ask an admin for help.', CLR_BAD);
+    Exit;
+  end;
+  if MovedTooSoon(P^, S^.Hwid, Msg) then
+  begin
+    Tell(Slot, Msg, CLR_WARN);
     Exit;
   end;
   if not MailAllowed(Slot, Target, Msg) then
@@ -2584,6 +3310,11 @@ begin
       Tell(Slot, Format('Wrong code (%d/%d).', [FFails[k].Count, MAX_CODE_ATTEMPTS]), CLR_BAD);
     Exit;
   end;
+  if MovedTooSoon(P^, S^.Hwid, Msg) then
+  begin
+    Tell(Slot, Msg, CLR_WARN);
+    Exit;
+  end;
   if W[2] <> W[3] then
   begin
     Tell(Slot, 'The new passwords do not match.', CLR_BAD);
@@ -2636,6 +3367,7 @@ begin
   if (Length(W) = 2) and SameText(W[1], 'untrust') then
   begin
     DropTrustedDevices(Idx, '', '');
+    ForgetComputer(Idx, S^.Hwid);
     Tell(Slot, 'All computers will have to log in again.', CLR_GOOD);
     Exit;
   end;
@@ -2756,6 +3488,11 @@ begin
     end;
     Exit;
   end;
+  if R.Kind = svSql then
+  begin
+    ClaimSent(R);
+    Exit;
+  end;
   if R.Kind <> svHash then
     Exit;
 
@@ -2816,18 +3553,21 @@ begin
     never merged into the account of a computer }
   if IsSteamSession(Slot) then
   begin
+    LoginEnd(Slot);
     Tell(Slot, STEAM_NEEDS_NO_PASSWORD, CLR_HINT);
     Exit;
   end;
   Idx := FDB.IndexOfId(R.ProfileId);
   if not R.Ok or not FDB.Valid(Idx) then
   begin
+    LoginEnd(Slot);
     Tell(Slot, 'The account changed meanwhile, please try again.', CLR_BAD);
     Exit;
   end;
   P := FDB.Profiles[Idx];
   if (FDirectory<>nil) and (not RefreshAccount(Idx,A) or (S^.PendingAccount.Id<>A.Id) or
        (S^.PendingAccount.Revision<>A.Revision)) then begin
+    LoginEnd(Slot);
     Tell(Slot,'The account changed or is unavailable. Retry the command.',CLR_WARN);
     Exit;
   end;
@@ -2863,13 +3603,23 @@ begin
       end;
     AUTH_LOGIN:
       begin
-        if not IsRegistered(P^) then
-          Exit;
-        if ConstantTimeEquals(R.Hash, P^.PassHash) then
-          LoginSucceeded(Slot, Idx)
-        else
-          LoginFailed(Slot, Idx, 'Wrong password.');
+        if IsRegistered(P^) and ConstantTimeEquals(R.Hash, P^.PassHash) then
+        begin
+          LoginEnd(Slot);
+          if (ProfileIndex(Slot) = Idx) and not S^.Locked then
+            Tell(Slot, 'You are already logged in.', CLR_GOOD)
+          else
+            LoginSucceeded(Slot, Idx);
+        end
+        else if not NextLogin(Slot) then
+        begin
+          Idx := FDB.IndexOfId(S^.LoginTargetId);
+          if FDB.Valid(Idx) and IsRegistered(FDB.Profiles[Idx]^) then
+            LoginFailed(Slot, Idx, 'Wrong password.');
+        end;
       end;
+    AUTH_CLAIM:
+      ClaimMade(Slot, Idx, R, SaltHex, Iter);
     AUTH_CHANGEPASS:
       begin
         if not IsRegistered(P^) or (ProfileIndex(Slot) <> Idx) or S^.Locked then
@@ -2913,7 +3663,10 @@ begin
         P^.ResetCodeHash := '';
         P^.ResetCodeExpire := 0;
         P^.MailDue := 0;
-        DropTrustedDevices(Idx, '', '');
+        { the account goes by its computer from now on: no other one is known to it }
+        FDB.BeginIdentityChange(Idx);
+        P^.TrustedDevices := nil;
+        FDB.EndIdentityChange(Idx);
         FDB.Touch(Idx);
         FHost.Audit(Format('account #%d (%s): password removed from %s', [P^.ID, P^.ActiveName, S^.IP]));
         if OldMail <> '' then
@@ -2930,6 +3683,8 @@ begin
         P^.PassSalt := SaltHex;
         P^.PassIter := Iter;
         P^.PassSetTime := SecNow;
+        if not KnowsComputer(P^, S^.Hwid) then
+          P^.MovedAt := SecNow;
         DropTrustedDevices(Idx, '', '');
         P^.ResetCodeHash := '';
         P^.ResetCodeExpire := 0;
@@ -3024,6 +3779,105 @@ begin
   FHost.Audit(Format('account #%d (%s): registration removed by an admin', [P^.ID, P^.ActiveName]));
   if OldMail <> '' then
     SendNoticeMail(Index, 'mail_removed', OldMail, '', '');
+end;
+
+procedure TIdentityManager.CloseClaim(Index: LongInt; const Key: AnsiString);
+var
+  C: TAccountClaims;
+  k, n: LongInt;
+begin
+  if not FDB.Valid(Index) then
+    Exit;
+  C := ReadClaims(FDB.Profiles[Index]^, SecNow);
+  n := 0;
+  for k := 0 to High(C) do
+    if C[k].Key <> Key then
+    begin
+      C[n] := C[k];
+      Inc(n);
+    end;
+  if n = Length(C) then
+    Exit;
+  SetLength(C, n);
+  WriteClaims(FDB.Profiles[Index]^, C);
+  FDB.Touch(Index);
+end;
+
+function TIdentityManager.ReturnAccount(Index: LongInt; const Key: AnsiString; out Why: AnsiString): Boolean;
+var
+  P: PPlayerProfile;
+  A: TAccountAuth;
+  C: TAccountClaims;
+  D: TTrustedDevice;
+  i, k: LongInt;
+begin
+  Result := False;
+  Why := 'there is no such account any more';
+  if not FDB.Valid(Index) then
+    Exit;
+  P := FDB.Profiles[Index];
+  Why := 'the account belongs to Steam';
+  if IsRealSteam(P^.ActiveSteam) then
+    Exit;
+  C := ReadClaims(P^, SecNow);
+  i := High(C);
+  while (i >= 0) and (C[i].Key <> Key) do
+    Dec(i);
+  Why := 'the game does not know this report any more';
+  if i < 0 then
+    Exit;
+  Why := 'the shared accounts do not answer, or their policy leaves passwords to their owner';
+  if not RefreshAccount(Index, A) or not SaveCredentials(Index, 0, A, C[i].Hash, C[i].Salt, C[i].Iterations, '', True) then
+    Exit;
+  D := Default(TTrustedDevice);
+  D.HWID := C[i].Hwid;
+  D.IPPrefix := C[i].Net;
+  D.LastUsed := SecNow;
+  FDB.BeginIdentityChange(Index);
+  P^.PassHash := C[i].Hash;
+  P^.PassSalt := C[i].Salt;
+  P^.PassIter := C[i].Iterations;
+  P^.PassSetTime := SecNow;
+  { what the other person set goes: the address, the codes, the computers }
+  P^.Email := '';
+  P^.EmailVerified := False;
+  P^.EmailPending := '';
+  P^.EmailCodeHash := '';
+  P^.EmailCodeExpire := 0;
+  P^.ResetCodeHash := '';
+  P^.ResetCodeExpire := 0;
+  P^.MailDue := 0;
+  P^.LoginFailCount := 0;
+  P^.LoginLockUntil := 0;
+  P^.NoTrustedDevices := False;
+  P^.TrustedDevices := nil;
+  { the computer of the report is the account's now, but nobody logged in there yet: its player goes on with the
+    account they got meanwhile until they type the code }
+  P^.ActiveIP := '';
+  P^.MovedAt := 0;
+  P^.Claims := '+' + IntToStr(Round((C[i].Made - UNIX_EPOCH) * DAY_SECONDS)) + #10;
+  FDB.EndIdentityChange(Index);
+  FDB.SetActiveIdentity(Index, '', D.HWID, '');
+  if FDirectory <> nil then
+    try
+      FDirectory.NoteComputer(P^, D.HWID, D.IPPrefix);
+    except
+      on E: Exception do
+        DirectoryFailed(E.Message);
+    end;
+  { whoever plays it now has to know the code }
+  for k := 1 to MAX_PLAYERS do
+    if Slots[k].InUse and (Slots[k].ProfileId = P^.ID) then
+    begin
+      Slots[k].GraceActionDone := False;
+      Slots[k].LockSince := NowT;
+      Slots[k].NextReminder := NowT;
+      Bind(k, Index, False);
+    end
+    else if Slots[k].InUse and Slots[k].Human and SameText(Slots[k].Hwid, D.HWID) and (IpPrefix(Slots[k].IP) = D.IPPrefix) then
+      Tell(k, 'An admin gave the account ' + P^.ActiveName + ' back to you: /login <the code of your report>', CLR_GOOD);
+  Why := '';
+  Result := True;
 end;
 
 end.

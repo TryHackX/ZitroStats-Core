@@ -208,8 +208,8 @@ foreach ($menus as $who => $of) foreach ($tree as $s => $want) {
 // ---------------- the panel, the moderation and the account ----------------
 $names = static fn(array $links): array => array_column($links, 0);
 $panel = [
-    '1' => ['Czekające runy', 'Zgłoszenia', 'Nadesłane mapy', 'Moderacja', 'Stan systemu', 'Mapy climb', 'Maplista', 'Zatwierdzanie runów', 'Historia decyzji', 'Ustawienia gry', 'Dane serwera'],
-    '2' => ['Zgłoszenia', 'Nadesłane mapy', 'Moderacja', 'Stan systemu', 'Maplista', 'Ustawienia gry', 'Dane serwera'],
+    '1' => ['Czekające runy', 'Zgłoszenia', 'Nadesłane mapy', 'Moderacja', 'Stan systemu', 'Utracone konta', 'Mapy climb', 'Maplista', 'Zatwierdzanie runów', 'Historia decyzji', 'Ustawienia gry', 'Dane serwera'],
+    '2' => ['Zgłoszenia', 'Nadesłane mapy', 'Moderacja', 'Stan systemu', 'Utracone konta', 'Maplista', 'Ustawienia gry', 'Dane serwera'],
 ];
 $folded = ['Przegląd', 'Gracze', 'Multikonta', 'Aktywność', 'Ustawienia AntiFake', 'System AntiFake',
     'Funkcje strony', 'Społeczność', 'Wygląd', 'Muzyka', 'Dźwięki', 'Poczta', 'Serwery', 'Ochrona logowania'];
@@ -249,7 +249,7 @@ foreach ($menus as $who => $of) foreach ($of as $s => $byMenu) {
             same(count($links), count(array_unique($names($links))), "every name once: $where");
             same(count($links), count(array_unique(array_column($links, 1))), "every page once: $where");
             same(1, count(array_filter($links, static fn(array $l): bool => $l[2])), "the open page is marked, $key: $where");
-            if ($i === 0) check($menu === 'full' ? $drawn[1] === 0 : $drawn[1] === (in_array($key, ['', 'reports', 'submissions', 'system', 'maps', 'maplist', 'rules', 'history', 'gamesettings', 'data'], true) ? 2 : 1),
+            if ($i === 0) check($menu === 'full' ? $drawn[1] === 0 : $drawn[1] === (in_array($key, ['', 'reports', 'submissions', 'system', 'lost', 'maps', 'maplist', 'rules', 'history', 'gamesettings', 'data'], true) ? 2 : 1),
                 "the group of the open page is open, $key: $where");
             elseif ($drawn[1] && $key !== 'follows') same(1, count(array_filter($drawn[1], static fn(array $l): bool => $l[2])), "the tab of the open page, $key: $where");
         }
@@ -258,7 +258,7 @@ foreach ($menus as $who => $of) foreach ($of as $s => $byMenu) {
 }
 // every key a page gives to the header marks one entry, on a server that has the page; in the short menu also its group, whose
 // pages stand under the menu
-$none = ['privacy' => 'in the footer'];
+$none = ['privacy' => 'in the footer', 'stolen' => 'at the sign-in and on Start here'];
 $inFull = $none + ['start' => 'in the footer'];
 $needs = ['climbers' => '1', 'recent' => '1', 'start' => '1', 'fights' => '2', 'weapons' => '2'];
 check(count($keys) > 15, 'the keys of the pages are found');

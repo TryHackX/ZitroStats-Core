@@ -3,11 +3,12 @@
 
 { [MySQL] WebLiveChat: a line of the public chat goes to the website as everybody on the server saw
   it. Team chat (^), commands (! and /: a password may follow) and lines of bots, spectators that
-  were kicked or an empty text never do; control characters go, a line is at most 160 bytes. }
+  were kicked or an empty text never do; control characters go, a line is at most 160 bytes. "pid": the account
+  the player is on (none while they have not logged in), so the website can lead from the name to the profile. }
 procedure TZSEngine.WebChatLine(Slot: LongInt; const Text: AnsiString);
 var
   T, Line: AnsiString;
-  k: LongInt;
+  k, Idx: LongInt;
 begin
   if not Cfg.WebLiveChat or not SlotValid(Slot) or not Live[Slot].Active or not Live[Slot].Human or
      Live[Slot].PendingKick then
@@ -24,6 +25,9 @@ begin
   Inc(FWebChatSeq);
   Line := '{"n":' + IntToStr(FWebChatSeq) + ',"t":' + IntToStr(UnixNow) + ',"name":' +
     JsonStr(CpToUtf8(Live[Slot].Name, Cfg.SourceCodepage)) + ',"text":' + JsonStr(CpToUtf8(T, Cfg.SourceCodepage));
+  Idx := Identity.StatsIndex(Slot);
+  if DB.Valid(Idx) then
+    Line := Line + ',"pid":' + IntToStr(DB.Profiles[Idx]^.ID);
   if Live[Slot].Team = TEAM_SPEC then
     Line := Line + ',"spec":1';
   Line := Line + '}';
@@ -104,7 +108,7 @@ const
   HEAD = ',"chat":[';
 var
   P, From: LongInt;
-  N, T: Int64;
+  N, T, Id: Int64;
 
   function Take(const S: AnsiString): Boolean;
   begin
@@ -159,6 +163,8 @@ begin
     From := P;
     if not (Take('{"n":') and Number(N) and Take(',"t":') and Number(T) and Take(',"name":') and Quoted and
       Take(',"text":') and Quoted) then
+      Break;
+    if Take(',"pid":') and not Number(Id) then
       Break;
     if not Take(',"spec":1') then
       if Take(',"web":1') and Take(',"wid":') and not Quoted then

@@ -13,7 +13,7 @@ uses
   SysUtils, Classes, process, base64, zs_util, zs_crash;
 
 type
-  TServiceJobKind = (svHash, svMail, svHttpPost, svStop);
+  TServiceJobKind = (svHash, svMail, svHttpPost, svSql, svStop);
 
   TServiceJob = record
     Kind: TServiceJobKind;
@@ -29,6 +29,8 @@ type
       reset, pass_changed, pass_reset, pass_admin, pass_removed, mail_changed) and its values as JSON }
     MailKind, MailData: AnsiString;
     Url, Payload: AnsiString;
+    { svSql - rows for the website: the statements, one after the other }
+    Sqls: array of AnsiString;
     { the rounds of Password2 (a new password takes the rounds of the settings, the old one is
       checked with the account's own); 0 = Iterations }
     Iterations2: LongInt;
@@ -81,7 +83,9 @@ type
     procedure RunHashes(var Stop: Boolean);
     procedure DoHash(var Job: TServiceJob);
     procedure DoMail(const Job: TServiceJob);
+    procedure WebsiteExec(const M: TMailSettings; const Sqls: array of AnsiString);
     procedure DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
+    procedure DoSql(const Job: TServiceJob);
     procedure DoHttpPost(const Job: TServiceJob);
   protected
     procedure Execute; override;
@@ -413,7 +417,7 @@ begin
   EnterCriticalSection(FLock);
   try
     Result := not ((Job.Kind = svHash) and (FPendingHashes >= MaxPendingHashes));
-    if Job.Kind in [svMail, svHttpPost] then
+    if Job.Kind in [svMail, svHttpPost, svSql] then
       Result := not FAbort and (FJobCount < 1000);
     if not Result then
       Exit;
@@ -681,27 +685,15 @@ const
     'KEY by_time (created)' +
     ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
 
-{ [Mail] Method = website - the e-mail goes to the outbox of the website (zs_web_mail); the website's mail
-  worker writes it from its kind and values (its sender, templates and language) and sends it. Ok: the row is in
-  the outbox - whether the e-mail left the website, Admin -> Mail shows. A job without a kind goes as plain text. }
-procedure TServiceThread.DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
+{ runs Sqls one after the other in the database of the website tables, over a connection of its own; raises what went
+  wrong. A CREATE that is refused stops nothing: a game account without that right uses the tables the website's
+  setup made. }
+procedure TServiceThread.WebsiteExec(const M: TMailSettings; const Sqls: array of AnsiString);
 var
   C: TMyConnection;
-  Ready, Stopping: Boolean;
-  Kind, Data, Sql: AnsiString;
+  Stopping: Boolean;
+  i: LongInt;
 begin
-  if (Trim(M.SqlHost) = '') or (Trim(M.SqlDatabase) = '') then
-  begin
-    R.Message := '[Mail] Method = website needs the database of the website ([MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1)';
-    Exit;
-  end;
-  Kind := Job.MailKind;
-  Data := Job.MailData;
-  if (Kind = '') or (Data = '') then
-  begin
-    Kind := 'text';
-    Data := '{"subject":' + JsonStr(Job.Subject) + ',"body":' + JsonStr(Job.Body) + '}';
-  end;
   C := TMyConnection.Create;
   try
     C.Host := M.SqlHost;
@@ -716,42 +708,91 @@ begin
     if not Stopping then
       FMailConn := C;
     LeaveCriticalSection(FLock);
-    try
-      if Stopping then
-        raise Exception.Create('the server is stopping');
-      C.Connect;
-      EnterCriticalSection(FLock);
-      Ready := FOutboxReady;
-      LeaveCriticalSection(FLock);
-      if not Ready then
-      begin
-        { a game account without the CREATE right uses the table the website's setup made }
+    if Stopping then
+      raise Exception.Create('the server is stopping');
+    C.Connect;
+    for i := 0 to High(Sqls) do
+      if Pos('CREATE ', Sqls[i]) = 1 then
         try
-          C.Exec(OUTBOX_TABLE);
+          C.Exec(Sqls[i]);
         except
-        end;
-        EnterCriticalSection(FLock);
-        FOutboxReady := True;
-        LeaveCriticalSection(FLock);
-      end;
-      Sql := 'INSERT INTO zs_web_mail (created,server_id,source,kind,recipient,data) VALUES (UNIX_TIMESTAMP(),' +
-        IntToStr(M.ServerId) + ',''game'',' + MyStr(Kind) + ',' + MyStr(Job.MailTo) + ',' + MyStr(Data) + ')';
-      C.Exec(Sql);
-      R.Ok := True;
-      R.Message := 'queued';
-    except
-      on E: Exception do
-        R.Message := 'the outbox of the website (zs_web_mail): ' + Trim(StripCRLF(Copy(E.Message, 1, 180)));
-    end;
+        end
+      else
+        C.Exec(Sqls[i]);
   finally
     EnterCriticalSection(FLock);
     if FMailConn = TObject(C) then
       FMailConn := nil;
     LeaveCriticalSection(FLock);
-    WipeString(Sql);
-    WipeString(Data);
     C.Free;
   end;
+end;
+
+{ [Mail] Method = website - the e-mail goes to the outbox of the website (zs_web_mail); the website's mail
+  worker writes it from its kind and values (its sender, templates and language) and sends it. Ok: the row is in
+  the outbox - whether the e-mail left the website, Admin -> Mail shows. A job without a kind goes as plain text. }
+procedure TServiceThread.DoMailWebsite(const Job: TServiceJob; const M: TMailSettings; var R: TServiceResult);
+var
+  Ready: Boolean;
+  Kind, Data, Sql: AnsiString;
+begin
+  if (Trim(M.SqlHost) = '') or (Trim(M.SqlDatabase) = '') then
+  begin
+    R.Message := '[Mail] Method = website needs the database of the website ([MySQL] Engine = mirror, or mysql / mysql-primary with WebsiteTables = 1)';
+    Exit;
+  end;
+  Kind := Job.MailKind;
+  Data := Job.MailData;
+  if (Kind = '') or (Data = '') then
+  begin
+    Kind := 'text';
+    Data := '{"subject":' + JsonStr(Job.Subject) + ',"body":' + JsonStr(Job.Body) + '}';
+  end;
+  try
+    EnterCriticalSection(FLock);
+    Ready := FOutboxReady;
+    LeaveCriticalSection(FLock);
+    Sql := 'INSERT INTO zs_web_mail (created,server_id,source,kind,recipient,data) VALUES (UNIX_TIMESTAMP(),' +
+      IntToStr(M.ServerId) + ',''game'',' + MyStr(Kind) + ',' + MyStr(Job.MailTo) + ',' + MyStr(Data) + ')';
+    if Ready then
+      WebsiteExec(M, [Sql])
+    else
+      WebsiteExec(M, [OUTBOX_TABLE, Sql]);
+    EnterCriticalSection(FLock);
+    FOutboxReady := True;
+    LeaveCriticalSection(FLock);
+    R.Ok := True;
+    R.Message := 'queued';
+  except
+    on E: Exception do
+      R.Message := 'the outbox of the website (zs_web_mail): ' + Trim(StripCRLF(Copy(E.Message, 1, 180)));
+  end;
+  WipeString(Sql);
+  WipeString(Data);
+end;
+
+{ svSql - rows for the website }
+procedure TServiceThread.DoSql(const Job: TServiceJob);
+var
+  R: TServiceResult;
+  M: TMailSettings;
+begin
+  R := ResultFor(Job);
+  R.Ok := False;
+  EnterCriticalSection(FLock);
+  M := FMail;
+  LeaveCriticalSection(FLock);
+  if (Trim(M.SqlHost) = '') or (Trim(M.SqlDatabase) = '') then
+    R.Message := 'there is no database of a website'
+  else
+    try
+      WebsiteExec(M, Job.Sqls);
+      R.Ok := True;
+    except
+      on E: Exception do
+        R.Message := Trim(StripCRLF(Copy(E.Message, 1, 180)));
+    end;
+  Post(R);
 end;
 
 procedure TServiceThread.DoHttpPost(const Job: TServiceJob);
@@ -812,6 +853,9 @@ begin
       svHttpPost:
         if not FAbort then
           DoHttpPost(Job);
+      svSql:
+        if not FAbort then
+          DoSql(Job);
       svStop: Stop := True;
     end;
   except

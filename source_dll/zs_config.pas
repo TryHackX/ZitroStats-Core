@@ -274,6 +274,12 @@ type
       player hears of it (0 = once a visit); both count only with [Mail] on }
     PasswordWithoutEmailDays: LongInt;
     EmailReminderMinutes: LongInt;
+    { days between two moves of an account to computers it does not know, 0 = no limit }
+    NewComputerDays: LongInt;
+    { /stolen: a player reports that somebody took their account over (needs the website) }
+    AccountReports: Boolean;
+    { days the places an account was played from are kept for those reports, 0 = none are written }
+    AccountPlacesDays: LongInt;
 
     { mail }
     MailEnabled: Boolean;
@@ -1036,8 +1042,8 @@ begin
   C.LoginMaxAttempts := 5;
   C.LoginLockMinutes := 15;
   C.LoginMaxAttemptsAccount := 20;
-  C.UnauthenticatedAction := 'none';
-  C.LoginGraceSeconds := 60;
+  C.UnauthenticatedAction := 'spectator';
+  C.LoginGraceSeconds := 0;
   C.LoginReturnToGame := True;
   C.TrustedDevicesEnabled := True;
   C.AllowTrustChoice := True;
@@ -1045,6 +1051,9 @@ begin
   C.LoginReminderSeconds := 30;
   C.PasswordWithoutEmailDays := 30;
   C.EmailReminderMinutes := 5;
+  C.NewComputerDays := 7;
+  C.AccountReports := True;
+  C.AccountPlacesDays := 365;
 
   C.MailEnabled := False;
   C.MailMethod := 'website';

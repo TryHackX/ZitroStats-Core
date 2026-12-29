@@ -714,13 +714,13 @@ begin
   Result := -1;
 end;
 
-{ the trusted computers of an account, a set: one this server removed (/changepass and /resetpass
-  keep only the current computer, /account untrust none) stays removed, one the database removed
+{ the trusted computers of an account, a set: one this server took the trust from (/changepass and /resetpass
+  trust only the current computer, /account untrust none) is trusted no more, one the database removed
   stays removed, one added on either side is kept; a computer on both sides keeps the later
   dates. At most MAX_TRUSTED_DEVICES, the least recently added go first. }
 function Merge3Trusted(const Cur, Base, Remote: TTrustedDeviceArray): TTrustedDeviceArray;
 var
-  i, c, n: LongInt;
+  i, b, c, n: LongInt;
 begin
   Result := nil;
   SetLength(Result, Length(Remote) + Length(Cur));
@@ -735,7 +735,11 @@ begin
     begin
       if Cur[c].LastUsed > Result[n].LastUsed then
         Result[n].LastUsed := Cur[c].LastUsed;
-      if Cur[c].Expire > Result[n].Expire then
+      { a computer that is known but no longer trusted (Expire 0) on one of the two is trusted on neither }
+      b := TrustedIndex(Base, Remote[i]);
+      if (b >= 0) and (Base[b].Expire > 0) and ((Cur[c].Expire = 0) or (Remote[i].Expire = 0)) then
+        Result[n].Expire := 0
+      else if Cur[c].Expire > Result[n].Expire then
         Result[n].Expire := Cur[c].Expire;
     end;
     Inc(n);

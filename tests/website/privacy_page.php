@@ -4,7 +4,7 @@
 // deletes by. The page is drawn once for each site below, in a process of its own (it remembers its settings).
 declare(strict_types=1);
 require __DIR__ . '/moderation.inc';
-foreach (['login_security', 'captcha', 'mail', 'webchat', 'server_live', 'uploads', 'follows', 'fightlog', 'antifake_public'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
+foreach (['login_security', 'captcha', 'mail', 'webchat', 'server_live', 'uploads', 'follows', 'fightlog', 'antifake_public', 'game_settings'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
 require ZS_ROOT . '/pages/privacy.php';
 function page_head(string $title, string $nav = '', string $description = ''): void {}
 function page_foot(): void {}
@@ -60,7 +60,7 @@ $antifake = ['AntiFake', 'ip-api.com', 'shorter than three minutes', 'from the a
 
 $bare = $page('bare');
 $has($bare, ['Statistics of the game servers', 'only the cookies it needs', 'It loads nothing from other websites.', 'contact the administration'],
-    array_merge($antifake, ['e-mail', 'Private messages', 'moderation', 'These stay until', 'sign-in leaves', 'hCaptcha']), 'a bare site');
+    array_merge($antifake, ['e-mail', 'Private messages', 'moderation', 'These stay until', 'sign-in leaves', 'hCaptcha', 'lost account', 'without its last number']), 'a bare site');
 
 $full = $page('full');
 $has($full, ['ratings, favourite maps, lists of maps, comments, friends, followed players', 'came from you', 'only to its two people', 'and the one before it', 'Some forms ask hCaptcha', 'last lines of the public chat'],
@@ -70,6 +70,8 @@ foreach (['after a restart of the game, for at most ' . LIVE_CHAT_DAYS . ' days'
     'came from for about ' . LOGIN_KEEP_SECONDS / 86400 . ' days', 'list of sent e-mails is kept for 45 days', 'counts for ' . COMMUNITY_EVENT_DAYS . ' days'] as $words) $has($full, [$words], [], 'the periods');
 check(!preg_match('/15552000/', (string) preg_replace('/^const LOGIN_PENALTIES.*$/m', '', aft_source(ZS_ROOT . '/lib/login_security.php'))), 'the sign-ins are deleted by the constant the page names');
 
+// the networks of the accounts and the reports of lost ones, as long as the game keeps them by itself
+$has($full, ['the address without its last number', 'the last game, for 365 days', 'a lost account is read by the administration only and deleted after 365 days'], [], 'the lost accounts');
 $has($page('quiet'), ['stay until you delete them: ratings.', 'Decisions of the moderation', 'sign-in leaves'],
     ['favourite maps', 'lists of maps', 'comments,', 'friends', 'Private messages', 'reported comment', 'chat of a game', 'e-mail'], 'the social parts off');
 

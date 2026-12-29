@@ -102,6 +102,7 @@ return [
     'panel_waits_runs' => ['runs %s', 'runy %s'],
     'panel_waits_reports' => ['reports %s', 'zgłoszenia %s'],
     'panel_waits_packages' => ['packages %s', 'paczki %s'],
+    'panel_waits_lost' => ['lost accounts %s', 'utracone konta %s'],
     'panel_waits_moderation' => ['moderation %s', 'moderacja %s'],
 
     // lib/layout.php (assets/app.js): the button that shows every time of the page in seconds

@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.25.0');
+define('ZS_WEB_VERSION', '7.26.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -185,7 +185,7 @@ if (isset($_COOKIE[session_name()]) || (!in_array($_SERVER['REQUEST_METHOD'] ?? 
 }
 // the pages of the panel that ask the password again (admin_reauth_fields) allow the provider of its captcha,
 // only while one is asked (the admin login asks one, a wrong password of this session, an account with many)
-if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail', 'submissions', 'af', 'afsettings', 'afsystem'], true)
+if (get_str('p', 20) === 'admin' && in_array(get_str('a', 12), ['data', 'gamesettings', 'security', 'mail', 'submissions', 'lost', 'af', 'afsettings', 'afsystem'], true)
     && ($reauthChallenge = admin_reauth_captcha()) !== null) {
     send_csp(' ' . CAPTCHA_PROVIDERS[$reauthChallenge['provider']][5]);
 }

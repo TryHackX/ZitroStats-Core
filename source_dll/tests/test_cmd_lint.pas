@@ -616,7 +616,7 @@ begin
     'achlist', 'achlisti', 'ach', 'achi', 'pm', 'rambo', 'ramboi', 'mapstats', 'heatmap', 'topmaps', 'topmapsp',
     'topmapsi', 'topmapsby', 'server', 'activity', 'zs_next', 'zs_prev', 'zs_page', 'zs_first', 'zs_end', 'zsnext',
     'zsprev', 'zspage', 'zsfirst', 'zsend', 'register', 'login', 'changepass', 'setemail', 'verifyemail', 'account',
-    'forgotpass', 'resetpass', 'removemypass', 'zs_status', 'zs_statusid', 'zs_statusi', 'searcha', 'zs_suspects',
+    'forgotpass', 'resetpass', 'stolen', 'removemypass', 'zs_status', 'zs_statusid', 'zs_statusi', 'searcha', 'zs_suspects',
     'zs_perf', 'zs_fightbudget', 'zs_mirror', 'zs_matrixpreview', 'zs_save', 'zs_reload', 'zs_export', 'zs_backup', 'zs_backups', 'zs_restore', 'yes',
     'no', 'zs_merge',
     'zs_unregister', 'zs_setpass', 'removeolderthan', 'resetplayerstats', 'resetallplayersstats', 'resetserverstats',

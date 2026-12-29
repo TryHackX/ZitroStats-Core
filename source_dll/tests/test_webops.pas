@@ -14,7 +14,7 @@ program test_webops;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_db, zs_store, zs_climbrec, zs_engine, zs_testkit;
+  SysUtils, Classes, zs_types, zs_util, zs_db, zs_store, zs_climbrec, zs_identity, zs_engine, zs_testkit;
 
 var
   Engine: TZSEngine;
@@ -379,7 +379,8 @@ end;
 var
   L: TStringList;
   Text, Ans, Name, ReplayPath, TrashName: AnsiString;
-  RunAccount, Idx, RunId, NextId, Old, MergeFrom, MergeInto: LongInt;
+  RunAccount, Idx, RunId, NextId, Old, MergeFrom, MergeInto, LostId: LongInt;
+  Claims: TAccountClaims;
   R: TClimbRunRec;
   P: PPlayerProfile;
   A: TSeasonArchive;
@@ -679,6 +680,49 @@ begin
     Unlock;
   end;
   Check('merge: a backup before it', FindFile(Root + PathDelim + 'backup', '*-before-merge.zsdb') <> '');
+
+  { 7.26.0: a lost account (/stolen): given back with the code of its report, or the report turned down }
+  Locked;
+  try
+    Idx := Engine.DB.CreateProfile('Vic', '', 'HW-Thief', '9.9.9.9', 1000);
+    Engine.DB.Profiles[Idx]^.PassHash := 'of the thief';
+    LostId := Engine.DB.Profiles[Idx]^.ID;
+    SetLength(Claims, 2);
+    for Old := 0 to 1 do
+    begin
+      Claims[Old] := Default(TAccountClaim);
+      Claims[Old].Key := StringOfChar(Chr(Ord('a') + Old), 16);
+      Claims[Old].Made := LocalToUtc(Now);
+      Claims[Old].Hwid := 'HW-Vic';
+      Claims[Old].Net := '1.2.' + IntToStr(Old);
+      Claims[Old].Hash := 'of the code';
+      Claims[Old].Salt := 'salt';
+      Claims[Old].Iterations := 500;
+    end;
+    WriteClaims(Engine.DB.Profiles[Idx]^, Claims);
+    Engine.DB.Touch(Idx);
+  finally
+    Unlock;
+  end;
+  Check('a lost account: none of this number', Decide(940, 'accountback', '', '99999:' + StringOfChar('a', 16), '') = 'refused: no account #99999');
+  Text := Decide(941, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('c', 16)]), '');
+  Check('a report the game does not know: ' + Text, Text = 'refused: the game does not know this report any more');
+  Text := Decide(942, 'accountkeep', '', Format('%d:%s', [LostId, StringOfChar('b', 16)]), '');
+  Check('turned down: ' + Text, Text = 'done: the report is closed');
+  Check('the game forgot it', Decide(943, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('b', 16)]), '') =
+    'refused: the game does not know this report any more');
+  Text := Decide(944, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('a', 16)]), '');
+  Check('given back at once: ' + Text, Text = Format('done: the account #%d Vic was given back', [LostId]));
+  Locked;
+  try
+    Idx := Engine.DB.IndexOfId(LostId);
+    Check('with the password of the report, on the computer it came from', (Engine.DB.Profiles[Idx]^.PassHash = 'of the code') and
+      (Engine.DB.Profiles[Idx]^.PassIter = 500) and (Engine.DB.Profiles[Idx]^.ActiveHWID = 'HW-Vic'));
+  finally
+    Unlock;
+  end;
+  Check('once only', Decide(945, 'accountback', '', Format('%d:%s', [LostId, StringOfChar('a', 16)]), '') =
+    'refused: the game does not know this report any more');
 
   Locked;
   try

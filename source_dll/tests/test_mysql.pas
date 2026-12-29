@@ -1029,7 +1029,7 @@ begin
       MyStr('{"map":"ctf_Far","players":[],"chat":[' + StringReplace(Mem, 'Ela', 'Far', []) + ']}') + ')');
     Got := LiveAfterStart(C, Root, 'ctf_First', True, 'hello', '"text":"hello"');
     Check('the live chat goes on after a start, a new line with the next number', (Pos('"chat":[' + Mem + ',{"n":42,', Got) > 0) and
-      (Pos('"name":"Ola","text":"hello"}]}', Got) > 0));
+      (Pos('"name":"Ola","text":"hello","pid":', Got) > 0));
     Row := LiveAfterStart(C, Root, 'ctf_Second', True, '', '"text":"hello"');
     Check('... and once more, as this library wrote it itself', (Got <> '') and
       (Copy(Row, Pos('"chat":', Row), MaxInt) = Copy(Got, Pos('"chat":', Got), MaxInt)));

@@ -60,7 +60,13 @@ function chatView(panel) {
     const li=document.createElement('li'), who=document.createElement('span'), what=document.createElement('span');
     li.dataset.key=keyOf(l);
     if (typeof l.wid==='string' && /^[0-9a-f]{8}$/.test(l.wid)) li.dataset.wid=l.wid;
-    who.className='who'; who.textContent=l.name;
+    who.className='who';
+    // the name leads to the profile of the account that wrote it (lib/server_live.php live_chat_people)
+    if (Number.isInteger(l.pid) && l.pid>0) {
+      const link=document.createElement('a'), to=new URL(panel.dataset.profileUrl,location.href);
+      to.searchParams.set('id',l.pid);
+      link.href=to.href; link.textContent=l.name; who.append(link);
+    } else who.textContent=l.name;
     // a line written on the website (lib/webchat.php): its badge before the name
     if (l.web) { const b=document.createElement('span'); b.className='badge info chat-web'; b.textContent=panel.dataset.chatWeb||'WWW'; li.classList.add('from-web'); who.prepend(b,' '); }
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }

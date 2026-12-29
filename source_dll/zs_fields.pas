@@ -770,6 +770,8 @@ begin
   P64(1546, @DP.SeasonTime, mkKeep);
   PX(1550, fkBadges, @DP.Badges);
   PX(1551, fkAchievements, @DP.Achievements);
+  PS(1560, @DP.Claims);
+  PF64(1561, @DP.MovedAt, mkKeep, False);
 end;
 
 procedure RegisterMapFields;

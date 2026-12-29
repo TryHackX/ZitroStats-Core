@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.25.0';
+  ZS_VERSION_STR = '7.26.0';
   ZS_API_VERSION = 30;
 
   MAX_PLAYERS = 32;
@@ -530,6 +530,11 @@ type
     { the day (UTC) the password goes unless an e-mail address is confirmed before it ([Accounts]
       PasswordWithoutEmailDays), 0 = not set; below 0: it went then and the player has not heard of it yet }
     MailDue: Double;
+    { the open reports that somebody took this account over (/stolen), one a line: the key of the code the player
+      got, the day (UTC), the computer and the network it came from, and the code as a password (hash, salt, rounds) }
+    Claims: AnsiString;
+    { when the account came to a computer it did not know, with the code of an e-mail (UTC), 0 = never }
+    MovedAt: Double;
 
     { protection / activity }
     ProtectionDays: LongInt;

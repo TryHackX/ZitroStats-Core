@@ -80,16 +80,20 @@ foreach (['a' => 'pending', 'b' => 'approved', 'c' => 'duplicate'] as $c => $sta
     touch($file, time() - 7200);
 }
 $GLOBALS['cfg'] = ['rotation_dirs' => [1 => $dir, 2 => $dir]];
+q("INSERT INTO zs_web_account_reports (server_id, profile_id, claim, code_hash, created, account_name, nick, net, computer, details, details_at)
+    VALUES (1, 5, 'a', 'a', 1, 'n', 'n', '', '', '{}', ?), (1, 6, 'b', 'b', 1, 'n', 'n', '', '', NULL, 0)", [time() - 3 * 3600]);
 
 $q = sys_queues();
-same(['Runs to decide' => 'Climb: 2 · Quiet: 1 · oldest 4 days !', 'Run reports' => 'Climb: 1 · oldest 2 h', 'Map reports' => 'Fights: 1 · oldest 10 min', 'Map packages' => 'Climb: 1 · oldest 2 h',
+same(['Runs to decide' => 'Climb: 2 · Quiet: 1 · oldest 4 days !', 'Run reports' => 'Climb: 1 · oldest 2 h', 'Map reports' => 'Fights: 1 · oldest 10 min', 'Map packages' => 'Climb: 1 · oldest 2 h', 'Lost accounts' => '1 · oldest 3 h',
     'Content reports' => '1 · oldest 1 min', 'Comments' => '1 · oldest 5 min', 'Map requests' => '1 · oldest 2 min', 'Teleport proposals' => '1 · oldest 2 min',
     'Suspicious ratings' => '1 · oldest 30 days', 'Difficulty by votes' => 'empty'], $lines($q), 'each queue: how much waits, on which server, since when');
-same(['warn', '11', '30 days'], [$q['state'], $q['nums'][0][1], $q['nums'][1][1]], 'the sum counts everything once');
+same(['warn', '12', '30 days'], [$q['state'], $q['nums'][0][1], $q['nums'][1][1]], 'the sum counts everything once');
 same(['Climb: 2' => 'p=admin&s=1', 'Quiet: 1' => 'p=admin&s=3', 'Climb: 1' => 'a=submissions&p=admin&s=1', 'Fights: 1' => 'a=reports&kind=maps&p=admin&s=2',
+    'Lost accounts' => 'a=lost&p=admin&s=1',
     'Content reports' => 'p=moderate&s=1&t=creports', 'Comments' => 'p=moderate&s=1&t=comments', 'Map requests' => 'p=moderate&s=1&t=requests',
     'Teleport proposals' => 'p=moderate&s=1&t=requests', 'Suspicious ratings' => 'p=moderate&s=1&t=held'], $links($q), 'the links open what waits');
 q("DELETE FROM zs_climb_runs WHERE run_id=1 AND server_id=1");
+
 $q = sys_queues();
 same(['ok', ''], [$q['state'], $q['hint']], 'a held rating alone does not make the card warn');
 $db->exec('DROP TABLE zs_web_requests');

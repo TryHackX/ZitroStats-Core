@@ -327,6 +327,7 @@ function sys_queues(): array
         'sys_q_run_reports' => [['p' => 'admin', 'a' => 'reports'], static fn(): array => sys_waiting('zs_web_run_reports', "status = 'open'", 'created', ' UTC')],
         'sys_q_map_reports' => [['p' => 'admin', 'a' => 'reports', 'kind' => 'maps'], static fn(): array => sys_waiting('zs_web_map_reports', "status = 'open'", 'created', ' UTC')],
         'sys_q_packages' => [['p' => 'admin', 'a' => 'submissions'], 'sys_waiting_packages'],
+        'sys_q_lost' => [['p' => 'admin', 'a' => 'lost'], static fn(): array => sys_waiting_all('zs_web_account_reports', "state = 'open' AND details IS NOT NULL", 'details_at')],
         'sys_q_content' => [$moderate('creports'), static fn(): array => sys_waiting_all('zs_web_content_reports', "status = 'open'", 'created', 'DISTINCT kind, target_id')],
         'sys_q_comments' => [$moderate('comments'), static fn(): array => sys_waiting_all('zs_web_comments', reports_comments_where())],
         'sys_q_requests' => [$moderate('requests'), static fn(): array => $asked('NOT')],

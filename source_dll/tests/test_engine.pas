@@ -1214,7 +1214,9 @@ end;
 
 const
   { lines of a chat as this library never writes them; ? stands for the time }
-  BAD_CHAT: array[0..9] of AnsiString = (
+  BAD_CHAT: array[0..11] of AnsiString = (
+    '{"n":7,"t":?,"name":"Ola","text":"gg","pid":"5"}',
+    '{"n":7,"t":?,"name":"Ola","text":"gg","web":1,"pid":5}',
     '{"n":7,"t":?,"name":"Ola","text":"cut',
     '{"n":7,"t":?,"name":"Ola","text":"gg","more":1}',
     '{"n":7,"t":?,"name":"Ola","text":"a"b"}',
@@ -3163,7 +3165,7 @@ begin
     end;
   end;
   Check('a line of another form does not come back', Ok);
-  Got := ChatLine(8, 7 * 86400 - 5, ',"spec":1') + ',' + ChatLine(9, 40, ',"web":1') + ',' + ChatLine(10, 30, ',"web":1,"wid":"abcdef12"');
+  Got := ChatLine(8, 7 * 86400 - 5, ',"pid":2,"spec":1') + ',' + ChatLine(9, 40, ',"web":1') + ',' + ChatLine(10, 30, ',"web":1,"wid":"abcdef12"');
   RestoreChat('{"n":7,"t":' + IntToStr(UnixNow) + ',"name":"\u003Cb\u003E \"x\"","text":"a\\b"},' + Got + ',' +
     ChatLine(11, 8 * 86400) + ',' + ChatLine(12, -3600) + ',' + ChatLine(12, 20) + ',' + ChatLine(20, 10));
   Check('the newest lines come back as they were, none older than a week or of the future',
@@ -3177,8 +3179,9 @@ begin
   Ok := WaitProcessed;
   RestoreChat(ChatLine(30, 60));
   Got := LiveSample;
-  Check('a new line has the number after the largest one, and nothing comes back any more', Ok and (Pos('"n":13,', Got) > 0) and
-    (Pos('"text":"hello"}]}', Got) > 0));
+  Check('a new line has the number after the largest one and the account of its player, and nothing comes back any more', Ok and
+    (Pos('"n":13,', Got) > 0) and (Pos('"text":"hello","pid":' + IntToStr(Engine.Identity.Slots[2].ProfileId) + '}]}', Got) > 0) and
+    (Engine.Identity.Slots[2].ProfileId > 0));
   { the map changes: the lines stay, each with its number and its job of the website, by which the page that sent it
     sees it arrive; a message that waits meanwhile is said after the change, once }
   WriteFileText(Engine.ScriptDir + 'webchat-0000000000001-0123abcd.txt', 'Ela'#10'before'#10);

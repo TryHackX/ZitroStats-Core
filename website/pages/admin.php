@@ -104,6 +104,8 @@ function page_admin(): void
     if (get_str('a',12) === 'system') { require_once __DIR__.'/system.php'; admin_system(); return; }
     if (get_str('a',12) === 'community') { require_once __DIR__.'/community_admin.php'; admin_community(); return; }
     if (get_str('a',12)==='reports') { require_once __DIR__.'/reports.php'; admin_reports(); return; }
+    // the accounts of the game somebody took over or cannot open (/stolen)
+    if (get_str('a',12)==='lost') { require_once __DIR__.'/account_reports.php'; admin_account_reports(); return; }
     if (get_str('a',12) === 'security') { admin_security(); return; }
     if (get_str('a',12) === 'mapreset') { admin_map_reset(); return; }
     // Server data (resets, seasons, backups) and Game settings (lib/server_ops.php, lib/game_settings.php)

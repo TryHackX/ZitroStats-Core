@@ -12,9 +12,10 @@ var
   C:TZSConfig;
   A,B:TAccountDirectory;
   D1,D2:TStatsDB;
-  P1,P2,Independent:PPlayerProfile;
-  First,Remote,Changed,Other:TAccountAuth;
+  P1,P2,Independent,Solo,Joined:PPlayerProfile;
+  First,Remote,Changed,Other,Own:TAccountAuth;
   Idx:LongInt;
+  Found:Int64;
   LegacyHash,NewHash,Salt:AnsiString;
 begin
   C.MySQLDatabase:=GetEnvironmentVariable('ZS_TEST_DB');
@@ -49,6 +50,25 @@ begin
     Changed:=A.Resolve(P1^);
     Check((Changed.Id=Remote.Id) and (Changed.Revision>Remote.Revision) and (Changed.Hash=NewHash),
       'Restart does not import an obsolete password over the updated registration');
+    { 7.26.0: a computer somebody logged in on is known on the other server too, together with its network only }
+    A.NoteComputer(P1^,'new-pc','10.0.0');
+    Idx:=B.OnComputer('NEW-PC','10.0.0',Found);
+    Check((Found=Changed.Id) and (Idx=D2.IndexOfId(P2^.ID)),'The computer of a login is known on the other server, with the profile played there');
+    Check((B.OnComputer('new-pc','10.0.1',Found)<0) and (Found=0),'... and never from another network');
+    Check((B.OnComputer('device-a','10.0.0',Found)<0) and (Found=0),'... nor another computer from this one');
+    { an account that has no profile on the other server yet }
+    Idx:=D1.CreateProfile('Solo','S0','device-c','',0); Solo:=D1.Profiles[Idx];
+    Own:=A.Resolve(Solo^);
+    A.NoteComputer(Solo^,'device-d','10.0.2');
+    Check((B.OnComputer('device-d','10.0.2',Found)<0) and (Found=0),'An account without a password is not looked for');
+    Check(A.Change(Solo^,Own,LegacyHash,Salt,10000,''),'The account of the first server gets a password');
+    Check((B.OnComputer('device-d','10.0.2',Found)<0) and (Found=Own.Id),'An account without a profile on this server is found by its number');
+    Idx:=D2.CreateProfile('Solo','S0','device-d','',0); Joined:=D2.Profiles[Idx];
+    B.Adopt(Joined^,Found);
+    Check((B.Resolve(Joined^).Id=Own.Id) and (B.Resolve(Joined^).Hash=LegacyHash) and (B.OnComputer('device-d','10.0.2',Found)=Idx),
+      '... and the profile made for it belongs to it from then on');
+    A.ForgetComputer('new-pc');
+    Check((B.OnComputer('new-pc','10.0.0',Found)<0) and (Found=0),'A computer the owner forgets is forgotten on every server');
   finally
     B.Free; A.Free; D2.Free; D1.Free;
   end;

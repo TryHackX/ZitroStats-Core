@@ -223,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.25.0';
+  ZS_SCRIPT_VERSION = '7.26.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -460,7 +460,7 @@ const
   PAUSE_NOTE = '[ZitroStats] The map is changing: /pause would cancel it. Try again in a moment.';
   { the library did not start: the commands of the accounts (the library's identity commands and
     /zs_setpass) are still taken, so that a password never reaches the server's log }
-  DOWN_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass zs_setpass ';
+  DOWN_COMMANDS = ' register login changepass setemail verifyemail forgotpass resetpass account removemypass stolen zs_setpass ';
   DOWN_NOTE = '[ZitroStats] The statistics are off on this server now: the account commands do not work.';
   LOADING_NOTE = 'The statistics are still loading. Your command is answered as soon as they are ready.';
   LOADING_NOTE_TICKS = 900;

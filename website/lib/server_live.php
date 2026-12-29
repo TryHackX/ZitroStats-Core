@@ -51,8 +51,9 @@ function live_chat_hide(int $sid, int $n, int $t): void
 }
 
 // The chat lines of a live sample ([MySQL] WebLiveChat of the game server), checked field by field:
-// [['n'=>int,'t'=>int,'name'=>string,'text'=>string,'spec'=>bool,'web'=>bool]], oldest first; null = the
-// server publishes no chat (an older library or WebLiveChat = 0). web: a line of the website's chat. The game keeps its
+// [['n'=>int,'t'=>int,'name'=>string,'text'=>string,'spec'=>bool,'web'=>bool,'pid'=>the account that wrote it, when the
+// game names it]], oldest first; null = the server publishes no chat (an older library or WebLiveChat = 0). web: a line of
+// the website's chat. The game keeps its
 // lines over a restart, so they need not belong to the map being played. Without those the moderation took away.
 function live_chat_lines($sample, int $sid): ?array
 {
@@ -69,6 +70,7 @@ function live_chat_lines($sample, int $sid): ?array
             'name' => mb_substr($line['name'], 0, 32), 'text' => $text, 'spec' => ($line['spec'] ?? 0) === 1, 'web' => ($line['web'] ?? 0) === 1];
         // the job of the website the game said it for, so the writer's page sees it arrive
         if (is_string($line['wid'] ?? null) && preg_match('/^[0-9a-f]{8}$/D', $line['wid'])) $one['wid'] = $line['wid'];
+        if (is_int($line['pid'] ?? null) && $line['pid'] > 0) $one['pid'] = $line['pid'];
         $out[] = $one;
     }
     return $out;
@@ -87,6 +89,35 @@ function live_chat_merge(array $chat, array $web): array
     return array_slice($chat, -50);
 }
 
+// The lines with the account of the one who wrote each ('pid'), for the link to the profile. The game names it since 7.26.0;
+// an older line, and one written on the website, belongs to the only account of the server with that name - to nobody when
+// two accounts have it.
+function live_chat_people(int $sid, array $lines): array
+{
+    $names = [];
+    foreach ($lines as $l) if (!isset($l['pid'])) $names[$l['name']] = true;
+    if (!$names) return $lines;
+    $names = array_map('strval', array_keys($names));
+    sort($names, SORT_STRING);
+    $ids = cached_for('chat-people.' . $sid . '.' . sha1(implode("\n", $names)), 300, static function () use ($sid, $names): array {
+        $ids = [];
+        if (!has_table('zs_players')) return $ids;
+        foreach (rows('SELECT name, MIN(profile_id) AS id, COUNT(*) AS n FROM zs_players WHERE server_id = ? AND name IN (' . implode(',', array_fill(0, count($names), '?'))
+            . ') GROUP BY name', [$sid, ...$names]) as $r) {
+            if ((int) $r['n'] === 1) $ids[(string) $r['name']] = (int) $r['id'];
+        }
+        return $ids;
+    });
+    foreach ($lines as $k => $l) if (!isset($l['pid']) && isset($ids[$l['name']])) $lines[$k]['pid'] = $ids[$l['name']];
+    return $lines;
+}
+
+// the day over the lines of the chat written on it, as the live map writes it (assets/live-map.js): "Tuesday, December 29, 2026"
+function live_chat_day(int $t): string
+{
+    return t('long_day', explode('|', t('long_day_names'))[(int) date('w', $t)] ?? '', (int) date('j', $t), explode('|', t('long_day_months'))[(int) date('n', $t) - 1] ?? '', (int) date('Y', $t));
+}
+
 // The hour of a sample or of a line of the chat, with the day ($day: its format) when it was not today
 function live_time(int $t, string $clock = 'H:i', string $day = 'Y-m-d '): string
 {
@@ -95,17 +126,23 @@ function live_time(int $t, string $clock = 'H:i', string $day = 'Y-m-d '): strin
 
 // The chat as a list for the server card (escaped here; the live map builds the same list in JS). data-key: the line, so a
 // refresh of the card adds only the new ones (assets/app.js liveChat). $remove: the words of the button that takes a line off
-// the website, for those who may (live_chat_form)
-function live_chat_html(array $lines, string $remove = ''): string
+// the website, for those who may (live_chat_form). A name leads to the profile (live_chat_people), and the day stands over
+// the first line written on it
+function live_chat_html(array $lines, string $remove = '', ?int $sid = null): string
 {
-    $html = '';
+    $html = $day = '';
     foreach ($lines as $l) {
         $site = !empty($l['site']);
         $key = isset($l['id']) ? 'w' . (int) $l['id'] : 'g' . (int) $l['n'];
+        if ($l['t'] > 0 && date('Y-m-d', $l['t']) !== $day) {
+            $day = date('Y-m-d', $l['t']);
+            $html .= '<li class="chat-day" data-key="d' . $day . '">' . h(live_chat_day($l['t'])) . '</li>';
+        }
         $html .= '<li data-key="' . $key . '"'
             . (!empty($l['web']) ? ' class="from-web' . ($site ? ' web-only' : '') . '"' : '') . (isset($l['wid']) ? ' data-wid="' . h($l['wid']) . '"' : '') . '>'
-            . ($l['t'] > 0 ? live_time($l['t'], 'H:i', 'm-d ') . ' ' : '') . '<span class="who">' . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
-            . h($l['name']) . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
+            . ($l['t'] > 0 ? live_time($l['t'], 'H:i', '') . ' ' : '') . '<span class="who">' . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
+            . (isset($l['pid']) ? '<a href="' . h(url(['p' => 'player', 's' => $sid, 'id' => $l['pid']])) . '">' . h($l['name']) . '</a>' : h($l['name']))
+            . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
             . ($site ? ' <small class="dim">(' . h(t('webchat_site_mark')) . ')</small>' : '')
             . '</span> <span class="what">' . h($l['text']) . '</span>' . ($remove === '' ? '' : ' <button type="submit" class="chat-hide" name="line" value="' . $key . (isset($l['id']) ? '' : '.' . $l['t'])
                 . '" title="' . h($remove) . '" aria-label="' . h($remove . ': ' . $l['name']) . '">' . site_icon('reject') . '</button>') . '</li>';
@@ -375,7 +412,7 @@ function server_last_players(int $sid): array
 function live_chat_section(int $sid, ?array $chat): string
 {
     if ($chat === null) return '';
-    $lines = live_chat_form($sid, live_chat_html(live_chat_merge($chat, webchat_recent($sid)), community_can_moderate() ? t('chat_remove') : ''));
+    $lines = live_chat_form($sid, live_chat_html(live_chat_people($sid, live_chat_merge($chat, webchat_recent($sid))), community_can_moderate() ? t('chat_remove') : '', $sid));
     $form = webchat_form($sid);
     return '<section class="sl-chat" aria-label="' . h(t('live_chat')) . '"><h3>' . site_icon('chat') . h(t('live_chat')) . '</h3><div class="sl-lines" role="log" tabindex="0" aria-label="' . h(t('live_chat')) . '">'
         . live_part('chat', $lines, $lines) . '</div>' . live_part('form', $form, $form) . '</section>';

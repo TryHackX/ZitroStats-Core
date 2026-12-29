@@ -26,6 +26,7 @@ begin
         5, LINE_W div 5, WHITE);
     if E.Cfg.AllowPasswordRemoval then
       Out(E, Slot, '/removemypass pw*', WHITE);
+    Out(E, Slot, '/stolen [p] - somebody took your account, or you lost it with your old computer', CLR_HINT);
   end;
 end;
 

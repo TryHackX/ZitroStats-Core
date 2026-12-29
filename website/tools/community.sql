@@ -607,6 +607,50 @@ SET @zs_sql=IF(@zs_fill,'INSERT IGNORE INTO zs_web_member_profiles (server_id, p
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 SET @zs_sql=IF(@zs_fill,'ALTER TABLE zs_web_member_profiles COMMENT=''''','DO 0');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+-- The reports of lost accounts (/stolen in the game, ?p=stolen, Admin -> Lost accounts) and the networks an account without
+-- Steam is played from. The game writes both and makes them itself when they are missing (REPORTS_TABLE and PLACES_TABLE of
+-- source_dll/zs_identity.pas: the same columns).
+CREATE TABLE IF NOT EXISTS zs_web_account_reports (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  server_id INT UNSIGNED NOT NULL,
+  profile_id INT NOT NULL,
+  claim CHAR(16) CHARACTER SET ascii NOT NULL,
+  code_hash BINARY(32) NOT NULL,
+  created INT UNSIGNED NOT NULL,
+  account_name VARCHAR(64) NOT NULL,
+  nick VARCHAR(64) NOT NULL,
+  net VARCHAR(48) CHARACTER SET ascii NOT NULL,
+  computer BINARY(8) NOT NULL,
+  known TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  pass_set INT UNSIGNED NOT NULL DEFAULT 0,
+  registered INT UNSIGNED NOT NULL DEFAULT 0,
+  last_played INT UNSIGNED NOT NULL DEFAULT 0,
+  played INT UNSIGNED NOT NULL DEFAULT 0,
+  email TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  details TEXT NULL,
+  details_at INT UNSIGNED NOT NULL DEFAULT 0,
+  web_net VARCHAR(48) CHARACTER SET ascii NOT NULL DEFAULT '',
+  state ENUM('open','giving','returned','rejected','closed') NOT NULL DEFAULT 'open',
+  decided INT UNSIGNED NOT NULL DEFAULT 0,
+  decided_by VARCHAR(64) NOT NULL DEFAULT '',
+  answer VARCHAR(500) NOT NULL DEFAULT '',
+  UNIQUE KEY by_code (code_hash),
+  KEY by_state (state, created),
+  KEY by_account (server_id, profile_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS zs_account_places (
+  server_id INT UNSIGNED NOT NULL,
+  profile_id INT NOT NULL,
+  net VARCHAR(48) CHARACTER SET ascii NOT NULL,
+  computer BINARY(8) NOT NULL,
+  first_seen INT UNSIGNED NOT NULL,
+  last_seen INT UNSIGNED NOT NULL,
+  visits INT UNSIGNED NOT NULL DEFAULT 0,
+  refused INT UNSIGNED NOT NULL DEFAULT 0,
+  last_refused INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (server_id, profile_id, net, computer),
+  KEY by_time (last_seen)
+) ENGINE=InnoDB;
 -- The member: new messages told in the game (pm_game, 1 = yes) and its sounds (sound_prefs, JSON; NULL = off)
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_members' AND column_name='pm_game'),
   'DO 0','ALTER TABLE zs_web_members ADD COLUMN pm_game TINYINT UNSIGNED NOT NULL DEFAULT 1, ADD COLUMN sound_prefs VARCHAR(600) NULL');

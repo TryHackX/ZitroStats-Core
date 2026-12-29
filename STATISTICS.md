@@ -1,6 +1,6 @@
-# ZitroStats 7.25.0 - Statistics reference
+# ZitroStats 7.26.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.25.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.26.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date. Every timed finish with an account is saved as a run of its own: `!topruns` lists those of a map by time, `!topmeall` those of one player, both without the rejected ones. Finishes from before the runs were saved exist only as counters.
 
@@ -1295,7 +1295,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.25.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.26.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included; events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `NOTHING IS SAVED: <reason>` | Why nothing is saved until it is corrected and the server restarted (README, Troubleshooting). |
@@ -1349,7 +1349,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.25.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.26.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -2059,7 +2059,7 @@ The state of the moment is in `zs_server_live`, one row per server, replaced eac
 - `ends`: when the time of the map runs out, as Unix time (UTC). It stays the same number while the map runs. No `ends` without a time limit and during a pause.
 - `score`: Alpha, Bravo, Charlie, Delta; team modes only.
 - `players[]`: the humans on the server: `id` (account), `name`, `status` (`playing`, `spectating`, or the mode of a running climb: `pure`, `save`, `coop`). Not on a climb server: `team` (1-4, 5 = spectator; team modes only), `kills` and `deaths` (counted this map, as in the webhook `match`).
-- `chat[]` with `WebLiveChat = 1`: the last `WebLiveChatLines` lines of the public chat, whatever map they were written on, none older than seven days: `n` (number), `t` (Unix time), `name`, `text`, `spec` (1 = from a spectator), `web` (1 = written on the website) and `wid` (the start of the id it has there). After a restart of the server the lines of the last sample go on.
+- `chat[]` with `WebLiveChat = 1`: the last `WebLiveChatLines` lines of the public chat, whatever map they were written on, none older than seven days: `n` (number), `t` (Unix time), `name`, `text`, `spec` (1 = from a spectator), `web` (1 = written on the website), `wid` (the start of the id it has there) and `pid` (the account of the player; missing while they have not logged in). After a restart of the server the lines of the last sample go on.
 - `motion`, `objects[]` and the `x`, `y`, `frames`, `weapons`, `shots`, `colors` of a player: the live map of a climb server.
 
 `[MySQL] Engine = mysql`: one database for every server (see the README). `zs_db_accounts` holds every account once: `id`, `steam`, `hwid_key` (for an account without Steam a hash of the HWID of its computer, which finds the account of that computer), `name`, `points`, `kills`, `deaths`, `playtime_sec`, `last_seen`, the complete record in `data` (binary; login data included - not for a website), and `version`, `seq`, `deleted`, `merged_into`, `updated_by` (the `ServerID` that wrote it last), `updated_at`. `zs_db_maps` (`name`, `id`, `plays`, `kills`, `playtime_sec`, `data`), `zs_db_server` (the server record), `zs_db_seasons` (the archived seasons), `zs_db_meta` (the change counter, the next account and map numbers, the servers that joined) and `zs_db_jobs` (which server did the daily balance and the season change). The player-on-map records of `[Matrix]` go into `zs_db_player_maps`, one row per account id and map name (`account_id`, `map_name`, `kills`, `deaths`, `playtime_sec`, `last_played` for a website, the complete record in `data`, `version`, `seq`, `deleted`, `updated_by`, `updated_at`), merged three-way like the accounts and maps; a record removed here (a prune, a reset, a merged-away account) keeps its row with `deleted = 1`.

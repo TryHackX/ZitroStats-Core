@@ -31,6 +31,8 @@ $routes = [
     'mail' => 'mail.php',
     // the last visitors of the game servers and what is kept about the players
     'visitors' => 'visitors.php', 'privacy' => 'privacy.php',
+    // an account of the game somebody took over or cannot open (/stolen)
+    'stolen' => 'stolen.php',
     // the fight log of a server and one fight
     'fights' => 'fights.php', 'fight' => 'fights.php',
     // the editor of the teleports and launch pads of a climb map (JSON; lib/tele.php)
@@ -86,7 +88,7 @@ try {
     // a clean address of the page the new server has instead
     if ($switched) redirect(server_switch_url());
     if ($p === 'api' && all_servers_view()) api_out(400, ['error'=>'select one server']);
-    if (all_servers_view() && !in_array($p, ['start','login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy'], true)) {
+    if (all_servers_view() && !in_array($p, ['start','login','logout','account','maplist','community','moderate','notifications','requests','lists','list','talk','messages','mail','visitors','privacy','stolen'], true)) {
         if ($p === 'admin') redirect(url(['s'=>server_id(),'p'=>'admin','a'=>panel_home()]));
         require_once __DIR__ . '/pages/network.php';
         network_page($p);

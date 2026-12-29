@@ -37,7 +37,7 @@ $as = static fn(string $looksAt, string $menu, array $state, bool $modRuns = tru
 
 $busy = [[1 => 2, 3 => 1], [1 => 1], [2 => 2], ['one' => 3, 'two' => 1], 4];
 $r = $as('1', 'short', $busy);
-same(['runs' => [1 => 2, 3 => 1], 'run_reports' => [1 => 1], 'map_reports' => [2 => 2], 'packages' => [1 => 3, 2 => 1]], $r['queues'],
+same(['runs' => [1 => 2, 3 => 1], 'run_reports' => [1 => 1], 'map_reports' => [2 => 2], 'packages' => [1 => 3, 2 => 1], 'lost' => []], $r['queues'],
     'every server: not the runs of a server of fights or of one that is gone, and a folder two servers share once');
 same(['Waiting runs' => ['3', 'Climb: 2 · Both: 1', 's=1&p=admin'], 'Reports' => ['3', 'Climb: 1 · RSCS: 2', 's=1&p=admin&a=reports'], 'Map submissions' => ['4', 'Climb: 3 · RSCS: 1', 's=1&p=admin&a=submissions'],
     'Moderation' => ['4', 'Waiting for the moderation: 4', 's=1&p=moderate']], $r['menu'], 'the menu on Climb');

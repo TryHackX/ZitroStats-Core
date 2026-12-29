@@ -43,6 +43,17 @@ type
       it, the same on every server: the first one that asks sets it to Fresh, and a day before Oldest, which nobody
       kept, starts again }
     function MailDue(Id,Fresh,Oldest:Int64):Int64; virtual;
+    { somebody logged in to the account of P with its password on this computer and network: a player who comes to
+      another server from there for the first time is asked for that password instead of starting from nothing. The
+      network is part of it: a copy of the computer's ID from somewhere else leads nowhere. }
+    procedure NoteComputer(const P:TPlayerProfile; const Hwid,Net:AnsiString); virtual;
+    { the owner asked on a computer that it opens no account of theirs any more (/account untrust) }
+    procedure ForgetComputer(const Hwid:AnsiString); virtual;
+
+    { the profile of this server that plays the account last logged in to there, -1 = none; Id: the account, 0 = none }
+    function OnComputer(const Hwid,Net:AnsiString; out Id:Int64):LongInt; virtual;
+    { a new profile of this server plays account Id from its start }
+    procedure Adopt(const P:TPlayerProfile; Id:Int64); virtual;
     { the profile was merged into another one of this server and is gone. Its computer leads to its shared
       account no more, unless somebody else still plays that account, here or on another server: a new account
       made on that computer later would open with the password of the one that is gone. }
@@ -183,6 +194,9 @@ begin
     'PRIMARY KEY(server_id,epoch)) ENGINE=InnoDB');
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_policy(id TINYINT PRIMARY KEY,server_admin_reset TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB');
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_mail(account_id BIGINT UNSIGNED PRIMARY KEY,due BIGINT NOT NULL) ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_computers(computer CHAR(64) BINARY NOT NULL,net VARCHAR(48) CHARACTER SET ascii NOT NULL,'+
+    'account_id BIGINT UNSIGNED NOT NULL,seen BIGINT NOT NULL,PRIMARY KEY(computer,net),KEY by_account(account_id)) ENGINE=InnoDB');
+  Conn.Exec('DELETE FROM zs_account_computers WHERE seen<UNIX_TIMESTAMP()-400*86400');
   Conn.Exec('INSERT IGNORE INTO zs_account_policy(id) VALUES(1)');
   R:=Conn.Query('SELECT 1 FROM zs_account_imports WHERE server_id='+Server+' AND epoch='+MyStr(Epoch));
   try if R.RowCount=1 then begin Imported:=True; Exit; end; finally R.Free; end;
@@ -230,6 +244,61 @@ begin
   except Conn.Close;raise;end;
 end;
 
+function ComputerKey(const Hwid:AnsiString):AnsiString;
+begin
+  Result:=MyStr(BytesToHex(DigestToStr(Sha256Str('hw:'+UpperCase(Trim(Hwid))))));
+end;
+
+procedure TAccountDirectory.NoteComputer(const P:TPlayerProfile; const Hwid,Net:AnsiString);
+var Id:Int64;
+begin
+  Id:=Resolve(P).Id;
+  if (Id=0) or (Trim(Hwid)='') or (Net='') then Exit;
+  try Conn.Exec('INSERT INTO zs_account_computers(computer,net,account_id,seen) VALUES('+ComputerKey(Hwid)+','+MyStr(Copy(Net,1,48))+','+
+    IntToStr(Id)+',UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE account_id=VALUES(account_id),seen=VALUES(seen)');
+  except Conn.Close;raise;end;
+end;
+
+procedure TAccountDirectory.ForgetComputer(const Hwid:AnsiString);
+begin
+  if not Imported then raise Exception.Create('account import has not completed');
+  Connect;
+  try Conn.Exec('DELETE FROM zs_account_computers WHERE computer='+ComputerKey(Hwid));
+  except Conn.Close;raise;end;
+end;
+
+function TAccountDirectory.OnComputer(const Hwid,Net:AnsiString; out Id:Int64):LongInt;
+var R:TMyResult; I,Idx:LongInt;
+begin
+  Result:=-1;Id:=0;
+  if not Imported then raise Exception.Create('account import has not completed');
+  if (Trim(Hwid)='') or (Net='') then Exit;
+  Connect;
+  try
+    R:=Conn.Query('SELECT c.account_id FROM zs_account_computers c JOIN zs_accounts a ON a.id=c.account_id AND a.hash_value<>'''' WHERE c.computer='+
+      ComputerKey(Hwid)+' AND c.net='+MyStr(Copy(Net,1,48)));
+    try if R.RowCount=1 then Id:=R.Int(0,0); finally R.Free; end;
+    if (Id=0) or (LocalDB=nil) then Exit;
+    R:=Conn.Query('SELECT profile_id,born FROM zs_account_members WHERE account_id='+IntToStr(Id)+' AND server_id='+Server);
+    try
+      for I:=0 to R.RowCount-1 do begin
+        Idx:=LocalDB.IndexOfId(R.Int(I,0));
+        if LocalDB.Valid(Idx) and SameText(IntToHex(PQWord(@LocalDB.Profiles[Idx]^.RegisterTime)^,16),R.Str(I,1)) and
+           ((Result<0) or (LocalDB.Profiles[Idx]^.LastPlayedTime>LocalDB.Profiles[Result]^.LastPlayedTime)) then Result:=Idx;
+      end;
+    finally R.Free; end;
+  except Conn.Close;raise;end;
+end;
+
+procedure TAccountDirectory.Adopt(const P:TPlayerProfile; Id:Int64);
+begin
+  if not Imported then raise Exception.Create('account import has not completed');
+  Connect;
+  try Conn.Exec('INSERT INTO zs_account_members(server_id,profile_id,born,account_id) VALUES('+MemberKey(P)+','+IntToStr(Id)+
+    ') ON DUPLICATE KEY UPDATE account_id=account_id');
+  except Conn.Close;raise;end;
+end;
+
 procedure TAccountDirectory.Merged(ProfileId:LongInt; const Born:TDateTime);
 var R:TMyResult; Id:Int64; Used:Boolean;
 begin
@@ -274,8 +343,11 @@ begin
       ',revision=revision+1 WHERE id='+IntToStr(Id)+' AND revision='+IntToStr(Expected.Revision));
       Result:=Conn.AffectedRows=1;
       { an address was confirmed, the password went, or this is the first one: its day (MailDue) is over or begins }
-      if Result and ((Email<>'') or (Hash='') or (Expected.Hash='')) then
+      if Result and ((Email<>'') or (Hash='') or (Expected.Hash='') or Administrator) then
         Conn.Exec('DELETE FROM zs_account_mail WHERE account_id='+IntToStr(Id));
+      { the password went, or an admin gave the account to somebody: no computer leads to it any more }
+      if Result and ((Hash='') or Administrator) then
+        Conn.Exec('DELETE FROM zs_account_computers WHERE account_id='+IntToStr(Id));
     end;
     Conn.Exec('COMMIT');
   except Conn.Close;raise;end;

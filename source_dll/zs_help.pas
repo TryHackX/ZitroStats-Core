@@ -426,6 +426,7 @@ begin
   Cmd(ctAccount, '/forgotpass [p]', 'a code by e-mail when you forgot your password', [cnPassword, cnMail], 'lost');
   Cmd(ctAccount, '/resetpass code* npw* npw*', 'set a new password with that code', [cnPassword, cnMail], 'lost');
   Cmd(ctAccount, '/removemypass pw*', 'take the password off your account', [cnPassword, cnDropPassword]);
+  Cmd(ctAccount, '/stolen [p]', 'you lost your account or somebody took it: ask for it', [cnPassword], 'lost hacked recover');
 
   { ---- pages ---- }
   Cmd(ctPage, '/zs_next', 'the next page of the list you opened last', [], 'more dalej', 'zsnext');

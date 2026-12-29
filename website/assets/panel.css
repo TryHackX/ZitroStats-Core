@@ -121,6 +121,32 @@
 .report-text { margin:.75rem 0 0; overflow-wrap:anywhere; }
 .report-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.9rem; padding-top:.9rem; border-top:1px solid var(--line); }
 .report-actions form { display:flex; flex-wrap:wrap; gap:.5rem; margin:0; }
+/* the reports of lost accounts (pages/account_reports.php): a card folds under its name and what the checks say together; the
+   checks, what the player says beside what the server knows, the networks, the decision */
+.lost-card > summary > span { margin-inline-start:0; text-align:start; }
+.lost-card > summary > .badge { margin-inline-start:auto; flex:none; font-size:.75rem; color:var(--warn); }
+.lost-card > summary > .badge.ok { color:var(--ok); }
+.lost-card > summary > .badge.bad { color:var(--bad); }
+.lost-body { padding:1.1rem 1.15rem; border-top:1px solid var(--line); }
+.lost-body h3 { margin:1.3rem 0 .6rem; font-size:1rem; }
+.lost-body > h3:first-child, .lost-sides h3 { margin-top:0; }
+.lost-checks { margin:0; padding:0; list-style:none; display:grid; gap:.4rem; }
+.lost-checks li { display:flex; align-items:baseline; gap:.6rem; overflow-wrap:anywhere; }
+.lost-checks li > .fa-solid { flex:none; width:1.1em; text-align:center; color:var(--dim); }
+.lost-checks .for > .fa-solid { color:var(--ok); }
+.lost-checks .against > .fa-solid { color:var(--bad); }
+.lost-checks .strong { font-weight:600; }
+.lost-checks .plain { color:var(--dim); }
+.lost-sides { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap:1rem 2rem; margin-top:1.3rem; padding-top:1.1rem; border-top:1px solid var(--line); }
+.lost-facts { display:grid; grid-template-columns:minmax(7rem, auto) minmax(0, 1fr); gap:.35rem 1rem; margin:0; font-size:.94rem; }
+.lost-facts dt { color:var(--dim); }
+.lost-facts dd { margin:0; overflow-wrap:anywhere; }
+.lost-links { margin:.9rem 0 0; }
+.lost-decide { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap:1rem 2rem; align-items:end; margin-top:1.3rem; padding-top:1.1rem; border-top:1px solid var(--line); }
+.lost-decide form { margin:0; display:grid; gap:.7rem; justify-items:start; }
+.lost-reject label { display:grid; gap:.3rem; width:100%; color:var(--dim); font-size:.875rem; }
+.lost-reject input { width:100%; }
+.lost-silent { margin:0; padding-inline-start:1.2rem; display:grid; gap:.3rem; }
 .package-queue > h2 { margin-bottom:.75rem; }
 .package-review:not(:first-child) { border-block-start:1px solid var(--line); }
 .package-review > summary { min-height:3rem; padding:.45rem .1rem; }

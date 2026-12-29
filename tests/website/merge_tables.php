@@ -5,6 +5,7 @@
 declare(strict_types=1);
 
 const STAYS = [
+    'zs_web_account_reports' => 'about the account of the game as it was; the game forgets the reports of an account that is gone',
     'zs_web_list_hits' => 'downloads of a list, counted by a hash of the visitor',
     'zs_web_list_items' => 'belongs to the list, which moves',
     'zs_web_login_events' => 'the sign-ins of the old account, kept as they happened',

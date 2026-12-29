@@ -612,8 +612,41 @@ begin
     Exit(WebSeasonAction(A, Value, Reason, By));
   if A = 'merge' then
     Exit(WebMerge(Value, By));
+  if (A = 'accountback') or (A = 'accountkeep') then
+    Exit(WebAccountClaim(A = 'accountback', Value, By));
   Handled := False;
   Result := '';
+end;
+
+{ what an admin decided about a report that somebody took an account over (/stolen; the website's Admin -> Lost
+  accounts). Value "<account>:<key of the report>". Give: the account goes to the player of the report, the code of
+  the report is its password on every linked server (TIdentityManager.ReturnAccount); else the game forgets the report
+  and everything stays as it is. Nothing of the statistics changes, so no backup is needed before it. }
+function TZSEngine.WebAccountClaim(Give: Boolean; const Value, By: AnsiString): AnsiString;
+var
+  P, Id, Idx: LongInt;
+  Key, Why: AnsiString;
+begin
+  P := Pos(':', Value);
+  Id := StrToIntDef(Trim(Copy(Value, 1, P - 1)), 0);
+  Key := LowerCase(Trim(Copy(Value, P + 1, 16)));
+  Idx := DB.IndexOfId(Id);
+  if (P = 0) or (Id <= 0) or not DB.Valid(Idx) then
+    Exit('refused: no account #' + IntToStr(Max(0, Id)));
+  if FReadOnly or (Writer = nil) then
+    Exit('refused: the database is read-only');
+  if not Give then
+  begin
+    Identity.CloseClaim(Idx, Key);
+    Audit(Format('admin %s: the report %s about account #%d (%s) was turned down', [By, Key, Id, DB.Profiles[Idx]^.ActiveName]));
+    Exit('done: the report is closed');
+  end;
+  if not Identity.ReturnAccount(Idx, Key, Why) then
+    Exit('refused: ' + Why);
+  Why := Format('the account #%d %s was given back', [Id, DB.Profiles[Idx]^.ActiveName]);
+  Audit(Format('admin %s: %s (report %s)', [By, Why, Key]));
+  NotifyAdmins('[ZitroStats] ' + Why + '.', CLR_GOOD);
+  Result := 'done: ' + Why;
 end;
 
 { two accounts in one, as /zs_merge does after /yes, with the backup before it: the admins' "Merge accounts"

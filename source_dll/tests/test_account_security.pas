@@ -222,7 +222,7 @@ begin
   Result.LastUsed := LastUsed;
 end;
 
-{ the account knows this computer from a login long ago, its trust is over: /login #id takes only accounts of the
+{ the account knows this computer from a login long ago, its trust is over: /login takes only accounts of the
   computer the player sits at }
 procedure Knows(ProfileId: LongInt; const Hwid: AnsiString);
 var
@@ -234,6 +234,17 @@ begin
   SetLength(DB.Profiles[Idx]^.TrustedDevices, n + 1);
   DB.Profiles[Idx]^.TrustedDevices[n] := Device(Hwid, '', LocalToUtc(T) - 1, 0);
   DB.EndIdentityChange(Idx);
+end;
+
+{ on how many computers the account opens without its password now }
+function Trusted(const P: TPlayerProfile): LongInt;
+var
+  k: LongInt;
+begin
+  Result := 0;
+  for k := 0 to High(P.TrustedDevices) do
+    if P.TrustedDevices[k].Expire >= LocalToUtc(T) then
+      Inc(Result);
 end;
 
 function HasDevice(const P: TPlayerProfile; const Hwid: AnsiString): Boolean;
@@ -490,10 +501,10 @@ begin
   { somebody who learnt the password logs in from their own computer: it becomes trusted }
   JoinNow(2, 'Mal', 'HW-INTRUDER', '9.9.9.9');
   Knows(BobId, 'HW-INTRUDER');
-  Cmd(2, Format('/login #%d secretpw1', [BobId]));
+  Cmd(2, '/login secretpw1');
   RunJobs;
-  Check('ZSI-01 setup: the intruder''s computer is trusted after /login #id', (Id.Slots[2].ProfileId = BobId) and
-    not Id.Slots[2].Locked and HasDevice(ById(BobId)^, 'HW-INTRUDER'));
+  Check('ZSI-01 setup: the intruder''s computer is trusted after /login', (Id.Slots[2].ProfileId = BobId) and
+    not Id.Slots[2].Locked and (Trusted(ById(BobId)^) = 2));
   Id.Leave(2);
   Idx := DB.IndexOfId(BobId);
   Intruder.HWID := '';
@@ -506,7 +517,7 @@ begin
   Check('ZSI-01 setup: the owner is on the account at home', (Id.Slots[3].ProfileId = BobId) and not Id.Slots[3].Locked);
   Cmd(3, '/changepass secretpw1 newpass22 newpass22');
   RunJobs;
-  Check('ZSI-01 setup: /changepass keeps only the current computer', (Length(ById(BobId)^.TrustedDevices) = 1) and
+  Check('ZSI-01 setup: /changepass keeps only the current computer', (Trusted(ById(BobId)^) = 1) and
     HasDevice(ById(BobId)^, 'HW-HOME'));
   Id.Leave(3);
   { a database exchange of 5.6 (or another server's old record) brings the intruder back }
@@ -520,7 +531,7 @@ begin
   JoinNow(4, 'Mal', 'HW-INTRUDER', '9.9.9.9');
   Check('ZSI-01 a computer trusted before the password change is not trusted any more',
     (Id.Slots[4].ProfileId <> BobId) or Id.Slots[4].Locked);
-  Check('ZSI-01 and the player is told to log in to that account', Said(4, Format('#%d', [BobId])));
+  Check('ZSI-01 and the player is told to log in to that account', Said(4, '/login <password>'));
   Id.Leave(4);
   JoinNow(5, 'Bob', 'HW-HOME', '1.2.3.9');
   Check('ZSI-01 the computer of the password change stays trusted', (Id.Slots[5].ProfileId = BobId) and
@@ -587,24 +598,24 @@ begin
   for k := 1 to 5 do
   begin
     Advance(3);
-    Cmd(3, Format('/login #%d wrong%dxx', [BobId, k]));
+    Cmd(3, Format('/login wrong%dxx', [k]));
     RunJobs;
   end;
   Check('ZSI-02 the stranger is locked after 5 wrong passwords', Said(3, 'locked for 15 min'));
   Advance(3);
   Host.Messages.Clear;
-  Cmd(3, Format('/login #%d secretpw1', [BobId]));
+  Cmd(3, '/login secretpw1');
   Check('ZSI-02 the stranger''s computer gets no more tries', (Length(Host.Jobs) = 0) and Said(3, 'Too many failed'));
   Check('ZSI-02 the account itself is not locked by one source', ById(BobId)^.LoginLockUntil < LocalToUtc(T));
   { another computer in the stranger's network, and the stranger's computer elsewhere }
   JoinNow(4, 'Eve2', 'HW-E2', '7.7.7.200');
   Host.Messages.Clear;
-  Cmd(4, Format('/login #%d wrong9xx', [BobId]));
+  Cmd(4, '/login wrong9xx');
   Check('ZSI-02 the lock holds for the stranger''s network', (Length(Host.Jobs) = 0) and Said(4, 'Too many failed'));
   Id.Leave(3);
   JoinNow(3, 'Eve', 'HW-E', '8.8.4.4');
   Host.Messages.Clear;
-  Cmd(3, Format('/login #%d wrong9xx', [BobId]));
+  Cmd(3, '/login wrong9xx');
   Check('ZSI-02 the lock holds for the stranger''s computer on another network', (Length(Host.Jobs) = 0) and
     Said(3, 'Too many failed'));
   { the owner, from another source, logs in with the right password }
@@ -629,7 +640,7 @@ begin
   for k := 1 to 5 do
   begin
     Advance(3);
-    Cmd(7, Format('/login #%d bad%dxxx', [BobId, k]));
+    Cmd(7, Format('/login bad%dxxx', [k]));
     RunJobs;
   end;
   Advance(3);
@@ -654,7 +665,7 @@ begin
     for k := 1 to 5 do
     begin
       Advance(3);
-      Cmd(10 + n, Format('/login #%d bad%d%dxx', [BobId, n, k]));
+      Cmd(10 + n, Format('/login bad%d%dxx', [n, k]));
       RunJobs;
     end;
     Id.Leave(10 + n);
@@ -669,6 +680,7 @@ begin
   for k := 1 to 58 do
     Advance(15);
   Check('ZSI-02 the owner is not kicked while others locked the account', Host.Kicked = 0);
+  { LoginGraceSeconds is 0: spectators at once, but a kick leaves a minute for the password }
   Advance(61);
   Check('ZSI-02 the countdown runs again once that lock is over', Host.Kicked = 1);
   Id.Leave(2);

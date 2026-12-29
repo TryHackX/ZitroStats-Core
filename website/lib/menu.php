@@ -180,7 +180,7 @@ function server_switch_url(): string
     if ($page === 'fights' && !$all && !fl_on(server_id())) $page = 'server';
     if ($all && in_array($page, ['fights', 'server', 'demo'], true)) $page = 'home';
     $keep = ['maps' => ['t', 'q'], 'maplist' => ['q'], 'lists' => [], 'players' => ['q'], 'search' => ['q'], 'seasons' => [], 'climbers' => [], 'recent' => [], 'weapons' => [],
-        'allmaps' => [], 'server' => [], 'fights' => [], 'demo' => [], 'visitors' => [], 'privacy' => [], 'account' => ['tab'], 'notifications' => [], 'messages' => [],
+        'allmaps' => [], 'server' => [], 'fights' => [], 'demo' => [], 'visitors' => [], 'privacy' => [], 'stolen' => [], 'account' => ['tab'], 'notifications' => [], 'messages' => [],
         'requests' => [], 'moderate' => ['t']][$page] ?? null;
     if ($keep === null) return url();
     $to = ['p' => $page];
@@ -251,6 +251,8 @@ function panel_queues(): array
         'run_reports' => has_table('zs_web_run_reports') ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_run_reports WHERE status='open'") : [],
         'map_reports' => map_reports_ready() ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_map_reports WHERE status='open'") : [],
         'packages' => $packages,
+        // the accounts of the game somebody lost, with the details of the player (pages/account_reports.php)
+        'lost' => has_table('zs_web_account_reports') ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_account_reports WHERE state='open' AND details IS NOT NULL") : [],
     ];
 }
 
@@ -262,7 +264,7 @@ function panel_queue_server(array $waiting): int
 
 function panel_queue_url(string $queue, array $waiting): string
 {
-    $page = ['runs' => [], 'run_reports' => ['a' => 'reports'], 'map_reports' => ['a' => 'reports', 'kind' => 'maps'], 'packages' => ['a' => 'submissions']][$queue];
+    $page = ['runs' => [], 'run_reports' => ['a' => 'reports'], 'map_reports' => ['a' => 'reports', 'kind' => 'maps'], 'packages' => ['a' => 'submissions'], 'lost' => ['a' => 'lost']][$queue];
     return url(['s' => panel_queue_server($waiting), 'p' => 'admin'] + $page);
 }
 
@@ -278,7 +280,7 @@ function panel_badge(): array
     $link = $first !== null ? panel_queue_url($first, $queues[$first])
         : (array_sum($moderation) > 0 ? moderation_queue_url($moderation) : url(all_servers_view() ? ['s' => server_id(), 'p' => 'admin', 'a' => panel_home()] : ['p' => 'admin']));
     $n = array_map('array_sum', $queues);
-    $parts = array_filter(['runs' => $n['runs'], 'reports' => $n['run_reports'] + $n['map_reports'], 'packages' => $n['packages'], 'moderation' => array_sum($moderation)]);
+    $parts = array_filter(['runs' => $n['runs'], 'reports' => $n['run_reports'] + $n['map_reports'], 'packages' => $n['packages'], 'lost' => $n['lost'], 'moderation' => array_sum($moderation)]);
     $words = array_map(static fn(string $k, int $many): string => t('panel_waits_' . $k, fmt_num($many)), array_keys($parts), $parts);
     return [array_sum($parts), $words ? t('panel_waits', implode(', ', $words)) : '', $link];
 }
@@ -314,6 +316,7 @@ function panel_pages(): array
         'reports' => [t('report_queue'), 'flag', $climb ? 'runs' : 'maps', 'todo', 2],
         'history' => [t('adm_history'), 'history', 'runs', 'game', 4],
         'moderate' => [t('mod_title'), 'moderate', '', 'todo', 4],
+        'lost' => [t('lost_admin_title'), 'unlock', 'server', 'todo', 6],
         'servers' => [t('network_servers'), 'server', 'server', 'site', 7],
         'system' => [t('sys_title'), 'system', 'server', 'todo', 5],
         'data' => [t('data_title'), 'database', 'server', 'game', 6],
@@ -338,6 +341,7 @@ function panel_pages(): array
     }
     if (rotation_dir(server_id()) === null && !$queues['packages']) unset($pages['submissions']);
     if (!community_ready()) unset($pages['moderate']);
+    if (!has_table('zs_web_account_reports')) unset($pages['lost']);
     // without the file of the connection only the card that tells how to make one
     if (!$antifake) unset($pages['afplayers'], $pages['afmulti'], $pages['afactivity'], $pages['afsettings'], $pages['afsystem']);
     return $pages;
@@ -391,7 +395,7 @@ function admin_tabs(string $on): void
         . '<div class="admin-side-list" id="admin-menu">';
     // what waits, on every server: a queue leads to the chosen server while it holds something, else to one that does
     $queues = panel_queues();
-    $waits = ['' => [$queues['runs']], 'reports' => [$queues['run_reports'], $queues['map_reports']], 'submissions' => [$queues['packages']]];
+    $waits = ['' => [$queues['runs']], 'reports' => [$queues['run_reports'], $queues['map_reports']], 'submissions' => [$queues['packages']], 'lost' => [$queues['lost']]];
     $servers = registered_servers();
     foreach (panel_groups($pages) as $group => [$label, $folds, $keys]) {
         $sum = $group === 'antifake' && is_int($watch) && $watch > 0 ? '<span class="tab-count warn" title="' . h(t('af_tab_watch')) . '">' . $watch . '</span>' : '';

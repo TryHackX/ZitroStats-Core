@@ -1,4 +1,4 @@
-# ZitroStats 7.25.0 installation and upgrade guide
+# ZitroStats 7.26.0 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -322,6 +322,7 @@ Go through every row that names a version newer than the one you have now.
 | 7.24.0 | A new random order comes at every start of the server and every 24 hours (`ShuffleMapList = hours`, `ShuffleHours = 24`). For another one after every round of the list, as in 7.23.0, set `ShuffleMapList = round`. The old values `0` and `1` read as `off` and `hours`. The website needs two rights more: do step 4 before step 5. |
 | 7.24.1 | The website alone: from 7.24.0 do steps 4 and 5, the games go on. The step 4 lets the website delete answered reports of runs and maps a year after the answer; without it they stay and the log of the website says so once an hour. |
 | 7.25.0 | With `[Mail] Enabled = 1` a password without a confirmed e-mail address goes 30 days after the upgrade, or after `/register`; its player is told again and again (`[Accounts] PasswordWithoutEmailDays`, 0 = never, and `EmailReminderMinutes`). `/login` takes the password alone and opens only an account of the player's computer: an account goes to another computer with the code of `/forgotpass <name>`. With `mysql-primary` a game account with rights of your own needs `SELECT, INSERT, UPDATE, DELETE` on the new table `zs_account_mail`. |
+| 7.26.0 | Whoever is on an account with a password and has not logged in is a spectator at once (`[Accounts] UnauthenticatedAction = spectator`, `LoginGraceSeconds = 0`). A `settings.ini` that already has these two lines keeps its values: change them there to get this. By e-mail an account goes to a new computer at most once in `NewComputerDays` (7). `/stolen` asks the admins for a lost account, and the reports stand in **Admin → Lost accounts** of the website: do steps 4 and 5. With rights of your own the game account needs `SELECT, INSERT, UPDATE, DELETE` on `zs_account_places`, `zs_web_account_reports` and, with `mysql-primary`, `zs_account_computers`; the website's account `SELECT, UPDATE` on `zs_web_account_reports` and `SELECT` on `zs_account_places`. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 
