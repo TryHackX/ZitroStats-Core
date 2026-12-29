@@ -640,6 +640,9 @@
     else if Key = 'allowtrustchoice' then C.AllowTrustChoice := BoolVal(C.AllowTrustChoice)
     else if Key = 'allowpasswordremoval' then C.AllowPasswordRemoval := BoolVal(C.AllowPasswordRemoval)
     else if Key = 'loginreminderseconds' then C.LoginReminderSeconds := IntVal(D.LoginReminderSeconds, 5, 3600)
+    else if Key = 'passwordwithoutemaildays' then
+      C.PasswordWithoutEmailDays := IntVal(D.PasswordWithoutEmailDays, 0, 3650)
+    else if Key = 'emailreminderminutes' then C.EmailReminderMinutes := IntVal(D.EmailReminderMinutes, 0, 1440)
     else if Key = 'clearhwidsadminonly' then { legacy key: /clearhwids was removed in 5.1 }
     else Unknown;
   end;

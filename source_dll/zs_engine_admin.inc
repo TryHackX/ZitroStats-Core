@@ -611,6 +611,7 @@ begin
   Dst.PassSalt := Src.PassSalt;
   Dst.PassIter := Src.PassIter;
   Dst.PassSetTime := Src.PassSetTime;
+  Dst.MailDue := Src.MailDue;
   Dst.TrustedDevices := Copy(Src.TrustedDevices);
   Dst.NoTrustedDevices := Src.NoTrustedDevices;
   Dst.Email := Src.Email;

@@ -403,6 +403,7 @@ begin
   PX(36, fkTrusted, @DP.TrustedDevices);
   PB(37, @DP.NoTrustedDevices);
   PF64(38, @DP.LoginFailSince, mkKeep, False);
+  PF64(39, @DP.MailDue, mkKeep, False);
   P32(40, @DP.ProtectionDays, mkMax);
   P32(41, @DP.ActivityForProtectDays, mkMax);
   P64(42, @DP.TimePlayed);

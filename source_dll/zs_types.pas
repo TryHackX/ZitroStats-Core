@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.24.0';
+  ZS_VERSION_STR = '7.25.0';
   ZS_API_VERSION = 30;
 
   MAX_PLAYERS = 32;
@@ -527,6 +527,9 @@ type
     LoginLockUntil: Double;
     TrustedDevices: TTrustedDeviceArray;
     NoTrustedDevices: Boolean;   { the owner asked for a password on every computer }
+    { the day (UTC) the password goes unless an e-mail address is confirmed before it ([Accounts]
+      PasswordWithoutEmailDays), 0 = not set; below 0: it went then and the player has not heard of it yet }
+    MailDue: Double;
 
     { protection / activity }
     ProtectionDays: LongInt;

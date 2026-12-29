@@ -1,4 +1,4 @@
-# ZitroStats 7.24.1 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.25.0 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -321,6 +321,7 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.23.0 | Maplista jest teraz domyślnie losowana: serwer, którego mapy mają iść w kolejności z `mapslist.txt`, potrzebuje wiersza `ShuffleMapList = off`. Pusty serwer nie zmienia już mapy na powitalną: usuń wiersze `WelcomeMaps` i `WelcomeAfterMinutes`, jeśli Twój `settings.ini` je ma. |
 | 7.24.0 | Nowa losowa kolejność map przychodzi przy każdym starcie serwera i co 24 godziny (`ShuffleMapList = hours`, `ShuffleHours = 24`). Jeśli ma się zmieniać po każdej całej rundzie listy, jak w 7.23.0, ustaw `ShuffleMapList = round`. Dawne wartości `0` i `1` działają jak `off` i `hours`. Strona potrzebuje dwóch nowych uprawnień: zrób krok 4 przed krokiem 5. |
 | 7.24.1 | Sama strona: z 7.24.0 zrób kroki 4 i 5, gry działają dalej. Krok 4 pozwala stronie usuwać rozpatrzone zgłoszenia biegów i map rok po odpowiedzi; bez niego zostają, a log strony mówi o tym raz na godzinę. |
+| 7.25.0 | Przy `[Mail] Enabled = 1` hasło bez potwierdzonego adresu e-mail znika 30 dni po aktualizacji albo po `/register`; gra przypomina o tym graczowi co kilka minut (`[Accounts] PasswordWithoutEmailDays`, 0 = nigdy, i `EmailReminderMinutes`). `/login` bierze samo hasło i otwiera tylko konto komputera gracza: na inny komputer konto przechodzi z kodem z `/forgotpass <nick>`. Przy `mysql-primary` konto gry z własnym zestawem uprawnień potrzebuje `SELECT, INSERT, UPDATE, DELETE` na nowej tabeli `zs_account_mail`. |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

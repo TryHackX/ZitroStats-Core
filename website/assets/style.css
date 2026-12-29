@@ -1087,7 +1087,9 @@ h1 > .fa-solid { color:var(--dim); font-size:.82em; }
    between them (the first one's lies outside the box) */
 .day-map-halves { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); overflow:hidden; margin-bottom:.6rem; }
 .day-map-half { min-width:0; margin:-1px 0 0 -1px; padding:.7rem 1rem; border-top:1px solid var(--line); border-inline-start:1px solid var(--line); }
-.day-map-body { display:flex; gap:1rem; align-items:flex-start; flex-wrap:wrap; }
+.day-map-body { display:flex; gap:.6rem .8rem; align-items:flex-start; flex-wrap:wrap; }
+/* the name stays beside the picture and the words under it break into lines there; only a very narrow half puts them below */
+.day-map-body > div { flex:1 1 8rem; min-width:0; }
 .day-map-name { margin:0 0 .3rem; font-weight:600; }
 .day-board { margin:.2rem 0 .5rem; padding-inline-start:1.4rem; }
 .day-board li { padding:.1rem 0; }

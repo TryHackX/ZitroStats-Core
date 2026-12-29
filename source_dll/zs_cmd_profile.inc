@@ -16,11 +16,11 @@ begin
     Out(E, Slot, 'Use private slash commands in the console. /account shows your account status.', CLR_HINT);
     Idx := E.Identity.ProfileIndex(Slot);
     if E.DB.Valid(Idx) and not IsRegistered(E.DB.Profiles[Idx]^) then
-      CmdGrid(E, Slot, ['/register pw* pw*', '/login [p] pw*'], 5, LINE_W div 5, WHITE)
+      CmdGrid(E, Slot, ['/register pw* pw*', '/login pw*'], 5, LINE_W div 5, WHITE)
     else if E.DB.Valid(Idx) and not E.Identity.Slots[Slot].Locked then
-      CmdGrid(E, Slot, ['/changepass pw* pw* pw*', '/login [p] pw*'], 5, LINE_W div 5, WHITE)
+      CmdGrid(E, Slot, ['/changepass pw* pw* pw*', '/login pw*'], 5, LINE_W div 5, WHITE)
     else
-      Out(E, Slot, '/login [p] pw*', WHITE);
+      Out(E, Slot, '/login pw*', WHITE);
     if E.Cfg.MailEnabled then
       CmdGrid(E, Slot, ['/setemail mail*', '/verifyemail code*', '/forgotpass [p]', '/resetpass code* pw* pw*'],
         5, LINE_W div 5, WHITE);
@@ -662,6 +662,8 @@ begin
   begin
     if P^.Email <> '' then
       Mail := MaskEmail(P^.Email) + BoolToStr(P^.EmailVerified, ' (verified)', ' (not verified)')
+    else if P^.MailDue > 0 then
+      Mail := 'none, password until ' + DateText(UtcToLocal(P^.MailDue), 'dd.mm.yyyy')
     else
       Mail := 'no e-mail';
     Row(E, Slot, ['Password: set ' + DateText(UtcToLocal(P^.PassSetTime), 'dd.mm.yyyy'), 'E-mail: ' + Mail], COLS2, CLR_HINT);

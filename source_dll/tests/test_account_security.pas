@@ -222,6 +222,20 @@ begin
   Result.LastUsed := LastUsed;
 end;
 
+{ the account knows this computer from a login long ago, its trust is over: /login #id takes only accounts of the
+  computer the player sits at }
+procedure Knows(ProfileId: LongInt; const Hwid: AnsiString);
+var
+  Idx, n: LongInt;
+begin
+  Idx := DB.IndexOfId(ProfileId);
+  DB.BeginIdentityChange(Idx);
+  n := Length(DB.Profiles[Idx]^.TrustedDevices);
+  SetLength(DB.Profiles[Idx]^.TrustedDevices, n + 1);
+  DB.Profiles[Idx]^.TrustedDevices[n] := Device(Hwid, '', LocalToUtc(T) - 1, 0);
+  DB.EndIdentityChange(Idx);
+end;
+
 function HasDevice(const P: TPlayerProfile; const Hwid: AnsiString): Boolean;
 var
   k: LongInt;
@@ -475,6 +489,7 @@ begin
   Id.Leave(1);
   { somebody who learnt the password logs in from their own computer: it becomes trusted }
   JoinNow(2, 'Mal', 'HW-INTRUDER', '9.9.9.9');
+  Knows(BobId, 'HW-INTRUDER');
   Cmd(2, Format('/login #%d secretpw1', [BobId]));
   RunJobs;
   Check('ZSI-01 setup: the intruder''s computer is trusted after /login #id', (Id.Slots[2].ProfileId = BobId) and
@@ -567,6 +582,8 @@ begin
   Check('ZSI-02 setup: the owner waits for /login on a new network', (Id.Slots[2].ProfileId = BobId) and Id.Slots[2].Locked);
   { a stranger tries 5 wrong passwords on the account (the reviewer's t_lockout) }
   JoinNow(3, 'Eve', 'HW-E', '7.7.7.7');
+  Knows(BobId, 'HW-E');
+  Knows(BobId, 'HW-E2');
   for k := 1 to 5 do
   begin
     Advance(3);
@@ -608,6 +625,7 @@ begin
   Id.Leave(5);
   JoinNow(6, 'Bob', 'HW-B', '6.6.6.6');
   JoinNow(7, 'Neighbour', 'HW-N', '6.6.6.7');
+  Knows(BobId, 'HW-N');
   for k := 1 to 5 do
   begin
     Advance(3);
@@ -632,6 +650,7 @@ begin
   for n := 0 to 3 do
   begin
     JoinNow(10 + n, 'X' + IntToStr(n), 'HW-X' + IntToStr(n), Format('10.0.%d.1', [n]));
+    Knows(BobId, 'HW-X' + IntToStr(n));
     for k := 1 to 5 do
     begin
       Advance(3);
@@ -718,6 +737,7 @@ begin
   Code := ExtractCode(Host.LastMail);
   Check('ZSI-05 setup: a reset code was sent', (Code <> '') and (ById(BobId)^.ResetCodeHash <> ''));
   Advance(3);
+  Knows(BobId, 'HW-E');
   Cmd(2, Format('/login #%d wrongpass1', [BobId]));
   RunJobs;
   Advance(3);
@@ -767,6 +787,7 @@ begin
 
   { /login #id followed by /login <password> still uses the account chosen by /login #id }
   JoinNow(5, 'Bob', 'HW-Z', '4.4.4.4');
+  Knows(BobId, 'HW-Z');
   Cmd(5, Format('/login #%d wrongpass2', [BobId]));
   RunJobs;
   Advance(3);

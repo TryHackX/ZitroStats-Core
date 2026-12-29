@@ -419,7 +419,7 @@ begin
   Cmd(ctAccount, '/account', 'the state of your account', [cnPlayer]);
   Elsewhere([cnLoggedIn], '/account [untrust|trust on|trust off]', 'your account; trust = computers that need no password');
   Cmd(ctAccount, '/register pw* pw*', 'protect your account with a password, typed twice', [cnPassword, cnNewAccount]);
-  Cmd(ctAccount, '/login [p] pw*', 'log in to your account', [cnPassword], 'zaloguj');
+  Cmd(ctAccount, '/login pw*', 'log in to the account of this computer', [cnPassword], 'zaloguj');
   Cmd(ctAccount, '/changepass pw* npw* npw*', 'a new password, typed twice after the old one', [cnPassword, cnLoggedIn]);
   Cmd(ctAccount, '/setemail mail*', 'an e-mail address to get a lost password back', [cnPassword, cnMail]);
   Cmd(ctAccount, '/verifyemail code*', 'confirm that address with the code you got', [cnPassword, cnMail]);

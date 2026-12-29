@@ -1,4 +1,4 @@
-# ZitroStats 7.24.1 installation and upgrade guide
+# ZitroStats 7.25.0 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -321,6 +321,7 @@ Go through every row that names a version newer than the one you have now.
 | 7.23.0 | The maps list is shuffled by default now: a server whose maps must keep the order of `mapslist.txt` needs the line `ShuffleMapList = off`. The empty server no longer changes to a map of its own: delete the lines `WelcomeMaps` and `WelcomeAfterMinutes` when your `settings.ini` has them. |
 | 7.24.0 | A new random order comes at every start of the server and every 24 hours (`ShuffleMapList = hours`, `ShuffleHours = 24`). For another one after every round of the list, as in 7.23.0, set `ShuffleMapList = round`. The old values `0` and `1` read as `off` and `hours`. The website needs two rights more: do step 4 before step 5. |
 | 7.24.1 | The website alone: from 7.24.0 do steps 4 and 5, the games go on. The step 4 lets the website delete answered reports of runs and maps a year after the answer; without it they stay and the log of the website says so once an hour. |
+| 7.25.0 | With `[Mail] Enabled = 1` a password without a confirmed e-mail address goes 30 days after the upgrade, or after `/register`; its player is told again and again (`[Accounts] PasswordWithoutEmailDays`, 0 = never, and `EmailReminderMinutes`). `/login` takes the password alone and opens only an account of the player's computer: an account goes to another computer with the code of `/forgotpass <name>`. With `mysql-primary` a game account with rights of your own needs `SELECT, INSERT, UPDATE, DELETE` on the new table `zs_account_mail`. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 

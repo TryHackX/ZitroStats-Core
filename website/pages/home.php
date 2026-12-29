@@ -10,6 +10,10 @@ require_once __DIR__ . '/server.php';
 const HOME_BOARD_MIN = 5;
 // the maps for new players on the card that stands there until then
 const HOME_START_MAPS = 12;
+// the last records: the rows shown at first, and the most of them the page holds (assets/app.js, data-fill-rows: as many
+// as the cards beside them are tall)
+const HOME_RECORDS = 10;
+const HOME_RECORDS_MAX = 30;
 
 // the best climbers of the server; while there are few, the way in for the next one instead
 function home_climbers(int $sid): string
@@ -91,15 +95,16 @@ function page_home(): void
         echo '<div class="grid2">' . ($side === '' ? '' : '<div class="card-stack">' . $side . '</div>');
         $recs = rows("SELECT run_id, account_id, map_name, climb_mode, player_name, ms, run_date, status, prev_ticks, ticks "
             . "FROM zs_climb_runs WHERE server_id = ? AND (flag_bits & ?) <> 0 AND status IN ('approved', 'pending') "
-            . "ORDER BY run_date DESC, run_id DESC LIMIT 10", [$sid, CRF_WR]);
-        echo '<section class="card"><h2>' . site_icon('history') . h(t('last_records')) . '</h2>';
+            . 'ORDER BY run_date DESC, run_id DESC LIMIT ' . HOME_RECORDS_MAX, [$sid, CRF_WR]);
+        echo '<section class="card" data-fill-rows="' . HOME_RECORDS . '"><h2>' . site_icon('history') . h(t('last_records')) . '</h2>';
         if (!$recs) {
             echo '<p class="dim">' . h(t('none_yet')) . '</p>';
         } else {
             echo '<div class="scroll"><table class="list stack-sm"><thead><tr><th>' . h(t('map')) . '</th><th>' . h(t('player')) . '</th><th class="r">'
                 . h(t('time')) . '</th><th class="r">' . h(t('date')) . '</th></tr></thead><tbody>';
-            foreach ($recs as $r) {
-                echo '<tr><td class="cell-main">' . map_cell($r['map_name'], 'xs', null, null, true, '<span class="mode">' . h(mode_name($r['climb_mode'])) . '</span>') . '</td><td>'
+            foreach ($recs as $i => $r) {
+                echo '<tr' . ($i < HOME_RECORDS ? '' : ' hidden') . '><td class="cell-main">'
+                    . map_cell($r['map_name'], 'xs', null, null, true, '<span class="mode">' . h(mode_name($r['climb_mode'])) . '</span>') . '</td><td>'
                     . player_link((int) $r['account_id'], $r['player_name']) . '</td><td class="r mono">'
                     . run_link((int) $r['run_id'], fmt_ms($r['ms'])) . ($r['status'] === 'pending' ? ' <span class="badge warn">?</span>' : '')
                     . '</td><td class="r dim nowrap">' . h(fmt_date($r['run_date'])) . '</td></tr>';
@@ -161,10 +166,12 @@ function climb_day_half(int $sid, string $map, string $date, bool $week): string
         . 'WHERE k = 1 ORDER BY ticks, run_date, run_id LIMIT 5', [$sid, $map, $date, $date]) as $r) {
         $best[(int) $r['account_id']] = $r;
     }
+    // a date is never broken into two lines, the two of a week may be
+    $dates = '<span class="nowrap">' . h(fmt_date($date, false)) . (!$week ? '' : ' –</span> <span class="nowrap">'
+        . h(fmt_date(date('Y-m-d', strtotime($date . ' +6 days')), false))) . '</span>';
     $html = '<div class="day-map-half"><h2>' . site_icon('calendar') . h(t($week ? 'week_map' : 'day_map')) . ' <span class="mode">PURE</span></h2>'
         . '<div class="day-map-body">' . map_thumb_preview($map, 'sm', $sid) . '<div><p class="day-map-name">' . map_link($map)
-        . ' <small class="dim nowrap">' . h(fmt_date($date, false) . ($week ? ' – ' . fmt_date(date('Y-m-d', strtotime($date . ' +6 days')), false) : ''))
-        . '</small></p>';
+        . ' <small class="dim">' . $dates . '</small></p>';
     if ($best) {
         $html .= '<ol class="day-board">';
         foreach ($best as $r) {

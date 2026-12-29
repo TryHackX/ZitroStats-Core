@@ -58,6 +58,8 @@ The database above is required for the website. The game servers must write the 
 
 ## E-mail (optional)
 
+With `[Mail]` on, a game password without a confirmed address goes after 30 days (`[Accounts] PasswordWithoutEmailDays`): turn it on once a test e-mail arrives.
+
 E-mails carry the codes of `/setemail` and `/forgotpass`, the security notices of game accounts (a password changed, reset or removed, a recovery address changed), and the notifications members choose in Player account → Notifications and e-mail.
 
 **Through the website (`[Mail] Method = website`, the default since 7.7.0).** The game puts each e-mail into the website's outbox (the table `zs_web_mail`) and the website's mail worker sends it in the member's or the site's language (HTML and plain text). Needed:

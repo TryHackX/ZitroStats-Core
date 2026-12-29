@@ -270,6 +270,10 @@ type
     AllowTrustChoice: Boolean;       { players may switch trusting off for their own account }
     AllowPasswordRemoval: Boolean;   { /removemypass takes the password off an account }
     LoginReminderSeconds: LongInt;
+    { a password without a confirmed e-mail address goes after so many days (0 = it stays), and how often the
+      player hears of it (0 = once a visit); both count only with [Mail] on }
+    PasswordWithoutEmailDays: LongInt;
+    EmailReminderMinutes: LongInt;
 
     { mail }
     MailEnabled: Boolean;
@@ -1039,6 +1043,8 @@ begin
   C.AllowTrustChoice := True;
   C.AllowPasswordRemoval := False;
   C.LoginReminderSeconds := 30;
+  C.PasswordWithoutEmailDays := 30;
+  C.EmailReminderMinutes := 5;
 
   C.MailEnabled := False;
   C.MailMethod := 'website';

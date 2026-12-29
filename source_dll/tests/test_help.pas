@@ -722,7 +722,7 @@ begin
   Check('a Steam player has no password commands', Lists('/account') and not Has('/register') and not Has('/login'));
   Ask(3, '!zitro account');
   Check('a player without Steam: /register, /login, no /changepass before there is a password', Lists('/register pw* pw*') and
-    Lists('/login [p] pw*') and not Has('/changepass') and not Has('/setemail') and Has('pw = password') and Fits);
+    Lists('/login pw*') and not Has('/changepass') and not Has('/setemail') and Has('pw = password') and Fits);
   EnterCriticalSection(Engine.StateLock);
   Engine.Cfg.MailEnabled := True;
   Engine.Cfg.AllowPasswordRemoval := True;

@@ -1086,15 +1086,16 @@ begin
     NiaB := ComputerAccount(B, 'HWN1', KillsB, RegB);
   until RegB or (MonoMs - T0 > 20000);
   Check('a password set on A reaches B', RegB);
-  { the owner leaves the first computer on B and comes back on one of their own: /login #id
-    moves the session to the account - with the right password only }
+  { the owner leaves B and comes back from another network: the account of the computer waits for its password, and
+    only the right one opens it }
   Leave(B, 6);
-  Join(B, 8, 'NiaLaptop', '', 'HWN3', '2.2.2.8', TEAM_BRAVO);
+  Join(B, 8, 'NiaAgain', '', 'HWN1', '9.2.2.8', TEAM_BRAVO);
   Sleep(300);
-  Cmd(B, 8, Format('/login #%d wrong-pass-1', [NiaA]));
+  Cmd(B, 8, '/login wrong-pass-1');
   Sleep(3000);
-  Check('a wrong password does not log in on B', SessionOf(B, 8, Locked) <> NiaA);
-  Cmd(B, 8, Format('/login #%d nia-pass-7', [NiaA]));
+  Session := SessionOf(B, 8, Locked);
+  Check('a wrong password does not log in on B', (Session = NiaA) and Locked);
+  Cmd(B, 8, '/login nia-pass-7');
   T0 := MonoMs;
   repeat
     Sleep(200);

@@ -39,6 +39,10 @@ type
     function Resolve(const P:TPlayerProfile):TAccountAuth; virtual;
     function Change(const P:TPlayerProfile; const Expected:TAccountAuth; const Hash,Salt:AnsiString;
       Iterations:LongInt; const Email:AnsiString; Administrator:Boolean=False):Boolean; virtual;
+    { the day (seconds since 1970, UTC) the password of account Id goes unless an e-mail address is confirmed before
+      it, the same on every server: the first one that asks sets it to Fresh, and a day before Oldest, which nobody
+      kept, starts again }
+    function MailDue(Id,Fresh,Oldest:Int64):Int64; virtual;
     { the profile was merged into another one of this server and is gone. Its computer leads to its shared
       account no more, unless somebody else still plays that account, here or on another server: a new account
       made on that computer later would open with the password of the one that is gone. }
@@ -178,6 +182,7 @@ begin
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_imports(server_id INT UNSIGNED NOT NULL,epoch CHAR(32) BINARY NOT NULL,'+
     'PRIMARY KEY(server_id,epoch)) ENGINE=InnoDB');
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_policy(id TINYINT PRIMARY KEY,server_admin_reset TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB');
+  Conn.Exec('CREATE TABLE IF NOT EXISTS zs_account_mail(account_id BIGINT UNSIGNED PRIMARY KEY,due BIGINT NOT NULL) ENGINE=InnoDB');
   Conn.Exec('INSERT IGNORE INTO zs_account_policy(id) VALUES(1)');
   R:=Conn.Query('SELECT 1 FROM zs_account_imports WHERE server_id='+Server+' AND epoch='+MyStr(Epoch));
   try if R.RowCount=1 then begin Imported:=True; Exit; end; finally R.Free; end;
@@ -208,6 +213,20 @@ begin
   if not Imported then raise Exception.Create('account import has not completed');
   Connect; Conn.Exec('START TRANSACTION');
   try Result:=GetAuth(ResolveLocked(P,False));Conn.Exec('COMMIT');
+  except Conn.Close;raise;end;
+end;
+
+function TAccountDirectory.MailDue(Id,Fresh,Oldest:Int64):Int64;
+var R:TMyResult;
+begin
+  if not Imported then raise Exception.Create('account import has not completed');
+  Result:=Fresh;
+  Connect;
+  try
+    Conn.Exec('INSERT INTO zs_account_mail(account_id,due) VALUES('+IntToStr(Id)+','+IntToStr(Fresh)+
+      ') ON DUPLICATE KEY UPDATE due=IF(due<'+IntToStr(Oldest)+',VALUES(due),due)');
+    R:=Conn.Query('SELECT due FROM zs_account_mail WHERE account_id='+IntToStr(Id));
+    try if R.RowCount=1 then Result:=R.Int(0,0); finally R.Free; end;
   except Conn.Close;raise;end;
 end;
 
@@ -254,6 +273,9 @@ begin
       ',vote_key=IF(vote_key='''''+ ' AND '+MyStr(Hash)+'<>'''','+MyStr(VoteKey(P))+',vote_key)'+
       ',revision=revision+1 WHERE id='+IntToStr(Id)+' AND revision='+IntToStr(Expected.Revision));
       Result:=Conn.AffectedRows=1;
+      { an address was confirmed, the password went, or this is the first one: its day (MailDue) is over or begins }
+      if Result and ((Email<>'') or (Hash='') or (Expected.Hash='')) then
+        Conn.Exec('DELETE FROM zs_account_mail WHERE account_id='+IntToStr(Id));
     end;
     Conn.Exec('COMMIT');
   except Conn.Close;raise;end;

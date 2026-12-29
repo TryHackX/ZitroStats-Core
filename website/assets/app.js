@@ -109,6 +109,34 @@ function setupPasswordToggles(root) {
 }
 setupPasswordToggles(document);
 
+// The last records of the home page: as many rows as the cards beside them are tall, so the two columns end together. The page
+// holds more rows than it shows without this script; in one column (a phone) the usual number stays.
+(function () {
+  var card = document.querySelector('[data-fill-rows]'), side = card && card.previousElementSibling, table = card && card.querySelector('table');
+  if (!side || !table) return;
+  var rows = Array.prototype.slice.call(table.tBodies[0].rows), usual = Number(card.dataset.fillRows), least = 5, seen = '';
+  function tall(el) { return el.getBoundingClientRect().height; }
+  function show(n) { rows.forEach(function (row, i) { row.hidden = i >= n; }); }
+  function fit() {
+    var box = side.getBoundingClientRect(), size = box.width.toFixed(1) + ' ' + box.height.toFixed(1), n = rows.length;
+    if (size === seen) return;
+    seen = size;
+    table.style.height = '';
+    if (Math.abs(box.top - card.getBoundingClientRect().top) > 2) { show(usual); return; }
+    show(n);
+    // the height the rows have to lose; with every record shown and room left there is nothing more to show
+    var over = tall(card) - box.height, heights = rows.map(tall);
+    while (n > least && over > .5) over -= heights[--n];
+    show(n);
+    if (n === rows.length) return;
+    // less than one row is left: the rows share it
+    var rest = box.height - tall(card);
+    if (rest > .5) table.style.height = (tall(table) + rest) + 'px';
+  }
+  new ResizeObserver(fit).observe(side);
+  fit();
+})();
+
 // A click beside a window closes it: one that begins and ends on the dimmed page. A click on the window's own margin, or words
 // marked in a field up to a place outside of it, leave it open (the target of all three is the dialog)
 function outsideClose(dialog, close) {

@@ -251,6 +251,21 @@ begin
     Result := nil;
 end;
 
+{ the account knows this computer from a login long ago, its trust is over: /login opens accounts of the computer only }
+procedure Knows(ProfileId: LongInt; const Hwid: AnsiString);
+var
+  Idx, n: LongInt;
+begin
+  Idx := DB.IndexOfId(ProfileId);
+  DB.BeginIdentityChange(Idx);
+  n := Length(DB.Profiles[Idx]^.TrustedDevices);
+  SetLength(DB.Profiles[Idx]^.TrustedDevices, n + 1);
+  DB.Profiles[Idx]^.TrustedDevices[n] := Default(TTrustedDevice);
+  DB.Profiles[Idx]^.TrustedDevices[n].HWID := Hwid;
+  DB.Profiles[Idx]^.TrustedDevices[n].Expire := LocalToUtc(T) - 1;
+  DB.EndIdentityChange(Idx);
+end;
+
 { what the climb of a session leaves on its account: the attempts (also on the map) and the seconds }
 procedure Climbed(ProfileId, Attempts, Seconds: LongInt);
 var
@@ -396,7 +411,7 @@ end;
 procedure TestSharedLogin;
 var
   FirstDB,SecondDB:TStatsDB; First,Second:TIdentityManager;
-  Conn:TMyConnection; Code,Msg,Original:AnsiString;
+  Conn:TMyConnection; Code,Msg,Original:AnsiString; DayOne:Double;
 begin
   if GetEnvironmentVariable('ZS_TEST_DB')<>'zs_directory_fixture' then Exit;
   Cfg.MySQLHost:='127.0.0.1'; Cfg.MySQLUser:='root'; Cfg.MySQLDatabase:='zs_directory_fixture';
@@ -453,9 +468,230 @@ begin
     Id:=Second; DB:=SecondDB; Id.Leave(1); Id.Join(3,'Guest','','shared-pc','198.51.100.7',True); Advance(9);
     Check('a guest on that computer, on the other server: no password of somebody else',
       (Id.Slots[3].ProfileId>0) and (Id.Slots[3].Locked or not IsRegistered(Prof(3)^)));
+    Id.Leave(3);
+
+    { 7.25.0: the day a password goes without a confirmed address is one for both servers; an address confirmed on one
+      of them keeps it, and a password that goes on one of them goes on the other }
+    Id:=First; DB:=FirstDB; DB.SetNow(T); Id.Join(4,'Dora','','dora-pc','192.0.2.60',True); Advance(9);
+    Cmd(4,'/register Dorapass8 Dorapass8'); RunJobs;
+    Id.Join(5,'Emil','','emil-pc','192.0.2.70',True); Advance(9);
+    Cmd(5,'/register Emilpass8 Emilpass8'); RunJobs;
+    DayOne:=Prof(4)^.MailDue;
+    Check('shared: a password without an address has its day',Abs(DayOne-LocalToUtc(T)-30)<0.01);
+    Id.Leave(4); Id.Leave(5);
+    Advance(5*86400);
+    Id:=Second; DB:=SecondDB; DB.SetNow(T); Id.Join(4,'Dora','','dora-pc','192.0.2.60',True); Advance(9);
+    Cmd(4,'/login Dorapass8'); RunJobs;
+    Id.Join(5,'Emil','','emil-pc','192.0.2.70',True); Advance(9); Advance(3);
+    Cmd(5,'/login Emilpass8'); RunJobs; Host.Messages.Clear; Advance(16);
+    Check('shared: the other server names the same day, not a new one',(Abs(Prof(4)^.MailDue-DayOne)<0.0001) and
+      Said(4,'is removed in 25 days') and Said(5,'is removed in 25 days'));
+    Host.LastMail:=''; Cmd(4,'/setemail dora@example.com'); RunJobs; Code:=ExtractCode(Host.LastMail);
+    Advance(3); Cmd(4,'/verifyemail '+Code);
+    Check('shared: the address confirmed on the second server',Prof(4)^.EmailVerified and (Prof(4)^.MailDue=0));
+    { the day comes: the first server takes the password of Emil off, Dora's stays }
+    Id:=First; DB:=FirstDB; Host.Audits.Clear; Advance(26*86400); Advance(61); Advance(61);
+    Check('shared: the password without an address goes on its day, the confirmed one stays',
+      (AuditsWith('(Emil): password removed, no e-mail address was confirmed')=1) and (AuditsWith('(Dora): password removed')=0) and
+      not IsRegistered(DB.Profiles[DB.IndexesOfName('Emil')[0]]^) and IsRegistered(DB.Profiles[DB.IndexesOfName('Dora')[0]]^));
+    Id:=Second; DB:=SecondDB; Host.Messages.Clear; Advance(11); Advance(16);
+    Check('shared: it is gone on the other server too, and its player there hears why',not IsRegistered(Prof(5)^) and
+      not Id.Slots[5].Locked and Said(5,'had no confirmed e-mail address') and IsRegistered(Prof(4)^) and
+      not Id.Slots[4].Locked);
   finally
     Conn.Free; First.Free; Second.Free; FirstDB.Free; SecondDB.Free; Id:=nil; DB:=nil;
   end;
+end;
+
+{ 7.25.0: a password needs a confirmed e-mail address: its player hears of it again and again, and without one the
+  password goes on its day. And /login opens an account of this computer only }
+procedure TestMailRule;
+var
+  AdaId, BenId, CyaId, k: LongInt;
+  Day: Double;
+  Code: AnsiString;
+begin
+  SetConfigDefaults(Cfg);
+  Cfg.PasswordIterations := 500;
+  Cfg.MailEnabled := True;
+  Cfg.MailFrom := 'noreply@example.com';
+  Check('30 days and a word every 5 minutes are the defaults', (Cfg.PasswordWithoutEmailDays = 30) and
+    (Cfg.EmailReminderMinutes = 5));
+  DB := TStatsDB.Create;
+  DB.SetNow(T);
+  Id := TIdentityManager.Create(DB, @Cfg, Host);
+  Host.Messages.Clear;
+  Host.Audits.Clear;
+
+  Id.Join(1, 'Ada', '', 'HW-ADA', '1.1.1.1', True);
+  Id.Join(2, 'Ben', '', 'HW-BEN', '1.1.2.1', True);
+  Id.Join(3, 'Sam', 'S777', 'HW-SAM', '1.1.3.1', True);
+  Id.Join(4, 'Noe', '', 'HW-NOE', '1.1.4.1', True);
+  Advance(9);
+  Cmd(1, '/register adapass11 adapass11');
+  Cmd(2, '/register benpass11 benpass11');
+  RunJobs;
+  AdaId := Id.Slots[1].ProfileId;
+  BenId := Id.Slots[2].ProfileId;
+  Prof(2)^.Kills := 12;
+  Day := ById(AdaId)^.MailDue;
+  Check('the registration asks for an address and names the day', Said(1, 'Now add an e-mail') and
+    Said(1, 'removed in 30 days (' + FormatDateTime('dd.mm.yyyy', T + 30) + ')') and (Abs(Day - LocalToUtc(T) - 30) < 0.01));
+  Host.Messages.Clear;
+  Advance(60);
+  Check('no word right after the registration', not Said(1, 'no confirmed e-mail'));
+  Advance(5 * 60);
+  Advance(60);
+  Advance(5 * 60);
+  Check('then one every EmailReminderMinutes', (Heard(1, 'no confirmed e-mail') = 2) and (Heard(2, 'no confirmed e-mail') = 2) and
+    (Heard(1, '/setemail') = 2));
+  Check('not to a player with Steam, nor to one without a password', not Said(3, 'e-mail') and not Said(4, 'e-mail'));
+  Cmd(1, '/account');
+  Check('/account names the day', Said(1, 'no confirmed e-mail') and Said(1, 'unless you confirm an address'));
+
+  { a changed password does not start the days again }
+  Advance(86400);
+  Cmd(1, '/changepass adapass11 adapass22 adapass22');
+  RunJobs;
+  Check('/changepass keeps the day', Said(1, 'Password changed') and (ById(AdaId)^.MailDue = Day));
+
+  { an address that waits for its code: the reminder asks for the code; a confirmed one ends it }
+  Advance(3);
+  Host.LastMail := '';
+  Cmd(1, '/setemail ada@example.com');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Host.Messages.Clear;
+  Advance(5 * 60 + 1);
+  Check('the reminder asks for the code of the e-mail', Said(1, 'Confirm a') and Said(1, '/verifyemail') and
+    not Said(1, 'ada@'));
+  Cmd(1, '/verifyemail ' + Code);
+  Check('a confirmed address ends it', ById(AdaId)^.EmailVerified and (ById(AdaId)^.MailDue = 0));
+  Host.Messages.Clear;
+  Advance(6 * 60);
+  Advance(6 * 60);
+  Check('no more words after that', not Said(1, 'no confirmed e-mail'));
+  Check('the other one still hears it', Said(2, 'no confirmed e-mail'));
+
+  { a session that waits for the password hears of the login only }
+  Id.Leave(1);
+  Id.Leave(2);
+  Id.Join(2, 'Ben', '', 'HW-BEN', '9.9.2.1', True);
+  Advance(9);
+  Host.Messages.Clear;
+  Advance(31);
+  Check('nothing about the address before the login', Id.Slots[2].Locked and not Said(2, 'no confirmed e-mail') and
+    Said(2, '/login <password>'));
+
+  { the day comes while he is away: the password goes, the account stays, and he hears why at his next visit, once }
+  Id.Leave(2);
+  Advance(27 * 86400);
+  Check('the password is there until its day', IsRegistered(ById(BenId)^));
+  Advance(2 * 86400);
+  Advance(61);
+  Check('on its day it goes, with a line in audit.log', not IsRegistered(ById(BenId)^) and (ById(BenId)^.Kills = 12) and
+    (AuditsWith('password removed, no e-mail address was confirmed') = 1));
+  Check('a password with a confirmed address stays', IsRegistered(ById(AdaId)^));
+  Host.Messages.Clear;
+  Id.Join(2, 'Ben', '', 'HW-BEN', '9.9.2.1', True);
+  Advance(9);
+  Advance(16);
+  Check('he plays on his account and hears why', (Id.Slots[2].ProfileId = BenId) and not Id.Slots[2].Locked and
+    (Heard(2, 'it had no confirmed e-mail address') = 1) and Said(2, 'Protect it again'));
+  Id.Leave(2);
+  Host.Messages.Clear;
+  Id.Join(2, 'Ben', '', 'HW-BEN', '9.9.2.1', True);
+  Advance(9);
+  Advance(16);
+  Check('once only', not Said(2, 'it had no confirmed e-mail address'));
+
+  { a password set again has the full time again; a player who is there on the day hears it at once }
+  Cmd(2, '/register benpass33 benpass33');
+  RunJobs;
+  Check('a new password has 30 days again', Abs(ById(BenId)^.MailDue - LocalToUtc(T) - 30) < 0.01);
+  Host.Messages.Clear;
+  Advance(29.5 * 86400);
+  Advance(301);
+  Check('the last day', Said(2, 'removed within a day'));
+  Host.Messages.Clear;
+  Advance(86400);
+  Advance(61);
+  Check('gone while he plays', not IsRegistered(ById(BenId)^) and not Id.Slots[2].Locked and
+    (Heard(2, 'it had no confirmed e-mail address') = 1));
+
+  { the rule off: a word without a day, and the password stays; back on after a long time: the full time again }
+  Cmd(2, '/register benpass44 benpass44');
+  RunJobs;
+  Cfg.PasswordWithoutEmailDays := 0;
+  Host.Messages.Clear;
+  Advance(60 * 86400);
+  Advance(301);
+  Check('PasswordWithoutEmailDays = 0: a word, but the password stays', IsRegistered(ById(BenId)^) and
+    Said(2, 'cannot be recovered') and not Said(2, 'removed'));
+  Cfg.PasswordWithoutEmailDays := 30;
+  Advance(61);
+  Check('on again after a long time: no password goes at once', IsRegistered(ById(BenId)^) and
+    (Abs(ById(BenId)^.MailDue - LocalToUtc(T) - 30) < 0.01));
+  { without e-mails nobody could add an address }
+  Cfg.MailEnabled := False;
+  Host.Messages.Clear;
+  Advance(31 * 86400);
+  Advance(301);
+  Check('[Mail] off: no word and no password goes', IsRegistered(ById(BenId)^) and not Said(2, 'e-mail'));
+  Cfg.MailEnabled := True;
+  Id.Leave(2);
+
+  { ---- /login: the account is the one of this computer ---- }
+  Id.Join(5, 'Ada', '', 'HW-OTHER', '5.5.5.5', True);
+  Advance(9);
+  CyaId := Id.Slots[5].ProfileId;
+  Host.Messages.Clear;
+  Host.Jobs := nil;
+  Cmd(5, '/login Ada adapass22');
+  Check('/login with a name: no password is tried', (Length(Host.Jobs) = 0) and Said(5, 'no name') and Said(5, '/forgotpass'));
+  Host.Messages.Clear;
+  Cmd(5, Format('/login #%d adapass22', [AdaId]));
+  Check('nor with the number of an account of another computer', (Length(Host.Jobs) = 0) and
+    Said(5, 'no account with a password of this computer'));
+  Cmd(5, '/login adapass22');
+  Check('nor on a computer without such an account', (Length(Host.Jobs) = 0) and Said(5, 'No account of this computer has a password') and
+    (Id.Slots[5].ProfileId = CyaId));
+  { the way to a new computer: the code of the e-mail, asked for with the name }
+  Advance(3);
+  Host.LastMail := '';
+  Cmd(5, '/forgotpass Ada');
+  RunJobs;
+  Code := ExtractCode(Host.LastMail);
+  Advance(3);
+  Host.Messages.Clear;
+  Host.Jobs := nil;
+  Cmd(5, '/login adapass22');
+  Check('/forgotpass does not open that account to /login', Length(Host.Jobs) = 0);
+  Advance(3);
+  Cmd(5, '/resetpass ' + Code + ' adapass33 adapass33');
+  RunJobs;
+  Check('the code moves the account to the new computer', (Id.Slots[5].ProfileId = AdaId) and not Id.Slots[5].Locked);
+  Id.Leave(5);
+
+  { two accounts with a password on one computer: the game names the numbers }
+  Knows(BenId, 'HW-OTHER');
+  DB.SetActiveIdentity(DB.IndexOfId(BenId), 'Ben', 'HW-OTHER', '5.5.6.6');
+  Host.Messages.Clear;
+  Id.Join(6, 'Who', '', 'HW-OTHER', '6.6.6.6', True);
+  Advance(9);
+  k := AdaId;
+  if Id.Slots[6].ProfileId = AdaId then
+    k := BenId;
+  Check('a computer with two of them: one waits for its password, the other is named', Id.Slots[6].Locked and
+    Said(6, 'registered accounts too: #' + IntToStr(k) + '.') and Said(6, '/login #number <password>'));
+  if k = AdaId then
+    Cmd(6, Format('/login #%d adapass33', [k]))
+  else
+    Cmd(6, Format('/login #%d benpass44', [k]));
+  RunJobs;
+  Check('and its number opens it', (Id.Slots[6].ProfileId = k) and not Id.Slots[6].Locked);
+  Id.Free;
+  DB.Free;
 end;
 
 var
@@ -634,16 +870,17 @@ begin
   Check('grace action applied', Host.Spectated = 1);
   Id.Leave(11);
 
-  { the owner on a new computer: an own account there, and /login #id moves the session }
+  { the owner on a computer the account knows from before: an own account there, and /login #id moves the session }
   Id.Join(12, 'Bob', '', 'HW-NEW', '5.6.7.8', True);
   Advance(9);
   GhostId := Id.Slots[12].ProfileId;
   Check('a new computer gets its own account', (GhostId > 0) and (GhostId <> BobId) and not Id.Slots[12].Locked);
   Prof(12)^.Kills := 3;
   Advance(3);
+  Knows(BobId, 'HW-NEW');
   Cmd(12, Format('/login #%d secretpw1', [BobId]));
   RunJobs;
-  Check('login from a new computer', (Id.Slots[12].ProfileId = BobId) and not Id.Slots[12].Locked and
+  Check('login from a computer of the account', (Id.Slots[12].ProfileId = BobId) and not Id.Slots[12].Locked and
     (ById(GhostId) = nil) and (ById(BobId)^.Kills = 10) and (Length(ById(BobId)^.TrustedDevices) = 2));
   Id.Leave(12);
 
@@ -846,6 +1083,7 @@ begin
   Advance(9);
   Check('one session locked on the account, one on its own', Id.Slots[26].Locked and
     (Id.Slots[26].ProfileId = BobId) and not Id.Slots[27].Locked and (Id.Slots[27].ProfileId <> BobId));
+  Knows(BobId, 'HW-Q');
   { failed logins far apart do not add up to a lock }
   for k := 1 to 4 do
   begin
@@ -985,6 +1223,7 @@ begin
   Id.Join(29, 'Eve', '', 'HW-E2', '7.2.2.2', True);
   Advance(9);
   Host.Messages.Clear;
+  Knows(EveId, 'HW-E2');
   Cmd(29, Format('/login #%d evepass22', [EveId]));
   RunJobs;
   Check('the new password logs in after the rounds changed', (Id.Slots[29].ProfileId = EveId) and
@@ -1003,6 +1242,7 @@ begin
   Id.Leave(30);
   Id.Join(30, 'Finn', '', 'HW-F2', '7.3.3.9', True);
   Advance(9);
+  Knows(FinnId, 'HW-F2');
   Cmd(30, Format('/login #%d finnpass1', [FinnId]));
   RunJobs;
   Check('and its password logs in', (Id.Slots[30].ProfileId = FinnId) and not Id.Slots[30].Locked);
@@ -1157,7 +1397,9 @@ begin
   Advance(3600);
   Id.Join(30, 'Piotr', '', 'HW-O', '9.9.1.1', True);
   Advance(9);
-  Cmd(30, Format('/login #%d piotrpw11', [Live]));
+  { the only account with a password this computer knows: no number is needed }
+  Knows(Live, 'HW-O');
+  Cmd(30, '/login piotrpw11');
   RunJobs;
   Check('a friend logs in on the computer of a player', (Id.Slots[30].ProfileId = Live) and not Id.Slots[30].Locked);
   Check('the account of that player stays as it was', (ById(GhostId) <> nil) and (ById(GhostId)^.Kills = 5) and (ById(Live)^.Kills = 0));
@@ -1185,6 +1427,7 @@ begin
   Id.Leave(32);
 
   Id.Free; DB.Free;
+  TestMailRule;
   TestSharedLogin;
   Host.Free;
   Svc.Free;
