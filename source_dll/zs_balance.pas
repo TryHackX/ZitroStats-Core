@@ -97,9 +97,15 @@ function BalBestCountFix(const Cands: TBalCandArray; TeamCount: LongInt; const P
 
 { The team a !switch of Cands[Me] goes to: of the teams in Allowed, the one with the smallest
   imbalance that keeps the numbers within MaxSpread or brings them closer; -1 when there is none.
-  D1 and Spread1 are the imbalance and the spread after the switch. }
+  D1 and Spread1 are the imbalance and the spread after the switch, Closer says that it brings sizes
+  too far apart closer (BalSizesCloser). }
 function BalBestSwitch(const Cands: TBalCandArray; TeamCount: LongInt; const P: TBalParams; Me: LongInt;
-  const Allowed: array of Boolean; MaxSpread: LongInt; out D1: Double; out Spread1: LongInt): LongInt;
+  const Allowed: array of Boolean; MaxSpread: LongInt; out D1: Double; out Spread1: LongInt;
+  out Closer: Boolean): LongInt;
+
+{ Teams further apart in size than MaxSpread come closer, by the sum of the squares: also where one
+  switch leaves the spread as it is (four teams at 3/3/1/1). }
+function BalSizesCloser(Spread0, MaxSpread, Sq0, Sq1: LongInt): Boolean;
 
 { A switch helps when the chances even out by half of MinGain, when they get within Target from
   above it, or when the numbers get closer without making the chances worse than allowed. }
@@ -418,7 +424,8 @@ begin
 end;
 
 function BalBestSwitch(const Cands: TBalCandArray; TeamCount: LongInt; const P: TBalParams; Me: LongInt;
-  const Allowed: array of Boolean; MaxSpread: LongInt; out D1: Double; out Spread1: LongInt): LongInt;
+  const Allowed: array of Boolean; MaxSpread: LongInt; out D1: Double; out Spread1: LongInt;
+  out Closer: Boolean): LongInt;
 var
   Work: TBalCandArray;
   Pow, Ch: TBalTeamValues;
@@ -428,6 +435,7 @@ var
 begin
   Result := -1;
   D1 := 9;
+  Closer := False;
   BalTotals(Cands, TeamCount, Pow, Cnt);
   Spread0 := BalSpread(Cnt, TeamCount);
   Sq0 := BalSumSq(Cnt, TeamCount);
@@ -449,9 +457,15 @@ begin
     begin
       D1 := D;
       Spread1 := S1;
+      Closer := BalSizesCloser(Spread0, MaxSpread, Sq0, Sq1);
       Result := t;
     end;
   end;
+end;
+
+function BalSizesCloser(Spread0, MaxSpread, Sq0, Sq1: LongInt): Boolean;
+begin
+  Result := (Spread0 > MaxSpread) and (Sq1 < Sq0);
 end;
 
 function BalSwitchHelpful(D0, D1: Double; Spread0, Spread1: LongInt; Target, MinGain: Double): Boolean;

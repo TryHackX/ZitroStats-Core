@@ -74,6 +74,32 @@ function climb_map_visible_sql(): string
         : '(m.runs > 0 OR m.finishes > 0 OR m.seconds > 0)';
 }
 
+// The maps of climb servers that cannot be the first finish of anybody any more: with a time in any mode, or marked
+// broken: [server id => [lower-case name => true]]; a server without any time is left out (nothing is known there).
+function climb_taken_maps(array $sids): array
+{
+    $sids = array_values(array_unique(array_map('intval', $sids)));
+    if (!$sids || !has_table('zs_climb_times')) return [];
+    $slots = implode(',', array_fill(0, count($sids), '?'));
+    $out = [];
+    foreach (rows("SELECT DISTINCT server_id, map_name FROM zs_climb_times WHERE server_id IN ($slots) AND best_ticks>0", $sids) as $r) {
+        $out[(int) $r['server_id']][mb_strtolower((string) $r['map_name'], 'UTF-8')] = true;
+    }
+    if ($out && has_table('zs_climb_maps')) {
+        foreach (rows("SELECT server_id, map_name FROM zs_climb_maps WHERE server_id IN ($slots) AND kind='broken'", $sids) as $r) {
+            if (isset($out[(int) $r['server_id']])) $out[(int) $r['server_id']][mb_strtolower((string) $r['map_name'], 'UTF-8')] = true;
+        }
+    }
+    return $out;
+}
+
+// The sentence of a map nobody has finished in any mode, '' for the others
+function map_free_note(int $sid, string $map): string
+{
+    $taken = climb_taken_maps([$sid])[$sid] ?? null;
+    return $taken === null || isset($taken[mb_strtolower($map, 'UTF-8')]) ? '' : '<p class="note info map-free">' . site_icon('flag') . ' ' . h(t('map_free')) . '</p>';
+}
+
 function climb_maps_sql(): string
 {
     // does the map give points (scores), did an admin mark it (ranked)

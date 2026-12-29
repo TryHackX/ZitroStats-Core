@@ -55,11 +55,11 @@ function tele_get(int $sid, string $map, string $op): array
     $p = tele_published($sid, $map);
     $admin = is_admin();
     $member = !$admin && community_ready() && community_viewer() !== null;
-    [$class, $words] = tele_game_answer($sid, $map);
+    [$class, $words, $waiting] = tele_game_answer($sid, $map) + [2 => false];
     $out = ['geo' => tele_map_geo($sid, $map),
         'published' => $p === null ? null : ['id' => (int) $p['id'], 'geo' => (string) $p['geo_hash'], 'date' => community_date((int) $p['published']), 'time' => (int) $p['published'],
             'by' => $admin ? (string) $p['admin'] : t('by_admin'), 'data' => json_decode((string) $p['data'], true)],
-        'game' => ['class' => $class, 'text' => $words], 'versions' => tele_versions($sid, $map),
+        'game' => ['class' => $class, 'text' => $words, 'waiting' => $waiting], 'versions' => tele_versions($sid, $map),
         'canPropose' => $member && tele_requests_ready() && tele_limits()['on'], 'canPublish' => $admin && tele_game_ready()];
     if ($admin) {
         // a map without its row of Climb has no minimum time yet (null: the editor leaves the field out)

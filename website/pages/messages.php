@@ -416,7 +416,17 @@ function messages_post(): void
     $op = post_str('op', 16);
     try {
         if (!messages_on()) throw new CommunityRefusal(503, t('pm_off'));
-        if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
+        if (!csrf_ok()) {
+            if ($json) {
+                [$code, $answer] = social_token_refusal();
+                http_response_code($code);
+                header('Content-Type: application/json; charset=utf-8');
+                while (ob_get_level() > 0) ob_end_clean();
+                echo json_encode($answer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
+                exit;
+            }
+            throw new CommunityRefusal(403, t('form_expired'));
+        }
         $viewer = community_viewer();
         if ($viewer === null) throw new CommunityRefusal(401, t('soc_signin'));
         $tid = (int) post_str('t', 12);

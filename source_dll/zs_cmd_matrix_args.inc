@@ -111,6 +111,7 @@ type
     MapName: AnsiString;   { the map: the one played now when none was named ('' before the first map) }
     MapGiven: Boolean;
     WeaponSlot: LongInt;   { -1 = none }
+    FlagSet: LongInt;      { the flags of the command (MXF_*) }
     Sort: LongInt;         { the place of the flag in its set, 0 = the first (the default) }
     Asc: Boolean;
     Page: LongInt;
@@ -419,6 +420,7 @@ begin
   A := Default(TMxArgs);
   A.MapName := MatrixMapNow(E);
   A.WeaponSlot := -1;
+  A.FlagSet := FlagSet;
   A.Page := 1;
   MxWords(Text, W, At);
   n := Length(W);
@@ -523,6 +525,32 @@ begin
   Out(E, Slot, 'Usage: ' + Usage + '  (n = a position of the points ranking)', CLR_WARN);
 end;
 
+{ a text of several words that is a player's whole name ("Old Law", "Agent 8"): nothing is taken from its end }
+function WordsAreName(E: TZSEngine; const Text: AnsiString): Boolean;
+begin
+  Result := (Pos(' ', Text) > 0) and (OnlineNameIs(E, Text) or (Length(E.DB.IndexesOfName(Text)) > 0));
+end;
+
+{ the page after the player of !playermatchup ("alice 2", "ak alice 2"), as the other lists take it - unless the
+  number belongs to a player's name or to a weapon's ("alice ak 47", "alice spas 12") }
+procedure MxTailPage(E: TZSEngine; var A: TMxArgs);
+var
+  W: TStringArray;
+  n: LongInt;
+begin
+  W := SplitWords(A.Who);
+  n := Length(W);
+  if A.PageGiven or (n < 2) or not AllDigits(W[n - 1]) or WordsAreName(E, Trim(A.Who)) then
+    Exit;
+  if A.WeaponSlot < 0 then
+    if (ResolveWeaponExact(W[n - 2] + ' ' + W[n - 1]) >= 0) or
+       ((n > 2) and (ResolveWeaponExact(W[n - 3] + ' ' + W[n - 2] + ' ' + W[n - 1]) >= 0)) then
+      Exit;
+  MxSetPage(A, W[n - 1]);
+  SetLength(W, n - 1);
+  A.Who := JoinWords(W);
+end;
+
 { "[p] [weapon]" of !playermatchup as it was before the weapon came first: the weapon is the longest
   end of the text (up to three words) that is the name of one - a part or a typo of a name only after
   a player -, and a single word that is exactly the name of a player on the server stays the player;
@@ -535,6 +563,8 @@ var
 begin
   Who := Trim(Rest);
   S := -1;
+  if WordsAreName(E, Who) then
+    Exit;
   W := SplitWords(Who);
   n := Length(W);
   for Pass := 1 to 2 do
@@ -549,6 +579,9 @@ begin
           Tail := Tail + ' ';
         Tail := Tail + W[k];
       end;
+      { a number alone is a page or a part of a name, never a weapon }
+      if AllDigits(Tail) then
+        Continue;
       Head := '';
       for k := 0 to n - h - 1 do
       begin
@@ -591,15 +624,15 @@ begin
 end;
 
 { how far back the per-map data goes, for the notes of the views }
-function MatrixKeptText(E: TZSEngine): AnsiString;
+procedure MatrixKept(E: TZSEngine; Slot: LongInt);
 begin
   if E.Cfg.MatrixPruneDays > 0 then
-    Result := Format('Per-map data: counted since 5.5 while the statistics count; deleted after %d days ' +
-      'without play.', [E.Cfg.MatrixPruneDays])
+    Out(E, Slot, Format('Per-map data: counted since 5.5 while the statistics count; deleted after %d days ' +
+      'without play.', [E.Cfg.MatrixPruneDays]), CLR_HINT)
   else
-    Result := 'Per-map data: counted since 5.5 while the statistics count.';
+    Out(E, Slot, 'Per-map data: counted since 5.5 while the statistics count.', CLR_HINT);
   if E.Cfg.MatrixMapPruneDays > 0 then
-    Result := Result + Format(' A map not played for %d days loses its record.', [E.Cfg.MatrixMapPruneDays]);
+    Out(E, Slot, Format('A map not played for %d days loses its record.', [E.Cfg.MatrixMapPruneDays]), CLR_HINT);
 end;
 
 { a view of records made before [Matrix] Enabled = 0 shows them with this line }
@@ -617,7 +650,7 @@ begin
   else
   begin
     Out(E, Slot, What, CLR_WARN);
-    Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+    MatrixKept(E, Slot);
   end;
 end;
 
@@ -625,9 +658,10 @@ end;
   ranking; -1 after saying why there is none. Example is the command with a player, for the console;
   NoMap: Who may have been meant as a map }
 function MxAccount(E: TZSEngine; Slot: LongInt; const Who: AnsiString; ByRank: Boolean; const Example: AnsiString;
-  NoMap: Boolean = False): LongInt;
+  NoMap: Boolean = False; FlagSet: LongInt = -1): LongInt;
 var
   Refused: Boolean;
+  W: TStringArray;
 begin
   if ByRank then
     Result := PositionIndex(E, Slot, Who)
@@ -647,6 +681,10 @@ begin
   if NoMap and not ByRank and not Refused and (Who <> '') then
     Out(E, Slot, Format('"%s" is no map of the statistics either (!topmaps lists them).', [Copy(SplitWords(Who)[0], 1, 24)]),
       CLR_HINT);
+  { "!rivals bob kills" }
+  W := SplitWords(Who);
+  if not ByRank and not Refused and (Length(W) > 1) and MxIsFlag(FlagSet, W[High(W)]) then
+    Out(E, Slot, Format('The flags go before the player: "%s %s", not "%1:s %0:s".', [W[High(W)], Copy(W[0], 1, 24)]), CLR_HINT);
 end;
 
 { the map and the account of a view of one player on one map (A from MxParse); False after saying
@@ -664,7 +702,7 @@ begin
       Out(E, Slot, 'No map is being played: name one, e.g. ' + Cmd + ' <map> <player>.', CLR_WARN);
     Exit;
   end;
-  Idx := MxAccount(E, Slot, A.Who, ByRank, Cmd + ' <map> <player>', not A.MapGiven);
+  Idx := MxAccount(E, Slot, A.Who, ByRank, Cmd + ' <map> <player>', not A.MapGiven, A.FlagSet);
   Result := Idx >= 0;
 end;
 

@@ -30,7 +30,7 @@ function af_activity_visits(bool $visitors): void
             if (!$s['retired'] && $s['id'] >= 1 && $s['id'] <= 16) $servers[(string) $s['id']] = $s['name'] !== '' ? $s['name'] : '#' . $s['id'];
         }
     }
-    echo '<form class="toolbar af-filters" method="get" action="' . h(base_path() . 'index.php') . '">' . af_get_fields('afactivity', ['tab' => $tab, 'day' => $day, 'from' => $from])
+    echo '<form class="toolbar af-filters" method="get" action="' . h(base_path() . 'index.php') . '">' . af_get_fields('afactivity', ['tab' => $tab])
         . af_select('span', t('af_f_period'), af_span_options(), (string) $span)
         . (count($servers) > 1 ? af_select('server', t('af_col_server'), $servers, $f['server']) : '')
         . af_select('country', t('af_col_country'), af_countries_options(), $f['country'])
@@ -42,7 +42,7 @@ function af_activity_visits(bool $visitors): void
     }
     $q = $f;
     if ($day !== '') $q['day'] = $day;
-    elseif ($from !== '') $q['from'] = $from . ' 00:00:00';
+    elseif ($from !== '') $q += ['from' => $from . ' 00:00:00', 'to' => af_day_add($from, 7) . ' 00:00:00'];
     elseif ($span > 0) $q['from'] = af_ago_dt($span);
     $full = af_reveal_active();
     $params = ['p' => 'admin', 'a' => 'afactivity', 'tab' => $tab] + $keep;
@@ -125,9 +125,11 @@ function af_activity_days(): void
         if ($r['accounts'] > $best['accounts']) $best = ['accounts' => $r['accounts'], 'day' => $d];
     }
     $avg = $series['kind'] === 1 ? array_sum(array_column($rows, 'accounts')) / max(1, count($rows)) : null;
-    echo stat_tiles([t('af_tile_today') => ['value' => fmt_num($tiles['today']), 'detail' => t('af_tile_yesterday', (int) $tiles['yesterday']), 'title' => t('af_tile_today_tip')],
-        t('af_tile_7') => ['value' => fmt_num($tiles['d7']), 'detail' => t('af_tile_prev7', (int) $tiles['prev7']), 'title' => t('af_tile_7_tip')],
-        t('af_tile_30') => ['value' => fmt_num($tiles['d30']), 'title' => t('af_tile_30_tip')],
+    // the first three count every server, also beside the chart of one: they say so
+    $all = $srv > 0 ? t('af_days_all_servers') : '';
+    echo stat_tiles([t('af_tile_today') => ['value' => fmt_num($tiles['today']), 'detail' => $all !== '' ? $all : t('af_tile_yesterday', (int) $tiles['yesterday']), 'title' => t('af_tile_today_tip')],
+        t('af_tile_7') => ['value' => fmt_num($tiles['d7']), 'detail' => $all !== '' ? $all : t('af_tile_prev7', (int) $tiles['prev7']), 'title' => t('af_tile_7_tip')],
+        t('af_tile_30') => ['value' => fmt_num($tiles['d30']), 'detail' => $all, 'title' => t('af_tile_30_tip')],
         t('af_tile_avg') => $avg === null ? '—' : fmt_num($avg, 1),
         t('af_tile_new_period') => fmt_num($sumNew),
         t('af_tile_best') => ['value' => fmt_num($best['accounts']), 'detail' => $best['day'] !== '' ? af_day_text($best['day']) : '']]);
@@ -136,10 +138,11 @@ function af_activity_days(): void
         . ($srv > 0 ? '<p class="dim small">' . h(t('af_days_srv_since', $series['since'] !== '' ? $series['since'] : '—')) . '</p>' : '') . '</section>';
     $order = table_order(AF_PERIOD_ORDER);
     $per = af_days_periods($kind, $order, get_int('page', 1));
-    $params = ['p' => 'admin', 'a' => 'afactivity', 'tab' => 'days', 'span' => $span, 'table' => $kind];
-    echo '<section class="card" id="af-periods"><h2>' . site_icon('calendar') . h(t('af_periods')) . '</h2><div class="filters">';
+    $one = $srv > 0 ? ['srv' => $srv] : [];
+    $params = ['p' => 'admin', 'a' => 'afactivity', 'tab' => 'days', 'span' => $span, 'table' => $kind] + $one;
+    echo '<section class="card" id="af-periods"><h2>' . site_icon('calendar') . h(t('af_periods')) . ($all !== '' ? ' · ' . h($all) : '') . '</h2><div class="filters">';
     foreach ([3 => 'af_period_months', 2 => 'af_period_weeks', 1 => 'af_period_days'] as $k => $label) {
-        echo '<a class="chip' . ($k === $kind ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => $span, 'table' => $k]) . '#af-periods') . '">' . h(t($label)) . '</a>';
+        echo '<a class="chip' . ($k === $kind ? ' on' : '') . '" href="' . h(af_url('afactivity', ['tab' => 'days', 'span' => $span, 'table' => $k] + $one) . '#af-periods') . '">' . h(t($label)) . '</a>';
     }
     echo '</div>';
     if (!$per['rows']) echo af_empty('af_days_empty');
@@ -214,7 +217,9 @@ function af_activity_places(): void
     $full = af_reveal_active();
     echo af_lead('af_places_lead');
     echo '<form class="toolbar af-filters" method="get" action="' . h(base_path() . 'index.php') . '">' . af_get_fields('afactivity', ['tab' => 'places', 'country' => $country])
-        . af_select('span', t('af_f_period'), af_span_options(), (string) $span) . '<button type="submit">' . site_icon('filters') . h(t('af_filter')) . '</button></form>';
+        . af_select('span', t('af_f_period'), af_span_options(), (string) $span) . '<button type="submit">' . site_icon('filters') . h(t('af_filter')) . '</button>'
+        . ($country !== '' ? '<a class="clear" href="' . h(af_url('afactivity', ['tab' => 'places', 'span' => $span])) . '">' . h(t('af_clear_filters')) . '</a>' : '') . '</form>';
+    if ($country !== '') echo '<p class="filters"><span class="chip on">' . h(t('af_col_country')) . ': ' . country_abbr($country) . '</span></p>';
     echo '<div class="admin-pair"><section class="card"><h2>' . site_icon('map_pin') . h(t('af_card_countries_all')) . '</h2>';
     af_country_table(af_countries($span), true);
     echo '</section><section class="card"><h2>' . site_icon('server') . h(t('af_card_isps_20')) . '</h2>';
@@ -261,6 +266,8 @@ function af_activity_places(): void
         $g['zip'] = '';
     }
     $at = af_accounts_at($g);
+    $more = count($at) > AF_PLACE_ACCOUNTS;
+    $at = array_slice($at, 0, AF_PLACE_ACCOUNTS);
     if (array_filter($g)) {
         if ($full && !empty(af_site_settings()['mask_default'])) af_audit('places_full', null, '', '', t('af_audit_list', 'places'));
         if (!$at) echo af_empty('af_none_found');
@@ -272,6 +279,7 @@ function af_activity_places(): void
                     . '</td><td>' . h((string) $r['isp']) . '</td></tr>';
             }
             echo '</tbody></table></div>';
+            if ($more) echo '<p class="note info">' . h(t('af_search_cut')) . '</p>';
         }
     }
     echo '</section>';

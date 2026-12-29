@@ -101,8 +101,18 @@ function profile_link_remove(array $user, int $sid, int $pid): bool
     if (!profile_links_ready() || $sid <= 0 || $pid <= 0) return false;
     $identity = profile_identity($sid, $pid);
     if ($identity === null) return false;
-    $done = q('DELETE FROM zs_web_profile_links WHERE linked=UNHEX(?) AND owner=UNHEX(?)',
-        [community_owner($identity), community_owner((string) $user['key'])])->rowCount() > 0;
+    $ids = [community_owner($identity), community_owner((string) $user['key'])];
+    $link = row('SELECT LOWER(HEX(linked)) AS linked, server_id, profile_id, account_id FROM zs_web_profile_links WHERE linked=UNHEX(?) AND owner=UNHEX(?)', $ids);
+    $profiles = $link === null ? [] : (profile_link_profiles($link) ?? []);
+    $done = q('DELETE FROM zs_web_profile_links WHERE linked=UNHEX(?) AND owner=UNHEX(?)', $ids)->rowCount() > 0;
+    // the comments and messages of the member do not go on under a profile that is not theirs any more: the next
+    // action chooses among those left (social_lock_me)
+    if ($done && talk_ready()) {
+        foreach ($profiles as $p) {
+            q('UPDATE zs_web_members SET social_sid=0, social_pid=0 WHERE owner=UNHEX(?) AND social_sid=? AND social_pid=?',
+                [$ids[1], (int) $p['server_id'], (int) $p['profile_id']]);
+        }
+    }
     profile_links_forget();
     // the profile now hides by its own account's choices: the shared lists made before are not served again
     require_once __DIR__ . '/profile_hide.php';
@@ -213,6 +223,9 @@ function member_rekey(string $old, string $new, ?string $identity = null): void
     foreach (['zs_web_notifications', 'zs_web_uploads', 'zs_web_lists', 'zs_web_upload_maps', 'zs_web_profile_links', 'zs_web_mail', 'zs_web_tele_sets'] as $table) {
         if (has_table($table)) q("UPDATE $table SET owner=UNHEX(?) WHERE owner=UNHEX(?)", [$new, $old]);
     }
+    // the chat of the website and what a moderator decided (tests/website/merge_tables.php has the whole list)
+    member_rekey_soft('zs_web_chat_lines', 'UPDATE zs_web_chat_lines SET owner=UNHEX(?) WHERE owner=UNHEX(?)', [$new, $old]);
+    member_rekey_soft('zs_web_moderation_log', 'UPDATE zs_web_moderation_log SET actor_owner=UNHEX(?) WHERE actor_owner=UNHEX(?)', [$new, $old]);
     // the website may only add and delete these
     foreach (['zs_web_request_votes' => 'request_id', 'zs_web_list_pins' => 'list_id'] as $table => $col) {
         if (!has_table($table)) continue;
@@ -241,8 +254,39 @@ function member_rekey(string $old, string $new, ?string $identity = null): void
     if ($lists) lists_rescore();
 }
 
+// A change of a table the website may not change yet (the right comes with web-grants.sql of 7.24.0): those rows stay
+// where they are and the merge goes on.
+function member_rekey_soft(string $table, string $sql, array $args): void
+{
+    if (!has_table($table)) return;
+    try {
+        q($sql, $args);
+    } catch (Throwable $e) {
+        member_profiles_soft($e);
+    }
+}
+
+// What nobody may do to themselves may come out of a merge: the follow and the rating of the own player, and the
+// ratings of the own lists go, and the sums of those lists are counted again.
+function member_drop_own(string $owner, int $sid, int $pid): void
+{
+    $ratings = has_table('zs_web_member_ratings');
+    if (has_table('zs_web_follows')) q('DELETE FROM zs_web_follows WHERE owner=UNHEX(?) AND server_id=? AND profile_id=?', [$owner, $sid, $pid]);
+    if ($ratings) q("DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND server_id=? AND kind='player' AND target=?", [$owner, $sid, (string) $pid]);
+    if (!has_table('zs_web_lists')) return;
+    $lists = array_map('intval', array_column(rows('SELECT id FROM zs_web_lists WHERE owner=UNHEX(?)', [$owner]), 'id'));
+    if (!$lists) return;
+    if ($ratings) {
+        q("DELETE FROM zs_web_member_ratings WHERE owner=UNHEX(?) AND kind='list' AND target IN (" . implode(',', array_fill(0, count($lists), '?')) . ')',
+            array_merge([$owner], array_map('strval', $lists)));
+        lists_rescore($lists);
+    }
+    foreach ($lists as $id) list_recount($id, false);
+}
+
 // The member of the old owner joins the new one: the row itself when the new owner has none yet, else the moderator's
-// role, the limits of the moderation that last longer and the choices the new one has not made.
+// role, the limits of the moderation that last longer and the choices the new one has not made. The old row stays for
+// what still points at its number, but it is nobody any more: not found, no moderator, without limits.
 function member_rekey_member(string $old, string $new): void
 {
     $o = row('SELECT * FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$old]);
@@ -250,6 +294,12 @@ function member_rekey_member(string $old, string $new): void
     $n = row('SELECT * FROM zs_web_members WHERE owner=UNHEX(?) FOR UPDATE', [$new]);
     if ($n === null) {
         q('UPDATE zs_web_members SET owner=UNHEX(?) WHERE owner=UNHEX(?)', [$new, $old]);
+        return;
+    }
+    $talk = array_key_exists('pm_who', $o);
+    // joined before (the same merge followed up again): the choices made since then stay
+    if ($talk && (int) $o['joined'] === 0 && (int) $o['home_pid'] === 0 && (int) $o['social_pid'] === 0) {
+        social_merge_members((int) $o['id'], (int) $n['id']);
         return;
     }
     $set = ['hold_until' => max((int) $n['hold_until'], (int) $o['hold_until']), 'flagged_at' => max((int) $n['flagged_at'], (int) $o['flagged_at'])];
@@ -282,10 +332,20 @@ function member_rekey_member(string $old, string $new): void
         $set['notify_prefs'] = $o['notify_prefs'];
         if (array_key_exists('cmt_notify', $o)) $set['cmt_notify'] = $o['cmt_notify'];
     }
-    q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
-        array_merge(array_values($set), [$new]));
+    // "nobody follows me" and "no notes of my beaten times" stay a no; the week of the AntiFake report the old member
+    // changed is kept while the new one has not changed it; who may rate the player is the new member's choice
+    foreach (['follow_me', 'beaten_on'] as $c) if (array_key_exists($c, $o) && (int) $o[$c] === 0) $set[$c] = 0;
+    if (array_key_exists('af_week', $o) && (int) $n['af_week'] === 1 && (int) $o['af_week'] !== 1) $set['af_week'] = (int) $o['af_week'];
+    $write = static function (array $set, string $owner): void {
+        q('UPDATE zs_web_members SET ' . implode(', ', array_map(static fn(string $c): string => $c . '=?', array_keys($set))) . ' WHERE owner=UNHEX(?)',
+            array_merge(array_values($set), [$owner]));
+    };
+    $write($set, $new);
+    $gone = ['home_sid' => 0, 'home_pid' => 0, 'role' => 'member', 'flagged_at' => 0];
+    foreach (array_keys($o) as $c) if (str_ends_with($c, '_until') || in_array($c, ['joined', 'social_sid', 'social_pid'], true)) $gone[$c] = 0;
+    $write($gone, $old);
     // comments, votes, friends, blocks, conversations and reports (lib/social_merge.php)
-    if (array_key_exists('pm_who', $o)) social_merge_members((int) $o['id'], (int) $n['id']);
+    if ($talk) social_merge_members((int) $o['id'], (int) $n['id']);
 }
 
 // The merges the game finished ("done: account #A was merged into #B"): the website's own rows of profile A of that
@@ -357,6 +417,13 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
     $account = count($parts) >= 3 ? (int) $parts[2] : null;
     community_atomic(static function () use ($sid, $from, $into, $movedTo, $oldOwner, $account): void {
         if (has_table('zs_web_follows')) {
+            // the place and the achievements a follower was told of were A's: B's are only remembered at the next look
+            $followers = rows('SELECT LOWER(HEX(owner)) AS owner, state FROM zs_web_follows WHERE server_id=? AND profile_id=? FOR UPDATE', [$sid, $from]);
+            $band = $followers ? follow_state_start($sid, $into)['band'] : 0;
+            foreach ($followers as $f) {
+                q('UPDATE zs_web_follows SET state=? WHERE owner=UNHEX(?) AND server_id=? AND profile_id=?',
+                    [follow_state_text(['band' => $band, 'ach' => null] + follow_state((string) $f['state'])), (string) $f['owner'], $sid, $from]);
+            }
             q('UPDATE IGNORE zs_web_follows SET profile_id=? WHERE server_id=? AND profile_id=?', [$into, $sid, $from]);
             q('DELETE FROM zs_web_follows WHERE server_id=? AND profile_id=?', [$sid, $from]);
         }
@@ -367,6 +434,8 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
         q('UPDATE zs_web_members SET home_pid=? WHERE home_sid=? AND home_pid=?', [$into, $sid, $from]);
         // the profile a member shows in comments, messages and among friends follows the merge too
         if (talk_ready()) q('UPDATE zs_web_members SET social_pid=? WHERE social_sid=? AND social_pid=?', [$into, $sid, $from]);
+        // the account whose address the e-mails go to
+        if (has_table('zs_web_mail_prefs')) q('UPDATE zs_web_mail_prefs SET profile_id=? WHERE server_id=? AND profile_id=?', [$into, $sid, $from]);
         if (!preg_match('/^[a-f0-9]{64}$/D', $oldOwner)) return;
         if ($movedTo === '') {
             // an admin's merge: what the owner of A kept goes to the owner of B (or to the member B's sign-in is linked to)
@@ -388,6 +457,8 @@ function profile_merge_followup(int $sid, string $result, string $reason): void
             [$oldOwner, $movedTo, $sid, $from, max(0, $account), time()]);
     });
     profile_links_forget();
+    $owner = community_profile_owner($sid, $into);
+    if ($owner !== null) community_atomic(static fn() => member_drop_own($owner, $sid, $into));
     require_once __DIR__ . '/profile_hide.php';
     profile_hide_bump();
 }

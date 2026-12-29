@@ -1944,11 +1944,14 @@ const
 
 { the keys of a row of duels between two weapons (Won, Lost) for an order of the duel lists; Tie
   breaks equal numbers of duels }
-procedure DuelSortKeys(Row, Won, Lost, Sort: LongInt; Asc: Boolean; Tie: Double);
+procedure DuelSortKeys(Row, Won, Lost, Sort: LongInt; Asc: Boolean; Tie, Need: Double);
 var
   Total: Double;
 begin
   Total := Int64(Won) + Lost;
+  if (Sort = DUEL_BY_RATE) and (Total < Need) then
+    FewSortKeys(Row, Total, Asc)
+  else
   case Sort of
     DUEL_BY_WINS: SetSortKeys(Row, Won, Total, Tie, Asc);
     DUEL_BY_LOSSES: SetSortKeys(Row, Lost, Total, Tie, Asc);
@@ -2020,7 +2023,7 @@ begin
       if A[k] = B[k] then
         MirrorSortKeys(k, MU^[A[k], A[k]], Sort, Asc)
       else
-        DuelSortKeys(k, MU^[A[k], B[k]], MU^[B[k], A[k]], Sort, Asc, 0);
+        DuelSortKeys(k, MU^[A[k], B[k]], MU^[B[k], A[k]], Sort, Asc, 0, SampleNeed(E, SAMPLE_DUELS));
     Rows := OrderedRows(n);
     for k := First to Last do
     begin
@@ -2048,6 +2051,8 @@ begin
         DUEL_COLS, CLR_SHOOTING);
     end;
     Out(E, Slot, 'A weapon is favored only when its 95% win-rate range stays above 50%.', CLR_HINT);
+    if Sort = DUEL_BY_RATE then
+      FewNote(E, Slot, SAMPLE_DUELS, 'duels');
     Out(E, Slot, More, CLR_HINT);
     PageHint(E, Slot, Page, Pages, 'rivalries');
     Remember(E, Slot, Kind, Key, Page, Pages);
@@ -2074,7 +2079,7 @@ begin
     if A[k] = S then
       MirrorSortKeys(k, MU^[S, S], Sort, Asc)
     else
-      DuelSortKeys(k, MU^[S, A[k]], MU^[A[k], S], Sort, Asc, 0);
+      DuelSortKeys(k, MU^[S, A[k]], MU^[A[k], S], Sort, Asc, 0, SampleNeed(E, SAMPLE_DUELS));
   Rows := OrderedRows(n);
   Pages := PageCount(n, PerPage);
   Page := EnsureRange(Page, 1, Pages);
@@ -2102,6 +2107,8 @@ begin
       Edge], WEAPON_DUEL_COLS, Color);
   end;
   Out(E, Slot, 'Range: 95% sure the real win rate is inside. Edge only if the range misses 50%.', CLR_HINT);
+  if Sort = DUEL_BY_RATE then
+    FewNote(E, Slot, SAMPLE_DUELS, 'duels');
   PageHint(E, Slot, Page, Pages, 'weapons');
   Remember(E, Slot, Kind, Key, Page, Pages);
 end;

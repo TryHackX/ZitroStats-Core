@@ -59,7 +59,7 @@ function page_api(): void
     } elseif ($f === 'motion' || $f === 'mapframe') {
         if (server_mode() !== 'climb') api_out(404, ['error'=>'unavailable']);
         if ($f === 'mapframe') {
-            $map = get_str('map',64);
+            $map = get_str('map',120);
             $src = thumb_source($map);
             if (!$src) api_out(404,['error'=>'no map']);
             api_not_modified('frame-'.$src[1]);
@@ -317,7 +317,7 @@ function api_teles(): void
 // puts it in) the browser keeps it for good: a new map file has a new key
 function api_thumb(): void
 {
-    $map = get_str('map', 64);
+    $map = get_str('map', 120);
     $src = thumb_source($map);
     if ($src === null) {
         api_out(404, ['error' => 'no such map']);

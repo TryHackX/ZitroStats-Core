@@ -560,7 +560,7 @@ function tele_game_state(int $sid, string $map): array
     return [in_array($state, ['off', 'stale'], true) ? $state : 'applied', $d, $works];
 }
 
-// the same for the editor: [class, words]
+// the same for the editor: [class, words] and true as the third while the game has not answered
 function tele_game_answer(int $sid, string $map): array
 {
     if (!tele_game_ready()) return ['warn', t('tl_game_old')];
@@ -568,14 +568,14 @@ function tele_game_answer(int $sid, string $map): array
     if ($state === 'setting') return ['warn', t('tl_game_setting')];
     if ($state === 'none') return ['info', ''];
     $what = $d['action'] === 'tele_off' ? t('tl_off_word') : '#' . (int) $d['value'];
-    if ($state === 'waiting') return ['info', t('tl_game_waiting', $what, fmt_date($d['created_at']))];
+    if ($state === 'waiting') return ['info', t('tl_game_waiting', $what, fmt_date($d['created_at'])), true];
     if ($state === 'refused') {
         return ['bad', t('tl_game_refused', $what, fmt_date($d['applied_at']), preg_replace('/^refused:\s*/', '', (string) $d['result']))
             . ($works > 0 ? ' ' . t('tl_game_still', $works) : '')];
     }
     if ($state === 'back') return ['warn', t('tl_game_back', $works)];
     if ($state === 'off' || $state === 'stale') return ['warn', t('tl_game_' . $state, $what)];
-    return ['ok', t('tl_game_applied', $what, fmt_date($d['applied_at']))];
+    return ['ok', t('tl_game_applied', $what, fmt_date($d['applied_at'])) . ($d['action'] === 'tele_set' ? ' ' . t('tl_game_look') : '')];
 }
 
 // A line under the numbers of the published objects on the page of the map, when they do not work in the game; '' else.
@@ -780,6 +780,8 @@ function tele_publish(int $sid, string $map, array $set, int $basedOn, bool $res
     if (!is_admin()) throw new CommunityRefusal(403, t('tl_admin_only'));
     if (!tele_game_ready()) throw new CommunityRefusal(503, t('tl_game_old'));
     if (count($set['tunnels']) + count($set['pads']) === 0) throw new CommunityRefusal(422, t('tl_publish_empty'));
+    // said before anything is published, not left out after it
+    if ($minTime !== '' && !preg_match('/^\d{1,5}(\.\d{1,3})?$/D', $minTime)) throw new CommunityRefusal(422, t('tl_min_bad'));
     $actor = request_actor();
     $data = tele_data($set);
     $result = community_atomic(static function () use ($sid, $map, $set, $basedOn, $actor, $data): array {
@@ -819,7 +821,7 @@ function tele_publish(int $sid, string $map, array $set, int $basedOn, bool $res
         }
     }
     // the minimum time of the map (the decision mintime of Admin → Maps), when it changed (a map of Climb only)
-    if (preg_match('/^\d{1,5}(\.\d{1,3})?$/D', $minTime) && climb_map_kind($sid, $map) !== null) {
+    if ($minTime !== '' && climb_map_kind($sid, $map) !== null) {
         $old = (int) (val('SELECT min_ticks FROM zs_climb_maps WHERE server_id = ? AND map_name = ?', [$sid, $map]) ?? -1);
         if ((int) round((float) $minTime * 60) !== $old) {
             q('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (?, 0, ?, NULL, ?, ?, ?)',
@@ -923,7 +925,8 @@ function tele_editor_labels(int $sid): array
         'tip_arm', 'busy', 'failed', 'loaded', 'from_proposal', 'help', 'unsaved_q', 'empty_q', 'by',
         'col_red', 'col_teal', 'col_yellow', 'col_green', 'col_purple', 'col_pink', 'col_sky', 'col_orange', 'col_silver', 'col_coral', 'col_lime',
         'col_blue', 'col_custom', 'add_tunnel_short', 'add_pad_short', 'add_boost', 'add_boost_short', 'mode_boost', 'boost_x', 'boost_y', 'boost_hint', 'boost_dx', 'boost_dy',
-        'dir_any', 'dir_left', 'dir_right', 'dir_up', 'dir_down', 'fold', 'unfold', 'restored', 'discard', 'restored_newer', 'other_work', 'draft_waits'];
+        'dir_any', 'dir_left', 'dir_right', 'dir_up', 'dir_down', 'fold', 'unfold', 'restored', 'discard', 'restored_newer', 'other_work', 'draft_waits',
+        'prop_by', 'prop_nth', 'prop_next', 'pub_others', 'rej_others'];
     $out = [];
     foreach ($keys as $k) $out[$k] = t('tle_' . $k);
     // the key of the "key" objects by its name, when the game server said which one it is

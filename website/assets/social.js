@@ -17,8 +17,40 @@
   // ---------------- small things ----------------
 
   function num(n) { return Number(n).toLocaleString(LOCALE); }
-  function send(url, body) {
-    return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {Accept: 'application/json'}}).then(answer);
+  // A session that ended while the page was open: when the same person has signed in again (in another tab), the page
+  // takes the new token and the form goes once more. What was written here never goes from another account.
+  function send(url, body, again) {
+    return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {Accept: 'application/json'}}).then(answer).catch(function (err) {
+      if (!err.csrf || again) throw err;
+      if (err.me !== D.me) {
+        var other = new Error(w('soc_other'));
+        other.status = err.status;
+        throw other;
+      }
+      [document, cmtTemplate].forEach(function (root) {
+        if (root) root.querySelectorAll('input[name=csrf]').forEach(function (i) { i.value = i.defaultValue = err.csrf; });
+      });
+      body.set('csrf', err.csrf);
+      return send(url, body, true);
+    });
+  }
+  // One sentence above the field while this tab is not signed in any more (or as somebody else): what was written stays.
+  // '' takes it away.
+  var outNote = null;
+  function signedOut(words) {
+    var ed = document.querySelector('[data-rt-editor]');
+    if (!words || !ed) {
+      if (outNote) outNote.remove();
+      outNote = null;
+      return;
+    }
+    if (!outNote) {
+      outNote = document.createElement('p');
+      outNote.className = 'note warn';
+      outNote.setAttribute('role', 'status');
+      (ed.closest('form') || ed).before(outNote);
+    }
+    outNote.textContent = w(words);
   }
   // what this browser remembers (not the account): zs_rt_format, zs_emoji_recent, zs_emoji_tone, the lease of the pulse
   function load(key) { try { return window.localStorage.getItem('zs_' + key); } catch (e) { return null; } }
@@ -928,8 +960,15 @@
     hint.box.querySelectorAll('[role=option]').forEach(function (li, k) { li.setAttribute('aria-selected', k === i ? 'true' : 'false'); });
     hint.ta.setAttribute('aria-activedescendant', 'soc-hint-' + i);
   }
+  // the list belongs to the mention it was asked for: a caret moved out of it (End, a click) takes the list away
+  function hintHolds() {
+    var now = hint && mentionAt(hint.ta);
+    if (now && now.start === hint.at) return true;
+    closeHints();
+    return false;
+  }
   function chooseHint(i) {
-    if (!hint || !hint.people[i]) return;
+    if (!hint || !hint.people[i] || !hintHolds()) return;
     var p = hint.people[i], ta = hint.ta, name = String(p.name).replace(/"/g, "'");
     var token = '@"' + name + '"#m' + p.id + ' ';
     ta.setSelectionRange(hint.at, ta.selectionStart);
@@ -945,6 +984,7 @@
     hint = null;
   }
   function hintKeys(e) {
+    if (!hintHolds()) return false;
     var n = hint.people.length;
     if (e.key === 'ArrowDown') { e.preventDefault(); markHint((hint.active + 1) % n); return true; }
     if (e.key === 'ArrowUp') { e.preventDefault(); markHint((hint.active - 1 + n) % n); return true; }
@@ -1032,8 +1072,10 @@
     var open = inline(art, 'edit');
     if (open) { open.querySelector('.rt-input').focus(); return true; }
     if (!cmtTemplate) return false;
+    if (link.getAttribute('aria-busy') === 'true') return true;
     link.setAttribute('aria-busy', 'true');
     ask(talkUrl({f: 'cmt_source', id: id})).then(function (j) {
+      if (!art.isConnected || inline(art, 'edit')) return;
       var f = newForm('cmt_edit', {id: id, value: j.body || '', format: j.format, reason: !!j.mod, send: w('cmt_save')});
       var main = mainOf(art), box = document.createElement('div');
       box.className = 'cmt-inline';
@@ -1064,8 +1106,11 @@
     if (!fresh) return;
     var main = mainOf(art), next = fresh.querySelector(':scope > .cmt-main'), folded = art.classList.contains('cmt-folded'), focus = art.classList.contains('cmt-focus');
     if (main && next) {
+      // an answer being written under the comment stays: the same field, with its text
+      var reply = main.querySelector(':scope > .cmt-inline[data-for=reply]');
       main.replaceWith(next);
       prepare(next);
+      if (reply) next.append(reply);
     }
     art.className = fresh.className;
     art.classList.toggle('cmt-folded', folded);
@@ -1095,10 +1140,11 @@
     if (node.scrollIntoView) node.scrollIntoView({block: 'nearest', behavior: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     setTimeout(function () { node.classList.remove('cmt-flash'); }, 2200);
   }
-  function bumpCount(sec, d) {
+  // the number of the comments everybody sees, as the server counted it after the change
+  function setCount(sec, n) {
     var h = sec && sec.querySelector('#comments-title');
-    if (!h || !d) return;
-    var c = h.querySelector('.tab-count'), n = (c ? +c.textContent.replace(/\D/g, '') : 0) + d;
+    if (!h || n === undefined) return;
+    var c = h.querySelector('.tab-count');
     if (n <= 0) { if (c) c.remove(); return; }
     if (!c) {
       c = document.createElement('span');
@@ -1111,6 +1157,15 @@
     f.setAttribute('aria-busy', on ? 'true' : 'false');
     f.querySelectorAll('button[type=submit]').forEach(function (b) { b.disabled = on; });
   }
+  // what was sent leaves the field; what was written while it was on its way stays
+  function clearSent(ed, ta, sent) {
+    if (ta.value === sent) ta.value = '';
+    else if (sent && ta.value.indexOf(sent) === 0) ta.value = ta.value.slice(sent.length).replace(/^\s+/, '');
+    ta.defaultValue = '';
+    if (ta.value === '' && ed.classList.contains('previewing')) switchTab(ed, 'write');
+    countText(ed);
+    grow(ta);
+  }
   function sendComment(f, btn) {
     if (f.getAttribute('aria-busy') === 'true') return;
     var ed = f.querySelector('[data-rt-editor]'), ta = ed && areaOf(ed);
@@ -1119,7 +1174,7 @@
       if (problem) { say(problem, true, ta); ta.focus(); return; }
       if (!ta.value.trim()) { if (ed.classList.contains('previewing')) switchTab(ed, 'write'); ta.focus(); return; }
     }
-    var body = new FormData(f), op = body.get('op'), sec = f.closest('.cmt-section');
+    var body = new FormData(f), op = body.get('op'), sec = f.closest('.cmt-section'), sent = ta ? ta.value : '';
     busy(f, true);
     send(f.action, body).then(function (j) {
       if (op === 'cmt_edit') {
@@ -1136,7 +1191,7 @@
         }
         var box = f.closest('.cmt-inline');
         if (box) box.remove();
-        if (j.state === 'visible') bumpCount(sec, 1);
+        setCount(sec, j.count);
       } else {
         var list = sec.querySelector('[data-cmt-list]'), fresh = firstArticle(j.html), empty = sec.querySelector('.cmt-empty');
         if (!list) {
@@ -1151,11 +1206,8 @@
           prepare(fresh);
           flash(fresh);
         }
-        ta.value = ta.defaultValue = '';
-        if (ed.classList.contains('previewing')) switchTab(ed, 'write');
-        countText(ed);
-        grow(ta);
-        if (j.state === 'visible') bumpCount(sec, 1);
+        clearSent(ed, ta, sent);
+        setCount(sec, j.count);
       }
       say(j.message, false, btn && btn.isConnected ? btn : null);
     }).catch(function (err) {
@@ -1189,7 +1241,6 @@
   // the other forms of a comment: delete (asked first), approve, remove with a reason, restore
   function sendOp(f, btn) {
     if (f.getAttribute('aria-busy') === 'true') return;
-    var op = (f.querySelector('input[name=op]') || {}).value || '';
     function go() {
       var body = new FormData(f), art = f.closest('article.cmt'), sec = f.closest('.cmt-section');
       if (btn && btn.name) body.set(btn.name, btn.value);
@@ -1201,7 +1252,7 @@
           countReplies(up, -1);
         }
         else if (j.html && art) replaceMain(art, j.html);
-        bumpCount(sec, {cmt_delete: -1, cmt_remove: -1, cmt_restore: 1, cmt_approve: 1}[op] || 0);
+        setCount(sec, j.count);
         say(j.message, false, art && art.isConnected ? art.querySelector('.cmt-head') : null);
       }).catch(function (err) { say(err.message, true, btn); }).then(function () { busy(f, false); });
     }
@@ -1285,6 +1336,9 @@
   document.addEventListener('focusout', function (e) {
     if (hint && e.target === hint.ta) setTimeout(function () { if (hint && document.activeElement !== hint.ta) closeHints(); }, 150);
   });
+  ['keyup', 'click'].forEach(function (name) {
+    document.addEventListener(name, function (e) { if (hint && e.target === hint.ta) hintHolds(); });
+  });
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (e.defaultPrevented || !(f instanceof HTMLFormElement) || !f.closest('.cmt-section')) return;
@@ -1306,19 +1360,20 @@
     e.preventDefault();
     socOp(f, e.submitter);
   }, true);
-  // a text not sent yet is not lost by leaving the page without a question (a form that goes the plain way is let through)
-  var leaving = false;
-  document.addEventListener('submit', function (e) { if (!e.defaultPrevented) leaving = true; });
+  // a text not sent yet is not lost by leaving the page without a question; the text of a form that goes the plain way is
+  // let through, not the others (the search at the top of the page is a form too)
+  var leaving = null;
+  document.addEventListener('submit', function (e) { if (!e.defaultPrevented) leaving = e.target; });
   window.addEventListener('beforeunload', function (e) {
-    if (leaving) return;
     var unsent = Array.prototype.some.call(document.querySelectorAll('.rt-input'), function (ta) {
-      return ta.value.trim() !== '' && ta.value !== ta.defaultValue;
+      return ta.value.trim() !== '' && ta.value !== ta.defaultValue && !(leaving && leaving.contains(ta));
     });
+    leaving = null;
     if (!unsent) return;
     e.preventDefault();
     e.returnValue = '';
   });
-  window.addEventListener('pageshow', function () { leaving = false; });
+  window.addEventListener('pageshow', function () { leaving = null; });
   window.addEventListener('resize', function () { closeMenus(); placeEmo(); placeHints(); });
   window.addEventListener('scroll', function (e) {
     if (!(e.target instanceof Element && e.target.closest('.rt-menu'))) closeMenus();
@@ -1365,7 +1420,7 @@
   // a shown tab before a hidden one, then a tab the member has clicked in (the browser lets only such a tab play).
   function pulse() {
     if (!D.signed || !(+D.live > 0)) return;
-    var me = Math.random().toString(36).slice(2), period = Math.max(15, +D.live) * 1000, timer = 0, stopped = false, first = period;
+    var me = Math.random().toString(36).slice(2), period = Math.max(15, +D.live) * 1000, timer = 0, stopped = '', first = period;
     var asked = 0, busy = 0, shownAt = 0;
     function rank() {
       var ua = navigator.userActivation;
@@ -1391,6 +1446,7 @@
       if (at < shownAt) return false;
       shownAt = at;
       applyPulse(j);
+      signedOut(!j.signed ? 'soc_out' : (j.me !== undefined && j.me !== D.me ? 'soc_other' : ''));
       return true;
     }
     function tick() {
@@ -1406,7 +1462,7 @@
         busy = 0;
         if (!show(j, at)) return;
         keep('pulse_data', JSON.stringify({at: at, d: j}));
-        if (!j.signed) stopped = true;
+        if (!j.signed) stopped = 'out';
         // what came is heard in the tab that asked (lib/sounds.php)
         sndObserve(j);
       }).catch(function (err) {
@@ -1414,7 +1470,8 @@
         busy = 0;
         // a 503 of a database away for a moment asks again later (four periods, at least what it
         // asked for); only a sign-out or the community switched off end it
-        if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) stopped = true;
+        if (err.status === 401) { stopped = 'out'; signedOut('soc_out'); }
+        else if ([403, 404].indexOf(err.status) >= 0 || err.off) stopped = 'off';
         else if (err.status === 503) { clearTimeout(timer); timer = setTimeout(tick, Math.max(err.retry * 1000 || 0, period * 4)); }
         else if (err.retry > 0) { clearTimeout(timer); timer = setTimeout(tick, err.retry * 1000); }
       });
@@ -1428,6 +1485,8 @@
     });
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) { release(); return; }
+      // signed in again meanwhile? the asking goes on and the sentence above the field goes away
+      if (stopped === 'out') stopped = '';
       clearTimeout(timer);
       timer = setTimeout(tick, 1500);
     });
@@ -2054,7 +2113,7 @@
   }
   function pmPollSoon(ms) {
     clearTimeout(pm.timer);
-    if (pm.thread && pm.live > 0) pm.timer = setTimeout(pmPoll, ms);
+    if (pm.thread && pm.live > 0 && pm.follow && !pm.out) pm.timer = setTimeout(pmPoll, ms);
   }
   function pmPoll() {
     pmPollSoon(pm.live * 1000);
@@ -2075,10 +2134,12 @@
       if (j.unread !== undefined) badge('messages', +j.unread || 0, 'pm_unread');
       if (j.stamp && +j.stamp !== pm.stamp) { pm.stamp = +j.stamp; pmList(); }
       pm.fails = 0;
+      signedOut('');
     }).catch(function (err) {
       // only a sign-out, a conversation gone or the messages switched off end the asking; a 503
       // of a database away for a moment (its page, or busy) asks again later, longer after each failure in a row
-      if ([401, 403, 404].indexOf(err.status) >= 0 || err.off) { pm.live = 0; clearTimeout(pm.timer); }
+      if (err.status === 401) { pm.out = true; clearTimeout(pm.timer); signedOut('soc_out'); }
+      else if ([403, 404].indexOf(err.status) >= 0 || err.off) { pm.live = 0; clearTimeout(pm.timer); }
       else if (err.status === 503) {
         pm.fails = Math.min((pm.fails || 0) + 1, 6);
         pmPollSoon(Math.min(300000, Math.max(err.retry * 1000 || 0, pm.live * 1000 * Math.pow(2, pm.fails))));
@@ -2101,16 +2162,12 @@
     var body = new FormData(f);
     if (btn && btn.name) body.set(btn.name, btn.value);
     if (log) body.set('after', log.dataset.pmLast || 0);
+    var sent = ta ? ta.value : '';
     busy(f, true);
+    // the first message opens the page of the conversation: nothing more is written into this one
+    if (ta && (!pm.thread || !log)) ta.readOnly = true;
     send(f.action, body).then(function (j) {
-      if (ta) {
-        ta.value = '';
-        ta.defaultValue = '';
-        countText(ed);
-        grow(ta);
-        var write = ed.querySelector('.rt-tab[data-rt-tab=write]');
-        if (ed.classList.contains('previewing') && write) write.click();
-      }
+      if (ta) clearSent(ed, ta, sent);
       // the first message of a conversation: the page drawn again (its place, its operations, the list)
       if (!pm.thread || !log) {
         location.assign(pmAddress({with: j.with}).replace(/[?&]profile=[^&#]*/, ''));
@@ -2122,7 +2179,10 @@
       pm.typingAt = 0;
       pmList();
       pmPollSoon(pm.live * 1000);
-    }).catch(function (err) { say(err.message, true, btn || ta); }).then(function () {
+    }).catch(function (err) {
+      if (ta) ta.readOnly = false;
+      say(err.message, true, btn || ta);
+    }).then(function () {
       busy(f, false);
       if (ta && ta.isConnected) ta.focus({preventScroll: true});
     });
@@ -2131,24 +2191,32 @@
   function pmUndo(text, undo) {
     var side = pm.box.querySelector('.pm-side'), list = side && side.querySelector('[data-pm-list]');
     if (!list) { say(text, false, null); return; }
-    if (pm.undo) pm.undo();
+    if (pm.undo) pm.undo(true);
     var bar = document.createElement('div'), words = document.createElement('span'), b = document.createElement('button');
-    var end = Date.now() + 8000, timer = 0;
+    var end = Date.now() + 8000, timer = 0, shown = 0, count = document.createElement('span');
     bar.className = 'pm-undo';
-    bar.setAttribute('role', 'status');
-    words.textContent = text;
+    // a screen reader reads the sentence once, not every second of the countdown
+    words.setAttribute('role', 'status');
+    count.setAttribute('aria-hidden', 'true');
     b.type = 'button';
     b.className = 'btn small';
-    function close() {
+    b.setAttribute('aria-label', w('pm_undo'));
+    b.append(icon('rotate-left'), document.createTextNode(' '), count);
+    function close(replaced) {
+      var inside = bar.contains(document.activeElement);
       clearInterval(timer);
       bar.remove();
       if (pm.undo === close) pm.undo = null;
+      // the button in focus is gone: the focus goes to the first conversation, not to nowhere
+      var first = inside && replaced !== true && pm.box.querySelector('.pm-side [data-pm-list] a[href]');
+      if (first) first.focus({preventScroll: true});
     }
     function tick() {
       var left = Math.ceil((end - Date.now()) / 1000);
       if (left <= 0) { close(); return; }
-      b.textContent = '';
-      b.append(icon('rotate-left'), document.createTextNode(' ' + w('pm_undo_n', left)));
+      if (left === shown) return;
+      shown = left;
+      count.textContent = w('pm_undo_n', left);
     }
     b.addEventListener('click', function () {
       clearInterval(timer);
@@ -2165,6 +2233,7 @@
     });
     bar.append(words, b);
     side.insertBefore(bar, list);
+    setTimeout(function () { words.textContent = text; }, 50);
     pm.undo = close;
     tick();
     timer = setInterval(tick, 250);
@@ -2308,6 +2377,8 @@
     pm.thread = +main.dataset.pmThread || 0;
     pm.with = +main.dataset.pmWith || 0;
     pm.part = main.dataset.pmPart || 'live';
+    // older messages opened by their address, and the trash, are no place new ones are added to
+    pm.follow = pm.part === 'live' && !/[?&]before=/.test(location.search);
     var log = msgsOf();
     if (!log) return;
     pm.readSent = main.hasAttribute('data-pm-marked') ? +log.dataset.pmLast || 0 : 0;
@@ -2320,10 +2391,11 @@
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) return;
       pmRead();
+      pm.out = false;
       pmPollSoon(600);
     });
     pmRead();
-    if (pm.part === 'live' && !/[?&]before=/.test(location.search)) pmPollSoon(pm.live * 1000);
+    pmPollSoon(pm.live * 1000);
   }
 
   // ---------------- start ----------------

@@ -220,6 +220,8 @@ function admin_game_settings(): void
         }
         [$values, $defaults] = game_settings_posted();
         [$review, $errors] = game_settings_changes($keys, $values, $defaults);
+        // a tab open since before somebody else's change still holds the old values: they would go back unnoticed
+        if (post_str('op', 8) === 'review' && !hash_equals((string) $settings['hash'], post_str('hash', 64))) $notice = t('gs_stale_review');
         if (post_str('op', 8) === 'save' && !$errors) {
             $server = (string) registered_servers()[$sid]['name'];
             if (!$review) {

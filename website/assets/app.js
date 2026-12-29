@@ -2571,6 +2571,9 @@ window.ZsTalk = (function () {
         problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
         // what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
         problem.off = !!(j && j.off);
+        // a form with an old token, somebody being signed in: the token of now and who that is (assets/social.js send)
+        problem.csrf = j && j.csrf;
+        problem.me = j && j.me;
         throw problem;
       }
       return j;
@@ -2590,13 +2593,22 @@ window.ZsTalk = (function () {
   }
 
   function mainOf(art) { return art.querySelector(':scope > .cmt-main'); }
+  // The comments that came put on the page; one the page shows already (sent from here a moment ago) keeps its own
+  // node, with the fields open under it
+  function addArticles(html, put) {
+    var frag = fragment(html || ''), fresh = [];
+    Array.prototype.slice.call(frag.children).forEach(function (n) {
+      var here = n.id ? document.getElementById(n.id) : null;
+      if (here) n.replaceWith(here); else fresh.push(n);
+    });
+    put(frag);
+    fresh.forEach(prepare);
+  }
   function moreReplies(a) {
     if (a.getAttribute('aria-busy') === 'true') return;
     a.setAttribute('aria-busy', 'true');
     ask(talkUrl({f: 'cmt_more', parent: a.dataset.cmtMore, after: a.dataset.cmtAfter || 0})).then(function (j) {
-      var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
-      a.replaceWith(frag);
-      nodes.forEach(prepare);
+      addArticles(j.html, function (frag) { a.replaceWith(frag); });
     }).catch(function (err) {
       a.removeAttribute('aria-busy');
       say(err.message, true, a);
@@ -2611,9 +2623,7 @@ window.ZsTalk = (function () {
     ask(talkUrl({f: 'cmt_more', kind: sec.dataset.cmtKind, target: sec.dataset.cmtTarget, sort: sec.dataset.cmtSort || '',
       after: shown.length ? shown[shown.length - 1] : '', exclude: shown.join(',')}))
       .then(function (j) {
-        var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
-        list.append(frag);
-        nodes.forEach(prepare);
+        addArticles(j.html, function (frag) { list.append(frag); });
         a.removeAttribute('aria-busy');
         if (!j.more) {
           var row = a.parentElement;

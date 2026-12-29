@@ -225,7 +225,10 @@ begin
   { on whom the player gains the most points, and who takes the most from him }
   Out(E, Slot, 'Pts Won From: ' + TopRivalsText(E, R^.Rivals, R^.AccountId, TRV_WON), WHITE);
   Out(E, Slot, 'Pts Lost To: ' + TopRivalsText(E, R^.Rivals, R^.AccountId, TRV_LOST), WHITE);
-  Out(E, Slot, Format('Players fought here: %s (every one: !mapplayerrivals)', [Num(Length(R^.Rivals))]), WHITE);
+  if (E.DB.PM.MaxRivals > 0) and (Length(R^.Rivals) >= E.DB.PM.MaxRivals) then
+    Out(E, Slot, Format('Players fought here: %s or more (the %0:s kept: !mapplayerrivals)', [Num(Length(R^.Rivals))]), WHITE)
+  else
+    Out(E, Slot, Format('Players fought here: %s (every one: !mapplayerrivals)', [Num(Length(R^.Rivals))]), WHITE);
 
   Section(E, Slot, 'Hitzones, Aim & Distance', LINE_W);
   Row(E, Slot, [Format('Head: %s (%s)', [Num(R^.HitsHead), Pct(R^.HitsHead, R^.Hits)]),

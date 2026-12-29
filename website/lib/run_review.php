@@ -81,6 +81,16 @@ function insert_decision(int $run, string $action, string $reason, ?string $map,
     return (int) db()->lastInsertId();
 }
 
+// Where an admin goes after a verdict about a run (approve, reject, delete): 'list' - back to the runs that wait, 'run' -
+// the run stays open. One choice for the whole site, set on the page of the rule (a=rules).
+const REVIEW_AFTER = ['list', 'run'];
+
+function review_after(): string
+{
+    $after = read_json_file(site_state_path('reviews.json'), [], 3)['after'] ?? null;
+    return in_array($after, REVIEW_AFTER, true) ? $after : 'list';
+}
+
 // ---------------- the rule of the reviews: which runs wait for an admin (its page: pages/review_policy.php) ----------------
 
 const REVIEW_POLICY_MODES = ['manual','top1','top3','legacy'];

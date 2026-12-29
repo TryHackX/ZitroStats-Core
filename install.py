@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install or upgrade ZitroStats and optionally prepare its MariaDB database."""
 import argparse
+from functools import partial
 import getpass
 from hashlib import sha256
 import json
@@ -41,7 +42,7 @@ WEB_RIGHTS = {
     'zs_web_run_reports':'SELECT,INSERT,UPDATE', 'zs_web_map_reports':'SELECT,INSERT,UPDATE',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
-    'zs_web_moderation_log':'SELECT,INSERT,DELETE',
+    'zs_web_moderation_log':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_requests':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_request_votes':'SELECT,INSERT,DELETE',
     'zs_web_notifications':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_privacy':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_uploads':'SELECT,INSERT,UPDATE,DELETE',
@@ -49,7 +50,7 @@ WEB_RIGHTS = {
     'zs_web_follows':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_follow_marks':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
-    'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
     # the e-mails (website/tools/mail.sql): the queue the mail worker sends, the members' choices
     'zs_web_mail':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_mail_prefs':'SELECT,INSERT,UPDATE,DELETE',
@@ -410,6 +411,58 @@ def check_admin_session(cur, connection, manual):
     return administrator
 
 
+def setup_lock(cur, database):
+    """One setup of a database at a time; MariaDB gives the lock back when the connection ends."""
+    cur.execute('SELECT GET_LOCK(%s,10)', ('zitrostats.install.' + sha256(database.casefold().encode()).hexdigest()[:40],))
+    if cur.fetchone()[0] != 1:
+        raise ValueError('Another database setup is running. Retry after it completes.')
+
+
+def find_schema(cur, name):
+    """A database as the server spells it; None when there is none of the name."""
+    cur.execute('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME=BINARY %s '
+                'OR (@@lower_case_table_names<>0 AND BINARY LOWER(SCHEMA_NAME)=BINARY LOWER(%s))', (name, name))
+    found = cur.fetchone()
+    return found[0] if found else None
+
+
+def schema_tables(cur, name):
+    cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (name,))
+    return {r[0] for r in cur.fetchall()}
+
+
+def account_grants(cur, account):
+    """The rights of an account that exists, line by line; None when it does not."""
+    cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', account)
+    if not cur.fetchone():
+        return None
+    cur.execute('SHOW GRANTS FOR %s@%s', account)
+    return cur.fetchall()
+
+
+def check_login(connect, account, password):
+    """Sign in with the password and see that the server took this account, not one of another host."""
+    with connect(user=account[0], password=password.encode('utf-8')) as app, app.cursor() as check:
+        check.execute('SELECT CURRENT_USER()')
+        if check.fetchone()[0] != '@'.join(account):
+            raise ValueError('Credentials matched a different SQL account host. Check --account-host '
+                             'and run setup from the application host.')
+
+
+def run_sql(cur, statements):
+    for statement in statements:
+        cur.execute(statement)
+        while cur.nextset():
+            pass
+
+
+def setup_error(exc, step, more=''):
+    """A database error in words of ours: some of the server's own hold a part of the SQL, with a password in it."""
+    number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
+    return ValueError(f'MariaDB error {number} while {step}. Check credentials, host, TLS and '
+                      f'administrator privileges. Existing application passwords are never reset.{more}')
+
+
 def prepare_database(args, role, app_password):
     validate_sql_names(args)
     if args.database.lower() in {'mysql', 'sys', 'performance_schema', 'information_schema', 'test'}:
@@ -429,25 +482,17 @@ def prepare_database(args, role, app_password):
                                                 'Use install.py grants for MySQL.')
             if administrator.split('@', 1)[0].casefold() == args.user.casefold():
                 raise ValueError('The application account must differ from the database administrator.')
-            # Serialize setup in this schema; MariaDB releases the lock on disconnect.
-            lock = 'zitrostats.install.' + sha256(args.database.casefold().encode()).hexdigest()[:40]
-            cur.execute('SELECT GET_LOCK(%s,10)', (lock,))
-            if cur.fetchone()[0] != 1:
-                raise ValueError('Another database setup is running. Retry after it completes.')
+            setup_lock(cur, args.database)
             step = 'checking the selected schema'
-            cur.execute('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME=BINARY %s '
-                        'OR (@@lower_case_table_names<>0 AND BINARY LOWER(SCHEMA_NAME)=BINARY LOWER(%s))',
-                        (args.database, args.database))
-            schema = cur.fetchone()
+            schema = find_schema(cur, args.database)
             if args.db_setup == 'existing' and not schema:
                 raise ValueError('The selected database does not exist. Check --database or choose --db-setup create.')
             if args.db_setup == 'create' and schema:
                 raise ValueError('The selected database already exists. To use it explicitly choose --db-setup existing.')
             tables = set()
             if schema:
-                args.database = schema[0]
-                cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (args.database,))
-                tables = {r[0] for r in cur.fetchall()}
+                args.database = schema
+                tables = schema_tables(cur, schema)
                 if tables and not tables.intersection(PUBLIC_TABLES + ['zs_db_accounts', 'zs_game_stores', 'zs_server_ids']):
                     raise ValueError('The selected nonempty database has no recognized ZitroStats tables.')
                 if role == 'game' and any(not name.startswith('zs_') for name in tables):
@@ -469,11 +514,9 @@ def prepare_database(args, role, app_password):
                     raise ValueError('This MariaDB requires secure transport. The game writer uses TCP without '
                                      'native TLS. Configure a TLS-terminating local proxy for the game before '
                                      'using the manual setup.')
-            cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', account)
-            exists = bool(cur.fetchone())
-            if exists:
-                cur.execute('SHOW GRANTS FOR %s@%s', account)
-                check_application_grants(cur.fetchall(), args, role)
+            rights = account_grants(cur, account)
+            if rights is not None:
+                check_application_grants(rights, args, role)
             else:
                 step = 'creating the application account'
                 cur.execute('CREATE USER %s@%s IDENTIFIED BY %s', (*account, app_password))
@@ -481,11 +524,7 @@ def prepare_database(args, role, app_password):
             app_connection = connection.copy()
             if role == 'game':
                 app_connection.pop('unix_socket', None)
-            with SetupConnection(**app_connection, user=args.user, password=app_password.encode('utf-8')) as app, app.cursor() as check:
-                check.execute('SELECT CURRENT_USER()')
-                if check.fetchone()[0] != '@'.join(account):
-                    raise ValueError('Credentials matched a different SQL account host. Check --account-host '
-                                     'and run setup from the application host.')
+            check_login(partial(SetupConnection, **app_connection), account, app_password)
             if not schema:
                 step = 'creating the selected schema'
                 cur.execute(f'CREATE DATABASE `{args.database}` CHARACTER SET utf8mb4')
@@ -497,17 +536,10 @@ def prepare_database(args, role, app_password):
                     step = 'reserving the ServerID'
                     reserve_server_id(cur, args)
             else:
-                for statement in website_grants(args, mariadb=True):
-                    cur.execute(statement)
-                    while cur.nextset():
-                        pass
+                run_sql(cur, website_grants(args, mariadb=True))
         print(f'MariaDB {role} setup completed for {args.database} and {args.user}@{args.account_host}.')
     except pymysql.MySQLError as exc:
-        # Some server diagnostics include part of the SQL; never print passwords or verifier hashes.
-        number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
-        raise ValueError(f'MariaDB error {number} while {step}. Check credentials, host, TLS and '
-                         'administrator privileges. Existing application passwords are never reset. '
-                         'If a new database was created, retry with --db-setup existing.') from None
+        raise setup_error(exc, step, ' If a new database was created, retry with --db-setup existing.') from None
 
 
 def database(args):
@@ -635,21 +667,14 @@ def antifake(args):
             administrator = check_admin_session(cur, connection, 'Use install.py antifake-grants for MySQL.')
             if administrator.split('@', 1)[0].casefold() in {user.casefold() for _, user in accounts}:
                 raise ValueError('The AntiFake accounts must differ from the database administrator.')
-            lock = 'zitrostats.install.' + sha256(args.af_database.casefold().encode()).hexdigest()[:40]
-            cur.execute('SELECT GET_LOCK(%s,10)', (lock,))
-            if cur.fetchone()[0] != 1:
-                raise ValueError('Another database setup is running. Retry after it completes.')
+            setup_lock(cur, args.af_database)
             step = 'checking the databases'
             for attr in ('af_database', 'database'):
-                cur.execute('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME=BINARY %s '
-                            'OR (@@lower_case_table_names<>0 AND BINARY LOWER(SCHEMA_NAME)=BINARY LOWER(%s))',
-                            (getattr(args, attr),) * 2)
-                schema = cur.fetchone()
+                schema = find_schema(cur, getattr(args, attr))
                 if not schema:
                     raise ValueError(f'The database {getattr(args, attr)} does not exist. Check --af-database and --database.')
-                setattr(args, attr, schema[0])
-            cur.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY %s', (args.af_database,))
-            missing = set(AF_SOURCE_TABLES) - {r[0] for r in cur.fetchall()}
+                setattr(args, attr, schema)
+            missing = set(AF_SOURCE_TABLES) - schema_tables(cur, args.af_database)
             if missing:
                 raise ValueError(f'This is no database of AntiFake ({", ".join(sorted(missing))} missing). '
                                  'Start a game with AntiFake [MySQL] Engine = mysql on it first.')
@@ -660,35 +685,24 @@ def antifake(args):
             for role, user in accounts:
                 step = f'checking the AntiFake {role} account'
                 account = (user, args.account_host)
-                cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', account)
-                if cur.fetchone():
-                    cur.execute('SHOW GRANTS FOR %s@%s', account)
-                    check_antifake_grants(cur.fetchall(), args, role)
+                rights = account_grants(cur, account)
+                if rights is not None:
+                    check_antifake_grants(rights, args, role)
                 else:
                     step = f'creating the AntiFake {role} account'
                     cur.execute('CREATE USER %s@%s IDENTIFIED BY %s', (*account, passwords[role]))
             for role, user in accounts:
                 step = f'verifying the password of the AntiFake {role} account and its account host'
-                with SetupConnection(**connection, user=user, password=passwords[role].encode('utf-8')) as app, app.cursor() as check:
-                    check.execute('SELECT CURRENT_USER()')
-                    if check.fetchone()[0] != f'{user}@{args.account_host}':
-                        raise ValueError('Credentials matched a different SQL account host. Check --account-host '
-                                         'and run setup from the application host.')
+                check_login(partial(SetupConnection, **connection), (user, args.account_host), passwords[role])
             step = 'applying the AntiFake tables and privileges'
-            for statement in antifake_grants(args):
-                cur.execute(statement)
-                while cur.nextset():
-                    pass
+            run_sql(cur, antifake_grants(args))
         print(f'MariaDB AntiFake setup completed for {args.af_database} and {args.database}: '
               f'{args.panel_user}, {args.worker_user} and {args.reader_user} @{args.account_host}.')
         print('After the first start of AntiFake 2.2.0 run it again: its af_web_* tables get their rights then.')
         if panel or worker:
             antifake_site_files(args, panel, worker, passwords)
     except pymysql.MySQLError as exc:
-        # Some server diagnostics include part of the SQL; never print passwords or verifier hashes.
-        number = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 'connection'
-        raise ValueError(f'MariaDB error {number} while {step}. Check credentials, host, TLS and '
-                         'administrator privileges. Existing application passwords are never reset.') from None
+        raise setup_error(exc, step) from None
 
 
 def antifake_files(args, panel, worker, passwords):
@@ -746,19 +760,109 @@ def antifake_site_files(args, panel, worker, passwords):
         print(AF_WORKER_ON_WINDOWS)
 
 
-def antifake_setup(stage, user, target, php, worker):
-    """Point the staged unit of the AntiFake worker (tools/antifake-worker.php) at this site and its settings."""
-    path = stage / 'tools/zitrostats-antifake.service'
+def replace_once(path, name, pairs):
+    """Put the values of this site into a staged file of the release (name: what an error calls it); every old text stands
+    there exactly once."""
     text = path.read_bytes().decode('utf-8')
-    for old, new in [('User=soldataf', 'User=' + user),
-                     ('Environment=ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json',
-                      'Environment=ZS_AF_WORKER_CONFIG=' + unit_path(worker)),
-                     ('ExecStart=/usr/bin/php /var/www/zitrostats/tools/antifake-worker.php',
-                      f'ExecStart={unit_path(Path(php))} {unit_path(target)}/tools/antifake-worker.php')]:
+    for old, new in pairs:
         if text.count(old) != 1:
-            raise ValueError(f'Unexpected tools/zitrostats-antifake.service in this release: {old}')
+            raise ValueError(f'Unexpected {name} in this release: {old}')
         text = text.replace(old, new)
     path.write_bytes(text.encode('utf-8'))
+
+
+def antifake_setup(stage, user, target, php, worker):
+    """Point the staged unit of the AntiFake worker (tools/antifake-worker.php) at this site and its settings."""
+    name = 'tools/zitrostats-antifake.service'
+    replace_once(stage / name, name, [
+        ('User=soldataf', 'User=' + user),
+        ('Environment=ZS_AF_WORKER_CONFIG=/etc/zitrostats/af-worker.json', 'Environment=ZS_AF_WORKER_CONFIG=' + unit_path(worker)),
+        ('ExecStart=/usr/bin/php /var/www/zitrostats/tools/antifake-worker.php',
+         f'ExecStart={unit_path(Path(php))} {unit_path(target)}/tools/antifake-worker.php')])
+
+
+def web_version(folder):
+    match = re.search(r"define\('ZS_WEB_VERSION', '([0-9A-Za-z.\-]{1,20})'\)",
+                      (folder / 'lib/bootstrap.php').read_text(encoding='utf-8', errors='replace'))
+    return match[1] if match else 'old'
+
+
+def upgrade_web(args):
+    """Replace the program of a website in its own folder. What is not of a release stays as it is: config.php, admins.php,
+    data/, pictures of its own. The files that were replaced, and the pages of the old version this one has no more, are
+    kept in a folder beside the website."""
+    target, src = args.target.resolve(), ROOT / 'website'
+    if not all((target / name).is_file() for name in ('index.php', 'lib/bootstrap.php', 'config.php')):
+        raise ValueError('Pass the folder of an installed website, the one with index.php, lib and config.php.')
+    if target == src.resolve():
+        raise ValueError('Extract the new release separately from the active website before upgrading.')
+    names = website_files(src)
+    gone = [name for folder in ('lib', 'pages') for name in (p.relative_to(target) for p in sorted((target / folder).glob('*.php')))
+            if name not in names]
+    before, after = web_version(target), web_version(src)
+    about = (target / 'index.php').stat()
+    root = hasattr(os, 'geteuid') and os.geteuid() == 0
+
+    def like_the_old(path, mode):
+        """Root replaces the files, the web server reads them: the owner and the rights index.php has now."""
+        if os.name == 'posix':
+            path.chmod(mode)
+        if root:
+            os.chown(path, about.st_uid, about.st_gid)
+
+    def folder_of(name, base):
+        for part in reversed(list(name.parents)[:-1]):
+            if not (base / part).is_dir():
+                (base / part).mkdir()
+                like_the_old(base / part, 0o755)
+
+    with tempfile.TemporaryDirectory(prefix='.zitrostats-web-', dir=target.parent) as temp:
+        stage = Path(temp)
+        for name in names:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src / name, stage / name)
+            like_the_old(stage / name, about.st_mode & 0o777)
+        # the archive server on a port of its own (web --pack-port)
+        rules = target / '.htaccess'
+        port = re.search(r'http://127\.0\.0\.1:(\d{1,5})/pack', rules.read_text(encoding='utf-8', errors='replace')) if rules.is_file() else None
+        if port and port[1] != '8093':
+            replace_once(stage / '.htaccess', '.htaccess', [('http://127.0.0.1:8093/pack', port[0])])
+        backup = Path(tempfile.mkdtemp(prefix=f'{target.name}-{before}-', dir=target.parent))
+        for name in (*names, *gone):
+            if (target / name).is_file():
+                (backup / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target / name, backup / name)
+        touched = []
+        try:
+            for name in names:
+                folder_of(name, target)
+                touched.append(name)
+                os.replace(stage / name, target / name)
+            for name in gone:
+                touched.append(name)
+                (target / name).unlink()
+        except OSError:
+            for name in touched:
+                if (backup / name).is_file():
+                    if not (target / name).is_file() or (target / name).read_bytes() != (backup / name).read_bytes():
+                        shutil.copyfile(backup / name, target / name)
+                        like_the_old(target / name, about.st_mode & 0o777)
+                else:
+                    (target / name).unlink(missing_ok=True)
+            raise
+    print(f'Website upgraded from {before} to {after}. The files it replaced: {backup}')
+    print('To go back, copy that folder over the website. Lines of your own in .htaccess or robots.txt are there too.')
+    if gone:
+        print(f'{len(gone)} files of the old version are only there now.')
+    units = []
+    if os.name == 'posix':
+        for unit in sorted(Path('/etc/systemd/system').glob('zitrostats-*.service')):
+            if unit.is_file() and f'{target}/' in unit.read_text(encoding='utf-8', errors='replace'):
+                units.append(unit.stem)
+    print('Reload PHP (PHP-FPM keeps the old program in its cache)' +
+          (f' and restart the services that run code of the website:\n  sudo systemctl restart {" ".join(units)}' if units else '.'))
+    print('New tables and rights come with "install.py database --db-setup existing --role web" (INSTALL.md, Upgrade, step 4): '
+          'run it as well when you have not yet.')
 
 
 def upgrade_game(args):
@@ -819,33 +923,37 @@ def unit_path(path):
 
 def pack_setup(stage, port, user, target, state):
     """Point the staged .htaccess and unit of the archive server (tools/pack_server.py) at this site."""
-    edits = {'.htaccess': [('http://127.0.0.1:8093/pack', f'http://127.0.0.1:{port}/pack')],
-             'tools/zitrostats-pack.service': [
-                 ('User=www-data', 'User=' + user),
-                 ('/var/www/zitrostats/tools/pack_server.py --data /var/lib/zitrostats --listen 127.0.0.1:8093',
-                  f'{unit_path(target)}/tools/pack_server.py --data {unit_path(state)} --listen 127.0.0.1:{port}'),
-                 ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))]}
-    for name, pairs in edits.items():
-        path = stage / name
-        text = path.read_bytes().decode('utf-8')
-        for old, new in pairs:
-            if text.count(old) != 1:
-                raise ValueError(f'Unexpected {name} in this release: {old}')
-            text = text.replace(old, new)
-        path.write_bytes(text.encode('utf-8'))
+    replace_once(stage / '.htaccess', '.htaccess', [('http://127.0.0.1:8093/pack', f'http://127.0.0.1:{port}/pack')])
+    name = 'tools/zitrostats-pack.service'
+    replace_once(stage / name, name, [
+        ('User=www-data', 'User=' + user),
+        ('/var/www/zitrostats/tools/pack_server.py --data /var/lib/zitrostats --listen 127.0.0.1:8093',
+         f'{unit_path(target)}/tools/pack_server.py --data {unit_path(state)} --listen 127.0.0.1:{port}'),
+        ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))])
 
 
 def mail_setup(stage, user, target, state, php):
     """Point the staged unit of the mail worker (tools/mail-worker.php) at this site."""
-    path = stage / 'tools/zitrostats-mail.service'
-    text = path.read_bytes().decode('utf-8')
-    for old, new in [('User=www-data', 'User=' + user),
-                     ('/usr/bin/php /var/www/zitrostats/tools/mail-worker.php', f'{unit_path(Path(php))} {unit_path(target)}/tools/mail-worker.php'),
-                     ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))]:
-        if text.count(old) != 1:
-            raise ValueError(f'Unexpected tools/zitrostats-mail.service in this release: {old}')
-        text = text.replace(old, new)
-    path.write_bytes(text.encode('utf-8'))
+    name = 'tools/zitrostats-mail.service'
+    replace_once(stage / name, name, [
+        ('User=www-data', 'User=' + user),
+        ('/usr/bin/php /var/www/zitrostats/tools/mail-worker.php', f'{unit_path(Path(php))} {unit_path(target)}/tools/mail-worker.php'),
+        ('ReadWritePaths=/var/lib/zitrostats', 'ReadWritePaths=' + unit_path(state))])
+
+
+def website_files(src):
+    """The files of the website in a release, below its folder: what a new website gets and an upgrade replaces."""
+    files = [src / name for name in ('index.php', '.htaccess', 'robots.txt', 'config.sample.php', 'antifake.sample.php')]
+    for pattern in ('lib/*.php', 'pages/*.php', 'tools/*.php', 'assets/*.js', 'assets/*.css'):
+        files += sorted(src.glob(pattern))
+    files += [src / 'tools' / name for name in ('security.sql', 'player-auth.sql', 'shared-accounts.sql', 'community.sql', 'mail.sql',
+              'tele.sql', 'antifake.sql', 'antifake-site.sql', 'pack_server.py', 'zitrostats-pack.service', 'zitrostats-mail.service',
+              'zitrostats-antifake.service')]
+    files += [src / 'assets' / name for name in ('icon.svg', 'fa-solid-900.woff2', 'fontawesome-LICENSE.txt', 'fflate-LICENSE.txt')]
+    # the pictures of the replays, the names of the emoji and the sounds of the notifications, each with its licence
+    for folder in ('replay-sprites', 'emoji', 'sounds'):
+        files += sorted(path for path in (src / 'assets' / folder).rglob('*') if path.is_file())
+    return [path.relative_to(src) for path in files]
 
 
 def website(args):
@@ -930,10 +1038,9 @@ def website(args):
     state.mkdir(mode=0o770,exist_ok=True,parents=True)
     def populate(stage):
         src = ROOT / 'website'
-        for path in [src / n for n in ('index.php','.htaccess','robots.txt','config.sample.php','antifake.sample.php')]+sorted(src.glob('lib/*.php'))+sorted(src.glob('pages/*.php'))+sorted(src.glob('tools/*.php'))+[src/'tools/security.sql', src/'tools/player-auth.sql', src/'tools/shared-accounts.sql', src/'tools/community.sql', src/'tools/mail.sql', src/'tools/tele.sql', src/'tools/pack_server.py', src/'tools/zitrostats-pack.service', src/'tools/zitrostats-mail.service', src/'tools/antifake.sql', src/'tools/antifake-site.sql', src/'tools/zitrostats-antifake.service']+sorted(src.glob('assets/*.js'))+sorted(src.glob('assets/*.css'))+[src/'assets'/n for n in ('icon.svg','fa-solid-900.woff2','fontawesome-LICENSE.txt','fflate-LICENSE.txt')]:
-            dest = stage / path.relative_to(src)
-            dest.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(path,dest)
+        for name in website_files(src):
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src / name, stage / name)
         if pack:
             pack_setup(stage, args.pack_port, args.pack_user, target, state)
         if args.rotation_dir:
@@ -942,17 +1049,6 @@ def website(args):
                 raise ValueError('The rotation directory must be outside the web root.')
             conf['rotation_dirs']={args.server_id:str(rotation)}
         data = {'config':conf,'admin':admin,'password':password}
-        sprites=src/'assets'/'replay-sprites'
-        if sprites.is_dir():
-            shutil.copytree(sprites,stage/'assets'/'replay-sprites')
-        # the names of the emoji of the editor, English and Polish (with their licence)
-        emoji=src/'assets'/'emoji'
-        if emoji.is_dir():
-            shutil.copytree(emoji,stage/'assets'/'emoji')
-        # the sounds of the notifications that come with the site (and where they come from)
-        sounds=src/'assets'/'sounds'
-        if sounds.is_dir():
-            shutil.copytree(sounds,stage/'assets'/'sounds')
         if args.mail_worker:
             mail_setup(stage, args.php_user, target, state, php)
         if af_worker:
@@ -1010,6 +1106,8 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     sub=cli.add_subparsers(dest='command',required=True)
     upgrade = sub.add_parser('upgrade-game', help='upgrade program files on a stopped, backed-up game server, preserving its settings and data')
+    upgrade.add_argument('target', type=Path)
+    upgrade = sub.add_parser('upgrade-web', help='upgrade the program of an installed website in its folder, preserving its configuration and data')
     upgrade.add_argument('target', type=Path)
     for name,desc in [('game','install the Script Core 3 game script'),('web','install the PHP website'),
                       ('grants','print the SQL for the website account'),('database','prepare MariaDB without installing files')]:
@@ -1090,7 +1188,7 @@ def main():
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'
     if not (1<=getattr(args,'server_id',1)<=65535 and 1<=getattr(args,'port',3306)<=65535):
         cli.error('Server ID and database port must be between 1 and 65535.')
-    {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game,
+    {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game,'upgrade-web':upgrade_web,
      'antifake-grants':print_antifake_grants,'antifake':antifake}[args.command](args)
 
 

@@ -35,6 +35,20 @@ function queue_review_policy(int $sid, string $value, string $previous): array
     }
 }
 
+// the card of the choice where to go after a verdict (lib/run_review.php review_after)
+function review_after_card(string $target): string
+{
+    $html = '<section class="card review-policy" id="after"><header><h2>'.site_icon('list').h(t('review_after_title')).'</h2></header>'
+        .'<form method="post" class="policy-form" action="'.h($target).'#after">'.csrf_field().'<input type="hidden" name="op" value="after">'
+        .'<fieldset class="policy-fields"><legend>'.h(t('review_after_legend')).'</legend><div class="policy-options">';
+    foreach (REVIEW_AFTER as $after) {
+        $html .= '<label class="policy-choice"><input type="radio" name="after" value="'.$after.'"'.(review_after() === $after ? ' checked' : '').'><span>'
+            .h(t('review_after_'.$after)).'</span></label>';
+    }
+    return $html.'</div></fieldset><p class="dim small">'.h(t('review_after_note')).'</p><div class="policy-actions"><button type="submit" class="primary">'
+        .site_icon('save').h(t('review_after_save')).'</button></div></form></section>';
+}
+
 function admin_review_policy(): void
 {
     $sid = server_id();
@@ -45,6 +59,15 @@ function admin_review_policy(): void
         if (!csrf_ok()) {
             http_response_code(403);
             $error = t('form_expired');
+        } elseif (post_str('op',8) === 'after') {
+            $after = post_str('after',8);
+            if (in_array($after, REVIEW_AFTER, true)) {
+                write_site_file('reviews.json', json_encode(['after' => $after], JSON_THROW_ON_ERROR));
+                flash('ok',t('review_after_saved'));
+                redirect($target.'#after');
+            }
+            http_response_code(422);
+            $error = t('adm_bad_action');
         } elseif ($desired === null) {
             http_response_code(422);
             $error = t('review_invalid');
@@ -64,7 +87,7 @@ function admin_review_policy(): void
     echo '<h1>'.site_icon('filters').h(t('review_rules')).' <span class="dim">'.h(server_name()).'</span></h1>';
     if ($error !== '') echo '<p class="note bad" role="alert">'.h($error).'</p>';
     if (!$active) {
-        echo '<p class="card">'.h(t('review_old_server')).'</p>';
+        echo '<p class="card">'.h(t('review_old_server')).'</p>'.review_after_card($target);
         page_foot();
         return;
     }
@@ -99,6 +122,6 @@ function admin_review_policy(): void
         .'<p>'.h(t('review_window_example')).'</p></div></div></div></div></fieldset>'
         .'<p class="dim small">'.h(t('review_future')).'</p><div class="policy-actions">'
         .'<button type="submit" class="primary"'.$disabled.'>'.site_icon('save').h(t('review_save')).'</button>'
-        .'<a href="'.h(url(['p'=>'admin','a'=>'history'])).'">'.h(t('adm_decision_history')).'</a></div></form></section>';
+        .'<a href="'.h(url(['p'=>'admin','a'=>'history'])).'">'.h(t('adm_decision_history')).'</a></div></form></section>'.review_after_card($target);
     page_foot();
 }

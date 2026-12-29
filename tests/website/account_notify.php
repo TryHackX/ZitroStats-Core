@@ -18,7 +18,7 @@ whole_site('player', [1 => ['Climb', 'climb'], 2 => ['RSCS', 'rscs']], [], ['com
 require ZS_ROOT . '/pages/account.php';
 require ZS_ROOT . '/pages/notifications.php';
 require ZS_ROOT . '/pages/talk.php';
-foreach (['zs_web_mail' => 'x', 'zs_web_mail_prefs' => 'x', 'zs_mail_contacts' => 'server_id, profile_id, email'] as $table => $columns) db()->exec("CREATE TABLE $table ($columns)");
+foreach (['zs_web_mail' => 'x', 'zs_web_mail_prefs' => 'owner, cats, server_id, profile_id, paused, lang', 'zs_mail_contacts' => 'server_id, profile_id, email'] as $table => $columns) db()->exec("CREATE TABLE $table ($columns)");
 $_GET = ['s' => '1', 'p' => 'account'];
 if ($quiet) {
     echo json_encode([array_map(static fn(array $l): array => [$l[0], $l[1]], person_links()), array_column(account_menu(account_tab_list(community_viewer())), 0)]);

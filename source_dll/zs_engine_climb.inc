@@ -354,13 +354,25 @@ begin
   { a replay was the old map's; a race with the ghost (!ghost) takes the best of the player on this one }
   ClimbReplayOnMap;
   if (ClimbDayMap <> '') and SameText(ClimbDayMap, Match.MapName) then
-    Broadcast(Format('%s is the map of the day: the best PURE times of today with !mapday.', [Match.MapName]), CLR_HINT);
+    Broadcast(Format('%s is the map of the day: the best PURE times of today with !mapday.', [Match.MapName]), CLR_HINT)
+  else if (ClimbDayMap(True) <> '') and SameText(ClimbDayMap(True), Match.MapName) then
+    Broadcast(Format('%s is the map of the week: the best PURE times of this week with !mapweek.', [Match.MapName]), CLR_HINT);
 end;
 
-{ The map of the day: a map of the maps list with a PURE time that counts (it can be finished),
-  neither broken nor a squad map, the same all day: the names in order and the date decide, so a
-  restart or a shuffled list keeps it. Read again on a new day, and every 10 minutes while no map fits. }
-function TZSEngine.ClimbDayMap: AnsiString;
+{ the first day of a day's or a week's map: today, or the Monday of this week }
+function DayMapStart(Week: Boolean): LongInt;
+begin
+  Result := Trunc(Now);
+  { 1 = Sunday }
+  if Week then
+    Dec(Result, (DayOfWeek(Result) + 5) mod 7);
+end;
+
+{ The map of the day, or of the week (from Monday): a map of the maps list with a PURE time that counts (it can be
+  finished), neither broken nor a squad map, the same all the time: the names in order and the date decide, so a
+  restart or a shuffled list keeps it. The day never takes the map of its week. Read again on a new day (week), and
+  every 10 minutes while no map fits. }
+function TZSEngine.ClimbDayMap(Week: Boolean): AnsiString;
 var
   Names: TStringList;
   k, M, Day: LongInt;
@@ -386,18 +398,18 @@ begin
   Result := '';
   if not ClimbOn or not MV.ListKnown then
     Exit;
-  Day := Trunc(Now);
-  if Day = FDayMapDay then
+  Day := DayMapStart(Week);
+  if Day = FDayMapDay[Week] then
   begin
-    { the same map all day while it fits; one marked broken or taken out of the list is chosen again }
-    if (FDayMap <> '') and StillFits(FDayMap) then
-      Exit(FDayMap);
-    if (FDayMap = '') and (MonoMs - FDayMapTried < 10 * 60 * 1000) then
+    { the same map all the time while it fits; one marked broken or taken out of the list is chosen again }
+    if (FDayMap[Week] <> '') and StillFits(FDayMap[Week]) then
+      Exit(FDayMap[Week]);
+    if (FDayMap[Week] = '') and (MonoMs - FDayMapTried[Week] < 10 * 60 * 1000) then
       Exit('');
   end;
-  FDayMapDay := Day;
-  FDayMapTried := MonoMs;
-  FDayMap := '';
+  FDayMapDay[Week] := Day;
+  FDayMapTried[Week] := MonoMs;
+  FDayMap[Week] := '';
   Names := TStringList.Create;
   try
     Names.Sorted := True;
@@ -417,10 +429,13 @@ begin
     if Names.Count = 0 then
       Exit;
     { neighbouring days land far apart in the list }
-    H := LongWord(Day) * LongWord(2654435761);
+    H := LongWord(Day + 7919 * Ord(Week)) * LongWord(2654435761);
     H := H xor (H shr 15);
-    FDayMap := Names[LongInt(H mod LongWord(Names.Count))];
-    Result := FDayMap;
+    k := LongInt(H mod LongWord(Names.Count));
+    if not Week and SameText(Names[k], ClimbDayMap(True)) then
+      k := (k + 1) mod Names.Count;
+    FDayMap[Week] := Names[k];
+    Result := FDayMap[Week];
   finally
     Names.Free;
   end;
@@ -440,9 +455,9 @@ begin
     Result := CompareValue(X^.RunId, Y^.RunId);
 end;
 
-{ the PURE runs of today (the server's date) on a map that count (approved or waiting for a check): the
-  best of each account, the best first, at most Limit run numbers }
-function TZSEngine.ClimbTodayBoard(const Map: AnsiString; Limit: LongInt): TIntArray;
+{ the PURE runs of today or of this week (the server's date) on a map that count (approved or waiting for a check):
+  the best of each account, the best first, at most Limit run numbers }
+function TZSEngine.ClimbDayBoard(const Map: AnsiString; Limit: LongInt; Week: Boolean): TIntArray;
 var
   Ids, Who: TIntArray;
   Runs: TList;
@@ -453,7 +468,7 @@ begin
   Result := nil;
   if Limit <= 0 then
     Exit;
-  Today := Trunc(Now);
+  Today := DayMapStart(Week);
   Ids := DB.Climb.RunsOfMap(Map, CLIMB_PURE);
   Runs := TList.Create;
   try
@@ -463,8 +478,8 @@ begin
       R := DB.Climb.Run(Ids[k]);
       if R = nil then
         Continue;
-      { today only: from its midnight up to (not with) the next one; a run dated later (a clock set back) stays out }
-      if (R^.Date < Today) or (R^.Date >= Today + 1) or (R^.Ticks <= 0) then
+      { from the first midnight up to (not with) the last one; a run dated later (a clock set back) stays out }
+      if (R^.Date < Today) or (R^.Date >= Today + 1 + 6 * Ord(Week)) or (R^.Ticks <= 0) then
         Continue;
       if (R^.Status <> CLIMB_APPROVED) and (R^.Status <> CLIMB_PENDING) then
         Continue;

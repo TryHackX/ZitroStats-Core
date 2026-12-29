@@ -317,11 +317,8 @@ function list_actions(array $l, bool $own, bool $edit, array $items): void
         echo '<a class="btn small ml-heart-btn" href="' . h(player_signin_url()) . '">' . site_icon('heart') . '<span>' . h(t('ml_fav_add')) . '</span></a>';
     }
     if ($items) {
-        echo '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'txt'])) . '" title="' . h(t('ml_txt_help')) . '">' . site_icon('file') . h(t('ml_txt')) . '</a>'
+        echo list_downloads(['items' => count($items)] + $l)
             . '<button type="button" class="btn small" data-copy-text="' . h(implode("\n", array_column($items, 'name'))) . '" data-copied="' . h(t('ml_names_copied')) . '">' . site_icon('copy') . h(t('ml_names_copy')) . '</button>';
-        if (community_set('list_zip') && allmaps_downloads_allowed($sid)) {
-            echo '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'zip'])) . '" title="' . h(t('ml_zip_help')) . '">' . site_icon('zip') . h(t('ml_zip')) . '</a>';
-        }
     }
     if (list_public($l)) {
         echo '<button type="button" class="btn small" data-copy-link="' . h(list_url($l)) . '" data-copied="' . h(t('ml_link_copied')) . '">'

@@ -21,19 +21,19 @@ begin
   if Result=0 then Result := CompareValue(X^.Id,Y^.Id);
 end;
 
-{ a run the board of a season or of a period counts: approved, made since Since, on a map that gives points
-  ([Climb] RankedMaps: a map without points is no part of the season) }
-function TZSEngine.ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
+{ a run the board of a season or of a period counts: approved, made since Since (and before Before, 0 = no end), on
+  a map that gives points ([Climb] RankedMaps: a map without points is no part of the season) }
+function TZSEngine.ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime; Before: TDateTime): Boolean;
 begin
   Result := (R<>nil) and (R^.Status=CLIMB_APPROVED) and (R^.Ticks>0) and (R^.Date>=Since) and
-    ClimbMapScores(DB.FindMap(R^.MapName,False));
+    ((Before=0) or (R^.Date<Before)) and ClimbMapScores(DB.FindMap(R^.MapName,False));
 end;
 
 { the board of the approved runs made since Since on the maps that give points: the best run of an account on a map
   and mode, its place among those runs and its value as a time of the boards (ClimbValue) - the boards of the
   season, the day, the week and the month. KeepBest notes the best time of the season of every record
   (ClimbReplaysTrim). }
-function TZSEngine.ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
+function TZSEngine.ClimbBoardOf(Since: TDateTime; KeepBest: Boolean; Before: TDateTime): TClimbSeasonEntries;
 type
   TPick = record Profile, Rank, Ticks, Share: LongInt end;
 var
@@ -65,7 +65,7 @@ begin
   try
     for I:=0 to DB.Climb.RunPlaces-1 do begin
       R:=DB.Climb.RunItems[I];
-      if ClimbRunInPeriod(R,Since) then Runs.Add(R);
+      if ClimbRunInPeriod(R,Since,Before) then Runs.Add(R);
     end;
     Runs.Sort(@CompareSeasonRuns);
     if KeepBest then begin FSeasonBest:=nil; SetLength(FSeasonBest,DB.Climb.Places); end;
@@ -111,6 +111,79 @@ begin
   if (FSeasonCacheId=DB.Server.SeasonId) and (FSeasonRevision=DB.Climb.RunRevision) then Exit(FSeasonBoard);
   Result := ClimbBoardOf(DB.Server.SeasonStart, True);
   FSeasonBoard:=Result; FSeasonCacheId:=DB.Server.SeasonId; FSeasonRevision:=DB.Climb.RunRevision;
+end;
+
+{ the runs of a season that wait for a check: they give no climb points until an admin decides }
+function TZSEngine.ClimbSeasonWaiting(Since, Before: TDateTime): LongInt;
+var
+  Ids: TIntArray;
+  R: PClimbRunRec;
+  k: LongInt;
+begin
+  Result := 0;
+  Ids := DB.Climb.PendingRuns;
+  for k := 0 to High(Ids) do
+  begin
+    R := DB.Climb.Run(Ids[k]);
+    if (R <> nil) and (R^.Date >= Since) and ((Before = 0) or (R^.Date < Before)) and
+       ClimbMapScores(DB.FindMap(R^.MapName, False)) then
+      Inc(Result);
+  end;
+end;
+
+{ in the last day of a season an admin hears once a visit how many of its runs still wait }
+procedure TZSEngine.ClimbSeasonRemind;
+var
+  S, n: LongInt;
+begin
+  if not ClimbOn or not Cfg.SeasonsEnabled or (DB.Server.SeasonId <= 0) or (DB.NowValue < DB.Server.SeasonEnd - 1) then
+    Exit;
+  n := -1;
+  for S := 1 to MAX_PLAYERS do
+    if Live[S].Active and Live[S].Human and Live[S].Admin and (Live[S].SeasonAsked <> DB.Server.SeasonId) then
+    begin
+      if n < 0 then
+        n := ClimbSeasonWaiting(DB.Server.SeasonStart, 0);
+      if n = 0 then
+        Exit;
+      Live[S].SeasonAsked := DB.Server.SeasonId;
+      Say(S, Format('Season %d ends soon and %d of its climb runs still wait for a check: /climb_pending',
+        [DB.Server.SeasonId, n]), CLR_WARN);
+    end;
+end;
+
+{ the first three of the climb board of a season, for audit.log }
+function ClimbPodium(const Board: TClimbSeasonEntries): AnsiString;
+var
+  k: LongInt;
+begin
+  Result := '';
+  for k := 0 to Min(2, High(Board)) do
+  begin
+    if k > 0 then
+      Result := Result + ', ';
+    Result := Result + Format('%d. %s %.1f', [k + 1, Board[k].Name, Board[k].Points]);
+  end;
+  if Result = '' then
+    Result := 'nobody';
+end;
+
+{ A run belongs to the season it was made in, also when it is decided after that season ended: the board of the
+  season archived last is counted again from the runs as they are now. An older one stays as it was archived. }
+procedure TZSEngine.ClimbSeasonRecount(const RunDate: TDateTime);
+var
+  S: LongInt;
+  Was, Now3: AnsiString;
+begin
+  S := High(DB.Seasons);
+  if (S < 0) or not Cfg.ClimbEnabled or (RunDate < DB.Seasons[S].StartDate) or (RunDate >= DB.Seasons[S].EndDate) then
+    Exit;
+  Was := ClimbPodium(DB.Seasons[S].Climb);
+  DB.Seasons[S].Climb := Copy(ClimbBoardOf(DB.Seasons[S].StartDate, False, DB.Seasons[S].EndDate), 0, Cfg.SeasonArchiveTop);
+  DB.TouchSeason(S);
+  Now3 := ClimbPodium(DB.Seasons[S].Climb);
+  if Now3 <> Was then
+    Audit(Format('climb: the podium of season %d changed after its end: %s -> %s', [DB.Seasons[S].Id, Was, Now3]));
 end;
 
 { the board of the day, the week or the month on a climb server (!topday, !topweek, !topmonth) }

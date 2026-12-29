@@ -794,10 +794,11 @@ type
     { the website's map votes (MapRatingsSet): lower-case names, sorted; the object is
       mean-in-tenths shl 16 or the number of votes }
     FMapRatings: TStringList;
-    { the map of the day (ClimbDayMap), its day, and when it was looked for in vain (MonoMs) }
-    FDayMap: AnsiString;
-    FDayMapDay: LongInt;
-    FDayMapTried: Int64;
+    { the map of the day and of the week (ClimbDayMap; True = the week's), the first day it is of, and when it was
+      looked for in vain (MonoMs) }
+    FDayMap: array[Boolean] of AnsiString;
+    FDayMapDay: array[Boolean] of LongInt;
+    FDayMapTried: array[Boolean] of Int64;
     procedure Run;
     function RunQueued: LongInt;
     function GetEventsQueued: LongInt;
@@ -976,6 +977,7 @@ type
     procedure BalOnLeave(S: LongInt);
     procedure BalOnTeam(S, NewTeam: LongInt);
     procedure BalTellRedirect(S, Asked, Given: LongInt);
+    function BalLockText(S: LongInt): AnsiString;
     procedure EvTeamRequest(var E: TZSEvent);
     procedure BalExpire;
     procedure BalReviewJoins;
@@ -1141,8 +1143,6 @@ type
     procedure MvStart(Slot: LongInt; const Target: AnsiString; Key, Kind: LongInt);
     { the line of a vote that passed: "<map> won the vote (2/3)" or the flag reset's own }
     function MvWonLine(Yes, Voters: LongInt): AnsiString;
-    { how a player votes in the vote that runs: a flag reset has no dialog of Soldat (no F12) }
-    function MvKeysNow: AnsiString;
     function FlagVoteKeys: AnsiString;
     { main.pas answered ACT_FLAG_RESET (FLAG_RESET): Done the flags put back, Asked those of the vote and
       in bits 2-3 those without a spawn point, in bits 4-5 those the rule of the object slots kept }
@@ -1216,6 +1216,7 @@ type
     MV: TMapVoteData;
     MapCat: TMapCatalog;            { reads the maps folder on a thread of its own, made at the first scan }
     MapVoteSlash: LongInt;          { 1 while /votemap belongs to the map vote; read by the game thread }
+    ClimbOff: LongInt;              { 1 while [Climb] is off (IsClimbSharedWord); read by the game thread }
     { [MapVote] ListCommands: the public map lists of the website, popular first, as the mirror
       thread last read them; WebListsState 0 = not read yet, 1 = read, 2 = they cannot be read (no
       table or no right: logged once, read again after /zs_reload) }
@@ -1365,11 +1366,17 @@ type
     procedure ClimbScore(AccountId, Mode: LongInt; out Points: Double; out Recs: LongInt);
     { the board of the approved runs made since a time (!topday, !topweek, !topmonth), counted as a season's }
     function ClimbBoardSince(Since: TDateTime): TClimbSeasonEntries;
-    function ClimbBoardOf(Since: TDateTime; KeepBest: Boolean): TClimbSeasonEntries;
+    function ClimbBoardOf(Since: TDateTime; KeepBest: Boolean; Before: TDateTime = 0): TClimbSeasonEntries;
+    { a run made at RunDate was decided or deleted: the board of the season that ended last is counted again when the
+      run belongs to it }
+    procedure ClimbSeasonRecount(const RunDate: TDateTime);
+    { the runs made from Since on (and before Before, 0 = no end) that wait for a check and would count }
+    function ClimbSeasonWaiting(Since, Before: TDateTime): LongInt;
+    procedure ClimbSeasonRemind;
     { the climbers of that board (Season: of the running season's, since its start) in its order, each with the runs, the
       records and the time his approved runs add up to: the lists of a period by a metric (!topdayby, !topseasonby) }
     function ClimbTotalsSince(Since: TDateTime; Season: Boolean): TClimbTotals;
-    function ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime): Boolean;
+    function ClimbRunInPeriod(R: PClimbRunRec; Since: TDateTime; Before: TDateTime = 0): Boolean;
     { a replay the race marker or the trail of S can show for Kind is there, or is being read }
     function ClimbRaceHasReplay(S, Kind: LongInt): Boolean;
     { the difficulty the points of a map use: the admin's, the suggested one (AutoTier), else 1 }
@@ -1504,6 +1511,8 @@ type
     { the map vote, for the commands (zs_cmd_mapvote.inc) }
     function MvCmdOn(Bit: LongInt): Boolean;
     function MvVoteKeys: AnsiString;
+    { how a player votes in the vote that runs: a flag reset has no dialog of Soldat (no F12) }
+    function MvKeysNow: AnsiString;
     function MapVoteRequest(Slot: LongInt; const Target: AnsiString): LongInt;
     { !resflag: a vote to put the flags back in their bases (a yes when that vote runs) }
     function FlagVoteRequest(Slot: LongInt): LongInt;
@@ -1519,18 +1528,25 @@ type
     { a random map of a climb server for the player at Slot that the filter keeps (MVF_*), and the
       reason everyone reads when its vote starts; '' and Why when no map fits }
     function MapVoteRandomFiltered(Slot, Filter: LongInt; out Why, Reason: AnsiString): AnsiString;
-    { the map of the day of a climb server ('' while none fits or the maps list is not known) and the best
-      PURE runs of today on a map, one an account }
-    function ClimbDayMap: AnsiString;
-    function ClimbTodayBoard(const Map: AnsiString; Limit: LongInt): TIntArray;
+    { the map of the day (Week: of the week) of a climb server ('' while none fits or the maps list is not known) and
+      the best PURE runs of today or of this week on a map, one an account }
+    function ClimbDayMap(Week: Boolean = False): AnsiString;
+    function ClimbDayBoard(const Map: AnsiString; Limit: LongInt; Week: Boolean = False): TIntArray;
     { the votes of the website for a map (zs_web_ratings, read by the mirror thread): their mean in
       tenths of the 1-10 score (0 = no votes) and their number }
     function MapRating(const MapName: AnsiString; out Votes: LongInt): LongInt;
     procedure MapRatingsSet(const Names: TStringArray; const Sums, Counts: TIntArray);
-    procedure MapListRound;
+    procedure MapListAgain(MapChanged: Boolean);
     { [MapVote] ShuffleMapList and /randomizemaplist: the maps list in a random order (mapslist_random.txt,
       loaded by main.pas); Info says how it went }
     function MapListShuffle(out Info: AnsiString): Boolean;
+    function MapListIsFile(const FileName: AnsiString): Boolean;
+    function MapListRandom: Boolean;
+    procedure MapListUnshuffle;
+    { ShuffleMapList = hours: the seconds until the next random order, 0 or less = with the next map }
+    function MapListShuffleLeft: Int64;
+    { the order of the maps list in words (/zs_mapvote) }
+    function MapListOrderText: AnsiString;
     function MapVoteCurrentMap: AnsiString;
     function MapVoteFolder: AnsiString;
     function MapVoteStartHint: AnsiString;
@@ -1587,6 +1603,7 @@ begin
     TEAM_BRAVO: Result := 'Bravo';
     TEAM_CHARLIE: Result := 'Charlie';
     TEAM_DELTA: Result := 'Delta';
+    TEAM_SPEC: Result := 'the spectators';
     else Result := 'team ' + IntToStr(Team);
   end;
 end;
@@ -1791,6 +1808,8 @@ begin
     DB.HideAfterDays := 0;
   { ZS_Command reads this on the game thread: whether /votemap is the map vote's }
   MapVoteSlash := Ord(Cfg.MapVoteEnabled and (Cfg.MapVoteCommands and MVC_SLASHVOTEMAP <> 0));
+  { ... and whether the short names of the climb commands are left to the other scripts }
+  ClimbOff := Ord(not Cfg.ClimbEnabled);
   { [Bridges]: ZS_Frame reads these on the game thread and puts the hook in or takes it out }
   BridgeWantHook := Ord(Cfg.BridgeHook);
   BridgeWantMemory := Ord(Cfg.BridgeMemory);
@@ -2472,7 +2491,10 @@ var
 begin
   if not SlotValid(Slot) or not Live[Slot].Active or (Live[Slot].Team <> TEAM_SPEC) then
     Exit;
-  if TeamGame then
+  { a map with starts of one team: the climbers play in that one }
+  if TeamGame and ClimbOn and (ClimbTeamNo >= TEAM_ALPHA) and (ClimbTeamNo <= TEAM_DELTA) then
+    Best := ClimbTeamNo
+  else if TeamGame then
   begin
     if Cfg.BalanceEnabled and not Bal.Paused then
     begin

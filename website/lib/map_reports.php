@@ -36,25 +36,27 @@ function map_report_kind_label(string $kind): string
 // the verification and the button (a verification stays valid for minutes only: it comes after the words)
 function map_report_form(string $map): void
 {
-    if (!map_reports_ready() || report_mode() === 'off') return;
+    // a name longer than the table of the reports holds
+    if (!map_reports_ready() || report_mode() === 'off' || mb_strlen($map) > 64) return;
     if (!map_reports_allowed()) {
         echo '<p class="small"><a href="' . h(player_signin_url()) . '">' . h(t('map_report_signin')) . '</a></p>';
         return;
     }
     $provider = captcha_for('report');
     if (!$provider && !function_exists('imagepng')) return;
-    echo '<details class="card fold-card report-map" id="report"><summary>' . site_icon('flag') . '<strong>' . h(t('map_report')) . '</strong>'
+    $kept = report_kept(map_report_subject($map));
+    echo '<details class="card fold-card report-map" id="report"' . ($kept['reason'] !== '' ? ' open' : '') . '><summary>' . site_icon('flag') . '<strong>' . h(t('map_report')) . '</strong>'
         . '<span>' . h(t('map_report_hint')) . '</span></summary>'
         . '<form method="post" class="report-form" action="' . h(url(['p' => 'map', 'map' => $map])) . '">' . csrf_field()
         . '<input type="hidden" name="map_report" value="1">'
         . '<fieldset class="report-kinds"><legend>' . h(t('map_report_kind')) . '</legend>';
     foreach (MAP_REPORT_KINDS as $kind) {
         if ($kind === 'rotation') continue;
-        echo '<label class="report-kind"><input type="radio" name="kind" value="' . $kind . '" required><span><strong>' . h(t('map_report_' . $kind))
+        echo '<label class="report-kind"><input type="radio" name="kind" value="' . $kind . '" required' . ($kept['kind'] === $kind ? ' checked' : '') . '><span><strong>' . h(t('map_report_' . $kind))
             . '</strong><small>' . h(t('map_report_' . $kind . '_hint')) . '</small></span></label>';
     }
     echo '</fieldset><label class="report-reason"><span>' . h(t('map_report_reason')) . '</span><textarea required minlength="10" maxlength="800" rows="4" name="reason"'
-        . ' placeholder="' . h(t('map_report_placeholder')) . '"></textarea></label>'
+        . ' placeholder="' . h(t('map_report_placeholder')) . '">' . h($kept['reason']) . '</textarea></label>'
         // a person does not see this field and leaves it empty
         . '<div class="hp-field" aria-hidden="true"><label>Leave empty <input type="text" name="hp_extra" tabindex="-1" autocomplete="off"></label></div>'
         . '<div class="report-foot"><small class="dim">' . site_icon('clock') . ' ' . h(t('report_limit')) . '</small><div class="report-verify">';
@@ -87,11 +89,16 @@ function report_senders_recent(string $actor, string $network): int
 function submit_map_report(string $map): void
 {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['map_report'])) return;
-    $reason = trim(post_str('reason', 801));
+    $reason = report_reason();
     $kind = post_str('kind', 16);
     $length = mb_strlen($reason);
-    $ok = map_reports_allowed() && csrf_ok() && in_array($kind, MAP_REPORT_KINDS, true) && $length >= 10 && $length <= 800
-        && $kind !== 'rotation';
+    $ok = map_reports_allowed() && csrf_ok() && in_array($kind, MAP_REPORT_KINDS, true) && $kind !== 'rotation' && mb_strlen($map) <= 64;
+    $message = 'report_invalid';
+    if ($ok && ($length < 10 || $length > 800)) {
+        $ok = false;
+        $message = 'report_length';
+    }
+    $verify = $ok;
     if ($ok && captcha_for('report')) {
         $ok = captcha_valid('report');
     } elseif ($ok) {
@@ -101,7 +108,7 @@ function submit_map_report(string $map): void
         $ok = ($entry['until'] ?? 0) >= time() && ($entry['run'] ?? '') === map_report_subject($map)
             && hash_equals((string) $entry['answer'], strtoupper(post_str('code', 8)));
     }
-    $message = 'report_invalid';
+    if ($verify && !$ok) $message = 'report_code_bad';
     // the hidden field filled in: a robot hears that the report went and nothing is kept
     if ($ok && trim((string) ($_POST['hp_extra'] ?? '')) !== '') {
         $message = 'map_report_saved';
@@ -139,7 +146,9 @@ function submit_map_report(string $map): void
             throw $e;
         }
     }
-    flash($message === 'map_report_saved' ? 'ok' : 'warn', t($message));
-    redirect(url(['p' => 'map', 'map' => $map]));
+    flash($message === 'map_report_saved' ? 'ok' : 'warn', t($message, 10, 800));
+    $sent = in_array($message, ['map_report_saved', 'map_report_again'], true);
+    if (!$sent && $reason !== '' && trim((string) ($_POST['hp_extra'] ?? '')) === '') report_keep(map_report_subject($map), $reason, $kind);
+    redirect(url(['p' => 'map', 'map' => $map]) . ($sent ? '' : '#report'));
 }
 

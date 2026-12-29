@@ -321,7 +321,7 @@ function webchat_form(int $sid): string
 // a while by webchat_post). One file a server under a lock; a minute of history is kept. $weight, the lines
 // the message takes in the game, counts against the lines of the whole server ('server_minute'); the pause and the
 // messages of a player count messages.
-function webchat_admit(int $sid, string $key, string $text, int $weight = 1): ?int
+function webchat_admit(int $sid, string $key, string $text, int $weight = 1, bool $toGame = true): ?int
 {
     $limits = webchat_settings();
     $weight = max(1, min($weight, $limits['server_minute']));
@@ -365,7 +365,9 @@ function webchat_admit(int $sid, string $key, string $text, int $weight = 1): ?i
             }
             $wait = max(1, 60 - ($now - $at));
             $own = false;
-        } elseif ($previous !== null && ($previous['h'] ?? '') === $said && $now - (int) ($previous['t'] ?? 0) < 120) $wait = -1;
+        // the same words again are a repeat - except once more for the game when they went only to the website
+        } elseif ($previous !== null && ($previous['h'] ?? '') === $said && $now - (int) ($previous['t'] ?? 0) < 120
+            && !($toGame && ($previous['g'] ?? 1) === 0)) $wait = -1;
         if ($wait !== null) {
             if ($own) {
                 $strikes[$who][] = $now;
@@ -378,7 +380,7 @@ function webchat_admit(int $sid, string $key, string $text, int $weight = 1): ?i
             return $wait;
         }
         $lines[] = ['k' => $who, 't' => $now, 'n' => $weight];
-        $kept[$who] = ['h' => $said, 't' => $now];
+        $kept[$who] = ['h' => $said, 't' => $now, 'g' => $toGame ? 1 : 0];
         write_site_file('webchat-' . $sid . '.json', json_encode(['lines' => $lines, 'said' => $kept, 'strikes' => $strikes], JSON_THROW_ON_ERROR));
         return null;
     } finally {
@@ -419,7 +421,7 @@ function webchat_post(int $sid): array
         return [422, t('webchat_too_long_web', WEBCHAT_WEB_MAX)];
     }
     if (!client_rate_ok('webchat', 30, 60)) return [429, t('rate_limited')];
-    $wait = webchat_admit($sid, $user['key'], $text, $toGame ? count($lines) : 1);
+    $wait = webchat_admit($sid, $user['key'], $text, $toGame ? count($lines) : 1, $toGame);
     if ($wait === -2) {
         if ($member !== null) {
             webchat_flood_mute($member);

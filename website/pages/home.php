@@ -87,11 +87,7 @@ function page_home(): void
                 echo '<div class="note warn"><a href="' . h(url(['p' => 'admin'])) . '">' . h(t('pending_n', $pending)) . '</a></div>';
             }
         }
-        // the map of the day: the library picks it and sends it with the server's data (FullJson)
-        $data = server_json();
-        $dayMap = is_string($data['day_map'] ?? null) ? $data['day_map'] : '';
-        $dayDate = (string) ($data['day_map_date'] ?? '');
-        $side = ($dayMap !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $dayDate) ? climb_day_card($sid, $dayMap, $dayDate) : '') . home_climbers($sid);
+        $side = climb_day_card($sid, server_json()) . home_climbers($sid);
         echo '<div class="grid2">' . ($side === '' ? '' : '<div class="card-stack">' . $side . '</div>');
         $recs = rows("SELECT run_id, account_id, map_name, climb_mode, player_name, ms, run_date, status, prev_ticks, ticks "
             . "FROM zs_climb_runs WHERE server_id = ? AND (flag_bits & ?) <> 0 AND status IN ('approved', 'pending') "
@@ -135,9 +131,25 @@ function page_home(): void
     page_foot();
 }
 
-// the card of the map of the day: the best PURE time of every player on that day (approved or waiting), the
-// board !mapday shows in the game
-function climb_day_card(int $sid, string $map, string $date): string
+// the card of the map of the day and the map of the week, a half each: the library picks them and sends them with the
+// server's data (FullJson; a library before 7.24.0 has no week)
+function climb_day_card(int $sid, ?array $data): string
+{
+    $halves = '';
+    foreach (['day', 'week'] as $what) {
+        $map = $data[$what . '_map'] ?? null;
+        $date = $data[$what . '_map_date'] ?? null;
+        if (is_string($map) && $map !== '' && is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)) {
+            $halves .= climb_day_half($sid, $map, $date, $what === 'week');
+        }
+    }
+    return $halves === '' ? '' : '<section class="card day-map"><div class="day-map-halves">' . $halves . '</div><p class="small dim">'
+        . h(t('day_map_hint')) . '</p></section>';
+}
+
+// one of the two: the best PURE time of every player on that day or in that week (approved or waiting), the board
+// !mapday or !mapweek shows in the game
+function climb_day_half(int $sid, string $map, string $date, bool $week): string
 {
     // the best run of each account first (on a tie its oldest, as the game's !today takes it), then
     // the five fastest of them: the 200 fastest runs alone could all be one player's and hide the others
@@ -145,13 +157,14 @@ function climb_day_card(int $sid, string $map, string $date): string
     foreach (rows("SELECT run_id, account_id, player_name, ms, status FROM (SELECT run_id, account_id, player_name, ms, ticks, run_date, status, "
         . 'ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY ticks, run_date, run_id) AS k '
         . "FROM zs_climb_runs WHERE server_id = ? AND map_name = ? AND climb_mode = 'pure' "
-        . "AND status IN ('approved', 'pending') AND ticks > 0 AND run_date >= ? AND run_date < ? + INTERVAL 1 DAY) r "
+        . "AND status IN ('approved', 'pending') AND ticks > 0 AND run_date >= ? AND run_date < ? + INTERVAL " . ($week ? 7 : 1) . ' DAY) r '
         . 'WHERE k = 1 ORDER BY ticks, run_date, run_id LIMIT 5', [$sid, $map, $date, $date]) as $r) {
         $best[(int) $r['account_id']] = $r;
     }
-    $html = '<section class="card day-map"><h2>' . site_icon('calendar') . h(t('day_map')) . ' <span class="mode">PURE</span></h2>'
+    $html = '<div class="day-map-half"><h2>' . site_icon('calendar') . h(t($week ? 'week_map' : 'day_map')) . ' <span class="mode">PURE</span></h2>'
         . '<div class="day-map-body">' . map_thumb_preview($map, 'sm', $sid) . '<div><p class="day-map-name">' . map_link($map)
-        . ' <small class="dim">' . h(fmt_date($date, false)) . '</small></p>';
+        . ' <small class="dim nowrap">' . h(fmt_date($date, false) . ($week ? ' – ' . fmt_date(date('Y-m-d', strtotime($date . ' +6 days')), false) : ''))
+        . '</small></p>';
     if ($best) {
         $html .= '<ol class="day-board">';
         foreach ($best as $r) {
@@ -161,7 +174,7 @@ function climb_day_card(int $sid, string $map, string $date): string
         }
         $html .= '</ol>';
     } else {
-        $html .= '<p class="dim">' . h(t('day_map_none')) . '</p>';
+        $html .= '<p class="dim">' . h(t($week ? 'week_map_none' : 'day_map_none')) . '</p>';
     }
-    return $html . '<p class="small dim">' . h(t('day_map_hint')) . '</p></div></div></section>';
+    return $html . '</div></div></div>';
 }

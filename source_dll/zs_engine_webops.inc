@@ -359,16 +359,21 @@ end;
   broadcast, then the next season (SeasonPointsReset changes the points of the players online too) }
 procedure TZSEngine.RollSeasonNow;
 var
-  Idx, k: LongInt;
+  Idx, k, Waiting: LongInt;
   Line: AnsiString;
 begin
   if DB.Server.SeasonId > 0 then
   begin
+    Waiting := 0;
     Idx := ArchiveSeason(DB, Cfg);
     if (Idx >= 0) and Cfg.ClimbEnabled then
     begin
       DB.Seasons[Idx].Climb := Copy(ClimbSeasonBoard, 0, Cfg.SeasonArchiveTop);
       DB.TouchSeason(Idx);
+      Waiting := ClimbSeasonWaiting(DB.Seasons[Idx].StartDate, DB.Seasons[Idx].EndDate);
+      if Waiting > 0 then
+        NotifyAdmins(Format('[ZitroStats] climb: season %d is over and %d of its runs still wait for a check; approved ' +
+          'later, they count in it - /climb_pending', [DB.Seasons[Idx].Id, Waiting]), CLR_WARN);
     end;
     if (Idx >= 0) and not FReadOnly then
       WebhookSeason(Self, Idx);
@@ -389,6 +394,8 @@ begin
             Line := '+' + Line;
           Broadcast(Format('  %d. %s  %s pts', [k + 1, DB.Seasons[Idx].Entries[k].Name, Line]), CLR_TOP1);
         end;
+      if Waiting > 0 then
+        Broadcast(Format('  Runs that still wait for a check: %d - the board may change.', [Waiting]), CLR_HINT);
     end;
   end;
   { SeasonPointsReset = soft or hard changes the points of the players online too }

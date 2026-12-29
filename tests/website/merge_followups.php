@@ -22,6 +22,7 @@ function registered_servers(): array { return [1 => ['name' => 'Climb']]; }
 function server_op_open(int $sid): ?array { return null; }
 function has_table(string $t): bool { return in_array($t, ['zs_web_follows', 'zs_web_profile_links', 'zs_players'], true); }
 function community_owner(string $identity): string { return hash('sha256', 'member|' . $identity); }
+function community_profile_owner(int $sid, int $pid): ?string { return null; }
 function profile_identity(int $sid, int $pid): ?string { return [10 => 'shared-account-key', 20 => 'steam:76561190000000001'][$pid] ?? null; }
 function community_atomic(callable $work) { return $work(); }
 function site_state_path(string $f): string { return $f; }

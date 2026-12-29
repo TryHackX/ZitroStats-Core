@@ -178,6 +178,7 @@ var
   NewCfg: TZSConfig;
   k: LongInt;
   WasMarked: Boolean;
+  WasShuffled: AnsiString;
 begin
   SetConfigDefaults(NewCfg);
   Warnings.Clear;
@@ -226,6 +227,7 @@ begin
     NotifyAdmins('[ZitroStats] settings.ini: a limit of deleting is wrong (' + NewCfg.LimitErrors + '): it deletes ' +
       'nothing more, the value before stays until it is fixed.', CLR_WARN);
   WasMarked := Cfg.ClimbRankedMarked;
+  WasShuffled := Cfg.MapVoteShuffle;
   Cfg := NewCfg;
   { the boards of the day, week and month may count otherwise now ([Climb] AutoTier, RankedMaps) }
   Inc(FClimbScoreGen);
@@ -242,6 +244,8 @@ begin
     ClimbRescoreAll;
   ClimbLoadZones;
   TeleApply(False);
+  if (Cfg.MapVoteShuffle = 'off') and (WasShuffled <> 'off') then
+    MapListUnshuffle;
   DB.RebuildRanks;
   if Service <> nil then
     Service.SetMailSettings(MailSettingsOf(Cfg));
@@ -706,7 +710,7 @@ var
   i, Idx, Src, Removed, Kept, Slot, Plan: LongInt;
   Names: TStringArray;
   P: PPlayerProfile;
-  Cutoff: Double;
+  Cutoff, Born: Double;
   What, Msg: AnsiString;
   Fix: TFixPlan;
   Failed: Boolean;
@@ -867,7 +871,9 @@ begin
             CarryPassword(DB.Profiles[Idx]^, DB.Profiles[Src]^);
             DB.EndIdentityChange(Idx);
           end;
+          Born := DB.Profiles[Src]^.RegisterTime;
           DB.MergeProfile(Idx, Src, Cfg.StartingPoints);
+          Identity.AccountMerged(Pending.IntArg, Born);
           What := Format('account #%d was merged into #%d', [Pending.IntArg, Pending.IntArg2]);
         end
         else

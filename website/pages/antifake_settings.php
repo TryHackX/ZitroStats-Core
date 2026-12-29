@@ -35,7 +35,7 @@ function af_page_settings(array $form = []): void
     $shared = af_set_shared_state($servers);
     af_set_card_shared($st, $servers, $shared, ($form['part'] ?? '') === 'shared' ? $form : []);
     af_set_card_server($servers, ($form['part'] ?? '') === 'server' ? $form : []);
-    af_set_card_history($servers);
+    af_set_card_history($servers, $shared);
     af_set_card_readonly($servers);
     af_set_card_servers($servers);
     page_foot();
@@ -292,7 +292,7 @@ function af_set_review_server(array $targets, array $form): void
 
 // ---------------- history, read-only, servers ----------------
 
-function af_set_card_history(array $servers): void
+function af_set_card_history(array $servers, array $shared): void
 {
     $groups = af_set_history(20);
     echo '<section class="card" id="af-history"><h2>' . site_icon('history') . h(t('gs_history')) . '</h2>';
@@ -330,7 +330,8 @@ function af_set_card_history(array $servers): void
                     : '<del>' . h($old !== '' ? af_set_show($name, $old) : '—') . '</del> → <ins>' . h(af_set_show($name, $new)) . '</ins>');
                 // Undo: while the key still reads the new value (one server: its value; shared: the desired state)
                 $sid = (int) $first['server_id'];
-                if (empty($c['forget']) && $old !== '' && count($rows) === 1 && ($kind === 'shared' || (isset($servers[$sid]['keys'][$name]) && $servers[$sid]['keys'][$name]['value'] === strtolower($new)))) {
+                $holds = $kind === 'shared' ? ($shared[$name]['desired']['value'] ?? null) : ($servers[$sid]['keys'][$name]['value'] ?? null);
+                if (empty($c['forget']) && $old !== '' && count($rows) === 1 && $holds !== null && strtolower((string) $holds) === strtolower($new)) {
                     $undo = ['undo' => $name] + ($kind === 'settings' ? ['srv' => $sid] : []) + (($c['old_set'] ?? true) === false ? ['def' => '1'] : ['to' => $old]);
                     $list .= ' <a class="btn small" href="' . h(af_url('afsettings', $undo) . ($kind === 'settings' ? '#af-server' : '#af-shared')) . '">' . site_icon('undo') . h(t('gs_undo')) . '</a>';
                 }

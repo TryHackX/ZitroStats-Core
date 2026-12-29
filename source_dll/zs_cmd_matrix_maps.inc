@@ -135,7 +135,7 @@ begin
   Row(E, Slot, ['', 'All ' + MapCount(n), FormatDurationShort(TTime), Num(TK), Num(TD), KD(TK, TD),
     Num(TW) + '/' + Num(TL), Signed(TP)], PM_MAPS_COLS, CLR_SUBHEADER);
   PageHint(E, Slot, Page, Pages, 'maps');
-  Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+  MatrixKept(E, Slot);
   Remember(E, Slot, QK_PLAYERMAPS, IntToStr(Id) + '|' + IntToStr(MxCode(Sort, Asc)), Page, Pages);
 end;
 
@@ -213,9 +213,24 @@ begin
   Result := Pct(T[S].Picks, Group);
 end;
 
+{ what an order of MXF_WEAPONS by a share or an average needs of a weapon ('' and 0 = nothing) }
+function MapWeaponNeed(Sort: LongInt; out What: AnsiString): LongInt;
+begin
+  What := '';
+  Result := SAMPLE_EVENTS;
+  case Sort of
+    WPS_ACC: begin What := 'shots'; Result := SAMPLE_SHOTS; end;
+    WPS_HS: begin What := 'hits'; Result := SAMPLE_HITS; end;
+    WPS_HITDIST: What := 'measured hits';
+    WPS_HITAIR: What := 'timed hits';
+    WPS_KILLAIR: What := 'timed kills';
+    else Result := 0;
+  end;
+end;
+
 { the sort keys of a weapon of a map for a flag of MXF_WEAPONS; a value that means nothing for the
-  weapon (the accuracy of a knife) comes last either way }
-procedure MapWeaponSortKeys(Row: LongInt; const T: TMapWeapon; Sort: LongInt; Asc: Boolean);
+  weapon (the accuracy of a knife) or is made of less than Need comes last either way }
+procedure MapWeaponSortKeys(Row: LongInt; const T: TMapWeapon; Sort: LongInt; Asc: Boolean; Need: Double);
 var
   Wep: LongInt;
   Shots: Int64;
@@ -236,12 +251,12 @@ begin
     WPS_ACC:
       begin
         V := SafeDivD(T.Hits * 100.0, Shots);
-        Defined := CountsForAccuracy(Wep) and (Shots > 0);
+        Defined := CountsForAccuracy(Wep) and (Shots > 0) and (Shots >= Need);
       end;
     WPS_HS:
       begin
         V := SafeDivD(T.Headshots * 100.0, T.Hits);
-        Defined := (ZoneClassifiableStyle(Wep) or (T.Headshots > 0)) and (T.Hits > 0);
+        Defined := (ZoneClassifiableStyle(Wep) or (T.Headshots > 0)) and (T.Hits > 0) and (T.Hits >= Need);
       end;
     WPS_DMG: V := T.Damage;
     WPS_TIME: V := T.Time;
@@ -249,7 +264,7 @@ begin
     WPS_HITDIST:
       begin
         V := SafeDivD(T.HitDistSum, T.HitDistCount);
-        Defined := T.HitDistCount > 0;
+        Defined := (T.HitDistCount > 0) and (T.HitDistCount >= Need);
       end;
     WPS_LONGHIT:
       begin
@@ -259,23 +274,19 @@ begin
     WPS_HITAIR:
       begin
         V := SafeDivD(T.HitAirTicks, T.HitAirCount);
-        Defined := T.HitAirCount > 0;
+        Defined := (T.HitAirCount > 0) and (T.HitAirCount >= Need);
       end;
     WPS_KILLAIR:
       begin
         V := SafeDivD(T.KillAirTicks, T.KillAirCount);
-        Defined := T.KillAirCount > 0;
+        Defined := (T.KillAirCount > 0) and (T.KillAirCount >= Need);
       end;
     else V := T.Kills;
   end;
   if Defined then
     SetSortKeys(Row, V, T.Kills, T.Damage, Asc)
   else
-  begin
-    SortKeys[Row * 2] := -MaxDouble;
-    SortKeys[Row * 2 + 1] := 0;
-    SortTie[Row] := 0;
-  end;
+    FewSortKeys(Row, T.Kills, Asc);
 end;
 
 { !mapweapstats [map] [flag] [pg]: every weapon used on a map in the table of !serverweapons - the
@@ -295,6 +306,8 @@ var
   Cells: TStringArray;
   X: TMapWeapon;
   Any: Boolean;
+  Need: LongInt;
+  NeedWhat: AnsiString;
 begin
   MI := E.DB.FindMap(MapName, False);
   if MI < 0 then
@@ -334,8 +347,9 @@ begin
   if Records > 0 then
     MatrixOldNote(E, Slot);
   PrepareSort(n, 2);
+  Need := MapWeaponNeed(Sort, NeedWhat);
   for k := 0 to n - 1 do
-    MapWeaponSortKeys(k, T[Shown[k]], Sort, Asc);
+    MapWeaponSortKeys(k, T[Shown[k]], Sort, Asc, SampleNeed(E, Need));
   Rows := OrderedRows(n);
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Pages := PageCount(n, PerPage);
@@ -393,7 +407,9 @@ begin
   if not E.Cfg.MatrixEnabled and (Records = 0) then
     Out(E, Slot, 'Per-map player data is not recorded on this server ([Matrix] Enabled = 0).', CLR_WARN)
   else
-    Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+    MatrixKept(E, Slot);
+  if Need > 0 then
+    FewNote(E, Slot, Need, NeedWhat);
   PageHint(E, Slot, Page, Pages, 'weapons');
   Out(E, Slot, 'One weapon here: !mapwep <weapon> [map]   other orders: !mapweapstats help', CLR_HINT);
   Remember(E, Slot, QK_MAPWEAPONS, IntToStr(MxCode(Sort, Asc)) + '|' + M^.MapName, Page, Pages);
@@ -573,7 +589,7 @@ begin
   if M <> @E.DB.Maps[MI] then
     Out(E, Slot, 'The map''s own counters add those of the other servers of the database (SharedMaps).', CLR_HINT);
   if Records > 0 then
-    Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+    MatrixKept(E, Slot);
   Out(E, Slot, Format('The whole server: !serverwep %s   every weapon here: !mapweapstats %s',
     [LowerCase(SlotShortName(S)), Copy(M^.MapName, 1, 32)]), CLR_HINT);
 end;

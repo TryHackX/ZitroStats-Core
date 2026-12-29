@@ -44,7 +44,10 @@ function social_lock_me(array $viewer): array
 {
     if (!player_private_transport()) throw new CommunityRefusal(403, t('soc_https'));
     $m = community_lock_member($viewer);
-    if ((int) ($m['social_pid'] ?? 0) <= 0) {
+    // chosen once, and again when that profile is not the member's any more (an account of the game unlinked, merged)
+    $shown = [(int) ($m['social_sid'] ?? 0), (int) ($m['social_pid'] ?? 0)];
+    $mine = array_filter($viewer['profiles'], static fn(array $p): bool => [(int) $p['server_id'], (int) $p['profile_id']] === $shown);
+    if ($shown[1] <= 0 || !$mine) {
         [$sid, $pid] = community_home($viewer);
         if ($pid > 0) {
             q('UPDATE zs_web_members SET social_sid=?, social_pid=? WHERE id=?', [$sid, $pid, (int) $m['id']]);
@@ -459,6 +462,23 @@ function social_signed(): bool
     return community_viewer() !== null || is_admin();
 }
 
+// Who is signed in, as the scripts compare it with the page they are on: a short mark of the account, 'admin' for an
+// admin without one, '' for nobody
+function social_me_key(): string
+{
+    $viewer = community_viewer();
+    return $viewer !== null ? substr(hash('sha256', 'me|' . $viewer['owner']), 0, 16) : (is_admin() ? 'admin' : '');
+}
+
+// The answer to a script whose form holds another token than the session: [status, fields]. Nobody is signed in any more
+// (the session ended), or somebody is: then the token of now goes with who that is, and the script sends the form once
+// more when it is the same person (assets/social.js send).
+function social_token_refusal(): array
+{
+    $me = social_me_key();
+    return $me === '' ? [401, ['error'=>t('soc_expired')]] : [403, ['error'=>t('form_expired'), 'csrf'=>csrf_token(), 'me'=>$me]];
+}
+
 // What the scripts need of the texts of players: the words, the addresses they ask and the period of the pulse
 // (lib/layout.php prints it in a <script type="application/json">). A guest only reads: the few words of app.js (ZsTalk).
 function social_script_data(): array
@@ -469,7 +489,7 @@ function social_script_data(): array
         'rt_link_addr', 'rt_link_ok', 'rt_link_bad', 'rt_loading', 'rt_preview_empty', 'rt_emoji_search', 'rt_emoji_none',
         'rt_emoji_recent_none', 'rt_emoji_results', 'rt_emoji_tone', 'rt_emoji_close', 'rt_emoji_hold', 'rt_emoji_variants', 'rt_hints',
         'cmt_reply_ph', 'cmt_send_reply', 'cmt_save', 'cmt_edit_reason', 'nt_unread', 'mod_open_count', 'panel_open_count',
-        'pm_unread', 'pm_seen', 'pm_new_below', 'pm_undo_n', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
+        'pm_unread', 'pm_seen', 'pm_new_below', 'pm_undo', 'pm_undo_n', 'soc_out', 'soc_other', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
         'snd_test_unsupported', 'snd_test_missing',
         'crep_title_comment', 'crep_title_message', 'crep_why', 'crep_text', 'crep_text_ph', 'crep_seen_comment', 'crep_seen_message', 'crep_send', 'crep_pick',
         'crep_say_why');
@@ -480,7 +500,7 @@ function social_script_data(): array
     foreach ($keys as $k) $words[$k] = t($k);
     $signed = community_viewer() !== null;
     // sounds, the member's sounds resolved (lib/sounds.php; null: none)
-    return ['lang'=>lang(), 'talk'=>url(['p'=>'talk']), 'signed'=>$signed, 'live'=>$signed ? (int) community_set('live_seconds') : 0,
+    return ['lang'=>lang(), 'talk'=>url(['p'=>'talk']), 'signed'=>$signed, 'me'=>social_me_key(), 'live'=>$signed ? (int) community_set('live_seconds') : 0,
         'emoji'=>['en'=>asset('emoji/emoji-en.json'), 'pl'=>asset('emoji/emoji-pl.json')], 'w'=>$words,
         'sounds'=>$signed ? sound_client_config() : null];
 }

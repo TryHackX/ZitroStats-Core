@@ -185,10 +185,16 @@ function page_maplist(): void
     // only the maps with published teleports or launch pads (lib/tele.php)
     $teleOn = tele_ready();
     $tele = $teleOn && get_str('tele',1)==='1' ? '1' : '';
-    $params = ['p'=>'maplist','q'=>$q,'order'=>order_param($order),'tele'=>$tele];
+    // only the maps nobody has finished yet, on the climb servers shown
+    $taken = climb_taken_maps(array_keys($servers));
+    $free = $taken && get_str('free',1)==='1' ? '1' : '';
+    $params = ['p'=>'maplist','q'=>$q,'order'=>order_param($order),'tele'=>$tele,'free'=>$free];
+    $chips = ($taken ? '<a class="chip'.($free!==''?' on':'').'" href="'.h(url(array_replace($params,['free'=>$free===''?'1':'']))).'" aria-pressed="'.($free!==''?'true':'false')
+            .'" title="'.h(t('maps_free_hint')).'">'.site_icon('flag').' '.h(t('maps_free')).'</a>' : '')
+        .($teleOn ? tele_filter_chip(array_replace($params,['tele'=>$tele===''?'1':'']),$tele!=='') : '');
     // the search of the other lists (lib/list_search.php), not a narrower one of its own
-    echo '<div class="toolbar">'.list_search('maplist',$q,t('find_map'),['order'=>$params['order'],'tele'=>$tele])
-        .($teleOn ? '<div class="filters">'.tele_filter_chip(['p'=>'maplist','q'=>$q,'order'=>$params['order'],'tele'=>$tele===''?'1':''],$tele!=='').'</div>' : '').'</div>';
+    echo '<div class="toolbar">'.list_search('maplist',$q,t('find_map'),['order'=>$params['order'],'tele'=>$tele,'free'=>$free])
+        .($chips!=='' ? '<div class="filters">'.$chips.'</div>' : '').'</div>';
     foreach ($servers as $id=>$server) {
         $catalog=rotation_catalog((int)$id);
         // the server's rotation: its size and the downloads of all of it, and the admin's way to its management
@@ -203,6 +209,7 @@ function page_maplist(): void
         echo '</section>';
     }
     $records = array_values(ordered_records(rotation_rows($servers,$q,isset($order['rating'])),$order,$columns));
+    if ($free!=='') $records = array_values(array_filter($records,static fn($v)=>isset($taken[$v['id']]) && !isset($taken[$v['id']][mb_strtolower($v['name'],'UTF-8')])));
     $teleMaps = [];
     if ($teleOn) {
         $all = [];
@@ -475,7 +482,8 @@ function rotation_admin(bool $submissions=false): void
         echo '<p class="note">'.h($labels[$reload['status']]??'').'</p>';
     }
     $fields=csrf_field().'<input type="hidden" name="revision" value="'.h($catalog['revision']).'">';
-    echo '<div class="rotation-admin"><div class="rotation-column"><section class="card"><h2>'.site_icon('maps').h(rot_label('Rotation order','Kolejność map')).' <small class="dim">'.count($catalog['rows']).'</small></h2><form class="rotation-editor" method="post">'.$fields
+    echo '<div class="rotation-admin"><div class="rotation-column"><section class="card"><h2>'.site_icon('maps').h(rot_label('Rotation order','Kolejność map')).' <small class="dim">'.count($catalog['rows']).'</small></h2>'
+        .rotation_order_note($sid).'<form class="rotation-editor" method="post">'.$fields
         .'<label>'.h(rot_label('One installed map per line','Jedna zainstalowana mapa na wiersz')).'<textarea rows="11" name="names" spellcheck="false" required>'.h($typed ?? implode("\n",array_column($catalog['rows'],'name'))).'</textarea></label>'
         .'<input type="hidden" name="was" value="'.h(implode("\n",array_column($catalog['rows'],'name'))).'"><button class="primary" name="action" value="replace">'.site_icon('save').h(rot_label('Save and reload','Zapisz i wczytaj')).'</button></form>'
         .'<form method="post" class="rotation-add">'.$fields.'<label>'.h(rot_label('Installed map','Zainstalowana mapa')).'<input required name="name" maxlength="120" placeholder="'.h(t('find_map')).'" list="installed-maps"></label><datalist id="installed-maps">';
@@ -530,6 +538,21 @@ function rotation_admin(bool $submissions=false): void
     echo '<small class="dim">CAPTCHA · '.h($verification).' · <a href="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'security'])).'">'
         .h(rot_label('Configure verification','Ustawienia weryfikacji')).'</a></small><button class="primary" name="action" value="policy">'.site_icon('save').h(rot_label('Save upload policy','Zapisz zasady wysyłania')).'</button></form></section></div></div>';
     page_foot();
+}
+
+// How the game goes through this list ([MapVote] ShuffleMapList of its settings.ini), with the way to the setting;
+// '' for a game that did not send it (a library before 7.24.0).
+function rotation_order_note(int $sid): string
+{
+    $hours=(int)game_setting_value($sid,'MapVote.ShuffleHours');
+    $words=[
+        'off'=>rot_label('The game plays the maps in this order.','Gra puszcza mapy w tej kolejności.'),
+        'start'=>rot_label('The game plays the maps in a random order: a new one at every start of the server.','Gra puszcza mapy w losowej kolejności, nowej przy każdym starcie serwera.'),
+        'hours'=>sprintf(rot_label('The game plays the maps in a random order: a new one at every start of the server and every %d h.','Gra puszcza mapy w losowej kolejności, nowej przy każdym starcie serwera i co %d godz.'),$hours),
+        'round'=>rot_label('The game plays the maps in a random order: a new one at every start of the server and after every round of the list.','Gra puszcza mapy w losowej kolejności, nowej przy każdym starcie serwera i po każdej całej rundzie listy.'),
+    ][(string)game_setting_value($sid,'MapVote.ShuffleMapList')]??'';
+    return $words==='' ? '' : '<p class="small dim rotation-order">'.h($words).' <a href="'.h(url(['p'=>'admin','a'=>'gamesettings','s'=>$sid]).'#gs-mapvote-shufflemaplist').'">'
+        .h(rot_label('Change','Zmień')).'</a></p>';
 }
 
 // the names of a list typed by hand, one a line

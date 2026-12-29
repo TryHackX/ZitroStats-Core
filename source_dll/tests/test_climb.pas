@@ -6211,9 +6211,22 @@ begin
       and (A^.BestRun=k+2) and (A^.BestTicks=2001) and (A^.ApprovedTicks=0)
       and (A^.Status=CLIMB_PENDING) and (Engine.DB.Climb.Run(k+2)^.Status=CLIMB_PENDING)
       and (Engine.DB.Climb.Run(k)^.Status=CLIMB_SUPERSEDED) and (A^.Finishes=3));
+    { 7.24.0: the season of this run ends before the decision. It counts there, in the archive, and not in the season
+      that runs now }
+    SetLength(Engine.DB.Seasons,Length(Engine.DB.Seasons)+1);
+    SeasonArchive:=Default(TSeasonArchive);
+    SeasonArchive.Id:=Engine.DB.Server.SeasonId;
+    SeasonArchive.StartDate:=Engine.DB.Climb.Run(k+2)^.Date-1/86400;
+    SeasonArchive.EndDate:=Engine.DB.Climb.Run(k+2)^.Date+1/86400;
+    Engine.DB.Seasons[High(Engine.DB.Seasons)]:=SeasonArchive;
+    Engine.DB.Server.SeasonId:=503; Engine.DB.Server.SeasonStart:=SeasonArchive.EndDate;
     Check('lines: explicit approval counts the replacement',
       (Pos('ok:',Engine.ClimbWebDecision(k+2,'approve','QA','','',''))=1)
       and (A^.ApprovedTicks=2001) and (A^.Status=CLIMB_APPROVED));
+    SeasonArchive:=Engine.DB.Seasons[High(Engine.DB.Seasons)];
+    Check('a run approved after the end of its season counts in that season',
+      (Length(SeasonArchive.Climb)=1) and (SeasonArchive.Climb[0].Id=A^.AccountId) and (SeasonResults(A^.AccountId)=0));
+    SetLength(Engine.DB.Seasons,Length(Engine.DB.Seasons)-1);
     Check('lines: recheck preserves an explicit approval',
       Pos('refused:',Engine.ClimbWebDecision(k+2,'recheck','QA','','',''))=1);
   finally LeaveCriticalSection(Engine.StateLock) end;

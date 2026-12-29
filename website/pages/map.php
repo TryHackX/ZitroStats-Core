@@ -169,7 +169,8 @@ function page_map(): void
             array_merge($args, [$off, $per]));
     }
     if (!$times) {
-        echo '<p class="dim">' . h(t($find !== '' ? 'search_none' : 'nobody_finished')) . '</p></section>';
+        $free = $find === '' ? map_free_note($sid, $map) : '';
+        echo ($free !== '' ? $free : '<p class="dim">' . h(t($find !== '' ? 'search_none' : 'nobody_finished')) . '</p>') . '</section>';
         map_page_foot($map);
         return;
     }
@@ -508,7 +509,7 @@ function map_file_page(int $sid, array $src): void
         $links = map_preview_link($map, $sid, site_icon('review') . ' ' . h(rot_label('Enlarge map', 'Powiększ mapę')), null, true, false) . $links;
     }
     map_overview($map, h($map), $tiles, $viewer, t('the_map'), $links . ($viewer !== '' ? tele_map_button($sid, $map) : ''));
-    echo '<p class="dim map-file-note">' . site_icon('chart') . ' ' . h(t('map_no_stats')) . '</p>';
+    echo '<p class="dim map-file-note">' . site_icon('chart') . ' ' . h(t('map_no_stats')) . '</p>' . ($src['listed'] ? map_free_note($sid, $map) : '');
     if ($d !== null) {
         echo map_tech_details($d, $has, ['name' => $file !== null ? basename($file) : $map . '.pms', 'date' => $file !== null ? (int) @filemtime($file) : 0]);
     }

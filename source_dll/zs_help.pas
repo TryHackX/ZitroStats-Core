@@ -299,6 +299,8 @@ begin
   AlsoIn([ctTop]);
   Cmd(ctMap, '!mapday [vote]', 'the map of the day and its best times; vote = vote for it', [cnClimb], 'today dzis',
     'daymap');
+  Cmd(ctMap, '!mapweek [vote]', 'the map of the week and its best times; vote = vote for it', [cnClimb], 'week tydzien',
+    'weekmap');
   Cmd(ctMap, '!cmaps [pg]', 'every climb map: difficulty, record and your place', [cnClimb]);
   Cmd(ctMap, '!unbeaten [pg]', 'the maps nobody has finished yet', [cnClimb], 'uncapped');
   Cmd(ctMap, '!rankedmaps [pg]', 'the maps that give points, with their difficulty', [cnClimb, cnMaps], 'punkty',

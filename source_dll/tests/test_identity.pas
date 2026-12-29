@@ -446,6 +446,13 @@ begin
     Conn.Exec('UPDATE zs_account_policy SET server_admin_reset=1 WHERE id=1');
     Check('default admin unregister removes global password',Id.AdminUnregister(Id.ProfileIndex(1)));
     Id:=First; DB:=FirstDB; Cmd(1,'/account'); Check('first server sees unregister',not IsRegistered(Prof(1)^));
+    { 7.24.0: a registered account of the network leaves its password to nobody who plays on the same computer }
+    Id.Leave(1); Id.Join(2,'Owner','','shared-pc','192.0.2.50',True); Advance(9);
+    Cmd(2,'/register Ownerpass8 Ownerpass8'); RunJobs; Check('registered on the shared computer',IsRegistered(Prof(2)^));
+    Id.Leave(2);
+    Id:=Second; DB:=SecondDB; Id.Leave(1); Id.Join(3,'Guest','','shared-pc','198.51.100.7',True); Advance(9);
+    Check('a guest on that computer, on the other server: no password of somebody else',
+      (Id.Slots[3].ProfileId>0) and (Id.Slots[3].Locked or not IsRegistered(Prof(3)^)));
   finally
     Conn.Free; First.Free; Second.Free; FirstDB.Free; SecondDB.Free; Id:=nil; DB:=nil;
   end;
@@ -1130,6 +1137,51 @@ begin
   Advance(16 * 60);
   Check('an old code', (Length(Code) = 12) and (Id.WebVerifyEmail(Live, Code) = 'expired') and
     (ById(Live)^.EmailCodeHash = '') and (ById(Live)^.Email = 'iga.three@example.com'));
+  Id.Leave(32);
+
+  { 7.24.0: a friend logs in to an account of his own on the computer of a player without a password: that player's
+    account stays, the game names it, and "/login #id" goes back to it without a password - never to one that has one }
+  Id.Leave(30);
+  Id.Leave(31);
+  Id.Join(30, 'Olga', '', 'HW-O', '9.9.1.1', True);
+  Advance(9);
+  GhostId := Id.Slots[30].ProfileId;
+  Prof(30)^.Kills := 5;
+  Id.Leave(30);
+  Id.Join(31, 'Piotr', '', 'HW-P', '9.9.2.2', True);
+  Advance(9);
+  Live := Id.Slots[31].ProfileId;
+  Cmd(31, '/register piotrpw11 piotrpw11');
+  RunJobs;
+  Id.Leave(31);
+  Advance(3600);
+  Id.Join(30, 'Piotr', '', 'HW-O', '9.9.1.1', True);
+  Advance(9);
+  Cmd(30, Format('/login #%d piotrpw11', [Live]));
+  RunJobs;
+  Check('a friend logs in on the computer of a player', (Id.Slots[30].ProfileId = Live) and not Id.Slots[30].Locked);
+  Check('the account of that player stays as it was', (ById(GhostId) <> nil) and (ById(GhostId)^.Kills = 5) and (ById(Live)^.Kills = 0));
+  Id.Leave(30);
+  Advance(3600);
+  Host.Messages.Clear;
+  Id.Join(30, 'Olga', '', 'HW-O', '9.9.1.1', True);
+  Advance(9);
+  if Id.Slots[30].ProfileId <> GhostId then
+  begin
+    Check('the game names the account without a password', Said(30, Format('/login #%d', [GhostId])));
+    Cmd(30, Format('/login #%d', [GhostId]));
+    RunJobs;
+  end;
+  Check('back on the own account without a password', (Id.Slots[30].ProfileId = GhostId) and not Id.Slots[30].Locked);
+  Advance(3);
+  Cmd(30, Format('/login #%d', [Live]));
+  RunJobs;
+  Check('the number of an account with a password opens nothing', Id.Slots[30].ProfileId = GhostId);
+  Id.Leave(30);
+  { a copy of the hardware ID of a registered player, from another network: his account stays closed }
+  Id.Join(32, 'Copy', '', 'HW-P', '7.7.1.1', True);
+  Advance(9);
+  Check('a copied hardware ID opens no account with a password', (Id.Slots[32].ProfileId <> Live) or Id.Slots[32].Locked);
   Id.Leave(32);
 
   Id.Free; DB.Free;

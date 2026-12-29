@@ -15,7 +15,8 @@ declare(strict_types=1);
 //   one conversation older than what was deleted in the other may hide with it; nothing deleted comes back), stays
 //   archived only when both were, and its trash time is the later one;
 // - reports: the new member's own report of a thing stays (a unique key: one open report of a thing a member),
-//   the author and the earlier sender of a reported message follow, a report of oneself goes.
+//   the author and the earlier sender of a reported message follow, a report of oneself goes;
+// - the warnings of the moderation follow the person, the notes of invitations lead to the new member.
 
 function social_merge_members(int $old, int $new): void
 {
@@ -25,6 +26,10 @@ function social_merge_members(int $old, int $new): void
     social_merge_friends($old, $new);
     social_merge_threads($old, $new);
     social_merge_reports($old, $new);
+    member_rekey_soft('zs_web_moderation_log', "UPDATE zs_web_moderation_log SET subject_id=? WHERE subject_id=? AND action='warn'", [$new, $old]);
+    if (has_table('zs_web_notifications')) {
+        q("UPDATE zs_web_notifications SET detail=? WHERE kind IN ('fr_request', 'fr_accepted') AND detail=?", [(string) $new, (string) $old]);
+    }
     // the profiles of the game the old member had (lib/member_profiles.php): the new one's (one row a profile); a grant
     // not given yet does not stop the merge (the next visit of the member writes them)
     if (member_profiles_ready()) {

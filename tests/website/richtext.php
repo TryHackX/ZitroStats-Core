@@ -31,7 +31,7 @@ $html = static fn(string $text, string $format, bool $plain = false): string => 
 // ---- only the renderer's own tags and attributes, every tag written strictly
 const ALLOWED_TAGS = ['div', 'p', 'br', 'strong', 'em', 'u', 's', 'sub', 'sup', 'span', 'mark', 'blockquote', 'cite', 'details', 'summary',
     'ul', 'ol', 'li', 'table', 'tr', 'th', 'td', 'a', 'code', 'pre', 'hr', 'h4', 'h5', 'h6', 'kbd'];
-const ALLOWED_ATTRS = ['class', 'href', 'rel', 'target', 'data-external', 'data-member', 'dir'];
+const ALLOWED_ATTRS = ['class', 'href', 'rel', 'target', 'data-external', 'data-member', 'dir', 'start'];
 function safe_html(string $out, string $what): void
 {
     check(!preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $out), $what . ': a control character in the HTML');
@@ -221,5 +221,18 @@ foreach (['[b]', '[quote=', '**a', '```', '[url=https://a.com/', 'https://a.com/
         rt_html($evil, $f, false, $names);
         check(microtime(true) - $t < 2.0, sprintf('100 KB of %s (%s) in %.2f s', json_encode($piece), $f, microtime(true) - $t));
     }
+}
+
+// ---- 7.24.0: what a player types reads as it was meant
+foreach ([
+    ['```gg```', '<pre class="rt-code"><code>gg</code></pre>'],
+    ["```js\nlet a;\n```", '<pre class="rt-code"><code>let a;</code></pre>'],
+    ['\\`foo\\`', '<p>`foo`</p>'],
+    ["2. two\n3. three", '<ol class="rt-list rt-list-num" start="2"><li>two</li><li>three</li></ol>'],
+] as [$typed, $want]) same($want, $html($typed, 'markdown'), 'markdown: ' . json_encode($typed));
+same('<p><span class="rt-c-red">one</span></p><p><span class="rt-c-red">two</span></p>', $html("[color=red]one\n\ntwo[/color]", 'bbcode'), 'a colour goes on after a blank line');
+foreach (['markdown', 'bbcode'] as $f) {
+    check(str_contains($html('see https://en.wikipedia.org/wiki/Soldat_(game) there', $f), 'href="https://en.wikipedia.org/wiki/Soldat_(game)"'), $f . ': the brackets of an address belong to it');
+    check(str_contains($html('(https://a.com/x)', $f), 'href="https://a.com/x"'), $f . ': the bracket around an address does not');
 }
 echo "Rich text OK\n";

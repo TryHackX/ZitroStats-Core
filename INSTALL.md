@@ -1,4 +1,4 @@
-# ZitroStats 7.23.0 installation and upgrade guide
+# ZitroStats 7.24.0 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -318,13 +318,22 @@ Go through every row that names a version newer than the one you have now.
 | 7.19.0 | Set `session.gc_maxlifetime = 86400` in `php.ini`. The unit of the monitor needs `TimeoutStartSec=240`. With `mysql-primary` make a new `/zs_backup`: older ones may lack what changed while they were written. |
 | 7.20.0 | Add `--no-archive` to the units of the map rotation when the website sees the folder of the game. The menu is shorter and some pages have new names: the notes of 7.20.0 on the releases page list them. With AntiFake on the games but no AntiFake panel put `'privacy_antifake' => true` into `config.php`. |
 | 7.21.0 | On Linux only the account of the game reads the files of the statistics: check that your backup program runs under it or as root. Two running servers with one `ServerID` are refused with `mysql` too. With AntiFake in the panel run `install.py antifake` before you replace the files of the website: without the new column the worker stops and says so. Its first pass reads every account again (about 20 seconds for 5000), and logins and averages in the panel change with it. |
-| 7.23.0 | The maps list is shuffled by default now, at the start and again after every round: a server whose maps must keep the order of `mapslist.txt` needs the line `ShuffleMapList = 0`. The empty server no longer changes to a map of its own: delete the lines `WelcomeMaps` and `WelcomeAfterMinutes` when your `settings.ini` has them. |
+| 7.23.0 | The maps list is shuffled by default now: a server whose maps must keep the order of `mapslist.txt` needs the line `ShuffleMapList = off`. The empty server no longer changes to a map of its own: delete the lines `WelcomeMaps` and `WelcomeAfterMinutes` when your `settings.ini` has them. |
+| 7.24.0 | A new random order comes at every start of the server and every 24 hours (`ShuffleMapList = hours`, `ShuffleHours = 24`). For another one after every round of the list, as in 7.23.0, set `ShuffleMapList = round`. The old values `0` and `1` read as `off` and `hours`. The website needs two rights more: do step 4 before step 5. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 
 ### Updating just the website
 
-The new files go into a new folder, yours are added, then the folders change places. On Linux, in the folder of the release:
+The installer replaces the files in place. On Linux, in the folder of the release:
+
+~~~sh
+sudo python3 install.py upgrade-web /var/www/soldatstats
+~~~
+
+`config.php`, `admins.php`, `data/`, pictures of your own and the port of the archive server stay. The old files go to a folder beside the website, whose name it prints: that is the way back. At the end it names the services to restart. On Windows: `py -3 install.py upgrade-web "C:\wamp64\www\soldatstats"`.
+
+By hand, the new files go into a new folder, yours are added, then the folders change places:
 
 ~~~sh
 sudo cp -r website /var/www/soldatstats-new
@@ -339,7 +348,7 @@ sudo mv /var/www/soldatstats-new /var/www/soldatstats
 - Restart the services that run code of the website (`zitrostats-mail`, `zitrostats-antifake`, `zitrostats-pack`) and reload PHP-FPM.
 - The bottom of every page shows the version. The old folder is the way back: delete it when all is well.
 
-On Windows do the same in the Explorer, with the web server stopped. `install.py web` is only for a new website: it refuses a folder that exists.
+`install.py web` is only for a new website: it refuses a folder that exists.
 
 A release without changes in the game says so in its notes; then these steps and step 4 of the upgrade are enough.
 

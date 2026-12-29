@@ -132,7 +132,8 @@ type
     List: TStringArray;
     ListOrder: TIntArray;          { the indexes sorted by name, for FindInList }
     ListCurrent: LongInt;          { Game.MapsList.CurrentMapId }
-    RoundSerial: LongInt;          { the map (FMapSerial) on which the list was shuffled for its next round }
+    RoundSerial: LongInt;          { the map (FMapSerial) on which the list was shuffled last }
+    ShuffleMs: Int64;              { GetTickCount64 at the last random order, 0 = none since the library started }
     ListKnown: Boolean;
     ListReason: LongInt;
     ListTick: LongInt;

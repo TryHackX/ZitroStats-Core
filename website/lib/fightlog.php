@@ -248,7 +248,7 @@ function fl_map_sum_card(array $s): string
 // ---------------- accounts, names and privacy ----------------
 
 // The operations on accounts of a server that still cover a fight of the table (upto_fight >= its oldest fight), once
-// a request, the oldest first, by account: ['one' => [account => [[first, last, upto, new, hide], ...]], 'range' =>
+// a request, the oldest first, by account: ['one' => [account => [[first, last, upto, new, hide, done], ...]], 'range' =>
 // the rows of more than one account, 'hide' => every row of a name removed on request (few; read whole), 'more' =>
 // the list stops at FL_OPS_MAX rows: a search that finds nothing in it is no answer]
 function fl_account_ops(int $sid): array
@@ -258,12 +258,12 @@ function fl_account_ops(int $sid): array
         $ops = ['one' => [], 'range' => [], 'hide' => [], 'more' => false];
         $from = (int) (fl_state($sid)['oldest_id'] ?? 0);
         $n = 0;
-        foreach (rows('SELECT first_id, last_id, upto_fight, new_id, hide_name FROM zs_fight_accounts WHERE server_id = ? AND upto_fight >= ? ORDER BY upto_fight, first_id LIMIT ' . (FL_OPS_MAX + 1), [$sid, $from]) as $r) {
+        foreach (rows('SELECT first_id, last_id, upto_fight, new_id, hide_name, done FROM zs_fight_accounts WHERE server_id = ? AND upto_fight >= ? ORDER BY upto_fight, first_id LIMIT ' . (FL_OPS_MAX + 1), [$sid, $from]) as $r) {
             if (++$n > FL_OPS_MAX) {
                 $ops['more'] = true;
                 break;
             }
-            $op = [(int) $r['first_id'], (int) $r['last_id'], (int) $r['upto_fight'], (int) $r['new_id'], (int) $r['hide_name'] === 1];
+            $op = [(int) $r['first_id'], (int) $r['last_id'], (int) $r['upto_fight'], (int) $r['new_id'], (int) $r['hide_name'] === 1, (int) $r['done'] === 1];
             if ($op[0] === $op[1]) $ops['one'][$op[0]][] = $op;
             else $ops['range'][] = $op;
         }
@@ -286,8 +286,10 @@ function fl_account_ops(int $sid): array
 // reset), 'gone' (detached by a reset: the stored name, no link), 'removed' (the name removed on request: "deleted
 // player"), 'unresolved' (the chain is longer than FL_CHAIN or the list of operations stops short: no link). A row
 // that removed the name wins over any other row of the same fights; else the first row: first_id <= A <= last_id
-// and upto_fight >= the fight, the next ones after the one followed.
-function fl_resolve(int $sid, int $account, int $fight): array
+// and upto_fight >= the fight, the next ones after the one followed. $column: the account stands in victim_id or
+// killer_id, where the library has written the finished operations (done) already; the fight's detail keeps the
+// accounts as they were.
+function fl_resolve(int $sid, int $account, int $fight, bool $column = false): array
 {
     if ($account <= 0) return [0, 'none'];
     $ops = fl_account_ops($sid);
@@ -298,14 +300,14 @@ function fl_resolve(int $sid, int $account, int $fight): array
         }
         $hit = null;
         foreach ($ops['one'][$account] ?? [] as $op) {
-            if ($op[2] > $after) {
+            if ($op[2] > $after && !($column && $op[5])) {
                 $hit = $op;
                 break;
             }
         }
         foreach ($ops['range'] as $op) {
             if ($hit !== null && $op[2] >= $hit[2]) break;
-            if ($op[2] > $after && $op[0] <= $account && $account <= $op[1]) {
+            if ($op[2] > $after && $op[0] <= $account && $account <= $op[1] && !($column && $op[5])) {
                 $hit = $op;
                 break;
             }
@@ -378,7 +380,7 @@ function fl_people_of_rows(int $sid, array $rows): array
     $ids = [];
     foreach ($rows as $i => $r) {
         $f = (int) $r['fight_id'];
-        $resolved[$i] = [fl_resolve($sid, (int) $r['victim_id'], $f), fl_resolve($sid, (int) $r['killer_id'], $f)];
+        $resolved[$i] = [fl_resolve($sid, (int) $r['victim_id'], $f, true), fl_resolve($sid, (int) $r['killer_id'], $f, true)];
         $ids[] = $resolved[$i][0][0];
         $ids[] = $resolved[$i][1][0];
     }
@@ -517,7 +519,7 @@ function fl_card_choices(int $sid, int $id, string $tab): array
     foreach (rows("SELECT fight_id, $other AS o, $name AS n, weapon FROM zs_fights WHERE server_id = ? AND $self = ? ORDER BY fight_id DESC LIMIT " . FL_CHOICES, [$sid, $id]) as $r) {
         $w = (int) $r['weapon'];
         if ($w >= 0) $weapons[$w] = true;
-        [$o, $how] = fl_resolve($sid, (int) $r['o'], (int) $r['fight_id']);
+        [$o, $how] = fl_resolve($sid, (int) $r['o'], (int) $r['fight_id'], true);
         if ($how !== 'ok' || $o <= 0 || $o === $id) continue;
         $count[$o] = ($count[$o] ?? 0) + 1;
         if (!isset($names[$o]) && (string) $r['n'] !== '') $names[$o] = (string) $r['n'];
@@ -549,8 +551,8 @@ function fl_fight(int $sid, int $fight): ?array
         $resolved[$i] = fl_resolve($sid, (int) $p['account'], $fight);
         $ids[] = $resolved[$i][0];
     }
-    $v = fl_resolve($sid, (int) $r['victim_id'], $fight);
-    $k = fl_resolve($sid, (int) $r['killer_id'], $fight);
+    $v = fl_resolve($sid, (int) $r['victim_id'], $fight, true);
+    $k = fl_resolve($sid, (int) $r['killer_id'], $fight, true);
     $states = fl_account_states($sid, array_merge($ids, [$v[0], $k[0]]));
     $people = [];
     foreach ($d['players'] ?? [] as $i => $p) {

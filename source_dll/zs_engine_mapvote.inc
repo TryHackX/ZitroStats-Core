@@ -13,6 +13,10 @@
   counts VoteStarts on the map it started on, and VotesPassed there and VotedIn on the map it chose
   when it passes. }
 
+const
+  { the maps list in a random order: this .txt in the server's folder }
+  RANDOM_LIST = 'mapslist_random';
+
 { "Also matching: a, b, c (+4 more)." - the other maps of the same kind of match, '' for none }
 function MapOthersText(const Names: TStringArray; const S: TMapSearch): AnsiString;
 var
@@ -282,7 +286,7 @@ begin
   ConfirmRotation;
   if E.I[2] <> MAPLIST_START then
   begin
-    MapListRound;
+    MapListAgain(E.I[2] = MAPLIST_MAPCHANGE);
     Exit;
   end;
   { the script started: in the middle of a map, which no vote has to wait for; the vote of the
@@ -306,27 +310,108 @@ begin
     NotifyAdmins(Line, CLR_GOOD);
   end;
   FScriptKept := False;
-  { [MapVote] ShuffleMapList: every start of the script (the server's start, /recompile) the list goes in
-    a random order; the list main.pas sends back after loading it is no start, so it stays }
-  if Cfg.MapVoteShuffle then
+  { [MapVote] ShuffleMapList: at the start of the server the list goes in a random order, in every mode but off.
+    /recompile is no start of the server: it still goes by the random order it has. The list main.pas sends back
+    after loading it is no start either }
+  if Cfg.MapVoteShuffle <> 'off' then
   begin
-    if MapListShuffle(Line) then
+    if MapListRandom then
+      WriteServer('[ZitroStats] maps list kept in its random order (ShuffleMapList = ' + Cfg.MapVoteShuffle + ')')
+    else if MapListShuffle(Line) then
       WriteServer('[ZitroStats] maps list shuffled (ShuffleMapList): ' + Line)
     else
       WriteServer('[ZitroStats] maps list not shuffled: ' + Line);
   end;
 end;
 
-{ [MapVote] ShuffleMapList: the last map of the list runs, so the next round of it goes in another order }
-procedure TZSEngine.MapListRound;
+{ [MapVote] ShuffleMapList while the server runs. hours: the first map change after ShuffleHours. round: the last map
+  of the list runs, so the next round of it goes in another order. Either begins with the next map when the list has
+  had no random order yet (the setting was changed while the server runs) }
+procedure TZSEngine.MapListAgain(MapChanged: Boolean);
 var
-  Info: AnsiString;
+  Info, Why: AnsiString;
 begin
-  if not Cfg.MapVoteShuffle or (MV.ListCurrent < 0) or (MV.ListCurrent <> High(MV.List)) or (MV.RoundSerial = FMapSerial) then
+  Why := '';
+  if (Cfg.MapVoteShuffle <> 'hours') and (Cfg.MapVoteShuffle <> 'round') then
     Exit;
+  if not MapChanged or (MV.ShuffleMs <> 0) then
+  begin
+    if Cfg.MapVoteShuffle = 'round' then
+    begin
+      if (MV.ListCurrent < 0) or (MV.ListCurrent <> High(MV.List)) or (MV.RoundSerial = FMapSerial) then
+        Exit;
+      Why := ' for its next round';
+    end
+    else
+    begin
+      if not MapChanged or (MapListShuffleLeft > 0) then
+        Exit;
+      Why := Format(' after %d h', [Cfg.MapVoteShuffleHours]);
+    end;
+  end;
   MV.RoundSerial := FMapSerial;
   if MapListShuffle(Info) then
-    WriteServer('[ZitroStats] maps list shuffled for its next round (ShuffleMapList): ' + Info);
+    WriteServer('[ZitroStats] maps list shuffled' + Why + ' (ShuffleMapList): ' + Info);
+end;
+
+function TZSEngine.MapListShuffleLeft: Int64;
+begin
+  Result := Int64(Cfg.MapVoteShuffleHours) * 3600 - (Int64(GetTickCount64) - MV.ShuffleMs) div 1000;
+end;
+
+{ the list the server goes by is the one of a file of its folder }
+function TZSEngine.MapListIsFile(const FileName: AnsiString): Boolean;
+var
+  Names: TStringArray;
+  Raw: AnsiString;
+  k: LongInt;
+begin
+  Result := False;
+  if not ReadWholeFile(ResolvePath(FileName), Raw, 1048576) then
+    Exit;
+  Names := SplitMapList(Raw);
+  if Length(Names) <> Length(MV.List) then
+    Exit;
+  for k := 0 to High(Names) do
+    if not SameText(Names[k], MV.List[k]) then
+      Exit;
+  Result := True;
+end;
+
+{ the server goes by a random order made since it started; /addmap and /delmap change the file and the list alike }
+function TZSEngine.MapListRandom: Boolean;
+begin
+  Result := MV.ListKnown and (MV.ShuffleMs <> 0) and MapListIsFile(RANDOM_LIST + '.txt');
+end;
+
+{ ShuffleMapList was switched off: the order of mapslist.txt comes back now, not only at the next start }
+procedure TZSEngine.MapListUnshuffle;
+begin
+  if not MapListRandom then
+    Exit;
+  MV.ShuffleMs := 0;
+  MvAction(ACT_MAPLIST_LOAD, 0, 'mapslist');
+  WriteServer('[ZitroStats] maps list in the order of mapslist.txt again (ShuffleMapList = off)');
+end;
+
+function TZSEngine.MapListOrderText: AnsiString;
+begin
+  if Cfg.MapVoteShuffle = 'start' then
+    Result := 'random, another one at every start of the server'
+  else if Cfg.MapVoteShuffle = 'round' then
+    Result := 'random, another one after every round of the list'
+  else if Cfg.MapVoteShuffle = 'hours' then
+  begin
+    if (MV.ShuffleMs = 0) or (MapListShuffleLeft <= 0) then
+      Result := Format('random, another one every %d h: the next with the next map', [Cfg.MapVoteShuffleHours])
+    else
+      Result := Format('random, another one every %d h: the next in %s', [Cfg.MapVoteShuffleHours,
+        FormatDurationShort(MapListShuffleLeft)]);
+  end
+  else if MapListRandom then
+    Result := 'random (/randomizemaplist) until the next start of the server'
+  else
+    Result := 'as in mapslist.txt';
 end;
 
 { The maps list in a random order: the map that runs keeps its place in it, since the server goes on from
@@ -335,8 +420,6 @@ end;
   server's mapslist.txt stays as it is and is the list of the next start; /addmap and /delmap after a
   shuffle change mapslist_random.txt, the list loaded. }
 function TZSEngine.MapListShuffle(out Info: AnsiString): Boolean;
-const
-  RANDOM_LIST = 'mapslist_random';
 var
   n, i, j, k, Cur: LongInt;
   Others: TStringArray;
@@ -397,6 +480,7 @@ begin
     OutputList.Free;
   end;
   MvAction(ACT_MAPLIST_LOAD, 0, RANDOM_LIST);
+  MV.ShuffleMs := Int64(GetTickCount64);
   if Cur >= 0 then
     Info := Format('%d maps in a random order, next: %s', [n, NextName])
   else

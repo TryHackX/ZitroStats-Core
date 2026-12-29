@@ -171,12 +171,14 @@ function rt_code_out(RtDoc $d, string $s, string $format): string
                 return str_contains($in, "\n") ? $d->hold('<pre class="rt-code"><code>' . $in . '</code></pre>', true) : $d->hold('<code class="rt-inline">' . $in . '</code>');
             }, $h) ?? $h);
     }
+    // the word after ``` is a language only with a line of its own (```gg``` is code, not an empty block of "gg"); a
+    // backslash before a backtick makes it a plain one
     if (str_contains($s, '```')) {
-        $s = rt_up_to_last($s, '```', static fn(string $h): string => preg_replace_callback('/```[a-z0-9+#.\-]{0,20}[ \t]*\n?(.*?)```/is',
-            static fn(array $m): string => trim($m[1], "\n") === '' ? '' : $d->hold('<pre class="rt-code"><code>' . trim($m[1], "\n") . '</code></pre>', true), $h) ?? $h);
+        $s = rt_up_to_last($s, '```', static fn(string $h): string => preg_replace_callback('/(?<!\\\\)```(?:[a-z0-9+#.\-]{0,20}[ \t]*\n)?(.*?)```/is',
+            static fn(array $m): string => trim($m[1]) === '' ? $m[0] : $d->hold('<pre class="rt-code"><code>' . trim($m[1], "\n") . '</code></pre>', true), $h) ?? $h);
     }
     if (!str_contains($s, '`')) return $s;
-    return preg_replace_callback('/`([^`\n]{1,1000})`/', static fn(array $m): string => $d->hold('<code class="rt-inline">' . $m[1] . '</code>'), $s) ?? $s;
+    return preg_replace_callback('/(?<!\\\\)`([^`\n]{1,1000})`/', static fn(array $m): string => $d->hold('<code class="rt-inline">' . $m[1] . '</code>'), $s) ?? $s;
 }
 
 // ---------------- links ----------------
@@ -238,9 +240,9 @@ function rt_links_out(RtDoc $d, string $s, string $format): string
         }
     } elseif (str_contains($s, '](') || str_contains($s, '&lt;http')) {
         $title = '(?:[ \t]+(?:&quot;[^\n]*?&quot;|&#039;[^\n]*?&#039;))?';
-        $s = preg_replace_callback('/!\[([^\[\]\n]{0,200})\]\([ \t]*([^\s()]{1,600})' . $title . '[ \t]*\)/',
+        $s = preg_replace_callback('/!\[([^\[\]\n]{0,200})\]\([ \t]*((?:[^\s()]|\([^\s()]*\)){1,600})' . $title . '[ \t]*\)/',
             static fn(array $m): string => rt_link($d, $m[2], $m[1] !== '' ? $m[1] : null, $m[0]), $s) ?? $s;
-        $s = preg_replace_callback('/(?<!!)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\([ \t]*([^\s()]{1,600})' . $title . '[ \t]*\)/',
+        $s = preg_replace_callback('/(?<!!)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\([ \t]*((?:[^\s()]|\([^\s()]*\)){1,600})' . $title . '[ \t]*\)/',
             static fn(array $m): string => rt_link($d, $m[2], $m[1], $m[0]), $s) ?? $s;
         $s = preg_replace_callback('/&lt;(https?:\/\/(?:(?!&gt;)[^\s])+)&gt;/i', static fn(array $m): string => rt_link($d, $m[1], null, $m[0]), $s) ?? $s;
     }
@@ -534,7 +536,9 @@ function rt_md_blocks(RtDoc $d, string $s, int $depth): string
                 $li .= $d->hold('<li>', true) . $item . $d->hold('</li>', true);
             }
         }
-        return $d->hold('<' . $tag . ' class="' . $class . ($task ? ' rt-list-task' : '') . '">', true) . $li . $d->hold('</' . $tag . '>', true) . "\n";
+        // a numbered list goes on from the number it was written with
+        $start = $tag === 'ol' && preg_match('/^[ \t]*(\d{1,9})/', $m[0], $n) && (int) $n[1] !== 1 ? ' start="' . (int) $n[1] . '"' : '';
+        return $d->hold('<' . $tag . ' class="' . $class . ($task ? ' rt-list-task' : '') . '"' . $start . '>', true) . $li . $d->hold('</' . $tag . '>', true) . "\n";
     };
     $s = preg_replace_callback('/(?:^[ \t]*[-*+][ \t]+[^\n]*(?:\n|$))+/m', static fn(array $m): string => $list($m, '/^[ \t]*[-*+][ \t]+/', 'ul', 'rt-list'), $s) ?? $s;
     return preg_replace_callback('/(?:^[ \t]*\d{1,9}[.)][ \t]+[^\n]*(?:\n|$))+/m', static fn(array $m): string => $list($m, '/^[ \t]*\d{1,9}[.)][ \t]+/', 'ol', 'rt-list rt-list-num'), $s) ?? $s;
@@ -553,40 +557,42 @@ function rt_paragraphs(string $html): string
     $out = '';
     $buf = '';
     $depth = 0;
+    // what is open: [name, the whole opening tag] - opened again with its class (a colour, a spoiler)
     $open = [];
     $closeList = static function (array $stack): string {
         $t = '';
-        foreach (array_reverse($stack) as $tag) $t .= '</' . $tag . '>';
+        foreach (array_reverse($stack) as [$tag]) $t .= '</' . $tag . '>';
         return $t;
     };
     $openList = static function (array $stack): string {
         $t = '';
-        foreach ($stack as $tag) {
-            if ($tag !== 'a') $t .= '<' . $tag . '>';
+        foreach ($stack as [$tag, $whole]) {
+            if ($tag !== 'a') $t .= $whole;
         }
         return $t;
     };
-    $flush = static function () use (&$buf, &$out, $isInline, $closeList, $openList): void {
+    $last = static fn(array $stack, string $tag) => array_search($tag, array_reverse(array_column($stack, 0), true), true);
+    $flush = static function () use (&$buf, &$out, $isInline, $closeList, $openList, $last): void {
         if ($buf === '') return;
         $carry = [];
         foreach (explode(RT_PARA, $buf) as $chunk) {
             $before = $carry;
-            $chunk = preg_replace_callback('#<(/?)([a-z][a-z0-9]*)\b[^>]*>#i', static function (array $m) use (&$carry, $isInline): string {
+            $chunk = preg_replace_callback('#<(/?)([a-z][a-z0-9]*)\b[^>]*>#i', static function (array $m) use (&$carry, $isInline, $last): string {
                 $tag = strtolower($m[2]);
                 if (!isset($isInline[$tag])) return $m[0];
                 if ($m[1] === '/') {
-                    $k = array_search($tag, array_reverse($carry, true), true);
+                    $k = $last($carry, $tag);
                     if ($k === false) return '';
                     unset($carry[$k]);
                     $carry = array_values($carry);
                 } else {
-                    $carry[] = $tag;
+                    $carry[] = [$tag, $m[0]];
                 }
                 return $m[0];
             }, $chunk) ?? $chunk;
             $plain = trim(str_replace(['<br>', '&nbsp;'], ' ', strip_tags($chunk)));
             if ($plain !== '') $out .= '<p>' . $openList($before) . trim($chunk, ' ') . $closeList($carry) . '</p>';
-            $carry = array_values(array_filter($carry, static fn(string $t): bool => $t !== 'a'));
+            $carry = array_values(array_filter($carry, static fn(array $t): bool => $t[0] !== 'a'));
         }
         $buf = '';
     };
@@ -612,12 +618,12 @@ function rt_paragraphs(string $html): string
             if ($depth === 0) {
                 if (isset($isInline[$name])) {
                     if ($closing) {
-                        $k = array_search($name, array_reverse($open, true), true);
+                        $k = $last($open, $name);
                         if ($k === false) continue;
                         unset($open[$k]);
                         $open = array_values($open);
                     } else {
-                        $open[] = $name;
+                        $open[] = [$name, $part];
                     }
                 }
                 $buf .= $part;
@@ -630,7 +636,7 @@ function rt_paragraphs(string $html): string
             $depth = max(0, $depth - 1);
             $out .= $part;
             if ($depth === 0 && $open) {
-                $open = array_values(array_filter($open, static fn(string $t): bool => $t !== 'a'));
+                $open = array_values(array_filter($open, static fn(array $t): bool => $t[0] !== 'a'));
                 $buf .= $openList($open);
             }
             continue;
@@ -794,7 +800,7 @@ function rt_prefetch(array $bodies): void
 // The parts of a text outside its code, given to $fn one by one
 function rt_outside_code(string $s, string $format, callable $fn): string
 {
-    $re = rt_format($format) === 'markdown' ? '/(```.*?```|`[^`\n]{1,1000}`)/s' : '/(\[code(?:=[a-z0-9+#.\-]{1,20})?\].*?\[\/code\])/is';
+    $re = rt_format($format) === 'markdown' ? '/((?<!\\\\)```.*?```|(?<!\\\\)`[^`\n]{1,1000}`)/s' : '/(\[code(?:=[a-z0-9+#.\-]{1,20})?\].*?\[\/code\])/is';
     $parts = preg_split($re, $s, -1, PREG_SPLIT_DELIM_CAPTURE);
     if ($parts === false) return $s;
     foreach ($parts as $i => $p) {
@@ -849,7 +855,7 @@ function rt_member_by_name(string $name): ?int
     if (count($memo) > 200) $memo = [];
     $rows = rows('SELECT m.id FROM zs_web_members m
         LEFT JOIN zs_players p ON p.server_id=IF(m.social_pid>0, m.social_sid, m.home_sid) AND p.profile_id=IF(m.social_pid>0, m.social_pid, m.home_pid)
-        WHERE COALESCE(p.name, m.display)=? LIMIT 2', [$name]);
+        WHERE COALESCE(p.name, m.display)=? AND (m.joined>0 OR m.home_pid>0) LIMIT 2', [$name]);
     return $memo[$key] = count($rows) === 1 ? (int) $rows[0]['id'] : null;
 }
 

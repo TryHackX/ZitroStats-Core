@@ -57,15 +57,13 @@ function admin_antifake(string $a): void
             default => af_page_system(),
         };
     } catch (AfRefusal $e) {
+        // the half of the page drawn so far goes: the error has a page of its own
+        if (ob_get_level() > 0) ob_clean();
         page_error(403, t('form_expired'));
     } catch (PDOException $e) {
         error_log('ZitroStats website: AntiFake panel: database error ' . ($e->errorInfo[1] ?? $e->getCode()));
-        if (!headers_sent()) {
-            page_error(503, t('af_db_error'));
-        } else {
-            echo '<p class="note bad">' . h(t('af_db_error')) . '</p>';
-            page_foot();
-        }
+        if (ob_get_level() > 0) ob_clean();
+        page_error(503, t('af_db_error'));
     }
 }
 
@@ -82,6 +80,25 @@ function af_back_key(string $a, string $tab = '', int $no = -1): string
     return $a . ($tab !== '' ? '.' . $tab : '') . ($no >= 0 ? '.' . $no : '');
 }
 
+// What a list was showing (the page, the order, the filters, the word of a search in the session), kept in the session by
+// the key of its page: a form of the list comes back to the same view. Half an hour, the last dozen of pages.
+const AF_BACK_ARGS = ['page', 'ps', 'pp', 'vpage', 'order', 'country', 'last', 'steam', 'bans', 'link', 'links', 'q', 'geo', 'min', 'signal', 'played', 'text',
+    'days', 'undone', 'span', 'day', 'from', 'to', 'srv', 'table', 'net', 'server', 'period', 'place', 'who', 'hints', 'action'];
+
+function af_back_keep(string $key): void
+{
+    if (!session_need()) return;
+    $args = [];
+    foreach (AF_BACK_ARGS as $k) {
+        $v = $_GET[$k] ?? null;
+        if (is_string($v) && $v !== '' && strlen($v) <= 160 && preg_match('/^[^[:cntrl:]]+$/Du', $v)) $args[$k] = $v;
+    }
+    $kept = array_filter((array) ($_SESSION['back_af'] ?? []), static fn($r): bool => is_array($r) && ($r['t'] ?? 0) > time() - 1800);
+    unset($kept[$key]);
+    if ($args) $kept[$key] = ['t' => time(), 'q' => $args];
+    $_SESSION['back_af'] = array_slice($kept, -12, null, true);
+}
+
 function af_back_url(string $key): string
 {
     $parts = explode('.', $key);
@@ -92,11 +109,14 @@ function af_back_url(string $key): string
         if (preg_match('/^\d{1,9}$/D', $p) && in_array($a, ['afaccount', 'afpair'], true)) $more[$a === 'afpair' && isset($more['n']) ? 'm' : 'n'] = (int) $p;
         elseif (in_array($p, AF_TABS[$a] ?? [], true)) $more['tab'] = $p;
     }
+    $kept = $_SESSION['back_af'][$key] ?? null;
+    if (is_array($kept) && $kept['t'] > time() - 1800) $more += $kept['q'];
     return af_url($a, $more);
 }
 
 function af_shell(string $menu, string $title, string $icon, string $back = ''): void
 {
+    if ($back !== '') af_back_keep($back);
     page_head($title, 'admin');
     admin_tabs($menu);
     $site = af_site_settings();

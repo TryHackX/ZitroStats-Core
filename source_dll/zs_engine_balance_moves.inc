@@ -116,6 +116,13 @@ begin
   begin
     k := Length(Bal.Memory);
     SetLength(Bal.Memory, k + 1);
+  end
+  { a visit too short to get the memory back (or with the balance off) knows nothing new: the lock and
+    the form of the visit before stay }
+  else if not Bal.Slots[S].Recalled then
+  begin
+    Bal.Memory[k].Expires := Now + Cfg.BalanceRejoinMemoryMinutes / 1440;
+    Exit;
   end;
   Bal.Memory[k].ProfileId := Id;
   Bal.Memory[k].Expires := Now + Cfg.BalanceRejoinMemoryMinutes / 1440;
@@ -133,7 +140,7 @@ var
   Old, New, Idx, k, By: LongInt;
   Now1: Double;
   AllDone, Counted, Partial: Boolean;
-  Change: AnsiString;
+  Change, Place: AnsiString;
 begin
   Old := Bal.Slots[S].MoveFrom;
   New := Bal.Slots[S].MoveTeam;
@@ -222,10 +229,14 @@ begin
     BK_ADMIN:
       begin
         Say(S, Format('[Balance] An admin moved you to %s.', [TeamTitle(New)]), CLR_WARN);
+        if New = TEAM_SPEC then
+          Place := 'is a spectator now'
+        else
+          Place := 'plays for ' + TeamTitle(New) + ' now';
         if SlotValid(By) and (By <> S) then
-          Say(By, Format('[Balance] %s plays for %s now%s.', [Live[S].Name, TeamTitle(New), Change]), CLR_GOOD)
+          Say(By, Format('[Balance] %s %s%s.', [Live[S].Name, Place, Change]), CLR_GOOD)
         else if By = 0 then
-          WriteServer(Format('[Balance] %s plays for %s now%s.', [Live[S].Name, TeamTitle(New), Change]));
+          WriteServer(Format('[Balance] %s %s%s.', [Live[S].Name, Place, Change]));
       end;
     BK_JOIN:
       Say(S, Format('[Balance] You joined %s, the team that needed a player%s.', [TeamTitle(New), Change]), CLR_GOOD);
@@ -331,7 +342,9 @@ begin
       if Kind in [BK_VOLUNTEER, BK_JOIN] then
         Say(S, '[Balance] The team change did not work: ' + Why + '.', CLR_WARN)
       else if (Kind = BK_ADMIN) and SlotValid(By) then
-        Say(By, Format('[Balance] %s was not moved: %s.', [Live[S].Name, Why]), CLR_WARN);
+        Say(By, Format('[Balance] %s was not moved: %s.', [Live[S].Name, Why]), CLR_WARN)
+      else if (Kind = BK_ADMIN) and (By = 0) then
+        WriteServer(Format('[Balance] %s was not moved: %s.', [Live[S].Name, Why]));
     end;
   end;
 end;
@@ -609,6 +622,13 @@ begin
   Bal.Dirty := True;
 end;
 
+{ why a player may not go back yet to the team the balance moved them from }
+function TZSEngine.BalLockText(S: LongInt): AnsiString;
+begin
+  Result := Format('[Balance] You were moved from %s a moment ago: you can go back in %s.',
+    [TeamTitle(Bal.Slots[S].LockTeam), FormatDurationShort((Bal.Slots[S].LockUntil - GameTick) div TICKS_PER_SECOND + 1)]);
+end;
+
 procedure TZSEngine.BalTellRedirect(S, Asked, Given: LongInt);
 var
   Cands: TBalCandArray;
@@ -621,8 +641,7 @@ begin
     Exit;
   BalGather(Cands, TeamNo, N, P, Ch);
   if (Bal.Slots[S].LockTeam = Asked) and (Bal.Slots[S].LockUntil > GameTick) then
-    Say(S, Format('[Balance] You were moved from %s a moment ago: you can go back in %s.',
-      [TeamTitle(Asked), FormatDurationShort((Bal.Slots[S].LockUntil - GameTick) div TICKS_PER_SECOND + 1)]), CLR_WARN)
+    Say(S, BalLockText(S), CLR_WARN)
   else if Given < TEAM_ALPHA then
     Say(S, Format('[Balance] %s would make the teams uneven, you stay (%s). !bal shows the teams.',
       [TeamTitle(Asked), BalChanceText(Ch, TeamNo, N)]), CLR_WARN)
@@ -738,6 +757,12 @@ begin
         Bal.Slots[S].ReturnTeam := Bal.Memory[Mem].Team;
         Bal.Dirty := True;
       end;
+    end;
+    { an account of Exclude is not moved after the join either (asked only now: its number is known) }
+    if BalExcludedAccount(S) then
+    begin
+      Bal.Slots[S].Reviewed := True;
+      Continue;
     end;
     T := Live[S].Team;
     if (T < TEAM_ALPHA) or (T > TEAM_DELTA) then
@@ -872,9 +897,7 @@ begin
     Sq1 := BalSumSq(Cnt, TeamCount);
     D1 := BalMatchImbalance(Cands, TeamCount, P, Ch);
     Cands[i].Team := From;
-    { teams too far apart in size come closer by the sum of the squares, also where one switch leaves
-      the spread as it is (four teams at 3/3/1/1) }
-    Closer := (Spread0 > Cfg.BalanceMaxCountDiff) and (Sq1 < Sq0);
+    Closer := BalSizesCloser(Spread0, Cfg.BalanceMaxCountDiff, Sq0, Sq1);
     if ((Spread1 <= Cfg.BalanceMaxCountDiff) or (Spread1 < Spread0) or Closer) and
        (BalSwitchHelps(D0, D1, Spread0, Spread1) or Closer) then
       Exit(True);
@@ -959,17 +982,31 @@ procedure TZSEngine.BalCheck;
 var
   Cands: TBalCandArray;
   TeamNo: TBalTeamNos;
-  N, Spread, From, Into, S: LongInt;
+  N, Spread, From, Into, S, k, t: LongInt;
   P: TBalParams;
   Ch, Pow: TBalTeamValues;
   Cnt: TBalTeamCounts;
   D, ThresholdD, TargetD, GainD: Double;
-  CountFix, ChanceFix, Warmup, Found: Boolean;
+  CountFix, ChanceFix, Warmup, Found, Waits: Boolean;
   Move: TBalMove;
   Why: AnsiString;
 begin
   Bal.LastCheckTick := GameTick;
   D := BalGather(Cands, TeamNo, N, P, Ch);
+  { survival: an admin's move that waits for a death counts as made. Judged without it, the balance would
+    move a third player, and the death would then leave the teams uneven the other way round. }
+  Waits := False;
+  for k := 0 to High(Cands) do
+    if Bal.Slots[Cands[k].Id].WaitTeam > 0 then
+    begin
+      t := BalTeamIndexOf(TeamNo, N, Bal.Slots[Cands[k].Id].WaitTeam);
+      if t < 0 then
+        Continue;
+      Cands[k].Team := t;
+      Waits := True;
+    end;
+  if Waits then
+    D := BalMatchImbalance(Cands, N, P, Ch);
   if BalHumans(Cands) < Cfg.BalanceMinPlayers then
   begin
     Bal.ChanceSince := 0;
@@ -1000,10 +1037,11 @@ begin
     if Bal.ChanceSince = 0 then
       Bal.ChanceSince := GameTick;
   end
-  else if D <= TargetD then
+  else
   begin
+    { above Threshold all the time for SustainSeconds: a single moment above it is no reason to move anybody }
     Bal.ChanceSince := 0;
-    if Spread <= Cfg.BalanceMaxCountDiff then
+    if (D <= TargetD) and (Spread <= Cfg.BalanceMaxCountDiff) then
     begin
       Bal.RequestDone := False;
       Bal.NoChangeNoted := False;
@@ -1084,6 +1122,9 @@ begin
     Bal.ChanceSince := 0;
     Bal.CountSince := 0;
     Bal.RequestUntil := 0;
+    { the start of this map has passed: /bal on later in the map does not deal the teams anew }
+    if (Bal.MapStartTick > 0) and (GameTick >= Bal.MapStartTick) then
+      Bal.MapStartTick := 0;
     BalRefreshSnapshot;
     Exit;
   end;

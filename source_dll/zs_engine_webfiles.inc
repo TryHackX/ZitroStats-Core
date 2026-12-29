@@ -107,21 +107,16 @@ begin
 end;
 
 procedure TZSEngine.ConfirmRotation;
-var Expected: TStringArray;
-    Raw, Request: AnsiString;
-    K: Integer;
+var Raw, Request: AnsiString;
 begin
   if FRotationRequest = '' then Exit;
   if not ReadWholeFile(ScriptDir + 'rotation.request',Request,32) or
-     (Request <> FRotationRequest) or not ReadWholeFile(ResolvePath('mapslist.txt'),Raw,1048576) then Exit;
-  Expected := SplitMapList(Raw);
-  if Length(Expected) <> Length(MV.List) then Exit;
-  for K := 0 to High(Expected) do if not SameText(Expected[K],MV.List[K]) then Exit;
+     (Request <> FRotationRequest) or not MapListIsFile('mapslist.txt') then Exit;
   if not WriteFileAtomic(ScriptDir + 'rotation.ack',Request) then Exit;
   FRotationRequest := '';
   { [MapVote] ShuffleMapList - the list the website changed came from mapslist.txt in the order of the
-    file: it goes in a random order again, as at the start of the script }
-  if Cfg.MapVoteShuffle then
+    file: it goes in a random order again, as at the start of the server }
+  if Cfg.MapVoteShuffle <> 'off' then
   begin
     if MapListShuffle(Raw) then
       WriteServer('[ZitroStats] maps list shuffled after the change of the rotation (ShuffleMapList): ' + Raw)

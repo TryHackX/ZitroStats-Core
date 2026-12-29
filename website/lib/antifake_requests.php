@@ -288,7 +288,6 @@ function af_set_server_changes(array $targets, array $posted, array $shared): ar
     $changes = [];
     $errors = [];
     $warnings = [];
-    $all = count($targets) > 1;
     foreach ($targets as $id => $s) {
         $list = [];
         foreach ($s['keys'] as $name => $k) {
@@ -298,8 +297,9 @@ function af_set_server_changes(array $targets, array $posted, array $shared): ar
                 continue;
             }
             if (!array_key_exists($name, $posted['values'])) continue;
-            // every server at once: a field the admin did not touch changes nothing (the servers may differ in it)
-            if ($all && array_key_exists($name, $posted['shown']) && trim($posted['values'][$name]) === trim($posted['shown'][$name])) continue;
+            // a field the admin did not touch changes nothing: the servers may differ in it, and somebody may have
+            // changed it since the page was loaded
+            if (array_key_exists($name, $posted['shown']) && trim($posted['values'][$name]) === trim($posted['shown'][$name])) continue;
             if (!af_set_valid($name, $posted['values'][$name], $norm, $why)) {
                 $errors[$name] = t('gs_bad_value', af_set_label($name), $why);
                 continue;
@@ -345,6 +345,8 @@ function af_set_shared_changes(array $shared, array $posted, int $floor, bool $a
             continue;
         }
         if (!array_key_exists($name, $posted['values'])) continue;
+        // not touched ("set the shared values" sends every one of them)
+        if (!$all && array_key_exists($name, $posted['shown']) && trim($posted['values'][$name]) === trim($posted['shown'][$name])) continue;
         if (!af_set_valid($name, $posted['values'][$name], $norm, $why, $floor)) {
             $errors[$name] = t('gs_bad_value', af_set_label($name), $why);
             continue;

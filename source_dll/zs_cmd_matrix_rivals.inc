@@ -62,8 +62,8 @@ begin
 end;
 
 { the sort keys of a rival (also a map line of !versus in the shape of one) for a flag of MXF_RIVALS:
-  its value, then a second one and the last fight or the damage }
-procedure RivalSortKeys(Row: LongInt; const X: TPMRival; Sort: LongInt; Asc: Boolean);
+  its value, then a second one and the last fight or the damage; the K/D of fewer fights than Need comes last }
+procedure RivalSortKeys(Row: LongInt; const X: TPMRival; Sort: LongInt; Asc: Boolean; Need: Double);
 var
   Fights: Double;
 begin
@@ -71,7 +71,11 @@ begin
   case Sort of
     RVS_KILLS: SetSortKeys(Row, X.Kills, X.LastFight, X.DamageDealt, Asc);
     RVS_DEATHS: SetSortKeys(Row, X.Deaths, X.LastFight, X.DamageTaken, Asc);
-    RVS_KD: SetSortKeys(Row, X.Kills / Max(1, X.Deaths), Fights, X.LastFight, Asc);
+    RVS_KD:
+      if Fights < Need then
+        FewSortKeys(Row, Fights, Asc)
+      else
+        SetSortKeys(Row, X.Kills / Max(1, X.Deaths), Fights, X.LastFight, Asc);
     RVS_DELTA: SetSortKeys(Row, Int64(X.PointsWon) - X.PointsLost, X.PointsWon, X.LastFight, Asc);
     RVS_WON: SetSortKeys(Row, X.PointsWon, X.Kills, X.LastFight, Asc);
     RVS_LOST: SetSortKeys(Row, X.PointsLost, X.Deaths, X.LastFight, Asc);
@@ -129,7 +133,7 @@ begin
   MatrixOldNote(E, Slot);
   PrepareSort(n, 2);
   for k := 0 to n - 1 do
-    RivalSortKeys(k, Keep[k], Sort, Asc);
+    RivalSortKeys(k, Keep[k], Sort, Asc, SampleNeed(E, SAMPLE_EVENTS));
   Rows := OrderedRows(n);
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
   Pages := PageCount(n, PerPage);
@@ -158,9 +162,14 @@ begin
       RowColor(k + 1, (MeId > 0) and (X.Id = MeId)));
   end;
   Out(E, Slot, Format('Kills, Pts Won, Dmg Out: by %s   Deaths, Pts Lost, Dmg In: by him', [Copy(Name, 1, 16)]), CLR_HINT);
+  if Sort = RVS_KD then
+    FewNote(E, Slot, SAMPLE_EVENTS, 'fights (kills and deaths)');
   PageHint(E, Slot, Page, Pages, 'rivals');
   if MapName = '' then
-    Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+    MatrixKept(E, Slot)
+  else if (E.DB.PM.MaxRivals > 0) and (n >= E.DB.PM.MaxRivals) then
+    Out(E, Slot, Format('Only the %d rivals fought the most are kept on a map ([Matrix] MaxRivals).', [E.DB.PM.MaxRivals]),
+      CLR_HINT);
   Remember(E, Slot, QK_RIVALS, IntToStr(Id) + '|' + IntToStr(MxCode(Sort, Asc)) + '|' + MapName, Page, Pages);
 end;
 
@@ -377,7 +386,7 @@ begin
     TLast := Max(TLast, V[k].LastFight);
     Inc(TWon, Y.PointsWon);
     Inc(TLost, Y.PointsLost);
-    RivalSortKeys(k, Y, Sort, Asc);
+    RivalSortKeys(k, Y, Sort, Asc, SampleNeed(E, SAMPLE_EVENTS));
   end;
   Rows := OrderedRows(n);
   PerPage := Max(5, E.Cfg.TopDisplayLinesCount);
@@ -421,8 +430,10 @@ begin
   Footer(E, Slot, LINE_W);
   Out(E, Slot, Format('Kills, Pts Won, Dmg Out: by %s   Deaths, Pts Lost, Dmg In: by %s', [Copy(NA, 1, 16),
     Copy(NB, 1, 16)]), CLR_HINT);
+  if Sort = RVS_KD then
+    FewNote(E, Slot, SAMPLE_EVENTS, 'fights (kills and deaths)');
   PageHint(E, Slot, Page, Pages, 'maps');
-  Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+  MatrixKept(E, Slot);
   Remember(E, Slot, QK_VERSUS, IntToStr(IdA) + '|' + IntToStr(IdB) + '|' + IntToStr(MxCode(Sort, Asc)), Page, Pages);
 end;
 
@@ -517,7 +528,7 @@ begin
   end;
   PrepareSort(n, 2);
   for k := 0 to n - 1 do
-    DuelSortKeys(k, Won[A[k], B[k]], Lost[A[k], B[k]], Sort, Asc, Won[A[k], B[k]]);
+    DuelSortKeys(k, Won[A[k], B[k]], Lost[A[k], B[k]], Sort, Asc, Won[A[k], B[k]], SampleNeed(E, SAMPLE_DUELS));
   Rows := OrderedRows(n);
   Pages := PageCount(n, PerPage);
   Page := EnsureRange(Page, 1, Pages);
@@ -561,9 +572,11 @@ begin
   else
     Out(E, Slot, 'Range: the real win rate is in it with 95% certainty. An edge only when 50% is outside the range.',
       CLR_HINT);
+  if Sort = DUEL_BY_RATE then
+    FewNote(E, Slot, SAMPLE_DUELS, 'duels');
   PageHint(E, Slot, Page, Pages, 'matchups');
   if MapName = '' then
-    Out(E, Slot, MatrixKeptText(E), CLR_HINT);
+    MatrixKept(E, Slot);
   Remember(E, Slot, QK_PMATCHUP, IntToStr(Id) + '|' + IntToStr(S) + '|' + IntToStr(MxCode(Sort, Asc)) + '|' + MapName, Page,
     Pages);
 end;

@@ -263,7 +263,7 @@ var
   Cnt: TBalTeamCounts;
   k, Me, Mine, Best, Spread0, Spread1: LongInt;
   D1, TargetD: Double;
-  Requested: Boolean;
+  Requested, Closer: Boolean;
   Allowed: array[0..BAL_MAX_TEAMS - 1] of Boolean;
 begin
   Result := '';
@@ -292,10 +292,13 @@ begin
   for k := 0 to BAL_MAX_TEAMS - 1 do
     Allowed[k] := (k < TeamCount) and not (Requested and (TeamNo[k] <> E.Bal.RequestTo)) and
       not ((E.Bal.Slots[Slot].LockTeam = TeamNo[k]) and (E.Bal.Slots[Slot].LockUntil > E.GameTick));
-  Best := BalBestSwitch(Cands, TeamCount, P, Me, Allowed, E.Cfg.BalanceMaxCountDiff, D1, Spread1);
-  if (Best < 0) or (D1 > Max(D0, TargetD) + 1e-9) then
+  Best := BalBestSwitch(Cands, TeamCount, P, Me, Allowed, E.Cfg.BalanceMaxCountDiff, D1, Spread1, Closer);
+  { a volunteer asked for because of the numbers goes for the numbers, whatever the chances }
+  Closer := Closer and Requested;
+  if (Best < 0) or ((D1 > Max(D0, TargetD) + 1e-9) and not Closer) then
     Exit;
-  if Requested and not BalSwitchHelpful(D0, D1, Spread0, Spread1, TargetD, E.Cfg.BalanceMinGain / 100) then
+  if Requested and not Closer and
+     not BalSwitchHelpful(D0, D1, Spread0, Spread1, TargetD, E.Cfg.BalanceMinGain / 100) then
     Exit;
   if Spread1 < Spread0 then
     Result := Format('%s has %d players, %s %d: !switch moves you to %s', [BalTeamName(TeamNo[Mine]), Cnt[Mine],

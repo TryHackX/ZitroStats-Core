@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.23.0';
+  ZS_VERSION_STR = '7.24.0';
   ZS_API_VERSION = 30;
 
   MAX_PLAYERS = 32;

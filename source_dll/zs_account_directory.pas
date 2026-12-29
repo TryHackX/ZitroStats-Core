@@ -24,8 +24,11 @@ type
     RetryAt:Int64;
     Fails:LongInt;
     Imported:Boolean;
+    LocalDB:TStatsDB;
     procedure Connect;
     function MemberKey(const P:TPlayerProfile):AnsiString;
+    function MemberKeyOf(ProfileId:LongInt; const Born:TDateTime):AnsiString;
+    function PlayedHere(Id:Int64):Boolean;
     function ResolveLocked(const P:TPlayerProfile; Bootstrap:Boolean):Int64;
     function GetAuth(Id:Int64):TAccountAuth;
     function VoteKey(const P:TPlayerProfile):AnsiString;
@@ -36,6 +39,10 @@ type
     function Resolve(const P:TPlayerProfile):TAccountAuth; virtual;
     function Change(const P:TPlayerProfile; const Expected:TAccountAuth; const Hash,Salt:AnsiString;
       Iterations:LongInt; const Email:AnsiString; Administrator:Boolean=False):Boolean; virtual;
+    { the profile was merged into another one of this server and is gone. Its computer leads to its shared
+      account no more, unless somebody else still plays that account, here or on another server: a new account
+      made on that computer later would open with the password of the one that is gone. }
+    procedure Merged(ProfileId:LongInt; const Born:TDateTime); virtual;
   end;
 
 implementation
@@ -71,9 +78,31 @@ begin
   RetryAt:=0;Fails:=0;
 end;
 
+function TAccountDirectory.MemberKeyOf(ProfileId:LongInt; const Born:TDateTime):AnsiString;
+begin
+  Result:=Server+','+IntToStr(ProfileId)+','+MyStr(IntToHex(PQWord(@Born)^,16));
+end;
+
 function TAccountDirectory.MemberKey(const P:TPlayerProfile):AnsiString;
 begin
-  Result:=Server+','+IntToStr(P.ID)+','+MyStr(IntToHex(PQWord(@P.RegisterTime)^,16));
+  Result:=MemberKeyOf(P.ID,P.RegisterTime);
+end;
+
+{ A profile of this server that still exists plays this shared account. The rows of deleted and merged
+  profiles stay in the table and do not count: whoever comes back to such an account finds it again. }
+function TAccountDirectory.PlayedHere(Id:Int64):Boolean;
+var R:TMyResult; I,Idx:LongInt;
+begin
+  Result:=False;
+  if LocalDB=nil then Exit;
+  R:=Conn.Query('SELECT profile_id,born FROM zs_account_members WHERE account_id='+IntToStr(Id)+' AND server_id='+Server);
+  try
+    for I:=0 to R.RowCount-1 do begin
+      Idx:=LocalDB.IndexOfId(R.Int(I,0));
+      if LocalDB.Valid(Idx) and
+         SameText(IntToHex(PQWord(@LocalDB.Profiles[Idx]^.RegisterTime)^,16),R.Str(I,1)) then Exit(True);
+    end;
+  finally R.Free; end;
 end;
 
 function TAccountDirectory.VoteKey(const P:TPlayerProfile):AnsiString;
@@ -90,8 +119,8 @@ begin
   Key:=MemberKey(P);
   R:=Conn.Query('SELECT account_id FROM zs_account_members WHERE (server_id,profile_id,born)=('+Key+')');
   try if R.RowCount=1 then Exit(R.Int(0,0)); finally R.Free; end;
-  if (not Bootstrap) and (P.PassHash<>'') then
-    raise Exception.Create('registered local profile has no imported account binding');
+  { a registered profile the table does not know (an older backup brought it back): entered as at the import }
+  if P.PassHash<>'' then Bootstrap:=True;
   if IsRealSteam(P.ActiveSteam) then AliasKey:='steam:'+UpperCase(P.ActiveSteam)
   else if Trim(P.ActiveHWID)<>'' then AliasKey:='hw:'+UpperCase(Trim(P.ActiveHWID))
   else AliasKey:='local:'+Key;
@@ -115,6 +144,10 @@ begin
         profile for one computer must also retain its own stats and credentials. }
       if Bootstrap and ((R.Int(0,0)<>0) or ((Hash<>'') and Protected)) then Result:=0;
     finally R.Free; end;
+    { somebody else on the computer an account of this server was made on (its owner plays on another one
+      now): an account of their own, without the password of that one. The computer still leads to the old
+      account, for its owner on the other servers. }
+    if (not Bootstrap) and (Result<>0) and PlayedHere(Result) then Result:=0;
   end;
   if Result=0 then begin
     Conn.Exec('INSERT INTO zs_accounts(hash_value,salt,iterations,email,codepage) VALUES('+
@@ -134,6 +167,7 @@ procedure TAccountDirectory.Bootstrap(DB:TStatsDB;const Epoch:AnsiString);
 var R:TMyResult;I:LongInt;
 begin
   Imported:=False;
+  LocalDB:=DB;
   Connect;
   Conn.Exec('CREATE TABLE IF NOT EXISTS zs_accounts(id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,revision BIGINT UNSIGNED NOT NULL DEFAULT 1,'+
     'hash_value CHAR(64) BINARY NOT NULL,salt CHAR(32) BINARY NOT NULL,iterations INT NOT NULL,email VARBINARY(256) NOT NULL,codepage INT NOT NULL,'+
@@ -174,6 +208,28 @@ begin
   if not Imported then raise Exception.Create('account import has not completed');
   Connect; Conn.Exec('START TRANSACTION');
   try Result:=GetAuth(ResolveLocked(P,False));Conn.Exec('COMMIT');
+  except Conn.Close;raise;end;
+end;
+
+procedure TAccountDirectory.Merged(ProfileId:LongInt; const Born:TDateTime);
+var R:TMyResult; Id:Int64; Used:Boolean;
+begin
+  if not Imported then Exit;
+  Connect;Conn.Exec('START TRANSACTION');
+  try
+    Id:=0;
+    R:=Conn.Query('SELECT account_id FROM zs_account_members WHERE (server_id,profile_id,born)=('+
+      MemberKeyOf(ProfileId,Born)+') FOR UPDATE');
+    try if R.RowCount=1 then Id:=R.Int(0,0); finally R.Free; end;
+    if Id<>0 then begin
+      Conn.Exec('DELETE FROM zs_account_members WHERE (server_id,profile_id,born)=('+MemberKeyOf(ProfileId,Born)+')');
+      R:=Conn.Query('SELECT EXISTS(SELECT 1 FROM zs_account_members WHERE account_id='+IntToStr(Id)+
+        ' AND server_id<>'+Server+')');
+      try Used:=R.Int(0,0)<>0; finally R.Free; end;
+      if not Used and not PlayedHere(Id) then
+        Conn.Exec('UPDATE zs_account_aliases SET account_id=0 WHERE account_id='+IntToStr(Id));
+    end;
+    Conn.Exec('COMMIT');
   except Conn.Close;raise;end;
 end;
 

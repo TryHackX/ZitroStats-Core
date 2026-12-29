@@ -949,7 +949,7 @@ begin
   ModeName := 'Climb';
   CurStyle := GS_CTF;
   CurFlags := 0;
-  AddKnown(['climbtop', 'ctop', 'climb', 'cstats', 'mapday', 'daymap', 'recent', 'race', 'trail', 'coop', 'times',
+  AddKnown(['climbtop', 'ctop', 'climb', 'cstats', 'mapday', 'daymap', 'mapweek', 'weekmap', 'recent', 'race', 'trail', 'coop', 'times',
     'topruns', 'topmeall', 'mytimes', 'wr', 'pb', 'mapinfo', 'toppoints', 'cmaps', 'unbeaten', 'replay', 'ghost', 'watch',
     'mode', 'prev', 's', 'l', 'r', 'save', 'load', 'reset', 'climb_approve', 'climb_cp', 'climb_delrun', 'climb_ghost',
     'climb_hud', 'climb_mintime', 'climb_pending', 'climb_ranked', 'climb_reject', 'climb_run', 'climb_tier',

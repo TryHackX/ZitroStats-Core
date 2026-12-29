@@ -223,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.23.0';
+  ZS_SCRIPT_VERSION = '7.24.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -555,6 +555,7 @@ var
   { the library did not start: who used an account command hears it on the next tick }
   DownNote: array[1..32] of Boolean;
   DownNotes: Integer;
+  DownConsole: Boolean;
   AnnounceText: array[1..8] of string;
   Announces: Integer;
   { the humans, noted when they join, so the tick loop does not ask every slot: by slot, as a list
@@ -1363,8 +1364,8 @@ procedure CheckVotePercent(Tick: Integer);
 var
   P: Integer;
 begin
-  if MvActive then
-    Exit;
+  { a vote of the library may run longer than Soldat's window (VoteSeconds over 20): the percent goes back with the
+    window, or the votes of the server itself - a kick - could not pass until the library's is over }
   if Tick < MvSoldatUntil then
     Exit;
   MvRestoreWanted := False;
@@ -3496,11 +3497,23 @@ begin
   if Copy(S, 1, 8) <> '/setteam' then
     Exit;
   Team := StrToIntDef(Copy(S, 9, 1), -1);
-  ID := StrToIntDef(Trim(Copy(S, 10, 16)), 0);
-  if (Team < 0) or (Team > TEAM_SPECTATOR) or (ID < 1) or (ID > 32) then
+  if (Team < 0) or (Team > TEAM_SPECTATOR) then
     Exit;
-  AdminTeam[ID] := Team;
-  AdminTeamTick[ID] := Game.TickCount;
+  ID := StrToIntDef(Trim(Copy(S, 10, 16)), 0);
+  if (ID >= 1) and (ID <= 32) then
+  begin
+    AdminTeam[ID] := Team;
+    AdminTeamTick[ID] := Game.TickCount;
+    Exit;
+  end;
+  { a name in place of the number: whoever the server moves in this tick was moved by the admin }
+  if Trim(Copy(S, 10, Length(S))) = '' then
+    Exit;
+  for ID := 1 to 32 do
+  begin
+    AdminTeam[ID] := Team;
+    AdminTeamTick[ID] := Game.TickCount;
+  end;
 end;
 
 { Player = nil: server console or an admin connected with the Soldat Admin client }
@@ -3639,6 +3652,34 @@ begin
     end;
 end;
 
+{ the same commands from the server console or the admin client (Player = nil): /zs_setpass carries a password too }
+function HandleAdminCommandDown(Player: TActivePlayer; Command: string): Boolean;
+var
+  S: string;
+  Sp: Integer;
+begin
+  if Player <> nil then
+  begin
+    Result := HandleCommandDown(Player, Command);
+    Exit;
+  end;
+  Result := False;
+  S := LowerCase(Trim(Command));
+  Sp := Pos(' ', S);
+  if Sp > 0 then
+    S := Copy(S, 1, Sp - 1);
+  if Length(S) > 0 then
+    if (S[1] = '/') or (S[1] = '!') then
+      Delete(S, 1, 1);
+  if Length(S) = 0 then
+    Exit;
+  if Pos(' ' + S + ' ', DOWN_COMMANDS) = 0 then
+    Exit;
+  Result := True;
+  DownConsole := True;
+  DownNotes := DownNotes + 1;
+end;
+
 procedure HandleClockDown(Ticks: Integer);
 var
   i: Integer;
@@ -3646,6 +3687,11 @@ begin
   if DownNotes = 0 then
     Exit;
   DownNotes := 0;
+  if DownConsole then
+  begin
+    DownConsole := False;
+    WriteLn(DOWN_NOTE);
+  end;
   for i := 1 to 32 do
     if DownNote[i] then
     begin
@@ -3769,6 +3815,8 @@ begin
       Players[i].OnCommand := @HandleCommandDown;
     end;
     DownNotes := 0;
+    DownConsole := False;
+    Game.OnAdminCommand := @HandleAdminCommandDown;
     Script.OnUnhandledException := @HandleScriptError;
     Game.OnClockTick := @HandleClockDown;
     Exit;

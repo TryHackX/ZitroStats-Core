@@ -473,7 +473,10 @@ type
     MapVoteMapsFolder: AnsiString;     { '' = the maps folder of the server }
     MapVoteRescanMinutes: LongInt;     { 0 = only at the start and on /zs_maps rescan }
     MapVoteRestorePercent: LongInt;    { the vote percent put back when the old one is not known; 0 = leave it }
-    MapVoteShuffle: Boolean;           { ShuffleMapList: the maps list in a random order, a new one at every start and after every round }
+    { ShuffleMapList: when the maps list goes in a new random order - off, start (of the server), hours (at the
+      start and every MapVoteShuffleHours), round (at the start and after every round of the list) }
+    MapVoteShuffle: AnsiString;
+    MapVoteShuffleHours: LongInt;
     MapVoteCommands: LongInt;          { MVC_* bits: the commands that answer }
 
     { debug }
@@ -1210,7 +1213,8 @@ begin
   C.MapVoteMapsFolder := '';
   C.MapVoteRescanMinutes := 5;
   C.MapVoteRestorePercent := 60;
-  C.MapVoteShuffle := True;
+  C.MapVoteShuffle := 'hours';
+  C.MapVoteShuffleHours := 24;
   C.MapVoteCommands := MVC_ALL;
 
   C.LeaguesEnabled := False;

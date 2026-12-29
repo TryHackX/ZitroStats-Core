@@ -58,9 +58,9 @@ $set = '#7';
 $at = [fmt_date('2026-12-01 10:00:00'), fmt_date('2026-12-01 10:01:00')];
 foreach ([
     'nothing was published' => [[null, [0, '']], ['none', ['info', ''], '']],
-    'the game has not taken it yet' => [[['tele_set', null], [0, '']], ['waiting', ['info', t('tl_game_waiting', $set, $at[0])], t('tl_tile_not_yet')]],
-    'it works' => [[['tele_set', 'ok'], [7, 'on']], ['applied', ['ok', t('tl_game_applied', $set, $at[1])], '']],
-    'a game that writes no state' => [[['tele_set', 'ok'], [0, '']], ['applied', ['ok', t('tl_game_applied', $set, $at[1])], '']],
+    'the game has not taken it yet' => [[['tele_set', null], [0, '']], ['waiting', ['info', t('tl_game_waiting', $set, $at[0]), true], t('tl_tile_not_yet')]],
+    'it works' => [[['tele_set', 'ok'], [7, 'on']], ['applied', ['ok', t('tl_game_applied', $set, $at[1]) . ' ' . t('tl_game_look')], '']],
+    'a game that writes no state' => [[['tele_set', 'ok'], [0, '']], ['applied', ['ok', t('tl_game_applied', $set, $at[1]) . ' ' . t('tl_game_look')], '']],
     'switched off in the game' => [[['tele_set', 'ok'], [7, 'off']], ['off', ['warn', t('tl_game_off', $set)], t('tl_tile_off')]],
     'the map changed' => [[['tele_set', 'ok'], [7, 'stale']], ['stale', ['warn', t('tl_game_stale', $set)], t('tl_tile_check')]],
     'refused, another version still works' => [[['tele_set', 'refused: name P123'], [5, 'on']],

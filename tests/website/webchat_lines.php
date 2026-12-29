@@ -60,6 +60,18 @@ try {
     check(array_column($state['lines'], 'n') === [3, 2], 'the lines of each message are kept with it');
     check(webchat_admit(3, 'dan', 'too many lines', 99) === null, 'a weight above the limit of the server counts as the whole limit');
 
+    // words that went only to the website may go once more to the game; the same way twice is a repeat
+    $later = static function (): void {   // a quarter of a minute goes by
+        $state = read_json_file(site_state_path('webchat-4.json'));
+        foreach (['lines', 'said'] as $part) foreach ($state[$part] as $k => $row) $state[$part][$k]['t'] = $row['t'] - 15;
+        write_site_file('webchat-4.json', json_encode($state, JSON_THROW_ON_ERROR));
+    };
+    check(webchat_admit(4, 'eve', 'anybody here?', 1, false) === null, 'a message only for the website goes');
+    $later();
+    check(webchat_admit(4, 'eve', 'anybody here?', 1, true) === null, 'the same words then go to the game');
+    $later();
+    check(webchat_admit(4, 'eve', 'anybody here?', 1, true) === -1, 'a second time to the game they are a repeat');
+
     // ---- the live chat: the game's lines and the messages only for the website, by time, the newest 50
     $game = [['n' => 1, 't' => 100, 'name' => 'A', 'text' => 'one', 'spec' => false, 'web' => false],
         ['n' => 2, 't' => 110, 'name' => 'B', 'text' => 'two', 'spec' => false, 'web' => true, 'wid' => 'abcdef12']];

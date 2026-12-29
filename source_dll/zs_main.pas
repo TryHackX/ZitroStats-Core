@@ -1029,7 +1029,7 @@ begin
       First := Copy(S, 1, Sp - 1)
     else
       First := S;
-    Mine := IsZitroCommandFrom(First, Source);
+    Mine := IsZitroCommandFrom(First, Source) and ((Engine.ClimbOff = 0) or not IsClimbSharedWord(First));
     { /votemap - also what F12 and the vote menu of the clients send - belongs to the map vote while
       [MapVote] Enabled and SlashVoteMap are on (the engine keeps MapVoteSlash); otherwise it is
       the server's own }

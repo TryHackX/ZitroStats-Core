@@ -148,7 +148,7 @@ begin
   begin
     Yes := E.MapVoteYesCount(Voters);
     Out(E, Slot, Format('Vote: %s, %d s left, %d/%d (%d%% needed) - %s to vote', [E.MV.Target, E.MapVoteSecondsLeft,
-      Yes, Voters, E.Cfg.MapVotePercent, E.MvVoteKeys]), CLR_GOOD);
+      Yes, Voters, E.Cfg.MapVotePercent, E.MvKeysNow]), CLR_GOOD);
   end;
 end;
 
@@ -656,6 +656,8 @@ begin
   else
     S := 'not known yet';
   Out(E, Slot, '[Map vote] maps list: ' + S, CLR_HINT);
+  if E.MV.ListKnown then
+    Out(E, Slot, '[Map vote] order of the list: ' + E.MapListOrderText, CLR_HINT);
   if E.MV.FilesKnown and E.MV.Files.Found then
     Out(E, Slot, Format('[Map vote] maps folder: %s (/zs_maps)', [MapCount(Length(E.MV.Files.Maps))]), CLR_HINT)
   else

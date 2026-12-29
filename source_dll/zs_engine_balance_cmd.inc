@@ -11,7 +11,7 @@ var
   Ch, Pow: TBalTeamValues;
   Cnt: TBalTeamCounts;
   D0, BestD, TargetD: Double;
-  Requested, Helped: Boolean;
+  Requested, Helped, Closer, Locked, Other: Boolean;
   Allowed: array[0..BAL_MAX_TEAMS - 1] of Boolean;
 begin
   if not TeamGame then
@@ -76,16 +76,35 @@ begin
     Exit;
   end;
   { never back to a locked team, and only to the team asked for while a volunteer is asked for }
+  Locked := False;
+  Other := False;
   for k := 0 to BAL_MAX_TEAMS - 1 do
-    Allowed[k] := (k < N) and not (Requested and (TeamNo[k] <> Bal.RequestTo)) and
-      not ((Bal.Slots[S].LockTeam = TeamNo[k]) and (Bal.Slots[S].LockUntil > GameTick));
-  Best := BalBestSwitch(Cands, N, P, Me, Allowed, Cfg.BalanceMaxCountDiff, BestD, BestSpread);
-  if (Best < 0) or (BestD > Max(D0, TargetD) + 1e-9) then
+  begin
+    Allowed[k] := (k < N) and not (Requested and (TeamNo[k] <> Bal.RequestTo));
+    if Allowed[k] and (Bal.Slots[S].LockTeam = TeamNo[k]) and (Bal.Slots[S].LockUntil > GameTick) then
+    begin
+      Allowed[k] := False;
+      Locked := True;
+    end
+    else if Allowed[k] and (k <> Cands[Me].Team) then
+      Other := True;
+  end;
+  { the lock is the reason, not the teams }
+  if Locked and not Other then
+  begin
+    Say(S, BalLockText(S), CLR_WARN);
+    Exit;
+  end;
+  Best := BalBestSwitch(Cands, N, P, Me, Allowed, Cfg.BalanceMaxCountDiff, BestD, BestSpread, Closer);
+  { a volunteer asked for because of the numbers goes for the numbers, whatever the chances: the balance
+    itself would move somebody a moment later }
+  Closer := Closer and Requested;
+  if (Best < 0) or ((BestD > Max(D0, TargetD) + 1e-9) and not Closer) then
   begin
     Say(S, Format('[Balance] A switch now would make the teams uneven (%s).', [BalChanceText(Ch, TeamNo, N)]), CLR_WARN);
     Exit;
   end;
-  Helped := BalSwitchHelps(D0, BestD, Spread0, BestSpread);
+  Helped := Closer or BalSwitchHelps(D0, BestD, Spread0, BestSpread);
   { a volunteer who would only turn the sides around is not taken }
   if Requested and not Helped then
   begin
@@ -317,7 +336,18 @@ begin
   end;
   if Live[S].Team = Team then
   begin
-    Say(AdminSlot, Format('[Balance] %s plays for %s already.', [Live[S].Name, TeamTitle(Team)]), CLR_WARN);
+    { the way to take back a move that waits for the player's death (survival) }
+    if Bal.Slots[S].WaitTeam > 0 then
+    begin
+      Say(AdminSlot, Format('[Balance] %s stays in %s: the change to %s that waited for the next death is off.',
+        [Live[S].Name, TeamTitle(Team), TeamTitle(Bal.Slots[S].WaitTeam)]), CLR_GOOD);
+      BalNote(Format('admin keeps %s in %s, the waiting move is off', [Live[S].Name, TeamTitle(Team)]));
+      Bal.Slots[S].WaitTeam := 0;
+    end
+    else if Team = TEAM_SPEC then
+      Say(AdminSlot, Format('[Balance] %s is a spectator already.', [Live[S].Name]), CLR_WARN)
+    else
+      Say(AdminSlot, Format('[Balance] %s plays for %s already.', [Live[S].Name, TeamTitle(Team)]), CLR_WARN);
     Exit;
   end;
   if (Team <> TEAM_SPEC) and (not TeamGame or (Team < TEAM_ALPHA) or (Team > TEAM_DELTA) or
@@ -341,7 +371,7 @@ end;
 
 procedure TZSEngine.BalSwap(AdminSlot, A, B: LongInt);
 var
-  TA, TB: LongInt;
+  TA, TB, k, S: LongInt;
 begin
   if not TeamGame or not Match.Active then
   begin
@@ -377,6 +407,20 @@ begin
     Say(AdminSlot, Format('[Balance] %s and %s both play for %s: a swap needs two teams.', [Live[A].Name, Live[B].Name,
       TeamTitle(TA)]), CLR_WARN);
     Exit;
+  end;
+  { the game moves no flag carrier: half a swap would leave the teams two players apart }
+  for k := 0 to 1 do
+  begin
+    if k = 0 then
+      S := A
+    else
+      S := B;
+    if Live[S].Alive and (Live[S].Flags and EF_A_FLAGGER <> 0) then
+    begin
+      Say(AdminSlot, Format('[Balance] %s carries a flag, so nobody is swapped. Try again without the flag.', [Live[S].Name]),
+        CLR_WARN);
+      Exit;
+    end;
   end;
   Say(AdminSlot, Format('[Balance] Swapping %s (%s) and %s (%s)...', [Live[A].Name, TeamTitle(TA), Live[B].Name,
     TeamTitle(TB)]), CLR_HINT);

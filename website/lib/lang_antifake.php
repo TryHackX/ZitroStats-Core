@@ -584,8 +584,8 @@ return [
     'af_col_share' => ['Share', 'Udział'],
 
     // Multi-accounts
-    'af_multi_head' => ['Links counted at %1$s · reported from a score of %2$s or a count of signals of %3$s',
-        'Powiązania policzone o %1$s · zgłaszane od wyniku %2$s albo od liczby sygnałów %3$s'],
+    'af_multi_head' => ['Links counted at %1$s · reported from a score of %2$s with at least %3$s signals',
+        'Powiązania policzone o %1$s · zgłaszane od wyniku %2$s przy co najmniej %3$s sygnałach'],
     'af_multi_lead_watch' => ['Pairs with a score at the threshold of the reports or above and no decision yet.',
         'Pary z wynikiem od progu zgłoszeń w górę, jeszcze bez decyzji.'],
     'af_multi_lead_all' => ['Every linked pair, strongest first.', 'Wszystkie powiązane pary, od najsilniejszej.'],

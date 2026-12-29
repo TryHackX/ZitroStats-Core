@@ -205,12 +205,16 @@ function mail_privacy_card(array $viewer): string
     if (!$s['enabled'] || !$s['cats']) return $html . '<p class="dim">' . h(t('mail_pref_site_off')) . '</p></section>';
     $html .= '<p>' . h(t('mail_pref_intro')) . '</p>';
     $mine = mail_member_addresses($viewer);
+    $p = mail_prefs($viewer['owner']);
+    $chosen = $p['server_id'] . ':' . $p['profile_id'];
+    // the account chosen has no address any more (its address or the account itself is gone): no e-mail leaves
+    if ((int) $p['server_id'] > 0 && $p['cats'] && !$p['paused'] && !isset($mine[$chosen])) {
+        $html .= '<p class="note warn">' . h(t($mine ? 'mail_pref_lost' : 'mail_pref_lost_none')) . '</p>';
+    }
     if (!$mine) {
         return $html . '<p class="note info mail-note">' . site_icon('question') . '<span>' . h(t('mail_pref_none')) . '</span></p>'
             . '<p class="dim small">' . h(t('mail_pref_security')) . '</p></section>';
     }
-    $p = mail_prefs($viewer['owner']);
-    $chosen = $p['server_id'] . ':' . $p['profile_id'];
     if (!isset($mine[$chosen])) $chosen = (string) array_key_first($mine);
     $html .= '<form method="post" class="form privacy-form" action="' . h(url(['p' => 'mail'])) . '">' . csrf_field()
         . '<div class="limit-grid"><label>' . h(t('mail_pref_to')) . '<select name="account">';

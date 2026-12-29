@@ -408,7 +408,7 @@ table.list tbody tr.data-picked { background:color-mix(in srgb, var(--accent) 9%
 .gs-chev { color:var(--dim); font-size:.8em; transition:transform .15s; }
 .gs-section[open] > summary .gs-chev { transform:rotate(90deg); }
 .gs-keys { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,24rem),1fr)); border-top:1px solid var(--line); }
-.gs-key { padding:12px 16px; border-bottom:1px solid var(--line); display:grid; gap:6px; align-content:start; min-width:0; }
+.gs-key { padding:12px 16px; border-bottom:1px solid var(--line); display:grid; grid-template-columns:minmax(0,1fr); gap:6px; align-content:start; min-width:0; }
 .gs-key-head { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .5rem; }
 .gs-key-head label { font-weight:600; color:var(--ink); }
 .gs-key-head code { font-size:12px; color:var(--dim); }

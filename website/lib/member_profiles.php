@@ -82,8 +82,8 @@ function member_profiles_of(array $viewer): array
 function member_profiles_soft(Throwable $e): void
 {
     $code = $e instanceof PDOException ? (int) ($e->errorInfo[1] ?? 0) : 0;
-    if (!in_array($code, [1142, 1146, 1054], true)) throw $e;
-    error_log('ZitroStats website: member profiles: ' . $e->getMessage());
+    if (!in_array($code, [1142, 1143, 1146, 1054], true)) throw $e;
+    error_log('ZitroStats website: left out until the database is upgraded: ' . $e->getMessage());
 }
 
 // One profile of the game that belongs to a member, as community_profile_owner says now (someone writes to a player who

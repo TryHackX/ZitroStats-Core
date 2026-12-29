@@ -156,10 +156,17 @@ begin
     'save it without the mark in the code page of SourceCodepage (line 3)'#10);
 
   { nothing of the record before is left }
-  Cfg.MapVoteShuffle := False;
+  Cfg.MapVoteShuffle := 'off';
   Cfg.MySQLWrong := 'left over';
   SetConfigDefaults(Cfg);
-  Check('the defaults leave nothing of the settings before', Cfg.MapVoteShuffle and (Cfg.MySQLWrong = ''));
+  Check('the defaults leave nothing of the settings before', (Cfg.MapVoteShuffle = 'hours') and (Cfg.MapVoteShuffleHours = 24) and
+    (Cfg.MySQLWrong = ''));
+  { ShuffleMapList was a switch up to 7.23.0 }
+  Same('ShuffleMapList = 0 is off', LoadFresh('[MapVote]'#10'ShuffleMapList = 0'#10) + Cfg.MapVoteShuffle, 'off');
+  Same('ShuffleMapList = 1 is the default', LoadFresh('[MapVote]'#10'ShuffleMapList = 1 ; on'#10) + Cfg.MapVoteShuffle, 'hours');
+  Same('ShuffleMapList = Round', LoadFresh('[MapVote]'#10'ShuffleMapList = Round'#10) + Cfg.MapVoteShuffle, 'round');
+  Same('ShuffleMapList = daily: said, the default', LoadFresh('[MapVote]'#10'ShuffleMapList = daily'#10) + Cfg.MapVoteShuffle,
+    '[mapvote] shufflemaplist=daily is not supported, using hours (line 2)'#10'hours');
   Check('no file: the defaults, and they may be saved', not LoadConfigFile(ExtractFilePath(ParamStr(0)) + 'none.ini', Cfg, nil) and
     (Cfg.NoSave = ''));
 end;

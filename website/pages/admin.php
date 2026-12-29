@@ -280,7 +280,8 @@ function admin_decide(): void
     $action = post_str('action',10);
     [$code,$message]=queue_run_decision($run,$action,post_str('reason',200));
     flash($code===202?'ok':'warn',$message);
-    if (($code === 202 || $code === 409) && in_array($action, RUN_ROUTE_ACTIONS, true)) {
+    // the marks of the route belong to the look at the run; after a verdict the admin chose where to go (a=rules)
+    if (($code === 202 || $code === 409) && (in_array($action, RUN_ROUTE_ACTIONS, true) || review_after() === 'run')) {
         redirect(url(['p'=>'admin','a'=>'run','run'=>$run]) . '#run-decision');
     }
 }

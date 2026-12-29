@@ -125,6 +125,7 @@ begin
     balance: a balance due on the first day of the season (BalanceHour 0, or a start after a break) charges the new
     season and leaves the archived one as it ended }
   SeasonStartCheck;
+  ClimbSeasonRemind;
   if not FReadOnly and SeasonDue(DB, Cfg) and
      ((SqlState = nil) or SqlJob(Self, 'season', DB.Server.SeasonId)) then
     RollSeasonNow;

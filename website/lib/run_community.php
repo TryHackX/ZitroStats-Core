@@ -96,7 +96,8 @@ function local_challenge(string $subject, string $nonce = ''): string
     for ($i=0;$i<6;$i++) $answer.=$letters[random_int(0,strlen($letters)-1)];
     $entries=array_filter($_SESSION['report_challenges'] ?? [],static fn($r)=>$r['until']>=time());
     $entries=array_slice($entries,-15,null,true);
-    $entries[$nonce]=['run'=>$subject,'until'=>time()+300,'answer'=>$answer];
+    // half an hour: the code is there from the start of the writing
+    $entries[$nonce]=['run'=>$subject,'until'=>time()+1800,'answer'=>$answer];
     $_SESSION['report_challenges']=$entries;
     return $nonce;
 }
@@ -133,6 +134,27 @@ function report_image(): void
     header('Content-Type: image/png'); imagepng($im);
 }
 
+// The words of a report that did not go (a wrong or an old code, the limit, too short) wait in the session: the form of
+// the same run or map shows them once more, open ($subject: which one)
+function report_keep(string $subject,string $reason,string $kind=''): void
+{
+    if (session_need()) $_SESSION['report_draft']=['subject'=>$subject,'reason'=>mb_substr($reason,0,1700),'kind'=>$kind,'until'=>time()+1800];
+}
+
+function report_kept(string $subject): array
+{
+    $kept=$_SESSION['report_draft'] ?? null;
+    if (!is_array($kept) || ($kept['subject'] ?? '')!==$subject) return ['reason'=>'','kind'=>''];
+    if (session_need()) unset($_SESSION['report_draft']);
+    return $kept['until']>=time() ? $kept : ['reason'=>'','kind'=>''];
+}
+
+// a line break counts for one character, as the field in the browser counts it (it sends two)
+function report_reason(): string
+{
+    return trim(str_replace(["\r\n","\r"],"\n",post_str('reason',1700)));
+}
+
 function report_form(array $run,string $nonce): void
 {
     if (!reports_allowed()) {
@@ -142,13 +164,14 @@ function report_form(array $run,string $nonce): void
     }
     $provider=captcha_for('report');
     if (!$provider && !$nonce) return;
+    $kept=report_kept(server_id().'@'.run_rating_key($run));
     // folded under the run: the reason, then at the bottom the limit, the verification and the button (a verification
     // stays valid for minutes only: it comes after the words)
-    echo '<details class="card fold-card report-run" id="report"><summary>'.site_icon('flag').'<strong>'.h(t('report_run')).'</strong>'
+    echo '<details class="card fold-card report-run" id="report"'.($kept['reason']!==''?' open':'').'><summary>'.site_icon('flag').'<strong>'.h(t('report_run')).'</strong>'
         .'<span>'.h(t('report_hint')).'</span></summary><form method="post" class="report-form">'
         .csrf_field().'<input type="hidden" name="report_date" value="'.h($run['run_date']).'">'
         .'<label class="report-reason"><span>'.h(t('report_reason')).'</span><textarea required minlength="5" maxlength="800" rows="4" name="reason"'
-        .' placeholder="'.h(t('report_placeholder')).'"></textarea></label>'
+        .' placeholder="'.h(t('report_placeholder')).'">'.h($kept['reason']).'</textarea></label>'
         .'<div class="report-foot"><small class="dim">'.site_icon('clock').' '.h(t('report_limit')).'</small><div class="report-verify">';
     if ($provider) echo captcha_widget('report',true);
     else echo '<input type="hidden" name="nonce" value="'.h($nonce).'"><label class="package-code">'.h(t('report_code'))
@@ -161,9 +184,15 @@ function report_form(array $run,string $nonce): void
 function submit_run_report(array $run): void
 {
     if ($_SERVER['REQUEST_METHOD']!=='POST' || !isset($_POST['report'])) return;
-    $reason=trim(post_str('reason',801));
+    $reason=report_reason();
     $subject=run_rating_key($run);
-    $ok=reports_allowed() && csrf_ok() && post_str('report_date',20)===$run['run_date'] && mb_strlen($reason)>=5 && mb_strlen($reason)<=800;
+    $ok=reports_allowed() && csrf_ok() && post_str('report_date',20)===$run['run_date'];
+    $message='report_invalid';
+    if ($ok && (mb_strlen($reason)<5 || mb_strlen($reason)>800)) {
+        $ok=false;
+        $message='report_length';
+    }
+    $verify=$ok;
     if ($ok && captcha_for('report')) $ok=captcha_valid('report');
     elseif ($ok) {
         $nonce=post_str('nonce',24);
@@ -172,7 +201,7 @@ function submit_run_report(array $run): void
         $ok=($entry['until'] ?? 0)>=time() && $entry['run']===server_id().'@'.$subject
             && hash_equals($entry['answer'],strtoupper(post_str('code',8)));
     }
-    $message='report_invalid';
+    if ($verify && !$ok) $message='report_code_bad';
     if ($ok) {
         // the network: an IPv6 /64 counts as one sender
         $network=community_key('report-net',client_network());
@@ -200,6 +229,8 @@ function submit_run_report(array $run): void
             db()->commit();
         } catch (Throwable $e) { db()->rollBack(); throw $e; }
     }
-    flash($message==='report_saved'?'ok':'warn',t($message));
-    redirect(url(['p'=>'run','run'=>$run['run_id']]));
+    flash($message==='report_saved'?'ok':'warn',t($message,5,800));
+    $sent=in_array($message,['report_saved','report_duplicate'],true);
+    if (!$sent && $reason!=='') report_keep(server_id().'@'.$subject,$reason);
+    redirect(url(['p'=>'run','run'=>$run['run_id']]).($sent?'':'#report'));
 }

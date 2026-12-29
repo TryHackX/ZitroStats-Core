@@ -399,7 +399,15 @@
     else if Key = 'mapsfolder' then C.MapVoteMapsFolder := Val
     else if Key = 'rescanminutes' then C.MapVoteRescanMinutes := IntVal(D.MapVoteRescanMinutes, 0, 1440)
     else if Key = 'restorevotepercent' then C.MapVoteRestorePercent := IntVal(D.MapVoteRestorePercent, 0, 100)
-    else if Key = 'shufflemaplist' then C.MapVoteShuffle := BoolVal(C.MapVoteShuffle)
+    else if Key = 'shufflemaplist' then
+    begin
+      { up to 7.23.0 this was a switch: 0 = off, 1 = the default }
+      CutComment;
+      if IsFalse(Val) then C.MapVoteShuffle := 'off'
+      else if IsTrue(Val) then C.MapVoteShuffle := D.MapVoteShuffle
+      else C.MapVoteShuffle := OneOf(D.MapVoteShuffle, ['off', 'start', 'hours', 'round']);
+    end
+    else if Key = 'shufflehours' then C.MapVoteShuffleHours := IntVal(D.MapVoteShuffleHours, 1, 720)
     else
     begin
       { VoteCommand = 1 ... SearchMapCommand = 1: one switch per command }

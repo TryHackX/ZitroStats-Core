@@ -47,7 +47,10 @@ function talk_post(): void
     $out = [];
     try {
         if (!talk_ready()) throw new CommunityRefusal(503, t('community_off'));
-        if (!csrf_ok()) throw new CommunityRefusal(403, t('form_expired'));
+        if (!csrf_ok()) {
+            if ($json) talk_json(...social_token_refusal());
+            throw new CommunityRefusal(403, t('form_expired'));
+        }
         $op = post_str('op', 16);
         $viewer = community_viewer();
         // an admin of the panel moderates comments without a game account of its own
@@ -124,7 +127,7 @@ function talk_comment_op(?array $viewer, string $op, string $back): array
             $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$r['id']]);
             $html = $c !== null ? comments_article($place, $c, 0, comments_ctx($r['member'])) : '';
             $message = t($r['state'] === 'pending' ? 'cmt_waits' : 'cmt_sent');
-            return [['message'=>$message, 'id'=>$r['id'], 'state'=>$r['state'], 'html'=>$html], comments_place_url($place, ['c'=>$r['id']], 'c' . $r['id'])];
+            return [['message'=>$message, 'id'=>$r['id'], 'state'=>$r['state'], 'html'=>$html] + talk_count($place), comments_place_url($place, ['c'=>$r['id']], 'c' . $r['id'])];
         }
         $r = comments_edit($viewer, $id, $body, $format, post_str('reason', 255));
         $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
@@ -135,7 +138,7 @@ function talk_comment_op(?array $viewer, string $op, string $back): array
         $r = comments_delete($viewer, $id);
         $c = $r['gone'] ? null : row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
         $html = $c !== null && $r['place'] !== null ? comments_article($r['place'], $c, 0, comments_ctx()) : '';
-        return [['message'=>t('cmt_deleted'), 'id'=>$id, 'gone'=>$r['gone'], 'html'=>$html], $back];
+        return [['message'=>t('cmt_deleted'), 'id'=>$id, 'gone'=>$r['gone'], 'html'=>$html] + talk_count($r['place'] ?? null), $back];
     }
     if ($op === 'cmt_vote') {
         $r = comments_vote($viewer, $id, (int) post_str('vote', 2));
@@ -145,13 +148,19 @@ function talk_comment_op(?array $viewer, string $op, string $back): array
         $r = comments_moderate($op, $id, post_str('reason', 255));
         $c = row('SELECT * FROM zs_web_comments WHERE id=?', [$id]);
         $html = $c !== null && $r['place'] !== null ? comments_article($r['place'], $c, 0, comments_ctx()) : '';
-        return [['message'=>$r['message'], 'id'=>$id, 'html'=>$html], $back];
+        return [['message'=>$r['message'], 'id'=>$id, 'html'=>$html] + talk_count($r['place'] ?? null), $back];
     }
     if ($op === 'cmt_purge_mine') {
         if (post_str('confirm', 1) !== '1') throw new CommunityRefusal(422, t('confirm_needed'));
         return [['message'=>t('cmt_purged', comments_purge_mine($viewer))], $back];
     }
     throw new CommunityRefusal(400, t('failed'));
+}
+
+// the number of the comments of a place everybody sees now, for the heading (nothing without a place)
+function talk_count(?array $place): array
+{
+    return $place === null ? [] : ['count'=>comments_count($place)];
 }
 
 function talk_my_vote(int $comment, int $member): int
@@ -236,7 +245,7 @@ function talk_pulse(): array
     // mod, adm: what the badges of the moderation and of the panel count (lib/menu.php)
     $mod = community_can_moderate() ? array_sum(moderation_queues()) : null;
     // snd, for a member who hears sounds (lib/sounds.php): the parts of the totals that have sounds of their own
-    return ['signed'=>true, 'pm'=>people_messages_on() ? messages_unread_count() : 0,
+    return ['signed'=>true, 'me'=>social_me_key(), 'pm'=>people_messages_on() ? messages_unread_count() : 0,
         'nt'=>notifications_ready() ? notify_unread() : 0] + ($mod !== null ? ['mod'=>$mod] : []) + (is_admin() ? ['adm'=>panel_badge()[0]] : [])
         + (sound_client_config() !== null ? ['snd'=>sound_pulse_counts($viewer)] : []);
 }

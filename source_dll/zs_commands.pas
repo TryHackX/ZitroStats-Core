@@ -34,7 +34,8 @@ const
   { !commands and !cmds belong to the owner's Basic script, not to ZitroStats. Every name of these lists has its
     place in the table of !zitro (zs_help): tests/test_help.pas compares them }
   CLIMB_COMMANDS = ' wr pb mapinfo climb cstats r reset mode s save l load prev climbtop ctop cmaps unbeaten recent race trail coop times ' +
-    'topruns topmeall mytimes replay ghost watch mapday daymap showtele tplist routeinfo coopme ';
+    'topruns topmeall mytimes replay ghost watch mapday daymap mapweek weekmap showtele tplist routeinfo coopme ';
+  CLIMB_SHARED_WORDS = ' r reset mode s save l load prev recent race trail times replay ghost watch ';
   PLAYER_COMMANDS = ' zitro help reginfo info credits autor tworca hud contact checkmessages newmessages ' +
     'stats statsi otherstats otherstatsi status statusi rank ranki ranknum session sessioni today ' +
     'lastfight ' +
@@ -97,6 +98,9 @@ function IsZitroCommand(const Word: AnsiString): Boolean;
 { IsZitroCommand for a command from Source: the names Soldat itself uses (/info, /pm) stay
   Soldat's as / commands and are ZitroStats commands only in chat (!info, !pm) }
 function IsZitroCommandFrom(const Word: AnsiString; Source: LongInt): Boolean;
+{ a climb command with a short or common name (/save, /load, /prev): without [Climb] it is left to the other scripts
+  of the server; the rest of them (!wr, !topruns) still answers that it needs Climb }
+function IsClimbSharedWord(const Word: AnsiString): Boolean;
 { True for the commands only admins may run (they are written to audit.log) }
 function IsAdminCommand(const Word: AnsiString): Boolean;
 { True for Soldat's own admin commands: the server runs them, ZitroStats only writes them to audit.log }
@@ -288,6 +292,11 @@ function IsZitroCommandFrom(const Word: AnsiString; Source: LongInt): Boolean;
 begin
   Result := IsZitroCommand(Word) and
     ((Source = SRC_CHAT) or (Pos(' ' + BareCommand(Word) + ' ', SOLDAT_COMMANDS) = 0));
+end;
+
+function IsClimbSharedWord(const Word: AnsiString): Boolean;
+begin
+  Result := Pos(' ' + BareCommand(Word) + ' ', CLIMB_SHARED_WORDS) > 0;
 end;
 
 function IsAdminCommand(const Word: AnsiString): Boolean;

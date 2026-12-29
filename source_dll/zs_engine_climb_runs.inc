@@ -744,6 +744,7 @@ begin
   R^.Flags := R^.Flags or CRF_REVIEW;
   DB.Climb.TouchRun(RunId);
   ClimbRebuildRunTimes(R);
+  ClimbSeasonRecount(R^.Date);
   DB.TouchServer;
   ClimbRescoreMap(R^.MapName);
   ClimbRaceRefresh;
@@ -940,6 +941,7 @@ begin
   end;
   DB.TouchServer; { the published season board also changes after moderation }
   DB.Climb.TouchRun(RunId);
+  ClimbSeasonRecount(CR^.Date);
   ClimbRescoreMap(CR^.MapName);
   ClimbRaceRefresh;
   ClimbRecheckFirst(CR);

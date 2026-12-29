@@ -59,6 +59,7 @@ type
     Active: Boolean;
     Human: Boolean;
     Admin: Boolean;
+    SeasonAsked: LongInt;      { the season whose waiting climb runs this admin was told of in this visit }
     Serial: LongWord;
     Name: AnsiString;
     Team: LongInt;

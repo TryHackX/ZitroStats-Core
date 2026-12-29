@@ -1,10 +1,9 @@
-# ZitroStats 7.23.0 - Statistics reference
+# ZitroStats 7.24.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.23.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.24.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date. Every timed finish with an account is saved as a run of its own: `!topruns` lists those of a map by time, `!topmeall` those of one player, both without the rejected ones. Finishes from before the runs were saved exist only as counters.
 
-Climb attempts (`[Climb] AttemptMinSeconds` (3), `AttemptMinDistance` (120), `AttemptsPerMinute` (6)): a run is an attempt of the map once it is real - it went on 3 s, the player got 120 px from where it started (R, a death or a capture says where the player is) or it finished - and at most 6 attempts of a player count a minute; a finish always counts, and an account keeps its count over a reconnect. An attempt counts once a run, for the map, the profile and the record of the account on the map, which the first attempt makes; R pressed again and again at the start counts nothing. A SAVE run is one attempt through its deaths and loads. `AttemptMinSeconds = 0` counts every start. Counters kept from before 7.5.0 counted every start. The share of players who finished (players with a finish of the map / players with an attempt) does not depend on how many attempts a player makes.
 
 ## Contents
 
@@ -15,9 +14,10 @@ Climb attempts (`[Climb] AttemptMinSeconds` (3), `AttemptMinDistance` (120), `At
 5. [Achievements](#achievements)
 6. [Ratings, points and leagues](#ratings-points-and-leagues)
 7. [Team balance](#team-balance)
-8. [Exports](#exports)
-9. [Fight log](#fight-log)
-10. [Counted but only in exports or the API](#counted-but-only-in-exports-or-the-api)
+8. [Climb](#climb)
+9. [Exports](#exports)
+10. [Fight log](#fight-log)
+11. [Counted but only in exports or the API](#counted-but-only-in-exports-or-the-api)
 
 ---
 
@@ -169,7 +169,7 @@ A few things are counted even while statistics are off: spectator time, the play
 | `stats.json` | Website export: top players, maps, weapons, seasons. | `server.mode` names the current mode. |
 | `players.json` | Every account with detailed statistics. | none |
 | Webhooks | Events `export`, `match`, `season`, `record`, `players`. | `match`: team scores and winner only in team modes. |
-| MySQL | The mirror: tables `zs_players`, `zs_maps`, `zs_server`. One database for every server: the tables `zs_db_*`. | With `[MySQL] Engine = mirror` or `mysql`. |
+| MySQL | The mirror: tables `zs_players`, `zs_maps`, `zs_server`. One database for every server: the tables `zs_db_*`. | With `[MySQL] Engine = mirror`, or `mysql` / `mysql-primary` with `WebsiteTables = 1`. |
 | Developer API | 40 StatIDs and helper functions for other scripts. | StatIDs 4, 35, 36 and 39 depend on the current mode. |
 | Logs | `balance.log` (daily balance), `suspicious.log`, `audit.log`, `teambalance.log` (decisions of the team balance), `teambalance-history.log` (matches recorded for tuning), `integrity.log` (what the score guard took back), `short-visits.log` (visits shorter than 3 minutes: `<mode> \| <map> \| <n> s \| <how far: joined, chose a team, spawned, moved, started a run with its attempts> \| others in teams: <n> \| <left, left at a map change, kicked> \| <name>`, and `<mode> \| back after <n> min \| <name>` within 10 minutes; `[General] ShortVisitDays`, 0 = off). | none |
 
@@ -369,7 +369,7 @@ The section is shown when the account has wins, losses or draws, or the current 
 | :--- | :--- | :--- |
 | `Matches Won:` | Match wins. | section |
 | `Matches Lost:` | Match losses (including leaver losses). | section |
-| `Win Rate: <x>% (<n>d)` | Wins / (wins + losses); n = draws. | section |
+| `Win Rate: <x>% (<n> draws)` | Wins / (wins + losses); n = draws. | section |
 | `Rounds Won:` | Survival rounds won. | when the current map has Survival on or the account has rounds |
 | `Rounds Lost:` | Survival rounds lost. | same |
 | `Round WR:` | Rounds won / rounds played. | same |
@@ -395,7 +395,7 @@ The title names the family of the current mode. The section is always shown.
 | `Glicko-2: <v> (<n>)` | Glicko-2 rating - ConservativeFactor x RD of the current family; `unrated` without matches. | always |
 | `OpenSkill: <v> (<n>)` | mu - 3 x sigma of the current family; `unrated` without matches. | always |
 | `MMR FFA:` / `Team:` / `CTF:` | MMR of each family. | always |
-| `League: <name> <division>` | League label; during placement `Placement <played>/<needed>`. Shown whether or not `[Leagues] Enabled` is on. | always |
+| `League: <name> <division>` | League label; during placement `Placement <played>/<needed>`. Shown whether or not `[Leagues] Enabled` is on. | with tier lines in `[Ranks]` |
 | `Top <x>% of placed` | Position from the top among placed accounts. | when the account is placed |
 | `not placed yet` | The account has too few matches. | otherwise |
 | `Leagues by:` | `[Leagues] Source` (`mmr` or `rating`). | always |
@@ -404,8 +404,8 @@ The title names the family of the current mode. The section is always shown.
 
 | Label as shown | What it means | When it is shown |
 | :--- | :--- | :--- |
-| `Season <id>: <+n> pts` | Season stored on the account and the points won or lost in it. | always |
-| `Season K/D: <ratio> (<k>/<d>)` | Counted kills and deaths in that season, and their ratio. | always |
+| `Season <id>: <+n> pts` | Season stored on the account and the points won or lost in it. | with `[Seasons] Enabled = 1` or a season stored on the account |
+| `Season K/D: <ratio> (<k>/<d>)` | Counted kills and deaths in that season, and their ratio. | same |
 | `Achievements: <n>/50` | Unlocked achievements (`/57` on a climb server). | always |
 | `Season badges: S<id> #<place>, ...` | Top 3 places in archived seasons. | when the account has badges |
 
@@ -434,7 +434,7 @@ A kill within `[Mechanics] MultiKillWindowSeconds` (3.5) after the same player's
 | `Knife Stabs:` | Knife (melee) hits on enemies. | always |
 | `Nades Thrown:` | Frag grenade throws (grenade count dropped, no cluster kit picked up since the last spawn or grenade kit). | always |
 | `Nade Hits: <n>` | Frag grenade damage events on enemies; no percentage of the throws, since one blast may hurt several players. | always |
-| `Clusters: <h>/<t>` | Cluster grenade damage events on enemies / cluster throws. | third cell when cluster throws are above 0 |
+| `Cluster hits: <h>/<t>` | Cluster grenade damage events on enemies / cluster throws. | third cell when cluster throws are above 0 |
 | `Self Nades:` | Frag grenade self hits. | third cell otherwise |
 | `M79 hits: <h>/<s>` | M79 damage events on enemies / M79 shots; no percentage, since one blast may hurt several players. | always |
 | `LAW hits: <h>/<s>` | LAW damage events on enemies / LAW shots, in the same way. | always |
@@ -445,7 +445,7 @@ A kill within `[Mechanics] MultiKillWindowSeconds` (3.5) after the same player's
 
 #### Teamplay & Friendly Incidents
 
-The section is shown when the account has teamkills or deaths by teammates, or friendly fire is on and the account has friendly hits.
+The section is shown when the account has teamkills, deaths by teammates or friendly hits.
 
 | Label as shown | What it means | When it is shown |
 | :--- | :--- | :--- |
@@ -487,15 +487,7 @@ Header: `[ Status: <name> ]`.
 
 ### !rank
 
-One line: `[Rank] <name> - Rank: <r>/<N> (<tier>) | Points: <p> | Rating: <x> | K/D: <y> | Kills: <k> | Deaths: <d>`.
-
-| Label as shown | What it means | When it is shown |
-| :--- | :--- | :--- |
-| `Rank: <r>/<N>` | Position in the points ranking (`-` if hidden) / accounts in the ranking. | always |
-| `(<tier>)` | League (with `[Leagues] Enabled = 1`) or tier. | when a name exists |
-| `Points:` | Current points. | always |
-| `Rating:` | Rating index for the current mode. | always |
-| `K/D:` / `Kills:` / `Deaths:` | As in `!stats`. | always |
+One line: `[Rank] <name> #<place>/<accounts> <tier> | Pts <points> | Rating <x> | K/D <ratio> (<kills>/<deaths>)`, for example `[Rank] Alice #6/6 Bronze | Pts 959 | Rating 15.0 | K/D 0.50 (2/4)`. The place is `-` for an account the ranking hides; the tier is the league with `[Leagues] Enabled = 1`; the Rating is the one of the current mode. On a climb server that does not count combat it is the line of `!climbtop`.
 
 ### !session
 
@@ -517,6 +509,8 @@ One line: `[Rank] <name> - Rank: <r>/<N> (<tier>) | Points: <p> | Rating: <x> | 
 | `Not logged in: this session is not saved to the account (/login).` | The account is password protected and the player is not logged in. | only then |
 
 If Steam has not answered yet the command says `Waiting for Steam to confirm your account, try again in a moment.`; without an account it says `Statistics are off for this session.`
+
+`!session rate` (not on a climb server) divides the balance of this visit by its hours: points, kills, deaths, rounds won.
 
 ### !lastfight
 
@@ -640,7 +634,7 @@ Then:
 | `Fist Hurts:` | Fist hits on enemies. | always |
 | `Nade Throws:` | Frag grenade throws. | always |
 | `Nade Hurts:` | Frag grenade damage events on enemies. | always |
-| `Clusters: <h>/<t>` | Cluster damage events on enemies / cluster throws. | third cell when cluster throws are above 0 |
+| `Cluster hits: <h>/<t>` | Cluster damage events on enemies / cluster throws. | third cell when cluster throws are above 0 |
 | `TK Nades:` | Frag grenade friendly hits. | third cell otherwise, when above 0 |
 | `Self Nades:` | Frag grenade self hits. | third cell otherwise |
 | `M79: <s>s / <h>h` | M79 shots and damage events on enemies. | always |
@@ -692,7 +686,7 @@ Both commands read every account, so they are heavy lists: one per `[Commands] H
 - The rows are the weapons of the plain table: USSOCOM to M72 LAW always, the others when they have kills, deaths, shots, hits, time or damage (with `!serverweaponsby` also picks; with `!allweaponsby` in RM the two bows always). There are no sections: every row is sorted.
 - Sorted by the first metric, ties by the next ones, then by kills, then in the order of the plain table. Best first: the highest value, or the lowest for the metrics that are lower-is-better (`ttk`, `reloadtime`, `dmgperkill`, `kdmgratio`), where 0 counts as no value. A value that means nothing for a weapon is `-` and comes last: the accuracy of a weapon without shots of its own or without a shot yet, the headshots of a weapon without hit zones, the shots of the chainsaw, the flamer, the fists and the stationary gun, the reloads of a weapon that has none (knife, flamer, stationary gun, fists, grenades), the hits' distance of the chainsaw and the fists, the air time of a flame or a grenade, a share or a ratio of nothing.
 - Columns: `Weapon`, the metrics in their order, then the columns of the plain table that are no metric of the list (`!allweapons`: `Kills`, `Deaths`, `K/D`, `Shots`, `Hits`, `Acc%`, `HS%`, `DmgOut`, `DmgR`, `Time`; `!serverweapons`: `Kills`, `Share`, `Pick%`, `Shots`, `Hits`, `Acc%`, `HS%`, `DmgOut`, `Time`), with the values as there. Every column is as wide as its longest cell and two spaces; columns of the plain table that do not fit the 100 characters of a line are left out, from the end (with five long metrics the last ones go).
-- `avgdist`, `ttk`, `picks`, `pick%`, `vestkills`, `alphapicks` and `bravopicks` sort by the server record (kill distances, times to kill and picks counted for the whole server) and work with `!serverweaponsby`; `!allweaponsby` names them in `[Note] Counted for the whole server only (!serverweaponsby): ...` instead. A player's own kill distances, times to kill and vest kills with a weapon (kept since 5.5) are in `!wep`.
+- `avgdist`, `ttk` and `vestkills` sort `!allweaponsby` by the player's own kill distances, times to kill and vest kills (kept since 5.5), `!serverweaponsby` by those of the whole server. `picks`, `pick%`, `alphapicks` and `bravopicks` are counted for the whole server only: `!allweaponsby` names them in `[Note] Counted for the whole server only (!serverweaponsby): ...`.
 - Without metrics, or with `help`, each command lists the metrics it takes. On the server console `!allweaponsby` needs a player. `!serverweaponsby` reads every account, so it is a heavy list like `!serverweapons` (its help and a text without a metric are free); `!allweaponsby` reads one account. Neither has pages: `/zs_next` and the others go on with the last list that has them.
 
 ### !wep
@@ -826,7 +820,7 @@ With several metrics: `#`, `Weapon` and one column per metric.
 
 **Points ranking** (`!top [pg]`, `!topp <pg>`): header `Top Ranking [Page p/P] (Total: N)`, `[Ranking] TopDisplayLinesCount` (15) rows per page.
 
-**Around a player or position** (`!top <name>`, `!topi <pos>`, `!topme`, `!topid <slot>`): header `Top Ranking [Rank #a-b of N]`, the target row marked ` <*>`. `!top 0`, a negative number or a number too big for a page: `Usage: !top [page]   !top <player>   !top <metrics> = !topby <metrics>`.
+**Around a player or position** (`!top <name>`, `!topi <pos>`, `!topme`, `!topid <slot>`): header `Top Ranking [Rank #a-b of N]`, the target row marked ` <*>`. `!top 0` and a negative number show the first page.
 
 | Column | What it means |
 | :--- | :--- |
@@ -962,7 +956,7 @@ On a Climb server that does not count combat: header `Online Climb Ranking (N Pl
 | `Nick` | Current name. |
 | `Tier` | League or tier. |
 | `Points` | Current points. |
-| `Rank` | `#<position>` in the whole points ranking, `#-` if hidden. |
+| `Rank` | `#<position>` in the whole points ranking, `-` if hidden. |
 | `Rating` | Rating index for the current mode. |
 | `K/D` | Kills / max(1, deaths). |
 | `Kills` | Counted kills. |
@@ -1156,24 +1150,14 @@ On the website the map page draws the same cells over the picture of the map: ki
 | `Played Time` | Seconds the map ran while statistics were on. |
 | `Matches` | Counted matches. |
 | `Kills` | Counted kills. |
-| `Selfs` | Selfkills (when the current mode is DM, PM or RM). |
-| `Flags` | Flag captures (when the current mode is a team mode). |
+| `Caps` | Flag captures (while Capture the Flag or Infiltration is played). |
+| `Selfs` | Selfkills (in every other mode). |
 
 `!topmapsby <metrics> [pg]`: header `Top Maps by <metrics> [Page p/P]`, 10 per page, up to 5 [map metrics](#map-metrics-topmapsby), ties by played time. With one metric the columns are `#`, `Map Name`, the metric, `Kills`, `Matches`, `Playtime` (a column equal to the metric is left out). A date metric alone (`lastplayed`, `lastloaded`) shows the hour as well, `never` for a map without one.
 
 On a Climb server `!topmaps` and `!topmapsby` list the climb maps (`#`, `Map`, `Finishes`, `PURE WR`, `SAVE WR`, `COOP WR`): header `Top Climb Maps - <order> [Page p/P]` with the order in words - `most finishes first` (`!topmaps`, `capsdesc`), `fewest finishes first` (`capsasc`), `fastest PURE WR first` (`timeasc`, `pureasc`), `slowest SAVE WR first` (`savedesc`) and so on.
 
-`!mytimes recent [save|coop]` (Climb) says `<MODE> <map> | last <n> | median <t> | best of them <t>` for the newest 10 approved finishes of the player on the route of now (a run of another known route is left out; a COOP run counts for each of its squad; ties of date: the higher run number first), and with 20 ` | the 10 before <+/-t>` (the median of the 10 before minus this one: + means the 10 before were slower). Until then a hint says when the comparison comes. The website shows the median of the newest 10 approved finishes of the mode (every route) as the typical time next to the best (own times of a map, the runs of a player).
 
-A run that beats the player's best (since 7.15.0) keeps for good the run and the time it beat (`prev_run`, `prev_best`) and the splits of that run (`prev_splits`): the run's page shows the gain on each part. A map without checkpoints is cut into five parts of the way: the time the run first got 20, 40, 60, 80% of the way from its start to its finish in a straight line (`auto_splits`, from the frames of the run; none when the way is under 100 px). A later best does not change what an earlier one keeps.
-
-### !showtele and !tplist
-
-`!mapinfo attempts [map]` (Climb) says `Climb attempts: <map>` with `Attempts <a> | finishes <f> | restarts (R) <r>`, what makes an attempt (`An attempt: after <s> s` and `or <d> px from the start` with `[Climb] AttemptMinDistance`, `at most <n> a minute` or `no limit a minute`, `a finish always counts`) and `A quick R adds a restart, not an attempt.` `!routeinfo` names the checkpoints and the tele set of the map now (`<map>: <n> checkpoint(s) | tele set #<id> (<state>)` or `no tele set`) and whether the player's best time (PURE, else SAVE) was made on them: `same route - the times compare` or `had other <checkpoints, tele set or both> - compare with care`. A run belongs to the tele set the map had when it started. `!coopme <run> <run>` puts the player's part of two approved COOP runs of one map side by side: share, time with the flag, passes and time. `!session rate` (not on a climb server) divides the balance of this visit by its hours: points, kills, deaths, rounds won. `/climb_pending age` counts the waiting runs up to 24 hours and older, names the oldest and how many have a replay file. `/zs_perf delta` gives the last minute of the engine (one sample a second): events, the average time of one, dropped events, deferred polls. `/zs_backups plan` says when the next automatic backup is due and which rules keep them. `/zs_fightbudget` sets the fight log against both limits (size from 70% of `[FightLog] MaxSizeMB`, age from `KeepDays`), names the one that trims first and whether trimming works.
-
-`!tplist` (Climb) starts with `Tele on <map>, set #<n>: <t> tunnels, <p> pads. K = <key>, F = with the flag only, N = without the flag only, x = speed multiplier`, then the tunnels four cells a line (at most 160 characters): `A:IN` and `A:OUT` with X and Y (the middle of the entry, the exit; a two-way tunnel has `B1` and `B2`), and the marks `K` (set off by the key), `F` or `N` and `x<k>` (a speed multiplier other than 1). Then `Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle` and the pads: the name, X and Y of the middle, the angle, the power or `x<k>`, the marks. A boost zone has `B` in place of the angle and `x<k>` or `x<across>/<up and down>`; the line of the pads then ends with `, B = boost: the whole speed times x (across/up and down)`. A part that works one way only adds `<` or `>` (across) and `^` or `v` (up and down) to the `B`, as in `B^` or `B<v`; the line then ends with `, B = boost: speed times x (across/up+down; < > ^ v = that way only)` instead. Without objects: `No tele objects on this map.`
-
-`!showtele` answers `The tele objects of <map> for 30 s (!tplist: their places); !showtele again hides them.` and writes each point in the world in the colour of its object - a dot and small words beside it, on two of the layers `TeleTextLayer`.. `TeleTextLayer + TeleTextLayers - 1` (78 points with the default 156 layers); when a map has more points it shows the nearest ones and adds `Showing <n> of <m> points (nearest).` Where the server cannot read the players' movement (`[Bridges] MemoryReads = 0`, an unknown server program) the objects do nothing, and both commands say so.
 
 ### Per-map views
 
@@ -1233,12 +1217,12 @@ Every list has pages of `[Ranking] TopDisplayLinesCount` (15) rows: `/zs_next`, 
 | `Visits: <n> sessions` | Sum of visits in the name history of every account (at least 1 per account). A join is a new visit when the previous session ended at least `[Mechanics] VisitCooldownMinutes` (15) ago. | always |
 | `Returning (14d):` | Accounts seen within 14 days that have more than one visit, as a share of accounts seen within 14 days. | always |
 | `Online:` | Humans on the server now, spectators included. | always |
-| `New players (7d):` | Accounts created on one of the last 7 days that played a counted second on the day they were created. | always |
+| `New players (7 days):` | Accounts created on one of the last 7 days that played a counted second on the day they were created. | always |
 | `Came back: <x>% of the <n> accounts new since <date> played on 2+ days, <y>% on 7+` | Of the accounts created since the daily record began (the date named), the share with at least 2, and with at least 7, days played. | when at least one account was created since that date |
-| `Peak Record: <n> players (held for <time> on <date>)` | Most humans online at once (spectators included); how long the count stayed at that record after it was set (until it first dropped, measured only while the server kept running); when it was set. `Peak Record: None` without data. | always |
+| `Peak Record: <n> players on <date> (held for <time>)` | Most humans online at once (spectators included); how long the count stayed at that record after it was set (until it first dropped, measured only while the server kept running); when it was set. `Peak Record: None` without data. | always |
 | `Today` / `7 Days` / `14 Days` / `30 Days` bars | The visitor counts above as bars 60 characters wide, relative to the 30-day count (section `Player Activity (30-Day Benchmark & 24h Peak)`). | always |
 | `24h Peak [<24 chars>] Peak: <hh>:00-<hh>:00 (<time>)` | Player seconds per hour of the day (all days), one character per hour: `.` up to 5%, `_` 25%, `-` 50%, `=` 75%, `+` 90%, `#` above, of the busiest hour; the busiest hour and its player time. Counted each second while statistics are on: humans in the game added up. `24h Peak: None` without data. | always |
-| `Busiest hour of the week: <day> <hh>:00-<hh>:00 (whole week: !activity)` | Busiest weekday-hour cell (see `!activity`). | when weekday data exists |
+| `Busiest hour: <day> <hh>:00-<hh>:00 (!activity)` | Busiest weekday-hour cell (see `!activity`). | when weekday data exists |
 | `Matches played:` | Counted matches on the server. | same line |
 | `Recent Visitors:` | The three accounts seen most recently, with `online`, `<n>m ago`, `<n>h ago`, `yesterday` or `<n>d ago`. | always |
 | `Kills:` / `Deaths:` / `Suicides:` | Counted kills, counted deaths, selfkills (section `Server Combat & Damage Telemetry`). | always |
@@ -1249,8 +1233,8 @@ Every list has pages of `[Ranking] TopDisplayLinesCount` (15) rows: `/zs_next`, 
 | `Avg Dmg/Hit: <x> HP` | Damage of all weapons / enemy hits of all weapons (explosions, flames and melee included on both sides). | always |
 | `Pace: <x> kills/h` | Kills x 3600 / total play time. | always |
 | `Playtime:` | Sum of the play time of all accounts. | always |
-| `FF Index: <x>% (TK: <n>)` | Teamkills / (kills + teamkills). | third cell when friendly fire is on |
-| `Kills/Match: <x>` | Counted kills / counted matches. | third cell otherwise |
+| `Kills/Match: <x>` | Counted kills / counted matches. | always |
+| `FF Index: <x>% (TK: <n>)` | Teamkills / (kills + teamkills). | with friendly fire in a team mode, or when there were teamkills |
 | `Head:` / `Body:` / `Legs:` `<n> (<x>%)` | Hits by zone and their share of hits. | always |
 | `Top Gun (Kills): <weapon> (<n>)` | Weapon with the most kills (section `Server Hall of Fame & Weapon Mastery`). | always |
 | `Top Gun (Damage): <weapon> (<dmg>)` | Weapon with the most damage dealt. | always |
@@ -1288,7 +1272,8 @@ The HUD line is sent by `RefreshHud` once per second for every human when the te
 | `-<n> pts selfkill`, `-<n> pts selfkill under fire`, `+<n> pts (selfkill of <name>)` | Selfkill points. | notes |
 | `-<n> pts teamkill`, `Teamkill - no points` | Teamkill. | notes |
 | `+<n> pts capture`, `+<n> pts team capture`, `-<n> pts enemy capture` | Capture points (CTF pool or fallback). | notes |
-| `KILLING SPREE!`, `RAMPAGE!`, `DOMINATING!`, `UNSTOPPABLE!`, `GODLIKE!` | Streak of 5, 10, 15, 20, 25. | notes |
+| `<LEVEL>!` | The streak reached a level of `[Sprees]`: its name in capitals. The built-in ones are `KILLING SPREE!` (3), `RAMPAGE!` (5), `DOMINATING!` (7), `UNSTOPPABLE!` (10), `MEGA KILL!` (12), `ULTRA KILL!` (15), `WICKED SICK!` (17), `MONSTER KILL!` (20), `GODLIKE!` (25) and `HOLY SHIT!` (30). | notes |
+| `Collateral!`, `RECORD!`, `PB!` | More than one kill with one shot; a map record or a personal best of a climb. | notes |
 | `Double kill!`, `Triple kill!`, `Multi kill!` | Multi-kill levels 2-4 (higher levels have no note). | notes |
 | `FIRST BLOOD!` (the first kill of a match; a `/recompile` in the middle of the map does not give a second one), `ROUND FIRST BLOOD` (Survival: the first kill of a round after the first one), `Long shot: <n> m`, `Shut down <name>'s spree`, `Dominating <name>`, `<name> is dominating you`, `Domination ended!`, `Revenge!`, `Flag carrier down`, `Finisher`, `Assist`, `Savior`, `Avenger` | The feat was counted. | notes |
 | `Flag juggle`, `Held the flag under fire`, `Last man standing!`, `Last stand vs <n>`, `Clutch won!` | The feat was counted. | notes |
@@ -1310,7 +1295,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.23.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.24.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included; events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `NOTHING IS SAVED: <reason>` | Why nothing is saved until it is corrected and the server restarted (README, Troubleshooting). |
@@ -1340,12 +1325,12 @@ With an account (`/zs_status <name or #id>`, `/zs_statusid <id>`, `/zs_statusi <
 | `Under fire: <n> (<x>%)` | Selfkills within `AssistSeconds` of a hit by a human enemy (both selfkill modes), and their share of selfkills. The row turns orange when under-fire selfkills x 10 exceed max(20, deaths). | always |
 | `Teamkills:` | Teamkills made. | in a team mode with friendly fire on, or when the account has teamkills |
 | `Password: set <date>` / `E-mail: <masked> (verified or not verified)` or `no e-mail` | Password date and recovery address. | registered accounts |
-| `Trusted devices:` / `Failed logins:` / `LOCKED` or `not locked` | The trusted computers stored (also those trusted before the last password change, which are no longer trusted), the wrong passwords counted on the account from every computer and network, and the lock of the whole account (`LoginMaxAttemptsAccount`); the lock of one computer or network is not shown here. | registered accounts |
+| `Trusted devices:` / `Failed logins:` / `LOCKED` or `not locked` | The computers trusted now (not those whose time ran out or that were trusted before the last password change), the wrong passwords counted on the account from every computer and network, and the lock of the whole account (`LoginMaxAttemptsAccount`); the lock of one computer or network is not shown here. | registered accounts |
 | `Password: none (unregistered account)` | No password. | other accounts |
 
 ### /zs_suspects
 
-Admins only. Prints `[ZitroStats] <n> notes: suspicious kill series and the daily report (newest first, HWID/IP in suspicious.log):` and up to 15 of the newest lines. Without notes it prints `No suspicious kill series and no notes from the daily report.` and points to `logs/zitrostats/suspicious.log` for the full history. The list holds the newest 200 lines and reads them from `suspicious.log` at start, so it survives a restart. Nothing here changes points.
+Admins only. Prints `[ZitroStats] <n> notes, newest first (kill series and daily report; HWID/IP in suspicious.log):` and up to 15 of the newest lines. Without notes it prints `No suspicious kill series and no notes from the daily report.` and points to `logs/zitrostats/suspicious.log` for the full history. The list holds the newest 200 lines and reads them from `suspicious.log` at start, so it survives a restart. Nothing here changes points.
 
 | Line | When it is written |
 | :--- | :--- |
@@ -1358,11 +1343,13 @@ The daily scan says only what the list does not hold yet - the same accounts of 
 
 ### /zs_perf
 
+`/zs_perf delta` gives the last minute of the engine (one sample a second): events, the average time of one, dropped events, deferred polls. `/zs_backups plan` says when the next automatic backup is due and which rules keep them. `/zs_fightbudget` sets the fight log against both limits (size from 70% of `[FightLog] MaxSizeMB`, age from `KeepDays`), names the one that trims first and whether trimming works.
+
 Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.23.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.24.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |
@@ -1569,6 +1556,12 @@ The first alias that matches wins; names are not case sensitive. "Lower is bette
 | 178 | hitdist avghitdist | HitDist | Average distance of the hits on enemies in meters. |
 | 179 | hitair avghitair hitflight | HitAir | Average air time of the bullets that hit an enemy, in seconds. |
 | 180 | killair avgkillair killflight | KillAir | Average air time of the lethal bullets, in seconds. |
+| 181 | climbpoints | ClimbPts | PURE points of [Climb](#climb) (Climb servers only, like the five below). |
+| 182 | climbmaps | Maps | Climb maps with a time on the board. |
+| 183 | climbrecords | Records | Climb maps on which the player holds the PURE record. |
+| 184 | climbruns | Attempts | Attempts of climb maps. |
+| 185 | climbfinishes | Finishes | Finished runs. |
+| 186 | climbtime | Climbed | Time spent in runs. |
 
 ### Weapon-based player metrics
 
@@ -1721,7 +1714,7 @@ A share or an average of few events says little: 100% of one shot, or one hit fr
 | `hitair` (!topby) | 20 timed hits |
 | `acc` (weapon tables: !topweaponsby, !topweapons, !allweaponsby, !serverweaponsby) | 100 shots |
 | `hs%` (weapon tables) | 50 hits |
-| `avgdist`, `ttk` (weapon tables, server only) | 20 kills with a distance / timed kills |
+| `avgdist`, `ttk` (weapon tables) | 20 kills with a distance / timed kills |
 | `hitdist`, `hitair`, `killair` (weapon tables) | 20 hits with a distance / timed hits / timed kills |
 | `hitdist`, `hitair`, `killair` (!topmapsby) | 20 hits with a distance / timed hits / timed kills |
 
@@ -1785,7 +1778,7 @@ Achievements need `[Achievements] Enabled = 1`. The code checks them for an acco
 | 48 | Point Hunter | 500 PM bonus pts | Pointmatch bonus points >= 500 |
 | 49 | Globetrotter | travel 1000 km | Distance moved >= 1000000 m |
 | 50 | Champion | win a season | The account has a season badge with place 1 |
-| 51 | Summit | finish a climb map | Climb maps with a time on the board (any mode) >= 1 |
+| 51 | Summit | finish a climb map | Climb maps with a time on the board (any mode) >= 1; with `[Climb] RankedMaps = marked` only maps that give points count, here and for 52 to 56 |
 | 52 | Ten Summits | 10 maps finished | Climb maps with a time on the board >= 10 |
 | 53 | Fifty Summits | 50 maps finished | Climb maps with a time on the board >= 50 |
 | 54 | Hundred Summits | 100 maps finished | Climb maps with a time on the board >= 100 |
@@ -1826,14 +1819,14 @@ The account keeps points, the Rating index, MMR, Glicko-2 and OpenSkill at the s
 The daily work runs once per day, the first time the server clock is at or past `[Inactivity] BalanceHour` (4), and not while the database is read-only. It writes a line to the console and `balance.log`: `daily balance (<mode>): <n> accounts, <n> active, <n> inactive, protection used <n>, collected <n>, paid <n> to <n>; check points +<n> -<n>`. It also recalculates the leagues and runs the suspect scan.
 
 - **Active and inactive.** An account is active when its player joined or left within `InactivityDays` (14). Accounts that were never seen are ignored.
-- **Recipients.** Active accounts below `BalanceRecipientMaxPoints` (2500).
-- **When it runs.** Only in `Mode = protection` or `decay`, with at least `BalanceMinAccounts` (100) accounts and `BalanceMinRecipients` (15) recipients.
+- **Recipients.** Active accounts below `BalanceRecipientMaxPoints` (2500) that played a session that counts - `ProtectSessionSeconds` of play and `ProtectEventsPerDay` kills and deaths in one day - today or within the last `BalanceRecipientDays` (1) days.
+- **When it runs.** Only in `Mode = protection` or `decay`, with at least `BalanceMinAccounts` (100) accounts and `BalanceMinRecipients` (15) active accounts below `BalanceRecipientMaxPoints`, whether they played lately or not.
 - **Protection mode.** An account at or below `BalanceFloorPoints` pays nothing and keeps its protection days: a day is spent only when it actually spares points. Otherwise an inactive account with protection days uses one and pays nothing; without one it pays 80 + (15 - rank) x 10 points when it is ranked 1-15 (220 down to 80), and 35 otherwise. The rank is the one before the day's payments: every loss is worked out first and taken after.
 - **Protection days.** In protection mode an account earns one protection day per day, the first time that day has at least `ProtectSessionSeconds` (90) of play and `ProtectEventsPerDay` (10) counted kills + deaths, up to `ProtectMaxDays` (60). This is checked on every counted kill (killer and victim) and every counted second.
 - **Decay mode.** Every inactive account pays 2% of its points above `BalanceFloorPoints` (at least 1). Accounts not seen for `DecayHideAfterDays` (60) are left out of the points ranking until they play.
 - **Payment.** No payer drops below `BalanceFloorPoints`. The collected points are split equally among the recipients, at most `BalanceMaxPayout` (225) each; what does not divide evenly goes 1 point each to the poorest recipients. The rest is removed.
 - **Check Points** (`CheckPointsEnabled`, independent of the mode, `none` included, and of `BalanceMinAccounts` and `BalanceMinRecipients`). The code compares the sum of all points with accounts x `StartingPoints`.
-  - A deficit is paid to accounts active within `CheckPointsActiveDays` (90), at most 25 points each per day, split the same way.
+  - A deficit is paid to accounts active within `CheckPointsActiveDays` (90) that played a session that counts within `BalanceRecipientDays`, at most 25 points each per day, split the same way.
   - A surplus is taken from inactive accounts above the floor, in proportion to their points above the floor, at most 50 each per day; what does not divide evenly comes a point at a time from the richest of them. In `protection` mode an account with protection days is spared, like in the balance itself, also on the day it uses its last one.
   - When no inactive account can give anything (every one of them is protected, or at the floor), nothing is taken that day and `balance.log` says how much is left over; it is taken from the first inactive accounts whose protection runs out. A deficit is paid whatever the protection days.
   - A surplus that has waited `CheckPointsMaxWaitDays` (14) whole days is taken anyway, protection or not: from every account above the floor, active or not, the one that played longest ago first, until the surplus is gone, at most 50 points per account per day (what the account already gave that day included). `0` lets it wait for as long as it takes.
@@ -1849,7 +1842,7 @@ Common parts: accuracy = hits / max(shots, hits), or 0.2 without shots. K/D = ki
   - Value = product of the factors and K/D, times 25, limited to 0-100.
   - It is then pulled toward 15: 15 + (value - 15) x n / (n + 300), where n = kills + deaths.
 - **`gamemode`**: the ZitroStats 4 index, multiplied by the points.
-  - Factors: accuracy 0.5 + 2.5 x acc (0.5-2.0); win ratio wins / losses (0.5-3, 1 without losses); round ratio, only with Survival: rounds won / rounds lost (0.5-3).
+  - Factors: accuracy 0.5 + 2.5 x acc (0.5-2.0); win ratio wins / max(1, losses) (0.5-3; 1 without a won or lost match); round ratio, only with Survival: rounds won / max(1, rounds lost) (0.5-3; 1 without rounds).
   - DM, PM, RM: accuracy x K/D x head factor (0.85 + 1.5 x head share, 0.85-1.5) x streak factor (1 + (double + 2 x triple + 3 x multi) / 100, at most 1.4) / 4.14 x points / 2.
   - CTF: accuracy x K/D x win ratio x flag factor (0.8 + (3 x caps + 1.5 x returns + flagger kills) / 40, 0.8-1.6) / 4.14 x points / 2.
   - TM, INF, HTF: accuracy x K/D x win ratio x team factor (0.85 + (1.5 x assists + saviors + avengers) / 45, 0.85-1.5) x round ratio / 4.14 x points / 2.
@@ -1892,7 +1885,7 @@ Common parts: accuracy = hits / max(shots, hits), or 0.2 without shots. K/D = ki
 
 - **When a round ends.** Only in team modes with the Survival switch, while statistics are on.
   - CTF: every time a team's score rises, that team wins a round (a capture or a wiped out team both give the point).
-  - TM, INF and HTF: the score does not follow the rounds (kills in TM, time in INF and HTF), so a round ends when only one of the teams still has a living player. Whether a bot lives is not known, so a team with a bot counts as standing; a round such a team loses ends with the kill the server makes of the winners (TM, HTF) or with a capture (INF).
+  - TM, INF and HTF: the score does not follow the rounds (kills in TM, time in INF and HTF), so a round ends when only one of the teams still has a living player. Without `[Bridges] MemoryReads` nobody knows whether a bot lives, so a team with a bot counts as standing then (see [Basics](#basics)); a round such a team loses ends with the kill the server makes of the winners (TM, HTF) or with a capture (INF).
   - A round needs an opposing team: the server also gives a round to a team that plays alone, and such a round counts for nobody.
 - **Counters.** Every human on Alpha-Delta with an account gets a round win or loss (`Rounds Won`, `Rounds Lost`, per-team round counters). With the Advance switch the Advance counters are added too.
 - **Clutch.** The player stored at the latest last stand of the round gets a clutch win when their team wins the round. The account is stored with the slot, so a player who takes over the slot afterwards gets nothing.
@@ -1961,6 +1954,41 @@ Common parts: accuracy = hits / max(shots, hits), or 0.2 without shots. K/D = ki
 | Top player | The player with the highest form of a team, when the form is at least 2 x `FormStep` and the player has been on the map for 2 minutes. Protected with `ProtectTop`. |
 | Prediction | While the balance runs, the chance of Alpha is noted every 10 s of a two-team match with at least `MinPlayers` humans. At the end of a completed match with statistics on that Alpha or Bravo won (not a draw), with at least six notes: Brier score += (average chance - result)^2 and the match goes to one of ten bins by its average chance (`/balinfo`: matches and Alpha wins per bin). The line-up (the counted ratings of the players still on the server and their shares of the match in Alpha and Bravo, the median and the side factor) is written to `teambalance-history.log`; the last 400 matches are loaded at start. |
 | Tuning | From 30 recorded matches on, and again every 10 matches, the pair of `SizeImpact` (1-3) and `SkillPerDouble` (200-1000) with the lowest Brier score on the recorded matches. `AutoTune = 1` uses it from 50 matches on. |
+
+---
+
+## Climb
+
+What the commands of a climb server show. How a run is timed, checked and rewarded is in [README.md](README.md#climb).
+
+**Attempts and finishes.** Climb attempts (`[Climb] AttemptMinSeconds` (3), `AttemptMinDistance` (120), `AttemptsPerMinute` (6)): a run is an attempt of the map once it is real - it went on 3 s, the player got 120 px from where it started (R, a death or a capture says where the player is) or it finished - and at most 6 attempts of a player count a minute; a finish always counts, and an account keeps its count over a reconnect. An attempt counts once a run, for the map, the profile and the record of the account on the map, which the first attempt makes; R pressed again and again at the start counts nothing. A SAVE run is one attempt through its deaths and loads. `AttemptMinSeconds = 0` counts every start. Counters kept from before 7.5.0 counted every start. The share of players who finished (players with a finish of the map / players with an attempt) does not depend on how many attempts a player makes.
+
+| Command | What it shows |
+| :--- | :--- |
+| `!top`, `!times` | The board of a map: `#` (the place), `Player`, `Time`, `Gap` (to the record), `Finished/Attempts`, `Set on`. A coop squad is one place |
+| `!topruns` | Every saved run of a map: `Run` is its number in place of the attempts; `?` waits for a check, `~` was replaced while it waited |
+| `!mytimes`, `!topmeall` | The own runs of a map: `Time`, `vs best`, `Run`, `Set on` |
+| `!pb` | `Time`, `Place: #<n> of <players>`, `Record` (the gap to it), `Finished: <f> of <a> attempts`, `Set on`, `Last run` |
+| `!climbtop` | `Points` (PURE), `Maps` (with a time), `Records` (first places), `Top 3` (places 1 to 3); with `save` or `coop` the points of that mode alone |
+| `!climb` | `Points` with the place on `!climbtop`, `SAVE / coop points`, `Climbed` (time in runs); `Maps finished: <n> of <m> tried` (a map once, whatever the mode), `Map records` and `Top 3 places` (every map and mode); `Attempts`, `Resets (R)`, `Mode now` |
+| `!recent` | The last personal bests: `Run`, `Map`, `Mode`, `Player`, `Time`, `When` (with `record` for a map record) |
+| `!topseason` | `Climb season <id>`: `Climb points` of the runs made in the season, on the maps that give points, and `Map / mode results`. A run an admin decides later counts in the season it was made in; of the archived seasons only the last one still changes so |
+
+**Points and difficulty.** Points come from the best time of a player on a map: base of the difficulty (`TierBase`) x (0.5 + 0.5 x (record / time) ^ `TimeExponent`), plus the bonus of the first ten places. With `RankedMaps = marked` only the maps an admin marked give any. The difficulty `!mapinfo` suggests follows the attempts a finish takes, from 5 players who tried: under 3 = 1, under 8 = 2, under 20 = 3, under 50 = 4, under 150 = 5, more = 6.
+
+**A map.** `!mapinfo attempts [map]` says `Climb attempts: <map>` with `Attempts <a> | finishes <f> | restarts (R) <r>`, what makes an attempt (`An attempt: after <s> s` and `or <d> px from the start` with `[Climb] AttemptMinDistance`, `at most <n> a minute` or `no limit a minute`, `a finish always counts`) and `A quick R adds a restart, not an attempt.` `!routeinfo` names the checkpoints and the tele set of the map now (`<map>: <n> checkpoint(s) | tele set #<id> (<state>)` or `no tele set`) and whether the player's best time (PURE, else SAVE) was made on them: `same route - the times compare` or `had other <checkpoints, tele set or both> - compare with care`. A run belongs to the tele set the map had when it started.
+
+**The own times.** `!mytimes recent [save|coop]` (Climb) says `<MODE> <map> | last <n> | median <t> | best of them <t>` for the newest 10 approved finishes of the player on the route of now (a run of another known route is left out; a COOP run counts for each of its squad; ties of date: the higher run number first), and with 20 ` | the 10 before <+/-t>` (the median of the 10 before minus this one: + means the 10 before were slower). Until then a hint says when the comparison comes. The website shows the median of the newest 10 approved finishes of the mode (every route) as the typical time next to the best (own times of a map, the runs of a player).
+
+A run that beats the player's best (since 7.15.0) keeps for good the run and the time it beat (`prev_run`, `prev_best`) and the splits of that run (`prev_splits`): the run's page shows the gain on each part. A map without checkpoints is cut into five parts of the way: the time the run first got 20, 40, 60, 80% of the way from its start to its finish in a straight line (`auto_splits`, from the frames of the run; none when the way is under 100 px). A later best does not change what an earlier one keeps.
+
+**Coop.** `!coopme <run> <run>` puts the player's part of two approved COOP runs of one map side by side: share, time with the flag, passes and time.
+
+**Runs that wait.** `/climb_pending age` counts the waiting runs up to 24 hours and older, names the oldest and how many have a replay file.
+
+**Teleports and pads.** `!tplist` (Climb) starts with `Tele on <map>, set #<n>: <t> tunnels, <p> pads. K = <key>, F = with the flag only, N = without the flag only, x = speed multiplier`, then the tunnels four cells a line (at most 160 characters): `A:IN` and `A:OUT` with X and Y (the middle of the entry, the exit; a two-way tunnel has `B1` and `B2`), and the marks `K` (set off by the key), `F` or `N` and `x<k>` (a speed multiplier other than 1). Then `Pads: angle (0 = right, 90 = up), power in px/tick or x = multiplier along the angle` and the pads: the name, X and Y of the middle, the angle, the power or `x<k>`, the marks. A boost zone has `B` in place of the angle and `x<k>` or `x<across>/<up and down>`; the line of the pads then ends with `, B = boost: the whole speed times x (across/up and down)`. A part that works one way only adds `<` or `>` (across) and `^` or `v` (up and down) to the `B`, as in `B^` or `B<v`; the line then ends with `, B = boost: speed times x (across/up+down; < > ^ v = that way only)` instead. Without objects: `No tele objects on this map.`
+
+`!showtele` answers `The tele objects of <map> for 30 s (!tplist: their places); !showtele again hides them.` and writes each point in the world in the colour of its object - a dot and small words beside it, on two of the layers `TeleTextLayer`.. `TeleTextLayer + TeleTextLayers - 1` (78 points with the default 156 layers); when a map has more points it shows the nearest ones and adds `Showing <n> of <m> points (nearest).` Where the server cannot read the players' movement (`[Bridges] MemoryReads = 0`, an unknown server program) the objects do nothing, and both commands say so.
 
 ---
 
@@ -2110,11 +2138,10 @@ These values are stored or used but no in-game command prints them:
 | :--- | :--- |
 | Headshot kills of all weapons together | API StatID 7 (commands show headshot kills only per weapon as `HS Lethality`, and per period as `HS`) |
 | Accuracy from stored shots only | API StatID 8 |
-| Glicko-2 and OpenSkill values of the families other than the current one | `players.json` `skill_*` (only when that system is the `RankingSystem`) |
-| Captures, losses per game mode | `players.json` `modes{}` (`caps`, `loses`) |
+| Glicko-2 and OpenSkill values of the families other than the current one | `players.json` `ratings{}`, with the deviation and sigma of every family |
 | Scoreboard score and team scores of a match, match duration | `match` webhook |
 | Per-weapon values without the 4.x larger-of rule | `players.json` `weapons{}` |
-| Weapon picks of Charlie and Delta per weapon, as numbers for every team | `stats.json` `weapons[]` (`picks_alpha` ... `picks_delta`); `!wep` shows Charlie/Delta together |
+| Weapon picks of Charlie and Delta per weapon, as numbers for every team | `stats.json` `weapons[]` (`picks_alpha` ... `picks_delta`); `!wep` shows Charlie and Delta together, `!serverwep` each |
 
 These counters are stored with every account or map but are not printed in the game; the JSON export (`/zs_export`, the website) carries the ones marked *export*:
 
@@ -2125,17 +2152,16 @@ These counters are stored with every account or map but are not printed in the g
 | `CharlieWins`, `DeltaWins` | Team match wins on Charlie or Delta (in the game only used to decide whether a row of `!otherstats` is shown; *export* `teams.charlie.wins`, `teams.delta.wins`, and for a map `charlie_wins`, `delta_wins`). |
 | `CharlieLoses`, `DeltaLoses` | Team match losses on Charlie or Delta (*export* `teams.charlie.loses`, `teams.delta.loses`). |
 | `RoundsAlphaWins` ... `RoundsDeltaLoses` (8 counters) | Survival round wins and losses per team (*export* `teams.<team>.rounds_won`, `rounds_lost`). |
-| `ShotsHitsByFriendlyHead/Body/Leg` | Friendly hits received, by zone. |
-| `ShotsHitsSelfHead/Body/Leg` | Self hits, by zone. |
+| `ShotsHitsByFriendlyHead/Body/Leg` | Friendly hits received, by zone (*export* `hits_by_friendly`). |
+| `ShotsHitsSelfHead/Body/Leg` | Self hits, by zone (*export* `hits_self`). |
 | `KnivesThrowsHitsByFriends`, `KnivesStabsByFriendly`, `ChainsawHurtsByFriendly`, `FlamethrowerHitsByFriendly`, `HandsHurtsByFriendly`, `NadeHurtsByFriendly`, `ClusterNadesHurtsByFriendly`, `M79HurtsByFriendly`, `M72LAWHurtsByFriendly`, `BowFlamedArrowsHurtsByFriendly`, `M2MGHitsByFriendly` | Friendly damage events received from each special weapon. |
-| `BowFlamedArrowsShots` | Flamed Arrows shots. |
+| `BowFlamedArrowsShots` | Flamed Arrows shots (*export* `bow`). |
 | HTF `TeamPointsScored`, `AlphaPointsScored`, `BravoPointsScored`, `AlphaTeamPointsScored`, `BravoTeamPointsScored` | HTF points of the own team (all members), and the carrier and team points split by Alpha and Bravo. |
-| HTF `TimeWhenNotHaveFlag`, `TimeWhenTeamNotHaveFlag` | HTF seconds alive without the flag, and while the own team had no carrier. |
-| Game mode draws | Draws per mode. |
-| Glicko-2 deviation and volatility, OpenSkill mu and sigma | Only the combined values are shown. |
+| HTF `TimeWhenNotHaveFlag`, `TimeWhenTeamNotHaveFlag` | HTF seconds alive without the flag, and while the own team had no carrier (*export* `htf`). |
+| Glicko-2 volatility | The game shows the combined value; the deviation and the sigma of OpenSkill are in the *export*. |
 | Achievement unlock dates | Date and time of each unlock. |
 | Name history: first-use date, spectator time per name | Kept for every stored name. |
 | Season archive `Rating` | The Rating index of each archived account, for the mode of its main family (as for leagues). |
 | Map area (`MinX`, `MinY`, `MaxX`, `MaxY`) | The extent of all position samples on the map. |
-| Server daily records: unique players, sessions, player seconds, online peak, kills (366 days) | Only the new players of the last 7 days are used (`!server`). |
+| Server daily records: unique players, sessions, player seconds, online peak, kills (366 days) | Only yesterday and the new players of the last 7 days are used (`!server`). |
 | Server hit-zone model | Positions of classified hits, used to estimate zones of other weapons. |

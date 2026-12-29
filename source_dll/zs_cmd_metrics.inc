@@ -435,12 +435,30 @@ const
   SAMPLE_HITS = 50;
   SAMPLE_EVENTS = 20;
   SAMPLE_GAMES = 10;
+  SAMPLE_DUELS = 10;
   SAMPLE_SECONDS = 3600;
 
 { the least of a count a list ranks (Need of the table, 0 = any), by [Commands] MinSamplePercent }
 function SampleNeed(E: TZSEngine; Need: LongInt): Double;
 begin
   Result := Need * E.Cfg.MinSamplePercent / 100.0;
+end;
+
+{ a row made of too few in an order by a share: last, whichever way the order goes; among them the ones with the most
+  first }
+procedure FewSortKeys(Row: LongInt; const Count: Double; Asc: Boolean);
+begin
+  if Asc then
+    SetSortKeys(Row, MaxDouble, -Count, 0, True)
+  else
+    SetSortKeys(Row, -MaxDouble, Count, 0, False);
+end;
+
+{ under a list in such an order }
+procedure FewNote(E: TZSEngine; Slot, Need: LongInt; const What: AnsiString);
+begin
+  if SampleNeed(E, Need) > 0 then
+    Out(E, Slot, Format('Fewer than %d %s: listed last.', [Ceil(SampleNeed(E, Need)), What]), CLR_HINT);
 end;
 
 { "Acc% 100 shots", "Kills/h 1h 0m played": the need of a metric for the note under a list }

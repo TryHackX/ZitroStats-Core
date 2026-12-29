@@ -120,7 +120,7 @@ begin
     MxRankUsage(E, Slot, '!playermapsi [flag] [pg] <n>');
     Exit;
   end;
-  Idx := MxAccount(E, Slot, A.Who, ByRank, '!playermaps <player>');
+  Idx := MxAccount(E, Slot, A.Who, ByRank, '!playermaps <player>', False, A.FlagSet);
   if Idx >= 0 then
     ListPlayerMaps(E, Slot, Idx, A.Sort, A.Asc, A.Page);
 end;
@@ -141,7 +141,7 @@ begin
     MxRankUsage(E, Slot, '!rivalsi [flag] [pg] <n>');
     Exit;
   end;
-  Idx := MxAccount(E, Slot, A.Who, ByRank, '!rivals <player>');
+  Idx := MxAccount(E, Slot, A.Who, ByRank, '!rivals <player>', False, A.FlagSet);
   if Idx >= 0 then
     ListRivals(E, Slot, Idx, '', A.Sort, A.Asc, A.Page);
 end;
@@ -305,11 +305,13 @@ begin
     MxRankUsage(E, Slot, '!playermatchupi [w] [flag] [pg] <n>');
     Exit;
   end;
+  if not ByRank then
+    MxTailPage(E, A);
   Who := A.Who;
   S := A.WeaponSlot;
   if not ByRank and (S < 0) then
     SplitWhoWeapon(E, A.Who, Who, S);
-  Idx := MxAccount(E, Slot, Who, ByRank, '!playermatchup [w] <player>');
+  Idx := MxAccount(E, Slot, Who, ByRank, '!playermatchup [w] <player>', False, A.FlagSet);
   if Idx >= 0 then
     ListPlayerDuels(E, Slot, Idx, '', S, A.Sort, A.Asc, A.Page);
 end;

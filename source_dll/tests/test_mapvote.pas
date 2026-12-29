@@ -384,6 +384,54 @@ end;
 
 { ---------------- the parts of zs_maps on their own ---------------- }
 
+{ [MapVote] ShuffleMapList = Value in settings.ini, read again }
+procedure ShuffleSetting(const Value: AnsiString);
+begin
+  MakeFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MapVote]' + LineEnding + 'MapsFolder = ' + MapsDir +
+    LineEnding + 'GapSeconds = 0' + LineEnding + 'ShuffleMapList = ' + Value);
+  Cmd(0, '/zs_reload', SRC_CONSOLE);
+  Step;
+end;
+
+{ the list of the server with the place of its map comes to the library; True: it sends a new random order }
+function Loads(const Names: AnsiString; Current, Reason: LongInt): Boolean;
+begin
+  Acts.Clear;
+  MapList(Names, Current, Reason);
+  Step;
+  Result := Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 1;
+end;
+
+{ the random order in the server's folder, as main.pas sends it }
+function RandomList: AnsiString;
+var
+  L: TStringList;
+  k: LongInt;
+begin
+  Result := '';
+  L := TStringList.Create;
+  try
+    if FileExists(Root + PathDelim + 'mapslist_random.txt') then
+      L.LoadFromFile(Root + PathDelim + 'mapslist_random.txt');
+    for k := 0 to L.Count - 1 do
+      Result := Result + L[k] + #10;
+  finally
+    L.Free;
+  end;
+end;
+
+{ the last random order was made so many seconds ago, on another map }
+procedure ShuffledAgo(Seconds: Int64);
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Engine.MV.ShuffleMs := Int64(GetTickCount64) - Seconds * 1000;
+    Engine.MV.RoundSerial := -1;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+end;
+
 procedure TestUnits;
 var
   D: TMapCatalogData;
@@ -779,11 +827,14 @@ begin
     AddRun(Alice, 'ctf_Run', 6000, Now);
     AddRun(Alice, 'ctf_Run', 5800, Now);
     AddRun(Bob, 'ctf_Run', 7000, Now);
-    Board := Engine.ClimbTodayBoard('ctf_Run', 5);
+    Check('map of the week: a map of the list, the same at the next look and never the day''s',
+      (Engine.ClimbDayMap(True) <> '') and (Engine.ClimbDayMap(True) = Engine.ClimbDayMap(True)) and
+      not SameText(Engine.ClimbDayMap(True), Target));
+    Board := Engine.ClimbDayBoard('ctf_Run', 5);
     Check('today''s board: the best run of each player, the fastest first',
       (Length(Board) = 2) and (Engine.DB.Climb.Run(Board[0])^.Ticks = 5800) and (Engine.DB.Climb.Run(Board[1])^.Ticks = 7000));
     AddRun(Bob, 'ctf_Run', 4000, Now - 1);
-    Check('today''s board: a run of yesterday is no part of it', Length(Engine.ClimbTodayBoard('ctf_Run', 5)) = 2);
+    Check('today''s board: a run of yesterday is no part of it', Length(Engine.ClimbDayBoard('ctf_Run', 5)) = 2);
     Engine.Cfg.ClimbEnabled := False;
     Check('random filter: only on a climb server', (Engine.MapVoteRandomFiltered(1, MVF_UNCAPPED_ALL, Why, Reason) = '') and
       (Why = 'This command needs Climb.'));
@@ -1374,34 +1425,63 @@ begin
   Step;
   Check('/randomizemaplist of a player who is no admin: refused, nothing loaded',
     Said(5, 'This command is for admins.') and (Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0));
-  MakeFile(Root + PathDelim + 'script' + PathDelim + 'settings.ini', '[MapVote]' + LineEnding + 'MapsFolder = ' + MapsDir +
-    LineEnding + 'GapSeconds = 0' + LineEnding + 'ShuffleMapList = 1');
-  Cmd(0, '/zs_reload', SRC_CONSOLE);
-  Step;
+  { ---- [MapVote] ShuffleMapList = off, start, hours, round ---- }
+  { hours, the default (1 in the files of 7.23.0 and before): at the start of the server and every ShuffleHours }
+  ShuffleSetting('1');
+  Check('hours: a start of the server shuffles the list', Loads(LIST5, 1, MAPLIST_START) and
+    Written('maps list shuffled (ShuffleMapList): 5 maps'));
+  S := RandomList;
+  Check('hours: the list main.pas sends back once loaded is no start, no second shuffle', not Loads(S, 1, MAPLIST_CHANGED));
+  Check('hours: /recompile keeps the random order', not Loads(S, 1, MAPLIST_START) and
+    Written('maps list kept in its random order (ShuffleMapList = hours)'));
+  Check('hours: the last map of the list changes nothing', not Loads(S, 4, MAPLIST_MAPCHANGE));
+  ShuffledAgo(24 * 3600 - 60);
+  Check('hours: nothing a minute before the 24 h are over', not Loads(S, 2, MAPLIST_MAPCHANGE));
   Acts.Clear;
-  MapList(LIST5, 1, MAPLIST_START);
+  Cmd(0, '/zs_mapvote', SRC_CONSOLE);
   Step;
-  Check('ShuffleMapList = 1: a start of the script shuffles the list',
-    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and Written('maps list shuffled (ShuffleMapList): 5 maps'));
-  Acts.Clear;
-  MapList(S, 1, MAPLIST_CHANGED);
-  Step;
-  Check('ShuffleMapList = 1: the list main.pas sends back once loaded is no start, no second shuffle',
-    Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
-  { the last map of the list: the next round goes in another order, once }
-  Acts.Clear;
-  MapList(S, 3, MAPLIST_MAPCHANGE);
-  Step;
-  Check('ShuffleMapList = 1: the map before the last one changes nothing', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
-  MapList(S, 4, MAPLIST_MAPCHANGE);
-  Step;
-  Check('ShuffleMapList = 1: the last map of the list shuffles it for the next round',
-    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and
+  Check('/zs_mapvote says when the next order comes', Written('[Map vote] order of the list: random, another one every 24 h: the next in '));
+  ShuffledAgo(24 * 3600 + 1);
+  Check('hours: after 24 h it waits for a map change', not Loads(S, 2, MAPLIST_CHANGED));
+  Check('hours: the first map change after 24 h brings another order', Loads(S, 2, MAPLIST_MAPCHANGE) and
+    Written('maps list shuffled after 24 h (ShuffleMapList): 5 maps'));
+  S := RandomList;
+  Check('hours: ... and the 24 h begin again', not Loads(S, 3, MAPLIST_MAPCHANGE));
+  { ShuffleHours of the file }
+  ShuffleSetting('hours' + LineEnding + 'ShuffleHours = 2');
+  ShuffledAgo(2 * 3600 + 1);
+  Check('ShuffleHours = 2', Loads(S, 1, MAPLIST_MAPCHANGE) and Written('maps list shuffled after 2 h (ShuffleMapList): 5 maps'));
+  { start: only then }
+  ShuffleSetting('start');
+  S := RandomList;
+  ShuffledAgo(2000 * 3600);
+  Check('start: no other order while the server runs', not Loads(S, 2, MAPLIST_MAPCHANGE) and not Loads(S, 4, MAPLIST_MAPCHANGE));
+  Check('start: another one at the start', Loads(LIST5, 1, MAPLIST_START) and Written('maps list shuffled (ShuffleMapList): 5 maps'));
+  { round: the last map of the list, once }
+  ShuffleSetting('round');
+  Check('round: a start of the server shuffles the list', Loads(LIST5, 1, MAPLIST_START));
+  S := RandomList;
+  ShuffledAgo(2000 * 3600);
+  Check('round: the map before the last one changes nothing', not Loads(S, 3, MAPLIST_MAPCHANGE));
+  Check('round: the last map of the list shuffles it for the next round', Loads(S, 4, MAPLIST_MAPCHANGE) and
     Written('maps list shuffled for its next round (ShuffleMapList): 5 maps'));
+  Check('round: the list that comes back on the same map is not shuffled again', not Loads(RandomList, 4, MAPLIST_CHANGED));
+  { off: the order of the file comes back at once, and stays }
   Acts.Clear;
-  MapList(S, 4, MAPLIST_CHANGED);
-  Step;
-  Check('ShuffleMapList = 1: the list that comes back on the same map is not shuffled again', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+  ShuffleSetting('off');
+  Check('off: mapslist.txt is loaded again at once', (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist') = 1) and
+    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 0) and
+    Written('maps list in the order of mapslist.txt again (ShuffleMapList = off)'));
+  Check('off: no random order at a start or later', not Loads(LIST5, 1, MAPLIST_START) and not Loads(LIST5, 4, MAPLIST_MAPCHANGE));
+  Acts.Clear;
+  ShuffleSetting('off');
+  Check('off: a reload without a change loads nothing', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+  { switched on while the server runs: with the next map }
+  Acts.Clear;
+  ShuffleSetting('1');
+  Check('hours, switched on while the server runs: the map being played stays as it is', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+  Check('hours, switched on while the server runs: a random order with the next map', Loads(LIST5, 2, MAPLIST_MAPCHANGE) and
+    Written('maps list shuffled (ShuffleMapList): 5 maps'));
 
   { ---- the map lists of the website (7.5.0): !lists, !list (!maplistid), !randomlist ---- }
   EnterCriticalSection(Engine.StateLock);

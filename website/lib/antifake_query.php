@@ -439,9 +439,10 @@ function af_visit_rows(array $f, array $order, int $page, int $per = AF_PER_PAGE
         $where[] = 'v.started >= ? AND v.started < ?';
         array_push($args, $f['day'] . ' 00:00:00', af_day_add((string) $f['day'], 1) . ' 00:00:00');
     }
-    if (preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', (string) ($f['from'] ?? ''))) {
-        $where[] = 'v.started >= ?';
-        $args[] = (string) $f['from'];
+    foreach (['from' => '>=', 'to' => '<'] as $k => $is) {
+        if (!preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', (string) ($f[$k] ?? ''))) continue;
+        $where[] = 'v.started ' . $is . ' ?';
+        $args[] = (string) $f[$k];
     }
     if (($f['country'] ?? '') !== '') {
         $where[] = 'v.country = ?';
@@ -484,9 +485,10 @@ function af_last_visitors(array $f, array $order, int $page, int $per = AF_PER_P
     $args = [];
     $join = $arch ? ' LEFT JOIN afa_accounts h ON h.account_id = v.account_id' : '';
     if ($arch) $where[] = '(h.hold IS NULL OR h.hold = 0)';
-    if (preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', (string) ($f['from'] ?? ''))) {
-        $where[] = 'v.started >= ?';
-        $args[] = (string) $f['from'];
+    foreach (['from' => '>=', 'to' => '<'] as $k => $is) {
+        if (!preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', (string) ($f[$k] ?? ''))) continue;
+        $where[] = 'v.started ' . $is . ' ?';
+        $args[] = (string) $f[$k];
     }
     if (preg_match('/^\d{4}-\d\d-\d\d$/D', (string) ($f['day'] ?? ''))) {
         $where[] = 'v.started >= ? AND v.started < ?';
@@ -1158,6 +1160,7 @@ const AF_GEO_FIELDS = ['country' => 'g.country_code', 'region' => 'g.region', 'c
 // The accounts that played from a place (/geosearch): the fields of the form (an exact country, the rest a part of
 // the text), proxy / hosting / mobile; an account a row with how many of its addresses are there, the last use, the
 // provider. At most 200.
+const AF_PLACE_ACCOUNTS = 200;       // the page shows so many; one more is read, to say that there are more
 function af_accounts_at(array $f): array
 {
     af_guard();
@@ -1185,7 +1188,7 @@ function af_accounts_at(array $f): array
     if (!$any) return [];
     return afq_rows('SELECT e.account_id, MIN(a.name) AS name, COUNT(*) AS addresses, MAX(e.last_used) AS last_used, MIN(g.isp) AS isp, MIN(g.city) AS city, '
         . 'MIN(g.country_code) AS country FROM afx_entries e JOIN afx_geo g ON g.address = e.value JOIN afx_accounts a ON a.id = e.account_id WHERE '
-        . implode(' AND ', $where) . ' GROUP BY e.account_id ORDER BY last_used DESC, e.account_id ASC LIMIT 200', $args);
+        . implode(' AND ', $where) . ' GROUP BY e.account_id ORDER BY last_used DESC, e.account_id ASC LIMIT ' . (AF_PLACE_ACCOUNTS + 1), $args);
 }
 
 // ---------------- the overview ----------------

@@ -284,6 +284,37 @@ class WebFilesTest(unittest.TestCase):
             self.assertIn('enable --now zitrostats-pack' if os.name == 'posix' else 'pack_server.py', out)
             self.assertIn('a2enmod rewrite headers proxy proxy_http ' if os.name == 'posix' else 'mod_rewrite, mod_proxy ', out)
 
+    def test_upgrade_in_place(self):
+        """upgrade-web: the program is replaced, what is not of a release stays, the old files wait beside the website."""
+        with tempfile.TemporaryDirectory() as tmp:
+            site = self.web(Path(tmp), '--pack-server', '--pack-port', 8199, '--pack-user', 'soldatstats')[0]
+            own = {'config.php': "<?php return ['own' => 1];", 'admins.php': '<?php return [];', 'data/private.json': '{}',
+                   'assets/replay-sprites/own.png': 'picture'}
+            old = {'lib/bootstrap.php': "<?php define('ZS_WEB_VERSION', '7.0.0');", 'pages/gone.php': '<?php // no page of this release',
+                   'pages/map.php': '<?php // the old page'}
+            for name, text in (own | old).items():
+                (site / name).parent.mkdir(parents=True, exist_ok=True)
+                (site / name).write_text(text, 'utf-8')
+            out = io.StringIO()
+            with redirect_stdout(out):
+                cli('upgrade-web', site)
+            for name, text in own.items():
+                self.assertEqual((site / name).read_text('utf-8'), text, name)
+            for name in ('lib/bootstrap.php', 'pages/map.php', 'index.php', 'assets/app.js', 'tools/pack_server.py'):
+                self.assertEqual((site / name).read_bytes(), (install.ROOT / 'website' / name).read_bytes(), name)
+            self.assertFalse((site / 'pages/gone.php').exists())
+            self.assertIn('http://127.0.0.1:8199/pack', (site / '.htaccess').read_text('utf-8'))
+            kept = [p for p in Path(tmp).iterdir() if p.name.startswith('site-7.0.0-')]
+            self.assertEqual(len(kept), 1)
+            for name, text in old.items():
+                self.assertEqual((kept[0] / name).read_text('utf-8'), text, name)
+            self.assertFalse((kept[0] / 'config.php').exists())
+            self.assertIn(f'from 7.0.0 to {install.web_version(site)}', out.getvalue())
+            # a folder without a website, and the website of the release itself
+            for wrong in (Path(tmp) / 'state', install.ROOT / 'website'):
+                with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                    cli('upgrade-web', wrong)
+
     def test_archive_server_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

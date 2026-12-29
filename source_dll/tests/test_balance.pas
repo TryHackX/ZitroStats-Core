@@ -175,15 +175,15 @@ begin
   BalTotals(C, 2, Pow, Cnt);
   Allowed[0] := True;
   Allowed[1] := True;
-  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k);
-  Check('three against one: a switch goes to the small team and evens the numbers', (T = 1) and (k = 0) and
+  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k, Found);
+  Check('three against one: a switch goes to the small team and evens the numbers', (T = 1) and (k = 0) and Found and
     BalSwitchHelpful(D, V, BalSpread(Cnt, 2), k, 0.05, 0.04));
   Allowed[1] := False;
-  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k);
-  Check('a locked team is no choice', T = -1);
+  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k, Found);
+  Check('a locked team is no choice', (T = -1) and not Found);
   C := Build([0, 0, 1, 1], [1500, 1500, 1500, 1500], False);
   Allowed[1] := True;
-  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k);
+  T := BalBestSwitch(C, 2, Params, 0, Allowed, 1, V, k, Found);
   Check('two against two: a switch would break the numbers', T = -1);
 
   { ---- joins ---- }

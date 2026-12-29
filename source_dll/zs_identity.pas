@@ -146,7 +146,7 @@ type
     procedure Tell(Slot: LongInt; const Text: AnsiString; Color: LongInt);
     function InUseByOther(Index, Slot: LongInt): Boolean;
     function PlayedElsewhere(ProfileId, Slot: LongInt): Boolean;
-    function HwidAccount(Slot: LongInt; out Busy: Boolean; out Hint: LongInt): LongInt;
+    function HwidAccount(Slot: LongInt; out Busy: Boolean; out Hint, Own: LongInt): LongInt;
     function CreateFor(Slot: LongInt): LongInt;
     procedure FinalizeSlot(Slot: LongInt);
     procedure Unbind(Slot: LongInt; const Why: AnsiString);
@@ -172,11 +172,15 @@ type
     { an e-mail about the security of the account to its (verified) address: Kind pass_changed,
       pass_reset, pass_admin, pass_removed, mail_changed (Extra: the new address, hidden) or mail_removed }
     procedure SendNoticeMail(Index: LongInt; const Kind, Address, IP, Extra: AnsiString);
+    procedure BackToGame(Slot: LongInt);
+    procedure Unlocked(Slot: LongInt);
+    procedure BackToOwn(Slot, Index: LongInt);
     procedure LoginSucceeded(Slot, Index: LongInt);
     procedure LoginFailed(Slot, Index: LongInt; const What: AnsiString);
     procedure CmdRegister(Slot: LongInt; const W: TStringArray);
     procedure CmdLogin(Slot: LongInt; const W: TStringArray);
     procedure CmdChangePass(Slot: LongInt; const W: TStringArray);
+    function TakePendingMail(Idx: LongInt): AnsiString;
     procedure CmdSetEmail(Slot: LongInt; const W: TStringArray);
     procedure CmdVerifyEmail(Slot: LongInt; const W: TStringArray);
     procedure CmdForgotPass(Slot: LongInt; const W: TStringArray);
@@ -204,6 +208,8 @@ type
     procedure HandleServiceResult(const R: TServiceResult);
     function AdminSetPassword(Index: LongInt; const Password: AnsiString; out Msg: AnsiString): Boolean;
     function AdminUnregister(Index: LongInt):Boolean;
+    { an account was merged into another one and is gone (the shared accounts let go of it) }
+    procedure AccountMerged(ProfileId: LongInt; const Born: TDateTime);
     { the link of a verification e-mail (the website's p=mail&op=verify, through tools/map_rotation.py):
       the checks of /verifyemail for account ProfileId, without its player in the game. The answer is one word for
       the website: verified, wrong, locked (too many wrong codes from the website: the game takes the code),
@@ -227,6 +233,7 @@ const
   MAX_FAIL_RECORDS = 4096;
   CODE_LENGTH = 12;
   CODE_HASH_TAG = 'k1:';
+  STEAM_NEEDS_NO_PASSWORD = 'You play through Steam: Steam protects your account, no password is needed.';
   COMMON_PASSWORDS: array[0..14] of AnsiString = ('123456', '1234567', '12345678', '123456789',
     'password', 'qwerty', 'qwerty123', 'soldat', 'soldat1', '111111', 'abc123', 'haslo',
     'haslo123', 'zaq12wsx', 'polska');
@@ -372,7 +379,7 @@ begin
 end;
 
 function TIdentityManager.RefreshAccount(Index:LongInt; out Auth:TAccountAuth):Boolean;
-var P:PPlayerProfile; Changed:Boolean; Slot:LongInt;
+var P:PPlayerProfile; Changed,WasLocked:Boolean; Slot:LongInt;
 begin
   Auth:=Default(TAccountAuth);
   if not FDB.Valid(Index) then Exit(False);
@@ -397,7 +404,9 @@ begin
       if Slots[Slot].InUse and (Slots[Slot].ProfileId=P^.ID) then begin
         Slots[Slot].LockSince:=NowT; Slots[Slot].NextReminder:=NowT;
         Slots[Slot].GraceActionDone:=False;
+        WasLocked:=Slots[Slot].Locked;
         Bind(Slot,Index,Auth.Hash='');
+        if WasLocked and not Slots[Slot].Locked then Unlocked(Slot);
       end;
   end;
   Result:=True;
@@ -524,7 +533,12 @@ end;
 { The account of the computer: an account without Steam whose HWID this is, or a registered one
   that trusts this computer. Busy: that account is played by somebody else on the server. Hint: a
   registered account that knows this HWID but does not trust the computer now. }
-function TIdentityManager.HwidAccount(Slot: LongInt; out Busy: Boolean; out Hint: LongInt): LongInt;
+{ The account of the computer (its hardware ID). The ID comes from the player's game and can be copied, so it
+  opens no account with a password, and a login of somebody else on this computer - or with a copy of its ID -
+  takes nothing away from it: a registered account that does not trust the computer and its network comes last.
+  Hint: such an account (/login #id <password>). Own: the account without a password this computer played last,
+  when a trusted one was chosen instead (/login #id). }
+function TIdentityManager.HwidAccount(Slot: LongInt; out Busy: Boolean; out Hint, Own: LongInt): LongInt;
 var
   C: TIntArray;
   k, i, Score, Best: LongInt;
@@ -534,6 +548,7 @@ begin
   Result := -1;
   Busy := False;
   Hint := -1;
+  Own := -1;
   Best := 0;
   S := @Slots[Slot];
   C := FDB.IndexesOfHwid(S^.Hwid);
@@ -545,21 +560,28 @@ begin
     P := FDB.Profiles[i];
     if IsRealSteam(P^.ActiveSteam) then
       Continue;
-    if SameText(P^.ActiveHWID, S^.Hwid) then
-      Score := 2
-    else if IsRegistered(P^) and DeviceTrusted(P^, S^.Hwid, S^.IP) then
-      Score := 1
-    else
+    Score := 0;
+    if IsRegistered(P^) then
     begin
-      if IsRegistered(P^) then
+      if DeviceTrusted(P^, S^.Hwid, S^.IP) then
+        Score := 2 + Ord(SameText(P^.ActiveHWID, S^.Hwid))
+      else
+      begin
         Hint := i;
+        Score := Ord(SameText(P^.ActiveHWID, S^.Hwid));
+      end;
+    end
+    else if SameText(P^.ActiveHWID, S^.Hwid) then
+      Score := 3;
+    if Score = 0 then
       Continue;
-    end;
     if InUseByOther(i, Slot) then
     begin
       Busy := True;
       Continue;
     end;
+    if not IsRegistered(P^) and ((Own < 0) or (P^.LastPlayedTime > FDB.Profiles[Own]^.LastPlayedTime)) then
+      Own := i;
     if (Score > Best) or ((Score = Best) and (P^.LastPlayedTime > FDB.Profiles[Result]^.LastPlayedTime)) then
     begin
       Result := i;
@@ -568,6 +590,8 @@ begin
   end;
   if Result >= 0 then
     Busy := False;
+  if Own = Result then
+    Own := -1;
 end;
 
 function TIdentityManager.CreateFor(Slot: LongInt): LongInt;
@@ -593,7 +617,7 @@ end;
 procedure TIdentityManager.FinalizeSlot(Slot: LongInt);
 var
   S: ^TSlotIdentity;
-  Target, Hint, Ghost, k: LongInt;
+  Target, Hint, Own, Ghost, k: LongInt;
   Busy: Boolean;
   P: PPlayerProfile;
   A:TAccountAuth;
@@ -637,20 +661,25 @@ begin
     Unbind(Slot, 'Your game sent no computer ID - statistics are off for this session.');
     Exit;
   end;
-  Target := HwidAccount(Slot, Busy, Hint);
+  Target := HwidAccount(Slot, Busy, Hint, Own);
   if Busy then
   begin
     Unbind(Slot, 'The account of this computer is already playing here - statistics are off until it leaves.');
     S^.RetryAt := NowT + 5 / DAY_SECONDS;
     Exit;
   end;
-  if not FDB.Valid(Target) then
+  if not FDB.Valid(Target) or (FDB.Valid(Hint) and (Hint <> Target) and
+     SameText(FDB.Profiles[Hint]^.ActiveHWID, S^.Hwid)) then
   begin
-    Target := CreateFor(Slot);
+    if not FDB.Valid(Target) then
+      Target := CreateFor(Slot);
     if FDB.Valid(Hint) then
       Tell(Slot, Format('This computer was used by the registered account #%d. Yours? /login #%d <password>',
         [FDB.Profiles[Hint]^.ID, FDB.Profiles[Hint]^.ID]), CLR_HINT);
   end;
+  if FDB.Valid(Own) then
+    Tell(Slot, Format('This computer has the account #%d (%s) without a password too. Yours? /login #%d',
+      [FDB.Profiles[Own]^.ID, FDB.Profiles[Own]^.ActiveName, FDB.Profiles[Own]^.ID]), CLR_HINT);
   P := FDB.Profiles[Target];
   if not RefreshAccount(Target,A) then begin
     Unbind(Slot,'The account database does not answer: your statistics are off now and start by themselves.');
@@ -1463,6 +1492,53 @@ begin
   end;
 end;
 
+{ a player parked on the spectators for the login goes back to the game, to the team the balance wants }
+procedure TIdentityManager.BackToGame(Slot: LongInt);
+begin
+  if not Slots[Slot].SpecByLogin then
+    Exit;
+  Slots[Slot].SpecByLogin := False;
+  if FCfg^.LoginReturnToGame then
+    FHost.ReturnToGame(Slot);
+end;
+
+{ the password of the account a waiting player is on was taken off (/zs_unregister, here or on another server) }
+procedure TIdentityManager.Unlocked(Slot: LongInt);
+begin
+  Tell(Slot, 'This account has no password any more: your stats are saved.', CLR_GOOD);
+  BackToGame(Slot);
+end;
+
+{ "/login #id" without a password: back to the account without one that this computer played last, after somebody
+  logged in to their own account here. It protects nothing and opens nothing: such an account goes by its computer. }
+procedure TIdentityManager.BackToOwn(Slot, Index: LongInt);
+var
+  P: PPlayerProfile;
+  A: TAccountAuth;
+begin
+  P := FDB.Profiles[Index];
+  if PlayedElsewhere(P^.ID, Slot) then
+  begin
+    Tell(Slot, 'That account is already playing on this server.', CLR_BAD);
+    Exit;
+  end;
+  if not RefreshAccount(Index, A) then
+  begin
+    Tell(Slot, 'Shared account database unavailable. Retry in a moment.', CLR_WARN);
+    Exit;
+  end;
+  { it may have got a password on another server meanwhile }
+  if IsRegistered(P^) then
+  begin
+    Tell(Slot, Format('This account has a password: /login #%d <password>', [P^.ID]), CLR_HINT);
+    Exit;
+  end;
+  Slots[Slot].LoginTargetId := 0;
+  Bind(Slot, Index, True);
+  Tell(Slot, Format('You play on your account #%d (%s) again. Your stats are saved.', [P^.ID, P^.ActiveName]), CLR_GOOD);
+  BackToGame(Slot);
+end;
+
 procedure TIdentityManager.LoginSucceeded(Slot, Index: LongInt);
 var
   S: ^TSlotIdentity;
@@ -1504,13 +1580,7 @@ begin
   Bind(Slot, Index, True);
   FHost.Audit(Format('account #%d (%s): login from %s', [P^.ID, P^.ActiveName, S^.IP]));
   Tell(Slot, 'Logged in as ' + P^.ActiveName + '. Your stats are saved.', CLR_GOOD);
-  { a player we parked on the spectators goes back to the game, to the team the balance wants }
-  if S^.SpecByLogin then
-  begin
-    S^.SpecByLogin := False;
-    if FCfg^.LoginReturnToGame then
-      FHost.ReturnToGame(Slot);
-  end;
+  BackToGame(Slot);
 end;
 
 { A wrong password locks the source it came from after LoginMaxAttempts (its computer or its
@@ -1622,7 +1692,7 @@ begin
   end;
   if IsSteamSession(Slot) then
   begin
-    Tell(Slot, 'You play through Steam: Steam protects your account, no password is needed.', CLR_HINT);
+    Tell(Slot, STEAM_NEEDS_NO_PASSWORD, CLR_HINT);
     Exit;
   end;
   if Cmd = 'removemypass' then
@@ -1705,6 +1775,18 @@ begin
     Exit;
   end;
   Cur := ProfileIndex(Slot);
+  { a password may begin with # as well: it is the number of an account only when that one is this computer's own }
+  if (Length(W) = 2) and (Length(W[1]) > 1) and (W[1][1] = '#') then
+  begin
+    Target := FindAccountArg(W[1]);
+    if FDB.Valid(Target) and (Target <> Cur) and not IsRegistered(FDB.Profiles[Target]^) and
+       not IsRealSteam(FDB.Profiles[Target]^.ActiveSteam) and (S^.Hwid <> '') and
+       SameText(FDB.Profiles[Target]^.ActiveHWID, S^.Hwid) then
+    begin
+      BackToOwn(Slot, Target);
+      Exit;
+    end;
+  end;
   if Length(W) = 3 then
   begin
     Target := FindAccountArg(W[1]);
@@ -1840,6 +1922,24 @@ begin
   SubmitHash(Slot, AUTH_REMOVEPASS, P^.ID, W[1], HexToBytes(P^.PassSalt), P^.PassIter, '', '');
 end;
 
+{ the address waiting for its code is the one of the account from now on. The answer: the address that recovered the account
+  until now, which hears that it no longer does ('' for none, or the same one) }
+function TIdentityManager.TakePendingMail(Idx: LongInt): AnsiString;
+var
+  P: PPlayerProfile;
+begin
+  P := FDB.Profiles[Idx];
+  Result := '';
+  if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
+    Result := P^.Email;
+  P^.Email := P^.EmailPending;
+  P^.EmailVerified := True;
+  P^.EmailPending := '';
+  P^.EmailCodeHash := '';
+  P^.EmailCodeExpire := 0;
+  FDB.Touch(Idx);
+end;
+
 procedure TIdentityManager.CmdSetEmail(Slot: LongInt; const W: TStringArray);
 var
   S: ^TSlotIdentity;
@@ -1946,16 +2046,7 @@ begin
     Exit;
   end;
   if not SaveCredentials(Idx,Slot,A,P^.PassHash,P^.PassSalt,P^.PassIter,P^.EmailPending) then Exit;
-  { the address that recovered the account until now hears that it no longer does }
-  OldMail := '';
-  if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
-    OldMail := P^.Email;
-  P^.Email := P^.EmailPending;
-  P^.EmailVerified := True;
-  P^.EmailPending := '';
-  P^.EmailCodeHash := '';
-  P^.EmailCodeExpire := 0;
-  FDB.Touch(Idx);
+  OldMail := TakePendingMail(Idx);
   FHost.Audit(Format('account #%d (%s): e-mail verified', [P^.ID, P^.ActiveName]));
   Tell(Slot, 'E-mail verified. You can recover your password with /forgotpass.', CLR_GOOD);
   if OldMail <> '' then
@@ -2044,15 +2135,7 @@ begin
   end;
   if not SaveCredentials(Idx, 0, A, P^.PassHash, P^.PassSalt, P^.PassIter, P^.EmailPending) then
     Exit('busy');
-  OldMail := '';
-  if P^.EmailVerified and (P^.Email <> '') and (LowerCase(P^.Email) <> LowerCase(P^.EmailPending)) then
-    OldMail := P^.Email;
-  P^.Email := P^.EmailPending;
-  P^.EmailVerified := True;
-  P^.EmailPending := '';
-  P^.EmailCodeHash := '';
-  P^.EmailCodeExpire := 0;
-  FDB.Touch(Idx);
+  OldMail := TakePendingMail(Idx);
   ClearWebCodeTries(P^.ID);
   FHost.Audit(Format('account #%d (%s): e-mail verified (the link of the e-mail)', [P^.ID, P^.ActiveName]));
   for Slot := 1 to MAX_PLAYERS do
@@ -2416,6 +2499,13 @@ begin
   S^.PendingSalt := '';
   Iter := Max(1, S^.PendingIter);
   S^.PendingIter := 0;
+  { Steam answered while the password was checked: the session plays its Steam account now, and that one is
+    never merged into the account of a computer }
+  if IsSteamSession(Slot) then
+  begin
+    Tell(Slot, STEAM_NEEDS_NO_PASSWORD, CLR_HINT);
+    Exit;
+  end;
   Idx := FDB.IndexOfId(R.ProfileId);
   if not R.Ok or not FDB.Valid(Idx) then
   begin
@@ -2584,6 +2674,18 @@ begin
   Result := True;
 end;
 
+procedure TIdentityManager.AccountMerged(ProfileId: LongInt; const Born: TDateTime);
+begin
+  if FDirectory = nil then
+    Exit;
+  try
+    FDirectory.Merged(ProfileId, Born);
+  except
+    on E: Exception do
+      DirectoryFailed(E.Message);
+  end;
+end;
+
 function TIdentityManager.AdminUnregister(Index: LongInt):Boolean;
 var
   P: PPlayerProfile;
@@ -2619,7 +2721,10 @@ begin
   FDB.Touch(Index);
   for k := 1 to MAX_PLAYERS do
     if Slots[k].InUse and (Slots[k].ProfileId = P^.ID) and Slots[k].Locked then
+    begin
       Bind(k, Index, True);
+      Unlocked(k);
+    end;
   FHost.Audit(Format('account #%d (%s): registration removed by an admin', [P^.ID, P^.ActiveName]));
   if OldMail <> '' then
     SendNoticeMail(Index, 'mail_removed', OldMail, '', '');

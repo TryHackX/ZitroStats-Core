@@ -827,6 +827,18 @@ function lists_rotation_cards(array $sids, string $q = '', string $map = ''): ar
 // The lists as cards (the directory, the profile, the account): the pictures of its maps, the title, the author,
 // the counters and the last change. $servers: the server's name too; $own: the badge of who sees it; $first: cards
 // before them.
+// The downloads of a list: the names of its maps (TXT) and, where the site gives the files, the maps themselves (ZIP)
+function list_downloads(array $l): string
+{
+    $sid = (int) $l['server_id'];
+    if ((int) $l['items'] <= 0) return '';
+    $html = '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'txt'])) . '" title="' . h(t('ml_txt_help')) . '">' . site_icon('file') . h(t('ml_txt')) . '</a>';
+    if (community_set('list_zip') && allmaps_downloads_allowed($sid)) {
+        $html .= '<a class="btn small" rel="nofollow" href="' . h(list_url($l, ['download'=>'zip'])) . '" title="' . h(t('ml_zip_help')) . '">' . site_icon('zip') . h(t('ml_zip')) . '</a>';
+    }
+    return $html;
+}
+
 function lists_cards(array $list, bool $servers, bool $own = false, bool $authors = true, array $first = []): string
 {
     $names = registered_servers();
@@ -851,7 +863,8 @@ function lists_cards(array $list, bool $servers, bool $own = false, bool $author
             . ($by ? '<p class="ml-card-by small">' . implode(' · ', $by) . '</p>' : '')
             . '<p class="ml-card-meta dim small">' . list_meta($r) . '</p>'
             . (($stats = list_stats($r)) !== '' ? '<p class="ml-card-stats small">' . $stats . '</p>' : '')
-            . ($badges !== '' ? '<p class="ml-card-badges">' . $badges . '</p>' : '') . '</div></li>';
+            . ($badges !== '' ? '<p class="ml-card-badges">' . $badges . '</p>' : '')
+            . (($ways = list_downloads($r)) !== '' ? '<p class="ml-card-ways">' . $ways . '</p>' : '') . '</div></li>';
     }
     return $out . '</ul>';
 }

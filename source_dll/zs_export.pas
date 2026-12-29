@@ -1313,8 +1313,10 @@ begin
       Put(W, ',');
     Put(W, '[' + IntToStr(S^.BalBinCount[k]) + ',' + IntToStr(S^.BalBinWins[k]) + ']');
   end;
-  { [Climb] the map of the day ('' = none) and the server's date it is of }
+  { [Climb] the map of the day and of the week ('' = none), and the server's date they are of (the week: its Monday) }
   Put(W, ']}, ' + KS('day_map', E.ClimbDayMap) + ', ' + KS('day_map_date', FormatDateTime('yyyy"-"mm"-"dd', Now)) +
+    ', ' + KS('week_map', E.ClimbDayMap(True)) + ', ' +
+    KS('week_map_date', FormatDateTime('yyyy"-"mm"-"dd', Now - (DayOfWeek(Now) + 5) mod 7)) +
     { what became of the teleports and launch pads (zs_engine_tele.inc) }
     ', "tele": ' + E.TeleJson + '}');
   Result := Text(W);

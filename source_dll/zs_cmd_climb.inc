@@ -646,8 +646,11 @@ begin
   end;
 end;
 
-{ !mapday [vote]: the map of the day with the best PURE times of today, or a vote for it }
-procedure CmdClimbDayMap(E: TZSEngine; Slot: LongInt; const Rest: AnsiString);
+{ !mapday [vote], !mapweek [vote]: the map of the day (the week) with the best PURE times of today (this week), or a
+  vote for it }
+procedure CmdClimbDayMap(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; Week: Boolean);
+const
+  OF_WHAT: array[Boolean] of AnsiString = ('day', 'week');
 var
   Map, Line: AnsiString;
   Board: TIntArray;
@@ -656,10 +659,10 @@ var
   R: PClimbRunRec;
   Pending: Boolean;
 begin
-  Map := E.ClimbDayMap;
+  Map := E.ClimbDayMap(Week);
   if Map = '' then
   begin
-    Out(E, Slot, 'There is no map of the day yet: no map of the list has a PURE time.', CLR_WARN);
+    Out(E, Slot, Format('There is no map of the %s yet: no map of the list has a PURE time.', [OF_WHAT[Week]]), CLR_WARN);
     Exit;
   end;
   if SameText(Rest, 'vote') then
@@ -675,18 +678,21 @@ begin
     Exit;
   end;
   M := E.DB.FindMap(Map, False);
-  Line := 'Map of the day: ' + Map;
+  Line := Format('Map of the %s: %s', [OF_WHAT[Week], Map]);
   if (M >= 0) and (E.DB.Maps[M].ClimbTier > 0) then
     Line := Line + ' (' + ClimbTierName(E.DB.Maps[M].ClimbTier) + ')';
   if SameText(Map, E.Match.MapName) then
     Line := Line + ' - being played now'
   else if MvOn(E, MVC_MAP) then
-    Line := Line + ' - !mapday vote';
+    Line := Line + Format(' - !map%s vote', [OF_WHAT[Week]]);
   Out(E, Slot, Line, CLR_HEADER);
-  Board := E.ClimbTodayBoard(Map, 5);
+  Board := E.ClimbDayBoard(Map, 5, Week);
   if Length(Board) = 0 then
   begin
-    Out(E, Slot, 'Nobody has finished it in PURE today yet.', CLR_HINT);
+    if Week then
+      Out(E, Slot, 'Nobody has finished it in PURE this week yet.', CLR_HINT)
+    else
+      Out(E, Slot, 'Nobody has finished it in PURE today yet.', CLR_HINT);
     Exit;
   end;
   Items := nil;
@@ -700,7 +706,10 @@ begin
       ClimbRunMark(R^)]);
     Pending := Pending or (R^.Status = CLIMB_PENDING);
   end;
-  WrapList(E, Slot, 'Today (PURE): ', Items, CLR_GOOD);
+  if Week then
+    WrapList(E, Slot, 'This week (PURE): ', Items, CLR_GOOD)
+  else
+    WrapList(E, Slot, 'Today (PURE): ', Items, CLR_GOOD);
   ClimbMarksLegend(E, Slot, Pending, False);
 end;
 
@@ -771,7 +780,9 @@ begin
   else if Cmd = 'wr' then
     CmdClimbWr(E, Slot, Rest)
   else if (Cmd = 'mapday') or (Cmd = 'daymap') then
-    CmdClimbDayMap(E, Slot, Rest)
+    CmdClimbDayMap(E, Slot, Rest, False)
+  else if (Cmd = 'mapweek') or (Cmd = 'weekmap') then
+    CmdClimbDayMap(E, Slot, Rest, True)
   else if Cmd = 'pb' then
     CmdClimbPb(E, Slot, W)
   else if Cmd = 'mapinfo' then

@@ -333,8 +333,11 @@ export function startTeleEditor(button, box) {
     change(() => {
       const pad = {id: 'P' + n, color: COLORS[(st.set.pads.length + 6) % COLORS.length], trigger: 'auto', flag: 'any', mode: 'set', angle: 90,
         power: 6, arm: 1, shape: newShape(st.shape, v.cam.x, v.cam.y, size)};
-      if (boost) Object.assign(pad, {mode: 'boost', kx: 1.5, ky: 1.5});
-      if (boost) delete pad.power;
+      if (boost) {
+        Object.assign(pad, {mode: 'boost', kx: 1.5, ky: 1.5});
+        delete pad.power;
+        delete pad.angle;
+      }
       place(pad, 0);
       st.set.pads.push(pad);
       st.set.pads.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
@@ -661,14 +664,15 @@ export function startTeleEditor(button, box) {
       fields.append(...[node('h3', {text: f(o.mode === 'boost' ? 'boost' : 'pad', o.id)}),
         choiceField(L.mode, o.mode, [['set', L.mode_set], ['mul', L.mode_mul], ['boost', L.mode_boost]], (k) => change(() => {
           o.mode = k;
-          if (o.angle === undefined) o.angle = 90;
           if (k === 'boost') {
             o.kx = o.kx === undefined ? 1.5 : o.kx;
             o.ky = o.ky === undefined ? o.kx : o.ky;
             delete o.k;
             delete o.power;
+            delete o.angle;
             return;
           }
+          if (o.angle === undefined) o.angle = 90;
           delete o.kx;
           delete o.ky;
           delete o.dx;
@@ -726,7 +730,37 @@ export function startTeleEditor(button, box) {
     status.append(node('p', {class: 'small', text: i.published ? f('published_n', i.published.id, i.published.date) : L.published_none}));
     if (i.game && i.game.text) status.append(node('p', {class: 'small tele-game ' + (i.game.class || ''), text: i.game.text}));
     if (w.geo && i.geo && w.geo !== i.geo) status.append(node('p', {class: 'note warn small tele-geo', text: L.geo_bar}));
-    if (waits(w.from)) status.append(node('p', {class: 'note info small tele-from', text: f('from_proposal', w.request || w.from)}));
+    if (waits(w.from)) status.append(proposalNote());
+  }
+  // the proposals that wait: all of the map, or those of one request
+  const proposals = (request) => ((st.info && st.info.versions) || []).filter((r) => r.state === 'proposed' && (request === undefined || r.request === request));
+  // whose proposal is on the screen, what its author wrote, and the way to the other ones of the request
+  function proposalNote() {
+    const w = st.work, r = proposals().find((x) => x.id === w.from), mates = proposals(r.request), at = mates.indexOf(r);
+    const box = node('div', {class: 'note info small tele-from'}, node('div', {text: f('from_proposal', w.request || w.from)}),
+      node('div', {text: f('prop_by', r.by, r.date, r.tunnels, r.pads)}));
+    if (r.note) box.append(node('div', {text: f('note_is', r.note)}));
+    if (mates.length > 1) {
+      box.append(node('div', {}, f('prop_nth', at + 1, mates.length) + ' ',
+        node('button', {type: 'button', class: 'tele-link', onclick: () => loadVersion(mates[(at + 1) % mates.length])}, L.prop_next)));
+    }
+    return box;
+  }
+  // the game takes a decision within seconds: until it did the panel asks (every 5 s, two minutes at most)
+  let gameTimer = 0, gameTries = 0;
+  function watchGame() {
+    clearTimeout(gameTimer);
+    if (st.closed || !st.info || !st.info.game || !st.info.game.waiting || gameTries >= 24) return;
+    gameTimer = setTimeout(async () => {
+      gameTries++;
+      const i = st.busy ? null : await get({op: 'state'}).catch(() => null);
+      if (st.closed) return;
+      if (i && i.game && !st.busy && i.game.text !== st.info.game.text) {
+        st.info.game = i.game;
+        renderStatus();
+      }
+      watchGame();
+    }, 5000);
   }
   function renderActions() {
     actions.replaceChildren();
@@ -799,6 +833,14 @@ export function startTeleEditor(button, box) {
     renderStatus();
     renderHistory();
     renderActions();
+    gameTries = 0;
+    watchGame();
+  }
+  // the map under the editor shows what is published now, also after the editor closed
+  function showPublished() {
+    const d = st.info.published && st.info.published.data;
+    v.teles = d ? {v: 2, tunnels: copy(d.tunnels || []), pads: copy(d.pads || [])} : null;
+    v.invalidate();
   }
   // another set comes on the screen, with a work of its own; the steps of undo keep theirs
   function useSet(d, geo, work) {
@@ -852,8 +894,12 @@ export function startTeleEditor(button, box) {
   // the differences against the published version, by the objects' names
   function differences() {
     const was = (st.info && st.info.published && st.info.published.data) || {tunnels: [], pads: []};
-    const before = new Map([...(was.tunnels || []), ...(was.pads || [])].map((o) => [o.id, JSON.stringify(o)]));
-    const now = new Map([...st.set.tunnels, ...st.set.pads].map((o) => [o.id, JSON.stringify(o)]));
+    // an object as one text whatever the order of its fields, without the angle a boost zone does not use
+    const sorted = (o) => (Array.isArray(o) ? o.map(sorted) : o && typeof o === 'object'
+      ? Object.fromEntries(Object.keys(o).filter((k) => !(k === 'angle' && o.mode === 'boost')).sort().map((k) => [k, sorted(o[k])])) : o);
+    const text = (o) => [o.id, JSON.stringify(sorted(o))];
+    const before = new Map([...(was.tunnels || []), ...(was.pads || [])].map(text));
+    const now = new Map([...st.set.tunnels, ...st.set.pads].map(text));
     const added = [...now.keys()].filter((k) => !before.has(k)), removed = [...before.keys()].filter((k) => !now.has(k));
     const changed = [...now.keys()].filter((k) => before.has(k) && before.get(k) !== now.get(k));
     const out = [];
@@ -866,14 +912,18 @@ export function startTeleEditor(button, box) {
     const reset = node('input', {type: 'checkbox'});
     const min = node('input', {type: 'text', inputmode: 'decimal', value: (st.info && st.info.minTime) || '', size: 8});
     const parts = [node('ul', {}, differences().map((t) => node('li', {text: t})))];
+    const others = proposals().filter((r) => r.id !== st.work.from).length;
+    if (others) parts.push(node('p', {class: 'note warn small', text: f('pub_others', others)}));
     if (st.info && st.info.resetReady) parts.push(node('label', {class: 'check'}, reset, node('span', {text: L.pub_reset})), node('small', {class: 'dim', text: L.pub_reset_hint}));
     // a map without its row of Climb has no minimum time yet (pages/tele.php: null)
     const withMin = !!st.info && st.info.minTime !== null && st.info.minTime !== undefined;
     if (withMin) parts.push(node('label', {class: 'tele-field'}, node('span', {text: L.pub_min}), min, node('small', {class: 'dim', text: L.pub_min_hint})));
     if (!(await ask(null, L.pub_go, parts, L.pub_title))) return;
+    // the field emptied takes the minimum away (0); empty as it was changes nothing
+    const minimum = !withMin ? '' : min.value.trim() === '' && st.info.minTime ? '0' : min.value.trim().replace(',', '.');
     run(async () => {
       const work = st.work, sent = data();
-      const j = await post('publish', {data: sent, based_on: st.basedOn, reset: reset.checked ? 1 : 0, min: withMin ? min.value.trim().replace(',', '.') : ''})
+      const j = await post('publish', {data: sent, based_on: st.basedOn, reset: reset.checked ? 1 : 0, min: minimum})
         .catch(async (e) => {
           // The map got another version, or lost its one, since the editor looked: the next try goes over what is there now,
           // and its dialog shows the differences from it. The number moves only here: it guards the work of others.
@@ -885,13 +935,17 @@ export function startTeleEditor(button, box) {
       settled(work, sent);
       await refresh();
       if (st.info.published) work.geo = st.info.published.geo;
+      showPublished();
       renderStatus();
       return j.message;
     });
   }
   async function reject() {
     const reason = node('input', {type: 'text', maxlength: 200});
-    if (!(await ask(null, L.reject, [node('label', {class: 'tele-field'}, node('span', {text: L.reject_reason}), reason)], L.reject))) return;
+    const parts = [node('label', {class: 'tele-field'}, node('span', {text: L.reject_reason}), reason)];
+    const shown = proposals().find((r) => r.id === st.work.from), others = shown ? proposals(shown.request).length - 1 : 0;
+    if (others > 0) parts.unshift(node('p', {class: 'note warn small', text: f('rej_others', others)}));
+    if (!(await ask(null, L.reject, parts, L.reject))) return;
     run(async () => {
       const work = st.work, j = await post('reject', {id: work.from, reason: reason.value});
       work.from = work.request = 0;
@@ -912,6 +966,7 @@ export function startTeleEditor(button, box) {
       const j = await post('off');
       st.basedOn = st.origin = 0;
       await refresh();
+      showPublished();
       return j.message;
     });
   }
@@ -959,6 +1014,7 @@ export function startTeleEditor(button, box) {
     if ((work || (st.proposal && st.proposal.note.trim())) && !(await ask(L.unsaved_q, L.close))) return;
     st.closed = true;
     clearTimeout(keepTimer);
+    clearTimeout(gameTimer);
     try {
       if (KEY && st.ready) localStorage.removeItem(KEY);
     } catch (e) { /* no storage */ }

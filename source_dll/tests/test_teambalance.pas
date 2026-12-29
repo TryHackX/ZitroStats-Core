@@ -1378,7 +1378,22 @@ begin
   Check('answer processed', WaitProcessed);
   Drain;
   Check('the admin hears that it follows the death', Seen('is alive: the change to Bravo follows at the next death'));
+  { /move to the team he is in takes the waiting move back; after it the same move is asked for again }
   SetLength(Moves, 0);
+  Cmd(0, '/move 20 alpha', SRC_CONSOLE, 1);
+  Kill(22, 20);
+  Check('kill processed', WaitProcessed);
+  Drain;
+  Check('/move to the own team takes the waiting move back: his death moves nobody', not MoveFor(20, A));
+  Spawn(20);
+  Cmd(0, '/move 20 bravo', SRC_CONSOLE, 1);
+  Check('move processed', WaitProcessed);
+  Drain;
+  Answer(20, TEAM_BRAVO, MOVE_ALIVE);
+  Check('answer processed', WaitProcessed);
+  Drain;
+  SetLength(Moves, 0);
+  Inc(CurTick, 30);
   Kill(22, 20);
   Check('kill processed', WaitProcessed);
   Drain;
@@ -1649,6 +1664,46 @@ begin
   Advice := Engine.TeamJoinAdvice(0, TEAM_BRAVO, 255, CurTick);
   Check(Format('3 players, 1 against 2: a new player asking for Bravo goes to Alpha (%d)', [Advice]),
     Advice = TEAM_ALPHA);
+
+  { ---- 7.24.0: a swap with a living flag carrier moves nobody ---- }
+  WriteSettings('Volunteers = 0' + LineEnding + 'AssignJoins = 0');
+  Cmd(0, '/zs_reload', SRC_CONSOLE, 1);
+  LineUp('ctf_FlagSwap', 23, 27, [TEAM_ALPHA, TEAM_ALPHA, TEAM_BRAVO, TEAM_BRAVO], [1500, 1500, 1500, 1500]);
+  for k := 23 to 26 do
+    Spawn(k);
+  Flag(23, FLAG_GRAB);
+  Sample(23, EF_A_ALIVE or EF_A_FLAGGER);
+  SetLength(Moves, 0);
+  Cmd(0, '/swap 23 25', SRC_CONSOLE, 1);
+  Check('swap processed', WaitProcessed);
+  Drain;
+  Check('/swap with a flag carrier moves neither of the two', not MoveFor(23, A) and not MoveFor(25, A));
+
+  { ---- 7.24.0: uneven numbers take every volunteer of the bigger team, whatever the chances say ---- }
+  WriteSettings('Volunteers = 1' + LineEnding + 'VolunteerSeconds = 30' + LineEnding + 'AssignJoins = 0');
+  Cmd(0, '/zs_reload', SRC_CONSOLE, 1);
+  LineUp('ctf_Numbers', 27, 23, [TEAM_ALPHA, TEAM_ALPHA, TEAM_ALPHA, TEAM_BRAVO], [1200, 1300, 1200, 2900]);
+  for k := 27 to 30 do
+    Spawn(k);
+  Console.Clear;
+  SetLength(Moves, 0);
+  Tick(5, 300);
+  Check('ticks processed', WaitProcessed);
+  Drain;
+  Check('three weak against one strong: the bigger team is asked', Seen('Type !switch') and (Length(Moves) = 0));
+  Cmd(28, '!switch', SRC_CHAT, 0);
+  Check('switch processed', WaitProcessed);
+  Drain;
+  Check('the first volunteer goes, though the chances get worse', MoveFor(28, A) and (A.P1 = TEAM_BRAVO));
+  Answer(28, TEAM_BRAVO, MOVE_DONE);
+  Check('move answered', WaitProcessed);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    Ok := (Engine.Bal.MovesThisMap = 1) and (Engine.Bal.RequestUntil = 0);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Check('it counts as one moved player and ends the request', Ok);
 
   Engine.Free;
   Console.Free;
