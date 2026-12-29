@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.22.0';
+  ZS_VERSION_STR = '7.23.0';
   ZS_API_VERSION = 30;
 
   MAX_PLAYERS = 32;
@@ -216,6 +216,7 @@ const
   CL_WEB_OBJECTS = 13;
   CL_TELE = 14;           { zs_tele: a tunnel or a pad worked (main.pas carried it out), Tick = its tick }
   CL_TELE_DONE = 15;      { the event of CL_TELE is over: confirmed, not confirmed or broken off }
+  CL_JUMPED = 16;         { he is somewhere else at once, without a respawn the script saw: F[0], F[1] = where }
   CL_WEB_FRAMES = 11;     { up to one second of public replay frames from a human climber }
   CL_ZONE = 8;            { the player entered checkpoint I[1] (0 = the first) }
 

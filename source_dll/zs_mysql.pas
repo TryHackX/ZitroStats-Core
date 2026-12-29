@@ -46,7 +46,7 @@ procedure MirrorLastStep(E: TZSEngine);
 function MirrorRecordDue(Full, Active: Boolean; LastPlayed, Since: TDateTime): Boolean;
 { the fingerprint of the public map lists of a server ([MapVote] ListCommands): how many, the latest
   change, the pins, the maps and which lists. Unchanged, the game reads nothing more of them. }
-function MapListsPrintSQL(ServerId: LongInt): AnsiString;
+function MapListsPrintSQL(ServerId: LongInt; Official: Boolean = False): AnsiString;
 { the new private messages of the website told in the game (zs_inbox): whether this server tells them
   ([Messages] MessageNotices and the copy to MySQL), and !checkmessages / !newmessages of a player }
 function InboxOn(E: TZSEngine): Boolean;

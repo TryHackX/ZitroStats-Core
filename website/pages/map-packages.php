@@ -412,7 +412,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     } elseif ($status==='pending') {
         echo '<form method="post" class="package-decision" id="'.h($form).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if ($deciding) {
-            // both are required only while a map they are about is chosen (assets/app.js; the approval checks them too)
+            // both are required only while a map they are about is chosen (assets/panel.js; the approval checks them too)
             $mates = map_files_members(server_id());
             if ($updates) echo '<label><input type="checkbox" name="confirm_updates" data-confirms="data-update"> '.h($mates && !$installing
                 ? rot_label('Replace the listed maps, also on the chosen servers with shared map files, and keep a backup of their original PMS files','Zastąp wymienione mapy, także na wybranych serwerach ze wspólnymi plikami map, i zachowaj kopie oryginalnych plików PMS')

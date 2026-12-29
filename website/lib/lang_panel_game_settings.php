@@ -280,12 +280,6 @@ return [
         'map = czasy bieżącej mapy (punkty: !toppoints); points = ranking punktów.'],
     'gs_k_climb_spawnhint' => ['Spawn hint', 'Podpowiedź przy starcie'],
     'gs_d_climb_spawnhint' => ['The first spawn of a visit tells how a run goes.', 'Pierwsze odrodzenie przy wizycie mówi, jak działa bieg.'],
-    'gs_k_climb_welcomemaps' => ['Maps of an empty server', 'Mapy pustego serwera'],
-    'gs_d_climb_welcomemaps' => ['Easy maps, separated by commas or spaces: while nobody plays, the server waits on one of them. Empty = off.',
-        'Łatwe mapy rozdzielone przecinkami albo spacjami: gdy nikt nie gra, serwer czeka na jednej z nich. Puste = wyłączone.'],
-    'gs_k_climb_welcomeafterminutes' => ['Welcome map after (minutes)', 'Mapa powitalna po (minuty)'],
-    'gs_d_climb_welcomeafterminutes' => ['An empty server changes to one of those maps after so many minutes without a player in a team. 0 = off.',
-        'Pusty serwer przechodzi na jedną z tych map po tylu minutach bez gracza w drużynie. 0 = wyłączone.'],
 
     // Admin -> Game settings: [FightLog]
     'gs_sec_fightlog' => ['Fight log', 'Dziennik walk'],

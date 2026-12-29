@@ -20,8 +20,8 @@ require_once __DIR__ . '/antifake_system.php';
 
 const AF_TABS = ['afmulti' => ['watch', 'all', 'judged', 'groups', 'computers', 'addresses', 'places', 'stats'],
     'afactivity' => ['visits', 'visitors', 'days', 'places'], 'afsystem' => ['link', 'index', 'players', 'privacy', 'log']];
-const AF_ICON = ['af' => 'af_overview', 'afplayers' => 'af_players', 'afaccount' => 'af_players', 'afmulti' => 'af_multi', 'afactivity' => 'af_activity',
-    'afsettings' => 'filters', 'afsystem' => 'af_system'];
+const AF_ICON = ['af' => 'af_overview', 'afplayers' => 'af_players', 'afaccount' => 'af_players', 'afpair' => 'af_multi', 'afmulti' => 'af_multi',
+    'afactivity' => 'af_activity', 'afsettings' => 'filters', 'afsystem' => 'af_system'];
 const AF_SPANS = [1, 7, 30, 0];
 const AF_PLAYER_FILTERS = ['country', 'last', 'steam', 'bans', 'link', 'links'];   // the filters of Players (GET; a search and "who else" keep them)
 
@@ -40,7 +40,7 @@ function admin_antifake(string $a): void
         }
         $st = af_state();
         if (!$st['features']['read'] && !($a === 'afsystem' && in_array($st['code'], ['worker_down', 'index_stale', 'down', 'worker_never_ran', 'building'], true))) {
-            af_shell($a === 'afaccount' ? 'afplayers' : $a, t('af_menu_' . $a), AF_ICON[$a]);
+            af_shell(['afaccount' => 'afplayers', 'afpair' => 'afmulti'][$a] ?? $a, t('af_menu_' . $a), AF_ICON[$a]);
             af_unavailable($st);
             page_foot();
             return;
@@ -50,6 +50,7 @@ function admin_antifake(string $a): void
             'af' => get_str('do', 10) === 'reveal' ? af_page_reveal() : af_page_overview(),
             'afplayers' => af_page_players(),
             'afaccount' => af_page_account(),
+            'afpair' => af_page_pair(),
             'afmulti' => af_page_multi(),
             'afactivity' => af_page_activity(),
             'afsettings' => af_page_settings(),
@@ -75,7 +76,7 @@ function af_url(string $a, array $more = []): string
     return url(['p' => 'admin', 'a' => $a] + $more);
 }
 
-// where the full view returns to: the key of a page, its tab, an account number (a whitelist, never an address)
+// where the full view returns to: the key of a page, its tab, an account number - two of a pair (a whitelist, never an address)
 function af_back_key(string $a, string $tab = '', int $no = -1): string
 {
     return $a . ($tab !== '' ? '.' . $tab : '') . ($no >= 0 ? '.' . $no : '');
@@ -88,7 +89,7 @@ function af_back_url(string $key): string
     if (!in_array($a, AF_ADMIN_PAGES, true)) return af_url('af');
     $more = [];
     foreach (array_slice($parts, 1, 2) as $p) {
-        if (preg_match('/^\d{1,9}$/D', $p) && $a === 'afaccount') $more['n'] = (int) $p;
+        if (preg_match('/^\d{1,9}$/D', $p) && in_array($a, ['afaccount', 'afpair'], true)) $more[$a === 'afpair' && isset($more['n']) ? 'm' : 'n'] = (int) $p;
         elseif (in_array($p, AF_TABS[$a] ?? [], true)) $more['tab'] = $p;
     }
     return af_url($a, $more);
@@ -250,6 +251,12 @@ function af_why(int $bits, int $sim, int $pc = 0, int $ip = 0): string
     if (($bits & AF_LINK_NETWORK) && !($bits & AF_LINK_ADDRESS)) $out[] = t('af_why_network');
     if ($sim >= 60) $out[] = t('af_why_name', $sim);
     return h(implode(' · ', $out));
+}
+
+// the way from a pair of a list to its page: what speaks for one person and what against it
+function af_pair_link(int $a, int $b): string
+{
+    return '<a class="af-pair-link small" href="' . h(af_url('afpair', ['n' => af_no($a), 'm' => af_no($b)])) . '">' . h(t('af_pair_open')) . '</a>';
 }
 
 function af_score(int $score): string
@@ -567,6 +574,7 @@ function af_page_overview(): void
     af_shell('af', t('af_menu_af'), AF_ICON['af'], af_back_key('af'));
     $st = af_state();
     af_warnings($st);
+    af_card_who();
     $o = af_overview();
     $d = $o['days'];
     $tiles = [t('af_tile_accounts') => ['value' => fmt_num($o['accounts']), 'title' => t('af_tile_accounts_tip')],
@@ -618,7 +626,8 @@ function af_page_overview(): void
             . h(t('af_col_why')) . '</th></tr></thead><tbody>';
         foreach ($watch['rows'] as $r) {
             echo '<tr><td class="cell-main">' . af_acc((int) $r['a'], (string) $r['a_name']) . ' ↔ ' . af_acc((int) $r['b'], (string) $r['b_name']) . '</td><td>'
-                . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses']) . '</td></tr>';
+                . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses'])
+                . ' ' . af_pair_link((int) $r['a'], (int) $r['b']) . '</td></tr>';
         }
         echo '</tbody></table></div>';
     }
@@ -638,6 +647,38 @@ function af_page_overview(): void
     }
     echo '</section></div>';
     page_foot();
+}
+
+// "Who is this?", the first card of Overview: the search of Players, and who is on the servers now with the accounts tied to each
+function af_card_who(): void
+{
+    echo '<section class="card af-who"><h2>' . site_icon('search') . h(t('af_card_who')) . '</h2>'
+        . '<form class="toolbar af-search" method="post" action="' . h(af_url('afplayers')) . '">' . csrf_field() . '<input type="hidden" name="do" value="search">'
+        . '<input type="hidden" name="in" value="all"><label class="af-field af-grow">' . h(t('af_search')) . ' <input type="search" name="q" maxlength="64" required placeholder="'
+        . h(t('af_search_ph')) . '"></label><button class="primary" type="submit">' . site_icon('search') . h(t('find')) . '</button></form>'
+        . '<h3>' . h(t('af_now_title')) . '</h3>';
+    $now = af_now_players();
+    if (!$now) {
+        echo af_empty('af_now_none') . '</section>';
+        return;
+    }
+    $links = af_link_counts(array_values(array_unique(array_merge([], ...array_map(static fn(array $p): array => array_map('intval', array_column($p['accounts'], 'id')), $now)))));
+    echo '<div class="scroll"><table class="list stack-sm af-table"><thead><tr><th>' . h(t('af_col_name')) . '</th><th>' . h(t('af_col_server')) . '</th><th>' . h(t('af_col_account'))
+        . '</th><th title="' . h(t('af_col_links_tip')) . '">' . h(t('af_col_links')) . '</th></tr></thead><tbody>';
+    foreach ($now as $p) {
+        $accounts = [];
+        $tied = ['n' => 0, 'top' => 0];
+        foreach ($p['accounts'] as $r) {
+            $accounts[] = af_acc((int) $r['id'], (string) $r['name']);
+            $l = $links[(int) $r['id']] ?? ['n' => 0, 'top' => 0];
+            $tied = ['n' => $tied['n'] + $l['n'], 'top' => max($tied['top'], $l['top'])];
+        }
+        $name = h($p['name']);
+        echo '<tr><td class="cell-main">' . ($p['pid'] > 0 ? '<a href="' . h(url(['s' => $p['sid'], 'p' => 'player', 'id' => $p['pid']])) . '">' . $name . '</a>' : $name) . '</td><td>'
+            . h($p['server']) . '</td><td>' . ($accounts ? implode(', ', $accounts) : '<span class="dim">' . h(t('af_now_untied')) . '</span>') . '</td><td>'
+            . ($tied['n'] > 0 ? $tied['n'] . ' · ' . af_score($tied['top']) : '<span class="dim">—</span>') . '</td></tr>';
+    }
+    echo '</tbody></table></div></section>';
 }
 
 // the words of a warning's values: the reasons of a paused archive in words, not as the keys of afa_state;

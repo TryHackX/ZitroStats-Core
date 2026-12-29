@@ -37,7 +37,7 @@ const
   { settings.ini is read up to this size for the website (the file of the library has about 80 KB) }
   SETTINGS_MAX_BYTES = 1024 * 1024;
 
-  SETTINGS_ALLOWED: array[0..71] of TSetMeta = (
+  SETTINGS_ALLOWED: array[0..69] of TSetMeta = (
     (Section: 'Messages'; Key: 'WelcomeEnabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 0),
     (Section: 'Messages'; Key: 'WelcomeBroadcast'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 0),
     (Section: 'Messages'; Key: 'InfoBroadcastMinutes'; Kind: stFloat; Lo: 0; Hi: 1440; Choices: ''; Def: '7.5'; Scope: 0),
@@ -98,8 +98,6 @@ const
     (Section: 'Climb'; Key: 'SaveSlots'; Kind: stInt; Lo: 1; Hi: 50; Choices: ''; Def: '10'; Scope: 1),
     (Section: 'Climb'; Key: 'TopCommand'; Kind: stChoice; Lo: 0; Hi: 0; Choices: 'map|points'; Def: 'map'; Scope: 1),
     (Section: 'Climb'; Key: 'SpawnHint'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '1'; Scope: 1),
-    (Section: 'Climb'; Key: 'WelcomeMaps'; Kind: stText; Lo: 0; Hi: 500; Choices: ''; Def: ''; Scope: 1),
-    (Section: 'Climb'; Key: 'WelcomeAfterMinutes'; Kind: stInt; Lo: 0; Hi: 1440; Choices: ''; Def: '5'; Scope: 1),
     { the fight log (zs_fightlog) - servers without [Climb], as [LastFight] }
     (Section: 'FightLog'; Key: 'Enabled'; Kind: stBool; Lo: 0; Hi: 1; Choices: ''; Def: '0'; Scope: 2),
     (Section: 'FightLog'; Key: 'KeepDays'; Kind: stInt; Lo: 1; Hi: 365; Choices: ''; Def: '90'; Scope: 2),
@@ -259,28 +257,26 @@ begin
     53: Result := IntToStr(C.ClimbSaveSlots);
     54: if C.ClimbTopCommand then Result := 'map' else Result := 'points';
     55: Result := B01(C.ClimbSpawnHint);
-    56: Result := C.ClimbWelcomeMaps;
-    57: Result := IntToStr(C.ClimbWelcomeMinutes);
-    58: Result := B01(C.FightLogEnabled);
-    59: Result := IntToStr(C.FightLogKeepDays);
-    60: Result := IntToStr(C.FightLogMaxSizeMB);
-    61: Result := B01(C.FightLogTeamKills);
-    62: Result := B01(C.FightLogOnlyCounted);
-    63: case C.ClimbReview of
+    56: Result := B01(C.FightLogEnabled);
+    57: Result := IntToStr(C.FightLogKeepDays);
+    58: Result := IntToStr(C.FightLogMaxSizeMB);
+    59: Result := B01(C.FightLogTeamKills);
+    60: Result := B01(C.FightLogOnlyCounted);
+    61: case C.ClimbReview of
           0: Result := 'off';
           2: Result := 'top3';
           3: Result := 'all';
         else
           Result := 'wr';
         end;
-    64: Result := IntToStr(C.ClimbReviewImprove);
-    65: Result := IntToStr(C.ClimbMaxStep);
-    66: Result := B01(C.ClimbTele);
-    67: Result := C.ClimbTeleKey;
-    68: Result := IntToStr(C.ClimbTeleWindow);
-    69: Result := IntToStr(C.ClimbTeleRetryTicks);
-    70: Result := IntToStr(C.ClimbTeleCmdSeconds);
-    71: Result := IntToStr(C.ClimbTeleTextLayers);
+    62: Result := IntToStr(C.ClimbReviewImprove);
+    63: Result := IntToStr(C.ClimbMaxStep);
+    64: Result := B01(C.ClimbTele);
+    65: Result := C.ClimbTeleKey;
+    66: Result := IntToStr(C.ClimbTeleWindow);
+    67: Result := IntToStr(C.ClimbTeleRetryTicks);
+    68: Result := IntToStr(C.ClimbTeleCmdSeconds);
+    69: Result := IntToStr(C.ClimbTeleTextLayers);
   else
     Result := '';
   end;

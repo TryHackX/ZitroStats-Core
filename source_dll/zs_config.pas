@@ -473,7 +473,7 @@ type
     MapVoteMapsFolder: AnsiString;     { '' = the maps folder of the server }
     MapVoteRescanMinutes: LongInt;     { 0 = only at the start and on /zs_maps rescan }
     MapVoteRestorePercent: LongInt;    { the vote percent put back when the old one is not known; 0 = leave it }
-    MapVoteShuffle: Boolean;           { ShuffleMapList: the maps list in a random order at every start of the script }
+    MapVoteShuffle: Boolean;           { ShuffleMapList: the maps list in a random order, a new one at every start and after every round }
     MapVoteCommands: LongInt;          { MVC_* bits: the commands that answer }
 
     { debug }
@@ -497,8 +497,6 @@ type
     ClimbAdvanceDelay: LongInt;        { seconds after the finish }
     ClimbRespawnOnCap: Boolean;        { a capture respawns the capper at once: no second capture from the base }
     ClimbAdvanceMinMap: LongInt;       { the map runs at least this many seconds before a finish changes it }
-    ClimbWelcomeMaps: AnsiString;      { without players the server waits on one of these maps ('' = off) }
-    ClimbWelcomeMinutes: LongInt;      { after so many minutes without anybody in a team (0 = off) }
     ClimbStartRadius: LongInt;         { a run starts this near a spawn point of the climbers at most (px, 0 = anywhere) }
     ClimbHudDigits: LongInt;           { HudTimer: 3 = ms (m:ss.mmm), 1 = tenths, 0 = whole seconds }
     ClimbHudTicks: LongInt;            { HudTimerTicks: with ms the time is sent this often (ticks) }
@@ -1212,7 +1210,7 @@ begin
   C.MapVoteMapsFolder := '';
   C.MapVoteRescanMinutes := 5;
   C.MapVoteRestorePercent := 60;
-  C.MapVoteShuffle := False;
+  C.MapVoteShuffle := True;
   C.MapVoteCommands := MVC_ALL;
 
   C.LeaguesEnabled := False;
@@ -1233,8 +1231,6 @@ begin
   C.ClimbAdvanceDelay := 5;
   C.ClimbRespawnOnCap := True;
   C.ClimbAdvanceMinMap := 0;
-  C.ClimbWelcomeMaps := '';
-  C.ClimbWelcomeMinutes := 5;
   C.ClimbStartRadius := 300;
   C.ClimbHudDigits := 3;
   C.ClimbHudTicks := 3;

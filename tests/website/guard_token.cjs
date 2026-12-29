@@ -1,4 +1,4 @@
-// node tests/website/guard_token.cjs: the window that confirms an operation of the panel (assets/app.js guardConfirm) puts the
+// node tests/website/guard_token.cjs: the window that confirms an operation of the panel (assets/panel.js guardConfirm) puts the
 // answer of the captcha into the form under the name the website reads (lib/captcha.php CAPTCHA_PROVIDERS), whatever other
 // fields the provider writes beside it: hCaptcha fills the one of reCAPTCHA too. The code runs on a small page of its own.
 const assert = require('node:assert/strict');
@@ -8,8 +8,8 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = name => readFileSync(join(__dirname, '../../website', name), 'utf8').replace(/\r\n/g, '\n');
-const app = source('assets/app.js');
-const functions = app.slice(app.indexOf('var guardTemplate = null'), app.indexOf('// A short note next to what the visitor clicked'));
+const panel = source('assets/panel.js');
+const functions = panel.slice(panel.indexOf('var guardTemplate = null'), panel.indexOf("document.addEventListener('DOMContentLoaded'"));
 // the class and the field of each provider
 const providers = Object.fromEntries([...source('lib/captcha.php').matchAll(/^    '(\w+)'=>\['[^']+','([\w-]+)','([\w-]+)'/gm)].map(m => [m[1], [m[2], m[3]]]));
 

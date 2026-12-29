@@ -556,7 +556,7 @@ foreach (['en', 'pl'] as $l) {
     check(str_contains(af_note_text('unreadable record: bad header'), h(t('af_note_unreadable'))) && str_contains(af_note_text('unreadable record: bad header'), '<q lang="en">bad header</q>'),
         "$l: a note of an account: the kind in words, the detail as AntiFake's");
 }
-$css = (string) file_get_contents(AFT_ROOT . '/website/assets/style.css');
+$css = site_css();
 check(str_contains($css, ".form label.check input { flex: none; }"), 'a checkbox keeps its size beside a label of two lines (Q-A4)');
 
 // ---------------- (11) the version ----------------

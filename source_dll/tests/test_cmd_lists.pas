@@ -2188,8 +2188,9 @@ begin
     Has('Teamplay & Friendly Incidents') and Has('Deaths by Team: 1') and Has('TK Ratio: 2.00') and
     Has('Friendly Hits: 9') and Has('Hit by Team: 4') and Has('Self Hits: 2') and Has('TK Body: 5'));
   Check('!mapplayerotherstats: the special weapons from the weapons of the record',
-    Has('Nades Thrown: 40') and Has('Nade Hits: 12 (30.0%)') and Has('Cluster hits: 4/5') and
-    Has('M79 hits: 10/20 (50.0%)') and Has('LAW hits: 2/8 (25.0%)') and Has('Fist Hurts: 6') and
+    Has('Nades Thrown: 40') and Has('Nade Hits: 12') and not Has('Nade Hits: 12 (') and Has('Cluster hits: 4/5') and
+    Has('M79 hits: 10/20') and not Has('M79 hits: 10/20 (') and Has('LAW hits: 2/8') and not Has('LAW hits: 2/8 (') and
+    Has('Fist Hurts: 6') and
     Has('Saw: 1m 30s, 3 hits') and Has('Flamer hits: 25/50') and Has('M2 MG Hits: 7') and Has('Spawn Kills: 0'));
   Run('/topmaps');
   Check('!topmaps on CTF: captures', Has('Caps') and not Has('Selfs') and Fits);

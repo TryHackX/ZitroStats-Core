@@ -333,8 +333,6 @@ var
   Completed: Boolean;
 begin
   FMapChangeAt := Max(1, VisitNow);
-  { a map a vote or an admin asked for while nobody plays: the server waits on it ([Climb] WelcomeMaps) }
-  FWelcomeHold := (HumansPlaying = 0) and (E.I[4] > 2) and not (MV.ChangeOwn and SameText(E.S1, MV.ChangeTarget));
   { the map vote: a vote that runs is over, a passed one has its change }
   MapVoteOnMapBefore;
   if not Match.Active then

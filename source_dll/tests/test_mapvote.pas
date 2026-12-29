@@ -1388,6 +1388,20 @@ begin
   Step;
   Check('ShuffleMapList = 1: the list main.pas sends back once loaded is no start, no second shuffle',
     Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+  { the last map of the list: the next round goes in another order, once }
+  Acts.Clear;
+  MapList(S, 3, MAPLIST_MAPCHANGE);
+  Step;
+  Check('ShuffleMapList = 1: the map before the last one changes nothing', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
+  MapList(S, 4, MAPLIST_MAPCHANGE);
+  Step;
+  Check('ShuffleMapList = 1: the last map of the list shuffles it for the next round',
+    (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 1) and
+    Written('maps list shuffled for its next round (ShuffleMapList): 5 maps'));
+  Acts.Clear;
+  MapList(S, 4, MAPLIST_CHANGED);
+  Step;
+  Check('ShuffleMapList = 1: the list that comes back on the same map is not shuffled again', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);
 
   { ---- the map lists of the website (7.5.0): !lists, !list (!maplistid), !randomlist ---- }
   EnterCriticalSection(Engine.StateLock);

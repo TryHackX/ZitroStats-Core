@@ -1,10 +1,8 @@
 program test_visits;
 
-{ The visits of the players (zs_engine_visits.inc) and the maps an empty climb server waits on ([Climb] WelcomeMaps,
-  zs_engine_climb.inc), through the engine: the line for a player whose game had to fetch the new map, the file
-  short-visits.log and its trimming, the event "players" of the webhook, and the map changes of a server without
-  players. The engine posts with curl: this program stands in for it (its own path in [Mail] CurlPath) and keeps the
-  body of every post. }
+{ The visits of the players (zs_engine_visits.inc) through the engine: the line for a player whose game had to fetch the
+  new map, the file short-visits.log and its trimming, and the event "players" of the webhook. The engine posts with
+  curl: this program stands in for it (its own path in [Mail] CurlPath) and keeps the body of every post. }
 
 {$mode objfpc}{$H+}
 
@@ -375,14 +373,14 @@ begin
   try
     SetConfigDefaults(C);
     Check('defaults: every part of it is off, the times stand ready', (C.ShortVisitDays = 0) and (C.StarterMapsUrl = '') and
-      (C.ClimbWelcomeMaps = '') and (C.ClimbWelcomeMinutes = 5) and (Pos('players', C.WebhookEvents) = 0) and
+      (Pos('players', C.WebhookEvents) = 0) and
       (C.WebhookPlayersAfter = 60) and (C.WebhookPlayersPause = 120) and (C.WebhookPlayersIgnore = '') and
       not C.WebhookPlayersNames and (C.WebhookServerAddress = ''));
     WriteFileAtomic(Path, '[General]'#10'ShortVisitDays = 400'#10'[Webhook]'#10'PlayersIgnore = #12, 34 Nick'#10 +
-      'PlayersNames = 1'#10'ServerAddress =  soldat://play.example.org '#10'[Climb]'#10'WelcomeMaps = a, b'#10, False);
+      'PlayersNames = 1'#10'ServerAddress =  soldat://play.example.org '#10, False);
     LoadConfigFile(Path, C, W);
     Check('the values as the file says them, the account numbers in a row', (C.WebhookPlayersIgnore = ',12,34,') and
-      C.WebhookPlayersNames and (C.WebhookServerAddress = 'soldat://play.example.org') and (C.ClimbWelcomeMaps = 'a, b'));
+      C.WebhookPlayersNames and (C.WebhookServerAddress = 'soldat://play.example.org'));
     Check('365 days at most, and a nickname is no account number: both said', (C.ShortVisitDays = 365) and (W.Count = 2) and
       (Pos('shortvisitdays=400 is out of range', W[0]) > 0) and
       (Pos('playersignore: Nick is not the number of an account', W[1]) > 0));
@@ -774,238 +772,6 @@ begin
   Setting('', 'json', False, '');
 end;
 
-{ ---------------- the climb server without players ---------------- }
-
-{ the map the engine asked main.pas for since Acts was cleared: '' = none, '?' = several }
-function Asked: AnsiString;
-var
-  k: LongInt;
-  Head: AnsiString;
-begin
-  Result := '';
-  Head := Format('%d|0|', [ACT_MAP_CHANGE]);
-  for k := 0 to Acts.Count - 1 do
-    if Copy(Acts[k], 1, Length(Head)) = Head then
-      if Result = '' then
-        Result := Copy(Acts[k], Length(Head) + 3, MaxInt)
-      else
-        Result := '?';
-end;
-
-{ was it asked for as the next map of the list (Map.NextMap)? }
-function AskedAsNext: Boolean;
-begin
-  Result := Count(ACT_MAP_CHANGE, 0, Format('%d|0|1|', [ACT_MAP_CHANGE])) > 0;
-end;
-
-function Welcoming(const Map: AnsiString): Boolean;
-begin
-  Result := (Map = 'climb_easy') or (Map = 'climb_low') or (Map = 'climb_soft');
-end;
-
-function LastMap: AnsiString;
-begin
-  EnterCriticalSection(Engine.StateLock);
-  try
-    Result := Engine.MapVoteLastMap;
-  finally
-    LeaveCriticalSection(Engine.StateLock);
-  end;
-end;
-
-procedure Reload(const Settings: AnsiString);
-var
-  Ev: TZSEvent;
-begin
-  WriteFileAtomic(Root + '/scripts/zs/settings.ini', BASE_SETTINGS + Settings, False);
-  Ev := NewEvent(zeReloadConfig);
-  Push(Ev);
-  Step;
-end;
-
-procedure TestWelcomeMaps;
-const
-  ON_ = '[Climb]'#10'Enabled = 1'#10'AdvanceDelaySeconds = 5'#10;
-  MAPS = 'WelcomeMaps = climb_easy, climb_low climb_soft,climb_gone'#10;
-var
-  k: LongInt;
-  Map, Last: AnsiString;
-  Same: Boolean;
-begin
-  Root := Base + 'visits_climb';
-  ForceDirectories(Root + '/maps');
-  for k := 0 to 2 do
-    WriteFileAtomic(Root + '/maps/' + SplitWords('climb_easy climb_low climb_soft')[k] + '.pms', 'map', False);
-  StartServer('visits_climb', ON_ + MAPS);
-  Step;
-  Check('a name without its file is said at the start, the others are not', (Written('climb_gone.pms is not in the maps folder') = 1) and
-    (Written('is not in the maps folder') = 1));
-  MapList('climb_hard'#10'climb_next'#10'climb_low'#10'climb_last'#10, 0);
-  MapAfter('climb_hard', MF_RUNNING);
-
-  { Ann climbs, leaves, and nobody comes }
-  Acts.Clear;
-  Join(1, 'Ann', 'HW-A', TEAM_ALPHA);
-  Spawn(1, 0);
-  Pass(400);
-  Check('somebody plays: the map stays', Asked = '');
-  Leave(1);
-  Pass(150);
-  Pass(200, True);
-  Pass(149);
-  Check('nobody for less than 5 minutes, a pause left out: the map stays', Asked = '');
-  Pass(2);
-  Map := Asked;
-  Check('after 5 minutes the server asks for a map of the list', Welcoming(Map) and not AskedAsNext and
-    (Written('nobody plays, the map changes to ' + Map + ' (WelcomeMaps)') = 1));
-  Acts.Clear;
-  ArriveAt(Map);
-  Pass(1700);
-  Check('on a welcome map nothing more happens', Asked = '');
-  Check('!lastmap is the map somebody played', LastMap = 'climb_hard');
-
-  { the time of the map is over: the list goes on, and the next welcome map comes at once }
-  Last := Map;
-  MapList('climb_hard'#10'climb_next'#10'climb_low'#10'climb_last'#10, 1);
-  ChangeMap('climb_next', 0);
-  Acts.Clear;
-  Pass(1);
-  Map := Asked;
-  Check('the time of the map was over: back at once, to another one than last', Welcoming(Map) and (Map <> Last) and
-    (AskedAsNext = (Map = 'climb_low')));
-  Check('... and !lastmap is still the one that was played', LastMap = 'climb_hard');
-  EnterCriticalSection(Engine.StateLock);
-  Check('!nextmap: the list goes on where it was', Engine.MapVoteNextMap = 'climb_low');
-  LeaveCriticalSection(Engine.StateLock);
-  ArriveAt(Map);
-
-  { a spectator joins right before: a minute from then }
-  ChangeMap('climb_last', 0);
-  Join(2, 'Bob', 'HW-B', TEAM_SPEC);
-  Acts.Clear;
-  Pass(59);
-  Check('somebody joined a moment ago: not yet', Asked = '');
-  Pass(2);
-  Map := Asked;
-  Check('a minute after he joined, a spectator holds nothing up', Welcoming(Map));
-
-  { it does not come: said, and not asked for again before the time is over, then another one }
-  Acts.Clear;
-  Pass(290);
-  Check('the change did not come: said once, no new try for 5 minutes', (Asked = '') and
-    (Count(ACT_BROADCAST, 0, 'The server could not change the map to ' + Map) = 1));
-  Pass(12);
-  Check('then another map is tried', Welcoming(Asked) and (Asked <> Map));
-  ArriveAt(Asked);
-
-  { a vote of one of two spectators runs out; the vote of the only one passes, and its map stays }
-  Join(3, 'Carl', 'HW-C', TEAM_SPEC);
-  Pass(70);
-  ChangeMap('climb_hard', 0);
-  EnterCriticalSection(Engine.StateLock);
-  Engine.Cfg.MapVotePercent := 100;
-  Engine.MapVoteRequest(2, 'climb_last');
-  LeaveCriticalSection(Engine.StateLock);
-  Acts.Clear;
-  Pass(15);
-  Check('nothing while a vote runs', Asked = '');
-  Pass(10);
-  Check('... it failed: now', Welcoming(Asked));
-  ArriveAt(Asked);
-  Leave(3);
-  ChangeMap('climb_hard', 0);
-  EnterCriticalSection(Engine.StateLock);
-  Engine.MapVoteRequest(2, 'climb_last');
-  LeaveCriticalSection(Engine.StateLock);
-  Acts.Clear;
-  Pass(1);
-  Check('a vote goes first', Asked = 'climb_last');
-  ChangeMap('climb_last');
-  Acts.Clear;
-  Pass(1200);
-  Check('the map of the vote stays though nobody plays', Asked = '');
-  ChangeMap('climb_hard', 0);
-  Acts.Clear;
-  Pass(1);
-  Check('... until its time is over', Welcoming(Asked));
-  ArriveAt(Asked);
-
-  { an admin's map }
-  Acts.Clear;
-  ChangeMap('climb_hard', 400);
-  Pass(1200);
-  Check('the map of an admin stays too', Asked = '');
-  Team(2, TEAM_ALPHA);
-  Pass(5);
-  Team(2, TEAM_SPEC);
-  Pass(302);
-  Check('... until somebody has played on it', Welcoming(Asked));
-  ArriveAt(Asked);
-
-  { the player who finished left before the map changed: that change is the library's own }
-  MapList('climb_hard'#10'climb_next'#10'climb_low'#10'climb_last'#10, 0);
-  Team(2, TEAM_ALPHA);
-  Spawn(2, 0);
-  Pass(5);
-  Climb(2, CL_START);
-  Pass(20);
-  Cap(2);
-  Pass(1);
-  Leave(2);
-  Acts.Clear;
-  Pass(6);
-  Check('the map after a finish comes though the player left', Asked = 'climb_next');
-  ChangeMap('climb_next');
-  Acts.Clear;
-  Pass(300);
-  Check('... and does not hold the welcome map up', Welcoming(Asked));
-  ArriveAt(Asked);
-
-  { two maps by turns, one map again and again }
-  Reload(ON_ + 'WelcomeMaps = climb_easy climb_low'#10);
-  Same := False;
-  Last := '';
-  for k := 1 to 6 do
-  begin
-    ChangeMap('climb_hard', 0);
-    Acts.Clear;
-    Pass(1);
-    Same := Same or (Asked = '') or (Asked = Last);
-    Last := Asked;
-    ArriveAt(Last);
-  end;
-  Check('two maps take turns', not Same);
-  Reload(ON_ + 'WelcomeMaps = climb_soft'#10'WelcomeAfterMinutes = 1'#10);
-  for k := 1 to 2 do
-  begin
-    ChangeMap('climb_hard', 0);
-    Acts.Clear;
-    Pass(1);
-    Check('a single map every time', Asked = 'climb_soft');
-    ArriveAt('climb_soft');
-  end;
-
-  { off }
-  Acts.Clear;
-  Reload(ON_ + 'WelcomeMaps = climb_gone'#10);
-  Check('a reload says the missing name again', Written('climb_gone.pms is not in the maps folder') = 1);
-  ChangeMap('climb_hard', 0);
-  Pass(700);
-  Check('none of the maps is there: off', Asked = '');
-  Reload(ON_ + MAPS + 'WelcomeAfterMinutes = 0'#10);
-  Pass(700);
-  Check('WelcomeAfterMinutes = 0: off', Asked = '');
-  Reload(ON_);
-  Pass(700);
-  Check('no WelcomeMaps: off', Asked = '');
-  Reload(ON_ + MAPS);
-  Pass(700, True);
-  Check('nothing in a pause', Asked = '');
-  Pass(1);
-  Check('and right after it', Welcoming(Asked));
-  FreeAndNil(Engine);
-end;
-
 { short-visits.log of a climb server, and a file that cannot be written }
 procedure TestClimbVisits;
 var
@@ -1088,7 +854,6 @@ begin
   FreeAndNil(Engine);
   TestTrim;
   TestNothingSaved;
-  TestWelcomeMaps;
   TestClimbVisits;
 
   Acts.Free;

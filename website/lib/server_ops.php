@@ -245,7 +245,7 @@ function admin_reauth_fields(bool $required = true): string
         . ' autocomplete="current-password" title="' . h(t('op_password_help')) . '"></label>' . (admin_reauth_captcha() !== null ? captcha_widget('admin', true) : '');
 }
 
-// the password asked again (and the captcha when one is asked) as a guard of its form: app.js asks it in the
+// the password asked again (and the captcha when one is asked) as a guard of its form: panel.js asks it in the
 // window of the form's button and puts it back in the form before the form goes; without JavaScript it stays in the
 // form (assets/noscript.css). $for: only the button of this value asks it (the other buttons of the form do not).
 function admin_reauth_guard(bool $required = true, string $for = ''): string
@@ -762,7 +762,7 @@ function data_seasons(int $sid, string $server, bool $busy): void
     }
     echo '</tbody></table></div>';
     if (!$shared && $options !== '') {
-        // one archive away: the list names each one in the question of the dialog (app.js select[data-confirm-from])
+        // one archive away: the list names each one in the question of the dialog (panel.js select[data-confirm-from])
         echo '<h3>' . site_icon('delete') . h(t('ss_del_title')) . '</h3>' . server_op_form('seasondel', 'seasons', $server, t('ss_del_btn'), t('ss_del_title'),
             '<label>' . h(t('ss_col_season')) . '<select name="value" required data-confirm-from>' . $options . '</select></label>', true, $busy, 'delete');
     }

@@ -48,7 +48,14 @@ function site_icon(string $key): string
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }
 
-function site_stylesheets(): void
+// The rest of the panel and of the moderation, printed for those who may see it: the styles (assets/panel.css) and the
+// scripts (assets/panel.js) of nobody else's pages. An admin has parts of the panel on other pages too (a player's page).
+function panel_assets(string $active): bool
+{
+    return $active === 'moderate' || is_admin();
+}
+
+function site_stylesheets(bool $panel = false): void
 {
     $icons = active_icons();
     $font = $icons ? base_path().'index.php?p=iconfont&v='.$icons['hash'] : base_path().'assets/fa-solid-900.woff2';
@@ -58,6 +65,7 @@ function site_stylesheets(): void
     echo '<link rel="stylesheet" href="'.h(asset('style.css')).'">';
     // the editor, the texts of players, the comments, the messages and the friends
     if (talk_ready()) echo '<link rel="stylesheet" href="'.h(asset('social.css')).'">';
+    if ($panel) echo '<link rel="stylesheet" href="'.h(asset('panel.css')).'">';
     // without JavaScript the confirmations of the panel stay in their forms
     echo '<noscript><link rel="stylesheet" href="'.h(asset('noscript.css')).'"></noscript>';
     if ($icons) echo '<link rel="stylesheet" href="'.h(base_path().'index.php?p=iconfont&css=2&v='.$icons['hash']).'">';
@@ -98,13 +106,16 @@ function page_head(string $title, string $active = '', string $description = '',
             }
         }
     }
-    site_stylesheets();
+    $panel = panel_assets($active);
+    site_stylesheets($panel);
+    // app.js first: the others use its dialogs and notes
     echo '<script src="' . h(asset('app.js')) . '" defer></script>';
-    // the editor, the comments, the messages, the friends and the pulse of the badges (after app.js: it uses its
-    // dialogs and notes)
-    if (talk_ready()) echo '<script src="' . h(asset('social.js')) . '" defer></script>';
+    // the editor, the comments, the messages, the friends and the pulse of the badges: for who is signed in (the admin
+    // without an account has the library of the sounds)
+    if (talk_ready() && social_signed()) echo '<script src="' . h(asset('social.js')) . '" defer></script>';
+    if ($panel) echo '<script src="' . h(asset('panel.js')) . '" defer></script>';
     echo '</head><body data-pw-show="'.h(t('show_password')).'" data-pw-hide="'.h(t('hide_password')).'" data-ask-title="'.h(t('confirm_title')).'" data-ask-ok="'.h(t('confirm_ok')).'" data-ask-cancel="'.h(t('confirm_cancel')).'" data-guard-captcha="'.h(t('guard_captcha')).'"'.(sec_tips_on() ? ' data-sec-tip="1" data-sec-label="'.h(t('sec_view_toggle')).'"' : '').'><a class="skip-link" href="#content">'.h(t('skip_content')).'</a>'.rating_star_defs();
-    // the words and addresses of assets/social.js (data, not a script: the CSP lets it through)
+    // the words and addresses of app.js (ZsTalk) and social.js (data, not a script: the CSP lets it through)
     if (talk_ready()) echo '<script type="application/json" id="soc-data">' . json_encode(social_script_data(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . '</script>';
     $marked = site_page_marked($active, $pages);
     $page = static fn(string $key, string $label): string => '<a href="' . h(url($key === 'home' ? [] : ['p' => $key])) . '" data-nav="' . $key . '"'

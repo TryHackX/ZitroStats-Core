@@ -196,8 +196,7 @@ function af_card_links(int $id, string $name, array $links): void
 {
     echo '<section class="card" id="af-links"><h2>' . site_icon('af_multi') . h(t('af_card_links', count($links))) . '</h2>' . af_lead('af_card_links_lead');
     if (!$links) {
-        echo af_empty('af_none_links');
-        echo '</section>';
+        echo af_empty('af_none_links') . af_compare_form($id) . '</section>';
         return;
     }
     $links = af_links_patterns($id, $links);
@@ -209,12 +208,20 @@ function af_card_links(int $id, string $name, array $links): void
         $p = $l['live'] ?? $l['patterns'] ?? null;
         echo '<tr><td class="cell-main">' . af_acc((int) $other, (string) $l['name']) . '<details class="af-more"><summary>' . h(t('af_shared_values')) . '</summary>'
             . af_shared_values($id, (int) $other, $full) . (isset($l['strip']) ? af_strip($l['strip'], $name, (string) $l['name']) : '') . '</details></td>'
-            . '<td>' . af_score((int) $l['score']) . '</td><td>' . af_why((int) $l['bits'], (int) $l['name_sim'], (int) $l['shared_computers'], (int) $l['shared_addresses']) . '</td>'
-            . '<td class="r">' . ($p ? (int) $p['handovers'] : '…') . '</td><td class="r">' . ($p ? (int) $p['overlaps'] : '…') . '</td>'
+            . '<td>' . af_score((int) $l['score']) . '</td><td>' . af_why((int) $l['bits'], (int) $l['name_sim'], (int) $l['shared_computers'], (int) $l['shared_addresses'])
+            . '<br>' . af_pair_link($id, (int) $other) . '</td><td class="r">' . ($p ? (int) $p['handovers'] : '…') . '</td><td class="r">' . ($p ? (int) $p['overlaps'] : '…') . '</td>'
             . '<td>' . ($p ? af_days_cell($p, $name, (string) $l['name']) : '…') . '</td><td>' . af_verdict_cell((int) $l['verdict'], $l['decided_by'], $id, (int) $other,
             af_back_key('afaccount', '', af_no($id)), isset($l['decided']) ? (string) $l['decided'] : null) . '</td></tr>';
     }
-    echo '</tbody></table></div><p class="dim small">' . h(t('af_days_note')) . '</p></section>';
+    echo '</tbody></table></div><p class="dim small">' . h(t('af_days_note')) . '</p>' . af_compare_form($id) . '</section>';
+}
+
+// any other account beside this one, by its number: the page of the pair
+function af_compare_form(int $id): string
+{
+    return '<form class="toolbar af-filters" method="get" action="' . h(base_path() . 'index.php') . '">' . af_get_fields('afpair', ['n' => (string) af_no($id)])
+        . '<label class="af-field">' . h(t('af_pair_compare')) . ' <input type="number" name="m" min="0" max="999999999" required></label><button type="submit">'
+        . site_icon('af_multi') . h(t('compare')) . '</button></form>';
 }
 
 // the values two accounts share (masked or whole)
@@ -262,7 +269,7 @@ function af_card_hints(int $id, string $name): void
     foreach ($h['rows'] as $r) {
         $why = array_map(static fn(string $w): string => $w === 'name' ? t('af_hint_name', (int) $r['name_sim']) : t('af_hint_' . $w), $r['why']);
         $p = $r['patterns'];
-        echo '<tr><td class="cell-main">' . af_acc((int) $r['id'], (string) $r['name']) . '</td><td>' . h(implode(' · ', $why)) . '</td><td class="r">'
+        echo '<tr><td class="cell-main">' . af_acc((int) $r['id'], (string) $r['name']) . '</td><td>' . h(implode(' · ', $why)) . '<br>' . af_pair_link($id, (int) $r['id']) . '</td><td class="r">'
             . ($p ? (int) $p['handovers'] : '—') . '</td><td class="r">' . ($p ? (int) $p['overlaps'] : '—') . '</td><td>' . ($p ? af_days_cell($p, $name, (string) $r['name']) : '—') . '</td></tr>';
     }
     echo '</tbody></table></div></section>';

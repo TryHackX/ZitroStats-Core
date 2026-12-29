@@ -7,7 +7,7 @@ require __DIR__ . '/common.inc';
 
 // every rule in its order: [dark only?, selector, declarations]; the other media queries do not change colours
 $rules = [];
-foreach (['style.css', 'social.css'] as $file) {
+foreach (['style.css', 'social.css', 'panel.css'] as $file) {
     $css = preg_replace('~/\*.*?\*/~s', '', aft_source(dirname(__DIR__, 2) . '/website/assets/' . $file));
     $within = [];
     foreach (preg_split('/([{}])/', $css, -1, PREG_SPLIT_DELIM_CAPTURE) as $i => $part) {

@@ -1,70 +1,29 @@
-// ZitroStats website: the editor of comments and messages (its tools, Write / Preview, the counter, emoji and
-// the hints of mentions), the comments (votes, replies, edits, more, folding, sharing), the pulse of the badges of the
-// menu, the hidden words of spoilers and the question before a player's link leaves the site.
+// ZitroStats website, for who is signed in: the editor of comments and messages (its tools, Write / Preview, the counter,
+// emoji and the hints of mentions), the comments (votes, replies, edits), the messages and the pulse of the badges of the
+// menu. What everybody needs of the texts of players (spoilers, folding, sharing, "show more") is in assets/app.js.
 // Everything here only makes quicker what works without it: every action is a plain form of lib/richtext.php,
 // lib/comments.php and pages/talk.php. No inline script (the CSP forbids it): the words and the addresses come in
 // <script type="application/json" id="soc-data"> (lib/people.php, social_script_data). This file holds no emoji
 // character: they come from assets/emoji/emoji-<language>.json the first time the picker opens.
 'use strict';
 (function () {
-  var holder = document.getElementById('soc-data');
-  if (!holder || !window.fetch || !window.FormData || !window.URL || !Array.from || !window.Promise) return;
-  var D;
-  try { D = JSON.parse(holder.textContent || '{}'); } catch (e) { return; }
-  var W = D.w || {};
+  // the texts of players as everybody sees them, and what both scripts need: assets/app.js
+  var T = window.ZsTalk;
+  if (!T) return;
+  var D = T.data, w = T.w, talkUrl = T.talkUrl, answer = T.answer, ask = T.ask, say = T.say, question = T.question,
+    fragment = T.fragment, mainOf = T.mainOf, prepare = T.prepare;
   var LOCALE = D.lang === 'pl' ? 'pl-PL' : 'en-US';
 
   // ---------------- small things ----------------
 
-  // A text of the site with its arguments (%s, %d, %1$s; %% is a percent sign)
-  function w(key) {
-    var args = arguments, next = 0, s = W[key];
-    if (typeof s !== 'string') return key;
-    return s.replace(/%%|%(?:(\d+)\$)?[sd]/g, function (m, pos) {
-      if (m === '%%') return '%';
-      var v = args[pos ? +pos : ++next];
-      return v === undefined ? '' : String(v);
-    });
-  }
   function num(n) { return Number(n).toLocaleString(LOCALE); }
-  function talkUrl(params) {
-    var u = new URL(D.talk, location.href);
-    Object.keys(params || {}).forEach(function (k) { u.searchParams.set(k, params[k]); });
-    return u.href;
-  }
-  // The answer of pages/talk.php: its JSON, or an error with the page's words (and how long to wait)
-  function answer(r) {
-    return r.json().catch(function () { return null; }).then(function (j) {
-      if (!r.ok || !j || j.error) {
-        var problem = new Error((j && j.error) || w('failed'));
-        problem.status = r.status;
-        problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
-        // what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
-        problem.off = !!(j && j.off);
-        throw problem;
-      }
-      return j;
-    });
-  }
   function send(url, body) {
     return fetch(url, {method: 'POST', body: body, credentials: 'same-origin', headers: {Accept: 'application/json'}}).then(answer);
-  }
-  function ask(url, signal) {
-    return fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: signal}).then(answer);
-  }
-  function say(text, bad, anchor) { if (text && typeof toast === 'function') toast(text, bad, anchor); }
-  function question(opts) {
-    return typeof askDialog === 'function' ? askDialog(opts) : Promise.resolve(window.confirm(opts.text || ''));
   }
   // what this browser remembers (not the account): zs_rt_format, zs_emoji_recent, zs_emoji_tone, the lease of the pulse
   function load(key) { try { return window.localStorage.getItem('zs_' + key); } catch (e) { return null; } }
   function keep(key, v) { try { window.localStorage.setItem('zs_' + key, v); } catch (e) { /* a private window forgets */ } }
   function forget(key) { try { window.localStorage.removeItem('zs_' + key); } catch (e) { /* nothing to forget */ } }
-  function fragment(html) {
-    var t = document.createElement('template');
-    t.innerHTML = html;
-    return t.content;
-  }
   function icon(name) {
     var i = document.createElement('i');
     i.className = 'fa-solid fa-' + name;
@@ -1054,7 +1013,6 @@
     f.querySelector('button[type=submit]').after(cancel);
     return f;
   }
-  function mainOf(art) { return art.querySelector(':scope > .cmt-main'); }
   function inline(art, kind) { return mainOf(art).querySelector(':scope > .cmt-inline[data-for=' + kind + ']'); }
   function openReply(art, id) {
     var open = inline(art, 'reply');
@@ -1251,80 +1209,6 @@
     if (text) question({text: text, ok: btn ? btn.textContent.trim() : '', danger: true}).then(function (yes) { if (yes) go(); });
     else go();
   }
-  function moreReplies(a) {
-    if (a.getAttribute('aria-busy') === 'true') return;
-    a.setAttribute('aria-busy', 'true');
-    ask(talkUrl({f: 'cmt_more', parent: a.dataset.cmtMore, after: a.dataset.cmtAfter || 0})).then(function (j) {
-      var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
-      a.replaceWith(frag);
-      nodes.forEach(prepare);
-    }).catch(function (err) {
-      a.removeAttribute('aria-busy');
-      say(err.message, true, a);
-    });
-  }
-  function moreRoots(a) {
-    var sec = a.closest('.cmt-section'), list = sec && sec.querySelector('[data-cmt-list]');
-    if (!list || a.getAttribute('aria-busy') === 'true') return;
-    var shown = Array.prototype.map.call(list.querySelectorAll(':scope > article.cmt'), function (x) { return x.dataset.cmt; });
-    a.setAttribute('aria-busy', 'true');
-    // the last thread shown is where the next ones start (in the order of the list); the list itself for an older server
-    ask(talkUrl({f: 'cmt_more', kind: sec.dataset.cmtKind, target: sec.dataset.cmtTarget, sort: sec.dataset.cmtSort || '',
-      after: shown.length ? shown[shown.length - 1] : '', exclude: shown.join(',')}))
-      .then(function (j) {
-        var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
-        list.append(frag);
-        nodes.forEach(prepare);
-        a.removeAttribute('aria-busy');
-        if (!j.more) {
-          var row = a.parentElement;
-          a.remove();
-          if (row && row.classList.contains('cmt-pages') && !row.children.length) row.remove();
-        }
-      }).catch(function (err) {
-        a.removeAttribute('aria-busy');
-        say(err.message, true, a);
-      });
-  }
-  function foldThread(btn) {
-    var art = btn.closest('article.cmt'), kids = document.getElementById(btn.getAttribute('aria-controls'));
-    if (!art) return;
-    var folded = art.classList.toggle('cmt-folded'), n = btn.dataset.n || '', label = w(folded ? 'cmt_unfold' : 'cmt_fold', n);
-    if (kids) kids.hidden = folded;
-    btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
-    btn.setAttribute('aria-label', label);
-    btn.dataset.tip = label;
-    var head = mainOf(art).querySelector(':scope > .cmt-head'), mark = head && head.querySelector('.cmt-folded-n');
-    if (folded && head && !mark) {
-      mark = document.createElement('span');
-      mark.className = 'cmt-folded-n';
-      mark.setAttribute('aria-hidden', 'true');
-      mark.textContent = '+' + n;
-      head.append(mark);
-    } else if (!folded && mark) mark.remove();
-  }
-
-  // ---------------- what a new part of the page needs ----------------
-
-  function spoilerOn(s) {
-    if (s.hasAttribute('role')) return;
-    s.setAttribute('role', 'button');
-    s.tabIndex = 0;
-    s.setAttribute('aria-expanded', 'false');
-    s.setAttribute('aria-label', w('rt_spoiler_show'));
-  }
-  function spoilerToggle(s) {
-    var open = s.classList.toggle('open');
-    s.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) s.removeAttribute('aria-label'); else s.setAttribute('aria-label', w('rt_spoiler_show'));
-  }
-  function prepare(node) {
-    if (!node || !node.querySelectorAll) return;
-    node.querySelectorAll('.cmt-fold[hidden]').forEach(function (b) { b.hidden = false; });
-    node.querySelectorAll('[data-rt-editor]').forEach(initEditor);
-    node.querySelectorAll('.rt-ispoiler').forEach(spoilerOn);
-  }
-
   // ---------------- the listeners (one of each kind for the whole page) ----------------
 
   document.addEventListener('mousedown', function (e) {
@@ -1360,20 +1244,6 @@
       } else tool(editorOf(x), x.getAttribute('data-rt'), null, x);
       return;
     }
-    // a hidden word of a spoiler: the first click shows it (a link in it is followed only once it shows)
-    if ((x = t.closest('.rt-ispoiler'))) {
-      if (!x.classList.contains('open')) { e.preventDefault(); spoilerToggle(x); return; }
-      if (!t.closest('a')) { spoilerToggle(x); return; }
-    }
-    // a player's link to another site: asked first (a click with a modifier opens it as the browser does)
-    if ((x = t.closest('a.rt-link[data-external]')) && !e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-      e.preventDefault();
-      var href = x.href;
-      question({title: w('soc_leave_title'), text: w('soc_leave_text', href), ok: w('soc_leave_go')}).then(function (yes) {
-        if (yes) window.open(href, '_blank', 'noopener,noreferrer');
-      });
-      return;
-    }
     // "Report" under a comment or beside a message: its window (a click with a modifier opens the page of the form)
     if ((x = t.closest('a.crep-btn[data-crep]')) && !e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
@@ -1382,24 +1252,9 @@
     }
     if (!t.closest('.cmt-section')) return;
     if ((x = t.closest('[data-cmt-cancel]')) && x.tagName === 'BUTTON') { cancelInline(x); return; }
-    if ((x = t.closest('.cmt-fold'))) { foldThread(x); return; }
-    if ((x = t.closest('.cmt-folded-n'))) {
-      var folded = x.closest('article.cmt'), line = folded && folded.querySelector(':scope > .cmt-rail .cmt-fold');
-      if (line) foldThread(line);
-      return;
-    }
     var art = t.closest('article.cmt');
     if ((x = t.closest('[data-cmt-reply]')) && art) { if (openReply(art, x.getAttribute('data-cmt-reply'))) e.preventDefault(); return; }
     if ((x = t.closest('[data-cmt-edit]')) && art) { if (openEdit(art, x.getAttribute('data-cmt-edit'), x)) e.preventDefault(); return; }
-    if ((x = t.closest('[data-cmt-share]'))) {
-      e.preventDefault();
-      var link = new URL(x.getAttribute('data-cmt-share'), location.href).href, from = x;
-      (typeof copyText === 'function' ? copyText(link) : Promise.reject(new Error('copy'))).then(function () { say(w('cmt_link_copied'), false, from); },
-        function () { location.href = link; });
-      return;
-    }
-    if ((x = t.closest('a.cmt-more[data-cmt-more]'))) { e.preventDefault(); moreReplies(x); return; }
-    if ((x = t.closest('[data-cmt-more-roots]'))) { e.preventDefault(); moreRoots(x); }
   });
   document.addEventListener('keydown', function (e) {
     var t = e.target instanceof Element ? e.target : null;
@@ -1407,7 +1262,6 @@
     if (t.matches('.rt-input')) { inputKeys(e, t); return; }
     if (t.closest('.rt-menu')) { menuKeys(e, t); return; }
     if (t.closest('.rt-bar')) { barKeys(e, t); return; }
-    if (t.matches('.rt-ispoiler') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); spoilerToggle(t); return; }
     if (e.key === 'Escape' && emo && !emo.el.hidden && emo.el.contains(t)) { e.preventDefault(); closeEmo(true); }
   });
   document.addEventListener('input', function (e) {
@@ -2478,7 +2332,10 @@
     // the form at the top of the comments, as the page drew it: the replies and the edits are made from it
     var root = document.querySelector('.cmt-section form[data-cmt-root]');
     if (root) cmtTemplate = root.cloneNode(true);
-    prepare(document.body);
+    // the editors: those of the page now, those of what comes later with the rest of it (prepare)
+    function editors(node) { node.querySelectorAll('[data-rt-editor]').forEach(initEditor); }
+    T.more.push(editors);
+    editors(document.body);
     initMessages();
     initFriends();
     initSounds();

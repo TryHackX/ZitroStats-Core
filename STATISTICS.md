@@ -1,6 +1,6 @@
-# ZitroStats 7.22.0 - Statistics reference
+# ZitroStats 7.23.0 - Statistics reference
 
-This document lists the statistics ZitroStats 7.22.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
+This document lists the statistics ZitroStats 7.23.0 collects, how the code counts them and where they are shown. It is written from the source code (`source_dll/`, `main.pas`). Setting names are given as `[Section] Key`; the values in brackets are the ones in the public `settings.example.ini`.
 
 Climb map history includes two populations. The approved-PB chart counts players. The finish-time chart counts timed finishes, including slower repeats, guests and later moderation decisions. Each COOP capture contributes one team time. A sample starts at its first observation and belongs to one server, mode, map file and checkpoint layout. The website displays its start date. Every timed finish with an account is saved as a run of its own: `!topruns` lists those of a map by time, `!topmeall` those of one player, both without the rejected ones. Finishes from before the runs were saved exist only as counters.
 
@@ -193,7 +193,7 @@ Header: `[ Stats: <name> ]`.
 | `K/D Ratio:` | Kills / max(1, deaths). | always |
 | `Best Streak:` | Most counted kills in one life (in Survival a streak goes on after a round end, see `Max Streak` in `!otherstats`). | always |
 | `Avg Life:` | Time alive / max(1, ended lives). The ended lives are the counted deaths, the deaths by a teammate and the selfkills; a life ended by a bot, by the server or by a map change adds its time but is not counted. | always |
-| `Dmg Ratio:` | Damage dealt / damage received (0 if nothing was received). | always |
+| `Dmg Ratio:` | Damage dealt / damage received (`-` if nothing was received). | always |
 | `Dealt: <x> (~<y> kills)` | Damage dealt in enemy hits; y = damage / the full health of the current mode (`[Mechanics] MaxHealth` 150, or `MaxHealthRealistic` 65 in Realistic), so "kill equivalents". | when damage dealt or received is above 0 |
 | `Taken: <x> (~<y> deaths)` | Damage received in enemy hits; y = damage / full health, as above ("death equivalents"). | same |
 | `TK Dmg:` | Damage dealt in friendly hits. | third cell of that row in team modes, when friendly fire is on or the account has friendly damage; blank in a team mode otherwise |
@@ -245,7 +245,7 @@ Header: `[ Detailed Telemetry: <name> ]`. The sections follow in this order.
 | :--- | :--- | :--- |
 | `Dmg Dealt: <x> (~<y> kills)` | Damage dealt in enemy hits; y = damage / full health of the current mode (see `!stats`). | always |
 | `Dmg Taken: <x> (~<y> deaths)` | Damage received in enemy hits; y = damage / full health of the current mode. | always |
-| `Dmg Ratio:` | Dealt / taken. | always |
+| `Dmg Ratio:` | Dealt / taken (`-` if nothing was taken). | always |
 | `Healed:` / `Regen:` / `Heal Kits: <n> (<hp> HP)` | Health got back, all told; from regenerating polygons (the healing fields of RSCS maps); from medical, berserker and predator kits, with how many of them healed. Capped at the full health of the current mode. | always (`!stats` shows this row only once there is some) |
 | `Kits: Med <n>, Nade <n>, Cluster <n>, Vest <n>, Berserk <n>, Predator <n>, Flamer <n>` | The kits picked up, by kind: medical, grenade, cluster, vest, berserker, predator and flamer kits. Counted for every kit a human picks up while statistics are on, whether it did anything or not (a medical kit that healed also counts in `Heal Kits`). | always, every kind also at 0 |
 | `TK Dmg Out:` | Damage dealt in friendly hits. | friendly fire on and friendly damage in or out above 0, or the account has teamkills or deaths by teammates |
@@ -268,7 +268,7 @@ Header: `[ Detailed Telemetry: <name> ]`. The sections follow in this order.
 | `Legs: <n> (<x>%)` | Leg hits on enemies; share of `Hits`. | always |
 | `Longest Kill: <x>m` | Longest counted kill. | always |
 | `Longest Barrett: <x>m` | Longest Barrett kill. | always |
-| `Avg Kill Dist: <x>m` | Average distance of kills that have a distance. | always |
+| `Avg Kill Dist: <x>m` | Average distance of kills that have a distance (`-` without one). | always |
 | `100m+ Kills:` | Counted kills from 100 m or more (any weapon). | always |
 | `Barrett Long:` | Barrett kills from 75 m or more. | always |
 | `Unclear Zone:` | Enemy hits of bullets, pellets, arrows and the stationary gun whose zone could not be worked out (see Hit zone). | always |
@@ -284,7 +284,7 @@ Header: `[ Detailed Telemetry: <name> ]`. The sections follow in this order.
 
 | Label as shown | What it means | When it is shown |
 | :--- | :--- | :--- |
-| `Avg TTK: <x>s` | Average time to kill: from the killer's first hit on the victim in the victim's current life to the kill. | always |
+| `Avg TTK: <x>s` | Average time to kill: from the killer's first hit on the victim in the victim's current life to the kill (`-` if none). | always |
 | `Best TTK: <x>s` | Shortest such time (at least 1 tick). | always |
 | `Longest Life:` | Longest life (survival seconds only, not while the game is paused). | always |
 | `Traveled: <x> km` | Distance moved while alive on a team with statistics on. Position samples 5 times per second; jumps over 250 px (teleports) are ignored. | always |
@@ -433,11 +433,11 @@ A kill within `[Mechanics] MultiKillWindowSeconds` (3.5) after the same player's
 | `Knife Hits: <n> (<x>%)` | Thrown knife hits on enemies; share of throws. | always |
 | `Knife Stabs:` | Knife (melee) hits on enemies. | always |
 | `Nades Thrown:` | Frag grenade throws (grenade count dropped, no cluster kit picked up since the last spawn or grenade kit). | always |
-| `Nade Hits: <n> (<x>%)` | Frag grenade damage events on enemies; share of throws. | always |
+| `Nade Hits: <n>` | Frag grenade damage events on enemies; no percentage of the throws, since one blast may hurt several players. | always |
 | `Clusters: <h>/<t>` | Cluster grenade damage events on enemies / cluster throws. | third cell when cluster throws are above 0 |
 | `Self Nades:` | Frag grenade self hits. | third cell otherwise |
-| `M79 hits: <h>/<s> (<x>%)` | M79 damage events on enemies / M79 shots, their ratio. | always |
-| `LAW hits: <h>/<s> (<x>%)` | LAW damage events on enemies / LAW shots, their ratio. | always |
+| `M79 hits: <h>/<s>` | M79 damage events on enemies / M79 shots; no percentage, since one blast may hurt several players. | always |
+| `LAW hits: <h>/<s>` | LAW damage events on enemies / LAW shots, in the same way. | always |
 | `Fist Hurts:` | Fist hits on enemies. | always |
 | `Saw: <time>, <n> hits` | Seconds alive holding the chainsaw; chainsaw damage events on enemies. | when chainsaw hurts or time, flamer hits or stationary gun hits are above 0 |
 | `Flamer hits: <h>/<s>` | Flamer damage events on enemies / flamer shots (ammo drops). | same |
@@ -451,7 +451,7 @@ The section is shown when the account has teamkills or deaths by teammates, or f
 | :--- | :--- | :--- |
 | `Teamkills:` | Kills of a teammate (both human, statistics on). | section |
 | `Deaths by Team:` | Deaths caused by a teammate. | section |
-| `TK Ratio:` | Teamkills / deaths by team (0 if no deaths by team). | section |
+| `TK Ratio:` | Teamkills / deaths by team (`-` if no deaths by team). | section |
 | `Friendly Hits:` | Friendly hits made. | section |
 | `Hit by Team:` | Friendly hits received. | section |
 | `Self Hits:` | Self hits. | section |
@@ -459,7 +459,7 @@ The section is shown when the account has teamkills or deaths by teammates, or f
 
 #### Game Modes (kills / deaths / wins / time)
 
-One row per mode with recorded activity shows kills, deaths, wins, losses, draws and play time. CTF and INF include captures. HTF includes points earned as the flag carrier.
+One row per mode with recorded activity shows `K/D <ratio> (<kills>/<deaths>)`, wins, losses, draws and play time. CTF and INF include captures. HTF includes points earned as the flag carrier.
 
 ### !status
 
@@ -548,7 +548,7 @@ Header: `[ Last Fight <n>/<kept>: <name> ]`, then:
 
 `What you dealt` (up to 5): the player, the weapons, hits, damage, zones and `killed at <t> s` or `killed +<t> s after your death` (`, teammate` for a teammate).
 
-`Points: -<n> for the death, +<n> won (+<n> after it); assists: <n>` adds up the notes of your HUD in those seconds; `Points: none - the statistics did not count then (too few players).` when the statistics were off.
+`Points: -<n> for the death, +<n> won (+<n> after it), -<n> for something else after it; assists: <n>` adds up the notes of your HUD in those seconds (something else: an enemy capture, a teamkill of a grenade still in the air); `Points: none - the statistics did not count then (too few players).` when the statistics were off.
 
 Five lines at the end say what the columns mean and what is estimated: `Time: s from your death (+ = after it)  HP: health before the hit  Zone: ~ = a guess, ? = not told`, `Dist: from where the shot was fired to the hit  Flight: time in the air` (ending in `(mate) = a teammate` when the timeline names one), `~ = worked out from the bullet at the hit (nobody saw the shot, e.g. a bot's): within a few m`, `Speed: of the one who was hit  Dodge (est.): under 0.25 s of flight no, to 0.4 s hard, then maybe` and `No flight or dodge for blasts, flames, blades, thrown knives; no ~ for Spas  (still) = stood still`.
 
@@ -1000,7 +1000,7 @@ The library's own map vote of `[MapVote]`; see [README.md](README.md#map-vote) f
 
 **`!searchmap <part> [page]`**: the maps of the maps list and of the maps folder whose name holds the text, in the order of the search of the vote, so the first one is the map `!map <part>` finds: the maps list first (a map there twice counts once), then the maps only the folder has; in each the whole name, its beginning, the beginning of a word, any part, the shorter name first, then the order of the list or the folder. Header `Map search "<text>": <n> maps [Page p/P]`, the names in the grid of `!maps`, 60 to a page, `*` for a map that is not in the maps list and `[name]` for the map being played, with the legend of `!allmaps` below. When nothing matches as typed, a space stands for the `_` of a name (`!searchmap ctf ash`); a `.pms` at the end is left out, and a number after the text is the page (`!searchmap ctf 2`). `FilterByGameStyle` does not restrict it, as it does not restrict the vote. Without a text: `Usage: !searchmap <part of a map name> [page]`; with no match: `No map of the server matches "<text>".`
 
-**`!lists [text] [page]`**: the public map lists players made on the website for this server (visible and not hidden by a moderator), as the website's directory orders them - the most pinned first. Header `Map lists of the website: <n> [Page p/P]` (`Map lists with "<text>": <n> [Page p/P]` with a text, which keeps the lists whose title or author holds it; a number after the text is the page), then one line a list, ten to a page: `#<number> <title> (<n> maps, <n> pins) - <author>` (the pins of others only, left out at 0; the title cut at 48 characters). Below: `!list <number> = the maps of a list` and, when `!randomlist` answers, `!randomlist <number> = a vote for a random map of it`. The library reads the lists from the website's database every 5 minutes and at once after `/zs_reload`; before the first read: `The map lists of the website are not read yet, try again in a moment.` A database without the tables of the lists, or a game account that may not read them, is said once in the server console and then: `The map lists of the website cannot be read on this server now.` (read again after `/zs_reload`).
+**`!lists [text] [page]`**: the public map lists players made on the website for this server (visible and not hidden by a moderator), as the website's directory orders them - the most pinned first. Header `Map lists of the website: <n> [Page p/P]` (`Map lists with "<text>": <n> [Page p/P]` with a text, which keeps the lists whose title or author holds it; a number after the text is the page), then one line a list, ten to a page: `#<number> <title> (<n> maps, <n> pins) - <author>` (the pins of others only, left out at 0; the title cut at 48 characters; the author of a list the server itself keeps, such as its start list, is `the server`). Below: `!list <number> = the maps of a list` and, when `!randomlist` answers, `!randomlist <number> = a vote for a random map of it`. The library reads the lists from the website's database every 5 minutes and at once after `/zs_reload`; before the first read: `The map lists of the website are not read yet, try again in a moment.` A database without the tables of the lists, or a game account that may not read them, is said once in the server console and then: `The map lists of the website cannot be read on this server now.` (read again after `/zs_reload`).
 
 **`!list <number> [page]`** (also `!maplistid`, the number with or without `#`): header `List #<number>: <title> [Page p/P]`, a line `by <author>, <n> maps` (with `(<n> without a file on this server, not shown)` for maps the maps folder does not have), then the maps in the order they were added, in the grid of `!allmaps` with its legend (`*` not in the maps list, `[ ]` the map being played) and `!randomlist <number> = a vote for a random one`. A list that is not public on this server: `No public list #<number> on this server (!lists shows them; the lists are read again every 5 minutes).`
 
@@ -1226,7 +1226,7 @@ Every list has pages of `[Ranking] TopDisplayLinesCount` (15) rows: `/zs_next`, 
 
 | Label as shown | What it means | When it is shown |
 | :--- | :--- | :--- |
-| `Today:` | Accounts last seen today (section `Server Visitors & Retention`). | always |
+| `Today:` | Accounts last seen today, and those on the server now, whenever they came (section `Server Visitors & Retention`). | always |
 | `Yesterday:` | Accounts counted as unique players in the daily record of yesterday (a player seen yesterday who is back again today still counts here: this is yesterday's own record, not a live query). | always |
 | `7 Days:` / `14 Days:` / `30 Days:` / `90 Days:` / `365 Days:` | Accounts last seen within that many days. | always |
 | `All-Time:` | Number of accounts. | always |
@@ -1240,7 +1240,7 @@ Every list has pages of `[Ranking] TopDisplayLinesCount` (15) rows: `/zs_next`, 
 | `24h Peak [<24 chars>] Peak: <hh>:00-<hh>:00 (<time>)` | Player seconds per hour of the day (all days), one character per hour: `.` up to 5%, `_` 25%, `-` 50%, `=` 75%, `+` 90%, `#` above, of the busiest hour; the busiest hour and its player time. Counted each second while statistics are on: humans in the game added up. `24h Peak: None` without data. | always |
 | `Busiest hour of the week: <day> <hh>:00-<hh>:00 (whole week: !activity)` | Busiest weekday-hour cell (see `!activity`). | when weekday data exists |
 | `Matches played:` | Counted matches on the server. | same line |
-| `Recent Visitors:` | The three accounts seen most recently, with `<n>m ago`, `<n>h ago`, `yesterday` or `<n>d ago`. | always |
+| `Recent Visitors:` | The three accounts seen most recently, with `online`, `<n>m ago`, `<n>h ago`, `yesterday` or `<n>d ago`. | always |
 | `Kills:` / `Deaths:` / `Suicides:` | Counted kills, counted deaths, selfkills (section `Server Combat & Damage Telemetry`). | always |
 | `Combat Dmg: <x> (~<y> kills)` | Damage dealt in enemy hits; y = damage / full health of the current mode. | always |
 | `Assists:` / `Flag Caps:` | Assists and flag captures. | assists always, captures in CTF and INF or shared server totals with recorded captures |
@@ -1310,7 +1310,7 @@ Without an argument (library status):
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.22.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
+| `[ZitroStats 7.23.0] <a> accounts, <m> maps, <o> online, read-only: <no/YES>` | Accounts, map records, humans online, whether saving is off. |
 | `journal gen <g>, <k> KB since snapshot, IO queue <q> KB, dropped events <d>` | Storage state: the journals since the last snapshot, those of the runs before this one included; events refused after the input closed because startup was aborted. |
 | `[Matrix] <n> player-on-map records, about <m> MB in memory` | Records of `[Matrix]` and roughly what they take in memory (the records with their weapons, rivals, matchups and heat cells; the indexes of the table not counted). |
 | `NOTHING IS SAVED: <reason>` | Why nothing is saved until it is corrected and the server restarted (README, Troubleshooting). |
@@ -1362,7 +1362,7 @@ Admins only. Diagnostics, no player statistics.
 
 | Output | What it means |
 | :--- | :--- |
-| `[ZitroStats 7.22.0] engine timing since <date>` | Start of the measurement. |
+| `[ZitroStats 7.23.0] engine timing since <date>` | Start of the measurement. |
 | `events: <n>, avg <x> ms, max <y> ms, batch max <b>, queued <q>, dropped <d>` | Game events applied, time per event, the largest batch, the queue now, and the events refused after the input closed because startup was aborted. |
 | `output polls deferred (busy queue): <n>` | Times a game tick found the output queue busy and left the waiting actions for a later tick. |
 | `timers: <n> runs, avg <x> ms, max <y> ms` | Timer passes of the engine thread. |

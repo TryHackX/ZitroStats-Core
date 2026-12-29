@@ -660,12 +660,6 @@ type
     FClimbAdvanceTick, FClimbMapTick: LongInt;
     { who may take that map change back with R: the only player, 0 = nobody }
     FClimbStaySlot: LongInt;
-    { [Climb] WelcomeMaps: the maps whose files are there and the one picked last; since when nobody has been in a team
-      (0 = somebody is), when somebody joined last, no new try before; a vote or an admin chose the map that runs }
-    FWelcomeMaps: TStringArray;
-    FWelcomeLast: AnsiString;
-    FEmptySince, FJoinedAt, FWelcomeWait: Int64;
-    FWelcomeHold: Boolean;
     { zs_engine_visits.inc: the clock of the visits and GameTick at its last look, the last map change (0 = none), the
       tick the script started in, the visits that ended, the day short-visits.log was cut last and whether it failed,
       the webhook's event "players": sent for the players of now, and when }
@@ -1123,6 +1117,7 @@ type
     function ClimbMapTeam: LongInt;
     function ClimbBotTeam: LongInt;
     function ClimbStartOk(Team: LongInt; X, Y: Single): Boolean;
+    function ClimbAtSpawn(Team: LongInt; X, Y: Single): Boolean;
     function ClimbAttemptToken(S, Tick: LongInt; Finish: Boolean): Boolean;
     procedure ClimbTryAttempt(S, Tick: LongInt; X, Y: Single; HasPos, Finish: Boolean);
     procedure EvClimb(var E: TZSEvent);
@@ -1130,8 +1125,6 @@ type
     procedure ClimbStay(S: LongInt);
     procedure ClimbChangeMap(const Map: AnsiString);
     procedure ClimbAdvanceNow;
-    procedure ClimbReadWelcomeMaps;
-    procedure ClimbWelcomeSecond;
     procedure ClimbFinish(S, Ticks, FinishTick: LongInt);
     procedure ClimbOnFlag(S, Kind, FlagTeam, Tick: LongInt; X, Y: Single);
     procedure ClimbSecond(Paused: Boolean);
@@ -1534,6 +1527,7 @@ type
       tenths of the 1-10 score (0 = no votes) and their number }
     function MapRating(const MapName: AnsiString; out Votes: LongInt): LongInt;
     procedure MapRatingsSet(const Names: TStringArray; const Sums, Counts: TIntArray);
+    procedure MapListRound;
     { [MapVote] ShuffleMapList and /randomizemaplist: the maps list in a random order (mapslist_random.txt,
       loaded by main.pas); Info says how it went }
     function MapListShuffle(out Info: AnsiString): Boolean;
@@ -1890,7 +1884,6 @@ begin
   else
     ClimbSaveKey := 0;
   TeleSettings;
-  ClimbReadWelcomeMaps;
   ClimbWant := Ord(Cfg.ClimbEnabled);
   { MapGeometry switched off: no map; switched on in the middle of a map: the map of now }
   if not Cfg.BridgeGeometry then

@@ -54,7 +54,6 @@ begin
   BalOnJoin(S);
   if not Live[S].Human then
     Exit;
-  FJoinedAt := VisitNow;
   { a script that starts sends everybody who is there in the tick of its map: the server was not empty }
   Extra[S].VisitOld := E.Tick = FScriptTick;
   if Extra[S].VisitOld then

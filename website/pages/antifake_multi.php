@@ -49,7 +49,8 @@ function af_multi_pairs(string $tab): void
             . af_th_tip($th('days', t('af_col_days_abc')), t('af_col_days_tip')) . af_th_tip($th('last', t('af_col_last_ab')), t('af_col_last_ab_tip')) . '<th>' . h(t('af_col_verdict')) . '</th></tr></thead><tbody>';
         foreach ($res['rows'] as $r) {
             echo '<tr><td class="cell-main">' . af_acc((int) $r['a'], (string) $r['a_name']) . '</td><td>' . af_acc((int) $r['b'], (string) $r['b_name']) . '</td><td>'
-                . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses']) . '</td>'
+                . af_score((int) $r['score']) . '</td><td>' . af_why((int) $r['bits'], (int) $r['name_sim'], (int) $r['shared_computers'], (int) $r['shared_addresses'])
+                . '<br>' . af_pair_link((int) $r['a'], (int) $r['b']) . '</td>'
                 . '<td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['handovers'] . '</td><td class="r" title="' . h(t('af_times_tip')) . '">' . (int) $r['overlaps'] . '</td>'
                 . '<td>' . af_days_cell($r, (string) $r['a_name'], (string) $r['b_name']) . '</td><td>' . af_when_day($r['a_last']) . ' / ' . af_when_day($r['b_last']) . '</td>'
                 . '<td>' . af_verdict_cell((int) ($r['verdict'] ?? 0), $r['decided_by'] ?? null, (int) $r['a'], (int) $r['b'], af_back_key('afmulti', $tab),
@@ -63,6 +64,134 @@ function af_multi_pairs(string $tab): void
         if ($never > 0) echo '<p class="small"><a href="' . h(af_url('afmulti', ['tab' => 'all', 'days' => 'never'])) . '">' . h(t('af_never_pairs', $never)) . '</a></p>';
     }
     echo '<p class="dim small">' . h(t('af_days_note')) . '</p><p class="dim small">' . h(t('af_score_note')) . '</p>' . af_index_line() . '</section>';
+}
+
+// ---------------- one pair: the same person? ----------------
+
+// the names of two accounts for the sentences about them: with their numbers when both have the same one
+function af_pair_labels(array $accounts): array
+{
+    $names = array_map(static fn(array $acc): string => (string) $acc['name'], $accounts);
+    $same = af_name_plain($names[0]) === af_name_plain($names[1]);
+    foreach ($accounts as $i => $acc) {
+        if ($same || $names[$i] === '') $names[$i] = trim($names[$i] . ' #' . af_no((int) $acc['id']));
+    }
+    return $names;
+}
+
+// The facts about two accounts in plain sentences: 'for' one person, 'against' it, and 'unknown', what the data do not say.
+// Counts and dates, never a verdict. $p: what af_pair() read; $year: the first day of a whole window of days
+function af_pair_facts(array $p, string $year): array
+{
+    [$x, $y] = $p['accounts'];
+    $names = af_pair_labels($p['accounts']);
+    $each = static fn(string $key, $a, $b, ...$more): string => t($key, $names[0], $a, $names[1], $b, ...$more);
+    $times = static fn(int $n): string => count_label($n, 'time', 'times', 'raz', 'razy', 'razy');
+    $l = $p['link'];
+    $live = $l['live'];
+    $out = ['for' => [], 'against' => [], 'unknown' => []];
+    $shared = [];
+    foreach ($p['shared'] as $r) $shared[(int) $r['kind']][] = $r;
+    foreach ([AF_KIND_STEAM => 'steam', AF_KIND_COMPUTER => 'computer', AF_KIND_ADDRESS => 'address'] as $kind => $word) {
+        $rows = $shared[$kind] ?? [];
+        if ($rows) {
+            $have = min(array_map('intval', array_column($rows, 'accounts')));
+            $out['for'][] = $each('af_pair_' . $word . (count($rows) > 1 ? '_many' : ''), fmt_num(array_sum(array_column($rows, 'logins_a'))), fmt_num(array_sum(array_column($rows, 'logins_b'))),
+                count($rows)) . ($have > 2 ? ' ' . t('af_pair_common', $have) : '');
+        } elseif ($kind === AF_KIND_STEAM && (string) $x['steam'] !== '' && (string) $y['steam'] !== '') {
+            $out['against'][] = t('af_pair_no_steam');
+        } elseif ($kind === AF_KIND_COMPUTER && (int) $x['computers'] > 0 && (int) $y['computers'] > 0) {
+            $out['against'][] = $each('af_pair_no_computer', (int) $x['computers'], (int) $y['computers']);
+        } elseif ($kind === AF_KIND_ADDRESS && (int) $l['bits'] & AF_LINK_NETWORK) {
+            $out['for'][] = t('af_pair_network');
+        } elseif ($kind === AF_KIND_ADDRESS && (int) $x['addresses'] > 0 && (int) $y['addresses'] > 0) {
+            $out['against'][] = $each('af_pair_no_address', (int) $x['addresses'], (int) $y['addresses']);
+        }
+    }
+    if (isset($shared[AF_KIND_NAME])) $out['for'][] = t('af_pair_names', implode(', ', array_slice(array_column($shared[AF_KIND_NAME], 'value'), 0, 5)));
+    elseif ((int) $l['name_sim'] >= 60) $out['for'][] = t('af_pair_alike', $names[0], $names[1], (int) $l['name_sim']);
+    foreach ($p['places'] as $r) {
+        $out['for'][] = t('af_pair_place', implode(' · ', array_filter([(string) $r['country_code'], (string) $r['region'], (string) $r['city'], (string) $r['isp']], 'strlen')), (int) $r['accounts']);
+    }
+    $countries = array_map(static fn(int $id): array => $p['countries'][$id] ?? [], [(int) $x['id'], (int) $y['id']]);
+    if ($countries[0] && $countries[1] && !array_intersect($countries[0], $countries[1])) $out['against'][] = $each('af_pair_countries', implode(', ', $countries[0]), implode(', ', $countries[1]));
+    // the visits: the switches of account, the time played together, the days
+    if ((int) $live['handovers'] > 0) $out['for'][] = t('af_pair_handovers', $times((int) $live['handovers']));
+    if ((int) $live['overlaps'] > 0) array_unshift($out['against'], t('af_pair_overlaps', $times((int) $live['overlaps'])));
+    $from = substr((string) $live['days_from'], 0, 10);
+    $days = [(int) $live['days_a'] + (int) $live['days_both'], (int) $live['days_b'] + (int) $live['days_both']];
+    $labels = af_days_labels((int) $live['days_both'], (int) $live['days_a'], (int) $live['days_b'], (int) $live['day_turns'], $p['window']);
+    if ($labels) $out['for'][] = $each('af_pair_never', $days[0], $days[1]) . (isset($labels[1]) ? ' ' . t('af_pair_' . $labels[1]) : '');
+    // what is not known
+    foreach ([$x, $y] as $i => $acc) {
+        if ((int) $acc['state'] !== 0) $out['unknown'][] = $names[$i] . ': ' . t('af_acc_note_' . (int) $acc['state']);
+        elseif ((int) ($acc['arch']['hold'] ?? 0) === 1) $out['unknown'][] = $names[$i] . ': ' . t('af_acc_held');
+    }
+    if (!$p['archive']) $out['unknown'][] = t('af_archive_off_note');
+    if (min($days) < AF_PATTERN_LABEL_EACH) $out['unknown'][] = $each('af_pair_few', $days[0], $days[1]);
+    if ($from > $year) $out['unknown'][] = t('af_pair_since', $from);
+    foreach ($p['gaps'] as $range => $who) {
+        [$gapFrom, $gapTo] = explode(' ', (string) $range);
+        if ($gapTo >= $from) $out['unknown'][] = t('af_pair_gap', $gapFrom, $gapTo, implode(', ', array_map(static fn(int $i): string => $names[$i], $who)));
+    }
+    $none = array_values(array_filter($names, static fn(int $i): bool => (string) [$x, $y][$i]['steam'] === '', ARRAY_FILTER_USE_KEY));
+    if ($none) $out['unknown'][] = t('af_pair_steamless', implode(', ', $none));
+    return $out;
+}
+
+// The page of a pair (n and m, the numbers of the game): the two accounts side by side, what speaks for one person and what
+// against it, the days of both, what the data do not say, the decision
+function af_page_pair(): void
+{
+    [$n, $m] = [get_int('n', -1), get_int('m', -1)];
+    $p = $n >= 0 && $m >= 0 ? af_pair(af_id($n), af_id($m)) : null;
+    $crumbs = '<p class="crumbs"><a href="' . h(af_url('afmulti')) . '">' . site_icon('prev') . h(t('af_menu_afmulti')) . '</a></p>';
+    if ($p === null) {
+        af_shell('afmulti', t('af_menu_afpair'), AF_ICON['afpair']);
+        echo $crumbs . '<p class="note warn">' . h(t('af_pair_missing')) . '</p>';
+        page_foot();
+        return;
+    }
+    [$x, $y] = $p['accounts'];
+    $names = af_pair_labels($p['accounts']);
+    $back = af_back_key('afpair', (string) $n, $m);
+    af_shell('afmulti', t('af_pair_title', $names[0], $names[1]), AF_ICON['afpair'], $back);
+    echo $crumbs . af_lead('af_pair_lead');
+    $full = af_reveal_active();
+    // both accounts are looked at whole (the page Privacy promises the journal)
+    if ($full) foreach ([$x, $y] as $acc) af_audit('account_full', (int) $acc['id']);
+    $l = $p['link'];
+    // the two side by side
+    $row = static fn(string $label, callable $cell): string => '<tr><th scope="row">' . h($label) . '</th><td>' . $cell($x) . '</td><td>' . $cell($y) . '</td></tr>';
+    $dash = '<span class="dim">—</span>';
+    echo '<section class="card"><div class="scroll"><table class="list af-table af-two"><thead><tr><td></td><th>' . af_acc((int) $x['id'], (string) $x['name']) . '</th><th>'
+        . af_acc((int) $y['id'], (string) $y['name']) . '</th></tr></thead><tbody>'
+        . $row(t('af_pair_names_used'), static fn(array $acc): string => h(implode(', ', array_slice($p['names'][(int) $acc['id']] ?? [], 0, 5)))
+            . (count($p['names'][(int) $acc['id']] ?? []) > 5 ? ' <span class="dim small">' . h(t('af_more_names', count($p['names'][(int) $acc['id']]) - 5)) . '</span>' : ''))
+        . $row(t('af_tile_registered'), static fn(array $acc): string => h(substr((string) $acc['registered'], 0, 10)) ?: $dash)
+        . $row(t('af_tile_last'), static fn(array $acc): string => af_when($acc['last_played']))
+        . $row(t('af_tile_time'), static fn(array $acc): string => h(fmt_hours((int) $acc['time_played'])))
+        . $row(t('af_col_logins'), static fn(array $acc): string => fmt_num((int) $acc['logins']))
+        . $row(t('af_col_country'), static fn(array $acc): string => implode(', ', array_map('country_abbr', $p['countries'][(int) $acc['id']] ?? [])) ?: $dash)
+        . '</tbody></table></div></section>';
+    $facts = af_pair_facts($p, af_pattern_from(af_today()));
+    $list = static function (array $lines, string $icon, string $none): string {
+        if (!$lines) return af_empty($none);
+        return '<ul class="af-facts">' . implode('', array_map(static fn(string $s): string => '<li>' . site_icon($icon) . '<span>' . h($s) . '</span></li>', $lines)) . '</ul>';
+    };
+    echo '<div class="admin-pair"><section class="card"><h2>' . site_icon('account') . h(t('af_pair_for')) . '</h2>' . $list($facts['for'], 'check', 'af_pair_none');
+    if (array_filter($p['shared'], static fn(array $r): bool => (int) $r['kind'] !== AF_KIND_NAME)) {
+        echo '<details class="af-more"><summary>' . h(t('af_shared_values')) . '</summary>' . af_shared_values((int) $x['id'], (int) $y['id'], $full) . '</details>';
+    }
+    echo '</section><section class="card"><h2>' . site_icon('teams') . h(t('af_pair_against')) . '</h2>' . $list($facts['against'], 'check', 'af_pair_none') . '</section></div>'
+        . '<div class="admin-pair"><section class="card"><h2>' . site_icon('calendar') . h(t('af_pair_days')) . '</h2>' . af_lead('af_pair_days_lead') . af_strip($l['strip'], $names[0], $names[1])
+        . '<p>' . h(t('af_pair_days_sum', (int) $l['live']['days_both'], $names[0], (int) $l['live']['days_a'], $names[1], (int) $l['live']['days_b'],
+            substr((string) $l['live']['days_from'], 0, 10))) . '</p></section>'
+        . '<section class="card"><h2>' . site_icon('question') . h(t('af_pair_unknown')) . '</h2>' . $list($facts['unknown'], 'question', 'af_pair_whole') . '</section></div>'
+        . '<section class="card"><h2>' . site_icon('review') . h(t('af_col_verdict')) . '</h2><p>' . h(t('af_col_score')) . ' ' . af_score((int) $l['score']) . '</p>'
+        . af_verdict_cell((int) $l['verdict'], $l['decided_by'], (int) $x['id'], (int) $y['id'], $back, $l['decided'] !== null ? (string) $l['decided'] : null)
+        . '<p class="dim small">' . h(t('af_score_note')) . '</p></section>';
+    page_foot();
 }
 
 function af_multi_keys(string $tab): void

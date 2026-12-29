@@ -1866,6 +1866,50 @@ begin
   Result := Raw + Packed_;
 end;
 
+{ he is somewhere else at once: the engine is told, unless a respawn or R explains it }
+procedure TestAwayJump;
+var
+  S: TMemSoldier;
+  OldWant, T: LongInt;
+begin
+  OldWant := ClimbWant;
+  ClimbWant := 1;
+  ClimbPush := @CollectLive;
+  ClimbLiveForget(5);
+  ClimbLiveSpawn(5, 40000, 100, 200);
+  Soldier(S, 0, True);
+  for T := 40001 to 40100 do
+    ClimbLiveFrame(5, T, S);
+  SetLength(LiveEv, 0);
+  S.X := 340;
+  ClimbLiveFrame(5, 40101, S);
+  Check('240 pixels at once are a late packet', LiveCount(CL_JUMPED) = 0);
+  S.X := 1500;
+  S.Y := 900;
+  ClimbLiveFrame(5, 40102, S);
+  Check('further than that: told, with the place', (LiveCount(CL_JUMPED) = 1) and (LiveLast(CL_JUMPED).F[0] = 1500) and
+    (LiveLast(CL_JUMPED).F[1] = 900));
+  ClimbLiveFrame(5, 40103, S);
+  Check('... once', LiveCount(CL_JUMPED) = 1);
+  ClimbLiveSpawn(5, 40103, 100, 200);
+  S.X := 100;
+  S.Y := 200;
+  ClimbLiveFrame(5, 40104, S);
+  S.X := 1500;
+  ClimbLiveFrame(5, 40110, S);
+  S.X := 100;
+  ClimbLiveFrame(5, 40116, S);
+  Check('the packets after a respawn are not', LiveCount(CL_JUMPED) = 1);
+  S.Alive := False;
+  ClimbLiveFrame(5, 40200, S);
+  S.Alive := True;
+  S.X := 3000;
+  ClimbLiveFrame(5, 40201, S);
+  Check('... nor is a life after a death', LiveCount(CL_JUMPED) = 1);
+  ClimbLiveForget(5);
+  ClimbWant := OldWant;
+end;
+
 procedure TestDelayedSpawn;
 var Geo: TGeoMap; F: TTapeFrameArray; I, J: LongInt; MapFile: AnsiString;
 begin
@@ -1907,6 +1951,33 @@ begin
     Check('moving start without map evidence', TapeMaxStep(F)>220);
     F[8].X:=F[8].X+110;
     Check('another jump survives spawn correction', TapeMaxStep(F,Geo)=110);
+    { a SAVE run: out at the edge, his save (a respawn), the start his own game picked, the save again }
+    SetLength(F,80);
+    for I:=0 to High(F) do begin
+      F[I].Tick:=I; F[I].State:=TF_VEL; F[I].Keys:=0;
+      F[I].X:=Geo.SpawnX(J)+3000; F[I].Y:=Geo.SpawnY(J)-900;
+      if I>=30 then begin F[I].X:=Geo.SpawnX(J)+1000; F[I].Y:=Geo.SpawnY(J)-500 end;
+      if (I>=33) and (I<41) then begin F[I].X:=Geo.SpawnX(J)+4; F[I].Y:=Geo.SpawnY(J)+9 end;
+    end;
+    F[30].State:=TF_VEL or TF_SPAWN; F[31].State:=TF_VEL or TF_SPAWN;
+    Check('out of the map: the start his own game picked is no jump', TapeMaxStep(F,Geo)=0);
+    Check('... which needs the map', TapeMaxStep(F)>1000);
+    { the late packet of R: where he was before the respawn }
+    for I:=33 to 40 do begin F[I].X:=F[29].X; F[I].Y:=F[29].Y end;
+    Check('a late packet after R is no jump', TapeMaxStep(F)=0);
+    { somewhere he never was, close to a respawn: that is one }
+    for I:=33 to 40 do F[I].X:=F[29].X+700;
+    Check('... but a place of its own is', TapeMaxStep(F,Geo)>1000);
+    { his own game was first: the start, and only then the respawn }
+    for I:=0 to High(F) do begin
+      F[I].State:=TF_VEL; F[I].X:=Geo.SpawnX(J)+3000; F[I].Y:=Geo.SpawnY(J)-900;
+      if I>=30 then begin F[I].X:=Geo.SpawnX(J)-2; F[I].Y:=Geo.SpawnY(J)+5 end;
+      if I>=34 then begin F[I].X:=Geo.SpawnX(J)+1000; F[I].Y:=Geo.SpawnY(J)-500 end;
+    end;
+    F[34].State:=TF_VEL or TF_SPAWN;
+    Check('a start before the respawn is no jump either', TapeMaxStep(F,Geo)=0);
+    F[34].State:=TF_VEL;
+    Check('... a start without a respawn stays visible', TapeMaxStep(F,Geo)>1000);
   finally
     Geo.Free;
   end;
@@ -4649,6 +4720,7 @@ begin
   TestLive;
   TestLiveStart;
   TestReplay;
+  TestAwayJump;
   TestDelayedSpawn;
   TestFinishDistribution;
   { The public reference configuration is neutral. install.py enables Climb for that mode. }
@@ -6041,6 +6113,15 @@ begin
     Settle;
     B := TimeOf('S2002', 'ss_kithell');
     Check('Bravo finishes from its own spawn', (B <> nil) and (B^.BestTicks = 60));
+    { he left the map, and his own game put him at a start of his team: the respawn of R follows }
+    Respawns := 0;
+    ClimbAt(2, CL_JUMPED, -570, 552);
+    Settle;
+    Check('out of the map at a start of his team: he respawns', Respawns = 1);
+    ClimbAt(2, CL_JUMPED, -726, 206);
+    ClimbAt(2, CL_JUMPED, 100, 100);
+    Settle;
+    Check('at a start of the others or anywhere else: a late packet, nothing happens', Respawns = 1);
     Cmd(1, '/climb_type ss_kithell coop', 1);
     Settle;
     CurTick := 98200;

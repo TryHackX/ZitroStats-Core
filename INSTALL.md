@@ -1,4 +1,4 @@
-# ZitroStats 7.22.0 installation and upgrade guide
+# ZitroStats 7.23.0 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -318,6 +318,7 @@ Go through every row that names a version newer than the one you have now.
 | 7.19.0 | Set `session.gc_maxlifetime = 86400` in `php.ini`. The unit of the monitor needs `TimeoutStartSec=240`. With `mysql-primary` make a new `/zs_backup`: older ones may lack what changed while they were written. |
 | 7.20.0 | Add `--no-archive` to the units of the map rotation when the website sees the folder of the game. The menu is shorter and some pages have new names: the notes of 7.20.0 on the releases page list them. With AntiFake on the games but no AntiFake panel put `'privacy_antifake' => true` into `config.php`. |
 | 7.21.0 | On Linux only the account of the game reads the files of the statistics: check that your backup program runs under it or as root. Two running servers with one `ServerID` are refused with `mysql` too. With AntiFake in the panel run `install.py antifake` before you replace the files of the website: without the new column the worker stops and says so. Its first pass reads every account again (about 20 seconds for 5000), and logins and averages in the panel change with it. |
+| 7.23.0 | The maps list is shuffled by default now, at the start and again after every round: a server whose maps must keep the order of `mapslist.txt` needs the line `ShuffleMapList = 0`. The empty server no longer changes to a map of its own: delete the lines `WelcomeMaps` and `WelcomeAfterMinutes` when your `settings.ini` has them. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 

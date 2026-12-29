@@ -550,6 +550,22 @@ begin
   Result := True;
 end;
 
+{ right at a spawn point his game may pick for the team }
+function TZSEngine.ClimbAtSpawn(Team: LongInt; X, Y: Single): Boolean;
+const
+  AROUND = 60;
+var
+  k: LongInt;
+begin
+  Result := False;
+  if (FGeo = nil) or not FGeo.Loaded then
+    Exit;
+  for k := 0 to FGeo.SpawnCount - 1 do
+    if ((FGeo.SpawnStyle(k) = Team) or (FGeo.SpawnStyle(k) = 0)) and (Abs(X - FGeo.SpawnX(k)) <= AROUND) and
+       (Abs(Y - FGeo.SpawnY(k)) <= AROUND) then
+      Exit(True);
+end;
+
 { a SAVE run goes on after R or a death only when there is a save to go back to }
 function ClimbGoesOn(const R: TClimbRun): Boolean;
 begin
@@ -835,6 +851,11 @@ begin
         end;
         RefreshHud(S, True);
       end;
+    CL_JUMPED:
+      { he left the map and stands at a start his own game picked (anywhere else it was a late packet). His respawn
+        takes him to his place, and its spawn ends the run or lets it go on from the save (ClimbOnSpawn) }
+      if ClimbAtSpawn(Live[S].Team, E.F[0], E.F[1]) then
+        ClimbRespawnNow(S);
     CL_FULLRESET:
       if FClimb[S].Chosen = CLIMB_SAVE then
       begin
@@ -1126,74 +1147,6 @@ begin
     Exit;
   end;
   ClimbChangeMap(Next);
-end;
-
-{ [Climb] WelcomeMaps, at the start and at a reload of the settings: a name without its file is left out }
-procedure TZSEngine.ClimbReadWelcomeMaps;
-var
-  Names: TStringArray;
-  k: LongInt;
-begin
-  FWelcomeMaps := nil;
-  if not Cfg.ClimbEnabled then
-    Exit;
-  Names := SplitWords(StringReplace(Cfg.ClimbWelcomeMaps, ',', ' ', [rfReplaceAll]));
-  for k := 0 to High(Names) do
-    if FileExists(MapVoteFolder + PathDelim + Names[k] + '.pms') then
-    begin
-      SetLength(FWelcomeMaps, Length(FWelcomeMaps) + 1);
-      FWelcomeMaps[High(FWelcomeMaps)] := Names[k];
-    end
-    else
-      WriteServer(Format('[ZitroStats] [Climb] WelcomeMaps: %s.pms is not in the maps folder, the name is left out.',
-        [Names[k]]));
-end;
-
-{ once a second: an empty server waits on an easy map ([Climb] WelcomeMaps). The time without players goes on over a
-  map change: when a map nobody played on ends, the next welcome map comes at once. }
-procedure TZSEngine.ClimbWelcomeSecond;
-var
-  Pool: TStringArray;
-  k, n: LongInt;
-begin
-  if HumansPlaying > 0 then
-  begin
-    MV.CurPlayed := True;
-    FEmptySince := 0;
-    FWelcomeWait := 0;
-    FWelcomeHold := False;
-    Exit;
-  end;
-  if FEmptySince = 0 then
-    FEmptySince := Max(1, VisitNow);
-  if (FWelcomeMaps = nil) or (Cfg.ClimbWelcomeMinutes = 0) or not Match.Active then
-    Exit;
-  for k := 0 to High(FWelcomeMaps) do
-    if SameText(FWelcomeMaps[k], Match.MapName) then
-    begin
-      FWelcomeWait := 0;
-      Exit;
-    end;
-  if FWelcomeHold or MV.Active or (MV.ChangeTarget <> '') or (GameTick < MV.ChangingUntil) or
-     (FClimbAdvanceTick <> 0) or (VisitNow - FEmptySince < Int64(Cfg.ClimbWelcomeMinutes) * 60 * TICKS_PER_SECOND) or
-     (VisitNow - FJoinedAt < 60 * TICKS_PER_SECOND) or (VisitNow < FWelcomeWait) then
-    Exit;
-  Pool := nil;
-  SetLength(Pool, Length(FWelcomeMaps));
-  n := 0;
-  for k := 0 to High(FWelcomeMaps) do
-    if not SameText(FWelcomeMaps[k], FWelcomeLast) then
-    begin
-      Pool[n] := FWelcomeMaps[k];
-      Inc(n);
-    end;
-  { no other one: the same again }
-  if n > 0 then
-    FWelcomeLast := Pool[RandomIndex(n)];
-  { until this one runs, no other try for as long }
-  FWelcomeWait := VisitNow + Int64(Cfg.ClimbWelcomeMinutes) * 60 * TICKS_PER_SECOND;
-  WriteServer(Format('[ZitroStats] climb: nobody plays, the map changes to %s (WelcomeMaps).', [FWelcomeLast]));
-  ClimbChangeMap(FWelcomeLast);
 end;
 
 function TZSEngine.ClimbAccountName(AccountId: LongInt): AnsiString;

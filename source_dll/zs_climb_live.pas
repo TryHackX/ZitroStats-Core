@@ -55,6 +55,9 @@ type
     ArmX, ArmY: Single;
     ArmSet: Boolean;
     LastX, LastY: Single;
+    { where he was a tick ago while he played, whatever his run did }
+    Seen: Boolean;
+    SeenX, SeenY: Single;
     StandX, StandY: Single;
     Rested: Boolean;
     FallTick, Fall: LongInt;
@@ -150,6 +153,8 @@ const
   REST_SPEED = 0.01;
   { further than any soldier moves in a tick (11 pixels a side): he was put there }
   START_JUMP_PIXELS = 40;
+  { so far at once in the middle of a run it is a respawn his own game made, or seconds without a packet (CL_JUMPED) }
+  AWAY_JUMP_PIXELS = 250;
   { for so many ticks the packets the player's game sent before it heard of his respawn may come in: they
     put him back where he was }
   LATE_TICKS = 30;
@@ -664,6 +669,7 @@ begin
     EndRun(P^, Tick);
     P^.State := ST_IDLE;
     P^.LastAlive := False;
+    P^.Seen := False;
     P^.LastKeys := Keys;
     if P^.RLatched then
     begin
@@ -684,6 +690,14 @@ begin
     P^.HasSpawn := False;
   end;
   P^.LastAlive := True;
+  { he left the map, and his own game put him at a start before the server saw it: the engine knows the starts }
+  if P^.Seen and (Mark = 0) and (Tick - P^.ResetTick > LATE_TICKS) and
+     (not P^.HasSpawn or (Tick - P^.SpawnTick > LATE_TICKS)) and
+     (Sqr(S.X - P^.SeenX) + Sqr(S.Y - P^.SeenY) > Sqr(AWAY_JUMP_PIXELS)) then
+    Send(CL_JUMPED, Slot, Tick, 0, S.X, S.Y);
+  P^.Seen := True;
+  P^.SeenX := S.X;
+  P^.SeenY := S.Y;
   { R let go long enough after a reset: the next press counts (the empty keys of a respawn are no
     letting go) }
   if (Keys and MK_RELOAD = 0) and (Tick - P^.ResetTick >= R_DEAF_TICKS) then
@@ -771,6 +785,7 @@ begin
   L[Slot].SpawnX := X;
   L[Slot].SpawnY := Y;
   L[Slot].SpawnTick := Tick;
+  L[Slot].Seen := False;
   L[Slot].LastAlive := True;
   L[Slot].GroundTicks := 0;
   L[Slot].SpawnMark := True;
@@ -811,6 +826,7 @@ begin
   L[Slot].ResetTick := -RESET_GAP_TICKS;
   L[Slot].SpawnMark := False;
   L[Slot].HasSpawn := False;
+  L[Slot].Seen := False;
   L[Slot].InZones := 0;
   L[Slot].RunEnd := 0;
   L[Slot].SaveRun := False;

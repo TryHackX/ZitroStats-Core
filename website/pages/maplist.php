@@ -301,7 +301,7 @@ function rotation_admin(bool $submissions=false): void
     $target=['p'=>'admin','a'=>$submissions?'submissions':'maplist','s'=>$sid];
     $job=get_str('job',32);
     if ($submissions && get_str('removed',32)!=='') { rotation_removed_send($dir,get_str('removed',32)); return; }
-    // what became of the request just sent: asked again and again by the page itself (assets/app.js)
+    // what became of the request just sent: asked again and again by the page itself (assets/panel.js)
     $state=$dir && $job!=='' ? rotation_job_state($dir,$job) : ['status'=>'gone'];
     if ($job!=='' && $_SERVER['REQUEST_METHOD']==='GET' && rotation_wants_json()) {
         rotation_json(['status'=>$state['status'],'message'=>map_check_error_text((string)($state['message']??'')),'text'=>rotation_job_text($state)]);

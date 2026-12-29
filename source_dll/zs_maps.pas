@@ -132,6 +132,7 @@ type
     List: TStringArray;
     ListOrder: TIntArray;          { the indexes sorted by name, for FindInList }
     ListCurrent: LongInt;          { Game.MapsList.CurrentMapId }
+    RoundSerial: LongInt;          { the map (FMapSerial) on which the list was shuffled for its next round }
     ListKnown: Boolean;
     ListReason: LongInt;
     ListTick: LongInt;
@@ -168,7 +169,6 @@ type
     MapStartTick: LongInt;         { the last real map change }
     CurMap: AnsiString;
     PrevMap: AnsiString;           { the map played before CurMap }
-    CurPlayed: Boolean;            { [Climb]: somebody was in a team on CurMap }
     KickVoteUntil: LongInt;        { Soldat's kick vote may run until this tick }
     Starters: array of TMapVoteStarter;
     { !resflag: the flags of the map (bit 0 Alpha's, bit 1 Bravo's), as main.pas reports them with

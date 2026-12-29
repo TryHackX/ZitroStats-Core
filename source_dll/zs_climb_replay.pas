@@ -204,6 +204,45 @@ begin
   Result := Copy(E.Tape, E.I[2], E.I[3]);
 end;
 
+{ A jump that brought him nothing, close to a respawn: back to its place, once more to where he was before it (a packet
+  his own game sent before it heard of it), or to a start - his own game puts whoever leaves the map there, until the
+  server has respawned him. }
+function UndoneStep(const F: TTapeFrameArray; K: LongInt; Geo: TGeoMap): Boolean;
+const
+  SOON = 30;
+  AROUND = 48;
+var
+  J, S: LongInt;
+
+  function At(X, Y: Single): Boolean;
+  begin
+    Result := (Abs(F[K].X - X) <= AROUND) and (Abs(F[K].Y - Y) <= AROUND);
+  end;
+
+begin
+  Result := False;
+  { the respawn before it; the first frame of the tape is none (OpeningCorrection) }
+  S := K - 1;
+  while (S > 0) and (F[S].State and TF_SPAWN = 0) and (F[K].Tick - F[S].Tick <= SOON) do
+    Dec(S);
+  if (S > 0) and ((F[S].State and TF_SPAWN = 0) or (F[K].Tick - F[S].Tick > SOON)) then
+    S := 0;
+  if (S > 0) and (At(F[S].X, F[S].Y) or At(F[S - 1].X, F[S - 1].Y)) then
+    Exit(True);
+  { or the one after it }
+  J := K + 1;
+  while (S = 0) and (J <= High(F)) and (F[J].Tick - F[K].Tick <= SOON) do
+  begin
+    if F[J].State and TF_SPAWN <> 0 then
+      S := J;
+    Inc(J);
+  end;
+  if (S > 0) and Assigned(Geo) and Geo.Loaded then
+    for J := 0 to Geo.SpawnCount - 1 do
+      if (Geo.SpawnStyle(J) in [0..4]) and At(Geo.SpawnX(J), Geo.SpawnY(J)) then
+        Exit(True);
+end;
+
 function TapeMaxStep(const F: TTapeFrameArray; Geo: TGeoMap; const Skip: TTapeSkip): Single;
 var
   k: LongInt;
@@ -215,7 +254,7 @@ begin
        not OpeningCorrection(F,k,Geo) then
     begin
       D := Sqrt(Sqr(F[k].X - F[k - 1].X) + Sqr(F[k].Y - F[k - 1].Y));
-      if D > Result then
+      if (D > Result) and ((D <= 40) or not UndoneStep(F, k, Geo)) then
         Result := D;
     end;
 end;

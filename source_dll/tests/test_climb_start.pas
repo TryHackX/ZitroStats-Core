@@ -55,7 +55,8 @@ var
   ClimbOwnX, ClimbOwnY: array[1..32] of Single;
   PlaceUntil, PlaceNext, PlaceMoves: array[1..32] of Integer;
   PlaceX, PlaceY: array[1..32] of Single;
-  PlaceSeen, PlaceAstray: array[1..32] of Boolean;
+  PlaceSeen, PlaceAstray, FollowSpawn: array[1..32] of Boolean;
+  FollowAny: Boolean;
 
 procedure ClimbRespawn(Player: TActivePlayer; Flags: Integer); forward;
 
@@ -105,6 +106,23 @@ begin
       Result.X := ClimbStartX[T];
       Result.Y := ClimbStartY[T];
     end;
+end;
+
+procedure FollowRespawns();
+var
+  k, i: Integer;
+begin
+  FollowAny := False;
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if FollowSpawn[i] then
+    begin
+      FollowSpawn[i] := False;
+      if Players[i].Active and Players[i].Alive then
+        ClimbRespawn(Players[i], 0);
+    end;
+  end;
 end;
 
 procedure PausePlace(ID, Tick: Integer);
@@ -199,6 +217,9 @@ var
   { a respawn that comes while the map is loading: does his game keep it }
   KeepsRespawn: Boolean;
   Loading: Boolean;
+  { the ticks in which he falls out of the map, in his game and on the server; does main.pas follow the respawn }
+  GameFalls, ServerFalls: Integer;
+  Follows: Boolean;
   LoadedAt, StandsSince, Respawns, TakenBack: Integer;
   CX, CY: Single;
   ToGame, ToServer: TPackets;
@@ -350,6 +371,8 @@ begin
         CX := Q[k].X;
         CY := Q[k].Y;
         StandsSince := Game.TickCount;
+        { he is somewhere else: he does not fall any more }
+        GameFalls := 0;
       end;
     if not Loading then
     begin
@@ -358,7 +381,25 @@ begin
       if Odd(Game.TickCount) then
         Send(ToServer, 3, CX, CY);
     end;
+    { he left the map: his game puts him at a start by itself; the server gives him his place, which his game does not
+      hear of, and HandleRespawn asks for one more }
+    if Game.TickCount = GameFalls then
+    begin
+      V := AnyStart;
+      CX := V.X;
+      CY := V.Y;
+    end;
+    if Game.TickCount = ServerFalls then
+    begin
+      V := HandleClimbBeforeRespawn(Players[P]);
+      Players[P].X := V.X;
+      Players[P].Y := V.Y;
+      FollowSpawn[P] := Follows;
+      FollowAny := Follows;
+    end;
     { HandleClock of main.pas }
+    if FollowAny then
+      FollowRespawns();
     if (Game.TickCount <= PlaceEnd) and (Game.TickCount mod PLACE_EVERY = 0) then
       if (ClimbFlags and CF_FIXED_START) <> 0 then KeepAtStart(Game.TickCount);
   end;
@@ -440,6 +481,10 @@ begin
     Pos('    if (Tick <= PlaceEnd) and (Tick mod PLACE_EVERY = 0) then'#10 +
     '      if (ClimbFlags and CF_FIXED_START) <> 0 then KeepAtStart(Tick);'#10, Code) > 0);
   Code := Copy(MainPas, Pos('procedure HandleAfterMapChange(', MainPas), MaxInt);
+  Check('main.pas follows a respawn of the server on the next tick',
+    Pos('      ClimbResets(Resets);'#10'    if FollowAny then'#10'      FollowRespawns();'#10, MainPas) > 0);
+  Check('... but none of R, of a change of the team, or without a place for him',
+    Pos('  if ClimbHandler[ID] and not Resurrect[ID] and (JoinTick[ID] <> RespawnTick[ID]) then'#10, MainPas) > 0);
   Check('... from a map change on', Pos('      WatchStart(i, MapChangeTick, PLACE_TICKS_MAP);'#10 +
     '      PausePlace(i, MapChangeTick);'#10, Code) > 0);
   Check('a script that is loaded in the middle of a map keeps the saves', Pos('  ClimbStartMap := Game.CurrentMap;'#10 +
@@ -454,7 +499,7 @@ end;
 
 procedure TestStands;
 var
-  n, Bad, Often, Wrong, BadSaved: Integer;
+  n, k, Bad, Often, Wrong, BadSaved: Integer;
   V: TVector;
 begin
   { whatever the delay (to 800 ms there and back) and the time his game takes, and whichever start it picks }
@@ -534,6 +579,33 @@ begin
   Respawns := 0;
   Ticks(12);
   Check('SAVE: a save on the new map ends the looking', (Respawns = 0) and (PlaceUntil[P] = 0));
+
+  { SAVE: he falls out of the map. His game puts him at a start first or last, whatever the delay (to 800 ms) }
+  for k := 0 to 1 do
+  begin
+    Bad := 0;
+    Follows := k = 0;
+    for n := 0 to 999 do
+    begin
+      Fresh(n mod 25, 10);
+      SetMap('fall', [2000, 2600, 900]);
+      ReadClimbStarts();
+      ClimbOwnOn[P] := True;
+      ClimbOwnX[P] := 5000;
+      ClimbOwnY[P] := 30;
+      GameFalls := Game.TickCount + 10;
+      ServerFalls := GameFalls + (n div 25) mod 32 - 6;
+      Ticks(150);
+      if (Players[P].X <> 5000) or (Players[P].Y <> 30) then
+        Inc(Bad);
+    end;
+    GameFalls := 0;
+    ServerFalls := 0;
+    if Follows then
+      Check(Format('SAVE: out of the map, back at the save (%d are not)', [Bad]), Bad = 0)
+    else
+      Check(Format('... which the server alone does not manage (%d of 1000 stand at a start)', [Bad]), Bad > 900);
+  end;
 
   { without a start of ours the server's pick stays }
   Fresh(3, 10);

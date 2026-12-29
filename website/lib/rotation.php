@@ -198,7 +198,7 @@ function rotation_job_text(array $state): string
     };
 }
 
-// The note over a page of the admin about the request it has just sent; while the answer is out, assets/app.js asks for
+// The note over a page of the admin about the request it has just sent; while the answer is out, assets/panel.js asks for
 // it with the link.
 function rotation_job_note(array $state,string $href): string
 {

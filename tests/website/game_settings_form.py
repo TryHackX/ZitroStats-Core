@@ -1,5 +1,5 @@
 """Panel -> Game settings in a browser: "Restore the default" would win over the value of its field, so a value that is
-changed after it takes the tick away (assets/app.js); a tick set after the value stays.
+changed after it takes the tick away (assets/panel.js); a tick set after the value stays.
 
     python tests/website/game_settings_form.py      (needs Playwright with Chromium and PHP, else it is skipped; ZS_PHP
                                                      names another PHP)"""
@@ -15,7 +15,7 @@ except ImportError:
     sync_playwright = None
 
 HERE = Path(__file__).resolve().parent
-APP = (HERE.parents[1] / 'website/assets/app.js').read_text('utf-8')
+APP = ''.join((HERE.parents[1] / 'website/assets' / name).read_text('utf-8') for name in ('app.js', 'panel.js'))
 PHP = os.environ.get('ZS_PHP') or shutil.which('php')
 
 

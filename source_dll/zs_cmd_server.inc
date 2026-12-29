@@ -15,7 +15,9 @@ end;
 { whole minutes and hours gone by: 59.6 minutes are "59m ago", not "60m ago" }
 function AgoText(Days: Double): AnsiString;
 begin
-  if Days < 1 / 24 then
+  if Days < 0 then
+    Result := 'online'
+  else if Days < 1 / 24 then
     Result := Format('%dm ago', [Max(1, Trunc(Days * 1440))])
   else if Days < 1 then
     Result := Format('%dh ago', [Trunc(Days * 24)])
@@ -253,7 +255,10 @@ begin
     if P^.LastPlayedTime > 0 then
     begin
       Delta := NowT - P^.LastPlayedTime;
-      if P^.LastPlayedTime >= TodayStart then
+      { it is the time they came: who still plays is here now, whenever that was }
+      if SlotOfIndex(E, k) > 0 then
+        Delta := -1;
+      if (Delta < 0) or (P^.LastPlayedTime >= TodayStart) then
         Inc(Today);
       if Delta < 7 then Inc(D7);
       if Delta < 14 then Inc(D14);

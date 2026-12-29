@@ -666,6 +666,13 @@ begin
     Seen('1|3|/register pw* pw*') and Seen('1|2|Steam signs you in') and not Seen('/forgotpass'));
   Check('DM gives a clear response to climb-only commands', Seen('This command needs Climb.'));
 
+  { who plays now is here now, however long ago they came }
+  Console.Clear;
+  Run('/server');
+  Check('the players of now processed', WaitProcessed);
+  DrainActions;
+  Check('!server: who plays now is "(online)", not the time they came', Seen('(online)'));
+
   { the longest names, last seen long ago: "Recent Visitors" still fits the line }
   Console.Clear;
   EnterCriticalSection(Engine.StateLock);
@@ -676,6 +683,9 @@ begin
         Engine.DB.Profiles[M]^.ActiveName := Format('Longest_Name_Of_All_%.4d', [M]);
         Engine.DB.Profiles[M]^.LastPlayedTime := Now - 1234.5;
       end;
+    { and nobody of them plays any more }
+    for M := 1 to MAX_PLAYERS do
+      Engine.Live[M].Human := False;
   finally
     LeaveCriticalSection(Engine.StateLock);
   end;

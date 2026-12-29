@@ -72,7 +72,7 @@ begin
       'Longest Life: ' + FormatDurationShort(R^.LongestLife)], COLS3, WHITE);
   if R^.LongestKill > 0 then
     Row(E, Slot, ['Longest: ' + FloatStr(R^.LongestKill, 1) + 'm', 'Barrett: ' + FloatStr(R^.LongestBarrett, 1) + 'm',
-      'Avg Dist: ' + FloatStr(SafeDivD(R^.KillDistSum, R^.KillDistCount), 1) + 'm'], COLS3, WHITE);
+      'Avg Dist: ' + AvgMetersText(R^.KillDistSum, R^.KillDistCount)], COLS3, WHITE);
   Row(E, Slot, ['Accuracy: ' + Pct(R^.Hits, Shots), Format('Hits: %s/%s', [Num(R^.Hits), Num(Shots)]),
     Format('Headshots: %s (%s)%s', [Num(R^.HitsHead), Pct(R^.HitsHead, R^.Hits),
       ZoneEst(R^.HitsUnknown, R^.HitsHead, R^.HitsBody, R^.HitsLegs)])], COLS3, WHITE);
@@ -236,7 +236,7 @@ begin
   else
     Top := '-';
   Row(E, Slot, ['Longest Kill: ' + Top, 'Longest Barrett: ' + FloatStr(R^.LongestBarrett, 1) + 'm',
-    'Avg Kill Dist: ' + FloatStr(SafeDivD(R^.KillDistSum, R^.KillDistCount), 1) + 'm'], COLS3, WHITE);
+    'Avg Kill Dist: ' + AvgMetersText(R^.KillDistSum, R^.KillDistCount)], COLS3, WHITE);
   { [Bridges]: the hits and kills measured from where and when their bullet was made }
   if R^.HitDistCount + R^.KillAirCount > 0 then
   begin
@@ -256,7 +256,7 @@ begin
     Out(E, Slot, Top, WHITE);
 
   Section(E, Slot, 'Timing, Movement & Positioning', LINE_W);
-  Row(E, Slot, ['Avg TTK: ' + FloatStr(SafeDivD(R^.TTKSumTicks, R^.TTKCount) / TICKS_PER_SECOND, 2) + 's',
+  Row(E, Slot, ['Avg TTK: ' + BoolToStr(R^.TTKCount > 0, FloatStr(SafeDivD(R^.TTKSumTicks, R^.TTKCount) / TICKS_PER_SECOND, 2) + 's', '-'),
     'Best TTK: ' + BoolToStr(R^.BestTTKTicks > 0, FloatStr(R^.BestTTKTicks / TICKS_PER_SECOND, 2) + 's', '-'),
     'Longest Life: ' + FormatDurationShort(R^.LongestLife)], COLS3, WHITE);
   { every life: those that ended, whoever ended them, and the one going on }
@@ -383,11 +383,10 @@ begin
     Top := Format('Cluster hits: %s/%s', [Num(Cluster.Hits), Num(Cluster.Shots)])
   else
     Top := 'Self Nades: ' + Num(R^.NadeSelfHits);
-  Row(E, Slot, ['Nades Thrown: ' + Num(Frag.Shots), Format('Nade Hits: %s (%s)', [Num(Frag.Hits),
-    Pct(Frag.Hits, Frag.Shots)]), Top], COLS3, WHITE);
-  { hits/shots, the way Hits of !mapplayerstats reads }
-  Row(E, Slot, [Format('M79 hits: %s/%s (%s)', [Num(M79.Hits), Num(M79.Shots), Pct(M79.Hits, M79.Shots)]),
-    Format('LAW hits: %s/%s (%s)', [Num(Law.Hits), Num(Law.Shots), Pct(Law.Hits, Law.Shots)]),
+  Row(E, Slot, ['Nades Thrown: ' + Num(Frag.Shots), 'Nade Hits: ' + Num(Frag.Hits), Top], COLS3, WHITE);
+  { no percentage: one blast may hurt several players }
+  Row(E, Slot, [Format('M79 hits: %s/%s', [Num(M79.Hits), Num(M79.Shots)]),
+    Format('LAW hits: %s/%s', [Num(Law.Hits), Num(Law.Shots)]),
     'Fist Hurts: ' + Num(Fists.Hits)], COLS3, WHITE);
   if (Saw.Hits > 0) or (Saw.TimeUsed > 0) or (Flamer.Hits > 0) or (M2.Hits > 0) then
     Row(E, Slot, [Format('Saw: %s, %s hits', [FormatDurationShort(Saw.TimeUsed), Num(Saw.Hits)]),
@@ -400,7 +399,7 @@ begin
   begin
     Section(E, Slot, 'Teamplay & Friendly Incidents', LINE_W);
     Row(E, Slot, ['Teamkills: ' + Num(R^.Teamkills), 'Deaths by Team: ' + Num(R^.TeamkillDeaths),
-      'TK Ratio: ' + FloatStr(SafeDivD(R^.Teamkills, R^.TeamkillDeaths), 2)], COLS3, WHITE);
+      'TK Ratio: ' + RatioOrDash(R^.Teamkills, R^.TeamkillDeaths, 2)], COLS3, WHITE);
     Row(E, Slot, ['Friendly Hits: ' + Num(R^.FriendlyHits), 'Hit by Team: ' + Num(R^.HitsByFriendly),
       'Self Hits: ' + Num(R^.SelfHits)], COLS3, WHITE);
     if R^.FriendlyHitsHead + R^.FriendlyHitsBody + R^.FriendlyHitsLegs > 0 then

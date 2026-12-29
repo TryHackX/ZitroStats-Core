@@ -147,7 +147,7 @@ end;
 procedure FightReport(E: TZSEngine; Slot: LongInt; const R: TLfRecord; N, Have: LongInt);
 var
   Foes: TLfFoes;
-  nFoes, k, First, Lost, Won, WonAfter, Assists, AssistsAfter: LongInt;
+  nFoes, k, First, Lost, LostAfter, Won, WonAfter, Assists, AssistsAfter: LongInt;
   Lethal: ^TLfEvent;
   Total: Double;
   S, Name, Role: AnsiString;
@@ -309,13 +309,19 @@ begin
   Lost := 0;
   Won := 0;
   WonAfter := 0;
+  LostAfter := 0;
   Assists := 0;
   AssistsAfter := 0;
   for k := 0 to R.Count - 1 do
     if R.Events[k].Kind = LFE_NOTE then
     begin
       if (R.Events[k].Points < 0) and (R.Events[k].Tick >= R.DeathTick) then
-        Inc(Lost, -R.Events[k].Points)
+      begin
+        if LfDeathCost(R.Events[k].Text) then
+          Inc(Lost, -R.Events[k].Points)
+        else
+          Inc(LostAfter, -R.Events[k].Points);
+      end
       else if R.Events[k].Points > 0 then
       begin
         Inc(Won, R.Events[k].Points);
@@ -343,6 +349,9 @@ begin
       if WonAfter > 0 then
         S := S + ' (+' + Num(WonAfter) + ' after it)';
     end;
+    { a flag the enemy brought home, a teamkill of a grenade still in the air }
+    if LostAfter > 0 then
+      S := S + ', -' + Num(LostAfter) + ' for something else after it';
     if Assists > 0 then
     begin
       S := S + '; assists: ' + Num(Assists);

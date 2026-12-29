@@ -72,7 +72,7 @@ ScriptCore refuses to load a script whose declaration names an export the librar
 | `ZS_API_Top_Player_Copy(Rank, Buf, Size): Integer` | For another library on a thread of its own, not for scripts (it waits for the statistics): name, tab and SteamID of the account at this ranking position, copied into `Buf` (`Size` bytes with the closing zero); the result is the length, 0 = nobody. AntiFake uses it for `/visitsi <position>` and the other `i` forms |
 | `ZS_API_Top_Player_Copy2(Rank, Buf, Size): Integer` | API 17 (ZitroStats 5.7). The same as `ZS_API_Top_Player_Copy` with the computer of the account as well: name, tab, SteamID, tab, HWID. For another library on a thread of its own, not for scripts; AntiFake can find an account without Steam by its computer instead of by a name (see [For other libraries](#for-other-libraries-zs_api_top_player_copy2)) |
 | `ZS_API_Get_Server_Peak(): Integer` | Highest number of players online at the same time |
-| `ZS_Get_Version(): PChar` | 7.7.0: the release of the library, for example `7.22.0`. `main.pas` declares it with `delayload` and compares it with its own release at the start: a library of another release (the same API, other features and settings) is told in the console. A library before 7.7.0 has no such export |
+| `ZS_Get_Version(): PChar` | 7.7.0: the release of the library, for example `7.23.0`. `main.pas` declares it with `delayload` and compares it with its own release at the start: a library of another release (the same API, other features and settings) is told in the console. A library before 7.7.0 has no such export |
 
 When there is no value, numeric functions return `0` and text functions return an empty string. That happens:
 

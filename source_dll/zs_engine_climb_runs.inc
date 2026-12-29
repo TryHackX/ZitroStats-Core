@@ -1086,7 +1086,6 @@ begin
   { the change of map planned after a PURE finish: not during a pause (its time moves on with the pause, ShiftTicks) }
   if (FClimbAdvanceTick > 0) and (GameTick >= FClimbAdvanceTick) then
     ClimbAdvanceNow;
-  ClimbWelcomeSecond;
   ClimbReplaySecond;
   ClimbGhostSecond;
   { a run that went on AttemptMinSeconds is an attempt (or is, once the player has a token again) }

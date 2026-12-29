@@ -223,7 +223,7 @@ external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.d
 const
   ZS_API_VERSION = 30;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.22.0';
+  ZS_SCRIPT_VERSION = '7.23.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -525,6 +525,9 @@ var
   WatchRequest: array[1..32] of Integer;
   { the tick of a player's last respawn: a selfkill in that tick is the server refusing it }
   RespawnTick: array[1..32] of Integer;
+  { a respawn the server made by itself gets one more on the next tick (FollowRespawns); FollowAny = somebody waits }
+  FollowSpawn: array[1..32] of Boolean;
+  FollowAny: Boolean;
   { the last tick a player died for real; survival gives the round away only then }
   LastRealDeath: Integer;
   { a map change the server announced but has not carried out yet }
@@ -1673,6 +1676,26 @@ begin
   GuardBusy := False;
 end;
 
+{ The server puts a player back after a death, and at once when he or his body leaves the map. His own game does the
+  second by itself too, at a start it picks, and the place it tells of wins: he stood at the start and not at his save
+  (seen with a real client). His game goes along with the respawn of R, so that one follows each of them. }
+procedure FollowRespawns();
+var
+  k, i: Integer;
+begin
+  FollowAny := False;
+  for k := 1 to HumanCount do
+  begin
+    i := HumanList[k];
+    if FollowSpawn[i] then
+    begin
+      FollowSpawn[i] := False;
+      if Players[i].Active and Players[i].Alive then
+        ClimbRespawn(Players[i], 0);
+    end;
+  end;
+end;
+
 
 { FixedStart, for a while after a map change and after joining: the player's own game has the new map later than the
   server and then puts him at a start of its choice, and a joining player stands at one the server picked. Whoever is
@@ -2753,6 +2776,8 @@ begin
     Resets := ZS_Climb_Tick(Tick);
     if Resets <> 0 then
       ClimbResets(Resets);
+    if FollowAny then
+      FollowRespawns();
     { the tunnels and launch pads of the map (after R: a reset of this tick wins) }
     Resets := ZS_Tele_Tick(Tick);
     if Resets <> 0 then
@@ -3066,6 +3091,12 @@ begin
         Bound[ID] := True;
   if not HumanSlot[ID] then
     Exit;
+  { where the climb has a place for him; not R, a change of the team or a new map (HandleAfterMapChange) }
+  if ClimbHandler[ID] and not Resurrect[ID] and (JoinTick[ID] <> RespawnTick[ID]) then
+  begin
+    FollowSpawn[ID] := True;
+    FollowAny := True;
+  end;
   LastWeapon[ID] := -1;
   { the health is full now; kits count from the next tick on, when TrackPlayer has read it }
   LastHealth[ID] := -1;
@@ -3522,9 +3553,11 @@ begin
   if (ClimbFlags and CF_ACTIVE) <> 0 then
   begin
     if Game.CurrentMap <> ClimbStartMap then ReadClimbStarts();
+    FollowAny := False;
     for i := 1 to 32 do
     begin
       ClimbOwnOn[i] := False;
+      FollowSpawn[i] := False;
       WatchStart(i, MapChangeTick, PLACE_TICKS_MAP);
       PausePlace(i, MapChangeTick);
     end;
@@ -3708,9 +3741,11 @@ begin
   ClimbStartMap := Game.CurrentMap;
   ClimbTeamKnown := False;
   PlaceEnd := 0;
+  FollowAny := False;
   for i := 1 to 32 do
   begin
     ClimbOwnOn[i] := False;
+    FollowSpawn[i] := False;
     ClimbHandler[i] := False;
     PlaceUntil[i] := 0;
     PlaceNext[i] := 0;

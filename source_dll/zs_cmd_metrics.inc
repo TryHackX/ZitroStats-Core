@@ -419,15 +419,6 @@ begin
   end;
 end;
 
-{ A / B with Decimals, '-' when there is nothing to divide by: a ratio of nothing is no 0 }
-function RatioOrDash(A, B: Double; Decimals: LongInt): AnsiString;
-begin
-  if Abs(B) < 1e-9 then
-    Result := '-'
-  else
-    Result := FloatStr(A / B, Decimals);
-end;
-
 { A as a share of B, '-' when B is nothing }
 function ShareOrDash(A, B: Double): AnsiString;
 begin

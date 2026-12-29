@@ -10,7 +10,7 @@ require_once __DIR__ . '/admin_servers.php';
 require_once __DIR__ . '/admin_security.php';
 
 // the pages of AntiFake (pages/antifake.php)
-const AF_ADMIN_PAGES = ['af', 'afplayers', 'afaccount', 'afmulti', 'afactivity', 'afsettings', 'afsystem'];
+const AF_ADMIN_PAGES = ['af', 'afplayers', 'afaccount', 'afpair', 'afmulti', 'afactivity', 'afsettings', 'afsystem'];
 
 function page_login(): void
 {

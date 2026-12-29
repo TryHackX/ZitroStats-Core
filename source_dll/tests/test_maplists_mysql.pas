@@ -297,6 +297,16 @@ begin
   C.Exec('UPDATE zs_web_lists SET state = ''hidden'' WHERE id = 27');
   C.Exec('UPDATE zs_web_lists SET state = ''ok'' WHERE id = 22');
   Check('swapped back: the fingerprint as before', ListsPrint(5) = Print);
+  { an admin makes a list the server's own (the column comes with the website's 7.20.0; updated stays) }
+  C.Exec('ALTER TABLE zs_web_lists ADD COLUMN official TINYINT UNSIGNED NOT NULL DEFAULT 0');
+  Console('/zs_reload');
+  Settle;
+  C.Exec('UPDATE zs_web_lists SET official = 1 WHERE id = 21');
+  Console('/zs_reload');
+  Settle;
+  Check('a list of the server itself: the server is its author, not who made it',
+    WaitLists(1, '22:Z' + #$F3 + 'lw:B' + #$F3 + ':7:x_map|21:Jumps 2:the server:2:b_map,a_map,c_map', 30));
+  C.Exec('UPDATE zs_web_lists SET official = 0 WHERE id = 21');
   Console('/zs_reload');
   Settle;
   Check('swapped back: read as before',

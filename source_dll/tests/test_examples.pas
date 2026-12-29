@@ -99,7 +99,6 @@ begin
       One.Add(Copy(S, 2, MaxInt));
       One.SaveToFile(Tmp);
       LoadConfigFile(Tmp, C, W);
-      Same(C.ClimbWelcomeMaps, Built.ClimbWelcomeMaps);
       Same(C.ClimbSaveKey, Built.ClimbSaveKey);
       Same(C.ClimbTeleKey, Built.ClimbTeleKey);
       Same(C.ClimbReplayPath, Built.ClimbReplayPath);
@@ -112,7 +111,7 @@ begin
     for k := 0 to W.Count - 1 do
       WriteLn('       ', W[k]);
     Check(Format('settings.example.ini shows %d settings with the values built in, no warning%s', [n,
-      BoolToStr(Off <> '', ', not those:' + Off, '')]), (n >= 92) and (Off = '') and (W.Count = 0));
+      BoolToStr(Off <> '', ', not those:' + Off, '')]), (n >= 90) and (Off = '') and (W.Count = 0));
   finally
     DeleteFile(Tmp);
     W.Free;

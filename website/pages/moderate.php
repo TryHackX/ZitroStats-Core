@@ -66,7 +66,7 @@ function page_moderate(): void
 }
 
 // the tabs as the panel's menu (lib/menu.php admin_tabs): a column of groups at the left of the page, a list
-// under a button that names the open tab on a narrow screen (app.js); page_foot() closes the frame. A count shows
+// under a button that names the open tab on a narrow screen (panel.js); page_foot() closes the frame. A count shows
 // while it is above 0; the one of a queue waiting for a decision in the colour of a warning.
 function moderate_menu(array $tabs, array $icons, string $on): void
 {

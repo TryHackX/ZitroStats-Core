@@ -281,7 +281,10 @@ begin
   MV.ListKnown := True;
   ConfirmRotation;
   if E.I[2] <> MAPLIST_START then
+  begin
+    MapListRound;
     Exit;
+  end;
   { the script started: in the middle of a map, which no vote has to wait for; the vote of the
     script that ran before is gone with it (Soldat's vote, the vote percent it kept) }
   MV.MapStartTick := GameTick - Cfg.MapVoteBlockAfterChange * TICKS_PER_SECOND - 1;
@@ -312,6 +315,18 @@ begin
     else
       WriteServer('[ZitroStats] maps list not shuffled: ' + Line);
   end;
+end;
+
+{ [MapVote] ShuffleMapList: the last map of the list runs, so the next round of it goes in another order }
+procedure TZSEngine.MapListRound;
+var
+  Info: AnsiString;
+begin
+  if not Cfg.MapVoteShuffle or (MV.ListCurrent < 0) or (MV.ListCurrent <> High(MV.List)) or (MV.RoundSerial = FMapSerial) then
+    Exit;
+  MV.RoundSerial := FMapSerial;
+  if MapListShuffle(Info) then
+    WriteServer('[ZitroStats] maps list shuffled for its next round (ShuffleMapList): ' + Info);
 end;
 
 { The maps list in a random order: the map that runs keeps its place in it, since the server goes on from
@@ -1406,14 +1421,9 @@ begin
   end;
   MV.ChangeExpect := '';
   MV.ChangeTarget := '';
-  { a script that starts sends the map it finds, the one already played: no change. With [Climb] WelcomeMaps the
-    maps an empty server went through are not what !lastmap means: the last one somebody played on stays }
+  { a script that starts sends the map it finds, the one already played: no change }
   if (MV.CurMap <> '') and not SameText(MV.CurMap, NewMap) then
-  begin
-    if MV.CurPlayed or (FWelcomeMaps = nil) or (MV.PrevMap = '') or SameText(MV.PrevMap, NewMap) then
-      MV.PrevMap := MV.CurMap;
-    MV.CurPlayed := False;
-  end;
+    MV.PrevMap := MV.CurMap;
   MV.CurMap := NewMap;
   MV.MapStartTick := GameTick;
   { a new map waits BlockAfterChangeSeconds, not the gap after the vote of the map before }

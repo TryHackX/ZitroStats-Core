@@ -942,6 +942,68 @@ function af_account_hints(int $id): array
     return ['rows' => $out, 'cut' => $cut];
 }
 
+// ---------------- who is this: a pair, who plays now ----------------
+
+// All the index and the archive say about two accounts together; null: one of them is not there. 'shared': the names, Steam
+// accounts, computers and addresses of both with the logins of each and how many accounts have the value in all; 'link': the
+// row of af_links_of() with the patterns counted now ('live') and the strip of the last 90 days, also when no rule links
+// them; 'gaps': the breaks of the archive, "from to" => whose (0 the first, 1 the second)
+function af_pair(int $a, int $b): ?array
+{
+    af_guard();
+    $accounts = [af_account($a), af_account($b)];
+    if ($a === $b || $accounts[0] === null || $accounts[1] === null) return null;
+    $shared = afq_rows('SELECT x.kind, x.value, x.logins AS logins_a, y.logins AS logins_b, '
+        . '(SELECT COUNT(DISTINCT z.account_id) FROM afx_entries z WHERE z.kind = x.kind AND z.value = x.value) AS accounts '
+        . 'FROM afx_entries x JOIN afx_entries y ON y.kind = x.kind AND y.value = x.value AND y.account_id = ? WHERE x.account_id = ? ORDER BY x.kind, x.value LIMIT 200', [$b, $a]);
+    $places = afq_rows('SELECT p.country_code, p.region, p.city, p.isp, (SELECT COUNT(DISTINCT z.account_id) FROM afx_account_places z JOIN afx_accounts s ON s.id = z.account_id '
+        . 'WHERE z.place_id = p.place_id AND s.state = 0) AS accounts FROM afx_account_places x JOIN afx_account_places y ON y.place_id = x.place_id AND y.account_id = ? '
+        . 'JOIN afx_places p ON p.place_id = x.place_id WHERE x.account_id = ? ORDER BY accounts, p.place_id LIMIT 3', [$b, $a]);
+    $arch = af_archive_on();
+    $countries = [];
+    foreach (afq_rows('SELECT DISTINCT account_id, country FROM ' . ($arch ? 'afa_visits' : 'afx_visits') . " WHERE account_id IN (?, ?) AND country <> '' ORDER BY country", [$a, $b]) as $r) {
+        $countries[(int) $r['account_id']][] = (string) $r['country'];
+    }
+    $names = [];
+    $gaps = [];
+    foreach ([$a, $b] as $i => $id) {
+        $names[$id] = array_map('strval', array_column(af_account_entries($id, AF_KIND_NAME), 'value'));
+        foreach ($arch ? af_account_gaps($id) : [] as $g) {
+            if ((int) $g['kind'] === 2) $gaps[substr((string) $g['from_day'], 0, 10) . ' ' . substr((string) $g['to_day'], 0, 10)][] = $i;
+        }
+    }
+    ksort($gaps);
+    $link = af_links_of($a)[$b] ?? null;
+    if ($link === null) {
+        $v = afq_row('SELECT verdict, decided, decided_by FROM afx_verdicts WHERE a = ? AND b = ?', [min($a, $b), max($a, $b)]);
+        $link = ['bits' => 0, 'score' => 0, 'name_sim' => af_accounts_similarity($accounts[0], $accounts[1]), 'verdict' => (int) ($v['verdict'] ?? 0),
+            'decided' => $v['decided'] ?? null, 'decided_by' => $v['decided_by'] ?? null];
+    }
+    $link = af_links_patterns($a, [$b => $link])[$b];
+    $from = (int) af_unix(substr((string) $link['live']['days_from'], 0, 10) . ' 00:00:00');
+    return ['accounts' => $accounts, 'names' => $names, 'shared' => $shared, 'places' => $places, 'countries' => $countries, 'link' => $link, 'gaps' => $gaps, 'archive' => $arch,
+        'window' => (int) round(((int) af_unix(af_today() . ' 00:00:00') - $from) / 86400) + 1];
+}
+
+// Who is on the servers now, as their samples in the database of the site say (zs_server_live), each with the accounts tied to
+// the profile (af_profile_accounts)
+function af_now_players(): array
+{
+    af_guard();
+    if (!has_table('zs_server_live')) return [];
+    $servers = registered_servers();
+    $out = [];
+    foreach (rows('SELECT server_id, data FROM zs_server_live WHERE TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP()) BETWEEN 0 AND ttl_seconds ORDER BY server_id') as $r) {
+        $sid = (int) $r['server_id'];
+        $live = isset($servers[$sid]) ? live_sample($r['data'], $sid) : null;
+        foreach ($live['players'] ?? [] as $p) {
+            $out[] = ['sid' => $sid, 'server' => (string) $servers[$sid]['name'], 'pid' => (int) $p['id'], 'name' => $p['name'],
+                'accounts' => $p['id'] > 0 ? af_profile_accounts($sid, (int) $p['id']) : []];
+        }
+    }
+    return $out;
+}
+
 // ---------------- returns, visit length, countries in groups ----------------
 
 const AF_COHORT_WEEKS = 12;         // the weeks of new accounts in the table of returns

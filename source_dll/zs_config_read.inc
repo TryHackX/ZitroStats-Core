@@ -156,8 +156,6 @@
     else if Key = 'advancedelayseconds' then C.ClimbAdvanceDelay := IntVal(D.ClimbAdvanceDelay, 0, 120)
     else if Key = 'respawnoncapture' then C.ClimbRespawnOnCap := BoolVal(C.ClimbRespawnOnCap)
     else if Key = 'advanceminmapseconds' then C.ClimbAdvanceMinMap := IntVal(D.ClimbAdvanceMinMap, 0, 7200)
-    else if Key = 'welcomemaps' then C.ClimbWelcomeMaps := Trim(SanitizeText(Val, 500))
-    else if Key = 'welcomeafterminutes' then C.ClimbWelcomeMinutes := IntVal(D.ClimbWelcomeMinutes, 0, 1440)
     else if Key = 'startradius' then C.ClimbStartRadius := IntVal(D.ClimbStartRadius, 0, 100000)
     else if Key = 'hudtimer' then
     begin

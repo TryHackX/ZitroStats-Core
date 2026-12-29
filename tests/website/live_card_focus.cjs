@@ -248,7 +248,7 @@ test('a card with other parts than before comes whole, with the words typed', as
 
 test('beside the live map a line that was taken off the website goes, the others stay', () => {
   const live = source('live-map.js');
-  const context = { document: { createElement: tag => el(tag) }, Array, Map, Set, Math, Number, Date, CustomEvent: class {}, setTimeout() {}, clearTimeout() {} };
+  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en' } }, Array, Map, Set, Math, Number, Date, CustomEvent: class {}, setTimeout() {}, clearTimeout() {} };
   vm.runInNewContext(piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
   const said = n => ({ n, t: 1000 + n, name: 'ann', text: 'line ' + n });
   // $around: the form of the moderation around the list, if any
@@ -257,17 +257,42 @@ test('beside the live map a line that was taken off the website goes, the others
     return [list, context.chatView(panel)];
   };
   const [list, show] = open(false);
+  // the day of the lines stands over them
+  const lines = () => list.children.filter(li => li.dataset.key);
   show([said(1), said(2), said(3)], 'map');
-  const last = list.children[2];
+  const last = lines()[2];
   show([said(1), said(3), { id: 7, t: 1, name: 'eve', text: 'website', site: true, web: true }], 'map');
-  assert.deepEqual(list.children.map(li => li.dataset.key), ['g1', 'g3', 'w7']);
-  assert.equal(list.children[1], last, 'the element of a line that stays is the same');
+  assert.deepEqual(lines().map(li => li.dataset.key), ['g1', 'g3', 'w7']);
+  assert.equal(lines()[1], last, 'the element of a line that stays is the same');
   assert.equal(list.querySelectorAll('button').length, 0, 'only the moderation has the buttons');
   show([], 'map');
-  assert.equal(list.children[0].textContent, 'nobody', 'the last line gone');
+  assert.deepEqual(list.children.map(li => li.textContent), ['nobody'], 'the last line gone, its day too');
   const [theirs, showThem] = open(true);
   showThem([said(4), { id: 7, t: 1, name: 'eve', text: 'website', site: true, web: true }], 'map');
   assert.deepEqual(theirs.querySelectorAll('button').map(b => [b.name, b.value, b.attributes['aria-label']]), [['line', 'g4.1004', 'Take off: ann'], ['line', 'w7', 'Take off: eve']]);
+});
+
+test('beside the live map every line has its time and every day stands over its first line', () => {
+  const live = source('live-map.js');
+  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en-GB' } }, Array, Map, Set, Math, Number, Date, CustomEvent: class {}, setTimeout() {}, clearTimeout() {} };
+  vm.runInNewContext(piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
+  const list = el('ol'), panel = el('section', { 'data-chat-empty': 'nobody', 'data-chat-zone': 'Europe/Warsaw' },
+    el('div', { class: 'motion-layout' }, el('aside', { 'data-live-chat': '' }, list)));
+  const show = context.chatView(panel), said = (n, at) => ({ n, t: Date.parse(at) / 1000, name: 'ann', text: 'line ' + n });
+  // a line as its time and its text, a day as its words
+  const read = () => list.children.map(li => li.dataset.key ? li.querySelector('time').textContent + ' ' + li.querySelector('.what').textContent : li.textContent);
+  const night = [said(1, '2026-12-28T22:59:58Z'), said(2, '2026-12-28T22:59:59Z'), said(3, '2026-12-28T23:00:01Z')];
+  show(night, 'map');
+  const shown = read();
+  assert.match(shown[0], /^Monday,? 28 December 2026$/, 'the day in the time zone of the site');
+  assert.deepEqual([shown[1], shown[2], shown[4]], ['23:59:58 line 1', '23:59:59 line 2', '00:00:01 line 3']);
+  assert.match(shown[3], /^Tuesday,? 29 December 2026$/);
+  assert.equal(shown.length, 5);
+  const tuesday = list.children[3];
+  // the lines of Monday run out, one more comes: its day is not said again, and the one that stands there stays
+  show([night[2], said(4, '2026-12-29T08:05:00Z')], 'map');
+  assert.deepEqual(read(), [shown[3], '00:00:01 line 3', '09:05:00 line 4']);
+  assert.equal(list.children[0], tuesday, 'the element of a day that stays is the same');
 });
 
 test('the time left counts down between the samples', () => {

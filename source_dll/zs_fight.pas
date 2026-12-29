@@ -210,6 +210,8 @@ function LfAppend(var F: TLfSlot; const Ev: TLfEvent): PLfEvent;
 function LfLatest(var F: TLfSlot; Kind, Other, SinceTick: LongInt): PLfEvent;
 { the points of a HUD note ("+22 pts", "-18 pts teamkill"), 0 = none }
 function LfNotePoints(const Text: AnsiString): LongInt;
+{ is it what the death itself cost ("-12 pts", "-5 pts selfkill under fire")? Not a teamkill or an enemy capture }
+function LfDeathCost(const Text: AnsiString): Boolean;
 { the deaths kept, and death N of them (1 = the last), nil when there is none }
 function LfRecords(const F: TLfSlot): LongInt;
 function LfRecordAt(var F: TLfSlot; N: LongInt): PLfRecord;
@@ -432,6 +434,14 @@ begin
   Result := StrToIntDef(Copy(Text, 2, k - 2), 0);
   if Text[1] = '-' then
     Result := -Result;
+end;
+
+function LfDeathCost(const Text: AnsiString): Boolean;
+var
+  k: LongInt;
+begin
+  k := Pos(' pts', Text) + 4;
+  Result := (LfNotePoints(Text) < 0) and ((k > Length(Text)) or (Copy(Text, k, 9) = ' selfkill'));
 end;
 
 function LfRecords(const F: TLfSlot): LongInt;
@@ -779,7 +789,7 @@ begin
       LFE_NOTE:
         begin
           { what the death cost is taken from the moment of the death on; anything else won }
-          if (R.Events[k].Points < 0) and (R.Events[k].Tick >= R.DeathTick) then
+          if (R.Events[k].Tick >= R.DeathTick) and LfDeathCost(R.Events[k].Text) then
             Inc(Lost, -R.Events[k].Points)
           else if R.Events[k].Points > 0 then
             Inc(Won, R.Events[k].Points);

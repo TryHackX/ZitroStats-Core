@@ -59,7 +59,7 @@ function af_set_undo_form(array $servers, string $name): array
         'notice' => $changes || $errors ? '' : t('gs_nothing')];
 }
 
-// one key of a form, in the markup of "Game settings" (the filter of app.js finds .gs-key by data-gs-text)
+// one key of a form, in the markup of "Game settings" (the filter of panel.js finds .gs-key by data-gs-text)
 function af_set_row(string $name, string $value, array $o = []): string
 {
     $m = af_set_meta($name);

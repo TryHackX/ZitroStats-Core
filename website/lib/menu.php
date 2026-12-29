@@ -167,7 +167,7 @@ function server_switch_url(): string
     $page = ['run' => 'recent', 'map' => 'maps', 'preview' => 'maps', 'player' => 'players', 'list' => 'lists', 'fight' => 'fights', 'live' => 'server'][$page] ?? $page;
     if ($page === 'admin') {
         $a = get_str('a', 12);
-        if ($a === 'afaccount') $a = 'afplayers';
+        $a = ['afaccount' => 'afplayers', 'afpair' => 'afmulti'][$a] ?? $a;
         $pages = panel_pages();
         if ($all || !isset($pages[$a]) || !panel_page_here($a)) $a = panel_home();
         return url(['s' => server_id(), 'p' => 'admin', 'a' => $a, 'tab' => $a === 'data' ? get_str('tab', 16) : '']);
@@ -379,12 +379,12 @@ function admin_tabs(string $on): void
 {
     $pages = panel_pages();
     // an account's page of AntiFake lights Players
-    if ($on === 'afaccount') $on = 'afplayers';
+    $on = ['afaccount' => 'afplayers', 'afpair' => 'afmulti'][$on] ?? $on;
     // the pairs worth a look beside Multi-accounts: counted by the AntiFake pages (once a minute, APCu); elsewhere only
     // what APCu holds - no connection to AntiFake for a counter
     $watch = $GLOBALS['ZS_AF_WATCH'] ?? (function_exists('apcu_enabled') && apcu_enabled() ? apcu_fetch('zitrostats.af.watch.' . hash('sha256', ZS_ROOT)) : false);
     $GLOBALS['ZS_ADMIN_SHELL'] = true;
-    // on a narrow screen the list folds under a button that names the open page (app.js)
+    // on a narrow screen the list folds under a button that names the open page (panel.js)
     echo '<div class="admin-shell"><nav class="admin-side" aria-label="' . h(t('nav_admin')) . '">'
         . '<button type="button" class="admin-side-toggle" aria-expanded="false" aria-controls="admin-menu">' . site_icon($pages[$on][1] ?? 'admin')
         . '<span class="admin-side-text">' . h($pages[$on][0] ?? t('nav_admin')) . '</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>'

@@ -168,6 +168,10 @@ begin
     (LfNotePoints('-5 pts teamkill') = -5) and (LfNotePoints('+3 pts (inactive victim)') = 3) and
     (LfNotePoints('Assist') = 0) and (LfNotePoints('+x pts') = 0) and (LfNotePoints('Long shot: 120 m') = 0) and
     (LfNotePoints('+12pts') = 0));
+  { what a death costs: its own points and those of a selfkill, no flag of the enemy and no teamkill after it }
+  Check('the notes that are the price of a death', LfDeathCost('-18 pts') and LfDeathCost('-20 pts selfkill') and
+    LfDeathCost('-9 pts selfkill under fire') and not LfDeathCost('-13 pts enemy capture') and
+    not LfDeathCost('-5 pts teamkill') and not LfDeathCost('+22 pts') and not LfDeathCost('Assist'));
 
   Ev := Hit(LFE_TAKEN, 2, WEP_AK74, 100, 20);
   Ev.Flight := 0.1;
@@ -615,7 +619,7 @@ begin
   Won := 0;
   for k := 0 to R.Count - 1 do
     if R.Events[k].Kind = LFE_NOTE then
-      if (R.Events[k].Points < 0) and (R.Events[k].Tick >= R.DeathTick) then
+      if LfDeathCost(R.Events[k].Text) and (R.Events[k].Tick >= R.DeathTick) then
         Inc(Lost, -R.Events[k].Points)
       else if R.Events[k].Points > 0 then
         Inc(Won, R.Events[k].Points);
@@ -1128,7 +1132,8 @@ begin
     (Pos('8%', RowOf(L, 'Bot Boogie')) > 0));
   Check('report: what she dealt and the kill after her death', Has(L, 'What you dealt') and
     Has(L, 'killed +0.30 s after your death'));
-  Check('report: the points', Has(L, Format('Points: -%d for the death, +%d won (+%d after it)', [Lost, Won, Won])));
+  Check('report: the points', Has(L, Format('Points: -%d for the death, +%d won (+%d after it)', [Lost, Won, Won])) and
+    not Has(L, 'for something else after it'));
   { the columns of the timeline: 7, 16, 14, 9, 6, 4, 8, 7, 8, 7 and the dodge }
   Lr := RowOf(L, '  Time');
   Check('report: the columns of the timeline', (Pos('Event', Lr) = 8) and (Pos('Player', Lr) = 24) and

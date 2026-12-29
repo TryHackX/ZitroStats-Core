@@ -453,18 +453,26 @@ function soc_ago(int $t): string
     return community_date($t, false);
 }
 
-// What assets/social.js needs: the words of its texts, the addresses it asks and the period of the pulse (lib/layout.php
-// prints it in a <script type="application/json">)
+// Does this visitor get assets/social.js: a member, or an admin (the library of the sounds needs no account)
+function social_signed(): bool
+{
+    return community_viewer() !== null || is_admin();
+}
+
+// What the scripts need of the texts of players: the words, the addresses they ask and the period of the pulse
+// (lib/layout.php prints it in a <script type="application/json">). A guest only reads: the few words of app.js (ZsTalk).
 function social_script_data(): array
 {
-    $keys = ['failed', 'confirm_cancel', 'rt_text', 'rt_name', 'rt_too_long', 'rt_too_many_lines', 'rt_t_link', 'rt_t_emoji', 'rt_link_ask',
-        'rt_link_addr', 'rt_link_ok', 'rt_link_bad', 'rt_loading', 'rt_preview_empty', 'rt_spoiler_show', 'rt_emoji_search', 'rt_emoji_none',
+    $keys = ['failed', 'rt_spoiler_show', 'cmt_link_copied', 'cmt_fold', 'cmt_unfold', 'soc_leave_title', 'soc_leave_text', 'soc_leave_go'];
+    if (!social_signed()) return ['lang'=>lang(), 'talk'=>url(['p'=>'talk']), 'w'=>array_combine($keys, array_map(t(...), $keys))];
+    array_push($keys, 'confirm_cancel', 'rt_text', 'rt_name', 'rt_too_long', 'rt_too_many_lines', 'rt_t_link', 'rt_t_emoji', 'rt_link_ask',
+        'rt_link_addr', 'rt_link_ok', 'rt_link_bad', 'rt_loading', 'rt_preview_empty', 'rt_emoji_search', 'rt_emoji_none',
         'rt_emoji_recent_none', 'rt_emoji_results', 'rt_emoji_tone', 'rt_emoji_close', 'rt_emoji_hold', 'rt_emoji_variants', 'rt_hints',
-        'cmt_reply_ph', 'cmt_send_reply', 'cmt_save', 'cmt_edit_reason', 'cmt_link_copied', 'cmt_fold', 'cmt_unfold', 'nt_unread', 'mod_open_count', 'panel_open_count',
-        'pm_unread', 'soc_leave_title', 'soc_leave_text', 'soc_leave_go', 'pm_seen', 'pm_new_below', 'pm_undo_n', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
+        'cmt_reply_ph', 'cmt_send_reply', 'cmt_save', 'cmt_edit_reason', 'nt_unread', 'mod_open_count', 'panel_open_count',
+        'pm_unread', 'pm_seen', 'pm_new_below', 'pm_undo_n', 'snd_testing', 'snd_test_played', 'snd_test_blocked', 'snd_test_none',
         'snd_test_unsupported', 'snd_test_missing',
         'crep_title_comment', 'crep_title_message', 'crep_why', 'crep_text', 'crep_text_ph', 'crep_seen_comment', 'crep_seen_message', 'crep_send', 'crep_pick',
-        'crep_say_why'];
+        'crep_say_why');
     foreach (CREP_CATEGORIES as $c) array_push($keys, 'crep_cat_' . $c, 'crep_cat_' . $c . '_help');
     foreach (['recent', 'smileys', 'people', 'animals', 'food', 'travel', 'activities', 'objects', 'symbols', 'flags'] as $g) $keys[] = 'rt_emoji_g_' . $g;
     for ($i = 0; $i <= 5; $i++) $keys[] = 'rt_tone_' . $i;

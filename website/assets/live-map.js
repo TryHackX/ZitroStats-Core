@@ -31,6 +31,31 @@ function chatView(panel) {
   const layout=box && box.closest('.motion-layout');
   const showing=on=>{ box.hidden=!on; if (layout) layout.classList.toggle('has-chat',on); };
   const keyOf=l=>Number.isInteger(l.n) ? 'g'+l.n : Number.isInteger(l.id) ? 'w'+l.id : '';
+  // the time of a line and its day, in the time zone of the site as everywhere on it (the visitor's own when the
+  // browser does not know that zone)
+  const format=options=>{
+    const make=timeZone=>new Intl.DateTimeFormat(document.documentElement.lang || undefined,{...options,timeZone});
+    try { return make(panel.dataset.chatZone || undefined); } catch { return make(undefined); }
+  };
+  const dayOf=format({weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const hourOf=format({hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  // the lines stay over the maps, so one may be some days old: the day stands over the first line of it. One that stands
+  // there already is left alone, so it is not read out again
+  function days() {
+    let day='', head=null;   // the day of the lines above; a day with no line under it yet
+    for (const li of [...list.children]) {
+      if (li.classList.contains('chat-day')) { if (head) head.remove(); head=li; continue; }
+      const own=li.dataset.day || day;
+      if (own!==day && !(head && head.textContent===own)) {
+        const next=document.createElement('li');
+        next.className='chat-day'; next.textContent=own;
+        list.insertBefore(next,li);
+      }
+      if (head && (own===day || head.textContent!==own)) head.remove();
+      day=own; head=null;
+    }
+    if (head) head.remove();
+  }
   function line(l) {
     const li=document.createElement('li'), who=document.createElement('span'), what=document.createElement('span');
     li.dataset.key=keyOf(l);
@@ -41,8 +66,12 @@ function chatView(panel) {
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }
     if (l.site) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSite+')'; who.append(s); li.classList.add('web-only'); }
     what.className='what'; what.textContent=l.text;
-    // the lines stay over the maps, so one may be some days old
-    if (l.t) li.title=new Date(l.t*1000).toLocaleString();
+    if (l.t) {
+      const at=new Date(l.t*1000), time=document.createElement('time');
+      li.dataset.day=dayOf.format(at);
+      time.dateTime=at.toISOString(); time.textContent=hourOf.format(at); time.title=li.dataset.day+', '+time.textContent;
+      li.append(time,' ');
+    }
     li.append(who,' ',what);
     if (form) {
       const b=document.createElement('button');
@@ -83,6 +112,7 @@ function chatView(panel) {
       // a folded chat counts them (chatLayout)
       if (added) box.dispatchEvent(new CustomEvent('zs-chat-new',{detail:added}));
     }
+    days();
     if (!list.children.length) {
       const empty=document.createElement('li');
       empty.className='live-chat-empty dim'; empty.textContent=panel.dataset.chatEmpty; list.append(empty);

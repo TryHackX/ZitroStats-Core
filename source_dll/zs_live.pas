@@ -324,6 +324,7 @@ begin
   { the flag and the posture of the last life are gone; the first sample of this life says them }
   L[Slot].Flags := 0;
   L[Slot].ClusterNades := False;
+  L[Slot].BerserkUntil := 0;
   { the hits of an earlier life are no part of this one: a selfkill right after the spawn (in
     survival right after the round starts) owes nothing to them }
   for A := 1 to MAX_PLAYERS do

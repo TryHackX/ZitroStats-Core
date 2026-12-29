@@ -68,7 +68,7 @@ $lang = static function (string $l): void {
 };
 
 // ---------------- (1) the space below a box of the panel ----------------
-$css = (string) preg_replace('~/\*.*?\*/~s', '', (string) file_get_contents(AFT_ROOT . '/website/assets/style.css'));
+$css = (string) preg_replace('~/\*.*?\*/~s', '', site_css());
 preg_match_all('/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER);
 $noteRule = null;
 foreach ($rules as [, $sel, $body]) if (trim($sel) === '.note') $noteRule = $body;

@@ -59,6 +59,10 @@ function admin_community(): void
                     // stay off every save empties what is left of the map, and a failure is said
                     $pmWas = (bool) community_set('pm_enabled');
                     community_save($values);
+                    // the game reads the server's own lists from the database: the chosen one is marked there too
+                    if ((int) ($values['start_list'] ?? 0) > 0 && lists_ready() && has_column('zs_web_lists', 'official')) {
+                        q('UPDATE zs_web_lists SET official=1 WHERE id=? AND visibility=\'public\'', [(int) $values['start_list']]);
+                    }
                     $pmNow = (bool) $values['pm_enabled'];
                     $mapped = $pmNow !== $pmWas ? member_profiles_switch($pmNow) : member_profiles_settle();
                     if ($mapped) flash('ok', t('cm_saved'));

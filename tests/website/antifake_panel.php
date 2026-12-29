@@ -211,7 +211,7 @@ $prefixes = [
     'af_state_*' => ['ok', 'not_configured', 'panel_db_down', 'no_index_tables', 'worker_never_ran', 'down', 'no_tables', 'mirror_only', 'format_unknown', 'worker_down', 'index_stale'],
     'af_tab_*' => array_values(array_unique(array_merge(...array_values(AF_TABS)))),
     'af_dow_*' => range(1, 7), 'af_dow_short_*' => range(1, 7), 'af_mon_*' => range(1, 12), 'af_mon_full_*' => range(1, 12),
-    'af_label_*' => ['never', 'after', 'turns'], 'af_verdict_*' => [1, 2, 3],
+    'af_label_*' => ['never', 'after', 'turns'], 'af_pair_*' => ['after', 'turns'], 'af_verdict_*' => [1, 2, 3],
     'af_in_*' => ['all', 'names', 'similar', 'steam', 'computer', 'address', 'number'],
     'af_match_*' => ['steam', 'computer', 'address', 'old_name', 'similar'],
     'af_acc_state_*' => [1, 2, 3, 4], 'af_acc_note_*' => [1, 2, 3, 4], 'af_kind_*' => ['steam', 'computer', 'address'],

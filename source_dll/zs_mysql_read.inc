@@ -231,12 +231,13 @@ begin
   end;
 end;
 
-function MapListsPrintSQL(ServerId: LongInt): AnsiString;
+function MapListsPrintSQL(ServerId: LongInt; Official: Boolean): AnsiString;
 begin
   { which lists as well: the moderation hiding one and restoring another (it does not touch updated) leaves the
-    count and the sums as they were }
+    count and the sums as they were; and which of them an admin made the server's own (Official: the column is there) }
   Result := 'SELECT COUNT(*), COALESCE(MAX(updated), 0), COALESCE(SUM(pins), 0), COALESCE(SUM(items), 0), ' +
-    'COALESCE(BIT_XOR(CRC32(id)), 0) FROM zs_web_lists WHERE server_id = ' + MyInt(ServerId) +
+    'COALESCE(BIT_XOR(CRC32(' + BoolToStr(Official, 'CONCAT(id, ''/'', official)', 'id') + ')), 0) FROM zs_web_lists ' +
+    'WHERE server_id = ' + MyInt(ServerId) +
     ' AND visibility = ''public'' AND state = ''ok''';
 end;
 
@@ -250,12 +251,19 @@ const
 var
   C: TMyCursor;
   L: TWebMapLists;
-  Print, Ids: AnsiString;
+  Print, Ids, Author: AnsiString;
   Index: TStringList;
   n, k, At: LongInt;
+  Official: Boolean;
 begin
+  { a list of the server itself has the server for its author, as on the website (its column came with 7.20.0) }
+  Official := Scalar1('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND ' +
+    'TABLE_NAME = ''zs_web_lists'' AND COLUMN_NAME = ''official''') = '1';
+  Author := 'COALESCE(m.display, '''')';
+  if Official then
+    Author := 'IF(l.official = 1, ''the server'', ' + Author + ')';
   Print := '';
-  C := FConn.Open(MapListsPrintSQL(FServerId));
+  C := FConn.Open(MapListsPrintSQL(FServerId, Official));
   try
     if C.Next then
       Print := C.Str(0) + '/' + C.Str(1) + '/' + C.Str(2) + '/' + C.Str(3) + '/' + C.Str(4);
@@ -270,7 +278,7 @@ begin
   try
     Index.Sorted := True;
     Index.Duplicates := dupIgnore;
-    C := FConn.Open('SELECT l.id, l.title, l.pins, COALESCE(m.display, '''') FROM zs_web_lists l ' +
+    C := FConn.Open('SELECT l.id, l.title, l.pins, ' + Author + ' FROM zs_web_lists l ' +
       'LEFT JOIN zs_web_members m ON m.owner = l.owner WHERE l.server_id = ' + MyInt(FServerId) +
       ' AND l.visibility = ''public'' AND l.state = ''ok'' ORDER BY l.pins DESC, l.items DESC, l.updated DESC, l.id DESC ' +
       'LIMIT ' + IntToStr(LISTS_MAX));

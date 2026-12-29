@@ -62,7 +62,7 @@ begin
   Row(E, Slot, ['Kills: ' + Num(P^.Kills), 'Deaths: ' + Num(P^.Deaths), 'K/D Ratio: ' + KD(P^.Kills, P^.Deaths)],
     COLS3, WHITE);
   Row(E, Slot, ['Best Streak: ' + IntToStr(P^.MaxKillStreak), 'Avg Life: ' + FormatDurationShort(P^.TimeAlive div Max(Int64(1), LivesEnded(P^))),
-    'Dmg Ratio: ' + FloatStr(SafeDivD(P^.DamageDealt, P^.DamageReceived), 2)], COLS3, WHITE);
+    'Dmg Ratio: ' + RatioOrDash(P^.DamageDealt, P^.DamageReceived, 2)], COLS3, WHITE);
   if (P^.DamageDealt > 0) or (P^.DamageReceived > 0) then
   begin
     { the team modes show the assists in a row of their own (below) }
@@ -85,7 +85,7 @@ begin
       'Longest Life: ' + FormatDurationShort(P^.LongestLifeSec)], COLS3, WHITE);
   if P^.LongestKillDistance > 0 then
     Row(E, Slot, ['Longest: ' + FloatStr(P^.LongestKillDistance, 1) + 'm', 'Barrett: ' + FloatStr(P^.LongestBarrettDistance, 1) + 'm',
-      'Avg Dist: ' + FloatStr(SafeDivD(P^.TotalKillDistance, P^.KillDistanceCount), 1) + 'm'], COLS3, WHITE);
+      'Avg Dist: ' + AvgMetersText(P^.TotalKillDistance, P^.KillDistanceCount)], COLS3, WHITE);
   Row(E, Slot, ['Accuracy: ' + Pct(P^.ShotsHits, Shots), Format('Hits: %s/%s', [Num(P^.ShotsHits), Num(Shots)]),
     Format('Headshots: %s (%s)%s', [Num(P^.ShotsHitsHead), Pct(P^.ShotsHitsHead, P^.ShotsHits),
       ZoneEst(P^.ShotsHitsUnknown, P^.ShotsHitsHead, P^.ShotsHitsBody, P^.ShotsHitsLeg)])], COLS3, WHITE);
@@ -184,7 +184,7 @@ begin
   Section(E, Slot, 'Damage Telemetry & Kill Equivalents', LINE_W);
   Row(E, Slot, [Format('Dmg Dealt: %s (~%s kills)', [Dmg(P^.DamageDealt), KillEq(E, P^.DamageDealt)]),
     Format('Dmg Taken: %s (~%s deaths)', [Dmg(P^.DamageReceived), KillEq(E, P^.DamageReceived)]),
-    'Dmg Ratio: ' + FloatStr(SafeDivD(P^.DamageDealt, P^.DamageReceived), 2)], COLS3, WHITE);
+    'Dmg Ratio: ' + RatioOrDash(P^.DamageDealt, P^.DamageReceived, 2)], COLS3, WHITE);
   { the healing always, also at 0: a map without healing fields and a server without kits say so here
     (!stats shows it once there is some) }
   Row(E, Slot, ['Healed: ' + Dmg(P^.HealRegen + P^.HealKits) + ' HP', 'Regen: ' + Dmg(P^.HealRegen) + ' HP',
@@ -229,7 +229,7 @@ begin
     Format('Body: %s (%s)', [Num(P^.ShotsHitsBody), Pct(P^.ShotsHitsBody, P^.ShotsHits)]),
     Format('Legs: %s (%s)', [Num(P^.ShotsHitsLeg), Pct(P^.ShotsHitsLeg, P^.ShotsHits)])], COLS3, WHITE);
   Row(E, Slot, ['Longest Kill: ' + FloatStr(P^.LongestKillDistance, 1) + 'm', 'Longest Barrett: ' + FloatStr(P^.LongestBarrettDistance, 1) + 'm',
-    'Avg Kill Dist: ' + FloatStr(SafeDivD(P^.TotalKillDistance, P^.KillDistanceCount), 1) + 'm'], COLS3, WHITE);
+    'Avg Kill Dist: ' + AvgMetersText(P^.TotalKillDistance, P^.KillDistanceCount)], COLS3, WHITE);
   Row(E, Slot, ['100m+ Kills: ' + Num(P^.LongKills100), 'Barrett Long: ' + Num(P^.BarrettLongKills),
     'Unclear Zone: ' + Num(P^.ShotsHitsUnknown)], COLS3, WHITE);
   { [Bridges]: what only the server's memory and its bullets tell - the hits and the kills measured
@@ -247,7 +247,7 @@ begin
     Out(E, Slot, Name, WHITE);
 
   Section(E, Slot, 'Timing, Movement & Positioning', LINE_W);
-  Row(E, Slot, ['Avg TTK: ' + FloatStr(SafeDivD(P^.TTKSumTicks, P^.TTKCount) / TICKS_PER_SECOND, 2) + 's',
+  Row(E, Slot, ['Avg TTK: ' + BoolToStr(P^.TTKCount > 0, FloatStr(SafeDivD(P^.TTKSumTicks, P^.TTKCount) / TICKS_PER_SECOND, 2) + 's', '-'),
     'Best TTK: ' + BoolToStr(P^.BestTTKTicks > 0, FloatStr(P^.BestTTKTicks / TICKS_PER_SECOND, 2) + 's', '-'), 'Longest Life: ' + FormatDurationShort(P^.LongestLifeSec)], COLS3, WHITE);
   { every life: those that ended, whoever ended them, and the one going on }
   Row(E, Slot, ['Traveled: ' + FloatStr(P^.DistanceTraveledM / 1000, 1) + ' km',
@@ -390,11 +390,10 @@ begin
     Name := Format('Cluster hits: %s/%s', [Num(P^.ClusterNadesHurtsEnemy), Num(P^.ClusterNadesThrows)])
   else
     Name := 'Self Nades: ' + Num(P^.NadeHurtsSelf);
-  Row(E, Slot, ['Nades Thrown: ' + Num(P^.NadesThrows), Format('Nade Hits: %s (%s)', [Num(P^.NadeHurtsEnemy),
-    Pct(P^.NadeHurtsEnemy, P^.NadesThrows)]), Name], COLS3, WHITE);
-  { hits/shots, the way Hits of !stats reads }
-  Row(E, Slot, [Format('M79 hits: %s/%s (%s)', [Num(P^.M79HurtsEnemy), Num(P^.M79Shots), Pct(P^.M79HurtsEnemy, P^.M79Shots)]),
-    Format('LAW hits: %s/%s (%s)', [Num(P^.M72LAWHurtsEnemy), Num(P^.M72LAWShots), Pct(P^.M72LAWHurtsEnemy, P^.M72LAWShots)]),
+  { hits/shots, the way Hits of !stats reads, but no percentage: one blast may hurt several players }
+  Row(E, Slot, ['Nades Thrown: ' + Num(P^.NadesThrows), 'Nade Hits: ' + Num(P^.NadeHurtsEnemy), Name], COLS3, WHITE);
+  Row(E, Slot, [Format('M79 hits: %s/%s', [Num(P^.M79HurtsEnemy), Num(P^.M79Shots)]),
+    Format('LAW hits: %s/%s', [Num(P^.M72LAWHurtsEnemy), Num(P^.M72LAWShots)]),
     'Fist Hurts: ' + Num(P^.HandsHurtsEnemy)], COLS3, WHITE);
   if (P^.ChainsawHurtsEnemy > 0) or (P^.ChainsawTimeUsedSeconds > 0) or (P^.FlamethrowerHitsEnemy > 0) or (P^.M2MGHitsEnemy > 0) then
     Row(E, Slot, [Format('Saw: %s, %s hits', [FormatDurationShort(P^.ChainsawTimeUsedSeconds), Num(P^.ChainsawHurtsEnemy)]),
@@ -405,7 +404,7 @@ begin
   begin
     Section(E, Slot, 'Teamplay & Friendly Incidents', LINE_W);
     Row(E, Slot, ['Teamkills: ' + Num(P^.Teamkills), 'Deaths by Team: ' + Num(P^.DeathsByFriendly),
-      'TK Ratio: ' + FloatStr(SafeDivD(P^.Teamkills, P^.DeathsByFriendly), 2)], COLS3, WHITE);
+      'TK Ratio: ' + RatioOrDash(P^.Teamkills, P^.DeathsByFriendly, 2)], COLS3, WHITE);
     Row(E, Slot, ['Friendly Hits: ' + Num(P^.ShotsHitsFriendly), 'Hit by Team: ' + Num(P^.ShotsHitsByFriendly),
       'Self Hits: ' + Num(P^.ShotsHitsSelf)], COLS3, WHITE);
     if P^.ShotsHitsFriendlyHead + P^.ShotsHitsFriendlyBody + P^.ShotsHitsFriendlyLeg > 0 then
@@ -434,8 +433,8 @@ begin
         end;
         with P^.ModeStats[k] do
         begin
-          ModeLine := Format('%-4s  K/D %s/%s  W/L/D %s/%s/%s',
-            [Victims, Num(Kills), Num(Deaths), Num(Wins), Num(Loses), Num(Draws)]);
+          ModeLine := Format('%-4s  K/D %s (%s/%s)  W/L/D %s/%s/%s',
+            [Victims, KD(Kills, Deaths), Num(Kills), Num(Deaths), Num(Wins), Num(Loses), Num(Draws)]);
           if CaptureStyle(k) then
             ModeLine := ModeLine + '  Caps ' + Num(Caps)
           else if k = GS_HTF then
@@ -604,7 +603,11 @@ var
 begin
   if not E.DB.Valid(Idx) then
   begin
-    Out(E, Slot, 'Account not found. Usage: /zs_status <name> | /zs_statusid <id> | /zs_statusi <pos>', CLR_BAD);
+    { a wrong place of the ranking says itself what is wrong with it }
+    if FindRefused or (RankRefusal <> '') or PoolRankValid then
+      NotFound(E, Slot)
+    else
+      Out(E, Slot, 'Account not found. Usage: /zs_status <name> | /zs_statusid <id> | /zs_statusi <pos>', CLR_BAD);
     Exit;
   end;
   P := E.DB.Profiles[Idx];
@@ -628,7 +631,7 @@ begin
   else
   begin
     RankCell := 'Rank: ' + RankText(E, Idx);
-    PointsCell := 'Points: ' + Num(P^.Points);
+    PointsCell := 'Points: ' + Num(RankingPoints(E, Idx));
   end;
   Row(E, Slot, ['DB ID: ' + IntToStr(P^.ID), SlotText, RankCell], COLS3, CLR_SUBHEADER);
   Row(E, Slot, [PointsCell, 'Rating: ' + FloatStr(PerfRating(E, P^), 1),
@@ -933,6 +936,8 @@ const
 var
   k, n, Got, Shown: LongInt;
   P: PPlayerProfile;
+  Shared: TPlayerProfile;
+  Note: AnsiString;
   Order: array[0..ACH_COUNT - 1] of LongInt;
   Has: array[1..ACH_COUNT] of Boolean;
   Line: AnsiString;
@@ -948,8 +953,14 @@ var
 
 begin
   P := nil;
+  Shared := Default(TPlayerProfile);
+  { the account !achievements counts, with SharedProfiles that of every server }
   if E.DB.Valid(Idx) then
-    P := E.DB.Profiles[Idx];
+  begin
+    P := SharedView(E, Idx, Shared, Note);
+    if Note <> '' then
+      Out(E, Slot, Note, CLR_HINT);
+  end;
   Got := 0;
   for k := 1 to ACH_COUNT do
   begin

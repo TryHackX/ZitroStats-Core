@@ -156,10 +156,10 @@ begin
     'save it without the mark in the code page of SourceCodepage (line 3)'#10);
 
   { nothing of the record before is left }
-  Cfg.MapVoteShuffle := True;
+  Cfg.MapVoteShuffle := False;
   Cfg.MySQLWrong := 'left over';
   SetConfigDefaults(Cfg);
-  Check('the defaults leave nothing of the settings before', not Cfg.MapVoteShuffle and (Cfg.MySQLWrong = ''));
+  Check('the defaults leave nothing of the settings before', Cfg.MapVoteShuffle and (Cfg.MySQLWrong = ''));
   Check('no file: the defaults, and they may be saved', not LoadConfigFile(ExtractFilePath(ParamStr(0)) + 'none.ini', Cfg, nil) and
     (Cfg.NoSave = ''));
 end;

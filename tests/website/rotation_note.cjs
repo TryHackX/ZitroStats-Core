@@ -1,11 +1,11 @@
-// node tests/website/rotation_note.cjs: the page of the map packages tells the answer of the game host by itself (assets/app.js):
+// node tests/website/rotation_note.cjs: the page of the map packages tells the answer of the game host by itself (assets/panel.js):
 // it reloads while nothing is filled in, else only the note changes and the choices stay; it goes on asking for the ten
 // minutes a change may wait for the game. A choice that needs a confirmation makes its box required. No browser.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const code = fs.readFileSync(path.join(__dirname, '../../website/assets/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const code = fs.readFileSync(path.join(__dirname, '../../website/assets/panel.js'), 'utf8').replace(/\r\n/g, '\n');
 const cut = (from, to) => {
   const a = code.indexOf(from);
   const b = code.indexOf(to, a);

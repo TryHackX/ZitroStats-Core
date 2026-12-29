@@ -24,6 +24,13 @@ function aft_source(string $path): string
     return str_replace("\r\n", "\n", $text);
 }
 
+// The styles of a page of the panel, in the order a page loads them: assets/style.css, then assets/panel.css, which holds the
+// rules nobody but an admin or a moderator needs.
+function site_css(): string
+{
+    return aft_source(__DIR__ . '/../../website/assets/style.css') . "\n" . aft_source(__DIR__ . '/../../website/assets/panel.css');
+}
+
 // The bytes of a small made-up map, for the tests that would otherwise need a map of the game: a floor, two walls and
 // two platforms (ten polygons) in one texture, a spawn point and a flag of each team, no scenery.
 function small_map(string $texture = 'zs_test.bmp'): string

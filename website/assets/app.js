@@ -165,132 +165,23 @@ function askDialog(opts) {
   });
 }
 
-// the confirmation of an operation of the panel (Server data, Login protection, the changes of Game settings) in
-// one window. The guard of the form (the server's name, the password) goes into the window while it is open and back
-// into the form before the form goes, so its fields are sent as before; without JavaScript it stays in the form
-// (assets/noscript.css). The captcha is drawn once, in the window only: a widget moved in the page reloads its frame
-// and stops answering. Its answer is copied into a hidden field of the form. Hidden in the form, the guard's fields are
-// not required (a hidden required field would stop the form before the window opens); in the window they are.
-var guardTemplate = null, guardBox = null;
-function guardSetup() {
-  document.querySelectorAll('form .op-guard[data-guard]').forEach(function (guard) {
-    if (typeof HTMLDialogElement !== 'function') { guard.removeAttribute('data-guard'); return; }
-    guard.querySelectorAll('[required]').forEach(function (field) { field.required = false; field.dataset.guardRequired = '1'; });
-    var box = guard.querySelector('.captcha-box');
-    if (!box) return;
-    if (!guardTemplate) guardTemplate = box.cloneNode(true);
-    box.remove();
-    guard.dataset.captcha = '1';
-  });
-}
-function guardWindow() {
-  if (guardBox) return guardBox;
-  var g = {dialog: document.createElement('dialog'), icon: document.createElement('div'), title: document.createElement('h2'),
-    text: document.createElement('p'), fields: document.createElement('div'), captcha: document.createElement('div'),
-    error: document.createElement('p'), row: document.createElement('div'), no: document.createElement('button'), yes: document.createElement('button')};
-  g.dialog.setAttribute('aria-labelledby', 'guard-title');
-  g.dialog.setAttribute('aria-describedby', 'guard-text');
-  g.icon.className = 'ask-icon';
-  g.title.id = 'guard-title';
-  g.text.id = 'guard-text';
-  g.fields.className = 'guard-fields';
-  g.captcha.className = 'guard-captcha';
-  g.error.className = 'guard-error';
-  g.error.setAttribute('role', 'alert');
-  g.row.className = 'ask-buttons';
-  g.no.type = g.yes.type = 'button';
-  g.row.append(g.no, g.yes);
-  g.dialog.append(g.icon, g.title, g.text, g.fields, g.captcha, g.error, g.row);
-  document.body.append(g.dialog);
-  return guardBox = g;
-}
-// the one widget of the window: drawn by the provider's script when it loads, or at once when it has loaded already
-function guardCaptcha(g) {
-  if (g.captcha.firstChild || !guardTemplate) return;
-  var box = guardTemplate.cloneNode(true), widget = box.querySelector('[data-sitekey]');
-  g.captcha.append(box);
-  captchaLook(widget, box);
-  var api = widget.classList.contains('cf-turnstile') ? window.turnstile : widget.classList.contains('h-captcha') ? window.hcaptcha : window.grecaptcha;
-  if (api && typeof api.render === 'function') {
-    if (typeof api.ready === 'function') api.ready(function () { api.render(widget); });
-    else api.render(widget);
-  } else if (box.dataset.src) {
-    loadCaptcha(box);
+// Sends a form already said yes to: its submit handler lets it through while pass(true) holds (given back also when
+// the sending throws); the button's name and value go with the form as a click would send them
+function submitAccepted(f, button, pass) {
+  pass(true);
+  try {
+    if (f.requestSubmit) f.requestSubmit(button || undefined);
+    else {
+      if (button && button.name) {
+        var kept = document.createElement('input');
+        kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
+        f.append(kept);
+      }
+      f.submit();
+    }
+  } finally {
+    pass(false);
   }
-}
-function guardConfirm(form, guard, opts) {
-  return new Promise(function (resolve) {
-    var g = guardWindow(), words = document.body.dataset, danger = !!opts.danger;
-    var needs = !!guard.dataset.captcha && !!guardTemplate, answer = false, mark = document.createComment('guard');
-    g.dialog.className = 'ask-dialog guard-dialog ' + (danger ? 'danger' : 'safe');
-    g.icon.innerHTML = '<i class="fa-solid ' + (danger ? 'fa-triangle-exclamation' : 'fa-shield-halved') + '" aria-hidden="true"></i>';
-    g.title.textContent = opts.title || words.askTitle || 'Are you sure?';
-    g.text.textContent = opts.text || '';
-    g.text.hidden = !opts.text;
-    g.no.textContent = words.askCancel || 'Cancel';
-    g.yes.textContent = opts.ok || words.askOk || 'OK';
-    g.yes.className = danger ? 'bad' : 'primary';
-    g.error.hidden = true;
-    g.captcha.hidden = !needs;
-    guard.before(mark);
-    g.fields.replaceChildren(guard);
-    var asked = guard.querySelectorAll('[data-guard-required], [data-pw-toggle]');
-    asked.forEach(function (field) { field.required = true; });
-    // the field captcha_valid reads (lib/captcha.php): a provider may write its answer into others too
-    function token() {
-      var box = g.captcha.firstChild, t = box && box.querySelector('[name="' + box.dataset.field + '"]');
-      return t && t.value ? t : null;
-    }
-    function yes() {
-      var bad = Array.prototype.find.call(guard.querySelectorAll('input, select'), function (field) { return !field.checkValidity(); });
-      if (bad) { bad.reportValidity(); return; }
-      if (needs && !token()) {
-        g.error.textContent = words.guardCaptcha || 'Complete the verification first.';
-        g.error.hidden = false;
-        return;
-      }
-      answer = true;
-      g.dialog.close();
-    }
-    function no() { g.dialog.close(); }
-    function key(e) { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); yes(); } }
-    // a click beside the window (on its backdrop) closes it; one inside it, also on its padding, does not
-    function outside(e) {
-      if (e.target !== g.dialog) return;
-      var r = g.dialog.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) g.dialog.close();
-    }
-    g.yes.addEventListener('click', yes);
-    g.no.addEventListener('click', no);
-    g.dialog.addEventListener('keydown', key);
-    g.dialog.addEventListener('click', outside);
-    g.dialog.addEventListener('close', function done() {
-      g.dialog.removeEventListener('close', done);
-      g.yes.removeEventListener('click', yes);
-      g.no.removeEventListener('click', no);
-      g.dialog.removeEventListener('keydown', key);
-      g.dialog.removeEventListener('click', outside);
-      asked.forEach(function (field) { field.required = false; });
-      mark.replaceWith(guard);
-      if (answer && needs) {
-        var t = token(), kept = form.querySelector('input[data-guard-token]');
-        if (!kept) {
-          kept = document.createElement('input');
-          kept.type = 'hidden';
-          kept.setAttribute('data-guard-token', '');
-          form.append(kept);
-        }
-        kept.name = t.name;
-        kept.value = t.value;
-      }
-      resolve(answer);
-    });
-    g.dialog.showModal();
-    // drawn once the window is open: a closed one has no width, and the widget would come out compact
-    if (needs) guardCaptcha(g);
-    var first = guard.querySelector('input:not([type=hidden]), select');
-    (first || g.no).focus();
-  });
 }
 
 // A short note next to what the visitor clicked or sent (the button of the form): above it, or below it when the
@@ -780,16 +671,6 @@ document.addEventListener('DOMContentLoaded', function () {
     // a track kept from an earlier visit: its length shows before the replay plays
     if (pick.value) sync();
   });
-  guardSetup();
-  // a list whose options carry their own question (the reset of all maps names the chosen server)
-  document.querySelectorAll('form[data-confirm] select[data-confirm-from]').forEach(function (pick) {
-    var set = function () {
-      var o = pick.options[pick.selectedIndex];
-      if (o && o.dataset.confirm) pick.form.setAttribute('data-confirm', o.dataset.confirm);
-    };
-    pick.addEventListener('change', set);
-    set();
-  });
   // a form that asks before it goes (deleting a run, a track): the question in a dialog of the page
   document.querySelectorAll('form[data-confirm]:not([data-rotation-remove])').forEach(function (f) {
     var asked = false;
@@ -801,46 +682,11 @@ document.addEventListener('DOMContentLoaded', function () {
       var reason = f.dataset.reason ? f.querySelector('input[type=hidden][name=reason]') : null;
       var opts = {title: f.dataset.title, text: f.getAttribute('data-confirm'), ok: (button ? button.textContent.trim() : '') || f.dataset.ok,
         danger: !f.hasAttribute('data-safe'), field: reason ? {label: f.dataset.reason, max: +(reason.dataset.max || 200)} : null};
-      // a confirmation of the panel (its guard: the server's name, the password, the captcha) asks in its window
+      // a confirmation of the panel (its guard: the server's name, the password, the captcha) asks in its window (panel.js)
       var guard = f.querySelector('.op-guard[data-guard]');
       (guard ? guardConfirm(f, guard, opts) : askDialog(opts)).then(function (yes) {
         if (!yes) return;
         if (reason) reason.value = opts.value || '';
-        submitAccepted(f, button, function (on) { asked = on; });
-      });
-    });
-  });
-  // Sends a form already said yes to: its submit handler lets it through while pass(true) holds (given back also when
-  // the sending throws); the button's name and value go with the form as a click would send them
-  function submitAccepted(f, button, pass) {
-    pass(true);
-    try {
-      if (f.requestSubmit) f.requestSubmit(button || undefined);
-      else {
-        if (button && button.name) {
-          var kept = document.createElement('input');
-          kept.type = 'hidden'; kept.name = button.name; kept.value = button.value;
-          f.append(kept);
-        }
-        f.submit();
-      }
-    } finally {
-      pass(false);
-    }
-  }
-  // a form of the panel without a question of its own (Login protection, the changes of Game settings) asks its
-  // guard in the window too; data-guard-for names the one button that needs it (the review of the changes does not)
-  document.querySelectorAll('form:not([data-confirm])').forEach(function (f) {
-    var guard = f.querySelector('.op-guard[data-guard]');
-    if (!guard) return;
-    var asked = false;
-    f.addEventListener('submit', function (e) {
-      var button = e.submitter;
-      if (asked || (guard.dataset.guardFor && (!button || button.value !== guard.dataset.guardFor))) return;
-      e.preventDefault();
-      var label = button ? button.textContent.trim() : '';
-      guardConfirm(f, guard, {title: label, text: guard.dataset.guardText, ok: label, danger: !!button && button.classList.contains('bad')}).then(function (yes) {
-        if (!yes) return;
         submitAccepted(f, button, function (on) { asked = on; });
       });
     });
@@ -956,33 +802,6 @@ document.addEventListener('DOMContentLoaded', function () {
       function back(e) { if (!drop.contains(e.relatedTarget)) drop.classList.remove('closed'); }
       drop.addEventListener('pointerenter', back);
       drop.addEventListener('focusin', back);
-    });
-  }
-  // the panel's menu on a narrow screen (style.css): its button names the open page and unfolds the others
-  var adminSide = document.querySelector('.admin-side');
-  if (adminSide) {
-    var adminToggle = adminSide.querySelector('.admin-side-toggle');
-    adminSide.classList.add('js');
-    // the groups that fold: the one of the open page is open, the others as they were left in this browser
-    var folds = adminSide.querySelectorAll('details[data-panel-group]'), kept = {};
-    try { kept = JSON.parse(localStorage.getItem('zs-panel-groups') || '{}') || {}; } catch (ignored) {}
-    folds.forEach(function (group) {
-      if (kept[group.dataset.panelGroup]) group.open = true;
-      // a click, not the event "toggle": that one comes for the group the page itself opened too
-      group.querySelector('summary').addEventListener('click', function () {
-        kept[group.dataset.panelGroup] = !group.open;
-        try { localStorage.setItem('zs-panel-groups', JSON.stringify(kept)); } catch (ignored) {}
-      });
-    });
-    // the open page in sight in a list longer than the window
-    var openLink = adminSide.querySelector('.admin-side-link.on');
-    if (openLink && openLink.offsetTop + openLink.offsetHeight > adminSide.clientHeight) {
-      adminSide.scrollTop = openLink.offsetTop - (adminSide.clientHeight - openLink.offsetHeight) / 2;
-    }
-    adminToggle.addEventListener('click', function () {
-      var open = adminToggle.getAttribute('aria-expanded') !== 'true';
-      adminToggle.setAttribute('aria-expanded', String(open));
-      adminSide.classList.toggle('open', open);
     });
   }
   // a field one file is dropped on or picked in ([data-dropzone], as the music's: style.css .dropzone) shows the
@@ -1483,7 +1302,8 @@ document.addEventListener('submit', function (event) {
       .then(r => r.json().catch(() => null))
       .then(j => {
         if (!j || j.ok !== true) throw new Error((j && j.message) || form.dataset.error);
-        const near = li.nextElementSibling || li.previousElementSibling, next = near && near.querySelector('button');
+        // the button of the line after it, else before it (the day of the lines stands between them)
+        const all = [...form.querySelectorAll('button[name=line]')], at = all.indexOf(button), next = all[at + 1] || all[at - 1];
         li.remove();
         if (next) next.focus();
         toast(j.message, false, next || form.closest('section'));
@@ -1616,41 +1436,6 @@ document.addEventListener('submit', async event => {
   } catch { if (quiet) toast(form.dataset.error, true, wrap); else status.textContent=form.dataset.error; }
   finally { form.removeAttribute('aria-busy'); }
 });
-
-const installedNames=document.querySelector('#rotation-names');
-// The answer of the game host to the request just sent, soon at first, then every 15 seconds: a change of the list waits
-// up to 10 minutes for the game. A page somebody has begun to fill in is not reloaded, only its note changes.
-const jobLink=document.querySelector('[data-rotation-job]');
-if (jobLink) {
-  let edited=false, attempts=0;
-  document.addEventListener('input',()=>{ edited=true; },{once:true});
-  async function askJob() {
-    try {
-      const reply=await fetch(jobLink.href,{headers:{Accept:'application/json'},cache:'no-store'});
-      const result=reply.ok ? await reply.json() : {};
-      if (['ok','error','gone'].includes(result.status)) {
-        if (!edited) location.reload();
-        else jobLink.parentElement.replaceChildren(result.text);
-        return;
-      }
-    } catch { /* The link works without this too. */ }
-    if (++attempts<50) setTimeout(askJob,attempts<10 ? 3000 : 15000);
-  }
-  setTimeout(askJob,2000);
-}
-if (installedNames) {
-  const names=installedNames.content.textContent.trim().split('\n');
-  const input=document.querySelector('input[list="installed-maps"]');
-  input.addEventListener('input',()=>{
-    const query=input.value.trim().toLowerCase();
-    const choices=[];
-    if (query) for (const name of names) {
-      if (name.toLowerCase().includes(query)) choices.push(new Option(name,name));
-      if (choices.length===24) break;
-    }
-    input.list.replaceChildren(...choices);
-  });
-}
 
 // A list's small stars on a touch screen: a tap opens them large in a sheet at the bottom of the screen. The same
 // form moves into the sheet and back when it closes, so a vote there answers as on the map's page.
@@ -2313,10 +2098,9 @@ function setupListCovers() {
 }
 setupListCovers();
 
-// Admin → Server data and Game settings. A page that waits for the answer of the game server loads again
-// every N seconds ([data-refresh-wait]) while nothing was typed in it and no dialog is open; the settings are found by
-// their names and descriptions ([data-gs-filter]).
-function setupAdminWaits() {
+// A page that waits for the answer of the game server (the panel, the player's own data) loads again every N seconds
+// ([data-refresh-wait]) while nothing was typed in it and no dialog is open.
+function setupWaits() {
   var waiting = document.querySelector('[data-refresh-wait]');
   if (waiting) {
     var edited = false;
@@ -2327,35 +2111,8 @@ function setupAdminWaits() {
       location.reload();
     }, seconds * 1000);
   }
-  var find = document.querySelector('[data-gs-filter]');
-  if (find) {
-    var keys = Array.prototype.slice.call(document.querySelectorAll('.gs-key'));
-    var none = document.querySelector('.gs-filter-none');
-    find.addEventListener('input', function () {
-      var words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
-      keys.forEach(function (key) {
-        var text = key.getAttribute('data-gs-text') || '';
-        var hit = words.every(function (w) { return text.indexOf(w) >= 0; });
-        key.hidden = !hit;
-        if (hit) shown++;
-      });
-      document.querySelectorAll('.gs-section').forEach(function (section) {
-        var any = section.querySelector('.gs-key:not([hidden])');
-        section.hidden = !any;
-        if (any && words.length) section.open = true;
-      });
-      if (none) none.hidden = shown > 0;
-    });
-    // Enter in the search does not send the form
-    find.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
-  }
-  // "Restore the default" would win over the value: a value that is changed after it takes its tick away
-  document.querySelectorAll('.gs-default input[name^="d["]').forEach(function (box) {
-    var field = box.closest('.gs-input');
-    field.addEventListener('input', function (e) { if (!e.target.closest('.gs-default')) box.checked = false; });
-  });
 }
-setupAdminWaits();
+setupWaits();
 
 // the numbers of the account's servers under its name take turns, a few seconds each (they stay together
 // for a visitor who asked for less motion, and wait while the pointer is on them or the tab is hidden)
@@ -2778,19 +2535,175 @@ function setupTeleEditor() {
 }
 setupTeleEditor();
 
-// A map of a submitted package that has missing files or replaces an installed one goes in only with its confirmation
-// under the maps (pages/map-packages.php): the box is required while such a map is chosen for the rotation or its files.
-// The choices sit outside their form (form=), so their changes come to the document.
-document.querySelectorAll('input[data-confirms]').forEach(function (box) {
-  var form = box.form;
-  if (!form) return;
-  var sync = function () {
-    box.required = Array.prototype.some.call(form.elements, function (el) {
-      return el.type === 'radio' && el.checked && el.hasAttribute(box.dataset.confirms);
+// ---------------- the texts of players, for everybody ----------------
+// The hidden words of spoilers, the question before a player's link leaves the site, the comments' folding, sharing and
+// "show more". What needs an account (the editor, the votes, the messages, the pulse of the badges) is assets/social.js,
+// printed for who is signed in only; it takes the small things here from window.ZsTalk. The words and the addresses
+// come in <script type="application/json" id="soc-data"> (lib/people.php, social_script_data).
+window.ZsTalk = (function () {
+  var holder = document.getElementById('soc-data');
+  if (!holder || !window.fetch || !window.FormData || !window.URL || !Array.from || !window.Promise) return null;
+  var D;
+  try { D = JSON.parse(holder.textContent || '{}'); } catch (e) { return null; }
+  var W = D.w || {};
+
+  // A text of the site with its arguments (%s, %d, %1$s; %% is a percent sign)
+  function w(key) {
+    var args = arguments, next = 0, s = W[key];
+    if (typeof s !== 'string') return key;
+    return s.replace(/%%|%(?:(\d+)\$)?[sd]/g, function (m, pos) {
+      if (m === '%%') return '%';
+      var v = args[pos ? +pos : ++next];
+      return v === undefined ? '' : String(v);
     });
-  };
-  document.addEventListener('change', function (e) {
-    if (e.target && e.target.form === form) sync();
+  }
+  function talkUrl(params) {
+    var u = new URL(D.talk, location.href);
+    Object.keys(params || {}).forEach(function (k) { u.searchParams.set(k, params[k]); });
+    return u.href;
+  }
+  // The answer of pages/talk.php: its JSON, or an error with the page's words (and how long to wait)
+  function answer(r) {
+    return r.json().catch(function () { return null; }).then(function (j) {
+      if (!r.ok || !j || j.error) {
+        var problem = new Error((j && j.error) || w('failed'));
+        problem.status = r.status;
+        problem.retry = (j && j.retry) || +(r.headers.get('Retry-After') || 0);
+        // what the page switched off says so (the messages: pages/messages.php); a 503 without it passes
+        problem.off = !!(j && j.off);
+        throw problem;
+      }
+      return j;
+    });
+  }
+  function ask(url, signal) {
+    return fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: signal}).then(answer);
+  }
+  function say(text, bad, anchor) { if (text && typeof toast === 'function') toast(text, bad, anchor); }
+  function question(opts) {
+    return typeof askDialog === 'function' ? askDialog(opts) : Promise.resolve(window.confirm(opts.text || ''));
+  }
+  function fragment(html) {
+    var t = document.createElement('template');
+    t.innerHTML = html;
+    return t.content;
+  }
+
+  function mainOf(art) { return art.querySelector(':scope > .cmt-main'); }
+  function moreReplies(a) {
+    if (a.getAttribute('aria-busy') === 'true') return;
+    a.setAttribute('aria-busy', 'true');
+    ask(talkUrl({f: 'cmt_more', parent: a.dataset.cmtMore, after: a.dataset.cmtAfter || 0})).then(function (j) {
+      var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
+      a.replaceWith(frag);
+      nodes.forEach(prepare);
+    }).catch(function (err) {
+      a.removeAttribute('aria-busy');
+      say(err.message, true, a);
+    });
+  }
+  function moreRoots(a) {
+    var sec = a.closest('.cmt-section'), list = sec && sec.querySelector('[data-cmt-list]');
+    if (!list || a.getAttribute('aria-busy') === 'true') return;
+    var shown = Array.prototype.map.call(list.querySelectorAll(':scope > article.cmt'), function (x) { return x.dataset.cmt; });
+    a.setAttribute('aria-busy', 'true');
+    // the last thread shown is where the next ones start (in the order of the list); the list itself for an older server
+    ask(talkUrl({f: 'cmt_more', kind: sec.dataset.cmtKind, target: sec.dataset.cmtTarget, sort: sec.dataset.cmtSort || '',
+      after: shown.length ? shown[shown.length - 1] : '', exclude: shown.join(',')}))
+      .then(function (j) {
+        var frag = fragment(j.html || ''), nodes = Array.prototype.slice.call(frag.children);
+        list.append(frag);
+        nodes.forEach(prepare);
+        a.removeAttribute('aria-busy');
+        if (!j.more) {
+          var row = a.parentElement;
+          a.remove();
+          if (row && row.classList.contains('cmt-pages') && !row.children.length) row.remove();
+        }
+      }).catch(function (err) {
+        a.removeAttribute('aria-busy');
+        say(err.message, true, a);
+      });
+  }
+  function foldThread(btn) {
+    var art = btn.closest('article.cmt'), kids = document.getElementById(btn.getAttribute('aria-controls'));
+    if (!art) return;
+    var folded = art.classList.toggle('cmt-folded'), n = btn.dataset.n || '', label = w(folded ? 'cmt_unfold' : 'cmt_fold', n);
+    if (kids) kids.hidden = folded;
+    btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    btn.setAttribute('aria-label', label);
+    btn.dataset.tip = label;
+    var head = mainOf(art).querySelector(':scope > .cmt-head'), mark = head && head.querySelector('.cmt-folded-n');
+    if (folded && head && !mark) {
+      mark = document.createElement('span');
+      mark.className = 'cmt-folded-n';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.textContent = '+' + n;
+      head.append(mark);
+    } else if (!folded && mark) mark.remove();
+  }
+
+  // ---------------- what a new part of the page needs ----------------
+
+  function spoilerOn(s) {
+    if (s.hasAttribute('role')) return;
+    s.setAttribute('role', 'button');
+    s.tabIndex = 0;
+    s.setAttribute('aria-expanded', 'false');
+    s.setAttribute('aria-label', w('rt_spoiler_show'));
+  }
+  function spoilerToggle(s) {
+    var open = s.classList.toggle('open');
+    s.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) s.removeAttribute('aria-label'); else s.setAttribute('aria-label', w('rt_spoiler_show'));
+  }
+  var more = [];      // what assets/social.js does with it too
+  function prepare(node) {
+    if (!node || !node.querySelectorAll) return;
+    node.querySelectorAll('.cmt-fold[hidden]').forEach(function (b) { b.hidden = false; });
+    more.forEach(function (does) { does(node); });
+    node.querySelectorAll('.rt-ispoiler').forEach(spoilerOn);
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    var x;
+    // a hidden word of a spoiler: the first click shows it (a link in it is followed only once it shows)
+    if ((x = t.closest('.rt-ispoiler'))) {
+      if (!x.classList.contains('open')) { e.preventDefault(); spoilerToggle(x); return; }
+      if (!t.closest('a')) { spoilerToggle(x); return; }
+    }
+    // a player's link to another site: asked first (a click with a modifier opens it as the browser does)
+    if ((x = t.closest('a.rt-link[data-external]')) && !e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      var href = x.href;
+      question({title: w('soc_leave_title'), text: w('soc_leave_text', href), ok: w('soc_leave_go')}).then(function (yes) {
+        if (yes) window.open(href, '_blank', 'noopener,noreferrer');
+      });
+      return;
+    }
+    if (!t.closest('.cmt-section')) return;
+    if ((x = t.closest('.cmt-fold'))) { foldThread(x); return; }
+    if ((x = t.closest('.cmt-folded-n'))) {
+      var folded = x.closest('article.cmt'), line = folded && folded.querySelector(':scope > .cmt-rail .cmt-fold');
+      if (line) foldThread(line);
+      return;
+    }
+    if ((x = t.closest('[data-cmt-share]'))) {
+      e.preventDefault();
+      var link = new URL(x.getAttribute('data-cmt-share'), location.href).href, from = x;
+      (typeof copyText === 'function' ? copyText(link) : Promise.reject(new Error('copy'))).then(function () { say(w('cmt_link_copied'), false, from); },
+        function () { location.href = link; });
+      return;
+    }
+    if ((x = t.closest('a.cmt-more[data-cmt-more]'))) { e.preventDefault(); moreReplies(x); return; }
+    if ((x = t.closest('[data-cmt-more-roots]'))) { e.preventDefault(); moreRoots(x); }
   });
-  sync();
-});
+  document.addEventListener('keydown', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    if (t && t.matches('.rt-ispoiler') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); spoilerToggle(t); }
+  });
+  prepare(document.body);
+  return {data: D, w: w, talkUrl: talkUrl, answer: answer, ask: ask, say: say, question: question, fragment: fragment, mainOf: mainOf, prepare: prepare, more: more};
+})();

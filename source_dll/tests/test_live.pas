@@ -17,6 +17,11 @@ begin
   for i := 1 to MAX_PLAYERS do
     LiveResetSlot(L, i);
 
+  { a berserker's kit ends with his life: the next one hits as everybody }
+  L[3].BerserkUntil := 5000;
+  LiveSpawn(L, 3, 900, 0, 0);
+  Check('a new life begins without the berserker of the last one', L[3].BerserkUntil = 0);
+
   LiveNoteShot(L[1], 100, WEP_AK74, 0, 0);
   LiveNoteShot(L[1], 110, WEP_AK74, 500, 0);
   Check('newest plausible shot is used', LiveFindShot(L[1], WEP_AK74, 112, 560, 0, 0, 0, SX, SY) and (SX = 500));

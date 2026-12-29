@@ -1,4 +1,4 @@
-# ZitroStats 7.22.0 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.23.0 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -318,6 +318,7 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.19.0 | Ustaw `session.gc_maxlifetime = 86400` w `php.ini`. Jednostka nadzoru potrzebuje `TimeoutStartSec=240`. Przy `mysql-primary` zrób nową kopię `/zs_backup`: w starszych może brakować tego, co zmieniło się w trakcie ich zapisu. |
 | 7.20.0 | Dopisz `--no-archive` do jednostek maplisty, jeśli strona widzi katalog gry. Menu jest krótsze, a kilka stron ma nowe nazwy: wymienia je opis 7.20.0 na stronie wydań. Gdy na grach działa AntiFake, a strona nie ma panelu AntiFake, wpisz do `config.php` `'privacy_antifake' => true`. |
 | 7.21.0 | Na Linuksie pliki statystyk czyta tylko konto gry: sprawdź, czy Twój program do kopii działa na nim albo jako root. Dwa działające serwery z jednym `ServerID` są odrzucane także przy `mysql`. Z AntiFake w panelu uruchom `install.py antifake`, zanim wymienisz pliki strony: bez nowej kolumny proces w tle zatrzymuje się i mówi dlaczego. Jego pierwszy przebieg czyta od nowa wszystkie konta (około 20 sekund przy 5000), a z nim zmieniają się w panelu liczby logowań i średnie. |
+| 7.23.0 | Maplista jest teraz domyślnie losowana, przy starcie i ponownie po każdej rundzie: serwer, którego mapy mają iść w kolejności z `mapslist.txt`, potrzebuje wiersza `ShuffleMapList = 0`. Pusty serwer nie zmienia już mapy na powitalną: usuń wiersze `WelcomeMaps` i `WelcomeAfterMinutes`, jeśli Twój `settings.ini` je ma. |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

@@ -57,7 +57,7 @@ check(str_contains($button, "b.className = 'btn small sec-toggle';") && !str_con
 check(str_contains($button, 'secSet(!secView)') && substr_count($app, 'secButton()') >= 3, 'every switch goes through secSet (the page and the dialog of runs)');
 check(str_contains($layout, "function head_tools(string \$inner = ''): string") && str_contains($layout, '<span class="head-tools" data-head-tools>')
     && str_contains($layout, "function page_title(string \$h1, string \$tools = ''): string"), 'the title row and its slot');
-$css = (string) file_get_contents(__DIR__ . '/../../website/assets/style.css');
+$css = site_css();
 check(str_contains($css, '.head-tools:empty, [data-head-tools]:empty { display: none; }') && !str_contains($css, '.sec-toggle { margin: -.35rem'),
     'an empty slot takes no room; the old place under the title is gone');
 // the slot is written without spaces or line breaks inside (:empty), on every page with buttons beside its title
